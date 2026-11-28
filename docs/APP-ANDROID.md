@@ -95,7 +95,12 @@ do navegador no topo. O painel só publica o arquivo se ele pertencer ao root e 
 **Se a chave do app vazou**, tirar a impressão do selo não basta, porque o celular demora para perceber a mudança (até
 7 dias no Android 15 ou mais novo; nas versões anteriores, normalmente só na próxima instalação ou atualização do app).
 Desinstale o app dos aparelhos, use o painel pelo navegador enquanto isso, peça ao Admin a lista nova sem a impressão
-vazada, gere uma chave nova e um APK novo (com outro identificador de app) e instale de novo.
+vazada, gere uma chave nova e um APK novo (com outro identificador de app) e instale de novo. Se essa chave também é a
+chave de upload de um app seu na Google Play, peça a troca da chave de upload no Play Console
+(https://developer.android.com/studio/publish/app-signing#reset_upload_key).
+
+**Restaurou um backup?** O `dgclaw restaurar` devolve o `/etc/dgclaw` inteiro, inclusive o selo que estava no backup.
+Se você retirou uma chave depois daquele backup, peça ao Admin para montar o selo de novo com a lista que vale hoje.
 
 ## Instalar no celular
 
