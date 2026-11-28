@@ -35,6 +35,7 @@ if (navigator.standalone === true ||
 <link rel="stylesheet" href="/modal-login.css">
 <link rel="stylesheet" href="/onboarding.css">
 <link rel="stylesheet" href="/menu-lado.css">
+<link rel="stylesheet" href="/mesa-lado.css">
 <link rel="stylesheet" href="/campo-cofre.css">
 <link rel="stylesheet" href="/barra.css">
 <link rel="stylesheet" href="/sigilo.css">
@@ -94,6 +95,16 @@ if (navigator.standalone === true ||
 
 <!-- O menu vem da marcação da casca (casca.js, MARCACAO_MENU): uma fonte só para todas as telas -->
 <div id="menuPonto"></div>
+
+<!-- A Mesa ao lado da conversa (tela larga, ver mesa-lado.js e mesa-lado.css). O quadro só ganha endereço na primeira abertura. -->
+<aside id="mesaLado" aria-labelledby="mesaLadoTit">
+  <div class="mlado-cab">
+    <b id="mesaLadoTit">Mesa</b>
+    <a id="mesaLadoAbrir" class="mlado-cheia" href="/mesa">Abrir em tela cheia</a>
+    <button id="mesaLadoFecha" class="mlado-x" type="button" aria-label="Fechar a Mesa"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-x"/></svg></button>
+  </div>
+  <iframe id="mesaLadoQuadro" class="mlado-quadro" title="Mesa de tarefas deste agente"></iframe>
+</aside>
 
 <div id="chat" data-tour="thread"><div class="wrap" id="wrap"></div>
   <section id="loginCartao" class="lc" role="region" aria-label="Conectar a sua conta" tabindex="-1" hidden></section>
@@ -194,6 +205,7 @@ if (navigator.standalone === true ||
 <script src="/conversa-puro.js"></script>
 <script src="/tour.js"></script>
 <script src="/menu-lado.js"></script>
+<script src="/mesa-lado.js"></script>
 <script src="/casca.js"></script>
 <script>window.DGCasca.injetaMenu("menuPonto");</script>
 <script src="/onboarding.js"></script>

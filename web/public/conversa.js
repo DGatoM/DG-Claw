@@ -227,6 +227,8 @@ if (COLAB) for (const id of ['btnMesa', 'btnLembretes', 'btnNaoLida', 'trocaBaix
     if (el) el.href = window.DGMenuLado.comAgente(href, AGENTE.id);
   });
 })();
+/* Em tela larga a Mesa abre AO LADO da conversa (mesa-lado.js); em tela estreita o botão navega como sempre. */
+if (window.DGMesaLado) window.DGMesaLado.inicia({ slug: AGENTE.id, colaborador: COLAB });
 if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: AGENTE.nome });
 
 /* Anonimizar documentos (docs/ANONIMIZAR.md). Com a opção ligada para este agente: o selo no cabeçalho leva à tela,
@@ -3529,7 +3531,7 @@ function abreMenu(abrir) {
   menu.classList.toggle('abre', abrir);
   overlayMenu.classList.toggle('abre', abrir);
 }
-$('btnMenu').onclick = () => { destravarAudio(); abreMenu(true); };
+$('btnMenu').onclick = () => { destravarAudio(); if (!window.DGMenuLado.alternaMenuFixo()) abreMenu(true); };
 $('btnFechaMenu').onclick = () => abreMenu(false);
 overlayMenu.onclick = () => abreMenu(false);
 document.addEventListener('keydown', ev => {
@@ -5156,9 +5158,9 @@ function passosTutorial() {
     como: 'Ao tocar, ele manda um Esc para a sessão do agente, igual ao teclado do terminal. Se o agente estava no meio de um turno, o turno costuma parar em instantes, mas um comando que estava rodando pode continuar executando. Espere 3 segundos entre um toque e outro.',
     porque: 'Para cortar um trabalho que foi pelo caminho errado sem reiniciar o agente e sem perder a conversa.' });
   passos.push({ alvo: '#btnMenu', antes: fechaM, titulo: 'O botão do menu',
-    oque: 'No celular, o botão de menu (as três linhas) abre o menu do agente. No computador ele não aparece, porque o menu já fica fixo à esquerda.',
-    como: 'Toque nele quando quiser trocar de agente, abrir uma página do painel ou sair. Toque fora do menu, no X ou na tecla Esc para fechar.',
-    porque: 'Mantém a tela da conversa limpa: o que não é conversa fica guardado no menu.' });
+    oque: 'O botão de menu (as três linhas) abre o menu do agente. Em tela larga (computador, tablet ou dobrável aberto) o menu já fica fixo à esquerda, e o botão serve para recolhê-lo e trazê-lo de volta.',
+    como: 'No celular, toque nele para trocar de agente, abrir uma página do painel ou sair, e toque fora do menu, no X ou na tecla Esc para fechar. Em tela larga, toque nele para esconder o menu e dar mais espaço à conversa; toque de novo para ele voltar. A escolha fica guardada neste aparelho.',
+    porque: 'Mantém a tela da conversa limpa no celular e dá mais espaço ao texto quando você quer, sem perder o caminho de volta.' });
   if ($('trocaBaixo') && $('trocaBaixo').offsetParent !== null) {
     passos.push({ alvo: '#trocaBaixo', antes: fechaM, titulo: 'A fileira de agentes',
       oque: 'Um avatar por agente, logo abaixo da barra de escrever. A conversa em que você está fica com um anel na cor dela.',
@@ -5204,8 +5206,12 @@ function passosTutorial() {
   if (!COLAB) {
   passos.push({ alvo: '#btnMesa', titulo: 'O botão Mesa',
     oque: 'Um atalho para a Mesa de tarefas, onde ficam as tarefas de todos os agentes.',
-    como: 'Toque nele e a Mesa abre na mesma janela. Lá você acompanha o que está pendente e o que já foi feito.',
-    porque: 'Você confere o andamento do trabalho sem sair procurando no menu.' });
+    como: 'No celular, toque nele e a Mesa abre na mesma janela. Em tela larga (tablet ou dobrável aberto) ela abre ao lado da conversa, sem cobrir o texto, e o mesmo botão fecha de novo. Lá você acompanha o que está pendente e o que já foi feito.',
+    porque: 'Você confere o andamento do trabalho sem sair procurando no menu e, em tela larga, sem largar a conversa.' });
+  if (window.DGMesaLado && window.DGMesaLado.visivel()) passos.push({ alvo: '#mesaLadoFecha', titulo: 'Fechar a Mesa ao lado',
+    oque: 'O botão com o X no alto do painel da Mesa, que está aberto ao lado da conversa. Ao lado dele, o link "Abrir em tela cheia" leva a Mesa para a janela inteira.',
+    como: 'Toque no X (ou aperte Esc com o foco no painel) e a conversa volta a ocupar o espaço todo. A Mesa lembra se estava aberta: na próxima vez que você entrar numa tela larga, ela reabre sozinha.',
+    porque: 'Você escolhe quando ver a Mesa, e fechá-la devolve a largura para a conversa sem perder nada.' });
   passos.push({ alvo: '#btnNaoLida', titulo: 'Os selos dos agentes e o "não lida"',
     oque: 'Cada agente do menu e da fileira de avatares ganha um selo: pontinhos verdes quando está trabalhando, bolinha vermelha quando terminou e você ainda não leu, e um "!" laranja quando ele precisa de você (pede permissão, fez uma pergunta ou perdeu o login). Este botão marca a conversa de ' + nome + ' como não lida.',
     como: 'O selo vem do estado que o runner de cada agente informa, atualizado a cada 10 segundos com a tela aberta. A bolinha conta as respostas depois da última que você viu. Quem pede a sua atenção também pode mandar um aviso ao celular (ligue em "Ativar avisos neste aparelho"). Ao tocar em "não lida", o menu abre e a bolinha fica até você abrir a conversa de novo; nos outros agentes, use o ⋯ ou segure o dedo no nome.',
@@ -5236,7 +5242,8 @@ function iniciaTutorial() {
     mostraErro('A visita guiada não carregou. Recarregue a página e tente de novo.');
     return;
   }
-  window.DGTour.inicia({ passos: passosTutorial(), aoFechar: () => abreMenu(false) });
+  const voltaMenu = window.DGMenuLado.mostraMenuParaTour();   // com o menu recolhido, a visita o mostra e depois devolve
+  window.DGTour.inicia({ passos: passosTutorial(), aoFechar: () => { abreMenu(false); voltaMenu(); } });
 }
 $('btnTutorial').onclick = iniciaTutorial;
 $('gmTutorial').onclick = iniciaTutorial;

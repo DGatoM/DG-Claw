@@ -1,0 +1,52 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const MesaLado = require('../public/mesa-lado');
+const MesaEmbutida = require('../public/mesa-embutida');
+const pub = (n) => fs.readFileSync(path.join(__dirname, '..', 'public', n), 'utf8');
+
+test('o endereço do quadro sai só do caminho fixo /mesa, do slug codificado e de embutida=1', () => {
+  assert.equal(MesaLado.urlQuadro('luna'), '/mesa?a=luna&embutida=1');
+  assert.equal(MesaLado.urlQuadro('a b&c=d/../x'), '/mesa?a=a%20b%26c%3Dd%2F..%2Fx&embutida=1');
+  assert.ok(MesaLado.urlQuadro('//evil.com').startsWith('/mesa?a='), 'nunca vira outro destino');
+  assert.equal(MesaLado.urlTelaCheia('luna'), '/mesa?a=luna');
+});
+
+test('a Mesa só é embutida com embutida=1 E dentro de um quadro', () => {
+  assert.equal(MesaEmbutida.ehEmbutida('?a=luna&embutida=1', true), true);
+  assert.equal(MesaEmbutida.ehEmbutida('?a=luna&embutida=1', false), false, 'aba própria com o parâmetro: tudo à mostra');
+  assert.equal(MesaEmbutida.ehEmbutida('?a=luna', true), false, 'quadro sem o parâmetro: tudo à mostra');
+  assert.equal(MesaEmbutida.ehEmbutida('?embutida=0', true), false);
+  assert.equal(MesaEmbutida.ehEmbutida('', true), false);
+});
+
+test('o CSS esconde menu e cabeçalho só sob html.embutida, e o painel só existe de 720x480 para cima', () => {
+  const mesa = pub('mesa.css');
+  assert.match(mesa, /html\.embutida #cabecalho,html\.embutida #menu,html\.embutida #overlayMenu\{display:none/);
+  assert.ok(!/^#cabecalho|^#menu\b/m.test(mesa), 'nada esconde o cabeçalho fora de html.embutida');
+  const lado = pub('mesa-lado.css');
+  assert.match(lado, /^#mesaLado\{display:none\}/m, 'fechado por padrão, também em tela estreita');
+  assert.match(lado, /@media \(min-width:720px\) and \(min-height:480px\)\{\s*body\.mesa-lado-aberta\{--lado-w:clamp\(300px,32vw,420px\)/);
+  assert.equal(MesaLado.CONSULTA, '(min-width:720px) and (min-height:480px)');
+});
+
+test('menu-lado.css: fixo de 720px a 1099px com 480px de altura, gaveta com a Mesa aberta abaixo de 900px', () => {
+  const css = pub('menu-lado.css');
+  assert.match(css, /@media \(min-width:1100px\), \(min-width:900px\) and \(min-height:480px\)\{/);
+  assert.match(css, /@media \(min-width:720px\) and \(max-width:899px\) and \(min-height:480px\)\{\s*body:not\(\.mesa-lado-aberta\)\{--menu-w:220px/);
+  assert.match(css, /--menu-w:240px/);
+  assert.match(css, /body\.menu-recolhido\{--menu-w:0px\}/);
+});
+
+test('conversa.html carrega o painel, o quadro nasce sem src e o colaborador fica sem painel', () => {
+  const h = pub('conversa.html');
+  assert.match(h, /<iframe id="mesaLadoQuadro"[^>]*title="[^"]+"[^>]*><\/iframe>/);
+  assert.ok(!/<iframe id="mesaLadoQuadro"[^>]*\ssrc=/.test(h), 'o quadro só ganha src na primeira abertura');
+  assert.match(h, /aria-label="Fechar a Mesa"/);
+  assert.ok(h.indexOf('/mesa-lado.js') < h.indexOf('/conversa.js'));
+  assert.match(pub('conversa.js'), /DGMesaLado\.inicia\(\{ slug: AGENTE\.id, colaborador: COLAB \}\)/);
+  assert.match(pub('mesa.html'), /<script src="\/mesa-embutida\.js"><\/script>/);
+});

@@ -1,0 +1,37 @@
+'use strict';
+/* mesa-embutida.js: a Mesa (/mesa) aberta dentro do painel lateral da Conversa (conversa.html, mesa-lado.js).
+
+   A Mesa só se considera embutida quando a URL traz embutida=1 E a página está de fato dentro de um quadro
+   (window.self !== window.top). Fora disso (aba própria, ou ?embutida=1 digitado na barra de endereço) ela fica
+   exatamente como sempre. Embutida, o CSS esconde o cabeçalho e o menu (o painel já tem o dele) e todo link
+   que sai da Mesa para outra tela do app navega a janela de cima, porque o quadro é pequeno demais para elas.
+   As partes puras têm teste em web/test/mesa-lado.test.js. */
+(function (raiz, fabrica) {
+  const m = fabrica(raiz);
+  if (typeof module === 'object' && module.exports) module.exports = m;
+  else raiz.DGMesaEmbutida = m;
+})(this, function (raiz) {
+  /* search: location.search; dentroDeQuadro: window.self !== window.top */
+  function ehEmbutida(search, dentroDeQuadro) {
+    if (!dentroDeQuadro) return false;
+    return new URLSearchParams(String(search || '')).get('embutida') === '1';
+  }
+
+  let dentro = false;
+  try { dentro = !!raiz.window && raiz.window.self !== raiz.window.top; }
+  catch (e) { console.warn('mesa: não consegui saber se a Mesa está dentro de um quadro (sigo como tela inteira):', e.message); }
+  const embutida = !!raiz.location && ehEmbutida(raiz.location.search, dentro);
+  if (embutida && raiz.document) raiz.document.documentElement.classList.add('embutida');
+
+  /* Vai para outra tela do app. Embutida, quem navega é a janela de cima (mesmo domínio); se ela não deixar,
+     a navegação cai no próprio quadro, que ao menos mostra a tela em vez de não fazer nada. */
+  function navega(url) {
+    if (embutida) {
+      try { raiz.window.top.location.href = url; return; }
+      catch (e) { console.warn('mesa: a janela de cima não deixou navegar, abro no próprio quadro:', e.message); }
+    }
+    raiz.location.href = url;
+  }
+
+  return { ehEmbutida, navega, embutida };
+});
