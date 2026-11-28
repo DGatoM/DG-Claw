@@ -20,11 +20,17 @@ def resume_poke_enabled() -> bool:
     return (env("DGCLAW_COMPACT_RESUME_POKE", "1") or "1").strip().lower() not in ("0", "off", "no")
 
 
+def caminho_do_poke_simples(workspace: Path, slug: str, stamp: str = "00000000-000000") -> bool:
+    """O arquivo do poke tem caminho so com letras, numeros, _ . / - (o recado vira comando de terminal)?"""
+    path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
+    return re.fullmatch(r"[A-Za-z0-9_./-]+", str(path)) is not None
+
+
 def write_resume_poke(workspace: Path, slug: str, snap: dict, ctx: int, dry_run: bool):
     """Escreve o arquivo que a persona vai LER depois da compactacao pra retomar."""
     stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
     path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
-    if not re.fullmatch(r"[A-Za-z0-9_./-]+", str(path)):
+    if not caminho_do_poke_simples(workspace, slug, stamp):
         log("poke de retomada NAO criado: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / -; "
             "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
         return None

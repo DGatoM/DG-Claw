@@ -570,6 +570,12 @@ _aplicar_restricoes_sem_trava() {
             "pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
     fi
     if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
+        # O jq aceita o que o runner (JSON.parse) recusa (numero 01, NaN): valida antes com JSON estrito.
+        python3 -I -c 'import json, sys
+def recusa(c): raise ValueError(c)
+json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/dev/null 2>&1 \
+            || { ( falha "o runner.json $rj do agente $slug nao e JSON estrito valido (o runner recusaria, por exemplo, numero com zero a esquerda ou NaN); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj; pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         base="$(jq -c --slurpfile atual "$rj" '
             ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks

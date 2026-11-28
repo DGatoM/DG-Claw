@@ -31,7 +31,8 @@ Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia 
 conectores e ferramentas cada agente realmente usa. Depois de atualizar, converse com cada agente sobre o que ele usa de
 verdade e decida as três listas (conectores e plugins que ficam, ferramentas a desligar). Peça ao Admin que ajuste o
 agente a partir delas: ele parte do que o agente tem hoje, nunca religa o que você já desligou e confere cada nome, e depois
-reinicie o agente quando ele estiver parado. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+reinicie o agente: se ele estiver ligado, espere a tarefa terminar e use `dgclaw agente reiniciar <slug>`; se estiver desligado, use
+`dgclaw agente iniciar <slug>`. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
 `AGENT.md`) não são substituídas pela atualização.
 
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários

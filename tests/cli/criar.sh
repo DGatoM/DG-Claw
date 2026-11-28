@@ -228,6 +228,13 @@ criar_agente cida --nome "Cida"; rc=$?
 igual "runner.json invalido num agente existente: o criar sai com 78" "78" "$rc"
 afirma "orienta religar com agente iniciar" grep -q "dgclaw agente iniciar cida" "$TMP/saida.txt"
 nega "nao manda rodar criar de novo" grep -qE "Para continuar de onde parou|e rode de novo: dgclaw agente criar" "$TMP/saida.txt"
+# JSON que o jq aceita e o runner (JSON.parse) recusa: mesmo tratamento, arquivo intacto byte a byte.
+for ruim in '01' 'NaN'; do
+    printf '{"config":{},"x": %s}' "$ruim" >"$RJC"; cp "$RJC" "$TMP/rj-ruim.json"
+    criar_agente cida --nome "Cida"; rc=$?
+    igual "runner.json com \"x\": $ruim: o criar sai com 78" "78" "$rc"
+    afirma "runner.json com $ruim fica identico byte a byte" cmp -s "$RJC" "$TMP/rj-ruim.json"
+done
 printf '{"config":{}}' >"$RJC"
 # Arquivo trocado por link: o chown dele daria ao agente a posse do alvo.
 printf 'alvo do servidor\n' >"$TMP/alvo-bia"

@@ -118,6 +118,20 @@ class Host(unittest.TestCase):
             sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
         self.assertEqual(open(arq).read(), antes)
 
+    def test_lista_malformada_que_nao_sera_gravada_recusa_e_gravar_junto_corrige(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {"conectoresClaudeAi": ["Gmail", 1]}}')
+        antes = open(arq).read()
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertIn("conectoresClaudeAi", str(cm.exception))
+        self.assertIn("--conectores", cm.exception.como_resolver)
+        self.assertEqual(open(arq).read(), antes)
+        sl.main(["--casa", casa, "--slug", "ana", "--conectores", "Gmail", "--plugins", "agenda"])
+        d = json.load(open(arq))["config"]
+        self.assertEqual((d["conectoresClaudeAi"], d["pluginsSincronizados"]), (["Gmail"], ["agenda"]))
+
     def test_campo_alheio_comum_grava_normalmente(self):
         casa, arq = self.casa_com({})
         with open(arq, "w") as f:

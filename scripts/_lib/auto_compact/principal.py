@@ -12,7 +12,7 @@ from .estado import _antes, _modo_seguro, cooldown_remaining, load_state, notify
 from .guardas import acabou_de_compactar, agente_ocupado_no_bunker
 from .injecao import inject_compact
 from .modo_restart import do_restart_compact
-from .poke import resume_poke_enabled, write_resume_poke
+from .poke import caminho_do_poke_simples, resume_poke_enabled, write_resume_poke
 from .tarefas import _resumo_bg, background_tasks, turn_snapshot
 from .transcript import base_pos_compactacao, context_tokens, had_compact_since, looks_idle, resolve_live_transcript
 
@@ -240,6 +240,13 @@ def main():
                     f"contexto nao baixou ({ctx // 1000}k > teto). A sessao pode estar sempre "
                     f"ocupada na hora do compact, ou o transporte falhou. Da uma olhada.")
         save_state(state_file, st)
+
+    # 4.9) com tarefa na metade o poke de retomada e o que devolve a tarefa: sem caminho simples ele nao sai,
+    # e o /compact deixaria a persona muda. Nao compacta neste ciclo (nada gravado, como se nao tivesse tentado).
+    if bool(snap.get("busy")) and resume_poke_enabled() and not caminho_do_poke_simples(workspace, slug):
+        log("nao compactei agora: ha tarefa em andamento e o caminho do poke de retomada tem caractere fora de letras, "
+            "numeros, _ . / -; mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+        return 0
 
     # 5) injeta /compact
     log(f"{ctx // 1000}k > teto -> injetando /compact na sessao viva")

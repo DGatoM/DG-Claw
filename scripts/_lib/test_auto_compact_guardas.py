@@ -509,6 +509,36 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
             self.assertNotIn("NOMECLIENTE", " ".join(str(c) for c in lg.call_args_list))
             self.assertEqual(os.listdir(t), [])
 
+    def test_tarefa_em_andamento_com_logs_dir_nao_simples_nao_compacta_nem_avisa(self):
+        from auto_compact import principal
+        with tempfile.TemporaryDirectory() as t:
+            ws = Path(t)
+            transcript = ws / "t.jsonl"
+            transcript.write_text("\n".join([
+                json.dumps({"type": "assistant", "message": {"role": "assistant",
+                            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+                            "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}})]) + "\n")
+            state_file = ws / "estado.json"
+            amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
+            amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
+                        "DGCLAW_COMPACT_MODE": "inject", "DGCLAW_LOGS_DIR": t + "/com espaco"})
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(sys, "argv", ["auto-compact.py"]), \
+                 mock.patch.object(principal.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(guardas.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(principal.inj, "is_session_alive", return_value=True), \
+                 mock.patch.object(principal, "resolve_live_transcript", return_value=transcript), \
+                 mock.patch.object(principal, "resolve_state_file", return_value=state_file), \
+                 mock.patch.object(principal, "looks_idle", return_value=True), \
+                 mock.patch.object(principal, "notify_owner") as aviso, \
+                 mock.patch.object(principal, "esperar_assentar_e_fechar"), \
+                 mock.patch.object(principal, "inject_compact") as compact:
+                rc = principal.main()
+            self.assertEqual(rc, 0)
+            compact.assert_not_called()
+            aviso.assert_not_called()
+            self.assertFalse(state_file.exists() and "last_compact_ts" in json.loads(state_file.read_text()))
+
 
 if __name__ == "__main__":
     unittest.main()

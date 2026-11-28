@@ -159,6 +159,14 @@ def gravar(casa, arq_runner, novas, ensaio):
         if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
             raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
         cfg = runner["config"]
+        for k in CHAVES:
+            v = cfg.get(k)
+            if k in novas or v is None:
+                continue
+            if not isinstance(v, list) or any(not nome_da_opcao_valido(OPCOES[k], n) for n in v):
+                ruins = "" if not isinstance(v, list) else " (itens nos indices " + ", ".join(str(i) for i, n in enumerate(v) if not nome_da_opcao_valido(OPCOES[k], n)) + ")"
+                raise Falha(f"a lista {k} do runner.json esta malformada{ruins} e nao seria regravada nesta chamada; nao gravei.",
+                            f"grave tambem essa lista na mesma chamada (ex.: --{OPCOES[k]} \"Gmail\") para corrigi-la")
         antes = {k: cfg.get(k) for k in novas}
         for k, v in novas.items():
             cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
