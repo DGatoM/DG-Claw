@@ -41,7 +41,7 @@ def nome_valido(n):
 
 
 COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; pare o agente, restaure o descritor de uma copia confiavel, confira as "
-                "restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar <slug>); nao rode dgclaw "
+                "restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar <slug>); nao rode dgclaw "
                 "agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)")
 
 
@@ -50,7 +50,7 @@ def recusar_link_na_casa(casa):
     for pasta in (str(casa), os.path.join(str(casa), "runner")):
         if os.path.islink(pasta):
             raise Falha(f"{pasta} e um link simbolico; nao leio nem gravo o runner.json atras dele.",
-                        f"pare o agente, restaure a pasta de uma copia confiavel (incluindo as restricoes), confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar <slug>); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados). Confira com: ls -ld {pasta}")
+                        f"pare o agente, restaure a pasta de uma copia confiavel (incluindo as restricoes), confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar <slug>); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados). Confira com: ls -ld {pasta}")
 
 
 def ler_arquivo_comum(caminho, o_que):
@@ -170,7 +170,7 @@ def gravar(casa, arq_runner, novas, ensaio):
         # Fora das tres chaves nada pode mudar de valor: o leitor padrao arredonda numeros (1e-400, inteiros em float grandes).
         def sem_chaves(txt):
             d = json.loads(txt, parse_float=decimal.Decimal, parse_int=int)
-            for k in CHAVES:
+            for k in novas:
                 d["config"].pop(k, None)
             return d
         if sem_chaves(original.decode("utf-8")) != sem_chaves(texto):

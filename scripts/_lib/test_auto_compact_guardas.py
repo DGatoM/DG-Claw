@@ -495,6 +495,20 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
             host.assert_not_called()
             self.assertNotIn(caminho, " ".join(str(c) for c in lg.call_args_list))
 
+    def test_ciclo_completo_com_logs_dir_fora_do_padrao_nao_cria_nem_envia(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/NOMECLIENTE com espaco"}):
+            with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
+                 mock.patch.object(poke, "rodar_comando_de_host") as host:
+                pk = poke.write_resume_poke(Path(t), "teste", {}, 100000, False)
+                rc = poke.send_resume_poke("teste", "bunker", pk, False)
+            self.assertIsNone(pk)
+            self.assertEqual(rc, 1)
+            inj.assert_not_called()
+            host.assert_not_called()
+            self.assertNotIn("NOMECLIENTE", " ".join(str(c) for c in lg.call_args_list))
+            self.assertEqual(os.listdir(t), [])
+
 
 if __name__ == "__main__":
     unittest.main()

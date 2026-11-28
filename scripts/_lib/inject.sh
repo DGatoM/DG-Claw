@@ -71,7 +71,7 @@ inject_session() {
     pokefile="/tmp/dgclaw-poke-${slug}-${tag}-${stamp}.txt"
     # O recado vira um comando de terminal: so caminho simples, sem escapar nada.
     if ! [[ "$pokefile" =~ ^[A-Za-z0-9_./-]+$ ]]; then
-        echo "[dgclaw-inject] NAO enviei ${tag}: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / - (confira o slug e o tag; o caminho nao e impresso)" >&2
+        echo "[dgclaw-inject] NAO enviei o poke: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / - (confira o slug e o tag; nem o caminho nem o tag sao impressos)" >&2
         return 1
     fi
 

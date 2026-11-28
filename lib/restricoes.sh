@@ -567,7 +567,7 @@ _aplicar_restricoes_sem_trava() {
     if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
         # exit 78: o `agente criar` reconhece este caso e nao sugere "rode de novo" (criar recria o descritor com o padrao).
         ( falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
-            "restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
+            "pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
     fi
     if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
@@ -576,8 +576,8 @@ _aplicar_restricoes_sem_trava() {
             | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
                else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
             | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
-            || falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
-                "confira so o formato (sem mostrar valores) com: jq -s length $rj (deve dar 1) e jq -r '.config | type' $rj (deve dar object); corrija o JSON, ou se nao houver nada seu nele apague o arquivo, e rode de novo: dgclaw agente criar $slug --nome \"...\""
+            || { ( falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -s length $rj (deve dar 1) e jq -r '.config | type' $rj (deve dar object); pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
     fi
     if [ -z "$base" ]; then
         if [ "$deny_json" != '[]' ]; then

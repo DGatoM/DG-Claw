@@ -109,6 +109,15 @@ class Host(unittest.TestCase):
             self.assertNotIn(campo.split(": ")[1], str(cm.exception) + cm.exception.como_resolver)
             self.assertEqual(open(arq).read(), antes)
 
+    def test_legado_malformado_em_chave_nao_pedida_recusa_sem_gravar(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {"conectoresClaudeAi": [1e-400]}}')
+        antes = open(arq).read()
+        with self.assertRaises(sl.Falha):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertEqual(open(arq).read(), antes)
+
     def test_campo_alheio_comum_grava_normalmente(self):
         casa, arq = self.casa_com({})
         with open(arq, "w") as f:

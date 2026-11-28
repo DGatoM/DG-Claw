@@ -159,7 +159,7 @@ igual "ferramentas personalizadas continuam" '["Artifact"]' "$(jq -c '.config.fe
 echo "criar de novo com runner.json ilegivel falha sem aplicar os padroes"
 chmod 644 "$RC"; printf '{quebrado' >"$RC"
 criar_agente cris --nome "Cris"
-igual "runner.json ilegivel: o criar sai com 1" "1" "$?"
+igual "runner.json ilegivel: o criar sai com 78" "78" "$?"
 afirma "diz o que fazer" grep -q "jq -r '.config | type'" "$TMP/saida.txt"
 igual "o arquivo ilegivel continua como estava" '{quebrado' "$(cat "$RC")"
 
@@ -167,7 +167,7 @@ echo "criar de novo com runner.json vazio, null ou com dois documentos falha sem
 for conteudo in '' 'null' '{"config":{}}{"config":{}}' '{"semConfig":1}'; do
     chmod 644 "$RC"; printf '%s' "$conteudo" >"$RC"
     criar_agente cris --nome "Cris"
-    igual "runner.json '$conteudo': o criar sai com 1" "1" "$?"
+    igual "runner.json '$conteudo': o criar sai com 78" "78" "$?"
     igual "runner.json '$conteudo' continua como estava" "$conteudo" "$(cat "$RC")"
 done
 
@@ -176,7 +176,7 @@ printf '{"config":{"pluginsSincronizados":["alvo"]}}' >"$TMP/alvo.json"
 for destino in "$TMP/alvo.json" "$TMP/nao-existe.json"; do
     chmod 644 "$RC"; rm -f "$RC"; ln -s "$destino" "$RC"
     criar_agente cris --nome "Cris"; rc=$?
-    igual "runner.json link para $(basename "$destino"): o criar sai com 1" "1" "$rc"
+    igual "runner.json link para $(basename "$destino"): o criar sai com 78" "78" "$rc"
     afirma "diz para restaurar de copia confiavel" grep -q 'copia confiavel' "$TMP/saida.txt"
     igual "continua sendo link" "$destino" "$(readlink "$RC")"
 done

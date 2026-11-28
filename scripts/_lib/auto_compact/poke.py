@@ -24,6 +24,10 @@ def write_resume_poke(workspace: Path, slug: str, snap: dict, ctx: int, dry_run:
     """Escreve o arquivo que a persona vai LER depois da compactacao pra retomar."""
     stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
     path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", str(path)):
+        log("poke de retomada NAO criado: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / -; "
+            "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+        return None
     pedido = snap.get("last_user_msg") or "(nao consegui recuperar o pedido do transcript)"
     ultima = snap.get("last_assistant_text") or "(voce nao tinha falado nada ainda sobre isso)"
     # MODO DE SEGURANCA: este recado e digitado na sessao e cita o ultimo pedido ao pe da
