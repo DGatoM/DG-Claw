@@ -300,21 +300,3 @@ export function caminhoDoResumoDeCompactacao(area: string): string | null {
     return null;
   }
 }
-
-/** O texto que pede um resumo objetivo na compactação (templates/resumo-compactacao.txt do plugin). */
-export function lerResumoDeCompactacao(area: string): string | null {
-  const arquivo = caminhoDoResumoDeCompactacao(area);
-  if (!arquivo) return null;
-  try {
-    const texto = fs.readFileSync(arquivo, "utf8").trim();
-    if (!texto) throw new Error("o arquivo está vazio");
-    return texto;
-  } catch (err) {
-    log.aviso(
-      area,
-      `não consegui ler templates/${ARQUIVO_RESUMO}: ${err instanceof Error ? err.message : err}; ` +
-        `a compactação segue com o resumo padrão do motor. Atualizar a instalação (dgclaw atualizar) para trazer o arquivo`,
-    );
-    return null;
-  }
-}

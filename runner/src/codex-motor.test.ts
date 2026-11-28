@@ -6,7 +6,7 @@ import path from "node:path";
 import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("codex-motor");
-const { apagarSnapshotsAntigos, argsDeAprovacao, configDefineCompactPrompt, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -122,56 +122,6 @@ test("identidade: texto em -c developer_instructions=<JSON>, nunca base_instruct
   assert.ok(i > 0 && args[i - 1] === "-c");
   assert.equal(args.join("\n").includes("base_instructions"), false);
   assert.equal(args.join("\n").includes("model_instructions_file"), false);
-});
-
-test("compactação: o Codex recebe o resumo objetivo por -c compact_prompt=<JSON>", async () => {
-  const ctx = ctxCodex();
-  await motorCodex.preparar(ctx);
-  const args = motorCodex.argsNova(ctx);
-  const i = args.findIndex((a: string) => a.startsWith("compact_prompt="));
-  assert.ok(i > 0 && args[i - 1] === "-c");
-  const texto = JSON.parse(args[i].slice("compact_prompt=".length));
-  assert.match(texto, /resumo objetivo/);
-  assert.match(texto, /pedidos do dono/);
-});
-
-test("compactação: config.toml do Codex que já define compact_prompt no topo não recebe o -c; a seção [x] não conta", async () => {
-  const arq = path.join(amb.codexHome, "config.toml");
-  const guardado = fs.existsSync(arq) ? fs.readFileSync(arq, "utf8") : null;
-  const temCompact = async (toml: string) => {
-    fs.writeFileSync(arq, toml);
-    const ctx = ctxCodex();
-    await motorCodex.preparar(ctx);
-    return motorCodex.argsNova(ctx).some((a: string) => a.startsWith("compact_prompt="));
-  };
-  try {
-    assert.equal(await temCompact('model = "x"\ncompact_prompt = "do dono"\n'), false);
-    assert.equal(await temCompact('model = "x"\n[outra]\ncompact_prompt = "em seção"\n'), true);
-    assert.equal(await temCompact('model = "x"\n'), true);
-    assert.equal(await temCompact('developer_instructions = """\n[Regras]\nx\n"""\ncompact_prompt = "x"\n'), false);
-  } finally {
-    fs.rmSync(arq, { force: true });
-    if (guardado !== null) fs.writeFileSync(arq, guardado);
-  }
-});
-
-test("compactação: config.toml que é link, FIFO, grande demais ou ilegível não trava e não recebe o -c (só a ausência recebe)", () => {
-  const home = pastaTemporaria("compact-home");
-  const arq = path.join(home, "config.toml");
-  assert.equal(configDefineCompactPrompt(home), false); // ausente: o resumo padrão entra
-  fs.writeFileSync(path.join(home, "alvo.toml"), 'model = "x"\n');
-  fs.symlinkSync(path.join(home, "alvo.toml"), arq);
-  assert.equal(configDefineCompactPrompt(home), true);
-  fs.rmSync(arq);
-  execFileSync("mkfifo", [arq]);
-  assert.equal(configDefineCompactPrompt(home), true); // não bloqueia esperando escritor
-  fs.rmSync(arq);
-  fs.writeFileSync(arq, "# " + "a".repeat(1024 * 1024) + "\n");
-  assert.equal(configDefineCompactPrompt(home), true);
-  fs.writeFileSync(arq, 'x = """sem fechar\n');
-  assert.equal(configDefineCompactPrompt(home), true);
-  fs.writeFileSync(arq, '"compact_prompt" = "x"\n');
-  assert.equal(configDefineCompactPrompt(home), true);
 });
 
 test("identidade acima de 120 000 bytes: errored com motivo, e nunca trunca em silêncio", async () => {

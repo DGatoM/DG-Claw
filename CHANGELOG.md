@@ -22,8 +22,8 @@ as listas que o dono disser, mostrando antes e depois. O Admin não lê a casa d
 agente sobre o que ele usa. Uma opção repetida recusa a operação inteira, e a prévia (`--ensaio`) mostra como "antes" o valor que
 já está gravado. Um agente novo nasce com Gmail, Google Calendar
 e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
-mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
-resumo objetivo e o tamanho da working-memory tem um teto-meta configurável (`DGCLAW_WM_MAX_BYTES`; as seções protegidas são preservadas mesmo que o arquivo passe um pouco do valor).
+mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação do Claude ganhou um
+resumo objetivo (o Codex segue com o resumo padrão dele) e o tamanho da working-memory tem um teto-meta configurável (`DGCLAW_WM_MAX_BYTES`; as seções protegidas são preservadas mesmo que o arquivo passe um pouco do valor).
 
 ### Como atualizar (sessão do agente mais leve)
 

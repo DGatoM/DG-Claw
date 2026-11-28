@@ -15,11 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
-import { instalarHooksNoCodex, tomlDefineChaveNaRaiz } from "./codex-hooks.js";
+import { instalarHooksNoCodex } from "./codex-hooks.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
-import { lerResumoDeCompactacao } from "../sessao/sessao-leve.js";
 
 /** Um argumento de linha de comando no Linux aceita no máximo 128 KB (MAX_ARG_STRLEN). */
 const LIMITE_DA_IDENTIDADE_BYTES = 120_000;
@@ -57,29 +56,6 @@ export function argsDeAprovacao(modo: ModoDePermissao): string[] {
  *   api:        uma pasta por sessão em `<casa>/.plataforma/codex-api/<id>`, para a conta da
  *               API nunca se misturar com a da assinatura.
  */
-/**
- * O config.toml do CODEX_HOME já define `compact_prompt` no nível de cima (antes da primeira [seção])? Então vale o do dono.
- * Sem config.toml (ENOENT) devolve false e o resumo padrão entra. Qualquer outra situação que impeça de verificar (link,
- * FIFO, arquivo não comum, acima de 1 MiB, erro de leitura ou TOML que não dá para ler) devolve true: omite o `-c` e vale o Codex padrão.
- */
-export function configDefineCompactPrompt(home: string): boolean {
-  let fd: number;
-  try {
-    fd = fs.openSync(path.join(home, "config.toml"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== "ENOENT";
-  }
-  try {
-    const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.size > 1024 * 1024) return true;
-    return tomlDefineChaveNaRaiz(fs.readFileSync(fd, "utf8"), "compact_prompt");
-  } catch {
-    return true;
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
 export function codexHomeDe(p: { auth: string; env: Record<string, string>; cwd: string; id: string }): string {
   if (p.auth === "api") return path.join(p.cwd, ".plataforma", "codex-api", p.id);
   return p.env.CODEX_HOME?.trim() || path.join(p.env.HOME?.trim() || os.homedir(), ".codex");
@@ -306,10 +282,6 @@ export const motorCodex: Motor = {
       }
       ctx.extrasDoMotor.push("-c", `developer_instructions=${valor}`);
     }
-
-    // O mesmo pedido de resumo objetivo que o Claude recebe pelo hook PreCompact (paridade de motores).
-    const resumo = lerResumoDeCompactacao(ctx.a("spawn"));
-    if (resumo && !configDefineCompactPrompt(home)) ctx.extrasDoMotor.push("-c", `compact_prompt=${JSON.stringify(resumo)}`);
 
     fs.mkdirSync(ctx.pastaDeHooks, { recursive: true });
     const handler = path.join(ctx.pastaDeHooks, "runner-codex-notify.mjs");

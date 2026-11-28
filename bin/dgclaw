@@ -2226,14 +2226,15 @@ agente_identidade() {
 # Nao le a casa do agente, que nao e confiavel: quem mede o uso e o proprio agente.
 agente_sessao_leve() {
     exigir_slug "${1:-}" sessao-leve
-    local slug="$1" py="$APP_DIR/scripts/_lib/sessao_leve.py" opcoes=()
+    local slug="$1" py="$APP_DIR/scripts/_lib/sessao_leve.py" opcoes=() pos=0
     shift
     while [ $# -gt 0 ]; do
+        pos=$((pos + 1))
         case "$1" in
             --conectores|--plugins|--ferramentas)
                 [ $# -ge 2 ] || falha_uso "faltou o valor de $1" "use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]"
-                opcoes+=("$1" "$2"); shift ;;
-            *) falha_uso "opcao desconhecida: $1" "use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]" ;;
+                opcoes+=("$1" "$2"); shift; pos=$((pos + 1)) ;;
+            *) falha_uso "o argumento $pos depois do agente nao e uma opcao aceita (o valor nao e mostrado)" "sintaxe: --conectores A,B, --plugins A,B ou --ferramentas A,B, com o valor como argumento separado (nao use --opcao=valor); use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]" ;;
         esac
         shift
     done

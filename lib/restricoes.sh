@@ -572,7 +572,7 @@ _aplicar_restricoes_sem_trava() {
                else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
             | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
             || falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
-                "confira com: jq . $rj (corrija o JSON, ou se nao houver nada seu nele apague o arquivo) e rode de novo: dgclaw agente criar $slug --nome \"...\""
+                "confira so o formato (sem mostrar valores) com: jq -s length $rj (deve dar 1) e jq -r '.config | type' $rj (deve dar object); corrija o JSON, ou se nao houver nada seu nele apague o arquivo, e rode de novo: dgclaw agente criar $slug --nome \"...\""
     fi
     if [ -z "$base" ]; then
         if [ "$deny_json" != '[]' ]; then
@@ -582,7 +582,7 @@ _aplicar_restricoes_sem_trava() {
     else
         if ! printf '%s' "$base" | jq -e '(.config | type) == "object"' >/dev/null 2>&1; then
             falha "o runner.json $rj do agente $slug nao e um JSON valido com \"config\"; nao apliquei as restricoes." \
-                "confira com: jq . $rj (corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\")."
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj (deve dar object); corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\"."
         fi
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         novo_rj="$(printf '%s' "$base" | jq --argjson querem "$deny_json" '
@@ -598,7 +598,7 @@ _aplicar_restricoes_sem_trava() {
                else . end)
             | if ($add | length) + ($tirar | length) > 0 then .restricoesAplicadas = {deny: $add, allow_removidas: $tirar}
               else del(.restricoesAplicadas) end')" \
-            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq . $rj) e rode de novo."
+            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq -r '.config | type' $rj, deve dar object) e rode de novo."
     fi
 
     # --- monta a configuracao administrada (na memoria) ---
@@ -671,7 +671,7 @@ _aplicar_restricoes_sem_trava() {
     fi
     if [ -n "$novo_rj" ] && [ "$(jq -c . "$rj" 2>/dev/null || true)" != "$(printf '%s' "$novo_rj" | jq -c .)" ]; then
         falha "reli $rj depois de gravar e o conteudo nao e o esperado; nao vou dizer que as restricoes do agente $slug foram aplicadas." \
-            "veja o arquivo (jq . $rj) e rode de novo: dgclaw agente reparar $slug"
+            "veja so o formato (jq -r '.config | type' $rj) e rode de novo: dgclaw agente reparar $slug"
     fi
     # Os arquivos aplicados batem com o restricoes.json: a transacao terminou (inclusive quando nada mudou).
     rm -f -- "$casa/runner/restricoes-transacao.pendente"

@@ -528,11 +528,6 @@ function varrer(t: string): Item[] {
   return itens;
 }
 
-/** O texto define a chave `nome` no nível de cima (antes da primeira tabela)? Aceita chave entre aspas. Lança TomlNaoEditavel se não consegue ler. */
-export function tomlDefineChaveNaRaiz(texto: string, nome: string): boolean {
-  return varrer(texto).some((i) => i.tipo === "chave" && i.tabela.length === 0 && i.caminho[0] === nome);
-}
-
 const igual = (a: Parte[], b: Parte[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const comecaCom = (a: Parte[], pre: Parte[]) => a.length >= pre.length && pre.every((x, i) => x === a[i]);
 

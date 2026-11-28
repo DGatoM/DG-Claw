@@ -106,6 +106,15 @@ class Host(unittest.TestCase):
             sl.main(["--casa", casa, "--slug", "ana", "--plugins", segredo + "/x"])
         self.assertNotIn("SEGREDO", str(e.exception) + e.exception.como_resolver)
 
+    def test_ferramenta_com_nome_que_a_gravacao_recusaria_nao_e_mostrada(self):
+        casa, arq = self.casa_com({"ferramentasDesligadas": ["sk-fake-SEGREDO123", "Artifact", "*"]})
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(sl.main(["--casa", casa, "--slug", "ana"]), 0)
+        self.assertNotIn("SEGREDO", saida.getvalue())
+        self.assertIn('["Artifact"]', saida.getvalue())
+        self.assertIn("indices 0, 2", saida.getvalue())
+
     def test_pasta_runner_ou_casa_como_link_e_recusada_sem_gravar(self):
         casa, arq = self.casa_com({"pluginsSincronizados": ["agenda"]})
         real = os.path.join(casa, "runner-real")
@@ -117,6 +126,7 @@ class Host(unittest.TestCase):
                 sl.main(["--casa", casa, "--slug", "ana", *args])
             self.assertIn("link simbolico", str(e.exception))
             self.assertIn("nao recrie com dgclaw agente criar", e.exception.como_resolver)
+            self.assertIn("pare o agente", e.exception.como_resolver)
         self.assertEqual(open(arq).read(), antes)
         ligacao = casa + "-link"
         os.symlink(casa, ligacao)

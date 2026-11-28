@@ -39,8 +39,8 @@ def nome_valido(n):
     return isinstance(n, str) and (n == "*" or NOME_OK.fullmatch(n) is not None)
 
 
-COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; afaste-a (mova para outro nome) e recrie o descritor com: "
-                "dgclaw agente criar <slug> --nome \"...\"")
+COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; pare o agente, restaure o descritor de uma copia confiavel e confira "
+                "as permissoes efetivas antes de religa-lo; nao recrie com dgclaw agente criar")
 
 
 def recusar_link_na_casa(casa):
@@ -73,10 +73,15 @@ def ler_json(caminho, o_que):
     try:
         return json.loads(dados.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as e:
-        raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira o arquivo com: jq . {caminho}")
+        raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {caminho} (deve dar 1) e jq -r '.config | type' {caminho} (deve dar object)")
 
 
 NOME_FERRAMENTA = re.compile(r"[A-Za-z]+")   # o runner so desliga nome puro de ferramenta; outro valor nao teria efeito
+
+
+def nome_da_opcao_valido(opcao, n):
+    """A regra de um nome para a chave/opcao: a mesma na gravacao (lista_da_opcao) e na leitura (mostrar)."""
+    return nome_valido(n) and (opcao != "ferramentas" or NOME_FERRAMENTA.fullmatch(n) is not None)
 
 
 def lista_da_opcao(opcao, texto):
@@ -103,8 +108,9 @@ def mostrar(chave, v):
         return "(nao definida)"
     if not isinstance(v, list):
         return f"(malformada: {chave} deveria ser uma lista de nomes, mas e do tipo {type(v).__name__}; valor nao mostrado)"
-    ruins = [str(i) for i, n in enumerate(v) if not nome_valido(n)]
-    texto = json.dumps([n for n in v if nome_valido(n)], ensure_ascii=False)
+    ok = lambda n: nome_da_opcao_valido(OPCOES.get(chave, chave), n)
+    ruins = [str(i) for i, n in enumerate(v) if not ok(n)]
+    texto = json.dumps([n for n in v if ok(n)], ensure_ascii=False)
     if ruins:
         texto += f" (malformada: {chave} deveria ter so nomes validos; itens nos indices {', '.join(ruins)} nao mostrados)"
     return texto
@@ -143,9 +149,9 @@ def gravar(casa, arq_runner, novas, ensaio):
         try:
             runner = json.loads(original.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:
-            raise Falha(f"nao consegui ler {arq_runner} dentro da trava: {e}.", f"confira o arquivo com: jq . {arq_runner}")
+            raise Falha(f"nao consegui ler {arq_runner} dentro da trava: {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {arq_runner} (deve dar 1) e jq -r '.config | type' {arq_runner} (deve dar object)")
         if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
-            raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira com: jq . {arq_runner}")
+            raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
         cfg = runner["config"]
         antes = {k: cfg.get(k) for k in novas}
         for k, v in novas.items():
@@ -183,7 +189,7 @@ def host(a):
     arq_runner = casa / "runner" / "runner.json"
     runner = ler_json(arq_runner, "o descritor do agente")
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
-        raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira com: jq . {arq_runner}")
+        raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
     cfg = runner["config"]
     if not novas:
         print(f"Sessao leve do agente {a.slug}, como esta no runner.json:")
