@@ -135,7 +135,8 @@ Agentes
       plugins sincronizados e ferramentas nativas desligadas). Com opcoes, grava EXATAMENTE as listas que voce
       der e so elas (use "" para lista vazia), mostrando antes e depois (nao guarda copia de seguranca), e NAO reinicia: reinicie quando o agente
       estiver ocioso (dgclaw agente reiniciar <slug>). As listas quem decide e o dono, conversando
-      com o agente sobre o que ele usa; o Admin so grava. No Codex nao se aplica.
+      com o agente sobre o que ele usa; o Admin so grava. Limite: um plugin que a conta sincroniza pela primeira
+      vez so sai depois do proximo reinicio do agente. No Codex nao se aplica.
       Exemplo:  dgclaw agente sessao-leve ana --conectores "Gmail,Google Calendar,Google Drive" --plugins ""
 
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")

@@ -66,6 +66,19 @@ class Host(unittest.TestCase):
         self.assertIn("ferramentasDesligadas: antes (nao definida) -> depois [\"Artifact\"]", texto)
         self.assertEqual(open(arq).read(), antes)
 
+    def test_runner_json_link_ou_fifo_falha_sem_travar(self):
+        casa, arq = self.casa_com({})
+        os.unlink(arq)
+        alvo = os.path.join(casa, "outro.json")
+        with open(alvo, "w") as f:
+            f.write('{"config": {}}')
+        for preparar in (lambda: os.symlink(alvo, arq), lambda: os.mkfifo(arq)):
+            preparar()
+            for args in ([], ["--plugins", "x", "--ensaio"], ["--plugins", "x"]):
+                with self.assertRaises(sl.Falha):
+                    sl.main(["--casa", casa, "--slug", "ana", *args])
+            os.unlink(arq)
+
 
 if __name__ == "__main__":
     unittest.main()

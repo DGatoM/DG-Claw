@@ -5,10 +5,9 @@
 //   ferramentasDesligadas ferramentas nativas tiradas do contexto (nome puro, ex.: "Artifact")
 // Só o motor Claude usa isto: o Codex não tem conectores do claude.ai nem plugins sincronizados.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
-import { arquivoClaudeJson } from "../provedores/claude.js";
+import { arquivoClaudeJson, configDirDoClaude } from "../provedores/claude.js";
 import { raizDoPlugin } from "../provedores/codex-hooks.js";
 
 const PREFIXO = "claude.ai ";
@@ -46,16 +45,6 @@ function listaDe(valor: unknown, chave: string, area: string): string[] | null {
     return null;
   }
   return (valor as string[]).map((x) => x.trim()).filter(Boolean);
-}
-
-export function pastaDeConfiguracaoDoClaude(envExtra?: Record<string, unknown>): string {
-  // Só texto vale: o ambiente do spawn rejeita outros tipos, e este caminho tem que concordar com ele.
-  const dele = envExtra?.CLAUDE_CONFIG_DIR;
-  return (
-    (typeof dele === "string" ? dele.trim() : "") ||
-    process.env.CLAUDE_CONFIG_DIR?.trim() ||
-    path.join(os.homedir(), ".claude")
-  );
 }
 
 type LeituraJson =
@@ -241,7 +230,7 @@ export function pluginsSincronizadosExistentes(configDir: string, area: string):
 }
 
 /** Calcula o que entra no settings. Nada é gravado em disco aqui. */
-export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: string): AjustesLeves {
+export function ajustesDeSessaoLeve(cfg: ConfigLeve, area: string): AjustesLeves {
   const r: AjustesLeves = { deny: [] };
 
   const conectores = listaDe(cfg.conectoresClaudeAi, "conectoresClaudeAi", area);
@@ -268,7 +257,7 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
   if (plugins && !plugins.includes("*")) {
     const fica = new Set(plugins);
     const off: Record<string, false> = {};
-    for (const nome of pluginsSincronizadosExistentes(configDir, area)) {
+    for (const nome of pluginsSincronizadosExistentes(configDirDoClaude({ env: ambienteDoClaudeJson(cfg.envExtra) }), area)) {
       if (!fica.has(nome)) off[`${nome}@synced`] = false;
     }
     if (Object.keys(off).length) r.enabledPlugins = off;

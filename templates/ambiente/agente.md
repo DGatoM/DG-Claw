@@ -84,7 +84,7 @@ Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `c
 de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar).
 
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
-`~/referencias`.
+`/opt/dgclaw/app/docs/AGENTE-REFERENCIA.md`.
 
 ### O que mais você tem, e onde ler
 

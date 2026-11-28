@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Sessão do agente mais leve: instruções enxutas, ferramentas desligadas por agente e manutenção noturna.** A sessão do
+**Sessão do agente mais leve: instruções enxutas, ferramentas desligadas por agente.** A sessão do
 agente voltava muito pesada da compactação, porque o que é carregado sempre (identidade, `CLAUDE.md`, `MEMORY.md` e
 working-memory) passava de 70 mil caracteres, com a mesma regra repetida em mais de um arquivo. As instruções de
 plataforma (`templates/ambiente/agente.md`), as do workspace (`CLAUDE.md` e `AGENTS.md`, geradas da mesma fonte) e o
@@ -23,7 +23,7 @@ agente sobre o que ele usa. Uma opção repetida recusa a operação inteira, e 
 já está gravado. Um agente novo nasce com Gmail, Google Calendar
 e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
 mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
-resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`).
+resumo objetivo e o tamanho da working-memory tem um teto-meta configurável (`DGCLAW_WM_MAX_BYTES`; as seções protegidas são preservadas mesmo que o arquivo passe um pouco do valor).
 
 ### Como atualizar (sessão do agente mais leve)
 

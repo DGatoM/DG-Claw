@@ -12,7 +12,7 @@ import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { spawn, subir } from "./ciclo.js";
-import { ajustesDeSessaoLeve, caminhoDoResumoDeCompactacao, pastaDeConfiguracaoDoClaude } from "./sessao-leve.js";
+import { ajustesDeSessaoLeve, caminhoDoResumoDeCompactacao } from "./sessao-leve.js";
 
 export function montarAmbienteBase(s: Sessao, escolha: Escolha, catalogo: Catalogo): ResultadoDoAmbiente {
   const cfg = s.descritor.config;
@@ -285,7 +285,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     if (s.motor.provedor === "claude") {
       // A sessão leve é opcional: um erro aqui vira aviso e não derruba o settings (as regras de permissão seguem).
       try {
-        const leve = ajustesDeSessaoLeve(cfg, pastaDeConfiguracaoDoClaude(cfg.envExtra), s.a("sessao-leve"));
+        const leve = ajustesDeSessaoLeve(cfg, s.a("sessao-leve"));
         for (const f of leve.deny) if (!deny.includes(f)) deny.push(f);
         if (leve.deniedMcpServers) settings.deniedMcpServers = leve.deniedMcpServers;
         if (leve.disableClaudeAiConnectors) settings.disableClaudeAiConnectors = true;

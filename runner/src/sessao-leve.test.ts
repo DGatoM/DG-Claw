@@ -280,3 +280,21 @@ test("sem CLAUDE_CONFIG_DIR: o histórico de conectores vem de $HOME/.claude.jso
     process.env.CLAUDE_CONFIG_DIR = dirGuardado;
   }
 });
+
+test("lista parcial de plugins com envExtra.HOME diferente do HOME do processo: a varredura usa a casa do agente", () => {
+  const dirGuardado = process.env.CLAUDE_CONFIG_DIR;
+  const outraCasa = fs.mkdtempSync(path.join(amb.estado, "outra-casa-"));
+  const pasta = path.join(outraCasa, ".claude", "plugins", "synced", "bucket-h", "so-aqui", ".claude-plugin");
+  try {
+    fs.mkdirSync(pasta, { recursive: true });
+    fs.writeFileSync(path.join(pasta, "plugin.json"), JSON.stringify({ name: "so-aqui" }));
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const st = settingsCom({ pluginsSincronizados: ["design"], envExtra: { HOME: outraCasa } });
+    assert.equal(st.enabledPlugins["so-aqui@synced"], false);
+    assert.equal(st.enabledPlugins["brand-voice@synced"], undefined, "os plugins da casa do runner não entram");
+  } finally {
+    if (dirGuardado === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = dirGuardado;
+    fs.rmSync(outraCasa, { recursive: true, force: true });
+  }
+});

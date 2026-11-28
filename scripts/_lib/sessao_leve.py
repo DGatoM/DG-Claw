@@ -39,13 +39,27 @@ def nome_valido(n):
     return isinstance(n, str) and (n == "*" or NOME_OK.fullmatch(n) is not None)
 
 
-def ler_json(caminho, o_que):
+def ler_arquivo_comum(caminho, o_que):
+    """Abre sem seguir link e sem esperar escritor (FIFO), confere que e arquivo comum e so entao le. Devolve (bytes, fstat)."""
     try:
-        with open(caminho, encoding="utf-8") as f:
-            return json.load(f)
+        fd = os.open(str(caminho), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
         raise Falha(f"nao achei {caminho} ({o_que}).", "confira se o agente existe e foi criado: dgclaw agente listar")
-    except (OSError, ValueError) as e:
+    except OSError as e:
+        raise Falha(f"nao consegui abrir {caminho} ({o_que}): {e.strerror}.",
+                    "se for um link, apague-o e rode: dgclaw agente reparar <slug>; senao confira a permissao e rode como root")
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise Falha(f"{caminho} nao e um arquivo comum ({o_que}); nao leio nem gravo nele.", "rode: dgclaw agente reparar <slug>")
+        return f.read(), st
+
+
+def ler_json(caminho, o_que):
+    dados, _ = ler_arquivo_comum(caminho, o_que)
+    try:
+        return json.loads(dados.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
         raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira o arquivo com: jq . {caminho}")
 
 
@@ -98,16 +112,7 @@ def gravar(casa, arq_runner, novas, ensaio):
     trava = abrir_trava(casa)
     tmp = None
     try:
-        try:
-            fd = os.open(str(arq_runner), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        except OSError as e:
-            raise Falha(f"nao consegui abrir {arq_runner}: {e.strerror}.",
-                        "se for um link, apague-o e rode: dgclaw agente reparar <slug>; senao confira a permissao e rode como root")
-        with os.fdopen(fd, "rb") as f:
-            st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                raise Falha(f"{arq_runner} nao e um arquivo comum; nao gravo nele.", "rode: dgclaw agente reparar <slug>")
-            original = f.read()
+        original, st = ler_arquivo_comum(arq_runner, "o descritor do agente")
         try:
             runner = json.loads(original.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as e:

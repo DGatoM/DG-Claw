@@ -50,6 +50,7 @@ NADA SE PERDE
     o texto fora.
 
 TETO DE TAMANHO: 9000 bytes (antes 6500); ajustavel por DGCLAW_WM_MAX_BYTES (inteiro >= 3000)
+  O valor e uma meta: as secoes protegidas sao preservadas mesmo que o arquivo passe um pouco dele.
   As quatro secoes novas tem teto proprio (somam no maximo ~5,6 KB, tipicamente ~2,5 KB).
   O arquivo entra no contexto no inicio da sessao e depois de cada compactacao, nao a cada
   mensagem, e fica em cache; 9 KB sao ~2.300 tokens. Subir o teto foi o preco de as quatro
