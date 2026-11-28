@@ -25,7 +25,30 @@
     return '/mesa?a=' + encodeURIComponent(String(slug == null ? '' : slug));
   }
 
-  if (!raiz.document) return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia };
+  /* O quadro só carrega se o módulo do sigilo carregou (sigiloPronto) E diz que está desligado. Sem o módulo, na dúvida, não carrega. */
+  function podeCarregarQuadro(e) {
+    return !!(e && e.aberta && e.cabe && e.sigiloPronto && !e.sigiloLigado);
+  }
+  /* A /mesa do quadro caiu no login (sessão expirada): quem deve ir ao login é a janela principal. */
+  function deveSubirLogin(pathname) {
+    return /^\/login(\/|$)/.test(String(pathname || ''));
+  }
+  function urlLoginDaConversa(pathname, search) {
+    const p = String(pathname || '/');
+    return '/login?next=' + encodeURIComponent((p.startsWith('/') && !p.startsWith('//') ? p : '/') + String(search || ''));
+  }
+  /* valores: o que a pessoa digitou (campos de formulário da Mesa que mudaram do valor original). */
+  function temRascunho(valores) {
+    return Array.isArray(valores) && valores.some(v => String(v == null ? '' : v).trim() !== '');
+  }
+  /* Descarrega o quadro? Sigilo ligado ou ausente sempre (segurança vence rascunho); fora de cena só se não houver rascunho. */
+  function deveDescarregar(e) {
+    if (!e.sigiloPronto || e.sigiloLigado) return true;
+    if (e.aberta && e.cabe) return false;
+    return !e.rascunho;
+  }
+
+  if (!raiz.document) return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar };
 
   const $ = id => raiz.document.getElementById(id);
   let slugAtual = '', painel = null, quadro = null, mq = null, aberta = false, iniciada = false;
@@ -55,11 +78,36 @@
     const col = $('chat') ? $('chat').clientWidth : 0;
     corpo.classList.toggle('col-estreita', aberta && cabe() && col > 0 && col < 700);
     if (!quadro) return;
-    /* Só carrega com o painel à vista e sem o modo sigilo (body.sigilo, posto pelo sigilo.js). Fechado, fora da faixa
-       de largura ou com o sigilo ligado, o quadro é descarregado: a /mesa não fica consultando em segundo plano. */
-    const deveCarregar = aberta && cabe() && !corpo.classList.contains('sigilo');
-    if (deveCarregar) { if (!quadro.getAttribute('src')) quadro.setAttribute('src', urlQuadro(slugAtual)); }
-    else if (quadro.getAttribute('src')) { quadro.setAttribute('src', 'about:blank'); quadro.removeAttribute('src'); }
+    /* Só carrega com o painel à vista e com o sigilo carregado e desligado. Fora de cena o quadro é descarregado (a /mesa não
+       fica consultando em segundo plano), exceto se houver texto digitado num formulário da Mesa: aí só fica escondido. */
+    const sig = raiz.DGSigilo;
+    const sigiloPronto = !!sig && typeof sig.ligado === 'function';
+    const sigiloLigado = corpo.classList.contains('sigilo') || (sigiloPronto && sig.ligado() === true);
+    corpo.classList.toggle('mesa-lado-sem-sigilo', !sigiloPronto && !sigiloLigado);
+    const estado = { aberta, cabe: cabe(), sigiloPronto, sigiloLigado };
+    if (podeCarregarQuadro(estado)) { if (!quadro.getAttribute('src')) quadro.setAttribute('src', urlQuadro(slugAtual)); }
+    else if (quadro.getAttribute('src') && deveDescarregar(Object.assign({ rascunho: temRascunho(valoresDigitados()) }, estado))) {
+      quadro.setAttribute('src', 'about:blank'); quadro.removeAttribute('src');
+    }
+  }
+
+  /* O que foi digitado nos formulários da Mesa (mesmo domínio): campos que mudaram do valor original. */
+  function valoresDigitados() {
+    try {
+      const d = quadro && quadro.contentDocument;
+      if (!d || !quadro.getAttribute('src')) return [];
+      return Array.from(d.querySelectorAll('form input, form textarea'))
+        .filter(c => !['hidden', 'checkbox', 'radio', 'button', 'submit'].includes(c.type) && c.value !== c.defaultValue)
+        .map(c => c.value);
+    } catch (e) { console.warn('mesa: não consegui conferir se há texto digitado na Mesa (descarrego o quadro normalmente):', e.message); return []; }
+  }
+
+  /* Sessão expirada: a /mesa do quadro redireciona para o login. Quem vai ao login é a janela principal. */
+  function aoCarregarQuadro() {
+    try {
+      const l = quadro.contentWindow.location;
+      if (deveSubirLogin(l.pathname)) raiz.location.href = urlLoginDaConversa(raiz.location.pathname, raiz.location.search);
+    } catch (e) { console.warn('mesa: não consegui ver a página do quadro da Mesa (sigo sem checar o login):', e.message); }
   }
 
   function abre(sim, foco) {
@@ -91,6 +139,7 @@
     mq = raiz.matchMedia(CONSULTA);
     const cheia = $('mesaLadoAbrir');
     if (cheia) cheia.setAttribute('href', urlTelaCheia(slugAtual));
+    quadro.addEventListener('load', aoCarregarQuadro);
     $('mesaLadoFecha').addEventListener('click', () => abre(false, true));
     painel.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !raiz.document.getElementById('tourCaixa')) { ev.stopPropagation(); abre(false, true); } });
     const btn = $('btnMesa');
@@ -110,5 +159,8 @@
   /* Para a visita guiada: o painel está à vista agora? */
   const visivel = () => !!painel && aberta && cabe();
 
-  return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, inicia, visivel };
+  /* Para o Esc de dentro do quadro (mesa-embutida.js): fecha o painel e devolve o foco ao botão Mesa. */
+  const fecha = () => abre(false, true);
+
+  return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar, inicia, visivel, fecha };
 });

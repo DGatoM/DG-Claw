@@ -19,8 +19,9 @@
 
 /* Modo sigilo (body.sigilo): a tampa cobre o quadro desde a primeira pintura; o JS também descarrega o quadro */
 .mlado-tampa{display:none;margin:0;padding:24px 18px;font-size:14px;line-height:1.45;color:var(--muted);text-align:center}
-body.sigilo .mlado-tampa{display:block}
-body.sigilo .mlado-quadro{display:none}
+body.sigilo .mlado-tampa:not(.mlado-tampa-ausente){display:block}
+body.mesa-lado-sem-sigilo:not(.sigilo) .mlado-tampa-ausente{display:block}
+body.sigilo .mlado-quadro,body.mesa-lado-sem-sigilo .mlado-quadro{display:none}
 
 @media (min-width:720px) and (min-height:480px){
   body.mesa-lado-aberta{--lado-w:clamp(300px,32vw,420px);padding-right:var(--lado-w)}

@@ -53,8 +53,8 @@ test('conversa.html carrega o painel, o quadro nasce sem src e o colaborador fic
 
 test('modo sigilo: a tampa cobre o quadro por CSS (body.sigilo) e o JS não carrega nem mantém o quadro', () => {
   const css = pub('mesa-lado.css');
-  assert.match(css, /body\.sigilo \.mlado-tampa\{display:block\}/);
-  assert.match(css, /body\.sigilo \.mlado-quadro\{display:none\}/);
+  assert.match(css, /body\.sigilo \.mlado-tampa:not\(\.mlado-tampa-ausente\)\{display:block\}/);
+  assert.match(css, /body\.sigilo \.mlado-quadro,body\.mesa-lado-sem-sigilo \.mlado-quadro\{display:none\}/);
   assert.match(pub('conversa.html'), /A Mesa fica escondida enquanto o modo sigilo está ligado\./);
   const js = pub('mesa-lado.js');
   assert.match(js, /classList\.contains\('sigilo'\)/, 'não monta o src com o sigilo ligado (reabertura automática)');
@@ -75,4 +75,38 @@ test('login embutido volta para a página de cima, não para a /mesa', () => {
 test('cabeçalho compacto pela largura da coluna: classe col-estreita só com a Mesa à vista', () => {
   assert.match(pub('mesa-lado.js'), /toggle\('col-estreita', aberta && cabe\(\) && col > 0 && col < 700\)/);
   assert.match(pub('mesa-lado.css'), /body\.col-estreita header\{flex-wrap:wrap/);
+});
+
+test('sigilo ausente ou ligado: o quadro não carrega; só carrega com o sigilo pronto e desligado', () => {
+  const base = { aberta: true, cabe: true };
+  assert.equal(MesaLado.podeCarregarQuadro({ ...base, sigiloPronto: false, sigiloLigado: false }), false, 'sem o módulo, não carrega');
+  assert.equal(MesaLado.podeCarregarQuadro({ ...base, sigiloPronto: true, sigiloLigado: true }), false);
+  assert.equal(MesaLado.podeCarregarQuadro({ ...base, sigiloPronto: true, sigiloLigado: false }), true);
+  assert.equal(MesaLado.podeCarregarQuadro({ aberta: false, cabe: true, sigiloPronto: true, sigiloLigado: false }), false);
+  assert.match(pub('conversa.html'), /o modo sigilo não carregou/);
+});
+
+test('o login dentro do quadro sobe para a janela principal', () => {
+  assert.equal(MesaLado.deveSubirLogin('/login'), true);
+  assert.equal(MesaLado.deveSubirLogin('/login/'), true);
+  assert.equal(MesaLado.deveSubirLogin('/mesa'), false);
+  assert.equal(MesaLado.deveSubirLogin('/loginx'), false);
+  assert.equal(MesaLado.urlLoginDaConversa('/a/luna', '?q=1'), '/login?next=' + encodeURIComponent('/a/luna?q=1'));
+});
+
+test('rascunho na Mesa: dobrar não descarrega; sigilo ou ausência descarregam sempre', () => {
+  assert.equal(MesaLado.temRascunho(['', '  ']), false);
+  assert.equal(MesaLado.temRascunho(['', 'meu texto']), true);
+  const ok = { sigiloPronto: true, sigiloLigado: false };
+  assert.equal(MesaLado.deveDescarregar({ ...ok, aberta: true, cabe: false, rascunho: true }), false);
+  assert.equal(MesaLado.deveDescarregar({ ...ok, aberta: false, cabe: true, rascunho: true }), false, 'fechar com rascunho só esconde');
+  assert.equal(MesaLado.deveDescarregar({ ...ok, aberta: false, cabe: true, rascunho: false }), true);
+  assert.equal(MesaLado.deveDescarregar({ sigiloPronto: true, sigiloLigado: true, aberta: true, cabe: true, rascunho: true }), true);
+  assert.equal(MesaLado.deveDescarregar({ sigiloPronto: false, sigiloLigado: false, aberta: false, cabe: true, rascunho: true }), true);
+});
+
+test('título do quadro e Esc de dentro do quadro', () => {
+  assert.match(pub('conversa.html'), /title="Mesa de tarefas de todos os agentes"/);
+  assert.match(pub('mesa-embutida.js'), /window\.parent\.DGMesaLado\.fecha\(\)/);
+  assert.match(pub('mesa-lado.js'), /const fecha = \(\) => abre\(false, true\)/);
 });

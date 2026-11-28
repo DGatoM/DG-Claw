@@ -44,5 +44,16 @@
     raiz.location.href = url;
   }
 
+  /* Esc dentro do quadro fecha o painel (o foco do teclado está na Mesa, não na conversa). Não age se a visita guiada, um
+     diálogo ou um formulário aberto da Mesa já estiver tratando o Esc. */
+  if (embutida && raiz.document) {
+    raiz.document.addEventListener('keydown', ev => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (raiz.document.getElementById('tourCaixa') || raiz.document.querySelector('dialog[open], form.mz-form')) return;
+      try { raiz.window.parent.DGMesaLado.fecha(); }
+      catch (e) { console.warn('mesa: não consegui fechar o painel da Mesa pelo Esc:', e.message); }
+    });
+  }
+
   return { ehEmbutida, urlLoginDeCima, navega, embutida };
 });
