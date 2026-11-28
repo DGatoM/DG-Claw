@@ -317,7 +317,9 @@ maiúsculas, separados por dois-pontos). Confira cada valor por esse formato. Nu
 monte o arquivo inteiro de novo a cada mudança, inclusive para acrescentar a chave da Google Play ou retirar uma chave
 vazada, e não aceite arquivo pronto colado na conversa. Monte o JSON compacto com `JSON.stringify` (sem espaços), no
 formato de `docs/APP-ANDROID.md`, num arquivo novo em `/etc/dgclaw/app-android/` criado como root (pasta 755,
-arquivo 644) e troque o antigo com `mv`. Para conferir, não leia a resposta pública: rode
-`curl -s --max-filesize 65536 -o /tmp/assetlinks-publicado.json -w '%{http_code}' https://<domínio>/.well-known/assetlinks.json`,
-exija `200` e compare com `cmp /tmp/assetlinks-publicado.json /etc/dgclaw/app-android/assetlinks.json`. Diga ao dono só
-se bateu ou não.
+arquivo 644) e troque o antigo com `mv`. Para retirar a última chave, apague o arquivo: o endereço passa a responder
+`404`, que é o estado certo sem app. Para conferir, não leia a resposta pública: crie uma pasta privada com
+`d=$(mktemp -d)`, rode `curl -s --max-filesize 65536 -o "$d/publicado.json" -w '%{http_code}' https://<domínio>/.well-known/assetlinks.json`,
+exija que o `curl` termine sem erro e devolva `200` (ou `404`, quando você apagou o arquivo), compare com
+`cmp "$d/publicado.json" /etc/dgclaw/app-android/assetlinks.json` e apague a pasta com `rm -r "$d"`. Diga ao dono só se
+bateu ou não.

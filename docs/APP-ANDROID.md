@@ -119,9 +119,11 @@ Você só precisa gerar um APK novo se mudar o nome, o ícone ou as cores. Para 
 mesma chave, rode `bubblewrap update` (ele aumenta o número da versão) e depois `bubblewrap build`. Instale o novo APK
 por cima do antigo; os dados não se perdem, porque a chave é a mesma.
 
-**Trocou de domínio?** O `bubblewrap update` reaproveita o domínio antigo guardado no `twa-manifest.json` da pasta.
-Nesse caso, comece uma pasta nova com `bubblewrap init --manifest https://novodominio/manifest.webmanifest`, ligue o
-selo no domínio novo e confira, antes de distribuir, que o app abre o endereço novo.
+**Trocou de domínio?** Use a mesma pasta e a mesma chave, para o app instalado aceitar a atualização. No
+`twa-manifest.json` da pasta, troque o domínio antigo pelo novo em `host` e em todas as URLs, mantendo o `packageId`.
+Ligue o selo no domínio novo, rode `bubblewrap update` (a versão sobe sozinha) e `bubblewrap build`, instale o APK novo
+**por cima do antigo** num celular e confira que ele abre o endereço novo. Só depois disso desligue o domínio antigo:
+quem ficar com ele poderia mostrar uma tela de login falsa a quem ainda usa o app velho.
 
 ## Tela dobrável
 
