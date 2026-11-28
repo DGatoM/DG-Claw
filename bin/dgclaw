@@ -1288,6 +1288,8 @@ registrar_agente() {
 _criar_ao_sair() {
     local rc=$?
     [ "$rc" -eq 0 ] && return 0
+    # 78: descritor do agente existente e link (lib/restricoes.sh); a orientacao dela ja diz para NAO rodar criar de novo.
+    [ "$rc" -eq 78 ] && return 0
     {
         printf '\nO agente %s NAO ficou pronto (parou em: %s).\n' "$C_SLUG" "${C_ETAPA:-validacao}"
         printf 'O que ficou criado ate aqui:\n'

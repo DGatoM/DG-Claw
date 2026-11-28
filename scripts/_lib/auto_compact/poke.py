@@ -188,7 +188,12 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     sozinha e a gente avisa em vez de fingir que deu certo."""
     if not path:
         return 1
-    caminho = re.sub(r"([^A-Za-z0-9_./-])", r"\\\1", str(path))  # sem aspas simples (DGCLAW_INJECT_CMD)
+    caminho = str(path)
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", caminho):
+        # O recado vira um comando de terminal: so caminho simples, sem escapar nada.
+        log("poke de retomada NAO enviado: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / -; "
+            "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+        return 1
     texto = envelope_poke(f"[retomada-poscompact] rode cat -- {caminho} no terminal e execute o que ele pede (sem terminal, abra o arquivo)", transcript, workspace)
     rc = inject_text(slug, channel, texto, dry_run)
     if rc == 0:

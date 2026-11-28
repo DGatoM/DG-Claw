@@ -565,8 +565,9 @@ _aplicar_restricoes_sem_trava() {
     # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
     # sob a mesma trava em que o descritor e publicado.
     if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
-        falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
-            "pare o agente, restaure o descritor de uma copia confiavel e confira as permissoes efetivas antes de religa-lo; depois rode de novo: dgclaw agente criar $slug --nome \"...\""
+        # exit 78: o `agente criar` reconhece este caso e nao sugere "rode de novo" (criar recria o descritor com o padrao).
+        ( falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
+            "restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
     fi
     if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
         # shellcheck disable=SC2016 # os $ sao variaveis do jq

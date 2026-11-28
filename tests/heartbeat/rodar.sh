@@ -131,5 +131,17 @@ batida; igual "estado corrompido: injeta" 3 "$N"
 tem "o log explica o estado corrompido" "ilegivel ou fora do formato" "$(cat "$LOG")"
 if grep -qE '^[0-9a-f]{64} [0-9]+$' "$STATE"; then ok "o estado volta ao formato certo"; else mal "o estado volta ao formato certo ($(cat "$STATE"))"; fi
 
+echo "heartbeat: caminho com caractere fora de [A-Za-z0-9_./-] nao vira poke"
+WS2="$TMP/ws com espaco"
+mkdir -p "$WS2/.dgclaw/logs"
+sed "s#$WS#$WS2#" "$WS/.dgclaw/config.sh" >"$WS2/.dgclaw/config.sh"
+cp "$WS/working-memory.md" "$WS2/working-memory.md"
+: >"$INJ"; echo 0 >"$RCF"
+env DGCLAW_PLUGIN_ROOT="$PLUGIN" bash "$SCRIPT" "$WS2/.dgclaw/config.sh" >/dev/null 2>&1; RC2=$?
+igual "caminho nao simples: sai com erro" 1 "$RC2"
+igual "caminho nao simples: nao injeta" 0 "$(wc -l <"$INJ" | tr -d ' ')"
+tem "o log diz o motivo" "caractere fora de letras" "$(cat "$WS2/.dgclaw/logs/heartbeat.log")"
+if grep -qF "$WS2" "$WS2/.dgclaw/logs/heartbeat.log"; then mal "o log nao imprime o caminho"; else ok "o log nao imprime o caminho"; fi
+
 printf '\n%s testes, %s falhas\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]

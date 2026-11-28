@@ -11,6 +11,7 @@ listas. Nao le nada da casa do agente alem do runner.json.
 So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicada na tela.
 """
 import argparse
+import decimal
 import fcntl
 import json
 import os
@@ -39,8 +40,9 @@ def nome_valido(n):
     return isinstance(n, str) and (n == "*" or NOME_OK.fullmatch(n) is not None)
 
 
-COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; pare o agente, restaure o descritor de uma copia confiavel e confira "
-                "as permissoes efetivas antes de religa-lo; nao recrie com dgclaw agente criar")
+COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; pare o agente, restaure o descritor de uma copia confiavel, confira as "
+                "restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar <slug>); nao rode dgclaw "
+                "agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)")
 
 
 def recusar_link_na_casa(casa):
@@ -48,7 +50,7 @@ def recusar_link_na_casa(casa):
     for pasta in (str(casa), os.path.join(str(casa), "runner")):
         if os.path.islink(pasta):
             raise Falha(f"{pasta} e um link simbolico; nao leio nem gravo o runner.json atras dele.",
-                        f"pare o agente, restaure a pasta de uma copia confiavel (incluindo as restricoes) e confira as permissoes efetivas antes de religa-lo; nao recrie com dgclaw agente criar. Confira com: ls -ld {pasta}")
+                        f"pare o agente, restaure a pasta de uma copia confiavel (incluindo as restricoes), confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente reiniciar <slug>); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados). Confira com: ls -ld {pasta}")
 
 
 def ler_arquivo_comum(caminho, o_que):
@@ -164,6 +166,15 @@ def gravar(casa, arq_runner, novas, ensaio):
             texto = json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         except ValueError:
             raise Falha("o runner.json tem um numero que nao cabe em JSON valido depois de lido (ex.: 1e309); nao gravei.",
+                        f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
+        # Fora das tres chaves nada pode mudar de valor: o leitor padrao arredonda numeros (1e-400, inteiros em float grandes).
+        def sem_chaves(txt):
+            d = json.loads(txt, parse_float=decimal.Decimal, parse_int=int)
+            for k in CHAVES:
+                d["config"].pop(k, None)
+            return d
+        if sem_chaves(original.decode("utf-8")) != sem_chaves(texto):
+            raise Falha("gravar mudaria um numero de outro campo do runner.json (precisao que o leitor nao preserva); nao gravei.",
                         f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
         modo = st.st_mode & 0o7777
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))

@@ -97,6 +97,27 @@ class Host(unittest.TestCase):
         self.assertIn("nao gravei", str(cm.exception))
         self.assertEqual(open(arq).read(), antes)
 
+    def test_campo_alheio_que_perderia_precisao_recusa_sem_gravar(self):
+        for campo in ('"x": 1e-400', '"y": 123456789012345678.0'):
+            casa, arq = self.casa_com({})
+            with open(arq, "w") as f:
+                f.write('{"config": {}, %s}' % campo)
+            antes = open(arq).read()
+            with self.assertRaises(sl.Falha) as cm:
+                sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+            self.assertIn("mudaria um numero de outro campo", str(cm.exception))
+            self.assertNotIn(campo.split(": ")[1], str(cm.exception) + cm.exception.como_resolver)
+            self.assertEqual(open(arq).read(), antes)
+
+    def test_campo_alheio_comum_grava_normalmente(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {}, "z": 1.5}')
+        sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        d = json.load(open(arq))
+        self.assertEqual(d["z"], 1.5)
+        self.assertEqual(d["config"]["pluginsSincronizados"], ["agenda"])
+
     def test_runner_json_socket_usa_a_orientacao_de_restaurar(self):
         import socket
         casa, arq = self.casa_com({})
@@ -147,7 +168,7 @@ class Host(unittest.TestCase):
             with self.assertRaises(sl.Falha) as e:
                 sl.main(["--casa", casa, "--slug", "ana", *args])
             self.assertIn("link simbolico", str(e.exception))
-            self.assertIn("nao recrie com dgclaw agente criar", e.exception.como_resolver)
+            self.assertIn("nao rode dgclaw agente criar de novo", e.exception.como_resolver)
             self.assertIn("pare o agente", e.exception.como_resolver)
         self.assertEqual(open(arq).read(), antes)
         ligacao = casa + "-link"

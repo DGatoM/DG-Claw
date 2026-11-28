@@ -213,6 +213,15 @@ nega "criar de novo com .dgclaw em link nao sai com 0" test "$?" = 0
 afirma "explica o link e o que fazer" grep -q "nao gravo como root fora da casa" "$TMP/saida.txt"
 igual "nada foi gravado fora da casa" "" "$(ls -A "$TMP/fora-bia")"
 rm "$HB/.dgclaw" && mv "$TMP/dgclaw-bia-guardada" "$HB/.dgclaw"
+# runner.json trocado por link: a orientacao manda restaurar e religar, nunca rodar criar de novo.
+criar_agente cida --nome "Cida"
+RJC="$LIB/agentes/cida/runner/runner.json"
+mv "$RJC" "$TMP/runner-cida-guardado.json" && ln -s "$TMP/runner-cida-guardado.json" "$RJC"
+criar_agente cida --nome "Cida"
+nega "criar de novo com runner.json em link nao sai com 0" test "$?" = 0
+afirma "manda restaurar e religar com agente reiniciar" grep -q "dgclaw agente reiniciar cida" "$TMP/saida.txt"
+nega "nao sugere criar de novo" grep -qE "Para continuar de onde parou|rode de novo" "$TMP/saida.txt"
+rm "$RJC" && mv "$TMP/runner-cida-guardado.json" "$RJC"
 # Arquivo trocado por link: o chown dele daria ao agente a posse do alvo.
 printf 'alvo do servidor\n' >"$TMP/alvo-bia"
 rm -f "$HB/.dgclaw/logs/permissoes.log"

@@ -475,18 +475,25 @@ class FilaParadaNoWatchdog(unittest.TestCase):
 
 
 class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
-    def test_caminho_com_espaco_sai_escapado_sem_aspas_simples(self):
-        import shlex
+    def test_caminho_simples_vai_literal_no_recado(self):
         from auto_compact import poke
-        caminho = "/tmp/dir com espaco/poke $x.md"
         vistos = []
         with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, t, d: vistos.append(t) or 0), \
              mock.patch.object(poke, "log"):
-            poke.send_resume_poke("teste", "bunker", caminho, False)
-        texto = vistos[0]
-        self.assertNotIn("'", texto)
-        resto = texto.split("cat -- ", 1)[1].split(" no terminal", 1)[0]
-        self.assertEqual(shlex.split(resto), [caminho])
+            rc = poke.send_resume_poke("teste", "bunker", "/tmp/dir-simples/poke_1.md", False)
+        self.assertEqual(rc, 0)
+        self.assertIn("rode cat -- /tmp/dir-simples/poke_1.md no terminal", vistos[0])
+
+    def test_caminho_com_espaco_aspa_ou_quebra_de_linha_nao_envia(self):
+        from auto_compact import poke
+        for caminho in ("/tmp/dir com espaco/poke.md", "/tmp/it's/poke.md", "/tmp/a\nb/poke.md"):
+            with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
+                 mock.patch.object(poke, "rodar_comando_de_host") as host:
+                rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+            self.assertEqual(rc, 1, caminho)
+            inj.assert_not_called()
+            host.assert_not_called()
+            self.assertNotIn(caminho, " ".join(str(c) for c in lg.call_args_list))
 
 
 if __name__ == "__main__":
