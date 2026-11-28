@@ -561,6 +561,18 @@ _aplicar_restricoes_sem_trava() {
 
     # --- monta o runner.json novo (na memoria) ---
     if [ "$runner_novo" = 0 ] && [ -f "$rj" ]; then base="$(cat "$rj")"; fi
+    # Repetir `agente criar` num descritor que ja existe nao devolve os padroes da sessao leve: as tres chaves
+    # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
+    # sob a mesma trava em que o descritor e publicado.
+    if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
+        # shellcheck disable=SC2016 # os $ sao variaveis do jq
+        base="$(jq -c --slurpfile atual "$rj" '
+            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
+            | ($atual[0].config // {}) as $velho
+            | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
+            || falha "o runner.json $rj do agente $slug nao e um JSON valido; nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira com: jq . $rj (corrija o JSON, ou se nao houver nada seu nele apague o arquivo) e rode de novo: dgclaw agente criar $slug --nome \"...\""
+    fi
     if [ -z "$base" ]; then
         if [ "$deny_json" != '[]' ]; then
             falha "nao achei $rj, entao nao consigo aplicar as restricoes do agente $slug." \

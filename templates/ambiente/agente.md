@@ -79,8 +79,10 @@ em si quem atualiza é o Admin.
 **Conectores e ferramentas desligados.** Os conectores do claude.ai, os plugins sincronizados do claude.ai e
 algumas ferramentas nativas (Artifact, SendFeedback, ReportFindings, ScheduleWakeup) podem estar desligados
 em você para a sessão ficar leve. Se {{DONO}} pedir um conector que não aparece, explique isso e peça ao
-Admin para liberar (`dgclaw agente sessao-leve {{SLUG}}` mostra o que está ligado; a liberação é por agente,
-no `runner.json`, nas chaves `conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas`).
+Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `conectoresClaudeAi`,
+`pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, rode
+`python3 -I /opt/dgclaw/app/scripts/_lib/sessao_leve.py relatorio --raiz ~`, mostre o resultado a ele e diga que
+ele pede ao Admin o comando sugerido no fim.
 
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
 `~/referencias`. A reflexão noturna mede o tamanho dos arquivos de instrução (`CLAUDE.md`/`AGENTS.md`,

@@ -157,7 +157,7 @@ test("plugin.json com nome de pasta de quebra de linha e conteúdo inválido: o 
   const manifesto = path.join(amb.claudeDir, "plugins", "synced", "bucket-c", pasta, ".claude-plugin", "plugin.json");
   fs.writeFileSync(manifesto, "{segredo-no-manifesto");
   try {
-    settingsCom({ pluginsSincronizados: [] });
+    settingsCom({ pluginsSincronizados: ["design"] });
     const log = lerTexto(amb.logDoRunner);
     assert.ok(!log.includes("segredo-no-manifesto"));
     assert.ok(!log.includes("\nLINHA-FALSA"), "a quebra de linha do nome não vira outra linha do log");
@@ -167,14 +167,57 @@ test("plugin.json com nome de pasta de quebra de linha e conteúdo inválido: o 
   }
 });
 
-test("PreCompact: segundo hook faz cat do resumo objetivo copiado para a pasta de hooks", () => {
+test("pluginsSincronizados []: syncClaudeAiPlugins false e a pasta não é varrida", () => {
+  const marca = lerTexto(amb.logDoRunner).length;
+  const st = settingsCom({ pluginsSincronizados: [] });
+  assert.equal(st.syncClaudeAiPlugins, false);
+  assert.equal(st.enabledPlugins, undefined);
+  // o plugin.json quebrado de "solto" só seria citado se a pasta fosse varrida
+  assert.ok(!lerTexto(amb.logDoRunner).slice(marca).includes("plugin.json ilegível"));
+  assert.equal(settingsCom({ pluginsSincronizados: ["design"] }).syncClaudeAiPlugins, undefined);
+  assert.equal(settingsCom({}).syncClaudeAiPlugins, undefined);
+});
+
+test("plugins sincronizados: mais de 200 entradas numa pasta param a leitura e o log registra a causa", () => {
+  const bucket = path.join(amb.claudeDir, "plugins", "synced", "bucket-z");
+  for (let i = 0; i < 205; i++) fs.mkdirSync(path.join(bucket, `p${String(i).padStart(3, "0")}`), { recursive: true });
+  try {
+    const marca = lerTexto(amb.logDoRunner).length;
+    const st = settingsCom({ pluginsSincronizados: ["design"] });
+    const desligados = Object.keys(st.enabledPlugins).filter((k) => /^p\d{3}@synced$/.test(k));
+    assert.equal(desligados.length, 200);
+    assert.match(lerTexto(amb.logDoRunner).slice(marca), /passou do limite de 200 entradas por pasta/);
+  } finally {
+    fs.rmSync(bucket, { recursive: true, force: true });
+  }
+});
+
+test("plugins sincronizados: erro ao abrir a pasta vai para o log só com o caminho e a causa fixa, sem o texto do erro", () => {
+  const synced = path.join(amb.claudeDir, "plugins", "synced");
+  const guardada = `${synced}.guardada`;
+  fs.renameSync(synced, guardada);
+  fs.writeFileSync(synced, "isto é um arquivo");
+  try {
+    const marca = lerTexto(amb.logDoRunner).length;
+    const st = settingsCom({ pluginsSincronizados: ["design"] });
+    assert.equal(st.enabledPlugins, undefined);
+    const novo = lerTexto(amb.logDoRunner).slice(marca);
+    assert.match(novo, /não consegui listar ".*synced" \(não é uma pasta\)/);
+    assert.ok(!/ENOTDIR|not a directory/i.test(novo), "o texto do erro do sistema não vai para o log");
+  } finally {
+    fs.rmSync(synced, { force: true });
+    fs.renameSync(guardada, synced);
+  }
+});
+
+test("PreCompact: segundo hook faz cat do template que vem com a aplicação, sem copiar nada para a pasta do agente", () => {
   const st = settingsCom({});
   const hooks = st.hooks.PreCompact[0].hooks;
   assert.equal(hooks.length, 2);
   assert.match(hooks[0].command, /runner-hook\.mjs.* --event PreCompact/);
-  assert.match(hooks[1].command, /^cat ".*runner-hooks\/resumo-compactacao\.txt"$/);
+  const raiz = process.env.DGCLAW_REPO_RAIZ ?? fileURLToPath(new URL("../..", import.meta.url));
+  assert.equal(hooks[1].command, `cat "${path.join(raiz, "templates", "resumo-compactacao.txt")}"`);
   assert.equal(hooks[1].timeout, 10);
-  const copia = fs.readFileSync(hooks[1].command.slice(5, -1), "utf8");
-  assert.match(copia, /resumo objetivo/);
-  assert.equal(copia, fs.readFileSync(path.join(process.env.DGCLAW_REPO_RAIZ ?? fileURLToPath(new URL("../..", import.meta.url)), "templates", "resumo-compactacao.txt"), "utf8").trim());
+  assert.match(fs.readFileSync(hooks[1].command.slice(5, -1), "utf8"), /resumo objetivo/);
+  assert.ok(!fs.existsSync(path.join(amb.estado, "runner-hooks", "resumo-compactacao.txt")));
 });

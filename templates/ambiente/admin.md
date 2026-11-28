@@ -248,12 +248,13 @@ provam nada: o agente pode reescrever a própria casa.
 
 ### Sessão leve dos agentes
 
-`dgclaw agente sessao-leve <slug>` mostra o relatório do que o agente usou nos últimos 30 dias (conectores do
-claude.ai, plugins sincronizados e ferramentas nativas) e a proposta do que desligar. A leitura é feita
-dentro do container do agente, que precisa estar ligado (`dgclaw agente iniciar <slug>`). Com `--aplicar`, grava
-`conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas` no `runner.json` do agente, com cópia
-`.bak`; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir, acrescente o
-nome à lista (ou `["*"]` para todos) e reinicie. O teto de compactação é `DGCLAW_COMPACT_THRESHOLD` no
+`dgclaw agente sessao-leve <slug>` mostra as três chaves que o agente tem hoje no `runner.json`
+(`conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas`). Você não lê nada da casa do agente: o
+relatório de uso dos últimos 30 dias é o próprio agente quem gera, e o dono traz a você o comando sugerido. Para
+gravar, `dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as
+listas que o dono disser, e só as que ele der (`""` é lista vazia, `"*"` vale para todos), com cópia `.bak` e
+mostrando antes e depois; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir,
+grave a lista com o nome acrescentado e reinicie. O teto de compactação é `DGCLAW_COMPACT_THRESHOLD` no
 `<casa>/.dgclaw/config.sh` do agente: o padrão é 0.75 de 200 mil tokens (150 mil), e um valor maior que 1 vale
 como número absoluto de tokens.
 

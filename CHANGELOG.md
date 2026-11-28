@@ -16,22 +16,26 @@ plataforma (`templates/ambiente/agente.md`), as do workspace (`CLAUDE.md` e `AGE
 volta inteiro depois de cada compactação e a saída do terminal não volta). Os pokes e as docs de consulta passam a ser
 lidos por `cat` pelo mesmo motivo. O agente também passa a saber que conectores do claude.ai, plugins sincronizados e
 algumas ferramentas nativas podem estar desligados nele, e que o Admin libera. Do lado do runner e do Admin: o comando
-`dgclaw agente sessao-leve <agente>` mostra o que o agente usou nos últimos 30 dias e propõe desligar o resto
-(`--aplicar` grava `conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas` no `runner.json`, com cópia
-`.bak`), o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
+`dgclaw agente sessao-leve <agente>` mostra as três listas que o agente tem no `runner.json` (`conectoresClaudeAi`,
+`pluginsSincronizados` e `ferramentasDesligadas`) e, com `--conectores`, `--plugins` e `--ferramentas`, grava exatamente
+as listas que o dono disser, com cópia `.bak`. O Admin não lê a casa do agente: o relatório de uso dos últimos 30 dias é
+o próprio agente quem gera, dentro do container, e ele sugere o comando. Um agente novo nasce com Gmail, Google Calendar
+e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
+mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
 resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`). Por fim, a reflexão
 noturna mede o tamanho de `CLAUDE.md` (ou `AGENTS.md`), `MEMORY.md` e `AGENT.md` e grava a linha no log; passando do
 teto (`DGCLAW_INSTRUCOES_TETO_BYTES`, padrão 30000 bytes), faz uma cópia datada em
 `.dgclaw/backup-instrucoes/` (as 14 mais novas ficam) e pede ao agente que reorganize seguindo
-`docs/MANUTENCAO-DAS-INSTRUCOES.md`. A guarda do `MEMORY.md` aceita o encolhimento quando o detalhe foi para
-`referencias/*.md`.
+`docs/MANUTENCAO-DAS-INSTRUCOES.md`. A guarda do `MEMORY.md` aceita o encolhimento da noite em que a reorganização foi pedida,
+porque nela já existe a cópia completa.
 
 ### Como atualizar (sessão do agente mais leve)
 
 Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia depende de uma escolha sua: quais
-conectores e ferramentas cada agente realmente usa. Depois de atualizar, peça ao Admin o relatório
-`dgclaw agente sessao-leve <agente>` de cada agente e, se concordar com a proposta, peça a aplicação e o reinício
-do agente quando ele estiver parado. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+conectores e ferramentas cada agente realmente usa. Depois de atualizar, peça a um agente que gere o relatório de uso
+dele; ele mostra o que usou nos últimos 30 dias e sugere um comando. Se concordar, peça ao Admin que rode esse comando
+(`dgclaw agente sessao-leve <agente> --conectores ... --plugins ... --ferramentas ...`) e depois reinicie o agente quando
+ele estiver parado. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
 `AGENT.md`) não são substituídas pela atualização. A reflexão noturna passa a reorganizá-las, sempre com cópia de
 segurança datada, quando elas passarem do teto de tamanho.
 

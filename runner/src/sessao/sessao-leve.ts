@@ -12,6 +12,8 @@ import { raizDoPlugin } from "../provedores/codex-hooks.js";
 
 const PREFIXO = "claude.ai ";
 const LIMITE_JSON = 2 * 1024 * 1024;
+const MAX_ENTRADAS_POR_PASTA = 200;
+const MAX_BYTES_MANIFESTOS = 8 * 1024 * 1024;
 export const ARQUIVO_RESUMO = "resumo-compactacao.txt";
 
 export interface ConfigLeve {
@@ -24,6 +26,7 @@ export interface AjustesLeves {
   deniedMcpServers?: Array<{ serverName: string }>;
   disableClaudeAiConnectors?: true;
   enabledPlugins?: Record<string, false>;
+  syncClaudeAiPlugins?: false;
   enableArtifact?: false;
   deny: string[];
 }
@@ -50,13 +53,19 @@ export function pastaDeConfiguracaoDoClaude(envExtra?: Record<string, string>): 
 
 type LeituraJson =
   | { valor: unknown }
-  | { causa: "não consegui abrir" | "não é arquivo comum" | "maior que 2 MiB" | "JSON inválido"; ausente?: boolean };
+  | { causa: "não consegui abrir" | "não é arquivo comum" | "maior que 2 MiB" | "JSON inválido" | "limite de leitura esgotado"; ausente?: boolean };
+
+/** Quanto ainda se pode ler no total, em bytes; cada leitura bem-sucedida de arquivo desconta o tamanho dele. */
+interface Orcamento {
+  restante: number;
+}
 
 /**
  * Lê um JSON da casa do agente (que não é confiável) sem bloquear numa FIFO, sem seguir link e sem estourar a memória.
  * Devolve só uma causa fixa: o texto do erro do JSON.parse traz pedaço do conteúdo e não pode ir para o log.
  */
-function lerJsonSeguro(arquivo: string): LeituraJson {
+function lerJsonSeguro(arquivo: string, orcamento?: Orcamento): LeituraJson {
+  if (orcamento && orcamento.restante <= 0) return { causa: "limite de leitura esgotado" };
   let fd: number;
   try {
     fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
@@ -67,6 +76,7 @@ function lerJsonSeguro(arquivo: string): LeituraJson {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { causa: "não é arquivo comum" };
     if (st.size > LIMITE_JSON) return { causa: "maior que 2 MiB" };
+    if (orcamento) orcamento.restante -= st.size;
     const buf = Buffer.alloc(Math.min(st.size, LIMITE_JSON) + 1);
     let lido = 0;
     while (lido < buf.length) {
@@ -110,38 +120,81 @@ function conectoresConhecidos(configDir: string, area: string): string[] | null 
   return lista.filter((x): x is string => typeof x === "string");
 }
 
-/** Nomes (sem o sufixo `~...`) dos plugins sincronizados que existem em <config>/plugins/synced/<bucket>/<pasta>. */
+function causaDoErro(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === "ENOENT" ? "não existe" : code === "EACCES" ? "sem permissão" : code === "ENOTDIR" ? "não é uma pasta" : "erro de leitura";
+}
+
+/** Lista uma pasta em fluxo, parando em MAX_ENTRADAS_POR_PASTA. Erro: null, já registrado com causa fixa (ENOENT em silêncio se `calar`). */
+function listarComTeto(pasta: string, area: string, calar = false): { entradas: fs.Dirent[]; estourou: boolean } | null {
+  let dir: fs.Dir;
+  try {
+    dir = fs.opendirSync(pasta);
+  } catch (err) {
+    if (!(calar && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+      log.aviso(area, `não consegui listar ${JSON.stringify(pasta)} (${causaDoErro(err)}); os plugins dessa pasta ficam como estão`);
+    }
+    return null;
+  }
+  const entradas: fs.Dirent[] = [];
+  let estourou = false;
+  try {
+    for (;;) {
+      const e = dir.readSync();
+      if (!e) break;
+      if (entradas.length >= MAX_ENTRADAS_POR_PASTA) {
+        estourou = true;
+        break;
+      }
+      entradas.push(e);
+    }
+  } catch (err) {
+    log.aviso(area, `não consegui listar ${JSON.stringify(pasta)} (${causaDoErro(err)}); os plugins dessa pasta ficam como estão`);
+    return null;
+  } finally {
+    dir.closeSync();
+  }
+  return { entradas, estourou };
+}
+
+/**
+ * Nomes (sem o sufixo `~...`) dos plugins sincronizados que existem em <config>/plugins/synced/<bucket>/<pasta>.
+ * A pasta não é confiável: no máximo 200 entradas por pasta e 8 MiB somados de manifestos; passou disso, para e registra.
+ */
 export function pluginsSincronizadosExistentes(configDir: string, area: string): string[] {
   const raiz = path.join(configDir, "plugins", "synced");
   const nomes = new Set<string>();
-  let buckets: fs.Dirent[];
-  try {
-    buckets = fs.readdirSync(raiz, { withFileTypes: true });
-  } catch {
-    return []; // sem a pasta não há o que desligar
-  }
-  for (const b of buckets) {
+  const orcamento: Orcamento = { restante: MAX_BYTES_MANIFESTOS };
+  const buckets = listarComTeto(raiz, area, true);
+  if (!buckets) return []; // sem a pasta não há o que desligar
+  let parou = buckets.estourou;
+  for (const b of buckets.entradas) {
     if (!b.isDirectory()) continue;
-    let pastas: fs.Dirent[];
-    try {
-      pastas = fs.readdirSync(path.join(raiz, b.name), { withFileTypes: true });
-    } catch (err) {
-      log.aviso(area, `não consegui listar ${JSON.stringify(path.join(raiz, b.name))}: ${err instanceof Error ? err.message : err}; os plugins dessa pasta ficam como estão`);
-      continue;
-    }
-    for (const p of pastas) {
+    const pastas = listarComTeto(path.join(raiz, b.name), area);
+    if (!pastas) continue;
+    if (pastas.estourou) parou = true;
+    for (const p of pastas.entradas) {
       if (!p.isDirectory()) continue;
       const manifesto = path.join(raiz, b.name, p.name, ".claude-plugin", "plugin.json");
       let nome = p.name.replace(/~.*$/, "");
-      const leitura = lerJsonSeguro(manifesto);
+      const leitura = lerJsonSeguro(manifesto, orcamento);
       if ("valor" in leitura) {
         const n = (leitura.valor as { name?: unknown } | null)?.name;
         if (typeof n === "string" && n.trim()) nome = n.trim();
+      } else if (leitura.causa === "limite de leitura esgotado") {
+        parou = true;
       } else if (!leitura.ausente) {
         log.aviso(area, `plugin.json ilegível em ${JSON.stringify(manifesto)} (${leitura.causa}); usei o nome da pasta, ${JSON.stringify(nome)}`);
       }
       if (nome) nomes.add(nome);
     }
+  }
+  if (parou) {
+    log.aviso(
+      area,
+      `a pasta de plugins sincronizados passou do limite de ${MAX_ENTRADAS_POR_PASTA} entradas por pasta ou de ${MAX_BYTES_MANIFESTOS / 1048576} MiB de manifestos; ` +
+        `parei a leitura e os plugins que não li ficam como estão. Conferir ${JSON.stringify(raiz)} e reiniciar o agente`,
+    );
   }
   return [...nomes];
 }
@@ -166,7 +219,11 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
   }
 
   const plugins = listaDe(cfg.pluginsSincronizados, "pluginsSincronizados", area);
-  if (plugins && !plugins.includes("*")) {
+  if (plugins && plugins.length === 0) {
+    // Lista vazia: nenhum plugin sincronizado do claude.ai entra, sem varrer a pasta (que pode ser grande ou ainda
+    // estar vazia no primeiro login: só a chave do Claude Code vale para plugins que ainda vão chegar).
+    r.syncClaudeAiPlugins = false;
+  } else if (plugins && !plugins.includes("*")) {
     const fica = new Set(plugins);
     const off: Record<string, false> = {};
     for (const nome of pluginsSincronizadosExistentes(configDir, area)) {
@@ -193,13 +250,30 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
   return r;
 }
 
-/** O texto que pede um resumo objetivo na compactação (templates/resumo-compactacao.txt do plugin). */
-export function lerResumoDeCompactacao(area: string): string | null {
+/** Caminho do templates/resumo-compactacao.txt que vem com a aplicação, ou null (com aviso) se ele não está lá. */
+export function caminhoDoResumoDeCompactacao(area: string): string | null {
   // Os testes do runner compilam numa pasta fora do repositório e dizem onde ele está em DGCLAW_REPO_RAIZ.
   const raiz = raizDoPlugin() ?? process.env.DGCLAW_REPO_RAIZ ?? null;
   const arquivo = raiz ? path.join(raiz, "templates", ARQUIVO_RESUMO) : null;
   try {
     if (!arquivo) throw new Error("não achei a raiz do plugin (a pasta com hooks/dispatch.ts) acima do runner");
+    if (!fs.statSync(arquivo).isFile()) throw new Error("não é um arquivo comum");
+    return arquivo;
+  } catch (err) {
+    log.aviso(
+      area,
+      `não achei templates/${ARQUIVO_RESUMO}: ${err instanceof Error ? err.message : err}; ` +
+        `a compactação segue com o resumo padrão do Claude. Atualizar a instalação (dgclaw atualizar) para trazer o arquivo`,
+    );
+    return null;
+  }
+}
+
+/** O texto que pede um resumo objetivo na compactação (templates/resumo-compactacao.txt do plugin). */
+export function lerResumoDeCompactacao(area: string): string | null {
+  const arquivo = caminhoDoResumoDeCompactacao(area);
+  if (!arquivo) return null;
+  try {
     const texto = fs.readFileSync(arquivo, "utf8").trim();
     if (!texto) throw new Error("o arquivo está vazio");
     return texto;

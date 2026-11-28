@@ -251,15 +251,6 @@ case "${1:-}" in
             done
             exit 0
         fi
-        # Coleta da sessao leve: `exec -u agente -i <container> python3 -I - coletar --raiz /home/agente`, script por STDIN.
-        # Roda o python de verdade sobre a casa do agente na raiz falsa; estado/coleta-saida (se existir) vira a saida,
-        # e estado/coleta-falha faz o comando falhar com uma mensagem.
-        if printf '%s ' "$@" | grep -q -- ' python3 -I - coletar '; then
-            [ -f "$est/coleta-falha" ] && { cat >/dev/null; echo "python3: erro de mentira" >&2; exit 3; }
-            [ -f "$est/coleta-saida" ] && { cat >/dev/null; cat "$est/coleta-saida"; exit 0; }
-            alvo=""; for a in "$@"; do case "$a" in dgclaw-*) alvo="$a" ;; esac; done
-            exec python3 -I - coletar --raiz "${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${alvo#dgclaw-}/home"
-        fi
         # `exec -i <container> bash -s` recebe o script por STDIN: guarda para o teste ler.
         if printf '%s ' "$@" | grep -q -- ' -i '; then cat >> "$STUB_LOG.stdin"; fi
         if printf '%s ' "$@" | grep -q is-system-running; then echo running; fi

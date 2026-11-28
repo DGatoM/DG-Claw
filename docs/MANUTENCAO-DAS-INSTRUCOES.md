@@ -42,9 +42,10 @@ não entra.
 
 ## O que a guarda do MEMORY.md faz com isso
 
-A consolidação da noite restaura o `MEMORY.md` se ele encolher mais de 25%. Mover detalhe para
-`~/referencias/*.md` conta como mudança de lugar, não como perda: a guarda soma o `MEMORY.md` e as
-referências antes e depois (`scripts/_lib/memoria_guarda.py`). Apagar de verdade continua sendo perda.
+A consolidação da noite restaura o `MEMORY.md` se ele encolher mais de 25%
+(`scripts/_lib/memoria_guarda.py`). Na noite em que a reflexão pede esta reorganização, ela antes faz a cópia
+completa em `.dgclaw/backup-instrucoes/<data>-<hora>/`, e a guarda aceita o encolhimento dessa noite, porque há
+cópia inteira para voltar. Sem essa cópia do dia, o encolhimento acima do limite é desfeito.
 
 ## Desfazer
 
