@@ -37,9 +37,16 @@
     const p = String(pathname || '/');
     return '/login?next=' + encodeURIComponent((p.startsWith('/') && !p.startsWith('//') ? p : '/') + String(search || ''));
   }
-  /* valores: o que a pessoa digitou (campos de formulário da Mesa que mudaram do valor original). */
-  function temRascunho(valores) {
-    return Array.isArray(valores) && valores.some(v => String(v == null ? '' : v).trim() !== '');
+  /* Rascunho, de forma conservadora: há rascunho se um formulário da Mesa está aberto e à vista, OU se algum campo de
+     formulário difere do padrão. Cada campo: { tipo, value, defaultValue, checked, defaultChecked, opcoes:[{selected, defaultSelected}] }. */
+  function temRascunho(quadroInfo) {
+    const q = quadroInfo || {};
+    if (q.formAberto) return true;
+    return (q.campos || []).some(c => {
+      if (c.tipo === 'checkbox' || c.tipo === 'radio') return !!c.checked !== !!c.defaultChecked;
+      if (c.tipo === 'select') return (c.opcoes || []).some(o => !!o.selected !== !!o.defaultSelected);
+      return String(c.value == null ? '' : c.value) !== String(c.defaultValue == null ? '' : c.defaultValue);
+    });
   }
   /* Descarrega o quadro? Sigilo ligado ou ausente sempre (segurança vence rascunho); fora de cena só se não houver rascunho. */
   function deveDescarregar(e) {
@@ -64,6 +71,15 @@
 
   const cabe = () => !!mq && mq.matches;
 
+  /* Cabeçalho compacto pela largura da COLUNA da conversa (não da janela), com ou sem a Mesa aberta: com o menu fixo ou a
+     Mesa ao lado ela fica bem mais estreita que a janela, e os botões finais do cabeçalho sumiriam. Só na faixa de
+     largura e altura do menu fixo e do painel (720x480 para cima); abaixo disso valem as regras de sempre por janela. */
+  function ajustaColuna() {
+    const chat = $('chat');
+    const col = chat ? chat.clientWidth : 0;
+    raiz.document.body.classList.toggle('col-estreita', cabe() && col > 0 && col < 700);
+  }
+
   /* Põe o estado na tela: classe no corpo (o CSS decide se o painel aparece), botões e o quadro (só na 1ª vez). */
   function pinta() {
     const corpo = raiz.document.body;
@@ -73,10 +89,7 @@
       b.classList.toggle('on', aberta && cabe());
       if (cabe()) b.setAttribute('aria-pressed', aberta ? 'true' : 'false'); else b.removeAttribute('aria-pressed');
     }
-    /* Cabeçalho compacto pela largura da COLUNA da conversa (não da janela): com o painel à vista ela pode ficar bem
-       mais estreita que a janela, e os botões finais do cabeçalho sumiriam atrás da Mesa. */
-    const col = $('chat') ? $('chat').clientWidth : 0;
-    corpo.classList.toggle('col-estreita', aberta && cabe() && col > 0 && col < 700);
+    ajustaColuna();
     if (!quadro) return;
     /* Só carrega com o painel à vista e com o sigilo carregado e desligado. Fora de cena o quadro é descarregado (a /mesa não
        fica consultando em segundo plano), exceto se houver texto digitado num formulário da Mesa: aí só fica escondido. */
@@ -86,20 +99,24 @@
     corpo.classList.toggle('mesa-lado-sem-sigilo', !sigiloPronto && !sigiloLigado);
     const estado = { aberta, cabe: cabe(), sigiloPronto, sigiloLigado };
     if (podeCarregarQuadro(estado)) { if (!quadro.getAttribute('src')) quadro.setAttribute('src', urlQuadro(slugAtual)); }
-    else if (quadro.getAttribute('src') && deveDescarregar(Object.assign({ rascunho: temRascunho(valoresDigitados()) }, estado))) {
+    else if (quadro.getAttribute('src') && deveDescarregar(Object.assign({ rascunho: temRascunho(lerQuadro()) }, estado))) {
       quadro.setAttribute('src', 'about:blank'); quadro.removeAttribute('src');
     }
   }
 
-  /* O que foi digitado nos formulários da Mesa (mesmo domínio): campos que mudaram do valor original. */
-  function valoresDigitados() {
+  /* Lê o quadro (mesmo domínio): há formulário aberto à vista? quais campos mudaram do padrão? Sem conseguir ler, sem rascunho. */
+  function lerQuadro() {
     try {
       const d = quadro && quadro.contentDocument;
-      if (!d || !quadro.getAttribute('src')) return [];
-      return Array.from(d.querySelectorAll('form input, form textarea'))
-        .filter(c => !['hidden', 'checkbox', 'radio', 'button', 'submit'].includes(c.type) && c.value !== c.defaultValue)
-        .map(c => c.value);
-    } catch (e) { console.warn('mesa: não consegui conferir se há texto digitado na Mesa (descarrego o quadro normalmente):', e.message); return []; }
+      if (!d || !quadro.getAttribute('src')) return { formAberto: false, campos: [] };
+      const formAberto = Array.from(d.querySelectorAll('form.mz-form')).some(f => f.getClientRects().length > 0);
+      const campos = Array.from(d.querySelectorAll('form input, form textarea, form select'))
+        .filter(c => !['hidden', 'button', 'submit'].includes(c.type))
+        .map(c => c.tagName === 'SELECT'
+          ? { tipo: 'select', opcoes: Array.from(c.options).map(o => ({ selected: o.selected, defaultSelected: o.defaultSelected })) }
+          : { tipo: c.type, value: c.value, defaultValue: c.defaultValue, checked: c.checked, defaultChecked: c.defaultChecked });
+      return { formAberto, campos };
+    } catch (e) { console.warn('mesa: não consegui conferir se há texto digitado na Mesa (trato como sem rascunho):', e.message); return { formAberto: false, campos: [] }; }
   }
 
   /* Sessão expirada: a /mesa do quadro redireciona para o login. Quem vai ao login é a janela principal. */
@@ -132,11 +149,16 @@
     if (iniciada) return;
     const o = opcoes || {};
     painel = $('mesaLado');
+    if (raiz.matchMedia) {
+      mq = raiz.matchMedia(CONSULTA);
+      if (raiz.ResizeObserver && $('chat')) new raiz.ResizeObserver(ajustaColuna).observe($('chat'));
+      if (mq.addEventListener) mq.addEventListener('change', ajustaColuna);
+      ajustaColuna();
+    }
     if (o.colaborador || !painel || !raiz.matchMedia) { if (painel) painel.remove(); return; }
     iniciada = true;
     slugAtual = o.slug || '';
     quadro = $('mesaLadoQuadro');
-    mq = raiz.matchMedia(CONSULTA);
     const cheia = $('mesaLadoAbrir');
     if (cheia) cheia.setAttribute('href', urlTelaCheia(slugAtual));
     quadro.addEventListener('load', aoCarregarQuadro);
@@ -151,7 +173,6 @@
     /* o sigilo liga e desliga pela classe do corpo: o quadro descarrega ou volta junto */
     if (raiz.MutationObserver) new raiz.MutationObserver(aoMudar).observe(raiz.document.body, { attributes: true, attributeFilter: ['class'] });
     if (mq.addEventListener) mq.addEventListener('change', aoMudar); else mq.addListener(aoMudar);
-    if (raiz.ResizeObserver && $('chat')) new raiz.ResizeObserver(aoMudar).observe($('chat'));
     aberta = lePref();
     pinta();
   }
@@ -161,6 +182,8 @@
 
   /* Para o Esc de dentro do quadro (mesa-embutida.js): fecha o painel e devolve o foco ao botão Mesa. */
   const fecha = () => abre(false, true);
+  /* Para o recarregar-por-versão do conversa.js: há texto digitado ou formulário aberto na Mesa? */
+  const rascunhoNoQuadro = () => !!quadro && temRascunho(lerQuadro());
 
-  return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar, inicia, visivel, fecha };
+  return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar, inicia, visivel, fecha, rascunhoNoQuadro };
 });

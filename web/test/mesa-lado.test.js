@@ -72,8 +72,7 @@ test('login embutido volta para a página de cima, não para a /mesa', () => {
   assert.equal(MesaEmbutida.urlLoginDeCima('', ''), '/login?next=' + encodeURIComponent('/'));
 });
 
-test('cabeçalho compacto pela largura da coluna: classe col-estreita só com a Mesa à vista', () => {
-  assert.match(pub('mesa-lado.js'), /toggle\('col-estreita', aberta && cabe\(\) && col > 0 && col < 700\)/);
+test('cabeçalho compacto pela largura da coluna: regras sob body.col-estreita', () => {
   assert.match(pub('mesa-lado.css'), /body\.col-estreita header\{flex-wrap:wrap/);
 });
 
@@ -95,8 +94,16 @@ test('o login dentro do quadro sobe para a janela principal', () => {
 });
 
 test('rascunho na Mesa: dobrar não descarrega; sigilo ou ausência descarregam sempre', () => {
-  assert.equal(MesaLado.temRascunho(['', '  ']), false);
-  assert.equal(MesaLado.temRascunho(['', 'meu texto']), true);
+  const txt = (value, defaultValue) => ({ tipo: 'text', value, defaultValue });
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [txt('', '')] }), false, 'campo igual ao padrão');
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [txt('digitei', '')] }), true);
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [txt('', 'título antigo')] }), true, 'campo esvaziado');
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'checkbox', checked: true, defaultChecked: false }] }), true, 'checkbox alterado');
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'checkbox', checked: false, defaultChecked: false }] }), false);
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'select', opcoes: [{ selected: false, defaultSelected: true }, { selected: true, defaultSelected: false }] }] }), true, 'select alterado');
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'select', opcoes: [{ selected: true, defaultSelected: true }] }] }), false);
+  assert.equal(MesaLado.temRascunho({ formAberto: true, campos: [txt('', '')] }), true, 'formulário aberto sem mudança');
+  assert.equal(MesaLado.temRascunho({}), false);
   const ok = { sigiloPronto: true, sigiloLigado: false };
   assert.equal(MesaLado.deveDescarregar({ ...ok, aberta: true, cabe: false, rascunho: true }), false);
   assert.equal(MesaLado.deveDescarregar({ ...ok, aberta: false, cabe: true, rascunho: true }), false, 'fechar com rascunho só esconde');
@@ -109,4 +116,9 @@ test('título do quadro e Esc de dentro do quadro', () => {
   assert.match(pub('conversa.html'), /title="Mesa de tarefas de todos os agentes"/);
   assert.match(pub('mesa-embutida.js'), /window\.parent\.DGMesaLado\.fecha\(\)/);
   assert.match(pub('mesa-lado.js'), /const fecha = \(\) => abre\(false, true\)/);
+});
+
+test('recarga por versão nova espera o rascunho da Mesa; cabeçalho compacto vale com a Mesa fechada', () => {
+  assert.match(pub('conversa.js'), /DGMesaLado\.rascunhoNoQuadro\(\)\) return false/);
+  assert.match(pub('mesa-lado.js'), /toggle\('col-estreita', cabe\(\) && col > 0 && col < 700\)/);
 });

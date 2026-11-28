@@ -2808,6 +2808,8 @@ document.addEventListener('visibilitychange', () => {
 let precisaRecarregar = false, recargaTimer = null;
 
 function podeRecarregar() {
+  // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
+  if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
          !pendentes.some(p => p.estado === 'enviando' || p.estado === 'falhou' ||
                               p.estado === 'fila');
