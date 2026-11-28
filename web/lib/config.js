@@ -75,6 +75,8 @@ function carregaConfig(opcoes, log) {
     chavesApiArquivo: opcoes.chavesApiArquivo || null, // padrão: <dataDir>/chaves-api.json (override só para testes)
     // Pasta da marca (white label): fica fora da instalação e sobrevive à atualização.
     marcaDir: opcoes.marcaDir || env.DGCLAW_MARCA_DIR || '/etc/dgclaw/marca',
+    // Digital Asset Links do app Android (gerado por scripts/app-android/gerar-apk.sh); ausente = a rota responde 404.
+    assetlinksArquivo: opcoes.assetlinksArquivo || env.DGCLAW_ASSETLINKS || '/etc/dgclaw/app-android/assetlinks.json',
     publicDir: opcoes.publicDir || path.join(__dirname, '..', 'public'),
     origensExtras: new Set(String(env.DGCLAW_WEB_ORIGENS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)),
     proxiesConfiaveis: new Set(String(env.DGCLAW_WEB_PROXIES_CONFIAVEIS || '').split(',').map((s) => s.trim()).filter(Boolean)),

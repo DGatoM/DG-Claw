@@ -63,6 +63,7 @@ const { criarColaboradoresRotas } = require('./lib/colaboradores-rotas');
 const { criarEmail } = require('./lib/email');
 const { criarCadeado, MSG_TRAVADO } = require('./lib/cadeado');
 const { criarMarca } = require('./lib/marca');
+const { lerAssetlinks } = require('./lib/assetlinks');
 const escopo = require('./lib/escopo');
 
 const METODOS_QUE_ESCREVEM = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -1483,6 +1484,19 @@ function criarServidor(opcoes) {
     if ((m === 'GET' || m === 'HEAD') && (p === '/marca.css' || p === '/manifest.webmanifest' || p.startsWith('/marca/'))) {
       if (servirMarca(req, res, p)) return undefined;
       return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
+    }
+
+    // Digital Asset Links do app Android (TWA): público, sem sessão. Arquivo ausente = 404 sem log (quem não gerou o app).
+    if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/assetlinks.json') {
+      const r = lerAssetlinks(config.assetlinksArquivo);
+      if (r.corpo === undefined) {
+        if (r.erro) log('erro', r.erro);
+        return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
+      }
+      const buf = Buffer.from(r.corpo, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
+      res.end(m === 'HEAD' ? undefined : buf);
+      return undefined;
     }
 
     if (p === '/login' && m === 'GET') {

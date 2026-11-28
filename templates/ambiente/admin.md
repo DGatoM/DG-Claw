@@ -304,3 +304,10 @@ aconteceu. Descubra a causa provável (chave recusada, saldo, sistema fora do ar
 conexão caída), escreva a proposta para o dono como `[PEDIDO] ` e **não aplique nada antes do ok dele**.
 Trocar uma chave é com o dono, pelo Cofre do agente. Detalhes: `/opt/dgclaw/app/web/docs/INTEGRACOES.md`
 e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
+
+## App Android do painel
+
+Se o dono quiser o painel como app no celular Android, você gera o app com
+`/opt/dgclaw/app/scripts/app-android/gerar-apk.sh --gravar-assetlinks`. Ele baixa as ferramentas (cerca de 2,5 GB, confira o
+disco antes), cria a chave de assinatura do dono e entrega o APK em `/root/dgclaw-app-android/saida/`. Avise o dono de que a
+pasta `chave/` precisa de backup e nunca vai para o GitHub. O passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
