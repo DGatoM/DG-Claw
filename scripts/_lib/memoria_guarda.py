@@ -18,9 +18,14 @@ exato de cada secao e pega o que importa: texto que existia e sumiu.
 
 REFERENCIAS. Mover detalhe do MEMORY.md para <ws>/referencias/*.md (a manutencao das instrucoes,
 docs/MANUTENCAO-DAS-INSTRUCOES.md) nao e perda de memoria. Por isso `guardar` registra, ao lado da
-copia, quantas entradas as referencias tinham (MEMORY-AAAA-MM-DD-HHMM.refs), e `conferir` compara
-MEMORY.md + referencias antes e depois. Copia sem esse registro (feita por uma versao antiga) e
+copia, quantas entradas as referencias tinham (MEMORY-AAAA-MM-DD-HHMM.refs), e `conferir` confere
+sobre o MEMORY.md e as referencias. Copia sem esse registro (feita por uma versao antiga) e
 conferida so pelo MEMORY.md, como sempre foi.
+
+Com o registro, a perda e (entradas da copia anterior do MEMORY.md que sumiram do MEMORY.md atual e
+NAO reaparecem em <ws>/referencias/*.md) / (entradas da copia anterior). "Reaparece" = a mesma linha,
+sem espaco sobrando e sem diferenca de maiuscula, esta em algum arquivo .md das referencias. Assim,
+detalhe movido para la nao e perda, mas apagar e deixar referencias antigas intactas continua sendo.
 
 Subcomandos (todos recebem --ws <workspace>; o MEMORY.md fica em <ws>/MEMORY.md):
   guardar  copia o MEMORY.md para <ws>/memory/.antes-da-consolidacao/MEMORY-AAAA-MM-DD-HHMM.md
@@ -40,6 +45,7 @@ Env: DGCLAW_MEMORIA_GUARDA_NOTIFY = script de aviso a chamar com bash (default:
 import argparse
 import os
 import re
+import stat
 import subprocess
 import sys
 from datetime import datetime
@@ -51,6 +57,8 @@ PASTA = "memory/.antes-da-consolidacao"
 CONFERIDAS = "conferidas.txt"
 REFERENCIAS = "referencias"
 SUFIXO_REFS = ".refs"
+MAX_ARQ_REFS = 200
+MAX_BYTES_REF = 2 * 1024 * 1024
 _COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
 _SEPARADOR = re.compile(r"^-{3,}$")
 
@@ -96,6 +104,42 @@ def contar_referencias(ws):
         if f.is_file():
             total += contar_entradas(f.read_text(encoding="utf-8"))
     return total
+
+
+def _normalizada(linha):
+    return " ".join(linha.split()).lower()
+
+
+def _entradas(texto):
+    """As linhas de conteudo, na mesma regra de contar_entradas (strip)."""
+    return [l.strip() for l in _COMENTARIO.sub("", texto).splitlines()
+            if l.strip() and not _SEPARADOR.match(l.strip())]
+
+
+def linhas_das_referencias(ws):
+    """Conjunto das linhas normalizadas dos <ws>/referencias/*.md: sem seguir link, so arquivo comum, ate
+    MAX_ARQ_REFS arquivos e MAX_BYTES_REF por arquivo. O que nao da para ler fica de fora (conta como perda)."""
+    pasta = Path(ws) / REFERENCIAS
+    linhas = set()
+    try:
+        with os.scandir(pasta) as it:
+            nomes = sorted(e.name for e in it if e.name.endswith(".md"))
+    except FileNotFoundError:
+        return linhas
+    for nome in nomes[:MAX_ARQ_REFS]:
+        caminho = pasta / nome
+        try:
+            fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError as e:
+            erro(f"nao li {caminho} ({e.strerror}): as linhas dele nao contam como guardadas nas referencias")
+            continue
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                erro(f"{caminho} nao e um arquivo comum: nao o li")
+                continue
+            bruto = f.read(MAX_BYTES_REF)
+        linhas.update(_normalizada(l) for l in _entradas(bruto.decode("utf-8", errors="replace")))
+    return linhas
 
 
 def _refs_da_copia(copia):
@@ -220,12 +264,16 @@ def cmd_conferir(a):
         # as mais velhas que a escolhida tambem ficam conferidas: sem isso, a segunda chamada
         # compararia uma foto de semanas atras com o arquivo de hoje e daria alarme falso.
         a_marcar = [c.name for c in pendentes]
-        antes = contar_entradas(pre.read_text(encoding="utf-8"))
-        depois = contar_entradas(memoria.read_text(encoding="utf-8")) if memoria.is_file() else 0
-        refs_antes = _ler_refs(pre)
-        if refs_antes is not None:
-            antes += refs_antes
-            depois += contar_referencias(a.ws)
+        texto_antes = pre.read_text(encoding="utf-8")
+        texto_depois = memoria.read_text(encoding="utf-8") if memoria.is_file() else ""
+        antes = contar_entradas(texto_antes)
+        depois = contar_entradas(texto_depois)
+        perdidas = max(antes - depois, 0)
+        if _ler_refs(pre) is not None:
+            atuais = set(_entradas(texto_depois))
+            guardadas = linhas_das_referencias(a.ws)
+            perdidas = sum(1 for l in _entradas(texto_antes)
+                           if l not in atuais and _normalizada(l) not in guardadas)
     except (OSError, UnicodeDecodeError) as e:
         erro(f"nao consegui ler os arquivos para conferir em {pasta}: {e}")
         return 1
@@ -235,7 +283,7 @@ def cmd_conferir(a):
         print(f"conferir: a copia {pre.name} nao tinha entradas, nada a comparar")
         return 0
 
-    perda = (antes - depois) / antes
+    perda = perdidas / antes
     pct = f"{perda * 100:.0f}%"
     if perda <= a.limite:
         _marcar(pasta, a_marcar)

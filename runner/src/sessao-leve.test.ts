@@ -101,17 +101,20 @@ test("ferramentasDesligadas: nome inválido vai para o log e é ignorado", () =>
   assert.match(log, /"mcp__x__y" não é um nome puro de ferramenta/);
 });
 
-test(".claude.json ausente ou ilegível: avisa com a causa e não bloqueia conector nenhum", () => {
+test(".claude.json ausente ou ilegível: avisa com a causa; lista vazia ainda desliga tudo e lista parcial não bloqueia nada", () => {
   const guardado = fs.readFileSync(arquivoClaudeJson, "utf8");
   try {
     fs.rmSync(arquivoClaudeJson);
     let st = settingsCom({ conectoresClaudeAi: [] });
     assert.equal(st.deniedMcpServers, undefined);
-    assert.equal(st.disableClaudeAiConnectors, undefined);
+    assert.equal(st.disableClaudeAiConnectors, true); // lista vazia desliga tudo, mesmo sem histórico
     assert.match(lerTexto(amb.logDoRunner), /não consegui ler .*\.claude\.json: .*ENOENT/);
     fs.writeFileSync(arquivoClaudeJson, "{nao e json");
+    st = settingsCom({ conectoresClaudeAi: [] });
+    assert.equal(st.disableClaudeAiConnectors, true);
     st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
     assert.equal(st.deniedMcpServers, undefined);
+    assert.equal(st.disableClaudeAiConnectors, undefined);
   } finally {
     fs.writeFileSync(arquivoClaudeJson, guardado);
   }

@@ -176,10 +176,11 @@ class Conferir(Base):
 class Referencias(Base):
     """Mover detalhe do MEMORY.md para <ws>/referencias/*.md (manutencao das instrucoes) nao e perda."""
 
-    def referencia(self, nome, n_linhas):
+    def referencia(self, nome, n_linhas, linhas=None):
         pasta = self.ws / "referencias"
         pasta.mkdir(exist_ok=True)
-        (pasta / nome).write_text("\n".join(f"- detalhe {i} movido" for i in range(n_linhas)) + "\n")
+        linhas = linhas if linhas is not None else [f"- detalhe {i} movido" for i in range(n_linhas)]
+        (pasta / nome).write_text("\n".join(linhas) + "\n")
 
     def refs_da_copia(self):
         copias = [p for p in self.pasta.glob("MEMORY-*.md") if not p.name.endswith("-rejeitada.md")]
@@ -205,13 +206,33 @@ class Referencias(Base):
         self.mem(38)
         self.assertEqual(self.rodar("guardar").returncode, 0)
         self.mem(18)                    # 40 entradas para 20 no MEMORY.md: sozinho seria perda de 50%
-        self.referencia("tema.md", 20)  # mas 20 entradas foram para a referencia
+        # as 20 linhas que sairam foram para a referencia (com espaco e maiuscula diferentes: a comparacao normaliza)
+        movidas = [f"-  (01/10/2026) FATO {i} sobre a padaria Aurora" for i in range(18, 38)]
+        self.referencia("tema.md", 0, movidas)
         atual = (self.ws / "MEMORY.md").read_text()
         r = self.rodar("conferir")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.ws / "MEMORY.md").read_text(), atual)
         self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
         self.assertFalse(self.notify_out.exists())
+
+    def test_apagar_tudo_com_referencias_antigas_intactas_restaura(self):
+        self.mem(38)
+        self.referencia("velha.md", 100)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(0)                     # as referencias antigas seguem la, mas nenhuma linha apagada esta nelas
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(38))
+
+    def test_mover_metade_para_referencias_passa(self):
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(18)
+        self.referencia("x.md", 0, [f"- (01/10/2026) fato {i} sobre a padaria Aurora" for i in range(18, 38)])
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
 
     def test_apagar_de_verdade_continua_sendo_perda(self):
         self.mem(38)

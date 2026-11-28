@@ -274,13 +274,50 @@ head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
 mkdir -p "$WS/.dgclaw/backup-instrucoes/minha-pasta"
 echo "do dono" >"$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
 echo "arquivo solto" >"$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
-for d in $(seq 1 16); do mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000"; done
+for d in $(seq 1 16); do mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000"; touch "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000/.completo"; done
+mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"   # nome de data, mas sem .completo: a rotacao nao toca
+mkdir -p "$WS/.dgclaw/backup-instrucoes/.tmp-velho" "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
+touch -d '3 days ago' "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "ficam 14 pastas com nome de data" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/????-??-??-??????/ | wc -l)" = 14
+afirma "ficam 14 pastas completas com nome de data" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/????-??-??-??????/.completo | wc -l)" = 14
+afirma "a pasta datada sem .completo nao foi apagada" test -d "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"
+nega "resto .tmp com mais de 1 dia saiu" test -e "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
+afirma "resto .tmp recente ficou" test -d "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
 nega "a mais antiga saiu" test -d "$WS/.dgclaw/backup-instrucoes/2026-10-01-120000"
 afirma "a copia de hoje ficou" test -d "$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-??????/ | head -1)"
 afirma "a pasta que nao tem nome de data nao foi tocada" test -f "$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
 afirma "o arquivo solto nao foi tocado" test -f "$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
+
+echo "manutencao das instrucoes: a copia nasce completa (marcador .completo, sem sobra de .tmp)"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+afirma "a pasta datada tem o .completo" test -f "$BKP/.completo"
+nega "nao sobra .tmp" bash -c "ls -d '$WS'/.dgclaw/backup-instrucoes/.tmp-* 2>/dev/null | grep -q ."
+
+echo "manutencao das instrucoes: pasta datada parcial (sem .completo) nao autoriza a reorganizacao"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+PARCIAL="$WS/.dgclaw/backup-instrucoes/${DIA}-010101"
+mkdir -p "$PARCIAL"; printf 'pela metade\n' >"$PARCIAL/CLAUDE.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+nega "o prompt nao cita a pasta parcial" grep -qF "$PARCIAL" "$PROMPT_ARQ"
+afirma "faz uma copia nova e completa" bash -c "ls '$WS'/.dgclaw/backup-instrucoes/${DIA}-??????/.completo | grep -v '010101' | grep -q ."
+afirma "a pasta parcial nao foi tocada" test -f "$PARCIAL/CLAUDE.md"
+
+echo "manutencao das instrucoes: link simbolico em backup-instrucoes e recusado"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+mkdir -p "$TMP/alvo-do-link"
+ln -s "$TMP/alvo-do-link" "$WS/.dgclaw/backup-instrucoes"
+rm -f "$PROMPT_ARQ"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "a reflexao segue (sai com 0)" test "$RC" -eq 0
+nega "nada foi copiado para o destino do link" bash -c "ls -A '$TMP/alvo-do-link' | grep -q ."
+nega "o prompt nao pede a reorganizacao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
+afirma "o log diz o motivo e o que fazer" bash -c "grep -q 'link simbolico e eu nao sigo link' '$WS/.dgclaw/logs/reflection.log'"
+rm -f "$WS/.dgclaw/backup-instrucoes"
 
 echo "manutencao das instrucoes: teto invalido volta ao padrao e avisa no log"
 novo_cenario

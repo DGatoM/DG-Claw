@@ -114,6 +114,9 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
 
   const conectores = listaDe(cfg.conectoresClaudeAi, "conectoresClaudeAi", area);
   if (conectores && !conectores.includes("*")) {
+    // Lista vazia desliga todos os conectores do claude.ai, com ou sem histórico.
+    if (conectores.length === 0) r.disableClaudeAiConnectors = true;
+    // Lista parcial depende do histórico: um conector conectado depois só sai quando aparecer em claudeAiMcpEverConnected.
     const conhecidos = conectoresConhecidos(configDir, area);
     if (conhecidos) {
       const fica = new Set(conectores);
@@ -121,7 +124,6 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
         .filter((c) => c.startsWith(PREFIXO) && !fica.has(c.slice(PREFIXO.length)))
         .map((serverName) => ({ serverName }));
       if (negados.length) r.deniedMcpServers = negados;
-      if (conectores.length === 0) r.disableClaudeAiConnectors = true;
     }
   }
 

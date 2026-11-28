@@ -359,44 +359,72 @@ fi
 # Nunca move nem apaga nada do dono: a copia fica em .dgclaw/backup-instrucoes/AAAA-MM-DD-HHMMSS (700, mesmo dono
 # do workspace), as 14 mais novas ficam, e a propria persona reorganiza seguindo a doc. Sem copia, sem pedido:
 # reorganizar sem rede de seguranca e pior que deixar a manutencao para a proxima noite.
-# Na re-injecao do verificador (DGCLAW_REFLECT_DATE preenchida) vale a copia do primeiro disparo do dia.
+# A copia e montada numa pasta .tmp-* e so ganha o nome datado (mv) depois de conferida (tamanhos iguais) e marcada
+# com o arquivo .completo: pasta datada sem o marcador nao autoriza reorganizacao e a rotacao nao a apaga.
+# .dgclaw e backup-instrucoes ficam na casa que o agente escreve: se um deles for link simbolico, nao sigo.
+# Na re-injecao do verificador (DGCLAW_REFLECT_DATE preenchida) vale a copia completa do primeiro disparo do dia.
 INSTR_BLOCK=""
 if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
     BKP_RAIZ="$DGCLAW_WORKSPACE/.dgclaw/backup-instrucoes"
     BKP_DIR=""
-    if [ -n "${DGCLAW_REFLECT_DATE:-}" ]; then
+    BKP_OK=1
+    for _c in "$DGCLAW_WORKSPACE/.dgclaw" "$BKP_RAIZ"; do
+        if [ -L "$_c" ]; then
+            echo "[$(date '+%F %T')] instrucoes: $_c e um link simbolico e eu nao sigo link; nao fiz copia de seguranca e nao peco a reorganizacao. O dono precisa apagar o link e deixar uma pasta de verdade no lugar" >> "$LOG"
+            BKP_OK=0
+        fi
+    done
+    if [ "$BKP_OK" = 1 ] && [ -n "${DGCLAW_REFLECT_DATE:-}" ]; then
         for _d in "$BKP_RAIZ/${TODAY}"-??????; do
-            [ -d "$_d" ] && [ ! -L "$_d" ] && BKP_DIR="$_d"
+            [ -d "$_d" ] && [ ! -L "$_d" ] && [ -f "$_d/.completo" ] && [ ! -L "$_d/.completo" ] && BKP_DIR="$_d"
         done
     fi
-    BKP_OK=1
-    if [ -z "$BKP_DIR" ]; then
-        BKP_DIR="$BKP_RAIZ/${TODAY}-$(date '+%H%M%S')"
-        if ! (umask 077; mkdir -p "$BKP_DIR") 2>>"$LOG"; then
-            echo "[$(date '+%F %T')] instrucoes: NAO consegui criar $BKP_DIR; sem copia de seguranca nao peco a reorganizacao" >> "$LOG"
+    if [ "$BKP_OK" = 1 ] && [ -z "$BKP_DIR" ]; then
+        BKP_FINAL="$BKP_RAIZ/${TODAY}-$(date '+%H%M%S')"
+        BKP_TMP=""
+        if ! (umask 077; mkdir -p "$BKP_RAIZ") 2>>"$LOG" || ! BKP_TMP="$(umask 077; mktemp -d "$BKP_RAIZ/.tmp-XXXXXX" 2>>"$LOG")" || [ -z "$BKP_TMP" ]; then
+            echo "[$(date '+%F %T')] instrucoes: NAO consegui criar a pasta temporaria em $BKP_RAIZ; sem copia de seguranca nao peco a reorganizacao" >> "$LOG"
             BKP_OK=0
         else
-            chmod 700 "$BKP_RAIZ" "$BKP_DIR" 2>>"$LOG"
             for _a in CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md; do
                 _f="$DGCLAW_WORKSPACE/$_a"
                 if [ -L "$_f" ] || [ ! -f "$_f" ]; then continue; fi
-                if ! cp -p -- "$_f" "$BKP_DIR/$_a" 2>>"$LOG"; then
-                    echo "[$(date '+%F %T')] instrucoes: NAO consegui copiar $_f para $BKP_DIR; sem copia completa nao peco a reorganizacao" >> "$LOG"
+                if ! cp -p -- "$_f" "$BKP_TMP/$_a" 2>>"$LOG"; then
+                    echo "[$(date '+%F %T')] instrucoes: NAO consegui copiar $_f para $BKP_TMP; sem copia completa nao peco a reorganizacao" >> "$LOG"
                     BKP_OK=0
                     break
                 fi
-                chmod 600 "$BKP_DIR/$_a" 2>>"$LOG"
+                chmod 600 "$BKP_TMP/$_a" 2>>"$LOG"
+                if [ "$(stat -c %s -- "$_f")" != "$(stat -c %s -- "$BKP_TMP/$_a")" ]; then
+                    echo "[$(date '+%F %T')] instrucoes: a copia de $_f tem tamanho diferente do original (o arquivo mudou durante a copia ou o disco encheu); sem copia conferida nao peco a reorganizacao. Rodar a reflexao de novo" >> "$LOG"
+                    BKP_OK=0
+                    break
+                fi
             done
-            # Mesmo dono do workspace: o agente roda sem root e precisa abrir a copia se quiser conferir.
-            chown -R --reference="$DGCLAW_WORKSPACE" "$BKP_RAIZ" 2>>"$LOG" \
-                || echo "[$(date '+%F %T')] instrucoes: nao consegui acertar o dono de $BKP_RAIZ (siga com o dono atual)" >> "$LOG"
+            if [ "$BKP_OK" = 1 ]; then
+                if ! (umask 077; : > "$BKP_TMP/.completo") 2>>"$LOG" || ! chmod 700 "$BKP_TMP" 2>>"$LOG" \
+                    || ! mv -T -- "$BKP_TMP" "$BKP_FINAL" 2>>"$LOG"; then
+                    echo "[$(date '+%F %T')] instrucoes: NAO consegui publicar a copia como $BKP_FINAL; sem copia de seguranca nao peco a reorganizacao" >> "$LOG"
+                    BKP_OK=0
+                else
+                    BKP_DIR="$BKP_FINAL"
+                    BKP_TMP=""
+                    chmod 700 "$BKP_RAIZ" 2>>"$LOG"
+                    # Mesmo dono do workspace: o agente roda sem root e precisa abrir a copia se quiser conferir.
+                    chown -hR --reference="$DGCLAW_WORKSPACE" "$BKP_RAIZ" 2>>"$LOG" \
+                        || echo "[$(date '+%F %T')] instrucoes: nao consegui acertar o dono de $BKP_RAIZ (siga com o dono atual)" >> "$LOG"
+                fi
+            fi
+            # Copia que nao chegou a ser publicada e so um temporario nosso: sai.
+            if [ -n "$BKP_TMP" ]; then rm -rf -- "$BKP_TMP" 2>>"$LOG"; fi
         fi
     fi
     if [ "$BKP_OK" = 1 ]; then
-        # Rotacao: so pastas deste diretorio com nome no formato da data; as 14 mais novas ficam.
+        # Rotacao: so pastas deste diretorio com nome no formato da data E com o marcador .completo; as 14 mais novas ficam.
         _antigas=()
         for _d in "$BKP_RAIZ"/????-??-??-??????; do
-            [ -d "$_d" ] && [ ! -L "$_d" ] && [[ "$(basename "$_d")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] && _antigas+=("$_d")
+            [ -d "$_d" ] && [ ! -L "$_d" ] && [[ "$(basename "$_d")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] \
+                && [ -f "$_d/.completo" ] && [ ! -L "$_d/.completo" ] && _antigas+=("$_d")
         done
         _n=${#_antigas[@]}
         if [ "$_n" -gt 14 ]; then
@@ -404,6 +432,10 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
                 rm -rf -- "$_d" 2>>"$LOG" || echo "[$(date '+%F %T')] instrucoes: nao consegui apagar a copia antiga $_d" >> "$LOG"
             done
         fi
+        # Restos de copia interrompida (.tmp-*) com mais de 1 dia.
+        while IFS= read -r -d '' _t; do
+            rm -rf -- "$_t" 2>>"$LOG" || echo "[$(date '+%F %T')] instrucoes: nao consegui apagar o resto de copia $_t" >> "$LOG"
+        done < <(find "$BKP_RAIZ" -mindepth 1 -maxdepth 1 -type d -name '.tmp-*' -mtime +0 -print0 2>>"$LOG")
         INSTR_KB_TOTAL="$(awk -v b="$INSTR_TOTAL" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
         INSTR_KB_TETO="$(awk -v b="$INSTR_TETO" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
         INSTR_BLOCK="
