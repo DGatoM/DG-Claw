@@ -187,20 +187,20 @@ class Referencias(Base):
         self.assertEqual(len(copias), 1)
         return copias[0].with_name(copias[0].name[:-3] + ".refs")
 
-    def test_guardar_registra_o_total_das_referencias(self):
+    def test_guardar_registra_o_marcador_das_referencias(self):
         self.mem(5)
         self.referencia("a.md", 7)
         self.referencia("b.md", 3)
         (self.ws / "referencias" / "nao-conta.txt").write_text("- x\n")
         self.assertEqual(self.rodar("guardar").returncode, 0)
         refs = self.refs_da_copia()
-        self.assertEqual(refs.read_text().strip(), "10")
+        self.assertEqual(refs.read_text().strip(), "v2")
         self.assertEqual(stat.S_IMODE(refs.stat().st_mode), 0o600)
 
-    def test_sem_pasta_de_referencias_registra_zero(self):
+    def test_sem_pasta_de_referencias_registra_o_marcador(self):
         self.mem(5)
         self.assertEqual(self.rodar("guardar").returncode, 0)
-        self.assertEqual(self.refs_da_copia().read_text().strip(), "0")
+        self.assertEqual(self.refs_da_copia().read_text().strip(), "v2")
 
     def test_mover_para_referencias_compensa_o_encolhimento(self):
         self.mem(38)
@@ -244,6 +244,35 @@ class Referencias(Base):
         r = self.rodar("conferir")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
+
+    def test_registro_antigo_com_numero_continua_valendo(self):
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.refs_da_copia().write_text("0\n")
+        self.mem(18)
+        self.referencia("tema.md", 0, [f"- (01/10/2026) fato {i} sobre a padaria Aurora" for i in range(18, 38)])
+        self.assertEqual(self.rodar("conferir").returncode, 0)
+
+    def test_pasta_de_referencias_que_e_link_nao_conta(self):
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(18)
+        fora = self.ws / "fora"
+        fora.mkdir()
+        (fora / "x.md").write_text("\n".join(f"- (01/10/2026) fato {i} sobre a padaria Aurora" for i in range(18, 38)) + "\n")
+        (self.ws / "referencias").symlink_to(fora)
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_linha_com_maiuscula_trocada_nao_conta_duas_vezes(self):
+        # 100 entradas: 50 ficam com a maiuscula trocada e ja existem numa referencia antiga; 50 foram apagadas
+        linhas = [f"- fato {i} sobre a padaria Aurora" for i in range(100)]
+        (self.ws / "MEMORY.md").write_text("\n".join(linhas) + "\n")
+        self.referencia("antiga.md", 0, linhas[:50])
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        (self.ws / "MEMORY.md").write_text("\n".join(l.upper() for l in linhas[:50]) + "\n")
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual((self.ws / "MEMORY.md").read_text(), "\n".join(linhas) + "\n")
 
     def test_apagar_de_verdade_continua_sendo_perda(self):
         self.mem(38)

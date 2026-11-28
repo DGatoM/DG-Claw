@@ -18,15 +18,17 @@ exato de cada secao e pega o que importa: texto que existia e sumiu.
 
 REFERENCIAS. Mover detalhe do MEMORY.md para <ws>/referencias/*.md (a manutencao das instrucoes,
 docs/MANUTENCAO-DAS-INSTRUCOES.md) nao e perda de memoria. Por isso `guardar` registra, ao lado da
-copia, quantas entradas as referencias tinham (MEMORY-AAAA-MM-DD-HHMM.refs), e `conferir` confere
-sobre o MEMORY.md e as referencias. Copia sem esse registro (feita por uma versao antiga) e
-conferida so pelo MEMORY.md, como sempre foi.
+copia, um marcador de que as referencias entram na conta (MEMORY-AAAA-MM-DD-HHMM.refs, a linha "v2";
+registro antigo, com um numero, vale do mesmo jeito), e `conferir` confere sobre o MEMORY.md e as
+referencias. Copia sem esse registro (feita por uma versao antiga) e conferida so pelo MEMORY.md,
+como sempre foi.
 
 Com o registro, a perda e (entradas da copia anterior - entradas atuais do MEMORY.md - entradas movidas)
-/ (entradas da copia anterior). "Movida" = linha que sumiu do MEMORY.md e reaparece, sem espaco sobrando
-e sem diferenca de maiuscula, em algum arquivo .md de <ws>/referencias. Assim, detalhe movido para la
-nao e perda, linha reescrita conta como antes (pela quantidade), e apagar deixando referencias antigas
-intactas continua sendo perda.
+/ (entradas da copia anterior). Cada linha da copia anterior (sem espaco sobrando e sem diferenca de
+maiuscula) recebe credito primeiro do MEMORY.md atual; so o que sobrar pode receber credito das
+referencias, e cada ocorrencia conta uma vez. "Movida" = linha que sem par no MEMORY.md atual reaparece em
+algum arquivo .md de <ws>/referencias. Assim, detalhe movido para la nao e perda, linha reescrita conta
+como antes (pela quantidade), e apagar deixando referencias antigas intactas continua sendo perda.
 
 Subcomandos (todos recebem --ws <workspace>; o MEMORY.md fica em <ws>/MEMORY.md):
   guardar  copia o MEMORY.md para <ws>/memory/.antes-da-consolidacao/MEMORY-AAAA-MM-DD-HHMM.md
@@ -44,11 +46,13 @@ Env: DGCLAW_MEMORIA_GUARDA_NOTIFY = script de aviso a chamar com bash (default:
 ../notify-owner.sh ao lado desta pasta). Uso por testes.
 """
 import argparse
+import heapq
 import os
 import re
 import stat
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -58,6 +62,7 @@ PASTA = "memory/.antes-da-consolidacao"
 CONFERIDAS = "conferidas.txt"
 REFERENCIAS = "referencias"
 SUFIXO_REFS = ".refs"
+MARCADOR_REFS = "v2"
 MAX_ARQ_REFS = 200
 MAX_BYTES_REF = 2 * 1024 * 1024
 _COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -94,19 +99,6 @@ def _rejeitadas(pasta):
     return sorted(pasta.glob("MEMORY-*-rejeitada.md"))
 
 
-def contar_referencias(ws):
-    """Soma as entradas dos <ws>/referencias/*.md. Pasta ausente = 0. Leitura que falha estoura OSError:
-    contar a menos faria o encolhimento do MEMORY.md parecer perda de verdade."""
-    pasta = Path(ws) / REFERENCIAS
-    if not pasta.is_dir():
-        return 0
-    total = 0
-    for f in sorted(pasta.glob("*.md")):
-        if f.is_file():
-            total += contar_entradas(f.read_text(encoding="utf-8"))
-    return total
-
-
 def _normalizada(linha):
     return " ".join(linha.split()).lower()
 
@@ -118,29 +110,49 @@ def _entradas(texto):
 
 
 def linhas_das_referencias(ws):
-    """Conjunto das linhas normalizadas dos <ws>/referencias/*.md: sem seguir link, so arquivo comum, ate
-    MAX_ARQ_REFS arquivos e MAX_BYTES_REF por arquivo. O que nao da para ler fica de fora (conta como perda)."""
+    """Contagem (Counter) das linhas normalizadas dos <ws>/referencias/*.md. A pasta e aberta sem seguir link e
+    os arquivos por descritor dela, sem seguir link: so arquivo comum, ate MAX_ARQ_REFS arquivos e MAX_BYTES_REF
+    por arquivo. O que nao da para ler fica de fora (conta como perda)."""
     pasta = Path(ws) / REFERENCIAS
-    linhas = set()
+    linhas = Counter()
     try:
-        with os.scandir(pasta) as it:
-            nomes = sorted(e.name for e in it if e.name.endswith(".md"))
+        dfd = os.open(pasta, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
         return linhas
-    for nome in nomes[:MAX_ARQ_REFS]:
-        caminho = pasta / nome
-        try:
-            fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        except OSError as e:
-            erro(f"nao li {caminho} ({e.strerror}): as linhas dele nao contam como guardadas nas referencias")
-            continue
-        with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                erro(f"{caminho} nao e um arquivo comum: nao o li")
+    except OSError as e:
+        erro(f"nao abri {pasta} ({e.strerror}): as referencias nao contam como guardadas")
+        return linhas
+    try:
+        with os.scandir(dfd) as it:
+            nomes = heapq.nsmallest(MAX_ARQ_REFS, (e.name for e in it if e.name.endswith(".md")))
+        for nome in nomes:
+            caminho = pasta / nome
+            try:
+                fd = os.open(nome, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+            except OSError as e:
+                erro(f"nao li {caminho} ({e.strerror}): as linhas dele nao contam como guardadas nas referencias")
                 continue
-            bruto = f.read(MAX_BYTES_REF)
-        linhas.update(_normalizada(l) for l in _entradas(bruto.decode("utf-8", errors="replace")))
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    erro(f"{caminho} nao e um arquivo comum: nao o li")
+                    continue
+                bruto = f.read(MAX_BYTES_REF)
+            linhas.update(_normalizada(l) for l in _entradas(bruto.decode("utf-8", errors="replace")))
+    finally:
+        os.close(dfd)
     return linhas
+
+
+def linhas_movidas(texto_antes, texto_depois, referencias):
+    """Quantas linhas da copia anterior, sem par no MEMORY.md atual, reaparecem nas referencias. Credito
+    primeiro para o MEMORY.md atual; so a sobra pode receber das referencias, uma ocorrencia por vez."""
+    atuais = Counter(_normalizada(l) for l in _entradas(texto_depois))
+    guardadas = Counter(referencias)
+    movidas = 0
+    for linha, n in Counter(_normalizada(l) for l in _entradas(texto_antes)).items():
+        sobra = n - min(n, atuais[linha])
+        movidas += min(sobra, guardadas[linha])
+    return movidas
 
 
 def _refs_da_copia(copia):
@@ -191,9 +203,9 @@ def cmd_guardar(a):
     # cai no comportamento antigo, so o MEMORY.md.
     old = os.umask(0o077)
     try:
-        _escrever_600(_refs_da_copia(destino), f"{contar_referencias(a.ws)}\n".encode())
-    except (OSError, UnicodeDecodeError) as e:
-        erro(f"copia guardada, mas nao consegui registrar o total das referencias de {a.ws}/{REFERENCIAS}: {e}. "
+        _escrever_600(_refs_da_copia(destino), f"{MARCADOR_REFS}\n".encode())
+    except OSError as e:
+        erro(f"copia guardada, mas nao consegui registrar que as referencias entram na conta ({_refs_da_copia(destino)}): {e}. "
              "A conferencia desta copia olha so o MEMORY.md.")
     finally:
         os.umask(old)
@@ -203,16 +215,9 @@ def cmd_guardar(a):
     return 0
 
 
-def _ler_refs(copia):
-    """Total de entradas das referencias registrado junto da copia, ou None (copia sem registro)."""
-    f = _refs_da_copia(copia)
-    if not f.is_file():
-        return None
-    try:
-        return int(f.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError) as e:
-        erro(f"registro de referencias {f} ilegivel ({e}); confiro so o MEMORY.md")
-        return None
+def _tem_registro(copia):
+    """A copia foi feita por uma versao que registra as referencias (o conteudo do .refs nao importa)."""
+    return _refs_da_copia(copia).is_file()
 
 
 def _ler_conferidas(pasta):
@@ -270,11 +275,8 @@ def cmd_conferir(a):
         antes = contar_entradas(texto_antes)
         depois = contar_entradas(texto_depois)
         perdidas = max(antes - depois, 0)
-        if _ler_refs(pre) is not None:
-            atuais = set(_entradas(texto_depois))
-            guardadas = linhas_das_referencias(a.ws)
-            movidas = sum(1 for l in _entradas(texto_antes)
-                          if l not in atuais and _normalizada(l) in guardadas)
+        if _tem_registro(pre):
+            movidas = linhas_movidas(texto_antes, texto_depois, linhas_das_referencias(a.ws))
             perdidas = max(antes - depois - movidas, 0)
     except (OSError, UnicodeDecodeError) as e:
         erro(f"nao consegui ler os arquivos para conferir em {pasta}: {e}")

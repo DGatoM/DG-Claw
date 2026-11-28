@@ -31,7 +31,9 @@ não entra.
    de origem, curta.
 4. **Nunca apague conteúdo do dono: só mova.** Cada linha que sai de um arquivo precisa estar inteira em
    algum outro (a referência, ou o arquivo onde ficou a regra). Na dúvida, deixe onde está.
-5. **Se existem `CLAUDE.md` e `AGENTS.md`**, aplique a mesma reorganização nos dois, para ficarem iguais.
+5. **Se existem `CLAUDE.md` e `AGENTS.md`**, reorganize só o conteúdo comum aos dois. Preserve os trechos exclusivos de cada
+   motor (por exemplo, os imports de memória do Claude) e as personalizações do dono, mesmo que isso deixe os dois
+   arquivos diferentes.
 6. **Não edite** a `working-memory.md` (é gerada pelo DG Claw) nem `.plataforma/identidade.md` (é derivada do
    `AGENT.md` e das regras da plataforma, e é regravada sozinha). Não mexa em bloco gerado pelo DG Claw: se
    um trecho tiver marcador de seção gerada, ele fica como está.

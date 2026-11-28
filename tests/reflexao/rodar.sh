@@ -319,6 +319,30 @@ nega "o prompt nao pede a reorganizacao" grep -q 'Manutencao das instrucoes' "$P
 afirma "o log diz o motivo e o que fazer" bash -c "grep -q 'link simbolico e eu nao sigo link' '$WS/.dgclaw/logs/reflection.log'"
 rm -f "$WS/.dgclaw/backup-instrucoes"
 
+echo "manutencao das instrucoes: arquivo de instrucoes que e link nao tem copia e nao pede reorganizacao"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+printf 'personalizado\n' >"$TMP/alvo-agents.md"
+ln -s "$TMP/alvo-agents.md" "$WS/AGENTS.md"
+rm -f "$PROMPT_ARQ"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "a reflexao segue (sai com 0)" test "$RC" -eq 0
+nega "nao cria copia" test -e "$WS/.dgclaw/backup-instrucoes"
+nega "o prompt nao pede a reorganizacao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
+afirma "o log diz qual arquivo e o que fazer" bash -c "grep -q 'AGENTS.md e um link simbolico e eu nao sigo link' '$WS/.dgclaw/logs/reflection.log' && grep -q 'trocar o link por um arquivo de verdade' '$WS/.dgclaw/logs/reflection.log'"
+rm -f "$WS/AGENTS.md"
+
+echo "manutencao das instrucoes: o manifesto da copia manda na re-injecao e no pedido"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; printf 'identidade\n' >"$WS/AGENT.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+afirma "o manifesto lista os arquivos copiados com o tamanho" bash -c "[ \"\$(cut -f1 '$BKP/.manifesto' | paste -sd, -)\" = 'CLAUDE.md,AGENT.md' ] && [ \"\$(sed -n 1p '$BKP/.manifesto' | cut -f2)\" = 2000 ]"
+afirma "o pedido cita so os arquivos do manifesto" grep -qF 'SOMENTE os arquivos que tem copia: CLAUDE.md, AGENT.md.' "$PROMPT_ARQ"
+rm -f "$BKP/AGENT.md"; sleep 1.1
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "copia sem um arquivo do manifesto nao vale: faz copia nova" bash -c "[ \"\$(ls -d '$WS'/.dgclaw/backup-instrucoes/${DIA}-??????/ | wc -l)\" = 2 ]"
+
 echo "manutencao das instrucoes: teto invalido volta ao padrao e avisa no log"
 novo_cenario
 head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"

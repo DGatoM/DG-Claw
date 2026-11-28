@@ -590,12 +590,18 @@ regravar_identidade_md() {
 }
 
 gerar_runner_json() {
-    local provider="local-cli"
+    local provider="local-cli" antigo="null" rj_atual="$C_CASA/runner/runner.json"
     [ "$C_PROVEDOR" = codex ] && provider="codex-cli"
+    # Repetir `agente criar` num slug que ja tem descritor nao devolve os padroes da sessao leve: as tres chaves
+    # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas).
+    if [ -f "$rj_atual" ]; then
+        antigo="$(jq -c '(.config // {}) | to_entries | map(select(.key | IN("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"))) | from_entries' "$rj_atual" 2>/dev/null)" || antigo="null"
+        [ -n "$antigo" ] || antigo="null"
+    fi
     # shellcheck disable=SC2016 # os $ sao variaveis do jq
     jq -n \
         --arg slug "$C_SLUG" --arg nome "$C_NOME" --arg provider "$provider" \
-        --arg modelo "$C_MODELO" --arg auth "$C_AUTH" '
+        --arg modelo "$C_MODELO" --arg auth "$C_AUTH" --argjson antigo "$antigo" '
         {id: $slug, slug: $slug,
          config: {name: $nome, cwd: "/home/agente", provider: $provider, model: $modelo,
                   auth: $auth, permissionMode: "bypassPermissions", initialPrompt: "",
@@ -615,12 +621,14 @@ gerar_runner_json() {
                   promptHooks: ["node /opt/dgclaw/app/scripts/foco-hook.mjs",
                                 "node /opt/dgclaw/app/scripts/novidades-hook.mjs"],
                   tags: ["dgclaw", $slug], cofre: []}}
-        # Sessao leve (so Claude): o padrao de quem nasce agora, sem uso medido. Quem ja existe nao e tocado
-        # (isto so roda no criar); para ajustar pelo uso real: dgclaw agente sessao-leve <slug>.
+        # Sessao leve (so Claude): o padrao de quem nasce agora, sem uso medido; um descritor que ja existe
+        # mantem as tres chaves como estao. Para ajustar pelo uso real: dgclaw agente sessao-leve <slug>.
         | if $provider == "local-cli" then
-            .config += {conectoresClaudeAi: ["Gmail", "Google Calendar", "Google Drive"],
-                        pluginsSincronizados: [],
-                        ferramentasDesligadas: ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]}
+            .config += (if $antigo == null then
+                {conectoresClaudeAi: ["Gmail", "Google Calendar", "Google Drive"],
+                 pluginsSincronizados: [],
+                 ferramentasDesligadas: ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]}
+              else $antigo end)
           else . end'
 }
 
@@ -2237,7 +2245,30 @@ agente_sessao_leve() {
         "veja os agentes que existem com: dgclaw agente listar"
     [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."
     local ensaio=(); [ "$ENSAIO" != 1 ] || ensaio=(--ensaio)
-    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${aplicar[@]+"${aplicar[@]}"} ${ensaio[@]+"${ensaio[@]}"}
+    exigir_ferramentas podman timeout head mktemp
+    local estado; estado="$(estado_container "$slug")"
+    [ "$estado" = running ] || falha "o container do agente $slug esta '$estado'; a leitura do que ele usou e feita la dentro, como o usuario do agente." \
+        "inicie o agente com: dgclaw agente iniciar $slug (e rode de novo)"
+    # A coleta le a casa do agente, que nao e confiavel: roda DENTRO do container, sem root, com o proprio script por
+    # STDIN (a copia da imagem pode ser de outra versao), prazo de 120 s e no maximo 1 MiB de volta.
+    local coleta erro rc
+    coleta="$(mktemp)" && erro="$(mktemp)" || falha "nao consegui criar um arquivo temporario para a coleta." "confira o espaco em disco e rode de novo."
+    set +e
+    timeout 120 podman exec -u agente -i "dgclaw-$slug" python3 -I - coletar --raiz /home/agente <"$py" 2>"$erro" | head -c 1048577 >"$coleta"
+    rc="${PIPESTATUS[0]}"
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        local motivo="codigo $rc"; [ "$rc" -ne 124 ] || motivo="passou de 120 segundos"
+        local msg; msg="$(head -c 400 "$erro" | tr -c '[:print:]\n' '?')"
+        rm -f "$coleta" "$erro"
+        falha "a leitura dentro do container do agente $slug nao terminou ($motivo): ${msg:-sem mensagem}" \
+            "confira se o agente responde (podman exec dgclaw-$slug true), reinicie-o se preciso (dgclaw agente reiniciar $slug) e rode de novo."
+    fi
+    rm -f "$erro"
+    local rc2=0
+    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" --coleta "$coleta" ${aplicar[@]+"${aplicar[@]}"} ${ensaio[@]+"${ensaio[@]}"} || rc2=$?
+    rm -f "$coleta"
+    return "$rc2"
 }
 
 # estado_container <slug>: running, exited... ou ausente.

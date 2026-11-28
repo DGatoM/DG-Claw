@@ -362,7 +362,22 @@ fi
 # A copia e montada numa pasta .tmp-* e so ganha o nome datado (mv) depois de conferida (tamanhos iguais) e marcada
 # com o arquivo .completo: pasta datada sem o marcador nao autoriza reorganizacao e a rotacao nao a apaga.
 # .dgclaw e backup-instrucoes ficam na casa que o agente escreve: se um deles for link simbolico, nao sigo.
-# Na re-injecao do verificador (DGCLAW_REFLECT_DATE preenchida) vale a copia completa do primeiro disparo do dia.
+# Se QUALQUER arquivo de instrucoes for link simbolico, nao copio nem peco a reorganizacao: a copia nao o cobriria e a
+# manutencao poderia alterar o que nao da para restaurar. A copia grava o .manifesto (nome e tamanho de cada arquivo
+# coberto) antes do .completo; na re-injecao do verificador (DGCLAW_REFLECT_DATE preenchida) so vale a copia
+# completa do primeiro disparo do dia cujo manifesto confere com os arquivos da pasta, e o pedido cita so eles.
+BKP_ARQS=(CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md)
+# manifesto_confere <pasta>: o .manifesto existe e cada arquivo dele esta na pasta, comum, com o tamanho registrado.
+manifesto_confere() {
+    local d="$1" n t achou=0
+    [ -f "$d/.manifesto" ] && [ ! -L "$d/.manifesto" ] || return 1
+    while IFS=$'\t' read -r n t; do
+        [[ " ${BKP_ARQS[*]} " == *" $n "* ]] || return 1
+        [ -f "$d/$n" ] && [ ! -L "$d/$n" ] && [ "$(stat -c %s -- "$d/$n")" = "$t" ] || return 1
+        achou=1
+    done < "$d/.manifesto"
+    [ "$achou" = 1 ]
+}
 INSTR_BLOCK=""
 if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
     BKP_RAIZ="$DGCLAW_WORKSPACE/.dgclaw/backup-instrucoes"
@@ -374,9 +389,15 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
             BKP_OK=0
         fi
     done
+    for _a in "${BKP_ARQS[@]}"; do
+        if [ -L "$DGCLAW_WORKSPACE/$_a" ]; then
+            echo "[$(date '+%F %T')] instrucoes: $DGCLAW_WORKSPACE/$_a e um link simbolico e eu nao sigo link; nao fiz copia de seguranca e nao peco a reorganizacao. O dono precisa trocar o link por um arquivo de verdade" >> "$LOG"
+            BKP_OK=0
+        fi
+    done
     if [ "$BKP_OK" = 1 ] && [ -n "${DGCLAW_REFLECT_DATE:-}" ]; then
         for _d in "$BKP_RAIZ/${TODAY}"-??????; do
-            [ -d "$_d" ] && [ ! -L "$_d" ] && [ -f "$_d/.completo" ] && [ ! -L "$_d/.completo" ] && BKP_DIR="$_d"
+            [ -d "$_d" ] && [ ! -L "$_d" ] && [ -f "$_d/.completo" ] && [ ! -L "$_d/.completo" ] && manifesto_confere "$_d" && BKP_DIR="$_d"
         done
     fi
     if [ "$BKP_OK" = 1 ] && [ -z "$BKP_DIR" ]; then
@@ -386,9 +407,9 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
             echo "[$(date '+%F %T')] instrucoes: NAO consegui criar a pasta temporaria em $BKP_RAIZ; sem copia de seguranca nao peco a reorganizacao" >> "$LOG"
             BKP_OK=0
         else
-            for _a in CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md; do
+            for _a in "${BKP_ARQS[@]}"; do
                 _f="$DGCLAW_WORKSPACE/$_a"
-                if [ -L "$_f" ] || [ ! -f "$_f" ]; then continue; fi
+                if [ ! -f "$_f" ]; then continue; fi
                 if ! cp -p -- "$_f" "$BKP_TMP/$_a" 2>>"$LOG"; then
                     echo "[$(date '+%F %T')] instrucoes: NAO consegui copiar $_f para $BKP_TMP; sem copia completa nao peco a reorganizacao" >> "$LOG"
                     BKP_OK=0
@@ -400,7 +421,16 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
                     BKP_OK=0
                     break
                 fi
+                if ! (umask 077; printf '%s\t%s\n' "$_a" "$(stat -c %s -- "$BKP_TMP/$_a")" >> "$BKP_TMP/.manifesto") 2>>"$LOG"; then
+                    echo "[$(date '+%F %T')] instrucoes: NAO consegui gravar o manifesto da copia em $BKP_TMP; sem ele nao peco a reorganizacao" >> "$LOG"
+                    BKP_OK=0
+                    break
+                fi
             done
+            if [ "$BKP_OK" = 1 ] && [ ! -s "$BKP_TMP/.manifesto" ]; then
+                echo "[$(date '+%F %T')] instrucoes: nenhum arquivo de instrucoes para copiar em $DGCLAW_WORKSPACE; nao peco a reorganizacao" >> "$LOG"
+                BKP_OK=0
+            fi
             if [ "$BKP_OK" = 1 ]; then
                 if ! (umask 077; : > "$BKP_TMP/.completo") 2>>"$LOG" || ! chmod 700 "$BKP_TMP" 2>>"$LOG" \
                     || ! mv -T -- "$BKP_TMP" "$BKP_FINAL" 2>>"$LOG"; then
@@ -436,13 +466,14 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
         while IFS= read -r -d '' _t; do
             rm -rf -- "$_t" 2>>"$LOG" || echo "[$(date '+%F %T')] instrucoes: nao consegui apagar o resto de copia $_t" >> "$LOG"
         done < <(find "$BKP_RAIZ" -mindepth 1 -maxdepth 1 -type d -name '.tmp-*' -mtime +0 -print0 2>>"$LOG")
+        BKP_COBERTOS="$(cut -f1 "$BKP_DIR/.manifesto" | paste -sd, - | sed 's/,/, /g')"
         INSTR_KB_TOTAL="$(awk -v b="$INSTR_TOTAL" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
         INSTR_KB_TETO="$(awk -v b="$INSTR_TETO" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
         INSTR_BLOCK="
 
 ## Manutencao das instrucoes
 
-Seus arquivos de instrucao somam ${INSTR_KB_TOTAL} KB (${INSTR_DETALHE_KB}), acima do teto de ${INSTR_KB_TETO} KB. Copia de seguranca em ${BKP_DIR}. Siga: cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md. No diario de hoje registre a linha \"Instrucoes: ${INSTR_KB_TOTAL} KB -> <novo total> KB\"."
+Seus arquivos de instrucao somam ${INSTR_KB_TOTAL} KB (${INSTR_DETALHE_KB}), acima do teto de ${INSTR_KB_TETO} KB. Copia de seguranca em ${BKP_DIR}. Reorganize SOMENTE os arquivos que tem copia: ${BKP_COBERTOS}. Siga: cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md. No diario de hoje registre a linha \"Instrucoes: ${INSTR_KB_TOTAL} KB -> <novo total> KB\"."
         echo "[$(date '+%F %T')] instrucoes: ${INSTR_TOTAL} bytes acima do teto de ${INSTR_TETO}; copia em ${BKP_DIR} e pedido de reorganizacao no prompt" >> "$LOG"
     fi
 fi

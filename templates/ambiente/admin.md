@@ -249,7 +249,8 @@ provam nada: o agente pode reescrever a própria casa.
 ### Sessão leve dos agentes
 
 `dgclaw agente sessao-leve <slug>` mostra o relatório do que o agente usou nos últimos 30 dias (conectores do
-claude.ai, plugins sincronizados e ferramentas nativas) e a proposta do que desligar. Com `--aplicar`, grava
+claude.ai, plugins sincronizados e ferramentas nativas) e a proposta do que desligar. A leitura é feita dentro do container do agente, que precisa estar ligado
+(`dgclaw agente iniciar <slug>`). Com `--aplicar`, grava
 `conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas` no `runner.json` do agente, com cópia
 `.bak`; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir, acrescente o
 nome à lista (ou `["*"]` para todos) e reinicie. O teto de compactação é `DGCLAW_COMPACT_THRESHOLD` no
