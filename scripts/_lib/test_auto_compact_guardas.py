@@ -8,7 +8,9 @@ e o restart e o aviso ao dono sao substituidos por registradores.
 
 Rodar:  python3 scripts/_lib/test_auto_compact_guardas.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -277,8 +279,14 @@ class CompactarNaoAdiantaQuandoABaseJaPassaDoTeto(unittest.TestCase):
         self.assertEqual(injetou, [])
 
     def test_base_perto_do_teto_com_pouco_a_liberar_nao_compacta(self):
-        rc, injetou = self._rodar(base=135_000, depois=145_000)
+        # teto 150k: contexto de agora 155k (acima do teto) e base 145k, so 10k a liberar (< minimo de 30k)
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            rc, injetou = self._rodar(base=145_000, depois=155_000)
+        self.assertEqual(rc, 0)
         self.assertEqual(injetou, [])
+        self.assertIn("a ultima compactacao deixou a base em 145k", saida.getvalue())
+        self.assertNotIn("abaixo do teto", saida.getvalue())
 
     def test_base_normal_com_muito_a_liberar_compacta(self):
         rc, injetou = self._rodar(base=80_000, depois=150_000)

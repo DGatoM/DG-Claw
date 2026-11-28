@@ -102,8 +102,19 @@ test("ferramentasDesligadas: nome inválido vai para o log e é ignorado", () =>
   const st = settingsCom({ ferramentasDesligadas: ["Bash(rm:*)", "mcp__x__y", "ScheduleWakeup"] });
   assert.deepEqual(st.permissions.deny, ["ScheduleWakeup"]);
   const log = lerTexto(amb.logDoRunner);
-  assert.match(log, /"Bash\(rm:\*\)" não é um nome puro de ferramenta/);
-  assert.match(log, /"mcp__x__y" não é um nome puro de ferramenta/);
+  assert.match(log, /item de índice 0 .* não é um nome puro de ferramenta/);
+  assert.match(log, /item de índice 1 .* não é um nome puro de ferramenta/);
+  assert.ok(!log.includes("Bash(rm:*)") && !log.includes("mcp__x__y"), "o valor rejeitado não vai para o log");
+});
+
+test("opção inválida: o log traz a chave e o índice, nunca o valor (segredo fictício)", () => {
+  const segredo = "Bearer segredo-ficticio-123";
+  settingsCom({ conectoresClaudeAi: segredo });
+  settingsCom({ ferramentasDesligadas: ["Artifact", segredo] });
+  const log = lerTexto(amb.logDoRunner);
+  assert.match(log, /conectoresClaudeAi precisa ser uma lista de textos/);
+  assert.match(log, /ferramentasDesligadas: o item de índice 1/);
+  assert.ok(!log.includes("segredo-ficticio-123"), "o valor da opção não vai para o log");
 });
 
 test(".claude.json ausente ou ilegível: avisa com a causa; lista vazia ainda desliga tudo e lista parcial não bloqueia nada", () => {

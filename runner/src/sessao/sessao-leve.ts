@@ -37,9 +37,10 @@ export interface AjustesLeves {
 function listaDe(valor: unknown, chave: string, area: string): string[] | null {
   if (valor === undefined) return null;
   if (!Array.isArray(valor) || valor.some((x) => typeof x !== "string")) {
+    const indice = Array.isArray(valor) ? valor.findIndex((x) => typeof x !== "string") : -1;
     log.aviso(
       area,
-      `${chave} precisa ser uma lista de textos (veio ${JSON.stringify(valor)}); ignorei a chave e nada foi tirado do contexto. ` +
+      `${chave} precisa ser uma lista de textos (${indice >= 0 ? `o item de índice ${indice} não é texto` : "veio outro tipo"}; o valor não vai para o log); ignorei a chave e nada foi tirado do contexto. ` +
         `Corrigir no runner.json do agente`,
     );
     return null;
@@ -265,11 +266,11 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, area: string): AjustesLeves
 
   const ferramentas = listaDe(cfg.ferramentasDesligadas, "ferramentasDesligadas", area);
   if (ferramentas) {
-    for (const f of ferramentas) {
+    for (const [i, f] of ferramentas.entries()) {
       if (!/^[A-Za-z]+$/.test(f)) {
         log.aviso(
           area,
-          `ferramentasDesligadas: "${f}" não é um nome puro de ferramenta (só letras, ex.: "Artifact"); ignorei esse item. ` +
+          `ferramentasDesligadas: o item de índice ${i} (o valor não vai para o log) não é um nome puro de ferramenta (só letras, ex.: "Artifact"); ignorei esse item. ` +
             `Regras com parênteses ou prefixo mcp__ vão em denyTools`,
         );
         continue;

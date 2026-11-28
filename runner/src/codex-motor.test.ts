@@ -135,6 +135,25 @@ test("compactação: o Codex recebe o resumo objetivo por -c compact_prompt=<JSO
   assert.match(texto, /pedidos do dono/);
 });
 
+test("compactação: config.toml do Codex que já define compact_prompt no topo não recebe o -c; a seção [x] não conta", async () => {
+  const arq = path.join(amb.codexHome, "config.toml");
+  const guardado = fs.existsSync(arq) ? fs.readFileSync(arq, "utf8") : null;
+  const temCompact = async (toml: string) => {
+    fs.writeFileSync(arq, toml);
+    const ctx = ctxCodex();
+    await motorCodex.preparar(ctx);
+    return motorCodex.argsNova(ctx).some((a: string) => a.startsWith("compact_prompt="));
+  };
+  try {
+    assert.equal(await temCompact('model = "x"\ncompact_prompt = "do dono"\n'), false);
+    assert.equal(await temCompact('model = "x"\n[outra]\ncompact_prompt = "em seção"\n'), true);
+    assert.equal(await temCompact('model = "x"\n'), true);
+  } finally {
+    if (guardado === null) fs.rmSync(arq, { force: true });
+    else fs.writeFileSync(arq, guardado);
+  }
+});
+
 test("identidade acima de 120 000 bytes: errored com motivo, e nunca trunca em silêncio", async () => {
   const dentro = ctxCodex({ identidade: { arquivo: "/h/ok.md", texto: "a".repeat(100_000) } });
   await motorCodex.preparar(dentro);

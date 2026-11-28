@@ -142,7 +142,9 @@ inject_session() {
     # Por que `cat` e nao "leia": arquivo aberto pela ferramenta Read volta inteiro depois de cada
     # compactacao (a reflexao de 10 mil chars voltava toda manha); a saida do terminal nao volta.
     # O lock por-slug fica DENTRO do inject.py (acquire_lock); aqui so chamamos.
-    python3 "$_DGA_INJECT_PY" --slug "$slug" --envelope "$envelope" $idle_flag "rode cat ${pokefile} no terminal e execute o que ele pede (sem terminal, abra o arquivo)"
+    local pokefile_q
+    printf -v pokefile_q '%q' "$pokefile"
+    python3 "$_DGA_INJECT_PY" --slug "$slug" --envelope "$envelope" $idle_flag "rode cat -- ${pokefile_q} no terminal e execute o que ele pede (sem terminal, abra o arquivo)"
     local rc=$?
     if [ "$rc" = "75" ]; then
         # Sessao OCUPADA (turno do dono em voo) -> adia este poke. Remove o orfao pra nao

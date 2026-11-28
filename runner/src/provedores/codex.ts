@@ -57,6 +57,21 @@ export function argsDeAprovacao(modo: ModoDePermissao): string[] {
  *   api:        uma pasta por sessão em `<casa>/.plataforma/codex-api/<id>`, para a conta da
  *               API nunca se misturar com a da assinatura.
  */
+/** O config.toml do CODEX_HOME já define `compact_prompt` no nível de cima (antes da primeira [seção])? Então vale o do dono. */
+export function configDefineCompactPrompt(home: string): boolean {
+  let texto: string;
+  try {
+    texto = fs.readFileSync(path.join(home, "config.toml"), "utf8");
+  } catch {
+    return false; // sem config.toml (ou ilegível): nada a respeitar, o resumo padrão entra
+  }
+  for (const linha of texto.split(/\r?\n/)) {
+    if (/^\s*\[/.test(linha)) return false;
+    if (/^\s*["']?compact_prompt["']?\s*=/.test(linha)) return true;
+  }
+  return false;
+}
+
 export function codexHomeDe(p: { auth: string; env: Record<string, string>; cwd: string; id: string }): string {
   if (p.auth === "api") return path.join(p.cwd, ".plataforma", "codex-api", p.id);
   return p.env.CODEX_HOME?.trim() || path.join(p.env.HOME?.trim() || os.homedir(), ".codex");
@@ -286,7 +301,7 @@ export const motorCodex: Motor = {
 
     // O mesmo pedido de resumo objetivo que o Claude recebe pelo hook PreCompact (paridade de motores).
     const resumo = lerResumoDeCompactacao(ctx.a("spawn"));
-    if (resumo) ctx.extrasDoMotor.push("-c", `compact_prompt=${JSON.stringify(resumo)}`);
+    if (resumo && !configDefineCompactPrompt(home)) ctx.extrasDoMotor.push("-c", `compact_prompt=${JSON.stringify(resumo)}`);
 
     fs.mkdirSync(ctx.pastaDeHooks, { recursive: true });
     const handler = path.join(ctx.pastaDeHooks, "runner-codex-notify.mjs");

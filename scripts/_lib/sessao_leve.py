@@ -39,6 +39,18 @@ def nome_valido(n):
     return isinstance(n, str) and (n == "*" or NOME_OK.fullmatch(n) is not None)
 
 
+COMO_REFAZER = ("confira a entrada com: ls -l <caminho>; afaste-a (mova para outro nome) e recrie o descritor com: "
+                "dgclaw agente criar <slug> --nome \"...\"")
+
+
+def recusar_link_na_casa(casa):
+    """A pasta do agente e a runner/ nao podem ser link simbolico: nao leio nem gravo atras de um redirecionamento."""
+    for pasta in (str(casa), os.path.join(str(casa), "runner")):
+        if os.path.islink(pasta):
+            raise Falha(f"{pasta} e um link simbolico; nao leio nem gravo o runner.json atras dele.",
+                        f"confira com: ls -ld {pasta}; se o link nao foi voce quem criou, afaste-o (mova para outro nome) e recrie a pasta com: dgclaw agente criar <slug> --nome \"...\"")
+
+
 def ler_arquivo_comum(caminho, o_que):
     """Abre sem seguir link e sem esperar escritor (FIFO), confere que e arquivo comum e so entao le. Devolve (bytes, fstat)."""
     try:
@@ -47,11 +59,11 @@ def ler_arquivo_comum(caminho, o_que):
         raise Falha(f"nao achei {caminho} ({o_que}).", "confira se o agente existe e foi criado: dgclaw agente listar")
     except OSError as e:
         raise Falha(f"nao consegui abrir {caminho} ({o_que}): {e.strerror}.",
-                    "se for um link, apague-o e rode: dgclaw agente reparar <slug>; senao confira a permissao e rode como root")
+                    COMO_REFAZER if os.path.islink(str(caminho)) else "confira a permissao e rode como root")
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode):
-            raise Falha(f"{caminho} nao e um arquivo comum ({o_que}); nao leio nem gravo nele.", "rode: dgclaw agente reparar <slug>")
+            raise Falha(f"{caminho} nao e um arquivo comum ({o_que}); nao leio nem gravo nele.", COMO_REFAZER)
         return f.read(), st
 
 
@@ -109,6 +121,7 @@ def gravar(casa, arq_runner, novas, ensaio):
     if ensaio:
         print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
         return {}
+    recusar_link_na_casa(casa)
     trava = abrir_trava(casa)
     tmp = None
     try:
@@ -152,6 +165,7 @@ def host(a):
         if texto is not None:
             novas[k] = lista_da_opcao(OPCOES[k], texto)
     casa = Path(a.casa)
+    recusar_link_na_casa(casa)
     arq_runner = casa / "runner" / "runner.json"
     runner = ler_json(arq_runner, "o descritor do agente")
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):

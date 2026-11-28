@@ -79,6 +79,23 @@ class Host(unittest.TestCase):
                     sl.main(["--casa", casa, "--slug", "ana", *args])
             os.unlink(arq)
 
+    def test_pasta_runner_ou_casa_como_link_e_recusada_sem_gravar(self):
+        casa, arq = self.casa_com({"pluginsSincronizados": ["agenda"]})
+        real = os.path.join(casa, "runner-real")
+        os.rename(os.path.join(casa, "runner"), real)
+        os.symlink(real, os.path.join(casa, "runner"))
+        antes = open(arq).read()
+        for args in ([], ["--plugins", "x", "--ensaio"], ["--plugins", "x"]):
+            with self.assertRaises(sl.Falha) as e:
+                sl.main(["--casa", casa, "--slug", "ana", *args])
+            self.assertIn("link simbolico", str(e.exception))
+        self.assertEqual(open(arq).read(), antes)
+        ligacao = casa + "-link"
+        os.symlink(casa, ligacao)
+        self.addCleanup(os.unlink, ligacao)
+        with self.assertRaises(sl.Falha):
+            sl.main(["--casa", ligacao, "--slug", "ana", "--plugins", "x"])
+
 
 if __name__ == "__main__":
     unittest.main()
