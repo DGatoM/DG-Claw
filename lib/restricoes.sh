@@ -568,9 +568,10 @@ _aplicar_restricoes_sem_trava() {
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         base="$(jq -c --slurpfile atual "$rj" '
             ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
-            | ($atual[0].config // {}) as $velho
+            | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
+               else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
             | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
-            || falha "o runner.json $rj do agente $slug nao e um JSON valido; nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+            || falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
                 "confira com: jq . $rj (corrija o JSON, ou se nao houver nada seu nele apague o arquivo) e rode de novo: dgclaw agente criar $slug --nome \"...\""
     fi
     if [ -z "$base" ]; then

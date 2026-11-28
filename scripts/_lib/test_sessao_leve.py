@@ -72,8 +72,21 @@ class Relatorio(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("(2 conversa(s) lida(s))", r.stdout)
         self.assertRegex(r.stdout, r"Metricool +1 chamada\(s\)  fica")
-        self.assertIn("dgclaw agente sessao-leve ana --conectores 'Gmail,Google Calendar,Google Drive,Metricool' "
-                      "--plugins '' --ferramentas Artifact,SendFeedback,ReportFindings,ScheduleWakeup", r.stdout)
+        self.assertIn("conectores que ficam: Gmail, Google Calendar, Google Drive, Metricool", r.stdout)
+        self.assertIn("ferramentas a desligar: Artifact, SendFeedback, ReportFindings, ScheduleWakeup", r.stdout)
+        self.assertNotIn("dgclaw agente sessao-leve ana --", r.stdout)   # nada de comando pronto para colar no Admin
+
+    def test_leitura_incompleta_deixa_o_uso_indeterminado_e_nao_sugere_tirar(self):
+        with open(os.path.join(self.proj, "conversa.jsonl"), "w") as f:
+            f.write(self.evento("mcp__claude_ai_Gmail__get_thread"))
+        # teto de 1 byte: o JSON de conectores ja passa disso e a leitura para antes de contar
+        r = subprocess.run([sys.executable, "-c",
+                            "import importlib.util,sys;s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.LIMITE_BYTES_TOTAL=1;m.relatorio(sys.argv[2],'ana')",
+                            os.path.join(AQUI, "sessao_leve.py"), self.raiz], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("INDETERMINADO", r.stdout)
+        self.assertIn("conectores que ficam: Gmail, Google Calendar, Google Drive, Metricool", r.stdout)
+        self.assertIn("ferramentas a desligar: SendFeedback", r.stdout)
 
     def test_arquivo_grande_e_lido_pelo_fim_no_relatorio(self):
         antes = sl.LIMITE_TRANSCRIPT
@@ -105,6 +118,13 @@ class Host(unittest.TestCase):
         self.assertEqual(sl.lista_da_opcao("plugins", ""), [])
         self.assertEqual(sl.lista_da_opcao("plugins", "*"), ["*"])
         self.assertEqual(sl.lista_da_opcao("conectores", "Gmail, Google Drive"), ["Gmail", "Google Drive"])
+
+    def test_ferramentas_so_aceita_nome_puro(self):
+        for ruim in ("*", "Artifact,*", "mcp__x__y", "Bash(rm)", "a b"):
+            with self.assertRaises(sl.Falha):
+                sl.lista_da_opcao("ferramentas", ruim)
+        self.assertEqual(sl.lista_da_opcao("ferramentas", "Artifact,ScheduleWakeup"), ["Artifact", "ScheduleWakeup"])
+        self.assertEqual(sl.lista_da_opcao("ferramentas", ""), [])
 
 
 if __name__ == "__main__":

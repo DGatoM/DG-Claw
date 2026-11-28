@@ -244,7 +244,7 @@ afirma "sai com 0" test "$RC" -eq 0
 afirma "o prompt traz o bloco" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
 afirma "o bloco manda ler a doc de manutencao com cat" grep -qF 'cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md' "$PROMPT_ARQ"
 afirma "o bloco pede a linha do diario" grep -qF 'Instrucoes:' "$PROMPT_ARQ"
-BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
 afirma "a pasta de copia tem o nome AAAA-MM-DD-HHMMSS" test -n "$BKP"
 afirma "o prompt cita a pasta da copia" grep -qF "$BKP" "$PROMPT_ARQ"
 afirma "a pasta de copias e a datada ficam em 700" bash -c "[ \"\$(stat -c %a '$WS/.dgclaw/backup-instrucoes')\" = 700 ] && [ \"\$(stat -c %a '$BKP')\" = 700 ]"
@@ -255,9 +255,9 @@ afirma "o bloco cabe em 600 caracteres" bash -c "[ \"\$(sed -n '/^## Manutencao 
 afirma "os originais continuam la" test -s "$WS/CLAUDE.md" -a -s "$WS/MEMORY.md"
 
 echo "manutencao das instrucoes: na re-injecao do mesmo dia vale a copia do primeiro disparo"
-n_antes="$(ls -d "$WS"/.dgclaw/backup-instrucoes/*/ | wc -l)"
+n_antes="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "nao cria outra pasta" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/*/ | wc -l)" = "$n_antes"
+afirma "nao cria outra pasta" test "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d | wc -l)" = "$n_antes"
 afirma "o bloco aparece de novo" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
 
 echo "manutencao das instrucoes: o Codex mede o AGENTS.md, nao o CLAUDE.md"
@@ -279,12 +279,12 @@ mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"   # nome de data, mas
 mkdir -p "$WS/.dgclaw/backup-instrucoes/.tmp-velho" "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
 touch -d '3 days ago' "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "ficam 14 pastas completas com nome de data" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/????-??-??-??????/.completo | wc -l)" = 14
+afirma "ficam 14 pastas completas com nome de data" test "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 2 -maxdepth 2 -name .completo -path "*/????-??-??-??????/.completo" | wc -l)" = 14
 afirma "a pasta datada sem .completo nao foi apagada" test -d "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"
 nega "resto .tmp com mais de 1 dia saiu" test -e "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
 afirma "resto .tmp recente ficou" test -d "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
 nega "a mais antiga saiu" test -d "$WS/.dgclaw/backup-instrucoes/2026-10-01-120000"
-afirma "a copia de hoje ficou" test -d "$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-??????/ | head -1)"
+afirma "a copia de hoje ficou" test -d "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" | head -1)"
 afirma "a pasta que nao tem nome de data nao foi tocada" test -f "$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
 afirma "o arquivo solto nao foi tocado" test -f "$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
 
@@ -292,7 +292,7 @@ echo "manutencao das instrucoes: a copia nasce completa (marcador .completo, sem
 novo_cenario
 head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
 afirma "a pasta datada tem o .completo" test -f "$BKP/.completo"
 nega "nao sobra .tmp" bash -c "ls -d '$WS'/.dgclaw/backup-instrucoes/.tmp-* 2>/dev/null | grep -q ."
 
@@ -336,7 +336,7 @@ echo "manutencao das instrucoes: o manifesto da copia manda na re-injecao e no p
 novo_cenario
 head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; printf 'identidade\n' >"$WS/AGENT.md"
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
 afirma "o manifesto lista os arquivos copiados com o tamanho" bash -c "[ \"\$(cut -f1 '$BKP/.manifesto' | paste -sd, -)\" = 'CLAUDE.md,AGENT.md' ] && [ \"\$(sed -n 1p '$BKP/.manifesto' | cut -f2)\" = 2000 ]"
 afirma "o pedido cita so os arquivos do manifesto" grep -qF 'SOMENTE os arquivos que tem copia: CLAUDE.md, AGENT.md.' "$PROMPT_ARQ"
 rm -f "$BKP/AGENT.md"; sleep 1.1

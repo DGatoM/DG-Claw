@@ -4,7 +4,7 @@
 Dois modos, o mesmo arquivo:
   relatorio roda DENTRO do container, como o usuario do agente: le a propria casa e imprime o uso dos
             ultimos 30 dias (conectores do claude.ai, plugins sincronizados, ferramentas nativas grandes)
-            e o comando que o dono pode pedir ao Admin. Nao grava nada.
+            as tres listas que o dono pode pedir ao Admin (o relatorio nao imprime comando para colar). Nao grava nada.
   host      roda no host, como o Admin: mostra as tres chaves do runner.json (conectoresClaudeAi,
             pluginsSincronizados, ferramentasDesligadas) e, se o dono deu --conectores, --plugins ou
             --ferramentas, grava exatamente essas listas. Nao le nada da casa do agente alem do runner.json.
@@ -22,7 +22,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import stat
 import sys
 import tempfile
@@ -166,6 +165,8 @@ def plugins_sincronizados(lim, raiz):
     nomes = set()
     for b in subpastas(os.path.join(raiz, ".claude", "plugins", "synced")):
         for p in subpastas(b.path):
+            if lim.estourou():
+                return sorted(nomes)
             nome = re.sub(r"~.*$", "", p.name)
             try:
                 j = ler_json_da_casa(lim, os.path.join(p.path, ".claude-plugin", "plugin.json"))
@@ -179,14 +180,17 @@ def plugins_sincronizados(lim, raiz):
     return sorted(nomes)
 
 
-def transcripts_recentes(raiz, agora):
+def transcripts_recentes(lim, raiz, agora):
     """As MAX_TRANSCRIPTS conversas mais novas modificadas nos ultimos DIAS dias, incluindo as dos subagentes
-    (<projeto>/<sessao>/subagents/*.jsonl). So um pre-filtro: a janela de verdade e por evento."""
+    (<projeto>/<sessao>/subagents/*.jsonl). So um pre-filtro: a janela de verdade e por evento. Para quando o
+    teto global de tempo ou bytes estoura (o relatorio entao trata o uso como indeterminado)."""
     corte = agora - DIAS * 86400
     vistos = [0]
 
     def jsonl(pasta):
         for e in entradas(pasta):
+            if lim.estourou():
+                return
             try:
                 if e.name.endswith(".jsonl") and e.is_file(follow_symlinks=False):
                     m = e.stat(follow_symlinks=False).st_mtime
@@ -198,8 +202,12 @@ def transcripts_recentes(raiz, agora):
 
     def candidatos():
         for proj in subpastas(os.path.join(raiz, ".claude", "projects")):
+            if lim.estourou():
+                return
             yield from jsonl(proj.path)
             for sessao in subpastas(proj.path):
+                if lim.estourou():
+                    return
                 yield from jsonl(os.path.join(sessao.path, "subagents"))
 
     return [p for _, p in heapq.nlargest(MAX_TRANSCRIPTS, candidatos())], vistos[0] > MAX_TRANSCRIPTS
@@ -332,7 +340,12 @@ def uso_dos_plugins(uso):
     return r, descontadas
 
 
-def proposta(conectores, uso_con, uso_plug, uso_nat):
+def proposta(conectores, uso_con, uso_plug, uso_nat, indeterminado):
+    """O que o relatorio entrega: conectores e plugins que FICAM e ferramentas a desligar. Com o uso indeterminado
+    (leitura incompleta) nada e sugerido para sair, so o que sai sempre."""
+    if indeterminado:
+        return {"conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if c not in CONECTORES_BASE],
+                "pluginsSincronizados": list(uso_plug), "ferramentasDesligadas": list(SEMPRE_DESLIGADAS)}
     return {
         "conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if uso_con.get(c) and c not in CONECTORES_BASE],
         "pluginsSincronizados": [p for p, n in uso_plug.items() if n],
@@ -356,10 +369,11 @@ def relatorio(raiz, slug):
     agora = time.time()
     estado, conectores = conectores_conhecidos(lim, raiz)
     plugins = plugins_sincronizados(lim, raiz)
-    arquivos, truncou = transcripts_recentes(raiz, agora)
+    arquivos, truncou = transcripts_recentes(lim, raiz, agora)
     uso = contar_uso(lim, arquivos, conectores, plugins, agora)
     uso_plug, descontadas = uso_dos_plugins(uso)
-    prop = proposta(conectores, uso["con"], uso_plug, uso["nat"])
+    indeterminado = lim.estourou()
+    prop = proposta(conectores, uso["con"], uso_plug, uso["nat"], indeterminado)
     p = print
     p(f"Uso dos ultimos {DIAS} dias ({uso['lidos']} conversa(s) lida(s)).")
     if uso["ilegiveis"]:
@@ -367,7 +381,7 @@ def relatorio(raiz, slug):
     if truncou:
         p(f"Aviso: ha mais de {MAX_TRANSCRIPTS} conversas na janela; a conta cobre as {MAX_TRANSCRIPTS} mais novas.")
     if lim.motivo:
-        p(f"Aviso: {TEXTO_LIMITE[lim.motivo]}; a conta cobre so o que foi lido.")
+        p(f"Aviso: {TEXTO_LIMITE[lim.motivo]}; o uso ficou INDETERMINADO e por isso nao sugiro tirar nada (so o que sai sempre).")
     p("")
     p(f"Conectores do claude.ai que o agente ja conectou ({len(conectores)}):")
     if estado != "ok":
@@ -388,9 +402,12 @@ def relatorio(raiz, slug):
         p(f"  {f:<44} {uso['nat'][f]:>5} chamada(s)  {'sai (sempre: envia relato da conversa para a Anthropic)' if f in SEMPRE_DESLIGADAS else 'sai' if f in prop['ferramentasDesligadas'] else 'fica'}")
     p("")
     p("Os tres conectores de base (Gmail, Google Calendar e Google Drive) sempre ficam, porque o agente depende deles.")
-    p("Para deixar a sessao mais leve com esse uso, o dono pede ao Admin este comando:")
-    p(f"  dgclaw agente sessao-leve {slug} " + " ".join(
-        f"--{OPCOES[k]} {shlex.quote(','.join(prop[k]))}" for k in CHAVES))
+    p("Para deixar a sessao mais leve com esse uso, o dono pede ao Admin que ajuste estas tres listas do agente. O Admin parte das")
+    p("listas que o agente tem hoje (dgclaw agente sessao-leve <agente>), nunca religa o que o dono ja desligou e confere cada nome:")
+    p(f"  agente: {slug}")
+    p(f"  conectores que ficam: {', '.join(prop['conectoresClaudeAi']) or '(nenhum)'}")
+    p(f"  plugins que ficam: {', '.join(prop['pluginsSincronizados']) or '(nenhum)'}")
+    p(f"  ferramentas a desligar: {', '.join(prop['ferramentasDesligadas']) or '(nenhuma)'}")
     return 0
 
 
@@ -406,6 +423,9 @@ def ler_json(caminho, o_que):
         raise Falha(f"nao consegui ler {caminho} ({o_que}): {e}.", f"confira o arquivo com: jq . {caminho}")
 
 
+NOME_FERRAMENTA = re.compile(r"[A-Za-z]+")   # o runner so desliga nome puro de ferramenta; outro valor nao teria efeito
+
+
 def lista_da_opcao(opcao, texto):
     """'A,B' vira ['A', 'B']; '' vira lista vazia. Nome fora do padrao falha antes de gravar qualquer coisa."""
     nomes = [] if texto == "" else [n.strip() for n in texto.split(",")]
@@ -413,6 +433,9 @@ def lista_da_opcao(opcao, texto):
         if not nome_valido(n):
             raise Falha(f"o nome {json.dumps(n, ensure_ascii=True)} de --{opcao} nao e aceito; nada foi gravado.",
                         "use so letras, numeros, espaco e . _ ( ) + - (ate 60 caracteres), separados por virgula; ou \"*\" sozinho")
+        if opcao == "ferramentas" and not NOME_FERRAMENTA.fullmatch(n):
+            raise Falha(f"o nome {json.dumps(n, ensure_ascii=True)} de --ferramentas nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
+                        "use so letras, como Artifact,ScheduleWakeup, separados por virgula; \"*\" nao vale aqui")
     if len(set(nomes)) != len(nomes):
         raise Falha(f"--{opcao} repete um nome; nada foi gravado.", "escreva cada nome uma vez")
     return nomes
@@ -508,10 +531,6 @@ def host(a):
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
         raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira com: jq . {arq_runner}")
     cfg = runner["config"]
-    if str(cfg.get("provider") or "").strip().lower().startswith("codex"):
-        print(f"O agente {a.slug} usa o Codex, que nao tem conectores do claude.ai nem plugins sincronizados. "
-              "Nao se aplica; nada foi mudado.")
-        return 0
     if not novas:
         print(f"Sessao leve do agente {a.slug}, como esta no runner.json:")
         for k in CHAVES:

@@ -68,7 +68,10 @@ afirma "Artifact so citado em lista nao conta (0) e sai" grep -Eq '^  Artifact +
 afirma "SendFeedback usada sai sempre, com motivo" grep -Eq '^  SendFeedback +1 chamada\(s\)  sai \(sempre' "$TMP/rel.txt"
 afirma "copia de Agenda em plugin sem chamada do conector conta como uso do plugin (1)" grep -Eq '^  agenda +1 chamada\(s\)  fica' "$TMP/rel.txt"
 afirma "mostra as copias a parte" grep -q '1 chamada(s) a copias de Gmail/Drive/Agenda' "$TMP/rel.txt"
-afirma "sugere o comando para o dono pedir ao Admin" grep -Fq "dgclaw agente sessao-leve ana --conectores 'Gmail,Google Calendar,Google Drive,Metricool Social Media Management' --plugins agenda,brand-voice --ferramentas Artifact,SendFeedback,ScheduleWakeup" "$TMP/rel.txt"
+afirma "mostra as tres listas para o dono pedir ao Admin" grep -Fq "conectores que ficam: Gmail, Google Calendar, Google Drive, Metricool Social Media Management" "$TMP/rel.txt"
+afirma "lista os plugins que ficam" grep -Fq "plugins que ficam: agenda, brand-voice" "$TMP/rel.txt"
+afirma "lista as ferramentas a desligar" grep -Fq "ferramentas a desligar: Artifact, SendFeedback, ScheduleWakeup" "$TMP/rel.txt"
+nega "nao imprime comando pronto para colar no Admin" grep -q 'dgclaw agente sessao-leve ana --' "$TMP/rel.txt"
 igual "o relatorio nao grava nada no runner.json" "" "$(diff "$TMP/antes.json" "$RJ")"
 
 echo "Admin: sem opcoes mostra as tres chaves e nao grava"
@@ -105,11 +108,18 @@ nega "nao reiniciou nada" grep -q 'podman restart\|podman exec.*systemctl restar
 dgclaw agente reparar ana >/dev/null 2>&1
 igual "reparar depois de gravar nao desfaz" '["agenda","brand-voice"]' "$(jq -c '.config.pluginsSincronizados' "$RJ")"
 
-echo "Admin: lista vazia e curinga do dono sao aceitos"
-dgclaw agente sessao-leve ana --plugins "" --ferramentas "*" >"$TMP/v.txt" 2>&1
+echo "Admin: lista vazia e curinga de plugins sao aceitos; curinga de ferramentas nao"
+dgclaw agente sessao-leve ana --plugins "" --conectores "*" >"$TMP/v.txt" 2>&1
 igual "lista vazia e curinga: sai com 0" "0" "$?"
 igual "plugins vazio" '[]' "$(jq -c '.config.pluginsSincronizados' "$RJ")"
-igual "curinga gravado" '["*"]' "$(jq -c '.config.ferramentasDesligadas' "$RJ")"
+igual "curinga de conectores gravado" '["*"]' "$(jq -c '.config.conectoresClaudeAi' "$RJ")"
+cp "$RJ" "$TMP/antes.json"
+dgclaw agente sessao-leve ana --ferramentas "*" >"$TMP/v.txt" 2>&1
+igual "curinga em --ferramentas: sai com 1" "1" "$?"
+igual "e nada foi gravado" "" "$(diff "$TMP/antes.json" "$RJ")"
+dgclaw agente sessao-leve ana --plugins "agenda" --ferramentas "Bash(rm)" >"$TMP/v.txt" 2>&1
+igual "ferramenta que o runner ignoraria: sai com 1" "1" "$?"
+igual "e as outras listas tambem nao foram gravadas" "" "$(diff "$TMP/antes.json" "$RJ")"
 
 echo "Admin: nome invalido falha sem gravar nada"
 cp "$RJ" "$TMP/antes.json"
@@ -135,11 +145,12 @@ igual "a lista dada foi gravada" '["agenda"]' "$(jq -c '.config.pluginsSincroniz
 igual "duas copias ou mais, com nomes diferentes" "1" "$([ "$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak-*' | sort -u | wc -l)" -ge 2 ] && echo 1 || echo 0)"
 igual "a copia mais nova tem a alteracao feita durante a espera" "1" "$(grep -l 'alteradaDuranteaEspera' "$LIB"/agentes/ana/runner/runner.json.bak-* 2>/dev/null | wc -l)"
 
-echo "agente Codex e recusas"
+echo "agente criado com Codex: as preferencias do Claude valem se ele abrir uma sessao Claude"
 dgclaw agente sessao-leve beto --plugins "x" >"$TMP/cx.txt" 2>&1
-igual "Codex sai com 0" "0" "$?"
-afirma "diz que nao se aplica" grep -q 'Nao se aplica' "$TMP/cx.txt"
-igual "e nao grava nada no runner.json do Codex" 'null' "$(jq -c '.config.pluginsSincronizados' "$LIB/agentes/beto/runner/runner.json")"
+igual "gravar sai com 0" "0" "$?"
+igual "grava no runner.json do agente criado com Codex" '["x"]' "$(jq -c '.config.pluginsSincronizados' "$LIB/agentes/beto/runner/runner.json")"
+nega "nao diz que nao se aplica" grep -qi 'nao se aplica' "$TMP/cx.txt"
+echo "recusas"
 dgclaw agente sessao-leve fantasma >"$TMP/e1.txt" 2>&1; igual "agente que nao existe (1)" "1" "$?"
 dgclaw agente sessao-leve ana --foo >"$TMP/e1.txt" 2>&1; igual "opcao desconhecida (2)" "2" "$?"
 dgclaw agente sessao-leve ana --aplicar >"$TMP/e1.txt" 2>&1; igual "--aplicar nao existe mais (2)" "2" "$?"
@@ -183,5 +194,26 @@ criar_agente cris --nome "Cris"
 igual "runner.json ilegivel: o criar sai com 1" "1" "$?"
 afirma "diz o que fazer" grep -q 'jq \. ' "$TMP/saida.txt"
 igual "o arquivo ilegivel continua como estava" '{quebrado' "$(cat "$RC")"
+
+echo "criar de novo com runner.json vazio, null ou com dois documentos falha sem gravar"
+for conteudo in '' 'null' '{"config":{}}{"config":{}}' '{"semConfig":1}'; do
+    chmod 644 "$RC"; printf '%s' "$conteudo" >"$RC"
+    criar_agente cris --nome "Cris"
+    igual "runner.json '$conteudo': o criar sai com 1" "1" "$?"
+    igual "runner.json '$conteudo' continua como estava" "$conteudo" "$(cat "$RC")"
+done
+
+echo "reparar espera a trava e nao desfaz a gravacao das listas feita enquanto isso"
+criar_agente dani --nome "Dani"
+RD="$LIB/agentes/dani/runner/runner.json"
+jq '.config.promptHooks = []' "$RD" >"$TMP/rd.json" && cp "$TMP/rd.json" "$RD" && chmod 444 "$RD"
+rm -f "$TMP/trava-pronta"
+( exec 9>"$LIB/agentes/dani/.restricoes.lock"; flock 9; : >"$TMP/trava-pronta"; sleep 3
+  jq '.config.pluginsSincronizados = ["gravadaDuranteOReparo"]' "$RD" >"$TMP/rd2.json" && cp "$TMP/rd2.json" "$RD" ) &
+for _ in $(seq 1 50); do [ -e "$TMP/trava-pronta" ] && break; sleep 0.1; done
+dgclaw agente reparar dani >/dev/null 2>&1
+wait
+igual "a lista gravada durante a espera sobrevive ao reparo" '["gravadaDuranteOReparo"]' "$(jq -c '.config.pluginsSincronizados' "$RD")"
+afirma "e o gancho que faltava foi acrescentado" jq -e '.config.promptHooks | index("node /opt/dgclaw/app/scripts/foco-hook.mjs") != null' "$RD"
 
 fim

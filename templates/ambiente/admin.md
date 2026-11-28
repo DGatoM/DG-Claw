@@ -250,13 +250,15 @@ provam nada: o agente pode reescrever a própria casa.
 
 `dgclaw agente sessao-leve <slug>` mostra as três chaves que o agente tem hoje no `runner.json`
 (`conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas`). Você não lê nada da casa do agente: o
-relatório de uso dos últimos 30 dias é o próprio agente quem gera, e o dono traz a você o comando sugerido. Para
-gravar, `dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as
-listas que o dono disser, e só as que ele der (`""` é lista vazia, `"*"` vale para todos), com cópia `.bak` e
-mostrando antes e depois; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir,
-grave a lista com o nome acrescentado e reinicie. O teto de compactação é `DGCLAW_COMPACT_THRESHOLD` no
-`<casa>/.dgclaw/config.sh` do agente: o padrão é 0.75 de 200 mil tokens (150 mil), e um valor maior que 1 vale
-como número absoluto de tokens.
+relatório de uso dos últimos 30 dias é o próprio agente quem gera, e o dono traz a você só as três listas que ele
+sugere (conectores e plugins que ficam, ferramentas a desligar), nunca um comando pronto. Monte você mesmo a chamada:
+parta das listas que o agente tem hoje (`dgclaw agente sessao-leve <slug>`), tire só o que o relatório manda sair, nunca
+religue o que o dono já desligou, confira cada nome (letras, números, espaço e `. _ ( ) + -`; ferramentas só com letras)
+e passe cada lista como argumento literal entre aspas, sem montar a linha por colagem de texto. Para gravar,
+`dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as listas dadas, e
+só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins, não para ferramentas), com cópia `.bak` e
+mostrando antes e depois; vale para o agente criado com qualquer motor, e só tem efeito numa sessão Claude; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir,
+grave a lista com o nome acrescentado e reinicie. O teto de compactação padrão é 0.75 de 200 mil tokens (150 mil).
 
 ### Onde ler mais
 

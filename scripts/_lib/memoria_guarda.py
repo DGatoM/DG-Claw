@@ -36,7 +36,7 @@ import re
 import stat
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 MANTER = 14
@@ -79,8 +79,8 @@ def _rejeitadas(pasta):
     return sorted(pasta.glob("MEMORY-*-rejeitada.md"))
 
 
-def _arquivo_comum(dfd, nome):
-    """Conteudo de um arquivo comum da pasta aberta (sem seguir link), ate 64 KiB; None se nao for."""
+def _arquivo_comum(dfd, nome, limite=65536):
+    """Conteudo de um arquivo comum da pasta aberta (sem seguir link), ate `limite` bytes; None se nao for."""
     try:
         fd = os.open(nome, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
     except OSError:
@@ -88,17 +88,19 @@ def _arquivo_comum(dfd, nome):
     with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             return None
-        return f.read(65536)
+        return f.read(limite)
 
 
-def reorganizacao_de_hoje(ws):
-    """Pasta de hoje em <ws>/.dgclaw/backup-instrucoes/ com .completo e .manifesto cobrindo o MEMORY.md: a
-    reflexao so cria essa pasta quando pede a reorganizacao das instrucoes (scripts/reflection.sh), e nesse caso
-    ha copia completa para voltar. Nada de link: a pasta e os dois marcadores so valem se forem de verdade."""
+def reorganizacao_de_hoje(ws, pre):
+    """Pasta de hoje ou de ontem (a conferencia pode passar da meia-noite) em <ws>/.dgclaw/backup-instrucoes/ com
+    .completo e .manifesto cobrindo o MEMORY.md, e cuja copia do MEMORY.md e igual a pre-imagem `pre` (bytes):
+    a reflexao so cria essa pasta quando pede a reorganizacao das instrucoes (scripts/reflection.sh), e nesse
+    caso ha copia completa para voltar. Nada de link: a pasta e os arquivos so valem se forem de verdade."""
     raiz = Path(ws) / INSTRUCOES
-    hoje = datetime.now().strftime("%Y-%m-%d") + "-"
+    agora = datetime.now()
+    dias = tuple(d.strftime("%Y-%m-%d") + "-" for d in (agora, agora - timedelta(days=1)))
     try:
-        nomes = sorted(n for n in os.listdir(raiz) if n.startswith(hoje) and _PASTA_DATADA.fullmatch(n))
+        nomes = sorted(n for n in os.listdir(raiz) if n.startswith(dias) and _PASTA_DATADA.fullmatch(n))
     except OSError:
         return None
     for nome in reversed(nomes):
@@ -111,7 +113,7 @@ def reorganizacao_de_hoje(ws):
             if _arquivo_comum(dfd, ".completo") is None or manifesto is None:
                 continue
             cobertos = [l.split("\t")[0] for l in manifesto.decode("utf-8", errors="replace").splitlines()]
-            if "MEMORY.md" in cobertos:
+            if "MEMORY.md" in cobertos and _arquivo_comum(dfd, "MEMORY.md", len(pre) + 1) == pre:
                 return raiz / nome
         finally:
             os.close(dfd)
@@ -226,7 +228,7 @@ def cmd_conferir(a):
               f"limite {a.limite * 100:.0f}%)")
         return 0
 
-    dispensa = reorganizacao_de_hoje(a.ws)
+    dispensa = reorganizacao_de_hoje(a.ws, pre.read_bytes())
     if dispensa is not None:
         _marcar(pasta, a_marcar)
         print(f"conferir: reorganização das instruções pedida hoje; cópia completa em {dispensa}; conferência dispensada "

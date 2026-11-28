@@ -9,9 +9,9 @@ arquivos passam do teto.
 
 A reflexão noturna mede, toda noite, os arquivos de instrução que o motor atual carrega sempre (Claude:
 `CLAUDE.md`, `MEMORY.md`, `AGENT.md`; Codex: `AGENTS.md`, `MEMORY.md`, `AGENT.md`) e grava uma linha em
-`.dgclaw/logs/reflection.log` com os tamanhos e o total. O teto é `DGCLAW_INSTRUCOES_TETO_BYTES` no
-`.dgclaw/config.sh` do agente (padrão 30000 bytes; valor que não for um número inteiro positivo é
-ignorado e o padrão vale).
+`.dgclaw/logs/reflection.log` com os tamanhos e o total. O teto é de 30000 bytes. Ele não tem ajuste
+persistente: o `config.sh` do agente é regravado por `dgclaw agente reparar`, então uma linha posta ali
+não sobreviveria.
 
 Passou do teto, a reflexão faz uma cópia datada em `.dgclaw/backup-instrucoes/AAAA-MM-DD-HHMMSS/`
 (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`, `AGENT.md` e `working-memory.md`, os que existirem; ficam as 14

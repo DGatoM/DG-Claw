@@ -82,7 +82,7 @@ em você para a sessão ficar leve. Se {{DONO}} pedir um conector que não apare
 Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `conectoresClaudeAi`,
 `pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, rode
 `python3 -I /opt/dgclaw/app/scripts/_lib/sessao_leve.py relatorio --raiz ~`, mostre o resultado a ele e diga que
-ele pede ao Admin o comando sugerido no fim.
+ele pede ao Admin que ajuste as três listas que o relatório mostra no fim (conectores e plugins que ficam, ferramentas a desligar).
 
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
 `~/referencias`. A reflexão noturna mede o tamanho dos arquivos de instrução (`CLAUDE.md`/`AGENTS.md`,

@@ -14,6 +14,7 @@ const PREFIXO = "claude.ai ";
 const LIMITE_JSON = 2 * 1024 * 1024;
 const MAX_ENTRADAS_POR_PASTA = 200;
 const MAX_BYTES_MANIFESTOS = 8 * 1024 * 1024;
+const MAX_CANDIDATOS = 400; // plugins examinados por sessão, somando todas as pastas
 export const ARQUIVO_RESUMO = "resumo-compactacao.txt";
 
 export interface ConfigLeve {
@@ -76,7 +77,11 @@ function lerJsonSeguro(arquivo: string, orcamento?: Orcamento): LeituraJson {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { causa: "não é arquivo comum" };
     if (st.size > LIMITE_JSON) return { causa: "maior que 2 MiB" };
-    if (orcamento) orcamento.restante -= st.size;
+    if (orcamento) {
+      // Confere o saldo ANTES de ler: o arquivo que não cabe no que resta não é lido.
+      if (st.size > orcamento.restante) return { causa: "limite de leitura esgotado" };
+      orcamento.restante -= st.size;
+    }
     const buf = Buffer.alloc(Math.min(st.size, LIMITE_JSON) + 1);
     let lido = 0;
     while (lido < buf.length) {
@@ -126,12 +131,18 @@ function causaDoErro(err: unknown): string {
 }
 
 /** Lista uma pasta em fluxo, parando em MAX_ENTRADAS_POR_PASTA. Erro: null, já registrado com causa fixa (ENOENT em silêncio se `calar`). */
-function listarComTeto(pasta: string, area: string, calar = false): { entradas: fs.Dirent[]; estourou: boolean } | null {
+function listarComTeto(
+  pasta: string,
+  area: string,
+  calar = false,
+  falhas?: { n: number },
+): { entradas: fs.Dirent[]; estourou: boolean } | null {
   let dir: fs.Dir;
   try {
     dir = fs.opendirSync(pasta);
   } catch (err) {
-    if (!(calar && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+    if (falhas) falhas.n++;
+    else if (!(calar && (err as NodeJS.ErrnoException).code === "ENOENT")) {
       log.aviso(area, `não consegui listar ${JSON.stringify(pasta)} (${causaDoErro(err)}); os plugins dessa pasta ficam como estão`);
     }
     return null;
@@ -149,7 +160,8 @@ function listarComTeto(pasta: string, area: string, calar = false): { entradas: 
       entradas.push(e);
     }
   } catch (err) {
-    log.aviso(area, `não consegui listar ${JSON.stringify(pasta)} (${causaDoErro(err)}); os plugins dessa pasta ficam como estão`);
+    if (falhas) falhas.n++;
+    else log.aviso(area, `não consegui listar ${JSON.stringify(pasta)} (${causaDoErro(err)}); os plugins dessa pasta ficam como estão`);
     return null;
   } finally {
     dir.closeSync();
@@ -168,13 +180,20 @@ export function pluginsSincronizadosExistentes(configDir: string, area: string):
   const buckets = listarComTeto(raiz, area, true);
   if (!buckets) return []; // sem a pasta não há o que desligar
   let parou = buckets.estourou;
+  let candidatos = 0;
+  const falhas = { n: 0 }; // pastas e manifestos que não deu para ler: um aviso só, no fim
   for (const b of buckets.entradas) {
     if (!b.isDirectory()) continue;
-    const pastas = listarComTeto(path.join(raiz, b.name), area);
+    const pastas = listarComTeto(path.join(raiz, b.name), area, false, falhas);
     if (!pastas) continue;
     if (pastas.estourou) parou = true;
     for (const p of pastas.entradas) {
       if (!p.isDirectory()) continue;
+      if (candidatos >= MAX_CANDIDATOS) {
+        parou = true;
+        break;
+      }
+      candidatos++;
       const manifesto = path.join(raiz, b.name, p.name, ".claude-plugin", "plugin.json");
       let nome = p.name.replace(/~.*$/, "");
       const leitura = lerJsonSeguro(manifesto, orcamento);
@@ -184,16 +203,20 @@ export function pluginsSincronizadosExistentes(configDir: string, area: string):
       } else if (leitura.causa === "limite de leitura esgotado") {
         parou = true;
       } else if (!leitura.ausente) {
-        log.aviso(area, `plugin.json ilegível em ${JSON.stringify(manifesto)} (${leitura.causa}); usei o nome da pasta, ${JSON.stringify(nome)}`);
+        falhas.n++;
       }
       if (nome) nomes.add(nome);
     }
   }
-  if (parou) {
+  if (parou || falhas.n) {
     log.aviso(
       area,
-      `a pasta de plugins sincronizados passou do limite de ${MAX_ENTRADAS_POR_PASTA} entradas por pasta ou de ${MAX_BYTES_MANIFESTOS / 1048576} MiB de manifestos; ` +
-        `parei a leitura e os plugins que não li ficam como estão. Conferir ${JSON.stringify(raiz)} e reiniciar o agente`,
+      `plugins sincronizados em ${JSON.stringify(raiz)}: ` +
+        (parou
+          ? `passou do limite de ${MAX_ENTRADAS_POR_PASTA} entradas por pasta, de ${MAX_CANDIDATOS} plugins ou de ${MAX_BYTES_MANIFESTOS / 1048576} MiB de manifestos, parei a leitura e os plugins que não li ficam como estão; `
+          : "") +
+        (falhas.n ? `${falhas.n} pasta(s) ou plugin.json não deu(ram) para ler e usei o nome da pasta ou deixei como está; ` : "") +
+        `conferir a pasta e reiniciar o agente`,
     );
   }
   return [...nomes];

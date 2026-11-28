@@ -177,12 +177,14 @@ class Conferir(Base):
 class Reorganizacao(Base):
     """Pasta datada de hoje em .dgclaw/backup-instrucoes/ (a reflexao a cria ao pedir a reorganizacao) dispensa a conferencia."""
 
-    def pasta_de(self, dia=None, completo=True, manifesto="MEMORY.md\t100\n"):
+    def pasta_de(self, dia=None, completo=True, manifesto="MEMORY.md\t100\n", copia=memoria(38)):
         dia = dia or datetime.now().strftime("%Y-%m-%d")
         d = self.ws / ".dgclaw" / "backup-instrucoes" / f"{dia}-031500"
         d.mkdir(parents=True)
         if manifesto is not None:
             (d / ".manifesto").write_text(manifesto)
+        if copia is not None:
+            (d / "MEMORY.md").write_text(copia)
         if completo:
             (d / ".completo").write_text("")
         return d
@@ -218,8 +220,29 @@ class Reorganizacao(Base):
         self.encolher()
         self.assertEqual(self.rodar("conferir").returncode, 3)
 
-    def test_pasta_de_ontem_restaura(self):
+    def test_pasta_de_ontem_dispensa(self):
         self.pasta_de(dia=(datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d"))
+        self.encolher()
+        self.assertEqual(self.rodar("conferir").returncode, 0)
+
+    def test_pasta_de_anteontem_restaura(self):
+        self.pasta_de(dia=(datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d"))
+        self.encolher()
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_sem_a_copia_do_memory_restaura(self):
+        self.pasta_de(copia=None)
+        self.encolher()
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_copia_truncada_ou_diferente_restaura(self):
+        self.pasta_de(copia=memoria(38)[:50])
+        self.encolher()
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_copia_que_e_link_restaura(self):
+        d = self.pasta_de(copia=None)
+        (d / "MEMORY.md").symlink_to(self.pasta / "MEMORY-fora.md")
         self.encolher()
         self.assertEqual(self.rodar("conferir").returncode, 3)
 

@@ -76,7 +76,7 @@ test("conectoresClaudeAi com valor que não é lista: avisa e não bloqueia nada
 test("pluginsSincronizados: desliga só os @synced que não estão na lista (nome do plugin.json ou da pasta sem ~)", () => {
   const st = settingsCom({ pluginsSincronizados: ["design"] });
   assert.deepEqual(st.enabledPlugins, { "brand-voice@synced": false, "legal@synced": false, "solto@synced": false });
-  assert.match(lerTexto(amb.logDoRunner), /plugin\.json ilegível/);
+  assert.match(lerTexto(amb.logDoRunner), /não deu\(ram\) para ler/);
 });
 
 test('pluginsSincronizados ["*"] libera todos; lista que cobre todos não grava nada', () => {
@@ -161,7 +161,7 @@ test("plugin.json com nome de pasta de quebra de linha e conteúdo inválido: o 
     const log = lerTexto(amb.logDoRunner);
     assert.ok(!log.includes("segredo-no-manifesto"));
     assert.ok(!log.includes("\nLINHA-FALSA"), "a quebra de linha do nome não vira outra linha do log");
-    assert.match(log, /plugin\.json ilegível em ".*forja\\nLINHA-FALSA.*" \(JSON inválido\)/);
+    assert.match(log, /1 pasta\(s\) ou plugin\.json não deu\(ram\) para ler/);
   } finally {
     fs.rmSync(path.join(amb.claudeDir, "plugins", "synced", "bucket-c"), { recursive: true, force: true });
   }
@@ -187,6 +187,45 @@ test("plugins sincronizados: mais de 200 entradas numa pasta param a leitura e o
     const desligados = Object.keys(st.enabledPlugins).filter((k) => /^p\d{3}@synced$/.test(k));
     assert.equal(desligados.length, 200);
     assert.match(lerTexto(amb.logDoRunner).slice(marca), /passou do limite de 200 entradas por pasta/);
+  } finally {
+    fs.rmSync(bucket, { recursive: true, force: true });
+  }
+});
+
+test("plugins sincronizados: no máximo 400 candidatos por sessão, com um aviso só", () => {
+  const raiz = path.join(amb.claudeDir, "plugins", "synced");
+  const buckets = ["bucket-y1", "bucket-y2", "bucket-y3"].map((b) => path.join(raiz, b));
+  for (const b of buckets) for (let i = 0; i < 150; i++) fs.mkdirSync(path.join(b, `q${String(i).padStart(3, "0")}`), { recursive: true });
+  try {
+    const marca = lerTexto(amb.logDoRunner).length;
+    const st = settingsCom({ pluginsSincronizados: ["design"] });
+    // os plugins dos buckets de antes (4 reais) também contam no teto; os de q* ficam só até completar 400
+    const examinados = Object.keys(st.enabledPlugins).length;
+    assert.ok(examinados <= 400, `examinou ${examinados}`);
+    const novo = lerTexto(amb.logDoRunner).slice(marca);
+    assert.equal(novo.split("passou do limite").length - 1, 1, "um aviso agregado só");
+    assert.match(novo, /400 plugins/);
+  } finally {
+    for (const b of buckets) fs.rmSync(b, { recursive: true, force: true });
+  }
+});
+
+test("plugins sincronizados: manifesto que não cabe no que resta dos 8 MiB não é lido", () => {
+  const bucket = path.join(amb.claudeDir, "plugins", "synced", "bucket-x");
+  const pad = "a".repeat(1_800_000);
+  for (let i = 0; i < 5; i++) {
+    const dir = path.join(bucket, `m${i}`, ".claude-plugin");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "plugin.json"), JSON.stringify({ name: `nome-manifesto-${i}`, pad }));
+  }
+  try {
+    const marca = lerTexto(amb.logDoRunner).length;
+    const st = settingsCom({ pluginsSincronizados: ["design"] });
+    const chaves = Object.keys(st.enabledPlugins);
+    // a ordem de leitura da pasta não é garantida: quatro manifestos cabem (7,2 MiB), o quinto não e vale o nome da pasta
+    assert.equal(chaves.filter((k) => /^nome-manifesto-\d@synced$/.test(k)).length, 4);
+    assert.equal(chaves.filter((k) => /^m\d@synced$/.test(k)).length, 1);
+    assert.match(lerTexto(amb.logDoRunner).slice(marca), /8 MiB de manifestos/);
   } finally {
     fs.rmSync(bucket, { recursive: true, force: true });
   }
