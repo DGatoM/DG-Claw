@@ -30,7 +30,7 @@ T="$CASA/.claude/projects/proj/conversa.jsonl"
 {
     printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__search_threads","input":{}},{"type":"text","text":"ok"}]}}'
     printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__get_thread","input":{}},{"type":"tool_use","name":"mcp__claude_ai_Metricool_Social_Media_Management__posts","input":{}}]}}'
-    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__get_thread","input":{}},{"type":"tool_use","name":"Skill","input":{"skill":"brand-voice:tom"}},{"type":"tool_use","name":"ReportFindings","input":{}}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__plugin_design_google-drive__search_files","input":{}},{"type":"tool_use","name":"SendFeedback","input":{}},{"type":"tool_use","name":"mcp__claude_ai_Gmail__get_thread","input":{}},{"type":"tool_use","name":"Skill","input":{"skill":"brand-voice:tom"}},{"type":"tool_use","name":"ReportFindings","input":{}}]}}'
     # listas de nomes de ferramentas (nao sao chamadas): nao podem inflar a conta
     printf '%s\n' '{"type":"attachment","attachment":{"type":"deferred_tools_delta","addedNames":["mcp__claude_ai_Adobe_for_creativity__x","mcp__claude_ai_Gmail__y","Artifact"]}}'
     printf '%s\n' '{"type":"user","message":{"content":"use mcp__claude_ai_Adobe_for_creativity__x e a ferramenta Artifact"}}'
@@ -50,6 +50,9 @@ afirma "plugin usado so por Skill (1) fica" grep -Eq '^  brand-voice +1 chamada\
 afirma "plugin sem uso sai (nome da pasta sem o sufixo)" grep -Eq '^  design +0 chamada\(s\)  sai' "$TMP/rel.txt"
 afirma "ferramenta nativa usada fica (ReportFindings, 1)" grep -Eq '^  ReportFindings +1 chamada\(s\)  fica' "$TMP/rel.txt"
 afirma "Artifact so citado em lista nao conta (0) e sai" grep -Eq '^  Artifact +0 chamada\(s\)  sai' "$TMP/rel.txt"
+afirma "SendFeedback usada sai sempre, com motivo" grep -Eq '^  SendFeedback +1 chamada\(s\)  sai \(sempre' "$TMP/rel.txt"
+afirma "copia de Drive em plugin nao conta como uso do plugin" grep -Eq '^  design +0 chamada' "$TMP/rel.txt"
+afirma "mostra as copias a parte" grep -q '1 chamada(s) a copias de Gmail/Drive/Agenda' "$TMP/rel.txt"
 afirma "diz quantos saem" grep -q 'Saem do contexto: 1 conector(es), 1 plugin(s) sincronizado(s) e 3 ferramenta(s) nativa(s).' "$TMP/rel.txt"
 afirma "diz como aplicar" grep -q 'dgclaw agente sessao-leve ana --aplicar' "$TMP/rel.txt"
 igual "sem --aplicar o runner.json nao muda" "" "$(diff "$TMP/antes.json" "$RJ")"

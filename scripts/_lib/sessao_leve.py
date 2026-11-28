@@ -25,6 +25,10 @@ DIAS = 30
 PREFIXO = "claude.ai "
 CONECTORES_BASE = ["Gmail", "Google Calendar", "Google Drive"]
 FERRAMENTAS_PADRAO = ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]
+# Sai sempre, mesmo usada: manda relato da conversa para a Anthropic em nome do agente.
+SEMPRE_DESLIGADAS = ["SendFeedback"]
+# Servidores de plugin que so duplicam um conector de base: o agente segue pelo conector do claude.ai.
+SERVIDORES_COPIA = {"gmail", "google-drive", "google-calendar"}
 CHAVES = ("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas")
 
 
@@ -120,6 +124,7 @@ def contar_uso(arquivos, conectores, plugins):
     uso_plug = {p: 0 for p in plugins}
     uso_nat = {f: 0 for f in FERRAMENTAS_PADRAO}
     desconhecidos = {}
+    copias = [0]
     ilegiveis = 0
     prefixos_con = [(f"mcp__claude_ai_{normalizar(c)}__", c) for c in conectores]
     prefixos_plug = [(f"mcp__plugin_{normalizar(p)}_", p) for p in plugins]
@@ -159,7 +164,11 @@ def contar_uso(arquivos, conectores, plugins):
                     elif nome.startswith("mcp__plugin_"):
                         for pref, p in prefixos_plug:
                             if nome.startswith(pref):
-                                uso_plug[p] += 1
+                                servidor = nome[len(pref):].split("__")[0].lower().replace("_", "-")
+                                if servidor in SERVIDORES_COPIA:
+                                    copias[0] += 1
+                                else:
+                                    uso_plug[p] += 1
                                 break
                     elif nome == "Skill":
                         entrada = b.get("input")
@@ -169,18 +178,18 @@ def contar_uso(arquivos, conectores, plugins):
                                 if skill.startswith(p + ":"):
                                     uso_plug[p] += 1
                                     break
-    return uso_con, uso_plug, uso_nat, desconhecidos, ilegiveis
+    return uso_con, uso_plug, uso_nat, desconhecidos, ilegiveis, copias[0]
 
 
 def proposta(conectores, uso_con, uso_plug, uso_nat):
     return {
         "conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if uso_con.get(c) and c not in CONECTORES_BASE],
         "pluginsSincronizados": [p for p, n in uso_plug.items() if n],
-        "ferramentasDesligadas": [f for f in FERRAMENTAS_PADRAO if not uso_nat.get(f)],
+        "ferramentasDesligadas": [f for f in FERRAMENTAS_PADRAO if f in SEMPRE_DESLIGADAS or not uso_nat.get(f)],
     }
 
 
-def mostrar(slug, n_transcripts, conectores, plugins, uso_con, uso_plug, uso_nat, desconhecidos, ilegiveis, prop, atual, aviso_conectores):
+def mostrar(slug, n_transcripts, conectores, plugins, uso_con, uso_plug, uso_nat, desconhecidos, ilegiveis, prop, atual, aviso_conectores, copias=0):
     p = print
     p(f"Sessao leve do agente {slug}: o que ele usou nos ultimos {DIAS} dias ({n_transcripts} conversa(s) lida(s)).")
     if ilegiveis:
@@ -200,10 +209,12 @@ def mostrar(slug, n_transcripts, conectores, plugins, uso_con, uso_plug, uso_nat
         p(f"  {pl:<42} {uso_plug[pl]:>5} chamada(s)  {'fica' if pl in prop['pluginsSincronizados'] else 'sai'}")
     if not plugins:
         p("  (nenhum)")
+    if copias:
+        p(f"  ({copias} chamada(s) a copias de Gmail/Drive/Agenda, que seguem pelo conector; nao contam como uso do plugin)")
     p("")
     p("Ferramentas nativas grandes que costumam nao ser usadas:")
     for f in FERRAMENTAS_PADRAO:
-        p(f"  {f:<42} {uso_nat[f]:>5} chamada(s)  {'sai' if f in prop['ferramentasDesligadas'] else 'fica'}")
+        p(f"  {f:<42} {uso_nat[f]:>5} chamada(s)  {'sai (sempre: envia relato da conversa para a Anthropic)' if f in SEMPRE_DESLIGADAS else 'sai' if f in prop['ferramentasDesligadas'] else 'fica'}")
     p("")
     p("Proposta para o runner.json (config):")
     for k in CHAVES:
@@ -275,10 +286,10 @@ def main(argv):
     conectores, aviso_con = conectores_conhecidos(casa)
     plugins = plugins_sincronizados(casa)
     arquivos = transcripts_recentes(casa, time.time())
-    uso_con, uso_plug, uso_nat, desc, ilegiveis = contar_uso(arquivos, conectores, plugins)
+    uso_con, uso_plug, uso_nat, desc, ilegiveis, copias = contar_uso(arquivos, conectores, plugins)
     prop = proposta(conectores, uso_con, uso_plug, uso_nat)
     atual = {k: runner["config"][k] for k in CHAVES if k in runner["config"]}
-    mostrar(a.slug, len(arquivos), conectores, plugins, uso_con, uso_plug, uso_nat, desc, ilegiveis, prop, atual, aviso_con)
+    mostrar(a.slug, len(arquivos), conectores, plugins, uso_con, uso_plug, uso_nat, desc, ilegiveis, prop, atual, aviso_con, copias)
 
     if not a.aplicar:
         print("")
