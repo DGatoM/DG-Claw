@@ -22,10 +22,11 @@ copia, quantas entradas as referencias tinham (MEMORY-AAAA-MM-DD-HHMM.refs), e `
 sobre o MEMORY.md e as referencias. Copia sem esse registro (feita por uma versao antiga) e
 conferida so pelo MEMORY.md, como sempre foi.
 
-Com o registro, a perda e (entradas da copia anterior do MEMORY.md que sumiram do MEMORY.md atual e
-NAO reaparecem em <ws>/referencias/*.md) / (entradas da copia anterior). "Reaparece" = a mesma linha,
-sem espaco sobrando e sem diferenca de maiuscula, esta em algum arquivo .md das referencias. Assim,
-detalhe movido para la nao e perda, mas apagar e deixar referencias antigas intactas continua sendo.
+Com o registro, a perda e (entradas da copia anterior - entradas atuais do MEMORY.md - entradas movidas)
+/ (entradas da copia anterior). "Movida" = linha que sumiu do MEMORY.md e reaparece, sem espaco sobrando
+e sem diferenca de maiuscula, em algum arquivo .md de <ws>/referencias. Assim, detalhe movido para la
+nao e perda, linha reescrita conta como antes (pela quantidade), e apagar deixando referencias antigas
+intactas continua sendo perda.
 
 Subcomandos (todos recebem --ws <workspace>; o MEMORY.md fica em <ws>/MEMORY.md):
   guardar  copia o MEMORY.md para <ws>/memory/.antes-da-consolidacao/MEMORY-AAAA-MM-DD-HHMM.md
@@ -272,8 +273,9 @@ def cmd_conferir(a):
         if _ler_refs(pre) is not None:
             atuais = set(_entradas(texto_depois))
             guardadas = linhas_das_referencias(a.ws)
-            perdidas = sum(1 for l in _entradas(texto_antes)
-                           if l not in atuais and _normalizada(l) not in guardadas)
+            movidas = sum(1 for l in _entradas(texto_antes)
+                          if l not in atuais and _normalizada(l) in guardadas)
+            perdidas = max(antes - depois - movidas, 0)
     except (OSError, UnicodeDecodeError) as e:
         erro(f"nao consegui ler os arquivos para conferir em {pasta}: {e}")
         return 1

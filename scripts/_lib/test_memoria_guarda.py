@@ -234,6 +234,17 @@ class Referencias(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
 
+    def test_reescrever_linhas_sem_encolher_passa(self):
+        self.mem(38)
+        self.referencia("velha.md", 5)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        # a consolidacao reescreveu todas as linhas, mesma quantidade: nao e perda
+        texto = (self.ws / "MEMORY.md").read_text().replace("fato", "registro")
+        (self.ws / "MEMORY.md").write_text(texto)
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
+
     def test_apagar_de_verdade_continua_sendo_perda(self):
         self.mem(38)
         self.referencia("velha.md", 5)
