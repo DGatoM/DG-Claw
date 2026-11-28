@@ -1,20 +1,17 @@
 /* mesa-lado.css: a Mesa de tarefas ao lado da conversa (conversa.html, comportamento em mesa-lado.js).
 
    Só existe com pelo menos 720px de largura e 480px de altura. Fora disso o painel nem aparece e o botão Mesa
-   navega para a tela cheia. Aberto, o painel ocupa --lado-w à direita, em toda a altura, e a conversa (cabeçalho,
+   navega para a página da Mesa. Aberto, o painel ocupa --lado-w à direita, em toda a altura, e a conversa (cabeçalho,
    texto, barra de digitar e tudo que é fixo) ganha a mesma folga à direita: nada fica por baixo dele.
    Largura do painel: entre 300 e 420px, 32% da janela. */
 #mesaLado{display:none}
 .mlado-cab{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-height:48px;padding:6px 8px 6px 14px;
   padding-top:calc(6px + env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--header)}
 .mlado-cab b{flex:1 1 auto;min-width:0;font-size:15.5px;font-weight:700}
-.mlado-cheia{flex:0 0 auto;display:inline-flex;align-items:center;min-height:32px;padding:0 6px;font-size:13px;
-  font-weight:600;color:var(--cor-link);text-decoration:none;white-space:nowrap}
-.mlado-cheia:hover{text-decoration:underline}
 .mlado-x{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;
   border:1px solid transparent;border-radius:50%;background:transparent;color:var(--muted);cursor:pointer;padding:0}
 .mlado-x:hover{background:var(--cor-fundo);border-color:var(--line)}
-.mlado-x:focus-visible,.mlado-cheia:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.mlado-x:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 .mlado-quadro{flex:1 1 auto;min-height:0;width:100%;border:0;background:var(--cor-fundo);display:block}
 
 /* Modo sigilo (body.sigilo): a tampa cobre o quadro desde a primeira pintura; o JS também descarrega o quadro */

@@ -5211,7 +5211,7 @@ function passosTutorial() {
     como: 'No celular, toque nele e a Mesa abre na mesma janela. Em tela larga (tablet ou dobrável aberto) ela abre ao lado da conversa, sem cobrir o texto, e o mesmo botão fecha de novo. Lá você acompanha o que está pendente e o que já foi feito.',
     porque: 'Você confere o andamento do trabalho sem sair procurando no menu e, em tela larga, sem largar a conversa.' });
   if (window.DGMesaLado && window.DGMesaLado.visivel()) passos.push({ alvo: '#mesaLadoFecha', titulo: 'Fechar a Mesa ao lado',
-    oque: 'O botão com o X no alto do painel da Mesa, que está aberto ao lado da conversa. Ao lado dele, o link "Abrir em tela cheia" leva a Mesa para a janela inteira.',
+    oque: 'O botão com o X no alto do painel da Mesa, que está aberto ao lado da conversa.',
     como: 'Toque no X (ou aperte Esc com o foco no painel) e a conversa volta a ocupar o espaço todo. A Mesa lembra se estava aberta: na próxima vez que você entrar numa tela larga, ela reabre sozinha.',
     porque: 'Você escolhe quando ver a Mesa, e fechá-la devolve a largura para a conversa sem perder nada.' });
   passos.push({ alvo: '#btnNaoLida', titulo: 'Os selos dos agentes e o "não lida"',

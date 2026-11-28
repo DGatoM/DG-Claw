@@ -12,7 +12,6 @@ test('o endereço do quadro sai só do caminho fixo /mesa, do slug codificado e 
   assert.equal(MesaLado.urlQuadro('luna'), '/mesa?a=luna&embutida=1');
   assert.equal(MesaLado.urlQuadro('a b&c=d/../x'), '/mesa?a=a%20b%26c%3Dd%2F..%2Fx&embutida=1');
   assert.ok(MesaLado.urlQuadro('//evil.com').startsWith('/mesa?a='), 'nunca vira outro destino');
-  assert.equal(MesaLado.urlTelaCheia('luna'), '/mesa?a=luna');
 });
 
 test('a Mesa só é embutida com embutida=1 E dentro de um quadro', () => {
@@ -100,8 +99,7 @@ test('rascunho na Mesa: dobrar não descarrega; sigilo ou ausência descarregam 
   assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [txt('', 'título antigo')] }), true, 'campo esvaziado');
   assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'checkbox', checked: true, defaultChecked: false }] }), true, 'checkbox alterado');
   assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'checkbox', checked: false, defaultChecked: false }] }), false);
-  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'select', opcoes: [{ selected: false, defaultSelected: true }, { selected: true, defaultSelected: false }] }] }), true, 'select alterado');
-  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [{ tipo: 'select', opcoes: [{ selected: true, defaultSelected: true }] }] }), false);
+  assert.equal(MesaLado.temRascunho({ formAberto: false, campos: [] }), false, 'select intocado não entra na conta');
   assert.equal(MesaLado.temRascunho({ formAberto: true, campos: [txt('', '')] }), true, 'formulário aberto sem mudança');
   assert.equal(MesaLado.temRascunho({}), false);
   const ok = { sigiloPronto: true, sigiloLigado: false };

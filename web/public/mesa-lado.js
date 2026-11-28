@@ -20,10 +20,6 @@
   function urlQuadro(slug) {
     return '/mesa?a=' + encodeURIComponent(String(slug == null ? '' : slug)) + '&embutida=1';
   }
-  /* O link "Abrir em tela cheia": o mesmo /mesa?a=<slug> do botão Mesa. */
-  function urlTelaCheia(slug) {
-    return '/mesa?a=' + encodeURIComponent(String(slug == null ? '' : slug));
-  }
 
   /* O quadro só carrega se o módulo do sigilo carregou (sigiloPronto) E diz que está desligado. Sem o módulo, na dúvida, não carrega. */
   function podeCarregarQuadro(e) {
@@ -37,14 +33,13 @@
     const p = String(pathname || '/');
     return '/login?next=' + encodeURIComponent((p.startsWith('/') && !p.startsWith('//') ? p : '/') + String(search || ''));
   }
-  /* Rascunho, de forma conservadora: há rascunho se um formulário da Mesa está aberto e à vista, OU se algum campo de
-     formulário difere do padrão. Cada campo: { tipo, value, defaultValue, checked, defaultChecked, opcoes:[{selected, defaultSelected}] }. */
+  /* Rascunho, de forma conservadora: há rascunho se um formulário da Mesa está aberto e à vista, OU se algum campo de texto ou
+     marcação de formulário difere do padrão. Cada campo: { tipo, value, defaultValue, checked, defaultChecked }. */
   function temRascunho(quadroInfo) {
     const q = quadroInfo || {};
     if (q.formAberto) return true;
     return (q.campos || []).some(c => {
       if (c.tipo === 'checkbox' || c.tipo === 'radio') return !!c.checked !== !!c.defaultChecked;
-      if (c.tipo === 'select') return (c.opcoes || []).some(o => !!o.selected !== !!o.defaultSelected);
       return String(c.value == null ? '' : c.value) !== String(c.defaultValue == null ? '' : c.defaultValue);
     });
   }
@@ -55,7 +50,7 @@
     return !e.rascunho;
   }
 
-  if (!raiz.document) return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar };
+  if (!raiz.document) return { CHAVE, CONSULTA, urlQuadro, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar };
 
   const $ = id => raiz.document.getElementById(id);
   let slugAtual = '', painel = null, quadro = null, mq = null, aberta = false, iniciada = false;
@@ -110,11 +105,9 @@
       const d = quadro && quadro.contentDocument;
       if (!d || !quadro.getAttribute('src')) return { formAberto: false, campos: [] };
       const formAberto = Array.from(d.querySelectorAll('form.mz-form')).some(f => f.getClientRects().length > 0);
-      const campos = Array.from(d.querySelectorAll('form input, form textarea, form select'))
+      const campos = Array.from(d.querySelectorAll('form input, form textarea'))
         .filter(c => !['hidden', 'button', 'submit'].includes(c.type))
-        .map(c => c.tagName === 'SELECT'
-          ? { tipo: 'select', opcoes: Array.from(c.options).map(o => ({ selected: o.selected, defaultSelected: o.defaultSelected })) }
-          : { tipo: c.type, value: c.value, defaultValue: c.defaultValue, checked: c.checked, defaultChecked: c.defaultChecked });
+        .map(c => ({ tipo: c.type, value: c.value, defaultValue: c.defaultValue, checked: c.checked, defaultChecked: c.defaultChecked }));
       return { formAberto, campos };
     } catch (e) { console.warn('mesa: não consegui conferir se há texto digitado na Mesa (trato como sem rascunho):', e.message); return { formAberto: false, campos: [] }; }
   }
@@ -159,8 +152,6 @@
     iniciada = true;
     slugAtual = o.slug || '';
     quadro = $('mesaLadoQuadro');
-    const cheia = $('mesaLadoAbrir');
-    if (cheia) cheia.setAttribute('href', urlTelaCheia(slugAtual));
     quadro.addEventListener('load', aoCarregarQuadro);
     $('mesaLadoFecha').addEventListener('click', () => abre(false, true));
     painel.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !raiz.document.getElementById('tourCaixa')) { ev.stopPropagation(); abre(false, true); } });
@@ -185,5 +176,5 @@
   /* Para o recarregar-por-versão do conversa.js: há texto digitado ou formulário aberto na Mesa? */
   const rascunhoNoQuadro = () => !!quadro && temRascunho(lerQuadro());
 
-  return { CHAVE, CONSULTA, urlQuadro, urlTelaCheia, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar, inicia, visivel, fecha, rascunhoNoQuadro };
+  return { CHAVE, CONSULTA, urlQuadro, podeCarregarQuadro, deveSubirLogin, urlLoginDaConversa, temRascunho, deveDescarregar, inicia, visivel, fecha, rascunhoNoQuadro };
 });
