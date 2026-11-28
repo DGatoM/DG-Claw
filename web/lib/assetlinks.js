@@ -42,15 +42,29 @@ function normalizar(dados) {
  * não gerou o app) ou { erro } (mensagem em português, sem despejar o conteúdo).
  */
 function lerAssetlinks(arquivo) {
+  // Um descritor só: abre sem seguir link e sem bloquear (FIFO), confere o mesmo descritor com fstat e lê no
+  // máximo o teto mais um byte. Assim uma troca do arquivo entre a conferência e a leitura não trava o painel.
   let buf;
+  let fd;
   try {
-    const st = fs.statSync(arquivo);
-    if (!st.isFile()) return { erro: `O caminho ${arquivo} não é um arquivo. ${DICA}` };
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { erro: `O caminho ${arquivo} não é um arquivo comum. ${DICA}` };
     if (st.size > TETO_BYTES) return { erro: `O arquivo ${arquivo} passa de 64 KB e foi ignorado. ${DICA}` };
-    buf = fs.readFileSync(arquivo);
+    const tmp = Buffer.alloc(TETO_BYTES + 1);
+    let lidos = 0;
+    while (lidos < tmp.length) {
+      const n = fs.readSync(fd, tmp, lidos, tmp.length - lidos, null);
+      if (n === 0) break;
+      lidos += n;
+    }
+    buf = tmp.subarray(0, lidos);
   } catch (e) {
     if (e.code === 'ENOENT') return { ausente: true };
+    if (e.code === 'ELOOP') return { erro: `O caminho ${arquivo} é um link simbólico, e o DG Claw só lê o arquivo direto. ${DICA}` };
     return { erro: `Não consegui ler o arquivo ${arquivo} (${e.code || e.message}). Confira a permissão dele (644). ${DICA}` };
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* nada a fechar */ } }
   }
   if (buf.length > TETO_BYTES) return { erro: `O arquivo ${arquivo} passa de 64 KB e foi ignorado. ${DICA}` };
   let dados;

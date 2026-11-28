@@ -110,3 +110,32 @@ test('assetlinks: JSON quebrado e arquivo maior que 64 KB são recusados', async
     } finally { await t.fechar(); }
   }
 });
+
+async function subirCom(preparar) {
+  const dir = pastaTemp('assetlinks');
+  const arquivo = path.join(dir, 'assetlinks.json');
+  preparar(dir, arquivo);
+  return subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo } });
+}
+
+test('assetlinks: link simbólico para um arquivo válido é recusado (o painel não segue link)', async () => {
+  const t = await subirCom((dir, arquivo) => {
+    const alvo = path.join(dir, 'outro.json');
+    fs.writeFileSync(alvo, JSON.stringify([entrada()]));
+    fs.symlinkSync(alvo, arquivo);
+  });
+  try {
+    assert.equal((await pedir(t, 'GET')).status, 404);
+    assert.equal(errosDe(t).length, 1);
+  } finally { await t.fechar(); }
+});
+
+test('assetlinks: FIFO no lugar do arquivo responde 404 na hora, sem travar o painel', async () => {
+  const { execFileSync } = require('node:child_process');
+  const t = await subirCom((_dir, arquivo) => { execFileSync('mkfifo', [arquivo]); });
+  try {
+    const r = await pedir(t, 'GET');
+    assert.equal(r.status, 404);
+    assert.equal(errosDe(t).length, 1);
+  } finally { await t.fechar(); }
+});
