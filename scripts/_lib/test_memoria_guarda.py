@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -172,110 +171,6 @@ class Conferir(Base):
     def test_sem_pasta_de_copias(self):
         r = self.rodar("conferir")
         self.assertEqual(r.returncode, 0)
-
-
-class Reorganizacao(Base):
-    """Pasta datada de hoje em .dgclaw/backup-instrucoes/ (a reflexao a cria ao pedir a reorganizacao) dispensa a conferencia."""
-
-    def pasta_de(self, dia=None, completo=True, manifesto="MEMORY.md\t100\n", copia=memoria(38)):
-        dia = dia or datetime.now().strftime("%Y-%m-%d")
-        d = self.ws / ".dgclaw" / "backup-instrucoes" / f"{dia}-031500"
-        d.mkdir(parents=True)
-        if manifesto is not None:
-            (d / ".manifesto").write_text(manifesto)
-        if copia is not None:
-            (d / "MEMORY.md").write_text(copia)
-        if completo:
-            (d / ".completo").write_text("")
-        return d
-
-    def encolher(self):
-        self.mem(38)
-        self.assertEqual(self.rodar("guardar").returncode, 0)
-        self.mem(14)   # 40 entradas para 16: perda de 60%
-
-    def test_pasta_de_hoje_completa_dispensa_a_conferencia(self):
-        d = self.pasta_de()
-        self.encolher()
-        r = self.rodar("conferir")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(14))
-        self.assertIn("reorganização das instruções pedida hoje", r.stdout)
-        self.assertIn(str(d), r.stdout)
-        self.assertIn("conferência dispensada", r.stdout)
-        self.assertEqual(self.rodar("conferir").returncode, 0)   # as pendentes ficaram conferidas
-
-    def test_memory_ausente_ou_vazio_restaura_mesmo_com_a_dispensa(self):
-        self.pasta_de()
-        self.encolher()
-        (self.ws / "MEMORY.md").unlink()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(38))
-        (self.pasta / "conferidas.txt").unlink()   # outra noite: o carimbo do minuto repetiria o nome da copia
-        self.encolher()
-        (self.ws / "MEMORY.md").write_text("\n<!-- so comentario -->\n---\n")
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_a_dispensa_vale_uma_vez_so(self):
-        d = self.pasta_de()
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 0)
-        self.assertIn(d.name, (self.pasta / "dispensas.txt").read_text())
-        # a mesma pasta datada, ainda de hoje, nao dispensa uma segunda conferencia
-        (self.pasta / "conferidas.txt").unlink()
-        self.mem(38)
-        self.assertEqual(self.rodar("guardar").returncode, 0)
-        self.mem(14)
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_sem_a_pasta_restaura(self):
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(38))
-
-    def test_sem_o_marcador_completo_restaura(self):
-        self.pasta_de(completo=False)
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_sem_manifesto_ou_sem_o_memory_nele_restaura(self):
-        self.pasta_de(manifesto="CLAUDE.md\t10\n")
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_pasta_de_ontem_dispensa(self):
-        self.pasta_de(dia=(datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d"))
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 0)
-
-    def test_pasta_de_anteontem_restaura(self):
-        self.pasta_de(dia=(datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d"))
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_sem_a_copia_do_memory_restaura(self):
-        self.pasta_de(copia=None)
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_copia_truncada_ou_diferente_restaura(self):
-        self.pasta_de(copia=memoria(38)[:50])
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_copia_que_e_link_restaura(self):
-        d = self.pasta_de(copia=None)
-        (d / "MEMORY.md").symlink_to(self.pasta / "MEMORY-fora.md")
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
-
-    def test_pasta_que_e_link_restaura(self):
-        real = self.pasta_de()
-        fora = self.ws / "fora"
-        real.rename(fora)
-        real.symlink_to(fora)
-        self.encolher()
-        self.assertEqual(self.rodar("conferir").returncode, 3)
 
 
 class PokeAck(unittest.TestCase):

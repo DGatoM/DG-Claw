@@ -249,11 +249,10 @@ provam nada: o agente pode reescrever a própria casa.
 ### Sessão leve dos agentes
 
 `dgclaw agente sessao-leve <slug>` mostra as três chaves que o agente tem hoje no `runner.json`
-(`conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas`). Você não lê nada da casa do agente: o
-relatório de uso dos últimos 30 dias é o próprio agente quem gera, e o dono traz a você só as três listas que ele
-sugere (conectores e plugins que ficam, ferramentas a desligar), nunca um comando pronto. Monte você mesmo a chamada:
-parta das listas que o agente tem hoje (`dgclaw agente sessao-leve <slug>`), tire só o que o relatório manda sair, nunca
-religue o que o dono já desligou, confira cada nome (letras, números, espaço e `. _ ( ) + -`; ferramentas só com letras)
+(`conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas`). Você não lê nada da casa do agente: o dono
+decide as três listas (conectores e plugins que ficam, ferramentas a desligar), conversando com o agente sobre o que ele
+usa, e pede a você que grave. Monte você mesmo a chamada: parta das listas que o agente tem hoje
+(`dgclaw agente sessao-leve <slug>`), tire só o que o dono mandou sair, nunca religue o que o dono já desligou, confira cada nome (letras, números, espaço e `. _ ( ) + -`; ferramentas só com letras)
 e passe cada lista como argumento literal entre aspas, sem montar a linha por colagem de texto. Para gravar,
 `dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as listas dadas, e
 só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins, não para ferramentas; `"*"` junto com outro nome é recusado), sem deixar cópia do `runner.json` ao lado e

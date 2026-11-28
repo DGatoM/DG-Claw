@@ -134,8 +134,8 @@ Agentes
       Sem opcoes, mostra as tres listas que o agente Claude tem hoje no runner.json (conectores do claude.ai,
       plugins sincronizados e ferramentas nativas desligadas). Com opcoes, grava EXATAMENTE as listas que voce
       der e so elas (use "" para lista vazia), com copia de seguranca, e NAO reinicia: reinicie quando o agente
-      estiver ocioso (dgclaw agente reiniciar <slug>). O Admin nao le a casa do agente: o relatorio de uso dos
-      ultimos 30 dias e o agente quem gera, e ele mostra a voce o comando sugerido. No Codex nao se aplica.
+      estiver ocioso (dgclaw agente reiniciar <slug>). As listas quem decide e o dono, conversando
+      com o agente sobre o que ele usa; o Admin so grava. No Codex nao se aplica.
       Exemplo:  dgclaw agente sessao-leve ana --conectores "Gmail,Google Calendar,Google Drive" --plugins ""
 
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
@@ -2241,7 +2241,7 @@ agente_sessao_leve() {
         "veja os agentes que existem com: dgclaw agente listar"
     [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."
     local ensaio=(); [ "$ENSAIO" != 1 ] || ensaio=(--ensaio)
-    python3 -I "$py" host --casa "$DG_CASAS/$slug" --slug "$slug" ${opcoes[@]+"${opcoes[@]}"} ${ensaio[@]+"${ensaio[@]}"}
+    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${opcoes[@]+"${opcoes[@]}"} ${ensaio[@]+"${ensaio[@]}"}
 }
 
 # estado_container <slug>: running, exited... ou ausente.

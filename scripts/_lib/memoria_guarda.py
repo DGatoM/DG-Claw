@@ -33,19 +33,15 @@ Env: DGCLAW_MEMORIA_GUARDA_NOTIFY = script de aviso a chamar com bash (default:
 import argparse
 import os
 import re
-import stat
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 MANTER = 14
 LIMITE_PADRAO = 0.25
 PASTA = "memory/.antes-da-consolidacao"
 CONFERIDAS = "conferidas.txt"
-DISPENSAS = "dispensas.txt"   # pastas datadas de reorganizacao que ja dispensaram uma conferencia (vale uma vez so)
-INSTRUCOES = ".dgclaw/backup-instrucoes"
-_PASTA_DATADA = re.compile(r"\d{4}-\d{2}-\d{2}-\d{6}")
 _COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
 _SEPARADOR = re.compile(r"^-{3,}$")
 
@@ -78,49 +74,6 @@ def _copias(pasta):
 
 def _rejeitadas(pasta):
     return sorted(pasta.glob("MEMORY-*-rejeitada.md"))
-
-
-def _arquivo_comum(dfd, nome, limite=65536):
-    """Conteudo de um arquivo comum da pasta aberta (sem seguir link), ate `limite` bytes; None se nao for."""
-    try:
-        fd = os.open(nome, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
-    except OSError:
-        return None
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
-        return f.read(limite)
-
-
-def reorganizacao_de_hoje(ws, pre, usadas=()):
-    """Pasta de hoje ou de ontem (a conferencia pode passar da meia-noite) em <ws>/.dgclaw/backup-instrucoes/ com
-    .completo e .manifesto cobrindo o MEMORY.md, e cuja copia do MEMORY.md e igual a pre-imagem `pre` (bytes):
-    a reflexao so cria essa pasta quando pede a reorganizacao das instrucoes (scripts/reflection.sh), e nesse
-    caso ha copia completa para voltar. Pasta em `usadas` ja dispensou uma conferencia e nao vale de novo. Nada de link: a pasta e os arquivos so valem se forem de verdade."""
-    raiz = Path(ws) / INSTRUCOES
-    agora = datetime.now()
-    dias = tuple(d.strftime("%Y-%m-%d") + "-" for d in (agora, agora - timedelta(days=1)))
-    try:
-        nomes = sorted(n for n in os.listdir(raiz) if n.startswith(dias) and _PASTA_DATADA.fullmatch(n))
-    except OSError:
-        return None
-    for nome in reversed(nomes):
-        if nome in usadas:
-            continue
-        try:
-            dfd = os.open(raiz / nome, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        except OSError:
-            continue
-        try:
-            manifesto = _arquivo_comum(dfd, ".manifesto")
-            if _arquivo_comum(dfd, ".completo") is None or manifesto is None:
-                continue
-            cobertos = [l.split("\t")[0] for l in manifesto.decode("utf-8", errors="replace").splitlines()]
-            if "MEMORY.md" in cobertos and _arquivo_comum(dfd, "MEMORY.md", len(pre) + 1) == pre:
-                return raiz / nome
-        finally:
-            os.close(dfd)
-    return None
 
 
 def _podar(lista):
@@ -162,15 +115,15 @@ def cmd_guardar(a):
     return 0
 
 
-def _ler_conferidas(pasta, arquivo=CONFERIDAS):
-    f = pasta / arquivo
+def _ler_conferidas(pasta):
+    f = pasta / CONFERIDAS
     if not f.is_file():
         return set()
     return {x.strip() for x in f.read_text(encoding="utf-8").splitlines() if x.strip()}
 
 
-def _marcar(pasta, nomes, arquivo=CONFERIDAS):
-    f = pasta / arquivo
+def _marcar(pasta, nomes):
+    f = pasta / CONFERIDAS
     with open(f, "a", encoding="utf-8") as fh:
         for n in nomes:
             fh.write(n + "\n")
@@ -229,15 +182,6 @@ def cmd_conferir(a):
         _marcar(pasta, a_marcar)
         print(f"conferir: ok. Entradas antes={antes} depois={depois} (variacao {pct} de perda, "
               f"limite {a.limite * 100:.0f}%)")
-        return 0
-
-    # Sem MEMORY.md ou sem nenhuma entrada no final, restaura sempre: a dispensa so cobre o encolhimento.
-    dispensa = reorganizacao_de_hoje(a.ws, pre.read_bytes(), _ler_conferidas(pasta, DISPENSAS)) if depois > 0 else None
-    if dispensa is not None:
-        _marcar(pasta, [dispensa.name], DISPENSAS)
-        _marcar(pasta, a_marcar)
-        print(f"conferir: reorganização das instruções pedida hoje; cópia completa em {dispensa}; conferência dispensada "
-              f"(entradas antes={antes} depois={depois}, {pct} de perda)")
         return 0
 
     # Perda grande demais: guarda a rejeitada, devolve a anterior, avisa.

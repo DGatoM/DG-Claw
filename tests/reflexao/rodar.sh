@@ -338,7 +338,7 @@ head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; printf 'identidade\n' >"$
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
 BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
 afirma "o manifesto lista os arquivos copiados com o tamanho" bash -c "[ \"\$(cut -f1 '$BKP/.manifesto' | paste -sd, -)\" = 'CLAUDE.md,AGENT.md' ] && [ \"\$(sed -n 1p '$BKP/.manifesto' | cut -f2)\" = 2000 ]"
-afirma "o pedido cita so os arquivos do manifesto" grep -qF 'SOMENTE os arquivos que tem copia: CLAUDE.md, AGENT.md.' "$PROMPT_ARQ"
+afirma "o pedido cita so o CLAUDE.md, nao o MEMORY.md nem o AGENT.md" grep -qF 'SOMENTE CLAUDE.md; nao edite MEMORY.md nem AGENT.md.' "$PROMPT_ARQ"
 rm -f "$BKP/AGENT.md"; sleep 1.1
 rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
 afirma "copia sem um arquivo do manifesto nao vale: faz copia nova" bash -c "[ \"\$(ls -d '$WS'/.dgclaw/backup-instrucoes/${DIA}-??????/ | wc -l)\" = 2 ]"

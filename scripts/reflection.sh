@@ -359,6 +359,7 @@ fi
 # Nunca move nem apaga nada do dono: a copia fica em .dgclaw/backup-instrucoes/AAAA-MM-DD-HHMMSS (700, mesmo dono
 # do workspace), as 14 mais novas ficam, e a propria persona reorganiza seguindo a doc. Sem copia, sem pedido:
 # reorganizar sem rede de seguranca e pior que deixar a manutencao para a proxima noite.
+# A manutencao reorganiza so CLAUDE.md e AGENTS.md; MEMORY.md e AGENT.md ficam na medida e na copia, sem edicao.
 # A copia e montada numa pasta .tmp-* e so ganha o nome datado (mv) depois de conferida (tamanhos iguais) e marcada
 # com o arquivo .completo: pasta datada sem o marcador nao autoriza reorganizacao e a rotacao nao a apaga.
 # .dgclaw e backup-instrucoes ficam na casa que o agente escreve: se um deles for link simbolico, nao sigo.
@@ -466,15 +467,20 @@ if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
         while IFS= read -r -d '' _t; do
             rm -rf -- "$_t" 2>>"$LOG" || echo "[$(date '+%F %T')] instrucoes: nao consegui apagar o resto de copia $_t" >> "$LOG"
         done < <(find "$BKP_RAIZ" -mindepth 1 -maxdepth 1 -type d -name '.tmp-*' -mtime +0 -print0 2>>"$LOG")
-        BKP_COBERTOS="$(cut -f1 "$BKP_DIR/.manifesto" | paste -sd, - | sed 's/,/, /g')"
+        # So CLAUDE.md e AGENTS.md sao reorganizados; MEMORY.md e AGENT.md so entram na medida e na copia.
+        BKP_COBERTOS="$(cut -f1 "$BKP_DIR/.manifesto" | grep -E '^(CLAUDE|AGENTS)\.md$' | paste -sd, - | sed 's/,/, /g')"
         INSTR_KB_TOTAL="$(awk -v b="$INSTR_TOTAL" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
         INSTR_KB_TETO="$(awk -v b="$INSTR_TETO" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
+        if [ -z "$BKP_COBERTOS" ]; then
+            echo "[$(date '+%F %T')] instrucoes: ${INSTR_TOTAL} bytes acima do teto de ${INSTR_TETO}, mas nao ha CLAUDE.md nem AGENTS.md copiado; nao peco a reorganizacao" >> "$LOG"
+        else
         INSTR_BLOCK="
 
 ## Manutencao das instrucoes
 
-Seus arquivos de instrucao somam ${INSTR_KB_TOTAL} KB (${INSTR_DETALHE_KB}), acima do teto de ${INSTR_KB_TETO} KB. Copia de seguranca em ${BKP_DIR}. Reorganize SOMENTE os arquivos que tem copia: ${BKP_COBERTOS}. Siga: cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md. No diario de hoje registre a linha \"Instrucoes: ${INSTR_KB_TOTAL} KB -> <novo total> KB\"."
+Seus arquivos de instrucao somam ${INSTR_KB_TOTAL} KB (${INSTR_DETALHE_KB}), acima do teto de ${INSTR_KB_TETO} KB. Copia de seguranca em ${BKP_DIR}. Reorganize SOMENTE ${BKP_COBERTOS}; nao edite MEMORY.md nem AGENT.md. Siga: cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md. No diario de hoje registre a linha \"Instrucoes: ${INSTR_KB_TOTAL} KB -> <novo total> KB\"."
         echo "[$(date '+%F %T')] instrucoes: ${INSTR_TOTAL} bytes acima do teto de ${INSTR_TETO}; copia em ${BKP_DIR} e pedido de reorganizacao no prompt" >> "$LOG"
+        fi
     fi
 fi
 

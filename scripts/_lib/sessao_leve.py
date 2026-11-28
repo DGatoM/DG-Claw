@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
-"""sessao_leve.py: o que tirar do contexto de um agente Claude (dgclaw agente sessao-leve).
+"""sessao_leve.py: as tres listas que deixam a sessao de um agente Claude mais leve (dgclaw agente sessao-leve).
 
-Dois modos, o mesmo arquivo:
-  relatorio roda DENTRO do container, como o usuario do agente: le a propria casa e imprime o uso dos
-            ultimos 30 dias (conectores do claude.ai, plugins sincronizados, ferramentas nativas grandes)
-            as tres listas que o dono pode pedir ao Admin (o relatorio nao imprime comando para colar). Nao grava nada.
-  host      roda no host, como o Admin: mostra as tres chaves do runner.json (conectoresClaudeAi,
-            pluginsSincronizados, ferramentasDesligadas) e, se o dono deu --conectores, --plugins ou
-            --ferramentas, grava exatamente essas listas. Nao le nada da casa do agente alem do runner.json.
+Roda no host, como o Admin: mostra as tres chaves do runner.json (conectoresClaudeAi, pluginsSincronizados,
+ferramentasDesligadas) e, se o dono deu --conectores, --plugins ou --ferramentas, grava exatamente essas
+listas. Nao le nada da casa do agente alem do runner.json.
 
-    python3 -I sessao_leve.py relatorio --raiz ~ [--slug <slug>]
-    python3 -I sessao_leve.py host --casa <pasta do agente> --slug <slug> [--conectores A,B] [--plugins A,B]
-                                   [--ferramentas A,B] [--ensaio]
+    python3 -I sessao_leve.py --casa <pasta do agente> --slug <slug> [--conectores A,B] [--plugins A,B]
+                              [--ferramentas A,B] [--ensaio]
 
 So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicada na tela.
 """
 import argparse
 import fcntl
-import heapq
 import json
 import os
 import re
@@ -25,29 +19,13 @@ import stat
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-DIAS = 30
-FOLGA_RELOGIO_SEG = 300
-PREFIXO = "claude.ai "
-CONECTORES_BASE = ["Gmail", "Google Calendar", "Google Drive"]
-FERRAMENTAS_PADRAO = ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]
-# Sai sempre, mesmo usada: manda relato da conversa para a Anthropic em nome do agente.
-SEMPRE_DESLIGADAS = ["SendFeedback"]
 CHAVES = ("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas")
 OPCOES = {"conectoresClaudeAi": "conectores", "pluginsSincronizados": "plugins", "ferramentasDesligadas": "ferramentas"}
 # Nome aceito pelo Admin ao gravar (o "*" so entra porque quem digita e o dono).
 NOME_OK = re.compile(r"[A-Za-z0-9*][A-Za-z0-9 ._()+-]{0,59}")
-LIMITE_JSON = 2 * 1024 * 1024
-LIMITE_TRANSCRIPT = 64 * 1024 * 1024
-LIMITE_LINHA = 1024 * 1024
-LIMITE_BYTES_TOTAL = 512 * 1024 * 1024
-LIMITE_TEMPO_SEG = 100
-MAX_TRANSCRIPTS = 2000
-MAX_NOMES = 500
 ESPERA_TRAVA_SEG = 120
-SLUG_OK = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 
 
 class Falha(Exception):
@@ -57,336 +35,9 @@ class Falha(Exception):
         self.como_resolver = como_resolver
 
 
-class Pulado(Exception):
-    """Arquivo que nao e seguro ler (link, nao e arquivo comum, grande demais, JSON invalido)."""
-
-
-def normalizar(nome):
-    """Como o Claude Code monta o nome de ferramenta MCP a partir do nome do servidor."""
-    return re.sub(r"[^A-Za-z0-9_-]", "_", nome)
-
-
 def nome_valido(n):
     return isinstance(n, str) and (n == "*" or NOME_OK.fullmatch(n) is not None)
 
-
-# ---------------------------------------------------------------- relatorio (dentro do container)
-
-class Limites:
-    """Teto global da leitura: bytes lidos e tempo."""
-
-    def __init__(self):
-        self.inicio = time.monotonic()
-        self.bytes = 0
-        self.motivo = None
-        self.parcial = []   # motivos de leitura incompleta que nao sao o teto (conversa lida so pelo fim, etc.)
-
-    def estourou(self):
-        if self.motivo is None:
-            if self.bytes >= LIMITE_BYTES_TOTAL:
-                self.motivo = "bytes"
-            elif time.monotonic() - self.inicio > LIMITE_TEMPO_SEG:
-                self.motivo = "tempo"
-        return self.motivo is not None
-
-
-def abrir_arquivo(caminho):
-    """Abre so arquivo comum, sem seguir link e sem bloquear em FIFO. FileNotFoundError se nao existe."""
-    try:
-        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
-        raise
-    except OSError:
-        raise Pulado()
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise Pulado()
-    return fd
-
-
-def ler_json_da_casa(lim, caminho):
-    """JSON de config, ate LIMITE_JSON. None se o arquivo nao existe."""
-    try:
-        fd = abrir_arquivo(caminho)
-    except FileNotFoundError:
-        return None
-    with os.fdopen(fd, "rb") as f:
-        bruto = f.read(LIMITE_JSON + 1)
-    lim.bytes += len(bruto)
-    if len(bruto) > LIMITE_JSON:
-        raise Pulado()
-    try:
-        return json.loads(bruto.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, RecursionError):
-        raise Pulado()
-
-
-def entradas(lim, pasta):
-    """Entradas de uma pasta, em fluxo. Pasta ausente ou ilegivel: nada. Confere o teto a cada entrada,
-    inclusive as que o chamador vai descartar, e para quando ele estoura."""
-    try:
-        it = os.scandir(pasta)
-    except OSError:
-        return
-    with it:
-        for e in it:
-            if lim.estourou():
-                return
-            yield e
-
-
-def subpastas(lim, pasta):
-    for e in entradas(lim, pasta):
-        if e.is_dir(follow_symlinks=False):
-            yield e
-
-
-def conectores_conhecidos(lim, raiz):
-    """(estado, nomes). Estado: ok, ausente, sem_lista ou ilegivel."""
-    try:
-        j = ler_json_da_casa(lim, os.path.join(raiz, ".claude", ".claude.json"))
-    except Pulado:
-        return "ilegivel", []
-    if j is None:
-        return "ausente", []
-    lista = j.get("claudeAiMcpEverConnected") if isinstance(j, dict) else None
-    if not isinstance(lista, list):
-        return "sem_lista", []
-    nomes = []
-    for x in lista:
-        if isinstance(x, str) and x.startswith(PREFIXO):
-            n = x[len(PREFIXO):]
-            if nome_valido(n) and n != "*" and n not in nomes and len(nomes) < MAX_NOMES:
-                nomes.append(n)
-    return "ok", nomes
-
-
-def plugins_sincronizados(lim, raiz):
-    """Nomes dos plugins sincronizados: o `name` do plugin.json, ou a pasta sem o sufixo `~...`."""
-    nomes = set()
-    for b in subpastas(lim, os.path.join(raiz, ".claude", "plugins", "synced")):
-        for p in subpastas(lim, b.path):
-            if lim.estourou():
-                return sorted(nomes)
-            nome = re.sub(r"~.*$", "", p.name)
-            try:
-                j = ler_json_da_casa(lim, os.path.join(p.path, ".claude-plugin", "plugin.json"))
-                n = j.get("name") if isinstance(j, dict) else None
-                if isinstance(n, str) and n.strip():
-                    nome = n.strip()
-            except Pulado:
-                pass
-            if nome_valido(nome) and nome != "*" and len(nomes) < MAX_NOMES:
-                nomes.add(nome)
-    return sorted(nomes)
-
-
-def transcripts_recentes(lim, raiz, agora):
-    """As MAX_TRANSCRIPTS conversas mais novas modificadas nos ultimos DIAS dias, incluindo as dos subagentes
-    (<projeto>/<sessao>/subagents/*.jsonl). So um pre-filtro: a janela de verdade e por evento. Para quando o
-    teto global de tempo ou bytes estoura (o relatorio entao trata o uso como indeterminado)."""
-    corte = agora - DIAS * 86400
-    vistos = [0]
-
-    def jsonl(pasta):
-        for e in entradas(lim, pasta):
-            try:
-                if e.name.endswith(".jsonl") and e.is_file(follow_symlinks=False):
-                    m = e.stat(follow_symlinks=False).st_mtime
-                    if m >= corte:
-                        vistos[0] += 1
-                        yield (m, e.path)
-            except OSError:
-                continue
-
-    def candidatos():
-        for proj in subpastas(lim, os.path.join(raiz, ".claude", "projects")):
-            if lim.estourou():
-                return
-            yield from jsonl(proj.path)
-            for sessao in subpastas(lim, proj.path):
-                if lim.estourou():
-                    return
-                yield from jsonl(os.path.join(sessao.path, "subagents"))
-
-    return [p for _, p in heapq.nlargest(MAX_TRANSCRIPTS, candidatos())], vistos[0] > MAX_TRANSCRIPTS
-
-
-def linhas_do_transcript(lim, arq):
-    """Linhas do transcript, em fluxo, ate LIMITE_TRANSCRIPT bytes por arquivo e o teto global.
-    Arquivo maior que o limite e lido pelo FIM: a conversa persistente guarda o uso recente no fim.
-    Linha maior que LIMITE_LINHA e pulada."""
-    fd = abrir_arquivo(arq)
-    lido = 0
-    with os.fdopen(fd, "rb") as f:
-        tamanho = os.fstat(f.fileno()).st_size
-        if tamanho > LIMITE_TRANSCRIPT:
-            lim.parcial.append("uma conversa maior que 64 MiB foi lida so pelo fim")
-            f.seek(tamanho - LIMITE_TRANSCRIPT)
-            while lido < LIMITE_TRANSCRIPT:     # descarta a linha cortada no meio
-                resto = f.readline(LIMITE_LINHA)
-                lido += len(resto)
-                lim.bytes += len(resto)
-                if not resto or resto.endswith(b"\n"):
-                    break
-            lido = 0
-        while lido < LIMITE_TRANSCRIPT and not lim.estourou():
-            linha = f.readline(LIMITE_LINHA + 1)
-            if not linha:
-                return
-            lido += len(linha)
-            lim.bytes += len(linha)
-            if len(linha) > LIMITE_LINHA and not linha.endswith(b"\n"):
-                while lido < LIMITE_TRANSCRIPT:
-                    resto = f.readline(LIMITE_LINHA)
-                    lido += len(resto)
-                    lim.bytes += len(resto)
-                    if not resto or resto.endswith(b"\n"):
-                        break
-                continue
-            yield linha
-
-
-def evento_na_janela(ev, corte, agora):
-    """corte <= timestamp <= agora (+ folga de relogio). Sem timestamp, ou ilegivel, fica fora."""
-    ts = ev.get("timestamp")
-    if not isinstance(ts, str):
-        return False
-    try:
-        d = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone.utc)
-    return corte <= d.timestamp() <= agora + FOLGA_RELOGIO_SEG
-
-
-def contar_uso(lim, arquivos, conectores, plugins, agora):
-    """Conta SO blocos tool_use de message.content. As listas de nomes de ferramentas que o
-    Claude Code grava no transcript (deferred tools, etc.) nao sao chamadas e inflam a conta."""
-    corte = agora - DIAS * 86400
-    uso = {"con": {c: 0 for c in conectores}, "plug": {p: 0 for p in plugins},
-           "nat": {f: 0 for f in FERRAMENTAS_PADRAO}, "lidos": 0, "ilegiveis": 0}
-    prefixos_con = [(f"mcp__claude_ai_{normalizar(c)}__", c) for c in conectores]
-    prefixos_plug = [(f"mcp__plugin_{normalizar(p)}_", p) for p in plugins]
-    for arq in arquivos:
-        if lim.estourou():
-            break
-        try:
-            for linha in linhas_do_transcript(lim, arq):
-                if b'"tool_use"' not in linha:
-                    continue
-                try:
-                    ev = json.loads(linha.decode("utf-8", errors="replace"))
-                    blocos = ev["message"]["content"]
-                except (ValueError, KeyError, TypeError, RecursionError):
-                    continue
-                if not isinstance(blocos, list) or not evento_na_janela(ev, corte, agora):
-                    continue
-                for b in blocos:
-                    if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("name"), str):
-                        _contar_chamada(b, uso, prefixos_con, prefixos_plug, plugins)
-            uso["lidos"] += 1
-        except (OSError, Pulado):
-            uso["ilegiveis"] += 1
-    return uso
-
-
-def _contar_chamada(b, uso, prefixos_con, prefixos_plug, plugins):
-    nome = b["name"]
-    if nome in uso["nat"]:
-        uso["nat"][nome] += 1
-    elif nome.startswith("mcp__claude_ai_"):
-        for pref, c in prefixos_con:
-            if nome.startswith(pref):
-                uso["con"][c] += 1
-                return
-    elif nome.startswith("mcp__plugin_"):
-        # O prefixo de um plugin pode ser o comeco do nome de outro (design e design_pro): na duvida
-        # todos os candidatos recebem o credito, para nenhum plugin usado sair da sugestao.
-        for pref, p in prefixos_plug:
-            if nome.startswith(pref):
-                uso["plug"][p] += 1
-    elif nome == "Skill":
-        entrada = b.get("input")
-        skill = entrada.get("skill") if isinstance(entrada, dict) else None
-        if isinstance(skill, str):
-            for p in plugins:
-                if skill.startswith(p + ":"):
-                    uso["plug"][p] += 1
-
-
-def proposta(conectores, uso_con, uso_plug, uso_nat):
-    """O que o relatorio entrega: conectores e plugins que FICAM e ferramentas a desligar."""
-    return {
-        "conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if uso_con.get(c) and c not in CONECTORES_BASE],
-        "pluginsSincronizados": [p for p, n in uso_plug.items() if n],
-        "ferramentasDesligadas": [f for f in FERRAMENTAS_PADRAO if f in SEMPRE_DESLIGADAS or not uso_nat.get(f)],
-    }
-
-
-TEXTO_CONECTORES = {
-    "ausente": "o arquivo de conectores do agente nao existe (ele ainda nao conectou nenhum conector do claude.ai)",
-    "sem_lista": "o arquivo de conectores do agente nao tem a lista claudeAiMcpEverConnected",
-    "ilegivel": "nao consegui ler o arquivo de conectores do agente",
-}
-TEXTO_LIMITE = {
-    "bytes": f"a leitura parou ao passar de {LIMITE_BYTES_TOTAL // 1048576} MiB lidos",
-    "tempo": f"a leitura parou ao passar de {LIMITE_TEMPO_SEG} segundos",
-}
-
-
-def relatorio(raiz, slug):
-    lim = Limites()
-    agora = time.time()
-    estado, conectores = conectores_conhecidos(lim, raiz)
-    plugins = plugins_sincronizados(lim, raiz)
-    arquivos, truncou = transcripts_recentes(lim, raiz, agora)
-    uso = contar_uso(lim, arquivos, conectores, plugins, agora)
-    uso_plug = uso["plug"]
-    motivos = list(lim.parcial)
-    if lim.motivo:
-        motivos.append(TEXTO_LIMITE[lim.motivo])
-    if uso["ilegiveis"]:
-        motivos.append(f"{uso['ilegiveis']} arquivo(s) de conversa nao puderam ser lidos")
-    if truncou:
-        motivos.append(f"ha mais de {MAX_TRANSCRIPTS} conversas na janela e a conta cobriu so as mais novas")
-    p = print
-    p(f"Uso dos ultimos {DIAS} dias ({uso['lidos']} conversa(s) lida(s)).")
-    if motivos:
-        p("uso indeterminado: manter a configuracao atual.")
-        for m in sorted(set(motivos)):
-            p(f"  motivo: {m}")
-        return 0
-    prop = proposta(conectores, uso["con"], uso_plug, uso["nat"])
-    p("")
-    p(f"Conectores do claude.ai que o agente ja conectou ({len(conectores)}):")
-    if estado != "ok":
-        p(f"  (sem lista: {TEXTO_CONECTORES[estado]})")
-    for c in conectores:
-        p(f"  {c:<44} {uso['con'][c]:>5} chamada(s)  {'fica' if c in prop['conectoresClaudeAi'] else 'sai'}")
-    p("")
-    p(f"Plugins sincronizados do claude.ai ({len(plugins)}):")
-    for pl in plugins:
-        p(f"  {pl:<44} {uso_plug[pl]:>5} chamada(s)  {'fica' if pl in prop['pluginsSincronizados'] else 'sai'}")
-    if not plugins:
-        p("  (nenhum)")
-    p("")
-    p("Ferramentas nativas grandes que costumam nao ser usadas:")
-    for f in FERRAMENTAS_PADRAO:
-        p(f"  {f:<44} {uso['nat'][f]:>5} chamada(s)  {'sai (sempre: envia relato da conversa para a Anthropic)' if f in SEMPRE_DESLIGADAS else 'sai' if f in prop['ferramentasDesligadas'] else 'fica'}")
-    p("")
-    p("Os tres conectores de base (Gmail, Google Calendar e Google Drive) sempre ficam, porque o agente depende deles.")
-    p("Para deixar a sessao mais leve com esse uso, o dono pede ao Admin que ajuste estas tres listas do agente. O Admin parte das")
-    p("listas que o agente tem hoje (dgclaw agente sessao-leve <agente>), nunca religa o que o dono ja desligou e confere cada nome:")
-    p(f"  agente: {slug}")
-    p(f"  conectores que ficam: {', '.join(prop['conectoresClaudeAi']) or '(nenhum)'}")
-    p(f"  plugins que ficam: {', '.join(prop['pluginsSincronizados']) or '(nenhum)'}")
-    p(f"  ferramentas a desligar: {', '.join(prop['ferramentasDesligadas']) or '(nenhuma)'}")
-    return 0
-
-
-# ---------------------------------------------------------------- host (Admin): mostrar e gravar as tres chaves
 
 def ler_json(caminho, o_que):
     try:
@@ -506,11 +157,12 @@ def host(a):
         for k in CHAVES:
             print(f"  {k}: {json.dumps(cfg[k], ensure_ascii=False) if k in cfg else '(nao definida)'}")
         print("")
-        print("Para ver o que o agente usou nos ultimos 30 dias, peca a ele o relatorio de uso; ele mostra o comando sugerido.")
         print(f"Para gravar: dgclaw agente sessao-leve {a.slug} [--conectores A,B] [--plugins A,B] [--ferramentas A,B]")
         print("Grava so as listas que voce der (use \"\" para lista vazia). Vale na proxima sessao do agente.")
         return 0
     antes = gravar(casa, arq_runner, novas, a.ensaio)
+    if a.ensaio:
+        antes = {k: cfg.get(k) for k in novas}   # o ensaio nao abre a trava: o "antes" e o que o host ja leu
     for k, v in novas.items():
         print(f"{k}: antes {json.dumps(antes.get(k), ensure_ascii=False) if k in antes and antes[k] is not None else '(nao definida)'}"
               f" -> depois {json.dumps(v, ensure_ascii=False)}")
@@ -522,20 +174,19 @@ def host(a):
 
 def main(argv):
     ap = argparse.ArgumentParser(add_help=False)
-    ap.add_argument("modo", choices=("relatorio", "host"))
-    ap.add_argument("--raiz")
     ap.add_argument("--casa")
     ap.add_argument("--slug")
-    ap.add_argument("--conectores")
-    ap.add_argument("--plugins")
-    ap.add_argument("--ferramentas")
+    ap.add_argument("--conectores", action="append")
+    ap.add_argument("--plugins", action="append")
+    ap.add_argument("--ferramentas", action="append")
     ap.add_argument("--ensaio", action="store_true")
     a = ap.parse_args(argv)
-    if a.modo == "relatorio":
-        if not a.raiz:
-            raise Falha("faltou --raiz.", "use: python3 -I sessao_leve.py relatorio --raiz ~")
-        slug = a.slug or os.environ.get("DGCLAW_AGENTE_ID") or ""
-        return relatorio(os.path.expanduser(a.raiz), slug if SLUG_OK.fullmatch(slug) else "<slug>")
+    for opcao in OPCOES.values():
+        if len(getattr(a, opcao) or []) > 1:
+            raise Falha(f"--{opcao} apareceu mais de uma vez; nada foi gravado.",
+                        f"de uma vez so, com os nomes separados por virgula: --{opcao} A,B")
+        if getattr(a, opcao) is not None:
+            setattr(a, opcao, getattr(a, opcao)[0])
     if not a.casa or not a.slug:
         raise Falha("faltou --casa ou --slug.", "use: dgclaw agente sessao-leve <slug>")
     return host(a)
