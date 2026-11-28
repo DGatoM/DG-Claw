@@ -246,10 +246,22 @@ def transcripts_recentes(lim, raiz, agora):
 
 def linhas_do_transcript(lim, arq):
     """Linhas do transcript, em fluxo, ate LIMITE_TRANSCRIPT bytes por arquivo e o teto global.
+    Arquivo maior que o limite e lido pelo FIM: a conversa persistente guarda o uso recente no fim.
     Linha maior que LIMITE_LINHA e pulada."""
     fd = abrir_arquivo(arq)
     lido = 0
     with os.fdopen(fd, "rb") as f:
+        tamanho = os.fstat(f.fileno()).st_size
+        if tamanho > LIMITE_TRANSCRIPT:
+            CONT["avisos"] += 1
+            f.seek(tamanho - LIMITE_TRANSCRIPT)
+            while lido < LIMITE_TRANSCRIPT:     # descarta a linha cortada no meio
+                resto = f.readline(LIMITE_LINHA)
+                lido += len(resto)
+                lim.bytes += len(resto)
+                if not resto or resto.endswith(b"\n"):
+                    break
+            lido = 0
         while lido < LIMITE_TRANSCRIPT and not lim.estourou():
             linha = f.readline(LIMITE_LINHA + 1)
             if not linha:
@@ -266,8 +278,6 @@ def linhas_do_transcript(lim, arq):
                         break
                 continue
             yield linha
-        if lido >= LIMITE_TRANSCRIPT and f.read(1):
-            CONT["avisos"] += 1
 
 
 def evento_na_janela(ev, corte, agora):
