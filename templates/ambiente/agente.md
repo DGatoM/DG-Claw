@@ -84,9 +84,7 @@ Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `c
 de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar).
 
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
-`~/referencias`. A reflexão noturna mede o tamanho dos arquivos de instrução (`CLAUDE.md`/`AGENTS.md`,
-`MEMORY.md`, `AGENT.md`) e, passando do teto, reorganiza seguindo `docs/MANUTENCAO-DAS-INSTRUCOES.md`, com
-cópia datada antes.
+`~/referencias`.
 
 ### O que mais você tem, e onde ler
 

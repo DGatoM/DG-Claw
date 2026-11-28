@@ -23,8 +23,8 @@ from pathlib import Path
 
 CHAVES = ("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas")
 OPCOES = {"conectoresClaudeAi": "conectores", "pluginsSincronizados": "plugins", "ferramentasDesligadas": "ferramentas"}
-# Nome aceito pelo Admin ao gravar (o "*" so entra porque quem digita e o dono).
-NOME_OK = re.compile(r"[A-Za-z0-9*][A-Za-z0-9 ._()+-]{0,59}")
+# Nome aceito pelo Admin ao gravar ("*" so vale sozinho, tratado a parte).
+NOME_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,59}")
 ESPERA_TRAVA_SEG = 120
 
 

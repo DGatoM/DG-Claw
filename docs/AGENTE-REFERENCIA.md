@@ -364,8 +364,7 @@ for mudar uma que já existe, leia antes `/opt/dgclaw/app/docs/BOAS-PRATICAS-RON
 do fim com o dono e só então crie a rotina pela skill `agenda`.
 
 **Reflexão noturna** (23h30): só roda em dia em que o dono falou com você; sem conversa com ele, ela é
-pulada e não existe diário (`memory/AAAA-MM-DD.md`) daquele dia. Ela também cuida do tamanho das suas
-instruções: veja `docs/MANUTENCAO-DAS-INSTRUCOES.md`. `docs/POKES.md`.
+pulada e não existe diário (`memory/AAAA-MM-DD.md`) daquele dia. `docs/POKES.md`.
 
 **Batimento e a seção "Quero Falar com o o dono Sobre"**: a cada 30 minutos o sistema confere essa seção da
 `working-memory.md` por conta própria. Ele só acorda você quando o conteúdo da seção muda, ou uma vez por dia

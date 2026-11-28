@@ -265,3 +265,18 @@ test("PreCompact: segundo hook faz cat do template que vem com a aplicação, se
   assert.match(fs.readFileSync(hooks[1].command.slice(5, -1), "utf8"), /resumo objetivo/);
   assert.ok(!fs.existsSync(path.join(amb.estado, "runner-hooks", "resumo-compactacao.txt")));
 });
+
+test("sem CLAUDE_CONFIG_DIR: o histórico de conectores vem de $HOME/.claude.json, o mesmo arquivo que o motor usa", () => {
+  const dirGuardado = process.env.CLAUDE_CONFIG_DIR;
+  const arquivoHome = path.join(process.env.HOME as string, ".claude.json");
+  try {
+    fs.mkdirSync(path.dirname(arquivoHome), { recursive: true });
+    fs.writeFileSync(arquivoHome, JSON.stringify({ claudeAiMcpEverConnected: CONHECIDOS }));
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+    assert.deepEqual(st.deniedMcpServers.map((x: any) => x.serverName), CONHECIDOS.filter((x) => x !== "claude.ai Gmail"));
+  } finally {
+    fs.rmSync(arquivoHome, { force: true });
+    process.env.CLAUDE_CONFIG_DIR = dirGuardado;
+  }
+});

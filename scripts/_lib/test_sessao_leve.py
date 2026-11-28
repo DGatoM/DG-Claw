@@ -16,7 +16,7 @@ _spec.loader.exec_module(sl)
 
 class Host(unittest.TestCase):
     def test_nome_invalido_e_recusado_antes_de_gravar(self):
-        for ruim in ("a/b", "x\ny", "Gmail,", "a" * 61):
+        for ruim in ("a/b", "x\ny", "Gmail,", "a" * 61, "*agenda", "*Gmail,Google Drive"):
             with self.assertRaises(sl.Falha):
                 sl.lista_da_opcao("conectores", ruim)
         self.assertEqual(sl.lista_da_opcao("plugins", ""), [])

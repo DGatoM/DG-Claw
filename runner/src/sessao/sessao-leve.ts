@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
+import { arquivoClaudeJson } from "../provedores/claude.js";
 import { raizDoPlugin } from "../provedores/codex-hooks.js";
 
 const PREFIXO = "claude.ai ";
@@ -21,6 +22,7 @@ export interface ConfigLeve {
   conectoresClaudeAi?: unknown;
   pluginsSincronizados?: unknown;
   ferramentasDesligadas?: unknown;
+  envExtra?: Record<string, unknown>;
 }
 
 export interface AjustesLeves {
@@ -106,14 +108,26 @@ function lerJsonSeguro(arquivo: string, orcamento?: Orcamento): LeituraJson {
   }
 }
 
-function conectoresConhecidos(configDir: string, area: string): string[] | null {
-  const arquivo = path.join(configDir, ".claude.json");
+/** O ambiente que decide onde o motor guarda o `.claude.json`: o do processo, com o `envExtra` do agente por cima. */
+function ambienteDoClaudeJson(envExtra?: Record<string, unknown>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const origem of [process.env, envExtra ?? {}]) {
+    for (const k of ["HOME", "CLAUDE_CONFIG_DIR"]) {
+      const v = (origem as Record<string, unknown>)[k];
+      if (typeof v === "string") env[k] = v;
+    }
+  }
+  return env;
+}
+
+function conectoresConhecidos(envExtra: Record<string, unknown> | undefined, area: string): string[] | null {
+  const arquivo = arquivoClaudeJson(ambienteDoClaudeJson(envExtra));
   const leitura = lerJsonSeguro(arquivo);
   if (!("valor" in leitura)) {
     log.aviso(
       area,
       `não consegui ler ${JSON.stringify(arquivo)} (${leitura.causa}); não bloqueei nenhum conector do claude.ai. ` +
-        `Conferir se o arquivo existe, é comum e é um JSON válido (CLAUDE_CONFIG_DIR=${JSON.stringify(configDir)}) e reiniciar o agente`,
+        `Conferir se o arquivo existe, é comum e é um JSON válido e reiniciar o agente`,
     );
     return null;
   }
@@ -235,7 +249,7 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
     // Lista vazia desliga todos os conectores do claude.ai, com ou sem histórico.
     if (conectores.length === 0) r.disableClaudeAiConnectors = true;
     // Lista parcial depende do histórico: um conector conectado depois só sai quando aparecer em claudeAiMcpEverConnected.
-    const conhecidos = conectoresConhecidos(configDir, area);
+    const conhecidos = conectoresConhecidos(cfg.envExtra, area);
     if (conhecidos) {
       const fica = new Set(conectores);
       const negados = conhecidos

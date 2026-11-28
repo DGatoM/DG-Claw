@@ -23,11 +23,7 @@ agente sobre o que ele usa. Uma opção repetida recusa a operação inteira, e 
 já está gravado. Um agente novo nasce com Gmail, Google Calendar
 e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
 mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
-resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`). Por fim, a reflexão
-noturna mede o tamanho de `CLAUDE.md` (ou `AGENTS.md`), `MEMORY.md` e `AGENT.md` e grava a linha no log; passando do
-teto (30000 bytes), faz uma cópia datada em
-`.dgclaw/backup-instrucoes/` (as 14 mais novas ficam) e pede ao agente que reorganize o `CLAUDE.md` e o `AGENTS.md`
-seguindo `docs/MANUTENCAO-DAS-INSTRUCOES.md`. O `MEMORY.md` e o `AGENT.md` continuam medidos, mas essa manutenção não os edita.
+resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`).
 
 ### Como atualizar (sessão do agente mais leve)
 
@@ -36,8 +32,7 @@ conectores e ferramentas cada agente realmente usa. Depois de atualizar, convers
 verdade e decida as três listas (conectores e plugins que ficam, ferramentas a desligar). Peça ao Admin que ajuste o
 agente a partir delas: ele parte do que o agente tem hoje, nunca religa o que você já desligou e confere cada nome, e depois
 reinicie o agente quando ele estiver parado. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
-`AGENT.md`) não são substituídas pela atualização. A reflexão noturna passa a reorganizar o `CLAUDE.md` e o `AGENTS.md`,
-sempre com cópia de segurança datada, quando as instruções passarem do teto de tamanho; o `MEMORY.md` e o `AGENT.md` ela não edita.
+`AGENT.md`) não são substituídas pela atualização.
 
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
 agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe

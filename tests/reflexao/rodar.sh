@@ -25,7 +25,7 @@ mkdir -p "$PLUGIN/scripts"
 cp -r "$REPO/scripts/_lib" "$PLUGIN/scripts/_lib"
 cat >"$PLUGIN/scripts/_lib/inject.sh" <<'SH'
 is_session_alive() { return 0; }
-inject_session() { if [ -n "${DGCLAW_TESTE_PROMPT:-}" ]; then cat >"$DGCLAW_TESTE_PROMPT"; else cat >/dev/null; fi; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
+inject_session() { cat >/dev/null; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
 SH
 
 # novo_cenario [provedor]: workspace limpo, com config.sh. O provedor padrao e claude.
@@ -221,137 +221,6 @@ novo_cenario
 rodar env DGCLAW_REFLECT_SEMPRE=1
 afirma "injeta mesmo sem conversa" injetou
 afirma "o log diz que foi forcado" bash -c "grep -q 'DGCLAW_REFLECT_SEMPRE=1, reflito' '$WS/.dgclaw/logs/reflection.log'"
-
-echo "manutencao das instrucoes: abaixo do teto nao entra bloco e nao ha copia"
-novo_cenario
-printf 'instrucoes curtas\n' >"$WS/CLAUDE.md"; printf 'memoria curta\n' >"$WS/MEMORY.md"; printf 'identidade curta\n' >"$WS/AGENT.md"
-PROMPT_ARQ="$TMP/prompt.txt"; rm -f "$PROMPT_ARQ"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "injeta" injetou
-afirma "o log registra os tamanhos e o total toda noite" bash -c "grep -qE 'instrucoes: CLAUDE.md=[0-9]+ MEMORY.md=[0-9]+ AGENT.md=[0-9]+ total=[0-9]+ bytes \\(teto 30000\\)' '$WS/.dgclaw/logs/reflection.log'"
-nega "o prompt nao traz o bloco de manutencao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
-nega "nao cria a pasta de copias" test -e "$WS/.dgclaw/backup-instrucoes"
-
-echo "manutencao das instrucoes: acima do teto entra o bloco e a copia e criada"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; echo >>"$WS/CLAUDE.md"
-head -c 800 /dev/zero | tr '\0' 'b' >"$WS/MEMORY.md"
-printf 'identidade\n' >"$WS/AGENT.md"
-printf 'espelho codex\n' >"$WS/AGENTS.md"
-printf 'working memory gerada\n' >"$WS/working-memory.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "sai com 0" test "$RC" -eq 0
-afirma "o prompt traz o bloco" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
-afirma "o bloco manda ler a doc de manutencao com cat" grep -qF 'cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md' "$PROMPT_ARQ"
-afirma "o bloco pede a linha do diario" grep -qF 'Instrucoes:' "$PROMPT_ARQ"
-BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
-afirma "a pasta de copia tem o nome AAAA-MM-DD-HHMMSS" test -n "$BKP"
-afirma "o prompt cita a pasta da copia" grep -qF "$BKP" "$PROMPT_ARQ"
-afirma "a pasta de copias e a datada ficam em 700" bash -c "[ \"\$(stat -c %a '$WS/.dgclaw/backup-instrucoes')\" = 700 ] && [ \"\$(stat -c %a '$BKP')\" = 700 ]"
-for f in CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md; do
-    afirma "copia de $f identica ao original" cmp -s "$WS/$f" "$BKP/$f"
-done
-afirma "o bloco cabe em 600 caracteres" bash -c "[ \"\$(sed -n '/^## Manutencao das instrucoes/,/^O combinado/p' '$PROMPT_ARQ' | sed '\$d' | sed '\$d' | wc -m)\" -le 600 ]"
-afirma "os originais continuam la" test -s "$WS/CLAUDE.md" -a -s "$WS/MEMORY.md"
-
-echo "manutencao das instrucoes: na re-injecao do mesmo dia vale a copia do primeiro disparo"
-n_antes="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d | wc -l)"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "nao cria outra pasta" test "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d | wc -l)" = "$n_antes"
-afirma "o bloco aparece de novo" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
-
-echo "manutencao das instrucoes: o Codex mede o AGENTS.md, nao o CLAUDE.md"
-novo_cenario codex
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-printf 'curto\n' >"$WS/AGENTS.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "o log lista o AGENTS.md" bash -c "grep -q 'instrucoes: AGENTS.md=6 MEMORY.md=0 AGENT.md=0 total=6' '$WS/.dgclaw/logs/reflection.log'"
-nega "CLAUDE.md grande nao dispara o bloco no Codex" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
-
-echo "manutencao das instrucoes: as 14 copias mais novas ficam, so as pastas com nome de data saem"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-mkdir -p "$WS/.dgclaw/backup-instrucoes/minha-pasta"
-echo "do dono" >"$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
-echo "arquivo solto" >"$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
-for d in $(seq 1 16); do mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000"; touch "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000/.completo"; done
-mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"   # nome de data, mas sem .completo: a rotacao nao toca
-mkdir -p "$WS/.dgclaw/backup-instrucoes/.tmp-velho" "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
-touch -d '3 days ago' "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "ficam 14 pastas completas com nome de data" test "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 2 -maxdepth 2 -name .completo -path "*/????-??-??-??????/.completo" | wc -l)" = 14
-afirma "a pasta datada sem .completo nao foi apagada" test -d "$WS/.dgclaw/backup-instrucoes/2026-09-01-120000"
-nega "resto .tmp com mais de 1 dia saiu" test -e "$WS/.dgclaw/backup-instrucoes/.tmp-velho"
-afirma "resto .tmp recente ficou" test -d "$WS/.dgclaw/backup-instrucoes/.tmp-novo"
-nega "a mais antiga saiu" test -d "$WS/.dgclaw/backup-instrucoes/2026-10-01-120000"
-afirma "a copia de hoje ficou" test -d "$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" | head -1)"
-afirma "a pasta que nao tem nome de data nao foi tocada" test -f "$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
-afirma "o arquivo solto nao foi tocado" test -f "$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
-
-echo "manutencao das instrucoes: a copia nasce completa (marcador .completo, sem sobra de .tmp)"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
-afirma "a pasta datada tem o .completo" test -f "$BKP/.completo"
-nega "nao sobra .tmp" bash -c "ls -d '$WS'/.dgclaw/backup-instrucoes/.tmp-* 2>/dev/null | grep -q ."
-
-echo "manutencao das instrucoes: pasta datada parcial (sem .completo) nao autoriza a reorganizacao"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-PARCIAL="$WS/.dgclaw/backup-instrucoes/${DIA}-010101"
-mkdir -p "$PARCIAL"; printf 'pela metade\n' >"$PARCIAL/CLAUDE.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-nega "o prompt nao cita a pasta parcial" grep -qF "$PARCIAL" "$PROMPT_ARQ"
-afirma "faz uma copia nova e completa" bash -c "ls '$WS'/.dgclaw/backup-instrucoes/${DIA}-??????/.completo | grep -v '010101' | grep -q ."
-afirma "a pasta parcial nao foi tocada" test -f "$PARCIAL/CLAUDE.md"
-
-echo "manutencao das instrucoes: link simbolico em backup-instrucoes e recusado"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-mkdir -p "$TMP/alvo-do-link"
-ln -s "$TMP/alvo-do-link" "$WS/.dgclaw/backup-instrucoes"
-rm -f "$PROMPT_ARQ"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "a reflexao segue (sai com 0)" test "$RC" -eq 0
-nega "nada foi copiado para o destino do link" bash -c "ls -A '$TMP/alvo-do-link' | grep -q ."
-nega "o prompt nao pede a reorganizacao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
-afirma "o log diz o motivo e o que fazer" bash -c "grep -q 'link simbolico e eu nao sigo link' '$WS/.dgclaw/logs/reflection.log'"
-rm -f "$WS/.dgclaw/backup-instrucoes"
-
-echo "manutencao das instrucoes: arquivo de instrucoes que e link nao tem copia e nao pede reorganizacao"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-printf 'personalizado\n' >"$TMP/alvo-agents.md"
-ln -s "$TMP/alvo-agents.md" "$WS/AGENTS.md"
-rm -f "$PROMPT_ARQ"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "a reflexao segue (sai com 0)" test "$RC" -eq 0
-nega "nao cria copia" test -e "$WS/.dgclaw/backup-instrucoes"
-nega "o prompt nao pede a reorganizacao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
-afirma "o log diz qual arquivo e o que fazer" bash -c "grep -q 'AGENTS.md e um link simbolico e eu nao sigo link' '$WS/.dgclaw/logs/reflection.log' && grep -q 'trocar o link por um arquivo de verdade' '$WS/.dgclaw/logs/reflection.log'"
-rm -f "$WS/AGENTS.md"
-
-echo "manutencao das instrucoes: o manifesto da copia manda na re-injecao e no pedido"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; printf 'identidade\n' >"$WS/AGENT.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-BKP="$(find "$WS/.dgclaw/backup-instrucoes" -mindepth 1 -maxdepth 1 -type d -name "${DIA}-??????" 2>/dev/null | head -1)"
-afirma "o manifesto lista os arquivos copiados com o tamanho" bash -c "[ \"\$(cut -f1 '$BKP/.manifesto' | paste -sd, -)\" = 'CLAUDE.md,AGENT.md' ] && [ \"\$(sed -n 1p '$BKP/.manifesto' | cut -f2)\" = 2000 ]"
-afirma "o pedido cita so o CLAUDE.md, nao o MEMORY.md nem o AGENT.md" grep -qF 'SOMENTE CLAUDE.md; nao edite MEMORY.md nem AGENT.md.' "$PROMPT_ARQ"
-rm -f "$BKP/AGENT.md"; sleep 1.1
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "copia sem um arquivo do manifesto nao vale: faz copia nova" bash -c "[ \"\$(ls -d '$WS'/.dgclaw/backup-instrucoes/${DIA}-??????/ | wc -l)\" = 2 ]"
-
-echo "manutencao das instrucoes: teto invalido volta ao padrao e avisa no log"
-novo_cenario
-head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=muito DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "o log explica e usa o padrao" bash -c "grep -q \"'muito' nao e um numero inteiro\" '$WS/.dgclaw/logs/reflection.log' && grep -q '(teto 30000)' '$WS/.dgclaw/logs/reflection.log'"
-nega "2 KB com teto padrao de 30000 nao dispara" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
-head -c 31000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
-rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=0 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
-afirma "teto zero tambem vale o padrao; 31 KB dispara" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
 
 printf '\n%s verificacoes, %s falharam.\n' "$((PASSOU + FALHOU))" "$FALHOU"
 [ "$FALHOU" -eq 0 ]
