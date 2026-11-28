@@ -132,6 +132,46 @@ class Host(unittest.TestCase):
         d = json.load(open(arq))["config"]
         self.assertEqual((d["conectoresClaudeAi"], d["pluginsSincronizados"]), (["Gmail"], ["agenda"]))
 
+    def test_lista_nao_pedida_segue_as_regras_da_cli_e_null_e_malformado(self):
+        for runner, chave in (('{"config": {"conectoresClaudeAi": ["Gmail", "*"]}}', "conectoresClaudeAi"),
+                              ('{"config": {"conectoresClaudeAi": null}}', "conectoresClaudeAi"),
+                              ('{"config": {"conectoresClaudeAi": ["Gmail", "Gmail"]}}', "conectoresClaudeAi")):
+            casa, arq = self.casa_com({})
+            with open(arq, "w") as f:
+                f.write(runner)
+            antes = open(arq).read()
+            with self.assertRaises(sl.Falha) as cm:
+                sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+            self.assertIn(chave, str(cm.exception))
+            self.assertNotIn("Gmail", str(cm.exception) + cm.exception.como_resolver.replace('"Gmail"', ""))
+            self.assertEqual(open(arq).read(), antes)
+
+    def test_chave_ausente_nao_pedida_e_ignorada(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {}}')
+        sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertEqual(json.load(open(arq))["config"], {"pluginsSincronizados": ["agenda"]})
+
+    def test_ensaio_valida_as_listas_nao_pedidas_como_a_gravacao_real(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {"conectoresClaudeAi": ["Gmail", 1]}}')
+        antes = open(arq).read()
+        for extra in (["--ensaio"], []):
+            with self.assertRaises(sl.Falha) as cm:
+                sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"] + extra)
+            self.assertIn("conectoresClaudeAi", str(cm.exception))
+        self.assertEqual(open(arq).read(), antes)
+
+    def test_mensagem_final_diz_as_duas_opcoes_de_reinicio(self):
+        casa, arq = self.casa_com({})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertIn("dgclaw agente reiniciar ana", buf.getvalue())
+        self.assertIn("dgclaw agente iniciar ana", buf.getvalue())
+
     def test_campo_alheio_comum_grava_normalmente(self):
         casa, arq = self.casa_com({})
         with open(arq, "w") as f:
@@ -158,7 +198,7 @@ class Host(unittest.TestCase):
         casa, arq = self.casa_com({"conectoresClaudeAi": segredo, "pluginsSincronizados": ["ok", segredo + "/x", {"k": segredo}],
                                    "ferramentasDesligadas": ["Artifact"]})
         original = open(arq).read()
-        for args in ([], ["--plugins", "novo", "--ensaio"], ["--conectores", "Gmail", "--plugins", "novo"]):
+        for args in ([], ["--conectores", "Gmail", "--plugins", "novo", "--ensaio"], ["--conectores", "Gmail", "--plugins", "novo"]):
             saida, erro = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erro):
                 self.assertEqual(sl.main(["--casa", casa, "--slug", "ana", *args]), 0)

@@ -540,5 +540,62 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
             self.assertFalse(state_file.exists() and "last_compact_ts" in json.loads(state_file.read_text()))
 
 
+class CaminhoDoPokeNaoSimplesNaoContaFalha(unittest.TestCase):
+    def _ambiente(self, t, modo):
+        ws = Path(t)
+        transcript = ws / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant",
+                              "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+                              "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}}) + "\n")
+        amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
+        amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
+                    "DGCLAW_COMPACT_MODE": modo, "DGCLAW_LOGS_DIR": t + "/com espaco"})
+        return ws, transcript, amb
+
+    def test_dois_ciclos_com_caminho_invalido_nao_mudam_consecutive_fail_nem_avisam(self):
+        from auto_compact import principal
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, amb = self._ambiente(t, "inject")
+            state_file = ws / "estado.json"
+            antigo = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+            inicial = {"last_compact_ts": antigo, "consecutive_fail": 1}
+            state_file.write_text(json.dumps(inicial))
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(sys, "argv", ["auto-compact.py"]), \
+                 mock.patch.object(principal.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(guardas.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(principal.inj, "is_session_alive", return_value=True), \
+                 mock.patch.object(principal, "resolve_live_transcript", return_value=transcript), \
+                 mock.patch.object(principal, "resolve_state_file", return_value=state_file), \
+                 mock.patch.object(principal, "looks_idle", return_value=True), \
+                 mock.patch.object(principal, "had_compact_since", return_value=False), \
+                 mock.patch.object(principal, "notify_owner") as aviso, \
+                 mock.patch.object(principal, "esperar_assentar_e_fechar"), \
+                 mock.patch.object(principal, "inject_compact") as compact:
+                self.assertEqual(principal.main(), 0)
+                self.assertEqual(principal.main(), 0)
+            compact.assert_not_called()
+            aviso.assert_not_called()
+            self.assertEqual(json.loads(state_file.read_text()), inicial)
+
+    def test_modo_restart_com_tarefa_e_caminho_invalido_nao_avisa_nem_reinicia(self):
+        from auto_compact import modo_restart
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, amb = self._ambiente(t, "restart")
+            state_file = ws / "estado.json"
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(modo_restart, "write_carryover"), \
+                 mock.patch.object(modo_restart, "resolve_channel_service", return_value="svc"), \
+                 mock.patch.object(modo_restart, "looks_idle", return_value=True), \
+                 mock.patch.object(modo_restart, "notify_owner") as aviso, \
+                 mock.patch.object(modo_restart, "restart_and_verify") as reinicio:
+                rc = modo_restart.do_restart_compact(ws, "teste", "bunker", 900_000, 300_000, state_file, {}, False,
+                                                     transcript=transcript, snap={"busy": True})
+            self.assertEqual(rc, 0)
+            aviso.assert_not_called()
+            reinicio.assert_not_called()
+            self.assertFalse(state_file.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

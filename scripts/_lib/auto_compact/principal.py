@@ -218,6 +218,13 @@ def main():
                 "nao enfileiro outro /compact, tento no proximo ciclo")
             return 0
 
+    # 4.9) com tarefa na metade o poke de retomada e o que devolve a tarefa: sem caminho simples ele nao sai,
+    # e o /compact deixaria a persona muda. Nao compacta neste ciclo (nada gravado, como se nao tivesse tentado).
+    if bool(snap.get("busy")) and resume_poke_enabled() and not caminho_do_poke_simples(workspace, slug):
+        log("nao compactei agora: ha tarefa em andamento e o caminho do poke de retomada tem caractere fora de letras, "
+            "numeros, _ . / -; mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+        return 0
+
     # 4.5) a injecao ANTERIOR surtiu efeito? Se ja injetamos antes e NENHUM compact_boundary
     # apareceu desde entao (e ainda estamos acima do teto), o /compact foi engolido (sessao
     # ocupada na hora, tipico). Conta a falha e, ao atingir o limite, alerta o dono.
@@ -240,13 +247,6 @@ def main():
                     f"contexto nao baixou ({ctx // 1000}k > teto). A sessao pode estar sempre "
                     f"ocupada na hora do compact, ou o transporte falhou. Da uma olhada.")
         save_state(state_file, st)
-
-    # 4.9) com tarefa na metade o poke de retomada e o que devolve a tarefa: sem caminho simples ele nao sai,
-    # e o /compact deixaria a persona muda. Nao compacta neste ciclo (nada gravado, como se nao tivesse tentado).
-    if bool(snap.get("busy")) and resume_poke_enabled() and not caminho_do_poke_simples(workspace, slug):
-        log("nao compactei agora: ha tarefa em andamento e o caminho do poke de retomada tem caractere fora de letras, "
-            "numeros, _ . / -; mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
-        return 0
 
     # 5) injeta /compact
     log(f"{ctx // 1000}k > teto -> injetando /compact na sessao viva")

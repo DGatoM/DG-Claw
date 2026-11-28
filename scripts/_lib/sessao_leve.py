@@ -142,9 +142,37 @@ def abrir_trava(casa):
             time.sleep(0.05)
 
 
-def gravar(casa, arq_runner, novas, ensaio):
+def indices_ruins(opcao, v):
+    """Indices que as regras da entrada pela CLI (lista_da_opcao) recusariam: nome invalido, "*" fora de lugar, nome repetido."""
+    ruins = {i for i, n in enumerate(v) if not nome_da_opcao_valido(opcao, n)}
+    if "*" in v and len(v) > 1:
+        ruins |= {i for i, n in enumerate(v) if n == "*"}
+    vistos = set()
+    for i, n in enumerate(v):
+        if isinstance(n, str):
+            if n in vistos:
+                ruins.add(i)
+            vistos.add(n)
+    return sorted(ruins)
+
+
+def validar_nao_pedidas(cfg, novas):
+    """As listas presentes no descritor e nao pedidas valem as mesmas regras da CLI. Chave ausente passa; null e malformado."""
+    for k in CHAVES:
+        if k in novas or k not in cfg:
+            continue
+        v = cfg[k]
+        ruins = indices_ruins(OPCOES[k], v) if isinstance(v, list) else []
+        if not isinstance(v, list) or ruins:
+            onde = " (itens nos indices " + ", ".join(str(i) for i in ruins) + ")" if ruins else ""
+            raise Falha(f"a lista {k} do runner.json esta malformada{onde} e nao seria regravada nesta chamada; nao gravei.",
+                        f"grave tambem essa lista na mesma chamada (ex.: --{OPCOES[k]} \"Gmail\") para corrigi-la")
+
+
+def gravar(casa, arq_runner, novas, ensaio, cfg_lido=None):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes."""
     if ensaio:
+        validar_nao_pedidas(cfg_lido, novas)
         print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
         return {}
     recusar_link_na_casa(casa)
@@ -159,14 +187,7 @@ def gravar(casa, arq_runner, novas, ensaio):
         if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
             raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
         cfg = runner["config"]
-        for k in CHAVES:
-            v = cfg.get(k)
-            if k in novas or v is None:
-                continue
-            if not isinstance(v, list) or any(not nome_da_opcao_valido(OPCOES[k], n) for n in v):
-                ruins = "" if not isinstance(v, list) else " (itens nos indices " + ", ".join(str(i) for i, n in enumerate(v) if not nome_da_opcao_valido(OPCOES[k], n)) + ")"
-                raise Falha(f"a lista {k} do runner.json esta malformada{ruins} e nao seria regravada nesta chamada; nao gravei.",
-                            f"grave tambem essa lista na mesma chamada (ex.: --{OPCOES[k]} \"Gmail\") para corrigi-la")
+        validar_nao_pedidas(cfg, novas)
         antes = {k: cfg.get(k) for k in novas}
         for k, v in novas.items():
             cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
@@ -226,7 +247,7 @@ def host(a):
         print(f"Para gravar: dgclaw agente sessao-leve {a.slug} [--conectores A,B] [--plugins A,B] [--ferramentas A,B]")
         print("Grava so as listas que voce der (use \"\" para lista vazia). Vale na proxima sessao do agente.")
         return 0
-    antes = gravar(casa, arq_runner, novas, a.ensaio)
+    antes = gravar(casa, arq_runner, novas, a.ensaio, cfg)
     if a.ensaio:
         antes = {k: cfg.get(k) for k in novas}   # o ensaio nao abre a trava: o "antes" e o que o host ja leu
     for k, v in novas.items():
@@ -234,7 +255,9 @@ def host(a):
               f" -> depois {json.dumps(v, ensure_ascii=False)}")
     if not a.ensaio:
         print(f"Gravei em {arq_runner}.")
-    print(f"Nada foi reiniciado. Quando o agente estiver ocioso, reinicie para valer: dgclaw agente reiniciar {a.slug}")
+    print("Nada foi reiniciado. Vale na proxima sessao do agente:")
+    print(f"  se ele estiver ligado, quando estiver ocioso rode: dgclaw agente reiniciar {a.slug}")
+    print(f"  se ele estiver desligado, rode: dgclaw agente iniciar {a.slug}")
     return 0
 
 

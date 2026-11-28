@@ -7,7 +7,7 @@ from pathlib import Path
 from .ambiente import env, log, resolve_channel_service
 from .carryover import restart_and_verify, write_carryover
 from .estado import notify_owner, save_state
-from .poke import resume_poke_enabled, send_resume_poke, write_resume_poke
+from .poke import caminho_do_poke_simples, resume_poke_enabled, send_resume_poke, write_resume_poke
 from .tarefas import _resumo_bg, background_tasks, turn_snapshot
 from .transcript import looks_idle
 
@@ -41,6 +41,10 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
     snap = dict(snap or {})
     snap["killed_bg"] = bg_todas
     mid_task = (bool(snap.get("busy")) or bool(bg_todas)) and resume_poke_enabled()
+    if mid_task and not caminho_do_poke_simples(workspace, slug):
+        log("nao reiniciei agora: ha tarefa em andamento e o caminho do poke de retomada tem caractere fora de letras, "
+            "numeros, _ . / -; mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+        return 0
     if bg:
         log(f"nivel {nivel}: {len(bg)} tarefa(s) em segundo plano vao morrer ({_resumo_bg(bg)}); "
             "a lista vai no poke de retomada")
