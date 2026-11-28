@@ -45,6 +45,9 @@ licenças do Android SDK. O `build` entrega, na própria pasta `dgclaw-app`, o `
 `app-release-bundle.aab` (para a Google Play). A versão 1.28.0 foi a usada nos testes do DG Claw; uma versão mais
 nova pode funcionar, mas não foi conferida.
 
+Se o `build` falhar, o Bubblewrap pode mostrar a senha da chave no meio da mensagem de erro. Antes de mandar essa
+saída para alguém (suporte, Admin, conversa), apague a senha dela.
+
 **Guarde a chave (`android.keystore`) e a senha com backup e nunca as publique.** Sem essa chave você não consegue
 atualizar o app: o Android só aceita uma atualização assinada pela mesma chave do app instalado. Quem tiver a chave
 consegue publicar um app falso com a sua assinatura. Não coloque a chave no GitHub, em e-mail, em conversa nem no
@@ -119,11 +122,9 @@ Você só precisa gerar um APK novo se mudar o nome, o ícone ou as cores. Para 
 mesma chave, rode `bubblewrap update` (ele aumenta o número da versão) e depois `bubblewrap build`. Instale o novo APK
 por cima do antigo; os dados não se perdem, porque a chave é a mesma.
 
-**Trocou de domínio?** Use a mesma pasta e a mesma chave, para o app instalado aceitar a atualização. No
-`twa-manifest.json` da pasta, troque o domínio antigo pelo novo em `host` e em todas as URLs, mantendo o `packageId`.
-Ligue o selo no domínio novo, rode `bubblewrap update` (a versão sobe sozinha) e `bubblewrap build`, instale o APK novo
-**por cima do antigo** num celular e confira que ele abre o endereço novo. Só depois disso desligue o domínio antigo:
-quem ficar com ele poderia mostrar uma tela de login falsa a quem ainda usa o app velho.
+**Trocou de domínio?** O app novo precisa da mesma chave e do mesmo identificador para entrar por cima do antigo.
+Peça ajuda ao suporte do DG Claw antes de trocar, e mantenha o domínio antigo no seu nome enquanto houver celular com
+o app antigo: quem ficar com aquele endereço poderia mostrar uma tela de login falsa a quem ainda usa o app velho.
 
 ## Tela dobrável
 
