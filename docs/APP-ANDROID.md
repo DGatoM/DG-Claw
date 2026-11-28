@@ -16,10 +16,12 @@ O APK é gerado **fora do servidor do DG Claw**, num computador seu (Linux, Mac 
 O servidor não compila nada: o build baixa centenas de bibliotecas de terceiros (Gradle, Android SDK, pacotes npm),
 e rodar isso na VPS, onde o Admin tem acesso de root, colocaria em risco as chaves e as conversas guardadas ali.
 
-No seu computador, como usuário comum (nunca como administrador ou root), com Node.js 18 ou mais novo:
+Use um computador só seu (não compartilhado com outras contas), como usuário comum (nunca como administrador ou
+root), com Node.js 18 ou mais novo. Durante a criação da chave e a assinatura, o Bubblewrap passa a senha da chave
+aos programas do Java pela linha de comando, e outra conta no mesmo computador conseguiria lê-la.
 
 ```bash
-npm install -g @bubblewrap/cli
+npm install -g @bubblewrap/cli@1.28.0
 mkdir dgclaw-app && cd dgclaw-app
 bubblewrap init --manifest https://seudominio/manifest.webmanifest
 bubblewrap build
@@ -39,9 +41,9 @@ O `init` faz algumas perguntas. Responda assim:
 | Key store | deixe o Bubblewrap criar uma chave nova e anote a senha num gerenciador de senhas |
 
 Na primeira vez o Bubblewrap oferece baixar o Java e o Android SDK (cerca de 2,5 GB) e pede para aceitar as
-licenças do Android SDK. O `build` entrega o `app-release-signed.apk` (para instalar direto no celular) e o
-`app-release-bundle.aab` (para a Google Play). Ele também imprime a impressão SHA-256 da chave, que você vai usar
-no próximo passo.
+licenças do Android SDK. O `build` entrega, na própria pasta `dgclaw-app`, o `app-release-signed.apk` (para instalar direto no celular) e o
+`app-release-bundle.aab` (para a Google Play). A versão 1.28.0 foi a usada nos testes do DG Claw; uma versão mais
+nova pode funcionar, mas não foi conferida.
 
 **Guarde a chave (`android.keystore`) e a senha com backup e nunca as publique.** Sem essa chave você não consegue
 atualizar o app: o Android só aceita uma atualização assinada pela mesma chave do app instalado. Quem tiver a chave
@@ -54,11 +56,28 @@ O Android só abre o app em tela cheia, sem barra de endereço, se o seu domíni
 Essa confirmação é um arquivo que o seu DG Claw publica em `https://seudominio/.well-known/assetlinks.json`, com o
 identificador do app e a impressão digital da chave.
 
-1. Gere o arquivo no seu computador, dentro da pasta do app: `bubblewrap fingerprint generateAssetLinks`. Ele cria
-   o `assetlinks.json`. O arquivo só tem o identificador do app e a impressão pública da chave, nada secreto.
-2. Leve o arquivo para o servidor e grave em `/etc/dgclaw/app-android/assetlinks.json`, ou peça ao Admin para
-   gravar o conteúdo que você colar na conversa.
+1. Descubra a impressão SHA-256 da chave, no seu computador, dentro da pasta do app:
+   `keytool -list -v -keystore android.keystore -alias android`. O `keytool` pede a senha da chave (digitada, sem
+   aparecer na tela) e mostra uma linha `SHA256:` com 32 pares de letras e números separados por dois-pontos. Essa
+   impressão é pública: ela identifica a chave, mas não abre nada.
+2. No painel, peça ao Admin para ligar o selo do app Android e passe só duas coisas: o identificador do app (o
+   Application ID, por exemplo `br.com.seudominio.claw.twa`) e a impressão SHA-256. O Admin monta o arquivo, grava
+   em `/etc/dgclaw/app-android/assetlinks.json` como root (arquivo `644`, pasta `755`) e confere pelo domínio. Não
+   cole arquivo nenhum na conversa: o Admin precisa só desses dois dados.
 3. Confira abrindo `https://seudominio/.well-known/assetlinks.json` no navegador.
+
+O arquivo tem este formato (o identificador e a impressão abaixo são exemplos):
+
+```json
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "br.com.seudominio.claw.twa",
+    "sha256_cert_fingerprints": ["AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89"]
+  }
+}]
+```
 
 O DG Claw lê o arquivo a cada pedido e só publica se o formato estiver certo: até 10 apps, cada um com até 5
 impressões. Se o arquivo não existe, o endereço responde "não encontrada", que é o normal para quem não gerou o
@@ -66,12 +85,15 @@ app. Se o arquivo existe e está errado, o painel registra o motivo no log. Esse
 `dgclaw atualizar` para uma versão que tenha o app Android.
 
 Quando houver mais de uma chave (a sua e a da Google Play, veja a seção da loja), as impressões ficam todas na
-mesma entrada, na lista `sha256_cert_fingerprints`. Ao gravar um arquivo novo, mantenha as impressões que já
-estavam lá. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço do navegador no topo.
+mesma entrada, na lista `sha256_cert_fingerprints`. Para **acrescentar** uma chave, peça ao Admin para incluir a
+impressão nova e manter as que já estão lá. Se uma chave **vazou**, peça ao Admin para **retirar** aquela impressão e
+confira no endereço acima que ela sumiu: enquanto ela estiver publicada, um app assinado com a chave vazada continua
+reconhecido pelo seu domínio. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço do navegador no
+topo. O painel só publica o arquivo se ele pertencer ao root e ninguém mais puder alterá-lo.
 
 ## Instalar no celular
 
-1. Leve o arquivo `.apk` de `saida/` para o celular (por exemplo, baixando de um link seu ou pelo cabo).
+1. Leve o `app-release-signed.apk` da pasta `dgclaw-app` para o celular (por exemplo, baixando de um link seu ou pelo cabo).
 2. Abra o arquivo no celular. O Android pergunta se pode instalar apps desse navegador ou gerenciador de arquivos:
    libere em **Configurações, Segurança, Instalar apps desconhecidos** (o caminho varia conforme a marca) e
    volte a abrir o arquivo.

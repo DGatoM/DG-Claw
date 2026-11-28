@@ -69,7 +69,7 @@ test('assetlinks: campo extra malicioso vira 404 com erro em português, sem des
     assert.equal(r.status, 404);
     const erros = errosDe(t);
     assert.equal(erros.length, 1);
-    assert.match(erros[0], /gerar-apk\.sh/);
+    assert.match(erros[0], /APP-ANDROID\.md/);
     assert.doesNotMatch(erros[0], /alert/);
   } finally { await t.fechar(); }
 });
@@ -136,6 +136,24 @@ test('assetlinks: FIFO no lugar do arquivo responde 404 na hora, sem travar o pa
   try {
     const r = await pedir(t, 'GET');
     assert.equal(r.status, 404);
+    assert.equal(errosDe(t).length, 1);
+  } finally { await t.fechar(); }
+});
+
+test('assetlinks: arquivo válido com escrita para grupo ou outros é recusado', async () => {
+  const t = await subirCom((_dir, arquivo) => { fs.writeFileSync(arquivo, JSON.stringify([entrada()])); fs.chmodSync(arquivo, 0o666); });
+  try {
+    assert.equal((await pedir(t, 'GET')).status, 404);
+    const erros = errosDe(t);
+    assert.equal(erros.length, 1);
+    assert.match(erros[0], /chmod 644/);
+  } finally { await t.fechar(); }
+});
+
+test('assetlinks: o mesmo erro repetido entra no log uma vez só', async () => {
+  const t = await subir('{nao e json');
+  try {
+    for (let i = 0; i < 5; i++) assert.equal((await pedir(t, 'GET')).status, 404);
     assert.equal(errosDe(t).length, 1);
   } finally { await t.fechar(); }
 });

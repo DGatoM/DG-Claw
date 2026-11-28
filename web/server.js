@@ -1422,6 +1422,8 @@ function criarServidor(opcoes) {
   // ── despacho ─────────────────────────────────────────────────────────────
   const quemDoProxy = (sessao, req) => (sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id, valeAinda: () => sessaoAindaVale(req, sessao) } : {});
 
+  let ultimoErroAssetlinks = null;
+
   async function tratar(req, res) {
     let url;
     try { url = new URL(req.url, 'http://local'); } catch (_) { return H.paginaErro(res, 400, 'Endereço inválido', 'Não entendi o endereço pedido.'); }
@@ -1490,9 +1492,12 @@ function criarServidor(opcoes) {
     if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/assetlinks.json') {
       const r = lerAssetlinks(config.assetlinksArquivo);
       if (r.corpo === undefined) {
-        if (r.erro) log('erro', r.erro);
+        // O mesmo erro só entra no log uma vez (um GET anônimo repetido não enche o log); erro novo entra de novo.
+        if (r.erro && r.erro !== ultimoErroAssetlinks) log('erro', r.erro);
+        ultimoErroAssetlinks = r.erro || null;
         return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
       }
+      ultimoErroAssetlinks = null;
       const buf = Buffer.from(r.corpo, 'utf8');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
       res.end(m === 'HEAD' ? undefined : buf);

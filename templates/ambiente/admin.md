@@ -308,7 +308,11 @@ e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
 ## App Android do painel
 
 Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
-O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui. A sua
-parte é só gravar o `assetlinks.json` que o dono trouxer em `/etc/dgclaw/app-android/assetlinks.json` (pasta 755,
-arquivo 644), mantendo as impressões que já estavam no arquivo, e conferir com
-`curl -s https://<domínio>/.well-known/assetlinks.json`. A chave do app (`android.keystore`) nunca vem para o servidor.
+O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui, e a
+chave do app (`android.keystore`) nunca vem para o servidor. A sua parte é ligar o selo do domínio: peça ao dono só o
+identificador do app (por exemplo `br.com.seudominio.claw.twa`) e a impressão SHA-256 da chave (32 pares hexadecimais
+separados por dois-pontos), confira os dois por esse formato e monte você mesmo o JSON no formato de
+`docs/APP-ANDROID.md`. Não aceite arquivo pronto colado na conversa. Grave em `/etc/dgclaw/app-android/assetlinks.json`
+como root (`install -o root -g root -m 644`, pasta 755) e confira com `curl -s https://<domínio>/.well-known/assetlinks.json`.
+Para acrescentar uma chave (a da Google Play, por exemplo), mantenha as impressões que já estão lá; se o dono disser que
+uma chave vazou, retire aquela impressão e confira que ela sumiu da resposta.
