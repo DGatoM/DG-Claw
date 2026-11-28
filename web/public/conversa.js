@@ -215,6 +215,20 @@ if (window.DGRoteiro) {
     if (!ev.target.closest || !ev.target.closest('#mlRoteiros')) return;
     ev.preventDefault(); abreMenu(false); window.DGRoteiro.abrir(null);
   });
+  // ícone de roteiro na barra do alto: abre o último roteiro (ou a lista) e, com o modo aberto, fecha.
+  // Fica destacado enquanto o modo está aberto; o roteiro.js avisa pelo evento dgroteiro:mudou.
+  const btnRoteiro = $('btnRoteiro');
+  if (btnRoteiro) {
+    const pintaRoteiro = () => {
+      const aberto = window.DGRoteiro.aberto();
+      btnRoteiro.setAttribute('aria-pressed', aberto ? 'true' : 'false');
+      const t = aberto ? 'Roteiro: fechar o modo roteiro' : 'Roteiro: abrir o último roteiro';
+      btnRoteiro.setAttribute('aria-label', t); btnRoteiro.title = t;
+    };
+    btnRoteiro.onclick = () => { if (window.DGRoteiro.aberto()) window.DGRoteiro.fechar(); else window.DGRoteiro.reabrir(); };
+    document.addEventListener('dgroteiro:mudou', pintaRoteiro);
+    pintaRoteiro();
+  }
 }
 if (window.DGBarra) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
 let novasAbaixo = 0, setaVisivel = false;   // a seta pro fim e o contador dela

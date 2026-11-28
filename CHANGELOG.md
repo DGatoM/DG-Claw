@@ -7,6 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+Modo roteiro: o painel ganhou o botão ✕ para fechar e um ícone de roteiro na barra do alto da conversa para
+abrir de novo o último roteiro. No celular o cabeçalho cabe numa linha, o Aprovar vai para o menu ⋯, o
+cabeçalho se esconde ao rolar o texto e a edição à mão abre em tela cheia, acima do teclado.
+
 Duas ideias trazidas do Orca (https://github.com/stablyai/orca, licença MIT; crédito no `NOTICE`): o
 medidor de uso da assinatura e o aviso de que um agente precisa de você.
 

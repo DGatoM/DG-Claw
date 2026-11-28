@@ -12,6 +12,16 @@ Embaixo fica uma faixa fina com a última resposta do agente em uma linha e, log
 digitar de sempre (o microfone continua lá, mas o uso principal é ler e digitar). Tocar na faixa, ou
 puxá-la para cima, recolhe o roteiro numa barra e mostra a conversa inteira; tocar de novo volta.
 
+**Celular, cabeçalho enxuto (até 600 px).** O cabeçalho cabe numa linha: seletor, selo de estado, ⋯ e ✕.
+O **Aprovar** fica dentro do ⋯, e a versão, o autor e a hora ficam no seletor e no Histórico. Ao rolar o
+texto para baixo o cabeçalho se esconde, e ao rolar para cima ele volta (sem animação, por causa do
+Reduzir Movimento). A faixa de baixo é mais baixa e o texto ganha o resto da tela.
+
+**Fechar e abrir de novo.** O **✕** do cabeçalho fecha o modo (no celular e no computador; se há texto
+digitado à mão sem salvar, ele pergunta antes). O ícone de roteiro na barra do alto da conversa abre de
+novo o último roteiro que estava aberto, ou a lista se não houver nenhum, e fica destacado enquanto o modo
+está aberto (tocar nele de novo fecha). Por baixo: `DGRoteiro.reabrir()` e o evento `dgroteiro:mudou`.
+
 **Computador (a partir de 1024 px).** A conversa fica à esquerda e o roteiro à direita, como a lousa
 do ChatGPT.
 
@@ -35,8 +45,10 @@ O realce some sozinho depois de uns 10 segundos; com Reduzir Movimento ele some 
 Uma faixa fica no topo com o resumo de uma linha que o agente escreveu, mais **Ver o que mudou**
 (antes e depois, com o que saiu riscado e o que entrou sublinhado) e **Desfazer**.
 
-**Edição à mão.** Tocar num parágrafo transforma aquele parágrafo em campo de texto, com **Salvar** e
-**Cancelar**. Há também "Editar tudo". Salvar grava uma versão nova com autor "dono" e avisa o agente.
+**Edição à mão.** No computador, tocar num parágrafo transforma aquele parágrafo em campo de texto, com
+**Salvar** e **Cancelar**. No celular e no tablet a edição abre em **tela cheia**, como o app Notas: só o
+texto, o ✕ e o Salvar, o campo acompanha o teclado (`visualViewport`), a letra tem 17 px para o iOS não dar
+zoom, e sair com texto alterado pede confirmação. Há também "Editar tudo". Salvar grava uma versão nova com autor "dono" e avisa o agente.
 
 **Aprovar.** Pede confirmação ("Aprovar a versão 7 e mandar pra produção?"), grava o estado
 *aprovado* e avisa o agente. Com o DG Social ligado, aprova a etapa Roteiro lá também, o que solta a
