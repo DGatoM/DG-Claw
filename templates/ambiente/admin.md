@@ -317,7 +317,9 @@ maiúsculas, separados por dois-pontos). Confira cada valor por esse formato. Nu
 monte o arquivo inteiro de novo a cada mudança, inclusive para acrescentar a chave da Google Play ou retirar uma chave
 vazada, e não aceite arquivo pronto colado na conversa. Monte o JSON compacto com `JSON.stringify` (sem espaços), no
 formato de `docs/APP-ANDROID.md`, num arquivo novo em `/etc/dgclaw/app-android/` criado como root (pasta 755,
-arquivo 644). Antes de trocar, rode o validador abaixo sobre o arquivo novo e confira que ele devolve `corpo` com exatamente a lista que o dono aprovou; só então troque o antigo com `mv`. Para retirar a última chave, apague o arquivo (sem app, o endereço responde
-"não encontrada", que é o certo). Para conferir, não consulte o endereço público: use o mesmo validador do painel,
-`node -e "console.log(JSON.stringify(require('/opt/dgclaw/app/web/lib/assetlinks').lerAssetlinks('/etc/dgclaw/app-android/assetlinks.json')))"`.
-Ele responde `corpo` (publicado), `ausente` (sem selo) ou `erro` (recusado, com o motivo). Diga ao dono o que deu.
+arquivo 644), por exemplo `novo=/etc/dgclaw/app-android/assetlinks.json.novo`. Antes de trocar, rode o validador do
+painel sobre esse arquivo novo:
+`node -e "console.log(JSON.stringify(require('/opt/dgclaw/app/web/lib/assetlinks').lerAssetlinks(process.argv[1])))" "$novo"`.
+Ele responde `corpo` (aceito), `ausente` ou `erro` (recusado, com o motivo). Só troque com
+`mv "$novo" /etc/dgclaw/app-android/assetlinks.json` se vier `corpo` com exatamente a lista que o dono aprovou. Para
+retirar a última chave, apague o arquivo (sem app, o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.
