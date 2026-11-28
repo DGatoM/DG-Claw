@@ -50,7 +50,16 @@
       b.classList.toggle('on', aberta && cabe());
       if (cabe()) b.setAttribute('aria-pressed', aberta ? 'true' : 'false'); else b.removeAttribute('aria-pressed');
     }
-    if (aberta && cabe() && quadro && !quadro.getAttribute('src')) quadro.setAttribute('src', urlQuadro(slugAtual));
+    /* Cabeçalho compacto pela largura da COLUNA da conversa (não da janela): com o painel à vista ela pode ficar bem
+       mais estreita que a janela, e os botões finais do cabeçalho sumiriam atrás da Mesa. */
+    const col = $('chat') ? $('chat').clientWidth : 0;
+    corpo.classList.toggle('col-estreita', aberta && cabe() && col > 0 && col < 700);
+    if (!quadro) return;
+    /* Só carrega com o painel à vista e sem o modo sigilo (body.sigilo, posto pelo sigilo.js). Fechado, fora da faixa
+       de largura ou com o sigilo ligado, o quadro é descarregado: a /mesa não fica consultando em segundo plano. */
+    const deveCarregar = aberta && cabe() && !corpo.classList.contains('sigilo');
+    if (deveCarregar) { if (!quadro.getAttribute('src')) quadro.setAttribute('src', urlQuadro(slugAtual)); }
+    else if (quadro.getAttribute('src')) { quadro.setAttribute('src', 'about:blank'); quadro.removeAttribute('src'); }
   }
 
   function abre(sim, foco) {
@@ -90,7 +99,10 @@
     if (item) item.addEventListener('click', aoClicarLink);
     /* dobrar ou desdobrar: o CSS esconde ou mostra o painel; aqui só se cria o quadro, se faltar */
     const aoMudar = () => pinta();
+    /* o sigilo liga e desliga pela classe do corpo: o quadro descarrega ou volta junto */
+    if (raiz.MutationObserver) new raiz.MutationObserver(aoMudar).observe(raiz.document.body, { attributes: true, attributeFilter: ['class'] });
     if (mq.addEventListener) mq.addEventListener('change', aoMudar); else mq.addListener(aoMudar);
+    if (raiz.ResizeObserver && $('chat')) new raiz.ResizeObserver(aoMudar).observe($('chat'));
     aberta = lePref();
     pinta();
   }

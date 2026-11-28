@@ -17,6 +17,13 @@
     return new URLSearchParams(String(search || '')).get('embutida') === '1';
   }
 
+  /* Login embutido: o "next" é a página de cima (caminho + busca, mesma origem), nunca a /mesa do quadro. */
+  function urlLoginDeCima(pathname, search) {
+    const p = String(pathname || '/'), q = String(search || '');
+    const caminho = p.startsWith('/') && !p.startsWith('//') ? p : '/';
+    return '/login?next=' + encodeURIComponent(caminho + q);
+  }
+
   let dentro = false;
   try { dentro = !!raiz.window && raiz.window.self !== raiz.window.top; }
   catch (e) { console.warn('mesa: não consegui saber se a Mesa está dentro de um quadro (sigo como tela inteira):', e.message); }
@@ -27,11 +34,15 @@
      a navegação cai no próprio quadro, que ao menos mostra a tela em vez de não fazer nada. */
   function navega(url) {
     if (embutida) {
-      try { raiz.window.top.location.href = url; return; }
+      try {
+        const topo = raiz.window.top.location;
+        topo.href = /^\/login(\?|$)/.test(String(url)) ? urlLoginDeCima(topo.pathname, topo.search) : url;
+        return;
+      }
       catch (e) { console.warn('mesa: a janela de cima não deixou navegar, abro no próprio quadro:', e.message); }
     }
     raiz.location.href = url;
   }
 
-  return { ehEmbutida, navega, embutida };
+  return { ehEmbutida, urlLoginDeCima, navega, embutida };
 });

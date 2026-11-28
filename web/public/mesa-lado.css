@@ -17,6 +17,11 @@
 .mlado-x:focus-visible,.mlado-cheia:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 .mlado-quadro{flex:1 1 auto;min-height:0;width:100%;border:0;background:var(--cor-fundo);display:block}
 
+/* Modo sigilo (body.sigilo): a tampa cobre o quadro desde a primeira pintura; o JS também descarrega o quadro */
+.mlado-tampa{display:none;margin:0;padding:24px 18px;font-size:14px;line-height:1.45;color:var(--muted);text-align:center}
+body.sigilo .mlado-tampa{display:block}
+body.sigilo .mlado-quadro{display:none}
+
 @media (min-width:720px) and (min-height:480px){
   body.mesa-lado-aberta{--lado-w:clamp(300px,32vw,420px);padding-right:var(--lado-w)}
   body.mesa-lado-aberta #mesaLado{display:flex;flex-direction:column;position:fixed;top:0;right:0;bottom:0;
@@ -32,3 +37,20 @@
   body.mesa-lado-aberta #mesaLado{animation:mladoEntra .18s ease-out}
   @keyframes mladoEntra{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
 }
+
+/* Cabeçalho compacto pela largura da coluna (mesa-lado.js põe body.col-estreita com a Mesa aberta e a coluna abaixo de 700px): as mesmas regras do @media (max-width:700px) acima */
+body.col-estreita header{flex-wrap:wrap;row-gap:0;gap:0 8px;padding-left:6px;padding-right:6px}
+body.col-estreita header .who{flex:1 1 0;min-width:0}
+body.col-estreita .who b{overflow:visible;text-overflow:clip;white-space:normal;line-height:1.2}
+body.col-estreita .ferr{display:block;position:relative;order:9;flex:0 0 100%;min-width:0;margin-top:2px}
+body.col-estreita .ferr .tools{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:7px 2px 5px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+body.col-estreita .ferr .tools::-webkit-scrollbar{display:none}
+body.col-estreita header .tools .btn{min-height:40px;min-width:40px;padding:4px 8px;font-size:18px;
+        display:inline-flex;align-items:center;justify-content:center;gap:4px;position:relative}
+body.col-estreita header .tools #btnParar{font-size:13px;padding:4px 12px}
+body.col-estreita .ferr-sombra{display:block;position:absolute;top:0;bottom:0;width:22px;pointer-events:none;
+  opacity:0;transition:opacity .15s;z-index:2}
+body.col-estreita .ferr-sombra.esq{left:0;background:linear-gradient(90deg,var(--header),rgba(255,255,255,0))}
+body.col-estreita .ferr-sombra.dir{right:0;background:linear-gradient(270deg,var(--header),rgba(255,255,255,0))}
+body.col-estreita .ferr.tem-esq .esq,body.col-estreita .ferr.tem-dir .dir{opacity:1}

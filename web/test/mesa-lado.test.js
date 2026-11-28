@@ -50,3 +50,29 @@ test('conversa.html carrega o painel, o quadro nasce sem src e o colaborador fic
   assert.match(pub('conversa.js'), /DGMesaLado\.inicia\(\{ slug: AGENTE\.id, colaborador: COLAB \}\)/);
   assert.match(pub('mesa.html'), /<script src="\/mesa-embutida\.js"><\/script>/);
 });
+
+test('modo sigilo: a tampa cobre o quadro por CSS (body.sigilo) e o JS não carrega nem mantém o quadro', () => {
+  const css = pub('mesa-lado.css');
+  assert.match(css, /body\.sigilo \.mlado-tampa\{display:block\}/);
+  assert.match(css, /body\.sigilo \.mlado-quadro\{display:none\}/);
+  assert.match(pub('conversa.html'), /A Mesa fica escondida enquanto o modo sigilo está ligado\./);
+  const js = pub('mesa-lado.js');
+  assert.match(js, /classList\.contains\('sigilo'\)/, 'não monta o src com o sigilo ligado (reabertura automática)');
+  assert.match(js, /MutationObserver\(aoMudar\)\.observe\(raiz\.document\.body, \{ attributes: true, attributeFilter: \['class'\] \}\)/, 'reage ao sigilo ligado com a Mesa aberta');
+});
+
+test('fechar a Mesa ou sair da faixa descarrega o quadro', () => {
+  const js = pub('mesa-lado.js');
+  assert.match(js, /setAttribute\('src', 'about:blank'\); quadro\.removeAttribute\('src'\)/);
+});
+
+test('login embutido volta para a página de cima, não para a /mesa', () => {
+  assert.equal(MesaEmbutida.urlLoginDeCima('/a/luna', '?x=1'), '/login?next=' + encodeURIComponent('/a/luna?x=1'));
+  assert.equal(MesaEmbutida.urlLoginDeCima('//evil.com', ''), '/login?next=' + encodeURIComponent('/'));
+  assert.equal(MesaEmbutida.urlLoginDeCima('', ''), '/login?next=' + encodeURIComponent('/'));
+});
+
+test('cabeçalho compacto pela largura da coluna: classe col-estreita só com a Mesa à vista', () => {
+  assert.match(pub('mesa-lado.js'), /toggle\('col-estreita', aberta && cabe\(\) && col > 0 && col < 700\)/);
+  assert.match(pub('mesa-lado.css'), /body\.col-estreita header\{flex-wrap:wrap/);
+});
