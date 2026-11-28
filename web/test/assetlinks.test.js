@@ -146,7 +146,7 @@ test('assetlinks: arquivo válido com escrita para grupo ou outros é recusado',
     assert.equal((await pedir(t, 'GET')).status, 404);
     const erros = errosDe(t);
     assert.equal(erros.length, 1);
-    assert.match(erros[0], /chmod 644/);
+    assert.match(erros[0], /Não conserte a permissão/);
   } finally { await t.fechar(); }
 });
 

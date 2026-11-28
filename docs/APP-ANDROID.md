@@ -85,21 +85,29 @@ app. Se o arquivo existe e está errado, o painel registra o motivo no log. Esse
 `dgclaw atualizar` para uma versão que tenha o app Android.
 
 Quando houver mais de uma chave (a sua e a da Google Play, veja a seção da loja), as impressões ficam todas na
-mesma entrada, na lista `sha256_cert_fingerprints`. Para **acrescentar** uma chave, peça ao Admin para incluir a
-impressão nova e manter as que já estão lá. Se uma chave **vazou**, peça ao Admin para **retirar** aquela impressão e
-confira no endereço acima que ela sumiu: enquanto ela estiver publicada, um app assinado com a chave vazada continua
-reconhecido pelo seu domínio. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço do navegador no
-topo. O painel só publica o arquivo se ele pertencer ao root e ninguém mais puder alterá-lo.
+mesma entrada, na lista `sha256_cert_fingerprints`. A cada mudança, passe ao Admin a lista completa do que deve ficar
+publicado; ele monta o arquivo inteiro de novo. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço
+do navegador no topo. O painel só publica o arquivo se ele pertencer ao root e ninguém mais puder alterá-lo.
+
+**Se a chave do app vazou**, tirar a impressão do selo não basta, porque o celular demora para perceber a mudança (até
+7 dias no Android 15 ou mais novo; nas versões anteriores, normalmente só na próxima instalação ou atualização do app).
+Desinstale o app dos aparelhos, use o painel pelo navegador enquanto isso, peça ao Admin a lista nova sem a impressão
+vazada, gere uma chave nova e um APK novo (com outro identificador de app) e instale de novo.
 
 ## Instalar no celular
 
-1. Leve o `app-release-signed.apk` da pasta `dgclaw-app` para o celular (por exemplo, baixando de um link seu ou pelo cabo).
+1. Leve o `app-release-signed.apk` da pasta `dgclaw-app` para o celular, de preferência pelo cabo. Se for baixar de um
+   link, confira antes de instalar que o arquivo é o mesmo que saiu do seu computador: calcule o SHA-256 dos dois
+   (`sha256sum app-release-signed.apk` no computador; no celular, um app de arquivos que mostre o hash) e compare. Um
+   APK trocado no caminho poderia imitar a tela de login para roubar a sua senha.
 2. Abra o arquivo no celular. O Android pergunta se pode instalar apps desse navegador ou gerenciador de arquivos:
    libere em **Configurações, Segurança, Instalar apps desconhecidos** (o caminho varia conforme a marca) e
    volte a abrir o arquivo.
 3. Instale e abra o app. Entre com a senha do painel, como no navegador.
-4. Para receber avisos, permita as notificações quando o Android perguntar. Se você negou, libere em
-   **Configurações, Apps, DG Claw, Notificações**.
+4. Para receber avisos, permita as notificações quando o Android perguntar (se você negou, libere em
+   **Configurações, Apps, DG Claw, Notificações**). Depois, dentro do app, abra **Lembretes**, toque em **Ativar
+   avisos neste aparelho** e confira com **Mandar aviso de teste**. Sem esse toque o app não recebe avisos com ele
+   fechado.
 
 O app não vem da Google Play, por isso o Android mostra o aviso de fonte desconhecida. Depois de instalar, você pode
 desligar a permissão de instalar apps desconhecidos.
@@ -107,9 +115,13 @@ desligar a permissão de instalar apps desconhecidos.
 ## Atualizar o app
 
 O app mostra o site ao vivo: quando o DG Claw atualiza, o app já aparece atualizado, sem instalar nada.
-Você só precisa gerar um APK novo se mudar o nome, o ícone, as cores ou o domínio. Para isso, na mesma pasta de
-antes e com a mesma chave, rode `bubblewrap update` (ele aumenta o número da versão) e depois `bubblewrap build`.
-Instale o novo APK por cima do antigo; os dados não se perdem, porque a chave é a mesma.
+Você só precisa gerar um APK novo se mudar o nome, o ícone ou as cores. Para isso, na mesma pasta de antes e com a
+mesma chave, rode `bubblewrap update` (ele aumenta o número da versão) e depois `bubblewrap build`. Instale o novo APK
+por cima do antigo; os dados não se perdem, porque a chave é a mesma.
+
+**Trocou de domínio?** O `bubblewrap update` reaproveita o domínio antigo guardado no `twa-manifest.json` da pasta.
+Nesse caso, comece uma pasta nova com `bubblewrap init --manifest https://novodominio/manifest.webmanifest`, ligue o
+selo no domínio novo e confira, antes de distribuir, que o app abre o endereço novo.
 
 ## Tela dobrável
 

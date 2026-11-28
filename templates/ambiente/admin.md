@@ -309,10 +309,15 @@ e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
 
 Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
 O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui, e a
-chave do app (`android.keystore`) nunca vem para o servidor. A sua parte é ligar o selo do domínio: peça ao dono só o
-identificador do app (por exemplo `br.com.seudominio.claw.twa`) e a impressão SHA-256 da chave (32 pares hexadecimais
-separados por dois-pontos), confira os dois por esse formato e monte você mesmo o JSON no formato de
-`docs/APP-ANDROID.md`. Não aceite arquivo pronto colado na conversa. Grave em `/etc/dgclaw/app-android/assetlinks.json`
-como root (`install -o root -g root -m 644`, pasta 755) e confira com `curl -s https://<domínio>/.well-known/assetlinks.json`.
-Para acrescentar uma chave (a da Google Play, por exemplo), mantenha as impressões que já estão lá; se o dono disser que
-uma chave vazou, retire aquela impressão e confira que ela sumiu da resposta.
+chave do app (`android.keystore`) nunca vem para o servidor.
+
+A sua parte é ligar o selo do domínio. Peça ao dono a **lista completa** do que deve ficar publicado: o identificador do
+app (por exemplo `br.com.seudominio.claw.twa`) e todas as impressões SHA-256 que valem (32 pares hexadecimais em
+maiúsculas, separados por dois-pontos). Confira cada valor por esse formato. Nunca leia o arquivo antigo para editar:
+monte o arquivo inteiro de novo a cada mudança, inclusive para acrescentar a chave da Google Play ou retirar uma chave
+vazada, e não aceite arquivo pronto colado na conversa. Monte o JSON compacto com `JSON.stringify` (sem espaços), no
+formato de `docs/APP-ANDROID.md`, num arquivo novo em `/etc/dgclaw/app-android/` criado como root (pasta 755,
+arquivo 644) e troque o antigo com `mv`. Para conferir, não leia a resposta pública: rode
+`curl -s --max-filesize 65536 -o /tmp/assetlinks-publicado.json -w '%{http_code}' https://<domínio>/.well-known/assetlinks.json`,
+exija `200` e compare com `cmp /tmp/assetlinks-publicado.json /etc/dgclaw/app-android/assetlinks.json`. Diga ao dono só
+se bateu ou não.

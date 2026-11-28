@@ -9,7 +9,7 @@ const TETO_BYTES = 64 * 1024;
 const RELACAO = 'delegate_permission/common.handle_all_urls';
 const RX_PACOTE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 const RX_IMPRESSAO = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
-const DICA = 'Grave o arquivo de novo como root, seguindo docs/APP-ANDROID.md (seção "Ligar o selo do domínio").';
+const DICA = 'Monte o arquivo de novo como root, a partir do identificador do app e das impressões confirmados pelo dono, e substitua o antigo (docs/APP-ANDROID.md, seção "Ligar o selo do domínio").';
 
 function mesmasChaves(obj, esperadas) {
   const chaves = Object.keys(obj).sort();
@@ -53,8 +53,8 @@ function lerAssetlinks(arquivo) {
     if (st.size > TETO_BYTES) return { erro: `O arquivo ${arquivo} passa de 64 KB e foi ignorado. ${DICA}` };
     // Só publica o que só o root (ou o próprio processo do painel) consegue alterar: dono certo e sem escrita de grupo ou outros.
     const meuUid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    if (st.uid !== 0 && st.uid !== meuUid) return { erro: `O arquivo ${arquivo} pertence ao usuário ${st.uid}, e só um arquivo do root é publicado. Rode: sudo chown root:root ${arquivo}. ${DICA}` };
-    if ((st.mode & 0o022) !== 0) return { erro: `O arquivo ${arquivo} aceita escrita de grupo ou de outros usuários (modo ${(st.mode & 0o777).toString(8)}). Rode: sudo chmod 644 ${arquivo}. ${DICA}` };
+    if (st.uid !== 0 && st.uid !== meuUid) return { erro: `O arquivo ${arquivo} pertence ao usuário ${st.uid}, e só um arquivo do root é publicado. Não conserte o dono deste arquivo: o conteúdo pode ter sido trocado. ${DICA}` };
+    if ((st.mode & 0o022) !== 0) return { erro: `O arquivo ${arquivo} aceita escrita de grupo ou de outros usuários (modo ${(st.mode & 0o777).toString(8)}). Não conserte a permissão deste arquivo: o conteúdo pode ter sido trocado. ${DICA}` };
     const tmp = Buffer.alloc(TETO_BYTES + 1);
     let lidos = 0;
     while (lidos < tmp.length) {
