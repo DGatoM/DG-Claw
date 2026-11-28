@@ -307,7 +307,8 @@ e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
 
 ## App Android do painel
 
-Se o dono quiser o painel como app no celular Android, você gera o app com
-`/opt/dgclaw/app/scripts/app-android/gerar-apk.sh --gravar-assetlinks`. Ele baixa as ferramentas (cerca de 2,5 GB, confira o
-disco antes), cria a chave de assinatura do dono e entrega o APK em `/root/dgclaw-app-android/saida/`. Avise o dono de que a
-pasta `chave/` precisa de backup e nunca vai para o GitHub. O passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui. A sua
+parte é só gravar o `assetlinks.json` que o dono trouxer em `/etc/dgclaw/app-android/assetlinks.json` (pasta 755,
+arquivo 644), mantendo as impressões que já estavam no arquivo, e conferir com
+`curl -s https://<domínio>/.well-known/assetlinks.json`. A chave do app (`android.keystore`) nunca vem para o servidor.

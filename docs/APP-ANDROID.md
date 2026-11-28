@@ -11,55 +11,63 @@ gera abre o seu domínio e só ele. Isso não substitui o navegador, que continu
 
 ## Gerar o APK
 
-Peça ao Admin para gerar o app Android do painel, ou rode no terminal do servidor, como root:
+O APK é gerado **fora do servidor do DG Claw**, num computador seu (Linux, Mac ou Windows), com o
+[Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), a ferramenta do Google que empacota um site como app.
+O servidor não compila nada: o build baixa centenas de bibliotecas de terceiros (Gradle, Android SDK, pacotes npm),
+e rodar isso na VPS, onde o Admin tem acesso de root, colocaria em risco as chaves e as conversas guardadas ali.
+
+No seu computador, como usuário comum (nunca como administrador ou root), com Node.js 18 ou mais novo:
 
 ```bash
-sudo /opt/dgclaw/app/scripts/app-android/gerar-apk.sh --gravar-assetlinks
+npm install -g @bubblewrap/cli
+mkdir dgclaw-app && cd dgclaw-app
+bubblewrap init --manifest https://seudominio/manifest.webmanifest
+bubblewrap build
 ```
 
-O script lê o domínio de `/etc/dgclaw/dgclaw.env`. Se preferir informar na mão, use `--dominio claw.seudominio.com.br`.
-As outras opções são `--nome` (nome do app, até 30 caracteres, padrão "DG Claw"), `--pacote` (identificador do
-app, o padrão sai do domínio), `--versao` (número da versão, padrão 1) e `--pasta` (onde guardar tudo). Com
-`--so-projeto` o script gera o projeto Android e para, sem compilar.
+O `init` faz algumas perguntas. Responda assim:
 
-**Espaço em disco.** A primeira vez baixa cerca de 2,5 GB de ferramentas (Java, Android SDK, Gradle e o
-Bubblewrap, que é a ferramenta do Google que empacota o site como app). Confira com `df -h` antes. Os
-downloads são conferidos por uma impressão digital fixa dentro do script, e o script avisa que está aceitando as
-licenças do Android SDK em seu nome. Só funciona em servidor amd64 (x86_64).
-
-**Onde fica cada coisa.** Tudo vai para uma pasta só, por padrão `$HOME/dgclaw-app-android` (no Admin,
-`/root/dgclaw-app-android`), fora do repositório do DG Claw:
-
-| Pasta | O que tem |
+| Pergunta | Resposta |
 | --- | --- |
-| `ferramentas/` | Java, Android SDK e Bubblewrap. Pode apagar para liberar espaço; o script baixa de novo quando precisar |
-| `chave/` | A chave que assina o app e a senha dela. **É a parte mais importante** |
-| `projeto/` | O projeto Android gerado |
-| `saida/` | O APK pronto (`dgclaw-<pacote>-v<versão>.apk`), o `.aab` quando sair, e o `assetlinks.json` |
+| Domain | o seu domínio, sem `https://` |
+| Application ID | um identificador seu, por exemplo `br.com.seudominio.claw.twa` |
+| Display mode | `standalone` |
+| Orientation | `default` (o app gira livre, o que importa no celular dobrável) |
+| Include support for Play Billing | não |
+| Request geolocation permission | não |
+| Enable notifications | sim (os avisos do DG Claw chegam como notificações do app) |
+| Key store | deixe o Bubblewrap criar uma chave nova e anote a senha num gerenciador de senhas |
 
-**Guarde a pasta `chave/` com backup e nunca a publique.** Sem essa chave você não consegue atualizar o app: o
-Android só aceita uma atualização assinada pela mesma chave do app instalado. Quem tiver essa pasta consegue
-publicar um app falso com a sua assinatura. Não coloque a pasta no GitHub, em e-mail nem em conversa. Se o script
-achar uma chave que já existe, ele a reaproveita.
+Na primeira vez o Bubblewrap oferece baixar o Java e o Android SDK (cerca de 2,5 GB) e pede para aceitar as
+licenças do Android SDK. O `build` entrega o `app-release-signed.apk` (para instalar direto no celular) e o
+`app-release-bundle.aab` (para a Google Play). Ele também imprime a impressão SHA-256 da chave, que você vai usar
+no próximo passo.
+
+**Guarde a chave (`android.keystore`) e a senha com backup e nunca as publique.** Sem essa chave você não consegue
+atualizar o app: o Android só aceita uma atualização assinada pela mesma chave do app instalado. Quem tiver a chave
+consegue publicar um app falso com a sua assinatura. Não coloque a chave no GitHub, em e-mail, em conversa nem no
+servidor do DG Claw.
 
 ## Ligar o selo do domínio
 
 O Android só abre o app em tela cheia, sem barra de endereço, se o seu domínio confirmar que aquele app é dele.
-Essa confirmação é um arquivo que o seu DG Claw publica em
-`https://seudominio/.well-known/assetlinks.json`, com a impressão digital da chave do app.
+Essa confirmação é um arquivo que o seu DG Claw publica em `https://seudominio/.well-known/assetlinks.json`, com o
+identificador do app e a impressão digital da chave.
 
-- Com `--gravar-assetlinks` (como root), o script grava o arquivo em `/etc/dgclaw/app-android/assetlinks.json` e
-  confere pelo domínio se ele já responde.
-- Sem essa opção, o script não escreve fora da pasta dele e imprime o comando para copiar o `saida/assetlinks.json`
-  para o mesmo lugar.
+1. Gere o arquivo no seu computador, dentro da pasta do app: `bubblewrap fingerprint generateAssetLinks`. Ele cria
+   o `assetlinks.json`. O arquivo só tem o identificador do app e a impressão pública da chave, nada secreto.
+2. Leve o arquivo para o servidor e grave em `/etc/dgclaw/app-android/assetlinks.json`, ou peça ao Admin para
+   gravar o conteúdo que você colar na conversa.
+3. Confira abrindo `https://seudominio/.well-known/assetlinks.json` no navegador.
 
-O DG Claw lê o arquivo a cada pedido e só publica se o formato estiver certo. Se o arquivo não existe, o endereço
-responde "não encontrada", que é o normal para quem não gerou o app. Se o arquivo existe e está errado, o painel
-registra o motivo no log; gere de novo com o script. Esse endereço só existe depois de `dgclaw atualizar` para uma
-versão que tenha o app Android.
+O DG Claw lê o arquivo a cada pedido e só publica se o formato estiver certo: até 10 apps, cada um com até 5
+impressões. Se o arquivo não existe, o endereço responde "não encontrada", que é o normal para quem não gerou o
+app. Se o arquivo existe e está errado, o painel registra o motivo no log. Esse endereço só existe depois de
+`dgclaw atualizar` para uma versão que tenha o app Android.
 
-Se você trocar a chave do app (por exemplo, apagando a pasta `chave/`), gere o arquivo de novo e grave outra vez.
-Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço do navegador no topo.
+Quando houver mais de uma chave (a sua e a da Google Play, veja a seção da loja), as impressões ficam todas na
+mesma entrada, na lista `sha256_cert_fingerprints`. Ao gravar um arquivo novo, mantenha as impressões que já
+estavam lá. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço do navegador no topo.
 
 ## Instalar no celular
 
@@ -77,11 +85,9 @@ desligar a permissão de instalar apps desconhecidos.
 ## Atualizar o app
 
 O app mostra o site ao vivo: quando o DG Claw atualiza, o app já aparece atualizado, sem instalar nada.
-Você só precisa gerar um APK novo se mudar o nome, o ícone, as cores ou o domínio, ou quando uma versão nova do DG
-Claw avisar disso no CHANGELOG. Para isso:
-
-1. Rode o script de novo com `--versao` maior que a anterior (por exemplo, `--versao 2`), na mesma pasta de antes.
-2. Instale o novo APK por cima do antigo. Os dados não se perdem, porque a chave é a mesma.
+Você só precisa gerar um APK novo se mudar o nome, o ícone, as cores ou o domínio. Para isso, na mesma pasta de
+antes e com a mesma chave, rode `bubblewrap update` (ele aumenta o número da versão) e depois `bubblewrap build`.
+Instale o novo APK por cima do antigo; os dados não se perdem, porque a chave é a mesma.
 
 ## Tela dobrável
 
@@ -102,9 +108,9 @@ Para testar no seu celular, o APK basta. A loja só vale a pena quando você qui
 
 ### 2. O arquivo que vai para a loja
 
-- A loja recebe o **`.aab`** (Android App Bundle), não o `.apk`. O `gerar-apk.sh` deixa os dois em `saida/`.
-- App novo precisa mirar o **Android 16 (API 36)**, exigência da loja desde 31/08/2026. O projeto que o script gera já sai com a API 36.
-- Ative a **Assinatura de apps do Google Play** ao criar o app. Ela tem um detalhe que pega muita gente: o Google assina de novo o que você envia, e o app instalado pela loja passa a ter **outra impressão digital**. Copie a impressão SHA-256 que aparece em *Configuração > Integridade do app* e acrescente essa impressão ao `assetlinks.json`, ao lado da sua. Sem isso, o app baixado da loja abre com barra de endereço.
+- A loja recebe o **`.aab`** (Android App Bundle), não o `.apk`. O `bubblewrap build` gera os dois.
+- App novo precisa mirar o **Android 16 (API 36)**, exigência da loja desde 31/08/2026. O Bubblewrap 1.28.0 já gera o projeto com a API 36.
+- Ative a **Assinatura de apps do Google Play** ao criar o app. Ela tem um detalhe que pega muita gente: o Google assina de novo o que você envia, e o app instalado pela loja passa a ter **outra impressão digital**. Copie a impressão SHA-256 que aparece em *Configuração > Integridade do app* e acrescente essa impressão ao `assetlinks.json`, na mesma lista da sua. Sem isso, o app baixado da loja abre com barra de endereço.
 
 ### 3. Teste fechado (só conta pessoal criada depois de 13/11/2023)
 
