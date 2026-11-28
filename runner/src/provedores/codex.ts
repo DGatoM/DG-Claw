@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
-import { instalarHooksNoCodex } from "./codex-hooks.js";
+import { instalarHooksNoCodex, tomlDefineChaveNaRaiz } from "./codex-hooks.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -57,19 +57,27 @@ export function argsDeAprovacao(modo: ModoDePermissao): string[] {
  *   api:        uma pasta por sessão em `<casa>/.plataforma/codex-api/<id>`, para a conta da
  *               API nunca se misturar com a da assinatura.
  */
-/** O config.toml do CODEX_HOME já define `compact_prompt` no nível de cima (antes da primeira [seção])? Então vale o do dono. */
+/**
+ * O config.toml do CODEX_HOME já define `compact_prompt` no nível de cima (antes da primeira [seção])? Então vale o do dono.
+ * Sem config.toml (ENOENT) devolve false e o resumo padrão entra. Qualquer outra situação que impeça de verificar (link,
+ * FIFO, arquivo não comum, acima de 1 MiB, erro de leitura ou TOML que não dá para ler) devolve true: omite o `-c` e vale o Codex padrão.
+ */
 export function configDefineCompactPrompt(home: string): boolean {
-  let texto: string;
+  let fd: number;
   try {
-    texto = fs.readFileSync(path.join(home, "config.toml"), "utf8");
+    fd = fs.openSync(path.join(home, "config.toml"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size > 1024 * 1024) return true;
+    return tomlDefineChaveNaRaiz(fs.readFileSync(fd, "utf8"), "compact_prompt");
   } catch {
-    return false; // sem config.toml (ou ilegível): nada a respeitar, o resumo padrão entra
+    return true;
+  } finally {
+    fs.closeSync(fd);
   }
-  for (const linha of texto.split(/\r?\n/)) {
-    if (/^\s*\[/.test(linha)) return false;
-    if (/^\s*["']?compact_prompt["']?\s*=/.test(linha)) return true;
-  }
-  return false;
 }
 
 export function codexHomeDe(p: { auth: string; env: Record<string, string>; cwd: string; id: string }): string {

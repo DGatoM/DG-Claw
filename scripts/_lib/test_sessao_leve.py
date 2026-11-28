@@ -72,12 +72,39 @@ class Host(unittest.TestCase):
         alvo = os.path.join(casa, "outro.json")
         with open(alvo, "w") as f:
             f.write('{"config": {}}')
-        for preparar in (lambda: os.symlink(alvo, arq), lambda: os.mkfifo(arq)):
+        for preparar in (lambda: os.symlink(alvo, arq), lambda: os.mkfifo(arq), lambda: os.mkdir(arq)):
             preparar()
             for args in ([], ["--plugins", "x", "--ensaio"], ["--plugins", "x"]):
                 with self.assertRaises(sl.Falha):
                     sl.main(["--casa", casa, "--slug", "ana", *args])
-            os.unlink(arq)
+            (os.rmdir if os.path.isdir(arq) and not os.path.islink(arq) else os.unlink)(arq)
+
+    def test_runner_json_diretorio_falha_com_orientacao_e_sem_traceback(self):
+        casa, arq = self.casa_com({})
+        os.unlink(arq)
+        os.mkdir(arq)
+        with self.assertRaises(sl.Falha) as e:
+            sl.main(["--casa", casa, "--slug", "ana"])
+        self.assertIn("nao e um arquivo comum", str(e.exception))
+
+    def test_valor_malformado_nunca_e_impresso(self):
+        segredo = "sk-fake-SEGREDO123"
+        casa, arq = self.casa_com({"conectoresClaudeAi": segredo, "pluginsSincronizados": ["ok", segredo + "/x", {"k": segredo}],
+                                   "ferramentasDesligadas": ["Artifact"]})
+        original = open(arq).read()
+        for args in ([], ["--plugins", "novo", "--ensaio"], ["--conectores", "Gmail", "--plugins", "novo"]):
+            saida, erro = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erro):
+                self.assertEqual(sl.main(["--casa", casa, "--slug", "ana", *args]), 0)
+            self.assertNotIn("SEGREDO", saida.getvalue() + erro.getvalue())
+            self.assertIn("malformada", saida.getvalue())
+            if not args:
+                self.assertIn('pluginsSincronizados: ["ok"]', saida.getvalue())
+                self.assertIn("indices 1, 2", saida.getvalue())
+            open(arq, "w").write(original)
+        with self.assertRaises(sl.Falha) as e:
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", segredo + "/x"])
+        self.assertNotIn("SEGREDO", str(e.exception) + e.exception.como_resolver)
 
     def test_pasta_runner_ou_casa_como_link_e_recusada_sem_gravar(self):
         casa, arq = self.casa_com({"pluginsSincronizados": ["agenda"]})
@@ -89,6 +116,7 @@ class Host(unittest.TestCase):
             with self.assertRaises(sl.Falha) as e:
                 sl.main(["--casa", casa, "--slug", "ana", *args])
             self.assertIn("link simbolico", str(e.exception))
+            self.assertIn("nao recrie com dgclaw agente criar", e.exception.como_resolver)
         self.assertEqual(open(arq).read(), antes)
         ligacao = casa + "-link"
         os.symlink(casa, ligacao)

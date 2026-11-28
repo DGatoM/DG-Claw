@@ -81,6 +81,20 @@ dgclaw agente sessao-leve ana --conectores 'a/b' >"$TMP/e0.txt" 2>&1; igual "bar
 dgclaw agente sessao-leve ana --conectores '*x*,' >"$TMP/e0.txt" 2>&1; igual "nome vazio: 1" "1" "$?"
 igual "continua sem gravar" "" "$(diff "$TMP/antes.json" "$RJ")"
 
+echo "Admin: chave malformada no runner.json nunca e impressa"
+cp "$RJ" "$TMP/guardado.json"
+jq '.config.conectoresClaudeAi = "sk-fake-SEGREDO123"' "$TMP/guardado.json" >"$RJ"
+for args in "" "--plugins x --ensaio" "--plugins x"; do
+    # shellcheck disable=SC2086
+    dgclaw agente sessao-leve ana $args >"$TMP/seg.txt" 2>&1
+    nega "sem opcoes/ensaio/gravacao ($args): o segredo nao aparece" grep -q SEGREDO "$TMP/seg.txt"
+    [ -z "$args" ] && afirma "a consulta diz que a chave esta malformada" grep -q 'malformada' "$TMP/seg.txt"
+done
+dgclaw agente sessao-leve ana --conectores Gmail --plugins x >"$TMP/seg.txt" 2>&1
+nega "gravar por cima da chave malformada: o segredo nao aparece" grep -q SEGREDO "$TMP/seg.txt"
+afirma "e o 'antes' diz que estava malformada" grep -q 'antes (malformada' "$TMP/seg.txt"
+cp "$TMP/guardado.json" "$RJ"
+
 echo "Admin: opcao repetida recusa a operacao inteira sem gravar"
 cp "$RJ" "$TMP/antes.json"
 for op in --conectores --plugins --ferramentas; do

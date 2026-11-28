@@ -176,7 +176,7 @@ def _max_bytes():
     except ValueError:
         valor = None
     if valor is None or valor < MAX_BYTES_MINIMO:
-        log(f"working-memory: DGCLAW_WM_MAX_BYTES='{bruto}' invalido (precisa ser um numero inteiro "
+        log(f"working-memory: DGCLAW_WM_MAX_BYTES invalido (o valor nao e registrado; precisa ser um numero inteiro "
             f"de pelo menos {MAX_BYTES_MINIMO}); usando o padrao de {MAX_BYTES_PADRAO} bytes.")
         return MAX_BYTES_PADRAO
     return valor

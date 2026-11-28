@@ -48,7 +48,7 @@ def recusar_link_na_casa(casa):
     for pasta in (str(casa), os.path.join(str(casa), "runner")):
         if os.path.islink(pasta):
             raise Falha(f"{pasta} e um link simbolico; nao leio nem gravo o runner.json atras dele.",
-                        f"confira com: ls -ld {pasta}; se o link nao foi voce quem criou, afaste-o (mova para outro nome) e recrie a pasta com: dgclaw agente criar <slug> --nome \"...\"")
+                        f"pare o agente, restaure a pasta de uma copia confiavel (incluindo as restricoes) e confira as permissoes efetivas antes de religa-lo; nao recrie com dgclaw agente criar. Confira com: ls -ld {pasta}")
 
 
 def ler_arquivo_comum(caminho, o_que):
@@ -60,10 +60,11 @@ def ler_arquivo_comum(caminho, o_que):
     except OSError as e:
         raise Falha(f"nao consegui abrir {caminho} ({o_que}): {e.strerror}.",
                     COMO_REFAZER if os.path.islink(str(caminho)) else "confira a permissao e rode como root")
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise Falha(f"{caminho} nao e um arquivo comum ({o_que}); nao leio nem gravo nele.", COMO_REFAZER)
     with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            raise Falha(f"{caminho} nao e um arquivo comum ({o_que}); nao leio nem gravo nele.", COMO_REFAZER)
         return f.read(), st
 
 
@@ -83,10 +84,10 @@ def lista_da_opcao(opcao, texto):
     nomes = [] if texto == "" else [n.strip() for n in texto.split(",")]
     for n in nomes:
         if not nome_valido(n):
-            raise Falha(f"o nome {json.dumps(n, ensure_ascii=True)} de --{opcao} nao e aceito; nada foi gravado.",
+            raise Falha(f"um nome de --{opcao} (item {nomes.index(n) + 1}) nao e aceito; nada foi gravado.",
                         "use so letras, numeros, espaco e . _ ( ) + - (ate 60 caracteres), separados por virgula; ou \"*\" sozinho")
         if opcao == "ferramentas" and not NOME_FERRAMENTA.fullmatch(n):
-            raise Falha(f"o nome {json.dumps(n, ensure_ascii=True)} de --ferramentas nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
+            raise Falha(f"um nome de --ferramentas (item {nomes.index(n) + 1}) nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
                         "use so letras, como Artifact,ScheduleWakeup, separados por virgula; \"*\" nao vale aqui")
     if "*" in nomes and len(nomes) > 1:
         raise Falha(f"--{opcao} mistura \"*\" com outros nomes; nada foi gravado.",
@@ -94,6 +95,19 @@ def lista_da_opcao(opcao, texto):
     if len(set(nomes)) != len(nomes):
         raise Falha(f"--{opcao} repete um nome; nada foi gravado.", "escreva cada nome uma vez")
     return nomes
+
+
+def mostrar(chave, v):
+    """Texto seguro de uma chave do runner.json: so nomes validos; o malformado vira diagnostico, nunca o valor bruto."""
+    if v is None:
+        return "(nao definida)"
+    if not isinstance(v, list):
+        return f"(malformada: {chave} deveria ser uma lista de nomes, mas e do tipo {type(v).__name__}; valor nao mostrado)"
+    ruins = [str(i) for i, n in enumerate(v) if not nome_valido(n)]
+    texto = json.dumps([n for n in v if nome_valido(n)], ensure_ascii=False)
+    if ruins:
+        texto += f" (malformada: {chave} deveria ter so nomes validos; itens nos indices {', '.join(ruins)} nao mostrados)"
+    return texto
 
 
 def abrir_trava(casa):
@@ -174,7 +188,7 @@ def host(a):
     if not novas:
         print(f"Sessao leve do agente {a.slug}, como esta no runner.json:")
         for k in CHAVES:
-            print(f"  {k}: {json.dumps(cfg[k], ensure_ascii=False) if k in cfg else '(nao definida)'}")
+            print(f"  {k}: {mostrar(k, cfg.get(k))}")
         print("")
         print(f"Para gravar: dgclaw agente sessao-leve {a.slug} [--conectores A,B] [--plugins A,B] [--ferramentas A,B]")
         print("Grava so as listas que voce der (use \"\" para lista vazia). Vale na proxima sessao do agente.")
@@ -183,7 +197,7 @@ def host(a):
     if a.ensaio:
         antes = {k: cfg.get(k) for k in novas}   # o ensaio nao abre a trava: o "antes" e o que o host ja leu
     for k, v in novas.items():
-        print(f"{k}: antes {json.dumps(antes.get(k), ensure_ascii=False) if k in antes and antes[k] is not None else '(nao definida)'}"
+        print(f"{k}: antes {mostrar(k, antes.get(k))}"
               f" -> depois {json.dumps(v, ensure_ascii=False)}")
     if not a.ensaio:
         print(f"Gravei em {arq_runner}.")

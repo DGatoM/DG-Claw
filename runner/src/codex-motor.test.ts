@@ -6,7 +6,7 @@ import path from "node:path";
 import { chaveFalsaOpenai, ctxDeTeste, esperarAte, lerLinhasJson, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("codex-motor");
-const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
+const { apagarSnapshotsAntigos, argsDeAprovacao, configDefineCompactPrompt, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
@@ -148,10 +148,30 @@ test("compactação: config.toml do Codex que já define compact_prompt no topo 
     assert.equal(await temCompact('model = "x"\ncompact_prompt = "do dono"\n'), false);
     assert.equal(await temCompact('model = "x"\n[outra]\ncompact_prompt = "em seção"\n'), true);
     assert.equal(await temCompact('model = "x"\n'), true);
+    assert.equal(await temCompact('developer_instructions = """\n[Regras]\nx\n"""\ncompact_prompt = "x"\n'), false);
   } finally {
-    if (guardado === null) fs.rmSync(arq, { force: true });
-    else fs.writeFileSync(arq, guardado);
+    fs.rmSync(arq, { force: true });
+    if (guardado !== null) fs.writeFileSync(arq, guardado);
   }
+});
+
+test("compactação: config.toml que é link, FIFO, grande demais ou ilegível não trava e não recebe o -c (só a ausência recebe)", () => {
+  const home = pastaTemporaria("compact-home");
+  const arq = path.join(home, "config.toml");
+  assert.equal(configDefineCompactPrompt(home), false); // ausente: o resumo padrão entra
+  fs.writeFileSync(path.join(home, "alvo.toml"), 'model = "x"\n');
+  fs.symlinkSync(path.join(home, "alvo.toml"), arq);
+  assert.equal(configDefineCompactPrompt(home), true);
+  fs.rmSync(arq);
+  execFileSync("mkfifo", [arq]);
+  assert.equal(configDefineCompactPrompt(home), true); // não bloqueia esperando escritor
+  fs.rmSync(arq);
+  fs.writeFileSync(arq, "# " + "a".repeat(1024 * 1024) + "\n");
+  assert.equal(configDefineCompactPrompt(home), true);
+  fs.writeFileSync(arq, 'x = """sem fechar\n');
+  assert.equal(configDefineCompactPrompt(home), true);
+  fs.writeFileSync(arq, '"compact_prompt" = "x"\n');
+  assert.equal(configDefineCompactPrompt(home), true);
 });
 
 test("identidade acima de 120 000 bytes: errored com motivo, e nunca trunca em silêncio", async () => {

@@ -246,6 +246,13 @@ try:
         confere(f"valor invalido '{bruto}': o build sai 0 e o log diz o motivo",
                 (rc, "DGCLAW_WM_MAX_BYTES" in err[0] and "invalido" in err[0]), (0, True))
         confere(f"valor invalido '{bruto}': usa o padrao de 9000 bytes", len(wm.encode("utf-8")) <= 9000, True)
+    ws, sess = novo_ws("teto-segredo", WM_ANTIGA, conversa)
+    err = []
+    rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "sk-fake-SEGREDO\nlinha falsa"}, stderr=err)
+    log_wm = (ws / ".dgclaw" / "logs" / "build-wm.log").read_text(encoding="utf-8")
+    confere("valor invalido com segredo: nem o stderr nem o log trazem o valor",
+            (rc, "SEGREDO" in err[0], "SEGREDO" in log_wm, "linha falsa" in log_wm, "DGCLAW_WM_MAX_BYTES" in log_wm),
+            (0, False, False, False, True))
     ws, sess = novo_ws("teto-grande", WM_ANTIGA, conversa)
     err = []
     rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "12000"}, stderr=err)
