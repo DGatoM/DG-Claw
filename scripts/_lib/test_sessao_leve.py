@@ -87,6 +87,28 @@ class Host(unittest.TestCase):
             sl.main(["--casa", casa, "--slug", "ana"])
         self.assertIn("nao e um arquivo comum", str(e.exception))
 
+    def test_numero_que_nao_cabe_em_json_recusa_sem_gravar(self):
+        casa, arq = self.casa_com({})
+        with open(arq, "w") as f:
+            f.write('{"config": {}, "x": 1e309}')
+        antes = open(arq).read()
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertIn("nao gravei", str(cm.exception))
+        self.assertEqual(open(arq).read(), antes)
+
+    def test_runner_json_socket_usa_a_orientacao_de_restaurar(self):
+        import socket
+        casa, arq = self.casa_com({})
+        os.unlink(arq)
+        s = socket.socket(socket.AF_UNIX)
+        self.addCleanup(s.close)
+        s.bind(arq)
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(["--casa", casa, "--slug", "ana"])
+        self.assertIn("copia confiavel", cm.exception.como_resolver)
+        self.assertNotIn("rode como root", cm.exception.como_resolver)
+
     def test_valor_malformado_nunca_e_impresso(self):
         segredo = "sk-fake-SEGREDO123"
         casa, arq = self.casa_com({"conectoresClaudeAi": segredo, "pluginsSincronizados": ["ok", segredo + "/x", {"k": segredo}],

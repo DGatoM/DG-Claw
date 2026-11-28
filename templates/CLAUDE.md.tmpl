@@ -122,6 +122,9 @@ Site pedindo login, 2FA ou captcha: mande o {{DONO}} abrir a Tela (menu da conve
 peça nem use senha dele no chat. Depois, o navegador já logado fica no CDP `127.0.0.1:9222`. Passo a passo:
 skill **`/dgclaw:tela`**.
 
+Chave de API (Groq, Gemini etc.): nunca peça o valor no chat. Responda com um bloco de código `dgcofre` com só o nome da
+variável (ex.: GROQ_API_KEY); o valor vai direto para o cofre. Se o {{DONO}} colar a chave no chat, avise que ela ficou exposta e que deve gerar outra.
+
 ## Agendar e coisa sua (nao confunda com o agendamento da sessao)
 
 "Todo dia às 9h" é promessa que você cumpre: vai para a skill **`/dgclaw:agenda`**, que cria um timer de

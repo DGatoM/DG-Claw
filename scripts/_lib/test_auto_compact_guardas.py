@@ -474,5 +474,20 @@ class FilaParadaNoWatchdog(unittest.TestCase):
             self.assertTrue(gravado["so_observou"])
 
 
+class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
+    def test_caminho_com_espaco_sai_escapado_sem_aspas_simples(self):
+        import shlex
+        from auto_compact import poke
+        caminho = "/tmp/dir com espaco/poke $x.md"
+        vistos = []
+        with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, t, d: vistos.append(t) or 0), \
+             mock.patch.object(poke, "log"):
+            poke.send_resume_poke("teste", "bunker", caminho, False)
+        texto = vistos[0]
+        self.assertNotIn("'", texto)
+        resto = texto.split("cat -- ", 1)[1].split(" no terminal", 1)[0]
+        self.assertEqual(shlex.split(resto), [caminho])
+
+
 if __name__ == "__main__":
     unittest.main()

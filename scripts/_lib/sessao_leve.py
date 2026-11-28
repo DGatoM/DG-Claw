@@ -58,8 +58,12 @@ def ler_arquivo_comum(caminho, o_que):
     except FileNotFoundError:
         raise Falha(f"nao achei {caminho} ({o_que}).", "confira se o agente existe e foi criado: dgclaw agente listar")
     except OSError as e:
+        try:
+            comum = stat.S_ISREG(os.lstat(str(caminho)).st_mode)
+        except OSError:
+            comum = True
         raise Falha(f"nao consegui abrir {caminho} ({o_que}): {e.strerror}.",
-                    COMO_REFAZER if os.path.islink(str(caminho)) else "confira a permissao e rode como root")
+                    "confira a permissao e rode como root" if comum and not os.path.islink(str(caminho)) else COMO_REFAZER)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode):
         os.close(fd)
@@ -156,7 +160,11 @@ def gravar(casa, arq_runner, novas, ensaio):
         antes = {k: cfg.get(k) for k in novas}
         for k, v in novas.items():
             cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
-        texto = json.dumps(runner, indent=2, ensure_ascii=False) + "\n"
+        try:
+            texto = json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        except ValueError:
+            raise Falha("o runner.json tem um numero que nao cabe em JSON valido depois de lido (ex.: 1e309); nao gravei.",
+                        f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
         modo = st.st_mode & 0o7777
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "w", encoding="utf-8") as ft:
@@ -212,7 +220,7 @@ def host(a):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(add_help=False)
+    ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap.add_argument("--casa")
     ap.add_argument("--slug")
     ap.add_argument("--conectores", action="append")

@@ -129,6 +129,14 @@ dgclaw agente sessao-leve ana --foo >"$TMP/e1.txt" 2>&1; igual "opcao desconheci
 dgclaw agente sessao-leve ana --plugins=MARCADOR_FICTICIO >"$TMP/e2.txt" 2>&1; igual "--opcao=valor recusada (2)" "2" "$?"
 nega "o valor da opcao desconhecida nao e ecoado" grep -q MARCADOR_FICTICIO "$TMP/e2.txt"
 afirma "diz a posicao e a sintaxe aceita" grep -q 'argumento 1 depois do agente' "$TMP/e2.txt"
+cp "$RJ" "$TMP/antes.json"
+dgclaw agente sessao-leve ana --plugins --c=MARCADOR_FICTICIO >"$TMP/e3.txt" 2>&1
+nega "valor que parece opcao: o marcador nao aparece na saida" grep -q MARCADOR_FICTICIO "$TMP/e3.txt"
+igual "valor que parece opcao: nada foi gravado" "" "$(diff "$TMP/antes.json" "$RJ")"
+dgclaw agente sessao-leve --plugins=MARCADOR_FICTICIO >"$TMP/e3.txt" 2>&1; rc=$?
+igual "slug ausente (comeca com hifen): sai com 2" "2" "$rc"
+nega "slug ausente: o marcador nao aparece" grep -q MARCADOR_FICTICIO "$TMP/e3.txt"
+igual "slug ausente: nada foi gravado" "" "$(diff "$TMP/antes.json" "$RJ")"
 dgclaw agente sessao-leve ana --aplicar >"$TMP/e1.txt" 2>&1; igual "--aplicar nao existe mais (2)" "2" "$?"
 dgclaw agente sessao-leve ana --plugins >"$TMP/e1.txt" 2>&1; igual "opcao sem valor (2)" "2" "$?"
 cp "$RJ" "$TMP/antes.json"
@@ -162,6 +170,18 @@ for conteudo in '' 'null' '{"config":{}}{"config":{}}' '{"semConfig":1}'; do
     igual "runner.json '$conteudo': o criar sai com 1" "1" "$?"
     igual "runner.json '$conteudo' continua como estava" "$conteudo" "$(cat "$RC")"
 done
+
+echo "criar de novo com runner.json que e link (para arquivo ou quebrado) recusa sem gravar"
+printf '{"config":{"pluginsSincronizados":["alvo"]}}' >"$TMP/alvo.json"
+for destino in "$TMP/alvo.json" "$TMP/nao-existe.json"; do
+    chmod 644 "$RC"; rm -f "$RC"; ln -s "$destino" "$RC"
+    criar_agente cris --nome "Cris"; rc=$?
+    igual "runner.json link para $(basename "$destino"): o criar sai com 1" "1" "$rc"
+    afirma "diz para restaurar de copia confiavel" grep -q 'copia confiavel' "$TMP/saida.txt"
+    igual "continua sendo link" "$destino" "$(readlink "$RC")"
+done
+igual "o destino do link nao mudou" '{"config":{"pluginsSincronizados":["alvo"]}}' "$(cat "$TMP/alvo.json")"
+rm -f "$RC"; printf '{"config":{}}' >"$RC"
 
 echo "reparar espera a trava e nao desfaz a gravacao das listas feita enquanto isso"
 criar_agente dani --nome "Dani"

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ import { lerTexto, prepararAmbiente } from "./apoio-teste.js";
 const amb = prepararAmbiente("sessao-leve");
 const { Sessao } = await import("./sessao.js");
 const { escreverSettings } = await import("./sessao/configuracao.js");
+const { citarParaShell } = await import("./provedores/codex-hooks.js");
 
 const CONHECIDOS = ["claude.ai Gmail", "claude.ai Google Drive", "claude.ai Adobe for creativity", "claude.ai Google Calendar"];
 const arquivoClaudeJson = path.join(amb.claudeDir, ".claude.json");
@@ -271,10 +273,20 @@ test("PreCompact: segundo hook faz cat do template que vem com a aplicação, se
   assert.equal(hooks.length, 2);
   assert.match(hooks[0].command, /runner-hook\.mjs.* --event PreCompact/);
   const raiz = process.env.DGCLAW_REPO_RAIZ ?? fileURLToPath(new URL("../..", import.meta.url));
-  assert.equal(hooks[1].command, `cat "${path.join(raiz, "templates", "resumo-compactacao.txt")}"`);
+  assert.equal(hooks[1].command, `cat ${citarParaShell(path.join(raiz, "templates", "resumo-compactacao.txt"))}`);
   assert.equal(hooks[1].timeout, 10);
   assert.match(fs.readFileSync(hooks[1].command.slice(5, -1), "utf8"), /resumo objetivo/);
   assert.ok(!fs.existsSync(path.join(amb.estado, "runner-hooks", "resumo-compactacao.txt")));
+});
+
+test("PreCompact: o comando usa citarParaShell e, com caminho de $ e espaço literais, o cat imprime o arquivo certo", () => {
+  // A raiz real vem de raizDoPlugin (acima do runner), então o caminho hostil é montado com a mesma função.
+  const cmd = settingsCom({}).hooks.PreCompact[0].hooks[1].command as string;
+  assert.match(execFileSync("sh", ["-c", cmd], { encoding: "utf8" }), /resumo objetivo/);
+  const dir = fs.mkdtempSync(path.join(amb.estado, "raiz $HOME `x` "));
+  const arquivo = path.join(dir, "resumo.txt");
+  fs.writeFileSync(arquivo, "CONTEUDO-CERTO\n");
+  assert.equal(execFileSync("sh", ["-c", `cat ${citarParaShell(arquivo)}`], { encoding: "utf8" }), "CONTEUDO-CERTO\n");
 });
 
 test("sem CLAUDE_CONFIG_DIR: o histórico de conectores vem de $HOME/.claude.json, o mesmo arquivo que o motor usa", () => {

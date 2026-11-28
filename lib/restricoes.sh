@@ -564,6 +564,10 @@ _aplicar_restricoes_sem_trava() {
     # Repetir `agente criar` num descritor que ja existe nao devolve os padroes da sessao leve: as tres chaves
     # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
     # sob a mesma trava em que o descritor e publicado.
+    if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
+        falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
+            "pare o agente, restaure o descritor de uma copia confiavel e confira as permissoes efetivas antes de religa-lo; depois rode de novo: dgclaw agente criar $slug --nome \"...\""
+    fi
     if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         base="$(jq -c --slurpfile atual "$rj" '

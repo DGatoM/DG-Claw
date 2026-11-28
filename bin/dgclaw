@@ -2225,6 +2225,7 @@ agente_identidade() {
 # pluginsSincronizados e ferramentasDesligadas do runner.json e grava exatamente as listas dadas (scripts/_lib/sessao_leve.py).
 # Nao le a casa do agente, que nao e confiavel: quem mede o uso e o proprio agente.
 agente_sessao_leve() {
+    [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha_uso "faltou o nome curto (slug) do agente, ou ele nao e valido (o valor nao e mostrado)" "exemplo: dgclaw agente sessao-leve ana"
     exigir_slug "${1:-}" sessao-leve
     local slug="$1" py="$APP_DIR/scripts/_lib/sessao_leve.py" opcoes=() pos=0
     shift
@@ -2233,7 +2234,7 @@ agente_sessao_leve() {
         case "$1" in
             --conectores|--plugins|--ferramentas)
                 [ $# -ge 2 ] || falha_uso "faltou o valor de $1" "use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]"
-                opcoes+=("$1" "$2"); shift; pos=$((pos + 1)) ;;
+                opcoes+=("$1=$2"); shift; pos=$((pos + 1)) ;;
             *) falha_uso "o argumento $pos depois do agente nao e uma opcao aceita (o valor nao e mostrado)" "sintaxe: --conectores A,B, --plugins A,B ou --ferramentas A,B, com o valor como argumento separado (nao use --opcao=valor); use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]" ;;
         esac
         shift

@@ -8,6 +8,7 @@ import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
+import { citarParaShell } from "../provedores/codex-hooks.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
 import type { CtxMotor } from "../provedores/motor.js";
@@ -310,7 +311,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       if (resumo) {
         (settings.hooks as Record<string, Array<{ hooks: HookCmd[] }>>).PreCompact[0].hooks.push({
           type: "command",
-          command: `cat "${resumo}"`,
+          command: `cat ${citarParaShell(resumo)}`,
           timeout: HOOK_TIMEOUT_S,
         });
       }
