@@ -17,7 +17,9 @@
   const SONDA_ABERTO_MS = 2500, SONDA_FECHADO_MS = 8000, TIMEOUT_MS = 15000;
   const REALCE_MS = 10000, PEDIDO_DESISTE_MS = 10 * 60 * 1000;
   const LIMITE_LCS = 4e6;
-  const ALTURA_FAIXA = 44, ALTURA_BARRA = 48;
+  const ALTURA_BARRA = 48;
+  const celularAgora = () => !!(raiz.matchMedia && raiz.matchMedia('(max-width: 600px)').matches);
+  const alturaFaixa = () => (celularAgora() ? 32 : 44);   // no celular a faixa de baixo é mais baixa, o texto ganha a tela
 
   /* ───────────── partes puras ───────────── */
 
@@ -384,7 +386,8 @@
     const seletor = botao('dgr-seletor', '', () => abrirFolha(seletor), { 'aria-haspopup': 'dialog', 'data-dgr-tour': 'seletor' });
     const ajuda = botao('dgr-ajuda', '?', () => tutorialSeletor(), { 'aria-label': 'Tutorial do seletor de roteiros', title: 'O que é este seletor' });
     const mais = botao('dgr-mais', '⋯', () => alternaMenu(), { 'aria-label': 'Mais ações do roteiro', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'data-dgr-tour': 'mais' });
-    linhaSel.append(seletor, ajuda, mais);
+    const fecharX = botao('dgr-fechar', '✕', () => pedeFechar(), { 'aria-label': 'Fechar o roteiro', title: 'Fechar o roteiro (para abrir de novo use o ícone de roteiro no alto da conversa)', 'data-dgr-tour': 'fechar' });
+    linhaSel.append(seletor, ajuda, mais, fecharX);
 
     const status = el('div', 'dgr-status', null, { 'data-dgr-tour': 'status', 'aria-live': 'polite' });
     const linhaAcoes = el('div', 'dgr-linha-acoes');
@@ -401,6 +404,7 @@
     const texto = el('article', 'dgr-texto', null, { 'data-dgr-tour': 'texto' });
     corpo.appendChild(texto);
     painel.append(topo, avisos, corpo);
+    ligaRecolheTopo(corpo, painel);
 
     const faixa = botao('dgr-faixa dgr-tema', '', () => recolher(true), { 'data-dgr-tour': 'faixa', 'aria-label': 'Esconder o roteiro e mostrar a conversa' });
     faixa.hidden = true;
@@ -414,21 +418,25 @@
     d.addEventListener('keydown', aoTeclarGlobal);
     d.addEventListener('click', aoClicarFora, true);
 
-    S.el = { painel, topo, seletor, ajuda, mais, status, aprovar, aprovadoSelo, sec, menu, avisos, corpo, texto, faixa, barra };
+    S.el = { painel, topo, seletor, ajuda, mais, fecharX, status, aprovar, aprovadoSelo, sec, menu, avisos, corpo, texto, faixa, barra };
     montaAcoes();
   }
 
   const ACOES = [
+    { k: 'aprovar', rotulo: 'Aprovar e mandar pra produção', f: () => aprovarRoteiro(), soMenu: true },
     { k: 'mudou', rotulo: 'Ver o que mudou', f: () => verOQueMudou() },
     { k: 'desfazer', rotulo: 'Desfazer', f: () => desfazer() },
     { k: 'historico', rotulo: 'Histórico', f: () => abrirHistorico() },
     { k: 'editar', rotulo: 'Editar tudo', f: () => iniciaEdicao(null) },
     { k: 'tutorial', rotulo: 'Tutorial', f: () => tutorial() },
-    { k: 'fechar', rotulo: 'Fechar', f: () => fechar() },
   ];
 
   function montaAcoes() {
     ACOES.forEach(a => {
+      if (a.soMenu) {   // no celular o botão verde grande sai da tela e vira item do menu
+        S.el.menu.appendChild(botao('dgr-item dgr-item-' + a.k, a.rotulo, () => { fechaMenu(); a.f(); }, { role: 'menuitem', 'data-dgr-acao': a.k }));
+        return;
+      }
       S.el.sec.appendChild(botao('dgr-btn dgr-btn-' + a.k, a.rotulo, () => a.f(), { 'data-dgr-acao': a.k }));
       const it = botao('dgr-item', a.rotulo, () => { fechaMenu(); a.f(); }, { role: 'menuitem', 'data-dgr-acao': a.k });
       S.el.menu.appendChild(it);
@@ -499,9 +507,10 @@
     barra.hidden = true;
     painel.hidden = false; faixa.hidden = false;
     painel.style.top = topoB + 'px';
-    painel.style.height = Math.max(140, compTop - ALTURA_FAIXA - topoB) + 'px';
-    faixa.style.top = Math.max(topoB, compTop - ALTURA_FAIXA) + 'px';
-    faixa.style.height = ALTURA_FAIXA + 'px';
+    const hFaixa = alturaFaixa();
+    painel.style.height = Math.max(140, compTop - hFaixa - topoB) + 'px';
+    faixa.style.top = Math.max(topoB, compTop - hFaixa) + 'px';
+    faixa.style.height = hFaixa + 'px';
   }
 
   let quadro = 0;
@@ -542,9 +551,32 @@
     faixa.addEventListener('click', ev => { if (arrastou) { ev.stopImmediatePropagation(); arrastou = false; } }, true);
   }
 
+  /* No celular o cabeçalho some quando o texto rola para baixo e volta quando rola para cima, para o texto ficar
+     com a tela. Depois de cada troca a rolagem é ignorada por um instante: o texto muda de altura e o navegador
+     reposiciona sozinho, o que sem isso faria o cabeçalho piscar. */
+  function ligaRecolheTopo(corpo, painel) {
+    let ultimo = 0, trava = 0;
+    corpo.addEventListener('scroll', () => {
+      const y = corpo.scrollTop;
+      if (!celularAgora()) { painel.classList.remove('dgr-topo-recolhido'); ultimo = y; return; }
+      if (Date.now() < trava) { ultimo = y; return; }
+      const dy = y - ultimo;
+      const recolhido = painel.classList.contains('dgr-topo-recolhido');
+      let muda = null;
+      if (!recolhido && dy > 14 && y > 60) muda = true;
+      else if (recolhido && (dy < -14 || y <= 0)) muda = false;
+      if (muda === null) { if (Math.abs(dy) > 14) ultimo = y; return; }
+      painel.classList.toggle('dgr-topo-recolhido', muda);
+      if (muda) fechaMenu();
+      trava = Date.now() + 350;
+      ultimo = y;
+    }, { passive: true });
+  }
+
   /* ───────────── abrir e fechar ───────────── */
 
   const chaveUltimo = () => 'dgr:ultimo:' + S.agente;
+  const chaveFechado = () => 'dgr:fechado:' + S.agente;
   const chaveAtendido = () => 'dgr:atendido:' + S.agente;
   function lerLS(k) { try { return raiz.localStorage.getItem(k); } catch (_) { return null; } }   // sem armazenamento: o modo funciona, só não lembra
   function gravaLS(k, v) { try { if (v == null) raiz.localStorage.removeItem(k); else raiz.localStorage.setItem(k, v); } catch (_) { /* sem armazenamento: não lembra do último */ } }
@@ -555,6 +587,8 @@
     const mudou = id !== S.id;
     S.aberto = true;
     if (mudou) {
+      fechaEditorTela();
+      if (S.el) S.el.painel.classList.remove('dgr-topo-recolhido');
       S.id = id || null; S.rot = null; S.texto = ''; S.vista = 'leitura'; S.vdados = null; S.edicao = null; S.conflito = null;
       S.realce = null; S.realceFim = false; S.faixaNova = null; S.pedido = null; S.erroCarga = null; S.avisoFalho = null; S.erroAcao = null;
       S.faixaTexto = ''; S.faixaTipo = ''; S.recolhido = false;
@@ -565,11 +599,36 @@
     renderTudo();
     if (S.id) { if (mudou || !S.rot) carregar(); agendaSonda(); }
     else abrirFolha(S.el.seletor);
+    avisaMudanca();
+  }
+
+  /* Quem hospeda a tela (o botão de roteiro no alto da conversa) ouve este evento para mostrar se o modo está aberto. */
+  function avisaMudanca() {
+    try { doc().dispatchEvent(new raiz.CustomEvent('dgroteiro:mudou', { detail: { aberto: !!S.aberto } })); }
+    catch (e) { console.warn('roteiro: não consegui avisar a tela que o modo abriu ou fechou:', e.message); }
+  }
+
+  /* O X: se há texto digitado à mão sem salvar, pergunta antes de fechar. */
+  async function pedeFechar() {
+    if (S.edicao && edicaoMudou()) {
+      const ok = await confirmar({ titulo: 'Fechar o roteiro?', texto: 'O que você digitou e não salvou será descartado.', ok: 'Fechar mesmo' });
+      if (!ok) return;
+    }
+    fechar();
+  }
+
+  /* Abre de novo o último roteiro (o que estava aberto quando o modo foi fechado); sem nenhum, abre a lista. */
+  function reabrir() {
+    if (!S.ponte) { console.warn('roteiro: reabrir() antes de iniciar()'); return; }
+    if (S.aberto) return;
+    abrir(lerLS(chaveFechado()) || null);
   }
 
   function fechar() {
     if (!S.aberto) return;
     S.aberto = false;
+    fechaEditorTela();
+    if (S.id) gravaLS(chaveFechado(), S.id);   // o botão de reabrir volta para este roteiro
     clearTimeout(S.timerSonda); S.timerSonda = null;
     clearTimeout(S.timerRealce); S.timerRealce = null;
     if (S.el) { S.el.painel.hidden = true; S.el.faixa.hidden = true; S.el.barra.hidden = true; fechaMenu(); }
@@ -581,6 +640,7 @@
     html.style.removeProperty('--dgr-largura');
     gravaLS(chaveUltimo(), null);
     S.id = null; S.rot = null; S.edicao = null;
+    avisaMudanca();
   }
 
   /* ───────────── carregar, sondar ───────────── */
@@ -717,16 +777,20 @@
     limpa(status);
     if (rot) {
       status.append(el('span', 'dgr-st-versao', 'versão ' + rot.versao + ' · ' + autorNome(rot.autor) + ' · ' + haQuando(rot.atualizado_em)));
-      status.append(el('span', 'dgr-chip dgr-est-' + rot.estado, ROTULO_ESTADO[rot.estado] || rot.estado));
+      const chip = el('span', 'dgr-chip dgr-est-' + rot.estado);
+      chip.appendChild(el('span', 'dgr-chip-txt', ROTULO_ESTADO[rot.estado] || rot.estado));
+      status.append(chip);
     }
     const aprovado = !!rot && rot.estado === 'aprovado';
     aprovar.hidden = !rot || aprovado || rot.estado === 'arquivado';
     aprovadoSelo.hidden = !aprovado;
     aprovadoSelo.textContent = aprovado ? '✔ Aprovado' + (rot.aprovado_em ? ' em ' + dataCurta(rot.aprovado_em) : '') : '';
     const semRot = !rot;
+    const itemAprovar = menu.querySelector('[data-dgr-acao="aprovar"]');
+    if (itemAprovar) itemAprovar.hidden = aprovar.hidden;
     [sec, menu].forEach(c => c.querySelectorAll('[data-dgr-acao]').forEach(b => {
       const k = b.getAttribute('data-dgr-acao');
-      if (k === 'fechar' || k === 'tutorial') return;
+      if (k === 'aprovar' || k === 'tutorial') return;
       b.disabled = semRot || (k === 'desfazer' && rot.versao <= 1);
     }));
   }
@@ -782,6 +846,7 @@
         ? estatico('💬', nomeAgente() + ' respondeu na conversa (toque na faixa de baixo para ler)')
         : estatico('🕒', 'Pedido enviado, esperando ' + nomeAgente()));
     }
+    renderAvisosTela();
   }
 
   function estatico(ico, txt) {
@@ -830,7 +895,7 @@
     const rolagem = S.rot && S.vista === 'leitura' && !S.edicao ? capturaRolagem() : null;
     limpa(t);
     t.classList.toggle('dgr-sem-realce', S.realceFim);
-    S.ta = null;
+    S.ta = S.edicao && S.edicao.tela ? S.edicao.ta : null;   // editor em tela cheia: o campo vive fora do painel
     if (!S.id) {
       t.appendChild(el('p', 'dgr-vazio', 'Nenhum roteiro aberto. Toque no nome lá em cima para escolher um, ou peça a ' + nomeAgente() + ' para abrir um roteiro aqui.'));
       return;
@@ -854,7 +919,7 @@
     if (!blocos.length) t.appendChild(el('p', 'dgr-vazio', 'Este roteiro ainda está vazio. Peça a ' + nomeAgente() + ' para escrever, ou toque em "Editar tudo".'));
     blocos.forEach((b, i) => {
       if (r && r.saiuAntes[i]) t.appendChild(trechos(r.saiuAntes[i]));
-      if (S.edicao && S.edicao.indice === i) { t.appendChild(editorDom(b.md)); return; }
+      if (S.edicao && !S.edicao.tela && S.edicao.indice === i) { t.appendChild(editorDom(b.md)); return; }
       const e = el('div', 'dgr-bloco', null, { tabindex: '0', 'data-i': String(i), title: 'Toque para editar este trecho' });
       b.nos.forEach(n => e.appendChild(noDom(n)));
       const marca = r ? r.marcas[i] : null;
@@ -865,8 +930,8 @@
       t.appendChild(e);
     });
     if (r && r.saiuAntes[blocos.length]) t.appendChild(trechos(r.saiuAntes[blocos.length]));
-    if (S.edicao && S.edicao.indice === null) { limpa(t); t.appendChild(editorDom(S.edicao.textoBase)); }
-    if (S.edicao) {
+    if (S.edicao && !S.edicao.tela && S.edicao.indice === null) { limpa(t); t.appendChild(editorDom(S.edicao.textoBase)); }
+    if (S.edicao && !S.edicao.tela) {
       const ta = S.ta;
       if (ta) { autoaltura(); if (!S.edicao.focou) { S.edicao.focou = true; ta.focus(); } }
     }
@@ -1104,7 +1169,91 @@
     if (S.vista !== 'leitura') { S.vista = 'leitura'; S.vdados = null; }
     S.edicao = { indice, baseVersao: S.rot.versao, textoBase: S.texto, blocos: dividirBlocos(S.texto), focou: false };
     S.conflito = null;
+    if (!ladoAgora()) abreEditorTela();   // celular: o editor ocupa a tela inteira, como o app Notas
     renderAvisos(); renderCorpo();
+  }
+
+  /* Texto que está sendo editado, na forma como ele entra no campo (o trecho, ou o roteiro inteiro). */
+  function valorInicialEdicao() {
+    const ed = S.edicao;
+    return ed.indice === null ? ed.textoBase : ed.blocos[ed.indice].md;
+  }
+  function edicaoMudou() {
+    const ed = S.edicao;
+    if (!ed) return false;
+    const ta = ed.tela ? ed.ta : S.ta;
+    return !!ta && ta.value !== valorInicialEdicao();
+  }
+
+  /* ── editor em tela cheia (celular) ──
+     Cobre a tela toda (conversa, cabeçalho, campo de escrever e botões flutuantes ficam por baixo), acompanha o
+     visualViewport para o campo ficar sempre acima do teclado do iPhone e usa letra de 17 px para o iOS não dar zoom. */
+  let edtela = null;
+
+  function ajustaEditorTela() {
+    if (!edtela) return;
+    const vv = raiz.visualViewport;
+    edtela.fundo.style.height = (vv ? vv.height : (raiz.innerHeight || 600)) + 'px';
+    edtela.fundo.style.top = (vv ? vv.offsetTop : 0) + 'px';
+  }
+
+  function abreEditorTela() {
+    if (edtela) return;
+    const ed = S.edicao;
+    const fundo = el('div', 'dgr-edtela dgr-tema', null, { role: 'dialog', 'aria-modal': 'true', 'aria-label': ed.indice === null ? 'Editar o roteiro' : 'Editar o trecho do roteiro' });
+    const topo = el('div', 'dgr-edtela-topo');
+    const x = botao('dgr-edtela-x', '✕', () => cancelaEdicao(), { 'aria-label': 'Fechar o editor sem salvar', title: 'Fechar sem salvar' });
+    const tit = el('strong', 'dgr-edtela-tit', ed.indice === null ? 'Editar roteiro' : 'Editar trecho');
+    const salvar = botao('dgr-btn dgr-btn-forte dgr-edtela-salvar', 'Salvar', () => salvaEdicao(false));
+    topo.append(x, tit, salvar);
+    const av = el('div', 'dgr-edtela-av');
+    const ta = el('textarea', 'dgr-edtela-ta', null, { 'aria-label': ed.indice === null ? 'Texto inteiro do roteiro' : 'Texto deste trecho do roteiro', spellcheck: 'true', autocapitalize: 'sentences' });
+    ta.value = valorInicialEdicao();
+    ta.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); cancelaEdicao(); } });
+    fundo.append(topo, av, ta);
+    doc().body.appendChild(fundo);
+    doc().documentElement.classList.add('dgr-editando');
+    ed.tela = true; ed.ta = ta; ed.avisos = av; S.ta = ta;
+    edtela = { fundo, ta, av, antes: doc().activeElement };
+    ajustaEditorTela();
+    if (raiz.visualViewport) { raiz.visualViewport.addEventListener('resize', ajustaEditorTela); raiz.visualViewport.addEventListener('scroll', ajustaEditorTela); }
+    raiz.addEventListener('resize', ajustaEditorTela);
+    ta.focus();
+  }
+
+  function fechaEditorTela() {
+    if (!edtela) return;
+    if (raiz.visualViewport) { raiz.visualViewport.removeEventListener('resize', ajustaEditorTela); raiz.visualViewport.removeEventListener('scroll', ajustaEditorTela); }
+    raiz.removeEventListener('resize', ajustaEditorTela);
+    const { fundo, antes } = edtela;
+    edtela = null;
+    fundo.remove();
+    doc().documentElement.classList.remove('dgr-editando');
+    if (antes && antes.focus && doc().contains(antes)) antes.focus();
+  }
+
+  /* Avisos do editor em tela cheia: conflito de versão e erro ao salvar (o painel fica escondido por baixo). */
+  function renderAvisosTela() {
+    const ed = S.edicao;
+    if (!ed || !ed.tela || !ed.avisos) return;
+    const av = ed.avisos;
+    limpa(av);
+    if (S.erroAcao) {
+      const b = bloco('', 'dgr-aviso-erro');
+      b.appendChild(el('span', 'dgr-aviso-txt', S.erroAcao));
+      b.appendChild(botao('dgr-btn', 'Fechar', () => { S.erroAcao = null; renderAvisos(); }));
+      b.setAttribute('role', 'alert');
+      av.appendChild(b);
+    }
+    if (S.conflito) {
+      const c = S.conflito;
+      const b = bloco('', 'dgr-aviso-alerta');
+      b.appendChild(el('span', 'dgr-aviso-txt', autorNome(c.autor) + ' gravou a versão ' + c.versao + ' enquanto você editava.'));
+      b.appendChild(botao('dgr-btn', 'Ver a dela', () => verADela()));
+      b.appendChild(botao('dgr-btn dgr-btn-forte', 'Gravar a minha por cima', () => salvaEdicao(true)));
+      b.setAttribute('role', 'alert');
+      av.appendChild(b);
+    }
   }
 
   function editorDom(valor) {
@@ -1122,12 +1271,17 @@
 
   function autoaltura() {
     const ta = S.ta;
-    if (!ta) return;
+    if (!ta || (S.edicao && S.edicao.tela)) return;
     ta.style.height = 'auto';
     ta.style.height = Math.min(ta.scrollHeight + 4, Math.max(200, (raiz.innerHeight || 700) * 0.6)) + 'px';
   }
 
-  function cancelaEdicao() {
+  async function cancelaEdicao() {
+    if (S.edicao && S.edicao.tela && edicaoMudou()) {
+      const ok = await confirmar({ titulo: 'Fechar sem salvar?', texto: 'O que você digitou será descartado.', ok: 'Descartar' });
+      if (!ok) { if (edtela) edtela.ta.focus(); return; }
+    }
+    fechaEditorTela();
     S.edicao = null; S.conflito = null;
     renderAvisos(); renderCorpo();
   }
@@ -1135,6 +1289,7 @@
   async function verADela() {
     const ok = await confirmar({ titulo: 'Ver a versão de ' + autorNome(S.conflito && S.conflito.autor) + '?', texto: 'O que você escreveu aqui será descartado.', ok: 'Ver a dela' });
     if (!ok) return;
+    fechaEditorTela();
     S.edicao = null; S.conflito = null;
     await carregar();
   }
@@ -1152,6 +1307,7 @@
     if (forcar) corpo.forcar = true;
     try {
       const d = await chamar('POST', U.sub(S.id, 'versoes'), corpo);
+      fechaEditorTela();
       S.edicao = null; S.conflito = null;
       if (d && d.mudou === false) { await carregar(); return; }
       await depoisDeGravar(d);
@@ -1270,6 +1426,7 @@
   function tutorial() {
     if (!raiz.DGTour) { S.erroAcao = 'O tutorial não carregou nesta tela. Recarregue a página.'; renderAvisos(); return; }
     const lado = ladoAgora();
+    const cel = celularAgora();
     const passos = [
       { alvo: '[data-dgr-tour="seletor"]', titulo: 'Escolher o roteiro',
         oque: 'O nome do roteiro que está aberto, com uma setinha.',
@@ -1285,16 +1442,20 @@
         porque: 'Você não precisa reler o roteiro inteiro para achar o que foi alterado.' },
       { alvo: '[data-dgr-tour="texto"]', titulo: 'O texto do roteiro',
         oque: 'O roteiro, parado no mesmo lugar. Versão nova entra aqui sem criar mensagem nova na conversa.',
-        como: 'Toque em um parágrafo para editar só aquele trecho à mão e depois em Salvar. O que você digitar no campo da conversa vira um pedido de ajuste para ' + nomeAgente() + '.',
+        como: 'Toque em um parágrafo para editar só aquele trecho à mão e depois em Salvar. No celular o editor abre em tela cheia, só com o texto, o ✕ para sair e o Salvar. Ao rolar o texto para baixo o cabeçalho se esconde, e ao rolar para cima ele volta. O que você digitar no campo da conversa vira um pedido de ajuste para ' + nomeAgente() + '.',
         porque: 'Ler fica num lugar só, e a conversa serve apenas para pedir os ajustes.' },
       { alvo: lado ? '[data-dgr-tour="acoes"]' : '[data-dgr-tour="mais"]', titulo: 'Desfazer, histórico e mais',
-        oque: 'Os botões Ver o que mudou, Desfazer, Histórico, Editar tudo, Tutorial e Fechar' + (lado ? '.' : ' (no celular ficam neste botão de três pontinhos).'),
+        oque: 'Os botões Ver o que mudou, Desfazer, Histórico, Editar tudo e Tutorial' + (lado ? '.' : ' (no celular ficam neste botão de três pontinhos, junto com o Aprovar).'),
         como: 'Desfazer volta ao texto da versão anterior e a versão que você desfez continua guardada. O Histórico lista todas as versões e deixa comparar e voltar para qualquer uma.',
         porque: 'Nada se perde: você pode experimentar um ajuste e voltar atrás quando quiser.' },
-      { alvo: '[data-dgr-tour="aprovar"]', titulo: 'Aprovar e mandar pra produção',
-        oque: 'O botão que diz que o roteiro está pronto.',
+      { alvo: cel ? '[data-dgr-tour="mais"]' : '[data-dgr-tour="aprovar"]', titulo: 'Aprovar e mandar pra produção',
+        oque: cel ? 'O item Aprovar e mandar pra produção, dentro do botão de três pontinhos. Diz que o roteiro está pronto.' : 'O botão que diz que o roteiro está pronto.',
         como: 'Pede uma confirmação, marca a versão como aprovada e avisa ' + nomeAgente() + '. Com o DG Social ligado, também aprova lá e libera a produção do conteúdo.',
         porque: 'É a sua palavra final: nada vai para a produção sem você apertar aqui.' },
+      { alvo: '[data-dgr-tour="fechar"]', titulo: 'Fechar e abrir de novo',
+        oque: 'O ✕ no canto do cabeçalho fecha o modo roteiro e devolve a conversa inteira.',
+        como: 'Para abrir de novo, toque no ícone de roteiro no alto da conversa (ao lado da busca): ele volta para o último roteiro que estava aberto, ou mostra a lista se não houver nenhum. O ícone fica destacado enquanto o modo roteiro está aberto.',
+        porque: 'Você fecha sem medo de perder o lugar, porque o caminho de volta está sempre à vista.' },
       { alvo: '[data-dgr-tour="faixa"]', titulo: 'A faixa de baixo',
         oque: 'Uma linha logo acima do campo de digitar, com a última resposta de ' + nomeAgente() + ' ou o resumo da última versão.',
         como: 'Toque nela (ou arraste para cima) para esconder o roteiro e ver a conversa inteira. Toque na barra que fica no alto para o roteiro voltar.',
@@ -1349,7 +1510,7 @@
   }
 
   return {
-    iniciar, abrir, fechar, ativo, prefixar, respostaDoAgente,
+    iniciar, abrir, fechar, reabrir, ativo, aberto: () => !!S.aberto, prefixar, respostaDoAgente,
     // internos expostos para teste
     _diff: diffTexto, _md: mdParse, _blocos: dividirBlocos, _marcas: marcasDe, _filtrar: filtrarLista, _haQuando: haQuando,
     _estado: S,
