@@ -167,13 +167,13 @@ test("plugin.json com nome de pasta de quebra de linha e conteúdo inválido: o 
   }
 });
 
-test("pluginsSincronizados []: syncClaudeAiPlugins false e a pasta não é varrida", () => {
-  const marca = lerTexto(amb.logDoRunner).length;
+test("pluginsSincronizados []: syncClaudeAiPlugins false e os já sincronizados saem", () => {
   const st = settingsCom({ pluginsSincronizados: [] });
   assert.equal(st.syncClaudeAiPlugins, false);
-  assert.equal(st.enabledPlugins, undefined);
-  // o plugin.json quebrado de "solto" só seria citado se a pasta fosse varrida
-  assert.ok(!lerTexto(amb.logDoRunner).slice(marca).includes("plugin.json ilegível"));
+  // os que já estão no disco saem igual a uma lista que não mantém nenhum deles
+  const nenhum = settingsCom({ pluginsSincronizados: ["nenhum-destes"] }).enabledPlugins;
+  assert.ok(nenhum && Object.keys(nenhum).length > 0);
+  assert.deepEqual(st.enabledPlugins, nenhum);
   assert.equal(settingsCom({ pluginsSincronizados: ["design"] }).syncClaudeAiPlugins, undefined);
   assert.equal(settingsCom({}).syncClaudeAiPlugins, undefined);
 });

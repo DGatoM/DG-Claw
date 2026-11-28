@@ -220,10 +220,11 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, configDir: string, area: st
 
   const plugins = listaDe(cfg.pluginsSincronizados, "pluginsSincronizados", area);
   if (plugins && plugins.length === 0) {
-    // Lista vazia: nenhum plugin sincronizado do claude.ai entra, sem varrer a pasta (que pode ser grande ou ainda
-    // estar vazia no primeiro login: só a chave do Claude Code vale para plugins que ainda vão chegar).
+    // Lista vazia: syncClaudeAiPlugins false barra os plugins que ainda vão chegar (primeiro login, pasta vazia);
+    // a varredura com teto, logo abaixo, desliga os que já estão sincronizados no disco.
     r.syncClaudeAiPlugins = false;
-  } else if (plugins && !plugins.includes("*")) {
+  }
+  if (plugins && !plugins.includes("*")) {
     const fica = new Set(plugins);
     const off: Record<string, false> = {};
     for (const nome of pluginsSincronizadosExistentes(configDir, area)) {
