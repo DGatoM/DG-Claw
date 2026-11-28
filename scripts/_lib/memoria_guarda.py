@@ -43,6 +43,7 @@ MANTER = 14
 LIMITE_PADRAO = 0.25
 PASTA = "memory/.antes-da-consolidacao"
 CONFERIDAS = "conferidas.txt"
+DISPENSAS = "dispensas.txt"   # pastas datadas de reorganizacao que ja dispensaram uma conferencia (vale uma vez so)
 INSTRUCOES = ".dgclaw/backup-instrucoes"
 _PASTA_DATADA = re.compile(r"\d{4}-\d{2}-\d{2}-\d{6}")
 _COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -91,11 +92,11 @@ def _arquivo_comum(dfd, nome, limite=65536):
         return f.read(limite)
 
 
-def reorganizacao_de_hoje(ws, pre):
+def reorganizacao_de_hoje(ws, pre, usadas=()):
     """Pasta de hoje ou de ontem (a conferencia pode passar da meia-noite) em <ws>/.dgclaw/backup-instrucoes/ com
     .completo e .manifesto cobrindo o MEMORY.md, e cuja copia do MEMORY.md e igual a pre-imagem `pre` (bytes):
     a reflexao so cria essa pasta quando pede a reorganizacao das instrucoes (scripts/reflection.sh), e nesse
-    caso ha copia completa para voltar. Nada de link: a pasta e os arquivos so valem se forem de verdade."""
+    caso ha copia completa para voltar. Pasta em `usadas` ja dispensou uma conferencia e nao vale de novo. Nada de link: a pasta e os arquivos so valem se forem de verdade."""
     raiz = Path(ws) / INSTRUCOES
     agora = datetime.now()
     dias = tuple(d.strftime("%Y-%m-%d") + "-" for d in (agora, agora - timedelta(days=1)))
@@ -104,6 +105,8 @@ def reorganizacao_de_hoje(ws, pre):
     except OSError:
         return None
     for nome in reversed(nomes):
+        if nome in usadas:
+            continue
         try:
             dfd = os.open(raiz / nome, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         except OSError:
@@ -159,15 +162,15 @@ def cmd_guardar(a):
     return 0
 
 
-def _ler_conferidas(pasta):
-    f = pasta / CONFERIDAS
+def _ler_conferidas(pasta, arquivo=CONFERIDAS):
+    f = pasta / arquivo
     if not f.is_file():
         return set()
     return {x.strip() for x in f.read_text(encoding="utf-8").splitlines() if x.strip()}
 
 
-def _marcar(pasta, nomes):
-    f = pasta / CONFERIDAS
+def _marcar(pasta, nomes, arquivo=CONFERIDAS):
+    f = pasta / arquivo
     with open(f, "a", encoding="utf-8") as fh:
         for n in nomes:
             fh.write(n + "\n")
@@ -228,8 +231,10 @@ def cmd_conferir(a):
               f"limite {a.limite * 100:.0f}%)")
         return 0
 
-    dispensa = reorganizacao_de_hoje(a.ws, pre.read_bytes())
+    # Sem MEMORY.md ou sem nenhuma entrada no final, restaura sempre: a dispensa so cobre o encolhimento.
+    dispensa = reorganizacao_de_hoje(a.ws, pre.read_bytes(), _ler_conferidas(pasta, DISPENSAS)) if depois > 0 else None
     if dispensa is not None:
+        _marcar(pasta, [dispensa.name], DISPENSAS)
         _marcar(pasta, a_marcar)
         print(f"conferir: reorganização das instruções pedida hoje; cópia completa em {dispensa}; conferência dispensada "
               f"(entradas antes={antes} depois={depois}, {pct} de perda)")

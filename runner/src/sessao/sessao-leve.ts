@@ -46,9 +46,13 @@ function listaDe(valor: unknown, chave: string, area: string): string[] | null {
   return (valor as string[]).map((x) => x.trim()).filter(Boolean);
 }
 
-export function pastaDeConfiguracaoDoClaude(envExtra?: Record<string, string>): string {
+export function pastaDeConfiguracaoDoClaude(envExtra?: Record<string, unknown>): string {
+  // Só texto vale: o ambiente do spawn rejeita outros tipos, e este caminho tem que concordar com ele.
+  const dele = envExtra?.CLAUDE_CONFIG_DIR;
   return (
-    envExtra?.CLAUDE_CONFIG_DIR?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(os.homedir(), ".claude")
+    (typeof dele === "string" ? dele.trim() : "") ||
+    process.env.CLAUDE_CONFIG_DIR?.trim() ||
+    path.join(os.homedir(), ".claude")
   );
 }
 

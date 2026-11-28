@@ -93,6 +93,11 @@ test("ferramentasDesligadas: nome puro vai para permissions.deny, junto do denyT
   assert.equal(sem.enableArtifact, undefined);
 });
 
+test("envExtra.CLAUDE_CONFIG_DIR que não é texto: o settings sai com a regra denyTools mesmo assim", () => {
+  const st = settingsCom({ denyTools: ["Bash(rm:*)"], conectoresClaudeAi: ["Gmail"], envExtra: { CLAUDE_CONFIG_DIR: true } as never });
+  assert.deepEqual(st.permissions.deny, ["Bash(rm:*)"]);
+});
+
 test("ferramentasDesligadas: nome inválido vai para o log e é ignorado", () => {
   const st = settingsCom({ ferramentasDesligadas: ["Bash(rm:*)", "mcp__x__y", "ScheduleWakeup"] });
   assert.deepEqual(st.permissions.deny, ["ScheduleWakeup"]);

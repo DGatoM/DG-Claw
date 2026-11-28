@@ -205,6 +205,29 @@ class Reorganizacao(Base):
         self.assertIn("conferência dispensada", r.stdout)
         self.assertEqual(self.rodar("conferir").returncode, 0)   # as pendentes ficaram conferidas
 
+    def test_memory_ausente_ou_vazio_restaura_mesmo_com_a_dispensa(self):
+        self.pasta_de()
+        self.encolher()
+        (self.ws / "MEMORY.md").unlink()
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(38))
+        (self.pasta / "conferidas.txt").unlink()   # outra noite: o carimbo do minuto repetiria o nome da copia
+        self.encolher()
+        (self.ws / "MEMORY.md").write_text("\n<!-- so comentario -->\n---\n")
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_a_dispensa_vale_uma_vez_so(self):
+        d = self.pasta_de()
+        self.encolher()
+        self.assertEqual(self.rodar("conferir").returncode, 0)
+        self.assertIn(d.name, (self.pasta / "dispensas.txt").read_text())
+        # a mesma pasta datada, ainda de hoje, nao dispensa uma segunda conferencia
+        (self.pasta / "conferidas.txt").unlink()
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(14)
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
     def test_sem_a_pasta_restaura(self):
         self.encolher()
         self.assertEqual(self.rodar("conferir").returncode, 3)

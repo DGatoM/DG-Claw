@@ -31,9 +31,8 @@ T="$CASA/.claude/projects/proj/conversa.jsonl"
 {
     printf '%s\n' '{"type":"assistant","timestamp":"'"$AGORA"'","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__search_threads","input":{}},{"type":"text","text":"ok"}]}}'
     printf '%s\n' '{"type":"assistant","timestamp":"'"$AGORA"'","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Gmail__get_thread","input":{}},{"type":"tool_use","name":"mcp__claude_ai_Metricool_Social_Media_Management__posts","input":{}}]}}'
-    # a copia de Drive no plugin so e descontada porque o conector do claude.ai tambem foi chamado (linha seguinte)
+    # chamada a copia de Drive dentro de plugin conta como uso do plugin
     printf '%s\n' '{"type":"assistant","timestamp":"'"$AGORA"'","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Google_Drive__search_files","input":{}}]}}'
-    # a copia de Agenda no plugin conta como uso: o conector de Agenda do claude.ai nao foi chamado
     printf '%s\n' '{"type":"assistant","timestamp":"'"$AGORA"'","message":{"content":[{"type":"tool_use","name":"mcp__plugin_agenda_google-calendar__list_events","input":{}}]}}'
     printf '%s\n' '{"type":"assistant","timestamp":"'"$AGORA"'","message":{"content":[{"type":"tool_use","name":"mcp__plugin_design_google-drive__search_files","input":{}},{"type":"tool_use","name":"SendFeedback","input":{}},{"type":"tool_use","name":"mcp__claude_ai_Gmail__get_thread","input":{}},{"type":"tool_use","name":"Skill","input":{"skill":"brand-voice:tom"}},{"type":"tool_use","name":"ReportFindings","input":{}}]}}'
     # listas de nomes de ferramentas (nao sao chamadas): nao podem inflar a conta
@@ -62,14 +61,14 @@ afirma "mapeia o nome com underscore de volta (Metricool, 1 + 1 do subagente = 2
 nega "nome invalido nao aparece" grep -q 'INSTRUCAO' "$TMP/rel.txt"
 afirma "ignora as listas de nomes, a conversa velha e o evento antigo (Adobe, 0)" grep -Eq '^  Adobe for creativity +0 chamada\(s\)  sai' "$TMP/rel.txt"
 afirma "plugin usado por Skill (agora tambem no subagente: 2) fica" grep -Eq '^  brand-voice +2 chamada\(s\)  fica' "$TMP/rel.txt"
-afirma "plugin sem uso sai (nome da pasta sem o sufixo)" grep -Eq '^  design +0 chamada\(s\)  sai' "$TMP/rel.txt"
+afirma "plugin com chamada a copia de Drive conta como usado (nome da pasta sem o sufixo)" grep -Eq '^  design +1 chamada\(s\)  fica' "$TMP/rel.txt"
 afirma "ferramenta nativa usada fica (ReportFindings, 1)" grep -Eq '^  ReportFindings +1 chamada\(s\)  fica' "$TMP/rel.txt"
 afirma "Artifact so citado em lista nao conta (0) e sai" grep -Eq '^  Artifact +0 chamada\(s\)  sai' "$TMP/rel.txt"
 afirma "SendFeedback usada sai sempre, com motivo" grep -Eq '^  SendFeedback +1 chamada\(s\)  sai \(sempre' "$TMP/rel.txt"
-afirma "copia de Agenda em plugin sem chamada do conector conta como uso do plugin (1)" grep -Eq '^  agenda +1 chamada\(s\)  fica' "$TMP/rel.txt"
-afirma "mostra as copias a parte" grep -q '1 chamada(s) a copias de Gmail/Drive/Agenda' "$TMP/rel.txt"
+afirma "chamada de plugin a copia de Agenda conta como uso do plugin (1)" grep -Eq '^  agenda +1 chamada\(s\)  fica' "$TMP/rel.txt"
+nega "nao ha mais desconto de copias" grep -q 'copias de Gmail' "$TMP/rel.txt"
 afirma "mostra as tres listas para o dono pedir ao Admin" grep -Fq "conectores que ficam: Gmail, Google Calendar, Google Drive, Metricool Social Media Management" "$TMP/rel.txt"
-afirma "lista os plugins que ficam" grep -Fq "plugins que ficam: agenda, brand-voice" "$TMP/rel.txt"
+afirma "lista os plugins que ficam" grep -Fq "plugins que ficam: agenda, brand-voice, design" "$TMP/rel.txt"
 afirma "lista as ferramentas a desligar" grep -Fq "ferramentas a desligar: Artifact, SendFeedback, ScheduleWakeup" "$TMP/rel.txt"
 nega "nao imprime comando pronto para colar no Admin" grep -q 'dgclaw agente sessao-leve ana --' "$TMP/rel.txt"
 igual "o relatorio nao grava nada no runner.json" "" "$(diff "$TMP/antes.json" "$RJ")"
@@ -99,9 +98,7 @@ igual "a chave alheia de fora do config sobrevive" '"fica"' "$(jq -c '.zzzAlheia
 igual "todas as outras chaves ficam iguais e na mesma ordem" "" "$(diff <(jq -c 'del(.config.conectoresClaudeAi, .config.pluginsSincronizados) | [paths(scalars)]' "$TMP/antes.json") <(jq -c 'del(.config.conectoresClaudeAi, .config.pluginsSincronizados) | [paths(scalars)]' "$RJ"))"
 igual "o modo do arquivo continua 444" "444" "$(stat -c %a "$RJ")"
 igual "o dono continua o mesmo" "$(stat -c %u:%g "$TMP/antes.json")" "$(stat -c %u:%g "$RJ")"
-BAK="$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak-*' | head -n 1)"
-afirma "fez a copia runner.json.bak-AAAAMMDD-HHMMSS" test -n "$BAK"
-igual "a copia e o arquivo de antes" "" "$(diff "$TMP/antes.json" "$BAK")"
+igual "nao deixou copia do runner.json ao lado (ficaria legivel no container)" "" "$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak*')"
 igual "nao sobrou arquivo temporario" "" "$(find "$LIB/agentes/ana/runner" -name '.runner.json.*')"
 afirma "manda reiniciar depois" grep -q 'dgclaw agente reiniciar ana' "$TMP/ap.txt"
 nega "nao reiniciou nada" grep -q 'podman restart\|podman exec.*systemctl restart' "$STUB_LOG"
@@ -128,11 +125,13 @@ INSTRUCAO' >"$TMP/e0.txt" 2>&1
 igual "nome com quebra de linha: sai com 1" "1" "$?"
 igual "nada foi gravado (nem as listas validas)" "" "$(diff "$TMP/antes.json" "$RJ")"
 afirma "diz o que fazer" grep -q 'O que fazer' "$TMP/e0.txt"
+dgclaw agente sessao-leve ana --conectores 'Gmail,*' >"$TMP/e0.txt" 2>&1; igual "curinga misturado a nome de conector: 1" "1" "$?"
+dgclaw agente sessao-leve ana --plugins '*,agenda' >"$TMP/e0.txt" 2>&1; igual "curinga misturado a nome de plugin: 1" "1" "$?"
 dgclaw agente sessao-leve ana --conectores 'a/b' >"$TMP/e0.txt" 2>&1; igual "barra no nome: 1" "1" "$?"
 dgclaw agente sessao-leve ana --conectores '*x*,' >"$TMP/e0.txt" 2>&1; igual "nome vazio: 1" "1" "$?"
 igual "continua sem gravar" "" "$(diff "$TMP/antes.json" "$RJ")"
 
-echo "Admin: rele o runner.json dentro da trava e a copia tem nome unico"
+echo "Admin: rele o runner.json dentro da trava"
 TRAVA="$LIB/agentes/ana/.restricoes.lock"
 ( exec 9>"$TRAVA"; flock 9; : >"$TMP/trava-pronta"; sleep 3
   jq '.config.alteradaDuranteaEspera = "sobrevive"' "$RJ" >"$TMP/rj2.json" && cp "$TMP/rj2.json" "$RJ" ) &
@@ -142,8 +141,6 @@ igual "a gravacao que esperou a trava sai com 0" "0" "$?"
 wait
 igual "a linha gravada por outra alteracao durante a espera sobrevive" '"sobrevive"' "$(jq -c '.config.alteradaDuranteaEspera' "$RJ")"
 igual "a lista dada foi gravada" '["agenda"]' "$(jq -c '.config.pluginsSincronizados' "$RJ")"
-igual "duas copias ou mais, com nomes diferentes" "1" "$([ "$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak-*' | sort -u | wc -l)" -ge 2 ] && echo 1 || echo 0)"
-igual "a copia mais nova tem a alteracao feita durante a espera" "1" "$(grep -l 'alteradaDuranteaEspera' "$LIB"/agentes/ana/runner/runner.json.bak-* 2>/dev/null | wc -l)"
 
 echo "agente criado com Codex: as preferencias do Claude valem se ele abrir uma sessao Claude"
 dgclaw agente sessao-leve beto --plugins "x" >"$TMP/cx.txt" 2>&1
@@ -155,11 +152,11 @@ dgclaw agente sessao-leve fantasma >"$TMP/e1.txt" 2>&1; igual "agente que nao ex
 dgclaw agente sessao-leve ana --foo >"$TMP/e1.txt" 2>&1; igual "opcao desconhecida (2)" "2" "$?"
 dgclaw agente sessao-leve ana --aplicar >"$TMP/e1.txt" 2>&1; igual "--aplicar nao existe mais (2)" "2" "$?"
 dgclaw agente sessao-leve ana --plugins >"$TMP/e1.txt" 2>&1; igual "opcao sem valor (2)" "2" "$?"
-N0="$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak-*' | wc -l)"
+cp "$RJ" "$TMP/antes.json"
 dgclaw --ensaio agente sessao-leve ana --plugins "x" >"$TMP/e2.txt" 2>&1
 igual "ensaio sai com 0" "0" "$?"
 afirma "ensaio diz o que faria" grep -q '\[ensaio\]' "$TMP/e2.txt"
-igual "ensaio nao cria copia nova" "$N0" "$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak-*' | wc -l)"
+igual "ensaio nao grava nada" "" "$(diff "$TMP/antes.json" "$RJ")"
 
 echo "relatorio: prefixos em comum, evento de amanha e link na casa"
 criar_agente cris --nome "Cris"

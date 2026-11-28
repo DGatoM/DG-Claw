@@ -76,7 +76,7 @@ class Relatorio(unittest.TestCase):
         self.assertIn("ferramentas a desligar: Artifact, SendFeedback, ReportFindings, ScheduleWakeup", r.stdout)
         self.assertNotIn("dgclaw agente sessao-leve ana --", r.stdout)   # nada de comando pronto para colar no Admin
 
-    def test_leitura_incompleta_deixa_o_uso_indeterminado_e_nao_sugere_tirar(self):
+    def test_leitura_incompleta_deixa_o_uso_indeterminado_e_nao_imprime_as_listas(self):
         with open(os.path.join(self.proj, "conversa.jsonl"), "w") as f:
             f.write(self.evento("mcp__claude_ai_Gmail__get_thread"))
         # teto de 1 byte: o JSON de conectores ja passa disso e a leitura para antes de contar
@@ -84,9 +84,46 @@ class Relatorio(unittest.TestCase):
                             "import importlib.util,sys;s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.LIMITE_BYTES_TOTAL=1;m.relatorio(sys.argv[2],'ana')",
                             os.path.join(AQUI, "sessao_leve.py"), self.raiz], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("INDETERMINADO", r.stdout)
-        self.assertIn("conectores que ficam: Gmail, Google Calendar, Google Drive, Metricool", r.stdout)
-        self.assertIn("ferramentas a desligar: SendFeedback", r.stdout)
+        self.assertIn("uso indeterminado: manter a configuracao atual", r.stdout)
+        self.assertIn("motivo:", r.stdout)
+        self.assertNotIn("conectores que ficam", r.stdout)
+        self.assertNotIn("ferramentas a desligar", r.stdout)
+
+    def test_conversa_ilegivel_deixa_o_uso_indeterminado(self):
+        arq = os.path.join(self.proj, "conversa.jsonl")
+        with open(arq, "w") as f:
+            f.write(self.evento("mcp__claude_ai_Gmail__get_thread"))
+        os.chmod(arq, 0)
+        if os.access(arq, os.R_OK):
+            self.skipTest("rodando como root: chmod 0 nao impede a leitura")
+        r = self.rodar()
+        self.assertIn("uso indeterminado", r.stdout)
+        self.assertNotIn("conectores que ficam", r.stdout)
+
+    def test_conversa_lida_so_pelo_fim_deixa_o_uso_indeterminado(self):
+        antes = sl.LIMITE_TRANSCRIPT
+        sl.LIMITE_TRANSCRIPT = 400
+        try:
+            with open(os.path.join(self.proj, "grande.jsonl"), "w") as f:
+                f.write(self.evento("mcp__claude_ai_Gmail__get_thread") * 20)
+            r = subprocess.run([sys.executable, "-c",
+                                "import importlib.util,sys;s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.LIMITE_TRANSCRIPT=400;m.relatorio(sys.argv[2],'ana')",
+                                os.path.join(AQUI, "sessao_leve.py"), self.raiz], capture_output=True, text=True)
+        finally:
+            sl.LIMITE_TRANSCRIPT = antes
+        self.assertIn("uso indeterminado", r.stdout)
+        self.assertIn("so pelo fim", r.stdout)
+        self.assertNotIn("conectores que ficam", r.stdout)
+
+    def test_prazo_estourado_para_a_descoberta_mesmo_em_entradas_descartadas(self):
+        pasta = os.path.join(self.raiz, "cheia")
+        os.makedirs(pasta)
+        for i in range(5):
+            open(os.path.join(pasta, f"arq{i}.txt"), "w").close()   # arquivos comuns: o chamador descarta todos
+        lim = sl.Limites()
+        lim.motivo = "tempo"
+        self.assertEqual(list(sl.subpastas(lim, pasta)), [])
+        self.assertEqual(list(sl.entradas(lim, pasta)), [])
 
     def test_arquivo_grande_e_lido_pelo_fim_no_relatorio(self):
         antes = sl.LIMITE_TRANSCRIPT
@@ -118,6 +155,12 @@ class Host(unittest.TestCase):
         self.assertEqual(sl.lista_da_opcao("plugins", ""), [])
         self.assertEqual(sl.lista_da_opcao("plugins", "*"), ["*"])
         self.assertEqual(sl.lista_da_opcao("conectores", "Gmail, Google Drive"), ["Gmail", "Google Drive"])
+
+    def test_curinga_misturado_a_nomes_recusa_a_operacao_inteira(self):
+        for opcao in ("conectores", "plugins"):
+            for ruim in ("Gmail,*", "*,Gmail"):
+                with self.assertRaises(sl.Falha):
+                    sl.lista_da_opcao(opcao, ruim)
 
     def test_ferramentas_so_aceita_nome_puro(self):
         for ruim in ("*", "Artifact,*", "mcp__x__y", "Bash(rm)", "a b"):

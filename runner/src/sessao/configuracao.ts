@@ -283,18 +283,26 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     const ask = limpar(cfg.askTools);
     const deny = limpar(cfg.denyTools);
     if (s.motor.provedor === "claude") {
-      const leve = ajustesDeSessaoLeve(cfg, pastaDeConfiguracaoDoClaude(cfg.envExtra), s.a("sessao-leve"));
-      for (const f of leve.deny) if (!deny.includes(f)) deny.push(f);
-      if (leve.deniedMcpServers) settings.deniedMcpServers = leve.deniedMcpServers;
-      if (leve.disableClaudeAiConnectors) settings.disableClaudeAiConnectors = true;
-      if (leve.enabledPlugins) settings.enabledPlugins = leve.enabledPlugins;
-      if (leve.syncClaudeAiPlugins === false) settings.syncClaudeAiPlugins = false;
-      if (leve.enableArtifact === false) settings.enableArtifact = false;
-      if (leve.deniedMcpServers || leve.enabledPlugins || leve.syncClaudeAiPlugins === false || leve.deny.length) {
-        log.info(
+      // A sessão leve é opcional: um erro aqui vira aviso e não derruba o settings (as regras de permissão seguem).
+      try {
+        const leve = ajustesDeSessaoLeve(cfg, pastaDeConfiguracaoDoClaude(cfg.envExtra), s.a("sessao-leve"));
+        for (const f of leve.deny) if (!deny.includes(f)) deny.push(f);
+        if (leve.deniedMcpServers) settings.deniedMcpServers = leve.deniedMcpServers;
+        if (leve.disableClaudeAiConnectors) settings.disableClaudeAiConnectors = true;
+        if (leve.enabledPlugins) settings.enabledPlugins = leve.enabledPlugins;
+        if (leve.syncClaudeAiPlugins === false) settings.syncClaudeAiPlugins = false;
+        if (leve.enableArtifact === false) settings.enableArtifact = false;
+        if (leve.deniedMcpServers || leve.enabledPlugins || leve.syncClaudeAiPlugins === false || leve.deny.length) {
+          log.info(
+            s.a("sessao-leve"),
+            `sessão leve: ${leve.deniedMcpServers?.length ?? 0} conector(es) do claude.ai bloqueado(s), ` +
+              `${leve.syncClaudeAiPlugins === false ? "todos os" : Object.keys(leve.enabledPlugins ?? {}).length} plugin(s) sincronizado(s) desligado(s), ${leve.deny.length} ferramenta(s) nativa(s) tirada(s)`,
+          );
+        }
+      } catch (err) {
+        log.aviso(
           s.a("sessao-leve"),
-          `sessão leve: ${leve.deniedMcpServers?.length ?? 0} conector(es) do claude.ai bloqueado(s), ` +
-            `${leve.syncClaudeAiPlugins === false ? "todos os" : Object.keys(leve.enabledPlugins ?? {}).length} plugin(s) sincronizado(s) desligado(s), ${leve.deny.length} ferramenta(s) nativa(s) tirada(s)`,
+          `não consegui aplicar a sessão leve: ${err instanceof Error ? err.message : err}; as regras de permissão seguem valendo`,
         );
       }
       // O hook só faz cat do template que vem com a aplicação: nada é copiado para a pasta do agente.

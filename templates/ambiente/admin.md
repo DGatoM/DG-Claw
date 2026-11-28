@@ -256,7 +256,7 @@ parta das listas que o agente tem hoje (`dgclaw agente sessao-leve <slug>`), tir
 religue o que o dono já desligou, confira cada nome (letras, números, espaço e `. _ ( ) + -`; ferramentas só com letras)
 e passe cada lista como argumento literal entre aspas, sem montar a linha por colagem de texto. Para gravar,
 `dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as listas dadas, e
-só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins, não para ferramentas), com cópia `.bak` e
+só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins, não para ferramentas; `"*"` junto com outro nome é recusado), sem deixar cópia do `runner.json` ao lado e
 mostrando antes e depois; vale para o agente criado com qualquer motor, e só tem efeito numa sessão Claude; reinicie o agente quando ele estiver ocioso. Para religar um conector que o dono pedir,
 grave a lista com o nome acrescentado e reinicie. O teto de compactação padrão é 0.75 de 200 mil tokens (150 mil).
 

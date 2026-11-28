@@ -23,7 +23,9 @@ não entra.
 1. **Leia os arquivos e ache o que se repete** entre `CLAUDE.md`/`AGENTS.md`, `MEMORY.md`, `AGENT.md` e a
    `working-memory.md`: o mesmo assunto contado em dois lugares, regra duplicada, histórico que já está nos
    diários.
-2. **Junte o que se repete** em um lugar só: o arquivo onde a regra muda o comportamento.
+2. **Junte o que se repete** em um lugar só: o arquivo onde a regra muda o comportamento. Os destinos possíveis são
+   só `CLAUDE.md`/`AGENTS.md`, `MEMORY.md` e `~/referencias/`. Nenhuma regra é movida para o `AGENT.md`, porque a
+   sessão seguinte não o lê direto.
 3. **O detalhe vai para `~/referencias/<tema>.md`** (crie a pasta se faltar), e no arquivo de origem fica uma
    linha de índice no formato
    ``- <tema>: `~/referencias/<tema>.md` (ler quando <situação>)``. Passo a passo, tabela, lista de comandos,
@@ -35,7 +37,7 @@ não entra.
    motor (por exemplo, os imports de memória do Claude) e as personalizações do dono, mesmo que isso deixe os dois
    arquivos diferentes.
 6. **Não edite** a `working-memory.md` (é gerada pelo DG Claw) nem `.plataforma/identidade.md` (é derivada do
-   `AGENT.md` e das regras da plataforma, e é regravada sozinha). Não mexa em bloco gerado pelo DG Claw: se
+   `AGENT.md` e das regras da plataforma). Não mexa em bloco gerado pelo DG Claw: se
    um trecho tiver marcador de seção gerada, ele fica como está.
 7. **Pare quando chegar a uns 80% do teto.** Não espremer além disso: texto cortado demais perde regra.
 8. **Registre no diário do dia** a linha `Instruções: X KB -> Y KB`, com o total antes e depois.
@@ -45,7 +47,9 @@ não entra.
 A consolidação da noite restaura o `MEMORY.md` se ele encolher mais de 25%
 (`scripts/_lib/memoria_guarda.py`). Na noite em que a reflexão pede esta reorganização, ela antes faz a cópia
 completa em `.dgclaw/backup-instrucoes/<data>-<hora>/`, e a guarda aceita o encolhimento dessa noite, porque há
-cópia inteira para voltar. Sem essa cópia do dia, o encolhimento acima do limite é desfeito.
+cópia inteira para voltar. Essa aceitação vale uma vez só por pasta datada, e nunca cobre um `MEMORY.md` que sumiu ou ficou sem nenhuma
+entrada: nesses casos a guarda sempre devolve a versão anterior. Sem essa cópia do dia, o encolhimento acima do
+limite é desfeito.
 
 ## Desfazer
 

@@ -21,7 +21,6 @@ import heapq
 import json
 import os
 import re
-import secrets
 import stat
 import sys
 import tempfile
@@ -36,9 +35,6 @@ CONECTORES_BASE = ["Gmail", "Google Calendar", "Google Drive"]
 FERRAMENTAS_PADRAO = ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]
 # Sai sempre, mesmo usada: manda relato da conversa para a Anthropic em nome do agente.
 SEMPRE_DESLIGADAS = ["SendFeedback"]
-# Servidores de plugin que so duplicam um conector de base. O uso so e descontado do plugin se o conector
-# equivalente do claude.ai teve chamada real na mesma janela; sem isso o plugin pode ser o unico acesso.
-SERVIDORES_COPIA = {"gmail": "Gmail", "google-drive": "Google Drive", "google-calendar": "Google Calendar"}
 CHAVES = ("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas")
 OPCOES = {"conectoresClaudeAi": "conectores", "pluginsSincronizados": "plugins", "ferramentasDesligadas": "ferramentas"}
 # Nome aceito pelo Admin ao gravar (o "*" so entra porque quem digita e o dono).
@@ -83,6 +79,7 @@ class Limites:
         self.inicio = time.monotonic()
         self.bytes = 0
         self.motivo = None
+        self.parcial = []   # motivos de leitura incompleta que nao sao o teto (conversa lida so pelo fim, etc.)
 
     def estourou(self):
         if self.motivo is None:
@@ -124,18 +121,22 @@ def ler_json_da_casa(lim, caminho):
         raise Pulado()
 
 
-def entradas(pasta):
-    """Entradas de uma pasta, em fluxo. Pasta ausente ou ilegivel: nada."""
+def entradas(lim, pasta):
+    """Entradas de uma pasta, em fluxo. Pasta ausente ou ilegivel: nada. Confere o teto a cada entrada,
+    inclusive as que o chamador vai descartar, e para quando ele estoura."""
     try:
         it = os.scandir(pasta)
     except OSError:
         return
     with it:
-        yield from it
+        for e in it:
+            if lim.estourou():
+                return
+            yield e
 
 
-def subpastas(pasta):
-    for e in entradas(pasta):
+def subpastas(lim, pasta):
+    for e in entradas(lim, pasta):
         if e.is_dir(follow_symlinks=False):
             yield e
 
@@ -163,8 +164,8 @@ def conectores_conhecidos(lim, raiz):
 def plugins_sincronizados(lim, raiz):
     """Nomes dos plugins sincronizados: o `name` do plugin.json, ou a pasta sem o sufixo `~...`."""
     nomes = set()
-    for b in subpastas(os.path.join(raiz, ".claude", "plugins", "synced")):
-        for p in subpastas(b.path):
+    for b in subpastas(lim, os.path.join(raiz, ".claude", "plugins", "synced")):
+        for p in subpastas(lim, b.path):
             if lim.estourou():
                 return sorted(nomes)
             nome = re.sub(r"~.*$", "", p.name)
@@ -188,9 +189,7 @@ def transcripts_recentes(lim, raiz, agora):
     vistos = [0]
 
     def jsonl(pasta):
-        for e in entradas(pasta):
-            if lim.estourou():
-                return
+        for e in entradas(lim, pasta):
             try:
                 if e.name.endswith(".jsonl") and e.is_file(follow_symlinks=False):
                     m = e.stat(follow_symlinks=False).st_mtime
@@ -201,11 +200,11 @@ def transcripts_recentes(lim, raiz, agora):
                 continue
 
     def candidatos():
-        for proj in subpastas(os.path.join(raiz, ".claude", "projects")):
+        for proj in subpastas(lim, os.path.join(raiz, ".claude", "projects")):
             if lim.estourou():
                 return
             yield from jsonl(proj.path)
-            for sessao in subpastas(proj.path):
+            for sessao in subpastas(lim, proj.path):
                 if lim.estourou():
                     return
                 yield from jsonl(os.path.join(sessao.path, "subagents"))
@@ -222,6 +221,7 @@ def linhas_do_transcript(lim, arq):
     with os.fdopen(fd, "rb") as f:
         tamanho = os.fstat(f.fileno()).st_size
         if tamanho > LIMITE_TRANSCRIPT:
+            lim.parcial.append("uma conversa maior que 64 MiB foi lida so pelo fim")
             f.seek(tamanho - LIMITE_TRANSCRIPT)
             while lido < LIMITE_TRANSCRIPT:     # descarta a linha cortada no meio
                 resto = f.readline(LIMITE_LINHA)
@@ -266,10 +266,8 @@ def contar_uso(lim, arquivos, conectores, plugins, agora):
     Claude Code grava no transcript (deferred tools, etc.) nao sao chamadas e inflam a conta."""
     corte = agora - DIAS * 86400
     uso = {"con": {c: 0 for c in conectores}, "plug": {p: 0 for p in plugins},
-           "nat": {f: 0 for f in FERRAMENTAS_PADRAO}, "base": {c: 0 for c in CONECTORES_BASE},
-           "copias": {}, "lidos": 0, "ilegiveis": 0}
+           "nat": {f: 0 for f in FERRAMENTAS_PADRAO}, "lidos": 0, "ilegiveis": 0}
     prefixos_con = [(f"mcp__claude_ai_{normalizar(c)}__", c) for c in conectores]
-    prefixos_base = [(f"mcp__claude_ai_{normalizar(c)}__", c) for c in CONECTORES_BASE]
     prefixos_plug = [(f"mcp__plugin_{normalizar(p)}_", p) for p in plugins]
     for arq in arquivos:
         if lim.estourou():
@@ -287,21 +285,18 @@ def contar_uso(lim, arquivos, conectores, plugins, agora):
                     continue
                 for b in blocos:
                     if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("name"), str):
-                        _contar_chamada(b, uso, prefixos_con, prefixos_base, prefixos_plug, plugins)
+                        _contar_chamada(b, uso, prefixos_con, prefixos_plug, plugins)
             uso["lidos"] += 1
         except (OSError, Pulado):
             uso["ilegiveis"] += 1
     return uso
 
 
-def _contar_chamada(b, uso, prefixos_con, prefixos_base, prefixos_plug, plugins):
+def _contar_chamada(b, uso, prefixos_con, prefixos_plug, plugins):
     nome = b["name"]
     if nome in uso["nat"]:
         uso["nat"][nome] += 1
     elif nome.startswith("mcp__claude_ai_"):
-        for pref, c in prefixos_base:
-            if nome.startswith(pref):
-                uso["base"][c] += 1
         for pref, c in prefixos_con:
             if nome.startswith(pref):
                 uso["con"][c] += 1
@@ -311,12 +306,7 @@ def _contar_chamada(b, uso, prefixos_con, prefixos_base, prefixos_plug, plugins)
         # todos os candidatos recebem o credito, para nenhum plugin usado sair da sugestao.
         for pref, p in prefixos_plug:
             if nome.startswith(pref):
-                servidor = nome[len(pref):].split("__")[0].lower().replace("_", "-")
-                if servidor in SERVIDORES_COPIA:
-                    uso["copias"].setdefault(p, {})
-                    uso["copias"][p][servidor] = uso["copias"][p].get(servidor, 0) + 1
-                else:
-                    uso["plug"][p] += 1
+                uso["plug"][p] += 1
     elif nome == "Skill":
         entrada = b.get("input")
         skill = entrada.get("skill") if isinstance(entrada, dict) else None
@@ -326,26 +316,8 @@ def _contar_chamada(b, uso, prefixos_con, prefixos_base, prefixos_plug, plugins)
                     uso["plug"][p] += 1
 
 
-def uso_dos_plugins(uso):
-    """Uso por plugin. Chamada a copia de Gmail/Drive/Agenda so e descontada se o conector equivalente do
-    claude.ai teve chamada real na janela; senao o plugin e o acesso que o agente usa e conta como usado."""
-    r = dict(uso["plug"])
-    descontadas = 0
-    for p, m in uso["copias"].items():
-        for servidor, n in m.items():
-            if uso["base"].get(SERVIDORES_COPIA[servidor], 0) > 0:
-                descontadas += n
-            else:
-                r[p] += n
-    return r, descontadas
-
-
-def proposta(conectores, uso_con, uso_plug, uso_nat, indeterminado):
-    """O que o relatorio entrega: conectores e plugins que FICAM e ferramentas a desligar. Com o uso indeterminado
-    (leitura incompleta) nada e sugerido para sair, so o que sai sempre."""
-    if indeterminado:
-        return {"conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if c not in CONECTORES_BASE],
-                "pluginsSincronizados": list(uso_plug), "ferramentasDesligadas": list(SEMPRE_DESLIGADAS)}
+def proposta(conectores, uso_con, uso_plug, uso_nat):
+    """O que o relatorio entrega: conectores e plugins que FICAM e ferramentas a desligar."""
     return {
         "conectoresClaudeAi": CONECTORES_BASE + [c for c in conectores if uso_con.get(c) and c not in CONECTORES_BASE],
         "pluginsSincronizados": [p for p, n in uso_plug.items() if n],
@@ -371,17 +343,22 @@ def relatorio(raiz, slug):
     plugins = plugins_sincronizados(lim, raiz)
     arquivos, truncou = transcripts_recentes(lim, raiz, agora)
     uso = contar_uso(lim, arquivos, conectores, plugins, agora)
-    uso_plug, descontadas = uso_dos_plugins(uso)
-    indeterminado = lim.estourou()
-    prop = proposta(conectores, uso["con"], uso_plug, uso["nat"], indeterminado)
+    uso_plug = uso["plug"]
+    motivos = list(lim.parcial)
+    if lim.motivo:
+        motivos.append(TEXTO_LIMITE[lim.motivo])
+    if uso["ilegiveis"]:
+        motivos.append(f"{uso['ilegiveis']} arquivo(s) de conversa nao puderam ser lidos")
+    if truncou:
+        motivos.append(f"ha mais de {MAX_TRANSCRIPTS} conversas na janela e a conta cobriu so as mais novas")
     p = print
     p(f"Uso dos ultimos {DIAS} dias ({uso['lidos']} conversa(s) lida(s)).")
-    if uso["ilegiveis"]:
-        p(f"Aviso: {uso['ilegiveis']} arquivo(s) de conversa nao puderam ser lidos e ficaram de fora da conta.")
-    if truncou:
-        p(f"Aviso: ha mais de {MAX_TRANSCRIPTS} conversas na janela; a conta cobre as {MAX_TRANSCRIPTS} mais novas.")
-    if lim.motivo:
-        p(f"Aviso: {TEXTO_LIMITE[lim.motivo]}; o uso ficou INDETERMINADO e por isso nao sugiro tirar nada (so o que sai sempre).")
+    if motivos:
+        p("uso indeterminado: manter a configuracao atual.")
+        for m in sorted(set(motivos)):
+            p(f"  motivo: {m}")
+        return 0
+    prop = proposta(conectores, uso["con"], uso_plug, uso["nat"])
     p("")
     p(f"Conectores do claude.ai que o agente ja conectou ({len(conectores)}):")
     if estado != "ok":
@@ -394,8 +371,6 @@ def relatorio(raiz, slug):
         p(f"  {pl:<44} {uso_plug[pl]:>5} chamada(s)  {'fica' if pl in prop['pluginsSincronizados'] else 'sai'}")
     if not plugins:
         p("  (nenhum)")
-    if descontadas:
-        p(f"  ({descontadas} chamada(s) a copias de Gmail/Drive/Agenda, que o agente tambem usou pelo conector do claude.ai; nao contam como uso do plugin)")
     p("")
     p("Ferramentas nativas grandes que costumam nao ser usadas:")
     for f in FERRAMENTAS_PADRAO:
@@ -436,6 +411,9 @@ def lista_da_opcao(opcao, texto):
         if opcao == "ferramentas" and not NOME_FERRAMENTA.fullmatch(n):
             raise Falha(f"o nome {json.dumps(n, ensure_ascii=True)} de --ferramentas nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
                         "use so letras, como Artifact,ScheduleWakeup, separados por virgula; \"*\" nao vale aqui")
+    if "*" in nomes and len(nomes) > 1:
+        raise Falha(f"--{opcao} mistura \"*\" com outros nomes; nada foi gravado.",
+                    "use \"*\" sozinho (libera tudo) ou so a lista de nomes")
     if len(set(nomes)) != len(nomes):
         raise Falha(f"--{opcao} repete um nome; nada foi gravado.", "escreva cada nome uma vez")
     return nomes
@@ -462,13 +440,12 @@ def abrir_trava(casa):
 
 
 def gravar(casa, arq_runner, novas, ensaio):
-    """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve (antes, copia)."""
-    carimbo = datetime.now().strftime("%Y%m%d-%H%M%S")
+    """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes."""
     if ensaio:
-        print(f"[ensaio] copiaria {arq_runner} para {arq_runner}.bak-{carimbo}-<sufixo> e gravaria {', '.join(novas)} em {arq_runner}.")
-        return {}, None
+        print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
+        return {}
     trava = abrir_trava(casa)
-    tmp = bak = None
+    tmp = None
     try:
         try:
             fd = os.open(str(arq_runner), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -492,13 +469,6 @@ def gravar(casa, arq_runner, novas, ensaio):
             cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
         texto = json.dumps(runner, indent=2, ensure_ascii=False) + "\n"
         modo = st.st_mode & 0o7777
-        bak = f"{arq_runner}.bak-{carimbo}-{secrets.token_hex(4)}"
-        fd_bak = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        with os.fdopen(fd_bak, "wb") as fb:
-            fb.write(original)
-            fb.flush()
-            os.fchmod(fb.fileno(), modo)
-            os.fchown(fb.fileno(), st.st_uid, st.st_gid)
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "w", encoding="utf-8") as ft:
             ft.write(texto)
@@ -516,7 +486,7 @@ def gravar(casa, arq_runner, novas, ensaio):
             except OSError:
                 pass
         os.close(trava)
-    return antes, Path(bak)
+    return antes
 
 
 def host(a):
@@ -540,12 +510,12 @@ def host(a):
         print(f"Para gravar: dgclaw agente sessao-leve {a.slug} [--conectores A,B] [--plugins A,B] [--ferramentas A,B]")
         print("Grava so as listas que voce der (use \"\" para lista vazia). Vale na proxima sessao do agente.")
         return 0
-    antes, bak = gravar(casa, arq_runner, novas, a.ensaio)
+    antes = gravar(casa, arq_runner, novas, a.ensaio)
     for k, v in novas.items():
         print(f"{k}: antes {json.dumps(antes.get(k), ensure_ascii=False) if k in antes and antes[k] is not None else '(nao definida)'}"
               f" -> depois {json.dumps(v, ensure_ascii=False)}")
-    if bak:
-        print(f"Gravei em {arq_runner} (copia do que havia: {bak}).")
+    if not a.ensaio:
+        print(f"Gravei em {arq_runner}.")
     print(f"Nada foi reiniciado. Quando o agente estiver ocioso, reinicie para valer: dgclaw agente reiniciar {a.slug}")
     return 0
 

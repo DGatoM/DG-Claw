@@ -18,8 +18,8 @@ lidos por `cat` pelo mesmo motivo. O agente também passa a saber que conectores
 algumas ferramentas nativas podem estar desligados nele, e que o Admin libera. Do lado do runner e do Admin: o comando
 `dgclaw agente sessao-leve <agente>` mostra as três listas que o agente tem no `runner.json` (`conectoresClaudeAi`,
 `pluginsSincronizados` e `ferramentasDesligadas`) e, com `--conectores`, `--plugins` e `--ferramentas`, grava exatamente
-as listas que o dono disser, com cópia `.bak`. O Admin não lê a casa do agente: o relatório de uso dos últimos 30 dias é
-o próprio agente quem gera, dentro do container, e ele mostra as três listas que sugere. Um agente novo nasce com Gmail, Google Calendar
+as listas que o dono disser, mostrando antes e depois. O Admin não lê a casa do agente: o relatório de uso dos últimos 30 dias é
+o próprio agente quem gera, dentro do container, e ele mostra as três listas que sugere (se não conseguir ler todo o histórico, diz "uso indeterminado: manter a configuração atual" e não sugere nada). Um agente novo nasce com Gmail, Google Calendar
 e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
 mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
 resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`). Por fim, a reflexão
