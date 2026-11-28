@@ -7,6 +7,34 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Sessão do agente mais leve: instruções enxutas, ferramentas desligadas por agente e manutenção noturna.** A sessão do
+agente voltava muito pesada da compactação, porque o que é carregado sempre (identidade, `CLAUDE.md`, `MEMORY.md` e
+working-memory) passava de 70 mil caracteres, com a mesma regra repetida em mais de um arquivo. As instruções de
+plataforma (`templates/ambiente/agente.md`), as do workspace (`CLAUDE.md` e `AGENTS.md`, geradas da mesma fonte) e o
+`AGENT.md` de um agente novo ficaram só com a regra e uma linha de índice por tema, e o passo a passo foi para
+`docs/AGENTE-REFERENCIA.md` (o agente lê a seção de que precisa com `cat`, porque arquivo aberto pela ferramenta Read
+volta inteiro depois de cada compactação e a saída do terminal não volta). Os pokes e as docs de consulta passam a ser
+lidos por `cat` pelo mesmo motivo. O agente também passa a saber que conectores do claude.ai, plugins sincronizados e
+algumas ferramentas nativas podem estar desligados nele, e que o Admin libera. Do lado do runner e do Admin: o comando
+`dgclaw agente sessao-leve <agente>` mostra o que o agente usou nos últimos 30 dias e propõe desligar o resto
+(`--aplicar` grava `conectoresClaudeAi`, `pluginsSincronizados` e `ferramentasDesligadas` no `runner.json`, com cópia
+`.bak`), o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação ganhou um
+resumo objetivo e o tamanho da working-memory tem teto configurável (`DGCLAW_WM_MAX_BYTES`). Por fim, a reflexão
+noturna mede o tamanho de `CLAUDE.md` (ou `AGENTS.md`), `MEMORY.md` e `AGENT.md` e grava a linha no log; passando do
+teto (`DGCLAW_INSTRUCOES_TETO_BYTES`, padrão 30000 bytes), faz uma cópia datada em
+`.dgclaw/backup-instrucoes/` (as 14 mais novas ficam) e pede ao agente que reorganize seguindo
+`docs/MANUTENCAO-DAS-INSTRUCOES.md`. A guarda do `MEMORY.md` aceita o encolhimento quando o detalhe foi para
+`referencias/*.md`.
+
+### Como atualizar (sessão do agente mais leve)
+
+Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia depende de uma escolha sua: quais
+conectores e ferramentas cada agente realmente usa. Depois de atualizar, peça ao Admin o relatório
+`dgclaw agente sessao-leve <agente>` de cada agente e, se concordar com a proposta, peça a aplicação e o reinício
+do agente quando ele estiver parado. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+`AGENT.md`) não são substituídas pela atualização. A reflexão noturna passa a reorganizá-las, sempre com cópia de
+segurança datada, quando elas passarem do teto de tamanho.
+
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
 agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe
 o mesmo teto, a RAM da VPS menos a reserva do sistema, só como proteção: ninguém fica com uma fatia fixa, e os agentes

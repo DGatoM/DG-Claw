@@ -30,9 +30,9 @@ Salvaguardas:
 
 Threshold (DGCLAW_COMPACT_THRESHOLD) aceita:
   - fracao 0<f<=1   -> fracao do limite do modelo (DGCLAW_CONTEXT_LIMIT, default 200000).
-                       Ex.: 0.70 -> compacta a 70% do limite.
+                       Ex.: 0.75 -> compacta a 75% do limite (150 mil de 200 mil).
   - numero > 1      -> teto absoluto em tokens. Ex.: 400000.
-  Default: 0.70 (= 70% do limite).
+  Default: 0.75 (= 75% do limite).
 
 Modos (DGCLAW_COMPACT_MODE):
   inject   (default) injeta "/compact" na sessao viva via _lib/inject (bunker/TIOCSTI/tmux).
@@ -67,7 +67,7 @@ Env:
                                  <ws>/working-memory.md ou <ws>/persona/working-memory.md.
   DGCLAW_CARRYOVER_THREAD_N    (modo restart) nº de msgs da thread no carry-over. Default 14.
   DGCLAW_SESSION_DIR           dir dos transcripts .jsonl (default ~/.claude/projects/<enc>).
-  DGCLAW_COMPACT_THRESHOLD     fracao (<=1) ou tokens absolutos (>1). Default 0.70.
+  DGCLAW_COMPACT_THRESHOLD     fracao (<=1) ou tokens absolutos (>1). Default 0.75.
   DGCLAW_CONTEXT_LIMIT         limite de contexto do modelo, p/ fracao. Default 200000.
   DGCLAW_COMPACT_COOLDOWN_MIN  minutos de cooldown pos-compact. Default 20.
   DGCLAW_COMPACT_IDLE_SEC      quietude minima do transcript p/ considerar ocioso. Default 45.

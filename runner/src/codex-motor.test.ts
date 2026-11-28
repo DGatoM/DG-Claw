@@ -124,6 +124,17 @@ test("identidade: texto em -c developer_instructions=<JSON>, nunca base_instruct
   assert.equal(args.join("\n").includes("model_instructions_file"), false);
 });
 
+test("compactação: o Codex recebe o resumo objetivo por -c compact_prompt=<JSON>", async () => {
+  const ctx = ctxCodex();
+  await motorCodex.preparar(ctx);
+  const args = motorCodex.argsNova(ctx);
+  const i = args.findIndex((a: string) => a.startsWith("compact_prompt="));
+  assert.ok(i > 0 && args[i - 1] === "-c");
+  const texto = JSON.parse(args[i].slice("compact_prompt=".length));
+  assert.match(texto, /resumo objetivo/);
+  assert.match(texto, /pedidos do dono/);
+});
+
 test("identidade acima de 120 000 bytes: errored com motivo, e nunca trunca em silêncio", async () => {
   const dentro = ctxCodex({ identidade: { arquivo: "/h/ok.md", texto: "a".repeat(100_000) } });
   await motorCodex.preparar(dentro);

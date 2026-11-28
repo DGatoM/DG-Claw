@@ -19,6 +19,7 @@ import { instalarHooksNoCodex } from "./codex-hooks.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
+import { lerResumoDeCompactacao } from "../sessao/sessao-leve.js";
 
 /** Um argumento de linha de comando no Linux aceita no máximo 128 KB (MAX_ARG_STRLEN). */
 const LIMITE_DA_IDENTIDADE_BYTES = 120_000;
@@ -282,6 +283,10 @@ export const motorCodex: Motor = {
       }
       ctx.extrasDoMotor.push("-c", `developer_instructions=${valor}`);
     }
+
+    // O mesmo pedido de resumo objetivo que o Claude recebe pelo hook PreCompact (paridade de motores).
+    const resumo = lerResumoDeCompactacao(ctx.a("spawn"));
+    if (resumo) ctx.extrasDoMotor.push("-c", `compact_prompt=${JSON.stringify(resumo)}`);
 
     fs.mkdirSync(ctx.pastaDeHooks, { recursive: true });
     const handler = path.join(ctx.pastaDeHooks, "runner-codex-notify.mjs");

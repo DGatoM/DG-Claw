@@ -187,7 +187,7 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     sozinha e a gente avisa em vez de fingir que deu certo."""
     if not path:
         return 1
-    texto = envelope_poke(f"[retomada-poscompact] leia {path} e execute", transcript, workspace)
+    texto = envelope_poke(f"[retomada-poscompact] rode cat {path} no terminal e execute o que ele pede (sem terminal, abra o arquivo)", transcript, workspace)
     rc = inject_text(slug, channel, texto, dry_run)
     if rc == 0:
         log("poke de retomada despachado pela injecao do plugin")

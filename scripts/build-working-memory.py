@@ -49,7 +49,7 @@ NADA SE PERDE
     (com data e de qual secao saiu), que a busca em conversas indexa. Antes, o corte jogava
     o texto fora.
 
-TETO DE TAMANHO: 9000 bytes (antes 6500)
+TETO DE TAMANHO: 9000 bytes (antes 6500); ajustavel por DGCLAW_WM_MAX_BYTES (inteiro >= 3000)
   As quatro secoes novas tem teto proprio (somam no maximo ~5,6 KB, tipicamente ~2,5 KB).
   O arquivo entra no contexto no inicio da sessao e depois de cada compactacao, nao a cada
   mensagem, e fica em cache; 9 KB sao ~2.300 tokens. Subir o teto foi o preco de as quatro
@@ -104,7 +104,8 @@ except ImportError:  # python < 3.9
     ZoneInfo = None  # type: ignore
 
 BRT = timezone(timedelta(hours=-3))
-MAX_BYTES = 9000
+MAX_BYTES_PADRAO = 9000
+MAX_BYTES_MINIMO = 3000
 DIAS_PT = ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"]
 
 # Teto de cada secao curada. Passou, o que sobra vai pro transbordo (nao some).
@@ -161,6 +162,26 @@ def log(msg):
             f.write(f"[{agora().strftime('%F %T')}] {msg.rstrip()}\n")
     except OSError as e:
         sys.stderr.write(f"working-memory: nao consegui escrever no log {LOG_FILE}: {e}\n")
+
+
+def _max_bytes():
+    """Teto da working-memory, ajustavel por DGCLAW_WM_MAX_BYTES. Valor invalido nao derruba o
+    batimento: loga o motivo e fica com o padrao."""
+    bruto = env("DGCLAW_WM_MAX_BYTES")
+    if not bruto:
+        return MAX_BYTES_PADRAO
+    try:
+        valor = int(bruto.strip())
+    except ValueError:
+        valor = None
+    if valor is None or valor < MAX_BYTES_MINIMO:
+        log(f"working-memory: DGCLAW_WM_MAX_BYTES='{bruto}' invalido (precisa ser um numero inteiro "
+            f"de pelo menos {MAX_BYTES_MINIMO}); usando o padrao de {MAX_BYTES_PADRAO} bytes.")
+        return MAX_BYTES_PADRAO
+    return valor
+
+
+MAX_BYTES = _max_bytes()
 
 
 def _do(nome):

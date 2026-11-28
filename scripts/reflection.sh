@@ -59,6 +59,36 @@ DOW=$(date -d "$TODAY" '+%d' 2>/dev/null || date '+%d')
 . "$PLUGIN/scripts/_lib/restricoes-rotina.sh"
 restricoes_conferir_rotina "reflexao ${TODAY}" "$LOG" || exit 1
 
+# ─── tamanho das instrucoes que entram em toda sessao (mede e registra, toda noite) ──
+# Sao os arquivos que o dono e o agente editam e que o motor atual carrega sempre: com o Claude, CLAUDE.md,
+# MEMORY.md e AGENT.md; com o Codex, AGENTS.md, MEMORY.md e AGENT.md. Passando do teto, mais abaixo a
+# reflexao ganha o pedido de reorganizar (docs/MANUTENCAO-DAS-INSTRUCOES.md), com copia de seguranca antes.
+# Link simbolico fica de fora: copiar ou medir o destino de um link poderia sair do workspace.
+INSTR_TETO_PADRAO=30000
+INSTR_TETO="${DGCLAW_INSTRUCOES_TETO_BYTES:-$INSTR_TETO_PADRAO}"
+if ! [[ "$INSTR_TETO" =~ ^[0-9]+$ ]] || [ "$INSTR_TETO" -le 0 ]; then
+    echo "[$(date '+%F %T')] instrucoes: DGCLAW_INSTRUCOES_TETO_BYTES='${DGCLAW_INSTRUCOES_TETO_BYTES}' nao e um numero inteiro maior que zero; uso o teto padrao de ${INSTR_TETO_PADRAO} bytes" >> "$LOG"
+    INSTR_TETO="$INSTR_TETO_PADRAO"
+fi
+if [ "${DGCLAW_PROVEDOR:-claude}" = "codex" ]; then INSTR_ARQS=(AGENTS.md MEMORY.md AGENT.md); else INSTR_ARQS=(CLAUDE.md MEMORY.md AGENT.md); fi
+INSTR_TOTAL=0
+INSTR_DETALHE=""
+INSTR_DETALHE_KB=""
+for _a in "${INSTR_ARQS[@]}"; do
+    _f="$DGCLAW_WORKSPACE/$_a"
+    _b=0
+    if [ -L "$_f" ]; then
+        echo "[$(date '+%F %T')] instrucoes: $_a e um link simbolico; nao conto nem copio" >> "$LOG"
+    elif [ -f "$_f" ]; then
+        _b="$(wc -c < "$_f" 2>/dev/null | tr -d ' ')"
+        [[ "$_b" =~ ^[0-9]+$ ]] || { echo "[$(date '+%F %T')] instrucoes: nao consegui medir $_f; conto 0" >> "$LOG"; _b=0; }
+    fi
+    INSTR_TOTAL=$((INSTR_TOTAL + _b))
+    INSTR_DETALHE="${INSTR_DETALHE}${INSTR_DETALHE:+ }${_a}=${_b}"
+    INSTR_DETALHE_KB="${INSTR_DETALHE_KB}${INSTR_DETALHE_KB:+, }${_a} $(awk -v b="$_b" 'BEGIN{printf "%.1f", b/1024}' | tr . ,) KB"
+done
+echo "[$(date '+%F %T')] instrucoes: ${INSTR_DETALHE} total=${INSTR_TOTAL} bytes (teto ${INSTR_TETO})" >> "$LOG"
+
 # ─── eco do passado (Module 4): memory_search sobre a working-memory de hoje ────
 # Antes de montar o poke, deixa a busca semantica detectar "ecos" do passado no que a
 # persona viveu hoje. Se bater algo, anexa um bloco "Eco do passado: ..." no prompt da
@@ -325,6 +355,66 @@ ${n}. ${linha}"
     done < <(find "$EXT_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)  # a pasta pode sumir entre o teste acima e a leitura: sem ela, nao ha extensoes
 fi
 
+# ─── instrucoes acima do teto: copia de seguranca datada e pedido de reorganizacao ─────────────
+# Nunca move nem apaga nada do dono: a copia fica em .dgclaw/backup-instrucoes/AAAA-MM-DD-HHMMSS (700, mesmo dono
+# do workspace), as 14 mais novas ficam, e a propria persona reorganiza seguindo a doc. Sem copia, sem pedido:
+# reorganizar sem rede de seguranca e pior que deixar a manutencao para a proxima noite.
+# Na re-injecao do verificador (DGCLAW_REFLECT_DATE preenchida) vale a copia do primeiro disparo do dia.
+INSTR_BLOCK=""
+if [ "$INSTR_TOTAL" -gt "$INSTR_TETO" ]; then
+    BKP_RAIZ="$DGCLAW_WORKSPACE/.dgclaw/backup-instrucoes"
+    BKP_DIR=""
+    if [ -n "${DGCLAW_REFLECT_DATE:-}" ]; then
+        for _d in "$BKP_RAIZ/${TODAY}"-??????; do
+            [ -d "$_d" ] && [ ! -L "$_d" ] && BKP_DIR="$_d"
+        done
+    fi
+    BKP_OK=1
+    if [ -z "$BKP_DIR" ]; then
+        BKP_DIR="$BKP_RAIZ/${TODAY}-$(date '+%H%M%S')"
+        if ! (umask 077; mkdir -p "$BKP_DIR") 2>>"$LOG"; then
+            echo "[$(date '+%F %T')] instrucoes: NAO consegui criar $BKP_DIR; sem copia de seguranca nao peco a reorganizacao" >> "$LOG"
+            BKP_OK=0
+        else
+            chmod 700 "$BKP_RAIZ" "$BKP_DIR" 2>>"$LOG"
+            for _a in CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md; do
+                _f="$DGCLAW_WORKSPACE/$_a"
+                if [ -L "$_f" ] || [ ! -f "$_f" ]; then continue; fi
+                if ! cp -p -- "$_f" "$BKP_DIR/$_a" 2>>"$LOG"; then
+                    echo "[$(date '+%F %T')] instrucoes: NAO consegui copiar $_f para $BKP_DIR; sem copia completa nao peco a reorganizacao" >> "$LOG"
+                    BKP_OK=0
+                    break
+                fi
+                chmod 600 "$BKP_DIR/$_a" 2>>"$LOG"
+            done
+            # Mesmo dono do workspace: o agente roda sem root e precisa abrir a copia se quiser conferir.
+            chown -R --reference="$DGCLAW_WORKSPACE" "$BKP_RAIZ" 2>>"$LOG" \
+                || echo "[$(date '+%F %T')] instrucoes: nao consegui acertar o dono de $BKP_RAIZ (siga com o dono atual)" >> "$LOG"
+        fi
+    fi
+    if [ "$BKP_OK" = 1 ]; then
+        # Rotacao: so pastas deste diretorio com nome no formato da data; as 14 mais novas ficam.
+        _antigas=()
+        for _d in "$BKP_RAIZ"/????-??-??-??????; do
+            [ -d "$_d" ] && [ ! -L "$_d" ] && [[ "$(basename "$_d")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] && _antigas+=("$_d")
+        done
+        _n=${#_antigas[@]}
+        if [ "$_n" -gt 14 ]; then
+            for _d in "${_antigas[@]:0:$((_n - 14))}"; do
+                rm -rf -- "$_d" 2>>"$LOG" || echo "[$(date '+%F %T')] instrucoes: nao consegui apagar a copia antiga $_d" >> "$LOG"
+            done
+        fi
+        INSTR_KB_TOTAL="$(awk -v b="$INSTR_TOTAL" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
+        INSTR_KB_TETO="$(awk -v b="$INSTR_TETO" 'BEGIN{printf "%.1f", b/1024}' | tr . ,)"
+        INSTR_BLOCK="
+
+## Manutencao das instrucoes
+
+Seus arquivos de instrucao somam ${INSTR_KB_TOTAL} KB (${INSTR_DETALHE_KB}), acima do teto de ${INSTR_KB_TETO} KB. Copia de seguranca em ${BKP_DIR}. Siga: cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md. No diario de hoje registre a linha \"Instrucoes: ${INSTR_KB_TOTAL} KB -> <novo total> KB\"."
+        echo "[$(date '+%F %T')] instrucoes: ${INSTR_TOTAL} bytes acima do teto de ${INSTR_TETO}; copia em ${BKP_DIR} e pedido de reorganizacao no prompt" >> "$LOG"
+    fi
+fi
+
 # ─── prep deterministico: monta o prompt de reflexao (sem chamar claude) ───────
 DONO="${DGCLAW_OWNER:-o dono}"
 PROMPT="Voce e ${NAME}. E noite, hora da sua REFLEXAO do dia ${TODAY}.${RECALL_BLOCK}${CONVERSA_BLOCK}
@@ -393,7 +483,7 @@ Faca, na ordem:
       candidata: tarefa de um passo, coisa que uma rotina ja faz, pedido que nao vai voltar.
 9. Se hoje voce usou uma skill sua e ele corrigiu alguma coisa no resultado, confira se a
    skill ja foi melhorada; se nao foi, deixe em 'Quero Falar...' a linha
-   '- Melhorar a skill <nome>: <o que ele corrigiu>'.${EXT_BLOCK}
+   '- Melhorar a skill <nome>: <o que ele corrigiu>'.${EXT_BLOCK}${INSTR_BLOCK}
 
 O combinado: na duvida, preserve. Nunca invente fato que nao esta escrito.
 No fim, escreva UMA linha de resumo do que mudou (apenas texto; nao mande pro canal)."

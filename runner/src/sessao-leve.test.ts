@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { lerTexto, prepararAmbiente } from "./apoio-teste.js";
+
+const amb = prepararAmbiente("sessao-leve");
+const { Sessao } = await import("./sessao.js");
+const { escreverSettings } = await import("./sessao/configuracao.js");
+
+const CONHECIDOS = ["claude.ai Gmail", "claude.ai Google Drive", "claude.ai Adobe for creativity", "claude.ai Google Calendar"];
+const arquivoClaudeJson = path.join(amb.claudeDir, ".claude.json");
+
+function gravarPlugin(bucket: string, pasta: string, nome?: string): void {
+  const dir = path.join(amb.claudeDir, "plugins", "synced", bucket, pasta);
+  fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+  if (nome) fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: nome }));
+}
+
+let n = 0;
+/** Escreve o settings de uma sessão com a config dada e devolve o JSON gravado. */
+function settingsCom(config: Record<string, unknown>): any {
+  n += 1;
+  const id = `leve-${n}`;
+  const pasta = path.join(amb.estado, id);
+  fs.mkdirSync(pasta, { recursive: true });
+  const s = new Sessao(
+    { id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions", ...config } as never },
+    4300,
+    { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta } as never,
+  );
+  const arquivo = escreverSettings(s, "ab".repeat(32));
+  assert.ok(arquivo, "o settings é escrito");
+  return JSON.parse(fs.readFileSync(arquivo!, "utf8"));
+}
+
+fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: CONHECIDOS }));
+gravarPlugin("bucket-a", "brand-voice", "brand-voice");
+gravarPlugin("bucket-a", "design~g2", "design"); // sem plugin.json de nome: vale a pasta sem o sufixo
+gravarPlugin("bucket-b", "legal~g2");
+fs.mkdirSync(path.join(amb.claudeDir, "plugins", "synced", "bucket-b", "solto", ".claude-plugin"), { recursive: true });
+fs.writeFileSync(path.join(amb.claudeDir, "plugins", "synced", "bucket-b", "solto", ".claude-plugin", "plugin.json"), "{quebrado");
+
+test("sem as três chaves o settings não ganha nada de novo", () => {
+  const st = settingsCom({});
+  for (const k of ["deniedMcpServers", "disableClaudeAiConnectors", "enabledPlugins", "enableArtifact", "permissions"]) {
+    assert.equal(st[k], undefined, k);
+  }
+});
+
+test("conectoresClaudeAi: bloqueia só os conhecidos que não estão na lista", () => {
+  const st = settingsCom({ conectoresClaudeAi: ["Gmail", "Google Drive", "Google Calendar", "Nunca Conectado"] });
+  assert.deepEqual(st.deniedMcpServers, [{ serverName: "claude.ai Adobe for creativity" }]);
+  assert.equal(st.disableClaudeAiConnectors, undefined);
+});
+
+test('conectoresClaudeAi ["*"] libera todos', () => {
+  const st = settingsCom({ conectoresClaudeAi: ["*"] });
+  assert.equal(st.deniedMcpServers, undefined);
+  assert.equal(st.disableClaudeAiConnectors, undefined);
+});
+
+test("conectoresClaudeAi [] bloqueia todos os conhecidos e liga disableClaudeAiConnectors", () => {
+  const st = settingsCom({ conectoresClaudeAi: [] });
+  assert.deepEqual(st.deniedMcpServers.map((x: any) => x.serverName), CONHECIDOS);
+  assert.equal(st.disableClaudeAiConnectors, true);
+});
+
+test("conectoresClaudeAi com valor que não é lista: avisa e não bloqueia nada", () => {
+  const st = settingsCom({ conectoresClaudeAi: "Gmail" });
+  assert.equal(st.deniedMcpServers, undefined);
+  assert.match(lerTexto(amb.logDoRunner), /conectoresClaudeAi precisa ser uma lista de textos/);
+});
+
+test("pluginsSincronizados: desliga só os @synced que não estão na lista (nome do plugin.json ou da pasta sem ~)", () => {
+  const st = settingsCom({ pluginsSincronizados: ["design"] });
+  assert.deepEqual(st.enabledPlugins, { "brand-voice@synced": false, "legal@synced": false, "solto@synced": false });
+  assert.match(lerTexto(amb.logDoRunner), /plugin\.json ilegível/);
+});
+
+test('pluginsSincronizados ["*"] libera todos; lista que cobre todos não grava nada', () => {
+  assert.equal(settingsCom({ pluginsSincronizados: ["*"] }).enabledPlugins, undefined);
+  assert.equal(settingsCom({ pluginsSincronizados: ["brand-voice", "design", "legal", "solto"] }).enabledPlugins, undefined);
+});
+
+test("ferramentasDesligadas: nome puro vai para permissions.deny, junto do denyTools; Artifact liga enableArtifact=false", () => {
+  const st = settingsCom({ denyTools: ["Bash(rm:*)"], ferramentasDesligadas: ["Artifact", "ReportFindings", "ReportFindings"] });
+  assert.deepEqual(st.permissions.deny, ["Bash(rm:*)", "Artifact", "ReportFindings"]);
+  assert.equal(st.enableArtifact, false);
+  const sem = settingsCom({ ferramentasDesligadas: ["SendFeedback"] });
+  assert.deepEqual(sem.permissions.deny, ["SendFeedback"]);
+  assert.equal(sem.enableArtifact, undefined);
+});
+
+test("ferramentasDesligadas: nome inválido vai para o log e é ignorado", () => {
+  const st = settingsCom({ ferramentasDesligadas: ["Bash(rm:*)", "mcp__x__y", "ScheduleWakeup"] });
+  assert.deepEqual(st.permissions.deny, ["ScheduleWakeup"]);
+  const log = lerTexto(amb.logDoRunner);
+  assert.match(log, /"Bash\(rm:\*\)" não é um nome puro de ferramenta/);
+  assert.match(log, /"mcp__x__y" não é um nome puro de ferramenta/);
+});
+
+test(".claude.json ausente ou ilegível: avisa com a causa e não bloqueia conector nenhum", () => {
+  const guardado = fs.readFileSync(arquivoClaudeJson, "utf8");
+  try {
+    fs.rmSync(arquivoClaudeJson);
+    let st = settingsCom({ conectoresClaudeAi: [] });
+    assert.equal(st.deniedMcpServers, undefined);
+    assert.equal(st.disableClaudeAiConnectors, undefined);
+    assert.match(lerTexto(amb.logDoRunner), /não consegui ler .*\.claude\.json: .*ENOENT/);
+    fs.writeFileSync(arquivoClaudeJson, "{nao e json");
+    st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+    assert.equal(st.deniedMcpServers, undefined);
+  } finally {
+    fs.writeFileSync(arquivoClaudeJson, guardado);
+  }
+});
+
+test("PreCompact: segundo hook faz cat do resumo objetivo copiado para a pasta de hooks", () => {
+  const st = settingsCom({});
+  const hooks = st.hooks.PreCompact[0].hooks;
+  assert.equal(hooks.length, 2);
+  assert.match(hooks[0].command, /runner-hook\.mjs.* --event PreCompact/);
+  assert.match(hooks[1].command, /^cat ".*runner-hooks\/resumo-compactacao\.txt"$/);
+  assert.equal(hooks[1].timeout, 10);
+  const copia = fs.readFileSync(hooks[1].command.slice(5, -1), "utf8");
+  assert.match(copia, /resumo objetivo/);
+  assert.equal(copia, fs.readFileSync(path.join(process.env.DGCLAW_REPO_RAIZ ?? fileURLToPath(new URL("../..", import.meta.url)), "templates", "resumo-compactacao.txt"), "utf8").trim());
+});

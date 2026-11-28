@@ -148,7 +148,7 @@ fi
 
 NAME="${DGCLAW_NAME:-a assistente}"
 PROMPT="Voce e ${NAME}, num batimento interno (heartbeat). NAO e o dono falando com voce.
-Olhe a working-memory.md, em especial a secao 'Quero Falar com o ${DGCLAW_OWNER:-dono} Sobre'.
+Leia a working-memory.md rodando cat ${WM} no terminal (arquivo aberto por outra ferramenta volta inteiro depois de cada compactacao), em especial a secao 'Quero Falar com o ${DGCLAW_OWNER:-dono} Sobre'.
 Se houver algo REALMENTE digno de avisar o ${DGCLAW_OWNER:-dono} agora (um achado, um recado seu,
 algo que nao pode esperar), mande a mensagem curta e natural pra ele pelo seu canal (texto corrido,
 sem markdown, com no maximo 1-2 emojis) e remova a linha correspondente da working-memory.

@@ -173,6 +173,82 @@ class Conferir(Base):
         self.assertEqual(r.returncode, 0)
 
 
+class Referencias(Base):
+    """Mover detalhe do MEMORY.md para <ws>/referencias/*.md (manutencao das instrucoes) nao e perda."""
+
+    def referencia(self, nome, n_linhas):
+        pasta = self.ws / "referencias"
+        pasta.mkdir(exist_ok=True)
+        (pasta / nome).write_text("\n".join(f"- detalhe {i} movido" for i in range(n_linhas)) + "\n")
+
+    def refs_da_copia(self):
+        copias = [p for p in self.pasta.glob("MEMORY-*.md") if not p.name.endswith("-rejeitada.md")]
+        self.assertEqual(len(copias), 1)
+        return copias[0].with_name(copias[0].name[:-3] + ".refs")
+
+    def test_guardar_registra_o_total_das_referencias(self):
+        self.mem(5)
+        self.referencia("a.md", 7)
+        self.referencia("b.md", 3)
+        (self.ws / "referencias" / "nao-conta.txt").write_text("- x\n")
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        refs = self.refs_da_copia()
+        self.assertEqual(refs.read_text().strip(), "10")
+        self.assertEqual(stat.S_IMODE(refs.stat().st_mode), 0o600)
+
+    def test_sem_pasta_de_referencias_registra_zero(self):
+        self.mem(5)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.assertEqual(self.refs_da_copia().read_text().strip(), "0")
+
+    def test_mover_para_referencias_compensa_o_encolhimento(self):
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(18)                    # 40 entradas para 20 no MEMORY.md: sozinho seria perda de 50%
+        self.referencia("tema.md", 20)  # mas 20 entradas foram para a referencia
+        atual = (self.ws / "MEMORY.md").read_text()
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.ws / "MEMORY.md").read_text(), atual)
+        self.assertFalse(list(self.pasta.glob("*-rejeitada.md")))
+        self.assertFalse(self.notify_out.exists())
+
+    def test_apagar_de_verdade_continua_sendo_perda(self):
+        self.mem(38)
+        self.referencia("velha.md", 5)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(10)                    # 45 entradas (40 + 5) para 17 (12 + 5): perda de 62%
+        r = self.rodar("conferir")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual((self.ws / "MEMORY.md").read_text(), memoria(38))
+        self.assertTrue(self.notify_out.exists())
+
+    def test_referencia_que_ja_existia_nao_mascara_perda(self):
+        self.mem(38)
+        self.referencia("velha.md", 30)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.mem(10)                    # as referencias nao cresceram: 70 para 42 = 40%
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_copia_sem_registro_confere_so_o_memory(self):
+        self.mem(38)
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.refs_da_copia().unlink()   # copia feita por uma versao antiga
+        self.mem(18)
+        self.referencia("tema.md", 20)
+        self.assertEqual(self.rodar("conferir").returncode, 3)
+
+    def test_poda_leva_o_registro_junto(self):
+        self.mem(3)
+        self.pasta.mkdir(parents=True)
+        for d in range(1, 21):
+            (self.pasta / f"MEMORY-2026-09-{d:02d}-2330.md").write_text("x")
+            (self.pasta / f"MEMORY-2026-09-{d:02d}-2330.refs").write_text("0\n")
+        self.assertEqual(self.rodar("guardar").returncode, 0)
+        self.assertFalse((self.pasta / "MEMORY-2026-09-01-2330.refs").exists())
+        self.assertTrue((self.pasta / "MEMORY-2026-09-20-2330.refs").exists())
+
+
 class PokeAck(unittest.TestCase):
     def test_ack_de_reflexao_dispara_a_conferencia(self):
         tmp = Path(tempfile.mkdtemp())

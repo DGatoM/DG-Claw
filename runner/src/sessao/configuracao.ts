@@ -12,6 +12,7 @@ import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { spawn, subir } from "./ciclo.js";
+import { ARQUIVO_RESUMO, ajustesDeSessaoLeve, lerResumoDeCompactacao, pastaDeConfiguracaoDoClaude } from "./sessao-leve.js";
 
 export function montarAmbienteBase(s: Sessao, escolha: Escolha, catalogo: Catalogo): ResultadoDoAmbiente {
   const cfg = s.descritor.config;
@@ -281,6 +282,42 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     const allow = limpar(cfg.allowTools);
     const ask = limpar(cfg.askTools);
     const deny = limpar(cfg.denyTools);
+    if (s.motor.provedor === "claude") {
+      const leve = ajustesDeSessaoLeve(cfg, pastaDeConfiguracaoDoClaude(cfg.envExtra), s.a("sessao-leve"));
+      for (const f of leve.deny) if (!deny.includes(f)) deny.push(f);
+      if (leve.deniedMcpServers) settings.deniedMcpServers = leve.deniedMcpServers;
+      if (leve.disableClaudeAiConnectors) settings.disableClaudeAiConnectors = true;
+      if (leve.enabledPlugins) settings.enabledPlugins = leve.enabledPlugins;
+      if (leve.enableArtifact === false) settings.enableArtifact = false;
+      if (leve.deniedMcpServers || leve.enabledPlugins || leve.deny.length) {
+        log.info(
+          s.a("sessao-leve"),
+          `sessão leve: ${leve.deniedMcpServers?.length ?? 0} conector(es) do claude.ai bloqueado(s), ` +
+            `${Object.keys(leve.enabledPlugins ?? {}).length} plugin(s) sincronizado(s) desligado(s), ${leve.deny.length} ferramenta(s) nativa(s) tirada(s)`,
+        );
+      }
+      // O hook só faz cat: o texto fica na pasta de hooks (gravável), e o runner o copia do plugin a cada spawn.
+      // Sem o arquivo no plugin o PreCompact fica só com o hook do runner.
+      const resumo = lerResumoDeCompactacao(s.a("hook"));
+      if (resumo) {
+        const destino = path.join(dir, ARQUIVO_RESUMO);
+        try {
+          const atualResumo = fs.existsSync(destino) ? fs.readFileSync(destino, "utf8") : "";
+          if (atualResumo !== resumo) fs.writeFileSync(destino, resumo, "utf8");
+          (settings.hooks as Record<string, Array<{ hooks: HookCmd[] }>>).PreCompact[0].hooks.push({
+            type: "command",
+            command: `cat "${destino}"`,
+            timeout: HOOK_TIMEOUT_S,
+          });
+        } catch (err) {
+          log.erro(
+            s.a("hook"),
+            `não consegui gravar ${destino}: ${err instanceof Error ? err.message : err}`,
+            `a compactação segue com o resumo padrão do Claude; conferir se ${dir} é gravável e reiniciar o agente`,
+          );
+        }
+      }
+    }
     if (allow.length || ask.length || deny.length) {
       settings.permissions = {
         ...(deny.length ? { deny } : {}),

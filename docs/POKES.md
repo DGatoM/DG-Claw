@@ -14,7 +14,7 @@ Este doc explica **os dois tipos de poke**, **como saber se um poke deu certo** 
 
 | Tipo | O que é | Transporte | Como se confirma que deu certo (recibo) |
 |---|---|---|---|
-| **Poke de texto (NL)** | uma tarefa em linguagem natural (reflexão, heartbeat, proatividade, self-cron) | `inject_session` → keystroke (TIOCSTI default / tmux) de `"leia <pokefile> e execute"` | **ACK explícito**: o assistente roda `poke-ack.sh` no fim (a instrução já vai no pokefile). Rede de segurança opcional: um **artefato** esperado (ex: `memory/<data>.md`) escrito após o envio. |
+| **Poke de texto (NL)** | uma tarefa em linguagem natural (reflexão, heartbeat, proatividade, self-cron) | `inject_session` → keystroke (TIOCSTI default / tmux) de `"rode cat <pokefile> no terminal e execute o que ele pede (sem terminal, abra o arquivo)"` (o `cat` evita que o arquivo, aberto pela ferramenta Read, volte inteiro depois de cada compactação) | **ACK explícito**: o assistente roda `poke-ack.sh` no fim (a instrução já vai no pokefile). Rede de segurança opcional: um **artefato** esperado (ex: `memory/<data>.md`) escrito após o envio. |
 | **Comando de TUI** | um slash-command do Claude Code, ex `/compact` | keystroke de `"/compact"` (NÃO dá pra mandar por mensagem, slash-command não é mensagem) | **marcador no transcript**: `compact_boundary`. O `auto-compact.py` confere sozinho e alerta se não aparecer. |
 
 > **Importante:** não existe transporte "relay" (mensagem real de Telegram que entra na fila do

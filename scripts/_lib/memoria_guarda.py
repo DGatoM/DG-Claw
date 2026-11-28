@@ -16,13 +16,20 @@ o agente pode apagar ou reescrever sem perder memoria nenhuma, e os "---" sao so
 contar isso daria alarme falso. Contar linha de conteudo e simples, nao depende do formato
 exato de cada secao e pega o que importa: texto que existia e sumiu.
 
+REFERENCIAS. Mover detalhe do MEMORY.md para <ws>/referencias/*.md (a manutencao das instrucoes,
+docs/MANUTENCAO-DAS-INSTRUCOES.md) nao e perda de memoria. Por isso `guardar` registra, ao lado da
+copia, quantas entradas as referencias tinham (MEMORY-AAAA-MM-DD-HHMM.refs), e `conferir` compara
+MEMORY.md + referencias antes e depois. Copia sem esse registro (feita por uma versao antiga) e
+conferida so pelo MEMORY.md, como sempre foi.
+
 Subcomandos (todos recebem --ws <workspace>; o MEMORY.md fica em <ws>/MEMORY.md):
   guardar  copia o MEMORY.md para <ws>/memory/.antes-da-consolidacao/MEMORY-AAAA-MM-DD-HHMM.md
            (permissao 600) e mantem so as 14 mais recentes. Sem MEMORY.md (agente novo) avisa
            no stderr e sai 0. Imprime o caminho da copia.
   conferir [--limite 0.25]  compara a copia mais recente ainda nao conferida com o MEMORY.md
-           atual. Perdeu mais que o limite: restaura, guarda a versao rejeitada, avisa o dono
-           e sai com 3. Idempotente (as conferidas ficam em conferidas.txt).
+           atual (somado as referencias, quando a copia as registrou). Perdeu mais que o limite:
+           restaura so o MEMORY.md, guarda a versao rejeitada, avisa o dono e sai com 3.
+           Idempotente (as conferidas ficam em conferidas.txt).
 
 Codigos de saida: 0 ok | 1 erro de leitura/escrita (a mensagem diz o caminho e o motivo)
 | 3 perda acima do limite (memoria restaurada).
@@ -42,6 +49,8 @@ MANTER = 14
 LIMITE_PADRAO = 0.25
 PASTA = "memory/.antes-da-consolidacao"
 CONFERIDAS = "conferidas.txt"
+REFERENCIAS = "referencias"
+SUFIXO_REFS = ".refs"
 _COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
 _SEPARADOR = re.compile(r"^-{3,}$")
 
@@ -76,12 +85,36 @@ def _rejeitadas(pasta):
     return sorted(pasta.glob("MEMORY-*-rejeitada.md"))
 
 
+def contar_referencias(ws):
+    """Soma as entradas dos <ws>/referencias/*.md. Pasta ausente = 0. Leitura que falha estoura OSError:
+    contar a menos faria o encolhimento do MEMORY.md parecer perda de verdade."""
+    pasta = Path(ws) / REFERENCIAS
+    if not pasta.is_dir():
+        return 0
+    total = 0
+    for f in sorted(pasta.glob("*.md")):
+        if f.is_file():
+            total += contar_entradas(f.read_text(encoding="utf-8"))
+    return total
+
+
+def _refs_da_copia(copia):
+    return copia.with_name(copia.name[:-len(".md")] + SUFIXO_REFS)
+
+
 def _podar(lista):
     for velho in lista[:-MANTER]:
         try:
             velho.unlink()
         except OSError as e:
             erro(f"nao consegui apagar a copia antiga {velho}: {e}")
+        refs = _refs_da_copia(velho)
+        try:
+            refs.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            erro(f"nao consegui apagar o registro de referencias {refs}: {e}")
 
 
 def _escrever_600(destino, conteudo):
@@ -109,10 +142,32 @@ def cmd_guardar(a):
         return 1
     finally:
         os.umask(old)
+    # O registro das referencias nao pode derrubar a copia (que ja esta feita): sem ele, a conferencia
+    # cai no comportamento antigo, so o MEMORY.md.
+    old = os.umask(0o077)
+    try:
+        _escrever_600(_refs_da_copia(destino), f"{contar_referencias(a.ws)}\n".encode())
+    except (OSError, UnicodeDecodeError) as e:
+        erro(f"copia guardada, mas nao consegui registrar o total das referencias de {a.ws}/{REFERENCIAS}: {e}. "
+             "A conferencia desta copia olha so o MEMORY.md.")
+    finally:
+        os.umask(old)
     _podar(_copias(pasta))
     _podar(_rejeitadas(pasta))
     print(destino)
     return 0
+
+
+def _ler_refs(copia):
+    """Total de entradas das referencias registrado junto da copia, ou None (copia sem registro)."""
+    f = _refs_da_copia(copia)
+    if not f.is_file():
+        return None
+    try:
+        return int(f.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError) as e:
+        erro(f"registro de referencias {f} ilegivel ({e}); confiro so o MEMORY.md")
+        return None
 
 
 def _ler_conferidas(pasta):
@@ -167,6 +222,10 @@ def cmd_conferir(a):
         a_marcar = [c.name for c in pendentes]
         antes = contar_entradas(pre.read_text(encoding="utf-8"))
         depois = contar_entradas(memoria.read_text(encoding="utf-8")) if memoria.is_file() else 0
+        refs_antes = _ler_refs(pre)
+        if refs_antes is not None:
+            antes += refs_antes
+            depois += contar_referencias(a.ws)
     except (OSError, UnicodeDecodeError) as e:
         erro(f"nao consegui ler os arquivos para conferir em {pasta}: {e}")
         return 1

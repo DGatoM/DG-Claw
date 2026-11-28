@@ -219,7 +219,7 @@ class CompactarNaoAdiantaQuandoABaseJaPassaDoTeto(unittest.TestCase):
     seguinte ja mede ~80k. Se essa base fica perto ou acima do teto, cada ciclo do timer acha que
     precisa compactar de novo, e cada compactacao custa a leitura do contexto inteiro."""
 
-    TETO = 140_000
+    TETO = 150_000
 
     def _rodar(self, base, depois, minutos_desde_o_compact=40, modo="inject", extra_env=None, args=None):
         def linha_assistant(total):

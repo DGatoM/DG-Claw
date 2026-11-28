@@ -25,7 +25,7 @@ mkdir -p "$PLUGIN/scripts"
 cp -r "$REPO/scripts/_lib" "$PLUGIN/scripts/_lib"
 cat >"$PLUGIN/scripts/_lib/inject.sh" <<'SH'
 is_session_alive() { return 0; }
-inject_session() { cat >/dev/null; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
+inject_session() { if [ -n "${DGCLAW_TESTE_PROMPT:-}" ]; then cat >"$DGCLAW_TESTE_PROMPT"; else cat >/dev/null; fi; printf 'inject_session %s %s\n' "$1" "$2" >>"$DGCLAW_TESTE_CHAMADAS"; return 0; }
 SH
 
 # novo_cenario [provedor]: workspace limpo, com config.sh. O provedor padrao e claude.
@@ -221,6 +221,76 @@ novo_cenario
 rodar env DGCLAW_REFLECT_SEMPRE=1
 afirma "injeta mesmo sem conversa" injetou
 afirma "o log diz que foi forcado" bash -c "grep -q 'DGCLAW_REFLECT_SEMPRE=1, reflito' '$WS/.dgclaw/logs/reflection.log'"
+
+echo "manutencao das instrucoes: abaixo do teto nao entra bloco e nao ha copia"
+novo_cenario
+printf 'instrucoes curtas\n' >"$WS/CLAUDE.md"; printf 'memoria curta\n' >"$WS/MEMORY.md"; printf 'identidade curta\n' >"$WS/AGENT.md"
+PROMPT_ARQ="$TMP/prompt.txt"; rm -f "$PROMPT_ARQ"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "injeta" injetou
+afirma "o log registra os tamanhos e o total toda noite" bash -c "grep -qE 'instrucoes: CLAUDE.md=[0-9]+ MEMORY.md=[0-9]+ AGENT.md=[0-9]+ total=[0-9]+ bytes \\(teto 30000\\)' '$WS/.dgclaw/logs/reflection.log'"
+nega "o prompt nao traz o bloco de manutencao" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
+nega "nao cria a pasta de copias" test -e "$WS/.dgclaw/backup-instrucoes"
+
+echo "manutencao das instrucoes: acima do teto entra o bloco e a copia e criada"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"; echo >>"$WS/CLAUDE.md"
+head -c 800 /dev/zero | tr '\0' 'b' >"$WS/MEMORY.md"
+printf 'identidade\n' >"$WS/AGENT.md"
+printf 'espelho codex\n' >"$WS/AGENTS.md"
+printf 'working memory gerada\n' >"$WS/working-memory.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "sai com 0" test "$RC" -eq 0
+afirma "o prompt traz o bloco" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
+afirma "o bloco manda ler a doc de manutencao com cat" grep -qF 'cat /opt/dgclaw/app/docs/MANUTENCAO-DAS-INSTRUCOES.md' "$PROMPT_ARQ"
+afirma "o bloco pede a linha do diario" grep -qF 'Instrucoes:' "$PROMPT_ARQ"
+BKP="$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-?????? 2>/dev/null | head -1)"
+afirma "a pasta de copia tem o nome AAAA-MM-DD-HHMMSS" test -n "$BKP"
+afirma "o prompt cita a pasta da copia" grep -qF "$BKP" "$PROMPT_ARQ"
+afirma "a pasta de copias e a datada ficam em 700" bash -c "[ \"\$(stat -c %a '$WS/.dgclaw/backup-instrucoes')\" = 700 ] && [ \"\$(stat -c %a '$BKP')\" = 700 ]"
+for f in CLAUDE.md AGENTS.md MEMORY.md AGENT.md working-memory.md; do
+    afirma "copia de $f identica ao original" cmp -s "$WS/$f" "$BKP/$f"
+done
+afirma "o bloco cabe em 600 caracteres" bash -c "[ \"\$(sed -n '/^## Manutencao das instrucoes/,/^O combinado/p' '$PROMPT_ARQ' | sed '\$d' | sed '\$d' | wc -m)\" -le 600 ]"
+afirma "os originais continuam la" test -s "$WS/CLAUDE.md" -a -s "$WS/MEMORY.md"
+
+echo "manutencao das instrucoes: na re-injecao do mesmo dia vale a copia do primeiro disparo"
+n_antes="$(ls -d "$WS"/.dgclaw/backup-instrucoes/*/ | wc -l)"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "nao cria outra pasta" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/*/ | wc -l)" = "$n_antes"
+afirma "o bloco aparece de novo" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
+
+echo "manutencao das instrucoes: o Codex mede o AGENTS.md, nao o CLAUDE.md"
+novo_cenario codex
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+printf 'curto\n' >"$WS/AGENTS.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "o log lista o AGENTS.md" bash -c "grep -q 'instrucoes: AGENTS.md=6 MEMORY.md=0 AGENT.md=0 total=6' '$WS/.dgclaw/logs/reflection.log'"
+nega "CLAUDE.md grande nao dispara o bloco no Codex" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
+
+echo "manutencao das instrucoes: as 14 copias mais novas ficam, so as pastas com nome de data saem"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+mkdir -p "$WS/.dgclaw/backup-instrucoes/minha-pasta"
+echo "do dono" >"$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
+echo "arquivo solto" >"$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
+for d in $(seq 1 16); do mkdir -p "$WS/.dgclaw/backup-instrucoes/2026-10-$(printf '%02d' "$d")-120000"; done
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=1000 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "ficam 14 pastas com nome de data" test "$(ls -d "$WS"/.dgclaw/backup-instrucoes/????-??-??-??????/ | wc -l)" = 14
+nega "a mais antiga saiu" test -d "$WS/.dgclaw/backup-instrucoes/2026-10-01-120000"
+afirma "a copia de hoje ficou" test -d "$(ls -d "$WS"/.dgclaw/backup-instrucoes/${DIA}-??????/ | head -1)"
+afirma "a pasta que nao tem nome de data nao foi tocada" test -f "$WS/.dgclaw/backup-instrucoes/minha-pasta/nota.txt"
+afirma "o arquivo solto nao foi tocado" test -f "$WS/.dgclaw/backup-instrucoes/2026-01-01-000000.txt"
+
+echo "manutencao das instrucoes: teto invalido volta ao padrao e avisa no log"
+novo_cenario
+head -c 2000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=muito DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "o log explica e usa o padrao" bash -c "grep -q \"'muito' nao e um numero inteiro\" '$WS/.dgclaw/logs/reflection.log' && grep -q '(teto 30000)' '$WS/.dgclaw/logs/reflection.log'"
+nega "2 KB com teto padrao de 30000 nao dispara" grep -q 'Manutencao das instrucoes' "$PROMPT_ARQ"
+head -c 31000 /dev/zero | tr '\0' 'a' >"$WS/CLAUDE.md"
+rodar env DGCLAW_REFLECT_SEMPRE=1 DGCLAW_INSTRUCOES_TETO_BYTES=0 DGCLAW_TESTE_PROMPT="$PROMPT_ARQ"
+afirma "teto zero tambem vale o padrao; 31 KB dispara" grep -q '## Manutencao das instrucoes' "$PROMPT_ARQ"
 
 printf '\n%s verificacoes, %s falharam.\n' "$((PASSOU + FALHOU))" "$FALHOU"
 [ "$FALHOU" -eq 0 ]

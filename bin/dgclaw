@@ -130,6 +130,14 @@ Agentes
       Saida: 0 deu certo, 1 recusa (o motivo vem escrito).
       Exemplo:  dgclaw agente restricoes ana --sem-bash sim --escrita-so-em relatorios,rascunhos
 
+  dgclaw agente sessao-leve <slug> [--aplicar]
+      Mostra o que pesa no contexto do agente Claude (conectores do claude.ai, plugins sincronizados e
+      ferramentas nativas grandes) e o que ele usou nos ultimos 30 dias, e propoe tirar o que nao e usado.
+      Os conectores Gmail, Google Calendar e Google Drive sempre ficam. Sem --aplicar so mostra;
+      com --aplicar grava a proposta no runner.json (com copia de seguranca) e NAO reinicia: reinicie
+      quando o agente estiver ocioso (dgclaw agente reiniciar <slug>). No Codex nao se aplica.
+      Exemplo:  dgclaw agente sessao-leve ana --aplicar
+
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
       Nao reinicia nada: vale na proxima sessao do agente.
       Exemplo:  dgclaw agente identidade ana
@@ -606,7 +614,14 @@ gerar_runner_json() {
                              RUNNER_TOKEN_FILE: "/run/dgclaw/segredos/runner.token"},
                   promptHooks: ["node /opt/dgclaw/app/scripts/foco-hook.mjs",
                                 "node /opt/dgclaw/app/scripts/novidades-hook.mjs"],
-                  tags: ["dgclaw", $slug], cofre: []}}'
+                  tags: ["dgclaw", $slug], cofre: []}}
+        # Sessao leve (so Claude): o padrao de quem nasce agora, sem uso medido. Quem ja existe nao e tocado
+        # (isto so roda no criar); para ajustar pelo uso real: dgclaw agente sessao-leve <slug>.
+        | if $provider == "local-cli" then
+            .config += {conectoresClaudeAi: ["Gmail", "Google Calendar", "Google Drive"],
+                        pluginsSincronizados: [],
+                        ferramentasDesligadas: ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]}
+          else . end'
 }
 
 gerar_mcp_json() {
@@ -2204,6 +2219,27 @@ agente_identidade() {
     ok "identidade do agente $slug regravada. Vale na proxima sessao dele (nada foi reiniciado)."
 }
 
+# agente_sessao_leve <slug> [--aplicar]: relatorio do que pesa no contexto do agente e, com --aplicar, grava as
+# chaves conectoresClaudeAi, pluginsSincronizados e ferramentasDesligadas no runner.json (scripts/_lib/sessao_leve.py).
+agente_sessao_leve() {
+    exigir_slug "${1:-}" sessao-leve
+    local slug="$1" aplicar=() py="$APP_DIR/scripts/_lib/sessao_leve.py"
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --aplicar) aplicar=(--aplicar) ;;
+            *) falha_uso "opcao desconhecida: $1" "use: dgclaw agente sessao-leve <slug> [--aplicar]" ;;
+        esac
+        shift
+    done
+    exigir_ferramentas jq python3
+    [ -n "$(agentes_obter "$slug")" ] || falha "o agente '$slug' nao esta no agentes.json." \
+        "veja os agentes que existem com: dgclaw agente listar"
+    [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."
+    local ensaio=(); [ "$ENSAIO" != 1 ] || ensaio=(--ensaio)
+    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${aplicar[@]+"${aplicar[@]}"} ${ensaio[@]+"${ensaio[@]}"}
+}
+
 # estado_container <slug>: running, exited... ou ausente.
 estado_container() {
     local e
@@ -2658,13 +2694,14 @@ agente_main() {
         prioridade) agente_prioridade "$@" ;;
         restricoes) agente_restricoes "$@" ;;
         identidade) agente_identidade "$@" ;;
+        sessao-leve) agente_sessao_leve "$@" ;;
         cofre) agente_cofre "$@" ;;
         tela-senha) agente_tela_senha "$@" ;;
         tela) agente_tela "$@" ;;
         youtube) agente_youtube "$@" ;;
         remover) agente_remover "$@" ;;
-        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
-        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
     esac
 }
 
