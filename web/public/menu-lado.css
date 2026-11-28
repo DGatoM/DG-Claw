@@ -165,10 +165,10 @@ aside#menu .pe{margin-top:auto;padding-top:6px}
   body.menu-recolhido{--menu-w:0px}
   body.menu-recolhido aside#menu{display:none}
 }
-@media (min-width:900px) and (max-width:1099px) and (min-height:480px){
+@media (min-width:900px) and (max-width:1099.98px) and (min-height:480px){
   body{--menu-w:220px}
 }
-@media (min-width:720px) and (max-width:899px) and (min-height:480px){
+@media (min-width:720px) and (max-width:899.98px) and (min-height:480px){
   body:not(.mesa-lado-aberta){--menu-w:220px;padding-left:var(--menu-w)}
   body:not(.mesa-lado-aberta) aside#menu{width:var(--menu-w);transform:none;transition:none;box-shadow:none;border-right:1px solid var(--ml-linha)}
   body:not(.mesa-lado-aberta) #overlayMenu,body:not(.mesa-lado-aberta) #overlayMenu.abre{display:none}

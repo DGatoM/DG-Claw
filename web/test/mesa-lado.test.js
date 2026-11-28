@@ -35,7 +35,7 @@ test('o CSS esconde menu e cabeçalho só sob html.embutida, e o painel só exis
 test('menu-lado.css: fixo de 720px a 1099px com 480px de altura, gaveta com a Mesa aberta abaixo de 900px', () => {
   const css = pub('menu-lado.css');
   assert.match(css, /@media \(min-width:1100px\), \(min-width:900px\) and \(min-height:480px\)\{/);
-  assert.match(css, /@media \(min-width:720px\) and \(max-width:899px\) and \(min-height:480px\)\{\s*body:not\(\.mesa-lado-aberta\)\{--menu-w:220px/);
+  assert.match(css, /@media \(min-width:720px\) and \(max-width:899\.98px\) and \(min-height:480px\)\{\s*body:not\(\.mesa-lado-aberta\)\{--menu-w:220px/);
   assert.match(css, /--menu-w:240px/);
   assert.match(css, /body\.menu-recolhido\{--menu-w:0px\}/);
 });

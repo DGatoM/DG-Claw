@@ -829,7 +829,7 @@
     if (!raiz.matchMedia('(min-width:1100px), (min-width:720px) and (min-height:480px)').matches) return false;
     const corpo = raiz.document && raiz.document.body;
     const mesaAoLado = !!corpo && corpo.classList.contains('mesa-lado-aberta');
-    return !(mesaAoLado && raiz.matchMedia('(max-width:899px)').matches);
+    return !(mesaAoLado && raiz.matchMedia('(max-width:899.98px)').matches);
   };
   const lePref = () => { try { return raiz.localStorage.getItem(CHAVE_RECOLHIDO) === '1'; } catch (e) { console.warn('não consegui ler se o menu estava recolhido (sigo com o menu à mostra):', e.message); return false; } };
   const guardaPref = v => { try { raiz.localStorage.setItem(CHAVE_RECOLHIDO, v ? '1' : '0'); } catch (e) { console.warn('não consegui guardar se o menu está recolhido (vale só nesta aba):', e.message); } };
