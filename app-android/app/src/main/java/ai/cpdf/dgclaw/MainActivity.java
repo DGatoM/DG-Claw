@@ -19,6 +19,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
 
 import com.google.androidbrowserhelper.trusted.TwaLauncher;
@@ -31,7 +32,10 @@ import com.google.androidbrowserhelper.trusted.TwaLauncher;
 public class MainActivity extends Activity {
     static final String ACAO_TROCAR = "ai.cpdf.dgclaw.TROCAR_ENDERECO";
     private static final String ESTADO_TWA = "twa_iniciado";
-    private static final int COR_TEMA = Color.parseColor("#2F9E5E");
+    // Cores do painel (claro e escuro). Enquanto a página não carrega, o Chrome usa estas; depois
+    // ele passa a seguir o theme-color que o próprio painel declara.
+    private static final int COR_PAINEL_CLARO = Color.parseColor("#F3F5F8");
+    private static final int COR_PAINEL_ESCURO = Color.parseColor("#0F141B");
     private static final int LARGURA_MAXIMA_DP = 480;
 
     private TwaLauncher twaLauncher;
@@ -163,12 +167,18 @@ public class MainActivity extends Activity {
 
     private void abrirDgClaw(String servidor) {
         if (twaLauncher == null) twaLauncher = new TwaLauncher(this);
-        CustomTabColorSchemeParams cores = new CustomTabColorSchemeParams.Builder()
-                .setToolbarColor(COR_TEMA)
-                .setNavigationBarColor(COR_TEMA)
+        CustomTabColorSchemeParams claro = new CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(COR_PAINEL_CLARO)
+                .setNavigationBarColor(COR_PAINEL_CLARO)
+                .build();
+        CustomTabColorSchemeParams escuro = new CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(COR_PAINEL_ESCURO)
+                .setNavigationBarColor(COR_PAINEL_ESCURO)
                 .build();
         TrustedWebActivityIntentBuilder construtor = new TrustedWebActivityIntentBuilder(Uri.parse(EnderecoDgClaw.urlInicial(servidor)))
-                .setDefaultColorSchemeParams(cores);
+                .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+                .setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_LIGHT, claro)
+                .setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_DARK, escuro);
         twaIniciado = true;
         twaLauncher.launch(construtor, null, null, null, TwaLauncher.CCT_FALLBACK_STRATEGY);
     }
