@@ -6,6 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { subirWeb, pastaTemp } = require('./ajuda');
 
+const UIDS = [process.getuid()]; // o arquivo do teste é do usuário que roda o teste; em produção só o uid 0 vale
 const IMP = Array.from({ length: 32 }, (_, i) => (i * 7 % 256).toString(16).toUpperCase().padStart(2, '0')).join(':');
 const REL = 'delegate_permission/common.handle_all_urls';
 const entrada = (extra) => ({ relation: [REL], target: Object.assign({ namespace: 'android_app', package_name: 'br.com.exemplo.claw.twa', sha256_cert_fingerprints: [IMP] }, extra) });
@@ -14,7 +15,7 @@ async function subir(conteudo) {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
   if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo));
-  const t = await subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo } });
+  const t = await subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS } });
   return t;
 }
 const errosDe = (t) => t.log.linhas.filter((l) => l.startsWith('[erro]') && l.includes('assetlinks'));
@@ -115,7 +116,7 @@ async function subirCom(preparar) {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
   preparar(dir, arquivo);
-  return subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo } });
+  return subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS } });
 }
 
 test('assetlinks: link simbólico para um arquivo válido é recusado (o painel não segue link)', async () => {
@@ -156,4 +157,18 @@ test('assetlinks: o mesmo erro repetido entra no log uma vez só', async () => {
     for (let i = 0; i < 5; i++) assert.equal((await pedir(t, 'GET')).status, 404);
     assert.equal(errosDe(t).length, 1);
   } finally { await t.fechar(); }
+});
+
+test('assetlinks: arquivo de dono diferente do root é recusado em produção (uid 0 obrigatório)', async () => {
+  const dir = pastaTemp('assetlinks');
+  const arquivo = path.join(dir, 'assetlinks.json');
+  fs.writeFileSync(arquivo, JSON.stringify([entrada()]));
+  const { lerAssetlinks } = require('../lib/assetlinks');
+  assert.ok(lerAssetlinks(arquivo, { uidsAceitos: [process.getuid()] }).corpo, 'com o dono na lista aceita');
+  const r = lerAssetlinks(arquivo, { uidsAceitos: [process.getuid() + 12345] });
+  assert.equal(r.corpo, undefined);
+  assert.match(r.erro, /uid 0/);
+  // Sem a opção, o padrão é só o uid 0: um processo comum cria arquivo que não é do root e é recusado.
+  if (process.getuid() !== 0) assert.match(lerAssetlinks(arquivo).erro, /uid 0/);
+  else assert.ok(lerAssetlinks(arquivo).corpo);
 });

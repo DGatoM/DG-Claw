@@ -90,7 +90,7 @@ app. Se o arquivo existe e está errado, o painel registra o motivo no log. Esse
 Quando houver mais de uma chave (a sua e a da Google Play, veja a seção da loja), as impressões ficam todas na
 mesma entrada, na lista `sha256_cert_fingerprints`. A cada mudança, passe ao Admin a lista completa do que deve ficar
 publicado; ele monta o arquivo inteiro de novo. Sem o selo, o app ainda abre o seu painel, mas com a barra de endereço
-do navegador no topo. O painel só publica o arquivo se ele pertencer ao root e ninguém mais puder alterá-lo.
+do navegador no topo. O painel só publica o arquivo se ele pertencer ao root (uid 0, mesmo que o painel rode com outro usuário) e ninguém mais puder alterá-lo.
 
 **Se a chave do app vazou**, tirar a impressão do selo não basta, porque o celular demora para perceber a mudança (até
 7 dias no Android 15 ou mais novo; nas versões anteriores, normalmente só na próxima instalação ou atualização do app).
@@ -153,6 +153,7 @@ Para testar no seu celular, o APK basta. A loja só vale a pena quando você qui
 - A loja recebe o **`.aab`** (Android App Bundle), não o `.apk`. O `bubblewrap build` gera os dois.
 - App novo precisa mirar o **Android 16 (API 36)**, exigência da loja desde 31/08/2026. O Bubblewrap 1.28.0 já gera o projeto com a API 36.
 - Ative a **Assinatura de apps do Google Play** ao criar o app. Ela tem um detalhe que pega muita gente: o Google assina de novo o que você envia, e o app instalado pela loja passa a ter **outra impressão digital**. Copie a impressão SHA-256 que aparece em *Configuração > Integridade do app* e acrescente essa impressão ao `assetlinks.json`, na mesma lista da sua. Sem isso, o app baixado da loja abre com barra de endereço.
+- **Instalou o APK de teste antes?** Desinstale-o antes de instalar a versão da Play. O Android não deixa um app trocar de assinatura por cima de outro: se a sua chave de teste e a da loja forem diferentes, a instalação falha com erro de conflito. Desinstalar não apaga nada do servidor; o painel e as conversas continuam como estavam.
 
 ### 3. Teste fechado (só conta pessoal criada depois de 13/11/2023)
 

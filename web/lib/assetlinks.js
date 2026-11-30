@@ -41,7 +41,9 @@ function normalizar(dados) {
  * Lê e valida o arquivo. Devolve { corpo } (texto JSON reconstruído), { ausente: true } (ENOENT, o normal de quem
  * não gerou o app) ou { erro } (mensagem em português, sem despejar o conteúdo).
  */
-function lerAssetlinks(arquivo) {
+function lerAssetlinks(arquivo, opcoes) {
+  // Em produção só o root (uid 0) é dono aceito, mesmo que o Web rode com outro usuário. A opção existe só para os testes.
+  const uidsAceitos = (opcoes && Array.isArray(opcoes.uidsAceitos)) ? opcoes.uidsAceitos : [0];
   // Um descritor só: abre sem seguir link e sem bloquear (FIFO), confere o mesmo descritor com fstat e lê no
   // máximo o teto mais um byte. Assim uma troca do arquivo entre a conferência e a leitura não trava o painel.
   let buf;
@@ -51,9 +53,8 @@ function lerAssetlinks(arquivo) {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { erro: `O caminho ${arquivo} não é um arquivo comum. ${DICA}` };
     if (st.size > TETO_BYTES) return { erro: `O arquivo ${arquivo} passa de 64 KB e foi ignorado. ${DICA}` };
-    // Só publica o que só o root (ou o próprio processo do painel) consegue alterar: dono certo e sem escrita de grupo ou outros.
-    const meuUid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    if (st.uid !== 0 && st.uid !== meuUid) return { erro: `O arquivo ${arquivo} pertence ao usuário ${st.uid}, e só um arquivo do root é publicado. Não conserte o dono deste arquivo: o conteúdo pode ter sido trocado. ${DICA}` };
+    // Só publica o que só o root consegue alterar: dono uid 0 e sem escrita de grupo ou outros.
+    if (!uidsAceitos.includes(st.uid)) return { erro: `O arquivo ${arquivo} pertence ao usuário ${st.uid}, e só um arquivo do root (uid 0) é publicado. Não conserte o dono deste arquivo: o conteúdo pode ter sido trocado. ${DICA}` };
     if ((st.mode & 0o022) !== 0) return { erro: `O arquivo ${arquivo} aceita escrita de grupo ou de outros usuários (modo ${(st.mode & 0o777).toString(8)}). Não conserte a permissão deste arquivo: o conteúdo pode ter sido trocado. ${DICA}` };
     const tmp = Buffer.alloc(TETO_BYTES + 1);
     let lidos = 0;

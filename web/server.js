@@ -1490,7 +1490,7 @@ function criarServidor(opcoes) {
 
     // Digital Asset Links do app Android (TWA): público, sem sessão. Arquivo ausente = 404 sem log (quem não gerou o app).
     if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/assetlinks.json') {
-      const r = lerAssetlinks(config.assetlinksArquivo);
+      const r = lerAssetlinks(config.assetlinksArquivo, { uidsAceitos: config.assetlinksUidsAceitos });
       if (r.corpo === undefined) {
         // O mesmo erro só entra no log uma vez (um GET anônimo repetido não enche o log); erro novo entra de novo.
         if (r.erro && r.erro !== ultimoErroAssetlinks) log('erro', r.erro);

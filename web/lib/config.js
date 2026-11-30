@@ -77,6 +77,7 @@ function carregaConfig(opcoes, log) {
     marcaDir: opcoes.marcaDir || env.DGCLAW_MARCA_DIR || '/etc/dgclaw/marca',
     // Digital Asset Links do app Android (gerado por scripts/app-android/gerar-apk.sh); ausente = a rota responde 404.
     assetlinksArquivo: opcoes.assetlinksArquivo || '/etc/dgclaw/app-android/assetlinks.json', // caminho fixo; a opção existe só para os testes
+    assetlinksUidsAceitos: Array.isArray(opcoes.assetlinksUidsAceitos) ? opcoes.assetlinksUidsAceitos : undefined, // só para os testes; em produção, só o uid 0
     publicDir: opcoes.publicDir || path.join(__dirname, '..', 'public'),
     origensExtras: new Set(String(env.DGCLAW_WEB_ORIGENS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)),
     proxiesConfiaveis: new Set(String(env.DGCLAW_WEB_PROXIES_CONFIAVEIS || '').split(',').map((s) => s.trim()).filter(Boolean)),
