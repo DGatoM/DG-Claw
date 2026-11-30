@@ -53,7 +53,8 @@ public final class EnderecoDgClaw {
         for (String r : rotulos) {
             if (!ROTULO.matcher(r).matches()) throw new Recusa("Esse endereço tem caracteres que um site não pode ter. Confira se digitou certo.");
         }
-        if (SO_NUMEROS.matcher(rotulos[rotulos.length - 1]).matches()) {
+        // O navegador trata como endereço numérico (IPv4) um nome cujo último rótulo é só dígitos ou começa com 0x.
+        if (SO_NUMEROS.matcher(rotulos[rotulos.length - 1]).matches() || rotulos[rotulos.length - 1].startsWith("0x")) {
             throw new Recusa("Endereço numérico (IP) não é aceito. Use o nome do site, como claw.suaempresa.com.br.");
         }
         return ascii;
@@ -69,10 +70,12 @@ public final class EnderecoDgClaw {
         return "https://" + servidor + "/.well-known/dgclaw.json";
     }
 
-    /** Confere o corpo da resposta de identificação: tem de dizer que o produto é o DG Claw. */
+    private static final Pattern CORPO_IDENTIFICACAO =
+            Pattern.compile("^\\s*\\{\\s*\"produto\"\\s*:\\s*\"dgclaw\"\\s*,\\s*\"identificacao\"\\s*:\\s*1\\s*\\}\\s*$");
+
+    /** Confere o corpo da resposta de identificação: tem de ser exatamente o objeto {"produto":"dgclaw","identificacao":1}. */
     public static boolean corpoEhDgClaw(String corpo) {
         if (corpo == null || corpo.length() > 1024) return false;
-        return Pattern.compile("\"produto\"\\s*:\\s*\"dgclaw\"").matcher(corpo).find()
-                && Pattern.compile("\"identificacao\"\\s*:\\s*1\\b").matcher(corpo).find();
+        return CORPO_IDENTIFICACAO.matcher(corpo).matches();
     }
 }

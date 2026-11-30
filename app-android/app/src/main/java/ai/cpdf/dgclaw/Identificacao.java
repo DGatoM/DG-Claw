@@ -14,10 +14,14 @@ import javax.net.ssl.SSLException;
 final class Identificacao {
     private Identificacao() { }
 
-    /** Resultado: {@code erro == null} quer dizer que é um DG Claw. */
+    /**
+     * Resultado: {@code erro == null} quer dizer que é um DG Claw. {@code naoEhDgClaw} só é verdadeiro quando o servidor
+     * respondeu e disse que ali não há (mais) um DG Claw; falta de internet e erro do servidor não contam.
+     */
     static final class Resultado {
         final String erro;
-        Resultado(String erro) { this.erro = erro; }
+        final boolean naoEhDgClaw;
+        Resultado(String erro, boolean naoEhDgClaw) { this.erro = erro; this.naoEhDgClaw = naoEhDgClaw; }
     }
 
     private static final int TETO_BYTES = 1024;
@@ -33,19 +37,19 @@ final class Identificacao {
             con.setRequestProperty("Accept", "application/json");
             con.setRequestProperty("User-Agent", "DGClaw-App-Android");
             int status = con.getResponseCode();
-            if (status == 404) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço, ou se o seu DG Claw está atualizado.");
-            if (status != 200) return new Resultado("Esse endereço respondeu com o código " + status + ", e não como um DG Claw. Confira o endereço.");
+            if (status == 404) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço, ou se o seu DG Claw está atualizado.", true);
+            if (status != 200) return new Resultado("Esse endereço respondeu com o código " + status + ", e não como um DG Claw. Confira o endereço.", false);
             String corpo = ler(con.getInputStream());
-            if (!EnderecoDgClaw.corpoEhDgClaw(corpo)) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço.");
-            return new Resultado(null);
+            if (!EnderecoDgClaw.corpoEhDgClaw(corpo)) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço.", true);
+            return new Resultado(null, false);
         } catch (UnknownHostException e) {
-            return new Resultado("Não encontrei esse endereço. Confira se digitou certo e se o celular está com internet.");
+            return new Resultado("Não encontrei esse endereço. Confira se digitou certo e se o celular está com internet.", false);
         } catch (SocketTimeoutException e) {
-            return new Resultado("O endereço demorou demais para responder. Confira a internet do celular e tente de novo.");
+            return new Resultado("O endereço demorou demais para responder. Confira a internet do celular e tente de novo.", false);
         } catch (SSLException e) {
-            return new Resultado("O certificado de segurança desse endereço não é válido, por isso o app não abre. Confira o endereço.");
+            return new Resultado("O certificado de segurança desse endereço não é válido, por isso o app não abre. Confira o endereço.", false);
         } catch (IOException e) {
-            return new Resultado("Não consegui falar com esse endereço (" + e.getClass().getSimpleName() + "). Confira a internet do celular e o endereço.");
+            return new Resultado("Não consegui falar com esse endereço (" + e.getClass().getSimpleName() + "). Confira a internet do celular e o endereço.", false);
         } finally {
             if (con != null) con.disconnect();
         }

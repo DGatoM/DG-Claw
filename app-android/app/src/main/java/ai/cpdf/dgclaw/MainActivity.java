@@ -57,7 +57,10 @@ public class MainActivity extends Activity {
         String servidor = Armazenamento.ler(this);
         boolean trocar = ACAO_TROCAR.equals(getIntent().getAction());
         if (servidor != null && !trocar) {
-            abrirDgClaw(servidor);
+            // Endereço já guardado: confere de novo que ali ainda há um DG Claw (o dono pode ter desligado o app oficial
+            // ou o endereço pode ter passado a outro servidor). Sem internet ou com erro do servidor, abre mesmo assim.
+            mostrarTela(servidor);
+            conferirEAbrir(servidor, false);
         } else {
             mostrarTela(servidor);
         }
@@ -111,14 +114,24 @@ public class MainActivity extends Activity {
         }
         campo.setText(servidor);
         esconderTeclado();
+        conferirEAbrir(servidor, true);
+    }
+
+    /**
+     * Pergunta ao servidor se ali há um DG Claw. Primeiro uso ({@code primeiraVez}): qualquer problema volta para a
+     * tela com o motivo e nada é guardado. Endereço já guardado: só um "ali não há DG Claw" dito pelo servidor
+     * volta para a tela; falta de internet ou erro do servidor não impedem de abrir.
+     */
+    private void conferirEAbrir(final String servidor, final boolean primeiraVez) {
         definirConferindo(true);
         new Thread(() -> {
             Identificacao.Resultado r = Identificacao.conferir(servidor);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 definirConferindo(false);
-                if (r.erro != null) { mostrarErro(r.erro); return; }
-                Armazenamento.gravar(this, servidor);
+                boolean recusar = primeiraVez ? r.erro != null : r.naoEhDgClaw;
+                if (recusar) { mostrarErro(r.erro); return; }
+                if (primeiraVez) Armazenamento.gravar(this, servidor);
                 abrirDgClaw(servidor);
             });
         }, "dgclaw-conferir-endereco").start();

@@ -26,8 +26,15 @@ abre no Chrome, em tela cheia (tecnologia chamada Trusted Web Activity), e o log
    "sou um DG Claw", sem versão, nome de agente nem dado nenhum) e, se tiver, guarda o endereço e abre o painel.
 4. Entre com a senha do painel, como no navegador.
 
-Se aparecer "não parece ser um DG Claw", o seu DG Claw ainda não tem esta versão: peça ao Admin para atualizar
-(`dgclaw atualizar`).
+**Confira o endereço letra por letra.** O app abre o painel em tela cheia, sem barra de endereço, e quem escreve um
+endereço parecido com o seu e publicar o mesmo selo do app oficial também abre em tela cheia. Por isso, digite o
+endereço com atenção e nunca use um endereço que alguém mandou por mensagem. Se a barra de endereço aparecer no topo, o
+selo não foi aceito para aquele endereço: não digite senha ali sem conferir o endereço. A cada vez que o app abre, ele
+confere de novo que o endereço guardado ainda responde como um DG Claw; se o servidor disser que não (por exemplo,
+porque o app oficial foi desligado com `DGCLAW_APP_OFICIAL=nao`), o app volta à tela do endereço.
+
+Se aparecer "não parece ser um DG Claw", confira o endereço. Se estiver certo, o seu DG Claw pode ainda não ter esta
+versão ou estar com `DGCLAW_APP_OFICIAL=nao`: peça ao Admin para conferir.
 
 **Trocar o endereço:** segure o ícone do app na tela inicial e toque em **Trocar endereço**. A tela de primeiro uso
 volta, já com o endereço atual preenchido. Também serve para quem tem mais de um DG Claw.

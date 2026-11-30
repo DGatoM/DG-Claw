@@ -63,6 +63,9 @@ public class EnderecoDgClawTeste {
         recusa(("a".repeat(60) + ".").repeat(5) + "com");
         recusa("https://claw.empresa.com.br\\@outro.com");
         recusa("[::1]");
+        recusa("claw.exemplo.0x7f");
+        recusa("1.2.3.0x4");
+        recusa("0x7f.1");
         recusa("clãw.exemplo.com.br");
         recusa("faß.de");
         recusa("claw\u200b.exemplo.com.br");
@@ -73,6 +76,10 @@ public class EnderecoDgClawTeste {
         confere(EnderecoDgClaw.corpoEhDgClaw(" { \"produto\" : \"dgclaw\" , \"identificacao\" : 1 } "), "corpo válido com espaços");
         confere(!EnderecoDgClaw.corpoEhDgClaw("{\"produto\":\"outro\",\"identificacao\":1}"), "outro produto recusado");
         confere(!EnderecoDgClaw.corpoEhDgClaw("{\"produto\":\"dgclaw\"}"), "sem identificacao recusado");
+        confere(!EnderecoDgClaw.corpoEhDgClaw("{\"produto\":\"dgclaw\",\"identificacao\":1.5}"), "identificacao 1.5 recusada");
+        confere(!EnderecoDgClaw.corpoEhDgClaw("<html>{\"produto\":\"dgclaw\"}{\"identificacao\":1}</html>"), "html com os dois trechos recusado");
+        confere(!EnderecoDgClaw.corpoEhDgClaw("{\"produto\":\"dgclaw\",\"identificacao\":12}"), "identificacao 12 recusada");
+        confere(!EnderecoDgClaw.corpoEhDgClaw("{\"produto\":\"dgclaw\",\"identificacao\":1,\"x\":2}"), "campo extra recusado");
         confere(!EnderecoDgClaw.corpoEhDgClaw("<html>dgclaw</html>"), "html recusado");
         confere(!EnderecoDgClaw.corpoEhDgClaw(null), "null recusado");
         confere(!EnderecoDgClaw.corpoEhDgClaw("x".repeat(2000)), "corpo grande demais recusado");
