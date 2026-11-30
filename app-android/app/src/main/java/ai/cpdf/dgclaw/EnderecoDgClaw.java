@@ -1,6 +1,5 @@
 package ai.cpdf.dgclaw;
 
-import java.net.IDN;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -39,12 +38,15 @@ public final class EnderecoDgClaw {
         if (s.contains(":")) throw new Recusa("O endereço não pode ter porta. Digite só o nome do site, como claw.suaempresa.com.br.");
         while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
         if (s.isEmpty()) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
-        String ascii;
-        try {
-            ascii = IDN.toASCII(s, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
-        } catch (IllegalArgumentException e) {
-            throw new Recusa("Esse endereço tem caracteres que um site não pode ter. Confira se digitou certo.");
+        // Só ASCII. A conversão de nome com acento do Java (IDNA 2003) difere da do navegador (UTS 46) em alguns
+        // caracteres e poderia levar o app a um servidor diferente do que a pessoa abre no Chrome. Quem tem domínio
+        // com acento digita a forma com xn-- (a que o navegador mostra ao copiar o endereço).
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 0x7e || s.charAt(i) < 0x21) {
+                throw new Recusa("Esse endereço tem espaço, acento ou caractere que um site não pode ter. Se o seu domínio tem acento, digite a forma com xn-- que o navegador mostra ao copiar o endereço.");
+            }
         }
+        String ascii = s;
         if (ascii.length() > 253) throw new Recusa("Esse endereço é comprido demais. Confira se digitou certo.");
         String[] rotulos = ascii.split("\\.", -1);
         if (rotulos.length < 2) throw new Recusa("Falta o final do endereço (como .com.br). Digite o endereço completo, por exemplo claw.suaempresa.com.br.");

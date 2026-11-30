@@ -37,7 +37,7 @@ public class EnderecoDgClawTeste {
         aceita("claw.empresa.com.br.", "claw.empresa.com.br");
         aceita("meu-claw.exemplo.com", "meu-claw.exemplo.com");
         aceita("claw.exemplo.com.br?a=b", "claw.exemplo.com.br");
-        aceita("clãw.exemplo.com.br", "xn--clw-nla.exemplo.com.br");
+        aceita("xn--clw-nla.exemplo.com.br", "xn--clw-nla.exemplo.com.br");
 
         recusa(null);
         recusa("");
@@ -63,6 +63,9 @@ public class EnderecoDgClawTeste {
         recusa(("a".repeat(60) + ".").repeat(5) + "com");
         recusa("https://claw.empresa.com.br\\@outro.com");
         recusa("[::1]");
+        recusa("clãw.exemplo.com.br");
+        recusa("faß.de");
+        recusa("claw\u200b.exemplo.com.br");
 
         confere("https://claw.empresa.com.br/".equals(EnderecoDgClaw.urlInicial("claw.empresa.com.br")), "urlInicial é https na raiz");
         confere("https://claw.empresa.com.br/.well-known/dgclaw.json".equals(EnderecoDgClaw.urlIdentificacao("claw.empresa.com.br")), "urlIdentificacao");
