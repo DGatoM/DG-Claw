@@ -1,0 +1,76 @@
+package ai.cpdf.dgclaw;
+
+import java.net.IDN;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * Normaliza o que a pessoa digitou ("Claw.Empresa.com.br", "https://claw.empresa.com.br/painel") para o nome do
+ * servidor ("claw.empresa.com.br"). Classe pura, sem Android, para poder ser testada com o Java comum.
+ * O app só abre endereços https de um nome de domínio: nada de IP, porta, usuário na frente ou caminho.
+ */
+public final class EnderecoDgClaw {
+    private EnderecoDgClaw() { }
+
+    /** Motivo de recusa, em português, mostrado na tela. */
+    public static final class Recusa extends Exception {
+        public Recusa(String motivo) { super(motivo); }
+    }
+
+    private static final Pattern ROTULO = Pattern.compile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$");
+    private static final Pattern SO_NUMEROS = Pattern.compile("^[0-9]+$");
+
+    /** Devolve o nome do servidor em minúsculas, ou lança {@link Recusa} com o que a pessoa deve corrigir. */
+    public static String normalizar(String digitado) throws Recusa {
+        if (digitado == null) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
+        String s = digitado.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
+        if (s.startsWith("https://")) s = s.substring(8);
+        else if (s.startsWith("http://")) s = s.substring(7);
+        else if (s.contains("://")) throw new Recusa("Só endereços https são aceitos. Digite apenas o nome do site, como claw.suaempresa.com.br.");
+        // Só o nome do servidor interessa: o que vier depois de / ? ou # é descartado.
+        int corte = s.length();
+        for (char c : new char[] {'/', '?', '#'}) {
+            int i = s.indexOf(c);
+            if (i >= 0 && i < corte) corte = i;
+        }
+        s = s.substring(0, corte);
+        if (s.contains("@")) throw new Recusa("O endereço não pode ter usuário nem senha na frente. Digite só o nome do site.");
+        if (s.contains(":")) throw new Recusa("O endereço não pode ter porta. Digite só o nome do site, como claw.suaempresa.com.br.");
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty()) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
+        String ascii;
+        try {
+            ascii = IDN.toASCII(s, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            throw new Recusa("Esse endereço tem caracteres que um site não pode ter. Confira se digitou certo.");
+        }
+        if (ascii.length() > 253) throw new Recusa("Esse endereço é comprido demais. Confira se digitou certo.");
+        String[] rotulos = ascii.split("\\.", -1);
+        if (rotulos.length < 2) throw new Recusa("Falta o final do endereço (como .com.br). Digite o endereço completo, por exemplo claw.suaempresa.com.br.");
+        for (String r : rotulos) {
+            if (!ROTULO.matcher(r).matches()) throw new Recusa("Esse endereço tem caracteres que um site não pode ter. Confira se digitou certo.");
+        }
+        if (SO_NUMEROS.matcher(rotulos[rotulos.length - 1]).matches()) {
+            throw new Recusa("Endereço numérico (IP) não é aceito. Use o nome do site, como claw.suaempresa.com.br.");
+        }
+        return ascii;
+    }
+
+    /** Endereço que o app abre: sempre https, na raiz do servidor. */
+    public static String urlInicial(String servidor) {
+        return "https://" + servidor + "/";
+    }
+
+    /** Endereço público que responde "aqui tem um DG Claw". */
+    public static String urlIdentificacao(String servidor) {
+        return "https://" + servidor + "/.well-known/dgclaw.json";
+    }
+
+    /** Confere o corpo da resposta de identificação: tem de dizer que o produto é o DG Claw. */
+    public static boolean corpoEhDgClaw(String corpo) {
+        if (corpo == null || corpo.length() > 1024) return false;
+        return Pattern.compile("\"produto\"\\s*:\\s*\"dgclaw\"").matcher(corpo).find()
+                && Pattern.compile("\"identificacao\"\\s*:\\s*1\\b").matcher(corpo).find();
+    }
+}

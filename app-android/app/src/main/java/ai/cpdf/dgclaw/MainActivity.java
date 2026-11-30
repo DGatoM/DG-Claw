@@ -1,0 +1,176 @@
+package ai.cpdf.dgclaw;
+
+import android.app.Activity;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
+
+import com.google.androidbrowserhelper.trusted.TwaLauncher;
+
+/**
+ * Tela única do app. Com um endereço guardado, abre o DG Claw dessa pessoa em Trusted Web Activity (tela cheia, sem
+ * barra de endereço, desde que o servidor publique o selo em /.well-known/assetlinks.json). Sem endereço, ou quando a
+ * pessoa pede para trocar (atalho do ícone), mostra a tela de primeiro uso.
+ */
+public class MainActivity extends Activity {
+    static final String ACAO_TROCAR = "ai.cpdf.dgclaw.TROCAR_ENDERECO";
+    private static final String ESTADO_TWA = "twa_iniciado";
+    private static final int COR_TEMA = Color.parseColor("#2F9E5E");
+    private static final int LARGURA_MAXIMA_DP = 480;
+
+    private TwaLauncher twaLauncher;
+    private boolean twaIniciado;
+    private boolean conferindo;
+
+    private View raiz;
+    private LinearLayout conteudo;
+    private EditText campo;
+    private TextView erro;
+    private Button botao;
+    private ProgressBar progresso;
+
+    @Override
+    protected void onCreate(Bundle estado) {
+        super.onCreate(estado);
+        // Voltou de um processo morto com o DG Claw já aberto por cima: não há o que mostrar, sai.
+        if (estado != null && estado.getBoolean(ESTADO_TWA, false)) {
+            twaIniciado = true;
+            finish();
+            return;
+        }
+        String servidor = Armazenamento.ler(this);
+        boolean trocar = ACAO_TROCAR.equals(getIntent().getAction());
+        if (servidor != null && !trocar) {
+            abrirDgClaw(servidor);
+        } else {
+            mostrarTela(servidor);
+        }
+    }
+
+    private void mostrarTela(String servidorAtual) {
+        setContentView(R.layout.activity_endereco);
+        raiz = findViewById(R.id.raiz);
+        conteudo = findViewById(R.id.conteudo);
+        campo = findViewById(R.id.campo_endereco);
+        erro = findViewById(R.id.texto_erro);
+        botao = findViewById(R.id.botao_continuar);
+        progresso = findViewById(R.id.progresso);
+        if (servidorAtual != null) campo.setText(servidorAtual);
+        ajustarLargura();
+        raiz.setOnApplyWindowInsetsListener((v, insets) -> {
+            int embaixo = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= 30) embaixo = Math.max(embaixo, insets.getInsets(WindowInsets.Type.ime()).bottom);
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), embaixo);
+            return insets;
+        });
+        botao.setOnClickListener(v -> continuar());
+        campo.setOnEditorActionListener((v, acao, ev) -> {
+            if (acao == EditorInfo.IME_ACTION_GO) { continuar(); return true; }
+            return false;
+        });
+    }
+
+    /** Em tela larga (dobrável aberto, tablet, celular deitado) o formulário fica numa coluna centralizada. */
+    private void ajustarLargura() {
+        if (conteudo == null) return;
+        int largura = getResources().getDisplayMetrics().widthPixels;
+        int maxima = Math.round(LARGURA_MAXIMA_DP * getResources().getDisplayMetrics().density);
+        conteudo.setLayoutParams(new FrameLayout.LayoutParams(Math.min(largura, maxima), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration nova) {
+        super.onConfigurationChanged(nova);
+        ajustarLargura();
+    }
+
+    private void continuar() {
+        if (conferindo) return;
+        final String servidor;
+        try {
+            servidor = EnderecoDgClaw.normalizar(campo.getText().toString());
+        } catch (EnderecoDgClaw.Recusa r) {
+            mostrarErro(r.getMessage());
+            return;
+        }
+        campo.setText(servidor);
+        esconderTeclado();
+        definirConferindo(true);
+        new Thread(() -> {
+            Identificacao.Resultado r = Identificacao.conferir(servidor);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                definirConferindo(false);
+                if (r.erro != null) { mostrarErro(r.erro); return; }
+                Armazenamento.gravar(this, servidor);
+                abrirDgClaw(servidor);
+            });
+        }, "dgclaw-conferir-endereco").start();
+    }
+
+    private void definirConferindo(boolean sim) {
+        conferindo = sim;
+        botao.setEnabled(!sim);
+        campo.setEnabled(!sim);
+        progresso.setVisibility(sim ? View.VISIBLE : View.GONE);
+        if (sim) erro.setVisibility(View.GONE);
+    }
+
+    private void mostrarErro(String texto) {
+        erro.setText(texto);
+        erro.setVisibility(View.VISIBLE);
+        erro.announceForAccessibility(texto);
+    }
+
+    private void esconderTeclado() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(campo.getWindowToken(), 0);
+    }
+
+    private void abrirDgClaw(String servidor) {
+        if (twaLauncher == null) twaLauncher = new TwaLauncher(this);
+        CustomTabColorSchemeParams cores = new CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(COR_TEMA)
+                .setNavigationBarColor(COR_TEMA)
+                .build();
+        TrustedWebActivityIntentBuilder construtor = new TrustedWebActivityIntentBuilder(Uri.parse(EnderecoDgClaw.urlInicial(servidor)))
+                .setDefaultColorSchemeParams(cores);
+        twaIniciado = true;
+        twaLauncher.launch(construtor, null, null, null, TwaLauncher.CCT_FALLBACK_STRATEGY);
+    }
+
+    /** Quando a pessoa volta do DG Claw (botão voltar), o app fecha em vez de ficar parado na tela vazia. */
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (twaIniciado) finish();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle saida) {
+        super.onSaveInstanceState(saida);
+        saida.putBoolean(ESTADO_TWA, twaIniciado);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (twaLauncher != null) { twaLauncher.destroy(); twaLauncher = null; }
+    }
+}

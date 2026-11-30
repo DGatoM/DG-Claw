@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="TemaDgClaw" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#2F9E5E</item>
+        <item name="android:colorButtonNormal">#2F9E5E</item>
+    </style>
+</resources>

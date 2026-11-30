@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DG Claw</string>
+    <string name="titulo">DG Claw</string>
+    <string name="explicacao">Digite o endereço do seu DG Claw, o mesmo que você abre no navegador. O app abre o seu painel em tela cheia e guarda esse endereço neste celular.</string>
+    <string name="dica_endereco">claw.suaempresa.com.br</string>
+    <string name="continuar">Continuar</string>
+    <string name="dica_troca">Para trocar o endereço depois, segure o ícone do app na tela inicial e toque em Trocar endereço.</string>
+    <string name="atalho_trocar_curto">Trocar endereço</string>
+    <string name="atalho_trocar_longo">Trocar o endereço do DG Claw</string>
+</resources>

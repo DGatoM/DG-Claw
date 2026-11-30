@@ -63,7 +63,7 @@ const { criarColaboradoresRotas } = require('./lib/colaboradores-rotas');
 const { criarEmail } = require('./lib/email');
 const { criarCadeado, MSG_TRAVADO } = require('./lib/cadeado');
 const { criarMarca } = require('./lib/marca');
-const { lerAssetlinks } = require('./lib/assetlinks');
+const { publicarAssetlinks } = require('./lib/assetlinks');
 const escopo = require('./lib/escopo');
 
 const METODOS_QUE_ESCREVEM = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -1488,18 +1488,25 @@ function criarServidor(opcoes) {
       return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
     }
 
-    // Digital Asset Links do app Android (TWA): público, sem sessão. Arquivo ausente = 404 sem log (quem não gerou o app).
+    // Digital Asset Links do app Android (TWA): público, sem sessão. Publica o app oficial (salvo DGCLAW_APP_OFICIAL=nao)
+    // mais o arquivo local do dono. Sem nada a publicar = 404 sem log (quem desligou o app oficial e não gerou app próprio).
     if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/assetlinks.json') {
-      const r = lerAssetlinks(config.assetlinksArquivo, { uidsAceitos: config.assetlinksUidsAceitos });
-      if (r.corpo === undefined) {
-        // O mesmo erro só entra no log uma vez (um GET anônimo repetido não enche o log); erro novo entra de novo.
-        if (r.erro && r.erro !== ultimoErroAssetlinks) log('erro', r.erro);
-        ultimoErroAssetlinks = r.erro || null;
-        return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
-      }
-      ultimoErroAssetlinks = null;
+      const r = publicarAssetlinks(config.assetlinksArquivo, { uidsAceitos: config.assetlinksUidsAceitos, incluirOficial: config.appOficial });
+      // O mesmo erro só entra no log uma vez (um GET anônimo repetido não enche o log); erro novo entra de novo.
+      if (r.erro && r.erro !== ultimoErroAssetlinks) log('erro', r.erro);
+      ultimoErroAssetlinks = r.erro || null;
+      if (r.corpo === undefined) return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
       const buf = Buffer.from(r.corpo, 'utf8');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
+      res.end(m === 'HEAD' ? undefined : buf);
+      return undefined;
+    }
+
+    // Identificação pública para o app oficial conferir "aqui tem um DG Claw" antes de abrir o endereço digitado.
+    // Só duas constantes: nada de versão, nome de agente, domínio nem estado da instalação.
+    if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/dgclaw.json' && config.appOficial) {
+      const buf = Buffer.from('{"produto":"dgclaw","identificacao":1}', 'utf8');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
       res.end(m === 'HEAD' ? undefined : buf);
       return undefined;
     }

@@ -81,4 +81,41 @@ function lerAssetlinks(arquivo, opcoes) {
   }
 }
 
-module.exports = { lerAssetlinks, normalizar, TETO_BYTES };
+// App oficial do DG Claw na Google Play (um app só para todas as instâncias; cada pessoa digita o endereço do próprio DG Claw).
+// Pacote e impressões ficam fixos aqui, no código revisado, e não em arquivo da instância: o dono só pode desligar o selo.
+const APP_OFICIAL_PACOTE = 'ai.cpdf.dgclaw';
+const APP_OFICIAL_IMPRESSOES = [
+  // Chave de TESTE (APK de teste fora da loja). TODO antes de publicar: trocar por (1) a impressão SHA-256 da chave de
+  // upload e (2) a da assinatura de apps do Google Play (Play Console, Configuração, Integridade do app), e apagar esta.
+  '86:2C:4A:39:DE:9C:1D:A1:9E:D1:F5:07:0F:30:C1:36:49:98:E0:71:A8:74:BA:AA:63:81:9F:F9:9D:46:B6:50',
+];
+
+/** A entrada do app oficial, no mesmo formato que `normalizar` devolve. */
+function entradaOficial() {
+  return { relation: [RELACAO], target: { namespace: 'android_app', package_name: APP_OFICIAL_PACOTE, sha256_cert_fingerprints: APP_OFICIAL_IMPRESSOES.slice() } };
+}
+
+/**
+ * O que a rota publica: a entrada do app oficial (se `incluirOficial`) somada às entradas do arquivo local, sem repetir
+ * uma entrada idêntica. Arquivo local ausente ou recusado não derruba o selo do app oficial: o motivo vai em `erro`.
+ * Devolve { corpo, erro? } ou, sem nada a publicar, { erro? } sem `corpo`.
+ */
+function publicarAssetlinks(arquivo, opcoes) {
+  const incluirOficial = !opcoes || opcoes.incluirOficial !== false;
+  const local = lerAssetlinks(arquivo, opcoes);
+  const entradas = [];
+  if (incluirOficial) entradas.push(entradaOficial());
+  let localLista = [];
+  if (local.corpo !== undefined) localLista = JSON.parse(local.corpo);
+  const vistos = new Set(entradas.map((e) => JSON.stringify(e)));
+  for (const e of localLista) {
+    const chave = JSON.stringify(e);
+    if (!vistos.has(chave)) { vistos.add(chave); entradas.push(e); }
+  }
+  const saida = {};
+  if (entradas.length) saida.corpo = JSON.stringify(entradas);
+  if (local.erro) saida.erro = local.erro;
+  return saida;
+}
+
+module.exports = { lerAssetlinks, normalizar, publicarAssetlinks, entradaOficial, APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, TETO_BYTES };

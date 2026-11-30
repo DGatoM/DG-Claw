@@ -11,11 +11,11 @@ const IMP = Array.from({ length: 32 }, (_, i) => (i * 7 % 256).toString(16).toUp
 const REL = 'delegate_permission/common.handle_all_urls';
 const entrada = (extra) => ({ relation: [REL], target: Object.assign({ namespace: 'android_app', package_name: 'br.com.exemplo.claw.twa', sha256_cert_fingerprints: [IMP] }, extra) });
 
-async function subir(conteudo) {
+async function subir(conteudo, extra) {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
   if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo), { mode: 0o644 });
-  const t = await subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS } });
+  const t = await subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS, appOficial: false } });
   return t;
 }
 const errosDe = (t) => t.log.linhas.filter((l) => l.startsWith('[erro]') && l.includes('assetlinks'));
@@ -116,7 +116,7 @@ async function subirCom(preparar) {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
   preparar(dir, arquivo);
-  return subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS } });
+  return subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS, appOficial: false } });
 }
 
 test('assetlinks: link simbólico para um arquivo válido é recusado (o painel não segue link)', async () => {
@@ -171,4 +171,91 @@ test('assetlinks: arquivo de dono diferente do root é recusado em produção (u
   // Sem a opção, o padrão é só o uid 0: um processo comum cria arquivo que não é do root e é recusado.
   if (process.getuid() !== 0) assert.match(lerAssetlinks(arquivo).erro, /uid 0/);
   else assert.ok(lerAssetlinks(arquivo).corpo);
+});
+
+// ---- App oficial (um app só para todas as instâncias) ----
+const { APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, entradaOficial } = require('../lib/assetlinks');
+
+async function subirOficial(conteudo, opcoes) {
+  const dir = pastaTemp('assetlinks-oficial');
+  const arquivo = path.join(dir, 'assetlinks.json');
+  if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo), { mode: 0o644 });
+  return subirWeb({ opcoesServidor: Object.assign({ assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS }, opcoes) });
+}
+function pedirCaminho(t, metodo, caminho) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: t.porta, method: metodo, path: caminho }, (res) => {
+      const partes = [];
+      res.on('data', (c) => partes.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, texto: Buffer.concat(partes).toString('utf8') }));
+    });
+    req.on('error', reject); req.end();
+  });
+}
+
+test('app oficial: a entrada fixa tem o pacote ai.cpdf.dgclaw e impressões SHA-256 no formato certo', () => {
+  assert.equal(APP_OFICIAL_PACOTE, 'ai.cpdf.dgclaw');
+  assert.ok(APP_OFICIAL_IMPRESSOES.length >= 1);
+  for (const f of APP_OFICIAL_IMPRESSOES) assert.match(f, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.deepEqual(require('../lib/assetlinks').normalizar([entradaOficial()]), [entradaOficial()]);
+});
+
+test('app oficial: sem arquivo local, o assetlinks publica só a entrada oficial e não registra erro', async () => {
+  const t = await subirOficial();
+  try {
+    const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.texto), [entradaOficial()]);
+    assert.equal(errosDe(t).length, 0);
+  } finally { await t.fechar(); }
+});
+
+test('app oficial: soma a entrada oficial às do arquivo local, sem repetir idêntica', async () => {
+  const t = await subirOficial([entrada(), entradaOficial()]);
+  try {
+    const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.texto), [entradaOficial(), entrada()]);
+  } finally { await t.fechar(); }
+});
+
+test('app oficial: arquivo local recusado não derruba o selo oficial e o erro é registrado uma vez', async () => {
+  const t = await subirOficial([entrada({ x: 1 })]);
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+      assert.equal(r.status, 200);
+      assert.deepEqual(JSON.parse(r.texto), [entradaOficial()]);
+    }
+    assert.equal(errosDe(t).length, 1);
+  } finally { await t.fechar(); }
+});
+
+test('app oficial: DGCLAW_APP_OFICIAL=nao desliga o selo oficial e a identificação, e o arquivo local continua valendo', async () => {
+  const t = await subirOficial([entrada()], { appOficial: undefined, env: { DGCLAW_APP_OFICIAL: 'nao' } });
+  try {
+    const a = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+    assert.equal(a.status, 200);
+    assert.deepEqual(JSON.parse(a.texto), [entrada()]);
+    assert.equal((await pedirCaminho(t, 'GET', '/.well-known/dgclaw.json')).status, 404);
+  } finally { await t.fechar(); }
+  const sem = await subirOficial(undefined, { appOficial: false });
+  try {
+    assert.equal((await pedirCaminho(sem, 'GET', '/.well-known/assetlinks.json')).status, 404);
+  } finally { await sem.fechar(); }
+});
+
+test('app oficial: /.well-known/dgclaw.json é público e só diz que aqui tem um DG Claw', async () => {
+  const t = await subirOficial();
+  try {
+    for (const metodo of ['GET', 'HEAD']) {
+      const r = await pedirCaminho(t, metodo, '/.well-known/dgclaw.json');
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['content-type'], 'application/json; charset=utf-8');
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.equal(r.headers['set-cookie'], undefined);
+      if (metodo === 'GET') assert.deepEqual(JSON.parse(r.texto), { produto: 'dgclaw', identificacao: 1 });
+    }
+    assert.equal((await pedirCaminho(t, 'POST', '/.well-known/dgclaw.json')).status === 200, false);
+  } finally { await t.fechar(); }
 });

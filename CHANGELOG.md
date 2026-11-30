@@ -7,12 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
-endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
-computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
-`/.well-known/assetlinks.json`, lido de `/etc/dgclaw/app-android/assetlinks.json` e conferido a cada pedido; sem o arquivo
-esse endereço responde "não encontrada". Quem não usa o app não percebe nenhuma mudança. O passo a passo, incluindo o
-backup da chave do app e a publicação na Google Play, está em `docs/APP-ANDROID.md`.
+**App Android oficial do DG Claw.** Há um app Android único para todo mundo (pacote `ai.cpdf.dgclaw`, publicado pela CPDF na
+Google Play). Você instala, digita o endereço do seu DG Claw na primeira vez e o painel abre em tela cheia, sem barra de
+endereço, com o ícone na tela inicial. Para trocar o endereço, segure o ícone e toque em "Trocar endereço". O painel passou a
+publicar sozinho, em `/.well-known/assetlinks.json`, o selo do app oficial, somado ao arquivo local `/etc/dgclaw/app-android/assetlinks.json`
+quando ele existe, e a responder em `/.well-known/dgclaw.json` apenas que ali há um DG Claw (sem versão nem dado nenhum), que é o que o app confere antes
+de guardar o endereço. Quem não quiser isso neste servidor põe `DGCLAW_APP_OFICIAL=nao` no `web.env`. Quem prefere um app com
+o seu nome e as notificações do próprio app ainda pode gerar o seu APK com o Bubblewrap (opção avançada). Os avisos no app
+oficial chegam como notificações do Chrome para o seu site. O passo a passo, a publicação na Google Play e o backup da chave
+estão em `docs/APP-ANDROID.md`; o código do app está em `app-android/`.
 
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
 agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe
