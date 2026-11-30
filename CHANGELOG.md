@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
+endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
+computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
+`/.well-known/assetlinks.json`, lido de `/etc/dgclaw/app-android/assetlinks.json` e conferido a cada pedido; sem o arquivo
+esse endereço responde "não encontrada". Quem não usa o app não percebe nenhuma mudança. O passo a passo, incluindo o
+backup da chave do app e a publicação na Google Play, está em `docs/APP-ANDROID.md`.
+
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
 agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe
 o mesmo teto, a RAM da VPS menos a reserva do sistema, só como proteção: ninguém fica com uma fatia fixa, e os agentes
