@@ -14,7 +14,7 @@ const entrada = (extra) => ({ relation: [REL], target: Object.assign({ namespace
 async function subir(conteudo) {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
-  if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo));
+  if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo), { mode: 0o644 });
   const t = await subirWeb({ opcoesServidor: { assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS } });
   return t;
 }
@@ -122,7 +122,7 @@ async function subirCom(preparar) {
 test('assetlinks: link simbólico para um arquivo válido é recusado (o painel não segue link)', async () => {
   const t = await subirCom((dir, arquivo) => {
     const alvo = path.join(dir, 'outro.json');
-    fs.writeFileSync(alvo, JSON.stringify([entrada()]));
+    fs.writeFileSync(alvo, JSON.stringify([entrada()]), { mode: 0o644 });
     fs.symlinkSync(alvo, arquivo);
   });
   try {
@@ -162,7 +162,7 @@ test('assetlinks: o mesmo erro repetido entra no log uma vez só', async () => {
 test('assetlinks: arquivo de dono diferente do root é recusado em produção (uid 0 obrigatório)', async () => {
   const dir = pastaTemp('assetlinks');
   const arquivo = path.join(dir, 'assetlinks.json');
-  fs.writeFileSync(arquivo, JSON.stringify([entrada()]));
+  fs.writeFileSync(arquivo, JSON.stringify([entrada()]), { mode: 0o644 });
   const { lerAssetlinks } = require('../lib/assetlinks');
   assert.ok(lerAssetlinks(arquivo, { uidsAceitos: [process.getuid()] }).corpo, 'com o dono na lista aceita');
   const r = lerAssetlinks(arquivo, { uidsAceitos: [process.getuid() + 12345] });
