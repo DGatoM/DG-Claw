@@ -8,7 +8,7 @@ tem um DG Claw (`/.well-known/dgclaw.json`) e abre o endereço em Trusted Web Ac
 - `EnderecoDgClaw` normaliza o que foi digitado e não depende do Android; o teste dele é `tests/app-android/`.
 - O app não tem chave de assinatura no repositório. Quem publica assina com a chave de upload da Google Play, guardada
   fora do Git. Nada de `.keystore`, `.jks`, `.apk` ou `.aab` entra aqui (o `.gitignore` já bloqueia).
-- Selo do domínio: as impressões SHA-256 oficiais ficam fixas em `web/lib/assetlinks.js` (`APP_OFICIAL_IMPRESSOES`).
+- Selo do domínio: as impressões SHA-256 oficiais ficam fixas em `web/lib/assetlinks.js` (`APP_OFICIAL_IMPRESSOES`, hoje vazia; a chave de teste só vale com `DGCLAW_APP_OFICIAL_TESTE=sim`).
 
 ## Compilar (computador do dono, não o servidor do DG Claw)
 
@@ -25,6 +25,6 @@ nunca na linha de comando). Aumente `versionCode` em `app/build.gradle` a cada e
 
 ## O que ainda depende de uma pessoa
 
-- Trocar a impressão da chave de teste em `web/lib/assetlinks.js` pelas da chave de upload e da assinatura da Google Play.
+- Preencher `APP_OFICIAL_IMPRESSOES` em `web/lib/assetlinks.js` com as impressões da chave de upload e da assinatura da Google Play e apagar a de teste.
 - Testar num aparelho real (celular e dobrável): o app foi compilado e o teste de endereço roda, mas a abertura do
   Trusted Web Activity só se confirma no aparelho.

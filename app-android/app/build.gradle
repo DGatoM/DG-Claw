@@ -7,7 +7,7 @@ android {
     namespace "ai.cpdf.dgclaw"
     defaultConfig {
         applicationId "ai.cpdf.dgclaw"
-        minSdkVersion 24
+        minSdkVersion 25
         targetSdkVersion 36
         versionCode 1
         versionName "1.0"

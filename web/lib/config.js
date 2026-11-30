@@ -81,6 +81,8 @@ function carregaConfig(opcoes, log) {
     // App oficial do DG Claw (Google Play): o selo dele e a identificação pública do painel. Liga por padrão;
     // DGCLAW_APP_OFICIAL=nao no web.env desliga os dois (o arquivo local do selo, acima, continua valendo).
     appOficial: opcoes.appOficial !== undefined ? !!opcoes.appOficial : !/^(nao|não|0|false|off|desligado)$/i.test(String(env.DGCLAW_APP_OFICIAL || '').trim()),
+    // Também publica a impressão da chave de TESTE do app oficial (só para quem testa o APK de teste). Desligado por padrão.
+    appOficialTeste: opcoes.appOficialTeste !== undefined ? !!opcoes.appOficialTeste : /^(sim|1|true|on|ligado)$/i.test(String(env.DGCLAW_APP_OFICIAL_TESTE || '').trim()),
     publicDir: opcoes.publicDir || path.join(__dirname, '..', 'public'),
     origensExtras: new Set(String(env.DGCLAW_WEB_ORIGENS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)),
     proxiesConfiaveis: new Set(String(env.DGCLAW_WEB_PROXIES_CONFIAVEIS || '').split(',').map((s) => s.trim()).filter(Boolean)),

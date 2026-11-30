@@ -174,13 +174,13 @@ test('assetlinks: arquivo de dono diferente do root é recusado em produção (u
 });
 
 // ---- App oficial (um app só para todas as instâncias) ----
-const { APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, entradaOficial } = require('../lib/assetlinks');
+const { APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, APP_OFICIAL_IMPRESSOES_TESTE, entradaOficial } = require('../lib/assetlinks');
 
 async function subirOficial(conteudo, opcoes) {
   const dir = pastaTemp('assetlinks-oficial');
   const arquivo = path.join(dir, 'assetlinks.json');
   if (conteudo !== undefined) fs.writeFileSync(arquivo, typeof conteudo === 'string' ? conteudo : JSON.stringify(conteudo), { mode: 0o644 });
-  return subirWeb({ opcoesServidor: Object.assign({ assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS }, opcoes) });
+  return subirWeb({ opcoesServidor: Object.assign({ assetlinksArquivo: arquivo, assetlinksUidsAceitos: UIDS, appOficialTeste: true }, opcoes) });
 }
 function pedirCaminho(t, metodo, caminho) {
   return new Promise((resolve, reject) => {
@@ -195,9 +195,9 @@ function pedirCaminho(t, metodo, caminho) {
 
 test('app oficial: a entrada fixa tem o pacote ai.cpdf.dgclaw e impressões SHA-256 no formato certo', () => {
   assert.equal(APP_OFICIAL_PACOTE, 'ai.cpdf.dgclaw');
-  assert.ok(APP_OFICIAL_IMPRESSOES.length >= 1);
-  for (const f of APP_OFICIAL_IMPRESSOES) assert.match(f, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
-  assert.deepEqual(require('../lib/assetlinks').normalizar([entradaOficial()]), [entradaOficial()]);
+  assert.ok(APP_OFICIAL_IMPRESSOES_TESTE.length >= 1);
+  for (const f of APP_OFICIAL_IMPRESSOES.concat(APP_OFICIAL_IMPRESSOES_TESTE)) assert.match(f, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.deepEqual(require('../lib/assetlinks').normalizar([entradaOficial(true)]), [entradaOficial(true)]);
 });
 
 test('app oficial: sem arquivo local, o assetlinks publica só a entrada oficial e não registra erro', async () => {
@@ -205,17 +205,17 @@ test('app oficial: sem arquivo local, o assetlinks publica só a entrada oficial
   try {
     const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
     assert.equal(r.status, 200);
-    assert.deepEqual(JSON.parse(r.texto), [entradaOficial()]);
+    assert.deepEqual(JSON.parse(r.texto), [entradaOficial(true)]);
     assert.equal(errosDe(t).length, 0);
   } finally { await t.fechar(); }
 });
 
 test('app oficial: soma a entrada oficial às do arquivo local, sem repetir idêntica', async () => {
-  const t = await subirOficial([entrada(), entradaOficial()]);
+  const t = await subirOficial([entrada(), entradaOficial(true)]);
   try {
     const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
     assert.equal(r.status, 200);
-    assert.deepEqual(JSON.parse(r.texto), [entradaOficial(), entrada()]);
+    assert.deepEqual(JSON.parse(r.texto), [entradaOficial(true), entrada()]);
   } finally { await t.fechar(); }
 });
 
@@ -225,7 +225,7 @@ test('app oficial: arquivo local recusado não derruba o selo oficial e o erro �
     for (let i = 0; i < 3; i++) {
       const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
       assert.equal(r.status, 200);
-      assert.deepEqual(JSON.parse(r.texto), [entradaOficial()]);
+      assert.deepEqual(JSON.parse(r.texto), [entradaOficial(true)]);
     }
     assert.equal(errosDe(t).length, 1);
   } finally { await t.fechar(); }
@@ -257,5 +257,28 @@ test('app oficial: /.well-known/dgclaw.json é público e só diz que aqui tem u
       if (metodo === 'GET') assert.deepEqual(JSON.parse(r.texto), { produto: 'dgclaw', identificacao: 1 });
     }
     assert.equal((await pedirCaminho(t, 'POST', '/.well-known/dgclaw.json')).status === 200, false);
+  } finally { await t.fechar(); }
+});
+
+test('app oficial: por padrão a impressão da chave de teste NÃO é publicada', async () => {
+  for (const f of APP_OFICIAL_IMPRESSOES_TESTE) assert.equal(APP_OFICIAL_IMPRESSOES.includes(f), false, 'a chave de teste não pode estar na lista oficial');
+  const padrao = entradaOficial(false);
+  if (padrao) assert.ok(padrao.target.sha256_cert_fingerprints.every((f) => !APP_OFICIAL_IMPRESSOES_TESTE.includes(f)));
+  const t = await subirOficial(undefined, { appOficialTeste: undefined });
+  try {
+    const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+    if (padrao) assert.equal(JSON.parse(r.texto)[0].target.sha256_cert_fingerprints.some((f) => APP_OFICIAL_IMPRESSOES_TESTE.includes(f)), false);
+    else assert.equal(r.status, 404);
+    // a identificação pública continua respondendo, com ou sem impressão a publicar
+    assert.equal((await pedirCaminho(t, 'GET', '/.well-known/dgclaw.json')).status, 200);
+  } finally { await t.fechar(); }
+});
+
+test('app oficial: DGCLAW_APP_OFICIAL_TESTE=sim no web.env publica também a chave de teste', async () => {
+  const t = await subirOficial(undefined, { appOficialTeste: undefined, env: { DGCLAW_APP_OFICIAL_TESTE: 'sim' } });
+  try {
+    const r = await pedirCaminho(t, 'GET', '/.well-known/assetlinks.json');
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(r.texto), [entradaOficial(true)]);
   } finally { await t.fechar(); }
 });

@@ -25,12 +25,28 @@ final class Identificacao {
     }
 
     private static final int TETO_BYTES = 1024;
+    private static final long PRAZO_TOTAL_MS = 15000;
 
-    static Resultado conferir(String servidor) {
+    /** Uma consulta em andamento: permite cancelar de outra thread (ao sair da tela). */
+    static final class Consulta {
+        private volatile HttpURLConnection con;
+        private volatile boolean cancelada;
+        void cancelar() {
+            cancelada = true;
+            HttpURLConnection c = con;
+            if (c != null) c.disconnect();
+        }
+        boolean cancelada() { return cancelada; }
+    }
+
+    static Resultado conferir(String servidor, Consulta consulta) {
+        final long inicio = System.nanoTime();
         HttpURLConnection con = null;
         try {
             con = (HttpURLConnection) new URL(EnderecoDgClaw.urlIdentificacao(servidor)).openConnection();
             con.setInstanceFollowRedirects(false); // um redirecionamento levaria a outro servidor que a pessoa não digitou
+            consulta.con = con;
+            if (consulta.cancelada()) return new Resultado("Consulta cancelada.", false);
             con.setConnectTimeout(8000);
             con.setReadTimeout(8000);
             con.setUseCaches(false);
@@ -39,7 +55,7 @@ final class Identificacao {
             int status = con.getResponseCode();
             if (status == 404) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço, ou se o seu DG Claw está atualizado.", true);
             if (status != 200) return new Resultado("Esse endereço respondeu com o código " + status + ", e não como um DG Claw. Confira o endereço.", false);
-            String corpo = ler(con.getInputStream());
+            String corpo = ler(con.getInputStream(), inicio);
             if (!EnderecoDgClaw.corpoEhDgClaw(corpo)) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço.", true);
             return new Resultado(null, false);
         } catch (UnknownHostException e) {
@@ -55,12 +71,13 @@ final class Identificacao {
         }
     }
 
-    private static String ler(InputStream in) throws IOException {
+    private static String ler(InputStream in, long inicio) throws IOException {
         try (InputStream entrada = in) {
             ByteArrayOutputStream saida = new ByteArrayOutputStream();
             byte[] buf = new byte[256];
             int n;
             while ((n = entrada.read(buf)) > 0) {
+                if ((System.nanoTime() - inicio) / 1_000_000 > PRAZO_TOTAL_MS) throw new SocketTimeoutException("prazo total");
                 saida.write(buf, 0, n);
                 if (saida.size() > TETO_BYTES) return "";
             }

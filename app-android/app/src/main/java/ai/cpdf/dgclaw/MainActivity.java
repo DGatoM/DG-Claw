@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private TwaLauncher twaLauncher;
     private boolean twaIniciado;
     private boolean conferindo;
+    private Identificacao.Consulta consultaAtual;
 
     private View raiz;
     private LinearLayout conteudo;
@@ -58,7 +59,7 @@ public class MainActivity extends Activity {
         boolean trocar = ACAO_TROCAR.equals(getIntent().getAction());
         if (servidor != null && !trocar) {
             // Endereço já guardado: confere de novo que ali ainda há um DG Claw (o dono pode ter desligado o app oficial
-            // ou o endereço pode ter passado a outro servidor). Sem internet ou com erro do servidor, abre mesmo assim.
+            // ou o endereço pode ter passado a outro servidor) antes de abrir.
             mostrarTela(servidor);
             conferirEAbrir(servidor, false);
         } else {
@@ -118,19 +119,23 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Pergunta ao servidor se ali há um DG Claw. Primeiro uso ({@code primeiraVez}): qualquer problema volta para a
-     * tela com o motivo e nada é guardado. Endereço já guardado: só um "ali não há DG Claw" dito pelo servidor
-     * volta para a tela; falta de internet ou erro do servidor não impedem de abrir.
+     * Pergunta ao servidor se ali há um DG Claw e só abre o painel se a resposta for a esperada. Qualquer problema
+     * (sem internet, certificado, redirecionamento, outro servidor) volta para a tela com o motivo; o botão
+     * "Continuar" tenta de novo e o campo permite trocar o endereço. Só o primeiro uso grava o endereço.
      */
     private void conferirEAbrir(final String servidor, final boolean primeiraVez) {
         definirConferindo(true);
+        final Identificacao.Consulta consulta = new Identificacao.Consulta();
+        consultaAtual = consulta;
         new Thread(() -> {
-            Identificacao.Resultado r = Identificacao.conferir(servidor);
+            Identificacao.Resultado r = Identificacao.conferir(servidor, consulta);
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (consulta.cancelada() || isFinishing() || isDestroyed()) return;
                 definirConferindo(false);
-                boolean recusar = primeiraVez ? r.erro != null : r.naoEhDgClaw;
-                if (recusar) { mostrarErro(r.erro); return; }
+                if (r.erro != null) {
+                    mostrarErro(primeiraVez ? r.erro : r.erro + " Toque em Continuar para tentar de novo, ou corrija o endereço.");
+                    return;
+                }
                 if (primeiraVez) Armazenamento.gravar(this, servidor);
                 abrirDgClaw(servidor);
             });
@@ -184,6 +189,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (consultaAtual != null) consultaAtual.cancelar();
         if (twaLauncher != null) { twaLauncher.destroy(); twaLauncher = null; }
     }
 }

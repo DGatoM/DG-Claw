@@ -30,8 +30,9 @@ abre no Chrome, em tela cheia (tecnologia chamada Trusted Web Activity), e o log
 endereço parecido com o seu e publicar o mesmo selo do app oficial também abre em tela cheia. Por isso, digite o
 endereço com atenção e nunca use um endereço que alguém mandou por mensagem. Se a barra de endereço aparecer no topo, o
 selo não foi aceito para aquele endereço: não digite senha ali sem conferir o endereço. A cada vez que o app abre, ele
-confere de novo que o endereço guardado ainda responde como um DG Claw; se o servidor disser que não (por exemplo,
-porque o app oficial foi desligado com `DGCLAW_APP_OFICIAL=nao`), o app volta à tela do endereço.
+confere de novo que o endereço guardado ainda responde como um DG Claw; se não responder (sem internet, certificado
+inválido, redirecionamento, ou o app oficial foi desligado com `DGCLAW_APP_OFICIAL=nao`), o app volta à tela do endereço
+com o motivo, e o botão Continuar tenta de novo. O app funciona do Android 7.1 em diante.
 
 Se aparecer "não parece ser um DG Claw", confira o endereço. Se estiver certo, o seu DG Claw pode ainda não ter esta
 versão ou estar com `DGCLAW_APP_OFICIAL=nao`: peça ao Admin para conferir.
@@ -43,7 +44,10 @@ volta, já com o endereço atual preenchido. Também serve para quem tem mais de
 
 O Android só abre o app em tela cheia se o seu domínio confirmar que aquele app é dele. A partir desta versão o
 **seu DG Claw faz isso sozinho**: ele publica em `https://seudominio/.well-known/assetlinks.json` o selo do app
-oficial (pacote `ai.cpdf.dgclaw` e as impressões digitais SHA-256 das chaves oficiais, fixas no código do DG Claw).
+oficial (pacote `ai.cpdf.dgclaw` e as impressões digitais SHA-256 das chaves oficiais, fixas no código do DG Claw). Enquanto o app
+não for publicado na Google Play, a lista oficial está vazia e nenhum selo é publicado por padrão. Para testar o APK de
+teste da CPDF, ponha `DGCLAW_APP_OFICIAL_TESTE=sim` no `web.env` da instância de teste e reinicie o painel: isso também
+publica a impressão da chave de teste. Nunca ligue isso numa instância de uso real.
 Você não precisa fazer nada. Se houver arquivo local do selo (`/etc/dgclaw/app-android/assetlinks.json`, usado para
 quem gera o próprio APK, mais abaixo), as entradas dele são somadas às do app oficial.
 
@@ -214,7 +218,7 @@ Para testar no seu celular, o APK basta. A loja só vale a pena quando você qui
 - A loja recebe o **`.aab`** (Android App Bundle), não o `.apk`. O `bubblewrap build` gera os dois.
 - App novo precisa mirar o **Android 16 (API 36)**, exigência da loja desde 31/08/2026. O Bubblewrap 1.28.0 já gera o projeto com a API 36.
 - Ative a **Assinatura de apps do Google Play** ao criar o app. Ela tem um detalhe que pega muita gente: o Google assina de novo o que você envia, e o app instalado pela loja passa a ter **outra impressão digital**. Copie a impressão SHA-256 que aparece em *Configuração > Integridade do app* e acrescente essa impressão ao `assetlinks.json`, na mesma lista da sua. Sem isso, o app baixado da loja abre com barra de endereço.
-  - **No app oficial** (`ai.cpdf.dgclaw`) a impressão da Play e a da chave de upload não vão para o arquivo local de ninguém: ficam fixas em `APP_OFICIAL_IMPRESSOES`, em `web/lib/assetlinks.js`, e chegam a todos os DG Claw na próxima atualização. Até a primeira publicação ali só está a impressão da chave de teste, marcada com `TODO`; trocar pelas duas da Play é um passo obrigatório do lançamento.
+  - **No app oficial** (`ai.cpdf.dgclaw`) a impressão da Play e a da chave de upload não vão para o arquivo local de ninguém: ficam fixas em `APP_OFICIAL_IMPRESSOES`, em `web/lib/assetlinks.js`, e chegam a todos os DG Claw na próxima atualização. Até a primeira publicação a lista oficial está vazia (`TODO`) e a impressão da chave de teste só é publicada com `DGCLAW_APP_OFICIAL_TESTE=sim`; colocar as duas da Play e apagar a de teste é um passo obrigatório do lançamento.
 - **Instalou o APK de teste antes?** Desinstale-o antes de instalar a versão da Play. O Android não deixa um app trocar de assinatura por cima de outro: se a sua chave de teste e a da loja forem diferentes, a instalação falha com erro de conflito. Desinstalar não apaga nada do servidor; o painel e as conversas continuam como estavam.
 
 ### 3. Teste fechado (só conta pessoal criada depois de 13/11/2023)

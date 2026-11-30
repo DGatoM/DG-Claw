@@ -84,15 +84,22 @@ function lerAssetlinks(arquivo, opcoes) {
 // App oficial do DG Claw na Google Play (um app só para todas as instâncias; cada pessoa digita o endereço do próprio DG Claw).
 // Pacote e impressões ficam fixos aqui, no código revisado, e não em arquivo da instância: o dono só pode desligar o selo.
 const APP_OFICIAL_PACOTE = 'ai.cpdf.dgclaw';
-const APP_OFICIAL_IMPRESSOES = [
-  // Chave de TESTE (APK de teste fora da loja). TODO antes de publicar: trocar por (1) a impressão SHA-256 da chave de
-  // upload e (2) a da assinatura de apps do Google Play (Play Console, Configuração, Integridade do app), e apagar esta.
+// TODO antes do primeiro lançamento: colocar aqui (1) a impressão SHA-256 da chave de upload e (2) a da assinatura de
+// apps do Google Play (Play Console, Configuração, Integridade do app). Enquanto a lista estiver vazia, o painel não
+// publica o selo do app oficial por padrão.
+const APP_OFICIAL_IMPRESSOES = [];
+// Chave de TESTE do APK de teste (fora da loja). Só é publicada quando o dono da instância liga DGCLAW_APP_OFICIAL_TESTE=sim
+// no web.env: quem tem essa chave não consegue um selo em painel nenhum que não tenha pedido por ela. Apagar esta
+// constante junto com o TODO acima quando as impressões da Play entrarem.
+const APP_OFICIAL_IMPRESSOES_TESTE = [
   '86:2C:4A:39:DE:9C:1D:A1:9E:D1:F5:07:0F:30:C1:36:49:98:E0:71:A8:74:BA:AA:63:81:9F:F9:9D:46:B6:50',
 ];
 
-/** A entrada do app oficial, no mesmo formato que `normalizar` devolve. */
-function entradaOficial() {
-  return { relation: [RELACAO], target: { namespace: 'android_app', package_name: APP_OFICIAL_PACOTE, sha256_cert_fingerprints: APP_OFICIAL_IMPRESSOES.slice() } };
+/** A entrada do app oficial, no mesmo formato que `normalizar` devolve, ou null se não há impressão a publicar. */
+function entradaOficial(incluirTeste) {
+  const impressoes = APP_OFICIAL_IMPRESSOES.concat(incluirTeste ? APP_OFICIAL_IMPRESSOES_TESTE : []);
+  if (!impressoes.length) return null;
+  return { relation: [RELACAO], target: { namespace: 'android_app', package_name: APP_OFICIAL_PACOTE, sha256_cert_fingerprints: impressoes } };
 }
 
 /**
@@ -104,7 +111,8 @@ function publicarAssetlinks(arquivo, opcoes) {
   const incluirOficial = !opcoes || opcoes.incluirOficial !== false;
   const local = lerAssetlinks(arquivo, opcoes);
   const entradas = [];
-  if (incluirOficial) entradas.push(entradaOficial());
+  const oficial = incluirOficial ? entradaOficial(!!(opcoes && opcoes.incluirTeste)) : null;
+  if (oficial) entradas.push(oficial);
   let localLista = [];
   if (local.corpo !== undefined) localLista = JSON.parse(local.corpo);
   const vistos = new Set(entradas.map((e) => JSON.stringify(e)));
@@ -118,4 +126,4 @@ function publicarAssetlinks(arquivo, opcoes) {
   return saida;
 }
 
-module.exports = { lerAssetlinks, normalizar, publicarAssetlinks, entradaOficial, APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, TETO_BYTES };
+module.exports = { lerAssetlinks, normalizar, publicarAssetlinks, entradaOficial, APP_OFICIAL_PACOTE, APP_OFICIAL_IMPRESSOES, APP_OFICIAL_IMPRESSOES_TESTE, TETO_BYTES };

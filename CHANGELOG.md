@@ -12,7 +12,7 @@ Google Play). Você instala, digita o endereço do seu DG Claw na primeira vez e
 endereço, com o ícone na tela inicial. Para trocar o endereço, segure o ícone e toque em "Trocar endereço". O painel passou a
 publicar sozinho, em `/.well-known/assetlinks.json`, o selo do app oficial, somado ao arquivo local `/etc/dgclaw/app-android/assetlinks.json`
 quando ele existe, e a responder em `/.well-known/dgclaw.json` apenas que ali há um DG Claw (sem versão nem dado nenhum), que é o que o app confere antes
-de guardar o endereço. Quem não quiser isso neste servidor põe `DGCLAW_APP_OFICIAL=nao` no `web.env`. Quem prefere um app com
+de guardar o endereço. Enquanto o app não estiver na Google Play, o painel ainda não publica nenhum selo por padrão. Quem não quiser isso neste servidor põe `DGCLAW_APP_OFICIAL=nao` no `web.env`. Quem prefere um app com
 o seu nome e as notificações do próprio app ainda pode gerar o seu APK com o Bubblewrap (opção avançada). Os avisos no app
 oficial chegam como notificações do Chrome para o seu site. O passo a passo, a publicação na Google Play e o backup da chave
 estão em `docs/APP-ANDROID.md`; o código do app está em `app-android/`.

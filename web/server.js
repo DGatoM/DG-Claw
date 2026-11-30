@@ -1488,10 +1488,10 @@ function criarServidor(opcoes) {
       return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');
     }
 
-    // Digital Asset Links do app Android (TWA): público, sem sessão. Publica o app oficial (salvo DGCLAW_APP_OFICIAL=nao)
+    // Digital Asset Links do app Android (TWA): público, sem sessão. Publica o app oficial (salvo DGCLAW_APP_OFICIAL=nao; a chave de teste só com DGCLAW_APP_OFICIAL_TESTE=sim)
     // mais o arquivo local do dono. Sem nada a publicar = 404 sem log (quem desligou o app oficial e não gerou app próprio).
     if ((m === 'GET' || m === 'HEAD') && p === '/.well-known/assetlinks.json') {
-      const r = publicarAssetlinks(config.assetlinksArquivo, { uidsAceitos: config.assetlinksUidsAceitos, incluirOficial: config.appOficial });
+      const r = publicarAssetlinks(config.assetlinksArquivo, { uidsAceitos: config.assetlinksUidsAceitos, incluirOficial: config.appOficial, incluirTeste: config.appOficialTeste });
       // O mesmo erro só entra no log uma vez (um GET anônimo repetido não enche o log); erro novo entra de novo.
       if (r.erro && r.erro !== ultimoErroAssetlinks) log('erro', r.erro);
       ultimoErroAssetlinks = r.erro || null;
