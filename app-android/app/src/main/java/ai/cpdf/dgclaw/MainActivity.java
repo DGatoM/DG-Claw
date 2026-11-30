@@ -1,9 +1,6 @@
 package ai.cpdf.dgclaw;
 
 import android.app.Activity;
-import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -36,8 +33,6 @@ public class MainActivity extends Activity {
     private static final String ESTADO_TWA = "twa_iniciado";
     private static final int COR_TEMA = Color.parseColor("#2F9E5E");
     private static final int LARGURA_MAXIMA_DP = 480;
-    /** Navegadores com Trusted Web Activity aceitos para abrir o painel, em ordem de preferência. O app nunca deixa a biblioteca escolher outro. */
-    private static final String[] NAVEGADORES = {"com.android.chrome", "com.sec.android.app.sbrowser", "com.chrome.beta", "com.microsoft.emmx"};
 
     private TwaLauncher twaLauncher;
     private boolean twaIniciado;
@@ -167,12 +162,7 @@ public class MainActivity extends Activity {
     }
 
     private void abrirDgClaw(String servidor) {
-        String navegador = escolherNavegador();
-        if (navegador == null) {
-            mostrarErro("Para abrir o DG Claw o app precisa do Chrome (ou do Samsung Internet) instalado e ativo neste celular.");
-            return;
-        }
-        if (twaLauncher == null) twaLauncher = new TwaLauncher(this, navegador);
+        if (twaLauncher == null) twaLauncher = new TwaLauncher(this);
         CustomTabColorSchemeParams cores = new CustomTabColorSchemeParams.Builder()
                 .setToolbarColor(COR_TEMA)
                 .setNavigationBarColor(COR_TEMA)
@@ -181,19 +171,6 @@ public class MainActivity extends Activity {
                 .setDefaultColorSchemeParams(cores);
         twaIniciado = true;
         twaLauncher.launch(construtor, null, null, null, TwaLauncher.CCT_FALLBACK_STRATEGY);
-    }
-
-    /** O navegador padrão, se estiver na lista aceita; senão o primeiro da lista que estiver instalado; senão null. */
-    private String escolherNavegador() {
-        PackageManager pm = getPackageManager();
-        ResolveInfo padrao = pm.resolveActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), PackageManager.MATCH_DEFAULT_ONLY);
-        if (padrao != null && padrao.activityInfo != null) {
-            for (String n : NAVEGADORES) if (n.equals(padrao.activityInfo.packageName)) return n;
-        }
-        for (String n : NAVEGADORES) {
-            try { pm.getPackageInfo(n, 0); return n; } catch (PackageManager.NameNotFoundException e) { /* próximo */ }
-        }
-        return null;
     }
 
     /** Quem sai da tela no meio da conferência cancela a consulta: nada é gravado nem aberto depois. */

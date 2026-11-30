@@ -4,19 +4,6 @@
     <!-- Só para conferir, na tela de primeiro uso, que o endereço digitado tem um DG Claw. O painel em si abre no Chrome. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Para o app saber quais navegadores com Trusted Web Activity estão instalados (visibilidade de pacotes, Android 11+). -->
-    <queries>
-        <package android:name="com.android.chrome" />
-        <package android:name="com.sec.android.app.sbrowser" />
-        <package android:name="com.chrome.beta" />
-        <package android:name="com.microsoft.emmx" />
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="https" />
-        </intent>
-    </queries>
-
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
