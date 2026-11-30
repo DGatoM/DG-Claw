@@ -312,8 +312,7 @@ Se o dono quiser o painel como app no celular Android, o caminho normal é o **a
 então não há nada para ligar. Se o app disser que o endereço "não parece ser um DG Claw", confira primeiro, nesta ordem, só
 pelo que está no servidor: se o dono digitou o domínio certo, se o `web.env` não tem `DGCLAW_APP_OFICIAL=nao` e se a versão
 instalada já traz o app oficial (`grep -c 'well-known/dgclaw.json' /opt/dgclaw/app/web/server.js` precisa dar 1 ou mais).
-Para testar o domínio público sem trazer texto de fora para a conversa, rode um comando que só imprima 0 ou 1:
-`curl -s --max-time 8 --max-redirs 0 --max-filesize 1024 https://domínio/.well-known/dgclaw.json | grep -cx '{"produto":"dgclaw","identificacao":1}'` (1 é o certo; nunca mostre o corpo da resposta). Só atualize se confirmar que a versão é antiga. O selo do app oficial só é publicado quando a Google Play já tiver as
+Não rode `curl` contra o endereço público com texto vindo da conversa: peça ao dono para abrir `https://seudominio/.well-known/dgclaw.json` no navegador do celular, que deve mostrar só `{"produto":"dgclaw","identificacao":1}`. Só atualize se confirmar que a versão é antiga. O selo do app oficial só é publicado quando a Google Play já tiver as
 impressões oficiais no código; o APK de teste só ganha selo com `DGCLAW_APP_OFICIAL_TESTE=sim` no `web.env`. Para tirar o app oficial deste servidor, ponha `DGCLAW_APP_OFICIAL=nao` no `web.env` e reinicie o
 painel. O passo a passo, inclusive o do APK próprio, está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
 

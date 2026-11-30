@@ -32,7 +32,7 @@ endereço com atenção e nunca use um endereço que alguém mandou por mensagem
 selo não foi aceito para aquele endereço: não digite senha ali sem conferir o endereço. A cada vez que o app abre, ele
 confere de novo que o endereço guardado ainda responde como um DG Claw; se não responder (sem internet, certificado
 inválido, redirecionamento, ou o app oficial foi desligado com `DGCLAW_APP_OFICIAL=nao`), o app volta à tela do endereço
-com o motivo, e o botão Continuar tenta de novo. O app funciona do Android 7.1 em diante.
+com o motivo, e o botão Continuar tenta de novo. O app funciona do Android 7.1 em diante e abre o painel pelo Chrome ou, na falta dele, pelo Samsung Internet, Chrome Beta ou Edge (o navegador padrão tem preferência, se estiver nessa lista).
 
 Se aparecer "não parece ser um DG Claw", confira o endereço. Se estiver certo, o seu DG Claw pode ainda não ter esta
 versão ou estar com `DGCLAW_APP_OFICIAL=nao`: peça ao Admin para conferir.
