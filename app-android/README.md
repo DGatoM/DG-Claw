@@ -25,6 +25,6 @@ nunca na linha de comando). Aumente `versionCode` em `app/build.gradle` a cada e
 
 ## O que ainda depende de uma pessoa
 
-- Preencher `APP_OFICIAL_IMPRESSOES` em `web/lib/assetlinks.js` com as impressões da chave de upload e da assinatura da Google Play e apagar a de teste.
+- Preencher `APP_OFICIAL_IMPRESSOES` em `web/lib/assetlinks.js` com a impressão da chave de assinatura de apps da Google Play (não a de upload) e apagar a de teste.
 - Testar num aparelho real (celular e dobrável): o app foi compilado e o teste de endereço roda, mas a abertura do
   Trusted Web Activity só se confirma no aparelho.

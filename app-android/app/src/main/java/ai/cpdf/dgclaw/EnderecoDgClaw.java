@@ -22,6 +22,8 @@ public final class EnderecoDgClaw {
     /** Devolve o nome do servidor em minúsculas, ou lança {@link Recusa} com o que a pessoa deve corrigir. */
     public static String normalizar(String digitado) throws Recusa {
         if (digitado == null) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
+        // Sem truncar em silêncio: entrada absurda é recusada inteira; o limite de 253 vale para o nome já extraído.
+        if (digitado.length() > 2048) throw new Recusa("Esse endereço é comprido demais. Confira se digitou certo.");
         String s = digitado.trim().toLowerCase(Locale.ROOT);
         if (s.isEmpty()) throw new Recusa("Digite o endereço do seu DG Claw, por exemplo claw.suaempresa.com.br.");
         if (s.startsWith("https://")) s = s.substring(8);

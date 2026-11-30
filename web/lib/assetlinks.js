@@ -84,8 +84,8 @@ function lerAssetlinks(arquivo, opcoes) {
 // App oficial do DG Claw na Google Play (um app só para todas as instâncias; cada pessoa digita o endereço do próprio DG Claw).
 // Pacote e impressões ficam fixos aqui, no código revisado, e não em arquivo da instância: o dono só pode desligar o selo.
 const APP_OFICIAL_PACOTE = 'ai.cpdf.dgclaw';
-// TODO antes do primeiro lançamento: colocar aqui (1) a impressão SHA-256 da chave de upload e (2) a da assinatura de
-// apps do Google Play (Play Console, Configuração, Integridade do app). Enquanto a lista estiver vazia, o painel não
+// TODO antes do primeiro lançamento: colocar aqui a impressão SHA-256 da chave de ASSINATURA de apps do Google Play
+// (Play Console, Configuração, Integridade do app). A chave de upload NÃO entra aqui. Enquanto a lista estiver vazia, o painel não
 // publica o selo do app oficial por padrão.
 const APP_OFICIAL_IMPRESSOES = [];
 // Chave de TESTE do APK de teste (fora da loja). Só é publicada quando o dono da instância liga DGCLAW_APP_OFICIAL_TESTE=sim

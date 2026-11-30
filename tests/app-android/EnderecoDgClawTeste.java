@@ -63,6 +63,9 @@ public class EnderecoDgClawTeste {
         recusa(("a".repeat(60) + ".").repeat(5) + "com");
         recusa("https://claw.empresa.com.br\\@outro.com");
         recusa("[::1]");
+        recusa("https://" + ("a".repeat(60) + ".").repeat(4) + "a".repeat(10) + ".com.br");
+        recusa("x".repeat(3000));
+        aceita("https://" + ("a".repeat(50) + ".").repeat(4) + "com", ("a".repeat(50) + ".").repeat(4) + "com");
         recusa("claw.exemplo.0x7f");
         recusa("1.2.3.0x4");
         recusa("0x7f.1");

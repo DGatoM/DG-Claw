@@ -31,8 +31,14 @@ final class Identificacao {
     static final class Consulta {
         private volatile HttpURLConnection con;
         private volatile boolean cancelada;
+        private volatile boolean venceu;
         void cancelar() {
             cancelada = true;
+            HttpURLConnection c = con;
+            if (c != null) c.disconnect();
+        }
+        void vencer() {
+            venceu = true;
             HttpURLConnection c = con;
             if (c != null) c.disconnect();
         }
@@ -41,6 +47,12 @@ final class Identificacao {
 
     static Resultado conferir(String servidor, Consulta consulta) {
         final long inicio = System.nanoTime();
+        // Prazo total da consulta inteira (conexão, cabeçalhos e corpo): um vigia derruba a conexão se passar do prazo.
+        final Thread vigia = new Thread(() -> {
+            try { Thread.sleep(PRAZO_TOTAL_MS); consulta.vencer(); } catch (InterruptedException e) { /* consulta terminou antes */ }
+        }, "dgclaw-prazo-endereco");
+        vigia.setDaemon(true);
+        vigia.start();
         HttpURLConnection con = null;
         try {
             con = (HttpURLConnection) new URL(EnderecoDgClaw.urlIdentificacao(servidor)).openConnection();
@@ -58,15 +70,14 @@ final class Identificacao {
             String corpo = ler(con.getInputStream(), inicio);
             if (!EnderecoDgClaw.corpoEhDgClaw(corpo)) return new Resultado("Esse endereço respondeu, mas não parece ser um DG Claw. Confira o endereço.", true);
             return new Resultado(null, false);
-        } catch (UnknownHostException e) {
-            return new Resultado("Não encontrei esse endereço. Confira se digitou certo e se o celular está com internet.", false);
-        } catch (SocketTimeoutException e) {
-            return new Resultado("O endereço demorou demais para responder. Confira a internet do celular e tente de novo.", false);
-        } catch (SSLException e) {
-            return new Resultado("O certificado de segurança desse endereço não é válido, por isso o app não abre. Confira o endereço.", false);
         } catch (IOException e) {
+            if (consulta.venceu) return new Resultado("O endereço demorou demais para responder. Confira a internet do celular e tente de novo.", false);
+            if (e instanceof UnknownHostException) return new Resultado("Não encontrei esse endereço. Confira se digitou certo e se o celular está com internet.", false);
+            if (e instanceof SocketTimeoutException) return new Resultado("O endereço demorou demais para responder. Confira a internet do celular e tente de novo.", false);
+            if (e instanceof SSLException) return new Resultado("O certificado de segurança desse endereço não é válido, por isso o app não abre. Confira o endereço.", false);
             return new Resultado("Não consegui falar com esse endereço (" + e.getClass().getSimpleName() + "). Confira a internet do celular e o endereço.", false);
         } finally {
+            vigia.interrupt();
             if (con != null) con.disconnect();
         }
     }
