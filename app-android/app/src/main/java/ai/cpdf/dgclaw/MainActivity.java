@@ -1,6 +1,7 @@
 package ai.cpdf.dgclaw;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -69,6 +70,22 @@ public class MainActivity extends Activity {
         } else {
             mostrarTela(servidor);
         }
+    }
+
+    /**
+     * O atalho "Trocar endereço" chega aqui quando o app já está aberto com o DG Claw por cima (launchMode singleTask: o
+     * sistema fecha o que está acima desta tela e entrega a intenção). Sem isto, o atalho só trazia o painel de volta.
+     */
+    @Override
+    protected void onNewIntent(Intent intencao) {
+        super.onNewIntent(intencao);
+        setIntent(intencao);
+        if (intencao == null || !ACAO_TROCAR.equals(intencao.getAction())) return;
+        if (consultaAtual != null) consultaAtual.cancelar();
+        conferindo = false;
+        twaIniciado = false;
+        if (twaLauncher != null) { twaLauncher.destroy(); twaLauncher = null; }
+        mostrarTela(Armazenamento.ler(this));
     }
 
     private void mostrarTela(String servidorAtual) {
