@@ -40,6 +40,11 @@ versão ou estar com `DGCLAW_APP_OFICIAL=nao`: peça ao Admin para conferir.
 **Trocar o endereço:** segure o ícone do app na tela inicial e toque em **Trocar endereço**. A tela de primeiro uso
 volta, já com o endereço atual preenchido. Também serve para quem tem mais de um DG Claw.
 
+**Painel atrás de proteção de acesso (por exemplo, Cloudflare Access).** O app confere o endereço com um pedido sem
+login. Se uma proteção na frente do painel exigir login até para esse pedido, o app não consegue conferir e mostra o
+motivo. Libere o acesso anônimo só para os dois arquivos públicos, `/.well-known/dgclaw.json` e
+`/.well-known/assetlinks.json`, e mantenha o resto protegido.
+
 ### O selo do domínio (tela cheia, sem barra de endereço)
 
 O Android só abre o app em tela cheia se o seu domínio confirmar que aquele app é dele. A partir desta versão o

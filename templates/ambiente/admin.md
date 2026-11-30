@@ -307,8 +307,9 @@ e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
 
 ## App Android do painel
 
-Se o dono quiser o painel como app no celular Android, o caminho normal é o **app oficial** da Google Play (pacote
-`ai.cpdf.dgclaw`): ele instala, digita o endereço do DG Claw e pronto. O painel já publica sozinho o selo do app oficial,
+Se o dono quiser o painel como app no celular Android, o caminho normal será o **app oficial** da Google Play (pacote
+`ai.cpdf.dgclaw`; só indique a instalação com o link da ficha oficial, nunca por busca de nome, e até a publicação oriente o dono a usar o
+painel pelo navegador): ele instala, digita o endereço do DG Claw e pronto. O painel já publica sozinho o selo do app oficial,
 então não há nada para ligar. Se o app disser que o endereço "não parece ser um DG Claw", confira primeiro, nesta ordem, só
 pelo que está no servidor: se o dono digitou o domínio certo, se o `web.env` não tem `DGCLAW_APP_OFICIAL=nao` e se a versão
 instalada já traz o app oficial (`grep -c 'well-known/dgclaw.json' /opt/dgclaw/app/web/server.js` precisa dar 1 ou mais).
