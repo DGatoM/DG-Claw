@@ -32,6 +32,7 @@
 #  25. anexo-seguro    tests/anexo-seguro: o doctor --fix acrescenta secoes sem seguir link simbolico
 #  26. confianca        tests/confianca: a confianca de pasta do Claude (helper confiar-pastas, funcao dos crons) e o channel-watchdog dizendo a causa
 #  27. versao          tests/versao: as versoes (VERSION, package.json do runner e do painel, lock, CHANGELOG) dizem o mesmo numero
+#  28. app-android     tests/app-android: a normalizacao do endereco do app Android oficial (Java comum, precisa de um JDK)
 #
 # Nada aqui encosta no sistema de verdade: nao cria container, rede nem unidade.
 #
@@ -134,7 +135,7 @@ testes_shellcheck() {
         cd "$REPO" || exit 1
         arquivos=(install.sh bin/dgclaw lib/*.sh tests/rodar.sh tests/cli/*.sh tests/cli/stubs/* tests/cli/stubs-entrega/* scripts/smoke-entrega.sh
                   tests/instalador/*.sh tests/novidades/*.sh tests/changelog/*.sh tests/monitor/*.sh tests/aviso-atualizacao/*.sh tests/boletins/*.sh tests/emergencia/*.sh tests/tela/*.sh tests/anonimizar/*.sh tests/docs-em-dia/*.sh tests/heartbeat/*.sh scripts/heartbeat.sh tests/reflexao/*.sh tests/comentarios/*.sh scripts/responder-comentario.sh scripts/cron/dgclaw-comentarios.sh tests/instrucoes/*.sh tests/anexo-seguro/*.sh scripts/_lib/anexo-seguro.sh tests/confianca/*.sh scripts/_lib/confiar-pastas.sh scripts/channel-watchdog.sh scripts/gerar-instrucoes.sh bin/dgclaw-tela-navegador bin/dgclaw-pesado bin/test/dgclaw-pesado.test.sh tests/ronda/rodar.sh tests/ronda/stubs/* scripts/cofre-nomes.sh scripts/test-cofre-nomes.sh bin/dgclaw-integracao
-                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh tests/versao/*.sh)
+                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh tests/versao/*.sh tests/app-android/*.sh)
         "$sc" -x "${arquivos[@]}"
     )
 }
@@ -178,6 +179,7 @@ parte instrucoes bash "$REPO/tests/instrucoes/rodar.sh"
 parte anexo-seguro bash "$REPO/tests/anexo-seguro/rodar.sh"
 parte confianca bash "$REPO/tests/confianca/rodar.sh"
 parte versao bash "$REPO/tests/versao/rodar.sh"
+parte app-android bash "$REPO/tests/app-android/rodar.sh"
 
 printf '\n'
 [ "${#PULADOS[@]}" -eq 0 ] || printf 'Pulado: %s\n' "${PULADOS[@]}"

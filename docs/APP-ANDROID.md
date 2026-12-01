@@ -2,14 +2,89 @@
 
 ## O que é
 
-É um app Android que abre o seu DG Claw em tela cheia, sem barra de endereço, com o ícone dele na tela
-inicial do celular. Por dentro é o mesmo site: tudo o que você faz no painel pelo navegador aparece igual no
-app, e as notificações do DG Claw chegam como notificações do app. Nada muda para quem não gera o app.
+O DG Claw tem um **app Android oficial**, um só para todo mundo. Você instala da Google Play, abre, digita o
+endereço do seu DG Claw (o mesmo que você usa no navegador, por exemplo `claw.suaempresa.com.br`) e o painel abre em
+tela cheia, sem barra de endereço, com o ícone na tela inicial. Por dentro é o mesmo site: tudo o que você faz no
+painel pelo navegador aparece igual no app. Nada muda para quem não usa o app.
 
-Cada instalação do DG Claw tem o seu próprio domínio, por isso o app é gerado por instalação: o APK que você
-gera abre o seu domínio e só ele. Isso não substitui o navegador, que continua funcionando do mesmo jeito.
+O app não guarda senha, conversa nem chave: ele só guarda o endereço que você digitou, no próprio celular. O painel
+abre no Chrome, em tela cheia (tecnologia chamada Trusted Web Activity), e o login é o do painel, como no navegador.
 
-## Gerar o APK
+- Identificador do pacote: `ai.cpdf.dgclaw`. Ele é permanente: depois de publicado na Google Play, não muda mais. Foi
+  escolhido no formato domínio invertido, a partir do `cpdf.ai`, o domínio da CPDF, que é quem publica o app.
+- Código-fonte do app: pasta `app-android/` deste repositório.
+- A publicação na Google Play é feita pela CPDF. Enquanto o app não estiver na loja, use a opção avançada, mais
+  abaixo, que gera um APK só seu.
+
+## Usar o app oficial
+
+1. Instale o **DG Claw** na Google Play.
+2. Abra o app. Na primeira vez ele pede o endereço do seu DG Claw. Digite só o nome do site (o app aceita também
+   com `https://` na frente e descarta o que vier depois do nome). Endereço numérico (IP) e porta não são aceitos:
+   o app só abre endereços `https` de um nome de domínio.
+3. Toque em **Continuar**. O app pergunta ao endereço se ali tem mesmo um DG Claw (um pedido público que só responde
+   "sou um DG Claw", sem versão, nome de agente nem dado nenhum) e, se tiver, guarda o endereço e abre o painel.
+4. Entre com a senha do painel, como no navegador.
+
+**Confira o endereço letra por letra.** O app abre o painel em tela cheia, sem barra de endereço, e quem escreve um
+endereço parecido com o seu e publicar o mesmo selo do app oficial também abre em tela cheia. Por isso, digite o
+endereço com atenção e nunca use um endereço que alguém mandou por mensagem. Se a barra de endereço aparecer no topo, o
+selo não foi aceito para aquele endereço: não digite senha ali sem conferir o endereço. A cada vez que o app abre, ele
+confere de novo que o endereço guardado ainda responde como um DG Claw; se não responder (sem internet, certificado
+inválido, redirecionamento, ou o app oficial foi desligado com `DGCLAW_APP_OFICIAL=nao`), o app volta à tela do endereço
+com o motivo, e o botão Continuar tenta de novo. O app funciona do Android 7.1 em diante e abre o painel pelo navegador com Trusted Web Activity que o Android escolher (normalmente o Chrome), como qualquer app gerado com o Bubblewrap.
+
+Se aparecer "não parece ser um DG Claw", confira o endereço. Se estiver certo, o seu DG Claw pode ainda não ter esta
+versão ou estar com `DGCLAW_APP_OFICIAL=nao`: peça ao Admin para conferir.
+
+**Trocar o endereço:** segure o ícone do app na tela inicial e toque em **Trocar endereço**. A tela de primeiro uso
+volta, já com o endereço atual preenchido. Também serve para quem tem mais de um DG Claw.
+
+**Painel atrás de proteção de acesso (por exemplo, Cloudflare Access).** O app confere o endereço com um pedido sem
+login. Se uma proteção na frente do painel exigir login até para esse pedido, o app não consegue conferir e mostra o
+motivo. Libere o acesso anônimo só para os dois arquivos públicos, `/.well-known/dgclaw.json` e
+`/.well-known/assetlinks.json`, e mantenha o resto protegido.
+
+### O selo do domínio (tela cheia, sem barra de endereço)
+
+O Android só abre o app em tela cheia se o seu domínio confirmar que aquele app é dele. A partir desta versão o
+**seu DG Claw faz isso sozinho**: ele publica em `https://seudominio/.well-known/assetlinks.json` o selo do app
+oficial (pacote `ai.cpdf.dgclaw` e as impressões digitais SHA-256 das chaves oficiais, fixas no código do DG Claw). Enquanto o app
+não for publicado na Google Play, a lista oficial está vazia e nenhum selo é publicado por padrão. Para testar o APK de
+teste da CPDF, ponha `DGCLAW_APP_OFICIAL_TESTE=sim` no `web.env` da instância de teste e reinicie o painel: isso também
+publica a impressão da chave de teste. Nunca ligue isso numa instância de uso real.
+Você não precisa fazer nada. Se houver arquivo local do selo (`/etc/dgclaw/app-android/assetlinks.json`, usado para
+quem gera o próprio APK, mais abaixo), as entradas dele são somadas às do app oficial.
+
+Quem não quiser o app oficial neste servidor coloca `DGCLAW_APP_OFICIAL=nao` no `web.env` e reinicia o painel. Isso
+desliga as duas coisas: o selo oficial e a resposta "sou um DG Claw". O arquivo local do selo continua valendo. O
+assetlinks.json é público por natureza (o Android precisa lê-lo sem login) e só contém o identificador e as
+impressões públicas do app.
+
+### Avisos (notificações)
+
+No app oficial os avisos do painel chegam como notificações do **Chrome** para o seu site, e não como notificações
+do app. O motivo é técnico: o Android só entrega notificações "em nome do app" para o endereço que foi
+escolhido na hora de gerar o app, e o app oficial serve a todos os endereços. Para receber, permita as notificações
+do site quando o Android perguntar e, no painel, abra **Lembretes**, toque em **Ativar avisos neste aparelho** e confira
+com **Mandar aviso de teste**. Quem quer os avisos como notificações do próprio app pode gerar o seu APK (opção
+avançada).
+
+### Tela dobrável
+
+O app gira livre: ele acompanha a orientação do aparelho, em pé ou deitado, sem travar. A tela de primeiro uso fica
+numa coluna centralizada quando a tela é larga (dobrável aberto, celular deitado). Num celular dobrável, teste nas duas
+telas, a externa (menor) e a interna (aberta), e dobre e abra o aparelho com o app aberto. O painel se ajusta ao
+tamanho da tela como no navegador. Se algo ficar cortado numa das telas, avise o suporte do DG Claw dizendo o modelo
+do aparelho.
+
+## Opção avançada: gerar o seu próprio APK
+
+Faça isto só se quiser o app com **o seu nome, ícone e cores**, os avisos como notificações do próprio app, ou
+distribuir por conta própria. Cada APK gerado assim abre um domínio só: o seu. Para o uso normal, o app oficial acima
+basta.
+
+### Gerar o APK
 
 O APK é gerado **fora do servidor do DG Claw**, num computador seu (Linux, Mac ou Windows), com o
 [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), a ferramenta do Google que empacota um site como app.
@@ -53,7 +128,7 @@ atualizar o app: o Android só aceita uma atualização assinada pela mesma chav
 consegue publicar um app falso com a sua assinatura. Não coloque a chave no GitHub, em e-mail, em conversa nem no
 servidor do DG Claw.
 
-## Ligar o selo do domínio
+### Ligar o selo do domínio
 
 O Android só abre o app em tela cheia, sem barra de endereço, se o seu domínio confirmar que aquele app é dele.
 Essa confirmação é um arquivo que o seu DG Claw publica em `https://seudominio/.well-known/assetlinks.json`, com o
@@ -102,7 +177,7 @@ chave de upload de um app seu na Google Play, peça a troca da chave de upload n
 **Restaurou um backup?** O `dgclaw restaurar` devolve o `/etc/dgclaw` inteiro, inclusive o selo que estava no backup.
 Se você retirou uma chave depois daquele backup, peça ao Admin para montar o selo de novo com a lista que vale hoje.
 
-## Instalar no celular
+### Instalar no celular
 
 1. Leve o `app-release-signed.apk` da pasta `dgclaw-app` para o celular, de preferência pelo cabo. Se for baixar de um
    link, confira antes de instalar que o arquivo é o mesmo que saiu do seu computador: calcule o SHA-256 dos dois
@@ -120,7 +195,7 @@ Se você retirou uma chave depois daquele backup, peça ao Admin para montar o s
 O app não vem da Google Play, por isso o Android mostra o aviso de fonte desconhecida. Depois de instalar, você pode
 desligar a permissão de instalar apps desconhecidos.
 
-## Atualizar o app
+### Atualizar o app
 
 O app mostra o site ao vivo: quando o DG Claw atualiza, o app já aparece atualizado, sem instalar nada.
 Você só precisa gerar um APK novo se mudar o nome, o ícone ou as cores. Para isso, na mesma pasta de antes e com a
@@ -131,14 +206,9 @@ por cima do antigo; os dados não se perdem, porque a chave é a mesma.
 Peça ajuda ao suporte do DG Claw antes de trocar, e mantenha o domínio antigo no seu nome enquanto houver celular com
 o app antigo: quem ficar com aquele endereço poderia mostrar uma tela de login falsa a quem ainda usa o app velho.
 
-## Tela dobrável
-
-O app gira livre: ele acompanha a orientação do aparelho, em pé ou deitado, sem travar. Num celular dobrável,
-teste nas duas telas, a externa (menor) e a interna (aberta), e dobre e abra o aparelho com o app aberto. O painel
-se ajusta ao tamanho da tela como no navegador. Se algo ficar cortado numa das telas, avise o suporte do DG Claw
-dizendo o modelo do aparelho.
-
 ## Publicar na Google Play
+
+Esta seção vale tanto para quem publica o app oficial (a CPDF) quanto para quem publica um APK próprio.
 
 Para testar no seu celular, o APK basta. A loja só vale a pena quando você quiser distribuir o app para outras pessoas. Estas são as regras em vigor em novembro de 2026; confira as fontes no fim desta seção antes de começar, porque o Google muda essas exigências com frequência.
 
@@ -153,6 +223,7 @@ Para testar no seu celular, o APK basta. A loja só vale a pena quando você qui
 - A loja recebe o **`.aab`** (Android App Bundle), não o `.apk`. O `bubblewrap build` gera os dois.
 - App novo precisa mirar o **Android 16 (API 36)**, exigência da loja desde 31/08/2026. O Bubblewrap 1.28.0 já gera o projeto com a API 36.
 - Ative a **Assinatura de apps do Google Play** ao criar o app. Ela tem um detalhe que pega muita gente: o Google assina de novo o que você envia, e o app instalado pela loja passa a ter **outra impressão digital**. Copie a impressão SHA-256 que aparece em *Configuração > Integridade do app* e acrescente essa impressão ao `assetlinks.json`, na mesma lista da sua. Sem isso, o app baixado da loja abre com barra de endereço.
+  - **No app oficial** (`ai.cpdf.dgclaw`) a impressão da Play não vai para o arquivo local de ninguém: fica fixa em `APP_OFICIAL_IMPRESSOES`, em `web/lib/assetlinks.js`, e chega a todos os DG Claw na próxima atualização. Só entra ali a impressão da **chave de assinatura de apps do Google Play**, que é a que assina o APK distribuído; a chave de upload nunca entra, para que o vazamento dela não dê selo a ninguém em servidor nenhum. Até a primeira publicação a lista oficial está vazia (`TODO`) e a impressão da chave de teste só é publicada com `DGCLAW_APP_OFICIAL_TESTE=sim`; colocar a da Play e apagar a de teste é um passo obrigatório do lançamento.
 - **Instalou o APK de teste antes?** Desinstale-o antes de instalar a versão da Play. O Android não deixa um app trocar de assinatura por cima de outro: se a sua chave de teste e a da loja forem diferentes, a instalação falha com erro de conflito. Desinstalar não apaga nada do servidor; o painel e as conversas continuam como estavam.
 
 ### 3. Teste fechado (só conta pessoal criada depois de 13/11/2023)

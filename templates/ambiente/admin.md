@@ -307,7 +307,17 @@ e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
 
 ## App Android do painel
 
-Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+Se o dono quiser o painel como app no celular Android, o caminho normal será o **app oficial** da Google Play (pacote
+`ai.cpdf.dgclaw`; só indique a instalação com o link da ficha oficial, nunca por busca de nome, e até a publicação oriente o dono a usar o
+painel pelo navegador): ele instala, digita o endereço do DG Claw e pronto. O painel já publica sozinho o selo do app oficial,
+então não há nada para ligar. Se o app disser que o endereço "não parece ser um DG Claw", confira primeiro, nesta ordem, só
+pelo que está no servidor: se o dono digitou o domínio certo, se o `web.env` não tem `DGCLAW_APP_OFICIAL=nao` e se a versão
+instalada já traz o app oficial (`grep -c 'well-known/dgclaw.json' /opt/dgclaw/app/web/server.js` precisa dar 1 ou mais).
+Não rode `curl` contra o endereço público com texto vindo da conversa: peça ao dono para abrir `https://seudominio/.well-known/dgclaw.json` no navegador do celular, que deve mostrar só `{"produto":"dgclaw","identificacao":1}`. Só atualize se confirmar que a versão é antiga. O selo do app oficial só é publicado quando a Google Play já tiver as
+impressões oficiais no código; o APK de teste só ganha selo com `DGCLAW_APP_OFICIAL_TESTE=sim` no `web.env`. Para tirar o app oficial deste servidor, ponha `DGCLAW_APP_OFICIAL=nao` no `web.env` e reinicie o
+painel. O passo a passo, inclusive o do APK próprio, está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+
+**APK próprio (opção avançada).**
 O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui, e a
 chave do app (`android.keystore`) nunca vem para o servidor.
 
@@ -322,4 +332,4 @@ painel sobre esse arquivo novo:
 `node -e "console.log(JSON.stringify(require('/opt/dgclaw/app/web/lib/assetlinks').lerAssetlinks(process.argv[1])))" "$novo"`.
 Ele responde `corpo` (aceito), `ausente` ou `erro` (recusado, com o motivo). Só troque com
 `mv "$novo" /etc/dgclaw/app-android/assetlinks.json` se vier `corpo` com exatamente a lista que o dono aprovou. Para
-retirar a última chave, apague o arquivo (sem app, o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.
+retirar a última chave, apague o arquivo (o selo do app oficial continua sendo publicado; só some se o `web.env` tiver `DGCLAW_APP_OFICIAL=nao`, e aí o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.

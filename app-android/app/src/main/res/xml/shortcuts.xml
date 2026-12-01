@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="trocar_endereco"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atalho_trocar_curto"
+        android:shortcutLongLabel="@string/atalho_trocar_longo">
+        <intent
+            android:action="ai.cpdf.dgclaw.TROCAR_ENDERECO"
+            android:targetPackage="ai.cpdf.dgclaw"
+            android:targetClass="ai.cpdf.dgclaw.MainActivity" />
+    </shortcut>
+</shortcuts>
