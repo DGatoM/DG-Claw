@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { gravarJsonAtomico } from "./arquivos.js";
-import { caminhosDoSistema, janelaDoClaude, jsonsDaPasta, lerArquivoDoDono, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
+import { caminhosDoSistema, checkoutPrincipal, janelaDoClaude, jsonsDaPasta, lerArquivoDoDono, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
 import { CANAL_TELEGRAM, limparCacheNeedsAuth } from "./canais.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 
@@ -314,13 +314,15 @@ function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
     log.aviso(area, `não consegui listar ${caminhosDoSistema.claudeManagedSettingsD} (${gerenciados.motivo}); o runner não ajusta a compactação automática para não passar por cima do dono`);
     return `${caminhosDoSistema.claudeManagedSettingsD} não pôde ser lido`;
   }
+  const pastas = pastaEAncestrais(ctx.cwd);
+  const principal = checkoutPrincipal(pastas);
   const settings = [
     caminhosDoSistema.claudeManagedSettings,
     ...gerenciados.arquivos,
     path.join(configDirDoClaude(ctx), "settings.json"),
     path.join(configDirDoClaude(ctx), "remote-settings.json"), // política da organização, guardada pelo CLI
     // o Claude acha os settings do projeto na pasta e em cada ancestral
-    ...pastaEAncestrais(ctx.cwd).flatMap((d) => [path.join(d, ".claude", "settings.json"), path.join(d, ".claude", "settings.local.json")]),
+    ...[...pastas, ...(principal ? [principal] : [])].flatMap((d) => [path.join(d, ".claude", "settings.json"), path.join(d, ".claude", "settings.local.json")]),
   ];
   for (const arq of settings) {
     const c = lerConfigDoDono(arq, area);

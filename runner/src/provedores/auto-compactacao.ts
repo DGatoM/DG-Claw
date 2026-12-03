@@ -114,6 +114,19 @@ export function pastaEAncestrais(pasta: string): string[] {
   }
 }
 
+/** Num worktree Git vinculado (`.git` é um arquivo), o checkout principal; senão null. O Claude lê de lá o settings local. */
+export function checkoutPrincipal(pastas: string[]): string | null {
+  for (const d of pastas) {
+    const l = lerArquivoDoDono(path.join(d, ".git"));
+    if (l.estado === "ausente") continue;
+    if (l.estado !== "conteudo") return null; // `.git` é pasta: checkout comum
+    const m = l.texto.match(/^gitdir:\s*(.+?)\s*$/m);
+    const i = m ? path.resolve(d, m[1]).lastIndexOf("/.git/worktrees/") : -1;
+    return m && i > 0 ? path.resolve(d, m[1]).slice(0, i) : null;
+  }
+  return null;
+}
+
 /** Caminhos do sistema que o runner confere; objeto mutável só para os testes isolarem do host. */
 export const caminhosDoSistema = {
   claudeManagedSettings: "/etc/claude-code/managed-settings.json",
