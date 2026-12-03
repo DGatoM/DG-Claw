@@ -157,11 +157,17 @@ def periodo_de_boas_vindas():
     except OSError:
         return False
     try:
-        with os.fdopen(fd) as f:
+        with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return False
-            texto = f.read(64).strip()
-    except (OSError, ValueError):
+            bruto = f.read(65)
+    except OSError:
+        return False
+    if len(bruto) > 64:
+        return False
+    try:
+        texto = bruto.decode("ascii").strip()
+    except UnicodeDecodeError:
         return False
     inicio = parse_data(texto) if RX_INSTALADO_EM.match(texto) else None
     if inicio is None:
@@ -2240,12 +2246,17 @@ def cruzar_candidatos(cfg, inv, ctx, osv_ok):
     return f"{len(ctx['candidatos'])} ids vindos de manchetes e da NVD, {casou} casaram com a versão instalada, {vazio} não nos atingem"
 
 
+def ids_na_kev(ids, kev):
+    """Os ids que a CISA de fato confirmou (o painel usa só eles para dizer o que está sendo explorado)."""
+    return sorted(c for c in ids if c in kev and RX_ID.match(c))[:10]
+
+
 def marcar_kev(ctx):
     kev = ctx.get("kev") or {}
     for a in ctx["achados"].values():
         for c in sorted(cves_do_achado(a)):
             if c in kev:
-                a["kev"] = {"cve": c, "dateAdded": kev[c].get("dateAdded")}
+                a["kev"] = {"cve": c, "dateAdded": kev[c].get("dateAdded"), "ids": ids_na_kev(cves_do_achado(a), kev)}
                 break
 
 
@@ -2320,13 +2331,14 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
     aberto_sem_kev = ultimo.get("estado") == "aberto" and not ultimo.get("explorada_ativamente")
     if ultimo.get("estado") not in (ESTADO_ATUALIZACAO, "aguardando-fornecedor") and not aberto_sem_kev:
         return ultimo   # protegido-aguardando fica como está: o caminho normal da rodada também mantém a KEV com proteção ativa assim
-    if not (ids_para_kev({"id": aid, "key": "", "aliases": []}, reg) & set(kev)):
+    confirmados = ids_para_kev({"id": aid, "key": "", "aliases": []}, reg) & set(kev)
+    if not confirmados:
         if ultimo.get("estado") == ESTADO_ATUALIZACAO and ha_acao_no_catalogo({"id": aid, "key": "", "aliases": [], "afetados": []}, reg, catalogo):
             o = dict(ultimo, estado="aberto", como_corrigir=TEXTO_ACAO_NO_CATALOGO)
             reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
             return o
         return ultimo
-    o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
+    o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, exploradas_ids=ids_na_kev(confirmados, kev), como_corrigir=texto_promovido_por_kev(ultimo))
     reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
     return o
 
@@ -3115,6 +3127,7 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
          "aplicado": aplicado, "primeira_vez_em": reg["primeira_vez_em"]}
     if a.get("kev"):
         o["explorada_ativamente"] = True
+        o["exploradas_ids"] = a["kev"].get("ids") or ([a["kev"]["cve"]] if a["kev"].get("cve") else [])
     if pal:
         o["paliativo"] = paliativo_do_contrato(pal)
     return o
@@ -3188,7 +3201,7 @@ FORMATO_ALERTA = (
 TEXTO_BOAS_VINDAS_CALMO = (
     "Esta instalação é nova (primeiros dias): fale com calma, sem alarme, sem o formato de alerta e sem emojis de aviso. "
     "Se o dono ainda estiver criando o primeiro agente, não o interrompa: deixe este assunto para depois dessa conversa. "
-    "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Veja em `sudo dgclaw seguranca resumo` o que a "
+    "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Se o recado ou a tela Segurança mostrar o que a "
     "ronda já corrigiu sozinha, conte isso em linguagem simples e, só sobre o que ficou pendente, pergunte: posso ajustar? "
     "Não aplique nada pendente sem o sim dele. ")
 TEXTO_BOAS_VINDAS_SEM_CISA = (
@@ -3522,7 +3535,7 @@ def _rodada(cfg, sem_avisar):
                 # reincidência: ids de um registro já corrigido não valem (o bloco abaixo os apaga, mas só depois desta consulta)
                 cve = next((c for c in sorted(ids_para_kev(a, reg_kev)) if c in ctx["kev"]), None)
                 if cve:
-                    a["kev"] = {"cve": cve, "dateAdded": ctx["kev"][cve].get("dateAdded")}
+                    a["kev"] = {"cve": cve, "dateAdded": ctx["kev"][cve].get("dateAdded"), "ids": ids_na_kev(ids_para_kev(a, reg_kev), ctx["kev"])}
             if reg and reg.get("estado") in ESTADOS_TRATADOS:
                 reg["visto_em"] = iso(t0)
                 continue

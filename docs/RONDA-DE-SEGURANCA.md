@@ -122,7 +122,7 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
   números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
   que fazer. No período de boas-vindas o recado tem uma variante calma: o Admin diz que identificou alguns pontos
-  que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha (ele vê isso em `sudo dgclaw seguranca resumo`) e pergunta só sobre o resto
+  que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha quando o recado ou a tela Segurança mostram o que foi feito e pergunta só sobre o resto
   ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Se uma falha já avisada em tom calmo passa a ser explorada, o Admin recebe um novo recado, uma vez. Na instalação
   nova, a primeira rodada sai no fim da instalação, depois da tentativa de primeiro boot, e o recado pede ao Admin para não
   interromper a criação do primeiro agente. O texto calmo, que manda deixar o assunto para depois da conversa, só vale com a rodada completa e a CISA consultada. Se a rodada for parcial ou a consulta à CISA falhar, o recado do período não usa o texto calmo: ele avisa que a ronda está incompleta e manda informar os achados ao dono sem adiar o assunto. O painel

@@ -47,6 +47,14 @@ test('boasVindasAte: fim do período, instalação antiga, data futura, lixo e l
   assert.equal(calcula(d), null, 'pasta no lugar do arquivo');
 });
 
+test('boasVindasAte: data valida seguida de espacos ate o byte 64 e lixo depois e recusada', () => {
+  const d = pasta();
+  fs.writeFileSync(path.join(d, 'instalado-em'), iso(AGORA - DIA).padEnd(64, ' ') + 'x');
+  assert.equal(calcula(d), null);
+  fs.writeFileSync(path.join(d, 'instalado-em'), iso(AGORA - DIA).padEnd(64, ' '));
+  assert.notEqual(calcula(d), null, 'exatamente 64 bytes vale');
+});
+
 test('boasVindasAte: FIFO sem escritor no lugar do arquivo não trava e vale como encerrado', () => {
   const d = pasta();
   require('node:child_process').execFileSync('mkfifo', [path.join(d, 'instalado-em')]);

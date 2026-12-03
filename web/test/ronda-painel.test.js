@@ -474,3 +474,9 @@ test('a tela /seguranca exige login e serve o HTML', async () => {
     assert.match(r.texto, /seguranca de teste/);
   } finally { await w.fechar(); }
 });
+
+test('exploradas_ids: so ids validos, so com explorada_ativamente, ate 10', () => {
+  const ok = validaAchado(achado({ explorada_ativamente: true, exploradas_ids: ['cve-2026-1', 'lixo com espaco', 5] }));
+  assert.deepEqual(ok.achado.exploradas_ids, ['CVE-2026-1']);
+  assert.equal(validaAchado(achado({ exploradas_ids: ['CVE-2026-1'] })).achado.exploradas_ids, undefined);
+});

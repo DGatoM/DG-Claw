@@ -184,7 +184,7 @@ Quando o dono quiser que um agente faça uma ronda (rotina periódica de CRM, su
 
 A ronda corrige sozinha só o que está numa lista fechada: ajuste de parâmetro do kernel (`sysctl`) de uma lista fechada de chaves que não pede reinício e se desfaz com `dgclaw seguranca desfazer`. Sempre pergunte ao dono antes de aplicar regra de firewall (`nft-tabela`), instalar ou atualizar pacote (`apt-pacote`), reiniciar, trocar senha, mexer no SSH ou apagar algo.
 
-Nos 7 primeiros dias da instalação (recado da ronda com o texto "Esta instalação é nova"), fale com calma: diga que identificou alguns pontos que vale a pena ajustar, veja em `sudo dgclaw seguranca resumo` o que a ronda já corrigiu sozinha, conte em linguagem simples e pergunte só sobre o resto, com "posso ajustar?". Não interrompa a criação do primeiro agente. Se o recado marcar uma falha como explorada ativamente, avise com clareza já na primeira frase.
+Nos 7 primeiros dias da instalação (recado da ronda com o texto "Esta instalação é nova"), fale com calma: diga que identificou alguns pontos que vale a pena ajustar, se o recado ou a tela Segurança mostrar o que a ronda já corrigiu sozinha, conte em linguagem simples e pergunte só sobre o resto, com "posso ajustar?". Não interrompa a criação do primeiro agente. Se o recado marcar uma falha como explorada ativamente, avise com clareza já na primeira frase.
 
 ### Face ID (o cadeado do painel)
 

@@ -44,6 +44,11 @@
 
   /* Ids (e aliases) dos achados da ronda ainda abertos que a CISA diz estarem sendo explorados. Com o sistema fora do ar
      (corte confirmado) a decisão já foi tomada e nada conta, como em criticasEmAberto. */
+  /* Os ids que a CISA confirmou para o achado (`exploradas_ids`, publicado pela ronda). Sem o campo, só o id do próprio achado. */
+  function confirmadosDe(a) {
+    return Array.isArray(a.exploradas_ids) && a.exploradas_ids.length ? a.exploradas_ids.filter(x => typeof x === 'string') : [a.id];
+  }
+
   function idsExplorados(ronda, emergencia) {
     const ids = new Set();
     if (!ronda || ronda.nunca_rodou || !ronda.niveis) return ids;
@@ -51,8 +56,7 @@
     for (const nivel of ['1', '2', '3']) {
       for (const a of Array.isArray(ronda.niveis[nivel]) ? ronda.niveis[nivel] : []) {
         if (!a || a.estado !== 'aberto' || a.explorada_ativamente !== true || typeof a.id !== 'string') continue;
-        ids.add(a.id);
-        for (const x of Array.isArray(a.aliases) ? a.aliases : []) ids.add(x);
+        for (const x of confirmadosDe(a)) ids.add(x);
       }
     }
     return ids;
@@ -101,6 +105,7 @@
       const exploradosDele = [b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []).filter(x => exploradas.has(x));
       if (exploradosDele.length) { item.explorada = true; item.idsExplorados = exploradosDele; }
       if (b.acao === 'parar-servico') item.parar = true;
+      item.cobre = [b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []);
       boletimPorId.set(b.id, item);
       // o boletim cobre também os ids relacionados: o mesmo problema vindo da ronda por um deles conta uma vez só
       for (const rel of Array.isArray(b.relacionados) ? b.relacionados : []) if (!boletimPorId.has(rel)) boletimPorId.set(rel, item);
@@ -113,19 +118,22 @@
       if (igual) {
         // Mesmo problema nas duas fontes: conta uma vez, com a gravidade maior (as fontes não precisam concordar).
         if (peso(a.severidade) < peso(igual.severidade)) igual.severidade = a.severidade;
-        if (a.explorada_ativamente === true) {
+        // só os ids que a CISA confirmou e que o boletim cobre: um alias não confirmado só serve para juntar os dois
+        const confirmadosAqui = confirmadosDe(a).filter(x => (igual.cobre || [igual.id]).includes(x));
+        if (a.explorada_ativamente === true && confirmadosAqui.length) {
           igual.explorada = true;
-          igual.idsExplorados = Array.from(new Set((igual.idsExplorados || []).concat(ids)));
+          igual.idsExplorados = Array.from(new Set((igual.idsExplorados || []).concat(confirmadosAqui)));
         }
         continue;
       }
       const novo = { tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade };
-      if (a.explorada_ativamente === true) { novo.explorada = true; novo.idsExplorados = ids; }
+      if (a.explorada_ativamente === true) { novo.explorada = true; novo.idsExplorados = confirmadosDe(a); }
       itens.push(novo);
     }
-    // Falha explorada de verdade vem antes, para nunca ficar fora do corte da lista.
+    // Falha explorada de verdade e pedido de parada vêm antes, para nunca ficarem fora do corte da lista.
     const ordenados = R.ordenaPorGravidade(itens);
-    return ordenados.filter(i => i.explorada === true).concat(ordenados.filter(i => i.explorada !== true));
+    const urgente = i => i.explorada === true || i.parar === true;
+    return ordenados.filter(urgente).concat(ordenados.filter(i => !urgente(i)));
   }
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);
@@ -162,7 +170,7 @@
   }
 
   function assinaturaDe(itens, agora) {
-    return { ids: itens.map(i => i.id), pior: pior(itens), exploradas: idsExploradosDe(itens), em: agora };
+    return { ids: itens.map(i => i.id), pior: pior(itens), exploradas: idsExploradosDe(itens), paradas: itens.filter(i => i.parar === true).map(i => i.id), em: agora };
   }
 
   function lerAssinatura(storage) {
@@ -186,6 +194,8 @@
     if (pior(itens) < assinatura.pior) return true;
     const jaExploradas = new Set(Array.isArray(assinatura.exploradas) ? assinatura.exploradas : []);
     if (idsExploradosDe(itens).some(x => !jaExploradas.has(x))) return true;
+    const jaParadas = new Set(Array.isArray(assinatura.paradas) ? assinatura.paradas : []);
+    if (itens.some(i => i.parar === true && !jaParadas.has(i.id))) return true;
     return agora - assinatura.em >= REABRE_MS;
   }
 
@@ -193,7 +203,8 @@
   function itemHtml(i) {
     return '<li class="sr-item"><span class="sr-nome">' + esc(i.nome) + '</span> <span class="sr-grav sr-grav-' +
       esc(String(i.severidade).toLowerCase()) + '">' + esc(R.gravidadeRotulo(i.severidade)) + '</span>' +
-      (i.explorada === true ? ' <span class="sr-grav sr-grav-critical">sendo explorada</span>' : '') + '</li>';
+      (i.explorada === true ? ' <span class="sr-grav sr-grav-critical">sendo explorada</span>' : '') +
+      (i.parar === true ? ' <span class="sr-grav sr-grav-high">pede parada</span>' : '') + '</li>';
   }
 
   function modalHtml(itens) {

@@ -3089,7 +3089,7 @@ class BoasVindas(Base):
         self.assertIn("Esta instalação é nova", txt)
         self.assertIn("identificou alguns pontos que vale a pena ajustar", txt)
         self.assertIn("posso ajustar?", txt)
-        self.assertIn("dgclaw seguranca resumo` o que a ronda já corrigiu sozinha", txt)
+        self.assertIn("o que a ronda já corrigiu sozinha", txt)
         self.assertIn("não o interrompa", txt, "não atropela a criação do primeiro agente")
         self.assertNotIn("AÇÃO NECESSÁRIA", txt, "sem o formato de alerta")
         self.assertNotIn("Escreva o alerta", txt)
@@ -3207,6 +3207,21 @@ class BoasVindas(Base):
         self.assertIn("PARCIAL", txt)
         self.assertIn("sem adiar o assunto", txt)
         self.assertNotIn("deixe este assunto para depois", txt)
+
+    def test_marcador_com_conteudo_alem_de_64_bytes_vale_como_encerrado(self):
+        self.escreve(self.p("var/lib/dgclaw/web/instalado-em"), "2026-10-29T10:00:00Z".ljust(64) + "x")
+        self.kernel_vuln()
+        self.ronda("executar")
+        self.assertNotIn("Esta instalação é nova", self.recado())
+
+    def test_achado_explorado_publica_so_os_ids_confirmados_pela_cisa(self):
+        self.kernel_vuln()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-20"}]
+        self.ronda("executar")
+        a = self.achado("UBUNTU-CVE-2026-98432")
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertEqual(a["exploradas_ids"], ["CVE-2026-98432"])
+        self.assertNotIn("UBUNTU-CVE-2026-98432", a["exploradas_ids"])
 
     def test_marcador_fifo_sem_escritor_nao_trava_a_ronda(self):
         os.makedirs(self.p("var/lib/dgclaw/web"), exist_ok=True)

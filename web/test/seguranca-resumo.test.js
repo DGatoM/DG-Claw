@@ -104,7 +104,7 @@ test('reabertura: mesmo conjunto dentro de 24 h não reabre; id novo, gravidade 
 test('assinatura: grava e lê do aparelho; lixo ou storage quebrado valem como "nunca fechou"', () => {
   const st = memoria();
   S.gravaAssinatura(st, [item('A', 'HIGH'), item('B', 'CRITICAL')], AGORA);
-  assert.deepEqual(S.lerAssinatura(st), { ids: ['A', 'B'], pior: 0, exploradas: [], em: AGORA });
+  assert.deepEqual(S.lerAssinatura(st), { ids: ['A', 'B'], pior: 0, exploradas: [], paradas: [], em: AGORA });
   st.setItem(S.CHAVE_ASSINATURA, '{lixo');
   assert.equal(S.lerAssinatura(st), null);
   assert.equal(S.lerAssinatura({ getItem() { throw new Error('sem acesso'); } }), null);
@@ -315,8 +315,10 @@ test('exceção: achado explorado (ou boletim com o mesmo id ou alias) marca o p
   assert.deepEqual(a.map((i) => [i.id, !!i.explorada]).sort(), [['UBUNTU-CVE-1', false], ['UBUNTU-CVE-KEV', true]]);
   assert.equal(S.temExplorada(a), true);
   assert.equal(S.temExplorada(S.pontosEmRisco({ boletins: [bol()], ronda: ronda(achado()), storage: memoria(), agora: AGORA })), false);
-  const porAlias = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'] })), storage: memoria(), agora: AGORA });
+  const porAlias = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'], exploradas_ids: ['CVE-9', 'GHSA-1'] })), storage: memoria(), agora: AGORA });
   assert.deepEqual(porAlias.map((i) => [i.id, i.explorada]), [['GHSA-1', true]]);
+  const semConfirmar = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'] })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(semConfirmar.map((i) => [i.id, i.explorada]), [['GHSA-1', undefined]], 'o alias só junta; sem exploradas_ids não vira explorado');
   const porRelacionado = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: memoria(), agora: AGORA });
   assert.equal(porRelacionado.find((i) => i.id === 'GHSA-7').explorada, true, 'o boletim cujo relacionado bate com um achado explorado conta');
   const decidido = memoria();
@@ -472,4 +474,28 @@ test('a assinatura guarda os ids explorados que o boletim agrupa: uma segunda CV
   assert.equal(depois.length, 1, 'uma linha por boletim');
   assert.equal(S.deveReabrir(depois, ass, AGORA + HORA), true);
   assert.equal(S.deveReabrir(antes, ass, AGORA + HORA), false);
+});
+
+test('so os ids confirmados pela CISA (exploradas_ids) contam como explorados; sem o campo, so o id do achado', () => {
+  const usn = bol({ id: 'USN-1', relacionados: ['CVE-A', 'CVE-B'] });
+  const comCampo = S.pontosEmRisco({ boletins: [usn], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(S.assinaturaDe(comCampo, AGORA).exploradas, ['CVE-A'], 'o alias CVE-B nao foi confirmado');
+  const segundoBoletim = bol({ id: 'USN-2', relacionados: ['CVE-B'] });
+  const itens = S.pontosEmRisco({ boletins: [segundoBoletim], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
+  assert.equal(itens.find((i) => i.id === 'USN-2').explorada, undefined, 'boletim da CVE nao confirmada nao recebe o rotulo');
+  const semCampo = S.pontosEmRisco({ boletins: [], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(S.assinaturaDe(semCampo, AGORA).exploradas, ['CVE-A']);
+});
+
+test('pedido de parada: vem antes no recorte, tem rotulo proprio e a mudanca de acao reabre a janela', () => {
+  const cinco = [1, 2, 3, 4, 5].map((n) => bol({ id: 'GHSA-C' + n, severidade: 'CRITICAL' }));
+  const itens = S.pontosEmRisco({ boletins: cinco.concat([bol({ id: 'GHSA-P', severidade: 'HIGH', acao: 'parar-servico' })]), ronda: null, storage: memoria(), agora: AGORA });
+  assert.equal(itens[0].id, 'GHSA-P', 'entra na frente do corte de cinco linhas');
+  assert.ok(S.recorta(itens).mostrados.some((i) => i.id === 'GHSA-P'));
+  const antes = S.pontosEmRisco({ boletins: [bol({ acao: 'aguardar' })], ronda: null, storage: memoria(), agora: AGORA });
+  const ass = S.assinaturaDe(antes, AGORA);
+  const depois = S.pontosEmRisco({ boletins: [bol({ acao: 'parar-servico' })], ronda: null, storage: memoria(), agora: AGORA + HORA });
+  assert.equal(S.deveReabrir(antes, ass, AGORA + HORA), false);
+  assert.equal(S.deveReabrir(depois, ass, AGORA + HORA), true, 'passou a pedir parada');
+  assert.equal(S.deveReabrir(depois, S.assinaturaDe(depois, AGORA), AGORA + HORA), false);
 });
