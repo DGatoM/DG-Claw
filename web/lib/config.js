@@ -75,12 +75,18 @@ function carregaConfig(opcoes, log) {
     chavesApiArquivo: opcoes.chavesApiArquivo || null, // padrão: <dataDir>/chaves-api.json (override só para testes)
     // Pasta da marca (white label): fica fora da instalação e sobrevive à atualização.
     marcaDir: opcoes.marcaDir || env.DGCLAW_MARCA_DIR || '/etc/dgclaw/marca',
+    // Digital Asset Links do app Android (gerado por scripts/app-android/gerar-apk.sh); ausente = a rota responde 404.
+    assetlinksArquivo: opcoes.assetlinksArquivo || '/etc/dgclaw/app-android/assetlinks.json', // caminho fixo; a opção existe só para os testes
+    assetlinksUidsAceitos: Array.isArray(opcoes.assetlinksUidsAceitos) ? opcoes.assetlinksUidsAceitos : undefined, // só para os testes; em produção, só o uid 0
     publicDir: opcoes.publicDir || path.join(__dirname, '..', 'public'),
     origensExtras: new Set(String(env.DGCLAW_WEB_ORIGENS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)),
     proxiesConfiaveis: new Set(String(env.DGCLAW_WEB_PROXIES_CONFIAVEIS || '').split(',').map((s) => s.trim()).filter(Boolean)),
     maxUploadBytes: Math.round(num(env.DGCLAW_WEB_MAX_UPLOAD_MB, 50) * 1024 * 1024),
     maxTexto: Math.round(num(env.DGCLAW_WEB_MAX_TEXTO, 20000)),
     tz: opcoes.tz || env.DGCLAW_WEB_TZ || env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    // Comando opcional da equipe para o aviso de agente fora do ar com avisos retidos (web/lib/vigia-saude-retida.js).
+    // Vem do web.env, que só o dono edita: roda com bash -c, o texto vai no stdin e em DGCLAW_AVISO_TEXTO.
+    equipeAvisoCmd: String(env.DGCLAW_EQUIPE_AVISO_CMD || '').trim(),
     canalTelegram: env.DGCLAW_CHANNEL_SOURCE || 'plugin:telegram',
     sessaoDias: 30,
     // E-mail do convite do colaborador (opcional). A senha fica em env.DGCLAW_SMTP_SENHA e nunca entra aqui nem em log.

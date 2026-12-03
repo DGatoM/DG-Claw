@@ -12,6 +12,86 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ### Como atualizar (painel isolado)
 
 Nesta versão a moldura do Web e o painel dentro do container precisam estar na mesma versão. O Web novo abre o painel num iframe isolado, e um painel antigo não sabe se montar assim: ele carrega em branco ou pela metade, com o aviso de que a página passou de 8 segundos carregando. O painel novo, por outro lado, continua funcionando atrás de um Web antigo. Por isso, depois de atualizar o Web, atualize também os agentes: `sudo dgclaw atualizar` já faz tudo na ordem certa (baixa a versão, reconstrói a imagem e recria o container de cada agente, sem tocar na casa, na memória nem no cofre). Se você instalou o Web por outro caminho, rode `sudo dgclaw imagem construir --agora` e depois `sudo dgclaw agente recriar <agente>` para cada agente. Quem já estava com o painel aberto no navegador só precisa recarregar a página.
+**Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
+de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
+situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
+letras chegavam ao navegador com maiúscula e minúscula trocadas, e o Caps Lock podia ficar preso para o próximo aparelho.
+A Tela passa a ignorar as teclas de trava, porque cada letra já chega como você a digitou. Vale para os dois motores,
+Claude e Codex, que usam a mesma Tela.
+
+### Como atualizar (Tela do agente)
+
+O `dgclaw atualizar` padrão já aplica as duas correções, porque recria a máquina de cada agente com a imagem nova. Um
+agente que estava parado fica com a imagem antiga: quando voltar a usá-lo, ligue o agente e rode
+`dgclaw agente recriar <agente>`. Os logins do navegador ficam na casa do agente e são mantidos, mas alguns sites pedem login de novo quando o navegador
+reinicia. Depois, recarregue a página do painel para o navegador pegar o arquivo novo da aba Tela.
+
+**App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
+endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
+computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
+`/.well-known/assetlinks.json`, lido de `/etc/dgclaw/app-android/assetlinks.json` e conferido a cada pedido; sem o arquivo
+esse endereço responde "não encontrada". Quem não usa o app não percebe nenhuma mudança. O passo a passo, incluindo o
+backup da chave do app e a publicação na Google Play, está em `docs/APP-ANDROID.md`.
+
+**Melhoria no layout da conversa em tela larga e média.** Em tablets e dobráveis abertos (a partir de 720 px de largura e 480 px de altura) o menu fica fixo à esquerda, o botão do menu o recolhe e o traz de volta, e a Mesa de tarefas abre ao lado da conversa, sem cobrir o texto. Na tela externa do dobrável e em celulares curtos, a conversa ganhou espaçamentos menores para caber mais mensagens.
+
+**Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
+agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe
+o mesmo teto, a RAM da VPS menos a reserva do sistema, só como proteção: ninguém fica com uma fatia fixa, e os agentes
+usam a memória que estiver livre. O agente principal (o primeiro criado) passa a ter a proteção maior: quando a memória da VPS acaba, o kernel
+prefere derrubar os outros agentes antes dele, e metade da memória útil da VPS (no mínimo 1 GB) fica protegida para ele,
+num grupo próprio do systemd (`dgclaw_principal.slice`). Essa é a proteção do próprio kernel, de melhor esforço: se o
+principal sozinho passar do teto dele, ele também pode ser derrubado. Os demais agentes têm um nível de prioridade, `alta`, `normal` (o padrão) ou `baixa`, que
+decide quem o kernel prefere segurar primeiro quando a memória aperta, e o comando novo `dgclaw agente prioridade <agente>
+[alta|normal|baixa]` mostra ou muda esse nível (também existe `--prioridade` no `dgclaw agente criar`). Ao criar um agente
+que não é o principal, o comando confere o uso real de memória dos agentes existentes e recusa quando a VPS ficaria no
+limite, explicando os números; `--mesmo-assim` cria por sua conta e risco. Recriar e reparar nunca reduzem a memória de um
+agente que já existe, e o reparar passa a subir também os limites de 1 a 2 GB que a versão anterior deu aos agentes
+adicionais. O aviso de "sobra pouca memória" e o de excesso da soma dos tetos deixaram de existir.
+
+### Como atualizar (memória dos agentes)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. Atualizar com vários agentes é seguro: nenhum agente perde
+memória, porque o limite de um agente que já existe só sobe, nunca desce. As proteções do agente principal e os níveis
+de prioridade entram quando cada agente é recriado, o que o `atualizar` faz quando a imagem muda. Para aplicar já num
+agente, rode `dgclaw agente recriar <agente> --forcar`; o `--forcar` pula a conferência de arquivos que só existem dentro
+do container, então copie antes para a casa do agente o que precisar guardar. Para escolher o nível de um agente, use
+`dgclaw agente prioridade <agente> alta`, `normal` ou `baixa` (o principal ignora o nível). Se você tinha definido
+`DGCLAW_CONTAINER_MEMORIA` no `/etc/dgclaw/dgclaw.env`, esse valor continua vencendo o cálculo.
+
+**Correção no sistema de rotinas próprias do agente: remarcar uma rotina que já tinha disparado.** Uma rotina de uma vez
+só, depois de disparar, fica no estado `elapsed` do systemd. Quando o agente a remarcava com `persona-cron-mgr edit`, o
+arquivo `.timer` recebia o horário novo, mas o `daemon-reload` seguido de `enable --now` não rearmava um timer que já
+estava ativo: o próximo disparo ficava vazio e a rotina remarcada não rodava, sem erro nenhum. Agora, ao remarcar, o
+comando pergunta ao systemd se existe próximo disparo e só reinicia o timer quando não existe. Se o reinício falhar, ou se
+não der para conferir, a rotina continua gravada e o terminal mostra o aviso com o comando para conferir. A criação de
+rotina nova não mudou.
+
+**Correção de segurança: npm 11.21.3 na imagem dos agentes.** O npm que acompanha o Node 22 traz o `cross-spawn` 7.0.6,
+com a CVE-2026-137199 (injeção de comando ao abrir arquivos em lote no Windows). A imagem passa a instalar o npm 11.21.3,
+que não usa esse pacote.
+
+### Como atualizar (npm da imagem)
+
+O `dgclaw atualizar` padrão já aplica nos agentes ligados. Um agente que estava parado fica com a imagem antiga: quando
+voltar a usá-lo, ligue o agente e rode `dgclaw agente recriar <agente>`.
+
+**Aviso quando um agente com avisos retidos para de responder.** Agentes de cliente com `DGCLAW_AVISOS_RETIDOS=1` não entregam
+aviso pela conversa, e por isso um agente podia ficar horas sem login sem que o dono soubesse (aconteceu: 22 horas).
+Agora o painel confere a saúde desses agentes a cada 5 minutos e manda um aviso ao aparelho do dono quando um deles
+para de responder (login, limite do plano, sessão caída, container parado) e outro quando volta ao normal, um aviso
+por queda, sem repetir quando o painel reinicia. Nada vai para a conversa do agente. Opcionalmente o mesmo texto também
+vai para um comando da equipe (por exemplo, um bot de Telegram). Vale para os agentes no Claude e no Codex; no Codex
+depende do arquivo de saúde, que lá ainda é parcial (a queda do container é avisada nos dois). Veja
+[docs/AVISO-DA-EQUIPE.md](docs/AVISO-DA-EQUIPE.md).
+
+### Como atualizar (aviso de agente retido)
+
+O aviso no aparelho funciona sozinho depois do `dgclaw atualizar`, para quem já ativou os avisos no celular. Se você
+quiser receber também por outro canal, por exemplo um bot de Telegram da equipe, acrescente a linha
+`DGCLAW_EQUIPE_AVISO_CMD` ao `/etc/dgclaw/web.env`, sem apagar as outras, e reinicie o painel
+(`sudo systemctl restart dgclaw-web`). O exemplo está em `docs/AVISO-DA-EQUIPE.md`. Se você não configurar essa linha,
+nada muda além do aviso no aparelho.
 
 **Correção no login do painel e troca de senha do dono pelo painel.** O usuário do dono passou a ser comparado sem
 diferenciar maiúsculas de minúsculas e sem os espaços das pontas (teclados de celular e preenchimento automático costumam

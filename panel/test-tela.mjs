@@ -407,6 +407,250 @@ console.log('\nDiagnóstico: imagem sem a Tela, websockify e CDP parados');
   } finally { d1.fechar(); }
 }
 
+// ─── A atualização automática não derruba a tela (issue #108) ────────────────
+// O painel chama refreshCurrentPanel a cada minuto. Aqui o refresh de verdade (recortado do
+// app.js) roda contra o tela.js de verdade, num DOM mínimo feito à mão (não há jsdom). O que
+// importa: o iframe é o MESMO objeto depois do refresh e a vaga dele não foi movida, porque
+// remover ou mover um iframe no documento o recarrega e desconecta quem usa a tela.
+console.log('\nAtualização automática não derruba a tela (issue #108)');
+{
+  const VOID = new Set(['input', 'br', 'img', 'hr']);
+  class No {
+    constructor(doc, tag, attrs = '') {
+      this.doc = doc; this.tag = tag; this.pai = null; this.filhos = [];
+      this.id = (/\bid="([^"]*)"/.exec(attrs) || [])[1] || '';
+      this.ouvintes = {}; this.value = ''; this.hidden = /\bhidden\b/.test(attrs); this.disabled = false;
+      this.dataset = {}; this._html = '';
+    }
+    get children() { return this.filhos; }
+    get innerHTML() { return this._html; }
+    set innerHTML(html) {
+      this.filhos.forEach((f) => { f.pai = null; this.doc.removidos++; });
+      this.filhos = []; this._html = String(html);
+      const pilha = [this];
+      for (const m of this._html.matchAll(/<(\/)?([a-zA-Z0-9]+)([^>]*)>/g)) {
+        const [, fecha, tag, attrs] = m;
+        const t = tag.toLowerCase();
+        if (fecha) { if (pilha.length > 1) pilha.pop(); continue; }
+        const no = new No(this.doc, t, attrs);
+        no.pai = pilha[pilha.length - 1]; no.pai.filhos.push(no);
+        if (!VOID.has(t) && !attrs.trim().endsWith('/')) pilha.push(no);
+      }
+    }
+    appendChild(f) {
+      this.doc.appends.push(f.id);
+      if (f.pai) f.pai.filhos = f.pai.filhos.filter((x) => x !== f);
+      f.pai = this; this.filhos.push(f); return f;
+    }
+    contains(n) { for (let x = n; x; x = x.pai) if (x === this) return true; return false; }
+    addEventListener(ev, fn) { (this.ouvintes[ev] = this.ouvintes[ev] || []).push(fn); }
+    disparar(ev) { (this.ouvintes[ev] || []).forEach((fn) => fn({ preventDefault() {} })); }
+    descendentes() { return this.filhos.flatMap((f) => [f, ...f.descendentes()]); }
+    querySelector(sel) { return sel === 'iframe' ? (this.descendentes().find((n) => n.tag === 'iframe') || null) : null; }
+    get conectado() { let x = this; while (x.pai) x = x.pai; return x === this.doc.corpo; }
+  }
+  function montarAmbiente(fonteTela, appJs) {
+    const doc = { readyState: 'complete', removidos: 0, appends: [], activeElement: null };
+    doc.corpo = new No(doc, 'body');
+    const raiz = new No(doc, 'div', 'id="tela-root"'); raiz.pai = doc.corpo; doc.corpo.filhos.push(raiz);
+    doc.getElementById = (id) => doc.corpo.descendentes().find((n) => n.id === id) || null;
+    doc.querySelector = (sel) => (sel === 'iframe' ? doc.corpo.querySelector('iframe') : null);
+    doc.querySelectorAll = () => [];
+    doc.addEventListener = () => {};
+    const resp = { status: 200, corpo: { ok: true, instalada: true, senha_definida: true, vnc: true, cdp: true, problemas: [] } };
+    const chamadas = [];
+    const fetchFalso = async (url) => {
+      chamadas.push(url);
+      return { status: resp.status, ok: resp.status < 400, json: async () => resp.corpo };
+    };
+    const sockets = [];
+    class WebSocketFalso { constructor(url) { this.url = url; sockets.push(this); } close() {} }
+    const janela = { DGCLAW_BASE: '', location: { pathname: '/', protocol: 'http:', host: 'painel.teste' } };
+    new Function('window', 'document', 'fetch', 'WebSocket', fonteTela)(janela, doc, fetchFalso, WebSocketFalso);
+    // O refreshCurrentPanel REAL do app.js, com currentTab='tela' e um loadPanel que replica o caso 'tela'.
+    const trecho = /async function refreshCurrentPanel\(\) \{[\s\S]*?\n\}\n/.exec(appJs);
+    if (!trecho) throw new Error('não achei refreshCurrentPanel no app.js');
+    const tabLoaded = {};
+    const loadPanel = async (tab, force) => {
+      if (tabLoaded[tab] && !force) return;
+      tabLoaded[tab] = true;
+      if (tab === 'tela') await janela.DGTela.carregar();
+    };
+    const refresh = new Function('currentTab', 'tabLoaded', 'loadPanel', `${trecho[0]}\nreturn refreshCurrentPanel;`)('tela', tabLoaded, loadPanel);
+    return { doc, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
+  }
+  const fonte = fs.readFileSync(path.join(AQUI, 'public/js/tela.js'), 'utf-8');
+  const appJs = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf-8');
+
+  async function abrirPeloClique(env) {
+    await env.carregar();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    ok(env.sockets.length === 1 && /\/tela\/websockify$/.test(env.sockets[0].url), 'o clique em "Abrir a tela" testa o WebSocket');
+    env.sockets[0].onopen();
+  }
+
+  // (a) a tela aberta atravessa três atualizações automáticas.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    const iframe = env.doc.querySelector('iframe');
+    const vagaAbrir = env.vaga('abrir');
+    ok(!!iframe && iframe.conectado, 'a tela abriu pelo clique: há um iframe no documento');
+    env.doc.removidos = 0; env.doc.appends.length = 0;
+    const antes = env.chamadas.length;
+    for (let i = 1; i <= 3; i++) {
+      env.resp.corpo = { ok: true, instalada: true, senha_definida: true, vnc: true, cdp: false, problemas: [{ codigo: 'x', nivel: 'erro', texto: `Situação nova ${i}`, como_resolver: 'Aguarde.' }] };
+      await env.refresh();
+    }
+    ok(env.doc.querySelector('iframe') === iframe && iframe.conectado, 'depois de 3 atualizações o MESMO iframe continua no documento');
+    ok(env.vaga('abrir') === vagaAbrir && vagaAbrir.contains(iframe), 'a vaga do iframe é o mesmo elemento e ainda o contém');
+    ok(!env.doc.appends.includes('tela-vaga-abrir') && env.doc.appends.length === 0, 'nenhuma vaga foi movida (appendChild) nas atualizações');
+    ok(env.chamadas.length === antes + 3 && env.chamadas.every((u) => u === '/api/tela'), 'o GET /api/tela foi chamado de novo a cada atualização');
+    ok(/Situação nova 3/.test(env.vaga('status').innerHTML) && /não/.test(env.vaga('status').innerHTML), 'a situação mudou no status');
+  }
+
+  // (b) resposta com erro, ou "sem senha", com a tela aberta: o iframe não sai do lugar.
+  for (const [rotulo, status, corpo] of [
+    ['resposta 500', 500, { error: 'falha interna' }],
+    ['senha_definida:false', 200, { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] }],
+  ]) {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    const iframe = env.doc.querySelector('iframe');
+    const vagaAbrir = env.vaga('abrir');
+    env.doc.appends.length = 0;
+    env.resp.status = status; env.resp.corpo = corpo;
+    await env.refresh();
+    ok(env.doc.querySelector('iframe') === iframe && iframe.conectado, `${rotulo} com a tela aberta: o mesmo iframe continua no documento`);
+    ok(env.vaga('abrir') === vagaAbrir && env.doc.appends.length === 0, `${rotulo} com a tela aberta: a vaga não foi movida`);
+  }
+
+  // (c) a pessoa está digitando a senha nova.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await env.carregar();
+    const campo = env.doc.getElementById('tela-senha-nova');
+    campo.value = 'abc123';
+    await env.refresh();
+    ok(env.doc.getElementById('tela-senha-nova') === campo && campo.conectado && campo.value === 'abc123', 'digitou na senha nova: a atualização preserva o elemento e o valor');
+    campo.value = '';
+    await env.refresh();
+    const novo = env.doc.getElementById('tela-senha-nova');
+    ok(novo && novo !== campo && !campo.conectado, 'sem uso, o formulário de senha é redesenhado');
+  }
+
+  // Cadeado travado (423) e acesso perdido (403): fecha a tela e limpa a senha digitada.
+  for (const status of [401, 423, 403, 404, 'redirecionada', 'nula', 'incompleta']) {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    const campo = env.doc.getElementById('tela-senha-nova');
+    campo.value = 'abc123';
+    const corpos = { redirecionada: {}, nula: null, incompleta: { ok: true } };
+    env.resp.status = status in corpos ? 200 : status;
+    env.resp.corpo = status in corpos ? corpos[status] : { ok: false, erro: 'recusado' };
+    await env.refresh();
+    ok(!env.doc.querySelector('iframe'), `resposta ${status}: a tela é fechada`);
+    ok(!campo.conectado && env.doc.getElementById('tela-senha-nova').value === '', `resposta ${status}: a senha digitada some do formulário`);
+  }
+
+  // A senha foi definida em outro aparelho: o formulário passa a ser o de troca.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    env.doc.getElementById('tela-senha-nova').value = 'abc123';
+    env.resp.corpo = { ...env.resp.corpo, senha_definida: true, vnc: true };
+    await env.refresh();
+    ok(/Trocar a senha da tela/.test(env.vaga('senha').innerHTML) && env.doc.getElementById('tela-senha-nova').value === '', 'senha definida em outro aparelho: o formulário vira o de troca, vazio');
+  }
+
+  // O clique em "Abrir" durante uma atualização que volta travada não monta a tela.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await env.carregar();
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    const atualizando = env.refresh();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    await atualizando;
+    if (env.sockets[0].onopen) env.sockets[0].onopen();
+    ok(!env.doc.querySelector('iframe'), 'travou enquanto a tela abria: a abertura é cancelada');
+  }
+
+  // Primeira senha gravada e a consulta seguinte negada: nenhuma conexão é pedida.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    env.resp.corpo = { ok: true };
+    await Promise.resolve();
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    await new Promise((r) => setTimeout(r, 50));
+    ok(env.sockets.length === 0, 'senha gravada e consulta negada: nenhuma conexão é pedida');
+  }
+
+  // Negativa no meio da espera pelo x11vnc: a abertura automática termina ali.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.resp.corpo = { ...env.resp.corpo, senha_definida: true };
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    await new Promise((r) => setTimeout(r, 200));
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    await new Promise((r) => setTimeout(r, 1600));
+    const n = env.chamadas.length;
+    await new Promise((r) => setTimeout(r, 1700));
+    ok(env.sockets.length === 0 && env.chamadas.length === n, 'negativa durante a espera do x11vnc: a abertura termina');
+  }
+
+  // Um 502 no meio da espera é passageiro: a consulta se repete e a tela abre.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    const corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    env.resp.corpo = corpo;
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.resp.corpo = { ...corpo, senha_definida: true };
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    await new Promise((r) => setTimeout(r, 200));
+    env.resp.status = 502; env.resp.corpo = {};
+    await new Promise((r) => setTimeout(r, 1600));
+    ok(env.sockets.length === 0, '502 durante a espera: ainda não abre');
+    env.resp.status = 200; env.resp.corpo = { ...corpo, senha_definida: true, vnc: true };
+    await new Promise((r) => setTimeout(r, 1600));
+    ok(env.sockets.length === 1, '502 durante a espera: a consulta se repete e a tela abre');
+    env.sockets[0].onopen();
+  }
+
+  // A senha deixou de existir com a tela aberta: fechar tira o botão "Abrir".
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.refresh();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    ok(env.sockets.length === 1, 'sem senha, o botão de abrir não pede outra conexão');
+    env.doc.getElementById('tela-fechar-btn').disparar('click');
+    ok(!env.doc.getElementById('tela-abrir-btn'), 'sem senha, fechar a tela tira o botão de abrir');
+  }
+
+  // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await env.carregar();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    const filhos = [...env.vaga('abrir').filhos]; const botao = env.doc.getElementById('tela-abrir-btn');
+    const chamadasAntes = env.chamadas.length; env.doc.removidos = 0; env.doc.appends.length = 0;
+    await env.refresh();
+    ok(env.chamadas.length === chamadasAntes, 'abrindo a tela: a atualização não chama a API');
+    ok(env.doc.removidos === 0 && env.doc.appends.length === 0 && env.doc.getElementById('tela-abrir-btn') === botao && env.vaga('abrir').filhos.every((f, i) => f === filhos[i]), 'abrindo a tela: nada foi desmontado');
+    env.sockets[0].onopen();
+  }
+}
+
 falso.close(); cdpFalso.close();
 fs.rmSync(RAIZ, { recursive: true, force: true });
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}\n`);

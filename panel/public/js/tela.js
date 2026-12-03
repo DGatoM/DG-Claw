@@ -96,7 +96,8 @@
   async function chamar(url, opcoes) {
     let res;
     try {
-      res = await fetch(BASE + url, opcoes);
+      // Com este cabeçalho o Cloudflare Access responde 401 à sessão vencida, em vez de redirecionar para outra origem.
+      res = await fetch(BASE + url, { ...opcoes, headers: { ...(opcoes && opcoes.headers), 'X-Requested-With': 'XMLHttpRequest' } });
     } catch (e) {
       return { ok: false, status: 0, corpo: { error: `Não alcancei o painel: ${e.message}` } };
     }
@@ -222,23 +223,33 @@
       </div>`;
   }
 
+  // A pessoa está com o cursor no formulário de senha ou já digitou alguma coisa nele.
+  function senhaEmUso() {
+    const form = document.getElementById('tela-form-senha');
+    if (!form) return false;
+    return form.contains(document.activeElement)
+      || ['tela-senha-nova', 'tela-senha-repetir'].some((id) => { const c = document.getElementById(id); return !!(c && c.value); });
+  }
+
   // Três vagas fixas. A de "Abrir" só é redesenhada quando não há tela aberta: mover um iframe
   // no documento o recarrega, e isso desconectaria quem está usando a tela.
-  function desenhar() {
+  // `preservarSenha`: na atualização periódica o formulário fica como está enquanto a pessoa o usa.
+  function desenhar(preservarSenha) {
     const corpo = document.getElementById('tela-corpo');
     if (!corpo) return;
     if (!document.getElementById('tela-vaga-status')) {
       corpo.innerHTML = '<div id="tela-vaga-status"></div><div id="tela-vaga-abrir"></div><div id="tela-vaga-senha"></div>';
     }
     document.getElementById('tela-vaga-status').innerHTML = blocoStatus();
-    document.getElementById('tela-vaga-senha').innerHTML = blocoSenha();
+    if (!preservarSenha || !senhaEmUso()) document.getElementById('tela-vaga-senha').innerHTML = blocoSenha();
     const vagaAbrir = document.getElementById('tela-vaga-abrir');
-    if (!vagaAbrir.querySelector('iframe')) vagaAbrir.innerHTML = blocoAbrir();
+    const telaAberta = !!vagaAbrir.querySelector('iframe');
+    if (!telaAberta) vagaAbrir.innerHTML = blocoAbrir();
     // Sem senha, o formulário vem antes de tudo; com senha, a ordem de sempre (situação, abrir, senha).
     const ordem = precisaDefinirSenha(estado) ? ['senha', 'status', 'abrir'] : ['status', 'abrir', 'senha'];
     const pai = document.getElementById('tela-corpo');
-    // Só mexe na ordem quando ela mudou: mover o iframe no documento o recarregaria.
-    if ([...pai.children].map((c) => c.id).join() !== ordem.map((v) => `tela-vaga-${v}`).join()) {
+    // Com a tela aberta a ordem não muda: mover o iframe no documento o recarregaria.
+    if (!telaAberta && [...pai.children].map((c) => c.id).join() !== ordem.map((v) => `tela-vaga-${v}`).join()) {
       ordem.forEach((v) => pai.appendChild(document.getElementById(`tela-vaga-${v}`)));
     }
     ligarCorpo();
@@ -294,7 +305,7 @@
   // Testa o WebSocket ANTES de montar o iframe: o noVNC, quando falha, mostra uma tela preta
   // com um aviso pequeno, e a pessoa não saberia o que fazer. A sonda abre e fecha na hora.
   function abrirTela() {
-    if (abrindo) return;
+    if (abrindo || precisaDefinirSenha(estado)) return;
     abrindo = true;
     limparSonda();
     const c = contaDosCaminhos(window.location.pathname);
@@ -335,6 +346,7 @@
     const fechar = document.getElementById('tela-fechar-btn');
     if (fechar) fechar.hidden = true;
     mostrarResultado('');
+    desenhar(true); // o botão acompanha o estado atual (a vaga fica parada com a tela aberta)
   }
 
   // ─── Senha ────────────────────────────────────────────────────
@@ -372,8 +384,8 @@
     aviso = primeira
       ? { tipo: 'ok', texto: 'Senha da tela gravada. Ligando a tela...' }
       : { tipo: 'ok', texto: `Senha da tela gravada. ${(r.corpo.aviso || '').replace(/^./, (x) => x.toUpperCase())}.` };
-    await atualizar();
-    if (primeira) await abrirQuandoOVncSubir();
+    const negado = await atualizar();
+    if (primeira && !negado) await abrirQuandoOVncSubir();
   }
 
   // Na primeira senha o x11vnc ainda não tinha subido (a unidade espera o arquivo) e sobe logo
@@ -386,10 +398,10 @@
       const ligando = () => mostrarResultado('<p class="tela-nota">Ligando a tela, só um instante...</p>');
       ligando();
       for (let i = 0; i < 14; i++) {
-        if (estado && estado.vnc !== false) break;
+        if (estado && !estado.erro && estado.vnc !== false) break;
         await new Promise((res) => setTimeout(res, 1500));
-        const r = await chamar('/api/tela');
-        if (r.ok) { estado = r.corpo; desenhar(); ligando(); }
+        if (await atualizar()) return; // acesso negado: a situação já mostra o motivo
+        ligando();
       }
       if (estado && estado.vnc === false) {
         mostrarResultado(`<div class="app-erro"><strong>A tela ainda não ligou.</strong>
@@ -397,6 +409,7 @@
           "Abrir a tela". Se continuar assim, peça ao Admin para rodar "dgclaw agente tela" com o nome deste agente.</p></div>`);
         return;
       }
+      if (!estado || estado.erro) return; // a situação já mostra o motivo
       abrirTela();
     } finally {
       esperandoVnc = false;
@@ -405,15 +418,36 @@
 
   // ─── Carregar ─────────────────────────────────────────────────
 
-  async function atualizar() {
+  /** Devolve true quando o acesso foi negado (e a tela, fechada). */
+  async function atualizar(preservarSenha) {
     const r = await chamar('/api/tela');
-    estado = r.ok ? r.corpo : { erro: motivoDoErro(r) };
-    desenhar();
+    const antes = estado && estado.senha_definida;
+    const valido = r.ok && !!r.corpo && r.corpo.ok === true && typeof r.corpo.senha_definida === 'boolean';
+    estado = valido ? r.corpo : { erro: motivoDoErro(r) };
+    // Sessão vencida (401), acesso perdido (403), agente sem painel (404), cadeado travado (423) ou
+    // resposta que não é o estado da tela (a fachada redirecionou para outra página): nada fica
+    // aberto nem digitado. Um 500 ou uma queda de rede passageira não fecha a tela, só redesenha o
+    // formulário.
+    const negado = [401, 403, 404, 423].includes(r.status) || (r.ok && !valido);
+    if (negado) {
+      limparSonda();
+      abrindo = false;
+      fecharTela();
+    }
+    desenhar(preservarSenha && valido && estado.senha_definida === antes);
+    return negado;
   }
 
   async function carregar() {
     const el = raiz();
     if (!el) return;
+    // O painel recarrega a aba aberta a cada minuto (refreshCurrentPanel, no app.js). Redesenhar a
+    // aba inteira apagaria o iframe e derrubaria a tela no meio de um login: aqui só o estado muda.
+    if (document.getElementById('tela-vaga-abrir')) {
+      // No teste de ligação (até 8 s) não há nada a redesenhar.
+      if (!abrindo) await atualizar(true);
+      return;
+    }
     carregou = true;
     el.innerHTML = cabecalho();
     const t = document.getElementById('tela-tutorial-abrir');
@@ -442,7 +476,7 @@
         const sub = document.getElementById('subtitulo-aba');
         if (sub) sub.textContent = SUBTITULO;
       }, 0);
-      if (carregou) atualizar();
+      if (carregou) atualizar(true);
     });
   }
 
