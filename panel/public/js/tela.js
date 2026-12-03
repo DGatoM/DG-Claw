@@ -305,7 +305,7 @@
   // Testa o WebSocket ANTES de montar o iframe: o noVNC, quando falha, mostra uma tela preta
   // com um aviso pequeno, e a pessoa não saberia o que fazer. A sonda abre e fecha na hora.
   function abrirTela() {
-    if (abrindo) return;
+    if (abrindo || precisaDefinirSenha(estado)) return;
     abrindo = true;
     limparSonda();
     const c = contaDosCaminhos(window.location.pathname);
@@ -444,8 +444,8 @@
     // O painel recarrega a aba aberta a cada minuto (refreshCurrentPanel, no app.js). Redesenhar a
     // aba inteira apagaria o iframe e derrubaria a tela no meio de um login: aqui só o estado muda.
     if (document.getElementById('tela-vaga-abrir')) {
-      // Abrindo a tela (teste de ligação ou x11vnc subindo): nada a redesenhar até terminar.
-      if (!abrindo && !esperandoVnc) await atualizar(true);
+      // No teste de ligação (até 8 s) não há nada a redesenhar.
+      if (!abrindo) await atualizar(true);
       return;
     }
     carregou = true;

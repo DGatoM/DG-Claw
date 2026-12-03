@@ -612,6 +612,8 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     await abrirPeloClique(env);
     env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
     await env.refresh();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    ok(env.sockets.length === 1, 'sem senha, o botão de abrir não pede outra conexão');
     env.doc.getElementById('tela-fechar-btn').disparar('click');
     ok(!env.doc.getElementById('tela-abrir-btn'), 'sem senha, fechar a tela tira o botão de abrir');
   }
