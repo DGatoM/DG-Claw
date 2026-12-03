@@ -13,9 +13,9 @@ de mandar o trabalho longo para um card e o curto para um subagente já existia,
 seguiam prendendo a conversa. Agora o runner nega esses comandos na conversa principal e diz como refazer (em segundo
 plano ou num card), e o Admin passou a ter a mesma regra número 1 no topo das instruções dele, com o cuidado extra de que
 a atualização do DG Claw reinicia o próprio Admin e por isso roda só com `--segundo-plano`. Os cards e os subagentes
-continuam esperando à vontade. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
+continuam esperando à vontade, mas também não podem rodar a atualização do DG Claw por dentro, porque ela reinicia o Admin e mataria o próprio card. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
 `run_in_background`, que ele não tem). Quem precisar desligar a trava num agente coloca `"travaConversa": false` no
-descritor dele.
+descritor dele (no Admin, a atualização preserva essa escolha).
 
 ### Como atualizar (conversa sempre livre)
 

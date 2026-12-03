@@ -1717,9 +1717,15 @@ configurar_admin() {
         # (arquivo ja existe, sem "visto") recebe o aviso uma vez na primeira conversa depois da atualizacao.
         local admin_novo=0
         [ -e "$DG_ADMIN/.plataforma/runner.json" ] || admin_novo=1
-        jq -n --arg prov "$provider_runner" --arg admin "$p_admin" --arg app "$p_app" '
+        # config.travaConversa e a unica preferencia do dono neste arquivo que a atualizacao preserva: "false" desliga a
+        # trava de comando em primeiro plano. Ausente (ou qualquer outro valor) = ligada, como no runner.
+        local trava_desligada=false
+        if [ -f "$DG_ADMIN/.plataforma/runner.json" ] && jq -e '.config.travaConversa == false' "$DG_ADMIN/.plataforma/runner.json" >/dev/null 2>&1; then
+            trava_desligada=true
+        fi
+        jq -n --arg prov "$provider_runner" --arg admin "$p_admin" --arg app "$p_app" --argjson trava_off "$trava_desligada" '
             {id: "admin", slug: "admin",
-             config: {name: "Admin", cwd: $admin, provider: $prov, model: "", auth: "assinatura",
+             config: ({name: "Admin", cwd: $admin, provider: $prov, model: "", auth: "assinatura",
                       permissionMode: "bypassPermissions", initialPrompt: "",
                       mcpConfig: ($admin + "/.plataforma/dgchat.mcp.json"),
                       identidadeArquivo: ($admin + "/.plataforma/ambiente.md"),
@@ -1734,7 +1740,8 @@ configurar_admin() {
                                  DGCLAW_MONITOR_ESTADO: ($admin + "/.dgclaw/estado/modo-monitor.json"),
                                  DGCLAW_MONITOR_LOG: ($admin + "/.dgclaw/logs/modo-monitor.log")},
                       promptHooks: [("node " + $app + "/scripts/novidades-hook.mjs")],
-                      tags: ["dgclaw", "admin"], cofre: []}}' \
+                      tags: ["dgclaw", "admin"], cofre: []}
+                     + (if $trava_off then {travaConversa: false} else {} end))}' \
             | escrever_arquivo "$DG_ADMIN/.plataforma/runner.json" 444
         if [ "$admin_novo" = 1 ] && [ "$ENSAIO" != 1 ]; then
             if command -v node >/dev/null 2>&1 && [ ! -e "$DG_ADMIN/.dgclaw/novidades-visto.json" ]; then

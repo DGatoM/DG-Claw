@@ -31,6 +31,8 @@ nega "topo-admin.md sem a formula 'nao e sobre X'" grep -qiE 'não é (sobre|só
 nega "topo-admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda usar --segundo-plano na atualizacao" grep -qF -- '--segundo-plano' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda responder pelo mcp__dgchat__reply" grep -qF 'mcp__dgchat__reply' "$AMB/topo-admin.md"
+afirma "topo-admin.md diz que a confirmacao inicial nao e a entrega" grep -qF 'não é a entrega' "$AMB/topo-admin.md"
+afirma "topo-admin.md traz o dgclaw-card abrir completo" grep -qE 'dgclaw-card abrir --provedor claude --titulo "[^"]+"[[:space:]]+--pedido-arquivo /tmp/pedido.md --monitor --entregue "[^"]+"' <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
 afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
 
 echo "ambiente: toda doc de capacidade esta citada no agente.md"

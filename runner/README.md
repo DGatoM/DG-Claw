@@ -449,23 +449,28 @@ Quatro coisas que não podem ser trocadas por engano:
   `agent`, um por agente. Repassar apagaria do banco todos os cards do Bunker.
 - **O mesmo agente no Bunker E no runner** é o pior estado possível (dois PTYs na
   mesma conversa). O `backends.ts` detecta e loga como erro.
-- **A trava da conversa** (`trava-conversa.mjs`, hook `PreToolUse` com matcher `Bash|Agent|Task`,
-  instalado em `escreverSettings` só na sessão principal; card (paralela) não a recebe, e o hook ainda
-  ignora evento com `agent_id`, que é subagente). Nega, com motivo em português e o jeito de refazer, o
-  comando em primeiro plano que deixaria a mensagem do dono na fila (o runner só digita com o agente
-  ocioso): Bash com `timeout` acima de 60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`,
-  `journalctl -f`, `watch`, `dgclaw-card esperar`, `dgclaw imagem construir`, `apt`, `npm ci|install|run
-  build`, `docker|podman build`, e `Agent`/`Task` com `run_in_background: false` explícito. `dgclaw atualizar`
-  (sem `--segundo-plano` nem `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`)
-  e o `install.sh` do DG Claw (o comando, um `cd` do mesmo comando ou o `cwd` do evento citam `dgclaw`/`dg-claw`) são negados até com
-  `run_in_background`, porque reiniciam o Admin e o processo morreria junto; o `install.sh` de um projeto de
-  terceiro só é negado em primeiro plano. Ignora o
-  que está entre aspas e em heredoc (não é um parser de shell). Falha aberta: erro dela deixa passar.
-  Cada negativa vai para `trava-conversa.log` (ao lado do script, na pasta `runner-hooks`) com a regra e a
-  ferramenta, nunca com o texto do comando. `config.travaConversa: false` no descritor a desliga. No Codex o
-  mesmo script roda como `PreToolUse` do `hooks.json` do agente (com confiança, `--motor codex`), sem a
-  parte de `run_in_background` e `Agent`, e só age onde o runner pôs `DGCLAW_TRAVA_CONVERSA=1` no ambiente
-  (sessão principal), porque o `hooks.json` é do agente inteiro.
+- **A trava da conversa** (`runner/src/trava-conversa.ts`, compilado em `dist/trava-conversa.js`; hook
+  `PreToolUse` do Claude e do Codex). O settings e o `hooks.json` apontam direto para esse arquivo, na pasta do
+  aplicativo, que o agente não grava (no container é `root:root` 644 em `/opt/dgclaw/app/runner/dist`); só o
+  `trava-conversa.log` fica na pasta de estado (`--log`). Dois modos. **Completo** (sessão principal, matcher
+  `Bash|Agent|Task`): nega, com motivo em português e o jeito de refazer, o comando em primeiro plano que
+  deixaria a mensagem do dono na fila (o runner só digita com o agente ocioso): Bash com `timeout` acima de
+  60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`, `journalctl -f`, `watch`,
+  `dgclaw-card esperar`, `dgclaw imagem construir`, `apt`, `npm ci|install|run build`, `docker|podman build`,
+  instalador de terceiro, e `Agent`/`Task` com `run_in_background: false` explícito (sem o parâmetro o Claude
+  2.1.335 já sobe o subagente em segundo plano, medido). **Só reinício** (card, `--so-reinicio`; e qualquer evento
+  com `agent_id`, que é subagente): só as regras de autorreinício, porque `dgclaw atualizar` (sem
+  `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) e o `install.sh` do DG Claw
+  reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
+  na chamada é avaliada. O `install.sh` é do DG Claw pelo caminho efetivo do script (absoluto, ou relativo
+  resolvido pelo `cd` anterior ou pelo `cwd` do evento) contendo `dgclaw`/`dg-claw`; de outro lugar só é negado
+  em primeiro plano; caminho que não dá para resolver recebe um motivo genérico. O despacho com
+  `--segundo-plano` não cai na regra de timeout. Ignora o que está entre aspas e em heredoc (não é um parser de
+  shell). Falha aberta: erro dela deixa passar. Cada negativa vai para o log com a regra e a ferramenta, nunca
+  com o texto do comando. `config.travaConversa: false` no descritor a desliga (o `install.sh` preserva esse
+  campo no `runner.json` do Admin). No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
+  (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
+  `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
   resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
   `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num

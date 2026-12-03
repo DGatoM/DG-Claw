@@ -4,10 +4,10 @@ import type { Sessao } from "../sessao.js";
 import { randomBytes } from "node:crypto";
 import { HOOK_HANDLER_SOURCE } from "../hook-handler-source.js";
 import { log } from "../logger.js";
-import { TRAVA_CONVERSA_SOURCE } from "../trava-conversa-source.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
+import { caminhoDaTravaConversa } from "../provedores/codex-hooks.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
@@ -206,22 +206,26 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         );
       }
     }
-    // A trava da conversa (PreToolUse, só Claude e só a sessão principal): nega o comando em primeiro plano
-    // que deixaria a mensagem do dono na fila. Cards e paralelas não a recebem. `travaConversa: false` no
-    // descritor a desliga. Falha ao gravar o arquivo tira só a trava.
+    // A trava da conversa (PreToolUse, só Claude): nega o comando em primeiro plano que deixaria a mensagem do dono
+    // na fila. A principal recebe todas as regras; card (paralela) recebe só as de autorreinício. É o arquivo
+    // compilado do runner (dist), na pasta do aplicativo que o agente não grava; só o log fica na pasta de estado.
+    // `travaConversa: false` no descritor a desliga.
     const preToolUse = para("PreToolUse");
-    if (s.motor.provedor === "claude" && s.papel === "principal" && cfg.travaConversa !== false) {
-      const travaConversa = path.join(dir, "trava-conversa.mjs");
-      try {
-        const atualConversa = fs.existsSync(travaConversa) ? fs.readFileSync(travaConversa, "utf8") : "";
-        if (atualConversa !== TRAVA_CONVERSA_SOURCE) fs.writeFileSync(travaConversa, TRAVA_CONVERSA_SOURCE, "utf8");
-        preToolUse.push({ matcher: "Bash|Agent|Task", hooks: [{ type: "command", command: `"${process.execPath}" "${travaConversa}"`, timeout: 5 } as HookCmd] });
-      } catch (err) {
+    if (s.motor.provedor === "claude" && cfg.travaConversa !== false) {
+      const principal = s.papel === "principal";
+      const trava = caminhoDaTravaConversa();
+      if (fs.existsSync(trava)) {
+        const arquivoLog = path.join(dir, "trava-conversa.log");
+        preToolUse.push({
+          matcher: principal ? "Bash|Agent|Task" : "Bash",
+          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}"${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
+        });
+      } else {
         log.erro(
           s.a("hook"),
-          `não consegui preparar ${travaConversa}: ${err instanceof Error ? err.message : err}`,
+          `não achei ${trava}`,
           `o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. ` +
-            `Conferir se esse caminho é um arquivo gravável e reiniciar o agente`,
+            `O runner instalado está incompleto: reconstruir com "npm run build" na pasta runner e reiniciar o agente`,
         );
       }
     }

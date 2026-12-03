@@ -190,6 +190,24 @@ caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
     afirma "o admin.md aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^## Onde você está e o que você consegue fazer' "$amb")"
 }
 
+caso_admin_runner_json_preserva_travaConversa_false_e_so_ele() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local rj="$RAIZ/opt/dgclaw/admin/.plataforma/runner.json"
+    nega "instalacao nova nao traz travaConversa" jq -e '.config | has("travaConversa")' "$rj"
+    # o dono desliga a trava e acrescenta um campo seu; a regravacao preserva so a trava (o resto e do instalador)
+    chmod 644 "$rj"
+    jq '.config.travaConversa = false | .config.campoDoDono = "fica"' "$rj" >"$TMP/rj.json" && cp "$TMP/rj.json" "$rj"
+    afirma "segunda rodada" instalar "" --usuario maria --provedor claude
+    afirma "a trava continua desligada" jq -e '.config.travaConversa == false' "$rj"
+    nega "o campo personalizado nao e preservado (so a trava e)" jq -e '.config | has("campoDoDono")' "$rj"
+    afirma "o resto do runner.json segue valido" jq -e '.id == "admin" and .config.identidadeArquivo == "/opt/dgclaw/admin/.plataforma/ambiente.md"' "$rj"
+    # trava ligada (ausente ou true) nao e gravada como false
+    jq '.config.travaConversa = true' "$rj" >"$TMP/rj.json" && chmod 644 "$rj" && cp "$TMP/rj.json" "$rj"
+    afirma "terceira rodada" instalar "" --usuario maria --provedor claude
+    nega "trava ligada volta ao padrao" jq -e '.config | has("travaConversa")' "$rj"
+}
+
 caso_admin_sem_topo_admin_sobe_so_com_o_admin_md_e_avisa() {
     novo_cenario
     rm -f "$FALSO/templates/ambiente/topo-admin.md"
