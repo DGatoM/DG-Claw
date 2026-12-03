@@ -48,7 +48,12 @@ rotina nova não mudou.
 
 **Correção de segurança: npm 11.21.3 na imagem dos agentes.** O npm que acompanha o Node 22 traz o `cross-spawn` 7.0.6,
 com a CVE-2026-137199 (injeção de comando ao abrir arquivos em lote no Windows). A imagem passa a instalar o npm 11.21.3,
-que não usa esse pacote. O `dgclaw atualizar` padrão já aplica, sem passo manual.
+que não usa esse pacote.
+
+### Como atualizar (npm da imagem)
+
+O `dgclaw atualizar` padrão já aplica nos agentes ligados. Um agente que estava parado fica com a imagem antiga: quando
+voltar a usá-lo, ligue o agente e rode `dgclaw agente recriar <agente>`.
 
 **Aviso quando um agente com avisos retidos para de responder.** Agentes de cliente com `DGCLAW_AVISOS_RETIDOS=1` não entregam
 aviso pela conversa, e por isso um agente podia ficar horas sem login sem que o dono soubesse (aconteceu: 22 horas).
