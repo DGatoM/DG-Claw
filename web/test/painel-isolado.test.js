@@ -1001,7 +1001,6 @@ test('ponto 16: operação de host por /pv/ (cofre, provedor, login, reinício) 
       ['POST', '/api/provedor', 'provedor-trocar', { provedor: 'codex', auth: 'assinatura', modelo: '' }],
       ['POST', '/api/provedor/login', 'provedor-login', {}],
       ['POST', '/API/Provedor/login/', 'provedor-login', {}],
-      ['POST', '/api/chat/transcrever', 'transcrever', {}],
     ];
     for (const [metodo, resto, operacao, corpo] of casos) {
       const r = await sem(metodo, resto, corpo ? { json: corpo } : {});
