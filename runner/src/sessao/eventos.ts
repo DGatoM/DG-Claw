@@ -157,7 +157,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       if (payload.source === "compact") {
         s.compactando = null;
         log.info(s.a("hook"), "fim do compact (SessionStart source=compact): volto para idle depois da janela quieta");
-        agendarStop(s);
+        // Não é um fim de turno real: a vida não pode tomar este timer por prova de que o trabalho acabou.
+        agendarStop(s, false);
       }
       if (s.estado.status === "spawning") {
         // Retomada de uma sessão que já tinha morrido por login expirado (runner reiniciado nesse meio tempo).
@@ -253,8 +254,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       cancelarStopPendente(s);
       if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         s.mudar({ status: "working", hookLatched: false, currentTool: null, statusReason: "hook:PostToolUse AskUserQuestion" });
-      } else if (s.estado.currentTool === "request_user_input") {
-        // Codex: a resposta da pergunta chegou pelo rollout (function_call_output); a espera acabou.
+      } else if (s.estado.currentTool === "request_user_input" && payload.toolUseId && payload.toolUseId === s.ultimoToolUseId) {
+        // Codex: o resultado DA pergunta chegou pelo rollout (function_call_output com o mesmo call_id); a espera acabou.
+        // O resultado de outra ferramenta não encerra a espera pela pessoa.
         s.mudar({ currentTool: null });
       }
       break;
@@ -385,10 +387,23 @@ export function aparaTextosDoCodex(s: Sessao): void {
   }
 }
 
-export function agendarStop(s: Sessao): void {
+/** Os timers de Stop que vieram de um Stop real (e não do fim de um /compact): a vida (vida.ts) só confia nestes. */
+const stopsReais = new WeakSet<Sessao>();
+
+/** Há um Stop REAL esperando a confirmação do idle? */
+export function stopRealPendente(s: Sessao): boolean {
+  return s.stopPendente !== null && stopsReais.has(s);
+}
+
+export function agendarStop(s: Sessao, real = true): void {
   cancelarStopPendente(s);
+  if (real) {
+    stopsReais.add(s);
+    s.emit("fimDeTurno", true);
+  }
   s.stopPendente = setTimeout(() => {
     s.stopPendente = null;
+    stopsReais.delete(s);
     if (s.estado.status === "working") {
       s.mudar({
         status: "idle",
@@ -406,6 +421,7 @@ export function cancelarStopPendente(s: Sessao): void {
   if (s.stopPendente) {
     clearTimeout(s.stopPendente);
     s.stopPendente = null;
+    if (stopsReais.delete(s)) s.emit("fimDeTurno", false);
   }
 }
 

@@ -14,7 +14,7 @@ import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
-import { cancelarQuietoDeBoot, cancelarStopPendente } from "./eventos.js";
+import { cancelarQuietoDeBoot, cancelarStopPendente, stopRealPendente } from "./eventos.js";
 import { cancelarReintentoDaFila, devolverSemRecibo } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
 import { semAnsi } from "./telas.js";
@@ -545,7 +545,12 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
  *  processo continua vivo depois do SIGKILL. */
 export async function pararEEsperar(s: Sessao, motivo: string, prazoMs = 5_000): Promise<boolean> {
   const antigo = s.proc;
-  if (!antigo) return true;
+  if (!antigo) {
+    // Sem PTY ainda pode haver um subir() esperando o preparo: invalida a geração dele, como parar() faz, para ele não criar
+    // um PTY (com a escolha antiga) depois de quem pediu a parada já ter seguido.
+    s.geracao++;
+    return true;
+  }
   const pid = antigo.pid;
   let saiu = false;
   let acordar: () => void = () => {};
@@ -802,7 +807,9 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   s.proc = null;
   s.subagentesAtivos.clear();
   // O fim de turno que estava por confirmar quando o terminal saiu: a vida (vida.ts) precisa saber que o turno já tinha acabado.
-  (s as unknown as { stopPendenteNaSaida: boolean }).stopPendenteNaSaida = s.stopPendente !== null;
+  // Só um Stop real vale (o timer do fim de um /compact não prova que o trabalho acabou), e o motivo de antes da saída diz se o
+  // CLI saiu porque a pessoa recusou o diálogo de bypass.
+  Object.assign(s, { stopPendenteNaSaida: stopRealPendente(s), recusouBypassNaSaida: s.estado.statusReason === "runner:dialogo-bypass" });
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);

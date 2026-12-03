@@ -753,6 +753,13 @@ def rodada() -> str:
             if isinstance(novo, dict) and (inject._bunker_vivo(novo) or _vida_em_andamento(novo)):
                 log(f"sessao '{name}' parecia MORTA, mas o runner ja a recuperou (ou esta recuperando) -> sem acao")
                 return "sem acao (o runner recuperou a sessao)"
+            if _runner_cuida_da_vida(novo):
+                # A primeira consulta pode ter falhado: se a releitura mostra um runner novo (chave `vida`, em qualquer
+                # situacao, inclusive desistiu ou parada a pedido), quem decide e o runner.
+                verdict = "o runner cuida da propria sessao (vida publicada), so observei"
+                gravar_saude(logs_dir, diag, verdict, now)
+                log(f"sessao '{name}' sem terminal vivo, mas a releitura mostra que o runner publica a vida -> {verdict}")
+                return verdict
         verdict = attempt_restart(service, "estava MORTA (canal fora do ar)",
                                   state, state_path, now, max_restarts, window_min)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")

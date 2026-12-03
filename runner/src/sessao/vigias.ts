@@ -143,7 +143,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     },
     aoEvento: (e) => {
       if (s.proc !== esteProc) return;
-      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.texto !== undefined ? { texto: e.texto } : {}) });
+      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.callId !== undefined ? { toolUseId: e.callId } : {}), ...(e.texto !== undefined ? { texto: e.texto } : {}) });
     },
     aoErroDeTurno: (erro) => {
       if (s.proc !== esteProc || !erroDeLoginDoCodex(erro)) return;

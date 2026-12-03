@@ -165,8 +165,15 @@ export interface EventoDoRollout {
   evento: EventoInterno;
   em: number;
   ferramenta?: string;
+  /** O `call_id` da chamada (PreToolUse) ou do resultado (PostToolUse): liga a resposta à pergunta que ela encerra. */
+  callId?: string;
   /** Só em "TextoDoUsuario": o texto da mensagem do usuário gravada no turno (a que o Codex recebeu de verdade). */
   texto?: string;
+}
+
+function idDaChamada(payload: unknown): { callId?: string } {
+  const id = (payload as { call_id?: unknown } | null)?.call_id;
+  return typeof id === "string" && id !== "" ? { callId: id } : {};
 }
 
 /** Uma linha do rollout vira, ou não, um evento de status. `task_started` é o RECIBO do
@@ -194,10 +201,10 @@ export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
     if (texto.trim() !== "") return { evento: "TextoDoUsuario", em, texto };
   }
   if (r.type === "response_item" && (tipo === "function_call" || tipo === "custom_tool_call")) {
-    return { evento: "PreToolUse", em, ferramenta: typeof r.payload?.name === "string" ? r.payload.name : undefined };
+    return { evento: "PreToolUse", em, ferramenta: typeof r.payload?.name === "string" ? r.payload.name : undefined, ...idDaChamada(r.payload) };
   }
   // A resposta de uma ferramenta (inclusive a da pergunta `request_user_input`): prova que a espera acabou.
-  if (r.type === "response_item" && (tipo === "function_call_output" || tipo === "custom_tool_call_output")) return { evento: "PostToolUse", em };
+  if (r.type === "response_item" && (tipo === "function_call_output" || tipo === "custom_tool_call_output")) return { evento: "PostToolUse", em, ...idDaChamada(r.payload) };
   return null;
 }
 

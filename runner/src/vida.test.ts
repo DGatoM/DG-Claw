@@ -149,6 +149,18 @@ async function trabalhar(m: Montada, texto = "tarefa longa"): Promise<void> {
 }
 
 /** O sessionId do turno aberto no arquivo de vida; null sem turno ou sem arquivo (nada mudou desde o boot). */
+/** Segura a digitação automática da fila (a suspensão por rascunho), para o recado ficar na fila de forma determinística. */
+function segurarDigitacao(m: Montada): () => void {
+  const t = setInterval(() => {
+    m.s.digitacaoSuspensaEm = Date.now();
+  }, 5);
+  return () => {
+    clearInterval(t);
+    m.s.digitacaoSuspensaEm = null;
+  };
+}
+const eRecado = (i: { texto: string }): boolean => i.texto.startsWith('<plataforma recado="retomada">');
+
 const turnoAberto = (m: Montada): string | null => (fs.existsSync(m.arquivoVida) ? lerArquivo(m).sessionId : null);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -604,12 +616,15 @@ test("retomada: parada pedida com o recado ainda na fila (não digitado) tira o 
   const antes = recados().length;
   const m = await subirClaude();
   await trabalhar(m);
+  const soltar = segurarDigitacao(m);
   matar(m, "SIGKILL");
-  await esperarAte(() => m.s.pendentesDaFila().some((i) => i.texto.startsWith('<plataforma recado="retomada">')) || vida(m)?.situacao === "reiniciando", 10_000);
-  await esperarAte(() => m.s.estado.status === "idle", 10_000);
-  assert.ok(lerArquivo(m).recadoId, "o id do recado foi gravado");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila, sem ser digitado");
+  assert.match(String(lerArquivo(m).recadoId), /^[0-9a-f]{8}$/, "id de 8 hex minúsculos");
+  assert.equal(lerArquivo(m).recadoEstado, "na_fila");
+  assert.equal(m.s.pendentesDaFila().filter((i) => i.id === lerArquivo(m).recadoId).length, 1, "único na fila");
   m.s.parar("a pessoa mandou parar antes de o recado ser digitado");
-  assert.equal(m.s.pendentesDaFila().some((i) => i.texto.startsWith('<plataforma recado="retomada">')), false);
+  soltar();
+  assert.equal(m.s.pendentesDaFila().some(eRecado), false);
   assert.equal(lerArquivo(m).recadoId, null);
   await m.s.subir("retomar");
   await esperarAte(() => m.s.estado.status === "idle", 8_000);
@@ -711,7 +726,9 @@ test("o arquivo de vida é 0600, atômico e guarda só ids e instantes (nunca te
   assert.equal(fs.statSync(m.arquivoVida).mode & 0o777, 0o600);
   assert.equal(fs.existsSync(`${m.arquivoVida}.tmp`), false);
   const d = lerArquivo(m);
-  assert.deepEqual(Object.keys(d).sort(), ["em", "esperandoPessoa", "recadoId", "reinicios", "retomadaEmCurso", "retomadas", "sessionId"]);
+  assert.deepEqual(Object.keys(d).sort(), ["em", "esperandoPessoa", "recadoEstado", "recadoId", "reinicios", "retomadaEmCurso", "retomadas", "sessionId", "stopEm"]);
+  assert.equal(d.recadoEstado, null);
+  assert.equal(d.stopEm, null);
   assert.equal(d.sessionId, m.s.estado.sessionId);
   assert.equal(typeof d.em, "number");
   encerrar(m);
@@ -916,20 +933,23 @@ test("SIGTERM com o recado na fila: depois de parar tudo o recado sai da fila e 
   const m = await subirClaude();
   await trabalhar(m);
   const sid = m.s.estado.sessionId!;
+  const soltar = segurarDigitacao(m);
   matar(m, "SIGKILL");
-  await esperarAte(() => m.s.pendentesDaFila().some((i) => i.texto.startsWith('<plataforma recado="retomada">')) || recados().length > antes, 10_000, "o recado entrar na fila");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado entrar na fila, sem ser digitado");
   m.vida.aoDesligarOServico();
   m.s.parar("sinal SIGTERM");
   m.vida.depoisDePararTudo();
-  const noRecado = (i: { texto: string }) => i.texto.startsWith('<plataforma recado="retomada">');
-  assert.equal(m.s.pendentesDaFila().some(noRecado), false, "fora da fila");
-  assert.equal(m.s.retidos.some(noRecado), false, "fora dos retidos");
+  soltar();
+  assert.equal(m.s.pendentesDaFila().some(eRecado), false, "fora da fila");
+  assert.equal(m.s.retidos.some(eRecado), false, "fora dos retidos");
   assert.equal(lerArquivo(m).recadoId, null);
+  const antesDoBoot = recados().length;
   const m2 = await montar("claude", {}, { idFixo: m.id, sessionId: sid });
   await m2.s.subir("retomar");
   await esperarAte(() => m2.s.estado.status === "idle", 8_000);
   await dormir(7_500);
-  assert.equal(recados().length, antes + (recados().length > antes ? 1 : 0), "no máximo o que já tinha sido digitado antes do SIGTERM");
+  assert.equal(recados().length, antesDoBoot, "o boot seguinte não entregou o recado");
+  assert.equal(recados().length, antes, "e nenhum recado chegou ao CLI");
   encerrar(m2);
 });
 
@@ -975,6 +995,9 @@ test("Codex request_user_input: a resposta (PostToolUse do rollout) encerra a es
   m.hook("PreToolUse", { toolName: "request_user_input", toolUseId: "t-q" });
   assert.equal(m.s.estado.currentTool, "request_user_input");
   assert.equal(lerArquivo(m).esperandoPessoa, true);
+  m.hook("PostToolUse", { toolUseId: "outra-ferramenta" });
+  assert.equal(m.s.estado.currentTool, "request_user_input", "o resultado de outra ferramenta não encerra a espera pela pessoa");
+  assert.equal(lerArquivo(m).esperandoPessoa, true);
   m.hook("PostToolUse", { toolUseId: "t-q" });
   assert.equal(m.s.estado.currentTool, null);
   assert.equal(lerArquivo(m).esperandoPessoa, false);
@@ -1007,6 +1030,89 @@ test("'desistiu' por congelado com o PTY vivo: um evento do agente (hook) sem by
   assert.equal(entradasDe(m).length, 1);
   assert.equal(recados().length, antes);
   process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("Parar fecha o turno e um evento atrasado do mesmo trabalho não o reabre; só um prompt novo", async () => {
+  const m = await subirClaude();
+  await trabalhar(m);
+  assert.equal(m.s.interromper().ok, true);
+  assert.equal(turnoAberto(m), null);
+  m.hook("PreToolUse", { toolName: "Bash", toolUseId: "atrasado" });
+  assert.equal(turnoAberto(m), null, "o evento atrasado não reabre o turno cancelado");
+  m.hook("UserPromptSubmit");
+  assert.equal(turnoAberto(m), m.s.estado.sessionId, "um prompt novo abre outro turno");
+  encerrar(m);
+});
+
+test("Stop real persiste stopEm (o boot depois da morte do runner não manda continuar); StopBloqueado o desfaz", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("Stop");
+  assert.equal(typeof lerArquivo(m).stopEm, "number");
+  m.hook("StopBloqueado");
+  assert.equal(lerArquivo(m).stopEm, null);
+  encerrar(m);
+  const antes = recados().length;
+  const m2 = await bootarComArquivo({ sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, stopEm: Date.now() - 500 });
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  assert.equal(lerArquivo(m2).sessionId, null);
+  encerrar(m2);
+});
+
+test("queda logo depois de um Stop real não deixa recado; logo depois do fim de um /compact automático deixa", async () => {
+  const antes = recados().length;
+  const a = await subirClaude();
+  a.hook("UserPromptSubmit");
+  a.hook("Stop");
+  matar(a, "SIGKILL");
+  await esperarAte(() => entradasDe(a).length === 2, 10_000, "o reinício");
+  await esperarAte(() => a.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes, "o turno tinha acabado");
+  encerrar(a);
+  const b = await subirClaude();
+  b.hook("UserPromptSubmit");
+  b.hook("PreCompact");
+  b.hook("SessionStart", { source: "compact" });
+  matar(b, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 30_000, "o recado do trabalho que a compactação interrompeu");
+  encerrar(b);
+});
+
+test("diálogo de bypass recusado (o CLI sai com código 1): é parada pedida, não reinicia", async () => {
+  const m = await subirClaude();
+  m.s.mudar({ status: "errored", statusReason: "runner:dialogo-bypass" });
+  process.kill(pid(m), "SIGUSR2");
+  await esperarAte(() => m.s.proc === null, 8_000, "o CLI sair");
+  await dormir(1_500);
+  assert.equal(entradasDe(m).length, 1, "nenhum novo spawn");
+  assert.equal(vida(m), null);
+  encerrar(m);
+});
+
+test("reserva do recado não gravada: o recado não entra na fila", async () => {
+  const antes = recados().length;
+  const id = `vida-reserva-falha-${Date.now()}`;
+  // vida.json é uma PASTA: a gravação (rename) falha sempre.
+  fs.mkdirSync(path.join(amb.estado, id, "vida.json"), { recursive: true });
+  const m = await subirClaude({}, { idFixo: id });
+  await trabalhar(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => entradasDe(m).length === 2, 10_000, "o reinício");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(m.s.pendentesDaFila().some(eRecado), false);
+  assert.equal(recados().length, antes, "sem reserva gravada não há recado");
+  encerrar(m);
+});
+
+test("troca de conta: pararEEsperar sem PTY invalida a geração (a subida em curso não cria um PTY com a escolha antiga)", async () => {
+  const m = await montar("claude");
+  const g = m.s.geracao;
+  assert.equal(await m.s.pararEEsperar("troca de provedor"), true);
+  assert.equal(m.s.geracao, g + 1);
   encerrar(m);
 });
 

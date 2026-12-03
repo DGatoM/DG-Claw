@@ -458,9 +458,11 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   `subir("retomar")`, dentro do mesmo limite. Pergunta, permissão, `idle` e `errored` nunca são sondados, e o tempo de
   trabalho nunca reinicia.
 - **Turno aberto.** `<pasta de estado>/vida.json`, 0600, gravação atômica, só ids e instantes (nunca texto de mensagem):
-  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso, recadoId, recadoEstado }`. Abre quando a sessão
-  recebe um prompt (`hook:UserPromptSubmit`, no Claude e no rollout do Codex) ou espera a pessoa (`waiting_input`); um `/compact`
-  com a sessão ociosa (PreCompact e SessionStart) não abre turno, e um turno aberto antes de compactar continua. Limpa em
+  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso, recadoId, recadoEstado }`. Abre só quando o
+  contador `promptsAceitos` avança (um prompt novo, no Claude e no Codex); um evento atrasado do turno que o Parar fechou não
+  reabre, e um `/compact` com a sessão ociosa (PreCompact e SessionStart) não abre turno. Um turno aberto antes de compactar continua.
+  `stopEm` guarda um Stop real ainda por confirmar (o evento `fimDeTurno` de eventos.ts): se o próprio runner morre nessa janela,
+  o boot não manda continuar. O timer de Stop do fim de um `/compact` não conta como Stop real. Limpa em
   `idle`, em toda parada pedida (`runner:parado ...`, exceto a do congelado) e quando o botão Parar é aceito (`interromper()` é
   envolvido por `ligarVida`, sem mudar o contrato, porque com o PTY congelado o Esc nunca vira Stop). Os limites sobrevivem a um reinício do runner.
   Morte abrupta (SIGKILL, OOM, queda de energia) deixa o arquivo, e no boot seguinte, com o mesmo `sessionId`, o recado sai.
@@ -470,7 +472,7 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
   voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
 - **Recado: identificação e cancelamento.** O id nasce e é gravado em `vida.json` (`recadoEstado: "reservado"`) ANTES de o item
-  entrar na fila, e o mesmo id é passado a `enfileirarQuandoOcioso` (quarto parâmetro opcional em `sessao/fila.ts`); depois vira
+  entrar na fila (com fsync do arquivo e da pasta; se a gravação falha, o recado não entra), e o mesmo id é passado a `enfileirarQuandoOcioso` (quarto parâmetro opcional em `sessao/fila.ts`; a vida gera 8 hex minúsculos e únicos na fila); depois vira
   `na_fila`. No boot, reserva sem item na fila significa que o runner morreu entre as duas gravações: não injeta outro (perder o
   recado é melhor que duplicar). O item é achado pelo id, nunca pelo texto (uma mensagem da pessoa que cita o envelope não o
   suprime) e conferido na fila, em voo e nos retidos. Queda com o recado ainda na fila: ele segue lá e não se cria outro; recado já
@@ -481,8 +483,11 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   antes de encerrar. Não há sinal confiável de `/compact` do Codex nem de pergunta aberta fora da ferramenta
   (`AskUserQuestion` e `request_user_input` são reconhecidas): com um `/compact` digitado e sem recibo, ou com uma dessas
   ferramentas como a última vista, a sessão não é sondada; a resposta da pergunta do Codex (`function_call_output` no rollout,
-  evento `PostToolUse`) limpa a ferramenta. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
+  evento `PostToolUse`, com o mesmo `call_id` da pergunta) limpa a ferramenta; o resultado de outra ferramenta não. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
   transitório `stopPendenteNaSaida`) antes de o timer ser cancelado.
+- **Diálogo de bypass recusado.** O CLI que sai com código depois de `runner:dialogo-bypass` é tratado como parada pedida (o
+  motivo anterior é capturado em `aoSair`), para não reabrir o diálogo. **Troca de conta:** `pararEEsperar` sem PTY também invalida
+  a geração, para uma subida em curso não criar um PTY com a escolha antiga.
 - **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos
   primeiros 15 s sobe uma sessão NOVA (uma vez por conversa) fora da contagem da vida e mesmo com `DGCLAW_AUTO_RECOVERY=off`.
   Morte por sinal nunca troca de conversa: cai na política normal de queda.
@@ -496,7 +501,7 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   com aviso no log.
 - **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
   reinicia e avisa o dono uma vez por incidente. Com um runner que publica a chave `vida` (mesmo `null`), o vigia nunca reinicia o
-  serviço por "sem terminal vivo": quem cuida é o runner, e uma sessão parada a pedido fica parada. Com runner antigo (sem a chave)
+  serviço por "sem terminal vivo", inclusive na releitura do card antes de agir: quem cuida é o runner, e uma sessão parada a pedido fica parada. Com runner antigo (sem a chave)
   o comportamento anterior continua. O `saude.json` é gravado também nesses retornos.
 
 Testes: `runner/src/vida.test.ts` (Claude e Codex falsos; `FAKE_REDESENHA_NO_RESIZE=1` faz o falso redesenhar ao ser
