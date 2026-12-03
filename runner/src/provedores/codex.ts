@@ -16,7 +16,7 @@ import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
 import { instalarHooksNoCodex } from "./codex-hooks.js";
-import { argsDoCodex, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
+import { argsDoCodex, caminhosDoSistema, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -220,7 +220,7 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
 
 /** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
 export function arquivosDeConfigDoCodex(home: string, cwd: string): string[] {
-  return [path.join(home, "config.toml"), ...pastaEAncestrais(cwd).map((d) => path.join(d, ".codex", "config.toml")), "/etc/codex/config.toml"];
+  return [path.join(home, "config.toml"), ...pastaEAncestrais(cwd).map((d) => path.join(d, ".codex", "config.toml")), caminhosDoSistema.codexConfig];
 }
 
 function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {

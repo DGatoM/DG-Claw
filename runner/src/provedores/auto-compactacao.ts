@@ -99,3 +99,28 @@ export function pastaEAncestrais(pasta: string): string[] {
     atual = pai;
   }
 }
+
+/** Caminhos do sistema que o runner confere; objeto mutável só para os testes isolarem do host. */
+export const caminhosDoSistema = {
+  claudeManagedSettings: "/etc/claude-code/managed-settings.json",
+  claudeManagedSettingsD: "/etc/claude-code/managed-settings.d",
+  codexConfig: "/etc/codex/config.toml",
+};
+
+const MAX_ARQUIVOS_DO_DIRETORIO = 50;
+
+export type ListaDoDiretorio = { estado: "ok"; arquivos: string[] } | { estado: "ilegivel"; motivo: string };
+
+/** Os `*.json` de uma pasta, em ordem, até 50. Pasta ausente é lista vazia; erro ou mais de 50 é "ilegivel". */
+export function jsonsDaPasta(pasta: string): ListaDoDiretorio {
+  let nomes: string[];
+  try {
+    nomes = fs.readdirSync(pasta);
+  } catch (err) {
+    const codigo = (err as NodeJS.ErrnoException).code;
+    return codigo === "ENOENT" ? { estado: "ok", arquivos: [] } : { estado: "ilegivel", motivo: codigo ?? "erro de leitura" };
+  }
+  const jsons = nomes.filter((n) => n.endsWith(".json")).sort();
+  if (jsons.length > MAX_ARQUIVOS_DO_DIRETORIO) return { estado: "ilegivel", motivo: `mais de ${MAX_ARQUIVOS_DO_DIRETORIO} arquivos .json` };
+  return { estado: "ok", arquivos: jsons.map((n) => path.join(pasta, n)) };
+}

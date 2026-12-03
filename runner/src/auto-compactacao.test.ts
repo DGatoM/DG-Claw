@@ -6,11 +6,17 @@ import path from "node:path";
 import { ctxDeTeste, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("auto-compactacao");
-const { argsDoCodex, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
+const { argsDoCodex, caminhosDoSistema, jsonsDaPasta, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
 const { motorClaude } = await import("./provedores/claude.js");
 const { motorCodex, donoDefiniuLimite, arquivosDeConfigDoCodex } = await import("./provedores/codex.js");
 
 const JANELA = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+// Os caminhos do sistema apontam para uma pasta de teste: o /etc do host não pode mudar o resultado.
+const sistema = pastaTemporaria("sistema");
+caminhosDoSistema.claudeManagedSettings = path.join(sistema, "claude-code", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(sistema, "claude-code", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(sistema, "codex", "config.toml");
 
 test("o teto padrão é 150 mil e vira 183000 no Claude e -c model_auto_compact_token_limit no Codex", () => {
   assert.equal(TETO_AUTO_COMPACTACAO, 150_000);
@@ -89,6 +95,11 @@ test("Claude: autoCompactWindow ou autoCompactEnabled=false do dono, em qualquer
     ["settings do usuário", (dir) => path.join(dir, "settings.json"), '{"autoCompactWindow": 300000}'],
     ["settings do projeto", (_d, cwd) => path.join(cwd, ".claude", "settings.json"), '{"autoCompactWindow": "400000"}'],
     ["settings local por modelo", (_d, cwd) => path.join(cwd, ".claude", "settings.local.json"), '{"modelSettings": {"opus": {"autoCompactWindow": 300000}}}'],
+    ["auto explícito por modelo", (_d, cwd) => path.join(cwd, ".claude", "settings.json"), '{"modelSettings": {"opus": {"autoCompactWindow": "auto"}}}'],
+    ["env dos settings com a janela", (dir) => path.join(dir, "settings.json"), '{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}'],
+    ["env dos settings com a porcentagem", (dir) => path.join(dir, "settings.json"), '{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": 60}}'],
+    ["settings gerenciado do sistema", () => caminhosDoSistema.claudeManagedSettings, '{"autoCompactWindow": 200000}'],
+    ["settings gerenciado do sistema (.d)", () => path.join(caminhosDoSistema.claudeManagedSettingsD, "10-janela.json"), '{"autoCompactEnabled": false}'],
     ["settings de pasta ancestral", (_d, cwd) => path.join(path.dirname(cwd), ".claude", "settings.json"), '{"autoCompactWindow": 250000}'],
     ["autoCompactEnabled false", (dir) => path.join(dir, "settings.json"), '{"autoCompactEnabled": false}'],
     [".claude.json", (dir) => path.join(dir, ".claude.json"), '{"autoCompactEnabled": false}'],
@@ -100,6 +111,7 @@ test("Claude: autoCompactWindow ou autoCompactEnabled=false do dono, em qualquer
     escrever(onde(ctx.env.CLAUDE_CONFIG_DIR, cwd), texto);
     await motorClaude.preparar(ctx);
     assert.equal(ctx.env[JANELA], undefined, nome);
+    fs.rmSync(path.dirname(caminhosDoSistema.claudeManagedSettings), { recursive: true, force: true });
   }
   assert.match(lerTexto(amb.logDoRunner), /escolha do dono mantida \(autoCompactWindow definido em /);
   assert.match(lerTexto(amb.logDoRunner), /escolha do dono mantida \(autoCompactEnabled=false em /);
@@ -203,7 +215,7 @@ test("Codex: o .codex/config.toml do projeto, de uma pasta ancestral ou do siste
   await motorCodex.preparar(ctx);
   assert.deepEqual(limites(motorCodex.argsNova(ctx)), []);
   assert.ok(arquivosDeConfigDoCodex("/h", cwd).includes(path.join(raiz, ".codex", "config.toml")));
-  assert.equal(arquivosDeConfigDoCodex("/h", cwd).at(-1), "/etc/codex/config.toml");
+  assert.equal(arquivosDeConfigDoCodex("/h", cwd).at(-1), caminhosDoSistema.codexConfig);
   const cwd2 = path.join(pastaTemporaria("cwd-codex2"), "p");
   fs.mkdirSync(path.join(cwd2, ".codex"), { recursive: true });
   fs.writeFileSync(path.join(cwd2, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
@@ -265,7 +277,7 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   await motorClaude.preparar(ruim);
   assert.equal(ruim.env[JANELA], undefined);
 
-  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"], ["--autocompact"], ["--autocompact=false"]]) {
+  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"], ["--autocompact=false"], ["--autocompact", "false"]]) {
     const ctx = ctxDeTeste({
       cwd: amb.casa,
       env: { CLAUDE_CONFIG_DIR: pastaTemporaria("claude-ac"), HOME: amb.raiz },
@@ -279,4 +291,42 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   assert.match(log, /não é um objeto JSON válido/);
   assert.match(log, /passa --settings ou --autocompact no extraArgs/);
   assert.equal(log.includes(segredo), false);
+});
+
+test("Claude: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE no ambiente da sessão (inclusive envExtra) impede a janela; vazia não", async () => {
+  const com = ctxClaude({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "60" });
+  await motorClaude.preparar(com);
+  assert.equal(com.env[JANELA], undefined);
+  const vazia = ctxClaude({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: " " });
+  await motorClaude.preparar(vazia);
+  assert.equal(vazia.env[JANELA], "183000");
+});
+
+test("Claude: pasta managed-settings.d ilegível ou com mais de 50 arquivos: não ajusta e avisa; ausente não impede", async () => {
+  const d = caminhosDoSistema.claudeManagedSettingsD;
+  try {
+    assert.deepEqual(jsonsDaPasta(d), { estado: "ok", arquivos: [] });
+    // um arquivo comum no lugar da pasta: a listagem falha com ENOTDIR
+    fs.mkdirSync(path.dirname(d), { recursive: true });
+    fs.writeFileSync(d, "x");
+    const a = ctxClaude();
+    await motorClaude.preparar(a);
+    assert.equal(a.env[JANELA], undefined);
+    assert.match(lerTexto(amb.logDoRunner), /não consegui listar .*managed-settings\.d \(ENOTDIR\)/);
+    fs.rmSync(d);
+    fs.mkdirSync(d);
+    for (let i = 0; i < 51; i++) fs.writeFileSync(path.join(d, `${String(i).padStart(2, "0")}.json`), "{}");
+    assert.equal(jsonsDaPasta(d).estado, "ilegivel");
+    const b = ctxClaude();
+    await motorClaude.preparar(b);
+    assert.equal(b.env[JANELA], undefined);
+    fs.rmSync(path.join(d, "50.json"));
+    const lista = jsonsDaPasta(d);
+    assert.ok(lista.estado === "ok" && lista.arquivos.length === 50 && lista.arquivos[0].endsWith("00.json"));
+    const c = ctxClaude();
+    await motorClaude.preparar(c);
+    assert.equal(c.env[JANELA], "183000");
+  } finally {
+    fs.rmSync(path.dirname(d), { recursive: true, force: true });
+  }
 });

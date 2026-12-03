@@ -365,7 +365,11 @@ recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compa
   uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
   `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
   `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `.claude` no cwd e em cada pasta ancestral, e o `.local`), ou
-  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings` ou `--autocompact` no `extraArgs` do descritor.
+  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings` ou `--autocompact` no `extraArgs` do descritor, ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` no ambiente da sessão
+  (inclusive `envExtra`) ou no bloco `env` dos settings (que também conta com `CLAUDE_CODE_AUTO_COMPACT_WINDOW`).
+  As configurações gerenciadas do sistema (`/etc/claude-code/managed-settings.json` e os `*.json` de `managed-settings.d`,
+  até 50) também são lidas; pasta ilegível ou com mais de 50 arquivos faz o runner não ajustar. Um `"auto"` explícito em
+  `modelSettings.<modelo>` conta como escolha.
   Arquivo que existe e não pôde ser lido (FIFO, diretório, mais de 1 MiB, JSON inválido) também faz o runner não
   ajustar, com aviso no log. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
   log quando mantém a escolha do dono.
@@ -389,7 +393,7 @@ A mudança só vale no próximo reinício da sessão. O `auto-compact.py` descri
 seção explica como o poke de retomada dele chega aqui, para quem for mexer nisso.
 
 O auto-compact pode compactar **no meio de uma tarefa** (é deliberado, no nível
-crítico), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
+crítico; é a exceção à regra de só agir com a sessão ociosa), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num
 agente do runner esse poke não tem transporte nenhum por conta própria: aqui não
 existe Bunker, não existe tmux e o TIOCSTI está morto. Duas coisas resolvem:
 

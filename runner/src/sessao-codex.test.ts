@@ -10,6 +10,11 @@ import {
 for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
 
 const amb = prepararAmbiente("sessao-codex");
+const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");
+// O /etc do host não pode mudar o resultado dos testes de compactação.
+caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
