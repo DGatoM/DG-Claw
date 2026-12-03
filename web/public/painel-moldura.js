@@ -218,6 +218,7 @@
   let tema = null;
   let apiAtual = null;     // o segredo de API (5 min): só em memória, só para o iframe
   let renovando = null;
+  let travado = false;     // o cadeado cobriu a tela: o iframe fica descarregado e nada é aberto até destravar
   let dialogoAberto = false;
   let tokenAtual = null;   // o token de URL da abertura corrente: a prova que painel-confirmacao confere
   let cancelaDialogo = null;   // cancela o diálogo de confirmação aberto, se houver
@@ -258,8 +259,10 @@
   }
 
   async function abre() {
+    if (travado) return;
     try {
       const a = await enderecoDoPainel();
+      if (travado) return;   // travou enquanto o token era pedido
       canal.abertura(a.nonce);
       tokenAtual = a.token;
       cargasEsperadas++;
@@ -283,6 +286,27 @@
     apiAtual = null;
     cargasEsperadas++;
     quadro.src = 'about:blank';
+    abre();
+  }
+
+  /**
+   * O cadeado cobriu a tela: fecha o canal (some a credencial, cancela o diálogo e descarta a resposta pendente) e descarrega o
+   * iframe. A pausa de áudio do trava.js só alcança o documento desta página, e a gravação de reunião toca de um blob dentro do
+   * iframe: sem descarregar, a conversa seguiria audível sob a tela coberta. Ao destravar, o painel abre de novo com acesso novo.
+   */
+  function aoTravar() {
+    if (travado) return;
+    travado = true;
+    canal.aoNavegar();
+    apiAtual = null;
+    cargasEsperadas++;
+    quadro.src = 'about:blank';
+  }
+
+  function aoDestravar() {
+    if (!travado) return;
+    travado = false;
+    jaRenovou = false;
     abre();
   }
 
@@ -409,6 +433,7 @@
         break;
       }
       case 'expirou':
+        if (travado) break;
         if (jaRenovou) { mostraErro('O acesso deste painel expirou e não consegui renovar. Recarregue a página.'); break; }
         jaRenovou = true;
         abre();
@@ -447,6 +472,8 @@
     try { const t = localStorage.getItem('dgclaw-tema'); if (t === 'claro' || t === 'escuro') tema = t; } catch (_) { /* sem armazenamento: o painel segue o tema do sistema */ }
     window.addEventListener('message', aoReceber);
     quadro.addEventListener('load', aoCarregarIframe);
+    document.addEventListener('dgclaw:travou', aoTravar);
+    document.addEventListener('dgclaw:destravou', aoDestravar);
     window.addEventListener('hashchange', () => { const chave = abaDaUrl(); if (chave) paraOIframe({ tipo: 'aba', chave }); });
     // O segredo de API vale 5 minutos: renova a cada 4 com a aba visível, e já ao voltar a ficar visível.
     setInterval(() => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); }, RENOVA_API_MS);

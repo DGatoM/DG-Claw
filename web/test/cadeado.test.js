@@ -1057,6 +1057,44 @@ test('tela: o prazo vencido cobre a tela sem depender do servidor e só descobre
   assert.equal(raiz().hidden, true, 'descoberta só depois da confirmação do servidor');
 });
 
+test('tela: travar e destravar avisam a moldura do painel pelos eventos dgclaw:travou e dgclaw:destravou, uma vez por mudança', async () => {
+  const vm = require('node:vm');
+  const codigo = fs.readFileSync(path.join(PUBLICO_REAL, 'trava.js'), 'utf8');
+  let travado = false;
+  const avisos = [];
+  const elementos = {};
+  const el = (id) => elementos[id] || (elementos[id] = {
+    id, textContent: '', hidden: false, disabled: false, innerHTML: '', style: {}, classList: { add() {}, remove() {} },
+    addEventListener() {}, setAttribute() {}, querySelector: (sel) => el(sel), blur() {},
+  });
+  const document = {
+    readyState: 'complete', visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {} } }, activeElement: null,
+    head: { appendChild() {} }, body: { appendChild() {}, hasAttribute: () => false },
+    createElement: (tag) => el('novo-' + tag), addEventListener() {}, querySelectorAll: () => [],
+    dispatchEvent: (ev) => { avisos.push(ev.type); return true; },
+  };
+  const resposta = (status, corpo) => Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(corpo) });
+  const janela = {
+    document, console, URLSearchParams, Promise, TypeError, CustomEvent: class { constructor(tipo) { this.type = tipo; } },
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 }, location: { search: '', pathname: '/a/ana', host: 'x.com' },
+    addEventListener() {}, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url) => (url.endsWith('/estado') ? resposta(200, { ok: true, ativo: true, travado, resta_s: travado ? 0 : 60, trava_min: 1 }) : resposta(200, { ok: true })),
+  };
+  janela.window = janela;
+  vm.createContext(janela);
+  vm.runInContext(codigo, janela, { filename: 'trava.js' });
+  const vazio = () => new Promise((r) => setImmediate(r));
+  await vazio(); await vazio();
+  assert.deepEqual(avisos, [], 'destravada ao carregar: nenhum aviso');
+  travado = true;
+  await janela.DGTrava.confere();
+  await janela.DGTrava.confere();
+  assert.deepEqual(avisos, ['dgclaw:travou'], 'travou: um aviso só, mesmo conferindo de novo');
+  travado = false;
+  await janela.DGTrava.confere();
+  assert.deepEqual(avisos, ['dgclaw:travou', 'dgclaw:destravou'], 'o servidor confirmou o destravamento: aviso de destravou');
+});
+
 // ── saturação do estado ─────────────────────────────────────────────────────
 test('saturação: a colaboradora com Face ID faz muitos logins e o registro do dono continua (a sessão dele segue 423 sem cookie)', async () => {
   const s = await cenarioBase({ opcoesServidor: { cadeadoEstadoMax: 20 } });

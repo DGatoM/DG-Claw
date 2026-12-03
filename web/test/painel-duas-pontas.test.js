@@ -232,3 +232,34 @@ test('documento trocado no iframe não recebe a credencial: nem o que não conhe
   moldura.quadro.ouvintes.load();
   assert.equal((await Promise.race([lerConfig(novo), dorme(2000).then(() => ({ status: 0 }))])).status, 200);
 });
+
+test('cadeado: ao travar a moldura fecha o canal e descarrega o iframe; ao destravar abre de novo com acesso e nonce novos', async () => {
+  const { servidor, moldura, documento } = await abrePainel();
+  assert.equal((await lerConfig(documento)).status, 200);
+  const emissoes = servidor.emissoes; const srcsAntes = servidor.srcs.length;
+  const dispara = (tipo) => moldura.doc.ouvintes[tipo]();
+  dispara('dgclaw:travou');
+  assert.equal(servidor.srcs.at(-1), 'about:blank', 'o iframe foi descarregado');
+  assert.equal(servidor.srcs.length, srcsAntes + 1);
+  // o canal fechou: a renovação periódica não pede nada, e um pedido de confirmação do documento antigo não abre diálogo
+  moldura.intervalos.find((i) => i.ms === 4 * 60 * 1000).f();
+  const p = documento.fetch('/pv/' + TOKEN + '/api/cofre/aplicar', { method: 'POST' }).catch(() => null);
+  await dorme(120);
+  assert.equal(servidor.emissoes, emissoes, 'travado, a moldura não pede credencial nova');
+  assert.ok(!moldura.doc.body.children.some((f) => !f.removido), 'travado, nenhum diálogo abre');
+  moldura.quadro.ouvintes.load();   // o load do about:blank que a própria moldura provocou
+  await dorme(30);
+  assert.equal(servidor.srcs.length, srcsAntes + 1, 'o load do about:blank não reabre o painel');
+  dispara('dgclaw:travou');
+  assert.equal(servidor.srcs.length, srcsAntes + 1, 'travar de novo não faz nada');
+  // destravou: o painel abre de novo, com token e nonce novos, e o documento novo ganha o canal
+  dispara('dgclaw:destravou');
+  await espera(() => servidor.srcs.length === srcsAntes + 2, 'a moldura reabrir o painel');
+  assert.ok(servidor.srcs.at(-1).startsWith('/pv/'));
+  assert.notEqual(servidor.srcs.at(-1), servidor.srcs[srcsAntes - 1], 'o nonce é outro');
+  const novo = montaDocumento(moldura, servidor.srcs.at(-1), servidor);
+  moldura.quadro.contentWindow = novo;
+  moldura.quadro.ouvintes.load();
+  assert.equal((await Promise.race([lerConfig(novo), dorme(2000).then(() => ({ status: 0 }))])).status, 200);
+  void p;
+});

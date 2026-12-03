@@ -269,6 +269,13 @@
 
   const textoBotao = () => 'Destravar com ' + rotulo();
 
+  /* Avisa quem precisa saber que o cadeado fechou ou abriu: a moldura do painel isolado descarrega o iframe ao travar (a pausa de
+     áudio acima só alcança o documento desta página, e o painel toca áudio dentro do iframe) e o reabre ao destravar. */
+  function avisaEstado(nome) {
+    if (typeof janela.CustomEvent !== 'function' || typeof document.dispatchEvent !== 'function') return;
+    try { document.dispatchEvent(new janela.CustomEvent(nome)); } catch (e) { console.warn('trava: não consegui avisar o evento ' + nome + ':', e.message); }
+  }
+
   function mostra(texto) {
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { mostra(texto); }, { once: true }); return; }
     montaTela();
@@ -279,6 +286,7 @@
     if (relogio) { clearTimeout(relogio); relogio = null; }
     if (usoTimer) { clearTimeout(usoTimer); usoTimer = null; }
     document.documentElement.classList.add('dgclaw-travado');
+    avisaEstado('dgclaw:travou');
     raiz.hidden = false;
     btn.disabled = false; btn.textContent = textoBotao(); msgEl.textContent = '';
     // sem teclado aberto, nada tocando e nada falando por baixo da tela travada
@@ -300,6 +308,7 @@
     if (!aberto) return;
     aberto = false;
     document.documentElement.classList.remove('dgclaw-travado');
+    avisaEstado('dgclaw:destravou');
     if (raiz) raiz.hidden = true;
     if (opcoesTimer) { clearInterval(opcoesTimer); opcoesTimer = null; }
     agendaRelogio();
