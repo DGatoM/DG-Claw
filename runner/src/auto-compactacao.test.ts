@@ -277,7 +277,7 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   await motorClaude.preparar(ruim);
   assert.equal(ruim.env[JANELA], undefined);
 
-  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"], ["--autocompact=false"], ["--autocompact", "false"]]) {
+  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"], ["--autocompact=auto"], ["--autocompact", "300000"]]) {
     const ctx = ctxDeTeste({
       cwd: amb.casa,
       env: { CLAUDE_CONFIG_DIR: pastaTemporaria("claude-ac"), HOME: amb.raiz },
