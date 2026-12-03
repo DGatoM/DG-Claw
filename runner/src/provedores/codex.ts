@@ -16,6 +16,7 @@ import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
 import { instalarHooksNoCodex } from "./codex-hooks.js";
+import { argsDoCodex, lerAutoCompactacao } from "./auto-compactacao.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -200,6 +201,30 @@ function argsComuns(ctx: CtxMotor): string[] {
   ];
 }
 
+/** O dono já escolheu o limite na raiz do config.toml (antes da primeira [tabela])? Leitura simples, linha a linha. */
+function donoDefiniuLimite(home: string): boolean {
+  let texto: string;
+  try {
+    texto = fs.readFileSync(path.join(home, "config.toml"), "utf8");
+  } catch {
+    return false;
+  }
+  for (const linha of texto.split(/\r?\n/)) {
+    const l = linha.trim();
+    if (l.startsWith("[")) return false;
+    if (/^model_auto_compact_token_limit\s*=/.test(l)) return true;
+  }
+  return false;
+}
+
+function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {
+  const area = ctx.a("spawn");
+  const c = lerAutoCompactacao(ctx.env, area);
+  if (!c.ligada) return;
+  if (donoDefiniuLimite(home)) return;
+  ctx.extrasDoMotor.push(...argsDoCodex(c.teto));
+}
+
 export const motorCodex: Motor = {
   provedor: "codex",
   binario: "codex",
@@ -289,6 +314,8 @@ export const motorCodex: Motor = {
     if (atual !== CODEX_NOTIFY_SOURCE) fs.writeFileSync(handler, CODEX_NOTIFY_SOURCE, "utf8");
     const notify = [process.execPath, handler, "--agent", ctx.id, "--port", String(ctx.porta), "--nonce", ctx.nonce];
     ctx.extrasDoMotor.push("-c", `notify=${JSON.stringify(notify)}`);
+
+    aplicarAutoCompactacao(ctx, home);
 
     avisarIgnorados(ctx);
   },

@@ -7,6 +7,19 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Conversas que compactam sozinhas perto de 150 mil tokens.** A compactação automática do próprio Claude Code e do Codex
+agora vem ligada em toda sessão que o runner sobe: agentes, Admin e cards, nos dois motores. Antes, o Claude só compactava
+com a janela quase cheia (380 mil ou 980 mil tokens, conforme a versão) e o Codex em 90% da janela dele, e o Admin não
+tinha compactação nenhuma. Nada da conversa se perde: o CLI resume o que veio antes e segue. Quem quiser outro limite
+define `DGCLAW_AUTO_COMPACTACAO_TOKENS` (de 50000 a 1000000) ou desliga com `0` ou `off`. O que você já tinha escolhido
+continua valendo: a janela do Claude (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), a compactação desligada por
+`DISABLE_AUTO_COMPACT` e o `model_auto_compact_token_limit` do seu `config.toml` do Codex.
+
+### Como atualizar (compactação automática)
+
+O `dgclaw atualizar` padrão já traz a mudança. Cada agente e o Admin só passam a usá-la no próximo reinício da sessão: um
+agente que está em execução continua como estava até reiniciar.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

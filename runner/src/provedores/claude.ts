@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { gravarJsonAtomico } from "./arquivos.js";
+import { janelaDoClaude, lerAutoCompactacao } from "./auto-compactacao.js";
 import { CANAL_TELEGRAM, limparCacheNeedsAuth } from "./canais.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 
@@ -250,6 +251,21 @@ function cauda(ctx: CtxMotor): string[] {
   return [...(ctx.settings ? ["--settings", ctx.settings] : []), ...argsExtras(ctx)];
 }
 
+/** A compactação nativa do Claude perto do teto do runner. A escolha do dono (janela própria ou
+ *  compactação desligada) vence, e fica registrada no log. */
+function aplicarAutoCompactacao(ctx: CtxMotor): void {
+  const area = ctx.a("spawn");
+  const desligada = ["DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].filter((v) => ctx.env[v]?.trim());
+  if (desligada.length > 0) {
+    log.info(area, `compactação automática desligada pelo dono (${desligada.join(", ")}); o runner não ajusta o gatilho`);
+    return;
+  }
+  if (ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW?.trim()) return;
+  const c = lerAutoCompactacao(ctx.env, area);
+  if (!c.ligada) return;
+  ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = janelaDoClaude(c.teto);
+}
+
 export const motorClaude: Motor = {
   provedor: "claude",
   binario: "claude",
@@ -287,6 +303,7 @@ export const motorClaude: Motor = {
       }
     }
     if (ctx.canalTelegram) limparCacheNeedsAuth(configDirDoClaude(ctx));
+    aplicarAutoCompactacao(ctx);
   },
 
   motivoSemLogin(ctx): Recusa | null {

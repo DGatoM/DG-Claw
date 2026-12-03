@@ -356,6 +356,21 @@ curl -s --noproxy '*' 127.0.0.1:<porta>/api/saude
 tail -f /var/log/dg-bunker/runner-<slug>.log
 ```
 
+## Compactação automática nativa (ligada por padrão)
+
+Toda sessão que o runner sobe (agente, Admin e card, Claude e Codex) compacta sozinha perto de 150 mil tokens, pelo
+recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compactacao.ts`):
+
+- **Claude:** `CLAUDE_CODE_AUTO_COMPACT_WINDOW=183000` no ambiente do spawn (a janela efetiva fica em 163000 e o gatilho
+  uns 13 mil abaixo). Só entra se o dono não definiu a variável; `DISABLE_AUTO_COMPACT` ou `DISABLE_COMPACT` do dono
+  desligam o ajuste e o runner registra isso no log.
+- **Codex:** `-c model_auto_compact_token_limit=150000`, na sessão nova e na retomada. Se o `config.toml` do `CODEX_HOME`
+  já tem essa chave na raiz (antes da primeira `[tabela]`), vale a do dono.
+- **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 50000 a 1000000). Valor inválido volta ao
+  padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner.
+
+A mudança só vale no próximo reinício da sessão. O `auto-compact.py` descrito abaixo é outro mecanismo (timer, só Claude).
+
 ## Auto-compact: como o poke de retomada chega aqui
 
 **Hoje os agentes entregues NÃO rodam auto-compact.** O `auto-compact.py` pode

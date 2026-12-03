@@ -184,6 +184,19 @@ test("identidade pequena vai em developer_instructions; a do descritor (identida
   assert.equal(entradasDe(paralela.id)[0].argv.some((a: string) => a.startsWith("developer_instructions=")), false);
 });
 
+test("compactação automática no Codex: a principal e a sessão de card levam o limite de 150 mil", async () => {
+  logarCodex(amb);
+  const principal = await nova();
+  await principal.s.subir("nova");
+  await esperarAte(() => entradasDe(principal.id).length > 0, 5_000);
+  assert.ok(entradasDe(principal.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+
+  const card = await nova({}, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length > 0, 5_000);
+  assert.ok(entradasDe(card.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+});
+
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {
   logarCodex(amb);
   const mcp = JSON.stringify({ mcpServers: { dgchat: { command: "/bin/true", args: ["a b"], env: { SEGREDO_DO_MCP: "valor-secreto-123" } } } });

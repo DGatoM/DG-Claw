@@ -1,0 +1,44 @@
+// Compactação automática nativa dos CLIs, ligada por padrão em toda sessão que o runner sobe.
+//
+// O Claude Code sem ajuste só compacta com a janela quase cheia (380 mil ou 980 mil, conforme a
+// versão); o Codex, em 90% da janela dele. Aqui os dois passam a compactar perto de 150 mil tokens.
+// O dono ajusta por DGCLAW_AUTO_COMPACTACAO_TOKENS (50000 a 1000000) ou desliga com "0" ou "off".
+import { log } from "../logger.js";
+
+export const TETO_AUTO_COMPACTACAO = 150_000;
+export const VARIAVEL_AUTO_COMPACTACAO = "DGCLAW_AUTO_COMPACTACAO_TOKENS";
+const MINIMO = 50_000;
+const MAXIMO = 1_000_000;
+/** O Claude descontou ~13 mil da janela configurada para achar o gatilho; 183000 dá gatilho perto de 150000. */
+const MARGEM_DO_CLAUDE = 33_000;
+
+export interface AutoCompactacao {
+  /** false quando o dono desligou ("0"/"off"): o runner não ajusta nada. */
+  ligada: boolean;
+  teto: number;
+}
+
+/** Lê o teto do ambiente do spawn. Valor inválido cai no padrão e avisa no log (sem ecoar o valor cru). */
+export function lerAutoCompactacao(env: Record<string, string | undefined>, area: string): AutoCompactacao {
+  const bruto = env[VARIAVEL_AUTO_COMPACTACAO]?.trim();
+  if (bruto === undefined || bruto === "") return { ligada: true, teto: TETO_AUTO_COMPACTACAO };
+  if (bruto === "0" || bruto.toLowerCase() === "off") return { ligada: false, teto: 0 };
+  const n = Number(bruto);
+  if (/^\d+$/.test(bruto) && Number.isSafeInteger(n) && n >= MINIMO && n <= MAXIMO) return { ligada: true, teto: n };
+  log.aviso(
+    area,
+    `${VARIAVEL_AUTO_COMPACTACAO} tem um valor que não é um inteiro entre ${MINIMO} e ${MAXIMO} (nem "0" ou "off"); ` +
+      `usando o padrão de ${TETO_AUTO_COMPACTACAO} tokens`,
+  );
+  return { ligada: true, teto: TETO_AUTO_COMPACTACAO };
+}
+
+/** O valor de CLAUDE_CODE_AUTO_COMPACT_WINDOW que faz o Claude compactar perto de `teto`. */
+export function janelaDoClaude(teto: number): string {
+  return String(teto + MARGEM_DO_CLAUDE);
+}
+
+/** Os argumentos do Codex para compactar perto de `teto`. */
+export function argsDoCodex(teto: number): string[] {
+  return ["-c", `model_auto_compact_token_limit=${teto}`];
+}

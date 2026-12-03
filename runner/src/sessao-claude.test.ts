@@ -693,6 +693,29 @@ test("canal Telegram: principal Claude com canais.json ligado leva --channels e 
   assert.equal(ep.valores.TELEGRAM_STATE_DIR, path.join(amb.casa, ".dgclaw", "telegram-desligado"));
 });
 
+test("compactação automática: a principal e a sessão de card recebem a janela; a escolha do dono vence", async () => {
+  logarClaude(amb);
+  const principal = await nova();
+  await principal.s.subir("nova");
+  await esperarAte(() => entradasDe(principal.id).length >= 1, 5_000, "a principal abrir");
+  assert.equal(entradasDe(principal.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
+
+  const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length >= 1, 5_000, "o card abrir");
+  assert.equal(entradasDe(card.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
+
+  const dono = await nova({ envExtra: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000" } });
+  await dono.s.subir("nova");
+  await esperarAte(() => entradasDe(dono.id).length >= 1, 5_000, "a do dono abrir");
+  assert.equal(entradasDe(dono.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "400000");
+
+  const off = await nova({ envExtra: { DGCLAW_AUTO_COMPACTACAO_TOKENS: "off" } });
+  await off.s.subir("nova");
+  await esperarAte(() => entradasDe(off.id).length >= 1, 5_000, "a desligada abrir");
+  assert.equal(entradasDe(off.id)[0].env.includes("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), false);
+});
+
 test("sem login a assinatura sobe o PTY e fica errored runner:sem-login (o dono vê a tela de login)", async () => {
   fs.rmSync(path.join(amb.claudeDir, ".credentials.json"), { force: true });
   const { s } = await nova();
