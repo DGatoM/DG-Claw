@@ -4,8 +4,9 @@
 //
 // Também é a ponte da credencial da API. O endereço do painel (/pv/<token>/) só lê página e arquivo; para chamar a API
 // o painel precisa do segredo de 5 minutos que a moldura entrega aqui por um MessagePort: ao carregar, este arquivo avisa
-// 'pronto' e a moldura responde com uma mensagem 'canal' que traz o port (a credencial e as confirmações só andam por ele,
-// nunca por window.postMessage, que iria a qualquer página que um link tivesse posto no iframe). Ele fica SÓ em memória: este arquivo
+// 'pronto' com o nonce e uma das portas de um MessageChannel criado aqui (a credencial e as confirmações só andam por ela,
+// nunca por window.postMessage, que iria a qualquer página que um link tivesse posto no iframe). A porta nasce neste documento,
+// o que prova que ele é o dono do nonce; a moldura só responde por ela. Ele fica SÓ em memória: este arquivo
 // embrulha window.fetch para as URLs sob BASE + '/api/', espera a credencial, acrescenta o cabeçalho X-DGClaw-Painel e, se o
 // Web responder 401 painel_credencial, pede outra e tenta uma vez. Se o Web responder 428 "confirmar" (cofre, provedor,
 // reinício), pede à moldura o diálogo de confirmação do dono e repete o pedido com o bilhete de uso único. Imagem, áudio,
@@ -38,9 +39,9 @@
   const confirmacoes = new Map();        // id -> { res, rej, timer }
   let seqConfirmacao = 0;
 
-  function envia(msg) {
+  function envia(msg, transferir) {
     if (!pai || pai === window) return;
-    try { pai.postMessage(Object.assign({ dgclaw: 1 }, msg), '*'); } catch (e) {
+    try { pai.postMessage(Object.assign({ dgclaw: 1 }, msg), '*', transferir || []); } catch (e) {
       console.warn('[painel] não consegui falar com a moldura do painel (' + e.message + '). A página fica sem cabeçalho e menu.');
     }
   }
@@ -278,14 +279,12 @@
     }
   }
 
-  // O que a moldura manda pela janela (sem segredo): só vale se vier da janela de cima. A única mensagem com port é o 'canal', aceito uma vez.
+  // O que a moldura manda pela janela (sem segredo): só vale se vier da janela de cima. Nenhuma mensagem de janela traz porta nem credencial.
   window.addEventListener('message', (ev) => {
     if (ev.source !== pai) return;
     const m = ev.data;
     if (!m || m.dgclaw !== 1) return;
-    if (m.tipo === 'canal') {
-      if (!porta && ev.ports && ev.ports[0]) { porta = ev.ports[0]; porta.onmessage = aoReceberDoPort; }
-    } else if (m.tipo === 'aba' && typeof m.chave === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(m.chave)) {
+    if (m.tipo === 'aba' && typeof m.chave === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(m.chave)) {
       // O app.js já ouve o hashchange e abre a aba.
       location.hash = '#aba=' + m.chave;
     } else if (m.tipo === 'tutorial') {
@@ -295,7 +294,12 @@
     }
   });
 
-  // Avisa que está de pé: a moldura responde com o tema e a credencial.
-  envia({ tipo: 'pronto', nonce });
+  // Avisa que está de pé: a moldura responde com o tema e, se o nonce bater, a credencial pela porta que vai junto.
+  if (pai && pai !== window && typeof MessageChannel === 'function') {
+    const canal = new MessageChannel();
+    porta = canal.port1;
+    porta.onmessage = aoReceberDoPort;
+    envia({ tipo: 'pronto', nonce }, [canal.port2]);
+  } else envia({ tipo: 'pronto', nonce });
   if (document.documentElement) observaMidia(); else document.addEventListener('DOMContentLoaded', observaMidia);
 })();

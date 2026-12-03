@@ -104,15 +104,17 @@
   }
 
   /**
-   * O canal da credencial: um MessagePort aberto com o documento inicial que apresentar a PROVA da abertura. Cada abertura() leva um
-   * nonce de 128 bits que a moldura põe no fragmento do endereço do iframe; a ponte do documento inicial o lê, o apaga do
-   * fragmento e o manda em 'pronto'. aoPronto(nonce) só abre o canal se o nonce bater, uma vez: uma página que ocupe a janela do
-   * iframe antes (ou depois) do documento inicial não o conhece e não ganha canal, mesmo que seu "pronto" chegue primeiro.
-   * `window.postMessage` para o iframe vai a QUALQUER página que esteja nele; o port, não.
+   * O canal da credencial: um MessagePort que a PONTE do documento inicial cria e transfere junto com o nonce no 'pronto'. Cada
+   * abertura() leva um nonce de 128 bits que a moldura põe no fragmento do endereço do iframe; a ponte do documento inicial o
+   * lê, o apaga do fragmento e o manda em 'pronto' com uma das portas de um MessageChannel dela. aoPronto(nonce, portas) só abre
+   * o canal se o nonce bater, uma vez, e com EXATAMENTE uma porta; a moldura responde só por essa porta. Uma página que ocupe a
+   * janela do iframe antes (ou depois) do documento inicial não conhece o nonce e não ganha canal, e como a porta nasce no
+   * documento que provou o nonce, a credencial não vai a quem estiver na janela quando a moldura for responder (o
+   * `window.postMessage` para o iframe iria a QUALQUER página que estivesse nele).
    * Toda abertura nova e toda navegação inesperada (aoNavegar) fecham o canal, mudam a GERAÇÃO e chamam aoFechar(): quem guardou a
-   * geração de um pedido (um diálogo de confirmação) só entrega a resposta na mesma geração.
-   * `deps`: novoCanal() devolve { port1, port2 }; passaPorta(port2) entrega a outra ponta ao documento; aoMensagem(dados) recebe do
-   * port; aoFechar() avisa que a geração acabou.
+   * geração de um pedido (um diálogo de confirmação) só entrega a resposta na mesma geração. Todo envio pelo canal leva
+   * `dgclaw: 1` (o formato que a ponte exige), posto aqui e em nenhum outro lugar.
+   * `deps`: aoMensagem(dados) recebe do port; aoFechar() avisa que a geração acabou.
    */
   function criarCanal(deps) {
     let porta = null;
@@ -126,17 +128,18 @@
     };
     return {
       abertura(nonce) { encerra(); esperado = typeof nonce === 'string' && nonce ? nonce : null; },
-      aoPronto(nonce) {
-        if (esperado === null || typeof nonce !== 'string' || nonce !== esperado) return false;
+      aoPronto(nonce, portas) {
+        const lista = portas && typeof portas.length === 'number' ? Array.from(portas) : [];
+        const fechaTodas = () => { for (const p of lista) { try { if (p && typeof p.close === 'function') p.close(); } catch (_) { /* já fechada */ } } };
+        if (esperado === null || typeof nonce !== 'string' || nonce !== esperado) { fechaTodas(); return false; }
+        if (lista.length !== 1 || !lista[0] || typeof lista[0].postMessage !== 'function') { console.warn('painel: o pronto da abertura veio com ' + lista.length + ' porta(s) em vez de uma; não abri o canal.'); fechaTodas(); return false; }
         esperado = null;
-        const c = deps.novoCanal();
-        porta = c.port1;
+        porta = lista[0];
         porta.onmessage = (ev) => deps.aoMensagem(ev.data);
-        deps.passaPorta(c.port2);
         return true;
       },
       aoNavegar() { encerra(); },
-      entrega(msg, ger) { if (!porta || (ger !== undefined && ger !== geracao)) return false; porta.postMessage(msg); return true; },
+      entrega(msg, ger) { if (!porta || (ger !== undefined && ger !== geracao)) return false; porta.postMessage(Object.assign({ dgclaw: 1 }, msg)); return true; },
       geracao() { return geracao; },
       aberto() { return porta !== null; },
     };
@@ -213,8 +216,6 @@
   let cancelaDialogo = null;   // cancela o diálogo de confirmação aberto, se houver
   let cargasEsperadas = 0; // loads do iframe que a própria moldura provocou (endereço do painel, ou about:blank ao expulsar uma página)
   const canal = criarCanal({
-    novoCanal: () => new MessageChannel(),
-    passaPorta: (p) => { if (quadro.contentWindow) quadro.contentWindow.postMessage({ dgclaw: 1, tipo: 'canal' }, '*', [p]); },
     aoMensagem: (d) => { if (d && d.dgclaw === 1 && d.tipo === 'credencial') renovaApi(); },
     aoFechar: () => { if (cancelaDialogo) cancelaDialogo(); },
   });
@@ -371,7 +372,7 @@
         jaRenovou = false;
         if (tema) paraOIframe({ tipo: 'tema', valor: tema });
         // Só o documento inicial de cada abertura ganha o canal; um 'pronto' de página que entrou depois é ignorado.
-        if (canal.aoPronto(msg.nonce) && apiAtual) canal.entrega({ tipo: 'credencial', api: apiAtual });
+        if (canal.aoPronto(msg.nonce, ev.ports) && apiAtual) canal.entrega({ tipo: 'credencial', api: apiAtual });
         break;
       case 'confirmar':
         if (!canal.aberto()) { console.warn('painel: ignorei um pedido de confirmação porque o canal do painel não está aberto.'); break; }

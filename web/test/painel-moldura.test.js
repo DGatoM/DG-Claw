@@ -188,7 +188,7 @@ test('renovação do segredo de API: a cada 4 min com a aba visível, ao voltar 
   assert.match(src, /setInterval\(\(\) => \{ if \(document\.visibilityState === 'visible' && apiAtual\) renovaApi\(\); \}, RENOVA_API_MS\)/);
   assert.match(src, /addEventListener\('visibilitychange'/);
   assert.match(src, /aoMensagem: \(d\) => \{ if \(d && d\.dgclaw === 1 && d\.tipo === 'credencial'\) renovaApi\(\); \}/);   // o pedido chega pelo canal
-  assert.match(src, /canal\.aoPronto\(msg\.nonce\) && apiAtual\) canal\.entrega\(\{ tipo: 'credencial'/);   // no 'pronto'
+  assert.match(src, /canal\.aoPronto\(msg\.nonce, ev\.ports\) && apiAtual\) canal\.entrega\(\{ tipo: 'credencial'/);   // no 'pronto'
   assert.ok(!/paraOIframe\(\{ tipo: 'credencial'/.test(src), 'a credencial nunca vai por window.postMessage');
   assert.ok(!/paraOIframe\(\{ tipo: 'confirmacao'/.test(src), 'o bilhete de confirmação nunca vai por window.postMessage');
 });
@@ -209,57 +209,59 @@ test('cadeado: devePedirUso só com iframe em foco, aba visível e ativação co
   assert.ok('avisaUso' in T || /avisaUso: avisaUso/.test(pub('trava.js')));
 });
 
-test('ponto 4: a credencial só anda por um MessagePort aberto com o documento que prova o nonce da abertura; navegação ou nova abertura fecha o canal', () => {
-  const portas = [];
-  const novoCanal = () => {
-    const p = { fechada: false, enviadas: [], onmessage: null, postMessage(m) { this.enviadas.push(m); }, close() { this.fechada = true; } };
-    portas.push(p);
-    return { port1: p, port2: { id: portas.length } };
-  };
-  const entregues = []; const recebidas = []; let fechou = 0;
+test('ponto 4: a credencial só anda pela porta que veio junto com o nonce da abertura (exatamente uma); navegação ou nova abertura fecha o canal; todo envio leva dgclaw:1', () => {
+  const nova = () => ({ fechada: false, enviadas: [], onmessage: null, postMessage(m) { this.enviadas.push(m); }, close() { this.fechada = true; } });
+  const recebidas = []; let fechou = 0;
   const N1 = 'a1'.repeat(16); const N2 = 'b2'.repeat(16);
-  const c = M.criarCanal({ novoCanal, passaPorta: (p) => entregues.push(p), aoMensagem: (d) => recebidas.push(d), aoFechar: () => { fechou++; } });
-  // sem abertura autorizada, nenhum 'pronto' ganha canal
-  assert.equal(c.aoPronto(N1), false);
+  const c = M.criarCanal({ aoMensagem: (d) => recebidas.push(d), aoFechar: () => { fechou++; } });
+  const p0 = nova();
+  // sem abertura autorizada, nenhum 'pronto' ganha canal (e a porta que veio é fechada)
+  assert.equal(c.aoPronto(N1, [p0]), false);
+  assert.equal(p0.fechada, true, 'a porta de quem não tinha direito é fechada');
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo' }), false);
-  assert.equal(entregues.length, 0);
-  // o documento inicial da abertura ganha o canal, uma vez só, e só com o nonce certo
+  // o documento inicial da abertura ganha o canal, uma vez só, e só com o nonce certo e uma porta
   c.abertura(N1);
-  assert.equal(c.aoPronto(N2), false, 'nonce de outra abertura');
-  assert.equal(c.aoPronto(null), false, 'sem nonce');
-  assert.equal(c.aoPronto(undefined), false);
-  assert.equal(entregues.length, 0, 'o pronto errado não consumiu a abertura nem abriu canal');
-  assert.equal(c.aoPronto(N1), true);
-  assert.equal(entregues.length, 1);
-  assert.equal(c.aoPronto(N1), false, 'um segundo "pronto" na mesma abertura não ganha canal, nem com o nonce certo');
+  const errada = nova(); const semNonce = nova();
+  assert.equal(c.aoPronto(N2, [errada]), false, 'nonce de outra abertura');
+  assert.equal(c.aoPronto(null, [semNonce]), false, 'sem nonce');
+  assert.equal(c.aoPronto(undefined, [nova()]), false);
+  assert.equal(c.aberto(), false, 'o pronto errado não abriu canal');
+  const { r: semPorta, avisos } = comAvisos(() => [c.aoPronto(N1, []), c.aoPronto(N1), c.aoPronto(N1, [nova(), nova()]), c.aoPronto(N1, [{ sem: 'postMessage' }])]);
+  assert.deepEqual(semPorta, [false, false, false, false], 'sem porta, com duas ou com algo que não é porta: nada abre');
+  assert.equal(avisos.length, 4);
+  assert.match(avisos[0], /0 porta/);
+  assert.match(avisos[2], /2 porta/);
+  const p1 = nova();
+  assert.equal(c.aoPronto(N1, [p1]), true, 'controle positivo: nonce certo e uma porta');
+  assert.equal(c.aoPronto(N1, [nova()]), false, 'um segundo "pronto" na mesma abertura não ganha canal, nem com o nonce certo');
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-1' }), true);
-  assert.deepEqual(portas[0].enviadas, [{ tipo: 'credencial', api: 'segredo-1' }]);
-  portas[0].onmessage({ data: { dgclaw: 1, tipo: 'credencial' } });
+  assert.deepEqual(p1.enviadas, [{ dgclaw: 1, tipo: 'credencial', api: 'segredo-1' }], 'o envio leva dgclaw:1, posto pelo canal');
+  p1.onmessage({ data: { dgclaw: 1, tipo: 'credencial' } });
   assert.deepEqual(recebidas, [{ dgclaw: 1, tipo: 'credencial' }], 'o pedido de credencial chega pelo canal');
   // um link do painel troca o documento por uma página externa: o canal fecha, nada mais é entregue e o "pronto" da página nova não vale
   const gerAntes = c.geracao();
   c.aoNavegar();
-  assert.equal(portas[0].fechada, true); assert.equal(portas[0].onmessage, null);
+  assert.equal(p1.fechada, true); assert.equal(p1.onmessage, null);
   assert.equal(c.aberto(), false);
   assert.ok(c.geracao() > gerAntes, 'a geração mudou');
   assert.ok(fechou >= 1, 'o diálogo aberto é avisado para cancelar');
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-2' }), false, 'a renovação fica suspensa');
-  assert.equal(portas[0].enviadas.length, 1, 'a página externa nunca viu o segredo novo');
-  assert.equal(c.aoPronto(N1), false, 'a página externa não ganha canal repetindo o nonce');
-  assert.equal(entregues.length, 1);
+  assert.equal(p1.enviadas.length, 1, 'a página externa nunca viu o segredo novo');
+  assert.equal(c.aoPronto(N1, [nova()]), false, 'a página externa não ganha canal repetindo o nonce');
   // só uma nova abertura autorizada reabre, com o nonce novo
   c.abertura(N2);
-  assert.equal(c.aoPronto(N1), false, 'o nonce velho não vale mais');
-  assert.equal(c.aoPronto(N2), true);
-  assert.equal(entregues.length, 2);
+  assert.equal(c.aoPronto(N1, [nova()]), false, 'o nonce velho não vale mais');
+  const p2 = nova();
+  assert.equal(c.aoPronto(N2, [p2]), true);
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-3' }), true);
-  assert.deepEqual(portas[1].enviadas, [{ tipo: 'credencial', api: 'segredo-3' }]);
+  assert.deepEqual(p2.enviadas, [{ dgclaw: 1, tipo: 'credencial', api: 'segredo-3' }]);
   // a resposta de uma confirmação pedida na geração antiga não é entregue à geração nova
   const gerVelha = c.geracao();
   c.abertura(N1);
-  assert.equal(c.aoPronto(N1), true);
+  const p3 = nova();
+  assert.equal(c.aoPronto(N1, [p3]), true);
   assert.equal(c.entrega({ tipo: 'confirmacao', id: 'c1', bilhete: 'b' }, gerVelha), false, 'bilhete da geração antiga não chega ao documento novo');
-  assert.equal(portas[2].enviadas.length, 0);
+  assert.equal(p3.enviadas.length, 0);
   assert.equal(c.entrega({ tipo: 'confirmacao', id: 'c2', bilhete: 'b' }, c.geracao()), true, 'controle positivo: mesma geração entrega');
 });
 
@@ -273,5 +275,5 @@ test('ponto 4: credencial vinda da janela não existe mais na lista branca, e a 
   assert.match(src, /crypto\.getRandomValues\(bytes\)/);
   assert.match(src, /aoFechar: \(\) => \{ if \(cancelaDialogo\) cancelaDialogo\(\); \}/, 'trocar de abertura cancela o diálogo aberto');
   assert.match(src, /const ger = canal\.geracao\(\)/);
-  assert.match(src, /postMessage\(\{ dgclaw: 1, tipo: 'canal' \}, '\*', \[p\]\)/);
+  assert.ok(!/tipo: 'canal'/.test(src) && !/passaPorta/.test(src), "a moldura não cria nem entrega porta: responde pela que veio no 'pronto'");
 });

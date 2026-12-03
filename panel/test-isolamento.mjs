@@ -118,7 +118,11 @@ const CRED_A = 'a'.repeat(30);
 const CRED_B = 'b'.repeat(30);
 function montaAmbiente(comPai, fetchFalso, extra) {
   const enviadas = []; const ouvintes = {}; const docOuvintes = {};
-  const pai = { postMessage: (m, alvo) => enviadas.push({ m, alvo }) };
+  const pai = { postMessage: (m, alvo, transferidos) => enviadas.push({ m, alvo, transferidos }) };
+  // O MessageChannel que a ponte cria: a porta 1 fica com ela e a 2 vai à moldura no 'pronto'.
+  const porta = { onmessage: null, enviadas: [], postMessage(m) { this.enviadas.push(m); } };
+  const outraPonta = { id: 'porta-2' };
+  class CanalFalso { constructor() { this.port1 = porta; this.port2 = outraPonta; } }
   const loc = { hash: (extra && extra.hash) || '', pathname: `${BASE_API}/index.html`, search: '?x=1', href: `${ORIGEM_WEB}${BASE_API}/` };
   const janela = {
     location: loc, addEventListener: (t, f) => { ouvintes[t] = f; }, DGCLAW_BASE: BASE_API,
@@ -128,14 +132,11 @@ function montaAmbiente(comPai, fetchFalso, extra) {
   if (extra && extra.history) janela.history = extra.history;
   janela.window = janela;
   janela.parent = comPai ? pai : janela;
-  const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON, URL, Headers, Response, setTimeout, clearTimeout, Math });
+  const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON, URL, Headers, Response, setTimeout, clearTimeout, Math, MessageChannel: CanalFalso });
   vm.runInContext(fs.readFileSync(path.join(AQUI, 'public/js/casca-ponte.js'), 'utf8'), ctx);
-  // O port que a moldura entrega ao documento inicial: a credencial e as confirmações só chegam (e os pedidos só saem) por ele.
-  const porta = { onmessage: null, enviadas: [], postMessage(m) { this.enviadas.push(m); } };
   return {
-    janela, enviadas, ouvintes, docOuvintes, pai, loc, porta,
+    janela, enviadas, ouvintes, docOuvintes, pai, loc, porta, outraPonta,
     recebe: (dados, fonte, portas) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: dados, ports: portas || [] }),
-    abreCanal: (fonte) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: { dgclaw: 1, tipo: 'canal' }, ports: [porta] }),
     doPort: (dados) => porta.onmessage({ data: dados }),
   };
 }
@@ -218,8 +219,10 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   const fetchFalso = async (entrada, init) => { chamadas.push({ url: String(entrada), init: init || {}, h: new Headers((init && init.headers) || undefined) }); return respostas.length ? respostas.shift() : json(200, { ok: true }); };
   const a = montaAmbiente(true, fetchFalso);
   const f = a.janela.fetch;
-  a.abreCanal({ outra: 1 });
-  ok(a.porta.onmessage === null, 'o port que vem de outra janela é ignorado');
+  ok(a.enviadas[0].transferidos.length === 1 && a.enviadas[0].transferidos[0] === a.outraPonta && typeof a.porta.onmessage === 'function', "a ponte cria o canal e transfere uma porta no 'pronto'; fica com a outra");
+  const estranha = { onmessage: undefined };
+  a.recebe({ dgclaw: 1, tipo: 'canal' }, undefined, [estranha]);
+  ok(estranha.onmessage === undefined && a.porta.onmessage !== estranha.onmessage, "uma mensagem 'canal' da janela não troca a porta: a credencial só vai pela que a ponte criou");
   ok(f !== fetchFalso, 'window.fetch foi embrulhado');
   // fora da API: passa direto, sem cabeçalho e sem esperar a credencial
   await f(`${BASE_API}/js/app.js`);
@@ -234,9 +237,6 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
   await new Promise((r) => setTimeout(r, 10));
   ok(chamadas.length === 0, 'credencial por window.postMessage (de qualquer janela, até a de cima) não vale: só pelo port');
-  a.abreCanal();
-  a.abreCanal();
-  ok(typeof a.porta.onmessage === 'function', 'o port da janela de cima é aceito');
   a.doPort({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
   await p1;
   ok(chamadas.length === 1 && chamadas[0].h.get('x-dgclaw-painel') === CRED_A, 'a chamada sai com o X-DGClaw-Painel');
