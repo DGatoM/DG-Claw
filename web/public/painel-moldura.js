@@ -22,6 +22,7 @@
   const TAM_MAX_MENSAGEM = 4096;
   const RX_CHAVE = /^[A-Za-z0-9_-]{1,40}$/;
   const RX_ID = /^[A-Za-z0-9_-]{1,40}$/;
+  const RX_NONCE = /^[A-Za-z0-9_-]{16,64}$/;
   const RX_PAGINA_MANUAL = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}$/;
   const METODOS_ESCRITA = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
   const TIPOS = new Set(['pronto', 'ativa', 'extras', 'tutorial-menu', 'ir', 'expirou', 'confirmar']);
@@ -103,29 +104,40 @@
   }
 
   /**
-   * O canal da credencial: um MessagePort aberto com o PRIMEIRO documento que o iframe carrega depois de uma abertura
-   * autorizada (abertura() é chamada quando a moldura põe o endereço novo no iframe). `window.postMessage` para o iframe vai a
-   * QUALQUER página que esteja nele, e um link do painel pode trocar o documento por uma página externa; o port, não.
-   * `aoNavegar()` (o iframe carregou algo que a moldura não pôs) fecha o canal e só uma nova abertura() o reabre.
-   * `deps`: novoCanal() devolve { port1, port2 }; passaPorta(port2) entrega a outra ponta ao documento; aoMensagem(dados) recebe do port.
+   * O canal da credencial: um MessagePort aberto com o documento inicial que apresentar a PROVA da abertura. Cada abertura() leva um
+   * nonce de 128 bits que a moldura põe no fragmento do endereço do iframe; a ponte do documento inicial o lê, o apaga do
+   * fragmento e o manda em 'pronto'. aoPronto(nonce) só abre o canal se o nonce bater, uma vez: uma página que ocupe a janela do
+   * iframe antes (ou depois) do documento inicial não o conhece e não ganha canal, mesmo que seu "pronto" chegue primeiro.
+   * `window.postMessage` para o iframe vai a QUALQUER página que esteja nele; o port, não.
+   * Toda abertura nova e toda navegação inesperada (aoNavegar) fecham o canal, mudam a GERAÇÃO e chamam aoFechar(): quem guardou a
+   * geração de um pedido (um diálogo de confirmação) só entrega a resposta na mesma geração.
+   * `deps`: novoCanal() devolve { port1, port2 }; passaPorta(port2) entrega a outra ponta ao documento; aoMensagem(dados) recebe do
+   * port; aoFechar() avisa que a geração acabou.
    */
   function criarCanal(deps) {
     let porta = null;
-    let aguardando = false;
-    const fecha = () => { if (porta) { porta.onmessage = null; try { porta.close(); } catch (_) { /* já fechado */ } porta = null; } };
+    let esperado = null;
+    let geracao = 0;
+    const encerra = () => {
+      geracao++;
+      esperado = null;
+      if (porta) { porta.onmessage = null; try { porta.close(); } catch (_) { /* já fechado */ } porta = null; }
+      if (typeof deps.aoFechar === 'function') deps.aoFechar();
+    };
     return {
-      abertura() { fecha(); aguardando = true; },
-      aoPronto() {
-        if (!aguardando) return false;
-        aguardando = false;
+      abertura(nonce) { encerra(); esperado = typeof nonce === 'string' && nonce ? nonce : null; },
+      aoPronto(nonce) {
+        if (esperado === null || typeof nonce !== 'string' || nonce !== esperado) return false;
+        esperado = null;
         const c = deps.novoCanal();
         porta = c.port1;
         porta.onmessage = (ev) => deps.aoMensagem(ev.data);
         deps.passaPorta(c.port2);
         return true;
       },
-      aoNavegar() { aguardando = false; fecha(); },
-      entrega(msg) { if (!porta) return false; porta.postMessage(msg); return true; },
+      aoNavegar() { encerra(); },
+      entrega(msg, ger) { if (!porta || (ger !== undefined && ger !== geracao)) return false; porta.postMessage(msg); return true; },
+      geracao() { return geracao; },
       aberto() { return porta !== null; },
     };
   }
@@ -173,6 +185,10 @@
         if (!c) return recusa('o pedido de confirmação não é de uma operação da lista fechada');
         return { tipo: 'confirmar', id: c.id, metodo: c.metodo, caminho: c.caminho, operacao: c.operacao, efeitos: c.efeitos };
       }
+      case 'pronto': {
+        const nonce = typeof d.nonce === 'string' && RX_NONCE.test(d.nonce) ? d.nonce : null;
+        return { tipo: 'pronto', nonce };
+      }
       default:
         return { tipo: d.tipo };
     }
@@ -193,11 +209,14 @@
   let apiAtual = null;     // o segredo de API (5 min): só em memória, só para o iframe
   let renovando = null;
   let dialogoAberto = false;
+  let tokenAtual = null;   // o token de URL da abertura corrente: a prova que painel-confirmacao confere
+  let cancelaDialogo = null;   // cancela o diálogo de confirmação aberto, se houver
   let cargasEsperadas = 0; // loads do iframe que a própria moldura provocou (endereço do painel, ou about:blank ao expulsar uma página)
   const canal = criarCanal({
     novoCanal: () => new MessageChannel(),
     passaPorta: (p) => { if (quadro.contentWindow) quadro.contentWindow.postMessage({ dgclaw: 1, tipo: 'canal' }, '*', [p]); },
     aoMensagem: (d) => { if (d && d.dgclaw === 1 && d.tipo === 'credencial') renovaApi(); },
+    aoFechar: () => { if (cancelaDialogo) cancelaDialogo(); },
   });
 
   function mostraErro(motivo) {
@@ -220,17 +239,23 @@
   async function enderecoDoPainel() {
     const d = await pedeCredenciais();
     apiAtual = d.api;
-    // O caminho do painel é o desta página sem o /p/<agente>; a busca e o #aba= seguem juntos.
+    // O caminho do painel é o desta página sem o /p/<agente>; a busca e o #aba= seguem juntos, e o nonce da abertura vai no fim do
+    // fragmento (a ponte o lê e o apaga antes de qualquer outro script do painel).
     const resto = location.pathname.slice(('/p/' + encodeURIComponent(slug)).length) || '/';
-    return '/pv/' + d.token + resto + location.search + location.hash;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const fragmento = (location.hash && location.hash !== '#' ? location.hash + '&' : '#') + 'dgnonce=' + nonce;
+    return { endereco: '/pv/' + d.token + resto + location.search + fragmento, nonce, token: d.token };
   }
 
   async function abre() {
     try {
-      const endereco = await enderecoDoPainel();
-      canal.abertura();
+      const a = await enderecoDoPainel();
+      canal.abertura(a.nonce);
+      tokenAtual = a.token;
       cargasEsperadas++;
-      quadro.src = endereco;
+      quadro.src = a.endereco;
     } catch (e) {
       console.error('painel: não consegui abrir o painel de ' + slug + ': ' + e.message);
       mostraErro('Não consegui abrir o painel deste agente: ' + e.message + '. Recarregue a página; se repetir, avise quem instalou o DG Claw.');
@@ -306,8 +331,9 @@
       fundo.appendChild(caixa);
       const voltarFoco = document.activeElement;
       let fim = false;
-      const fecha = () => { fim = true; clearTimeout(espera); document.removeEventListener('keydown', tecla, true); fundo.remove(); dialogoAberto = false; if (voltarFoco && voltarFoco.focus && voltarFoco !== quadro) { try { voltarFoco.focus(); } catch (_) { /* sem foco para devolver */ } } };
+      const fecha = () => { fim = true; if (cancelaDialogo === cancelar) cancelaDialogo = null; clearTimeout(espera); document.removeEventListener('keydown', tecla, true); fundo.remove(); dialogoAberto = false; if (voltarFoco && voltarFoco.focus && voltarFoco !== quadro) { try { voltarFoco.focus(); } catch (_) { /* sem foco para devolver */ } } };
       const cancelar = () => { if (fim) return; fecha(); reject(new Error('Você cancelou a operação. Nada foi feito.')); };
+      cancelaDialogo = cancelar;
       const tecla = (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelar(); return; }
         if (ev.key === 'Tab') {   // o foco fica preso nos dois botões
@@ -323,7 +349,7 @@
         confirma.disabled = true; cancela.disabled = true; msg.textContent = 'Pedindo a confirmação ao servidor...';
         fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/painel-confirmacao', {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ metodo: pedido.metodo, caminho: pedido.caminho, efeitos: pedido.efeitos }),
+          body: JSON.stringify({ metodo: pedido.metodo, caminho: pedido.caminho, efeitos: pedido.efeitos, prova: tokenAtual }),
         }).then(async (r) => {
           const d = await r.json().catch(() => null);
           if (!r.ok || !d || typeof d.bilhete !== 'string') throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
@@ -345,13 +371,16 @@
         jaRenovou = false;
         if (tema) paraOIframe({ tipo: 'tema', valor: tema });
         // Só o documento inicial de cada abertura ganha o canal; um 'pronto' de página que entrou depois é ignorado.
-        if (canal.aoPronto() && apiAtual) canal.entrega({ tipo: 'credencial', api: apiAtual });
+        if (canal.aoPronto(msg.nonce) && apiAtual) canal.entrega({ tipo: 'credencial', api: apiAtual });
         break;
       case 'confirmar':
         if (!canal.aberto()) { console.warn('painel: ignorei um pedido de confirmação porque o canal do painel não está aberto.'); break; }
+        // A resposta só volta se o canal for o mesmo de quando o pedido nasceu: recarregar o iframe com o diálogo aberto cancela o
+        // diálogo e descarta a resposta, e o documento seguinte nunca recebe a autorização pedida pelo anterior.
+        const ger = canal.geracao();
         confirmarOperacao(msg).then(
-          (bilhete) => canal.entrega({ tipo: 'confirmacao', id: msg.id, bilhete }),
-          (e) => canal.entrega({ tipo: 'confirmacao', id: msg.id, erro: e.message }),
+          (bilhete) => canal.entrega({ tipo: 'confirmacao', id: msg.id, bilhete }, ger),
+          (e) => canal.entrega({ tipo: 'confirmacao', id: msg.id, erro: e.message }, ger),
         );
         break;
       case 'ativa':

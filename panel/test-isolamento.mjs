@@ -116,15 +116,16 @@ const BASE_API = `/pv/${'t'.repeat(24)}.${'m'.repeat(43)}`;
 const ORIGEM_WEB = 'https://dgclaw.exemplo.com';
 const CRED_A = 'a'.repeat(30);
 const CRED_B = 'b'.repeat(30);
-function montaAmbiente(comPai, fetchFalso) {
+function montaAmbiente(comPai, fetchFalso, extra) {
   const enviadas = []; const ouvintes = {}; const docOuvintes = {};
   const pai = { postMessage: (m, alvo) => enviadas.push({ m, alvo }) };
-  const loc = { hash: '', href: `${ORIGEM_WEB}${BASE_API}/` };
+  const loc = { hash: (extra && extra.hash) || '', pathname: `${BASE_API}/index.html`, search: '?x=1', href: `${ORIGEM_WEB}${BASE_API}/` };
   const janela = {
     location: loc, addEventListener: (t, f) => { ouvintes[t] = f; }, DGCLAW_BASE: BASE_API,
     document: { addEventListener: (t, f) => { docOuvintes[t] = f; }, documentElement: { dataset: {} } },
   };
   if (fetchFalso) janela.fetch = fetchFalso;
+  if (extra && extra.history) janela.history = extra.history;
   janela.window = janela;
   janela.parent = comPai ? pai : janela;
   const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON, URL, Headers, Response, setTimeout, clearTimeout, Math });
@@ -137,6 +138,26 @@ function montaAmbiente(comPai, fetchFalso) {
     abreCanal: (fonte) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: { dgclaw: 1, tipo: 'canal' }, ports: [porta] }),
     doPort: (dados) => porta.onmessage({ data: dados }),
   };
+}
+// o nonce da abertura: lido do fragmento, apagado de lá (o resto fica) e mandado em 'pronto'
+{
+  const NONCE = 'c3'.repeat(16);
+  const trocas = [];
+  const history = { replaceState: (...args) => { trocas.push(args); } };
+  const a = montaAmbiente(true, undefined, { hash: `#aba=costs&dgnonce=${NONCE}`, history });
+  ok(a.enviadas.length === 1 && a.enviadas[0].m.tipo === 'pronto' && a.enviadas[0].m.nonce === NONCE, "o 'pronto' leva o nonce do fragmento");
+  ok(trocas.length === 1 && trocas[0][2] === `${BASE_API}/index.html?x=1#aba=costs`, 'o nonce sai do endereço e o #aba= fica');
+  const b = montaAmbiente(true, undefined, { hash: `#dgnonce=${NONCE}`, history: { replaceState: (...args) => { trocas.push(args); } } });
+  ok(trocas[1][2] === `${BASE_API}/index.html?x=1`, 'sem outras partes, o fragmento some inteiro');
+  const c = montaAmbiente(true, undefined, { hash: '#aba=costs', history });
+  ok(c.enviadas[0].m.nonce === null && trocas.length === 2, 'sem nonce, o pronto sai com nonce nulo e o endereço não é mexido');
+  const d = montaAmbiente(true, undefined, { hash: '#dgnonce=curto', history });
+  ok(d.enviadas[0].m.nonce === null && trocas.length === 2, 'nonce fora do formato é ignorado');
+  const avisos = []; const avisoOriginal = console.warn; console.warn = (m) => avisos.push(String(m));
+  try {
+    const e = montaAmbiente(true, undefined, { hash: `#dgnonce=${NONCE}`, history: { replaceState: () => { throw new Error('bloqueado'); } } });
+    ok(e.enviadas[0].m.nonce === null && avisos.length === 1 && !avisos[0].includes(NONCE), 'se não der para apagar o nonce, não abre canal e o aviso não expõe o valor');
+  } finally { console.warn = avisoOriginal; }
 }
 {
   const a = montaAmbiente(true);
@@ -247,7 +268,7 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   await new Promise((r) => setTimeout(r, 20));
   const pedido = a.enviadas.at(-1).m;
   ok(pedido.tipo === 'confirmar' && pedido.metodo === 'POST' && pedido.caminho === '/api/cofre' && /^[A-Za-z0-9_-]+$/.test(pedido.id), 'em 428 manda à moldura {tipo:confirmar, id, metodo, caminho, efeitos}');
-  ok(JSON.stringify(pedido.efeitos) === JSON.stringify({ envName: 'chave_api_key', aplicar: true, provedor: 'outro' }), 'os efeitos saem do pedido real: a chave, se reinicia e o provedor, sem o valor secreto');
+  ok(JSON.stringify(pedido.efeitos) === JSON.stringify({ envName: 'chave_api_key', aplicar: true, provedor: 'outro', valor: true }), 'os efeitos saem do pedido real: a chave, se reinicia e o provedor, e do segredo só a presença');
   ok(!JSON.stringify(a.enviadas).includes('valor-que-nao-sai-daqui'), 'o valor da chave não sai do painel para a moldura');
   a.doPort({ dgclaw: 1, tipo: 'confirmacao', id: 'outro-id', bilhete: 'x'.repeat(30) });
   a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' });

@@ -22,7 +22,9 @@ test('mensagem de outra janela (ou sem janela) é ignorada em silêncio', () => 
   const { r, avisos } = comAvisos(() => [M.triagem(msg({ tipo: 'pronto' }, OUTRA), JANELA), M.triagem(msg({ tipo: 'pronto' }, null), JANELA), M.triagem(msg({ tipo: 'pronto' }), null), M.triagem(msg({ tipo: 'pronto' }, undefined), undefined)]);
   assert.deepEqual(r, [null, null, null, null]);
   assert.equal(avisos.length, 0);
-  assert.deepEqual(M.triagem(msg({ tipo: 'pronto' }), JANELA), { tipo: 'pronto' });
+  assert.deepEqual(M.triagem(msg({ tipo: 'pronto' }), JANELA), { tipo: 'pronto', nonce: null }, 'sem nonce, o pronto passa mas não abre canal');
+  assert.deepEqual(M.triagem(msg({ tipo: 'pronto', nonce: 'a'.repeat(32) }), JANELA), { tipo: 'pronto', nonce: 'a'.repeat(32) });
+  for (const ruim of ['curto', 'x'.repeat(65), 'tem espaço no meio ok!', 5, {}]) assert.equal(M.triagem(msg({ tipo: 'pronto', nonce: ruim }), JANELA).nonce, null, String(ruim));
 });
 
 test('formato, tipo fora da lista branca e tamanho: ignorados com aviso', () => {
@@ -125,28 +127,31 @@ test('ir: a navegação usa o endereço montado pela moldura (urlDoDestino), nun
 });
 
 test('confirmar: só método de escrita e caminho de uma operação da lista fechada; texto do diálogo vem da lista, do nome do agente e do caminho', () => {
-  const ok = comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c1', metodo: 'post', caminho: '/api/cofre' }), JANELA)).r;
-  assert.deepEqual(ok, { tipo: 'confirmar', id: 'c1', metodo: 'POST', caminho: '/api/cofre', operacao: 'cofre-guardar', efeitos: { envName: null, aplicar: false } });
+  const ok = comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c1', metodo: 'post', caminho: '/api/cofre', efeitos: { envName: 'chave_x_api_key', valor: true } }), JANELA)).r;
+  assert.deepEqual(ok, { tipo: 'confirmar', id: 'c1', metodo: 'POST', caminho: '/api/cofre', operacao: 'cofre-guardar', efeitos: { envName: 'CHAVE_X_API_KEY', valor: true, provedor: null, aplicar: false, avisar: false } });
   assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c2', metodo: 'DELETE', caminho: '/api/provedor/login' }), JANELA)).r.operacao, 'provedor-login');
+  assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c3', metodo: 'POST', caminho: '/api/provedor/login/codigo', efeitos: { codigo: true } }), JANELA)).r.operacao, 'provedor-codigo');
   for (const ruim of [
     { id: 'c', metodo: 'GET', caminho: '/api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/estado' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre?x=1' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre#x' },
     { id: 'c', metodo: 'POST', caminho: 'http://evil.example/api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/../api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre\n' },
     { id: 'c', metodo: 'POST', caminho: `/api/cofre/${'x'.repeat(200)}` }, { id: '', metodo: 'POST', caminho: '/api/cofre' }, { id: 'a b', metodo: 'POST', caminho: '/api/cofre' }, { id: 'c', metodo: 5, caminho: '/api/cofre' },
     { id: 'c', metodo: 'POST', caminho: 5 }, { id: 'c', metodo: 'POST' }, { id: 'c', caminho: '/api/cofre' },
     { id: 'c', metodo: 'POST', caminho: '/api/cofre', efeitos: { envName: 'x y' } }, { id: 'c', metodo: 'POST', caminho: '/api/cofre', efeitos: { envName: 'CHAVE_API_KEY', aplicar: 'sim' } },
-    { id: 'c', metodo: 'POST', caminho: '/api/saude/reiniciar', efeitos: { modo: 'seguro; rm' } }, { id: 'c', metodo: 'POST', caminho: '/api/cofre', efeitos: 'texto' },
+    { id: 'c', metodo: 'POST', caminho: '/api/saude/reiniciar', efeitos: { modo: 'seguro; rm' } }, { id: 'c', metodo: 'POST', caminho: '/api/cofre', efeitos: 'texto' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre', efeitos: { envName: 'CHAVE_API_KEY', valor: false } },
+    { id: 'c', metodo: 'POST', caminho: '/api/cofre' },
   ]) {
     const { r, avisos } = comAvisos(() => M.triagem(msg(Object.assign({ tipo: 'confirmar' }, ruim)), JANELA));
     assert.equal(r, null, JSON.stringify(ruim));
     assert.equal(avisos.length, 1);
   }
   // os efeitos entram no diálogo (nome da chave, reinício, modo), sem o valor da chave
-  const g = M.textoDaConfirmacao('Ana', 'cofre-guardar', 'POST', '/api/cofre', { envName: 'chave_x_api_key', aplicar: true, valor: 'segredo-123456' });
-  assert.deepEqual(g.efeitos, ['Chave: CHAVE_X_API_KEY.', 'Depois de guardar, o agente será reiniciado.']);
-  assert.ok(!JSON.stringify(g).includes('segredo-123456'));
-  assert.deepEqual(M.textoDaConfirmacao('Ana', 'cofre-revogar', 'DELETE', '/api/cofre', { envName: 'CHAVE_X_API_KEY' }).efeitos, ['Chave: CHAVE_X_API_KEY.']);
+  const g = M.textoDaConfirmacao('Ana', 'cofre-guardar', 'POST', '/api/cofre', { envName: 'chave_x_api_key', aplicar: true, valor: true });
+  assert.match(g.efeitos.join(' '), /Chave: CHAVE_X_API_KEY\..*valor digitado no painel.*Depois de guardar, o agente será reiniciado\./);
+  assert.match(M.textoDaConfirmacao('Ana', 'cofre-guardar', 'POST', '/api/cofre', { envName: 'X_API_KEY', valor: true, avisar: true }).efeitos.join(' '), /quatro últimos caracteres/);
+  assert.match(M.textoDaConfirmacao('Ana', 'cofre-guardar', 'POST', '/api/cofre', { envName: 'X_API_KEY', valor: true }).efeitos.join(' '), /O agente não será reiniciado agora\./);
+  assert.match(M.textoDaConfirmacao('Ana', 'cofre-revogar', 'DELETE', '/api/cofre', { envName: 'CHAVE_X_API_KEY' }).efeitos[0], /^Chave: CHAVE_X_API_KEY\./);
   assert.match(M.textoDaConfirmacao('Ana', 'saude-reiniciar', 'POST', '/api/saude/reiniciar', { modo: 'seguro' }).efeitos[0], /^Modo: seguro\./);
-  assert.match(M.textoDaConfirmacao('Ana', 'provedor-trocar', 'POST', '/api/provedor', { provedor: 'codex', auth: 'api' }).efeitos[0], /IA: codex, forma de pagar: api/);
+  assert.match(M.textoDaConfirmacao('Ana', 'provedor-trocar', 'POST', '/api/provedor', { provedor: 'codex', auth: 'api', modelo: 'gpt-6.2-sol', chave: false }).efeitos[0], /IA: codex, forma de pagar: api, modelo: gpt-6\.2-sol/);
   assert.deepEqual(M.textoDaConfirmacao('Ana', 'cofre-aplicar', 'POST', '/api/cofre/aplicar').efeitos, []);
   // o texto: só a lista fechada + nome do agente + caminho; nada de HTML do iframe e controle vira espaço
   const t = M.textoDaConfirmacao('Ana', 'cofre-aplicar', 'POST', '/api/cofre/aplicar');
@@ -172,8 +177,9 @@ test('confirmar: diálogo sem foco automático no Confirmar, com 500 ms antes de
   assert.match(src, /Você cancelou a operação/);
   assert.match(src, /painel-confirmacao/);
   // o bilhete só é pedido no clique do Confirmar
-  assert.equal((src.match(/painel-confirmacao/g) || []).length, 1);
-  assert.ok(src.indexOf("confirma.addEventListener('click'") < src.indexOf('painel-confirmacao'));
+  assert.equal((src.match(/'\/painel-confirmacao'/g) || []).length, 1);
+  assert.ok(src.indexOf("confirma.addEventListener('click'") < src.indexOf("'/painel-confirmacao'"));
+  assert.match(src, /prova: tokenAtual/, 'o pedido leva o token da abertura corrente');
 });
 
 test('renovação do segredo de API: a cada 4 min com a aba visível, ao voltar a ficar visível e a pedido da ponte', () => {
@@ -182,7 +188,7 @@ test('renovação do segredo de API: a cada 4 min com a aba visível, ao voltar 
   assert.match(src, /setInterval\(\(\) => \{ if \(document\.visibilityState === 'visible' && apiAtual\) renovaApi\(\); \}, RENOVA_API_MS\)/);
   assert.match(src, /addEventListener\('visibilitychange'/);
   assert.match(src, /aoMensagem: \(d\) => \{ if \(d && d\.dgclaw === 1 && d\.tipo === 'credencial'\) renovaApi\(\); \}/);   // o pedido chega pelo canal
-  assert.match(src, /canal\.aoPronto\(\) && apiAtual\) canal\.entrega\(\{ tipo: 'credencial'/);   // no 'pronto'
+  assert.match(src, /canal\.aoPronto\(msg\.nonce\) && apiAtual\) canal\.entrega\(\{ tipo: 'credencial'/);   // no 'pronto'
   assert.ok(!/paraOIframe\(\{ tipo: 'credencial'/.test(src), 'a credencial nunca vai por window.postMessage');
   assert.ok(!/paraOIframe\(\{ tipo: 'confirmacao'/.test(src), 'o bilhete de confirmação nunca vai por window.postMessage');
 });
@@ -203,42 +209,58 @@ test('cadeado: devePedirUso só com iframe em foco, aba visível e ativação co
   assert.ok('avisaUso' in T || /avisaUso: avisaUso/.test(pub('trava.js')));
 });
 
-test('ponto 4: a credencial só anda por um MessagePort aberto com o documento inicial; navegação do iframe fecha o canal', () => {
+test('ponto 4: a credencial só anda por um MessagePort aberto com o documento que prova o nonce da abertura; navegação ou nova abertura fecha o canal', () => {
   const portas = [];
   const novoCanal = () => {
     const p = { fechada: false, enviadas: [], onmessage: null, postMessage(m) { this.enviadas.push(m); }, close() { this.fechada = true; } };
     portas.push(p);
     return { port1: p, port2: { id: portas.length } };
   };
-  const entregues = []; const recebidas = [];
-  const c = M.criarCanal({ novoCanal, passaPorta: (p) => entregues.push(p), aoMensagem: (d) => recebidas.push(d) });
+  const entregues = []; const recebidas = []; let fechou = 0;
+  const N1 = 'a1'.repeat(16); const N2 = 'b2'.repeat(16);
+  const c = M.criarCanal({ novoCanal, passaPorta: (p) => entregues.push(p), aoMensagem: (d) => recebidas.push(d), aoFechar: () => { fechou++; } });
   // sem abertura autorizada, nenhum 'pronto' ganha canal
-  assert.equal(c.aoPronto(), false);
+  assert.equal(c.aoPronto(N1), false);
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo' }), false);
   assert.equal(entregues.length, 0);
-  // o documento inicial de uma abertura ganha o canal, uma vez só
-  c.abertura();
-  assert.equal(c.aoPronto(), true);
+  // o documento inicial da abertura ganha o canal, uma vez só, e só com o nonce certo
+  c.abertura(N1);
+  assert.equal(c.aoPronto(N2), false, 'nonce de outra abertura');
+  assert.equal(c.aoPronto(null), false, 'sem nonce');
+  assert.equal(c.aoPronto(undefined), false);
+  assert.equal(entregues.length, 0, 'o pronto errado não consumiu a abertura nem abriu canal');
+  assert.equal(c.aoPronto(N1), true);
   assert.equal(entregues.length, 1);
-  assert.equal(c.aoPronto(), false, 'um segundo "pronto" na mesma abertura não ganha canal');
+  assert.equal(c.aoPronto(N1), false, 'um segundo "pronto" na mesma abertura não ganha canal, nem com o nonce certo');
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-1' }), true);
   assert.deepEqual(portas[0].enviadas, [{ tipo: 'credencial', api: 'segredo-1' }]);
   portas[0].onmessage({ data: { dgclaw: 1, tipo: 'credencial' } });
   assert.deepEqual(recebidas, [{ dgclaw: 1, tipo: 'credencial' }], 'o pedido de credencial chega pelo canal');
   // um link do painel troca o documento por uma página externa: o canal fecha, nada mais é entregue e o "pronto" da página nova não vale
+  const gerAntes = c.geracao();
   c.aoNavegar();
   assert.equal(portas[0].fechada, true); assert.equal(portas[0].onmessage, null);
   assert.equal(c.aberto(), false);
+  assert.ok(c.geracao() > gerAntes, 'a geração mudou');
+  assert.ok(fechou >= 1, 'o diálogo aberto é avisado para cancelar');
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-2' }), false, 'a renovação fica suspensa');
   assert.equal(portas[0].enviadas.length, 1, 'a página externa nunca viu o segredo novo');
-  assert.equal(c.aoPronto(), false, 'a página externa não ganha canal dizendo "pronto"');
+  assert.equal(c.aoPronto(N1), false, 'a página externa não ganha canal repetindo o nonce');
   assert.equal(entregues.length, 1);
-  // só uma nova abertura autorizada reabre
-  c.abertura();
-  assert.equal(c.aoPronto(), true);
+  // só uma nova abertura autorizada reabre, com o nonce novo
+  c.abertura(N2);
+  assert.equal(c.aoPronto(N1), false, 'o nonce velho não vale mais');
+  assert.equal(c.aoPronto(N2), true);
   assert.equal(entregues.length, 2);
   assert.equal(c.entrega({ tipo: 'credencial', api: 'segredo-3' }), true);
   assert.deepEqual(portas[1].enviadas, [{ tipo: 'credencial', api: 'segredo-3' }]);
+  // a resposta de uma confirmação pedida na geração antiga não é entregue à geração nova
+  const gerVelha = c.geracao();
+  c.abertura(N1);
+  assert.equal(c.aoPronto(N1), true);
+  assert.equal(c.entrega({ tipo: 'confirmacao', id: 'c1', bilhete: 'b' }, gerVelha), false, 'bilhete da geração antiga não chega ao documento novo');
+  assert.equal(portas[2].enviadas.length, 0);
+  assert.equal(c.entrega({ tipo: 'confirmacao', id: 'c2', bilhete: 'b' }, c.geracao()), true, 'controle positivo: mesma geração entrega');
 });
 
 test('ponto 4: credencial vinda da janela não existe mais na lista branca, e a moldura liga o canal ao load do iframe', () => {
@@ -246,6 +268,10 @@ test('ponto 4: credencial vinda da janela não existe mais na lista branca, e a 
   const src = pub('painel-moldura.js');
   assert.match(src, /quadro\.addEventListener\('load', aoCarregarIframe\)/);
   assert.match(src, /canal\.aoNavegar\(\)/);
-  assert.match(src, /canal\.abertura\(\);\n\s+cargasEsperadas\+\+;\n\s+quadro\.src = endereco;/);
+  assert.match(src, /canal\.abertura\(a\.nonce\);\n\s+tokenAtual = a\.token;\n\s+cargasEsperadas\+\+;\n\s+quadro\.src = a\.endereco;/);
+  assert.match(src, /'dgnonce=' \+ nonce/);
+  assert.match(src, /crypto\.getRandomValues\(bytes\)/);
+  assert.match(src, /aoFechar: \(\) => \{ if \(cancelaDialogo\) cancelaDialogo\(\); \}/, 'trocar de abertura cancela o diálogo aberto');
+  assert.match(src, /const ger = canal\.geracao\(\)/);
   assert.match(src, /postMessage\(\{ dgclaw: 1, tipo: 'canal' \}, '\*', \[p\]\)/);
 });

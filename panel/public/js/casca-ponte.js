@@ -17,6 +17,18 @@
 (function () {
   'use strict';
   const pai = window.parent;
+  // Prova de que este é o documento inicial da abertura: a moldura pôs um nonce de 128 bits no fim do fragmento do endereço.
+  // Lido aqui, antes de qualquer outro script do painel, e apagado do fragmento (o resto, como #aba=..., fica) para não vazar.
+  let nonce = null;
+  try {
+    const partes = String(location.hash || '').replace(/^#/, '').split('&');
+    const achado = partes.find((p) => /^dgnonce=[A-Za-z0-9_-]{16,64}$/.test(p));
+    if (achado) {
+      const resto = partes.filter((p) => p !== achado && p !== '').join('&');
+      window.history.replaceState(null, '', location.pathname + location.search + (resto ? '#' + resto : ''));
+      nonce = achado.slice('dgnonce='.length);
+    }
+  } catch (e) { console.warn('[painel] não consegui ler a prova da abertura no endereço (' + e.message + '); a moldura não vai abrir o canal da credencial.'); }
   const ESPERA_CREDENCIAL_MS = 15000;
   const ESPERA_CONFIRMACAO_MS = 5 * 60 * 1000;
   let aoTutorial = null;
@@ -102,14 +114,18 @@
 
   const ehCodigo = (r, codigo) => r.clone().json().then((j) => !!j && j.codigo === codigo, () => false);
 
-  const CAMPOS_DOS_EFEITOS = ['envName', 'aplicar', 'provedor', 'auth', 'modo'];
+  const CAMPOS_DOS_EFEITOS = ['envName', 'aplicar', 'avisar', 'provedor', 'auth', 'modelo', 'modo'];
+  const CAMPOS_SEGREDOS = ['valor', 'chave', 'codigo'];   // só a PRESENÇA de valor sai daqui: o valor nunca vai à moldura
 
-  /** Do pedido real, só os campos que o dono confirma (a moldura descarta os que a operação não usa). O valor da chave não sai daqui. */
+  /** Do pedido real, só os campos que o dono confirma (a moldura descarta os que a operação não usa). O valor secreto não sai daqui. */
   function efeitosDoPedido(alvo, corpo) {
     const ef = {};
     try {
       const b = JSON.parse(corpo);
-      if (b && typeof b === 'object') for (const c of CAMPOS_DOS_EFEITOS) if (c in b) ef[c] = b[c];
+      if (b && typeof b === 'object') {
+        for (const c of CAMPOS_DOS_EFEITOS) if (c in b) ef[c] = b[c];
+        for (const c of CAMPOS_SEGREDOS) if (c in b) ef[c] = typeof b[c] === 'string' && b[c].trim() !== '';
+      }
     } catch (_) { /* sem corpo JSON: só a query conta */ }
     const q = alvo.searchParams.get('envName');
     if (q !== null) ef.envName = q;
@@ -280,6 +296,6 @@
   });
 
   // Avisa que está de pé: a moldura responde com o tema e a credencial.
-  envia({ tipo: 'pronto' });
+  envia({ tipo: 'pronto', nonce });
   if (document.documentElement) observaMidia(); else document.addEventListener('DOMContentLoaded', observaMidia);
 })();
