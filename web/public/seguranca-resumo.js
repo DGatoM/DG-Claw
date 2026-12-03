@@ -64,7 +64,8 @@
      data inválida ou já vencida: não é boas-vindas (comportamento normal). */
   function emBoasVindas(fontes, agora) {
     const f = fontes || {};
-    // Só silencia com leitura válida da ronda e a CISA consultada: sem elas não dá para saber se algo está sendo explorado.
+    // Só silencia com a resposta de /ronda da consulta ATUAL (fontes = leituras desta rodada, nunca o cache): sem ela não dá
+    // para saber se algo está sendo explorado.
     const r = f.ronda;
     if (!r) return false;
     const ate = Math.max(...[f.boletins, r].map(j => {
@@ -74,7 +75,8 @@
     if (ate <= agora) return false;
     // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (faltam mais de 6 dias).
     if (r.nunca_rodou === true) return ate - agora > ESPERA_PRIMEIRA_RONDA_MS;
-    return !!r.niveis && Array.isArray(r.fontes) && r.fontes.some(x => x && x.nome === 'CISA KEV' && x.ok === true);
+    // Rodada completa: CISA ok, sem fonte ou inventário faltando (parcial) e sem atraso ou falha registrados pelo vigia.
+    return !!r.niveis && r.parcial !== true && !r.vigia_alerta && Array.isArray(r.fontes) && r.fontes.some(x => x && x.nome === 'CISA KEV' && x.ok === true);
   }
   const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
@@ -338,7 +340,7 @@
   /* Lê uma fonte; só troca a última leitura boa se esta veio boa. 401 e falta de rede não são ruído. */
   async function le(chave, url) {
     const r = await R.chama(raiz.fetch.bind(raiz), 'GET', url);
-    if (r.ok) { fontes[chave] = r.json; return; }
+    if (r.ok) { fontes[chave] = r.json; return r.json; }
     // O estado de emergência só serve para ESCONDER alertas; leitura velha dele não vale: sem leitura boa agora, os
     // alertas voltam a contar até o corte ser confirmado de novo.
     if (chave === 'emergencia') fontes.emergencia = null;
@@ -349,14 +351,14 @@
     if (ocupado) return;
     ocupado = true;
     try {
-      await Promise.all([le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
+      const [boletinsAgora, rondaAgora] = await Promise.all([le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
       const agora = Date.now();
       itens = pontosEmRisco({
         boletins: fontes.boletins && fontes.boletins.boletins, ronda: fontes.ronda, emergencia: fontes.emergencia,
         storage: armazenamento(), agora,
       });
       pintaSelo();
-      const boasVindas = emBoasVindas({ boletins: fontes.boletins, ronda: fontes.ronda }, agora);
+      const boasVindas = emBoasVindas({ boletins: boletinsAgora, ronda: rondaAgora }, agora);
       if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && podeAbrirSozinha(itens, boasVindas)
           && deveReabrir(itens, lerAssinatura(armazenamento()), agora)) abre();
     } catch (err) {

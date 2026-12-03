@@ -2485,6 +2485,16 @@ class Paliativos(Base):
         self.assertEqual(self.sysctl_valor(), "1")
         self.assertIn(self.ID, self.texto_recados(), "pede ação: vai ao Admin")
 
+    def test_paliativo_recem_aplicado_entra_uma_vez_no_recado(self):
+        self.vuln_kernel(None)
+        self.catalogo_mptcp()
+        self.ronda("executar")
+        self.assertEqual(self.achado(self.ID)["estado"], "protegido-aguardando")
+        self.assertEqual(len(S["recados"]), 1, "o host mudou: o dono precisa saber")
+        self.assertIn(self.ID, S["recados"][0]["text"])
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 1, "só uma vez")
+
     def test_aplicar_sozinha_aplica_o_paliativo_e_ele_continua_sendo_reavaliado(self):
         self.vuln_kernel(None)
         self.catalogo_mptcp()
@@ -2509,7 +2519,7 @@ class Paliativos(Base):
         self.catalogo_mptcp()
         self.ronda("executar")
         self.assertEqual(self.achado(self.ID)["estado"], "protegido-aguardando")
-        self.assertEqual(S["recados"], [])
+        self.assertEqual(len(S["recados"]), 1, "o paliativo recém-aplicado é avisado uma vez")
         est = self.estado_do_registro()
         est["achados"][self.ID]["avisado_em"] = AGORA
         self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
@@ -3155,6 +3165,37 @@ class BoasVindas(Base):
         txt = self.recado()
         self.assertIn("UBUNTU-CVE-2026-98432 (nível 1, gravidade HIGH)", txt)
         self.assertIn("Esta instalação é nova", txt)
+
+    def test_aviso_antigo_sem_o_campo_explorada_avisada_conta_como_exploracao_nao_comunicada(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.ronda("executar")
+        estado = self.p("var/lib/dgclaw/seguranca/estado.json")
+        with open(estado) as f:
+            e = json.load(f)
+        for reg in e["achados"].values():
+            reg.pop("explorada_avisada", None)   # como num aviso gravado antes desta versão
+        self.escreve(estado, e)
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2)
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2, "depois de entregue, não repete")
+
+    def test_escalada_de_exploracao_vai_na_frente_do_corte_e_a_urgencia_olha_todos_os_pendentes(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.ronda("executar")
+        ids = [f"UBUNTU-CVE-2026-{60000 + n}" for n in range(20)]
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [ids]
+        for n, vid in enumerate(ids):
+            S["osv_vulns"][vid] = reg_ubuntu(vid, f"CVE-2026-{60000 + n}", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        txt = S["recados"][1]["text"]
+        self.assertIn("UBUNTU-CVE-2026-98432 (nível 2, gravidade HIGH, explorada ativamente)", txt, "a escalada não pode ficar fora do corte")
+        self.assertIn("AÇÃO NECESSÁRIA", txt)
+        self.assertNotIn("Esta instalação é nova", txt)
 
     def test_marcador_fifo_sem_escritor_nao_trava_a_ronda(self):
         os.makedirs(self.p("var/lib/dgclaw/web"), exist_ok=True)

@@ -164,7 +164,9 @@ function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), s
       if (semRede) throw new Error('sem rede');
       if (url.endsWith('/boletins')) return resposta({ boletins });
       if (url.endsWith('/emergencia')) return emergencia ? emergencia() : resposta({ estado: { cortado: false } });
-      return resposta(r);
+      const rr = typeof r === 'function' ? r() : r;
+      if (rr && rr.__falha) return { ok: false, status: 500, json: async () => ({ erro: 'quebrou' }) };
+      return resposta(rr);
     },
     dsIcone: (n) => '<svg class="ds-ico" data-ico="' + n + '"></svg>',
     setInterval() {}, console: { warn() {}, log() {}, error() {} },
@@ -395,4 +397,33 @@ test('DOM: boletim em boas-vindas com a ronda sem leitura ou sem a CISA não é 
   const d = montaPagina({ boletins: [bol()], ronda: Object.assign(rondaCisa(), { boas_vindas_ate: ate }) });
   await espera(d.corpo);
   assert.equal(janelas(d.corpo).length, 0, 'ronda boa com a CISA: silencia');
+});
+
+test('boas-vindas: ronda parcial ou com atraso/falha do vigia não silencia', () => {
+  const ok = Object.assign(rondaCisa(), { boas_vindas_ate: ATE });
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: ok }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, ok, { parcial: true }) }, AGORA), false, 'parcial (ex.: OSV fora)');
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, ok, { vigia_alerta: { quando: null, motivo: 'atrasada' } }) }, AGORA), false);
+});
+
+test('DOM: leitura antiga da ronda não autoriza o silêncio quando a consulta atual falha', async () => {
+  const ate = new Date(Date.now() + 3 * 24 * HORA).toISOString();
+  let falha = false;
+  const boletins = [];
+  const { corpo, ctx } = montaPagina({ boletins, ronda: () => (falha ? { __falha: true } : Object.assign(rondaCisa(), { boas_vindas_ate: ate })) });
+  await espera(corpo);
+  assert.equal(janelas(corpo).length, 0);
+  // um boletim crítico chega na consulta em que /ronda quebra: o cache da ronda não pode segurar a janela
+  boletins.push(bol());
+  falha = true;
+  await ctx.DGSegurancaResumo.atualiza();
+  assert.equal(janelas(corpo).length, 1);
+});
+
+test('achado explorado que voltou a ficar aberto prevalece sobre a decisão local antiga', () => {
+  const st = memoria();
+  R_decidido(st, 'UBUNTU-CVE-KEV');
+  const itens = S.pontosEmRisco({ boletins: [], ronda: ronda(explorado()), storage: st, agora: AGORA });
+  assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['UBUNTU-CVE-KEV', true]]);
+  assert.deepEqual(S.pontosEmRisco({ boletins: [], ronda: ronda(achado({ id: 'COMUM' })), storage: (() => { const m = memoria(); R_decidido(m, 'COMUM'); return m; })(), agora: AGORA }), [], 'sem exploração, a decisão segue valendo');
 });

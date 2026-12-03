@@ -2235,12 +2235,8 @@ FIM
         info "ronda de seguranca instalada, mas desligada (DGCLAW_RONDA_SEGURANCA=0 no dgclaw.env). Para ligar, apague essa linha e rode ./install.sh de novo."
         return 0
     fi
-    # Na instalacao nova os timers que podem disparar a ronda (e o recado dela) so ligam em primeira_ronda, depois do
-    # recado de primeiro boot: um horario vencido durante a imagem ou os testes finais nao pode falar antes do Admin.
-    if [ "$INSTALACAO_NOVA" != 1 ]; then
-        ligar_unidade dgclaw-ronda.timer
-        ligar_unidade dgclaw-ronda-vigia.timer
-    fi
+    ligar_unidade dgclaw-ronda.timer
+    ligar_unidade dgclaw-ronda-vigia.timer
     ligar_unidade dgclaw-ronda-inventario.timer
     ligar_unidade dgclaw-seguranca-pedidos.path
     ligar_unidade dgclaw-emergencia-estado.timer
@@ -2255,12 +2251,11 @@ FIM
     fi
 }
 
-# primeira_ronda: depois da tentativa de primeiro boot (que, se falhar, so avisa), liga os timers da ronda e do vigia e faz a
-# primeira verificacao de uma instalacao nova, em segundo plano (--no-block): nao prende o instalador.
+# primeira_ronda: depois da tentativa de primeiro boot, faz a primeira verificacao de uma instalacao nova, em segundo plano
+# (--no-block): nao prende o instalador. Os timers ja foram ligados em configurar_ronda_seguranca; o recado da ronda pede
+# ao Admin para nao interromper a criacao do primeiro agente.
 primeira_ronda() {
     [ "$RONDA_PRIMEIRA_PENDENTE" = 1 ] || return 0
-    ligar_unidade dgclaw-ronda.timer
-    ligar_unidade dgclaw-ronda-vigia.timer
     executar systemctl start --no-block dgclaw-ronda.service
 }
 

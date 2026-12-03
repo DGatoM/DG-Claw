@@ -14,7 +14,7 @@ não abre sozinha: só o selo discreto aparece no alto das telas. A única exce�
 explorada de verdade: ela abre sempre, dentro ou fora desse período, com o título "Uma falha que afeta o seu sistema está
 sendo explorada" e a borda vermelha. No chat, o Admin também muda o tom no período: diz que identificou alguns pontos que vale
 a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto ("posso ajustar?").
-Na instalação nova, os horários automáticos da ronda só são ligados no fim da instalação, depois de o Admin cumprimentar você, e a primeira verificação sai junto, em segundo plano. O painel só deixa de abrir a janela nesse período quando consegue ler a ronda e a CISA foi consultada.
+Na instalação nova, a primeira verificação sai no fim da instalação, depois de o Admin cumprimentar você, em segundo plano. O painel só deixa de abrir a janela nesse período quando a leitura atual da ronda mostra uma rodada completa, com a CISA consultada e sem falha registrada.
 O período vale só para instalações novas: quem já usa o DG Claw continua com o comportamento de antes, só com o texto novo.
 Vale para os dois motores, Claude e Codex, porque o recado ao Admin é texto enviado pelo chat.
 

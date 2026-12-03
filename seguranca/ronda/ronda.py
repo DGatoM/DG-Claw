@@ -3196,7 +3196,10 @@ TEXTO_BOAS_VINDAS_EXPLORADA = (
     "sistema dele está sendo explorada, e só depois explique o resto. ")
 
 
-def texto_recado(novos, parcial, restantes, boas_vindas=False):
+def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None):
+    # `urgente`: alguma falha pendente é explorada, mesmo que não caiba na lista do recado (o chamador olha todos os pendentes)
+    if urgente is None:
+        urgente = any(i.get("explorada") for i in novos)
     def item(i):
         explorada = ", explorada ativamente" if i.get("explorada") else ""
         if i.get("estado") == ESTADO_ATUALIZACAO:
@@ -3214,7 +3217,7 @@ def texto_recado(novos, parcial, restantes, boas_vindas=False):
     if so_atualizacao:
         conduta = ("Rode `sudo dgclaw seguranca resumo`, confira se o unattended-upgrades está ativo e conte ao dono em uma linha, sem alarme. "
                    + nota_atualizacao)
-    elif boas_vindas and not any(i.get("explorada") for i in novos):
+    elif boas_vindas and not urgente:
         conduta = TEXTO_BOAS_VINDAS_CALMO + (nota_atualizacao if ha_atualizacao else "")
     else:
         conduta = ((TEXTO_BOAS_VINDAS_EXPLORADA if boas_vindas else "") + "Escreva o alerta ao dono e converse com ele sobre o que fazer. "
@@ -3565,6 +3568,7 @@ def _rodada(cfg, sem_avisar):
                     reg.update(acao_id=pal_oferta["id"], como_tratado=limpa(pal_oferta["descricao"], 160), registro=r["registro"],
                                tipo_acao=pal_oferta["tipo"], aplicado=aplicado, paliativo_aplicado={"em": iso(t0), "acao_id": pal_oferta["id"]})
                     pal.update(verificado=True, verificado_em=iso(t0))
+                    aplicados_agora.append(a["id"])   # entra uma vez no recado, com o que foi feito
                     pal_oferta, corr = None, correcao_de(a, ac, boletim_ids)
                     log_linha(f"ACAO aplicada sozinha (paliativo): {a['id']} com {pal['acao_id']} (registro {r['registro']})")
             if estado == "aberto" and sem_correcao:
@@ -3663,12 +3667,14 @@ def _rodada(cfg, sem_avisar):
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
-        novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
+        novos = [o for o in resultado if o["id"] in aplicados_agora]
+        # falha já avisada que é explorada e cuja exploração ainda não foi comunicada: vai na frente, antes do corte do recado
+        # (sem o campo `explorada_avisada`, o aviso antigo não dizia nada sobre exploração)
+        novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
+                  and reg_all.get(o["id"], {}).get("avisado_em") is not None and reg_all[o["id"]].get("explorada_avisada") is not True
+                  and o["id"] not in aplicados_agora]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
                   and o["id"] not in aplicados_agora]
-        # falha já avisada sem exploração que passa a ser explorada: um novo recado, uma vez (só onde o aviso anterior guardou o fato)
-        novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
-                  and reg_all.get(o["id"], {}).get("avisado_em") is not None and reg_all[o["id"]].get("explorada_avisada") is False and o["id"] not in aplicados_agora]
         n_aplicados = sum(1 for o in novos if o["id"] in aplicados_agora)
         lista_recado = novos[:max(n_aplicados, cfg["max_ids_no_recado"])]
         if len(resultado) > 80:
@@ -3709,7 +3715,8 @@ def _rodada(cfg, sem_avisar):
             visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"],
                          "explorada": o.get("explorada_ativamente") is True}
                         for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
-            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas()))
+            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas(),
+                                           urgente=any(o.get("explorada_ativamente") is True for o in novos)))
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
