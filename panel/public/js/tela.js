@@ -96,7 +96,8 @@
   async function chamar(url, opcoes) {
     let res;
     try {
-      res = await fetch(BASE + url, opcoes);
+      // Com este cabeçalho o Cloudflare Access responde 401 à sessão vencida, em vez de redirecionar para outra origem.
+      res = await fetch(BASE + url, { ...opcoes, headers: { ...(opcoes && opcoes.headers), 'X-Requested-With': 'XMLHttpRequest' } });
     } catch (e) {
       return { ok: false, status: 0, corpo: { error: `Não alcancei o painel: ${e.message}` } };
     }
@@ -400,7 +401,7 @@
         if (estado && estado.vnc !== false) break;
         await new Promise((res) => setTimeout(res, 1500));
         const r = await chamar('/api/tela');
-        if (r.ok) { estado = r.corpo; desenhar(); ligando(); }
+        if (r.ok && r.corpo && r.corpo.ok === true) { estado = r.corpo; desenhar(); ligando(); }
       }
       if (estado && estado.vnc === false) {
         mostrarResultado(`<div class="app-erro"><strong>A tela ainda não ligou.</strong>
