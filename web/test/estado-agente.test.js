@@ -16,7 +16,7 @@ const decisaoDeHoje = (est, streamAberto) => !!est && est.estado !== 'ocioso' &&
 
 const ocioso = (extra) => Object.assign({ estado: 'ocioso', acao: null, alerta: null, desde: null }, extra);
 const comVida = (estado, ag) => vidaDoAgente({ nome: NOME, tipo: 'agente', provedor: 'claude' }, { ok: true, estado }, T);
-const enviada = (extra) => Object.assign({ estado: 'enviada', criadoEm: T - 2000, msgId: 'm1' }, extra);
+const enviada = (extra) => Object.assign({ estado: 'enviada', criadoEm: T - 2000, msgId: 'm1', texto: 'oi' }, extra);
 const faixa = (o) => decideFaixa(Object.assign({ est: null, streamAberto: true, fotoEm: T - 500, ultimoPulsoEm: T - 500, pendentes: [], agora: T, nome: NOME }, o));
 
 test('(a) hoje: entre o envio e o hook o runner diz ocioso e a faixa some; agora diz "Recebida"', () => {
@@ -50,7 +50,7 @@ test('na fila: por p.fila ou pela lista do agente, nunca com botão', () => {
 
 test('a mensagem que já tem cópia na conversa não conta como recebida', () => {
   assert.equal(faixa({ est: ocioso(), pendentes: [enviada({ copia: true })] }).mostra, false);
-  assert.equal(faixa({ est: ocioso(), pendentes: [{ estado: 'enviando', criadoEm: T - 100 }] }).mostra, false);
+  assert.equal(faixa({ est: ocioso(), pendentes: [{ estado: 'enviando', criadoEm: T - 100, copia: true }] }).mostra, false);
 });
 
 test('(b) hoje: stream fechado esconde a faixa; agora mostra "Sem conexão" e nunca "pronto"', () => {
@@ -85,7 +85,7 @@ test('(d) hoje: spawning e resumable caem no ramo genérico; agora cada um tem a
   assert.equal(f.classe, 'atv-cinza');
   const susp = comVida({ status: 'resumable' });
   const g = faixa({ est: { estado: 'sem_sinal', alerta: null, vida: susp } });
-  assert.equal(g.nome, 'Ana está suspensa');
+  assert.equal(g.nome, 'A sessão de Ana está parada');
   assert.equal(g.reiniciar, true);
 });
 
@@ -114,16 +114,16 @@ test('queda: contagem regressiva a partir da foto, botão; desistiu: botão; con
   const vida = comVida({ status: 'stopped', vida: { situacao: 'esperando', causa: 'caiu', tentativas: 0, maximo: 3, proximaEm: T + 10_000 } });
   assert.equal(vida.proxima_em, 10);
   const est = { estado: 'sem_sinal', alerta: null, vida };
-  assert.equal(faixa({ est, fotoEm: T - 3000, ultimoPulsoEm: T - 500 }).nome, 'Ana caiu e vai reiniciar em 7 s');
+  assert.equal(faixa({ est, fotoEm: T - 3000, ultimoPulsoEm: T - 500 }).nome, 'A sessão de Ana caiu e vai reiniciar em 7 s');
   const f = faixa({ est, fotoEm: T - 30_000, ultimoPulsoEm: T - 500 });
-  assert.equal(f.nome, 'Ana caiu e vai reiniciar em 0 s');
+  assert.equal(f.nome, 'A sessão de Ana caiu e vai reiniciar em 0 s');
   assert.equal(f.reiniciar, true);
   const des = faixa({ est: { estado: 'sem_sinal', vida: comVida({ status: 'errored', vida: { situacao: 'desistiu', causa: 'caiu', tentativas: 3, maximo: 3 } }) } });
-  assert.equal(des.nome, 'Ana parou');
+  assert.equal(des.nome, 'A sessão de Ana parou');
   assert.equal(des.reiniciar, true);
   assert.equal(des.classe, 'atv-erro');
   const con = faixa({ est: { estado: 'trabalhando', vida: comVida({ status: 'idle', vida: { situacao: 'congelado', causa: 'congelado' } }) } });
-  assert.equal(con.nome, 'Ana congelou');
+  assert.equal(con.nome, 'A sessão de Ana congelou');
   assert.equal(con.reiniciar, true);
 });
 
@@ -160,6 +160,32 @@ test('"Não chegou": só a contagem, sem texto da mensagem e sem botão; runner 
 test('a conexão vence tudo: com a queda na foto e sem pulso, o aviso é de conexão', () => {
   const est = { estado: 'sem_sinal', vida: comVida({ status: 'errored', vida: { situacao: 'desistiu', causa: 'caiu' } }) };
   assert.equal(faixa({ est, fotoEm: T - 60_000, ultimoPulsoEm: T - 60_000 }).nome, 'Sem conexão com o painel, reconectando');
+});
+
+test('(4) comando cru (sem id ou começando por "/") não vira "não começou" nem pede reinício', () => {
+  const velho = T - 120_000;
+  for (const p of [enviada({ criadoEm: velho, msgId: null, texto: '/context' }), enviada({ criadoEm: velho, texto: '/compact' }), enviada({ criadoEm: velho, texto: '  /clear' })]) {
+    const f = faixa({ est: ocioso(), pendentes: [p] });
+    assert.equal(f.mostra, false, JSON.stringify(p));
+    assert.equal(f.reiniciar, false);
+  }
+  // o comando não esconde a mensagem de verdade que veio junto
+  const junto = faixa({ est: ocioso(), pendentes: [enviada({ criadoEm: velho, msgId: null, texto: '/context' }), enviada({ criadoEm: velho })] });
+  assert.equal(junto.reiniciar, true);
+});
+
+test('(5) depois de enviar sempre há estado: sem foto ou sem stream é "Conferindo", nunca escondida', () => {
+  const conf = faixa({ est: null, fotoEm: null, ultimoPulsoEm: null, pendentes: [enviada()] });
+  assert.equal(conf.mostra, true);
+  assert.equal(conf.nome, 'Conferindo Ana');
+  const semStream = faixa({ est: null, fotoEm: null, ultimoPulsoEm: null, streamAberto: false, pendentes: [{ estado: 'enviando', criadoEm: T }] });
+  assert.equal(semStream.nome, 'Conferindo Ana');
+  assert.equal(faixa({ est: null, pendentes: [] }).mostra, false);
+  // com foto e stream fechado, é sem conexão
+  assert.equal(faixa({ est: ocioso(), streamAberto: false, pendentes: [enviada()] }).nome, 'Sem conexão com o painel, reconectando');
+  const env = faixa({ est: ocioso(), pendentes: [{ estado: 'enviando', criadoEm: T - 500 }] });
+  assert.equal(env.nome, 'Enviando');
+  assert.equal(env.reiniciar, false);
 });
 
 // ── botão "Reiniciar o agente" ─────────────────────────────────────────────

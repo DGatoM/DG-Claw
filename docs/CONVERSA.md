@@ -89,15 +89,17 @@ informação: o que o painel não mediu aparece como "ainda não confirmei".
 | O agente ainda não começou a responder | passou de 60 s sem começar e sem fila; aparece o botão **Reiniciar o agente** |
 | 1 mensagem não chegou | a entrega ficou incerta (o balão da conversa tem o reenvio) |
 | Sem conexão com o painel, reconectando | o stream fechou ou ficou 40 s sem sinal do servidor |
-| O agente caiu e vai reiniciar em N s | a sessão caiu e o runner vai tentar de novo; o botão reinicia na hora |
-| O agente parou, congelou ou está suspenso | o runner desistiu, a sessão parou de responder ou foi guardada; o botão reinicia |
+| Conferindo o agente, Enviando | logo depois de enviar, enquanto ainda não chegou a foto do agente ou a mensagem está saindo |
+| A sessão do agente caiu e vai reiniciar em N s | a sessão caiu e o runner vai tentar de novo; o botão reinicia na hora |
+| A sessão do agente parou, congelou, está suspensa ou foi encerrada | o runner desistiu, a sessão parou de responder ou saiu; o texto só diz "suspensa" ou "parada a pedido" quando o motivo prova, e o botão reinicia |
+| A sessão não abriu por causa das restrições, ou parou num aviso do Claude Code | são ajustes de quem administra o DG Claw; a faixa explica e não oferece o botão, porque reiniciar não resolve |
 | A última mensagem não foi respondida | limite da assinatura, sobrecarga do provedor ou outro erro de API; sem botão, porque reiniciar não resolve |
 
 O botão **Reiniciar o agente** pede uma confirmação curta e usa o mesmo reinício do menu (`POST /reiniciar`); a conversa
 continua de onde estava. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
 sozinho e pede ao Admin para conferir (para o próprio Admin, o comando `systemctl restart dgclaw-admin`).
 
-Os textos vêm de uma lista fechada em `web/lib/vida-agente.js`. Mensagem de erro do runner, da API ou do terminal nunca
+Comando cru (como `/context`) não vira turno, então não gera o aviso de "ainda não começou". Para o colaborador a faixa não traz comando de servidor nem a fila do dono. Os textos vêm de uma lista fechada em `web/lib/vida-agente.js`. Mensagem de erro do runner, da API ou do terminal nunca
 aparece na tela. A decisão da faixa fica em `web/public/estado-agente.js` e o selo do menu (`web/lib/estados.js`) usa a
 mesma lista, então os dois concordam. Vale para agentes e para o Admin, no Claude e no Codex (a lacuna do código de erro
 de API no Codex está em [PARIDADE-CODEX.md](PARIDADE-CODEX.md)).

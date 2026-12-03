@@ -13,7 +13,7 @@
 // pedido: o selo aparece no menu e no aviso do aparelho, e esse conteúdo pode ter segredo.
 
 const { mascarar } = require('./mascara');
-const { vidaDoAgente } = require('./vida-agente');
+const { vidaDoAgente, vidaVale } = require('./vida-agente');
 
 const LIMITE_RESUMO = 80;
 const RX_FERRAMENTA = /^[A-Za-z][A-Za-z0-9_.:-]{0,39}$/;
@@ -32,8 +32,9 @@ function resumoDaPermissao(ferramenta) {
 
 const RESUMO_DA_VIDA = {
   ligando: 'está ligando', retomando: 'está retomando a conversa', sessao_nova: 'está abrindo uma sessão nova',
-  suspensa: 'está suspenso', parada: 'está parado', caiu: 'caiu', encerrada_pelo_sistema: 'foi encerrado pelo sistema',
-  congelou: 'congelou', nao_abriu: 'não abriu',
+  suspensa: 'está com a sessão suspensa', parada: 'está com a sessão parada', parada_sem_motivo: 'está com a sessão parada',
+  caiu: 'está com a sessão caída', encerrada: 'está com a sessão encerrada', encerrada_pelo_sistema: 'teve a sessão encerrada pelo sistema',
+  congelou: 'está com a sessão congelada', nao_abriu: 'está com a sessão sem abrir',
 };
 
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
@@ -45,9 +46,11 @@ function estadoBase(agente, r) {
   const e = r.estado;
   // Ligando, suspenso, parado, caído ou congelado não é "trabalhando" nem "ocioso". A causa vem da mesma lista
   // fechada que a faixa da conversa usa, para o selo do menu e a faixa não discordarem.
-  if ((e.vida && typeof e.vida === 'object' && e.status !== 'working') || ['spawning', 'resumable', 'stopped'].includes(e.status)) {
+  if (vidaVale(e) || ['spawning', 'resumable', 'stopped'].includes(e.status)) {
     const v = vidaDoAgente(agente, r, Date.now());
-    return { estado: 'sem_sinal', motivo: v.causa, resumo: RESUMO_DA_VIDA[v.causa] || 'está parado', erro: null };
+    if (['ligando', 'parada', 'reiniciando'].includes(v.situacao)) {
+      return { estado: 'sem_sinal', motivo: v.causa, resumo: RESUMO_DA_VIDA[v.causa] || 'está com a sessão parada', erro: null };
+    }
   }
   switch (e.status) {
     case 'working':

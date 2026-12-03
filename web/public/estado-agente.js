@@ -29,6 +29,10 @@
     return ' em ' + resta + ' s';
   }
 
+  // Comando cru (/context, /compact...) não vira turno: sem id de mensagem ou começando por "/" nunca gera
+  // "recebida" nem "ainda não começou a responder".
+  const ehComando = p => !p.msgId || /^\s*\//.test(String(p.texto || ''));
+
   function naFilaDoAgente(est, p) {
     if (p.fila) return true;
     return !!(p.msgId && est && Array.isArray(est.na_fila) && est.na_fila.some(x => x && x.msg === p.msgId));
@@ -52,7 +56,9 @@
     if ((!streamAberto && (est || num(fotoEm))) || (streamAberto && semPulso)) {
       return saida({ classe: 'atv-cinza', nome: 'Sem conexão com o painel, reconectando', situacao: 'sem_conexao' });
     }
-    if (!est) return escondida;
+    const emVoo = (pendentes || []).filter(p => p && (p.estado === 'enviando' || p.estado === 'enviada') && !p.copia);
+    // Depois de enviar sempre há estado: sem foto ainda, a faixa diz que está conferindo, nunca some.
+    if (!est) return emVoo.length ? saida({ classe: 'atv-cinza', nome: 'Conferindo ' + quem, situacao: 'conferindo' }) : escondida;
 
     const vida = est.vida && typeof est.vida === 'object' ? est.vida : null;
     const sit = vida ? vida.situacao : null;
@@ -72,7 +78,9 @@
                      acao: 'Veja os balões na conversa.', situacao: 'nao_chegou' });
     }
 
-    const enviadas = (pendentes || []).filter(p => p && p.estado === 'enviada' && !p.copia);
+    if (emVoo.some(p => p.estado === 'enviando')) return saida({ classe: 'atv-cinza', nome: 'Enviando', situacao: 'enviando' });
+
+    const enviadas = emVoo.filter(p => p.estado === 'enviada' && !ehComando(p));
     if (enviadas.length) {
       const filas = enviadas.filter(p => naFilaDoAgente(est, p));
       if (filas.length) return saida({ classe: 'atv-cinza', nome: 'Na fila', acao: quem + ' lê quando terminar o que está fazendo.', situacao: 'na_fila' });
