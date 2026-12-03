@@ -420,10 +420,10 @@
     const antes = estado && estado.senha_definida;
     const valido = r.ok && r.corpo.ok === true;
     estado = valido ? r.corpo : { erro: motivoDoErro(r) };
-    // Cadeado travado (423), acesso perdido (403) ou resposta que não é o estado da tela (a fachada
+    // Cadeado travado (423), acesso perdido (403), agente sem painel (404) ou resposta que não é o estado da tela (a fachada
     // redirecionou para outra página): nada fica aberto nem digitado. Um 500 ou uma queda de rede
     // passageira não fecha a tela, só redesenha o formulário.
-    if (r.status === 423 || r.status === 403 || (r.ok && !valido)) fecharTela();
+    if ([403, 404, 423].includes(r.status) || (r.ok && !valido)) fecharTela();
     desenhar(preservarSenha && valido && estado.senha_definida === antes);
   }
 

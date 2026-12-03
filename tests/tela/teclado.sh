@@ -60,7 +60,7 @@ roda_opcoes() {
     echo "$rotulo (x11vnc $opcoes)"
     rm -f "$TMP/x11vnc.out"
     # shellcheck disable=SC2086  # as opcoes sao palavras separadas, de proposito
-    x11vnc -display "$DISPLAY" -forever -shared -nopw -rfbport "$PORTA" -localhost -no6 -safer $opcoes >"$TMP/x11vnc.out" 2>"$TMP/x11vnc.log" &
+    x11vnc -display "$DISPLAY" -forever -shared -nopw -rfbport "$PORTA" -localhost -no6 -norc -safer $opcoes >"$TMP/x11vnc.out" 2>"$TMP/x11vnc.log" &
     local vnc=$!
     PIDS="$PIDS $vnc"
     if ! espera 15 vnc_pronto "$vnc"; then mal "o x11vnc nao abriu a porta $PORTA em 15 s ($(tail -2 "$TMP/x11vnc.log" | tr '\n' ' '))"; solta "$vnc"; return; fi

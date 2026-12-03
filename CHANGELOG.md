@@ -16,7 +16,9 @@ Claude e Codex, que usam a mesma Tela.
 
 ### Como atualizar (Tela do agente)
 
-O `dgclaw atualizar` padrão já aplica as duas correções, porque recria a máquina de cada agente com a imagem nova. Os
+O `dgclaw atualizar` padrão já aplica as duas correções, porque recria a máquina de cada agente com a imagem nova. Um
+agente que estava parado fica com a imagem antiga: quando voltar a usá-lo, ligue o agente e rode
+`dgclaw agente recriar <agente>`. Os
 logins do navegador ficam na casa do agente e são mantidos, mas alguns sites pedem login de novo quando o navegador
 reinicia. Depois, recarregue a página do painel para o navegador pegar o arquivo novo da aba Tela.
 

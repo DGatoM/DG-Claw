@@ -521,7 +521,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   }
 
   // Cadeado travado (423) e acesso perdido (403): fecha a tela e limpa a senha digitada.
-  for (const status of [423, 403, 'redirecionada']) {
+  for (const status of [423, 403, 404, 'redirecionada']) {
     const env = montarAmbiente(fonte, appJs);
     await abrirPeloClique(env);
     const campo = env.doc.getElementById('tela-senha-nova');
