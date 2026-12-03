@@ -1,6 +1,7 @@
 'use strict';
 /* painel-operacoes.js: a lista fechada das operações de HOST que o Web faz em nome do painel de um agente (cofre, troca de
-   provedor e login do provedor, reinício do runner, transcrição de voz com a chave da plataforma).
+   provedor e login do provedor, reinício do runner). A transcrição de voz fica de fora: ela não muda nada no servidor e uma
+   confirmação por áudio tornaria o microfone do painel inutilizável.
 
    Roda nos dois lados: o servidor (web/server.js) classifica o pedido vindo por /pv/ e responde 428 sem o bilhete de
    confirmação; a moldura (painel-moldura.js) usa a MESMA classificação para montar o texto do diálogo. O texto é dela, nunca
@@ -19,7 +20,6 @@
     'cofre-aplicar': 'reiniciar o agente para aplicar as chaves do cofre',
     'provedor-trocar': 'trocar a IA do agente ou a forma de pagar por ela',
     'provedor-login': 'iniciar, continuar ou cancelar o login da conta de IA do agente',
-    transcrever: 'enviar um áudio para transcrição com a chave de voz da plataforma',
   };
 
   /** Normaliza como o Express do painel enxerga o caminho: sem query, sem maiúsculas, sem barras repetidas ou finais. */
@@ -37,7 +37,6 @@
     if (c.startsWith('/api/cofre/')) return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
     if (/^\/api\/provedor\/login(?:\/codigo)?$/.test(c)) return 'provedor-login';
     if (c === '/api/provedor' || c.startsWith('/api/provedor/')) return 'provedor-trocar';
-    if (c === '/api/chat/transcrever') return m === 'POST' ? 'transcrever' : null;
     return null;
   }
 
