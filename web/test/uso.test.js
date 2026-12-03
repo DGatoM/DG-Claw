@@ -267,6 +267,25 @@ test('agente selecionado: Codex sem medição mostra sem medição ainda, não o
   assert.doesNotMatch(h, /11%/);
 });
 
+test('agente que trocou para o Codex com o cadastro ainda em Claude: o título usa o provedor da medição', () => {
+  const ag = { c: uso('codex', 5, 8, new Date(AGORA + 3600000).toISOString(), new Date(AGORA - 60000).toISOString()) };
+  assert.match(M.usoHtml(ag, {}, AGORA, 'c', false), /Uso da assinatura ChatGPT/);
+});
+
+test('erro vindo do runner entra no log em uma linha só e com limite de tamanho', async () => {
+  const { criarUso } = require('../lib/uso.js');
+  const linhas = [];
+  const u = criarUso({
+    registro: { estado: () => ({ ok: true, agentes: [{ slug: 'a', nome: 'Ana' }] }) },
+    runner: { uso: async () => ({ ok: false, erro: 'caiu\n[erro] linha forjada\u001b[31m' + 'x'.repeat(2000) }) },
+    log: (nivel, msg) => linhas.push(msg),
+  });
+  await u.consultar();
+  assert.equal(linhas.length, 1);
+  assert.doesNotMatch(linhas[0], /[\x00-\x1f]/);
+  assert.ok(linhas[0].length < 700);
+});
+
 test('agente selecionado: com dois provedores na instalação o título leva o provedor do agente', () => {
   // a resposta do menu vem filtrada, só com o agente selecionado
   const c = { c: uso('codex', 5, 6, iso(2026, 9, 25, 9, 0), iso(2026, 9, 19, 11, 0)) };

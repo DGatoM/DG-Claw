@@ -447,7 +447,8 @@
       const e = agentes[atualId], u = e && e.uso;
       if (u && u.medido_em && isFinite(new Date(u.medido_em).getTime())) {
         const m = tempoMedidoUso(u.medido_em, agora);
-        const sufixo = variosProvedores && rotulo[u.provedor] ? ' ' + rotulo[u.provedor] : '';
+        // O provedor é o da medição: o cadastro pode estar velho se o agente trocou de motor. ChatGPT aparece sempre.
+        const sufixo = (variosProvedores || u.provedor === 'codex') && rotulo[u.provedor] ? ' ' + rotulo[u.provedor] : '';
         const nome = (nomesPorSlug && nomesPorSlug[atualId]) || atualId;
         return cartaoUso({
           titulo: 'Uso da assinatura' + sufixo, uso: u,
