@@ -223,7 +223,7 @@ function lerConfig(arquivo: string, area: string, herdado: string | null): Valor
       log.aviso(area, `${arquivo} define DGCLAW_AUTO_RECOVERY com uma expansão que não sei avaliar sem executar o arquivo; trato como off`);
       return { tipo: "erro" };
     }
-    const atual = valor ?? herdado;
+    const atual: string | null = valor ?? herdado;
     valor = atual !== null && atual !== "" ? atual : padrao[1];
   }
   return { tipo: "valor", valor, fonte };
