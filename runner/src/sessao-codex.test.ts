@@ -6,7 +6,15 @@ import {
   abrirServidorDeHooks, chaveFalsa, chaveFalsaOpenai, dormir, esperarAte, lerLinhasJson, lerTexto, logarClaude, logarCodex, prepararAmbiente,
 } from "./apoio-teste.js";
 
+// O ambiente do desenvolvedor não pode mudar o resultado: sem compactação herdada.
+for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
+
 const amb = prepararAmbiente("sessao-codex");
+const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");
+// O /etc do host não pode mudar o resultado dos testes de compactação.
+caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
@@ -182,6 +190,36 @@ test("identidade pequena vai em developer_instructions; a do descritor (identida
   await paralela.s.subir("nova");
   await esperarAte(() => entradasDe(paralela.id).length > 0, 5_000);
   assert.equal(entradasDe(paralela.id)[0].argv.some((a: string) => a.startsWith("developer_instructions=")), false);
+});
+
+test("compactação automática no Codex: a principal e a sessão de card levam o limite de 150 mil", async () => {
+  logarCodex(amb);
+  const principal = await nova();
+  await principal.s.subir("nova");
+  await esperarAte(() => entradasDe(principal.id).length > 0, 5_000);
+  assert.ok(entradasDe(principal.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+
+  const card = await nova({}, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length > 0, 5_000);
+  assert.ok(entradasDe(card.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+});
+
+test("compactação automática no Codex: o descritor do Admin, como o install.sh o grava, leva o limite", async () => {
+  logarCodex(amb);
+  const admin = {
+    name: "Admin",
+    cwd: amb.casa,
+    permissionMode: "bypassPermissions",
+    allowTools: ["mcp__dgchat__reply", "mcp__dgchat__send_file"],
+    envExtra: { DGCHAT_AGENT: "admin", DGCHAT_ENTREGA: "disco", DGCLAW_MONITOR_DONO: "admin" },
+    tags: ["dgclaw", "admin"],
+    cofre: [],
+  };
+  const a = await nova(admin);
+  await a.s.subir("nova");
+  await esperarAte(() => entradasDe(a.id).length > 0, 5_000);
+  assert.ok(entradasDe(a.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
 });
 
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {

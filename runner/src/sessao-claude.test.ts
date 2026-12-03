@@ -7,7 +7,15 @@ import {
   dormir, abrirServidorDeHooks, chaveFalsa, chaveFalsaOpenai, esperarAte, gravarTranscriptDoClaude, alimentarTela, lerLinhasJson, lerTexto, logarClaude, prepararAmbiente,
 } from "./apoio-teste.js";
 
+// O ambiente do desenvolvedor não pode mudar o resultado: sem compactação herdada.
+for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
+
 const amb = prepararAmbiente("sessao-claude");
+const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");
+// O /etc do host não pode mudar o resultado dos testes de compactação.
+caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, nonceConfere } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { HOOK_TIMEOUT_S } = await import("./sessao/configuracao.js");
@@ -691,6 +699,47 @@ test("canal Telegram: principal Claude com canais.json ligado leva --channels e 
   assert.equal(ep.argv.includes("--channels"), false);
   assert.equal(ep.env.includes("TELEGRAM_BOT_TOKEN"), false);
   assert.equal(ep.valores.TELEGRAM_STATE_DIR, path.join(amb.casa, ".dgclaw", "telegram-desligado"));
+});
+
+test("compactação automática: a principal e a sessão de card recebem a janela; a escolha do dono vence", async () => {
+  logarClaude(amb);
+  const principal = await nova();
+  await principal.s.subir("nova");
+  await esperarAte(() => entradasDe(principal.id).length >= 1, 5_000, "a principal abrir");
+  assert.equal(entradasDe(principal.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
+
+  const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length >= 1, 5_000, "o card abrir");
+  assert.equal(entradasDe(card.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
+
+  const dono = await nova({ envExtra: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000" } });
+  await dono.s.subir("nova");
+  await esperarAte(() => entradasDe(dono.id).length >= 1, 5_000, "a do dono abrir");
+  assert.equal(entradasDe(dono.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "400000");
+
+  const off = await nova({ envExtra: { DGCLAW_AUTO_COMPACTACAO_TOKENS: "off" } });
+  await off.s.subir("nova");
+  await esperarAte(() => entradasDe(off.id).length >= 1, 5_000, "a desligada abrir");
+  assert.equal(entradasDe(off.id)[0].env.includes("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), false);
+});
+
+test("compactação automática: o descritor do Admin, como o install.sh o grava, recebe a janela", async () => {
+  logarClaude(amb);
+  const admin = {
+    name: "Admin",
+    cwd: amb.casa,
+    permissionMode: "bypassPermissions",
+    allowTools: ["mcp__dgchat__reply", "mcp__dgchat__send_file"],
+    envExtra: { DGCHAT_AGENT: "admin", DGCHAT_ENTREGA: "disco", DGCLAW_MONITOR_DONO: "admin" },
+    tags: ["dgclaw", "admin"],
+    cofre: [],
+  };
+  const a = await nova(admin);
+  await a.s.subir("nova");
+  await esperarAte(() => entradasDe(a.id).length >= 1, 5_000, "o Admin abrir");
+  assert.equal(entradasDe(a.id)[0].valores.DGCHAT_AGENT, "admin");
+  assert.equal(entradasDe(a.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
 });
 
 test("sem login a assinatura sobe o PTY e fica errored runner:sem-login (o dono vê a tela de login)", async () => {
