@@ -418,12 +418,16 @@
   async function atualizar(preservarSenha) {
     const r = await chamar('/api/tela');
     const antes = estado && estado.senha_definida;
-    const valido = r.ok && r.corpo.ok === true;
+    const valido = r.ok && !!r.corpo && r.corpo.ok === true && typeof r.corpo.senha_definida === 'boolean';
     estado = valido ? r.corpo : { erro: motivoDoErro(r) };
     // Cadeado travado (423), acesso perdido (403), agente sem painel (404) ou resposta que não é o estado da tela (a fachada
     // redirecionou para outra página): nada fica aberto nem digitado. Um 500 ou uma queda de rede
     // passageira não fecha a tela, só redesenha o formulário.
-    if ([403, 404, 423].includes(r.status) || (r.ok && !valido)) fecharTela();
+    if ([403, 404, 423].includes(r.status) || (r.ok && !valido)) {
+      limparSonda();
+      abrindo = false;
+      fecharTela();
+    }
     desenhar(preservarSenha && valido && estado.senha_definida === antes);
   }
 

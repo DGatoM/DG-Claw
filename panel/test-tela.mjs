@@ -521,13 +521,14 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   }
 
   // Cadeado travado (423) e acesso perdido (403): fecha a tela e limpa a senha digitada.
-  for (const status of [423, 403, 404, 'redirecionada']) {
+  for (const status of [423, 403, 404, 'redirecionada', 'nula', 'incompleta']) {
     const env = montarAmbiente(fonte, appJs);
     await abrirPeloClique(env);
     const campo = env.doc.getElementById('tela-senha-nova');
     campo.value = 'abc123';
-    env.resp.status = status === 'redirecionada' ? 200 : status;
-    env.resp.corpo = status === 'redirecionada' ? {} : { ok: false, erro: 'recusado' };
+    const corpos = { redirecionada: {}, nula: null, incompleta: { ok: true } };
+    env.resp.status = status in corpos ? 200 : status;
+    env.resp.corpo = status in corpos ? corpos[status] : { ok: false, erro: 'recusado' };
     await env.refresh();
     ok(!env.doc.querySelector('iframe'), `resposta ${status}: a tela é fechada`);
     ok(!campo.conectado && env.doc.getElementById('tela-senha-nova').value === '', `resposta ${status}: a senha digitada some do formulário`);
@@ -542,6 +543,18 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.resp.corpo = { ...env.resp.corpo, senha_definida: true, vnc: true };
     await env.refresh();
     ok(/Trocar a senha da tela/.test(env.vaga('senha').innerHTML) && env.doc.getElementById('tela-senha-nova').value === '', 'senha definida em outro aparelho: o formulário vira o de troca, vazio');
+  }
+
+  // O clique em "Abrir" durante uma atualização que volta travada não monta a tela.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await env.carregar();
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    const atualizando = env.refresh();
+    env.doc.getElementById('tela-abrir-btn').disparar('click');
+    await atualizando;
+    if (env.sockets[0].onopen) env.sockets[0].onopen();
+    ok(!env.doc.querySelector('iframe'), 'travou enquanto a tela abria: a abertura é cancelada');
   }
 
   // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.
