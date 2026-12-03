@@ -202,7 +202,7 @@ function argsComuns(ctx: CtxMotor): string[] {
 }
 
 /** O dono já escolheu o limite? Sem parser de TOML: se QUALQUER linha do config.toml do CODEX_HOME ou do
- *  `.codex/config.toml` do cwd e das pastas ancestrais, ou o `/etc/codex/config.toml` começa (após o trim) com a chave, nua ou entre aspas, seguida de "=", o runner não
+ *  `.codex/config.toml` do cwd e das pastas ancestrais, ou o `/etc/codex/config.toml` começa (após o trim) com a chave, nua ou entre aspas, seguida de "=", ou com uma chave entre aspas com escape, o runner não
  *  ajusta (vale até a linha de dentro de uma [tabela] ou de um texto multilinha: errar para esse lado só deixa o
  *  padrão do Codex). Arquivo que existe e não deu para ler também conta como "o dono pode ter definido". */
 export function donoDefiniuLimite(arquivos: string | string[], area: string): boolean {
@@ -213,7 +213,7 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
       log.aviso(area, `não consegui ler ${arquivo} (${l.motivo}); o runner não ajusta o limite de compactação do Codex para não passar por cima do dono`);
       return true;
     }
-    if (l.texto.split(/\r?\n/).some((linha) => /^["']?model_auto_compact_token_limit["']?\s*=/.test(linha.trim()))) return true;
+    if (l.texto.split(/\r?\n/).some((linha) => /^(?:["']?model_auto_compact_token_limit["']?\s*=|"[^"=]*\\)/.test(linha.trim()))) return true;
   }
   return false;
 }

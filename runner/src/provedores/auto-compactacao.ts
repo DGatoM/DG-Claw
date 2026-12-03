@@ -48,6 +48,8 @@ export function argsDoCodex(teto: number): string[] {
   return ["-c", `model_auto_compact_token_limit=${teto}`];
 }
 
+/** Linux: O_PATH não está em fs.constants do Node. */
+const O_PATH = 0o10000000;
 const LIMITE_DE_LEITURA = 1024 * 1024;
 
 export type LeituraDoDono =
@@ -63,14 +65,21 @@ export type LeituraDoDono =
 export function lerArquivoDoDono(arquivo: string): LeituraDoDono {
   let fd: number;
   try {
-    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    // Dois passos: O_PATH fixa o objeto sem abri-lo (abrir um dispositivo já tem efeito), e só um arquivo comum
+    // é aberto para leitura, pelo próprio descritor. Sem O_PATH, um stat seguido de open permitiria a troca no meio.
+    const alvo = fs.openSync(arquivo, O_PATH);
+    try {
+      if (!fs.fstatSync(alvo).isFile()) return { estado: "ilegivel", motivo: "não é um arquivo comum" };
+      fd = fs.openSync(`/proc/self/fd/${alvo}`, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    } finally {
+      fs.closeSync(alvo);
+    }
   } catch (err) {
     const codigo = (err as NodeJS.ErrnoException).code;
     return codigo === "ENOENT" ? { estado: "ausente" } : { estado: "ilegivel", motivo: codigo ?? "erro de leitura" };
   }
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) return { estado: "ilegivel", motivo: "não é um arquivo comum" };
     if (st.size > LIMITE_DE_LEITURA) return { estado: "ilegivel", motivo: "maior que 1 MiB" };
     const buf = Buffer.alloc(LIMITE_DE_LEITURA + 1);
     let lidos = 0;
@@ -88,10 +97,15 @@ export function lerArquivoDoDono(arquivo: string): LeituraDoDono {
   }
 }
 
-/** A pasta e cada ancestral dela, de baixo para cima, até a raiz. */
+/** A pasta (com os links resolvidos) e cada ancestral dela, de baixo para cima, até a raiz. */
 export function pastaEAncestrais(pasta: string): string[] {
   const achadas: string[] = [];
   let atual = path.resolve(pasta);
+  try {
+    atual = fs.realpathSync(atual);
+  } catch {
+    // pasta ausente: o spawn recusa adiante com o motivo; aqui basta o caminho escrito
+  }
   for (;;) {
     achadas.push(atual);
     const pai = path.dirname(atual);

@@ -6,7 +6,7 @@ import path from "node:path";
 import { ctxDeTeste, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("auto-compactacao");
-const { argsDoCodex, caminhosDoSistema, jsonsDaPasta, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
+const { argsDoCodex, caminhosDoSistema, jsonsDaPasta, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, pastaEAncestrais, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
 const { motorClaude } = await import("./provedores/claude.js");
 const { motorCodex, donoDefiniuLimite, arquivosDeConfigDoCodex } = await import("./provedores/codex.js");
 
@@ -135,6 +135,7 @@ function ctxCodex(env: Record<string, string> = {}, home = pastaTemporaria("code
     escolha: { provedor: "codex", auth: "assinatura", modelo: "" },
     cwd: amb.casa,
     pastaDeHooks: pastaTemporaria("hooks-ac"),
+    pastaDeEstado: amb.estado,
     env: { CODEX_HOME: home, HOME: amb.raiz, ...env },
     config: { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions" },
   });
@@ -209,6 +210,7 @@ test("Codex: o .codex/config.toml do projeto, de uma pasta ancestral ou do siste
     escolha: { provedor: "codex", auth: "assinatura", modelo: "" },
     cwd,
     pastaDeHooks: pastaTemporaria("hooks-ac"),
+    pastaDeEstado: amb.estado,
     env: { CODEX_HOME: pastaTemporaria("codex-ac"), HOME: amb.raiz },
     config: { name: "x", cwd, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions" },
   });
@@ -289,7 +291,7 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   const log = lerTexto(amb.logDoRunner);
   assert.match(log, /settings\.json \(não é um arquivo comum\)/);
   assert.match(log, /não é um objeto JSON válido/);
-  assert.match(log, /passa --settings ou --autocompact no extraArgs/);
+  assert.match(log, /passa --settings, --autocompact ou --project-config-root no extraArgs/);
   assert.equal(log.includes(segredo), false);
 });
 
@@ -328,5 +330,28 @@ test("Claude: pasta managed-settings.d ilegível ou com mais de 50 arquivos: nã
     assert.equal(c.env[JANELA], "183000");
   } finally {
     fs.rmSync(path.dirname(d), { recursive: true, force: true });
+  }
+});
+
+test("pastaEAncestrais resolve links: a raiz real do projeto entra na conferência", () => {
+  const raiz = fs.realpathSync(pastaTemporaria("real-ac"));
+  fs.mkdirSync(path.join(raiz, "cliente", "app"), { recursive: true });
+  fs.symlinkSync(path.join(raiz, "cliente", "app"), path.join(raiz, "atual"));
+  assert.ok(pastaEAncestrais(path.join(raiz, "atual")).includes(path.join(raiz, "cliente")));
+});
+
+test("Codex: chave entre aspas com escape conta como escolha do dono", () => {
+  const arq = path.join(pastaTemporaria("escape-ac"), "config.toml");
+  fs.writeFileSync(arq, '"model_auto_compact_token_limi\\u0074" = 90000\n');
+  assert.equal(donoDefiniuLimite(arq, "teste"), true);
+});
+
+test("Claude: DISABLE_* no env dos settings vale pelo valor booleano", async () => {
+  for (const [valor, ajusta] of [[false, true], [0, true], ["false", true], [true, false], [1, false], ["true", false]] as const) {
+    const dir = pastaTemporaria("disable-ac");
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ env: { DISABLE_AUTO_COMPACT: valor } }));
+    const ctx = ctxClaude({ CLAUDE_CONFIG_DIR: dir });
+    await motorClaude.preparar(ctx);
+    assert.equal(ctx.env[JANELA], ajusta ? "183000" : undefined, String(valor));
   }
 });

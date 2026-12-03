@@ -295,7 +295,7 @@ function envDosSettingsTemCompactacao(o: Record<string, unknown>): boolean {
   const env = e as Record<string, unknown>;
   return ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].some((k) => {
     const v = env[k];
-    if (k.startsWith("DISABLE_") && typeof v === "string") return variavelLigada(v);
+    if (k.startsWith("DISABLE_")) return variavelLigada(String(typeof v === "object" ? "" : v));
     return v !== undefined && v !== null && (typeof v !== "string" || v.trim() !== "");
   });
 }
