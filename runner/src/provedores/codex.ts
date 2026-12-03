@@ -201,18 +201,24 @@ function argsComuns(ctx: CtxMotor): string[] {
   ];
 }
 
-/** O dono já escolheu o limite na raiz do config.toml (antes da primeira [tabela])? Leitura simples, linha a linha. */
-function donoDefiniuLimite(home: string): boolean {
+/** O dono já escolheu o limite na raiz do config.toml (antes da primeira [tabela])? Leitura simples, linha a
+ *  linha, com a chave nua ou entre aspas. Erro de leitura que não seja "não existe" vai para o log e conta como
+ *  "o dono pode ter definido": o runner não sobrepõe o que não conseguiu ler. */
+export function donoDefiniuLimite(home: string, area: string): boolean {
+  const arquivo = path.join(home, "config.toml");
   let texto: string;
   try {
-    texto = fs.readFileSync(path.join(home, "config.toml"), "utf8");
-  } catch {
-    return false;
+    texto = fs.readFileSync(arquivo, "utf8");
+  } catch (err) {
+    const codigo = (err as NodeJS.ErrnoException).code;
+    if (codigo === "ENOENT") return false;
+    log.aviso(area, `não consegui ler ${arquivo} (${codigo ?? "erro de leitura"}); mantive o limite de compactação do Codex como está, sem ajustar`);
+    return true;
   }
   for (const linha of texto.split(/\r?\n/)) {
     const l = linha.trim();
     if (l.startsWith("[")) return false;
-    if (/^model_auto_compact_token_limit\s*=/.test(l)) return true;
+    if (/^["']?model_auto_compact_token_limit["']?\s*=/.test(l)) return true;
   }
   return false;
 }
@@ -221,7 +227,7 @@ function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {
   const area = ctx.a("spawn");
   const c = lerAutoCompactacao(ctx.env, area);
   if (!c.ligada) return;
-  if (donoDefiniuLimite(home)) return;
+  if (donoDefiniuLimite(home, area)) return;
   ctx.extrasDoMotor.push(...argsDoCodex(c.teto));
 }
 

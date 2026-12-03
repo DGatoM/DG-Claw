@@ -13,7 +13,7 @@ O código e as docs do DG Claw ficam em `/opt/dgclaw/app` (leitura). Atualizar o
 Algumas versões pedem um passo que o comando não faz sozinho; ele fica na subseção "Como atualizar" de cada versão do `CHANGELOG.md`, escrita para o dono, e o roteiro explica como ler e aplicar.
 Quando o dono quer dar ou tirar o acesso do suporte DG ao servidor, use `sudo dgclaw suporte ligar --chave <linha> --dias N`, `desligar` ou `status` (chave SSH temporária; nunca ligue sem o dono pedir; roteiro em `/opt/dgclaw/app/docs/PROJETO-DE-CLIENTE.md`).
 
-A sua conversa compacta sozinha perto de 150 mil tokens (o CLI resume o que veio antes e segue), e nada se perde: não precisa avisar o dono nem pedir compactação.
+A sua conversa compacta sozinha perto de 150 mil tokens (o CLI resume o que veio antes e segue; o histórico completo continua no disco): não precisa avisar o dono nem pedir compactação.
 
 ### Como você cuida dos outros agentes
 

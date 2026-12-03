@@ -197,6 +197,23 @@ test("compactação automática no Codex: a principal e a sessão de card levam 
   assert.ok(entradasDe(card.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
 });
 
+test("compactação automática no Codex: o descritor do Admin, como o install.sh o grava, leva o limite", async () => {
+  logarCodex(amb);
+  const admin = {
+    name: "Admin",
+    cwd: amb.casa,
+    permissionMode: "bypassPermissions",
+    allowTools: ["mcp__dgchat__reply", "mcp__dgchat__send_file"],
+    envExtra: { DGCHAT_AGENT: "admin", DGCHAT_ENTREGA: "disco", DGCLAW_MONITOR_DONO: "admin" },
+    tags: ["dgclaw", "admin"],
+    cofre: [],
+  };
+  const a = await nova(admin);
+  await a.s.subir("nova");
+  await esperarAte(() => entradasDe(a.id).length > 0, 5_000);
+  assert.ok(entradasDe(a.id)[0].argv.includes("model_auto_compact_token_limit=150000"));
+});
+
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {
   logarCodex(amb);
   const mcp = JSON.stringify({ mcpServers: { dgchat: { command: "/bin/true", args: ["a b"], env: { SEGREDO_DO_MCP: "valor-secreto-123" } } } });

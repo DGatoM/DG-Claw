@@ -9,7 +9,9 @@ export const TETO_AUTO_COMPACTACAO = 150_000;
 export const VARIAVEL_AUTO_COMPACTACAO = "DGCLAW_AUTO_COMPACTACAO_TOKENS";
 const MINIMO = 50_000;
 const MAXIMO = 1_000_000;
-/** O Claude descontou ~13 mil da janela configurada para achar o gatilho; 183000 dá gatilho perto de 150000. */
+/** A janela efetiva do Claude é a configurada menos ~20 mil de reserva para a saída (183000 vira 163000), e o
+ *  gatilho fica ~13 mil abaixo da efetiva. O gatilho em ~150 mil foi calculado a partir da janela efetiva
+ *  medida (163000, debug "autocompact: effectiveWindow"), por isso teto + 33000. */
 const MARGEM_DO_CLAUDE = 33_000;
 
 export interface AutoCompactacao {

@@ -362,8 +362,11 @@ Toda sessão que o runner sobe (agente, Admin e card, Claude e Codex) compacta s
 recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compactacao.ts`):
 
 - **Claude:** `CLAUDE_CODE_AUTO_COMPACT_WINDOW=183000` no ambiente do spawn (a janela efetiva fica em 163000 e o gatilho
-  uns 13 mil abaixo). Só entra se o dono não definiu a variável; `DISABLE_AUTO_COMPACT` ou `DISABLE_COMPACT` do dono
-  desligam o ajuste e o runner registra isso no log.
+  uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
+  `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
+  `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `<cwd>/.claude` e o `.local`) ou
+  no `.claude.json`. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
+  log quando mantém a escolha do dono.
 - **Codex:** `-c model_auto_compact_token_limit=150000`, na sessão nova e na retomada. Se o `config.toml` do `CODEX_HOME`
   já tem essa chave na raiz (antes da primeira `[tabela]`), vale a do dono.
 - **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 50000 a 1000000). Valor inválido volta ao
@@ -373,10 +376,9 @@ A mudança só vale no próximo reinício da sessão. O `auto-compact.py` descri
 
 ## Auto-compact: como o poke de retomada chega aqui
 
-**Hoje os agentes entregues NÃO rodam auto-compact.** O `auto-compact.py` pode
-estar instalado na casa deles, mas sem timer e sem cron: script inerte. Esta
-seção existe para o dia em que alguém ligar, e para essa pessoa não descobrir na
-marra o que segue.
+**Os agentes entregues rodam o timer `auto-compact.py`** (instalado pelo
+`scripts/install-timers.sh`, a cada 30 min, só com a sessão ociosa e só no Claude). Esta
+seção explica como o poke de retomada dele chega aqui, para quem for mexer nisso.
 
 O auto-compact pode compactar **no meio de uma tarefa** (é deliberado, no nível
 crítico), e por isso ele manda um *poke* devolvendo a tarefa à persona. Num

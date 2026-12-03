@@ -716,6 +716,24 @@ test("compactação automática: a principal e a sessão de card recebem a janel
   assert.equal(entradasDe(off.id)[0].env.includes("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), false);
 });
 
+test("compactação automática: o descritor do Admin, como o install.sh o grava, recebe a janela", async () => {
+  logarClaude(amb);
+  const admin = {
+    name: "Admin",
+    cwd: amb.casa,
+    permissionMode: "bypassPermissions",
+    allowTools: ["mcp__dgchat__reply", "mcp__dgchat__send_file"],
+    envExtra: { DGCHAT_AGENT: "admin", DGCHAT_ENTREGA: "disco", DGCLAW_MONITOR_DONO: "admin" },
+    tags: ["dgclaw", "admin"],
+    cofre: [],
+  };
+  const a = await nova(admin);
+  await a.s.subir("nova");
+  await esperarAte(() => entradasDe(a.id).length >= 1, 5_000, "o Admin abrir");
+  assert.equal(entradasDe(a.id)[0].valores.DGCHAT_AGENT, "admin");
+  assert.equal(entradasDe(a.id)[0].valores.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "183000");
+});
+
 test("sem login a assinatura sobe o PTY e fica errored runner:sem-login (o dono vê a tela de login)", async () => {
   fs.rmSync(path.join(amb.claudeDir, ".credentials.json"), { force: true });
   const { s } = await nova();
