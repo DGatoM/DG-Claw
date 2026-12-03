@@ -1645,6 +1645,22 @@ instalar_modelo_admin() {
     fi
 }
 
+# runner_json_do_admin_mesclado <runner.json atual> <descritor novo>: o descritor novo entra SOBRE o atual (`. * novo`):
+# os campos que o instalador administra sao reescritos e todo campo alheio (travaConversa, denyTools, o que o dono ou o
+# Admin acrescentou) sobrevive. Sem arquivo atual, vale o novo. Atual ilegivel: para, com o arquivo intacto.
+runner_json_do_admin_mesclado() {
+    local atual="$1" novo="$2"
+    if [ ! -f "$atual" ]; then
+        printf '%s\n' "$novo"
+        return 0
+    fi
+    if ! jq -e 'type == "object"' "$atual" >/dev/null 2>&1; then
+        falha "o runner.json do Admin (${atual#"$R"}) nao e um JSON valido (ou nao e um objeto), e eu nao o sobrescrevo para nao perder o que o dono configurou." \
+            "abra o arquivo e corrija o JSON, ou guarde uma copia dele e apague o original; depois rode ./install.sh de novo."
+    fi
+    jq --argjson novo "$novo" '. * $novo' "$atual"
+}
+
 configurar_admin() {
     passo "Ligando o Admin (agente de sistema)"
     local p_admin="${DG_ADMIN#"$R"}" p_etc="${DG_ETC#"$R"}" p_app="${DG_APP#"$R"}"
@@ -1678,8 +1694,16 @@ configurar_admin() {
     # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
         if fonte_tem templates/ambiente/topo-admin.md; then
-            cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" \
-                | escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644
+            # Junta num temporario e so publica depois de ler as duas fontes inteiras: uma leitura que falhe no meio
+            # nunca deixa o Admin com a identidade pela metade.
+            local ambiente_tmp
+            ambiente_tmp="$(mktemp)"
+            if ! cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" >"$ambiente_tmp"; then
+                rm -f "$ambiente_tmp"
+                falha "nao consegui ler templates/ambiente/topo-admin.md e admin.md para montar o ambiente do Admin." "confira as permissoes desses dois arquivos no repositorio e rode ./install.sh de novo; o ambiente.md atual do Admin nao foi mexido."
+            fi
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$ambiente_tmp"
+            rm -f "$ambiente_tmp"
         else
             aviso "templates/ambiente/topo-admin.md nao existe neste repositorio; o Admin vai subir sem a regra numero 1 (responder primeiro e ficar livre). Rode ./install.sh de novo quando ele chegar."
             escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$SCRIPT_DIR/templates/ambiente/admin.md"
@@ -1717,15 +1741,10 @@ configurar_admin() {
         # (arquivo ja existe, sem "visto") recebe o aviso uma vez na primeira conversa depois da atualizacao.
         local admin_novo=0
         [ -e "$DG_ADMIN/.plataforma/runner.json" ] || admin_novo=1
-        # config.travaConversa e a unica preferencia do dono neste arquivo que a atualizacao preserva: "false" desliga a
-        # trava de comando em primeiro plano. Ausente (ou qualquer outro valor) = ligada, como no runner.
-        local trava_desligada=false
-        if [ -f "$DG_ADMIN/.plataforma/runner.json" ] && jq -e '.config.travaConversa == false' "$DG_ADMIN/.plataforma/runner.json" >/dev/null 2>&1; then
-            trava_desligada=true
-        fi
-        jq -n --arg prov "$provider_runner" --arg admin "$p_admin" --arg app "$p_app" --argjson trava_off "$trava_desligada" '
+        local runner_novo runner_final
+        runner_novo="$(jq -n --arg prov "$provider_runner" --arg admin "$p_admin" --arg app "$p_app" '
             {id: "admin", slug: "admin",
-             config: ({name: "Admin", cwd: $admin, provider: $prov, model: "", auth: "assinatura",
+             config: {name: "Admin", cwd: $admin, provider: $prov, model: "", auth: "assinatura",
                       permissionMode: "bypassPermissions", initialPrompt: "",
                       mcpConfig: ($admin + "/.plataforma/dgchat.mcp.json"),
                       identidadeArquivo: ($admin + "/.plataforma/ambiente.md"),
@@ -1740,9 +1759,9 @@ configurar_admin() {
                                  DGCLAW_MONITOR_ESTADO: ($admin + "/.dgclaw/estado/modo-monitor.json"),
                                  DGCLAW_MONITOR_LOG: ($admin + "/.dgclaw/logs/modo-monitor.log")},
                       promptHooks: [("node " + $app + "/scripts/novidades-hook.mjs")],
-                      tags: ["dgclaw", "admin"], cofre: []}
-                     + (if $trava_off then {travaConversa: false} else {} end))}' \
-            | escrever_arquivo "$DG_ADMIN/.plataforma/runner.json" 444
+                      tags: ["dgclaw", "admin"], cofre: []}}')"
+        runner_final="$(runner_json_do_admin_mesclado "$DG_ADMIN/.plataforma/runner.json" "$runner_novo")" || exit 1
+        printf '%s\n' "$runner_final" | escrever_arquivo "$DG_ADMIN/.plataforma/runner.json" 444
         if [ "$admin_novo" = 1 ] && [ "$ENSAIO" != 1 ]; then
             if command -v node >/dev/null 2>&1 && [ ! -e "$DG_ADMIN/.dgclaw/novidades-visto.json" ]; then
                 DGCLAW_WORKSPACE="$DG_ADMIN" DGCLAW_APP="$DG_APP" node "$DG_APP/scripts/novidades-hook.mjs" --semear \

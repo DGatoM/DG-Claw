@@ -1009,6 +1009,8 @@ test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz 
     } as never);
     await motorCodex.preparar(ctx);
     assert.equal(ctx.env.DGCLAW_TRAVA_CONVERSA, esperado, rotulo);
+    assert.equal(ctx.env.DGCLAW_TRAVA_PROVEDOR, esperado ? "codex" : undefined, rotulo);
+    assert.equal(ctx.env.DGCLAW_TRAVA_AUTH, esperado ? "assinatura" : undefined, rotulo);
     const arqHooks = path.join(c.home, "hooks.json");
     if (rotulo === "desligada") {
       assert.equal(fs.existsSync(arqHooks) && lerTexto(arqHooks).includes("trava-conversa.js"), false, "travaConversa:false: o hook não entra");

@@ -212,13 +212,14 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     // `travaConversa: false` no descritor a desliga.
     const preToolUse = para("PreToolUse");
     if (s.motor.provedor === "claude" && cfg.travaConversa !== false) {
+      const { escolha } = s.lerEscolha();
       const principal = s.papel === "principal";
       const trava = caminhoDaTravaConversa();
       if (fs.existsSync(trava)) {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
           matcher: principal ? "Bash|Agent|Task" : "Bash",
-          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}"${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
+          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
         });
       } else {
         log.erro(

@@ -13,10 +13,13 @@ Com um comando em primeiro plano rodando, a mensagem dele fica na fila até o co
 2. **Classifique o pedido antes de começar:**
    - **Na hora** (menos de 1 minuto): faça direto, na conversa.
    - **Curta** (de 1 a uns 5 minutos, uma coisa só): dispare um subagente em segundo plano e siga conversando.
-   - **Longa** (mais de uns 5 minutos, várias etapas ou entrega grande): grave o pedido, autossuficiente, em
-     `/tmp/pedido.md` e abra um card: `dgclaw-card abrir --provedor claude --titulo "Atualização do servidor"
-     --pedido-arquivo /tmp/pedido.md --monitor --entregue "atualização feita e dgclaw status sem falhas"`
-     (`--provedor` é `claude` ou `codex`). Os detalhes do card estão mais abaixo.
+   - **Longa** (mais de uns 5 minutos, várias etapas ou entrega grande): abra um card com o pedido
+     autossuficiente pela entrada padrão, sem arquivo no `/tmp`:
+     `dgclaw-card abrir --provedor claude --auth assinatura --titulo "Atualização do servidor" --monitor
+     --entregue "atualização feita e dgclaw status sem falhas" <<'PEDIDO'`, o texto do pedido numa linha
+     própria e `PEDIDO` na linha seguinte. Use o provedor e a autenticação da sua própria sessão
+     (`--provedor` é `claude` ou `codex`; `--auth` é `assinatura`, `api` ou `token`): a negativa da trava já traz
+     os valores certos. Os detalhes do card estão mais abaixo.
    Na dúvida entre curta e longa, trate como longa. Se você roda no Codex e não tem subagente, faça direto
    só o que couber em menos de 1 minuto; o resto vai para um card.
 3. **Nunca espere em primeiro plano** uma atualização, uma instalação ou um build, nem faça laço com `sleep`

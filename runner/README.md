@@ -462,13 +462,16 @@ Quatro coisas que não podem ser trocadas por engano:
   com `agent_id`, que é subagente): só as regras de autorreinício, porque `dgclaw atualizar` (sem
   `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) e o `install.sh` do DG Claw
   reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
-  na chamada é avaliada. O `install.sh` é do DG Claw pelo caminho efetivo do script (absoluto, ou relativo
-  resolvido pelo `cd` anterior ou pelo `cwd` do evento) contendo `dgclaw`/`dg-claw`; de outro lugar só é negado
-  em primeiro plano; caminho que não dá para resolver recebe um motivo genérico. O despacho com
-  `--segundo-plano` não cai na regra de timeout. Ignora o que está entre aspas e em heredoc (não é um parser de
-  shell). Falha aberta: erro dela deixa passar. Cada negativa vai para o log com a regra e a ferramenta, nunca
-  com o texto do comando. `config.travaConversa: false` no descritor a desliga (o `install.sh` preserva esse
-  campo no `runner.json` do Admin). No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
+  na chamada é avaliada. O `install.sh` é do DG Claw quando
+  na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo `cd` anterior ou pelo `cwd` do evento,
+  com `realpath`) existe `bin/dgclaw`; de outro lugar só é negado em primeiro plano; caminho que não dá para
+  resolver recebe um motivo genérico. `systemctl stop|restart|try-restart|reload-or-restart|kill dgclaw-admin`
+  também é negado nos dois modos. O despacho com `--segundo-plano` só escapa do timeout se for o único comando da
+  chamada. A orientação de abrir um card usa o provedor e a autenticação da sessão (`--provedor`/`--auth` no
+  Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e passa o pedido pela entrada padrão. Ignora o que está entre aspas e em heredoc (não é um parser de
+  shell). Falha aberta: erro dela deixa passar. Cada negativa sai antes do log; o log abre sem seguir link simbólico nem bloquear e só recebe a regra e a ferramenta, nunca
+  o texto do comando. `config.travaConversa: false` no descritor a desliga (o `install.sh` mescla o descritor novo sobre o
+  `runner.json` existente do Admin, então esse campo e qualquer outro do dono sobrevivem). No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
   (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de

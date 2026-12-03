@@ -531,6 +531,7 @@ test("trava da conversa: a principal recebe o PreToolUse completo, apontando par
   assert.equal(g.matcher, "Bash|Agent|Task");
   assert.equal(g.hooks[0].timeout, 5);
   assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
+  assert.ok(g.hooks[0].command.includes("--provedor claude --auth assinatura"), "o hook sabe o provedor e a autenticação da sessão");
   const script = g.hooks[0].command.match(/"([^"]*trava-conversa\.js)"/)![1];
   assert.equal(script, caminhoDaTravaConversa());
   assert.ok(fs.existsSync(script), "o arquivo compilado existe");

@@ -221,6 +221,8 @@ export const motorCodex: Motor = {
     ctx.env.CODEX_HOME = home;
     delete ctx.env.DGCLAW_SESSAO_ID;
     delete ctx.env.DGCLAW_TRAVA_CONVERSA;
+    delete ctx.env.DGCLAW_TRAVA_PROVEDOR;
+    delete ctx.env.DGCLAW_TRAVA_AUTH;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -270,7 +272,12 @@ export const motorCodex: Motor = {
     // ser gravado, a variável NÃO vai: sem ela o despachante sai calado e nenhum promptHook (nem um
     // velho, já revogado) roda nesta sessão. O motivo já foi para o log.
     if (hooks.promptHooksOk !== false) ctx.env.DGCLAW_SESSAO_ID = ctx.id;
-    if (hooks.instalados > 0 && travaConversa) ctx.env.DGCLAW_TRAVA_CONVERSA = ctx.papel === "principal" ? "1" : "reinicio";
+    if (hooks.instalados > 0 && travaConversa) {
+      ctx.env.DGCLAW_TRAVA_CONVERSA = ctx.papel === "principal" ? "1" : "reinicio";
+      // O provedor e a autenticação desta sessão, para a orientação do hook abrir o card com os mesmos valores.
+      ctx.env.DGCLAW_TRAVA_PROVEDOR = ctx.escolha.provedor;
+      ctx.env.DGCLAW_TRAVA_AUTH = ctx.escolha.auth;
+    }
 
     const mcp = ctx.config.mcpConfig?.trim();
     if (mcp) {

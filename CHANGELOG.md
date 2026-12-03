@@ -15,7 +15,7 @@ plano ou num card), e o Admin passou a ter a mesma regra número 1 no topo das i
 a atualização do DG Claw reinicia o próprio Admin e por isso roda só com `--segundo-plano`. Os cards e os subagentes
 continuam esperando à vontade, mas também não podem rodar a atualização do DG Claw por dentro, porque ela reinicia o Admin e mataria o próprio card. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
 `run_in_background`, que ele não tem). Quem precisar desligar a trava num agente coloca `"travaConversa": false` no
-descritor dele (no Admin, a atualização preserva essa escolha).
+descritor dele (no Admin, a atualização mescla o arquivo novo sobre o `runner.json` que já existe e preserva essa escolha e qualquer outra configuração sua; se o arquivo estiver com erro de JSON, a atualização para sem alterá-lo e diz como corrigir).
 
 ### Como atualizar (conversa sempre livre)
 

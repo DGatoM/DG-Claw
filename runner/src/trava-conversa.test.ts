@@ -10,6 +10,16 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trava-conversa-"));
 // O hook é o arquivo compilado do runner (dist/trava-conversa.js), o mesmo que o settings e o hooks.json apontam.
 const script = fileURLToPath(new URL("./trava-conversa.js", import.meta.url));
 const log = path.join(dir, "trava-conversa.log");
+
+// Um clone do produto (marca: bin/dgclaw na pasta do script), com outro nome de pasta, e instaladores de terceiros.
+const CLONE = path.join(dir, "meu-clone-com-outro-nome");
+const LINK = path.join(dir, "atalho");
+const TERCEIRO_DENTRO_DO_ADMIN = path.join(dir, "dgclaw", "admin", "projetos", "site");
+for (const d of [path.join(CLONE, "bin"), TERCEIRO_DENTRO_DO_ADMIN]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(path.join(CLONE, "bin", "dgclaw"), "#!/bin/sh\n");
+fs.writeFileSync(path.join(CLONE, "install.sh"), "#!/bin/sh\n");
+fs.writeFileSync(path.join(TERCEIRO_DENTRO_DO_ADMIN, "install.sh"), "#!/bin/sh\n");
+fs.symlinkSync(CLONE, LINK);
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 interface Saida { status: number | null; stdout: string }
@@ -56,7 +66,7 @@ const NEGADOS: Array<[string, string, Record<string, unknown>?]> = [
   ["docker build", "docker build -t x ."],
   ["podman build", "sudo podman build -t x ."],
   ["install.sh", "sudo ./install.sh --usuario ana"],
-  ["bash install.sh", "bash /root/DG-Claw/install.sh"],
+  ["bash install.sh", `bash ${CLONE}/install.sh`],
 ];
 
 for (const [nome, cmd, extra] of NEGADOS) {
@@ -104,20 +114,21 @@ test("run_in_background=true libera o que só demora", () => {
 });
 
 test("run_in_background=true NÃO libera dgclaw atualizar nem o install.sh do DG Claw (morrem com o reinício)", () => {
-  for (const cmd of ["sudo dgclaw atualizar --ok-do-dono", "cd /opt/dgclaw/app && ./install.sh", "bash /root/DG-Claw/install.sh", "sudo /root/dg-claw/install.sh --usuario ana"]) {
+  for (const cmd of ["sudo dgclaw atualizar --ok-do-dono", `cd ${CLONE} && ./install.sh`, `bash ${CLONE}/install.sh`, `sudo ${LINK}/install.sh --usuario ana`]) {
     const m = negou(rodar(bash(cmd, { run_in_background: true })));
     assert.ok(m, cmd);
     assert.match(m, /--segundo-plano/);
   }
-  const m = negou(rodar(bash("./install.sh", { run_in_background: true }, { cwd: "/opt/dgclaw/admin" })));
+  const m = negou(rodar(bash("./install.sh", { run_in_background: true }, { cwd: CLONE })));
   assert.ok(m, "install.sh relativo com cwd do DG Claw");
   assert.match(m, /--segundo-plano/);
 });
 
 test("install.sh: o dono vem do caminho efetivo do script (absoluto, cd anterior ou cwd), não de qualquer menção a dgclaw", () => {
-  const cwdDg = { cwd: "/opt/dgclaw/admin" };
-  // de outro lugar, mesmo partindo do cwd do DG Claw: não é do DG Claw (liberado em segundo plano, motivo comum em primeiro)
-  for (const cmd of ["/tmp/utilitario/install.sh", "cd /tmp/utilitario && ./install.sh", "bash /srv/app/install.sh --yes"]) {
+  const cwdDg = { cwd: CLONE };
+  // de outro lugar, mesmo partindo do cwd do DG Claw, ou dentro de uma pasta chamada dgclaw/admin que não tem bin/dgclaw:
+  // não é do DG Claw (liberado em segundo plano, motivo comum em primeiro)
+  for (const cmd of ["/tmp/utilitario/install.sh", "cd /tmp/utilitario && ./install.sh", `${TERCEIRO_DENTRO_DO_ADMIN}/install.sh`, `cd ${TERCEIRO_DENTRO_DO_ADMIN} && bash install.sh`]) {
     assert.equal(negou(rodar(bash(cmd, { run_in_background: true }, cwdDg))), null, `segundo plano: ${cmd}`);
     const m = negou(rodar(bash(cmd, {}, cwdDg)));
     assert.ok(m, `primeiro plano: ${cmd}`);
@@ -146,7 +157,7 @@ test("install.sh com caminho incerto: motivo genérico, negado até em segundo p
 test("cada dgclaw atualizar e cada install.sh da chamada é avaliado (o primeiro seguro não libera o segundo)", () => {
   assert.ok(negou(rodar(bash("sudo dgclaw atualizar --checar; sudo dgclaw atualizar --ok-do-dono"))));
   assert.ok(negou(rodar(bash("sudo dgclaw atualizar --simular && sudo dgclaw atualizar --ok-do-dono", { run_in_background: true }))));
-  assert.ok(negou(rodar(bash("cd /opt/dgclaw/app; ./install.sh --ensaio; ./install.sh", { run_in_background: true }))));
+  assert.ok(negou(rodar(bash(`cd ${CLONE}; ./install.sh --ensaio; ./install.sh`, { run_in_background: true }))));
   assert.equal(negou(rodar(bash("sudo dgclaw atualizar --checar; sudo dgclaw atualizar --ok-do-dono --segundo-plano"))), null);
 });
 
@@ -163,7 +174,7 @@ test("card e subagente (--so-reinicio, ou agent_id): só as regras de autorrein�
     assert.equal(negou(rodar(bash(cmd, { timeout: 300000 }), so)), null, `card: ${cmd}`);
   }
   assert.equal(negou(rodar(evento("Agent", { run_in_background: false }), so)), null);
-  for (const cmd of ["sudo dgclaw atualizar --ok-do-dono", "bash /root/DG-Claw/install.sh"]) {
+  for (const cmd of ["sudo dgclaw atualizar --ok-do-dono", `bash ${CLONE}/install.sh`]) {
     assert.ok(negou(rodar(bash(cmd), so)), `card: ${cmd}`);
     assert.ok(negou(rodar(bash(cmd, { run_in_background: true }), so)), `card em segundo plano: ${cmd}`);
     assert.ok(negou(rodar(bash(cmd, {}, { agent_id: "a1" }))), `subagente: ${cmd}`);
@@ -224,11 +235,62 @@ test("--motor codex: sem a variável (ou com valor estranho) o hook não age; DG
   assert.ok(negou(card(bash("sudo dgclaw atualizar"))));
 });
 
-test("os motivos trazem um dgclaw-card abrir completo e válido (provedor, título, pedido, monitor e critério)", () => {
+test("os motivos trazem um dgclaw-card abrir completo e válido, com o pedido pela entrada padrão e sem arquivo fixo no /tmp", () => {
   for (const cmd of ["sleep 40", "dgclaw-card esperar c1", "npm ci"]) {
     const m = negou(rodar(bash(cmd))) ?? "";
-    assert.match(m, /dgclaw-card abrir --provedor claude --titulo "[^"]+" --pedido-arquivo \/tmp\/pedido\.md --monitor --entregue "[^"]+"/, cmd);
+    assert.match(m, /dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --monitor --entregue "[^"]+" <<'PEDIDO'\n[^\n]+\nPEDIDO/, cmd);
+    assert.doesNotMatch(m, /\/tmp\/pedido|--pedido-arquivo/, cmd);
   }
+});
+
+test("a orientação usa o provedor e a autenticação da sessão (argumentos no Claude, ambiente no Codex)", () => {
+  assert.match(negou(rodar(bash("sleep 40"), ["--provedor", "codex", "--auth", "api"])) ?? "", /--provedor codex --auth api /);
+  assert.match(negou(rodar(bash("sleep 40"), ["--provedor", "claude", "--auth", "token"])) ?? "", /--provedor claude --auth token /);
+  const cod = rodar(bash("sleep 40"), ["--motor", "codex"], { DGCLAW_TRAVA_CONVERSA: "1", DGCLAW_TRAVA_PROVEDOR: "codex", DGCLAW_TRAVA_AUTH: "assinatura" });
+  assert.match(negou(cod) ?? "", /--provedor codex --auth assinatura /);
+  // valor estranho não entra na orientação
+  assert.match(negou(rodar(bash("sleep 40"), ["--provedor", "x; rm -rf /", "--auth", "$(id)"])) ?? "", /--provedor claude --auth assinatura /);
+});
+
+test("systemctl stop|restart|kill do dgclaw-admin é negado nos dois modos; de outros serviços não", () => {
+  for (const cmd of ["sudo systemctl restart dgclaw-admin", "systemctl stop dgclaw-admin.service", "sudo systemctl try-restart dgclaw-admin", "systemctl reload-or-restart dgclaw-admin", "systemctl kill dgclaw-admin", "systemctl --no-block restart dgclaw-admin"]) {
+    for (const [args, rotulo] of [[[], "principal"], [["--so-reinicio"], "card"]] as Array<[string[], string]>) {
+      assert.ok(negou(rodar(bash(cmd, { run_in_background: true }), args)), `${rotulo}: ${cmd}`);
+    }
+  }
+  for (const cmd of ["systemctl status dgclaw-admin", "sudo systemctl restart dgclaw-web", "systemctl is-active dgclaw-admin", "systemctl restart dgclaw-admin-outro"]) {
+    assert.equal(negou(rodar(bash(cmd))), null, cmd);
+  }
+});
+
+test("a exceção do timeout do despacho só vale se ele for o único comando da chamada", () => {
+  const d = "sudo dgclaw atualizar --ok-do-dono --segundo-plano";
+  assert.equal(negou(rodar(bash(d, { timeout: 300000 }))), null);
+  assert.equal(negou(rodar(bash(`cd /tmp && ${d}`, { timeout: 300000 }))), null, "um cd antes não conta");
+  assert.ok(negou(rodar(bash(`${d} && make all`, { timeout: 300000 }))), "composto com make");
+  assert.ok(negou(rodar(bash(`make all; ${d}`, { timeout: 300000 }))));
+  assert.ok(negou(rodar(bash(`${d}\nmake all`, { timeout: 300000 }))));
+});
+
+test("o log nunca atrasa nem impede a negativa: FIFO, link simbólico e pasta inexistente", () => {
+  const negativa = (logPath: string) => spawnSync(process.execPath, [script, "--log", logPath], { input: bash("sleep 40"), encoding: "utf8", timeout: 8000 });
+  // FIFO sem leitor: a escrita bloquearia; com O_NONBLOCK falha e a negativa já saiu
+  const fifo = path.join(dir, "fifo.log");
+  spawnSync("mkfifo", [fifo]);
+  const r1 = negativa(fifo);
+  assert.equal(r1.status, 0);
+  assert.match(r1.stdout, /"permissionDecision":"deny"/);
+  // link simbólico para outro arquivo: não é seguido
+  const alvo = path.join(dir, "alvo-do-link.txt");
+  fs.writeFileSync(alvo, "intacto\n");
+  const elo = path.join(dir, "elo.log");
+  fs.symlinkSync(alvo, elo);
+  const r2 = negativa(elo);
+  assert.match(r2.stdout, /"permissionDecision":"deny"/);
+  assert.equal(fs.readFileSync(alvo, "utf8"), "intacto\n", "o destino do link não recebe texto");
+  // pasta que não existe
+  const r3 = negativa(path.join(dir, "nao-existe", "x.log"));
+  assert.match(r3.stdout, /"permissionDecision":"deny"/);
 });
 
 test("Agent/Task sem run_in_background passa (medido no Claude 2.1.335: sem o parâmetro o subagente já sobe em segundo plano)", () => {

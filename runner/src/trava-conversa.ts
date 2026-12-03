@@ -32,6 +32,10 @@ function arg(name: string): string | null {
 }
 const codex = arg("--motor") === "codex";
 const arquivoDeLog = arg("--log");
+// O provedor e a autenticação da sessão, para a orientação de abrir um card sair com os valores certos. No Claude vêm
+// por argumento; no Codex, o hooks.json é do agente inteiro e vêm pelo ambiente de cada sessão.
+const provedorDaSessao = ["claude", "codex"].includes(arg("--provedor") ?? process.env.DGCLAW_TRAVA_PROVEDOR ?? "") ? (arg("--provedor") ?? process.env.DGCLAW_TRAVA_PROVEDOR)! : "claude";
+const authDaSessao = ["assinatura", "api", "token"].includes(arg("--auth") ?? process.env.DGCLAW_TRAVA_AUTH ?? "") ? (arg("--auth") ?? process.env.DGCLAW_TRAVA_AUTH)! : "assinatura";
 
 // No Codex o hook está no hooks.json do agente inteiro (principal e cards). O runner diz o modo de cada sessão
 // pela variável; sem ela, o hook não faz nada.
@@ -50,16 +54,24 @@ function diagnostico(err: unknown): string {
   return typeof codigo === "string" ? nome + " " + codigo : nome;
 }
 
-// Uma linha por decisão. Nunca recebe o texto do comando.
+// Uma linha por decisão. Nunca recebe o texto do comando. O arquivo abre sem seguir link simbólico e sem bloquear
+// (um FIFO sem leitor travaria o hook), e só recebe a linha se for um arquivo comum.
 function registrar(decisao: string, detalhe: string): void {
   if (!arquivoDeLog) return;
+  let fd = -1;
   try {
     try {
-      if (fs.statSync(arquivoDeLog).size > TETO_LOG) fs.renameSync(arquivoDeLog, arquivoDeLog + ".1");
+      const l = fs.lstatSync(arquivoDeLog);
+      if (l.isFile() && l.size > TETO_LOG) fs.renameSync(arquivoDeLog, arquivoDeLog + ".1");
     } catch { /* ainda não existe */ }
-    fs.appendFileSync(arquivoDeLog, new Date().toISOString() + " " + decisao + " | " + detalhe + "\n");
+    const c = fs.constants;
+    fd = fs.openSync(arquivoDeLog, c.O_WRONLY | c.O_APPEND | c.O_CREAT | c.O_NOFOLLOW | c.O_NONBLOCK, 0o600);
+    if (!fs.fstatSync(fd).isFile()) return;
+    fs.writeSync(fd, new Date().toISOString() + " " + decisao + " | " + detalhe + "\n");
   } catch {
     // O log é só para explicar: falha ao gravá-lo nunca atrapalha o agente.
+  } finally {
+    if (fd >= 0) { try { fs.closeSync(fd); } catch { /* já fechado */ } }
   }
 }
 
@@ -104,10 +116,11 @@ function segundosDeSleep(c: string): number {
   return total;
 }
 
-const EXEMPLO_CARD = 'dgclaw-card abrir --provedor claude --titulo "<título curto>" --pedido-arquivo /tmp/pedido.md --monitor --entregue "<como saber que terminou>" (grave antes o pedido, autossuficiente, em /tmp/pedido.md)';
+// O pedido entra pela entrada padrão (heredoc): sem arquivo fixo no /tmp, que é compartilhado e legível por outros usuários.
+const EXEMPLO_CARD = `dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --monitor --entregue "<como saber que terminou>" <<'PEDIDO'\n<o pedido, autossuficiente>\nPEDIDO`;
 const CARD_BG = codex
-  ? "Abra um card e siga conversando, que o monitor avisa quando terminar: " + EXEMPLO_CARD + "."
-  : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card e siga conversando: " + EXEMPLO_CARD + ".";
+  ? "Abra um card (com o provedor da sua própria sessão) e siga conversando, que o monitor avisa quando terminar:\n" + EXEMPLO_CARD
+  : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
 
 type Negativa = { regra: string; motivo: string };
 interface EntradaBash { command?: unknown; timeout?: unknown }
@@ -123,6 +136,16 @@ function avaliarReinicio(c: string, bg: boolean, cwd: string, completo: boolean)
       return { despachado, negativa: { regra: "atualizar", motivo: "O dgclaw atualizar reinicia você no meio do comando, então não pode rodar em primeiro plano nem em segundo plano do Bash. Avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Confira o resultado depois." } };
     }
     if (/(^|\s)--segundo-plano(\s|$)/.test(m[0])) despachado = true;
+  }
+  // A exceção do timeout só vale se o despacho for o único comando da chamada (um `cd` antes não conta).
+  if (despachado) {
+    const comandos = c.split(/&&|\|\||[;&|\n]/).map((x) => x.trim()).filter((x) => x && !/^cd(\s|$)/.test(x));
+    despachado = comandos.length === 1;
+  }
+
+  // Parar ou reiniciar o serviço do Admin por dentro de uma sessão do Admin mata o próprio processo.
+  if (cmdRe(/systemctl\s+(?:-\S+\s+)*(?:stop|restart|try-restart|reload-or-restart|kill)\s+(?:\S+\s+)*?dgclaw-admin(?:\.service)?(?=\s|$|[;&|])/).test(c)) {
+    return { despachado, negativa: { regra: "systemctl-admin", motivo: "Parar ou reiniciar o dgclaw-admin por aqui mata você e os cards no meio do comando. Para atualizar, avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Para só reiniciar, peça ao dono que faça pelo servidor." } };
   }
 
   const instalar = new RegExp(PREFIXO + /(?:(?:bash|sh)\s+(?:-\S+\s+)*)?(\S*install\.sh)\b([^\n;&|]*)/.source, "gm");
@@ -140,8 +163,9 @@ function avaliarReinicio(c: string, bg: boolean, cwd: string, completo: boolean)
   return { negativa: null, despachado };
 }
 
-// O install.sh é do DG Claw pelo caminho efetivo do script: absoluto, ou relativo resolvido pelo último `cd`
-// simples anterior no mesmo comando ou pelo cwd do evento. Caminho que não dá para resolver é "incerto".
+// O install.sh é do DG Claw quando, na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo último
+// `cd` simples anterior no mesmo comando ou pelo cwd do evento), existe bin/dgclaw: é a marca do clone do produto, com
+// qualquer nome de pasta. Caminho que não dá para resolver é "incerto".
 function donoDoInstalador(c: string, indice: number, script: string, cwd: string): "dgclaw" | "outro" | "incerto" {
   const incerto = (t: string) => t === "" || /[$`~*?]/.test(t);
   if (incerto(script)) return "incerto";
@@ -157,7 +181,11 @@ function donoDoInstalador(c: string, indice: number, script: string, cwd: string
     if (!base || !path.isAbsolute(base)) return "incerto";
     efetivo = path.resolve(base, script);
   }
-  return /dg-?claw/i.test(efetivo) ? "dgclaw" : "outro";
+  try {
+    return fs.existsSync(path.join(fs.realpathSync(path.dirname(efetivo)), "bin", "dgclaw")) ? "dgclaw" : "outro";
+  } catch {
+    return "outro";
+  }
 }
 
 // Devolve a negativa ou null. "bg" diz se a chamada já pediu segundo plano.
@@ -186,7 +214,7 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, cwd: string, completo: b
     return { regra: "seguir-log", motivo: "Acompanhar um log ou comando sem fim (tail -f, journalctl -f, watch) nunca termina e prende a conversa. Leia só o trecho que importa (tail -n 50, journalctl -n 50)." + (codex ? "" : " Ou rode com run_in_background=true.") };
   }
   if (/\bdgclaw-card\s+esperar\b/.test(c)) {
-    return { regra: "card-esperar", motivo: "Não use dgclaw-card esperar: ele prende a conversa até o card acabar. Abra o card e siga conversando, que o monitor avisa quando ele terminar: " + EXEMPLO_CARD + ". Para só ver como o card está, use dgclaw-card estado <id>." };
+    return { regra: "card-esperar", motivo: "Não use dgclaw-card esperar: ele prende a conversa até o card acabar. Abra o card e siga conversando, que o monitor avisa quando ele terminar:\n" + EXEMPLO_CARD + "\nPara só ver como o card está, use dgclaw-card estado <id>." };
   }
   if (/\bdgclaw\s+(?:-\S+\s+)*imagem\s+construir\b/.test(c)) {
     return { regra: "imagem-construir", motivo: "Construir a imagem dos agentes demora vários minutos. " + CARD_BG };
@@ -229,10 +257,11 @@ try {
     if (ev && typeof ev === "object") {
       const r = decidir(ev);
       if (r) {
-        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name));
-        process.stdout.write(JSON.stringify({
+        // A negativa sai ANTES do log: uma falha ou demora do diagnóstico nunca pode atrasar a decisão.
+        fs.writeSync(1, JSON.stringify({
           hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.motivo },
         }));
+        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name));
       }
     }
   }
