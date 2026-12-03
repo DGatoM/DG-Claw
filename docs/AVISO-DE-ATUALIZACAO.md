@@ -31,9 +31,10 @@ O que sai do servidor: o IP, como em qualquer acesso, e o **commit instalado**, 
 Nenhum outro dado da instalação (domínio, nome do dono, agentes, conversas, chaves) é enviado.
 
 Em uma máquina que já confere a assinatura das versões (existe `/etc/dgclaw/assinatura/ativada`), a comparação
-não é com a `main`: é com a tag `vX.Y.Z` mais alta do GitHub (uma leitura a mais, `git/matching-refs/tags/v`, com
-tamanho limitado e só tags com números), porque é só ela que o `dgclaw atualizar` instala. Só há aviso se a tag
-estiver à frente do instalado. O aviso não diz que a assinatura é válida; quem confere é o `dgclaw atualizar`.
+não é com a `main`: é com a tag anotada `vX.Y.Z` mais alta do GitHub (uma leitura a mais, `git/matching-refs/tags/v`, com
+tamanho limitado e só tags com números; tag leve é ignorada), porque é só ela que o `dgclaw atualizar` aceita.
+É uma candidata: o aviso não confere nem afirma que a assinatura é válida, quem confere é o `dgclaw atualizar`. Só há aviso se a tag
+estiver à frente do instalado.
 O `install.sh` roda a checagem uma vez no fim da instalação, para o estado nascer certo.
 
 Só há aviso quando o GitHub diz que a `main` está **à frente** do commit instalado. Instalação feita de um

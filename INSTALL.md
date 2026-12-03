@@ -33,11 +33,12 @@ cd DG-Claw
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
-Troque `admin` pelo usuário que você quer para o painel. Antes de instalar, o instalador confere no GitHub se a pasta
-que você clonou é a versão mais nova. Se estiver atrasada, ele atualiza a pasta (só avanço, nada seu é apagado) e
-roda de novo a partir dela; no começo e no fim ele diz a versão, o commit e o canal (`main` ou versões assinadas).
-Sem internet, ele avisa e instala a pasta como está. Clone com alteração sua, em outra branch ou com commits seus não
-é mexido. `--sem-conferir-versao` instala exatamente o que a pasta tem. O instalador não pede senha. No fim ele mostra
+Troque `admin` pelo usuário que você quer para o painel. Numa instalação nova, o instalador confere no GitHub se a pasta
+que você clonou é a versão mais nova. Se estiver atrasada, e a pasta for só de root, estiver na `main` e sem
+alteração sua, ele a atualiza (só avanço, nada seu é apagado) e roda de novo a partir dela. Nos outros casos (pasta
+alterada, em outra branch, de outro usuário, com a assinatura das versões ligada, ou um servidor que já tem o DG Claw
+instalado) ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (num servidor já instalado, é
+`sudo dgclaw atualizar`). Sem internet, avisa e instala a pasta como está. `--sem-conferir-versao` pula a conferência. O instalador não pede senha. No fim ele mostra
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
 pelo painel"**. A senha nunca aparece no terminal.
 

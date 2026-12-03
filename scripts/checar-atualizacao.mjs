@@ -272,7 +272,8 @@ function validaCompare(j, url) {
   return { status: j.status, aheadBy, commits };
 }
 
-/** A tag vX.Y.Z mais alta do repositório (só o nome, já validado). Null se não há nenhuma. */
+/** A tag anotada vX.Y.Z mais alta do repositório (só o nome, já validado): uma candidata, a assinatura
+ *  quem confere é o `dgclaw atualizar`. Null se não há nenhuma. */
 async function tagMaisAlta(repo) {
   const url = `${API_URL.replace(/\/+$/, '')}/repos/${segmentos(repo)}/git/matching-refs/tags/v`;
   const r = await buscar(url, { max: MAX_TAGS, accept: 'application/vnd.github+json' });
@@ -287,7 +288,8 @@ async function tagMaisAlta(repo) {
   let melhor = null;
   for (const t of j) {
     if (!t || typeof t.ref !== 'string' || !t.object || typeof t.object.sha !== 'string' || !RX_SHA.test(t.object.sha)) continue;
-    if (t.object.type !== 'commit' && t.object.type !== 'tag') continue;
+    // Só tag anotada (object.type 'tag'): é a única que o `dgclaw atualizar` aceita; a leve é ignorada.
+    if (t.object.type !== 'tag') continue;
     const m = RX_TAG.exec(t.ref);
     if (!m) continue;
     const numeros = [Number(m[1]), Number(m[2]), Number(m[3])];

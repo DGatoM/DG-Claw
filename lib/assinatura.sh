@@ -43,12 +43,11 @@ ATU_ASSINATURA_CHAVE=""    # arquivo temporario com o allowed_signers que serve 
 ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
-ASS_GIT_PREFIXO=()         # comando que antecede o git (ex.: rodar como o dono da pasta, ver lib/conferir-copia.sh)
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
 _ass_git() {
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-        "${ASS_GIT_PREFIXO[@]}" git -c safe.directory="$ATU_REPO" -C "$ATU_REPO" \
+        git -c safe.directory="$ATU_REPO" -C "$ATU_REPO" \
         -c core.hooksPath=/dev/null -c core.fsmonitor=false \
         -c gpg.format=ssh -c gpg.ssh.program="$(command -v ssh-keygen)" \
         -c gpg.program=/bin/false -c gpg.x509.program=/bin/false \
@@ -102,8 +101,7 @@ _ass_ancora() {
     local tmp
     tmp="$(mktemp)" || falha "nao consegui criar um arquivo temporario para a chave de assinatura." \
         "confira o espaco em disco e a permissao de /tmp; nada foi mudado."
-    # Chave publica: 644 para o git poder rodar como o dono do clone (lib/conferir-copia.sh) e ainda ler o arquivo.
-    chmod 644 "$tmp"
+    chmod 600 "$tmp"
     if [ -n "$ATU_CHAVE_EXTERNA" ]; then
         if [ ! -s "$ATU_CHAVE_EXTERNA" ]; then
             rm -f "$tmp"

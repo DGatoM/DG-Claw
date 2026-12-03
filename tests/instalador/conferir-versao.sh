@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2016
 # Casos da CONFERENCIA DA VERSAO do install.sh (lib/conferir-copia.sh), carregado com source por rodar.sh:
-# o instalador confere se a pasta e a versao mais nova antes de instalar. Repositorio remoto e clone sao
-# locais (nada vai para a rede): o gancho DGCLAW_URL_OFICIAL aponta a "URL oficial" para o remoto falso e so
-# vale com DGCLAW_RAIZ definida.
+# numa instalacao NOVA, com a pasta so de root e limpa, o instalador avanca a pasta; nos demais casos nao
+# toca nela e so diz se ha versao mais nova. Repositorio remoto e clone sao locais (nada vai para a rede): o
+# gancho DGCLAW_URL_OFICIAL aponta a "URL oficial" para o remoto falso e so vale com DGCLAW_RAIZ definida.
 
 git_t() { git -c user.name=teste -c user.email=teste@exemplo.org -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 
@@ -36,50 +36,67 @@ publicar_versao() {
 
 cabeca() { git -c safe.directory="$FALSO" -C "$FALSO" rev-parse HEAD; }
 cabeca_remota() { git -c safe.directory="$REMOTO" -C "$REMOTO" rev-parse main; }
+nao_mexeu() { igual "$(cabeca)" "$1" || { echo "      FALHOU: mexeu na pasta ($2)"; FALHAS=$((FALHAS + 1)); }; }
+# diz_para_atualizar: a saida avisa que ha versao mais nova e traz o comando para obte-la
+diz_para_atualizar() { afirma "$1: diz que ha versao mais nova e o comando" tem "$SAIDA" "A main do GitHub esta em $(cabeca_remota | cut -c1-7)"; afirma "$1: traz o comando para obter" tem "$SAIDA" "pull --ff-only"; }
 
-caso_conferir_clone_atrasado_atualiza_e_reexecuta_uma_vez() {
+caso_conferir_instalacao_nova_atrasada_atualiza_e_reexecuta_uma_vez() {
     cenario_git
     publicar_versao 1.1.0
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
     igual "$(cabeca)" "$(cabeca_remota)" || { echo "      FALHOU: a pasta nao foi para a ponta da main"; FALHAS=$((FALHAS + 1)); }
     nega "o commit antigo nao ficou" igual "$(cabeca)" "$antes"
-    afirma "o instalador da versao nova rodou: a versao instalada e a nova" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.1.0"
+    afirma "a versao instalada e a nova" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.1.0"
     afirma "o commit instalado e o da ponta" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_COMMIT=$(cabeca_remota)"
     afirma "o arquivo novo chegou ao app" test -f "$RAIZ/opt/dgclaw/app/NOVIDADE"
-    igual "$(contar "$SAIDA" 'Rodando o instalador da versao nova')" 1 || { echo "      FALHOU: reexecutou mais de uma vez"; FALHAS=$((FALHAS + 1)); }
-    igual "$(contar "$SAIDA" 'a pasta esta atrasada')" 1 || { echo "      FALHOU: conferiu mais de uma vez"; FALHAS=$((FALHAS + 1)); }
+    igual "$(contar "$SAIDA" 'rodando o instalador da versao nova')" 1 || { echo "      FALHOU: reexecutou mais de uma vez"; FALHAS=$((FALHAS + 1)); }
     afirma "a senha chegou intacta ao instalador reexecutado (hash gravado)" grep -qE "^DGCLAW_PANEL_PASSWORD_HASH='scrypt\\\$" "$RAIZ/etc/dgclaw/web.env"
-    afirma "a saida diz versao, commit e canal" tem "$SAIDA" "Versao 1.1.0 (commit $(cabeca_remota | cut -c1-7)), a mais nova do canal main"
+    afirma "a saida diz versao, commit e canal" tem "$SAIDA" "Versao 1.1.0 (commit $(cabeca_remota | cut -c1-7)), a mais nova da main"
     afirma "a mensagem final mostra versao, commit e canal" tem "$SAIDA" "Versao:   1.1.0 (commit $(cabeca_remota | cut -c1-7)), canal: main"
+    afirma "a busca foi para a referencia propria" git -c safe.directory="$FALSO" -C "$FALSO" rev-parse --verify -q refs/dgclaw/instalar-main
     limpar_cenario
 }
 
-caso_conferir_clone_em_dia_nao_mexe_nem_reexecuta() {
+caso_conferir_ignora_o_fetch_head_que_ja_estava_no_clone() {
+    cenario_git
+    publicar_versao 1.1.0
+    # um FETCH_HEAD antigo apontando para outro commit nao pode decidir nada
+    git_t -C "$SEMENTE" switch -q -c outra
+    echo x >"$SEMENTE/outra.txt"; git_t -C "$SEMENTE" add -A; git_t -C "$SEMENTE" commit -q -m outra
+    git_t -C "$SEMENTE" push -q origin outra
+    git_t -C "$FALSO" fetch -q origin outra
+    afirma "a instalacao termina" instalacao_basica
+    igual "$(cabeca)" "$(cabeca_remota)" || { echo "      FALHOU: a pasta nao ficou na main do GitHub"; FALHAS=$((FALHAS + 1)); }
+    nega "o commit da outra branch nao entrou" test -e "$FALSO/outra.txt"
+    limpar_cenario
+}
+
+caso_conferir_em_dia_nao_mexe_nem_reexecuta() {
     cenario_git
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz que e a mais nova" tem "$SAIDA" "Versao 1.0.0 (commit ${antes:0:7}), a mais nova do canal main"
-    nega "nao reexecutou" tem "$SAIDA" "Rodando o instalador da versao nova"
+    nao_mexeu "$antes" "em dia"
+    afirma "diz que e a mais nova" tem "$SAIDA" "Versao 1.0.0 (commit ${antes:0:7}), a mais nova da main"
+    nega "nao reexecutou" tem "$SAIDA" "rodando o instalador da versao nova"
     afirma "a mensagem final tem o canal" tem "$SAIDA" "canal: main"
     limpar_cenario
 }
 
-caso_conferir_pula_clone_com_arquivo_alterado() {
+caso_conferir_arquivo_alterado_nao_toca_e_avisa_da_versao_nova() {
     cenario_git
     publicar_versao 1.1.0
     printf '9.9.9\n' >"$FALSO/VERSION"
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina com a copia como esta" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta suja"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "arquivo alterado"
     igual "$(cat "$FALSO/VERSION")" "9.9.9" || { echo "      FALHOU: apagou a alteracao"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz por que nao conferiu" tem "$SAIDA" "ha arquivo do clone alterado"
-    afirma "instalou o que a pasta tem" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=9.9.9"
+    afirma "diz o motivo" tem "$SAIDA" "ha arquivo do clone alterado"
+    diz_para_atualizar "alterado"
     limpar_cenario
 }
 
-caso_conferir_pula_arquivo_nao_rastreado_nao_bloqueia() {
+caso_conferir_arquivo_nao_rastreado_nao_bloqueia() {
     cenario_git
     publicar_versao 1.1.0
     echo "anotacao" >"$FALSO/anotacao-minha.txt"
@@ -89,48 +106,56 @@ caso_conferir_pula_arquivo_nao_rastreado_nao_bloqueia() {
     limpar_cenario
 }
 
-caso_conferir_pula_quando_o_ff_esbarra_em_arquivo_nao_rastreado() {
+caso_conferir_ff_nao_sobrescreve_arquivo_nao_rastreado_nem_ignorado() {
     cenario_git
     publicar_versao 1.1.0
     echo "meu" >"$FALSO/NOVIDADE"
     local antes; antes="$(cabeca)"
-    afirma "a instalacao termina com a copia como esta" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    afirma "colisao comum: a instalacao termina com a copia como esta" instalacao_basica
+    nao_mexeu "$antes" "colisao"
     igual "$(cat "$FALSO/NOVIDADE")" "meu" || { echo "      FALHOU: sobrescreveu o arquivo do dono"; FALHAS=$((FALHAS + 1)); }
     afirma "avisa" tem "$SAIDA" "nao consegui avancar a pasta"
     limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    echo "NOVIDADE" >>"$FALSO/.git/info/exclude"
+    echo "meu ignorado" >"$FALSO/NOVIDADE"
+    antes="$(cabeca)"
+    afirma "colisao com arquivo IGNORADO: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "colisao com arquivo ignorado"
+    igual "$(cat "$FALSO/NOVIDADE")" "meu ignorado" || { echo "      FALHOU: o merge apagou o arquivo ignorado do dono"; FALHAS=$((FALHAS + 1)); }
+    limpar_cenario
 }
 
-caso_conferir_pula_branch_que_nao_e_main() {
+caso_conferir_branch_que_nao_e_main_e_cabeca_solta_nao_tocam() {
     cenario_git
     publicar_versao 1.1.0
     git_t -C "$FALSO" switch -q -c minha-branch
     local antes; antes="$(cabeca)"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz a branch e o que fazer" tem "$SAIDA" "na branch minha-branch, nao na main"
-    afirma "manda voltar para a main" tem "$SAIDA" "git switch main"
+    afirma "branch: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "branch"
+    afirma "branch: diz o motivo" tem "$SAIDA" "nao esta na branch main"
+    diz_para_atualizar "branch"
     limpar_cenario
-}
 
-caso_conferir_pula_cabeca_solta() {
     cenario_git
     publicar_versao 1.1.0
     git_t -C "$FALSO" checkout -q --detach
-    local antes; antes="$(cabeca)"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz que esta sem branch" tem "$SAIDA" "cabeca solta"
+    antes="$(cabeca)"
+    afirma "cabeca solta: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "cabeca solta"
+    afirma "cabeca solta: diz o motivo" tem "$SAIDA" "nao esta na branch main"
     limpar_cenario
 }
 
-caso_conferir_pula_main_divergente_e_main_a_frente() {
+caso_conferir_main_divergente_e_main_a_frente_nao_tocam() {
     cenario_git
     echo meu >"$FALSO/meu-arquivo"; git_t -C "$FALSO" add -A; git_t -C "$FALSO" commit -q -m "commit meu"
     local meu; meu="$(cabeca)"
     afirma "a frente: a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$meu" || { echo "      FALHOU: mexeu na main a frente"; FALHAS=$((FALHAS + 1)); }
-    afirma "a frente: diz que tem commits seus" tem "$SAIDA" "a frente da do GitHub"
+    nao_mexeu "$meu" "main a frente"
+    afirma "a frente: diz que tem commits seus" tem "$SAIDA" "tem commits que a do GitHub nao tem"
     limpar_cenario
 
     cenario_git
@@ -138,20 +163,8 @@ caso_conferir_pula_main_divergente_e_main_a_frente() {
     publicar_versao 1.1.0
     meu="$(cabeca)"
     afirma "divergente: a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$meu" || { echo "      FALHOU: mexeu na main divergente"; FALHAS=$((FALHAS + 1)); }
-    afirma "divergente: diz que divergiu" tem "$SAIDA" "divergiu da do GitHub"
+    nao_mexeu "$meu" "divergente"
     afirma "divergente: nao instalou a versao nova" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.0.0"
-    limpar_cenario
-}
-
-caso_conferir_pula_clone_com_a_branch_personalizacoes() {
-    cenario_git
-    publicar_versao 1.1.0
-    git_t -C "$FALSO" branch personalizacoes
-    local antes; antes="$(cabeca)"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz das personalizacoes" tem "$SAIDA" "personalizacoes"
     limpar_cenario
 }
 
@@ -161,21 +174,24 @@ caso_conferir_sem_rede_avisa_e_segue_com_a_copia() {
     EXTRA_ENV=("DGCLAW_URL_OFICIAL=$TMP/sumiu.git")
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "sem rede"
     afirma "o aviso diz que nao deu para conferir" tem "$SAIDA" "nao consegui falar com o GitHub"
     afirma "mostra versao e commit da copia" tem "$SAIDA" "Versao 1.0.0 (commit ${antes:0:7})"
     afirma "instalou a copia" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.0.0"
     limpar_cenario
 }
 
-caso_conferir_remoto_alheio_nao_e_consultado() {
+caso_conferir_remoto_alheio_nao_e_consultado_e_a_url_nunca_aparece() {
     cenario_git
     publicar_versao 1.1.0
-    git_t -C "$FALSO" remote set-url origin https://github.com/outro/DG-Claw.git
+    git_t -C "$FALSO" remote set-url origin https://usuario:SEGREDO-FICTICIO-123@github.com/outro/DG-Claw.git
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "remoto alheio"
     afirma "diz que o origin nao e o oficial" tem "$SAIDA" "nao e o repositorio oficial"
+    nega "a credencial do origin nao aparece (stdout e stderr juntos)" tem "$SAIDA" "SEGREDO-FICTICIO-123"
+    nega "nem o endereco do origin" tem "$SAIDA" "github.com/outro"
+    nega "nem o usuario" tem "$SAIDA" "usuario:"
     limpar_cenario
 }
 
@@ -186,8 +202,9 @@ caso_conferir_regra_insteadof_local_impede() {
     git -C "$FALSO" config --local "url.$TMP/outro/.insteadOf" "$REMOTO"
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "insteadOf"
     afirma "avisa da regra insteadOf" tem "$SAIDA" "insteadOf"
+    nega "nao mostra o destino da regra" tem "$SAIDA" "$TMP/outro"
     limpar_cenario
 }
 
@@ -196,32 +213,87 @@ caso_conferir_ensaio_nao_muda_a_pasta() {
     publicar_versao 1.1.0
     local antes; antes="$(cabeca)"
     afirma "o ensaio termina" instalar "$PAINEL_PW" --usuario maria --provedor claude --ensaio
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: o ensaio mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz o que faria" tem "$SAIDA" "[ensaio] a main do GitHub esta em $(cabeca_remota | cut -c1-7)"
-    nega "nao reexecuta" tem "$SAIDA" "Rodando o instalador da versao nova"
+    nao_mexeu "$antes" "ensaio"
+    afirma "diz que e ensaio e que ha versao mais nova" tem "$SAIDA" "[ensaio] nao mexi na pasta"
+    diz_para_atualizar "ensaio"
+    nega "nao reexecuta" tem "$SAIDA" "rodando o instalador da versao nova"
     afirma "a raiz continua vazia" vazio "$RAIZ"
     limpar_cenario
 }
 
-caso_conferir_pulada_quando_chamado_pelo_atualizar() {
+caso_conferir_instalacao_existente_nao_toca_e_indica_o_atualizar() {
     cenario_git
     publicar_versao 1.1.0
-    EXTRA_ENV+=("DGCLAW_CHAMADO_PELO_ATUALIZAR=1")
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_COMMIT=%s\n' "$(cabeca)" >"$RAIZ/etc/dgclaw/dgclaw.env"
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    afirma "diz que quem escolheu foi o atualizar" tem "$SAIDA" "dgclaw atualizar"
-    afirma "instalou a copia" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.0.0"
+    nao_mexeu "$antes" "instalacao existente"
+    afirma "indica o dgclaw atualizar" tem "$SAIDA" "sudo dgclaw atualizar"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_VERSAO=0.9\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
+    antes="$(cabeca)"
+    afirma "so com DGCLAW_VERSAO: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "instalacao existente (so VERSAO)"
+    afirma "so com DGCLAW_VERSAO: indica o dgclaw atualizar" tem "$SAIDA" "sudo dgclaw atualizar"
     limpar_cenario
 }
 
-caso_conferir_o_atualizar_marca_todas_as_chamadas_do_instalador() {
-    # Toda linha que roda o install.sh do clone em lib/atualizar.sh leva a marca.
-    local n marcadas
-    n="$(grep -c 'bash "\$ATU_REPO/install.sh"' "$REPO/lib/atualizar.sh")"
-    marcadas="$(grep -c 'DGCLAW_CHAMADO_PELO_ATUALIZAR=1 bash "\$ATU_REPO/install.sh"' "$REPO/lib/atualizar.sh")"
-    igual "$n" "$marcadas" || { echo "      FALHOU: $n chamadas do install.sh, $marcadas com a marca"; FALHAS=$((FALHAS + 1)); }
-    nega "nenhum outro lugar de bin/ ou lib/ roda o install.sh" grep -rnE '(bash|sh|exec) +"?[^ ]*install\.sh' "$REPO/bin" "$REPO/lib" --include=dgclaw --include='*.sh' --exclude=atualizar.sh --exclude=conferir-copia.sh
+caso_conferir_assinatura_ativa_nao_toca_na_pasta() {
+    cenario_git
+    publicar_versao 1.1.0
+    mkdir -p "$RAIZ/etc/dgclaw/assinatura"
+    date +%Y-%m-%d >"$RAIZ/etc/dgclaw/assinatura/ativada"
+    local antes; antes="$(cabeca)"
+    afirma "a instalacao termina com a copia como esta" instalacao_basica
+    nao_mexeu "$antes" "assinatura ativa"
+    afirma "diz que a assinatura esta ligada" tem "$SAIDA" "confere a assinatura das versoes"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    mkdir -p "$RAIZ/etc/dgclaw/assinatura"
+    echo "releases namespaces=\"git\" ssh-ed25519 AAAA" >"$RAIZ/etc/dgclaw/assinatura/allowed_signers"
+    antes="$(cabeca)"
+    afirma "so com a ancora: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "ancora"
+    limpar_cenario
+}
+
+caso_conferir_pasta_que_nao_e_so_de_root_nao_toca() {
+    cenario_git
+    publicar_versao 1.1.0
+    chmod g+w "$FALSO"
+    local antes; antes="$(cabeca)"
+    afirma "pasta com escrita de grupo: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "pasta com escrita de grupo"
+    afirma "diz que nao e so de root" tem "$SAIDA" "nao e so de root"
+    diz_para_atualizar "grupo"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    chmod o+w "$FALSO/.git"
+    antes="$(cabeca)"
+    afirma ".git com escrita de outros: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" ".git gravavel"
+    limpar_cenario
+
+    if [ "$(id -u)" = 0 ] && id nobody >/dev/null 2>&1; then
+        cenario_git
+        publicar_versao 1.1.0
+        chmod 755 "$TMP"
+        chown -R nobody "$FALSO" "$REMOTO"
+        antes="$(cabeca)"
+        afirma "pasta de outro dono: a instalacao termina" instalacao_basica
+        nao_mexeu "$antes" "pasta de outro dono"
+        afirma "pasta de outro dono: diz que nao e so de root" tem "$SAIDA" "nao e so de root"
+        limpar_cenario
+    fi
 }
 
 caso_conferir_opcao_sem_conferir_versao_instala_a_copia() {
@@ -229,7 +301,7 @@ caso_conferir_opcao_sem_conferir_versao_instala_a_copia() {
     publicar_versao 1.1.0
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica --sem-conferir-versao
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "--sem-conferir-versao"
     afirma "diz que voce pediu" tem "$SAIDA" "--sem-conferir-versao"
     afirma "instalou a copia" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.0.0"
     limpar_cenario
@@ -241,7 +313,7 @@ caso_conferir_nao_entra_em_laco_se_a_pasta_nao_bate_com_o_conferido() {
     EXTRA_ENV+=("DGCLAW_COPIA_CONFERIDA=$(printf 'a%.0s' $(seq 1 40))")
     local antes; antes="$(cabeca)"
     afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
+    nao_mexeu "$antes" "laco"
     afirma "avisa que nao repete" tem "$SAIDA" "nao repito a conferencia"
     limpar_cenario
 }
@@ -266,106 +338,13 @@ caso_conferir_url_oficial_so_as_formas_do_repositorio_oficial() {
     nega "o gancho aceita o local so com DGCLAW_RAIZ" bash -c 'unset DGCLAW_RAIZ; export DGCLAW_URL_OFICIAL=/tmp/x; . "$1"; _cc_e_oficial /tmp/x' _ "$REPO/lib/conferir-copia.sh"
 }
 
-caso_conferir_clone_de_outro_dono_roda_o_git_como_o_dono() {
-    if [ "$(id -u)" != 0 ] || ! id nobody >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1; then
-        echo "      (pulado: precisa de root, do usuario nobody e do runuser)"; return 0
-    fi
-    cenario_git
-    publicar_versao 1.1.0
-    chmod 755 "$TMP"
-    # o remoto local tambem passa a ser do nobody: o git dele recusa repositorio de outro dono (o GitHub nao tem esse problema)
-    chown -R nobody "$FALSO" "$REMOTO"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$(cabeca_remota)" || { echo "      FALHOU: nao atualizou o clone de outro dono"; FALHAS=$((FALHAS + 1)); }
-    igual "$(find "$FALSO" -user root | wc -l)" 0 || { echo "      FALHOU: ficou arquivo de root dentro do clone do outro dono"; FALHAS=$((FALHAS + 1)); }
-    limpar_cenario
-}
-
-# --- assinatura ativa: so a tag assinada, nunca a ponta da main ----------------------------------------------
-
-# cenario_assinado: chave de teste, allowed_signers no repositorio e na ancora (fora do clone), marcador "ativada".
-cenario_assinado() {
-    cenario_git
-    CHAVE="$TMP/chave-assina"
-    ssh-keygen -q -t ed25519 -N '' -C teste -f "$CHAVE" >/dev/null
-    printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$CHAVE.pub")" >"$TMP/allowed_signers"
-    mkdir -p "$SEMENTE/seguranca/assinatura" "$RAIZ/etc/dgclaw/assinatura"
-    cp "$TMP/allowed_signers" "$SEMENTE/seguranca/assinatura/allowed_signers"
-    git_t -C "$SEMENTE" add -A
-    git_t -C "$SEMENTE" commit -q -m "chave de assinatura"
-    git_t -C "$SEMENTE" push -q origin main
-    git_t -C "$FALSO" pull -q --ff-only
-    # o commit atual do clone passa a ser uma versao assinada (v1.0.0), como numa maquina que ja atualizava assim
-    git_t -c gpg.format=ssh -c user.signingkey="$CHAVE.pub" -C "$SEMENTE" tag -s -m "DG Claw 1.0.0" v1.0.0
-    git_t -C "$SEMENTE" push -q origin v1.0.0
-    git_t -C "$FALSO" fetch -q --tags
-    cp "$TMP/allowed_signers" "$RAIZ/etc/dgclaw/assinatura/allowed_signers"
-    date +%Y-%m-%d >"$RAIZ/etc/dgclaw/assinatura/ativada"
-}
-
-caso_conferir_com_assinatura_vai_para_a_tag_assinada_e_nao_para_a_main() {
-    if ! command -v ssh-keygen >/dev/null 2>&1; then echo "      (pulado: sem ssh-keygen)"; return 0; fi
-    cenario_assinado
-    publicar_versao 1.1.0
-    git_t -c gpg.format=ssh -c user.signingkey="$CHAVE.pub" -C "$SEMENTE" tag -s -m "DG Claw 1.1.0" v1.1.0
-    git_t -C "$SEMENTE" push -q origin v1.1.0
-    local commit_tag; commit_tag="$(git -C "$SEMENTE" rev-parse 'v1.1.0^{commit}')"
-    publicar_versao 1.2.0-sem-assinatura   # a ponta da main fica a frente da ultima tag assinada
-    nega "a ponta da main e diferente da tag" igual "$(cabeca_remota)" "$commit_tag"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$commit_tag" || { echo "      FALHOU: a pasta nao ficou na tag assinada"; FALHAS=$((FALHAS + 1)); }
-    afirma "instalou a versao da tag, nao a da main" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_VERSAO=1.1.0"
-    afirma "diz o canal de versoes assinadas" tem "$SAIDA" "a mais nova do canal de versoes assinadas (v1.1.0)"
-    afirma "a mensagem final tem o canal" tem "$SAIDA" "canal: versoes assinadas"
-    igual "$(contar "$SAIDA" 'Rodando o instalador da versao nova')" 1 || { echo "      FALHOU: reexecucao"; FALHAS=$((FALHAS + 1)); }
-    limpar_cenario
-}
-
-caso_conferir_com_assinatura_tag_sem_assinatura_falha_e_nao_instala() {
-    if ! command -v ssh-keygen >/dev/null 2>&1; then echo "      (pulado: sem ssh-keygen)"; return 0; fi
-    cenario_assinado
-    publicar_versao 1.1.0
-    git_t -C "$SEMENTE" tag v1.1.0        # tag leve, sem assinatura
-    git_t -C "$SEMENTE" push -q origin v1.1.0
-    local antes; antes="$(cabeca)"
-    nega "a instalacao falha" instalacao_basica
-    afirma "diz que ha versao sem assinatura valida" tem "$SAIDA" "SEM assinatura valida"
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    nega "nada foi instalado" test -e "$RAIZ/etc/dgclaw/dgclaw.env"
-    limpar_cenario
-}
-
-caso_conferir_com_assinatura_e_sem_versao_nova_segue_na_versao_autenticada() {
-    if ! command -v ssh-keygen >/dev/null 2>&1; then echo "      (pulado: sem ssh-keygen)"; return 0; fi
-    cenario_assinado
-    local antes; antes="$(cabeca)"
-    afirma "a instalacao termina" instalacao_basica
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    nega "nao reexecuta" tem "$SAIDA" "Rodando o instalador da versao nova"
-    afirma "canal de versoes assinadas" tem "$SAIDA" "canal: versoes assinadas"
-    limpar_cenario
-}
-
-caso_conferir_com_assinatura_ensaio_nao_baixa_tags() {
-    if ! command -v ssh-keygen >/dev/null 2>&1; then echo "      (pulado: sem ssh-keygen)"; return 0; fi
-    cenario_assinado
-    publicar_versao 1.1.0
-    git_t -c gpg.format=ssh -c user.signingkey="$CHAVE.pub" -C "$SEMENTE" tag -s -m "DG Claw 1.1.0" v1.1.0
-    git_t -C "$SEMENTE" push -q origin v1.1.0
-    local antes; antes="$(cabeca)"
-    afirma "o ensaio termina" instalar "$PAINEL_PW" --usuario maria --provedor claude --ensaio
-    igual "$(cabeca)" "$antes" || { echo "      FALHOU: o ensaio mexeu na pasta"; FALHAS=$((FALHAS + 1)); }
-    nega "o ensaio nao trouxe a tag nova" git -C "$FALSO" rev-parse -q --verify refs/tags/v1.1.0
-    afirma "diz que so instala versao assinada" tem "$SAIDA" "so instala versao assinada"
-    limpar_cenario
-}
-
 # --- checagem de versao nova no fim da instalacao --------------------------------------------------------------
 
-caso_conferir_a_checagem_de_versao_roda_no_fim_da_instalacao() {
+caso_conferir_a_checagem_de_versao_roda_no_fim_pela_unidade() {
     novo_cenario
     afirma "a instalacao termina" instalacao_basica
-    afirma "o checador rodou" tem "$STUB_LOG" "checar-atualizacao.mjs"
+    afirma "a unidade foi iniciada de forma sincrona (sem --no-block)" grep -qx 'systemctl start dgclaw-checar-atualizacao.service' "$STUB_LOG"
+    nega "o node nao e chamado direto pelo instalador" tem "$STUB_LOG" "node $RAIZ/opt/dgclaw/app/scripts/checar-atualizacao.mjs"
     afirma "a saida diz que conferiu" tem "$SAIDA" "conferindo se ha versao mais nova"
     limpar_cenario
 }
@@ -375,16 +354,16 @@ caso_conferir_aviso_desligado_nao_roda_a_checagem_no_fim() {
     mkdir -p "$RAIZ/etc/dgclaw"
     printf 'DGCLAW_AVISO_ATUALIZACAO=0\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     afirma "a instalacao termina" instalacao_basica
-    nega "o checador nao rodou" tem "$STUB_LOG" "checar-atualizacao.mjs"
+    nega "a unidade nao foi iniciada" tem "$STUB_LOG" "systemctl start dgclaw-checar-atualizacao.service"
     limpar_cenario
 }
 
 caso_conferir_checagem_do_fim_que_falha_so_avisa() {
     novo_cenario
-    mkdir -p "$TMP/node-falho"
-    printf '#!/bin/sh\ncase "$*" in *checar-atualizacao*) exit 1 ;; esac\nexec "%s/stubs/node" "$@"\n' "$AQUI" >"$TMP/node-falho/node"
-    chmod +x "$TMP/node-falho/node"
-    ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/node-falho:$AQUI/stubs:/usr/bin:/bin}")
+    mkdir -p "$TMP/systemctl-falho"
+    printf '#!/bin/sh\ncase "$*" in "start dgclaw-checar-atualizacao.service") exit 1 ;; esac\nexec "%s/stubs/systemctl" "$@"\n' "$AQUI" >"$TMP/systemctl-falho/systemctl"
+    chmod +x "$TMP/systemctl-falho/systemctl"
+    ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
     afirma "a instalacao termina mesmo assim" instalacao_basica
     afirma "o aviso diz o que fazer" tem "$SAIDA" "dgclaw atualizar --checar"
     limpar_cenario

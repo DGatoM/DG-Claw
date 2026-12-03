@@ -34,9 +34,9 @@
 # --faixa-rede muda a faixa de IPs das redes dos agentes (padrao 10.89.0.0/16) para quem ja tem
 # podman ou docker usando essa faixa; fica em DGCLAW_FAIXA_REDE e nao muda com agentes criados.
 #
-# Antes de instalar, ele confere se a pasta onde esta e a versao mais nova (lib/conferir-copia.sh): numa
-# pasta clonada ha tempos, atualiza a pasta (so avanco) e roda de novo a partir dela. --sem-conferir-versao
-# instala exatamente o que a pasta tem.
+# Antes de instalar, ele confere se a pasta onde esta e a versao mais nova (lib/conferir-copia.sh). Numa
+# instalacao NOVA, com a pasta so de root e limpa, atualiza a pasta (so avanco) e roda de novo a partir dela;
+# nos demais casos nao toca na pasta e so diz se ha versao mais nova. --sem-conferir-versao pula a conferencia.
 #
 # Rodar de novo e seguro: o que ja esta feito e so conferido, nada duplica, e os
 # segredos que ja existem nao sao trocados. `--ensaio` mostra o que seria feito
@@ -111,7 +111,7 @@ Instala o DG Claw neste servidor: painel com HTTPS, Admin e a base para criar ag
                         (a senha antiga vale ate o link ser usado)
   --ensaio              mostra o que faria, passo a passo, sem mudar nada
   --sem-conferir-versao instala exatamente o que esta nesta pasta, sem conferir antes se ela e a versao mais nova
-                        (por padrao, num clone atrasado a pasta e atualizada antes, so avanco, e o instalador roda de novo)
+                        (por padrao, numa instalacao nova com o clone atrasado, a pasta e atualizada antes, so avanco)
   --com-imagem          adianta a preparacao dos agentes em segundo plano (opcional)
   --sem-imagem          prepara so o painel e o Admin (padrao; agentes depois pelo painel)
   --ajuda               mostra esta ajuda
@@ -1901,18 +1901,18 @@ FIM
 }
 
 # conferir_aviso_no_fim: roda a checagem de versao nova uma vez, para o estado nascer certo (uma pasta que
-# acabou de ser conferida deve dar "em dia"). Mesma trava da unidade, com prazo. Falha so avisa.
+# acabou de ser conferida deve dar "em dia"). Roda pela unidade (trava e restricoes dela), com prazo. Falha so avisa.
 conferir_aviso_no_fim() {
-    local desligar rc=0 trava="$DG_LIB/web/atualizacao/.trava"
+    local desligar rc=0
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
     desligar="${desligar//[\'\"]/}"
     [ "$desligar" != 0 ] || return 0
     if [ "$ENSAIO" = 1 ]; then
-        info "[ensaio] rodaria a checagem de versao nova (scripts/checar-atualizacao.mjs), sob a trava de ${trava#"$R"}"
+        info "[ensaio] rodaria a checagem de versao nova (systemctl start dgclaw-checar-atualizacao.service)"
         return 0
     fi
     info "conferindo se ha versao mais nova que esta (so le o GitHub, nao baixa nem instala nada)"
-    timeout 120 flock -w 90 "$trava" node "$DG_APP/scripts/checar-atualizacao.mjs" </dev/null || rc=$?
+    timeout 150 systemctl start dgclaw-checar-atualizacao.service </dev/null || rc=$?
     if [ "$rc" -ne 0 ]; then
         aviso "a checagem de versao nova terminou com codigo $rc (sem internet, ou o GitHub nao respondeu). A instalacao esta pronta; o DG Claw confere sozinho de 6 em 6 horas, e voce pode conferir agora com: sudo dgclaw atualizar --checar"
     fi
@@ -2479,8 +2479,6 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
-    # shellcheck source=lib/assinatura.sh
-    . "$SCRIPT_DIR/lib/assinatura.sh"
     # shellcheck source=lib/conferir-copia.sh
     . "$SCRIPT_DIR/lib/conferir-copia.sh"
     ENSAIO="$ARG_ENSAIO"

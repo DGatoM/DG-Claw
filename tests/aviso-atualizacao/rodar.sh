@@ -506,10 +506,10 @@ igual "primeira rodada saiu 0" 0 "$RC1"
 tags_json() { printf '%s\n' "$@" | jq -R -s 'split("\n") | map(select(length > 0) | split(" ") | {ref: ("refs/tags/" + .[0]), object: {sha: .[1], type: (.[2] // "tag")}})'; }
 ativar_assinatura() { mkdir -p "$RAIZ/etc/dgclaw/assinatura"; date +%Y-%m-%d >"$RAIZ/etc/dgclaw/assinatura/ativada"; }
 
-echo "assinatura ativa: compara com a tag mais alta (e nao com a main), e a tag vai no compare"
+echo "assinatura ativa: compara com a tag ANOTADA mais alta (a leve e ignorada, e nao a main), e a tag vai no compare"
 raiz_nova
 ativar_assinatura
-define "{tags: {body: $(tags_json "v1.9.0 $(sha 9)" "v1.10.0 $(sha 10) commit" "v1.2.0 $(sha 11)" "v99 $(sha 12)" "v1.10.0-rc1 $(sha 13)" "vX.1.2 $(sha 14)" "v1.10.0 $(printf 'z%.0s' $(seq 1 40)) commit")},
+define "{tags: {body: $(tags_json "v1.9.0 $(sha 9)" "v1.10.0 $(sha 10)" "v1.11.0 $(sha 15) commit" "v1.2.0 $(sha 11)" "v99 $(sha 12)" "v1.10.0-rc1 $(sha 13)" "vX.1.2 $(sha 14)" "v1.12.0 $(printf 'z%.0s' $(seq 1 40))")},
          compare: {status: 200, body: $(comparacao ahead 1 "$NOVO|Versao assinada")}, raw: {\"VERSION\": {body: \"1.10.0\n\"}}}"
 roda
 igual "sai 0" 0 "$RC"
@@ -517,6 +517,7 @@ igual "disponivel" true "$(campo .disponivel)"
 tem "a consulta de tags foi feita" "/repos/DGatoM/DG-Claw/git/matching-refs/tags/v" "$(cat "$REQ")"
 tem "o compare leva a tag mais alta (numerica, nao de texto)" "/compare/$INSTALADO...v1.10.0?" "$(cat "$REQ")"
 nao_tem "nao compara com a main" "...main" "$(cat "$REQ")"
+nao_tem "tag leve de numero maior nao decide" "...v1.11.0" "$(cat "$REQ")"
 nao_tem "o recado nao afirma que a assinatura e valida" "assinatura valida" "$OUT$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
 tem "o log diz que comparou com a tag" "tag mais alta (v1.10.0)" "$(cat "$LOG")"
 

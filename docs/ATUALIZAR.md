@@ -95,8 +95,8 @@ pessoa, foge do padrão do projeto e merece desconfiança.
 
 ## Não mexa no clone antes do comando
 
-(O `install.sh` rodado direto num clone atrasado também atualiza a pasta antes de instalar, mas quem atualiza
-uma instalação que já existe é o `dgclaw atualizar`: ele marca o instalador para não repetir essa conferência.)
+(O `install.sh` rodado direto não troca a versão de um servidor que já tem o DG Claw: ele só indica
+`sudo dgclaw atualizar`.)
 
 Quando o dono pede só "atualiza", **não faça `git checkout`, `git pull` nem `git fetch` no clone antes**.
 O `dgclaw atualizar` baixa a versão nova sozinho. Se o clone for mudado à mão antes, o comando ainda

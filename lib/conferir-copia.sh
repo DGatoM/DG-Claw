@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
 # lib/conferir-copia.sh: o install.sh confere se a pasta onde esta e a versao mais nova antes de instalar.
 #
-# Carregado com `source` pelo install.sh (depois de lib/comum.sh e lib/assinatura.sh), nunca executado.
+# Carregado com `source` pelo install.sh (depois de lib/comum.sh), nunca executado.
 # shellcheck disable=SC2154,SC2034
 #
 # O problema: o install.sh instala o commit que a pasta tem. Uma pasta clonada ha semanas instalava uma
-# versao velha, e o painel oferecia a atualizacao logo em seguida. Aqui a pasta e atualizada antes (so
-# avanco, `merge --ff-only`) e o install.sh roda de novo a partir dela.
+# versao velha, e o painel oferecia a atualizacao logo em seguida.
 #
-# Regras que nao mudam:
-#   - So mexe na pasta quando ela e um clone do repositorio oficial, na branch main, sem alteracao
-#     nenhuma e sem commit proprio. Em qualquer outro caso nao altera nada e diz por que.
-#   - Sem rede, ou com o fetch falhando: avisa e segue com a copia como esta.
-#   - O git roda neutralizado (lib/assinatura.sh, _ass_git: sem config global, sem hooks, sem fsmonitor)
-#     e, quando o dono da pasta nao e root, como o dono (nao cria arquivo de root no clone nem roda
-#     filtro do clone como root).
-#   - Com a assinatura ativa nesta maquina ($DG_ETC/assinatura/ativada), nunca vai para a ponta da main:
-#     so para a tag assinada mais nova (assinatura_resolver). Falha de assinatura FALHA a instalacao.
-#   - Rodar o install.sh a mao continua sem conferir assinatura (como sempre foi) quando a conferencia
-#     e pulada; --sem-conferir-versao so pula esta conferencia, nao acrescenta poder nenhum.
+# O combinado (pequeno de proposito): a pasta so e AVANCADA (`merge --ff-only`) quando tudo isto vale:
+#   instalacao NOVA (sem DGCLAW_COMMIT nem DGCLAW_VERSAO no dgclaw.env), rodando como root, pasta e .git
+#   de root sem escrita de grupo ou de outros (e os pais tambem), sem a assinatura das versoes ligada nesta
+#   maquina, clone oficial, na main, sem alteracao e sem regra url.*.insteadOf.
+# Em qualquer outro caso nao toca na pasta: num clone oficial so pergunta ao GitHub (ls-remote, a partir de
+# fora do clone) se ha versao mais nova e diz o comando para obte-la; numa instalacao que ja existe, indica
+# `sudo dgclaw atualizar` (e ele quem escolhe a versao, com backup e, se ligada, a assinatura).
+# O fetch vai para uma referencia propria (refs/dgclaw/instalar-main), nunca para FETCH_HEAD.
 
 CC_URL_OFICIAL="https://github.com/DGatoM/DG-Claw.git"
-CC_CANAL="nao conferido"     # main | versoes assinadas | nao conferido
+CC_CANAL="nao conferido"     # main | nao conferido
 
 # A URL de onde a versao sai. O gancho de teste so vale com DGCLAW_RAIZ definida (raiz falsa).
 _cc_url() {
@@ -35,16 +31,16 @@ _cc_e_oficial() {
     [ -n "${DGCLAW_RAIZ:-}" ] && [ -n "${DGCLAW_URL_OFICIAL:-}" ] && [ "$1" = "$DGCLAW_URL_OFICIAL" ]
 }
 
-# _git: o que lib/assinatura.sh chama. Sempre o git neutralizado, no clone.
-_git() { _ass_git "$@"; }
+# _cc_git <argumentos>: git no clone, neutralizado (sem config global ou de sistema, sem hooks, sem fsmonitor).
+_cc_git() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+        git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
 
-# _cc_limite <comando...>: o comando (que chama o git) com prazo de 30 s.
-_cc_limite() {
-    local anterior=("${ASS_GIT_PREFIXO[@]}") rc=0
-    ASS_GIT_PREFIXO=(timeout 30 "${anterior[@]}")
-    "$@" || rc=$?
-    ASS_GIT_PREFIXO=("${anterior[@]}")
-    return "$rc"
+# _cc_ls_remote: o commit da main no GitHub, perguntado de FORA do clone (nada do clone e executado). Prazo de 30 s.
+_cc_ls_remote() {
+    ( cd / && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+        timeout 30 git ls-remote "$(_cc_url)" refs/heads/main </dev/null 2>/dev/null | cut -f1 | head -n 1 )
 }
 
 _cc_versao() {
@@ -56,183 +52,144 @@ _cc_versao() {
 # _cc_rotulo: "Versao X (commit abc1234)"
 _cc_rotulo() {
     local commit
-    commit="$(_ass_git rev-parse --short=7 HEAD 2>/dev/null)" || commit=""
+    commit="$(_cc_git rev-parse --short=7 HEAD 2>/dev/null)" || commit=""
     printf 'Versao %s%s' "$(_cc_versao)" "${commit:+ (commit $commit)}"
 }
 
-# _cc_pular <motivo> [o que fazer]: nao mexe na pasta; segue com ela como esta.
-_cc_pular() {
-    local rotulo=""
-    if _ass_git rev-parse --git-dir >/dev/null 2>&1; then rotulo=" $(_cc_rotulo)."; fi
-    info "nao conferi se esta pasta e a versao mais nova: $1.${2:+ $2}${rotulo}"
+# _cc_pasta_segura <pasta> <estrito>: dono root e sem escrita de grupo ou de outros. Nos pais (estrito=0) vale
+# tambem a pasta com o bit de colagem (como o /tmp): so o dono apaga ou renomeia o que esta dentro dela.
+_cc_pasta_segura() {
+    local modo
+    [ "$(stat -c %u "$1" 2>/dev/null)" = 0 ] || return 1
+    modo="$(stat -c %a "$1" 2>/dev/null)" || return 1
+    modo=$((8#$modo))
+    [ $((modo & 18)) -eq 0 ] && return 0
+    [ "$2" = 0 ] && [ $((modo & 512)) -ne 0 ]
+}
+
+# _cc_so_de_root: a pasta, o .git e todos os pais so podem ser mexidos por root.
+_cc_so_de_root() {
+    local dir
+    _cc_pasta_segura "$SCRIPT_DIR" 1 || return 1
+    _cc_pasta_segura "$SCRIPT_DIR/.git" 1 || return 1
+    dir="$(cd "$SCRIPT_DIR" && pwd -P)"
+    while [ "$dir" != / ]; do
+        dir="$(dirname "$dir")"
+        _cc_pasta_segura "$dir" 0 || return 1
+    done
     return 0
+}
+
+# _cc_informar <motivo>: nao toca na pasta; diz se ha versao mais nova e como obte-la.
+_cc_informar() {
+    local motivo="$1" remoto head prefixo=""
+    [ "$ENSAIO" != 1 ] || prefixo="[ensaio] "
+    remoto="$(_cc_ls_remote)" || remoto=""
+    head="$(_cc_git rev-parse HEAD 2>/dev/null)" || head=""
+    if [[ ! "$remoto" =~ ^[0-9a-f]{40}$ ]]; then
+        info "${prefixo}nao mexi na pasta ($motivo) e nao consegui perguntar ao GitHub se ha versao mais nova (sem internet?). $(_cc_rotulo)."
+    elif [ "$remoto" = "$head" ]; then
+        info "${prefixo}nao mexi na pasta ($motivo). $(_cc_rotulo), a mais nova da main."
+    else
+        info "${prefixo}nao mexi na pasta ($motivo). A main do GitHub esta em ${remoto:0:7} e esta pasta em ${head:0:7}. Para obter a versao mais nova: git -C $SCRIPT_DIR pull --ff-only (na branch main, sem alteracoes) e rode o instalador de novo. $(_cc_rotulo)."
+    fi
 }
 
 # conferir_copia <argumentos originais do install.sh>
 conferir_copia() {
-    local url head branch sha nome dono_uid top origem raiz_alt limpo onde runuser_bin
-    ATU_REPO="$SCRIPT_DIR"
+    local top origem onde pode=1 motivo=""
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
-    if [ "${DGCLAW_CHAMADO_PELO_ATUALIZAR:-}" = 1 ]; then _cc_pular "quem escolheu a versao foi o dgclaw atualizar"; return 0; fi
-    if [ "$ARG_SEM_CONFERIR_VERSAO" = 1 ]; then _cc_pular "voce pediu --sem-conferir-versao"; return 0; fi
-
-    # Dono da pasta: se nao e root, o git roda como ele.
-    ASS_GIT_PREFIXO=()
-    dono_uid="$(stat -c %u "$SCRIPT_DIR" 2>/dev/null)" || dono_uid=0
-    if [ "$(id -u)" = 0 ] && [ "$dono_uid" != 0 ]; then
-        nome="$(stat -c %U "$SCRIPT_DIR" 2>/dev/null)" || nome=""
-        # runuser fica em /usr/sbin, que nem sempre esta no PATH de quem rodou com sudo.
-        for runuser_bin in "$(command -v runuser 2>/dev/null)" /usr/sbin/runuser /sbin/runuser; do
-            [ -n "$runuser_bin" ] && [ -x "$runuser_bin" ] && break
-            runuser_bin=""
-        done
-        if [ -z "$nome" ] || [ "$nome" = UNKNOWN ] || [ -z "$runuser_bin" ]; then
-            aviso "a pasta $SCRIPT_DIR e de outro usuario (uid $dono_uid) e nao consegui rodar o git como ele (falta o runuser ou o nome do usuario); nao conferi se e a versao mais nova. Sigo com a copia como esta."
-            return 0
-        fi
-        ASS_GIT_PREFIXO=("$runuser_bin" -u "$nome" -- env HOME=/nonexistent)
+    if [ "$ARG_SEM_CONFERIR_VERSAO" = 1 ]; then
+        info "nao conferi se esta pasta e a versao mais nova: voce pediu --sem-conferir-versao."
+        return 0
     fi
 
-    top="$(_ass_git rev-parse --show-toplevel 2>/dev/null)" || top=""
+    top="$(_cc_git rev-parse --show-toplevel 2>/dev/null)" || top=""
     if [ -z "$top" ] || [ "$(cd "$top" 2>/dev/null && pwd -P)" != "$(cd "$SCRIPT_DIR" && pwd -P)" ]; then
-        _cc_pular "a pasta nao e um clone git inteiro (baixada em zip, ou dentro de outro repositorio)"
+        info "nao conferi se esta pasta e a versao mais nova: ela nao e um clone git inteiro (baixada em zip, ou dentro de outro repositorio)."
         return 0
     fi
 
     if [ -n "${DGCLAW_COPIA_CONFERIDA:-}" ]; then
-        head="$(_ass_git rev-parse HEAD 2>/dev/null)" || head=""
-        if [ "$head" = "$DGCLAW_COPIA_CONFERIDA" ]; then
-            CC_CANAL="${DGCLAW_CANAL_CONFERIDO:-main}"
-            info "$(_cc_rotulo), a mais nova do canal $CC_CANAL (conferida agora ha pouco)."
+        if [ "$(_cc_git rev-parse HEAD 2>/dev/null)" = "$DGCLAW_COPIA_CONFERIDA" ]; then
+            CC_CANAL=main
+            info "$(_cc_rotulo), a mais nova da main (conferida agora ha pouco)."
         else
-            aviso "a pasta mudou depois de eu atualizar (esperava ${DGCLAW_COPIA_CONFERIDA:0:7}, esta em ${head:0:7}); nao repito a conferencia para nao entrar em laco. Sigo com a copia como esta."
+            aviso "a pasta mudou depois de eu atualizar (nao esta mais no commit ${DGCLAW_COPIA_CONFERIDA:0:7}); nao repito a conferencia. Sigo com a copia como esta."
         fi
         return 0
     fi
 
-    origem="$(_ass_git config --get remote.origin.url 2>/dev/null)" || origem=""
+    origem="$(_cc_git config --get remote.origin.url 2>/dev/null)" || origem=""
     if ! _cc_e_oficial "$origem"; then
-        _cc_pular "o remoto origin ('${origem:-nenhum}') nao e o repositorio oficial (https://github.com/DGatoM/DG-Claw)"
+        info "nao conferi se esta pasta e a versao mais nova: o remoto origin dela nao e o repositorio oficial (https://github.com/DGatoM/DG-Claw). $(_cc_rotulo)."
         return 0
     fi
-    raiz_alt="$(_ass_git config --get-regexp '^url\..*\.(insteadof|pushinsteadof)$' 2>/dev/null)" || raiz_alt=""
-    if [ -n "$raiz_alt" ] || [ "$(_ass_git remote get-url origin 2>/dev/null)" != "$origem" ]; then
-        aviso "o clone tem uma regra url.*.insteadOf que troca o endereco do GitHub por outro; nao baixei nada dele. Se a regra e sua, apague-a (git config --local --unset-all ...) e rode de novo."
-        return 0
-    fi
-
-    branch="$(_ass_git symbolic-ref -q --short HEAD 2>/dev/null)" || branch=""
-    if [ "$branch" != main ]; then
-        if [ -n "$branch" ]; then onde="na branch $branch"; else onde="com a cabeca solta (sem branch)"; fi
-        _cc_pular "o clone esta $onde, nao na main" "Para instalar a versao mais nova: git switch main e rode de novo."
-        return 0
-    fi
-    if _ass_git show-ref --verify --quiet refs/heads/personalizacoes; then
-        _cc_pular "este clone tem a branch 'personalizacoes' (personalizacoes do programa); para atualizar sem perde-las use sudo dgclaw atualizar"
-        return 0
-    fi
-    limpo="$(_ass_git status --porcelain --untracked-files=no 2>/dev/null)" || limpo="?"
-    if [ -n "$limpo" ]; then
-        _cc_pular "ha arquivo do clone alterado (git status mostra qual)" "Guarde a mudanca (git stash) para instalar a versao mais nova."
+    if [ -n "$(_cc_git config --get-regexp '^url\..*\.(insteadof|pushinsteadof)$' 2>/dev/null)" ] || [ "$(_cc_git remote get-url origin 2>/dev/null)" != "$origem" ]; then
+        aviso "o clone tem uma regra url.*.insteadOf que troca o endereco do GitHub por outro; nao mexi na pasta nem consultei o GitHub. $(_cc_rotulo)."
         return 0
     fi
 
-    url="$(_cc_url)"
-    if [ "$ENSAIO" = 1 ]; then
-        sha="$(_cc_limite _ass_git ls-remote "$url" refs/heads/main 2>/dev/null | cut -f1 | head -n 1)" || sha=""
-        head="$(_ass_git rev-parse HEAD 2>/dev/null)" || head=""
-        if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            info "[ensaio] nao consegui perguntar ao GitHub qual e a versao mais nova (sem rede?). Numa instalacao de verdade eu avisaria e seguiria com a copia. $(_cc_rotulo)."
-        elif [ -e "$ASS_ATIVADA" ]; then
-            info "[ensaio] esta maquina so instala versao assinada: numa instalacao de verdade eu atualizaria a pasta para a tag assinada mais nova (a main esta em ${sha:0:7}). $(_cc_rotulo)."
-        elif [ "$sha" = "$head" ]; then
-            info "[ensaio] a pasta ja e a versao mais nova da main. $(_cc_rotulo)."
-        else
-            info "[ensaio] a main do GitHub esta em ${sha:0:7} e a pasta em ${head:0:7}: numa instalacao de verdade eu atualizaria a pasta (so avanco) e rodaria o instalador de novo. $(_cc_rotulo)."
-        fi
+    # Instalacao que ja existe: quem escolhe a versao e o dgclaw atualizar.
+    if [ -n "$(env_valor DGCLAW_COMMIT)" ] || [ -n "$(env_valor DGCLAW_VERSAO)" ]; then
+        info "este servidor ja tem o DG Claw instalado: para trocar de versao use sudo dgclaw atualizar (ele faz backup antes). Nao mexi na pasta. $(_cc_rotulo)."
         return 0
     fi
 
-    if [ -e "$ASS_ATIVADA" ] || [ -s "$ASS_ANCORA" ]; then
-        _cc_copia_assinada "$url" "$@"
+    if [ "$(id -u)" != 0 ]; then pode=0; motivo="o instalador nao esta rodando como root"
+    elif ! _cc_so_de_root; then pode=0; motivo="a pasta, o .git ou uma pasta acima dela nao e so de root (outro usuario poderia mexer)"
+    elif [ -e "$DG_ETC/assinatura/ativada" ] || [ -s "$DG_ETC/assinatura/allowed_signers" ]; then pode=0; motivo="esta maquina confere a assinatura das versoes, e quem escolhe a versao nela e o sudo dgclaw atualizar"
     else
-        _cc_copia_main "$url" "$@"
+        onde="$(_cc_git symbolic-ref -q --short HEAD 2>/dev/null)" || onde=""
+        if [ "$onde" != main ]; then pode=0; motivo="o clone nao esta na branch main"
+        elif [ -n "$(_cc_git status --porcelain --untracked-files=no 2>/dev/null || printf x)" ]; then pode=0; motivo="ha arquivo do clone alterado"
+        fi
     fi
+    if [ "$pode" = 0 ] || [ "$ENSAIO" = 1 ]; then
+        if [ "$pode" = 1 ]; then motivo="ensaio: nada e mudado"; fi
+        _cc_informar "$motivo"
+        return 0
+    fi
+    _cc_avancar "$@"
 }
 
-# _cc_reexecutar <commit> <canal> <argumentos originais>: a pasta mudou; roda o instalador novo, uma vez.
-_cc_reexecutar() {
-    local commit="$1" canal="$2"; shift 2
-    export DGCLAW_COPIA_CONFERIDA="$commit" DGCLAW_CANAL_CONFERIDO="$canal"
-    info "pasta atualizada. Rodando o instalador da versao nova."
-    exec bash "$SCRIPT_DIR/install.sh" "$@"
-}
-
-_cc_copia_main() {
-    local url="$1" sha head
-    shift
-    if ! _cc_limite _ass_git fetch --no-tags --no-recurse-submodules "$url" refs/heads/main </dev/null >/dev/null 2>&1; then
+# _cc_avancar <argumentos originais>: busca a main oficial numa referencia propria e avanca a pasta (so avanco).
+_cc_avancar() {
+    local sha head
+    if ! timeout 30 env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+            fetch --no-tags --no-recurse-submodules "$(_cc_url)" '+refs/heads/main:refs/dgclaw/instalar-main' </dev/null >/dev/null 2>&1; then
         aviso "nao consegui falar com o GitHub (sem internet, ou ele nao respondeu em 30 s); nao deu para conferir se esta pasta e a versao mais nova. Sigo com a copia como esta: $(_cc_rotulo)."
         return 0
     fi
-    sha="$(_ass_git rev-parse --verify -q 'FETCH_HEAD^{commit}' 2>/dev/null)" || sha=""
+    sha="$(_cc_git rev-parse --verify -q 'refs/dgclaw/instalar-main^{commit}' 2>/dev/null)" || sha=""
     if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
         aviso "o GitHub respondeu, mas o commit que veio nao e valido; nao mexi na pasta. Sigo com a copia como esta: $(_cc_rotulo)."
         return 0
     fi
-    head="$(_ass_git rev-parse HEAD)"
+    head="$(_cc_git rev-parse HEAD)"
     CC_CANAL=main
     if [ "$head" = "$sha" ]; then
-        info "$(_cc_rotulo), a mais nova do canal main."
+        info "$(_cc_rotulo), a mais nova da main."
         return 0
     fi
-    if ! _ass_git merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
+    if ! _cc_git merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
         CC_CANAL="nao conferido"
-        if _ass_git merge-base --is-ancestor "$sha" "$head" 2>/dev/null; then
-            _cc_pular "a main deste clone esta a frente da do GitHub (tem commits seus)"
-        else
-            _cc_pular "a main deste clone divergiu da do GitHub (tem commits seus que nao estao la)" "Guarde os seus commits em outra branch para instalar a versao mais nova."
-        fi
+        info "nao mexi na pasta: a main deste clone tem commits que a do GitHub nao tem (ou divergiu). $(_cc_rotulo)."
         return 0
     fi
     info "a pasta esta atrasada (${head:0:7}); a versao mais nova da main e ${sha:0:7}. Atualizando a pasta (so avanco, nada seu e apagado)."
-    if ! _ass_git merge --ff-only "$sha" </dev/null >/dev/null 2>&1; then
+    if ! _cc_git merge --ff-only --no-overwrite-ignore "$sha" </dev/null >/dev/null 2>&1; then
         CC_CANAL="nao conferido"
-        aviso "nao consegui avancar a pasta (algum arquivo seu que nao esta no git atrapalha). Nao mexi em nada. Sigo com a copia como esta: $(_cc_rotulo)."
+        aviso "nao consegui avancar a pasta (algum arquivo seu, mesmo ignorado pelo git, atrapalha). Nao mexi em nada. Sigo com a copia como esta: $(_cc_rotulo)."
         return 0
     fi
-    if [ "$(_ass_git rev-parse HEAD)" != "$sha" ]; then
+    if [ "$(_cc_git rev-parse HEAD)" != "$sha" ]; then
         CC_CANAL="nao conferido"
         aviso "depois de avancar, a pasta nao ficou no commit ${sha:0:7}; sigo com ela como esta: $(_cc_rotulo)."
         return 0
     fi
-    info "$(_cc_rotulo), a mais nova do canal main."
-    _cc_reexecutar "$sha" main "$@"
-}
-
-# Com a assinatura ativa a pasta so vai para a tag assinada mais nova, e so depois de conferida.
-_cc_copia_assinada() {
-    local url="$1" antes
-    shift
-    if ! _cc_limite _ass_git ls-remote --exit-code "$url" refs/heads/main </dev/null >/dev/null 2>&1; then
-        aviso "nao consegui falar com o GitHub (sem internet, ou ele nao respondeu em 30 s); nao deu para conferir se ha versao assinada mais nova. Sigo com a copia como esta: $(_cc_rotulo)."
-        return 0
-    fi
-    antes="$(_ass_git rev-parse HEAD)"
-    _cc_limite assinatura_resolver ""
-    if [ "$ASS_DESTINO" != "$antes" ]; then
-        _ass_git merge-base --is-ancestor "$antes" "$ASS_DESTINO" 2>/dev/null \
-            || falha "a pasta ($SCRIPT_DIR) esta em ${antes:0:10}, que nao e anterior a versao assinada ${ATU_ASSINATURA_TAG} (${ASS_DESTINO:0:10}); nao consigo avancar so com acrescimo." \
-                     "esta maquina so instala versao assinada. Deixe a pasta numa versao oficial (git fetch --tags && git checkout ${ATU_ASSINATURA_TAG}) ou use: sudo dgclaw atualizar. Nada foi mudado."
-        assinatura_reconferir
-        _ass_git merge --ff-only "$ASS_DESTINO" </dev/null >/dev/null 2>&1 \
-            || falha "nao consegui avancar a pasta ($SCRIPT_DIR) para a versao assinada ${ATU_ASSINATURA_TAG}." \
-                     "veja o que atrapalha: git -C $SCRIPT_DIR status. Nada foi instalado."
-    fi
-    assinatura_exigir_head
-    CC_CANAL="versoes assinadas"
-    info "$(_cc_rotulo), a mais nova do canal de versoes assinadas${ATU_ASSINATURA_TAG:+ ($ATU_ASSINATURA_TAG)}."
-    [ "$ASS_DESTINO" != "$antes" ] || return 0
-    assinatura_limpar
-    _cc_reexecutar "$ASS_DESTINO" "versoes assinadas" "$@"
+    info "$(_cc_rotulo), a mais nova da main. Pasta atualizada: rodando o instalador da versao nova."
+    export DGCLAW_COPIA_CONFERIDA="$sha"
+    exec bash "$SCRIPT_DIR/install.sh" "$@"
 }
