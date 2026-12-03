@@ -4,14 +4,15 @@
    O painel é um processo dentro do container do agente e o JavaScript dele não é confiável. Por isso ele nunca roda
    aqui: roda num iframe sandbox sem allow-same-origin (origem opaca, sem cookie), servido por /pv/<token>/... (o token do
    endereço só lê página e arquivo). A API do painel exige também um segredo de 5 minutos, que esta página renova e entrega
-   ao iframe por postMessage; o que mexe no servidor (cofre, provedor, reinício) só passa com a confirmação do dono, num
+   ao iframe por um MessagePort aberto com o documento inicial do painel (criarCanal), fechado em qualquer navegação do
+   iframe para outra página; o que mexe no servidor (cofre, provedor, reinício) só passa com a confirmação do dono, num
    diálogo desta página. Ela monta a casca (cabeçalho e menu), pede as credenciais ao Web e conversa com o iframe.
 
    TUDO que chega do iframe é dado não confiável: só vale se vier da janela dele, com tipo da lista branca, tamanho
    limitado e campos validados; texto entra na tela por textContent e nunca como HTML. O iframe escolhe só o NOME de um
    destino da lista fechada (urlDoDestino monta o endereço aqui) e só o método e o caminho de uma operação da lista fechada
-   (painel-operacoes.js); o texto do diálogo é montado aqui. As funções puras (triagem, urlDoDestino, textoDaConfirmacao,
-   devePedirUso, sandboxSeguro) ficam fora do DOM e têm teste em web/test/painel-moldura.test.js. */
+   (painel-operacoes.js), mais os efeitos dela (chave, reinício, modo, provedor) em formato fechado; o texto do diálogo é
+   montado aqui. As funções puras (triagem, urlDoDestino, textoDaConfirmacao, devePedirUso, sandboxSeguro, criarCanal) ficam fora do DOM e têm teste em web/test/painel-moldura.test.js. */
 (function (raiz, fabrica) {
   const m = fabrica(raiz);
   if (typeof module === 'object' && module.exports) module.exports = m;
@@ -23,7 +24,7 @@
   const RX_ID = /^[A-Za-z0-9_-]{1,40}$/;
   const RX_PAGINA_MANUAL = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}$/;
   const METODOS_ESCRITA = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-  const TIPOS = new Set(['pronto', 'ativa', 'extras', 'tutorial-menu', 'ir', 'expirou', 'credencial', 'confirmar']);
+  const TIPOS = new Set(['pronto', 'ativa', 'extras', 'tutorial-menu', 'ir', 'expirou', 'confirmar']);
   // O texto de cada operação de host vem da lista fechada de painel-operacoes.js (a mesma que o servidor usa para pedir a confirmação).
   const OPERACOES_TEXTO = OPS.OPERACOES;
 
@@ -59,7 +60,8 @@
 
   /**
    * Valida o pedido de confirmação vindo do iframe: id curto, método de escrita, caminho do painel (/api/..., sem query, sem
-   * caractere de controle) e que seja de verdade uma operação da lista fechada. Devolve { id, metodo, caminho, operacao } ou null.
+   * caractere de controle), que seja de verdade uma operação da lista fechada e que os efeitos estejam em formato fechado.
+   * Devolve { id, metodo, caminho, operacao, efeitos } ou null.
    */
   function validaConfirmacao(d) {
     if (!d || typeof d.id !== 'string' || !RX_ID.test(d.id)) return null;
@@ -69,11 +71,13 @@
     if (typeof caminho !== 'string' || caminho.length > 200 || !caminho.startsWith('/api/')) return null;
     if (/[?#\\\x00-\x1f\x7f]/.test(caminho) || /(?:^|\/)\.\.?(?:\/|$)/.test(caminho)) return null;
     const operacao = OPS.classificar(metodo, caminho);
-    return operacao ? { id: d.id, metodo, caminho, operacao } : null;
+    if (!operacao) return null;
+    const efeitos = OPS.validaEfeitos(operacao, d.efeitos);
+    return efeitos ? { id: d.id, metodo, caminho, operacao, efeitos } : null;
   }
 
   /** O texto do diálogo: só a lista fechada, o nome do agente e o caminho. Nada de HTML nem de texto do iframe. */
-  function textoDaConfirmacao(nomeDoAgente, operacao, metodo, caminho) {
+  function textoDaConfirmacao(nomeDoAgente, operacao, metodo, caminho, efeitos) {
     const descricao = Object.prototype.hasOwnProperty.call(OPERACOES_TEXTO, operacao) ? OPERACOES_TEXTO[operacao] : null;
     if (!descricao) return null;
     const limpo = (v, max) => String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
@@ -82,6 +86,7 @@
       titulo: 'Confirmar uma operação no servidor',
       frase: 'O painel de ' + nome + ' quer ' + descricao + '. Isso mexe no servidor, fora do painel.',
       detalhe: limpo(metodo, 8) + ' ' + limpo(caminho, 200),
+      efeitos: OPS.descreveEfeitos(operacao, efeitos),
       aviso: 'Só confirme se foi você quem acabou de pedir isso na tela do painel.',
     };
   }
@@ -95,6 +100,34 @@
   function sandboxSeguro(valor) {
     if (typeof valor !== 'string' || !valor.trim()) return false;
     return !/\ballow-same-origin\b|\ballow-top-navigation/i.test(valor);
+  }
+
+  /**
+   * O canal da credencial: um MessagePort aberto com o PRIMEIRO documento que o iframe carrega depois de uma abertura
+   * autorizada (abertura() é chamada quando a moldura põe o endereço novo no iframe). `window.postMessage` para o iframe vai a
+   * QUALQUER página que esteja nele, e um link do painel pode trocar o documento por uma página externa; o port, não.
+   * `aoNavegar()` (o iframe carregou algo que a moldura não pôs) fecha o canal e só uma nova abertura() o reabre.
+   * `deps`: novoCanal() devolve { port1, port2 }; passaPorta(port2) entrega a outra ponta ao documento; aoMensagem(dados) recebe do port.
+   */
+  function criarCanal(deps) {
+    let porta = null;
+    let aguardando = false;
+    const fecha = () => { if (porta) { porta.onmessage = null; try { porta.close(); } catch (_) { /* já fechado */ } porta = null; } };
+    return {
+      abertura() { fecha(); aguardando = true; },
+      aoPronto() {
+        if (!aguardando) return false;
+        aguardando = false;
+        const c = deps.novoCanal();
+        porta = c.port1;
+        porta.onmessage = (ev) => deps.aoMensagem(ev.data);
+        deps.passaPorta(c.port2);
+        return true;
+      },
+      aoNavegar() { aguardando = false; fecha(); },
+      entrega(msg) { if (!porta) return false; porta.postMessage(msg); return true; },
+      aberto() { return porta !== null; },
+    };
   }
 
   const texto = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
@@ -138,14 +171,14 @@
       case 'confirmar': {
         const c = validaConfirmacao(d);
         if (!c) return recusa('o pedido de confirmação não é de uma operação da lista fechada');
-        return { tipo: 'confirmar', id: c.id, metodo: c.metodo, caminho: c.caminho, operacao: c.operacao };
+        return { tipo: 'confirmar', id: c.id, metodo: c.metodo, caminho: c.caminho, operacao: c.operacao, efeitos: c.efeitos };
       }
       default:
         return { tipo: d.tipo };
     }
   }
 
-  if (!raiz.document) return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, RX_CHAVE, OPERACOES_TEXTO, DESTINOS };
+  if (!raiz.document) return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, criarCanal, RX_CHAVE, OPERACOES_TEXTO, DESTINOS };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = (id) => document.getElementById(id);
@@ -160,6 +193,12 @@
   let apiAtual = null;     // o segredo de API (5 min): só em memória, só para o iframe
   let renovando = null;
   let dialogoAberto = false;
+  let cargasEsperadas = 0; // loads do iframe que a própria moldura provocou (endereço do painel, ou about:blank ao expulsar uma página)
+  const canal = criarCanal({
+    novoCanal: () => new MessageChannel(),
+    passaPorta: (p) => { if (quadro.contentWindow) quadro.contentWindow.postMessage({ dgclaw: 1, tipo: 'canal' }, '*', [p]); },
+    aoMensagem: (d) => { if (d && d.dgclaw === 1 && d.tipo === 'credencial') renovaApi(); },
+  });
 
   function mostraErro(motivo) {
     erro.textContent = motivo;
@@ -188,15 +227,30 @@
 
   async function abre() {
     try {
-      quadro.src = await enderecoDoPainel();
+      const endereco = await enderecoDoPainel();
+      canal.abertura();
+      cargasEsperadas++;
+      quadro.src = endereco;
     } catch (e) {
       console.error('painel: não consegui abrir o painel de ' + slug + ': ' + e.message);
       mostraErro('Não consegui abrir o painel deste agente: ' + e.message + '. Recarregue a página; se repetir, avise quem instalou o DG Claw.');
     }
   }
 
+  /** Só o que não é segredo (tema, aba, tutorial) vai por postMessage; credencial e bilhete vão pelo canal. */
   function paraOIframe(msg) {
     if (quadro.contentWindow) quadro.contentWindow.postMessage(Object.assign({ dgclaw: 1 }, msg), '*');
+  }
+
+  /** O iframe carregou uma página que a moldura não pôs (um link do painel a trocou): fecha o canal, tira a página de lá e reabre o painel com token novo. */
+  function aoCarregarIframe() {
+    if (cargasEsperadas > 0) { cargasEsperadas--; return; }
+    console.warn('painel: o iframe saiu do painel para outra página; fechei o canal da credencial e vou reabrir o painel com acesso novo.');
+    canal.aoNavegar();
+    apiAtual = null;
+    cargasEsperadas++;
+    quadro.src = 'about:blank';
+    abre();
   }
 
   /** Renova o segredo de API (sem recarregar o iframe) e o entrega. Uma renovação por vez. */
@@ -204,7 +258,7 @@
     if (renovando) return renovando;
     renovando = pedeCredenciais().then((d) => {
       apiAtual = d.api;
-      paraOIframe({ tipo: 'credencial', api: apiAtual });
+      canal.entrega({ tipo: 'credencial', api: apiAtual });
     }).catch((e) => {
       console.warn('painel: não consegui renovar o segredo de API do painel (' + e.message + '). As chamadas do painel vão falhar com 401 até a próxima tentativa.');
     }).finally(() => { renovando = null; });
@@ -227,7 +281,7 @@
   function confirmarOperacao(pedido) {
     return new Promise((resolve, reject) => {
       if (dialogoAberto) { reject(new Error('Já há uma confirmação aberta. Responda a ela primeiro e tente de novo.')); return; }
-      const t = textoDaConfirmacao(nomeDoAgente(), pedido.operacao, pedido.metodo, pedido.caminho);
+      const t = textoDaConfirmacao(nomeDoAgente(), pedido.operacao, pedido.metodo, pedido.caminho, pedido.efeitos);
       if (!t) { reject(new Error('Operação desconhecida.')); return; }
       dialogoAberto = true;
       const fundo = document.createElement('div');
@@ -248,7 +302,7 @@
       barra.append(cancela, confirma);
       const msg = el('p', 'pmMsg', '', 'pm-msg');
       msg.setAttribute('role', 'status');
-      caixa.append(el('h2', 'pmTitulo', t.titulo), el('p', 'pmFrase', t.frase), el('code', null, t.detalhe, 'pm-detalhe'), el('p', null, t.aviso, 'pm-aviso'), msg, barra);
+      caixa.append(el('h2', 'pmTitulo', t.titulo), el('p', 'pmFrase', t.frase), el('code', null, t.detalhe, 'pm-detalhe'), ...t.efeitos.map((linha) => el('p', null, linha, 'pm-efeito')), el('p', null, t.aviso, 'pm-aviso'), msg, barra);
       fundo.appendChild(caixa);
       const voltarFoco = document.activeElement;
       let fim = false;
@@ -269,7 +323,7 @@
         confirma.disabled = true; cancela.disabled = true; msg.textContent = 'Pedindo a confirmação ao servidor...';
         fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/painel-confirmacao', {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ metodo: pedido.metodo, caminho: pedido.caminho }),
+          body: JSON.stringify({ metodo: pedido.metodo, caminho: pedido.caminho, efeitos: pedido.efeitos }),
         }).then(async (r) => {
           const d = await r.json().catch(() => null);
           if (!r.ok || !d || typeof d.bilhete !== 'string') throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
@@ -290,13 +344,14 @@
       case 'pronto':
         jaRenovou = false;
         if (tema) paraOIframe({ tipo: 'tema', valor: tema });
-        if (apiAtual) paraOIframe({ tipo: 'credencial', api: apiAtual });
+        // Só o documento inicial de cada abertura ganha o canal; um 'pronto' de página que entrou depois é ignorado.
+        if (canal.aoPronto() && apiAtual) canal.entrega({ tipo: 'credencial', api: apiAtual });
         break;
-      case 'credencial': renovaApi(); break;
       case 'confirmar':
+        if (!canal.aberto()) { console.warn('painel: ignorei um pedido de confirmação porque o canal do painel não está aberto.'); break; }
         confirmarOperacao(msg).then(
-          (bilhete) => paraOIframe({ tipo: 'confirmacao', id: msg.id, bilhete }),
-          (e) => paraOIframe({ tipo: 'confirmacao', id: msg.id, erro: e.message }),
+          (bilhete) => canal.entrega({ tipo: 'confirmacao', id: msg.id, bilhete }),
+          (e) => canal.entrega({ tipo: 'confirmacao', id: msg.id, erro: e.message }),
         );
         break;
       case 'ativa':
@@ -354,6 +409,7 @@
     }
     try { const t = localStorage.getItem('dgclaw-tema'); if (t === 'claro' || t === 'escuro') tema = t; } catch (_) { /* sem armazenamento: o painel segue o tema do sistema */ }
     window.addEventListener('message', aoReceber);
+    quadro.addEventListener('load', aoCarregarIframe);
     window.addEventListener('hashchange', () => { const chave = abaDaUrl(); if (chave) paraOIframe({ tipo: 'aba', chave }); });
     // O segredo de API vale 5 minutos: renova a cada 4 com a aba visível, e já ao voltar a ficar visível.
     setInterval(() => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); }, RENOVA_API_MS);
@@ -364,5 +420,5 @@
   }
 
   inicia();
-  return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro };
+  return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, criarCanal };
 });

@@ -3,14 +3,16 @@
 // interface que o app.js usa (monta, ativa, extras, tutorialMenu) e repassa tudo à moldura por postMessage.
 //
 // Também é a ponte da credencial da API. O endereço do painel (/pv/<token>/) só lê página e arquivo; para chamar a API
-// o painel precisa do segredo de 5 minutos que a moldura entrega aqui por postMessage. Ele fica SÓ em memória: este arquivo
+// o painel precisa do segredo de 5 minutos que a moldura entrega aqui por um MessagePort: ao carregar, este arquivo avisa
+// 'pronto' e a moldura responde com uma mensagem 'canal' que traz o port (a credencial e as confirmações só andam por ele,
+// nunca por window.postMessage, que iria a qualquer página que um link tivesse posto no iframe). Ele fica SÓ em memória: este arquivo
 // embrulha window.fetch para as URLs sob BASE + '/api/', espera a credencial, acrescenta o cabeçalho X-DGClaw-Painel e, se o
 // Web responder 401 painel_credencial, pede outra e tenta uma vez. Se o Web responder 428 "confirmar" (cofre, provedor,
 // reinício), pede à moldura o diálogo de confirmação do dono e repete o pedido com o bilhete de uso único. Imagem, áudio,
 // vídeo e PDF não mandam cabeçalho: viram blob (fetch com a credencial) e o objectURL é revogado quando o elemento sai.
 //
 // Só dados sem segredo saem daqui: a chave da aba, o título, a lista de itens extras, o NOME de um destino da lista fechada e,
-// para a confirmação, o método e o caminho do pedido. A moldura trata tudo como não confiável e só responde a mensagens
+// para a confirmação, o método, o caminho e os efeitos do pedido (nome da chave, se reinicia, modo, provedor), nunca o valor. A moldura trata tudo como não confiável e só responde a mensagens
 // vindas deste iframe. Este arquivo precisa carregar ANTES dos outros scripts do painel (index.html).
 (function () {
   'use strict';
@@ -19,6 +21,7 @@
   const ESPERA_CONFIRMACAO_MS = 5 * 60 * 1000;
   let aoTutorial = null;
   let credencial = null;                 // o segredo de API: só em memória
+  let porta = null;                      // o MessagePort da moldura (credencial e confirmações)
   let aguardandoCredencial = [];         // { res, rej, timer }
   const confirmacoes = new Map();        // id -> { res, rej, timer }
   let seqConfirmacao = 0;
@@ -89,7 +92,7 @@
   /** Descarta a credencial atual e pede outra à moldura (ela responde por mensagem 'credencial'). */
   function renovaCredencial() {
     credencial = null;
-    envia({ tipo: 'credencial' });
+    if (porta) porta.postMessage({ dgclaw: 1, tipo: 'credencial' });
     return esperaCredencial();
   }
 
@@ -99,12 +102,26 @@
 
   const ehCodigo = (r, codigo) => r.clone().json().then((j) => !!j && j.codigo === codigo, () => false);
 
-  function pedeConfirmacao(metodo, caminho) {
+  const CAMPOS_DOS_EFEITOS = ['envName', 'aplicar', 'provedor', 'auth', 'modo'];
+
+  /** Do pedido real, só os campos que o dono confirma (a moldura descarta os que a operação não usa). O valor da chave não sai daqui. */
+  function efeitosDoPedido(alvo, corpo) {
+    const ef = {};
+    try {
+      const b = JSON.parse(corpo);
+      if (b && typeof b === 'object') for (const c of CAMPOS_DOS_EFEITOS) if (c in b) ef[c] = b[c];
+    } catch (_) { /* sem corpo JSON: só a query conta */ }
+    const q = alvo.searchParams.get('envName');
+    if (q !== null) ef.envName = q;
+    return ef;
+  }
+
+  function pedeConfirmacao(metodo, caminho, efeitos) {
     return new Promise((res, rej) => {
       const id = 'c' + (++seqConfirmacao) + '-' + Math.random().toString(36).slice(2, 8);
       const timer = setTimeout(() => { confirmacoes.delete(id); rej(new Error('A confirmação não foi respondida a tempo. Nada foi feito.')); }, ESPERA_CONFIRMACAO_MS);
       confirmacoes.set(id, { res, rej, timer });
-      envia({ tipo: 'confirmar', id, metodo: texto(metodo, 8).toUpperCase(), caminho: texto(caminho, 200) });
+      envia({ tipo: 'confirmar', id, metodo: texto(metodo, 8).toUpperCase(), caminho: texto(caminho, 200), efeitos });
     });
   }
 
@@ -124,7 +141,9 @@
     if (r.status === 401 && await ehCodigo(r, 'painel_credencial')) { cred = await renovaCredencial(); r = await tenta(cred); }
     if (r.status === 428 && await ehCodigo(r, 'confirmar')) {
       let bilhete;
-      try { bilhete = await pedeConfirmacao(metodo, caminho); } catch (e) { return respostaDeErro(403, e.message, 'cancelado'); }
+      let corpo = '';
+      try { corpo = typeof (init && init.body) === 'string' ? init.body : (molde ? await molde.clone().text() : ''); } catch (_) { /* corpo ilegível: segue sem efeitos de corpo */ }
+      try { bilhete = await pedeConfirmacao(metodo, caminho, efeitosDoPedido(alvo, corpo)); } catch (e) { return respostaDeErro(403, e.message, 'cancelado'); }
       r = await tenta(cred, bilhete);
       if (r.status === 401 && await ehCodigo(r, 'painel_credencial')) { cred = await renovaCredencial(); r = await tenta(cred, bilhete); }
     }
@@ -229,25 +248,34 @@
     }
   });
 
-  // O que a moldura manda de volta: só vale se vier da janela de cima.
-  window.addEventListener('message', (ev) => {
-    if (ev.source !== pai) return;
+  // O que chega pelo port da moldura: a credencial e a resposta das confirmações.
+  function aoReceberDoPort(ev) {
     const m = ev.data;
     if (!m || m.dgclaw !== 1) return;
-    if (m.tipo === 'aba' && typeof m.chave === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(m.chave)) {
-      // O app.js já ouve o hashchange e abre a aba.
-      location.hash = '#aba=' + m.chave;
-    } else if (m.tipo === 'tutorial') {
-      if (aoTutorial) aoTutorial(); else window.DGCasca.tutorialMenu();
-    } else if (m.tipo === 'tema' && (m.valor === 'claro' || m.valor === 'escuro')) {
-      document.documentElement.dataset.tema = m.valor;
-    } else if (m.tipo === 'credencial' && typeof m.api === 'string' && m.api.length > 20 && m.api.length <= 400) {
+    if (m.tipo === 'credencial' && typeof m.api === 'string' && m.api.length > 20 && m.api.length <= 400) {
       credencial = m.api;
       const fila = aguardandoCredencial; aguardandoCredencial = [];
       for (const e of fila) { clearTimeout(e.timer); e.res(credencial); }
     } else if (m.tipo === 'confirmacao' && typeof m.id === 'string' && confirmacoes.has(m.id)) {
       const e = confirmacoes.get(m.id); confirmacoes.delete(m.id); clearTimeout(e.timer);
       if (typeof m.bilhete === 'string' && m.bilhete) e.res(m.bilhete); else e.rej(new Error(typeof m.erro === 'string' && m.erro ? m.erro.slice(0, 300) : 'A operação não foi confirmada. Nada foi feito.'));
+    }
+  }
+
+  // O que a moldura manda pela janela (sem segredo): só vale se vier da janela de cima. A única mensagem com port é o 'canal', aceito uma vez.
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== pai) return;
+    const m = ev.data;
+    if (!m || m.dgclaw !== 1) return;
+    if (m.tipo === 'canal') {
+      if (!porta && ev.ports && ev.ports[0]) { porta = ev.ports[0]; porta.onmessage = aoReceberDoPort; }
+    } else if (m.tipo === 'aba' && typeof m.chave === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(m.chave)) {
+      // O app.js já ouve o hashchange e abre a aba.
+      location.hash = '#aba=' + m.chave;
+    } else if (m.tipo === 'tutorial') {
+      if (aoTutorial) aoTutorial(); else window.DGCasca.tutorialMenu();
+    } else if (m.tipo === 'tema' && (m.valor === 'claro' || m.valor === 'escuro')) {
+      document.documentElement.dataset.tema = m.valor;
     }
   });
 

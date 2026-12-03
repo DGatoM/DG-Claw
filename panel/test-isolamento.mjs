@@ -129,7 +129,14 @@ function montaAmbiente(comPai, fetchFalso) {
   janela.parent = comPai ? pai : janela;
   const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON, URL, Headers, Response, setTimeout, clearTimeout, Math });
   vm.runInContext(fs.readFileSync(path.join(AQUI, 'public/js/casca-ponte.js'), 'utf8'), ctx);
-  return { janela, enviadas, ouvintes, docOuvintes, pai, loc, recebe: (dados, fonte) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: dados }) };
+  // O port que a moldura entrega ao documento inicial: a credencial e as confirmações só chegam (e os pedidos só saem) por ele.
+  const porta = { onmessage: null, enviadas: [], postMessage(m) { this.enviadas.push(m); } };
+  return {
+    janela, enviadas, ouvintes, docOuvintes, pai, loc, porta,
+    recebe: (dados, fonte, portas) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: dados, ports: portas || [] }),
+    abreCanal: (fonte) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: { dgclaw: 1, tipo: 'canal' }, ports: [porta] }),
+    doPort: (dados) => porta.onmessage({ data: dados }),
+  };
 }
 {
   const a = montaAmbiente(true);
@@ -190,6 +197,8 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   const fetchFalso = async (entrada, init) => { chamadas.push({ url: String(entrada), init: init || {}, h: new Headers((init && init.headers) || undefined) }); return respostas.length ? respostas.shift() : json(200, { ok: true }); };
   const a = montaAmbiente(true, fetchFalso);
   const f = a.janela.fetch;
+  a.abreCanal({ outra: 1 });
+  ok(a.porta.onmessage === null, 'o port que vem de outra janela é ignorado');
   ok(f !== fetchFalso, 'window.fetch foi embrulhado');
   // fora da API: passa direto, sem cabeçalho e sem esperar a credencial
   await f(`${BASE_API}/js/app.js`);
@@ -201,10 +210,13 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   const p1 = f(`${BASE_API}/api/estado`);
   await new Promise((r) => setTimeout(r, 20));
   ok(chamadas.length === 0, 'sem credencial a chamada espera (não vai sem o cabeçalho)');
-  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A }, { outra: 1 });
-  await new Promise((r) => setTimeout(r, 10));
-  ok(chamadas.length === 0, 'credencial de outra janela é ignorada');
   a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
+  await new Promise((r) => setTimeout(r, 10));
+  ok(chamadas.length === 0, 'credencial por window.postMessage (de qualquer janela, até a de cima) não vale: só pelo port');
+  a.abreCanal();
+  a.abreCanal();
+  ok(typeof a.porta.onmessage === 'function', 'o port da janela de cima é aceito');
+  a.doPort({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
   await p1;
   ok(chamadas.length === 1 && chamadas[0].h.get('x-dgclaw-painel') === CRED_A, 'a chamada sai com o X-DGClaw-Painel');
   await f(new URL(`${ORIGEM_WEB}${BASE_API}/api/outra`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -214,15 +226,15 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   respostas = [json(401, { ok: false, codigo: 'painel_credencial' }), json(200, { ok: true, segunda: true })];
   const p2 = f(`${BASE_API}/api/estado`);
   await new Promise((r) => setTimeout(r, 20));
-  ok(a.enviadas.length === enviadasAntes + 1 && a.enviadas.at(-1).m.tipo === 'credencial', 'em 401 painel_credencial pede credencial nova à moldura');
-  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_B });
+  ok(a.enviadas.length === enviadasAntes && a.porta.enviadas.at(-1).tipo === 'credencial', 'em 401 painel_credencial pede credencial nova à moldura, pelo port e não pela janela');
+  a.doPort({ dgclaw: 1, tipo: 'credencial', api: CRED_B });
   const r2 = await p2;
   ok(chamadas.length === 2 && chamadas[1].h.get('x-dgclaw-painel') === CRED_B && (await r2.json()).segunda === true, 'repete uma vez com a credencial nova');
   respostas = [json(401, { ok: false, codigo: 'painel_credencial' }), json(401, { ok: false, codigo: 'painel_credencial' }), json(200, { nao: 'devia' })];
   chamadas.length = 0;
   const p3 = f(`${BASE_API}/api/estado`);
   await new Promise((r) => setTimeout(r, 20));
-  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
+  a.doPort({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
   const r3 = await p3;
   ok(chamadas.length === 2 && r3.status === 401, 'só tenta uma vez: o segundo 401 volta para quem chamou');
   respostas = [json(401, { ok: false, erro: 'outro motivo' })];
@@ -231,23 +243,26 @@ console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que 
   // 428: pede confirmação à moldura, com método e caminho, e repete com o bilhete
   chamadas.length = 0;
   respostas = [json(428, { ok: false, codigo: 'confirmar', operacao: 'cofre-aplicar' }), json(200, { ok: true, confirmado: true })];
-  const p4 = f(`${BASE_API}/api/cofre/aplicar`, { method: 'POST', body: '{}' });
+  const p4 = f(`${BASE_API}/api/cofre`, { method: 'POST', body: JSON.stringify({ envName: 'chave_api_key', valor: 'valor-que-nao-sai-daqui', aplicar: true, provedor: 'outro', extra: 1 }) });
   await new Promise((r) => setTimeout(r, 20));
   const pedido = a.enviadas.at(-1).m;
-  ok(pedido.tipo === 'confirmar' && pedido.metodo === 'POST' && pedido.caminho === '/api/cofre/aplicar' && /^[A-Za-z0-9_-]+$/.test(pedido.id), 'em 428 manda à moldura {tipo:confirmar, id, metodo, caminho}');
-  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: 'outro-id', bilhete: 'x'.repeat(30) });
-  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' }, { outra: 1 });
-  await new Promise((r) => setTimeout(r, 10));
-  ok(chamadas.length === 1, 'confirmação de outro id ou de outra janela é ignorada');
+  ok(pedido.tipo === 'confirmar' && pedido.metodo === 'POST' && pedido.caminho === '/api/cofre' && /^[A-Za-z0-9_-]+$/.test(pedido.id), 'em 428 manda à moldura {tipo:confirmar, id, metodo, caminho, efeitos}');
+  ok(JSON.stringify(pedido.efeitos) === JSON.stringify({ envName: 'chave_api_key', aplicar: true, provedor: 'outro' }), 'os efeitos saem do pedido real: a chave, se reinicia e o provedor, sem o valor secreto');
+  ok(!JSON.stringify(a.enviadas).includes('valor-que-nao-sai-daqui'), 'o valor da chave não sai do painel para a moldura');
+  a.doPort({ dgclaw: 1, tipo: 'confirmacao', id: 'outro-id', bilhete: 'x'.repeat(30) });
   a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' });
+  await new Promise((r) => setTimeout(r, 10));
+  ok(chamadas.length === 1, 'confirmação de outro id, ou que não veio pelo port, é ignorada');
+  a.doPort({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' });
   const r4 = await p4;
   ok(chamadas.length === 2 && chamadas[1].h.get('x-dgclaw-confirmacao') === 'bilhete-de-uso-unico-123456' && chamadas[1].h.get('x-dgclaw-painel') === CRED_A && (await r4.json()).confirmado, 'repete com o bilhete no X-DGClaw-Confirmacao');
   // cancelar devolve erro (403 com o motivo), sem repetir
   chamadas.length = 0;
   respostas = [json(428, { ok: false, codigo: 'confirmar' })];
-  const p5 = f(`${BASE_API}/api/cofre`, { method: 'DELETE' });
+  const p5 = f(`${BASE_API}/api/cofre?envName=OUTRA_API_KEY`, { method: 'DELETE' });
   await new Promise((r) => setTimeout(r, 20));
-  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: a.enviadas.at(-1).m.id, erro: 'Você cancelou a operação. Nada foi feito.' });
+  ok(a.enviadas.at(-1).m.efeitos.envName === 'OUTRA_API_KEY', 'na revogação a chave vem da query');
+  a.doPort({ dgclaw: 1, tipo: 'confirmacao', id: a.enviadas.at(-1).m.id, erro: 'Você cancelou a operação. Nada foi feito.' });
   const r5 = await p5; const c5 = await r5.json();
   ok(r5.status === 403 && c5.codigo === 'cancelado' && /cancelou/.test(c5.erro) && c5.error === c5.erro && chamadas.length === 1, 'cancelar devolve um erro com o motivo e não repete o pedido');
   // o segredo nunca vai a log nem a console
