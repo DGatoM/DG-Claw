@@ -31,8 +31,11 @@ Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia 
 conectores e ferramentas cada agente realmente usa. Depois de atualizar, converse com cada agente sobre o que ele usa de
 verdade e decida as três listas (conectores e plugins que ficam, ferramentas a desligar). Peça ao Admin que ajuste o
 agente a partir delas: ele parte do que o agente tem hoje, nunca religa o que você já desligou e confere cada nome, e depois
-reinicie o agente: se ele estiver ligado, espere a tarefa terminar e use `dgclaw agente reiniciar <slug>`; se estiver desligado, use
-`dgclaw agente iniciar <slug>`. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+reinicie o agente: se ele estiver ligado, espere a tarefa terminar e use `dgclaw agente reiniciar <slug>`; se estiver desligado e
+já tiver sido atualizado, use `dgclaw agente iniciar <slug>`. Um agente que estava parado quando você rodou `dgclaw atualizar`
+continua com o container antigo, e o programa que roda dentro dele ignora as três listas. Para esse, use `dgclaw agente iniciar <slug>`
+e depois `dgclaw agente recriar <slug>`, sem `--forcar`, porque assim o `recriar` confere antes se há algo que existe só dentro
+do container e que seria perdido. Se o agente já foi recriado, o `recriar` avisa que não há nada a fazer. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
 `AGENT.md`) não são substituídas pela atualização.
 
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,

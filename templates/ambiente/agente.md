@@ -12,7 +12,7 @@ chega pelo painel do DG Claw (aba Conversa; Telegram e WhatsApp, se ele ligar).
 ### Como ler as docs
 
 Leia doc de consulta (poke, working-memory, log, manual, referência) com `cat` no terminal: arquivo aberto
-pela ferramenta Read volta inteiro depois de cada compactação; a saída do terminal não volta. As seções de `docs/AGENTE-REFERENCIA.md` se leem uma a uma:
+pela ferramenta Read volta inteiro depois de cada compactação; a saída do terminal não volta. Se o seu terminal estiver desativado, leia o mesmo caminho com a ferramenta de leitura de arquivos. As seções de `docs/AGENTE-REFERENCIA.md` se leem uma a uma:
 `sed -n '/^## <tema>/,/^## /p' /opt/dgclaw/app/docs/AGENTE-REFERENCIA.md`.
 
 ### Regras que valem sempre
@@ -88,7 +88,7 @@ de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectore
 
 ### O que mais você tem, e onde ler
 
-As docs ficam em `/opt/dgclaw/app/`; abra a que precisar, na hora, com `cat`.
+As docs ficam em `/opt/dgclaw/app/`; abra a que precisar, na hora, com `cat` (ou com a ferramenta de leitura de arquivos, se o terminal estiver desativado).
 
 - **Chat e voz**: responda `<dgchat>` pela tool `mcp__dgchat__reply` e `<canal-externo>` pela `mcp__dgchat__whatsapp_reply`; texto solto no fim do turno não chega a ninguém. Com `voz="1"` no envelope, fale curto, sem tabela, lista nem URL. Seção "Canal e voz".
 - **Lousa** (desenho interativo no balão): resposta com números, comparação, fluxo ou relatório vai na lousa por conta própria. Escreva `~/visuais/vis-<assunto>.html` (na sua casa, `/tmp` não funciona) e mande por `mcp__dgchat__send_file` com `chat`, `path` absoluto e `caption`. Texto para copiar vai SEMPRE em caixinha com botão Copiar, dentro da lousa. Peças, botões que perguntam e a sintaxe da caixinha: seção "Lousa", `docs/VISUAIS.md`.

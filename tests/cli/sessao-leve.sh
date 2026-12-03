@@ -51,6 +51,9 @@ igual "o dono continua o mesmo" "$(stat -c %u:%g "$TMP/antes.json")" "$(stat -c 
 igual "nao deixou copia do runner.json ao lado (ficaria legivel no container)" "" "$(find "$LIB/agentes/ana/runner" -name 'runner.json.bak*')"
 igual "nao sobrou arquivo temporario" "" "$(find "$LIB/agentes/ana/runner" -name '.runner.json.*')"
 afirma "manda reiniciar depois" grep -q 'dgclaw agente reiniciar ana' "$TMP/ap.txt"
+afirma "agente que estava parado no atualizar: manda iniciar e depois recriar" grep -q 'dgclaw agente iniciar ana e depois dgclaw agente recriar ana (sem --forcar' "$TMP/ap.txt"
+afirma "diz o que acontece se ja foi recriado" grep -q 'o recriar avisa que nao ha nada a fazer' "$TMP/ap.txt"
+nega "nao manda recriar com --forcar" grep -q 'recriar ana --forcar' "$TMP/ap.txt"
 nega "nao reiniciou nada" grep -q 'podman restart\|podman exec.*systemctl restart' "$STUB_LOG"
 dgclaw agente reparar ana >/dev/null 2>&1
 igual "reparar depois de gravar nao desfaz" '["agenda","brand-voice"]' "$(jq -c '.config.pluginsSincronizados' "$RJ")"

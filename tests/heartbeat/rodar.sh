@@ -30,7 +30,7 @@ PY
 INJ="$TMP/injecoes.log"; RCF="$TMP/rc"
 cat >"$PLUGIN/scripts/_lib/inject.sh" <<FAKE
 is_session_alive() { return 0; }
-inject_session() { cat >/dev/null; echo "\$1 \$2" >> "$INJ"; return "\$(cat "$RCF")"; }
+inject_session() { cat >"$TMP/ultimo-recado.txt"; echo "\$1 \$2" >> "$INJ"; return "\$(cat "$RCF")"; }
 FAKE
 STATE="$WS/.dgclaw/state/heartbeat.state"
 LOG="$WS/.dgclaw/logs/heartbeat.log"
@@ -71,6 +71,12 @@ secao "-   outro assunto   " "- lembrar de perguntar do formato"
 batida; igual "outra ordem de linhas e outro conteudo: injeta" 3 "$N"
 secao "-   outro assunto   " "- lembrar de perguntar do formato"
 batida; igual "espacos nas pontas nao mudam a assinatura" 3 "$N"
+
+echo "heartbeat: o recado injetado"
+zera; secao "- assunto do recado"
+batida; igual "injeta o recado" 1 "$N"
+tem "o recado manda ler com cat" "rodando cat -- $WS/working-memory.md no terminal" "$(cat "$TMP/ultimo-recado.txt")"
+tem "o recado traz a alternativa para terminal desativado" "se o seu terminal estiver desativado, leia o mesmo caminho com a ferramenta de leitura de arquivos" "$(cat "$TMP/ultimo-recado.txt")"
 
 echo "heartbeat: prazo de repeticao"
 zera; secao "- assunto parado"

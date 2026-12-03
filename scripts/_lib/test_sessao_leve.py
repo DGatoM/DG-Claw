@@ -171,6 +171,13 @@ class Host(unittest.TestCase):
             sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
         self.assertIn("dgclaw agente reiniciar ana", buf.getvalue())
         self.assertIn("dgclaw agente iniciar ana", buf.getvalue())
+        # o agente que estava parado durante o atualizar tem instrucao propria, distinta dos outros dois casos
+        self.assertIn("estava desligado quando voce rodou dgclaw atualizar", buf.getvalue())
+        self.assertIn("dgclaw agente iniciar ana e depois dgclaw agente recriar ana", buf.getvalue())
+        self.assertIn("sem --forcar", buf.getvalue())
+        self.assertIn("nao ha nada a fazer", buf.getvalue())
+        self.assertIn("se ele estiver desligado e ja foi atualizado, rode: dgclaw agente iniciar ana", buf.getvalue())
+        self.assertNotIn("recriar ana --forcar", buf.getvalue())
 
     def test_campo_alheio_comum_grava_normalmente(self):
         casa, arq = self.casa_com({})
@@ -239,6 +246,105 @@ class Host(unittest.TestCase):
         self.addCleanup(os.unlink, ligacao)
         with self.assertRaises(sl.Falha):
             sl.main(["--casa", ligacao, "--slug", "ana", "--plugins", "x"])
+
+
+class NormalizacaoEMostrar(unittest.TestCase):
+    def casa_com(self, cfg_json):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "runner"))
+        arq = os.path.join(d, "runner", "runner.json")
+        with open(arq, "w") as f:
+            f.write(cfg_json)
+        return d, arq
+
+    def test_duplicado_so_aparece_depois_do_strip_e_acusa_o_segundo(self):
+        self.assertEqual(sl.indices_ruins("conectores", ["Gmail", "Gmail "]), [1])
+        self.assertEqual(sl.indices_ruins("conectores", ["Gmail", "Drive"]), [])  # controle positivo
+        self.assertEqual(sl.indices_ruins("conectores", [" Gmail", "Drive", "Gmail"]), [2])
+
+    def test_cli_e_arquivo_usam_a_mesma_regra_de_duplicado(self):
+        with self.assertRaises(sl.Falha) as cm:
+            sl.lista_da_opcao("conectores", "Gmail,Gmail ")
+        self.assertIn("repete um nome", str(cm.exception))
+        self.assertEqual(sl.lista_da_opcao("conectores", " Gmail , Drive"), ["Gmail", "Drive"])  # controle positivo
+
+    def test_legado_com_duplicado_depois_do_strip_recusa_a_gravacao_de_outra_lista(self):
+        casa, arq = self.casa_com('{"config": {"conectoresClaudeAi": ["Gmail", "Gmail "]}}')
+        antes = open(arq).read()
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertIn("indices 1", str(cm.exception))
+        self.assertEqual(open(arq).read(), antes)
+
+    def test_mostrar_distingue_ausente_de_null_e_informa_indices(self):
+        self.assertEqual(sl.mostrar("conectoresClaudeAi", sl.AUSENTE), "(nao definida)")
+        nulo = sl.mostrar("conectoresClaudeAi", None)
+        self.assertIn("malformada", nulo)
+        self.assertIn("null", nulo)
+        self.assertNotIn("nao definida", nulo)
+        dup = sl.mostrar("conectoresClaudeAi", ["Gmail", "Gmail "])
+        self.assertIn('["Gmail"]', dup)
+        self.assertIn("indices 1", dup)
+        self.assertEqual(sl.mostrar("conectoresClaudeAi", ["Gmail", "Drive"]), '["Gmail", "Drive"]')  # controle positivo
+
+    def test_consulta_mostra_chave_ausente_e_chave_null_de_forma_diferente(self):
+        casa, _ = self.casa_com('{"config": {"pluginsSincronizados": null}}')
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            sl.main(["--casa", casa, "--slug", "ana"])
+        linhas = {l.split(":")[0].strip(): l for l in saida.getvalue().splitlines() if l.startswith("  ")}
+        self.assertIn("(nao definida)", linhas["conectoresClaudeAi"])
+        self.assertIn("malformada", linhas["pluginsSincronizados"])
+        self.assertIn("null", linhas["pluginsSincronizados"])
+
+
+class EnsaioRecusaComoAGravacao(unittest.TestCase):
+    def _casa(self, conteudo):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "runner"))
+        arq = os.path.join(d, "runner", "runner.json")
+        with open(arq, "w") as f:
+            f.write(conteudo)
+        return d, arq
+
+    def _motivo(self, casa, ensaio):
+        args = ["--casa", casa, "--slug", "ana", "--plugins", "agenda"] + (["--ensaio"] if ensaio else [])
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(args)
+        return cm.exception.motivo, cm.exception.como_resolver
+
+    def test_numeros_que_a_gravacao_recusa_o_ensaio_tambem_recusa_com_o_mesmo_motivo(self):
+        for campo, trecho in (('"x": 1e309', "nao cabe em JSON valido"), ('"x": 1e-400', "mudaria um numero de outro campo")):
+            casa, arq = self._casa('{"config": {}, %s}' % campo)
+            antes = open(arq).read()
+            real = self._motivo(casa, ensaio=False)
+            ensaio = self._motivo(casa, ensaio=True)
+            self.assertIn(trecho, real[0])
+            self.assertEqual(ensaio, real, campo)
+            self.assertEqual(open(arq).read(), antes)
+
+    def test_controle_positivo_ensaio_de_arquivo_bom_passa_sem_gravar(self):
+        casa, arq = self._casa('{"config": {}, "x": 1.5}')
+        antes = open(arq).read()
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            self.assertEqual(sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda", "--ensaio"]), 0)
+        self.assertIn("[ensaio]", saida.getvalue())
+        self.assertEqual(open(arq).read(), antes)
+
+    def test_ensaio_nao_pega_a_trava(self):
+        casa, _ = self._casa('{"config": {}}')
+        sl_abrir = sl.abrir_trava
+        sl.abrir_trava = lambda *_: (_ for _ in ()).throw(AssertionError("o ensaio nao deve abrir a trava"))
+        self.addCleanup(setattr, sl, "abrir_trava", sl_abrir)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda", "--ensaio"]), 0)
+
+    def test_erro_do_arquivo_nao_mostra_valores(self):
+        casa, _ = self._casa('{"config": {}, "segredo": "sk-fake-SEGREDO123", "x": 1e309}')
+        for ensaio in (False, True):
+            motivo, como = self._motivo(casa, ensaio)
+            self.assertNotIn("SEGREDO", motivo + como)
 
 
 if __name__ == "__main__":

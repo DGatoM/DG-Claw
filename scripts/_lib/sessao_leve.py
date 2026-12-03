@@ -85,40 +85,65 @@ def ler_json(caminho, o_que):
 NOME_FERRAMENTA = re.compile(r"[A-Za-z]+")   # o runner so desliga nome puro de ferramenta; outro valor nao teria efeito
 
 
-def nome_da_opcao_valido(opcao, n):
-    """A regra de um nome para a chave/opcao: a mesma na gravacao (lista_da_opcao) e na leitura (mostrar)."""
-    return nome_valido(n) and (opcao != "ferramentas" or NOME_FERRAMENTA.fullmatch(n) is not None)
+AUSENTE = object()   # chave que nao existe no runner.json (diferente de null, que existe e esta malformado)
+
+
+def normalizar_nomes(v):
+    """A unica normalizacao de nomes: tirar as pontas, como o runner faz ao ler a lista (runner/src/sessao/sessao-leve.ts).
+    Vale na entrada pela CLI e na leitura do runner.json, para os dois julgarem o mesmo nome."""
+    return [n.strip() if isinstance(n, str) else n for n in v]
+
+
+def problemas_da_lista(opcao, nomes):
+    """Os problemas de uma lista JA normalizada, como indices: (invalidos, nao_ferramenta, curinga_misturado, repetidos).
+    A mesma regra serve para a CLI (lista_da_opcao) e para o que ja esta gravado (indices_ruins)."""
+    invalidos = [i for i, n in enumerate(nomes) if not nome_valido(n)]
+    nao_ferramenta = [i for i, n in enumerate(nomes) if opcao == "ferramentas" and nome_valido(n) and not NOME_FERRAMENTA.fullmatch(n)]
+    curinga = [i for i, n in enumerate(nomes) if n == "*"] if "*" in nomes and len(nomes) > 1 else []
+    vistos, repetidos = set(), []
+    for i, n in enumerate(nomes):
+        if isinstance(n, str):
+            if n in vistos:
+                repetidos.append(i)
+            vistos.add(n)
+    return invalidos, nao_ferramenta, curinga, repetidos
 
 
 def lista_da_opcao(opcao, texto):
     """'A,B' vira ['A', 'B']; '' vira lista vazia. Nome fora do padrao falha antes de gravar qualquer coisa."""
-    nomes = [] if texto == "" else [n.strip() for n in texto.split(",")]
-    for n in nomes:
-        if not nome_valido(n):
-            raise Falha(f"um nome de --{opcao} (item {nomes.index(n) + 1}) nao e aceito; nada foi gravado.",
-                        "use so letras, numeros, espaco e . _ ( ) + - (ate 60 caracteres), separados por virgula; ou \"*\" sozinho")
-        if opcao == "ferramentas" and not NOME_FERRAMENTA.fullmatch(n):
-            raise Falha(f"um nome de --ferramentas (item {nomes.index(n) + 1}) nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
-                        "use so letras, como Artifact,ScheduleWakeup, separados por virgula; \"*\" nao vale aqui")
-    if "*" in nomes and len(nomes) > 1:
+    nomes = [] if texto == "" else normalizar_nomes(texto.split(","))
+    invalidos, nao_ferramenta, curinga, repetidos = problemas_da_lista(opcao, nomes)
+    if invalidos:
+        raise Falha(f"um nome de --{opcao} (item {invalidos[0] + 1}) nao e aceito; nada foi gravado.",
+                    "use so letras, numeros, espaco e . _ ( ) + - (ate 60 caracteres), separados por virgula; ou \"*\" sozinho")
+    if nao_ferramenta:
+        raise Falha(f"um nome de --ferramentas (item {nao_ferramenta[0] + 1}) nao desliga nada (o runner so aceita nome puro de ferramenta); nada foi gravado.",
+                    "use so letras, como Artifact,ScheduleWakeup, separados por virgula; \"*\" nao vale aqui")
+    if curinga:
         raise Falha(f"--{opcao} mistura \"*\" com outros nomes; nada foi gravado.",
                     "use \"*\" sozinho (libera tudo) ou so a lista de nomes")
-    if len(set(nomes)) != len(nomes):
-        raise Falha(f"--{opcao} repete um nome; nada foi gravado.", "escreva cada nome uma vez")
+    if repetidos:
+        raise Falha(f"--{opcao} repete um nome (item {repetidos[0] + 1}); nada foi gravado.", "escreva cada nome uma vez")
     return nomes
 
 
+def indices_ruins(opcao, v):
+    """Indices de uma lista ja gravada que a entrada pela CLI (lista_da_opcao) recusaria. Compara depois do strip."""
+    return sorted(set().union(*problemas_da_lista(opcao, normalizar_nomes(v))))
+
+
 def mostrar(chave, v):
-    """Texto seguro de uma chave do runner.json: so nomes validos; o malformado vira diagnostico, nunca o valor bruto."""
-    if v is None:
+    """Texto seguro de uma chave do runner.json: so nomes validos; o malformado vira diagnostico, nunca o valor bruto.
+    `v` e AUSENTE quando a chave nao existe no runner.json."""
+    if v is AUSENTE:
         return "(nao definida)"
     if not isinstance(v, list):
-        return f"(malformada: {chave} deveria ser uma lista de nomes, mas e do tipo {type(v).__name__}; valor nao mostrado)"
-    ok = lambda n: nome_da_opcao_valido(OPCOES.get(chave, chave), n)
-    ruins = [str(i) for i, n in enumerate(v) if not ok(n)]
-    texto = json.dumps([n for n in v if ok(n)], ensure_ascii=False)
+        tipo = "null" if v is None else f"do tipo {type(v).__name__}"
+        return f"(malformada: {chave} deveria ser uma lista de nomes, mas e {tipo}; valor nao mostrado)"
+    ruins = indices_ruins(OPCOES.get(chave, chave), v)
+    texto = json.dumps([n for i, n in enumerate(normalizar_nomes(v)) if i not in ruins], ensure_ascii=False)
     if ruins:
-        texto += f" (malformada: {chave} deveria ter so nomes validos; itens nos indices {', '.join(ruins)} nao mostrados)"
+        texto += f" (malformada: {chave} deveria ter so nomes validos; itens nos indices {', '.join(str(i) for i in ruins)} nao mostrados)"
     return texto
 
 
@@ -142,20 +167,6 @@ def abrir_trava(casa):
             time.sleep(0.05)
 
 
-def indices_ruins(opcao, v):
-    """Indices que as regras da entrada pela CLI (lista_da_opcao) recusariam: nome invalido, "*" fora de lugar, nome repetido."""
-    ruins = {i for i, n in enumerate(v) if not nome_da_opcao_valido(opcao, n)}
-    if "*" in v and len(v) > 1:
-        ruins |= {i for i, n in enumerate(v) if n == "*"}
-    vistos = set()
-    for i, n in enumerate(v):
-        if isinstance(n, str):
-            if n in vistos:
-                ruins.add(i)
-            vistos.add(n)
-    return sorted(ruins)
-
-
 def validar_nao_pedidas(cfg, novas):
     """As listas presentes no descritor e nao pedidas valem as mesmas regras da CLI. Chave ausente passa; null e malformado."""
     for k in CHAVES:
@@ -169,42 +180,52 @@ def validar_nao_pedidas(cfg, novas):
                         f"grave tambem essa lista na mesma chamada (ex.: --{OPCOES[k]} \"Gmail\") para corrigi-la")
 
 
-def gravar(casa, arq_runner, novas, ensaio, cfg_lido=None):
-    """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes."""
-    if ensaio:
-        validar_nao_pedidas(cfg_lido, novas)
-        print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
-        return {}
+def preparar_gravacao(original, arq_runner, novas, onde=""):
+    """Aplica `novas` sobre o runner.json lido (bytes) e confere o resultado, sem gravar nada. Devolve (texto, antes).
+    E o que a gravacao real e o --ensaio executam, para recusarem pelos mesmos motivos."""
+    como_conferir = f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)"
+    try:
+        runner = json.loads(original.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise Falha(f"nao consegui ler {arq_runner}{onde}: {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {arq_runner} (deve dar 1) e jq -r '.config | type' {arq_runner} (deve dar object)")
+    if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
+        raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", como_conferir)
+    cfg = runner["config"]
+    validar_nao_pedidas(cfg, novas)
+    antes = {k: cfg.get(k, AUSENTE) for k in novas}
+    for k, v in novas.items():
+        cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
+    try:
+        texto = json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    except ValueError:
+        raise Falha("o runner.json tem um numero que nao cabe em JSON valido depois de lido (ex.: 1e309); nao gravei.",
+                    f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
+    # Fora das tres chaves nada pode mudar de valor: o leitor padrao arredonda numeros (1e-400, inteiros em float grandes).
+    def sem_chaves(txt):
+        d = json.loads(txt, parse_float=decimal.Decimal, parse_int=int)
+        for k in novas:
+            d["config"].pop(k, None)
+        return d
+    if sem_chaves(original.decode("utf-8")) != sem_chaves(texto):
+        raise Falha("gravar mudaria um numero de outro campo do runner.json (precisao que o leitor nao preserva); nao gravei.",
+                    f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
+    return texto, antes
+
+
+def gravar(casa, arq_runner, novas, ensaio):
+    """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
+    Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar."""
     recusar_link_na_casa(casa)
+    if ensaio:
+        original, _ = ler_arquivo_comum(arq_runner, "o descritor do agente")
+        _, antes = preparar_gravacao(original, arq_runner, novas)
+        print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
+        return antes
     trava = abrir_trava(casa)
     tmp = None
     try:
         original, st = ler_arquivo_comum(arq_runner, "o descritor do agente")
-        try:
-            runner = json.loads(original.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError) as e:
-            raise Falha(f"nao consegui ler {arq_runner} dentro da trava: {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {arq_runner} (deve dar 1) e jq -r '.config | type' {arq_runner} (deve dar object)")
-        if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
-            raise Falha(f"{arq_runner} nao e um JSON com o objeto \"config\".", f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)")
-        cfg = runner["config"]
-        validar_nao_pedidas(cfg, novas)
-        antes = {k: cfg.get(k) for k in novas}
-        for k, v in novas.items():
-            cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
-        try:
-            texto = json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-        except ValueError:
-            raise Falha("o runner.json tem um numero que nao cabe em JSON valido depois de lido (ex.: 1e309); nao gravei.",
-                        f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
-        # Fora das tres chaves nada pode mudar de valor: o leitor padrao arredonda numeros (1e-400, inteiros em float grandes).
-        def sem_chaves(txt):
-            d = json.loads(txt, parse_float=decimal.Decimal, parse_int=int)
-            for k in novas:
-                d["config"].pop(k, None)
-            return d
-        if sem_chaves(original.decode("utf-8")) != sem_chaves(texto):
-            raise Falha("gravar mudaria um numero de outro campo do runner.json (precisao que o leitor nao preserva); nao gravei.",
-                        f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
+        texto, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
         modo = st.st_mode & 0o7777
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
         with os.fdopen(fd_tmp, "w", encoding="utf-8") as ft:
@@ -242,22 +263,23 @@ def host(a):
     if not novas:
         print(f"Sessao leve do agente {a.slug}, como esta no runner.json:")
         for k in CHAVES:
-            print(f"  {k}: {mostrar(k, cfg.get(k))}")
+            print(f"  {k}: {mostrar(k, cfg.get(k, AUSENTE))}")
         print("")
         print(f"Para gravar: dgclaw agente sessao-leve {a.slug} [--conectores A,B] [--plugins A,B] [--ferramentas A,B]")
         print("Grava so as listas que voce der (use \"\" para lista vazia). Vale na proxima sessao do agente.")
         return 0
-    antes = gravar(casa, arq_runner, novas, a.ensaio, cfg)
-    if a.ensaio:
-        antes = {k: cfg.get(k) for k in novas}   # o ensaio nao abre a trava: o "antes" e o que o host ja leu
+    antes = gravar(casa, arq_runner, novas, a.ensaio)
     for k, v in novas.items():
-        print(f"{k}: antes {mostrar(k, antes.get(k))}"
+        print(f"{k}: antes {mostrar(k, antes[k])}"
               f" -> depois {json.dumps(v, ensure_ascii=False)}")
     if not a.ensaio:
         print(f"Gravei em {arq_runner}.")
     print("Nada foi reiniciado. Vale na proxima sessao do agente:")
     print(f"  se ele estiver ligado, quando estiver ocioso rode: dgclaw agente reiniciar {a.slug}")
-    print(f"  se ele estiver desligado, rode: dgclaw agente iniciar {a.slug}")
+    print(f"  se ele estiver desligado e ja foi atualizado, rode: dgclaw agente iniciar {a.slug}")
+    print("  se ele estava desligado quando voce rodou dgclaw atualizar, o container dele e o antigo e o runner dele ignora estas listas:")
+    print(f"    rode dgclaw agente iniciar {a.slug} e depois dgclaw agente recriar {a.slug} (sem --forcar, que pula a conferencia do que existe so dentro do container)")
+    print("    se ele ja foi recriado, o recriar avisa que nao ha nada a fazer")
     return 0
 
 
