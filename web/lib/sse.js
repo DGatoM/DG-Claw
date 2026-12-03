@@ -16,7 +16,9 @@ function chaveAtividade(a) {
   // na_fila entra na chave: uma mensagem que entra ou sai da fila de um agente que segue na mesma operação
   // também precisa chegar aos outros aparelhos abertos.
   const fila = Array.isArray(a.na_fila) ? a.na_fila.map((x) => x.msg || x.em).join(',') : '';
-  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila].join('|');
+  // Pedidos retidos e digitação parada também: a tela do dono mostra o "Destravar" nos outros aparelhos abertos.
+  const retidos = Array.isArray(a.retidos) ? a.retidos.map((x) => `${x.id}:${x.chegou}`).join(',') : '';
+  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : ''].join('|');
 }
 
 /**

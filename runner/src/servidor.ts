@@ -26,6 +26,7 @@ import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
+import { destravar } from "./sessao/destravar.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA } from "./sessao/fila.js";
 import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollout.js";
@@ -35,11 +36,18 @@ import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollou
  *  resposta de sempre continuar idêntica. */
 /** O que ainda espera na fila (lista vazia quando nada espera), sem o texto: quando entrou e o id da mensagem (atributo `msg` do envelope do painel,
  *  se houver). O painel usa isto para manter o aviso "na fila" até o agente ler de verdade, mesmo depois de recarregar. */
+function msgDoEnvelope(texto: string): string | null {
+  const m = /^<dgchat\b[^>]*?\bmsg="([^"]{1,80})"/.exec(texto.slice(0, 600));
+  return m ? m[1]! : null;
+}
+
 function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
-  return s.pendentesDaFila().slice(0, 50).map((it) => {
-    const m = /^<dgchat\b[^>]*?\bmsg="([^"]{1,80})"/.exec(it.texto.slice(0, 600));
-    return { em: it.em, msg: m ? m[1]! : null };
-  });
+  return s.pendentesDaFila().slice(0, 50).map((it) => ({ em: it.em, msg: msgDoEnvelope(it.texto) }));
+}
+
+/** Os pedidos retidos, sem o texto: `chegou` diz se o agente com certeza não os recebeu ("nao") ou se não dá para saber ("incerto"). */
+function listaDeRetidos(s: Sessao): Array<{ id: string | null; em: number; msg: string | null; chegou: "nao" | "incerto" }> {
+  return s.retidos.slice(0, 20).map((it) => ({ id: it.id ?? null, em: it.em, msg: msgDoEnvelope(it.texto), chegou: it.naoEnviado ? "nao" : "incerto" }));
 }
 
 function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
@@ -50,6 +58,9 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     reciboPendente: s.vigiaDoRecibo !== null || s.semRecibo.length > 0 || s.barraPendente !== null || s.itemEmVoo !== null,
     // Pedidos retidos como entrega incerta (ficam no arquivo da fila e nunca são enviados sozinhos).
     retidosIncertos: s.retidos.length,
+    retidosLista: listaDeRetidos(s),
+    // A digitação automática está parada porque a caixa do terminal pode ter texto ou um diálogo.
+    digitacaoSuspensa: s.digitacaoSuspensaEm !== null,
     ultimoEventoEm: s.ultimoEventoEm };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
@@ -540,6 +551,30 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           return;
         }
 
+        if (acao === "/destravar" && metodo === "POST") {
+          const corpo = await lerCorpo(req).catch((err: Error) => ({ __erro: err.message }));
+          if (typeof (corpo as { __erro?: string }).__erro === "string") {
+            json(res, { success: false, error: (corpo as { __erro: string }).__erro }, 400);
+            return;
+          }
+          const { reenviar, aceitarDuplicar } = corpo as { reenviar?: unknown; aceitarDuplicar?: unknown };
+          if (reenviar !== undefined && (!Array.isArray(reenviar) || reenviar.length > 20 || reenviar.some((x) => typeof x !== "string" || !/^[0-9a-f]{8}$/.test(x)) || new Set(reenviar).size !== reenviar.length)) {
+            json(res, { success: false, error: '"reenviar" precisa ser uma lista de até 20 ids de pedidos retidos (8 caracteres, sem repetir).', howToFix: "pegar os ids em retidosLista, na resposta de GET /api/agents/:id", code: "REENVIAR_INVALIDO" }, 400);
+            return;
+          }
+          if (aceitarDuplicar !== undefined && typeof aceitarDuplicar !== "boolean") {
+            json(res, { success: false, error: `"aceitarDuplicar" precisa ser true ou false. Recebido: ${typeof aceitarDuplicar}`, code: "ACEITAR_DUPLICAR_INVALIDO" }, 400);
+            return;
+          }
+          const r = await destravar(sessao, { reenviar: (reenviar as string[] | undefined) ?? [], aceitarDuplicar: aceitarDuplicar === true });
+          if (!r.ok) {
+            json(res, { success: false, error: r.erro, howToFix: r.comoResolver, code: r.code }, r.status);
+            return;
+          }
+          json(res, { success: true, data: r.data });
+          return;
+        }
+
         if (acao === "/interromper" && metodo === "POST") {
           // O corpo do pedido é ignorado de propósito: o que vai para o PTY é um Esc fixo, nunca algo do pedido.
           const r = sessao.interromper();
@@ -686,7 +721,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             error: `O runner não tem a rota ${metodo} ${rota}.`,
             howToFix:
               "o runner implementa o que um agente entregue usa: GET /api/agents, GET /api/agents/:id, " +
-              "POST /input, POST /permissao, POST /interromper, POST /pergunta, POST /resume, POST /revive, POST /reiniciar, POST /suspend (só paralelas), DELETE /remove, " +
+              "POST /input, POST /permissao, POST /destravar, POST /interromper, POST /pergunta, POST /resume, POST /revive, POST /reiniciar, POST /suspend (só paralelas), DELETE /remove, " +
               "GET /conversation, GET /api/capacidade, GET /api/saude, POST /api/agent-hook, " +
               "GET/POST /api/provedor (+ /login), POST /api/sessoes e DELETE /api/sessoes/<id>. " +
               "O resto (cofre, worktree, board, handoff) é do Bunker e não existe aqui",

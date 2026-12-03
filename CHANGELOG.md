@@ -7,6 +7,20 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
+(passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
+para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora ele reconhece a caixa pelo próprio texto que colou e
+envia a mensagem inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
+"Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao
+agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
+"Não sei se chegou", avisa que o agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer
+"entregue" quando a mensagem apenas entrou na fila.
+
+### Como atualizar (envio de mensagens longas)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
+atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
+
 **App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
 endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
 computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em

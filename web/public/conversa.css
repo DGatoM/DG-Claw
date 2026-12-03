@@ -681,6 +681,12 @@ html[data-tema="escuro"] .pc-erro{background:#4a1f1b;color:#ffd9d4}
 html[data-tema="escuro"] .pq-texto{background:#2a2412;color:#fff3c8;border-color:#e5bd4c}
 @media(prefers-color-scheme:dark){html:not([data-tema="claro"]) .pq-texto{background:#2a2412;color:#fff3c8;border-color:#e5bd4c}}
 .meta.fila{color:#8a5a00;font-weight:600}
+.meta.retido{color:#8f2f2f;font-weight:600;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.meta.retido .mini.destravar{min-height:36px;min-width:36px;white-space:normal}
+#avisoDestravar{position:fixed;left:8px;right:8px;bottom:calc(var(--barra-h) + 8px + env(safe-area-inset-bottom));z-index:29;display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  padding:6px 10px;border-radius:10px;background:#fff7e0;color:#8a5a00;border:1px solid #ecd9a0;font-size:13px}
+#avisoDestravar[hidden]{display:none}
+#avisoDestravar .txt{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 
 /* Cartão de arquivo que não é mídia (zip, planilha, texto, código...). Usa as mesmas
    cores do .midoff e do botão de baixar, que já têm versão para o tema escuro. */

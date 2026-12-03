@@ -49,6 +49,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `GET /api/agents` | a lista (com um item só) |
 | `GET /api/agents/:id` | o estado, mais `codexHome` (só leitura): o CODEX_HOME do último spawn, para ler o rollout do disco; `null` no Claude e antes do primeiro spawn |
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
+| `POST /api/agents/:id/destravar` | corpo `{reenviar?: string[], aceitarDuplicar?: boolean}`. Esvazia a caixa do terminal (um Ctrl+C só, nunca com a caixa vazia, no máximo um a cada 5 s) e devolve para a frente da fila os pedidos retidos pedidos. Exige terminal vivo, agente ocioso, nenhum envio em curso e nenhum diálogo na tela; senão 409 com o motivo e o que fazer. Pedido retido com `chegou: "incerto"` só volta com `aceitarDuplicar: true`. Falhou: nada muda e tudo continua retido. Resposta `{destravado, reenfileirados}` |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
@@ -132,6 +133,16 @@ sessão para saber de quem é o Enter), e os envios de texto de um mesmo termina
 `POST /input` com `submit: true` não colam um texto no meio do outro. O terminal é capturado no começo do
 envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
 trocado, o runner para de escrever e retém o pedido.
+
+Colagem de muitas linhas: a caixa do Claude cresce com as linhas do texto, e passando da altura da tela a borda de cima e o marcador saem
+dela (o Codex mostra só uma janela do fim, a partir do marcador, sem rodapé). Antes de cada pedaço e do primeiro Enter, a tela vale também
+quando mostra o texto já escrito (inteiro, ou o fim dele ocupando a tela, por prova positiva em `caixaMostraNossoTexto`). O texto continua
+chegando cru, sem bracketed paste, porque o Claude embrulharia a colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
+
+Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
+terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de
+`digitacaoSuspensa`). Terminal novo (spawn, reinício do serviço) devolve esses itens à frente da fila, uma vez; os incertos comuns continuam
+retidos e nunca vão sozinhos. Qualquer escrita de fora com efeito no texto ou Enter tira a marca.
 
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com

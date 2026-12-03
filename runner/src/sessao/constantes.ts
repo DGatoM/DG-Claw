@@ -68,6 +68,10 @@ export const AVISO_DE_FILA_APOS_MS = 20_000;
 
 /** Um Enter vindo de fora (o dono, pelo terminal) segura a fila até o recibo dele chegar ou até este prazo. */
 export const ENTER_MANUAL_SEGURA_FILA_MS = 15_000;
+/** Destravar: o Ctrl+C que esvazia a caixa só pode ser mandado de novo depois disto (dois seguidos fecham o CLI), e a tela tem este
+ *  tempo para mostrar a caixa vazia depois dele. */
+export const TRAVA_CTRL_C_MS = 5_000;
+export const ESPERA_CAIXA_LIMPAR_MS = 3_000;
 /** Quantos pedidos retidos (incertos) ficam guardados no arquivo; ao passar disso o mais antigo é descartado, com aviso. */
 export const MAX_RETIDOS = 20;
 

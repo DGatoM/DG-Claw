@@ -133,7 +133,7 @@ const RE_MARCA_DE_DIALOGO = /esctocancel|doyouwant|\(y\/n\)|1\.yes|1\.no|yes,|no
  *   - Codex: `? for shortcuts` (com `100% context left` na mesma linha) e a linha de atalhos `⏎ send ...` do compositor ativo.
  *  Uma linha que só COMEÇA como um rodapé ("Plan mode on hold until Monday") é conteúdo do rascunho, não rodapé. Sem o ícone,
  *  "plan mode on" sozinho também não conta: o Claude sempre desenha o ícone, e sem ele a linha pode ser texto do dono. */
-const RE_RODAPE_DA_CAIXA_VAZIA = /^(\?forshortcuts(\d+%contextleft)?|\(shift\+tabtocycle\)|[⏵⏸].*|⏎send.*)$/i;
+const RE_RODAPE_DA_CAIXA_VAZIA = /^(\?forshortcuts(\d+%contextleft)?|\(shift\+tabtocycle\)|[⏵⏸].*|⏎send.*|pasteagaintoexpand.*)$/i;
 
 function haDialogoAberto(tela: string): boolean {
   return ehDialogoDeAutoMode(tela) || ehDialogoDeConfiancaDoClaude(tela) || ehDialogoDeBypass(tela) || telaDeConfiancaDoCodex(tela);
@@ -258,12 +258,151 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
   return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), marcaDeDialogoDepois };
 }
 
+/** O Claude troca uma colagem grande, dentro da caixa, por "[Pasted text #2 +32 lines]" (e traz a dica "paste again to expand" no rodapé).
+ *  O número é a quantidade de quebras de linha do trecho trocado, e a marca vale por um trecho qualquer do texto com essa quantidade. */
+const RE_COLAGEM_COLAPSADA = /\[Pastedtext#\d+\+(\d+)lines?\]/g;
+const MIN_LINHAS_DO_FIM = 20;
+const MIN_CARACTERES_DO_FIM = 20;
+
+/** O texto escrito, compactado, e quantas quebras de linha há antes de cada caractere compactado (`quebras[i]`; o último é o total). */
+function textoCompactado(escrito: string): { alvo: string; quebras: number[] } {
+  let alvo = "";
+  const quebras: number[] = [];
+  let n = 0;
+  for (const c of escrito) {
+    if (compacta(c) === "") {
+      if (c === "\n") n++;
+    } else {
+      alvo += c;
+      for (let k = 0; k < c.length; k++) quebras.push(n);
+    }
+  }
+  quebras.push(n);
+  return { alvo, quebras };
+}
+
+/** `conteudo` (compactado, possivelmente com marcas de colagem colapsada) corresponde ao texto escrito? `noComeco`: o conteúdo é o texto desde o
+ *  primeiro caractere; senão ele é um trecho do fim (a caixa passou do alto da tela e o começo saiu dela). Cada marca cobre um trecho com a
+ *  quantidade de quebras de linha que ela declara, e o último trecho visível termina no fim do texto. */
+function combinaComOTexto(conteudo: string, texto: { alvo: string; quebras: number[] }, noComeco: boolean): boolean {
+  const { alvo, quebras } = texto;
+  const partes = conteudo.split(RE_COLAGEM_COLAPSADA);
+  if (partes.length === 1) return noComeco ? conteudo === alvo : alvo.endsWith(conteudo);
+  // partes = [trecho0, K1, trecho1, K2, ..., trechoN]
+  const trechos: string[] = [];
+  const ks: number[] = [];
+  partes.forEach((p, i) => (i % 2 === 0 ? trechos.push(p) : ks.push(Number(p))));
+  const ultimo = trechos.length - 1;
+  const segue = (k: number, fim: number): boolean => {
+    // `fim`: onde terminou o trecho k no texto. A marca k cobre ks[k] quebras de linha e o trecho k+1 começa depois delas.
+    const proximo = trechos[k + 1]!;
+    if (k + 1 === ultimo) {
+      const inicio = alvo.length - proximo.length;
+      return inicio >= fim && alvo.endsWith(proximo) && quebras[inicio]! - quebras[fim]! === ks[k];
+    }
+    for (let i = fim; i <= alvo.length; i++) {
+      const dentro = quebras[i]! - quebras[fim]!;
+      if (dentro > ks[k]!) return false;
+      if (dentro === ks[k] && alvo.startsWith(proximo, i) && segue(k + 1, i + proximo.length)) return true;
+    }
+    return false;
+  };
+  if (noComeco) return alvo.startsWith(trechos[0]!) && segue(0, trechos[0]!.length);
+  for (let i = alvo.indexOf(trechos[0]!); i >= 0 && i <= alvo.length; i = alvo.indexOf(trechos[0]!, i + 1)) {
+    if (segue(0, i + trechos[0]!.length)) return true;
+    if (trechos[0] === "" && i >= alvo.length) break;
+  }
+  return false;
+}
+
+/** A tela mostra, na caixa de composição, o texto que o runner escreveu? Por prova POSITIVA, sem depender da borda de cima da caixa
+ *  (uma caixa com mais linhas que a tela a empurra para fora, e `lerCaixa` deixa de reconhecê-la).
+ *   - "inteiro": há um marcador em início de linha cujo conteúdo, até o bloco final de rodapé, status e borda, compactado é IGUAL ao
+ *     texto compactado (a borda de cima pode faltar: o marcador pode estar na primeira linha da tela);
+ *   - "fim": a caixa é mais alta que a tela. A região do topo da tela (linha 0, ou o marcador depois de linhas em branco) até o bloco final ocupa ao menos 20 linhas e,
+ *     compactado, é SUFIXO do texto compactado (ao menos 20 caracteres). O fim da tela só vale se há rodapé ou borda reconhecidos
+ *     depois da região, ou se a região vai até o fim da tela, com no máximo uma linha em branco depois (Codex, que nesse caso não
+ *     desenha rodapé). O Codex mostra só uma janela do fim do texto, a partir do marcador, então a região pode começar nele.
+ *  Diálogo reconhecido, marca de diálogo no rodapé, menu, texto de outra pessoa, região com linha estranha: null. */
+export function caixaMostraNossoTexto(tela: string, escrito: string): "inteiro" | "fim" | null {
+  const texto = textoCompactado(escrito);
+  if (texto.alvo === "") return null;
+  const r = regiaoDaCaixa(tela);
+  if (r === null) return null;
+  const { linhas, fim } = r;
+  const conteudo = (de: number, semMarcador: boolean) =>
+    compacta(linhas.slice(de, fim).map((l, k) => (k === 0 && semMarcador ? l.replace(RE_MARCADOR_NO_INICIO, "") : l)).join("\n"));
+  for (let l = fim - 1; l >= 0; l--) {
+    if (RE_MARCADOR_NO_INICIO.test(linhas[l]) && combinaComOTexto(conteudo(l, true), texto, true) && !haOutroMarcadorNaMesmaCaixa(linhas, l)) return "inteiro";
+  }
+  const topo = topoDaCaixaAlta(r);
+  if (topo === null) return null;
+  const regiao = conteudo(topo.de, topo.comMarcador);
+  return regiao.replace(RE_COLAGEM_COLAPSADA, "").length >= MIN_CARACTERES_DO_FIM && combinaComOTexto(regiao, texto, false) ? "fim" : null;
+}
+
+/** Outro marcador em início de linha dentro da mesma caixa, acima de `l`: a tela é ambígua, o texto pode não ser só o nosso. Mesmo critério
+ *  de `lerCaixa`: com borda de cima só ela encerra a busca; sem moldura (Codex) a caixa termina na linha em branco ou no histórico. */
+function haOutroMarcadorNaMesmaCaixa(linhas: string[], l: number): boolean {
+  let acima = l - 1;
+  while (acima >= 0 && linhas[acima].trim() === "") acima--;
+  const bordaAcima = acima >= 0 && ehLimiteDaCaixa(linhas[acima]);
+  for (let i = l - 1; i >= 0; i--) {
+    if (ehLimiteDaCaixa(linhas[i])) break;
+    if (!bordaAcima && (linhas[i].trim() === "" || RE_HISTORICO_DO_CODEX.test(linhas[i]))) break;
+    if (RE_MARCADOR_NO_INICIO.test(linhas[i])) return true;
+  }
+  return false;
+}
+
+/** As linhas da tela e onde começa o bloco final (rodapé, status, borda de baixo e linhas em branco), ou null se a tela tem diálogo
+ *  reconhecido ou marca de diálogo nesse bloco. */
+function regiaoDaCaixa(tela: string): { linhas: string[]; fim: number } | null {
+  if (haDialogoAberto(tela)) return null;
+  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
+  let fim = linhas.length;
+  while (fim > 0 && (ehLinhaDeRodapeDoCodex(linhas[fim - 1]) || ehLinhaDeStatusDoCodex(linhas[fim - 1]) || ehLimiteDaCaixa(linhas[fim - 1]))) fim--;
+  const bloco = linhas.slice(fim).filter((l) => !ehLinhaDeStatusDoCodex(l));
+  if (RE_MARCA_DE_DIALOGO.test(compacta(bloco.join("\n")))) return null;
+  return { linhas, fim };
+}
+
+/** Onde começa a região de uma caixa mais alta que a tela, ou null se a tela não tem esse formato: o bloco final tem rodapé ou borda (ou
+ *  a região vai até o fim da tela, com no máximo uma linha em branco depois), a região ocupa ao menos 20 linhas e começa na linha 0 ou,
+ *  se a primeira linha não vazia é o marcador, nele (o Codex mostra só uma janela do fim do texto, a partir do marcador). */
+function topoDaCaixaAlta(r: { linhas: string[]; fim: number }): { de: number; comMarcador: boolean } | null {
+  const { linhas, fim } = r;
+  const haRodapeOuBorda = linhas.slice(fim).some((l) => l.trim() !== "");
+  if (!haRodapeOuBorda && linhas.length - fim > 1) return null;
+  const primeira = linhas.findIndex((l) => l.trim() !== "");
+  if (primeira < 0 || primeira >= fim) return null;
+  const comMarcador = RE_MARCADOR_NO_INICIO.test(linhas[primeira]);
+  // Sem marcador a região começa na linha 0: as linhas em branco do topo são linhas em branco do próprio texto.
+  const de = comMarcador ? primeira : 0;
+  if (fim - de < MIN_LINHAS_DO_FIM) return null;
+  return { de, comMarcador };
+}
+
+/** Sem saber qual texto foi escrito: a tela tem a forma de uma caixa mais alta que ela, sem diálogo. Conservador: o bloco final traz a borda
+ *  de baixo e uma linha de rodapé reconhecida (Claude); ou a região começa no marcador e há rodapé, ou nem rodapé há (Codex). */
+export function caixaAltaSemDialogo(tela: string): boolean {
+  const r = regiaoDaCaixa(tela);
+  if (r === null) return false;
+  const topo = topoDaCaixaAlta(r);
+  if (topo === null) return false;
+  const bloco = r.linhas.slice(r.fim).filter((l) => l.trim() !== "");
+  if (bloco.length === 0) return topo.comMarcador;
+  const rodape = bloco.some((l) => !ehLimiteDaCaixa(l) && ehLinhaDeRodapeDoCodex(l));
+  return rodape && (topo.comMarcador || bloco.some((l) => ehLimiteDaCaixa(l)));
+}
+
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que
  *  mudou poderia mandar um rascunho do dono ou confirmar um diálogo de permissão. */
 export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
   if (haDialogoAberto(tela)) return "indeterminada";
+  if (caixaMostraNossoTexto(tela, texto) !== null) return "mesmo-texto";
   const caixa = lerCaixa(tela);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
