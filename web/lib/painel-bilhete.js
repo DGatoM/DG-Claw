@@ -58,8 +58,11 @@ function criarBilhetes({ agora } = {}) {
     if (b.tipo !== tipo) return { ok: false, motivo: 'Este bilhete é de outro uso.' };
     if (b.expira <= relogio()) return { ok: false, motivo: 'O bilhete venceu.' };
     const quer = amarras || {};
-    for (const k of Object.keys(b.amarras)) if (b.amarras[k] !== quer[k]) return { ok: false, motivo: 'O bilhete é de outro agente, outra sessão, outro método ou outro caminho.' };
-    for (const k of Object.keys(quer)) if (!(k in b.amarras)) return { ok: false, motivo: 'O bilhete é de outro agente, outra sessão, outro método ou outro caminho.' };
+    const geral = { ok: false, motivo: 'O bilhete é de outro agente, outra sessão, outro método ou outro caminho.' };
+    for (const k of Object.keys(b.amarras)) if (k !== 'efeitos' && b.amarras[k] !== quer[k]) return geral;
+    for (const k of Object.keys(quer)) if (!(k in b.amarras)) return geral;
+    // Por último, para o motivo certo: o pedido é do mesmo agente, sessão, método e caminho, mas faz outra coisa que a confirmada.
+    if (b.amarras.efeitos !== quer.efeitos) return { ok: false, motivo: 'O pedido faz outra coisa do que você confirmou no diálogo (a chave, o reinício, o modo, o provedor, o modelo ou o aviso são diferentes).' };
     return { ok: true };
   }
 

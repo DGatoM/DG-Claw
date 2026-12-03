@@ -1,15 +1,19 @@
 'use strict';
 /* painel-operacoes.js: a lista fechada das operações de HOST que o Web faz em nome do painel de um agente (cofre, troca de
-   provedor e login do provedor, reinício do runner). A transcrição de voz fica de fora: ela não muda nada no servidor e uma
-   confirmação por áudio tornaria o microfone do painel inutilizável.
+   provedor, login do provedor, reinício do runner e reinícios da aba Saúde). A transcrição de voz fica de fora: ela não muda
+   nada no servidor e uma confirmação por áudio tornaria o microfone do painel inutilizável.
 
    Roda nos dois lados: o servidor (web/server.js) classifica o pedido vindo por /pv/ e responde 428 sem o bilhete de
    confirmação; a moldura (painel-moldura.js) usa a MESMA classificação para montar o texto do diálogo. O texto é dela, nunca
    do iframe. Teste: web/test/painel-moldura.test.js e web/test/painel-isolado.test.js.
 
-   Cada operação também tem os EFEITOS que o dono confirma (a chave, se reinicia, o modo, o provedor): o diálogo os mostra, o
-   bilhete os amarra e o servidor os extrai do pedido real (corpo e query) para comparar antes de qualquer efeito. O valor de
-   uma chave nunca é um efeito: não entra no diálogo, no bilhete nem em log. */
+   ESQUEMA FECHADO. A tabela ESQUEMAS tem TODOS os campos que cada operação usa (o que o painel, o cofre-rotas e o runner leem de
+   fato). Cada campo é um EFEITO (aparece no diálogo e amarra o bilhete) ou um SEGREDO (o valor nunca aparece no diálogo, no
+   bilhete nem em log; a PRESENÇA de valor é o efeito: "grava uma chave nova" x "usa a chave que já está guardada"). Campo fora
+   da tabela, query fora da tabela, corpo onde a operação não tem corpo e corpo que não é JSON UTF-8 são recusados.
+
+   O servidor extrai os efeitos do pedido REAL, compara com o bilhete e encaminha SÓ a representação canônica (os campos da
+   tabela, em JSON do Web, com o tipo definido pelo Web, e a query reconstruída): o que o Web conferiu é o que o painel recebe. */
 (function (raiz, fabrica) {
   const m = fabrica();
   if (typeof module === 'object' && module.exports) module.exports = m;
@@ -23,22 +27,31 @@
     'cofre-revogar': 'revogar uma chave do cofre do agente',
     'cofre-aplicar': 'reiniciar o agente para aplicar as chaves do cofre',
     'provedor-trocar': 'trocar a IA do agente ou a forma de pagar por ela',
-    'provedor-login': 'iniciar, continuar ou cancelar o login da conta de IA do agente',
+    'provedor-login': 'iniciar ou cancelar o login da conta de IA do agente',
+    'provedor-codigo': 'enviar o código do login da conta de IA do agente',
     'saude-reiniciar': 'reiniciar o agente pela aba Saúde',
   };
 
-  // Os campos que cada operação confirma, em formato fechado. Ausente vira null (aplicar ausente vira false).
-  const CAMPOS = {
-    'cofre-guardar': ['envName', 'aplicar'],
-    'cofre-revogar': ['envName'],
-    'cofre-aplicar': [],
-    'provedor-trocar': ['provedor', 'auth'],
-    'provedor-login': [],
-    'saude-reiniciar': ['modo'],
+  // [nome, tipo, obrigatório]. Tipos: env (nome de variável, normalizado como o cofre faz), escolha (provedor e forma de pagar),
+  // modelo, modo, bool e segredo.
+  const ESQUEMAS = {
+    'cofre-guardar': { corpo: true, query: [], campos: [
+      ['envName', 'env', true], ['valor', 'segredo', true], ['provedor', 'escolha', false], ['aplicar', 'bool', false], ['avisar', 'bool', false],
+    ] },
+    'cofre-revogar': { corpo: false, query: ['envName'], campos: [['envName', 'env', true]] },
+    'cofre-aplicar': { corpo: false, query: [], campos: [] },
+    'provedor-trocar': { corpo: true, query: [], campos: [
+      ['provedor', 'escolha', true], ['auth', 'escolha', true], ['modelo', 'modelo', false], ['chave', 'segredo', false],
+    ] },
+    'provedor-login': { corpo: false, query: [], campos: [] },
+    'provedor-codigo': { corpo: true, query: [], campos: [['codigo', 'segredo', true]] },
+    'saude-reiniciar': { corpo: true, query: [], campos: [['modo', 'modo', true]] },
   };
   const RX_ENV = /^[A-Z][A-Z0-9_]{0,63}$/;
   const RX_ESCOLHA = /^[a-z][a-z0-9_-]{0,29}$/;
+  const RX_MODELO = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
   const RX_MODO = /^[a-z]{1,12}$/;
+  const RX_JSON_UTF8 = /^application\/json(?:\s*;\s*charset="?utf-8"?)?\s*$/i;
 
   /** Normaliza como o Express do painel enxerga o caminho: sem query, sem maiúsculas, sem barras repetidas ou finais. */
   function normaliza(caminho) {
@@ -54,39 +67,54 @@
     if (c === '/api/cofre/aplicar') return m === 'POST' ? 'cofre-aplicar' : null;
     if (c === '/api/cofre') return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
     if (c.startsWith('/api/cofre/')) return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
-    if (/^\/api\/provedor\/login(?:\/codigo)?$/.test(c)) return 'provedor-login';
+    if (c === '/api/provedor/login/codigo') return 'provedor-codigo';
+    if (c === '/api/provedor/login') return 'provedor-login';
     if (c === '/api/provedor' || c.startsWith('/api/provedor/')) return 'provedor-trocar';
     return null;
   }
 
-  /** Um campo no formato fechado do cofre e do painel: devolve o valor normalizado, null (ausente) ou undefined (formato inesperado). */
-  function campoValido(campo, v) {
-    if (v == null) return campo === 'aplicar' ? false : null;
-    if (campo === 'aplicar') return typeof v === 'boolean' ? v : undefined;
+  const temEsquema = (operacao) => Object.prototype.hasOwnProperty.call(ESQUEMAS, operacao);
+
+  /** Valor de um campo de EFEITO no formato fechado: o normalizado, null (ausente) ou undefined (formato inesperado). */
+  function efeitoValido(tipo, v) {
+    if (v == null) return tipo === 'bool' ? false : null;
+    if (tipo === 'bool') return typeof v === 'boolean' ? v : undefined;
     if (typeof v !== 'string') return undefined;
-    if (campo === 'envName') { const n = v.trim().toUpperCase(); return RX_ENV.test(n) ? n : undefined; }   // o cofre normaliza assim
-    if (campo === 'modo') return RX_MODO.test(v) ? v : undefined;
+    if (tipo === 'env') { const n = v.trim().toUpperCase(); return RX_ENV.test(n) ? n : undefined; }   // o cofre normaliza assim
+    if (tipo === 'modo') return RX_MODO.test(v) ? v : undefined;
+    if (tipo === 'modelo') return v === '' || RX_MODELO.test(v) ? v : undefined;
     return RX_ESCOLHA.test(v) ? v : undefined;
   }
 
-  /** Os efeitos de `operacao` na forma canônica (todos os campos dela, nada além), ou null se algum campo tem formato inesperado. */
+  /**
+   * Os efeitos de `operacao` na forma canônica: um valor por campo da tabela, na ordem dela (efeito: o valor normalizado ou null;
+   * segredo: true se há valor, false se não). Null se faltar campo obrigatório ou algum estiver em formato inesperado.
+   * Chaves que não são da tabela são ignoradas aqui (a moldura só conhece o que a operação confirma); o servidor as recusa em extrair().
+   */
   function validaEfeitos(operacao, efeitos) {
-    if (!Object.prototype.hasOwnProperty.call(CAMPOS, operacao)) return null;
+    if (!temEsquema(operacao)) return null;
     if (efeitos != null && (typeof efeitos !== 'object' || Array.isArray(efeitos))) return null;
     const dado = efeitos || {};
     const saida = {};
-    for (const campo of CAMPOS[operacao]) {
-      const v = campoValido(campo, Object.prototype.hasOwnProperty.call(dado, campo) ? dado[campo] : null);
-      if (v === undefined) return null;
-      saida[campo] = v;
+    for (const [nome, tipo, obrig] of ESQUEMAS[operacao].campos) {
+      const bruto = Object.prototype.hasOwnProperty.call(dado, nome) ? dado[nome] : null;
+      if (tipo === 'segredo') {
+        if (bruto != null && typeof bruto !== 'boolean') return null;
+        saida[nome] = bruto === true;
+        if (obrig && !saida[nome]) return null;
+        continue;
+      }
+      const v = efeitoValido(tipo, bruto);
+      if (v === undefined || (obrig && v === null)) return null;
+      saida[nome] = v;
     }
     return saida;
   }
 
-  /** A forma de comparar dois conjuntos de efeitos (vai no bilhete): campos na ordem fixa da operação. */
+  /** A forma de comparar dois conjuntos de efeitos (vai no bilhete): valores na ordem fixa da tabela. */
   function canonico(operacao, efeitos) {
     const e = validaEfeitos(operacao, efeitos);
-    return e ? JSON.stringify(CAMPOS[operacao].map((c) => e[c])) : null;
+    return e ? JSON.stringify(ESQUEMAS[operacao].campos.map(([nome]) => e[nome])) : null;
   }
 
   /** Há nome de campo repetido em algum objeto do JSON (inclusive escrito com \u)? Só chamar com JSON que já passou no JSON.parse. */
@@ -113,33 +141,67 @@
     return false;
   }
 
+  const recusa = (motivo) => ({ ok: false, motivo });
+
+  /** O corpo da operação: JSON UTF-8 puro, objeto, sem campo repetido e só com campos da tabela. Devolve { b } ou { motivo }. */
+  function lerCorpoFechado(esq, buf, contentType, contentEncoding) {
+    if (contentEncoding) return { motivo: 'O corpo do pedido vem com Content-Encoding, e só JSON puro é aceito.' };
+    if (!RX_JSON_UTF8.test(String(contentType || ''))) return { motivo: 'O corpo do pedido precisa ter Content-Type application/json (UTF-8).' };
+    let texto;
+    try { texto = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { return { motivo: 'O corpo do pedido não é UTF-8 válido.' }; }
+    let b;
+    try { b = JSON.parse(texto); } catch (_) { return { motivo: 'O corpo do pedido não é um JSON válido.' }; }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return { motivo: 'O corpo do pedido precisa ser um objeto JSON.' };
+    if (temCampoRepetido(texto)) return { motivo: 'O corpo do pedido repete um campo, e não dá para saber qual vale.' };
+    const fora = Object.keys(b).find((k) => !esq.campos.some((c) => c[0] === k));
+    if (fora !== undefined) return { motivo: `O corpo traz o campo "${fora.slice(0, 30)}", que esta operação não usa.` };
+    return { b };
+  }
+
   /**
-   * Extrai os efeitos do PEDIDO REAL: `busca` é a query ("?envName=X") e `corpo` o Buffer ou texto já lido por inteiro.
-   * Devolve { ok:true, efeitos } (canônicos) ou { ok:false, motivo }. Query com parâmetro repetido, corpo que não é um objeto JSON,
-   * campo repetido no JSON e campo em formato inesperado são recusados.
+   * Extrai os efeitos do PEDIDO REAL. `busca` é a query ("?envName=X"), `corpo` o Buffer já lido por inteiro, `contentType` e
+   * `contentEncoding` os cabeçalhos. Devolve { ok:true, efeitos, canonico } ou { ok:false, motivo }.
+   * `canonico` é o que o Web encaminha no lugar do pedido: { corpo: Buffer|null (JSON do Web), busca: '' ou '?envName=...' }.
    */
-  function extrair(operacao, { busca, corpo } = {}) {
-    if (!Object.prototype.hasOwnProperty.call(CAMPOS, operacao)) return { ok: false, motivo: 'Operação desconhecida.' };
+  function extrair(operacao, { busca, corpo, contentType, contentEncoding } = {}) {
+    if (!temEsquema(operacao)) return recusa('Operação desconhecida.');
+    const esq = ESQUEMAS[operacao];
     const params = new URLSearchParams(String(busca || ''));
     const nomes = [...params.keys()];
+    const estranho = nomes.find((n) => !esq.query.includes(n));
+    if (estranho !== undefined) return recusa(`O endereço traz o parâmetro "${estranho.slice(0, 30)}", que esta operação não usa.`);
     const repetido = nomes.find((n, i) => nomes.indexOf(n) !== i);
-    if (repetido !== undefined) return { ok: false, motivo: `O endereço repete o parâmetro "${repetido.slice(0, 30)}", e não dá para saber qual vale.` };
-    const bruto = {};
-    if (operacao === 'cofre-revogar') {
+    if (repetido !== undefined) return recusa(`O endereço repete o parâmetro "${repetido.slice(0, 30)}", e não dá para saber qual vale.`);
+    const buf = corpo == null ? Buffer.alloc(0) : Buffer.from(corpo);
+    const bruto = {};   // o que vira efeito
+    let original = {};  // o corpo como veio (só para o corpo canônico levar os segredos)
+    if (!esq.corpo) {
+      if (buf.length) return recusa('Esta operação não tem corpo, e o pedido trouxe um.');
       if (params.has('envName')) bruto.envName = params.get('envName');
-    } else if (CAMPOS[operacao].length) {
-      const texto = corpo == null ? '' : String(Buffer.isBuffer(corpo) ? corpo.toString('utf8') : corpo);
-      if (texto.trim()) {
-        let b;
-        try { b = JSON.parse(texto); } catch (_) { return { ok: false, motivo: 'O corpo do pedido não é um JSON válido.' }; }
-        if (!b || typeof b !== 'object' || Array.isArray(b)) return { ok: false, motivo: 'O corpo do pedido precisa ser um objeto JSON.' };
-        if (temCampoRepetido(texto)) return { ok: false, motivo: 'O corpo do pedido repete um campo, e não dá para saber qual vale.' };
-        for (const c of CAMPOS[operacao]) if (Object.prototype.hasOwnProperty.call(b, c)) bruto[c] = b[c];
+    } else {
+      const lido = lerCorpoFechado(esq, buf, contentType, contentEncoding);
+      if (!lido.b) return recusa(lido.motivo);
+      original = lido.b;
+      for (const [nome, tipo] of esq.campos) {
+        if (!Object.prototype.hasOwnProperty.call(original, nome)) continue;
+        if (tipo === 'segredo') {
+          if (typeof original[nome] !== 'string') return recusa(`O campo "${nome}" precisa ser texto.`);
+          if (original[nome].trim()) bruto[nome] = true;
+        } else bruto[nome] = original[nome];
       }
     }
     const efeitos = validaEfeitos(operacao, bruto);
-    if (!efeitos) return { ok: false, motivo: 'Um campo do pedido está em formato inesperado (nome de chave, modo ou provedor).' };
-    return { ok: true, efeitos };
+    if (!efeitos) return recusa('Faltou um campo obrigatório da operação, ou um campo está em formato inesperado (nome da chave, modo, provedor, modelo).');
+    let corpoCanonico = null;
+    if (esq.corpo) {
+      const saida = {};
+      for (const [nome, tipo] of esq.campos) {
+        if (tipo === 'segredo') { if (efeitos[nome]) saida[nome] = original[nome]; continue; }
+        if (Object.prototype.hasOwnProperty.call(original, nome) && original[nome] != null) saida[nome] = efeitos[nome];
+      }
+      corpoCanonico = Buffer.from(JSON.stringify(saida), 'utf8');
+    }
+    return { ok: true, efeitos, canonico: { corpo: corpoCanonico, busca: operacao === 'cofre-revogar' ? `?envName=${encodeURIComponent(efeitos.envName)}` : '' } };
   }
 
   /** As frases do diálogo sobre os efeitos: só texto fixo e valores já validados pelo formato fechado. */
@@ -148,11 +210,20 @@
     if (!e) return [];
     const linhas = [];
     if (e.envName) linhas.push('Chave: ' + e.envName + '.');
-    if (operacao === 'cofre-guardar') linhas.push(e.aplicar ? 'Depois de guardar, o agente será reiniciado.' : 'O agente não será reiniciado agora.');
-    if (operacao === 'provedor-trocar') linhas.push('IA: ' + (e.provedor || 'não informada') + ', forma de pagar: ' + (e.auth || 'não informada') + '. O agente será reiniciado.');
-    if (operacao === 'saude-reiniciar') linhas.push('Modo: ' + (e.modo || 'não informado') + '. O que o agente estiver fazendo será interrompido.');
+    if (operacao === 'cofre-guardar') {
+      linhas.push('Grava uma chave nova com o valor digitado no painel (o valor não aparece aqui).');
+      if (e.provedor) linhas.push('Tipo da chave: ' + e.provedor + '.');
+      linhas.push(e.aplicar ? 'Depois de guardar, o agente será reiniciado.' : 'O agente não será reiniciado agora.');
+      if (e.avisar) linhas.push('O agente receberá uma mensagem com o nome da chave e os quatro últimos caracteres dela.');
+    }
+    if (operacao === 'provedor-trocar') {
+      linhas.push('IA: ' + e.provedor + ', forma de pagar: ' + e.auth + ', modelo: ' + (e.modelo || 'o padrão') + '. O agente será reiniciado.');
+      linhas.push(e.chave ? 'Grava uma chave nova no cofre com o valor digitado no painel (o valor não aparece aqui).' : 'Usa a chave que já está guardada no cofre, sem gravar nenhuma nova.');
+    }
+    if (operacao === 'provedor-codigo') linhas.push('Envia o código digitado no painel (ele não aparece aqui).');
+    if (operacao === 'saude-reiniciar') linhas.push('Modo: ' + e.modo + '. O que o agente estiver fazendo será interrompido.');
     return linhas;
   }
 
-  return { OPERACOES, CAMPOS, classificar, normaliza, validaEfeitos, canonico, extrair, descreveEfeitos };
+  return { OPERACOES, ESQUEMAS, classificar, normaliza, validaEfeitos, canonico, extrair, descreveEfeitos, RX_JSON_UTF8 };
 });

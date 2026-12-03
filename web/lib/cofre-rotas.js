@@ -354,9 +354,10 @@ function criarCofreRotas({ config, runner, cofre, voz, log, entregar, esperaAvis
   }
 
   /**
-   * Agente legado: o painel guardou a chave e respondeu; se o navegador pediu `avisar === true`, o aviso sai
-   * daqui, montado só com a RESPOSTA do painel (envName e ultimos4), nunca com o corpo do navegador.
-   * Só avisa quando a chave ficou guardada: 2xx, ou erro do `aplicar` que traz `guardado`.
+   * Agente legado: o painel guardou a chave e respondeu; se o navegador pediu `avisar === true`, o aviso sai daqui. O nome e o
+   * final saem do PEDIDO que o Web conferiu (nome da variável normalizado e quatro últimos caracteres do valor, calculados aqui),
+   * nunca da resposta do painel, que pode estar adulterado. Só avisa quando a chave ficou guardada: 2xx, ou erro do `aplicar`
+   * que traz `guardado`.
    */
   function avisarLegado(agente, corpoPedido, status, corpoResposta) {
     if (typeof entregar !== 'function') return;
@@ -367,10 +368,12 @@ function criarCofreRotas({ config, runner, cofre, voz, log, entregar, esperaAvis
     if (!resp || typeof resp !== 'object') return;
     const ok = status >= 200 && status < 300;
     const g = ok ? resp : resp.guardado;
-    if (!g || typeof g !== 'object' || typeof g.envName !== 'string' || !g.envName) return;
+    if (!g || typeof g !== 'object') return;
     if (!ok && !g.ok) return;
-    const final = typeof g.ultimos4 === 'string' ? g.ultimos4 : '';
-    agendarAviso(agente, textoAviso(g.envName, final, !ok));
+    const nome = typeof pedido.envName === 'string' ? pedido.envName.trim().toUpperCase() : '';
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(nome)) return;
+    const final = typeof pedido.valor === 'string' ? pedido.valor.trim().slice(-4) : '';
+    agendarAviso(agente, textoAviso(nome, final, !ok));
   }
 
   return { casa, tratar, casaLegado, avisarLegado };

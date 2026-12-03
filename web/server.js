@@ -857,7 +857,17 @@ function criarServidor(opcoes) {
       const operacao = caminho.length <= 200 && !caminho.includes('?') ? OPS_PAINEL.classificar(metodo, caminho) : null;
       if (!operacao) return H.erroJson(res, 400, 'Este método e caminho não são uma operação de host que peça confirmação. Mande { metodo, caminho, efeitos } de uma operação do cofre, do provedor, do reinício do agente ou da aba Saúde.');
       const efeitos = OPS_PAINEL.canonico(operacao, corpo.efeitos);
-      if (efeitos === null) return H.erroJson(res, 400, 'Os efeitos da operação (nome da chave, se reinicia, modo, provedor) estão em formato inesperado. Nada foi confirmado.');
+      if (efeitos === null) return H.erroJson(res, 400, 'Os efeitos da operação (nome da chave, se reinicia, modo, provedor, modelo, se grava chave nova) faltam ou estão em formato inesperado. Nada foi confirmado.');
+      // Prova da abertura: o token de URL do painel que está aberto agora. Se o agente foi recriado com o mesmo nome, ou o painel
+      // que pediu a confirmação já não é este, o token é de outra instância ou de outra sessão e nada é emitido.
+      let prova = { ok: false };
+      try { prova = typeof corpo.prova === 'string' ? painelToken.verificar(corpo.prova) : { ok: false }; } catch (e) {
+        log('erro', `Painel isolado: não consegui conferir a prova da abertura de ${agente.slug} (${e.message})`);
+        return H.erroJson(res, 500, 'Não consegui conferir de qual abertura do painel veio o pedido. O motivo foi registrado no log do DG Claw Web.');
+      }
+      if (!prova.ok || prova.slug !== agente.slug || prova.id !== id || prova.instancia !== inst) {
+        return H.erroJson(res, 409, 'O painel que pediu esta confirmação não é o que está aberto agora (o acesso venceu, a sessão mudou ou o agente foi recriado). Nada foi confirmado. Recarregue a página e peça de novo.', { codigo: 'painel_mudou' });
+      }
       try {
         const bilhete = bilhetes.emitir('conf', { slug: agente.slug, instancia: inst, id, metodo, caminho: OPS_PAINEL.normaliza(caminho), efeitos });
         return H.enviaJson(res, 200, { ok: true, bilhete, operacao, expira_s: 60 });
@@ -1885,8 +1895,7 @@ function criarServidor(opcoes) {
             log('erro', `Painel isolado /p/${req.dgPv.slug}: não consegui ler o corpo do pedido (${(e && (e.code || e.message)) || 'erro'}).`);
             return H.erroJson(res, 400, 'Não consegui ler o corpo do pedido. Tente de novo.');
           }
-          req.dgCorpoLido = corpoOp;
-          const real = OPS_PAINEL.extrair(op, { busca: url.search, corpo: corpoOp });
+          const real = OPS_PAINEL.extrair(op, { busca: url.search, corpo: corpoOp, contentType: req.headers['content-type'], contentEncoding: req.headers['content-encoding'] });
           if (!real.ok) {
             log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${real.motivo}`);
             return H.erroJson(res, 400, `${real.motivo} Nada foi feito.`, { codigo: 'confirmacao_invalida' });
@@ -1896,6 +1905,15 @@ function criarServidor(opcoes) {
             log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${c.motivo}`);
             return H.erroJson(res, 403, `A confirmação desta operação não valeu: ${c.motivo} Nada foi feito. Peça de novo e confirme na janela que aparece.`, { codigo: 'confirmacao_invalida' });
           }
+          // O que segue ao painel (e ao cofre e ao runner) é SÓ a representação canônica do que foi conferido: os campos da tabela,
+          // em JSON do Web, com o tipo e o tamanho definidos aqui, e a query reconstruída. O painel nunca interpreta outra coisa.
+          req.dgCorpoLido = real.canonico.corpo || Buffer.alloc(0);
+          if (real.canonico.corpo) {
+            req.headers['content-type'] = 'application/json';
+            req.headers['content-length'] = String(real.canonico.corpo.length);
+          }
+          delete req.headers['content-encoding'];
+          req.url = req.url.split('?')[0] + real.canonico.busca;
         }
       }
       // O painel do dono manda texto ao runner por conta própria (chat, recados, sessões): daqui em diante o turno

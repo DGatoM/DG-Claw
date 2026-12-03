@@ -329,16 +329,16 @@ function cenarioLegado(respostaPainel) {
   return cenario({ painelResposta: respostaPainel });
 }
 
-test('legado: painel guarda com sucesso e avisar:true entrega o texto montado da resposta do painel', async () => {
-  const s = await cenarioLegado({ status: 200, corpo: { ok: true, envName: 'OPENAI_API_KEY', ultimos4: 'bbbb' } });
+test('legado: avisar:true entrega o texto montado pelo Web (nome do pedido, final do valor), ignorando o que o painel responde', async () => {
+  const s = await cenarioLegado({ status: 200, corpo: { ok: true, envName: 'FORJADO', ultimos4: 'zzzz' } });
   try {
-    const r = await s.t.c.post('/p/velha/api/cofre', { json: { envName: 'FORJADO', valor: OUTRA, avisar: true, texto: 'FORJADO' } });
+    const r = await s.t.c.post('/p/velha/api/cofre', { json: { envName: 'OPENAI_API_KEY', valor: OUTRA, avisar: true, texto: 'FORJADO' } });
     assert.equal(r.status, 200, r.texto);
     await esperar(() => entregasDe(s, 'a2').length >= 1);
     const e = entregasDe(s, 'a2');
     assert.equal(e.length, 1);
     assert.match(e[0].text, />\[cofre\] OPENAI_API_KEY guardada \(final bbbb\)\.<\/dgchat>$/);
-    assert.ok(!e[0].text.includes('FORJADO'));
+    assert.ok(!e[0].text.includes('FORJADO') && !e[0].text.includes('zzzz'), 'nada do que o painel respondeu entra no aviso');
     assert.ok(!JSON.stringify(e).includes(OUTRA) && !s.t.log.texto().includes(OUTRA));
     assert.equal(JSON.parse(s.painel.visto[0].corpo).valor, OUTRA, 'o painel recebeu o corpo intacto');
   } finally { await s.fechar(); }
