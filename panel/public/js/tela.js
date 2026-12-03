@@ -222,23 +222,33 @@
       </div>`;
   }
 
+  // A pessoa está com o cursor no formulário de senha ou já digitou alguma coisa nele.
+  function senhaEmUso() {
+    const form = document.getElementById('tela-form-senha');
+    if (!form) return false;
+    return form.contains(document.activeElement)
+      || ['tela-senha-nova', 'tela-senha-repetir'].some((id) => { const c = document.getElementById(id); return !!(c && c.value); });
+  }
+
   // Três vagas fixas. A de "Abrir" só é redesenhada quando não há tela aberta: mover um iframe
   // no documento o recarrega, e isso desconectaria quem está usando a tela.
-  function desenhar() {
+  // `preservarSenha`: na atualização periódica o formulário fica como está enquanto a pessoa o usa.
+  function desenhar(preservarSenha) {
     const corpo = document.getElementById('tela-corpo');
     if (!corpo) return;
     if (!document.getElementById('tela-vaga-status')) {
       corpo.innerHTML = '<div id="tela-vaga-status"></div><div id="tela-vaga-abrir"></div><div id="tela-vaga-senha"></div>';
     }
     document.getElementById('tela-vaga-status').innerHTML = blocoStatus();
-    document.getElementById('tela-vaga-senha').innerHTML = blocoSenha();
+    if (!preservarSenha || !senhaEmUso()) document.getElementById('tela-vaga-senha').innerHTML = blocoSenha();
     const vagaAbrir = document.getElementById('tela-vaga-abrir');
-    if (!vagaAbrir.querySelector('iframe')) vagaAbrir.innerHTML = blocoAbrir();
+    const telaAberta = !!vagaAbrir.querySelector('iframe');
+    if (!telaAberta) vagaAbrir.innerHTML = blocoAbrir();
     // Sem senha, o formulário vem antes de tudo; com senha, a ordem de sempre (situação, abrir, senha).
     const ordem = precisaDefinirSenha(estado) ? ['senha', 'status', 'abrir'] : ['status', 'abrir', 'senha'];
     const pai = document.getElementById('tela-corpo');
-    // Só mexe na ordem quando ela mudou: mover o iframe no documento o recarregaria.
-    if ([...pai.children].map((c) => c.id).join() !== ordem.map((v) => `tela-vaga-${v}`).join()) {
+    // Com a tela aberta a ordem não muda: mover o iframe no documento o recarregaria.
+    if (!telaAberta && [...pai.children].map((c) => c.id).join() !== ordem.map((v) => `tela-vaga-${v}`).join()) {
       ordem.forEach((v) => pai.appendChild(document.getElementById(`tela-vaga-${v}`)));
     }
     ligarCorpo();
@@ -405,15 +415,22 @@
 
   // ─── Carregar ─────────────────────────────────────────────────
 
-  async function atualizar() {
+  async function atualizar(preservarSenha) {
     const r = await chamar('/api/tela');
     estado = r.ok ? r.corpo : { erro: motivoDoErro(r) };
-    desenhar();
+    desenhar(preservarSenha);
   }
 
   async function carregar() {
     const el = raiz();
     if (!el) return;
+    // O painel recarrega a aba aberta a cada minuto (refreshCurrentPanel, no app.js). Redesenhar a
+    // aba inteira apagaria o iframe e derrubaria a tela no meio de um login: aqui só o estado muda.
+    if (document.getElementById('tela-vaga-abrir')) {
+      // Abrindo a tela (teste de ligação ou x11vnc subindo): nada a redesenhar até terminar.
+      if (!abrindo && !esperandoVnc) await atualizar(true);
+      return;
+    }
     carregou = true;
     el.innerHTML = cabecalho();
     const t = document.getElementById('tela-tutorial-abrir');
@@ -442,7 +459,7 @@
         const sub = document.getElementById('subtitulo-aba');
         if (sub) sub.textContent = SUBTITULO;
       }, 0);
-      if (carregou) atualizar();
+      if (carregou) atualizar(true);
     });
   }
 

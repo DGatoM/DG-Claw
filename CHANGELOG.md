@@ -7,6 +7,19 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
+de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
+situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
+letras chegavam ao navegador com maiúscula e minúscula trocadas, e o Caps Lock podia ficar preso para o próximo aparelho.
+A Tela passa a ignorar as teclas de trava, porque cada letra já chega como você a digitou. Vale para os dois motores,
+Claude e Codex, que usam a mesma Tela.
+
+### Como atualizar (Tela do agente)
+
+O `dgclaw atualizar` padrão já aplica as duas correções, porque recria a máquina de cada agente com a imagem nova. Os
+logins do navegador ficam na casa do agente e são mantidos, mas alguns sites pedem login de novo quando o navegador
+reinicia. Depois, recarregue a página do painel para o navegador pegar o arquivo novo da aba Tela.
+
 **App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
 endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
 computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
