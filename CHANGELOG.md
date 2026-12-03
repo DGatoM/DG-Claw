@@ -14,9 +14,7 @@ atualiza (só avanço, nada seu é apagado) e roda de novo a partir dela. Isso s
 está na `main`, sem alteração sua, e a assinatura das versões não está ligada. Nos outros casos, e em qualquer
 servidor que já tem o DG Claw, ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (num servidor já
 instalado, `sudo dgclaw atualizar`). O fim da instalação mostra a versão, o commit e o canal e confere uma vez se há
-versão nova, para o painel nascer "em dia". `--sem-conferir-versao` pula a conferência. Nas máquinas que já conferem a
-assinatura das versões, a checagem de versão nova passou a comparar com a tag anotada mais alta em vez da `main`, para
-não oferecer uma atualização que o `dgclaw atualizar` recusaria. Não há passo manual de atualização.
+versão nova, para o painel nascer "em dia". `--sem-conferir-versao` pula a conferência. Não há passo manual de atualização.
 
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a

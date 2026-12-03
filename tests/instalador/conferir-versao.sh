@@ -106,15 +106,17 @@ caso_conferir_arquivo_nao_rastreado_nao_bloqueia() {
     limpar_cenario
 }
 
-caso_conferir_ff_nao_sobrescreve_arquivo_nao_rastreado_nem_ignorado() {
+caso_conferir_ff_que_falha_para_a_instalacao_sem_sobrescrever_nada() {
     cenario_git
     publicar_versao 1.1.0
     echo "meu" >"$FALSO/NOVIDADE"
     local antes; antes="$(cabeca)"
-    afirma "colisao comum: a instalacao termina com a copia como esta" instalacao_basica
+    nega "colisao comum: a instalacao FALHA" instalacao_basica
     nao_mexeu "$antes" "colisao"
     igual "$(cat "$FALSO/NOVIDADE")" "meu" || { echo "      FALHOU: sobrescreveu o arquivo do dono"; FALHAS=$((FALHAS + 1)); }
-    afirma "avisa" tem "$SAIDA" "nao consegui avancar a pasta"
+    afirma "diz o que fazer (git status e --sem-conferir-versao)" tem "$SAIDA" "--sem-conferir-versao"
+    afirma "e o git status" tem "$SAIDA" "status"
+    nega "nada foi instalado" test -e "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
 
     cenario_git
@@ -122,10 +124,27 @@ caso_conferir_ff_nao_sobrescreve_arquivo_nao_rastreado_nem_ignorado() {
     echo "NOVIDADE" >>"$FALSO/.git/info/exclude"
     echo "meu ignorado" >"$FALSO/NOVIDADE"
     antes="$(cabeca)"
-    afirma "colisao com arquivo IGNORADO: a instalacao termina" instalacao_basica
+    nega "colisao com arquivo IGNORADO: a instalacao FALHA" instalacao_basica
     nao_mexeu "$antes" "colisao com arquivo ignorado"
     igual "$(cat "$FALSO/NOVIDADE")" "meu ignorado" || { echo "      FALHOU: o merge apagou o arquivo ignorado do dono"; FALHAS=$((FALHAS + 1)); }
+    nega "nada foi instalado" test -e "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
+}
+
+caso_conferir_arquivo_escondido_do_status_conta_como_alterado() {
+    local modo
+    for modo in skip-worktree assume-unchanged; do
+        cenario_git
+        publicar_versao 1.1.0
+        printf '9.9.9\n' >"$FALSO/VERSION"
+        git -C "$FALSO" update-index "--$modo" VERSION
+        nega "$modo: o status nao mostra a alteracao" test -n "$(git -c safe.directory="$FALSO" -C "$FALSO" status --porcelain --untracked-files=no)"
+        local antes; antes="$(cabeca)"
+        afirma "$modo: a instalacao termina com a copia como esta" instalacao_basica
+        nao_mexeu "$antes" "$modo"
+        afirma "$modo: diz que ha arquivo alterado" tem "$SAIDA" "ha arquivo do clone alterado"
+        limpar_cenario
+    done
 }
 
 caso_conferir_branch_que_nao_e_main_e_cabeca_solta_nao_tocam() {
@@ -252,6 +271,8 @@ caso_conferir_assinatura_ativa_nao_toca_na_pasta() {
     afirma "a instalacao termina com a copia como esta" instalacao_basica
     nao_mexeu "$antes" "assinatura ativa"
     afirma "diz que a assinatura esta ligada" tem "$SAIDA" "confere a assinatura das versoes"
+    afirma "indica so o dgclaw atualizar" tem "$SAIDA" "sudo dgclaw atualizar"
+    nega "sem git pull" tem "$SAIDA" "pull"
     limpar_cenario
 
     cenario_git
@@ -261,6 +282,7 @@ caso_conferir_assinatura_ativa_nao_toca_na_pasta() {
     antes="$(cabeca)"
     afirma "so com a ancora: a instalacao termina" instalacao_basica
     nao_mexeu "$antes" "ancora"
+    nega "ancora: sem git pull" tem "$SAIDA" "pull"
     limpar_cenario
 }
 
@@ -281,6 +303,35 @@ caso_conferir_pasta_que_nao_e_so_de_root_nao_toca() {
     antes="$(cabeca)"
     afirma ".git com escrita de outros: a instalacao termina" instalacao_basica
     nao_mexeu "$antes" ".git gravavel"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    chmod g+w "$FALSO/VERSION"
+    antes="$(cabeca)"
+    afirma "arquivo de dentro com escrita de grupo: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "arquivo gravavel por grupo"
+    afirma "diz que nao e so de root" tem "$SAIDA" "nao e so de root"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    chmod g+w "$FALSO/.git/config"
+    antes="$(cabeca)"
+    afirma ".git/config gravavel por grupo: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" ".git/config gravavel"
+    afirma ".git/config: diz que nao e so de root" tem "$SAIDA" "nao e so de root"
+    limpar_cenario
+
+    cenario_git
+    publicar_versao 1.1.0
+    git_t -C "$FALSO" worktree add -q "$TMP/arvore" -b outra-arvore
+    cp "$FALSO/install.sh" "$TMP/arvore/install.sh"
+    cp -r "$FALSO/lib" "$TMP/arvore/lib"
+    antes="$(git -c safe.directory="$TMP/arvore" -C "$TMP/arvore" rev-parse HEAD)"
+    env -i "${ENV_BASE[@]}" "${EXTRA_ENV[@]}" bash "$TMP/arvore/install.sh" --usuario maria --provedor claude </dev/null >"$SAIDA" 2>&1 || true
+    igual "$(git -c safe.directory="$TMP/arvore" -C "$TMP/arvore" rev-parse HEAD)" "$antes" || { echo "      FALHOU: mexeu no worktree"; FALHAS=$((FALHAS + 1)); }
+    nega "worktree (.git e arquivo): nao foi atualizado" tem "$SAIDA" "rodando o instalador da versao nova"
     limpar_cenario
 
     if [ "$(id -u)" = 0 ] && id nobody >/dev/null 2>&1; then
@@ -366,5 +417,14 @@ caso_conferir_checagem_do_fim_que_falha_so_avisa() {
     ENV_BASE=("${ENV_BASE[@]/PATH=*/PATH=$TMP/systemctl-falho:$AQUI/stubs:/usr/bin:/bin}")
     afirma "a instalacao termina mesmo assim" instalacao_basica
     afirma "o aviso diz o que fazer" tem "$SAIDA" "dgclaw atualizar --checar"
+    limpar_cenario
+}
+
+caso_conferir_o_caminho_fisico_e_o_que_vale() {
+    cenario_git
+    ln -s "$FALSO" "$TMP/atalho"
+    env -i "${ENV_BASE[@]}" "${EXTRA_ENV[@]}" bash "$TMP/atalho/install.sh" --usuario maria --provedor claude </dev/null >"$SAIDA" 2>&1 || true
+    afirma "o clone gravado e o caminho fisico, nao o do atalho" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_REPO=$(cd "$FALSO" && pwd -P)"
+    nega "o atalho nao e gravado" tem "$RAIZ/etc/dgclaw/dgclaw.env" "DGCLAW_REPO=$TMP/atalho"
     limpar_cenario
 }

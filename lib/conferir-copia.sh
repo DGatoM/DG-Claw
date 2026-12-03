@@ -8,8 +8,8 @@
 # versao velha, e o painel oferecia a atualizacao logo em seguida.
 #
 # O combinado (pequeno de proposito): a pasta so e AVANCADA (`merge --ff-only`) quando tudo isto vale:
-#   instalacao NOVA (sem DGCLAW_COMMIT nem DGCLAW_VERSAO no dgclaw.env), rodando como root, pasta e .git
-#   de root sem escrita de grupo ou de outros (e os pais tambem), sem a assinatura das versoes ligada nesta
+#   instalacao NOVA (sem DGCLAW_COMMIT nem DGCLAW_VERSAO no dgclaw.env), rodando como root, .git de verdade
+#   e nada na pasta de outro dono nem gravavel por grupo ou outros (e os pais tambem), sem a assinatura das versoes ligada nesta
 #   maquina, clone oficial, na main, sem alteracao e sem regra url.*.insteadOf.
 # Em qualquer outro caso nao toca na pasta: num clone oficial so pergunta ao GitHub (ls-remote, a partir de
 # fora do clone) se ha versao mais nova e diz o comando para obte-la; numa instalacao que ja existe, indica
@@ -67,17 +67,26 @@ _cc_pasta_segura() {
     [ "$2" = 0 ] && [ $((modo & 512)) -ne 0 ]
 }
 
-# _cc_so_de_root: a pasta, o .git e todos os pais so podem ser mexidos por root.
+# _cc_so_de_root: o .git e um diretorio de verdade (nao arquivo de worktree nem link), nada dentro da pasta e de
+# outro dono nem gravavel por grupo ou por outros (o find para no primeiro), e os pais so sao mexidos por root.
 _cc_so_de_root() {
     local dir
+    [ -d "$SCRIPT_DIR/.git" ] && [ ! -L "$SCRIPT_DIR/.git" ] || return 1
     _cc_pasta_segura "$SCRIPT_DIR" 1 || return 1
-    _cc_pasta_segura "$SCRIPT_DIR/.git" 1 || return 1
-    dir="$(cd "$SCRIPT_DIR" && pwd -P)"
+    [ -z "$(find "$SCRIPT_DIR" \( \( ! -user root \) -o \( ! -type l -a -perm /022 \) \) -print -quit 2>/dev/null || printf x)" ] || return 1
+    dir="$SCRIPT_DIR"
     while [ "$dir" != / ]; do
         dir="$(dirname "$dir")"
         _cc_pasta_segura "$dir" 0 || return 1
     done
     return 0
+}
+
+# _cc_alterado: arquivo rastreado alterado, inclusive os escondidos do status (skip-worktree e assume-unchanged,
+# que o ls-files -v mostra com outra letra que nao a H).
+_cc_alterado() {
+    [ -n "$(_cc_git status --porcelain --untracked-files=no 2>/dev/null || printf x)" ] && return 0
+    [ -n "$(_cc_git ls-files -v 2>/dev/null | grep -v '^H ' || true)" ]
 }
 
 # _cc_informar <motivo>: nao toca na pasta; diz se ha versao mais nova e como obte-la.
@@ -130,6 +139,12 @@ conferir_copia() {
         return 0
     fi
 
+    # Assinatura das versoes ligada nesta maquina: so o dgclaw atualizar escolhe a versao (e confere a assinatura).
+    if [ -e "$DG_ETC/assinatura/ativada" ] || [ -s "$DG_ETC/assinatura/allowed_signers" ]; then
+        info "esta maquina confere a assinatura das versoes: quem escolhe a versao nela e o sudo dgclaw atualizar. Nao mexi na pasta. $(_cc_rotulo)."
+        return 0
+    fi
+
     # Instalacao que ja existe: quem escolhe a versao e o dgclaw atualizar.
     if [ -n "$(env_valor DGCLAW_COMMIT)" ] || [ -n "$(env_valor DGCLAW_VERSAO)" ]; then
         info "este servidor ja tem o DG Claw instalado: para trocar de versao use sudo dgclaw atualizar (ele faz backup antes). Nao mexi na pasta. $(_cc_rotulo)."
@@ -138,11 +153,10 @@ conferir_copia() {
 
     if [ "$(id -u)" != 0 ]; then pode=0; motivo="o instalador nao esta rodando como root"
     elif ! _cc_so_de_root; then pode=0; motivo="a pasta, o .git ou uma pasta acima dela nao e so de root (outro usuario poderia mexer)"
-    elif [ -e "$DG_ETC/assinatura/ativada" ] || [ -s "$DG_ETC/assinatura/allowed_signers" ]; then pode=0; motivo="esta maquina confere a assinatura das versoes, e quem escolhe a versao nela e o sudo dgclaw atualizar"
     else
         onde="$(_cc_git symbolic-ref -q --short HEAD 2>/dev/null)" || onde=""
         if [ "$onde" != main ]; then pode=0; motivo="o clone nao esta na branch main"
-        elif [ -n "$(_cc_git status --porcelain --untracked-files=no 2>/dev/null || printf x)" ]; then pode=0; motivo="ha arquivo do clone alterado"
+        elif _cc_alterado; then pode=0; motivo="ha arquivo do clone alterado"
         fi
     fi
     if [ "$pode" = 0 ] || [ "$ENSAIO" = 1 ]; then
@@ -180,14 +194,12 @@ _cc_avancar() {
     fi
     info "a pasta esta atrasada (${head:0:7}); a versao mais nova da main e ${sha:0:7}. Atualizando a pasta (so avanco, nada seu e apagado)."
     if ! _cc_git merge --ff-only --no-overwrite-ignore "$sha" </dev/null >/dev/null 2>&1; then
-        CC_CANAL="nao conferido"
-        aviso "nao consegui avancar a pasta (algum arquivo seu, mesmo ignorado pelo git, atrapalha). Nao mexi em nada. Sigo com a copia como esta: $(_cc_rotulo)."
-        return 0
+        falha "nao consegui avancar a pasta $SCRIPT_DIR para a versao mais nova (${sha:0:7}): algum arquivo seu, mesmo ignorado pelo git, atrapalha, ou o git falhou no meio. Nada foi instalado." \
+              "veja o estado: git -C $SCRIPT_DIR status. Deixe a pasta limpa e rode de novo, ou instale a pasta como esta com --sem-conferir-versao."
     fi
-    if [ "$(_cc_git rev-parse HEAD)" != "$sha" ]; then
-        CC_CANAL="nao conferido"
-        aviso "depois de avancar, a pasta nao ficou no commit ${sha:0:7}; sigo com ela como esta: $(_cc_rotulo)."
-        return 0
+    if [ "$(_cc_git rev-parse HEAD)" != "$sha" ] || _cc_alterado; then
+        falha "depois de avancar, a pasta $SCRIPT_DIR nao ficou exatamente no commit ${sha:0:7}. Nada foi instalado." \
+              "veja o estado: git -C $SCRIPT_DIR status. Deixe a pasta limpa e rode de novo, ou instale a pasta como esta com --sem-conferir-versao."
     fi
     info "$(_cc_rotulo), a mais nova da main. Pasta atualizada: rodando o instalador da versao nova."
     export DGCLAW_COPIA_CONFERIDA="$sha"

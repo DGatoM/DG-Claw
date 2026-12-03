@@ -3,7 +3,6 @@
 // Uso: node servidor-falso.mjs <cenario.json> <arquivo-da-porta> <log-de-requisicoes> <log-do-admin>
 // O cenário é relido a cada pedido, então o teste muda o comportamento sem reiniciar o servidor:
 //   compare: { status, headers, body (objeto ou texto), paginas: { "2": objeto }, atraso_ms }
-//   tags:    { status, body } (resposta de git/matching-refs/tags/v)
 //   raw:     { "CHANGELOG.md": { status, body }, "VERSION": { status, body } }
 //   admin:   { status }
 import fs from 'node:fs';
@@ -24,12 +23,6 @@ const servidor = http.createServer((req, res) => {
       res.writeHead((c.admin && c.admin.status) || 200, { 'Content-Type': 'application/json' });
       res.end('{"ok":true}');
     });
-    return;
-  }
-  if (url.pathname.endsWith('/git/matching-refs/tags/v')) {
-    const t = c.tags || { status: 200, body: [] };
-    res.writeHead(t.status || 200, { 'Content-Type': 'application/json' });
-    res.end(typeof t.body === 'string' ? t.body : JSON.stringify(t.body));
     return;
   }
   if (url.pathname.startsWith('/repos/')) {

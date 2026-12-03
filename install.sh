@@ -56,7 +56,8 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Caminho fisico (sem link simbolico), resolvido uma vez: e ele que a conferencia valida e o que o exec reabre.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 USUARIO=""
 DOMINIO_ARG=""
