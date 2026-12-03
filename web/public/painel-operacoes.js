@@ -141,20 +141,22 @@
     return false;
   }
 
-  const recusa = (motivo) => ({ ok: false, motivo });
+  // O nome que o painel mandou entra só na resposta ao painel, limpo de caractere de controle e curto; o log do Web leva o `codigo` fixo.
+  const limpa = (v) => String(v).replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ' ').slice(0, 30);
+  const recusa = (motivo, codigo) => ({ ok: false, motivo, codigo });
 
   /** O corpo da operação: JSON UTF-8 puro, objeto, sem campo repetido e só com campos da tabela. Devolve { b } ou { motivo }. */
   function lerCorpoFechado(esq, buf, contentType, contentEncoding) {
-    if (contentEncoding) return { motivo: 'O corpo do pedido vem com Content-Encoding, e só JSON puro é aceito.' };
-    if (!RX_JSON_UTF8.test(String(contentType || ''))) return { motivo: 'O corpo do pedido precisa ter Content-Type application/json (UTF-8).' };
+    if (contentEncoding) return { motivo: 'O corpo do pedido vem com Content-Encoding, e só JSON puro é aceito.', codigo: 'corpo_encoding' };
+    if (!RX_JSON_UTF8.test(String(contentType || ''))) return { motivo: 'O corpo do pedido precisa ter Content-Type application/json (UTF-8).', codigo: 'corpo_tipo' };
     let texto;
-    try { texto = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { return { motivo: 'O corpo do pedido não é UTF-8 válido.' }; }
+    try { texto = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { return { motivo: 'O corpo do pedido não é UTF-8 válido.', codigo: 'corpo_utf8' }; }
     let b;
-    try { b = JSON.parse(texto); } catch (_) { return { motivo: 'O corpo do pedido não é um JSON válido.' }; }
-    if (!b || typeof b !== 'object' || Array.isArray(b)) return { motivo: 'O corpo do pedido precisa ser um objeto JSON.' };
-    if (temCampoRepetido(texto)) return { motivo: 'O corpo do pedido repete um campo, e não dá para saber qual vale.' };
+    try { b = JSON.parse(texto); } catch (_) { return { motivo: 'O corpo do pedido não é um JSON válido.', codigo: 'corpo_json' }; }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return { motivo: 'O corpo do pedido precisa ser um objeto JSON.', codigo: 'corpo_nao_objeto' };
+    if (temCampoRepetido(texto)) return { motivo: 'O corpo do pedido repete um campo, e não dá para saber qual vale.', codigo: 'corpo_campo_repetido' };
     const fora = Object.keys(b).find((k) => !esq.campos.some((c) => c[0] === k));
-    if (fora !== undefined) return { motivo: `O corpo traz o campo "${fora.slice(0, 30)}", que esta operação não usa.` };
+    if (fora !== undefined) return { motivo: `O corpo traz o campo "${limpa(fora)}", que esta operação não usa.`, codigo: 'corpo_campo_fora' };
     return { b };
   }
 
@@ -164,34 +166,34 @@
    * `canonico` é o que o Web encaminha no lugar do pedido: { corpo: Buffer|null (JSON do Web), busca: '' ou '?envName=...' }.
    */
   function extrair(operacao, { busca, corpo, contentType, contentEncoding } = {}) {
-    if (!temEsquema(operacao)) return recusa('Operação desconhecida.');
+    if (!temEsquema(operacao)) return recusa('Operação desconhecida.', 'operacao_desconhecida');
     const esq = ESQUEMAS[operacao];
     const params = new URLSearchParams(String(busca || ''));
     const nomes = [...params.keys()];
     const estranho = nomes.find((n) => !esq.query.includes(n));
-    if (estranho !== undefined) return recusa(`O endereço traz o parâmetro "${estranho.slice(0, 30)}", que esta operação não usa.`);
+    if (estranho !== undefined) return recusa(`O endereço traz o parâmetro "${limpa(estranho)}", que esta operação não usa.`, 'query_parametro_fora');
     const repetido = nomes.find((n, i) => nomes.indexOf(n) !== i);
-    if (repetido !== undefined) return recusa(`O endereço repete o parâmetro "${repetido.slice(0, 30)}", e não dá para saber qual vale.`);
+    if (repetido !== undefined) return recusa(`O endereço repete o parâmetro "${limpa(repetido)}", e não dá para saber qual vale.`, 'query_parametro_repetido');
     const buf = corpo == null ? Buffer.alloc(0) : Buffer.from(corpo);
     const bruto = {};   // o que vira efeito
     let original = {};  // o corpo como veio (só para o corpo canônico levar os segredos)
     if (!esq.corpo) {
-      if (buf.length) return recusa('Esta operação não tem corpo, e o pedido trouxe um.');
+      if (buf.length) return recusa('Esta operação não tem corpo, e o pedido trouxe um.', 'corpo_inesperado');
       if (params.has('envName')) bruto.envName = params.get('envName');
     } else {
       const lido = lerCorpoFechado(esq, buf, contentType, contentEncoding);
-      if (!lido.b) return recusa(lido.motivo);
+      if (!lido.b) return recusa(lido.motivo, lido.codigo);
       original = lido.b;
       for (const [nome, tipo] of esq.campos) {
         if (!Object.prototype.hasOwnProperty.call(original, nome)) continue;
         if (tipo === 'segredo') {
-          if (typeof original[nome] !== 'string') return recusa(`O campo "${nome}" precisa ser texto.`);
+          if (typeof original[nome] !== 'string') return recusa(`O campo "${nome}" precisa ser texto.`, 'campo_nao_texto');
           if (original[nome].trim()) bruto[nome] = true;
         } else bruto[nome] = original[nome];
       }
     }
     const efeitos = validaEfeitos(operacao, bruto);
-    if (!efeitos) return recusa('Faltou um campo obrigatório da operação, ou um campo está em formato inesperado (nome da chave, modo, provedor, modelo).');
+    if (!efeitos) return recusa('Faltou um campo obrigatório da operação, ou um campo está em formato inesperado (nome da chave, modo, provedor, modelo).', 'campo_invalido');
     let corpoCanonico = null;
     if (esq.corpo) {
       const saida = {};

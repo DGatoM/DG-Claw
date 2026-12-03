@@ -1897,12 +1897,12 @@ function criarServidor(opcoes) {
           }
           const real = OPS_PAINEL.extrair(op, { busca: url.search, corpo: corpoOp, contentType: req.headers['content-type'], contentEncoding: req.headers['content-encoding'] });
           if (!real.ok) {
-            log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${real.motivo}`);
+            log('aviso', `Pedido ${m} da operação ${op} pelo painel isolado de ${req.dgPv.slug} recusado (${real.codigo}).`);
             return H.erroJson(res, 400, `${real.motivo} Nada foi feito.`, { codigo: 'confirmacao_invalida' });
           }
           const c = bilhetes.consumir('conf', bil, { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, metodo: m, caminho: caminhoNorm, efeitos: OPS_PAINEL.canonico(op, real.efeitos) });
           if (!c.ok) {
-            log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${c.motivo}`);
+            log('aviso', `Pedido ${m} da operação ${op} pelo painel isolado de ${req.dgPv.slug} recusado (bilhete: ${c.motivo})`);
             return H.erroJson(res, 403, `A confirmação desta operação não valeu: ${c.motivo} Nada foi feito. Peça de novo e confirme na janela que aparece.`, { codigo: 'confirmacao_invalida' });
           }
           // O que segue ao painel (e ao cofre e ao runner) é SÓ a representação canônica do que foi conferido: os campos da tabela,

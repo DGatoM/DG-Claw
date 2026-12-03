@@ -1226,6 +1226,39 @@ test('esquema fechado, cofre: guardar recusa corpo mal formado (formulário, enc
   } finally { await m.fechar(); }
 });
 
+test('log do Web: a recusa de um pedido do painel registra código fixo, operação e agente; o nome recebido só volta na resposta, sem caractere de controle', async () => {
+  const m = await montarComCofre();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const sem = (metodo, resto, o) => m.pv(metodo, tok, resto, Object.assign({ semConfirmacao: true }, o || {}));
+    const efG = { envName: 'CHAVE_X_API_KEY', valor: true, aplicar: false };
+    const pede = async (metodo, caminho, corpoJson, busca) => {
+      const b = (await bilheteCom(m, metodo, caminho, metodo === 'DELETE' ? { envName: 'CHAVE_X_API_KEY' } : efG)).json.bilhete;
+      return sem(metodo, caminho + (busca || ''), { corpo: corpoJson, headers: Object.assign({}, JSON_UTF8, { [BIL]: b }) });
+    };
+    // campo do corpo com quebra de linha e um texto que imita outra linha do log
+    const falso = 'nome\\nERRO falso inserido';
+    const r = await pede('POST', '/api/cofre', `{"envName":"CHAVE_X_API_KEY","valor":"valor-secreto-123","${falso}":1}`);
+    assert.equal(r.status, 400, r.texto);
+    assert.match(r.json.erro, /^O corpo traz o campo "nome ERRO falso inserido", que esta operação não usa\./, 'a resposta ao painel leva o nome, sem a quebra de linha');
+    assert.doesNotMatch(r.json.erro, /[\x00-\x1f]/);
+    // parâmetro da query com quebra de linha
+    const q = await pede('DELETE', '/api/cofre', undefined, '?envName=CHAVE_X_API_KEY&x%0AERRO=1');
+    assert.equal(q.status, 400, q.texto);
+    assert.match(q.json.erro, /^O endereço traz o parâmetro "x ERRO", que esta operação não usa\./);
+    const log = m.s.t.log.texto();
+    assert.match(log, /Pedido POST da operação cofre-guardar pelo painel isolado de ana recusado \(corpo_campo_fora\)\./);
+    assert.match(log, /Pedido DELETE da operação cofre-revogar pelo painel isolado de ana recusado \(query_parametro_fora\)\./);
+    assert.doesNotMatch(log, /nome|ERRO|falso|inser/, 'nenhum nome recebido do painel entra no log');
+    assert.equal(log.includes('valor-secreto-123'), false);
+    // controle positivo: o pedido igual ao que o dono confirmou passa e não vira linha de recusa
+    const antes = log.split('\n').filter((l) => /pelo painel isolado de ana recusado/.test(l)).length;
+    const ok = await pede('POST', '/api/cofre', '{"envName":"CHAVE_X_API_KEY","valor":"valor-secreto-123"}');
+    assert.equal(ok.status, 200, ok.texto);
+    assert.equal(m.s.t.log.texto().split('\n').filter((l) => /pelo painel isolado de ana recusado/.test(l)).length, antes);
+  } finally { await m.fechar(); }
+});
+
 test('esquema fechado, cofre: guardar aceita o pedido igual ao diálogo, e a emissão valida os efeitos é recusado antes do cofre, do painel e do runner', async () => {
   const m = await montarComCofre();
   try {
