@@ -844,6 +844,8 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(pcf[1]));
       if (!agente) return undefined;
       if (!agente.porta_painel) return H.erroJson(res, 404, `${agente.nome} não tem painel (porta_painel vazia no registro).`);
+      // O colaborador não confirma operação de host (cofre, provedor, reinício): é decisão do dono, e emitir aqui ocuparia a cota dele.
+      if (ehColab(sessao)) return H.erroJson(res, 403, 'Só o dono confirma operações no servidor (cofre, provedor e reinício do agente). Peça a ele.');
       const inst = instanciaDoPainel(agente);
       if (!inst) return H.erroJson(res, 409, MOTIVO_SEM_IDENTIDADE(agente));
       const id = auth.idPainelDe(req);
@@ -853,9 +855,16 @@ function criarServidor(opcoes) {
       const metodo = corpo && typeof corpo.metodo === 'string' ? corpo.metodo.toUpperCase() : '';
       const caminho = corpo && typeof corpo.caminho === 'string' ? corpo.caminho : '';
       const operacao = caminho.length <= 200 && !caminho.includes('?') ? OPS_PAINEL.classificar(metodo, caminho) : null;
-      if (!operacao) return H.erroJson(res, 400, 'Este método e caminho não são uma operação de host que peça confirmação. Mande { metodo, caminho } de uma operação do cofre, do provedor ou do reinício do agente.');
-      const bilhete = bilhetes.emitir('conf', { slug: agente.slug, instancia: inst, id, metodo, caminho: OPS_PAINEL.normaliza(caminho) });
-      return H.enviaJson(res, 200, { ok: true, bilhete, operacao, expira_s: 60 });
+      if (!operacao) return H.erroJson(res, 400, 'Este método e caminho não são uma operação de host que peça confirmação. Mande { metodo, caminho, efeitos } de uma operação do cofre, do provedor, do reinício do agente ou da aba Saúde.');
+      const efeitos = OPS_PAINEL.canonico(operacao, corpo.efeitos);
+      if (efeitos === null) return H.erroJson(res, 400, 'Os efeitos da operação (nome da chave, se reinicia, modo, provedor) estão em formato inesperado. Nada foi confirmado.');
+      try {
+        const bilhete = bilhetes.emitir('conf', { slug: agente.slug, instancia: inst, id, metodo, caminho: OPS_PAINEL.normaliza(caminho), efeitos });
+        return H.enviaJson(res, 200, { ok: true, bilhete, operacao, expira_s: 60 });
+      } catch (e) {
+        if (e && e.status === 429) return H.erroJson(res, 429, e.message);
+        throw e;
+      }
     }
 
     const ar = /^\/api\/v1\/agents\/([^/]+)\/alertas(?:\/([a-f0-9]{24})\/(visto|mensagem))?$/.exec(p);
@@ -1539,7 +1548,10 @@ function criarServidor(opcoes) {
   function pvAindaVale(req, sessao) {
     const pv = req.dgPv;
     const relogio = opcoes.agora || Date.now;
-    if (pv.expira <= Math.floor(relogio() / 1000)) return false;
+    // O menor prazo entre o token do endereço (12 h) e o segredo de API (5 min, só nos pedidos da API): um envio que termina
+    // depois do segredo vencer não vale, mesmo com o token do endereço ainda no prazo.
+    const limite = pv.expiraApi ? Math.min(pv.expira, pv.expiraApi) : pv.expira;
+    if (limite <= Math.floor(relogio() / 1000)) return false;
     const ag2 = registro.obter(pv.slug);
     if (!ag2 || !pv.instancia || instanciaDoPainel(ag2) !== pv.instancia) return false;
     const s2 = auth.sessaoPorIdPainel(pv.id);
@@ -1624,6 +1636,7 @@ function criarServidor(opcoes) {
       return { ok: false, motivo: 'Não consegui conferir o segredo de API do painel. O motivo foi registrado no log do DG Claw Web.' };
     }
     if (!v.ok || v.slug !== pv.slug || v.instancia !== pv.instancia || v.id !== pv.id) return { ok: false, motivo: MOTIVO_CREDENCIAL_API };
+    pv.expiraApi = v.expira;
     return { ok: true };
   }
 
@@ -1845,11 +1858,16 @@ function criarServidor(opcoes) {
         // responde (nunca o painel), com a credencial de API já conferida, e só se o acesso ainda vale.
         if (m === 'POST' && OPS_PAINEL.normaliza(pp[2]) === CAMINHO_BILHETE_TELA) {
           if (!pvAindaVale(req, sessao)) return H.erroJson(res, 401, MSG_PV_MUDOU, { codigo: 'painel_credencial' });
-          const b = bilhetes.emitir('ws', { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, caminho: CAMINHO_WS_TELA });
-          return H.enviaJson(res, 200, { ok: true, bilhete: b, expira_s: 30 });
+          try {
+            const b = bilhetes.emitir('ws', { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, caminho: CAMINHO_WS_TELA });
+            return H.enviaJson(res, 200, { ok: true, bilhete: b, expira_s: 30 });
+          } catch (e) {
+            if (e && e.status === 429) return H.erroJson(res, 429, e.message);
+            throw e;
+          }
         }
         // Operação de host feita pelo Web em nome do painel (cofre, provedor, reinício): o dono confirma na moldura, e o
-        // bilhete de 60 s (uso único, amarrado a agente, instância, sessão, método e caminho) vem no X-DGClaw-Confirmacao.
+        // bilhete de 60 s (uso único, amarrado a agente, instância, sessão, método, caminho e efeitos) vem no X-DGClaw-Confirmacao.
         const op = OPS_PAINEL.classificar(m, pp[2]);
         if (op) {
           const caminhoNorm = OPS_PAINEL.normaliza(pp[2]);
@@ -1857,7 +1875,23 @@ function criarServidor(opcoes) {
           if (typeof bil !== 'string' || !bil) {
             return H.erroJson(res, 428, 'Esta operação mexe no servidor em nome do painel (cofre, provedor ou reinício do agente) e precisa da sua confirmação na tela do DG Claw. A moldura vai pedir; se nada aparecer, recarregue a página.', { codigo: 'confirmar', operacao: op, metodo: m, caminho: caminhoNorm });
           }
-          const c = bilhetes.consumir('conf', bil, { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, metodo: m, caminho: caminhoNorm });
+          // O Web lê o corpo por inteiro e extrai do pedido REAL o que o dono confirmou (chave, reinício, modo, provedor) ANTES de
+          // gastar o bilhete e de qualquer efeito: o que o painel mandar de diferente do diálogo é recusado sem tocar no painel,
+          // no cofre nem no runner.
+          let corpoOp;
+          try { corpoOp = await H.lerCorpo(req, LIMITE_CORPO_PROVEDOR); } catch (e) {
+            if (e && e.status === 413) return H.erroJson(res, 413, 'O pedido passou de 64 KB, que é muito mais do que esta operação precisa. Nada foi feito.');
+            if (e && e.status === 401) return H.erroJson(res, 401, e.message);
+            log('erro', `Painel isolado /p/${req.dgPv.slug}: não consegui ler o corpo do pedido (${(e && (e.code || e.message)) || 'erro'}).`);
+            return H.erroJson(res, 400, 'Não consegui ler o corpo do pedido. Tente de novo.');
+          }
+          req.dgCorpoLido = corpoOp;
+          const real = OPS_PAINEL.extrair(op, { busca: url.search, corpo: corpoOp });
+          if (!real.ok) {
+            log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${real.motivo}`);
+            return H.erroJson(res, 400, `${real.motivo} Nada foi feito.`, { codigo: 'confirmacao_invalida' });
+          }
+          const c = bilhetes.consumir('conf', bil, { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, metodo: m, caminho: caminhoNorm, efeitos: OPS_PAINEL.canonico(op, real.efeitos) });
           if (!c.ok) {
             log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${c.motivo}`);
             return H.erroJson(res, 403, `A confirmação desta operação não valeu: ${c.motivo} Nada foi feito. Peça de novo e confirme na janela que aparece.`, { codigo: 'confirmacao_invalida' });
@@ -1907,7 +1941,7 @@ function criarServidor(opcoes) {
           return proxy.responder(req, res, pp[1], sessao.usuario, quemP, corpoPv);
         }
       }
-      return proxy.responder(req, res, pp[1], sessao.usuario, quemP);
+      return proxy.responder(req, res, pp[1], sessao.usuario, quemP, Buffer.isBuffer(req.dgCorpoLido) ? req.dgCorpoLido : undefined);
     }
 
     if ((p === '/cadeado' || p === '/cadeado/') && (m === 'GET' || m === 'HEAD')) {

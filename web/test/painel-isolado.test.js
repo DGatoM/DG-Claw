@@ -69,8 +69,12 @@ async function cabecalhosPv(porta, caminho, metodo, o) {
   const h = {};
   let decod = x.resto; try { decod = decodeURIComponent(x.resto); } catch (_) { /* fica como veio */ }
   if ((/^\/api(\/|$)/i.test(x.resto) || /^\/api(\/|$)/i.test(decod)) && !(o && o.semApi)) h['X-DGClaw-Painel'] = c.api;
-  if (OPS.classificar(metodo, x.resto) && !(o && o.semConfirmacao)) {
-    const r = await c.cli.post(`/api/v1/agents/${c.slug}/painel-confirmacao`, { json: { metodo, caminho: x.resto } });
+  const operacao = OPS.classificar(metodo, x.resto);
+  if (operacao && !(o && o.semConfirmacao)) {
+    // Como a moldura: os efeitos que o dono vê são os do pedido que o painel vai mandar (corpo e query).
+    const corpo = o && o.corpo !== undefined ? o.corpo : (o && o.json !== undefined ? JSON.stringify(o.json) : '');
+    const real = OPS.extrair(operacao, { busca: x.busca, corpo });
+    const r = await c.cli.post(`/api/v1/agents/${c.slug}/painel-confirmacao`, { json: { metodo, caminho: x.resto, efeitos: real.ok ? real.efeitos : {} } });
     assert.equal(r.status, 200, r.texto);
     h['X-DGClaw-Confirmacao'] = r.json.bilhete;
   }
@@ -306,7 +310,7 @@ test('/pv/: token de agente removido e recriado com o mesmo nome (instância nov
 
 /** POST em duas metades: manda o começo, espera `entre()` (que mexe no estado) e só então manda o resto. */
 async function postEmPartes(porta, caminho, metade1, metade2, entre) {
-  const extra = await cabecalhosPv(porta, caminho, 'POST');
+  const extra = await cabecalhosPv(porta, caminho, 'POST', { corpo: metade1 + metade2 });
   return new Promise((resolve, reject) => {
     const total = metade1 + metade2;
     const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: Object.assign({ 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(total)), Origin: 'null' }, extra) }, (res) => {
@@ -449,7 +453,7 @@ test('colaborador: o que o escopo nega em /p/ também é negado em /pv/, logs in
     assert.equal((await x.c.post('/api/v1/agents/bob/painel-token')).status, 403, 'o colaborador não pede o token de outro agente');
     for (const [metodo, resto] of [['GET', '/api/cofre'], ['POST', '/api/chat/mensagem'], ['GET', '/api/chaves-api'], ['POST', '/api/provedor'], ['GET', '/api/tela'],
       ['POST', '/api/sessoes'], ['POST', '/api/sessoes/abc/decidir'], ['POST', '/api/canais/telegram'], ['PUT', '/api/memoria/arquivo'], ['GET', '/api%2fcofre'], ['GET', '/logs'], ['GET', '/api/v1/logs/x']]) {
-      const r = await m.pv(metodo, tok, resto, metodo === 'GET' ? {} : { json: {} });
+      const r = await m.pv(metodo, tok, resto, metodo === 'GET' ? {} : { json: {}, semConfirmacao: true });
       assert.equal(r.status, 403, `${metodo} ${resto}: ${r.status} ${r.texto}`);
     }
     assert.equal(m.painel.visto.length, 0, `nada disso chega ao painel: ${JSON.stringify(m.painel.visto.map((v) => v.url))}`);
@@ -1119,5 +1123,144 @@ test('ponto 5: corpo acima de 64 KiB em /api/provedor e /api/provedor/login por 
     assert.equal(ok.status, 200, ok.texto);
     assert.equal(m.painel.visto.length, 1);
     assert.equal(JSON.parse(fs.readFileSync(arq, 'utf8')).agentes.ana, undefined, 'só depois da leitura do corpo a autoria foi apagada');
+  } finally { await m.fechar(); }
+});
+
+// ---- Revisão do Codex em 5f276efd: o que o dono confirma é o que o painel executa; prazo da credencial; cota por sessão ----
+const BIL = 'X-DGClaw-Confirmacao';
+
+/** Pede o bilhete de confirmação como a moldura (cookie do dono), com os efeitos que o diálogo mostrou. */
+const bilheteCom = async (m, metodo, caminho, efeitos, cli) => (cli || m.dono).post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo, caminho, efeitos } });
+
+test('ponto 1: o bilhete amarra a chave e o reinício; o pedido real diferente do diálogo é recusado antes de chegar ao cofre, ao painel e ao runner', async () => {
+  const m = await montarComCofre();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const sem = (metodo, resto, o) => m.pv(metodo, tok, resto, Object.assign({ semConfirmacao: true }, o || {}));
+    const nada = (rotulo) => {
+      assert.equal(m.painel.visto.length, 0, `${rotulo}: nada chegou ao painel`);
+      assert.equal(m.runner.visto.length, 0, `${rotulo}: nada chegou ao runner`);
+      assert.deepEqual(m.reinicios, [], `${rotulo}: ninguém reiniciou`);
+      assert.equal(lerCofre(m), '', `${rotulo}: o cofre continua vazio`);
+    };
+    // o dono confirmou "guardar CHAVE_X_API_KEY sem reiniciar", e o painel manda aplicar:true (reinício)
+    let b = (await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: false })).json.bilhete;
+    let r = await sem('POST', '/api/cofre', { json: { envName: 'CHAVE_X_API_KEY', valor: 'valor-secreto-123', aplicar: true }, headers: { [BIL]: b } });
+    assert.equal(r.status, 403, r.texto); assert.equal(r.json.codigo, 'confirmacao_invalida'); nada('aplicar escondido');
+    assert.equal(r.texto.includes('valor-secreto-123'), false, 'o valor não volta na resposta');
+    // outra chave
+    b = (await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: false })).json.bilhete;
+    r = await sem('POST', '/api/cofre', { json: { envName: 'OUTRA_API_KEY', valor: 'valor-secreto-123' }, headers: { [BIL]: b } });
+    assert.equal(r.status, 403, r.texto); nada('outra chave');
+    // revogação: a chave vem da query e também é amarrada
+    b = (await bilheteCom(m, 'DELETE', '/api/cofre', { envName: 'CHAVE_X_API_KEY' })).json.bilhete;
+    r = await sem('DELETE', '/api/cofre?envName=OUTRA_API_KEY', { headers: { [BIL]: b } });
+    assert.equal(r.status, 403, r.texto); nada('revogar outra');
+    // query repetida, JSON repetido, corpo que não é JSON e campo em formato inesperado: recusados sem gastar nada
+    b = (await bilheteCom(m, 'DELETE', '/api/cofre', { envName: 'CHAVE_X_API_KEY' })).json.bilhete;
+    r = await sem('DELETE', '/api/cofre?envName=CHAVE_X_API_KEY&envName=OUTRA_API_KEY', { headers: { [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /repete o parâmetro/); nada('query repetida');
+    b = (await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: false })).json.bilhete;
+    r = await sem('POST', '/api/cofre', { corpo: '{"envName":"CHAVE_X_API_KEY","aplicar":false,"aplicar":true,"valor":"v-secreto-1234"}', headers: { 'Content-Type': 'application/json', [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /repete um campo/); nada('json repetido');
+    r = await sem('POST', '/api/cofre', { corpo: '{"envName":"CHAVE_X_API_KEY","aplicar":false,"apl\\u0069car":true}', headers: { 'Content-Type': 'application/json', [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); nada('json repetido com escape');
+    r = await sem('POST', '/api/cofre', { corpo: 'envName=CHAVE_X_API_KEY&valor=v', headers: { 'Content-Type': 'application/x-www-form-urlencoded', [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /JSON/); nada('corpo não JSON');
+    r = await sem('POST', '/api/cofre', { json: { envName: 'CHAVE_X_API_KEY', aplicar: 'sim', valor: 'v-secreto-1234' }, headers: { [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); nada('aplicar não booleano');
+    r = await sem('POST', '/api/cofre', { json: { envName: ['CHAVE_X_API_KEY'], valor: 'v-secreto-1234' }, headers: { [BIL]: b } });
+    assert.equal(r.status, 400, r.texto); nada('envName não texto');
+    // a emissão também valida o formato dos efeitos
+    assert.equal((await bilheteCom(m, 'POST', '/api/cofre', { envName: 'x y' })).status, 400);
+    assert.equal((await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: 'sim' })).status, 400);
+    assert.equal((await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: false, extra: 1 })).status, 200, 'campo que a operação não usa é ignorado, não confirmado');
+    // o pedido igual ao diálogo passa, com reinício só quando o dono viu "reinicia"
+    b = (await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: false })).json.bilhete;
+    r = await sem('POST', '/api/cofre', { json: { envName: 'chave_x_api_key', valor: 'valor-secreto-123' }, headers: { [BIL]: b } });
+    assert.equal(r.status, 200, r.texto); assert.deepEqual(m.reinicios, [], 'sem aplicar não reinicia');
+    b = (await bilheteCom(m, 'POST', '/api/cofre', { envName: 'CHAVE_X_API_KEY', aplicar: true })).json.bilhete;
+    r = await sem('POST', '/api/cofre', { json: { envName: 'CHAVE_X_API_KEY', valor: 'valor-secreto-456', aplicar: true }, headers: { [BIL]: b } });
+    assert.equal(r.status, 200, r.texto); assert.deepEqual(m.reinicios, ['ana']);
+    // troca de provedor: provedor e forma de pagar são amarrados
+    const antes = m.painel.visto.length;
+    b = (await bilheteCom(m, 'POST', '/api/provedor', { provedor: 'claude', auth: 'assinatura' })).json.bilhete;
+    r = await sem('POST', '/api/provedor', { json: { provedor: 'codex', auth: 'api', modelo: '', chave: CHAVE_COFRE }, headers: { [BIL]: b } });
+    assert.equal(r.status, 403, r.texto);
+    assert.equal(m.painel.visto.length, antes, 'a troca escondida não chegou ao painel');
+    assert.equal(m.runner.visto.length, 0, 'nem ao runner');
+    assert.equal(lerCofre(m).includes(CHAVE_COFRE), false, 'nem guardou a chave');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 3: o reinício da aba Saúde exige confirmação, com o modo amarrado ao bilhete, antes de chegar ao painel', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const sem = (o) => m.pv('POST', tok, '/api/saude/reiniciar', Object.assign({ semConfirmacao: true }, o || {}));
+    const r0 = await sem({ json: { modo: 'seguro' } });
+    assert.equal(r0.status, 428, r0.texto); assert.equal(r0.json.operacao, 'saude-reiniciar');
+    assert.equal(m.painel.visto.length, 0, 'sem confirmação nada chega ao painel');
+    for (const [dono, painel] of [['normal', 'seguro'], ['seguro', 'normal']]) {
+      const b = (await bilheteCom(m, 'POST', '/api/saude/reiniciar', { modo: dono })).json.bilhete;
+      const r = await sem({ json: { modo: painel }, headers: { [BIL]: b } });
+      assert.equal(r.status, 403, `${dono} confirmado, ${painel} pedido: ${r.texto}`);
+      assert.equal(m.painel.visto.length, 0, 'o modo trocado não chegou ao painel');
+    }
+    for (const modo of ['normal', 'seguro']) {
+      const b = (await bilheteCom(m, 'POST', '/api/saude/reiniciar', { modo })).json.bilhete;
+      const antes = m.painel.visto.length;
+      const r = await sem({ json: { modo }, headers: { [BIL]: b } });
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(m.painel.visto.length, antes + 1);
+      assert.equal(JSON.parse(m.painel.visto[antes].corpo).modo, modo, 'o painel recebeu exatamente o modo confirmado');
+    }
+    assert.equal((await bilheteCom(m, 'POST', '/api/saude/reiniciar', { modo: 'x y' })).status, 400, 'modo em formato inesperado');
+    assert.equal((await m.pv('GET', tok, '/api/saude')).status, 200, 'ler a saúde não pede confirmação');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 8: o segredo de API de 5 minutos vence no meio do corpo: o envio é recusado antes de chegar ao painel, mesmo com o token do endereço no prazo', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const corpo = JSON.stringify({ texto: 'ola mundo' });
+    const meio = Math.floor(corpo.length / 2);
+    const ok = await postEmPartes(m.porta, `/pv/${tok}/api/enviar`, corpo.slice(0, meio), corpo.slice(meio), () => {});
+    assert.equal(ok.status, 200, ok.texto);
+    const antes = m.painel.visto.length;
+    const r = await postEmPartes(m.porta, `/pv/${tok}/api/enviar`, corpo.slice(0, meio), corpo.slice(meio), () => { m.s.relogio.t += 6 * 60 * 1000; });
+    assert.equal(r.status, 401, r.texto);
+    assert.match(r.texto, /Nada foi feito/);
+    assert.equal(m.painel.visto.length, antes, 'nada novo foi encaminhado ao painel');
+    // o token do endereço continua valendo para ler página e arquivo
+    assert.equal((await m.pv('GET', tok, '/', { semApi: true })).status, 200);
+  } finally { await m.fechar(); }
+});
+
+test('ponto 9: a cota é por sessão e cheia recusa com 429 sem expulsar os bilhetes válidos; colaborador não emite confirmação', async () => {
+  const m = await montar();
+  try {
+    const primeiro = (await bilheteCom(m, 'POST', '/api/cofre/aplicar', {})).json.bilhete;
+    for (let i = 1; i < 20; i++) assert.equal((await bilheteCom(m, 'POST', '/api/cofre/aplicar', {})).status, 200, `bilhete ${i + 1}`);
+    const cheia = await bilheteCom(m, 'POST', '/api/cofre/aplicar', {});
+    assert.equal(cheia.status, 429, cheia.texto);
+    assert.match(cheia.json.erro, /bilhetes pendentes nesta sessão/);
+    // outra sessão do dono continua emitindo
+    const outro = cliente(m.porta); await m.s.t.login(outro);
+    assert.equal((await bilheteCom(m, 'POST', '/api/cofre/aplicar', {}, outro)).status, 200, 'a cota é por sessão');
+    // o primeiro bilhete, emitido antes da cota encher, continua valendo
+    const tok = await m.mintar(m.dono, 'ana');
+    const r = await m.pv('POST', tok, '/api/cofre/aplicar', { json: {}, semConfirmacao: true, headers: { [BIL]: primeiro } });
+    assert.notEqual(r.status, 403, `o bilhete mais antigo não pode ter sido expulso: ${r.texto}`);
+    // a Tela também respeita a cota por sessão, sem expulsar
+    for (let i = 0; i < 20; i++) assert.equal((await m.pv('POST', tok, '/api/dgclaw/bilhete-tela')).status, 200);
+    assert.equal((await m.pv('POST', tok, '/api/dgclaw/bilhete-tela')).status, 429);
+    // colaborador: o escopo o deixa chegar à rota do bilhete, mas ele não confirma operação de host e não ocupa a tabela
+    const x = await colaboradorAtivo(m.s);
+    const antes = m.s.t.web.bilhetes.tamanho();
+    const c = await x.c.post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo: 'POST', caminho: '/api/cofre/aplicar', efeitos: {} } });
+    assert.equal(c.status, 403, c.texto); assert.match(c.json.erro, /Só o dono confirma/);
+    assert.equal(m.s.t.web.bilhetes.tamanho(), antes, 'nada foi emitido');
   } finally { await m.fechar(); }
 });
