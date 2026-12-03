@@ -10,11 +10,13 @@
 //     no meio de uma ferramenta longa. Congelado não responde nada.
 //   - Quem mandou parar não quer que continue. Toda parada pedida limpa o turno aberto.
 //   - Texto de mensagem nunca é gravado aqui: o arquivo de vida guarda só ids e instantes.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { VidaDoAgente } from "../tipos.js";
+import { espelharFila } from "./fila.js";
 
 export const MAXIMO_DE_REINICIOS = 3;
 export const JANELA_DA_VIDA_MS = 30 * 60_000;
@@ -31,8 +33,9 @@ export const ATRASO_MAXIMO_DO_LACO_MS = 5_000;
 export const RESTAURA_TAMANHO_APOS_MS = 150;
 export const PRAZO_PARADA_DO_CONGELADO_MS = 5_000;
 
+/** Ferramentas que abrem uma pergunta à pessoa (Claude e Codex): a sessão espera uma decisão, mesmo em working. */
+const PERGUNTAS = new Set(["AskUserQuestion", "request_user_input"]);
 const MOTIVO_CONGELADO = "vida: sessão congelada";
-const RECADO = 'recado="retomada"';
 
 export interface OpcoesDaVida {
   /** Relógio (ms). Padrão: Date.now. */
@@ -69,9 +72,11 @@ export interface DadosDaVida {
   reinicios: number[];
   retomadas: number[];
   retomadaEmCurso: boolean;
+  /** O id do item do recado na fila (nunca o texto): é como se sabe se ele ainda espera, está em voo ou ficou retido. */
+  recadoId: string | null;
 }
 
-const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false };
+const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, recadoId: null };
 
 /** O recado que o agente recebe depois da retomada: uma linha, sem texto de ninguém. */
 export function recadoDeRetomada(esperandoPessoa: boolean): string {
@@ -83,7 +88,7 @@ export function recadoDeRetomada(esperandoPessoa: boolean): string {
   const espera = esperandoPessoa
     ? " Você esperava uma decisão da pessoa: refaça a pergunta a ela e não decida por ela."
     : "";
-  return `<plataforma ${RECADO}>${base}${espera}</plataforma>`;
+  return `<plataforma recado="retomada">${base}${espera}</plataforma>`;
 }
 
 const TETO_DE_LEITURA_BYTES = 64 * 1024;
@@ -92,18 +97,20 @@ export type LeituraSegura = { tipo: "ok"; texto: string } | { tipo: "ausente" } 
 
 /** Lê um arquivo pequeno sem poder travar: abre sem bloquear (um FIFO no lugar do arquivo travaria o runner no open),
  *  exige arquivo regular e lê no máximo `teto` bytes. */
-export function lerArquivoSeguro(arquivo: string, teto = TETO_DE_LEITURA_BYTES): LeituraSegura {
+export function lerArquivoSeguro(arquivo: string, teto = TETO_DE_LEITURA_BYTES, seguirLink = true): LeituraSegura {
   let fd: number;
   try {
-    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (seguirLink ? 0 : fs.constants.O_NOFOLLOW));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { tipo: "ausente" };
     return { tipo: "erro", motivo: err instanceof Error ? err.message : String(err) };
   }
   try {
     if (!fs.fstatSync(fd).isFile()) return { tipo: "erro", motivo: "não é um arquivo regular" };
-    const buf = Buffer.alloc(teto);
-    const n = fs.readSync(fd, buf, 0, teto, 0);
+    const buf = Buffer.alloc(teto + 1);
+    const n = fs.readSync(fd, buf, 0, teto + 1, 0);
+    // Lido pela metade não é prova de nada: o que ficou depois do teto poderia mudar o resultado.
+    if (n > teto) return { tipo: "erro", motivo: `maior que ${teto} bytes` };
     return { tipo: "ok", texto: buf.subarray(0, n).toString("utf8") };
   } catch (err) {
     return { tipo: "erro", motivo: err instanceof Error ? err.message : String(err) };
@@ -113,7 +120,7 @@ export function lerArquivoSeguro(arquivo: string, teto = TETO_DE_LEITURA_BYTES):
 }
 
 function lerDados(arquivo: string, area: string): DadosDaVida {
-  const leitura = lerArquivoSeguro(arquivo);
+  const leitura = lerArquivoSeguro(arquivo, TETO_DE_LEITURA_BYTES, false);
   if (leitura.tipo === "erro") {
     log.aviso(area, `não consegui ler ${arquivo} (${leitura.motivo}); começo sem turno aberto e sem histórico de reinícios`);
   }
@@ -129,21 +136,34 @@ function lerDados(arquivo: string, area: string): DadosDaVida {
       reinicios: nums(j.reinicios),
       retomadas: nums(j.retomadas),
       retomadaEmCurso: j.retomadaEmCurso === true,
+      recadoId: typeof j.recadoId === "string" && j.recadoId !== "" ? j.recadoId : null,
     };
-  } catch (err) {
-    log.aviso(area, `${arquivo} não é um JSON válido (${err instanceof Error ? err.message : err}); começo sem turno aberto e sem histórico de reinícios`);
+  } catch {
+    // A mensagem do parser pode citar um trecho do arquivo: não entra no log.
+    log.aviso(area, `${arquivo} não é um JSON válido; começo sem turno aberto e sem histórico de reinícios`);
     return { ...VAZIO, reinicios: [], retomadas: [] };
   }
 }
 
 function gravarDados(arquivo: string, dados: DadosDaVida, area: string): void {
+  // Temporário exclusivo (nome aleatório, O_EXCL, sem seguir link): um FIFO ou um link no lugar dele não trava nem
+  // sobrescreve outro arquivo.
+  const tmp = `${arquivo}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-    const tmp = `${arquivo}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(dados) + "\n", { mode: 0o600 });
-    fs.chmodSync(tmp, 0o600);
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      fs.writeSync(fd, JSON.stringify(dados) + "\n");
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, arquivo);
   } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // Já falhou a gravação e isso vai ao log abaixo; o temporário sobrando é só lixo.
+    }
     log.erro(
       area,
       `não consegui gravar ${arquivo}: ${err instanceof Error ? err.message : err}`,
@@ -202,12 +222,13 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const retomadas = dados.retomadas.filter((t) => t > corte);
     atualizar({ reinicios, retomadas });
   };
-  const limparTurno = (): void => atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false });
+  const limparTurno = (): void =>
+    atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false, recadoId: temRecado(true) ? dados.recadoId : null });
 
   /** O turno que, ao subir de novo, vai gerar o recado de retomada (decidido na queda ou no boot). */
   let pendente: { sessionId: string; esperandoPessoa: boolean } | null = null;
-  /** O recado entrou na fila e ainda não virou turno (item na fila ou em voo). */
-  let retomadaNaFila = false;
+  /** true se o último Stop ainda estava por confirmar na última olhada (o turno já tinha acabado). */
+  let stopVisto = false;
   let agendado: { geracao: number; causa: VidaDoAgente["causa"]; codigo: number | null; sinal: number | null; tentativa: number } | null = null;
   let timer: NodeJS.Timeout | null = null;
   let nossoSubir = false;
@@ -218,7 +239,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   let desligada = false;
 
   // Estado da sonda.
-  let sonda: { em: number; saidaAntes: number; proc: unknown } | null = null;
+  let sonda: { em: number; saidaAntes: number; eventoAntes: number; proc: unknown } | null = null;
+  /** Progresso visto desde a primeira sonda da série: saída do PTY ou evento do agente (hook, rollout). */
+  let serie: { saida: number; evento: number } | null = null;
   let semByte = 0;
   let ultimoTick: number | null = null;
   let silencioBase = 0;
@@ -258,19 +281,37 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     publicar(nova("desistiu", causa, codigo, sinal, feitos, null));
   };
 
-  const temRecadoDeRetomada = (incluirRetidos: boolean): boolean => {
-    const textos: string[] = [];
-    for (const i of s.filaQuandoIdle) textos.push(i.texto);
-    if (s.itemEmVoo) textos.push(s.itemEmVoo.texto);
-    for (const e of s.semRecibo) textos.push(e.item.texto);
-    if (s.barraPendente) textos.push(s.barraPendente.item.texto);
-    if (incluirRetidos) for (const i of s.retidos) textos.push(i.texto);
-    return textos.some((t) => t.includes(RECADO));
+  /** O item do recado, pelo id guardado (nunca pelo texto: uma mensagem da pessoa pode citar o envelope). */
+  const temRecado = (incluirRetidos: boolean): boolean => {
+    const id = dados.recadoId;
+    if (!id) return false;
+    const itens = [...s.filaQuandoIdle, s.itemEmVoo, ...s.semRecibo.map((e) => e.item), s.barraPendente?.item];
+    if (incluirRetidos) itens.push(...s.retidos);
+    return itens.some((i) => i?.id === id);
+  };
+
+  /** Parada pedida com o recado ainda na fila e sem ser digitado: tira da fila (e do arquivo), para não mandar continuar
+   *  um trabalho que a pessoa mandou parar. Limite: antes da primeira tecla a fila não confere o sessionId de destino,
+   *  então uma troca de conversa entre o enfileirar e o digitar não é detectada aqui. */
+  const descartarRecadoNaoDigitado = (): void => {
+    const id = dados.recadoId;
+    if (!id) return;
+    const i = s.filaQuandoIdle.findIndex((x) => x.id === id && x !== s.itemEmVoo);
+    if (i < 0) return;
+    s.filaQuandoIdle.splice(i, 1);
+    if (!espelharFila(s)) log.aviso(area, "tirei o recado de retomada da fila, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
   };
 
   /** Decide, na queda ou no congelamento, se haverá recado de retomada quando a sessão voltar a ficar ociosa. */
   const decidirPendente = (): void => {
     if (!dados.sessionId) {
+      pendente = null;
+      return;
+    }
+    if (stopVisto) {
+      // O Stop já tinha chegado e só faltava a confirmação do idle: o turno acabou antes da queda.
+      log.info(area, "a queda veio depois do fim do turno (Stop por confirmar): não há trabalho a retomar");
+      limparTurno();
       pendente = null;
       return;
     }
@@ -323,6 +364,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         if (vidaAtual()?.situacao === "esperando") publicar(null);
         return;
       }
+      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(a.causa, a.codigo, a.sinal, 0, "DGCLAW_AUTO_RECOVERY=off");
       atualizar({ reinicios: [...dados.reinicios, agora()] });
       void subirPorNos(a.causa, a.codigo, a.sinal, a.tentativa);
     }, espera);
@@ -352,7 +394,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const aoParadaPedida = (): void => {
     cancelarTimer();
     pendente = null;
-    retomadaNaFila = false;
+    descartarRecadoNaoDigitado();
     limparTurno();
     const v = vidaAtual();
     if (v) {
@@ -392,7 +434,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     let motivo: string | null = null;
     if (s.estado.sessionId !== p.sessionId) motivo = "a conversa é outra (sessionId diferente)";
     else if (dados.sessionId !== p.sessionId) motivo = "o turno já foi encerrado";
-    else if (temRecadoDeRetomada(true)) motivo = "já há um recado de retomada na fila, em voo ou retido";
+    else if (temRecado(true)) motivo = "já há um recado de retomada na fila, em voo ou retido";
     else if (retomadasNaJanela() >= MAXIMO_DE_RETOMADAS) motivo = `já houve ${dados.retomadas.length} retomadas nos últimos ${Math.round(janelaMs / 60_000)} min`;
     else if (autoRecoveryDesligado(s.config.cwd, area)) motivo = "DGCLAW_AUTO_RECOVERY=off";
     if (motivo) {
@@ -400,7 +442,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       limparTurno();
       return;
     }
-    const r = s.enfileirarQuandoOcioso(recadoDeRetomada(p.esperandoPessoa));
+    const texto = recadoDeRetomada(p.esperandoPessoa);
+    const r = s.enfileirarQuandoOcioso(texto);
     if (r !== "enfileirado") {
       log.erro(
         area,
@@ -411,14 +454,16 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       return;
     }
     log.info(area, `recado de retomada na fila${p.esperandoPessoa ? " (o agente esperava uma decisão da pessoa)" : ""}`);
-    retomadaNaFila = true;
-    atualizar({ retomadas: [...dados.retomadas, agora()], retomadaEmCurso: true });
+    // O item recém-entrado: a função da fila não devolve o id, então acha-se pelo texto exato que acabou de entrar.
+    const item = s.pendentesDaFila().filter((i) => i.texto === texto && i.id).at(-1);
+    if (!item) log.aviso(area, "não achei o id do recado na fila; a retomada segue, mas sem como conferir se ele ainda espera");
+    atualizar({ retomadas: [...dados.retomadas, agora()], retomadaEmCurso: true, recadoId: item?.id ?? null });
   };
 
   const aoOcioso = (): void => {
     if (pendente) return tentarInjetar();
     // O recado ainda espera na fila (por exemplo atrás de uma mensagem da pessoa): o turno e a marca dele ficam.
-    if (dados.retomadaEmCurso && retomadaNaFila) return;
+    if (dados.retomadaEmCurso && temRecado(false)) return;
     limparTurno();
   };
 
@@ -430,21 +475,20 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (desligada) return;
     const st = s.estado.status;
     const razao = s.estado.statusReason ?? "";
-    const chave = `${st}|${razao}|${s.estado.sessionId ?? ""}`;
+    const chave = `${st}|${razao}|${s.estado.sessionId ?? ""}|${s.estado.currentTool ?? ""}`;
+    stopVisto = s.stopPendente !== null;
     const mudouStatus = st !== statusVisto;
     statusVisto = st;
     if (chave === chaveVista) return;
     chaveVista = chave;
-
-    // O recado saiu da fila e virou turno: a partir daqui o turno aberto é o dele.
-    if (retomadaNaFila && !temRecadoDeRetomada(false)) retomadaNaFila = false;
 
     switch (st) {
       case "spawning":
         if (mudouStatus && !nossoSubir) aoSpawningDeFora();
         break;
       case "working":
-        abrirTurno(false);
+        // Um /compact com a sessão ociosa também põe working, mas não é trabalho da pessoa: não abre turno.
+        if (!razao.startsWith("hook:PreCompact")) abrirTurno(PERGUNTAS.has(s.estado.currentTool ?? ""));
         rodandoDeNovo();
         break;
       case "waiting_input":
@@ -476,6 +520,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       }
       case "errored":
         if (razao === "runner:spawn-falhou") aoQueda("nao_abriu", null, null);
+        // Login, restrição, diálogo de confiança: a subida chegou a um erro que pede a pessoa, não há mais o que "reiniciar".
+        else if (vidaAtual()?.situacao === "reiniciando") publicar(null);
         break;
     }
   };
@@ -485,7 +531,11 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const zerarSonda = (): void => {
     sonda = null;
     semByte = 0;
+    serie = null;
   };
+
+  /** Hook ou rollout de ferramenta e subagente chegam sem passar pelo terminal, mas provam que o agente anda. */
+  const houveProgresso = (): boolean => !!serie && ((s.ultimaSaidaEm ?? 0) > serie.saida || s.ultimoEventoEm > serie.evento);
 
   const elegivelParaSonda = (): boolean => {
     const p = s.proc;
@@ -493,6 +543,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (s.estado.status !== "working") return false;
     if (s.compactando !== null && s.compactando === p) return false;
     if (s.ptyPausadoPeloEmulador) return false;
+    // Sem sinal confiável de pergunta aberta (Codex) nem de /compact digitado e ainda sem recibo: não encerra sozinho.
+    if (PERGUNTAS.has(s.estado.currentTool ?? "") || s.barraPendente !== null) return false;
     if (s.loginExpiradoEmMs !== null || s.estado.statusReason === "runner:login-expirado") return false;
     if (vidaAtual()?.situacao === "desistiu") return false;
     return true;
@@ -524,8 +576,6 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const tratarCongelado = async (): Promise<void> => {
     congelando = true;
     try {
-      zerarSonda();
-      decidirPendente();
       log.erro(
         area,
         `a sessão de ${s.slug} está congelada: ${sondasMax} sondas de redimensionamento seguidas sem nenhum byte de resposta`,
@@ -534,6 +584,14 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("congelado", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
       const feitos = reiniciosNaJanela();
       if (feitos >= MAXIMO_DE_REINICIOS) return desistir("congelado", null, null, feitos, "o limite de reinícios na janela foi atingido");
+      // Só agora, com o reinício autorizado: se o runner desiste e o PTY volta a andar, não há recado.
+      if (houveProgresso()) {
+        log.info(area, "o agente deu sinal de vida antes do encerramento: não é congelado");
+        zerarSonda();
+        return;
+      }
+      zerarSonda();
+      decidirPendente();
       atualizar({ reinicios: [...dados.reinicios, agora()] });
       publicar(nova("congelado", "congelado", null, null, feitos + 1, null));
       const geracao = s.geracao;
@@ -560,6 +618,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       cancelarTimer();
       if (vidaAtual()?.situacao === "esperando") publicar(null);
     }
+    stopVisto = s.stopPendente !== null;
     // "desistiu" por congelado com o PTY de pé: se o CLI voltou a falar, ele acordou e o turno segue vivo.
     const v = vidaAtual();
     if (v && v.situacao === "desistiu" && v.causa === "congelado" && s.proc && (s.ultimaSaidaEm ?? 0) > v.em) {
@@ -587,7 +646,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
 
     if (sonda && sonda.proc !== s.proc) zerarSonda();
     if (sonda) {
-      if ((s.ultimaSaidaEm ?? 0) > sonda.saidaAntes) {
+      if ((s.ultimaSaidaEm ?? 0) > sonda.saidaAntes || s.ultimoEventoEm > sonda.eventoAntes) {
         zerarSonda();
         return;
       }
@@ -599,10 +658,13 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         return;
       }
     } else {
-      const ultimoByte = Math.max(s.ultimaSaidaEm ?? 0, s.spawnEm, silencioBase);
+      const ultimoByte = Math.max(s.ultimaSaidaEm ?? 0, s.ultimoEventoEm, s.spawnEm, silencioBase);
       if (semByte === 0 && t - ultimoByte < silencioMs) return;
     }
-    if (enviarSonda()) sonda = { em: t, saidaAntes: s.ultimaSaidaEm ?? 0, proc: s.proc };
+    if (enviarSonda()) {
+      sonda = { em: t, saidaAntes: s.ultimaSaidaEm ?? 0, eventoAntes: s.ultimoEventoEm, proc: s.proc };
+      serie ??= { saida: sonda.saidaAntes, evento: sonda.eventoAntes };
+    }
   };
 
   // --- boot ------------------------------------------------------------------
@@ -610,8 +672,13 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   // Morte abrupta do runner (SIGKILL, OOM, queda de energia) deixa o turno aberto no arquivo.
   if (dados.sessionId) {
     if (dados.retomadaEmCurso) {
-      log.aviso(area, "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado");
-      limparTurno();
+      if (temRecado(false)) {
+        // O recado voltou do disco ainda sem ter sido digitado: segue na fila, e o turno aberto continua sendo o da retomada.
+        log.info(area, "o recado de retomada ainda espera na fila: ele sai quando a sessão ficar ociosa");
+      } else {
+        log.aviso(area, "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado");
+        limparTurno();
+      }
     } else if (dados.sessionId === s.estado.sessionId) {
       pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
       log.info(area, "o runner anterior caiu com um trabalho em aberto: vou deixar o recado de retomada quando a sessão ficar ociosa");
@@ -640,6 +707,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       clearInterval(laco);
       cancelarTimer();
       s.off("estado", aoEstado);
+      descartarRecadoNaoDigitado();
       limparTurno();
     },
     get sondas(): number {

@@ -465,6 +465,18 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 - **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
   depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
   voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
+- **Recado: identificação e cancelamento.** O item do recado é achado pelo id (guardado em `vida.json` como `recadoId`, nunca
+  pelo texto: uma mensagem da pessoa que cita o envelope não o suprime) e conferido na fila, em voo e nos retidos, também no boot.
+  Parada pedida (ou SIGTERM) com o recado ainda na fila tira o item da fila e do arquivo. Limite: antes da primeira tecla a fila
+  não confere o `sessionId` de destino, então uma troca de conversa entre o enfileirar e o digitar não é detectada.
+- **Limites conhecidos da sonda.** O progresso conta por byte do terminal OU por evento do agente (hook, rollout), e é revalidado
+  antes de encerrar. Não há sinal confiável de `/compact` do Codex nem de pergunta aberta fora da ferramenta
+  (`AskUserQuestion` e `request_user_input` são reconhecidas): com um `/compact` digitado e sem recibo, ou com uma dessas
+  ferramentas como a última vista, a sessão não é sondada. O Stop por confirmar é amostrado a cada passada do laço (5 s), então uma
+  queda logo depois de um Stop pode ainda deixar um recado desnecessário. Um `/compact` com a sessão ociosa não abre turno.
+- **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos
+  primeiros 15 s sobe uma sessão NOVA (uma vez por conversa) fora da contagem da vida e mesmo com `DGCLAW_AUTO_RECOVERY=off`.
+  Morte por sinal nunca troca de conversa: cai na política normal de queda.
 - **Sessão caída acordada de fora.** Se uma mensagem da pessoa ou o botão Reiniciar sobe a sessão antes do reinício agendado
   (nenhuma parada pedida), o runner só cancela o timer e a vida (e zera os reinícios se estava em `desistiu`): o turno e o recado
   pendente ficam, e o recado sai uma vez, depois da mensagem. Parada pedida continua limpando tudo.

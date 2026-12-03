@@ -822,6 +822,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   if (
     retomada &&
     exitCode !== 0 &&
+    !signal &&
     Date.now() - retomada.em < RESUME_MORREU_CEDO_MS &&
     !s.retomadasQueFalharam.has(retomada.sessionId)
   ) {

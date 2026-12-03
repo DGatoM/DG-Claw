@@ -470,6 +470,11 @@ _VIDA_CAUSAS = {"caiu": "caiu", "congelado": "congelou", "nao_abriu": "nao abriu
 _VIDA_CUIDANDO = ("esperando", "reiniciando", "congelado")
 
 
+def _vida_em_andamento(card):
+    vida = card.get("vida") if isinstance(card, dict) else None
+    return isinstance(vida, dict) and vida.get("situacao") in _VIDA_CUIDANDO
+
+
 def cuidar_da_vida(card, ctx):
     """O runner cuida da propria sessao (queda, congelamento): devolve (tratado, veredito).
 
@@ -486,7 +491,10 @@ def cuidar_da_vida(card, ctx):
         if card and state.pop("vida_desistiu_avisada", None) is not None:
             save_state(state_path, state)
         return False, ""
-    incidente = int(vida.get("em") or 0)
+    try:
+        incidente = int(vida.get("em") or 0)
+    except (TypeError, ValueError):
+        incidente = 0
     if state.get("vida_desistiu_avisada") == incidente:
         return True, "o runner desistiu de reiniciar a sessao, so observei (dono ja avisado)"
     causa = _VIDA_CAUSAS.get(vida.get("causa"), "parou")
@@ -670,7 +678,10 @@ def rodada() -> str:
         print(msg, flush=True)
 
     enabled = service_is_enabled(service)
-    alive = inject.is_session_alive(slug, name)
+    # No mundo bunker `alive` e `vida` saem do MESMO card: dois pedidos separados poderiam pegar a queda e a recuperacao.
+    bunker = inject.resolve_mode() == "bunker"
+    card = inject._bunker_estado() if bunker else None
+    alive = inject._bunker_vivo(card) if bunker else inject.is_session_alive(slug, name)
 
     # ── 0) A RESPOSTA: o ultimo turno foi normal? ──
     try:
@@ -700,8 +711,8 @@ def rodada() -> str:
     if diag.get("estado") == "ativo" and state.get("saude_avisado"):
         state.pop("saude_avisado", None)  # voltou ao normal: o proximo incidente avisa de novo
         save_state(state_path, state)
-    if inject.resolve_mode() == "bunker":
-        tratado_vida, verdict_vida = cuidar_da_vida(inject._bunker_estado(), ctx)
+    if bunker:
+        tratado_vida, verdict_vida = cuidar_da_vida(card, ctx)
         if tratado_vida:
             log(f"vida do runner -> {verdict_vida}")
             return verdict_vida
@@ -721,6 +732,12 @@ def rodada() -> str:
             verdict = observe_only(service, "estava MORTA (canal fora do ar)", state, state_path)
             log(f"sessao '{name}' MORTA, {service} ENABLED, mas auto-recovery=off -> {verdict}")
             return verdict
+        if bunker:
+            # Releitura imediatamente antes de agir: o runner pode ter recuperado a sessao desde o primeiro card.
+            novo = inject._bunker_estado()
+            if isinstance(novo, dict) and (inject._bunker_vivo(novo) or _vida_em_andamento(novo)):
+                log(f"sessao '{name}' parecia MORTA, mas o runner ja a recuperou (ou esta recuperando) -> sem acao")
+                return "sem acao (o runner recuperou a sessao)"
         verdict = attempt_restart(service, "estava MORTA (canal fora do ar)",
                                   state, state_path, now, max_restarts, window_min)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")

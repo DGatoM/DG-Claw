@@ -43,29 +43,31 @@ async function main(): Promise<void> {
     log.info("boot", `no ar em http://${BIND}:${PORTA} (ws em /ws)`);
   });
 
-  // A porta abre ANTES do PTY subir de propósito. Um agente que demora a retomar
-  // uma conversa longa não pode aparecer como "a plataforma não respondeu" no
-  // painel: enquanto ele sobe, o runner responde e diz `spawning`.
-  // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
-  // elas, para não gastar RAM do container com conversa que ninguém está usando.
   gerente.iniciarLaco();
   // Antes do primeiro subir: o arquivo de vida de um boot depois de morte abrupta precisa ser lido antes de qualquer estado novo.
   const vida = ligarVida(gerente.principal);
-  await gerente.principal.subir("retomar");
 
   const desligar = (sinal: string) => {
     log.info("boot", `${sinal} recebido, encerrando`);
+    // Parada limpa do serviço não é queda: o turno aberto não deve gerar retomada no próximo boot.
+    vida.aoDesligarOServico();
     // Encerra o PTY de propósito: deixá-lo órfão manteria o `claude` vivo sem
     // ninguém lendo a saída dele, e o próximo boot subiria um SEGUNDO processo
     // na mesma conversa. Dois PTYs na mesma sessão corrompem o transcript.
-    // Parada limpa do serviço não é queda: o turno aberto não deve gerar retomada no próximo boot.
-    vida.aoDesligarOServico();
+    // Se ainda não há PTY (o primeiro subir está se preparando), o parar() invalida a subida em andamento.
     gerente.pararTodas(`sinal ${sinal}`);
     servidor.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   };
   process.on("SIGTERM", () => desligar("SIGTERM"));
   process.on("SIGINT", () => desligar("SIGINT"));
+
+  // A porta abre ANTES do PTY subir de propósito. Um agente que demora a retomar
+  // uma conversa longa não pode aparecer como "a plataforma não respondeu" no
+  // painel: enquanto ele sobe, o runner responde e diz `spawning`.
+  // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
+  // elas, para não gastar RAM do container com conversa que ninguém está usando.
+  await gerente.principal.subir("retomar");
 
   process.on("uncaughtException", (err) => {
     log.erro(

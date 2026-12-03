@@ -83,6 +83,19 @@ class VidaNoWatchdog(unittest.TestCase):
         (_t, _v), avisos, _s = self._cuidar(card)
         self.assertNotIn("segredo", avisos[0])
 
+    def test_em_invalido_nao_derruba_o_watchdog(self):
+        for em in ("abc", None, [1]):
+            (tratado, _v), avisos, state = self._cuidar({"vida": dict(_vida("desistiu"), em=em)})
+            self.assertTrue(tratado)
+            self.assertEqual(len(avisos), 1)
+            self.assertEqual(state["vida_desistiu_avisada"], 0)
+
+    def test_vida_em_andamento_e_so_esperando_reiniciando_congelado(self):
+        self.assertTrue(wd._vida_em_andamento({"vida": _vida("esperando")}))
+        self.assertFalse(wd._vida_em_andamento({"vida": _vida("desistiu")}))
+        self.assertFalse(wd._vida_em_andamento({"vida": None}))
+        self.assertFalse(wd._vida_em_andamento(None))
+
     def test_vida_null_ou_card_ausente_segue_e_limpa_o_incidente(self):
         for card in ({"status": "idle", "vida": None}, {"status": "idle"}):
             (tratado, verdict), avisos, state = self._cuidar(card, {"vida_desistiu_avisada": 1000})
