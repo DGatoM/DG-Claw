@@ -7,10 +7,6 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção de segurança: npm 11.21.3 na imagem dos agentes.** O npm que acompanha o Node 22 traz o `cross-spawn` 7.0.6,
-com a CVE-2026-137199 (injeção de comando ao abrir arquivos em lote no Windows). A imagem passa a instalar o npm 11.21.3,
-que não usa esse pacote. O `dgclaw atualizar` padrão já aplica, sem passo manual.
-
 **App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
 endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
 computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
@@ -49,6 +45,10 @@ estava ativo: o próximo disparo ficava vazio e a rotina remarcada não rodava, 
 comando pergunta ao systemd se existe próximo disparo e só reinicia o timer quando não existe. Se o reinício falhar, ou se
 não der para conferir, a rotina continua gravada e o terminal mostra o aviso com o comando para conferir. A criação de
 rotina nova não mudou.
+
+**Correção de segurança: npm 11.21.3 na imagem dos agentes.** O npm que acompanha o Node 22 traz o `cross-spawn` 7.0.6,
+com a CVE-2026-137199 (injeção de comando ao abrir arquivos em lote no Windows). A imagem passa a instalar o npm 11.21.3,
+que não usa esse pacote. O `dgclaw atualizar` padrão já aplica, sem passo manual.
 
 **Aviso quando um agente com avisos retidos para de responder.** Agentes de cliente com `DGCLAW_AVISOS_RETIDOS=1` não entregam
 aviso pela conversa, e por isso um agente podia ficar horas sem login sem que o dono soubesse (aconteceu: 22 horas).
