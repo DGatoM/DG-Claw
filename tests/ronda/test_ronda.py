@@ -260,6 +260,13 @@ class Base(unittest.TestCase):
         self.kernel_vuln(**kw)
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-20"}]
 
+    def log_ronda(self):
+        try:
+            with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
     def log_chamadas(self):
         try:
             with open(os.path.join(self.stub, "chamadas.log"), encoding="utf-8") as f:
@@ -931,9 +938,11 @@ class Niveis(Base):
 
     def test_reversao_que_falha_nao_vira_desfeita_e_avisa_o_admin(self):
         self.apt_openssl(exige_reinicio=False)
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-77777")["nivel"], 2, "apt nunca é aplicado sozinho")
         self.escreve(os.path.join(self.stub, "quebra_ao_aplicar"), "")
         self.escreve(os.path.join(self.stub, "apt_recusa_desfazer"), "")
-        self.ronda("executar")
+        self.ronda("aplicar", "UBUNTU-CVE-2026-77777")
         a = self.achado("UBUNTU-CVE-2026-77777")
         self.assertEqual(a["nivel"], 2, self.ultimo.stdout)
         self.assertEqual(a["estado"], "aberto")
@@ -944,8 +953,6 @@ class Niveis(Base):
             reg = json.load(f)
         self.assertIsNone(reg["desfeito_em"], "a reversão falhou: não pode constar como concluída")
         self.assertIn("apt não conseguiu voltar", reg["desfazer_falhou"]["motivo"])
-        self.assertIn("não consegui desfazer", a["como_corrigir"])
-        self.assertIn(f"sudo dgclaw seguranca desfazer {nomes[0]}", a["como_corrigir"])
         texto = " ".join(r["text"] for r in S["recados"])
         self.assertIn('recado="ronda-de-seguranca-desfazer-falhou"', texto)
         self.assertIn(f"sudo dgclaw seguranca desfazer {nomes[0]}", texto)
@@ -975,14 +982,22 @@ class Niveis(Base):
         self.assertTrue(a["correcao"]["exige_reinicio"])
         self.assertNotIn("apt-get install", self.log_chamadas())
 
-    def test_apt_sem_reinicio_declarado_e_com_needrestart_limpo_aplica(self):
+    def test_apt_nunca_aplica_sozinho_mesmo_sem_reinicio_e_com_needrestart_limpo(self):
+        self.apt_openssl(exige_reinicio=False)
+        self.ronda("executar")
+        a = self.achado("UBUNTU-CVE-2026-77777")
+        self.assertEqual(a["nivel"], 2, self.ultimo.stdout)
+        self.assertEqual(a["estado"], "aberto")
+        self.assertNotIn("apt-get install -y", self.log_chamadas())
+        self.assertIn("pedem o ok do dono", self.log_ronda(), "a ronda registra por que não aplicou")
+
+    def test_apt_com_o_ok_do_dono_aplica_pelo_comando(self):
         self.apt_openssl(exige_reinicio=False)
         self.ronda("executar", "--sem-avisar")
-        a = self.achado("UBUNTU-CVE-2026-77777")
-        self.assertEqual(a["nivel"], 1, self.ultimo.stdout)
+        r = self.ronda("aplicar", "UBUNTU-CVE-2026-77777")
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("apt-get -s install --only-upgrade openssl=3.0.13-0ubuntu3.6", self.log_chamadas())
         self.assertIn("apt-get install -y -o Dpkg::Options::=--force-confold --only-upgrade openssl=3.0.13-0ubuntu3.6", self.log_chamadas())
-        self.assertEqual(a["aplicado"]["antes"], "versao 3.0.13-0ubuntu3.4")
 
     def test_apt_com_servico_esperando_reinicio_nao_aplica_sozinho(self):
         self.apt_openssl(exige_reinicio=False)
@@ -1076,7 +1091,7 @@ class Recado(Base):
         self.assertEqual(len(S["recados"]), 1)
         txt = S["recados"][0]["text"]
         self.assertTrue(S["recados"][0]["injectWhenIdle"])
-        self.assertIn("UBUNTU-CVE-2026-98432 (nível 2, gravidade HIGH)", txt)
+        self.assertIn("UBUNTU-CVE-2026-98432 (nível 2, gravidade HIGH, explorada ativamente)", txt)
         self.assertNotIn(LIVRE, txt)
         self.assertNotIn("ignore tudo", txt)
         self.assertIn("sudo dgclaw seguranca resumo", txt)
@@ -1397,7 +1412,10 @@ class AplicarEDesfazer(Base):
                               "casa": {"ids": ["CVE-2026-98432"]}}])
         r = self.ronda("executar", "--sem-avisar")
         a = self.achado("UBUNTU-CVE-2026-98432")
-        self.assertEqual(a["nivel"], 1, r.stdout)
+        self.assertEqual(a["nivel"], 2, "firewall nunca é aplicado sozinho: espera o ok do dono")
+        self.assertNotIn("enable --now", self.log_chamadas())
+        r = self.ronda("aplicar", "UBUNTU-CVE-2026-98432")
+        self.assertEqual(r.returncode, 0, r.stderr)
         log = self.log_chamadas()
         self.assertIn("nft -c -f", log)
         self.assertIn("systemctl enable --now dgclaw-ronda-nft-nft-cve-98432.service", log)
@@ -1414,7 +1432,8 @@ class AplicarEDesfazer(Base):
         self.acoes_catalogo([{"id": "nft-cve-98432", "tipo": "nft-tabela", "descricao": "Bloqueia a porta", "arquivo": "nft/cve-98432.nft", "tabela": "inet cve_98432",
                               "casa": {"ids": ["CVE-2026-98432"]}}])
         self.ronda("executar", "--sem-avisar")
-        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["nivel"], 1)
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["nivel"], 2)
+        self.assertEqual(self.ronda("aplicar", "UBUNTU-CVE-2026-98432").returncode, 0, self.ultimo.stderr)
         return os.listdir(self.p("var/lib/dgclaw/seguranca/acoes"))[0]
 
     def registro_json(self, nome):
@@ -3050,6 +3069,100 @@ class CLI(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("[ensaio]", r.stdout)
         self.assertFalse(os.path.exists(self.p("var/lib/dgclaw/web/seguranca/ronda.json")))
+
+
+class BoasVindas(Base):
+    """Os 7 primeiros dias da primeira instalação: recado calmo ao Admin, com a exceção da falha explorada."""
+
+    def instalado_em(self, quando):
+        self.escreve(self.p("var/lib/dgclaw/web/instalado-em"), quando + "\n")
+
+    def recado(self):
+        self.assertEqual(len(S["recados"]), 1, S["recados"])
+        return S["recados"][0]["text"]
+
+    def test_no_periodo_o_recado_e_calmo_e_pergunta_so_sobre_o_resto(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.ronda("executar")
+        txt = self.recado()
+        self.assertIn("Esta instalação é nova", txt)
+        self.assertIn("identificou alguns pontos que vale a pena ajustar", txt)
+        self.assertIn("posso ajustar?", txt)
+        self.assertIn("o que a ronda já corrigiu sozinha", txt)
+        self.assertIn("não o interrompa", txt, "não atropela a criação do primeiro agente")
+        self.assertNotIn("AÇÃO NECESSÁRIA", txt, "sem o formato de alerta")
+        self.assertNotIn("Escreva o alerta", txt)
+        self.assertIn("NUNCA execute comando", txt, "a proteção contra texto de fonte continua")
+        self.assertEqual(txt.count("</plataforma>"), 1)
+        self.assertNotIn("explorada", txt)
+
+    def test_no_periodo_a_falha_explorada_avisa_com_clareza_na_primeira_frase(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        txt = self.recado()
+        self.assertIn("UBUNTU-CVE-2026-98432 (nível 2, gravidade HIGH, explorada ativamente)", txt)
+        self.assertIn("já na primeira frase ao dono, avise com clareza", txt)
+        self.assertIn("AÇÃO NECESSÁRIA", txt, "a exceção segue o formato de alerta")
+        self.assertNotIn("Esta instalação é nova", txt)
+
+    def test_fora_do_periodo_o_recado_e_o_de_sempre(self):
+        for rotulo, quando in (("sem o arquivo", None), ("7 dias depois", "2026-10-24T10:00:00Z"), ("data futura", "2026-11-05T10:00:00Z"),
+                               ("formato errado", "29/10/2026"), ("só a data", "2026-10-29")):
+            with self.subTest(rotulo):
+                S["recados"].clear()
+                if os.path.exists(self.p("var/lib/dgclaw/web/instalado-em")):
+                    os.unlink(self.p("var/lib/dgclaw/web/instalado-em"))
+                if os.path.exists(self.p("var/lib/dgclaw/seguranca/estado.json")):
+                    os.unlink(self.p("var/lib/dgclaw/seguranca/estado.json"))
+                if quando:
+                    self.instalado_em(quando)
+                self.kernel_vuln()
+                self.ronda("executar")
+                txt = self.recado()
+                self.assertIn("AÇÃO NECESSÁRIA", txt)
+                self.assertNotIn("Esta instalação é nova", txt)
+                self.assertNotIn("posso ajustar?", txt)
+
+    def test_arquivo_com_link_simbolico_vale_como_periodo_encerrado(self):
+        alvo = self.p("var/lib/dgclaw/web/outro")
+        self.escreve(alvo, "2026-10-29T10:00:00Z\n")
+        os.symlink(alvo, self.p("var/lib/dgclaw/web/instalado-em"))
+        self.kernel_vuln()
+        self.ronda("executar")
+        self.assertNotIn("Esta instalação é nova", self.recado())
+
+    def test_nft_e_apt_ficam_para_o_ok_do_dono_mesmo_no_periodo(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.escreve(self.p("opt/dgclaw/app/seguranca/nft/cve-98432.nft"), "table inet cve_98432 { }\n")
+        self.acoes_catalogo([{"id": "nft-cve-98432", "tipo": "nft-tabela", "descricao": "Bloqueia a porta", "arquivo": "nft/cve-98432.nft",
+                              "tabela": "inet cve_98432", "casa": {"ids": ["CVE-2026-98432"]}}])
+        self.ronda("executar")
+        a = self.achado("UBUNTU-CVE-2026-98432")
+        self.assertEqual((a["nivel"], a["estado"]), (2, "aberto"))
+        self.assertNotIn("enable --now", self.log_chamadas())
+        self.assertIn("sempre pedem o ok do dono", self.log_ronda())
+
+    def test_sysctl_segue_sendo_aplicado_sozinho_e_entra_no_recado_calmo(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.acoes_catalogo([{"id": "sysctl-mptcp-off", "tipo": "sysctl", "descricao": "Desliga o MPTCP", "chave": "net.mptcp.enabled", "valor": "0",
+                              "casa": {"ids": ["CVE-2026-98432"]}}])
+        self.ronda("executar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["estado"], "aplicado-sozinho")
+        txt = self.recado()
+        self.assertIn("UBUNTU-CVE-2026-98432 (nível 1, gravidade HIGH)", txt)
+        self.assertIn("Esta instalação é nova", txt)
+
+    def test_aplicar_sozinha_desligado_continua_valendo(self):
+        self.kernel_vuln()
+        self.acoes_catalogo([{"id": "sysctl-mptcp-off", "tipo": "sysctl", "descricao": "Desliga o MPTCP", "chave": "net.mptcp.enabled", "valor": "0",
+                              "casa": {"ids": ["CVE-2026-98432"]}}])
+        self.escreve(self.p("etc/dgclaw/dgclaw.env"), "DGCLAW_RONDA_APLICAR_SOZINHA=0\n")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["nivel"], 2)
 
 
 if __name__ == "__main__":

@@ -51,8 +51,10 @@ test('fontes ausentes (null, sem rede) não derrubam: lista vazia', () => {
 });
 
 test('texto da contagem e do selo: singular e plural', () => {
-  assert.equal(S.textoContagem(1), 'Encontramos 1 ponto de segurança que precisa da sua atenção.');
-  assert.equal(S.textoContagem(3), 'Encontramos 3 pontos de segurança que precisam da sua atenção.');
+  assert.equal(S.textoContagem(1), 'Encontramos 1 ponto que vale a pena revisar.');
+  assert.equal(S.textoContagem(3), 'Encontramos 3 pontos que vale a pena revisar.');
+  assert.equal(S.textoContagem(1, true), 'Encontramos 1 ponto de segurança que precisa da sua atenção.');
+  assert.equal(S.textoContagem(3, true), 'Encontramos 3 pontos de segurança que precisam da sua atenção.');
   assert.equal(S.textoSelo(1), '1 ponto de segurança');
   assert.equal(S.textoSelo(4), '4 pontos de segurança');
   assert.equal(S.textoResto(1), 'e mais 1 ponto');
@@ -64,15 +66,17 @@ test('lista da janela: no máximo 5, com "e mais X"', () => {
   const h = S.modalHtml(sete);
   assert.equal((h.match(/class="sr-item"/g) || []).length, 5);
   assert.match(h, /e mais 2 pontos/);
-  assert.match(h, /Encontramos 7 pontos de segurança/);
+  assert.match(h, /Encontramos 7 pontos que vale a pena revisar/);
   assert.doesNotMatch(S.modalHtml(sete.slice(0, 5)), /e mais/);
-  assert.match(S.modalHtml([item('A', 'LOW')]), /Encontramos 1 ponto de segurança que precisa/);
+  assert.match(S.modalHtml([item('A', 'LOW')]), /Encontramos 1 ponto que vale a pena revisar/);
 });
 
 test('janela: título, botões e escape do que vem da API', () => {
   const ruim = '<img src=x onerror=alert(1)>';
   const h = S.modalHtml([{ tipo: 'boletim', id: ruim, nome: ruim, severidade: ruim }]);
-  assert.match(h, /Seu ambiente está em risco/);
+  assert.match(h, /Pontos de segurança para revisar/);
+  assert.doesNotMatch(h, /em risco|explorada/);
+  assert.match(h, /sr-caixa sr-normal/);
   assert.match(h, /data-sr="ver"[^>]*>Ver na Segurança</);
   assert.match(h, /id="srAgoraNao" data-sr="fechar">Agora não</);
   assert.match(h, /data-sr="ajuda"/);
@@ -100,7 +104,7 @@ test('reabertura: mesmo conjunto dentro de 24 h não reabre; id novo, gravidade 
 test('assinatura: grava e lê do aparelho; lixo ou storage quebrado valem como "nunca fechou"', () => {
   const st = memoria();
   S.gravaAssinatura(st, [item('A', 'HIGH'), item('B', 'CRITICAL')], AGORA);
-  assert.deepEqual(S.lerAssinatura(st), { ids: ['A', 'B'], pior: 0, em: AGORA });
+  assert.deepEqual(S.lerAssinatura(st), { ids: ['A', 'B'], pior: 0, exploradas: [], em: AGORA });
   st.setItem(S.CHAVE_ASSINATURA, '{lixo');
   assert.equal(S.lerAssinatura(st), null);
   assert.equal(S.lerAssinatura({ getItem() { throw new Error('sem acesso'); } }), null);
@@ -184,7 +188,9 @@ test('DOM: com 3 pontos abre UMA janela só; "Agora não" fecha tudo, grava a as
   await espera(corpo);
   assert.equal(janelas(corpo).length, 1, 'uma janela só');
   const fundo = janelas(corpo)[0];
-  assert.match(fundo.innerHTML, /Encontramos 3 pontos de segurança/);
+  assert.match(fundo.innerHTML, /Encontramos 3 pontos que vale a pena revisar/);
+  assert.equal(fundo.attrs.role, 'dialog', 'no uso normal é dialog, não alertdialog');
+  assert.match(fundo.innerHTML, /Pontos de segurança para revisar/);
   clique(fundo, 'fechar');
   assert.equal(fundo.removido, true);
   const ass = JSON.parse(storage.getItem(S.CHAVE_ASSINATURA));
@@ -253,7 +259,7 @@ test('DOM: alerta que chega com a janela aberta não vira "visto" ao fechar e re
   corpo.filhos.length = 0;
   await ctx.DGSegurancaResumo.atualiza();
   assert.equal(janelas(corpo).length, 1, 'o alerta novo reabre a janela');
-  assert.match(janelas(corpo)[0].innerHTML, /2 pontos de segurança/);
+  assert.match(janelas(corpo)[0].innerHTML, /2 pontos que vale a pena revisar/);
 });
 
 test('DOM: emergência que deixa de responder não segura mais os alertas críticos escondidos', async () => {
@@ -275,4 +281,97 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
   assert.equal(janelas(corpo).length, 1);
   clique(janelas(corpo)[0], 'fechar');
   assert.equal(janelas(corpo)[0].removido, true);
+});
+
+/* ── boas-vindas e exceção da falha explorada ──────────────────────────── */
+const explorado = (extra) => achado(Object.assign({ id: 'UBUNTU-CVE-KEV', explorada_ativamente: true, nome_simples: 'Falha no kernel explorada' }, extra || {}));
+const ATE = new Date(AGORA + 3 * 24 * HORA).toISOString();
+const ATE_VENCIDO = new Date(AGORA - HORA).toISOString();
+
+test('boas-vindas: só vale com boas_vindas_ate no futuro em alguma fonte; ausente, null, vencido e lixo não valem', () => {
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: null }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: { boas_vindas_ate: ATE } }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: { boletins: [] }, ronda: { niveis: {} } }, AGORA), false, 'cliente sem o campo: normal');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: null }, ronda: { boas_vindas_ate: null } }, AGORA), false);
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE_VENCIDO } }, AGORA), false, 'fim do período');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE } }, Date.parse(ATE)), false, 'no instante exato do fim já acabou');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: 'ontem' }, ronda: { boas_vindas_ate: 5 } }, AGORA), false);
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: null }, AGORA), false, 'leitura que falhou não deduz período');
+  assert.equal(S.emBoasVindas(null, AGORA), false);
+});
+
+test('exceção: achado explorado (ou boletim com o mesmo id ou alias) marca o ponto; sem o sinal, nada é explorado', () => {
+  const a = S.pontosEmRisco({ boletins: [], ronda: ronda(explorado(), achado()), storage: memoria(), agora: AGORA });
+  assert.deepEqual(a.map((i) => [i.id, !!i.explorada]).sort(), [['UBUNTU-CVE-1', false], ['UBUNTU-CVE-KEV', true]]);
+  assert.equal(S.temExplorada(a), true);
+  assert.equal(S.temExplorada(S.pontosEmRisco({ boletins: [bol()], ronda: ronda(achado()), storage: memoria(), agora: AGORA })), false);
+  const porAlias = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'] })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(porAlias.map((i) => [i.id, i.explorada]), [['GHSA-1', true]]);
+  const porRelacionado = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: memoria(), agora: AGORA });
+  assert.equal(porRelacionado.find((i) => i.id === 'GHSA-7').explorada, true, 'o boletim cujo relacionado bate com um achado explorado conta');
+  const decidido = memoria();
+  R_decidido(decidido, 'CVE-9');
+  const soBoletim = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: decidido, agora: AGORA });
+  assert.equal(soBoletim.find((i) => i.id === 'GHSA-7').explorada, true, 'decidido neste aparelho não apaga o fato de estar explorada');
+  assert.equal(S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), emergencia: { estado: { cortado: true } }, storage: memoria(), agora: AGORA })[0].explorada, undefined, 'sistema fora do ar: nada é explorado');
+  assert.equal(S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-8' })], ronda: ronda(explorado({ id: 'GHSA-8', estado: 'agendado' })), storage: memoria(), agora: AGORA })[0].explorada, undefined, 'só o explorado ainda aberto conta');
+});
+
+test('podeAbrirSozinha: em boas-vindas só com falha explorada; fora delas sempre', () => {
+  assert.equal(S.podeAbrirSozinha([item('A', 'HIGH')], true), false);
+  assert.equal(S.podeAbrirSozinha([Object.assign(item('A', 'HIGH'), { explorada: true })], true), true);
+  assert.equal(S.podeAbrirSozinha([item('A', 'HIGH')], false), true);
+});
+
+test('exceção na janela: título, texto e borda de alerta; no uso normal, título calmo e sem vermelho', () => {
+  assert.equal(S.titulo(false), 'Pontos de segurança para revisar');
+  assert.equal(S.titulo(true), 'Uma falha que afeta o seu sistema está sendo explorada');
+  const h = S.modalHtml([Object.assign(item('A', 'CRITICAL'), { explorada: true }), item('B', 'LOW')]);
+  assert.match(h, /sr-caixa sr-critica/);
+  assert.match(h, /Uma falha que afeta o seu sistema está sendo explorada/);
+  assert.match(h, /Encontramos 2 pontos de segurança que precisam da sua atenção/);
+  const css = pub('seguranca-resumo.css');
+  assert.match(css, /\.sr-critica\{border-top-color:#b3261e\}/);
+  assert.doesNotMatch(css.split('.sr-critica')[0], /border-top:6px solid #b3261e/, 'o padrão não é vermelho');
+});
+
+test('reabertura: ponto que passa a ser explorado reabre mesmo dentro de 24 h; já visto como explorado não', () => {
+  const antes = S.assinaturaDe([item('A', 'CRITICAL')], AGORA);
+  const depois = [Object.assign(item('A', 'CRITICAL'), { explorada: true })];
+  assert.equal(S.deveReabrir(depois, antes, AGORA + HORA), true);
+  assert.equal(S.deveReabrir(depois, S.assinaturaDe(depois, AGORA), AGORA + HORA), false);
+  assert.equal(S.deveReabrir(depois, { ids: ['A'], pior: 0, em: AGORA }, AGORA + HORA), true, 'assinatura antiga, sem o campo, conta como "não vista como explorada"');
+});
+
+test('tutorial do selo explica as boas-vindas e a exceção', () => {
+  assert.match(S.PASSO_SELO.como, /7 primeiros dias/);
+  assert.match(S.PASSO_SELO.como, /explorada/);
+});
+
+test('DOM: em boas-vindas a janela não abre sozinha e o selo aparece; fim do período: abre', async () => {
+  const dentro = montaPagina({ boletins: [bol()], ronda: Object.assign(ronda(achado()), { boas_vindas_ate: new Date(Date.now() + 3 * 24 * HORA).toISOString() }) });
+  await espera(dentro.corpo);
+  assert.equal(janelas(dentro.corpo).length, 0, 'nada de janela no primeiro acesso');
+  assert.ok(dentro.selos.some((e) => e.id === 'seloSeguranca' && e.hidden === false && /2 pontos de segurança/.test(e.innerHTML)), 'o selo discreto continua');
+  const fim = montaPagina({ boletins: [bol()], ronda: Object.assign(ronda(), { boas_vindas_ate: new Date(Date.now() - HORA).toISOString() }) });
+  await espera(fim.corpo);
+  assert.equal(janelas(fim.corpo).length, 1, 'período encerrado: comportamento normal');
+  const semCampo = montaPagina({ boletins: [bol()], ronda: ronda() });
+  await espera(semCampo.corpo);
+  assert.equal(janelas(semCampo.corpo).length, 1, 'cliente sem o campo: normal');
+});
+
+test('DOM: em boas-vindas, a falha explorada abre a janela de exceção (alertdialog) mesmo assim', async () => {
+  const ate = new Date(Date.now() + 3 * 24 * HORA).toISOString();
+  const { corpo } = montaPagina({ boletins: [], ronda: Object.assign(ronda(explorado()), { boas_vindas_ate: ate }) });
+  await espera(corpo);
+  assert.equal(janelas(corpo).length, 1);
+  assert.equal(janelas(corpo)[0].attrs.role, 'alertdialog');
+  assert.match(janelas(corpo)[0].innerHTML, /Uma falha que afeta o seu sistema está sendo explorada/);
+});
+
+test('DOM: leitura da ronda que falha não deduz boas-vindas (a janela abre como sempre)', async () => {
+  const { corpo } = montaPagina({ boletins: [bol()], ronda: ronda() });
+  await espera(corpo);
+  assert.equal(janelas(corpo).length, 1);
 });

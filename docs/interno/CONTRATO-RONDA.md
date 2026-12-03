@@ -144,7 +144,7 @@ Regras da rodada:
 2. sem correção instalável e paliativo verificado: `protegido-aguardando`.
 3. sem correção instalável, paliativo casado e **não** verificado, com `acao_id`: `aberto`, com
    `correcao = {"tipo": "acao-catalogo", "acao_id", "exige_reinicio": false, "disponivel": true, "executavel": true, "paliativo": true}`
-   (o painel oferece Aplicar). Com `DGCLAW_RONDA_APLICAR_SOZINHA` ligado e `pode_sozinho: true`, a ronda aplica na hora, com o mesmo
+   (o painel oferece Aplicar). Com `DGCLAW_RONDA_APLICAR_SOZINHA` ligado, `pode_sozinho: true` e a ação do tipo `sysctl`, a ronda aplica na hora, com o mesmo
    teste de saúde do nível 1, e o achado sai `protegido-aguardando` com `aplicado` preenchido (dá para desfazer).
 4. sem correção instalável e sem paliativo: `aguardando-fornecedor` (ou `aberto` se KEV).
 

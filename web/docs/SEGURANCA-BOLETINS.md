@@ -2,7 +2,7 @@
 
 Quando sai um boletim de segurança do DG Claw (uma falha publicada numa das ferramentas que o
 sistema usa, já conferida pela equipe do Danilo), o servidor percebe sozinho (uma consulta de
-leitura ao GitHub a cada hora) e o painel o inclui no aviso único "Seu ambiente está em risco" (uma
+leitura ao GitHub a cada hora) e o painel o inclui no aviso único "Pontos de segurança para revisar" (uma
 janela só, junto com as falhas críticas da ronda) e no selo discreto no alto das telas. O detalhe de cada
 boletim e as ações ficam na tela Segurança, seção "Avisos de segurança do DG Claw". Nada é baixado nem instalado sem o ok do dono: a atualização
 continua sendo feita pelo Admin, com o sim dele.
@@ -39,9 +39,13 @@ Mais graves primeiro.
     "adiado_ate": null,
     "dispensado": false,
     "mostrar_modal": true
-  }]
+  }],
+  "boas_vindas_ate": null
 }
 ```
+
+- `boas_vindas_ate`: ISO do fim do período de boas-vindas (7 dias a partir da primeira instalação) ou `null`. No
+  período a janela de segurança não abre sozinha; o selo continua. Mesmo campo de `GET /ronda`.
 
 - `severidade`: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` ou `desconhecida`.
 - `acao`: `atualizar-dgclaw` (a correção está na versão nova do DG Claw), `atualizar-sistema` (a

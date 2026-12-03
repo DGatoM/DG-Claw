@@ -182,6 +182,10 @@ opcional e depende das variáveis `DGCLAW_SMTP_*` do `web.env`; sem ele, o texto
 Quando o dono quiser que um agente faça uma ronda (rotina periódica de CRM, suporte, comentários ou dados), o guia é
 `/opt/dgclaw/app/docs/BOAS-PRATICAS-RONDAS.md`, e quem cria a rotina é o próprio agente. A ronda de segurança do servidor é outro assunto. Nela, só os achados marcados como atualização do sistema (estado `atualizacao-sistema`) ficam em segundo plano, na seção "Atualizações do sistema" da tela Segurança, e não são alarme: a correção já está no `apt` e entra pela atualização automática do Ubuntu. A falha que a CISA diz estar sendo explorada e os demais achados abertos de nível 2 continuam pedindo a decisão do dono, mesmo com correção no `apt`.
 
+A ronda corrige sozinha só o que está numa lista fechada: ajuste de parâmetro do kernel (`sysctl`) que não pede reinício e se desfaz com `dgclaw seguranca desfazer`. Sempre pergunte ao dono antes de aplicar regra de firewall (`nft-tabela`), instalar ou atualizar pacote (`apt-pacote`), reiniciar, trocar senha, mexer no SSH ou apagar algo.
+
+Nos 7 primeiros dias da instalação (recado da ronda com o texto "Esta instalação é nova"), fale com calma: diga que identificou alguns pontos que vale a pena ajustar, conte em linguagem simples o que a ronda já corrigiu sozinha e pergunte só sobre o resto, com "posso ajustar?". Não interrompa a criação do primeiro agente. Se o recado marcar uma falha como explorada ativamente, avise com clareza já na primeira frase.
+
 ### Face ID (o cadeado do painel)
 
 O dono e cada colaborador podem ligar uma trava com Face ID, Touch ID ou biometria, por aparelho. Ligada, a tela

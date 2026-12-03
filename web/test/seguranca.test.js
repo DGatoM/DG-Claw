@@ -111,7 +111,7 @@ test('nunca verificado: lista vazia com nunca_verificado', async () => {
   try {
     const r = await w.c.get('/api/v1/seguranca/boletins');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
+    assert.deepEqual(r.json, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [], boas_vindas_ate: null });
   } finally { await w.fechar(); }
 });
 

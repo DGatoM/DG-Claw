@@ -7,6 +7,32 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**O aviso de segurança deixa de assustar quem acabou de instalar.** A janela "Seu ambiente está em risco" abria sozinha logo
+na entrada, com borda vermelha, mesmo num servidor recém-criado. Agora ela se chama "Pontos de segurança para revisar", fala
+com calma ("Encontramos N pontos que vale a pena revisar") e usa um tom âmbar. Nos 7 primeiros dias da primeira instalação ela
+não abre sozinha: só o selo discreto aparece no alto das telas. A única exceção é uma falha que a CISA diz estar sendo
+explorada de verdade: ela abre sempre, dentro ou fora desse período, com o título "Uma falha que afeta o seu sistema está
+sendo explorada" e a borda vermelha. No chat, o Admin também muda o tom no período: diz que identificou alguns pontos que vale
+a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto ("posso ajustar?").
+Na instalação nova, a primeira verificação sai no fim da instalação, depois de o Admin cumprimentar você, em segundo plano.
+O período vale só para instalações novas: quem já usa o DG Claw continua com o comportamento de antes, só com o texto novo.
+Vale para os dois motores, Claude e Codex, porque o recado ao Admin é texto enviado pelo chat.
+
+**A ronda de segurança corrige sozinha menos coisas.** A lista ficou fechada: só ajuste de parâmetro do kernel (`sysctl`) que
+não pede reinício e se desfaz com `dgclaw seguranca desfazer`. Regra de firewall e instalação de pacote passam a esperar o ok
+do dono, mesmo quando a ação está no catálogo, e reiniciar, trocar senha, mexer no SSH e apagar nunca são automáticos. Hoje o
+catálogo só tem uma ação de `sysctl`, então nada muda no dia a dia; a regra vale para as ações que vierem. A linha
+`DGCLAW_RONDA_APLICAR_SOZINHA=0` continua desligando tudo. A lista está em `docs/RONDA-DE-SEGURANCA.md`.
+
+### Como atualizar (aviso de segurança)
+
+Nesta versão há uma instrução nova para o seu Admin sobre o tom do recado da ronda nos primeiros dias e sobre o que ele pode
+ajustar sem perguntar. Ela precisa entrar nas instruções dele sem apagar o que você já personalizou: peça ao Admin para juntar o
+trecho sobre a ronda de segurança do arquivo `templates/ambiente/admin.md` (seção "Rondas dos agentes") à versão dele,
+preservando as suas alterações. Quem já tinha o DG Claw instalado não ganha o período de boas-vindas, porque ele só existe em
+instalação nova; as janelas só ficam com o texto e as cores novos. Recarregue a página do painel para o navegador pegar os
+arquivos novos.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

@@ -12,6 +12,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const H = require('./http');
 const C = require('./boletim-contrato');
+const { boasVindasAte } = require('./boas-vindas');
 
 const BASE = '/api/v1/seguranca';
 const COMO_REFAZER = 'Rode "sudo dgclaw seguranca rodar" no servidor para refazê-lo.';
@@ -254,9 +255,10 @@ function criarRondaPainel(opcoes) {
 
   function listar(res) {
     const l = lerRonda();
-    if (l.ausente) return H.enviaJson(res, 200, { ok: true, nunca_rodou: true });
+    const boasVindas = boasVindasAte({ dataDir, agora: relogio, log });
+    if (l.ausente) return H.enviaJson(res, 200, { ok: true, nunca_rodou: true, boas_vindas_ate: boasVindas });
     if (l.erro) return falha(res, l);
-    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda });
+    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda, boas_vindas_ate: boasVindas });
   }
 
   // ── pedidos ────────────────────────────────────────────────────────────────

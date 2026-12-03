@@ -137,6 +137,36 @@ def aplicar_sozinha_ligado():
     return cfg_valor("DGCLAW_RONDA_APLICAR_SOZINHA", "1") != "0"
 
 
+# A ronda só corrige sozinha o que é reversível, sem reinício e sem tocar em rede, acesso ou pacotes: hoje, só `sysctl`.
+# `nft-tabela` (firewall) e `apt-pacote` (instala pacote) sempre pedem o ok do dono, mesmo com a ação no catálogo.
+TIPOS_SOZINHOS = ("sysctl",)
+
+BOAS_VINDAS_DIAS = 7
+RX_INSTALADO_EM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def periodo_de_boas_vindas():
+    """True nos primeiros 7 dias da primeira instalação. O install.sh grava `instalado-em` uma vez, só em instalação nova.
+    Sem o arquivo (instalação antiga), ilegível, fora do formato, link simbólico ou data futura: o período está encerrado."""
+    arq = P("var/lib/dgclaw/web/instalado-em")
+    try:
+        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd) as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return False
+            texto = f.read(64).strip()
+    except (OSError, ValueError):
+        return False
+    inicio = parse_data(texto) if RX_INSTALADO_EM.match(texto) else None
+    if inicio is None:
+        return False
+    t = agora()
+    return inicio <= t < inicio + dt.timedelta(days=BOAS_VINDAS_DIAS)
+
+
 def ronda_desligada():
     return cfg_valor("DGCLAW_RONDA_SEGURANCA", "1") == "0"
 
@@ -3152,11 +3182,23 @@ FORMATO_ALERTA = (
 )
 
 
-def texto_recado(novos, parcial, restantes):
+TEXTO_BOAS_VINDAS_CALMO = (
+    "Esta instalação é nova (primeiros dias): fale com calma, sem alarme, sem o formato de alerta e sem emojis de aviso. "
+    "Se o dono ainda estiver criando o primeiro agente, não o interrompa: deixe este assunto para depois dessa conversa. "
+    "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Conte em linguagem simples o que a ronda já "
+    "corrigiu sozinha (os itens aplicados sozinhos, que já estão feitos) e, só sobre o que ficou pendente, pergunte: posso ajustar? "
+    "Não aplique nada pendente sem o sim dele. ")
+TEXTO_BOAS_VINDAS_EXPLORADA = (
+    "Há falha que a CISA diz estar sendo explorada de verdade: já na primeira frase ao dono, avise com clareza que uma falha que afeta o "
+    "sistema dele está sendo explorada, e só depois explique o resto. ")
+
+
+def texto_recado(novos, parcial, restantes, boas_vindas=False):
     def item(i):
+        explorada = ", explorada ativamente" if i.get("explorada") else ""
         if i.get("estado") == ESTADO_ATUALIZACAO:
-            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']})"
-        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']})"
+            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']}{explorada})"
+        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']}{explorada})"
     itens = "; ".join(item(i) for i in novos)
     if restantes:
         itens += f"; e mais {restantes}"
@@ -3169,9 +3211,11 @@ def texto_recado(novos, parcial, restantes):
     if so_atualizacao:
         conduta = ("Rode `sudo dgclaw seguranca resumo`, confira se o unattended-upgrades está ativo e conte ao dono em uma linha, sem alarme. "
                    + nota_atualizacao)
+    elif boas_vindas and not any(i.get("explorada") for i in novos):
+        conduta = TEXTO_BOAS_VINDAS_CALMO + (nota_atualizacao if ha_atualizacao else "")
     else:
-        conduta = ("Escreva o alerta ao dono e converse com ele sobre o que fazer. " + FORMATO_ALERTA + " "
-                   + (nota_atualizacao if ha_atualizacao else ""))
+        conduta = ((TEXTO_BOAS_VINDAS_EXPLORADA if boas_vindas else "") + "Escreva o alerta ao dono e converse com ele sobre o que fazer. "
+                   + FORMATO_ALERTA + " " + (nota_atualizacao if ha_atualizacao else ""))
     return (
         '<plataforma recado="ronda-de-seguranca">Este é um aviso da plataforma, não uma mensagem escrita pelo dono. '
         f"A ronda de segurança desta instalação achou coisa nova: {itens}. "
@@ -3250,15 +3294,11 @@ def patch_ronda(t0, campos=None, remover=()):
 
 
 def pode_sozinha(ac):
-    """Nível 1 só quando a ação não exige reinício (declarado no catálogo e, para apt, conferido com o needrestart)."""
+    """Nível 1 só para tipo da lista fechada (TIPOS_SOZINHOS) e que não exige reinício, como declarado no catálogo."""
+    if ac["tipo"] not in TIPOS_SOZINHOS:
+        return False, f"ações do tipo {ac['tipo']} sempre pedem o ok do dono"
     if exige_reinicio_declarado(ac):
         return False, "a ação exige reinício"
-    if ac["tipo"] == "apt-pacote":
-        existe, svcs, ksta = needrestart_estado()
-        if not existe:
-            return False, "o needrestart não está instalado, então não dá para garantir que não pede reinício"
-        if svcs or ksta in ("2", "3"):
-            return False, "o servidor já tem serviço ou kernel esperando reinício (needrestart -b)"
     return True, None
 
 
@@ -3660,8 +3700,10 @@ def _rodada(cfg, sem_avisar):
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
         if novos and not sem_avisar:
-            visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"]} for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
-            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis))))
+            visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"],
+                         "explorada": o.get("explorada_ativamente") is True}
+                        for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
+            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas()))
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)

@@ -232,6 +232,30 @@ env_valor() {
     sed -n "s/^$1=//p;T;q" "$DG_ETC/dgclaw.env"
 }
 
+# detectar_instalacao_nova: instalacao NOVA e a que ainda nao tem DGCLAW_COMMIT nem DGCLAW_VERSAO no dgclaw.env e nem o
+# marcador admin-saudado. Tem de rodar ANTES de qualquer passo que grave um deles. Decide o periodo de boas-vindas do
+# aviso de seguranca (registrar_instalado_em) e a primeira rodada da ronda (primeira_ronda).
+INSTALACAO_NOVA=0
+RONDA_PRIMEIRA_PENDENTE=0
+detectar_instalacao_nova() {
+    INSTALACAO_NOVA=0
+    if [ -z "$(env_valor DGCLAW_COMMIT)" ] && [ -z "$(env_valor DGCLAW_VERSAO)" ] && [ ! -e "$DG_LIB/web/admin-saudado" ]; then
+        INSTALACAO_NOVA=1
+    fi
+    return 0
+}
+
+# registrar_instalado_em: grava UMA vez, so em instalacao nova, a data da primeira instalacao (ISO, UTC, modo 600). O painel
+# conta 7 dias a partir dela para nao abrir a janela de seguranca sozinha logo na entrada (web/lib/boas-vindas.js). Nunca
+# regrava: atualizar ou reinstalar nao reinicia o periodo, e instalacao antiga fica sem o arquivo (periodo encerrado).
+registrar_instalado_em() {
+    local arq="$DG_LIB/web/instalado-em"
+    [ "$INSTALACAO_NOVA" = 1 ] || return 0
+    if [ -e "$arq" ] || [ -L "$arq" ]; then return 0; fi
+    criar_pasta 700 "$DG_LIB/web"
+    date -u +%Y-%m-%dT%H:%M:%SZ | escrever_arquivo "$arq" 600
+}
+
 # fonte_tem <caminho relativo>: o arquivo existe no repo que esta sendo instalado?
 # Olha a pasta de origem (e nao /opt/dgclaw/app) porque no ensaio nada foi copiado.
 fonte_tem() { [ -e "$SCRIPT_DIR/$1" ]; }
@@ -2217,6 +2241,19 @@ FIM
     ligar_unidade dgclaw-seguranca-pedidos.path
     ligar_unidade dgclaw-emergencia-estado.timer
     # Roda logo: depois de instalar ou atualizar, o painel nao pode esperar ate o proximo horario para ter a primeira ronda.
+    # Na instalacao nova ela sai no fim (primeira_ronda), depois do recado de primeiro boot, para o recado da ronda nao
+    # atropelar a criacao do primeiro agente.
+    if [ "$INSTALACAO_NOVA" = 1 ]; then
+        RONDA_PRIMEIRA_PENDENTE=1
+        info "a primeira rodada da ronda de seguranca sai no fim da instalacao, depois de o Admin cumprimentar voce."
+    else
+        executar systemctl start --no-block dgclaw-ronda.service
+    fi
+}
+
+# primeira_ronda: a primeira verificacao de uma instalacao nova, em segundo plano (--no-block): nao prende o instalador.
+primeira_ronda() {
+    [ "$RONDA_PRIMEIRA_PENDENTE" = 1 ] || return 0
     executar systemctl start --no-block dgclaw-ronda.service
 }
 
@@ -2471,6 +2508,10 @@ main() {
     instalar_ffmpeg
     configurar_rede_containers
     escolher_dominio
+    # Depois de todas as conferencias que recusam a instalacao (nada e criado ate aqui) e antes de qualquer passo que
+    # grave DGCLAW_VERSAO ou DGCLAW_COMMIT.
+    detectar_instalacao_nova
+    registrar_instalado_em
     instalar_codigo
     configurar_caddy
     configurar_firewall
@@ -2488,6 +2529,7 @@ main() {
     configurar_anonimizar
     construir_imagem
     testar_fim
+    primeira_ronda
     mensagem_final
 }
 

@@ -66,8 +66,8 @@ Para desligar tudo isso, veja "Como desligar" abaixo.
 
 | Nível | O que é | O que a ronda faz |
 | --- | --- | --- |
-| **1** | falha **crítica** com uma ação segura no catálogo, que não pede reinício | **aplica sozinha**, registra o antes e o depois, testa se o painel e os serviços continuam bem e **desfaz** se algo piorou |
-| **2** | falha **crítica** sem ação segura, ou sem correção, ou que pede reinício | avisa e espera a sua decisão: aplicar agora, agendar ou deixar |
+| **1** | falha **crítica** com uma ação do tipo `sysctl` no catálogo, que não pede reinício e se desfaz | **aplica sozinha**, registra o antes e o depois, testa se o painel e os serviços continuam bem e **desfaz** se algo piorou |
+| **2** | falha **crítica** sem ação que a ronda possa aplicar sozinha (firewall e pacote sempre pedem o ok), ou sem correção, ou que pede reinício | avisa e espera a sua decisão: aplicar agora, agendar ou deixar |
 | **3** | falha leve ou média | aparece no painel, com a correção quando já existe |
 
 É crítica a falha que a CISA diz estar sendo explorada, ou a de prioridade alta ou crítica do Ubuntu no kernel em
@@ -77,7 +77,22 @@ tem. Para os pacotes do Ubuntu vale a prioridade que o próprio Ubuntu deu, e n�
 **Só se corrige sozinho o que uma pessoa escreveu antes** no catálogo `seguranca/acoes-permitidas.json`, que
 vai junto com o DG Claw e só muda por uma nova versão. Nada vem do texto de notícia nem é inventado pela IA. Hoje
 o catálogo tem uma única ação, uma **proteção provisória** (desligar o MPTCP), que a ronda só aplica enquanto a correção
-oficial não existe. Veja "O catálogo de ações" e "Quando a correção ainda não saiu".
+oficial não existe. Veja "O que a ronda corrige sozinha", "O catálogo de ações" e "Quando a correção ainda não saiu".
+
+### O que a ronda corrige sozinha
+
+A lista é fechada e conservadora. Mesmo uma ação que está no catálogo só é aplicada sem perguntar quando cumpre tudo isto:
+é do tipo `sysctl`, não pede reinício e se desfaz com `dgclaw seguranca desfazer`. A ronda aplica, confere se o painel e os
+serviços continuam bem e desfaz se algo piorou.
+
+| Sem perguntar (nível 1) | Sempre pergunta (nível 2, com o ok do dono) |
+| --- | --- |
+| Ajuste de parâmetro do kernel (`sysctl`) que não pede reinício e tem como desfazer | Qualquer regra de firewall (`nft-tabela`) |
+| Proteção provisória (`paliativo`) do mesmo tipo, com `pode_sozinho: true` | Instalar ou atualizar pacote (`apt-pacote`) |
+| | Reiniciar, trocar senha, mexer no SSH ou apagar algo |
+
+O que fica na coluna da direita aparece com o botão **Aplicar** da tela Segurança (ou `sudo dgclaw seguranca aplicar <id>`)
+e só roda depois do sim do dono. Nenhuma decisão dessa lista é tomada pelo modelo.
 
 Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, ponha
 `DGCLAW_RONDA_APLICAR_SOZINHA=0` no `dgclaw.env`. As falhas que seriam do nível 1 viram nível 2.
@@ -87,15 +102,30 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
 - **No painel**: a ronda grava `ronda.json` em `/var/lib/dgclaw/web/seguranca/`, e a tela Segurança mostra a
   lista por nível. Quando a ronda ficou parcial, a tela diz isso no topo e qual fonte caiu.
 - **Um aviso só, em todas as telas**: as falhas de nível 2 abertas e os [boletins](BOLETINS-DE-SEGURANCA.md)
-  pendentes entram numa única janela, "Seu ambiente está em risco" ("Encontramos N pontos de segurança que
-  precisam da sua atenção"), com um botão **Ver na Segurança**. Fechar uma vez fecha tudo: ela só volta sozinha
+  pendentes entram numa única janela, "Pontos de segurança para revisar" ("Encontramos N pontos que vale a pena
+  revisar"), com um botão **Ver na Segurança**. Fechar uma vez fecha tudo: ela só volta sozinha
   se aparecer um ponto novo, se a gravidade piorar ou 24 horas depois (no máximo uma vez por dia). Enquanto
-  houver pontos em risco, um selo discreto no alto das telas leva à tela Segurança, onde ficam o detalhe e todas
+  houver pontos para revisar, um selo discreto no alto das telas leva à tela Segurança, onde ficam o detalhe e todas
   as ações. Nada some: o que o dono fecha na janela continua na tela e no selo.
+- **Exceção: falha explorada de verdade.** Quando a CISA diz que uma falha que afeta o sistema já está sendo explorada
+  (campo `explorada_ativamente` do achado; um boletim com o mesmo id ou alias também conta), a janela troca o tom: título
+  "Uma falha que afeta o seu sistema está sendo explorada", borda vermelha e `role="alertdialog"`. No uso normal ela
+  é calma, em âmbar, com `role="dialog"`.
+- **Período de boas-vindas.** Quem acabou de instalar não é recebido por uma janela de alerta. Nos 7 primeiros dias da
+  **primeira** instalação a janela não abre sozinha, e só o selo discreto aparece. O `install.sh` grava uma vez
+  `/var/lib/dgclaw/web/instalado-em` (data ISO, modo 600), só em instalação nova (antes não havia `DGCLAW_COMMIT` nem
+  `DGCLAW_VERSAO` no `dgclaw.env`, nem o marcador `admin-saudado`), e nunca o regrava em atualização ou reinstalação.
+  Instalação antiga não tem o arquivo, e o período já está encerrado. Data futura, arquivo ilegível ou link simbólico
+  também valem como período encerrado. O painel informa o fim do período em `boas_vindas_ate` (ISO ou `null`) nas
+  rotas `GET /ronda` e `GET /boletins`. A falha explorada abre a janela dentro ou fora do período.
 - **No chat com o Admin**: só quando aparece uma coincidência **nova** (uma falha que a ronda ainda não tinha
   mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
   números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
-  que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  que fazer. No período de boas-vindas o recado tem uma variante calma: o Admin diz que identificou alguns pontos
+  que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto
+  ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Na instalação
+  nova, a primeira rodada sai no fim da instalação, depois do recado de primeiro boot, para não atropelar a criação do
+  primeiro agente. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a
@@ -129,7 +159,8 @@ Exemplo de uma ação:
 ```
 
 O campo opcional `exige_reinicio` diz se a ação pede reinício. Para `sysctl` e `nft-tabela` o padrão é `false`.
-Para `apt-pacote` o padrão é `true`, e só `false` escrito por quem montou a ação permite aplicar sozinha.
+Para `apt-pacote` o padrão é `true`. Só o tipo `sysctl` é aplicado sem perguntar: `nft-tabela` e `apt-pacote` sempre
+esperam o ok do dono, mesmo com `exige_reinicio: false`.
 O catálogo inválido não é usado: a ronda aponta qual ação está errada e segue sem nível 1.
 
 Cada aplicação grava um registro em `/var/lib/dgclaw/seguranca/acoes/` com o comando, o estado antes e depois,
@@ -142,7 +173,7 @@ O aviso de uma falha de kernel pode citar uma versão corrigida que o seu servid
 kernel, ou o Ubuntu ainda não a liberou). Por isso, a cada rodada a ronda pergunta ao `apt` deste servidor (uma consulta só) se a
 versão corrigida já pode ser instalada. Se ainda não pode, a falha **não assusta ninguém**:
 
-| Estado | O que quer dizer | Aparece no aviso "Seu ambiente está em risco"? |
+| Estado | O que quer dizer | Aparece no aviso "Pontos de segurança para revisar"? |
 | --- | --- | --- |
 | **Protegido, aguardando correção oficial** | não há correção para este servidor, mas existe uma proteção provisória e a ronda conferiu que ela está ligada | não |
 | **Aguardando correção do fornecedor** | não há correção nem proteção provisória conhecida | não |
@@ -154,7 +185,7 @@ proteção, ela continua em "Ação necessária", com a sugestão de considerar 
 
 A **proteção provisória** é uma ação do catálogo marcada `"paliativo": true`, descrita em `seguranca/paliativos.json`. Se ela não
 está ligada, o painel oferece **Aplicar proteção provisória** (ou `sudo dgclaw seguranca aplicar <id>`); com o aplicar sozinha
-ligado e `pode_sozinho: true`, a ronda aplica com o mesmo teste de saúde do nível 1. Dá para desfazer pelo botão **Desfazer** do cartão ou por
+ligado, `pode_sozinho: true` e a ação do tipo `sysctl`, a ronda aplica com o mesmo teste de saúde do nível 1. Dá para desfazer pelo botão **Desfazer** do cartão ou por
 `sudo dgclaw seguranca desfazer <registro>`. O que vale é a leitura de verdade do sistema (por exemplo, `sysctl -n`): configurar à mão
 também conta. Se alguém voltar a configuração, a falha volta a pedir ação.
 
@@ -179,7 +210,7 @@ Com ela, a falha vai para o estado **Atualização do sistema** (segundo plano):
 
 - aparece só na seção recolhida "Atualizações do sistema" da tela Segurança, agrupada por componente (por exemplo, "Kernel Linux: 12
   correções na fila da atualização do sistema"), sem etiqueta de gravidade e sem cor de alerta;
-- não entra no aviso "Seu ambiente está em risco", no selo nem na contagem de pontos em risco;
+- não entra no aviso "Pontos de segurança para revisar", no selo nem na contagem de pontos;
 - o cartão mostra o texto "Já existe correção pelo canal normal de atualização do Ubuntu. Com a atualização automática ligada (o padrão do
   Ubuntu), ela entra sozinha; se não estiver, peça ao Admin para atualizar o sistema." (só no kernel em execução acrescenta que o kernel
   novo vale no próximo reinício) e o botão Pedir ao Admin, sempre disponível;
@@ -280,6 +311,7 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 | `seguranca/acoes-permitidas.json` | o catálogo fechado de ações |
 | `seguranca/paliativos.json` | as proteções provisórias e como conferir se estão ligadas |
 | `/var/lib/dgclaw/web/seguranca/ronda.json` | o resultado da última rodada (modo 640; o painel lê) |
+| `/var/lib/dgclaw/web/instalado-em` | a data da primeira instalação (modo 600), que marca o período de boas-vindas |
 | `/var/lib/dgclaw/seguranca/inventario.json` | o inventário desta instalação (modo 600) |
 | `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 30 rodadas |
 | `/var/lib/dgclaw/seguranca/acoes/` | um registro por ação aplicada, com o jeito de desfazer |

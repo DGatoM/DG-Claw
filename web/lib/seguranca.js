@@ -11,6 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const H = require('./http');
 const C = require('./boletim-contrato');
+const { boasVindasAte } = require('./boas-vindas');
 
 const BASE = '/api/v1/seguranca';
 const ADIAR_MS = 24 * 3600 * 1000;
@@ -83,10 +84,12 @@ function criarSeguranca(opcoes) {
     return H.erroJson(res, 500, 'Não consegui guardar a sua escolha. Peça ao Admin para conferir o espaço em disco e as permissões de /var/lib/dgclaw/web/atualizacao.');
   }
 
+  const boasVindas = () => boasVindasAte({ dataDir, agora: relogio, log });
+
   function listar(res) {
     const l = lerEstado();
     if (l.ausente) {
-      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
+      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [], boas_vindas_ate: boasVindas() });
     }
     if (l.erro) { log('erro', `Segurança: ${l.erro}`); return H.erroJson(res, 500, l.erro); }
     const agora = relogio();
@@ -97,7 +100,7 @@ function criarSeguranca(opcoes) {
       return { ...b, pendente: true, adiado_ate: ate, dispensado, mostrar_modal: !ate && !dispensado };
     });
     return H.enviaJson(res, 200, {
-      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins,
+      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins, boas_vindas_ate: boasVindas(),
     });
   }
 
