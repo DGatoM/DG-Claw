@@ -221,7 +221,10 @@ function registrar(router, { CONFIG }) {
       return;
     }
     if (escrita) {
-      const o = veioDaTela(req);
+      // Cookie e Access são credenciais que o navegador manda sozinho, e por isso exigem Origin da própria tela. Chave de API e o
+      // segredo do proxy do Web (o painel isolado manda Origin null) são enviados de propósito, como no modo local (sessoes-local.js).
+      const credencialDeProposito = !!req.dgclawAuth && (req.dgclawAuth.tipo === 'chave-api' || req.dgclawAuth.tipo === 'proxy');
+      const o = credencialDeProposito ? { ok: true } : veioDaTela(req);
       if (!o.ok) {
         console.log(`sessoes: ${metodo} /${partes.join('/')} recusado: Origin de outro site ou ausente (visto: ${o.visto})`);
         falhar(res, 403, { erro: 'Pedido recusado: ele não veio da tela deste painel (Origin ausente ou de outro site). Por segurança, as ações da aba Sessões só valem quando feitas pela própria tela.' });

@@ -312,6 +312,27 @@ try {
     ok(get.status === 200, 'GET sem Origin continua passando');
   }
 
+  console.log('\n8c. Segredo do proxy com Origin null (painel isolado) passa; sem o segredo continua 403');
+  {
+    const SEGREDO_PROXY = 'segredo-do-proxy-so-para-teste-8c-12345';
+    const q = await subirPainel({
+      DGCLAW_PANEL_SESSOES_URL: URL_ORIGEM, DGCLAW_PANEL_SESSOES_KEY: CHAVE, DGCLAW_PANEL_PROXY_SECRET: SEGREDO_PROXY,
+    });
+    servidores.push(q);
+    const antes = chamadas.length;
+    const url = `http://127.0.0.1:${q.porta}/api/sessoes/c1/recado`;
+    const corpo = '{"texto":"x","quando":"agora"}';
+    const envia = (h) => fetch(url, { method: 'POST', body: corpo, headers: { 'Content-Type': 'application/json', ...h } });
+    const comSegredo = await ler(await envia({ Origin: 'null', 'X-DGClaw-Proxy': SEGREDO_PROXY }));
+    ok(comSegredo.status === 200, 'escrita com o segredo do proxy e Origin null: 2xx');
+    ok(chamadas.length === antes + 1, 'e chegou ao DG Telegram falso');
+    const segredoErrado = await ler(await envia({ Origin: 'null', 'X-DGClaw-Proxy': 'outro-segredo-qualquer-123456' }));
+    ok(segredoErrado.status !== 200 && segredoErrado.status >= 400, 'segredo errado com Origin null: recusado');
+    const semSegredo = await ler(await envia({ Origin: 'null', Cookie: q.cookie }));
+    ok(semSegredo.status === 403, 'cookie com Origin null, sem o segredo: 403');
+    ok(chamadas.length === antes + 1, 'nenhuma dessas recusadas chegou ao DG Telegram');
+  }
+
   console.log('\n9. A chave nunca aparece');
   {
     const eco = await ler(await p.pedir('/api/sessoes/c1/ecoa'));
