@@ -17,6 +17,8 @@
   const esc = s => String(s == null ? '' : s)
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => String(n).padStart(2, '0');
+  /* Vai para outra tela do app. Dentro do painel lateral da Conversa (mesa-embutida.js) navega a janela de cima. */
+  const vai = url => { if (raiz.DGMesaEmbutida) raiz.DGMesaEmbutida.navega(url); else raiz.location.href = url; };
 
   /* ───────────── partes puras ───────────── */
 
@@ -374,7 +376,7 @@
     try { return await r.json(); } catch (e) { console.warn('mesa: resposta sem JSON (código ' + r.status + '):', e.message); return null; }
   }
 
-  function vaiParaLogin() { location.href = '/login?next=' + encodeURIComponent('/mesa'); }
+  function vaiParaLogin() { vai('/login?next=' + encodeURIComponent('/mesa')); }
 
   async function carregaAgentes() {
     let r;
