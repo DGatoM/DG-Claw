@@ -488,6 +488,18 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 - **Diálogo de bypass recusado.** O CLI que sai com código depois de `runner:dialogo-bypass` é tratado como parada pedida (o
   motivo anterior é capturado em `aoSair`), para não reabrir o diálogo. **Troca de conta:** `pararEEsperar` sem PTY também invalida
   a geração, para uma subida em curso não criar um PTY com a escolha antiga.
+- **Parada sem PTY, troca de conversa, gravação e config.** `ligarVida` também envolve `s.parar` na instância: uma parada
+  explícita sem PTY (a API de remover, o Admin parado durante a espera do reinício) fecha o turno e o recado, porque sem PTY nenhum
+  evento de estado o faria. Ficam de fora o congelado, o `revive` e o Reiniciar da API (`reinicio pedido por API`, que mantém o
+  recado); uma troca de provedor e as demais paradas pedidas perdem o recado, o que é aceito. Se a conversa viva muda por dentro
+  (`/resume`), o recado sai da fila por id e o turno é limpo; a checagem do `sessionId` no instante da digitação continua sendo um
+  limite conhecido (é código da fila). `vida.json` guarda separadas a versão em memória e a última gravação confirmada, e o laço
+  tenta gravar de novo a cada passada enquanto houver diferença; um cancelamento que não ficou gravado vai ao log. As perguntas
+  pendentes do Codex são rastreadas por `call_id` (eventos `perguntaAberta` e `perguntaRespondida`) até o resultado do mesmo id
+  ou o fim do turno. `DGCLAW_AUTO_RECOVERY` lê o ambiente, depois o `config.sh` e o config de base que ele carrega com
+  `source "<caminho>"`; um valor com `$` (`${DGCLAW_AUTO_RECOVERY:-on}`) mantém o herdado, e sem valor em lugar nenhum vale `on`.
+  O vigia só deixa de reiniciar quando `vida` não é null ou a sessão está `resumable` ou `stopped`; `errored` com `vida` null
+  (preparo falhou, por exemplo) segue o comportamento antigo do vigia.
 - **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos
   primeiros 15 s sobe uma sessão NOVA (uma vez por conversa) fora da contagem da vida e mesmo com `DGCLAW_AUTO_RECOVERY=off`.
   Morte por sinal nunca troca de conversa: cai na política normal de queda.

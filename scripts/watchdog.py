@@ -471,9 +471,12 @@ _VIDA_CUIDANDO = ("esperando", "reiniciando", "congelado")
 
 
 def _runner_cuida_da_vida(card):
-    """True quando o runner publica o campo `vida` (a chave existe no card, mesmo com valor null): e um runner novo, que
-    reinicia a propria sessao e respeita a parada pedida. Runner antigo nao traz a chave."""
-    return isinstance(card, dict) and "vida" in card
+    """True quando o runner e novo (publica o campo `vida`, a chave existe mesmo com null) E cuida da situacao: a vida esta
+    publicada (esperando, reiniciando, congelado, desistiu) ou a sessao esta parada/resumable (queda ou parada pedida, que o
+    runner respeita). Um `errored` com vida null (preparo-falhou e afins) o runner nao reinicia: ai vale o comportamento antigo."""
+    if not isinstance(card, dict) or "vida" not in card:
+        return False
+    return card.get("vida") is not None or card.get("status") in ("resumable", "stopped")
 
 
 def _vida_em_andamento(card):

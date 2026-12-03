@@ -192,25 +192,46 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string): boolean
   }
 }
 
-/** Lê DGCLAW_AUTO_RECOVERY do ambiente e da linha do config.sh da casa, sem executar nada. "off" em qualquer um desliga. */
-export function autoRecoveryDesligado(cwd: string, area: string): boolean {
-  if ((process.env.DGCLAW_AUTO_RECOVERY ?? "").trim().toLowerCase() === "off") return true;
-  const arquivo = path.join(cwd, ".dgclaw", "config.sh");
+const PROFUNDIDADE_DO_CONFIG = 3;
+
+/** O valor de DGCLAW_AUTO_RECOVERY num config.sh, sem executar nada: a última atribuição vale e `source "<caminho literal>"` herda
+ *  o valor do config de base (o instalador escreve `source "<base>"` e depois `export X="${X:-on}"`). Um valor com `$` é uma
+ *  expansão (`${DGCLAW_AUTO_RECOVERY:-on}`): mantém o herdado (e o default é `on`). null = não definido. "erro" = inconclusivo. */
+function valorDoConfig(arquivo: string, area: string, profundidade: number): string | null | "erro" {
   const leitura = lerArquivoSeguro(arquivo);
-  if (leitura.tipo === "ausente") return false;
+  if (leitura.tipo === "ausente") return null;
   if (leitura.tipo === "erro") {
     // O arquivo existe e não dá para saber o que ele diz: na dúvida o runner NÃO reinicia sozinho.
     log.aviso(area, `não consegui ler ${arquivo} (${leitura.motivo}); por segurança trato DGCLAW_AUTO_RECOVERY como off até o arquivo voltar a ser legível`);
-    return true;
+    return "erro";
   }
-  const texto = leitura.texto;
-  // Como no shell, a última atribuição vale.
-  let valor = "";
-  for (const linha of texto.split("\n")) {
+  let valor: string | null = null;
+  for (const linha of leitura.texto.split("\n")) {
+    const fonte = linha.match(/^\s*(?:source|\.)\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    if (fonte) {
+      const alvo = fonte[1] ?? fonte[2] ?? fonte[3] ?? "";
+      if (alvo.includes("$") || !path.isAbsolute(alvo) || profundidade <= 0) continue;
+      const herdado = valorDoConfig(alvo, area, profundidade - 1);
+      if (herdado === "erro") return "erro";
+      if (herdado !== null) valor = herdado;
+      continue;
+    }
     const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;]*))/);
-    if (m) valor = m[1] ?? m[2] ?? m[3] ?? "";
+    if (!m) continue;
+    const bruto = m[1] ?? m[2] ?? m[3] ?? "";
+    if (bruto.includes("$")) continue;
+    valor = bruto;
   }
-  return valor.trim().toLowerCase() === "off";
+  return valor;
+}
+
+/** Lê DGCLAW_AUTO_RECOVERY do ambiente e do config.sh da casa (e do config de base que ele carrega), sem executar nada. "off" em
+ *  qualquer um desliga. */
+export function autoRecoveryDesligado(cwd: string, area: string): boolean {
+  if ((process.env.DGCLAW_AUTO_RECOVERY ?? "").trim().toLowerCase() === "off") return true;
+  const valor = valorDoConfig(path.join(cwd, ".dgclaw", "config.sh"), area, PROFUNDIDADE_DO_CONFIG);
+  if (valor === "erro") return true;
+  return (valor ?? "").trim().toLowerCase() === "off";
 }
 
 /** Liga a vida na sessão principal. Chamar antes do primeiro subir(). */
@@ -229,12 +250,25 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const area = s.a("vida");
 
   let dados = lerDados(arquivo, area);
-  /** Devolve false só se a gravação falhou (o valor novo fica em memória mesmo assim). */
+  /** O que o disco tem de verdade (a última gravação confirmada, ou o que foi lido no boot). `dados` é a versão em memória:
+   *  uma gravação que falhou não pode passar por feita. */
+  let ultimoGravado = JSON.stringify(dados);
+  const pendenteDeGravar = (): boolean => JSON.stringify(dados) !== ultimoGravado;
+  const tentarGravar = (): boolean => {
+    if (!pendenteDeGravar()) return true;
+    const texto = JSON.stringify(dados);
+    if (!gravarDados(arquivo, dados, area)) return false;
+    ultimoGravado = texto;
+    return true;
+  };
+  /** Devolve false só se a gravação falhou (o valor novo fica em memória, e o tick tenta de novo). */
   const atualizar = (parcial: Partial<DadosDaVida>): boolean => {
-    const novo = { ...dados, ...parcial };
-    if (JSON.stringify(novo) === JSON.stringify(dados)) return true;
-    dados = novo;
-    return gravarDados(arquivo, dados, area);
+    dados = { ...dados, ...parcial };
+    return tentarGravar();
+  };
+  /** Um cancelamento (Parar, parada pedida) que não chegou ao disco: avisa, porque um runner que cair agora o desfaz. */
+  const avisarSeNaoDurou = (o: string): void => {
+    if (pendenteDeGravar()) log.aviso(area, `${o} não ficou gravado em ${arquivo}; se o runner cair antes de eu conseguir gravar, o boot seguinte pode mandar o agente continuar`);
   };
   const podar = (): void => {
     const corte = agora() - janelaMs;
@@ -242,7 +276,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const retomadas = dados.retomadas.filter((t) => t > corte);
     atualizar({ reinicios, retomadas });
   };
-  const limparTurno = (): void =>
+  const limparTurno = (): void => {
+    perguntas.clear();
     atualizar({
       sessionId: null,
       em: null,
@@ -251,6 +286,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       stopEm: null,
       ...(temRecado(true) ? {} : { recadoId: null, recadoEstado: null }),
     });
+  };
 
   /** 8 hex minúsculos e único entre os itens da fila (formato que fila.ts aceita em `idFixo`). */
   const novoIdDoRecado = (): string => {
@@ -271,9 +307,12 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   let chaveVista: string | null = null;
   let totalDeSondas = 0;
   let desligada = false;
+  /** Perguntas à pessoa abertas por `call_id` (Codex `request_user_input`), até a resposta do mesmo id ou o fim do turno. */
+  const perguntas = new Set<string>();
   /** `promptsAceitos` na última olhada: só um prompt NOVO (UserPromptSubmit) abre turno. Um evento atrasado de um turno que o
    *  Parar fechou (PreToolUse com o motivo antigo) não reabre. */
   let promptsVistos = s.promptsAceitos;
+  let sidVisto: string | null = s.estado.sessionId ?? null;
   let idParaTirar: string | null = null;
 
   // Estado da sonda.
@@ -459,6 +498,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     pendente = null;
     descartarRecadoNaoDigitado();
     limparTurno();
+    avisarSeNaoDurou("o fim do trabalho pedido pela pessoa");
     const v = vidaAtual();
     if (v) {
       if (v.situacao === "desistiu") atualizar({ reinicios: [] });
@@ -559,11 +599,24 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const chave = `${st}|${razao}|${s.estado.sessionId ?? ""}|${s.estado.currentTool ?? ""}`;
     // Antes da deduplicação: um prompt novo com o mesmo status e motivo de antes (o Parar fechou o turno e o agente seguiu em
     // working) também abre turno.
+    const sid = s.estado.sessionId ?? null;
+    if (sidVisto !== null && sid !== null && sid !== sidVisto) {
+      // A conversa viva mudou por dentro (/resume): o recado e o turno eram da outra. A checagem na hora de digitar fica com a fila.
+      log.info(area, "a conversa viva mudou: descarto o turno aberto e o recado de retomada da conversa anterior");
+      pendente = null;
+      const id = dados.recadoId;
+      if (id) {
+        s.filaQuandoIdle = s.filaQuandoIdle.filter((i) => i.id !== id || i === s.itemEmVoo);
+        if (!espelharFila(s)) log.aviso(area, "tirei o recado de retomada da fila, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
+      }
+      limparTurno();
+    }
+    if (sid !== null) sidVisto = sid;
     const promptNovo = s.promptsAceitos > promptsVistos;
     promptsVistos = s.promptsAceitos;
     const mudouStatus = st !== statusVisto;
     statusVisto = st;
-    const pergunta = PERGUNTAS.has(s.estado.currentTool ?? "");
+    const pergunta = PERGUNTAS.has(s.estado.currentTool ?? "") || perguntas.size > 0;
     if (promptNovo && (st === "working" || st === "waiting_input")) abrirTurno(st === "waiting_input" || pergunta);
     if (chave === chaveVista) return;
     chaveVista = chave;
@@ -637,7 +690,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (s.compactando !== null && s.compactando === p) return false;
     if (s.ptyPausadoPeloEmulador) return false;
     // Sem sinal confiável de pergunta aberta (Codex) nem de /compact digitado e ainda sem recibo: não encerra sozinho.
-    if (PERGUNTAS.has(s.estado.currentTool ?? "") || s.barraPendente !== null) return false;
+    if (PERGUNTAS.has(s.estado.currentTool ?? "") || perguntas.size > 0 || s.barraPendente !== null) return false;
     if (s.loginExpiradoEmMs !== null || s.estado.statusReason === "runner:login-expirado") return false;
     if (vidaAtual()?.situacao === "desistiu") return false;
     return true;
@@ -704,6 +757,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const tick = (): void => {
     if (desligada) return;
     const t = agora();
+    tentarGravar();
 
     // Reinício agendado que alguém cancelou por baixo dos panos (parar() sem PTY não emite evento).
     // Não dá para distinguir de um Reiniciar (parar e subir): só cancela o timer, e o recado pendente fica.
@@ -799,8 +853,21 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       pendente = null;
       descartarRecadoNaoDigitado();
       limparTurno();
+      avisarSeNaoDurou("o Parar");
     }
     return r;
+  };
+
+  // Parada explícita SEM PTY (a API de remover, o Admin que caiu e foi parado durante a espera do reinício): não emite evento
+  // algum, então nada limparia o turno e o recado, e a mesma conversa reaberta depois receberia a ordem de continuar. Com PTY o
+  // evento de estado (`runner:parado ...`) já faz isso. Ficam de fora o congelado (parada nossa), o Reiniciar da API (a pessoa
+  // quer a sessão de volta, com o recado) e o `revive`. Uma troca de provedor e as outras paradas pedidas perdem o recado: aceito.
+  const pararOriginal = s.parar;
+  s.parar = function (this: Sessao, motivo: string, statusReason?: string): void {
+    const tinhaPty = this.proc !== null;
+    pararOriginal.call(this, motivo, statusReason);
+    if (tinhaPty || desligada || nossoSubir || motivo === MOTIVO_CONGELADO || motivo === "reinicio pedido por API" || motivo === "revive") return;
+    aoParadaPedida();
   };
 
   // O fim de turno (Stop) que ainda espera a confirmação do idle: persistido, para a morte do próprio runner nessa janela.
@@ -814,6 +881,18 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     }
   };
   s.on("fimDeTurno", aoFimDeTurno);
+  // Perguntas por call_id: uma segunda ferramenta no mesmo turno troca `currentTool`, mas a pergunta continua aberta.
+  const aoPerguntaAberta = (id: string): void => {
+    if (desligada) return;
+    perguntas.add(id);
+    if (dados.sessionId === s.estado.sessionId) atualizar({ esperandoPessoa: true });
+  };
+  const aoPerguntaRespondida = (id: string): void => {
+    if (desligada || !perguntas.delete(id)) return;
+    if (perguntas.size === 0 && s.estado.status !== "waiting_input" && dados.sessionId === s.estado.sessionId) atualizar({ esperandoPessoa: false });
+  };
+  s.on("perguntaAberta", aoPerguntaAberta);
+  s.on("perguntaRespondida", aoPerguntaRespondida);
 
   s.estado.vida = null;
   s.on("estado", aoEstado);
@@ -829,6 +908,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       cancelarTimer();
       s.off("estado", aoEstado);
       s.off("fimDeTurno", aoFimDeTurno);
+      s.off("perguntaAberta", aoPerguntaAberta);
+      s.off("perguntaRespondida", aoPerguntaRespondida);
     },
     aoDesligarOServico(): void {
       desligada = true;
@@ -836,6 +917,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       cancelarTimer();
       s.off("estado", aoEstado);
       s.off("fimDeTurno", aoFimDeTurno);
+      s.off("perguntaAberta", aoPerguntaAberta);
+      s.off("perguntaRespondida", aoPerguntaRespondida);
       idParaTirar = dados.recadoId;
       atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false, recadoId: null, recadoEstado: null, stopEm: null });
     },

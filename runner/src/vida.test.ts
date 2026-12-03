@@ -206,6 +206,34 @@ test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última v
   }
 });
 
+test("DGCLAW_AUTO_RECOVERY com expansão (`${...:-on}`): vale o ambiente, depois o config de base que o config.sh carrega, e por fim o default on", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-base-"));
+  try {
+    fs.mkdirSync(path.join(cwd, ".dgclaw"));
+    const cfg = path.join(cwd, ".dgclaw", "config.sh");
+    const base = path.join(cwd, "base.sh");
+    const doTemplate = (b: string): string => `source "${b}"\nexport DGCLAW_SLUG="x"\nexport DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-on}"\n`;
+    fs.writeFileSync(cfg, doTemplate(base));
+    // 1) base com off e nada no ambiente: o valor efetivo é off.
+    fs.writeFileSync(base, "export DGCLAW_AUTO_RECOVERY=off\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "a base manda off");
+    // 2) a mesma base, mas o ambiente do processo diz on: o ambiente vale (é o `:-` do template).
+    process.env.DGCLAW_AUTO_RECOVERY = "on";
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "o ambiente vence a base");
+    delete process.env.DGCLAW_AUTO_RECOVERY;
+    // 3) base sem a variável: o default do template é on.
+    fs.writeFileSync(base, "export OUTRA=1\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "sem valor em lugar nenhum vale on");
+    // Base ilegível (existe e não abre como arquivo regular): na dúvida, off.
+    fs.rmSync(base);
+    fs.mkdirSync(base);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "base que existe e não dá para ler vale off");
+  } finally {
+    delete process.env.DGCLAW_AUTO_RECOVERY;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("leitura segura: um FIFO no lugar do config.sh não trava o runner e conta como 'off'; um FIFO no lugar do vida.json é ignorado", () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-fifo-"));
   try {
@@ -1113,6 +1141,71 @@ test("troca de conta: pararEEsperar sem PTY invalida a geração (a subida em cu
   const g = m.s.geracao;
   assert.equal(await m.s.pararEEsperar("troca de provedor"), true);
   assert.equal(m.s.geracao, g + 1);
+  encerrar(m);
+});
+
+test("parada explícita SEM PTY (durante a espera do reinício) fecha o turno e o recado; o Reiniciar da API não", async () => {
+  const antes = recados().length;
+  const m = await subirClaude({ esperasMs: [1_500, 1_500, 1_500] });
+  await trabalhar(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  assert.ok(turnoAberto(m), "o turno ainda está aberto na espera");
+  m.s.parar("remove pedido por API");
+  assert.equal(turnoAberto(m), null, "quem mandou parar não quer que continue");
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+  const b = await subirClaude({ esperasMs: [1_500, 1_500, 1_500] });
+  await trabalhar(b);
+  matar(b, "SIGKILL");
+  await esperarAte(() => vida(b)?.situacao === "esperando", 5_000);
+  b.s.parar("reinicio pedido por API");
+  assert.ok(turnoAberto(b), "o Reiniciar mantém o turno: a pessoa quer a sessão de volta, com o recado");
+  encerrar(b);
+});
+
+test("troca de conversa por dentro (/resume): o recado da conversa anterior sai da fila e o turno é limpo", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const soltar = segurarDigitacao(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila");
+  m.hook("SessionStart", { sessionId: "77777777-7777-4777-8777-777777777777", source: "resume" });
+  assert.equal(m.s.pendentesDaFila().some(eRecado), false, "o recado era da outra conversa");
+  assert.equal(turnoAberto(m), null);
+  soltar();
+  await dormir(2_000);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("gravação que falhou não passa por feita: o tick grava de novo quando o disco volta", async () => {
+  const id = `vida-regrava-${Date.now()}`;
+  const arq = path.join(amb.estado, id, "vida.json");
+  fs.mkdirSync(arq, { recursive: true });
+  const m = await subirClaude({}, { idFixo: id });
+  m.hook("UserPromptSubmit");
+  const sid = m.s.estado.sessionId;
+  fs.rmSync(arq, { recursive: true, force: true });
+  await esperarAte(() => fs.existsSync(arq) && !fs.statSync(arq).isDirectory(), 5_000, "o tick regravar o arquivo");
+  assert.equal(lerArquivo(m).sessionId, sid);
+  encerrar(m);
+});
+
+test("Codex: uma segunda ferramenta no meio não desfaz a pergunta aberta (por call_id) até o resultado do mesmo id", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("PreToolUse", { toolName: "request_user_input", toolUseId: "q1" });
+  m.hook("PreToolUse", { toolName: "shell", toolUseId: "s1" });
+  assert.equal(lerArquivo(m).esperandoPessoa, true, "a pergunta q1 continua aberta");
+  m.hook("PostToolUse", { toolUseId: "s1" });
+  assert.equal(lerArquivo(m).esperandoPessoa, true, "o resultado de outra ferramenta não responde a pergunta");
+  m.hook("PostToolUse", { toolUseId: "q1" });
+  assert.equal(lerArquivo(m).esperandoPessoa, false);
   encerrar(m);
 });
 

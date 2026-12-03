@@ -222,6 +222,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       s.stopBloqueadoAte = 0;
       // Guardado sempre: o Notification de permissão não traz o id, e o do último PreToolUse é o da ferramenta que pede.
       s.ultimoToolUseId = payload.toolUseId ?? null;
+      // A pergunta à pessoa do Codex fica aberta até o resultado do MESMO id, mesmo que outra ferramenta comece no meio.
+      if (payload.toolName === "request_user_input") s.emit("perguntaAberta", payload.toolUseId ?? "sem-id");
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
       // e o turno só continua quando a pessoa responde: para o dono é o mesmo "precisa de você" da permissão.
       if (payload.toolName === "AskUserQuestion") {
@@ -250,6 +252,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       }
       break;
     case "PostToolUse":
+      if (payload.toolUseId) s.emit("perguntaRespondida", payload.toolUseId);
       // Só chega para AskUserQuestion (matcher do settings): a pessoa respondeu, o turno segue.
       cancelarStopPendente(s);
       if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
