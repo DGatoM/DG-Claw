@@ -138,9 +138,10 @@ async function livre() {
   return new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 }
 
-const visto = { cabecalhos: null, caminho: null };
+const visto = { cabecalhos: null, caminho: null, http: [] };
 const conexoesFalsas = new Set();
 const falso = http.createServer((req, res) => {
+  visto.http.push({ url: req.url, cabecalhos: req.headers });
   res.writeHead(req.url === '/' ? 200 : (req.url.startsWith('/vnc.html') ? 200 : 404), { 'content-type': 'text/html' });
   res.end(req.url.startsWith('/vnc.html') ? '<html><head><title>x</title></head><body>NOVNC-FALSO</body></html>' : 'ok');
 });
@@ -353,6 +354,13 @@ try {
   const htmlNovnc = await r.text();
   ok(r.status === 200 && htmlNovnc.includes('NOVNC-FALSO'), 'com login: o arquivo vem do noVNC falso');
   ok(htmlNovnc.indexOf('<script>') > htmlNovnc.indexOf('<head>') && htmlNovnc.indexOf('<script>') < htmlNovnc.indexOf('<title>') && htmlNovnc.includes('sessionStorage'), 'o vnc.html leva o substituto de localStorage antes de tudo (painel em sandbox)');
+  visto.http.length = 0;
+  const FICHA_HTTP = 'ficha-do-endereco-so-de-teste.assinatura-so-de-teste';
+  r = await fetch(`${p.url}/tela/novnc/vnc.html?path=pv%2F${FICHA_HTTP}%2Ftela%2Fwebsockify&autoconnect=1`, { headers: { cookie, Referer: `${p.url}/pv/${FICHA_HTTP}/`, 'X-DGClaw-Base': `/pv/${FICHA_HTTP}` } });
+  ok(r.status === 200 && (await r.text()).includes('NOVNC-FALSO'), 'controle positivo: o vnc.html com a query do navegador abre normalmente');
+  await fetch(`${p.url}/tela/novnc/app/ui.js?v=${FICHA_HTTP}`, { headers: { cookie } });
+  ok(visto.http.length === 2 && visto.http[0].url === '/vnc.html' && visto.http[1].url === '/app/ui.js', `o noVNC buscou o vnc.html e o estático SEM query (viu: ${visto.http.map((h) => h.url).join(' e ')})`);
+  ok(visto.http.every((h) => Object.keys(h.cabecalhos).every((k) => ['accept', 'host', 'connection'].includes(k))) && !JSON.stringify(visto.http).includes(FICHA_HTTP), 'e só com accept e host (e o connection do próprio Node): sem cookie, Referer, X-DGClaw-Base nem a ficha do endereço');
   r = await fetch(`${p.url}/tela/novnc/%2e%2e%2f%2e%2e%2fetc/passwd`, { headers: { cookie } });
   ok(r.status === 400, 'caminho com .. codificado: 400');
   r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { Authorization: `Bearer ${chave}` }, redirect: 'manual' });
@@ -382,6 +390,20 @@ try {
   ok(u.status === 101, 'cookie com Origin da mesma origem: 101');
   ok(visto.caminho === '/websockify', 'o websockify recebeu o caminho /websockify');
   ok(!visto.cabecalhos.cookie && !visto.cabecalhos.origin && !visto.cabecalhos['x-dgclaw-proxy'], 'e não recebeu cookie, Origin nem segredo');
+  u.socket.destroy();
+  // O noVNC pode ser um servidor à parte: ele recebe só o handshake. Nada de ficha do endereço, cookie, Referer, X-DGClaw-* nem query.
+  const FICHA_WS = 'ficha-do-endereco-so-de-teste.assinatura-so-de-teste';
+  const VALOR_API = 'valor-de-api-so-de-teste';
+  u = await upgrade(p, '/tela/websockify?dgbilhete=bilhete-so-de-teste&x=1', {
+    Cookie: cookie, Origin: p.url, Referer: `${p.url}/pv/${FICHA_WS}/tela/novnc/vnc.html`, 'X-DGClaw-Base': `/pv/${FICHA_WS}`, 'X-DGClaw-Qualquer': 'valor',
+    'X-DGClaw-Painel': VALOR_API, 'User-Agent': 'navegador-de-teste', 'Sec-WebSocket-Protocol': 'binary', 'Sec-WebSocket-Extensions': 'permessage-deflate', 'X-Forwarded-For': '203.0.113.9',
+  });
+  ok(u.status === 101, 'o upgrade com todos esses cabeçalhos passa');
+  const recebidos = Object.keys(visto.cabecalhos).sort();
+  ok(recebidos.every((k) => ['host', 'upgrade', 'connection', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol'].includes(k)), `o noVNC recebeu só cabeçalhos do handshake (recebeu: ${recebidos.join(', ')})`);
+  ok(visto.cabecalhos['sec-websocket-protocol'] === 'binary' && !!visto.cabecalhos['sec-websocket-key'] && visto.cabecalhos.upgrade === 'websocket', 'controle positivo: o handshake chegou completo (key, versão, protocolo binary)');
+  ok(visto.caminho === '/websockify', 'e o caminho é só /websockify, sem a query com o bilhete');
+  ok(!JSON.stringify(visto.cabecalhos).includes(FICHA_WS) && !JSON.stringify(visto.cabecalhos).includes(VALOR_API), 'nada do endereço nem da API chegou ao noVNC');
   const bytes = 'bytes-crus-\x00\x01\x02-do-vnc';
   ok((await eco(u.socket, bytes)).includes(bytes), 'os bytes vão e voltam em eco, pelo repasse');
   u.socket.destroy();

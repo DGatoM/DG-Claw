@@ -265,8 +265,10 @@ function registrar(router, o) {
     if (decodificado.split(/[\\/]/).includes('..') || decodificado.includes('\0')) {
       return res.status(400).type('text/plain; charset=utf-8').send('Caminho inválido para a tela.');
     }
+    // O noVNC (que pode ser um servidor à parte) recebe o arquivo SEM a query: o navegador põe nela o caminho do WebSocket, que no
+    // painel isolado leva o token do endereço, e o noVNC não precisa dela para servir um arquivo estático.
     const preq = http.request({
-      host: novnc.host, port: novnc.port, path: bruto, method: 'GET', timeout: 10000,
+      host: novnc.host, port: novnc.port, path: bruto.split('?')[0], method: 'GET', timeout: 10000,
       headers: { accept: req.headers.accept || '*/*', host: `${novnc.host}:${novnc.port}` },
     }, (pres) => {
       // O vnc.html ganha o substituto de localStorage (o painel roda em sandbox sem allow-same-origin).
@@ -334,12 +336,13 @@ function registrar(router, o) {
       return recusar(socket, 503, 'A tela não está configurada neste painel. Peça a quem instalou para conferir DGCLAW_TELA_NOVNC.');
     }
 
-    const SEM_REPASSE = new Set(['host', 'cookie', 'authorization', 'origin', 'x-dgclaw-proxy', 'x-dgclaw-usuario',
-      'sec-websocket-extensions', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto']);
+    // Só o que o handshake do WebSocket precisa vai ao noVNC (que pode ser um servidor à parte): nenhum cookie, Referer, token,
+    // X-DGClaw-Base nem outro X-DGClaw-*, e nada da query do pedido. A extensão de compressão fica de fora (o repasse é de bytes crus).
+    const DO_HANDSHAKE = new Set(['upgrade', 'connection', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']);
     let pedido = `GET /websockify HTTP/1.1\r\nHost: ${novnc.host}:${novnc.port}\r\n`;
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const nome = req.rawHeaders[i];
-      if (SEM_REPASSE.has(nome.toLowerCase())) continue;
+      if (!DO_HANDSHAKE.has(nome.toLowerCase())) continue;
       pedido += `${nome}: ${String(req.rawHeaders[i + 1]).replace(/[\r\n]/g, ' ')}\r\n`;
     }
     pedido += '\r\n';
