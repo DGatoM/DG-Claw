@@ -146,5 +146,17 @@
     }
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /**
+   * O ?texto= da conversa só vale quando a página que levou até ali é do próprio Web. Sem referrer (aba aberta pelo painel
+   * isolado, que manda no-referrer; endereço digitado; outro site) o texto é ignorado. Referrer reduzido à raiz ("origin") ou
+   * dentro de /pv/ (o painel isolado, que pode trocar a própria política de referrer) também não vale.
+   */
+  function textoDeLinkValido(referrer, origem) {
+    try {
+      const r = new URL(referrer);
+      return r.origin === origem && r.pathname !== '/' && !r.pathname.startsWith('/pv/');
+    } catch (_) { return false; }
+  }
+
+  return { textoDeLinkValido, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

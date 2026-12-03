@@ -23,6 +23,7 @@ const $ = id => document.getElementById(id);
 const PURO = window.DGConversaPuro || (() => {
   console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
   return {
+    textoDeLinkValido: () => false,
     avisoDescansando: () => false,
     registraFechamento: mapa => mapa || {},
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
@@ -3731,10 +3732,14 @@ rodaViraLado($('tools'));
 try {
   const u = new URL(location.href);
   const pronto = u.searchParams.get('texto');
-  if (pronto) {
+  const doProprioWeb = PURO.textoDeLinkValido(document.referrer, location.origin);
+  if (pronto && !doProprioWeb) console.warn('[conversa] ignorei o texto do link: ele não veio de uma página deste mesmo site (um painel isolado ou outro site não escreve no campo).');
+  if (pronto && doProprioWeb) {
     entrada.value = pronto.slice(0, 2000);
     entrada.dispatchEvent(new Event('input'));
     entrada.focus();
+  }
+  if (pronto) {
     u.searchParams.delete('texto');
     history.replaceState(null, '', u.pathname + u.search + u.hash);
   }

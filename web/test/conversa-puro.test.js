@@ -198,3 +198,23 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.equal((await P.baixarNoPwaIos('/v', 'v.txt', deps)).via, 'aba');
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
+
+test('textoDeLinkValido: o ?texto= só vale com referrer de página do próprio Web (nunca vazio, outro site, raiz nem /pv/)', () => {
+  const origem = 'https://claw.exemplo.com';
+  assert.equal(P.textoDeLinkValido(`${origem}/p/ana/`, origem), true, 'o painel sem isolamento, na própria origem');
+  assert.equal(P.textoDeLinkValido(`${origem}/a/admin`, origem), true, 'a faixa de atualização, numa página do Web');
+  assert.equal(P.textoDeLinkValido('', origem), false, 'sem referrer (aba aberta pelo painel isolado, endereço digitado)');
+  assert.equal(P.textoDeLinkValido(undefined, origem), false);
+  assert.equal(P.textoDeLinkValido('https://mal.example/p/ana/', origem), false, 'outro site');
+  assert.equal(P.textoDeLinkValido('https://claw.exemplo.com.mal.example/p/ana/', origem), false, 'origem parecida');
+  assert.equal(P.textoDeLinkValido(`${origem}/`, origem), false, 'referrer reduzido à origem: um painel pode escolher essa política');
+  assert.equal(P.textoDeLinkValido(`${origem}/pv/abc.def/`, origem), false, 'o painel isolado, mesmo com o referrer inteiro');
+  assert.equal(P.textoDeLinkValido('not a url', origem), false);
+});
+
+test('conversa.js só preenche o campo com texto de link quando o referrer é do próprio Web, e tira o parâmetro da barra de qualquer jeito', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '../public/conversa.js'), 'utf8');
+  assert.match(fonte, /const doProprioWeb = PURO\.textoDeLinkValido\(document\.referrer, location\.origin\);/);
+  assert.match(fonte, /if \(pronto && doProprioWeb\) \{\n\s+entrada\.value = pronto\.slice\(0, 2000\);/);
+  assert.match(fonte, /if \(pronto\) \{\n\s+u\.searchParams\.delete\('texto'\);/);
+});
