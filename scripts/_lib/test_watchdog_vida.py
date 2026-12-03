@@ -221,6 +221,38 @@ class VidaNoWatchdog(unittest.TestCase):
                     tratado, verdict = wd.cuidar_da_saude({"estado": "inativo", "tipo": "sem_resposta", "frase": "x"}, ctx)
                     self.assertIn("passou a cuidar", verdict)
 
+    def test_toda_via_de_reinicio_recusa_sessao_parada_ou_assumida_pelo_runner(self):
+        diag_sr = {"estado": "inativo", "tipo": "sem_resposta", "frase": "x"}
+        diag_veneno = {"estado": "inativo", "tipo": "recusa", "frase": "x", "sessionId": "s", "desde": "d"}
+        cards = ({"status": "resumable", "vida": None},   # parada explicita
+                 {"status": "stopped", "vida": None},
+                 {"status": "idle", "vida": _vida("congelado")})
+        for card in cards:
+            with tempfile.TemporaryDirectory() as d:
+                ctx = {"state": {}, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc),
+                       "slug": "ag", "service": "x", "auto_recovery": "on", "max_restarts": 3, "window_min": 60,
+                       "alive": True}
+                with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                     mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
+                     mock.patch.object(wd, "do_restart", side_effect=AssertionError("reinicio")), \
+                     mock.patch.object(wd.reinicio, "reiniciar_seguro", side_effect=AssertionError("reinicio")):
+                    self.assertIn("nao reiniciei", wd.attempt_restart("x", "travada", ctx["state"], ctx["state_path"],
+                                                                      ctx["now"], 3, 60))
+                    for diag in (diag_sr, diag_veneno):
+                        tratado, verdict = wd.cuidar_da_saude(diag, ctx)
+                        self.assertTrue(tratado)
+                        self.assertIn("nao reiniciei", verdict)
+
+    def test_reinicio_segue_quando_a_sessao_esta_viva_e_sem_vida(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                 mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "idle", "vida": None}), \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "notify_owner", return_value=True):
+                st = {}
+                wd.attempt_restart("x", "travada", st, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60)
+                dr.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

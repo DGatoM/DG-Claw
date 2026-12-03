@@ -296,7 +296,10 @@ def observe_only(service, reason, state, state_path) -> str:
 
 def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min) -> str:
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
-    NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar."""
+    NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
+    Antes de tudo relê o card: se o runner assumiu a sessao (ou ela foi parada a pedido) desde a primeira consulta, nao reinicia."""
+    if _runner_assumiu_a_vida():
+        return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
     recents = recent_restarts(state, now, window_min)
     state["restarts"] = recents  # state ja podado
 
@@ -546,15 +549,12 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
 
 
 def _runner_assumiu_a_vida():
-    """Releitura do card logo antes de um reinicio: o runner pode ter passado a cuidar da sessao (ou desistido de vez)
-    desde a primeira consulta da rodada. So no mundo bunker."""
+    """Releitura do card logo antes de QUALQUER reinicio: o runner pode ter passado a cuidar da sessao, ter desistido de vez ou a
+    sessao pode ter sido parada a pedido (resumable/stopped com vida null) desde a primeira consulta da rodada. So no mundo bunker."""
     if inject.resolve_mode() != "bunker":
         return False
     novo = inject._bunker_estado()
-    if not isinstance(novo, dict):
-        return False
-    vida = novo.get("vida")
-    return _vida_em_andamento(novo) or (isinstance(vida, dict) and vida.get("situacao") == "desistiu")
+    return isinstance(novo, dict) and _runner_cuida_da_vida(novo)
 
 
 def cuidar_da_saude(diag, ctx):

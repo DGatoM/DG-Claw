@@ -256,6 +256,14 @@ export DGCLAW_TZ="\${DGCLAW_TZ:-America/Sao_Paulo}"
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "comentário depois do source não esconde a base");
     fs.writeFileSync(cfg, gerado(base).replace(`source "${base}"`, `. ${base} # base`));
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "ponto e caminho sem aspas, com comentário");
+    // Ordem do arquivo: um `source` DEPOIS de um `on` vale (o shell termina com off); um `on` depois do source vale on.
+    fs.writeFileSync(base, "export DGCLAW_AUTO_RECOVERY=off\n");
+    fs.writeFileSync(cfg, `export DGCLAW_AUTO_RECOVERY='on'\nsource "${base}"\n`);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o include do fim religa o off");
+    fs.writeFileSync(cfg, `source "${base}"\nexport DGCLAW_AUTO_RECOVERY='on'\n`);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "o on depois do source vale");
+    fs.writeFileSync(cfg, `source relativo.sh\n`);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "caminho relativo é inconclusivo");
     // Include que não dá para seguir sem executar o shell: desligado, com aviso.
     for (const linha of ['source "$HOME/base.sh"', "source ${DGCLAW_BASE}", '. "$(dirname $0)/x.sh"']) {
       fs.writeFileSync(base, "export OUTRA=1\n");
@@ -1249,6 +1257,70 @@ test("diálogo de bypass recusado numa sessão RETOMADA (saída precoce de --res
   assert.equal(entradasDe(m).length, spawns, "nenhuma sessão nova depois da recusa");
   assert.equal(m.s.estado.sessionId, sid, "a conversa escolhida continua a mesma");
   assert.equal(vida(m), null);
+  encerrar(m);
+});
+
+test("boot: duas falhas de subida seguidas não transformam o recado de conferência em ordem de continuar", async () => {
+  const antes = recados().length;
+  gravarTranscriptDoClaude(SID_BOOT);
+  logarClaude(amb);
+  const m = await montar("claude", {}, {
+    sessionId: SID_BOOT,
+    vidaJson: { sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false },
+  });
+  m.s.mudar({ status: "errored", statusReason: "runner:spawn-falhou" });
+  await esperarAte(() => vida(m)?.situacao === "esperando", 3_000, "a primeira espera");
+  m.s.mudar({ status: "errored", statusReason: "runner:spawn-falhou", error: "de novo" });
+  await esperarAte(() => m.s.proc !== null && m.s.estado.status === "idle", 10_000, "a subida depois das duas falhas");
+  await esperarAte(() => recados().length === antes + 1, 20_000, "o recado");
+  assert.equal(recados().at(-1), recadoDeConferencia());
+  encerrar(m);
+});
+
+test("Esc ou Ctrl+C digitado no terminal durante o trabalho fecha o turno; texto comum, pergunta aberta e Esc fora de trabalho não", async () => {
+  const a = await subirClaude();
+  await trabalhar(a);
+  a.s.escrever("uma letra qualquer");
+  assert.ok(turnoAberto(a), "texto comum não fecha");
+  a.s.escrever("\x1b");
+  assert.equal(turnoAberto(a), null, "Esc sozinho durante o trabalho fecha o turno");
+  encerrar(a);
+  const b = await subirClaude();
+  await trabalhar(b);
+  b.s.escrever("\x03");
+  assert.equal(turnoAberto(b), null, "Ctrl+C durante o trabalho fecha o turno");
+  encerrar(b);
+  const c = await subirClaude();
+  c.hook("UserPromptSubmit");
+  c.hook("PreToolUse", { toolName: "request_user_input", toolUseId: "q9" });
+  assert.ok(turnoAberto(c));
+  c.s.escrever("\x1b");
+  assert.ok(turnoAberto(c), "com pergunta aberta o Esc é do cartão, não um pedido de parar");
+  encerrar(c);
+});
+
+test("retido antigo: um pedido novo aceito desvincula o recado retido, e a queda seguinte deixa o recado", async () => {
+  const antes = recados().length;
+  const id = `vida-retido-c-${Date.now()}`;
+  gravarFila(caminhoDaFila(path.join(amb.estado, id), id), [{ texto: recadoDeRetomada(false), em: Date.now(), id: "ae123456", digitado: true }] as never, "t");
+  gravarTranscriptDoClaude(SID_BOOT);
+  logarClaude(amb);
+  const m = await montar("claude", {}, {
+    idFixo: id, sessionId: SID_BOOT,
+    vidaJson: { sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [Date.now() - 1_000], retomadaEmCurso: true, recadoId: "ae123456", recadoEstado: "na_fila" },
+  });
+  process.env.FAKE_TURN_MS = "600000";
+  try {
+    await m.s.subir("retomar");
+  } finally {
+    delete process.env.FAKE_TURN_MS;
+  }
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await trabalhar(m, "trabalho novo");
+  assert.equal(lerArquivo(m).recadoId, null, "o pedido novo desvinculou o recado retido");
+  assert.equal(m.s.retidos.some((i) => i.id === "ae123456"), true, "o item segue guardado");
+  matar(m, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 25_000, "o recado da queda posterior");
   encerrar(m);
 });
 

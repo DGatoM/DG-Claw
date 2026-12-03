@@ -477,6 +477,8 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   não confere o `sessionId` de destino na hora de digitar, então uma troca de conversa entre o enfileirar e o digitar não é detectada.
   Só quem pode enfileirar é a fila quieta: sem nada na fila, em voo, sem recibo ou como comando de barra; retidos antigos de outros
   pedidos não bloqueiam (só o retido do próprio recado conta, pelo id).
+- **Esc e Ctrl+C no terminal.** `escrever` é envolvido por `ligarVida` como `interromper`: o texto exato `\x1b` ou `\x03` com o agente em `working` e sem pergunta, permissão, comando de barra, compactação ou segundo Esc em menos de 3 s fecha o turno (mesmo caminho do Parar). A digitação interna nunca escreve essas teclas sozinhas.
+- **Config na ordem do arquivo.** Atribuições e `source` (um nível, caminho absoluto) são avaliados na ordem em que aparecem; caminho relativo ou `$` no source vale desligado. Um pedido novo aceito desvincula o recado retido do turno anterior, e um recado de conferência ainda pendente sobrevive a falhas de subida.
 - **Dois recados, um envelope.** Queda do PTY com o runner vivo (`aoQueda`): `recadoDeRetomada`, que manda conferir, não repetir
   ação com efeito fora e continuar. Boot depois da morte do runner: `recadoDeConferencia`, que manda conferir, NÃO repetir nem
   continuar nada e perguntar ao dono, em uma frase e no canal onde ele pediu, se deve continuar (se o trabalho acabou ou foi

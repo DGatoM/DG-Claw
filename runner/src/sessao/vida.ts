@@ -212,21 +212,33 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = 
 
 type ValorDoConfig = { tipo: "valor"; valor: string | null } | { tipo: "erro" };
 
-/** A última atribuição de DGCLAW_AUTO_RECOVERY num arquivo, sem executar nada. `herdado` é o valor que já valia antes (o do config
- *  de base): `${X:-V}` mantém o herdado se houver, senão vale V. Qualquer outra expansão com `$` é inconclusiva. */
-function lerConfig(arquivo: string, area: string, herdado: string | null): ValorDoConfig & { fonte?: string } {
+/** Avalia um arquivo de config na ORDEM em que o shell o executaria, sem executar nada: cada atribuição de DGCLAW_AUTO_RECOVERY
+ *  e cada `source`/`.` (um nível: o include de dentro de um include não é seguido) mexe no valor corrente. `${X:-V}` mantém o valor
+ *  corrente se houver, senão vale V. Qualquer coisa que dependa de executar o shell (expansão que não é o padrão, source com `$` ou
+ *  com caminho relativo) é inconclusiva e vale desligado. `inicial` é o valor que já valia antes do arquivo. */
+function lerConfig(arquivo: string, area: string, inicial: string | null, nivel = 0): ValorDoConfig {
   const leitura = lerArquivoSeguro(arquivo);
-  if (leitura.tipo === "ausente") return { tipo: "valor", valor: null };
+  if (leitura.tipo === "ausente") return { tipo: "valor", valor: inicial };
   if (leitura.tipo === "erro") {
     log.aviso(area, `não consegui ler ${arquivo} (${leitura.motivo}); por segurança trato DGCLAW_AUTO_RECOVERY como off até o arquivo voltar a ser legível`);
     return { tipo: "erro" };
   }
-  let valor: string | null = null;
-  let fonte: string | undefined;
+  let valor = inicial;
   for (const linha of leitura.texto.split("\n")) {
     const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$#]+))\s*(?:#.*)?$/);
-    if (s1) fonte = s1[1] ?? s1[2] ?? s1[3];
-    else if (/^\s*(?:source|\.)\s/.test(linha) && linha.includes("$")) {
+    if (s1) {
+      if (nivel > 0) continue;
+      const alvo = s1[1] ?? s1[2] ?? s1[3];
+      if (!path.isAbsolute(alvo)) {
+        log.aviso(area, `${arquivo} inclui "${alvo}" com caminho relativo, que só o shell resolve; trato DGCLAW_AUTO_RECOVERY como off`);
+        return { tipo: "erro" };
+      }
+      const r = lerConfig(alvo, area, valor, nivel + 1);
+      if (r.tipo === "erro") return r;
+      valor = r.valor;
+      continue;
+    }
+    if (/^\s*(?:source|\.)\s/.test(linha) && linha.includes("$")) {
       // Um include que não dá para seguir sem executar o shell pode esconder um `off`: inconclusivo vale desligado.
       log.aviso(area, `${arquivo} tem um source com expansão ($) que não sei avaliar sem executar o arquivo; trato DGCLAW_AUTO_RECOVERY como off`);
       return { tipo: "erro" };
@@ -243,30 +255,19 @@ function lerConfig(arquivo: string, area: string, herdado: string | null): Valor
       log.aviso(area, `${arquivo} define DGCLAW_AUTO_RECOVERY com uma expansão que não sei avaliar sem executar o arquivo; trato como off`);
       return { tipo: "erro" };
     }
-    const atual: string | null = valor ?? herdado;
-    valor = atual !== null && atual !== "" ? atual : padrao[1];
+    valor = valor !== null && valor !== "" ? valor : padrao[1];
   }
-  return { tipo: "valor", valor, fonte };
+  return { tipo: "valor", valor };
 }
 
-/** DGCLAW_AUTO_RECOVERY sem executar nada e sem recursão: o ambiente do processo, se definido e não vazio, vence (off desliga, outro
- *  liga). Senão a última atribuição do config.sh (literal vale; `${X:-V}` vale o herdado ou V; outra expansão vale off). O config de
- *  base (`source "<caminho literal>"`, UM nível) só é lido se o config.sh tem esse `source`. Sem valor em lugar nenhum, on. */
+/** DGCLAW_AUTO_RECOVERY sem executar nada: o ambiente do processo, se definido e não vazio, vence (off desliga, outro liga). Senão o
+ *  resultado de avaliar o config.sh na ordem do arquivo, com os includes de um nível (ver lerConfig). Sem valor em lugar nenhum, on. */
 export function autoRecoveryDesligado(cwd: string, area: string): boolean {
   const amb = (process.env.DGCLAW_AUTO_RECOVERY ?? "").trim().toLowerCase();
   if (amb !== "") return amb === "off";
-  const arquivo = path.join(cwd, ".dgclaw", "config.sh");
-  const primeira = lerConfig(arquivo, area, null);
-  if (primeira.tipo === "erro") return true;
-  if (primeira.fonte && path.isAbsolute(primeira.fonte)) {
-    const base = lerConfig(primeira.fonte, area, null);
-    if (base.tipo === "erro") return true;
-    // Reavalia o config.sh com o valor da base como herdado (`${X:-on}` mantém o que a base definiu).
-    const final = lerConfig(arquivo, area, base.valor);
-    if (final.tipo === "erro") return true;
-    return (final.valor ?? base.valor ?? "").trim().toLowerCase() === "off";
-  }
-  return (primeira.valor ?? "").trim().toLowerCase() === "off";
+  const r = lerConfig(path.join(cwd, ".dgclaw", "config.sh"), area, null);
+  if (r.tipo === "erro") return true;
+  return (r.valor ?? "").trim().toLowerCase() === "off";
 }
 
 /** Liga a vida na sessão principal. Chamar antes do primeiro subir(). */
@@ -449,7 +450,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       limparTurno();
       return;
     }
-    pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa, tipo: "retomada" };
+    // Um recado de conferência ainda não entregue (o boot deixou, e a subida falhou antes do idle) não vira ordem de continuar.
+    const tipo = pendente?.tipo === "conferencia" && pendente.sessionId === dados.sessionId ? "conferencia" : "retomada";
+    pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa, tipo };
   };
 
   /** O que ciclo.ts (aoSair) deixou sobre a saída do PTY, lido e zerado: se havia um Stop REAL por confirmar (não o do fim de um
@@ -668,6 +671,12 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (sid !== null) sidVisto = sid;
     const promptNovo = s.promptsAceitos > promptsVistos;
     promptsVistos = s.promptsAceitos;
+    // Um prompt novo aceito enquanto o recado antigo só existe retido (entrega incerta): o item fica guardado para conferência, mas
+    // deixa de valer como "já há recado" para os trabalhos seguintes.
+    if (promptNovo && dados.recadoId !== null && !temRecado(false) && temRecado(true)) {
+      log.info(area, "um pedido novo foi aceito: o recado de retomada retido deixa de contar para os próximos trabalhos (continua guardado)");
+      atualizar({ recadoId: null, recadoEstado: null, retomadaEmCurso: false });
+    }
     const mudouStatus = st !== statusVisto;
     statusVisto = st;
     const pergunta = PERGUNTAS.has(s.estado.currentTool ?? "") || perguntas.size > 0;
@@ -926,6 +935,27 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       avisarSeNaoDurou("o Parar");
     }
     return r;
+  };
+
+  // Esc ou Ctrl+C digitado pelo dono no terminal do painel (terminal_input) ou pela API de input passa por `escrever`, não por
+  // `interromper`. Com o agente trabalhando e sem pergunta, permissão, menu ou compactação, é um pedido de parar: fecha o turno na
+  // hora, como o Parar (com o PTY congelado o Stop nunca viria). Só o texto EXATO conta: a digitação interna (texto, "\r", "1") e a
+  // limpeza da caixa nunca escrevem um Esc ou Ctrl+C sozinhos. O Esc que `interromper` escreve passa por aqui e fecha o turno de novo, sem efeito extra.
+  const escreverOriginal = s.escrever;
+  s.escrever = function (this: Sessao, texto: string): void {
+    const ehTeclaDeParar = texto === "\x1b" || texto === "\x03";
+    const aplicavel =
+      ehTeclaDeParar && !desligada && this.proc !== null && this.estado.status === "working" &&
+      perguntas.size === 0 && !PERGUNTAS.has(this.estado.currentTool ?? "") && !this.respondendoPergunta &&
+      this.barraPendente === null && !(this.compactando !== null && this.compactando === this.proc) &&
+      // Um segundo Esc em menos de 3 s já pode estar dentro do menu de voltar: não é "parar".
+      (texto !== "\x1b" || this.travaDoEsc() === null);
+    escreverOriginal.call(this, texto);
+    if (!aplicavel) return;
+    pendente = null;
+    descartarRecadoNaoDigitado();
+    limparTurno();
+    avisarSeNaoDurou("o Esc ou Ctrl+C do terminal");
   };
 
   // Parada explícita SEM PTY (a API de remover, o Admin que caiu e foi parado durante a espera do reinício): não emite evento
