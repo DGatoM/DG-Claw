@@ -528,7 +528,7 @@ test("trava da conversa: a principal recebe o PreToolUse completo, apontando par
   const { grupos, pasta } = await gruposPreToolUse({}, {});
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g, "falta o grupo da trava da conversa");
-  assert.equal(g.matcher, "Bash|Agent|Task");
+  assert.equal(g.matcher, "Bash|Agent|Task|Monitor");
   assert.equal(g.hooks[0].timeout, 5);
   assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
   assert.ok(g.hooks[0].command.includes("--provedor claude --auth assinatura"), "o hook sabe o provedor e a autenticação da sessão");
@@ -545,7 +545,7 @@ test("trava da conversa: card (sessão paralela) recebe só o modo de autorrein�
   const { grupos } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g);
-  assert.equal(g.matcher, "Bash");
+  assert.equal(g.matcher, "Bash|Monitor");
   assert.match(g.hooks[0].command, /--so-reinicio$/);
 });
 
@@ -731,6 +731,26 @@ test("canal Telegram: principal Claude com canais.json ligado leva --channels e 
   assert.equal(ep.argv.includes("--channels"), false);
   assert.equal(ep.env.includes("TELEGRAM_BOT_TOKEN"), false);
   assert.equal(ep.valores.TELEGRAM_STATE_DIR, path.join(amb.casa, ".dgclaw", "telegram-desligado"));
+});
+
+test("card do Admin mantém a identidade do Admin (regras de segurança do host); card de agente de trabalho não", async () => {
+  fs.writeFileSync(path.join(amb.casa, "regras-admin.md"), "Regras do Admin: autorização antes de abrir log.");
+  fs.writeFileSync(path.join(amb.casa, "persona-card.md"), "Persona do card.");
+  const identidadeEfetiva = (argv: string[]) => fs.readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1], "utf8");
+  const card = await nova({ identidadeArquivo: "regras-admin.md" }, { idFixo: "admin", papel: "paralela", tipo: "card", chat: "c_x", identidade: ["persona-card.md"] });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length >= 1, 5_000, "o card do Admin abrir");
+  const texto = identidadeEfetiva(entradasDe(card.id)[0].argv);
+  assert.match(texto, /Regras do Admin: autorização antes de abrir log\./);
+  assert.match(texto, /Persona do card\./);
+  assert.ok(texto.indexOf("Regras do Admin") < texto.indexOf("Persona do card"));
+
+  const outro = await nova({ identidadeArquivo: "regras-admin.md" }, { papel: "paralela", tipo: "card", chat: "c_y", identidade: ["persona-card.md"] });
+  await outro.s.subir("nova");
+  await esperarAte(() => entradasDe(outro.id).length >= 1, 5_000, "o card do agente abrir");
+  const textoOutro = identidadeEfetiva(entradasDe(outro.id)[0].argv);
+  assert.equal(textoOutro.includes("Regras do Admin"), false);
+  assert.match(textoOutro, /Persona do card\./);
 });
 
 test("sem login a assinatura sobe o PTY e fica errored runner:sem-login (o dono vê a tela de login)", async () => {

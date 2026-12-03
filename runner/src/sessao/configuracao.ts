@@ -218,7 +218,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       if (fs.existsSync(trava)) {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
-          matcher: principal ? "Bash|Agent|Task" : "Bash",
+          matcher: principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor",
           hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
         });
       } else {
@@ -349,10 +349,13 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
  *  editado um deles entre uma subida e outra). Na principal entra o
  *  `config.identidadeArquivo`; na paralela, a lista `identidade` dela (a persona da
  *  principal não se herda). Arquivo que falta é registrado e os outros seguem: uma
- *  persona incompleta ainda é melhor que uma sessão que nem sobe. */
+ *  persona incompleta ainda é melhor que uma sessão que nem sobe.
+ *  Exceção: o card do Admin (que roda no host como root) mantém a identidade do Admin, porque
+ *  é nela que ficam as regras de segurança do servidor; as dos agentes de trabalho não se herdam. */
+export const ADMIN_ID = "admin";
 export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null } {
   const relativos = [
-    ...(s.papel === "principal" && s.descritor.config.identidadeArquivo?.trim()
+    ...((s.papel === "principal" || s.descritor.id === ADMIN_ID) && s.descritor.config.identidadeArquivo?.trim()
       ? [s.descritor.config.identidadeArquivo.trim()]
       : []),
     ...s.identidade,

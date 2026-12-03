@@ -119,8 +119,9 @@ export function configDaSessao(
     allowTools: [...new Set(allow)],
     extraArgs,
     promptHooks: s.promptHooks ?? [],
-    // A persona da principal não se herda: a paralela tem a dela (identidade).
-    identidadeArquivo: undefined,
+    // A persona da principal não se herda: a paralela tem a dela (identidade). O card do Admin é a
+    // exceção: ele roda no host e mantém as regras de segurança do Admin (ver montarIdentidade).
+    identidadeArquivo: d.id === "admin" ? p.identidadeArquivo : undefined,
   };
 }
 

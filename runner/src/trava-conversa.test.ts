@@ -183,7 +183,7 @@ test("card e subagente (--so-reinicio, ou agent_id): só as regras de autorrein�
 
 test("o motivo diz como refazer em segundo plano", () => {
   assert.match(negou(rodar(bash("sleep 40"))) ?? "", /run_in_background=true/);
-  assert.match(negou(rodar(bash("dgclaw-card esperar c1"))) ?? "", /--monitor/);
+  assert.match(negou(rodar(bash("dgclaw-card esperar c1"))) ?? "", /dgclaw-card estado <id>/);
 });
 
 test("Agent e Task: nega run_in_background=false explícito, libera o resto", () => {
@@ -236,9 +236,11 @@ test("--motor codex: sem a variável (ou com valor estranho) o hook não age; DG
 });
 
 test("os motivos trazem um dgclaw-card abrir completo: --pedido-arquivo de arquivo único na pasta privada, sem heredoc nem /tmp, --espera-turno 0", () => {
-  for (const cmd of ["sleep 40", "dgclaw-card esperar c1", "npm ci"]) {
+  for (const cmd of ["sleep 40", "npm ci"]) {
     const m = negou(rodar(bash(cmd), [], { DGCLAW_WORKSPACE: "/opt/dgclaw/admin" })) ?? "";
-    assert.match(m, /dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --pedido-arquivo \/opt\/dgclaw\/admin\/\.dgclaw\/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0/, cmd);
+    assert.match(m, /dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --pedido-arquivo <o caminho do passo 1> --monitor --entregue "[^"]+" --espera-turno 0/, cmd);
+    assert.match(m, /\/opt\/dgclaw\/admin\/\.dgclaw\/pedido-<nome único>\.md/, cmd);
+    assert.match(m, /se a escrita da sua sessão for limitada a outras pastas, grave o pedido numa pasta em que você pode escrever/, cmd);
     assert.match(m, /ferramenta de escrita \(nunca por shell\)/, cmd);
     assert.match(m, /dgclaw-card estado <id>/, cmd);
     assert.doesNotMatch(m, /\/tmp\/pedido|<<'?PEDIDO/, cmd);
@@ -319,4 +321,56 @@ test("o log anota a negativa sem o texto do comando", () => {
   assert.match(texto, /negou \| regra=sleep ferramenta=Bash/);
   assert.match(texto, /regra=seguir-log/);
   assert.ok(!texto.includes(segredo), "o log não pode ter o comando");
+});
+
+test("dgclaw-card esperar: a negativa orienta estado, ler e monitor do card existente, nunca abrir outro", () => {
+  for (const [args, env] of [[[], {}], [["--motor", "codex"], { DGCLAW_TRAVA_CONVERSA: "1" }]] as Array<[string[], Record<string, string>]>) {
+    const m = negou(rodar(bash("dgclaw-card esperar c_1"), args, env)) ?? "";
+    assert.match(m, /dgclaw-card estado <id>/);
+    assert.match(m, /dgclaw-card ler <id>/);
+    assert.match(m, /dgclaw-monitor add <id>/);
+    assert.doesNotMatch(m, /dgclaw-card abrir|--pedido-arquivo/);
+  }
+});
+
+test("install.sh depois de cd com aspas: o caminho é resolvido sem as aspas; diretório indeterminado vira incerto", () => {
+  const so = ["--so-reinicio"];
+  for (const cmd of [`cd "${CLONE}" && ./install.sh`, `cd '${CLONE}'; sudo ./install.sh`, `(cd "${CLONE}" && bash ./install.sh)`]) {
+    const m = negou(rodar(bash(cmd, { run_in_background: true })));
+    assert.ok(m, cmd);
+    assert.match(m, /--segundo-plano/, cmd);
+    assert.ok(negou(rodar(bash(cmd), so)), `card: ${cmd}`);
+  }
+  // terceiro com aspas continua liberado no card e em segundo plano
+  assert.equal(negou(rodar(bash(`cd "${TERCEIRO_DENTRO_DO_ADMIN}" && ./install.sh`, { run_in_background: true }))), null);
+  // diretório que não dá para determinar: incerto, negado até no card
+  for (const cmd of [`cd "$DESTINO" && ./install.sh`, 'cd "uma pasta/com espaço" && ./install.sh', "cd && ./install.sh", "cd - && ./install.sh"]) {
+    assert.ok(negou(rodar(bash(cmd), so)), `incerto no card: ${cmd}`);
+  }
+});
+
+test("a atualização real com --segundo-plano só passa na conversa principal; card e subagente ficam com consulta e simulação", () => {
+  const real = "sudo dgclaw atualizar --ok-do-dono --segundo-plano";
+  assert.equal(negou(rodar(bash(real))), null, "principal");
+  for (const [rotulo, e] of [
+    ["card", rodar(bash(real), ["--so-reinicio"])],
+    ["subagente", rodar(bash(real, {}, { agent_id: "a1" }))],
+    ["card Codex", rodar(bash(real), ["--motor", "codex"], { DGCLAW_TRAVA_CONVERSA: "reinicio" })],
+  ] as Array<[string, Saida]>) {
+    const m = negou(e) ?? "";
+    assert.match(m, /devolva esta etapa à conversa principal/, rotulo);
+  }
+  for (const ok of ["sudo dgclaw atualizar --checar", "sudo dgclaw atualizar --simular --segundo-plano", "dgclaw atualizar --parecer", "dgclaw atualizar --aviso"]) {
+    assert.equal(negou(rodar(bash(ok), ["--so-reinicio"])), null, ok);
+  }
+});
+
+test("Monitor: o comando passa só pelas regras de autorreinício, nos dois modos", () => {
+  for (const args of [[], ["--so-reinicio"]]) {
+    assert.ok(negou(rodar(evento("Monitor", { command: "sudo dgclaw atualizar --ok-do-dono", description: "x", timeout_ms: 5000 }), args)), "atualizar");
+    assert.ok(negou(rodar(evento("Monitor", { command: "systemctl restart dgclaw-admin" }), args)), "systemctl");
+    assert.ok(negou(rodar(evento("Monitor", { command: `cd "${CLONE}" && ./install.sh` }), args)), "install do DG Claw");
+    assert.equal(negou(rodar(evento("Monitor", { command: "tail -f /var/log/x.log" }), args)), null, "acompanhar log é o uso legítimo");
+    assert.equal(negou(rodar(evento("Monitor", { command: "while true; do sleep 5; echo x; done" }), args)), null);
+  }
 });

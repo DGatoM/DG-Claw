@@ -28,7 +28,8 @@ test.after(() => {
 
 async function nova(config: Record<string, unknown> = {}, escolha: Record<string, string> = { provedor: "codex", auth: "assinatura", modelo: "" }, opcoes: Record<string, unknown> = {}) {
   n += 1;
-  const id = `cdx-${n}`;
+  const id = (opcoes.idFixo as string | undefined) ?? `cdx-${n}`;
+  delete opcoes.idFixo;
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });
   const ref: { s?: InstanceType<typeof Sessao> } = {};
@@ -182,6 +183,19 @@ test("identidade pequena vai em developer_instructions; a do descritor (identida
   await paralela.s.subir("nova");
   await esperarAte(() => entradasDe(paralela.id).length > 0, 5_000);
   assert.equal(entradasDe(paralela.id)[0].argv.some((a: string) => a.startsWith("developer_instructions=")), false);
+});
+
+test("card do Admin mantém a identidade do Admin (as regras de segurança do host); card de agente de trabalho não", async () => {
+  logarCodex(amb);
+  fs.writeFileSync(path.join(amb.casa, "regras-admin.md"), "Regras do Admin: autorização antes de abrir log.");
+  fs.writeFileSync(path.join(amb.casa, "persona-card.md"), "Persona do card.");
+  const card = await nova({ identidadeArquivo: "regras-admin.md", cwd: amb.casa }, undefined, { idFixo: "admin", papel: "paralela", tipo: "card", chat: "c_x", identidade: ["persona-card.md"] });
+  await card.s.subir("nova");
+  await esperarAte(() => entradasDe(card.id).length > 0, 5_000);
+  const di = entradasDe(card.id)[0].argv.find((a: string) => a.startsWith("developer_instructions="))!;
+  assert.match(di, /Regras do Admin: autorização antes de abrir log\./);
+  assert.match(di, /Persona do card\./);
+  assert.ok(di.indexOf("Regras do Admin") < di.indexOf("Persona do card"));
 });
 
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {

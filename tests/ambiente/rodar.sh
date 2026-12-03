@@ -36,6 +36,7 @@ afirma "topo-admin.md traz o dgclaw-card abrir completo, com --pedido-arquivo nu
 nega "topo-admin.md sem heredoc nem arquivo fixo no /tmp para o pedido" grep -qE "/tmp/pedido|<<'?PEDIDO" "$AMB/topo-admin.md"
 nega "topo-admin.md sem o titulo de exemplo que lembra a atualizacao" grep -qF 'Atualização do servidor' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda gravar o pedido com a ferramenta de escrita" grep -qF 'ferramenta de escrita (nunca por shell)' "$AMB/topo-admin.md"
+afirma "topo-admin.md: no card o Admin executa o trabalho; a regra de delegar e so da principal" grep -qF "Em um card, você executa o trabalho" "$AMB/topo-admin.md"
 afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'autenticação da sua própria sessão' "$AMB/topo-admin.md"
 afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
 

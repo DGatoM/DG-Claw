@@ -453,24 +453,26 @@ Quatro coisas que não podem ser trocadas por engano:
   `PreToolUse` do Claude e do Codex). O settings e o `hooks.json` apontam direto para esse arquivo, na pasta do
   aplicativo, que o agente não grava (no container é `root:root` 644 em `/opt/dgclaw/app/runner/dist`); só o
   `trava-conversa.log` fica na pasta de estado (`--log`). Dois modos. **Completo** (sessão principal, matcher
-  `Bash|Agent|Task`): nega, com motivo em português e o jeito de refazer, o comando em primeiro plano que
+  `Bash|Agent|Task|Monitor`): nega, com motivo em português e o jeito de refazer, o comando em primeiro plano que
   deixaria a mensagem do dono na fila (o runner só digita com o agente ocioso): Bash com `timeout` acima de
   60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`, `journalctl -f`, `watch`,
-  `dgclaw-card esperar`, `dgclaw imagem construir`, `apt`, `npm ci|install|run build`, `docker|podman build`,
+  `dgclaw-card esperar` (a negativa manda consultar `estado`, `ler` e o monitor do card existente, nunca abrir outro), `dgclaw imagem construir`, `apt`, `npm ci|install|run build`, `docker|podman build`,
   instalador de terceiro, e `Agent`/`Task` com `run_in_background: false` explícito (sem o parâmetro o Claude
-  2.1.335 já sobe o subagente em segundo plano, medido). **Só reinício** (card, `--so-reinicio`; e qualquer evento
+  2.1.335 já sobe o subagente em segundo plano, medido). **Só reinício** (card, `--so-reinicio`, matcher `Bash|Monitor`; e qualquer evento
   com `agent_id`, que é subagente): só as regras de autorreinício, porque `dgclaw atualizar` (sem
   `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) e o `install.sh` do DG Claw
   reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
-  na chamada é avaliada. O `install.sh` é do DG Claw quando
-  na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo `cd` anterior ou pelo `cwd` do evento,
+  na chamada é avaliada. O comando do `Monitor` (que roda shell por conta própria) passa só por essas regras. A atualização
+  real com `--segundo-plano` só é despachada na conversa principal: card e subagente ficam com consulta e simulação e
+  devolvem a etapa à principal. O `install.sh` é do DG Claw quando
+  na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo `cd` simples anterior (já sem aspas) ou pelo `cwd` do evento,
   com `realpath`) existe `bin/dgclaw`; de outro lugar só é negado em primeiro plano; caminho que não dá para
   resolver recebe um motivo genérico. `systemctl stop|restart|try-restart|reload-or-restart|kill dgclaw-admin`
   também é negado nos dois modos. O despacho com `--segundo-plano` só escapa do timeout se for o único comando da
   chamada. A orientação de abrir um card usa o provedor e a autenticação da sessão (`--provedor`/`--auth` no
-  Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e passa o pedido pela entrada padrão. Ignora o que está entre aspas e em heredoc (não é um parser de
+  Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e entrega o pedido por `--pedido-arquivo`. Ignora o que está entre aspas e em heredoc (não é um parser de
   shell). Falha aberta: erro dela deixa passar. Cada negativa sai antes do log; o log abre sem seguir link simbólico nem bloquear e só recebe a regra e a ferramenta, nunca
-  o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
+  o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. O card do Admin mantém a identidade do Admin (as regras de segurança do host), na frente da persona do próprio card; os cards dos agentes de trabalho não herdam a identidade da principal. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
   (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de

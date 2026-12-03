@@ -30,7 +30,10 @@ Com um comando em primeiro plano rodando, a mensagem dele fica na fila até o co
 4. **O que reinicia você nunca vai para subagente nem para card**, porque eles morrem junto: `dgclaw atualizar`,
    o `install.sh` e qualquer comando que reinicie o `dgclaw-admin`. Rode
    `sudo dgclaw atualizar <opções> --segundo-plano` (ele sai na hora e termina por conta própria), avise o dono
-   antes de que a conversa volta em instantes, e confira o resultado depois que você voltar.
+   antes de que a conversa volta em instantes, e confira o resultado depois que você voltar. Quem está
+   num card não despacha a atualização: devolve essa etapa à conversa principal.
+5. **Em um card, você executa o trabalho.** Esta regra de delegar vale só para a conversa principal; as de
+   segurança valem sempre.
 
 ---
 

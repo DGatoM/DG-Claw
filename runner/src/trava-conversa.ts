@@ -143,7 +143,7 @@ function segundosDeSleep(c: string): number {
 // delimitador no meio do texto executaria o resto) na pasta privada (700) .dgclaw do workspace da sessão, com nome único.
 // --espera-turno 0 devolve a conversa na hora; o aceite do card se confere depois com dgclaw-card estado.
 const PASTA_PRIVADA = (process.env.DGCLAW_WORKSPACE && path.isAbsolute(process.env.DGCLAW_WORKSPACE) ? process.env.DGCLAW_WORKSPACE : "<a pasta de trabalho da sua sessão>") + "/.dgclaw";
-const EXEMPLO_CARD = `1) Grave o pedido, autossuficiente, com a ferramenta de escrita (nunca por shell) em ${PASTA_PRIVADA}/pedido-<nome único>.md\n2) dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --pedido-arquivo ${PASTA_PRIVADA}/pedido-<nome único>.md --monitor --entregue "<como saber que terminou>" --espera-turno 0\n3) Confira o aceite com dgclaw-card estado <id> e apague o arquivo do pedido (rm).`;
+const EXEMPLO_CARD = `1) Grave o pedido, autossuficiente, com a ferramenta de escrita (nunca por shell) em ${PASTA_PRIVADA}/pedido-<nome único>.md (se a escrita da sua sessão for limitada a outras pastas, grave o pedido numa pasta em que você pode escrever e use esse caminho no passo 2)\n2) dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --pedido-arquivo <o caminho do passo 1> --monitor --entregue "<como saber que terminou>" --espera-turno 0\n3) Confira o aceite com dgclaw-card estado <id> e apague o arquivo do pedido (rm).`;
 const CARD_BG = codex
   ? "Abra um card (com o provedor da sua própria sessão) e siga conversando, que o monitor avisa quando terminar:\n" + EXEMPLO_CARD
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
@@ -161,7 +161,14 @@ function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, compl
     if (!SEGUROS_ATUALIZAR.test(m[0])) {
       return { despachado, negativa: { regra: "atualizar", motivo: "O dgclaw atualizar reinicia você no meio do comando, então não pode rodar em primeiro plano nem em segundo plano do Bash. Avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Confira o resultado depois." } };
     }
-    if (/(^|\s)--segundo-plano(\s|$)/.test(m[0])) despachado = true;
+    if (/(^|\s)--segundo-plano(\s|$)/.test(m[0])) {
+      // A atualização de verdade derruba a sessão que a dispara: só a conversa principal a despacha. Card e subagente
+      // ficam com consulta e simulação.
+      if (!completo && !/(^|\s)--(simular|checar|parecer|aviso|ajuda|help|ensaio)(\s|=|$)/.test(m[0])) {
+        return { despachado, negativa: { regra: "atualizar-card", motivo: "A atualização de verdade reinicia o Admin e derruba esta sessão no meio do trabalho. Termine o que está fazendo e devolva esta etapa à conversa principal, que roda: sudo dgclaw atualizar <opções> --segundo-plano. Aqui só valem a consulta e a simulação (--checar, --simular, --parecer, --aviso)." } };
+      }
+      despachado = true;
+    }
   }
   // A exceção do timeout só vale se o despacho for o único comando da chamada (um `cd` antes não conta).
   if (despachado) {
@@ -176,10 +183,22 @@ function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, compl
     return { despachado, negativa: { regra: "systemctl-admin", motivo: "Parar ou reiniciar o dgclaw-admin por aqui mata você e os cards no meio do comando. Para atualizar, avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Para só reiniciar, peça ao dono que faça pelo servidor." } };
   }
 
-  const instalar = new RegExp(PREFIXO + /(?:(?:bash|sh)\s+(?:-\S+\s+)*)?(\S*install\.sh)\b([^\n;&|]*)/.source, "gm");
-  while ((m = instalar.exec(c)) !== null) {
-    if (SEGUROS_INSTALL.test(m[2])) continue;
-    const dono = donoDoInstalador(c, m.index, m[1], cwd);
+  // Cada comando (já sem aspas) é avaliado na ordem, guardando o diretório do último `cd` simples. Diretório que não dá
+  // para determinar (variável, til, curinga, espaço, sem argumento) deixa o instalador "incerto".
+  let base: string | null = path.isAbsolute(cwd) ? cwd : null;
+  for (const x of comandosDe(cmd)) {
+    const y = x.replace(/^[({\s]+/, "");
+    const mcd = /^cd(?:\s+(.*))?$/.exec(y);
+    if (mcd) {
+      const alvo = (mcd[1] ?? "").trim();
+      if (!alvo || alvo === "-" || /[\s$`~*?]/.test(alvo)) base = null;
+      else if (path.isAbsolute(alvo)) base = alvo;
+      else base = base ? path.resolve(base, alvo) : null;
+      continue;
+    }
+    const mi = new RegExp(PREFIXO + /(?:(?:bash|sh)\s+(?:-\S+\s+)*)?(\S*install\.sh)\b(.*)/.source, "m").exec(y);
+    if (!mi || SEGUROS_INSTALL.test(mi[2])) continue;
+    const dono = donoDoInstalador(mi[1], base);
     if (dono === "dgclaw") {
       return { despachado, negativa: { regra: "install", motivo: "O install.sh do DG Claw reinicia você no meio do comando, então não pode rodar em primeiro plano nem em segundo plano do Bash. Para atualizar, avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano." } };
     }
@@ -191,22 +210,14 @@ function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, compl
   return { negativa: null, despachado };
 }
 
-// O install.sh é do DG Claw quando, na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo último
-// `cd` simples anterior no mesmo comando ou pelo cwd do evento), existe bin/dgclaw: é a marca do clone do produto, com
+// O install.sh é do DG Claw quando, na pasta do script (caminho efetivo: absoluto, ou relativo à pasta de trabalho
+// determinada pelos `cd` simples anteriores ou pelo cwd do evento), existe bin/dgclaw: é a marca do clone do produto, com
 // qualquer nome de pasta. Caminho que não dá para resolver é "incerto".
-function donoDoInstalador(c: string, indice: number, script: string, cwd: string): "dgclaw" | "outro" | "incerto" {
-  const incerto = (t: string) => t === "" || /[$`~*?]/.test(t);
-  if (incerto(script)) return "incerto";
+function donoDoInstalador(script: string, base: string | null): "dgclaw" | "outro" | "incerto" {
+  if (script === "" || /[$`~*?]/.test(script)) return "incerto";
   let efetivo = script;
   if (!path.isAbsolute(script)) {
-    let base = cwd;
-    const cds = [...c.slice(0, indice).matchAll(/(?:^|[;&|(\n])\s*cd\s+([^\s;&|]+)/g)];
-    if (cds.length) {
-      const alvo = cds[cds.length - 1][1];
-      if (incerto(alvo)) return "incerto";
-      base = path.isAbsolute(alvo) ? alvo : base ? path.resolve(base, alvo) : "";
-    }
-    if (!base || !path.isAbsolute(base)) return "incerto";
+    if (!base) return "incerto";
     efetivo = path.resolve(base, script);
   }
   try {
@@ -242,8 +253,9 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, cwd: string, completo: b
     return { regra: "seguir-log", motivo: "Acompanhar um log ou comando sem fim (tail -f, journalctl -f, watch) nunca termina e prende a conversa. Leia só o trecho que importa (tail -n 50, journalctl -n 50)." + (codex ? "" : " Ou rode com run_in_background=true.") };
   }
   if (/\bdgclaw-card\s+esperar\b/.test(c)) {
-    return { regra: "card-esperar", motivo: "Não use dgclaw-card esperar: ele prende a conversa até o card acabar. Abra o card e siga conversando, que o monitor avisa quando ele terminar:\n" + EXEMPLO_CARD + "\nPara só ver como o card está, use dgclaw-card estado <id>." };
+    return { regra: "card-esperar", motivo: "Não use dgclaw-card esperar: ele prende a conversa até o card acabar. O card já existe, então não repita o trabalho em outro. Veja como ele está com dgclaw-card estado <id> e leia o que ele já fez com dgclaw-card ler <id> --n 20. Se ainda não houver monitor nele, ligue com dgclaw-monitor add <id> --entregue \"<como saber que terminou>\", que avisa quando ele acabar, e siga conversando." };
   }
+
   if (/\bdgclaw\s+(?:-\S+\s+)*imagem\s+construir\b/.test(c)) {
     return { regra: "imagem-construir", motivo: "Construir a imagem dos agentes demora vários minutos. " + CARD_BG };
   }
@@ -267,6 +279,8 @@ function decidir(ev: Evento): Negativa | null {
   const cwd = typeof ev.cwd === "string" ? ev.cwd : "";
   // Chamada de subagente (tem agent_id): só as regras de autorreinício.
   const completo = !soReinicio && !ev.agent_id;
+  // O Monitor roda comando de shell por conta própria: passa só pelas regras de autorreinício.
+  if (nome === "Monitor") return avaliarBash({ command: entrada.command }, true, cwd, false);
   if (nome === "Bash") {
     const bg = !codex && entrada.run_in_background === true;
     return avaliarBash(codex ? { command: entrada.command } : entrada, bg, cwd, completo);
