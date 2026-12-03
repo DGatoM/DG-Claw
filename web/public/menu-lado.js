@@ -471,6 +471,16 @@
     return cartaoUso({ titulo: 'Uso da assinatura', uso: null, rodape: { texto: curto, classe: 'erro', dica: causa } });
   }
 
+  /* Devolve a função a chamar a cada mudança: ela chama `fn` só quando o menu passa de escondido a visível. */
+  function aoReaparecer(visivel, fn) {
+    let estava = visivel();
+    return () => {
+      const agora = visivel();
+      if (agora && !estava) fn();
+      estava = agora;
+    };
+  }
+
   const USO_CARREGANDO = cartaoUso({ titulo: 'Uso da assinatura', uso: null, rodape: { texto: 'conferindo...', classe: '' } });
 
   function linksPainel(a) {
@@ -490,7 +500,7 @@
     return { tipo: 'sem', texto: 'Este navegador não oferece a instalação por aqui. No Chrome ou no Edge, abra o menu do navegador e procure Instalar app. No Firefox para computador, o recurso não existe.' };
   }
 
-  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
+  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
@@ -638,9 +648,12 @@
       const slugAtual = agenteAtual && agenteAtual.id;
       const ea = slugAtual && d.agentes ? d.agentes[slugAtual] : null;
       if (ea && ea.erro) console.warn('menu-lado: não consegui ler o uso da assinatura do agente selecionado (HTTP ' + r.status + ')');
-      caixa.innerHTML = usoHtml(d.agentes || {}, nomes, Date.now(), agenteAtual && agenteAtual.id, provedores.size > 1);
+      // Guarda como redesenhar a mesma medição: ao reabrir o menu, a idade ("medido há...") é recalculada na hora.
+      caixa._redesenha = () => { caixa.innerHTML = usoHtml(d.agentes || {}, nomes, Date.now(), slugAtual, provedores.size > 1); };
+      caixa._redesenha();
     } catch (e) {
       console.warn('menu-lado: falha ao buscar o uso da assinatura' + (e && e.name ? ' (' + e.name + ')' : ''));
+      caixa._redesenha = null;
       caixa.innerHTML = usoErroHtml(e.curto || 'sem conexão com o servidor', e.message);
     } finally { clearTimeout(prazo); buscandoUso = false; }
   }
@@ -660,12 +673,11 @@
     document.addEventListener('visibilitychange', atualizaUso);
     const menu = $('menu');
     if (menu && typeof MutationObserver === 'function') {
-      let abriu = menu.classList.contains('abre');
-      new MutationObserver(() => {
-        const agora = menu.classList.contains('abre');
-        if (agora && !abriu) atualizaUso();
-        abriu = agora;
-      }).observe(menu, { attributes: true, attributeFilter: ['class'] });
+      // A gaveta abre por uma classe do #menu; a barra fixa volta por uma classe do body (menu-recolhido, mesa-lado-aberta).
+      const obs = new MutationObserver(aoReaparecer(menuNaTela, () => { if (caixa._redesenha) caixa._redesenha(); atualizaUso(); }));
+      const soClasse = { attributes: true, attributeFilter: ['class'] };
+      obs.observe(menu, soClasse);
+      obs.observe(document.body, soClasse);
     }
   }
 
@@ -963,5 +975,5 @@
     return () => corpo.classList.toggle('menu-recolhido', lePref());
   };
 
-  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
+  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
 });

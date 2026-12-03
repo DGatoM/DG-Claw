@@ -356,3 +356,20 @@ test('GET /api/v1/uso pela caixa ignora a query agente', async () => {
     assert.deepEqual(Object.keys(r.json.agentes), ['bia']);
   } finally { await s.fechar(); }
 });
+
+test('reabrir o menu recolhido: redesenha a medição com a idade certa e consulta na hora, uma vez por reabertura', () => {
+  let visivel = true; let chamadas = 0; let idade = '';
+  const ag = { a: uso('claude', 10, 20, iso(2026, 9, 24, 9, 0), new Date(AGORA).toISOString()) };
+  let relogio = AGORA;
+  const mudou = M.aoReaparecer(() => visivel, () => { chamadas++; idade = M.usoHtml(ag, {}, relogio, 'a'); });
+  mudou(); assert.equal(chamadas, 0);
+  visivel = false; mudou(); relogio += 2 * 3600000;
+  visivel = true; mudou(); mudou();
+  assert.equal(chamadas, 1);
+  assert.match(idade, /medido há 2 horas/);
+});
+
+test('o vigia do uso acompanha a classe do menu (gaveta) e a do body (barra fixa recolhida)', () => {
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'menu-lado.js'), 'utf8');
+  assert.match(fonte, /obs\.observe\(menu, soClasse\);\s+obs\.observe\(document\.body, soClasse\);/);
+});
