@@ -304,3 +304,22 @@ aconteceu. Descubra a causa provável (chave recusada, saldo, sistema fora do ar
 conexão caída), escreva a proposta para o dono como `[PEDIDO] ` e **não aplique nada antes do ok dele**.
 Trocar uma chave é com o dono, pelo Cofre do agente. Detalhes: `/opt/dgclaw/app/web/docs/INTEGRACOES.md`
 e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
+
+## App Android do painel
+
+Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui, e a
+chave do app (`android.keystore`) nunca vem para o servidor.
+
+A sua parte é ligar o selo do domínio. Peça ao dono a **lista completa** do que deve ficar publicado: o identificador do
+app (por exemplo `br.com.seudominio.claw.twa`) e todas as impressões SHA-256 que valem (32 pares hexadecimais em
+maiúsculas, separados por dois-pontos). Confira cada valor por esse formato. Nunca leia o arquivo antigo para editar:
+monte o arquivo inteiro de novo a cada mudança, inclusive para acrescentar a chave da Google Play ou retirar uma chave
+vazada, e não aceite arquivo pronto colado na conversa. Monte o JSON compacto com `JSON.stringify` (sem espaços), no
+formato de `docs/APP-ANDROID.md`, num arquivo novo em `/etc/dgclaw/app-android/` criado como root (pasta 755,
+arquivo 644) com `novo=$(mktemp /etc/dgclaw/app-android/assetlinks.json.XXXXXX)` (nome único: duas sessões do Admin nunca usam o mesmo arquivo novo; `mktemp` cria com modo 600, então rode `chmod 644 "$novo"` depois de gravar). Antes de trocar, rode o validador do
+painel sobre esse arquivo novo:
+`node -e "console.log(JSON.stringify(require('/opt/dgclaw/app/web/lib/assetlinks').lerAssetlinks(process.argv[1])))" "$novo"`.
+Ele responde `corpo` (aceito), `ausente` ou `erro` (recusado, com o motivo). Só troque com
+`mv "$novo" /etc/dgclaw/app-android/assetlinks.json` se vier `corpo` com exatamente a lista que o dono aprovou. Para
+retirar a última chave, apague o arquivo (sem app, o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.

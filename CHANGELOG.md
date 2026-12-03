@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
+endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
+computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O painel passou a publicar o selo do domínio em
+`/.well-known/assetlinks.json`, lido de `/etc/dgclaw/app-android/assetlinks.json` e conferido a cada pedido; sem o arquivo
+esse endereço responde "não encontrada". Quem não usa o app não percebe nenhuma mudança. O passo a passo, incluindo o
+backup da chave do app e a publicação na Google Play, está em `docs/APP-ANDROID.md`.
+
 **Melhoria no layout da conversa em tela larga e média.** Em tablets e dobráveis abertos (a partir de 720 px de largura e 480 px de altura) o menu fica fixo à esquerda, o botão do menu o recolhe e o traz de volta, e a Mesa de tarefas abre ao lado da conversa, sem cobrir o texto. Na tela externa do dobrável e em celulares curtos, a conversa ganhou espaçamentos menores para caber mais mensagens.
 
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
