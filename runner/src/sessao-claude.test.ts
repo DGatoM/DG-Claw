@@ -514,6 +514,36 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
   assert.equal(s.estado.motivo, null);
 });
 
+async function gruposPreToolUse(config: Record<string, unknown>, opcoes: Record<string, unknown>) {
+  logarClaude(amb);
+  const { s, pasta, id } = await nova(config, opcoes);
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000);
+  const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
+  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number }[] }[], pasta };
+}
+
+test("trava da conversa: a sessão principal recebe o PreToolUse com matcher Bash|Agent|Task", async () => {
+  const { grupos, pasta } = await gruposPreToolUse({}, {});
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.mjs")));
+  assert.ok(g, "falta o grupo da trava da conversa");
+  assert.equal(g.matcher, "Bash|Agent|Task");
+  assert.equal(g.hooks[0].timeout, 5);
+  assert.ok(grupos.some((x) => x.hooks.some((h) => h.command.includes("runner-hook.mjs"))), "o hook do runner continua");
+  assert.ok(fs.existsSync(path.join(pasta, "runner-hooks", "trava-conversa.mjs")));
+});
+
+test("trava da conversa: card (sessão paralela) NÃO recebe", async () => {
+  const { grupos, pasta } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
+  assert.equal(grupos.some((x) => x.hooks.some((h) => h.command.includes("trava-conversa.mjs"))), false);
+  assert.equal(fs.existsSync(path.join(pasta, "runner-hooks", "trava-conversa.mjs")), false);
+});
+
+test("trava da conversa: travaConversa=false no descritor a desliga", async () => {
+  const { grupos } = await gruposPreToolUse({ travaConversa: false }, {});
+  assert.equal(grupos.some((x) => x.hooks.some((h) => h.command.includes("trava-conversa.mjs"))), false);
+});
+
 test("permissão: Notification põe motivo permissao, e sair de waiting_input limpa o motivo", async () => {
   const { s, hook } = await novaComRedeCurta(60_000);
   hook("UserPromptSubmit");

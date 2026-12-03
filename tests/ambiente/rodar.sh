@@ -23,6 +23,16 @@ done
 # literal ao prompt dele.
 nega "admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/admin.md"
 
+echo "ambiente: topo-admin.md (a regra numero 1 do Admin)"
+afirma "topo-admin.md existe" test -s "$AMB/topo-admin.md"
+igual "topo-admin.md abre com a regra numero 1" "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$AMB/topo-admin.md")"
+nega "topo-admin.md sem travessao nem en dash" grep -q $'—\|–' "$AMB/topo-admin.md"
+nega "topo-admin.md sem a formula 'nao e sobre X'" grep -qiE 'não é (sobre|só|apenas|uma questão)|não se trata' "$AMB/topo-admin.md"
+nega "topo-admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda usar --segundo-plano na atualizacao" grep -qF -- '--segundo-plano' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda responder pelo mcp__dgchat__reply" grep -qF 'mcp__dgchat__reply' "$AMB/topo-admin.md"
+afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
+
 echo "ambiente: toda doc de capacidade esta citada no agente.md"
 while IFS= read -r doc; do
     [ -n "$doc" ] || continue

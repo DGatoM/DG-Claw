@@ -449,6 +449,23 @@ Quatro coisas que não podem ser trocadas por engano:
   `agent`, um por agente. Repassar apagaria do banco todos os cards do Bunker.
 - **O mesmo agente no Bunker E no runner** é o pior estado possível (dois PTYs na
   mesma conversa). O `backends.ts` detecta e loga como erro.
+- **A trava da conversa** (`trava-conversa.mjs`, hook `PreToolUse` com matcher `Bash|Agent|Task`,
+  instalado em `escreverSettings` só na sessão principal; card (paralela) não a recebe, e o hook ainda
+  ignora evento com `agent_id`, que é subagente). Nega, com motivo em português e o jeito de refazer, o
+  comando em primeiro plano que deixaria a mensagem do dono na fila (o runner só digita com o agente
+  ocioso): Bash com `timeout` acima de 60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`,
+  `journalctl -f`, `watch`, `dgclaw-card esperar`, `dgclaw imagem construir`, `apt`, `npm ci|install|run
+  build`, `docker|podman build`, e `Agent`/`Task` com `run_in_background: false` explícito. `dgclaw atualizar`
+  (sem `--segundo-plano` nem `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`)
+  e o `install.sh` do DG Claw (o comando, um `cd` do mesmo comando ou o `cwd` do evento citam `dgclaw`/`dg-claw`) são negados até com
+  `run_in_background`, porque reiniciam o Admin e o processo morreria junto; o `install.sh` de um projeto de
+  terceiro só é negado em primeiro plano. Ignora o
+  que está entre aspas e em heredoc (não é um parser de shell). Falha aberta: erro dela deixa passar.
+  Cada negativa vai para `trava-conversa.log` (ao lado do script, na pasta `runner-hooks`) com a regra e a
+  ferramenta, nunca com o texto do comando. `config.travaConversa: false` no descritor a desliga. No Codex o
+  mesmo script roda como `PreToolUse` do `hooks.json` do agente (com confiança, `--motor codex`), sem a
+  parte de `run_in_background` e `Agent`, e só age onde o runner pôs `DGCLAW_TRAVA_CONVERSA=1` no ambiente
+  (sessão principal), porque o `hooks.json` é do agente inteiro.
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
   resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
   `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num

@@ -16,6 +16,7 @@ import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
 import { instalarHooksNoCodex } from "./codex-hooks.js";
+import { TRAVA_CONVERSA_SOURCE } from "../trava-conversa-source.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -220,6 +221,7 @@ export const motorCodex: Motor = {
     const home = codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
     ctx.env.CODEX_HOME = home;
     delete ctx.env.DGCLAW_SESSAO_ID;
+    delete ctx.env.DGCLAW_TRAVA_CONVERSA;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -234,8 +236,28 @@ export const motorCodex: Motor = {
     }
 
     apagarSnapshotsAntigos(home, ctx.a("spawn"));
+    // A trava da conversa: o hook (no hooks.json do agente) vale para todas as sessões, mas só age onde a variável
+    // DGCLAW_TRAVA_CONVERSA=1 está no ambiente, e o runner só a põe na sessão principal (card não). Falha ao gravar
+    // o script tira só a trava.
+    let travaConversa: { node: string; script: string } | undefined;
+    try {
+      if (ctx.config.travaConversa !== false) {
+        fs.mkdirSync(ctx.pastaDeHooks, { recursive: true });
+        const script = path.join(ctx.pastaDeHooks, "trava-conversa.mjs");
+        const atualTrava = fs.existsSync(script) ? fs.readFileSync(script, "utf8") : "";
+        if (atualTrava !== TRAVA_CONVERSA_SOURCE) fs.writeFileSync(script, TRAVA_CONVERSA_SOURCE, "utf8");
+        travaConversa = { node: process.execPath, script };
+      }
+    } catch (err) {
+      log.erro(
+        ctx.a("spawn"),
+        `não consegui preparar o script da trava da conversa em ${ctx.pastaDeHooks}: ${err instanceof Error ? err.message : String(err)}`,
+        "o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. Conferir a permissão de escrita nessa pasta e reiniciar o agente",
+      );
+    }
     // Hooks nativos do Codex (recall, avisos, contexto de início, promptHooks), com confiança só neles.
     const hooks = instalarHooksNoCodex({
+      travaConversa,
       home,
       env: ctx.env,
       cwd: ctx.cwd,
@@ -252,6 +274,7 @@ export const motorCodex: Motor = {
     // ser gravado, a variável NÃO vai: sem ela o despachante sai calado e nenhum promptHook (nem um
     // velho, já revogado) roda nesta sessão. O motivo já foi para o log.
     if (hooks.promptHooksOk !== false) ctx.env.DGCLAW_SESSAO_ID = ctx.id;
+    if (ctx.papel === "principal" && ctx.config.travaConversa !== false && hooks.instalados > 0 && travaConversa) ctx.env.DGCLAW_TRAVA_CONVERSA = "1";
 
     const mcp = ctx.config.mcpConfig?.trim();
     if (mcp) {

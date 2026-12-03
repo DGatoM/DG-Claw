@@ -7,6 +7,23 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
+espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
+de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais
+seguiam prendendo a conversa. Agora o runner nega esses comandos na conversa principal e diz como refazer (em segundo
+plano ou num card), e o Admin passou a ter a mesma regra número 1 no topo das instruções dele, com o cuidado extra de que
+a atualização do DG Claw reinicia o próprio Admin e por isso roda só com `--segundo-plano`. Os cards e os subagentes
+continuam esperando à vontade. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
+`run_in_background`, que ele não tem). Quem precisar desligar a trava num agente coloca `"travaConversa": false` no
+descritor dele.
+
+### Como atualizar (conversa sempre livre)
+
+A trava e a regra do Admin chegam sozinhas com o `dgclaw atualizar` padrão. Já o texto novo do começo das instruções de
+cada agente (o objetivo de ficar sempre disponível para você) só entra quando a identidade dele é regravada: depois de
+atualizar, rode `dgclaw agente identidade <agente>` para cada agente. Isso não reinicia nada, vale na próxima sessão
+dele, e o que você personalizou nos arquivos `AGENT.md` e `MEMORY.md` dele não muda.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

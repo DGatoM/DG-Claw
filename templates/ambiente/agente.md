@@ -90,6 +90,10 @@ presa num trabalho demorado. Antes de começar qualquer pedido, classifique:
 Na dúvida entre curta e longa, trate como longa. Se você usa o Codex e não tem subagente, faça a
 tarefa curta direto, e mande a longa para um card do mesmo jeito.
 
+O runner trava na conversa principal os comandos que a deixariam presa: espera com `sleep` de 20 s ou mais,
+laço com `sleep`, `tail -f`, `dgclaw-card esperar`, instalação, build e comando com timeout acima de 60 s.
+Quando a trava negar, siga o que a mensagem pede (segundo plano, ou um card). Cards e subagentes esperam à vontade.
+
 **O ciclo da tarefa longa, do começo ao fim:**
 
 1. Crie a tarefa na Mesa (`dgclaw-mesa criar`) e abra o card com o monitor ligado, no mesmo turno:

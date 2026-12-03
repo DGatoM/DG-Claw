@@ -980,3 +980,44 @@ test("session-context.sh: no Codex a memória é reinjetada mesmo com o CLAUDE.m
   assert.ok(rodar("codex").includes("TOKEN-ABC-123"), "Codex: a working-memory entra no contexto de início");
   assert.equal(rodar("claude").includes("TOKEN-ABC-123"), false, "Claude: o @ do CLAUDE.md já a carrega, então não duplica");
 });
+
+test("trava da conversa: PreToolUse no shell, com confiança, e a variável só vai para a sessão principal (card e travaConversa:false ficam sem)", async () => {
+  const hooks = hooksDoAgente({ raiz: null, workspace: "/tmp/ws", temWorkspace: false, temBun: false, travaConversa: { node: "/usr/bin/node", script: "/x/trava-conversa.mjs" } });
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].evento, "PreToolUse");
+  assert.equal(hooks[0].matcher, "Bash");
+  assert.match(hooks[0].command, /--motor codex$/);
+  assert.ok(pareceDoDgclaw(hooks[0].command), "leva a marca do DG Claw (é regravado a cada spawn)");
+  assert.equal(hooksDoAgente({ raiz: null, workspace: "/tmp/ws", temWorkspace: false, temBun: false }).length, 0, "sem o script, não há hook");
+
+  const variacoes: Array<[string, Partial<{ papel: "principal" | "paralela"; config: Record<string, unknown> }>, string | undefined]> = [
+    ["principal", {}, "1"],
+    ["card", { papel: "paralela" }, undefined],
+    ["desligada", { config: { travaConversa: false } }, undefined],
+  ];
+  for (const [rotulo, v, esperado] of variacoes) {
+    const c = cenario("trava-" + rotulo);
+    const ctx = ctxDeTeste({
+      escolha: { provedor: "codex", auth: "assinatura", modelo: "" },
+      cwd: c.ws,
+      pastaDeHooks: pastaTemporaria("ph"),
+      pastaDeEstado: c.estado,
+      raizDoPlugin: c.plugin,
+      papel: v.papel ?? "principal",
+      env: { CODEX_HOME: c.home, HOME: c.raiz, PATH: c.bin, DGCLAW_WORKSPACE: c.ws, DGCLAW_TRAVA_CONVERSA: "1" },
+      config: { name: "x", cwd: c.ws, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions", ...(v.config ?? {}) },
+    } as never);
+    await motorCodex.preparar(ctx);
+    assert.equal(ctx.env.DGCLAW_TRAVA_CONVERSA, esperado, rotulo);
+    const arqHooks = path.join(c.home, "hooks.json");
+    if (rotulo === "desligada") {
+      assert.equal(fs.existsSync(arqHooks) && lerTexto(arqHooks).includes("trava-conversa.mjs"), false, "travaConversa:false: o hook não entra");
+      assert.equal(fs.existsSync(path.join(ctx.pastaDeHooks, "trava-conversa.mjs")), false);
+      continue;
+    }
+    const hj = JSON.parse(lerTexto(arqHooks));
+    assert.equal(hj.hooks.PreToolUse.length, 1, `${rotulo}: o hook está no hooks.json do agente (vale para todas as sessões)`);
+    assert.match(lerTexto(path.join(c.home, "config.toml")), /pre_tool_use:0:0/, `${rotulo}: com confiança`);
+    assert.ok(fs.existsSync(path.join(ctx.pastaDeHooks, "trava-conversa.mjs")));
+  }
+});

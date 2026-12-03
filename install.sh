@@ -1675,8 +1675,15 @@ configurar_admin() {
     # A secao "Onde voce esta e o que voce consegue fazer" do Admin vai num arquivo proprio, que o
     # runner injeta como system prompt (identidadeArquivo; Claude e Codex). Fica fora do CLAUDE.md
     # e do AGENTS.md de proposito: esses o dono pode personalizar, e este e regravado sempre.
+    # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
-        executar install -m 644 "$SCRIPT_DIR/templates/ambiente/admin.md" "$DG_ADMIN/.plataforma/ambiente.md"
+        if fonte_tem templates/ambiente/topo-admin.md; then
+            cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" \
+                | escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644
+        else
+            aviso "templates/ambiente/topo-admin.md nao existe neste repositorio; o Admin vai subir sem a regra numero 1 (responder primeiro e ficar livre). Rode ./install.sh de novo quando ele chegar."
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$SCRIPT_DIR/templates/ambiente/admin.md"
+        fi
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi

@@ -4,6 +4,7 @@ import type { Sessao } from "../sessao.js";
 import { randomBytes } from "node:crypto";
 import { HOOK_HANDLER_SOURCE } from "../hook-handler-source.js";
 import { log } from "../logger.js";
+import { TRAVA_CONVERSA_SOURCE } from "../trava-conversa-source.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
@@ -205,6 +206,25 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         );
       }
     }
+    // A trava da conversa (PreToolUse, só Claude e só a sessão principal): nega o comando em primeiro plano
+    // que deixaria a mensagem do dono na fila. Cards e paralelas não a recebem. `travaConversa: false` no
+    // descritor a desliga. Falha ao gravar o arquivo tira só a trava.
+    const preToolUse = para("PreToolUse");
+    if (s.motor.provedor === "claude" && s.papel === "principal" && cfg.travaConversa !== false) {
+      const travaConversa = path.join(dir, "trava-conversa.mjs");
+      try {
+        const atualConversa = fs.existsSync(travaConversa) ? fs.readFileSync(travaConversa, "utf8") : "";
+        if (atualConversa !== TRAVA_CONVERSA_SOURCE) fs.writeFileSync(travaConversa, TRAVA_CONVERSA_SOURCE, "utf8");
+        preToolUse.push({ matcher: "Bash|Agent|Task", hooks: [{ type: "command", command: `"${process.execPath}" "${travaConversa}"`, timeout: 5 } as HookCmd] });
+      } catch (err) {
+        log.erro(
+          s.a("hook"),
+          `não consegui preparar ${travaConversa}: ${err instanceof Error ? err.message : err}`,
+          `o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. ` +
+            `Conferir se esse caminho é um arquivo gravável e reiniciar o agente`,
+        );
+      }
+    }
     for (const extra of cfg.stopHooks ?? []) {
       if (typeof extra === "string" && extra.trim()) {
         stop.push({ type: "command", command: extra.trim() });
@@ -235,7 +255,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       hooks: {
         SessionStart: para("SessionStart"),
         UserPromptSubmit: prompt,
-        PreToolUse: para("PreToolUse"),
+        PreToolUse: preToolUse,
         Notification: para("Notification", "permission_prompt"),
         // Só a ferramenta de pergunta: a resposta da pessoa é o que tira o agente de waiting_input.
         PostToolUse: para("PostToolUse", "AskUserQuestion"),

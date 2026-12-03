@@ -1,0 +1,187 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { TRAVA_CONVERSA_SOURCE } from "./trava-conversa-source.js";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trava-conversa-"));
+const script = path.join(dir, "trava-conversa.mjs");
+fs.writeFileSync(script, TRAVA_CONVERSA_SOURCE, "utf8");
+const log = path.join(dir, "trava-conversa.log");
+test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+interface Saida { status: number | null; stdout: string }
+
+function rodar(entrada: string, args: string[] = [], env: Record<string, string> = {}): Saida {
+  const r = spawnSync(process.execPath, [script, ...args], { input: entrada, encoding: "utf8", timeout: 8000, env: { ...process.env, DGCLAW_TRAVA_CONVERSA: "", ...env } });
+  return { status: r.status, stdout: r.stdout };
+}
+function evento(tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s1", tool_name: tool, tool_input: input, ...extra });
+}
+const bash = (command: string, extra: Record<string, unknown> = {}) => evento("Bash", { command, ...extra });
+function negou(s: Saida): string | null {
+  assert.equal(s.status, 0, "o hook sempre sai com 0");
+  if (!s.stdout.trim()) return null;
+  const j = JSON.parse(s.stdout);
+  assert.equal(j.hookSpecificOutput.hookEventName, "PreToolUse");
+  assert.equal(j.hookSpecificOutput.permissionDecision, "deny");
+  return j.hookSpecificOutput.permissionDecisionReason as string;
+}
+
+const NEGADOS: Array<[string, string, Record<string, unknown>?]> = [
+  ["timeout acima de 60 s", "make", { timeout: 120000 }],
+  ["sleep de 30 s", "sleep 30"],
+  ["dois sleeps que somam 20 s", "sleep 10; echo x; sleep 10"],
+  ["sleep em minutos", "sleep 1m"],
+  ["laço while com sleep", "while ! test -f /tmp/x; do sleep 2; done"],
+  ["laço until com sleep", "until curl -s localhost:1; do sleep 1; done"],
+  ["laço for com sleep", "for i in 1 2 3; do sleep 1; done"],
+  ["tail -f", "tail -f /var/log/dgclaw/x.log"],
+  ["tail -n 5 -F", "tail -n 5 -F /tmp/x"],
+  ["journalctl -fu", "journalctl -fu dgclaw-web"],
+  ["journalctl --follow", "journalctl -u dgclaw-admin --follow"],
+  ["watch", "watch -n 2 dgclaw status"],
+  ["dgclaw-card esperar", "dgclaw-card esperar c_123"],
+  ["dgclaw imagem construir", "sudo dgclaw imagem construir"],
+  ["dgclaw atualizar puro", "sudo dgclaw atualizar --ok-do-dono"],
+  ["apt-get install", "apt-get install -y ffmpeg"],
+  ["apt upgrade", "sudo apt upgrade"],
+  ["npm ci", "cd /tmp/x && npm ci"],
+  ["npm install", "npm install"],
+  ["npm run build", "npm run build"],
+  ["npm com --prefix", "npm --prefix runner ci"],
+  ["docker build", "docker build -t x ."],
+  ["podman build", "sudo podman build -t x ."],
+  ["install.sh", "sudo ./install.sh --usuario ana"],
+  ["bash install.sh", "bash /root/DG-Claw/install.sh"],
+];
+
+for (const [nome, cmd, extra] of NEGADOS) {
+  test(`nega: ${nome}`, () => {
+    const motivo = negou(rodar(bash(cmd, extra)));
+    assert.ok(motivo, `deveria negar: ${cmd}`);
+    assert.match(motivo, /[a-z]/);
+  });
+}
+
+const PERMITIDOS: Array<[string, string, Record<string, unknown>?]> = [
+  ["comando simples", "ls -la /tmp"],
+  ["sleep curto", "sleep 5"],
+  ["timeout de 60 s", "make", { timeout: 60000 }],
+  ["tail sem -f", "tail -n 50 /var/log/x.log"],
+  ["journalctl -n", "journalctl -u dgclaw-admin -n 50 --no-pager"],
+  ["dgclaw atualizar --segundo-plano", "sudo dgclaw atualizar --ok-do-dono --segundo-plano"],
+  ["dgclaw atualizar --simular", "sudo dgclaw atualizar --simular"],
+  ["dgclaw atualizar --checar", "sudo dgclaw atualizar --checar"],
+  ["dgclaw --ensaio atualizar", "dgclaw --ensaio atualizar"],
+  ["dgclaw status", "dgclaw status"],
+  ["dgclaw-card abrir", "dgclaw-card abrir --titulo x --monitor"],
+  ["install.sh --ensaio", "./install.sh --ensaio"],
+  ["ler o install.sh", "cat install.sh | head"],
+  ["npm test", "npm test"],
+  ["npm view", "npm view lodash version"],
+  ["sleep dentro de aspas", "echo 'sleep 60'"],
+  ["laço dentro de aspas", 'grep -n "while true; do sleep 5; done" x.sh'],
+  ["sleep em heredoc", "cat > /tmp/x.sh <<'EOF'\nwhile true; do sleep 30; done\nEOF\nchmod +x /tmp/x.sh"],
+  ["tail -f em comentário", "ls # tail -f x"],
+  ["apt list", "apt list --installed"],
+  ["docker ps", "docker ps"],
+  ["dgclaw-card esperar em aspas", "echo \"dgclaw-card esperar\""],
+];
+for (const [nome, cmd, extra] of PERMITIDOS) {
+  test(`permite: ${nome}`, () => {
+    assert.equal(negou(rodar(bash(cmd, extra))), null, `não deveria negar: ${cmd}`);
+  });
+}
+
+test("run_in_background=true libera o que só demora", () => {
+  for (const cmd of ["sleep 120", "npm ci", "apt-get install -y x", "dgclaw-card esperar c_1", "docker build .", "while true; do sleep 5; done"]) {
+    assert.equal(negou(rodar(bash(cmd, { run_in_background: true, timeout: 600000 }))), null, cmd);
+  }
+});
+
+test("run_in_background=true NÃO libera dgclaw atualizar nem o install.sh do DG Claw (morrem com o reinício)", () => {
+  for (const cmd of ["sudo dgclaw atualizar --ok-do-dono", "cd /opt/dgclaw/app && ./install.sh", "bash /root/DG-Claw/install.sh", "sudo /root/dg-claw/install.sh --usuario ana"]) {
+    const m = negou(rodar(bash(cmd, { run_in_background: true })));
+    assert.ok(m, cmd);
+    assert.match(m, /--segundo-plano/);
+  }
+  // o cwd do evento também identifica o DG Claw
+  const m = negou(rodar(bash("./install.sh", { run_in_background: true }).replace("{", '{"cwd":"/opt/dgclaw/admin",')));
+  assert.ok(m, "install.sh com cwd do DG Claw");
+  assert.match(m, /--segundo-plano/);
+});
+
+test("install.sh de projeto de terceiro: negado em primeiro plano (motivo comum), liberado em segundo plano", () => {
+  for (const cmd of ["cd /tmp/projeto-x && ./install.sh", "sudo ./install.sh --usuario ana"]) {
+    const m = negou(rodar(bash(cmd)));
+    assert.ok(m, `primeiro plano: ${cmd}`);
+    assert.match(m, /run_in_background=true/);
+    assert.doesNotMatch(m, /reinicia você/);
+    assert.equal(negou(rodar(bash(cmd, { run_in_background: true }))), null, `segundo plano: ${cmd}`);
+  }
+});
+
+test("o motivo diz como refazer em segundo plano", () => {
+  assert.match(negou(rodar(bash("sleep 40"))) ?? "", /run_in_background=true/);
+  assert.match(negou(rodar(bash("dgclaw-card esperar c1"))) ?? "", /--monitor/);
+});
+
+test("Agent e Task: nega run_in_background=false explícito, libera o resto", () => {
+  for (const t of ["Agent", "Task"]) {
+    assert.ok(negou(rodar(evento(t, { description: "x", prompt: "y", run_in_background: false }))), t);
+    assert.equal(negou(rodar(evento(t, { description: "x", prompt: "y", run_in_background: true }))), null, t);
+    assert.equal(negou(rodar(evento(t, { description: "x", prompt: "y" }))), null, t);
+  }
+});
+
+test("evento de subagente (agent_id) passa mesmo com comando que seria negado", () => {
+  assert.equal(negou(rodar(bash("sleep 120", { }) .replace("{", '{"agent_id":"a1",'))), null);
+  assert.equal(negou(rodar(evento("Agent", { run_in_background: false }, { agent_id: "a1" }))), null);
+});
+
+test("outras ferramentas passam", () => {
+  assert.equal(negou(rodar(evento("Read", { file_path: "/tmp/x" }))), null);
+  assert.equal(negou(rodar(evento("mcp__dgchat__reply", { texto: "sleep 90" }))), null);
+});
+
+test("falha aberta: stdin vazio, lixo, JSON sem campos, comando que não é texto", () => {
+  assert.equal(negou(rodar("")), null);
+  assert.equal(negou(rodar("não é json {{{")), null);
+  assert.equal(negou(rodar("[]")), null);
+  assert.equal(negou(rodar("{}")), null);
+  assert.equal(negou(rodar(evento("Bash", { command: 42 }))), null);
+  assert.equal(negou(rodar(evento("Bash", {}))), null);
+  assert.equal(negou(rodar(JSON.stringify({ tool_name: "Bash", tool_input: null }))), null);
+});
+
+test("--motor codex: ignora run_in_background, timeout e Agent; nega o que prende por si", () => {
+  const r = (e: string) => rodar(e, ["--motor", "codex"], { DGCLAW_TRAVA_CONVERSA: "1" });
+  assert.doesNotMatch(negou(r(bash("sleep 30"))) ?? "", /run_in_background/, "no Codex não existe run_in_background");
+  assert.ok(negou(r(bash("while true; do sleep 5; done"))));
+  assert.ok(negou(r(bash("sleep 30"))));
+  assert.ok(negou(r(bash("tail -f x"))));
+  assert.ok(negou(r(bash("dgclaw-card esperar c1"))));
+  assert.ok(negou(r(bash("sudo dgclaw atualizar"))));
+  assert.equal(negou(r(bash("sudo dgclaw atualizar --segundo-plano"))), null);
+  assert.equal(negou(r(bash("make", { timeout: 300000 }))), null);
+  assert.equal(negou(r(evento("Agent", { run_in_background: false }))), null);
+});
+
+test("--motor codex: sem DGCLAW_TRAVA_CONVERSA=1 (card, ou trava desligada) o hook não age", () => {
+  assert.equal(negou(rodar(bash("sleep 90"), ["--motor", "codex"])), null);
+  assert.equal(negou(rodar(bash("sleep 90"), ["--motor", "codex"], { DGCLAW_TRAVA_CONVERSA: "0" })), null);
+});
+
+test("o log anota a negativa sem o texto do comando", () => {
+  const segredo = "SEGREDO-NAO-VAZA-123";
+  negou(rodar(bash(`sleep 90 # ${segredo}`)));
+  negou(rodar(bash(`API=${segredo} tail -f /tmp/x`)));
+  const texto = fs.readFileSync(log, "utf8");
+  assert.match(texto, /negou \| regra=sleep ferramenta=Bash/);
+  assert.match(texto, /regra=seguir-log/);
+  assert.ok(!texto.includes(segredo), "o log não pode ter o comando");
+});
