@@ -318,6 +318,7 @@ function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
     caminhosDoSistema.claudeManagedSettings,
     ...gerenciados.arquivos,
     path.join(configDirDoClaude(ctx), "settings.json"),
+    path.join(configDirDoClaude(ctx), "remote-settings.json"), // política da organização, guardada pelo CLI
     // o Claude acha os settings do projeto na pasta e em cada ancestral
     ...pastaEAncestrais(ctx.cwd).flatMap((d) => [path.join(d, ".claude", "settings.json"), path.join(d, ".claude", "settings.local.json")]),
   ];
