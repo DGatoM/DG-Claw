@@ -379,8 +379,9 @@ recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compa
 - **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 70000 a 1000000; o CLI do Claude tem piso de 100000 na janela). Valor inválido volta ao
   padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner (e, depois de reiniciar a sessão, libera o `/autocompact` interativo do Claude, que a variável bloqueia).
 
-**Limites conhecidos:** os `settings` do projeto são procurados no cwd e em cada pasta ancestral; um worktree git cujos
-settings ficam no checkout principal (fora dessas pastas) não é visto. Nesse caso use `DGCLAW_AUTO_COMPACTACAO_TOKENS=off`.
+**Limites conhecidos:** os `settings` do projeto são procurados no cwd e nos ancestrais até a raiz do projeto Git (fora de um projeto Git, só no cwd); um worktree git cujos
+settings ficam no checkout principal (fora dessas pastas) não é visto. Nesse caso use `DGCLAW_AUTO_COMPACTACAO_TOKENS=off`. A política remota
+de uma organização só conta depois que o CLI a guarda em `remote-settings.json`.
 Valor de `autoCompactWindow` em qualquer nível dos settings (inclusive `modelSettings.<modelo>`) e `--autocompact` no
 `extraArgs` também contam como escolha do dono.
 

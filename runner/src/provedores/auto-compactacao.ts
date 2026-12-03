@@ -97,19 +97,22 @@ export function lerArquivoDoDono(arquivo: string): LeituraDoDono {
   }
 }
 
-/** A pasta (com os links resolvidos) e cada ancestral dela, de baixo para cima, até a raiz. */
+/** A pasta (com os links resolvidos) e os ancestrais dela até a raiz do projeto Git (a primeira com `.git`).
+ *  Fora de um projeto Git, só a própria pasta: acima dela pode haver uma pasta de outra pessoa (o /tmp, por exemplo). */
 export function pastaEAncestrais(pasta: string): string[] {
-  const achadas: string[] = [];
   let atual = path.resolve(pasta);
   try {
     atual = fs.realpathSync(atual);
   } catch {
     // pasta ausente: o spawn recusa adiante com o motivo; aqui basta o caminho escrito
   }
+  const inicio = atual;
+  const achadas: string[] = [];
   for (;;) {
     achadas.push(atual);
+    if (fs.existsSync(path.join(atual, ".git"))) return achadas;
     const pai = path.dirname(atual);
-    if (pai === atual) return achadas;
+    if (pai === atual) return [inicio];
     atual = pai;
   }
 }

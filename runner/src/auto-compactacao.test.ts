@@ -107,6 +107,7 @@ test("Claude: autoCompactWindow ou autoCompactEnabled=false do dono, em qualquer
   for (const [nome, onde, texto] of casos) {
     const cwd = path.join(pastaTemporaria("cwd-ac"), "projeto", "sub");
     fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(path.join(path.dirname(cwd), ".git"));
     const ctx = ctxClaude({}, cwd);
     escrever(onde(ctx.env.CLAUDE_CONFIG_DIR, cwd), texto);
     await motorClaude.preparar(ctx);
@@ -205,6 +206,7 @@ test("Codex: o .codex/config.toml do projeto, de uma pasta ancestral ou do siste
   const cwd = path.join(raiz, "projeto", "sub");
   fs.mkdirSync(cwd, { recursive: true });
   fs.mkdirSync(path.join(raiz, ".codex"));
+  fs.mkdirSync(path.join(raiz, ".git"));
   fs.writeFileSync(path.join(raiz, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
   const ctx = ctxDeTeste({
     escolha: { provedor: "codex", auth: "assinatura", modelo: "" },
@@ -337,7 +339,9 @@ test("pastaEAncestrais resolve links: a raiz real do projeto entra na conferênc
   const raiz = fs.realpathSync(pastaTemporaria("real-ac"));
   fs.mkdirSync(path.join(raiz, "cliente", "app"), { recursive: true });
   fs.symlinkSync(path.join(raiz, "cliente", "app"), path.join(raiz, "atual"));
-  assert.ok(pastaEAncestrais(path.join(raiz, "atual")).includes(path.join(raiz, "cliente")));
+  fs.mkdirSync(path.join(raiz, "cliente", ".git"));
+  assert.deepEqual(pastaEAncestrais(path.join(raiz, "atual")), [path.join(raiz, "cliente", "app"), path.join(raiz, "cliente")]);
+  assert.deepEqual(pastaEAncestrais(raiz), [raiz], "fora de um projeto Git, só a própria pasta");
 });
 
 test("Codex: chave entre aspas com escape conta como escolha do dono", () => {
