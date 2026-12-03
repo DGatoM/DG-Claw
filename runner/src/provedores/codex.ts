@@ -16,7 +16,7 @@ import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
 import { instalarHooksNoCodex } from "./codex-hooks.js";
-import { argsDoCodex, caminhosDoSistema, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
+import { argsDoCodex, caminhosDoSistema, lerArquivoDoDono, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";

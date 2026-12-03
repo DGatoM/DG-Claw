@@ -8,7 +8,7 @@ import {
 } from "./apoio-teste.js";
 
 // O ambiente do desenvolvedor não pode mudar o resultado: sem compactação herdada.
-for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
+for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
 
 const amb = prepararAmbiente("sessao-claude");
 const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");

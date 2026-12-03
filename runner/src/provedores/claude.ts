@@ -288,20 +288,20 @@ function temJanelaDoDono(o: unknown, nivel = 0): boolean {
   return false;
 }
 
-/** No Claude Code a variável de ambiente vence a chave `autoCompactWindow` dos settings. Por isso, antes de
- *  defini-la, o runner confere se o dono já escolheu a janela (ou desligou a compactação) em algum arquivo.
- *  Devolve o motivo para não ajustar, ou null. Arquivo que existe e não pôde ser lido também é motivo. */
 /** O bloco `env` dos settings define a janela ou a porcentagem de compactação? */
 function envDosSettingsTemCompactacao(o: Record<string, unknown>): boolean {
   const e = o.env;
   if (!e || typeof e !== "object" || Array.isArray(e)) return false;
   const env = e as Record<string, unknown>;
-  return ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"].some((k) => {
+  return ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].some((k) => {
     const v = env[k];
-    return v !== undefined && v !== null && String(v).trim() !== "";
+    return v !== undefined && v !== null && (typeof v !== "string" || v.trim() !== "");
   });
 }
 
+/** No Claude Code a variável de ambiente vence a chave `autoCompactWindow` dos settings. Por isso, antes de
+ *  defini-la, o runner confere se o dono já escolheu a janela (ou desligou a compactação) em algum arquivo.
+ *  Devolve o motivo para não ajustar, ou null. Arquivo que existe e não pôde ser lido também é motivo. */
 function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
   // As configurações gerenciadas do sistema (arquivo e pasta .d, em ordem) valem como escolha do dono.
   const gerenciados = jsonsDaPasta(caminhosDoSistema.claudeManagedSettingsD);
