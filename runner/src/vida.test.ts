@@ -167,10 +167,10 @@ const turnoAberto = (m: Montada): string | null => (fs.existsSync(m.arquivoVida)
 // Texto do recado e leitura do DGCLAW_AUTO_RECOVERY
 // ---------------------------------------------------------------------------------------------------------------------
 
-test("recado de retomada: uma linha, envelope da plataforma, menos de 800 caracteres e sem travessão", () => {
+test("recado de retomada: uma linha, envelope da plataforma, menos de 900 caracteres e sem travessão", () => {
   for (const esperando of [false, true]) {
     const t = recadoDeRetomada(esperando);
-    assert.ok(t.length < 800, `tem ${t.length} caracteres`);
+    assert.ok(t.length < 900, `tem ${t.length} caracteres`);
     assert.equal(t.includes("\n"), false);
     assert.ok(t.startsWith('<plataforma recado="retomada">') && t.endsWith("</plataforma>"));
     assert.equal(/[—–]/.test(t), false);
@@ -206,28 +206,41 @@ test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última v
   }
 });
 
-test("DGCLAW_AUTO_RECOVERY com expansão (`${...:-on}`): vale o ambiente, depois o config de base que o config.sh carrega, e por fim o default on", () => {
+test("DGCLAW_AUTO_RECOVERY: o ambiente definido vence; senão a última atribuição do config.sh; `${X:-V}` vale o herdado ou V; outra expansão vale off; a base é lida em UM nível", () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-base-"));
   try {
     fs.mkdirSync(path.join(cwd, ".dgclaw"));
     const cfg = path.join(cwd, ".dgclaw", "config.sh");
     const base = path.join(cwd, "base.sh");
-    const doTemplate = (b: string): string => `source "${b}"\nexport DGCLAW_SLUG="x"\nexport DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-on}"\n`;
+    const doTemplate = (b: string, padrao = "on"): string => `source "${b}"\nexport DGCLAW_SLUG="x"\nexport DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-${padrao}}"\n`;
     fs.writeFileSync(cfg, doTemplate(base));
-    // 1) base com off e nada no ambiente: o valor efetivo é off.
+    // 1) base off e nada no ambiente: vale o herdado.
     fs.writeFileSync(base, "export DGCLAW_AUTO_RECOVERY=off\n");
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "a base manda off");
-    // 2) a mesma base, mas o ambiente do processo diz on: o ambiente vale (é o `:-` do template).
+    // 2) o ambiente definido vence a base, nos dois sentidos.
     process.env.DGCLAW_AUTO_RECOVERY = "on";
-    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "o ambiente vence a base");
-    delete process.env.DGCLAW_AUTO_RECOVERY;
-    // 3) base sem a variável: o default do template é on.
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "ambiente on vence a base off");
+    process.env.DGCLAW_AUTO_RECOVERY = "off";
     fs.writeFileSync(base, "export OUTRA=1\n");
-    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "sem valor em lugar nenhum vale on");
-    // Base ilegível (existe e não abre como arquivo regular): na dúvida, off.
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "ambiente off vence");
+    delete process.env.DGCLAW_AUTO_RECOVERY;
+    // 3) sem valor na base: vale o V do `${X:-V}`.
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "default on");
+    fs.writeFileSync(cfg, doTemplate(base, "off"));
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o V do padrão vale, também off");
+    // 4) expansão que não sei avaliar: off. Base ilegível: off.
+    fs.writeFileSync(cfg, 'export DGCLAW_AUTO_RECOVERY="$(cat /x)"\n');
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true);
+    fs.writeFileSync(cfg, doTemplate(base));
     fs.rmSync(base);
     fs.mkdirSync(base);
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "base que existe e não dá para ler vale off");
+    // 5) um nível só: o `source` dentro da base não é seguido.
+    fs.rmSync(base, { recursive: true });
+    const outra = path.join(cwd, "outra.sh");
+    fs.writeFileSync(outra, "export DGCLAW_AUTO_RECOVERY=off\n");
+    fs.writeFileSync(base, `source "${outra}"\n`);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "sem recursão");
   } finally {
     delete process.env.DGCLAW_AUTO_RECOVERY;
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -574,7 +587,7 @@ test("NÃO é travamento: runner atrasado (o laço da vida chegou tarde) zera a 
 // Retomada
 // ---------------------------------------------------------------------------------------------------------------------
 
-test("retomada: queda no meio de um trabalho deixa UM recado (uma linha, envelope, menos de 800 caracteres)", async () => {
+test("retomada: queda no meio de um trabalho deixa UM recado (uma linha, envelope, menos de 900 caracteres)", async () => {
   const antes = recados().length;
   const m = await subirClaude();
   await trabalhar(m);
@@ -582,7 +595,7 @@ test("retomada: queda no meio de um trabalho deixa UM recado (uma linha, envelop
   matar(m, "SIGKILL");
   await esperarAte(() => recados().length === antes + 1, 20_000, "o recado chegar ao CLI");
   const t = recados().at(-1)!;
-  assert.ok(t.length < 800 && !t.includes("\n"));
+  assert.ok(t.length < 900 && !t.includes("\n"));
   assert.equal(t.includes("esperava uma decisão"), false);
   await dormir(1_500);
   assert.equal(recados().length, antes + 1, "uma vez só");
@@ -1120,22 +1133,6 @@ test("diálogo de bypass recusado (o CLI sai com código 1): é parada pedida, n
   encerrar(m);
 });
 
-test("reserva do recado não gravada: o recado não entra na fila", async () => {
-  const antes = recados().length;
-  const id = `vida-reserva-falha-${Date.now()}`;
-  // vida.json é uma PASTA: a gravação (rename) falha sempre.
-  fs.mkdirSync(path.join(amb.estado, id, "vida.json"), { recursive: true });
-  const m = await subirClaude({}, { idFixo: id });
-  await trabalhar(m);
-  matar(m, "SIGKILL");
-  await esperarAte(() => entradasDe(m).length === 2, 10_000, "o reinício");
-  await esperarAte(() => m.s.estado.status === "idle", 8_000);
-  await dormir(7_500);
-  assert.equal(m.s.pendentesDaFila().some(eRecado), false);
-  assert.equal(recados().length, antes, "sem reserva gravada não há recado");
-  encerrar(m);
-});
-
 test("troca de conta: pararEEsperar sem PTY invalida a geração (a subida em curso não cria um PTY com a escolha antiga)", async () => {
   const m = await montar("claude");
   const g = m.s.geracao;
@@ -1207,6 +1204,41 @@ test("Codex: uma segunda ferramenta no meio não desfaz a pergunta aberta (por c
   m.hook("PostToolUse", { toolUseId: "q1" });
   assert.equal(lerArquivo(m).esperandoPessoa, false);
   encerrar(m);
+});
+
+test("contador de reinícios que não grava: não sobe outro processo e desiste com a causa", async () => {
+  const id = `vida-contador-${Date.now()}`;
+  fs.mkdirSync(path.join(amb.estado, id, "vida.json"), { recursive: true });
+  const m = await subirClaude({}, { idFixo: id });
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 10_000, "desistir sem o contador gravado");
+  await dormir(1_500);
+  assert.equal(entradasDe(m).length, 1, "nenhum segundo spawn");
+  encerrar(m);
+});
+
+test("boot: o recado que voltou do disco sai da fila mesmo assim, e com DGCLAW_AUTO_RECOVERY=off a vida não deixa outro", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const sid = m.s.estado.sessionId!;
+  const soltar = segurarDigitacao(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado na fila");
+  const vidaJson = lerArquivo(m);
+  encerrar(m);
+  soltar();
+  // O dono desligou a recuperação entre a queda do runner e o boot.
+  fs.mkdirSync(path.join(amb.raiz, `casa-${m.id}`, ".dgclaw"), { recursive: true });
+  fs.writeFileSync(path.join(amb.raiz, `casa-${m.id}`, ".dgclaw", "config.sh"), "DGCLAW_AUTO_RECOVERY=off\n");
+  const m2 = await montar("claude", {}, { idFixo: m.id, sessionId: sid, vidaJson });
+  assert.equal(m2.s.pendentesDaFila().some(eRecado), false, "o recado do disco foi tirado da fila no boot");
+  await m2.s.subir("retomar");
+  await esperarAte(() => m2.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes, "off: nada é reinjetado");
+  encerrar(m2);
+  fs.rmSync(path.join(amb.raiz, `casa-${m.id}`, ".dgclaw", "config.sh"), { force: true });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

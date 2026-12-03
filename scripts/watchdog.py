@@ -727,6 +727,13 @@ def rodada() -> str:
             gravar_saude(logs_dir, diag, verdict_vida, now)
             log(f"vida do runner -> {verdict_vida}")
             return verdict_vida
+        if not alive and _runner_cuida_da_vida(card):
+            # ANTES de qualquer ramo que reinicie (inclusive o da saude): runner novo com a sessao parada ou caida cuida da
+            # propria sessao, e uma parada pedida fica parada. Reiniciar o servico poderia derrubar um PTY recem-acordado.
+            verdict = "o runner cuida da propria sessao (vida publicada), so observei"
+            gravar_saude(logs_dir, diag, verdict, now)
+            log(f"sessao '{name}' sem terminal vivo, mas o runner publica a vida -> {verdict}")
+            return verdict
     tratado, verdict = cuidar_da_saude(diag, ctx)
     gravar_saude(logs_dir, diag, verdict or "nenhuma (seguiu para as checagens de vida)", now)
     if tratado:
@@ -734,13 +741,6 @@ def rodada() -> str:
         return verdict
 
     # ── 1) LIVENESS ──
-    if not alive and bunker and _runner_cuida_da_vida(card):
-        # Runner novo: quem reinicia a sessao e o runner, e uma sessao parada a pedido (botao, API, login) fica parada.
-        # Reiniciar o servico aqui poderia derrubar um PTY que o runner acabou de acordar.
-        verdict = "o runner cuida da propria sessao (vida publicada), so observei"
-        gravar_saude(logs_dir, diag, verdict, now)
-        log(f"sessao '{name}' sem terminal vivo, mas o runner publica a vida -> {verdict}")
-        return verdict
     if not alive:
         if not enabled:
             # Dono desligou o bot de proposito (service disabled) -> respeitamos: no-op gracioso.

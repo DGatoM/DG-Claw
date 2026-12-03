@@ -99,6 +99,46 @@ class VidaNoWatchdog(unittest.TestCase):
         self.assertFalse(wd._runner_cuida_da_vida({"status": "stopped"}), "runner antigo: sem a chave")
         self.assertFalse(wd._runner_cuida_da_vida(None), "sem card (servico fora do ar)")
 
+    def _rodada(self, card, diag):
+        """A rodada completa do watchdog com tudo de fora simulado; qualquer tentativa de reiniciar falha o teste."""
+        with tempfile.TemporaryDirectory() as d:
+            logs = Path(d) / "logs"
+            proibido = AssertionError("nenhum reinicio pode acontecer")
+            alvos = {n: mock.patch.object(wd, n, side_effect=proibido) for n in ("do_restart", "attempt_restart")}
+            alvos.update({
+                "ws": mock.patch.object(wd, "resolve_workspace", return_value=Path(d)),
+                "slug": mock.patch.object(wd, "resolve_slug", return_value="ag"),
+                "svc": mock.patch.object(wd, "resolve_service", return_value="dgclaw-ag"),
+                "sess": mock.patch.object(wd, "resolve_session_dir", return_value=Path(d)),
+                "logs": mock.patch.object(wd, "resolve_logs_dir", return_value=logs),
+                "en": mock.patch.object(wd, "service_is_enabled", return_value=True),
+                "nome": mock.patch.object(wd.inject, "channel_name", return_value="ag"),
+                "modo": mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"),
+                "card": mock.patch.object(wd.inject, "_bunker_estado", return_value=card),
+                "diag": mock.patch.object(wd.saude_sessao, "diagnosticar", return_value=(diag, {})),
+                "pulso": mock.patch.object(wd, "pulso_write"),
+                "marca": mock.patch.object(wd.reinicio, "ler_marca", return_value=None),
+                "notif": mock.patch.object(wd, "notify_owner", return_value=True),
+            })
+            for n in ("reiniciar_seguro", "reiniciar_normal"):
+                if hasattr(wd.reinicio, n):
+                    alvos["r_" + n] = mock.patch.object(wd.reinicio, n, side_effect=proibido)
+            ativos = [m.start() for m in alvos.values()]
+            try:
+                veredito = wd.rodada()
+            finally:
+                mock.patch.stopall()
+            return veredito, (logs / "saude.json").exists()
+
+    def test_rodada_completa_sessao_parada_com_runner_novo_nao_reinicia_nem_por_diagnostico_de_saude(self):
+        # resumable + vida null (parada pedida), com um diagnostico que antes levava a reiniciar.
+        for diag in ({"estado": "inativo", "tipo": "contexto_cheio", "frase": "x"},
+                     {"estado": "inativo", "tipo": "recusa", "frase": "x"},
+                     {"estado": "ativo", "tipo": "normal", "frase": "ok"}):
+            veredito, gravou = self._rodada({"status": "resumable", "vida": None}, diag)
+            self.assertIn("runner cuida", veredito)
+            self.assertTrue(gravou, "o saude.json foi gravado antes de voltar")
+
     def test_vida_em_andamento_e_so_esperando_reiniciando_congelado(self):
         self.assertTrue(wd._vida_em_andamento({"vida": _vida("esperando")}))
         self.assertFalse(wd._vida_em_andamento({"vida": _vida("desistiu")}))

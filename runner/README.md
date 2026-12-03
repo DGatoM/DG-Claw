@@ -496,8 +496,17 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   limite conhecido (é código da fila). `vida.json` guarda separadas a versão em memória e a última gravação confirmada, e o laço
   tenta gravar de novo a cada passada enquanto houver diferença; um cancelamento que não ficou gravado vai ao log. As perguntas
   pendentes do Codex são rastreadas por `call_id` (eventos `perguntaAberta` e `perguntaRespondida`) até o resultado do mesmo id
-  ou o fim do turno. `DGCLAW_AUTO_RECOVERY` lê o ambiente, depois o `config.sh` e o config de base que ele carrega com
-  `source "<caminho>"`; um valor com `$` (`${DGCLAW_AUTO_RECOVERY:-on}`) mantém o herdado, e sem valor em lugar nenhum vale `on`.
+  ou o fim do turno. `DGCLAW_AUTO_RECOVERY`, sem recursão: o ambiente definido e não vazio vence (`off` desliga, outro valor liga); senão a última
+  atribuição do `config.sh` (literal vale; `${X:-V}` mantém o valor herdado da base ou vale V; qualquer outra expansão com `$`
+  vale `off` com aviso). O config de base (`source "<caminho literal>"`) é lido em UM nível, e só para o herdado.
+  O recado só entra na fila com a sessão ociosa e a fila toda quieta (nada na fila, em voo, retido, sem recibo ou como comando de
+  barra); antes disso fica pendente (memória e o turno aberto em `vida.json`) e o laço e o idle tentam de novo. Limite: um item que
+  a fila já tirou para digitar não dá para cancelar daqui (precisa de um campo da fila). No boot, todo recado que voltou do disco
+  sai da fila (por id e pelo texto exato) e a vida decide do zero, com `off` e os limites valendo de novo; o Codex tem o fim do turno
+  (`task_complete`, `turn_aborted`) no rollout, mas o runner não o lê no boot antes de a sessão subir, então o recado manda o
+  agente conferir o histórico e não continuar se o trabalho terminou ou foi interrompido. O contador de reinícios só vale gravado:
+  se a gravação falha, o runner não sobe nem encerra processo e desiste com a causa; a regravação do laço loga no máximo um
+  erro por minuto. A parada explícita limpa o turno sempre, exceto os motivos internos (`MOTIVOS_INTERNOS` em `vida.ts`).
   O vigia só deixa de reiniciar quando `vida` não é null ou a sessão está `resumable` ou `stopped`; `errored` com `vida` null
   (preparo falhou, por exemplo) segue o comportamento antigo do vigia.
 - **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos

@@ -212,6 +212,7 @@ um recado da plataforma, no formato `<plataforma recado="retomada">`. Ele não f
 - Confira no histórico da conversa o que você estava fazendo. Se a pessoa escreveu algo depois, vale o mais novo.
 - ANTES de repetir qualquer ação com efeito fora (mandar mensagem ou e-mail, pagamento, publicação, apagar, atualizar ou reiniciar
   serviço), confira se ela já aconteceu. Na dúvida, pergunte. Repetir uma mensagem ou um pagamento custa mais que perguntar.
+- Se o histórico mostra que o trabalho terminou ou que a pessoa o interrompeu, não continue: só avise que voltou.
 - Avise {{DONO}} em uma frase, no canal onde ele pediu o trabalho e nunca a terceiros: que travou, voltou e vai seguir. Depois continue.
 - Se o recado disser que você esperava uma decisão da pessoa, refaça a pergunta a ela e não decida por ela.
 
