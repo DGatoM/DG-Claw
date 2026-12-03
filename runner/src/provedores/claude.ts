@@ -295,6 +295,7 @@ function envDosSettingsTemCompactacao(o: Record<string, unknown>): boolean {
   const env = e as Record<string, unknown>;
   return ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].some((k) => {
     const v = env[k];
+    if (k.startsWith("DISABLE_") && typeof v === "string") return variavelLigada(v);
     return v !== undefined && v !== null && (typeof v !== "string" || v.trim() !== "");
   });
 }
@@ -303,6 +304,10 @@ function envDosSettingsTemCompactacao(o: Record<string, unknown>): boolean {
  *  defini-la, o runner confere se o dono já escolheu a janela (ou desligou a compactação) em algum arquivo.
  *  Devolve o motivo para não ajustar, ou null. Arquivo que existe e não pôde ser lido também é motivo. */
 function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
+  // Nestes dois modos o CLI lê settings de outro lugar: em dúvida, o runner não ajusta.
+  const configDir = ctx.env.CLAUDE_CONFIG_DIR;
+  if (configDir && !path.isAbsolute(configDir)) return "CLAUDE_CONFIG_DIR relativo";
+  if (variavelLigada(ctx.env.CLAUDE_CODE_USE_COWORK_PLUGINS)) return "CLAUDE_CODE_USE_COWORK_PLUGINS ligada";
   // As configurações gerenciadas do sistema (arquivo e pasta .d, em ordem) valem como escolha do dono.
   const gerenciados = jsonsDaPasta(caminhosDoSistema.claudeManagedSettingsD);
   if (gerenciados.estado === "ilegivel") {
@@ -331,9 +336,9 @@ function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
   return null;
 }
 
-/** `--settings` ou `--autocompact` no extraArgs do descritor: o dono já passa a configuração por spawn, e o runner não a sobrepõe. */
+/** `--settings`, `--autocompact` ou `--project-config-root` no extraArgs do descritor: o dono já passa a configuração por spawn, e o runner não a sobrepõe. */
 function extraArgsTemSettings(ctx: CtxMotor): boolean {
-  return (ctx.config.extraArgs ?? []).some((a) => typeof a === "string" && ["--settings", "--autocompact"].some((f) => a === f || a.startsWith(`${f}=`)));
+  return (ctx.config.extraArgs ?? []).some((a) => typeof a === "string" && ["--settings", "--autocompact", "--project-config-root"].some((f) => a === f || a.startsWith(`${f}=`)));
 }
 
 /** A compactação nativa do Claude perto do teto do runner. A escolha do dono (janela própria ou
@@ -353,7 +358,7 @@ function aplicarAutoCompactacao(ctx: CtxMotor): void {
   const c = lerAutoCompactacao(ctx.env, area);
   if (!c.ligada) return;
   if (extraArgsTemSettings(ctx)) {
-    log.info(area, "compactação automática: o descritor passa --settings ou --autocompact no extraArgs; escolha do dono mantida, o runner não ajusta o gatilho");
+    log.info(area, "compactação automática: o descritor passa --settings, --autocompact ou --project-config-root no extraArgs; escolha do dono mantida, o runner não ajusta o gatilho");
     return;
   }
   const motivo = escolhaDoDonoNosArquivos(ctx, area);

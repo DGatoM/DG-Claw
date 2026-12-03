@@ -365,7 +365,7 @@ recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compa
   uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
   `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
   `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `.claude` no cwd e em cada pasta ancestral, e o `.local`), ou
-  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings` ou `--autocompact` no `extraArgs` do descritor, ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` no ambiente da sessão
+  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings`, `--autocompact` ou `--project-config-root` no `extraArgs` do descritor, ou `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` no ambiente da sessão
   (inclusive `envExtra`) ou no bloco `env` dos settings (que também conta com `CLAUDE_CODE_AUTO_COMPACT_WINDOW`).
   As configurações gerenciadas do sistema (`/etc/claude-code/managed-settings.json` e os `*.json` de `managed-settings.d`,
   até 50) também são lidas; pasta ilegível ou com mais de 50 arquivos faz o runner não ajustar. Um `"auto"` explícito em
@@ -377,7 +377,7 @@ recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compa
   já tem essa chave (qualquer linha que comece com ela, nua ou entre aspas), ou o `.codex/config.toml` do cwd ou de uma pasta ancestral, ou o `/etc/codex/config.toml`, vale a do
   dono; sem parser de TOML, na dúvida o runner não ajusta.
 - **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 70000 a 1000000; o CLI do Claude tem piso de 100000 na janela). Valor inválido volta ao
-  padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner.
+  padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner (e, depois de reiniciar a sessão, libera o `/autocompact` interativo do Claude, que a variável bloqueia).
 
 **Limites conhecidos:** os `settings` do projeto são procurados no cwd e em cada pasta ancestral; um worktree git cujos
 settings ficam no checkout principal (fora dessas pastas) não é visto. Nesse caso use `DGCLAW_AUTO_COMPACTACAO_TOKENS=off`.
