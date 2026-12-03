@@ -236,7 +236,7 @@ test('bloco: escape de HTML no título, no motivo e no erro; erro da API em verm
   assert.match(h, /&lt;img src=x&gt;/);
   const e = M.usoErroHtml('não consegui ler o uso (resposta 500)', 'causa "feia" <script>');
   assert.match(e, /ml-uso-rodape erro" title="causa &quot;feia&quot; &lt;script&gt;">não consegui ler o uso \(resposta 500\)/);
-  assert.doesNotMatch(e, /<script>/);
+  assert.doesNotMatch(e, /<script/i);
 });
 
 test('agente selecionado: duas contas Claude com semanais a 6 min, cada atualId mostra a medição do próprio agente', () => {
