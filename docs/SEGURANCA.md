@@ -139,10 +139,33 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   do iframe a origem é opaca: sem cookie do Web, sem `localStorage` e sem acesso à API do Web. Cada painel fica numa origem
   só dele, então o painel de um agente também não alcança o de outro. O iframe não pode navegar a página de cima
   (sem `allow-top-navigation`); para abrir uma página do Web ele pede à moldura, que só aceita um endereço da lista de páginas do menu.
-- **O painel fala com a própria API por um token no caminho**, `/pv/<token>/...`. O token é assinado (HMAC-SHA256, chave de
-  32 bytes em `painel-token.chave`, modo 600, na pasta de dados do Web) e leva o agente, um identificador da sessão que não
-  é o cookie nem um hash dele, e a validade (no máximo 12 horas e nunca mais que a sessão). O Web resolve a sessão de volta a
+- **O token no caminho abre só as páginas.** `/pv/<token>/...` é um token assinado (HMAC-SHA256, chave de
+  32 bytes em `painel-token.chave`, modo 600, na pasta de dados do Web) com tipo `u`: leva o agente, a instância do
+  container, um identificador da sessão que não é o cookie nem um hash dele, e a validade (no máximo 12 horas e nunca
+  mais que a sessão). Ele autoriza só `GET` e `HEAD` de página e de arquivo estático. O Web resolve a sessão de volta a
   cada pedido, então sair, trocar a senha, revogar um colaborador ou a sessão expirar derruba o token na hora. O token de um agente não abre outro.
+- **A API do painel pede uma segunda credencial, fora da URL.** `/pv/<token>/api/...` exige também o cabeçalho
+  `X-DGClaw-Painel`, um segredo do mesmo HMAC com tipo `a` (um tipo nunca serve no lugar do outro), amarrado ao mesmo agente,
+  instância e sessão, com vida de 5 minutos. A moldura o pede com o cookie, entrega à ponte do iframe por `postMessage` e o
+  renova a cada 4 minutos; a ponte o guarda só em memória e o acrescenta a cada `fetch` para a API. Sem ele, ou vencido,
+  a resposta é 401 com `codigo: painel_credencial`. O cabeçalho é proibido de chegar ao container (o Web o apaga antes de repassar) e entra no `Access-Control-Allow-Headers`.
+  Áudio e documentos que antes usavam o endereço direto agora são baixados por `fetch` e viram `blob:`. O WebSocket da Tela usa um
+  bilhete de uso único de 30 segundos, no parâmetro `dgbilhete` do websockify, consumido pelo Web e retirado antes de repassar; ele é amarrado ao agente, à instância,
+  à sessão e ao caminho, e o noVNC não reconecta sozinho (a aba da Tela reabre com bilhete novo). Um WebSocket aberto é revalidado pelo prazo do token de URL e pela sessão.
+- **Operações do servidor pedem confirmação do dono.** O que o Web faz em nome do painel (o cofre, o provedor e o login
+  do provedor, o aplicar do cofre que reinicia o runner), quando vem por `/pv/` com método que escreve, só passa com um
+  bilhete de confirmação de uso único e 60 segundos no cabeçalho `X-DGClaw-Confirmacao`, amarrado ao agente, à instância, à sessão, ao método e ao caminho. Sem ele a resposta é 428 com `codigo: confirmar` e o nome da operação, de uma lista fechada. A moldura, na origem do Web,
+  mostra um diálogo próprio (o texto é montado por ela com o nome do agente e a descrição da lista, nunca vem do iframe) e só no clique em Confirmar
+  pede o bilhete, por um pedido com cookie e `Origin` do próprio Web. O foco inicial fica em Cancelar e o Confirmar só habilita depois de 500 ms.
+- **Identidade verificável.** Sem instância nem `home_host` no registro, o Web usa a identidade do arquivo do segredo do proxy (dispositivo, inode e ctime);
+  sem nenhuma das duas ele não emite nem aceita token e diz o que fazer (`dgclaw atualizar`). O convite de colaborador não muda.
+- **Lista de permissão nas respostas.** Do painel passam só `content-type`, `content-length`, `content-encoding`,
+  `content-disposition`, `content-range`, `content-language`, `accept-ranges`, `etag`, `last-modified`, `vary` e `location` (só caminho relativo
+  na mesma base); `cache-control`, `expires` e `pragma` só em `/p/`. No upgrade de WebSocket passam só `upgrade`, `connection` e `sec-websocket-*`.
+  As rotas de provedor via `/pv/` leem o corpo com limite de 64 KiB.
+- **Navegação e uso.** O iframe só pede à moldura destinos de uma lista fechada (conversa, mesa, lembretes e as abas do painel do próprio agente), sem
+  endereço nem texto vindo dele. O cadeado (Face ID) não aceita mais aviso do iframe: a moldura consulta `navigator.userActivation.isActive`
+  enquanto o iframe tem o foco e avisa o uso por `window.DGTrava`.
 - **Nenhum cookie vai ao painel isolado**, e o painel isolado não usa cookie nenhum. Ele recebe o cabeçalho `X-DGClaw-Base`
   (que o Web apaga se vier do navegador) para montar os endereços certos, e só o respeita junto do `X-DGClaw-Proxy` correto.
 - **Tudo o que o `/p/` nega, o `/pv/` nega.** O escopo do colaborador, o bloqueio dos logs, o registro de quem mandou cada
@@ -154,10 +177,11 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   repassa em `/p/` sai com `sandbox; default-src 'none'`, e `Set-Cookie` e `Access-Control-*` do painel nunca passam.
 - O token não vai a log (todo caminho impresso mostra `/pv/[token]`) e `/pv/` fica fora do cache do service worker.
 
-**Limites.** Um painel comprometido continua mandando em si mesmo: ele pode usar a API do próprio painel, que é o que o
-agente dono dele já faz. O que deixa de existir é o salto para a API do Web e para os outros painéis. O token aparece no
-endereço do iframe, então vale tanto quanto a sessão que o gerou (até 12 horas); ele não aparece nos logs do Web. O
-isolamento depende de o navegador respeitar `sandbox` e `Sec-Fetch-Site`, o que todos os navegadores atuais fazem.
+**Limites.** O JavaScript do painel, enquanto ele está aberto, opera a API do próprio agente: é o que o agente dono dele já
+faz, e a credencial de 5 minutos que ele segura vale para isso. O que deixa de existir é o salto para a API do Web e para os outros painéis, e as operações
+que mexem no servidor passam pela confirmação do dono. O token de URL aparece no endereço do iframe e vale tanto quanto a sessão que o gerou (até 12 horas),
+mas só abre páginas; ele não aparece nos logs do Web. A entrega da credencial de API por `postMessage` usa o alvo `*`, porque o iframe tem origem opaca, e quem
+a lê é só quem tiver a janela do iframe. O isolamento depende de o navegador respeitar `sandbox` e `Sec-Fetch-Site`, o que todos os navegadores atuais fazem.
 
 ## Runner
 

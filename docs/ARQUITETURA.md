@@ -36,8 +36,9 @@ Abrir `/p/<nome>/...` devolve uma moldura (`web/public/painel.html` e `painel-mo
 cabeçalho e o menu e põe o painel num iframe com `sandbox`, sem `allow-same-origin`. O iframe carrega
 `/pv/<token>/...`, e o Web troca o token pela sessão, reescreve o caminho para `/p/<nome>/...` e repassa ao painel
 pelo mesmo proxy de sempre, com o cabeçalho `X-DGClaw-Base: /pv/<token>` para o painel gerar os endereços
-certos. Dentro do iframe o painel não carrega a casca do Web: `panel/public/js/casca-ponte.js` repassa à moldura,
-por `postMessage`, só a aba ativa, o título e os itens extras do menu. O desenho e os limites estão em
+certos. O token da URL abre só páginas e arquivos estáticos; a API pede também uma credencial de 5 minutos no cabeçalho
+`X-DGClaw-Painel`, que a moldura renova e a ponte acrescenta a cada `fetch`, e as operações do servidor pedem a confirmação do dono (diálogo da moldura, bilhete de 60 segundos). Dentro do iframe o painel não carrega a casca do Web: `panel/public/js/casca-ponte.js` repassa à moldura,
+por `postMessage`, só a aba ativa, o título, os itens extras do menu e os pedidos de navegação (`ir`, de uma lista fechada de destinos). O desenho e os limites estão em
 [SEGURANCA.md](SEGURANCA.md#origem-isolada-dos-painéis).
 
 ## Admin e agentes de trabalho
