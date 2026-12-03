@@ -190,36 +190,6 @@ caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
     afirma "o admin.md aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^## Onde você está e o que você consegue fazer' "$amb")"
 }
 
-caso_admin_runner_json_mescla_sobre_o_existente_e_preserva_campos_alheios() {
-    novo_cenario
-    afirma "primeira rodada" instalacao_basica
-    local rj="$RAIZ/opt/dgclaw/admin/.plataforma/runner.json"
-    nega "instalacao nova nao traz travaConversa" jq -e '.config | has("travaConversa")' "$rj"
-    # o dono desliga a trava, restringe uma ferramenta e acrescenta campos seus (um deles dentro do envExtra)
-    chmod 644 "$rj"
-    jq '.config.travaConversa = false | .config.denyTools = ["Bash(rm:*)"] | .config.campoDoDono = "fica" | .config.envExtra.MINHA_VARIAVEL = "1" | .config.model = "troca-pelo-instalador"' "$rj" >"$TMP/rj.json" && cp "$TMP/rj.json" "$rj"
-    afirma "segunda rodada" instalar "" --usuario maria --provedor claude
-    afirma "a trava desligada sobrevive" jq -e '.config.travaConversa == false' "$rj"
-    afirma "a restricao do dono (denyTools) sobrevive" jq -e '.config.denyTools == ["Bash(rm:*)"]' "$rj"
-    afirma "campo personalizado sobrevive" jq -e '.config.campoDoDono == "fica"' "$rj"
-    afirma "campo alheio dentro do envExtra sobrevive" jq -e '.config.envExtra.MINHA_VARIAVEL == "1" and .config.envExtra.DGCHAT_AGENT == "admin"' "$rj"
-    afirma "o que o instalador administra e reescrito" jq -e '.config.model == "" and .config.identidadeArquivo == "/opt/dgclaw/admin/.plataforma/ambiente.md"' "$rj"
-    afirma "terceira rodada" instalar "" --usuario maria --provedor claude
-    afirma "continua igual depois de mais uma atualizacao" jq -e '.config.denyTools == ["Bash(rm:*)"] and .config.travaConversa == false' "$rj"
-}
-
-caso_admin_runner_json_ilegivel_para_a_instalacao_e_fica_intacto() {
-    novo_cenario
-    afirma "primeira rodada" instalacao_basica
-    local rj="$RAIZ/opt/dgclaw/admin/.plataforma/runner.json"
-    chmod 644 "$rj"
-    printf '{"config": {"denyTools": ["Bash(rm:*)"' >"$rj"
-    cp "$rj" "$TMP/quebrado.json"
-    nega "a instalacao recusa um runner.json ilegivel" instalar "" --usuario maria --provedor claude
-    afirma "diz o que fazer" tem "$SAIDA" "O que fazer:"
-    afirma "o arquivo ficou intacto" cmp -s "$rj" "$TMP/quebrado.json"
-}
-
 caso_admin_ambiente_nao_e_publicado_pela_metade_se_a_leitura_falha() {
     novo_cenario
     afirma "primeira rodada" instalacao_basica

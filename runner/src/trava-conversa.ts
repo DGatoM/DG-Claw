@@ -99,6 +99,29 @@ function limpar(cmd: string): string {
   return c;
 }
 
+// Divide a chamada em comandos (; & | e quebra de linha FORA de aspas), sem heredoc e sem comentário, e tira as aspas
+// dos argumentos: o valor entre aspas continua valendo ("systemctl restart 'dgclaw-admin'"), mas uma unidade de um
+// comando não se mistura com o verbo de outro.
+function comandosDe(cmd: string): string[] {
+  const t = cmd.replace(/<<-?\s*(['"]?)([A-Za-z_][\w]*)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "\n");
+  const saida: string[] = [];
+  let atual = "";
+  let aspa = "";
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (aspa) {
+      if (ch === aspa) aspa = "";
+      else if (ch === "\\" && aspa === '"' && i + 1 < t.length) atual += t[++i];
+      else atual += ch;
+    } else if (ch === "'" || ch === '"') aspa = ch;
+    else if (ch === "#" && (i === 0 || /\s/.test(t[i - 1]))) { while (i + 1 < t.length && t[i + 1] !== "\n") i++; }
+    else if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") { saida.push(atual); atual = ""; }
+    else atual += ch;
+  }
+  saida.push(atual);
+  return saida.map((x) => x.trim()).filter(Boolean);
+}
+
 // Começo de um comando: início do texto ou depois de ; & | ( ou quebra de linha, com prefixos comuns na frente.
 const PREFIXO = /(?:^|[;&|(\n]|\bdo\s)\s*(?:(?:sudo|exec|nohup|time|env|timeout\s+\S+)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*/.source;
 const INICIO = PREFIXO + /(?:\S*\/)?/.source;
@@ -116,8 +139,11 @@ function segundosDeSleep(c: string): number {
   return total;
 }
 
-// O pedido entra pela entrada padrão (heredoc): sem arquivo fixo no /tmp, que é compartilhado e legível por outros usuários.
-const EXEMPLO_CARD = `dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --monitor --entregue "<como saber que terminou>" <<'PEDIDO'\n<o pedido, autossuficiente>\nPEDIDO`;
+// O pedido vai por --pedido-arquivo, num arquivo criado com a ferramenta de escrita (nunca por shell, nem por heredoc: um
+// delimitador no meio do texto executaria o resto) na pasta privada (700) .dgclaw do workspace da sessão, com nome único.
+// --espera-turno 0 devolve a conversa na hora; o aceite do card se confere depois com dgclaw-card estado.
+const PASTA_PRIVADA = (process.env.DGCLAW_WORKSPACE && path.isAbsolute(process.env.DGCLAW_WORKSPACE) ? process.env.DGCLAW_WORKSPACE : "<a pasta de trabalho da sua sessão>") + "/.dgclaw";
+const EXEMPLO_CARD = `1) Grave o pedido, autossuficiente, com a ferramenta de escrita (nunca por shell) em ${PASTA_PRIVADA}/pedido-<nome único>.md\n2) dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --pedido-arquivo ${PASTA_PRIVADA}/pedido-<nome único>.md --monitor --entregue "<como saber que terminou>" --espera-turno 0\n3) Confira o aceite com dgclaw-card estado <id> e apague o arquivo do pedido (rm).`;
 const CARD_BG = codex
   ? "Abra um card (com o provedor da sua própria sessão) e siga conversando, que o monitor avisa quando terminar:\n" + EXEMPLO_CARD
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
@@ -127,7 +153,7 @@ interface EntradaBash { command?: unknown; timeout?: unknown }
 
 // Todo `dgclaw atualizar` e todo install.sh da chamada são avaliados, um por um.
 // Devolve a negativa e se algum atualizar foi despachado com --segundo-plano.
-function avaliarReinicio(c: string, bg: boolean, cwd: string, completo: boolean): { negativa: Negativa | null; despachado: boolean } {
+function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, completo: boolean): { negativa: Negativa | null; despachado: boolean } {
   let despachado = false;
   const atualizar = cmdRe(/dgclaw\s+(?:-\S+\s+)*atualizar\b[^\n;&|]*/, "gm");
   let m: RegExpExecArray | null;
@@ -143,8 +169,10 @@ function avaliarReinicio(c: string, bg: boolean, cwd: string, completo: boolean)
     despachado = comandos.length === 1;
   }
 
-  // Parar ou reiniciar o serviço do Admin por dentro de uma sessão do Admin mata o próprio processo.
-  if (cmdRe(/systemctl\s+(?:-\S+\s+)*(?:stop|restart|try-restart|reload-or-restart|kill)\s+(?:\S+\s+)*?dgclaw-admin(?:\.service)?(?=\s|$|[;&|])/).test(c)) {
+  // Parar ou reiniciar o serviço do Admin por dentro de uma sessão do Admin mata o próprio processo. Verbo e unidade
+  // são comparados dentro do MESMO comando, com o valor entre aspas preservado.
+  const reiniciaAdmin = cmdRe(/systemctl\s+(?:-\S+\s+)*(?:stop|restart|try-restart|reload-or-restart|kill)\s+(?:\S+\s+)*?dgclaw-admin(?:\.service)?(?=\s|$)/);
+  if (comandosDe(cmd).some((x) => reiniciaAdmin.test(x))) {
     return { despachado, negativa: { regra: "systemctl-admin", motivo: "Parar ou reiniciar o dgclaw-admin por aqui mata você e os cards no meio do comando. Para atualizar, avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Para só reiniciar, peça ao dono que faça pelo servidor." } };
   }
 
@@ -195,7 +223,7 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, cwd: string, completo: b
   const c = limpar(cmd);
 
   // Estas reiniciam o dgclaw-admin: um subagente, um card ou um Bash em segundo plano morreriam junto.
-  const r = avaliarReinicio(c, bg, cwd, completo);
+  const r = avaliarReinicio(cmd, c, bg, cwd, completo);
   if (r.negativa) return r.negativa;
   if (!completo || bg) return null;
 

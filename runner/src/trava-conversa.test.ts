@@ -235,12 +235,16 @@ test("--motor codex: sem a variável (ou com valor estranho) o hook não age; DG
   assert.ok(negou(card(bash("sudo dgclaw atualizar"))));
 });
 
-test("os motivos trazem um dgclaw-card abrir completo e válido, com o pedido pela entrada padrão e sem arquivo fixo no /tmp", () => {
+test("os motivos trazem um dgclaw-card abrir completo: --pedido-arquivo de arquivo único na pasta privada, sem heredoc nem /tmp, --espera-turno 0", () => {
   for (const cmd of ["sleep 40", "dgclaw-card esperar c1", "npm ci"]) {
-    const m = negou(rodar(bash(cmd))) ?? "";
-    assert.match(m, /dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --monitor --entregue "[^"]+" <<'PEDIDO'\n[^\n]+\nPEDIDO/, cmd);
-    assert.doesNotMatch(m, /\/tmp\/pedido|--pedido-arquivo/, cmd);
+    const m = negou(rodar(bash(cmd), [], { DGCLAW_WORKSPACE: "/opt/dgclaw/admin" })) ?? "";
+    assert.match(m, /dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --pedido-arquivo \/opt\/dgclaw\/admin\/\.dgclaw\/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0/, cmd);
+    assert.match(m, /ferramenta de escrita \(nunca por shell\)/, cmd);
+    assert.match(m, /dgclaw-card estado <id>/, cmd);
+    assert.doesNotMatch(m, /\/tmp\/pedido|<<'?PEDIDO/, cmd);
   }
+  // sem workspace conhecido, a pasta vem descrita em palavras (nunca um /tmp)
+  assert.doesNotMatch(negou(rodar(bash("sleep 40"), [], { DGCLAW_WORKSPACE: "" })) ?? "", /\/tmp\//);
 });
 
 test("a orientação usa o provedor e a autenticação da sessão (argumentos no Claude, ambiente no Codex)", () => {
@@ -260,6 +264,16 @@ test("systemctl stop|restart|kill do dgclaw-admin é negado nos dois modos; de o
   }
   for (const cmd of ["systemctl status dgclaw-admin", "sudo systemctl restart dgclaw-web", "systemctl is-active dgclaw-admin", "systemctl restart dgclaw-admin-outro"]) {
     assert.equal(negou(rodar(bash(cmd))), null, cmd);
+  }
+});
+
+test("systemctl: verbo e unidade são comparados no mesmo comando, com o valor entre aspas preservado", () => {
+  for (const cmd of ["systemctl restart 'dgclaw-admin'", 'sudo systemctl stop "dgclaw-admin.service"', "systemctl restart dgclaw-web dgclaw-admin", "systemctl restart dgclaw-web && systemctl restart dgclaw-admin", "echo ok; systemctl kill 'dgclaw-admin'"]) {
+    assert.ok(negou(rodar(bash(cmd))), `deveria negar: ${cmd}`);
+    assert.ok(negou(rodar(bash(cmd), ["--so-reinicio"])), `card: ${cmd}`);
+  }
+  for (const cmd of ["systemctl restart dgclaw-web && systemctl status dgclaw-admin", "systemctl restart dgclaw-web; systemctl is-active dgclaw-admin", "systemctl restart 'dgclaw-web'; journalctl -u dgclaw-admin -n 5", 'echo "systemctl restart dgclaw-admin"']) {
+    assert.equal(negou(rodar(bash(cmd))), null, `não deveria negar: ${cmd}`);
   }
 });
 

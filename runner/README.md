@@ -470,8 +470,7 @@ Quatro coisas que não podem ser trocadas por engano:
   chamada. A orientação de abrir um card usa o provedor e a autenticação da sessão (`--provedor`/`--auth` no
   Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e passa o pedido pela entrada padrão. Ignora o que está entre aspas e em heredoc (não é um parser de
   shell). Falha aberta: erro dela deixa passar. Cada negativa sai antes do log; o log abre sem seguir link simbólico nem bloquear e só recebe a regra e a ferramenta, nunca
-  o texto do comando. `config.travaConversa: false` no descritor a desliga (o `install.sh` mescla o descritor novo sobre o
-  `runner.json` existente do Admin, então esse campo e qualquer outro do dono sobrevivem). No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
+  o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
   (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de

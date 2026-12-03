@@ -32,9 +32,11 @@ nega "topo-admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{'
 afirma "topo-admin.md manda usar --segundo-plano na atualizacao" grep -qF -- '--segundo-plano' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda responder pelo mcp__dgchat__reply" grep -qF 'mcp__dgchat__reply' "$AMB/topo-admin.md"
 afirma "topo-admin.md diz que a confirmacao inicial nao e a entrega" grep -qF 'não é a entrega' "$AMB/topo-admin.md"
-afirma "topo-admin.md traz o dgclaw-card abrir completo, com o pedido pela entrada padrao" grep -qE "dgclaw-card abrir --provedor claude --auth assinatura --titulo \"[^\"]+\" --monitor[[:space:]]+--entregue \"[^\"]+\" <<'PEDIDO'" <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
-nega "topo-admin.md sem arquivo fixo no /tmp para o pedido" grep -qE '/tmp/pedido|--pedido-arquivo' "$AMB/topo-admin.md"
-afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'provedor e a autenticação da sua própria sessão' "$AMB/topo-admin.md"
+afirma "topo-admin.md traz o dgclaw-card abrir completo, com --pedido-arquivo numa pasta privada e --espera-turno 0" grep -qE 'dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --pedido-arquivo /opt/dgclaw/admin/\.dgclaw/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0' <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
+nega "topo-admin.md sem heredoc nem arquivo fixo no /tmp para o pedido" grep -qE "/tmp/pedido|<<'?PEDIDO" "$AMB/topo-admin.md"
+nega "topo-admin.md sem o titulo de exemplo que lembra a atualizacao" grep -qF 'Atualização do servidor' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda gravar o pedido com a ferramenta de escrita" grep -qF 'ferramenta de escrita (nunca por shell)' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'autenticação da sua própria sessão' "$AMB/topo-admin.md"
 afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
 
 echo "ambiente: toda doc de capacidade esta citada no agente.md"
