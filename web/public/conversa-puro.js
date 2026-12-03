@@ -147,16 +147,34 @@
   }
 
   /**
-   * O ?texto= da conversa só vale quando a página que levou até ali é do próprio Web. Sem referrer (aba aberta pelo painel
-   * isolado, que manda no-referrer; endereço digitado; outro site) o texto é ignorado. Referrer reduzido à raiz ("origin") ou
-   * dentro de /pv/ (o painel isolado, que pode trocar a própria política de referrer) também não vale.
+   * O rascunho que uma tela do Web deixa para a conversa (a faixa de atualização, "Instalar"): um item de sessionStorage da origem
+   * do Web, {slug, texto, criado}, de uso único, que vence em 2 minutos e só é consumido pela conversa do agente de `slug`.
+   * Só uma página da origem do Web escreve ali: o painel isolado tem origem opaca e não alcança esse armazenamento, e a conversa
+   * não lê texto da URL (o ?texto= é só retirado da barra). `armazem` é o sessionStorage (ou um igual).
+   * Devolve o texto (no máximo 2000 caracteres) ou null; se o item é de outra conversa ele fica onde está até vencer.
    */
-  function textoDeLinkValido(referrer, origem) {
+  const CHAVE_RASCUNHO = 'dgclaw-rascunho-conversa';
+  const VENCE_RASCUNHO_MS = 2 * 60 * 1000;
+  const MAX_RASCUNHO = 2000;
+  function consomeRascunho(armazem, slug, agora) {
     try {
-      const r = new URL(referrer);
-      return r.origin === origem && r.pathname !== '/' && !r.pathname.startsWith('/pv/');
-    } catch (_) { return false; }
+      const bruto = armazem.getItem(CHAVE_RASCUNHO);
+      if (bruto === null || bruto === undefined) return null;
+      let r = null;
+      try { r = JSON.parse(bruto); } catch (_) { r = null; }
+      const idade = r && typeof r.criado === 'number' ? agora - r.criado : NaN;
+      if (!r || typeof r !== 'object' || typeof r.slug !== 'string' || typeof r.texto !== 'string' || !(idade >= 0 && idade <= VENCE_RASCUNHO_MS)) {
+        armazem.removeItem(CHAVE_RASCUNHO);
+        return null;
+      }
+      if (r.slug !== slug) return null;
+      armazem.removeItem(CHAVE_RASCUNHO);
+      return r.texto ? r.texto.slice(0, MAX_RASCUNHO) : null;
+    } catch (e) {
+      console.warn('[conversa] não consegui ler o rascunho guardado pela tela anterior (' + e.message + '); o campo fica vazio.');
+      return null;
+    }
   }
 
-  return { textoDeLinkValido, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  return { consomeRascunho, CHAVE_RASCUNHO, VENCE_RASCUNHO_MS, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

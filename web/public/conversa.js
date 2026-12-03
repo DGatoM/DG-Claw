@@ -23,7 +23,7 @@ const $ = id => document.getElementById(id);
 const PURO = window.DGConversaPuro || (() => {
   console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
   return {
-    textoDeLinkValido: () => false,
+    consomeRascunho: () => null,
     avisoDescansando: () => false,
     registraFechamento: mapa => mapa || {},
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
@@ -3727,23 +3727,23 @@ if ($('trocaBaixo')) {
   rodaViraLado($('trocaBaixo'));
 }
 rodaViraLado($('tools'));
-// ?texto=... chega do painel (ex.: "editar" numa rotina): o pedido já vem escrito no campo, sem
-// enviar sozinho, e o parâmetro sai da barra para não reaparecer ao recarregar.
+// O texto que uma tela do Web deixou para esta conversa (a faixa de atualização, "Instalar") vem por sessionStorage, de uso único
+// e com vencimento (conversa-puro.js), e preenche o campo sem enviar. Texto na URL nunca preenche o campo: um endereço pode
+// ser montado por qualquer página (inclusive o painel isolado), então o ?texto= só é retirado da barra.
 try {
   const u = new URL(location.href);
-  const pronto = u.searchParams.get('texto');
-  const doProprioWeb = PURO.textoDeLinkValido(document.referrer, location.origin);
-  if (pronto && !doProprioWeb) console.warn('[conversa] ignorei o texto do link: ele não veio de uma página deste mesmo site (um painel isolado ou outro site não escreve no campo).');
-  if (pronto && doProprioWeb) {
-    entrada.value = pronto.slice(0, 2000);
-    entrada.dispatchEvent(new Event('input'));
-    entrada.focus();
-  }
-  if (pronto) {
+  if (u.searchParams.has('texto')) {
+    console.warn('[conversa] ignorei o ?texto= do endereço: o campo só é preenchido por um rascunho guardado por uma tela deste mesmo site.');
     u.searchParams.delete('texto');
     history.replaceState(null, '', u.pathname + u.search + u.hash);
   }
-} catch (e) { console.warn('[conversa] não consegui preencher o texto vindo do link:', e.message); }
+  const pronto = PURO.consomeRascunho(sessionStorage, AGENTE.id, Date.now());
+  if (pronto) {
+    entrada.value = pronto;
+    entrada.dispatchEvent(new Event('input'));
+    entrada.focus();
+  }
+} catch (e) { console.warn('[conversa] não consegui preencher o texto deixado pela tela anterior:', e.message); }
 
 /* O Safari só deixa tocar som num <audio> que já tocou dentro de um gesto do
    dedo. Então no PRIMEIRO toque da tela eu toco um mp3 em silêncio nesse mesmo

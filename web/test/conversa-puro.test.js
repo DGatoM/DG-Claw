@@ -199,22 +199,53 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
 
-test('textoDeLinkValido: o ?texto= só vale com referrer de página do próprio Web (nunca vazio, outro site, raiz nem /pv/)', () => {
-  const origem = 'https://claw.exemplo.com';
-  assert.equal(P.textoDeLinkValido(`${origem}/p/ana/`, origem), true, 'o painel sem isolamento, na própria origem');
-  assert.equal(P.textoDeLinkValido(`${origem}/a/admin`, origem), true, 'a faixa de atualização, numa página do Web');
-  assert.equal(P.textoDeLinkValido('', origem), false, 'sem referrer (aba aberta pelo painel isolado, endereço digitado)');
-  assert.equal(P.textoDeLinkValido(undefined, origem), false);
-  assert.equal(P.textoDeLinkValido('https://mal.example/p/ana/', origem), false, 'outro site');
-  assert.equal(P.textoDeLinkValido('https://claw.exemplo.com.mal.example/p/ana/', origem), false, 'origem parecida');
-  assert.equal(P.textoDeLinkValido(`${origem}/`, origem), false, 'referrer reduzido à origem: um painel pode escolher essa política');
-  assert.equal(P.textoDeLinkValido(`${origem}/pv/abc.def/`, origem), false, 'o painel isolado, mesmo com o referrer inteiro');
-  assert.equal(P.textoDeLinkValido('not a url', origem), false);
+/** Um sessionStorage de mentira. */
+function armazemFalso(inicial) {
+  const m = new Map(Object.entries(inicial || {}));
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), existe: (k) => m.has(k) };
+}
+const rascunho = (o) => JSON.stringify(Object.assign({ slug: 'admin', texto: 'Quero instalar a atualização', criado: 1_000_000 }, o));
+
+test('consomeRascunho: uso único, vence em 2 minutos e só serve à conversa do agente de destino', () => {
+  const K = P.CHAVE_RASCUNHO;
+  const agora = 1_000_000 + 30_000;
+  const a = armazemFalso({ [K]: rascunho() });
+  assert.equal(P.consomeRascunho(a, 'admin', agora), 'Quero instalar a atualização', 'controle positivo: o rascunho do agente certo, dentro do prazo');
+  assert.equal(a.existe(K), false, 'foi consumido');
+  assert.equal(P.consomeRascunho(a, 'admin', agora), null, 'uso único: a segunda leitura não acha nada');
+  // outra conversa: não lê e não consome (o rascunho continua para a conversa certa)
+  const b = armazemFalso({ [K]: rascunho() });
+  assert.equal(P.consomeRascunho(b, 'maria', agora), null);
+  assert.equal(b.existe(K), true);
+  assert.equal(P.consomeRascunho(b, 'admin', agora), 'Quero instalar a atualização');
+  // vencido (e ainda no futuro, ou sem data) é descartado
+  for (const ruim of [{ criado: 2_000_000 }, { criado: 800_000 }, { criado: 'ontem' }, { criado: null }, { texto: 5 }, { slug: 7 }]) {
+    const c = armazemFalso({ [K]: rascunho(ruim) });
+    assert.equal(P.consomeRascunho(c, 'admin', agora), null, JSON.stringify(ruim));
+    assert.equal(c.existe(K), false, 'o item inválido ou vencido sai');
+  }
+  const vencido = armazemFalso({ [K]: rascunho() });
+  assert.equal(P.consomeRascunho(vencido, 'admin', 1_000_000 + 120_001), null, 'passou de 2 minutos');
+  assert.equal(vencido.existe(K), false);
+  const limite = armazemFalso({ [K]: rascunho() });
+  assert.equal(P.consomeRascunho(limite, 'admin', 1_000_000 + 120_000), 'Quero instalar a atualização', 'no limite ainda vale');
+  const lixo = armazemFalso({ [K]: 'isto não é json' });
+  assert.equal(P.consomeRascunho(lixo, 'admin', agora), null);
+  assert.equal(lixo.existe(K), false);
+  assert.equal(P.consomeRascunho(armazemFalso(), 'admin', agora), null, 'sem nada guardado');
+  const grande = armazemFalso({ [K]: rascunho({ texto: 'x'.repeat(5000) }) });
+  assert.equal(P.consomeRascunho(grande, 'admin', agora).length, 2000, 'no máximo 2000 caracteres');
+  const quebrado = { getItem() { throw new Error('bloqueado'); }, removeItem() {} };
+  const avisos = []; const orig = console.warn; console.warn = (...x) => avisos.push(x.join(' '));
+  try { assert.equal(P.consomeRascunho(quebrado, 'admin', agora), null); } finally { console.warn = orig; }
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0], /não consegui ler o rascunho.*bloqueado/);
 });
 
-test('conversa.js só preenche o campo com texto de link quando o referrer é do próprio Web, e tira o parâmetro da barra de qualquer jeito', () => {
+test('conversa.js nunca preenche o campo com texto da URL: o ?texto= só é retirado da barra e o rascunho vem do sessionStorage', () => {
   const fonte = fs.readFileSync(path.join(__dirname, '../public/conversa.js'), 'utf8');
-  assert.match(fonte, /const doProprioWeb = PURO\.textoDeLinkValido\(document\.referrer, location\.origin\);/);
-  assert.match(fonte, /if \(pronto && doProprioWeb\) \{\n\s+entrada\.value = pronto\.slice\(0, 2000\);/);
-  assert.match(fonte, /if \(pronto\) \{\n\s+u\.searchParams\.delete\('texto'\);/);
+  assert.doesNotMatch(fonte, /searchParams\.get\('texto'\)|textoDeLinkValido|document\.referrer/, 'nada lê o texto do endereço');
+  assert.match(fonte, /if \(u\.searchParams\.has\('texto'\)\) \{[^}]*u\.searchParams\.delete\('texto'\);\n\s+history\.replaceState/);
+  assert.match(fonte, /PURO\.consomeRascunho\(sessionStorage, AGENTE\.id, Date\.now\(\)\)/);
+  assert.equal(require('../public/atualizacao-faixa.js').CHAVE_RASCUNHO, P.CHAVE_RASCUNHO, 'quem escreve e quem lê usam a mesma chave');
 });

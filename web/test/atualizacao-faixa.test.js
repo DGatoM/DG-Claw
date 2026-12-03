@@ -91,9 +91,25 @@ test('o botão Instalar leva ao Admin com o pedido já escrito, sem enviar nada'
   assert.equal(F.CAMINHO_ADMIN, '/a/admin');
   assert.equal(F.TEXTO_INSTALAR, 'Quero instalar a atualização do DG Claw');
   const src = pub('atualizacao-faixa.js');
-  assert.match(src, /'\?texto=' \+ encodeURIComponent\(texto\)/, 'usa o ?texto= que a conversa já sabe preencher');
-  assert.doesNotMatch(src.slice(src.indexOf('function instalar')), /\/messages|\/api\/v1\/agents/, 'o botão não manda mensagem sozinho');
-  assert.match(pub('conversa.js'), /searchParams\.get\('texto'\)/, 'a conversa preenche o campo e não envia');
+  const instalar = src.slice(src.indexOf('function instalar'));
+  assert.doesNotMatch(src, /\?texto=\s*'|'\?texto|encodeURIComponent\(texto\)/, 'o texto não viaja mais pela URL');
+  assert.match(instalar, /guardaRascunho\(raiz, SLUG_ADMIN, texto, Date\.now\(\)\);\n\s+location\.href = CAMINHO_ADMIN;/, 'deixa o rascunho e abre o Admin sem texto no endereço');
+  assert.doesNotMatch(instalar, /\/messages|\/api\/v1\/agents/, 'o botão não manda mensagem sozinho');
+  assert.match(pub('conversa.js'), /PURO\.consomeRascunho\(sessionStorage, AGENTE\.id/, 'a conversa preenche o campo e não envia');
+});
+
+test('guardaRascunho: grava {slug, texto, criado} na chave que a conversa lê, no máximo 2000 caracteres, e avisa quando não consegue', () => {
+  const guardado = {};
+  const janela = { sessionStorage: { setItem: (k, v) => { guardado[k] = v; } } };
+  assert.equal(F.guardaRascunho(janela, 'admin', 'Quero instalar', 42), true);
+  assert.deepEqual(JSON.parse(guardado[F.CHAVE_RASCUNHO]), { slug: 'admin', texto: 'Quero instalar', criado: 42 });
+  F.guardaRascunho(janela, 'admin', 'y'.repeat(3000), 1);
+  assert.equal(JSON.parse(guardado[F.CHAVE_RASCUNHO]).texto.length, 2000);
+  const avisos = []; const orig = console.warn; console.warn = (...x) => avisos.push(x.join(' '));
+  try {
+    assert.equal(F.guardaRascunho({ get sessionStorage() { throw new Error('sem acesso'); } }, 'admin', 'x', 1), false);
+  } finally { console.warn = orig; }
+  assert.match(avisos[0], /não consegui guardar o pedido.*sem acesso.*campo vazio/);
 });
 
 test('passo do tutorial responde o que é, como calculo e por que está aqui', () => {

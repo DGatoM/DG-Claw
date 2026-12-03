@@ -16,6 +16,17 @@
   const POLL_MS = 30 * 60 * 1000;
   const TEXTO_INSTALAR = 'Quero instalar a atualização do DG Claw';
   const CAMINHO_ADMIN = '/a/admin';
+  // O rascunho para a conversa: o mesmo item de sessionStorage que conversa-puro.js consome (uso único, vence em 2 min, só para o agente de `slug`).
+  const CHAVE_RASCUNHO = 'dgclaw-rascunho-conversa';
+  const SLUG_ADMIN = 'admin';
+
+  /** Deixa o texto para a conversa de `slug` ler. `janela` é a window (o sessionStorage é lido aqui dentro). Devolve false (com aviso) se não aceitar. */
+  function guardaRascunho(janela, slug, texto, agora) {
+    try { janela.sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ slug, texto: String(texto).slice(0, 2000), criado: agora })); return true; } catch (e) {
+      console.warn('atualização: não consegui guardar o pedido para a conversa (' + e.message + '); o Admin abre com o campo vazio.');
+      return false;
+    }
+  }
 
   const esc = s => String(s == null ? '' : s)
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -67,7 +78,7 @@
     porque: 'Para você saber quando há novidade sem ter que procurar, e decidir se instala agora ou depois. Nada é instalado sozinho.',
   };
 
-  if (!raiz.document) return { esc, nomeDaVersao, rotuloVersoes, novidadesHtml, faixaHtml, PASSO, TEXTO_INSTALAR, CAMINHO_ADMIN };
+  if (!raiz.document) return { esc, nomeDaVersao, rotuloVersoes, novidadesHtml, faixaHtml, PASSO, TEXTO_INSTALAR, CAMINHO_ADMIN, CHAVE_RASCUNHO, SLUG_ADMIN, guardaRascunho };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -145,7 +156,8 @@
   }
 
   /* A tela Segurança reaproveita esta função com o texto do pedido de cada boletim e de cada falha (seguranca.js).
-   Estando no chat do Admin, escreve no campo; senão vai para lá com ?texto= (a conversa preenche e não envia). */
+   Estando no chat do Admin, escreve no campo; senão deixa o texto num rascunho de sessionStorage e vai para lá (a conversa
+   consome o rascunho, preenche o campo e não envia). O texto nunca viaja na URL. */
   function instalar(textoPedido) {
     const texto = typeof textoPedido === 'string' && textoPedido ? textoPedido : TEXTO_INSTALAR;
     const campo = document.getElementById('entrada');
@@ -155,7 +167,8 @@
       campo.focus();
       return;
     }
-    location.href = CAMINHO_ADMIN + '?texto=' + encodeURIComponent(texto);
+    guardaRascunho(raiz, SLUG_ADMIN, texto, Date.now());
+    location.href = CAMINHO_ADMIN;
   }
 
   async function descansar(botao) {
@@ -206,5 +219,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { esc, nomeDaVersao, rotuloVersoes, novidadesHtml, faixaHtml, PASSO, TEXTO_INSTALAR, CAMINHO_ADMIN, atualiza, instalar };
+  return { esc, nomeDaVersao, rotuloVersoes, novidadesHtml, faixaHtml, PASSO, TEXTO_INSTALAR, CAMINHO_ADMIN, CHAVE_RASCUNHO, SLUG_ADMIN, guardaRascunho, atualiza, instalar };
 });

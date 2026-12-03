@@ -541,7 +541,7 @@ test('instância: slug reaproveitado com instância nova não herda incidente ne
   } finally { t2.limpa(); }
 });
 
-test('pedido manual longo: no máximo 9 linhas, com a frase fixa do excedente, e cabe nos 2.000 caracteres do ?texto= da conversa', () => {
+test('pedido manual longo: no máximo 9 linhas, com a frase fixa do excedente, e cabe nos 2.000 caracteres do rascunho da conversa', () => {
   const slug = 'a'.repeat(32);
   const integ = 'x'.repeat(32);
   const reg = { estado: () => ({ agentes: [{ slug, nome: 'A', tipo: 'agente' }] }) };
@@ -554,7 +554,7 @@ test('pedido manual longo: no máximo 9 linhas, com a frase fixa do excedente, e
   assert.equal(longo.split('\n').filter((l) => l.startsWith('- ')).length, 9);
   assert.ok(longo.endsWith('e mais 16 integrações com defeito; a lista completa está na faixa do painel.'));
   assert.ok(textoDoPedido(inc(10, 'desconectado'), reg, cat).endsWith('e mais 1 integração com defeito; a lista completa está na faixa do painel.'));
-  // web/public/conversa.js corta o ?texto= em 2000 caracteres: o pior caso de cada categoria tem que caber
+  // web/public/conversa-puro.js corta o rascunho em 2000 caracteres: o pior caso de cada categoria tem que caber
   for (const categoria of Object.keys(CATEGORIAS)) {
     const t = textoDoPedido(inc(500, categoria), reg, cat);
     assert.ok(t.length <= 2000, `com a categoria ${categoria} o pedido tem ${t.length} caracteres`);

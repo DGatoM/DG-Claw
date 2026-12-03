@@ -1479,12 +1479,11 @@ const RESULTADO_ROTINA = {
  * como criar a primeira.
  */
 // Editar uma rotina = pedir ao agente: ele mexe no agendador de verdade, e a tela não guarda
-// cópia nenhuma que possa discordar do systemd. O link abre a conversa com o pedido pronto.
-function linkEditarRotina(x) {
-  const texto = `Quero mudar a rotina "${x.nome}" (${x.quando || 'sem horário'}): `;
-  // Isolado, o painel não escolhe o texto da conversa (a moldura só abre a conversa deste agente, sem texto): o link leva à
-  // conversa e a pessoa digita o pedido. Fora do isolamento o texto segue pronto na conversa, como sempre.
-  const ligacao = ISOLADO ? 'href="#" data-dgclaw-ir="conversa"' : `href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}"`;
+// cópia nenhuma que possa discordar do systemd. O link abre a conversa, e a pessoa descreve a mudança.
+function linkEditarRotina() {
+  // O texto não viaja mais pela URL (a conversa não lê ?texto=): o link só abre a conversa e a pessoa digita o pedido. Isolado, a
+  // moldura abre a conversa deste agente; fora do isolamento o link vai direto a ela.
+  const ligacao = ISOLADO ? 'href="#" data-dgclaw-ir="conversa"' : `href="${URL_CONVERSA}"`;
   return `<div class="rotina-acoes"><a class="btn-editar-rotina" ${ligacao}
     style="display:inline-flex;align-items:center;min-height:36px;padding:0 14px;margin-top:8px;border-radius:9px;border:1px solid var(--borda, #ddd);text-decoration:none;font-weight:600">editar</a></div>`;
 }
@@ -1520,7 +1519,7 @@ function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
       ${x.recado ? `<div class="rotina-recado" title="O recado que ele recebe quando a rotina dispara.">“${ricoLinhaCurta(x.recado, 180)}”</div>`
                  : (x.descricao ? `<div class="rotina-desc">${ricoLinhaCurta(x.descricao, 140)}</div>` : '')}
       <div class="rotina-pe">${resultado} · ${escapeHtml(ultima)} · ${escapeHtml(proxima)}</div>
-      ${comDica && NA_PLATAFORMA ? linkEditarRotina(x) : ''}
+      ${comDica && NA_PLATAFORMA ? linkEditarRotina() : ''}
     </div>`;
   }).join('');
   for (const i of inconsistencias) {
