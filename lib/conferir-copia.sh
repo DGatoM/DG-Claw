@@ -43,9 +43,14 @@ _cc_ls_remote() {
         timeout 30 git ls-remote "$(_cc_url)" refs/heads/main </dev/null 2>/dev/null | cut -f1 | head -n 1 )
 }
 
+# _cc_versao: so arquivo regular (nunca link), ate 32 bytes e no formato X.Y.Z; senao "desconhecida". O que vem
+# de uma pasta que ainda nao foi conferida nunca e impresso sem essa validacao.
 _cc_versao() {
     local v=""
-    if [ -f "$SCRIPT_DIR/VERSION" ]; then v="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"; fi
+    if [ -f "$SCRIPT_DIR/VERSION" ] && [ ! -L "$SCRIPT_DIR/VERSION" ] && [ "$(stat -c %s "$SCRIPT_DIR/VERSION" 2>/dev/null || printf 99)" -le 32 ]; then
+        v="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"
+    fi
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=""
     printf '%s' "${v:-desconhecida}"
 }
 
@@ -72,6 +77,7 @@ _cc_pasta_segura() {
 _cc_so_de_root() {
     local dir
     [ -d "$SCRIPT_DIR/.git" ] && [ ! -L "$SCRIPT_DIR/.git" ] || return 1
+    [ -z "$(find "$SCRIPT_DIR/.git" -type l -print -quit 2>/dev/null || printf x)" ] || return 1
     _cc_pasta_segura "$SCRIPT_DIR" 1 || return 1
     [ -z "$(find "$SCRIPT_DIR" \( \( ! -user root \) -o \( ! -type l -a -perm /022 \) \) -print -quit 2>/dev/null || printf x)" ] || return 1
     dir="$SCRIPT_DIR"
@@ -80,6 +86,12 @@ _cc_so_de_root() {
         _cc_pasta_segura "$dir" 0 || return 1
     done
     return 0
+}
+
+# _cc_config_externa: a config local do clone puxa algo de fora (include, includeIf, http.*, core.sshCommand,
+# proxy de remoto): o fetch como root leria isso, entao so informa.
+_cc_config_externa() {
+    [ -n "$(_cc_git config --local --get-regexp '^(include\.|includeif\.|http\.|core\.sshcommand$|remote\..*\.proxy$)' 2>/dev/null || true)" ]
 }
 
 # _cc_alterado: arquivo rastreado alterado, inclusive os escondidos do status (skip-worktree e assume-unchanged,
@@ -100,7 +112,7 @@ _cc_informar() {
     elif [ "$remoto" = "$head" ]; then
         info "${prefixo}nao mexi na pasta ($motivo). $(_cc_rotulo), a mais nova da main."
     else
-        info "${prefixo}nao mexi na pasta ($motivo). A main do GitHub esta em ${remoto:0:7} e esta pasta em ${head:0:7}. Para obter a versao mais nova: git -C $SCRIPT_DIR pull --ff-only (na branch main, sem alteracoes) e rode o instalador de novo. $(_cc_rotulo)."
+        info "${prefixo}nao mexi na pasta ($motivo). A main do GitHub esta em ${remoto:0:7} e esta pasta em ${head:0:7}. Para obter a versao mais nova, baixe uma copia nova da URL oficial em uma pasta sua: git clone https://github.com/DGatoM/DG-Claw (e rode o instalador de la). $(_cc_rotulo)."
     fi
 }
 
@@ -120,11 +132,12 @@ conferir_copia() {
     fi
 
     if [ -n "${DGCLAW_COPIA_CONFERIDA:-}" ]; then
-        if [ "$(_cc_git rev-parse HEAD 2>/dev/null)" = "$DGCLAW_COPIA_CONFERIDA" ]; then
+        if [ "$(_cc_git rev-parse HEAD 2>/dev/null)" = "$DGCLAW_COPIA_CONFERIDA" ] && ! _cc_alterado; then
             CC_CANAL=main
             info "$(_cc_rotulo), a mais nova da main (conferida agora ha pouco)."
         else
-            aviso "a pasta mudou depois de eu atualizar (nao esta mais no commit ${DGCLAW_COPIA_CONFERIDA:0:7}); nao repito a conferencia. Sigo com a copia como esta."
+            falha "a pasta $SCRIPT_DIR mudou entre a conferencia e a reexecucao (nao esta mais no commit ${DGCLAW_COPIA_CONFERIDA:0:7}, ou tem arquivo alterado). Nada foi instalado." \
+                  "veja o estado: git -C $SCRIPT_DIR status. Deixe a pasta limpa e rode de novo, ou instale a pasta como esta com --sem-conferir-versao."
         fi
         return 0
     fi
@@ -147,7 +160,7 @@ conferir_copia() {
 
     # Instalacao que ja existe: quem escolhe a versao e o dgclaw atualizar.
     if [ -n "$(env_valor DGCLAW_COMMIT)" ] || [ -n "$(env_valor DGCLAW_VERSAO)" ]; then
-        info "este servidor ja tem o DG Claw instalado: para trocar de versao use sudo dgclaw atualizar (ele faz backup antes). Nao mexi na pasta. $(_cc_rotulo)."
+        info "este servidor ja tem o DG Claw instalado. Nao mexi na pasta, mas o instalador vai reinstalar o conteudo dela. Para trocar de versao com backup use sudo dgclaw atualizar; para ver se ha versao nova, sudo dgclaw atualizar --checar. $(_cc_rotulo)."
         return 0
     fi
 
@@ -155,7 +168,8 @@ conferir_copia() {
     elif ! _cc_so_de_root; then pode=0; motivo="a pasta, o .git ou uma pasta acima dela nao e so de root (outro usuario poderia mexer)"
     else
         onde="$(_cc_git symbolic-ref -q --short HEAD 2>/dev/null)" || onde=""
-        if [ "$onde" != main ]; then pode=0; motivo="o clone nao esta na branch main"
+        if _cc_config_externa; then pode=0; motivo="a configuracao do clone usa include, http.*, sshCommand ou proxy"
+        elif [ "$onde" != main ]; then pode=0; motivo="o clone nao esta na branch main"
         elif _cc_alterado; then pode=0; motivo="ha arquivo do clone alterado"
         fi
     fi

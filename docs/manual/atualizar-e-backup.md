@@ -18,8 +18,9 @@ segue com o seu sim. A atualização leva de 10 a 30 minutos, e cada agente fica
 
 **Instalação nova numa pasta antiga.** Numa instalação nova, o `install.sh` confere se a pasta clonada está
 atrasada e, sendo ela só de root, na `main` e sem alteração, a atualiza (só avanço) e roda de novo. Nos outros casos
-(inclusive um servidor que já tem o DG Claw) não mexe na pasta: só diz se há versão mais nova e como obtê-la, que é
-`sudo dgclaw atualizar` numa instalação existente. No fim mostra versão, commit e canal; `--sem-conferir-versao` pula a conferência.
+não mexe na pasta: só diz se há versão mais nova e como obtê-la (baixar uma cópia nova da URL oficial). Num servidor que
+já tem o DG Claw, o instalador também preserva o clone, mas reinstala o conteúdo dele na VPS, sem backup: para trocar de
+versão use `sudo dgclaw atualizar`, e para só ver se há versão nova, `sudo dgclaw atualizar --checar`. No fim mostra versão, commit e canal; `--sem-conferir-versao` pula a conferência.
 
 **Fluxo recomendado, em ordem.**
 

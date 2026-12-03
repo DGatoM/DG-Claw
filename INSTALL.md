@@ -37,8 +37,9 @@ Troque `admin` pelo usuário que você quer para o painel. Numa instalação nov
 que você clonou é a versão mais nova. Se estiver atrasada, e a pasta for só de root, estiver na `main` e sem
 alteração sua, ele a atualiza (só avanço, nada seu é apagado) e roda de novo a partir dela. Nos outros casos (pasta
 alterada, em outra branch, de outro usuário, com a assinatura das versões ligada, ou um servidor que já tem o DG Claw
-instalado) ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (num servidor já instalado, é
-`sudo dgclaw atualizar`). Sem internet, avisa e instala a pasta como está. `--sem-conferir-versao` pula a conferência. O instalador não pede senha. No fim ele mostra
+instalado) ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (baixar uma cópia nova da URL oficial). Num servidor
+já instalado ele também preserva o clone, mas reinstala o conteúdo dele, sem backup: para trocar de versão use
+`sudo dgclaw atualizar`. Sem internet, avisa e instala a pasta como está. `--sem-conferir-versao` pula a conferência. O instalador não pede senha. No fim ele mostra
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
 pelo painel"**. A senha nunca aparece no terminal.
 

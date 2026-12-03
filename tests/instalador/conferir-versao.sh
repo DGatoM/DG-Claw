@@ -38,7 +38,7 @@ cabeca() { git -c safe.directory="$FALSO" -C "$FALSO" rev-parse HEAD; }
 cabeca_remota() { git -c safe.directory="$REMOTO" -C "$REMOTO" rev-parse main; }
 nao_mexeu() { igual "$(cabeca)" "$1" || { echo "      FALHOU: mexeu na pasta ($2)"; FALHAS=$((FALHAS + 1)); }; }
 # diz_para_atualizar: a saida avisa que ha versao mais nova e traz o comando para obte-la
-diz_para_atualizar() { afirma "$1: diz que ha versao mais nova e o comando" tem "$SAIDA" "A main do GitHub esta em $(cabeca_remota | cut -c1-7)"; afirma "$1: traz o comando para obter" tem "$SAIDA" "pull --ff-only"; }
+diz_para_atualizar() { afirma "$1: diz que ha versao mais nova e o comando" tem "$SAIDA" "A main do GitHub esta em $(cabeca_remota | cut -c1-7)"; afirma "$1: traz o comando fixo para obter uma copia nova" tem "$SAIDA" "git clone https://github.com/DGatoM/DG-Claw"; nega "$1: sem git pull" tem "$SAIDA" "pull"; }
 
 caso_conferir_instalacao_nova_atrasada_atualiza_e_reexecuta_uma_vez() {
     cenario_git
@@ -358,14 +358,67 @@ caso_conferir_opcao_sem_conferir_versao_instala_a_copia() {
     limpar_cenario
 }
 
-caso_conferir_nao_entra_em_laco_se_a_pasta_nao_bate_com_o_conferido() {
+caso_conferir_reexecucao_com_pasta_diferente_do_conferido_falha() {
     cenario_git
     publicar_versao 1.1.0
     EXTRA_ENV+=("DGCLAW_COPIA_CONFERIDA=$(printf 'a%.0s' $(seq 1 40))")
     local antes; antes="$(cabeca)"
-    afirma "a instalacao termina" instalacao_basica
-    nao_mexeu "$antes" "laco"
-    afirma "avisa que nao repete" tem "$SAIDA" "nao repito a conferencia"
+    nega "HEAD diferente: a instalacao FALHA" instalacao_basica
+    nao_mexeu "$antes" "HEAD diferente"
+    afirma "diz o que fazer" tem "$SAIDA" "--sem-conferir-versao"
+    nega "nada foi instalado" test -e "$RAIZ/etc/dgclaw/dgclaw.env"
+    limpar_cenario
+
+    cenario_git
+    EXTRA_ENV+=("DGCLAW_COPIA_CONFERIDA=$(cabeca)")
+    printf '9.9.9\n' >"$FALSO/VERSION"
+    nega "mesmo HEAD, arquivo rastreado alterado: a instalacao FALHA" instalacao_basica
+    afirma "diz que mudou entre a conferencia e a reexecucao" tem "$SAIDA" "mudou entre a conferencia e a reexecucao"
+    nega "nada foi instalado" test -e "$RAIZ/etc/dgclaw/dgclaw.env"
+    limpar_cenario
+}
+
+caso_conferir_link_ou_config_externa_no_git_so_informa() {
+    local antes
+    cenario_git
+    publicar_versao 1.1.0
+    ln -s /etc/hostname "$FALSO/.git/link-de-fora"
+    antes="$(cabeca)"
+    afirma "link dentro do .git: a instalacao termina" instalacao_basica
+    nao_mexeu "$antes" "link dentro do .git"
+    afirma "link dentro do .git: so informa" tem "$SAIDA" "nao e so de root"
+    limpar_cenario
+
+    local chave
+    for chave in "include.path /etc/hostname" "http.sslVerify false" "core.sshCommand /bin/false" "remote.origin.proxy http://127.0.0.1:1"; do
+        cenario_git
+        publicar_versao 1.1.0
+        # shellcheck disable=SC2086
+        git -C "$FALSO" config --local $chave
+        antes="$(cabeca)"
+        afirma "${chave%% *}: a instalacao termina" instalacao_basica
+        nao_mexeu "$antes" "${chave%% *}"
+        afirma "${chave%% *}: diz que a configuracao do clone usa algo de fora" tem "$SAIDA" "include, http.*, sshCommand ou proxy"
+        limpar_cenario
+    done
+}
+
+caso_conferir_so_mostra_versao_regular_curta_e_no_formato() {
+    local antes
+    cenario_git
+    echo "SEGREDO-NO-ARQUIVO" >"$TMP/segredo.txt"
+    rm -f "$FALSO/VERSION"; ln -s "$TMP/segredo.txt" "$FALSO/VERSION"
+    antes="$(cabeca)"
+    afirma "VERSION link: a instalacao termina com a copia como esta" instalacao_basica
+    nega "o conteudo do link nao e impresso pela conferencia" bash -c 'grep -F "nao mexi na pasta" "$1" | grep -qF SEGREDO-NO-ARQUIVO' _ "$SAIDA"
+    afirma "mostra 'desconhecida'" tem "$SAIDA" "Versao desconhecida"
+    limpar_cenario
+
+    cenario_git
+    printf 'qualquer coisa\n' >"$FALSO/VERSION"
+    afirma "VERSION fora do formato: a instalacao termina" instalacao_basica
+    afirma "mostra 'desconhecida'" tem "$SAIDA" "Versao desconhecida"
+    nega "a conferencia nao imprime o texto" bash -c 'grep -F "nao mexi na pasta" "$1" | grep -qF "qualquer coisa"' _ "$SAIDA"
     limpar_cenario
 }
 
