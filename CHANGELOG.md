@@ -16,7 +16,9 @@ na tela, o runner redimensiona o terminal por um instante, e um agente vivo semp
 longa e muda. Só 4 sondas seguidas sem resposta contam como congelado. Pergunta aberta, permissão, login expirado, compactação
 e máquina parada nunca são tomados por travamento, e o tempo de trabalho sozinho nunca reinicia nada. Se o agente estava no meio
 de um trabalho, ele recebe um recado curto da plataforma pedindo que confira no histórico o que fazia, não repita nenhuma ação
-com efeito fora (mensagem, e-mail, pagamento, publicação) sem conferir antes, avise você em uma frase e continue. O recado entra
+com efeito fora (mensagem, e-mail, pagamento, publicação) sem conferir antes, avise você em uma frase e continue. Se quem caiu
+foi o próprio serviço (runner), ninguém sabe o que o agente já fez: aí o recado só manda conferir, não repetir nem continuar nada,
+e perguntar a você, em uma frase, se deve continuar. Um recado de entrega incerta fica guardado e não é repetido. O recado entra
 na fila normal, sem furar suas mensagens, e não volta a ser deixado se a própria retomada for interrompida. O vigia
 (`watchdog.py`) não reinicia por cima do runner e avisa você uma vez quando o runner desiste. Quem preferir reiniciar sempre à
 mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/config.sh` do agente): o runner passa a só mostrar

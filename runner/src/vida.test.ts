@@ -13,7 +13,8 @@ const amb = prepararAmbiente("vida");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { gravarEstado } = await import("./config-runner.js");
-const { ligarVida, recadoDeRetomada, autoRecoveryDesligado, lerArquivoSeguro } = await import("./sessao/vida.js");
+const { ligarVida, recadoDeRetomada, recadoDeConferencia, autoRecoveryDesligado, lerArquivoSeguro } = await import("./sessao/vida.js");
+const { gravarFila, caminhoDaFila } = await import("./fila-ocioso.js");
 type OpcoesDaVida = import("./sessao/vida.js").OpcoesDaVida;
 type VidaLigada = import("./sessao/vida.js").VidaLigada;
 
@@ -177,7 +178,21 @@ test("recado de retomada: uma linha, envelope da plataforma, menos de 900 caract
     assert.match(t, /ANTES de repetir qualquer ação com efeito fora/);
     assert.match(t, /nunca a terceiros/);
     assert.equal(/esperava uma decisão da pessoa/.test(t), esperando);
+    assert.match(t, /Se este histórico não mostra trabalho interrompido, ignore este recado\./);
   }
+});
+
+test("recado de conferência (boot depois da morte do runner): manda conferir e perguntar, nunca continuar", () => {
+  const t = recadoDeConferencia();
+  assert.ok(t.length < 900, `tem ${t.length} caracteres`);
+  assert.equal(t.includes("\n"), false);
+  assert.ok(t.startsWith('<plataforma recado="retomada">') && t.endsWith("</plataforma>"));
+  assert.equal(/[—–]/.test(t), false);
+  assert.match(t, /NÃO repita nem continue nenhuma ação/);
+  assert.match(t, /pergunte se você deve continuar/);
+  assert.match(t, /nunca a terceiros/);
+  assert.match(t, /ignore este recado\./);
+  assert.equal(/Depois continue|vai seguir/.test(t), false);
 });
 
 test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última vale), sem executar o arquivo", () => {
@@ -202,6 +217,52 @@ test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última v
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o ambiente também vale");
   } finally {
     delete process.env.DGCLAW_AUTO_RECOVERY;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("DGCLAW_AUTO_RECOVERY: o config.sh que o instalador gera (source da base + padrão ${X:-on}) mantém o padrão on e respeita o off da base; comentário depois do source vale; source com $ vale off", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-gerado-"));
+  try {
+    fs.mkdirSync(path.join(cwd, ".dgclaw"));
+    const cfg = path.join(cwd, ".dgclaw", "config.sh");
+    const base = path.join(cwd, ".dgclaw", "config.base.sh");
+    // Texto literal do heredoc de scripts/install-core.sh (bootstrap), já com as variáveis do instalador expandidas.
+    const gerado = (b: string): string => `# Config da camada DG Claw de Ana (ana). Gerado por /dgclaw:setup.
+# Herda tudo do config de base (DGCLAW_*, TELEGRAM_STATE_DIR, BUN_BIN_DIR, IS_SANDBOX).
+source "${b}"
+
+export DGCLAW_SLUG="ana"
+export DGCLAW_NAME="Ana"
+export DGCLAW_OWNER="Dono"
+export DGCLAW_OWNER_TELEGRAM_ID="123"
+export DGCLAW_WORKSPACE="\${DGCLAW_WORKSPACE:-/srv/ana}"
+export DGCLAW_PLUGIN_ROOT="\${DGCLAW_WORKSPACE}/.dgclaw/plugin"
+export DGCLAW_PERSONA_DIR="\${DGCLAW_WORKSPACE}/persona"
+# Auto-recovery (Modulo 4): watchdog (ressuscita a sessao viva) + auto-compact (compacta o
+# contexto da sessao viva). Default ON pra assinatura flat 24/7. O wizard pergunta na instalacao
+# e troca pra "off" aqui se o dono recusar. off = os crons viram no-op puro (so observam/logam).
+export DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-on}"
+export DGCLAW_MODEL="\${DGCLAW_MODEL:-opus}"
+export DGCLAW_TZ="\${DGCLAW_TZ:-America/Sao_Paulo}"
+`;
+    fs.writeFileSync(base, 'export DGCLAW_WORKSPACE="/srv/ana"\n');
+    fs.writeFileSync(cfg, gerado(base));
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "a instalação padrão fica ligada");
+    fs.writeFileSync(base, "export DGCLAW_AUTO_RECOVERY=off\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o off da base vale");
+    // Comentário depois do caminho: o source continua valendo.
+    fs.writeFileSync(cfg, gerado(base).replace(`source "${base}"`, `source "${base}"  # base do wizard`));
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "comentário depois do source não esconde a base");
+    fs.writeFileSync(cfg, gerado(base).replace(`source "${base}"`, `. ${base} # base`));
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "ponto e caminho sem aspas, com comentário");
+    // Include que não dá para seguir sem executar o shell: desligado, com aviso.
+    for (const linha of ['source "$HOME/base.sh"', "source ${DGCLAW_BASE}", '. "$(dirname $0)/x.sh"']) {
+      fs.writeFileSync(base, "export OUTRA=1\n");
+      fs.writeFileSync(cfg, gerado(base).replace(`source "${base}"`, linha));
+      assert.equal(autoRecoveryDesligado(cwd, "t"), true, linha);
+    }
+  } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
@@ -335,6 +396,7 @@ test("espera crescente (5/30/120 s em escala de teste), teto de 3 e 'desistiu'; 
   matar(m, "SIGKILL");
   await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000, "desistir na quarta queda");
   assert.equal(vida(m)?.tentativas, 3);
+  assert.equal(vida(m)?.motivo, "limite");
   assert.equal(vida(m)?.maximo, 3);
   assert.equal(vida(m)?.proximaEm, null);
   await dormir(1_500);
@@ -386,6 +448,7 @@ test("DGCLAW_AUTO_RECOVERY=off: não reinicia, só publica 'desistiu'", async ()
     await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000);
     assert.equal(vida(m)?.causa, "caiu");
     assert.equal(vida(m)?.tentativas, 0);
+    assert.equal(vida(m)?.motivo, "desligado");
     await dormir(1_000);
     assert.equal(entradasDe(m).length, 1);
   } finally {
@@ -930,7 +993,42 @@ test("boot depois de morte abrupta (SIGKILL, OOM): o turno aberto com o mesmo se
   await esperarAte(() => recados().length === antes + 1, 20_000, "o recado do boot");
   await dormir(1_500);
   assert.equal(recados().length, antes + 1);
+  assert.equal(recados().at(-1), recadoDeConferencia(), "o boot só manda conferir e perguntar, nunca continuar");
   encerrar(m);
+});
+
+test("boot: recado retido (entrega incerta) fica retido e não se cria outro; retido antigo de outro pedido não bloqueia o recado de conferência", async () => {
+  // Parte 1: o recado do runner anterior voltou como incerto.
+  const antes = recados().length;
+  const gravarRetidos = (id: string, itens: Array<Record<string, unknown>>): void => {
+    gravarFila(caminhoDaFila(path.join(amb.estado, id), id), itens as never, "t");
+  };
+  const idA = `vida-retido-${Date.now()}`;
+  gravarRetidos(idA, [{ texto: recadoDeRetomada(false), em: Date.now(), id: "ae123456", digitado: true }]);
+  gravarTranscriptDoClaude(SID_BOOT);
+  logarClaude(amb);
+  const a = await montar("claude", {}, {
+    idFixo: idA, sessionId: SID_BOOT,
+    vidaJson: { sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [Date.now() - 1_000], retomadaEmCurso: true, recadoId: "ae123456", recadoEstado: "na_fila" },
+  });
+  assert.equal(a.s.retidos.some((i) => i.id === "ae123456"), true, "o recado incerto segue retido");
+  await a.s.subir("retomar");
+  await esperarAte(() => a.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes, "nenhum segundo recado");
+  assert.equal(a.s.retidos.some((i) => i.id === "ae123456"), true);
+  encerrar(a);
+  // Parte 2: um retido antigo qualquer não impede o recado de conferência do trabalho em aberto.
+  const idB = `vida-retido-b-${Date.now()}`;
+  gravarRetidos(idB, [{ texto: "mensagem antiga da pessoa", em: Date.now() - 60_000, id: "ce123456", incerto: true }]);
+  const b = await montar("claude", {}, {
+    idFixo: idB, sessionId: SID_BOOT,
+    vidaJson: { sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false },
+  });
+  await b.s.subir("retomar");
+  await esperarAte(() => recados().length === antes + 1, 20_000, "o recado de conferência apesar do retido antigo");
+  assert.equal(b.s.retidos.some((i) => i.id === "ce123456"), true, "o retido antigo continua guardado");
+  encerrar(b);
 });
 
 test("boot: sessionId diferente (a conversa é outra) não deixa recado e limpa a marca", async () => {
@@ -1133,6 +1231,27 @@ test("diálogo de bypass recusado (o CLI sai com código 1): é parada pedida, n
   encerrar(m);
 });
 
+test("diálogo de bypass recusado numa sessão RETOMADA (saída precoce de --resume): é parada pedida, não abre sessão nova", async () => {
+  const a = await subirClaude();
+  const sid = a.s.estado.sessionId!;
+  encerrar(a);
+  const antes = entradasDe(a).length;
+  const m = await montar("claude", {}, { idFixo: a.id, sessionId: sid });
+  await m.s.subir("retomar");
+  // O falso só trata o SIGUSR2 (sai com código 3) depois de subir; antes disso o sinal o mata.
+  await esperarAte(() => m.s.estado.status === "idle", 8_000, "o CLI retomado ficar ocioso");
+  assert.notEqual(m.s.retomando, null, "é uma retomada recém-aberta");
+  const spawns = antes + 1;
+  m.s.mudar({ status: "errored", statusReason: "runner:dialogo-bypass" });
+  process.kill(pid(m), "SIGUSR2");
+  await esperarAte(() => m.s.proc === null, 8_000, "o CLI sair");
+  await dormir(2_500);
+  assert.equal(entradasDe(m).length, spawns, "nenhuma sessão nova depois da recusa");
+  assert.equal(m.s.estado.sessionId, sid, "a conversa escolhida continua a mesma");
+  assert.equal(vida(m), null);
+  encerrar(m);
+});
+
 test("troca de conta: pararEEsperar sem PTY invalida a geração (a subida em curso não cria um PTY com a escolha antiga)", async () => {
   const m = await montar("claude");
   const g = m.s.geracao;
@@ -1212,6 +1331,7 @@ test("contador de reinícios que não grava: não sobe outro processo e desiste 
   const m = await subirClaude({}, { idFixo: id });
   matar(m, "SIGKILL");
   await esperarAte(() => vida(m)?.situacao === "desistiu", 10_000, "desistir sem o contador gravado");
+  assert.equal(vida(m)?.motivo, "sem_gravar");
   await dormir(1_500);
   assert.equal(entradasDe(m).length, 1, "nenhum segundo spawn");
   encerrar(m);

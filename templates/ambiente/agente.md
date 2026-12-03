@@ -215,6 +215,10 @@ um recado da plataforma, no formato `<plataforma recado="retomada">`. Ele não f
 - Se o histórico mostra que o trabalho terminou ou que a pessoa o interrompeu, não continue: só avise que voltou.
 - Avise {{DONO}} em uma frase, no canal onde ele pediu o trabalho e nunca a terceiros: que travou, voltou e vai seguir. Depois continue.
 - Se o recado disser que você esperava uma decisão da pessoa, refaça a pergunta a ela e não decida por ela.
+- Se este histórico não mostra trabalho interrompido, ignore o recado.
+- Se o recado disser que o serviço reiniciou e mandar conferir (sem pedir que continue), não repita nem continue nenhuma ação:
+  diga a {{DONO}}, em uma frase e no canal onde ele pediu o trabalho, que o serviço reiniciou no meio de um trabalho, e pergunte se
+  deve continuar. Se o trabalho já terminou ou foi interrompido, não faça nada.
 
 ### Mensagens faladas (áudio transcrito)
 

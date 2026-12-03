@@ -511,9 +511,16 @@ def cuidar_da_vida(card, ctx):
         tentativas = int(vida.get("tentativas") or 0)
     except (TypeError, ValueError):
         tentativas = 0
-    if tentativas == 0:
+    # O runner publica o motivo da desistencia (lista fechada). Runner antigo nao publica: ai vale a contagem de tentativas.
+    motivo = vida.get("motivo") if vida.get("motivo") in ("desligado", "limite", "sem_gravar") else None
+    if motivo is None:
+        motivo = "desligado" if tentativas == 0 else "limite"
+    if motivo == "desligado":
         resumo = (f"a sessao do agente {causa} e o auto-recovery esta desligado "
                   f"(DGCLAW_AUTO_RECOVERY=off), entao o runner nao reiniciou")
+    elif motivo == "sem_gravar":
+        resumo = (f"a sessao do agente {causa} e o runner nao conseguiu gravar o proprio estado "
+                  f"(falta de espaco em disco ou de permissao na pasta de estado), entao nao reiniciou")
     else:
         resumo = f"a sessao do agente {causa} e o runner desistiu depois de {tentativas} tentativas de reiniciar"
     if notify_owner(f"⚠️ Watchdog DG Claw: {resumo}. Nao reiniciei por conta propria. "
@@ -538,6 +545,18 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     return "aviso NAO saiu"
 
 
+def _runner_assumiu_a_vida():
+    """Releitura do card logo antes de um reinicio: o runner pode ter passado a cuidar da sessao (ou desistido de vez)
+    desde a primeira consulta da rodada. So no mundo bunker."""
+    if inject.resolve_mode() != "bunker":
+        return False
+    novo = inject._bunker_estado()
+    if not isinstance(novo, dict):
+        return False
+    vida = novo.get("vida")
+    return _vida_em_andamento(novo) or (isinstance(vida, dict) and vida.get("situacao") == "desistiu")
+
+
 def cuidar_da_saude(diag, ctx):
     """Age conforme o tipo do diagnostico. Devolve (tratado, veredito). tratado=True quer
     dizer "ja decidi, nao siga para as heuristicas de restart": para login, limite e
@@ -551,6 +570,8 @@ def cuidar_da_saude(diag, ctx):
     veneno = (tipo in ("recusa", "contexto") and estado == "inativo") or \
              (tipo == "sessao_caida" and diag.get("recomendacao") == "modo_seguro")
     if veneno:
+        if ctx["auto_recovery"] != "off" and _runner_assumiu_a_vida():
+            return True, f"{tipo}: o runner passou a cuidar da sessao desde a primeira consulta, nao reiniciei"
         if ctx["auto_recovery"] == "off":
             _avisar_uma_vez(state, state_path, incidente,
                             f"🛟 {nome} parou de responder: {diag.get('frase')} O auto-recovery esta "
@@ -612,6 +633,8 @@ def cuidar_da_saude(diag, ctx):
     if tipo == "sem_resposta" and ctx["alive"]:
         if ctx["auto_recovery"] == "off":
             return True, observe_only(ctx["service"], "deixou mensagem do dono sem resposta", state, state_path)
+        if _runner_assumiu_a_vida():
+            return True, "sem_resposta: o runner passou a cuidar da sessao desde a primeira consulta, nao reiniciei"
         return True, attempt_restart(ctx["service"], "deixou mensagem do dono sem resposta ha mais de "
                                      f"{env_int('DGCLAW_SAUDE_SEM_RESPOSTA_MIN', 10)} min",
                                      state, state_path, now, ctx["max_restarts"], ctx["window_min"])
@@ -690,7 +713,10 @@ def rodada() -> str:
     # No mundo bunker `alive` e `vida` saem do MESMO card: dois pedidos separados poderiam pegar a queda e a recuperacao.
     bunker = inject.resolve_mode() == "bunker"
     card = inject._bunker_estado() if bunker else None
-    alive = inject._bunker_vivo(card) if bunker else inject.is_session_alive(slug, name)
+    if bunker and card is None:
+        # A primeira consulta falhou: relê UMA vez e usa o mesmo card para `alive` e para `vida`.
+        card = inject._bunker_estado()
+    alive = (inject._bunker_vivo(card) if card else False) if bunker else inject.is_session_alive(slug, name)
 
     # ── 0) A RESPOSTA: o ultimo turno foi normal? ──
     try:

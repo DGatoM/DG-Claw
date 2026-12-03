@@ -354,6 +354,9 @@ export interface VidaDoAgente {
   maximo: 3;
   /** epoch ms do reinício agendado; só em `esperando`. */
   proximaEm: number | null;
+  /** Só em `desistiu`: por que o runner desistiu (`desligado`: DGCLAW_AUTO_RECOVERY=off; `limite`: tentativas esgotadas;
+   *  `sem_gravar`: não conseguiu gravar o contador de reinícios). Ausente em runner antigo. */
+  motivo?: "desligado" | "limite" | "sem_gravar";
   /** epoch ms de quando esta situação foi publicada. */
   em: number;
 }

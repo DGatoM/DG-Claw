@@ -832,6 +832,8 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
     retomada &&
     exitCode !== 0 &&
     !signal &&
+    // "No, exit" no diálogo de bypass é escolha da pessoa: não é retomada que não abriu, e a vida trata como parada pedida.
+    s.estado.statusReason !== "runner:dialogo-bypass" &&
     Date.now() - retomada.em < RESUME_MORREU_CEDO_MS &&
     !s.retomadasQueFalharam.has(retomada.sessionId)
   ) {

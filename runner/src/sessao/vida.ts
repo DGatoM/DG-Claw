@@ -95,11 +95,26 @@ export function recadoDeRetomada(esperandoPessoa: boolean): string {
     "ANTES de repetir qualquer ação com efeito fora (mensagem, e-mail, pagamento, publicação, apagar, atualizar ou reiniciar serviço), " +
     "confira se ela já aconteceu e, na dúvida, pergunte. Se a pessoa escreveu algo depois, vale o mais novo. " +
     "Se o histórico mostra que o trabalho terminou ou que a pessoa o interrompeu, não continue: só avise que voltou. " +
+    "Se este histórico não mostra trabalho interrompido, ignore este recado. " +
     "Avise o dono em uma frase, no canal onde ele pediu o trabalho e nunca a terceiros, que travou, voltou e vai seguir. Depois continue.";
   const espera = esperandoPessoa
     ? " Você esperava uma decisão da pessoa: refaça a pergunta a ela e não decida por ela."
     : "";
   return `<plataforma recado="retomada">${base}${espera}</plataforma>`;
+}
+
+/** O recado do boot depois da morte do RUNNER (o CLI pode ter seguido vivo ou ter caído junto): ninguém sabe o que já foi feito, então
+ *  o agente só confere e pergunta ao dono se deve continuar. Nunca manda continuar. */
+export function recadoDeConferencia(): string {
+  return (
+    '<plataforma recado="retomada">' +
+    "O serviço reiniciou de repente e pode ter havido um trabalho no meio. Confira no histórico o que você estava fazendo. " +
+    "NÃO repita nem continue nenhuma ação. " +
+    "Em uma frase ao dono, no canal onde ele pediu o trabalho e nunca a terceiros, diga que o serviço reiniciou no meio de um trabalho e pergunte se você deve continuar. " +
+    "Se o trabalho já terminou ou foi interrompido, não faça nada. " +
+    "Se este histórico não mostra trabalho interrompido, ignore este recado." +
+    "</plataforma>"
+  );
 }
 
 const TETO_DE_LEITURA_BYTES = 64 * 1024;
@@ -209,8 +224,13 @@ function lerConfig(arquivo: string, area: string, herdado: string | null): Valor
   let valor: string | null = null;
   let fonte: string | undefined;
   for (const linha of leitura.texto.split("\n")) {
-    const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$]+))\s*$/);
+    const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$#]+))\s*(?:#.*)?$/);
     if (s1) fonte = s1[1] ?? s1[2] ?? s1[3];
+    else if (/^\s*(?:source|\.)\s/.test(linha) && linha.includes("$")) {
+      // Um include que não dá para seguir sem executar o shell pode esconder um `off`: inconclusivo vale desligado.
+      log.aviso(area, `${arquivo} tem um source com expansão ($) que não sei avaliar sem executar o arquivo; trato DGCLAW_AUTO_RECOVERY como off`);
+      return { tipo: "erro" };
+    }
     const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;]*))/);
     if (!m) continue;
     const bruto = m[1] ?? m[2] ?? m[3] ?? "";
@@ -309,8 +329,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     });
   };
 
+  /** Retidos antigos (entrega incerta de outro pedido) não bloqueiam: só o do próprio recado, conferido por `temRecado`. */
   const filaQuieta = (): boolean =>
-    s.filaQuandoIdle.length === 0 && s.itemEmVoo === null && s.retidos.length === 0 && s.semRecibo.length === 0 && s.barraPendente === null;
+    s.filaQuandoIdle.length === 0 && s.itemEmVoo === null && s.semRecibo.length === 0 && s.barraPendente === null;
 
   /** 8 hex minúsculos e único entre os itens da fila (formato que fila.ts aceita em `idFixo`). */
   const novoIdDoRecado = (): string => {
@@ -322,7 +343,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   };
 
   /** O turno que, ao subir de novo, vai gerar o recado de retomada (decidido na queda ou no boot). */
-  let pendente: { sessionId: string; esperandoPessoa: boolean } | null = null;
+  let pendente: { sessionId: string; esperandoPessoa: boolean; tipo: "retomada" | "conferencia" } | null = null;
   let agendado: { geracao: number; causa: VidaDoAgente["causa"]; codigo: number | null; sinal: number | null; tentativa: number } | null = null;
   let timer: NodeJS.Timeout | null = null;
   let nossoSubir = false;
@@ -352,8 +373,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (v === null && vidaAtual() === null) return;
     s.mudar({ vida: v });
   };
-  const nova = (situacao: VidaDoAgente["situacao"], causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, tentativas: number, proximaEm: number | null): VidaDoAgente =>
-    ({ situacao, causa, codigo, sinal, tentativas, maximo: MAXIMO_DE_REINICIOS, proximaEm, em: agora() });
+  const nova = (situacao: VidaDoAgente["situacao"], causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, tentativas: number, proximaEm: number | null, motivo?: VidaDoAgente["motivo"]): VidaDoAgente =>
+    ({ situacao, causa, codigo, sinal, tentativas, maximo: MAXIMO_DE_REINICIOS, proximaEm, ...(motivo ? { motivo } : {}), em: agora() });
 
   const cancelarTimer = (): void => {
     if (timer) clearTimeout(timer);
@@ -371,7 +392,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     return dados.reinicios.length;
   };
 
-  const desistir = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, feitos: number, porque: string): void => {
+  const desistir = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, feitos: number, porque: string, motivo: NonNullable<VidaDoAgente["motivo"]>): void => {
     cancelarTimer();
     log.erro(
       area,
@@ -379,7 +400,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       `reiniciar o agente pelo painel (POST /api/agents/${s.id}/reiniciar); a conversa continua no disco. ` +
         "Se quiser que o runner volte a tentar sozinho, ver DGCLAW_AUTO_RECOVERY",
     );
-    publicar(nova("desistiu", causa, codigo, sinal, feitos, null));
+    publicar(nova("desistiu", causa, codigo, sinal, feitos, null, motivo));
   };
 
   /** O item do recado, pelo id guardado (nunca pelo texto: uma mensagem da pessoa pode citar o envelope). */
@@ -428,7 +449,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       limparTurno();
       return;
     }
-    pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
+    pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa, tipo: "retomada" };
   };
 
   /** O que ciclo.ts (aoSair) deixou sobre a saída do PTY, lido e zerado: se havia um Stop REAL por confirmar (não o do fim de um
@@ -480,9 +501,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         if (vidaAtual()?.situacao === "esperando") publicar(null);
         return;
       }
-      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(a.causa, a.codigo, a.sinal, 0, "DGCLAW_AUTO_RECOVERY=off");
+      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(a.causa, a.codigo, a.sinal, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
       // Sem o contador gravado não sobe outro processo: com o disco cheio e o runner reiniciado, a conta voltaria atrás e o limite de 3 seria passado.
-      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir(a.causa, a.codigo, a.sinal, dados.reinicios.length - 1, "não consegui gravar o contador de reinícios");
+      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir(a.causa, a.codigo, a.sinal, dados.reinicios.length - 1, "não consegui gravar o contador de reinícios", "sem_gravar");
       void subirPorNos(a.causa, a.codigo, a.sinal, a.tentativa);
     }, espera);
     timer.unref();
@@ -492,8 +513,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     // Falha de spawn já passou por aoQueda (evento errored) e agendou: não gasta outra tentativa.
     if (agendado || vidaAtual()?.situacao === "desistiu") return;
     const feitos = reiniciosNaJanela();
-    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("nao_abriu", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
-    if (feitos >= MAXIMO_DE_REINICIOS) return desistir("nao_abriu", null, null, feitos, "o limite de reinícios foi atingido");
+    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("nao_abriu", null, null, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
+    if (feitos >= MAXIMO_DE_REINICIOS) return desistir("nao_abriu", null, null, feitos, "o limite de reinícios foi atingido", "limite");
     agendar("nao_abriu", null, null, feitos);
   }
 
@@ -510,9 +531,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       }
     }
     decidirPendente(stop);
-    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(causa, codigo, sinal, 0, "DGCLAW_AUTO_RECOVERY=off");
+    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(causa, codigo, sinal, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
     const feitos = reiniciosNaJanela();
-    if (feitos >= MAXIMO_DE_REINICIOS) return desistir(causa, codigo, sinal, feitos, "o limite de reinícios na janela foi atingido");
+    if (feitos >= MAXIMO_DE_REINICIOS) return desistir(causa, codigo, sinal, feitos, "o limite de reinícios na janela foi atingido", "limite");
     agendar(causa, codigo, sinal, feitos);
   };
 
@@ -580,7 +601,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       limparTurno();
       return;
     }
-    const texto = recadoDeRetomada(p.esperandoPessoa);
+    const texto = p.tipo === "conferencia" ? recadoDeConferencia() : recadoDeRetomada(p.esperandoPessoa);
     // O id nasce e é gravado ANTES de o recado entrar na fila: se o runner morrer entre as duas gravações, o boot vê a
     // reserva sem item na fila e não injeta outro.
     const id = novoIdDoRecado();
@@ -760,9 +781,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         `a sessão de ${s.slug} está congelada: ${sondasMax} sondas de redimensionamento seguidas sem nenhum byte de resposta`,
         "o runner encerra e retoma a mesma conversa; se acontecer de novo, ver os logs do CLI e a memória da máquina",
       );
-      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("congelado", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
+      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("congelado", null, null, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
       const feitos = reiniciosNaJanela();
-      if (feitos >= MAXIMO_DE_REINICIOS) return desistir("congelado", null, null, feitos, "o limite de reinícios na janela foi atingido");
+      if (feitos >= MAXIMO_DE_REINICIOS) return desistir("congelado", null, null, feitos, "o limite de reinícios na janela foi atingido", "limite");
       // Só agora, com o reinício autorizado: se o runner desiste e o PTY volta a andar, não há recado.
       if (houveProgresso()) {
         log.info(area, "o agente deu sinal de vida antes do encerramento: não é congelado");
@@ -772,7 +793,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       zerarSonda();
       decidirPendente(stopRealPendente(s));
       // O PTY congelado continua vivo se o contador não gravou: nada é encerrado sem a conta confirmada.
-      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir("congelado", null, null, feitos, "não consegui gravar o contador de reinícios");
+      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir("congelado", null, null, feitos, "não consegui gravar o contador de reinícios", "sem_gravar");
       publicar(nova("congelado", "congelado", null, null, feitos + 1, null));
       const geracao = s.geracao;
       const morreu = await s.pararEEsperar(MOTIVO_CONGELADO, prazoParadaMs);
@@ -850,38 +871,42 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
 
   // --- boot ------------------------------------------------------------------
 
-  // Todo recado de retomada que voltou do disco sai da fila (por id e pelo texto exato) e a vida decide de novo do zero: o que
-  // estava lá pode ser de uma decisão antiga (config mudou para off, conversa outra) e um recado que sobrou não é confiável.
-  const recadosDoDisco = (): boolean => {
+  // O recado de retomada que voltou do disco. O que ainda estava na fila (sem nenhuma escrita) sai e a vida decide de novo do zero:
+  // pode ser de uma decisão antiga (config mudou para off, conversa outra). O que voltou em `retidos` teve entrega incerta (o CLI
+  // pode ter recebido o Enter): fica retido, não se remove nem se cria outro, para o agente não receber duas ordens.
+  const recadosDoDisco = (): { naFila: boolean; retido: boolean } => {
     const id = dados.recadoId;
-    const textos = new Set([recadoDeRetomada(true), recadoDeRetomada(false)]);
+    const textos = new Set([recadoDeRetomada(true), recadoDeRetomada(false), recadoDeConferencia()]);
     const ehRecado = (i: { id?: string; texto: string }): boolean => (id !== null && i.id === id) || textos.has(i.texto);
-    const havia = [...s.filaQuandoIdle, ...s.retidos].some(ehRecado);
-    if (havia) {
+    const naFila = s.filaQuandoIdle.some(ehRecado);
+    if (naFila) {
       s.filaQuandoIdle = s.filaQuandoIdle.filter((i) => !ehRecado(i));
-      s.retidos = s.retidos.filter((i) => !ehRecado(i));
       if (!espelharFila(s)) log.aviso(area, "tirei o recado de retomada da fila recuperada, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
     }
-    return havia;
+    return { naFila, retido: s.retidos.some(ehRecado) };
   };
-  const haviaRecado = recadosDoDisco();
+  const doDisco = recadosDoDisco();
 
-  // Morte abrupta do runner (SIGKILL, OOM, queda de energia) deixa o turno aberto no arquivo. O Codex tem o fim do turno
-  // (task_complete, turn_aborted) no rollout, mas o runner não lê o rollout no boot antes de a sessão subir: não confere aqui.
+  // Morte abrupta do runner (SIGKILL, OOM, queda de energia) deixa o turno aberto no arquivo. Aqui ninguém sabe o que o agente já
+  // fez (o rollout do Codex nem é lido antes de a sessão subir), então o recado do boot é de CONFERÊNCIA: o agente não continua
+  // nada, só pergunta ao dono. A queda do PTY com o runner vivo, em aoQueda, é que manda retomar.
   if (dados.sessionId) {
     if (dados.stopEm !== null) {
       // O Stop real já tinha chegado e só faltava a confirmação do idle quando o runner morreu: o turno tinha acabado.
       log.info(area, "o runner anterior caiu logo depois do fim do turno (Stop por confirmar): não há trabalho a retomar");
       limparTurno();
-    } else if (dados.retomadaEmCurso && !haviaRecado) {
+    } else if (doDisco.retido) {
+      log.aviso(area, "o recado de retomada do runner anterior voltou retido (entrega incerta): fica retido para conferência e não deixo outro");
+      limparTurno();
+    } else if (dados.retomadaEmCurso && !doDisco.naFila) {
       // A retomada já tinha sido entregue (ou se perdeu entre a reserva e a fila): sobe a mesma conversa, sem outro recado.
       log.aviso(area, "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado");
       limparTurno();
     } else if (dados.sessionId === s.estado.sessionId) {
       // Inclui o recado que não chegou a ser digitado: foi tirado da fila acima e a vida decide de novo (off e limites valem de novo).
       atualizar({ retomadaEmCurso: false, recadoId: null, recadoEstado: null });
-      pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
-      log.info(area, "o runner anterior caiu com um trabalho em aberto: vou deixar o recado de retomada quando a sessão ficar ociosa");
+      pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa, tipo: "conferencia" };
+      log.info(area, "o runner anterior caiu com um trabalho em aberto: vou deixar um recado de conferência (sem mandar continuar) quando a sessão ficar ociosa");
     } else {
       limparTurno();
     }

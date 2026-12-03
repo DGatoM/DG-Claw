@@ -154,7 +154,8 @@ Quando a sessão principal de um agente (ou a sua) cai ou congela, o runner rein
 agente só volta com um reinício manual (o botão Reiniciar do painel, `POST /api/agents/<id>/reiniciar`). Com `DGCLAW_AUTO_RECOVERY=off`
 (no ambiente ou em `.dgclaw/config.sh` do agente) o runner nunca reinicia sozinho e só mostra `desistiu`. Se o agente estava no meio de um
 trabalho, ele recebe um recado `<plataforma recado="retomada">` pedindo que confira o histórico, não repita ação com efeito fora sem
-conferir e avise o dono. Esse recado não é do dono e você mesmo pode recebê-lo depois de uma queda: siga o mesmo roteiro. Antes de
+conferir e avise o dono. Se quem reiniciou foi o próprio serviço, o recado só manda conferir e perguntar ao dono se deve continuar,
+sem repetir nem continuar nada; se o histórico não mostra trabalho interrompido, ignore o recado. Esse recado não é do dono e você mesmo pode recebê-lo depois de uma queda: siga o mesmo roteiro. Antes de
 reiniciar à mão um agente que está `esperando` ou `reiniciando`, deixe o runner terminar: reiniciar por cima derruba a retomada.
 
 ### Mensagens faladas (áudio transcrito)

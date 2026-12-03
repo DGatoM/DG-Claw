@@ -156,6 +156,71 @@ class VidaNoWatchdog(unittest.TestCase):
         self.assertFalse(tratado)
         self.assertEqual(state["vida_desistiu_avisada"], 1000)
 
+    def test_motivo_publicado_escolhe_o_aviso(self):
+        casos = (("desligado", 3, "auto-recovery esta desligado"),
+                 ("sem_gravar", 0, "nao conseguiu gravar"),
+                 ("limite", 0, "desistiu depois de 0 tentativas"))
+        for motivo, tentativas, trecho in casos:
+            (_t, _v), avisos, _s = self._cuidar({"vida": dict(_vida("desistiu", tentativas=tentativas), motivo=motivo)})
+            self.assertIn(trecho, avisos[0], motivo)
+        (_t, _v), avisos, _s = self._cuidar({"vida": dict(_vida("desistiu", tentativas=1), motivo="lixo")})
+        self.assertIn("1 tentativas", avisos[0], "motivo fora da lista cai na contagem")
+
+    def test_primeira_consulta_falha_a_releitura_vale_para_alive_e_vida(self):
+        # 1a consulta None, 2a mostra o runner reiniciando: nada de reinicio, mesmo com diagnostico de recusa.
+        card = {"status": "resumable", "vida": _vida("esperando")}
+        chamadas = []
+
+        def estado():
+            chamadas.append(1)
+            return None if len(chamadas) == 1 else card
+
+        diag = {"estado": "inativo", "tipo": "recusa", "frase": "x"}
+        with tempfile.TemporaryDirectory() as d:
+            logs = Path(d) / "logs"
+            proibido = AssertionError("nenhum reinicio pode acontecer")
+            ps = [mock.patch.object(wd, "do_restart", side_effect=proibido),
+                  mock.patch.object(wd, "attempt_restart", side_effect=proibido),
+                  mock.patch.object(wd.reinicio, "reiniciar_seguro", side_effect=proibido),
+                  mock.patch.object(wd, "resolve_workspace", return_value=Path(d)),
+                  mock.patch.object(wd, "resolve_slug", return_value="ag"),
+                  mock.patch.object(wd, "resolve_service", return_value="dgclaw-ag"),
+                  mock.patch.object(wd, "resolve_session_dir", return_value=Path(d)),
+                  mock.patch.object(wd, "resolve_logs_dir", return_value=logs),
+                  mock.patch.object(wd, "service_is_enabled", return_value=True),
+                  mock.patch.object(wd.inject, "channel_name", return_value="ag"),
+                  mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"),
+                  mock.patch.object(wd.inject, "_bunker_estado", side_effect=estado),
+                  mock.patch.object(wd.saude_sessao, "diagnosticar", return_value=(diag, {})),
+                  mock.patch.object(wd, "pulso_write"),
+                  mock.patch.object(wd.reinicio, "ler_marca", return_value=None),
+                  mock.patch.object(wd, "notify_owner", return_value=True)]
+            for m in ps:
+                m.start()
+            try:
+                veredito = wd.rodada()
+            finally:
+                mock.patch.stopall()
+        self.assertIn("runner", veredito)
+        self.assertNotIn("reiniciei em MODO", veredito)
+
+    def test_saude_revalida_a_vida_antes_de_reiniciar(self):
+        diag = {"estado": "inativo", "tipo": "recusa", "frase": "x", "sessionId": "s", "desde": "d"}
+        for card, ar in (({"status": "idle", "vida": _vida("reiniciando")}, "on"),):
+            with tempfile.TemporaryDirectory() as d:
+                ctx = {"state": {}, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc),
+                       "slug": "ag", "service": "x", "auto_recovery": ar, "max_restarts": 3, "window_min": 60,
+                       "alive": True}
+                with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                     mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
+                     mock.patch.object(wd.reinicio, "reiniciar_seguro", side_effect=AssertionError("reinicio")), \
+                     mock.patch.object(wd, "attempt_restart", side_effect=AssertionError("reinicio")):
+                    tratado, verdict = wd.cuidar_da_saude(diag, ctx)
+                    self.assertTrue(tratado)
+                    self.assertIn("passou a cuidar", verdict)
+                    tratado, verdict = wd.cuidar_da_saude({"estado": "inativo", "tipo": "sem_resposta", "frase": "x"}, ctx)
+                    self.assertIn("passou a cuidar", verdict)
+
 
 if __name__ == "__main__":
     unittest.main()
