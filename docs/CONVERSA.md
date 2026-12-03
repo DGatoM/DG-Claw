@@ -77,6 +77,31 @@ no `localStorage`; este guarda só o marcador `dgcofre-salvo:<agente>:<hash>`. N
 - A mesma caixa abre pela peça `dv-cofre` da lousa: [VISUAIS.md](VISUAIS.md) e
   [COFRE-NA-CONVERSA.md](COFRE-NA-CONVERSA.md).
 
+## O que a conversa diz depois de enviar
+
+Depois que você envia, a faixa acima do campo de texto mostra um estado verdadeiro. Ela nunca diz "pronto" por falta de
+informação: o que o painel não mediu aparece como "ainda não confirmei".
+
+| O que aparece | Quando |
+| --- | --- |
+| Recebida, o agente vai começar | a mensagem chegou e o agente ainda não confirmou que começou (até 60 s) |
+| Na fila | o agente está terminando outra coisa e vai ler a mensagem em seguida |
+| O agente ainda não começou a responder | passou de 60 s sem começar e sem fila; aparece o botão **Reiniciar o agente** |
+| 1 mensagem não chegou | a entrega ficou incerta (o balão da conversa tem o reenvio) |
+| Sem conexão com o painel, reconectando | o stream fechou ou ficou 40 s sem sinal do servidor |
+| O agente caiu e vai reiniciar em N s | a sessão caiu e o runner vai tentar de novo; o botão reinicia na hora |
+| O agente parou, congelou ou está suspenso | o runner desistiu, a sessão parou de responder ou foi guardada; o botão reinicia |
+| A última mensagem não foi respondida | limite da assinatura, sobrecarga do provedor ou outro erro de API; sem botão, porque reiniciar não resolve |
+
+O botão **Reiniciar o agente** pede uma confirmação curta e usa o mesmo reinício do menu (`POST /reiniciar`); a conversa
+continua de onde estava. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
+sozinho e pede ao Admin para conferir (para o próprio Admin, o comando `systemctl restart dgclaw-admin`).
+
+Os textos vêm de uma lista fechada em `web/lib/vida-agente.js`. Mensagem de erro do runner, da API ou do terminal nunca
+aparece na tela. A decisão da faixa fica em `web/public/estado-agente.js` e o selo do menu (`web/lib/estados.js`) usa a
+mesma lista, então os dois concordam. Vale para agentes e para o Admin, no Claude e no Codex (a lacuna do código de erro
+de API no Codex está em [PARIDADE-CODEX.md](PARIDADE-CODEX.md)).
+
 ## Componentes
 
 | Componente | Responsabilidade |

@@ -1,0 +1,246 @@
+'use strict';
+// A faixa depois de enviar (web/public/estado-agente.js): primeiro a decisão de hoje, que esconde a faixa em
+// cada causa, depois a nova decisão.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { decideFaixa, montaReiniciar } = require('../public/estado-agente');
+const { vidaDoAgente } = require('../lib/vida-agente');
+
+const T = 1_800_000_000_000;
+const NOME = 'Ana';
+
+// Cópia da decisão de web/public/conversa.js, pintaAtividade(): `est.estado !== 'ocioso' && streamAberto`.
+const decisaoDeHoje = (est, streamAberto) => !!est && est.estado !== 'ocioso' && streamAberto;
+
+const ocioso = (extra) => Object.assign({ estado: 'ocioso', acao: null, alerta: null, desde: null }, extra);
+const comVida = (estado, ag) => vidaDoAgente({ nome: NOME, tipo: 'agente', provedor: 'claude' }, { ok: true, estado }, T);
+const enviada = (extra) => Object.assign({ estado: 'enviada', criadoEm: T - 2000, msgId: 'm1' }, extra);
+const faixa = (o) => decideFaixa(Object.assign({ est: null, streamAberto: true, fotoEm: T - 500, ultimoPulsoEm: T - 500, pendentes: [], agora: T, nome: NOME }, o));
+
+test('(a) hoje: entre o envio e o hook o runner diz ocioso e a faixa some; agora diz "Recebida"', () => {
+  const est = ocioso();
+  assert.equal(decisaoDeHoje(est, true), false);
+  const f = faixa({ est, pendentes: [enviada()] });
+  assert.equal(f.mostra, true);
+  assert.equal(f.nome, 'Recebida, Ana vai começar');
+  assert.equal(f.reiniciar, false);
+});
+
+test('(a) a vigia do Enter (até ~75 s): passou de 60 s sem começar e sem fila vira aviso com o botão', () => {
+  const est = ocioso();
+  const f = faixa({ est, pendentes: [enviada({ criadoEm: T - 61_000 })] });
+  assert.equal(f.nome, 'Ana ainda não começou a responder');
+  assert.equal(f.reiniciar, true);
+  assert.equal(f.classe, 'atv-alerta');
+  assert.equal(faixa({ est, pendentes: [enviada({ criadoEm: T - 59_000 })] }).nome, 'Recebida, Ana vai começar');
+  // as outras mensagens recentes não escondem a mais antiga
+  const duas = faixa({ est, pendentes: [enviada({ criadoEm: T - 70_000, msgId: 'a' }), enviada({ criadoEm: T - 1000, msgId: 'b' })] });
+  assert.equal(duas.reiniciar, true);
+});
+
+test('na fila: por p.fila ou pela lista do agente, nunca com botão', () => {
+  const porLocal = faixa({ est: ocioso(), pendentes: [enviada({ fila: 'resposta', criadoEm: T - 90_000 })] });
+  assert.equal(porLocal.nome, 'Na fila');
+  assert.equal(porLocal.reiniciar, false);
+  const porLista = faixa({ est: ocioso({ na_fila: [{ em: T, msg: 'm1' }] }), pendentes: [enviada({ criadoEm: T - 90_000 })] });
+  assert.equal(porLista.nome, 'Na fila');
+});
+
+test('a mensagem que já tem cópia na conversa não conta como recebida', () => {
+  assert.equal(faixa({ est: ocioso(), pendentes: [enviada({ copia: true })] }).mostra, false);
+  assert.equal(faixa({ est: ocioso(), pendentes: [{ estado: 'enviando', criadoEm: T - 100 }] }).mostra, false);
+});
+
+test('(b) hoje: stream fechado esconde a faixa; agora mostra "Sem conexão" e nunca "pronto"', () => {
+  const est = { estado: 'trabalhando', acao: 'Bash', alerta: null };
+  assert.equal(decisaoDeHoje(est, false), false);
+  const f = faixa({ est, streamAberto: false });
+  assert.equal(f.mostra, true);
+  assert.equal(f.nome, 'Sem conexão com o painel, reconectando');
+  assert.equal(f.reiniciar, false);
+  assert.equal(faixa({ est: ocioso(), streamAberto: false }).nome, 'Sem conexão com o painel, reconectando');
+  // antes da primeira foto não há o que dizer: a tela mostra "conectando…" no cabeçalho
+  assert.equal(faixa({ est: null, fotoEm: null, ultimoPulsoEm: null, streamAberto: false }).mostra, false);
+});
+
+test('(c) hoje: conexão meio aberta (o ping é comentário) mantém a foto velha; agora 40 s sem pulso é sem conexão', () => {
+  const est = { estado: 'trabalhando', acao: 'Bash', alerta: null };
+  assert.equal(decisaoDeHoje(est, true), true, 'hoje a foto de 5 min atrás ainda pinta "trabalhando"');
+  const velha = faixa({ est, streamAberto: true, fotoEm: T - 300_000, ultimoPulsoEm: T - 41_000 });
+  assert.equal(velha.nome, 'Sem conexão com o painel, reconectando');
+  const viva = faixa({ est, streamAberto: true, fotoEm: T - 300_000, ultimoPulsoEm: T - 39_000 });
+  assert.equal(viva.padrao, true);
+  // servidor antigo, que não manda pulso: não acusa conexão morta por falta dele
+  assert.equal(faixa({ est, streamAberto: true, fotoEm: T - 300_000, ultimoPulsoEm: null }).padrao, true);
+});
+
+test('(d) hoje: spawning e resumable caem no ramo genérico; agora cada um tem a sua faixa', () => {
+  const lig = comVida({ status: 'spawning', statusReason: 'runner:resume' });
+  const estLig = { estado: 'sem_sinal', alerta: null, motivo: 'genérico', vida: lig };
+  assert.equal(decisaoDeHoje(estLig, true), true, 'hoje aparece, mas com o texto genérico do sem_sinal');
+  const f = faixa({ est: estLig });
+  assert.equal(f.nome, 'Retomando a conversa de Ana');
+  assert.equal(f.classe, 'atv-cinza');
+  const susp = comVida({ status: 'resumable' });
+  const g = faixa({ est: { estado: 'sem_sinal', alerta: null, vida: susp } });
+  assert.equal(g.nome, 'Ana está suspensa');
+  assert.equal(g.reiniciar, true);
+});
+
+test('(e) hoje: StopFailure volta a ocioso em silêncio; agora avisa que a última mensagem não foi respondida, sem botão', () => {
+  const vida = comVida({ status: 'idle', statusReason: 'hook:StopFailure rate_limit', hookActive: true });
+  const est = ocioso({ vida });
+  assert.equal(decisaoDeHoje(est, true), false);
+  const f = faixa({ est });
+  assert.equal(f.mostra, true);
+  assert.equal(f.nome, 'A última mensagem não foi respondida');
+  assert.match(f.acao, /limite de uso da assinatura/);
+  assert.equal(f.reiniciar, false);
+});
+
+test('(f) hoje: ocioso por boot-timer é "ocioso"; agora é "ainda não confirmei"', () => {
+  const vida = comVida({ status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false });
+  const est = ocioso({ vida });
+  assert.equal(decisaoDeHoje(est, true), false);
+  const f = faixa({ est });
+  assert.equal(f.mostra, true);
+  assert.equal(f.nome, 'Ainda não confirmei se Ana está pronto');
+  assert.equal(f.classe, 'atv-cinza');
+});
+
+test('queda: contagem regressiva a partir da foto, botão; desistiu: botão; congelou: botão', () => {
+  const vida = comVida({ status: 'stopped', vida: { situacao: 'esperando', causa: 'caiu', tentativas: 0, maximo: 3, proximaEm: T + 10_000 } });
+  assert.equal(vida.proxima_em, 10);
+  const est = { estado: 'sem_sinal', alerta: null, vida };
+  assert.equal(faixa({ est, fotoEm: T - 3000, ultimoPulsoEm: T - 500 }).nome, 'Ana caiu e vai reiniciar em 7 s');
+  const f = faixa({ est, fotoEm: T - 30_000, ultimoPulsoEm: T - 500 });
+  assert.equal(f.nome, 'Ana caiu e vai reiniciar em 0 s');
+  assert.equal(f.reiniciar, true);
+  const des = faixa({ est: { estado: 'sem_sinal', vida: comVida({ status: 'errored', vida: { situacao: 'desistiu', causa: 'caiu', tentativas: 3, maximo: 3 } }) } });
+  assert.equal(des.nome, 'Ana parou');
+  assert.equal(des.reiniciar, true);
+  assert.equal(des.classe, 'atv-erro');
+  const con = faixa({ est: { estado: 'trabalhando', vida: comVida({ status: 'idle', vida: { situacao: 'congelado', causa: 'congelado' } }) } });
+  assert.equal(con.nome, 'Ana congelou');
+  assert.equal(con.reiniciar, true);
+});
+
+test('trabalhando, esperando você e login seguem na faixa de trabalho de sempre', () => {
+  const trab = { estado: 'trabalhando', acao: 'Bash', alerta: null, vida: comVida({ status: 'working' }) };
+  assert.deepEqual([faixa({ est: trab }).mostra, faixa({ est: trab }).padrao], [true, true]);
+  const perm = { estado: 'trabalhando', alerta: 'permissao', vida: comVida({ status: 'waiting_input', motivo: 'permissao' }) };
+  assert.equal(faixa({ est: perm }).padrao, true);
+  // servidor antigo, sem vida: o que não é ocioso continua com a faixa de sempre
+  assert.equal(faixa({ est: { estado: 'sem_sinal', alerta: 'sem_login' } }).padrao, true);
+  // trabalhando com mensagem recebida: a faixa é a de trabalho, não "Recebida"
+  assert.equal(faixa({ est: trab, pendentes: [enviada()] }).padrao, true);
+});
+
+test('ocioso de verdade e sem nada em voo: a faixa fica escondida', () => {
+  const vida = comVida({ status: 'idle', statusReason: 'hook:Stop', hookActive: true });
+  assert.equal(faixa({ est: ocioso({ vida }) }).mostra, false);
+  assert.equal(faixa({ est: ocioso() }).mostra, false);
+});
+
+test('"Não chegou": só a contagem, sem texto da mensagem e sem botão; runner sem o campo não quebra', () => {
+  const um = faixa({ est: ocioso({ retidos: [{ id: 'r1', em: T - 5000, msg: 'm9', chegou: 'incerto', texto: 'conteúdo secreto' }] }) });
+  assert.equal(um.nome, '1 mensagem não chegou');
+  assert.equal(um.reiniciar, false);
+  assert.ok(!/secreto/.test(JSON.stringify(um)));
+  assert.equal(faixa({ est: ocioso({ retidos: 2 }) }).nome, '2 mensagens não chegaram');
+  assert.equal(faixa({ est: ocioso({ retidos: [] }) }).mostra, false);
+  assert.equal(faixa({ est: ocioso({ digitacao_suspensa: true }) }).mostra, false, 'o aviso de digitação suspensa é da bolha');
+  // o balão que falhou e o retido da mesma mensagem não contam duas vezes
+  const dup = faixa({ est: ocioso({ retidos: [{ id: 'r1', msg: 'm1' }] }), pendentes: [{ estado: 'falhou', msgId: 'm1' }, { estado: 'falhou', msgId: 'm2' }] });
+  assert.equal(dup.nome, '2 mensagens não chegaram');
+});
+
+test('a conexão vence tudo: com a queda na foto e sem pulso, o aviso é de conexão', () => {
+  const est = { estado: 'sem_sinal', vida: comVida({ status: 'errored', vida: { situacao: 'desistiu', causa: 'caiu' } }) };
+  assert.equal(faixa({ est, fotoEm: T - 60_000, ultimoPulsoEm: T - 60_000 }).nome, 'Sem conexão com o painel, reconectando');
+});
+
+// ── botão "Reiniciar o agente" ─────────────────────────────────────────────
+function elemento(tag) {
+  const ouvintes = {};
+  const e = {
+    tag, className: '', textContent: '', hidden: false, disabled: false, title: '', filhos: [], atributos: {}, focado: 0,
+    append(...fs) { this.filhos.push(...fs); }, appendChild(f) { this.filhos.push(f); },
+    setAttribute(k, v) { this.atributos[k] = v; }, addEventListener(n, fn) { ouvintes[n] = fn; },
+    focus() { this.focado++; },
+    async clica() { await ouvintes.click({ stopPropagation() {} }); },
+  };
+  return e;
+}
+const doc = { createElement: elemento };
+function monta(reinicia) {
+  const el = elemento('div');
+  const c = montaReiniciar(el, { nome: NOME, reinicia, doc });
+  const caixa = el.filhos[0];
+  const [abre, confirma, resultado] = caixa.filhos;
+  const [pergunta, sim, nao] = confirma.filhos;
+  return { c, caixa, abre, confirma, resultado, sim, nao, pergunta };
+}
+
+test('botão: só aparece quando a decisão pede; confirmação curta; foco; alvo de toque', async () => {
+  let chamadas = 0;
+  const m = monta(async () => { chamadas++; });
+  assert.equal(m.caixa.hidden, true);
+  m.c.atualiza({ mostra: true, reiniciar: true });
+  assert.equal(m.caixa.hidden, false);
+  assert.equal(m.abre.textContent, 'Reiniciar o agente');
+  await m.abre.clica();
+  assert.equal(chamadas, 0, 'abrir não reinicia');
+  assert.equal(m.confirma.hidden, false);
+  assert.equal(m.abre.hidden, true);
+  assert.equal(m.nao.focado, 1, 'o foco vai para o Cancelar');
+  await m.nao.clica();
+  assert.equal(m.confirma.hidden, true);
+  assert.equal(m.abre.focado, 1);
+  assert.equal(chamadas, 0);
+  m.c.atualiza({ mostra: true, reiniciar: false });
+  assert.equal(m.caixa.hidden, true);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'estado-agente.css'), 'utf8');
+  assert.match(css, /\.atv-reiniciar\{[^}]*min-height:32px/);
+});
+
+test('botão: desabilita enquanto corre, não dispara duas vezes e mostra o resultado', async () => {
+  let solta; let chamadas = 0;
+  const m = monta(() => new Promise((r) => { chamadas++; solta = r; }));
+  m.c.atualiza({ mostra: true, reiniciar: true });
+  await m.abre.clica();
+  const voo = m.sim.clica();
+  assert.equal(m.sim.disabled, true);
+  assert.equal(m.nao.disabled, true);
+  assert.equal(m.sim.textContent, 'Reiniciando…');
+  await m.sim.clica();
+  assert.equal(chamadas, 1, 'segundo toque no meio do voo não reinicia de novo');
+  m.c.atualiza({ mostra: true, reiniciar: false });
+  assert.equal(m.caixa.hidden, false, 'a caixa não some no meio do pedido');
+  solta();
+  await voo;
+  assert.equal(m.sim.disabled, false);
+  assert.match(m.resultado.textContent, /Pedi o reinício de Ana/);
+  assert.equal(m.resultado.hidden, false);
+  assert.equal(m.resultado.atributos.role, 'status');
+});
+
+test('botão: falha do pedido aparece com a causa, sem esconder', async () => {
+  const m = monta(async () => { throw new Error('O runner de Ana não reiniciou a sessão: ocupado'); });
+  m.c.atualiza({ mostra: true, reiniciar: true });
+  await m.abre.clica();
+  await m.sim.clica();
+  assert.match(m.resultado.textContent, /Não consegui pedir o reinício de Ana: O runner de Ana não reiniciou a sessão: ocupado\./);
+  assert.equal(m.sim.disabled, false);
+});
+
+test('conversa.html e sw.js carregam o estado-agente antes do conversa.js', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.html'), 'utf8');
+  assert.ok(html.indexOf('/estado-agente.js') > 0 && html.indexOf('/estado-agente.js') < html.indexOf('/conversa.js'));
+  assert.match(html, /href="\/estado-agente\.css"/);
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.match(sw, /'\/estado-agente\.js'/);
+  assert.match(sw, /'\/estado-agente\.css'/);
+});

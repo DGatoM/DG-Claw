@@ -5,12 +5,15 @@
 //   precisa_de_voce  ele parou esperando a pessoa (permissão, pergunta de escolha ou login da conta)
 //   terminou         ocioso, com resposta que a pessoa ainda não leu (ou que ela marcou como não lida)
 //   ocioso           ocioso e tudo lido
-//   sem_sinal        não consegui falar com o runner (nunca vira "ocioso": não sei não é "parado")
+//   sem_sinal        não consegui falar com o runner (nunca vira "ocioso": não sei não é "parado"). Também cobre o agente
+//                    que está ligando, suspenso, parado ou caído: o `motivo` diz qual (ligando, suspensa, parada, caiu,
+//                    congelou...) e o `resumo` é uma frase da lista fechada abaixo, sem `erro`.
 //
 // O `resumo` é uma frase curta montada aqui, só com o NOME da ferramenta. Nunca o comando nem o texto do
 // pedido: o selo aparece no menu e no aviso do aparelho, e esse conteúdo pode ter segredo.
 
 const { mascarar } = require('./mascara');
+const { vidaDoAgente } = require('./vida-agente');
 
 const LIMITE_RESUMO = 80;
 const RX_FERRAMENTA = /^[A-Za-z][A-Za-z0-9_.:-]{0,39}$/;
@@ -27,6 +30,12 @@ function resumoDaPermissao(ferramenta) {
   return f === 'Bash' ? 'pede permissão para rodar Bash' : `pede permissão para usar ${f}`;
 }
 
+const RESUMO_DA_VIDA = {
+  ligando: 'está ligando', retomando: 'está retomando a conversa', sessao_nova: 'está abrindo uma sessão nova',
+  suspensa: 'está suspenso', parada: 'está parado', caiu: 'caiu', encerrada_pelo_sistema: 'foi encerrado pelo sistema',
+  congelou: 'congelou', nao_abriu: 'não abriu',
+};
+
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
 function estadoBase(agente, r) {
   if (!r || !r.ok) {
@@ -34,9 +43,14 @@ function estadoBase(agente, r) {
     return { estado: 'sem_sinal', motivo: null, resumo: null, erro };
   }
   const e = r.estado;
+  // Ligando, suspenso, parado, caído ou congelado não é "trabalhando" nem "ocioso". A causa vem da mesma lista
+  // fechada que a faixa da conversa usa, para o selo do menu e a faixa não discordarem.
+  if ((e.vida && typeof e.vida === 'object' && e.status !== 'working') || ['spawning', 'resumable', 'stopped'].includes(e.status)) {
+    const v = vidaDoAgente(agente, r, Date.now());
+    return { estado: 'sem_sinal', motivo: v.causa, resumo: RESUMO_DA_VIDA[v.causa] || 'está parado', erro: null };
+  }
   switch (e.status) {
     case 'working':
-    case 'spawning':
       return { estado: 'trabalhando', motivo: null, resumo: null, erro: null };
     case 'waiting_input': {
       // Runner antigo não manda `motivo`: o único waiting_input que ele conhecia era o de permissão.

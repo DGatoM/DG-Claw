@@ -7,6 +7,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Melhoria na conversa: depois de enviar, o estado é sempre verdadeiro.** A faixa acima do campo de texto passa a dizer
+se a mensagem foi recebida, está na fila ou já está sendo respondida, e deixa de sumir entre o envio e o começo do
+trabalho. Quando a conexão com o painel cai, ela avisa em vez de mostrar um "pronto" velho. Quando a sessão do agente
+cai, congela, não abre ou fica suspensa, aparece um aviso em português com a causa e o botão **Reiniciar o agente**; se o
+limite da assinatura ou um erro do provedor impediu a resposta, o aviso diz que a última mensagem não foi respondida.
+O que o painel não consegue medir aparece como "ainda não confirmei", nunca como pronto. Vale para os agentes e para o
+Admin, no Claude e no Codex (no Codex, o limite de uso e a sobrecarga ainda não têm aviso próprio).
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
