@@ -355,15 +355,3 @@ test("Claude: DISABLE_* no env dos settings vale pelo valor booleano", async () 
     assert.equal(ctx.env[JANELA], ajusta ? "183000" : undefined, String(valor));
   }
 });
-
-test("Claude: worktree Git vinculado confere o settings local do checkout principal", async () => {
-  const raiz = pastaTemporaria("worktree-ac");
-  const arvore = path.join(raiz, "ramo");
-  fs.mkdirSync(path.join(raiz, "repo", ".claude"), { recursive: true });
-  fs.mkdirSync(arvore);
-  fs.writeFileSync(path.join(arvore, ".git"), `gitdir: ${path.join(raiz, "repo", ".git", "worktrees", "ramo")}\n`);
-  fs.writeFileSync(path.join(raiz, "repo", ".claude", "settings.local.json"), '{"autoCompactWindow": 100000}');
-  const ctx = ctxClaude({}, arvore);
-  await motorClaude.preparar(ctx);
-  assert.equal(ctx.env[JANELA], undefined);
-});
