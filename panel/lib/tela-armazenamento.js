@@ -28,12 +28,23 @@ const SHIM = `(function () {
     try { Object.defineProperty(window, nome, { value: memoria(), configurable: true }); }
     catch (e) { console.error('Tela: não consegui substituir ' + nome + ' (' + e.message + '); o noVNC pode não abrir.'); }
   });
-  // No painel isolado o bilhete do WebSocket é de uso único e o noVNC não reconecta sozinho: quando a conexão cai, avisa o painel
-  // (a janela de cima), que reabre a tela com bilhete novo. Não leva nenhum dado, só o aviso.
-  if (sandbox && window.WebSocket) {
+  // No painel isolado o bilhete do WebSocket chega no fragmento da página (#dgbilhete=), que nunca vai no pedido HTTP do vnc.html.
+  // Aqui ele é lido, apagado da barra e acrescentado ao PRIMEIRO WebSocket do websockify (uso único: o noVNC não reconecta sozinho).
+  var bilhete = null;
+  try {
+    var mh = /(?:^#|&)dgbilhete=([A-Za-z0-9_-]{1,80})(?:&|$)/.exec(window.location.hash);
+    if (mh) { bilhete = mh[1]; window.history.replaceState(null, '', window.location.pathname + window.location.search); }
+  } catch (e) { console.error('Tela: não consegui ler o bilhete do WebSocket no fragmento (' + e.message + '); a conexão vai ser recusada.'); }
+  // Quando a conexão cai, avisa o painel (a janela de cima), que reabre a tela com bilhete novo. Não leva nenhum dado, só o aviso.
+  if ((sandbox || bilhete) && window.WebSocket) {
     var Nativo = window.WebSocket;
     var Embrulho = function (url, protocolos) {
-      var ws = protocolos === undefined ? new Nativo(url) : new Nativo(url, protocolos);
+      var alvo = String(url);
+      if (bilhete && /\\/tela\\/websockify(\\?|$)/.test(alvo) && !/[?&]dgbilhete=/.test(alvo)) {
+        alvo += (alvo.indexOf('?') === -1 ? '?' : '&') + 'dgbilhete=' + bilhete;
+        bilhete = null;
+      }
+      var ws = protocolos === undefined ? new Nativo(alvo) : new Nativo(alvo, protocolos);
       ws.addEventListener('close', function () { try { window.parent.postMessage({ dgclaw: 1, tipo: 'tela-caiu' }, '*'); } catch (e) { /* sem janela de cima */ } });
       return ws;
     };

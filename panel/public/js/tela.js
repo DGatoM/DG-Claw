@@ -36,18 +36,21 @@
   function contaDosCaminhos(pathname, bilhete) {
     const prefixo = String(pathname || '/').replace(/\/index\.html$/, '').replace(/\/+$/, '');
     const websockify = `${prefixo}/tela/websockify`;
-    // Isolado: o navegador não manda cabeçalho num WebSocket, então o bilhete de uso único (30 s) vai na query do websockify,
-    // dentro do parâmetro `path` do noVNC. O Web o consome e o retira antes de repassar. Um bilhete vale uma conexão só, então o
-    // noVNC NÃO reconecta sozinho (reconnect=1 reusaria o bilhete gasto): quem reabre é a aba, com bilhete novo (aoCairTela).
+    // Isolado: o navegador não manda cabeçalho num WebSocket, então o bilhete de uso único (30 s) vai na query do websockify.
+    // Para a sonda (um WebSocket direto) isso basta. Para o noVNC o bilhete vai no FRAGMENTO da página (#dgbilhete=), que o navegador
+    // nunca manda em pedido HTTP: o GET do vnc.html não o leva a nenhum dos dois servidores nem a registro. O vnc.html servido
+    // (lib/tela-armazenamento.js) lê o fragmento, o apaga da barra e o acrescenta ao WebSocket do noVNC. Um bilhete vale uma
+    // conexão só, então o noVNC NÃO reconecta sozinho (reconnect=1 reusaria o bilhete gasto): quem reabre é a aba (aoCairTela).
     const comBilhete = bilhete ? `${websockify}?dgbilhete=${encodeURIComponent(bilhete)}` : websockify;
     const reconexao = bilhete ? '' : '&reconnect=1&reconnect_delay=2000';
-    const params = `path=${encodeURIComponent(comBilhete.replace(/^\//, ''))}&autoconnect=1&resize=scale${reconexao}`;
+    const params = `path=${encodeURIComponent(websockify.replace(/^\//, ''))}&autoconnect=1&resize=scale${reconexao}`;
+    const fragmento = bilhete ? `#dgbilhete=${encodeURIComponent(bilhete)}` : '';
     return {
       prefixo,
       websockify,
       websockifyComBilhete: comBilhete,
       path: websockify.replace(/^\//, ''),
-      novnc: `${prefixo}/tela/novnc/vnc.html?${params}`,
+      novnc: `${prefixo}/tela/novnc/vnc.html?${params}${fragmento}`,
     };
   }
 

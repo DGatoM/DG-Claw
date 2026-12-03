@@ -100,7 +100,9 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   // Isolado: o bilhete de uso único vai na query do websockify (dentro do `path` do noVNC), e o noVNC não reconecta sozinho
   c = conta('/pv/tok.mac/', 'BIL_unico-1');
   ok(c.websockifyComBilhete === '/pv/tok.mac/tela/websockify?dgbilhete=BIL_unico-1' && c.websockify === '/pv/tok.mac/tela/websockify', 'com bilhete: o caminho do WebSocket leva ?dgbilhete=, o websockify puro não');
-  ok(c.novnc === '/pv/tok.mac/tela/novnc/vnc.html?path=pv%2Ftok.mac%2Ftela%2Fwebsockify%3Fdgbilhete%3DBIL_unico-1&autoconnect=1&resize=scale', 'com bilhete: a URL do noVNC leva o bilhete no path e SEM reconnect (o bilhete gasto não reconecta)');
+  ok(c.novnc === '/pv/tok.mac/tela/novnc/vnc.html?path=pv%2Ftok.mac%2Ftela%2Fwebsockify&autoconnect=1&resize=scale#dgbilhete=BIL_unico-1', 'com bilhete: a URL do noVNC leva o bilhete só no FRAGMENTO (que o navegador não manda no GET do vnc.html) e SEM reconnect');
+  ok(!c.novnc.split('#')[0].includes('dgbilhete'), 'com bilhete: a parte da URL que vai pela rede (caminho e query) não tem o bilhete');
+  ok(!conta('/pv/tok.mac/', 'BIL_unico-1').novnc.split('#')[0].includes('BIL_unico-1'), 'o valor do bilhete não aparece fora do fragmento');
   ok(conta('/p/ana/').websockifyComBilhete === '/p/ana/tela/websockify', 'sem bilhete (fora do isolamento): o caminho é o de sempre');
 
   // A aba abre no formulário da senha quando ainda não há senha.
@@ -305,7 +307,7 @@ try {
     ok(bloqueada.localStorage.getItem('a') === '1' && bloqueada.localStorage.getItem('b') === null && bloqueada.localStorage.length === 1 && bloqueada.localStorage.key(0) === 'a', 'sem armazenamento: localStorage vira memória');
     bloqueada.localStorage.removeItem('a'); bloqueada.sessionStorage.setItem('x', 'y'); bloqueada.sessionStorage.clear();
     ok(bloqueada.localStorage.length === 0 && bloqueada.sessionStorage.length === 0, 'removeItem e clear funcionam');
-    const normal = { localStorage: { getItem: () => null } };
+    const normal = { localStorage: { getItem: () => null }, location: { hash: '' } };
     vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normal, console });
     ok(normal.localStorage.getItem.toString() === '() => null', 'com armazenamento normal: o script não troca nada');
     // No sandbox o WebSocket do noVNC avisa o painel quando cai (o bilhete é de uso único: a aba reabre com bilhete novo)
@@ -313,16 +315,34 @@ try {
       const avisos = []; const ouvintes = [];
       class WSFalso { constructor(url, prot) { this.url = url; this.prot = prot; } addEventListener(t, f) { ouvintes.push([t, f]); } }
       WSFalso.OPEN = 1; WSFalso.CLOSED = 3;
-      const sand = { WebSocket: WSFalso, parent: { postMessage: (m, alvo) => avisos.push({ m, alvo }) } };
+      const sand = { WebSocket: WSFalso, location: { hash: '', pathname: '/pv/t/tela/novnc/vnc.html', search: '?path=x' }, history: { replaceState() {} }, parent: { postMessage: (m, alvo) => avisos.push({ m, alvo }) } };
       for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(sand, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
       vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: sand, console });
       const ws = new sand.WebSocket('wss://x/y?dgbilhete=b', ['binary']);
       ok(ws instanceof WSFalso && ws.url === 'wss://x/y?dgbilhete=b' && ws.prot[0] === 'binary' && sand.WebSocket.OPEN === 1 && sand.WebSocket.CLOSED === 3, 'no sandbox o WebSocket embrulhado continua sendo um WebSocket (instanceof, url, protocolos, constantes)');
       ouvintes.find(([t]) => t === 'close')[1]();
       ok(avisos.length === 1 && avisos[0].m.tipo === 'tela-caiu' && avisos[0].m.dgclaw === 1 && Object.keys(avisos[0].m).length === 2, 'quando a conexão cai, avisa a janela de cima só com { dgclaw, tipo: tela-caiu }');
-      const normalWs = { WebSocket: WSFalso, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, parent: { postMessage: () => { throw new Error('não devia'); } } };
+      const normalWs = { WebSocket: WSFalso, location: { hash: '' }, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, parent: { postMessage: () => { throw new Error('não devia'); } } };
       vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normalWs, console });
       ok(normalWs.WebSocket === WSFalso, 'fora do sandbox o WebSocket não é trocado');
+    }
+    // O bilhete chega no fragmento: o vnc.html servido o lê, o tira da barra e o acrescenta ao PRIMEIRO WebSocket do websockify
+    {
+      const trocas = [];
+      class WSFalso2 { constructor(url, prot) { this.url = url; this.prot = prot; } addEventListener() {} }
+      const sand = { WebSocket: WSFalso2, location: { hash: '#dgbilhete=BIL_unico-1', pathname: '/pv/t/tela/novnc/vnc.html', search: '?path=pv%2Ft%2Ftela%2Fwebsockify&autoconnect=1' }, history: { replaceState: (a, b, url) => trocas.push(url) }, parent: { postMessage() {} } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(sand, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: sand, console });
+      ok(trocas.length === 1 && trocas[0] === '/pv/t/tela/novnc/vnc.html?path=pv%2Ft%2Ftela%2Fwebsockify&autoconnect=1', 'o fragmento com o bilhete sai da barra de endereço');
+      const outro = new sand.WebSocket('wss://x/pv/t/tela/websockify', ['binary']);
+      ok(outro.url === 'wss://x/pv/t/tela/websockify?dgbilhete=BIL_unico-1', 'o primeiro WebSocket do websockify leva o bilhete na query');
+      const seg = new sand.WebSocket('wss://x/pv/t/tela/websockify');
+      ok(seg.url === 'wss://x/pv/t/tela/websockify', 'o bilhete é de uso único: o segundo WebSocket não o leva');
+      // fragmento com lixo ou sem bilhete: nada é acrescentado
+      const lixo = { WebSocket: WSFalso2, location: { hash: '#dgbilhete=<x>', pathname: '/a', search: '' }, history: { replaceState() { throw new Error('não devia'); } }, parent: { postMessage() {} } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(lixo, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: lixo, console });
+      ok(new lixo.WebSocket('wss://x/tela/websockify').url === 'wss://x/tela/websockify', 'fragmento fora do formato do bilhete é ignorado');
     }
   }
 
