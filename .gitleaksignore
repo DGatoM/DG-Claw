@@ -41,3 +41,5 @@ c3bb26c79cfa1e9f2d95b3e97376b4b909389227:web/test/logs-comando-oculto.test.js:cu
 58513416913ff5f9528998dcaf02350171700366:web/test/diagnostico.test.js:generic-api-key:232
 b149c1e726043aa9f840b391ec6562f2872cce7e:web/test/logs-ambiguidade.test.js:curl-auth-user:36
 b149c1e726043aa9f840b391ec6562f2872cce7e:web/test/logs-comando-oculto.test.js:curl-auth-user:17
+# Valor fictício do cofre de teste (painel-isolado.test.js): a linha já foi reescrita, e a impressão cobre só o commit do histórico.
+98df5f22217c46b20b658e42dd83048911a71a46:web/test/painel-isolado.test.js:generic-api-key:1259

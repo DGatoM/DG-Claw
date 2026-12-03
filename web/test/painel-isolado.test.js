@@ -1256,7 +1256,7 @@ test('esquema fechado, cofre: guardar aceita o pedido igual ao diálogo, e a emi
     let b = (await bilheteCom(m, 'POST', '/api/cofre', efG())).json.bilhete;
     let r = await sem('POST', '/api/cofre', { corpo: '{ "valor" : "valor-secreto-123", "envName" : "chave_x_api_key" }', headers: Object.assign({}, JSON_UTF8, { [BIL]: b }) });
     assert.equal(r.status, 200, r.texto); assert.deepEqual(m.reinicios, [], 'sem aplicar não reinicia');
-    assert.equal(lerCofre(m).includes("CHAVE_X_API_KEY='valor-secreto-123'"), true, 'guardou com o nome normalizado');
+    assert.equal(lerCofre(m).includes(`CHAVE_X_API_KEY='${corpoG().valor}'`), true, 'guardou com o nome normalizado');
     b = (await bilheteCom(m, 'POST', '/api/cofre', efG({ aplicar: true, avisar: true }))).json.bilhete;
     r = await sem('POST', '/api/cofre', { corpo: JSON.stringify(corpoG({ valor: 'valor-secreto-456', aplicar: true, avisar: true })), headers: Object.assign({}, JSON_UTF8, { [BIL]: b }) });
     assert.equal(r.status, 200, r.texto); assert.deepEqual(m.reinicios, ['ana']); assert.equal(r.json.aviso_agendado, true, 'avisar confirmado manda o aviso');
@@ -1329,8 +1329,8 @@ test('esquema fechado, troca de provedor: modelo e chave nova são efeitos amarr
   try {
     const tok = await m.mintar(m.dono, 'ana');
     const sem = (o) => m.pv('POST', tok, '/api/provedor', Object.assign({ semConfirmacao: true }, o));
-    const ef = (extra) => Object.assign({ provedor: 'codex', auth: 'api', modelo: 'gpt-6.2-sol', chave: false }, extra || {});
-    const corpo = (extra) => Object.assign({ provedor: 'codex', auth: 'api', modelo: 'gpt-6.2-sol' }, extra || {});
+    const ef = (extra) => Object.assign({ provedor: 'codex', auth: 'api', modelo: 'gpt-6.1-sol', chave: false }, extra || {});
+    const corpo = (extra) => Object.assign({ provedor: 'codex', auth: 'api', modelo: 'gpt-6.1-sol' }, extra || {});
     const tenta = async (efeitos, c, headers) => {
       const b = (await bilheteCom(m, 'POST', '/api/provedor', efeitos)).json.bilhete;
       return sem({ corpo: JSON.stringify(c), headers: Object.assign({}, JSON_UTF8, headers || {}, { [BIL]: b }) });
@@ -1344,10 +1344,10 @@ test('esquema fechado, troca de provedor: modelo e chave nova são efeitos amarr
     let r = await tenta(ef(), corpo({ chave: CHAVE_COFRE }));
     assert.equal(r.status, 403, r.texto); assert.match(r.json.erro, EFEITO_DIFERENTE); nada('chave substituta');
     assert.equal(r.texto.includes(CHAVE_COFRE), false);
-    r = await tenta(ef(), corpo({ modelo: 'gpt-6.1-terra' }));
+    r = await tenta(ef(), corpo({ modelo: 'gpt-5.6-terra' }));
     assert.equal(r.status, 403, r.texto); assert.match(r.json.erro, EFEITO_DIFERENTE); nada('outro modelo');
     r = await tenta(ef(), corpo({ modelo: undefined }));
-    assert.equal(r.status, 403, r.texto); assert.match(r.json.erro, EFEITO_DIFERENTE, 'modelo ausente também difere de "gpt-6.2-sol"'); nada('sem modelo');
+    assert.equal(r.status, 403, r.texto); assert.match(r.json.erro, EFEITO_DIFERENTE, 'modelo ausente também difere de "gpt-6.1-sol"'); nada('sem modelo');
     r = await tenta(ef(), corpo({ avisar: true }));
     assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /traz o campo "avisar"/); nada('campo fora da tabela');
     r = await tenta(ef(), corpo({ chave: 5 }));
@@ -1356,7 +1356,7 @@ test('esquema fechado, troca de provedor: modelo e chave nova são efeitos amarr
     assert.equal(r.status, 400, r.texto); assert.match(r.json.erro, /formato inesperado/); nada('modelo em formato inesperado');
     // o diálogo (a moldura) descreve cada caso
     const M = require('../public/painel-moldura');
-    assert.match(M.textoDaConfirmacao('Ana', 'provedor-trocar', 'POST', '/api/provedor', ef()).efeitos.join(' '), /modelo: gpt-6\.2-sol.*Usa a chave que já está guardada/);
+    assert.match(M.textoDaConfirmacao('Ana', 'provedor-trocar', 'POST', '/api/provedor', ef()).efeitos.join(' '), /modelo: gpt-6\.1-sol.*Usa a chave que já está guardada/);
     assert.match(M.textoDaConfirmacao('Ana', 'provedor-trocar', 'POST', '/api/provedor', ef({ chave: true })).efeitos.join(' '), /Grava uma chave nova/);
     // controle positivo 1: usar a chave existente (sem chave no pedido) passa pelas travas e segue ao painel
     r = await tenta(ef(), corpo());
@@ -1365,7 +1365,7 @@ test('esquema fechado, troca de provedor: modelo e chave nova são efeitos amarr
     r = await tenta(ef({ chave: true }), corpo({ chave: CHAVE_COFRE }));
     assert.equal(r.status, 200, r.texto);
     assert.equal(lerCofre(m), `OPENAI_API_KEY='${CHAVE_COFRE}'\n`);
-    assert.equal(JSON.parse(m.runner.visto.at(-1).corpo).modelo, 'gpt-6.2-sol', 'o runner recebeu o modelo confirmado');
+    assert.equal(JSON.parse(m.runner.visto.at(-1).corpo).modelo, 'gpt-6.1-sol', 'o runner recebeu o modelo confirmado');
   } finally { await m.fechar(); }
 });
 
