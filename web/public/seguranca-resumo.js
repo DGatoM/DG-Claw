@@ -10,7 +10,7 @@
    falha que afeta o seu sistema está sendo explorada", borda vermelha, role "alertdialog".
 
    Boas-vindas: nos 7 primeiros dias da primeira instalação o servidor manda `boas_vindas_ate` (GET /ronda e /boletins) e a
-   janela NÃO abre sozinha, só o selo. A exceção abre sempre. Sem o campo, ou com leitura que falhou, vale o comportamento normal.
+   janela NÃO abre sozinha, só o selo. A exceção abre sempre. Sem o campo, com a leitura da ronda falha ou sem a CISA consultada, vale o comportamento normal.
 
    O que conta como "ponto em risco":
    - boletim de segurança (GET /boletins) que não foi dispensado. Os que o dono mandou "lembrar depois" continuam
@@ -64,11 +64,19 @@
      data inválida ou já vencida: não é boas-vindas (comportamento normal). */
   function emBoasVindas(fontes, agora) {
     const f = fontes || {};
-    return [f.boletins, f.ronda].some(j => {
+    // Só silencia com leitura válida da ronda e a CISA consultada: sem elas não dá para saber se algo está sendo explorado.
+    const r = f.ronda;
+    if (!r) return false;
+    const ate = Math.max(...[f.boletins, r].map(j => {
       const t = j && typeof j.boas_vindas_ate === 'string' ? Date.parse(j.boas_vindas_ate) : NaN;
-      return !Number.isNaN(t) && t > agora;
-    });
+      return Number.isNaN(t) ? 0 : t;
+    }));
+    if (ate <= agora) return false;
+    // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (faltam mais de 6 dias).
+    if (r.nunca_rodou === true) return ate - agora > ESPERA_PRIMEIRA_RONDA_MS;
+    return !!r.niveis && Array.isArray(r.fontes) && r.fontes.some(x => x && x.nome === 'CISA KEV' && x.ok === true);
   }
+  const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
   /* A janela abre sozinha? Em boas-vindas só com uma falha explorada. */
   function podeAbrirSozinha(itens, boasVindas) { return !boasVindas || temExplorada(itens); }

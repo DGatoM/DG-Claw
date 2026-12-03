@@ -25,7 +25,8 @@ function boasVindasAte({ dataDir, agora, log }) {
     return null;
   }
   const inicio = RX_ISO.test(bruto) ? Date.parse(bruto) : NaN;
-  if (Number.isNaN(inicio)) return null;
+  // data impossível (31 de novembro) o Node normaliza e a ronda recusa: ida e volta para ISO deixa os dois leitores iguais
+  if (Number.isNaN(inicio) || new Date(inicio).toISOString().slice(0, 19) + 'Z' !== bruto) return null;
   const t = typeof agora === 'function' ? agora() : Date.now();
   const fim = inicio + DIAS * 24 * 3600 * 1000;
   if (inicio > t || fim <= t) return null;

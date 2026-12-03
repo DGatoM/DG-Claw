@@ -137,9 +137,11 @@ def aplicar_sozinha_ligado():
     return cfg_valor("DGCLAW_RONDA_APLICAR_SOZINHA", "1") != "0"
 
 
-# A ronda só corrige sozinha o que é reversível, sem reinício e sem tocar em rede, acesso ou pacotes: hoje, só `sysctl`.
-# `nft-tabela` (firewall) e `apt-pacote` (instala pacote) sempre pedem o ok do dono, mesmo com a ação no catálogo.
-TIPOS_SOZINHOS = ("sysctl",)
+# A ronda só corrige sozinha o que é reversível, sem reinício e sem tocar em rede, acesso ou pacotes: hoje, só estas chaves
+# de `sysctl`, cuja reversão é conhecida (volta o valor anterior sem reiniciar). Qualquer outra chave, `nft-tabela` (firewall)
+# e `apt-pacote` (instala pacote) sempre pedem o ok do dono, mesmo com a ação no catálogo. Chave nova entra aqui só depois
+# de conferir que dá para desfazer sem reiniciar.
+SYSCTL_SOZINHO = ("net.mptcp.enabled",)
 
 BOAS_VINDAS_DIAS = 7
 RX_INSTALADO_EM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -150,7 +152,8 @@ def periodo_de_boas_vindas():
     Sem o arquivo (instalação antiga), ilegível, fora do formato, link simbólico ou data futura: o período está encerrado."""
     arq = P("var/lib/dgclaw/web/instalado-em")
     try:
-        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW)
+        # O_NONBLOCK: um FIFO sem escritor travaria o open (e a trava da ronda) antes de conferirmos que é arquivo comum.
+        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return False
     try:
@@ -3294,9 +3297,9 @@ def patch_ronda(t0, campos=None, remover=()):
 
 
 def pode_sozinha(ac):
-    """Nível 1 só para tipo da lista fechada (TIPOS_SOZINHOS) e que não exige reinício, como declarado no catálogo."""
-    if ac["tipo"] not in TIPOS_SOZINHOS:
-        return False, f"ações do tipo {ac['tipo']} sempre pedem o ok do dono"
+    """Nível 1 só para `sysctl` de chave da lista fechada (SYSCTL_SOZINHO) que não exige reinício, como declarado no catálogo."""
+    if ac["tipo"] != "sysctl" or ac.get("chave") not in SYSCTL_SOZINHO:
+        return False, f"ações do tipo {ac['tipo']} fora da lista de correções automáticas sempre pedem o ok do dono"
     if exige_reinicio_declarado(ac):
         return False, "a ação exige reinício"
     return True, None
@@ -3663,6 +3666,9 @@ def _rodada(cfg, sem_avisar):
         novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
                   and o["id"] not in aplicados_agora]
+        # falha já avisada sem exploração que passa a ser explorada: um novo recado, uma vez (só onde o aviso anterior guardou o fato)
+        novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
+                  and reg_all.get(o["id"], {}).get("avisado_em") is not None and reg_all[o["id"]].get("explorada_avisada") is False and o["id"] not in aplicados_agora]
         n_aplicados = sum(1 for o in novos if o["id"] in aplicados_agora)
         lista_recado = novos[:max(n_aplicados, cfg["max_ids_no_recado"])]
         if len(resultado) > 80:
@@ -3707,6 +3713,7 @@ def _rodada(cfg, sem_avisar):
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
+                    reg_all[o["id"]]["explorada_avisada"] = o.get("explorada_ativamente") is True
         # --- fim: o que faz a rodada contar como bem-sucedida
         motivo_falha = None
         ativas = {n: s for n, s in status.items() if not s.get("desligada")}

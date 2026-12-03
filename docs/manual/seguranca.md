@@ -124,7 +124,7 @@ conectou, como Notion ou Google Drive). O resultado aparece na tela `/seguranca`
 
 | Nível | O que é | O que acontece |
 | --- | --- | --- |
-| 1 | Falha crítica com uma ação do tipo `sysctl` no catálogo, que não pede reinício e se desfaz | A ronda aplica, testa se o painel continua bem e desfaz se algo piorou |
+| 1 | Falha crítica com uma ação `sysctl` da lista fechada de correções automáticas, que não pede reinício e se desfaz | A ronda aplica, testa se o painel continua bem e desfaz se algo piorou |
 | 2 | Falha crítica sem ação que a ronda possa aplicar sozinha (firewall e pacote sempre pedem o ok), sem correção, ou que pede reinício | Avisa e espera a sua decisão: aplicar, agendar ou deixar |
 | 3 | Falha leve ou média | Aparece no painel, com a correção quando já existe |
 
@@ -138,7 +138,7 @@ Segurança. Se existe uma proteção provisória conhecida, o painel oferece **A
 pacotes instalados e o endereço IP do servidor.
 
 **O que a ronda faz sem perguntar e o que sempre pergunta.** Sem perguntar, só ajuste de parâmetro do kernel
-(`sysctl`) que não pede reinício e se desfaz. Sempre pergunta antes: regra de firewall, instalar ou atualizar pacote,
+(`sysctl`) de uma lista fechada de chaves, que não pede reinício e se desfaz. Sempre pergunta antes: regra de firewall, instalar ou atualizar pacote,
 reiniciar, trocar senha, mexer no SSH e apagar algo.
 
 **Nos primeiros dias.** Nos 7 dias depois da primeira instalação o painel não abre a janela de aviso sozinho (só o selo

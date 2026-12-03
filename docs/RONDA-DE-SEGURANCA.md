@@ -66,7 +66,7 @@ Para desligar tudo isso, veja "Como desligar" abaixo.
 
 | Nível | O que é | O que a ronda faz |
 | --- | --- | --- |
-| **1** | falha **crítica** com uma ação do tipo `sysctl` no catálogo, que não pede reinício e se desfaz | **aplica sozinha**, registra o antes e o depois, testa se o painel e os serviços continuam bem e **desfaz** se algo piorou |
+| **1** | falha **crítica** com uma ação `sysctl` da lista fechada de correções automáticas, que não pede reinício e se desfaz | **aplica sozinha**, registra o antes e o depois, testa se o painel e os serviços continuam bem e **desfaz** se algo piorou |
 | **2** | falha **crítica** sem ação que a ronda possa aplicar sozinha (firewall e pacote sempre pedem o ok), ou sem correção, ou que pede reinício | avisa e espera a sua decisão: aplicar agora, agendar ou deixar |
 | **3** | falha leve ou média | aparece no painel, com a correção quando já existe |
 
@@ -82,12 +82,12 @@ oficial não existe. Veja "O que a ronda corrige sozinha", "O catálogo de açõ
 ### O que a ronda corrige sozinha
 
 A lista é fechada e conservadora. Mesmo uma ação que está no catálogo só é aplicada sem perguntar quando cumpre tudo isto:
-é do tipo `sysctl`, não pede reinício e se desfaz com `dgclaw seguranca desfazer`. A ronda aplica, confere se o painel e os
+é do tipo `sysctl`, usa uma chave da lista fechada (hoje só `net.mptcp.enabled`, cuja reversão é conhecida e não pede reinício, constante `SYSCTL_SOZINHO` em `ronda.py`) e se desfaz com `dgclaw seguranca desfazer`. Outra chave de `sysctl` só entra na lista depois de conferir que dá para desfazer sem reiniciar. A ronda aplica, confere se o painel e os
 serviços continuam bem e desfaz se algo piorou.
 
 | Sem perguntar (nível 1) | Sempre pergunta (nível 2, com o ok do dono) |
 | --- | --- |
-| Ajuste de parâmetro do kernel (`sysctl`) que não pede reinício e tem como desfazer | Qualquer regra de firewall (`nft-tabela`) |
+| Ajuste de parâmetro do kernel (`sysctl`) de chave da lista fechada, sem reinício e com reversão conhecida | Qualquer outra chave de `sysctl`, e qualquer regra de firewall (`nft-tabela`) |
 | Proteção provisória (`paliativo`) do mesmo tipo, com `pode_sozinho: true` | Instalar ou atualizar pacote (`apt-pacote`) |
 | | Reiniciar, trocar senha, mexer no SSH ou apagar algo |
 
@@ -123,9 +123,10 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
   que fazer. No período de boas-vindas o recado tem uma variante calma: o Admin diz que identificou alguns pontos
   que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto
-  ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Na instalação
-  nova, a primeira rodada sai no fim da instalação, depois do recado de primeiro boot, para não atropelar a criação do
-  primeiro agente. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Se uma falha já avisada em tom calmo passa a ser explorada, o Admin recebe um novo recado, uma vez. Na instalação
+  nova, os timers da ronda e do vigia só são ligados no fim da instalação, depois da tentativa de primeiro boot (que, se
+  falhar, só avisa), e a primeira rodada sai junto, para o recado não atropelar a criação do primeiro agente. O painel
+  só deixa de abrir a janela no período quando leu a ronda com a CISA consultada (ou, nas primeiras 24 horas, enquanto a primeira ronda ainda não rodou); sem isso, vale o comportamento normal. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a
@@ -159,7 +160,7 @@ Exemplo de uma ação:
 ```
 
 O campo opcional `exige_reinicio` diz se a ação pede reinício. Para `sysctl` e `nft-tabela` o padrão é `false`.
-Para `apt-pacote` o padrão é `true`. Só o tipo `sysctl` é aplicado sem perguntar: `nft-tabela` e `apt-pacote` sempre
+Para `apt-pacote` o padrão é `true`. Só `sysctl` de chave da lista fechada é aplicado sem perguntar: `nft-tabela` e `apt-pacote` sempre
 esperam o ok do dono, mesmo com `exige_reinicio: false`.
 O catálogo inválido não é usado: a ronda aponta qual ação está errada e segue sem nível 1.
 
@@ -185,7 +186,7 @@ proteção, ela continua em "Ação necessária", com a sugestão de considerar 
 
 A **proteção provisória** é uma ação do catálogo marcada `"paliativo": true`, descrita em `seguranca/paliativos.json`. Se ela não
 está ligada, o painel oferece **Aplicar proteção provisória** (ou `sudo dgclaw seguranca aplicar <id>`); com o aplicar sozinha
-ligado, `pode_sozinho: true` e a ação do tipo `sysctl`, a ronda aplica com o mesmo teste de saúde do nível 1. Dá para desfazer pelo botão **Desfazer** do cartão ou por
+ligado, `pode_sozinho: true` e a ação `sysctl` de chave da lista fechada, a ronda aplica com o mesmo teste de saúde do nível 1. Dá para desfazer pelo botão **Desfazer** do cartão ou por
 `sudo dgclaw seguranca desfazer <registro>`. O que vale é a leitura de verdade do sistema (por exemplo, `sysctl -n`): configurar à mão
 também conta. Se alguém voltar a configuração, a falha volta a pedir ação.
 

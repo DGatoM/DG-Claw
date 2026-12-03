@@ -286,15 +286,23 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
 /* ── boas-vindas e exceção da falha explorada ──────────────────────────── */
 const explorado = (extra) => achado(Object.assign({ id: 'UBUNTU-CVE-KEV', explorada_ativamente: true, nome_simples: 'Falha no kernel explorada' }, extra || {}));
 const ATE = new Date(AGORA + 3 * 24 * HORA).toISOString();
+const cisa = (ok) => ({ fontes: [{ nome: 'CISA KEV', ok, motivo: null }] });
+const rondaCisa = (...a) => Object.assign(ronda(...a), cisa(true));
 const ATE_VENCIDO = new Date(AGORA - HORA).toISOString();
 
 test('boas-vindas: só vale com boas_vindas_ate no futuro em alguma fonte; ausente, null, vencido e lixo não valem', () => {
-  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: null }, AGORA), true);
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: { boas_vindas_ate: ATE } }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: rondaCisa() }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign(rondaCisa(), { boas_vindas_ate: ATE }) }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: null }, AGORA), false, 'ronda sem leitura válida: normal');
+  const fimNunca = h => ({ boletins: { boas_vindas_ate: new Date(AGORA + h * 3600 * 1000).toISOString() }, ronda: { nunca_rodou: true } });
+  assert.equal(S.emBoasVindas(fimNunca(167), AGORA), true, 'primeira hora, ronda ainda por rodar: silêncio');
+  assert.equal(S.emBoasVindas(fimNunca(143), AGORA), false, 'ronda que nunca rodou depois de 24 h: normal');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: Object.assign(ronda(), cisa(false)) }, AGORA), false, 'CISA fora do ar: normal');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: ronda() }, AGORA), false, 'sem a CISA na lista de fontes: normal');
   assert.equal(S.emBoasVindas({ boletins: { boletins: [] }, ronda: { niveis: {} } }, AGORA), false, 'cliente sem o campo: normal');
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: null }, ronda: { boas_vindas_ate: null } }, AGORA), false);
-  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE_VENCIDO } }, AGORA), false, 'fim do período');
-  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE } }, Date.parse(ATE)), false, 'no instante exato do fim já acabou');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE_VENCIDO }, ronda: rondaCisa() }, AGORA), false, 'fim do período');
+  assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: rondaCisa() }, Date.parse(ATE)), false, 'no instante exato do fim já acabou');
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: 'ontem' }, ronda: { boas_vindas_ate: 5 } }, AGORA), false);
   assert.equal(S.emBoasVindas({ boletins: null, ronda: null }, AGORA), false, 'leitura que falhou não deduz período');
   assert.equal(S.emBoasVindas(null, AGORA), false);
@@ -349,7 +357,7 @@ test('tutorial do selo explica as boas-vindas e a exceção', () => {
 });
 
 test('DOM: em boas-vindas a janela não abre sozinha e o selo aparece; fim do período: abre', async () => {
-  const dentro = montaPagina({ boletins: [bol()], ronda: Object.assign(ronda(achado()), { boas_vindas_ate: new Date(Date.now() + 3 * 24 * HORA).toISOString() }) });
+  const dentro = montaPagina({ boletins: [bol()], ronda: Object.assign(rondaCisa(achado()), { boas_vindas_ate: new Date(Date.now() + 3 * 24 * HORA).toISOString() }) });
   await espera(dentro.corpo);
   assert.equal(janelas(dentro.corpo).length, 0, 'nada de janela no primeiro acesso');
   assert.ok(dentro.selos.some((e) => e.id === 'seloSeguranca' && e.hidden === false && /2 pontos de segurança/.test(e.innerHTML)), 'o selo discreto continua');
@@ -363,7 +371,7 @@ test('DOM: em boas-vindas a janela não abre sozinha e o selo aparece; fim do pe
 
 test('DOM: em boas-vindas, a falha explorada abre a janela de exceção (alertdialog) mesmo assim', async () => {
   const ate = new Date(Date.now() + 3 * 24 * HORA).toISOString();
-  const { corpo } = montaPagina({ boletins: [], ronda: Object.assign(ronda(explorado()), { boas_vindas_ate: ate }) });
+  const { corpo } = montaPagina({ boletins: [], ronda: Object.assign(rondaCisa(explorado()), { boas_vindas_ate: ate }) });
   await espera(corpo);
   assert.equal(janelas(corpo).length, 1);
   assert.equal(janelas(corpo)[0].attrs.role, 'alertdialog');
@@ -374,4 +382,17 @@ test('DOM: leitura da ronda que falha não deduz boas-vindas (a janela abre como
   const { corpo } = montaPagina({ boletins: [bol()], ronda: ronda() });
   await espera(corpo);
   assert.equal(janelas(corpo).length, 1);
+});
+
+test('DOM: boletim em boas-vindas com a ronda sem leitura ou sem a CISA não é silenciado (a janela abre)', async () => {
+  const ate = new Date(Date.now() + 3 * 24 * HORA).toISOString();
+  const b = montaPagina({ boletins: [bol()], ronda: Object.assign(ronda(), { boas_vindas_ate: ate }) });
+  await espera(b.corpo);
+  assert.equal(janelas(b.corpo).length, 1, 'ronda sem a CISA: normal');
+  const c = montaPagina({ boletins: [bol()], ronda: Object.assign(ronda(), cisa(false), { boas_vindas_ate: ate }) });
+  await espera(c.corpo);
+  assert.equal(janelas(c.corpo).length, 1, 'CISA indisponível numa ronda parcial: normal');
+  const d = montaPagina({ boletins: [bol()], ronda: Object.assign(rondaCisa(), { boas_vindas_ate: ate }) });
+  await espera(d.corpo);
+  assert.equal(janelas(d.corpo).length, 0, 'ronda boa com a CISA: silencia');
 });

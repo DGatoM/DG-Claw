@@ -3156,6 +3156,43 @@ class BoasVindas(Base):
         self.assertIn("UBUNTU-CVE-2026-98432 (nível 1, gravidade HIGH)", txt)
         self.assertIn("Esta instalação é nova", txt)
 
+    def test_marcador_fifo_sem_escritor_nao_trava_a_ronda(self):
+        os.makedirs(self.p("var/lib/dgclaw/web"), exist_ok=True)
+        os.mkfifo(self.p("var/lib/dgclaw/web/instalado-em"))
+        self.kernel_vuln()
+        self.ronda("executar")
+        self.assertNotIn("Esta instalação é nova", self.recado())
+
+    def test_data_impossivel_no_marcador_vale_como_encerrado(self):
+        # o Node normalizaria 31 de setembro para 1 de outubro e o painel entraria em boas-vindas; a ronda recusa
+        self.agora = "2026-10-02T10:00:00Z"
+        self.instalado_em("2026-09-31T12:00:00Z")
+        self.kernel_vuln()
+        self.ronda("executar")
+        self.assertNotIn("Esta instalação é nova", self.recado())
+
+    def test_falha_ja_avisada_que_passa_a_ser_explorada_ganha_um_novo_recado_uma_vez(self):
+        self.instalado_em("2026-10-29T10:00:00Z")
+        self.kernel_vuln()
+        self.ronda("executar")
+        self.assertIn("Esta instalação é nova", self.recado())
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2, "a exploração confirmada precisa chegar ao Admin")
+        self.assertIn("explorada ativamente", S["recados"][1]["text"])
+        self.assertIn("já na primeira frase ao dono, avise com clareza", S["recados"][1]["text"])
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2, "a terceira rodada não repete")
+
+    def test_sysctl_de_chave_fora_da_lista_fechada_pede_o_ok_do_dono(self):
+        self.kernel_vuln()
+        self.acoes_catalogo([{"id": "sysctl-modulos", "tipo": "sysctl", "descricao": "Trava os módulos", "chave": "kernel.modules_disabled", "valor": "1",
+                              "exige_reinicio": False, "casa": {"ids": ["CVE-2026-98432"]}}])
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("UBUNTU-CVE-2026-98432")
+        self.assertEqual((a["nivel"], a["estado"]), (2, "aberto"))
+        self.assertIn("fora da lista de correções automáticas", self.log_ronda())
+
     def test_aplicar_sozinha_desligado_continua_valendo(self):
         self.kernel_vuln()
         self.acoes_catalogo([{"id": "sysctl-mptcp-off", "tipo": "sysctl", "descricao": "Desliga o MPTCP", "chave": "net.mptcp.enabled", "valor": "0",

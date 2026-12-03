@@ -33,7 +33,7 @@ test('boasVindasAte: fim do período, instalação antiga, data futura, lixo e l
   assert.notEqual(calcula(d), null, 'falta 1 segundo');
   fs.writeFileSync(arq, iso(AGORA + DIA));
   assert.equal(calcula(d), null, 'data futura');
-  for (const lixo of ['', 'ontem', '2026-12-01', '2026-12-01T10:00:00+00:00', '2026-13-45T10:00:00Z', `${iso(AGORA)}\nextra`, 'x'.repeat(500)]) {
+  for (const lixo of ['', 'ontem', iso(AGORA - 2 * DIA).replace(/-\d\d-\d\d/, '-11-31'), '2026-02-30T12:00:00Z', '2026-12-01', '2026-12-01T10:00:00+00:00', '2026-13-45T10:00:00Z', `${iso(AGORA)}\nextra`, 'x'.repeat(500)]) {
     fs.writeFileSync(arq, lixo);
     assert.equal(calcula(d), null, JSON.stringify(lixo).slice(0, 30));
   }

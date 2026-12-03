@@ -12,6 +12,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 case " $* " in *" @- "*) cat >/dev/null ;; esac
 case "$url" in
+    # DGCLAW_STUB_PRIMEIRO_BOOT_FALHA=1: o runner do Admin recusa o recado de primeiro boot (ex.: sem login)
+    */api/agents/admin/input) [ "${DGCLAW_STUB_PRIMEIRO_BOOT_FALHA:-}" = 1 ] && exit 22 ;;
     https://api.ipify.org|https://ifconfig.me) printf '%s' "${DGCLAW_STUB_IP:-203.0.113.7}" ;;
     *gpg*|*gpgkey*) [ -n "$saida" ] && echo "chave-falsa" >"$saida" ;;
 esac

@@ -186,6 +186,18 @@ caso_ronda_instalado_em_nasce_na_instalacao_nova_e_a_primeira_rodada_vem_depois_
     afirma "so uma rodada, em segundo plano (--no-block)" igual 1 "$(contar "$STUB_LOG" 'systemctl start --no-block dgclaw-ronda.service')"
     afirma "a primeira rodada vem DEPOIS do recado de primeiro boot" bash -c \
         "b=\$(grep -nE 'curl .*--config .*127\\.0\\.0\\.1:4300/api/agents/admin/input' '$STUB_LOG' | head -1 | cut -d: -f1); r=\$(grep -n 'systemctl start --no-block dgclaw-ronda.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$b\" ] && [ -n \"\$r\" ] && [ \"\$r\" -gt \"\$b\" ]"
+    afirma "os timers da ronda e do vigia so ligam DEPOIS do recado de primeiro boot (nenhum horario vencido fala antes do Admin)" bash -c \
+        "b=\$(grep -nE 'curl .*--config .*127\\.0\\.0\\.1:4300/api/agents/admin/input' '$STUB_LOG' | head -1 | cut -d: -f1); for t in dgclaw-ronda.timer dgclaw-ronda-vigia.timer; do e=\$(grep -n \"systemctl enable \$t\" '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$b\" ] && [ -n \"\$e\" ] && [ \"\$e\" -gt \"\$b\" ] || exit 1; done"
+    limpar_cenario
+}
+
+caso_ronda_timers_ligam_mesmo_se_o_primeiro_boot_falhar() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_PRIMEIRO_BOOT_FALHA=1")
+    afirma "a instalacao termina" instalacao_basica
+    nega "o primeiro boot falhou de verdade (sem marca)" test -f "$RAIZ/var/lib/dgclaw/web/admin-saudado"
+    afirma "o timer da ronda foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-ronda.timer"
+    afirma "o timer do vigia foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-ronda-vigia.timer"
     limpar_cenario
 }
 
