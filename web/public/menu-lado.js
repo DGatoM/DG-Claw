@@ -471,6 +471,9 @@
     return cartaoUso({ titulo: 'Uso da assinatura', uso: null, rodape: { texto: curto, classe: 'erro', dica: causa } });
   }
 
+  /* Barra fixa: visível se não está recolhida. Gaveta: visível só com a classe `abre`. */
+  function menuVisivel(fixo, recolhido, gavetaAberta) { return fixo ? !recolhido : gavetaAberta; }
+
   /* Devolve a função a chamar a cada mudança: ela chama `fn` só quando o menu passa de escondido a visível. */
   function aoReaparecer(visivel, fn) {
     let estava = visivel();
@@ -500,7 +503,7 @@
     return { tipo: 'sem', texto: 'Este navegador não oferece a instalação por aqui. No Chrome ou no Edge, abra o menu do navegador e procure Instalar app. No Firefox para computador, o recurso não existe.' };
   }
 
-  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
+  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
@@ -619,13 +622,11 @@
   /* ── Uso da assinatura: o bloco fica sempre à mostra; busca ao montar, ao abrir o menu e a cada 60 s enquanto o menu está na tela ── */
   let timerUso = null, buscandoUso = false;
 
-  /* "Está na tela": no celular, só com a gaveta aberta; no computador, a barra lateral fixa. */
+  /* "Está na tela", pelo estado e nunca pela posição (a gaveta leva 220 ms para sair da tela depois de fechada). */
   function menuNaTela() {
     const menu = $('menu');
     if (!menu) return false;
-    if (menu.classList.contains('abre')) return true;
-    const r = menu.getBoundingClientRect();
-    return r.width > 0 && r.right > 1 && r.left < (window.innerWidth || 0);
+    return menuVisivel(menuFixo(), document.body.classList.contains('menu-recolhido'), menu.classList.contains('abre'));
   }
 
   async function carregaUso() {
@@ -975,5 +976,5 @@
     return () => corpo.classList.toggle('menu-recolhido', lePref());
   };
 
-  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
+  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
 });

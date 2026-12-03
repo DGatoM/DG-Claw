@@ -373,3 +373,13 @@ test('o vigia do uso acompanha a classe do menu (gaveta) e a do body (barra fixa
   const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'menu-lado.js'), 'utf8');
   assert.match(fonte, /obs\.observe\(menu, soClasse\);\s+obs\.observe\(document\.body, soClasse\);/);
 });
+
+test('gaveta fechada conta como escondida na hora, e a segunda abertura consulta de novo', () => {
+  let aberta = true; let chamadas = 0;
+  const mudou = M.aoReaparecer(() => M.menuVisivel(false, false, aberta), () => { chamadas++; });
+  aberta = false; mudou();
+  aberta = true; mudou();
+  assert.equal(chamadas, 1);
+  assert.equal(M.menuVisivel(true, true, true), false, 'barra fixa recolhida fica escondida');
+  assert.equal(M.menuVisivel(true, false, false), true);
+});
