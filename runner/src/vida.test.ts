@@ -1,6 +1,7 @@
 // A vida da sessão principal: queda, congelamento e retomada (sessao/vida.ts), contra o Claude e o Codex falsos.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +13,7 @@ const amb = prepararAmbiente("vida");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { gravarEstado } = await import("./config-runner.js");
-const { ligarVida, recadoDeRetomada, autoRecoveryDesligado } = await import("./sessao/vida.js");
+const { ligarVida, recadoDeRetomada, autoRecoveryDesligado, lerArquivoSeguro } = await import("./sessao/vida.js");
 type OpcoesDaVida = import("./sessao/vida.js").OpcoesDaVida;
 type VidaLigada = import("./sessao/vida.js").VidaLigada;
 
@@ -186,6 +187,24 @@ test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última v
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o ambiente também vale");
   } finally {
     delete process.env.DGCLAW_AUTO_RECOVERY;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("leitura segura: um FIFO no lugar do config.sh não trava o runner e conta como 'off'; um FIFO no lugar do vida.json é ignorado", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-fifo-"));
+  try {
+    fs.mkdirSync(path.join(cwd, ".dgclaw"));
+    const cfg = path.join(cwd, ".dgclaw", "config.sh");
+    execFileSync("mkfifo", [cfg]);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "não deu para ler o config.sh que existe: desliga, não liga");
+    assert.equal(lerArquivoSeguro(cfg).tipo, "erro");
+    assert.equal(lerArquivoSeguro(path.join(cwd, "nao-existe")).tipo, "ausente");
+    const grande = path.join(cwd, "grande");
+    fs.writeFileSync(grande, "x".repeat(200_000));
+    const l = lerArquivoSeguro(grande, 1_000);
+    assert.ok(l.tipo === "ok" && l.texto.length === 1_000, "respeita o teto de bytes");
+  } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
@@ -630,6 +649,98 @@ test("o arquivo de vida é 0600, atômico e guarda só ids e instantes (nunca te
   assert.deepEqual(Object.keys(d).sort(), ["em", "esperandoPessoa", "reinicios", "retomadaEmCurso", "retomadas", "sessionId"]);
   assert.equal(d.sessionId, m.s.estado.sessionId);
   assert.equal(typeof d.em, "number");
+  encerrar(m);
+});
+
+test("'desistiu' por congelado com o PTY vivo: se o CLI volta a falar, a vida volta a null, sem reinício e sem recado", async () => {
+  const antes = recados().length;
+  const agora = Date.now();
+  const m = await subirClaude({}, { vidaJson: { sessionId: null, em: null, esperandoPessoa: false, reinicios: [agora - 3_000, agora - 2_000, agora - 1_000], retomadas: [], retomadaEmCurso: false } });
+  m.hook("UserPromptSubmit");
+  process.kill(pid(m), "SIGSTOP");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 12_000, "desistir do congelado");
+  assert.equal(vida(m)?.causa, "congelado");
+  assert.equal(entradasDe(m).length, 1, "o processo congelado não foi morto");
+  process.kill(pid(m), "SIGCONT");
+  const { cols, rows } = m.s.proc!;
+  m.s.proc!.resize(cols + 1, rows);
+  m.s.proc!.resize(cols, rows);
+  await esperarAte(() => vida(m) === null, 5_000, "a vida voltar a null");
+  await dormir(7_500);
+  assert.equal(entradasDe(m).length, 1);
+  assert.equal(recados().length, antes, "o turno segue vivo: nada de recado");
+  encerrar(m);
+});
+
+test("sessão caída acordada por mensagem da pessoa (sem parada pedida): o recado sai UMA vez, depois da mensagem", async () => {
+  const antes = recados().length;
+  const m = await subirClaude({ esperasMs: [30_000, 30_000, 30_000] });
+  await trabalhar(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  // O runner entrega a mensagem da pessoa e acorda a sessão por retomada, antes do reinício agendado.
+  m.s.enfileirarQuandoOcioso("mensagem-da-pessoa-que-acordou");
+  await m.s.subir("retomar");
+  assert.equal(vida(m), null, "o reinício agendado foi cancelado");
+  await esperarAte(() => recados().length === antes + 1, 30_000, "o recado depois da mensagem");
+  await dormir(2_000);
+  assert.equal(recados().length, antes + 1, "uma vez só");
+  const todas = prompts();
+  assert.equal(todas.filter((x) => x.includes("mensagem-da-pessoa-que-acordou")).length, 1);
+  assert.ok(todas.findIndex((x) => x.includes("mensagem-da-pessoa-que-acordou")) < todas.findIndex((x) => x.includes('recado="retomada"')));
+  encerrar(m);
+});
+
+test("depois de 'desistiu', o reinício manual zera os reinícios e o recado pendente ainda sai", async () => {
+  const antes = recados().length;
+  const agora = Date.now();
+  const m = await subirClaude({}, { vidaJson: { sessionId: null, em: null, esperandoPessoa: false, reinicios: [agora - 3_000, agora - 2_000, agora - 1_000], retomadas: [], retomadaEmCurso: false } });
+  await trabalhar(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000);
+  await m.s.subir("retomar");
+  assert.equal(vida(m), null);
+  assert.deepEqual(lerArquivo(m).reinicios, []);
+  await esperarAte(() => recados().length === antes + 1, 30_000, "o recado depois do reinício manual");
+  await dormir(2_000);
+  assert.equal(recados().length, antes + 1);
+  encerrar(m);
+});
+
+test("parada pedida com o PTY vivo ainda limpa o turno (o reinício manual depois não deixa recado)", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  m.s.parar("a pessoa mandou parar");
+  assert.equal(turnoAberto(m), null);
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("falha de spawn gasta UMA tentativa e agenda UM reinício", async () => {
+  const m = await subirClaude({ esperasMs: [600, 300, 600] });
+  const sid = m.s.estado.sessionId!;
+  const pathOriginal = process.env.PATH;
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  process.env.PATH = "/nonexistent-vida";
+  try {
+    await esperarAte(() => m.s.estado.statusReason === "runner:spawn-falhou", 8_000, "o spawn falhar");
+    await esperarAte(() => vida(m)?.situacao === "esperando" && vida(m)?.causa === "nao_abriu", 3_000, "a espera da segunda tentativa");
+    assert.equal(vida(m)?.tentativas, 2);
+    assert.equal(lerArquivo(m).reinicios.length, 1, "a falha gastou uma tentativa, a segunda ainda não saiu");
+  } finally {
+    process.env.PATH = pathOriginal;
+  }
+  await esperarAte(() => entradasDe(m).length === 2, 8_000, "a segunda tentativa abrir");
+  assert.deepEqual(entradasDe(m)[1].argv.slice(0, 2), ["--resume", sid]);
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(1_200);
+  assert.equal(entradasDe(m).length, 2, "um reinício só");
+  assert.equal(lerArquivo(m).reinicios.length, 2);
   encerrar(m);
 });
 

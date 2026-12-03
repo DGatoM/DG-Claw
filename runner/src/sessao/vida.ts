@@ -86,16 +86,39 @@ export function recadoDeRetomada(esperandoPessoa: boolean): string {
   return `<plataforma ${RECADO}>${base}${espera}</plataforma>`;
 }
 
-function lerDados(arquivo: string, area: string): DadosDaVida {
-  let bruto: string;
+const TETO_DE_LEITURA_BYTES = 64 * 1024;
+
+export type LeituraSegura = { tipo: "ok"; texto: string } | { tipo: "ausente" } | { tipo: "erro"; motivo: string };
+
+/** Lê um arquivo pequeno sem poder travar: abre sem bloquear (um FIFO no lugar do arquivo travaria o runner no open),
+ *  exige arquivo regular e lê no máximo `teto` bytes. */
+export function lerArquivoSeguro(arquivo: string, teto = TETO_DE_LEITURA_BYTES): LeituraSegura {
+  let fd: number;
   try {
-    bruto = fs.readFileSync(arquivo, "utf8");
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      log.aviso(area, `não consegui ler ${arquivo} (${err instanceof Error ? err.message : err}); começo sem turno aberto e sem histórico de reinícios`);
-    }
-    return { ...VAZIO, reinicios: [], retomadas: [] };
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { tipo: "ausente" };
+    return { tipo: "erro", motivo: err instanceof Error ? err.message : String(err) };
   }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return { tipo: "erro", motivo: "não é um arquivo regular" };
+    const buf = Buffer.alloc(teto);
+    const n = fs.readSync(fd, buf, 0, teto, 0);
+    return { tipo: "ok", texto: buf.subarray(0, n).toString("utf8") };
+  } catch (err) {
+    return { tipo: "erro", motivo: err instanceof Error ? err.message : String(err) };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function lerDados(arquivo: string, area: string): DadosDaVida {
+  const leitura = lerArquivoSeguro(arquivo);
+  if (leitura.tipo === "erro") {
+    log.aviso(area, `não consegui ler ${arquivo} (${leitura.motivo}); começo sem turno aberto e sem histórico de reinícios`);
+  }
+  if (leitura.tipo !== "ok") return { ...VAZIO, reinicios: [], retomadas: [] };
+  const bruto = leitura.texto;
   try {
     const j = JSON.parse(bruto) as Partial<DadosDaVida>;
     const nums = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : []);
@@ -133,22 +156,14 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string): void {
 export function autoRecoveryDesligado(cwd: string, area: string): boolean {
   if ((process.env.DGCLAW_AUTO_RECOVERY ?? "").trim().toLowerCase() === "off") return true;
   const arquivo = path.join(cwd, ".dgclaw", "config.sh");
-  let texto: string;
-  try {
-    const fd = fs.openSync(arquivo, "r");
-    try {
-      const buf = Buffer.alloc(64 * 1024);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      texto = buf.subarray(0, n).toString("utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      log.aviso(area, `não consegui ler ${arquivo} (${err instanceof Error ? err.message : err}); DGCLAW_AUTO_RECOVERY fica como o ambiente diz`);
-    }
-    return false;
+  const leitura = lerArquivoSeguro(arquivo);
+  if (leitura.tipo === "ausente") return false;
+  if (leitura.tipo === "erro") {
+    // O arquivo existe e não dá para saber o que ele diz: na dúvida o runner NÃO reinicia sozinho.
+    log.aviso(area, `não consegui ler ${arquivo} (${leitura.motivo}); por segurança trato DGCLAW_AUTO_RECOVERY como off até o arquivo voltar a ser legível`);
+    return true;
   }
+  const texto = leitura.texto;
   // Como no shell, a última atribuição vale.
   let valor = "";
   for (const linha of texto.split("\n")) {
@@ -315,6 +330,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   };
 
   function aoFalhaDeSubida(): void {
+    // Falha de spawn já passou por aoQueda (evento errored) e agendou: não gasta outra tentativa.
+    if (agendado || vidaAtual()?.situacao === "desistiu") return;
     const feitos = reiniciosNaJanela();
     if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("nao_abriu", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
     if (feitos >= MAXIMO_DE_REINICIOS) return desistir("nao_abriu", null, null, feitos, "o limite de reinícios foi atingido");
@@ -344,13 +361,13 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     }
   };
 
-  /** A sessão voltou a spawning sem ter sido nós: reinício manual. Descarta o que a vida tinha em andamento. */
+  /** A sessão voltou a spawning sem ter sido nós (a mensagem da pessoa ou o botão Reiniciar acordou uma sessão caída).
+   *  Ninguém mandou parar: o turno e o recado pendente ficam, e o recado sai quando a sessão ficar ociosa (a mensagem
+   *  da pessoa vem antes, e um sessionId diferente descarta o recado em tentarInjetar). */
   const aoSpawningDeFora = (): void => {
     const v = vidaAtual();
     if (!v) return;
     cancelarTimer();
-    pendente = null;
-    limparTurno();
     if (v.situacao === "desistiu") atualizar({ reinicios: [] });
     publicar(null);
   };
@@ -538,11 +555,18 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const t = agora();
 
     // Reinício agendado que alguém cancelou por baixo dos panos (parar() sem PTY não emite evento).
+    // Não dá para distinguir de um Reiniciar (parar e subir): só cancela o timer, e o recado pendente fica.
     if (agendado && s.geracao !== agendado.geracao) {
       cancelarTimer();
-      pendente = null;
-      limparTurno();
       if (vidaAtual()?.situacao === "esperando") publicar(null);
+    }
+    // "desistiu" por congelado com o PTY de pé: se o CLI voltou a falar, ele acordou e o turno segue vivo.
+    const v = vidaAtual();
+    if (v && v.situacao === "desistiu" && v.causa === "congelado" && s.proc && (s.ultimaSaidaEm ?? 0) > v.em) {
+      log.info(area, `o ${s.motor.binario} de ${s.slug} voltou a responder depois de eu ter desistido do congelamento: a sessão segue, sem reinício e sem recado`);
+      pendente = null;
+      zerarSonda();
+      publicar(null);
     }
     // "reiniciando" sem ninguém subindo e sem PTY: a subida foi cancelada.
     if (vidaAtual()?.situacao === "reiniciando" && !nossoSubir && !s.proc && s.estado.status !== "spawning") publicar(null);

@@ -465,8 +465,14 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 - **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
   depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
   voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
-- **`DGCLAW_AUTO_RECOVERY=off`** (no ambiente ou numa linha de `<cwd>/.dgclaw/config.sh`, lida sem executar): não reinicia, só
-  publica `desistiu`.
+- **Sessão caída acordada de fora.** Se uma mensagem da pessoa ou o botão Reiniciar sobe a sessão antes do reinício agendado
+  (nenhuma parada pedida), o runner só cancela o timer e a vida (e zera os reinícios se estava em `desistiu`): o turno e o recado
+  pendente ficam, e o recado sai uma vez, depois da mensagem. Parada pedida continua limpando tudo.
+- **`desistiu` por congelado com o PTY vivo.** Se o CLI volta a falar depois da desistência, a vida volta a `null` e o recado
+  pendente é descartado (o turno seguiu vivo).
+- **`DGCLAW_AUTO_RECOVERY=off`** (no ambiente ou numa linha de `<cwd>/.dgclaw/config.sh`, lida sem executar, sem bloquear, só
+  arquivo regular e até 64 KB): não reinicia, só publica `desistiu`. Se o `config.sh` existe e não dá para lê-lo, vale como `off`,
+  com aviso no log.
 - **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
   reinicia e avisa o dono uma vez por incidente.
 
