@@ -427,3 +427,13 @@ test('achado explorado que voltou a ficar aberto prevalece sobre a decisão loca
   assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['UBUNTU-CVE-KEV', true]]);
   assert.deepEqual(S.pontosEmRisco({ boletins: [], ronda: ronda(achado({ id: 'COMUM' })), storage: (() => { const m = memoria(); R_decidido(m, 'COMUM'); return m; })(), agora: AGORA }), [], 'sem exploração, a decisão segue valendo');
 });
+
+test('falha explorada vem antes das mais graves, entra na lista cortada e é identificada na linha', () => {
+  const boletins = [1, 2, 3, 4, 5].map(n => ({ id: 'B-' + n, titulo: 'Boletim ' + n, severidade: 'CRITICAL' }))
+    .concat([{ id: 'B-exp', titulo: 'Explorada', severidade: 'HIGH', relacionados: ['X-1'] }]);
+  const ronda = { niveis: { 1: [], 2: [], 3: [{ id: 'X-1', estado: 'aberto', explorada_ativamente: true, severidade: 'HIGH' }] } };
+  const itens = S.pontosEmRisco({ boletins, ronda, storage: memoria(), agora: AGORA });
+  assert.equal(itens[0].id, 'B-exp');
+  assert.match(S.modalHtml(itens), /Explorada<\/span>[^]*sendo explorada/);
+  assert.equal(S.modalHtml(itens).split('sendo explorada</span>').length, 2, 'só a linha da falha explorada');
+});

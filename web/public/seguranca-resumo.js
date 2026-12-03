@@ -112,7 +112,9 @@
       if (a.explorada_ativamente === true) novo.explorada = true;
       itens.push(novo);
     }
-    return R.ordenaPorGravidade(itens);
+    // Falha explorada de verdade vem antes, para nunca ficar fora do corte da lista.
+    const ordenados = R.ordenaPorGravidade(itens);
+    return ordenados.filter(i => i.explorada === true).concat(ordenados.filter(i => i.explorada !== true));
   }
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);
@@ -172,7 +174,8 @@
   /* ── HTML ───────────────────────────────────────────────────────────────── */
   function itemHtml(i) {
     return '<li class="sr-item"><span class="sr-nome">' + esc(i.nome) + '</span> <span class="sr-grav sr-grav-' +
-      esc(String(i.severidade).toLowerCase()) + '">' + esc(R.gravidadeRotulo(i.severidade)) + '</span></li>';
+      esc(String(i.severidade).toLowerCase()) + '">' + esc(R.gravidadeRotulo(i.severidade)) + '</span>' +
+      (i.explorada === true ? ' <span class="sr-grav sr-grav-critical">sendo explorada</span>' : '') + '</li>';
   }
 
   function modalHtml(itens) {
