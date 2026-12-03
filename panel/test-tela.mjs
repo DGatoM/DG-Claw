@@ -587,6 +587,25 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(env.sockets.length === 0 && env.chamadas.length === n, 'negativa durante a espera do x11vnc: a abertura termina');
   }
 
+  // Um 502 no meio da espera é passageiro: a consulta se repete e a tela abre.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    const corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    env.resp.corpo = corpo;
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.resp.corpo = { ...corpo, senha_definida: true };
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    await new Promise((r) => setTimeout(r, 200));
+    env.resp.status = 502; env.resp.corpo = {};
+    await new Promise((r) => setTimeout(r, 1600));
+    ok(env.sockets.length === 0, '502 durante a espera: ainda não abre');
+    env.resp.status = 200; env.resp.corpo = { ...corpo, senha_definida: true, vnc: true };
+    await new Promise((r) => setTimeout(r, 1600));
+    ok(env.sockets.length === 1, '502 durante a espera: a consulta se repete e a tela abre');
+    env.sockets[0].onopen();
+  }
+
   // A senha deixou de existir com a tela aberta: fechar tira o botão "Abrir".
   {
     const env = montarAmbiente(fonte, appJs);

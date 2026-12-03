@@ -384,8 +384,8 @@
     aviso = primeira
       ? { tipo: 'ok', texto: 'Senha da tela gravada. Ligando a tela...' }
       : { tipo: 'ok', texto: `Senha da tela gravada. ${(r.corpo.aviso || '').replace(/^./, (x) => x.toUpperCase())}.` };
-    await atualizar();
-    if (primeira) await abrirQuandoOVncSubir();
+    const negado = await atualizar();
+    if (primeira && !negado) await abrirQuandoOVncSubir();
   }
 
   // Na primeira senha o x11vnc ainda não tinha subido (a unidade espera o arquivo) e sobe logo
@@ -398,10 +398,9 @@
       const ligando = () => mostrarResultado('<p class="tela-nota">Ligando a tela, só um instante...</p>');
       ligando();
       for (let i = 0; i < 14; i++) {
-        if (estado && estado.vnc !== false) break;
+        if (estado && !estado.erro && estado.vnc !== false) break;
         await new Promise((res) => setTimeout(res, 1500));
-        await atualizar();
-        if (!estado || estado.erro) return; // a situação já mostra o motivo
+        if (await atualizar()) return; // acesso negado: a situação já mostra o motivo
         ligando();
       }
       if (estado && estado.vnc === false) {
@@ -419,20 +418,24 @@
 
   // ─── Carregar ─────────────────────────────────────────────────
 
+  /** Devolve true quando o acesso foi negado (e a tela, fechada). */
   async function atualizar(preservarSenha) {
     const r = await chamar('/api/tela');
     const antes = estado && estado.senha_definida;
     const valido = r.ok && !!r.corpo && r.corpo.ok === true && typeof r.corpo.senha_definida === 'boolean';
     estado = valido ? r.corpo : { erro: motivoDoErro(r) };
-    // Sessão vencida (401), cadeado travado (423), acesso perdido (403), agente sem painel (404) ou resposta que não é o estado da tela (a fachada
-    // redirecionou para outra página): nada fica aberto nem digitado. Um 500 ou uma queda de rede
-    // passageira não fecha a tela, só redesenha o formulário.
-    if ([401, 403, 404, 423].includes(r.status) || (r.ok && !valido)) {
+    // Sessão vencida (401), acesso perdido (403), agente sem painel (404), cadeado travado (423) ou
+    // resposta que não é o estado da tela (a fachada redirecionou para outra página): nada fica
+    // aberto nem digitado. Um 500 ou uma queda de rede passageira não fecha a tela, só redesenha o
+    // formulário.
+    const negado = [401, 403, 404, 423].includes(r.status) || (r.ok && !valido);
+    if (negado) {
       limparSonda();
       abrindo = false;
       fecharTela();
     }
     desenhar(preservarSenha && valido && estado.senha_definida === antes);
+    return negado;
   }
 
   async function carregar() {
