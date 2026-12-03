@@ -2,13 +2,15 @@
 //
 // O Claude Code sem ajuste só compacta com a janela quase cheia (380 mil ou 980 mil, conforme a
 // versão); o Codex, em 90% da janela dele. Aqui os dois passam a compactar perto de 150 mil tokens.
-// O dono ajusta por DGCLAW_AUTO_COMPACTACAO_TOKENS (50000 a 1000000) ou desliga com "0" ou "off".
+// O dono ajusta por DGCLAW_AUTO_COMPACTACAO_TOKENS (70000 a 1000000) ou desliga com "0" ou "off".
 import fs from "node:fs";
+import path from "node:path";
 import { log } from "../logger.js";
 
 export const TETO_AUTO_COMPACTACAO = 150_000;
 export const VARIAVEL_AUTO_COMPACTACAO = "DGCLAW_AUTO_COMPACTACAO_TOKENS";
-const MINIMO = 50_000;
+// O CLI do Claude tem piso de 100000 na janela; 70000 + 33000 (margem) já passa dele.
+const MINIMO = 70_000;
 const MAXIMO = 1_000_000;
 /** A janela efetiva do Claude é a configurada menos ~20 mil de reserva para a saída (183000 vira 163000), e o
  *  gatilho fica ~13 mil abaixo da efetiva. O gatilho em ~150 mil foi calculado a partir da janela efetiva
@@ -83,5 +85,17 @@ export function lerArquivoDoDono(arquivo: string): LeituraDoDono {
     return { estado: "ilegivel", motivo: (err as NodeJS.ErrnoException).code ?? "erro de leitura" };
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/** A pasta e cada ancestral dela, de baixo para cima, até a raiz. */
+export function pastaEAncestrais(pasta: string): string[] {
+  const achadas: string[] = [];
+  let atual = path.resolve(pasta);
+  for (;;) {
+    achadas.push(atual);
+    const pai = path.dirname(atual);
+    if (pai === atual) return achadas;
+    atual = pai;
   }
 }

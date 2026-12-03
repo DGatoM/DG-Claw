@@ -7,6 +7,9 @@ import {
   dormir, abrirServidorDeHooks, chaveFalsa, chaveFalsaOpenai, esperarAte, gravarTranscriptDoClaude, alimentarTela, lerLinhasJson, lerTexto, logarClaude, prepararAmbiente,
 } from "./apoio-teste.js";
 
+// O ambiente do desenvolvedor não pode mudar o resultado: sem compactação herdada.
+for (const v of ["DGCLAW_AUTO_COMPACTACAO_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"]) delete process.env[v];
+
 const amb = prepararAmbiente("sessao-claude");
 const { Sessao, nonceConfere } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");

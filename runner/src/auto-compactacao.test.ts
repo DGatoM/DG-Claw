@@ -8,7 +8,7 @@ import { ctxDeTeste, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio
 const amb = prepararAmbiente("auto-compactacao");
 const { argsDoCodex, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
 const { motorClaude } = await import("./provedores/claude.js");
-const { motorCodex, donoDefiniuLimite } = await import("./provedores/codex.js");
+const { motorCodex, donoDefiniuLimite, arquivosDeConfigDoCodex } = await import("./provedores/codex.js");
 
 const JANELA = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
@@ -21,14 +21,14 @@ test("o teto padrão é 150 mil e vira 183000 no Claude e -c model_auto_compact_
 test("leitura da variável: padrão, valor válido, limites, inválido (com aviso) e desligada", () => {
   assert.deepEqual(lerAutoCompactacao({}, "t"), { ligada: true, teto: 150_000 });
   assert.deepEqual(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "200000" }, "t"), { ligada: true, teto: 200_000 });
-  assert.equal(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "50000" }, "t").teto, 50_000);
+  assert.equal(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "70000" }, "t").teto, 70_000);
   assert.equal(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "1000000" }, "t").teto, 1_000_000);
   assert.equal(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "0" }, "t").ligada, false);
   assert.equal(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: "OFF" }, "t").ligada, false);
-  for (const ruim of ["49999", "1000001", "abc", "1e5", "150000.5", "-5"]) {
+  for (const ruim of ["69999", "50000", "1000001", "abc", "1e5", "150000.5", "-5"]) {
     assert.deepEqual(lerAutoCompactacao({ DGCLAW_AUTO_COMPACTACAO_TOKENS: ruim }, "area-ruim"), { ligada: true, teto: 150_000 }, ruim);
   }
-  assert.match(lerTexto(amb.logDoRunner), /DGCLAW_AUTO_COMPACTACAO_TOKENS tem um valor que não é um inteiro entre 50000 e 1000000/);
+  assert.match(lerTexto(amb.logDoRunner), /DGCLAW_AUTO_COMPACTACAO_TOKENS tem um valor que não é um inteiro entre 70000 e 1000000/);
 });
 
 function ctxClaude(env: Record<string, string> = {}, cwd = amb.casa) {
@@ -88,12 +88,14 @@ test("Claude: autoCompactWindow ou autoCompactEnabled=false do dono, em qualquer
   const casos: Array<[string, (dir: string, cwd: string) => string, string]> = [
     ["settings do usuário", (dir) => path.join(dir, "settings.json"), '{"autoCompactWindow": 300000}'],
     ["settings do projeto", (_d, cwd) => path.join(cwd, ".claude", "settings.json"), '{"autoCompactWindow": "400000"}'],
-    ["settings local por modelo", (_d, cwd) => path.join(cwd, ".claude", "settings.local.json"), '{"autoCompactWindow": {"opus": 300000}}'],
+    ["settings local por modelo", (_d, cwd) => path.join(cwd, ".claude", "settings.local.json"), '{"modelSettings": {"opus": {"autoCompactWindow": 300000}}}'],
+    ["settings de pasta ancestral", (_d, cwd) => path.join(path.dirname(cwd), ".claude", "settings.json"), '{"autoCompactWindow": 250000}'],
     ["autoCompactEnabled false", (dir) => path.join(dir, "settings.json"), '{"autoCompactEnabled": false}'],
     [".claude.json", (dir) => path.join(dir, ".claude.json"), '{"autoCompactEnabled": false}'],
   ];
   for (const [nome, onde, texto] of casos) {
-    const cwd = pastaTemporaria("cwd-ac");
+    const cwd = path.join(pastaTemporaria("cwd-ac"), "projeto", "sub");
+    fs.mkdirSync(cwd, { recursive: true });
     const ctx = ctxClaude({}, cwd);
     escrever(onde(ctx.env.CLAUDE_CONFIG_DIR, cwd), texto);
     await motorClaude.preparar(ctx);
@@ -185,11 +187,27 @@ test("Codex: o limite do dono no config.toml vence, em qualquer posição, inclu
   }
 });
 
-test("Codex: o config.toml do projeto (<cwd>/.codex) também conta", async () => {
-  const cwd = pastaTemporaria("cwd-codex");
-  fs.mkdirSync(path.join(cwd, ".codex"));
-  fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
-  assert.equal(donoDefiniuLimite([path.join(pastaTemporaria("h"), "config.toml"), path.join(cwd, ".codex", "config.toml")], "teste"), true);
+test("Codex: o .codex/config.toml do projeto, de uma pasta ancestral ou do sistema também conta (pelo preparar)", async () => {
+  const raiz = pastaTemporaria("cwd-codex");
+  const cwd = path.join(raiz, "projeto", "sub");
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.mkdirSync(path.join(raiz, ".codex"));
+  fs.writeFileSync(path.join(raiz, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
+  const ctx = ctxDeTeste({
+    escolha: { provedor: "codex", auth: "assinatura", modelo: "" },
+    cwd,
+    pastaDeHooks: pastaTemporaria("hooks-ac"),
+    env: { CODEX_HOME: pastaTemporaria("codex-ac"), HOME: amb.raiz },
+    config: { name: "x", cwd, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions" },
+  });
+  await motorCodex.preparar(ctx);
+  assert.deepEqual(limites(motorCodex.argsNova(ctx)), []);
+  assert.ok(arquivosDeConfigDoCodex("/h", cwd).includes(path.join(raiz, ".codex", "config.toml")));
+  assert.equal(arquivosDeConfigDoCodex("/h", cwd).at(-1), "/etc/codex/config.toml");
+  const cwd2 = path.join(pastaTemporaria("cwd-codex2"), "p");
+  fs.mkdirSync(path.join(cwd2, ".codex"), { recursive: true });
+  fs.writeFileSync(path.join(cwd2, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
+  assert.equal(donoDefiniuLimite([path.join(cwd2, ".codex", "config.toml")], "teste"), true);
   assert.equal(donoDefiniuLimite([path.join(pastaTemporaria("h2"), "config.toml")], "teste"), false, "sem arquivo o runner ajusta");
 });
 
@@ -247,7 +265,7 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   await motorClaude.preparar(ruim);
   assert.equal(ruim.env[JANELA], undefined);
 
-  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"]]) {
+  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"], ["--autocompact"], ["--autocompact=false"]]) {
     const ctx = ctxDeTeste({
       cwd: amb.casa,
       env: { CLAUDE_CONFIG_DIR: pastaTemporaria("claude-ac"), HOME: amb.raiz },
@@ -259,6 +277,6 @@ test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraAr
   const log = lerTexto(amb.logDoRunner);
   assert.match(log, /settings\.json \(não é um arquivo comum\)/);
   assert.match(log, /não é um objeto JSON válido/);
-  assert.match(log, /passa --settings no extraArgs/);
+  assert.match(log, /passa --settings ou --autocompact no extraArgs/);
   assert.equal(log.includes(segredo), false);
 });

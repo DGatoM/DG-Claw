@@ -16,7 +16,7 @@ import path from "node:path";
 import { log } from "../logger.js";
 import { CODEX_NOTIFY_SOURCE } from "./codex-notify-source.js";
 import { instalarHooksNoCodex } from "./codex-hooks.js";
-import { argsDoCodex, lerAutoCompactacao } from "./auto-compactacao.js";
+import { argsDoCodex, lerAutoCompactacao, pastaEAncestrais } from "./auto-compactacao.js";
 import { prepararMcpDoCodex } from "./mcp-codex.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 import { dicaDeLogin } from "./claude.js";
@@ -202,7 +202,7 @@ function argsComuns(ctx: CtxMotor): string[] {
 }
 
 /** O dono já escolheu o limite? Sem parser de TOML: se QUALQUER linha do config.toml do CODEX_HOME ou do
- *  `<cwd>/.codex/config.toml` começa (após o trim) com a chave, nua ou entre aspas, seguida de "=", o runner não
+ *  `.codex/config.toml` do cwd e das pastas ancestrais, ou o `/etc/codex/config.toml` começa (após o trim) com a chave, nua ou entre aspas, seguida de "=", o runner não
  *  ajusta (vale até a linha de dentro de uma [tabela] ou de um texto multilinha: errar para esse lado só deixa o
  *  padrão do Codex). Arquivo que existe e não deu para ler também conta como "o dono pode ter definido". */
 export function donoDefiniuLimite(arquivos: string | string[], area: string): boolean {
@@ -218,11 +218,16 @@ export function donoDefiniuLimite(arquivos: string | string[], area: string): bo
   return false;
 }
 
+/** O config.toml do CODEX_HOME, o `.codex/config.toml` do cwd e de cada pasta ancestral, e o do sistema. */
+export function arquivosDeConfigDoCodex(home: string, cwd: string): string[] {
+  return [path.join(home, "config.toml"), ...pastaEAncestrais(cwd).map((d) => path.join(d, ".codex", "config.toml")), "/etc/codex/config.toml"];
+}
+
 function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {
   const area = ctx.a("spawn");
   const c = lerAutoCompactacao(ctx.env, area);
   if (!c.ligada) return;
-  if (donoDefiniuLimite([path.join(home, "config.toml"), path.join(ctx.cwd, ".codex", "config.toml")], area)) return;
+  if (donoDefiniuLimite(arquivosDeConfigDoCodex(home, ctx.cwd), area)) return;
   ctx.extrasDoMotor.push(...argsDoCodex(c.teto));
 }
 
