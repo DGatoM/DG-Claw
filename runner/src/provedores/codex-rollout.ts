@@ -159,7 +159,7 @@ export function descobrirRollout(
 }
 
 /** Os eventos internos que a Sessao já entende (os mesmos que o hook do Claude traz). */
-export type EventoInterno = "UserPromptSubmit" | "PreToolUse" | "Stop" | "TextoDoUsuario" | "Compactado";
+export type EventoInterno = "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop" | "TextoDoUsuario" | "Compactado";
 
 export interface EventoDoRollout {
   evento: EventoInterno;
@@ -196,6 +196,8 @@ export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
   if (r.type === "response_item" && (tipo === "function_call" || tipo === "custom_tool_call")) {
     return { evento: "PreToolUse", em, ferramenta: typeof r.payload?.name === "string" ? r.payload.name : undefined };
   }
+  // A resposta de uma ferramenta (inclusive a da pergunta `request_user_input`): prova que a espera acabou.
+  if (r.type === "response_item" && (tipo === "function_call_output" || tipo === "custom_tool_call_output")) return { evento: "PostToolUse", em };
   return null;
 }
 

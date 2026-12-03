@@ -801,6 +801,8 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   log.info(s.a("pty"), `PTY saiu (código ${exitCode}${signal ? `, sinal ${signal}` : ""})`);
   s.proc = null;
   s.subagentesAtivos.clear();
+  // O fim de turno que estava por confirmar quando o terminal saiu: a vida (vida.ts) precisa saber que o turno já tinha acabado.
+  (s as unknown as { stopPendenteNaSaida: boolean }).stopPendenteNaSaida = s.stopPendente !== null;
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);

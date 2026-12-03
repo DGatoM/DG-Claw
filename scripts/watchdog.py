@@ -470,6 +470,12 @@ _VIDA_CAUSAS = {"caiu": "caiu", "congelado": "congelou", "nao_abriu": "nao abriu
 _VIDA_CUIDANDO = ("esperando", "reiniciando", "congelado")
 
 
+def _runner_cuida_da_vida(card):
+    """True quando o runner publica o campo `vida` (a chave existe no card, mesmo com valor null): e um runner novo, que
+    reinicia a propria sessao e respeita a parada pedida. Runner antigo nao traz a chave."""
+    return isinstance(card, dict) and "vida" in card
+
+
 def _vida_em_andamento(card):
     vida = card.get("vida") if isinstance(card, dict) else None
     return isinstance(vida, dict) and vida.get("situacao") in _VIDA_CUIDANDO
@@ -714,6 +720,8 @@ def rodada() -> str:
     if bunker:
         tratado_vida, verdict_vida = cuidar_da_vida(card, ctx)
         if tratado_vida:
+            # Grava antes de voltar: sem isto o saude.json fica velho e o painel mostra o vigia como parado.
+            gravar_saude(logs_dir, diag, verdict_vida, now)
             log(f"vida do runner -> {verdict_vida}")
             return verdict_vida
     tratado, verdict = cuidar_da_saude(diag, ctx)
@@ -723,6 +731,13 @@ def rodada() -> str:
         return verdict
 
     # ── 1) LIVENESS ──
+    if not alive and bunker and _runner_cuida_da_vida(card):
+        # Runner novo: quem reinicia a sessao e o runner, e uma sessao parada a pedido (botao, API, login) fica parada.
+        # Reiniciar o servico aqui poderia derrubar um PTY que o runner acabou de acordar.
+        verdict = "o runner cuida da propria sessao (vida publicada), so observei"
+        gravar_saude(logs_dir, diag, verdict, now)
+        log(f"sessao '{name}' sem terminal vivo, mas o runner publica a vida -> {verdict}")
+        return verdict
     if not alive:
         if not enabled:
             # Dono desligou o bot de proposito (service disabled) -> respeitamos: no-op gracioso.

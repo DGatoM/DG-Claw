@@ -56,6 +56,8 @@ async function main(): Promise<void> {
     // na mesma conversa. Dois PTYs na mesma sessão corrompem o transcript.
     // Se ainda não há PTY (o primeiro subir está se preparando), o parar() invalida a subida em andamento.
     gerente.pararTodas(`sinal ${sinal}`);
+    // Só agora: um recado em voo volta à fila dentro do parar, e é depois dele que dá para tirá-lo.
+    vida.depoisDePararTudo();
     servidor.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   };

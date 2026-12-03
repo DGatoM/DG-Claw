@@ -10,13 +10,13 @@
 //     no meio de uma ferramenta longa. Congelado não responde nada.
 //   - Quem mandou parar não quer que continue. Toda parada pedida limpa o turno aberto.
 //   - Texto de mensagem nunca é gravado aqui: o arquivo de vida guarda só ids e instantes.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { VidaDoAgente } from "../tipos.js";
-import { espelharFila } from "./fila.js";
+import { enfileirarQuandoOcioso, espelharFila } from "./fila.js";
 
 export const MAXIMO_DE_REINICIOS = 3;
 export const JANELA_DA_VIDA_MS = 30 * 60_000;
@@ -58,8 +58,10 @@ export interface VidaLigada {
   tick(): void;
   /** Para o laço, o timer de reinício e a escuta do estado. Não mexe no arquivo. */
   desligar(): void;
-  /** Parada limpa do serviço (SIGTERM): apaga o turno aberto e desliga. */
+  /** Parada limpa do serviço (SIGTERM), passo 1, ANTES de parar as sessões: desliga e apaga o turno aberto. */
   aoDesligarOServico(): void;
+  /** Passo 2, DEPOIS de parar as sessões: tira da fila o recado que o parar devolveu a ela (um recado em voo só aparece na fila ali). */
+  depoisDePararTudo(): void;
   /** Quantas sondas (redimensionamentos) já saíram nesta vida. */
   readonly sondas: number;
 }
@@ -72,11 +74,14 @@ export interface DadosDaVida {
   reinicios: number[];
   retomadas: number[];
   retomadaEmCurso: boolean;
-  /** O id do item do recado na fila (nunca o texto): é como se sabe se ele ainda espera, está em voo ou ficou retido. */
+  /** O id do item do recado na fila (nunca o texto): é como se sabe se ele ainda espera, está em voo ou ficou retido.
+   *  É gravado ANTES de o recado entrar na fila (estado "reservado"): se o runner morre entre as duas gravações, o boot vê
+   *  uma reserva sem item e não injeta outro (perder o recado é melhor que duplicar). */
   recadoId: string | null;
+  recadoEstado: "reservado" | "na_fila" | null;
 }
 
-const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, recadoId: null };
+const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, recadoId: null, recadoEstado: null };
 
 /** O recado que o agente recebe depois da retomada: uma linha, sem texto de ninguém. */
 export function recadoDeRetomada(esperandoPessoa: boolean): string {
@@ -137,6 +142,7 @@ function lerDados(arquivo: string, area: string): DadosDaVida {
       retomadas: nums(j.retomadas),
       retomadaEmCurso: j.retomadaEmCurso === true,
       recadoId: typeof j.recadoId === "string" && j.recadoId !== "" ? j.recadoId : null,
+      recadoEstado: j.recadoEstado === "reservado" || j.recadoEstado === "na_fila" ? j.recadoEstado : null,
     };
   } catch {
     // A mensagem do parser pode citar um trecho do arquivo: não entra no log.
@@ -223,12 +229,16 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     atualizar({ reinicios, retomadas });
   };
   const limparTurno = (): void =>
-    atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false, recadoId: temRecado(true) ? dados.recadoId : null });
+    atualizar({
+      sessionId: null,
+      em: null,
+      esperandoPessoa: false,
+      retomadaEmCurso: false,
+      ...(temRecado(true) ? {} : { recadoId: null, recadoEstado: null }),
+    });
 
   /** O turno que, ao subir de novo, vai gerar o recado de retomada (decidido na queda ou no boot). */
   let pendente: { sessionId: string; esperandoPessoa: boolean } | null = null;
-  /** true se o último Stop ainda estava por confirmar na última olhada (o turno já tinha acabado). */
-  let stopVisto = false;
   let agendado: { geracao: number; causa: VidaDoAgente["causa"]; codigo: number | null; sinal: number | null; tentativa: number } | null = null;
   let timer: NodeJS.Timeout | null = null;
   let nossoSubir = false;
@@ -237,6 +247,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   let chaveVista: string | null = null;
   let totalDeSondas = 0;
   let desligada = false;
+  let idParaTirar: string | null = null;
 
   // Estado da sonda.
   let sonda: { em: number; saidaAntes: number; eventoAntes: number; proc: unknown } | null = null;
@@ -302,27 +313,40 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (!espelharFila(s)) log.aviso(area, "tirei o recado de retomada da fila, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
   };
 
-  /** Decide, na queda ou no congelamento, se haverá recado de retomada quando a sessão voltar a ficar ociosa. */
-  const decidirPendente = (): void => {
+  /** Decide, na queda ou no congelamento, se haverá recado de retomada quando a sessão voltar a ficar ociosa.
+   *  `stopPendente`: o fim do turno (Stop) já tinha chegado e só faltava a confirmação do idle. */
+  const decidirPendente = (stopPendente: boolean): void => {
     if (!dados.sessionId) {
       pendente = null;
       return;
     }
-    if (stopVisto) {
-      // O Stop já tinha chegado e só faltava a confirmação do idle: o turno acabou antes da queda.
+    if (stopPendente) {
       log.info(area, "a queda veio depois do fim do turno (Stop por confirmar): não há trabalho a retomar");
       limparTurno();
       pendente = null;
       return;
     }
     if (dados.retomadaEmCurso) {
-      // A retomada anterior foi interrompida por esta queda: reinicia, mas não reinjeta (evita o laço de veneno).
+      pendente = null;
+      if (temRecado(true)) {
+        // A queda pegou o recado ainda na fila (ou retido): ele segue lá e não se cria outro.
+        log.info(area, "a queda veio com o recado de retomada ainda na fila: ele segue lá, sem outro recado");
+        return;
+      }
+      // O recado já tinha sido entregue e o trabalho da retomada foi interrompido: reinicia, mas não reinjeta (evita o laço de veneno).
       log.aviso(area, "a retomada anterior foi interrompida por esta queda; reinicio a sessão mas não deixo outro recado");
       limparTurno();
-      pendente = null;
       return;
     }
     pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
+  };
+
+  /** O Stop que estava por confirmar quando o PTY saiu, deixado por ciclo.ts (aoSair) antes de cancelar o timer. Lê e zera. */
+  const stopNaSaida = (): boolean => {
+    const c = s as unknown as { stopPendenteNaSaida?: boolean };
+    const v = c.stopPendenteNaSaida === true;
+    c.stopPendenteNaSaida = false;
+    return v;
   };
 
   const subirPorNos = async (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, tentativa: number): Promise<void> => {
@@ -382,8 +406,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
 
   /** Queda ou falha de spawn: decide entre agendar o reinício e desistir. */
   const aoQueda = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null): void => {
+    const stop = stopNaSaida();
     if (vidaAtual()?.situacao === "desistiu") return;
-    decidirPendente();
+    decidirPendente(stop);
     if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(causa, codigo, sinal, 0, "DGCLAW_AUTO_RECOVERY=off");
     const feitos = reiniciosNaJanela();
     if (feitos >= MAXIMO_DE_REINICIOS) return desistir(causa, codigo, sinal, feitos, "o limite de reinícios na janela foi atingido");
@@ -392,6 +417,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
 
   /** Parada pedida (botão, API, login, SIGTERM, /exit): quem pediu não quer que continue. */
   const aoParadaPedida = (): void => {
+    stopNaSaida();
     cancelarTimer();
     pendente = null;
     descartarRecadoNaoDigitado();
@@ -443,21 +469,24 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       return;
     }
     const texto = recadoDeRetomada(p.esperandoPessoa);
-    const r = s.enfileirarQuandoOcioso(texto);
+    // O id nasce e é gravado ANTES de o recado entrar na fila: se o runner morrer entre as duas gravações, o boot vê a
+    // reserva sem item na fila e não injeta outro.
+    const id = randomUUID().slice(0, 8);
+    const antes = dados.retomadas;
+    atualizar({ retomadas: [...antes, agora()], retomadaEmCurso: true, recadoId: id, recadoEstado: "reservado" });
+    const r = enfileirarQuandoOcioso(s, texto, false, id);
     if (r !== "enfileirado") {
       log.erro(
         area,
         `o recado de retomada não entrou na fila (${r})`,
         "conferir espaço em disco e permissão da pasta de estado do runner; o agente voltou, mas sem o recado: confira com a pessoa o que ele estava fazendo",
       );
+      atualizar({ retomadas: antes, retomadaEmCurso: false, recadoId: null, recadoEstado: null });
       limparTurno();
       return;
     }
     log.info(area, `recado de retomada na fila${p.esperandoPessoa ? " (o agente esperava uma decisão da pessoa)" : ""}`);
-    // O item recém-entrado: a função da fila não devolve o id, então acha-se pelo texto exato que acabou de entrar.
-    const item = s.pendentesDaFila().filter((i) => i.texto === texto && i.id).at(-1);
-    if (!item) log.aviso(area, "não achei o id do recado na fila; a retomada segue, mas sem como conferir se ele ainda espera");
-    atualizar({ retomadas: [...dados.retomadas, agora()], retomadaEmCurso: true, recadoId: item?.id ?? null });
+    atualizar({ recadoEstado: "na_fila" });
   };
 
   const aoOcioso = (): void => {
@@ -476,7 +505,6 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const st = s.estado.status;
     const razao = s.estado.statusReason ?? "";
     const chave = `${st}|${razao}|${s.estado.sessionId ?? ""}|${s.estado.currentTool ?? ""}`;
-    stopVisto = s.stopPendente !== null;
     const mudouStatus = st !== statusVisto;
     statusVisto = st;
     if (chave === chaveVista) return;
@@ -487,8 +515,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         if (mudouStatus && !nossoSubir) aoSpawningDeFora();
         break;
       case "working":
-        // Um /compact com a sessão ociosa também põe working, mas não é trabalho da pessoa: não abre turno.
-        if (!razao.startsWith("hook:PreCompact")) abrirTurno(PERGUNTAS.has(s.estado.currentTool ?? ""));
+        // Só o recebimento de um prompt abre turno (UserPromptSubmit, no Claude e no rollout do Codex). Um /compact com a
+        // sessão ociosa também põe working (PreCompact e, ao fim, SessionStart) e não é trabalho da pessoa. Um turno que já
+        // estava aberto antes de compactar continua, e a pergunta aberta é atualizada nele.
+        if (razao.startsWith("hook:UserPromptSubmit") || dados.sessionId === s.estado.sessionId) abrirTurno(PERGUNTAS.has(s.estado.currentTool ?? ""));
         rodandoDeNovo();
         break;
       case "waiting_input":
@@ -591,7 +621,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         return;
       }
       zerarSonda();
-      decidirPendente();
+      decidirPendente(s.stopPendente !== null);
       atualizar({ reinicios: [...dados.reinicios, agora()] });
       publicar(nova("congelado", "congelado", null, null, feitos + 1, null));
       const geracao = s.geracao;
@@ -618,10 +648,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       cancelarTimer();
       if (vidaAtual()?.situacao === "esperando") publicar(null);
     }
-    stopVisto = s.stopPendente !== null;
     // "desistiu" por congelado com o PTY de pé: se o CLI voltou a falar, ele acordou e o turno segue vivo.
     const v = vidaAtual();
-    if (v && v.situacao === "desistiu" && v.causa === "congelado" && s.proc && (s.ultimaSaidaEm ?? 0) > v.em) {
+    if (v && v.situacao === "desistiu" && v.causa === "congelado" && s.proc && ((s.ultimaSaidaEm ?? 0) > v.em || s.ultimoEventoEm > v.em)) {
       log.info(area, `o ${s.motor.binario} de ${s.slug} voltou a responder depois de eu ter desistido do congelamento: a sessão segue, sem reinício e sem recado`);
       pendente = null;
       zerarSonda();
@@ -676,7 +705,12 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
         // O recado voltou do disco ainda sem ter sido digitado: segue na fila, e o turno aberto continua sendo o da retomada.
         log.info(area, "o recado de retomada ainda espera na fila: ele sai quando a sessão ficar ociosa");
       } else {
-        log.aviso(area, "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado");
+        log.aviso(
+          area,
+          dados.recadoEstado === "reservado"
+            ? "o runner caiu entre reservar e enfileirar o recado de retomada: não deixo outro (perder o recado é melhor que duplicar)"
+            : "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado",
+        );
         limparTurno();
       }
     } else if (dados.sessionId === s.estado.sessionId) {
@@ -687,6 +721,20 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     }
   }
   podar();
+
+  // O botão Parar (interromper, em sessao.ts) não emite evento nem muda o status por si: o Esc só vira Stop depois, e com o PTY
+  // congelado nunca vira. Por isso o método da instância é envolvido (o contrato dele não muda): Parar aceito fecha o turno e
+  // tira o recado ainda não digitado. O próximo prompt (UserPromptSubmit) abre outro turno.
+  const interromperOriginal = s.interromper;
+  s.interromper = function (this: Sessao, ...args: Parameters<Sessao["interromper"]>) {
+    const r = interromperOriginal.apply(this, args);
+    if (r.ok && !desligada) {
+      pendente = null;
+      descartarRecadoNaoDigitado();
+      limparTurno();
+    }
+    return r;
+  };
 
   s.estado.vida = null;
   s.on("estado", aoEstado);
@@ -707,8 +755,19 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       clearInterval(laco);
       cancelarTimer();
       s.off("estado", aoEstado);
-      descartarRecadoNaoDigitado();
-      limparTurno();
+      idParaTirar = dados.recadoId;
+      atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false, recadoId: null, recadoEstado: null });
+    },
+    depoisDePararTudo(): void {
+      const id = idParaTirar;
+      idParaTirar = null;
+      if (!id) return;
+      const antes = s.filaQuandoIdle.length + s.retidos.length;
+      s.filaQuandoIdle = s.filaQuandoIdle.filter((i) => i.id !== id);
+      s.retidos = s.retidos.filter((i) => i.id !== id);
+      if (s.filaQuandoIdle.length + s.retidos.length !== antes && !espelharFila(s)) {
+        log.aviso(area, "tirei o recado de retomada da fila, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
+      }
     },
     get sondas(): number {
       return totalDeSondas;

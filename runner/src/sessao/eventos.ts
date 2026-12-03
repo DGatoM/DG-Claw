@@ -253,6 +253,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       cancelarStopPendente(s);
       if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         s.mudar({ status: "working", hookLatched: false, currentTool: null, statusReason: "hook:PostToolUse AskUserQuestion" });
+      } else if (s.estado.currentTool === "request_user_input") {
+        // Codex: a resposta da pergunta chegou pelo rollout (function_call_output); a espera acabou.
+        s.mudar({ currentTool: null });
       }
       break;
     case "Notification":

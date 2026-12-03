@@ -207,7 +207,6 @@ test("leitura segura: um FIFO no lugar do config.sh não trava o runner e conta 
     fs.writeFileSync(grande, "x".repeat(200_000));
     const l = lerArquivoSeguro(grande, 1_000);
     assert.equal(l.tipo, "erro", "maior que o teto é inconclusivo, nunca lido pela metade");
-    fs.writeFileSync(path.join(cwd, ".dgclaw", "config.sh"), `${"#".repeat(70_000)}\nDGCLAW_AUTO_RECOVERY=off\n`);
     fs.rmSync(cfg, { force: true });
     fs.writeFileSync(cfg, `${"#".repeat(70_000)}\nDGCLAW_AUTO_RECOVERY=off\n`);
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "config.sh truncado vale como off");
@@ -452,14 +451,14 @@ test("NÃO é travamento: login pendente (sem login, errored) não sonda nem rei
   assert.equal(m.s.estado.status, "errored");
   assert.match(m.s.estado.statusReason ?? "", /^runner:sem-/);
   // O CLI abre a tela de login: um PTY vivo, que continua o mesmo.
-  const velho = m.s.proc?.pid ?? null;
-  const subidas = entradasDe(m).length;
-  assert.ok(subidas <= 1);
+  assert.ok(m.s.proc, "a tela de login é um PTY vivo");
+  await esperarAte(() => entradasDe(m).length === 1, 5_000, "o único spawn registrado");
+  const velho = m.s.proc.pid;
   await dormir(1_500);
   assert.equal(vida(m), null);
   assert.equal(m.vida.sondas, 0);
-  assert.equal(m.s.proc?.pid ?? null, velho);
-  assert.equal(entradasDe(m).length, subidas, "nenhum segundo spawn");
+  assert.equal(m.s.proc?.pid, velho, "o mesmo PTY");
+  assert.equal(entradasDe(m).length, 1, "nenhum segundo spawn");
   encerrar(m);
 });
 
@@ -902,6 +901,7 @@ test("SIGTERM (parada limpa do serviço) apaga o turno aberto: o boot seguinte n
   assert.equal(lerArquivo(m).sessionId, sid);
   m.vida.aoDesligarOServico(); // é o que o desligar() do index.ts faz antes de pararTodas
   m.s.parar("sinal SIGTERM");
+  m.vida.depoisDePararTudo();
   assert.equal(lerArquivo(m).sessionId, null);
   const m2 = await montar("claude", {}, { idFixo: m.id, sessionId: sid });
   await m2.s.subir("retomar");
@@ -909,6 +909,105 @@ test("SIGTERM (parada limpa do serviço) apaga o turno aberto: o boot seguinte n
   await dormir(7_500);
   assert.equal(recados().length, antes);
   encerrar(m2);
+});
+
+test("SIGTERM com o recado na fila: depois de parar tudo o recado sai da fila e do arquivo, e o boot seguinte não o devolve", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const sid = m.s.estado.sessionId!;
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some((i) => i.texto.startsWith('<plataforma recado="retomada">')) || recados().length > antes, 10_000, "o recado entrar na fila");
+  m.vida.aoDesligarOServico();
+  m.s.parar("sinal SIGTERM");
+  m.vida.depoisDePararTudo();
+  const noRecado = (i: { texto: string }) => i.texto.startsWith('<plataforma recado="retomada">');
+  assert.equal(m.s.pendentesDaFila().some(noRecado), false, "fora da fila");
+  assert.equal(m.s.retidos.some(noRecado), false, "fora dos retidos");
+  assert.equal(lerArquivo(m).recadoId, null);
+  const m2 = await montar("claude", {}, { idFixo: m.id, sessionId: sid });
+  await m2.s.subir("retomar");
+  await esperarAte(() => m2.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes + (recados().length > antes ? 1 : 0), "no máximo o que já tinha sido digitado antes do SIGTERM");
+  encerrar(m2);
+});
+
+test("botão Parar com o PTY congelado: o turno fecha na hora e a queda seguinte não deixa recado", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  process.kill(pid(m), "SIGSTOP");
+  const r = m.s.interromper();
+  assert.equal(r.ok, true, "o Esc foi aceito");
+  assert.equal(turnoAberto(m), null, "quem mandou parar não quer que continue");
+  matar(m, "SIGKILL");
+  await esperarAte(() => entradasDe(m).length === 2, 10_000, "o reinício");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("/compact com a sessão ociosa não abre turno (PreCompact e SessionStart não são trabalho da pessoa)", async () => {
+  const m = await subirClaude();
+  m.hook("PreCompact");
+  assert.equal(m.s.estado.status, "working");
+  assert.equal(turnoAberto(m), null);
+  m.hook("SessionStart", { source: "compact" });
+  assert.equal(turnoAberto(m), null);
+  encerrar(m);
+});
+
+test("/compact no meio de um turno aberto: o turno continua aberto", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  const sid = m.s.estado.sessionId;
+  assert.equal(turnoAberto(m), sid);
+  m.hook("PreCompact");
+  assert.equal(turnoAberto(m), sid);
+  encerrar(m);
+});
+
+test("Codex request_user_input: a resposta (PostToolUse do rollout) encerra a espera e a sonda volta a valer", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("PreToolUse", { toolName: "request_user_input", toolUseId: "t-q" });
+  assert.equal(m.s.estado.currentTool, "request_user_input");
+  assert.equal(lerArquivo(m).esperandoPessoa, true);
+  m.hook("PostToolUse", { toolUseId: "t-q" });
+  assert.equal(m.s.estado.currentTool, null);
+  assert.equal(lerArquivo(m).esperandoPessoa, false);
+  process.kill(pid(m), "SIGSTOP");
+  await esperarAte(() => m.vida.sondas >= 1, 10_000, "a sonda voltar a valer");
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("boot: recado reservado que não chegou à fila (o runner morreu entre as duas gravações) não é injetado de novo", async () => {
+  const antes = recados().length;
+  const m = await bootarComArquivo({ sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [Date.now() - 1_000], retomadaEmCurso: true, recadoId: "res12345", recadoEstado: "reservado" });
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  assert.equal(lerArquivo(m).sessionId, null);
+  assert.equal(lerArquivo(m).recadoId, null);
+  encerrar(m);
+});
+
+test("'desistiu' por congelado com o PTY vivo: um evento do agente (hook) sem byte no terminal também desfaz o 'desistiu'", async () => {
+  const antes = recados().length;
+  const agora = Date.now();
+  const m = await subirClaude({}, { vidaJson: { sessionId: null, em: null, esperandoPessoa: false, reinicios: [agora - 3_000, agora - 2_000, agora - 1_000], retomadas: [], retomadaEmCurso: false } });
+  m.hook("UserPromptSubmit");
+  process.kill(pid(m), "SIGSTOP");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 12_000, "desistir do congelado");
+  await dormir(20);
+  m.hook("PreToolUse", { toolName: "Bash", toolUseId: "t-vivo" });
+  await esperarAte(() => vida(m) === null, 5_000, "a vida voltar a null");
+  assert.equal(entradasDe(m).length, 1);
+  assert.equal(recados().length, antes);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

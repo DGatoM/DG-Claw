@@ -24,7 +24,7 @@ mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/con
 
 ### Como atualizar (retomada automática)
 
-O `dgclaw atualizar` padrão aplica a retomada, porque ela mora no runner. Nesta versão há uma instrução nova para o seu agente
+O `dgclaw atualizar` padrão aplica a retomada, porque ela fica no runner. Nesta versão há uma instrução nova para o seu agente
 entender o recado de retomada. Ela precisa entrar nas instruções dele sem apagar o que você já personalizou: se algum agente
 antigo não a mostrar depois da atualização, peça ao Admin para regravar a seção de ambiente com
 `sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções

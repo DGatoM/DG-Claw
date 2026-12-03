@@ -90,6 +90,12 @@ class VidaNoWatchdog(unittest.TestCase):
             self.assertEqual(len(avisos), 1)
             self.assertEqual(state["vida_desistiu_avisada"], 0)
 
+    def test_runner_novo_e_o_que_publica_a_chave_vida_mesmo_null(self):
+        self.assertTrue(wd._runner_cuida_da_vida({"status": "stopped", "vida": None}))
+        self.assertTrue(wd._runner_cuida_da_vida({"status": "resumable", "vida": _vida("esperando")}))
+        self.assertFalse(wd._runner_cuida_da_vida({"status": "stopped"}), "runner antigo: sem a chave")
+        self.assertFalse(wd._runner_cuida_da_vida(None), "sem card (servico fora do ar)")
+
     def test_vida_em_andamento_e_so_esperando_reiniciando_congelado(self):
         self.assertTrue(wd._vida_em_andamento({"vida": _vida("esperando")}))
         self.assertFalse(wd._vida_em_andamento({"vida": _vida("desistiu")}))

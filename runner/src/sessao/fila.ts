@@ -62,7 +62,7 @@ export type ResultadoDoEnfileirar = "enfileirado" | "deduplicado" | "nao-gravado
 /** Guarda um texto para digitar assim que o agente ficar ocioso. É como uma
  *  rotina agendada (ou o cliente, numa sessão que estava dormindo) fala com ele
  *  sem atropelar o turno em andamento. A fila é FIFO: nenhum texto apaga outro. */
-export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false): ResultadoDoEnfileirar {
+export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false, idFixo?: string): ResultadoDoEnfileirar {
   s.marcarAtividade();
   // Um /compact atrás de outro /compact só empilha recusas ("Not enough messages to compact."): se já há um na fila,
   // um sendo digitado, ou o PTY de agora está compactando, o segundo não entra. Devolve false nesse caso, para a rota
@@ -90,7 +90,7 @@ export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel
     s.semRecibo.length > 0 ||
     s.barraPendente !== null ||
     s.digitacaoSuspensaEm !== null;
-  const novo: ItemDaFila = { texto, em: Date.now(), id: randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}) };
+  const novo: ItemDaFila = { texto, em: Date.now(), id: idFixo ?? randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}) };
   s.filaQuandoIdle.push(novo);
   // "sem-fsync-da-pasta" vale como enfileirado: o arquivo tem o pedido, e quem pediu não deve reenviar (duplicaria).
   if (espelharFilaDetalhado(s) === "falhou") {

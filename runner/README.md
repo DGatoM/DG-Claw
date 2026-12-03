@@ -458,35 +458,46 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   `subir("retomar")`, dentro do mesmo limite. Pergunta, permissão, `idle` e `errored` nunca são sondados, e o tempo de
   trabalho nunca reinicia.
 - **Turno aberto.** `<pasta de estado>/vida.json`, 0600, gravação atômica, só ids e instantes (nunca texto de mensagem):
-  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso }`. Marca ao entrar em `working` ou `waiting_input`;
-  limpa em `idle` e em toda parada pedida (`runner:parado ...`, exceto a do congelado). Os limites sobrevivem a um reinício do runner.
+  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso, recadoId, recadoEstado }`. Abre quando a sessão
+  recebe um prompt (`hook:UserPromptSubmit`, no Claude e no rollout do Codex) ou espera a pessoa (`waiting_input`); um `/compact`
+  com a sessão ociosa (PreCompact e SessionStart) não abre turno, e um turno aberto antes de compactar continua. Limpa em
+  `idle`, em toda parada pedida (`runner:parado ...`, exceto a do congelado) e quando o botão Parar é aceito (`interromper()` é
+  envolvido por `ligarVida`, sem mudar o contrato, porque com o PTY congelado o Esc nunca vira Stop). Os limites sobrevivem a um reinício do runner.
   Morte abrupta (SIGKILL, OOM, queda de energia) deixa o arquivo, e no boot seguinte, com o mesmo `sessionId`, o recado sai.
-  O SIGTERM (parada limpa do serviço) limpa o turno: não é queda.
+  O SIGTERM (parada limpa do serviço) limpa o turno em dois passos: `aoDesligarOServico()` antes de parar as sessões e
+  `depoisDePararTudo()` depois, porque um recado em voo só volta à fila dentro do parar. Não é queda.
 - **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
   depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
   voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
-- **Recado: identificação e cancelamento.** O item do recado é achado pelo id (guardado em `vida.json` como `recadoId`, nunca
-  pelo texto: uma mensagem da pessoa que cita o envelope não o suprime) e conferido na fila, em voo e nos retidos, também no boot.
+- **Recado: identificação e cancelamento.** O id nasce e é gravado em `vida.json` (`recadoEstado: "reservado"`) ANTES de o item
+  entrar na fila, e o mesmo id é passado a `enfileirarQuandoOcioso` (quarto parâmetro opcional em `sessao/fila.ts`); depois vira
+  `na_fila`. No boot, reserva sem item na fila significa que o runner morreu entre as duas gravações: não injeta outro (perder o
+  recado é melhor que duplicar). O item é achado pelo id, nunca pelo texto (uma mensagem da pessoa que cita o envelope não o
+  suprime) e conferido na fila, em voo e nos retidos. Queda com o recado ainda na fila: ele segue lá e não se cria outro; recado já
+  entregue e trabalho interrompido: reinicia sem reinjetar.
   Parada pedida (ou SIGTERM) com o recado ainda na fila tira o item da fila e do arquivo. Limite: antes da primeira tecla a fila
   não confere o `sessionId` de destino, então uma troca de conversa entre o enfileirar e o digitar não é detectada.
 - **Limites conhecidos da sonda.** O progresso conta por byte do terminal OU por evento do agente (hook, rollout), e é revalidado
   antes de encerrar. Não há sinal confiável de `/compact` do Codex nem de pergunta aberta fora da ferramenta
   (`AskUserQuestion` e `request_user_input` são reconhecidas): com um `/compact` digitado e sem recibo, ou com uma dessas
-  ferramentas como a última vista, a sessão não é sondada. O Stop por confirmar é amostrado a cada passada do laço (5 s), então uma
-  queda logo depois de um Stop pode ainda deixar um recado desnecessário. Um `/compact` com a sessão ociosa não abre turno.
+  ferramentas como a última vista, a sessão não é sondada; a resposta da pergunta do Codex (`function_call_output` no rollout,
+  evento `PostToolUse`) limpa a ferramenta. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
+  transitório `stopPendenteNaSaida`) antes de o timer ser cancelado.
 - **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos
   primeiros 15 s sobe uma sessão NOVA (uma vez por conversa) fora da contagem da vida e mesmo com `DGCLAW_AUTO_RECOVERY=off`.
   Morte por sinal nunca troca de conversa: cai na política normal de queda.
 - **Sessão caída acordada de fora.** Se uma mensagem da pessoa ou o botão Reiniciar sobe a sessão antes do reinício agendado
   (nenhuma parada pedida), o runner só cancela o timer e a vida (e zera os reinícios se estava em `desistiu`): o turno e o recado
   pendente ficam, e o recado sai uma vez, depois da mensagem. Parada pedida continua limpando tudo.
-- **`desistiu` por congelado com o PTY vivo.** Se o CLI volta a falar depois da desistência, a vida volta a `null` e o recado
-  pendente é descartado (o turno seguiu vivo).
+- **`desistiu` por congelado com o PTY vivo.** Se o CLI volta a falar (byte do terminal ou evento do agente) depois da desistência,
+  a vida volta a `null` e o recado pendente é descartado (o turno seguiu vivo).
 - **`DGCLAW_AUTO_RECOVERY=off`** (no ambiente ou numa linha de `<cwd>/.dgclaw/config.sh`, lida sem executar, sem bloquear, só
   arquivo regular e até 64 KB): não reinicia, só publica `desistiu`. Se o `config.sh` existe e não dá para lê-lo, vale como `off`,
   com aviso no log.
 - **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
-  reinicia e avisa o dono uma vez por incidente.
+  reinicia e avisa o dono uma vez por incidente. Com um runner que publica a chave `vida` (mesmo `null`), o vigia nunca reinicia o
+  serviço por "sem terminal vivo": quem cuida é o runner, e uma sessão parada a pedido fica parada. Com runner antigo (sem a chave)
+  o comportamento anterior continua. O `saude.json` é gravado também nesses retornos.
 
 Testes: `runner/src/vida.test.ts` (Claude e Codex falsos; `FAKE_REDESENHA_NO_RESIZE=1` faz o falso redesenhar ao ser
 redimensionado, e `SIGUSR2` o faz sair com código 3).
