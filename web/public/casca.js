@@ -141,9 +141,9 @@
         como: 'Toque nele e a tela de Sessões abre dentro do painel do agente, na mesma janela. No celular o texto some e fica só o ícone do monitor.',
         porque: 'É o mini-Bunker do agente: você acompanha e cria trabalhos longos sem sair procurando no menu.' }] : []),
       { alvo: '#btnMenu', antes: () => abreMenu(false), titulo: 'O botão do menu',
-        oque: 'No celular, o botão de menu (as três linhas) abre o menu do agente. No computador ele não aparece, porque o menu já fica fixo à esquerda.',
-        como: 'Toque nele para ir a outra página, trocar de agente ou sair. Toque fora do menu, no X ou na tecla Esc para fechar.',
-        porque: 'Mantém a tela limpa: o que não é a página atual fica guardado no menu.' },
+        oque: 'O botão de menu (as três linhas) abre o menu do agente. Em tela larga (computador, tablet ou dobrável aberto) o menu já fica fixo à esquerda, e o botão serve para recolhê-lo e trazê-lo de volta.',
+        como: 'No celular, toque nele para ir a outra página, trocar de agente ou sair, e toque fora do menu, no X ou na tecla Esc para fechar. Em tela larga, toque nele para esconder o menu e deixar a página com mais espaço; toque de novo para ele voltar. A escolha fica guardada neste aparelho.',
+        porque: 'Mantém a tela limpa no celular e dá mais espaço à página quando você quer, sem perder o caminho de volta.' },
       ...raiz.DGMenuLado.passosMenu({ nome, abre: () => abreMenu(true), fecha: () => abreMenu(false),
         comTroca: est.lista.filter(a => a.tipo === 'admin').concat(est.lista.filter(a => a.tipo !== 'admin')).length > 1,
         naConversa: false, colaborador: !!(raiz.DGPapel && raiz.DGPapel.colaborador) }),
@@ -151,7 +151,10 @@
   }
 
   function tutorialMenu() {
-    comTour(() => raiz.DGTour.inicia({ passos: passosCasca(), aoFechar: () => abreMenu(false) }));
+    comTour(() => {
+      const volta = raiz.DGMenuLado.mostraMenuParaTour();
+      raiz.DGTour.inicia({ passos: passosCasca(), aoFechar: () => { abreMenu(false); volta(); } });
+    });
   }
 
   function tutorialPagina() {
@@ -229,12 +232,13 @@
     document.body.insertAdjacentHTML('afterbegin', MARCACAO_CABECALHO + marcacaoMenu());
     pintaTitulo();
     // Faixa de versão e aviso de segurança são só do dono.
-    if (!(raiz.DGPapel && raiz.DGPapel.colaborador)) {
+    /* Mesa dentro do painel lateral da Conversa (html.embutida): as faixas ficam por conta da Conversa, que já as mostra. */
+    if (!(raiz.DGPapel && raiz.DGPapel.colaborador) && !document.documentElement.classList.contains('embutida')) {
       carregaFaixaAtualizacao();
       carregaFaixaIntegracoes();
       carregaAvisoSeguranca();
     }
-    $('btnMenu').onclick = () => abreMenu(true);
+    $('btnMenu').onclick = () => { if (!raiz.DGMenuLado.alternaMenuFixo()) abreMenu(true); };
     $('btnFechaMenu').onclick = () => abreMenu(false);
     $('overlayMenu').onclick = () => abreMenu(false);
     $('btnTutorial').onclick = tutorialPagina;

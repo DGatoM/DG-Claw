@@ -6,7 +6,7 @@
    vem da cor do agente (--accent, posta pelo conversa.js).
 
    Celular: gaveta (o #menu, o véu #overlayMenu e o menu continuam sendo do conversa.css).
-   Computador (>= 1100px): barra fixa de 240px à esquerda, sem menu e sem véu. */
+   Tela larga: barra fixa à esquerda (ver o bloco de media queries mais abaixo), sem véu. */
 @import url("/ds/tokens.css");
 @import url("/ds/componentes.css");
 @import url("/ds/carregando.css");
@@ -150,14 +150,32 @@ aside#menu{
 
 aside#menu .pe{margin-top:auto;padding-top:6px}
 
-/* Computador: barra fixa ao lado da conversa */
-@media (min-width:1100px){
-  body{padding-left:240px}
-  aside#menu{width:240px;transform:none;transition:none;box-shadow:none;border-right:1px solid var(--ml-linha)}
+/* Tela larga: barra fixa ao lado da conversa. A largura do menu vem de --menu-w (240px no computador,
+   220px entre 720 e 1099px de largura com pelo menos 480px de altura: tablet e dobrável aberto).
+   Menu recolhido (botão do cabeçalho, body.menu-recolhido) tira a barra e a conversa ocupa o espaço.
+   Com a Mesa aberta ao lado (conversa.html), entre 720 e 899px o menu volta a ser gaveta: três colunas
+   não cabem ali. Sempre por largura e altura, nunca por aparelho. */
+@media (min-width:1100px), (min-width:900px) and (min-height:480px){
+  body{--menu-w:240px;padding-left:var(--menu-w)}
+  aside#menu{width:var(--menu-w);transform:none;transition:none;box-shadow:none;border-right:1px solid var(--ml-linha)}
   #overlayMenu,#overlayMenu.abre{display:none}
-  #btnMenu,#btnFechaMenu{display:none}
+  #btnFechaMenu{display:none}
   /* as faixas são fixed e nasciam coladas na borda da tela, por baixo do menu */
-  .faixa{left:248px}
+  .faixa{left:calc(var(--menu-w) + 8px)}
+  body.menu-recolhido{--menu-w:0px}
+  body.menu-recolhido aside#menu{display:none}
+}
+@media (min-width:900px) and (max-width:1099.98px) and (min-height:480px){
+  body{--menu-w:220px}
+}
+@media (min-width:720px) and (max-width:899.98px) and (min-height:480px){
+  body:not(.mesa-lado-aberta){--menu-w:220px;padding-left:var(--menu-w)}
+  body:not(.mesa-lado-aberta) aside#menu{width:var(--menu-w);transform:none;transition:none;box-shadow:none;border-right:1px solid var(--ml-linha)}
+  body:not(.mesa-lado-aberta) #overlayMenu,body:not(.mesa-lado-aberta) #overlayMenu.abre{display:none}
+  body:not(.mesa-lado-aberta) #btnFechaMenu{display:none}
+  body:not(.mesa-lado-aberta) .faixa{left:calc(var(--menu-w) + 8px)}
+  body:not(.mesa-lado-aberta).menu-recolhido{--menu-w:0px}
+  body:not(.mesa-lado-aberta).menu-recolhido aside#menu{display:none}
 }
 
 /* Bolinha de pedidos das Sessões (item do menu e botão monitor do cabeçalho): há sessão esperando o dono decidir */
