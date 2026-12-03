@@ -364,11 +364,14 @@ recurso do próprio CLI. No `preparar` de cada motor (`src/provedores/auto-compa
 - **Claude:** `CLAUDE_CODE_AUTO_COMPACT_WINDOW=183000` no ambiente do spawn (a janela efetiva fica em 163000 e o gatilho
   uns 13 mil abaixo). Só entra se o dono não escolheu nada: a variável já definida, `DISABLE_AUTO_COMPACT` ou
   `DISABLE_COMPACT` ligados (como o Claude lê booleanos: `1`, `true`, `yes`, `on`), `autoCompactWindow` diferente de
-  `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `<cwd>/.claude` e o `.local`) ou
-  no `.claude.json`. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
+  `auto` ou `autoCompactEnabled: false` nos `settings.json` (do `CLAUDE_CONFIG_DIR`, de `<cwd>/.claude` e o `.local`), ou
+  `autoCompactEnabled: false` no `.claude.json` (nele só essa chave conta), ou `--settings` no `extraArgs` do descritor.
+  Arquivo que existe e não pôde ser lido (FIFO, diretório, mais de 1 MiB, JSON inválido) também faz o runner não
+  ajustar, com aviso no log. Isso porque no Claude Code a variável vence o `autoCompactWindow` dos settings. O runner registra no
   log quando mantém a escolha do dono.
 - **Codex:** `-c model_auto_compact_token_limit=150000`, na sessão nova e na retomada. Se o `config.toml` do `CODEX_HOME`
-  já tem essa chave na raiz (antes da primeira `[tabela]`), vale a do dono.
+  já tem essa chave (qualquer linha que comece com ela, nua ou entre aspas), ou o `<cwd>/.codex/config.toml`, vale a do
+  dono; sem parser de TOML, na dúvida o runner não ajusta.
 - **Ajuste:** `DGCLAW_AUTO_COMPACTACAO_TOKENS` no ambiente da sessão (inteiro de 50000 a 1000000). Valor inválido volta ao
   padrão com um aviso no log; `0` ou `off` desliga o ajuste do runner.
 

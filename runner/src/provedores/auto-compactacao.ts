@@ -3,6 +3,7 @@
 // O Claude Code sem ajuste só compacta com a janela quase cheia (380 mil ou 980 mil, conforme a
 // versão); o Codex, em 90% da janela dele. Aqui os dois passam a compactar perto de 150 mil tokens.
 // O dono ajusta por DGCLAW_AUTO_COMPACTACAO_TOKENS (50000 a 1000000) ou desliga com "0" ou "off".
+import fs from "node:fs";
 import { log } from "../logger.js";
 
 export const TETO_AUTO_COMPACTACAO = 150_000;
@@ -43,4 +44,44 @@ export function janelaDoClaude(teto: number): string {
 /** Os argumentos do Codex para compactar perto de `teto`. */
 export function argsDoCodex(teto: number): string[] {
   return ["-c", `model_auto_compact_token_limit=${teto}`];
+}
+
+const LIMITE_DE_LEITURA = 1024 * 1024;
+
+export type LeituraDoDono =
+  | { estado: "ausente" }
+  | { estado: "conteudo"; texto: string }
+  | { estado: "ilegivel"; motivo: string };
+
+/**
+ * Lê um arquivo de configuração do dono sem poder travar nem estourar a memória: abre sem bloquear (um FIFO
+ * não prende o spawn), exige que o alvo seja arquivo regular (link é aceito, o dotfile é do mesmo usuário) e
+ * lê no máximo 1 MiB. O motivo de "ilegivel" é um código curto, nunca conteúdo do arquivo.
+ */
+export function lerArquivoDoDono(arquivo: string): LeituraDoDono {
+  let fd: number;
+  try {
+    fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  } catch (err) {
+    const codigo = (err as NodeJS.ErrnoException).code;
+    return codigo === "ENOENT" ? { estado: "ausente" } : { estado: "ilegivel", motivo: codigo ?? "erro de leitura" };
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { estado: "ilegivel", motivo: "não é um arquivo comum" };
+    if (st.size > LIMITE_DE_LEITURA) return { estado: "ilegivel", motivo: "maior que 1 MiB" };
+    const buf = Buffer.alloc(LIMITE_DE_LEITURA + 1);
+    let lidos = 0;
+    while (lidos < buf.length) {
+      const n = fs.readSync(fd, buf, lidos, buf.length - lidos, null);
+      if (n === 0) break;
+      lidos += n;
+    }
+    if (lidos > LIMITE_DE_LEITURA) return { estado: "ilegivel", motivo: "maior que 1 MiB" };
+    return { estado: "conteudo", texto: buf.subarray(0, lidos).toString("utf8") };
+  } catch (err) {
+    return { estado: "ilegivel", motivo: (err as NodeJS.ErrnoException).code ?? "erro de leitura" };
+  } finally {
+    fs.closeSync(fd);
+  }
 }

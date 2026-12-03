@@ -201,24 +201,19 @@ function argsComuns(ctx: CtxMotor): string[] {
   ];
 }
 
-/** O dono já escolheu o limite na raiz do config.toml (antes da primeira [tabela])? Leitura simples, linha a
- *  linha, com a chave nua ou entre aspas. Erro de leitura que não seja "não existe" vai para o log e conta como
- *  "o dono pode ter definido": o runner não sobrepõe o que não conseguiu ler. */
-export function donoDefiniuLimite(home: string, area: string): boolean {
-  const arquivo = path.join(home, "config.toml");
-  let texto: string;
-  try {
-    texto = fs.readFileSync(arquivo, "utf8");
-  } catch (err) {
-    const codigo = (err as NodeJS.ErrnoException).code;
-    if (codigo === "ENOENT") return false;
-    log.aviso(area, `não consegui ler ${arquivo} (${codigo ?? "erro de leitura"}); mantive o limite de compactação do Codex como está, sem ajustar`);
-    return true;
-  }
-  for (const linha of texto.split(/\r?\n/)) {
-    const l = linha.trim();
-    if (l.startsWith("[")) return false;
-    if (/^["']?model_auto_compact_token_limit["']?\s*=/.test(l)) return true;
+/** O dono já escolheu o limite? Sem parser de TOML: se QUALQUER linha do config.toml do CODEX_HOME ou do
+ *  `<cwd>/.codex/config.toml` começa (após o trim) com a chave, nua ou entre aspas, seguida de "=", o runner não
+ *  ajusta (vale até a linha de dentro de uma [tabela] ou de um texto multilinha: errar para esse lado só deixa o
+ *  padrão do Codex). Arquivo que existe e não deu para ler também conta como "o dono pode ter definido". */
+export function donoDefiniuLimite(arquivos: string | string[], area: string): boolean {
+  for (const arquivo of Array.isArray(arquivos) ? arquivos : [arquivos]) {
+    const l = lerArquivoDoDono(arquivo);
+    if (l.estado === "ausente") continue;
+    if (l.estado === "ilegivel") {
+      log.aviso(area, `não consegui ler ${arquivo} (${l.motivo}); o runner não ajusta o limite de compactação do Codex para não passar por cima do dono`);
+      return true;
+    }
+    if (l.texto.split(/\r?\n/).some((linha) => /^["']?model_auto_compact_token_limit["']?\s*=/.test(linha.trim()))) return true;
   }
   return false;
 }
@@ -227,7 +222,7 @@ function aplicarAutoCompactacao(ctx: CtxMotor, home: string): void {
   const area = ctx.a("spawn");
   const c = lerAutoCompactacao(ctx.env, area);
   if (!c.ligada) return;
-  if (donoDefiniuLimite(home, area)) return;
+  if (donoDefiniuLimite([path.join(home, "config.toml"), path.join(ctx.cwd, ".codex", "config.toml")], area)) return;
   ctx.extrasDoMotor.push(...argsDoCodex(c.teto));
 }
 

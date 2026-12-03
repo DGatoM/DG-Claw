@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { log } from "../logger.js";
 import { gravarJsonAtomico } from "./arquivos.js";
-import { janelaDoClaude, lerAutoCompactacao } from "./auto-compactacao.js";
+import { janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao } from "./auto-compactacao.js";
 import { CANAL_TELEGRAM, limparCacheNeedsAuth } from "./canais.js";
 import { recusaDeChave, ErroDeMotor, type CtxMotor, type Motor, type Recusa } from "./motor.js";
 
@@ -256,31 +256,29 @@ function variavelLigada(v: string | undefined): boolean {
   return ["1", "true", "yes", "on"].includes((v ?? "").trim().toLowerCase());
 }
 
-/** Lê um JSON de configuração do Claude sem derrubar o spawn: arquivo ausente é silêncio; outro erro ou
- *  JSON ruim vai para o log sem conteúdo (o arquivo pode ter token de MCP) e vale como "não li". */
-function lerConfigTolerante(arquivo: string, area: string): Record<string, unknown> | null {
-  let texto: string;
-  try {
-    texto = fs.readFileSync(arquivo, "utf8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      log.aviso(area, `não consegui ler ${arquivo} para conferir a compactação automática (${(err as NodeJS.ErrnoException).code ?? "erro de leitura"}); conteúdo omitido`);
-    }
-    return null;
+/** Resultado da conferência de um arquivo do dono: ausente, objeto lido, ou "não deu" (nesse caso o runner não ajusta). */
+type ConfigDoDono = { estado: "ausente" } | { estado: "objeto"; o: Record<string, unknown> } | { estado: "ilegivel" };
+
+function lerConfigDoDono(arquivo: string, area: string): ConfigDoDono {
+  const l = lerArquivoDoDono(arquivo);
+  if (l.estado === "ausente") return { estado: "ausente" };
+  if (l.estado === "ilegivel") {
+    log.aviso(area, `não consegui ler ${arquivo} (${l.motivo}); o runner não ajusta a compactação automática para não passar por cima do dono`);
+    return { estado: "ilegivel" };
   }
   try {
-    const o: unknown = JSON.parse(texto);
-    if (o && typeof o === "object" && !Array.isArray(o)) return o as Record<string, unknown>;
+    const o: unknown = JSON.parse(l.texto);
+    if (o && typeof o === "object" && !Array.isArray(o)) return { estado: "objeto", o: o as Record<string, unknown> };
   } catch {
-    /* cai no aviso abaixo, sem o trecho do arquivo */
+    /* cai no aviso abaixo, sem o trecho do arquivo (pode ter token de MCP) */
   }
-  log.aviso(area, `${arquivo} não é um objeto JSON válido; ignorei na conferência da compactação automática (conteúdo omitido)`);
-  return null;
+  log.aviso(area, `${arquivo} não é um objeto JSON válido; o runner não ajusta a compactação automática para não passar por cima do dono (conteúdo omitido)`);
+  return { estado: "ilegivel" };
 }
 
 /** No Claude Code a variável de ambiente vence a chave `autoCompactWindow` dos settings. Por isso, antes de
  *  defini-la, o runner confere se o dono já escolheu a janela (ou desligou a compactação) em algum arquivo.
- *  Devolve o motivo para não ajustar, ou null. */
+ *  Devolve o motivo para não ajustar, ou null. Arquivo que existe e não pôde ser lido também é motivo. */
 function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
   const settings = [
     path.join(configDirDoClaude(ctx), "settings.json"),
@@ -288,16 +286,23 @@ function escolhaDoDonoNosArquivos(ctx: CtxMotor, area: string): string | null {
     path.join(ctx.cwd, ".claude", "settings.local.json"),
   ];
   for (const arq of settings) {
-    const o = lerConfigTolerante(arq, area);
-    if (!o) continue;
-    const janela = o.autoCompactWindow;
+    const c = lerConfigDoDono(arq, area);
+    if (c.estado === "ilegivel") return `${arq} não pôde ser lido`;
+    if (c.estado === "ausente") continue;
+    const janela = c.o.autoCompactWindow;
     if (janela !== undefined && janela !== null && janela !== "auto") return `autoCompactWindow definido em ${arq}`;
-    if (o.autoCompactEnabled === false) return `autoCompactEnabled=false em ${arq}`;
+    if (c.o.autoCompactEnabled === false) return `autoCompactEnabled=false em ${arq}`;
   }
   const global = arquivoClaudeJson(ctx.env);
-  const g = lerConfigTolerante(global, area);
-  if (g && g.autoCompactEnabled === false) return `autoCompactEnabled=false em ${global}`;
+  const g = lerConfigDoDono(global, area);
+  if (g.estado === "ilegivel") return `${global} não pôde ser lido`;
+  if (g.estado === "objeto" && g.o.autoCompactEnabled === false) return `autoCompactEnabled=false em ${global}`;
   return null;
+}
+
+/** `--settings` no extraArgs do descritor: o dono já passa a configuração por spawn, e o runner não a sobrepõe. */
+function extraArgsTemSettings(ctx: CtxMotor): boolean {
+  return (ctx.config.extraArgs ?? []).some((a) => typeof a === "string" && (a === "--settings" || a.startsWith("--settings=")));
 }
 
 /** A compactação nativa do Claude perto do teto do runner. A escolha do dono (janela própria ou
@@ -312,6 +317,10 @@ function aplicarAutoCompactacao(ctx: CtxMotor): void {
   if (ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW?.trim()) return;
   const c = lerAutoCompactacao(ctx.env, area);
   if (!c.ligada) return;
+  if (extraArgsTemSettings(ctx)) {
+    log.info(area, "compactação automática: o descritor passa --settings no extraArgs; escolha do dono mantida, o runner não ajusta o gatilho");
+    return;
+  }
   const motivo = escolhaDoDonoNosArquivos(ctx, area);
   if (motivo) {
     log.info(area, `compactação automática: escolha do dono mantida (${motivo}); o runner não ajusta o gatilho`);

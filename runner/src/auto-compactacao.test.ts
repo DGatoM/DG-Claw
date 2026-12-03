@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ctxDeTeste, lerTexto, pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("auto-compactacao");
-const { argsDoCodex, janelaDoClaude, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
+const { argsDoCodex, janelaDoClaude, lerArquivoDoDono, lerAutoCompactacao, TETO_AUTO_COMPACTACAO } = await import("./provedores/auto-compactacao.js");
 const { motorClaude } = await import("./provedores/claude.js");
 const { motorCodex, donoDefiniuLimite } = await import("./provedores/codex.js");
 
@@ -102,25 +103,15 @@ test("Claude: autoCompactWindow ou autoCompactEnabled=false do dono, em qualquer
   assert.match(lerTexto(amb.logDoRunner), /escolha do dono mantida \(autoCompactEnabled=false em /);
 });
 
-test("Claude: autoCompactWindow 'auto' ou autoCompactEnabled true não impedem; arquivo ausente é silêncio; JSON ruim avisa sem conteúdo", async () => {
+test("Claude: autoCompactWindow 'auto' ou autoCompactEnabled true não impedem; arquivo ausente é silêncio", async () => {
   const cwd = pastaTemporaria("cwd-ac2");
   const a = ctxClaude({}, cwd);
   escrever(path.join(a.env.CLAUDE_CONFIG_DIR, "settings.json"), '{"autoCompactWindow": "auto", "autoCompactEnabled": true}');
   await motorClaude.preparar(a);
   assert.equal(a.env[JANELA], "183000");
 
-  const segredo = "SEGREDO-NO-ARQUIVO-123";
-  const b = ctxClaude({}, cwd);
-  escrever(path.join(cwd, ".claude", "settings.json"), `{"token": "${segredo}", `);
-  await motorClaude.preparar(b);
-  assert.equal(b.env[JANELA], "183000");
-  const log = lerTexto(amb.logDoRunner);
-  assert.match(log, /settings\.json não é um objeto JSON válido/);
-  assert.equal(log.includes(segredo), false);
-
+  // arquivo do projeto ausente não impede
   const c = ctxClaude({}, cwd);
-  escrever(path.join(c.env.CLAUDE_CONFIG_DIR, "settings.json"), "[1]");
-  fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
   await motorClaude.preparar(c);
   assert.equal(c.env[JANELA], "183000");
 });
@@ -132,7 +123,7 @@ function ctxCodex(env: Record<string, string> = {}, home = pastaTemporaria("code
     pastaDeHooks: pastaTemporaria("hooks-ac"),
     env: { CODEX_HOME: home, HOME: amb.raiz, ...env },
     config: { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions" },
-  } as never);
+  });
 }
 const limites = (args: string[]) => args.filter((a) => a.startsWith("model_auto_compact_token_limit="));
 
@@ -159,33 +150,115 @@ test("Codex: valor da variável, 'off' e inválido", async () => {
   assert.deepEqual(limites(motorCodex.argsNova(c3)), ["model_auto_compact_token_limit=150000"]);
 });
 
-test("Codex: limite do dono na raiz do config.toml vence; o de dentro de uma [tabela] não conta", async () => {
-  const home = pastaTemporaria("codex-dono");
-  fs.writeFileSync(path.join(home, "config.toml"), 'model = "x"\nmodel_auto_compact_token_limit = 300000\n\n[projects."/a"]\ntrust_level = "trusted"\n');
-  const dono = ctxCodex({}, home);
-  await motorCodex.preparar(dono);
-  assert.deepEqual(limites(motorCodex.argsNova(dono)), []);
-  assert.deepEqual(limites(motorCodex.argsRetomar(dono, "01a1305e-424b-7700-98b7-332e82b8d09b")), []);
-  assert.match(fs.readFileSync(path.join(home, "config.toml"), "utf8"), /model_auto_compact_token_limit = 300000/, "o config do dono não é reescrito");
+const ID_RETOMADA = "01a1305e-424b-7700-98b7-332e82b8d09b";
 
-  const home2 = pastaTemporaria("codex-tabela");
-  fs.writeFileSync(path.join(home2, "config.toml"), 'model = "x"\n[profiles.p]\nmodel_auto_compact_token_limit = 1\n');
-  const dentro = ctxCodex({}, home2);
-  await motorCodex.preparar(dentro);
-  assert.deepEqual(limites(motorCodex.argsNova(dentro)), ["model_auto_compact_token_limit=150000"]);
+/** As linhas originais do arquivo têm de continuar no config.toml, na mesma ordem (o instalador de hooks
+ *  pode ACRESCENTAR a confiança da pasta, nunca reescrever o que o dono tem). */
+function confereLinhasOriginais(arquivo: string, original: string) {
+  const depois = fs.readFileSync(arquivo, "utf8").split("\n");
+  let i = 0;
+  for (const linha of original.split("\n")) {
+    if (linha === "") continue;
+    const j = depois.indexOf(linha, i);
+    assert.ok(j >= 0, `a linha do dono sumiu ou mudou de ordem: ${linha}`);
+    i = j + 1;
+  }
+}
+
+test("Codex: o limite do dono no config.toml vence, em qualquer posição, inclusive entre aspas, em [tabela] e em texto multilinha", async () => {
+  const casos: Record<string, string> = {
+    raiz: 'model = "x"\nmodel_auto_compact_token_limit = 300000\n\n[projects."/a"]\ntrust_level = "trusted"\n',
+    aspas: '"model_auto_compact_token_limit" = 300000\n',
+    aspasSimples: "'model_auto_compact_token_limit'=300000\n",
+    tabela: 'model = "x"\n[profiles.p]\nmodel_auto_compact_token_limit = 1\n',
+    multilinha: 'notas = """\n[Resumo]\nmodel_auto_compact_token_limit = 5\n"""\n',
+  };
+  for (const [nome, conteudo] of Object.entries(casos)) {
+    const home = pastaTemporaria(`codex-dono-${nome}`);
+    const arq = path.join(home, "config.toml");
+    fs.writeFileSync(arq, conteudo);
+    const ctx = ctxCodex({}, home);
+    await motorCodex.preparar(ctx);
+    assert.deepEqual(limites(motorCodex.argsNova(ctx)), [], nome);
+    assert.deepEqual(limites(motorCodex.argsRetomar(ctx, ID_RETOMADA)), [], nome);
+    confereLinhasOriginais(arq, conteudo);
+  }
 });
 
-test("Codex: a chave do dono entre aspas conta; config.toml ilegível (não ENOENT) vai para o log e não sobrepõe", async () => {
-  const home = pastaTemporaria("codex-aspas");
-  fs.writeFileSync(path.join(home, "config.toml"), '"model_auto_compact_token_limit" = 300000\n');
-  const aspas = ctxCodex({}, home);
-  await motorCodex.preparar(aspas);
-  assert.deepEqual(limites(motorCodex.argsNova(aspas)), []);
+test("Codex: o config.toml do projeto (<cwd>/.codex) também conta", async () => {
+  const cwd = pastaTemporaria("cwd-codex");
+  fs.mkdirSync(path.join(cwd, ".codex"));
+  fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), "model_auto_compact_token_limit = 99999\n");
+  assert.equal(donoDefiniuLimite([path.join(pastaTemporaria("h"), "config.toml"), path.join(cwd, ".codex", "config.toml")], "teste"), true);
+  assert.equal(donoDefiniuLimite([path.join(pastaTemporaria("h2"), "config.toml")], "teste"), false, "sem arquivo o runner ajusta");
+});
 
-  const home2 = pastaTemporaria("codex-ilegivel");
-  // um diretório no lugar do arquivo: a leitura falha com EISDIR, que não é "não existe"
-  fs.mkdirSync(path.join(home2, "config.toml"));
-  assert.equal(donoDefiniuLimite(home2, "teste"), true, "o que não deu para ler conta como 'o dono pode ter definido'");
-  assert.equal(donoDefiniuLimite(pastaTemporaria("codex-sem-config"), "teste"), false, "sem config.toml o runner ajusta");
-  assert.match(lerTexto(amb.logDoRunner), /não consegui ler .*config\.toml \(EISDIR\)/);
+test("leitura segura: ausente, conteúdo, link para arquivo, diretório, FIFO e arquivo grande", () => {
+  const dir = pastaTemporaria("leitura");
+  assert.deepEqual(lerArquivoDoDono(path.join(dir, "nao-existe")), { estado: "ausente" });
+
+  const ok = path.join(dir, "ok.json");
+  fs.writeFileSync(ok, '{"a":1}');
+  assert.deepEqual(lerArquivoDoDono(ok), { estado: "conteudo", texto: '{"a":1}' });
+  const link = path.join(dir, "link.json");
+  fs.symlinkSync(ok, link);
+  assert.deepEqual(lerArquivoDoDono(link), { estado: "conteudo", texto: '{"a":1}' });
+
+  const pasta = path.join(dir, "pasta");
+  fs.mkdirSync(pasta);
+  assert.equal(lerArquivoDoDono(pasta).estado, "ilegivel");
+
+  const fifo = path.join(dir, "fifo");
+  execFileSync("mkfifo", [fifo]);
+  assert.equal(lerArquivoDoDono(fifo).estado, "ilegivel", "o FIFO não pode prender o spawn");
+  const linkFifo = path.join(dir, "link-fifo");
+  fs.symlinkSync(fifo, linkFifo);
+  assert.equal(lerArquivoDoDono(linkFifo).estado, "ilegivel", "o alvo do link tem de ser arquivo comum");
+
+  const grande = path.join(dir, "grande.json");
+  fs.writeFileSync(grande, Buffer.alloc(1024 * 1024 + 1, 0x20));
+  assert.deepEqual(lerArquivoDoDono(grande), { estado: "ilegivel", motivo: "maior que 1 MiB" });
+  const limite = path.join(dir, "limite.json");
+  fs.writeFileSync(limite, Buffer.alloc(1024 * 1024, 0x20));
+  assert.equal(lerArquivoDoDono(limite).estado, "conteudo");
+});
+
+test("Codex: config.toml ilegível (diretório ou FIFO) não ajusta e avisa no log", async () => {
+  for (const tipo of ["pasta", "fifo"]) {
+    const home = pastaTemporaria(`codex-ilegivel-${tipo}`);
+    const arq = path.join(home, "config.toml");
+    if (tipo === "pasta") fs.mkdirSync(arq);
+    else execFileSync("mkfifo", [arq]);
+    assert.equal(donoDefiniuLimite([arq], "teste"), true, tipo);
+  }
+  assert.match(lerTexto(amb.logDoRunner), /não consegui ler .*config\.toml \(não é um arquivo comum\)/);
+});
+
+test("Claude: settings ilegível (FIFO), JSON inválido ou --settings no extraArgs: o runner não ajusta e avisa", async () => {
+  const fifoCtx = ctxClaude();
+  execFileSync("mkfifo", [path.join(fifoCtx.env.CLAUDE_CONFIG_DIR, "settings.json")]);
+  await motorClaude.preparar(fifoCtx);
+  assert.equal(fifoCtx.env[JANELA], undefined);
+
+  const segredo = "SEGREDO-NO-ARQUIVO-456";
+  const cwd = pastaTemporaria("cwd-ac-json");
+  const ruim = ctxClaude({}, cwd);
+  escrever(path.join(cwd, ".claude", "settings.local.json"), `{"token": "${segredo}", `);
+  await motorClaude.preparar(ruim);
+  assert.equal(ruim.env[JANELA], undefined);
+
+  for (const extra of [["--settings", "/x/s.json"], ["--settings=/x/s.json"]]) {
+    const ctx = ctxDeTeste({
+      cwd: amb.casa,
+      env: { CLAUDE_CONFIG_DIR: pastaTemporaria("claude-ac"), HOME: amb.raiz },
+      config: { name: "x", cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions", extraArgs: extra },
+    });
+    await motorClaude.preparar(ctx);
+    assert.equal(ctx.env[JANELA], undefined, extra[0]);
+  }
+  const log = lerTexto(amb.logDoRunner);
+  assert.match(log, /settings\.json \(não é um arquivo comum\)/);
+  assert.match(log, /não é um objeto JSON válido/);
+  assert.match(log, /passa --settings no extraArgs/);
+  assert.equal(log.includes(segredo), false);
 });
