@@ -484,16 +484,46 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("rode cat -- /tmp/dir-simples/poke_1.md no terminal", vistos[0])
 
-    def test_caminho_com_espaco_aspa_ou_quebra_de_linha_nao_envia(self):
+    def test_retomada_pendente_em_pasta_com_espaco_entrega_sem_terminal(self):
         from auto_compact import poke
-        for caminho in ("/tmp/dir com espaco/poke.md", "/tmp/it's/poke.md", "/tmp/a\nb/poke.md"):
+        vistos = []
+        caminho = "/tmp/pasta com espaco/poke 1.md"
+        with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, t, d: vistos.append(t) or 0), \
+             mock.patch.object(poke, "log"):
+            rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+        self.assertEqual(rc, 0)
+        self.assertIn('abra o arquivo "/tmp/pasta com espaco/poke 1.md" com a ferramenta de leitura de arquivos (sem usar o terminal)', vistos[0])
+        self.assertNotIn("cat", vistos[0])
+
+    def test_caminho_nao_simples_nunca_vai_para_o_comando_de_host(self):
+        from auto_compact import poke
+        with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
+             mock.patch.object(poke, "notify_owner") as aviso, \
+             mock.patch.object(poke, "rodar_comando_de_host") as host, \
+             mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": "enviar {file}"}):
+            rc = poke.send_resume_poke("teste", "bunker", "/tmp/pasta com espaco/p.md", False)
+        self.assertEqual(rc, 5)
+        host.assert_not_called()
+        self.assertNotIn("pasta com espaco", str(aviso.call_args))
+        with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
+             mock.patch.object(poke, "notify_owner"), \
+             mock.patch.object(poke, "rodar_comando_de_host", return_value=0) as host, \
+             mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": "enviar {file}"}):
+            self.assertEqual(poke.send_resume_poke("teste", "bunker", "/tmp/simples/p.md", False), 0)
+        host.assert_called_once()   # controle positivo: caminho simples ainda usa o comando de host
+
+    def test_caminho_com_caractere_de_shell_ou_nao_imprimivel_recusa_com_motivo(self):
+        from auto_compact import poke
+        for caminho in ("/tmp/$(rm -rf x)/p.md", "/tmp/it's/p.md", "/tmp/a\nb/p.md", "/tmp/`x`/p.md", '/tmp/a"b/p.md',
+                        "/tmp/a\\b/p.md", "/tmp/a;b/p.md", "/tmp/a&b/p.md", "/tmp/a|b/p.md", "/tmp/a<b/p.md", "/tmp/a>b/p.md"):
             with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
                  mock.patch.object(poke, "rodar_comando_de_host") as host:
                 rc = poke.send_resume_poke("teste", "bunker", caminho, False)
             self.assertEqual(rc, 1, caminho)
             inj.assert_not_called()
             host.assert_not_called()
-            self.assertNotIn(caminho, " ".join(str(c) for c in lg.call_args_list))
+            self.assertIn("poderia virar comando de shell", _texto_do_log(lg))
+            self.assertNotIn(caminho, _texto_do_log(lg))
 
     def test_ciclo_completo_com_logs_dir_fora_do_padrao_nao_cria_nem_envia(self):
         from auto_compact import poke

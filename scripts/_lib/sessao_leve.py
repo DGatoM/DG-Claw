@@ -12,6 +12,7 @@ So biblioteca padrao. Saida 0 = deu certo (ou nao se aplica), 1 = falha explicad
 """
 import argparse
 import decimal
+import errno
 import fcntl
 import json
 import os
@@ -181,7 +182,7 @@ def validar_nao_pedidas(cfg, novas):
 
 
 def preparar_gravacao(original, arq_runner, novas, onde=""):
-    """Aplica `novas` sobre o runner.json lido (bytes) e confere o resultado, sem gravar nada. Devolve (texto, antes).
+    """Aplica `novas` sobre o runner.json lido (bytes) e confere o resultado, sem gravar nada. Devolve (bytes finais ja codificados, antes).
     E o que a gravacao real e o --ensaio executam, para recusarem pelos mesmos motivos."""
     como_conferir = f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)"
     try:
@@ -196,7 +197,11 @@ def preparar_gravacao(original, arq_runner, novas, onde=""):
     for k, v in novas.items():
         cfg[k] = v  # chave nova entra no fim do config; a existente troca no lugar, sem mexer na ordem
     try:
-        texto = json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        try:
+            dados = (json.dumps(runner, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        except UnicodeEncodeError:
+            # Surrogate solto (ex.: "\ud800" escrito no arquivo) nao vira UTF-8: mantem o escape como estava.
+            dados = (json.dumps(runner, indent=2, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
     except ValueError:
         raise Falha("o runner.json tem um numero que nao cabe em JSON valido depois de lido (ex.: 1e309); nao gravei.",
                     f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
@@ -206,10 +211,34 @@ def preparar_gravacao(original, arq_runner, novas, onde=""):
         for k in novas:
             d["config"].pop(k, None)
         return d
-    if sem_chaves(original.decode("utf-8")) != sem_chaves(texto):
+    if sem_chaves(original.decode("utf-8")) != sem_chaves(dados.decode("utf-8")):
         raise Falha("gravar mudaria um numero de outro campo do runner.json (precisao que o leitor nao preserva); nao gravei.",
                     f"corrija o campo com esse numero em {arq_runner} (veja com: jq -c 'paths(type == \"number\")' {arq_runner}) e rode de novo")
-    return texto, antes
+    return dados, antes
+
+
+def recusar_se_tem_acl(arq_runner):
+    """Gravar troca o arquivo por um novo (os.replace), e o novo nasce sem a ACL do antigo: o acesso que ela dava se perderia.
+    Lista os atributos pelo descritor aberto (sem seguir link). Sistema de arquivos sem atributos estendidos (ENOTSUP) segue."""
+    try:
+        fd = os.open(str(arq_runner), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as e:
+        raise Falha(f"nao consegui abrir {arq_runner} para conferir se ele tem ACL: {e.strerror}; nao gravei.",
+                    "confira a permissao e rode como root (sudo dgclaw ...)")
+    try:
+        try:
+            nomes = os.listxattr(fd)
+        except OSError as e:
+            if e.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                return
+            raise Falha(f"nao consegui conferir se {arq_runner} tem ACL: {e.strerror}; nao gravei.",
+                        "confira a permissao e rode como root (sudo dgclaw ...)")
+    finally:
+        os.close(fd)
+    if "system.posix_acl_access" in nomes:
+        raise Falha(f"{arq_runner} tem uma ACL (permissao extra de acesso), e gravar cria um arquivo novo que nao a herda; nao gravei.",
+                    f"veja a ACL com: getfacl {arq_runner}. Se o dono nao a quer mais, remova com: setfacl -b {arq_runner} e rode de novo; "
+                    "se ela e proposital, nao rode este comando e peca ajuda antes de mudar o arquivo")
 
 
 def gravar(casa, arq_runner, novas, ensaio):
@@ -218,6 +247,7 @@ def gravar(casa, arq_runner, novas, ensaio):
     recusar_link_na_casa(casa)
     if ensaio:
         original, _ = ler_arquivo_comum(arq_runner, "o descritor do agente")
+        recusar_se_tem_acl(arq_runner)
         _, antes = preparar_gravacao(original, arq_runner, novas)
         print(f"[ensaio] gravaria {', '.join(novas)} em {arq_runner}.")
         return antes
@@ -225,11 +255,12 @@ def gravar(casa, arq_runner, novas, ensaio):
     tmp = None
     try:
         original, st = ler_arquivo_comum(arq_runner, "o descritor do agente")
-        texto, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
+        recusar_se_tem_acl(arq_runner)
+        dados, antes = preparar_gravacao(original, arq_runner, novas, " dentro da trava")
         modo = st.st_mode & 0o7777
         fd_tmp, tmp = tempfile.mkstemp(prefix=f".{arq_runner.name}.", dir=str(arq_runner.parent))
-        with os.fdopen(fd_tmp, "w", encoding="utf-8") as ft:
-            ft.write(texto)
+        with os.fdopen(fd_tmp, "wb") as ft:
+            ft.write(dados)
             ft.flush()
             os.fchmod(ft.fileno(), modo)
             os.fchown(ft.fileno(), st.st_uid, st.st_gid)

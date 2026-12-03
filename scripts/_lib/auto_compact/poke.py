@@ -199,12 +199,18 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     if not path:
         return 1
     caminho = str(path)
-    if not re.fullmatch(r"[A-Za-z0-9_./-]+", caminho):
-        # O recado vira um comando de terminal: so caminho simples, sem escapar nada.
-        log("poke de retomada NAO enviado: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / -; "
+    simples = re.fullmatch(r"[A-Za-z0-9_./-]+", caminho) is not None
+    if simples:
+        texto = envelope_poke(f"[retomada-poscompact] rode cat -- {caminho} no terminal e execute o que ele pede (sem terminal, abra o arquivo)", transcript, workspace)
+    elif not caminho.isprintable() or re.search(r"[`$\"'\\<>|;&]", caminho):
+        log("poke de retomada NAO enviado: o caminho do arquivo do poke tem caractere que poderia virar comando de shell; "
             "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
         return 1
-    texto = envelope_poke(f"[retomada-poscompact] rode cat -- {caminho} no terminal e execute o que ele pede (sem terminal, abra o arquivo)", transcript, workspace)
+    else:
+        # Retomada pendente de uma versao anterior, gravada num caminho com espaco ou acento: o caminho nao entra em
+        # comando nenhum, so num recado que manda abrir o arquivo com a ferramenta de leitura.
+        texto = envelope_poke(f"[retomada-poscompact] abra o arquivo {json.dumps(caminho, ensure_ascii=False)} com a ferramenta de leitura de arquivos "
+                              "(sem usar o terminal) e execute o que ele pede", transcript, workspace)
     rc = inject_text(slug, channel, texto, dry_run)
     if rc == 0:
         log("poke de retomada despachado pela injecao do plugin")
@@ -212,12 +218,14 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     # Se DGCLAW_INJECT_CMD estiver configurada, o inject_text acima JA usou o transporte do
     # host: a env abaixo e so pra quem quer um caminho DIFERENTE pro poke (raro).
     cmd = env("DGCLAW_RESUME_POKE_CMD")
-    if cmd and rodar_comando_de_host(cmd, texto, path, dry_run,
+    # {file} entra no comando de shell tal como esta: caminho nao simples nunca vai para ele.
+    if cmd and simples and rodar_comando_de_host(cmd, texto, path, dry_run,
                                      "DGCLAW_RESUME_POKE_CMD") == 0:
         return 0
     if not dry_run:
         name = env("DGCLAW_NAME") or slug
         notify_owner(f"auto-compact ({name}): compactei no meio de uma tarefa e NAO consegui "
                      f"acordar a sessao pra retomar (rc={rc}). Ela nao volta sozinha. "
-                     f"O que ela estava fazendo esta em {path}")
+                     + (f"O que ela estava fazendo esta em {path}" if simples
+                        else "O que ela estava fazendo esta no arquivo de retomada dela, na pasta de logs do agente"))
     return rc or 1

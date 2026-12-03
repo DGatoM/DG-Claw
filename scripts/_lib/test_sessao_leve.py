@@ -347,5 +347,77 @@ class EnsaioRecusaComoAGravacao(unittest.TestCase):
             self.assertNotIn("SEGREDO", motivo + como)
 
 
+class AclEBytesDaGravacao(EnsaioRecusaComoAGravacao):
+    """Reaproveita o auxiliar _casa; so os testes novos abaixo rodam aqui (os herdados repetem, sem custo)."""
+
+    def _com_acl(self, arq):
+        import struct
+        e = lambda t, p, i: struct.pack("<HHI", t, p, i)
+        acl = struct.pack("<I", 2) + e(1, 6, 0xffffffff) + e(2, 4, 1000) + e(4, 4, 0xffffffff) + e(0x10, 4, 0xffffffff) + e(0x20, 0, 0xffffffff)
+        try:
+            os.setxattr(arq, "system.posix_acl_access", acl)
+        except OSError as erro:
+            self.skipTest(f"sistema de arquivos sem ACL: {erro}")
+
+    def test_arquivo_com_acl_recusa_na_gravacao_e_no_ensaio_com_o_mesmo_motivo(self):
+        casa, arq = self._casa('{"config": {}}')
+        self._com_acl(arq)
+        antes = open(arq).read()
+        real = self._motivo(casa, ensaio=False)
+        ensaio = self._motivo(casa, ensaio=True)
+        self.assertIn("tem uma ACL", real[0])
+        self.assertIn("getfacl", real[1])
+        self.assertIn("setfacl -b", real[1])
+        self.assertEqual(ensaio, real)
+        self.assertEqual(open(arq).read(), antes)
+
+    def test_controle_positivo_sem_acl_grava(self):
+        casa, arq = self._casa('{"config": {}}')
+        with contextlib.redirect_stdout(io.StringIO()):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertEqual(json.load(open(arq))["config"], {"pluginsSincronizados": ["agenda"]})
+
+    def test_sem_suporte_a_atributos_segue_e_outro_erro_recusa(self):
+        import errno
+        casa, arq = self._casa('{"config": {}}')
+        original = os.listxattr
+        try:
+            os.listxattr = lambda *_: (_ for _ in ()).throw(OSError(errno.ENOTSUP, "sem suporte"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+            self.assertEqual(json.load(open(arq))["config"], {"pluginsSincronizados": ["agenda"]})
+            antes = open(arq).read()
+            os.listxattr = lambda *_: (_ for _ in ()).throw(OSError(errno.EIO, "erro de disco"))
+            for ensaio in (False, True):
+                motivo, _ = self._motivo(casa, ensaio)
+                self.assertIn("nao consegui conferir", motivo)
+            self.assertEqual(open(arq).read(), antes)
+        finally:
+            os.listxattr = original
+
+    def test_surrogate_solto_em_campo_alheio_grava_e_sobrevive(self):
+        casa, arq = self._casa('{"config": {}, "alheio": "a\\ud800b", "nome": "S\u00e3o"}')
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda", "--ensaio"])
+        self.assertIn("[ensaio]", saida.getvalue())
+        antes = open(arq, "rb").read()
+        with contextlib.redirect_stdout(io.StringIO()):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        dados = open(arq, "rb").read()
+        self.assertIn(b"\\ud800", dados)
+        self.assertEqual(json.loads(dados)["alheio"], "a\ud800b")
+        self.assertEqual(json.loads(dados)["config"]["pluginsSincronizados"], ["agenda"])
+        self.assertNotEqual(dados, antes)
+
+    def test_acento_continua_legivel_no_arquivo(self):
+        casa, arq = self._casa('{"config": {}, "nome": "S\u00e3o Jos\u00e9"}')
+        with contextlib.redirect_stdout(io.StringIO()):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        dados = open(arq, "rb").read()
+        self.assertIn("São José".encode("utf-8"), dados)
+        self.assertNotIn(b"\\u00e3", dados)
+
+
 if __name__ == "__main__":
     unittest.main()

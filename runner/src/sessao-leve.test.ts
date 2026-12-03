@@ -119,26 +119,38 @@ test("opção inválida: o log traz a chave e o índice, nunca o valor (segredo 
   assert.ok(!log.includes("segredo-ficticio-123"), "o valor da opção não vai para o log");
 });
 
-test(".claude.json ausente ou ilegível: avisa com a causa; lista vazia ainda desliga tudo e lista parcial não bloqueia nada", () => {
+test(".claude.json ausente ou sem a chave: sem histórico, lista parcial segue sem bloquear nada e sem desligar tudo", () => {
   const guardado = fs.readFileSync(arquivoClaudeJson, "utf8");
   try {
     fs.rmSync(arquivoClaudeJson);
     let st = settingsCom({ conectoresClaudeAi: [] });
     assert.equal(st.deniedMcpServers, undefined);
     assert.equal(st.disableClaudeAiConnectors, true); // lista vazia desliga tudo, mesmo sem histórico
-    assert.match(lerTexto(amb.logDoRunner), /não consegui ler ".*\.claude\.json" \(não consegui abrir\)/);
-    fs.writeFileSync(arquivoClaudeJson, "{nao e json");
-    st = settingsCom({ conectoresClaudeAi: [] });
-    assert.equal(st.disableClaudeAiConnectors, true);
     st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
     assert.equal(st.deniedMcpServers, undefined);
+    assert.equal(st.disableClaudeAiConnectors, undefined);
+    assert.match(lerTexto(amb.logDoRunner), /não existe, então não há histórico de conectores/);
+    fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ outraChave: 1 }));
+    st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+    assert.equal(st.deniedMcpServers, undefined);
+    assert.equal(st.disableClaudeAiConnectors, undefined);
+    assert.match(lerTexto(amb.logDoRunner), /não tem a lista claudeAiMcpEverConnected/);
+    // "*" não depende do arquivo
+    fs.writeFileSync(arquivoClaudeJson, "{nao e json");
+    st = settingsCom({ conectoresClaudeAi: ["*"] });
     assert.equal(st.disableClaudeAiConnectors, undefined);
   } finally {
     fs.writeFileSync(arquivoClaudeJson, guardado);
   }
 });
 
-test(".claude.json grande, que não é arquivo comum ou com JSON inválido: ignora e o log traz só a causa fixa", () => {
+test(".claude.json com JSON bom: lista parcial bloqueia só o que não está na lista e não desliga tudo (controle positivo)", () => {
+  const st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+  assert.equal(st.disableClaudeAiConnectors, undefined);
+  assert.ok(Array.isArray(st.deniedMcpServers) && st.deniedMcpServers.length > 0);
+});
+
+test(".claude.json grande, que não é arquivo comum, com JSON inválido ou com chave de tipo errado: desliga todos os conectores e o log traz só a causa fixa", () => {
   const guardado = fs.readFileSync(arquivoClaudeJson, "utf8");
   const segredo = "SEGREDO-NAO-VAI-PRO-LOG";
   let marca = lerTexto(amb.logDoRunner).length;
@@ -148,25 +160,35 @@ test(".claude.json grande, que não é arquivo comum ou com JSON inválido: igno
     marca = t.length;
     return novo;
   };
+  const confere = (causa: RegExp): void => {
+    const st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+    assert.equal(st.disableClaudeAiConnectors, true);
+    assert.equal(st.deniedMcpServers, undefined);
+    const log = novoNoLog();
+    assert.match(log, causa);
+    assert.match(log, /até os permitidos na lista \(como o Gmail\)/);
+    assert.match(log, /só voltam quando o arquivo estiver legível/);
+  };
   try {
     fs.writeFileSync(arquivoClaudeJson, `{"x":"${"a".repeat(2 * 1024 * 1024 + 10)}"}`);
-    let st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
-    assert.equal(st.deniedMcpServers, undefined);
-    assert.match(novoNoLog(), /\(maior que 2 MiB\)/);
+    confere(/\(maior que 2 MiB\)/);
     fs.writeFileSync(arquivoClaudeJson, `{"x": ${segredo}`);
-    st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
-    assert.equal(st.deniedMcpServers, undefined);
-    assert.match(novoNoLog(), /\(JSON inválido\)/);
+    confere(/\(JSON inválido\)/);
     assert.ok(!lerTexto(amb.logDoRunner).includes(segredo), "o conteúdo rejeitado não vai para o log");
+    fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: segredo }));
+    confere(/\(claudeAiMcpEverConnected não é uma lista\)/);
+    assert.ok(!lerTexto(amb.logDoRunner).includes(segredo), "o valor de tipo errado não vai para o log");
+    fs.writeFileSync(arquivoClaudeJson, "[1,2]");
+    confere(/\(o conteúdo não é um objeto JSON\)/);
     fs.rmSync(arquivoClaudeJson);
     fs.mkdirSync(arquivoClaudeJson);
-    st = settingsCom({ conectoresClaudeAi: ["Gmail"] });
-    assert.equal(st.deniedMcpServers, undefined);
-    assert.match(novoNoLog(), /\(não é arquivo comum\)/);
+    confere(/\(não é arquivo comum\)/);
   } finally {
     fs.rmSync(arquivoClaudeJson, { recursive: true, force: true });
     fs.writeFileSync(arquivoClaudeJson, guardado);
   }
+  const bom = settingsCom({ conectoresClaudeAi: ["Gmail"] });
+  assert.equal(bom.disableClaudeAiConnectors, undefined); // controle positivo: restaurado, volta ao normal
 });
 
 test("plugin.json com nome de pasta de quebra de linha e conteúdo inválido: o log escapa o nome e não traz o conteúdo", () => {

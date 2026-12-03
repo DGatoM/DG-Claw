@@ -110,27 +110,51 @@ function ambienteDoClaudeJson(envExtra?: Record<string, unknown>): Record<string
   return env;
 }
 
-function conectoresConhecidos(envExtra: Record<string, unknown> | undefined, area: string): string[] | null {
+/**
+ * Histórico de conectores do claude.ai. `lista` é null quando não há histórico (arquivo ausente ou sem a chave: segue como
+ * se nada fosse conhecido); `falhou` é true quando o arquivo existe mas não deu para ler, e aí quem chama desliga todos.
+ */
+function conectoresConhecidos(
+  envExtra: Record<string, unknown> | undefined,
+  area: string,
+): { lista: string[] | null; falhou: boolean } {
   const arquivo = arquivoClaudeJson(ambienteDoClaudeJson(envExtra));
   const leitura = lerJsonSeguro(arquivo);
   if (!("valor" in leitura)) {
-    log.aviso(
-      area,
-      `não consegui ler ${JSON.stringify(arquivo)} (${leitura.causa}); não bloqueei nenhum conector do claude.ai. ` +
-        `Conferir se o arquivo existe, é comum e é um JSON válido e reiniciar o agente`,
-    );
-    return null;
+    if (leitura.ausente) {
+      log.aviso(
+        area,
+        `${JSON.stringify(arquivo)} não existe, então não há histórico de conectores; não bloqueei nenhum conector do claude.ai. ` +
+          `Ele nasce quando o agente conecta o primeiro conector; conferir se o agente já usou algum e reiniciar depois`,
+      );
+      return { lista: null, falhou: false };
+    }
+    return falhaDeLeitura(area, arquivo, leitura.causa);
   }
-  const lista = (leitura.valor as { claudeAiMcpEverConnected?: unknown } | null)?.claudeAiMcpEverConnected;
-  if (!Array.isArray(lista)) {
+  const v = leitura.valor;
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return falhaDeLeitura(area, arquivo, "o conteúdo não é um objeto JSON");
+  const lista = (v as { claudeAiMcpEverConnected?: unknown }).claudeAiMcpEverConnected;
+  if (lista === undefined) {
     log.aviso(
       area,
       `${JSON.stringify(arquivo)} não tem a lista claudeAiMcpEverConnected; não bloqueei nenhum conector do claude.ai. ` +
         `Ela nasce quando o agente conecta o primeiro conector; conferir se o agente já usou algum e reiniciar depois`,
     );
-    return null;
+    return { lista: null, falhou: false };
   }
-  return lista.filter((x): x is string => typeof x === "string");
+  if (!Array.isArray(lista)) return falhaDeLeitura(area, arquivo, "claudeAiMcpEverConnected não é uma lista");
+  return { lista: lista.filter((x): x is string => typeof x === "string"), falhou: false };
+}
+
+/** Falha real de leitura: sem saber quais conectores existem, a sessão sobe sem nenhum (nem os permitidos). */
+function falhaDeLeitura(area: string, arquivo: string, causa: string): { lista: null; falhou: true } {
+  log.aviso(
+    area,
+    `não consegui ler ${JSON.stringify(arquivo)} (${causa}); sem saber quais conectores do claude.ai existem, desliguei todos nesta sessão, ` +
+      `até os permitidos na lista (como o Gmail), para não deixar passar um que devia sair. ` +
+      `Eles só voltam quando o arquivo estiver legível (existir, ser comum, com JSON válido) e o agente for reiniciado`,
+  );
+  return { lista: null, falhou: true };
 }
 
 function causaDoErro(err: unknown): string {
@@ -239,7 +263,8 @@ export function ajustesDeSessaoLeve(cfg: ConfigLeve, area: string): AjustesLeves
     // Lista vazia desliga todos os conectores do claude.ai, com ou sem histórico.
     if (conectores.length === 0) r.disableClaudeAiConnectors = true;
     // Lista parcial depende do histórico: um conector conectado depois só sai quando aparecer em claudeAiMcpEverConnected.
-    const conhecidos = conectoresConhecidos(cfg.envExtra, area);
+    const { lista: conhecidos, falhou } = conectoresConhecidos(cfg.envExtra, area);
+    if (falhou) r.disableClaudeAiConnectors = true;
     if (conhecidos) {
       const fica = new Set(conectores);
       const negados = conhecidos
