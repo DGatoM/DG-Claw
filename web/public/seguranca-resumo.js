@@ -105,7 +105,6 @@
       const exploradosDele = [b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []).filter(x => exploradas.has(x));
       if (exploradosDele.length) { item.explorada = true; item.idsExplorados = exploradosDele; }
       if (b.acao === 'parar-servico') item.parar = true;
-      item.cobre = [b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []);
       boletimPorId.set(b.id, item);
       // o boletim cobre também os ids relacionados: o mesmo problema vindo da ronda por um deles conta uma vez só
       for (const rel of Array.isArray(b.relacionados) ? b.relacionados : []) if (!boletimPorId.has(rel)) boletimPorId.set(rel, item);
@@ -115,19 +114,24 @@
       if (!a || typeof a.id !== 'string') continue;
       const ids = [a.id].concat(Array.isArray(a.aliases) ? a.aliases : []);
       const igual = ids.map(x => boletimPorId.get(x)).find(Boolean);
+      let confirmados = a.explorada_ativamente === true ? confirmadosDe(a) : null;
       if (igual) {
         // Mesmo problema nas duas fontes: conta uma vez, com a gravidade maior (as fontes não precisam concordar).
         if (peso(a.severidade) < peso(igual.severidade)) igual.severidade = a.severidade;
-        // só os ids que a CISA confirmou e que o boletim cobre: um alias não confirmado só serve para juntar os dois
-        const confirmadosAqui = confirmadosDe(a).filter(x => (igual.cobre || [igual.id]).includes(x));
-        if (a.explorada_ativamente === true && confirmadosAqui.length) {
-          igual.explorada = true;
-          igual.idsExplorados = Array.from(new Set((igual.idsExplorados || []).concat(confirmadosAqui)));
+        // Cada id confirmado pela CISA marca o boletim que o cobre; um alias não confirmado só serve para juntar os dois.
+        const sobras = [];
+        for (const x of confirmados || []) {
+          const b = boletimPorId.get(x);
+          if (!b) { sobras.push(x); continue; }
+          b.explorada = true;
+          b.idsExplorados = Array.from(new Set((b.idsExplorados || []).concat(x)));
         }
-        continue;
+        // Se sobrou id confirmado que nenhum boletim cobre, o achado fica na lista com esses ids (a exploração não some).
+        if (!sobras.length) continue;
+        confirmados = sobras;
       }
       const novo = { tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade };
-      if (a.explorada_ativamente === true) { novo.explorada = true; novo.idsExplorados = confirmadosDe(a); }
+      if (confirmados) { novo.explorada = true; novo.idsExplorados = confirmados; }
       itens.push(novo);
     }
     // Falha explorada de verdade e pedido de parada vêm antes, para nunca ficarem fora do corte da lista.

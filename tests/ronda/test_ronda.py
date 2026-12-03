@@ -3156,21 +3156,43 @@ class BoasVindas(Base):
         self.assertIn("UBUNTU-CVE-2026-98432 (nível 1, gravidade HIGH)", txt)
         self.assertIn("Esta instalação é nova", txt)
 
-    def test_aviso_antigo_sem_o_campo_explorada_avisada_conta_como_exploracao_nao_comunicada(self):
+    def kernel_duas_cves(self):
+        self.kernel_vuln()
+        S["osv_vulns"]["UBUNTU-CVE-2026-98432"]["aliases"] = ["CVE-2026-98432", "CVE-2026-98433"]
+
+    def test_exploracao_nova_depois_do_aviso_calmo_gera_recado_uma_vez(self):
         self.instalado_em("2026-10-29T10:00:00Z")
         self.kernel_vuln()
         self.ronda("executar")
-        estado = self.p("var/lib/dgclaw/seguranca/estado.json")
-        with open(estado) as f:
-            e = json.load(f)
-        for reg in e["achados"].values():
-            reg.pop("explorada_avisada", None)   # como num aviso gravado antes desta versão
-        self.escreve(estado, e)
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 2)
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 2, "depois de entregue, não repete")
+
+    def test_exploradas_ids_traz_todos_os_ids_confirmados_do_achado(self):
+        self.kernel_duas_cves()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}, {"cveID": "CVE-2026-98433", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["exploradas_ids"], ["CVE-2026-98432", "CVE-2026-98433"])
+        S["kev"] = [{"cveID": "CVE-2026-98433", "dateAdded": "2026-10-30"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["exploradas_ids"], ["CVE-2026-98433"], "so o que a CISA lista agora")
+
+    def test_segunda_cve_explorada_do_mesmo_achado_gera_novo_recado_e_so_depois_da_entrega(self):
+        self.kernel_duas_cves()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 1)
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 1, "mesmo id: não repete")
+        S["kev"].append({"cveID": "CVE-2026-98433", "dateAdded": "2026-10-31"})
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(len(S["recados"]), 1, "sem entrega nada é gravado")
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2, "id novo na CISA: novo recado")
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 2)
 
     def test_escalada_de_exploracao_vai_na_frente_do_corte_e_a_urgencia_olha_todos_os_pendentes(self):
         self.instalado_em("2026-10-29T10:00:00Z")

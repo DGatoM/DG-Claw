@@ -251,6 +251,8 @@ detectar_instalacao_nova() {
 registrar_instalado_em() {
     local arq="$DG_LIB/web/instalado-em"
     [ "$INSTALACAO_NOVA" = 1 ] || return 0
+    # ronda desligada: nenhuma rodada vai produzir o ronda.json, e o periodo de boas-vindas silenciaria o aviso dos boletins sem a CISA
+    [ "$(env_valor DGCLAW_RONDA_SEGURANCA)" = 0 ] && return 0
     if [ -e "$arq" ] || [ -L "$arq" ]; then return 0; fi
     criar_pasta 700 "$DG_LIB/web"
     date -u +%Y-%m-%dT%H:%M:%SZ | escrever_arquivo "$arq" 600

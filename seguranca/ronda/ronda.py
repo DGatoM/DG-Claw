@@ -2251,12 +2251,16 @@ def ids_na_kev(ids, kev):
     return sorted(c for c in ids if c in kev and RX_ID.match(c))[:10]
 
 
+def ids_exploradas(o):
+    return [x for x in (o.get("exploradas_ids") or [o["id"]]) if isinstance(x, str)]
+
+
 def marcar_kev(ctx):
     kev = ctx.get("kev") or {}
     for a in ctx["achados"].values():
         for c in sorted(cves_do_achado(a)):
             if c in kev:
-                a["kev"] = {"cve": c, "dateAdded": kev[c].get("dateAdded"), "ids": ids_na_kev(cves_do_achado(a), kev)}
+                a["kev"] = {"cve": c, "dateAdded": kev[c].get("dateAdded")}
                 break
 
 
@@ -2331,14 +2335,13 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
     aberto_sem_kev = ultimo.get("estado") == "aberto" and not ultimo.get("explorada_ativamente")
     if ultimo.get("estado") not in (ESTADO_ATUALIZACAO, "aguardando-fornecedor") and not aberto_sem_kev:
         return ultimo   # protegido-aguardando fica como está: o caminho normal da rodada também mantém a KEV com proteção ativa assim
-    confirmados = ids_para_kev({"id": aid, "key": "", "aliases": []}, reg) & set(kev)
-    if not confirmados:
+    if not (ids_para_kev({"id": aid, "key": "", "aliases": []}, reg) & set(kev)):
         if ultimo.get("estado") == ESTADO_ATUALIZACAO and ha_acao_no_catalogo({"id": aid, "key": "", "aliases": [], "afetados": []}, reg, catalogo):
             o = dict(ultimo, estado="aberto", como_corrigir=TEXTO_ACAO_NO_CATALOGO)
             reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
             return o
         return ultimo
-    o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, exploradas_ids=ids_na_kev(confirmados, kev), como_corrigir=texto_promovido_por_kev(ultimo))
+    o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
     reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
     return o
 
@@ -3127,7 +3130,6 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
          "aplicado": aplicado, "primeira_vez_em": reg["primeira_vez_em"]}
     if a.get("kev"):
         o["explorada_ativamente"] = True
-        o["exploradas_ids"] = a["kev"].get("ids") or ([a["kev"]["cve"]] if a["kev"].get("cve") else [])
     if pal:
         o["paliativo"] = paliativo_do_contrato(pal)
     return o
@@ -3521,6 +3523,7 @@ def _rodada(cfg, sem_avisar):
             reg_all.setdefault(k.upper(), reg_all[k])
             del reg_all[k]
         resultado, ja_nesta, vistos, omitidos_n3, aplicados_agora = [], [], set(), 0, []
+        achado_por_id = {}
         kev_confirmado = status["CISA KEV"]["ok"] and not status["CISA KEV"].get("desligada")
         incompletos = inv.get("cobertura_incompleta") or []
         parcial_fontes = [n for n, s in status.items() if not s.get("desligada") and not s["ok"]]
@@ -3535,7 +3538,7 @@ def _rodada(cfg, sem_avisar):
                 # reincidência: ids de um registro já corrigido não valem (o bloco abaixo os apaga, mas só depois desta consulta)
                 cve = next((c for c in sorted(ids_para_kev(a, reg_kev)) if c in ctx["kev"]), None)
                 if cve:
-                    a["kev"] = {"cve": cve, "dateAdded": ctx["kev"][cve].get("dateAdded"), "ids": ids_na_kev(ids_para_kev(a, reg_kev), ctx["kev"])}
+                    a["kev"] = {"cve": cve, "dateAdded": ctx["kev"][cve].get("dateAdded")}
             if reg and reg.get("estado") in ESTADOS_TRATADOS:
                 reg["visto_em"] = iso(t0)
                 continue
@@ -3637,6 +3640,7 @@ def _rodada(cfg, sem_avisar):
             reg["ids_osv"] = ids_unidos
             reg["ids_incompletos"] = ids_incompletos
             resultado.append(o)
+            achado_por_id[a["id"]] = a
         kev_atual = ctx["kev"] if kev_confirmado else {}
         # o que sumiu: corrigido; mas se uma fonte falhou nesta rodada, o sumiço pode ser só da fonte, e o achado segue na lista.
         # Vale igual para o inventário local: componente de um agente cuja coleta ficou incompleta pode ter sumido só da leitura.
@@ -3678,15 +3682,24 @@ def _rodada(cfg, sem_avisar):
                 if reg.get("registro") and reg["estado"] in ESTADOS_TRATADOS:
                     item["registro"] = reg["registro"]
                 ja.append(item)
+        # ids confirmados pela CISA agora: o conjunto completo de ids do achado (também no reapresentado) contra a lista atual
+        if kev_confirmado:
+            for o in resultado:
+                if o.get("explorada_ativamente") is True:
+                    a = achado_por_id.get(o["id"]) or {"id": o["id"], "key": "", "aliases": o.get("aliases") or []}
+                    confirmados = ids_na_kev(ids_para_kev(a, reg_all.get(o["id"])), ctx["kev"])
+                    if confirmados:
+                        o["exploradas_ids"] = confirmados
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
         novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
         # falha já avisada que é explorada e cuja exploração ainda não foi comunicada: vai na frente, antes do corte do recado
-        # (sem o campo `explorada_avisada`, o aviso antigo não dizia nada sobre exploração)
+        # (`exploradas_avisadas` guarda os ids de exploração já comunicados; um id novo da CISA gera novo recado)
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
-                  and reg_all.get(o["id"], {}).get("avisado_em") is not None and reg_all[o["id"]].get("explorada_avisada") is not True
+                  and reg_all.get(o["id"], {}).get("avisado_em") is not None
+                  and set(ids_exploradas(o)) - set(reg_all[o["id"]].get("exploradas_avisadas") or [])
                   and o["id"] not in aplicados_agora]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
                   and o["id"] not in aplicados_agora]
@@ -3736,7 +3749,8 @@ def _rodada(cfg, sem_avisar):
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
-                    reg_all[o["id"]]["explorada_avisada"] = o.get("explorada_ativamente") is True
+                    if o.get("explorada_ativamente") is True:
+                        reg_all[o["id"]]["exploradas_avisadas"] = sorted(set(reg_all[o["id"]].get("exploradas_avisadas") or []) | set(ids_exploradas(o)))
         # --- fim: o que faz a rodada contar como bem-sucedida
         motivo_falha = None
         ativas = {n: s for n, s in status.items() if not s.get("desligada")}

@@ -218,13 +218,13 @@ caso_ronda_instalacao_antiga_nao_ganha_o_instalado_em() {
     limpar_cenario
 }
 
-caso_ronda_desligada_nao_dispara_a_primeira_rodada_mas_registra_o_instalado_em() {
+caso_ronda_desligada_nao_dispara_a_primeira_rodada_e_nao_registra_o_instalado_em() {
     novo_cenario
     mkdir -p "$RAIZ/etc/dgclaw"
     printf 'DGCLAW_RONDA_SEGURANCA=0\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     afirma "a instalacao termina" instalacao_basica
     nega "ronda desligada: nenhuma rodada" tem "$STUB_LOG" "systemctl start --no-block dgclaw-ronda.service"
-    afirma "o periodo de boas-vindas segue registrado" test -f "$RAIZ/var/lib/dgclaw/web/instalado-em"
+    nega "sem ronda nao ha periodo de boas-vindas" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
     limpar_cenario
 }
 

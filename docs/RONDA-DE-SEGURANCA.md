@@ -115,7 +115,7 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   **primeira** instalação a janela não abre sozinha, e só o selo discreto aparece. O `install.sh` grava uma vez
   `/var/lib/dgclaw/web/instalado-em` (data ISO, modo 600), só em instalação nova (antes não havia `DGCLAW_COMMIT` nem
   `DGCLAW_VERSAO` no `dgclaw.env`, nem o marcador `admin-saudado`), e nunca o regrava em atualização ou reinstalação.
-  Instalação antiga não tem o arquivo, e o período já está encerrado. Data futura, arquivo ilegível ou link simbólico
+  Instalação antiga não tem o arquivo, e o período já está encerrado. Com a ronda desligada (`DGCLAW_RONDA_SEGURANCA=0`) o arquivo também não é gravado: sem rodada não há o que esperar, e o aviso normal dos boletins continua. Data futura, arquivo ilegível ou link simbólico
   também valem como período encerrado. O painel informa o fim do período em `boas_vindas_ate` (ISO ou `null`) nas
   rotas `GET /ronda` e `GET /boletins`. A falha explorada abre a janela dentro ou fora do período.
 - **No chat com o Admin**: só quando aparece uma coincidência **nova** (uma falha que a ronda ainda não tinha

@@ -315,10 +315,10 @@ test('exceção: achado explorado (ou boletim com o mesmo id ou alias) marca o p
   assert.deepEqual(a.map((i) => [i.id, !!i.explorada]).sort(), [['UBUNTU-CVE-1', false], ['UBUNTU-CVE-KEV', true]]);
   assert.equal(S.temExplorada(a), true);
   assert.equal(S.temExplorada(S.pontosEmRisco({ boletins: [bol()], ronda: ronda(achado()), storage: memoria(), agora: AGORA })), false);
-  const porAlias = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'], exploradas_ids: ['CVE-9', 'GHSA-1'] })), storage: memoria(), agora: AGORA });
+  const porAlias = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'], exploradas_ids: ['GHSA-1'] })), storage: memoria(), agora: AGORA });
   assert.deepEqual(porAlias.map((i) => [i.id, i.explorada]), [['GHSA-1', true]]);
   const semConfirmar = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1' })], ronda: ronda(explorado({ id: 'CVE-9', aliases: ['GHSA-1'] })), storage: memoria(), agora: AGORA });
-  assert.deepEqual(semConfirmar.map((i) => [i.id, i.explorada]), [['GHSA-1', undefined]], 'o alias só junta; sem exploradas_ids não vira explorado');
+  assert.deepEqual(semConfirmar.map((i) => [i.id, i.explorada]).sort(), [['CVE-9', true], ['GHSA-1', undefined]], 'sem exploradas_ids só o id do achado é confirmado; o boletim não o cobre, então os dois ficam');
   const porRelacionado = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: memoria(), agora: AGORA });
   assert.equal(porRelacionado.find((i) => i.id === 'GHSA-7').explorada, true, 'o boletim cujo relacionado bate com um achado explorado conta');
   const decidido = memoria();
@@ -483,6 +483,10 @@ test('so os ids confirmados pela CISA (exploradas_ids) contam como explorados; s
   const segundoBoletim = bol({ id: 'USN-2', relacionados: ['CVE-B'] });
   const itens = S.pontosEmRisco({ boletins: [segundoBoletim], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
   assert.equal(itens.find((i) => i.id === 'USN-2').explorada, undefined, 'boletim da CVE nao confirmada nao recebe o rotulo');
+  assert.equal(itens.find((i) => i.id === 'CVE-A').explorada, true, 'a CVE confirmada que nenhum boletim cobre continua na lista');
+  assert.equal(S.podeAbrirSozinha(itens, true), true, 'em boas-vindas a janela abre');
+  const coberto = S.pontosEmRisco({ boletins: [bol({ id: 'USN-3', relacionados: ['CVE-A'] })], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(coberto.map((i) => [i.id, i.explorada]), [['USN-3', true]], 'tudo coberto: uma linha so');
   const semCampo = S.pontosEmRisco({ boletins: [], ronda: ronda(achado({ id: 'CVE-A', aliases: ['CVE-B'], explorada_ativamente: true })), storage: memoria(), agora: AGORA });
   assert.deepEqual(S.assinaturaDe(semCampo, AGORA).exploradas, ['CVE-A']);
 });
