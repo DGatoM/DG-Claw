@@ -32,6 +32,9 @@ projeto.
   arquivo rastreado difere dele (inclusive os escondidos com `skip-worktree`).
 - A volta (`--voltar` e a volta automática) devolve o commit e o estado de assinatura do backup, e por isso
   não repete a conferência da atualização.
+- O `install.sh` rodado direto também confere a versão antes de instalar (`lib/conferir-copia.sh`): com a assinatura
+  ativa, atualiza o clone só para a tag assinada mais nova (nunca para a ponta da `main`) e falha, sem instalar, se a
+  conferência falhar; `--sem-conferir-versao` pula essa conferência, como rodar o instalador à mão sempre pulou.
 - `--sem-baixar` não baixa nem confere nada: roda o instalador com o clone como está. É para quem atualizou o
   clone à mão e sabe o que fez.
 

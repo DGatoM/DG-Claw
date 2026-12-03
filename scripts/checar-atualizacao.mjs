@@ -3,7 +3,9 @@
 // (a cada 6 h) e por `dgclaw atualizar --checar`. Contrato, decisões e arquivos: docs/AVISO-DE-ATUALIZACAO.md.
 //
 // O que faz: pergunta ao GitHub (leitura pública, sem token) se a branch principal do repositório
-// oficial tem commits que a instalação ainda não tem. Se tiver, guarda o resumo do que mudou num
+// oficial tem commits que a instalação ainda não tem. Numa máquina que já confere a assinatura das versões
+// (existe etc/dgclaw/assinatura/ativada), a comparação é com a tag vX.Y.Z mais alta, porque é só ela que o
+// `dgclaw atualizar` instala; este script não confere a assinatura (isso é do `dgclaw atualizar`). Se tiver, guarda o resumo do que mudou num
 // arquivo de estado (que o painel lê para mostrar a faixa) e manda UM recado ao Admin, que conta ao dono.
 //
 // Quem chama (a unidade systemd e a CLI) roda o script sob `flock` no arquivo .trava da pasta do estado, então
@@ -35,6 +37,9 @@ const DIR_ESTADO = path.join(RAIZ, 'var/lib/dgclaw/web/atualizacao');
 const ARQ_ESTADO = path.join(DIR_ESTADO, 'estado.json');
 const ARQ_AVISADO = path.join(DIR_ESTADO, 'avisado-admin.json');
 const ARQ_LOG = path.join(RAIZ, 'var/log/dgclaw/checar-atualizacao.log');
+// Marcador gravado pela conferência de assinatura (lib/assinatura.sh). A unidade systemd roda com
+// ProtectSystem=strict, que deixa /etc legível (só somente leitura).
+const ARQ_ASSINATURA_ATIVADA = path.join(RAIZ, 'etc/dgclaw/assinatura/ativada');
 
 const REPO_PADRAO = 'DGatoM/DG-Claw';
 const BRANCH_PADRAO = 'main';
@@ -44,6 +49,8 @@ const ADMIN_URL = process.env.DGCLAW_ADMIN_URL || 'http://127.0.0.1:4300';
 
 const TIMEOUT_MS = 20000;
 const MAX_COMPARE = 2 * 1024 * 1024;
+const MAX_TAGS = 2 * 1024 * 1024;
+const MAX_ENTRADAS_TAGS = 20000;
 const MAX_CHANGELOG = 512 * 1024;
 const MAX_VERSION = 1024;
 const MAX_ITEM = 400;
@@ -58,6 +65,8 @@ const RX_BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
 const RX_VERSAO = /^[0-9A-Za-z._+-]{1,40}$/;
 // Versão vinda do GitHub: só dígitos e pontos (1.2.3), para nenhum texto de fora chegar ao Admin por ela.
 const RX_VERSAO_REMOTA = /^\d{1,4}(\.\d{1,4}){1,3}$/;
+// Tag de versão: refs/tags/vX.Y.Z, só números (sem zero à esquerda, sem sufixo).
+const RX_TAG = /^refs\/tags\/v(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/;
 const RX_DATA = /^\d{4}-\d{2}-\d{2}T[0-9:.]{8,12}(Z|[+-]\d{2}:\d{2})$/;
 
 /** Falha esperada, já com a mensagem pronta para gente (o que falhou, com que entrada, o que fazer). */
@@ -263,6 +272,31 @@ function validaCompare(j, url) {
   return { status: j.status, aheadBy, commits };
 }
 
+/** A tag vX.Y.Z mais alta do repositório (só o nome, já validado). Null se não há nenhuma. */
+async function tagMaisAlta(repo) {
+  const url = `${API_URL.replace(/\/+$/, '')}/repos/${segmentos(repo)}/git/matching-refs/tags/v`;
+  const r = await buscar(url, { max: MAX_TAGS, accept: 'application/vnd.github+json' });
+  if (r.status !== 200) throw falhaHttp(r);
+  let j;
+  try { j = JSON.parse(r.texto); } catch (e) {
+    throw new Falha(`A resposta de ${r.url} não é JSON válido (${e.name}). Tento de novo na próxima rodada.`);
+  }
+  if (!Array.isArray(j) || j.length > MAX_ENTRADAS_TAGS) {
+    throw new Falha(`A resposta de ${r.url} veio num formato que não aceito (não é uma lista, ou é grande demais). Descartei; tento de novo na próxima rodada.`);
+  }
+  let melhor = null;
+  for (const t of j) {
+    if (!t || typeof t.ref !== 'string' || !t.object || typeof t.object.sha !== 'string' || !RX_SHA.test(t.object.sha)) continue;
+    if (t.object.type !== 'commit' && t.object.type !== 'tag') continue;
+    const m = RX_TAG.exec(t.ref);
+    if (!m) continue;
+    const numeros = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const diferenca = melhor ? (numeros[0] - melhor.numeros[0] || numeros[1] - melhor.numeros[1] || numeros[2] - melhor.numeros[2]) : 1;
+    if (diferenca > 0) melhor = { numeros, nome: `v${numeros.join('.')}` };
+  }
+  return melhor ? melhor.nome : null;
+}
+
 // --- resumo -------------------------------------------------------------------------------------
 
 async function novidadesDoChangelog(repo, sha) {
@@ -459,7 +493,7 @@ async function principal() {
   let estado;
   try {
     const { repo, branch } = escolheRepo(env);
-    estado = await consulta(repo, branch, infoInstalado);
+    estado = await consulta(repo, branch, infoInstalado, fs.existsSync(ARQ_ASSINATURA_ATIVADA));
     if (aviso_desligado()) {
       gravaJson(ARQ_ESTADO, estadoVazio({ desligado: true }));
       anota('o aviso foi desligado durante a checagem; gravei "desligado" e descartei o resultado.');
@@ -502,7 +536,17 @@ async function principal() {
   }
 }
 
-async function consulta(repo, branch, instalado) {
+async function consulta(repo, branchConfigurada, instalado, soVersoesAssinadas) {
+  let branch = branchConfigurada;
+  if (soVersoesAssinadas) {
+    // O compare aceita o nome da tag no lugar da branch; o nome já passou pela regex acima.
+    branch = await tagMaisAlta(repo);
+    if (!branch) {
+      anota('esta máquina só instala versão assinada (tag vX.Y.Z), e o GitHub não tem nenhuma tag de versão.');
+      return estadoVazio({ instalado, motivo: 'sem-tag-de-versao' });
+    }
+    anota(`esta máquina só instala versão assinada: comparo com a tag mais alta (${branch}), não com a ${branchConfigurada}.`);
+  }
   const pagina1 = await compare(repo, instalado.commit, branch, 1);
   if (pagina1.naoExiste) {
     anota(`o GitHub não conhece o commit instalado ${instalado.commit.slice(0, 7)} em ${repo}.`);

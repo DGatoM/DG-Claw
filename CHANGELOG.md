@@ -7,6 +7,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no instalador: instalava a versão que a pasta clonada tinha, mesmo velha.** O `install.sh` não consultava o
+GitHub. Quem clonou há semanas instalava uma versão atrasada, e o painel oferecia a atualização logo em seguida. Agora,
+antes de instalar, o instalador confere se a pasta é a versão mais nova da `main`: se estiver atrasada, ele a atualiza
+(só avanço, nada seu é apagado) e roda de novo a partir dela. Clone com arquivo alterado, em outra branch, com commits
+seus, com personalizações ou sem internet não é mexido: ele avisa o motivo e instala a pasta como está. Em uma máquina
+que já confere a assinatura das versões, a pasta só vai para a tag assinada mais nova, nunca para a ponta da `main`, e a
+instalação para se a assinatura falhar. O fim da instalação mostra a versão, o commit e o canal (`main` ou versões
+assinadas) e roda a checagem de versão nova uma vez, para o painel nascer "em dia". Para instalar exatamente o que a
+pasta tem, use `--sem-conferir-versao`. Nessas mesmas máquinas, a checagem de versão nova passou a comparar com a tag
+mais alta em vez da `main`, para não oferecer uma atualização que o `dgclaw atualizar` recusaria. O `dgclaw atualizar`
+continua como era. Não há passo manual de atualização.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

@@ -23,7 +23,7 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
         afirma "timer: $linha" tem "$u/dgclaw-checar-atualizacao.timer" "$linha"
     done
     afirma "o timer foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-checar-atualizacao.timer"
-    afirma "confere logo depois de instalar" tem "$STUB_LOG" "systemctl start --no-block dgclaw-checar-atualizacao.service"
+    afirma "confere logo depois de instalar (no fim da instalacao, sob a trava)" tem "$STUB_LOG" "checar-atualizacao.mjs"
     afirma "pasta do estado 700" modo_e "$RAIZ/var/lib/dgclaw/web/atualizacao" 700
     nega "o instalador nao cria a linha DGCLAW_AVISO_ATUALIZACAO (padrao = ligado)" grep -q '^DGCLAW_AVISO_ATUALIZACAO=' "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
@@ -43,6 +43,7 @@ caso_aviso_desligado_no_dgclaw_env_nao_liga_o_timer_e_preserva_as_linhas() {
     afirma "as unidades foram instaladas mesmo assim" test -f "$RAIZ/etc/systemd/system/dgclaw-checar-atualizacao.timer"
     nega "o timer NAO foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-checar-atualizacao.timer"
     nega "nenhuma checagem foi disparada" tem "$STUB_LOG" "dgclaw-checar-atualizacao.service"
+    nega "o checador nao rodou no fim" tem "$STUB_LOG" "checar-atualizacao.mjs"
     afirma "o timer foi desligado" tem "$STUB_LOG" "systemctl disable --now dgclaw-checar-atualizacao.timer"
     afirma "a saida explica como ligar" tem "$SAIDA" "dgclaw atualizar --aviso ligar"
     limpar_cenario

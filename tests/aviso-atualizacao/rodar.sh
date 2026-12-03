@@ -502,5 +502,69 @@ define "{compare: {status: 200, body: $(comparacao ahead 1 "$(sha 8)|Outra")}}"
 igual "sanidade: sem desligar, o recado sai" 1 "$(recados)"
 igual "primeira rodada saiu 0" 0 "$RC1"
 
+# matching-refs: lista de tags; tag(s) <nome> <sha> [tag|commit]...
+tags_json() { printf '%s\n' "$@" | jq -R -s 'split("\n") | map(select(length > 0) | split(" ") | {ref: ("refs/tags/" + .[0]), object: {sha: .[1], type: (.[2] // "tag")}})'; }
+ativar_assinatura() { mkdir -p "$RAIZ/etc/dgclaw/assinatura"; date +%Y-%m-%d >"$RAIZ/etc/dgclaw/assinatura/ativada"; }
+
+echo "assinatura ativa: compara com a tag mais alta (e nao com a main), e a tag vai no compare"
+raiz_nova
+ativar_assinatura
+define "{tags: {body: $(tags_json "v1.9.0 $(sha 9)" "v1.10.0 $(sha 10) commit" "v1.2.0 $(sha 11)" "v99 $(sha 12)" "v1.10.0-rc1 $(sha 13)" "vX.1.2 $(sha 14)" "v1.10.0 $(printf 'z%.0s' $(seq 1 40)) commit")},
+         compare: {status: 200, body: $(comparacao ahead 1 "$NOVO|Versao assinada")}, raw: {\"VERSION\": {body: \"1.10.0\n\"}}}"
+roda
+igual "sai 0" 0 "$RC"
+igual "disponivel" true "$(campo .disponivel)"
+tem "a consulta de tags foi feita" "/repos/DGatoM/DG-Claw/git/matching-refs/tags/v" "$(cat "$REQ")"
+tem "o compare leva a tag mais alta (numerica, nao de texto)" "/compare/$INSTALADO...v1.10.0?" "$(cat "$REQ")"
+nao_tem "nao compara com a main" "...main" "$(cat "$REQ")"
+nao_tem "o recado nao afirma que a assinatura e valida" "assinatura valida" "$OUT$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
+tem "o log diz que comparou com a tag" "tag mais alta (v1.10.0)" "$(cat "$LOG")"
+
+echo "assinatura ativa: tag no mesmo commit do instalado = em dia; tag atras do instalado = sem aviso"
+raiz_nova
+ativar_assinatura
+define "{tags: {body: $(tags_json "v1.0.0 $(sha 9)")}, compare: {status: 200, body: $(comparacao identical 0)}}"
+roda
+igual "identical: sem aviso" false "$(campo .disponivel)"
+igual "identical: sem motivo" null "$(campo .motivo)"
+define "{tags: {body: $(tags_json "v1.0.0 $(sha 9)")}, compare: {status: 200, body: $(comparacao behind 0)}}"
+roda
+igual "main a frente da tag: sem aviso" false "$(campo .disponivel)"
+igual "main a frente da tag: motivo" instalacao-a-frente-da-branch "$(campo .motivo)"
+igual "main a frente da tag: nenhum recado" 0 "$(recados)"
+
+echo "assinatura ativa: sem nenhuma tag de versao valida, nao oferece nada"
+raiz_nova
+ativar_assinatura
+define "{tags: {body: $(tags_json "v1 $(sha 9)" "v1.0 $(sha 9)")}, compare: {status: 200, body: $(comparacao ahead 1 "$NOVO|Main")}}"
+roda
+igual "sai 0" 0 "$RC"
+igual "sem aviso" false "$(campo .disponivel)"
+igual "motivo" sem-tag-de-versao "$(campo .motivo)"
+nao_tem "nao consultou o compare" "/compare/" "$(cat "$REQ")"
+
+echo "assinatura ativa: resposta de tags invalida ou erro viram erro explicado"
+raiz_nova
+ativar_assinatura
+define '{tags: {status: 200, body: "{nao e lista}"}}'
+roda
+igual "JSON ruim: sai 1" 1 "$RC"
+tem "JSON ruim: explica" "não é JSON válido" "$ERR"
+define '{tags: {status: 200, body: {a: 1}}}'
+roda
+igual "objeto em vez de lista: sai 1" 1 "$RC"
+tem "objeto em vez de lista: explica" "formato que não aceito" "$ERR"
+define '{tags: {status: 500, body: {}}}'
+roda
+igual "HTTP 500: sai 1" 1 "$RC"
+tem "HTTP 500: explica" "HTTP 500" "$ERR"
+
+echo "sem a ancora ativa, tudo continua como antes (a main)"
+raiz_nova
+define "{tags: {body: $(tags_json "v9.9.9 $(sha 9)")}, compare: {status: 200, body: $(comparacao ahead 1 "$NOVO|Main")}}"
+roda
+tem "compara com a main" "...main" "$(cat "$REQ")"
+nao_tem "nem consulta as tags" "matching-refs" "$(cat "$REQ")"
+
 printf '\naviso-atualizacao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]

@@ -30,6 +30,12 @@ Ele faz até quatro leituras públicas, sem token e sem conta:
 O que sai do servidor: o IP, como em qualquer acesso, e o **commit instalado**, que vai dentro da URL.
 Nenhum outro dado da instalação (domínio, nome do dono, agentes, conversas, chaves) é enviado.
 
+Em uma máquina que já confere a assinatura das versões (existe `/etc/dgclaw/assinatura/ativada`), a comparação
+não é com a `main`: é com a tag `vX.Y.Z` mais alta do GitHub (uma leitura a mais, `git/matching-refs/tags/v`, com
+tamanho limitado e só tags com números), porque é só ela que o `dgclaw atualizar` instala. Só há aviso se a tag
+estiver à frente do instalado. O aviso não diz que a assinatura é válida; quem confere é o `dgclaw atualizar`.
+O `install.sh` roda a checagem uma vez no fim da instalação, para o estado nascer certo.
+
 Só há aviso quando o GitHub diz que a `main` está **à frente** do commit instalado. Instalação feita de um
 commit que não existe no GitHub (404), de outra branch ou com histórico diferente (`behind`/`diverged`)
 fica sem aviso, com o motivo registrado.

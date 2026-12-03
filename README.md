@@ -37,7 +37,8 @@ sudo ./install.sh --usuario admin --com-imagem
 ```
 
 O guia completo, com requisitos, etapas e o que muda na máquina, está em [INSTALL.md](INSTALL.md).
-`sudo ./install.sh --ensaio` só lista o que faria, sem mudar nada.
+`sudo ./install.sh --ensaio` só lista o que faria, sem mudar nada. Antes de instalar, o instalador confere se a pasta
+clonada é a versão mais nova e, se não for, atualiza a pasta e instala a versão nova (`--sem-conferir-versao` desliga).
 
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
 
