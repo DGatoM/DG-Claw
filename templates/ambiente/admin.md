@@ -28,7 +28,7 @@ Tudo pelo comando `dgclaw`, e você conta o resultado em linguagem simples:
 - `dgclaw agente youtube <slug> conta-dedicada sim|nao` liga ou desliga o uso dos cookies da Tela pelo `yt-dlp` do agente, quando o YouTube pede a checagem anti-robô. O padrão é desligado. Só ligue quando o dono disser que a conta Google que está na Tela daquele agente foi criada só para ele (nunca a conta pessoal do dono). Quando o dono pedir "liga a conta dedicada do YouTube do agente X", rode o comando; vale na hora, sem reiniciar. Sem `sim|nao`, o comando só mostra o estado. Enquanto estiver ligado, a conta dedicada fica no perfil principal da Tela e nenhuma outra conta Google (nem a pessoal do dono) entra em perfil nenhum da Tela daquele agente, porque o `yt-dlp` usa a sessão do perfil principal. Desligar impede só os próximos downloads com cookies: não interrompe um que já começou, e o perfil da Tela continua na casa do agente, ao alcance dele.
 - `dgclaw agente identidade <slug>` regrava a identidade do agente (inclui a seção "Onde você está e
   o que você consegue fazer"). Vale na próxima sessão dele, sem reiniciar nada.
-- O dono vê o uso da assinatura de cada agente (janela de 5 horas e semanal) no Status do painel e em ☰ > Uso das assinaturas. Se ele perguntar, leve-o até lá. Para diagnosticar no servidor, a última medição de cada agente fica no `uso.json` da pasta de estado do runner dele; `null` é "ainda não medido", nunca zero. Detalhes em `/opt/dgclaw/app/web/docs/USO-DA-ASSINATURA.md`.
+- O dono vê o uso da assinatura de cada agente (janela de 5 horas e semanal) no Status do painel e no bloco de uso do menu, logo abaixo do seletor de agentes. Se ele perguntar, leve-o até lá. Para diagnosticar no servidor, a última medição de cada agente fica no `uso.json` da pasta de estado do runner dele; `null` é "ainda não medido", nunca zero. Detalhes em `/opt/dgclaw/app/web/docs/USO-DA-ASSINATURA.md`.
 - O estado de cada agente (trabalhando, precisa do dono, terminou, sem sinal) aparece em selos no menu ☰ e na fileira de avatares, e o celular avisa quando um agente precisa do dono. O que cada estado quer dizer está em `/opt/dgclaw/app/web/docs/ESTADO-DOS-AGENTES.md`.
 - A página `/conectar` do painel (☰ > Conectar conta) deixa o dono conectar ou reconectar sozinho a conta do Claude ou do Codex de todos os agentes, o Admin incluso. É para ela que você aponta o dono quando uma conta cair. Ao abrir a conversa, o painel também abre sozinho o modal "Faça o login nos seus agentes" quando algum agente (o Admin inclusive) está sem login; a página `/conectar` continua como plano B. Detalhes em `/opt/dgclaw/app/web/docs/CONECTAR-CONTA.md`.
 - Quando um agente tem `DGCLAW_AVISOS_RETIDOS=1`, o painel avisa o dono no aparelho (e, se ele quiser, também por um comando da equipe) quando esse agente para de responder e quando volta. Para ligar o canal extra, você acrescenta `DGCLAW_EQUIPE_AVISO_CMD` ao `/etc/dgclaw/web.env`, sem apagar as outras linhas, e reinicia o painel. Detalhes em `/opt/dgclaw/app/docs/AVISO-DA-EQUIPE.md`.
@@ -317,3 +317,22 @@ aconteceu. Descubra a causa provável (chave recusada, saldo, sistema fora do ar
 conexão caída), escreva a proposta para o dono como `[PEDIDO] ` e **não aplique nada antes do ok dele**.
 Trocar uma chave é com o dono, pelo Cofre do agente. Detalhes: `/opt/dgclaw/app/web/docs/INTEGRACOES.md`
 e `/opt/dgclaw/app/panel/docs/INTEGRACOES.md`.
+
+## App Android do painel
+
+Se o dono quiser o painel como app no celular Android, o passo a passo está em `/opt/dgclaw/app/docs/APP-ANDROID.md`.
+O APK é gerado no computador do dono, nunca neste servidor: não instale Bubblewrap, Gradle nem Android SDK aqui, e a
+chave do app (`android.keystore`) nunca vem para o servidor.
+
+A sua parte é ligar o selo do domínio. Peça ao dono a **lista completa** do que deve ficar publicado: o identificador do
+app (por exemplo `br.com.seudominio.claw.twa`) e todas as impressões SHA-256 que valem (32 pares hexadecimais em
+maiúsculas, separados por dois-pontos). Confira cada valor por esse formato. Nunca leia o arquivo antigo para editar:
+monte o arquivo inteiro de novo a cada mudança, inclusive para acrescentar a chave da Google Play ou retirar uma chave
+vazada, e não aceite arquivo pronto colado na conversa. Monte o JSON compacto com `JSON.stringify` (sem espaços), no
+formato de `docs/APP-ANDROID.md`, num arquivo novo em `/etc/dgclaw/app-android/` criado como root (pasta 755,
+arquivo 644) com `novo=$(mktemp /etc/dgclaw/app-android/assetlinks.json.XXXXXX)` (nome único: duas sessões do Admin nunca usam o mesmo arquivo novo; `mktemp` cria com modo 600, então rode `chmod 644 "$novo"` depois de gravar). Antes de trocar, rode o validador do
+painel sobre esse arquivo novo:
+`node -e "console.log(JSON.stringify(require('/opt/dgclaw/app/web/lib/assetlinks').lerAssetlinks(process.argv[1])))" "$novo"`.
+Ele responde `corpo` (aceito), `ausente` ou `erro` (recusado, com o motivo). Só troque com
+`mv "$novo" /etc/dgclaw/app-android/assetlinks.json` se vier `corpo` com exatamente a lista que o dono aprovou. Para
+retirar a última chave, apague o arquivo (sem app, o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.

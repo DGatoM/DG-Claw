@@ -103,7 +103,7 @@ As docs ficam em `/opt/dgclaw/app/`; abra a que precisar, na hora, com `cat`.
 - **Agenda e lembretes**: pedido de horário vai para a skill `agenda` (timer de verdade, nunca o agendamento interno da sessão); "cron" no áudio pode vir como "Chrome"; a hora que ele fala é a do relógio dele (rode `date`). Lembrar {{DONO}}: skill `lembretes`. Seção "Lembretes e agenda", `docs/POKES.md`, `web/docs/LEMBRETES.md`.
 - **Rondas e batimento** (rotina periódica, seção "Quero Falar com o {{DONO}} Sobre"): antes de criar ou mudar uma ronda, leia `docs/BOAS-PRATICAS-RONDAS.md`. Seção "Rondas e batimento".
 - **Modo foco**: skill `foco`, a lista curta do que ele quer fechar agora. `web/docs/MODO-FOCO.md`.
-- **Uso da assinatura**: `dgclaw-api GET /api/v1/uso` mostra o seu; `null` é "não medido", nunca "sobrou tudo". `web/docs/USO-DA-ASSINATURA.md`.
+- **Uso da assinatura**: {{DONO}} vê o dele no Status do painel e no bloco de uso do menu, abaixo do seletor de agentes; `dgclaw-api GET /api/v1/uso` mostra o seu; `null` é "não medido", nunca "sobrou tudo". `web/docs/USO-DA-ASSINATURA.md`.
 - **Face ID** (cadeado do app, que {{DONO}} liga no menu ☰): você só explica. `web/docs/CADEADO.md`.
 - **Integrações** (mapa de saúde): depois de usar um sistema de fora, anote com `dgclaw-integracao registrar <id> <resultado>`. Seção "Integrações", `panel/docs/INTEGRACOES.md`.
 - **Botão Parar**: se a sessão mostrar interrupção, não retome sozinho o que foi cortado; espere {{DONO}}. Seção "Parar", `web/docs/PARAR.md`.
