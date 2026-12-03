@@ -718,3 +718,30 @@ body:not(.ler-on) .fone{display:none}
 .anon-btn[aria-pressed="true"]{background:#fff7e0;border-color:#e3c27a;color:#6b4a00}
 .anon-btn:disabled{opacity:.6;cursor:default}
 .anxtam.anon{white-space:normal;color:#1f7a47;font-weight:600}
+
+/* ── Tela baixa e estreita (ex.: tela externa de dobrável, 416x657 a 475x751; também celulares curtos) ──
+   Só abaixo de 600px de largura e até 760px de altura: o 390x844 e tudo de 600px para cima ficam como estavam.
+   A fonte do texto do balão NÃO diminui; o que encolhe é o espaço em volta, para caber mais conversa. */
+@media (max-width:599px) and (max-height:760px){
+  /* cabeçalho mais fino: variável usada como altura mínima, avatar e botões do topo menores (alvo continua >= 32px) */
+  :root{--header-h:50px}
+  header .av{width:34px;height:34px;flex:0 0 34px;font-size:16px}
+  header .tools .btn{min-height:32px;min-width:32px}
+  .ferr .tools{padding:4px 2px 3px}
+  /* barra de digitar com menos respiro em cima e dos lados; o campo fica em 46px (altura que o JS controla), fonte 16px (sem zoom no iPhone) */
+  :root{--barra-h:146px}
+  html.teclado{--barra-h:98px}
+  .barra{padding-top:6px;padding-left:8px;padding-right:8px}
+  #btnMic{flex:0 0 48px;width:48px;height:48px;font-size:22px}
+  /* conversa mais compacta: menos margem entre balões e dentro deles, pílulas de data menores */
+  #chat{padding:10px 8px}
+  .row{margin-bottom:6px}
+  .row.gap{margin-top:10px}
+  .bub{max-width:90%;padding:7px 11px 6px}
+  .dia{margin:12px 0 10px}
+  .dia span{font-size:12px;padding:3px 12px}
+}
+/* Tela estreita e comprida (ex.: 360x840): o balão pode ser um pouco mais largo e o texto um pouco mais junto */
+@media (max-width:380px){
+  .bub{max-width:92%;line-height:1.4}
+}
