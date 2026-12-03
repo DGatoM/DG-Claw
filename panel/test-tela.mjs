@@ -521,7 +521,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   }
 
   // Cadeado travado (423) e acesso perdido (403): fecha a tela e limpa a senha digitada.
-  for (const status of [423, 403, 404, 'redirecionada', 'nula', 'incompleta']) {
+  for (const status of [401, 423, 403, 404, 'redirecionada', 'nula', 'incompleta']) {
     const env = montarAmbiente(fonte, appJs);
     await abrirPeloClique(env);
     const campo = env.doc.getElementById('tela-senha-nova');
@@ -569,6 +569,22 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
     await new Promise((r) => setTimeout(r, 50));
     ok(env.sockets.length === 0, 'senha gravada e consulta negada: nenhuma conexão é pedida');
+  }
+
+  // Negativa no meio da espera pelo x11vnc: a abertura automática termina ali.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.resp.corpo = { ...env.resp.corpo, senha_definida: true };
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    await new Promise((r) => setTimeout(r, 200));
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    await new Promise((r) => setTimeout(r, 1600));
+    const n = env.chamadas.length;
+    await new Promise((r) => setTimeout(r, 1700));
+    ok(env.sockets.length === 0 && env.chamadas.length === n, 'negativa durante a espera do x11vnc: a abertura termina');
   }
 
   // A senha deixou de existir com a tela aberta: fechar tira o botão "Abrir".

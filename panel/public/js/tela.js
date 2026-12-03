@@ -400,8 +400,9 @@
       for (let i = 0; i < 14; i++) {
         if (estado && estado.vnc !== false) break;
         await new Promise((res) => setTimeout(res, 1500));
-        const r = await chamar('/api/tela');
-        if (r.ok && r.corpo && r.corpo.ok === true) { estado = r.corpo; desenhar(); ligando(); }
+        await atualizar();
+        if (!estado || estado.erro) return; // a situação já mostra o motivo
+        ligando();
       }
       if (estado && estado.vnc === false) {
         mostrarResultado(`<div class="app-erro"><strong>A tela ainda não ligou.</strong>
@@ -423,10 +424,10 @@
     const antes = estado && estado.senha_definida;
     const valido = r.ok && !!r.corpo && r.corpo.ok === true && typeof r.corpo.senha_definida === 'boolean';
     estado = valido ? r.corpo : { erro: motivoDoErro(r) };
-    // Cadeado travado (423), acesso perdido (403), agente sem painel (404) ou resposta que não é o estado da tela (a fachada
+    // Sessão vencida (401), cadeado travado (423), acesso perdido (403), agente sem painel (404) ou resposta que não é o estado da tela (a fachada
     // redirecionou para outra página): nada fica aberto nem digitado. Um 500 ou uma queda de rede
     // passageira não fecha a tela, só redesenha o formulário.
-    if ([403, 404, 423].includes(r.status) || (r.ok && !valido)) {
+    if ([401, 403, 404, 423].includes(r.status) || (r.ok && !valido)) {
       limparSonda();
       abrindo = false;
       fecharTela();
