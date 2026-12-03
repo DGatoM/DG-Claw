@@ -430,7 +430,9 @@
      Com atualId (o slug do agente selecionado) presente na resposta, o bloco mostra UM cartão com a medição do próprio
      agente (nunca a de outro agente do grupo). Se ele não tem medição, mostra "sem medição ainda" com a causa dele,
      mesmo quando outros agentes têm medição. O título leva o provedor do agente quando a instalação tem agentes em
-     mais de um provedor (variosProvedores, calculado da lista de agentes, porque a resposta vem só com o selecionado). Se o agente tem erro, o rodapé diz "não consegui ler o uso" e a dica é o erro; se só tem motivo,
+     mais de um provedor (variosProvedores, calculado da lista de agentes, porque a resposta vem só com o selecionado)
+     ou quando a própria medição é do ChatGPT, mesmo que o cadastro ainda diga Claude. Se o agente tem erro, o rodapé
+     diz "não consegui ler o uso" e a dica é o erro; se só tem motivo,
      "sem medição ainda" com o motivo. Com atualId que não está na resposta, mostra "agente indisponível". A visão
      agrupada não existe: sem atualId, o cartão pede para escolher um agente. */
   function usoHtml(agentes, nomesPorSlug, agora, atualId, variosProvedores) {
@@ -852,6 +854,7 @@
 
   /* opcoes: { agente, agentes (a lista já carregada), fecha() (fecha a gaveta), ativo (chave da página aberta; padrão 'conversa'), extras (itens extras do painel), erroLista (texto: a lista de agentes falhou) } */
   function inicia(opcoes) {
+    restauraRecolhido();
     const ag = opcoes.agente;
     const colab = ehColaborador();
     $('mlMoldura').innerHTML = `<span class="ml-foto" style="background:${esc(ag.cor || '#2f9e5e')}">${fotoDe(ag)}</span>`;
@@ -927,5 +930,37 @@
       .catch(e => { console.warn('menu-lado: não consegui saber quem está logado (' + e.message + '); o menu segue sem o nome.'); });
   }
 
-  return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
+  /* Menu fixo ao lado ou gaveta? Decidido por largura e altura (as mesmas faixas do menu-lado.css), nunca por aparelho.
+     Fixo: 900px ou mais de largura com 480px ou mais de altura, ou 1100px ou mais; entre 720 e 899px também,
+     menos quando a Mesa está aberta ao lado (aí o menu volta a ser gaveta, para a conversa não ficar espremida). */
+  const CHAVE_RECOLHIDO = 'dgclaw.menuRecolhido';
+  const menuFixo = () => {
+    if (!raiz.matchMedia) return false;
+    if (!raiz.matchMedia('(min-width:1100px), (min-width:720px) and (min-height:480px)').matches) return false;
+    const corpo = raiz.document && raiz.document.body;
+    const mesaAoLado = !!corpo && corpo.classList.contains('mesa-lado-aberta');
+    return !(mesaAoLado && raiz.matchMedia('(max-width:899.98px)').matches);
+  };
+  const lePref = () => { try { return raiz.localStorage.getItem(CHAVE_RECOLHIDO) === '1'; } catch (e) { console.warn('não consegui ler se o menu estava recolhido (sigo com o menu à mostra):', e.message); return false; } };
+  const guardaPref = v => { try { raiz.localStorage.setItem(CHAVE_RECOLHIDO, v ? '1' : '0'); } catch (e) { console.warn('não consegui guardar se o menu está recolhido (vale só nesta aba):', e.message); } };
+  /* Põe a classe no corpo conforme o que ficou guardado. A classe só tem efeito nas telas largas (o CSS decide). */
+  const restauraRecolhido = () => { if (raiz.document && raiz.document.body) raiz.document.body.classList.toggle('menu-recolhido', lePref()); };
+  /* O botão do menu, no modo fixo, recolhe ou traz de volta a barra. Devolve true se tratou o toque. */
+  const alternaMenuFixo = () => {
+    if (!menuFixo()) return false;
+    const corpo = raiz.document.body;
+    const recolhe = !corpo.classList.contains('menu-recolhido');
+    corpo.classList.toggle('menu-recolhido', recolhe);
+    guardaPref(recolhe);
+    return true;
+  };
+  /* A visita guiada precisa do menu à vista: desfaz o recolhido sem guardar e devolve a função que volta ao que estava. */
+  const mostraMenuParaTour = () => {
+    const corpo = raiz.document && raiz.document.body;
+    if (!corpo || !corpo.classList.contains('menu-recolhido')) return () => {};
+    corpo.classList.remove('menu-recolhido');
+    return () => corpo.classList.toggle('menu-recolhido', lePref());
+  };
+
+  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
 });

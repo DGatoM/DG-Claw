@@ -29,6 +29,7 @@ for f in -localhost "-rfbauth /home/agente/.dgclaw/tela/vnc.senha" -forever -sha
     afirma "x11vnc tem '$f'" bash -c "$(declare -f exec_de); exec_de '$VNC' | grep -qF -- '$f'"
 done
 nega "x11vnc nao tem -nopw nem -passwd em texto" bash -c "grep -E '^ExecStart=' '$VNC' | grep -qE -- '-nopw|-passwd|-localhost no'"
+afirma "x11vnc ignora o Caps Lock do servidor (-skip_lockkeys, depois de -xkb)" bash -c "$(declare -f exec_de); exec_de '$VNC' | grep -qE -- '-xkb( .*)? -skip_lockkeys'"
 afirma "a unidade do VNC so sobe com o arquivo da senha (ConditionPathExists)" grep -qx 'ConditionPathExists=/home/agente/.dgclaw/tela/vnc.senha' "$VNC"
 
 echo "unidades: o noVNC e o CDP so em 127.0.0.1"
@@ -104,6 +105,14 @@ afirma "o lancador e executavel" test -x "$LANCADOR"
 
 echo "render de video: Chrome da Tela por CDP e volta para o Chromium novo"
 afirma "renderizar.py: Tela responde usa CDP, sem Tela cai no launch (Playwright falso)" python3 "$AQUI/test_renderizar_tela.py"
+
+echo "teclado: Xvfb + x11vnc + cliente RFB com as opcoes da unidade (digita de verdade)"
+saida_teclado="$(bash "$AQUI/teclado.sh" 2>&1)"; rc_teclado=$?
+printf '%s\n' "$saida_teclado"
+if printf '%s\n' "$saida_teclado" | grep -q '^pulado:'; then
+    echo "  pulado: o teste de teclado nao rodou neste ambiente (nao conta como verificado)"
+elif [ "$rc_teclado" -eq 0 ]; then ok "teclado.sh passou"
+else mal "teclado.sh falhou (veja acima)"; fi
 
 printf 'tela: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]
