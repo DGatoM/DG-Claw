@@ -851,7 +851,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   // mostrar falha onde há só um terminal fechado.
   s.mudar({
     status: s.estado.sessionId ? "resumable" : "stopped",
-    statusReason: `runner:pty-saiu codigo=${exitCode}`,
+    statusReason: `runner:pty-saiu codigo=${exitCode}${signal ? ` sinal=${signal}` : ""}`,
     error: exitCode === 0 ? null : `o processo ${s.motor.binario} saiu com código ${exitCode}`,
   });
 }

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Testes da checagem de vida do runner no watchdog: com a vida esperando/reiniciando/congelado o
+watchdog nao reinicia, e com `desistiu` nao reinicia e avisa o dono uma vez por incidente.
+
+Nada aqui toca agente de verdade: o card e simulado e o aviso ao dono e um registrador.
+
+Rodar:  python3 scripts/_lib/test_watchdog_vida.py
+"""
+import importlib.util
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+AQUI = Path(__file__).resolve().parent
+SCRIPTS = AQUI.parent
+sys.path.insert(0, str(AQUI))
+sys.path.insert(0, str(SCRIPTS))
+
+wspec = importlib.util.spec_from_file_location("watchdog_vida_mod", SCRIPTS / "watchdog.py")
+wd = importlib.util.module_from_spec(wspec)
+wspec.loader.exec_module(wd)
+
+
+def _vida(situacao, causa="caiu", tentativas=3, em=1000):
+    return {"situacao": situacao, "causa": causa, "codigo": None, "sinal": 9, "tentativas": tentativas,
+            "maximo": 3, "proximaEm": None, "em": em}
+
+
+class VidaNoWatchdog(unittest.TestCase):
+    def _cuidar(self, card, state=None, avisa=True):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = {"state": {} if state is None else state, "state_path": Path(d) / ".watchdog-state.json",
+                   "now": datetime.now(timezone.utc)}
+            avisos = []
+            with mock.patch.object(wd, "do_restart", side_effect=AssertionError("nunca deve reiniciar")), \
+                 mock.patch.object(wd, "attempt_restart", side_effect=AssertionError("nunca deve reiniciar")), \
+                 mock.patch.object(wd, "notify_owner", side_effect=lambda m: avisos.append(m) or avisa):
+                r = wd.cuidar_da_vida(card, ctx)
+            return r, avisos, ctx["state"]
+
+    def test_esperando_reiniciando_e_congelado_nao_reiniciam_nem_avisam(self):
+        for sit in ("esperando", "reiniciando", "congelado"):
+            (tratado, verdict), avisos, _ = self._cuidar({"status": "resumable", "vida": _vida(sit)})
+            self.assertTrue(tratado, sit)
+            self.assertIn("nao reiniciei", verdict)
+            self.assertEqual(avisos, [], sit)
+
+    def test_desistiu_avisa_uma_vez_por_incidente_sem_reiniciar(self):
+        state = {}
+        card = {"status": "resumable", "vida": _vida("desistiu")}
+        (tratado, verdict), avisos, state = self._cuidar(card, state)
+        self.assertTrue(tratado)
+        self.assertIn("avisei o dono", verdict)
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("3 tentativas", avisos[0])
+        self.assertIn("Reiniciar", avisos[0])
+        self.assertEqual(state["vida_desistiu_avisada"], 1000)
+        # Mesma rodada de novo, mesmo incidente: nao avisa outra vez.
+        (tratado, verdict), avisos, state = self._cuidar(card, state)
+        self.assertTrue(tratado)
+        self.assertEqual(avisos, [])
+        self.assertIn("ja avisado", verdict)
+        # Outro incidente (outro `em`): avisa de novo.
+        (_t, _v), avisos, state = self._cuidar({"status": "resumable", "vida": _vida("desistiu", em=2000)}, state)
+        self.assertEqual(len(avisos), 1)
+        self.assertEqual(state["vida_desistiu_avisada"], 2000)
+
+    def test_aviso_que_nao_saiu_nao_marca_o_incidente(self):
+        (tratado, verdict), avisos, state = self._cuidar({"vida": _vida("desistiu")}, avisa=False)
+        self.assertTrue(tratado)
+        self.assertIn("NAO saiu", verdict)
+        self.assertNotIn("vida_desistiu_avisada", state)
+
+    def test_auto_recovery_off_no_runner_tem_aviso_proprio(self):
+        (_t, _v), avisos, _s = self._cuidar({"vida": _vida("desistiu", tentativas=0)})
+        self.assertIn("auto-recovery esta desligado", avisos[0])
+
+    def test_causa_e_lista_fechada_texto_de_fora_nao_vai_para_o_aviso(self):
+        card = {"vida": dict(_vida("desistiu"), causa="mcp__segredo__x")}
+        (_t, _v), avisos, _s = self._cuidar(card)
+        self.assertNotIn("segredo", avisos[0])
+
+    def test_vida_null_ou_card_ausente_segue_e_limpa_o_incidente(self):
+        for card in ({"status": "idle", "vida": None}, {"status": "idle"}):
+            (tratado, verdict), avisos, state = self._cuidar(card, {"vida_desistiu_avisada": 1000})
+            self.assertFalse(tratado)
+            self.assertEqual(avisos, [])
+            self.assertNotIn("vida_desistiu_avisada", state)
+        # Sem o card (cofre trancado, runner fora) o incidente fica como esta.
+        (tratado, _v), _a, state = self._cuidar(None, {"vida_desistiu_avisada": 1000})
+        self.assertFalse(tratado)
+        self.assertEqual(state["vida_desistiu_avisada"], 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

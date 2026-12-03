@@ -45,6 +45,12 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      (campo proprio do state, nao o saude_avisado) e grava saude.json com so_observou. Vale com
      auto-recovery=off. So no Claude, com o transcript medido e mudo (Codex ou sem medicao nao avisa). So no mundo bunker.
 
+  5) VIDA DO RUNNER (a sessao principal que cai ou congela): o proprio runner reinicia sozinho, com
+     limite e espera crescente (runner/src/sessao/vida.ts) e publica `vida` no card. Com situacao
+     esperando/reiniciando/congelado este vigia NAO reinicia nesta rodada (dois reinicios em cima do mesmo
+     PTY derrubariam a retomada). Com `desistiu` tambem nao reinicia, e avisa o dono UMA vez por incidente
+     (campo proprio do state: vida_desistiu_avisada). So no mundo bunker.
+
   ONDE O RESTART ACONTECE: no mundo bunker (card do Bunker ou runner proprio, que e o caso
   da jaula) o restart e por HTTP (_lib/reinicio.py: parar + /resume), e nao systemctl. O
   watchdog da jaula roda como usuario comum e cada `systemctl restart` falhava (119 vezes
@@ -459,6 +465,48 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     return True, "fila parada, so observei (aviso NAO saiu, tento de novo na proxima rodada)", diag
 
 
+# Lista fechada: o card do runner e texto de fora, e a causa so entra no aviso por aqui.
+_VIDA_CAUSAS = {"caiu": "caiu", "congelado": "congelou", "nao_abriu": "nao abriu"}
+_VIDA_CUIDANDO = ("esperando", "reiniciando", "congelado")
+
+
+def cuidar_da_vida(card, ctx):
+    """O runner cuida da propria sessao (queda, congelamento): devolve (tratado, veredito).
+
+    esperando/reiniciando/congelado: o runner esta reiniciando sozinho, nao reiniciamos nesta rodada.
+    desistiu: nao reiniciamos (o runner ja esgotou as tentativas, ou o auto-recovery esta desligado) e
+    avisamos o dono uma vez por incidente. O incidente e o `em` da vida publicada; o campo
+    vida_desistiu_avisada so e gravado se o aviso CHEGOU, e sai quando a vida deixa de ser `desistiu`."""
+    state, state_path = ctx["state"], ctx["state_path"]
+    vida = card.get("vida") if isinstance(card, dict) else None
+    situacao = vida.get("situacao") if isinstance(vida, dict) else None
+    if situacao in _VIDA_CUIDANDO:
+        return True, f"o runner esta cuidando da sessao ({situacao}), nao reiniciei"
+    if situacao != "desistiu":
+        if card and state.pop("vida_desistiu_avisada", None) is not None:
+            save_state(state_path, state)
+        return False, ""
+    incidente = int(vida.get("em") or 0)
+    if state.get("vida_desistiu_avisada") == incidente:
+        return True, "o runner desistiu de reiniciar a sessao, so observei (dono ja avisado)"
+    causa = _VIDA_CAUSAS.get(vida.get("causa"), "parou")
+    try:
+        tentativas = int(vida.get("tentativas") or 0)
+    except (TypeError, ValueError):
+        tentativas = 0
+    if tentativas == 0:
+        resumo = (f"a sessao do agente {causa} e o auto-recovery esta desligado "
+                  f"(DGCLAW_AUTO_RECOVERY=off), entao o runner nao reiniciou")
+    else:
+        resumo = f"a sessao do agente {causa} e o runner desistiu depois de {tentativas} tentativas de reiniciar"
+    if notify_owner(f"⚠️ Watchdog DG Claw: {resumo}. Nao reiniciei por conta propria. "
+                    f"Para voltar, use o botao Reiniciar do painel."):
+        state["vida_desistiu_avisada"] = incidente
+        save_state(state_path, state)
+        return True, "o runner desistiu de reiniciar a sessao, so observei e avisei o dono"
+    return True, "o runner desistiu de reiniciar a sessao, so observei (aviso NAO saiu, tento de novo na proxima rodada)"
+
+
 def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     """Avisa o dono so uma vez por incidente. A chave so e gravada se o aviso CHEGOU:
     aviso que falhou e tentado de novo na proxima rodada, em vez de dar por avisado.
@@ -652,6 +700,11 @@ def rodada() -> str:
     if diag.get("estado") == "ativo" and state.get("saude_avisado"):
         state.pop("saude_avisado", None)  # voltou ao normal: o proximo incidente avisa de novo
         save_state(state_path, state)
+    if inject.resolve_mode() == "bunker":
+        tratado_vida, verdict_vida = cuidar_da_vida(inject._bunker_estado(), ctx)
+        if tratado_vida:
+            log(f"vida do runner -> {verdict_vida}")
+            return verdict_vida
     tratado, verdict = cuidar_da_saude(diag, ctx)
     gravar_saude(logs_dir, diag, verdict or "nenhuma (seguiu para as checagens de vida)", now)
     if tratado:

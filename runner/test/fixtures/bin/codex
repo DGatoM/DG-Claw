@@ -186,5 +186,9 @@ function lerStdin() {
     desenharCaixa();
   });
   process.on("SIGTERM", () => process.exit(0));
+  // SIGUSR2: sai com código 3, como um CLI que cai (a queda por código dos testes de vida).
+  process.on("SIGUSR2", () => process.exit(3));
+  // FAKE_REDESENHA_NO_RESIZE=1: redesenha a caixa ao ser redimensionado, mesmo no meio de um turno longo e mudo (a sonda do runner).
+  if (process.env.FAKE_REDESENHA_NO_RESIZE) process.on("SIGWINCH", () => desenharCaixa());
   setInterval(() => {}, 1000);
 })();

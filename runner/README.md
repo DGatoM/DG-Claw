@@ -432,6 +432,47 @@ Quatro coisas que não podem ser trocadas por engano:
 - **O `text` é uma linha só** (`leia <caminho do poke> e execute`). O conteúdo
   pesado fica no arquivo, que a persona lê com a própria ferramenta.
 
+## Vida da sessão principal: queda, congelamento e retomada
+
+`runner/src/sessao/vida.ts`, ligado por `ligarVida(gerente.principal)` no `index.ts` antes do primeiro `subir`. Vale para os dois
+motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A paralela não tem vida. O estado sai em
+`estado.vida` (no `GET /api/agents/:id` e no WebSocket): `null` quando está tudo normal, ou
+`{ situacao, causa, codigo, sinal, tentativas, maximo: 3, proximaEm, em }`.
+
+| Campo | Valores |
+| --- | --- |
+| `situacao` | `esperando` (reinício agendado para `proximaEm`), `reiniciando`, `congelado` (provado, encerrando o PTY), `desistiu` |
+| `causa` | `caiu`, `congelado`, `nao_abriu` (o `pty.spawn` falhou) |
+| `codigo`, `sinal` | como o PTY saiu; o node-pty entrega morte por sinal com código 0, e o `aoSair` acrescenta ` sinal=N` ao `statusReason` (`runner:pty-saiu codigo=0 sinal=9`) |
+| `tentativas` | o número da tentativa em curso (1 a 3) em `esperando` e `reiniciando`; em `desistiu`, quantas foram feitas (0 com `DGCLAW_AUTO_RECOVERY=off`) |
+
+- **Queda.** Status `resumable` ou `stopped` com `runner:pty-saiu` e (código diferente de 0 ou sinal), ou `errored` com
+  `runner:spawn-falhou`. Código 0 sem sinal (a pessoa digitou `/exit`) não reinicia. Esperas de 5 s, 30 s e 120 s; no máximo 3 em
+  30 min; depois `desistiu`, sem mais tentativas até um reinício manual (a sessão voltar a `spawning` sem ter sido o runner).
+  No disparo confere que não há PTY e que a `geracao` é a de quando agendou (parar, remover, reviver e login cancelam). Reinicia
+  com `subir("retomar")`.
+- **Congelado.** Silêncio não prova nada (um `sleep 45` deixa zero byte). Só com `working`, 5 min sem nenhum byte do PTY, sem
+  compactação, sem o PTY pausado pelo emulador, sem login expirado e com o laço do próprio runner em dia, sai uma sonda: o PTY é
+  redimensionado (colunas + 1 e de volta, sempre restaurando o tamanho). Um TUI vivo redesenha, mesmo no meio de uma ferramenta
+  longa; qualquer byte zera a contagem. 4 sondas seguidas sem byte, espaçadas por 30 s, valem como congelado: `pararEEsperar` e
+  `subir("retomar")`, dentro do mesmo limite. Pergunta, permissão, `idle` e `errored` nunca são sondados, e o tempo de
+  trabalho nunca reinicia.
+- **Turno aberto.** `<pasta de estado>/vida.json`, 0600, gravação atômica, só ids e instantes (nunca texto de mensagem):
+  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso }`. Marca ao entrar em `working` ou `waiting_input`;
+  limpa em `idle` e em toda parada pedida (`runner:parado ...`, exceto a do congelado). Os limites sobrevivem a um reinício do runner.
+  Morte abrupta (SIGKILL, OOM, queda de energia) deixa o arquivo, e no boot seguinte, com o mesmo `sessionId`, o recado sai.
+  O SIGTERM (parada limpa do serviço) limpa o turno: não é queda.
+- **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
+  depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
+  voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
+- **`DGCLAW_AUTO_RECOVERY=off`** (no ambiente ou numa linha de `<cwd>/.dgclaw/config.sh`, lida sem executar): não reinicia, só
+  publica `desistiu`.
+- **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
+  reinicia e avisa o dono uma vez por incidente.
+
+Testes: `runner/src/vida.test.ts` (Claude e Codex falsos; `FAKE_REDESENHA_NO_RESIZE=1` faz o falso redesenhar ao ser
+redimensionado, e `SIGUSR2` o faz sair com código 3).
+
 ## Armadilhas já pagas
 
 - **`--resume` de uma sessão sem transcript no disco sai com código 1 em ~2s.**

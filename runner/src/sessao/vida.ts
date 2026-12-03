@@ -1,0 +1,625 @@
+// A vida da sessão principal: queda, congelamento e retomada do trabalho.
+//
+// Quando o PTY da principal cai ou congela de verdade, o runner reinicia sozinho (limite e espera
+// crescente), retoma a MESMA conversa (`subir("retomar")`) e, se havia trabalho no meio, deixa um recado
+// curto na fila para o agente conferir o que fazia antes de seguir.
+//
+// Três regras que moldam tudo aqui:
+//   - Silêncio não prova nada. Um `sleep 45` deixa o PTY sem um byte com o agente trabalhando. A prova de
+//     congelamento é a SONDA: redimensionar o PTY (colunas + 1 e de volta) faz um TUI vivo redesenhar, mesmo
+//     no meio de uma ferramenta longa. Congelado não responde nada.
+//   - Quem mandou parar não quer que continue. Toda parada pedida limpa o turno aberto.
+//   - Texto de mensagem nunca é gravado aqui: o arquivo de vida guarda só ids e instantes.
+import fs from "node:fs";
+import path from "node:path";
+import type { Sessao } from "../sessao.js";
+import { log } from "../logger.js";
+import type { VidaDoAgente } from "../tipos.js";
+
+export const MAXIMO_DE_REINICIOS = 3;
+export const JANELA_DA_VIDA_MS = 30 * 60_000;
+export const ESPERAS_DA_VIDA_MS = [5_000, 30_000, 120_000];
+export const MAXIMO_DE_RETOMADAS = 2;
+/** Há quanto tempo sem NENHUM byte do PTY (com o agente em working) a primeira sonda sai. */
+export const SILENCIO_ANTES_DA_SONDA_MS = 5 * 60_000;
+/** Cada sonda espera este tempo por um byte; sem byte, vale como "sem resposta". */
+export const ESPACO_ENTRE_SONDAS_MS = 30_000;
+export const SONDAS_SEM_BYTE_PARA_CONGELAR = 4;
+export const INTERVALO_DA_VIDA_MS = 5_000;
+/** Se o laço do próprio runner chegou com mais que isto de atraso, a máquina é que parou: nada de sonda nem contagem. */
+export const ATRASO_MAXIMO_DO_LACO_MS = 5_000;
+export const RESTAURA_TAMANHO_APOS_MS = 150;
+export const PRAZO_PARADA_DO_CONGELADO_MS = 5_000;
+
+const MOTIVO_CONGELADO = "vida: sessão congelada";
+const RECADO = 'recado="retomada"';
+
+export interface OpcoesDaVida {
+  /** Relógio (ms). Padrão: Date.now. */
+  agora?: () => number;
+  esperasMs?: number[];
+  janelaMs?: number;
+  intervaloMs?: number;
+  silencioMs?: number;
+  espacoSondasMs?: number;
+  sondasParaCongelar?: number;
+  atrasoMaximoMs?: number;
+  restauraTamanhoMs?: number;
+  prazoParadaMs?: number;
+  /** Onde o arquivo de vida fica. Padrão: `vida.json` ao lado do arquivo de estado da sessão. */
+  arquivo?: string;
+}
+
+export interface VidaLigada {
+  /** Uma passada do laço (o setInterval chama; os testes chamam à mão com relógio controlado). */
+  tick(): void;
+  /** Para o laço, o timer de reinício e a escuta do estado. Não mexe no arquivo. */
+  desligar(): void;
+  /** Parada limpa do serviço (SIGTERM): apaga o turno aberto e desliga. */
+  aoDesligarOServico(): void;
+  /** Quantas sondas (redimensionamentos) já saíram nesta vida. */
+  readonly sondas: number;
+}
+
+/** O que o arquivo de vida guarda. Um turno está aberto quando `sessionId` não é null. */
+export interface DadosDaVida {
+  sessionId: string | null;
+  em: number | null;
+  esperandoPessoa: boolean;
+  reinicios: number[];
+  retomadas: number[];
+  retomadaEmCurso: boolean;
+}
+
+const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false };
+
+/** O recado que o agente recebe depois da retomada: uma linha, sem texto de ninguém. */
+export function recadoDeRetomada(esperandoPessoa: boolean): string {
+  const base =
+    "Sua sessão caiu ou travou no meio de um trabalho e o sistema reiniciou. Confira no histórico o que você estava fazendo. " +
+    "ANTES de repetir qualquer ação com efeito fora (mensagem, e-mail, pagamento, publicação, apagar, atualizar ou reiniciar serviço), " +
+    "confira se ela já aconteceu e, na dúvida, pergunte. Se a pessoa escreveu algo depois, vale o mais novo. " +
+    "Avise o dono em uma frase, no canal onde ele pediu o trabalho e nunca a terceiros, que travou, voltou e vai seguir. Depois continue.";
+  const espera = esperandoPessoa
+    ? " Você esperava uma decisão da pessoa: refaça a pergunta a ela e não decida por ela."
+    : "";
+  return `<plataforma ${RECADO}>${base}${espera}</plataforma>`;
+}
+
+function lerDados(arquivo: string, area: string): DadosDaVida {
+  let bruto: string;
+  try {
+    bruto = fs.readFileSync(arquivo, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      log.aviso(area, `não consegui ler ${arquivo} (${err instanceof Error ? err.message : err}); começo sem turno aberto e sem histórico de reinícios`);
+    }
+    return { ...VAZIO, reinicios: [], retomadas: [] };
+  }
+  try {
+    const j = JSON.parse(bruto) as Partial<DadosDaVida>;
+    const nums = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : []);
+    return {
+      sessionId: typeof j.sessionId === "string" && j.sessionId !== "" ? j.sessionId : null,
+      em: typeof j.em === "number" ? j.em : null,
+      esperandoPessoa: j.esperandoPessoa === true,
+      reinicios: nums(j.reinicios),
+      retomadas: nums(j.retomadas),
+      retomadaEmCurso: j.retomadaEmCurso === true,
+    };
+  } catch (err) {
+    log.aviso(area, `${arquivo} não é um JSON válido (${err instanceof Error ? err.message : err}); começo sem turno aberto e sem histórico de reinícios`);
+    return { ...VAZIO, reinicios: [], retomadas: [] };
+  }
+}
+
+function gravarDados(arquivo: string, dados: DadosDaVida, area: string): void {
+  try {
+    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+    const tmp = `${arquivo}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(dados) + "\n", { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, arquivo);
+  } catch (err) {
+    log.erro(
+      area,
+      `não consegui gravar ${arquivo}: ${err instanceof Error ? err.message : err}`,
+      "conferir espaço em disco e permissão da pasta de estado do runner; sem o arquivo, o limite de reinícios e a retomada não sobrevivem a um reinício do runner",
+    );
+  }
+}
+
+/** Lê DGCLAW_AUTO_RECOVERY do ambiente e da linha do config.sh da casa, sem executar nada. "off" em qualquer um desliga. */
+export function autoRecoveryDesligado(cwd: string, area: string): boolean {
+  if ((process.env.DGCLAW_AUTO_RECOVERY ?? "").trim().toLowerCase() === "off") return true;
+  const arquivo = path.join(cwd, ".dgclaw", "config.sh");
+  let texto: string;
+  try {
+    const fd = fs.openSync(arquivo, "r");
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      texto = buf.subarray(0, n).toString("utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      log.aviso(area, `não consegui ler ${arquivo} (${err instanceof Error ? err.message : err}); DGCLAW_AUTO_RECOVERY fica como o ambiente diz`);
+    }
+    return false;
+  }
+  // Como no shell, a última atribuição vale.
+  let valor = "";
+  for (const linha of texto.split("\n")) {
+    const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;]*))/);
+    if (m) valor = m[1] ?? m[2] ?? m[3] ?? "";
+  }
+  return valor.trim().toLowerCase() === "off";
+}
+
+/** Liga a vida na sessão principal. Chamar antes do primeiro subir(). */
+export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
+  const agora = opcoes.agora ?? (() => Date.now());
+  const esperas = opcoes.esperasMs ?? ESPERAS_DA_VIDA_MS;
+  const janelaMs = opcoes.janelaMs ?? JANELA_DA_VIDA_MS;
+  const intervaloMs = opcoes.intervaloMs ?? INTERVALO_DA_VIDA_MS;
+  const silencioMs = opcoes.silencioMs ?? SILENCIO_ANTES_DA_SONDA_MS;
+  const espacoMs = opcoes.espacoSondasMs ?? ESPACO_ENTRE_SONDAS_MS;
+  const sondasMax = opcoes.sondasParaCongelar ?? SONDAS_SEM_BYTE_PARA_CONGELAR;
+  const atrasoMaxMs = opcoes.atrasoMaximoMs ?? ATRASO_MAXIMO_DO_LACO_MS;
+  const restauraMs = opcoes.restauraTamanhoMs ?? RESTAURA_TAMANHO_APOS_MS;
+  const prazoParadaMs = opcoes.prazoParadaMs ?? PRAZO_PARADA_DO_CONGELADO_MS;
+  const arquivo = opcoes.arquivo ?? path.join(path.dirname(s.arquivoDeEstado), "vida.json");
+  const area = s.a("vida");
+
+  let dados = lerDados(arquivo, area);
+  const gravar = (): void => gravarDados(arquivo, dados, area);
+  const atualizar = (parcial: Partial<DadosDaVida>): void => {
+    const novo = { ...dados, ...parcial };
+    if (JSON.stringify(novo) === JSON.stringify(dados)) return;
+    dados = novo;
+    gravar();
+  };
+  const podar = (): void => {
+    const corte = agora() - janelaMs;
+    const reinicios = dados.reinicios.filter((t) => t > corte);
+    const retomadas = dados.retomadas.filter((t) => t > corte);
+    atualizar({ reinicios, retomadas });
+  };
+  const limparTurno = (): void => atualizar({ sessionId: null, em: null, esperandoPessoa: false, retomadaEmCurso: false });
+
+  /** O turno que, ao subir de novo, vai gerar o recado de retomada (decidido na queda ou no boot). */
+  let pendente: { sessionId: string; esperandoPessoa: boolean } | null = null;
+  /** O recado entrou na fila e ainda não virou turno (item na fila ou em voo). */
+  let retomadaNaFila = false;
+  let agendado: { geracao: number; causa: VidaDoAgente["causa"]; codigo: number | null; sinal: number | null; tentativa: number } | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  let nossoSubir = false;
+  let congelando = false;
+  let statusVisto: string | null = null;
+  let chaveVista: string | null = null;
+  let totalDeSondas = 0;
+  let desligada = false;
+
+  // Estado da sonda.
+  let sonda: { em: number; saidaAntes: number; proc: unknown } | null = null;
+  let semByte = 0;
+  let ultimoTick: number | null = null;
+  let silencioBase = 0;
+
+  const vidaAtual = (): VidaDoAgente | null => s.estado.vida ?? null;
+  const publicar = (v: VidaDoAgente | null): void => {
+    if (v === null && vidaAtual() === null) return;
+    s.mudar({ vida: v });
+  };
+  const nova = (situacao: VidaDoAgente["situacao"], causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, tentativas: number, proximaEm: number | null): VidaDoAgente =>
+    ({ situacao, causa, codigo, sinal, tentativas, maximo: MAXIMO_DE_REINICIOS, proximaEm, em: agora() });
+
+  const cancelarTimer = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    agendado = null;
+  };
+
+  const retomadasNaJanela = (): number => {
+    podar();
+    return dados.retomadas.length;
+  };
+
+  const reiniciosNaJanela = (): number => {
+    podar();
+    return dados.reinicios.length;
+  };
+
+  const desistir = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, feitos: number, porque: string): void => {
+    cancelarTimer();
+    log.erro(
+      area,
+      `${porque}: a sessão de ${s.slug} não volta sozinha (causa=${causa}, tentativas=${feitos})`,
+      `reiniciar o agente pelo painel (POST /api/agents/${s.id}/reiniciar); a conversa continua no disco. ` +
+        "Se quiser que o runner volte a tentar sozinho, ver DGCLAW_AUTO_RECOVERY",
+    );
+    publicar(nova("desistiu", causa, codigo, sinal, feitos, null));
+  };
+
+  const temRecadoDeRetomada = (incluirRetidos: boolean): boolean => {
+    const textos: string[] = [];
+    for (const i of s.filaQuandoIdle) textos.push(i.texto);
+    if (s.itemEmVoo) textos.push(s.itemEmVoo.texto);
+    for (const e of s.semRecibo) textos.push(e.item.texto);
+    if (s.barraPendente) textos.push(s.barraPendente.item.texto);
+    if (incluirRetidos) for (const i of s.retidos) textos.push(i.texto);
+    return textos.some((t) => t.includes(RECADO));
+  };
+
+  /** Decide, na queda ou no congelamento, se haverá recado de retomada quando a sessão voltar a ficar ociosa. */
+  const decidirPendente = (): void => {
+    if (!dados.sessionId) {
+      pendente = null;
+      return;
+    }
+    if (dados.retomadaEmCurso) {
+      // A retomada anterior foi interrompida por esta queda: reinicia, mas não reinjeta (evita o laço de veneno).
+      log.aviso(area, "a retomada anterior foi interrompida por esta queda; reinicio a sessão mas não deixo outro recado");
+      limparTurno();
+      pendente = null;
+      return;
+    }
+    pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
+  };
+
+  const subirPorNos = async (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, tentativa: number): Promise<void> => {
+    publicar(nova("reiniciando", causa, codigo, sinal, tentativa, null));
+    nossoSubir = true;
+    try {
+      await s.subir("retomar");
+    } catch (err) {
+      log.erro(
+        area,
+        `o reinício automático de ${s.slug} falhou: ${err instanceof Error ? err.message : err}`,
+        `conferir o executável ${s.motor.binario} e a casa do agente; o runner tenta de novo se ainda houver tentativas`,
+      );
+      nossoSubir = false;
+      aoFalhaDeSubida();
+    } finally {
+      nossoSubir = false;
+    }
+  };
+
+  const agendar = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, feitos: number): void => {
+    cancelarTimer();
+    const espera = esperas[Math.min(feitos, esperas.length - 1)] ?? 0;
+    const alvo = { geracao: s.geracao, causa, codigo, sinal, tentativa: feitos + 1 };
+    agendado = alvo;
+    log.info(
+      area,
+      `a sessão de ${s.slug} caiu (causa=${causa}${codigo !== null ? `, código=${codigo}` : ""}${sinal ? `, sinal=${sinal}` : ""}); ` +
+        `reinício ${alvo.tentativa} de ${MAXIMO_DE_REINICIOS} em ${Math.round(espera / 1000)}s, retomando a mesma conversa`,
+    );
+    publicar(nova("esperando", causa, codigo, sinal, alvo.tentativa, agora() + espera));
+    timer = setTimeout(() => {
+      timer = null;
+      const a = agendado;
+      agendado = null;
+      if (!a || desligada) return;
+      if (s.proc !== null || s.geracao !== a.geracao || s.estado.status === "spawning") {
+        log.info(area, "o reinício agendado foi cancelado: alguém parou, reiniciou ou já subiu a sessão antes do prazo");
+        if (vidaAtual()?.situacao === "esperando") publicar(null);
+        return;
+      }
+      atualizar({ reinicios: [...dados.reinicios, agora()] });
+      void subirPorNos(a.causa, a.codigo, a.sinal, a.tentativa);
+    }, espera);
+    timer.unref();
+  };
+
+  function aoFalhaDeSubida(): void {
+    const feitos = reiniciosNaJanela();
+    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("nao_abriu", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
+    if (feitos >= MAXIMO_DE_REINICIOS) return desistir("nao_abriu", null, null, feitos, "o limite de reinícios foi atingido");
+    agendar("nao_abriu", null, null, feitos);
+  }
+
+  /** Queda ou falha de spawn: decide entre agendar o reinício e desistir. */
+  const aoQueda = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null): void => {
+    if (vidaAtual()?.situacao === "desistiu") return;
+    decidirPendente();
+    if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(causa, codigo, sinal, 0, "DGCLAW_AUTO_RECOVERY=off");
+    const feitos = reiniciosNaJanela();
+    if (feitos >= MAXIMO_DE_REINICIOS) return desistir(causa, codigo, sinal, feitos, "o limite de reinícios na janela foi atingido");
+    agendar(causa, codigo, sinal, feitos);
+  };
+
+  /** Parada pedida (botão, API, login, SIGTERM, /exit): quem pediu não quer que continue. */
+  const aoParadaPedida = (): void => {
+    cancelarTimer();
+    pendente = null;
+    retomadaNaFila = false;
+    limparTurno();
+    const v = vidaAtual();
+    if (v) {
+      if (v.situacao === "desistiu") atualizar({ reinicios: [] });
+      publicar(null);
+    }
+  };
+
+  /** A sessão voltou a spawning sem ter sido nós: reinício manual. Descarta o que a vida tinha em andamento. */
+  const aoSpawningDeFora = (): void => {
+    const v = vidaAtual();
+    if (!v) return;
+    cancelarTimer();
+    pendente = null;
+    limparTurno();
+    if (v.situacao === "desistiu") atualizar({ reinicios: [] });
+    publicar(null);
+  };
+
+  const abrirTurno = (esperandoPessoa: boolean): void => {
+    const sid = s.estado.sessionId;
+    if (!sid) return;
+    if (dados.sessionId === sid) {
+      if (dados.esperandoPessoa !== esperandoPessoa) atualizar({ esperandoPessoa });
+      return;
+    }
+    atualizar({ sessionId: sid, em: agora(), esperandoPessoa, retomadaEmCurso: false });
+  };
+
+  const tentarInjetar = (): void => {
+    const p = pendente;
+    pendente = null;
+    if (!p) {
+      limparTurno();
+      return;
+    }
+    let motivo: string | null = null;
+    if (s.estado.sessionId !== p.sessionId) motivo = "a conversa é outra (sessionId diferente)";
+    else if (dados.sessionId !== p.sessionId) motivo = "o turno já foi encerrado";
+    else if (temRecadoDeRetomada(true)) motivo = "já há um recado de retomada na fila, em voo ou retido";
+    else if (retomadasNaJanela() >= MAXIMO_DE_RETOMADAS) motivo = `já houve ${dados.retomadas.length} retomadas nos últimos ${Math.round(janelaMs / 60_000)} min`;
+    else if (autoRecoveryDesligado(s.config.cwd, area)) motivo = "DGCLAW_AUTO_RECOVERY=off";
+    if (motivo) {
+      log.info(area, `não deixei o recado de retomada: ${motivo}`);
+      limparTurno();
+      return;
+    }
+    const r = s.enfileirarQuandoOcioso(recadoDeRetomada(p.esperandoPessoa));
+    if (r !== "enfileirado") {
+      log.erro(
+        area,
+        `o recado de retomada não entrou na fila (${r})`,
+        "conferir espaço em disco e permissão da pasta de estado do runner; o agente voltou, mas sem o recado: confira com a pessoa o que ele estava fazendo",
+      );
+      limparTurno();
+      return;
+    }
+    log.info(area, `recado de retomada na fila${p.esperandoPessoa ? " (o agente esperava uma decisão da pessoa)" : ""}`);
+    retomadaNaFila = true;
+    atualizar({ retomadas: [...dados.retomadas, agora()], retomadaEmCurso: true });
+  };
+
+  const aoOcioso = (): void => {
+    if (pendente) return tentarInjetar();
+    // O recado ainda espera na fila (por exemplo atrás de uma mensagem da pessoa): o turno e a marca dele ficam.
+    if (dados.retomadaEmCurso && retomadaNaFila) return;
+    limparTurno();
+  };
+
+  const rodandoDeNovo = (): void => {
+    if (vidaAtual()?.situacao === "reiniciando") publicar(null);
+  };
+
+  const aoEstado = (): void => {
+    if (desligada) return;
+    const st = s.estado.status;
+    const razao = s.estado.statusReason ?? "";
+    const chave = `${st}|${razao}|${s.estado.sessionId ?? ""}`;
+    const mudouStatus = st !== statusVisto;
+    statusVisto = st;
+    if (chave === chaveVista) return;
+    chaveVista = chave;
+
+    // O recado saiu da fila e virou turno: a partir daqui o turno aberto é o dele.
+    if (retomadaNaFila && !temRecadoDeRetomada(false)) retomadaNaFila = false;
+
+    switch (st) {
+      case "spawning":
+        if (mudouStatus && !nossoSubir) aoSpawningDeFora();
+        break;
+      case "working":
+        abrirTurno(false);
+        rodandoDeNovo();
+        break;
+      case "waiting_input":
+        abrirTurno(true);
+        rodandoDeNovo();
+        break;
+      case "idle":
+      case "completed":
+        if (mudouStatus) aoOcioso();
+        rodandoDeNovo();
+        break;
+      case "resumable":
+      case "stopped": {
+        if (razao.startsWith("runner:pty-saiu")) {
+          const cod = razao.match(/codigo=(-?\d+)/);
+          const sig = razao.match(/sinal=(\d+)/);
+          const codigo = cod ? Number(cod[1]) : null;
+          const sinal = sig ? Number(sig[1]) : null;
+          if (codigo === 0 && !sinal) {
+            // A pessoa digitou /exit: não é queda.
+            aoParadaPedida();
+          } else {
+            aoQueda("caiu", codigo, sinal);
+          }
+        } else if (razao.startsWith("runner:parado") && razao !== `runner:parado ${MOTIVO_CONGELADO}`) {
+          aoParadaPedida();
+        }
+        break;
+      }
+      case "errored":
+        if (razao === "runner:spawn-falhou") aoQueda("nao_abriu", null, null);
+        break;
+    }
+  };
+
+  // --- congelado -------------------------------------------------------------
+
+  const zerarSonda = (): void => {
+    sonda = null;
+    semByte = 0;
+  };
+
+  const elegivelParaSonda = (): boolean => {
+    const p = s.proc;
+    if (!p || nossoSubir || congelando) return false;
+    if (s.estado.status !== "working") return false;
+    if (s.compactando !== null && s.compactando === p) return false;
+    if (s.ptyPausadoPeloEmulador) return false;
+    if (s.loginExpiradoEmMs !== null || s.estado.statusReason === "runner:login-expirado") return false;
+    if (vidaAtual()?.situacao === "desistiu") return false;
+    return true;
+  };
+
+  const enviarSonda = (): boolean => {
+    const p = s.proc;
+    if (!p) return false;
+    const { cols, rows } = p;
+    try {
+      p.resize(cols + 1, rows);
+    } catch (err) {
+      log.aviso(area, `a sonda não conseguiu redimensionar o terminal de ${s.slug}: ${err instanceof Error ? err.message : err}`);
+      return false;
+    }
+    totalDeSondas += 1;
+    // Volta ao tamanho original sempre, mesmo que a sonda seguinte nunca venha.
+    const volta = setTimeout(() => {
+      try {
+        if (s.proc === p) p.resize(cols, rows);
+      } catch (err) {
+        log.aviso(area, `não consegui devolver o terminal de ${s.slug} ao tamanho ${cols}x${rows}: ${err instanceof Error ? err.message : err}`);
+      }
+    }, restauraMs);
+    volta.unref();
+    return true;
+  };
+
+  const tratarCongelado = async (): Promise<void> => {
+    congelando = true;
+    try {
+      zerarSonda();
+      decidirPendente();
+      log.erro(
+        area,
+        `a sessão de ${s.slug} está congelada: ${sondasMax} sondas de redimensionamento seguidas sem nenhum byte de resposta`,
+        "o runner encerra e retoma a mesma conversa; se acontecer de novo, ver os logs do CLI e a memória da máquina",
+      );
+      if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("congelado", null, null, 0, "DGCLAW_AUTO_RECOVERY=off");
+      const feitos = reiniciosNaJanela();
+      if (feitos >= MAXIMO_DE_REINICIOS) return desistir("congelado", null, null, feitos, "o limite de reinícios na janela foi atingido");
+      atualizar({ reinicios: [...dados.reinicios, agora()] });
+      publicar(nova("congelado", "congelado", null, null, feitos + 1, null));
+      const geracao = s.geracao;
+      const morreu = await s.pararEEsperar(MOTIVO_CONGELADO, prazoParadaMs);
+      if (s.geracao !== geracao + 1) {
+        log.info(area, "o reinício do congelado foi cancelado: alguém parou ou reiniciou a sessão no meio");
+        if (vidaAtual()?.situacao === "congelado") publicar(null);
+        return;
+      }
+      if (!morreu) log.erro(area, `o processo congelado de ${s.slug} não morreu nem com SIGKILL`, "conferir com ps e encerrar à mão; o reinício automático vai recusar enquanto ele existir");
+      await subirPorNos("congelado", null, null, feitos + 1);
+    } finally {
+      congelando = false;
+    }
+  };
+
+  const tick = (): void => {
+    if (desligada) return;
+    const t = agora();
+
+    // Reinício agendado que alguém cancelou por baixo dos panos (parar() sem PTY não emite evento).
+    if (agendado && s.geracao !== agendado.geracao) {
+      cancelarTimer();
+      pendente = null;
+      limparTurno();
+      if (vidaAtual()?.situacao === "esperando") publicar(null);
+    }
+    // "reiniciando" sem ninguém subindo e sem PTY: a subida foi cancelada.
+    if (vidaAtual()?.situacao === "reiniciando" && !nossoSubir && !s.proc && s.estado.status !== "spawning") publicar(null);
+
+    const atraso = ultimoTick === null ? 0 : t - ultimoTick - intervaloMs;
+    ultimoTick = t;
+    if (atraso > atrasoMaxMs) {
+      // O laço do runner parou (máquina suspensa, CPU saturada): o silêncio medido não vale.
+      log.aviso(area, `o laço da vida atrasou ${Math.round(atraso / 1000)}s além do intervalo; zerei a contagem de silêncio`);
+      zerarSonda();
+      silencioBase = t;
+      return;
+    }
+    if (!elegivelParaSonda()) {
+      zerarSonda();
+      return;
+    }
+
+    if (sonda && sonda.proc !== s.proc) zerarSonda();
+    if (sonda) {
+      if ((s.ultimaSaidaEm ?? 0) > sonda.saidaAntes) {
+        zerarSonda();
+        return;
+      }
+      if (t - sonda.em < espacoMs) return;
+      semByte += 1;
+      sonda = null;
+      if (semByte >= sondasMax) {
+        void tratarCongelado();
+        return;
+      }
+    } else {
+      const ultimoByte = Math.max(s.ultimaSaidaEm ?? 0, s.spawnEm, silencioBase);
+      if (semByte === 0 && t - ultimoByte < silencioMs) return;
+    }
+    if (enviarSonda()) sonda = { em: t, saidaAntes: s.ultimaSaidaEm ?? 0, proc: s.proc };
+  };
+
+  // --- boot ------------------------------------------------------------------
+
+  // Morte abrupta do runner (SIGKILL, OOM, queda de energia) deixa o turno aberto no arquivo.
+  if (dados.sessionId) {
+    if (dados.retomadaEmCurso) {
+      log.aviso(area, "o runner caiu no meio de uma retomada: sobe a mesma conversa, mas não deixa outro recado");
+      limparTurno();
+    } else if (dados.sessionId === s.estado.sessionId) {
+      pendente = { sessionId: dados.sessionId, esperandoPessoa: dados.esperandoPessoa };
+      log.info(area, "o runner anterior caiu com um trabalho em aberto: vou deixar o recado de retomada quando a sessão ficar ociosa");
+    } else {
+      limparTurno();
+    }
+  }
+  podar();
+
+  s.estado.vida = null;
+  s.on("estado", aoEstado);
+  aoEstado();
+  const laco = setInterval(tick, intervaloMs);
+  laco.unref();
+
+  return {
+    tick,
+    desligar(): void {
+      desligada = true;
+      clearInterval(laco);
+      cancelarTimer();
+      s.off("estado", aoEstado);
+    },
+    aoDesligarOServico(): void {
+      desligada = true;
+      clearInterval(laco);
+      cancelarTimer();
+      s.off("estado", aoEstado);
+      limparTurno();
+    },
+    get sondas(): number {
+      return totalDeSondas;
+    },
+  };
+}

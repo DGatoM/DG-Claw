@@ -1,0 +1,728 @@
+// A vida da sessão principal: queda, congelamento e retomada (sessao/vida.ts), contra o Claude e o Codex falsos.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  abrirServidorDeHooks, dormir, esperarAte, gravarTranscriptDoClaude, lerLinhasJson, logarClaude, logarCodex, prepararAmbiente,
+} from "./apoio-teste.js";
+
+const amb = prepararAmbiente("vida");
+const { Sessao } = await import("./sessao.js");
+const { gravarProvedorJson } = await import("./provedores/escolha.js");
+const { gravarEstado } = await import("./config-runner.js");
+const { ligarVida, recadoDeRetomada, autoRecoveryDesligado } = await import("./sessao/vida.js");
+type OpcoesDaVida = import("./sessao/vida.js").OpcoesDaVida;
+type VidaLigada = import("./sessao/vida.js").VidaLigada;
+
+delete process.env.DGCLAW_AUTO_RECOVERY;
+// O TUI de verdade redesenha ao ser redimensionado, mesmo no meio de uma ferramenta longa e muda: é o que a sonda procura.
+// Quem simula congelamento usa SIGSTOP, que não responde nada.
+process.env.FAKE_REDESENHA_NO_RESIZE = "1";
+
+type Provedor = "claude" | "codex";
+type SessaoT = InstanceType<typeof Sessao>;
+interface Montada {
+  s: SessaoT;
+  id: string;
+  pasta: string;
+  vida: VidaLigada;
+  arquivoVida: string;
+  hook(evento: string, extra?: Record<string, unknown>): { ok: boolean; motivo?: string };
+}
+
+const OPCOES_DE_VIDA: OpcoesDaVida = {
+  esperasMs: [150, 300, 600],
+  intervaloMs: 100,
+  silencioMs: 600,
+  espacoSondasMs: 300,
+  atrasoMaximoMs: 3_000,
+  restauraTamanhoMs: 30,
+  prazoParadaMs: 800,
+};
+
+let n = 0;
+const abertas: Montada[] = [];
+const servidores: Array<{ fechar(): void }> = [];
+
+test.after(() => {
+  for (const m of abertas) {
+    m.vida.desligar();
+    m.s.parar("fim do arquivo de testes");
+  }
+  for (const h of servidores) h.fechar();
+});
+
+async function montar(
+  provedor: Provedor = "claude",
+  opcoesDaVida: OpcoesDaVida = {},
+  extras: { vidaJson?: Record<string, unknown>; sessionId?: string; idFixo?: string; config?: Record<string, unknown> } = {},
+): Promise<Montada> {
+  n += 1;
+  const id = extras.idFixo ?? `vida-${provedor}-${n}`;
+  const pasta = path.join(amb.estado, id);
+  fs.mkdirSync(pasta, { recursive: true });
+  const arquivoVida = path.join(pasta, "vida.json");
+  if (extras.vidaJson) fs.writeFileSync(arquivoVida, JSON.stringify(extras.vidaJson));
+  if (extras.sessionId) gravarEstado({ sessionId: extras.sessionId }, path.join(pasta, "runner-state.json"));
+  if (provedor === "codex") gravarProvedorJson(path.join(pasta, "provedor.json"), { provedor: "codex", auth: "assinatura", modelo: "" } as never);
+  const cwd = path.join(amb.raiz, `casa-${id}`);
+  fs.mkdirSync(cwd, { recursive: true });
+  const ref: { s?: SessaoT } = {};
+  const hooks = await abrirServidorDeHooks(() => ref.s);
+  const cfg = { name: id, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions", ...extras.config, cwd };
+  const s = new Sessao({ id, slug: id, config: cfg as never }, hooks.porta, {
+    arquivoDeEstado: path.join(pasta, "runner-state.json"),
+    pastaDeEstado: pasta,
+  } as never);
+  ref.s = s;
+  servidores.push(hooks);
+  const vida = ligarVida(s, { ...OPCOES_DE_VIDA, ...opcoesDaVida });
+  const m: Montada = {
+    s, id, pasta, vida, arquivoVida,
+    hook: (evento, extra = {}) => s.receberHook({ agentId: s.id, event: evento, nonce: s.nonce ?? undefined, ...extra }),
+  };
+  abertas.push(m);
+  return m;
+}
+
+const encerrar = (m: Montada): void => {
+  m.vida.desligar();
+  m.s.parar("fim do teste");
+};
+
+const entradasDe = (m: Montada, provedor: Provedor = "claude") =>
+  lerLinhasJson(amb.logDosClis).filter((l) =>
+    provedor === "claude"
+      ? l.bin === "claude" && l.modo === "interativo" && l.argv.some((a: string) => a.endsWith(`/${m.id}.settings.json`))
+      : l.bin === "codex" && l.modo === "interativo" && l.argv.some((a: string) => a.includes(`"--agent","${m.id}"`)),
+  );
+const prompts = () => lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").map((l) => String(l.texto));
+const recados = () => prompts().filter((t) => t.includes('recado="retomada"'));
+const pid = (m: Montada): number => m.s.proc!.pid;
+const matar = (m: Montada, sinal: NodeJS.Signals): void => void process.kill(pid(m), sinal);
+const vida = (m: Montada) => m.s.estado.vida ?? null;
+const lerArquivo = (m: Montada): Record<string, any> => JSON.parse(fs.readFileSync(m.arquivoVida, "utf8"));
+
+/** Sobe o Claude falso do zero, espera o idle e grava o transcript (sem ele o runner abre sessão NOVA em vez de retomar). */
+async function subirClaude(opcoesDaVida: OpcoesDaVida = {}, extras = {}): Promise<Montada> {
+  logarClaude(amb);
+  const m = await montar("claude", opcoesDaVida, extras);
+  // O falso lê FAKE_TURN_MS ao nascer: o primeiro spawn aceita turnos que só terminam muito depois (trabalho longo).
+  // Os spawns seguintes (os reinícios) nascem sem a variável e terminam o turno rápido.
+  process.env.FAKE_TURN_MS = "600000";
+  try {
+    await m.s.subir("nova");
+  } finally {
+    delete process.env.FAKE_TURN_MS;
+  }
+  await esperarAte(() => m.s.estado.status === "idle", 8_000, "o Claude falso ficar ocioso");
+  gravarTranscriptDoClaude(m.s.estado.sessionId!);
+  return m;
+}
+
+/** Sobe o Codex falso, faz um turno LONGO (o rollout dá o id da conversa) e devolve com o agente em working. */
+async function subirCodexTrabalhando(opcoesDaVida: OpcoesDaVida = {}): Promise<{ m: Montada; uuid: string }> {
+  logarCodex(amb);
+  const m = await montar("codex", opcoesDaVida);
+  process.env.FAKE_TURN_MS = "600000";
+  try {
+    await m.s.subir("nova");
+    await esperarAte(() => m.s.estado.status === "idle", 8_000, "o Codex falso ficar ocioso");
+    await m.s.digitarEEnviar("tarefa longa do codex");
+    await esperarAte(() => m.s.estado.status === "working" && m.s.estado.sessionId !== null, 8_000, "o turno do Codex abrir");
+  } finally {
+    delete process.env.FAKE_TURN_MS;
+  }
+  return { m, uuid: m.s.estado.sessionId! };
+}
+
+/** Deixa o Claude falso em working por um turno longo de verdade (o primeiro spawn só termina o turno muito depois). */
+async function trabalhar(m: Montada, texto = "tarefa longa"): Promise<void> {
+  await m.s.digitarEEnviar(texto);
+  await esperarAte(() => m.s.estado.status === "working", 8_000, "o turno abrir");
+}
+
+/** O sessionId do turno aberto no arquivo de vida; null sem turno ou sem arquivo (nada mudou desde o boot). */
+const turnoAberto = (m: Montada): string | null => (fs.existsSync(m.arquivoVida) ? lerArquivo(m).sessionId : null);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Texto do recado e leitura do DGCLAW_AUTO_RECOVERY
+// ---------------------------------------------------------------------------------------------------------------------
+
+test("recado de retomada: uma linha, envelope da plataforma, menos de 800 caracteres e sem travessão", () => {
+  for (const esperando of [false, true]) {
+    const t = recadoDeRetomada(esperando);
+    assert.ok(t.length < 800, `tem ${t.length} caracteres`);
+    assert.equal(t.includes("\n"), false);
+    assert.ok(t.startsWith('<plataforma recado="retomada">') && t.endsWith("</plataforma>"));
+    assert.equal(/[—–]/.test(t), false);
+    assert.match(t, /ANTES de repetir qualquer ação com efeito fora/);
+    assert.match(t, /nunca a terceiros/);
+    assert.equal(/esperava uma decisão da pessoa/.test(t), esperando);
+  }
+});
+
+test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última vale), sem executar o arquivo", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-cfg-"));
+  try {
+    fs.mkdirSync(path.join(cwd, ".dgclaw"));
+    const cfg = path.join(cwd, ".dgclaw", "config.sh");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "sem arquivo, ligado");
+    fs.writeFileSync(cfg, "# DGCLAW_AUTO_RECOVERY=off\nOUTRA=1\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "comentário não vale");
+    fs.writeFileSync(cfg, "DGCLAW_AUTO_RECOVERY=off\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true);
+    fs.writeFileSync(cfg, 'export DGCLAW_AUTO_RECOVERY="OFF"\n');
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true);
+    fs.writeFileSync(cfg, "DGCLAW_AUTO_RECOVERY='off'\nDGCLAW_AUTO_RECOVERY=on\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "a última atribuição vale");
+    const marca = path.join(cwd, "executou");
+    fs.writeFileSync(cfg, `touch ${marca}\nDGCLAW_AUTO_RECOVERY=on\n`);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false);
+    assert.equal(fs.existsSync(marca), false, "o arquivo nunca é executado");
+    process.env.DGCLAW_AUTO_RECOVERY = "off";
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o ambiente também vale");
+  } finally {
+    delete process.env.DGCLAW_AUTO_RECOVERY;
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Queda
+// ---------------------------------------------------------------------------------------------------------------------
+
+test("queda por código: reinicia com --resume e o MESMO id, e a vida volta a null", async () => {
+  const m = await subirClaude();
+  const sid = m.s.estado.sessionId!;
+  matar(m, "SIGUSR2");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000, "a vida entrar em esperando");
+  assert.deepEqual({ ...vida(m), em: 0, proximaEm: 0 }, { situacao: "esperando", causa: "caiu", codigo: 3, sinal: null, tentativas: 1, maximo: 3, proximaEm: 0, em: 0 });
+  await esperarAte(() => entradasDe(m).length === 2, 8_000, "o runner reiniciar sozinho");
+  const e = entradasDe(m)[1];
+  assert.deepEqual(e.argv.slice(0, 2), ["--resume", sid]);
+  assert.equal(e.argv.includes("--session-id"), false);
+  await esperarAte(() => m.s.estado.status === "idle", 8_000, "voltar a idle");
+  assert.equal(m.s.estado.sessionId, sid);
+  assert.equal(vida(m), null);
+  assert.equal(m.s.estado.vida, null, "o contrato é null, e não undefined");
+  encerrar(m);
+});
+
+test("queda por sinal (SIGKILL: o node-pty entrega código 0 e o sinal): reinicia com --resume", async () => {
+  const m = await subirClaude();
+  const sid = m.s.estado.sessionId!;
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  assert.match(m.s.estado.statusReason ?? "", /^runner:pty-saiu codigo=0 sinal=9$/);
+  assert.equal(vida(m)?.sinal, 9);
+  assert.equal(vida(m)?.codigo, 0);
+  await esperarAte(() => entradasDe(m).length === 2, 8_000);
+  assert.deepEqual(entradasDe(m)[1].argv.slice(0, 2), ["--resume", sid]);
+  encerrar(m);
+});
+
+test("código 0 sem sinal (a pessoa digitou /exit) não reinicia", async () => {
+  const m = await subirClaude();
+  matar(m, "SIGTERM");
+  await esperarAte(() => m.s.estado.status === "resumable", 5_000);
+  assert.equal(m.s.estado.statusReason, "runner:pty-saiu codigo=0");
+  await dormir(1_200);
+  assert.equal(entradasDe(m).length, 1);
+  assert.equal(vida(m), null);
+  encerrar(m);
+});
+
+test("espera crescente (5/30/120 s em escala de teste), teto de 3 e 'desistiu'; reinício manual zera a conta", async () => {
+  const esperas = [150, 300, 600];
+  const m = await subirClaude({ esperasMs: esperas, janelaMs: 60_000 });
+  for (let k = 1; k <= 3; k++) {
+    await esperarAte(() => m.s.estado.status === "idle" && m.s.proc !== null, 8_000, `idle antes da queda ${k}`);
+    matar(m, "SIGKILL");
+    await esperarAte(() => vida(m)?.situacao === "esperando", 5_000, `a espera da queda ${k}`);
+    const v = vida(m)!;
+    assert.equal(v.tentativas, k);
+    const espera = v.proximaEm! - v.em;
+    assert.ok(espera <= esperas[k - 1] && espera >= esperas[k - 1] - 60, `a espera ${k} foi ${espera}ms, queria ${esperas[k - 1]}`);
+    await esperarAte(() => entradasDe(m).length === k + 1, 8_000, `o reinício ${k}`);
+  }
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000, "desistir na quarta queda");
+  assert.equal(vida(m)?.tentativas, 3);
+  assert.equal(vida(m)?.maximo, 3);
+  assert.equal(vida(m)?.proximaEm, null);
+  await dormir(1_500);
+  assert.equal(entradasDe(m).length, 4, "nenhuma tentativa depois de desistir");
+  assert.equal(vida(m)?.situacao, "desistiu");
+
+  // Reinício manual (a sessão volta a spawning sem ter sido o runner): limpa o 'desistiu' e a conta.
+  await m.s.subir("retomar");
+  assert.equal(vida(m), null);
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  assert.equal(vida(m)?.tentativas, 1, "a conta recomeçou");
+  encerrar(m);
+});
+
+test("o limite de reinícios sobrevive a recriar o objeto (o arquivo de vida guarda os instantes)", async () => {
+  const agora = Date.now();
+  const sid = "11111111-2222-4333-8444-555555555555";
+  gravarTranscriptDoClaude(sid);
+  logarClaude(amb);
+  const m = await montar("claude", {}, { sessionId: sid, vidaJson: { sessionId: null, em: null, esperandoPessoa: false, reinicios: [agora - 3_000, agora - 2_000, agora - 1_000], retomadas: [], retomadaEmCurso: false } });
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000, "desistir de cara");
+  assert.equal(vida(m)?.tentativas, 3);
+  await dormir(800);
+  assert.equal(entradasDe(m).length, 1);
+  encerrar(m);
+});
+
+test("parar() durante a espera cancela o reinício", async () => {
+  const m = await subirClaude({ esperasMs: [1_200, 1_200, 1_200] });
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  m.s.parar("a pessoa mandou parar");
+  await esperarAte(() => vida(m) === null, 3_000, "a vida limpar logo, sem esperar o prazo");
+  await dormir(1_600);
+  assert.equal(entradasDe(m).length, 1, "ninguém reiniciou");
+  encerrar(m);
+});
+
+test("DGCLAW_AUTO_RECOVERY=off: não reinicia, só publica 'desistiu'", async () => {
+  const m = await subirClaude();
+  process.env.DGCLAW_AUTO_RECOVERY = "off";
+  try {
+    matar(m, "SIGKILL");
+    await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000);
+    assert.equal(vida(m)?.causa, "caiu");
+    assert.equal(vida(m)?.tentativas, 0);
+    await dormir(1_000);
+    assert.equal(entradasDe(m).length, 1);
+  } finally {
+    delete process.env.DGCLAW_AUTO_RECOVERY;
+    encerrar(m);
+  }
+});
+
+test("DGCLAW_AUTO_RECOVERY=off na linha do config.sh da casa também desliga", async () => {
+  const m = await subirClaude();
+  fs.mkdirSync(path.join(m.s.config.cwd, ".dgclaw"), { recursive: true });
+  fs.writeFileSync(path.join(m.s.config.cwd, ".dgclaw", "config.sh"), "export DGCLAW_AUTO_RECOVERY=off\n");
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "desistiu", 5_000);
+  await dormir(800);
+  assert.equal(entradasDe(m).length, 1);
+  encerrar(m);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Congelado
+// ---------------------------------------------------------------------------------------------------------------------
+
+test("congelado (SIGSTOP): 4 sondas sem byte, para e retoma a mesma conversa, e deixa UM recado", async () => {
+  const antes = recados().length;
+  {
+    const m = await subirClaude();
+    const sid = m.s.estado.sessionId!;
+    m.hook("UserPromptSubmit");
+    assert.equal(m.s.estado.status, "working");
+    const velho = pid(m);
+    process.kill(velho, "SIGSTOP");
+    await esperarAte(() => vida(m)?.situacao === "congelado" || vida(m)?.situacao === "reiniciando", 12_000, "a sonda provar o congelamento");
+    assert.equal(vida(m)?.causa, "congelado");
+    assert.ok(m.vida.sondas >= 4, `saíram ${m.vida.sondas} sondas`);
+    await esperarAte(() => entradasDe(m).length === 2, 10_000, "o reinício do congelado");
+    assert.deepEqual(entradasDe(m)[1].argv.slice(0, 2), ["--resume", sid]);
+    assert.notEqual(pid(m), velho);
+    await esperarAte(() => recados().length === antes + 1, 20_000, "o recado de retomada chegar ao CLI");
+    await dormir(1_500);
+    assert.equal(recados().length, antes + 1, "uma vez só");
+    assert.equal(vida(m), null);
+    encerrar(m);
+  }
+});
+
+test("a sonda devolve o terminal ao tamanho original", async () => {
+  {
+    const m = await subirClaude();
+    m.hook("UserPromptSubmit");
+    const p = m.s.proc!;
+    const { cols, rows } = p;
+    const chamadas: Array<[number, number]> = [];
+    const original = p.resize.bind(p);
+    p.resize = (c: number, r: number) => { chamadas.push([c, r]); original(c, r); };
+    await esperarAte(() => chamadas.length >= 2, 6_000, "a primeira sonda");
+    await dormir(150);
+    assert.deepEqual(chamadas.slice(0, 2), [[cols + 1, rows], [cols, rows]]);
+    assert.deepEqual([p.cols, p.rows], [cols, rows]);
+    encerrar(m);
+  }
+});
+
+// Cada NÃO travamento: o runner nunca reinicia. O processo é parado com SIGSTOP (o pior caso: nem a sonda seria respondida)
+// quando o teste quer provar que a sonda nem sai; no caso da ferramenta longa e do subagente o falso responde à sonda.
+
+async function provarQueNaoReinicia(m: Montada, ms = 2_800): Promise<void> {
+  const velho = pid(m);
+  await dormir(ms);
+  assert.equal(entradasDe(m).length, 1, "ninguém reiniciou");
+  assert.equal(pid(m), velho);
+  assert.equal(vida(m), null);
+}
+
+test("NÃO é travamento: ferramenta longa e muda que responde à sonda (várias sondas, nenhuma reinício)", async () => {
+  {
+    const m = await subirClaude();
+    await trabalhar(m);
+    await esperarAte(() => m.vida.sondas >= 3, 8_000, "as sondas saírem");
+    await provarQueNaoReinicia(m, 1_500);
+    assert.equal(m.s.estado.status, "working");
+    encerrar(m);
+  }
+});
+
+test("NÃO é travamento: pergunta aberta (waiting_input) nunca é sondada", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("PreToolUse", { toolName: "AskUserQuestion", toolUseId: "t-pergunta" });
+  assert.equal(m.s.estado.status, "waiting_input");
+  assert.equal(m.s.estado.motivo, "pergunta");
+  process.kill(pid(m), "SIGSTOP");
+  await provarQueNaoReinicia(m);
+  assert.equal(m.vida.sondas, 0);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("NÃO é travamento: permissão aberta (waiting_input) nunca é sondada", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("Notification");
+  assert.equal(m.s.estado.status, "waiting_input");
+  assert.equal(m.s.estado.motivo, "permissao");
+  process.kill(pid(m), "SIGSTOP");
+  await provarQueNaoReinicia(m);
+  assert.equal(m.vida.sondas, 0);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("NÃO é travamento: login pendente (sem login, errored) não sonda nem reinicia", async () => {
+  fs.rmSync(path.join(amb.claudeDir, ".credentials.json"), { force: true });
+  const m = await montar("claude");
+  await m.s.subir("nova");
+  assert.equal(m.s.estado.status, "errored");
+  assert.match(m.s.estado.statusReason ?? "", /^runner:sem-/);
+  await dormir(1_500);
+  assert.equal(vida(m), null);
+  assert.equal(m.vida.sondas, 0);
+  assert.equal(entradasDe(m).length, 0);
+  encerrar(m);
+});
+
+test("NÃO é travamento: login expirado (errored, com o PTY ainda de pé) não sonda nem reinicia", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.s.marcarLoginExpirado("teste", null, null);
+  assert.equal(m.s.estado.statusReason, "runner:login-expirado");
+  process.kill(pid(m), "SIGSTOP");
+  await provarQueNaoReinicia(m);
+  assert.equal(m.vida.sondas, 0);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("NÃO é travamento: limite da assinatura (StopFailure rate_limit) vira idle e não é sondado", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("StopFailure", { error: "rate_limit" });
+  assert.equal(m.s.estado.status, "idle");
+  process.kill(pid(m), "SIGSTOP");
+  await provarQueNaoReinicia(m);
+  assert.equal(m.vida.sondas, 0);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("NÃO é travamento: compactação em curso não é sondada", async () => {
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("PreCompact");
+  assert.ok(m.s.compactando !== null);
+  assert.equal(m.s.estado.status, "working");
+  process.kill(pid(m), "SIGSTOP");
+  await provarQueNaoReinicia(m);
+  assert.equal(m.vida.sondas, 0);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+test("NÃO é travamento: subagente ativo e mudo que responde à sonda não reinicia", async () => {
+  {
+    const m = await subirClaude();
+    await trabalhar(m);
+    m.hook("SubagentStart", { subagentId: "sub-1", subagentType: "general-purpose" });
+    assert.equal(m.s.subagentesAtivos.size, 1);
+    await esperarAte(() => m.vida.sondas >= 3, 8_000);
+    await provarQueNaoReinicia(m, 1_200);
+    encerrar(m);
+  }
+});
+
+test("NÃO é travamento: runner atrasado (o laço da vida chegou tarde) zera a contagem e não sonda", async () => {
+  let deslocamento = 0;
+  const m = await subirClaude({ agora: () => Date.now() + deslocamento, intervaloMs: 3_600_000, silencioMs: 1_500 });
+  m.hook("UserPromptSubmit");
+  process.kill(pid(m), "SIGSTOP");
+  m.vida.tick();
+  // A máquina parou por duas horas: o relógio pulou, o PTY não falou por causa disso, e isso não é congelamento.
+  deslocamento += 2 * 60 * 60_000;
+  m.vida.tick();
+  m.vida.tick();
+  assert.equal(m.vida.sondas, 0, "depois do atraso a contagem recomeça: o silêncio de antes não vale");
+  assert.equal(vida(m), null);
+  deslocamento += 2_000; // agora o silêncio medido DEPOIS do atraso passou do limite
+  m.vida.tick();
+  assert.equal(m.vida.sondas, 1);
+  process.kill(pid(m), "SIGCONT");
+  encerrar(m);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Retomada
+// ---------------------------------------------------------------------------------------------------------------------
+
+test("retomada: queda no meio de um trabalho deixa UM recado (uma linha, envelope, menos de 800 caracteres)", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  assert.equal(lerArquivo(m).sessionId, m.s.estado.sessionId, "o turno aberto foi gravado");
+  matar(m, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 20_000, "o recado chegar ao CLI");
+  const t = recados().at(-1)!;
+  assert.ok(t.length < 800 && !t.includes("\n"));
+  assert.equal(t.includes("esperava uma decisão"), false);
+  await dormir(1_500);
+  assert.equal(recados().length, antes + 1, "uma vez só");
+  await esperarAte(() => m.s.estado.status === "idle" && lerArquivo(m).sessionId === null, 20_000, "o turno da retomada terminar e limpar a marca");
+  assert.equal(lerArquivo(m).retomadaEmCurso, false);
+  encerrar(m);
+});
+
+test("retomada: com a pessoa decidindo (waiting_input) o recado manda refazer a pergunta e não decidir", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  m.hook("UserPromptSubmit");
+  m.hook("Notification");
+  assert.equal(lerArquivo(m).esperandoPessoa, true);
+  matar(m, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 20_000);
+  assert.match(recados().at(-1)!, /esperava uma decisão da pessoa: refaça a pergunta a ela e não decida por ela/);
+  encerrar(m);
+});
+
+test("retomada: queda com a sessão ociosa (sem trabalho no meio) reinicia mas NÃO deixa recado", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  assert.equal(turnoAberto(m), null);
+  matar(m, "SIGKILL");
+  await esperarAte(() => entradasDe(m).length === 2, 8_000);
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("retomada: parada pedida (parar) limpa o turno aberto e nada é reinjetado depois", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  m.s.parar("a pessoa mandou parar");
+  assert.equal(lerArquivo(m).sessionId, null);
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("retomada: já há um recado na fila (ou retido) e não deixa outro", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  assert.equal(m.s.enfileirarQuandoOcioso(recadoDeRetomada(false)), "enfileirado");
+  matar(m, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 20_000);
+  await dormir(2_000);
+  assert.equal(recados().length, antes + 1, "só o que já estava na fila");
+  encerrar(m);
+});
+
+test("retomada: a retomada interrompida pela própria queda reinicia mas NÃO reinjeta (sem laço de veneno)", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  // A retomada vai ser digitada, e o falso fica no turno dela por muito tempo.
+  process.env.FAKE_TURN_MS = "600000";
+  try {
+    matar(m, "SIGKILL");
+    await esperarAte(() => recados().length === antes + 1, 20_000, "o primeiro recado");
+    await esperarAte(() => m.s.estado.status === "working" && lerArquivo(m).retomadaEmCurso === true, 8_000, "o turno da retomada");
+  } finally {
+    delete process.env.FAKE_TURN_MS;
+  }
+  matar(m, "SIGKILL");
+  await esperarAte(() => entradasDe(m).length === 3, 10_000, "o segundo reinício");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes + 1, "o segundo reinício não deixou outro recado");
+  encerrar(m);
+});
+
+test("retomada: mais de 2 retomadas em 30 min não deixam outro recado", async () => {
+  const antes = recados().length;
+  const agora = Date.now();
+  const m = await subirClaude({}, { vidaJson: { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [agora - 2_000, agora - 1_000], retomadaEmCurso: false } });
+  await trabalhar(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => entradasDe(m).length === 2, 8_000);
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m);
+});
+
+test("retomada: a fila segue em ordem e cada mensagem sai UMA vez (a já aceita não volta, as da fila não se perdem)", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m, "mensagem-aceita-1");
+  m.s.enfileirarQuandoOcioso("mensagem-da-fila-A");
+  m.s.enfileirarQuandoOcioso("mensagem-da-fila-B");
+  matar(m, "SIGKILL");
+  await esperarAte(() => recados().length === antes + 1, 30_000, "o recado chegar depois das mensagens da fila");
+  await dormir(1_500);
+  const todas = prompts();
+  const conta = (trecho: string) => todas.filter((t) => t.includes(trecho)).length;
+  assert.equal(conta("mensagem-aceita-1"), 1, "a mensagem já aceita não foi reenviada");
+  assert.equal(conta("mensagem-da-fila-A"), 1);
+  assert.equal(conta("mensagem-da-fila-B"), 1);
+  const pos = (trecho: string) => todas.findIndex((t) => t.includes(trecho));
+  assert.ok(pos("mensagem-da-fila-A") < pos("mensagem-da-fila-B"), "na ordem em que entraram");
+  assert.ok(pos("mensagem-da-fila-B") < todas.findIndex((t) => t.includes('recado="retomada"')), "o recado não fura a fila");
+  encerrar(m);
+});
+
+test("o arquivo de vida é 0600, atômico e guarda só ids e instantes (nunca texto de mensagem)", async () => {
+  const m = await subirClaude();
+  await trabalhar(m, "SEGREDO-NO-TEXTO-DA-MENSAGEM");
+  const bruto = fs.readFileSync(m.arquivoVida, "utf8");
+  assert.equal(bruto.includes("SEGREDO-NO-TEXTO-DA-MENSAGEM"), false);
+  assert.equal(fs.statSync(m.arquivoVida).mode & 0o777, 0o600);
+  assert.equal(fs.existsSync(`${m.arquivoVida}.tmp`), false);
+  const d = lerArquivo(m);
+  assert.deepEqual(Object.keys(d).sort(), ["em", "esperandoPessoa", "reinicios", "retomadaEmCurso", "retomadas", "sessionId"]);
+  assert.equal(d.sessionId, m.s.estado.sessionId);
+  assert.equal(typeof d.em, "number");
+  encerrar(m);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Boot do runner: morte abrupta x parada limpa
+// ---------------------------------------------------------------------------------------------------------------------
+
+const SID_BOOT = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+async function bootarComArquivo(vidaJson: Record<string, unknown>, sessionId = SID_BOOT): Promise<Montada> {
+  gravarTranscriptDoClaude(sessionId);
+  logarClaude(amb);
+  const m = await montar("claude", {}, { sessionId, vidaJson });
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000, "o boot ficar ocioso");
+  return m;
+}
+
+test("boot depois de morte abrupta (SIGKILL, OOM): o turno aberto com o mesmo sessionId vira UM recado", async () => {
+  const antes = recados().length;
+  const m = await bootarComArquivo({ sessionId: SID_BOOT, em: Date.now() - 5_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false });
+  assert.deepEqual(entradasDe(m)[0].argv.slice(0, 2), ["--resume", SID_BOOT]);
+  await esperarAte(() => recados().length === antes + 1, 20_000, "o recado do boot");
+  await dormir(1_500);
+  assert.equal(recados().length, antes + 1);
+  encerrar(m);
+});
+
+test("boot: sessionId diferente (a conversa é outra) não deixa recado e limpa a marca", async () => {
+  const antes = recados().length;
+  const m = await bootarComArquivo({ sessionId: "99999999-9999-4999-8999-999999999999", em: Date.now(), esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false });
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  assert.equal(lerArquivo(m).sessionId, null);
+  encerrar(m);
+});
+
+test("boot: se a retomada anterior foi a interrompida, sobe mas não reinjeta", async () => {
+  const antes = recados().length;
+  const m = await bootarComArquivo({ sessionId: SID_BOOT, em: Date.now(), esperandoPessoa: false, reinicios: [], retomadas: [Date.now() - 1_000], retomadaEmCurso: true });
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  assert.equal(lerArquivo(m).retomadaEmCurso, false);
+  encerrar(m);
+});
+
+test("SIGTERM (parada limpa do serviço) apaga o turno aberto: o boot seguinte não é queda e não deixa recado", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const sid = m.s.estado.sessionId!;
+  assert.equal(lerArquivo(m).sessionId, sid);
+  m.vida.aoDesligarOServico(); // é o que o desligar() do index.ts faz antes de pararTodas
+  m.s.parar("sinal SIGTERM");
+  assert.equal(lerArquivo(m).sessionId, null);
+  const m2 = await montar("claude", {}, { idFixo: m.id, sessionId: sid });
+  await m2.s.subir("retomar");
+  await esperarAte(() => m2.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes);
+  encerrar(m2);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Codex
+// ---------------------------------------------------------------------------------------------------------------------
+
+test("Codex: queda por sinal reinicia com 'codex resume <uuid>' e deixa UM recado", async () => {
+  const antes = recados().length;
+  const { m, uuid } = await subirCodexTrabalhando();
+  matar(m, "SIGKILL");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000);
+  assert.equal(vida(m)?.sinal, 9);
+  await esperarAte(() => entradasDe(m, "codex").length === 2, 10_000, "o Codex reabrir");
+  assert.deepEqual(entradasDe(m, "codex")[1].argv.slice(0, 2), ["resume", uuid]);
+  assert.equal(m.s.estado.sessionId, uuid);
+  await esperarAte(() => recados().length === antes + 1, 25_000, "o recado chegar ao Codex");
+  await dormir(1_500);
+  assert.equal(recados().length, antes + 1);
+  encerrar(m);
+});
+
+test("Codex: congelado (SIGSTOP) é detectado pela sonda, reiniciado com resume e a ferramenta longa que responde não é", async () => {
+  {
+    // Responde à sonda: nada de reinício.
+    const a = await subirCodexTrabalhando();
+    await esperarAte(() => a.m.vida.sondas >= 3, 8_000, "as sondas saírem");
+    assert.equal(entradasDe(a.m, "codex").length, 1);
+    assert.equal(vida(a.m), null);
+    // Congelado: não responde nada.
+    process.kill(pid(a.m), "SIGSTOP");
+    await esperarAte(() => entradasDe(a.m, "codex").length === 2, 15_000, "o reinício do Codex congelado");
+    assert.deepEqual(entradasDe(a.m, "codex")[1].argv.slice(0, 2), ["resume", a.uuid]);
+    encerrar(a.m);
+  }
+});

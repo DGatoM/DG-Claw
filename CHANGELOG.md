@@ -7,6 +7,29 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Novo: o agente volta sozinho depois de cair ou congelar.** Quando a sessão principal de um agente (ou do Admin, no Claude ou
+no Codex) cai de verdade, o runner reinicia sozinho, com limite e espera crescente (5 segundos, 30 segundos e 2 minutos, no
+máximo 3 vezes em 30 minutos), e retoma a mesma conversa. Depois de 3 tentativas ele desiste, avisa na situação do agente e
+espera você reiniciar. Uma saída limpa (você digitou `/exit`) e uma parada pedida (o botão Parar, o painel, o desligamento do
+serviço) nunca contam como queda. O congelamento é provado por uma sonda: com o agente trabalhando e 5 minutos sem nenhum byte
+na tela, o runner redimensiona o terminal por um instante, e um agente vivo sempre redesenha, mesmo no meio de uma ferramenta
+longa e muda. Só 4 sondas seguidas sem resposta contam como congelado. Pergunta aberta, permissão, login expirado, compactação
+e máquina parada nunca são tomados por travamento, e o tempo de trabalho sozinho nunca reinicia nada. Se o agente estava no meio
+de um trabalho, ele recebe um recado curto da plataforma pedindo que confira no histórico o que fazia, não repita nenhuma ação
+com efeito fora (mensagem, e-mail, pagamento, publicação) sem conferir antes, avise você em uma frase e continue. O recado entra
+na fila normal, sem furar suas mensagens, e não volta a ser deixado se a própria retomada for interrompida. O vigia
+(`watchdog.py`) não reinicia por cima do runner e avisa você uma vez quando o runner desiste. Quem preferir reiniciar sempre à
+mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/config.sh` do agente): o runner passa a só mostrar
+"desistiu" na situação do agente. Vale para os dois motores, Claude e Codex.
+
+### Como atualizar (retomada automática)
+
+O `dgclaw atualizar` padrão aplica a retomada, porque ela mora no runner. Nesta versão há uma instrução nova para o seu agente
+entender o recado de retomada. Ela precisa entrar nas instruções dele sem apagar o que você já personalizou: se algum agente
+antigo não a mostrar depois da atualização, peça ao Admin para regravar a seção de ambiente com
+`sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções
+dele, peça que junte a seção "Retomada automática" do modelo novo ao seu arquivo.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

@@ -14,6 +14,7 @@ import { criarServidor } from "./servidor.js";
 import { GerenteDeSessoes } from "./sessoes.js";
 import { lerDescritor, BIND, PORTA, AGENT_FILE, STATE_FILE } from "./config-runner.js";
 import { log } from "./logger.js";
+import { ligarVida } from "./sessao/vida.js";
 
 async function main(): Promise<void> {
   const descritor = lerDescritor();
@@ -48,6 +49,8 @@ async function main(): Promise<void> {
   // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
   // elas, para não gastar RAM do container com conversa que ninguém está usando.
   gerente.iniciarLaco();
+  // Antes do primeiro subir: o arquivo de vida de um boot depois de morte abrupta precisa ser lido antes de qualquer estado novo.
+  const vida = ligarVida(gerente.principal);
   await gerente.principal.subir("retomar");
 
   const desligar = (sinal: string) => {
@@ -55,6 +58,8 @@ async function main(): Promise<void> {
     // Encerra o PTY de propósito: deixá-lo órfão manteria o `claude` vivo sem
     // ninguém lendo a saída dele, e o próximo boot subiria um SEGUNDO processo
     // na mesma conversa. Dois PTYs na mesma sessão corrompem o transcript.
+    // Parada limpa do serviço não é queda: o turno aberto não deve gerar retomada no próximo boot.
+    vida.aoDesligarOServico();
     gerente.pararTodas(`sinal ${sinal}`);
     servidor.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();

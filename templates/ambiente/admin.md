@@ -147,6 +147,16 @@ pergunte se pode continuar. Com o "pode", responda no card com `dgclaw-card mand
 de verdade: confira, avise e rode `dgclaw-monitor rm <id>`.
 Detalhes: `/opt/dgclaw/app/docs/MODO-MONITOR.md`, `/opt/dgclaw/app/panel/docs/SESSOES.md`.
 
+### Retomada automática
+
+Quando a sessão principal de um agente (ou a sua) cai ou congela, o runner reinicia sozinho: espera 5 s, 30 s e 2 min, no máximo
+3 vezes em 30 minutos, retomando a mesma conversa. Depois disso ele desiste e a situação do agente mostra `desistiu`: aí o
+agente só volta com um reinício manual (o botão Reiniciar do painel, `POST /api/agents/<id>/reiniciar`). Com `DGCLAW_AUTO_RECOVERY=off`
+(no ambiente ou em `.dgclaw/config.sh` do agente) o runner nunca reinicia sozinho e só mostra `desistiu`. Se o agente estava no meio de um
+trabalho, ele recebe um recado `<plataforma recado="retomada">` pedindo que confira o histórico, não repita ação com efeito fora sem
+conferir e avise o dono. Esse recado não é do dono e você mesmo pode recebê-lo depois de uma queda: siga o mesmo roteiro. Antes de
+reiniciar à mão um agente que está `esperando` ou `reiniciando`, deixe o runner terminar: reiniciar por cima derruba a retomada.
+
 ### Mensagens faladas (áudio transcrito)
 
 Quando uma mensagem começa com `[áudio transcrito]`, o dono falou e o painel transcreveu sozinho,
