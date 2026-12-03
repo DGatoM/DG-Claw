@@ -22,11 +22,25 @@ const SHIM = `(function () {
       get length() { return Object.keys(d).length; }
     };
   }
+  var sandbox = false;
   ['localStorage', 'sessionStorage'].forEach(function (nome) {
-    try { var s = window[nome]; s.getItem('dgclaw-teste'); return; } catch (e) { /* sandbox sem allow-same-origin */ }
+    try { var s = window[nome]; s.getItem('dgclaw-teste'); return; } catch (e) { sandbox = true; /* sandbox sem allow-same-origin */ }
     try { Object.defineProperty(window, nome, { value: memoria(), configurable: true }); }
     catch (e) { console.error('Tela: não consegui substituir ' + nome + ' (' + e.message + '); o noVNC pode não abrir.'); }
   });
+  // No painel isolado o bilhete do WebSocket é de uso único e o noVNC não reconecta sozinho: quando a conexão cai, avisa o painel
+  // (a janela de cima), que reabre a tela com bilhete novo. Não leva nenhum dado, só o aviso.
+  if (sandbox && window.WebSocket) {
+    var Nativo = window.WebSocket;
+    var Embrulho = function (url, protocolos) {
+      var ws = protocolos === undefined ? new Nativo(url) : new Nativo(url, protocolos);
+      ws.addEventListener('close', function () { try { window.parent.postMessage({ dgclaw: 1, tipo: 'tela-caiu' }, '*'); } catch (e) { /* sem janela de cima */ } });
+      return ws;
+    };
+    Embrulho.prototype = Nativo.prototype;
+    ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) { Embrulho[k] = Nativo[k]; });
+    window.WebSocket = Embrulho;
+  }
 })();`;
 
 /** Põe o shim logo depois de <head> (ou no começo, se o HTML não tiver). Roda antes dos scripts do noVNC. */

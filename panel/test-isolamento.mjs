@@ -92,7 +92,7 @@ ok(!/\/(casca|menu-lado|tour)\.(css|js)/.test(isolado), 'a casca do Web (/casca.
 ok(isolado.includes(`src="${BASE_PV}/js/casca-ponte.js?v=`), 'entra o casca-ponte.js, com ?v=');
 ok(isolado.indexOf('casca-ponte.js') < isolado.indexOf('/js/app.js'), 'o casca-ponte vem antes do app.js');
 ok(/<html lang="pt-BR" class="casca carregando">/.test(isolado), 'a classe da casca fica (esconde o menu antigo do painel)');
-ok(isolado.includes('data-dgclaw-ir="/a/ana"') && !/class="btn-voltar" href="\/a\/ana"/.test(isolado), 'o link "voltar para a conversa" pede à moldura em vez de navegar');
+ok(isolado.includes('data-dgclaw-ir="conversa"') && !isolado.includes('data-dgclaw-ir="/a/') && !/class="btn-voltar" href="\/a\/ana"/.test(isolado), 'o link "voltar para a conversa" pede à moldura só o NOME do destino em vez de navegar');
 ok(loginIsolado.includes(`${BASE_PV}/`) && !loginIsolado.includes('/p/ana'), 'a tela de login também usa a base do pedido');
 ok(logout.status === 302 && logout.headers.get('location') === `${BASE_PV}/login.html`, 'sair redireciona para a base do pedido');
 
@@ -112,25 +112,30 @@ ok(solto.includes('window.DGCLAW_BASE=""') && solto.includes('window.DGCLAW_ISOL
 
 // ── casca-ponte.js ───────────────────────────────────────────────────────────
 console.log('\ncasca-ponte.js');
-function montaAmbiente(comPai) {
+const BASE_API = `/pv/${'t'.repeat(24)}.${'m'.repeat(43)}`;
+const ORIGEM_WEB = 'https://dgclaw.exemplo.com';
+const CRED_A = 'a'.repeat(30);
+const CRED_B = 'b'.repeat(30);
+function montaAmbiente(comPai, fetchFalso) {
   const enviadas = []; const ouvintes = {}; const docOuvintes = {};
   const pai = { postMessage: (m, alvo) => enviadas.push({ m, alvo }) };
-  const loc = { hash: '' };
+  const loc = { hash: '', href: `${ORIGEM_WEB}${BASE_API}/` };
   const janela = {
-    location: loc, addEventListener: (t, f) => { ouvintes[t] = f; },
+    location: loc, addEventListener: (t, f) => { ouvintes[t] = f; }, DGCLAW_BASE: BASE_API,
     document: { addEventListener: (t, f) => { docOuvintes[t] = f; }, documentElement: { dataset: {} } },
   };
+  if (fetchFalso) janela.fetch = fetchFalso;
   janela.window = janela;
   janela.parent = comPai ? pai : janela;
-  const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON });
+  const ctx = vm.createContext({ window: janela, document: janela.document, location: loc, console, Promise, Object, Array, String, JSON, URL, Headers, Response, setTimeout, clearTimeout, Math });
   vm.runInContext(fs.readFileSync(path.join(AQUI, 'public/js/casca-ponte.js'), 'utf8'), ctx);
-  return { janela, enviadas, ouvintes, docOuvintes, pai, loc };
+  return { janela, enviadas, ouvintes, docOuvintes, pai, loc, recebe: (dados, fonte) => ouvintes.message({ source: fonte === undefined ? pai : fonte, data: dados }) };
 }
 {
   const a = montaAmbiente(true);
   ok(a.enviadas.length === 1 && a.enviadas[0].m.tipo === 'pronto' && a.enviadas[0].m.dgclaw === 1 && a.enviadas[0].alvo === '*', 'ao carregar, avisa a moldura que está pronto');
   const C = a.janela.DGCasca;
-  ok(['monta', 'ativa', 'extras', 'tutorialMenu'].every((f) => typeof C[f] === 'function'), 'tem a interface que o app.js usa (monta, ativa, extras, tutorialMenu)');
+  ok(['monta', 'ativa', 'extras', 'tutorialMenu', 'ir'].every((f) => typeof C[f] === 'function'), 'tem a interface que o app.js usa (monta, ativa, extras, tutorialMenu, ir)');
   let tutoriais = 0;
   C.monta({ pagina: 'status', titulo: 'Status', aoTutorial: () => { tutoriais++; } });
   C.ativa('memory', 'Memória'); C.ativa('memory');
@@ -141,39 +146,116 @@ function montaAmbiente(comPai) {
   ok(tipos[1].pagina === 'memory' && tipos[1].titulo === 'Memória' && tipos[2].titulo === null, 'ativa repassa a página e o título (ou null quando não vem)');
   ok(tipos[3].tipo === 'extras' && JSON.stringify(tipos[3].lista) === JSON.stringify([{ chave: 'posts', ico: '📷', nome: 'Posts' }]), 'extras manda só chave, ícone e nome');
   ok(tipos[4].tipo === 'tutorial-menu', 'tutorialMenu pede o tutorial do menu à moldura');
-  C.ir('/a/ana');
-  ok(a.enviadas.at(-1).m.tipo === 'ir' && a.enviadas.at(-1).m.para === '/a/ana', 'ir pede a página à moldura');
-  const alvo = { getAttribute: () => '/a/bob' };
+  C.ir('conversa');
+  ok(a.enviadas.at(-1).m.tipo === 'ir' && a.enviadas.at(-1).m.destino === 'conversa' && !('chave' in a.enviadas.at(-1).m) && !('para' in a.enviadas.at(-1).m), 'ir pede à moldura só o NOME do destino (sem endereço)');
+  C.ir('manual', 'inicio.md');
+  ok(a.enviadas.at(-1).m.destino === 'manual' && a.enviadas.at(-1).m.chave === 'inicio.md', 'ir leva a chave quando há');
+  const alvo = { getAttribute: (n) => ({ 'data-dgclaw-ir': 'painel-aba', 'data-dgclaw-chave': 'status' }[n] || null) };
   let evitou = false;
   a.docOuvintes.click({ target: { closest: (s) => (s === '[data-dgclaw-ir]' ? alvo : null) }, preventDefault: () => { evitou = true; } });
-  ok(evitou && a.enviadas.at(-1).m.para === '/a/bob', 'clique em [data-dgclaw-ir] vira pedido à moldura, sem navegar');
+  ok(evitou && a.enviadas.at(-1).m.destino === 'painel-aba' && a.enviadas.at(-1).m.chave === 'status', 'clique em [data-dgclaw-ir] vira pedido de destino à moldura, sem navegar');
   const n = a.enviadas.length;
   a.docOuvintes.click({ target: { closest: () => null }, preventDefault: () => { throw new Error('não devia'); } });
   ok(a.enviadas.length === n, 'clique em outro lugar não faz nada');
 
-  const recebe = (dados, fonte) => a.ouvintes.message({ source: fonte === undefined ? a.pai : fonte, data: dados });
-  recebe({ dgclaw: 1, tipo: 'aba', chave: 'costs' });
+  a.recebe({ dgclaw: 1, tipo: 'aba', chave: 'costs' });
   ok(a.loc.hash === '#aba=costs', "mensagem 'aba' da moldura troca o #aba= (o app.js ouve o hashchange)");
   a.loc.hash = '';
-  recebe({ dgclaw: 1, tipo: 'aba', chave: 'costs' }, { outra: 1 });
-  recebe({ dgclaw: 1, tipo: 'aba', chave: '../x' });
-  recebe({ dgclaw: 1, tipo: 'aba', chave: 'a b' });
-  recebe({ tipo: 'aba', chave: 'costs' });
-  recebe('texto');
+  a.recebe({ dgclaw: 1, tipo: 'aba', chave: 'costs' }, { outra: 1 });
+  a.recebe({ dgclaw: 1, tipo: 'aba', chave: '../x' });
+  a.recebe({ dgclaw: 1, tipo: 'aba', chave: 'a b' });
+  a.recebe({ tipo: 'aba', chave: 'costs' });
+  a.recebe('texto');
   ok(a.loc.hash === '', 'mensagem de outra janela, sem formato ou com chave inválida é ignorada');
-  recebe({ dgclaw: 1, tipo: 'tutorial' });
+  a.recebe({ dgclaw: 1, tipo: 'tutorial' });
   ok(tutoriais === 1, "mensagem 'tutorial' chama o tutorial da página");
-  recebe({ dgclaw: 1, tipo: 'tema', valor: 'escuro' });
+  a.recebe({ dgclaw: 1, tipo: 'tema', valor: 'escuro' });
   ok(a.janela.document.documentElement.dataset.tema === 'escuro', "mensagem 'tema' aplica o tema");
-  recebe({ dgclaw: 1, tipo: 'tema', valor: '<x>' });
+  a.recebe({ dgclaw: 1, tipo: 'tema', valor: '<x>' });
   ok(a.janela.document.documentElement.dataset.tema === 'escuro', 'tema fora de claro/escuro é ignorado');
 }
 {
   // aberta direto, sem janela de cima: não quebra e não manda nada
   const b = montaAmbiente(false);
   b.janela.DGCasca.ativa('status', 'x');
-  b.janela.DGCasca.ir('/a/ana');
+  b.janela.DGCasca.ir('conversa');
   ok(b.enviadas.length === 0, 'sem janela de cima, a ponte fica calada em vez de quebrar');
+}
+
+console.log('\ncasca-ponte.js: a credencial da API, o 401 que renova, o 428 que pede confirmação e o blob');
+{
+  const chamadas = [];
+  let respostas = [];   // fila de respostas do servidor falso
+  const json = (status, corpo) => new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchFalso = async (entrada, init) => { chamadas.push({ url: String(entrada), init: init || {}, h: new Headers((init && init.headers) || undefined) }); return respostas.length ? respostas.shift() : json(200, { ok: true }); };
+  const a = montaAmbiente(true, fetchFalso);
+  const f = a.janela.fetch;
+  ok(f !== fetchFalso, 'window.fetch foi embrulhado');
+  // fora da API: passa direto, sem cabeçalho e sem esperar a credencial
+  await f(`${BASE_API}/js/app.js`);
+  await f('https://outro.example/api/x');
+  await f(`${BASE_API}/apinao`);
+  ok(chamadas.length === 3 && chamadas.every((c) => !c.h.get('x-dgclaw-painel')), 'URL fora de BASE/api/ passa direto, sem cabeçalho');
+  // dentro da API: espera a credencial, que a moldura entrega por mensagem
+  chamadas.length = 0;
+  const p1 = f(`${BASE_API}/api/estado`);
+  await new Promise((r) => setTimeout(r, 20));
+  ok(chamadas.length === 0, 'sem credencial a chamada espera (não vai sem o cabeçalho)');
+  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A }, { outra: 1 });
+  await new Promise((r) => setTimeout(r, 10));
+  ok(chamadas.length === 0, 'credencial de outra janela é ignorada');
+  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
+  await p1;
+  ok(chamadas.length === 1 && chamadas[0].h.get('x-dgclaw-painel') === CRED_A, 'a chamada sai com o X-DGClaw-Painel');
+  await f(new URL(`${ORIGEM_WEB}${BASE_API}/api/outra`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  ok(chamadas.at(-1).h.get('x-dgclaw-painel') === CRED_A && chamadas.at(-1).h.get('content-type') === 'application/json', 'preserva os outros cabeçalhos e o método');
+  // 401 painel_credencial: pede outra e tenta UMA vez
+  chamadas.length = 0; const enviadasAntes = a.enviadas.length;
+  respostas = [json(401, { ok: false, codigo: 'painel_credencial' }), json(200, { ok: true, segunda: true })];
+  const p2 = f(`${BASE_API}/api/estado`);
+  await new Promise((r) => setTimeout(r, 20));
+  ok(a.enviadas.length === enviadasAntes + 1 && a.enviadas.at(-1).m.tipo === 'credencial', 'em 401 painel_credencial pede credencial nova à moldura');
+  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_B });
+  const r2 = await p2;
+  ok(chamadas.length === 2 && chamadas[1].h.get('x-dgclaw-painel') === CRED_B && (await r2.json()).segunda === true, 'repete uma vez com a credencial nova');
+  respostas = [json(401, { ok: false, codigo: 'painel_credencial' }), json(401, { ok: false, codigo: 'painel_credencial' }), json(200, { nao: 'devia' })];
+  chamadas.length = 0;
+  const p3 = f(`${BASE_API}/api/estado`);
+  await new Promise((r) => setTimeout(r, 20));
+  a.recebe({ dgclaw: 1, tipo: 'credencial', api: CRED_A });
+  const r3 = await p3;
+  ok(chamadas.length === 2 && r3.status === 401, 'só tenta uma vez: o segundo 401 volta para quem chamou');
+  respostas = [json(401, { ok: false, erro: 'outro motivo' })];
+  chamadas.length = 0;
+  ok((await f(`${BASE_API}/api/estado`)).status === 401 && chamadas.length === 1, '401 sem o código painel_credencial não renova nada');
+  // 428: pede confirmação à moldura, com método e caminho, e repete com o bilhete
+  chamadas.length = 0;
+  respostas = [json(428, { ok: false, codigo: 'confirmar', operacao: 'cofre-aplicar' }), json(200, { ok: true, confirmado: true })];
+  const p4 = f(`${BASE_API}/api/cofre/aplicar`, { method: 'POST', body: '{}' });
+  await new Promise((r) => setTimeout(r, 20));
+  const pedido = a.enviadas.at(-1).m;
+  ok(pedido.tipo === 'confirmar' && pedido.metodo === 'POST' && pedido.caminho === '/api/cofre/aplicar' && /^[A-Za-z0-9_-]+$/.test(pedido.id), 'em 428 manda à moldura {tipo:confirmar, id, metodo, caminho}');
+  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: 'outro-id', bilhete: 'x'.repeat(30) });
+  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' }, { outra: 1 });
+  await new Promise((r) => setTimeout(r, 10));
+  ok(chamadas.length === 1, 'confirmação de outro id ou de outra janela é ignorada');
+  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: pedido.id, bilhete: 'bilhete-de-uso-unico-123456' });
+  const r4 = await p4;
+  ok(chamadas.length === 2 && chamadas[1].h.get('x-dgclaw-confirmacao') === 'bilhete-de-uso-unico-123456' && chamadas[1].h.get('x-dgclaw-painel') === CRED_A && (await r4.json()).confirmado, 'repete com o bilhete no X-DGClaw-Confirmacao');
+  // cancelar devolve erro (403 com o motivo), sem repetir
+  chamadas.length = 0;
+  respostas = [json(428, { ok: false, codigo: 'confirmar' })];
+  const p5 = f(`${BASE_API}/api/cofre`, { method: 'DELETE' });
+  await new Promise((r) => setTimeout(r, 20));
+  a.recebe({ dgclaw: 1, tipo: 'confirmacao', id: a.enviadas.at(-1).m.id, erro: 'Você cancelou a operação. Nada foi feito.' });
+  const r5 = await p5; const c5 = await r5.json();
+  ok(r5.status === 403 && c5.codigo === 'cancelado' && /cancelou/.test(c5.erro) && c5.error === c5.erro && chamadas.length === 1, 'cancelar devolve um erro com o motivo e não repete o pedido');
+  // o segredo nunca vai a log nem a console
+  ok(!fs.readFileSync(path.join(AQUI, 'public/js/casca-ponte.js'), 'utf8').match(/console\.\w+\([^)]*(?:credencial|bilhete)\b[^)]*\+/), 'nenhum log concatena a credencial ou o bilhete');
+  // blob: baixa com a credencial e devolve um objectURL
+  let revogadas = [];
+  const URLfalso = Object.assign(function (...x) { return new URL(...x); }, { createObjectURL: () => 'blob:falso-1', revokeObjectURL: (u) => revogadas.push(u) });
+  ok(typeof a.janela.DGCasca.urlDeMidia === 'function' && typeof a.janela.DGCasca.baixar === 'function' && typeof a.janela.DGCasca.liberarMidia === 'function', 'a ponte oferece urlDeMidia, baixar e liberarMidia');
 }
 
 // ── storage em origem opaca ──────────────────────────────────────────────────

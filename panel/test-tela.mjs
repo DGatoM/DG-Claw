@@ -97,6 +97,11 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   c = conta('/agente/ana/painel/index.html');
   ok(c.prefixo === '/agente/ana/painel' && c.path === 'agente/ana/painel/tela/websockify', 'com BASE e index.html: o prefixo é o do painel');
   ok(conta('/p/ana').path === 'p/ana/tela/websockify', 'sem barra no fim dá o mesmo caminho');
+  // Isolado: o bilhete de uso único vai na query do websockify (dentro do `path` do noVNC), e o noVNC não reconecta sozinho
+  c = conta('/pv/tok.mac/', 'BIL_unico-1');
+  ok(c.websockifyComBilhete === '/pv/tok.mac/tela/websockify?dgbilhete=BIL_unico-1' && c.websockify === '/pv/tok.mac/tela/websockify', 'com bilhete: o caminho do WebSocket leva ?dgbilhete=, o websockify puro não');
+  ok(c.novnc === '/pv/tok.mac/tela/novnc/vnc.html?path=pv%2Ftok.mac%2Ftela%2Fwebsockify%3Fdgbilhete%3DBIL_unico-1&autoconnect=1&resize=scale', 'com bilhete: a URL do noVNC leva o bilhete no path e SEM reconnect (o bilhete gasto não reconecta)');
+  ok(conta('/p/ana/').websockifyComBilhete === '/p/ana/tela/websockify', 'sem bilhete (fora do isolamento): o caminho é o de sempre');
 
   // A aba abre no formulário da senha quando ainda não há senha.
   const { htmlDaAba } = janela.DGTela;
@@ -111,6 +116,8 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   ok(/imagem sem a Tela/.test(semTela.status) && /Peça ao Admin\./.test(semTela.status), 'imagem sem a Tela: o problema aparece em linguagem de dono');
   const fonteTela = fonte;
   ok(/reconnect=1&reconnect_delay=2000/.test(fonteTela), 'o iframe reconecta sozinho depois que o x11vnc reinicia');
+  ok(/bilheteDaTela/.test(fonteTela) && /ISOLADO \? await bilheteDaTela\(\)/.test(fonteTela) && /\/api\/dgclaw\/bilhete-tela/.test(fonteTela), 'isolado: a sonda e o noVNC pedem bilhete de uso único (um para cada)');
+  ok(/tela-caiu/.test(fonteTela) && /REABRIR_MAX/.test(fonteTela) && /ev\.source !== quadro\.contentWindow/.test(fonteTela), 'isolado: quando o noVNC avisa que caiu, a aba reabre com bilhete novo (só da janela do noVNC, com limite por minuto)');
 
   const passos = passosDoTutorial();
   ok(passos.length >= 4 && passos[0].alvo === null && passos.every((p) => p.titulo && p.corpo && p.porque), 'o tutorial: todo passo responde o que é, como funciona e por que está aqui');
@@ -301,6 +308,22 @@ try {
     const normal = { localStorage: { getItem: () => null } };
     vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normal, console });
     ok(normal.localStorage.getItem.toString() === '() => null', 'com armazenamento normal: o script não troca nada');
+    // No sandbox o WebSocket do noVNC avisa o painel quando cai (o bilhete é de uso único: a aba reabre com bilhete novo)
+    {
+      const avisos = []; const ouvintes = [];
+      class WSFalso { constructor(url, prot) { this.url = url; this.prot = prot; } addEventListener(t, f) { ouvintes.push([t, f]); } }
+      WSFalso.OPEN = 1; WSFalso.CLOSED = 3;
+      const sand = { WebSocket: WSFalso, parent: { postMessage: (m, alvo) => avisos.push({ m, alvo }) } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(sand, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: sand, console });
+      const ws = new sand.WebSocket('wss://x/y?dgbilhete=b', ['binary']);
+      ok(ws instanceof WSFalso && ws.url === 'wss://x/y?dgbilhete=b' && ws.prot[0] === 'binary' && sand.WebSocket.OPEN === 1 && sand.WebSocket.CLOSED === 3, 'no sandbox o WebSocket embrulhado continua sendo um WebSocket (instanceof, url, protocolos, constantes)');
+      ouvintes.find(([t]) => t === 'close')[1]();
+      ok(avisos.length === 1 && avisos[0].m.tipo === 'tela-caiu' && avisos[0].m.dgclaw === 1 && Object.keys(avisos[0].m).length === 2, 'quando a conexão cai, avisa a janela de cima só com { dgclaw, tipo: tela-caiu }');
+      const normalWs = { WebSocket: WSFalso, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, parent: { postMessage: () => { throw new Error('não devia'); } } };
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normalWs, console });
+      ok(normalWs.WebSocket === WSFalso, 'fora do sandbox o WebSocket não é trocado');
+    }
   }
 
   console.log('\nOs arquivos do noVNC por HTTP');

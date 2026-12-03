@@ -286,8 +286,9 @@ const NA_PLATAFORMA = !!BASE;
 const ISOLADO = !!window.DGCLAW_ISOLADO;
 const SLUG_PLATAFORMA = ISOLADO ? String(window.DGCLAW_ISOLADO.slug || '') : ((BASE.match(/^\/p\/([^/]+)/) || [])[1] || '');
 const URL_CONVERSA = SLUG_PLATAFORMA ? `/a/${SLUG_PLATAFORMA}` : '/';
-function irParaPaginaDoWeb(url) {
-  if (ISOLADO && window.DGCasca && window.DGCasca.ir) window.DGCasca.ir(url);
+// `destino` é o NOME de um destino da lista fechada da moldura ("conversa", "mesa"...); isolado, só ele sai daqui.
+function irParaPaginaDoWeb(url, destino) {
+  if (ISOLADO && window.DGCasca && window.DGCasca.ir) window.DGCasca.ir(destino);
   else location.href = url;
 }
 const ABAS_VALIDAS = [...document.querySelectorAll('.tab[data-tab]')].map((t) => t.dataset.tab);
@@ -331,7 +332,7 @@ document.getElementById('tabs').addEventListener('click', (e) => {
 
   // Sob a plataforma a conversa é a tela principal do chat, não uma aba daqui.
   if (NA_PLATAFORMA && tab === 'conversa') {
-    irParaPaginaDoWeb(URL_CONVERSA);
+    irParaPaginaDoWeb(URL_CONVERSA, 'conversa');
     return;
   }
 
@@ -1336,7 +1337,7 @@ async function openReuniaoDetail(id) {
 
       <div class="rt-panel" id="rt-audio">
         ${m.has_audio
-          ? `<audio controls src="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" style="width:100%"></audio>
+          ? `<audio controls ${ISOLADO ? 'data-dgclaw-fonte' : 'src'}="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" style="width:100%"></audio>
              <div style="color:var(--text-dim);margin-top:8px">${(numeroSeguro(m.bytes_audio) / 1024 / 1024).toFixed(1)} MB</div>`
           : '(sem audio.raw)'}
       </div>
@@ -1481,7 +1482,10 @@ const RESULTADO_ROTINA = {
 // cópia nenhuma que possa discordar do systemd. O link abre a conversa com o pedido pronto.
 function linkEditarRotina(x) {
   const texto = `Quero mudar a rotina "${x.nome}" (${x.quando || 'sem horário'}): `;
-  return `<div class="rotina-acoes"><a class="btn-editar-rotina" href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}"
+  // Isolado, o painel não escolhe o texto da conversa (a moldura só abre a conversa deste agente, sem texto): o link leva à
+  // conversa e a pessoa digita o pedido. Fora do isolamento o texto segue pronto na conversa, como sempre.
+  const ligacao = ISOLADO ? 'href="#" data-dgclaw-ir="conversa"' : `href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}"`;
+  return `<div class="rotina-acoes"><a class="btn-editar-rotina" ${ligacao}
     style="display:inline-flex;align-items:center;min-height:36px;padding:0 14px;margin-top:8px;border-radius:9px;border:1px solid var(--borda, #ddd);text-decoration:none;font-weight:600">editar</a></div>`;
 }
 
@@ -2860,9 +2864,11 @@ function htmlSeletorPlataforma(agentes, slugAtual, fotoAtual) {
     const miolo = `${imagem}
       <span class="quem">${escapeHtml(rotulo)}<small>${escapeHtml(a.subtitulo || '')}</small></span>
       ${atual ? '<span class="aqui">aqui</span>' : ''}`;
-    return atual
-      ? `<span class="item">${miolo}</span>`
-      : `<a href="/a/${encodeURIComponent(a.id)}" data-dgclaw-ir="/a/${encodeURIComponent(a.id)}">${miolo}</a>`;
+    // Isolado, o painel não escolhe OUTRO agente (a moldura só abre a conversa do agente dela): os demais aparecem sem link,
+    // e a troca de agente fica no menu da própria moldura.
+    if (atual) return `<span class="item">${miolo}</span>`;
+    if (ISOLADO) return `<span class="item" style="opacity:.6" title="Troque de agente pelo menu do DG Claw, no topo da página.">${miolo}</span>`;
+    return `<a href="/a/${encodeURIComponent(a.id)}">${miolo}</a>`;
   }).join('');
 }
 

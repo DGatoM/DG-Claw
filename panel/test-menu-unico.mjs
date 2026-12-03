@@ -20,7 +20,8 @@ const ini = app.indexOf('function htmlSeletorPlataforma');
 const fim = app.indexOf('/** Itens do seletor de um painel solto');
 ok(ini > 0 && fim > ini, 'achei htmlSeletorPlataforma no app.js');
 const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const htmlSeletorPlataforma = new Function('escapeHtml', `${app.slice(ini, fim)}; return htmlSeletorPlataforma;`)(escapeHtml);
+const montaSeletor = (isolado) => new Function('escapeHtml', 'ISOLADO', `${app.slice(ini, fim)}; return htmlSeletorPlataforma;`)(escapeHtml, isolado);
+const htmlSeletorPlataforma = montaSeletor(false);
 
 const agentes = [
   { id: 'ana', nome: 'Ana', subtitulo: 'Claude', cor: '#aa0000', avatar: 'A', avatar_img: '/fotos/ana.png' },
@@ -35,6 +36,9 @@ ok(/background:#0000aa[^>]*>🦊</.test(html), 'seletor: sem foto, círculo com 
 ok(html.includes('href="/a/bento"') && html.includes('href="/a/caio"'), 'seletor: cada item leva a /a/<id>');
 ok(!/target="_blank"/.test(html), 'seletor: abre na mesma janela');
 ok(!html.includes('href="/a/ana"'), 'seletor: o atual não é link');
+// isolado (iframe sandbox): o painel não escolhe OUTRO agente; os demais saem sem link, e nada leva /a/<id> nem data-dgclaw-ir
+const htmlIsolado = montaSeletor(true)(agentes, 'ana', '/p/ana/assets/sprites/ana-atual.png');
+ok(!/href=|data-dgclaw-ir/.test(htmlIsolado) && htmlIsolado.includes('Bento') && htmlIsolado.includes('Caio'), 'seletor isolado: os outros agentes aparecem sem link e sem pedido de navegação');
 
 // ── 2. Servidor: {{VOLTAR}} sob a plataforma ─────────────────────────────────
 const RAIZ = fs.mkdtempSync(path.join(os.tmpdir(), 'menu-unico-'));

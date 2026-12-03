@@ -31,8 +31,9 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
   const URL_CONVERSA = SLUG_DA_FACHADA ? `/a/${encodeURIComponent(SLUG_DA_FACHADA)}` : '/';
   const VOLTAR_CORPO = '<svg class="ds-ico" aria-hidden="true" focusable="false"><use href="/ds/icones.svg#i-arrow-left"/></svg><span class="btn-voltar-texto">conversa</span>';
   const VOLTAR_HTML = `<a class="btn-voltar" href="${URL_CONVERSA}" aria-label="voltar para a conversa">${VOLTAR_CORPO}</a>`;
-  // Isolado, o iframe não pode navegar o topo: o link pede à moldura, que decide (casca-ponte.js).
-  const VOLTAR_ISOLADO_HTML = `<a class="btn-voltar" href="#" data-dgclaw-ir="${URL_CONVERSA}" aria-label="voltar para a conversa">${VOLTAR_CORPO}</a>`;
+  // Isolado, o iframe não pode navegar o topo: o link pede à moldura, que decide (casca-ponte.js). Só o NOME do destino
+  // ("conversa") sai daqui; a moldura monta o endereço, sempre do agente dela.
+  const VOLTAR_ISOLADO_HTML = `<a class="btn-voltar" href="#" data-dgclaw-ir="conversa" aria-label="voltar para a conversa">${VOLTAR_CORPO}</a>`;
 
   // {{CASCA}}: o cabeçalho e o menu da Conversa também no painel (web/public/casca.js).
   // Só sob a plataforma (BASE preenchido): os arquivos são servidos pelo Web, na raiz da MESMA origem,
