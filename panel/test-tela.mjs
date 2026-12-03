@@ -520,6 +520,18 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(novo && novo !== campo && !campo.conectado, 'sem uso, o formulário de senha é redesenhado');
   }
 
+  // Cadeado travado (423): fecha a tela e limpa a senha digitada.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    const campo = env.doc.getElementById('tela-senha-nova');
+    campo.value = 'abc123';
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'A tela está travada.', travado: true };
+    await env.refresh();
+    ok(!env.doc.querySelector('iframe'), 'cadeado travado: a tela é fechada');
+    ok(!campo.conectado && env.doc.getElementById('tela-senha-nova').value === '', 'cadeado travado: a senha digitada some do formulário');
+  }
+
   // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.
   {
     const env = montarAmbiente(fonte, appJs);

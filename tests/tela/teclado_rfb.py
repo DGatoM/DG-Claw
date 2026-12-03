@@ -20,7 +20,7 @@ if f.read(4) != b'\0\0\0\0':
     sys.exit('o x11vnc recusou a conexao')
 s.sendall(b'\x01')  # compartilhado
 cabeca = f.read(24)
-f.read(struct.unpack('>I', cabeca[20:24])[0])
+f.read(min(struct.unpack('>I', cabeca[20:24])[0], 4096))
 
 
 def tecla(keysym, desce):
