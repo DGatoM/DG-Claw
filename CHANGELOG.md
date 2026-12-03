@@ -20,6 +20,19 @@ agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o
 
 O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
 atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
+**Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
+de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
+situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
+letras chegavam ao navegador com maiúscula e minúscula trocadas, e o Caps Lock podia ficar preso para o próximo aparelho.
+A Tela passa a ignorar as teclas de trava, porque cada letra já chega como você a digitou. Vale para os dois motores,
+Claude e Codex, que usam a mesma Tela.
+
+### Como atualizar (Tela do agente)
+
+O `dgclaw atualizar` padrão já aplica as duas correções, porque recria a máquina de cada agente com a imagem nova. Um
+agente que estava parado fica com a imagem antiga: quando voltar a usá-lo, ligue o agente e rode
+`dgclaw agente recriar <agente>`. Os logins do navegador ficam na casa do agente e são mantidos, mas alguns sites pedem login de novo quando o navegador
+reinicia. Depois, recarregue a página do painel para o navegador pegar o arquivo novo da aba Tela.
 
 **App Android (TWA) opcional.** Quem quiser pode ter um app Android que abre o seu DG Claw em tela cheia, sem barra de
 endereço, com o ícone na tela inicial e as notificações do painel como notificações do app. O app é gerado no seu
@@ -27,6 +40,8 @@ computador com o Bubblewrap, a ferramenta do Google, e não no servidor. O paine
 `/.well-known/assetlinks.json`, lido de `/etc/dgclaw/app-android/assetlinks.json` e conferido a cada pedido; sem o arquivo
 esse endereço responde "não encontrada". Quem não usa o app não percebe nenhuma mudança. O passo a passo, incluindo o
 backup da chave do app e a publicação na Google Play, está em `docs/APP-ANDROID.md`.
+
+**Melhoria no layout da conversa em tela larga e média.** Em tablets e dobráveis abertos (a partir de 720 px de largura e 480 px de altura) o menu fica fixo à esquerda, o botão do menu o recolhe e o traz de volta, e a Mesa de tarefas abre ao lado da conversa, sem cobrir o texto. Na tela externa do dobrável e em celulares curtos, a conversa ganhou espaçamentos menores para caber mais mensagens.
 
 **Correção nos limites de memória: o agente principal tem prioridade e os outros usam a memória livre.** Quem tinha vários
 agentes ficava com 1 a 2 GB em cada um, e o Admin chegava a recusar a atualização por causa disso. Agora todo agente recebe
@@ -51,6 +66,22 @@ agente, rode `dgclaw agente recriar <agente> --forcar`; o `--forcar` pula a conf
 do container, então copie antes para a casa do agente o que precisar guardar. Para escolher o nível de um agente, use
 `dgclaw agente prioridade <agente> alta`, `normal` ou `baixa` (o principal ignora o nível). Se você tinha definido
 `DGCLAW_CONTAINER_MEMORIA` no `/etc/dgclaw/dgclaw.env`, esse valor continua vencendo o cálculo.
+
+**Ajuste no bloco de uso da assinatura do menu: um bloco só, sempre à mostra, logo abaixo do seletor de agentes.** O uso
+ficava numa seção recolhida, com uma lista repetida para cada agente, embora a assinatura seja da conta. Agora o menu mostra
+um bloco compacto com o título, a linha "5 horas" com a barra e o percentual, a frase de quando a janela zera ("zera hoje às
+18h40"), a linha "Semana" com a sua barra e a sua frase, e embaixo só "medido há 1 minuto". Os rótulos ficam numa coluna,
+as barras logo depois e os percentuais à direita, sem rolagem lateral no celular. Quando a janela já virou, aparece 0% com
+a frase "zerou às 14h". O bloco mostra o uso da assinatura do agente selecionado, com a medição que o próprio agente fez; ao trocar de agente, o
+número passa a ser o da conta dele, e um agente que ainda não respondeu mostra "sem medição ainda". A consulta do uso a cada
+runner agora tem limite de tamanho e de tempo. O número é atualizado a cada
+minuto enquanto o menu está à mostra. O botão Tutorial do menu virou um "?" pequeno no canto superior esquerdo, para
+não ocupar uma linha inteira.
+
+### Como atualizar (bloco de uso da assinatura)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. Se depois de atualizar o menu ainda mostrar a seção antiga
+"Uso das assinaturas", feche e abra o app (ou recarregue a página): é o navegador usando a cópia guardada da tela.
 
 **Correção no sistema de rotinas próprias do agente: remarcar uma rotina que já tinha disparado.** Uma rotina de uma vez
 só, depois de disparar, fica no estado `elapsed` do systemd. Quando o agente a remarcava com `persona-cron-mgr edit`, o

@@ -43,7 +43,7 @@ As unidades systemd estão em `container/units/`:
 | Unidade | O que faz |
 | --- | --- |
 | `dgclaw-tela.service` | Xvfb `:1` (1440x900x24, sem escutar TCP) e fluxbox. |
-| `dgclaw-tela-vnc.service` | x11vnc em `localhost:5901`, com `-xkb` para o teclado. Só sobe se `/home/agente/.dgclaw/tela/vnc.senha` existir. |
+| `dgclaw-tela-vnc.service` | x11vnc em `localhost:5901`, com `-xkb` e `-skip_lockkeys` para o teclado. Só sobe se `/home/agente/.dgclaw/tela/vnc.senha` existir. |
 | `dgclaw-tela-web.service` | noVNC/websockify em `127.0.0.1:6080`. |
 | `dgclaw-tela-chrome.service` | Chama o lançador `dgclaw-tela-navegador`, que abre o navegador com o perfil persistente e o CDP em `127.0.0.1:9222`. |
 | `dgclaw-tela-senha.path` e `.service` | Observam o arquivo da senha e reiniciam o x11vnc quando ele muda. |
@@ -103,9 +103,11 @@ a estrutura do `Containerfile` e a execução do trecho de instalação com o `d
 O x11vnc roda com `-xkb`: ele usa a extensão XKEYBOARD do Xvfb para remapear as teclas que o mapa
 americano da tela virtual não tem, que é o caso das letras com acento e do `ç` quando o dono digita
 direto pelo noVNC. O pacote `x11-xkb-utils` está na lista de instalação da Tela (já vinha como dependência
-do Xvfb). O noVNC também reconecta sozinho, com 2 segundos de atraso, quando o x11vnc reinicia depois de
-uma troca de senha. Se uma tecla ainda sair errada no seu teclado, avise: o ajuste seguinte é fixar o
-layout com `setxkbmap br` na unidade da tela virtual.
+do Xvfb). O `-skip_lockkeys` faz o x11vnc ignorar Caps Lock e Num Lock vindos do aparelho: o noVNC já
+envia cada letra como maiúscula ou minúscula, e repassar também o Caps Lock trocava uma pela outra. O
+Caps Lock do seu teclado continua valendo. O noVNC também reconecta sozinho, com 2 segundos de atraso,
+quando o x11vnc reinicia depois de uma troca de senha. Se uma tecla ainda sair errada no seu teclado,
+avise: o ajuste seguinte é fixar o layout com `setxkbmap br` na unidade da tela virtual.
 
 ## Não aparece a Tela? Confira assim
 
