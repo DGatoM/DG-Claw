@@ -79,7 +79,7 @@
   function efeitoValido(tipo, v) {
     if (v == null) return tipo === 'bool' ? false : null;
     if (tipo === 'bool') return typeof v === 'boolean' ? v : undefined;
-    if (typeof v !== 'string') return undefined;
+    if (typeof v !== 'string' || v.length > 100) return undefined;
     if (tipo === 'env') { const n = v.trim().toUpperCase(); return RX_ENV.test(n) ? n : undefined; }   // o cofre normaliza assim
     if (tipo === 'modo') return RX_MODO.test(v) ? v : undefined;
     if (tipo === 'modelo') return v === '' || RX_MODELO.test(v) ? v : undefined;

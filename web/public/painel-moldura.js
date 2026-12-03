@@ -19,7 +19,7 @@
   else raiz.DGPainelMoldura = m;
 })(this, function (raiz) {
   const OPS = (typeof module === 'object' && module.exports) ? require('./painel-operacoes') : raiz.DGPainelOperacoes;
-  const TAM_MAX_MENSAGEM = 4096;
+  const MAX_LISTA_EXTRAS = 20;
   const RX_CHAVE = /^[A-Za-z0-9_-]{1,40}$/;
   const RX_ID = /^[A-Za-z0-9_-]{1,40}$/;
   const RX_NONCE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -59,22 +59,26 @@
     return d.monta(slug, chave == null || chave === '' ? '' : chave);
   }
 
+  const curto = (v, max) => typeof v === 'string' && v.length <= max;
+  const texto = (v, max) => (curto(v, max) ? v : null);
+
   /**
    * Valida o pedido de confirmação vindo do iframe: id curto, método de escrita, caminho do painel (/api/..., sem query, sem
    * caractere de controle), que seja de verdade uma operação da lista fechada e que os efeitos estejam em formato fechado.
    * Devolve { id, metodo, caminho, operacao, efeitos } ou null.
    */
   function validaConfirmacao(d) {
-    if (!d || typeof d.id !== 'string' || !RX_ID.test(d.id)) return null;
-    const metodo = typeof d.metodo === 'string' ? d.metodo.toUpperCase() : '';
+    if (!d || typeof d !== 'object') return null;
+    const id = d.id; const metodoBruto = d.metodo; const caminho = d.caminho; const efeitosBrutos = d.efeitos;   // cada campo é lido uma vez
+    if (!curto(id, 40) || !RX_ID.test(id)) return null;
+    const metodo = curto(metodoBruto, 8) ? metodoBruto.toUpperCase() : '';
     if (!METODOS_ESCRITA.has(metodo)) return null;
-    const caminho = d.caminho;
     if (typeof caminho !== 'string' || caminho.length > 200 || !caminho.startsWith('/api/')) return null;
     if (/[?#\\\x00-\x1f\x7f]/.test(caminho) || /(?:^|\/)\.\.?(?:\/|$)/.test(caminho)) return null;
     const operacao = OPS.classificar(metodo, caminho);
     if (!operacao) return null;
-    const efeitos = OPS.validaEfeitos(operacao, d.efeitos);
-    return efeitos ? { id: d.id, metodo, caminho, operacao, efeitos } : null;
+    const efeitos = OPS.validaEfeitos(operacao, efeitosBrutos);
+    return efeitos ? { id, metodo, caminho, operacao, efeitos } : null;
   }
 
   /** O texto do diálogo: só a lista fechada, o nome do agente e o caminho. Nada de HTML nem de texto do iframe. */
@@ -145,43 +149,46 @@
     };
   }
 
-  const texto = (v, max) => (typeof v === 'string' && v.length <= max ? v : null);
 
   /**
    * Filtra uma mensagem do iframe. Devolve a mensagem limpa ({ tipo, ... }) ou null (e avisa no console por quê).
    * `janelaDoIframe` é iframe.contentWindow: mensagem de qualquer outra janela é ignorada em silêncio.
+   * O objeto recebido NUNCA é serializado nem percorrido inteiro: primeiro o tipo, depois só os campos previstos para ele, cada um
+   * lido uma vez e com limite de comprimento e de quantidade (extras, efeitos). Um objeto pequeno na transferência mas enorme
+   * quando percorrido (referências compartilhadas, lista gigante, campo que não é de ninguém) não gasta nada aqui.
    */
   function triagem(ev, janelaDoIframe) {
     if (!ev || !janelaDoIframe || ev.source !== janelaDoIframe) return null;
     const d = ev.data;
     const recusa = (motivo) => { console.warn('painel: mensagem do iframe ignorada, ' + motivo + '.'); return null; };
-    if (!d || typeof d !== 'object' || d.dgclaw !== 1) return recusa('não tem o formato esperado');
-    let tam = 0;
-    try { tam = JSON.stringify(d).length; } catch (_) { return recusa('não dá para ler'); }
-    if (tam > TAM_MAX_MENSAGEM) return recusa('passou do tamanho máximo (' + TAM_MAX_MENSAGEM + ' caracteres)');
-    if (typeof d.tipo !== 'string' || !TIPOS.has(d.tipo)) return recusa('o tipo "' + String(d.tipo).slice(0, 30) + '" não é aceito');
-    switch (d.tipo) {
+    if (!d || typeof d !== 'object' || Array.isArray(d) || d.dgclaw !== 1) return recusa('não tem o formato esperado');
+    const tipo = d.tipo;
+    if (typeof tipo !== 'string' || !TIPOS.has(tipo)) return recusa('o tipo "' + String(tipo).slice(0, 30) + '" não é aceito');
+    switch (tipo) {
       case 'ativa': {
-        if (typeof d.pagina !== 'string' || (d.pagina !== '' && !RX_CHAVE.test(d.pagina))) return recusa('a chave da página é inválida');
-        const titulo = d.titulo == null ? null : texto(d.titulo, 120);
-        if (d.titulo != null && titulo === null) return recusa('o título é inválido');
-        return { tipo: 'ativa', pagina: d.pagina, titulo };
+        const pagina = d.pagina; const tituloBruto = d.titulo;
+        if (!curto(pagina, 40) || (pagina !== '' && !RX_CHAVE.test(pagina))) return recusa('a chave da página é inválida');
+        const titulo = tituloBruto == null ? null : texto(tituloBruto, 120);
+        if (tituloBruto != null && titulo === null) return recusa('o título é inválido');
+        return { tipo: 'ativa', pagina, titulo };
       }
       case 'extras': {
-        if (!Array.isArray(d.lista) || d.lista.length > 20) return recusa('a lista de itens é inválida');
+        const bruta = d.lista;
+        if (!Array.isArray(bruta) || bruta.length > MAX_LISTA_EXTRAS) return recusa('a lista de itens é inválida');
         const lista = [];
-        for (const x of d.lista) {
-          const ico = x && texto(x.ico, 8);
-          const nome = x && texto(x.nome, 60);
-          if (!x || typeof x.chave !== 'string' || !RX_CHAVE.test(x.chave) || ico === null || nome === null) return recusa('um item extra é inválido');
-          lista.push({ chave: x.chave, ico, nome });
+        for (let i = 0; i < bruta.length; i++) {
+          const x = bruta[i];
+          if (!x || typeof x !== 'object') return recusa('um item extra é inválido');
+          const chave = x.chave; const ico = texto(x.ico, 8); const nome = texto(x.nome, 60);
+          if (!curto(chave, 40) || !RX_CHAVE.test(chave) || ico === null || nome === null) return recusa('um item extra é inválido');
+          lista.push({ chave, ico, nome });
         }
         return { tipo: 'extras', lista };
       }
       case 'ir': {
-        const chave = d.chave == null ? null : d.chave;
-        if (urlDoDestino(d.destino, chave, 'a') === null) return recusa('o destino pedido não está na lista de páginas do menu');
-        return { tipo: 'ir', destino: d.destino, chave };
+        const destino = d.destino; const chave = d.chave == null ? null : d.chave;
+        if (!curto(destino, 30) || (chave !== null && !curto(chave, 60)) || urlDoDestino(destino, chave, 'a') === null) return recusa('o destino pedido não está na lista de páginas do menu');
+        return { tipo: 'ir', destino, chave };
       }
       case 'confirmar': {
         const c = validaConfirmacao(d);
@@ -189,11 +196,11 @@
         return { tipo: 'confirmar', id: c.id, metodo: c.metodo, caminho: c.caminho, operacao: c.operacao, efeitos: c.efeitos };
       }
       case 'pronto': {
-        const nonce = typeof d.nonce === 'string' && RX_NONCE.test(d.nonce) ? d.nonce : null;
-        return { tipo: 'pronto', nonce };
+        const nonce = d.nonce;
+        return { tipo: 'pronto', nonce: curto(nonce, 64) && RX_NONCE.test(nonce) ? nonce : null };
       }
       default:
-        return { tipo: d.tipo };
+        return { tipo };
     }
   }
 

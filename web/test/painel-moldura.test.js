@@ -277,3 +277,47 @@ test('ponto 4: credencial vinda da janela não existe mais na lista branca, e a 
   assert.match(src, /const ger = canal\.geracao\(\)/);
   assert.ok(!/tipo: 'canal'/.test(src) && !/passaPorta/.test(src), "a moldura não cria nem entrega porta: responde pela que veio no 'pronto'");
 });
+
+test('triagem não serializa nem percorre o objeto recebido: tipo primeiro, só os campos previstos, com limites', () => {
+  // referências compartilhadas: pequeno na transferência, exponencial se serializado
+  let bomba = {};
+  for (let i = 0; i < 45; i++) bomba = { a: bomba, b: bomba };
+  let leituras = 0;
+  const comGetter = (base) => Object.defineProperty(base, 'espiao', { enumerable: true, get() { leituras++; return 1; } });
+  const stringifyOriginal = JSON.stringify;
+  const chamadasStringify = [];
+  JSON.stringify = function (...a) { chamadasStringify.push(1); return stringifyOriginal.apply(this, a); };
+  const ini = Date.now();
+  let r;
+  try {
+    r = comAvisos(() => [
+      M.triagem(msg({ tipo: 'ativa', pagina: 'status', titulo: 'Status', extra: bomba }), JANELA),
+      M.triagem(msg({ tipo: 'extras', lista: [{ chave: 'posts', ico: 'x', nome: 'Posts', outra: bomba }], depois: bomba }), JANELA),
+      M.triagem(msg({ tipo: 'confirmar', id: 'c1-abc', metodo: 'POST', caminho: '/api/cofre/aplicar', efeitos: { envName: null, aplicar: true, intruso: bomba } }), JANELA),
+      M.triagem(msg({ tipo: 'ir', destino: 'mesa', chave: null, intruso: bomba }), JANELA),
+      M.triagem(msg({ tipo: 'pronto', nonce: 'a'.repeat(32), intruso: bomba }), JANELA),
+      M.triagem(msg({ tipo: 'expirou', intruso: bomba }), JANELA),
+      M.triagem(comGetter(msg({ tipo: 'ativa', pagina: 'status', titulo: 'x' })), JANELA),
+      M.triagem(msg({ tipo: 'extras', lista: new Array(50_000_000) }), JANELA),
+      M.triagem(msg({ tipo: 'confirmar', id: 'c1-abc', metodo: 'POST', caminho: '/api/cofre/aplicar', efeitos: new Array(50_000_000) }), JANELA),
+      M.triagem(msg({ tipo: 'ativa', pagina: 'status', titulo: 'x'.repeat(50_000_000) }), JANELA),
+      M.triagem(msg({ tipo: bomba }), JANELA),
+    ]);
+  } finally { JSON.stringify = stringifyOriginal; }
+  assert.ok(Date.now() - ini < 1000, 'nenhuma mensagem gastou tempo percorrendo o objeto');
+  assert.equal(chamadasStringify.length, 0, 'JSON.stringify não é chamado sobre a mensagem recebida');
+  const [ativa, extras, confirmar, ir, pronto, expirou, getter, listaGrande, efeitosGrandes, tituloGrande, tipoBomba] = r.r;
+  assert.deepEqual(ativa, { tipo: 'ativa', pagina: 'status', titulo: 'Status' }, 'controle positivo: o campo que não é da mensagem some');
+  assert.deepEqual(extras, { tipo: 'extras', lista: [{ chave: 'posts', ico: 'x', nome: 'Posts' }] });
+  assert.deepEqual(confirmar, { tipo: 'confirmar', id: 'c1-abc', metodo: 'POST', caminho: '/api/cofre/aplicar', operacao: 'cofre-aplicar', efeitos: {} });
+  assert.deepEqual(ir, { tipo: 'ir', destino: 'mesa', chave: null });
+  assert.deepEqual(pronto, { tipo: 'pronto', nonce: 'a'.repeat(32) });
+  assert.deepEqual(expirou, { tipo: 'expirou' });
+  assert.equal(leituras, 0, 'o getter de um campo que a mensagem não prevê nunca é lido');
+  assert.equal(getter.titulo, 'x');
+  assert.equal(listaGrande, null, 'lista de itens maior que o limite é recusada sem percorrer');
+  assert.equal(efeitosGrandes, null, 'efeitos que não são um objeto simples são recusados');
+  assert.equal(tituloGrande, null, 'título acima do limite é recusado');
+  assert.equal(tipoBomba, null, 'tipo que não é texto é recusado antes de qualquer outro campo');
+  assert.equal(r.avisos.length, 4);
+});
