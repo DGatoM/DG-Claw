@@ -16,6 +16,12 @@ o Admin, e solto do chat, para a conversa em que você está não cair no meio.
 **Como pedir.** Diga ao Admin: "atualiza o DG Claw". Ele conta o que vem na versão nova antes de instalar e só
 segue com o seu sim. A atualização leva de 10 a 30 minutos, e cada agente fica fora do ar por cerca de um minuto.
 
+**Instalação nova numa pasta antiga.** Numa instalação nova, o `install.sh` confere se a pasta clonada está
+atrasada e, sendo ela só de root, na `main` e sem alteração, a atualiza (só avanço) e roda de novo. Nos outros casos
+não mexe na pasta: só diz se há versão mais nova e como obtê-la (baixar uma cópia nova da URL oficial). Num servidor que
+já tem o DG Claw, o instalador também preserva o clone, mas reinstala o conteúdo dele na VPS, sem backup: para trocar de
+versão use `sudo dgclaw atualizar`, e para só ver se há versão nova, `sudo dgclaw atualizar --checar`. No fim mostra versão, commit e canal; `--sem-conferir-versao` pula a conferência.
+
 **Fluxo recomendado, em ordem.**
 
 1. `sudo dgclaw atualizar --simular`: mostra tudo o que faria, sem mudar nada, e grava o relatório "O que muda"

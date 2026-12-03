@@ -7,6 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no instalador: instalava a versão que a pasta clonada tinha, mesmo velha.** O `install.sh` não consultava o
+GitHub, então quem clonou há semanas instalava uma versão atrasada, e o painel oferecia a atualização logo em seguida.
+Agora, numa instalação nova, o instalador confere se a pasta é a versão mais nova da `main` e, se estiver atrasada, a
+atualiza (só avanço, nada seu é apagado) e roda de novo a partir dela. Isso só acontece quando a pasta é só de root,
+está na `main`, sem alteração sua, e a assinatura das versões não está ligada. Nos outros casos, e em qualquer
+servidor que já tem o DG Claw, ele não mexe na pasta: só diz se há versão mais nova e como obtê-la (baixar uma cópia nova da URL oficial; num
+servidor já instalado, ele reinstala o conteúdo da pasta sem backup, e para trocar de versão se usa `sudo dgclaw atualizar`). O fim da instalação mostra a versão, o commit e o canal e confere uma vez se há
+versão nova, para o painel nascer "em dia". `--sem-conferir-versao` pula a conferência. Não há passo manual de atualização.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

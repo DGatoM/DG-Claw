@@ -6,7 +6,7 @@
 #                     [--faixa-rede <A.B.0.0/16>]
 #                     [--senha-stdin] [--novo-primeiro-acesso]
 #                     [--atras-de-tunel] [--sem-tunel]
-#                     [--ensaio] [--com-imagem] [--sem-imagem] [--ajuda]
+#                     [--ensaio] [--com-imagem] [--sem-imagem] [--sem-conferir-versao] [--ajuda]
 #
 # O padrao e NAO pedir senha: o instalador gera um link de primeiro acesso (uso unico, vale
 # 30 min) e a pessoa cadastra a senha no navegador. Assim a senha nunca aparece no terminal
@@ -34,6 +34,10 @@
 # --faixa-rede muda a faixa de IPs das redes dos agentes (padrao 10.89.0.0/16) para quem ja tem
 # podman ou docker usando essa faixa; fica em DGCLAW_FAIXA_REDE e nao muda com agentes criados.
 #
+# Antes de instalar, ele confere se a pasta onde esta e a versao mais nova (lib/conferir-copia.sh). Numa
+# instalacao NOVA, com a pasta so de root e limpa, atualiza a pasta (so avanco) e roda de novo a partir dela;
+# nos demais casos nao toca na pasta e so diz se ha versao mais nova. --sem-conferir-versao pula a conferencia.
+#
 # Rodar de novo e seguro: o que ja esta feito e so conferido, nada duplica, e os
 # segredos que ja existem nao sao trocados. `--ensaio` mostra o que seria feito
 # sem mudar nada.
@@ -47,16 +51,19 @@
 #   DGCLAW_TESTAR_PORTAS=1       com a linha de cima, confere as portas mesmo assim (usa o `ss` falso)
 #                                A faixa de rede NUNCA e pulada: ela roda com `podman` e `ip` falsos.
 #   DGCLAW_SENHA_HASH_CMD=<exe>  troca o gerador de hash (le a senha no STDIN)
+#   DGCLAW_URL_OFICIAL=<url>     troca a URL do repositorio oficial na conferencia da versao (um repositorio local falso)
 # Vale sempre: DGCLAW_ESPERA_CERT=<segundos> (padrao 90) espera pelo certificado HTTPS.
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Caminho fisico (sem link simbolico), resolvido uma vez: e ele que a conferencia valida e o que o exec reabre.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 USUARIO=""
 DOMINIO_ARG=""
 PROVEDOR_ARG=""
 ARG_ENSAIO=0
+ARG_SEM_CONFERIR_VERSAO=0
 SEM_IMAGEM=1
 SENHA=""
 ARG_SENHA_STDIN=0
@@ -104,6 +111,8 @@ Instala o DG Claw neste servidor: painel com HTTPS, Admin e a base para criar ag
                         gera um link de primeiro acesso novo mesmo que o painel ja tenha senha
                         (a senha antiga vale ate o link ser usado)
   --ensaio              mostra o que faria, passo a passo, sem mudar nada
+  --sem-conferir-versao instala exatamente o que esta nesta pasta, sem conferir antes se ela e a versao mais nova
+                        (por padrao, numa instalacao nova com o clone atrasado, a pasta e atualizada antes, so avanco)
   --com-imagem          adianta a preparacao dos agentes em segundo plano (opcional)
   --sem-imagem          prepara so o painel e o Admin (padrao; agentes depois pelo painel)
   --ajuda               mostra esta ajuda
@@ -144,6 +153,7 @@ parse_args() {
             --atras-de-tunel) TUNEL_ARG=1; shift ;;
             --sem-tunel) TUNEL_ARG=0; shift ;;
             --ensaio)   ARG_ENSAIO=1; shift ;;
+            --sem-conferir-versao) ARG_SEM_CONFERIR_VERSAO=1; shift ;;
             --senha-stdin) ARG_SENHA_STDIN=1; shift ;;
             --novo-primeiro-acesso) ARG_NOVO_PRIMEIRO_ACESSO=1; shift ;;
             --com-imagem) SEM_IMAGEM=0; shift ;;
@@ -1888,8 +1898,25 @@ FIM
         return 0
     fi
     ligar_unidade dgclaw-checar-atualizacao.timer
-    # Confere logo: depois de atualizar, o estado velho ("tem versao nova") nao pode ficar ate a proxima rodada.
-    executar systemctl start --no-block dgclaw-checar-atualizacao.service
+    # A primeira checagem roda no fim da instalacao (conferir_aviso_no_fim), com o web ja no ar.
+}
+
+# conferir_aviso_no_fim: roda a checagem de versao nova uma vez, para o estado nascer certo (uma pasta que
+# acabou de ser conferida deve dar "em dia"). Roda pela unidade (trava e restricoes dela), com prazo. Falha so avisa.
+conferir_aviso_no_fim() {
+    local desligar rc=0
+    desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
+    desligar="${desligar//[\'\"]/}"
+    [ "$desligar" != 0 ] || return 0
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] rodaria a checagem de versao nova (systemctl start dgclaw-checar-atualizacao.service)"
+        return 0
+    fi
+    info "conferindo se ha versao mais nova que esta (so le o GitHub, nao baixa nem instala nada)"
+    timeout 150 systemctl start dgclaw-checar-atualizacao.service </dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "a checagem de versao nova terminou com codigo $rc (sem internet, ou o GitHub nao respondeu). A instalacao esta pronta; o DG Claw confere sozinho de 6 em 6 horas, e voce pode conferir agora com: sudo dgclaw atualizar --checar"
+    fi
 }
 
 # --- 9e. limpeza diaria das chaves do suporte ---------------------------------------
@@ -2391,6 +2418,9 @@ mensagem_final() {
         printf '   Painel:   https://%s/\n' "$DOMINIO"
     fi
     printf '   Usuario:  %s\n' "$USUARIO"
+    local commit
+    commit="$(git_do_clone "$SCRIPT_DIR" rev-parse --short=7 HEAD 2>/dev/null)" || commit=""
+    printf '   Versao:   %s%s, canal: %s\n' "$VERSAO" "${commit:+ (commit $commit)}" "$CC_CANAL"
     if [ "$TUNEL" = 1 ]; then
         printf '   Atras de tunel: o endereco so abre de fora se o tunel apontar para https://127.0.0.1:443, com o nome do servidor de origem igual a %s e sem verificacao do certificado.\n' "$DOMINIO"
     fi
@@ -2450,9 +2480,12 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
+    # shellcheck source=lib/conferir-copia.sh
+    . "$SCRIPT_DIR/lib/conferir-copia.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args
+    conferir_copia "$@"
     resolver_opcoes_rede
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
@@ -2488,6 +2521,7 @@ main() {
     configurar_anonimizar
     construir_imagem
     testar_fim
+    conferir_aviso_no_fim
     mensagem_final
 }
 

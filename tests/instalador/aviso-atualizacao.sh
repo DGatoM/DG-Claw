@@ -23,7 +23,7 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
         afirma "timer: $linha" tem "$u/dgclaw-checar-atualizacao.timer" "$linha"
     done
     afirma "o timer foi ligado" tem "$STUB_LOG" "systemctl enable dgclaw-checar-atualizacao.timer"
-    afirma "confere logo depois de instalar" tem "$STUB_LOG" "systemctl start --no-block dgclaw-checar-atualizacao.service"
+    afirma "confere logo depois de instalar (no fim da instalacao, sob a trava)" tem "$STUB_LOG" "systemctl start dgclaw-checar-atualizacao.service"
     afirma "pasta do estado 700" modo_e "$RAIZ/var/lib/dgclaw/web/atualizacao" 700
     nega "o instalador nao cria a linha DGCLAW_AVISO_ATUALIZACAO (padrao = ligado)" grep -q '^DGCLAW_AVISO_ATUALIZACAO=' "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario

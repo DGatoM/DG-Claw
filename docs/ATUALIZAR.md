@@ -95,6 +95,10 @@ pessoa, foge do padrão do projeto e merece desconfiança.
 
 ## Não mexa no clone antes do comando
 
+(O `install.sh` rodado direto num servidor que já tem o DG Claw preserva o clone, mas reinstala o conteúdo dele na
+VPS, sem backup nem conferência de assinatura. Para trocar de versão use `dgclaw atualizar`; para só saber se há
+versão nova, `sudo dgclaw atualizar --checar`.)
+
 Quando o dono pede só "atualiza", **não faça `git checkout`, `git pull` nem `git fetch` no clone antes**.
 O `dgclaw atualizar` baixa a versão nova sozinho. Se o clone for mudado à mão antes, o comando ainda
 descobre qual versão estava instalada (ver o capítulo "O commit de antes"), mas é uma complicação
