@@ -345,6 +345,7 @@
     const fechar = document.getElementById('tela-fechar-btn');
     if (fechar) fechar.hidden = true;
     mostrarResultado('');
+    desenhar(true); // o botão acompanha o estado atual (a vaga fica parada com a tela aberta)
   }
 
   // ─── Senha ────────────────────────────────────────────────────
@@ -407,6 +408,7 @@
           "Abrir a tela". Se continuar assim, peça ao Admin para rodar "dgclaw agente tela" com o nome deste agente.</p></div>`);
         return;
       }
+      if (!estado || estado.erro) return; // a situação já mostra o motivo
       abrirTela();
     } finally {
       esperandoVnc = false;

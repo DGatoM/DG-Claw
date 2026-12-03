@@ -557,6 +557,30 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(!env.doc.querySelector('iframe'), 'travou enquanto a tela abria: a abertura é cancelada');
   }
 
+  // Primeira senha gravada e a consulta seguinte negada: nenhuma conexão é pedida.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    for (const id of ['tela-senha-nova', 'tela-senha-repetir']) env.doc.getElementById(id).value = 'abc123';
+    env.doc.getElementById('tela-form-senha').disparar('submit');
+    env.resp.corpo = { ok: true };
+    await Promise.resolve();
+    env.resp.status = 423; env.resp.corpo = { ok: false, erro: 'recusado' };
+    await new Promise((r) => setTimeout(r, 50));
+    ok(env.sockets.length === 0, 'senha gravada e consulta negada: nenhuma conexão é pedida');
+  }
+
+  // A senha deixou de existir com a tela aberta: fechar tira o botão "Abrir".
+  {
+    const env = montarAmbiente(fonte, appJs);
+    await abrirPeloClique(env);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.refresh();
+    env.doc.getElementById('tela-fechar-btn').disparar('click');
+    ok(!env.doc.getElementById('tela-abrir-btn'), 'sem senha, fechar a tela tira o botão de abrir');
+  }
+
   // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.
   {
     const env = montarAmbiente(fonte, appJs);
