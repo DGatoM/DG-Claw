@@ -146,8 +146,10 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   cada pedido, então sair, trocar a senha, revogar um colaborador ou a sessão expirar derruba o token na hora. O token de um agente não abre outro.
 - **A API do painel pede uma segunda credencial, fora da URL.** `/pv/<token>/api/...` exige também o cabeçalho
   `X-DGClaw-Painel`, um segredo do mesmo HMAC com tipo `a` (um tipo nunca serve no lugar do outro), amarrado ao mesmo agente,
-  instância e sessão, com vida de 5 minutos. A moldura o pede com o cookie e o entrega à ponte do iframe por um `MessagePort`
-  aberto só com o documento inicial de cada abertura do painel (a moldura põe no fragmento do endereço um número aleatório de 128 bits, a ponte o lê, o apaga do endereço e o devolve em "pronto"; só esse número, uma vez, abre o canal), e o renova a cada 4 minutos pelo mesmo canal; a ponte o guarda só em memória e o acrescenta a cada `fetch` para a API.
+  instância e sessão, com vida de 5 minutos. A moldura o pede com o cookie e o entrega à ponte do iframe por um `MessagePort` que a própria ponte cria:
+  a moldura põe no fragmento do endereço um número aleatório de 128 bits, a ponte o lê, o apaga do endereço e o devolve em "pronto", junto com uma das portas de um `MessageChannel` que ela acabou de criar.
+  A moldura confere a janela de origem, o número (uma vez só) e que veio exatamente uma porta, e responde somente por essa porta. Como a porta nasce no documento que provou o número, uma página que ocupe o iframe entre o "pronto" e a resposta não recebe o canal. Não existe mensagem de janela que entregue porta ou credencial.
+  Todo envio pelo canal leva `dgclaw: 1`, posto num ponto só (`canal.entrega`), e um teste liga a moldura e a ponte reais, sem acrescentar campo que uma das pontas omita. A moldura renova o segredo a cada 4 minutos pelo mesmo canal; a ponte o guarda só em memória e o acrescenta a cada `fetch` para a API.
   Se um link do painel trocar o documento do iframe por outra página, a moldura percebe o carregamento que ela não pediu, fecha o canal (as renovações param), tira a página de lá e reabre o painel
   com acesso novo: a página externa nunca recebe a credencial, e um `postMessage` dela dizendo "pronto" não ganha canal. O bilhete de confirmação volta ao painel pelo mesmo canal. Cada abertura ou navegação inesperada troca a geração do canal: o diálogo aberto é cancelado e uma confirmação pedida na geração anterior nunca é entregue à nova.
   O prazo vale também no fim do envio: a escrita que termina depois dos 5 minutos da credencial, ou sai da fila depois disso, é recusada antes de qualquer efeito, mesmo com o token do endereço ainda no prazo. Sem ele, ou vencido,
@@ -155,7 +157,9 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   Áudio e documentos que antes usavam o endereço direto agora são baixados por `fetch` e viram `blob:`. O WebSocket da Tela usa um
   bilhete de uso único de 30 segundos, no parâmetro `dgbilhete` do websockify, consumido pelo Web e retirado antes de repassar; ele é amarrado ao agente, à instância,
   à sessão e ao caminho, e o noVNC não reconecta sozinho (a aba da Tela reabre com bilhete novo). Para o noVNC o bilhete segue no fragmento do endereço
-  (`vnc.html#dgbilhete=...`), que o navegador nunca manda em pedido HTTP: o `GET` do `vnc.html` chega ao Web e ao servidor do noVNC sem o bilhete, e a página o acrescenta só ao WebSocket. Cada sessão pode ter no máximo 20
+  (`vnc.html#dgbilhete=...`), que o navegador nunca manda em pedido HTTP: o `GET` do `vnc.html` chega ao Web e ao servidor do noVNC sem o bilhete, e a página o acrescenta só ao WebSocket.
+  O servidor do noVNC pode ser outro (`DGCLAW_TELA_NOVNC`), então o painel busca o `vnc.html` e os arquivos estáticos dele sem a query (que leva o caminho do WebSocket com o token do endereço) e, no upgrade, repassa só os cabeçalhos do handshake
+  (`upgrade`, `connection`, `sec-websocket-key`, `sec-websocket-version` e `sec-websocket-protocol`) e o caminho `/websockify`: nada de `X-DGClaw-Base`, de outro `X-DGClaw-*`, de cookie, de `Referer` nem de token. Cada sessão pode ter no máximo 20
   bilhetes pendentes de cada tipo: com a cota cheia o pedido novo recebe 429 e nenhum bilhete válido é apagado. Um WebSocket aberto é revalidado pelo prazo do token de URL e pela sessão.
 - **Operações do servidor pedem confirmação do dono.** O que o Web faz em nome do painel (o cofre, o provedor e o login
   do provedor, o aplicar do cofre que reinicia o runner, e os dois reinícios da aba Saúde, normal e seguro), quando vem por `/pv/` com método que escreve, só passa com um
@@ -168,6 +172,7 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   Só o dono pede o bilhete: o colaborador recebe 403 nessa rota. Sem ele a resposta é 428 com `codigo: confirmar` e o nome da operação, de uma lista fechada. A moldura, na origem do Web,
   mostra um diálogo próprio (o texto é montado por ela com o nome do agente e a descrição da lista, nunca vem do iframe) e só no clique em Confirmar
   pede o bilhete, por um pedido com cookie e `Origin` do próprio Web. O foco inicial fica em Cancelar e o Confirmar só habilita depois de 500 ms.
+- **O log do Web não grava o que o painel manda.** A recusa de um pedido de operação do servidor registra um código fixo, a operação e o agente. O nome de campo ou de parâmetro recebido só volta na resposta ao painel, curto e sem caractere de controle, e nunca entra no log.
 - **Identidade verificável.** Sem instância nem `home_host` no registro, o Web usa a identidade do arquivo do segredo do proxy (dispositivo, inode e ctime);
   sem nenhuma das duas ele não emite nem aceita token e diz o que fazer (`dgclaw atualizar`). O convite de colaborador não muda.
 - **Lista de permissão nas respostas.** Do painel passam só `content-type`, `content-length`, `content-encoding`,
@@ -175,7 +180,9 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   na mesma base); `cache-control`, `expires` e `pragma` só em `/p/`. No upgrade de WebSocket passam só `upgrade`, `connection` e `sec-websocket-*`.
   As rotas de provedor via `/pv/` leem o corpo com limite de 64 KiB.
 - **Navegação e uso.** O iframe só pede à moldura destinos de uma lista fechada (conversa, mesa, lembretes e as abas do painel do próprio agente), sem
-  endereço nem texto vindo dele. O cadeado (Face ID) não aceita mais aviso do iframe: a moldura consulta `navigator.userActivation.isActive`
+  endereço nem texto vindo dele. A moldura não serializa a mensagem do iframe: lê o tipo primeiro e depois só os campos previstos, cada um uma vez, com limite de comprimento e de quantidade (itens extras, efeitos).
+  Quando o cadeado cobre a tela, a moldura fecha o canal e descarrega o iframe (`about:blank`), porque a gravação de reunião toca de dentro dele e a pausa de áudio do cadeado só alcança a página da moldura; ao destravar, o painel abre de novo com acesso e número novos.
+  O cadeado (Face ID) não aceita mais aviso do iframe: a moldura consulta `navigator.userActivation.isActive`
   enquanto o iframe tem o foco e avisa o uso por `window.DGTrava`.
 - **Nenhum cookie vai ao painel isolado**, e o painel isolado não usa cookie nenhum. Ele recebe o cabeçalho `X-DGClaw-Base`
   (que o Web apaga se vier do navegador) para montar os endereços certos, e só o respeita junto do `X-DGClaw-Proxy` correto.
@@ -192,7 +199,8 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
 faz, e a credencial de 5 minutos que ele segura vale para isso. O que deixa de existir é o salto para a API do Web e para os outros painéis, e as operações
 que mexem no servidor passam pela confirmação do dono. O token de URL aparece no endereço do iframe e vale tanto quanto a sessão que o gerou (até 12 horas),
 mas só abre páginas; ele não aparece nos logs do Web. O painel isolado ainda pode abrir outra aba (`allow-popups`, que os logins de provedores precisam): a página que ele abre sai sem referrer
-(`Referrer-Policy: no-referrer` em `/pv/`), e a conversa ignora o `?texto=` que não vem de uma página do próprio Web, o que impede um painel de escrever no campo do Admin.
+(`Referrer-Policy: no-referrer` em `/pv/`). A conversa não lê texto da URL: o `?texto=` é só retirado da barra. O texto que uma tela do Web quer deixar no campo (o botão Instalar da faixa de atualização) vai por um rascunho no `sessionStorage` da origem do Web, `{slug, texto, criado}`, de uso único, que vence em 2 minutos e só é consumido pela conversa do agente de destino.
+O painel isolado tem origem opaca e não alcança esse armazenamento, então nenhum painel escreve no campo do Admin. Fora do isolamento, o botão Editar das rotinas só abre a conversa, sem o texto.
 **A chave ou o código de login que o dono digita num campo do painel passa pelo JavaScript do painel antes de a confirmação aparecer.** Um painel adulterado enxerga o que o dono digita, mesmo que ele clique em Cancelar:
 a confirmação protege o efeito no servidor, e não o campo. Mover esses campos para a moldura é uma obra à parte, e hoje o comportamento é o mesmo da tela do painel fora do isolamento. O isolamento depende de o navegador respeitar `sandbox` e `Sec-Fetch-Site`, o que todos os navegadores atuais fazem.
 
