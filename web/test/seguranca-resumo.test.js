@@ -288,7 +288,7 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
 /* ── boas-vindas e exceção da falha explorada ──────────────────────────── */
 const explorado = (extra) => achado(Object.assign({ id: 'UBUNTU-CVE-KEV', explorada_ativamente: true, nome_simples: 'Falha no kernel explorada' }, extra || {}));
 const ATE = new Date(AGORA + 3 * 24 * HORA).toISOString();
-const cisa = (ok) => ({ fontes: [{ nome: 'CISA KEV', ok, motivo: null }] });
+const cisa = (ok) => ({ fontes: [{ nome: 'CISA KEV', ok, motivo: null }], proxima_em: new Date(Date.now() + HORA).toISOString() });
 const rondaCisa = (...a) => Object.assign(ronda(...a), cisa(true));
 const ATE_VENCIDO = new Date(AGORA - HORA).toISOString();
 
@@ -436,4 +436,19 @@ test('falha explorada vem antes das mais graves, entra na lista cortada e é ide
   assert.equal(itens[0].id, 'B-exp');
   assert.match(S.modalHtml(itens), /Explorada<\/span>[^]*sendo explorada/);
   assert.equal(S.modalHtml(itens).split('sendo explorada</span>').length, 2, 'só a linha da falha explorada');
+});
+
+test('boas-vindas: rodada vencida (proxima_em além da espera do vigia) ou sem proxima_em não silencia', () => {
+  const ok = Object.assign(rondaCisa(), { boas_vindas_ate: ATE });
+  const com = (prox) => Object.assign({}, ok, { proxima_em: prox });
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 10 * 60 * 1000).toISOString()) }, AGORA), true, 'atrasada 10 min: dentro da tolerância');
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 31 * 60 * 1000).toISOString()) }, AGORA), false, 'atrasada além dos 30 min do vigia');
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 4 * 24 * HORA).toISOString()) }, AGORA), false, 'timers parados há dias');
+  const sem = Object.assign({}, ok); delete sem.proxima_em;
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: sem }, AGORA), false, 'campo ausente: normal');
+});
+
+test('dedupe: a CVE que só aparece em relacionados do boletim não vira uma segunda linha', () => {
+  const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['GHSA-7', true]]);
 });

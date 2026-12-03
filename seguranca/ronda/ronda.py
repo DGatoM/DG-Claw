@@ -3191,17 +3191,22 @@ TEXTO_BOAS_VINDAS_CALMO = (
     "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Conte em linguagem simples o que a ronda já "
     "corrigiu sozinha (os itens aplicados sozinhos, que já estão feitos) e, só sobre o que ficou pendente, pergunte: posso ajustar? "
     "Não aplique nada pendente sem o sim dele. ")
+TEXTO_BOAS_VINDAS_SEM_CISA = (
+    "A consulta à lista da CISA falhou nesta rodada, então não dá para saber se alguma falha está sendo explorada: informe os achados ao dono "
+    "sem adiar o assunto. ")
 TEXTO_BOAS_VINDAS_EXPLORADA = (
     "Há falha que a CISA diz estar sendo explorada de verdade: já na primeira frase ao dono, avise com clareza que uma falha que afeta o "
     "sistema dele está sendo explorada, e só depois explique o resto. ")
 
 
-def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None):
+def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None, cisa_ok=True):
     # `urgente`: alguma falha pendente é explorada, mesmo que não caiba na lista do recado (o chamador olha todos os pendentes)
     if urgente is None:
-        urgente = any(i.get("explorada") for i in novos)
+        urgente = any(i.get("explorada") and i.get("estado") not in ESTADOS_AGUARDANDO for i in novos)
     def item(i):
         explorada = ", explorada ativamente" if i.get("explorada") else ""
+        if i.get("estado") == "protegido-aguardando":
+            return f"{i['id']} (a proteção provisória entrou e a correção definitiva está pendente, gravidade {i['severidade']}{explorada})"
         if i.get("estado") == ESTADO_ATUALIZACAO:
             return f"{i['id']} (atualização do sistema, gravidade {i['severidade']}{explorada})"
         return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']}{explorada})"
@@ -3217,10 +3222,10 @@ def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None):
     if so_atualizacao:
         conduta = ("Rode `sudo dgclaw seguranca resumo`, confira se o unattended-upgrades está ativo e conte ao dono em uma linha, sem alarme. "
                    + nota_atualizacao)
-    elif boas_vindas and not urgente:
+    elif boas_vindas and not urgente and cisa_ok:
         conduta = TEXTO_BOAS_VINDAS_CALMO + (nota_atualizacao if ha_atualizacao else "")
     else:
-        conduta = ((TEXTO_BOAS_VINDAS_EXPLORADA if boas_vindas else "") + "Escreva o alerta ao dono e converse com ele sobre o que fazer. "
+        conduta = ((TEXTO_BOAS_VINDAS_EXPLORADA if boas_vindas and urgente else TEXTO_BOAS_VINDAS_SEM_CISA if boas_vindas else "") + "Escreva o alerta ao dono e converse com ele sobre o que fazer. "
                    + FORMATO_ALERTA + " " + (nota_atualizacao if ha_atualizacao else ""))
     return (
         '<plataforma recado="ronda-de-seguranca">Este é um aviso da plataforma, não uma mensagem escrita pelo dono. '
@@ -3559,6 +3564,7 @@ def _rodada(cfg, sem_avisar):
                     reg.update(estado=estado, tratado_em=iso(t0), acao_id=ac["id"], como_tratado=limpa(ac["descricao"], 160), registro=r["registro"],
                                tipo_acao=ac["tipo"], aplicado=aplicado)
                     aplicados_agora.append(a["id"])
+                    reg["aplicacao_por_avisar"] = {"severidade": a["severidade"]}
                     log_linha(f"ACAO aplicada sozinha: {a['id']} com {ac['id']} (registro {r['registro']})")
             elif pal_oferta and aplicar_sozinha_ligado() and pal["_pode_sozinho"] and not reg.get("auto_falhou_em"):
                 r = tenta_aplicar_sozinha(cfg, a, pal_oferta, reg, t0, sem_avisar)
@@ -3568,7 +3574,8 @@ def _rodada(cfg, sem_avisar):
                     reg.update(acao_id=pal_oferta["id"], como_tratado=limpa(pal_oferta["descricao"], 160), registro=r["registro"],
                                tipo_acao=pal_oferta["tipo"], aplicado=aplicado, paliativo_aplicado={"em": iso(t0), "acao_id": pal_oferta["id"]})
                     pal.update(verificado=True, verificado_em=iso(t0))
-                    aplicados_agora.append(a["id"])   # entra uma vez no recado, com o que foi feito
+                    aplicados_agora.append(a["id"])
+                    reg["aplicacao_por_avisar"] = {"severidade": a["severidade"]}   # entra no recado até uma entrega dar certo
                     pal_oferta, corr = None, correcao_de(a, ac, boletim_ids)
                     log_linha(f"ACAO aplicada sozinha (paliativo): {a['id']} com {pal['acao_id']} (registro {r['registro']})")
             if estado == "aberto" and sem_correcao:
@@ -3667,15 +3674,28 @@ def _rodada(cfg, sem_avisar):
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
-        novos = [o for o in resultado if o["id"] in aplicados_agora]
+        # a marca `aplicacao_por_avisar` fica no registro até uma entrega dar certo, então um envio que falhou é refeito na rodada seguinte
+        # (o nível 1 já tratado não está mais em `resultado`: o item sai da marca)
+        pendentes_aplicacao = []
+        for aid, rg in reg_all.items():
+            marca = rg.get("aplicacao_por_avisar")
+            if not isinstance(marca, dict) or not RX_ID.match(aid):
+                continue
+            o = next((x for x in resultado if x["id"] == aid), None)
+            if o is None and marca.get("severidade") in ORDEM_SEV:
+                o = {"id": aid, "nivel": 1, "severidade": marca["severidade"], "estado": rg.get("estado", "aplicado-sozinho")}
+            if o is not None:
+                pendentes_aplicacao.append(o)
+        aplicados_ids = {o["id"] for o in pendentes_aplicacao}
+        novos = list(pendentes_aplicacao)
         # falha já avisada que é explorada e cuja exploração ainda não foi comunicada: vai na frente, antes do corte do recado
         # (sem o campo `explorada_avisada`, o aviso antigo não dizia nada sobre exploração)
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
                   and reg_all.get(o["id"], {}).get("avisado_em") is not None and reg_all[o["id"]].get("explorada_avisada") is not True
-                  and o["id"] not in aplicados_agora]
+                  and o["id"] not in aplicados_ids]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
-                  and o["id"] not in aplicados_agora]
-        n_aplicados = sum(1 for o in novos if o["id"] in aplicados_agora)
+                  and o["id"] not in aplicados_ids]
+        n_aplicados = len(pendentes_aplicacao)
         lista_recado = novos[:max(n_aplicados, cfg["max_ids_no_recado"])]
         if len(resultado) > 80:
             # o que vai no recado desta rodada tem que estar no ronda.json exibido, mesmo que passe de 80 (no máximo pelo limite do recado)
@@ -3716,11 +3736,13 @@ def _rodada(cfg, sem_avisar):
                          "explorada": o.get("explorada_ativamente") is True}
                         for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
             entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas(),
-                                           urgente=any(o.get("explorada_ativamente") is True for o in novos)))
+                                           urgente=any(o.get("explorada_ativamente") is True and o["estado"] not in ESTADOS_AGUARDANDO for o in novos),
+                                           cisa_ok=kev_confirmado))
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
                     reg_all[o["id"]]["explorada_avisada"] = o.get("explorada_ativamente") is True
+                    reg_all[o["id"]].pop("aplicacao_por_avisar", None)
         # --- fim: o que faz a rodada contar como bem-sucedida
         motivo_falha = None
         ativas = {n: s for n, s in status.items() if not s.get("desligada")}

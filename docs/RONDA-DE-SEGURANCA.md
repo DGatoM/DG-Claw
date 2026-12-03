@@ -125,9 +125,9 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto
   ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Se uma falha já avisada em tom calmo passa a ser explorada, o Admin recebe um novo recado, uma vez. Na instalação
   nova, a primeira rodada sai no fim da instalação, depois da tentativa de primeiro boot, e o recado pede ao Admin para não
-  interromper a criação do primeiro agente. Uma proteção provisória recém-aplicada entra uma vez nesse recado. O painel
+  interromper a criação do primeiro agente. Uma proteção provisória recém-aplicada entra uma vez nesse recado: a ronda guarda uma marca no registro do achado e só a apaga depois que o Admin recebe o recado, então uma entrega que falhou é refeita na rodada seguinte. Quando a consulta à CISA falha na rodada, o recado do período não usa o texto calmo nem pede para adiar: ele avisa que a lista da CISA não foi consultada e manda informar os achados ao dono sem adiar o assunto. O painel
   só deixa de abrir a janela no período quando a resposta de `GET /ronda` da consulta atual mostra uma rodada completa (CISA
-  consultada, sem fonte faltando e sem atraso ou falha do vigia), ou, nas primeiras 24 horas, enquanto a primeira ronda ainda não rodou; sem isso, vale o comportamento normal. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  consultada, sem fonte faltando, sem atraso ou falha do vigia e com `proxima_em` ainda por vencer, com 30 minutos de tolerância), ou, nas primeiras 24 horas, enquanto a primeira ronda ainda não rodou; sem isso, vale o comportamento normal. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a

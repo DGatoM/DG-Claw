@@ -75,9 +75,13 @@
     if (ate <= agora) return false;
     // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (faltam mais de 6 dias).
     if (r.nunca_rodou === true) return ate - agora > ESPERA_PRIMEIRA_RONDA_MS;
-    // Rodada completa: CISA ok, sem fonte ou inventário faltando (parcial) e sem atraso ou falha registrados pelo vigia.
+    // Rodada completa: CISA ok, sem fonte ou inventário faltando (parcial), sem atraso ou falha registrados pelo vigia e com a
+    // próxima rodada ainda dentro do prazo (o vigia espera 30 min além do horário). Sem `proxima_em`, vale o comportamento normal.
+    const prox = Date.parse(r.proxima_em);
+    if (Number.isNaN(prox) || prox + ESPERA_DO_VIGIA_MS <= agora) return false;
     return !!r.niveis && r.parcial !== true && !r.vigia_alerta && Array.isArray(r.fontes) && r.fontes.some(x => x && x.nome === 'CISA KEV' && x.ok === true);
   }
+  const ESPERA_DO_VIGIA_MS = 30 * 60 * 1000;
   const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
   /* A janela abre sozinha? Em boas-vindas só com uma falha explorada. */
@@ -96,6 +100,8 @@
       const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade };
       if ([b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []).some(x => exploradas.has(x))) item.explorada = true;
       boletimPorId.set(b.id, item);
+      // o boletim cobre também os ids relacionados: o mesmo problema vindo da ronda por um deles conta uma vez só
+      for (const rel of Array.isArray(b.relacionados) ? b.relacionados : []) if (!boletimPorId.has(rel)) boletimPorId.set(rel, item);
       itens.push(item);
     }
     for (const a of R.criticasEmAberto(e.ronda, e.storage, agora, e.emergencia)) {
