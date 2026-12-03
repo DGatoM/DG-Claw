@@ -43,8 +43,8 @@ antes de aparecer na tela. A tela escapa todo texto.
 - **Uma janela só, "Pontos de segurança para revisar"**: "Encontramos N pontos que vale a pena revisar", com uma lista curta (no máximo 5, os mais graves primeiro, "e mais X" se passar) e dois botões:
   **Ver na Segurança** e **Agora não**. Ela não traz o detalhe de cada boletim. Fechar uma vez fecha tudo.
 - **Boas-vindas e exceção**: nos 7 primeiros dias da primeira instalação a janela não abre sozinha (só o selo aparece),
-  e uma falha que a CISA diz estar sendo explorada abre a janela com o título "Uma falha que afeta o seu sistema está
-  sendo explorada", dentro ou fora desse período. Um boletim cujo id ou alias bate com um achado explorado da ronda conta
+  duas coisas abrem a janela mesmo assim: uma falha que a CISA diz estar sendo explorada (título "Uma falha que afeta o
+  seu sistema está sendo explorada") e um boletim que pede parar um serviço, que abre no tom normal. Um boletim cujo id ou alias bate com um achado explorado da ronda conta
   como explorado. Detalhes em [RONDA-DE-SEGURANCA.md](RONDA-DE-SEGURANCA.md).
 - **Quando ela reaparece sozinha**: só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
   horas desde que o dono a fechou (no máximo uma vez por dia). A "assinatura" do que o dono já viu fica só no

@@ -122,10 +122,10 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
   números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
   que fazer. No período de boas-vindas o recado tem uma variante calma: o Admin diz que identificou alguns pontos
-  que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha e pergunta só sobre o resto
+  que vale a pena ajustar, conta em linguagem simples o que a ronda já corrigiu sozinha (ele vê isso em `sudo dgclaw seguranca resumo`) e pergunta só sobre o resto
   ("posso ajustar?"). Se algum dos itens é falha explorada, ele avisa com clareza já na primeira frase. Se uma falha já avisada em tom calmo passa a ser explorada, o Admin recebe um novo recado, uma vez. Na instalação
   nova, a primeira rodada sai no fim da instalação, depois da tentativa de primeiro boot, e o recado pede ao Admin para não
-  interromper a criação do primeiro agente. Uma proteção provisória recém-aplicada entra uma vez nesse recado: a ronda guarda uma marca no registro do achado e só a apaga depois que o Admin recebe o recado, então uma entrega que falhou é refeita na rodada seguinte. Quando a consulta à CISA falha na rodada, o recado do período não usa o texto calmo nem pede para adiar: ele avisa que a lista da CISA não foi consultada e manda informar os achados ao dono sem adiar o assunto. O painel
+  interromper a criação do primeiro agente. O texto calmo, que manda deixar o assunto para depois da conversa, só vale com a rodada completa e a CISA consultada. Se a rodada for parcial ou a consulta à CISA falhar, o recado do período não usa o texto calmo: ele avisa que a ronda está incompleta e manda informar os achados ao dono sem adiar o assunto. O painel
   só deixa de abrir a janela no período quando a resposta de `GET /ronda` da consulta atual mostra uma rodada completa (CISA
   consultada, sem fonte faltando, sem atraso ou falha do vigia e com `proxima_em` ainda por vencer, com 30 minutos de tolerância), ou, nas primeiras 24 horas, enquanto a primeira ronda ainda não rodou; sem isso, vale o comportamento normal. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se

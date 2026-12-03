@@ -16,13 +16,21 @@ const RX_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 function boasVindasAte({ dataDir, agora, log }) {
   const arq = path.join(dataDir, 'instalado-em');
   let bruto;
+  let fd;
   try {
-    const st = fs.lstatSync(arq);
+    // uma só abertura: O_NONBLOCK impede que um FIFO sem escritor trave o painel, e O_NOFOLLOW recusa link simbólico
+    fd = fs.openSync(arq, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > 64) return null;
-    bruto = fs.readFileSync(arq, 'utf8').trim();
+    const buf = Buffer.alloc(65);
+    const n = fs.readSync(fd, buf, 0, 65, 0);
+    if (n > 64) return null;
+    bruto = buf.toString('utf8', 0, n).trim();
   } catch (e) {
     if (e.code !== 'ENOENT' && log) log('aviso', `Segurança: não consegui ler ${arq} (${e.code || e.message}); o período de boas-vindas vale como encerrado.`);
     return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
   const inicio = RX_ISO.test(bruto) ? Date.parse(bruto) : NaN;
   // data impossível (31 de novembro) o Node normaliza e a ronda recusa: ida e volta para ISO deixa os dois leitores iguais

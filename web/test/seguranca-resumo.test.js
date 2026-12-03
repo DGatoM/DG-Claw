@@ -452,3 +452,24 @@ test('dedupe: a CVE que só aparece em relacionados do boletim não vira uma seg
   const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-7', relacionados: ['CVE-9'] })], ronda: ronda(explorado({ id: 'CVE-9' })), storage: memoria(), agora: AGORA });
   assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['GHSA-7', true]]);
 });
+
+test('boletim que pede parar um serviço abre a janela mesmo em boas-vindas, no tom normal', () => {
+  const itens = S.pontosEmRisco({ boletins: [bol({ acao: 'parar-servico' })], ronda: null, storage: memoria(), agora: AGORA });
+  assert.equal(itens[0].parar, true);
+  assert.equal(S.podeAbrirSozinha(itens, true), true);
+  assert.equal(S.temExplorada(itens), false, 'sem exploração o título segue o tom normal');
+  assert.equal(S.titulo(S.temExplorada(itens)), S.TITULO_NORMAL);
+  const outros = S.pontosEmRisco({ boletins: [bol({ acao: 'atualizar-dgclaw' })], ronda: null, storage: memoria(), agora: AGORA });
+  assert.equal(S.podeAbrirSozinha(outros, true), false);
+});
+
+test('a assinatura guarda os ids explorados que o boletim agrupa: uma segunda CVE explorada reabre a janela', () => {
+  const b = bol({ id: 'GHSA-1', relacionados: ['CVE-A', 'CVE-B'] });
+  const antes = S.pontosEmRisco({ boletins: [b], ronda: ronda(achado({ id: 'CVE-A', explorada_ativamente: true })), storage: memoria(), agora: AGORA });
+  const ass = S.assinaturaDe(antes, AGORA);
+  assert.deepEqual(ass.exploradas, ['CVE-A']);
+  const depois = S.pontosEmRisco({ boletins: [b], ronda: ronda(achado({ id: 'CVE-A', explorada_ativamente: true }), achado({ id: 'CVE-B', explorada_ativamente: true })), storage: memoria(), agora: AGORA + HORA });
+  assert.equal(depois.length, 1, 'uma linha por boletim');
+  assert.equal(S.deveReabrir(depois, ass, AGORA + HORA), true);
+  assert.equal(S.deveReabrir(antes, ass, AGORA + HORA), false);
+});

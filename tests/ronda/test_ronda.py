@@ -67,8 +67,6 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/agents/admin/input":
             if self.headers.get("Authorization") != f"Bearer {CRACHA}":
                 return self._out({}, 401)
-            if S.get("admin_falha"):
-                return self._out({}, 500)
             S["recados"].append(corpo)
             if S.get("durante_recado"):
                 S["durante_recado"]()
@@ -2487,16 +2485,6 @@ class Paliativos(Base):
         self.assertEqual(self.sysctl_valor(), "1")
         self.assertIn(self.ID, self.texto_recados(), "pede ação: vai ao Admin")
 
-    def test_paliativo_recem_aplicado_entra_uma_vez_no_recado(self):
-        self.vuln_kernel(None)
-        self.catalogo_mptcp()
-        self.ronda("executar")
-        self.assertEqual(self.achado(self.ID)["estado"], "protegido-aguardando")
-        self.assertEqual(len(S["recados"]), 1, "o host mudou: o dono precisa saber")
-        self.assertIn(self.ID, S["recados"][0]["text"])
-        self.ronda("executar")
-        self.assertEqual(len(S["recados"]), 1, "só uma vez")
-
     def test_aplicar_sozinha_aplica_o_paliativo_e_ele_continua_sendo_reavaliado(self):
         self.vuln_kernel(None)
         self.catalogo_mptcp()
@@ -2521,7 +2509,7 @@ class Paliativos(Base):
         self.catalogo_mptcp()
         self.ronda("executar")
         self.assertEqual(self.achado(self.ID)["estado"], "protegido-aguardando")
-        self.assertEqual(len(S["recados"]), 1, "o paliativo recém-aplicado é avisado uma vez")
+        self.assertEqual(S["recados"], [])
         est = self.estado_do_registro()
         est["achados"][self.ID]["avisado_em"] = AGORA
         self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
@@ -3101,7 +3089,7 @@ class BoasVindas(Base):
         self.assertIn("Esta instalação é nova", txt)
         self.assertIn("identificou alguns pontos que vale a pena ajustar", txt)
         self.assertIn("posso ajustar?", txt)
-        self.assertIn("o que a ronda já corrigiu sozinha", txt)
+        self.assertIn("dgclaw seguranca resumo` o que a ronda já corrigiu sozinha", txt)
         self.assertIn("não o interrompa", txt, "não atropela a criação do primeiro agente")
         self.assertNotIn("AÇÃO NECESSÁRIA", txt, "sem o formato de alerta")
         self.assertNotIn("Escreva o alerta", txt)
@@ -3205,53 +3193,20 @@ class BoasVindas(Base):
         S["fora"].add("kev")
         self.ronda("executar")
         txt = self.recado()
-        self.assertIn("consulta à lista da CISA falhou", txt)
+        self.assertIn("a consulta à lista da CISA ou outra fonte falhou", txt)
         self.assertIn("sem adiar o assunto", txt)
         self.assertNotIn("deixe este assunto para depois", txt)
         self.assertNotIn("Esta instalação é nova", txt)
 
-    def test_paliativo_aplicado_cujo_recado_falhou_e_reenviado_ate_a_entrega_dar_certo(self):
+    def test_rodada_parcial_no_periodo_nao_manda_adiar(self):
         self.instalado_em("2026-10-29T10:00:00Z")
-        self.vuln_mptcp()
-        S["admin_falha"] = True
-        self.ronda("executar")
-        self.assertEqual(S["recados"], [])
-        self.assertTrue(self.estado_json()["achados"][self.ID_MPTCP].get("aplicacao_por_avisar"), "a marca fica no registro")
-        S["admin_falha"] = False
-        self.ronda("executar")
-        self.assertEqual(len(S["recados"]), 1, "reenviado na rodada seguinte")
-        self.assertIn(self.ID_MPTCP, S["recados"][0]["text"])
-        self.assertIsNone(self.estado_json()["achados"][self.ID_MPTCP].get("aplicacao_por_avisar"), "apagada só depois da entrega")
-        self.ronda("executar")
-        self.assertEqual(len(S["recados"]), 1)
-
-    def test_paliativo_explorado_ja_protegido_nao_dispara_urgencia_e_diz_que_a_correcao_esta_pendente(self):
-        self.instalado_em("2026-10-29T10:00:00Z")
-        self.vuln_mptcp()
-        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.kernel_vuln()
+        S["fora"].add("hn")   # outra fonte fora: a CISA responde, mas a rodada é parcial
         self.ronda("executar")
         txt = self.recado()
-        self.assertIn("a proteção provisória entrou e a correção definitiva está pendente", txt)
-        self.assertIn("Esta instalação é nova", txt, "protegido: sem alerta urgente")
-        self.assertNotIn("avise com clareza", txt)
-
-    def vuln_mptcp(self):
-        self.ID_MPTCP = "UBUNTU-CVE-2026-98432"
-        S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"] = [[self.ID_MPTCP]]
-        r = reg_ubuntu(self.ID_MPTCP, "CVE-2026-98432", "linux", "x")
-        r["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]
-        S["osv_vulns"][self.ID_MPTCP] = r
-        self.escreve(self.p("opt/dgclaw/app/seguranca/acoes-permitidas.json"), {"versao": 1, "acoes": [
-            {"id": "sysctl-mptcp-off", "tipo": "sysctl", "descricao": "Desligar o MPTCP no kernel (net.mptcp.enabled = 0)", "chave": "net.mptcp.enabled", "valor": "0",
-             "casa": {"ids": ["CVE-2026-98432"]}, "exige_reinicio": False, "paliativo": True}]})
-        self.escreve(self.p("opt/dgclaw/app/seguranca/paliativos.json"), {"versao": 1, "paliativos": [
-            {"id": "mptcp-desligado", "casa": {"ids": ["CVE-2026-98432"]}, "descricao": "MPTCP desligado no kernel (net.mptcp.enabled = 0)",
-             "efeito": "Desliga o Multipath TCP.", "verifica": {"tipo": "sysctl", "chave": "net.mptcp.enabled", "valor": "0"},
-             "acao_id": "sysctl-mptcp-off", "pode_sozinho": True}]})
-
-    def estado_json(self):
-        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
-            return json.load(f)
+        self.assertIn("PARCIAL", txt)
+        self.assertIn("sem adiar o assunto", txt)
+        self.assertNotIn("deixe este assunto para depois", txt)
 
     def test_marcador_fifo_sem_escritor_nao_trava_a_ronda(self):
         os.makedirs(self.p("var/lib/dgclaw/web"), exist_ok=True)

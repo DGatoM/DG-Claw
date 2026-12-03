@@ -84,8 +84,8 @@
   const ESPERA_DO_VIGIA_MS = 30 * 60 * 1000;
   const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
-  /* A janela abre sozinha? Em boas-vindas só com uma falha explorada. */
-  function podeAbrirSozinha(itens, boasVindas) { return !boasVindas || temExplorada(itens); }
+  /* A janela abre sozinha? Em boas-vindas só com uma falha explorada ou com um boletim que pede parar um serviço (sem correção ainda). */
+  function podeAbrirSozinha(itens, boasVindas) { return !boasVindas || temExplorada(itens) || itens.some(i => i.parar === true); }
 
   /* entrada = { boletins, ronda, emergencia, storage, agora }; cada fonte pode ser null (não consegui ler).
      Devolve [{ tipo: 'boletim'|'ronda', id, nome, severidade, explorada? }], os mais graves primeiro. */
@@ -98,7 +98,9 @@
     for (const b of Array.isArray(e.boletins) ? e.boletins : []) {
       if (!b || typeof b.id !== 'string' || b.dispensado) continue;
       const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade };
-      if ([b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []).some(x => exploradas.has(x))) item.explorada = true;
+      const exploradosDele = [b.id].concat(Array.isArray(b.relacionados) ? b.relacionados : []).filter(x => exploradas.has(x));
+      if (exploradosDele.length) { item.explorada = true; item.idsExplorados = exploradosDele; }
+      if (b.acao === 'parar-servico') item.parar = true;
       boletimPorId.set(b.id, item);
       // o boletim cobre também os ids relacionados: o mesmo problema vindo da ronda por um deles conta uma vez só
       for (const rel of Array.isArray(b.relacionados) ? b.relacionados : []) if (!boletimPorId.has(rel)) boletimPorId.set(rel, item);
@@ -111,11 +113,14 @@
       if (igual) {
         // Mesmo problema nas duas fontes: conta uma vez, com a gravidade maior (as fontes não precisam concordar).
         if (peso(a.severidade) < peso(igual.severidade)) igual.severidade = a.severidade;
-        if (a.explorada_ativamente === true) igual.explorada = true;
+        if (a.explorada_ativamente === true) {
+          igual.explorada = true;
+          igual.idsExplorados = Array.from(new Set((igual.idsExplorados || []).concat(ids)));
+        }
         continue;
       }
       const novo = { tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade };
-      if (a.explorada_ativamente === true) novo.explorada = true;
+      if (a.explorada_ativamente === true) { novo.explorada = true; novo.idsExplorados = ids; }
       itens.push(novo);
     }
     // Falha explorada de verdade vem antes, para nunca ficar fora do corte da lista.
@@ -149,8 +154,15 @@
 
   function textoResto(n) { return n === 1 ? 'e mais 1 ponto' : 'e mais ' + n + ' pontos'; }
 
+  /* Os ids explorados que cada item representa (um boletim agrupa várias CVEs); sem a lista, o próprio id do item. */
+  function idsExploradosDe(itens) {
+    const ids = new Set();
+    for (const i of itens) if (i.explorada === true) for (const x of (Array.isArray(i.idsExplorados) && i.idsExplorados.length ? i.idsExplorados : [i.id])) ids.add(x);
+    return Array.from(ids);
+  }
+
   function assinaturaDe(itens, agora) {
-    return { ids: itens.map(i => i.id), pior: pior(itens), exploradas: itens.filter(i => i.explorada === true).map(i => i.id), em: agora };
+    return { ids: itens.map(i => i.id), pior: pior(itens), exploradas: idsExploradosDe(itens), em: agora };
   }
 
   function lerAssinatura(storage) {
@@ -173,7 +185,7 @@
     if (itens.some(i => !vistos.has(i.id))) return true;
     if (pior(itens) < assinatura.pior) return true;
     const jaExploradas = new Set(Array.isArray(assinatura.exploradas) ? assinatura.exploradas : []);
-    if (itens.some(i => i.explorada === true && !jaExploradas.has(i.id))) return true;
+    if (idsExploradosDe(itens).some(x => !jaExploradas.has(x))) return true;
     return agora - assinatura.em >= REABRE_MS;
   }
 

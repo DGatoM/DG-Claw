@@ -47,6 +47,12 @@ test('boasVindasAte: fim do período, instalação antiga, data futura, lixo e l
   assert.equal(calcula(d), null, 'pasta no lugar do arquivo');
 });
 
+test('boasVindasAte: FIFO sem escritor no lugar do arquivo não trava e vale como encerrado', () => {
+  const d = pasta();
+  require('node:child_process').execFileSync('mkfifo', [path.join(d, 'instalado-em')]);
+  assert.equal(calcula(d), null);
+});
+
 test('rotas: GET /boletins e GET /ronda levam boas_vindas_ate (ISO no período, null depois); sem o arquivo é null', async () => {
   const w = await subirWeb({ agentes: AGENTES, opcoesServidor: { agora: () => AGORA } });
   try {
