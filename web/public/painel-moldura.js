@@ -2,30 +2,93 @@
 /* painel-moldura.js: a moldura do painel do agente (painel.html), na origem do Web.
 
    O painel é um processo dentro do container do agente e o JavaScript dele não é confiável. Por isso ele nunca roda
-   aqui: roda num iframe sandbox sem allow-same-origin (origem opaca, sem cookie), servido por /pv/<token>/..., e fala
-   com a própria API pelo token no caminho. Esta página monta a casca (cabeçalho e menu), pede o token ao Web e
-   conversa com o iframe por postMessage.
+   aqui: roda num iframe sandbox sem allow-same-origin (origem opaca, sem cookie), servido por /pv/<token>/... (o token do
+   endereço só lê página e arquivo). A API do painel exige também um segredo de 5 minutos, que esta página renova e entrega
+   ao iframe por postMessage; o que mexe no servidor (cofre, provedor, reinício) só passa com a confirmação do dono, num
+   diálogo desta página. Ela monta a casca (cabeçalho e menu), pede as credenciais ao Web e conversa com o iframe.
 
    TUDO que chega do iframe é dado não confiável: só vale se vier da janela dele, com tipo da lista branca, tamanho
-   limitado e campos validados; texto entra na tela por textContent e nunca como HTML. As funções de filtro (triagem,
-   destinoValido, sandboxSeguro) ficam fora do DOM e têm teste em web/test/painel-moldura.test.js. */
+   limitado e campos validados; texto entra na tela por textContent e nunca como HTML. O iframe escolhe só o NOME de um
+   destino da lista fechada (urlDoDestino monta o endereço aqui) e só o método e o caminho de uma operação da lista fechada
+   (painel-operacoes.js); o texto do diálogo é montado aqui. As funções puras (triagem, urlDoDestino, textoDaConfirmacao,
+   devePedirUso, sandboxSeguro) ficam fora do DOM e têm teste em web/test/painel-moldura.test.js. */
 (function (raiz, fabrica) {
   const m = fabrica(raiz);
   if (typeof module === 'object' && module.exports) module.exports = m;
   else raiz.DGPainelMoldura = m;
 })(this, function (raiz) {
+  const OPS = (typeof module === 'object' && module.exports) ? require('./painel-operacoes') : raiz.DGPainelOperacoes;
   const TAM_MAX_MENSAGEM = 4096;
   const RX_CHAVE = /^[A-Za-z0-9_-]{1,40}$/;
-  // Páginas do Web que o painel pode pedir para abrir: as do menu da casca.
-  const RX_DESTINO = /^\/(?:a\/[A-Za-z0-9_-]{1,40}\/?|p\/[A-Za-z0-9_-]{1,40}\/[^\\\x00-\x1f]*|mesa|lembretes|avisos|seguranca|manual(?:\/[A-Za-z0-9_.-]+)?|conectar|colaboradores|anonimizar|logs)\/?(?:[?#][^\\\x00-\x1f]*)?$/;
-  const TIPOS = new Set(['pronto', 'ativa', 'extras', 'tutorial-menu', 'ir', 'expirou']);
+  const RX_ID = /^[A-Za-z0-9_-]{1,40}$/;
+  const RX_PAGINA_MANUAL = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,59}$/;
+  const METODOS_ESCRITA = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  const TIPOS = new Set(['pronto', 'ativa', 'extras', 'tutorial-menu', 'ir', 'expirou', 'credencial', 'confirmar']);
+  // O texto de cada operação de host vem da lista fechada de painel-operacoes.js (a mesma que o servidor usa para pedir a confirmação).
+  const OPERACOES_TEXTO = OPS.OPERACOES;
 
-  /** O endereço pedido por `ir` é uma página do próprio Web? Começa com uma barra só, sem // nem /\ e sem sair do menu. */
-  function destinoValido(para) {
-    if (typeof para !== 'string' || para.length > 200) return false;
-    if (!para.startsWith('/') || para.startsWith('//') || para.startsWith('/\\')) return false;
-    if (/(?:^|\/)\.\.?(?:\/|$|\?|#)/.test(para) || /%2e|%2f|%5c/i.test(para)) return false;
-    return RX_DESTINO.test(para);
+  // Destinos que o painel pode pedir com `ir`: o iframe diz só o NOME, e o endereço é montado aqui, sem query e sem texto dele.
+  // `chave` só existe onde está escrito. Conversa e painel são sempre do agente desta moldura.
+  const DESTINOS = {
+    conversa: { monta: (slug) => '/a/' + encodeURIComponent(slug), precisaSlug: true },
+    mesa: { monta: () => '/mesa' },
+    lembretes: { monta: () => '/lembretes' },
+    avisos: { monta: () => '/avisos' },
+    seguranca: { monta: () => '/seguranca' },
+    conectar: { monta: () => '/conectar' },
+    colaboradores: { monta: () => '/colaboradores' },
+    anonimizar: { monta: () => '/anonimizar' },
+    logs: { monta: () => '/logs' },
+    manual: { monta: (slug, chave) => (chave ? '/manual/' + chave : '/manual'), chave: RX_PAGINA_MANUAL },
+    'painel-aba': { monta: (slug, chave) => '/p/' + encodeURIComponent(slug) + '/' + (chave ? '#aba=' + chave : ''), precisaSlug: true, chave: RX_CHAVE },
+  };
+
+  /**
+   * O endereço de um destino da lista fechada, ou null. `slug` é o agente DESTA moldura (nunca vem do iframe).
+   * `chave` (opcional) só é aceita para 'manual' (nome da página) e 'painel-aba' (a aba); em qualquer outro destino é recusada.
+   */
+  function urlDoDestino(destino, chave, slug) {
+    if (typeof destino !== 'string' || !Object.prototype.hasOwnProperty.call(DESTINOS, destino)) return null;
+    const d = DESTINOS[destino];
+    if (chave != null && chave !== '') {
+      if (!d.chave || typeof chave !== 'string' || !d.chave.test(chave) || chave.includes('..')) return null;
+    }
+    if (d.precisaSlug && (typeof slug !== 'string' || !RX_CHAVE.test(slug))) return null;
+    return d.monta(slug, chave == null || chave === '' ? '' : chave);
+  }
+
+  /**
+   * Valida o pedido de confirmação vindo do iframe: id curto, método de escrita, caminho do painel (/api/..., sem query, sem
+   * caractere de controle) e que seja de verdade uma operação da lista fechada. Devolve { id, metodo, caminho, operacao } ou null.
+   */
+  function validaConfirmacao(d) {
+    if (!d || typeof d.id !== 'string' || !RX_ID.test(d.id)) return null;
+    const metodo = typeof d.metodo === 'string' ? d.metodo.toUpperCase() : '';
+    if (!METODOS_ESCRITA.has(metodo)) return null;
+    const caminho = d.caminho;
+    if (typeof caminho !== 'string' || caminho.length > 200 || !caminho.startsWith('/api/')) return null;
+    if (/[?#\\\x00-\x1f\x7f]/.test(caminho) || /(?:^|\/)\.\.?(?:\/|$)/.test(caminho)) return null;
+    const operacao = OPS.classificar(metodo, caminho);
+    return operacao ? { id: d.id, metodo, caminho, operacao } : null;
+  }
+
+  /** O texto do diálogo: só a lista fechada, o nome do agente e o caminho. Nada de HTML nem de texto do iframe. */
+  function textoDaConfirmacao(nomeDoAgente, operacao, metodo, caminho) {
+    const descricao = Object.prototype.hasOwnProperty.call(OPERACOES_TEXTO, operacao) ? OPERACOES_TEXTO[operacao] : null;
+    if (!descricao) return null;
+    const limpo = (v, max) => String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max);
+    const nome = limpo(nomeDoAgente, 60) || 'o agente';
+    return {
+      titulo: 'Confirmar uma operação no servidor',
+      frase: 'O painel de ' + nome + ' quer ' + descricao + '. Isso mexe no servidor, fora do painel.',
+      detalhe: limpo(metodo, 8) + ' ' + limpo(caminho, 200),
+      aviso: 'Só confirme se foi você quem acabou de pedir isso na tela do painel.',
+    };
+  }
+
+  /** Atividade dentro do iframe conta como uso para o cadeado? Só com o iframe em foco, a aba visível e a ativação confirmada pelo navegador. */
+  function devePedirUso(o) {
+    return !!(o && o.iframeFocado === true && o.visivel === true && o.ativacaoAtiva === true);
   }
 
   /** O iframe do painel precisa de sandbox, sem allow-same-origin e sem permissão de navegar o topo. */
@@ -67,23 +130,36 @@
         }
         return { tipo: 'extras', lista };
       }
-      case 'ir':
-        if (!destinoValido(d.para)) return recusa('o endereço pedido não é uma página do menu');
-        return { tipo: 'ir', para: d.para };
+      case 'ir': {
+        const chave = d.chave == null ? null : d.chave;
+        if (urlDoDestino(d.destino, chave, 'a') === null) return recusa('o destino pedido não está na lista de páginas do menu');
+        return { tipo: 'ir', destino: d.destino, chave };
+      }
+      case 'confirmar': {
+        const c = validaConfirmacao(d);
+        if (!c) return recusa('o pedido de confirmação não é de uma operação da lista fechada');
+        return { tipo: 'confirmar', id: c.id, metodo: c.metodo, caminho: c.caminho, operacao: c.operacao };
+      }
       default:
         return { tipo: d.tipo };
     }
   }
 
-  if (!raiz.document) return { triagem, destinoValido, sandboxSeguro, RX_CHAVE };
+  if (!raiz.document) return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, RX_CHAVE, OPERACOES_TEXTO, DESTINOS };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = (id) => document.getElementById(id);
   const quadro = $('painelQuadro');
   const erro = $('painelErro');
+  const RENOVA_API_MS = 4 * 60 * 1000;   // o segredo de API vale 5 minutos
+  const HABILITA_CONFIRMAR_MS = 500;     // o botão Confirmar só habilita depois disto: Enter/Espaço em trânsito não confirmam
+  const SONDA_USO_MS = 500;
   let slug = '';
   let jaRenovou = false;   // o token foi renovado depois de uma falha de acesso, e o painel ainda não confirmou que abriu
   let tema = null;
+  let apiAtual = null;     // o segredo de API (5 min): só em memória, só para o iframe
+  let renovando = null;
+  let dialogoAberto = false;
 
   function mostraErro(motivo) {
     erro.textContent = motivo;
@@ -91,13 +167,20 @@
     quadro.hidden = true;
   }
 
-  /** Pede ao Web o token do painel deste agente e devolve o endereço do iframe. */
-  async function enderecoDoPainel() {
+  /** Pede ao Web as credenciais do painel deste agente: { token (endereço), api (cabeçalho, 5 min) }. */
+  async function pedeCredenciais() {
     const r = await fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/painel-token', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
     });
     const d = await r.json().catch(() => null);
-    if (!r.ok || !d || d.ok === false || typeof d.token !== 'string') throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
+    if (!r.ok || !d || d.ok === false || typeof d.token !== 'string' || typeof d.api !== 'string') throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
+    return d;
+  }
+
+  /** Pede o token novo e devolve o endereço do iframe; guarda o segredo de API. */
+  async function enderecoDoPainel() {
+    const d = await pedeCredenciais();
+    apiAtual = d.api;
     // O caminho do painel é o desta página sem o /p/<agente>; a busca e o #aba= seguem juntos.
     const resto = location.pathname.slice(('/p/' + encodeURIComponent(slug)).length) || '/';
     return '/pv/' + d.token + resto + location.search + location.hash;
@@ -116,9 +199,88 @@
     if (quadro.contentWindow) quadro.contentWindow.postMessage(Object.assign({ dgclaw: 1 }, msg), '*');
   }
 
+  /** Renova o segredo de API (sem recarregar o iframe) e o entrega. Uma renovação por vez. */
+  function renovaApi() {
+    if (renovando) return renovando;
+    renovando = pedeCredenciais().then((d) => {
+      apiAtual = d.api;
+      paraOIframe({ tipo: 'credencial', api: apiAtual });
+    }).catch((e) => {
+      console.warn('painel: não consegui renovar o segredo de API do painel (' + e.message + '). As chamadas do painel vão falhar com 401 até a próxima tentativa.');
+    }).finally(() => { renovando = null; });
+    return renovando;
+  }
+
   function abaDaUrl() {
     const mm = /^#aba=([A-Za-z0-9_-]{1,40})(?:&|$)/.exec(location.hash);
     return mm ? mm[1] : '';
+  }
+
+  /** O nome do agente como a casca o mostra (textContent), para a frase do diálogo. */
+  const nomeDoAgente = () => { const el = $('nomeAgente'); return (el && el.textContent) || slug; };
+
+  /**
+   * O diálogo de confirmação, na origem do Web. O texto é montado por textoDaConfirmacao (lista fechada), sempre por
+   * textContent. Foco no Cancelar; o Confirmar só habilita 500 ms depois, para uma tecla em trânsito não confirmar.
+   * Devolve uma promessa do bilhete; cancelar rejeita. Um diálogo por vez.
+   */
+  function confirmarOperacao(pedido) {
+    return new Promise((resolve, reject) => {
+      if (dialogoAberto) { reject(new Error('Já há uma confirmação aberta. Responda a ela primeiro e tente de novo.')); return; }
+      const t = textoDaConfirmacao(nomeDoAgente(), pedido.operacao, pedido.metodo, pedido.caminho);
+      if (!t) { reject(new Error('Operação desconhecida.')); return; }
+      dialogoAberto = true;
+      const fundo = document.createElement('div');
+      fundo.className = 'pm-fundo';
+      const caixa = document.createElement('div');
+      caixa.className = 'pm-confirma';
+      caixa.setAttribute('role', 'alertdialog');
+      caixa.setAttribute('aria-modal', 'true');
+      caixa.setAttribute('aria-labelledby', 'pmTitulo');
+      caixa.setAttribute('aria-describedby', 'pmFrase');
+      const el = (tag, id, txt, cls) => { const e = document.createElement(tag); if (id) e.id = id; if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+      const barra = el('div', null, null, 'pm-acoes');
+      const cancela = el('button', 'pmCancelar', 'Cancelar', 'pm-btn');
+      cancela.type = 'button';
+      const confirma = el('button', 'pmConfirmar', 'Confirmar', 'pm-btn pm-prim');
+      confirma.type = 'button';
+      confirma.disabled = true;
+      barra.append(cancela, confirma);
+      const msg = el('p', 'pmMsg', '', 'pm-msg');
+      msg.setAttribute('role', 'status');
+      caixa.append(el('h2', 'pmTitulo', t.titulo), el('p', 'pmFrase', t.frase), el('code', null, t.detalhe, 'pm-detalhe'), el('p', null, t.aviso, 'pm-aviso'), msg, barra);
+      fundo.appendChild(caixa);
+      const voltarFoco = document.activeElement;
+      let fim = false;
+      const fecha = () => { fim = true; clearTimeout(espera); document.removeEventListener('keydown', tecla, true); fundo.remove(); dialogoAberto = false; if (voltarFoco && voltarFoco.focus && voltarFoco !== quadro) { try { voltarFoco.focus(); } catch (_) { /* sem foco para devolver */ } } };
+      const cancelar = () => { if (fim) return; fecha(); reject(new Error('Você cancelou a operação. Nada foi feito.')); };
+      const tecla = (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelar(); return; }
+        if (ev.key === 'Tab') {   // o foco fica preso nos dois botões
+          const ativos = [cancela, confirma].filter((b) => !b.disabled);
+          const i = ativos.indexOf(document.activeElement);
+          ev.preventDefault();
+          ativos[(i + (ev.shiftKey ? ativos.length - 1 : 1)) % ativos.length].focus();
+        }
+      };
+      cancela.addEventListener('click', cancelar);
+      confirma.addEventListener('click', () => {
+        if (fim || confirma.disabled) return;
+        confirma.disabled = true; cancela.disabled = true; msg.textContent = 'Pedindo a confirmação ao servidor...';
+        fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/painel-confirmacao', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ metodo: pedido.metodo, caminho: pedido.caminho }),
+        }).then(async (r) => {
+          const d = await r.json().catch(() => null);
+          if (!r.ok || !d || typeof d.bilhete !== 'string') throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
+          fecha(); resolve(d.bilhete);
+        }).catch((e) => { fecha(); reject(new Error('Não consegui confirmar: ' + e.message)); });
+      });
+      document.addEventListener('keydown', tecla, true);
+      document.body.appendChild(fundo);
+      cancela.focus();
+      const espera = setTimeout(() => { if (!fim) confirma.disabled = false; }, HABILITA_CONFIRMAR_MS);
+    });
   }
 
   function aoReceber(ev) {
@@ -128,6 +290,14 @@
       case 'pronto':
         jaRenovou = false;
         if (tema) paraOIframe({ tipo: 'tema', valor: tema });
+        if (apiAtual) paraOIframe({ tipo: 'credencial', api: apiAtual });
+        break;
+      case 'credencial': renovaApi(); break;
+      case 'confirmar':
+        confirmarOperacao(msg).then(
+          (bilhete) => paraOIframe({ tipo: 'confirmacao', id: msg.id, bilhete }),
+          (e) => paraOIframe({ tipo: 'confirmacao', id: msg.id, erro: e.message }),
+        );
         break;
       case 'ativa':
         if (msg.pagina) {
@@ -139,10 +309,11 @@
       case 'extras': raiz.DGCasca.extras(msg.lista); break;
       case 'tutorial-menu': raiz.DGCasca.tutorialMenu(); break;
       case 'ir': {
-        // Mesmo endereço já aprovado pela triagem, remontado só se for do próprio Web e do menu.
-        const u = new URL(msg.para, location.origin);
-        if (u.origin !== location.origin || !destinoValido(u.pathname + u.search + u.hash)) { console.warn('painel: recusei abrir ' + String(msg.para).slice(0, 80) + ' (não é uma página do menu).'); break; }
-        location.assign(u.pathname + u.search + u.hash);
+        // O iframe só disse o NOME do destino: o endereço é montado aqui, com o agente desta moldura e sem texto dele.
+        const u = urlDoDestino(msg.destino, msg.chave, slug);
+        if (u === null) { console.warn('painel: recusei o destino ' + String(msg.destino).slice(0, 40) + ' (fora da lista).'); break; }
+        if (msg.destino === 'painel-aba') { location.hash = '#aba=' + (msg.chave || 'status'); break; }
+        location.assign(u);
         break;
       }
       case 'expirou':
@@ -152,6 +323,24 @@
         break;
       default: break;
     }
+  }
+
+  /**
+   * Cadeado (Face ID): o uso DENTRO do iframe não chega a esta página (os eventos ficam no documento dele, e uma mensagem
+   * "estou ativo" do iframe deixaria um painel comprometido manter a tela aberta). A prova vem do navegador:
+   * navigator.userActivation.isActive vale quando houve toque ou tecla de verdade na página ou em um iframe dela, e a
+   * ativação num iframe filho sobe ao topo. Sem essa API (navegadores antigos) não se faz nada: a trava vale pelo uso fora
+   * do iframe, como antes, e é o comportamento seguro (prefere travar a manter aberto sem prova).
+   */
+  function vigiaUsoNoIframe() {
+    if (!(navigator.userActivation && typeof navigator.userActivation.isActive === 'boolean')) {
+      console.info('painel: este navegador não tem navigator.userActivation; o uso dentro do painel não adia o cadeado.');
+      return;
+    }
+    setInterval(() => {
+      if (!devePedirUso({ iframeFocado: document.activeElement === quadro, visivel: document.visibilityState === 'visible', ativacaoAtiva: navigator.userActivation.isActive })) return;
+      if (raiz.DGTrava && typeof raiz.DGTrava.avisaUso === 'function') raiz.DGTrava.avisaUso();
+    }, SONDA_USO_MS);
   }
 
   function inicia() {
@@ -166,10 +355,14 @@
     try { const t = localStorage.getItem('dgclaw-tema'); if (t === 'claro' || t === 'escuro') tema = t; } catch (_) { /* sem armazenamento: o painel segue o tema do sistema */ }
     window.addEventListener('message', aoReceber);
     window.addEventListener('hashchange', () => { const chave = abaDaUrl(); if (chave) paraOIframe({ tipo: 'aba', chave }); });
+    // O segredo de API vale 5 minutos: renova a cada 4 com a aba visível, e já ao voltar a ficar visível.
+    setInterval(() => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); }, RENOVA_API_MS);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); });
+    vigiaUsoNoIframe();
     raiz.DGCasca.monta({ pagina: abaDaUrl() || 'status', titulo: '', aoTutorial: () => paraOIframe({ tipo: 'tutorial' }) });
     abre();
   }
 
   inicia();
-  return { triagem, destinoValido, sandboxSeguro };
+  return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro };
 });

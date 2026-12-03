@@ -786,3 +786,33 @@ test('aindaVale falso na fila: noPainelDoDono e seguraProvedorNoPainelDoDono rec
     assert.equal(comecos, 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('o acesso do dono vence enquanto invalidaAutoria grava: 401, a reserva não nasce e o registro do colaborador é restaurado (noPainelDoDono e seguraProvedorNoPainelDoDono)', async () => {
+  const { criarContaColaborador } = require('../lib/conta-colaborador');
+  for (const via of ['noPainelDoDono', 'seguraProvedorNoPainelDoDono']) {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'conta-colab-'));
+    try {
+      const reg = { ana: { instancia: 'i:x1', por: 'colaborador', colaborador_id: 'c1', email: 'maria@x.com', provedor: 'codex' } };
+      fs.writeFileSync(path.join(dir, 'conta-agentes.json'), JSON.stringify({ versao: 1, agentes: reg }), { mode: 0o600 });
+      const consulta = { lg: { ok: true, corpo: { estado: 'nenhum' } }, prov: { provedor: 'codex', auth: 'assinatura', conferido: { ok: false, motivo: 'sem_credencial' } }, est: { ok: true, estado: { status: 'errored', statusReason: 'runner:sem-login' } }, fresco: true };
+      let comecos = 0;
+      const loginFalso = { consultar: async () => consulta, consultarFresco: async () => consulta, corpoDaConsulta: () => ({}), comecar: async () => { comecos += 1; return { status: 202, corpo: { ok: true, estado: 'aguardando_link' } }; }, cancelar: async () => ({ status: 200, corpo: { ok: true } }), falha: () => ({ status: 503, corpo: { ok: false } }) };
+      let venceu = false;
+      // A primeira gravação é a que apaga o registro (invalidaAutoria): é nela que o acesso do dono "vence".
+      const conta = criarContaColaborador({ dataDir: dir, login: loginFalso, log: () => {}, agora: () => Date.now(), escreveArquivo: (c, t, o) => { fs.writeFileSync(c, t, o); venceu = true; } });
+      const agente = { slug: 'ana', instancia: 'x1', provedor: 'codex' };
+      const dono = { papel: 'dono', usuario: 'dono' };
+      const aindaVale = () => !venceu;
+      const r = via === 'noPainelDoDono' ? await conta.noPainelDoDono(agente, dono, 'POST', false, aindaVale) : (await conta.seguraProvedorNoPainelDoDono(agente, aindaVale)).veto;
+      assert.equal(r.status, 401, via);
+      assert.match(r.corpo.erro, /Nada foi feito\. Recarregue a página/);
+      // o registro do colaborador voltou como estava (a gravação de restauro também passa por escreveArquivo)
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'conta-agentes.json'), 'utf8')).agentes, reg, 'autoria restaurada');
+      // nenhuma reserva ficou: o colaborador começa na hora, e o login do dono nunca foi iniciado
+      venceu = false;
+      const c = await conta.comecar(agente, { papel: 'colaborador', colaborador_id: 'c1', usuario: 'maria@x.com' }, {});
+      assert.equal(c.status, 202, via);
+      assert.equal(comecos, 1);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});

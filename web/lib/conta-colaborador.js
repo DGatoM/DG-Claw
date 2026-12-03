@@ -208,6 +208,22 @@ function criarContaColaborador({ dataDir, login, log, agora, escreveArquivo }) {
     }
   }
 
+  /**
+   * O pedido perdeu o acesso (sessão encerrada, prazo vencido, agente recriado) DEPOIS de invalidaAutoria ter apagado o
+   * registro durável: devolve o registro como estava, para a autoria do colaborador não ser perdida por um login que o dono
+   * nunca chegou a começar. `antes` vem de fotoAutoria(). Falha ao restaurar fica no log e avisa quem lê.
+   */
+  async function restauraAutoria(agente, antes) {
+    if (!antes.reg && !antes.pend) return;
+    try { await grava({ [agente.slug]: antes.reg, [kPend(agente.slug)]: antes.pend }); } catch (e) {
+      log('erro', `O acesso do dono ao painel de ${agente.slug} venceu enquanto o registro de quem conectou a conta era apagado, e não consegui restaurá-lo (${e.message}). A autoria do colaborador sobre a conta ficou perdida: se a conta for dele, o colaborador só reconecta depois de o dono desconectar e conectar de novo.`);
+    }
+  }
+  function fotoAutoria(agente) {
+    carrega();
+    return { reg: regs[agente.slug], pend: regs[kPend(agente.slug)] };
+  }
+
   /** Grava a tentativa do colaborador antes de o login começar. Devolve null ou o erro 503. */
   async function gravaPendente(agente, q, provedor) {
     const inst = instanciaDe(agente);
@@ -547,8 +563,12 @@ function criarContaColaborador({ dataDir, login, log, agora, escreveArquivo }) {
         else reservas.set(agente.slug, { tipo: q.tipo, id: q.id, email: q.email, desde: relogio(), codigoEnviado: true });
         return null;
       }
+      const antes = fotoAutoria(agente);
       const falhaInvalida = await invalidaAutoria(agente);
       if (falhaInvalida) return falhaInvalida;
+      // A gravação esperou o disco: o acesso pode ter vencido nesse meio tempo. Sem revalidar, a reserva nasceria para um
+      // login que o proxy vai recusar, e o colaborador ficaria sem poder conectar por até 15 minutos.
+      if (aindaVale && !aindaVale()) { await restauraAutoria(agente, antes); return erro(401, MSG_ACESSO_MUDOU_NA_FILA); }
       if (!mesma(reservaViva(agente.slug), q)) reservas.set(agente.slug, { tipo: q.tipo, id: q.id, email: q.email, desde: relogio(), codigoEnviado: false });
       return null;
     });
@@ -567,8 +587,10 @@ function criarContaColaborador({ dataDir, login, log, agora, escreveArquivo }) {
       emFila(agente.slug, async () => {
         if (aindaVale && !aindaVale()) { resolve({ veto: erro(401, MSG_ACESSO_MUDOU_NA_FILA) }); return; }
         const r = reservaViva(agente.slug);
+        const antes = fotoAutoria(agente);
         const veto = r && r.tipo === 'colaborador' ? erro(409, MSG_DONO_OCUPADO(r.email)) : await invalidaAutoria(agente);
         if (veto) { resolve({ veto }); return; }
+        if (aindaVale && !aindaVale()) { await restauraAutoria(agente, antes); resolve({ veto: erro(401, MSG_ACESSO_MUDOU_NA_FILA) }); return; }
         await new Promise((fim) => {
           let timer = null;
           const liberar = () => { if (timer) clearTimeout(timer); timer = null; fim(); };

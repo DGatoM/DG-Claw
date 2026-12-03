@@ -10,6 +10,7 @@ const path = require('node:path');
 const { pastaTemp, cliente } = require('./ajuda');
 const { cenario, colaboradorAtivo } = require('./colab-ajuda');
 const { criarPainelToken } = require('../lib/painel-token');
+const OPS = require('../public/painel-operacoes');
 
 const SEGREDO_DO_PROXY = 'segredo-do-proxy-so-para-teste-4321';
 
@@ -22,8 +23,13 @@ function painelFalso() {
     req.on('data', (c) => partes.push(c));
     req.on('end', () => {
       visto.push({ metodo: req.method, url: req.url, headers: req.headers, corpo: Buffer.concat(partes).toString('utf8') });
+      if (req.url.includes('/redir-ok')) { res.writeHead(302, { Location: req.headers['x-dgclaw-base'] ? `${req.headers['x-dgclaw-base']}/login.html` : '/p/ana/login.html' }); res.end(); return; }
+      if (req.url.includes('/redir-mal')) { res.writeHead(302, { Location: 'https://mal.example/roubo' }); res.end(); return; }
       res.writeHead(200, {
         'Content-Type': 'application/json',
+        // cabeçalhos de controle que um painel comprometido tentaria mandar ao navegador ou ao nginx (nenhum passa)
+        'Clear-Site-Data': '"cookies", "storage"', 'X-Accel-Redirect': '/interno', Refresh: '0;url=https://mal.example', Link: '<https://mal.example>; rel=preload', 'X-Do-Painel': 'sim',
+        ETag: 'W/"abc"', 'Content-Language': 'pt-BR',
         'Set-Cookie': 'dash=1; Path=/',
         'Access-Control-Allow-Origin': 'https://mal.example',
         'Access-Control-Allow-Credentials': 'true',
@@ -49,6 +55,46 @@ function painelFalso() {
   };
 }
 
+// Credenciais dos tokens que o teste já pediu: o segredo de API (5 min) e o cliente com cookie que o pediu. Os auxiliares de
+// pedido abaixo acrescentam sozinhos o X-DGClaw-Painel, o bilhete de confirmação das operações de host e o bilhete do WebSocket,
+// como a moldura e a ponte fazem no navegador. Os testes da fronteira usam as opções semApi / semConfirmacao para tirá-los.
+const CRED = new Map(); // token de URL -> { api, cli, slug, web, porta }
+const partesDoPv = (caminho) => { const mm = /^\/pv\/([^/?]+)(\/[^?]*)?(\?.*)?$/.exec(caminho); return mm ? { tok: mm[1], resto: mm[2] || '/', busca: mm[3] || '' } : null; };
+
+/** Cabeçalhos que a ponte da moldura mandaria para este pedido a /pv/. */
+async function cabecalhosPv(porta, caminho, metodo, o) {
+  const x = partesDoPv(caminho);
+  const c = x && CRED.get(x.tok);
+  if (!c) return {};
+  const h = {};
+  let decod = x.resto; try { decod = decodeURIComponent(x.resto); } catch (_) { /* fica como veio */ }
+  if ((/^\/api(\/|$)/i.test(x.resto) || /^\/api(\/|$)/i.test(decod)) && !(o && o.semApi)) h['X-DGClaw-Painel'] = c.api;
+  if (OPS.classificar(metodo, x.resto) && !(o && o.semConfirmacao)) {
+    const r = await c.cli.post(`/api/v1/agents/${c.slug}/painel-confirmacao`, { json: { metodo, caminho: x.resto } });
+    assert.equal(r.status, 200, r.texto);
+    h['X-DGClaw-Confirmacao'] = r.json.bilhete;
+  }
+  return h;
+}
+
+/** Acrescenta ?dgbilhete=... a um caminho de WebSocket /pv/ (o da Tela pelo caminho real; outros, direto no armazém do servidor). */
+async function comBilheteWs(porta, caminho) {
+  const x = partesDoPv(caminho);
+  const c = x && CRED.get(x.tok);
+  if (!c || /(?:^\?|&)dgbilhete=/.test(x.busca)) return caminho;
+  let bil;
+  if (/^\/tela\/websockify$/i.test(x.resto)) {
+    const r = await cliente(porta).pedir('POST', `/pv/${x.tok}/api/dgclaw/bilhete-tela`, { semCookie: true, origin: 'null', headers: { 'X-DGClaw-Painel': c.api } });
+    if (r.status === 200) bil = r.json.bilhete;
+  }
+  if (!bil) {
+    // Sem rota real (colaborador não pede bilhete da Tela, e só a Tela tem bilhete): emite direto no armazém, para provar as outras defesas.
+    const d = JSON.parse(Buffer.from(x.tok.split('.')[0], 'base64url').toString('utf8'));
+    bil = c.web.bilhetes.emitir('ws', { slug: c.slug, instancia: d.n, id: d.i, caminho: OPS.normaliza(x.resto) });
+  }
+  return `/pv/${x.tok}${x.resto}${x.busca ? `${x.busca}&` : '?'}dgbilhete=${bil}`;
+}
+
 async function montar(extra) {
   const painel = painelFalso();
   const porta = await painel.ouvir();
@@ -61,11 +107,17 @@ async function montar(extra) {
   const mintar = async (cli, slug) => {
     const r = await cli.post(`/api/v1/agents/${slug}/painel-token`);
     assert.equal(r.status, 200, r.texto);
+    CRED.set(r.json.token, { api: r.json.api, cli, slug, web: s.t.web, porta: s.t.porta });
     return r.json.token;
   };
   // Cliente do painel isolado: sem cookie, com a origem opaca.
   const anonimo = cliente(s.t.porta);
-  const pv = (metodo, token, resto, o) => anonimo.pedir(metodo, `/pv/${token}${resto}`, Object.assign({ semCookie: true, origin: 'null' }, o || {}));
+  const pv = async (metodo, token, resto, o) => {
+    const extra2 = await cabecalhosPv(s.t.porta, `/pv/${token}${resto}`, metodo, o);
+    const opcoes = Object.assign({ semCookie: true, origin: 'null' }, o || {});
+    opcoes.headers = Object.assign({}, extra2, opcoes.headers || {});
+    return anonimo.pedir(metodo, `/pv/${token}${resto}`, opcoes);
+  };
   const fechar = async () => { await s.fechar(); await painel.fechar(); };
   return { s, painel, dono, mintar, pv, fechar, porta: s.t.porta };
 }
@@ -219,7 +271,7 @@ test('/pv/: logout, expiração e agente sem painel invalidam o token na hora', 
     const id = m.s.t.web.auth.idPainelDe(m.dono.jar.dgclaw_sessao ? { headers: { cookie: `dgclaw_sessao=${m.dono.jar.dgclaw_sessao}` } } : null);
     assert.ok(id, 'o dono tem identificador de painel');
     for (const slug of ['bob', 'nao-existe', '../x']) {
-      const t = pt.emitir({ slug, id, sessaoExpiraMs: m.s.relogio.t + 3600 * 1000 }).token;
+      const t = pt.emitir({ slug, id, sessaoExpiraMs: m.s.relogio.t + 3600 * 1000, instancia: 'i:teste' }).token;
       const x = await m.pv('GET', t, '/api/estado');
       assert.equal(x.status, 404, slug);
     }
@@ -253,10 +305,11 @@ test('/pv/: token de agente removido e recriado com o mesmo nome (instância nov
 });
 
 /** POST em duas metades: manda o começo, espera `entre()` (que mexe no estado) e só então manda o resto. */
-function postEmPartes(porta, caminho, metade1, metade2, entre) {
+async function postEmPartes(porta, caminho, metade1, metade2, entre) {
+  const extra = await cabecalhosPv(porta, caminho, 'POST');
   return new Promise((resolve, reject) => {
     const total = metade1 + metade2;
-    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(total)), Origin: 'null' } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: Object.assign({ 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(total)), Origin: 'null' }, extra) }, (res) => {
       const partes = [];
       res.on('data', (c) => partes.push(c));
       res.on('end', () => resolve({ status: res.statusCode, texto: Buffer.concat(partes).toString('utf8') }));
@@ -431,7 +484,8 @@ test('autoria: o envio do painel do dono por /pv/ conta como do dono, como em /p
   } finally { await m.fechar(); }
 });
 
-function abreWs(porta, caminho, headers) {
+async function abreWs(porta, caminho0, headers) {
+  const caminho = await comBilheteWs(porta, caminho0);
   return new Promise((resolve) => {
     const limite = setTimeout(() => resolve({ erro: 'sem resposta' }), 3000);
     limite.unref();
@@ -478,8 +532,9 @@ test('o WebSocket de colaborador por /pv/ fecha quando o acesso é revogado', as
     const x = await colaboradorAtivo(m.s);
     const tok = await m.mintar(x.c, 'ana');
     // a Tela é fechada ao colaborador; o escopo de WebSocket só abre /p/<dele>/** que não seja Tela: usa um caminho do painel
+    const caminhoWs = await comBilheteWs(m.porta, `/pv/${tok}/api/eventos`);
     const ws = await new Promise((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port: m.porta, path: `/pv/${tok}/api/eventos`, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: 'null' } }); // gitleaks:allow
+      const req = http.request({ host: '127.0.0.1', port: m.porta, path: caminhoWs, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: 'null' } }); // gitleaks:allow
       req.on('upgrade', (res, socket) => { resolve({ socket, status: res.statusCode }); });
       req.on('response', (res) => { res.resume(); resolve({ status: res.statusCode }); });
       req.on('error', (e) => resolve({ erro: e.code }));
@@ -494,7 +549,8 @@ test('o WebSocket de colaborador por /pv/ fecha quando o acesso é revogado', as
   } finally { await m.fechar(); }
 });
 
-function wsAberto(porta, caminho) {
+async function wsAberto(porta, caminho0) {
+  const caminho = await comBilheteWs(porta, caminho0);
   return new Promise((resolve) => {
     const req = http.request({ host: '127.0.0.1', port: porta, path: caminho, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: 'null' } }); // gitleaks:allow
     req.on('upgrade', (res, socket) => resolve({ status: res.statusCode, socket, fechou: new Promise((r) => socket.on('close', r)) }));
@@ -586,9 +642,9 @@ test('sw.js deixa /pv/ fora do cache', () => {
 /** POST com o corpo incompleto: devolve { termina(), resposta } para fechar o corpo depois. */
 function postAberto(porta, caminho, metade1, metade2) {
   let termina;
-  const resposta = new Promise((resolve, reject) => {
+  const resposta = cabecalhosPv(porta, caminho, 'POST').then((extra) => new Promise((resolve, reject) => {
     const total = metade1 + metade2;
-    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(total)), Origin: 'null' } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: porta, method: 'POST', path: caminho, headers: Object.assign({ 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(total)), Origin: 'null' }, extra) }, (res) => {
       const partes = [];
       res.on('data', (c) => partes.push(c));
       res.on('end', () => resolve({ status: res.statusCode, texto: Buffer.concat(partes).toString('utf8') }));
@@ -596,7 +652,8 @@ function postAberto(porta, caminho, metade1, metade2) {
     req.on('error', reject);
     req.write(metade1);
     termina = () => req.end(metade2);
-  });
+  }));
+  // `termina` só existe depois do bilhete (assíncrono): quem chama já esperou o corpo começar.
   return { termina: () => termina(), resposta };
 }
 
@@ -771,5 +828,297 @@ test('/pv/ do DONO, agente com cofre: instância trocada no meio do corpo leva 4
     assert.equal(m.painel.visto.length, 0);
     assert.deepEqual(m.reinicios, []);
     assert.equal(fs.existsSync(path.join(m.s.t.dados, 'cofre', 'ana.json')), false, 'nem metadado de chave');
+  } finally { await m.fechar(); }
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// Revisão de c263064e: a credencial da API sai da URL, o que é do host pede confirmação, cabeçalhos em lista de permissão,
+// identidade verificável, bilhetes de uso único e o limite do corpo do provedor.
+// ════════════════════════════════════════════════════════════════════════════
+
+const pedirSemAuxiliar = (porta, metodo, caminho, headers, corpo) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port: porta, method: metodo, path: caminho, headers: Object.assign({ Origin: 'null' }, headers || {}) }, (res) => {
+    const partes = [];
+    res.on('data', (c) => partes.push(c));
+    res.on('end', () => { const texto = Buffer.concat(partes).toString('utf8'); let json = null; try { json = JSON.parse(texto); } catch (_) { /* não é JSON */ } resolve({ status: res.statusCode, headers: res.headers, texto, json }); });
+  });
+  req.on('error', reject);
+  if (corpo) req.write(corpo);
+  req.end();
+});
+
+test('pontos 1 e 2: o token do endereço só lê página e arquivo; a API exige o segredo de 5 min no cabeçalho, do mesmo agente, instância e sessão', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const { api } = CRED.get(tok);
+    const sem = (metodo, resto, o) => m.pv(metodo, tok, resto, Object.assign({ semApi: true, semConfirmacao: true }, o || {}));
+    // sem o segredo: a API responde 401 JSON com o código que a ponte entende, e nada chega ao painel
+    const antes = m.painel.visto.length;
+    for (const [metodo, resto] of [['GET', '/api/estado'], ['POST', '/api/acao'], ['GET', '/API/estado'], ['GET', '/%61pi/estado'], ['GET', '/api'], ['GET', '//api/estado'], ['GET', '/api%2fcofre']]) {
+      const r = await sem(metodo, resto, metodo === 'POST' ? { json: {} } : {});
+      assert.equal(r.status, 401, `${metodo} ${resto}: ${r.texto}`);
+      assert.equal(r.json.codigo, 'painel_credencial');
+      assert.match(r.json.erro, /segredo de API/);
+    }
+    assert.equal(m.painel.visto.length, antes, 'nada chegou ao painel');
+    // página e arquivo estático: só o token do endereço, GET e HEAD
+    assert.equal((await sem('GET', '/', { headers: { Accept: 'text/html' } })).status, 200);
+    assert.equal((await sem('GET', '/js/app.js')).status, 200);
+    assert.equal((await sem('HEAD', '/js/app.js')).status, 200);
+    // tudo o que não é leitura e não é API fica barrado com o motivo
+    for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const r = await sem(metodo, '/tela/novnc/vnc.html', { json: {} });
+      assert.equal(r.status, 405, metodo);
+      assert.match(r.json.erro, /só autoriza ler páginas e arquivos/);
+    }
+    // com o segredo certo passa
+    assert.equal((await m.pv('GET', tok, '/api/estado')).status, 200);
+    // o segredo de API e o token de URL não trocam de lugar
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': tok } })).status, 401, 'token de URL no cabeçalho');
+    const comoUrl = await pedirSemAuxiliar(m.porta, 'GET', `/pv/${api}/api/estado`, { 'X-DGClaw-Painel': api });
+    assert.equal(comoUrl.status, 401, 'segredo de API no endereço');
+    // segredo de OUTRA sessão, OUTRO agente ou OUTRA instância: recusado
+    const outro = cliente(m.porta); await m.s.t.login(outro);
+    const tokOutro = await m.mintar(outro, 'ana');
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': CRED.get(tokOutro).api } })).status, 401, 'outra sessão');
+    const forja = (o) => { const pt = criarPainelToken({ dataDir: m.s.t.dados, agora: () => m.s.relogio.t }); return pt.emitirApi(Object.assign({ slug: 'ana', id: JSON.parse(Buffer.from(tok.split('.')[0], 'base64url')).i, sessaoExpiraMs: m.s.relogio.t + 3600_000, instancia: JSON.parse(Buffer.from(tok.split('.')[0], 'base64url')).n }, o)).token; };
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': forja({}) } })).status, 200, 'a forja de teste certa passa');
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': forja({ slug: 'bob' }) } })).status, 401, 'outro agente');
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': forja({ instancia: 'i:outra' }) } })).status, 401, 'outra instância');
+    assert.equal((await sem('GET', '/api/estado', { headers: { 'X-DGClaw-Painel': `${api}x` } })).status, 401, 'adulterado');
+    // vence em 5 minutos; o token do endereço segue lendo páginas
+    m.s.relogio.t += 301_000;
+    assert.equal((await m.pv('GET', tok, '/api/estado')).status, 401, 'segredo vencido');
+    assert.equal((await m.pv('GET', tok, '/api/estado')).json.codigo, 'painel_credencial');
+    assert.equal((await sem('GET', '/js/app.js')).status, 200, 'o endereço ainda lê arquivo');
+    // o painel nunca vê as credenciais do navegador
+    m.s.relogio.t -= 301_000;
+    const novo = await m.mintar(m.dono, 'ana');
+    await m.pv('POST', novo, '/api/acao', { json: {}, headers: { 'X-DGClaw-Confirmacao': 'qualquer-coisa-aqui-123456' } });
+    for (const v of m.painel.visto) { assert.equal(v.headers['x-dgclaw-painel'], undefined); assert.equal(v.headers['x-dgclaw-confirmacao'], undefined); }
+    // preflight não exige o cabeçalho e o anuncia
+    const pre = await sem('OPTIONS', '/api/acao', { headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-dgclaw-painel,content-type' } });
+    assert.equal(pre.status, 204);
+    assert.match(String(pre.headers['access-control-allow-headers']), /X-DGClaw-Painel/);
+    assert.match(String(pre.headers['access-control-allow-headers']), /X-DGClaw-Confirmacao/);
+    // o painel-token devolve os dois
+    const t = await m.dono.post('/api/v1/agents/ana/painel-token');
+    assert.equal(typeof t.json.api, 'string'); assert.notEqual(t.json.api, t.json.token);
+    assert.equal(t.json.api_expira - t.json.expira < 0, true, 'o segredo de API vence antes do endereço');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 3: só cabeçalhos da lista de permissão saem do painel, em /pv/ e em /p/; Location só relativo da mesma base', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    for (const r of [await m.pv('GET', tok, '/api/estado'), await m.dono.get('/p/ana/api/estado', { headers: { 'Sec-Fetch-Site': 'same-origin', Accept: 'application/json' } })]) {
+      assert.equal(r.status, 200);
+      for (const proibido of ['clear-site-data', 'x-accel-redirect', 'refresh', 'link', 'x-do-painel', 'set-cookie', 'access-control-allow-credentials']) assert.equal(r.headers[proibido], undefined, proibido);
+      assert.equal(r.headers.etag, 'W/"abc"'); assert.equal(r.headers['content-language'], 'pt-BR');
+      assert.match(String(r.headers['content-type']), /application\/json/);
+    }
+    // cache-control/expires/pragma do painel só em /p/; /pv/ é sempre no-store
+    const viaP = await m.dono.get('/p/ana/api/estado', { headers: { 'Sec-Fetch-Site': 'same-origin', Accept: 'application/json' } });
+    assert.match(String(viaP.headers['cache-control']), /immutable/); assert.ok(viaP.headers.expires);
+    assert.equal(viaP.headers['x-content-type-options'], 'nosniff', 'os de segurança são do Web');
+    const viaPv = await m.pv('GET', tok, '/api/estado');
+    assert.equal(viaPv.headers['cache-control'], 'no-store'); assert.equal(viaPv.headers.expires, undefined);
+    // Location
+    const ok = await m.pv('GET', tok, '/redir-ok');
+    assert.equal(ok.status, 302); assert.equal(ok.headers.location, `/pv/${tok}/login.html`);
+    const mal = await m.pv('GET', tok, '/redir-mal');
+    assert.equal(mal.status, 302); assert.equal(mal.headers.location, undefined, 'Location de fora é descartado');
+    assert.match(m.s.t.log.texto(), /Location|location/);
+  } finally { await m.fechar(); }
+});
+
+test('ponto 3: a resposta 101 do WebSocket leva só upgrade, connection e sec-websocket-*', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const caminho = await comBilheteWs(m.porta, `/pv/${tok}/tela/websockify`);
+    const cabecalhos = await new Promise((resolve) => {
+      const req = http.request({ host: '127.0.0.1', port: m.porta, path: caminho, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: 'null' } }); // gitleaks:allow
+      req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.headers); });
+      req.on('response', (res) => { res.resume(); resolve({ status: res.statusCode }); });
+      req.end();
+    });
+    assert.ok(cabecalhos.upgrade, 'o upgrade passou');
+    for (const k of Object.keys(cabecalhos)) assert.match(k, /^(upgrade|connection|sec-websocket-[a-z-]+)$/, k);
+  } finally { await m.fechar(); }
+});
+
+test('bilhete do WebSocket: uso único, 30 s, amarrado a agente, sessão e caminho; sai da URL antes de chegar ao painel', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const { api } = CRED.get(tok);
+    const pedirBilhete = (t, a) => pedirSemAuxiliar(m.porta, 'POST', `/pv/${t}/api/dgclaw/bilhete-tela`, a ? { 'X-DGClaw-Painel': a } : {});
+    assert.equal((await pedirBilhete(tok, null)).status, 401, 'sem o segredo de API não há bilhete');
+    const b1 = (await pedirBilhete(tok, api)).json.bilhete;
+    assert.equal(typeof b1, 'string');
+    const ws = (bil, tk, resto) => abreWs(m.porta, `/pv/${tk || tok}${resto || '/tela/websockify'}?x=1&dgbilhete=${bil}`, { Origin: 'null' });
+    const antes = m.painel.visto.length;
+    assert.equal((await ws(b1)).status, 101, 'o bilhete abre');
+    const up = m.painel.visto.filter((v) => v.metodo === 'UPGRADE').pop();
+    assert.equal(up.url, '/p/ana/tela/websockify?x=1', 'o bilhete foi retirado da URL antes de repassar ao painel');
+    assert.ok(m.painel.visto.length > antes);
+    assert.notEqual((await ws(b1)).status, 101, 'a segunda vez falha (uso único)');
+    assert.notEqual((await ws('')).status, 101, 'sem bilhete');
+    assert.notEqual((await ws('naoexiste'.repeat(4))).status, 101, 'inventado');
+    // outra sessão não usa o bilhete desta; outro caminho tampouco
+    const outro = cliente(m.porta); await m.s.t.login(outro);
+    const tokOutro = await m.mintar(outro, 'ana');
+    const b2 = (await pedirBilhete(tok, api)).json.bilhete;
+    assert.notEqual((await ws(b2, tokOutro)).status, 101, 'bilhete de outra sessão');
+    const b3 = (await pedirBilhete(tok, api)).json.bilhete;
+    assert.notEqual((await ws(b3, tok, '/api/eventos')).status, 101, 'bilhete de outro caminho');
+    // vence em 30 s
+    const b4 = (await pedirBilhete(tok, api)).json.bilhete;
+    m.s.relogio.t += 31_000;
+    assert.notEqual((await ws(b4)).status, 101, 'bilhete vencido');
+    assert.equal((await pedirBilhete(tok, api)).status, 200, 'o segredo de API (5 min) ainda vale e pede um bilhete novo');
+    // um bilhete não usado não sobrevive ao fim da sessão
+    const b5 = (await pedirBilhete(tok, api)).json.bilhete;
+    await m.dono.post('/sair', { origin: ORIGEM(m.porta) });
+    assert.notEqual((await ws(b5)).status, 101, 'sessão encerrada');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 16: operação de host por /pv/ (cofre, provedor, login, reinício) pede bilhete de confirmação de uso único, amarrado a método e caminho', async () => {
+  const m = await montarComCofre();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const sem = (metodo, resto, o) => m.pv(metodo, tok, resto, Object.assign({ semConfirmacao: true }, o || {}));
+    const pedeBilhete = async (metodo, caminho, cli) => (cli || m.dono).post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo, caminho } });
+    const casos = [
+      ['POST', '/api/cofre', 'cofre-guardar', { envName: 'CHAVE_X', valor: 'valor-secreto-123' }],
+      ['PUT', '/api/cofre', 'cofre-guardar', { envName: 'CHAVE_X', valor: 'valor-secreto-123' }],
+      ['DELETE', '/api/cofre?envName=CHAVE_X', 'cofre-revogar', null],
+      ['POST', '/api/cofre/aplicar', 'cofre-aplicar', {}],
+      ['POST', '/api/provedor', 'provedor-trocar', { provedor: 'codex', auth: 'assinatura', modelo: '' }],
+      ['POST', '/api/provedor/login', 'provedor-login', {}],
+      ['POST', '/API/Provedor/login/', 'provedor-login', {}],
+      ['POST', '/api/chat/transcrever', 'transcrever', {}],
+    ];
+    for (const [metodo, resto, operacao, corpo] of casos) {
+      const r = await sem(metodo, resto, corpo ? { json: corpo } : {});
+      assert.equal(r.status, 428, `${metodo} ${resto}: ${r.texto}`);
+      assert.equal(r.json.codigo, 'confirmar');
+      assert.equal(r.json.operacao, operacao);
+      assert.equal(r.json.metodo, metodo);
+      assert.equal(r.json.caminho, OPS.normaliza(resto));
+      assert.match(r.json.erro, /confirmação/);
+    }
+    assert.equal(m.painel.visto.length, 0, 'sem confirmação nada chega ao painel');
+    assert.equal(m.runner.visto.length, 0);
+    assert.equal(lerCofre(m), '');
+    // leitura não pede confirmação
+    assert.equal((await sem('GET', '/api/cofre')).status, 200);
+    // com o bilhete passa (uma vez)
+    const b = (await pedeBilhete('POST', '/api/cofre/aplicar')).json;
+    assert.equal(b.operacao, 'cofre-aplicar'); assert.equal(typeof b.bilhete, 'string');
+    const ok = await sem('POST', '/api/cofre/aplicar', { json: {}, headers: { 'X-DGClaw-Confirmacao': b.bilhete } });
+    assert.equal(ok.status, 200, ok.texto);
+    assert.deepEqual(m.reinicios, ['ana']);
+    const de_novo = await sem('POST', '/api/cofre/aplicar', { json: {}, headers: { 'X-DGClaw-Confirmacao': b.bilhete } });
+    assert.equal(de_novo.status, 403, 'uso único'); assert.equal(de_novo.json.codigo, 'confirmacao_invalida');
+    assert.deepEqual(m.reinicios, ['ana'], 'a segunda tentativa não reiniciou nada');
+    // amarrado a método e caminho
+    const bm = (await pedeBilhete('POST', '/api/cofre/aplicar')).json.bilhete;
+    assert.equal((await sem('POST', '/api/provedor/login', { json: {}, headers: { 'X-DGClaw-Confirmacao': bm } })).status, 403, 'outro caminho');
+    const bm2 = (await pedeBilhete('POST', '/api/cofre')).json.bilhete;
+    assert.equal((await sem('DELETE', '/api/cofre?envName=X', { headers: { 'X-DGClaw-Confirmacao': bm2 } })).status, 403, 'outro método');
+    // amarrado à sessão: o bilhete de outra sessão não vale
+    const outro = cliente(m.porta); await m.s.t.login(outro);
+    const bo = (await pedeBilhete('POST', '/api/cofre/aplicar', outro)).json.bilhete;
+    assert.equal((await sem('POST', '/api/cofre/aplicar', { json: {}, headers: { 'X-DGClaw-Confirmacao': bo } })).status, 403, 'outra sessão');
+    // vence em 60 s
+    const bv = (await pedeBilhete('POST', '/api/cofre/aplicar')).json.bilhete;
+    m.s.relogio.t += 61_000;
+    const tok2 = await m.mintar(m.dono, 'ana');
+    assert.equal((await m.pv('POST', tok2, '/api/cofre/aplicar', { json: {}, semConfirmacao: true, headers: { 'X-DGClaw-Confirmacao': bv } })).status, 403, 'vencido');
+    // o pedido do bilhete: só a moldura (cookie, Origin do Web), só operação de host
+    assert.equal((await pedeBilhete('GET', '/api/cofre')).status, 400);
+    assert.equal((await pedeBilhete('POST', '/api/estado')).status, 400);
+    assert.equal((await pedeBilhete('POST', '/api/cofre?x=1')).status, 400, 'sem query');
+    assert.equal((await m.dono.post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo: 'POST', caminho: '/api/cofre' }, origin: 'null' })).status, 403, 'a origem opaca não pede');
+    assert.equal((await cliente(m.porta).post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo: 'POST', caminho: '/api/cofre' } })).status, 401, 'sem login');
+    assert.equal((await pedirSemAuxiliar(m.porta, 'POST', `/pv/${tok}/api/v1/agents/ana/painel-confirmacao`, { 'X-DGClaw-Painel': CRED.get(tok).api, 'Content-Type': 'application/json' }, '{}')).status, 200, 'por /pv/ isto é só uma rota do painel, que o Web repassa sem emitir nada');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 16: colaborador não chega ao diálogo (o escopo nega antes) e a lista fechada tem a mesma chave nos dois lados', async () => {
+  const M = require('../public/painel-moldura');
+  assert.deepEqual(Object.keys(M.OPERACOES_TEXTO).sort(), Object.keys(OPS.OPERACOES).sort(), 'a moldura tem texto para cada operação do servidor');
+  const m = await montarComCofre();
+  try {
+    const x = await colaboradorAtivo(m.s);
+    const tok = await m.mintar(x.c, 'ana');
+    const r = await m.pv('POST', tok, '/api/cofre/aplicar', { json: {}, semConfirmacao: true });
+    assert.equal(r.status, 403, 'o escopo do colaborador vem antes da confirmação');
+  } finally { await m.fechar(); }
+});
+
+test('ponto 4: sem identidade verificável o painel isolado não emite nem aceita token; legado usa a identidade do arquivo do segredo', async () => {
+  const m = await montar();
+  try {
+    const mexe = (fn) => { const j = JSON.parse(fs.readFileSync(m.s.t.agentesPath, 'utf8')); for (const a of j.agentes) if (a.slug === 'ana') fn(a); fs.writeFileSync(m.s.t.agentesPath, JSON.stringify(j)); const f = new Date(Date.now() + 5000 + Math.random() * 1000); fs.utimesSync(m.s.t.agentesPath, f, f); };
+    const segredo = JSON.parse(fs.readFileSync(m.s.t.agentesPath, 'utf8')).agentes.find((a) => a.slug === 'ana').proxy_segredo_arquivo;
+    // registro legado: sem instancia e sem home_host, mas com o arquivo do segredo do painel
+    mexe((a) => { delete a.instancia; delete a.home_host; });
+    const tok = await m.mintar(m.dono, 'ana');
+    assert.equal((await m.pv('GET', tok, '/api/estado')).status, 200, 'o arquivo do segredo dá a identidade');
+    // o painel é substituído por outro com o mesmo slug e os mesmos campos ausentes: outro arquivo de segredo, outro inode
+    fs.unlinkSync(segredo); fs.writeFileSync(segredo, `${SEGREDO_DO_PROXY}\n`);
+    const r = await m.pv('GET', tok, '/api/estado');
+    assert.equal(r.status, 401, 'o token antigo não abre o painel substituto');
+    assert.equal((await m.pv('GET', await m.mintar(m.dono, 'ana'), '/api/estado')).status, 200, 'o token novo vale');
+    // sem nenhuma identidade (sem instancia, sem home_host, sem arquivo de segredo): nem emite, nem aceita
+    const tokAntes = await m.mintar(m.dono, 'ana');
+    fs.unlinkSync(segredo);
+    const emite = await m.dono.post('/api/v1/agents/ana/painel-token');
+    assert.equal(emite.status, 409, emite.texto);
+    assert.match(emite.json.erro, /instancia/); assert.match(emite.json.erro, /dgclaw atualizar/);
+    assert.equal((await m.dono.post('/api/v1/agents/ana/painel-confirmacao', { json: { metodo: 'POST', caminho: '/api/cofre' } })).status, 409);
+    const aceita = await m.pv('GET', tokAntes, '/api/estado');
+    assert.equal(aceita.status, 401, 'nem aceita o token de antes');
+    assert.match(aceita.json.erro, /dgclaw atualizar/);
+    assert.match(m.s.t.log.texto(), /não tem identidade verificável/);
+    // os dois registros sem identidade, lado a lado, nunca se confundem: o token de 'ana' não abre 'bob'
+    mexe((a) => { a.proxy_segredo_arquivo = segredo; fs.writeFileSync(segredo, `${SEGREDO_DO_PROXY}\n`); });
+    const tokAna = await m.mintar(m.dono, 'ana');
+    assert.equal((await m.pv('GET', tokAna, '/api/estado')).status, 200);
+  } finally { await m.fechar(); }
+});
+
+test('ponto 5: corpo acima de 64 KiB em /api/provedor e /api/provedor/login por /pv/ leva 413 antes da fila e sem apagar o registro de autoria', async () => {
+  const m = await montar();
+  try {
+    const x = await colaboradorAtivo(m.s);
+    // o colaborador deixa uma autoria registrada na conta do agente
+    const arq = path.join(m.s.t.dados, 'conta-agentes.json');
+    const { instanciaDe } = require('../lib/instancia');
+    const agente = m.s.t.web.registro.obter('ana');
+    const reg = { ana: { instancia: instanciaDe(agente), por: 'colaborador', colaborador_id: x.id, email: x.email, provedor: 'codex' } };
+    fs.writeFileSync(arq, JSON.stringify({ versao: 1, agentes: reg }), { mode: 0o600 });
+    const tok = await m.mintar(m.dono, 'ana');
+    const grande = JSON.stringify({ provedor: 'codex', auth: 'api', chave: 'x'.repeat(70 * 1024) });
+    for (const resto of ['/api/provedor', '/api/provedor/login']) {
+      const t0 = Date.now();
+      const r = await m.pv('POST', tok, resto, { corpo: grande, headers: { 'Content-Type': 'application/json' } });
+      assert.equal(r.status, 413, `${resto}: ${r.texto}`);
+      assert.match(r.json.erro, /64 KB/);
+      assert.ok(Date.now() - t0 < 4000);
+    }
+    assert.equal(m.painel.visto.length, 0, 'nada chegou ao painel');
+    assert.deepEqual(JSON.parse(fs.readFileSync(arq, 'utf8')).agentes, reg, 'o registro anterior foi preservado');
+    // um corpo normal segue o caminho de sempre e aí sim apaga a autoria do colaborador
+    const ok = await m.pv('POST', tok, '/api/provedor', { json: { provedor: 'codex', auth: 'assinatura', modelo: '' } });
+    assert.equal(ok.status, 200, ok.texto);
+    assert.equal(m.painel.visto.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(arq, 'utf8')).agentes.ana, undefined, 'só depois da leitura do corpo a autoria foi apagada');
   } finally { await m.fechar(); }
 });

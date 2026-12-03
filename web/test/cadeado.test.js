@@ -1866,13 +1866,16 @@ test('painel isolado (/pv/): o token não fura o cadeado; trava junto com a sess
     const r = await d.post('/api/v1/agents/ana/painel-token');
     assert.equal(r.status, 200, r.texto);
     const token = r.json.token;
+    let api = r.json.api;
     const sandbox = cliente(s.t.porta);
-    const pv = () => sandbox.pedir('GET', `/pv/${token}/api/x`, { semCookie: true, origin: 'null' });
+    const pv = () => sandbox.pedir('GET', `/pv/${token}/api/x`, { semCookie: true, origin: 'null', headers: { 'X-DGClaw-Painel': api } });
     assert.equal((await pv()).status, 200, 'destravada, o painel isolado responde');
     s.relogio.t += 16 * MIN;
     const travado = await pv();
     assert.equal(travado.status, 423, `travada, o token não vale: ${travado.texto}`);
     assert.equal((await d.destrava(ap)).status, 200);
+    // o segredo de API vive 5 min e a moldura o renova; o token do endereço é o mesmo
+    api = (await d.post('/api/v1/agents/ana/painel-token')).json.api;
     assert.equal((await pv()).status, 200, 'destravada de novo, o mesmo token volta a valer');
   } finally { await s.fechar(); }
 });

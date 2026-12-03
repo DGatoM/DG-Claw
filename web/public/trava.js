@@ -398,6 +398,8 @@
 
   return Object.assign({}, puro, {
     confere: confere, mostra: mostra, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
+    // A moldura do painel isolado chama isto quando o navegador atesta uso dentro do iframe (navigator.userActivation); o limite de 1 aviso a cada 20 s é o mesmo.
+    avisaUso: avisaUso,
     traduz: function (e, acao) { return traduzErro(e, acao, temApi(), rotulo(), location.host); },
   });
 });

@@ -14,7 +14,49 @@ const { erroJson, paginaErro, ipDoPedido, esquemaDoPedido, hostDoPedido, lerCorp
 const { NOME_COOKIE } = require('./auth');
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'proxy-connection']);
-const PROIBIDOS_DO_NAVEGADOR = new Set(['x-dgclaw-proxy', 'x-dgclaw-usuario', 'x-dgclaw-papel', 'x-dgclaw-colaborador', 'x-dgclaw-base']);
+// Os dois últimos são credenciais do navegador para o WEB (segredo de API do painel e bilhete de confirmação): nunca chegam ao container.
+const PROIBIDOS_DO_NAVEGADOR = new Set(['x-dgclaw-proxy', 'x-dgclaw-usuario', 'x-dgclaw-papel', 'x-dgclaw-colaborador', 'x-dgclaw-base', 'x-dgclaw-painel', 'x-dgclaw-confirmacao']);
+
+// Cabeçalhos da resposta do painel que passam ao navegador (lista de permissão: o que não está aqui é descartado, porque o
+// painel pode estar comprometido e cabeçalho de controle como Clear-Site-Data, X-Accel-Redirect, Refresh ou Link é ordem para o
+// navegador ou para o nginx). Os de controle são gerados pelo Web. O Location passa só se for caminho relativo da mesma base.
+const RESPOSTA_PERMITIDA = new Set(['content-type', 'content-length', 'content-encoding', 'content-disposition', 'content-range', 'content-language', 'accept-ranges', 'etag', 'last-modified', 'vary']);
+const RESPOSTA_SO_EM_P = new Set(['cache-control', 'expires', 'pragma']);
+// O 101 de um WebSocket só leva estes (o Sec-WebSocket-Accept, o Upgrade e o Connection bastam para o navegador).
+const UPGRADE_PERMITIDO = /^(?:upgrade|connection|sec-websocket-[a-z-]+)$/;
+
+/**
+ * O Location do painel serve? Só caminho relativo dentro da mesma base: sem esquema, sem "//", sem barra invertida,
+ * sem caractere de controle. Com barra inicial precisa começar por `base` (/pv/<token> ou /p/<agente>).
+ */
+function locationValido(valor, base) {
+  const v = Array.isArray(valor) ? valor[0] : valor;
+  if (typeof v !== 'string' || !v || v.length > 2000) return false;
+  if (/[\x00-\x1f\x7f\\]/.test(v) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) || v.startsWith('//')) return false;
+  if (/(?:^|\/)(?:\.|%2e){2}(?:\/|$|\?|#)/i.test(v)) return false;
+  if (v.startsWith('/')) return v === base || v.startsWith(`${base}/`) || v.startsWith(`${base}?`) || v.startsWith(`${base}#`);
+  return true;
+}
+
+/**
+ * Filtra os cabeçalhos da resposta do painel. `ctx`: { pv: bool (resposta de /pv/), base: prefixo da mesma base }.
+ * Devolve { h, csps, descartados } (descartados: nomes, para um aviso de log sem valor).
+ */
+function filtraCabecalhosDaResposta(cab, ctx) {
+  const h = {}; const csps = []; const descartados = [];
+  for (const [k, v] of Object.entries(cab)) {
+    const nome = k.toLowerCase();
+    if (nome === 'content-security-policy') { csps.push(...[].concat(v)); continue; }
+    if (nome === 'location') {
+      if (locationValido(v, ctx.base)) h.Location = Array.isArray(v) ? v[0] : v; else descartados.push(nome);
+      continue;
+    }
+    if (RESPOSTA_PERMITIDA.has(nome) || (!ctx.pv && RESPOSTA_SO_EM_P.has(nome))) { h[k] = v; continue; }
+    // Só os que mandam o navegador ou o nginx fazer algo entram no aviso; o resto (date, x-powered-by...) cai em silêncio.
+    if (/^(?:clear-site-data|x-accel-.*|refresh|link|x-sendfile)$/.test(nome)) descartados.push(nome);
+  }
+  return { h, csps, descartados };
+}
 
 // Resposta de /pv/: documento em sandbox sem allow-same-origin (origem opaca, sem cookie, sem storage) e que só o próprio
 // Web enquadra. A credencial é o token no caminho, por isso o CORS é aberto e sem Allow-Credentials.
@@ -35,7 +77,7 @@ const CORS_PREFLIGHT_PV = {
   'Access-Control-Allow-Origin': '*',
   'Cache-Control': 'no-store',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Requested-With, If-None-Match, Range',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Requested-With, If-None-Match, Range, X-DGClaw-Painel, X-DGClaw-Confirmacao',
   'Access-Control-Max-Age': '600',
 };
 const INTERVALO_REVALIDA_MS = 30 * 1000;
@@ -209,22 +251,15 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     };
     if (corpoLido) opcoes.headers['content-length'] = String(corpoLido.length);
     const preq = http.request(opcoes, (pres) => {
-      const h = {};
-      const csps = [];
-      // Set-Cookie do painel do agente nunca chega ao navegador: o painel pode estar comprometido
-      // e plantaria cookie no domínio do Web. O painel não depende de cookie atrás do proxy
-      // (confia no X-DGClaw-Proxy). O CORS também é nosso: o painel não abre a resposta para outro site.
+      // O painel do agente pode estar comprometido: só passa a lista de permissão (RESPOSTA_PERMITIDA). Set-Cookie, CORS e
+      // qualquer cabeçalho de controle do painel nunca chegam ao navegador; o CORS e os de segurança são nossos.
       // A CSP do painel, se houver, fica; a nossa entra como segundo cabeçalho e nunca é trocada.
-      for (const [k, v] of Object.entries(pres.headers)) {
-        const nome = k.toLowerCase();
-        if (HOP.has(nome) || nome === 'set-cookie' || nome.startsWith('access-control-')) continue;
-        if (nome === 'content-security-policy') { csps.push(...[].concat(v)); continue; }
-        if (req.dgPv && ['referrer-policy', 'x-content-type-options', 'cache-control', 'expires', 'pragma'].includes(nome)) continue;
-        h[k] = v;
-      }
+      const { h, csps, descartados } = filtraCabecalhosDaResposta(pres.headers, { pv: !!req.dgPv, base: req.dgPv ? req.dgPv.base : `/p/${slug}` });
+      if (descartados.length) log('aviso', `Proxy /p/${slug}: o painel mandou cabeçalhos que o Web não repassa ao navegador (${[...new Set(descartados)].slice(0, 8).join(', ')}); descartei. Um painel de agente não deveria pedir isso.`);
       csps.push(req.dgPv ? CSP_PV : CSP_P);
       h['Content-Security-Policy'] = csps;
       if (req.dgPv) Object.assign(h, CABECALHOS_PV, { 'Content-Security-Policy': csps });
+      else { h['X-Content-Type-Options'] = 'nosniff'; h['Referrer-Policy'] = 'same-origin'; }
       res.writeHead(pres.statusCode, pres.statusMessage, h);
       pres.pipe(res);
       pres.on('error', () => res.destroy());
@@ -273,11 +308,10 @@ function criarProxy({ config, registro, log, cofreRotas }) {
           return;
         }
       }
-      let cab = `HTTP/1.1 ${pres.statusCode} ${pres.statusMessage}\r\n`;
-      // Set-Cookie do painel não passa para o navegador (mesma regra do HTTP comum).
+      // O 101 leva só upgrade, connection e sec-websocket-*: o painel não manda nada mais ao navegador nesta resposta.
+      let cab = 'HTTP/1.1 101 Switching Protocols\r\n';
       for (let i = 0; i < pres.rawHeaders.length; i += 2) {
-        if (pres.rawHeaders[i].toLowerCase() === 'set-cookie') continue;
-        cab += `${pres.rawHeaders[i]}: ${pres.rawHeaders[i + 1]}\r\n`;
+        if (UPGRADE_PERMITIDO.test(pres.rawHeaders[i].toLowerCase())) cab += `${String(pres.rawHeaders[i]).replace(/[\r\n]/g, ' ')}: ${String(pres.rawHeaders[i + 1]).replace(/[\r\n]/g, ' ')}\r\n`;
       }
       socket.write(`${cab}\r\n`);
       if (phead && phead.length) socket.write(phead);
@@ -314,4 +348,4 @@ function criarProxy({ config, registro, log, cofreRotas }) {
   return { responder, upgrade, destino, fecharDoColaborador, fecharDaSessao, revalidar, fecharTudo() { clearInterval(relogio); for (const x of socketsAbertos) x.destroy(); socketsAbertos.clear(); deColaborador.clear(); } };
 }
 
-module.exports = { criarProxy, limpaCookie, CABECALHOS_PV, CORS_PREFLIGHT_PV, CSP_PV, CSP_P };
+module.exports = { criarProxy, limpaCookie, filtraCabecalhosDaResposta, locationValido, CABECALHOS_PV, CORS_PREFLIGHT_PV, CSP_PV, CSP_P, PROIBIDOS_DO_NAVEGADOR };

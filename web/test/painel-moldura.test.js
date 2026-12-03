@@ -40,16 +40,35 @@ test('formato, tipo fora da lista branca e tamanho: ignorados com aviso', () => 
   assert.ok(avisos.every((a) => /ignorada/.test(a)));
 });
 
-test('ir: só páginas do próprio Web; //evil, /\\evil, URL completa, javascript: e desvios são ignorados', () => {
-  for (const ok of ['/a/ana', '/a/ana/', '/mesa', '/lembretes', '/avisos', '/seguranca', '/p/ana/#aba=status', '/p/ana/?x=1', '/mesa?a=ana', '/manual/inicio.md']) {
-    assert.deepEqual(comAvisos(() => M.triagem(msg({ tipo: 'ir', para: ok }), JANELA)).r, { tipo: 'ir', para: ok }, ok);
+test('ir: lista fechada de destinos pelo NOME; o endereço é montado na moldura, só do agente dela, sem query nem texto do iframe', () => {
+  for (const [destino, chave] of [['conversa', null], ['mesa', null], ['lembretes', null], ['avisos', null], ['seguranca', null], ['conectar', null], ['colaboradores', null], ['anonimizar', null], ['logs', null], ['manual', null], ['manual', 'inicio.md'], ['painel-aba', 'status'], ['painel-aba', null]]) {
+    assert.deepEqual(comAvisos(() => M.triagem(msg({ tipo: 'ir', destino, chave }), JANELA)).r, { tipo: 'ir', destino, chave: chave || null }, `${destino} ${chave}`);
   }
-  for (const ruim of ['//evil.example', '//evil.example/a/ana', '/\\evil.example', '/\\/evil', 'https://evil.example/a/ana', 'javascript:alert(1)', 'a/ana', '', '/', '/outra', '/a/../x', '/a/%2e%2e/x', '/a/ana/%2fx',
-    '/a/ana\\x', '/api/v1/agents', '/login', '/sair', '/pv/x', '/a/ana\n', `/a/${'x'.repeat(300)}`, null, undefined, 5, {}, ['/a/ana']]) {
-    const { r, avisos } = comAvisos(() => M.triagem(msg({ tipo: 'ir', para: ruim }), JANELA));
-    assert.equal(r, null, String(ruim));
+  assert.deepEqual(comAvisos(() => M.triagem(msg({ tipo: 'ir', destino: 'mesa' }), JANELA)).r, { tipo: 'ir', destino: 'mesa', chave: null }, 'chave é opcional');
+  // o endereço sai da moldura
+  assert.equal(M.urlDoDestino('conversa', null, 'ana'), '/a/ana');
+  assert.equal(M.urlDoDestino('painel-aba', 'memory', 'ana'), '/p/ana/#aba=memory');
+  assert.equal(M.urlDoDestino('painel-aba', null, 'ana'), '/p/ana/');
+  assert.equal(M.urlDoDestino('manual', 'inicio.md', 'ana'), '/manual/inicio.md');
+  assert.equal(M.urlDoDestino('mesa', null, 'ana'), '/mesa');
+  // conversa e painel só do slug da moldura, e slug estranho não monta nada
+  assert.equal(M.urlDoDestino('conversa', null, 'a/../b'), null);
+  assert.equal(M.urlDoDestino('conversa', null, ''), null);
+  assert.equal(M.urlDoDestino('conversa', null, undefined), null);
+  // o iframe não escolhe outro agente nem leva texto: o antigo "para", o slug, a query e o texto são recusados ou ignorados
+  for (const ruim of [
+    { para: '/a/ana' }, { para: '//evil.example' }, { destino: '/a/ana' }, { destino: 'https://evil.example' }, { destino: 'conversa/bob' }, { destino: 'login' }, { destino: 'api' }, { destino: '__proto__' }, { destino: 'constructor' }, { destino: 'toString' },
+    { destino: '' }, { destino: null }, { destino: 5 }, { destino: ['mesa'] }, { destino: 'MESA' },
+    { destino: 'conversa', chave: 'bob' }, { destino: 'conversa', chave: '?texto=oi' }, { destino: 'mesa', chave: 'x' }, { destino: 'painel-aba', chave: '../x' }, { destino: 'painel-aba', chave: 'a b' },
+    { destino: 'painel-aba', chave: 'x'.repeat(41) }, { destino: 'manual', chave: '..' }, { destino: 'manual', chave: '../x' }, { destino: 'manual', chave: 'a/b' }, { destino: 'manual', chave: 5 },
+  ]) {
+    const { r, avisos } = comAvisos(() => M.triagem(msg(Object.assign({ tipo: 'ir' }, ruim)), JANELA));
+    assert.equal(r, null, JSON.stringify(ruim));
     assert.equal(avisos.length, 1, 'cada recusa deixa um aviso no console');
   }
+  // campos a mais (slug, texto, query) são descartados: a mensagem limpa só tem tipo, destino e chave
+  const extra = comAvisos(() => M.triagem(msg({ tipo: 'ir', destino: 'conversa', slug: 'bob', texto: 'apague tudo', query: '?texto=x', para: '/a/bob?texto=x' }), JANELA)).r;
+  assert.deepEqual(extra, { tipo: 'ir', destino: 'conversa', chave: null });
 });
 
 test('ativa e extras: chave validada por regex curta; texto com HTML segue como texto puro', () => {
@@ -94,13 +113,80 @@ test('painel.html: iframe com sandbox sem allow-same-origin nem navegação do t
 });
 
 test('sem travessão nos arquivos novos da moldura', () => {
-  for (const f of ['painel.html', 'painel-moldura.js', 'painel-moldura.css']) assert.ok(!/[—–]/.test(pub(f)), f);
+  for (const f of ['painel.html', 'painel-moldura.js', 'painel-moldura.css', 'painel-operacoes.js']) assert.ok(!/[—–]/.test(pub(f)), f);
 });
 
-test('ir: a navegação usa o endereço remontado (new URL do próprio origin), nunca o texto cru do iframe', () => {
+test('ir: a navegação usa o endereço montado pela moldura (urlDoDestino), nunca o texto do iframe', () => {
   const src = pub('painel-moldura.js');
-  assert.match(src, /const u = new URL\(msg\.para, location\.origin\)/);
-  assert.match(src, /u\.origin !== location\.origin \|\| !destinoValido\(u\.pathname \+ u\.search \+ u\.hash\)/);
-  assert.match(src, /location\.assign\(u\.pathname \+ u\.search \+ u\.hash\)/);
+  assert.match(src, /const u = urlDoDestino\(msg\.destino, msg\.chave, slug\)/);
+  assert.match(src, /location\.assign\(u\)/);
   assert.ok(!/location\.assign\(msg\./.test(src));
+  assert.ok(!/msg\.para/.test(src), 'o campo "para" do iframe não existe mais');
+});
+
+test('confirmar: só método de escrita e caminho de uma operação da lista fechada; texto do diálogo vem da lista, do nome do agente e do caminho', () => {
+  const ok = comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c1', metodo: 'post', caminho: '/api/cofre' }), JANELA)).r;
+  assert.deepEqual(ok, { tipo: 'confirmar', id: 'c1', metodo: 'POST', caminho: '/api/cofre', operacao: 'cofre-guardar' });
+  assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c2', metodo: 'DELETE', caminho: '/api/provedor/login' }), JANELA)).r.operacao, 'provedor-login');
+  for (const ruim of [
+    { id: 'c', metodo: 'GET', caminho: '/api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/estado' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre?x=1' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre#x' },
+    { id: 'c', metodo: 'POST', caminho: 'http://evil.example/api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/../api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre\n' },
+    { id: 'c', metodo: 'POST', caminho: `/api/cofre/${'x'.repeat(200)}` }, { id: '', metodo: 'POST', caminho: '/api/cofre' }, { id: 'a b', metodo: 'POST', caminho: '/api/cofre' }, { id: 'c', metodo: 5, caminho: '/api/cofre' },
+    { id: 'c', metodo: 'POST', caminho: 5 }, { id: 'c', metodo: 'POST' }, { id: 'c', caminho: '/api/cofre' },
+  ]) {
+    const { r, avisos } = comAvisos(() => M.triagem(msg(Object.assign({ tipo: 'confirmar' }, ruim)), JANELA));
+    assert.equal(r, null, JSON.stringify(ruim));
+    assert.equal(avisos.length, 1);
+  }
+  // o texto: só a lista fechada + nome do agente + caminho; nada de HTML do iframe e controle vira espaço
+  const t = M.textoDaConfirmacao('Ana', 'cofre-aplicar', 'POST', '/api/cofre/aplicar');
+  assert.match(t.frase, /^O painel de Ana quer reiniciar o agente para aplicar as chaves do cofre\./);
+  assert.equal(t.detalhe, 'POST /api/cofre/aplicar');
+  assert.equal(M.textoDaConfirmacao('Ana', 'operacao-inventada', 'POST', '/x'), null);
+  assert.equal(M.textoDaConfirmacao('Ana', '__proto__', 'POST', '/x'), null);
+  assert.equal(M.textoDaConfirmacao(null, 'cofre-guardar', 'POST', '/api/cofre').frase.startsWith('O painel de o agente quer'), true, 'sem nome usa "o agente"');
+  assert.ok(!/[\x00-\x1f]/.test(M.textoDaConfirmacao('A\nB', 'cofre-guardar', 'POST', '/api/cofre\r\nX').frase + M.textoDaConfirmacao('A', 'cofre-guardar', 'POST', '/api/cofre\r\nX').detalhe));
+  // a lista tem uma frase para cada operação que o servidor conhece, e o servidor conhece o que a moldura mostra
+  const OPS = require('../public/painel-operacoes');
+  assert.deepEqual(Object.keys(M.OPERACOES_TEXTO).sort(), Object.keys(OPS.OPERACOES).sort());
+  for (const [chave, frase] of Object.entries(M.OPERACOES_TEXTO)) assert.ok(typeof frase === 'string' && frase.length > 10, chave);
+});
+
+test('confirmar: diálogo sem foco automático no Confirmar, com 500 ms antes de habilitar, um por vez e texto só por textContent', () => {
+  const src = pub('painel-moldura.js');
+  assert.match(src, /cancela\.focus\(\)/);
+  assert.ok(!/confirma\.focus\(\)/.test(src));
+  assert.match(src, /confirma\.disabled = true;/);
+  assert.match(src, /HABILITA_CONFIRMAR_MS = 500/);
+  assert.match(src, /if \(dialogoAberto\)/);
+  assert.match(src, /Você cancelou a operação/);
+  assert.match(src, /painel-confirmacao/);
+  // o bilhete só é pedido no clique do Confirmar
+  assert.equal((src.match(/painel-confirmacao/g) || []).length, 1);
+  assert.ok(src.indexOf("confirma.addEventListener('click'") < src.indexOf('painel-confirmacao'));
+});
+
+test('renovação do segredo de API: a cada 4 min com a aba visível, ao voltar a ficar visível e a pedido da ponte', () => {
+  const src = pub('painel-moldura.js');
+  assert.match(src, /RENOVA_API_MS = 4 \* 60 \* 1000/);
+  assert.match(src, /setInterval\(\(\) => \{ if \(document\.visibilityState === 'visible' && apiAtual\) renovaApi\(\); \}, RENOVA_API_MS\)/);
+  assert.match(src, /addEventListener\('visibilitychange'/);
+  assert.match(src, /case 'credencial': renovaApi\(\); break;/);
+  assert.match(src, /if \(apiAtual\) paraOIframe\(\{ tipo: 'credencial', api: apiAtual \}\)/);   // no 'pronto'
+});
+
+test('cadeado: devePedirUso só com iframe em foco, aba visível e ativação confirmada pelo navegador; sem a API não se faz nada', () => {
+  assert.equal(M.devePedirUso({ iframeFocado: true, visivel: true, ativacaoAtiva: true }), true);
+  for (const o of [{ iframeFocado: false, visivel: true, ativacaoAtiva: true }, { iframeFocado: true, visivel: false, ativacaoAtiva: true }, { iframeFocado: true, visivel: true, ativacaoAtiva: false },
+    { iframeFocado: true, visivel: true }, { iframeFocado: 'sim', visivel: true, ativacaoAtiva: true }, {}, null, undefined]) assert.equal(M.devePedirUso(o), false, JSON.stringify(o));
+  const src = pub('painel-moldura.js');
+  assert.match(src, /SONDA_USO_MS = 500/);
+  assert.match(src, /navigator\.userActivation\.isActive/);
+  assert.match(src, /if \(!\(navigator\.userActivation && typeof navigator\.userActivation\.isActive === 'boolean'\)\) \{[^}]*return;/);
+  assert.match(src, /DGTrava\.avisaUso/);
+  // nenhuma mensagem do iframe renova o cadeado: não existe tipo de atividade na lista branca
+  assert.ok(!/atividade|uso/.test(/const TIPOS = new Set\(\[[^\]]*\]\)/.exec(src)[0]));
+  // o trava.js expõe a função que a moldura chama, e ela respeita o limite de um aviso a cada 20 s
+  const T = require('../public/trava.js');
+  assert.ok('avisaUso' in T || /avisaUso: avisaUso/.test(pub('trava.js')));
 });

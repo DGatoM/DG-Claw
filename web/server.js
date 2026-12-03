@@ -26,6 +26,8 @@ const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura'
 const { abrirStream } = require('./lib/sse');
 const { criarProxy, CABECALHOS_PV, CORS_PREFLIGHT_PV } = require('./lib/proxy');
 const { criarPainelToken } = require('./lib/painel-token');
+const { criarBilhetes } = require('./lib/painel-bilhete');
+const OPS_PAINEL = require('./public/painel-operacoes');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
 const { criarAlertas } = require('./lib/alertas');
@@ -169,6 +171,7 @@ function criarServidor(opcoes) {
   const runner = criarRunner({ log, timeoutMs: opcoes.timeoutRunnerMs });
   const auth = criarAuth({ config, log, agora: opcoes.agora });
   const painelToken = criarPainelToken({ dataDir: config.dataDir, agora: opcoes.agora });
+  const bilhetes = criarBilhetes({ agora: opcoes.agora });
   auth.ligarIdPainel((chaveDoMapa) => painelToken.idDaSessao(chaveDoMapa));
   const colaboradores = criarColaboradores({ config, log, agora: opcoes.agora, gerarHash: (senha) => auth.gerarHash(senha) });
   auth.ligarColaboradores(colaboradores);
@@ -808,15 +811,42 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(pt[1]));
       if (!agente) return undefined;
       if (!agente.porta_painel) return H.erroJson(res, 404, `${agente.nome} não tem painel (porta_painel vazia no registro). A conversa fica em /a/${agente.slug}.`);
+      const inst = instanciaDoPainel(agente);
+      if (!inst) return H.erroJson(res, 409, MOTIVO_SEM_IDENTIDADE(agente));
       try {
         const id = auth.idPainelDe(req);
         if (!id) return H.erroJson(res, 401, 'Sua sessão não vale mais. Faça login em /login.');
-        const t = painelToken.emitir({ slug: agente.slug, id, sessaoExpiraMs: sessao.expira, instancia: instanciaDe(agente) });
-        return H.enviaJson(res, 200, { ok: true, token: t.token, expira: t.expira });
+        const base = { slug: agente.slug, id, sessaoExpiraMs: sessao.expira, instancia: inst };
+        const t = painelToken.emitir(base);
+        const a = painelToken.emitirApi(base);
+        // `token` vai no endereço do iframe (só GET de página e arquivo); `api` só no cabeçalho X-DGClaw-Painel, 5 minutos.
+        return H.enviaJson(res, 200, { ok: true, token: t.token, expira: t.expira, api: a.token, api_expira: a.expira });
       } catch (e) {
         log('erro', `Painel isolado: não consegui emitir o acesso de ${agente.slug} (${e.message})`);
         return H.erroJson(res, 500, 'Não consegui preparar o acesso ao painel. O motivo foi registrado no log do DG Claw Web.');
       }
+    }
+
+    // A moldura pede, depois do clique do dono no diálogo dela, o bilhete de confirmação de UMA operação de host do painel.
+    const pcf = /^\/api\/v1\/agents\/([^/]+)\/painel-confirmacao$/.exec(p);
+    if (pcf) {
+      if (m !== 'POST') return H.erroJson(res, 405, 'Use POST para pedir o bilhete de confirmação de uma operação do painel.');
+      if (falhaDoRegistro(req, res, true)) return undefined;
+      const agente = agenteOuErro(res, decodeURIComponent(pcf[1]));
+      if (!agente) return undefined;
+      if (!agente.porta_painel) return H.erroJson(res, 404, `${agente.nome} não tem painel (porta_painel vazia no registro).`);
+      const inst = instanciaDoPainel(agente);
+      if (!inst) return H.erroJson(res, 409, MOTIVO_SEM_IDENTIDADE(agente));
+      const id = auth.idPainelDe(req);
+      if (!id) return H.erroJson(res, 401, 'Sua sessão não vale mais. Faça login em /login.');
+      const corpo = await lerEnvio(req, res);
+      if (corpo === null) return undefined;
+      const metodo = corpo && typeof corpo.metodo === 'string' ? corpo.metodo.toUpperCase() : '';
+      const caminho = corpo && typeof corpo.caminho === 'string' ? corpo.caminho : '';
+      const operacao = caminho.length <= 200 && !caminho.includes('?') ? OPS_PAINEL.classificar(metodo, caminho) : null;
+      if (!operacao) return H.erroJson(res, 400, 'Este método e caminho não são uma operação de host que peça confirmação. Mande { metodo, caminho } de uma operação do cofre, do provedor ou do reinício do agente.');
+      const bilhete = bilhetes.emitir('conf', { slug: agente.slug, instancia: inst, id, metodo, caminho: OPS_PAINEL.normaliza(caminho) });
+      return H.enviaJson(res, 200, { ok: true, bilhete, operacao, expira_s: 60 });
     }
 
     const ar = /^\/api\/v1\/agents\/([^/]+)\/alertas(?:\/([a-f0-9]{24})\/(visto|mensagem))?$/.exec(p);
@@ -1471,6 +1501,25 @@ function criarServidor(opcoes) {
       'Use GET /api/v1/diagnostico com esta chave. Para qualquer outra coisa, o dono da máquina entra pelo navegador.');
   }
 
+  /**
+   * A identidade do agente para o painel isolado. Primeiro a instância (instancia do registro, ou a casa do agente). Registro
+   * legado, sem nenhuma das duas, usa a identidade do arquivo do segredo do painel (dispositivo, inode e ctime): recriar o
+   * agente cria outro arquivo. Sem nada disso devolve null e o painel isolado recusa emitir e aceitar token.
+   * (Só do painel isolado: o convite de colaborador segue com instanciaDe, que não muda.)
+   */
+  function instanciaDoPainel(agente) {
+    const i = instanciaDe(agente);
+    if (i) return i;
+    if (agente && agente.proxy_segredo_arquivo) {
+      try {
+        const st = fs.statSync(agente.proxy_segredo_arquivo);
+        return `seg:${st.dev}:${st.ino}:${Math.floor(st.ctimeMs)}`;
+      } catch (_) { return null; }
+    }
+    return null;
+  }
+  const MOTIVO_SEM_IDENTIDADE = (agente) => `Não consigo abrir o painel isolado de ${agente.nome}: o registro dele não tem "instancia" nem "home_host" e o arquivo do segredo do painel (proxy_segredo_arquivo) não pôde ser lido, então não há como provar que o acesso é desta instância do agente. Rode "sudo dgclaw atualizar" (ou "sudo dgclaw agente recriar ${agente.slug}") para o registro ganhar a identidade e tente de novo.`;
+
   // ── despacho ─────────────────────────────────────────────────────────────
   const MSG_PV_MUDOU = 'O acesso do painel mudou enquanto o envio estava em andamento (o prazo venceu, a sessão terminou ou o agente foi recriado). Nada foi feito. Recarregue a página.';
 
@@ -1483,7 +1532,7 @@ function criarServidor(opcoes) {
     const relogio = opcoes.agora || Date.now;
     if (pv.expira <= Math.floor(relogio() / 1000)) return false;
     const ag2 = registro.obter(pv.slug);
-    if (!ag2 || (instanciaDe(ag2) || '') !== pv.instancia) return false;
+    if (!ag2 || !pv.instancia || instanciaDoPainel(ag2) !== pv.instancia) return false;
     const s2 = auth.sessaoPorIdPainel(pv.id);
     if (!s2) return false;
     // Cadeado (Face ID): o iframe não traz cookie, então a trava da sessão é conferida pelo registro dela no servidor.
@@ -1527,11 +1576,13 @@ function criarServidor(opcoes) {
     if (cadeado.travadaPorAuth(auth.hashPorIdPainel(v.id), sessao)) return { status: 423, motivo: 'A tela está travada por falta de uso. Destrave com o Face ID ou entre com a senha.' };
     const agente = RX_SLUG_ROTA.test(v.slug) ? registro.obter(v.slug) : null;
     if (!agente || !agente.porta_painel) return { status: 404, motivo: 'Este agente não tem painel. Recarregue a página ou volte à conversa.' };
-    if ((instanciaDe(agente) || '') !== v.instancia) return { status: 401, motivo: MOTIVO_PV_EXPIROU }; // agente removido e recriado com o mesmo nome
+    const instAtual = instanciaDoPainel(agente);
+    if (!instAtual) { log('aviso', `Painel isolado: o agente ${v.slug} não tem identidade verificável (sem instancia, sem home_host e sem arquivo do segredo legível); recusei o acesso.`); return { status: 401, motivo: MOTIVO_SEM_IDENTIDADE(agente) }; }
+    if (instAtual !== v.instancia) return { status: 401, motivo: MOTIVO_PV_EXPIROU }; // agente removido e recriado com o mesmo nome
     const resto = mm[2] || '/';
     if (RX_DESVIO_PV.test(resto)) return { status: 400, motivo: 'Este endereço tem caracteres que não são aceitos no painel.' };
     const caminhoPainel = `/p/${v.slug}${resto}`;
-    return { pv: { base: `/pv/${mm[1]}`, id: v.id, instancia: v.instancia, expira: v.expira, slug: v.slug, caminho: caminhoPainel, url: caminhoPainel + busca }, sessao };
+    return { pv: { base: `/pv/${mm[1]}`, id: v.id, instancia: v.instancia, expira: v.expira, slug: v.slug, resto, caminho: caminhoPainel, url: caminhoPainel + busca }, sessao };
   }
 
   function recusaPv(req, res, r) {
@@ -1544,6 +1595,30 @@ function criarServidor(opcoes) {
     res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store' });
     return res.end(html);
   }
+
+  // Dentro de /pv/ só o que NÃO é API aceita o token do endereço (GET/HEAD de página e arquivo). A API e o que escreve exigem
+  // também o segredo de API de 5 minutos, que o navegador manda só no cabeçalho X-DGClaw-Painel.
+  const CAMINHO_BILHETE_TELA = '/api/dgclaw/bilhete-tela';
+  const CAMINHO_WS_TELA = '/tela/websockify';
+  const LIMITE_CORPO_PROVEDOR = 64 * 1024;
+  const RX_API_PV = /^\/api(?:\/|$)/i;
+  const ehApiPv = (resto) => RX_API_PV.test(String(resto).replace(/\/{2,}/g, '/')) || RX_API_PV.test(decodificaSeguro(String(resto)).replace(/\/{2,}/g, '/'));
+  const MOTIVO_CREDENCIAL_API = 'O segredo de API do painel faltou, venceu (vale 5 minutos) ou é de outro agente ou outra sessão. A página renova sozinha; se repetir, recarregue.';
+
+  /** O cabeçalho X-DGClaw-Painel vale para ESTE acesso (mesmo agente, instância e sessão do token do endereço)? */
+  function credencialApiOk(req, pv) {
+    const h = req.headers['x-dgclaw-painel'];
+    if (typeof h !== 'string' || !h) return { ok: false, motivo: MOTIVO_CREDENCIAL_API };
+    let v;
+    try { v = painelToken.verificar(h, 'a'); } catch (e) {
+      log('erro', `Painel isolado: não consegui conferir o segredo de API (${e.message})`);
+      return { ok: false, motivo: 'Não consegui conferir o segredo de API do painel. O motivo foi registrado no log do DG Claw Web.' };
+    }
+    if (!v.ok || v.slug !== pv.slug || v.instancia !== pv.instancia || v.id !== pv.id) return { ok: false, motivo: MOTIVO_CREDENCIAL_API };
+    return { ok: true };
+  }
+
+  const MOTIVO_SO_LEITURA = 'O endereço do painel (/pv/<token>/) só autoriza ler páginas e arquivos (GET e HEAD). Para a API e para escrever, o painel manda também o segredo de API no cabeçalho X-DGClaw-Painel.';
 
   /** A moldura: a página do Web que monta a casca e o iframe sandbox do painel (web/public/painel.html). */
   function servirMoldura(req, res) {
@@ -1591,6 +1666,12 @@ function criarServidor(opcoes) {
       if (m === 'OPTIONS') { res.writeHead(204, Object.assign({ 'Cache-Control': 'no-store' }, CORS_PREFLIGHT_PV)); return res.end(); }
       // Daqui em diante o pedido é um /p/<slug>/... comum, feito pela sessão que o token aponta.
       req.dgPv = r.pv; sessaoPv = r.sessao;
+      if (ehApiPv(r.pv.resto)) {
+        const c = credencialApiOk(req, r.pv);
+        if (!c.ok) return H.erroJson(res, 401, c.motivo, { codigo: 'painel_credencial' });
+      } else if (m !== 'GET' && m !== 'HEAD') {
+        return H.erroJson(res, 405, MOTIVO_SO_LEITURA);
+      }
       req.url = r.pv.url;
       url = new URL(req.url, 'http://local');
       p = r.pv.caminho;
@@ -1750,6 +1831,30 @@ function criarServidor(opcoes) {
       }
       // Navegação ao painel: quem responde é a moldura (iframe sandbox). O HTML do painel nunca roda na origem do Web.
       if (!req.dgPv && ehNavegacaoDoPainel(req)) return servirMoldura(req, res);
+      if (req.dgPv) {
+        // Bilhete de uso único do WebSocket da Tela (noVNC): o navegador não manda cabeçalho num WebSocket. É o Web quem
+        // responde (nunca o painel), com a credencial de API já conferida, e só se o acesso ainda vale.
+        if (m === 'POST' && OPS_PAINEL.normaliza(pp[2]) === CAMINHO_BILHETE_TELA) {
+          if (!pvAindaVale(req, sessao)) return H.erroJson(res, 401, MSG_PV_MUDOU, { codigo: 'painel_credencial' });
+          const b = bilhetes.emitir('ws', { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, caminho: CAMINHO_WS_TELA });
+          return H.enviaJson(res, 200, { ok: true, bilhete: b, expira_s: 30 });
+        }
+        // Operação de host feita pelo Web em nome do painel (cofre, provedor, reinício): o dono confirma na moldura, e o
+        // bilhete de 60 s (uso único, amarrado a agente, instância, sessão, método e caminho) vem no X-DGClaw-Confirmacao.
+        const op = OPS_PAINEL.classificar(m, pp[2]);
+        if (op) {
+          const caminhoNorm = OPS_PAINEL.normaliza(pp[2]);
+          const bil = req.headers['x-dgclaw-confirmacao'];
+          if (typeof bil !== 'string' || !bil) {
+            return H.erroJson(res, 428, 'Esta operação mexe no servidor em nome do painel (cofre, provedor ou reinício do agente) e precisa da sua confirmação na tela do DG Claw. A moldura vai pedir; se nada aparecer, recarregue a página.', { codigo: 'confirmar', operacao: op, metodo: m, caminho: caminhoNorm });
+          }
+          const c = bilhetes.consumir('conf', bil, { slug: req.dgPv.slug, instancia: req.dgPv.instancia, id: req.dgPv.id, metodo: m, caminho: caminhoNorm });
+          if (!c.ok) {
+            log('aviso', `Pedido ${m} ${p.slice(0, 120)} pelo painel isolado recusado: ${c.motivo}`);
+            return H.erroJson(res, 403, `A confirmação desta operação não valeu: ${c.motivo} Nada foi feito. Peça de novo e confirme na janela que aparece.`, { codigo: 'confirmacao_invalida' });
+          }
+        }
+      }
       // O painel do dono manda texto ao runner por conta própria (chat, recados, sessões): daqui em diante o turno
       // em curso deixa de ser de qualquer colaborador. A transcrição é a prova de verdade; isto é a segunda trava.
       if (!ehColab(sessao) && !sessao.via && m !== 'GET' && m !== 'HEAD' && RX_ENVIO_DO_PAINEL.test(pp[2])) {
@@ -1770,8 +1875,10 @@ function criarServidor(opcoes) {
           // Painel isolado: o corpo é lido e revalidado ANTES de a fila do agente ser tocada; assim um token velho nunca cria reserva.
           let corpoPv;
           if (req.dgPv) {
-            try { corpoPv = await H.lerCorpo(req, config.maxUploadBytes + 64 * 1024); req.dgCorpoLido = corpoPv; } catch (e) {
-              if (e && e.status === 413) return H.erroJson(res, 413, `O envio passou do limite de ${Math.round(config.maxUploadBytes / 1048576)} MB. Mande um arquivo menor.`);
+            // 64 KiB, o mesmo que o cofre aceita: lido ANTES da fila do agente e de mexer na autoria, para um corpo grande demais
+            // levar 413 sem apagar o registro de quem conectou a conta.
+            try { corpoPv = await H.lerCorpo(req, LIMITE_CORPO_PROVEDOR); req.dgCorpoLido = corpoPv; } catch (e) {
+              if (e && e.status === 413) return H.erroJson(res, 413, 'O pedido passou de 64 KB, que é muito mais do que a troca de provedor precisa. Nada foi alterado.');
               if (e && e.status === 401) return H.erroJson(res, 401, e.message);
               log('erro', `Painel isolado /p/${slugP}: não consegui ler o corpo do pedido (${(e && (e.code || e.message)) || 'erro'}).`);
               return H.erroJson(res, 400, 'Não consegui ler o corpo do pedido. Tente de novo.');
@@ -1972,7 +2079,17 @@ function criarServidor(opcoes) {
         const r = resolverPv(req);
         if (!r.pv) return nega(r.status, r.motivo);
         req.dgPv = r.pv; sessaoPv = r.sessao;
-        req.url = r.pv.url;
+        // O WebSocket não leva cabeçalho: no lugar do segredo de API entra um bilhete de uso único (30 s), amarrado a agente,
+        // instância, sessão e caminho, na query. O Web o consome aqui e o retira antes de repassar o pedido ao painel.
+        const busca = r.pv.url.indexOf('?') === -1 ? '' : r.pv.url.slice(r.pv.url.indexOf('?'));
+        const bilheteWs = (/(?:^\?|&)dgbilhete=([A-Za-z0-9_-]{1,80})(?:&|$)/.exec(busca) || [])[1];
+        const c = bilhetes.consumir('ws', bilheteWs, { slug: r.pv.slug, instancia: r.pv.instancia, id: r.pv.id, caminho: OPS_PAINEL.normaliza(r.pv.resto) });
+        if (!c.ok) {
+          log('aviso', `WebSocket do painel isolado de ${r.pv.slug} recusado: ${c.motivo}`);
+          return nega(401, `O WebSocket do painel precisa de um bilhete de uso único (${c.motivo}) Peça um novo pela própria página do painel.`);
+        }
+        const semBilhete = busca.replace(/([?&])dgbilhete=[^&]*&?/, '$1').replace(/[?&]$/, '');
+        req.url = r.pv.caminho + semBilhete;
       }
       const url = new URL(req.url, 'http://local');
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
@@ -2061,7 +2178,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, bilhetes, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
