@@ -418,8 +418,8 @@
   async function atualizar(preservarSenha) {
     const r = await chamar('/api/tela');
     estado = r.ok ? r.corpo : { erro: motivoDoErro(r) };
-    // Cadeado travado (423): nada fica aberto nem digitado por baixo dele.
-    const travou = r.status === 423;
+    // Cadeado travado (423) ou acesso perdido (403): nada fica aberto nem digitado na página.
+    const travou = r.status === 423 || r.status === 403;
     if (travou) fecharTela();
     desenhar(preservarSenha && !travou);
   }

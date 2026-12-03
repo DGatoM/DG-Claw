@@ -9,6 +9,8 @@ AQUI="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$AQUI/../.." && pwd)"
 UNIDADE="$REPO/container/units/dgclaw-tela-vnc.service"
 
+# Um Xvfb e um VNC sem senha, mesmo descartaveis, nao rodam com os poderes do root.
+[ "$(id -u)" -ne 0 ] || { echo "pulado: falta um usuario comum (rode: runuser -u nobody -- bash tests/tela/teclado.sh)"; exit 0; }
 for c in Xvfb x11vnc xdotool python3; do
     command -v "$c" >/dev/null 2>&1 || { echo "pulado: falta $c"; exit 0; }
 done
@@ -20,7 +22,13 @@ if [ -z "$OPCOES" ]; then echo "FALHOU: nao achei opcoes depois de -localhost no
 
 TMP="$(mktemp -d)" || { echo "FALHOU: mktemp -d"; exit 1; }
 PIDS=""
-limpa() { for p in $PIDS; do kill -9 "$p" 2>/dev/null; done; rm -rf "$TMP"; }
+limpa() {
+    # TERM primeiro, para o Xvfb apagar o socket dele; KILL so em quem sobrar.
+    local p
+    for p in $PIDS; do kill "$p" 2>/dev/null; done
+    for p in $PIDS; do for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+    rm -rf "$TMP"
+}
 trap limpa EXIT
 FALHAS=0
 TESTES=0
@@ -52,7 +60,7 @@ roda_opcoes() {
     echo "$rotulo (x11vnc $opcoes)"
     rm -f "$TMP/x11vnc.out"
     # shellcheck disable=SC2086  # as opcoes sao palavras separadas, de proposito
-    x11vnc -display "$DISPLAY" -forever -shared -nopw -rfbport "$PORTA" -localhost $opcoes >"$TMP/x11vnc.out" 2>"$TMP/x11vnc.log" &
+    x11vnc -display "$DISPLAY" -forever -shared -nopw -rfbport "$PORTA" -localhost -no6 -safer $opcoes >"$TMP/x11vnc.out" 2>"$TMP/x11vnc.log" &
     local vnc=$!
     PIDS="$PIDS $vnc"
     if ! espera 15 vnc_pronto "$vnc"; then mal "o x11vnc nao abriu a porta $PORTA em 15 s ($(tail -2 "$TMP/x11vnc.log" | tr '\n' ' '))"; solta "$vnc"; return; fi
