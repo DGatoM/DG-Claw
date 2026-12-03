@@ -19,7 +19,8 @@ configuração dele), a compactação desligada (`DISABLE_AUTO_COMPACT` ou `auto
 ### Como atualizar (compactação automática)
 
 O `dgclaw atualizar` padrão já traz a mudança. Cada agente e o Admin só passam a usá-la no próximo reinício da sessão: um
-agente que está em execução continua como estava até reiniciar.
+agente que está em execução continua como estava até reiniciar. Um agente que estava parado durante a atualização conserva
+o container antigo: quando voltar a usá-lo, ligue o agente e rode `dgclaw agente recriar <agente>`.
 
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
