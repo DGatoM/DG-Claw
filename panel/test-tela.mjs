@@ -521,15 +521,27 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   }
 
   // Cadeado travado (423) e acesso perdido (403): fecha a tela e limpa a senha digitada.
-  for (const status of [423, 403]) {
+  for (const status of [423, 403, 'redirecionada']) {
     const env = montarAmbiente(fonte, appJs);
     await abrirPeloClique(env);
     const campo = env.doc.getElementById('tela-senha-nova');
     campo.value = 'abc123';
-    env.resp.status = status; env.resp.corpo = { ok: false, erro: 'recusado' };
+    env.resp.status = status === 'redirecionada' ? 200 : status;
+    env.resp.corpo = status === 'redirecionada' ? {} : { ok: false, erro: 'recusado' };
     await env.refresh();
     ok(!env.doc.querySelector('iframe'), `resposta ${status}: a tela é fechada`);
     ok(!campo.conectado && env.doc.getElementById('tela-senha-nova').value === '', `resposta ${status}: a senha digitada some do formulário`);
+  }
+
+  // A senha foi definida em outro aparelho: o formulário passa a ser o de troca.
+  {
+    const env = montarAmbiente(fonte, appJs);
+    env.resp.corpo = { ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [] };
+    await env.carregar();
+    env.doc.getElementById('tela-senha-nova').value = 'abc123';
+    env.resp.corpo = { ...env.resp.corpo, senha_definida: true, vnc: true };
+    await env.refresh();
+    ok(/Trocar a senha da tela/.test(env.vaga('senha').innerHTML) && env.doc.getElementById('tela-senha-nova').value === '', 'senha definida em outro aparelho: o formulário vira o de troca, vazio');
   }
 
   // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.
