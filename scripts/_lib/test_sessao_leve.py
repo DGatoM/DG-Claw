@@ -23,6 +23,17 @@ class Host(unittest.TestCase):
         self.assertEqual(sl.lista_da_opcao("plugins", "*"), ["*"])
         self.assertEqual(sl.lista_da_opcao("conectores", "Gmail, Google Drive"), ["Gmail", "Google Drive"])
 
+    def test_nome_com_acento_aparece_e_sobrevive_a_um_acrescimo(self):
+        casa, arq = self.casa_com({"conectoresClaudeAi": ["Gmail", "Gestão"]})
+        self.assertEqual(sl.mostrar("conectoresClaudeAi", ["Gmail", "Gestão"]), '["Gmail", "Gestão"]')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sl.main(["--casa", casa, "--slug", "ana", "--conectores", "Gmail,Gestão,Google Drive"]), 0)
+        with open(arq, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["config"]["conectoresClaudeAi"], ["Gmail", "Gestão", "Google Drive"])
+        for ruim in ("Gest\u202eão", "Gestão;x"):
+            with self.assertRaisesRegex(sl.Falha, "nao e aceito"):
+                sl.lista_da_opcao("conectores", ruim)
+
     def test_curinga_misturado_a_nomes_recusa_a_operacao_inteira(self):
         for opcao in ("conectores", "plugins"):
             for ruim in ("Gmail,*", "*,Gmail"):

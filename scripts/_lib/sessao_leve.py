@@ -26,7 +26,7 @@ from pathlib import Path
 CHAVES = ("conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas")
 OPCOES = {"conectoresClaudeAi": "conectores", "pluginsSincronizados": "plugins", "ferramentasDesligadas": "ferramentas"}
 # Nome aceito pelo Admin ao gravar ("*" so vale sozinho, tratado a parte).
-NOME_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,59}")
+NOME_OK = re.compile(r"[^\W_][\w .()+-]{0,59}")   # letras com acento valem: o runner as aceita
 ESPERA_TRAVA_SEG = 120
 
 
