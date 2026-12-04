@@ -332,10 +332,11 @@ test('stream: a queda do EventSource invalida a foto e a faixa mostra a perda at
   assert.equal(ctx.jaConectou, true);
 });
 
-test('conversa.js: o reinício devolve Promise ao botão, perda de resposta é incerta e o acompanhamento consulta a atividade', () => {
+test('conversa.js: o reinício devolve Promise ao botão, perda de resposta é incerta e a tela não acompanha a volta', () => {
   assert.match(FONTE, /throw e;   \/\/ o botão da faixa/);
-  assert.match(FONTE, /if \(!e\.status\) return acompanha\(/);
-  assert.match(FONTE, /api\(API \+ '\/atividade'/);
+  assert.match(FONTE, /if \(!e\.status\) return enviado\(/);
+  assert.doesNotMatch(FONTE, /API \+ '\/atividade'|iniciada_em|iniciada_antes|modoReinicio|processoNovo/);
+  assert.match(FONTE, /Pedido de reinício enviado\. A faixa abaixo mostra o estado do agente assim que ele responder\./);
   assert.match(FONTE, /EA\.montaReiniciar\(atividadeEl, \{ nome: AGENTE\.nome, reinicia: dispara/);
 });
 
@@ -373,25 +374,6 @@ test('reinício: a recusa do runner libera o lock e o colaborador recebe só uma
   } finally { await s.fechar(); }
 });
 
-test('atividade por consulta: o colaborador não recebe retidos, digitação suspensa, fila parcial nem comando de servidor', async () => {
-  const retidosLista = [{ id: 'bbbb0002', em: 1000, msg: null, chegou: 'incerto' }];
-  const s = await colab.cenario({ runnerAna: { status: 'errored', statusReason: 'runner:spawn-falhou', retidosLista, digitacaoSuspensa: true, naFila: [{ em: 1, msg: 'x' }], naFilaTotal: 40 } });
-  try {
-    const x = await colab.colaboradorAtivo(s);
-    const dono = await s.dono.get('/api/v1/agents/ana/atividade');
-    assert.equal(dono.status, 200);
-    assert.equal(dono.json.agentes.ana.vida.situacao, 'parada');
-    assert.deepEqual(Object.keys(dono.json.agentes.ana).sort(), ['alerta', 'estado', 'iniciada_em', 'motivo', 'vida'], 'só o necessário para acompanhar o reinício');
-    assert.equal(typeof dono.json.agora, 'number');
-    const colaborador = await x.c.get('/api/v1/agents/ana/atividade');
-    assert.equal(colaborador.status, 200);
-    const a = colaborador.json.agentes.ana;
-    assert.equal(a.vida.situacao, 'parada');
-    for (const k of ['retidos', 'digitacao_suspensa', 'na_fila', 'na_fila_parcial', 'permissao', 'pergunta', 'detalhe']) assert.equal(a[k], undefined, k);
-    assert.doesNotMatch(colaborador.texto, /peça ao Admin|bbbb0002/);
-  } finally { await s.fechar(); }
-});
-
 test('SSE: o ola anuncia o pulso; a chave leva a tentativa e o prazo absoluto', () => {
   const { chaveAtividade } = require('../lib/sse');
   const base = { estado: 'sem_sinal', desde: 't', vida: { situacao: 'reiniciando', causa: 'caiu', titulo: 'x', tentativa: 1, proxima_em_ms: 5000, proxima_em: 9 } };
@@ -399,39 +381,6 @@ test('SSE: o ola anuncia o pulso; a chave leva a tentativa e o prazo absoluto', 
   assert.notEqual(chaveAtividade(base), chaveAtividade({ ...base, vida: { ...base.vida, proxima_em_ms: 35000 } }));
   assert.equal(chaveAtividade(base), chaveAtividade({ ...base, vida: { ...base.vida, proxima_em: 4 } }));
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'lib', 'sse.js'), 'utf8'), /versao_js: fontes\.versaoJs\(\), pulso: true/);
-});
-
-test('atividade por consulta (item 1): acesso revogado ou tela travada durante a consulta ao runner não devolve nada', async () => {
-  const s = await colab.cenario({ runnerAna: { status: 'waiting_input' } });
-  try {
-    const x = await colab.colaboradorAtivo(s);
-    const web = s.t.web;
-    const original = web.conversa.atividade;
-    // o colaborador é revogado enquanto o Web espera o runner
-    web.conversa.atividade = async (a) => { const r = await original(a); await s.dono.pedir('DELETE', `/api/v1/colaboradores/${x.id}`); return r; };
-    const r = await x.c.get('/api/v1/agents/ana/atividade');
-    assert.equal(r.status, 401, r.texto);
-    assert.doesNotMatch(r.texto, /permissao|pergunta|detalhe|na_fila/);
-    // o dono com o cadeado (Face ID) que trava durante a consulta
-    web.conversa.atividade = async (a) => { const r2 = await original(a); web.cadeado.travada = () => true; return r2; };
-    const original2 = web.cadeado.travada;
-    const t = await s.dono.get('/api/v1/agents/ana/atividade');
-    assert.equal(t.status, 423, t.texto);
-    assert.equal(t.json.travado, true);
-    assert.doesNotMatch(t.texto, /agentes/);
-    web.cadeado.travada = original2;
-    web.conversa.atividade = original;
-  } finally { await s.fechar(); }
-});
-
-test('atividade (item 6): traz iniciada_em, o início do processo atual, ou null quando o runner não informa', async () => {
-  const s = await colab.cenario({ runnerAna: { status: 'idle', spawnEm: 1_700_000_123_456 } });
-  try {
-    const r = await s.dono.get('/api/v1/agents/ana/atividade');
-    assert.equal(r.json.agentes.ana.iniciada_em, 1_700_000_123_456);
-    const b = await s.dono.get('/api/v1/agents/bob/atividade');
-    assert.equal(b.json.agentes.bob.iniciada_em, null, 'runner antigo ou processo que ainda não abriu');
-  } finally { await s.fechar(); }
 });
 
 test('reinício (item 12): o colaborador recebe o código REINICIO_EM_ANDAMENTO do pedido que o dono já fez, sem texto do runner', async () => {
@@ -464,20 +413,20 @@ test('envio (item 2): resposta do runner perdida depois do envio vira ENTREGA_IN
     assert.doesNotMatch(r.json.erro, /Não consegui entregar|127\.0\.0\.1/);
     assert.equal(s.rAna.rec.inputs.length, 1, 'o pedido chegou ao runner');
   } finally { await s.fechar(); }
-  const t = await colab.cenario({ runnerAna: { falhaInput: { status: 500, corpo: { success: false, error: 'o terminal sumiu' } } } });
+  const t = await colab.cenario({ runnerAna: { falhaInput: { status: 503, corpo: { success: false, error: 'sem capacidade', code: 'SEM_CAPACIDADE' } } } });
   try {
     const r = await t.dono.post('/api/v1/agents/ana/send', { json: { text: 'oi', cliente_id: 'tela-recusa-00001' } });
     assert.equal(r.status, 502);
-    assert.equal(r.json.codigo, undefined, 'recusa comprovada não é incerta');
+    assert.notEqual(r.json.codigo, 'ENTREGA_INCERTA', 'recusa comprovada não é incerta');
     assert.match(r.json.erro, /Não consegui entregar a mensagem a Ana/);
   } finally { await t.fechar(); }
 });
 
 test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de entrega" e o reenvio pede confirmação', () => {
   assert.match(FONTE, /e\.codigo === 'ENTREGA_INCERTA'/);
-  assert.match(FONTE, /pend\.semConfirmacao = true; marcaFalhou\(pend, e\.message\)/);
+  assert.match(FONTE, /pend\.semConfirmacao = true; pend\.chaveIncerta = true; marcaFalhou\(pend, e\.message\)/);
   assert.match(FONTE, /p\.semConfirmacao \? 'sem confirmação de entrega' : 'não foi enviada'/);
-  assert.match(FONTE, /if \(p\.semConfirmacao\) \{\n    if \(!window\.confirm\(/);
+  assert.match(FONTE, /if \(p\.semConfirmacao && p\.chaveIncerta\) \{\n    if \(!window\.confirm\(/);
   assert.match(FONTE, /p\.cid = novoClienteId\(\);   \/\/ reenvio deliberado/);
   const dec = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana',
     pendentes: [{ estado: 'falhou', semConfirmacao: true, msgId: 'm1' }] });
@@ -487,16 +436,6 @@ test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de 
   assert.equal(semFoto.situacao, 'sem_confirmacao');
   const recusada = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana', pendentes: [{ estado: 'falhou' }] });
   assert.equal(recusada.nome, '1 mensagem não chegou');
-});
-
-test('conversa.js (itens 6, 11 e 12): o reinício guarda o processo de antes, o modo devolvido e trata "só contato" como incerto', () => {
-  assert.match(FONTE, /const iniciadaAntes = estAntes && typeof estAntes\.iniciada_em === 'number'/);
-  assert.match(FONTE, /avaliaVolta\(\{[^}]*processoNovo, processo \}\)/);
-  assert.match(FONTE, /modoReinicio = d && \(d\.modo === 'nova'/);
-  assert.match(FONTE, /modoReinicio === 'nova' \? 'A conversa anterior não pôde ser retomada, então ele abriu uma conversa nova\.' : 'Ele tentou retomar a conversa de onde estava\.'/);
-  assert.match(FONTE, /Não consegui confirmar o reinício de .*não vi sinal de um processo novo/);
-  assert.match(FONTE, /if \(e\.codigo === 'REINICIO_EM_ANDAMENTO'\) return acompanha\(e\.message, pedidoMs, ref\)/);
-  assert.doesNotMatch(FONTE, /A conversa continua daqui, de onde estava/);
 });
 
 test('rodada 3, item 1: o resultado incerto fica sob o cliente_id e nunca vira uma segunda chamada a input; chave nova é reenvio deliberado', async () => {
@@ -520,29 +459,6 @@ test('rodada 3, item 2: exceção sem status depois do POST e volta do segundo p
   assert.match(FONTE, /p\.semConfirmacao = true;   \/\/ o POST pode ter chegado/);
 });
 
-test('rodada 3, item 4: o 202 e o 409 do reinício devolvem a mesma referência (início do processo de antes), inclusive ao colaborador', async () => {
-  const s = await colab.cenario({ runnerAna: { spawnEm: 1_700_000_000_777 } });
-  try {
-    const x = await colab.colaboradorAtivo(s);
-    const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
-    assert.equal(a.status, 202);
-    assert.equal(a.json.iniciada_antes, 1_700_000_000_777);
-    const b = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
-    assert.equal(b.status, 409);
-    assert.equal(b.json.iniciada_antes, 1_700_000_000_777);
-    const c = await x.c.post('/api/v1/agents/ana/reiniciar', { json: {} });
-    assert.equal(c.json.codigo, 'REINICIO_EM_ANDAMENTO');
-    assert.equal(c.json.iniciada_antes, 1_700_000_000_777);
-  } finally { await s.fechar(); }
-});
-
-test('rodada 3, item 5: iniciada_em e na_fila_parcial mudam a chave da atividade', () => {
-  const { chaveAtividade } = require('../lib/sse');
-  const base = { estado: 'ocioso', iniciada_em: 1000 };
-  assert.notEqual(chaveAtividade(base), chaveAtividade({ ...base, iniciada_em: 2000 }));
-  assert.notEqual(chaveAtividade(base), chaveAtividade({ ...base, na_fila: [], na_fila_parcial: true }));
-});
-
 test('rodada 3, item 7: aviso do sistema não encerra o acompanhamento, e dois pedidos iguais não dividem a mesma cópia', () => {
   const agora = Date.now();
   const ac = (id, ep) => ({ estado: 'enviada', msgId: id, aceitoEm: agora - 20000, criadoEm: agora - 20000, ep, comandoCru: false, casa: 'oi' });
@@ -555,4 +471,95 @@ test('rodada 3, item 7: aviso do sistema não encerra o acompanhamento, e dois p
   b.window.atividadeFoto = foto({ estado: 'ocioso' });
   b.sincroniza();
   assert.deepEqual(b.acompanhados.map(x => x.msgId), ['m2']);
+});
+
+test('rodada 4, item 2: só é recusa a resposta do runner que prova rejeição; 504 de intermediário e 500 sem código são incertos e preservam a chave', async () => {
+  for (const falha of [{ status: 504, corpo: {} }, { status: 500, corpo: { success: false, error: 'quebrou' } }, { status: 502, corpo: { success: false, error: 'x', } }]) {
+    const s = await colab.cenario({ runnerAna: { falhaInput: falha } });
+    try {
+      const um = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-intermed-001' } });
+      assert.equal(um.json.codigo, 'ENTREGA_INCERTA', 'status ' + falha.status);
+      const dois = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-intermed-001' } });
+      assert.equal(dois.json.repetido, true);
+      assert.equal(s.rAna.rec.inputs.length, 1, 'nunca segunda chamada com a mesma chave');
+    } finally { await s.fechar(); }
+  }
+  // recusas reconhecidas do runner (status de rejeição, ou um code dele) seguem como recusa
+  for (const falha of [{ status: 409, corpo: { success: false, error: 'x' } }, { status: 500, corpo: { success: false, error: 'x', code: 'NAO_ACORDOU' } }]) {
+    const s = await colab.cenario({ runnerAna: { falhaInput: falha } });
+    try {
+      const r = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-recusa-00002' } });
+      assert.notEqual(r.json.codigo, 'ENTREGA_INCERTA', 'status ' + falha.status);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('rodada 4, item 1: o reinício revalida o acesso imediatamente antes do POST; se caiu, o runner não é chamado e a trava sai', async () => {
+  const s = await colab.cenario();
+  try {
+    const ag = s.t.web.registro.obter('ana');
+    const barrado = await s.t.web.conversa.reiniciar(ag, () => 'velha');
+    assert.equal(barrado.sessaoCaiu, 'velha');
+    assert.equal(s.rAna.rec.reinicios, 0, 'nada foi enviado ao runner');
+    const ok = await s.t.web.conversa.reiniciar(ag, () => null);
+    assert.equal(ok.status, 202, 'a trava foi liberada');
+    assert.equal(s.rAna.rec.reinicios, 1);
+    // pela rota: o colaborador revogado não reinicia
+    const x = await colab.colaboradorAtivo(s);
+    s.relogio.t += 61_000;
+    await s.dono.pedir('DELETE', `/api/v1/colaboradores/${x.id}`);
+    const r = await x.c.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.ok(r.status === 401 || r.status === 403, String(r.status));
+    assert.equal(s.rAna.rec.reinicios, 1);
+  } finally { await s.fechar(); }
+});
+
+test('rodada 4, item 3: depois de exceção de rede o reenvio repete com a chave ORIGINAL; só o resultado incerto guardado pede confirmação e chave nova', () => {
+  assert.match(FONTE, /if \(p\.semConfirmacao && p\.chaveIncerta\)/);
+  const rede = FONTE.slice(FONTE.indexOf("// Exceção sem status HTTP"), FONTE.indexOf("falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: '"));
+  assert.doesNotMatch(rede, /chaveIncerta/, 'a falha de rede não marca chave incerta, então o reenvio não troca o cliente_id');
+});
+
+test('rodada 4, item 6: as cópias já consumidas persistem entre sincronizações (duas chamadas sobre a mesma conversa)', () => {
+  const agora = Date.now();
+  const ac = (id) => ({ estado: 'enviada', msgId: id, aceitoEm: agora - 20000, criadoEm: agora - 20000, ep: 100, comandoCru: false, casa: 'oi' });
+  const c = montaTela({ atividadeFotoEm: agora, acompanhados: [ac('m1'), ac('m2')], msgs: [{ id: 'c1', origin: 'dono', ep: 101, text: 'oi' }, { id: 'r1', origin: 'agente', ep: 105 }] });
+  c.window.atividadeFoto = foto({ estado: 'ocioso' });
+  c.sincroniza();
+  assert.deepEqual(c.acompanhados.map(x => x.msgId), ['m2']);
+  c.sincroniza();
+  assert.deepEqual(c.acompanhados.map(x => x.msgId), ['m2'], 'a segunda chamada não reaproveita a cópia já consumida');
+});
+
+test('rodada 4, item 7: a prova de resposta ou início também resolve o balão (texto anonimizado na cópia)', () => {
+  const agora = Date.now();
+  const balao = { estado: 'enviada', msgId: 'm1', texto: 'meu cpf 123', aceitoEm: agora - 20000, criadoEm: agora - 20000, ep: 100 };
+  const c = montaTela({ atividadeFotoEm: agora, pendentes: [balao], acompanhados: [{ estado: 'enviada', msgId: 'm1', aceitoEm: agora - 20000, criadoEm: agora - 20000, ep: 100, comandoCru: false, casa: 'meu cpf 123' }],
+    msgs: [{ id: 'c1', origin: 'dono', ep: 101, text: 'meu cpf [CPF]' }, { id: 'r1', origin: 'agente', ep: 105 }] });
+  // a cópia anonimizada não casa por texto: o início provado pela fila é que encerra
+  c.window.atividadeFoto = foto({ estado: 'trabalhando', na_fila: [] });
+  c.sincroniza();
+  assert.equal(c.acompanhados.length, 0);
+  assert.equal(balao.resolvido, true);
+  c.window.atividadeFoto = foto({ estado: 'ocioso', na_fila: [], digitacao_suspensa: false });
+  c.pinta();
+  assert.equal(c.atividadeEl.hidden, true, 'a faixa não recomenda reiniciar um pedido concluído');
+});
+
+test('rodada 4, item 8: depois de 10 min sem evidência o pedido não some: vira "sem confirmação de que começou", sem reinício, e o × dispensa', () => {
+  const agora = Date.now();
+  const velho = { estado: 'enviada', msgId: 'm1', aceitoEm: agora - 11 * 60000, criadoEm: agora - 11 * 60000, ep: 100, comandoCru: false, casa: 'oi' };
+  const c = montaTela({ atividadeFotoEm: agora, ultimoPulsoEm: agora, acompanhados: [velho] });
+  c.window.atividadeFoto = foto({ estado: 'ocioso', vida: { situacao: 'ociosa' }, na_fila: [{ msg: 'outro', em: 1 }], digitacao_suspensa: false });
+  c.sincroniza();
+  assert.equal(c.acompanhados.length, 1);
+  c.pinta();
+  assert.match(c.atvNomeEl.textContent, /Sem confirmação de que Ana começou/);
+  assert.equal(c.atividadeEl.dataset.situacao, 'sem_inicio');
+  assert.equal(c.faixaReiniciar.chamadas.at(-1).reiniciar, false);
+  // chega evidência: sai
+  c.atividadeFotoEm = agora + 10000;
+  c.window.atividadeFoto = foto({ estado: 'trabalhando', vida: { situacao: 'trabalhando' }, na_fila: [] });
+  c.sincroniza();
+  assert.equal(c.acompanhados.length, 0);
 });

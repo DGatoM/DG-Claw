@@ -395,8 +395,9 @@ function atvFrase(est) {
    balão pela cópia na conversa (a cópia chega antes do agente começar). */
 function pendentesDaFaixa() {
   const ids = new Set(pendentes.map(p => p.msgId).filter(Boolean));
-  return pendentes.concat(acompanhados.filter(a => !ids.has(a.msgId)));
+  return pendentes.filter(p => !p.resolvido).concat(acompanhados.filter(a => !ids.has(a.msgId)));
 }
+const copiasUsadas = new Set();   // ids das cópias já ligadas a um pedido
 /* A cópia do pedido na conversa (a que o agente leu): é por ela que a resposta se liga ao pedido, e não por hora. */
 function copiaDoAcompanhado(a, usadas) {
   return msgs.find(m => ehDono(m) && m.ep >= a.ep && !(usadas && usadas.has(m.id)) &&
@@ -415,10 +416,13 @@ function acompanhadosSincroniza() {
   const lista = est && Array.isArray(est.na_fila) && !est.na_fila_parcial ? est.na_fila : null;
   const naFila = new Set(lista ? lista.map(x => x && x.msg).filter(Boolean) : []);
   const retidos = new Set(est && Array.isArray(est.retidos) ? est.retidos.map(x => x && x.msg).filter(Boolean) : []);
-  // Cada cópia casa com um acompanhado só (dois pedidos iguais não dividem a mesma cópia); do mais antigo ao mais novo.
-  const usadas = new Set();
+  // Cada cópia casa com um acompanhado só (dois pedidos iguais não dividem a mesma cópia), do mais antigo ao mais novo. As cópias
+  // já consumidas ficam guardadas entre as sincronizações: quem as consumiu pode já ter saído da lista.
   const copias = new Map();
-  for (const a of acompanhados) { const c = copiaDoAcompanhado(a, usadas); if (c) { usadas.add(c.id); copias.set(a, c); } }
+  for (const a of acompanhados) {
+    const c = a.copiaId ? msgs.find(m => m.id === a.copiaId) : copiaDoAcompanhado(a, copiasUsadas);
+    if (c) { a.copiaId = c.id; copiasUsadas.add(c.id); copias.set(a, c); }
+  }
   for (let i = acompanhados.length - 1; i >= 0; i--) {
     const a = acompanhados[i];
     const copia = copias.get(a);
@@ -426,9 +430,22 @@ function acompanhadosSincroniza() {
     const respondeu = !!copia && msgs.some(m => m.origin === 'agente' && !m.sistema && m.ep > copia.ep);
     const foraDaFila = !!lista && !naFila.has(a.msgId) && !retidos.has(a.msgId) && atividadeFotoEm !== null && atividadeFotoEm - a.aceitoEm > 6000;
     const comecou = !!est && est.estado === 'trabalhando' && foraDaFila;
-    if (respondeu || comecou || retidos.has(a.msgId) || Date.now() - a.aceitoEm > 10 * 60000) acompanhados.splice(i, 1);
+    if (respondeu || comecou) {
+      // Prova de início ou de resposta: o balão do mesmo pedido também sai da faixa (o texto dele pode diferir do da cópia, se foi anonimizado).
+      for (const p of pendentes) if (p.msgId === a.msgId) p.resolvido = true;
+      acompanhados.splice(i, 1);
+    } else if (retidos.has(a.msgId)) acompanhados.splice(i, 1);
+    // Sem nenhuma evidência em 10 min o pedido não some: a faixa passa a dizer que não há confirmação de que começou, até chegar prova ou a pessoa dispensar.
+    else if (Date.now() - a.aceitoEm > 10 * 60000) { a.semInicio = true; for (const p of pendentes) if (p.msgId === a.msgId) p.semInicio = true; }
   }
 }
+/* Dispensa o aviso "sem confirmação de que começou" (o x da faixa). */
+function dispensaSemInicio() {
+  for (let i = acompanhados.length - 1; i >= 0; i--) if (acompanhados[i].semInicio) acompanhados.splice(i, 1);
+  for (const p of pendentes) if (p.semInicio) p.resolvido = true;
+  pintaAtividade();
+}
+let atvDispensaEl = null;   // o x que dispensa o aviso "sem confirmação de que começou"
 function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
@@ -461,6 +478,14 @@ function pintaAtividade() {
   if (dec.padrao) delete atividadeEl.dataset.situacao; else atividadeEl.dataset.situacao = dec.situacao || '';
   atividadeEl.className = f.classe;
   atividadeEl.title = f.titulo;
+  if (dec.situacao === 'sem_inicio' && !atvDispensaEl && typeof document !== 'undefined') {
+    atvDispensaEl = document.createElement('button');
+    atvDispensaEl.type = 'button'; atvDispensaEl.className = 'atv-dispensa'; atvDispensaEl.textContent = '×';
+    atvDispensaEl.title = 'Dispensar este aviso'; atvDispensaEl.setAttribute('aria-label', 'Dispensar este aviso');
+    atvDispensaEl.addEventListener('click', ev => { ev.stopPropagation(); dispensaSemInicio(); });
+    atividadeEl.appendChild(atvDispensaEl);
+  }
+  if (atvDispensaEl) atvDispensaEl.hidden = dec.situacao !== 'sem_inicio';
   // a contagem "em N s" do reinício anda sozinha, sem evento do servidor
   clearTimeout(atvContagemTimer);
   atvContagemTimer = dec.situacao === 'reiniciando' ? setTimeout(pintaAtividade, 1000) : null;
@@ -4386,7 +4411,7 @@ async function mandaTexto(pend, semEsperar) {
     }
     if (e.codigo === 'ENTREGA_INCERTA') {
       // O servidor perdeu a resposta do runner depois de enviar: o pedido pode ter chegado. O balão não diz "não foi enviada".
-      if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') { pend.semConfirmacao = true; marcaFalhou(pend, e.message); }
+      if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') { pend.semConfirmacao = true; pend.chaveIncerta = true; marcaFalhou(pend, e.message); }
       avisaEntrega(pend, false, e.message);
       return false;
     }
@@ -4441,9 +4466,12 @@ async function reenviar(p) {
   if (!pendentes.includes(p)) { estadoOcioso(); return; }
   if (p.estado !== 'falhou') return;   // a resposta atrasada chegou enquanto eu conferia
   // A cópia não apareceu, mas o pedido pode ter chegado: reenviar pode fazer o agente executar duas vezes.
-  if (p.semConfirmacao) {
+  // Resposta perdida só entre o aparelho e o Web: primeiro repete com a chave ORIGINAL, e o Web devolve o que guardou. Só quando
+  // ele devolve o resultado incerto (chaveIncerta) a pessoa decide repetir de propósito, com chave nova.
+  if (p.semConfirmacao && p.chaveIncerta) {
     if (!window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + ', e reenviar pode fazê-lo executar o pedido duas vezes. Reenviar mesmo assim?')) return;
     p.cid = novoClienteId();   // reenvio deliberado: chave nova, a antiga guarda o resultado incerto
+    p.chaveIncerta = false;
   }
   mostraErro('');
   // com anexos os arquivos já estão no servidor: reenviar não sobe nada de novo
@@ -5661,16 +5689,14 @@ window.addEventListener('resize', posicionaAlertas);
 
 /* ── Reiniciar sessão do agente ─────────────────────────────────────────────
    O item #gmReiniciar mora no menu (casca.js) e nasce escondido: só a Conversa o mostra.
-   Fluxo: diálogo de confirmação, POST /reiniciar (o runner refaz o processo e retoma a MESMA
-   conversa), faixa no topo e acompanhamento pela foto de atividade que o stream já traz.
-   "De volta" = o agente deixou de estar sem sinal por 2 leituras seguidas. Teto de 150 s. */
+   Fluxo: diálogo de confirmação e POST /reiniciar (o runner refaz o processo e tenta retomar a conversa).
+   A tela só diz que o pedido foi enviado: o estado do agente depois dele é o da faixa da conversa. */
 (function () {
   const faixaR = $('faixaReinicio'), dlg = $('dlgReinicio'), item = $('gmReiniciar');
   if (!faixaR || !dlg || !item) { console.warn('reinício: faltam elementos na página (faixa, diálogo ou item do menu); o botão não foi ligado.'); return; }
   const URL_REINICIO = API + '/reiniciar';
   const txt = faixaR.querySelector('.rtxt'), ico = faixaR.querySelector('.rico');
-  let tempo = null, sumir = null, emCurso = false;
-  let modoReinicio = null;   // o `modo` que o servidor devolveu ao pedido: 'retomar' ou 'nova'
+  let sumir = null, emCurso = false;
   item.closest('section').hidden = false;
 
   function mostra(tipo, texto, acoes) {
@@ -5691,88 +5717,37 @@ window.addEventListener('resize', posicionaAlertas);
       faixaR.appendChild(caixa);
     }
   }
-  const esconde = () => { clearTimeout(sumir); clearTimeout(tempo); faixaR.hidden = true; faixaR.className = ''; };
+  const esconde = () => { clearTimeout(sumir); faixaR.hidden = true; faixaR.className = ''; };
   const falha = causa => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
     { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => { dispara().catch(() => {}); } }]);
 
-  function acompanha(textoInicial, pedidoMs, iniciadaAntes) {
-    clearTimeout(tempo);
-    const ini = Date.now();
-    // Só vale retrato do servidor posterior ao pedido: a foto que já estava na tela pode ser antiga
-    // e ainda mostrar o agente "vivo" (ou "sem login") de antes do reinício.
-    const marco = atvAgoraMs() / 1000;
-    let vivas = 0, ultimoAgora = null, soContato = false, processo = null;
-    // "Voltou" exige prova de processo novo (o runner informa quando o processo atual abriu): resposta de um processo que
-    // nunca reiniciou (o pedido pode ter se perdido) é só contato. Sem a marca de antes, vale a que abriu depois do pedido.
-    const processoNovo = { antes: typeof iniciadaAntes === 'number' ? iniciadaAntes : null, desdeMs: typeof pedidoMs === 'number' ? pedidoMs : Date.now() };
-    mostra('rodando', textoInicial || 'Reiniciando a sessão de ' + AGENTE.nome + '…');
-    // Medição nova a cada rodada, pela consulta de atividade: o stream só publica quando algo muda (um agente que voltou e ficou
-    // ocioso e estável não gera foto) e o pulso prova a conexão, não o agente. Consulta que falha conta como "sem medição".
-    const volta = async () => {
-      let foto = null;
-      try { foto = await api(API + '/atividade', { timeoutMs: 8000 }); } catch (e) { foto = null; }
-      const v = PURO.avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId: AGENTE.id, streamAberto: foto !== null, decorridoMs: Date.now() - ini, processoNovo, processo });
-      vivas = v.vivas; ultimoAgora = v.ultimoAgora; processo = v.processo;
-      if (v.contato) soContato = true;
-      if (v.acao === 'indeterminado') {
-        emCurso = false;
-        mostra('ok', 'Pedi o reinício da sessão de ' + AGENTE.nome + ', mas não consigo confirmar quando ele volta (o arquivo conversa-puro.js não carregou). Recarregue a página para conferir.');
-        sumir = setTimeout(esconde, 12000);
-        return;
-      }
-      if (v.acao === 'sem_login' || v.acao === 'login_expirado') {
-        emCurso = false;
-        return falha('o agente voltou, mas está sem a conta do Claude/Codex conectada. ' + (v.motivo || 'Conecte a conta pelo cartão que aparece na conversa.'));
-      }
-      if (v.acao === 'voltou') {
-        emCurso = false;
-        mostra('ok', AGENTE.nome + ' voltou. ' + (modoReinicio === 'nova' ? 'A conversa anterior não pôde ser retomada, então ele abriu uma conversa nova.' : 'Ele tentou retomar a conversa de onde estava.'));
-        sumir = setTimeout(esconde, 8000);
-        return;
-      }
-      if (Date.now() - ini > 150000) {
-        emCurso = false;
-        if (soContato) {
-          // Responde, mas sem sinal de processo novo: o reinício pode não ter acontecido. Incerto, e não "voltou" nem "falhou".
-          return mostra('erro', 'Não consegui confirmar o reinício de ' + AGENTE.nome + ': ele responde, mas não vi sinal de um processo novo. Olhe a conversa antes de tentar de novo.', [
-            { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => { dispara().catch(() => {}); } }]);
-        }
-        return falha('passaram 150 s e o agente não voltou a responder. Peça ao Admin para conferir o serviço dele (dgclaw status).');
-      }
-      tempo = setTimeout(volta, 2000);
-    };
-    tempo = setTimeout(volta, 2000);
+  // Depois do pedido a tela não acompanha a volta: a faixa de cima (decideFaixa) mostra o estado do agente assim que ele responde.
+  const AVISO_ENVIADO = 'Pedido de reinício enviado. A faixa abaixo mostra o estado do agente assim que ele responder.';
+  function enviado(texto) {
+    emCurso = false;
+    mostra('ok', texto || AVISO_ENVIADO);
+    sumir = setTimeout(esconde, 12000);
   }
 
-  /* Devolve uma Promise: resolve quando o pedido foi aceito (o acompanhamento segue na faixa de cima) e rejeita com
-     a causa quando o pedido falhou (a faixa de cima já mostra o erro). */
+  /* Devolve uma Promise: resolve quando o pedido foi aceito e rejeita com a causa quando o pedido falhou
+     (a faixa de cima já mostra o erro). */
   async function dispara() {
     if (emCurso) return;
     emCurso = true;
-    modoReinicio = null;
-    mostra('rodando', 'Reiniciando a sessão de ' + AGENTE.nome + '…');
-    // Marcas de antes do pedido: a hora (alinhada ao servidor) e o início do processo que está de pé agora.
-    const pedidoMs = atvAgoraMs();
-    const estAntes = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
-    const iniciadaAntes = estAntes && typeof estAntes.iniciada_em === 'number' ? estAntes.iniciada_em : null;
-    let d;
+    mostra('rodando', 'Pedindo o reinício de ' + AGENTE.nome + '…');
     try {
-      d = await api(URL_REINICIO, { method: 'POST', body: {}, timeoutMs: 40000 });
+      await api(URL_REINICIO, { method: 'POST', body: {}, timeoutMs: 40000 });
     } catch (e) {
       // 504 ou resposta perdida (sem status HTTP: rede, corte, prazo): o pedido pode ter chegado ao runner. Oferecer
-      // "Tentar de novo" já reiniciaria duas vezes, então a faixa mostra o aviso e passa a acompanhar até o agente responder.
-      // O servidor guarda a referência (o processo de antes) do pedido original e a devolve também no 409 e no 504.
-      const ref = e.dados && e.dados.iniciada_antes !== undefined ? e.dados.iniciada_antes : iniciadaAntes;
-      if (e.status === 504) return acompanha(e.message, pedidoMs, ref);
-      if (e.codigo === 'REINICIO_EM_ANDAMENTO') return acompanha(e.message, pedidoMs, ref);   // outra aba ou aparelho já pediu
-      if (!e.status) return acompanha('Não sei se o pedido de reinício chegou (' + e.message + '). Acompanho a volta de ' + AGENTE.nome + '.', pedidoMs, iniciadaAntes);
+      // "Tentar de novo" já reiniciaria duas vezes, então a faixa só avisa que é incerto.
+      if (e.status === 504) return enviado(e.message);
+      if (e.codigo === 'REINICIO_EM_ANDAMENTO') return enviado(e.message);   // outra aba ou aparelho já pediu
+      if (!e.status) return enviado('Não sei se o pedido de reinício chegou (' + e.message + '). A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
       emCurso = false;
       falha(e.message);
       throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura
     }
-    modoReinicio = d && (d.modo === 'nova' || d.modo === 'retomar') ? d.modo : null;
-    acompanha(undefined, pedidoMs, d && d.iniciada_antes !== undefined ? d.iniciada_antes : iniciadaAntes);
-    return d;   // o botão da faixa usa o `modo` para dizer se abriu uma conversa nova
+    enviado();
   }
 
   function abreDialogo() {

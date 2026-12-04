@@ -293,7 +293,7 @@ test('botão: desabilita enquanto corre, não dispara duas vezes e mostra o resu
   solta();
   await voo;
   assert.equal(m.sim.disabled, false);
-  assert.match(m.resultado.textContent, /Pedi o reinício de Ana/);
+  assert.match(m.resultado.textContent, /Pedido de reinício enviado\. A faixa abaixo mostra o estado do agente/);
   assert.equal(m.resultado.hidden, false);
   assert.equal(m.resultado.atributos.role, 'status');
 });
@@ -316,21 +316,14 @@ test('conversa.html e sw.js carregam o estado-agente antes do conversa.js', () =
   assert.match(sw, /'\/estado-agente\.css'/);
 });
 
-test('botão (item 11): a confirmação diz que o agente tenta retomar e o resultado usa o modo devolvido', async () => {
-  const m = monta(async () => ({ ok: true, modo: 'retomar' }));
-  assert.doesNotMatch(m.pergunta.textContent, /continua de onde estava/);
+test('botão (item 11): a confirmação diz que o agente tenta retomar, e o aceite não afirma nada sobre a conversa', async () => {
+  const m = monta(async () => ({ ok: true, modo: 'nova' }));
   assert.match(m.pergunta.textContent, /tenta retomar a conversa/);
   assert.doesNotMatch(m.abre.title, /continua de onde estava/);
   m.c.atualiza({ mostra: true, reiniciar: true });
   await m.abre.clica();
   await m.sim.clica();
-  assert.doesNotMatch(m.resultado.textContent, /conversa nova/);
-  const n = monta(async () => ({ ok: true, modo: 'nova' }));
-  n.c.atualiza({ mostra: true, reiniciar: true });
-  await n.abre.clica();
-  await n.sim.clica();
-  assert.match(n.resultado.textContent, /vai tentar abrir uma sessão nova/);
-  assert.doesNotMatch(n.resultado.textContent, /abriu uma conversa nova/, 'o aceite não afirma que abriu');
+  assert.doesNotMatch(m.resultado.textContent, /conversa nova|voltou/);
 });
 
 test('item 6: o colaborador (sem fila nem digitação à vista) não recebe oferta de reinício aos 60 s, só "aguardando confirmação"', () => {
@@ -341,4 +334,10 @@ test('item 6: o colaborador (sem fila nem digitação à vista) não recebe ofer
   assert.match(f.nome, /Aguardando confirmação de que Ana começou/);
   // com a fila e a digitação à vista a decisão de antes vale
   assert.equal(faixa({ est: Object.assign({}, est, { na_fila: [], digitacao_suspensa: false }), pendentes: [enviada({ criadoEm: T - 61_000 })] }).reiniciar, true);
+});
+
+test('rodada 4, item 5: fila parcial nunca oferece reinício, só "aguardando confirmação"', () => {
+  const f = faixa({ est: ocioso({ na_fila_parcial: true }), pendentes: [enviada({ criadoEm: T - 61_000 })] });
+  assert.equal(f.reiniciar, false);
+  assert.equal(f.situacao, 'aguardando_confirmacao');
 });

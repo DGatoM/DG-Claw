@@ -98,9 +98,10 @@ informação: o que o painel não mediu aparece como "ainda não confirmei".
 | A última mensagem não foi respondida | limite da assinatura, sobrecarga do provedor ou outro erro de API; sem botão, porque reiniciar não resolve |
 
 O botão **Reiniciar o agente** pede uma confirmação curta e usa o mesmo reinício do menu (`POST /reiniciar`); o agente
-tenta retomar a conversa, e a resposta diz se ele precisou abrir uma nova (`modo`). O aviso "voltou" só aparece com a prova de
-um processo novo (o runner informa quando o processo atual abriu); se o agente responde mas essa prova não vem, a faixa diz que
-não conseguiu confirmar o reinício. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
+tenta retomar a conversa. Depois do pedido a tela diz só que ele foi enviado: ela não acompanha a volta, e a faixa mostra o
+estado do agente assim que ele responde. Há um reinício por agente por vez (409 `REINICIO_EM_ANDAMENTO`); se o acesso de quem
+pediu cair ou a tela travar antes de o pedido sair, o servidor não o envia. Uma mensagem sem prova de início depois de 10 minutos
+vira "Sem confirmação de que o agente começou", sem botão de reinício, até chegar uma prova ou a pessoa dispensar no ×. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
 sozinho e pede ao Admin para conferir (para o próprio Admin, o comando `systemctl restart dgclaw-admin`).
 
 Comando cru (como `/context`) não vira turno, então não gera o aviso de "ainda não começou". Para o colaborador a faixa não traz comando de servidor nem a fila do dono. Os textos vêm de uma lista fechada em `web/lib/vida-agente.js`. Mensagem de erro do runner, da API ou do terminal nunca

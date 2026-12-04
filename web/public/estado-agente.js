@@ -77,7 +77,7 @@
     if ((!streamAberto && (jaConectou || est || num(fotoEm))) || (streamAberto && semPulso)) {
       return saida({ classe: 'atv-cinza', nome: 'Sem conexão com o painel, reconectando', situacao: 'sem_conexao' });
     }
-    const emVoo = (pendentes || []).filter(p => p && (p.estado === 'enviando' || p.estado === 'enviada') && !p.copia);
+    const emVoo = (pendentes || []).filter(p => p && (p.estado === 'enviando' || p.estado === 'enviada') && !p.copia && !p.resolvido);
     // Depois de enviar sempre há estado: sem foto ainda, a faixa diz que está conferindo, nunca some. A falha local aparece mesmo sem foto.
     if (!est) {
       const falhou = (pendentes || []).filter(p => p && p.estado === 'falhou');
@@ -125,15 +125,20 @@
 
     if (emVoo.some(p => p.estado === 'enviando')) return saida({ classe: 'atv-cinza', nome: 'Enviando', situacao: 'enviando' });
 
+    // Passaram 10 min sem prova de início nem de resposta: não some, e não oferece reinício. Fica até chegar evidência ou a pessoa dispensar.
+    const ativas = enviadas.filter(p => !p.semInicio);
+    if (!ativas.length && enviadas.length) {
+      return saida({ classe: 'atv-alerta', nome: 'Sem confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou há mais de 10 minutos e não há sinal de que o agente a leu. Olhe a conversa.', situacao: 'sem_inicio' });
+    }
     if (enviadas.length) {
       if (suspensa) return saida({ classe: 'atv-alerta', nome: 'Parada até destravar', acao: 'A digitação automática está parada. Use o botão Destravar da conversa.', situacao: 'parada_ate_destravar' });
-      const filas = enviadas.filter(p => naFilaDoAgente(est, p));
+      const filas = ativas.filter(p => naFilaDoAgente(est, p));
       if (filas.length) return saida({ classe: 'atv-cinza', nome: 'Na fila', acao: quem + ' lê quando terminar o que está fazendo.', situacao: 'na_fila' });
-      const maisAntiga = Math.min(...enviadas.map(p => inicioDe(p, agora)));
+      const maisAntiga = Math.min(...ativas.map(p => inicioDe(p, agora)));
       if (agora - maisAntiga > SEM_COMECAR_MS) {
         // Sem a fila e a digitação parada à vista (o colaborador não as recebe) o pedido pode estar guardado atrás de um rascunho do dono:
         // reiniciar o descartaria. Só quem enxerga os dois pode concluir que "nada começou".
-        if (!(Array.isArray(est.na_fila) && typeof est.digitacao_suspensa === 'boolean')) {
+        if (!(Array.isArray(est.na_fila) && !est.na_fila_parcial && typeof est.digitacao_suspensa === 'boolean')) {
           return saida({ classe: 'atv-cinza', nome: 'Aguardando confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou, mas ainda não há sinal de que o agente a leu.', situacao: 'aguardando_confirmacao' });
         }
         return saida({ classe: 'atv-alerta', nome: quem + ' ainda não começou a responder',
@@ -186,10 +191,8 @@
       sim.textContent = 'Reiniciando…';
       let texto;
       try {
-        const r = await reinicia();
-        // O `modo` é só a intenção do runner: o aceite diz que ele vai tentar. Que abriu mesmo uma conversa nova só se diz
-        // depois de observar o processo novo operacional (a faixa de reinício no topo da conversa).
-        texto = 'Pedi o reinício de ' + quem + (r && r.modo === 'nova' ? '. O runner vai tentar abrir uma sessão nova, porque não dá para retomar a anterior' : '. O runner vai tentar retomar a conversa') + '. Acompanhe o aviso no topo da conversa.';
+        await reinicia();
+        texto = 'Pedido de reinício enviado. A faixa abaixo mostra o estado do agente assim que ele responder.';
       } catch (e) {
         texto = 'Não consegui pedir o reinício de ' + quem + ': ' + ((e && e.message) || 'sem detalhe') + '.';
       }

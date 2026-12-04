@@ -650,21 +650,6 @@ test("POST /input direto com a digitação suspensa e rascunho na caixa => 409 C
   principal.enterManualPendente = null;
 });
 
-test("GET /api/agents/<id> traz spawnEm, o início do processo atual, e ele muda a cada reinício (prova de processo novo para o painel)", async () => {
-  logarClaude(amb);
-  await req("POST", `/api/agents/${ID}/reiniciar`);
-  await esperarAte(() => principal.estado.status === "idle", 8_000, "idle");
-  const antes = await req("GET", `/api/agents/${ID}`);
-  const primeiro = (antes.corpo.data ?? antes.corpo).spawnEm;
-  assert.equal(typeof primeiro, "number");
-  assert.ok(primeiro > 0);
-  await new Promise((r) => setTimeout(r, 20));
-  await req("POST", `/api/agents/${ID}/reiniciar`);
-  await esperarAte(() => principal.estado.status === "idle", 8_000, "idle de novo");
-  const depois = await req("GET", `/api/agents/${ID}`);
-  assert.ok((depois.corpo.data ?? depois.corpo).spawnEm > primeiro);
-});
-
 test("POST /input direto com entrega incerta responde 202 success:true com entregaIncerta e aviso (nunca erro, para ninguém reenviar sozinho)", async () => {
   logarClaude(amb);
   await req("POST", `/api/agents/${ID}/reiniciar`);

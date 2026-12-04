@@ -902,14 +902,6 @@ function criarServidor(opcoes) {
       }
       if (acao === 'messages' && m === 'GET') return mensagens(req, res, url, agente, sessao);
       if (acao === 'stream' && m === 'GET') return stream(req, res, url, agente, sessao);
-      // A foto de atividade por consulta (mesma do evento do stream): o acompanhamento do reinício pede medição nova por aqui.
-      if (acao === 'atividade' && m === 'GET') {
-        const ativ = await atividadePara(sessao, agente, await conversa.atividade(agente));
-        // Como o SSE: a consulta ao runner demora, e nesse meio tempo o acesso pode ter sido revogado ou a tela travada (Face ID).
-        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
-        if (sessao && !sessao.via && cadeado.travada(req, sessao)) return H.erroJson(res, 423, MSG_TRAVADO, { travado: true });
-        return H.enviaJson(res, 200, { ok: true, agentes: { [agente.slug]: paraAcompanhamento(ativ) }, agora: Date.now() / 1000 });
-      }
       if (acao === 'wait' && m === 'GET') return esperar(req, res, url, agente, sessao);
       if (acao === 'send' && m === 'POST') return enviar(req, res, agente, sessao);
       if (acao === 'permissao' && m === 'POST') {
@@ -950,7 +942,12 @@ function criarServidor(opcoes) {
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'reiniciar' && m === 'POST') {
-        const r = await conversa.reiniciar(agente);
+        const r = await conversa.reiniciar(agente, () => {
+          if (!sessaoAindaVale(req, sessao)) return 'velha';
+          return sessao && !sessao.via && cadeado.travada(req, sessao) ? 'travada' : null;
+        });
+        if (r.sessaoCaiu === 'velha') return recusaSessaoVelha(res, sessao);
+        if (r.sessaoCaiu) return H.erroJson(res, 423, MSG_TRAVADO, { travado: true });
         if (sessao.papel === 'colaborador' && r.status >= 400) {
           // O motivo do runner pode trazer endereço, caminho ou orientação técnica: o colaborador recebe só uma causa de lista fechada.
           const emAndamento = r.status === 409 && !!r.corpo && r.corpo.codigo === 'REINICIO_EM_ANDAMENTO';
@@ -960,7 +957,7 @@ function criarServidor(opcoes) {
             504: 'Não sei se o pedido de reinício chegou ao agente. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.',
           };
           // O código local (não vem do runner) segue: a tela do colaborador acompanha o reinício que o dono já pediu em vez de oferecer "Tentar de novo".
-          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO', iniciada_antes: r.corpo.iniciada_antes === undefined ? null : r.corpo.iniciada_antes } : {}, r.status === 504 && r.corpo && r.corpo.iniciada_antes !== undefined ? { iniciada_antes: r.corpo.iniciada_antes } : {}));
+          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}));
         }
         return H.enviaJson(res, r.status, r.corpo);
       }
@@ -1004,7 +1001,7 @@ function criarServidor(opcoes) {
       if (acao === 'upload' && m === 'POST') return upload(req, res, agente, sessao);
       if (acao === 'comandos' && m === 'GET') return H.enviaJson(res, 200, Object.assign({ ok: true, agente: agente.slug }, await comandos.catalogo(agente)));
       if (acao === 'comando' && m === 'POST') return comandoPost(req, res, agente, sessao);
-      return H.erroJson(res, ['messages', 'stream', 'atividade', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
+      return H.erroJson(res, ['messages', 'stream', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
     }
 
     mm = /^\/api\/v1\/media\/([0-9a-f]{16})\/visual$/.exec(p);
@@ -1043,11 +1040,6 @@ function criarServidor(opcoes) {
   const AVISO_GENERICO = 'Não consegui carregar parte do histórico agora. Se continuar, avise o dono do DG Claw.';
   const ehColab = (sessao) => !!sessao && sessao.papel === 'colaborador';
   const avisosPara = (sessao, avisos) => (ehColab(sessao) ? (avisos && avisos.length ? [AVISO_GENERICO] : []) : avisos);
-  // O acompanhamento do reinício só precisa de quem está de pé e de qual processo: nada de fila, pergunta, permissão ou texto de turno.
-  function paraAcompanhamento(ativ) {
-    const { estado, alerta, motivo, vida, iniciada_em: iniciadaEm } = ativ;
-    return { estado, alerta, motivo, vida, iniciada_em: iniciadaEm };
-  }
   async function atividadePara(sessao, agente, ativ) {
     if (!ehColab(sessao)) return ativ;
     const copia = Object.assign({}, ativ);

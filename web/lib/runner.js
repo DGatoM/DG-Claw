@@ -136,7 +136,15 @@ function criarRunner({ log, timeoutMs }) {
     async input(agente, corpo) {
       const r = await chamar(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/input`, corpo);
       if (!r.ok && r.erro) return r;
-      if (!r.ok) return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: r.corpo && typeof r.corpo.code === 'string' ? r.corpo.code : undefined };
+      // `recusa`: o runner mesmo respondeu (JSON { success:false, error }) com um status de rejeição antes de gravar o pedido
+      // (400, 401, 403, 404, 409, 413, 429, 503) ou com um `code` seu. 5xx sem isso (um 504 de intermediário, um 500 sem código)
+      // não prova que o pedido não entrou na fila.
+      if (!r.ok) {
+        const c = r.corpo;
+        const dele = !!c && typeof c === 'object' && c.success === false && typeof c.error === 'string';
+        const recusa = dele && (typeof c.code === 'string' || [400, 401, 403, 404, 409, 413, 429, 503].includes(r.status));
+        return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: c && typeof c.code === 'string' ? c.code : undefined, recusa };
+      }
       const dados = r.corpo && r.corpo.data;
       // 202 com entregaIncerta: o texto PODE ter sido digitado e o runner não sabe se o agente o recebeu. Não é "enfileirado".
       const incerta = r.status === 202 && !!dados && dados.entregaIncerta === true;

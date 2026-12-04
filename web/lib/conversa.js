@@ -461,8 +461,6 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     // Situação de vida em texto fechado (a faixa da conversa usa; servidor antigo não manda e a tela segue como sempre).
     est.vida = vidaDoAgente(agente, r, agoraMs);
-    // Início do processo atual: prova de que um reinício trocou de processo (null quando o runner não informa ou ainda não abriu).
-    est.iniciada_em = r.ok && typeof r.estado.spawnEm === 'number' && r.estado.spawnEm > 0 ? r.estado.spawnEm : null;
     return est;
   }
 
@@ -677,9 +675,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const r = await runner.input(agente, { text: payload, submit: true, injectWhenIdle: true, ...(motivoFila ? { esperou: true } : {}) });
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
-      // Sem resposta HTTP e sem a marca de "nem abriu a conexão": o runner pode ter recebido e a resposta se perdeu.
+      // Só é recusa a falha antes do envio ou a resposta do runner que prova rejeição antes de gravar; no resto o runner pode ter recebido.
       // Dizer "não chegou" levaria a repetir um pedido que o agente talvez já esteja executando.
-      if (!r.status && !r.antesDoEnvio) {
+      // Também vale para um 5xx sem a assinatura de recusa do runner (um 504 de intermediário): o pedido pode ter entrado na fila.
+      if (!r.antesDoEnvio && !r.recusa) {
         return erro(502, `Não sei se a mensagem chegou a ${agente.nome}: a resposta do serviço dele se perdeu depois do envio. Ela pode ter chegado, então olhe a conversa antes de reenviar.`, { codigo: 'ENTREGA_INCERTA' });
       }
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
@@ -832,25 +831,25 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   // Um reinício por agente de cada vez (vale para todas as abas e aparelhos): o pedido repetido pararia o processo de novo.
   // Só em memória e com validade de 60 s; uma falha comprovada (o runner não recebeu ou recusou) libera na hora.
   const REINICIO_VALE_MS = 60000;
-  const reiniciosEmCurso = new Map(); // slug -> { desde (ms), antes }: antes = início do processo que havia quando o pedido começou (a referência da operação)
-  async function reiniciar(agente) {
+  const reiniciosEmCurso = new Map(); // slug -> { desde (ms) }
+  async function reiniciar(agente, revalida) {
     const emCurso = reiniciosEmCurso.get(agente.slug);
     if (emCurso !== undefined && relogio() - emCurso.desde < REINICIO_VALE_MS) {
       const seg = Math.max(1, Math.round((relogio() - emCurso.desde) / 1000));
-      // A mesma referência do pedido original: quem chega depois acompanha a volta em relação a ela, não ao processo que já voltou.
-      return erro(409, `Já há um reinício de ${agente.nome} em andamento (pedido há ${seg} s). Espere até um minuto para ele terminar antes de pedir outro.`, { codigo: 'REINICIO_EM_ANDAMENTO', iniciada_antes: emCurso.antes });
+      return erro(409, `Já há um reinício de ${agente.nome} em andamento (pedido há ${seg} s). Espere até um minuto para ele terminar antes de pedir outro.`, { codigo: 'REINICIO_EM_ANDAMENTO' });
     }
-    const op = { desde: relogio(), antes: null };
+    const op = { desde: relogio() };
     reiniciosEmCurso.set(agente.slug, op);
-    const livre = (res) => { reiniciosEmCurso.delete(agente.slug); return res; };
-    const e0 = await runner.estado(agente);
-    op.antes = e0.ok && typeof e0.estado.spawnEm === 'number' && e0.estado.spawnEm > 0 ? e0.estado.spawnEm : null;
+    const livre = (res) => { if (reiniciosEmCurso.get(agente.slug) === op) reiniciosEmCurso.delete(agente.slug); return res; };
+    // Imediatamente antes de mandar o runner reiniciar: quem pediu ainda tem acesso e a tela não travou? Se caiu, nada é enviado e a trava sai.
+    const caiu = revalida ? revalida() : null;
+    if (caiu) return livre({ status: 0, sessaoCaiu: caiu, corpo: null });
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);
       if (!r.antesDoEnvio) {
         // Timeout ou conexão derrubada depois do envio: o runner pode ter recebido e estar reiniciando.
-        return erro(504, `Não sei se o reinício chegou ao runner de ${agente.nome} (${r.erro}). Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`, { iniciada_antes: op.antes });
+        return erro(504, `Não sei se o reinício chegou ao runner de ${agente.nome} (${r.erro}). Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`);
       }
       return livre(erro(503, `${r.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`));
     }
@@ -866,7 +865,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     const dados = r.corpo || {};
     log('info', `Reinício de ${agente.slug}: pedido pela tela (sessão ${dados.sessao || '?'}, modo ${dados.modo || '?'}).`);
-    return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null, iniciada_antes: op.antes } };
+    return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null } };
   }
 
   // Mensagens locais por código do runner: o texto livre dele nunca chega ao dono nem ao log.
