@@ -147,6 +147,11 @@ function criarRunner({ log, timeoutMs }) {
         const recusa = dele && ([400, 401, 403, 404, 409, 413, 429].includes(r.status) || ['500 NAO_ACORDOU', '507 FILA_NAO_GRAVADA', '503 FILA_NAO_GRAVADA', '503 SEM_CAPACIDADE'].includes(par));
         return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: c && typeof c.code === 'string' ? c.code : undefined, recusa };
       }
+      // 2xx só vale com o recibo do runner ({ success:true }). HTML de manutenção ou corpo vazio não prova que o pedido entrou na fila:
+      // fica incerto (sem `recusa`, e quem chama guarda a chave).
+      if (!r.corpo || typeof r.corpo !== 'object' || r.corpo.success !== true) {
+        return { ok: false, status: r.status, erro: `O runner de ${agente.nome} respondeu HTTP ${r.status} sem o recibo esperado.`, recusa: false };
+      }
       const dados = r.corpo && r.corpo.data;
       // 202 com entregaIncerta: o texto PODE ter sido digitado e o runner não sabe se o agente o recebeu. Não é "enfileirado".
       const incerta = r.status === 202 && !!dados && dados.entregaIncerta === true;

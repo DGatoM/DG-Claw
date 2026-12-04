@@ -16,10 +16,10 @@ const SITUACOES = ['ligando', 'ociosa', 'trabalhando', 'esperando_voce', 'parada
 
 // Código do StopFailure (vem em statusReason "hook:StopFailure <codigo>") -> texto fechado.
 const ERROS_DA_API = {
-  rate_limit: { causa: 'limite', detalhe: 'Chegou ao limite de uso da assinatura. Quando o limite renovar, é só mandar de novo.' },
+  rate_limit: { causa: 'limite', detalhe: 'Chegou ao limite de uso da assinatura e o turno terminou sem resposta final. Antes de repetir o pedido, confira se a ação já foi feita.' },
   billing_error: { causa: 'cobranca', detalhe: 'O provedor recusou por um problema de cobrança na conta.' },
-  server_error: { causa: 'sobrecarga', detalhe: 'O provedor está sobrecarregado ou com erro. Tente de novo em instantes.' },
-  overloaded_error: { causa: 'sobrecarga', detalhe: 'O provedor está sobrecarregado. Tente de novo em instantes.' },
+  server_error: { causa: 'sobrecarga', detalhe: 'O provedor está sobrecarregado ou com erro e o turno terminou sem resposta final. Antes de repetir o pedido, confira se a ação já foi feita.' },
+  overloaded_error: { causa: 'sobrecarga', detalhe: 'O provedor está sobrecarregado e o turno terminou sem resposta final. Antes de repetir o pedido, confira se a ação já foi feita.' },
   invalid_request: { causa: 'pedido_recusado', detalhe: 'O provedor recusou o pedido.' },
   max_output_tokens: { causa: 'resposta_longa', detalhe: 'A resposta passou do tamanho máximo que o provedor aceita.' },
 };

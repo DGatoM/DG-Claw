@@ -11,7 +11,7 @@ function criarRunnerFalso(opcoes) {
     login: { estado: 'nenhum' }, loginRecusa: null }, opcoes || {});
   const rec = { reinicios: 0, interrupcoes: 0, permissoes: [], permissaoIds: [], destravares: [], perguntas: [], inputs: [], cabecalhos: [], estadoPedidos: 0, provedorPedidos: 0, loginPosts: 0, loginDeletes: 0, codigos: [] };
   const servidor = http.createServer((req, res) => {
-    const json = (status, corpo) => { const t = JSON.stringify(corpo); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(t); };
+    const json = (status, corpo) => { const html = typeof corpo === 'string'; res.writeHead(status, { 'Content-Type': html ? 'text/html' : 'application/json' }); res.end(html ? corpo : JSON.stringify(corpo)); };
     rec.cabecalhos.push({ metodo: req.method, url: req.url, authorization: req.headers.authorization || null });
     if (o.token && req.headers.authorization !== `Bearer ${o.token}`) return json(401, { success: false, error: 'token ausente ou errado' });
     const rota = req.url.split('?')[0];
@@ -36,6 +36,7 @@ function criarRunnerFalso(opcoes) {
         if (o.derrubaInput) return req.socket.destroy();   // o pedido chegou e a resposta se perde
         if (o.falhaInputNaChamada === rec.inputs.length) return json(500, { success: false, error: 'o terminal sumiu no meio', howToFix: 'reinicie o agente' });
         if (o.falhaInput) return json(o.falhaInput.status, o.falhaInput.corpo);
+        if (o.respostaInput) return json(o.respostaInput.status, o.respostaInput.corpo);   // 2xx sem o recibo do runner
         if (o.entregaIncertaAviso !== undefined) return json(202, { success: true, data: { enviado: false, entregaIncerta: true, aviso: o.entregaIncertaAviso } });
         const resposta = () => json(202, { success: true, data: { enfileirado: true, aguardando: 'idle' } });
         if (o.seguraInput) return o.seguraInput.then(resposta);

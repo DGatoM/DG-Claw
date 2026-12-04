@@ -957,7 +957,7 @@ function criarServidor(opcoes) {
             504: 'Não sei se o pedido de reinício chegou ao agente. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.',
           };
           // O código local (não vem do runner) segue: a tela do colaborador acompanha o reinício que o dono já pediu em vez de oferecer "Tentar de novo".
-          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}));
+          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}, r.corpo && r.corpo.nao_reiniciado === true ? { nao_reiniciado: true } : {}));
         }
         return H.enviaJson(res, r.status, r.corpo);
       }

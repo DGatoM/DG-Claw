@@ -392,7 +392,7 @@
         botao.disabled = true;
         let chegou = false;
         try { chegou = await e.reenviar(); } catch (_) { chegou = false; }
-        if (chegou) botao.textContent = 'Avisei o Admin. Aguarde.'; else botao.disabled = false;
+        if (chegou === true) botao.textContent = 'Avisei o Admin. Aguarde.'; else botao.disabled = false;
       };
       return true;
     }

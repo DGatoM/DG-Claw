@@ -36,8 +36,8 @@ async function cenario(opcoes) {
   const painel = falso(o.painelResposta ? () => o.painelResposta : undefined);
   const runner = falso((req) => {
     if (req.url === '/api/provedor' && req.method === 'POST') return o.runnerResposta || { status: 200, corpo: { ok: true, rotulo: 'Codex, pela chave de API' } };
-    if (req.url === '/api/agents/a2/input' && req.method === 'POST') return { status: 202, corpo: { ok: true } };
-    if (req.url === '/api/agents/a1/input' && req.method === 'POST') return o.inputResposta ? o.inputResposta() : { status: 202, corpo: { ok: true } };
+    if (req.url === '/api/agents/a2/input' && req.method === 'POST') return { status: 202, corpo: { success: true, data: { enfileirado: true } } };
+    if (req.url === '/api/agents/a1/input' && req.method === 'POST') return o.inputResposta ? o.inputResposta() : { status: 202, corpo: { success: true, data: { enfileirado: true } } };
     return { status: 404, corpo: { error: 'sem rota' } };
   });
   const pPainel = await painel.ouvir();
@@ -304,7 +304,7 @@ test('avisar: reinício que falhou acrescenta a frase ao aviso e a resposta segu
 
 test('avisar: entrega que falha é tentada de novo, cada falha vai ao log, e a desistência também', async () => {
   let n = 0;
-  const s = await cenario({ inputResposta: () => (++n < 3 ? { status: 503, corpo: { error: 'reiniciando' } } : { status: 202, corpo: { ok: true } }) });
+  const s = await cenario({ inputResposta: () => (++n < 3 ? { status: 503, corpo: { error: 'reiniciando' } } : { status: 202, corpo: { success: true, data: { enfileirado: true } } }) });
   try {
     const r = await s.t.c.post('/p/ana/api/cofre', { json: { envName: 'OPENAI_API_KEY', valor: OUTRA, aplicar: true, avisar: true } });
     assert.equal(r.status, 200);

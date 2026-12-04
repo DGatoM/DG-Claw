@@ -851,23 +851,33 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         // Timeout ou conexão derrubada depois do envio: o runner pode ter recebido e estar reiniciando.
         return erro(504, `Não sei se o reinício chegou ao runner de ${agente.nome} (${r.erro}). Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`);
       }
-      return livre(erro(503, `${r.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`));
+      return livre(erro(503, `${r.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`, { nao_reiniciado: true }));
     }
-    if (r.status === 404) {
+    // Só é recusa o que o runner mesmo disse: JSON { success:false, error }. HTML ou 404 de um intermediário, ou JSON de outro formato,
+    // pode ter vindo depois de o runner parar a sessão (ou nem ter passado por ele): a trava fica e o resultado é incerto.
+    const c = r.corpo && typeof r.corpo === 'object' ? r.corpo : null;
+    const reconhecida = !r.ok && !!c && c.success === false && typeof c.error === 'string';
+    if (reconhecida && r.status === 404) {
       const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de reinício (POST /api/agents/${agente.agente_id}/reiniciar). Atualize o agente pelo Admin.`;
       log('erro', `Reinício de ${agente.slug}: ${msg}`);
-      return livre(erro(501, msg));
+      return livre(erro(501, msg, { nao_reiniciado: true }));
     }
+    const incerto = () => erro(504, `Não sei se o reinício de ${agente.nome} aconteceu: a resposta do serviço dele não confirma nem recusa o pedido, e pode ter vindo depois de parar a sessão. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`, { codigo: 'REINICIO_INCERTO' });
     if (!r.ok) {
       const motivo = motivoDoRunner(agente, r);
-      log('erro', `Reinício de ${agente.slug} recusado pelo runner (HTTP ${r.status}): ${motivo}`);
+      log('erro', `Reinício de ${agente.slug} ${reconhecida ? 'recusado pelo runner' : 'com resposta que não reconheço'} (HTTP ${r.status}): ${motivo}`);
       // Só as recusas anteriores à parada do agente liberam a trava na hora. O runner para o processo antes de subir o novo: um 5xx
       // ou um 504 de intermediário pode vir depois da parada, e outro clique interromperia a sessão que acabou de subir.
-      const antesDaParada = [400, 401, 403, 409, 413, 429].includes(r.status) || (r.status === 503 && !!r.corpo && r.corpo.code === 'SEM_CAPACIDADE');
-      if (!antesDaParada) return erro(504, `Não sei se o reinício de ${agente.nome} aconteceu: o serviço dele respondeu com um erro que pode ter vindo depois de parar a sessão. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`, { codigo: 'REINICIO_INCERTO' });
-      return livre(erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`));
+      const antesDaParada = reconhecida && ([400, 401, 403, 409, 413, 429].includes(r.status) || (r.status === 503 && c.code === 'SEM_CAPACIDADE'));
+      if (!antesDaParada) return incerto();
+      return livre(erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`, { nao_reiniciado: true }));
     }
-    const dados = r.corpo || {};
+    // 202 com o recibo do runner ({ ok:true }); qualquer outro 2xx não prova que a sessão voltou a subir.
+    if (r.status !== 202 || !c || c.ok !== true) {
+      log('erro', `Reinício de ${agente.slug}: o runner respondeu HTTP ${r.status} sem o recibo esperado.`);
+      return incerto();
+    }
+    const dados = c;
     log('info', `Reinício de ${agente.slug}: pedido pela tela (sessão ${dados.sessao || '?'}, modo ${dados.modo || '?'}).`);
     return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null } };
   }

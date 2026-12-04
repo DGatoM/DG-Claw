@@ -334,7 +334,7 @@ test('stream: a queda do EventSource invalida a foto e a faixa mostra a perda at
 
 test('conversa.js: o reinício devolve Promise ao botão, perda de resposta é incerta e a tela não acompanha a volta', () => {
   assert.match(FONTE, /throw e;   \/\/ o botão da faixa/);
-  assert.match(FONTE, /if \(!e\.status\) return enviado\(/);
+  assert.match(FONTE, /if \(!recusado\) return enviado\(/);
   assert.doesNotMatch(FONTE, /API \+ '\/atividade'|iniciada_em|iniciada_antes|modoReinicio|processoNovo/);
   assert.match(FONTE, /Pedido de reinício enviado\. A faixa abaixo mostra o estado do agente assim que ele responder\./);
   assert.match(FONTE, /EA\.montaReiniciar\(atividadeEl, \{ nome: AGENTE\.nome, reinicia: dispara/);
@@ -426,7 +426,7 @@ test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de 
   assert.match(FONTE, /e\.codigo === 'ENTREGA_INCERTA'/);
   assert.match(FONTE, /pend\.semConfirmacao = true; marcaFalhou\(pend, e\.message\)/);
   assert.match(FONTE, /p\.semConfirmacao \? 'sem confirmação de entrega' : 'não foi enviada'/);
-  assert.match(FONTE, /if \(p\.semConfirmacao && !window\.confirm\(/);
+  assert.match(FONTE, /if \(\(p\.semConfirmacao \|\| incertaAceita\) && !window\.confirm\(/);
   assert.doesNotMatch(FONTE, /chaveIncerta|p\.cid = novoClienteId/, 'o reenvio leva sempre a chave original');
   const dec = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana',
     pendentes: [{ estado: 'falhou', semConfirmacao: true, msgId: 'm1' }] });
@@ -577,7 +577,7 @@ test('rodada 5, item 1: ERRO_INTERNO, código desconhecido e 5xx sem código sã
 test('rodada 5, itens 2 e 3: só "nao_entregue" do Web vira "não foi enviada"; o resto é sem confirmação, e o reenvio sempre confirma com a chave original', () => {
   assert.match(FONTE, /const comprovada = !!\(e\.dados && e\.dados\.nao_entregue === true\);/);
   assert.match(FONTE, /if \(!comprovada && pendentes\.includes\(pend\)[^\n]*pend\.semConfirmacao = true;/);
-  assert.match(FONTE, /if \(p\.semConfirmacao && !window\.confirm\(/);
+  assert.match(FONTE, /if \(\(p\.semConfirmacao \|\| incertaAceita\) && !window\.confirm\(/);
 });
 
 test('rodada 5, item 4: no reinício, 5xx e 504 mantêm a trava e dão resultado incerto; só a recusa anterior à parada libera', async () => {
@@ -627,4 +627,84 @@ test('rodada 5, item 8: entrega incerta chega ao onboarding como terceiro result
   assert.match(ONB, /if \(!pedeReenvio\(teste, e\)\) teste\.disabled=false;/);
   assert.match(ONB, /if \(!pedeReenvio\(reparar, e\)\) reparar\.disabled=false;/);
   assert.match(ONB, /Pode ter chegado ao Admin\. Reenviar/);
+});
+
+// ---- rodada 6 ----
+
+test('rodada 6, item 2: a dúvida é do pedido; uma recusa na tentativa seguinte não apaga "sem confirmação"', () => {
+  const ini = FONTE.indexOf('function comecaTentativa(p) {');
+  const corpo = FONTE.slice(ini, FONTE.indexOf('function marcaFalhou', ini));
+  assert.doesNotMatch(corpo, /semConfirmacao\s*=\s*false/, 'comecaTentativa não zera a dúvida');
+  // só o recibo válido (entregue) a desfaz
+  const ent = FONTE.slice(FONTE.indexOf('function entregue(p, d) {'));
+  assert.match(ent.slice(0, 400), /p\.semConfirmacao = false;/);
+  // a recusa seguinte não vira "false" para o onboarding quando já havia dúvida
+  assert.match(FONTE, /avisaEntrega\(pend, comprovada && !pend\.semConfirmacao \? false : 'incerto', e\.message\);/);
+});
+
+test('rodada 6, item 3: limite e sobrecarga mandam conferir a ação antes de repetir, sem "é só mandar de novo"', () => {
+  const VA = fs.readFileSync(path.join(__dirname, '..', 'lib', 'vida-agente.js'), 'utf8');
+  assert.doesNotMatch(VA, /é só mandar de novo|Tente de novo em instantes/);
+  for (const cod of ['rate_limit', 'server_error', 'overloaded_error']) {
+    const linha = VA.split('\n').find((l) => l.includes(`${cod}:`));
+    assert.match(linha, /turno terminou sem resposta final/, cod);
+    assert.match(linha, /confira se a ação já foi feita/, cod);
+  }
+});
+
+test('rodada 6, item 4: 2xx do runner sem { success:true } no /send é incerto e preserva a chave; o navegador só aceita ok === true', async () => {
+  for (const resposta of [{ status: 200, corpo: '<html>manutenção</html>' }, { status: 202, corpo: { enfileirado: true } }]) {
+    const s = await colab.cenario({ runnerAna: { respostaInput: resposta } });
+    try {
+      const um = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-sem-recibo-1' } });
+      assert.equal(um.json.codigo, 'ENTREGA_INCERTA', JSON.stringify(resposta));
+      assert.notEqual(um.json.nao_entregue, true);
+      await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-sem-recibo-1' } });
+      assert.equal(s.rAna.rec.inputs.length, 1, 'a chave foi preservada: um só input');
+    } finally { await s.fechar(); }
+  }
+  assert.match(FONTE, /if \(!d \|\| typeof d !== 'object' \|\| d\.ok !== true\) \{\s*\n\s*const motivo = 'O servidor respondeu sem confirmar o envio/);
+  assert.match(FONTE, /if \(!d \|\| typeof d !== 'object' \|\| d\.ok !== true\) return enviado\('Não recebi a confirmação do pedido de reinício/);
+});
+
+test('rodada 6, item 5: no reinício, 404 e erro de intermediário (HTML) mantêm a trava e dão incerto; a recusa reconhecida libera', async () => {
+  for (const falha of [{ status: 404, corpo: '<html>404</html>' }, { status: 502, corpo: '<html>bad gateway</html>' }, { status: 400, corpo: { error: 'sem success' } }]) {
+    const s = await colab.cenario({ runnerAna: { falhaReiniciar: falha } });
+    try {
+      const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+      assert.equal(a.status, 504, JSON.stringify(falha));
+      assert.equal(a.json.codigo, 'REINICIO_INCERTO');
+      assert.notEqual(a.json.nao_reiniciado, true);
+      const b = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+      assert.equal(b.status, 409, 'a trava segue');
+    } finally { await s.fechar(); }
+  }
+  const s = await colab.cenario({ runnerAna: { falhaReiniciar: { status: 409, corpo: { success: false, error: 'ocupado' } } } });
+  try {
+    const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(a.json.nao_reiniciado, true);
+    const b = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.notEqual(b.json.codigo, 'REINICIO_EM_ANDAMENTO', 'a recusa reconhecida liberou a trava');
+  } finally { await s.fechar(); }
+  // no navegador, "Tentar de novo" só com a marca do Web ou recusa de acesso
+  assert.match(FONTE, /const recusado = \(e\.dados && e\.dados\.nao_reiniciado === true\) \|\| \[401, 403, 423\]\.includes\(e\.status\);/);
+});
+
+test('rodada 6, itens 6 e 8: só ok === true marca o visual e o onboarding; incerto e descarte não são sucesso', () => {
+  assert.match(FONTE, /if \(ok === true\) enviaAoVisual\(alvo, \{ tipo: 'pergunta-ok', id \}\);/);
+  assert.doesNotMatch(FONTE, /\n\s*if \(ok\) enviaAoVisual/);
+  // /send com entrega_incerta: o onboarding recebe 'incerto' (nunca true) e o balão aceito pode ser reenviado com confirmação
+  assert.match(FONTE, /const certa = d\.entrega_incerta !== true;/);
+  assert.match(FONTE, /avisaEntrega\(pend, certa \? true : 'incerto'/);
+  assert.match(FONTE, /const incertaAceita = p\.estado === 'enviada' && p\.incerta === true;/);
+  assert.match(FONTE, /return p\.descartado \? 'descartado' : true;/);
+  assert.match(FONTE, /function descartar\(p\) \{\n  p\.descartado = true;/);
+  const ONB = fs.readFileSync(path.join(PUBLICO, 'onboarding.js'), 'utf8');
+  assert.match(ONB, /if \(chegou === true\) botao\.textContent = 'Avisei o Admin\. Aguarde\.'/);
+});
+
+test('rodada 6, item 7: o acompanhamento é reconciliado ao ser registrado e depois do /messages', () => {
+  const ent = FONTE.slice(FONTE.indexOf('function entregue(p, d) {'));
+  assert.match(ent.slice(0, 1800), /limpaPendentes\(\);\s*render\(\);[^]*acompanhadosSincroniza\(\);\s*pintaAtividade\(\);\s*return true;/);
+  assert.match(FONTE, /carregouUmaVez = true;\n    limpaPendentes\(\);\n    render\(\);\n    acompanhadosSincroniza\(\);/);
 });

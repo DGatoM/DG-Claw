@@ -2460,7 +2460,9 @@ function enviaPergunta(lim, b) {
     const alvo = est.win && visuais.get(est.win) === est ? est
       : Array.from(visEstados).find(e => e.md.id === est.md.id && e.win);
     if (!alvo) return;
-    if (ok) enviaAoVisual(alvo, { tipo: 'pergunta-ok', id });
+    // Só o recibo válido (true) marca a escolha como enviada. 'incerto' (pode ter chegado) não é sucesso nem recusa comprovada.
+    if (ok === true) enviaAoVisual(alvo, { tipo: 'pergunta-ok', id });
+    else if (ok === 'incerto') recusaPergunta(alvo, id, 'envio', 'Não sei se a mensagem chegou: ' + motivo + ' Olhe a conversa antes de mandar de novo.');
     else recusaPergunta(alvo, id, 'envio', 'Não consegui mandar: ' + motivo);
   };
   enviarTexto('[do visual ' + tituloDoEnvio(est) + '] ' + texto, null, { aoEntregar })
@@ -2755,6 +2757,7 @@ async function carregar(primeiraVez) {
     carregouUmaVez = true;
     limpaPendentes();
     render();
+    acompanhadosSincroniza();
     if (primeiraVez) {
       rolagem.aoFim();
       // conversa curta ou página que não encheu a tela: já pede as antigas
@@ -4303,7 +4306,7 @@ function comecaTentativa(p) {
   p.estado = 'enviando';
   p.erro = null;
   p.tentouEm = Date.now();
-  p.aceitoEm = null; p.incerta = false; p.comandoCru = false; p.semConfirmacao = false;   // a tentativa nova começa do zero: nada herda do envio anterior
+  p.aceitoEm = null; p.incerta = false; p.comandoCru = false;   // `semConfirmacao` NÃO zera: a dúvida é do pedido, e só o recibo ou a cópia na conversa a desfazem
   pintaAtividade();
   return p.tentativa;
 }
@@ -4339,6 +4342,7 @@ function entregue(p, d) {
   }
   p.estado = 'enviada';
   p.erro = null;
+  p.semConfirmacao = false;   // recibo válido do servidor
   p.ep = d.ep_enviado;
   // O que a faixa precisa saber do envio: quando foi aceito, se o servidor deu a entrega como incerta e se era comando cru.
   p.aceitoEm = Date.now();
@@ -4350,6 +4354,8 @@ function entregue(p, d) {
   }
   limpaPendentes();
   render();
+  // O SSE pode ter trazido a cópia e a resposta antes deste POST voltar: reconcilia já, sem esperar o próximo pulso.
+  acompanhadosSincroniza();
   pintaAtividade();
   return true;
 }
@@ -4369,7 +4375,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
 }
 
 /* O relay do servidor desiste em 60 s; 75 s aqui cobre isso com folga.
-   Devolve true se a mensagem foi entregue. `semEsperar`: não fica esperando
+   Devolve true só com recibo válido (e entrega certa); false ou 'incerto' nos demais casos. `semEsperar`: não fica esperando
    a resposta depois do envio. */
 function avisaEntrega(pend, ok, motivo) {
   if (!pend.aoEntregar) return;
@@ -4445,10 +4451,18 @@ async function mandaTexto(pend, semEsperar) {
     if (!comprovada && pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') pend.semConfirmacao = true;
     falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
     if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
-    avisaEntrega(pend, comprovada ? false : 'incerto', e.message);
+    // Um pedido que já teve uma tentativa sem confirmação continua em dúvida: recusar a tentativa seguinte só prova o destino dela.
+    avisaEntrega(pend, comprovada && !pend.semConfirmacao ? false : 'incerto', e.message);
     return false;
   } finally {
     btnEnviar.disabled = false;
+  }
+  // Só o corpo { ok: true } é recibo. Um 2xx com outra coisa (HTML de manutenção, corpo vazio) não prova que o agente recebeu.
+  if (!d || typeof d !== 'object' || d.ok !== true) {
+    const motivo = 'O servidor respondeu sem confirmar o envio. A mensagem pode ter chegado';
+    if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') { pend.semConfirmacao = true; marcaFalhou(pend, motivo); }
+    avisaEntrega(pend, 'incerto', motivo);
+    return false;
   }
   // o /send respondeu: a mensagem foi entregue, falta só a cópia na thread
   if (d && d.mascarado) {   // era um token: o balão passa a mostrar só a versão mascarada
@@ -4459,19 +4473,23 @@ async function mandaTexto(pend, semEsperar) {
   if (d && d.msg) pend.msgId = d.msg;
   if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
   const ficou = entregue(pend, d);
-  avisaEntrega(pend, true);
-  if (!ficou) return true;
+  // entrega_incerta: o servidor aceitou, mas não sabe se o agente recebeu o texto. Não é confirmação para quem espera um sim.
+  const certa = d.entrega_incerta !== true;
+  avisaEntrega(pend, certa ? true : 'incerto', certa ? undefined : (d.aviso || 'Não sei se o agente recebeu o texto. Confira a conversa antes de reenviar.'));
+  if (!ficou) return certa;
   // comando que não responde com fala (/compact, /context...): não fica no "esperando a resposta"
   const semResposta = !!(d && d.comando && d.comando.espera_resposta === false);
   if (!semEsperar && !semResposta && !esperando) await esperaResposta(d.ep_enviado);
-  return true;
+  return certa;
 }
 
 /* Reenviar: antes confere a thread, porque o envio dado como perdido pode ter
    ido. Se a cópia está lá, o balão some e pronto; senão, manda de novo pelo
    mesmo caminho, no MESMO balão. */
 async function reenviar(p) {
-  if (p.estado !== 'falhou' || p.conferindo) return false;
+  // Além do balão que falhou, vale o balão aceito com entrega incerta (o servidor não sabe se o agente recebeu o texto).
+  const incertaAceita = p.estado === 'enviada' && p.incerta === true;
+  if ((p.estado !== 'falhou' && !incertaAceita) || p.conferindo) return false;
   p.conferindo = true;
   render();
   setEstado('conferindo se já foi…');
@@ -4479,12 +4497,13 @@ async function reenviar(p) {
   p.conferindo = false;
   limpaPendentes();
   render();
-  if (!pendentes.includes(p)) { estadoOcioso(); return true; }   // a cópia apareceu: chegou
-  if (p.estado !== 'falhou') return false;   // a resposta atrasada chegou enquanto eu conferia
+  // Sucesso é a cópia observada na conversa. Descartar o balão não prova nada, e devolve um resultado à parte.
+  if (!pendentes.includes(p)) { estadoOcioso(); return p.descartado ? 'descartado' : true; }
+  if (p.estado !== 'falhou' && !incertaAceita) return false;   // a resposta atrasada chegou enquanto eu conferia
   // A cópia não apareceu, mas o pedido pode ter chegado: reenviar pode fazer o agente executar duas vezes.
   // Sem confirmação de entrega: o reenvio SEMPRE pede a confirmação, e leva a chave ORIGINAL. Se o Web ainda lembra do envio, ele
   // devolve o que guardou e não manda de novo; se esqueceu, a pessoa já confirmou a possível duplicação.
-  if (p.semConfirmacao && !window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + ', e reenviar pode fazê-lo executar o pedido duas vezes. Reenviar mesmo assim?')) return false;
+  if ((p.semConfirmacao || incertaAceita) && !window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + ', e reenviar pode fazê-lo executar o pedido duas vezes. Reenviar mesmo assim?')) return false;
   mostraErro('');
   // com anexos os arquivos já estão no servidor: reenviar não sobe nada de novo
   return mandaTexto(p);
@@ -4496,6 +4515,7 @@ function soltaPrevias(p) {
 }
 
 function descartar(p) {
+  p.descartado = true;
   pendentes = pendentes.filter(x => x !== p);
   soltaPrevias(p);
   mostraErro('');
@@ -5757,11 +5777,16 @@ window.addEventListener('resize', posicionaAlertas);
       // "Tentar de novo" já reiniciaria duas vezes, então a faixa só avisa que é incerto.
       if (e.status === 504) return enviado(e.message);   // inclui REINICIO_INCERTO
       if (e.codigo === 'REINICIO_EM_ANDAMENTO') return enviado(e.message);   // outra aba ou aparelho já pediu
-      if (!e.status) return enviado('Não sei se o pedido de reinício chegou (' + e.message + '). A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
+      // "Tentar de novo" só para a recusa comprovada: a marca do Web (nao_reiniciado) ou a recusa de acesso dele (401, 403, 423). Qualquer
+      // outra coisa (502 de intermediário, HTML, resposta cortada) pode ter vindo depois de o runner parar a sessão.
+      const recusado = (e.dados && e.dados.nao_reiniciado === true) || [401, 403, 423].includes(e.status);
+      if (!recusado) return enviado('Não sei se o pedido de reinício chegou (' + e.message + '). A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
       emCurso = false;
       falha(e.message);
       throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura
     }
+    // Só o corpo { ok: true } do 202 confirma o pedido; um 2xx com outra coisa (HTML de manutenção) é incerto.
+    if (!d || typeof d !== 'object' || d.ok !== true) return enviado('Não recebi a confirmação do pedido de reinício. A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
     return enviado(null, d);
   }
 
