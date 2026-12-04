@@ -5,7 +5,7 @@ import { mascarar } from "../mascara.js";
 import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
-import { compactRecusadoNoTranscript, turnoEncerradoNoTranscript } from "../transcript.js";
+import { RX_LOGIN_EXPIRADO, compactRecusadoNoTranscript, erroDeSistemaNoFimDoTranscript, motivoDeErroDeSistema, turnoEncerradoNoTranscript } from "../transcript.js";
 import { CONFERE_TRANSCRIPT_A_CADA_MS, ROLLOUT_AUSENTE_MS } from "./constantes.js";
 import { aplicarEvento, cancelarStopPendente } from "./eventos.js";
 import { talvezSoltarFila } from "./fila.js";
@@ -42,6 +42,7 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
       s.ultimoEscReal && s.ultimoEscReal.proc === s.proc ? s.ultimoEscReal.em : null,
     );
     if (!prova.encerrado) {
+      if (conferirErroDeSistemaNoTranscript(s, quietoHa)) return;
       log.debug(s.a("estado"), `terminal mudo há ${Math.round(quietoHa / 1000)}s, mas o transcript diz que o turno segue: ${prova.motivo}`);
       return;
     }
@@ -62,6 +63,33 @@ export function vigiarStopPerdido(s: Sessao, esteProc: pty.IPty): void {
     talvezSoltarFila(s);
   }, passo);
   s.vigiaDoStopPerdido.unref();
+}
+
+/** Claude: o turno morreu numa resposta de SISTEMA do Claude Code (limite, 5xx, assinatura pendente) que não disparou
+ *  o hook Stop nem o StopFailure: a linha sintética é o último registro do transcript e o terminal calou. Devolve o
+ *  agente a idle e solta a fila. Login vai pelo caminho de login expirado (que respeita a data da credencial).
+ *  Devolve true quando tratou (o agente saiu de "working"). */
+function conferirErroDeSistemaNoTranscript(s: Sessao, quietoHa: number): boolean {
+  if (!s.estado.sessionId) return false;
+  const erro = erroDeSistemaNoFimDoTranscript(s.estado.sessionId, s.turnoComecouEm, s.estado.config.envExtra?.CLAUDE_CONFIG_DIR);
+  if (!erro.erro || erro.categoria === null || erro.quando === null) return false;
+  if (erro.categoria === "login" && (erro.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(erro.texto))) {
+    // Erro de antes do último login não conta: a credencial foi regravada depois dele.
+    if (erro.quando <= credencialGravadaEm(s)) return false;
+    marcarLoginExpirado(s, "transcript (terminal mudo)", erro.quando, null);
+    return true;
+  }
+  // O texto do erro vem do servidor e nunca entra no log: só categoria, horário e tempo de silêncio.
+  log.aviso(
+    s.a("estado"),
+    `o turno terminou com uma resposta de sistema do Claude (${erro.categoria}, às ${new Date(erro.quando).toISOString()}) e o terminal ficou mudo há ` +
+      `${Math.round(quietoHa / 1000)}s, sem o hook Stop. Marquei como idle e vou soltar a fila; a mensagem não foi respondida. ` +
+      `O aviso ao dono sai pelo watchdog`,
+  );
+  cancelarStopPendente(s);
+  s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("transcript:erro do sistema", null, erro.categoria) });
+  talvezSoltarFila(s);
+  return true;
 }
 
 /** Claude: o agente está em "hook:PreCompact" e o terminal calou. O compact de verdade termina em SessionStart

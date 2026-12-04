@@ -1264,9 +1264,91 @@ test("StopFailure por outro motivo (rate_limit): sai de working para idle, sem l
   hook("UserPromptSubmit");
   hook("StopFailure", { error: "rate_limit", lastAssistantMessage: "Rate limit reached" });
   assert.equal(s.estado.status, "idle");
-  assert.equal(s.estado.statusReason, "hook:StopFailure rate_limit");
+  assert.equal(s.estado.statusReason, "hook:StopFailure rate_limit (limite)");
   assert.equal(s.recusaDeEntrada(), null);
   assert.ok(lerTexto(amb.logDoRunner).includes("o turno terminou com erro da API (rate_limit"));
+});
+
+test("StopFailure de assinatura pendente (oauth_org_not_allowed): idle com a categoria, e nunca login expirado", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", {
+    error: "oauth_org_not_allowed",
+    lastAssistantMessage: "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing",
+  });
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.estado.statusReason, "hook:StopFailure oauth_org_not_allowed (assinatura)");
+  assert.equal(s.recusaDeEntrada(), null, "assinatura pendente não é login expirado");
+});
+
+test("StopFailure server_error que fala em 'authentication': é sobrecarga e NÃO marca login expirado", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", { error: "server_error", lastAssistantMessage: "API Error: 500 Failed to authenticate with the upstream service" });
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.estado.statusReason, "hook:StopFailure server_error (sobrecarga)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("StopFailure com código desconhecido: o statusReason leva só a categoria", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", { error: "x".repeat(300) + " texto livre", lastAssistantMessage: "Rate limit reached" });
+  assert.equal(s.estado.statusReason, "hook:StopFailure (limite)");
+});
+
+const resposta_de_sistema = (error: string, texto: string) => ({
+  type: "assistant",
+  isApiErrorMessage: true,
+  error,
+  message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text: texto }] },
+});
+
+test("resposta de sistema (limite semanal) no fim do transcript, com o terminal mudo: vira idle, solta a fila e loga só a categoria", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  assert.equal(s.estado.status, "working");
+  transcript([
+    [{ type: "user", message: { role: "user", content: "oi" } }, 50],
+    [resposta_de_sistema("rate_limit", "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) · out of usage credits"), 100],
+  ]);
+  const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
+  s.enfileirarQuandoOcioso("mensagem presa na fila");
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a resposta de sistema");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (limite)");
+  await esperarAte(() => lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length > antes, 12_000, "a fila soltar o texto no CLI");
+  const log = lerTexto(amb.logDoRunner);
+  assert.ok(log.includes("resposta de sistema do Claude (limite"), "o aviso leva a categoria");
+  assert.ok(!log.includes("weekly limit"), "o texto do erro vem do servidor e não entra no log");
+});
+
+test("resposta de sistema (assinatura pendente) no fim do transcript, com o terminal mudo: idle, e não login expirado", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[resposta_de_sistema("oauth_org_not_allowed", "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing"), 100]]);
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a assinatura pendente");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (assinatura)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("resposta de sistema server_error que fala em 'authentication' no terminal mudo: idle como sobrecarga, sem login expirado", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[resposta_de_sistema("server_error", "API Error: 500 authentication backend unavailable"), 100]]);
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a resposta de sistema");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (sobrecarga)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("'No response requested.' (sintética, mas sem isApiErrorMessage) e resposta de sistema antiga não derrubam o turno", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[{ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text: "No response requested." }] } }, 100]]);
+  await dormir(2_000);
+  assert.equal(s.estado.status, "working");
+  transcript([[resposta_de_sistema("rate_limit", "You've hit your weekly limit"), -60_000]]);
+  await dormir(2_000);
+  assert.equal(s.estado.status, "working", "a resposta de sistema é de antes do começo do turno");
 });
 
 test("login expirado: o erro sintético no fim do transcript, com o terminal mudo, tem o mesmo efeito", async () => {
