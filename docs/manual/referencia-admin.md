@@ -65,6 +65,9 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw colaborador reenviar` | Gera uma senha temporária nova e mostra o convite de novo | [agentes.md](agentes.md) |
 | `dgclaw colaborador revogar` | Tira o acesso e derruba as sessões da pessoa. Se ela conectou a conta de IA do agente, a conta continua conectada e o comando avisa | [agentes.md](agentes.md) |
 | `dgclaw colaborador ajuda` | Mostra o uso do comando | [agentes.md](agentes.md) |
+| `dgclaw pessoa listar` | Lista a Equipe: id, função, agente, motor, estado e quantas pendências (`--json`). Não mostra nome nem e-mail | [agentes.md](agentes.md) |
+| `dgclaw pessoa desligar` | Data a saída da pessoa na Equipe, pelo id. Não revoga o login nem apaga o agente: diz o que fazer | [agentes.md](agentes.md) |
+| `dgclaw pessoa ajuda` | Mostra o uso do comando | [agentes.md](agentes.md) |
 
 ### Suporte DG: acesso temporário por chave SSH
 
@@ -210,6 +213,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/eu/senha` | O colaborador troca a própria senha (POST) | Colab | [COLABORADORES.md](../../web/docs/COLABORADORES.md) |
 | `/api/v1/dono/senha` | O dono logado troca a senha do painel, informando a atual (POST) | Dono | [seguranca.md](seguranca.md) |
 | `/api/v1/colaboradores` | Lista, convida (POST), reenvia convite e revoga acesso de colaboradores | **Só a sessão do dono**. Colab e Caixa recebem 403 | [COLABORADORES.md](../../web/docs/COLABORADORES.md) |
+| `/api/v1/equipe` | A Equipe: lista as pessoas com o estado do agente e das integrações (GET), cadastra, edita e desliga pessoas, religa o vínculo com o agente, lê e troca as funções | **Só a sessão do dono** (e o socket do host, que o `dgclaw pessoa` usa). Colab e Caixa recebem 403 | [EQUIPE.md](../../web/docs/EQUIPE.md) |
 | `/api/v1/logs` | Lê o histórico dos agentes para a tela Logs (lista de agentes, eventos e busca), só leitura | **Só a sessão do dono**. Colab recebe 403; agentes e o Admin por token não acessam | [LOGS.md](../../web/docs/LOGS.md) |
 | `/api/v1/login` | Documentação do login da conta de IA dentro da conversa (`/api/v1/agents/<slug>/login`: ver, começar, mandar código, cancelar) | Dono. Colab recebe 403 | [LOGIN-NA-CONVERSA.md](../../web/docs/LOGIN-NA-CONVERSA.md) |
 | `/api/v1/conectar` | Documentação da página Conectar conta | Dono, Colab (só leitura do aviso) | [CONECTAR-CONTA.md](../../web/docs/CONECTAR-CONTA.md) |

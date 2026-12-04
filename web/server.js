@@ -61,6 +61,9 @@ const { criarChavesApi, ESCOPOS } = require('./lib/chaves-api');
 const { criarUso } = require('./lib/uso');
 const { criarColaboradores } = require('./lib/colaboradores');
 const { criarColaboradoresRotas } = require('./lib/colaboradores-rotas');
+const { criarEquipe } = require('./lib/equipe');
+const { criarEquipeRotas } = require('./lib/equipe-rotas');
+const integracoesLeitura = require('./lib/integracoes-leitura');
 const { criarEmail } = require('./lib/email');
 const { criarCadeado, MSG_TRAVADO } = require('./lib/cadeado');
 const { criarMarca } = require('./lib/marca');
@@ -235,6 +238,8 @@ function criarServidor(opcoes) {
   caixa.permitir('/api/v1/manual');
   // Aviso de versão nova: só o dono, pelo painel. De propósito NÃO entra em caixa.permitir (agente em container não usa).
   const estados = criarEstados({ conversa, naoLidas, registro, log });
+  const equipe = criarEquipe({ config, log, agora: opcoes.agora, registro });
+  const equipeRotas = criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegracoes: opcoes.lerIntegracoesEquipe || integracoesLeitura.lerEstado, log });
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs });
@@ -667,6 +672,10 @@ function criarServidor(opcoes) {
 
     if (p === '/api/v1/colaboradores' || p.startsWith('/api/v1/colaboradores/')) {
       if (await colabRotas.tratar(req, res, url, sessao)) return undefined;
+    }
+
+    if (p === '/api/v1/equipe' || p.startsWith('/api/v1/equipe/')) {
+      if (await equipeRotas.tratar(req, res, url, sessao)) return undefined;
     }
 
     if (p === '/api/v1/eu' && m === 'GET') return colabRotas.eu(res, sessao);
@@ -1672,6 +1681,15 @@ function criarServidor(opcoes) {
       return undefined;
     }
 
+    if ((p === '/equipe' || p === '/equipe/') && (m === 'GET' || m === 'HEAD')) {
+      if (!sessao) return semSessaoPagina(req, res, url);
+      if (!servirArquivo(req, res, path.join(config.publicDir, 'equipe.html'), 'no-store')) {
+        log('erro', `A tela da Equipe não está instalada: falta ${path.join(config.publicDir, 'equipe.html')}.`);
+        H.paginaErro(res, 500, 'Tela não instalada', 'O arquivo da tela da Equipe não foi encontrado no servidor. Reinstale o DG Claw Web.');
+      }
+      return undefined;
+    }
+
     if (p === '/lembretes' && (m === 'GET' || m === 'HEAD')) {
       if (!sessao) return semSessaoPagina(req, res, url);
       if (!servirArquivo(req, res, path.join(config.publicDir, 'lembretes.html'), 'no-store')) {
@@ -1835,7 +1853,7 @@ function criarServidor(opcoes) {
 
   // ── socket de administração do host ──────────────────────────────────────────
   // O comando `dgclaw colaborador` (root, no servidor) fala com o Web por um socket Unix em <dataDir>/admin.sock
-  // (pasta 0700, socket 0600). Só atende /api/v1/colaboradores*; a sessão é a do dono, sem cookie. Quem chega por ele já
+  // (pasta 0700, socket 0600). Só atende /api/v1/colaboradores* e /api/v1/equipe*; a sessão é a do dono, sem cookie. Quem chega por ele já
   // é root no servidor, e nenhum agente, caixa ou colaborador consegue abrir esse arquivo.
   const caminhoSocketAdmin = path.join(config.dataDir, 'admin.sock');
   const sessaoDoHost = () => ({ usuario: auth.usuario, via: 'host', papel: 'dono' });
@@ -1844,11 +1862,13 @@ function criarServidor(opcoes) {
       let url;
       try { url = new URL(req.url, 'http://local'); } catch (_) { return H.erroJson(res, 400, 'Não entendi o endereço pedido.'); }
       const p = url.pathname;
-      if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {
-        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
+      const ehColab = p === '/api/v1/colaboradores' || p.startsWith('/api/v1/colaboradores/');
+      const ehEquipe = p === '/api/v1/equipe' || p.startsWith('/api/v1/equipe/');
+      if (!ehColab && !ehEquipe) {
+        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores e /api/v1/equipe (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
       }
       if (falhaDoRegistro(req, res, true)) return undefined;
-      if (await colabRotas.tratar(req, res, url, sessaoDoHost())) return undefined;
+      if (await (ehEquipe ? equipeRotas : colabRotas).tratar(req, res, url, sessaoDoHost())) return undefined;
       return H.erroJson(res, 404, `Não existe ${req.method} ${p}.`);
     } catch (e) {
       log('erro', `Socket de administração: ${req.method} ${String(req.url).slice(0, 120)} falhou: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`);
@@ -1882,7 +1902,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, equipe, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);

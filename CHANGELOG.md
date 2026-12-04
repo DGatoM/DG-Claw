@@ -7,6 +7,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Tela nova: Equipe.** Quando entra uma pessoa nova na empresa, você cadastra o nome, o e-mail, a função e o plano de IA dela (Claude ou ChatGPT) em **Equipe**, no grupo Segurança do menu. A tela mostra o agente de cada pessoa, o estado dele e as integrações que a função dela pede (atendimento com WhatsApp e agenda, financeiro com banco e nota fiscal, e assim por diante), cada uma com uma palavra: Conectada, Atenção, Com defeito ou Falta conectar, e a lista do que ainda falta. A Equipe é só um registro: ela não cria agente, login nem convite. Para criar o agente da pessoa, fale com o Admin como de costume; depois, em **Editar**, você liga o agente à pessoa, e o login dela se cria na tela Colaboradores. Um agente é de uma pessoa só, e, se o agente for removido e outro ficar com o mesmo nome, a tela mostra o vínculo como antigo e só o botão **Ligar ao agente atual** religa. As funções já vêm prontas e você pode editá-las. O Admin também ganhou o comando `dgclaw pessoa` (`listar` e `desligar`, sem nome nem e-mail na saída). Desligar só guarda a data da saída e diz o que fazer: revogar o login da pessoa na tela Colaboradores e conferir lá, e desconectar a conta de IA dela no painel do agente. A atualização não mexe nas funções que você editar. O guia está em `web/docs/EQUIPE.md`.
+
 **Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
 memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
 no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no

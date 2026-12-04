@@ -1,0 +1,12 @@
+{
+  "versao": 1,
+  "funcoes": [
+    { "id": "atendimento", "nome": "Atendimento", "descricao": "Conversa com clientes e cuida da agenda de atendimentos.", "integracoes": ["whatsapp", "crm", "agenda"] },
+    { "id": "comercial", "nome": "Comercial", "descricao": "Prospecta, negocia e acompanha propostas e reuniões.", "integracoes": ["whatsapp", "crm", "gmail", "agenda"] },
+    { "id": "financeiro", "nome": "Financeiro", "descricao": "Cuida de pagamentos, cobranças e notas fiscais.", "integracoes": ["banco", "nota-fiscal", "gmail"] },
+    { "id": "administrativo", "nome": "Administrativo", "descricao": "Organiza e-mails, documentos e compromissos do escritório.", "integracoes": ["gmail", "agenda"] },
+    { "id": "gestao", "nome": "Gestão", "descricao": "Acompanha a equipe, os clientes e a agenda de quem lidera.", "integracoes": ["gmail", "agenda", "crm"] },
+    { "id": "marketing", "nome": "Marketing", "descricao": "Cuida das redes sociais e da comunicação com o público.", "integracoes": ["instagram", "whatsapp"] },
+    { "id": "outro", "nome": "Outro", "descricao": "Função sem integrações prontas: você escolhe as extras para cada pessoa.", "integracoes": [] }
+  ]
+}

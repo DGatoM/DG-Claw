@@ -104,6 +104,23 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 **Limites.** Um agente pode ter vários colaboradores, e cada colaborador acessa um agente só. O Admin nunca é compartilhado. As mensagens dele chegam ao agente marcadas como vindas de um colaborador. O dono revoga o acesso a qualquer momento e a sessão cai na hora.
 **Se der erro.** E-mail não enviado: a tela mostra o motivo e o texto do convite para copiar. Mais em [../../web/docs/COLABORADORES.md](../../web/docs/COLABORADORES.md). A criação do colaborador pelo Admin (`dgclaw colaborador`) está em [em-desenvolvimento.md](em-desenvolvimento.md).
 
+
+## Equipe: uma pessoa, um agente, as integrações da função
+
+**O que é.** A tela `/equipe` (menu ☰, grupo **Segurança**, item **Equipe**) lista as pessoas da empresa. Cada pessoa tem o próprio agente, com login próprio (como colaboradora) e o motor do plano dela, Claude ou ChatGPT (Codex). Cada função (atendimento, comercial, financeiro, administrativo, gestão, marketing, outro) pede integrações diferentes, e a tela mostra, pessoa por pessoa, o estado do agente, as integrações com uma palavra (Conectada, Atenção, Com defeito, Sem uso recente, Falta conectar) e o que ainda falta para ela trabalhar.
+
+**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Para criar o agente da pessoa, fale com o Admin como de costume; depois, em **Editar**, ligue o agente a ela. O login da pessoa se cria na tela Colaboradores: a Equipe é só um registro e não cria agente, login nem convite. A tela não executa comando no servidor.
+
+**Funções.** O botão **Editar funções** muda os nomes e as integrações de cada função e cria funções novas. A cópia fica só na sua instalação e sobrevive às atualizações; a lista de fábrica nunca é alterada.
+
+**Desligar.** Só guarda a data da saída. A confirmação diz o que fazer: revogar o login da pessoa na tela Colaboradores e conferir lá e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente.
+
+**Vínculo com o agente.** Um agente é de uma pessoa só. Se o agente foi removido e outro ganhou o mesmo nome curto, a linha mostra que o vínculo é antigo, e só o botão **Ligar ao agente atual** religa.
+
+**Pelo Admin.** `dgclaw pessoa listar [--json]` e `dgclaw pessoa desligar <id>` (só identificadores, sem nome nem e-mail). O comando não cria agente nem login.
+
+**Limites.** "Falta conectar" quer dizer que o agente ainda não registrou nenhum uso daquela integração, mesmo que a conta já esteja configurada; depois do primeiro uso real o estado verdadeiro aparece. A API e os detalhes estão em [../../web/docs/EQUIPE.md](../../web/docs/EQUIPE.md).
+
 ## Skills
 
 Skill é um roteiro escrito (um arquivo `SKILL.md`) que o agente lê antes de fazer um trabalho. O dono pede em português e o agente escolhe a skill; para chamar uma delas direto, digite `/` na conversa (veja [conversa-e-telas.md](conversa-e-telas.md)). A aba `aba:skills` lista todas as que o agente tem. Quando o dono e o agente repetem um processo de 3 passos ou mais, a skill `aprender` oferece guardá-lo como skill própria, e só cria com o "sim" do dono.

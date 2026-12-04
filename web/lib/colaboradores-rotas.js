@@ -104,6 +104,21 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
     return H.erroJson(res, 500, `${contexto}. O detalhe foi registrado no log do Web.`);
   }
 
+  /** Revoga o acesso, derruba as sessões e devolve o corpo da resposta da API. Usado pelo DELETE e pelo desligamento da Equipe. */
+  async function revogaColaborador(id, quem) {
+    const r = await colaboradores.revogar(id);
+    const gravou = derruba(id);
+    if (aoRevogar) await aoRevogar(id);
+    log('info', `Acesso de ${r.email} ao agente ${r.agente} revogado (por ${quem}).`);
+    const contas = conta ? conta.contasDe(id).map((x) => x.agente) : [];
+    const enc = conta ? await conta.encerraPendencias(id, (slug) => registro.obter(slug)) : { avisos: [], agentes: [] };
+    for (const a of enc.agentes) if (!contas.includes(a)) contas.push(a);
+    if (contas.length) log('aviso', `${r.email} conectou, ou deixou em andamento, a conta de IA do agente ${contas.join(', ')} e ela pode continuar conectada depois da revogação. Se quiser, entre com a sua conta em Conectar conta para trocar.`);
+    const resposta = { ok: true, colaborador: r, contas_de_ia: contas, avisos: enc.avisos };
+    if (!gravou) resposta.aviso = 'O acesso foi revogado e nenhuma sessão antiga vale, mas o disco não aceitou regravar o registro de sessões. Libere espaço no servidor e avise o Admin.';
+    return resposta;
+  }
+
   const ehDono = (sessao) => sessao && sessao.via !== 'caixa' && sessao.papel !== 'colaborador';
 
   /** Devolve true quando respondeu. */
@@ -180,16 +195,7 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
           return true;
         }
         if (m === 'DELETE') {
-          const r = await colaboradores.revogar(id);
-          const gravou = derruba(id);
-          if (aoRevogar) await aoRevogar(id);
-          log('info', `Acesso de ${r.email} ao agente ${r.agente} revogado (por ${sessao.usuario}).`);
-          const contas = conta ? conta.contasDe(id).map((x) => x.agente) : [];
-          const enc = conta ? await conta.encerraPendencias(id, (slug) => registro.obter(slug)) : { avisos: [], agentes: [] };
-          for (const a of enc.agentes) if (!contas.includes(a)) contas.push(a);
-          if (contas.length) log('aviso', `${r.email} conectou, ou deixou em andamento, a conta de IA do agente ${contas.join(', ')} e ela pode continuar conectada depois da revogação. Se quiser, entre com a sua conta em Conectar conta para trocar.`);
-          const resposta = { ok: true, colaborador: r, contas_de_ia: contas, avisos: enc.avisos };
-          if (!gravou) resposta.aviso = 'O acesso foi revogado e nenhuma sessão antiga vale, mas o disco não aceitou regravar o registro de sessões. Libere espaço no servidor e avise o Admin.';
+          const resposta = await revogaColaborador(id, sessao.usuario);
           H.enviaJson(res, 200, resposta);
           return true;
         }
@@ -266,7 +272,7 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
     } catch (e) { falha(res, e, 'Não consegui trocar a senha'); }
   }
 
-  return { tratar, eu, trocarSenha };
+  return { tratar, eu, trocarSenha, revogaColaborador };
 }
 
 module.exports = { criarColaboradoresRotas, SENHA_MIN, SENHA_MAX };

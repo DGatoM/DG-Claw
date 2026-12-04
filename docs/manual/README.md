@@ -56,6 +56,7 @@ Os caminhos de teste são relativos à raiz do repositório.
 | Cofre e chaves de API do painel | Pronto | `aba:cofre`, `dgclaw agente cofre` | teste: `panel/test-cofre.mjs`, `panel/test-chaves-api.mjs`, `tests/cli/cofre.sh` | [agentes.md](agentes.md) |
 | Socorro (ajudante de plantão) | Parcial (só Claude) | `aba:socorro` | teste: `panel/test-saude.mjs`; uso exclusivo do Claude lido em `panel/lib/socorro.js` | [agentes.md](agentes.md) |
 | Colaborador convidado pelo dono | Pronto | `/colaboradores` | teste: `web/test/colaboradores.test.js`, `web/test/colaboradores-revisao.test.js` | [agentes.md](agentes.md) |
+| Equipe: pessoas, agentes por pessoa e integrações por função | Pronto | `/equipe`, `dgclaw pessoa` | teste: `web/test/equipe.test.js`, `web/test/equipe-tela.test.js`, `tests/cli/pessoa.sh` | [agentes.md](agentes.md) |
 | Colaborador criado pelo Admin (`dgclaw colaborador`) | Em desenvolvimento | Ainda não existe | não verificado: o comando não existe na CLI desta branch | [em-desenvolvimento.md](em-desenvolvimento.md) |
 | 14 skills ligadas ao agente na criação | Parcial (sem teste automático) | Pedir em português ou `/` na conversa | lido no código (`bin/dgclaw`, laço de skills); `lista-rapida` e `foco` têm teste próprio | [agentes.md](agentes.md) |
 | Skills no repositório sem ligação automática (`canais`, `cards`, `mesa`, `tela`, `socorro`, `lista-rapida` e as do plugin antigo) | Parcial | Conferir antes de prometer | lido no código; `scripts/_lib/test_lista_rapida.py` cobre só a lista rápida | [agentes.md](agentes.md) |

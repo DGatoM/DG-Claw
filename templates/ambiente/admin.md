@@ -177,6 +177,21 @@ A pessoa conversa com o agente inteiro, lê sessões, rotinas, memória e arquiv
 `/opt/dgclaw/app/web/docs/COLABORADORES.md` (também em `GET /api/v1/colaboradores/docs.md`). O envio do e-mail é
 opcional e depende das variáveis `DGCLAW_SMTP_*` do `web.env`; sem ele, o texto do convite no terminal é o caminho.
 
+### Equipe: uma pessoa, um agente, as integrações da função
+
+A tela `/equipe` (menu, grupo Segurança, item Equipe) lista as pessoas da empresa, o agente e o motor de IA de cada uma
+(Claude ou ChatGPT) e, por função, as integrações que faltam conectar. A Equipe é só um registro: ela não cria agente, não
+cria login, não emite convite e não escreve pedido ao Admin.
+
+- Para criar o agente de uma pessoa, faça como de costume (`dgclaw agente criar`, a pedido do dono). Depois o dono liga o
+  agente à pessoa na tela Equipe, em Editar. Um agente é de uma pessoa só.
+- O acesso da pessoa (login) é sempre pela tela Colaboradores, feito pelo dono. Não crie convite nem imprima senha de
+  convite na conversa por causa da Equipe. Ajude o dono a conectar as integrações que a Equipe mostra como faltando, uma de
+  cada vez. A conta de IA da pessoa no agente se conecta pela página Conectar conta.
+- `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
+  `dgclaw pessoa desligar <id>` só data a saída e não revoga nada: diga ao dono para revogar o login da pessoa na tela
+  Colaboradores e conferir lá, e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente.
+
 ### Rondas dos agentes
 
 Quando o dono quiser que um agente faça uma ronda (rotina periódica de CRM, suporte, comentários ou dados), o guia é

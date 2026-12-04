@@ -37,6 +37,7 @@
   const LINK_FACEID = { nome: 'Face ID', ico: 'i-lock', href: '/face-id' };
   const LINK_SENHA = { nome: 'Trocar senha', ico: 'i-key', href: '/trocar-senha' };
   const LINK_COLABORADOR = { nome: 'Convidar colaborador', ico: 'i-users', href: '/colaboradores' };
+  const LINK_EQUIPE = { nome: 'Equipe', ico: 'i-id', href: '/equipe' };
   const ehColaborador = () => !!(raiz.DGPapel && raiz.DGPapel.colaborador);
   const LINK_ANONIMIZAR = { nome: 'Anonimizar', ico: 'i-glasses', href: '/anonimizar' };
   const LINK_LOGS = { nome: 'Logs', ico: 'i-scroll', href: '/logs' };
@@ -80,6 +81,7 @@
     if (caminho === '/conectar') return 'conectar';
     if (caminho === '/face-id') return 'face-id';
     if (caminho === '/colaboradores') return 'colaboradores';
+    if (caminho === '/equipe') return 'equipe';
     if (caminho === '/trocar-senha') return 'senha';
     if (caminho === '/anonimizar') return 'anonimizar';
     if (caminho === '/logs') return 'logs';
@@ -110,7 +112,7 @@
     { id: 'dia', nome: 'Dia a dia', ico: 'i-calendar', chaves: ['rotinas', 'lembretes', 'sessoes'] },
     { id: 'ferramentas', nome: 'Ferramentas', ico: 'i-package', chaves: ['skills', 'apps', 'integracoes', 'conectar', 'faceid', 'anonimizar'] },
     { id: 'operacao', nome: 'Operação', ico: 'i-activity', chaves: ['status', 'operations', 'costs', 'logs'] },
-    { id: 'seguranca', nome: 'Segurança', ico: 'i-shield', chaves: ['seguranca', 'cofre', 'avisos', 'suporte', 'colaboradores', 'senha'] },
+    { id: 'seguranca', nome: 'Segurança', ico: 'i-shield', chaves: ['seguranca', 'cofre', 'avisos', 'suporte', 'colaboradores', 'equipe', 'senha'] },
   ];
   const GRUPO_CONEXOES = { id: 'conexoes', nome: 'Conexões', ico: 'i-globe' };
   const CHAVES_FIXAS = ['arquivos'];
@@ -133,6 +135,8 @@
     if (!colab && ag && ag.tipo !== 'admin' && id) {
       itens.push({ chave: 'colaboradores', nome: LINK_COLABORADOR.nome, ico: LINK_COLABORADOR.ico, href: LINK_COLABORADOR.href + '?agente=' + encodeURIComponent(id), tour: 'gm-colaborador' });
     }
+    // Equipe: as pessoas da empresa e as integrações de cada uma; é do dono e vale para qualquer agente (inclusive o Admin)
+    if (!colab) itens.push({ chave: 'equipe', nome: LINK_EQUIPE.nome, ico: LINK_EQUIPE.ico, href: LINK_EQUIPE.href, tour: 'gm-equipe' });
     const sess = linkSessoes(ag);
     if (sess) itens.push({ chave: 'sessoes', nome: sess.nome, ico: sess.ico, href: sess.href, id: 'mlSessoes', tour: 'gm-sessoes' });
     // Colaborador não vê a Tela do agente: o navegador logado é do dono.
@@ -503,7 +507,7 @@
     return { tipo: 'sem', texto: 'Este navegador não oferece a instalação por aqui. No Chrome ou no Edge, abra o menu do navegador e procure Instalar app. No Firefox para computador, o recurso não existe.' };
   }
 
-  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
+  if (!raiz.document) return { GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_EQUIPE, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, bolinhaMenu, seloDe, totalNaoLidas, totalPrecisam, horaCurta, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
@@ -976,5 +980,5 @@
     return () => corpo.classList.toggle('menu-recolhido', lePref());
   };
 
-  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
+  return { menuFixo, alternaMenuFixo, restauraRecolhido, mostraMenuParaTour, GRUPOS_MENU, GRUPO_CONEXOES, montaItens, organizaMenu, menuHtml, grupoHtml, grupoDaChave, abreGrupo, corUso, quandoZeraUso, tempoMedidoUso, horaUso, janelaUso, usoHtml, usoErroHtml, aoReaparecer, menuVisivel, ABAS_PAINEL, LINK_LEMBRETES, LINK_AVISOS, LINK_SUPORTE, LINK_MANUAL, LINK_SEGURANCA, LINK_CONECTAR, LINK_FACEID, LINK_COLABORADOR, LINK_EQUIPE, LINK_ANONIMIZAR, LINK_LOGS, mostraLogs, linkSessoes, linkTela, itemAgente, linksPainel, linksExtras, comAgente, chaveDoHref, passosMenu, instrucaoInstalar, inicia, marca, extras, defineNaoLidas, totalNaoLidas, totalPrecisam, seloDe };
 });

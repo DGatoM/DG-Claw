@@ -8,11 +8,11 @@ const path = require('node:path');
 const PUB = path.join(__dirname, '..', 'public');
 const ler = (rel) => fs.readFileSync(path.join(PUB, rel), 'utf8');
 
-const HTML_MIGRADOS = ['login.html', 'primeiro-acesso.html', 'trocar-senha.html', 'conversa.html', 'mesa.html', 'lembretes.html', 'avisos.html', 'seguranca.html', 'anonimizar.html', 'colaboradores.html', 'conectar.html', 'manual.html', 'logs.html'];
-const CSS_MIGRADOS = ['sigilo.css', 'login.css', 'trocar-senha.css', 'chat.css', 'conversa.css', 'menu-lado.css', 'casca.css', 'mesa.css', 'lembretes.css', 'avisos.css', 'seguranca.css', 'anonimizar.css', 'colaboradores.css',
+const HTML_MIGRADOS = ['login.html', 'primeiro-acesso.html', 'trocar-senha.html', 'conversa.html', 'mesa.html', 'lembretes.html', 'avisos.html', 'seguranca.html', 'anonimizar.html', 'colaboradores.html', 'equipe.html', 'conectar.html', 'manual.html', 'logs.html'];
+const CSS_MIGRADOS = ['sigilo.css', 'login.css', 'trocar-senha.css', 'chat.css', 'conversa.css', 'menu-lado.css', 'casca.css', 'mesa.css', 'lembretes.css', 'avisos.css', 'seguranca.css', 'anonimizar.css', 'colaboradores.css', 'equipe.css',
   'conectar-cartoes.css', 'foco-tela.css', 'campo-cofre.css', 'atualizacao-faixa.css', 'onboarding.css'];
 const JS_MIGRADOS = ['sigilo.js', 'login.js', 'conversa.js', 'conversa-puro.js', 'menu-lado.js', 'casca.js', 'mesa.js', 'lembretes.js', 'lembretes-faixa.js', 'avisos.js', 'seguranca.js', 'seguranca-resumo.js',
-  'anonimizar.js', 'colaboradores.js', 'conectar.js', 'conectar-cartoes.js', 'atualizacao-faixa.js', 'foco-tela.js', 'campo-cofre.js', 'onboarding.js', 'barra.js', 'dgvis.js'];
+  'anonimizar.js', 'colaboradores.js', 'equipe.js', 'conectar.js', 'conectar-cartoes.js', 'atualizacao-faixa.js', 'foco-tela.js', 'campo-cofre.js', 'onboarding.js', 'barra.js', 'dgvis.js'];
 const PAINEL = path.join(__dirname, '..', '..', 'panel', 'public');
 const lerPainel = (rel) => fs.readFileSync(path.join(PAINEL, rel), 'utf8');
 // Faixas Unicode de emoji e de símbolo de interface (setas, formas geométricas, dingbats). ● e → ficam de fora de propósito:
@@ -105,7 +105,7 @@ test('os HTML migrados não têm "DG Claw" literal: o nome vem de {{MARCA_NOME}}
     for (const css of ['/ds/tokens.css', '/ds/componentes.css', '/marca.css']) assert.ok(t.includes(css), `${f} sem ${css}`);
     assert.ok(t.indexOf('/ds/tokens.css') < t.indexOf('/marca.css'), `${f}: marca.css precisa vir depois de tokens.css`);
   }
-  const SEM_NOME_LITERAL = ['conversa.js', 'casca.js', 'menu-lado.js', 'avisos.js', 'conectar.js', 'colaboradores.js', 'lembretes.js', 'lembretes-faixa.js', 'seguranca-resumo.js', 'login.js', 'trocar-senha.js', 'campo-cofre.js'];
+  const SEM_NOME_LITERAL = ['conversa.js', 'casca.js', 'menu-lado.js', 'avisos.js', 'conectar.js', 'colaboradores.js', 'equipe.js', 'lembretes.js', 'lembretes-faixa.js', 'seguranca-resumo.js', 'login.js', 'trocar-senha.js', 'campo-cofre.js'];
   for (const f of SEM_NOME_LITERAL) assert.ok(!/['"`][^'"`\n]*DG Claw[^'"`\n]*['"`]/.test(ler(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').replace(/\|\| 'DG Claw'/g, '').replace(/: 'DG Claw'\)/g, ')')), `${f} tem texto "DG Claw" visível`);
 });
 
@@ -128,7 +128,7 @@ test('componentes.css e carregando.css só usam tokens (sem cor, medida de tempo
 
 test('service worker: nova versão, /ds/* no cache e /marca* fora', () => {
   const sw = ler('sw.js');
-  assert.match(sw, /VERSAO = 'dgclaw-estaticos-v44'/);
+  assert.match(sw, /VERSAO = 'dgclaw-estaticos-v45'/);
   for (const a of ['/ds/tokens.css', '/ds/icones.svg', '/ds/carregando.js', '/ds/icone.js']) assert.ok(sw.includes(`'${a}'`), a);
   assert.match(sw, /PROIBIDOS = \[\/\^\\\/marca\//);
   assert.ok(!/ESTATICOS = \[[\s\S]*?'\/marca[\s\S]*?\];/.test(sw), '/marca* não pode estar na lista de cache');
