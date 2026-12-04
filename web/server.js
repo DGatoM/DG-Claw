@@ -239,7 +239,7 @@ function criarServidor(opcoes) {
   // Aviso de versão nova: só o dono, pelo painel. De propósito NÃO entra em caixa.permitir (agente em container não usa).
   const estados = criarEstados({ conversa, naoLidas, registro, log });
   const equipe = criarEquipe({ config, log, agora: opcoes.agora, registro });
-  const equipeRotas = criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegracoes: opcoes.lerIntegracoesEquipe || integracoesLeitura.lerEstado, revogaColaborador: colabRotas.revogaColaborador, concedeConvite: colabRotas.concedeConvite, agora: opcoes.agora, log });
+  const equipeRotas = criarEquipeRotas({ equipe, registro, colaboradores, estados, lerIntegracoes: opcoes.lerIntegracoesEquipe || integracoesLeitura.lerEstado, log });
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs });

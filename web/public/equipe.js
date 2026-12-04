@@ -95,9 +95,9 @@
   function acoesDa(p) {
     const box = el('div', 'eq-linha-acoes');
     const pedir = botao('Pedir ao Admin', 'eq-pri eq-peq', () => pedirAoAdmin(p, pedir));
-    if (p.colaborador && p.colaborador.convite_para_ver) {
-      const ver = botao('Ver convite (aparece uma vez)', 'eq-peq', () => verConvite(p, box, ver));
-      box.append(ver);
+    if (p.vinculo === 'desatualizado') {
+      const religa = botao('Ligar ao agente atual', 'eq-peq', () => religarAgente(p, religa));
+      box.append(religa);
     }
     const edita = botao('Editar', 'eq-peq', () => abreForm(p));
     const desl = botao('Desligar', 'eq-perigo eq-peq', () => confirmaDesligar(p, box));
@@ -111,7 +111,7 @@
     const caixa = [];
     if (d.aviso_funcoes) caixa.push(el('p', 'eq-aviso', d.aviso_funcoes));
     if (!d.pessoas.length) {
-      caixa.push(el('p', 'eq-fraco', 'Ninguém foi cadastrado ainda. Toque em Nova pessoa para começar: ela ganha um agente com login próprio e as integrações da função dela.'));
+      caixa.push(el('p', 'eq-fraco', 'Ninguém foi cadastrado ainda. Toque em Nova pessoa para começar: a tela guarda o agente dela e as integrações da função.'));
       corpo.replaceChildren(...caixa);
       return;
     }
@@ -138,18 +138,15 @@
     } catch (e) { mostraErro(e.message); btn.disabled = false; }
   }
 
-  /* O convite que não saiu por e-mail: a senha só é entregue aqui, ao dono logado, uma vez. O Admin nunca a recebe. */
-  async function verConvite(p, box, btn) {
+  /* Ação própria e explícita: só aqui a pessoa passa a valer para o agente que hoje tem aquele nome curto. */
+  async function religarAgente(p, btn) {
     mostraErro('');
+    if (!window.confirm('Ligar ' + p.nome + ' ao agente ' + p.agente + ' de hoje? Ele não é o mesmo agente que estava ligado antes: confira que é o certo.')) return;
     btn.disabled = true;
     try {
-      const d = await chama('GET', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/convite');
-      const ta = el('textarea', 'eq-convite'); ta.readOnly = true; ta.rows = 9; ta.value = d.convite.texto;
-      const copiar = botao('Copiar convite', 'eq-peq', async () => {
-        try { await navigator.clipboard.writeText(ta.value); copiar.textContent = 'Copiado'; } catch (_) { ta.select(); copiar.textContent = 'Selecione e copie'; }
-      });
-      const fechar = botao('Já copiei, fechar', 'eq-peq', () => carrega().catch(e => mostraErro(e.message)));
-      box.replaceChildren(el('p', 'eq-dica', 'Esta é a única vez que a senha aparece. Mande à pessoa por um canal seguro; ela troca a senha no primeiro acesso.'), ta, copiar, fechar);
+      await chama('POST', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/religar-agente');
+      mostraOk('Vínculo refeito com o agente ' + p.agente + '.');
+      await carrega();
     } catch (e) { mostraErro(e.message); btn.disabled = false; }
   }
 
@@ -164,10 +161,8 @@
       try {
         const d = await chama('POST', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/desligar');
         const partes = [p.nome + ' foi desligada(o).'];
-        partes.push(d.colaborador_revogado ? 'O login dela(e) foi revogado.' : 'Ela(e) não tinha login de colaborador.');
+        for (const o of d.orientacao || []) partes.push(o);
         if (d.agente_mantido) partes.push(d.agente_mantido);
-        if (d.contas_de_ia && d.contas_de_ia.length) partes.push('Atenção: a pessoa conectou a conta de IA dela no agente ' + d.contas_de_ia.join(', ') + ', e ela continua conectada. Se quiser trocar, entre com a sua conta em Conectar conta no painel.');
-        for (const a of d.avisos || []) partes.push(a);
         mostraOk(partes.join(' '));
         await carrega();
       } catch (e) { mostraErro(e.message); ok.disabled = false; cancela.disabled = false; ok.textContent = 'Confirmar: desligar agora'; }
@@ -221,12 +216,12 @@
       if (!nome.value.trim()) { erroNoForm('Escreva o nome da pessoa.', nome); return; }
       if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa. Ele vira o login dela no painel.', mail); return; }
       salvar.disabled = true;
-      const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, refazer_vinculo: !!(p && p.vinculo === 'desatualizado'), integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
+      const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
       try {
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);
         $('eqFormSec').hidden = true;
-        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Agora toque em Pedir ao Admin na linha dela: a conversa do Admin abre com o pedido já escrito (criar o agente, se faltar, o login e as integrações). Confira e toque em enviar.');
+        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Agora toque em Pedir ao Admin na linha dela: a conversa do Admin abre com o pedido já escrito (criar o agente, se faltar, e conectar as integrações). Confira e toque em enviar. Depois de criado, volte aqui, toque em Editar e escolha o agente. O login da pessoa se cria na tela Colaboradores.');
         await carrega();
       } catch (e) { erroNoForm(e.message); } finally { salvar.disabled = false; }
     };
@@ -319,7 +314,7 @@
         porque: 'Para quem cuida da tecnologia da empresa saber, num lugar só, se cada pessoa já pode trabalhar e o que falta fazer por ela.' },
       { alvo: '[data-tour="eq-nova"]', titulo: 'Nova pessoa',
         oque: 'O cadastro de quem acabou de entrar na empresa: nome, e-mail, função e o plano de IA dela.',
-        como: 'Preencha o formulário e cadastre. Depois use Pedir ao Admin na linha da pessoa: ele cria o agente, convida a pessoa com login próprio e ajuda a conectar as integrações. Você só envia o pedido, que já vem escrito.',
+        como: 'Preencha o formulário e cadastre. Depois use Pedir ao Admin na linha da pessoa: ele cria o agente, se faltar, e ajuda a conectar as integrações. Você só envia o pedido, que já vem escrito. Depois, em Editar, você liga o agente à pessoa; o login dela se cria na tela Colaboradores.',
         porque: 'O ' + NOME_MARCA + ' não cria agente por esta tela: quem mexe no servidor é o Admin, e você aprova cada passo.' },
       { alvo: '[data-tour="eq-funcoes-btn"]', titulo: 'Funções',
         oque: 'As funções da empresa (atendimento, financeiro...) e as integrações que cada uma costuma pedir.',
@@ -327,7 +322,7 @@
         porque: 'Assim, ao cadastrar alguém, as integrações certas aparecem sozinhas e ninguém esquece nenhuma.' },
       { alvo: '[data-tour="eq-lista"]', titulo: 'Lista da equipe',
         oque: 'Uma linha por pessoa ativa, com Pedir ao Admin, Editar e Desligar.',
-        como: 'Pedir ao Admin abre a conversa do Admin com o pedido já escrito no campo de mensagem: confira e toque em enviar. Desligar tira o login da pessoa na hora e guarda a data (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos; se quiser apagá-lo, peça ao Admin.',
+        como: 'Pedir ao Admin abre a conversa do Admin com o pedido já escrito no campo de mensagem: confira e toque em enviar. Desligar guarda a data da saída (o login e a conta de IA da pessoa você tira à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos; se quiser apagá-lo, peça ao Admin.',
         porque: 'Quem sai da empresa não pode continuar com acesso, e o histórico fica guardado.' },
     ],
     form: [
