@@ -15,7 +15,7 @@ antigos, caches e imagens soltas), guarda uma reserva de disco que libera no úl
 só o navegador do agente que mais gasta, e o religa sozinho quando a memória normaliza. O agente que você parou com
 `dgclaw agente parar` aparece como parado e não gera alarme; se ele voltar por outro caminho e cair de novo o alarme volta. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
 último na fila de quem o sistema fecha quando falta memória, e o diário do sistema ganha um teto de 1 GB. O passo a passo,
-inclusive o do monitor externo que avisa se o servidor inteiro cair, está em `docs/SENTINELA.md`.
+inclusive o do monitor externo que avisa se o servidor inteiro cair, está em `docs/SENTINELA.md`. O botão **Testar avisos** só testa o pulso externo quando o servidor está bem e a sentinela rodou há menos de 3 minutos; senão ele diz que não testou, para não apagar um alarme de verdade no monitor externo.
 
 ### Como atualizar (sentinela)
 

@@ -126,7 +126,10 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
 - A cada 5 rodadas, para cada container ligado, conferir o canal do WhatsApp:
   `podman exec dgclaw-<slug> systemctl is-enabled dgclaw-whatsapp.service` e, se `enabled`,
   `... is-active ...` (timeout 10 s cada). Habilitado e não ativo = agente `canal_caido`, motivo "o WhatsApp
-  do agente parou: os clientes não recebem resposta". Também conta como crítico.
+  do agente parou: os clientes não recebem resposta". Também conta como crítico. Só valem respostas reconhecidas do
+  `systemctl` (`enabled`, `disabled`, `static`, `masked`... e `active`, `inactive`, `failed`, `activating`...); código 124 a 127
+  ou saída vazia ou desconhecida é medição que falhou: o estado do canal não muda e o log diz o motivo. Se sobrarem menos
+  de 20 s da rodada, as verificações de canal que faltam são puladas (um evento só) sem mudar o estado.
 - Agente parado pelo dono: `dgclaw agente parar` grava o marcador `/var/lib/dgclaw/sentinela/parados/<slug>` (pasta 700,
   arquivo 600) antes do `podman stop`, e o remove se o stop falhar; `iniciar` e `remover` também o removem. Com o
   marcador presente E o container fora do ar (`podman inspect` com rc 0 e estado diferente de `running`), o agente
@@ -135,7 +138,8 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
   '{{.State.StartedAt}}'`) lido na hora de parar; se o `StartedAt` de agora for diferente, o container subiu de novo
   por outro caminho, o marcador é de outra vida e é apagado (mesmo com o container já parado de novo). Marcador
   vazio (o `StartedAt` não foi lido) vale só enquanto o container não for visto ligado. Com o container ligado o
-  marcador é ignorado; sem marcador, container parado continua sendo alarme.
+  marcador é ignorado; sem marcador, container parado continua sendo alarme. Com o container `running` e o marcador com mais
+  de 300 s (mtime), o marcador também vence e é apagado, mesmo com o `StartedAt` igual (a parada não se completou).
 - Serviços do servidor: `systemctl is-active dgclaw-web dgclaw-admin caddy` (os que existirem com
   `systemctl cat`; o que não existe não entra). Inativo 2 rodadas seguidas = crítico, motivo com o nome.
 - A sentinela **não reinicia agente nem serviço** sozinha (reiniciar no meio de uma conversa de cliente é
@@ -144,7 +148,9 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
   runner mudo; a CLI recusa reiniciar com o container desligado) / `sudo systemctl restart <serviço>` / "peça ao
   Admin". Cadastro `agentes.json` que existe e não pôde ser lido não vale como "sem agentes": o último estado de cada
   agente é guardado, o painel mostra o problema de monitoramento ("não consegui ler o cadastro de agentes", nível
-  `serio`) e o pulso vai como falha até uma leitura válida.
+  `serio`) e o pulso vai como falha até uma leitura válida. A chave `agentes` precisa ser uma lista (`{}` é ilegível), e o
+  arquivo que sumiu depois de a sentinela já conhecer agentes conta como ilegível; sem agente conhecido, a ausência do
+  arquivo é só "ainda sem agentes".
 
 ### Ações automáticas
 
@@ -175,7 +181,8 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 - O mesmo vale para `apagar-velhos`: `os.walk(..., followlinks=False)`, `os.lstat` antes de apagar, só
   `stat.S_ISREG`, e conferir `st_dev` igual ao da raiz.
 - Nenhuma das duas limpezas atravessa ponto de montagem, bind mount incluído (o `st_dev` dele é o do disco de
-  origem, então só a lista de `/proc/self/mountinfo`, lida uma vez, o denuncia). A raiz do cache também. Se o
+  origem, então só a lista de `/proc/self/mountinfo`, lida uma vez, o denuncia). A raiz do cache também. A raiz do `apagar-velhos`, se for ponto de montagem, só é limpa quando o tipo do sistema de
+  arquivos for `tmpfs`; outro tipo (bind mount, disco à parte) é pulado com registro. Se o
   `mountinfo` não puder ser lido, a faxina não limpa nada e registra o motivo. O curinga do cache lê os nomes um a
   um (`scandir`, sem ordenar) com o mesmo limite de entradas e de tempo, e o log da rodada guarda no máximo 200
   eventos. Nomes de pasta mostrados no `levantar` e nos avisos trocam por `?` tudo fora de letras, números, ponto,
@@ -297,7 +304,9 @@ painel, e tenta de novo na rodada seguinte (o aviso fica pendente até sair em p
 Toda rodada termina com um pulso, se `PULSO_URL` estiver configurado:
 
 - Nada crítico: `GET <PULSO_URL>` (timeout 10 s).
-- Nível geral `critico` ou agente caído: `POST <PULSO_URL>/fail` com o resumo de uma linha no corpo.
+- Nível geral `critico` ou agente caído: `POST <PULSO_URL>/fail` com o resumo de uma linha no corpo. O `/fail` entra no caminho da URL (a query e o fragmento ficam no lugar).
+- Nenhuma chamada HTTP da sentinela usa proxy do ambiente (`ProxyHandler({})`), para o token do Admin e o do Telegram não passarem por ele.
+- Toda saída de comando externo é lida até 256 KB; passou disso o comando é morto e o código é 124.
 - Voltou: o próximo `GET` normal já fecha o alerta no serviço.
 
 Com o healthchecks.io configurado com período de 2 minutos e tolerância de 3, se o servidor travar, desligar, perder
@@ -337,7 +346,7 @@ mandar push, sem ter cadência própria. `canais.*` só diz se está configurado
 | `levantar [--json]` | lista as 20 maiores pastas (`du -x` com `nice`/`ionice`, profundidade 3, a partir de `/`, timeout 120 s) e marca, para cada uma, se está no catálogo de faxina; não apaga nada |
 | `faxinar [--executar] [--json]` | sem `--executar` só simula e mostra quanto cada item liberaria (estimativa com `du`); com `--executar` roda o catálogo e mostra quanto liberou |
 | `reserva estado\|liberar\|recriar` | a reserva de disco |
-| `testar-avisos [--json]` | manda um aviso de teste em cada canal configurado e diz qual chegou e qual falhou (com motivo) |
+| `testar-avisos [--json]` | manda um aviso de teste em cada canal configurado e diz qual chegou e qual falhou (com motivo). O pulso só é testado se o painel está em `ok` e foi gravado há menos de 3 min; senão `ok: false` com o motivo, para o teste não apagar um alarme no monitor externo |
 | `configurar` | lê `CHAVE=valor` da entrada padrão (ver acima) |
 | `ajuda` | uso |
 

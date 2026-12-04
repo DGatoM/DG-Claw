@@ -97,7 +97,8 @@ quem digita o token é você, no terminal do servidor. Em resumo:
 
    **Não cole o token na conversa com o Admin nem em comandos.** O Admin nunca pede token, senha ou endereço do pulso.
 5. Teste: `sudo dgclaw sentinela testar-avisos`, ou o botão **Testar avisos** do cartão Saúde do servidor (tela Segurança). Deve chegar
-   uma mensagem de teste no seu Telegram.
+   uma mensagem de teste no seu Telegram. O teste do pulso externo só é feito quando o servidor está bem e a sentinela rodou há
+   menos de 3 minutos; senão ele diz que não testou, para não apagar um alarme de verdade no monitor externo.
 
 ### Ligar os avisos por e-mail (opcional)
 

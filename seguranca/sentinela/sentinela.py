@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import select
 import signal
 import smtplib
 import socket
@@ -544,22 +545,52 @@ def configurar(args=()):
 
 # --- comandos externos -------------------------------------------------------------------------
 
+SAIDA_MAX = 256 * 1024
+RC_FALHA_CMD = (124, 125, 126, 127)  # o comando não chegou a responder: tempo esgotado, podman falhou, sem permissão, não achado
+ENABLED_RECONHECIDOS = {"enabled", "enabled-runtime", "disabled", "static", "masked", "masked-runtime", "linked", "linked-runtime", "indirect", "generated", "alias", "transient", "bad"}
+ACTIVE_RECONHECIDOS = {"active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance", "refreshing"}
+
+
 def cmd(args, timeout=10):
-    """Roda um comando sem shell. Devolve (código, saída). Em teste, só registra e responde com o JSON falso."""
+    """Roda um comando sem shell. Devolve (código, saída). Em teste, só registra e responde com o JSON falso. A saída lida tem
+    teto de SAIDA_MAX bytes (o stderr é descartado): passou disso, o comando é morto e o código é 124, com o que coube."""
     if fake() is not None:
         return cmd_falso(args)
     t = max(1, min(timeout, restante() - 1)) if _PRAZO["fim"] else timeout
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=t, stdin=subprocess.DEVNULL,
-                           env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
-        return r.returncode, r.stdout
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                             env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     except FileNotFoundError:
         return 127, ""
-    except subprocess.TimeoutExpired as e:
-        saida = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return 124, saida
     except OSError as e:
         return 126, f"{e}"
+    fim = time.monotonic() + t
+    lido, codigo = bytearray(), None
+    try:
+        while True:
+            falta = fim - time.monotonic()
+            if falta <= 0 or not select.select([p.stdout], [], [], falta)[0]:
+                codigo = 124
+                break
+            pedaco = os.read(p.stdout.fileno(), 65536)
+            if not pedaco:
+                break
+            lido += pedaco
+            if len(lido) > SAIDA_MAX:
+                del lido[SAIDA_MAX:]
+                codigo = 124
+                break
+        if codigo is None:
+            try:
+                codigo = p.wait(timeout=max(0.1, fim - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                codigo = 124
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+        p.stdout.close()
+    return codigo, lido.decode("utf-8", "replace")
 
 
 def cmd_falso(args):
@@ -583,6 +614,8 @@ def cmd_falso(args):
     if a[:2] == ["podman", "exec"] and len(a) >= 6 and a[3] == "systemctl":
         slug = a[2].replace("dgclaw-", "", 1)
         info = pod.get("exec", {}).get(slug, {})
+        if a[4] in ("is-enabled", "is-active") and f"{a[4][3:]}_rc" in info:
+            return info[f"{a[4][3:]}_rc"], ""
         if a[4] == "is-enabled":
             v = info.get("enabled", "disabled")
             return (0 if v == "enabled" else 1), v + "\n"
@@ -640,7 +673,9 @@ def _motivo_rede(razao):
 def http(url, metodo="GET", dados=None, cabecalhos=None, timeout=10, ler_corpo=True):
     """Devolve (status, corpo). Não segue redirecionamento. Levanta OSError com motivo legível se não houver resposta."""
     req = urllib.request.Request(url, data=dados, method=metodo, headers=cabecalhos or {})
-    opener = urllib.request.build_opener(_SemRedirecionar)
+    # ProxyHandler({}): a sentinela nunca usa proxy. O padrão do Python leria http_proxy/HTTPS_PROXY do ambiente do serviço e
+    # mandaria o token do Admin e o do Telegram para ele.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SemRedirecionar)
     t = max(1, min(timeout, restante() - 1)) if _PRAZO["fim"] else timeout
     try:
         with opener.open(req, timeout=t) as r:
@@ -733,7 +768,9 @@ def envia_pulso(cfg, falha_texto=None):
         if falha_texto is None:
             st, _ = http(url, "GET", None, None, 10)
         else:
-            st, _ = http(url.rstrip("/") + "/fail", "POST", falha_texto.encode("utf-8")[:4000], {"Content-Type": "text/plain; charset=utf-8"}, 10)
+            u = urllib.parse.urlsplit(url)
+            falha = urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/") + "/fail"))
+            st, _ = http(falha, "POST", falha_texto.encode("utf-8")[:4000], {"Content-Type": "text/plain; charset=utf-8"}, 10)
     except OSError as e:
         return False, limpa(e, 150)
     return (200 <= st < 300), ("" if 200 <= st < 300 else f"o serviço de pulso respondeu {st}")
@@ -873,20 +910,24 @@ def processos_ram():
     return sorted(([n, mb] for n, mb in soma.items()), key=lambda x: -x[1])[:5]
 
 
-def ler_agentes():
-    """Lista de agentes; [] se ainda não há cadastro; None se o cadastro existe e não deu para ler (não é o mesmo que vazio)."""
+def ler_agentes(ja_conhecidos=False):
+    """Lista de agentes; [] se ainda não há cadastro (e nenhum agente era conhecido); None se o cadastro não deu para ler, não
+    tem a lista `agentes` ou sumiu depois de a sentinela já conhecer agentes (não é o mesmo que vazio)."""
     try:
         with open(caminhos()["agentes"], encoding="utf-8") as f:
             dados = json.load(f)
-        if not isinstance(dados, dict) or not isinstance(dados.get("agentes", []), list) or not all(isinstance(x, dict) for x in dados.get("agentes", [])):
+        if not isinstance(dados, dict) or not isinstance(dados.get("agentes"), list) or not all(isinstance(x, dict) for x in dados["agentes"]):
             raise ValueError("não é um objeto com a lista de agentes")
     except FileNotFoundError:
+        if ja_conhecidos:
+            ev(f"o registro de agentes {caminhos()['agentes']} sumiu; sem ele não sei quais agentes vigiar. Mantive o último estado conhecido.")
+            return None
         return []
     except (OSError, ValueError) as e:
         ev(f"não consegui ler o registro de agentes {caminhos()['agentes']} ({e}); sem ele não sei quais agentes vigiar. Mantive o último estado conhecido.")
         return None
     out = []
-    for a in dados.get("agentes", []):
+    for a in dados["agentes"]:
         if a.get("tipo") != "agente" or not SLUG_RE.match(str(a.get("slug", ""))):
             continue
         out.append({"slug": a["slug"], "nome": a.get("nome") or a["slug"], "runner": str(a.get("runner", "")),
@@ -974,6 +1015,10 @@ def parado_pelo_dono(ag):
     if gravado:
         rc2, iniciado = cmd(["podman", "inspect", "-f", "{{.State.StartedAt}}", ag["container"]], 10)
         vencido = rc2 == 0 and iniciado.strip() != gravado
+        # Container ainda ligado muito depois de o marcador nascer: a parada não se completou, e ele esconderia uma queda futura
+        # da mesma execução (mesmo StartedAt).
+        if estado == "running" and agora() - st.st_mtime > 300:
+            vencido = True
     elif estado == "running":
         vencido = True
     if vencido:
@@ -1033,18 +1078,21 @@ _MONTAGENS = {"lidas": False, "pontos": None}
 
 def montagens_do_sistema():
     """Pontos de montagem de /proc/self/mountinfo, lidos uma vez por processo (bind mount incluído: o st_dev dele é o mesmo
-    do disco de origem, então só a lista de montagens o denuncia). None se o arquivo não pôde ser lido."""
+    do disco de origem, então só a lista de montagens o denuncia). Devolve {ponto: tipo do sistema de arquivos}, ou None se
+    o arquivo não pôde ser lido."""
     if not _MONTAGENS["lidas"]:
         _MONTAGENS["lidas"] = True
         caminho = P("proc/self/mountinfo") if raiz() else "/proc/self/mountinfo"
-        pontos = set()
+        pontos = {}
         try:
             with open(caminho, encoding="utf-8", errors="replace") as f:
                 for l in f:
                     p = l.split(" ")
                     if len(p) > 4 and p[4] != "/":
                         mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), p[4])
-                        pontos.add(os.path.realpath(P(mp)))
+                        # Tipo do sistema de arquivos: o campo logo depois do " - " que fecha os campos opcionais.
+                        tipo = l.split(" - ", 1)[1].split(" ")[0] if " - " in l else ""
+                        pontos[os.path.realpath(P(mp))] = tipo
             _MONTAGENS["pontos"] = pontos
         except OSError as e:
             ev(f"não consegui ler {caminho} ({e.strerror or e}); sem a lista de montagens a faxina não limpa nada.")
@@ -1148,6 +1196,16 @@ def apagar_velhos(raizes, padroes, dias, pular, simular=False, agora_ts=None):
         except OSError:
             continue
         dev_raiz = _dev(st0)
+        # A própria raiz só é limpa se for pasta comum ou tmpfs: bind mount ou disco à parte (dados do dono) fica como está.
+        try:
+            onde = os.readlink(f"/proc/self/fd/{fd0}")
+        except OSError:
+            onde = None
+        tipo = montagens_do_sistema().get(onde) if onde is not None else None
+        if onde is None or (tipo is not None and tipo != "tmpfs"):
+            ev(f"pulei {topo}: " + ("é um ponto de montagem que não é tmpfs" if onde is not None else "não consegui conferir se é montagem"))
+            os.close(fd0)
+            continue
         pilha, entradas = [], 0
         try:
             try:
@@ -1767,7 +1825,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             mudancas.append(("subida", k))
 
     # --- agentes
-    agentes = ler_agentes()
+    agentes = ler_agentes(bool(est["agentes"]))
     cadastro_mal = agentes is None
     if cadastro_mal:
         agentes = []
@@ -1775,6 +1833,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     vistos = set()
     painel_agentes = []
     rodada_canal = est["rodadas"] % 5 == 0
+    canal_sem_tempo = False
     try:
         respostas = consulta_todos(agentes)
     except Exception as e:  # noqa: BLE001
@@ -1806,16 +1865,32 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
                     s["motivo"] = motivo_container(ag)
                     mudancas.append(("caiu", slug))
                     ev(f"agente {slug} fora do ar: {s['motivo']}.")
-            if rodada_canal and s["estado"] not in ("caido", "parado"):
+            confere_canal = rodada_canal and s["estado"] not in ("caido", "parado")
+            if confere_canal and restante() < 20:
+                if not canal_sem_tempo:
+                    ev("sobrou menos de 20 s da rodada: pulei as verificações do canal do WhatsApp que faltavam; o estado do canal ficou como estava.")
+                    canal_sem_tempo = True
+                confere_canal = False
+            if confere_canal:
                 rc, st = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
                 if rc == 0 and st.strip() == "running":
+                    parado = None  # None: a medição falhou, o estado do canal não muda
                     rc1, o1 = cmd(["podman", "exec", ag["container"], "systemctl", "is-enabled", "dgclaw-whatsapp.service"], 10)
-                    if o1.strip() == "enabled":
+                    habilitado = o1.strip()
+                    if rc1 in RC_FALHA_CMD or habilitado not in ENABLED_RECONHECIDOS:
+                        ev(f"agente {slug}: não consegui medir o canal do WhatsApp (is-enabled: código {rc1}, resposta {limpa(habilitado, 40) or 'vazia'}); mantive o estado anterior.")
+                    elif habilitado == "enabled":
                         rc2, o2 = cmd(["podman", "exec", ag["container"], "systemctl", "is-active", "dgclaw-whatsapp.service"], 10)
-                        parado = o2.strip() != "active"
+                        ativo = o2.strip()
+                        if rc2 in RC_FALHA_CMD or ativo not in ACTIVE_RECONHECIDOS:
+                            ev(f"agente {slug}: não consegui medir o canal do WhatsApp (is-active: código {rc2}, resposta {limpa(ativo, 40) or 'vazia'}); mantive o estado anterior.")
+                        else:
+                            parado = ativo != "active"
                     else:
                         parado = False
-                    if parado and s["canal"] == "ok":
+                    if parado is None:
+                        pass
+                    elif parado and s["canal"] == "ok":
                         s["canal"], s["canal_desde"] = "caido", agora_ts
                         mudancas.append(("canal", slug))
                         ev(f"agente {slug}: o canal do WhatsApp parou.")
@@ -2415,12 +2490,12 @@ def raizes_do_levantamento():
 def cmd_levantar(args):
     res, completo, puladas = du_por_pasta(raizes_do_levantamento(), 120, 40, extra=["--max-depth=2"])
     itens = [(no_sistema(c), b) for c, b in res.items() if no_sistema(c) != "/"]
-    folhas = []
+    # O maior filho direto de cada pasta, numa passagem só (uma árvore larga em /tmp não vira conta quadrática).
+    maior_filho = {}
     for c, b in itens:
-        filhos = [bb for cc, bb in itens if cc.startswith(c.rstrip("/") + "/") and cc.count("/") == c.count("/") + 1]
-        if filhos and max(filhos) >= 0.8 * b:
-            continue
-        folhas.append((c, b))
+        pai = c.rstrip("/").rsplit("/", 1)[0] or "/"
+        maior_filho[pai] = max(maior_filho.get(pai, 0), b)
+    folhas = [(c, b) for c, b in itens if maior_filho.get(c.rstrip("/") or "/", -1) < 0.8 * b]
     folhas.sort(key=lambda x: -x[1])
     out = [{"caminho": nome_seguro(c), "gb": round(b / GB, 2), "item_faxina": item_do_caminho(c)} for c, b in folhas[:20]]
     if "--json" in args:
@@ -2505,6 +2580,18 @@ def cmd_reserva(args):
         os.close(trava)
 
 
+def painel_saudavel_e_recente():
+    """O teste do pulso é um GET de sucesso no monitor externo: só vale se o último estado do painel é recente (menos de 3 minutos)
+    e está em `ok`; senão ele apagaria um alarme de verdade."""
+    try:
+        with open(caminhos()["painel"], encoding="utf-8") as f:
+            p = json.load(f)
+        idade = agora() - dt.datetime.fromisoformat(p["atualizado_em"]).timestamp()
+        return p.get("nivel_geral") == "ok" and 0 <= idade < 180
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def cmd_testar(args):
     """Contrato com o painel: {"ok", "canais": {canal: {configurado, ok (null se não configurado), motivo}}}.
     Saída 0 se ao menos um canal entregou, 1 se nenhum entregou, 2 se nenhum canal está configurado."""
@@ -2515,6 +2602,9 @@ def cmd_testar(args):
     for nome, fn in (("telegram", lambda: envia_telegram(cfg, texto)), ("email", lambda: envia_email(cfg, texto)), ("pulso", lambda: envia_pulso(cfg))):
         if not canais[nome]:
             res[nome] = {"configurado": False, "ok": None, "motivo": "não configurado: peça ao Admin para configurar"}
+            continue
+        if nome == "pulso" and not painel_saudavel_e_recente():
+            res[nome] = {"configurado": True, "ok": False, "motivo": "não testei o pulso: o servidor está com problema ou a sentinela não rodou há pouco, e o teste daria sinal de saúde falso ao monitor externo"}
             continue
         ok, mot = fn()
         res[nome] = {"configurado": True, "ok": bool(ok), "motivo": "" if ok else limpa(mot or "falhou sem dar o motivo", 250)}

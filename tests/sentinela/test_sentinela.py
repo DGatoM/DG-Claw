@@ -536,7 +536,7 @@ def caso_8_nenhum_segredo_vaza():
         dados = {}
     confere(set(dados.get("canais", {})) == {"telegram", "email", "pulso", "admin"} and "ok" in dados, "testar-avisos --json segue o contrato {ok, canais{telegram,email,pulso,admin}}")
     confere(dados.get("canais", {}).get("telegram", {}).get("ok") is False and dados.get("canais", {}).get("telegram", {}).get("motivo"), "o Telegram que recusou (401) aparece como falha, com motivo")
-    confere(dados.get("canais", {}).get("pulso", {}).get("ok") is True, "o pulso falso respondeu")
+    confere(dados.get("canais", {}).get("pulso", {}).get("ok") is False and "não testei o pulso" in dados["canais"]["pulso"].get("motivo", ""), "com o disco crítico o teste não manda pulso de saúde (o caso 9r cobre o pulso com o servidor bem)")
     for rel in ("var/log/dgclaw/sentinela.log", "var/lib/dgclaw/sentinela/estado.json", "var/lib/dgclaw/sentinela/historico.jsonl", "var/lib/dgclaw/web/sentinela/estado.json"):
         texto = c.le(rel)
         confere(bool(texto) or "log" in rel or "historico" in rel, f"{rel} existe")
@@ -1291,6 +1291,172 @@ def caso_9q_ronda_ativando_e_comando_certo():
     confere(len(t) == 2 and "container ligado mas o programa do agente não responde" in t[0] and "sudo dgclaw agente reiniciar luna" in t[0] and "agente iniciar" not in t[0], "container ligado e runner mudo: reiniciar")
     c.limpar()
     tg.parar()
+
+
+# --- rodada de correções 112c -------------------------------------------------------------------
+
+def caso_9r_proxy_do_ambiente_nao_leva_token():
+    print("9r. proxy no ambiente do serviço: o token do Admin e o do Telegram não passam por ele")
+    proxy, tg, adm = Gravador(), Gravador(), Gravador()
+    c = Cenario(tg=tg, admin=adm)
+    c.extra_env = {"http_proxy": proxy.url, "HTTP_PROXY": proxy.url, "https_proxy": proxy.url, "HTTPS_PROXY": proxy.url}
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    c.rodar()
+    confere(len(tg.pedidos) > 0 and len(adm.pedidos) == 1, "controle: o Telegram e o Admin receberam os avisos no destino")
+    confere(proxy.pedidos == [], "nada passou pelo proxy do ambiente")
+    c.limpar()
+    for g in (proxy, tg, adm):
+        g.parar()
+
+
+def caso_9s_raiz_da_faxina_so_se_for_tmpfs():
+    print("9s. faxina: a própria raiz que é ponto de montagem só é limpa se for tmpfs")
+    velho = T0 - 10 * 86400
+    for tipo, limpa in (("ext4", False), ("tmpfs", True)):
+        c = Cenario()
+        c.escreve("proc/self/mountinfo", f"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 8:1 /dados /tmp rw - {tipo} /dev/sdb1 rw\n")
+        os.makedirs(c.raiz + "/tmp")
+        arq = c.raiz + "/tmp/velho.txt"
+        with open(arq, "w") as f:
+            f.write("a")
+        os.utime(arq, (velho, velho))
+        m = carrega_modulo(c.raiz)
+        m.apagar_velhos(["/tmp"], ["*"], 3, [], agora_ts=T0)
+        confere(os.path.exists(arq) != limpa, f"raiz montada como {tipo}: o arquivo velho " + ("foi apagado" if limpa else "ficou"))
+        if not limpa:
+            confere(any("não é tmpfs" in e for e in m._EVENTOS), "o log diz que pulou a raiz")
+        c.limpar()
+
+
+def caso_9t_saida_de_comando_tem_teto():
+    print("9t. cmd(): a saída lida tem teto de 256 KB, passou disso o comando é morto (código 124)")
+    c = Cenario()
+    os.environ.pop("DGCLAW_SENTINELA_FALSO", None)
+    m = carrega_modulo(c.raiz)
+    confere(m.cmd([sys.executable, "-c", "print('ola')"], 10) == (0, "ola\n"), "controle: comando curto devolve código 0 e a saída")
+    t0 = time.time()
+    rc, saida = m.cmd([sys.executable, "-c", "import sys; sys.stdout.write('x' * 8_000_000)"], 10)
+    confere(rc == 124 and 0 < len(saida) <= 256 * 1024 and time.time() - t0 < 5, f"8 MB de saída: código {rc}, {len(saida)} bytes, {time.time() - t0:.1f} s")
+    rc, saida = m.cmd([sys.executable, "-c", "import sys; sys.stderr.write('e' * 8_000_000); print('fim')"], 10)
+    confere((rc, saida) == (0, "fim\n"), "o stderr é descartado e não atrapalha")
+    c.limpar()
+
+
+def caso_9u_whatsapp_sem_tempo_pula_a_verificacao():
+    print("9u. WhatsApp: com menos de 20 s de rodada, as verificações do canal que faltam são puladas sem mudar o estado")
+    for prazo, pula in ((15, True), (45, False)):
+        c = Cenario()
+        c.agentes("luna")
+        c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"exec": {"luna": {"enabled": "enabled", "active": "inactive"}}}})
+        for _ in range(4):
+            c.rodar()
+        m = carrega_modulo(c.raiz)
+        m.PRAZO_RODADA = prazo
+        rodar_dentro(c, m)
+        ev = [e for e in m._EVENTOS if "pulei as verificações do canal" in e]
+        verificou = any("is-enabled" in x for x in c.comandos())
+        confere(verificou != pula and (len(ev) == 1) == pula, f"prazo da rodada {prazo} s: " + ("pulou, com um evento só" if pula else "controle: verificou normalmente"))
+        confere((c.painel()["agentes"][0]["estado"] == "ok") == pula, "o estado do canal " + ("não mudou" if pula else "virou canal caído"))
+        c.limpar()
+
+
+def caso_9v_cadastro_sem_lista_ou_sumido_preserva_o_estado():
+    print("9v. cadastro `{}` ou apagado depois de conhecer agentes: preserva o estado e avisa; instalação nova segue normal")
+    quebrado = {"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}, "podman": {"inspect": {"luna": "exited"}}}
+    for nome, estraga in (("{}", lambda c: c.escreve("etc/dgclaw/agentes.json", "{}")), ("arquivo apagado", lambda c: os.unlink(c.raiz + "/etc/dgclaw/agentes.json"))):
+        c = Cenario()
+        c.agentes("luna")
+        c.falso(quebrado)
+        c.rodar()
+        c.rodar()
+        confere(c.interno()["agentes"]["luna"]["estado"] == "caido", "controle: com o cadastro legível o agente está caído")
+        estraga(c)
+        c.rodar()
+        confere(c.interno()["agentes"]["luna"]["estado"] == "caido" and c.painel()["problema"] == ["não consegui ler o cadastro de agentes"], f"cadastro {nome}: o estado do agente é preservado e o problema aparece")
+        c.limpar()
+    c = Cenario()
+    c.falso({"disco": [disco(10)], "ram": ram(10)})
+    c.rodar()
+    confere(c.painel()["nivel_geral"] == "ok" and c.painel()["problema"] == [], "controle: instalação nova sem arquivo de cadastro continua tudo normal")
+    c.limpar()
+
+
+def caso_9w_marcador_de_parada_vence_por_idade():
+    print("9w. marcador de parada: container ainda ligado depois de 300 s apaga o marcador mesmo com o StartedAt igual")
+    marcador = "var/lib/dgclaw/sentinela/parados/luna"
+    ligado = {"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}, "podman": {"inspect": {"luna": "running"}, "iniciado": {"luna": "S1"}}}
+    caiu = {"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}, "podman": {"inspect": {"luna": "exited"}, "iniciado": {"luna": "S1"}}}
+    for idade, vence in ((1000, True), (30, False)):
+        c = Cenario()
+        c.agentes("luna")
+        c.escreve(marcador, "S1\n", 0o600)
+        os.utime(c.raiz + "/" + marcador, (T0 + 60 - idade, T0 + 60 - idade))
+        c.falso(ligado)
+        c.rodar()
+        confere(os.path.exists(c.raiz + "/" + marcador) != vence, f"marcador de {idade} s com o container ligado: " + ("apagado" if vence else "controle: mantido"))
+        c.falso(caiu)
+        c.rodar()
+        c.rodar()
+        confere((c.painel()["agentes"][0]["estado"] == "caido") == vence, "a queda seguinte, com o mesmo StartedAt, " + ("alarma" if vence else "controle: ainda é 'parado pelo dono'"))
+        c.limpar()
+
+
+def caso_9x_canal_whatsapp_so_muda_com_resposta_reconhecida():
+    print("9x. WhatsApp: exec que expira ou resposta desconhecida não vira 'voltou'; `disabled` de verdade continua valendo")
+    tg = Gravador()
+    for info, voltou in (({"enabled_rc": 124}, False), ({"enabled": "resposta-estranha"}, False), ({"enabled": "enabled", "active_rc": 124}, False), ({"enabled": "disabled"}, True)):
+        c = Cenario(tg=tg)
+        c.agentes("luna")
+        c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"exec": {"luna": {"enabled": "enabled", "active": "inactive"}}}})
+        for _ in range(5):
+            c.rodar()
+        confere(c.painel()["agentes"][0]["estado"] == "canal_caido", "controle: canal caído detectado")
+        c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"exec": {"luna": info}}})
+        antes = len(c.textos_tg())
+        for _ in range(5):
+            c.rodar()
+        estado = c.painel()["agentes"][0]["estado"]
+        confere((estado == "ok") == voltou and any("voltou" in t for t in c.textos_tg()[antes:]) == voltou, f"{info}: " + ("o canal voltou" if voltou else "o canal continua caído, sem aviso de volta"))
+        if not voltou:
+            confere("não consegui medir o canal do WhatsApp" in c.le("var/log/dgclaw/sentinela.log"), "o log diz que a medição falhou")
+        c.limpar()
+    tg.parar()
+
+
+def caso_9y_pulso_de_falha_preserva_query():
+    print("9y. pulso de falha: /fail entra no caminho, a query fica no lugar")
+    pu = Gravador()
+    c = Cenario(pulso=pu)
+    conf = c.le("etc/dgclaw/sentinela.conf").replace(f"PULSO_URL={pu.url}/ping", f"PULSO_URL={pu.url}/ping?rid=7#x")
+    c.escreve("etc/dgclaw/sentinela.conf", conf, 0o600)
+    c.falso({"disco": [disco(10)], "ram": ram(10)})
+    c.rodar()
+    confere(pu.pedidos[-1]["metodo"] == "GET" and pu.pedidos[-1]["caminho"] == "/ping?rid=7", "controle: normal, GET com a query")
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    c.rodar()
+    confere(pu.pedidos[-1]["metodo"] == "POST" and pu.pedidos[-1]["caminho"] == "/ping/fail?rid=7", "crítico: POST em /ping/fail?rid=7")
+    c.limpar()
+    pu.parar()
+
+
+def caso_9z_testar_pulso_so_com_servidor_ok_e_recente():
+    print("9z. testar-avisos: o pulso só é testado com o painel em ok e recente (menos de 3 min)")
+    pu = Gravador()
+    for nome, falso, passo, testa in (("tudo bem e recente", {"disco": [disco(10)], "ram": ram(10)}, 60, True),
+                                       ("servidor crítico", {"disco": [disco(95)], "ram": ram(10)}, 60, False),
+                                       ("painel velho", {"disco": [disco(10)], "ram": ram(10)}, 400, False)):
+        c = Cenario(pulso=pu)
+        c.falso(falso)
+        c.rodar()
+        antes = len(pu.pedidos)
+        r = c.rodar("testar-avisos", "--json", passo=passo)
+        t = json.loads(r.stdout)["canais"]["pulso"]
+        if testa:
+            confere(t["ok"] is True and len(pu.pedidos) == antes + 1 and pu.pedidos[-1]["metodo"] == "GET", f"{nome}: o pulso é testado")
+        else:
+            confere(t["ok"] is False and "não testei o pulso" in t["motivo"] and len(pu.pedidos) == antes, f"{nome}: o pulso não é enviado, com o motivo")
+        c.limpar()
+    pu.parar()
 
 
 def main():
