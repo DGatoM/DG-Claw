@@ -83,10 +83,33 @@ function criarSeguranca(opcoes) {
     return H.erroJson(res, 500, 'Não consegui guardar a sua escolha. Peça ao Admin para conferir o espaço em disco e as permissões de /var/lib/dgclaw/web/atualizacao.');
   }
 
+  /* Quando este painel foi usado pela primeira vez (ISO). Fica num arquivo que só o Web escreve, uma vez; a janela de
+     risco usa isto para não aparecer nas primeiras 72 h. Sem conseguir ler nem gravar, devolve null (o painel trata como novo). */
+  function instaladoEm() {
+    const arq = path.join(dir, 'instalado-em');
+    try {
+      const v = fs.readFileSync(arq, 'utf8').trim();
+      if (data(v) && !Number.isNaN(Date.parse(v))) return v;
+    } catch (e) {
+      if (e.code !== 'ENOENT') { log('aviso', `Segurança: não consegui ler ${arq} (${e.code || e.message}); trato a instalação como nova.`); return null; }
+    }
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const agoraIso = new Date(relogio()).toISOString();
+      fs.writeFileSync(arq, `${agoraIso}\n`, { flag: 'wx', mode: 0o600 });
+      return agoraIso;
+    } catch (e) {
+      if (e.code === 'EEXIST') return instaladoEm();
+      log('aviso', `Segurança: não consegui gravar ${arq} (${e.code || e.message}); trato a instalação como nova.`);
+      return null;
+    }
+  }
+
   function listar(res) {
     const l = lerEstado();
+    const instalado_em = instaladoEm();
     if (l.ausente) {
-      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
+      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [], instalado_em });
     }
     if (l.erro) { log('erro', `Segurança: ${l.erro}`); return H.erroJson(res, 500, l.erro); }
     const agora = relogio();
@@ -97,7 +120,7 @@ function criarSeguranca(opcoes) {
       return { ...b, pendente: true, adiado_ate: ate, dispensado, mostrar_modal: !ate && !dispensado };
     });
     return H.enviaJson(res, 200, {
-      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins,
+      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins, instalado_em,
     });
   }
 

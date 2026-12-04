@@ -111,7 +111,10 @@ test('nunca verificado: lista vazia com nunca_verificado', async () => {
   try {
     const r = await w.c.get('/api/v1/seguranca/boletins');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
+    const { instalado_em: instalado, ...resto } = r.json;
+    assert.deepEqual(resto, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
+    assert.ok(!Number.isNaN(Date.parse(instalado)), 'a primeira leitura grava quando o painel foi usado pela primeira vez');
+    assert.equal((await w.c.get('/api/v1/seguranca/boletins')).json.instalado_em, instalado, 'e a data não muda nas leituras seguintes');
   } finally { await w.fechar(); }
 });
 

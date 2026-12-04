@@ -7,6 +7,19 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no aviso de segurança: instalação nova não recebe mais a janela de risco.** Quem abria o painel pela primeira vez via
+"Seu ambiente está em risco" por causa de falhas em pacotes do próprio DG Claw (`cross-spawn` e `ws`), que a pessoa não consegue
+corrigir sozinha. Agora a janela não abre sozinha nas primeiras 72 horas de uso (o selo discreto continua), e falha em pacote
+do próprio DG Claw nunca abre a janela nem oferece "Tirar do ar": ela fica no selo e na tela Segurança, e some com a
+atualização normal. Os pacotes também foram atualizados: `cross-spawn` 7.1.2 e `ws` 8.23.1 (canal do WhatsApp), mais o
+`eslint` das verificações de código. A rota `GET /api/v1/seguranca/boletins` passa a devolver `instalado_em`.
+
+### Como atualizar (aviso de segurança)
+
+O `dgclaw atualizar` padrão já traz as versões corrigidas dos pacotes. Depois dele, a ronda de segurança seguinte (ou
+`sudo systemctl start dgclaw-ronda.service`, se o seu servidor tiver essa unidade) confere os pacotes de novo e o aviso some.
+Nada do que você configurou é alterado.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

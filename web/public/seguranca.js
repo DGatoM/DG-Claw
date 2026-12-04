@@ -106,6 +106,11 @@
       '<p class="rp-msg" role="status" hidden></p></article>';
   }
 
+  /* Falha numa dependência do próprio DG Claw não é motivo para tirar o sistema do ar: o botão só vale para o resto. */
+  function botaoTirarDoAr(a) {
+    return R.ehDoProprioDgclaw(a) ? '' : '<button type="button" class="rp-btn rp-perigo" data-rp="tirar-do-ar">Tirar do ar</button>';
+  }
+
   function cardAcaoHtml(a, agora) {
     const aberto = a.estado === 'aberto';
     const pode = R.podeAplicar(a);
@@ -115,17 +120,17 @@
     } else if (R.podePedirAoAdmin(a)) {
       corpo = '<p class="rp-aviso">' + esc(TEXTO_PEDIR_ADMIN) + '</p>' +
         '<div class="rp-acoes">' +
-        '<button type="button" class="rp-btn rp-pri" data-rp="pedir-admin">Pedir ao Admin</button>' +
-        '<button type="button" class="rp-btn rp-perigo" data-rp="tirar-do-ar">Tirar do ar</button></div>';
+        '<button type="button" class="rp-btn rp-pri" data-rp="pedir-admin">Pedir ao Admin</button>' + botaoTirarDoAr(a) + '</div>';
     } else {
       const paliativo = !!(a.correcao && a.correcao.paliativo);
       const aviso = paliativo ? 'Esta é uma proteção provisória, enquanto a correção oficial não sai.' + (a.paliativo && a.paliativo.efeito ? ' ' + a.paliativo.efeito : '') + ' Não pede reinício e dá para desfazer depois.'
-        : pode ? R.avisoReinicio(a) : 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.';
+        : pode ? R.avisoReinicio(a) : (R.ehDoProprioDgclaw(a)
+          ? 'A correção chega na próxima atualização do DG Claw. Nada pede para tirar o sistema do ar por causa disto.'
+          : 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.');
       corpo = '<p class="rp-aviso">' + esc(aviso) + '</p>' +
         '<div class="rp-acoes">' +
         '<button type="button" class="rp-btn rp-pri" data-rp="aplicar"' + (pode ? '' : ' disabled') + '>' + (paliativo ? 'Aplicar proteção provisória' : 'Aplicar correção') + '</button>' +
-        '<button type="button" class="rp-btn" data-rp="agendar-abre"' + (pode && aberto ? '' : ' disabled') + '>Agendar</button>' +
-        '<button type="button" class="rp-btn rp-perigo" data-rp="tirar-do-ar">Tirar do ar</button></div>' +
+        '<button type="button" class="rp-btn" data-rp="agendar-abre"' + (pode && aberto ? '' : ' disabled') + '>Agendar</button>' + botaoTirarDoAr(a) + '</div>' +
         '<div class="rp-agenda" hidden><label>Aplicar em<input type="datetime-local" class="rp-quando"></label>' +
         '<button type="button" class="rp-btn rp-pri" data-rp="agendar">Confirmar agendamento</button></div>';
     }
