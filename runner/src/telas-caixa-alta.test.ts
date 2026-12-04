@@ -17,10 +17,21 @@ test("Claude com o marcador na primeira linha da tela e sem borda de cima: caixa
   assert.equal(caixaAltaSemDialogo(tela("claude-marcador-linha0")), true);
 });
 
-test("Codex com a caixa mais alta que a tela e sem rodapé: caixa alta sem diálogo", () => {
+// O texto do pedido retido que a caixa do Codex mostra (a janela do fim dele), com um começo que a tela não mostra.
+const retidoDoCodex = (t: string) => "começo que a tela não mostra\n" + t.split("\n").map((l, k) => (k === 0 ? l : l)).join("\n").replace(/^[\s│┃|]*[❯›]/m, "").replace(/\s+$/, "");
+
+test("Codex com a caixa mais alta que a tela e sem rodapé: só vale se a região mostrar o fim do texto de um pedido retido", () => {
   const t = tela("codex-alto");
   assert.equal(caixaIdentificada(t), false);
-  assert.equal(caixaAltaSemDialogo(t), true);
+  assert.equal(caixaAltaSemDialogo(t, [retidoDoCodex(t)]), true);
+  assert.equal(caixaAltaSemDialogo(t), false, "sem pedido retido, sem rodapé não vale");
+  assert.equal(caixaAltaSemDialogo(t, ["um texto qualquer que não é o da tela"]), false);
+});
+
+test("menu de tela cheia sem rodapé, com o marcador no topo, não é caixa alta mesmo com pedido retido", () => {
+  const menu = ["› 1. Primeira opção do menu", ...Array.from({ length: 36 }, (_, k) => `  ${k + 2}. Opção número ${k + 2}`)].join("\n");
+  assert.equal(caixaAltaSemDialogo(menu, ["texto do pedido retido que não está no menu"]), false);
+  assert.equal(caixaAltaSemDialogo(menu), false);
 });
 
 test("diálogo de permissão, menu e tela comum nunca são caixa alta", () => {

@@ -100,7 +100,8 @@ test('destravar: runner que recusa (409) volta com motivo e o que fazer; runner 
     const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
     assert.equal(r.status, 409);
     assert.equal(r.json.codigo, 'DIALOGO_ABERTO');
-    assert.match(r.json.erro, /diálogo aberto/);
+    assert.match(r.json.erro, /diálogo ou pergunta aberto/);
+    assert.doesNotMatch(r.json.erro, /responder o diálogo\./, 'a mensagem é do Web, não o texto que o runner mandou');
     assert.match(r.json.erro, /continuam guardados/);
   } finally { await s.fechar(); }
   const antigo = await cenario({ status: 'idle', semRotaDestravar: true });
@@ -144,4 +145,43 @@ test('colaborador: o stream não leva retidos nem digitacao_suspensa (trazem o t
     assert.match(doColab, /event: atividade/, 'o colaborador recebe a atividade');
     assert.doesNotMatch(doColab, /retidos|digitacao_suspensa|aaaa0009/);
   } finally { await s.fechar(); }
+});
+
+test('destravar: código desconhecido, formato errado de sucesso ou texto do runner nunca viram "nada foi feito" nem vazam para a tela', async () => {
+  const casos = [
+    { status: 409, corpo: { success: false, error: 'TEXTO-LIVRE-DO-RUNNER', code: 'CODIGO_QUE_NAO_CONHECO' } },
+    { status: 200, corpo: { success: true, data: { destravado: false } } },
+    { status: 500, corpo: 'pagina de erro' },
+  ];
+  for (const respostaDestravar of casos) {
+    const s = await cenario({ status: 'idle', respostaDestravar });
+    try {
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+      assert.equal(r.status, 504, r.texto);
+      assert.equal(r.json.codigo, 'INCERTO');
+      assert.match(r.json.erro, /Não sei se/);
+      assert.doesNotMatch(r.json.erro, /Nada foi feito|TEXTO-LIVRE-DO-RUNNER/);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('destravar: a fila que o runner não conseguiu gravar volta com o motivo em português e o código', async () => {
+  const s = await cenario({ status: 'idle', respostaDestravar: { status: 503, corpo: { success: false, error: 'x', code: 'FILA_NAO_GRAVADA' } } });
+  try {
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    assert.equal(r.status, 502, r.texto);
+    assert.equal(r.json.codigo, 'FILA_NAO_GRAVADA');
+    assert.match(r.json.erro, /Os pedidos continuam guardados/);
+  } finally { await s.fechar(); }
+});
+
+test('destravar: runner fora do ar antes do envio é 503 RUNNER_FORA; conexão que cai depois do envio é "não sei se foi feito"', async () => {
+  const s = await cenario({ status: 'idle' });
+  try {
+    await s.runner.fechar();
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    assert.ok(r.status === 503 || r.status === 504, r.texto);
+    if (r.status === 503) assert.match(r.json.erro, /Nada foi feito/);
+    else assert.match(r.json.erro, /Não sei se/);
+  } finally { await s.t.fechar(); }
 });
