@@ -1,8 +1,9 @@
 'use strict';
-// Server-Sent Events: stream da conversa de um agente (eventos ola, msgs, atividade).
+// Server-Sent Events: stream da conversa de um agente (eventos ola, msgs, atividade, pulso).
 
 const TICK_MS = 700;
 const PING_MS = 15000;
+const PULSO_MS = 15000;
 const DURACAO_MS = 50 * 60 * 1000;
 
 function sse(res, evento, dados, id) {
@@ -18,7 +19,12 @@ function chaveAtividade(a) {
   const fila = Array.isArray(a.na_fila) ? a.na_fila.map((x) => x.msg || x.em).join(',') : '';
   // Pedidos retidos e digitação parada também: a tela do dono mostra o "Destravar" nos outros aparelhos abertos.
   const retidos = Array.isArray(a.retidos) ? a.retidos.map((x) => `${x.id}:${x.chegou}`).join(',') : '';
-  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : ''].join('|');
+  // na_fila_parcial (a lista está completa?) também muda o que a tela pode concluir.
+  // Motivo e vida (situação, causa, título) também: trocar de "caiu" para "congelou" tem que chegar à tela.
+  // Os segundos que faltam (proxima_em) ficam de fora de propósito: a tela os refaz sozinha, sem um evento por segundo. Entram a
+  // tentativa e o prazo ABSOLUTO (proxima_em_ms): ficam estáveis entre tiques e mudam quando o runner reagenda.
+  const v = a.vida && typeof a.vida === 'object' ? [a.vida.situacao, a.vida.causa, a.vida.titulo, a.vida.tentativa, a.vida.proxima_em_ms].join('~') : '';
+  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : '', a.motivo || '', v, a.na_fila_parcial ? 'p' : ''].join('|');
 }
 
 /**
@@ -28,7 +34,7 @@ function chaveAtividade(a) {
  * Cada conexão tem o seu relógio; o custo de cada tique é um stat do arquivo e um
  * cache de 2 s do runner, então não precisa de vigia compartilhado.
  */
-function abrirStream({ req, res, agente, since, fontes, log, tickMs, valeAinda, travadoAgora }) {
+function abrirStream({ req, res, agente, since, fontes, log, tickMs, pulsoMs, pingMs, valeAinda, travadoAgora }) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -45,6 +51,7 @@ function abrirStream({ req, res, agente, since, fontes, log, tickMs, valeAinda, 
   let versaoFoco = null;
   let erroFoco = null;
   let ultimoEnvio = Date.now();
+  let ultimoPulso = Date.now();
   let ocupado = false;
   let fechado = false;
   const fim = Date.now() + DURACAO_MS;
@@ -124,9 +131,14 @@ function abrirStream({ req, res, agente, since, fontes, log, tickMs, valeAinda, 
           }
         }
       }
-      if (Date.now() - ultimoEnvio >= PING_MS) {
+      if (Date.now() - ultimoEnvio >= (pingMs || PING_MS)) {
         res.write(': ping\n\n');
         ultimoEnvio = Date.now();
+      }
+      // O pulso é um evento de verdade (o `: ping` é comentário e o navegador não o vê): a tela religa sem ele.
+      if (Date.now() - ultimoPulso >= (pulsoMs || PULSO_MS)) {
+        sse(res, 'pulso', { agora: Date.now() / 1000 });
+        ultimoPulso = Date.now();
       }
       if (Date.now() >= fim) encerra();
     } catch (e) {
@@ -141,7 +153,8 @@ function abrirStream({ req, res, agente, since, fontes, log, tickMs, valeAinda, 
   res.on('close', encerra);
   res.on('error', encerra);
 
-  sse(res, 'ola', { agora: Date.now() / 1000, agente: agente.slug, versao_js: fontes.versaoJs() });
+  // `pulso: true` anuncia que este servidor manda o evento pulso: a tela só arma o relógio de 40 s com esse aviso.
+  sse(res, 'ola', { agora: Date.now() / 1000, agente: agente.slug, versao_js: fontes.versaoJs(), pulso: true });
   tique(true);
   return encerra;
 }

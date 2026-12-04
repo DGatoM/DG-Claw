@@ -38,7 +38,7 @@ function criarRunner({ log, timeoutMs }) {
     const op = opcoes || {};
     return new Promise((resolve) => {
       const t = lerToken(agente);
-      if (t.erro) { log('erro', t.erro); resolve({ ok: false, erro: t.erro, antesDoEnvio: true }); return; }
+      if (t.erro) { log('erro', t.erro); resolve({ ok: false, erro: t.erro, antesDoEnvio: true, local: 'credencial' }); return; }
       let url;
       try { url = new URL(agente.runner + caminho); } catch (e) {
         resolve({ ok: false, erro: `A URL do runner de ${agente.nome} (${agente.runner}) é inválida.`, antesDoEnvio: true });
@@ -136,7 +136,23 @@ function criarRunner({ log, timeoutMs }) {
     async input(agente, corpo) {
       const r = await chamar(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/input`, corpo);
       if (!r.ok && r.erro) return r;
-      if (!r.ok) return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: r.corpo && typeof r.corpo.code === 'string' ? r.corpo.code : undefined };
+      // `recusa`: LISTA FECHADA do que prova que o pedido não entrou na fila. O runner mesmo respondeu (JSON { success:false, error })
+      // com 400, 401, 403, 404, 409, 413 ou 429, ou com um destes pares (status, code), todos antes de gravar o pedido:
+      // 500 NAO_ACORDOU, 507 FILA_NAO_GRAVADA, 503 FILA_NAO_GRAVADA (nada foi escrito no terminal) e 503 SEM_CAPACIDADE (recusa antes de aceitar).
+      // O resto (ERRO_INTERNO, código desconhecido, 5xx sem código, um 504 de intermediário) pode ter acontecido depois de gravar.
+      if (!r.ok) {
+        const c = r.corpo;
+        const dele = !!c && typeof c === 'object' && c.success === false && typeof c.error === 'string';
+        const par = `${r.status} ${c && c.code}`;
+        const recusa = dele && ([400, 401, 403, 404, 409, 413, 429].includes(r.status) || ['500 NAO_ACORDOU', '507 FILA_NAO_GRAVADA', '503 FILA_NAO_GRAVADA', '503 SEM_CAPACIDADE'].includes(par));
+        return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: c && typeof c.code === 'string' ? c.code : undefined, recusa };
+      }
+      // 2xx só vale com o recibo do runner ({ success:true, data:{ enfileirado:true } ou { enviado:true } }; o 202 de entrega incerta é um recibo que diz que não sabe). HTML de manutenção ou corpo vazio não prova que o pedido entrou na fila:
+      // fica incerto (sem `recusa`, e quem chama guarda a chave).
+      const rec = r.corpo && typeof r.corpo === 'object' && r.corpo.data && typeof r.corpo.data === 'object' ? r.corpo.data : null;
+      if (!r.corpo || typeof r.corpo !== 'object' || r.corpo.success !== true || !rec || !(rec.enfileirado === true || rec.enviado === true || rec.entregaIncerta === true)) {
+        return { ok: false, status: r.status, erro: `O runner de ${agente.nome} respondeu HTTP ${r.status} sem o recibo esperado.`, recusa: false };
+      }
       const dados = r.corpo && r.corpo.data;
       // 202 com entregaIncerta: o texto PODE ter sido digitado e o runner não sabe se o agente o recebeu. Não é "enfileirado".
       const incerta = r.status === 202 && !!dados && dados.entregaIncerta === true;

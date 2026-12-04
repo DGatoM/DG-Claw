@@ -1,0 +1,29 @@
+/* Estados da faixa da conversa (#atividade) e o botão "Reiniciar o agente". Só tokens do design system.
+   A faixa fica numa linha em tela larga e quebra em duas no celular, sem rolagem horizontal. */
+#atividade.atv-erro .atv-pts i{animation:none;opacity:1;background:var(--cor-perigo)}
+#atividade.atv-erro .atv-txt{background:none;animation:none;color:var(--cor-perigo)}
+#atividade.atv-alerta .atv-txt,#atividade.atv-erro .atv-txt,#atividade.atv-cinza .atv-txt{white-space:normal;overflow:visible}
+#atividade[data-situacao]{flex-wrap:wrap}
+#atividade .atv-reiniciar-caixa{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#atividade .atv-reiniciar-caixa[hidden],#atividade .atv-confirma[hidden],#atividade .atv-resultado[hidden],#atividade .atv-reiniciar[hidden]{display:none}
+#atividade .atv-confirma{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#atividade .atv-confirma-txt,#atividade .atv-resultado{font-size:13px;font-weight:600;color:var(--cor-texto);min-width:0;overflow-wrap:anywhere}
+#atividade .atv-reiniciar{display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;padding:0 14px;
+  border:1px solid var(--botao-borda);border-radius:16px;background:var(--botao-fundo);color:var(--botao-texto);
+  font-size:13px;font-weight:700;cursor:pointer}
+#atividade .atv-reiniciar.atv-nao{background:var(--botao2-fundo);color:var(--botao2-texto);border-color:var(--botao2-borda)}
+#atividade .atv-reiniciar:focus-visible{outline:2px solid var(--cor-foco);outline-offset:2px}
+#atividade .atv-reiniciar:disabled{opacity:.55;cursor:default}
+/* Cores próprias dos estados novos (data-situacao é posto pelo conversa.js): seguem o tema claro e o escuro. */
+#atividade[data-situacao]{background:var(--cor-superficie);border-top:1px solid var(--cor-borda)}
+#atividade[data-situacao].atv-alerta{background:var(--cor-aviso-fundo);border-top-color:var(--cor-aviso-borda)}
+#atividade[data-situacao].atv-erro{background:var(--cor-perigo-fundo);border-top-color:var(--cor-perigo-borda)}
+#atividade[data-situacao].atv-alerta .atv-txt{color:var(--cor-aviso)}
+#atividade[data-situacao].atv-cinza .atv-txt{color:var(--cor-texto-2)}
+#atividade[data-situacao] .atv-pts i{background:var(--cor-texto-2)}
+#atividade[data-situacao].atv-alerta .atv-pts i{background:var(--cor-aviso)}
+#atividade[data-situacao].atv-erro .atv-pts i{background:var(--cor-perigo)}
+/* Região de leitor de tela da faixa: só a situação, sem a contagem. Fora da vista, dentro da árvore de acessibilidade. */
+#atividade .atv-aviso{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+#atividade .atv-dispensa{display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;margin-left:8px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:18px;line-height:1;cursor:pointer}
+#atividade .atv-dispensa[hidden]{display:none}
