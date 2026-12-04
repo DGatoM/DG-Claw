@@ -248,3 +248,22 @@ test('script: ZAPI_PROVEDOR invalido e erro claro em enviar, grupos e status, se
   }
   c.limpar();
 });
+
+test('ambiente: ZAPI_OMNI_SECRET sem ZAPI_PROVEDOR escolhe a Omni e aceita os nomes ZAPI_OMNI_CHANNEL_*', async () => {
+  const { provedorDoAmbiente } = await import('../enviar-zapi.mjs');
+  assert.equal(provedorDoAmbiente({}), 'classica');
+  assert.equal(provedorDoAmbiente({ ZAPI_PROVEDOR: ' ' }), 'classica');
+  assert.equal(provedorDoAmbiente({ ZAPI_OMNI_SECRET: 'teste-omni-1' }), 'omni');
+  assert.equal(provedorDoAmbiente({ ZAPI_PROVEDOR: 'classica', ZAPI_OMNI_SECRET: 'teste-omni-1' }), 'classica');
+});
+
+test('script: instalacao com os nomes antigos da personalizacao (ZAPI_OMNI_CHANNEL_*) envia pela Omni sem ZAPI_PROVEDOR', async () => {
+  const c = casa();
+  const g = fetchGravando();
+  const env = { ZAPI_OMNI_CHANNEL_ID: 'CANAL77', ZAPI_OMNI_CHANNEL_TOKEN: 'TOK88', ZAPI_OMNI_SECRET: 'teste-omni-999' };
+  const r = await executar(['enviar', '--para', NUM, '--texto', 'Oi, tudo bem?'], base(c, env, g.fetchImpl));
+  assert.equal(r.codigoSaida, 0, JSON.stringify(r.resposta));
+  assert.equal(g.chamadas[0].url, 'https://zapi.omni.z-api.io/instances/CANAL77/token/TOK88/send-text');
+  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
+  c.limpar();
+});

@@ -25,11 +25,32 @@ import { idDeGrupoValido, lerGruposLiberados, motivoGrupoInvalido } from './lib/
 import { motivoNumeroInvalido, normalizar } from './lib/numeros.mjs';
 import { falha, motivoErro } from './lib/util.mjs';
 
-/** Monta o adaptador conforme ZAPI_PROVEDOR (ausente ou vazio = classica). Lanca erro em portugues, sem chave. */
+/**
+ * Qual provedor vale: ZAPI_PROVEDOR quando preenchido; sem ele, a presenca de ZAPI_OMNI_SECRET indica a Omni
+ * (assim continuam funcionando as instalacoes que ja usavam a Omni por personalizacao local, sem ZAPI_PROVEDOR);
+ * sem nenhum dos dois, a classica.
+ */
+export function provedorDoAmbiente(env) {
+  const pedido = (env.ZAPI_PROVEDOR || '').trim();
+  if (pedido) return pedido;
+  return (env.ZAPI_OMNI_SECRET || '').trim() ? 'omni' : 'classica';
+}
+
+/**
+ * Monta o adaptador conforme o provedor. Lanca erro em portugues, sem chave.
+ * Na Omni tambem valem os nomes ZAPI_OMNI_CHANNEL_ID e ZAPI_OMNI_CHANNEL_TOKEN (usados por personalizacoes
+ * locais anteriores a esta versao) quando ZAPI_INSTANCE e ZAPI_TOKEN nao existem.
+ */
 function adaptadorDoAmbiente(env, fetchImpl) {
-  const provedor = (env.ZAPI_PROVEDOR || '').trim() || 'classica';
+  const provedor = provedorDoAmbiente(env);
+  const omni = provedor === 'omni';
   return criarAdaptadorZapi({
-    provedor, instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, omniSecret: env.ZAPI_OMNI_SECRET, fetchImpl,
+    provedor,
+    instancia: env.ZAPI_INSTANCE || (omni ? env.ZAPI_OMNI_CHANNEL_ID : undefined),
+    token: env.ZAPI_TOKEN || (omni ? env.ZAPI_OMNI_CHANNEL_TOKEN : undefined),
+    clientToken: env.ZAPI_CLIENT_TOKEN,
+    omniSecret: env.ZAPI_OMNI_SECRET,
+    fetchImpl,
   });
 }
 
@@ -88,7 +109,7 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
     const resposta = { ok: true, parado: !!p, motivo: p, pendente: envio.pendente() };
     // So na Omni o status tambem pergunta a conexao do numero: na classica a saida continua exatamente a de sempre.
     // Falha aqui nao derruba o comando (a trava local continua valendo); o motivo vai no campo conexao.
-    if ((env.ZAPI_PROVEDOR || '').trim() === 'omni') {
+    if (provedorDoAmbiente(env) === 'omni') {
       try {
         resposta.conexao = { ok: true, ...(await adaptadorDoAmbiente(env, fetchImpl).status()) };
       } catch (e) {

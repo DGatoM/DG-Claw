@@ -360,9 +360,13 @@ delas por `***`). Resposta sem id de mensagem conta como falha: não dá para sa
 Contas novas da Z-API caem na Z-API Omni; nela o Client-Token não existe e no lugar entra a Chave de API do
 workspace. Para usar a Omni, guarde no cofre do agente `ZAPI_PROVEDOR` com o valor `omni`, mais `ZAPI_INSTANCE`,
 `ZAPI_TOKEN` e `ZAPI_OMNI_SECRET` (a Chave de API fica no painel da Omni, em Administração > Segurança >
-Credenciais da API). `ZAPI_CLIENT_TOKEN` não é exigido nem enviado. Sem `ZAPI_PROVEDOR` o agente continua na Z-API
-clássica, exatamente como antes; um valor que não seja `classica` nem `omni` é recusado com o código
-`PROVEDOR_INVALIDO`.
+Credenciais da API). `ZAPI_CLIENT_TOKEN` não é exigido nem enviado. Sem `ZAPI_PROVEDOR` e sem `ZAPI_OMNI_SECRET`
+o agente continua na Z-API clássica, exatamente como antes; um valor que não seja `classica` nem `omni` é recusado
+com o código `PROVEDOR_INVALIDO`.
+
+Instalações que já usavam a Omni por personalização local continuam funcionando depois de atualizar: sem
+`ZAPI_PROVEDOR`, a presença de `ZAPI_OMNI_SECRET` escolhe a Omni, e os nomes `ZAPI_OMNI_CHANNEL_ID` e
+`ZAPI_OMNI_CHANNEL_TOKEN` valem no lugar de `ZAPI_INSTANCE` e `ZAPI_TOKEN`.
 
 - O envio usa o mesmo caminho (`/instances/{instância}/token/{token}/send-text`), pela base
   `zapi.omni.z-api.io`, com o cabeçalho `Authorization: Bearer <ZAPI_OMNI_SECRET>`. A lista de grupos também.
