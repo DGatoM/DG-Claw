@@ -70,7 +70,7 @@ function normaliza(j) {
       em: dataIso(objeto(a).em), tipo: texto(objeto(a).tipo, 40), descricao: texto(objeto(a).descricao, 300), liberou_mb: numero(objeto(a).liberou_mb),
     })),
     canais: {
-      telegram: canais.telegram === true, email: canais.email === true, pulso: canais.pulso === true, admin: canais.admin === true,
+      telegram: canais.telegram === true, email: canais.email === true, pulso: canais.pulso === true,
       ultimo_envio_ok: dataIso(canais.ultimo_envio_ok),
       ultima_falha: canais.ultima_falha == null ? null : texto(typeof canais.ultima_falha === 'string' ? canais.ultima_falha : JSON.stringify(canais.ultima_falha), 300),
     },

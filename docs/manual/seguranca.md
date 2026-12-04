@@ -150,7 +150,7 @@ quando não é. Mais em [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md).
 antes de alguma coisa parar. Disco cheio derruba tudo, e foi o que motivou a sentinela. Ela aparece no cartão **Saúde do
 servidor** da tela Segurança e numa faixa no alto das telas quando a coisa fica séria.
 
-**O que ela faz sozinha.** Limpa só o que o catálogo fechado permite (logs antigos, caches, imagens soltas), guarda uma
+**O que ela faz sozinha.** Limpa só o que o catálogo fechado permite (registros antigos do journal, caches dos agentes, imagens soltas), guarda uma
 reserva de disco que libera sozinha no último momento e, se a memória acaba, fecha o navegador do agente que mais gasta
 e o religa sozinho quando a memória normaliza. Ela nunca reinicia agente nem serviço: ela avisa e diz o comando.
 O agente que você mesmo parou com `dgclaw agente parar` aparece como parado e não dispara alarme.

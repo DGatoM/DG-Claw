@@ -104,17 +104,17 @@
     c = c || {};
     const linha = (nome, ligado) => '<li><span class="sd-tag ' + (ligado ? 'sd-n-ok' : 'sd-n-sem') + '">' + (ligado ? 'Ligado' : 'Não configurado') + '</span> <b>' + nome + '</b>' +
       (ligado ? '' : '<p class="sd-fraco">Não configurado: peça ao Admin para configurar.</p>') + '</li>';
-    return '<ul class="sd-lista">' + linha('Telegram', c.telegram === true) + linha('E-mail', c.email === true) + linha('Pulso externo', c.pulso === true) + linha('Recado ao Admin', c.admin === true) + '</ul>' +
+    return '<ul class="sd-lista">' + linha('Telegram', c.telegram === true) + linha('E-mail', c.email === true) + linha('Pulso externo', c.pulso === true) + '</ul>' +
       (c.ultimo_envio_ok ? '<p class="sd-fraco">Último aviso entregue ' + esc(haQuanto(c.ultimo_envio_ok, agora)) + '.</p>' : '<p class="sd-fraco">Nenhum aviso entregue ainda.</p>') +
       (c.ultima_falha ? '<p class="sd-alerta">Última falha de envio: ' + esc(c.ultima_falha) + '</p>' : '');
   }
 
-  /* O que o motor devolveu no teste: { ok, canais: { telegram|email|pulso|admin: { configurado, ok, motivo } } }.
+  /* O que o motor devolveu no teste: { ok, canais: { telegram|email|pulso: { configurado, ok, motivo } } }.
      ok null = canal não configurado. Formato fora disso aparece cru, como último recurso. */
   function resultadoTesteHtml(resp) {
     const r = resp && resp.resultado;
     const canais = r && r.canais && typeof r.canais === 'object' && !Array.isArray(r.canais) ? r.canais : null;
-    const nomes = { telegram: 'Telegram', email: 'E-mail', pulso: 'Pulso externo', admin: 'Recado ao Admin' };
+    const nomes = { telegram: 'Telegram', email: 'E-mail', pulso: 'Pulso externo' };
     const chaves = canais ? Object.keys(canais) : [];
     if (!chaves.length || !chaves.every(k => canais[k] && typeof canais[k] === 'object')) {
       return '<p class="sd-fraco">Resposta da sentinela:</p><pre class="sd-pre">' + esc(JSON.stringify(r, null, 2).slice(0, 1500)) + '</pre>';
@@ -196,7 +196,7 @@
       como: 'Só entram aqui ações de uma lista fechada e segura (logs antigos, cache de instalador, imagens soltas, arquivos temporários velhos, cache dos navegadores dos agentes). Cada uma mostra quanto liberou.',
       porque: 'Nada muda no seu servidor sem aparecer aqui. Você vê o que foi feito e quanto adiantou.' },
     { alvo: '#sdCanais', titulo: 'Onde os avisos chegam',
-      oque: 'Os canais pelos quais a sentinela avisa: Telegram, e-mail, pulso externo e recado ao Admin. O painel e o celular avisam sempre.',
+      oque: 'Os canais pelos quais a sentinela avisa: Telegram, e-mail e pulso externo. O painel e o celular avisam sempre.',
       como: 'Cada canal aparece como Ligado ou Não configurado. A sentinela não mostra endereço, senha nem token, só se o canal está configurado. Quem configura é você, no terminal do servidor, com sudo dgclaw sentinela configurar --perguntar; o Admin explica o passo a passo.',
       porque: 'Um alarme que só toca no painel não acorda ninguém de madrugada. O Telegram e o pulso externo avisam mesmo com o servidor travado.' },
     { alvo: '#sdTestar', titulo: 'Testar avisos',

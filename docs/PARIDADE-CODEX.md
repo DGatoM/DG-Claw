@@ -99,7 +99,6 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Cofre na conversa | bloco `dgcofre` | funciona | `templates/AGENTS.md.tmpl:179` | nada | 0 |
 | Cards em outro provedor | `bin/dgclaw-card` | funciona | `bin/dgclaw-card:178,192-216` | nada | 0 |
 | Lembretes | agendador do Web + `/input` | funciona | `web/lib/lembretes.js:207` | nada | 0 |
-| Sentinela do servidor (recado ao Admin) | `POST /api/agents/admin/input` com `injectWhenIdle` e Bearer do runner | funciona (independe do motor) | `seguranca/sentinela/sentinela.py` (`avisa_admin`); rota, campo e autenticação em `runner/src/servidor.ts` e `runner/src/autenticacao.ts`, iguais para Claude e Codex | nada | 0 |
 | Pokes e heartbeat | `inject.py` em modo bunker | funciona | `scripts/_lib/inject.py:442-474,552`; `poke_ledger.py` não depende do motor | nada | 0 |
 | Crons headless (reflexão headless, post, comentários, poderes) | `claude --print` | não funciona | `reflection.sh:303-313`, `scripts/cron/dgclaw-post.sh:105`, `dgclaw-comentarios.sh:101` | um `motor-headless` que escolhe `claude -p` ou `codex exec ... </dev/null` | 0,5 |
 | Busca do eco do passado (`memory_search.py`, Haiku sem ferramentas e sem MCP) | `claude --print --model haiku` | não funciona | `scripts/memory_index/memory_search.py` (`call_haiku`) | usar o mesmo `motor-headless` dos crons; até lá a busca com Codex cai no termo exato do índice | 0,25 |

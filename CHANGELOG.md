@@ -10,8 +10,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
 memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
 no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no
-celular), e o Admin recebe um recado para conversar com você. Sozinha, ela limpa só o que um catálogo fechado permite (logs
-antigos, caches e imagens soltas), guarda uma reserva de disco que libera no último momento e, com a memória no limite, fecha
+celular). Sozinha, ela limpa só o que um catálogo fechado permite (registros
+antigos do journal, caches dos agentes e imagens soltas; nunca `/tmp`, `/var/tmp` nem `/var/log`), guarda uma reserva de disco que libera no último momento e, com a memória no limite, fecha
 só o navegador do agente que mais gasta, e o religa sozinho quando a memória normaliza. O agente que você parou com
 `dgclaw agente parar` aparece como parado e não gera alarme; se ele voltar por outro caminho e cair de novo o alarme volta. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
 último na fila de quem o sistema fecha quando falta memória, e o diário do sistema ganha um teto de 1 GB. O passo a passo,

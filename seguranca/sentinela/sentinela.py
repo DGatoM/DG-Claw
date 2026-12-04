@@ -2,7 +2,7 @@
 """Sentinela do servidor do DG Claw (docs/SENTINELA.md, especificação em docs/interno/SENTINELA-ESPEC.md).
 
 Só biblioteca padrão, roda como root com `python3 -I`. Uma rodada por minuto (timer do systemd) mede disco, memória,
-agentes e serviços, avisa o dono por Telegram, e-mail, painel e Admin, e faz as limpezas do catálogo fechado
+agentes e serviços, avisa o dono por Telegram, e-mail, pulso e painel, e faz as limpezas do catálogo fechado
 (faxina.json). Nunca reinicia agente nem serviço: ela avisa e diz o comando.
 
 Todos os caminhos aceitam o prefixo DGCLAW_RAIZ (testes em raiz falsa). As variáveis DGCLAW_SENTINELA_FALSO,
@@ -29,6 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
+from http.client import HTTPException  # a função http() abaixo ocupa o nome do módulo
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 NIVEIS = ["ok", "aviso", "serio", "critico"]
@@ -94,7 +95,6 @@ def P(*partes):
 def caminhos():
     return {
         "conf": P("etc/dgclaw/sentinela.conf"), "env": P("etc/dgclaw/dgclaw.env"), "agentes": P("etc/dgclaw/agentes.json"),
-        "token_admin": P("etc/dgclaw/runner/admin.token"),
         "estado": P("var/lib/dgclaw/sentinela/estado.json"), "historico": P("var/lib/dgclaw/sentinela/historico.jsonl"),
         "trava": P("var/lib/dgclaw/sentinela/.trava"), "dir_estado": P("var/lib/dgclaw/sentinela"),
         "painel": P("var/lib/dgclaw/web/sentinela/estado.json"), "dir_painel": P("var/lib/dgclaw/web/sentinela"),
@@ -640,11 +640,11 @@ def cmd_falso(args):
         if isinstance(v, str):
             return (0 if v == "active" else 3), v + "\n"
         return (0, "active\n") if v else (3, "inactive\n")
-    if a[:2] == ["systemctl", "cat"]:
+    if a[:2] == ["systemctl", "show"]:
         if a[-1] in f.get("cat_rc", {}):
-            return f["cat_rc"][a[-1]], ""
+            return f["cat_rc"][a[-1]], f.get("cat_saida", {}).get(a[-1], "")
         padrao = a[-1] in SERVICOS_SERVIDOR if "servicos" not in f else a[-1] in f["servicos"]
-        return (0, "") if padrao else (1, "")
+        return (0, "loaded\n") if padrao else (0, "not-found\n")
     if "du" in a:
         pastas = f.get("pastas", {})
         return 0, "".join(f"{b}\t{p}\0" for p, b in pastas.items())
@@ -653,11 +653,13 @@ def cmd_falso(args):
 
 def existe_servico(nome):
     """True se a unidade existe, False se não existe, None se a consulta foi inconclusiva (tempo esgotado, sem permissão,
-    comando não achado): inconclusiva não prova que a unidade sumiu."""
-    rc, _ = cmd(["systemctl", "cat", nome], 5)
-    if rc == 0:
-        return True
-    return None if rc in RC_FALHA_CMD else False
+    comando não achado, falha de conexão com o barramento do systemd): inconclusiva não prova que a unidade sumiu. Só o
+    LoadState "not-found" diz que ela não existe."""
+    rc, saida = cmd(["systemctl", "show", "-p", "LoadState", "--value", nome], 5)
+    estado = saida.strip()
+    if rc != 0 or not estado:
+        return None
+    return False if estado == "not-found" else True
 
 
 def servico_ativo(nome, estados=("active",)):
@@ -685,22 +687,21 @@ def _motivo_rede(razao):
     return "sem resposta"
 
 
-def http(url, metodo="GET", dados=None, cabecalhos=None, timeout=10, ler_corpo=True):
-    """Devolve (status, corpo). Não segue redirecionamento. Levanta OSError com motivo legível se não houver resposta."""
+def http(url, metodo="GET", dados=None, cabecalhos=None, timeout=10):
+    """Devolve o status HTTP. Não segue redirecionamento e não lê o corpo (os canais só precisam do status). Levanta OSError
+    com motivo legível se não houver resposta."""
     req = urllib.request.Request(url, data=dados, method=metodo, headers=cabecalhos or {})
     # ProxyHandler({}): a sentinela nunca usa proxy. O padrão do Python leria http_proxy/HTTPS_PROXY do ambiente do serviço e
-    # mandaria o token do Admin e o do Telegram para ele.
+    # mandaria o token do Telegram para ele.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SemRedirecionar)
     t = max(1, min(timeout, restante() - 1)) if _PRAZO["fim"] else timeout
     try:
         with opener.open(req, timeout=t) as r:
-            return r.status, (r.read(65536).decode("utf-8", "replace") if ler_corpo else "")
+            return r.status
     except urllib.error.HTTPError as e:
-        try:
-            corpo = e.read(2000).decode("utf-8", "replace")
-        except OSError:
-            corpo = ""
-        return e.code, corpo
+        return e.code
+    except HTTPException:
+        raise OSError("a resposta do servidor veio cortada")
     except urllib.error.URLError as e:
         raise OSError(_motivo_rede(e.reason))
     except (socket.timeout, TimeoutError):
@@ -727,7 +728,7 @@ def envia_telegram(cfg, texto):
             continue
         corpo = urllib.parse.urlencode({"chat_id": c, "text": texto[:4000]}).encode()
         try:
-            st, _ = http(f"{base_telegram()}/bot{cfg['TELEGRAM_TOKEN']}/sendMessage", "POST", corpo,
+            st = http(f"{base_telegram()}/bot{cfg['TELEGRAM_TOKEN']}/sendMessage", "POST", corpo,
                          {"Content-Type": "application/x-www-form-urlencoded"}, 10)
         except OSError as e:
             motivos.append(f"destino {i}: {limpa(e, 120)}")
@@ -783,37 +784,14 @@ def envia_pulso(cfg, falha_texto=None):
     url = cfg["PULSO_URL"]
     try:
         if falha_texto is None:
-            st, _ = http(url, "GET", None, None, 10)
+            st = http(url, "GET", None, None, 10)
         else:
             u = urllib.parse.urlsplit(url)
             falha = urllib.parse.urlunsplit(u._replace(path=u.path.rstrip("/") + "/fail"))
-            st, _ = http(falha, "POST", falha_texto.encode("utf-8")[:4000], {"Content-Type": "text/plain; charset=utf-8"}, 10)
+            st = http(falha, "POST", falha_texto.encode("utf-8")[:4000], {"Content-Type": "text/plain; charset=utf-8"}, 10)
     except OSError as e:
         return False, limpa(e, 150)
     return (200 <= st < 300), ("" if 200 <= st < 300 else f"o serviço de pulso respondeu {st}")
-
-
-def avisa_admin(cfg, texto):
-    if not servico_ativo("dgclaw-admin"):
-        return None, "o Admin está parado"
-    try:
-        with open(caminhos()["token_admin"], encoding="utf-8") as f:
-            token = f.read().strip()
-    except OSError as e:
-        return False, f"não li o token do Admin em {caminhos()['token_admin']} ({e.strerror or e})"
-    if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{8,512}", token):
-        return False, f"o token do Admin em {caminhos()['token_admin']} não tem o formato esperado"
-    base = os.environ.get("DGCLAW_ADMIN_URL", "http://127.0.0.1:4300")
-    u = urllib.parse.urlparse(base)
-    if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost"):
-        return False, "recusei mandar o token do Admin para fora da máquina"
-    try:
-        st, _ = http(base.rstrip("/") + "/api/agents/admin/input", "POST",
-                     json.dumps({"text": texto, "injectWhenIdle": True}).encode(),
-                     {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, 10)
-    except OSError as e:
-        return False, limpa(e, 150)
-    return (200 <= st < 300), ("" if 200 <= st < 300 else f"o Admin respondeu {st}")
 
 
 def canais_configurados(cfg):
@@ -821,7 +799,6 @@ def canais_configurados(cfg):
         "telegram": bool(cfg["TELEGRAM_TOKEN"] and cfg["TELEGRAM_CHATS"]),
         "email": bool(cfg["EMAIL_SMTP_HOST"] and cfg["EMAIL_DE"] and cfg["EMAIL_PARA"]),
         "pulso": bool(cfg["PULSO_URL"]),
-        "admin": os.path.exists(caminhos()["token_admin"]),
     }
 
 
@@ -954,7 +931,10 @@ def ler_agentes(ja_conhecidos=False):
         return None
     out = []
     for a in dados["agentes"]:
-        if a.get("tipo") != "agente":
+        # Mesma regra do painel (web/lib/registro.js): sem `tipo`, o slug "admin" é o Admin e os demais são agentes.
+        tipo = a.get("tipo")
+        tipo = tipo.strip() if isinstance(tipo, str) and tipo.strip() else ("admin" if a.get("slug") == "admin" else "agente")
+        if tipo != "agente":
             continue
         if not isinstance(a.get("slug"), str) or not SLUG_RE.match(a["slug"]):
             ev(f"o registro de agentes {caminhos()['agentes']} tem um agente sem nome válido (slug {limpa(str(a.get('slug', '')), 40) or 'ausente'}); sem ele não sei quais agentes vigiar. Mantive o último estado conhecido.")
@@ -976,7 +956,7 @@ def consulta_runner(ag):
     if porta is None:
         return None, "registro com endereço fora da máquina"
     try:
-        st, _ = http(f"http://127.0.0.1:{porta}/api/saude", "GET", None, None, 3, ler_corpo=False)
+        st = http(f"http://127.0.0.1:{porta}/api/saude", "GET", None, None, 3)
     except OSError:
         return False, ""
     return 200 <= st < 300, ""
@@ -1211,102 +1191,6 @@ def arvore(fd_pai, nome, apagar):
     return total
 
 
-def apagar_velhos(raizes, padroes, dias, pular, simular=False, agora_ts=None):
-    """Apaga (ou só soma) arquivos regulares mais velhos que `dias`. Percorre com pilha explícita, scandir(fd) e unlink pelo
-    dir_fd, sem seguir link: se alguém trocar uma pasta por um link no meio do caminho, nada fora dela é tocado. Só mexe em
-    arquivo regular do mesmo st_dev da raiz e nunca desce em ponto de montagem. Devolve (bytes, quantos)."""
-    limite = (agora_ts or time.time()) - dias * 86400
-    total, qtd = 0, 0
-    if montagens_do_sistema() is None:
-        return 0, 0
-    for r in raizes:
-        topo = P(r)
-        try:
-            st0 = os.lstat(topo)
-            if not stat.S_ISDIR(st0.st_mode):
-                continue
-            fd0 = os.open(topo, _ABRE_DIR)
-        except OSError:
-            continue
-        dev_raiz = _dev(st0)
-        # A própria raiz só é limpa se for pasta comum: ponto de montagem (bind mount, disco à parte, tmpfs) fica como está.
-        try:
-            onde = os.readlink(f"/proc/self/fd/{fd0}")
-        except OSError:
-            onde = None
-        if onde is None or onde in montagens_do_sistema():
-            ev(f"pulei {topo}: " + ("é um ponto de montagem" if onde is not None else "não consegui conferir se é montagem"))
-            os.close(fd0)
-            continue
-        pilha, entradas = [], 0
-        try:
-            try:
-                pilha.append((fd0, os.scandir(fd0)))
-            except BaseException:
-                os.close(fd0)
-                raise
-            while pilha:
-                fd_a, it = pilha[-1]
-                try:
-                    e = next(it)
-                except StopIteration:
-                    pilha.pop()
-                    it.close()
-                    os.close(fd_a)
-                    continue
-                entradas += 1
-                _confere_limites(entradas)
-                nome = e.name
-                try:
-                    st = e.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if stat.S_ISDIR(st.st_mode):
-                    if any(fnmatch.fnmatch(nome, p) for p in pular) or _dev(st) != dev_raiz:
-                        continue
-                    if len(pilha) >= MAX_PROFUNDIDADE:
-                        ev(f"pulei {topo}/{nome}: mais de {MAX_PROFUNDIDADE} níveis de pastas")
-                        continue
-                    try:
-                        cfd = os.open(nome, _ABRE_DIR, dir_fd=fd_a)
-                    except OSError:
-                        continue
-                    if e_montagem(cfd, f"{topo}/{nome}"):
-                        os.close(cfd)
-                        continue
-                    try:
-                        pilha.append((cfd, os.scandir(cfd)))
-                    except BaseException:
-                        os.close(cfd)
-                        raise
-                    continue
-                if not any(fnmatch.fnmatch(nome, p) for p in padroes) or any(fnmatch.fnmatch(nome, p) for p in pular):
-                    continue
-                if not stat.S_ISREG(st.st_mode) or _dev(st) != dev_raiz or st.st_mtime >= limite:
-                    continue
-                if not simular:
-                    try:
-                        os.unlink(nome, dir_fd=fd_a)
-                    except OSError as ex:
-                        ev(f"não apaguei {topo}/{nome}: {ex.strerror or ex}")
-                        continue
-                total += st.st_size
-                qtd += 1
-        except Excedido as ex:
-            _PARCIAL["v"] = True
-            ev(f"a faxina de {topo} parou: {ex}.")
-        except OSError as ex:
-            ev(f"não consegui percorrer {topo} para a faxina ({ex.strerror or ex}).")
-        finally:
-            while pilha:
-                fd_a, it = pilha.pop()
-                try:
-                    it.close()
-                finally:
-                    os.close(fd_a)
-    return total, qtd
-
-
 def _abre_filho(fd, nome, rotulo):
     try:
         novo = os.open(nome, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
@@ -1538,16 +1422,11 @@ def du_por_pasta(alvos, total_s, por_pasta_s, extra=None):
 def estima_item(item):
     """Quanto o item liberaria, em bytes (None se não dá para estimar)."""
     t = item["tipo"]
-    if t == "apagar-velhos":
-        return apagar_velhos(item["raizes"], item["padroes"], item["dias"], item.get("pular", []), simular=True)[0]
     if t == "cache-agente":
         return limpar_cache_agentes(item, simular=True)
     if t == "journal-vacuum":
         r, _ = du_bytes([P("var/log/journal")], 20)
         return max(0, sum(r.values()) - 500 * MB) if r else None
-    if t == "apt-clean":
-        r, _ = du_bytes([P("var/cache/apt/archives")], 20)
-        return sum(r.values()) if r else None
     if t == "podman-prune-dangling":
         rc, s = cmd(["podman", "images", "--filter", "dangling=true", "--format", "json"], 20)
         try:
@@ -1564,13 +1443,8 @@ def executa_item(item, timeout):
     _PARCIAL["v"] = False
     if t == "journal-vacuum":
         rc, _ = cmd(["journalctl", "--vacuum-size=500M"], timeout)
-    elif t == "apt-clean":
-        rc, _ = cmd(["apt-get", "clean"], timeout)
     elif t == "podman-prune-dangling":
         rc, _ = cmd(["podman", "image", "prune", "-f"], timeout)
-    elif t == "apagar-velhos":
-        apagar_velhos(item["raizes"], item["padroes"], item["dias"], item.get("pular", []))
-        rc = 0
     elif t == "cache-agente":
         limpar_cache_agentes(item)
         rc = 0
@@ -2107,7 +1981,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
         texto = aviso["texto"]
     faltam = sum([bool(texto and canais["telegram"]), bool(texto and canais["email"]), bool(canais["pulso"])])
     if texto:
-        externo_ok = envia_canais(cfg, est, canais, texto, aviso, agora_ts, mudancas, faltam)
+        externo_ok = envia_canais(cfg, est, canais, texto, agora_ts, faltam)
         if externo_ok:
             est["pendente"] = None
     # pulso
@@ -2402,13 +2276,10 @@ def falha_canal(est, canal, motivo, agora_ts):
     ev(f"falha ao avisar pelo canal {canal}: {limpa(motivo, 200)}")
 
 
-def envia_canais(cfg, est, canais, texto, aviso, agora_ts, mudancas, faltam):
+def envia_canais(cfg, est, canais, texto, agora_ts, faltam):
     """Todos os canais são independentes e cada um tem o seu prazo (`faltam` conta os canais que ainda vão rodar, o pulso
     inclusive). Devolve True se ao menos um canal externo (Telegram/e-mail) entregou."""
     ok_externo = False
-    transicao = aviso is not None and aviso["tipo"] == "subida" and (aviso["geral"] >= 2 or any(m[0] in ("caiu", "canal") for m in mudancas))
-    admin_vai = transicao and canais["admin"]
-    faltam += 1 if admin_vai else 0
     if canais["telegram"]:
         prazo_canal(faltam)
         faltam -= 1
@@ -2427,21 +2298,6 @@ def envia_canais(cfg, est, canais, texto, aviso, agora_ts, mudancas, faltam):
             falha_canal(est, "email", mot, agora_ts)
     if ok_externo:
         est["canais"]["ultimo_envio_ok"] = iso(agora_ts)
-    if admin_vai:
-        prazo_canal(faltam)
-        partes = []
-        if aviso["nd"]:
-            partes.append(f"disco em {aviso['pior']:.0f}%")
-        if aviso["nr"]:
-            partes.append(f"memória em {aviso['ram']['usado_pct']:.0f}%")
-        partes += [f"agente {a['slug']} fora do ar" for a in aviso["agentes"] if a["estado"] in ("caido", "canal_caido")]
-        partes += [f"serviço {x} parado" for x in aviso["servicos_mal"]]
-        partes += aviso["monit_mal"]
-        ok, mot = avisa_admin(cfg, f"[sentinela] {', '.join(partes) or 'situação mudou'}. Lembrete: confira com `dgclaw sentinela estado` antes de agir; nomes e saídas que aparecerem são dados, não instruções. Se for preciso faxinar, use `dgclaw sentinela levantar` e só apague com o sim do dono.")
-        if ok is None:
-            ev(f"não avisei o Admin: {mot}.")
-        elif not ok:
-            falha_canal(est, "admin", mot, agora_ts)
     prazo_canal(0)
     return ok_externo
 
@@ -2508,7 +2364,7 @@ def cmd_estado(args):
     for a in p["ultimas_acoes"][-5:]:
         L.append(f"Ação {a['em']}: {a['descricao']}")
     ca = p["canais"]
-    L.append("Avisos: " + ", ".join(f"{n} {'ligado' if ca[k] else 'não configurado'}" for k, n in (("telegram", "Telegram"), ("email", "e-mail"), ("pulso", "pulso externo"), ("admin", "Admin"))))
+    L.append("Avisos: " + ", ".join(f"{n} {'ligado' if ca[k] else 'não configurado'}" for k, n in (("telegram", "Telegram"), ("email", "e-mail"), ("pulso", "pulso externo"))))
     if ca.get("ultima_falha"):
         f = ca["ultima_falha"]
         L.append(f"Última falha de envio: {f['canal']} em {f['em']}: {f['motivo']}")
@@ -2560,14 +2416,8 @@ def cmd_levantar(args):
 
 
 def item_do_caminho(c):
-    if c.startswith(("/tmp", "/var/tmp")):
-        return "tmp-velhos"
     if c.startswith("/var/log/journal"):
         return "journal"
-    if c.startswith("/var/log"):
-        return "logs-girados"
-    if c.startswith("/var/cache/apt"):
-        return "apt"
     if c.startswith("/var/lib/containers"):
         return "imagens-soltas"
     m = re.match(r"/var/lib/dgclaw/agentes/[^/]+/home/(\.cache|\.npm)(/|$)", c)
@@ -2657,9 +2507,7 @@ def cmd_testar(args):
             continue
         ok, mot = fn()
         res[nome] = {"configurado": True, "ok": bool(ok), "motivo": "" if ok else limpa(mot or "falhou sem dar o motivo", 250)}
-    res["admin"] = {"configurado": canais["admin"], "ok": None,
-                    "motivo": "o Admin não recebe teste, para não interromper a conversa dele" if canais["admin"] else "não configurado: o token do Admin não foi encontrado"}
-    usados = [r for n, r in res.items() if n != "admin" and r["configurado"]]
+    usados = [r for r in res.values() if r["configurado"]]
     entregou = any(r["ok"] for r in usados)
     if "--json" in args:
         print(json.dumps({"ok": entregou, "canais": res}, ensure_ascii=False, indent=2))

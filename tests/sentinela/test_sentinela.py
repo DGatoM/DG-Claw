@@ -382,40 +382,6 @@ def caso_4_faxina_a_prova_de_link_simbolico():
     confere(os.path.exists(fora + "/casa-outra/home/.npm/_cacache/arquivo"), "a casa que é link simbólico inteira não foi tocada")
     log = "\n".join(m._EVENTOS)
     confere("pulei luna/.cache/pip: é um link simbólico" in log, "o log diz 'pulei luna/.cache/pip: é um link simbólico'")
-    # apagar-velhos
-    tmpd = c.raiz + "/tmp"
-    os.makedirs(tmpd + "/systemd-private-x")
-    os.makedirs(tmpd + "/sub")
-    velho = T0 - 10 * 86400
-    for rel in ("velho.txt", "sub/velho2.txt", "systemd-private-x/velho3.txt", "outro-dev.txt"):
-        with open(f"{tmpd}/{rel}", "w") as f:
-            f.write("a")
-        os.utime(f"{tmpd}/{rel}", (velho, velho))
-    with open(tmpd + "/novo.txt", "w") as f:
-        f.write("b")
-    os.utime(tmpd + "/novo.txt", (T0, T0))
-    os.mkfifo(tmpd + "/fifo")
-    os.utime(tmpd + "/fifo", (velho, velho))
-    with open(fora + "/alvo-do-link", "w") as f:
-        f.write("c")
-    os.utime(fora + "/alvo-do-link", (velho, velho))
-    os.symlink(fora + "/alvo-do-link", tmpd + "/link")
-    os.symlink(fora, tmpd + "/pasta-link")
-    dev_real = m._dev
-
-    def dev_falso(st):
-        return -7 if getattr(st, "st_ino", None) == os.lstat(tmpd + "/outro-dev.txt").st_ino else dev_real(st)
-
-    m._dev = dev_falso
-    total, qtd = m.apagar_velhos(["/tmp"], ["*"], 3, ["systemd-private-*", ".X11-unix", ".ICE-unix"], agora_ts=T0)
-    m._dev = dev_real
-    confere(not os.path.exists(tmpd + "/velho.txt") and not os.path.exists(tmpd + "/sub/velho2.txt"), "arquivos regulares velhos foram apagados (inclusive em subpasta)")
-    confere(os.path.exists(tmpd + "/novo.txt"), "arquivo novo ficou")
-    confere(os.path.exists(tmpd + "/fifo"), "arquivo que não é regular (fifo) ficou")
-    confere(os.path.islink(tmpd + "/link") and os.path.exists(fora + "/alvo-do-link"), "link simbólico não foi seguido nem apagado como arquivo")
-    confere(os.path.exists(fora + "/segredo.txt"), "o link para pasta não foi atravessado")
-    confere(os.path.exists(tmpd + "/systemd-private-x/velho3.txt"), "systemd-private-* é pulado")
-    confere(os.path.exists(tmpd + "/outro-dev.txt"), "arquivo de outro sistema de arquivos (st_dev diferente) ficou")
     # catálogo inteiro pelo caminho real da rodada: comandos só registrados, nunca executados
     c.falso({})
     r = c.rodar("faxinar", "--executar", "--json")
@@ -424,9 +390,9 @@ def caso_4_faxina_a_prova_de_link_simbolico():
         itens = [i["id"] for i in json.loads(r.stdout)["itens"]]
     except (ValueError, KeyError):
         itens = []
-    confere(itens == ["journal", "apt", "imagens-soltas", "tmp-velhos", "logs-girados", "cache-agentes"], "roda os 6 itens do catálogo na ordem")
+    confere(itens == ["journal", "imagens-soltas", "cache-agentes"], "roda os 3 itens do catálogo na ordem")
     cm = c.comandos()
-    confere("journalctl --vacuum-size=500M" in cm and "apt-get clean" in cm and "podman image prune -f" in cm, "journal, apt e imagens soltas pelos comandos fixos")
+    confere("journalctl --vacuum-size=500M" in cm and "podman image prune -f" in cm and not any("apt-get" in x for x in cm), "journal e imagens soltas pelos comandos fixos, sem apt")
     confere(not any("prune" in x and ("-a" in x.split() or "container" in x or "volume" in x or "network" in x) for x in cm), "nunca prune -a, de container, volume ou rede")
     c.limpar()
     tg.parar()
@@ -445,14 +411,14 @@ def caso_5_agente_caido_e_whatsapp():
     confere(len(t) == 2 and "AGENTE FORA DO AR · Luna" in t[0], "na segunda rodada seguida o agente é dado como caído")
     confere("container parado" in t[0] and "sudo dgclaw agente iniciar luna" in t[0] and "reiniciar" not in t[0], "container parado: o aviso traz o motivo (podman) e o comando que a CLI aceita com o container desligado (iniciar)")
     confere(any("podman inspect -f {{.State.Status}} dgclaw-luna" in x for x in c.comandos()), "o motivo veio de podman inspect")
-    confere(len(adm.pedidos) == 1 and "[sentinela]" in adm.pedidos[0]["corpo"] and "dgclaw sentinela levantar" in adm.pedidos[0]["corpo"], "o Admin recebe um recado de texto fixo")
+    confere(adm.pedidos == [], "o Admin não recebe recado: a sentinela não abre conexão com ele")
     confere("tokenadmin" not in c.le("var/log/dgclaw/sentinela.log"), "o token do Admin não vai para o log")
     confere(c.painel()["agentes"][0]["estado"] == "caido" and c.painel()["nivel_geral"] == "critico", "agente caído é crítico no painel")
     c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}})
     c.rodar()
     t = c.textos_tg()
     confere(len(t) == 4 and "voltou a responder" in t[-1], "ao responder de novo sai o aviso 'voltou'")
-    confere(len(adm.pedidos) == 1, "o Admin não é incomodado na volta")
+    confere(adm.pedidos == [], "o Admin continua sem receber nada na volta")
     c.limpar()
     # WhatsApp: a conferência acontece a cada 5 rodadas
     c = Cenario(tg=tg)
@@ -541,7 +507,7 @@ def caso_8_nenhum_segredo_vaza():
         dados = json.loads(r.stdout)
     except ValueError:
         dados = {}
-    confere(set(dados.get("canais", {})) == {"telegram", "email", "pulso", "admin"} and "ok" in dados, "testar-avisos --json segue o contrato {ok, canais{telegram,email,pulso,admin}}")
+    confere(set(dados.get("canais", {})) == {"telegram", "email", "pulso"} and "ok" in dados, "testar-avisos --json segue o contrato {ok, canais{telegram,email,pulso}}")
     confere(dados.get("canais", {}).get("telegram", {}).get("ok") is False and dados.get("canais", {}).get("telegram", {}).get("motivo"), "o Telegram que recusou (401) aparece como falha, com motivo")
     confere(dados.get("canais", {}).get("pulso", {}).get("ok") is False and "não testei o pulso" in dados["canais"]["pulso"].get("motivo", ""), "com o disco crítico o teste não manda pulso de saúde (o caso 9r cobre o pulso com o servidor bem)")
     for rel in ("var/log/dgclaw/sentinela.log", "var/lib/dgclaw/sentinela/estado.json", "var/lib/dgclaw/sentinela/historico.jsonl", "var/lib/dgclaw/web/sentinela/estado.json"):
@@ -956,46 +922,24 @@ def rodar_dentro(c, m, passo=60):
     return m.rodar()
 
 
-def caso_9h_admin_parado_nao_recebe_o_recado():
-    print("9h. o recado ao Admin só sai com o dgclaw-admin ativo (o token não vai para quem ocupou a porta de um Admin parado)")
-    adm = Gravador()
-    c = Cenario(admin=adm)
+def caso_9h_admin_nao_recebe_recado():
+    print("9h. a sentinela não manda recado ao Admin: com Admin ativo, token no disco e alguém na porta, nenhum pedido sai")
+    tg, adm = Gravador(), Gravador()
+    c = Cenario(tg=tg, admin=adm)
     c.falso({"disco": [disco(95)], "ram": ram(10), "servicos": {"dgclaw-admin": True, "dgclaw-web": True, "caddy": True}})
-    c.rodar()
-    confere(len(adm.pedidos) == 1 and adm.pedidos[0]["auth"] == "Bearer tokenadmin1234567890", "controle: com o Admin ativo o recado sai, com o token")
-    c.limpar()
-    adm2 = Gravador()
-    c = Cenario(admin=adm2)
-    c.falso({"disco": [disco(95)], "ram": ram(10), "servicos": {"dgclaw-admin": False, "dgclaw-web": True, "caddy": True}})
     r = c.rodar()
-    confere(r.returncode == 0 and len(adm2.pedidos) == 0, "com o Admin parado nenhum pedido (nem o token) sai")
-    log = c.le("var/log/dgclaw/sentinela.log")
-    confere("não avisei o Admin: o Admin está parado" in log, "o log diz o motivo: o Admin está parado")
-    confere(c.interno()["canais"]["ultima_falha"] is None and "falha ao avisar pelo canal admin" not in log, "parado não conta como falha de canal (nada de log repetido)")
+    confere(r.returncode == 0 and adm.pedidos == [], "nenhum pedido (nem o token) chega a quem escuta na porta do Admin")
+    p = c.painel()
+    confere(p["nivel_geral"] != "ok", "o problema aparece no painel")
+    confere("admin" not in p.get("canais", {}), "o painel não lista o Admin como canal")
+    confere(len(c.textos_tg()) >= 1, "controle: o Telegram falso recebe o aviso")
     c.limpar()
     adm.parar()
-    adm2.parar()
+    tg.parar()
 
 
 def caso_9i_faxina_nao_atravessa_montagem():
     print("9i. faxina: ponto de montagem (bind mount incluído) nunca é atravessado; sem a lista de montagens não limpa")
-    velho = T0 - 10 * 86400
-    # apagar-velhos
-    c = Cenario()
-    c.escreve("proc/self/mountinfo", "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 8:1 /dados/backup /tmp/backup\\040do\\040dono rw - ext4 /dev/sda1 rw\n")
-    tmpd = c.raiz + "/tmp"
-    os.makedirs(tmpd + "/backup do dono")
-    os.makedirs(tmpd + "/sub")
-    for rel in ("velho.txt", "sub/velho2.txt", "backup do dono/original.bak"):
-        with open(f"{tmpd}/{rel}", "w") as f:
-            f.write("a")
-        os.utime(f"{tmpd}/{rel}", (velho, velho))
-    m = carrega_modulo(c.raiz)
-    m.apagar_velhos(["/tmp"], ["*"], 3, [], agora_ts=T0)
-    confere(os.path.exists(tmpd + "/backup do dono/original.bak"), "o arquivo da pasta que é bind mount sobreviveu (a origem não perde nada)")
-    confere(not os.path.exists(tmpd + "/velho.txt") and not os.path.exists(tmpd + "/sub/velho2.txt"), "controle: os velhos fora da montagem foram apagados")
-    confere(any("pulei" in e and "ponto de montagem" in e for e in m._EVENTOS), "o log diz que pulou um ponto de montagem")
-    c.limpar()
     # cache dos agentes: a montagem no meio da árvore e a raiz do cache
     item = {"base": "/var/lib/dgclaw/agentes", "casa": "home", "caminhos": [".npm/_cacache", ".cache/pip"]}
     c = Cenario()
@@ -1029,14 +973,9 @@ def caso_9i_faxina_nao_atravessa_montagem():
     os.makedirs(casa + "/.cache/pip")
     with open(casa + "/.cache/pip/y", "w") as f:
         f.write("z")
-    os.makedirs(c.raiz + "/tmp")
-    with open(c.raiz + "/tmp/velho.txt", "w") as f:
-        f.write("a")
-    os.utime(c.raiz + "/tmp/velho.txt", (velho, velho))
     m = carrega_modulo(c.raiz)
     m.limpar_cache_agentes(item)
-    m.apagar_velhos(["/tmp"], ["*"], 3, [], agora_ts=T0)
-    confere(os.path.exists(casa + "/.cache/pip/y") and os.path.exists(c.raiz + "/tmp/velho.txt"), "mountinfo ilegível: nada é apagado")
+    confere(os.path.exists(casa + "/.cache/pip/y"), "mountinfo ilegível: nada é apagado")
     confere(any("não consegui ler" in e and "mountinfo" in e for e in m._EVENTOS), "e o log diz o motivo")
     c.limpar()
 
@@ -1237,7 +1176,7 @@ def caso_9o_reserva_so_cai_no_mesmo_disco():
 
 
 def caso_9p_canal_lento_nao_segura_os_outros():
-    print("9p. estado, aviso pendente e painel gravados antes da rede; Telegram lento não impede e-mail nem Admin")
+    print("9p. estado, aviso pendente e painel gravados antes da rede; Telegram lento não impede o e-mail")
     smtp, adm = Smtp(), Gravador()
     c = Cenario(conf="EMAIL_SMTP_HOST=127.0.0.1\nEMAIL_SMTP_PORTA=%d\nEMAIL_DE=a@exemplo.com.br\nEMAIL_PARA=b@exemplo.com.br" % smtp.porta, admin=adm)
     visto = {}
@@ -1263,7 +1202,6 @@ def caso_9p_canal_lento_nao_segura_os_outros():
     confere(bool(visto.get("painel")) and visto["painel"]["seq"] == 1, "quando o Telegram recebeu o primeiro pedido, o painel já mostrava o aviso novo")
     confere(bool(visto.get("pendente")) and "texto" in visto["pendente"], "e o estado interno já guardava o aviso pendente")
     confere(len(smtp.mensagens) == 1, "o e-mail saiu mesmo com o Telegram lento")
-    confere(len(adm.pedidos) == 1, "o recado ao Admin saiu mesmo com o Telegram lento")
     confere(dur < 12, f"a rodada não ficou presa no Telegram ({dur:.1f} s)")
     confere(c.interno()["pendente"] is None and c.painel()["canais"]["ultima_falha"]["canal"] == "telegram", "o e-mail entregou: nada pendente; a falha do Telegram aparece no painel")
     c.limpar()
@@ -1299,37 +1237,17 @@ def caso_9q_ronda_nunca_e_parada_e_comando_certo():
 # --- rodada de correções 112c -------------------------------------------------------------------
 
 def caso_9r_proxy_do_ambiente_nao_leva_token():
-    print("9r. proxy no ambiente do serviço: o token do Admin e o do Telegram não passam por ele")
+    print("9r. proxy no ambiente do serviço: o token do Telegram não passa por ele")
     proxy, tg, adm = Gravador(), Gravador(), Gravador()
     c = Cenario(tg=tg, admin=adm)
     c.extra_env = {"http_proxy": proxy.url, "HTTP_PROXY": proxy.url, "https_proxy": proxy.url, "HTTPS_PROXY": proxy.url}
     c.falso({"disco": [disco(95)], "ram": ram(10)})
     c.rodar()
-    confere(len(tg.pedidos) > 0 and len(adm.pedidos) == 1, "controle: o Telegram e o Admin receberam os avisos no destino")
+    confere(len(tg.pedidos) > 0 and adm.pedidos == [], "controle: o Telegram recebeu o aviso no destino e o Admin não recebeu nada")
     confere(proxy.pedidos == [], "nada passou pelo proxy do ambiente")
     c.limpar()
     for g in (proxy, tg, adm):
         g.parar()
-
-
-def caso_9s_raiz_da_faxina_montada_nunca_e_limpa():
-    print("9s. faxina: a própria raiz que é ponto de montagem (qualquer tipo, tmpfs incluído) nunca é limpa; raiz comum é")
-    velho = T0 - 10 * 86400
-    for tipo, limpa in (("ext4", False), ("tmpfs", False), (None, True)):
-        c = Cenario()
-        montagem = f"40 22 8:1 /dados /tmp rw - {tipo} /dev/sdb1 rw\n" if tipo else ""
-        c.escreve("proc/self/mountinfo", "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n" + montagem)
-        os.makedirs(c.raiz + "/tmp")
-        arq = c.raiz + "/tmp/velho.txt"
-        with open(arq, "w") as f:
-            f.write("a")
-        os.utime(arq, (velho, velho))
-        m = carrega_modulo(c.raiz)
-        m.apagar_velhos(["/tmp"], ["*"], 3, [], agora_ts=T0)
-        confere(os.path.exists(arq) != limpa, f"raiz {tipo or 'comum'}: o arquivo velho " + ("foi apagado" if limpa else "ficou"))
-        if not limpa:
-            confere(any("ponto de montagem" in e for e in m._EVENTOS), "o log diz que pulou a raiz")
-        c.limpar()
 
 
 def caso_9t_saida_de_comando_tem_teto():
@@ -1558,7 +1476,7 @@ def caso_112d_07_cadastro_com_agente_invalido_e_ilegivel():
 
 
 def caso_112d_08_consulta_inconclusiva_nao_e_unidade_ausente():
-    print("112d-8. serviços: systemctl cat que expira não conta como unidade ausente e não encerra uma queda")
+    print("112d-8. serviços: systemctl que expira ou não alcança o barramento não conta como unidade ausente e não encerra uma queda")
     tg = Gravador()
     c = Cenario(tg=tg)
     c.agentes("luna")
@@ -1568,17 +1486,18 @@ def caso_112d_08_consulta_inconclusiva_nao_e_unidade_ausente():
     c.rodar()
     confere(any(x["nome"] == "dgclaw-admin" and not x["ativo"] for x in c.painel()["servicos"]), "controle: com o Admin parado, a queda é anunciada")
     antes = len(c.textos_tg())
-    for rc in (124, 125, 126, 127):
-        c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {**parado, "dgclaw-admin": True}, "cat_rc": {"dgclaw-admin": rc}})
+    for rc in (1, 124, 125, 126, 127):
+        c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {**parado, "dgclaw-admin": True}, "cat_rc": {"dgclaw-admin": rc},
+                 "cat_saida": {"dgclaw-admin": "Failed to connect to bus: No such file or directory\n"}})
         c.rodar()
-        confere(any(x["nome"] == "dgclaw-admin" and not x["ativo"] for x in c.painel()["servicos"]) and c.painel()["nivel_geral"] != "ok", f"cat com código {rc}: a queda continua, sem recuperação")
+        confere(any(x["nome"] == "dgclaw-admin" and not x["ativo"] for x in c.painel()["servicos"]) and c.painel()["nivel_geral"] != "ok", f"systemctl com código {rc}: a queda continua, sem recuperação")
     confere(not any("voltou" in t or "RESOLVIDO" in t for t in c.textos_tg()[antes:]), "nenhum aviso de recuperação com a consulta inconclusiva")
     confere("não consegui consultar o systemd" in c.le("var/log/dgclaw/sentinela.log"), "o log diz que a consulta foi inconclusiva")
     c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {**parado, "dgclaw-admin": True}})
     c.rodar()
-    confere(any("voltou" in t for t in c.textos_tg()[antes:]) and c.painel()["nivel_geral"] == "ok", "com o cat respondendo e o is-active confirmando, a recuperação é anunciada")
+    confere(any("voltou" in t for t in c.textos_tg()[antes:]) and c.painel()["nivel_geral"] == "ok", "com o systemctl respondendo e o is-active confirmando, a recuperação é anunciada")
     c.limpar()
-    # controle: unidade ausente de verdade (rc 1, sem saída) continua fora da lista
+    # controle: unidade ausente de verdade (LoadState=not-found) continua fora da lista
     c = Cenario()
     c.agentes("luna")
     c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {"dgclaw-web": True, "caddy": True}})
@@ -1672,17 +1591,18 @@ def caso_112d_13_levantamento_com_nomes_reversiveis_e_du_com_nul():
 
 def caso_112d_14_faxina_parcial_fica_nos_restantes():
     print("112d-14. faxina: item que parou por limite volta como parcial e fica em `restantes`; item completo sai")
+    item = {"id": "cache-agentes", "tipo": "cache-agente", "base": "/var/lib/dgclaw/agentes", "casa": "home", "caminhos": [".npm/_cacache"]}
+
+    def enche(c):
+        casa = c.raiz + "/var/lib/dgclaw/agentes/luna/home/.npm/_cacache"
+        os.makedirs(casa)
+        for i in range(12):
+            with open(f"{casa}/v{i}.txt", "w") as f:
+                f.write("x")
+
     c = Cenario()
+    enche(c)
     m = carrega_modulo(c.raiz)
-    velho = time.time() - 10 * 86400
-    base = c.raiz + "/tmp"
-    os.makedirs(base)
-    for i in range(12):
-        arq = f"{base}/v{i}.txt"
-        with open(arq, "w") as f:
-            f.write("x")
-        os.utime(arq, (velho, velho))
-    item = {"id": "tmp-velhos", "tipo": "apagar-velhos", "raizes": ["/tmp"], "padroes": ["*"], "dias": 3, "descricao": "tmp"}
     m.MAX_ENTRADAS = 5
     rc, parcial = m.executa_item(item, 10)
     confere(rc == 0 and parcial, "limite baixo de entradas: o item volta como parcial")
@@ -1692,23 +1612,135 @@ def caso_112d_14_faxina_parcial_fica_nos_restantes():
     c.limpar()
     # na rodada: o item parcial vai para `restantes`, e o completo sai
     c = Cenario()
-    os.makedirs(c.raiz + "/tmp")
-    for i in range(12):
-        arq = f"{c.raiz}/tmp/v{i}.txt"
-        with open(arq, "w") as f:
-            f.write("x")
-        os.utime(arq, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+    enche(c)
     c.falso({"disco": [disco(92)], "ram": ram(10)})
     m = carrega_modulo(c.raiz)
     m.MAX_ENTRADAS = 5
     rodar_dentro(c, m)
     restantes = c.interno()["faxina"]["restantes"]
-    confere("tmp-velhos" in restantes, f"a rodada guarda o item parcial em restantes ({restantes})")
+    confere("cache-agentes" in restantes, f"a rodada guarda o item parcial em restantes ({restantes})")
     confere(any("parcial" in a["descricao"] for a in c.interno()["acoes"] if a["tipo"] == "faxina"), "a ação diz que foi parcial")
     m = carrega_modulo(c.raiz)
     rodar_dentro(c, m)
-    confere("tmp-velhos" not in c.interno()["faxina"]["restantes"], "controle: na rodada seguinte, sem estouro, o item completo sai de restantes")
+    confere("cache-agentes" not in c.interno()["faxina"]["restantes"], "controle: na rodada seguinte, sem estouro, o item completo sai de restantes")
     c.limpar()
+
+
+def caso_112e_a_faxina_so_limpa_o_que_e_do_dg_claw():
+    print("112e-A. faxina: o catálogo não tem tmp-velhos, logs-girados, apt nem apagar-velhos; /tmp e /var/tmp não são tocados")
+    c = Cenario()
+    with open(os.path.join(os.path.dirname(SENTINELA), "faxina.json"), encoding="utf-8") as f:
+        cat = json.load(f)
+    ids = [i["id"] for i in cat["itens"]]
+    tipos = {i["tipo"] for i in cat["itens"]}
+    confere(not ({"tmp-velhos", "logs-girados", "apt"} & set(ids)), f"o catálogo instalado não tem os itens de /tmp, /var/log e apt ({ids})")
+    confere("apagar-velhos" not in tipos and not hasattr(carrega_modulo(c.raiz), "apagar_velhos"), "o tipo apagar-velhos deixou de existir")
+    velho = T0 - 30 * 86400
+    arquivos = []
+    for rel in ("tmp/velho.txt", "var/tmp/velho.txt", "var/log/velho.log.1.gz"):
+        os.makedirs(os.path.dirname(f"{c.raiz}/{rel}"), exist_ok=True)
+        with open(f"{c.raiz}/{rel}", "w") as f:
+            f.write("a")
+        os.utime(f"{c.raiz}/{rel}", (velho, velho))
+        arquivos.append(f"{c.raiz}/{rel}")
+    cache = c.raiz + "/var/lib/dgclaw/agentes/luna/home/.npm/_cacache"
+    os.makedirs(cache)
+    with open(cache + "/velho", "w") as f:
+        f.write("z")
+    c.falso({})
+    r = c.rodar("faxinar", "--executar", "--json")
+    confere(r.returncode == 0, f"faxinar --executar sai 0 ({r.stderr.strip()[:120]})")
+    confere(all(os.path.exists(a) for a in arquivos), "os arquivos velhos de /tmp, /var/tmp e /var/log ficaram")
+    confere(not os.path.exists(cache), "controle: o cache velho do agente foi limpo")
+    c.limpar()
+
+
+def caso_112e_b_cadastro_sem_tipo_segue_a_regra_do_painel():
+    print("112e-B. cadastro sem `tipo`: o slug admin é o Admin e os outros são agentes, como no painel")
+    c = Cenario()
+    m = carrega_modulo(c.raiz)
+    luna = {"slug": "luna", "nome": "Luna", "runner": "http://127.0.0.1:4311", "container": "dgclaw-luna"}
+    adm = {"slug": "admin", "runner": "http://127.0.0.1:4301"}
+    c.escreve("etc/dgclaw/agentes.json", json.dumps({"agentes": [adm, luna, {**luna, "slug": "vazio", "tipo": ""}]}))
+    confere([a["slug"] for a in m.ler_agentes(True)] == ["luna", "vazio"], "sem `tipo` (ou vazio) o agente é lido, e o admin sem `tipo` fica de fora")
+    c.escreve("etc/dgclaw/agentes.json", json.dumps({"agentes": [{**luna, "tipo": "agente"}, {**adm, "tipo": "admin"}]}))
+    confere([a["slug"] for a in m.ler_agentes(True)] == ["luna"], "controle: `tipo` explícito continua valendo")
+    c.limpar()
+    # agente caído sem `tipo` não vira "recuperado"
+    tg = Gravador()
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    reg = json.loads(c.le("etc/dgclaw/agentes.json"))
+    for a in reg["agentes"]:
+        a.pop("tipo")
+    c.escreve("etc/dgclaw/agentes.json", json.dumps(reg))
+    c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}, "podman": {"inspect": {"luna": "exited"}}})
+    c.rodar()
+    c.rodar()
+    confere(any(x["slug"] == "luna" and x["estado"] == "caido" for x in c.painel()["agentes"]), "o agente caído sem `tipo` é visto como caído")
+    antes = len(c.textos_tg())
+    c.rodar()
+    confere(not any("voltou" in t or "RESOLVIDO" in t for t in c.textos_tg()[antes:]), "e não vira recuperado")
+    c.limpar()
+    tg.parar()
+
+
+class ServidorCru:
+    """Servidor que responde sempre os mesmos bytes e fecha, para simular resposta HTTP cortada."""
+    def __init__(self, resposta):
+        self.pedidos = []
+        r = resposta
+
+        class H(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.settimeout(2)
+                try:
+                    self.request.recv(65536)
+                    self.request.sendall(r)
+                except OSError:
+                    pass
+
+        self.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.porta = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.porta}"
+
+    def parar(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def caso_112e_d_resposta_cortada_de_um_canal_nao_corta_os_outros():
+    print("112e-D. resposta HTTP cortada no Telegram: e-mail e pulso ainda são tentados, com motivo fixo")
+    chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n64\r\nabc"
+    status_cortado = b"HTTP/1.1 2"
+    for rotulo, bytes_, motivo in (("chunked truncado", chunked, None), ("linha de status cortada", status_cortado, "a resposta do servidor veio cortada")):
+        crua = ServidorCru(bytes_)
+        pu, smtp = Gravador(), Smtp()
+        conf = f"EMAIL_SMTP_HOST=127.0.0.1\nEMAIL_SMTP_PORTA={smtp.porta}\nEMAIL_DE=a@exemplo.com.br\nEMAIL_PARA=b@exemplo.com.br"
+        c = Cenario(conf=conf, tg=crua, pulso=pu)
+        c.falso({"disco": [disco(95)], "ram": ram(10), "servicos": {"dgclaw-admin": True}})
+        r = c.rodar()
+        log = c.le("var/log/dgclaw/sentinela.log")
+        confere(r.returncode == 0 and "Traceback" not in r.stderr, f"{rotulo}: a rodada termina sem erro ({r.stderr.strip()[:120]})")
+        confere(len(smtp.mensagens) == 1 and len(pu.pedidos) == 1, f"{rotulo}: e-mail e pulso foram tentados depois do Telegram")
+        if motivo:
+            confere(motivo in log, f"{rotulo}: o log traz o motivo fixo")
+        c.limpar()
+        for g in (crua, pu, smtp):
+            g.parar()
+    # controle: Telegram respondendo bem continua ok
+    tg = Gravador()
+    c = Cenario(tg=tg)
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    c.rodar()
+    confere(len(c.textos_tg()) == 2 and "falha ao avisar" not in c.le("var/log/dgclaw/sentinela.log"), "controle: Telegram ok continua ok")
+    c.limpar()
+    tg.parar()
 
 
 def main():

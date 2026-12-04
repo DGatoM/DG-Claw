@@ -48,9 +48,9 @@ A sentinela só mexe no que está num catálogo fechado, escrito pela equipe do 
 item aceita comando livre.
 
 - **Faxina do disco** (quando o disco chega ao nível sério, e de novo a cada 6 horas enquanto continuar): limpa registros
-  antigos do sistema, pacotes baixados pelo apt, imagens de container sem nome, arquivos temporários com mais de 3 dias,
-  logs antigos já compactados e os caches de pip, npm e navegador dentro das casas dos agentes. Ela nunca apaga código,
-  banco de dados, conversas, memória, chaves nem o `.env` de ninguém.
+  antigos do sistema (o journal, que é onde os serviços do DG Claw gravam), imagens de container sem nome e os caches de
+  pip, npm e navegador dentro das casas dos agentes. Ela nunca apaga código, banco de dados, conversas, memória, chaves nem
+  o `.env` de ninguém, e não mexe em `/tmp`, `/var/tmp` nem `/var/log`.
 - **Reserva de disco** (o "balão de ar"): ela guarda um arquivo de 2 GB (no máximo 5% do disco) que não tem nada dentro.
   Se o disco passar de 97%, ela apaga esse arquivo sozinha. Isso devolve fôlego para o servidor seguir funcionando
   enquanto você resolve. **Compra tempo, não resolve.** Quando o disco volta a menos de 70% por meia hora, ela recria a
@@ -75,7 +75,6 @@ a menos que você já tenha definido o seu.
 | Painel (faixa no alto das telas, cartão **Saúde do servidor** na tela Segurança e notificação no celular) | Não. Funciona sozinho |
 | Telegram | Sim |
 | E-mail | Sim (opcional) |
-| Admin (recebe um recado e conversa com você) | Não. Funciona sozinho. Se o Admin estiver parado, ele não recebe o recado |
 | Pulso externo (avisa se o servidor inteiro cair) | Sim, e é o mais importante: veja abaixo |
 
 **Sem Telegram nem e-mail configurados, os alarmes só aparecem no painel.** Se o servidor travar ou você não estiver
@@ -148,7 +147,8 @@ Ele avisa se o painel ou o Caddy cair, mesmo que o servidor continue ligado.
 
 ## Quando o disco enche de coisa que a faxina não cobre
 
-Se o disco continua cheio depois da faxina, a sentinela diz quais são as maiores pastas. A **faxina guiada** é uma
+Se o disco continua cheio depois da faxina, a sentinela diz quais são as maiores pastas, inclusive `/tmp`, `/var/tmp` e
+`/var/log`, que ela só mede e nunca apaga sozinha. A **faxina guiada** é uma
 conversa com o Admin: ele roda `sudo dgclaw sentinela levantar`, mostra a lista para você e explica o que cada pasta é.
 **Só apaga com o seu ok, pasta por pasta.** Código, bancos de dados, conversas, memória e o `.env` ficam sempre de fora.
 Se a solução for mais espaço, o caminho é aumentar o disco no provedor da VPS.

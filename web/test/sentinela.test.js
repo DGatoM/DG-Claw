@@ -27,7 +27,7 @@ function estado(extra) {
     servicos: [{ nome: 'dgclaw-web', ativo: true }],
     maiores_pastas: [{ caminho: '/var/lib/containers', gb: 9.8 }],
     ultimas_acoes: [{ em: '2026-11-10T03:00:00-03:00', tipo: 'faxina', descricao: 'journal: liberou 820 MB', liberou_mb: 820 }],
-    canais: { telegram: true, email: false, pulso: true, admin: true, ultimo_envio_ok: '2026-11-10T03:12:00-03:00', ultima_falha: null },
+    canais: { telegram: true, email: false, pulso: true, ultimo_envio_ok: '2026-11-10T03:12:00-03:00', ultima_falha: null },
     aviso: { seq: 17, nivel: 'critico', titulo: '🔴 CRÍTICO · disco em 93%', corpo: 'Disco em 93%.\nOs agentes podem parar.', em: '2026-11-10T03:12:04-03:00' },
   }, extra || {});
 }
@@ -395,7 +395,7 @@ test('cartão: texto do estado sai escapado e a largura da barra é só número'
 test('resultado do teste: canais que chegaram, falharam e não configurados; formato estranho aparece cru', () => {
   const h = S.resultadoTesteHtml({ resultado: { ok: true, canais: {
     telegram: { configurado: true, ok: true, motivo: '' }, email: { configurado: true, ok: false, motivo: 'senha recusada' },
-    pulso: { configurado: false, ok: null, motivo: '' }, admin: { configurado: true, ok: true, motivo: '' } } } });
+    pulso: { configurado: false, ok: null, motivo: '' } } } });
   assert.match(h, /Chegou<\/span> <b>Telegram/);
   assert.match(h, /Não chegou<\/span> <b>E-mail/);
   assert.match(h, /senha recusada/);
