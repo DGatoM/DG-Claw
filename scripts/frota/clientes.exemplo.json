@@ -1,0 +1,25 @@
+{
+  "clientes": [
+    {
+      "slug": "clinica-exemplo",
+      "ssh": "clinica-exemplo",
+      "porta": 22,
+      "ativo": true,
+      "observacoes": "Alias clinica-exemplo no ~/.ssh/config, que entra como root com a chave de suporte da equipe."
+    },
+    {
+      "slug": "loja-exemplo",
+      "ssh": "root@203.0.113.10",
+      "porta": 2222,
+      "ativo": true,
+      "observacoes": "Entra direto como root, por chave."
+    },
+    {
+      "slug": "escritorio-exemplo",
+      "ssh": "root@203.0.113.20",
+      "porta": 22,
+      "ativo": false,
+      "observacoes": "Fora do --todos por enquanto."
+    }
+  ]
+}

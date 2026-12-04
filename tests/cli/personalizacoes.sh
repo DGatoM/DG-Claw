@@ -342,7 +342,7 @@ montar
 personalizar web/server.js '// minha personalizacao no server'
 publicar_v2 web/server.js
 dgclaw atualizar --simular >"$TMP/j1.txt" 2>&1; rc=$?
-nega "sai com erro" test "$rc" -eq 0
+igual "a simulacao com conflito sai com o codigo 21" "21" "$rc"
 afirma "traz a frase de inconsistencia sem titulo" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/j1.txt"
 afirma "cita o arquivo" grep -q 'web/server.js' "$TMP/j1.txt"
 
@@ -354,7 +354,7 @@ publicar_v2 web/server.js
 HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
 parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/k1.txt" 2>&1; rc=$?
-nega "o ensaio do rebase para antes do backup" test "$rc" -eq 0
+igual "o ensaio do rebase para antes do backup, com o codigo 21 (conflito)" "21" "$rc"
 afirma "traz a frase de inconsistencia" grep -q 'Uma personalizacao do programa tem uma inconsistencia' "$TMP/k1.txt"
 afirma "cita o arquivo em conflito" grep -q 'web/server.js' "$TMP/k1.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
@@ -364,6 +364,27 @@ nega "nem pasta de worktree no .git" test -n "$(ls "$CLONE/.git/worktrees" 2>/de
 dgclaw atualizar --simular >"$TMP/k2.txt" 2>&1
 igual "na simulacao tambem nao sobra worktree" "1" "$(git -C "$CLONE" worktree list | wc -l)"
 
+
+echo "k2. nao deu para ensaiar a reaplicacao (a worktree de ensaio nao nasce): a simulacao nunca diz livre"
+montar
+personalizar web/public/extra.js '// minha personalizacao'
+registrar web/public/extra.js ativa
+publicar_v2 web/server.js
+mkdir -p "$TMP/git-sem-worktree"
+printf '#!/bin/sh\ncase "$*" in *"worktree add"*) echo "fatal: simulado: sem espaco" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" >"$TMP/git-sem-worktree/git"
+chmod +x "$TMP/git-sem-worktree/git"
+HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw atualizar --simular >"$TMP/k2b.txt" 2>&1; rc=$?
+igual "simulacao sem ensaio possivel: sai com o codigo 22" "22" "$rc"
+nega "nao chega a dizer que a simulacao terminou" grep -q 'Simulacao terminada' "$TMP/k2b.txt"
+nega "nao diz que nenhum arquivo e mexido" grep -q 'nenhum arquivo personalizado e mexido' "$TMP/k2b.txt"
+afirma "diz que nao sabe se cruzam e o que fazer" grep -q 'nao sei se elas cruzam' "$TMP/k2b.txt"
+igual "o HEAD nao mudou" "$HEAD_ANTES" "$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw personalizacoes conferir >"$TMP/k2c.txt" 2>&1; rc=$?
+igual "personalizacoes conferir tambem sai com 22 em vez de afirmar que esta livre" "22" "$rc"
+dgclaw atualizar --simular >"$TMP/k2d.txt" 2>&1; rc=$?
+igual "com a worktree funcionando, a mesma simulacao termina com 0" "0" "$rc"
+afirma "e diz que terminou" grep -q 'Simulacao terminada' "$TMP/k2d.txt"
 
 echo "l. o parecer tambem prende as personalizacoes e o modo de instalacao"
 montar
@@ -377,7 +398,7 @@ printf '%s\n' '// outra mudanca depois do parecer' >>"$CLONE/web/public/extra.js
 git -C "$CLONE" add -A; git -C "$CLONE" commit -q -m "personalizacao: mais uma"
 dgclaw atualizar --simular >/dev/null 2>&1
 dgclaw atualizar --ok-do-dono >"$TMP/l1.txt" 2>&1; rc=$?
-igual "commit novo em personalizacoes depois do parecer: --ok-do-dono bloqueia" "1" "$rc"
+igual "commit novo em personalizacoes depois do parecer: --ok-do-dono bloqueia com o codigo 20" "20" "$rc"
 afirma "diz que as personalizacoes mudaram depois do parecer" grep -q 'as personalizacoes mudaram depois do parecer' "$TMP/l1.txt"
 afirma "manda rodar o --simular e dar o parecer de novo" grep -q 'rode --simular e de o parecer de novo' "$TMP/l1.txt"
 igual "nenhum backup" "0" "$(pastas_de_backup)"
@@ -385,7 +406,7 @@ parecer_segura
 jq '.modo = "oficial"' "$LIB/web/atualizacao/parecer.json" >"$TMP/parecer-editado.json" && cp "$TMP/parecer-editado.json" "$LIB/web/atualizacao/parecer.json"
 dgclaw atualizar --simular >/dev/null 2>&1
 dgclaw atualizar --ok-do-dono >"$TMP/l2.txt" 2>&1; rc=$?
-igual "modo de instalacao diferente do registrado no parecer bloqueia" "1" "$rc"
+igual "modo de instalacao diferente do registrado no parecer bloqueia com o codigo 20" "20" "$rc"
 afirma "tambem diz que mudou" grep -q 'mudaram depois do parecer' "$TMP/l2.txt"
 parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/l3.txt" 2>&1; rc=$?

@@ -1291,6 +1291,34 @@ registrar_clone() {
     # Sem git (instalou de um zip) o commit simplesmente nao existe; nao e erro.
     commit="$(git_do_clone "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)" || commit=""
     if [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then gravar_dgclaw_env DGCLAW_COMMIT "$commit"; fi
+    registrar_base_oficial
+}
+
+# registrar_base_oficial: quem usa a branch de personalizacoes (DGCLAW_RAMO_PERSONALIZACOES, padrao "personalizacoes")
+# tem um commit instalado que o GitHub nao conhece. O instalador, que ja roda como root e ja le o clone, acha a base
+# oficial (o ponto em que a branch saiu da origin/main) e grava DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS
+# no dgclaw.env; o verificador do aviso de atualizacao so le essas linhas e nao roda git. Fora da branch, ou sem
+# origin/main no clone, as duas linhas que ja existem voltam a ficar vazias (sem linha nova).
+registrar_base_oficial() {
+    local ramo="${DGCLAW_RAMO_PERSONALIZACOES:-personalizacoes}" atual base="" locais=""
+    if [[ "$ramo" =~ ^[A-Za-z0-9._/-]{1,100}$ && "$ramo" != *..* ]]; then
+        atual="$(git_do_clone "$SCRIPT_DIR" symbolic-ref --short -q HEAD 2>/dev/null)" || atual=""
+        if [ "$atual" = "$ramo" ]; then
+            base="$(git_do_clone "$SCRIPT_DIR" merge-base HEAD refs/remotes/origin/main 2>/dev/null)" || base=""
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] || base=""
+            if [ -n "$base" ]; then
+                locais="$(git_do_clone "$SCRIPT_DIR" rev-list --count "$base..HEAD" 2>/dev/null)" || locais=""
+                [[ "$locais" =~ ^[0-9]{1,6}$ ]] || base=""
+            fi
+        fi
+    fi
+    if [ -n "$base" ]; then
+        gravar_dgclaw_env DGCLAW_BASE_OFICIAL "$base"
+        gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS "$locais"
+    else
+        if [ -n "$(env_valor DGCLAW_BASE_OFICIAL)" ]; then gravar_dgclaw_env DGCLAW_BASE_OFICIAL ""; fi
+        if [ -n "$(env_valor DGCLAW_PERSONALIZACOES_LOCAIS)" ]; then gravar_dgclaw_env DGCLAW_PERSONALIZACOES_LOCAIS 0; fi
+    fi
 }
 
 # --- 5. caddy -------------------------------------------------------------------
@@ -1839,6 +1867,8 @@ FIM
 # /var/lib/dgclaw/web/atualizacao/ para o painel mostrar a faixa. Nao baixa nem instala nada.
 # Quem desliga e a linha DGCLAW_AVISO_ATUALIZACAO=0 do dgclaw.env: o instalador a respeita e NUNCA
 # a reescreve nem a cria (sem a linha, o aviso fica ligado).
+# A checagem nao enxerga o clone git (ProtectHome=yes): a base oficial de quem usa a branch de personalizacoes vem do
+# dgclaw.env, onde o registrar_clone a grava (DGCLAW_BASE_OFICIAL e DGCLAW_PERSONALIZACOES_LOCAIS).
 configurar_aviso_atualizacao() {
     local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
