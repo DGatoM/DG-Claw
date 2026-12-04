@@ -289,3 +289,32 @@ test('docs.md: documento para agente, em português, sem travessão', async () =
     assert.doesNotMatch(r.texto, /[—–]/);
   } finally { await w.fechar(); }
 });
+
+test('dispensar guarda a ação: se o mesmo boletim passa a pedir parada, a dispensa deixa de valer; a antiga sem ação vale, menos para quem hoje pede parada', async () => {
+  const w = await logado();
+  try {
+    const le = async (id) => (await w.c.get('/api/v1/seguranca/boletins')).json.boletins.find((b) => b.id === id);
+    gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'aguardar' })]);
+    assert.equal((await w.c.post('/api/v1/seguranca/boletins/GHSA-AGUA-0001/dispensar', { json: {} })).status, 200);
+    assert.equal((await le('GHSA-AGUA-0001')).dispensado, true);
+    gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'parar-servico' })]);
+    const depois = await le('GHSA-AGUA-0001');
+    assert.equal(depois.dispensado, false, 'a ação mudou: a dispensa não vale');
+    assert.equal(depois.mostrar_modal, true);
+    gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'aguardar' })]);
+    assert.equal((await le('GHSA-AGUA-0001')).dispensado, true, 'voltou à ação dispensada');
+
+    // arquivo antigo, sem a ação gravada, e com uma chave alheia que precisa sobreviver
+    const arq = path.join(w.dados, 'atualizacao', 'boletins-adiados.json');
+    const antiga = { adiados: {}, dispensados: { 'GHSA-AGUA-0001': '2026-10-30T10:00:00.000Z', 'GHSA-PARA-0002': '2026-10-30T10:00:00.000Z' }, outra_coisa: { x: 1 } };
+    fs.writeFileSync(arq, JSON.stringify(antiga));
+    gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'aguardar' }), bol({ id: 'GHSA-PARA-0002', acao: 'parar-servico' }), bol({ id: 'GHSA-OUTR-0003', acao: 'aguardar' })]);
+    assert.equal((await le('GHSA-AGUA-0001')).dispensado, true, 'dispensa antiga continua valendo');
+    assert.equal((await le('GHSA-PARA-0002')).dispensado, false, 'menos para quem hoje pede parada');
+    assert.equal((await w.c.post('/api/v1/seguranca/boletins/GHSA-OUTR-0003/dispensar', { json: {} })).status, 200);
+    const grav = JSON.parse(fs.readFileSync(arq, 'utf8'));
+    assert.deepEqual(grav.outra_coisa, { x: 1 }, 'linha alheia preservada');
+    assert.ok(grav.dispensados['GHSA-AGUA-0001'], 'dispensa antiga preservada');
+    assert.equal(grav.dispensados_acao['GHSA-OUTR-0003'], 'aguardar');
+  } finally { await w.fechar(); }
+});

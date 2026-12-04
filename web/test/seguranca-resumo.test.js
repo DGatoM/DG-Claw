@@ -505,3 +505,14 @@ test('o id confirmado que ficou fora dos aliases publicados casa com o boletim e
   const itens = S.pontosEmRisco({ boletins: [usn], ronda: ronda(achado({ id: 'USN-9-RONDA', aliases: [], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
   assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['USN-9', true]], 'uma CVE, uma linha');
 });
+
+test('recorta: explorada e pedido de parada nunca são cortados, mesmo passando de cinco', () => {
+  const exp = [1, 2, 3, 4, 5].map((n) => Object.assign(item('E' + n, 'HIGH'), { explorada: true }));
+  const par = Object.assign(item('P', 'MEDIUM'), { parar: true });
+  const comuns = [item('C1', 'CRITICAL'), item('C2', 'CRITICAL')];
+  const r = S.recorta(exp.concat([par], comuns));
+  assert.deepEqual(r.mostrados.map((i) => i.id), ['E1', 'E2', 'E3', 'E4', 'E5', 'P']);
+  assert.equal(r.resto, 2);
+  const folga = S.recorta([item('C1', 'LOW'), item('C2', 'LOW'), Object.assign(item('P', 'LOW'), { parar: true })], 2);
+  assert.deepEqual(folga.mostrados.map((i) => i.id), ['P', 'C1']);
+});

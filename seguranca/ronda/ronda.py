@@ -2322,9 +2322,8 @@ def texto_promovido_por_kev(ultimo):
     return TEXTO_KEV_SEM_CORRECAO
 
 
-TEXTO_KEV_RETIRADA = "A lista da CISA não mostra mais esta falha como explorada. "
-TEXTO_RETIRADA_COM_CORRECAO = "Há uma correção ou proteção disponível: veja o que fazer no painel ou fale com o Admin."
-TEXTO_RETIRADA_SEM_CORRECAO = "Ainda não há correção publicada: a ronda confere a cada rodada e avisa quando ela sair."
+# usado só quando não há o texto original guardado (registro gravado antes de a promoção guardá-lo)
+TEXTO_KEV_RETIRADA = "A lista da CISA não mostra mais esta falha como explorada. Veja no painel o que fazer ou fale com o Admin."
 TEXTO_ACAO_NO_CATALOGO = ("Apareceu uma ação no catálogo do DG Claw para esta falha. Peça ao Admin para rodar "
                           "sudo dgclaw seguranca rodar: com a falha detectada de novo, a ação aparece no painel para aplicar, se servir.")
 
@@ -2345,7 +2344,8 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
             return o
         return ultimo
     o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
-    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
+    # o texto de antes da promoção fica guardado: se a CISA retirar a falha, ele volta
+    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o, como_corrigir_antes_da_kev=ultimo.get("como_corrigir"))
     return o
 
 
@@ -3702,9 +3702,9 @@ def _rodada(cfg, sem_avisar):
                     else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale
                         o.pop("exploradas_ids", None)
                         o["explorada_ativamente"] = False
+                        original = reg_all.get(o["id"], {}).pop("como_corrigir_antes_da_kev", None)
                         if "criminosos" in (o.get("como_corrigir") or ""):   # o texto de emergência da promoção vence junto
-                            corr = o.get("correcao") or {}
-                            o["como_corrigir"] = TEXTO_KEV_RETIRADA + (TEXTO_RETIRADA_COM_CORRECAO if corr.get("disponivel") or corr.get("paliativo") else TEXTO_RETIRADA_SEM_CORRECAO)
+                            o["como_corrigir"] = original if isinstance(original, str) and original else TEXTO_KEV_RETIRADA
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)

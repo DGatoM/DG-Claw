@@ -60,10 +60,16 @@ function criarSeguranca(opcoes) {
         if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) if (C.RX_ID.test(k) && data(v)) s[k] = v;
         return s;
       };
-      return { adiados: limpa(d && d.adiados), dispensados: limpa(d && d.dispensados) };
+      // `dispensados_acao`: a ação do boletim no momento em que o dono o dispensou (a dispensa só vale para essa ação)
+      const acoes = {};
+      const brutas = d && d.dispensados_acao;
+      if (brutas && typeof brutas === 'object' && !Array.isArray(brutas)) for (const [k, v] of Object.entries(brutas)) if (C.RX_ID.test(k) && C.ACOES.includes(v)) acoes[k] = v;
+      const resto = {};
+      if (d && typeof d === 'object' && !Array.isArray(d)) for (const [k, v] of Object.entries(d)) if (!['adiados', 'dispensados', 'dispensados_acao'].includes(k)) resto[k] = v;
+      return { adiados: limpa(d && d.adiados), dispensados: limpa(d && d.dispensados), dispensados_acao: acoes, resto };
     } catch (e) {
       if (e.code !== 'ENOENT') log('aviso', `Segurança: ${arqAdiados} está ilegível (${e.code || e.message}); o aviso volta a aparecer até o dono adiar de novo.`);
-      return { adiados: {}, dispensados: {} };
+      return { adiados: {}, dispensados: {}, dispensados_acao: {}, resto: {} };
     }
   }
 
@@ -71,7 +77,7 @@ function criarSeguranca(opcoes) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${arqAdiados}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
-      fs.writeFileSync(tmp, `${JSON.stringify(estado)}\n`, { flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(tmp, `${JSON.stringify({ ...estado.resto, adiados: estado.adiados, dispensados: estado.dispensados, dispensados_acao: estado.dispensados_acao })}\n`, { flag: 'wx', mode: 0o600 });
       fs.renameSync(tmp, arqAdiados);
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* o temporário pode nem ter sido criado */ }
@@ -93,10 +99,11 @@ function criarSeguranca(opcoes) {
     }
     if (l.erro) { log('erro', `Segurança: ${l.erro}`); return H.erroJson(res, 500, l.erro); }
     const agora = relogio();
-    const { adiados, dispensados } = lerAdiados();
+    const { adiados, dispensados, dispensados_acao: acoes } = lerAdiados();
     const boletins = l.estado.pendentes.map((b) => {
       const ate = adiados[b.id] && Date.parse(adiados[b.id]) > agora ? adiados[b.id] : null;
-      const dispensado = !!dispensados[b.id];
+      // a dispensa vale para a ação em que foi feita; a antiga, sem ação gravada, vale, menos para um boletim que hoje pede parada
+      const dispensado = !!dispensados[b.id] && (acoes[b.id] ? acoes[b.id] === b.acao : b.acao !== 'parar-servico');
       return { ...b, pendente: true, adiado_ate: ate, dispensado, mostrar_modal: !ate && !dispensado };
     });
     return H.enviaJson(res, 200, {
@@ -123,7 +130,9 @@ function criarSeguranca(opcoes) {
     for (const [k, v] of Object.entries(estado.adiados)) if (pendentesIds.has(k) && Date.parse(v) > agora) adiados[k] = v;
     const dispensados = {};
     for (const [k, v] of Object.entries(estado.dispensados)) if (pendentesIds.has(k)) dispensados[k] = v;
-    return { adiados, dispensados };
+    const acoes = {};
+    for (const [k, v] of Object.entries(estado.dispensados_acao)) if (dispensados[k]) acoes[k] = v;
+    return { adiados, dispensados, dispensados_acao: acoes, resto: estado.resto };
   }
 
   function adiar(res, id) {
@@ -155,6 +164,7 @@ function criarSeguranca(opcoes) {
     const agora = relogio();
     const atual = lerAdiados();
     atual.dispensados[id] = new Date(agora).toISOString();
+    atual.dispensados_acao[id] = b.acao;
     const ids = new Set(lerEstado().estado.pendentes.map((x) => x.id));
     try { gravaAdiados(podado(atual, ids, agora)); } catch (e) { return falhaDeGravacao(res, e); }
     return H.enviaJson(res, 200, { ok: true, id, dispensado: true });

@@ -3271,6 +3271,23 @@ class BoasVindas(Base):
         with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
             self.assertNotIn("exploradas_avisadas", json.load(f)["achados"]["UBUNTU-CVE-2026-98432"])
 
+    def test_promocao_pela_cisa_guarda_o_texto_original_e_a_retirada_o_restaura(self):
+        self.kernel_vuln()
+        self.ronda("executar", "--sem-avisar")
+        original = self.achado("UBUNTU-CVE-2026-98432")["como_corrigir"]
+        self.assertNotIn("criminosos", original)
+        del S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"]   # o achado só volta do estado anterior
+        S["fora"].add("hn")
+        for _ in range(2):   # retirada e reinclusão repetidas: o original sempre volta
+            S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+            self.ronda("executar", "--sem-avisar")
+            self.assertIn("criminosos", self.achado("UBUNTU-CVE-2026-98432")["como_corrigir"])
+            S["kev"] = [{"cveID": "CVE-2026-11111", "dateAdded": "2026-10-30"}]
+            self.ronda("executar", "--sem-avisar")
+            a = self.achado("UBUNTU-CVE-2026-98432")
+            self.assertEqual(a["como_corrigir"], original)
+            self.assertFalse(a.get("explorada_ativamente"))
+
     def test_recado_cita_a_cve_recem_confirmada_e_o_resumo_mostra_exploradas_ids(self):
         self.kernel_duas_cves()
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]

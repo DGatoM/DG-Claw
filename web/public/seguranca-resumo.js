@@ -156,7 +156,11 @@
   /* No máximo MAX_LISTA itens; o resto vira "e mais X". */
   function recorta(itens, max) {
     const lim = max || MAX_LISTA;
-    return { mostrados: itens.slice(0, lim), resto: Math.max(0, itens.length - lim) };
+    // explorada e pedido de parada nunca ficam de fora; o limite vale para os demais, nas vagas que sobram
+    const urgentes = itens.filter(i => i.explorada === true || i.parar === true);
+    const outros = itens.filter(i => !(i.explorada === true || i.parar === true));
+    const mostrados = urgentes.concat(outros.slice(0, Math.max(0, lim - urgentes.length)));
+    return { mostrados, resto: itens.length - mostrados.length };
   }
 
   function textoResto(n) { return n === 1 ? 'e mais 1 ponto' : 'e mais ' + n + ' pontos'; }
