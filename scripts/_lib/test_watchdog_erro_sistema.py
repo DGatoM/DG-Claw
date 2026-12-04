@@ -345,7 +345,7 @@ class TestTextoDoTrecho(Base):
             "Authorization: Bearer valor.ficticio.com.pontos",
             "veja https://evil.example.com/x?a=1,http://outro.example.net/y e example.org/faturamento",
             "conecte em 10.20.30.40:8080 ou 192.168.0.7",
-            "senha=hunter2-ficticia e api_key=valorFicticio987654",
+            "senha=hunter2-ficticia e api_key=ficticio-ficticio",
         ]
         for perigo in perigosos:
             for tipo, error, base in (("limite", "rate_limit", "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) "),
