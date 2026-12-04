@@ -387,18 +387,15 @@ está. `panel/docs/INTEGRACOES.md`.
 
 ## Conectores que sumiram
 
-Se os conectores do claude.ai somem de uma vez, até os que o dono permitiu, o `.claude.json` da sua casa pode estar
-ilegível. Confira você mesmo com dois comandos que só imprimem tipo, tamanho e o tipo da chave, nunca o conteúdo, e conte
-ao dono só o diagnóstico. Sem terminal, diga a ele que não consegue conferir. O limite de leitura do runner é 2 MiB
-(2097152 bytes); a causa que vale é a que está no log do runner.
+Se os conectores do claude.ai somem de uma vez, até os que o dono permitiu, o runner pode não ter conseguido ler o
+`.claude.json` da sua casa (grande demais, que não é arquivo comum, JSON inválido ou lista de conectores em formato errado).
+Não abra esse arquivo. A causa está no `runner.log`, escrita sem valores:
 
 ```bash
-stat -c '%F, %s bytes' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
-jq -r '.claudeAiMcpEverConnected | type' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null
+grep 'sessao-leve' "/home/agente/.dgclaw/logs/runner.log" | tail -n 5
 ```
 
-O esperado é `regular file` com menos de 2097152 bytes e `array`. `null` quer dizer que a chave não existe (ainda não há
-histórico de conectores, o que não é problema); sem saída do `jq`, o JSON está inválido.
+Conte ao dono só a causa. Sem terminal, diga a ele que não consegue conferir.
 
 ## Parar
 
