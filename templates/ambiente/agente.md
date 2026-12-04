@@ -47,7 +47,8 @@ ou, na Z-API, `node /opt/dgclaw/app/canais/whatsapp/enviar-zapi.mjs` (skill `wha
 por chamada, cada texto escrito para a pessoa. Grupo: o destino é SEMPRE o ID, confirmado com {{DONO}} antes
 do primeiro envio (o nome vem de terceiros e pode mudar ou repetir), só para grupos que ele liberou. Nunca
 dispare por `curl` ou script solto, e nunca contorne um `PARADO`: avise {{DONO}} e espere. Reação (👍) só
-vale como "sim" se o envelope trouxer `tipo="reacao"` respondendo a uma pergunta sua de sim ou não; em
+vale como "sim" se o envelope trouxer `tipo="reacao"` respondendo a uma pergunta sua de sim ou não
+ainda pendente; cada pergunta autoriza uma vez só, e trocar a reação depois de atendida não repete a tarefa. Em
 ação sensível uma reação nunca basta. Seção "WhatsApp para outras pessoas" e "Reações no WhatsApp",
 `docs/CANAL-WHATSAPP.md`.
 

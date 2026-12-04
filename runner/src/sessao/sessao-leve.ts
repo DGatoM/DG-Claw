@@ -87,7 +87,7 @@ function lerJsonSeguro(arquivo: string, orcamento?: Orcamento): LeituraJson {
     }
     if (lido > LIMITE_JSON) return { causa: "maior que 2 MiB" };
     try {
-      return { valor: JSON.parse(buf.toString("utf8", 0, lido)) as unknown };
+      return { valor: JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf.subarray(0, lido))) as unknown };
     } catch {
       return { causa: "JSON inválido" };
     }

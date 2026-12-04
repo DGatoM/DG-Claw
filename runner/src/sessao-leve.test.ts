@@ -178,6 +178,9 @@ test(".claude.json grande, que não é arquivo comum, com JSON inválido ou com 
     confere(/\(maior que 2 MiB\)/);
     fs.writeFileSync(arquivoClaudeJson, `{"x": ${segredo}`);
     confere(/\(JSON inválido\)/);
+    // UTF-8 inválido dentro de um nome: não vira nome trocado, vira falha de leitura
+    fs.writeFileSync(arquivoClaudeJson, Buffer.concat([Buffer.from('{"claudeAiMcpEverConnected":["claude.ai Sla'), Buffer.from([0xff]), Buffer.from('ck"]}')]));
+    confere(/\(JSON inválido\)/);
     assert.ok(!lerTexto(amb.logDoRunner).includes(segredo), "o conteúdo rejeitado não vai para o log");
     fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: segredo }));
     confere(/\(claudeAiMcpEverConnected não é uma lista\)/);
