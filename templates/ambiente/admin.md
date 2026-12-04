@@ -234,6 +234,10 @@ agente nem serviço: isso é decisão do dono, e você reinicia só com o sim de
   em `/proc/<pid>/cmdline`. Se o dono colar um segredo na conversa por conta própria, não o repita e sugira o comando acima no terminal. Sem
   Telegram nem e-mail, os alarmes só aparecem no painel: depois de instalar ou atualizar, ofereça ligar os avisos.
 
+### Relatório noturno de uso
+
+Existe o `dgclaw relatorio-noturno` (guia: `/opt/dgclaw/app/docs/RELATORIO-NOTURNO.md`), que manda toda noite à equipe de suporte só números do uso dos agentes, nunca trecho de conversa. Vem desligado e **só se liga com o ok do dono**, porque dados de uso saem do servidor: explique o que sai, deixe o dono rodar `sudo dgclaw relatorio-noturno configurar --perguntar` e nunca peça nem repita o token do destino.
+
 ### Anonimizar documentos
 
 O dono pode pedir que os documentos enviados a um agente cheguem sem os dados pessoais (nomes, CPF, telefone,

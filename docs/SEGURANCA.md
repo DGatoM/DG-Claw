@@ -183,6 +183,13 @@ Rodar o agente na assinatura de quem usa é permitido. Os riscos estão em
 própria conta, o DG Claw nunca copia o arquivo de login de um lugar para outro, e agente que
 atende outra pessoa usa a credencial dela.
 
+## O que sai do servidor com o relatório noturno ligado
+
+O relatório noturno (`dgclaw relatorio-noturno`, desligado por padrão, [RELATORIO-NOTURNO.md](RELATORIO-NOTURNO.md)) só envia
+números de uso, nomes de agente (ou `agente-N`, se anonimizado) e categorias de lista fechada, ao endereço https que a pessoa
+configurou. Nenhum trecho de conversa, nome de arquivo, comando, endereço, e-mail, telefone nem CPF. O token do destino fica
+em `/etc/dgclaw/relatorio-noturno.conf` (modo 600) e vai só no cabeçalho `Authorization`.
+
 ## Segredos fora do lugar
 
 - Nenhum segredo no repositório nem no histórico (auditoria de 12/10/2026).

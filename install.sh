@@ -2335,6 +2335,67 @@ FIM
     info "sentinela do servidor instalada. Sem Telegram ou e-mail configurados, os alarmes so aparecem no painel: ligue os avisos com: sudo dgclaw sentinela configurar --perguntar (docs/SENTINELA.md)."
 }
 
+# --- 9d3. relatorio noturno de uso ------------------------------------------------------
+# configurar_relatorio_noturno: instala as unidades do RELATORIO NOTURNO (docs/RELATORIO-NOTURNO.md), que manda a quem da suporte
+# so NUMEROS do uso dos agentes (nunca trecho de conversa). Vem DESLIGADO: so `dgclaw relatorio-noturno ligar` o liga, e
+# `desligar` o desliga. Por isso aqui nao ha enable, start nem disable: atualizar nao religa nem desliga o que a pessoa escolheu.
+# O .conf so e criado se nao existir (quem configura e `dgclaw relatorio-noturno configurar`, linha a linha) e o horario que a
+# pessoa escolheu fica num ajuste a parte (timer.d/90-hora.conf), que este instalador nunca toca.
+configurar_relatorio_noturno() {
+    local p_app="${DG_APP#"$R"}"
+    if ! command -v python3 >/dev/null 2>&1; then
+        aviso "o python3 nao esta instalado, entao o relatorio noturno nao foi instalado. Rode: apt-get install -y python3; depois ./install.sh de novo."
+        return 0
+    fi
+    criar_pasta 700 "$DG_LIB/relatorio-noturno"
+    criar_pasta 750 "$DG_LOG"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.service" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (so numeros, sem conversa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I $p_app/scripts/relatorio-noturno/relatorio.py rodar
+Nice=10
+MemoryMax=512M
+TimeoutStartSec=600
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.timer" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (uma vez por noite)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=dgclaw-relatorio-noturno.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    if [ ! -e "$DG_ETC/relatorio-noturno.conf" ]; then
+        cat <<'FIM' | escrever_arquivo "$DG_ETC/relatorio-noturno.conf" 600
+# DG Claw: configuracao do relatorio noturno de uso (docs/RELATORIO-NOTURNO.md).
+# So para quem esta em plano de manutencao. Vem DESLIGADO: ligue com `sudo dgclaw relatorio-noturno ligar`.
+# Formato CHAVE=valor, lido linha a linha (nunca executado). Para mudar sem aparecer no historico do shell:
+#   sudo dgclaw relatorio-noturno configurar --perguntar
+# Este arquivo nunca e reescrito pelo instalador.
+#APELIDO_SERVIDOR=
+#DESTINO_URL=
+#DESTINO_TOKEN=
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHATS=
+#ANONIMIZAR_AGENTES=0
+#HORA=02:30
+FIM
+    fi
+    executar systemctl daemon-reload
+    info "relatorio noturno instalado e DESLIGADO. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
+}
+
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------
 # A unidade-modelo dgclaw-anonimizar-instalar@<nivel>.service roda lib/anonimizar-instalar.sh como root. So o Web a
 # dispara (systemctl start --no-block), e so com os dois niveis fixos "leitores" e "completo". Aqui so se grava a
@@ -2600,6 +2661,7 @@ main() {
     configurar_ronda_seguranca
     configurar_suporte_limpar
     configurar_sentinela
+    configurar_relatorio_noturno
     atualizar_identidades
     configurar_anonimizar
     construir_imagem
