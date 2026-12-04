@@ -7,6 +7,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
+memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
+no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no
+celular). Sozinha, ela limpa só o que um catálogo fechado permite (registros
+antigos do journal, caches dos agentes e imagens soltas; nunca `/tmp`, `/var/tmp` nem `/var/log`), guarda uma reserva de disco que libera no último momento e, com a memória no limite, fecha
+só o navegador do agente que mais gasta, e o religa sozinho quando a memória normaliza. O agente que você parou com
+`dgclaw agente parar` aparece como parado e não gera alarme; se ele voltar por outro caminho e cair de novo o alarme volta. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
+último na fila de quem o sistema fecha quando falta memória, e o diário do sistema ganha um teto de 1 GB. O passo a passo,
+inclusive o do monitor externo que avisa se o servidor inteiro cair, está em `docs/SENTINELA.md`. O botão **Testar avisos** só testa o pulso externo quando o servidor está bem e a sentinela rodou há menos de 3 minutos; senão ele diz que não testou, para não apagar um alarme de verdade no monitor externo.
+
+### Como atualizar (sentinela)
+
+Peça ao Admin, no chat: "atualiza o DG Claw". A sentinela já nasce ligada e o painel mostra o estado dela, mas **os avisos
+no seu celular só chegam depois que você os configurar**: sem Telegram e sem o monitor externo, os alarmes só aparecem no
+painel, e um servidor travado não consegue mostrar painel nenhum. Depois de atualizar, rode no terminal do servidor
+`sudo dgclaw sentinela configurar --perguntar` e informe o Telegram e o endereço do monitor externo do healthchecks.io. O Admin explica o passo a passo, mas nunca pede o token, a senha nem o
+endereço do pulso na conversa. Se você já tinha definido um teto para o diário do sistema (`SystemMaxUse` do journald), ele não é trocado. O
+arquivo `/etc/dgclaw/sentinela.conf` é criado só se não existir, e nunca é reescrito.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

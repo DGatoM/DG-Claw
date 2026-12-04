@@ -187,6 +187,15 @@
     document.head.appendChild(s);
   }
 
+  /* A faixa de alerta da saúde do servidor (disco, memória, agente fora do ar) também aparece em todas as telas da casca. */
+  function carregaFaixaSentinela() {
+    if (raiz.DGSentinelaFaixa) return;
+    const s = document.createElement('script');
+    s.src = '/sentinela-faixa.js';
+    s.onerror = () => console.warn('casca: a faixa de alerta do servidor (/sentinela-faixa.js) não carregou; as telas seguem sem ela.');
+    document.head.appendChild(s);
+  }
+
   /* A faixa de "integração com defeito" (só do dono) entra do mesmo jeito. */
   function carregaFaixaIntegracoes() {
     if (raiz.DGIntegracoesFaixa) return;
@@ -231,10 +240,11 @@
     document.documentElement.classList.add('casca');
     document.body.insertAdjacentHTML('afterbegin', MARCACAO_CABECALHO + marcacaoMenu());
     pintaTitulo();
-    // Faixa de versão e aviso de segurança são só do dono.
+    // Faixa de versão, alerta do servidor e aviso de segurança são só do dono.
     /* Mesa dentro do painel lateral da Conversa (html.embutida): as faixas ficam por conta da Conversa, que já as mostra. */
     if (!(raiz.DGPapel && raiz.DGPapel.colaborador) && !document.documentElement.classList.contains('embutida')) {
       carregaFaixaAtualizacao();
+      carregaFaixaSentinela();
       carregaFaixaIntegracoes();
       carregaAvisoSeguranca();
     }
