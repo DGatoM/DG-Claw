@@ -163,7 +163,8 @@
     const recusa = (motivo) => { console.warn('painel: mensagem do iframe ignorada, ' + motivo + '.'); return null; };
     if (!d || typeof d !== 'object' || Array.isArray(d) || d.dgclaw !== 1) return recusa('não tem o formato esperado');
     const tipo = d.tipo;
-    if (typeof tipo !== 'string' || !TIPOS.has(tipo)) return recusa('o tipo "' + String(tipo).slice(0, 30) + '" não é aceito');
+    if (typeof tipo !== 'string') return recusa('o tipo não é um texto');
+    if (!TIPOS.has(tipo)) return recusa('o tipo "' + tipo.slice(0, 30) + '" não é aceito');
     switch (tipo) {
       case 'ativa': {
         const pagina = d.pagina; const tituloBruto = d.titulo;
@@ -204,7 +205,28 @@
     }
   }
 
-  if (!raiz.document) return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, criarCanal, RX_CHAVE, OPERACOES_TEXTO, DESTINOS };
+  /** A aba pedida no fragmento do endereço (#aba=<chave>), ou '' se não houver ou não for do formato de uma chave. */
+  function abaDoFragmento(hash) {
+    const mm = /^#aba=([A-Za-z0-9_-]{1,40})(?:&|$)/.exec(typeof hash === 'string' ? hash : '');
+    return mm ? mm[1] : '';
+  }
+
+  /**
+   * O endereço do iframe: SEMPRE a página inicial do painel (/pv/<token>/), nunca o caminho do link. O nonce vai no fragmento, e
+   * o primeiro documento do iframe é quem o recebe; um caminho escolhido pelo link (como o vnc.html do noVNC, que pode vir de
+   * outro servidor) receberia o nonce e, com ele, a credencial. Do link só a aba entra, e só no formato de uma chave.
+   */
+  function enderecoInicial(token, hash, nonce) {
+    const aba = abaDoFragmento(hash);
+    return '/pv/' + token + '/#' + (aba ? 'aba=' + aba + '&' : '') + 'dgnonce=' + nonce;
+  }
+
+  /** Está perto de vencer (ou já venceu) o token da abertura? `expiraS` em segundos de época, como o Web devolve. */
+  function devePedirAberturaNova(expiraS, agoraMs, margemMs) {
+    return typeof expiraS === 'number' && Number.isFinite(expiraS) && agoraMs >= expiraS * 1000 - margemMs;
+  }
+
+  if (!raiz.document) return { triagem, urlDoDestino, validaConfirmacao, textoDaConfirmacao, devePedirUso, sandboxSeguro, criarCanal, abaDoFragmento, enderecoInicial, devePedirAberturaNova, RX_CHAVE, OPERACOES_TEXTO, DESTINOS };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = (id) => document.getElementById(id);
@@ -212,6 +234,7 @@
   const erro = $('painelErro');
   const RENOVA_API_MS = 4 * 60 * 1000;   // o segredo de API vale 5 minutos
   const HABILITA_CONFIRMAR_MS = 500;     // o botão Confirmar só habilita depois disto: Enter/Espaço em trânsito não confirmam
+  const REABRE_ANTES_MS = 5 * 60 * 1000; // reabre o iframe com token novo quando faltar menos que isto para o token vencer
   const SONDA_USO_MS = 500;
   let slug = '';
   let jaRenovou = false;   // o token foi renovado depois de uma falha de acesso, e o painel ainda não confirmou que abriu
@@ -220,6 +243,7 @@
   let renovando = null;
   let travado = false;     // o cadeado cobriu a tela: o iframe fica descarregado e nada é aberto até destravar
   let dialogoAberto = false;
+  let expiraAbertura = null;   // quando o token de URL da abertura corrente vence (segundos de época)
   let tokenAtual = null;   // o token de URL da abertura corrente: a prova que painel-confirmacao confere
   let cancelaDialogo = null;   // cancela o diálogo de confirmação aberto, se houver
   let cargasEsperadas = 0; // loads do iframe que a própria moldura provocou (endereço do painel, ou about:blank ao expulsar uma página)
@@ -248,14 +272,10 @@
   async function enderecoDoPainel() {
     const d = await pedeCredenciais();
     apiAtual = d.api;
-    // O caminho do painel é o desta página sem o /p/<agente>; a busca e o #aba= seguem juntos, e o nonce da abertura vai no fim do
-    // fragmento (a ponte o lê e o apaga antes de qualquer outro script do painel).
-    const resto = location.pathname.slice(('/p/' + encodeURIComponent(slug)).length) || '/';
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    const fragmento = (location.hash && location.hash !== '#' ? location.hash + '&' : '#') + 'dgnonce=' + nonce;
-    return { endereco: '/pv/' + d.token + resto + location.search + fragmento, nonce, token: d.token };
+    return { endereco: enderecoInicial(d.token, location.hash, nonce), nonce, token: d.token, expira: d.expira };
   }
 
   async function abre() {
@@ -265,6 +285,7 @@
       if (travado) return;   // travou enquanto o token era pedido
       canal.abertura(a.nonce);
       tokenAtual = a.token;
+      expiraAbertura = a.expira;
       cargasEsperadas++;
       quadro.src = a.endereco;
     } catch (e) {
@@ -322,9 +343,13 @@
     return renovando;
   }
 
-  function abaDaUrl() {
-    const mm = /^#aba=([A-Za-z0-9_-]{1,40})(?:&|$)/.exec(location.hash);
-    return mm ? mm[1] : '';
+  const abaDaUrl = () => abaDoFragmento(location.hash);
+
+  /** O token de URL vale 12 h: perto do fim (ou ao voltar de uma aba suspensa já depois dele), abre o painel de novo com token e nonce novos. */
+  function reabreSePerto() {
+    if (travado || !devePedirAberturaNova(expiraAbertura, Date.now(), REABRE_ANTES_MS)) return false;
+    abre();
+    return true;
   }
 
   /** O nome do agente como a casca o mostra (textContent), para a frase do diálogo. */
@@ -476,8 +501,8 @@
     document.addEventListener('dgclaw:destravou', aoDestravar);
     window.addEventListener('hashchange', () => { const chave = abaDaUrl(); if (chave) paraOIframe({ tipo: 'aba', chave }); });
     // O segredo de API vale 5 minutos: renova a cada 4 com a aba visível, e já ao voltar a ficar visível.
-    setInterval(() => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); }, RENOVA_API_MS);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && apiAtual) renovaApi(); });
+    setInterval(() => { if (!reabreSePerto() && document.visibilityState === 'visible' && apiAtual) renovaApi(); }, RENOVA_API_MS);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !reabreSePerto() && apiAtual) renovaApi(); });
     vigiaUsoNoIframe();
     raiz.DGCasca.monta({ pagina: abaDaUrl() || 'status', titulo: '', aoTutorial: () => paraOIframe({ tipo: 'tutorial' }) });
     abre();

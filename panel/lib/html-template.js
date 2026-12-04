@@ -51,7 +51,7 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
     '<script src="/casca.js"></script>',
   ].join('\n  ');
 
-  const CASCA_PONTE_HTML = '<script src="{{BASE}}/js/casca-ponte.js"></script>';
+  const CASCA_PONTE_HTML = '<script src="{{BASE}}/js/casca-ponte.js"></script>\n  <script src="{{BASE}}/js/sprite-inline.js"></script>';
 
   // Sob a plataforma o HTML já nasce com a classe da casca: o layout antigo nunca chega a aparecer
   // (main.css, html.casca.carregando). Sem a plataforma o painel solto fica como era.
@@ -109,7 +109,7 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
     }
     const efetiva = baseIsolada || BASE;
     // Ordem: os blocos primeiro (eles trazem {{BASE}} dentro), depois a base, depois o ?v= dos css/js.
-    return cached.html
+    const saida = cached.html
       .split('{{CASCA}}').join(BASE ? (baseIsolada ? CASCA_PONTE_HTML : CASCA_HTML) : '')
       .split('{{VOLTAR}}').join(BASE ? (baseIsolada ? VOLTAR_ISOLADO_HTML : VOLTAR_HTML) : '')
       .split('{{ISOLADO_JSON}}').join(baseIsolada ? JSON.stringify({ slug: SLUG_DA_FACHADA }) : 'null')
@@ -117,6 +117,8 @@ module.exports = function buildHtmlTemplate({ BASE, CONFIG, serverDir, getAuth }
       .split('{{BASE}}').join(efetiva)
       // css/js do painel ganham ?v=<versão>; o valor entra a cada pedido (comVersao), não no cache do arquivo.
       .replace(/((?:href|src)="[^"]*\/(?:css|js)\/[^"?]+)"/g, '$1?v={{VERSAO_ASSETS}}"');
+    // Isolado, o sprite de ícones é inline (js/sprite-inline.js): origem opaca não usa sprite externo.
+    return baseIsolada ? saida.split('/ds/icones.svg#').join('#') : saida;
   }
 
   function renderHtmlTemplate(filePath) {

@@ -23,6 +23,9 @@ const PROIBIDOS_DO_NAVEGADOR = new Set(['x-dgclaw-proxy', 'x-dgclaw-usuario', 'x
 const RESPOSTA_PERMITIDA = new Set(['content-type', 'content-length', 'content-encoding', 'content-disposition', 'content-range', 'content-language', 'accept-ranges', 'etag', 'last-modified', 'vary']);
 const RESPOSTA_SO_EM_P = new Set(['cache-control', 'expires', 'pragma']);
 // O 101 de um WebSocket só leva estes (o Sec-WebSocket-Accept, o Upgrade e o Connection bastam para o navegador).
+// No painel isolado (/pv/) o pedido ao painel leva só estes cabeçalhos do navegador (lista de permissão): o painel pode estar
+// comprometido, e qualquer outro (Cf-Access-Jwt-Assertion, Authorization, Cookie) é credencial do dono para outro serviço.
+const PV_PERMITIDO = /^(?:accept|accept-language|accept-encoding|content-type|content-length|range|if-none-match|if-modified-since|cache-control|user-agent|sec-websocket-[a-z-]+)$/;
 const UPGRADE_PERMITIDO = /^(?:upgrade|connection|sec-websocket-[a-z-]+)$/;
 
 /**
@@ -150,6 +153,7 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     for (const [k, v] of Object.entries(req.headers)) {
       const nome = k.toLowerCase();
       if (HOP.has(nome) || PROIBIDOS_DO_NAVEGADOR.has(nome) || nome === 'cookie') continue;
+      if (req.dgPv && !PV_PERMITIDO.test(nome)) continue;
       h[nome] = v;
     }
     // Painel isolado: sem credencial ambiente. Nem o cookie do painel passa (o token no caminho é quem autentica).

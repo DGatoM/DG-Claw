@@ -140,8 +140,17 @@ async function livre() {
 
 const visto = { cabecalhos: null, caminho: null, http: [] };
 const conexoesFalsas = new Set();
+let vncGrande = false; // o vnc.html falso passa a mandar sem parar, sem Content-Length
 const falso = http.createServer((req, res) => {
   visto.http.push({ url: req.url, cabecalhos: req.headers });
+  if (vncGrande && req.url.startsWith('/vnc.html')) {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    const bloco = Buffer.alloc(256 * 1024, 'a');
+    const mandar = () => { while (!res.destroyed && res.write(bloco)); if (!res.destroyed) res.once('drain', mandar); };
+    res.on('error', () => {});
+    mandar();
+    return;
+  }
   res.writeHead(req.url === '/' ? 200 : (req.url.startsWith('/vnc.html') ? 200 : 404), { 'content-type': 'text/html' });
   res.end(req.url.startsWith('/vnc.html') ? '<html><head><title>x</title></head><body>NOVNC-FALSO</body></html>' : 'ok');
 });
@@ -361,6 +370,13 @@ try {
   await fetch(`${p.url}/tela/novnc/app/ui.js?v=${FICHA_HTTP}`, { headers: { cookie } });
   ok(visto.http.length === 2 && visto.http[0].url === '/vnc.html' && visto.http[1].url === '/app/ui.js', `o noVNC buscou o vnc.html e o estático SEM query (viu: ${visto.http.map((h) => h.url).join(' e ')})`);
   ok(visto.http.every((h) => Object.keys(h.cabecalhos).every((k) => ['accept', 'host', 'connection'].includes(k))) && !JSON.stringify(visto.http).includes(FICHA_HTTP), 'e só com accept e host (e o connection do próprio Node): sem cookie, Referer, X-DGClaw-Base nem a ficha do endereço');
+  vncGrande = true;
+  r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { cookie } });
+  const textoGrande = await r.text();
+  vncGrande = false;
+  ok(r.status === 502 && /grande demais/.test(textoGrande), 'vnc.html que passa de 2 MB sem Content-Length: 502 com motivo fixo, sem acumular a resposta');
+  r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { cookie } });
+  ok(r.status === 200 && (await r.text()).includes('NOVNC-FALSO'), 'controle positivo: depois do corte, a página pequena passa');
   r = await fetch(`${p.url}/tela/novnc/%2e%2e%2f%2e%2e%2fetc/passwd`, { headers: { cookie } });
   ok(r.status === 400, 'caminho com .. codificado: 400');
   r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { Authorization: `Bearer ${chave}` }, redirect: 'manual' });

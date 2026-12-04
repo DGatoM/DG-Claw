@@ -27,7 +27,8 @@
     'cofre-revogar': 'revogar uma chave do cofre do agente',
     'cofre-aplicar': 'reiniciar o agente para aplicar as chaves do cofre',
     'provedor-trocar': 'trocar a IA do agente ou a forma de pagar por ela',
-    'provedor-login': 'iniciar ou cancelar o login da conta de IA do agente',
+    'provedor-login': 'iniciar o login da conta de IA do agente',
+    'provedor-login-cancelar': 'cancelar o login da conta de IA do agente, interrompendo a tentativa em andamento',
     'provedor-codigo': 'enviar o código do login da conta de IA do agente',
     'saude-reiniciar': 'reiniciar o agente pela aba Saúde',
   };
@@ -44,6 +45,7 @@
       ['provedor', 'escolha', true], ['auth', 'escolha', true], ['modelo', 'modelo', false], ['chave', 'segredo', false],
     ] },
     'provedor-login': { corpo: false, query: [], campos: [] },
+    'provedor-login-cancelar': { corpo: false, query: [], campos: [] },
     'provedor-codigo': { corpo: true, query: [], campos: [['codigo', 'segredo', true]] },
     'saude-reiniciar': { corpo: true, query: [], campos: [['modo', 'modo', true]] },
   };
@@ -68,7 +70,7 @@
     if (c === '/api/cofre') return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
     if (c.startsWith('/api/cofre/')) return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
     if (c === '/api/provedor/login/codigo') return 'provedor-codigo';
-    if (c === '/api/provedor/login') return 'provedor-login';
+    if (c === '/api/provedor/login') return m === 'DELETE' ? 'provedor-login-cancelar' : 'provedor-login';
     if (c === '/api/provedor' || c.startsWith('/api/provedor/')) return 'provedor-trocar';
     return null;
   }

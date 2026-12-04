@@ -366,12 +366,13 @@
     + 'lê os registros, explica o que houve e pergunta antes de mexer em qualquer coisa.';
   const SUBTITULO = 'quando o agente parece estar com problema';
 
+  let carregou = false;
+
   function pendurar() {
     const aba = document.querySelector('.tab[data-tab="socorro"]');
     if (!aba || aba._socorro) return;
     aba._socorro = true;
     aba.title = EXPLICACAO;
-    let carregou = false;
     aba.addEventListener('click', () => {
       setTimeout(() => {
         const sub = document.getElementById('subtitulo-aba');
@@ -381,8 +382,15 @@
     });
   }
 
+  // A aba também abre por link (#aba=socorro), que não passa pelo clique: o app.js chama isto, e a primeira carga só acontece uma vez.
+  function garantir() {
+    if (carregou) return Promise.resolve();
+    carregou = true;
+    return carregar();
+  }
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pendurar);
   else pendurar();
 
-  window.DGSocorro = { carregar, abrirTutorial };
+  window.DGSocorro = { carregar, garantir, abrirTutorial };
 })();

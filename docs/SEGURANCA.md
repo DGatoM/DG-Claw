@@ -184,6 +184,20 @@ na mesma origem do Web, ele usaria o cookie de sessão do dono e chamaria a API 
   Quando o cadeado cobre a tela, a moldura fecha o canal e descarrega o iframe (`about:blank`), porque a gravação de reunião toca de dentro dele e a pausa de áudio do cadeado só alcança a página da moldura; ao destravar, o painel abre de novo com acesso e número novos.
   O cadeado (Face ID) não aceita mais aviso do iframe: a moldura consulta `navigator.userActivation.isActive`
   enquanto o iframe tem o foco e avisa o uso por `window.DGTrava`.
+- **Em `/pv/` o painel só recebe cabeçalhos de uma lista de permissão** (accept, accept-language, accept-encoding,
+  content-type, content-length, range, if-none-match, if-modified-since, cache-control, user-agent e, no WebSocket, os
+  `sec-websocket-*` e o `upgrade`/`connection` do handshake), mais os `X-DGClaw-*` e `X-Forwarded-*` que o próprio Web
+  acrescenta. Qualquer outro cabeçalho do navegador, como a asserção do Cloudflare Access (`Cf-Access-Jwt-Assertion`) e o
+  `Authorization`, não chega ao container: um painel adulterado não pode reaproveitar a credencial do dono em outro serviço.
+- **Fontes, manifesto e ícones do painel isolado.** A origem opaca do iframe não lê arquivo de outra origem sem CORS, então só
+  estes estáticos públicos (sem dado de sessão) saem com `Access-Control-Allow-Origin: *`, e nunca com `Allow-Credentials`: as
+  fontes de `/ds/fontes/`, o `/ds/icones.svg` e o `/manifest.webmanifest`. O sprite de ícones não funciona como `<use>`
+  externo em origem opaca: o painel o busca uma vez, sem credenciais, e o coloca inline (`js/sprite-inline.js`). `/api` e `/p`
+  não ganham CORS aberto.
+- **O iframe sempre abre a página inicial do painel.** A moldura abre `/pv/<token>/` e do link só aproveita a aba
+  (`#aba=<chave>`, num formato fechado). Um link direto para outro caminho, como o `vnc.html` do noVNC, que pode vir de outro
+  servidor, não decide qual documento recebe o número aleatório da abertura. Perto de o endereço vencer (5 minutos antes, ou ao
+  voltar de uma aba suspensa), a moldura reabre o iframe com endereço e número novos.
 - **Nenhum cookie vai ao painel isolado**, e o painel isolado não usa cookie nenhum. Ele recebe o cabeçalho `X-DGClaw-Base`
   (que o Web apaga se vier do navegador) para montar os endereços certos, e só o respeita junto do `X-DGClaw-Proxy` correto.
 - **Tudo o que o `/p/` nega, o `/pv/` nega.** O escopo do colaborador, o bloqueio dos logs, o registro de quem mandou cada

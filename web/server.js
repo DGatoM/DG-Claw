@@ -336,16 +336,23 @@ function criarServidor(opcoes) {
     return true;
   }
 
+  // O painel isolado tem origem opaca ("null"): para ler a fonte, o manifesto da marca e o sprite de ícones ele precisa de CORS.
+  // Só estes públicos (sem dado de sessão) o recebem, com "*" e nunca com Allow-Credentials; /api e /p nunca.
+  const CORS_PUBLICO = '*';
+  const ESTATICO_COM_CORS = /^\/ds\/(?:fontes\/[A-Za-z0-9._-]+|icones\.svg)$/;
+
   /** /marca.css, /manifest.webmanifest e /marca/<logo|favicon|icone-app|fonte/base|fonte/mono>. */
   function servirMarca(req, res, p) {
-    const texto = (tipo, corpo) => {
+    const texto = (tipo, corpo, cors) => {
       const buf = Buffer.from(corpo, 'utf8');
-      res.writeHead(200, { 'Content-Type': tipo, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length });
+      const cab = { 'Content-Type': tipo, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': buf.length };
+      if (cors) cab['Access-Control-Allow-Origin'] = CORS_PUBLICO;
+      res.writeHead(200, cab);
       res.end(req.method === 'HEAD' ? undefined : buf);
       return true;
     };
     if (p === '/marca.css') return texto('text/css; charset=utf-8', marca.css());
-    if (p === '/manifest.webmanifest') return texto('application/manifest+json; charset=utf-8', marca.manifest());
+    if (p === '/manifest.webmanifest') return texto('application/manifest+json; charset=utf-8', marca.manifest(), true);
     const mm = /^\/marca\/(logo|favicon|icone-app|fonte\/(base|mono))$/.exec(p);
     if (!mm) return false;
     const a = mm[1].startsWith('fonte/') ? marca.arquivo('fonte', mm[2]) : marca.arquivo(mm[1]);
@@ -356,6 +363,7 @@ function criarServidor(opcoes) {
     try { st = fs.statSync(a.caminho); } catch (_) { return false; }
     if (!st.isFile()) return false;
     const cab = { 'Content-Type': a.tipo, 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ETag: `"${st.size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"` };
+    if (mm[2]) cab['Access-Control-Allow-Origin'] = CORS_PUBLICO; // fonte da marca: o painel isolado (origem opaca) também a usa
     if (a.tipo === 'image/svg+xml') cab['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
     if (req.headers['if-none-match'] === cab.ETag) { res.writeHead(304, cab); res.end(); return true; }
     res.writeHead(200, cab);
@@ -2116,6 +2124,7 @@ function criarServidor(opcoes) {
         const ehHtml = arq.endsWith('.html');
         const livre = ['login.html', 'primeiro-acesso.html'].includes(path.basename(arq));
         if (ehHtml && !livre && !sessao) return semSessaoPagina(req, res, url);
+        if (ESTATICO_COM_CORS.test(p)) res.setHeader('Access-Control-Allow-Origin', CORS_PUBLICO);
         if (servirArquivo(req, res, arq)) return undefined;
       }
       return H.paginaErro(res, 404, 'Página não encontrada', 'Esse endereço não existe neste servidor.');

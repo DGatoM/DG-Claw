@@ -91,6 +91,8 @@ ok(!/\{\{[A-Z_]+\}\}/.test(isolado), 'nenhum marcador sobrou sem trocar');
 ok(!/\/(casca|menu-lado|tour)\.(css|js)/.test(isolado), 'a casca do Web (/casca.js, /menu-lado.js, /tour.js e os css) não entra');
 ok(isolado.includes(`src="${BASE_PV}/js/casca-ponte.js?v=`), 'entra o casca-ponte.js, com ?v=');
 ok(isolado.indexOf('casca-ponte.js') < isolado.indexOf('/js/app.js'), 'o casca-ponte vem antes do app.js');
+ok(isolado.includes(`src="${BASE_PV}/js/sprite-inline.js?v=`), 'entra o sprite-inline.js (sprite de ícones inline), com ?v=');
+ok(!/<use[^>]*href="\/ds\/icones\.svg/.test(isolado) && /<use href="#i-message"/.test(isolado), 'nenhum <use> aponta para o sprite externo: os ícones estáticos usam href="#..."');
 ok(/<html lang="pt-BR" class="casca carregando">/.test(isolado), 'a classe da casca fica (esconde o menu antigo do painel)');
 ok(isolado.includes('data-dgclaw-ir="conversa"') && !isolado.includes('data-dgclaw-ir="/a/') && !/class="btn-voltar" href="\/a\/ana"/.test(isolado), 'o link "voltar para a conversa" pede à moldura só o NOME do destino em vez de navegar');
 ok(loginIsolado.includes(`${BASE_PV}/`) && !loginIsolado.includes('/p/ana'), 'a tela de login também usa a base do pedido');
@@ -98,6 +100,7 @@ ok(logout.status === 302 && logout.headers.get('location') === `${BASE_PV}/login
 
 console.log('\nSem o cabeçalho, ou com cabeçalho que o painel não aceita, tudo fica como era');
 ok(normal.includes('window.DGCLAW_BASE="/p/ana"') && normal.includes('window.DGCLAW_ISOLADO=null'), 'sem X-DGClaw-Base: base fixa e não isolado');
+ok(/<use href="\/ds\/icones\.svg#i-message"/.test(normal) && !normal.includes('sprite-inline'), 'sem X-DGClaw-Base: o sprite segue externo, sem o script inline (controle positivo)');
 ok(/\/casca\.js/.test(normal) && /\/menu-lado\.js/.test(normal) && /\/tour\.js/.test(normal) && !normal.includes('casca-ponte'), 'sem X-DGClaw-Base: a casca do Web, sem a ponte');
 ok(/class="btn-voltar" href="\/a\/ana"/.test(normal) && !normal.includes('data-dgclaw-ir'), 'sem X-DGClaw-Base: o link de voltar é o de sempre');
 for (const [nome, html] of Object.entries(outras)) {
@@ -109,6 +112,31 @@ for (const [nome, html] of Object.entries(outras)) {
 console.log('\nPainel solto (sem plataforma)');
 await comPainel('', { DGCLAW_PANEL_PROXY_SECRET_FILE: arquivoDoProxy }, async (pedir) => { solto = (await pedir('/', { cab: { ...doProxy, 'x-dgclaw-base': BASE_PV } })).texto; });
 ok(solto.includes('window.DGCLAW_BASE=""') && solto.includes('window.DGCLAW_ISOLADO=null') && !/\/(casca|menu-lado)\./.test(solto) && /<html lang="pt-BR">/.test(solto), 'sem BASE: igual a antes, mesmo que mandem o cabeçalho com o segredo certo');
+
+// ── sprite-inline.js ────────────────────────────────────────────────────────
+console.log('\nsprite-inline.js: o sprite de ícones entra inline e os <use> passam a href="#..."');
+{
+  const uso = (href) => { const at = { href }; return { nodeType: 1, localName: 'use', getAttribute: (k) => at[k] ?? null, setAttribute: (k, v) => { at[k] = v; }, at }; };
+  const inicial = [uso('/ds/icones.svg#i-folder'), uso('#i-ja-inline'), uso('https://outro.exemplo/x.svg#i-y')];
+  const raiz = { nodeType: 1, localName: 'html', querySelectorAll: () => inicial };
+  let observador = null; const buscas = []; const avisos = []; const inseridos = [];
+  const ctx = vm.createContext({
+    document: { documentElement: raiz, readyState: 'complete', body: { insertBefore: (n) => inseridos.push(n), firstChild: null }, importNode: (n) => ({ ...n, setAttribute() {} }) },
+    MutationObserver: class { constructor(f) { observador = f; } observe() {} },
+    DOMParser: class { parseFromString() { return { documentElement: { localName: 'svg' }, querySelector: () => null }; } },
+    fetch: async (u, o) => { buscas.push({ u, o }); return { ok: true, text: async () => '<svg/>' }; },
+    console: { warn: (m) => avisos.push(m) },
+  });
+  vm.runInContext(fs.readFileSync(path.join(AQUI, 'public/js/sprite-inline.js'), 'utf8'), ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  ok(inicial[0].at.href === '#i-folder', 'o <use> que já existia passa a href="#i-folder"');
+  ok(inicial[1].at.href === '#i-ja-inline' && inicial[2].at.href === 'https://outro.exemplo/x.svg#i-y', 'controle positivo: o que não é do sprite externo fica como estava');
+  const novo = uso('/ds/icones.svg#i-brain');
+  observador([{ type: 'childList', addedNodes: [novo] }]);
+  ok(novo.at.href === '#i-brain', 'o <use> criado depois (pelo JavaScript do painel) também é reescrito');
+  ok(buscas.length === 1 && buscas[0].u === '/ds/icones.svg' && buscas[0].o.credentials === 'omit', 'o sprite é buscado uma vez, sem credenciais');
+  ok(inseridos.length === 1 && avisos.length === 0, 'o sprite entra inline no documento');
+}
 
 // ── casca-ponte.js ───────────────────────────────────────────────────────────
 console.log('\ncasca-ponte.js');

@@ -647,8 +647,8 @@ html.casca .faixa-estado .header-status{flex:0 1 auto;margin-left:auto}
   html.casca .faixa-estado .header-sub{display:block;flex-basis:100%;font-size:13px}
   html.casca .faixa-estado .header-status{flex:1 1 100%;margin-left:0}
 }
-/* fonte e cor: as da casca (a pilha --fonte do casca.css e a cor do agente, --accent). Sem isto o painel seria roxo e de outra fonte. */
-html.casca body{font-family:var(--fonte)}
+/* fonte e cor: as da casca (a pilha --fonte-base do tokens.css, que o painel carrega, e a cor do agente, --accent). Sem isto o painel seria roxo e de outra fonte. */
+html.casca body{font-family:var(--fonte-base)}
 html.casca{--acento1:var(--accent,var(--cor-acento));--acento2:color-mix(in srgb,var(--accent,var(--cor-acento)) 70%,#1d3b8f)}
 /* o Tutorial da aba é o do cabeçalho da casca (que clica neste botão); dois botões iguais confundem */
 html.casca .btn-tutorial-aba{display:none!important}

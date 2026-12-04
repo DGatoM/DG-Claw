@@ -478,6 +478,56 @@ test('colaborador: o que o escopo nega em /p/ também é negado em /pv/, logs in
   } finally { await m.fechar(); }
 });
 
+test('/pv/<token>: o painel só recebe cabeçalhos da lista de permissão, no HTTP e no WebSocket (Cf-Access-Jwt-Assertion e Authorization ficam de fora)', async () => {
+  const m = await montar();
+  try {
+    const tok = await m.mintar(m.dono, 'ana');
+    const hostis = { 'Cf-Access-Jwt-Assertion': 'asserção-de-teste', Authorization: 'valor-de-teste', 'X-Qualquer': 'x', 'Accept-Language': 'pt-BR' };
+    const r = await m.pv('POST', tok, '/api/acao', { json: { a: 1 }, headers: hostis });
+    assert.equal(r.status, 200, r.texto);
+    const h = m.painel.visto.at(-1).headers;
+    assert.equal(h['cf-access-jwt-assertion'], undefined, 'a asserção do Cloudflare Access não chega ao painel');
+    assert.equal(h.authorization, undefined);
+    assert.equal(h['x-qualquer'], undefined, 'o que não está na lista não passa');
+    assert.match(h['content-type'], /application\/json/, 'controle positivo: content-type chega');
+    assert.equal(h['accept-language'], 'pt-BR', 'controle positivo: accept-language chega');
+    assert.equal(h['x-dgclaw-base'], `/pv/${tok}`, 'e os cabeçalhos do Web seguem');
+
+    const ws = await abreWs(m.porta, `/pv/${tok}/tela/websockify`, Object.assign({ Origin: 'null' }, hostis));
+    assert.equal(ws.status, 101);
+    const hw = m.painel.visto.at(-1).headers;
+    assert.equal(hw['cf-access-jwt-assertion'], undefined, 'WebSocket: a asserção não chega ao painel');
+    assert.equal(hw.authorization, undefined);
+    assert.equal(hw['x-qualquer'], undefined);
+    assert.ok(hw['sec-websocket-key'] && hw.upgrade === 'websocket', 'controle positivo: o handshake chega inteiro');
+    assert.equal(hw['x-dgclaw-base'], `/pv/${tok}`);
+  } finally { await m.fechar(); }
+});
+
+test('os estáticos públicos que o painel isolado (origem opaca) lê vêm com CORS aberto e sem credenciais; /api, /p e os demais estáticos não', async () => {
+  const m = await montar();
+  try {
+    const pub = m.s.t.publico;
+    fs.mkdirSync(path.join(pub, 'ds', 'fontes'), { recursive: true });
+    fs.writeFileSync(path.join(pub, 'ds', 'icones.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i-x"/></svg>');
+    fs.writeFileSync(path.join(pub, 'ds', 'fontes', 'teste.woff2'), 'fonte-falsa');
+    fs.writeFileSync(path.join(pub, 'ds', 'tokens.css'), ':root{--a:1}');
+    for (const caminho of ['/ds/icones.svg', '/ds/fontes/teste.woff2', '/manifest.webmanifest']) {
+      const r = await cliente(m.porta).pedir('GET', caminho, { semCookie: true, origin: 'null' });
+      assert.equal(r.status, 200, `${caminho}: ${r.texto}`);
+      assert.equal(r.headers['access-control-allow-origin'], '*', caminho);
+      assert.equal(r.headers['access-control-allow-credentials'], undefined, `${caminho}: nunca com credenciais`);
+    }
+    const css = await cliente(m.porta).pedir('GET', '/ds/tokens.css', { semCookie: true });
+    assert.equal(css.status, 200);
+    assert.equal(css.headers['access-control-allow-origin'], undefined, 'controle: outro estático não ganha CORS aberto');
+    const api = await m.dono.pedir('GET', '/api/v1/agents');
+    assert.equal(api.headers['access-control-allow-origin'], undefined, '/api não ganha CORS aberto');
+    const p = await m.dono.pedir('GET', '/p/ana/api/estado');
+    assert.equal(p.headers['access-control-allow-origin'], undefined, '/p não ganha CORS aberto');
+  } finally { await m.fechar(); }
+});
+
 test('autoria: o envio do painel do dono por /pv/ conta como do dono, como em /p/', async () => {
   const m = await montar();
   try {

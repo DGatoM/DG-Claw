@@ -657,8 +657,9 @@ async function loadPanel(tab, force) {
     case 'integracoes': await window.DGIntegracoes.carregar({ foto: APP_CONFIG.avatar }); break;
     case 'rotinas': await carregarRotinas(); break;
     case 'arquivos': await window.DGArquivos.carregar(); break;
-    // A aba Socorro (js/socorro.js, de outra frente) se carrega sozinha no clique da
-    // aba dela. Chamar daqui também carregaria duas vezes.
+    // A aba Socorro (js/socorro.js) se carrega no clique da aba dela; por link (#aba=socorro) é daqui.
+    // garantir() carrega só na primeira vez, então clique e link juntos não carregam duas vezes.
+    case 'socorro': await window.DGSocorro.garantir(); break;
     case 'cofre': await window.DGCofre.carregar(); break;
     // A Tela é aberta também por link (#aba=tela, o item do menu do agente na conversa), que não
     // passa pelo clique da aba; por isso quem carrega é o loadPanel, e o clique só atualiza.

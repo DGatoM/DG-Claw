@@ -126,10 +126,23 @@ test('ir: a navegação usa o endereço montado pela moldura (urlDoDestino), nun
   assert.ok(!/msg\.para/.test(src), 'o campo "para" do iframe não existe mais');
 });
 
+test('ponto 3 (r6): iniciar e cancelar o login têm frases próprias, e o cancelamento diz que interrompe a tentativa em andamento', () => {
+  const OPS = require('../public/painel-operacoes');
+  assert.equal(OPS.classificar('POST', '/api/provedor/login'), 'provedor-login');
+  assert.equal(OPS.classificar('DELETE', '/api/provedor/login'), 'provedor-login-cancelar');
+  const ini = M.textoDaConfirmacao('Ana', 'provedor-login', 'POST', '/api/provedor/login');
+  const can = M.textoDaConfirmacao('Ana', 'provedor-login-cancelar', 'DELETE', '/api/provedor/login');
+  assert.match(ini.frase, /quer iniciar o login da conta de IA do agente/);
+  assert.ok(!/cancelar/.test(ini.frase));
+  assert.match(can.frase, /quer cancelar o login da conta de IA do agente, interrompendo a tentativa em andamento/);
+  assert.notEqual(ini.frase, can.frase);
+});
+
 test('confirmar: só método de escrita e caminho de uma operação da lista fechada; texto do diálogo vem da lista, do nome do agente e do caminho', () => {
   const ok = comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c1', metodo: 'post', caminho: '/api/cofre', efeitos: { envName: 'chave_x_api_key', valor: true } }), JANELA)).r;
   assert.deepEqual(ok, { tipo: 'confirmar', id: 'c1', metodo: 'POST', caminho: '/api/cofre', operacao: 'cofre-guardar', efeitos: { envName: 'CHAVE_X_API_KEY', valor: true, provedor: null, aplicar: false, avisar: false } });
-  assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c2', metodo: 'DELETE', caminho: '/api/provedor/login' }), JANELA)).r.operacao, 'provedor-login');
+  assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c2', metodo: 'DELETE', caminho: '/api/provedor/login' }), JANELA)).r.operacao, 'provedor-login-cancelar');
+  assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c2', metodo: 'POST', caminho: '/api/provedor/login' }), JANELA)).r.operacao, 'provedor-login', 'controle positivo: iniciar segue como era');
   assert.equal(comAvisos(() => M.triagem(msg({ tipo: 'confirmar', id: 'c3', metodo: 'POST', caminho: '/api/provedor/login/codigo', efeitos: { codigo: true } }), JANELA)).r.operacao, 'provedor-codigo');
   for (const ruim of [
     { id: 'c', metodo: 'GET', caminho: '/api/cofre' }, { id: 'c', metodo: 'POST', caminho: '/api/estado' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre?x=1' }, { id: 'c', metodo: 'POST', caminho: '/api/cofre#x' },
@@ -185,7 +198,7 @@ test('confirmar: diálogo sem foco automático no Confirmar, com 500 ms antes de
 test('renovação do segredo de API: a cada 4 min com a aba visível, ao voltar a ficar visível e a pedido da ponte', () => {
   const src = pub('painel-moldura.js');
   assert.match(src, /RENOVA_API_MS = 4 \* 60 \* 1000/);
-  assert.match(src, /setInterval\(\(\) => \{ if \(document\.visibilityState === 'visible' && apiAtual\) renovaApi\(\); \}, RENOVA_API_MS\)/);
+  assert.match(src, /setInterval\(\(\) => \{ if \(!reabreSePerto\(\) && document\.visibilityState === 'visible' && apiAtual\) renovaApi\(\); \}, RENOVA_API_MS\)/);
   assert.match(src, /addEventListener\('visibilitychange'/);
   assert.match(src, /aoMensagem: \(d\) => \{ if \(d && d\.dgclaw === 1 && d\.tipo === 'credencial'\) renovaApi\(\); \}/);   // o pedido chega pelo canal
   assert.match(src, /canal\.aoPronto\(msg\.nonce, ev\.ports\) && apiAtual\) canal\.entrega\(\{ tipo: 'credencial'/);   // no 'pronto'
@@ -270,7 +283,7 @@ test('ponto 4: credencial vinda da janela não existe mais na lista branca, e a 
   const src = pub('painel-moldura.js');
   assert.match(src, /quadro\.addEventListener\('load', aoCarregarIframe\)/);
   assert.match(src, /canal\.aoNavegar\(\)/);
-  assert.match(src, /canal\.abertura\(a\.nonce\);\n\s+tokenAtual = a\.token;\n\s+cargasEsperadas\+\+;\n\s+quadro\.src = a\.endereco;/);
+  assert.match(src, /canal\.abertura\(a\.nonce\);\n\s+tokenAtual = a\.token;\n\s+expiraAbertura = a\.expira;\n\s+cargasEsperadas\+\+;\n\s+quadro\.src = a\.endereco;/);
   assert.match(src, /'dgnonce=' \+ nonce/);
   assert.match(src, /crypto\.getRandomValues\(bytes\)/);
   assert.match(src, /aoFechar: \(\) => \{ if \(cancelaDialogo\) cancelaDialogo\(\); \}/, 'trocar de abertura cancela o diálogo aberto');
@@ -320,4 +333,46 @@ test('triagem não serializa nem percorre o objeto recebido: tipo primeiro, só 
   assert.equal(tituloGrande, null, 'título acima do limite é recusado');
   assert.equal(tipoBomba, null, 'tipo que não é texto é recusado antes de qualquer outro campo');
   assert.equal(r.avisos.length, 4);
+});
+
+test('ponto 4 (r6): tipo que não é texto é recusado com mensagem fixa, sem converter o valor em texto', () => {
+  let bomba = {};
+  for (let i = 0; i < 45; i++) bomba = [bomba, bomba];
+  const ini = Date.now();
+  const r = comAvisos(() => [M.triagem(msg({ tipo: bomba }), JANELA), M.triagem(msg({ tipo: { toString() { throw new Error('não podia converter'); } } }), JANELA), M.triagem(msg({ tipo: 'nada' }), JANELA)]);
+  assert.ok(Date.now() - ini < 1000);
+  assert.deepEqual(r.r, [null, null, null]);
+  assert.equal(r.avisos[0], 'painel: mensagem do iframe ignorada, o tipo não é um texto.');
+  assert.match(r.avisos[2], /o tipo "nada" não é aceito/, 'controle positivo: tipo texto fora da lista segue com a mensagem de antes');
+  assert.ok(!/String\(tipo\)/.test(pub('painel-moldura.js')));
+});
+
+test('ponto 1 (r6): o iframe abre SEMPRE a página inicial do painel; do link só a aba, e o nonce nunca vai a outro documento', () => {
+  const N = 'ab'.repeat(16);
+  assert.equal(M.enderecoInicial('tok.mac', '#aba=tela', N), '/pv/tok.mac/#aba=tela&dgnonce=' + N, 'controle positivo: link com aba abre a página inicial com a aba no fragmento');
+  assert.equal(M.enderecoInicial('tok.mac', '', N), '/pv/tok.mac/#dgnonce=' + N);
+  assert.equal(M.enderecoInicial('tok.mac', '#', N), '/pv/tok.mac/#dgnonce=' + N);
+  for (const ruim of ['#aba=../vnc.html', '#aba=a/b', '#aba=' + 'a'.repeat(41), '#x=1&aba=tela']) {
+    assert.equal(M.enderecoInicial('tok.mac', ruim, N), '/pv/tok.mac/#dgnonce=' + N, ruim);
+  }
+  // o caminho do link (/p/<agente>/vnc.html ou outro) não entra: o código da moldura nem o lê para montar o endereço
+  const src = pub('painel-moldura.js');
+  const trecho = /async function enderecoDoPainel\(\) \{[\s\S]*?\n  \}\n/.exec(src)[0];
+  assert.ok(!/location\.pathname|location\.search/.test(trecho), 'enderecoDoPainel não usa o caminho nem a busca do link');
+  assert.match(trecho, /enderecoInicial\(d\.token, location\.hash, nonce\)/);
+});
+
+test('ponto 6 (r6): perto do prazo (ou depois dele, ao voltar de uma aba suspensa) a moldura pede uma abertura nova', () => {
+  const MARGEM = 5 * 60 * 1000;
+  const expiraS = 1_000_000;
+  const em = (msAntes) => expiraS * 1000 - msAntes;
+  assert.equal(M.devePedirAberturaNova(expiraS, em(6 * 60 * 1000), MARGEM), false, 'controle: a 6 min do prazo ainda não');
+  assert.equal(M.devePedirAberturaNova(expiraS, em(4 * 60 * 1000), MARGEM), true, 'a 4 min do prazo reabre');
+  assert.equal(M.devePedirAberturaNova(expiraS, em(-60 * 60 * 1000), MARGEM), true, 'depois do prazo (aba suspensa) reabre');
+  assert.equal(M.devePedirAberturaNova(null, em(-1), MARGEM), false, 'sem expira conhecido não faz nada');
+  const src = pub('painel-moldura.js');
+  assert.match(src, /expiraAbertura = a\.expira/);
+  assert.match(src, /function reabreSePerto\(\)[\s\S]*?abre\(\);/, 'reusa o caminho de abertura que já existe');
+  assert.match(src, /!reabreSePerto\(\) && document\.visibilityState === 'visible' && apiAtual/, 'no relógio de 4 min');
+  assert.match(src, /visibilityState === 'visible' && !reabreSePerto\(\) && apiAtual/, 'ao voltar de aba suspensa');
 });
