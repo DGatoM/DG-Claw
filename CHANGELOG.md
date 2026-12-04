@@ -8,7 +8,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ## [Não lançado]
 
 **Comando novo: relatório noturno de uso, para quem tem plano de manutenção.** Toda noite o servidor pode mandar à equipe que dá
-suporte um relatório só com números do uso de todos os agentes: quem travou, quantas mensagens ficaram sem resposta, quantos
+suporte um relatório só com números do uso de todos os agentes: quem travou, quantas quedas e erros houve, quantos
 sinais de frustração apareceram e quais pedidos ficaram parados. Nunca sai um trecho de conversa, nome de arquivo, comando,
 e-mail, telefone ou CPF, e dá para trocar o nome dos agentes por `agente-1`, `agente-2`. **Vem desligado**: nada é enviado
 até você configurar o destino e ligar. O envio não segue redirecionamento, e uma opção de anonimização escrita errada (por
