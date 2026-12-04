@@ -43,7 +43,7 @@ limpar_estado() {
     echo '{"achados":[]}' >"$WEB/seguranca/ronda.json"
     echo '{"formato":1,"pendentes":[]}' >"$WEB/atualizacao/boletins.json"
     jq -n '{compare: {status: 200, body: {status: "identical", ahead_by: 0, commits: []}}}' >"$CENARIO"
-    : >"$STUB_LOG"
+    : >"$STUB_LOG"; : >"$STUB_LOG.card-args"
 }
 item() { jq -r --arg i "$1" --arg a "${2:-}" '.itens[] | select(.id == $i and ((.agente // "") == $a)) | .estado' "$TMP/v.json"; }
 verificar_json() { dgclaw implantacao verificar --json "$@" >"$TMP/v.json" 2>"$TMP/v.err"; }
@@ -172,7 +172,7 @@ afirma "nada rodou: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] nem a rond
 limpar_estado
 echo 'isto nao e json' >"$WEB/seguranca/ronda.json"
 verificar --sem-prova
-afirma "ronda ilegivel: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] nao consegui ler a ronda" "$TMP/v.txt"
+afirma "ronda ilegivel: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] a ronda de seguranca .* nao tem a lista achados" "$TMP/v.txt"
 limpar_estado
 jq -n '{achados: [{id: "CVE-2026-0001", nivel: 2, estado: "aberto"}]}' >"$WEB/seguranca/ronda.json"
 echo '{"estado":{"cortado":true,"inconsistente":false}}' >"$WEB/seguranca/emergencia.json"
@@ -252,7 +252,9 @@ limpar_estado
 echo 14 >"$STUB_ESTADO/card-abrir-rc"; echo card-9 >"$STUB_ESTADO/card-abrir-id"
 verificar --agente ana
 afirma "turno falhou: FALHA" grep -q "FALHA  \[prova\] (ana) o card de prova abriu, mas o turno falhou" "$TMP/v.txt"
-afirma "turno falhou: a mensagem do dgclaw-card entra limpa" grep -q "erro de mentira com a causa" "$TMP/v.txt"
+nega "turno falhou: nada do stderr do container entra no relatorio" grep -q "erro de mentira com a causa" "$TMP/v.txt"
+afirma "turno falhou: a mensagem vem do host, com a etapa e o codigo" grep -q "(etapa abrir, codigo 14)" "$TMP/v.txt"
+afirma "turno falhou: o card que abriu e fechado" grep -q "dgclaw-card fechar card-9 --forcar" "$STUB_LOG"
 limpar_estado
 echo 12 >"$STUB_ESTADO/card-abrir-rc"; echo card-7 >"$STUB_ESTADO/card-abrir-id"
 verificar --agente ana
@@ -261,13 +263,146 @@ afirma "primeiro turno nao observado: espera o id certo" grep -q "dgclaw-card es
 limpar_estado
 echo 6 >"$STUB_ESTADO/card-abrir-rc"
 verificar --agente ana
-afirma "outro erro do abrir: FALHA com o codigo" grep -q "FALHA  \[prova\] (ana) nao consegui abrir o card de prova em ana (dgclaw-card saiu com codigo 6" "$TMP/v.txt"
+afirma "outro erro do abrir: FALHA com a etapa e o codigo" grep -q "FALHA  \[prova\] (ana) nao consegui abrir o card de prova em ana (etapa abrir, dgclaw-card saiu com codigo 6)" "$TMP/v.txt"
 nega "abrir sem card: nada para fechar" grep -q "dgclaw-card fechar" "$STUB_LOG"
 limpar_estado
 echo 1 >"$STUB_ESTADO/card-fechar-rc"
 verificar --agente ana
 igual "nao fechou o card: ainda sai com 0 (so AVISO)" "0" "$?"
 afirma "nao fechou o card: AVISO com o id" grep -q "AVISO  \[prova_limpeza\] nao consegui fechar o card de prova card-1" "$TMP/v.txt"
+
+echo "implantacao: stderr e stdout do container nunca entram no relatorio, e tem teto durante a captura"
+limpar_estado
+: >"$STUB_ESTADO/card-abrir-lixo-erro"; echo 14 >"$STUB_ESTADO/card-abrir-rc"; echo card-9 >"$STUB_ESTADO/card-abrir-id"
+verificar --agente ana
+nega "instrucao disfarcada no stderr nao chega ao relatorio" grep -q "INSTRUCAO" "$TMP/v.txt" "$TMP/v.err"
+verificar_json --agente ana
+nega "nem ao --json" grep -q "INSTRUCAO" "$TMP/v.json"
+limpar_estado
+: >"$STUB_ESTADO/card-abrir-lixo"
+verificar --agente ana
+igual "saida do abrir acima do teto: sai com 1" "1" "$?"
+afirma "saida acima do teto: FALHA com motivo fixo" grep -q "FALHA  \[prova\] (ana) o container de ana devolveu mais de 64 KiB ao abrir o card de prova" "$TMP/v.txt"
+nega "o lixo nao vai para o relatorio" grep -q "xxxxxxxxxx" "$TMP/v.txt"
+nega "acima do teto: nao chegou a esperar" grep -q "dgclaw-card esperar" "$STUB_LOG"
+limpar_estado
+echo 7 >"$STUB_ESTADO/card-esperar-rc"; : >"$STUB_ESTADO/card-esperar-rc-erro"
+verificar --agente ana
+nega "erro do esperar: nada do stderr do container" grep -q "esperar de mentira" "$TMP/v.txt"
+afirma "erro do esperar: a etapa e o codigo, texto fixo" grep -q "(etapa esperar, codigo 7)" "$TMP/v.txt"
+limpar_estado
+echo 9 >"$STUB_ESTADO/card-esperar-rc"
+verificar --agente ana
+afirma "esperar com outro codigo: etapa e codigo" grep -q "parou antes de responder (etapa esperar, codigo 9)" "$TMP/v.txt"
+nega "esperar com outro codigo: nada do stderr" grep -q "esperar de mentira" "$TMP/v.txt"
+
+echo "implantacao: o card que abriu e fechado antes de passar ao proximo agente"
+limpar_estado
+echo 14 >"$STUB_ESTADO/card-abrir-rc"; echo card-9 >"$STUB_ESTADO/card-abrir-id"
+verificar
+igual "abrir saiu 14 depois de imprimir o id, dos dois agentes: sai com 1" "1" "$?"
+igual "os dois cards foram fechados" "2" "$(grep -c "dgclaw-card fechar card-9 --forcar" "$STUB_LOG")"
+afirma "o fechamento de ana vem antes da prova de bia" bash -c 'grep -n "dgclaw-ana dgclaw-card fechar\|dgclaw-bia dgclaw-card abrir" "$1" | head -n 2 | tail -n 1 | grep -q "dgclaw-bia"' _ "$STUB_LOG"
+limpar_estado
+echo 11 >"$STUB_ESTADO/card-abrir-rc"; echo 7 >"$STUB_ESTADO/card-esperar-rc"; echo card-4 >"$STUB_ESTADO/card-abrir-id"
+verificar --agente ana
+afirma "esperar estourou depois de abrir com 11: o card e fechado" grep -q "dgclaw-card fechar card-4 --forcar" "$STUB_LOG"
+limpar_estado
+echo 6 >"$STUB_ESTADO/card-abrir-rc"; echo card-6 >"$STUB_ESTADO/card-abrir-id"
+verificar --agente ana
+afirma "abrir com erro de uso depois de imprimir o id: o card e fechado" grep -q "dgclaw-card fechar card-6 --forcar" "$STUB_LOG"
+limpar_estado
+echo 5 >"$STUB_ESTADO/card-abrir-rc"; echo card-5 >"$STUB_ESTADO/card-abrir-id"
+verificar --agente ana
+nega "sem login (codigo 5) o proprio dgclaw-card ja fechou: nao tenta de novo" grep -q "dgclaw-card fechar card-5" "$STUB_LOG"
+
+echo "implantacao: a prova usa o provedor, a forma de pagar e o modelo do agente"
+limpar_estado
+printf 'codex\tapi\tgpt-5.5\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "o card leva o provedor, a auth e o modelo do provedor.json" grep -q "abrir --provedor codex --auth api --titulo Prova de implantacao --espera-turno 120 --pedido Responda apenas com a palavra PRONTO. --modelo gpt-5.5" "$STUB_LOG.card-args"
+nega "Codex por API: nao confere o diretorio da assinatura" grep -q "dgclaw-ana codex login status" "$STUB_LOG"
+afirma "Codex por API: login INCONCLUSIVO com motivo fixo, a prova decide" grep -q "INCONCLUSIVO \[login\] (ana) o agente usa codex por api" "$TMP/v.txt"
+afirma "Codex por API: a prova roda e passa" grep -q "OK     \[prova\] (ana) o agente respondeu ao pedido de teste pelo motor codex" "$TMP/v.txt"
+limpar_estado
+printf 'claude\tassinatura\tclaude-opus-5-5\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "Claude na assinatura com modelo: confere o login e passa --modelo" grep -q "abrir --provedor claude --auth assinatura .*--modelo claude-opus-5-5" "$STUB_LOG.card-args"
+afirma "Claude na assinatura: login conferido normalmente" grep -q "OK     \[login\] (ana) o motor claude esta com login feito" "$TMP/v.txt"
+limpar_estado
+verificar --agente ana
+afirma "sem modelo escolhido: nao passa --modelo" bash -c '! grep -q -- "--modelo" "$1"' _ "$STUB_LOG.card-args"
+limpar_estado
+echo ausente >"$STUB_ESTADO/escolha-dgclaw-ana"
+mkdir -p "$LIB/agentes/ana/runner"
+jq -n '{config: {provider: "codex-cli", auth: "token"}}' >"$LIB/agentes/ana/runner/runner.json"
+printf 'claude\ttoken\t\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "Claude por token: o card leva --auth token" grep -q "abrir --provedor claude --auth token" "$STUB_LOG.card-args"
+limpar_estado
+echo ausente >"$STUB_ESTADO/escolha-dgclaw-ana"
+jq -n '{config: {provider: "codex-cli", auth: "api", model: "gpt-5.5"}}' >"$LIB/agentes/ana/runner/runner.json"
+verificar --agente ana
+afirma "sem provedor.json: vale o config do runner.json" grep -q "abrir --provedor codex --auth api .*--modelo gpt-5.5" "$STUB_LOG.card-args"
+limpar_estado
+echo ausente >"$STUB_ESTADO/escolha-dgclaw-ana"
+rm -f "$LIB/agentes/ana/runner/runner.json"
+verificar --agente ana
+igual "sem como saber a escolha: nao supoe, sai com 0 (INCONCLUSIVO)" "0" "$?"
+afirma "sem como saber: INCONCLUSIVO" grep -q "INCONCLUSIVO \[login\] (ana) nao consegui saber qual provedor, forma de pagar e modelo" "$TMP/v.txt"
+nega "sem como saber: nenhum card aberto" grep -q "dgclaw-ana dgclaw-card abrir" "$STUB_LOG"
+limpar_estado
+printf 'claude\tassinatura\t$(touch %s/pwned-modelo)\n' "$TMP" >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "modelo com caractere de shell: recusado como INCONCLUSIVO" grep -q "INCONCLUSIVO \[login\] (ana) nao consegui saber qual provedor" "$TMP/v.txt"
+nega "o modelo estranho nunca virou argumento" test -e "$TMP/pwned-modelo"
+limpar_estado
+printf 'gemini\tassinatura\t\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "provedor desconhecido no provedor.json: INCONCLUSIVO" grep -q "INCONCLUSIVO \[login\] (ana) nao consegui saber qual provedor" "$TMP/v.txt"
+
+echo "implantacao: ronda e boletins sem os campos obrigatorios sao INCONCLUSIVO"
+limpar_estado
+echo '{}' >"$WEB/seguranca/ronda.json"
+verificar --sem-prova
+igual "ronda {}: sai com 0" "0" "$?"
+afirma "ronda {}: INCONCLUSIVO, nao OK" grep -q "INCONCLUSIVO \[seguranca\] a ronda de seguranca .* nao tem a lista achados" "$TMP/v.txt"
+nega "ronda {}: nao vira OK" grep -q "OK     \[seguranca\]" "$TMP/v.txt"
+limpar_estado
+echo '{"achados":"texto"}' >"$WEB/seguranca/ronda.json"
+verificar --sem-prova
+afirma "achados com tipo errado: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] a ronda de seguranca" "$TMP/v.txt"
+limpar_estado
+echo '{}' >"$WEB/atualizacao/boletins.json"
+verificar --sem-prova
+afirma "boletins {}: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] a checagem de boletins .* nao tem a lista pendentes" "$TMP/v.txt"
+limpar_estado
+echo '[]' >"$WEB/atualizacao/boletins.json"
+verificar --sem-prova
+afirma "boletins que e uma lista: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] a checagem de boletins" "$TMP/v.txt"
+limpar_estado
+echo '{"pendentes":{"a":1}}' >"$WEB/atualizacao/boletins.json"
+verificar --sem-prova
+afirma "pendentes com tipo errado: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] a checagem de boletins" "$TMP/v.txt"
+
+echo "implantacao: --so-ler nao checa versao, nao grava, nao avisa o Admin e nao faz prova"
+limpar_estado
+jq -n --arg n "$NOVO" '{compare: {status: 200, body: {status: "ahead", ahead_by: 1, commits: [{sha: $n, commit: {message: "Mudanca", committer: {date: "2026-10-19T12:00:00Z"}}}]}}, raw: {"VERSION": {body: "1.3.0\n"}}}' >"$CENARIO"
+: >"$REQ"; : >"$ADM"
+verificar_json --so-ler
+igual "so-ler: sai com 1 por causa da ausencia de estado? nao: sai com 0 (so INCONCLUSIVO)" "0" "$?"
+igual "so-ler sem estado gravado: INCONCLUSIVO" "inconclusivo" "$(item atualizacao)"
+igual "so-ler: nenhuma chamada ao GitHub" "0" "$(grep -c . "$REQ")"
+igual "so-ler: nenhum recado ao Admin" "0" "$(grep -c . "$ADM")"
+nega "so-ler: nao gravou o estado.json" test -e "$WEB/atualizacao/estado.json"
+nega "so-ler: nenhuma prova de resposta" grep -q "dgclaw-card" "$STUB_LOG"
+nega "so-ler: nenhum item prova" jq -e '.itens[] | select(.id == "prova")' "$TMP/v.json"
+jq -n --arg n "$COMMIT" '{disponivel: false, motivo: null, erro: null, instalado: {commit: $n, versao: "1.2.3"}, publicado: {commit: $n, versao: "1.2.3"}}' >"$WEB/atualizacao/estado.json"
+verificar_json --so-ler
+igual "so-ler com estado gravado: le e diz em dia" "ok" "$(item atualizacao)"
+igual "so-ler: o estado.json ficou como estava" "false" "$(jq -r .disponivel "$WEB/atualizacao/estado.json")"
+igual "so-ler: ainda nenhuma chamada ao GitHub" "0" "$(grep -c . "$REQ")"
+afirma "o --ajuda do comando fala do --so-ler" bash -c '"$1" implantacao ajuda 2>&1 | grep -q -- "--so-ler"' _ "$CLI"
 
 echo "implantacao: a resposta do agente e dado nao confiavel"
 limpar_estado

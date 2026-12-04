@@ -268,12 +268,14 @@ Sentinela do servidor (vigia disco, memoria, agentes e servicos, e avisa por Tel
   dgclaw sentinela [estado|rodar|levantar|faxinar|reserva|testar-avisos|configurar]   ver "dgclaw sentinela ajuda"
 
 Implantacao (conferir se esta tudo pronto para o dono usar)
-  dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>]
+  dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>] [--so-ler]
       Confere versao e aviso de atualizacao, a janela de risco de seguranca do primeiro acesso, os servicos do host,
       o painel (/api/saude) e, para cada agente, o container, o login do motor (Claude ou Codex) e a PROVA DE RESPOSTA:
       abre um card descartavel dentro do agente, pede "Responda apenas com a palavra PRONTO." e fecha o card
       (ate 3 minutos por agente). Cada item sai OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer.
       Sai 0 sem FALHA, 1 com FALHA, 2 uso errado. --json: saida estavel para a frota. --sem-prova pula so a prova.
+      --so-ler so le o que ja existe (o estado do aviso de atualizacao, a ronda, os boletins, o registro): nao roda a
+      checagem de versao, nao grava nada, nao avisa o Admin e nao faz a prova de resposta.
       Exemplo:  sudo dgclaw implantacao verificar --agente ana
 
 Botao de emergencia (tirar o servidor do ar)

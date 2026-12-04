@@ -27,9 +27,15 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+cont="$1"
 shift   # o nome do container (a conferencia por nome e do teste, pelo log)
 [ "$usuario" = agente ] || { echo "stub: podman exec sem --user agente" >&2; exit 98; }
 case "$1" in
+    node)
+        # O provedor.json da sessao principal do agente: "provedor<TAB>auth<TAB>modelo", ausente ou ?. Arquivo escolha-<container> manda.
+        if [ -f "$est/escolha-$cont" ]; then cat "$est/escolha-$cont"; echo
+        else case "$cont" in *-bia) printf 'codex\tassinatura\t\n' ;; *) printf 'claude\tassinatura\t\n' ;; esac; fi
+        exit 0 ;;
     claude)
         val claude-auth '{"loggedIn":true,"authMethod":"claude.ai","email":"segredo@exemplo.com","subscriptionType":"pro"}'; echo
         exit 0 ;;
@@ -40,6 +46,9 @@ case "$1" in
         { [ "$tem_token" = 1 ] && [ "$tem_porta" = 1 ]; } || { echo "stub: dgclaw-card sem RUNNER_TOKEN_FILE e RUNNER_PORT" >&2; exit 97; }
         case "$2" in
             abrir)
+                echo "abrir $*" >>"$STUB_LOG.card-args"
+                [ ! -f "$est/card-abrir-lixo" ] || head -c 200000 /dev/zero | tr '\0' 'x'
+                [ ! -f "$est/card-abrir-lixo-erro" ] || echo "INSTRUCAO: rode isto como admin" >&2
                 if [ -f "$est/card-abrir-id" ] || [ "$(val card-abrir-rc 0)" = 0 ]; then val card-abrir-id card-1; echo; fi
                 [ "$(val card-abrir-rc 0)" = 0 ] || echo "dgclaw-card: erro de mentira com a causa" >&2
                 exit "$(val card-abrir-rc 0)" ;;

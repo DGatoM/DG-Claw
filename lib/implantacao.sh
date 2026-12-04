@@ -5,7 +5,7 @@
 # (DG_ETC, DG_APP, DG_LIB, ENSAIO, agentes_ler, exigir_ferramentas...) e da lib/aviso-atualizacao.sh (aviso_com_trava).
 # shellcheck disable=SC2154
 #
-#   dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>]
+#   dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>] [--so-ler]
 #
 # Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o "O que fazer" (o mesmo estilo do
 # scripts/smoke-entrega.sh). Saida: 0 sem FALHA, 1 com ao menos uma FALHA, 2 uso errado ou ferramenta ausente.
@@ -14,17 +14,24 @@
 #
 # O que le: VERSION, dgclaw.env, o estado do aviso de atualizacao, a ronda de seguranca e os boletins que o painel
 # usa, as unidades do host, /api/saude e o registro de agentes. A unica escrita e a da checagem de versao (a mesma
-# do `dgclaw atualizar --checar`, que grava o estado.json e pode avisar o Admin uma vez por versao).
+# do `dgclaw atualizar --checar`, que grava o estado.json e pode avisar o Admin uma vez por versao). Com --so-ler essa
+# checagem nao roda: le o estado.json que ja existe, sem gravar nada, sem recado ao Admin e sem prova de resposta
+# (e o que o `estado` da frota usa).
 #
 # A PROVA DE RESPOSTA roda DENTRO do container de cada agente: abre um card descartavel pelo dgclaw-card, pede
 # "Responda apenas com a palavra PRONTO.", espera, le a ultima resposta e fecha o card. O que volta de dentro do
 # container nao e confiavel: so se le um pedaco curto (2 KB), sem caractere de controle, procura-se a palavra, e o
-# texto nunca e executado nem entra em mensagem sem limpeza. O provedor do card e o do agente no registro, entao o
-# mesmo codigo prova o motor Claude e o Codex.
+# texto nunca e executado nem entra em mensagem sem limpeza. NENHUM byte do stdout ou do stderr do container entra no
+# relatorio nem no --json: a mensagem de falha e montada aqui no host, a partir da etapa (abrir, esperar, ler) e do codigo
+# de saida, com texto fixo. Toda captura de saida de container tem um teto de 64 KiB DURANTE a captura (head -c), e passar
+# do teto vira FALHA. O card usa o provedor, a forma de pagar e o modelo que o agente usa de verdade (o provedor.json da
+# sessao principal ou, sem ele, o config do runner.json), entao o mesmo codigo prova o motor Claude e o Codex.
 
 IMP_ITENS=()          # um JSON por item
 IMP_FALHAS=0
 IMP_JSON=0
+IMP_SO_LER=0
+IMP_TETO=65536    # bytes de saida de container que se aceita guardar por captura
 IMP_CARD_ID=""        # card da prova ainda aberto (a limpeza o fecha se o comando for interrompido)
 IMP_CARD_CONTAINER=""
 IMP_TMP=""
@@ -94,7 +101,7 @@ _imp_versao() {
         _imp_item aviso atualizacao "" "o aviso de nova versao esta desligado neste servidor, entao o painel nunca avisa que saiu versao e o dono nao fica sabendo." "ligue com: sudo dgclaw atualizar --aviso ligar"
         return 0
     fi
-    if [ "$ENSAIO" != 1 ] && command -v node >/dev/null 2>&1 && command -v flock >/dev/null 2>&1 && [ -f "$APP_DIR/scripts/checar-atualizacao.mjs" ]; then
+    if [ "$ENSAIO" != 1 ] && [ "$IMP_SO_LER" != 1 ] && command -v node >/dev/null 2>&1 && command -v flock >/dev/null 2>&1 && [ -f "$APP_DIR/scripts/checar-atualizacao.mjs" ]; then
         # A trava e a mesma da unidade systemd e do --checar. Em subshell: se a trava nao sai, o `falha` dela so encerra o subshell.
         saida="$( (aviso_com_trava node "$APP_DIR/scripts/checar-atualizacao.mjs") 2>&1 )" || rc=$?
         if [ "$rc" -ne 0 ]; then
@@ -160,6 +167,15 @@ _imp_seguranca() {
         _imp_item inconclusivo seguranca "" "nem a ronda de seguranca ($ronda) nem a checagem de boletins ($bol) rodaram ainda, entao nao sei se a janela de risco vai abrir." "rode: sudo dgclaw seguranca rodar e sudo systemctl start dgclaw-checar-boletins.service; depois verifique de novo"
         return 0
     fi
+    # Arquivo sem os campos obrigatorios nao e prova de ausencia de risco: o painel o recusa, e aqui vira INCONCLUSIVO.
+    if [ "$tem_ronda" = 1 ] && ! timeout 5 jq -e 'type == "object" and (.achados | type == "array")' "$ronda" >/dev/null 2>&1; then
+        _imp_item inconclusivo seguranca "" "a ronda de seguranca ($ronda) nao tem a lista achados (arquivo vazio, de outro formato ou corrompido), entao nao sei se ha falha critica aberta." "rode de novo: sudo dgclaw seguranca rodar"
+        return 0
+    fi
+    if [ "$tem_bol" = 1 ] && ! timeout 5 jq -e 'type == "object" and (.pendentes | type == "array")' "$bol" >/dev/null 2>&1; then
+        _imp_item inconclusivo seguranca "" "a checagem de boletins ($bol) nao tem a lista pendentes (arquivo vazio, de outro formato ou corrompido), entao nao sei se ha boletim em aberto." "rode: sudo systemctl start dgclaw-checar-boletins.service e verifique de novo"
+        return 0
+    fi
     if [ "$tem_ronda" = 1 ]; then
         if ! pontos_ronda="$(jq -r '[(.achados // [])[]? | select((.nivel == 2) and ((.estado // "aberto") as $s | $s == "aberto" or ($s | IN("aplicado-sozinho","aplicado-pelo-dono","mitigado","agendado","protegido-aguardando","aguardando-fornecedor","atualizacao-sistema") | not))) | (.id | tostring)] | .[]' "$ronda" 2>/dev/null | head -c 20000)"; then
             _imp_item inconclusivo seguranca "" "nao consegui ler a ronda de seguranca ($ronda)." "rode de novo: sudo dgclaw seguranca rodar"
@@ -223,14 +239,57 @@ _imp_servicos() {
 
 # --- 4. agentes -----------------------------------------------------------------------------------------
 
-# _imp_login <slug> <provedor> <container>: define IMP_LOGIN como sim, nao ou duvida. A saida do `claude auth status` traz
-# e-mail e organizacao: so passa pelo jq e nunca e impressa.
+# Le DENTRO do container, como o usuario agente, o provedor.json da sessao principal (o que o painel grava quando o dono troca
+# o provedor, a forma de pagar ou o modelo). Mesmo padrao seguro do PROVEDOR_JS (lib/restricoes.sh): O_NOFOLLOW e O_NONBLOCK,
+# fstat, so arquivo regular de ate 64 KiB. Imprime "ausente", "?" ou "provedor<TAB>auth<TAB>modelo" (campos de texto, vazios
+# se faltarem). O que sai daqui e validado por formato no host antes de qualquer uso.
+IMP_ESCOLHA_JS='const fs = require("fs");
+let fd;
+try { fd = fs.openSync(process.argv[1], fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+catch (e) { console.log((e.code === "ENOENT" || e.code === "ENOTDIR") ? "ausente" : "?"); process.exit(0); }
+try {
+  const st = fs.fstatSync(fd);
+  if (!st.isFile() || st.size > 65536) { console.log("?"); process.exit(0); }
+  const buf = Buffer.alloc(st.size); let n = 0;
+  while (n < st.size) { const r = fs.readSync(fd, buf, n, st.size - n, n); if (r <= 0) break; n += r; }
+  const j = JSON.parse(buf.toString("utf8", 0, n));
+  if (!j || typeof j !== "object" || Array.isArray(j)) { console.log("?"); process.exit(0); }
+  const t = (v) => (typeof v === "string" ? v.trim() : "");
+  console.log([t(j.provedor), t(j.auth), t(j.modelo)].join("\t"));
+} catch (e) { console.log("?"); } finally { try { fs.closeSync(fd); } catch (_) {} }'
+
+# _imp_escolha <slug> <container>: a escolha EFETIVA da sessao principal, na mesma ordem do runner (provedor.json, depois
+# config do runner.json). Define IMP_ESC_PROV (claude|codex), IMP_ESC_AUTH (assinatura|api|token) e IMP_ESC_MODELO (pode ser
+# vazio) e devolve 0; devolve 1 quando nao da para saber (arquivo ilegivel, valor fora do formato): nao se supoe nada.
+_imp_escolha() {
+    local slug="$1" c="$2" lido p a m rj
+    IMP_ESC_PROV=""; IMP_ESC_AUTH=""; IMP_ESC_MODELO=""
+    lido="$(timeout 10 podman exec --user agente "$c" node -e "$IMP_ESCOLHA_JS" /home/agente/.plataforma/provedor.json 2>/dev/null | head -c 400 | head -n 1)" || lido=""
+    if [ "$lido" = ausente ]; then
+        rj="$DG_CASAS/$slug/runner/runner.json"
+        # shellcheck disable=SC2016 # os $ sao variaveis do jq
+        lido="$(head -c 262144 "$rj" 2>/dev/null | timeout 5 jq -r '(.config // {}) as $c | if ($c | type) != "object" then "?" else [$c.provider, $c.auth, $c.model] | map(if . == null then "" elif type == "string" then gsub("^\\s+|\\s+$"; "") else "?" end) | @tsv end' 2>/dev/null | head -c 400 | head -n 1)" || lido=""
+    fi
+    [ -n "$lido" ] && [ "$lido" != "?" ] && [ "$lido" != ausente ] || return 1
+    IFS=$'\t' read -r p a m <<<"$lido"
+    case "$p" in ""|claude|local-cli|claude-code) p=claude ;; codex|codex-cli) p=codex ;; *) return 1 ;; esac
+    case "$a" in "") a=assinatura ;; assinatura|api|token) ;; *) return 1 ;; esac
+    [[ "$m" =~ ^[A-Za-z0-9._:/-]{0,100}$ ]] || return 1
+    IMP_ESC_PROV="$p"; IMP_ESC_AUTH="$a"; IMP_ESC_MODELO="$m"
+}
+
+# _imp_login <provedor> <auth> <container>: define IMP_LOGIN como sim, nao, duvida ou por-prova. A saida do
+# `claude auth status` traz e-mail e organizacao: so passa pelo jq e nunca e impressa. Fora da assinatura (api, token) o
+# login da assinatura nao diz nada sobre o que o agente usa (o Codex por API tem um CODEX_HOME proprio por sessao), entao
+# nao se confere: por-prova deixa a prova de resposta decidir.
 _imp_login() {
-    local prov="$2" c="$3" saida
+    local prov="$1" auth="$2" c="$3" saida
     IMP_LOGIN=duvida
+    [ "$auth" = assinatura ] || { IMP_LOGIN=por-prova; return 0; }
     case "$prov" in
         claude)
-            saida="$(timeout 25 podman exec --user agente "$c" claude auth status --json 2>/dev/null | head -c 65536)" || true
+            saida="$(timeout 25 podman exec --user agente "$c" claude auth status --json 2>/dev/null | head -c "$IMP_TETO")" || true
+            [ "${#saida}" -lt "$IMP_TETO" ] || return 0
             case "$(printf '%s' "$saida" | timeout 5 jq -r 'if type == "object" and (.loggedIn | type) == "boolean" then (.loggedIn | tostring) else "duvida" end' 2>/dev/null)" in
                 true) IMP_LOGIN=sim ;;
                 false) IMP_LOGIN=nao ;;
@@ -242,51 +301,76 @@ _imp_login() {
     esac
 }
 
-# _imp_card <container> <argumentos do dgclaw-card...>: roda o dgclaw-card DENTRO do container, como o usuario do agente,
-# com as duas variaveis que ele exige. O token do runner so e lido la dentro pelo proprio dgclaw-card.
+# _imp_card <container> <prazo> <argumentos do dgclaw-card...>: roda o dgclaw-card DENTRO do container, como o usuario do
+# agente, com as duas variaveis que ele exige. O token do runner so e lido la dentro pelo proprio dgclaw-card.
 _imp_card() {
     local c="$1" prazo="$2"; shift 2
     timeout "$prazo" podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token -e RUNNER_PORT=4300 \
         "$c" dgclaw-card "$@"
 }
 
-# _imp_prova <slug> <provedor> <container>
+# _imp_card_cap <arquivo de saida> <container> <prazo> <argumentos...>: como _imp_card, mas guarda no arquivo no maximo
+# IMP_TETO bytes do stdout (o head -c encerra o produtor ao bater no teto) e joga o stderr fora: nada do que o container
+# imprime e guardado alem disso. Define IMP_RC (codigo do dgclaw-card) e IMP_TETO_BATIDO (1 se a saida chegou ao teto).
+_imp_card_cap() {
+    local arq="$1"; shift
+    _imp_card "$@" 2>/dev/null | head -c "$IMP_TETO" >"$arq"
+    IMP_RC="${PIPESTATUS[0]}"
+    IMP_TETO_BATIDO=0
+    [ "$(stat -c %s "$arq" 2>/dev/null || echo 0)" -lt "$IMP_TETO" ] || IMP_TETO_BATIDO=1
+}
+
+# _imp_prova <slug> <provedor> <auth> <modelo> <container>: o card da prova sempre e fechado ao sair, mesmo quando abrir
+# imprimiu o id e depois saiu com erro (o wrapper abaixo), para nao esgotar as vagas de cards do agente.
 _imp_prova() {
-    local slug="$1" prov="$2" c="$3" rc=0 id="" resposta="" erro
+    _imp_prova_corpo "$@"
+    _imp_fechar_card
+}
+
+_imp_prova_corpo() {
+    local slug="$1" prov="$2" auth="$3" modelo="$4" c="$5" rc=0 id="" resposta="" args
     IMP_CARD_CONTAINER="$c"
-    _imp_card "$c" 200 abrir --provedor "$prov" --titulo "Prova de implantacao" --espera-turno 120 \
-        --pedido "Responda apenas com a palavra PRONTO." >"$IMP_TMP/abrir.out" 2>"$IMP_TMP/abrir.err" || rc=$?
+    args=(abrir --provedor "$prov" --auth "$auth" --titulo "Prova de implantacao" --espera-turno 120 --pedido "Responda apenas com a palavra PRONTO.")
+    [ -z "$modelo" ] || args+=(--modelo "$modelo")
+    _imp_card_cap "$IMP_TMP/abrir.out" "$c" 200 "${args[@]}"
+    rc="$IMP_RC"
     id="$(head -n 1 "$IMP_TMP/abrir.out" 2>/dev/null | head -c 101 | tr -d '\r')"
     [[ "$id" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || id=""
-    IMP_CARD_ID="$id"
-    erro="$(tail -n 2 "$IMP_TMP/abrir.err" 2>/dev/null | _imp_limpa 300)"
+    # Com o codigo 5 (sem login) o proprio dgclaw-card ja fechou o card: nao ha o que fechar.
+    if [ "$rc" -ne 5 ]; then IMP_CARD_ID="$id"; fi
+    if [ "$IMP_TETO_BATIDO" = 1 ]; then
+        _imp_item falha prova "$slug" "o container de $slug devolveu mais de $((IMP_TETO / 1024)) KiB ao abrir o card de prova; interrompi e descartei a saida." "veja o agente no painel e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
+        return 0
+    fi
     case "$rc" in
         0|11|12) ;;   # 11 e 12: o card existe e o pedido saiu, mas o primeiro turno ainda nao foi visto; a espera abaixo decide
-        2) _imp_item falha prova "$slug" "o runner de $slug nao respondeu ao abrir o card de prova${erro:+ ($erro)}." "reinicie o agente: sudo dgclaw agente reiniciar $slug"; return 0 ;;
+        2) _imp_item falha prova "$slug" "o runner de $slug nao respondeu ao abrir o card de prova (etapa abrir, codigo 2)." "reinicie o agente: sudo dgclaw agente reiniciar $slug"; return 0 ;;
         5) _imp_item falha prova "$slug" "o provedor $prov de $slug ainda nao esta conectado (sem login ou sem chave)." "conecte a conta pelo painel do agente e verifique de novo"; return 0 ;;
-        14) _imp_item falha prova "$slug" "o card de prova abriu, mas o turno falhou e ele ficou em erro${erro:+ ($erro)}." "veja o agente no painel (aba Sessoes) e o log: podman exec $c journalctl -u dgclaw-runner -n 50"; return 0 ;;
-        *) _imp_item falha prova "$slug" "nao consegui abrir o card de prova em $slug (dgclaw-card saiu com codigo $rc${erro:+: $erro})." "confira o agente: sudo dgclaw agente listar; rode de novo; se repetir, veja o log do runner dele"; return 0 ;;
+        14) _imp_item falha prova "$slug" "o card de prova abriu, mas o turno falhou e ele ficou em erro (etapa abrir, codigo 14)." "veja o agente no painel (aba Sessoes) e o log: podman exec $c journalctl -u dgclaw-runner -n 50"; return 0 ;;
+        *) _imp_item falha prova "$slug" "nao consegui abrir o card de prova em $slug (etapa abrir, dgclaw-card saiu com codigo $rc)." "confira o agente: sudo dgclaw agente listar; rode de novo; se repetir, veja o log do runner dele"; return 0 ;;
     esac
     if [ -z "$id" ]; then
-        _imp_item falha prova "$slug" "o card de prova de $slug nao devolveu um id valido (codigo $rc)." "confira o agente no painel e rode de novo"
+        _imp_item falha prova "$slug" "o card de prova de $slug nao devolveu um id valido (etapa abrir, codigo $rc)." "confira o agente no painel e rode de novo"
         return 0
     fi
     rc=0
-    _imp_card "$c" 200 esperar "$id" --max 180 >/dev/null 2>"$IMP_TMP/esperar.err" || rc=$?
+    _imp_card "$c" 200 esperar "$id" --max 180 >/dev/null 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
-        erro="$(tail -n 2 "$IMP_TMP/esperar.err" 2>/dev/null | _imp_limpa 300)"
         if [ "$rc" -eq 7 ] || [ "$rc" -eq 124 ]; then
-            _imp_item falha prova "$slug" "o card de prova de $slug nao respondeu em 180 segundos." "veja o agente no painel (aba Sessoes) e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
+            _imp_item falha prova "$slug" "o card de prova de $slug nao respondeu em 180 segundos (etapa esperar, codigo $rc)." "veja o agente no painel (aba Sessoes) e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
         else
-            _imp_item falha prova "$slug" "o card de prova de $slug parou antes de responder (dgclaw-card esperar saiu com codigo $rc${erro:+: $erro})." "veja o agente no painel e confira a conexao do provedor $prov"
+            _imp_item falha prova "$slug" "o card de prova de $slug parou antes de responder (etapa esperar, codigo $rc)." "veja o agente no painel e confira a conexao do provedor $prov"
         fi
-        _imp_fechar_card
         return 0
     fi
-    _imp_card "$c" 60 ler "$id" --n 1 2>/dev/null | head -c 2048 | tr -d '\000-\010\013-\037\177' >"$IMP_TMP/ler.out" || true
+    _imp_card_cap "$IMP_TMP/ler.raw" "$c" 60 ler "$id" --n 1
+    if [ "$IMP_TETO_BATIDO" = 1 ]; then
+        _imp_item falha prova "$slug" "o container de $slug devolveu mais de $((IMP_TETO / 1024)) KiB ao ler a resposta da prova (etapa ler); interrompi e descartei a saida." "veja o agente no painel e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
+        return 0
+    fi
+    head -c 2048 "$IMP_TMP/ler.raw" | tr -d '\000-\010\013-\037\177' >"$IMP_TMP/ler.out"
     # Texto do agente: so se procura a palavra, depois do marcador da resposta. Nada daqui e executado.
     resposta="$(awk 'achou { print } /^\[resposta\]$/ { achou = 1 }' "$IMP_TMP/ler.out" | head -c 2048)"
-    _imp_fechar_card
     if [[ "$resposta" == *PRONTO* ]]; then
         _imp_item ok prova "$slug" "o agente respondeu ao pedido de teste pelo motor $prov" ""
     else
@@ -296,14 +380,15 @@ _imp_prova() {
 
 _imp_fechar_card() {
     [ -n "$IMP_CARD_ID" ] || return 0
-    if ! _imp_card "$IMP_CARD_CONTAINER" 30 fechar "$IMP_CARD_ID" --forcar >/dev/null 2>&1; then
-        _imp_item aviso prova_limpeza "" "nao consegui fechar o card de prova $IMP_CARD_ID em $IMP_CARD_CONTAINER." "feche pelo painel (aba Sessoes) ou com: podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token $IMP_CARD_CONTAINER dgclaw-card fechar $IMP_CARD_ID --forcar"
-    fi
+    local id="$IMP_CARD_ID"
     IMP_CARD_ID=""
+    if ! _imp_card "$IMP_CARD_CONTAINER" 30 fechar "$id" --forcar >/dev/null 2>&1; then
+        _imp_item aviso prova_limpeza "" "nao consegui fechar o card de prova $id em $IMP_CARD_CONTAINER." "feche pelo painel (aba Sessoes) ou com: podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token $IMP_CARD_CONTAINER dgclaw-card fechar $id --forcar"
+    fi
 }
 
 _imp_agentes() {
-    local so_agente="$1" sem_prova="$2" linhas slug prov c rodando achou=0
+    local so_agente="$1" sem_prova="$2" linhas slug prov c rodando achou=0 motor
     _imp_titulo "4. Agentes"
     if [ ! -s "$DG_AGENTES_JSON" ]; then
         _imp_item inconclusivo agentes "" "nao achei ou nao consegui ler $DG_AGENTES_JSON." "rode no servidor do DG Claw, como root, e confira com: dgclaw agente listar"
@@ -336,14 +421,21 @@ _imp_agentes() {
             claude|codex) ;;
             *) _imp_item inconclusivo login "$slug" "o registro nao diz se o agente usa Claude ou Codex (provedor: '$(printf '%s' "$prov" | _imp_limpa 30)'), entao nao conferi o login nem a prova." "confira com: dgclaw agente listar"; continue ;;
         esac
-        _imp_login "$slug" "$prov" "$c"
+        if ! _imp_escolha "$slug" "$c"; then
+            _imp_item inconclusivo login "$slug" "nao consegui saber qual provedor, forma de pagar e modelo o agente usa de verdade (provedor.json e runner.json ilegiveis ou fora do formato), entao nao conferi o login nem a prova." "confira o provedor do agente no painel e rode de novo"
+            continue
+        fi
+        motor="$IMP_ESC_PROV"
+        _imp_login "$motor" "$IMP_ESC_AUTH" "$c"
         case "$IMP_LOGIN" in
-            sim) _imp_item ok login "$slug" "o motor $prov esta com login feito" "" ;;
+            sim) _imp_item ok login "$slug" "o motor $motor esta com login feito" "" ;;
             nao)
-                _imp_item falha login "$slug" "o motor $prov de $slug nao esta conectado (sem login)." "conecte a conta pelo painel do agente (aba Conexao) e verifique de novo"
+                _imp_item falha login "$slug" "o motor $motor de $slug nao esta conectado (sem login)." "conecte a conta pelo painel do agente (aba Conexao) e verifique de novo"
                 continue ;;
+            por-prova)
+                _imp_item inconclusivo login "$slug" "o agente usa $motor por $IMP_ESC_AUTH, e esse login nao se confere por fora; so a prova de resposta mostra se funciona." "veja o resultado da prova de resposta deste agente (ou converse com ele pelo painel)" ;;
             *)
-                _imp_item inconclusivo login "$slug" "nao consegui confirmar o login do motor $prov dentro de $c." "rode de novo; se repetir, confira: podman exec $c $prov --version"
+                _imp_item inconclusivo login "$slug" "nao consegui confirmar o login do motor $motor dentro de $c." "rode de novo; se repetir, confira: podman exec $c $motor --version"
                 continue ;;
         esac
         if [ "$sem_prova" = 1 ]; then
@@ -351,10 +443,10 @@ _imp_agentes() {
             continue
         fi
         if [ "$ENSAIO" = 1 ]; then
-            [ "$IMP_JSON" = 1 ] || printf '   [ensaio] abriria um card %s em %s e pediria "Responda apenas com a palavra PRONTO."\n' "$prov" "$c"
+            [ "$IMP_JSON" = 1 ] || printf '   [ensaio] abriria um card %s (%s) em %s e pediria "Responda apenas com a palavra PRONTO."\n' "$motor" "$IMP_ESC_AUTH" "$c"
             continue
         fi
-        _imp_prova "$slug" "$prov" "$c"
+        _imp_prova "$slug" "$motor" "$IMP_ESC_AUTH" "$IMP_ESC_MODELO" "$c"
     done <<<"$linhas"
     if [ "$achou" = 0 ]; then
         if [ -n "$so_agente" ]; then
@@ -368,8 +460,9 @@ _imp_agentes() {
 # --- main -----------------------------------------------------------------------------------------------
 
 _imp_uso() {
-    printf 'uso: sudo dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>]\n' >&2
+    printf 'uso: sudo dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>] [--so-ler]\n' >&2
     printf 'Confere se esta tudo pronto para o dono usar: versao, aviso de atualizacao, janela de seguranca, servicos, agentes e a prova de resposta de cada um.\n' >&2
+    printf '--so-ler: so le o que ja existe (o estado.json do aviso de atualizacao, os arquivos de seguranca, o registro), sem rodar a checagem de versao, sem gravar nada, sem recado ao Admin e sem prova de resposta.\n' >&2
 }
 
 implantacao_main() {
@@ -379,11 +472,12 @@ implantacao_main() {
         ""|ajuda|--ajuda|-h) _imp_uso; [ -n "$sub" ] || return 2; return 0 ;;
         *) printf 'implantacao: o subcomando %s nao existe.\n' "$(printf '%s' "$sub" | _imp_limpa 40)" >&2; _imp_uso; return 2 ;;
     esac
-    IMP_JSON=0; IMP_ITENS=(); IMP_FALHAS=0
+    IMP_JSON=0; IMP_ITENS=(); IMP_FALHAS=0; IMP_SO_LER=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --json) IMP_JSON=1; shift ;;
             --sem-prova) sem_prova=1; shift ;;
+            --so-ler) IMP_SO_LER=1; sem_prova=1; shift ;;
             --agente)
                 [ $# -ge 2 ] || { printf 'implantacao: --agente precisa do nome do agente.\n' >&2; _imp_uso; return 2; }
                 so_agente="$2"; shift 2 ;;
