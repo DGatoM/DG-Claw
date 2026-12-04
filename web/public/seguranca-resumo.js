@@ -33,8 +33,7 @@
   const CHAVE_ASSINATURA = 'dgclaw:seguranca:resumo';
   const API_BOLETINS = R.API + '/boletins';
   const SEM_PESO = 9;
-  const CARENCIA_MS = 72 * 3600 * 1000;   // instalação nova: nenhuma janela automática nas primeiras 72 h
-
+  
   const peso = sev => (R.PESO[sev] != null ? R.PESO[sev] : SEM_PESO);
 
   /* ── regras puras ───────────────────────────────────────────────────────── */
@@ -71,12 +70,10 @@
      vira item da tela Segurança e selo, e entra na atualização normal. */
   const paraJanela = itens => itens.filter(i => !i.proprio);
 
-  /* Instalação nova (primeiras 72 h, contadas pelo servidor em GET /boletins: instalado_em): sem janela automática.
-     Sem a data (servidor antigo ou arquivo ilegível) vale como "nova": melhor não assustar do que assustar à toa. */
-  function emCarencia(instaladoEm, agora) {
-    const t = typeof instaladoEm === 'string' ? Date.parse(instaladoEm) : NaN;
-    if (Number.isNaN(t)) return true;
-    return agora - t < CARENCIA_MS;
+  /* Instalação nova (primeiras 72 h, contadas pelo SERVIDOR em GET /instalacao): sem janela automática. Sem resposta do
+     servidor vale como "nova": melhor não assustar do que assustar à toa. O selo não é afetado. */
+  function emCarencia(instalacao) {
+    return !instalacao || instalacao.em_carencia !== false;
   }
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);
@@ -175,7 +172,7 @@
   };
 
   const puras = {
-    paraJanela, emCarencia, CARENCIA_MS,
+    paraJanela, emCarencia,
     pontosEmRisco, textoContagem, textoSelo, recorta, textoResto, assinaturaDe, lerAssinatura, gravaAssinatura, deveReabrir,
     itemHtml, modalHtml, passosDoModal, PASSO_SELO, passoSelo: () => PASSO_SELO, CHAVE_ASSINATURA, REABRE_MS, MAX_LISTA,
   };
@@ -189,8 +186,7 @@
   let ocupado = false;
   let itens = [];
   let naJanela = [];   // a lista que a janela está mostrando; fechar grava só ela, para o que chegou depois ainda reabrir
-  let instaladoEm = null;
-  const fontes = { boletins: null, ronda: null, emergencia: null };   // última leitura boa de cada fonte
+  const fontes = { instalacao: null, boletins: null, ronda: null, emergencia: null };   // última leitura boa de cada fonte
 
   /* Navegador que bloqueia o localStorage (modo privado restrito, política da empresa) lança erro só de tocar na
      propriedade. Aí a assinatura vive em memória: a janela volta a cada carregamento, mas o alerta nunca some. */
@@ -308,15 +304,14 @@
     if (ocupado) return;
     ocupado = true;
     try {
-      await Promise.all([le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
+      await Promise.all([le('instalacao', R.API + '/instalacao'), le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
       const agora = Date.now();
       itens = pontosEmRisco({
         boletins: fontes.boletins && fontes.boletins.boletins, ronda: fontes.ronda, emergencia: fontes.emergencia,
         storage: armazenamento(), agora,
       });
-      instaladoEm = fontes.boletins ? fontes.boletins.instalado_em : null;
       pintaSelo();
-      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && !emCarencia(instaladoEm, agora)
+      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && !emCarencia(fontes.instalacao)
         && deveReabrir(paraJanela(itens), lerAssinatura(armazenamento()), agora)) abre();
     } catch (err) {
       console.warn('seguranca-resumo: falhou ao montar o aviso de segurança:', err);

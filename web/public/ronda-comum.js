@@ -198,9 +198,10 @@
   }
 
   /* Falha numa dependência do PRÓPRIO DG Claw (lockfile ou imagem dos agentes): quem corrige é a atualização normal do
-     DG Claw, não o dono sozinho. Por isso nunca vira janela de alarme nem pede para tirar do ar. */
+     DG Claw, não o dono sozinho. Por isso não vira janela de alarme nem pede para tirar do ar. A ronda decide (so_dgclaw,
+     calculado com todos os locais afetados). Falha explorada de verdade nunca entra aqui: essa continua com todos os alertas. */
   function ehDoProprioDgclaw(a) {
-    return !!a && Array.isArray(a.onde) && a.onde.length > 0 && a.onde.every(o => typeof o === 'string' && o.indexOf('DG Claw:') === 0);
+    return !!a && a.so_dgclaw === true && a.explorada_ativamente !== true;
   }
 
   /* ── boletins de segurança (GET /boletins), mostrados na tela Segurança ─────────────────────────────────────── */

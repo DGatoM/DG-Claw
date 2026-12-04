@@ -3074,8 +3074,10 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
         o = limpa(af["onde"], 160)
         if o and o not in ondes:
             ondes.append(o)
+    # Calculado com TODOS os afetados, antes de encurtar a lista para exibição: só vale se nenhum for de fora do DG Claw.
+    so_dgclaw = bool(a["afetados"]) and all(str(af.get("onde") or "").startswith("DG Claw:") for af in a["afetados"])
     pub = parse_data(a["publicado"]) or (parse_data(a["kev"].get("dateAdded")) if a.get("kev") else None)
-    o = {"id": a["id"], "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
+    o = {"id": a["id"], "so_dgclaw": so_dgclaw, "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
          "nome_simples": nome_simples(cfg, a), "componente": limpa(a["componente"], 80), "publicado_em": iso(pub) if pub else None,
          "fonte_url": a["fonte_oficial"], "noticia_url": url_https(a.get("noticia_url")), "onde": ondes[:5] or ["não casou com versão instalada"],
          "o_que_faz": resumo_curto(a), "como_corrigir": texto_como_corrigir(a, corr, ac, estado, pal), "correcao": corr, "estado": estado,

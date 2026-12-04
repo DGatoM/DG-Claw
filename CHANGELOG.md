@@ -12,7 +12,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 corrigir sozinha. Agora a janela não abre sozinha nas primeiras 72 horas de uso (o selo discreto continua), e falha em pacote
 do próprio DG Claw nunca abre a janela nem oferece "Tirar do ar": ela fica no selo e na tela Segurança, e some com a
 atualização normal. Os pacotes também foram atualizados: `cross-spawn` 7.1.2 e `ws` 8.23.1 (canal do WhatsApp), mais o
-`eslint` das verificações de código. A rota `GET /api/v1/seguranca/boletins` passa a devolver `instalado_em`.
+`eslint` das verificações de código. O servidor passa a responder `GET /api/v1/seguranca/instalacao`, com a data da instalação e se ela ainda está nas primeiras 72 horas.
 
 ### Como atualizar (aviso de segurança)
 

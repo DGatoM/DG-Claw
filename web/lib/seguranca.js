@@ -14,6 +14,7 @@ const C = require('./boletim-contrato');
 
 const BASE = '/api/v1/seguranca';
 const ADIAR_MS = 24 * 3600 * 1000;
+const CARENCIA_MS = 72 * 3600 * 1000;   // instalação nova: o painel não abre a janela de risco sozinho nesse prazo
 const COMO_REFAZER = 'Rode "sudo systemctl start dgclaw-checar-boletins.service" no servidor para refazê-lo.';
 
 const texto = (v, max) => (typeof v === 'string' ? Array.from(v).slice(0, max).join('') : null);
@@ -83,33 +84,45 @@ function criarSeguranca(opcoes) {
     return H.erroJson(res, 500, 'Não consegui guardar a sua escolha. Peça ao Admin para conferir o espaço em disco e as permissões de /var/lib/dgclaw/web/atualizacao.');
   }
 
-  /* Quando este painel foi usado pela primeira vez (ISO). Fica num arquivo que só o Web escreve, uma vez; a janela de
-     risco usa isto para não aparecer nas primeiras 72 h. Sem conseguir ler nem gravar, devolve null (o painel trata como novo). */
+  /* Quando esta instalação nasceu (ISO): arquivo gravado uma vez, que só o Web escreve. Na primeira leitura vale a data de
+     criação da pasta de dados (VPS antiga, de meses, não ganha carência nova; instalação nova nasce dentro dela); sem
+     essa data, vale agora. Arquivo vazio ou truncado é regravado uma vez. Sem conseguir ler nem gravar, devolve null. */
   function instaladoEm() {
     const arq = path.join(dir, 'instalado-em');
     try {
       const v = fs.readFileSync(arq, 'utf8').trim();
       if (data(v) && !Number.isNaN(Date.parse(v))) return v;
+      log('aviso', `Segurança: ${arq} está vazio ou ilegível; regravo com a data de criação da pasta de dados.`);
     } catch (e) {
       if (e.code !== 'ENOENT') { log('aviso', `Segurança: não consegui ler ${arq} (${e.code || e.message}); trato a instalação como nova.`); return null; }
     }
+    let ms = relogio();
+    try { const b = fs.statSync(dataDir).birthtimeMs; if (b > 0 && b <= ms) ms = b; } catch { /* sem a data da pasta: vale agora */ }
+    const iso = new Date(ms).toISOString();
+    const tmp = `${arq}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const agoraIso = new Date(relogio()).toISOString();
-      fs.writeFileSync(arq, `${agoraIso}\n`, { flag: 'wx', mode: 0o600 });
-      return agoraIso;
+      fs.writeFileSync(tmp, `${iso}\n`, { flag: 'wx', mode: 0o600 });
+      fs.renameSync(tmp, arq);
+      return iso;
     } catch (e) {
-      if (e.code === 'EEXIST') return instaladoEm();
+      try { fs.unlinkSync(tmp); } catch { /* o temporário pode nem ter sido criado */ }
       log('aviso', `Segurança: não consegui gravar ${arq} (${e.code || e.message}); trato a instalação como nova.`);
       return null;
     }
   }
 
+  /** A carência é calculada AQUI (relógio do servidor), não no aparelho, e não depende da leitura dos boletins. */
+  function instalacao(res) {
+    const iso = instaladoEm();
+    const em_carencia = iso === null ? true : relogio() - Date.parse(iso) < CARENCIA_MS;
+    return H.enviaJson(res, 200, { ok: true, instalado_em: iso, em_carencia });
+  }
+
   function listar(res) {
     const l = lerEstado();
-    const instalado_em = instaladoEm();
     if (l.ausente) {
-      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [], instalado_em });
+      return H.enviaJson(res, 200, { ok: true, nunca_verificado: true, verificado_em: null, erro: null, boletins: [] });
     }
     if (l.erro) { log('erro', `Segurança: ${l.erro}`); return H.erroJson(res, 500, l.erro); }
     const agora = relogio();
@@ -120,7 +133,7 @@ function criarSeguranca(opcoes) {
       return { ...b, pendente: true, adiado_ate: ate, dispensado, mostrar_modal: !ate && !dispensado };
     });
     return H.enviaJson(res, 200, {
-      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins, instalado_em,
+      ok: true, desligado: l.estado.desligado, verificado_em: l.estado.verificado_em, erro: l.estado.erro, boletins,
     });
   }
 
@@ -205,6 +218,7 @@ function criarSeguranca(opcoes) {
     const metodoErrado = (usar) => { H.erroJson(res, 405, `Use ${usar} em ${p}.`); return true; };
     try {
       if (sub === '/boletins') { if (m !== 'GET') return metodoErrado('GET'); listar(res); return true; }
+      if (sub === '/instalacao') { if (m !== 'GET') return metodoErrado('GET'); instalacao(res); return true; }
       if (sub === '/docs.md') { if (m !== 'GET') return metodoErrado('GET'); docs(res); return true; }
       const acao = /^\/boletins\/([^/]+)\/(adiar|dispensar)$/.exec(sub);
       if (acao) {

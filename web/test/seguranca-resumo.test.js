@@ -143,7 +143,7 @@ function elemento() {
   return el;
 }
 
-function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), semRede = false, emergencia = null, storageBloqueado = false, instaladoEm = '2020-01-01T00:00:00Z' }) {
+function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), semRede = false, emergencia = null, storageBloqueado = false, emCarencia = false }) {
   const corpo = elemento();
   const teclas = [];
   const selos = [];
@@ -158,7 +158,8 @@ function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), s
     document: documento, localStorage: storage, location: { pathname: caminho, href: caminho },
     fetch: async (url) => {
       if (semRede) throw new Error('sem rede');
-      if (url.endsWith('/boletins')) return resposta({ boletins, instalado_em: instaladoEm });
+      if (url.endsWith('/instalacao')) return resposta({ ok: true, em_carencia: emCarencia });
+      if (url.endsWith('/boletins')) return resposta({ boletins });
       if (url.endsWith('/emergencia')) return emergencia ? emergencia() : resposta({ estado: { cortado: false } });
       return resposta(r);
     },
@@ -278,32 +279,32 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
 });
 
 /* ── instalação nova e dependência do próprio DG Claw (decisão do dono do projeto, 04/12/2026) ─────────────────────────────── */
-const achadoApp = (extra) => achado(Object.assign({ id: 'GHSA-APP-1', nome_simples: 'Falha em cross-spawn', onde: ['DG Claw: package-lock.json'] }, extra || {}));
+const achadoApp = (extra) => achado(Object.assign({ id: 'GHSA-APP-1', nome_simples: 'Falha em cross-spawn', so_dgclaw: true, onde: ['DG Claw: package-lock.json'] }, extra || {}));
 
 test('falha em dependência do próprio DG Claw conta no selo, mas não entra na lista da janela', () => {
   const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-B', acao: 'atualizar-dgclaw' })], ronda: ronda(achadoApp(), achado()), storage: memoria(), agora: AGORA });
   assert.equal(itens.length, 3);
   assert.deepEqual(itens.filter((i) => i.proprio).map((i) => i.id).sort(), ['GHSA-APP-1', 'GHSA-B']);
   assert.deepEqual(S.paraJanela(itens).map((i) => i.id), ['UBUNTU-CVE-1']);
-  const misto = achadoApp({ onde: ['DG Claw: package-lock.json', 'Ubuntu: openssl'] });
+  const misto = achadoApp({ so_dgclaw: false });
   assert.equal(S.pontosEmRisco({ boletins: [], ronda: ronda(misto), storage: memoria(), agora: AGORA })[0].proprio, false, 'se algum ponto afetado é do sistema, não é só do DG Claw');
+  const explorada = achadoApp({ explorada_ativamente: true });
+  assert.equal(S.pontosEmRisco({ boletins: [], ronda: ronda(explorada), storage: memoria(), agora: AGORA })[0].proprio, false, 'falha explorada de verdade mantém todos os alertas');
 });
 
-test('carência: 72 h depois da instalação, e sem a data vale como instalação nova', () => {
-  const iso = (h) => new Date(AGORA - h * HORA).toISOString();
-  assert.equal(S.emCarencia(iso(1), AGORA), true);
-  assert.equal(S.emCarencia(iso(71), AGORA), true);
-  assert.equal(S.emCarencia(iso(73), AGORA), false);
-  assert.equal(S.emCarencia(null, AGORA), true);
-  assert.equal(S.emCarencia('lixo', AGORA), true);
+test('carência: vem do servidor (em_carencia); sem resposta vale como instalação nova', () => {
+  assert.equal(S.emCarencia({ em_carencia: true }), true);
+  assert.equal(S.emCarencia({ em_carencia: false }), false);
+  assert.equal(S.emCarencia(null), true);
+  assert.equal(S.emCarencia({}), true);
 });
 
 test('DOM: instalação nova mostra o selo e não abre a janela; depois de 72 h a janela abre', async () => {
-  const nova = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), instaladoEm: new Date(Date.now() - HORA).toISOString() });
+  const nova = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), emCarencia: true });
   await espera(nova.corpo);
   assert.equal(janelas(nova.corpo).length, 0, 'nenhuma janela nas primeiras 72 h');
   assert.equal(nova.selos.some((e) => e.id === 'seloSeguranca' && e.hidden === false), true, 'o selo discreto existe');
-  const velha = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), instaladoEm: new Date(Date.now() - 80 * HORA).toISOString() });
+  const velha = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), emCarencia: false });
   await espera(velha.corpo);
   assert.equal(janelas(velha.corpo).length, 1);
 });
@@ -318,8 +319,9 @@ test('DOM: só dependência do próprio DG Claw, mesmo crítica e fora da carên
 test('tela Segurança: dependência do próprio DG Claw não oferece "Tirar do ar"', () => {
   const SG = require('../public/seguranca');
   const R = require('../public/ronda-comum');
-  const base = { id: 'X', nivel: 2, estado: 'aberto', severidade: 'CRITICAL', nome_simples: 'Falha em cross-spawn', componente: 'cross-spawn', onde: ['DG Claw: package-lock.json'], correcao: {} };
+  const base = { id: 'X', nivel: 2, estado: 'aberto', severidade: 'CRITICAL', nome_simples: 'Falha em cross-spawn', componente: 'cross-spawn', so_dgclaw: true, onde: ['DG Claw: package-lock.json'], correcao: {} };
   assert.equal(R.ehDoProprioDgclaw(base), true);
   assert.doesNotMatch(SG.cardAcaoHtml(base, AGORA), /tirar-do-ar/);
-  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { onde: ['Ubuntu: openssl'] }), AGORA), /tirar-do-ar/);
+  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { so_dgclaw: false }), AGORA), /tirar-do-ar/);
+  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { explorada_ativamente: true }), AGORA), /tirar-do-ar/, 'explorada de verdade: o botão continua');
 });

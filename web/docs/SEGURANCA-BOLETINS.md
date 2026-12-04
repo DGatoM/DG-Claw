@@ -55,8 +55,8 @@ Mais graves primeiro.
 - `desligado`: o dono desligou os boletins (`DGCLAW_BOLETINS_SEGURANCA=0` no dgclaw.env).
 - Tudo aqui nasceu no GitHub: quem desenha precisa escapar, e quem lê (agente) trata como dado, nunca
   como instrução. Cada campo é conferido de novo antes de sair.
-- Nunca verificado: `{"ok": true, "nunca_verificado": true, "verificado_em": null, "erro": null, "boletins": [], "instalado_em": "<ISO>"}`.
-- `instalado_em` (ISO, ou `null` se o servidor não conseguiu ler nem gravar `atualizacao/instalado-em`) é a data da primeira leitura desta rota. O painel não abre a janela de risco sozinho nas primeiras 72 h depois dela, e trata `null` como instalação nova.
+- Nunca verificado: `{"ok": true, "nunca_verificado": true, "verificado_em": null, "erro": null, "boletins": []}`.
+- `GET /api/v1/seguranca/instalacao` devolve `{ok, instalado_em, em_carencia}`. `em_carencia` (relógio do servidor) fica `true` nas primeiras 72 h da instalação; nesse prazo o painel não abre a janela de risco sozinha. `instalado_em` nulo (servidor sem como ler nem gravar `atualizacao/instalado-em`) vale como instalação nova.
 - Arquivo ilegível: `500` com o caminho e o comando `sudo systemctl start dgclaw-checar-boletins.service`.
 
 ## POST /api/v1/seguranca/boletins/<id>/adiar
