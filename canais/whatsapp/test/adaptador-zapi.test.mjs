@@ -132,6 +132,17 @@ test('omni: erros 422 traduzidos', async () => {
   // Mensagem em "message" em vez de "error" tambem vale.
   const b = criarAdaptadorZapi({ ...OMNI, fetchImpl: async () => resp(422, { message: 'NEED_SIGN_ZAPI' }) });
   assert.match(await mensagemDeErro(b.enviarTexto(NUM, 'oi')), /assinatura do canal/);
+  // Corpo real da doc (connect/whatsapp-web.md): `error` e objeto e o texto vem em `message`.
+  const c = criarAdaptadorZapi({
+    ...OMNI,
+    fetchImpl: async () => resp(422, {
+      error: { status: 424, errors: [{ code: '307', name: 'NEED_SIGN_ZAPI' }] },
+      message: 'Z-API signature required: this WhatsApp Web channel has no active subscription.',
+    }),
+  });
+  const mc = await mensagemDeErro(c.enviarTexto(NUM, 'oi'));
+  assert.match(mc, /assinatura do canal/);
+  assert.doesNotMatch(mc, /object Object/);
 });
 
 test('omni: 422 desconhecido e outros status mantem o texto do servidor, sem credencial', async () => {

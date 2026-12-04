@@ -55,7 +55,7 @@ export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, cl
   function traduzirOmni(status, motivoBruto) {
     if (status !== 422) return null;
     const m = String(motivoBruto).toLowerCase();
-    if (m.startsWith('failed to send message: channel is disconnected')) return 'WhatsApp desconectado, reconecte pelo painel da Omni';
+    if (m.includes('failed to send message: channel is disconnected')) return 'WhatsApp desconectado, reconecte pelo painel da Omni';
     if (m.includes('instance middleware is not meta_whatsapp') || m.includes('this channel does not support')) return 'recurso nao existe no WhatsApp Web da Omni';
     if (m.includes('need_sign_zapi') || m.includes('signature required')) return 'ative a assinatura do canal no painel da Omni';
     return null;
@@ -72,7 +72,11 @@ export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, cl
     let corpo = null;
     try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
     if (!resp.ok) {
-      const bruto = corpo && !Array.isArray(corpo) && (corpo.error || corpo.message) ? corpo.error || corpo.message : null;
+      // `error` pode vir como objeto (ex.: NEED_SIGN_ZAPI da Omni); so os campos de texto entram no motivo.
+      const textos = corpo && !Array.isArray(corpo) && typeof corpo === 'object'
+        ? [corpo.error, corpo.message].filter((v) => typeof v === 'string' && v)
+        : [];
+      const bruto = textos.length ? textos.join(' | ') : null;
       const orientacao = omni && bruto ? traduzirOmni(resp.status, bruto) : null;
       const motivo = orientacao || (bruto ? limpar(bruto) : 'sem detalhe');
       throw new Error(`${nomeApi} recusou ${oQue} (HTTP ${resp.status}: ${motivo})`);
