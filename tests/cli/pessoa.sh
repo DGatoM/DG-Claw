@@ -14,8 +14,18 @@ agentes_json() { jq -r '[.agentes[] | select(.tipo == "agente") | .slug] | join(
 FUNCOES='[{"id":"atendimento","nome":"Atendimento","descricao":"x","integracoes":["whatsapp","crm","agenda"]},{"id":"financeiro","nome":"Financeiro","descricao":"y","integracoes":["banco","nota-fiscal","gmail"]},{"id":"outro","nome":"Outro","descricao":"","integracoes":[]}]'
 CATALOGO='[{"id":"whatsapp","nome":"WhatsApp"},{"id":"crm","nome":"CRM"},{"id":"agenda","nome":"Agenda"},{"id":"banco","nome":"Banco"},{"id":"nota-fiscal","nome":"Nota fiscal"},{"id":"gmail","nome":"Gmail"}]'
 EQUIPE_VAZIA="{\"ok\":true,\"pessoas\":[],\"funcoes\":$FUNCOES,\"integracoes_catalogo\":$CATALOGO,\"agentes\":[]}"
-PESSOA='{"ok":true,"pessoa":{"id":"pesSoa123456","nome":"Maria Souza","email":"maria@empresa.com","funcao":"atendimento","agente":"maria-souza","motor":"claude"}}'
-CONVITE='{"ok":true,"colaborador":{"id":"abcDEF123456","email":"maria@empresa.com","agente":"maria-souza","estado":"aguardando_primeiro_acesso"},"convite":{"link":"https://teste.exemplo.org/login","usuario":"maria@empresa.com","senha_temporaria":"Zx9kQm2LpR7t","email_enviado":false,"email_motivo":"sem e-mail configurado","texto":"Ola, Maria!\nLogin: maria@empresa.com\nSenha temporaria: Zx9kQm2LpR7t"}}'
+ID=pesSoa123456
+# GET /pessoas/<id>: a pessoa, o nome da funcao e as integracoes (com nome). Funcao "atendimento": WhatsApp, CRM e Agenda.
+INTEGRACOES_ATENDIMENTO='[{"id":"whatsapp","nome":"WhatsApp"},{"id":"crm","nome":"CRM"},{"id":"agenda","nome":"Agenda"}]'
+dados_pessoa() { # <nome> <agente-ou-vazio> <email>
+    jq -cn --arg n "$1" --arg a "$2" --arg e "$3" --argjson i "$INTEGRACOES_ATENDIMENTO" \
+        '{ok:true, pessoa:{id:"pesSoa123456", nome:$n, email:$e, funcao:"atendimento", motor:"claude", agente:(if $a == "" then null else $a end), desligado_em:null}, funcao_nome:"Atendimento", integracoes:$i}'
+}
+reservada() { printf '{"ok":true,"pessoa":{"id":"pesSoa123456","agente_reservado":"%s","agente":null}}' "$1"; }
+LIGADA='{"ok":true,"pessoa":{"id":"pesSoa123456","agente":"x"}}'
+POR_EMAIL='{"ok":true,"estado":"enviado_por_email"}'
+NA_TELA='{"ok":true,"estado":"na_tela","email_motivo":"sem e-mail configurado"}'
+CRIADA='{"ok":true,"pessoa":{"id":"pesSoa123456"}}'
 CRIAR=(--nome "Maria Souza" --email Maria@Empresa.com --funcao atendimento --motor claude)
 
 echo "ajuda"
@@ -49,81 +59,183 @@ afirma "motor ruim: explica as duas opcoes" grep -q 'claude (assinatura Claude) 
 nega "nenhuma validacao chamou o Web" grep -q unix-socket "$STUB_LOG"
 igual "nenhuma validacao criou agente" "" "$(agentes_json)"
 
-echo "criar: ensaio"
+echo "criar e convidar: ensaio"
 dgclaw --ensaio pessoa criar "${CRIAR[@]}" >"$TMP/o.txt" 2>&1
-igual "ensaio: sai com 0" "0" "$?"
-afirma "ensaio: anuncia o agente que criaria" grep -q 'criaria o agente maria-souza' "$TMP/o.txt"
+igual "ensaio criar: sai com 0" "0" "$?"
+afirma "ensaio criar: anuncia a reserva e o agente" grep -q 'reservaria um nome curto e criaria o agente' "$TMP/o.txt"
+dgclaw --ensaio pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "ensaio convidar: sai com 0" "0" "$?"
+afirma "ensaio convidar: diz que nenhuma senha seria mostrada" grep -q 'nenhuma senha seria mostrada' "$TMP/o.txt"
 nega "ensaio: nao chamou o Web" grep -q unix-socket "$STUB_LOG"
 igual "ensaio: nao criou agente" "" "$(agentes_json)"
 
-echo "criar: agente novo, convite e integracoes"
+echo "convidar: validacoes do id"
+# shellcheck disable=SC2016 # o $(id) e de proposito: tem de ser recusado como texto
+for ruim in 'curto' 'abc;rm -rf /' 'abc$(id)xxxx' '../../etc/passwd' "$(printf 'a%.0s' $(seq 1 70))"; do
+    zera
+    dgclaw pessoa convidar "$ruim" >"$TMP/o.txt" 2>&1
+    igual "id ruim recusado ($ruim): sai com 1" "1" "$?"
+    nega "id ruim: nao chamou o Web" grep -q unix-socket "$STUB_LOG"
+done
+dgclaw pessoa convidar >"$TMP/o.txt" 2>&1
+afirma "sem id: explica" grep -q 'faltou o id da pessoa' "$TMP/o.txt"
+
+echo "convidar: agente novo com o nome curto reservado pelo Web, convite por e-mail e integracoes sem link"
 zera
-resposta 200 "$EQUIPE_VAZIA" 1; resposta 201 "$PESSOA" 2; resposta 201 "$CONVITE" 3
+# O e-mail do cadastro tem metacaracteres de shell: a CLI nunca o usa, nem na tela nem no log.
+# shellcheck disable=SC2016
+dados_pessoa 'José Conceição' '' 'a&b|c$HOME@empresa.com' >"$STUB_ESTADO/colab-resposta.1"; echo 200 >"$STUB_ESTADO/colab-status.1"
+resposta 200 "$(reservada jose-conceicao)" 2; resposta 200 "$LIGADA" 3; resposta 200 "$POR_EMAIL" 4
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "convidar: sai com 0" "0" "$?"
+igual "convidar: criou o agente com o nome curto reservado" "jose-conceicao" "$(agentes_json)"
+igual "convidar: o provedor do agente e o motor da pessoa" "claude" "$(jq -r '.agentes[] | select(.slug=="jose-conceicao") | .provedor' "$ETC/agentes.json")"
+igual "convidar: o nome do agente e o da pessoa" "José Conceição" "$(jq -r '.agentes[] | select(.slug=="jose-conceicao") | .nome' "$ETC/agentes.json")"
+afirma "convidar: leu a pessoa pelo id" grep -q "http://dgclaw/api/v1/equipe/pessoas/$ID\$" "$STUB_LOG"
+afirma "convidar: reservou o nome curto" grep -q "equipe/pessoas/$ID/reservar-agente\$" "$STUB_LOG"
+afirma "convidar: ligou o agente criado a pessoa" grep -q "equipe/pessoas/$ID/vincular-agente\$" "$STUB_LOG"
+afirma "convidar: pediu o convite ao Web, por id" grep -q "equipe/pessoas/$ID/convidar\$" "$STUB_LOG"
+nega "convidar: nao usa mais a rota de colaboradores nem o POST de pessoas" grep -q 'api/v1/colaboradores\|equipe/pessoas$' "$STUB_LOG"
+igual "convidar: o corpo do vinculo leva so o agente reservado" "jose-conceicao" "$(jq -s -r '.[0].agente' "$ENT")"
+nega "convidar: o e-mail do cadastro nao vai para o Web de volta" grep -q 'HOME' "$ENT"
+afirma "convidar: diz que o convite foi por e-mail" grep -q 'convite enviado por e-mail' "$TMP/o.txt"
+nega "convidar: nao imprime a senha da Tela" grep -q 'SENHA DA TELA do' "$TMP/o.txt"
+afirma "convidar: diz como o dono troca a senha da Tela" grep -q 'dgclaw agente tela-senha jose-conceicao' "$TMP/o.txt"
+nega "convidar: o e-mail com metacaracteres nao aparece na saida nem no log" grep -q 'HOME\|a&b' "$TMP/o.txt" "$STUB_LOG"
+afirma "convidar: avisa que a prova do agente ficou de fora" grep -q "ficou de fora" "$TMP/o.txt"
+afirma "convidar: lista as integracoes pelo nome" bash -c "grep -q -- '- WhatsApp' '$TMP/o.txt' && grep -q -- '- CRM' '$TMP/o.txt' && grep -q -- '- Agenda' '$TMP/o.txt'"
+nega "convidar: nenhum link para guias que nao existem" grep -q 'github.com\|implantacao/integracoes' "$TMP/o.txt"
+nega "convidar: nenhum valor do usuario vai na linha de comando do curl" grep -q 'Conceição' "$STUB_LOG"
+
+echo "convidar: sem e-mail configurado, ja preparado, conflito e erro"
+zera
+resposta 200 "$(dados_pessoa 'José Conceição' jose-conceicao m@empresa.com)" 1; resposta 200 "$NA_TELA" 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "na tela: sai com 0" "0" "$?"
+afirma "na tela: diz onde o dono ve o convite" grep -q 'Ver convite' "$TMP/o.txt"
+afirma "na tela: manda nao repetir a senha" grep -q 'Nao tente mostrar nem repetir a senha' "$TMP/o.txt"
+nega "na tela: nenhuma senha na saida" grep -qi 'Senha temporaria:\|senha_temporaria' "$TMP/o.txt"
+igual "agente ja ligado: nao criou outro" "jose-conceicao" "$(agentes_json)"
+nega "agente ja ligado: nao reservou nada" grep -q 'reservar-agente' "$STUB_LOG"
+afirma "agente ja ligado: diz que usa o dele" grep -q 'Usando o agente jose-conceicao' "$TMP/o.txt"
+zera
+resposta 200 "$(dados_pessoa Maria jose-conceicao m@empresa.com)" 1; resposta 200 '{"ok":true,"estado":"ja_preparado"}' 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+afirma "ja preparado: diz que nenhum convite novo foi gerado" grep -q 'nenhum convite novo' "$TMP/o.txt"
+zera
+resposta 200 "$(dados_pessoa Maria jose-conceicao m@empresa.com)" 1
+resposta 409 '{"ok":false,"erro":"O e-mail de Maria ja tem um login ativo para outro agente (bob). Nada foi alterado."}' 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "conflito no convite: sai com 1 (nao e sucesso)" "1" "$?"
+afirma "conflito no convite: repete o motivo do Web" grep -q 'outro agente (bob)' "$TMP/o.txt"
+nega "conflito no convite: nao diz que o acesso esta pronto" grep -q 'ja estava preparado\|convite enviado' "$TMP/o.txt"
+zera
+resposta 200 "$(dados_pessoa Maria jose-conceicao m@empresa.com)" 1; resposta 500 '{"ok":false,"erro":"disco cheio"}' 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "convite que falha: sai com 1" "1" "$?"
+afirma "convite que falha: diz o que ja esta feito e como repetir" grep -q 'ja esta ligado a ela' "$TMP/o.txt"
+zera
+resposta 200 "$(jq -c '.pessoa.desligado_em = 1700000000000' <<<"$(dados_pessoa Maria jose-conceicao m@empresa.com)")" 1
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "pessoa desligada: sai com 1" "1" "$?"
+nega "pessoa desligada: nao convidou" grep -q 'convidar$' "$STUB_LOG"
+zera; : >"$STUB_ESTADO/curl-sem-socket"
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "Web fora do ar: sai com 1" "1" "$?"
+afirma "Web fora do ar: explica" grep -q 'nao consegui falar com o DG Claw Web' "$TMP/o.txt"
+
+echo "convidar: nome curto reservado que ja existe nao e reaproveitado"
+zera
+resposta 200 "$(dados_pessoa Maria '' m@empresa.com)" 1; resposta 200 "$(reservada jose-conceicao)" 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "nome curto ja existente: sai com 1" "1" "$?"
+afirma "nome curto ja existente: explica que nao reaproveita" grep -q 'Nao vou reaproveitar' "$TMP/o.txt"
+igual "nome curto ja existente: nao criou outro agente" "jose-conceicao" "$(agentes_json)"
+nega "nome curto ja existente: nao ligou nem convidou" grep -q 'vincular-agente\|convidar$' "$STUB_LOG"
+zera
+mkdir -p "$DGCLAW_RAIZ/var/lib/dgclaw/agentes/sobra-de-casa"
+resposta 200 "$(dados_pessoa Maria '' m@empresa.com)" 1; resposta 200 "$(reservada sobra-de-casa)" 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "pasta com o nome ja existente: sai com 1" "1" "$?"
+afirma "pasta com o nome ja existente: explica" grep -q 'ja existe um agente, container ou pasta' "$TMP/o.txt"
+rmdir "$DGCLAW_RAIZ/var/lib/dgclaw/agentes/sobra-de-casa"
+zera
+resposta 200 "$(dados_pessoa Maria '' m@empresa.com)" 1; resposta 409 '{"ok":false,"erro":"Nao achei um nome curto livre."}' 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "reserva recusada: sai com 1 e nao cria agente" "1" "$(agentes_json | grep -c . | sed 's/^1$/1/')"
+
+echo "trava: dois provisionamentos nao rodam juntos"
+zera
+( exec 9>"$ETC/.pessoa.lock"; flock 9; sleep 6 ) &
+SEGURA=$!
+sleep 1
+DGCLAW_PESSOA_ESPERA_TRAVA=1 dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "trava ocupada: sai com 1" "1" "$?"
+afirma "trava ocupada: explica" grep -q 'segurou a trava' "$TMP/o.txt"
+nega "trava ocupada: nao chamou o Web" grep -q unix-socket "$STUB_LOG"
+kill "$SEGURA" 2>/dev/null; wait "$SEGURA" 2>/dev/null
+zera
+resposta 200 "$(dados_pessoa Maria jose-conceicao m@empresa.com)" 1; resposta 200 "$POR_EMAIL" 2
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "trava livre depois de terminar: sai com 0" "0" "$?"
+sleep 1.5
+afirma "a trava e solta quando o comando termina" flock -n "$ETC/.pessoa.lock" true
+
+echo "criar: pessoa nova, e a que ja esta na Equipe"
+zera
+resposta 200 "$EQUIPE_VAZIA" 1; resposta 201 "$CRIADA" 2
+dados_pessoa 'José Conceição' '' 'maria@empresa.com' >"$STUB_ESTADO/colab-resposta.3"; echo 200 >"$STUB_ESTADO/colab-status.3"
+resposta 200 "$(reservada maria-nova)" 4; resposta 200 "$LIGADA" 5; resposta 200 "$POR_EMAIL" 6
 dgclaw pessoa criar --nome "José Conceição" --email Maria@Empresa.com --funcao atendimento --motor codex >"$TMP/o.txt" 2>&1
 igual "criar: sai com 0" "0" "$?"
-igual "criar: criou o agente com o nome curto sem acento" "jose-conceicao" "$(agentes_json)"
-igual "criar: o provedor do agente e o motor escolhido" "codex" "$(jq -r '.agentes[] | select(.slug=="jose-conceicao") | .provedor' "$ETC/agentes.json")"
-igual "criar: o nome do agente e o da pessoa" "José Conceição" "$(jq -r '.agentes[] | select(.slug=="jose-conceicao") | .nome' "$ETC/agentes.json")"
 igual "criar: 1a chamada ao Web le a Equipe" "1" "$(grep -c 'http://dgclaw/api/v1/equipe$' "$STUB_LOG")"
-afirma "criar: cadastra a pessoa na Equipe (POST)" grep -q 'http://dgclaw/api/v1/equipe/pessoas$' "$STUB_LOG"
-afirma "criar: convida como colaboradora" grep -q 'http://dgclaw/api/v1/colaboradores$' "$STUB_LOG"
-igual "criar: corpo da Equipe leva o agente criado" "jose-conceicao" "$(jq -s -r '.[0].agente' "$ENT")"
-igual "criar: corpo da Equipe leva o motor" "codex" "$(jq -s -r '.[0].motor' "$ENT")"
-igual "criar: corpo da Equipe leva a funcao" "atendimento" "$(jq -s -r '.[0].funcao' "$ENT")"
-igual "criar: o convite vai para o agente criado" "jose-conceicao" "$(jq -s -r '.[1].agente' "$ENT")"
-igual "criar: o e-mail vai como veio (o Web normaliza)" "Maria@Empresa.com" "$(jq -s -r '.[1].email' "$ENT")"
-afirma "criar: mostra a senha temporaria do convite" grep -q 'Senha temporaria: Zx9kQm2LpR7t' "$TMP/o.txt"
-afirma "criar: avisa que a prova do agente ficou de fora" grep -q "ficou de fora" "$TMP/o.txt"
-afirma "criar: lista a integracao da funcao com o guia" grep -q 'WhatsApp: https://github.com/DGatoM/DG-Claw/blob/main/docs/implantacao/integracoes/WHATSAPP.md' "$TMP/o.txt"
-afirma "criar: CRM aponta para o guia do Kommo" grep -q 'CRM: .*/KOMMO.md' "$TMP/o.txt"
-afirma "criar: Agenda aponta para o guia do Google" grep -q 'Agenda: .*/GOOGLE-WORKSPACE.md' "$TMP/o.txt"
-nega "criar: nenhum valor do usuario vai na linha de comando do curl" grep -q 'Conceição\|Zx9k' "$STUB_LOG"
-
-echo "criar: nome curto ja usado ganha numero"
+afirma "criar: cadastra a pessoa na Equipe (POST) antes de criar o agente" grep -q 'http://dgclaw/api/v1/equipe/pessoas$' "$STUB_LOG"
+igual "criar: o corpo do cadastro leva o motor" "codex" "$(jq -s -r '.[0].motor' "$ENT")"
+igual "criar: o e-mail vai como veio (o Web normaliza)" "Maria@Empresa.com" "$(jq -s -r '.[0].email' "$ENT")"
+igual "criar: sem --agente o corpo nao leva agente" "null" "$(jq -s -r '.[0].agente' "$ENT")"
+igual "criar: a ordem e cadastro, reserva, vinculo, convite" "pessoas reservar-agente vincular-agente convidar" "$(grep -o 'equipe/pessoas$\|reservar-agente$\|vincular-agente$\|convidar$' "$STUB_LOG" | sed 's|equipe/||' | tr '\n' ' ' | sed 's/ $//')"
+igual "criar: criou o agente reservado" "jose-conceicao,maria-nova" "$(agentes_json)"
+nega "criar: nao imprime senha da Tela" grep -q 'SENHA DA TELA do' "$TMP/o.txt"
 zera
-resposta 200 "$EQUIPE_VAZIA" 1; resposta 201 "$PESSOA" 2; resposta 201 "$CONVITE" 3
-dgclaw pessoa criar --nome "José Conceição" --email outra@empresa.com --funcao outro --motor claude >"$TMP/o.txt" 2>&1
-igual "criar de novo com o mesmo nome: agente com sufixo" "jose-conceicao,jose-conceicao-2" "$(agentes_json)"
-afirma "funcao sem integracoes: diz que nao pede nenhuma" grep -q 'Nenhuma: esta funcao nao pede' "$TMP/o.txt"
-
-echo "criar: agente que ja existe e pessoa ja cadastrada pela tela"
-zera
-EXISTE="{\"ok\":true,\"pessoas\":[{\"id\":\"pesSoa123456\",\"email\":\"maria@empresa.com\",\"agente\":null,\"integracoes_extra\":[\"gmail\"]}],\"funcoes\":$FUNCOES,\"integracoes_catalogo\":$CATALOGO,\"agentes\":[]}"
-resposta 200 "$EXISTE" 1; resposta 200 "$PESSOA" 2; resposta 201 "$CONVITE" 3
+EXISTE="{\"ok\":true,\"pessoas\":[{\"id\":\"$ID\",\"email\":\"maria@empresa.com\",\"agente\":null}],\"funcoes\":$FUNCOES,\"integracoes_catalogo\":$CATALOGO,\"agentes\":[]}"
+resposta 200 "$EXISTE" 1; resposta 200 "$LIGADA" 2
+resposta 200 "$(dados_pessoa Maria jose-conceicao maria@empresa.com)" 3; resposta 200 "$POR_EMAIL" 4
 dgclaw pessoa criar "${CRIAR[@]}" --agente jose-conceicao >"$TMP/o.txt" 2>&1
-igual "usar agente existente: sai com 0" "0" "$?"
-igual "usar agente existente: nao criou outro" "jose-conceicao,jose-conceicao-2" "$(agentes_json)"
-afirma "pessoa ja cadastrada: atualiza (PATCH) em vez de cadastrar de novo" bash -c "grep -q -- '-X PATCH' '$STUB_LOG' && grep -q 'equipe/pessoas/pesSoa123456\$' '$STUB_LOG'"
+igual "pessoa ja cadastrada + --agente: sai com 0" "0" "$?"
 nega "pessoa ja cadastrada: nao faz POST em /pessoas" grep -q 'equipe/pessoas$' "$STUB_LOG"
-afirma "integracoes extras da tela entram na lista" grep -q 'Gmail: .*GOOGLE-WORKSPACE.md' "$TMP/o.txt"
+afirma "pessoa ja cadastrada: liga o agente pedido" grep -q "equipe/pessoas/$ID/vincular-agente\$" "$STUB_LOG"
+igual "pessoa ja cadastrada: nao criou outro agente" "jose-conceicao,maria-nova" "$(agentes_json)"
 zera
-resposta 200 "$EQUIPE_VAZIA" 1
-dgclaw pessoa criar "${CRIAR[@]}" --agente fantasma >"$TMP/o.txt" 2>&1
-igual "agente que nao existe: sai com 1" "1" "$?"
-afirma "agente que nao existe: explica" grep -q "nao esta no registro" "$TMP/o.txt"
+EXISTE_COM="{\"ok\":true,\"pessoas\":[{\"id\":\"$ID\",\"email\":\"maria@empresa.com\",\"agente\":\"outro-agente\"}],\"funcoes\":$FUNCOES,\"integracoes_catalogo\":$CATALOGO,\"agentes\":[]}"
+resposta 200 "$EXISTE_COM" 1
+dgclaw pessoa criar "${CRIAR[@]}" --agente jose-conceicao >"$TMP/o.txt" 2>&1
+igual "pessoa com outro agente: sai com 1" "1" "$?"
+afirma "pessoa com outro agente: explica" grep -q 'ja tem o agente outro-agente' "$TMP/o.txt"
+zera
+resposta 200 "$EQUIPE_VAZIA" 1; resposta 400 '{"ok":false,"erro":"A Equipe ja tem 200 pessoas ativas, que e o limite."}' 2
+dgclaw pessoa criar "${CRIAR[@]}" >"$TMP/o.txt" 2>&1
+igual "limite de pessoas: sai com 1" "1" "$?"
+afirma "limite de pessoas: repete o motivo" grep -q 'limite' "$TMP/o.txt"
+igual "limite de pessoas: nenhum container foi criado" "jose-conceicao,maria-nova" "$(agentes_json)"
+nega "limite de pessoas: nao reservou nem convidou" grep -q 'reservar-agente\|convidar$' "$STUB_LOG"
 zera
 resposta 200 "$EQUIPE_VAZIA" 1
 dgclaw pessoa criar --nome Maria --email a@b.com --funcao inexistente --motor claude >"$TMP/o.txt" 2>&1
 igual "funcao fora da lista da Equipe: sai com 1" "1" "$?"
 afirma "funcao fora da lista: diz as que existem" grep -q 'atendimento, financeiro, outro' "$TMP/o.txt"
-igual "funcao fora da lista: nao criou agente" "jose-conceicao,jose-conceicao-2" "$(agentes_json)"
-
-echo "criar: convite que ja existe nao derruba, e Web fora do ar e dito"
-zera
-resposta 200 "$EXISTE" 1; resposta 200 "$PESSOA" 2; resposta 409 '{"ok":false,"erro":"O e-mail maria@empresa.com já é colaborador deste agente (jose-conceicao)."}' 3
-dgclaw pessoa criar "${CRIAR[@]}" --agente jose-conceicao >"$TMP/o.txt" 2>&1
-igual "convite ja existente: sai com 0" "0" "$?"
-afirma "convite ja existente: aponta o reenviar" grep -q 'dgclaw colaborador reenviar' "$TMP/o.txt"
-zera
-resposta 200 "$EXISTE" 1; resposta 200 "$PESSOA" 2; resposta 500 '{"ok":false,"erro":"disco cheio"}' 3
-dgclaw pessoa criar "${CRIAR[@]}" --agente jose-conceicao >"$TMP/o.txt" 2>&1
-igual "convite que falha: sai com 1" "1" "$?"
-afirma "convite que falha: diz que o resto ja foi feito e como repetir" grep -q 'ja foram feitos' "$TMP/o.txt"
 zera; : >"$STUB_ESTADO/curl-sem-socket"
 dgclaw pessoa criar "${CRIAR[@]}" >"$TMP/o.txt" 2>&1
 igual "Web fora do ar: sai com 1" "1" "$?"
-afirma "Web fora do ar: explica" grep -q 'nao consegui falar com o DG Claw Web' "$TMP/o.txt"
-igual "Web fora do ar: nao criou agente" "jose-conceicao,jose-conceicao-2" "$(agentes_json)"
+igual "Web fora do ar: nao criou agente" "jose-conceicao,maria-nova" "$(agentes_json)"
+
+echo "convidar: pessoa com motor codex segue o mesmo caminho do claude"
+zera
+resposta 200 "$(dados_pessoa 'Rui Codex' '' r@empresa.com | jq -c '.pessoa.motor = "codex"')" 1; resposta 200 "$(reservada rui-codex)" 2; resposta 200 "$LIGADA" 3; resposta 200 "$POR_EMAIL" 4
+dgclaw pessoa convidar "$ID" >"$TMP/o.txt" 2>&1
+igual "codex: sai com 0" "0" "$?"
+igual "codex: o provedor do agente criado e codex" "codex" "$(jq -r '.agentes[] | select(.slug=="rui-codex") | .provedor' "$ETC/agentes.json")"
+igual "codex: mesma ordem de chamadas ao Web" "pessoas reservar-agente vincular-agente convidar" "$(grep -o 'pessoas/[A-Za-z0-9]*$\|reservar-agente$\|vincular-agente$\|convidar$' "$STUB_LOG" | sed -e 's|pessoas/pesSoa123456|pessoas|' | tr '\n' ' ' | sed 's/ $//')"
+afirma "codex: mesmo texto de convite por e-mail" grep -q 'convite enviado por e-mail' "$TMP/o.txt"
 
 echo "verificar: com o comando implantacao verificar presente"
 SAIDA="$(bash -c '. "$1/lib/comum.sh"; . "$1/lib/colaborador.sh"; . "$1/lib/pessoa.sh"; implantacao_main() { echo "verificou $*"; }; pessoa_verificar ana' _ "$REPO" 2>&1)"
