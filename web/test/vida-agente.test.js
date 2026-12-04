@@ -274,27 +274,17 @@ test('espera da pessoa: permissão, pergunta, login; restrição e sem chave', (
   assert.ok(!/XYZ|Boom/.test(JSON.stringify(generico)));
 });
 
-// A chave que o gancho do sse.js passa a usar: mesma de hoje mais o motivo e a vida (causa, título, contagem).
-function chaveProposta(a) {
-  const vida = a.vida ? [a.vida.situacao, a.vida.causa, a.vida.titulo].join('~') : '';
-  return [chaveAtividade(a), a.motivo || '', vida].join('|');
-}
-
-test('(g) hoje a chave da atividade ignora motivo e vida (a troca de causa não é enviada); a proposta distingue', () => {
+test('(g) a chave da atividade distingue motivo, causa e situação da vida; a contagem regressiva não gera evento', () => {
   const a = { estado: 'sem_sinal', acao: null, alerta: null, desde: 't', detalhe: null, motivo: 'x', vida: { situacao: 'parada', causa: 'caiu', titulo: 'Ana parou', proxima_em: null } };
   const b = { ...a, motivo: 'y' };
   const c = { ...a, vida: { ...a.vida, causa: 'congelou' } };
   const d = { ...a, vida: { ...a.vida, situacao: 'reiniciando', titulo: 'Ana caiu e vai reiniciar', proxima_em: 9 } };
-  // Quando o gancho do sse.js entrar, estes três assert.equal viram notEqual e chaveProposta sai deste arquivo.
-  assert.equal(chaveAtividade(a), chaveAtividade(b), 'hoje: motivo não entra na chave');
-  assert.equal(chaveAtividade(a), chaveAtividade(c), 'hoje: causa da vida não entra na chave');
-  assert.equal(chaveAtividade(a), chaveAtividade(d), 'hoje: troca de situação não entra na chave');
-  assert.notEqual(chaveProposta(a), chaveProposta(b));
-  assert.notEqual(chaveProposta(a), chaveProposta(c));
-  assert.notEqual(chaveProposta(a), chaveProposta(d));
+  assert.notEqual(chaveAtividade(a), chaveAtividade(b), 'motivo entra na chave');
+  assert.notEqual(chaveAtividade(a), chaveAtividade(c), 'causa da vida entra na chave');
+  assert.notEqual(chaveAtividade(a), chaveAtividade(d), 'troca de situação entra na chave');
   const contagem = { ...d, vida: { ...d.vida, proxima_em: 8 } };
-  assert.equal(chaveProposta(d), chaveProposta(contagem), 'a contagem regressiva não gera um evento por segundo');
-  assert.equal(chaveProposta(a), chaveProposta({ ...a }));
+  assert.equal(chaveAtividade(d), chaveAtividade(contagem), 'a contagem regressiva não gera um evento por segundo');
+  assert.equal(chaveAtividade(a), chaveAtividade({ ...a }));
 });
 
 test('estados.js (selo do menu) concorda com a faixa: ligando, suspenso e caído não são "trabalhando" nem "ocioso"', () => {

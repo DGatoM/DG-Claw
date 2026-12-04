@@ -9,6 +9,7 @@ const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { vidaDoAgente } = require('./vida-agente');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
 const TTL_RUNNER_MS = 2000;
@@ -458,6 +459,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       // fila maior que a lista devolvida: a tela não pode tratar ausência como "já saiu"
       if (parcial) est.na_fila_parcial = true;
     }
+    // Situação de vida em texto fechado (a faixa da conversa usa; servidor antigo não manda e a tela segue como sempre).
+    est.vida = vidaDoAgente(agente, r, agoraMs);
     return est;
   }
 

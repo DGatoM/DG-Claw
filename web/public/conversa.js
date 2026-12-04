@@ -317,6 +317,11 @@ let atvDeslocaMs = 0;          // relógio do servidor menos o do aparelho
 let atvDetalheAte = 0;         // até quando o toque mostra o detalhe no lugar do texto
 let atvBase = null;            // a ação mostrada, pra fazer a troca com fade só quando ela muda
 let atvFadeTimer = null;
+let atividadeFotoEm = null;    // quando chegou a última foto de atividade (relógio do aparelho)
+let ultimoPulsoEm = null;      // quando chegou o último pulso do stream; null = ainda sem nenhum nesta conexão
+let faixaReiniciar = null;     // o botão "Reiniciar o agente" da faixa (ligado junto do bloco de reinício)
+let atvContagemTimer = null;   // repinta a faixa a cada segundo enquanto ela conta os segundos do reinício
+const EA = window.DGEstadoAgente;
 
 function atvAgoraMs() { return Date.now() + atvDeslocaMs; }
 function atvDuracao(ms) {
@@ -377,20 +382,31 @@ function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
   const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
-  // sem o stream aberto a foto está velha: não acusa trabalho
-  const mostra = !!est && est.estado !== 'ocioso' && streamAberto;
-  if (atividadeEl.hidden === mostra) {
+  // Quem decide o que a faixa diz é o estado-agente.js: sem o stream aberto ou sem pulso a foto está velha e não vira "pronto".
+  const dec = EA.decideFaixa({ est, streamAberto, fotoEm: atividadeFotoEm, ultimoPulsoEm, pendentes, agora: Date.now(), nome: AGENTE.nome });
+  if (faixaReiniciar) faixaReiniciar.atualiza(dec);
+  if (atividadeEl.hidden === dec.mostra) {
     // a faixa entra e sai do fluxo e a área de mensagens muda de altura: o
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
-    atividadeEl.hidden = !mostra;
+    atividadeEl.hidden = !dec.mostra;
   }
-  if (!mostra) { atvBase = null; if (atvPararEl) atvPararEl.hidden = true; return; }
-  const f = atvFrase(est);
+  if (!dec.mostra) {
+    atvBase = null;
+    delete atividadeEl.dataset.situacao;
+    if (atvPararEl) atvPararEl.hidden = true;
+    return;
+  }
+  // A faixa de trabalho de sempre (atvFrase) só vale na decisão padrão; as outras trazem o texto pronto.
+  const f = dec.padrao ? atvFrase(est) : { nome: dec.nome, acao: dec.acao, classe: dec.classe, titulo: dec.acao };
+  if (dec.padrao) delete atividadeEl.dataset.situacao; else atividadeEl.dataset.situacao = dec.situacao || '';
   // Parar só quando está trabalhando de verdade: com permissão ou pergunta abertas já há botões próprios
-  if (atvPararEl) atvPararEl.hidden = !(est.estado === 'trabalhando' && est.alerta !== 'permissao' && est.alerta !== 'pergunta');
+  if (atvPararEl) atvPararEl.hidden = !(dec.padrao && est.estado === 'trabalhando' && est.alerta !== 'permissao' && est.alerta !== 'pergunta');
   atividadeEl.className = f.classe;
   atividadeEl.title = f.titulo;
-  if (Date.now() < atvDetalheAte) {
+  // a contagem "em N s" do reinício anda sozinha, sem evento do servidor
+  clearTimeout(atvContagemTimer);
+  atvContagemTimer = dec.situacao === 'reiniciando' ? setTimeout(pintaAtividade, 1000) : null;
+  if (dec.padrao && Date.now() < atvDetalheAte) {
     // toque: o detalhe (ex.: "Bash: npm test, há 40 s") no lugar da linha
     const d = Date.parse(est.desde || '');
     const detalhe = est.detalhe || est.acao || est.motivo || f.nome;
@@ -417,6 +433,7 @@ function integraAtividade(d) {
   if (!d || !d.agentes) return;
   if (typeof d.agora === 'number') atvDeslocaMs = d.agora * 1000 - Date.now();
   window.atividadeFoto = d;
+  atividadeFotoEm = Date.now();
   if (telaOciosa()) estadoOcioso();
   else pintaAtividade();
   lcSincroniza();
@@ -905,7 +922,7 @@ function leReiniciar() {
     return;
   }
   leFecha(true);
-  reiniciaSessao();
+  reiniciaSessao().catch(() => {});   // a falha já aparece na faixa de reinício
 }
 
 /* A cada foto de atividade: abre quando o alerta aparece; com o alerta sumido (login feito pelo
@@ -1277,13 +1294,20 @@ let filaReavalia = null;
 
 /* O estado de descanso da tela depende do stream: sem ele as mensagens novas
    não chegam sozinhas, e a pessoa precisa ler isso (sem animação nenhuma). */
-const ESTADOS_CONEXAO = ['pronto', 'conectando…', 'reconectando…', 'conferindo agente…', 'agente sem sinal', 'esperando a sua permissão', 'esperando a sua resposta'];
+const ESTADOS_CONEXAO = ['pronto', 'conectando…', 'reconectando…', 'conferindo agente…', 'agente sem sinal', 'agente parado', 'ligando o agente…', 'reiniciando o agente…', 'esperando a sua permissão', 'esperando a sua resposta'];
 function estadoOcioso() {
   if (!streamAberto) return setEstado(jaConectou ? 'reconectando…' : 'conectando…');
   const est = window.atividadeFoto?.agentes?.[AGENTE.id];
   if (!est) return setEstado('conferindo agente…');
   if (est.alerta === 'permissao') return setEstado('esperando a sua permissão');
   if (est.alerta === 'pergunta') return setEstado('esperando a sua resposta');
+  // Sem pulso a foto está velha; e o que o servidor não mediu nunca vira "pronto".
+  if (ultimoPulsoEm !== null && Date.now() - ultimoPulsoEm > EA.SEM_PULSO_MS) return setEstado('reconectando…');
+  const sit = est.vida && est.vida.situacao;
+  if (sit === 'ligando') return setEstado('ligando o agente…');
+  if (sit === 'reiniciando') return setEstado('reiniciando o agente…');
+  if (sit === 'nao_confirmada') return setEstado('conferindo agente…');
+  if (sit === 'parada') return setEstado('agente parado', true);
   setEstado(est.estado === 'sem_sinal' ? 'agente sem sinal' : 'pronto', est.estado === 'sem_sinal');
 }
 
@@ -2757,6 +2781,7 @@ function ligaStream() {
   if (religaTimer) { clearTimeout(religaTimer); religaTimer = null; }
   if (fonte) fonte.close();
   streamAberto = false;
+  ultimoPulsoEm = null;
   const ep = maiorEp();
   const since = ep ? Math.floor(ep - 120) : 0;
   const es = new EventSource(API + '/stream?since=' + since);
@@ -2786,6 +2811,7 @@ function ligaStream() {
     fn(d);
   });
   ouve('ola', d => {
+    ultimoPulsoEm = Date.now();
     if (d && d.versao_js) {
       if (versaoVista === null) versaoVista = d.versao_js;
       else if (versaoVista !== d.versao_js) {
@@ -2796,6 +2822,7 @@ function ligaStream() {
       }
     }
   }, true);
+  ouve('pulso', () => { ultimoPulsoEm = Date.now(); pintaAtividade(); }, false);
   ouve('msgs', integra, true);
   ouve('atividade', integraAtividade, false);
   ouve('foco', d => window.DGFoco && window.DGFoco.recebe(d), false);
@@ -2814,6 +2841,15 @@ function ligaStream() {
     }, espera);
   };
 }
+
+/* O servidor manda um pulso a cada 15 s. Sem ele por 40 s a conexão está morta mesmo com o navegador achando que
+   está aberta (rede que caiu sem avisar): religa por conta própria. */
+setInterval(() => {
+  if (!fonte || !streamAberto || ultimoPulsoEm === null) return;
+  if (Date.now() - ultimoPulsoEm <= EA.SEM_PULSO_MS) return;
+  console.warn('stream: sem pulso do servidor há mais de ' + (EA.SEM_PULSO_MS / 1000) + ' s, religo a conexão');
+  ligaStream();
+}, 5000);
 
 /* O iPhone mata a conexão com o app em segundo plano: ao voltar, conexão nova
    e a thread recarregada. */
@@ -4145,6 +4181,7 @@ function comecaTentativa(p) {
   p.estado = 'enviando';
   p.erro = null;
   p.tentouEm = Date.now();
+  pintaAtividade();
   return p.tentativa;
 }
 
@@ -4152,6 +4189,7 @@ function marcaFalhou(p, motivo, prefixo) {
   p.estado = 'falhou';
   p.erro = motivo;
   render();
+  pintaAtividade();
   mostraErro((prefixo || 'Não consegui entregar a mensagem: ') + motivo +
              '. Toque em "reenviar" no balão.');
   setEstado('erro no envio', true);
@@ -4180,6 +4218,7 @@ function entregue(p, d) {
   p.ep = d.ep_enviado;
   limpaPendentes();
   render();
+  pintaAtividade();
   return true;
 }
 
@@ -5545,7 +5584,7 @@ window.addEventListener('resize', posicionaAlertas);
   }
   const esconde = () => { clearTimeout(sumir); clearTimeout(tempo); faixaR.hidden = true; faixaR.className = ''; };
   const falha = causa => mostra('erro', 'Não consegui reiniciar a sessão de ' + AGENTE.nome + ': ' + causa, [
-    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: dispara }]);
+    { rotulo: 'Fechar', fn: esconde }, { rotulo: 'Tentar de novo', fn: () => { dispara().catch(() => {}); } }]);
 
   function acompanha(textoInicial) {
     clearTimeout(tempo);
@@ -5583,6 +5622,8 @@ window.addEventListener('resize', posicionaAlertas);
     tempo = setTimeout(volta, 2000);
   }
 
+  /* Devolve uma Promise: resolve quando o pedido foi aceito (o acompanhamento segue na faixa de cima) e rejeita com
+     a causa quando o pedido falhou (a faixa de cima já mostra o erro). */
   async function dispara() {
     if (emCurso) return;
     emCurso = true;
@@ -5594,7 +5635,8 @@ window.addEventListener('resize', posicionaAlertas);
       // então a faixa mostra o aviso e passa a acompanhar até o agente responder.
       if (e.status === 504) return acompanha(e.message);
       emCurso = false;
-      return falha(e.message);
+      falha(e.message);
+      throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura
     }
     acompanha();
   }
@@ -5607,8 +5649,9 @@ window.addEventListener('resize', posicionaAlertas);
   }
   const fechaDialogo = () => { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); };
   $('dlgReinicioNao').onclick = fechaDialogo;
-  $('dlgReinicioSim').onclick = () => { fechaDialogo(); dispara(); };
+  $('dlgReinicioSim').onclick = () => { fechaDialogo(); dispara().catch(() => {}); };
   item.onclick = abreDialogo;
+  if (atividadeEl) faixaReiniciar = EA.montaReiniciar(atividadeEl, { nome: AGENTE.nome, reinicia: dispara, doc: document });
   reiniciaSessao = dispara;   // o pop-up de login expirado usa o mesmo reinício e a mesma faixa
 })();
 
