@@ -25,7 +25,7 @@ Meta exige um **app de desenvolvedor** e um token de acesso para isso.
 
 1. Entre em `developers.facebook.com`, em **Meus apps**, e crie um app do tipo **Negócios**.
 2. No app, adicione o produto **Instagram** e conecte a conta profissional.
-3. Na configuração da API do Instagram, gere o **token de acesso** da conta. Marque só as permissões necessárias (os nomes das permissões também mudam; a Meta tem versões com o prefixo `instagram_business_`):
+3. Na configuração da API do Instagram, gere o **token de acesso** da conta. Marque só as permissões necessárias (os nomes mudam conforme o tipo de login: no login pelo Instagram eles levam o prefixo `instagram_business_`, como `instagram_business_basic`; no login pelo Facebook são os nomes abaixo):
    - só ler: `instagram_basic` (e `instagram_manage_insights` para números de alcance);
    - responder comentários: acrescente `instagram_manage_comments`;
    - publicar: acrescente `instagram_content_publish`.
@@ -60,7 +60,7 @@ Como fazer:
 1. Procure onde o sistema gera a credencial. Caminho mais provável: developers.facebook.com, Meus apps, o app, produto Instagram, configuração da API do Instagram, gerar token
    (o nome do menu pode mudar; se não achar assim, procure por API, token, integração ou desenvolvedores).
 2. Ao criar, dê o nome exato: "DG Claw - <AGENTE>".
-3. Escolha o MENOR escopo possível. Marque só `instagram_basic`. Só acrescente `instagram_manage_comments` ou `instagram_content_publish` se eu pedir.
+3. Escolha o MENOR escopo possível. Marque só a permissão básica de leitura (`instagram_business_basic` ou `instagram_basic`, conforme a tela). Só acrescente a de comentários ou a de publicação se eu pedir.
    Se a única opção é permissão total, PARE e me avise antes de gerar.
 4. Gere a chave UMA vez. Não gere outras.
 5. Antes de qualquer botão de confirmação que não seja o de gerar a chave, PARE e me pergunte.

@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Documentação nova: playbook de implantação do DG Claw em um cliente.** Para a equipe que instala o DG Claw na empresa de
+outra pessoa, `docs/IMPLANTACAO.md` junta em sete etapas, na ordem certa, o caminho do servidor até as rotinas: infraestrutura,
+instalação, integrações, um agente por pessoa, integrações por função, automação dos processos e vigias. Junto vêm os requisitos
+do servidor, a ficha de integração que o cliente preenche (`docs/implantacao/FICHA-DE-INTEGRACAO.md` e
+`templates/implantacao/ficha.json`) e guias de integração para WhatsApp, Google Workspace, Meta e Instagram, Kommo, Omie, banco
+de dados e sistema sem API, em `docs/implantacao/integracoes/`. É só documentação: nada muda no servidor de quem já usa.
+
 **Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
 memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
 no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no
