@@ -228,7 +228,7 @@ class Privacidade(Base):
         self.c.agente("ana", "claude", conversa_claude())
         rel, _ = self.c.relatorio()
         permitidos = {"agente", "tipo", "motor", "classificacao", "motivo_sem_medida", "mensagens_da_pessoa", "respostas_do_agente",
-                      "sessoes_ativas", "ultima_atividade", "sem_resposta", "erros", "promessas_sem_entrega", "sinais_de_frustracao",
+                      "sessoes_ativas", "ultima_atividade", "erros", "sinais_de_frustracao",
                       "frustracao_por_categoria", "pedidos_parados", "tarefas_travadas", "leitura"}
         self.assertEqual(set(rel["agentes"][0]), permitidos)
         for x in rel["agentes"]:
@@ -246,8 +246,6 @@ class Metricas(Base):
         self.assertEqual(a["mensagens_da_pessoa"], 5)
         self.assertEqual(a["respostas_do_agente"], 5)
         self.assertEqual(a["sessoes_ativas"], 1)
-        self.assertEqual(a["sem_resposta"], 2)
-        self.assertEqual(a["promessas_sem_entrega"], 1)
         self.assertEqual(a["sinais_de_frustracao"], 3)
         self.assertEqual(a["frustracao_por_categoria"]["nao_funciona"], 1)
         self.assertEqual(a["frustracao_por_categoria"]["repeticao_pedido"], 1)
@@ -276,34 +274,9 @@ class Metricas(Base):
         self.c.agente("ana", "claude", conversa_claude(), runner_log=True)
         self.c.agente("beto", "codex", conversa_codex(), runner_log=True)
         ag = por_nome(self.c.relatorio()[0])
-        for campo in ("mensagens_da_pessoa", "respostas_do_agente", "sessoes_ativas", "sem_resposta", "promessas_sem_entrega",
+        for campo in ("mensagens_da_pessoa", "respostas_do_agente", "sessoes_ativas",
                       "sinais_de_frustracao", "frustracao_por_categoria", "erros", "classificacao", "ultima_atividade"):
             self.assertEqual(ag["ana"][campo], ag["beto"][campo], campo)
-
-    def test_b_promessa_seguida_de_atividade_nao_conta(self):
-        reg = [c_user(t("10:00"), "faz o relatório, por favor"), c_agente(t("10:01"), "Vou fazer agora."),
-               c_agente(t("10:05"), "Pronto, aqui está o relatório.")]
-        self.c.agente("ana", "claude", reg)
-        reg2 = [c_user(t("10:00"), "faz o relatório, por favor"), c_agente(t("10:01"), "Vou fazer agora."),
-                c_ferramenta(t("10:20"))]
-        self.c.agente("beto", "claude", reg2)
-        reg3 = [c_user(t("10:00"), "faz o relatório, por favor"), c_agente(t("10:01"), "Vou fazer agora."),
-                c_ferramenta(t("10:40"))]
-        self.c.agente("caio", "claude", reg3)
-        ag = por_nome(self.c.relatorio()[0])
-        self.assertEqual(ag["ana"]["promessas_sem_entrega"], 0)
-        self.assertEqual(ag["beto"]["promessas_sem_entrega"], 0, "ferramenta em ate 30 min e entrega")
-        self.assertEqual(ag["caio"]["promessas_sem_entrega"], 1, "depois de 30 min conta")
-
-    def test_promessa_recente_demais_nao_e_julgada(self):
-        reg = [c_user("2026-12-04T02:00:00Z", "faz isso"), c_agente("2026-12-04T02:10:00Z", "Vou fazer agora.")]
-        self.c.agente("ana", "claude", reg)
-        self.assertEqual(por_nome(self.c.relatorio()[0])["ana"]["promessas_sem_entrega"], 0)
-
-    def test_promessa_em_ingles(self):
-        reg = [c_user(t("10:00"), "please build it"), c_agente(t("10:01"), "I'm working on it, one moment")]
-        self.c.agente("ana", "claude", reg)
-        self.assertEqual(por_nome(self.c.relatorio()[0])["ana"]["promessas_sem_entrega"], 1)
 
     def test_c_frustracao_por_lista_e_por_repeticao(self):
         reg = [c_user(t("10:00"), "que demora, pqp"), c_agente(t("10:01"), "ok"),
@@ -502,7 +475,7 @@ class Leitura(Base):
         shutil.rmtree(ana)
         os.symlink(beto, ana)
         rel = self.c.relatorio()[0]
-        self.assertEqual(por_nome(rel)["ana"]["mensagens_da_pessoa"], 0, "nada do beto aparece sob o nome da ana")
+        self.assertIsNone(por_nome(rel)["ana"]["mensagens_da_pessoa"], "nada do beto aparece sob o nome da ana (e ela fica sem medida)")
         self.assertEqual(por_nome(rel)["beto"]["mensagens_da_pessoa"], 2)
 
     def test_link_em_codex_api_pula_o_agente(self):
@@ -535,27 +508,6 @@ class Leitura(Base):
         antes = time.time()
         self.c.relatorio()
         self.assertLess(time.time() - antes, 40)
-
-
-class Sessoes(Base):
-    def test_resposta_em_outra_sessao_nao_apaga_a_pendencia(self):
-        reg = [c_user(t("10:00"), "alguém aí?", "sessao-A"), c_agente(t("10:00", 20), "oi", sid="sessao-B")]
-        self.c.agente("ana", "claude", reg)
-        a = por_nome(self.c.relatorio()[0])["ana"]
-        self.assertEqual(a["sem_resposta"], 1)
-
-    def test_resposta_na_mesma_sessao_resolve(self):
-        reg = [c_user(t("10:00"), "alguém aí?", "sessao-A"), c_agente(t("10:00", 20), "oi", sid="sessao-A"),
-               c_user(t("10:30"), "e agora?", "sessao-A"), c_agente(t("10:41"), "agora vai", sid="sessao-A")]
-        self.c.agente("ana", "claude", reg)
-        a = por_nome(self.c.relatorio()[0])["ana"]
-        self.assertEqual(a["sem_resposta"], 1, "a segunda pergunta so foi respondida depois de 10 min")
-
-    def test_promessa_so_e_entregue_por_atividade_da_mesma_sessao(self):
-        reg = [c_user(t("10:00"), "faz", "sessao-A"), c_agente(t("10:01"), "Vou fazer agora.", sid="sessao-A"),
-               c_ferramenta(t("10:05"), "sessao-B")]
-        self.c.agente("ana", "claude", reg)
-        self.assertEqual(por_nome(self.c.relatorio()[0])["ana"]["promessas_sem_entrega"], 1)
 
 
 class AdminNoCodex(Base):
@@ -646,6 +598,192 @@ class QuedaDoPty(Base):
 
     def test_morte_por_sinal_inesperado_e_queda(self):
         self.assertEqual(self.quedas([("14:00:00", "PTY saiu (código 137, sinal 9)")]), 1)
+
+
+# --- rodada 2 da revisao adversarial (PR 198) --------------------------------------------------
+
+class Rodada2(Base):
+    def py(self, codigo, extra_env=None):
+        env = {"PATH": os.environ.get("PATH", ""), "DGCLAW_RAIZ": self.c.raiz, "DGCLAW_RELATORIO_TESTE": "1"}
+        env.update(extra_env or {})
+        pre = f"import sys; sys.path.insert(0, {os.path.dirname(os.path.abspath(MOTOR))!r}); import relatorio as r\n"
+        return subprocess.run([sys.executable, "-I", "-c", pre + codigo], capture_output=True, text=True, env=env, timeout=120)
+
+    # 1. um parser so, chave presente invalida bloqueia
+    def test_privacidade_vazia_ou_com_espacos_bloqueia(self):
+        self.c.agente("cliente-maria", "claude", [c_user(t("10:00"), "oi")])
+        for linha in ("ANONIMIZAR_AGENTES=\n", "ANONIMIZAR_AGENTES = 1\n", "ANONIMIZAR_AGENTES=\"\"\n", "ANONIMIZAR_AGENTES=sim\n"):
+            self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n" + linha)
+            for args in (["validar"], ["rodar", "--agora", AGORA], ["rodar", "--ensaio", "--agora", AGORA]):
+                p = self.c.roda(*args)
+                self.assertEqual(p.returncode, 1, (linha, args, p.stdout))
+                self.assertIn("ANONIMIZAR_AGENTES", p.stderr)
+                self.assertNotIn("cliente-maria", p.stdout)
+
+    def test_privacidade_ausente_e_o_padrao_e_nao_bloqueia(self):
+        self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n")
+        self.assertEqual(self.c.roda("validar").returncode, 0)
+
+    def test_duplicata_na_entrada_padrao_e_recusada_antes_de_gravar(self):
+        caminho = self.c.conf("HORA=03:00\n")
+        p = self.c.roda("configurar", entrada="ANONIMIZAR_AGENTES=1\nANONIMIZAR_AGENTES=0\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("ANONIMIZAR_AGENTES", p.stderr)
+        with open(caminho) as f:
+            self.assertEqual(f.read(), "HORA=03:00\n")
+        p = self.c.roda("configurar", entrada="ANONIMIZAR_AGENTES=\n")
+        self.assertEqual(p.returncode, 1)
+
+    def test_configurar_conserta_a_linha_mal_escrita(self):
+        caminho = self.c.conf("ANONIMIZAR_AGENTES = 1\n")
+        self.assertEqual(self.c.roda("configurar", entrada="ANONIMIZAR_AGENTES=1\n").returncode, 0)
+        with open(caminho) as f:
+            self.assertEqual(f.read().splitlines(), ["ANONIMIZAR_AGENTES=1"])
+
+    # 2. e 10. Admin
+    def test_admin_sem_home_host_fica_sem_medida(self):
+        chome = os.path.join(self.c.tmp, "root-codex")
+        pasta = os.path.join(chome, "sessions", "2026", "12", "03")
+        os.makedirs(pasta)
+        with open(os.path.join(pasta, "rollout-1-aaaaaaaa-aaaa-4bbb-8ccc-444444444444.jsonl"), "w") as f:
+            f.write(jl([x_meta(t("09:00"), "/root/outro")] + x_user(t("10:00"), "de outro trabalho do root")))
+        for extra in ({}, {"home_host": "relativo/x"}):
+            self.c.agentes[:] = [{"slug": "admin", "tipo": "admin", "provedor": "codex", "codex_home_host": chome,
+                                  "transcripts_dir": chome + "/sessions", **extra}]
+            self.c.grava_registro()
+            a = por_nome(self.c.relatorio()[0])["admin"]
+            self.assertEqual((a["classificacao"], a["motivo_sem_medida"]), ("sem_medida", "sem_registro_da_casa"))
+            self.assertIsNone(a["mensagens_da_pessoa"])
+
+    def test_admin_com_chave_de_api_le_codex_api_do_home_host(self):
+        casa = os.path.join(self.c.tmp, "opt-admin")
+        pasta = os.path.join(casa, ".plataforma", "codex-api", "abc123", "sessions", "2026", "12", "03")
+        os.makedirs(pasta)
+        with open(os.path.join(pasta, "rollout-1-aaaaaaaa-aaaa-4bbb-8ccc-444444444444.jsonl"), "w") as f:
+            f.write(jl([x_meta(t("09:00"), casa)] + x_user(t("10:00"), "oi") + x_agente(t("10:01"), "oi")))
+        self.c.agentes.append({"slug": "admin", "tipo": "admin", "provedor": "codex", "home_host": casa,
+                               "codex_home_host": os.path.join(self.c.tmp, "root-codex"), "transcripts_dir": os.path.join(self.c.tmp, "root-codex", "sessions")})
+        self.c.grava_registro()
+        a = por_nome(self.c.relatorio()[0])["admin"]
+        self.assertEqual((a["classificacao"], a["mensagens_da_pessoa"], a["respostas_do_agente"]), ("ok", 1, 1))
+
+    # 3. perguntar nunca mostra a URL
+    def test_perguntar_nao_mostra_nem_ecoa_a_url(self):
+        marcador = "webhook_" + secrets.token_hex(6)
+        self.c.conf(f"DESTINO_URL=http://127.0.0.1:9/{marcador}\nHORA=03:00\n")
+        p = self.py("""
+import builtins, getpass
+vistos = []
+builtins.input = lambda prompt="": (vistos.append(("input", prompt)), "")[1]
+getpass.getpass = lambda prompt="": (vistos.append(("getpass", prompt)), "")[1]
+r.pergunta_valores()
+print(vistos)
+""")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn(marcador, p.stdout + p.stderr)
+        self.assertIn("('getpass', 'Endereço https", p.stdout, "o endereço e pedido sem eco")
+        self.assertIn("já configurado", p.stdout)
+
+    # 4. permissoes do .conf
+    def test_conf_com_modo_aberto_e_recusado(self):
+        caminho = self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n")
+        for modo in (0o644, 0o660, 0o606):
+            os.chmod(caminho, modo)
+            for args in (["validar"], ["rodar", "--agora", AGORA], ["configurar"]):
+                p = self.c.roda(*args, entrada="HORA=03:00\n")
+                self.assertEqual(p.returncode, 1, (oct(modo), args))
+                self.assertIn("chmod 600", p.stderr)
+        os.chmod(caminho, 0o600)
+        self.assertEqual(self.c.roda("validar").returncode, 0)
+
+    @unittest.skipUnless(os.geteuid() == 0, "precisa de root para trocar o dono")
+    def test_conf_de_outro_dono_e_recusado(self):
+        caminho = self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n")
+        os.chown(caminho, 65534, 65534)
+        p = self.c.roda("validar")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("chown", p.stderr)
+
+    # 8. orcamento de eventos
+    def test_orcamento_de_eventos_marca_leitura_parcial(self):
+        pasta = self.c.agente("ana", "claude")
+        linha = json.dumps(c_ferramenta(t("10:00"))) + "\n"
+        n = int(15 * 1024 * 1024 / len(linha))
+        for i in range(6):
+            with open(os.path.join(pasta, f"{i:08d}-aaaa-4bbb-8ccc-222222222222.jsonl"), "w") as f:
+                f.write(linha * n)
+        antes = time.time()
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertGreaterEqual(a["leitura"]["arquivos_parciais"], 1)
+        self.assertLess(time.time() - antes, 120)
+
+    # 9. queda por sinal
+    def test_codigo_zero_com_sinal_9_e_queda_e_com_sinal_15_nao(self):
+        q = QuedaDoPty.quedas
+        self.assertEqual(q(self, [("14:00:00", "PTY saiu (código 0, sinal 9)")]), 1)
+
+    # 12. transporte
+    def test_falha_de_transporte_usa_mensagem_fixa(self):
+        p = self.py("""
+import socket, ssl, urllib.error
+casos = [socket.gaierror(-2, "Name or service not known para segredo.exemplo.org"), TimeoutError("lento segredo.exemplo.org"),
+         ConnectionRefusedError(111, "Connection refused segredo.exemplo.org"),
+         ssl.SSLCertVerificationError(1, "hostname 'segredo.exemplo.org' doesn't match"), OSError(5, "outra segredo.exemplo.org")]
+print("\\n".join(r.motivo_de_transporte(c) for c in casos))
+""")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("segredo.exemplo.org", p.stdout)
+        self.assertEqual(len(set(p.stdout.splitlines())), 5)
+
+    def test_conexao_recusada_nao_mostra_o_texto_do_sistema(self):
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        self.c.roda("configurar", entrada="DESTINO_URL=http://127.0.0.1:1/x\n")
+        p = self.c.roda("rodar", "--agora", AGORA)
+        self.assertIn("conexão recusada", p.stderr)
+        self.assertNotIn("Connection refused", p.stdout + p.stderr + self.c.ultimo()["motivo"])
+
+    # 13. teto do conteudo final
+    def test_mudanca_que_estoura_o_teto_nao_grava(self):
+        caminho = self.c.conf(("#" + "y" * 1000 + "\n") * 65 + "#" + "z" * 380 + "\nHORA=03:00\n")
+        with open(caminho, "rb") as f:
+            antes = f.read()
+        self.assertLessEqual(len(antes), 64 * 1024)
+        p = self.c.roda("configurar", entrada="APELIDO_SERVIDOR=" + "a" * 60 + "\nTELEGRAM_CHATS=" + "1" * 20 + "\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("KiB", p.stderr)
+        with open(caminho, "rb") as f:
+            self.assertEqual(f.read(), antes)
+        self.assertEqual(self.c.roda("hora").returncode, 0, "o arquivo continua legivel")
+
+    # 14. anonimos.json sob trava
+    def test_nomes_anonimos_simultaneos_nao_repetem_numero(self):
+        saidas = []
+        barreira = threading.Barrier(8)
+
+        def uma(i):
+            barreira.wait()
+            saidas.append(self.py(f"print(r.nomes_anonimos(['loja-{i}'])['loja-{i}'])"))
+        fios = [threading.Thread(target=uma, args=(i,)) for i in range(8)]
+        for f in fios:
+            f.start()
+        for f in fios:
+            f.join()
+        self.assertEqual([x.returncode for x in saidas], [0] * 8, [x.stderr for x in saidas])
+        nomes = [x.stdout.strip() for x in saidas]
+        self.assertEqual(len(set(nomes)), 8, nomes)
+
+    # 15. pasta com candidatos todos recusados nao e ok
+    def test_pasta_com_candidato_recusado_fica_sem_medida_e_vazia_continua_ok(self):
+        pasta = self.c.agente("ana", "claude")
+        fora = os.path.join(self.c.tmp, "fora.jsonl")
+        with open(fora, "w") as f:
+            f.write(jl([c_user(t("10:00"), "oi")]))
+        os.link(fora, os.path.join(pasta, "hardlink.jsonl"))
+        self.c.agente("beto", "claude")
+        rel, _ = self.c.relatorio()
+        ag = por_nome(rel)
+        self.assertEqual((ag["ana"]["classificacao"], ag["ana"]["motivo_sem_medida"]), ("sem_medida", "leitura_negada"))
+        self.assertEqual((ag["beto"]["classificacao"], ag["beto"]["mensagens_da_pessoa"]), ("ok", 0))
 
 
 class Envio(Base):

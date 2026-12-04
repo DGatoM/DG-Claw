@@ -20,7 +20,6 @@ Somente biblioteca padrao.
 import bisect
 import contextlib
 import datetime as dt
-import errno
 import fcntl
 import hashlib
 import http.client
@@ -28,6 +27,8 @@ import json
 import os
 import re
 import secrets
+import socket
+import ssl
 import stat
 import sys
 import unicodedata
@@ -38,8 +39,6 @@ import urllib.request
 # --- limites e parametros ----------------------------------------------------------------------
 
 JANELA_HORAS = 24
-SEM_RESPOSTA_MIN = 10
-PROMESSA_MIN = 30
 REPETICAO_MIN = 15
 PEDIDO_PARADO_H = 2
 TAREFA_PARADA_MIN = 45
@@ -56,6 +55,7 @@ TETO_JSON_PEQUENO = 8 * 1024 * 1024
 TETO_CONF = 64 * 1024
 TETO_CABECA = 64 * 1024              # janela da primeira linha de um rollout do Codex (session_meta, onde esta o cwd)
 TETO_PASTAS_CODEX_API = 200
+TETO_EVENTOS = 300000                # eventos mantidos em memoria por agente, somando todas as pastas
 
 CATS_ERRO = ("login", "limite", "recusa", "sobrecarga", "sessao_caida", "erro_api", "ferramenta_falhou")
 CATS_FRUSTRACAO = ("nao_funciona", "repeticao_pedido", "travou", "cade", "sem_resposta", "interrogacoes",
@@ -66,12 +66,6 @@ MOTORES = ("claude", "codex", "desconhecido")
 NIVEIS_SENTINELA = ("ok", "aviso", "serio", "critico", "extremo")
 
 # Listas fechadas. Casam contra o texto normalizado (minusculo, sem acento, so letras, numeros e espaco simples).
-PROMESSAS = (
-    "estou fazendo", "ja estou", "vou fazer", "em andamento", "ja volto", "te aviso quando", "aguarde", "um momento",
-    "so um instante", "ja te retorno",
-    "i am working on", "i m working on", "working on it", "i will do", "i ll do", "i ll get back", "i ll let you know",
-    "let you know when", "one moment", "hold on", "please wait", "in progress", "give me a moment",
-)
 FRUSTRACAO = (
     ("nao_funciona", ("nao funciona", "nao funcionou", "nao deu certo", "doesn t work", "not working", "did not work",
                       "didn t work")),
@@ -174,24 +168,56 @@ class Contagem:
         self.bytes = 0
 
 
-def dentro_de(real, base):
-    return real == base or real.startswith(base.rstrip("/") + "/")
+_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def abre_seguro(caminho, bases):
-    """Abre um arquivo comum sem seguir atalho. Devolve o fd ou None. Decide tudo pelo MESMO descritor: comum, sem outro
-    nome no disco (hardlink) e com o caminho real dentro de uma das casas permitidas."""
+def desce(dir_fd, partes):
+    """Desce `partes` a partir de um descritor de pasta, um componente por vez, sem seguir link (O_NOFOLLOW com dir_fd).
+    Devolve (fd novo, None) ou (None, "ausente" | "negado"): link, arquivo no lugar de pasta ou falta de permissao e "negado"."""
+    atual = os.dup(dir_fd)
+    for p in partes:
+        try:
+            novo = os.open(p, _DIR, dir_fd=atual)
+        except FileNotFoundError:
+            os.close(atual)
+            return None, "ausente"
+        except OSError:
+            os.close(atual)
+            return None, "negado"
+        os.close(atual)
+        atual = novo
+    return atual, None
+
+
+def abre_sem_link(base_real, partes):
+    """Como `desce`, partindo de uma pasta ja resolvida (realpath de algo que vem do registro, que e do root)."""
     try:
-        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        base = os.open(base_real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, "ausente"
+    except OSError:
+        return None, "negado"
+    try:
+        return desce(base, partes)
+    finally:
+        os.close(base)
+
+
+def abre_arquivo(dir_fd, partes):
+    """Abre um arquivo comum sem seguir atalho, descendo de dir_fd. Devolve o fd ou None. Decide pelo MESMO descritor:
+    comum e sem outro nome no disco (hardlink)."""
+    pai, erro = desce(dir_fd, partes[:-1])
+    if pai is None:
+        return None
+    try:
+        fd = os.open(partes[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=pai)
     except OSError:
         return None
+    finally:
+        os.close(pai)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-            os.close(fd)
-            return None
-        real = os.readlink("/proc/self/fd/%d" % fd)
-        if not any(dentro_de(real, b) for b in bases):
             os.close(fd)
             return None
     except OSError:
@@ -200,10 +226,10 @@ def abre_seguro(caminho, bases):
     return fd
 
 
-def le_cauda(caminho, bases, teto=TETO_ARQUIVO):
+def le_cauda(dir_fd, partes, teto=TETO_ARQUIVO):
     """(bytes, parcial, lidos) do final do arquivo, no maximo `teto`. Descarta a primeira linha quando cortou no meio.
     `lidos` e o que saiu do disco de verdade, inclusive a linha parcial descartada: e isso que o chamador debita."""
-    fd = abre_seguro(caminho, bases)
+    fd = abre_arquivo(dir_fd, partes)
     if fd is None:
         return None, False, 0
     try:
@@ -228,10 +254,10 @@ def le_cauda(caminho, bases, teto=TETO_ARQUIVO):
     return dados, inicio > 0, lidos
 
 
-def le_cwd_do_rollout(caminho, bases):
+def le_cwd_do_rollout(dir_fd, partes):
     """(cwd|None, lidos): o cwd do session_meta, na primeira linha do rollout do Codex. So o Admin usa isto, para separar
     os rollouts dele dos de outras sessoes na casa compartilhada do root."""
-    fd = abre_seguro(caminho, bases)
+    fd = abre_arquivo(dir_fd, partes)
     if fd is None:
         return None, 0
     try:
@@ -280,14 +306,20 @@ def linhas_json(dados, cont):
             cont.linhas_ilegiveis += 1
 
 
-def lista_jsonl(base, bases, desde_ts, cont, pular_subagentes=True):
-    """Os .jsonl modificados depois de `desde_ts` sob `base`. Nunca segue atalho; conta os que ignorou."""
+def lista_jsonl(raiz_fd, desde_ts, cont, pular_subagentes=True):
+    """Os .jsonl modificados depois de `desde_ts` sob a pasta `raiz_fd`, como tuplas de nomes relativos a ela. Enumera com
+    scandir sobre o descritor e desce por dir_fd: nunca volta a um caminho textual, nunca segue atalho; conta os que ignorou."""
     achados, visitadas = [], 0
-    pilha = [(base, 0)]
+    pilha = [((), 0)]
     while pilha and visitadas < TETO_ENTRADAS:
-        pasta, nivel = pilha.pop()
+        partes, nivel = pilha.pop()
+        fd, _ = desce(raiz_fd, partes)
+        if fd is None:
+            cont.atalhos_ignorados += 1
+            cont.negado = True
+            continue
         try:
-            with os.scandir(pasta) as it:
+            with os.scandir(fd) as it:
                 for e in it:
                     visitadas += 1
                     if visitadas >= TETO_ENTRADAS:
@@ -300,15 +332,17 @@ def lista_jsonl(base, bases, desde_ts, cont, pular_subagentes=True):
                             if pular_subagentes and e.name == "subagents":
                                 continue
                             if nivel < PROFUNDIDADE:
-                                pilha.append((e.path, nivel + 1))
+                                pilha.append((partes + (e.name,), nivel + 1))
                         elif e.is_file(follow_symlinks=False) and e.name.endswith(".jsonl"):
                             st = e.stat(follow_symlinks=False)
                             if st.st_mtime >= desde_ts - 60:
-                                achados.append((st.st_mtime, e.path))
+                                achados.append((st.st_mtime, partes + (e.name,)))
                     except OSError:
                         continue
         except OSError:
-            continue
+            cont.negado = True
+        finally:
+            os.close(fd)
     achados.sort(reverse=True)
     if len(achados) > TETO_ARQUIVOS:
         cont.arquivos_parciais += len(achados) - TETO_ARQUIVOS
@@ -404,20 +438,19 @@ def analisa_pessoa(texto):
     return h, cats
 
 
-def ehpromessa(texto):
-    return casa_lista(normaliza(_RE_TAG.sub(" ", texto)), PROMESSAS)
-
-
 # --- eventos normalizados ----------------------------------------------------------------------
 # Um evento e uma tupla (ts, sessao, tipo, dado, rec). tipos:
-#   pessoa     dado = (hash|None, frozenset(cats), fila)
-#   agente     dado = ehpromessa
+#   pessoa     dado = (hash|None, frozenset(cats))
+#   agente     dado = None (o agente respondeu com texto)
 #   ferramenta dado = None (o agente usou uma ferramenta)
 #   erro       dado = categoria de CATS_ERRO
 
-def eventos_claude(dados, sessao_arq, cont):
+def eventos_claude(dados, sessao_arq, cont, orcamento):
     out = []
     for n, o in enumerate(linhas_json(dados, cont)):
+        if len(out) >= orcamento:
+            cont.arquivos_parciais += 1
+            break
         ts = parse_iso(o.get("timestamp")) if isinstance(o.get("timestamp"), str) else None
         if ts is None:
             continue
@@ -439,7 +472,7 @@ def eventos_claude(dados, sessao_arq, cont):
                     out.append((ts, sessao, "erro", classifica_erro(texto), rec))
                 continue
             if texto.strip():
-                out.append((ts, sessao, "agente", ehpromessa(texto), rec))
+                out.append((ts, sessao, "agente", None, rec))
             if isinstance(conteudo, list):
                 for b in conteudo:
                     if isinstance(b, dict) and b.get("type") == "tool_use":
@@ -472,22 +505,19 @@ def eventos_claude(dados, sessao_arq, cont):
                 out.append((ts, sessao, "erro", "recusa", rec))
                 continue
             h, cats = analisa_pessoa(texto)
-            out.append((ts, sessao, "pessoa", (h, frozenset(cats), False), rec))
-        elif tipo == "queue-operation" and o.get("operation") == "enqueue":
-            c = o.get("content")
-            texto = c if isinstance(c, str) else texto_de_blocos(c)
-            if texto and re.search(r"<dgchat\b|<channel\b", texto[:400]):
-                h, cats = analisa_pessoa(texto)
-                out.append((ts, sessao, "pessoa", (h, frozenset(cats), True), rec))
+            out.append((ts, sessao, "pessoa", (h, frozenset(cats)), rec))
     return out
 
 
-def eventos_codex(dados, sessao_arq, cont):
+def eventos_codex(dados, sessao_arq, cont, orcamento):
     """As duas familias de registro do Codex (item_completed e response_item) podem repetir a mesma mensagem: a repeticao
     com o mesmo papel e o mesmo texto em ate 5 s e descartada. Falha de ferramenta so vem de uma familia por arquivo."""
     msgs, ferr_ic, ferr_ri, outros, fins_com_erro = [], [], [], [], []
     tem_ic = False
     for n, o in enumerate(linhas_json(dados, cont)):
+        if len(msgs) + len(ferr_ic) + len(ferr_ri) + len(outros) + len(fins_com_erro) >= orcamento:
+            cont.arquivos_parciais += 1
+            break
         ts = parse_iso(o.get("timestamp")) if isinstance(o.get("timestamp"), str) else None
         p = o.get("payload") if isinstance(o.get("payload"), dict) else None
         if ts is None or p is None:
@@ -564,9 +594,9 @@ def eventos_codex(dados, sessao_arq, cont):
             if _RE_POKE.search(texto):
                 continue
             h, cats = analisa_pessoa(texto)
-            out.append((ts, sessao_arq, "pessoa", (h, frozenset(cats), False), rec))
+            out.append((ts, sessao_arq, "pessoa", (h, frozenset(cats)), rec))
         else:
-            out.append((ts, sessao_arq, "agente", ehpromessa(texto), rec))
+            out.append((ts, sessao_arq, "agente", None, rec))
     return out
 
 
@@ -583,10 +613,13 @@ def eventos_runner_log(dados, cont):
         resto = m.group(3)
         if m.group(2) == "INFO":
             # runner/src/sessao/ciclo.ts (aoSair) grava "PTY saiu (codigo N[, sinal S])" em INFO e nao grava o motivo da
-            # saida. Parada pedida (SIGHUP/SIGTERM do parar()) e codigo 0 nao sao queda; qualquer outro codigo e.
+            # saida. O node-pty deixa o codigo em 0 quando o filho morre por sinal e informa o sinal a parte: havendo
+            # sinal, ele decide (SIGHUP e SIGTERM sao a parada pedida pelo parar()); sem sinal, decide o codigo.
             q = re.search(r"\bPTY saiu \(c[oó]digo (\d+)(?:, sinal (\d+))?\)", resto)
-            if q and int(q.group(1)) != 0 and q.group(2) not in ("1", "15"):
-                out.append((ts, "runner", "erro", "sessao_caida", ("runner", 0)))
+            if q:
+                caiu = (q.group(2) not in ("1", "15")) if q.group(2) else int(q.group(1)) != 0
+                if caiu:
+                    out.append((ts, "runner", "erro", "sessao_caida", ("runner", 0)))
             continue
         if re.search(r"login[- ]?(expirado|expired)|\blogin\b.*(falhou|expir)", resto, re.I):
             out.append((ts, "runner", "erro", "login", ("runner", 0)))
@@ -610,154 +643,159 @@ def txt_abs(a, k):
     return v if isinstance(v, str) and v.startswith("/") else None
 
 
-def abre_sem_link(base_real, partes):
-    """Percorre base_real/partes... um componente por vez, sem seguir link (O_NOFOLLOW com dir_fd). Devolve (fd, None) ou
-    (None, "ausente" | "negado"). Link, arquivo no lugar de pasta ou falta de permissao em qualquer componente e "negado"."""
+class Fontes:
+    """As pastas de sessoes abertas (descritores) de um agente. Quem usa fecha com `fecha()`."""
+
+    def __init__(self):
+        self.pastas = []          # (fd, parser, cwd do Admin ou None)
+        self.log = None           # (fd da pasta, nome do arquivo)
+        self.motivo = None
+
+    def fecha(self):
+        for fd, _, _ in self.pastas:
+            os.close(fd)
+        if self.log:
+            os.close(self.log[0])
+        self.pastas, self.log = [], None
+
+
+def abre_codex_api(base, fontes):
+    """As pastas <base>/.plataforma/codex-api/<id>/sessions, abertas sem seguir link. False se algum componente e link."""
+    api, falha = abre_sem_link(base, (".plataforma", "codex-api"))
+    if falha == "negado":
+        return False
+    if api is None:
+        return True
     try:
-        fd = os.open(base_real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return None, "ausente"
+        nomes = []
+        with os.scandir(api) as it:
+            for n, e in enumerate(it):
+                if n >= TETO_PASTAS_CODEX_API:
+                    break
+                if _RE_UUID_DIR.fullmatch(e.name):
+                    nomes.append(e.name)
+        for nome in nomes:
+            fd, falha = desce(api, (nome, "sessions"))
+            if falha == "negado":
+                return False
+            if fd is not None:
+                fontes.pastas.append((fd, eventos_codex, None))
     except OSError:
-        return None, "negado"
-    for p in partes:
-        try:
-            novo = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
-        except FileNotFoundError:
-            os.close(fd)
-            return None, "ausente"
-        except OSError:
-            os.close(fd)
-            return None, "negado"
-        os.close(fd)
-        fd = novo
-    return fd, None
+        return False
+    finally:
+        os.close(api)
+    return True
 
 
-def pastas_do_agente_de_trabalho(a):
-    """(bases, pastas, motivo). Tudo parte de home_host, que vem do registro (root). O campo transcripts_dir do registro NAO
-    e usado: ele aponta para dentro da casa, que o agente escreve, e um link la dentro levaria o root para a pasta de outro
-    agente. Link em qualquer componente do caminho: o agente e pulado."""
+def fontes_do_agente_de_trabalho(a):
+    """Tudo parte de home_host, que vem do registro (root). O campo transcripts_dir do registro NAO e usado: ele aponta para
+    dentro da casa, que o agente escreve. Link em qualquer componente do caminho: o agente e pulado."""
+    f = Fontes()
     home = txt_abs(a, "home_host")
     if not home:
-        return [], [], "sem_registro_da_casa"
+        f.motivo = "sem_registro_da_casa"
+        return f
     base = os.path.realpath(home)
-    pastas = []
     for partes, parser in (((".claude", "projects"), eventos_claude), ((".codex", "sessions"), eventos_codex)):
         fd, falha = abre_sem_link(base, partes)
         if falha == "negado":
-            return [base], [], "leitura_negada"
+            f.fecha()
+            f.motivo = "leitura_negada"
+            return f
         if fd is not None:
-            os.close(fd)
-            pastas.append((os.path.join(base, *partes), parser, None))
-    fd, falha = abre_sem_link(base, (".plataforma", "codex-api"))
-    if falha == "negado":
-        return [base], [], "leitura_negada"
+            f.pastas.append((fd, parser, None))
+    if not abre_codex_api(base, f):
+        f.fecha()
+        f.motivo = "leitura_negada"
+        return f
+    fd, falha = abre_sem_link(base, (".dgclaw", "logs"))
     if fd is not None:
-        try:
-            with os.scandir(fd) as it:
-                nomes = []
-                for n, e in enumerate(it):
-                    if n >= TETO_PASTAS_CODEX_API:
-                        break
-                    if _RE_UUID_DIR.fullmatch(e.name):
-                        nomes.append(e.name)
-        except OSError:
-            nomes = []
-        finally:
-            os.close(fd)
-        for nome in nomes:
-            partes = (".plataforma", "codex-api", nome, "sessions")
-            fd, falha = abre_sem_link(base, partes)
-            if falha == "negado":
-                return [base], [], "leitura_negada"
-            if fd is not None:
-                os.close(fd)
-                pastas.append((os.path.join(base, *partes), eventos_codex, None))
-    return [base], pastas, None
+        f.log = (fd, "runner.log")
+    elif falha == "negado":
+        f.fecha()
+        f.motivo = "leitura_negada"
+    return f
 
 
-def pastas_do_admin(a, cont):
-    """(bases, pastas, motivo). O Admin e do root: as pastas vem do registro. Claude: transcripts_dir. Codex: a pasta
-    sessions de codex_home_host, que e compartilhada com outras sessoes do root, entao so contam os rollouts cujo cwd
-    e o do Admin (home_host)."""
+def fontes_do_admin(a, runner_log_admin):
+    """O Admin e do root. Claude: transcripts_dir. Codex: a pasta sessions de codex_home_host, que o root divide com outras
+    sessoes dele, entao so contam os rollouts cujo cwd e o home_host do Admin (sem home_host absoluto o Admin fica sem
+    medida: nunca ha filtro vazio). As sessoes por chave de API ficam em <home_host>/.plataforma/codex-api."""
+    f = Fontes()
     home, codex_home, transcripts = txt_abs(a, "home_host"), txt_abs(a, "codex_home_host"), txt_abs(a, "transcripts_dir")
-    casas = [c for c in (home, codex_home, transcripts) if c]
-    if not casas:
-        return [], [], "sem_registro_da_casa"
-    bases = [os.path.realpath(c) for c in casas]
-    candidatas = []
+    if not home:
+        f.motivo = "sem_registro_da_casa"
+        return f
+    alvos = []
     if transcripts and a.get("provedor") != "codex":
-        candidatas.append((transcripts, eventos_claude, None))
+        alvos.append((transcripts, (), eventos_claude, None))
     if codex_home:
-        candidatas.append((os.path.join(codex_home, "sessions"), eventos_codex, home))
-    pastas = []
-    for pasta, parser, cwd in candidatas:
-        try:
-            st = os.lstat(pasta)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            cont.negado = True
-            continue
-        real = os.path.realpath(pasta)
-        if not stat.S_ISDIR(st.st_mode) and not (stat.S_ISLNK(st.st_mode) and os.path.isdir(real)):
-            cont.atalhos_ignorados += 1
-            continue
-        if not any(dentro_de(real, b) for b in bases):
-            cont.negado = True
-            cont.atalhos_ignorados += 1
-            continue
-        pastas.append((real, parser, cwd))
-    return bases, pastas, None
+        alvos.append((codex_home, ("sessions",), eventos_codex, home))
+    for raiz, partes, parser, cwd in alvos:
+        fd, falha = abre_sem_link(os.path.realpath(raiz), partes)
+        if falha == "negado":
+            f.fecha()
+            f.motivo = "leitura_negada"
+            return f
+        if fd is not None:
+            f.pastas.append((fd, parser, cwd))
+    if not abre_codex_api(os.path.realpath(home), f):
+        f.fecha()
+        f.motivo = "leitura_negada"
+        return f
+    fd, falha = abre_sem_link(os.path.realpath(os.path.dirname(runner_log_admin)), ())
+    if fd is not None:
+        f.log = (fd, os.path.basename(runner_log_admin))
+    return f
 
 
 def le_agente(a, desde_ts, agora_ts, slug, runner_log_admin):
     tipo = "admin" if a.get("tipo") == "admin" else "agente"
     motor = a.get("provedor") if a.get("provedor") in ("claude", "codex") else "desconhecido"
     ag = AgenteLido(slug, tipo, motor)
-    if tipo == "admin":
-        bases, pastas, motivo = pastas_do_admin(a, ag.cont)
-    else:
-        bases, pastas, motivo = pastas_do_agente_de_trabalho(a)
-    if motivo is not None:
-        ag.motivo = motivo
+    fontes = fontes_do_admin(a, runner_log_admin) if tipo == "admin" else fontes_do_agente_de_trabalho(a)
+    if fontes.motivo is not None:
+        ag.motivo = fontes.motivo
         return ag
-    gasto = 0
-    for real, parser, cwd_admin in pastas:
-        ag.cont.pasta_existe = True
-        for arq in lista_jsonl(real, bases, desde_ts, ag.cont):
-            if gasto >= TETO_POR_AGENTE:
-                ag.cont.arquivos_parciais += 1
-                break
-            if cwd_admin:
-                cwd, lidos = le_cwd_do_rollout(arq, bases)
-                gasto += lidos
-                if cwd is None or os.path.normpath(cwd) != os.path.normpath(cwd_admin):
+    try:
+        gasto = 0
+        for i, (fd, parser, cwd_admin) in enumerate(fontes.pastas):
+            ag.cont.pasta_existe = True
+            for partes in lista_jsonl(fd, desde_ts, ag.cont):
+                if gasto >= TETO_POR_AGENTE or len(ag.eventos) >= TETO_EVENTOS:
+                    ag.cont.arquivos_parciais += 1
+                    break
+                if cwd_admin:
+                    cwd, lidos = le_cwd_do_rollout(fd, partes)
+                    gasto += lidos
+                    if cwd is None or os.path.normpath(cwd) != os.path.normpath(cwd_admin):
+                        continue
+                restante = TETO_POR_AGENTE - gasto
+                if restante <= 0:
+                    ag.cont.arquivos_parciais += 1
+                    break
+                dados, parcial, lidos = le_cauda(fd, partes, min(TETO_ARQUIVO, restante))
+                if dados is None:
+                    ag.cont.atalhos_ignorados += 1
                     continue
+                gasto += lidos
+                ag.cont.arquivos_lidos += 1
+                ag.cont.bytes += lidos
+                if parcial:
+                    ag.cont.arquivos_parciais += 1
+                nome = partes[-1][:-6]
+                sessao = hashlib.sha256(f"{i}/{'/'.join(partes)}".encode("utf-8", "replace")).hexdigest()[:12] if not _RE_UUID_DIR.fullmatch(nome) else nome
+                ag.eventos += parser(dados, sessao, ag.cont, TETO_EVENTOS - len(ag.eventos))
+        if fontes.log:
             restante = TETO_POR_AGENTE - gasto
-            if restante <= 0:
-                ag.cont.arquivos_parciais += 1
-                break
-            dados, parcial, lidos = le_cauda(arq, bases, min(TETO_ARQUIVO, restante))
-            if dados is None:
-                ag.cont.atalhos_ignorados += 1
-                continue
-            gasto += lidos
-            ag.cont.arquivos_lidos += 1
-            ag.cont.bytes += lidos
-            if parcial:
-                ag.cont.arquivos_parciais += 1
-            nome = os.path.basename(arq)[:-6]
-            sessao = hashlib.sha256(arq.encode("utf-8", "replace")).hexdigest()[:12] if not _RE_UUID_DIR.fullmatch(nome) else nome
-            ag.eventos += parser(dados, sessao, ag.cont)
-    if tipo == "admin":
-        log_runner, bases_log = runner_log_admin, [os.path.dirname(runner_log_admin)]
-    else:
-        log_runner, bases_log = os.path.join(bases[0], ".dgclaw", "logs", "runner.log"), bases
-    dados, _, _ = le_cauda(log_runner, bases_log, 2 * 1024 * 1024)
-    if dados:
-        ag.eventos += eventos_runner_log(dados, ag.cont)
-    if ag.cont.negado and not ag.cont.arquivos_lidos:
+            if restante > 0:
+                dados, _, lidos = le_cauda(fontes.log[0], (fontes.log[1],), min(2 * 1024 * 1024, restante))
+                gasto += lidos
+                if dados:
+                    ag.eventos += eventos_runner_log(dados, ag.cont)
+    finally:
+        fontes.fecha()
+    if ag.cont.arquivos_lidos == 0 and (ag.cont.negado or ag.cont.atalhos_ignorados):
         ag.motivo = "leitura_negada"
     elif not ag.cont.pasta_existe:
         ag.motivo = "sem_pasta_de_sessoes"
@@ -772,16 +810,7 @@ def mede(ag, desde_ts, agora_ts):
     """Conta tudo o que vale numa janela. Devolve um dict so de numeros e enums."""
     ev = [e for e in ag.eventos if desde_ts <= e[0] <= agora_ts + FUTURO_TOLERADO_S]
     ev.sort(key=lambda e: e[0])
-    # mensagem enfileirada que depois virou turno normal e a mesma mensagem: fica so o turno
-    normais = {(e[3][0], int(e[0] // 120)) for e in ev if e[2] == "pessoa" and not e[3][2] and e[3][0]}
-    pessoas = []
-    for e in ev:
-        if e[2] != "pessoa":
-            continue
-        h, cats, fila = e[3]
-        if fila and h and any((h, b) in normais for b in (int(e[0] // 120) - 1, int(e[0] // 120), int(e[0] // 120) + 1)):
-            continue
-        pessoas.append((e[0], h, cats, e[1]))
+    pessoas = [(e[0], e[3][0], e[3][1]) for e in ev if e[2] == "pessoa"]
     agentes = [e for e in ev if e[2] == "agente"]
     erros = {c: 0 for c in CATS_ERRO}
     ultimo_erro = {}
@@ -795,40 +824,9 @@ def mede(ag, desde_ts, agora_ts):
         ultimo_erro[e[3]] = e[0]
         erros[e[3]] += 1
     ts_agentes = [e[0] for e in agentes]
-    # A resposta so vale na mesma sessao da pergunta. `ev` ja esta ordenado por hora: cada sessao fica ordenada.
-    resposta_por_sessao, atividade_por_sessao = {}, {}
-    for e in ev:
-        if e[2] == "agente":
-            resposta_por_sessao.setdefault(e[1], []).append(e[0])
-        if e[2] in ("agente", "ferramenta"):
-            atividade_por_sessao.setdefault(e[1], []).append(e)
-    sem_resposta = 0
-    for t, _, _, sessao in pessoas:
-        if t + SEM_RESPOSTA_MIN * 60 > agora_ts:
-            continue
-        lista = resposta_por_sessao.get(sessao, [])
-        i = bisect.bisect_left(lista, t)
-        if not (i < len(lista) and lista[i] <= t + SEM_RESPOSTA_MIN * 60):
-            sem_resposta += 1
-    # Promessa sem entrega: sem outro registro do agente (texto ou ferramenta) na mesma sessao em PROMESSA_MIN. Uma passagem
-    # por sessao: o proximo registro de outra linha, em ordem, e o primeiro candidato; se esse ja passou da janela, nenhum serve.
-    promessas = 0
-    for lista in atividade_por_sessao.values():
-        for i, e in enumerate(lista):
-            if e[2] != "agente" or not e[3] or e[0] + PROMESSA_MIN * 60 > agora_ts:
-                continue
-            limite, depois = e[0] + PROMESSA_MIN * 60, False
-            j = i + 1
-            while j < len(lista) and lista[j][0] <= limite:
-                if lista[j][4] != e[4]:
-                    depois = True
-                    break
-                j += 1
-            if not depois:
-                promessas += 1
     por_cat = {c: 0 for c in CATS_FRUSTRACAO}
     frustradas, vistos = 0, {}
-    for t, h, cats, _ in pessoas:
+    for t, h, cats in pessoas:
         marcadas = set(cats)
         if h is not None:
             ant = vistos.get(h)
@@ -845,22 +843,21 @@ def mede(ag, desde_ts, agora_ts):
     recuperou = bool(graves) and bool(ts_agentes) and max(ts_agentes) > max(graves)
     return {
         "mensagens_da_pessoa": len(pessoas), "respostas_do_agente": len(agentes), "sessoes_ativas": len(sessoes),
-        "ultima_atividade": iso(ultima) if ultima else None, "sem_resposta": sem_resposta, "erros": erros,
-        "promessas_sem_entrega": promessas, "sinais_de_frustracao": frustradas, "frustracao_por_categoria": por_cat,
+        "ultima_atividade": iso(ultima) if ultima else None, "erros": erros,
+        "sinais_de_frustracao": frustradas, "frustracao_por_categoria": por_cat,
         "_grave": bool(graves), "_recuperou": recuperou,
     }
 
 
 def classifica(m, pedidos_parados, tarefas_travadas):
-    """travado   : login ou sessao caida sem resposta do agente depois deles, OU promessa sem entrega junto de mensagem sem resposta.
-    atencao  : qualquer outro erro, frustracao, mensagem sem resposta, promessa sem entrega, pedido parado, tarefa travada,
+    """travado   : login ou sessao caida sem resposta do agente depois deles.
+    atencao  : qualquer outro erro, frustracao, pedido parado, tarefa travada,
                ou login/sessao caida de que o agente ja se recuperou.
     ok       : nada disso."""
-    if (m["_grave"] and not m["_recuperou"]) or (m["promessas_sem_entrega"] > 0 and m["sem_resposta"] > 0):
+    if m["_grave"] and not m["_recuperou"]:
         return "travado"
     erros_reais = sum(v for k, v in m["erros"].items() if k != "ferramenta_falhou")
-    if (erros_reais or m["sinais_de_frustracao"] or m["sem_resposta"] or m["promessas_sem_entrega"]
-            or pedidos_parados or tarefas_travadas):
+    if erros_reais or m["sinais_de_frustracao"] or pedidos_parados or tarefas_travadas:
         return "atencao"
     return "ok"
 
@@ -996,7 +993,7 @@ PADROES = {"APELIDO_SERVIDOR": "", "DESTINO_URL": "", "DESTINO_TOKEN": "", "TELE
            "ANONIMIZAR_AGENTES": "0", "HORA": "02:30"}
 PERGUNTAS = [
     ("APELIDO_SERVIDOR", "Apelido do servidor no relatório (sem dado pessoal; ex.: cliente-01)", False),
-    ("DESTINO_URL", "Endereço https que recebe o relatório (Enter pula)", False),
+    ("DESTINO_URL", "Endereço https que recebe o relatório (Enter pula; não aparece enquanto você digita)", True),
     ("DESTINO_TOKEN", "Token do destino (não aparece enquanto você digita)", True),
     ("TELEGRAM_TOKEN", "Token do bot do Telegram para o texto curto (opcional; não aparece)", True),
     ("TELEGRAM_CHATS", "Id(s) do chat no Telegram, separados por vírgula", False),
@@ -1020,6 +1017,10 @@ def le_texto_conf(caminho):
     except OSError as e:
         raise ErroRelatorio(f"não consegui abrir {caminho} ({e.strerror or e}).", "confira a permissão do arquivo (600, dono root) e se ele não é um atalho.")
     try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            raise ErroRelatorio(f"{caminho} não é um arquivo comum de root com modo 600 (donos ou permissões de grupo e de outros expõem os tokens e deixam trocar o destino); não enviei nada.",
+                                f"rode: sudo chown root:root {caminho} && sudo chmod 600 {caminho}")
         dados = b""
         while len(dados) <= TETO_CONF:
             bloco = os.read(fd, TETO_CONF + 1 - len(dados))
@@ -1036,14 +1037,23 @@ def le_texto_conf(caminho):
     return dados.decode("utf-8", "replace")
 
 
-def confere_sem_duplicata(linhas, caminho):
-    """Chave repetida e ambigua (o configurador troca a primeira, o leitor usa a ultima): recusa, dizendo a chave e as
-    linhas, nunca os valores."""
-    vistas = {}
+_RE_ATRIBUICAO = re.compile(r"\s*([A-Z][A-Z0-9_]*)(\s*)=(.*)")
+
+
+def atribuicoes(linhas):
+    """As linhas que tentam atribuir uma chave do relatorio: (n da linha, chave, bem formada, valor bruto). Bem formada e
+    CHAVE=valor, sem espaco antes do =. E o unico parser: o leitor e o configurador usam este."""
     for n, l in enumerate(linhas, 1):
-        m = re.fullmatch(r"\s*([A-Z][A-Z0-9_]*)=.*", l)
+        m = _RE_ATRIBUICAO.fullmatch(l)
         if m and m.group(1) in PADROES:
-            vistas.setdefault(m.group(1), []).append(n)
+            yield n, m.group(1), m.group(2) == "", m.group(3)
+
+
+def confere_sem_duplicata(linhas, caminho):
+    """Chave repetida e ambigua: recusa, dizendo a chave e as linhas, nunca os valores."""
+    vistas = {}
+    for n, chave, _, _ in atribuicoes(linhas):
+        vistas.setdefault(chave, []).append(n)
     dup = [f"{k} (linhas {', '.join(map(str, v))})" for k, v in vistas.items() if len(v) > 1]
     if dup:
         raise ErroRelatorio(f"em {caminho} há chave repetida: {'; '.join(dup)}.",
@@ -1051,27 +1061,35 @@ def confere_sem_duplicata(linhas, caminho):
 
 
 def ler_pares(caminho):
-    pares = {}
+    """({chave: valor}, {chave: n da linha mal formada}). Mal formada: espaco antes do =."""
+    pares, mal = {}, {}
     texto = le_texto_conf(caminho)
     if texto is None:
-        return pares
+        return pares, mal
     linhas = texto.splitlines()
     confere_sem_duplicata(linhas, caminho)
-    for linha in linhas:
-        m = re.fullmatch(r"([A-Z][A-Z0-9_]*)=(.*)", linha.strip())
-        if m:
-            pares[m.group(1)] = _tira_aspas(m.group(2))
-    return pares
+    for n, chave, bem, valor in atribuicoes(linhas):
+        if bem:
+            pares[chave] = _tira_aspas(valor)
+        else:
+            mal[chave] = n
+    return pares, mal
 
 
 def ler_config(caminho=None):
     """Devolve (cfg com padroes, problemas). Valor invalido: padrao e o motivo, NUNCA o valor (DESTINO_URL pode ter credencial
-    colada). A privacidade invalida fica marcada em cfg["_privacidade_invalida"]: quem envia tem de recusar."""
+    colada). Chave ausente e o padrao; chave PRESENTE de privacidade com valor fora de 0/1 (vazio, mal formada ou outro) e
+    invalida e fica marcada em cfg["_privacidade_invalida"]: quem envia tem de recusar."""
     caminho = caminho or caminhos()["conf"]
     cfg, problemas = dict(PADROES), []
     cfg["_privacidade_invalida"] = None
-    for chave, texto in ler_pares(caminho).items():
-        if chave not in PADROES or texto == "":
+    pares, mal = ler_pares(caminho)
+    for chave, n in mal.items():
+        problemas.append(f"a linha {n} de {caminho} (chave {chave}) tem espaço antes do =; escreva {chave}=valor, sem espaços. Ignorei essa linha.")
+    if "ANONIMIZAR_AGENTES" in mal:
+        cfg["_privacidade_invalida"] = f"ANONIMIZAR_AGENTES em {caminho} (linha {mal['ANONIMIZAR_AGENTES']}) está mal escrita"
+    for chave, texto in pares.items():
+        if texto == "" and chave != "ANONIMIZAR_AGENTES":
             continue
         try:
             cfg[chave] = VALIDADORES[chave](texto)
@@ -1113,13 +1131,13 @@ def grava_atomico(caminho, texto, modo=0o600, modo_pasta=0o700):
 
 
 @contextlib.contextmanager
-def trava_conf(caminho):
+def trava_conf(caminho, modo_pasta=0o755):
     """Trava exclusiva (flock) num arquivo estavel ao lado do .conf: cobre ler, alterar e substituir. O .conf em si e trocado
     por rename, entao nao serve de trava (o inode muda)."""
     pasta = os.path.dirname(caminho)
     try:
         if not os.path.isdir(pasta):
-            os.makedirs(pasta, mode=0o755, exist_ok=True)
+            os.makedirs(pasta, mode=modo_pasta, exist_ok=True)
         fd = os.open(caminho + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     except OSError as e:
         raise ErroRelatorio(f"não consegui criar a trava de {caminho} ({e.strerror or e}).", "confira as permissões da pasta (precisa ser root) e o espaço em disco.")
@@ -1132,7 +1150,7 @@ def trava_conf(caminho):
 
 def pergunta_valores():
     import getpass
-    atuais = ler_pares(caminhos()["conf"])
+    atuais, _ = ler_pares(caminhos()["conf"])
     novos = {}
     print("Responda cada pergunta. Enter mantém o valor atual; digite - para apagar.")
     for chave, texto, segredo in PERGUNTAS:
@@ -1142,7 +1160,7 @@ def pergunta_valores():
             v = (getpass.getpass if segredo else input)(f"{texto} [{estado}]: ").strip()
             if v == "":
                 break
-            if v == "-":
+            if v == "-" and chave != "ANONIMIZAR_AGENTES":
                 novos[chave] = ""
                 break
             try:
@@ -1169,7 +1187,9 @@ def pares_da_entrada():
         chave, texto = m.group(1), _tira_aspas(m.group(2))
         if chave not in PADROES:
             raise ErroRelatorio(f"a chave {chave} (linha {n}) não existe no relatório noturno.", "as chaves válidas: " + ", ".join(PADROES))
-        if texto != "":
+        if chave in novos:
+            raise ErroRelatorio(f"a chave {chave} aparece mais de uma vez na entrada (linha {n}). Nada foi gravado.", "mande uma linha só para cada chave.")
+        if texto != "" or chave == "ANONIMIZAR_AGENTES":
             try:
                 VALIDADORES[chave](texto)
             except ValueError as e:
@@ -1193,15 +1213,19 @@ def configurar(args=()):
         confere_sem_duplicata(linhas, caminho)
         ja = set()
         for i, l in enumerate(linhas):
-            m = re.fullmatch(r"\s*([A-Z][A-Z0-9_]*)=.*", l)
+            m = _RE_ATRIBUICAO.fullmatch(l)
             if m and m.group(1) in novos and m.group(1) not in ja:
                 linhas[i] = f"{m.group(1)}={novos[m.group(1)]}"
                 ja.add(m.group(1))
         for k, v in novos.items():
             if k not in ja:
                 linhas.append(f"{k}={v}")
+        novo_texto = "\n".join(linhas) + "\n"
+        if len(novo_texto.encode("utf-8")) > TETO_CONF:
+            raise ErroRelatorio(f"com essa mudança {caminho} passaria de {TETO_CONF // 1024} KiB e deixaria de ser lido; não gravei nada e o arquivo continua como estava.",
+                                "abra o arquivo (sudo nano), apague comentários e linhas que não são do relatório noturno e rode de novo.")
         try:
-            grava_atomico(caminho, "\n".join(linhas) + "\n", 0o600, 0o755)
+            grava_atomico(caminho, novo_texto, 0o600, 0o755)
         except OSError as e:
             raise ErroRelatorio(f"não consegui gravar {caminho} ({e.strerror or e}).", "libere espaço no disco ou confira as permissões e tente de novo.")
     print("Gravei: " + ", ".join(novos) + f" em {caminho}.")
@@ -1211,7 +1235,13 @@ def configurar(args=()):
 # --- montagem da saida (allowlist) -------------------------------------------------------------
 
 def nomes_anonimos(slugs):
-    """Mapa slug -> agente-N, estavel por servidor, guardado em 600. So cresce."""
+    """Mapa slug -> agente-N, estavel por servidor, guardado em 600. So cresce. Ler, atribuir e gravar ficam sob uma trava
+    (anonimos.json.lock): um ensaio e o timer ao mesmo tempo nao dao o mesmo numero a agentes diferentes."""
+    with trava_conf(caminhos()["anonimos"], 0o700):
+        return _nomes_anonimos(slugs)
+
+
+def _nomes_anonimos(slugs):
     c = caminhos()
     mapa = {}
     try:
@@ -1248,14 +1278,14 @@ def monta_agente(nome, ag, m, parados, travadas):
     if ag.motivo is not None:
         return {"agente": nome, "tipo": ag.tipo, "motor": ag.motor, "classificacao": "sem_medida", "motivo_sem_medida": ag.motivo,
                 "mensagens_da_pessoa": None, "respostas_do_agente": None, "sessoes_ativas": None, "ultima_atividade": None,
-                "sem_resposta": None, "erros": {k: None for k in CATS_ERRO}, "promessas_sem_entrega": None,
+                "erros": {k: None for k in CATS_ERRO},
                 "sinais_de_frustracao": None, "frustracao_por_categoria": {k: None for k in CATS_FRUSTRACAO},
                 "pedidos_parados": parados, "tarefas_travadas": travadas, "leitura": leitura}
     return {"agente": nome, "tipo": ag.tipo, "motor": ag.motor, "classificacao": classifica(m, parados, travadas),
             "motivo_sem_medida": None,
             "mensagens_da_pessoa": m["mensagens_da_pessoa"], "respostas_do_agente": m["respostas_do_agente"],
-            "sessoes_ativas": m["sessoes_ativas"], "ultima_atividade": m["ultima_atividade"], "sem_resposta": m["sem_resposta"],
-            "erros": {k: m["erros"][k] for k in CATS_ERRO}, "promessas_sem_entrega": m["promessas_sem_entrega"],
+            "sessoes_ativas": m["sessoes_ativas"], "ultima_atividade": m["ultima_atividade"],
+            "erros": {k: m["erros"][k] for k in CATS_ERRO},
             "sinais_de_frustracao": m["sinais_de_frustracao"],
             "frustracao_por_categoria": {k: m["frustracao_por_categoria"][k] for k in CATS_FRUSTRACAO},
             "pedidos_parados": parados, "tarefas_travadas": travadas, "leitura": leitura}
@@ -1312,7 +1342,6 @@ def monta_relatorio(cfg, agora_ts, desde_ts):
     soma = lambda f: sum(x[f] or 0 for x in lidos)
     totais = {"agentes": len(lidos), **{k: sum(1 for x in lidos if x["classificacao"] == k) for k in CLASSES},
               "mensagens_da_pessoa": soma("mensagens_da_pessoa"), "respostas_do_agente": soma("respostas_do_agente"),
-              "sem_resposta": soma("sem_resposta"), "promessas_sem_entrega": soma("promessas_sem_entrega"),
               "sinais_de_frustracao": soma("sinais_de_frustracao"), "pedidos_parados": soma("pedidos_parados"),
               "tarefas_travadas": soma("tarefas_travadas"),
               "erros": {k: sum((x["erros"][k] or 0) for x in lidos) for k in CATS_ERRO}}
@@ -1336,10 +1365,6 @@ def motivos_curtos(x):
                    ("sobrecarga", "sobrecarga"), ("erro_api", "erro de API")):
         if e[k]:
             p.append(f"{rot} x{e[k]}")
-    if x["sem_resposta"]:
-        p.append(pluraliza(x["sem_resposta"], "mensagem sem resposta", "mensagens sem resposta"))
-    if x["promessas_sem_entrega"]:
-        p.append(pluraliza(x["promessas_sem_entrega"], "promessa sem entrega", "promessas sem entrega"))
     if x["sinais_de_frustracao"]:
         p.append(pluraliza(x["sinais_de_frustracao"], "sinal de frustração", "sinais de frustração"))
     if x["pedidos_parados"]:
@@ -1392,6 +1417,19 @@ class _SemRedirecionamento(urllib.request.HTTPRedirectHandler):
 _ABRIDOR = urllib.request.build_opener(_SemRedirecionamento)
 
 
+def motivo_de_transporte(razao):
+    """Mensagem LOCAL e fixa por tipo de falha de rede. Nunca o texto da excecao (strerror, hostname do certificado...)."""
+    if isinstance(razao, socket.gaierror):
+        return "o nome do servidor não foi encontrado (DNS)"
+    if isinstance(razao, (TimeoutError, socket.timeout)):
+        return "tempo esgotado"
+    if isinstance(razao, ConnectionRefusedError):
+        return "conexão recusada"
+    if isinstance(razao, ssl.SSLError):
+        return "falha no certificado ou na conexão segura"
+    return "falha de conexão por outro motivo"
+
+
 def http_post(url, corpo, cabecalhos, espera=20):
     """Devolve o status. Toda falha sai como OSError com mensagem LOCAL e fixa: nada do que o servidor respondeu e nada da
     URL nem dos cabecalhos (levam segredo) vai para a mensagem."""
@@ -1403,9 +1441,7 @@ def http_post(url, corpo, cabecalhos, espera=20):
     except urllib.error.HTTPError as e:
         return e.code
     except (urllib.error.URLError, OSError) as e:
-        razao = getattr(e, "reason", e)
-        motivo = razao.strerror if isinstance(razao, OSError) and razao.strerror else type(razao).__name__
-        raise OSError(f"não consegui conectar ({motivo})")
+        raise OSError(f"não consegui conectar ({motivo_de_transporte(getattr(e, 'reason', e))})")
     except http.client.HTTPException as e:
         raise OSError(f"o servidor respondeu de um jeito que não é HTTP válido ({type(e).__name__})")
     except Exception as e:

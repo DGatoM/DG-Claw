@@ -41,6 +41,7 @@ afirma "grava a hora escolhida" grep -q 'OnCalendar=\*-\*-\* 03:10:00' "$HORA"
 dgclaw relatorio-noturno desligar >"$TMP/o.txt" 2>&1
 igual "desligar sai com 0" "0" "$?"
 afirma "desliga o timer" grep -q 'systemctl disable --now dgclaw-relatorio-noturno.timer' "$STUB_LOG"
+afirma "para tambem o servico em andamento" grep -q 'systemctl stop dgclaw-relatorio-noturno.service' "$STUB_LOG"
 afirma "a configuracao continua guardada" grep -qx 'APELIDO_SERVIDOR=cliente-01' "$CONF"
 
 echo "rodar --ensaio e estado"
@@ -53,5 +54,27 @@ igual "estado sai com 0" "0" "$?"
 afirma "estado mostra o apelido" grep -q 'cliente-01' "$TMP/o.txt"
 nega "estado nao mostra o endereco do destino" grep -q '127.0.0.1' "$TMP/o.txt"
 nega "subcomando inexistente falha" dgclaw relatorio-noturno xpto
+
+echo "erro de uso: codigo 2 e nenhum efeito"
+antes="$(wc -l <"$STUB_LOG")"
+dgclaw relatorio-noturno ligar --ensiao >"$TMP/o.txt" 2>&1
+igual "ligar com opcao desconhecida sai com 2" "2" "$?"
+dgclaw relatorio-noturno desligar --x >"$TMP/o.txt" 2>&1
+igual "desligar com opcao desconhecida sai com 2" "2" "$?"
+dgclaw relatorio-noturno estado --x >"$TMP/o.txt" 2>&1
+igual "estado com opcao desconhecida sai com 2" "2" "$?"
+printf 'HORA=04:00\n' | dgclaw relatorio-noturno configurar --x >"$TMP/o.txt" 2>&1
+igual "configurar com opcao desconhecida sai com 2" "2" "$?"
+dgclaw relatorio-noturno rodar --ensiao >"$TMP/o.txt" 2>&1
+igual "rodar com opcao desconhecida sai com 2" "2" "$?"
+igual "nada foi ligado, desligado nem parado" "$antes" "$(wc -l <"$STUB_LOG")"
+printf 'DESTINO_URL=http://127.0.0.1:9/x\nANONIMIZAR_AGENTES=true\n' >"$CONF"; chmod 600 "$CONF"
+dgclaw relatorio-noturno ligar >"$TMP/o.txt" 2>&1
+igual "ligar com privacidade invalida sai com 1" "1" "$?"
+afirma "e diz a chave" grep -q 'ANONIMIZAR_AGENTES' "$TMP/o.txt"
+chmod 644 "$CONF"
+dgclaw relatorio-noturno ligar >"$TMP/o.txt" 2>&1
+igual "ligar com .conf de modo aberto sai com 1" "1" "$?"
+afirma "e diz o chmod" grep -q 'chmod 600' "$TMP/o.txt"
 
 fim
