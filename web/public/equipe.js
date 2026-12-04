@@ -1,7 +1,7 @@
 'use strict';
 /* equipe.js: a tela /equipe, só do dono. Cadastra as pessoas da empresa, mostra o agente e as integrações de cada uma
-   e leva o pedido pronto ao Admin. Consome só a API (/api/v1/equipe...): contrato em web/docs/EQUIPE.md.
-   A tela nunca executa comando no servidor: "Pedir ao Admin" abre a conversa do Admin com o texto escrito.
+   e liga cada uma a um agente que já existe. Consome só a API (/api/v1/equipe...): contrato em web/docs/EQUIPE.md.
+   A tela nunca executa comando no servidor e não cria agente: o dono cria o agente com o Admin e liga aqui.
    Todo texto que vem do servidor entra com textContent. */
 (function () {
   const $ = id => document.getElementById(id);
@@ -94,14 +94,13 @@
 
   function acoesDa(p) {
     const box = el('div', 'eq-linha-acoes');
-    const pedir = botao('Pedir ao Admin', 'eq-pri eq-peq', () => pedirAoAdmin(p, pedir));
     if (p.vinculo === 'desatualizado') {
       const religa = botao('Ligar ao agente atual', 'eq-peq', () => religarAgente(p, religa));
       box.append(religa);
     }
     const edita = botao('Editar', 'eq-peq', () => abreForm(p));
     const desl = botao('Desligar', 'eq-perigo eq-peq', () => confirmaDesligar(p, box));
-    box.append(pedir, edita, desl);
+    box.append(edita, desl);
     return box;
   }
 
@@ -125,17 +124,6 @@
     tab.append(thead, tbody);
     caixa.push(tab);
     corpo.replaceChildren(...caixa);
-  }
-
-  async function pedirAoAdmin(p, btn) {
-    mostraErro('');
-    btn.disabled = true;
-    try {
-      const d = await chama('GET', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/pedido-ao-admin');
-      const faixa = window.DGAtualizacaoFaixa;
-      if (!faixa || typeof faixa.instalar !== 'function') throw new Error('O atalho para o Admin ainda não carregou. Recarregue a página e toque de novo.');
-      faixa.instalar(d.texto);
-    } catch (e) { mostraErro(e.message); btn.disabled = false; }
   }
 
   /* Ação própria e explícita: só aqui a pessoa passa a valer para o agente que hoje tem aquele nome curto. */
@@ -162,7 +150,6 @@
         const d = await chama('POST', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/desligar');
         const partes = [p.nome + ' foi desligada(o).'];
         for (const o of d.orientacao || []) partes.push(o);
-        if (d.agente_mantido) partes.push(d.agente_mantido);
         mostraOk(partes.join(' '));
         await carrega();
       } catch (e) { mostraErro(e.message); ok.disabled = false; cancela.disabled = false; ok.textContent = 'Confirmar: desligar agora'; }
@@ -189,7 +176,7 @@
     for (const [v, t] of [['claude', 'Claude (assinatura Claude)'], ['codex', 'ChatGPT (assinatura ChatGPT)']]) { const o = el('option', '', t); o.value = v; mot.append(o); }
     mot.value = p ? p.motor : 'claude';
     const ag = el('select');
-    const novo = el('option', '', 'Criar um agente novo (você pede ao Admin depois)'); novo.value = ''; ag.append(novo);
+    const novo = el('option', '', 'Sem agente por enquanto (crie com o Admin e ligue depois)'); novo.value = ''; ag.append(novo);
     for (const a of d.agentes) { const o = el('option', '', a.nome + ' (' + (a.motor === 'codex' ? 'ChatGPT' : 'Claude') + ')'); o.value = a.id; ag.append(o); }
     ag.value = p && p.agente ? p.agente : '';
     const extras = el('fieldset', 'eq-marcas'); extras.append(el('legend', '', 'Integrações extras (além das da função)'));
@@ -204,7 +191,7 @@
     /* O erro do cadastro aparece aqui, junto do botão: no celular o topo da página fica longe. */
     const erroForm = el('p', 'eq-msg erro eq-msg-form'); erroForm.setAttribute('role', 'alert'); erroForm.hidden = true;
     const erroNoForm = (texto, campo) => { erroForm.textContent = texto; erroForm.hidden = false; if (campo) campo.focus({ preventScroll: true }); erroForm.scrollIntoView({ block: 'center' }); };
-    const dicaAgente = el('span', 'eq-dica', 'Esta tela não cria o agente. Se escolher "Criar um agente novo", toque depois em Pedir ao Admin na linha da pessoa.');
+    const dicaAgente = el('span', 'eq-dica', 'Esta tela não cria o agente. Para criar o agente, fale com o Admin como de costume; depois ligue-o aqui.');
     extras.append(el('span', 'eq-dica eq-dica-linha', 'Só marque se a pessoa precisa de algum sistema além dos da função. Na dúvida, deixe tudo desmarcado.'));
     const lf = campo('Função', fun); lf.append(dicaFuncao);
     const la = campo('Agente', ag); la.append(dicaAgente);
@@ -221,7 +208,7 @@
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);
         $('eqFormSec').hidden = true;
-        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Agora toque em Pedir ao Admin na linha dela: a conversa do Admin abre com o pedido já escrito (criar o agente, se faltar, e conectar as integrações). Confira e toque em enviar. Depois de criado, volte aqui, toque em Editar e escolha o agente. O login da pessoa se cria na tela Colaboradores.');
+        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Para criar o agente dela, fale com o Admin como de costume; depois toque em Editar e ligue o agente aqui. O login da pessoa se cria na tela Colaboradores.');
         await carrega();
       } catch (e) { erroNoForm(e.message); } finally { salvar.disabled = false; }
     };
@@ -314,15 +301,15 @@
         porque: 'Para quem cuida da tecnologia da empresa saber, num lugar só, se cada pessoa já pode trabalhar e o que falta fazer por ela.' },
       { alvo: '[data-tour="eq-nova"]', titulo: 'Nova pessoa',
         oque: 'O cadastro de quem acabou de entrar na empresa: nome, e-mail, função e o plano de IA dela.',
-        como: 'Preencha o formulário e cadastre. Depois use Pedir ao Admin na linha da pessoa: ele cria o agente, se faltar, e ajuda a conectar as integrações. Você só envia o pedido, que já vem escrito. Depois, em Editar, você liga o agente à pessoa; o login dela se cria na tela Colaboradores.',
+        como: 'Preencha o formulário e cadastre. Para criar o agente dela, fale com o Admin como de costume. Depois, em Editar, você liga o agente à pessoa; o login dela se cria na tela Colaboradores.',
         porque: 'O ' + NOME_MARCA + ' não cria agente por esta tela: quem mexe no servidor é o Admin, e você aprova cada passo.' },
       { alvo: '[data-tour="eq-funcoes-btn"]', titulo: 'Funções',
         oque: 'As funções da empresa (atendimento, financeiro...) e as integrações que cada uma costuma pedir.',
         como: 'Já vêm funções prontas. Você pode mudar os nomes, trocar as integrações de cada uma e criar funções novas. A lista de fábrica nunca é alterada.',
         porque: 'Assim, ao cadastrar alguém, as integrações certas aparecem sozinhas e ninguém esquece nenhuma.' },
       { alvo: '[data-tour="eq-lista"]', titulo: 'Lista da equipe',
-        oque: 'Uma linha por pessoa ativa, com Pedir ao Admin, Editar e Desligar.',
-        como: 'Pedir ao Admin abre a conversa do Admin com o pedido já escrito no campo de mensagem: confira e toque em enviar. Desligar guarda a data da saída (o login e a conta de IA da pessoa você tira à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos; se quiser apagá-lo, peça ao Admin.',
+        oque: 'Uma linha por pessoa ativa, com Editar e Desligar.',
+        como: 'Desligar guarda a data da saída (o login e a conta de IA da pessoa você tira à mão: a tela avisa como) (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos.',
         porque: 'Quem sai da empresa não pode continuar com acesso, e o histórico fica guardado.' },
     ],
     form: [

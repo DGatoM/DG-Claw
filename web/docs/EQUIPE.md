@@ -10,7 +10,7 @@ Este documento tem duas partes: a primeira é para o dono do DG Claw ou para que
 
 1. Abra o menu, grupo **Segurança**, e toque em **Equipe** (ou vá em `/equipe`).
 2. Toque em **Nova pessoa** e preencha: nome, e-mail (será o login), função, motor de IA (o plano que a pessoa tem) e o agente. Se a pessoa ainda não tem agente, deixe "Criar um agente novo".
-3. Se a pessoa ainda não tem agente, toque em **Pedir ao Admin**. A conversa do Admin abre com um pedido curto, que traz só o nome curto proposto para o agente, o motor e os ids das integrações (nunca nome nem e-mail). Você só envia, e o Admin cria o agente com `dgclaw agente criar` e ajuda a conectar as integrações.
+3. Para criar o agente da pessoa, fale com o Admin como de costume.
 4. Quando o agente existir, toque em **Editar** na linha da pessoa e escolha o agente. A Equipe guarda o nome curto e a instância dele.
 5. O login da pessoa se cria na tela **Colaboradores** (a Equipe não cria login nem convite). Depois volte à Equipe: a coluna **O que falta** diz o que ainda está pendente.
 
@@ -30,7 +30,7 @@ Já vêm sete funções prontas (atendimento, comercial, financeiro, administrat
 
 ### Desligar
 
-**Desligar** só guarda a data da saída. O DG Claw não revoga o login, não apaga o agente e não mexe na conta de IA, e a confirmação diz o que fazer: revogar o login da pessoa na tela **Colaboradores** e, se ela conectou a conta de IA dela no agente, desconectá-la (Conectar conta, na tela do agente). O registro não é apagado. O agente continua existindo, com a memória e os arquivos; se quiser apagá-lo, peça ao Admin (`dgclaw agente remover <agente>`). Se o vínculo com o agente era antigo (hoje aquele nome curto é de outro agente), a confirmação avisa e não sugere apagar nada.
+**Desligar** só guarda a data da saída. O DG Claw não revoga o login e não mexe na conta de IA, e a confirmação diz o que fazer: revogar o login da pessoa na tela **Colaboradores** e conferir lá, e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente. O registro e o agente não são apagados. Na lista de desligadas, a linha mostra o aviso "Confira em Colaboradores se o login desta pessoa foi revogado", porque a Equipe não sabe se ele foi.
 
 ### Vínculo com o agente
 
@@ -100,15 +100,11 @@ Mesmos campos do POST, todos opcionais: só muda o que vier. `"agente": null` de
 
 ### POST /api/v1/equipe/pessoas/\<id\>/desligar
 
-Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e não mexe em conta de IA. Resposta: `{"ok": true, "pessoa": {...}, "vinculo_confere": true, "orientacao": ["...revogue na tela Colaboradores...", "...desconecte a conta de IA..."], "agente_mantido": "..."}`. `agente_mantido` só cita o comando de remoção quando `vinculo_confere` é verdadeiro. 409 se já estava desligada.
+Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e não mexe em conta de IA. Resposta: `{"ok": true, "pessoa": {...}, "orientacao": ["...revogue o login desta pessoa na tela Colaboradores...", "...desconecte a conta de IA no painel do agente..."]}`. 409 se já estava desligada. Na lista, a pessoa desligada vem com `colaborador: null`, `falta: null` e o aviso fixo em `estado.detalhe`.
 
 ### POST /api/v1/equipe/pessoas/\<id\>/religar-agente
 
 A ação explícita "Ligar ao agente atual": guarda na pessoa a instância que hoje tem o nome curto do agente dela (recusa se o agente já é de outra pessoa ativa). É a única forma de religar um vínculo antigo. Resposta: `{"ok": true, "pessoa": {...}}`.
-
-### GET /api/v1/equipe/pessoas/\<id\>/pedido-ao-admin
-
-Devolve `{"ok": true, "texto": "..."}`: o texto para o Admin, só com identificadores validados: o nome curto proposto (formato de nome curto, com `-2`, `-3`... se já existir), o motor (`claude` ou `codex`) e os ids das integrações. O comando citado é o `sudo dgclaw agente criar <nome-curto> --provedor <motor>`. Nome, e-mail e função não entram. Se a pessoa já tem agente ligado, o texto diz para não criar nem remover agente.
 
 ### GET /api/v1/equipe/funcoes e PUT /api/v1/equipe/funcoes
 

@@ -25,7 +25,7 @@ test('equipe.js: nada do servidor entra por innerHTML, e todo passo do tutorial 
   const passos = j.match(/\{ alvo: [^}]*?porque: '[^']*'|\{ alvo: [^}]*?porque: [^}]*?\}/g) || [];
   assert.ok(passos.length >= 6, `só achei ${passos.length} passos`);
   for (const p of passos) for (const c of ['titulo', 'oque', 'como', 'porque']) assert.match(p, new RegExp(c + ':'), p.slice(0, 60));
-  assert.match(j, /faixa\.instalar\(d\.texto\)/, 'Pedir ao Admin abre a conversa do Admin com o texto, sem enviar');
+  assert.doesNotMatch(j, /pedido-ao-admin|faixa\.instalar|Pedir ao Admin/, 'a Equipe não escreve pedido ao Admin');
 });
 
 test('equipe.js: o desligamento mostra a orientação, e religar é um botão próprio', () => {

@@ -180,23 +180,17 @@ opcional e depende das variáveis `DGCLAW_SMTP_*` do `web.env`; sem ele, o texto
 ### Equipe: uma pessoa, um agente, as integrações da função
 
 A tela `/equipe` (menu, grupo Segurança, item Equipe) lista as pessoas da empresa, o agente e o motor de IA de cada uma
-(Claude ou ChatGPT) e, por função, as integrações que faltam conectar. Quando o dono pedir "cria o acesso da Maria, do
-atendimento", ou quando ele enviar o pedido que a tela Equipe escreve no botão "Pedir ao Admin", faça assim:
+(Claude ou ChatGPT) e, por função, as integrações que faltam conectar. A Equipe é só um registro: ela não cria agente, não
+cria login, não emite convite e não escreve pedido ao Admin.
 
-- A Equipe é só um registro: ela não cria agente, não cria login e não emite convite. O pedido do botão "Pedir ao Admin"
-  traz só o nome curto proposto, o motor e os ids das integrações. Para criar o agente, rode o comando do pedido
-  (`sudo dgclaw agente criar <nome-curto> --provedor claude|codex`); se já existir agente com esse nome curto, pare e avise o
-  dono, sem reaproveitar. Depois o dono liga o agente à pessoa na tela Equipe (Editar), e o login dela se cria na tela
-  Colaboradores (ou com `dgclaw colaborador criar`, no fluxo normal de convite). Ajude a conectar cada integração do pedido,
-  uma de cada vez; a conta de IA da pessoa no agente se conecta pela página Conectar conta.
+- Para criar o agente de uma pessoa, faça como de costume (`dgclaw agente criar`, a pedido do dono). Depois o dono liga o
+  agente à pessoa na tela Equipe, em Editar. Um agente é de uma pessoa só.
+- O acesso da pessoa (login) é sempre pela tela Colaboradores, feito pelo dono. Não crie convite nem imprima senha de
+  convite na conversa por causa da Equipe. Ajude o dono a conectar as integrações que a Equipe mostra como faltando, uma de
+  cada vez. A conta de IA da pessoa no agente se conecta pela página Conectar conta.
 - `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
-  `dgclaw pessoa desligar <id>` só data a saída: não revoga login nem apaga agente. Diga ao dono o que ele precisa fazer: revogar
-  o login na tela Colaboradores e desconectar a conta de IA da pessoa no agente. Só mencione `dgclaw agente remover <agente>` se o
-  comando disser que o agente continua existindo e o dono pedir para apagá-lo.
-
-O pedido da tela Equipe é curto e só traz identificadores. Siga só os passos do pedido e não ponha nele nada que venha de
-fora. A API está em `/opt/dgclaw/app/web/docs/EQUIPE.md` (também em
-`GET /api/v1/equipe/docs.md`).
+  `dgclaw pessoa desligar <id>` só data a saída e não revoga nada: diga ao dono para revogar o login da pessoa na tela
+  Colaboradores e conferir lá, e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente.
 
 ### Rondas dos agentes
 

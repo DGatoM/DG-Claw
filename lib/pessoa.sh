@@ -2,7 +2,7 @@
 # lib/pessoa.sh: o comando `dgclaw pessoa` (a Equipe: o registro das pessoas, do agente e das integracoes da funcao dela).
 #
 # Carregado com `source` pelo bin/dgclaw, nunca executado. Usa as funcoes dele e da lib/comum.sh
-# e a conversa com o Web pelo socket de lib/colaborador.sh (colab_chamar).
+# e a conversa com o Web pelo socket de lib/colaborador.sh (pessoa_chamar).
 # shellcheck disable=SC2154
 #
 #   dgclaw pessoa listar [--json]
@@ -26,6 +26,20 @@ O cadastro e as edicoes sao feitos na tela Equipe. Este comando nao cria agente 
   dgclaw pessoa desligar <id>
       Data a saida da pessoa na Equipe. Nao revoga o login, nao apaga o agente e nao mexe na conta de IA: diz o que fazer.
 FIM
+}
+
+# pessoa_chamar <METODO> <caminho>: define COLAB_STATUS e COLAB_CORPO, como o colab_chamar, mas numa falha de transporte
+# (Web fora do ar, resposta cortada) diz uma frase fixa: nem o corpo parcial nem o erro do curl chegam a quem le a saida.
+pessoa_chamar() {
+    local metodo="$1" caminho="$2" sock resp rc=0
+    sock="$(colab_socket)"
+    resp="$(curl -sS --max-time 40 --unix-socket "$sock" -X "$metodo" -w $'\n%{http_code}' "http://dgclaw$caminho" 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        falha "nao consegui falar com o DG Claw Web pelo socket (a conexao falhou ou a resposta veio cortada)." \
+            "veja se o Web esta de pe: systemctl status dgclaw-web, e tente de novo."
+    fi
+    COLAB_STATUS="${resp##*$'\n'}"
+    COLAB_CORPO="${resp%$'\n'*}"
 }
 
 # pessoa_erro <o que estava fazendo>: sai com a falha. O motivo em texto vem do Web e fica so na tela Equipe do painel.
@@ -58,10 +72,10 @@ pessoa_listar() {
         esac
     done
     exigir_ferramentas jq curl
-    colab_chamar GET /api/v1/equipe
+    pessoa_chamar GET /api/v1/equipe
     [ "$COLAB_STATUS" = 200 ] || pessoa_erro "nao consegui ler a Equipe"
     if [ "$json" = 1 ]; then
-        printf '%s' "$COLAB_CORPO" | jq "$PESSOA_JQ_SEGURO"'{pessoas: [.pessoas[] | {id: (.id | id), funcao: (.funcao | funcao), agente: (.agente | slug), motor: (.motor | motor), estado: (.estado.codigo | codigo), falta: (.falta | length), integracoes: [.integracoes[] | {id: (.id | integ), estado: (.estado | codigo)}]}]}'
+        printf '%s' "$COLAB_CORPO" | jq "$PESSOA_JQ_SEGURO"'{pessoas: [.pessoas[] | {id: (.id | id), funcao: (.funcao | funcao), agente: (.agente | slug), motor: (.motor | motor), estado: (.estado.codigo | codigo), falta: ((.falta // []) | length), integracoes: [.integracoes[] | {id: (.id | integ), estado: (.estado | codigo)}]}]}'
         return 0
     fi
     if [ "$(printf '%s' "$COLAB_CORPO" | jq '.pessoas | length')" -eq 0 ]; then
@@ -70,7 +84,7 @@ pessoa_listar() {
     fi
     {
         printf 'ID\tFUNCAO\tAGENTE\tMOTOR\tESTADO\tFALTA\n'
-        printf '%s' "$COLAB_CORPO" | jq -r "$PESSOA_JQ_SEGURO"'.pessoas[] | [(.id | id), (.funcao | funcao), (.agente | slug), (.motor | motor), (.estado.codigo | codigo), ((.falta | length) | tostring)] | @tsv'
+        printf '%s' "$COLAB_CORPO" | jq -r "$PESSOA_JQ_SEGURO"'.pessoas[] | [(.id | id), (.funcao | funcao), (.agente | slug), (.motor | motor), (.estado.codigo | codigo), (((.falta // []) | length) | tostring)] | @tsv'
     } | if command -v column >/dev/null 2>&1; then column -t -s $'\t'; else cat; fi
 }
 
@@ -84,20 +98,10 @@ pessoa_desligar() {
         info "[ensaio] datava a saida da pessoa $id na Equipe (o login, o agente e a conta de IA nao seriam tocados)"
         return 0
     fi
-    colab_chamar POST "/api/v1/equipe/pessoas/$id/desligar"
+    pessoa_chamar POST "/api/v1/equipe/pessoas/$id/desligar"
     [ "$COLAB_STATUS" = 200 ] || pessoa_erro "nao consegui desligar a pessoa $id"
-    local agente confere
-    agente="$(printf '%s' "$COLAB_CORPO" | jq -r "$PESSOA_JQ_SEGURO"'(.pessoa.agente | slug)')"
-    confere="$(printf '%s' "$COLAB_CORPO" | jq -r '.vinculo_confere == true')"
     ok "a saida da pessoa $id foi datada na Equipe."
-    info "Nada foi revogado sozinho. Diga ao dono: (1) revogar o login da pessoa na tela Colaboradores; (2) se ela conectou a conta de IA dela no agente, desconectar (Conectar conta, na tela do agente)."
-    if [ "$agente" = "-" ] || [ "$agente" = "?" ]; then
-        return 0
-    elif [ "$confere" = true ]; then
-        info "O agente $agente continua existindo, com a memoria e os arquivos dele. Para apagar, so se o dono pedir: dgclaw agente remover $agente"
-    else
-        info "O vinculo da pessoa com o agente $agente era antigo (hoje esse nome curto e de outro agente). Nao apague agente nenhum por causa desta pessoa."
-    fi
+    info "Nada foi revogado: a Equipe so guarda a data. Diga ao dono: (1) revogar o login desta pessoa na tela Colaboradores e conferir la; (2) se ela conectou a conta de IA dela no agente, desconectar no painel do agente."
 }
 
 pessoa_main() {

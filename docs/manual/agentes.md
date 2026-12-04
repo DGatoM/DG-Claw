@@ -109,11 +109,11 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 
 **O que é.** A tela `/equipe` (menu ☰, grupo **Segurança**, item **Equipe**) lista as pessoas da empresa. Cada pessoa tem o próprio agente, com login próprio (como colaboradora) e o motor do plano dela, Claude ou ChatGPT (Codex). Cada função (atendimento, comercial, financeiro, administrativo, gestão, marketing, outro) pede integrações diferentes, e a tela mostra, pessoa por pessoa, o estado do agente, as integrações com uma palavra (Conectada, Atenção, Com defeito, Sem uso recente, Falta conectar) e o que ainda falta para ela trabalhar.
 
-**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Se a pessoa ainda não tem agente, toque em **Pedir ao Admin** na linha dela: a conversa do Admin abre com um pedido curto, que traz só o nome curto proposto, o motor e os ids das integrações, e você só envia. O Admin cria o agente e ajuda a conectar cada integração. Depois, em **Editar**, escolha o agente. O login da pessoa se cria na tela Colaboradores: a Equipe é só um registro e não cria agente, login nem convite. A tela não executa comando no servidor.
+**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Para criar o agente da pessoa, fale com o Admin como de costume; depois, em **Editar**, ligue o agente a ela. O login da pessoa se cria na tela Colaboradores: a Equipe é só um registro e não cria agente, login nem convite. A tela não executa comando no servidor.
 
 **Funções.** O botão **Editar funções** muda os nomes e as integrações de cada função e cria funções novas. A cópia fica só na sua instalação e sobrevive às atualizações; a lista de fábrica nunca é alterada.
 
-**Desligar.** Só guarda a data da saída. A confirmação diz o que fazer: revogar o login da pessoa na tela Colaboradores e, se ela conectou a conta de IA dela no agente, desconectá-la. O agente dela continua existindo (memória e arquivos); para apagá-lo, peça ao Admin `dgclaw agente remover <agente>`.
+**Desligar.** Só guarda a data da saída. A confirmação diz o que fazer: revogar o login da pessoa na tela Colaboradores e conferir lá e, se ela conectou a conta de IA dela no agente, desconectar no painel do agente.
 
 **Vínculo com o agente.** Um agente é de uma pessoa só. Se o agente foi removido e outro ganhou o mesmo nome curto, a linha mostra que o vínculo é antigo, e só o botão **Ligar ao agente atual** religa.
 
