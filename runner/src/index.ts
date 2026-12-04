@@ -14,6 +14,7 @@ import { criarServidor } from "./servidor.js";
 import { GerenteDeSessoes } from "./sessoes.js";
 import { lerDescritor, BIND, PORTA, AGENT_FILE, STATE_FILE } from "./config-runner.js";
 import { log } from "./logger.js";
+import { ligarVida } from "./sessao/vida.js";
 
 async function main(): Promise<void> {
   const descritor = lerDescritor();
@@ -42,25 +43,33 @@ async function main(): Promise<void> {
     log.info("boot", `no ar em http://${BIND}:${PORTA} (ws em /ws)`);
   });
 
-  // A porta abre ANTES do PTY subir de propósito. Um agente que demora a retomar
-  // uma conversa longa não pode aparecer como "a plataforma não respondeu" no
-  // painel: enquanto ele sobe, o runner responde e diz `spawning`.
-  // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
-  // elas, para não gastar RAM do container com conversa que ninguém está usando.
   gerente.iniciarLaco();
-  await gerente.principal.subir("retomar");
+  // Antes do primeiro subir: o arquivo de vida de um boot depois de morte abrupta precisa ser lido antes de qualquer estado novo.
+  const vida = ligarVida(gerente.principal);
 
   const desligar = (sinal: string) => {
     log.info("boot", `${sinal} recebido, encerrando`);
+    // Parada limpa do serviço não é queda: o turno aberto não deve gerar retomada no próximo boot.
+    vida.aoDesligarOServico();
     // Encerra o PTY de propósito: deixá-lo órfão manteria o `claude` vivo sem
     // ninguém lendo a saída dele, e o próximo boot subiria um SEGUNDO processo
     // na mesma conversa. Dois PTYs na mesma sessão corrompem o transcript.
+    // Se ainda não há PTY (o primeiro subir está se preparando), o parar() invalida a subida em andamento.
     gerente.pararTodas(`sinal ${sinal}`);
+    // Só agora: um recado em voo volta à fila dentro do parar, e é depois dele que dá para tirá-lo.
+    vida.depoisDePararTudo();
     servidor.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   };
   process.on("SIGTERM", () => desligar("SIGTERM"));
   process.on("SIGINT", () => desligar("SIGINT"));
+
+  // A porta abre ANTES do PTY subir de propósito. Um agente que demora a retomar
+  // uma conversa longa não pode aparecer como "a plataforma não respondeu" no
+  // painel: enquanto ele sobe, o runner responde e diz `spawning`.
+  // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
+  // elas, para não gastar RAM do container com conversa que ninguém está usando.
+  await gerente.principal.subir("retomar");
 
   process.on("uncaughtException", (err) => {
     log.erro(

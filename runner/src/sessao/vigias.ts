@@ -2,7 +2,7 @@ import pty from "node-pty";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
+import { type EventoInterno, acharRolloutPorId, inspecionarRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { compactRecusadoNoTranscript, turnoEncerradoNoTranscript } from "../transcript.js";
@@ -94,6 +94,12 @@ export function pararVigiaDoStopPerdido(s: Sessao): void {
   }
 }
 
+/** A conversa trocada por dentro pode ser antiga: procura o rollout em todos os dias, não só na janela da busca comum. */
+function rolloutEmQualquerDia(sessionId: string, home: string): string | null {
+  const r = inspecionarRolloutPorId(sessionId, home);
+  return r.estado === "achou" ? r.arquivo : null;
+}
+
 /** Codex: status e id da sessão vêm do rollout. Devolve a função que para o vigia. */
 export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMotor, rolloutConhecido: string | null = null): () => void {
   const home = ctx.env.CODEX_HOME ?? codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
@@ -106,6 +112,8 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   const sessaoNova = s.spawnSemRetomada;
   // Arquivo que ESTE spawn acabou de descobrir (rollout novo) também é lido desde o início.
   let descobertoAgora: string | null = null;
+  // O id da conversa a que o `arquivo` pertence (para notar a troca de conversa no mesmo terminal).
+  let idDoArquivo: string | null = null;
   return vigiarRollout({
     desdeMs: desde,
     // Na sessão nova, só o rollout que nasceu depois deste spawn (o mesmo critério de descobrirRollout): um `/resume` digitado no TUI
@@ -113,14 +121,25 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     lerDesdeOInicio: (a) => a === descobertoAgora || (sessaoNova && nasceuDepoisDoSpawn(a, desde)),
     resolverArquivo: () => {
       if (s.proc !== esteProc) return null;
-      if (arquivo) return arquivo;
       const conhecido = s.estado.sessionId;
+      // O dono deu /resume ou /new no mesmo terminal: o id novo chegou pelo notify e o rollout aberto é o da conversa antiga. Religa
+      // no rollout do id novo (sem achá-lo, o vigia não lê mais o antigo e tenta de novo no pulso seguinte).
+      if (arquivo && conhecido && idDoArquivo && conhecido !== idDoArquivo) {
+        rolloutConhecido = null;
+        arquivo = rolloutEmQualquerDia(conhecido, home);
+        if (arquivo) idDoArquivo = conhecido;
+        descobertoAgora = arquivo;
+        return arquivo;
+      }
+      if (arquivo) return arquivo;
       if (conhecido) {
-        arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        arquivo = rolloutConhecido ?? (idDoArquivo ? rolloutEmQualquerDia(conhecido, home) : acharRolloutPorId(conhecido, home));
+        if (arquivo) idDoArquivo = conhecido;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
           arquivo = achado.arquivo;
+          idDoArquivo = achado.id;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);
           s.mudar({ sessionId: achado.id });
@@ -143,7 +162,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     },
     aoEvento: (e) => {
       if (s.proc !== esteProc) return;
-      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.texto !== undefined ? { texto: e.texto } : {}) });
+      aplicarEvento(s, { event: e.evento satisfies EventoInterno, toolName: e.ferramenta ?? null, ...(e.callId !== undefined ? { toolUseId: e.callId } : {}), ...(e.texto !== undefined ? { texto: e.texto } : {}) });
     },
     aoErroDeTurno: (erro) => {
       if (s.proc !== esteProc || !erroDeLoginDoCodex(erro)) return;

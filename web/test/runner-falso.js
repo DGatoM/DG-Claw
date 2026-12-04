@@ -5,11 +5,11 @@
 const http = require('node:http');
 
 function criarRunnerFalso(opcoes) {
-  const o = Object.assign({ agenteId: 'ag1', token: null, sessionId: 'sess-0001-aaaa', status: 'idle', currentTool: null, provedor: null, naFila: undefined, naFilaTotal: undefined, codexHome: null, atrasoProvedorMs: 0, falhaInput: null,
+  const o = Object.assign({ agenteId: 'ag1', token: null, sessionId: 'sess-0001-aaaa', status: 'idle', currentTool: null, provedor: null, naFila: undefined, naFilaTotal: undefined, retidosLista: undefined, digitacaoSuspensa: undefined, codexHome: null, atrasoProvedorMs: 0, falhaInput: null,
     statusReason: null, erroEstado: null,
     // login assistido: o estado que GET/POST /api/provedor/login devolvem (o teste muda à vontade)
     login: { estado: 'nenhum' }, loginRecusa: null }, opcoes || {});
-  const rec = { reinicios: 0, interrupcoes: 0, permissoes: [], permissaoIds: [], perguntas: [], inputs: [], cabecalhos: [], estadoPedidos: 0, provedorPedidos: 0, loginPosts: 0, loginDeletes: 0, codigos: [] };
+  const rec = { reinicios: 0, interrupcoes: 0, permissoes: [], permissaoIds: [], destravares: [], perguntas: [], inputs: [], cabecalhos: [], estadoPedidos: 0, provedorPedidos: 0, loginPosts: 0, loginDeletes: 0, codigos: [] };
   const servidor = http.createServer((req, res) => {
     const json = (status, corpo) => { const t = JSON.stringify(corpo); res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(t); };
     rec.cabecalhos.push({ metodo: req.method, url: req.url, authorization: req.headers.authorization || null });
@@ -18,7 +18,7 @@ function criarRunnerFalso(opcoes) {
     if (rota === `/api/agents/${o.agenteId}` && req.method === 'GET') {
       rec.estadoPedidos += 1;
       if (o.falhaEstado) return json(503, { success: false, error: 'runner indisponível no teste' });
-      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, naFila: o.naFila, naFilaTotal: o.naFilaTotal } });
+      return json(200, { success: true, data: { id: o.agenteId, status: o.status, sessionId: o.sessionId, currentTool: o.currentTool, updatedAt: Date.now(), codexHome: o.codexHome, statusReason: o.statusReason, error: o.erroEstado, motivo: o.motivo, naFila: o.naFila, naFilaTotal: o.naFilaTotal, retidosLista: o.retidosLista, digitacaoSuspensa: o.digitacaoSuspensa } });
     }
     if (rota === `/api/agents/${o.agenteId}/uso` && req.method === 'GET') {
       rec.usoPedidos = (rec.usoPedidos || 0) + 1;
@@ -52,6 +52,19 @@ function criarRunnerFalso(opcoes) {
         rec.permissoes.push(corpo.decisao);
         rec.permissaoIds.push(corpo.tool_use_id === undefined ? null : corpo.tool_use_id);
         return json(200, { success: true, data: { decisao: corpo.decisao } });
+      });
+      return undefined;
+    }
+    if (rota === `/api/agents/${o.agenteId}/destravar` && req.method === 'POST') {
+      const partes = [];
+      req.on('data', (c) => partes.push(c));
+      req.on('end', () => {
+        const corpo = JSON.parse(Buffer.concat(partes).toString('utf8'));
+        if (o.semRotaDestravar) return json(404, { success: false, error: 'sem rota', code: 'ROTA_INEXISTENTE' });
+        if (o.falhaDestravar) return json(o.falhaDestravar.status, o.falhaDestravar.corpo);
+        rec.destravares.push(corpo);
+        if (o.respostaDestravar) return json(o.respostaDestravar.status, o.respostaDestravar.corpo);
+        return json(200, { success: true, data: { destravado: true, reenfileirados: corpo.reenviar || [] } });
       });
       return undefined;
     }

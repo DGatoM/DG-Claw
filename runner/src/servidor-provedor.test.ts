@@ -944,3 +944,17 @@ test("POST /input: cliente que desiste durante o despertar da paralela dormindo 
     (gerente as any).acordar = acordarOriginal;
   }
 });
+
+test("POST /api/agents/<id>/reiniciar com spawnEm de outro terminal: 409 SPAWN_DIFERENTE, nada é parado; o card publica o spawnEm", async () => {
+  await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 8_000, "o agente ficar ocioso");
+  const card = await req("GET", `/api/agents/${ID}`);
+  assert.equal(typeof card.corpo.data.spawnEm, "number");
+  assert.equal(card.corpo.data.spawnEm, principal.spawnEm);
+  const procAntes = principal.proc;
+  const antes = ptys().length;
+  const r = await req("POST", `/api/agents/${ID}/reiniciar`, { spawnEm: principal.spawnEm - 1 });
+  assert.equal(r.status, 409);
+  assert.equal(r.corpo.code, "SPAWN_DIFERENTE");
+  assert.equal(principal.proc, procAntes, "o terminal não foi parado");
+  assert.equal(ptys().length, antes);
+});

@@ -49,6 +49,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `GET /api/agents` | a lista (com um item só) |
 | `GET /api/agents/:id` | o estado, mais `codexHome` (só leitura): o CODEX_HOME do último spawn, para ler o rollout do disco; `null` no Claude e antes do primeiro spawn |
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
+| `POST /api/agents/:id/destravar` | corpo `{reenviar?: string[], aceitarDuplicar?: boolean}`. Esvazia a caixa do terminal (um Ctrl+C só, nunca com a caixa vazia, no máximo um a cada 5 s) e devolve para a frente da fila os pedidos retidos pedidos. Exige terminal vivo, agente ocioso, nenhum envio em curso e nenhum diálogo na tela; senão 409 com o motivo e o que fazer. Pedido retido com `chegou: "incerto"` só volta com `aceitarDuplicar: true`. Falhou: nada muda e tudo continua retido. Resposta `{destravado, reenfileirados}` |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
@@ -132,6 +133,18 @@ sessão para saber de quem é o Enter), e os envios de texto de um mesmo termina
 `POST /input` com `submit: true` não colam um texto no meio do outro. O terminal é capturado no começo do
 envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
 trocado, o runner para de escrever e retém o pedido.
+
+Colagem de muitas linhas: a caixa do Claude cresce com as linhas do texto, e passando da altura da tela a borda de cima e o marcador saem
+dela (o Codex mostra só uma janela do fim, sem rodapé), e o Claude ainda colapsa a colagem em `[Pasted text #1 +N lines]`. Por isso, enquanto
+um texto cuja caixa passa de 10 linhas é colado, o PTY e o emulador ficam mais altos (1,8 vez as linhas do texto, mais 20, até 1000) e voltam a
+40 linhas em qualquer saída do envio; o leitor de caixa de sempre reconhece a caixa inteira a cada pedaço. Acima do teto a caixa pode
+continuar sem ser reconhecida e o envio fica retido. O texto continua chegando cru, sem bracketed paste, porque o Claude embrulharia a
+colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
+
+Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
+terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de
+`digitacaoSuspensa`). Terminal novo (spawn, reinício do serviço) devolve esses itens à frente da fila, uma vez; os incertos comuns continuam
+retidos e nunca vão sozinhos. Qualquer escrita de fora com efeito no texto ou Enter tira a marca.
 
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
@@ -431,6 +444,125 @@ Quatro coisas que não podem ser trocadas por engano:
   decidido que ela está ociosa.
 - **O `text` é uma linha só** (`leia <caminho do poke> e execute`). O conteúdo
   pesado fica no arquivo, que a persona lê com a própria ferramenta.
+
+## Vida da sessão principal: queda, congelamento e retomada
+
+`runner/src/sessao/vida.ts`, ligado por `ligarVida(gerente.principal)` no `index.ts` antes do primeiro `subir`. Vale para os dois
+motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A paralela não tem vida. O estado sai em
+`estado.vida` (no `GET /api/agents/:id` e no WebSocket): `null` quando está tudo normal, ou
+`{ situacao, causa, codigo, sinal, tentativas, maximo: 3, proximaEm, em }`.
+
+| Campo | Valores |
+| --- | --- |
+| `situacao` | `esperando` (reinício agendado para `proximaEm`), `reiniciando`, `congelado` (provado, encerrando o PTY), `desistiu` |
+| `causa` | `caiu`, `congelado`, `nao_abriu` (o `pty.spawn` falhou) |
+| `codigo`, `sinal` | como o PTY saiu; o node-pty entrega morte por sinal com código 0, e o `aoSair` acrescenta ` sinal=N` ao `statusReason` (`runner:pty-saiu codigo=0 sinal=9`) |
+| `tentativas` | o número da tentativa em curso (1 a 3) em `esperando` e `reiniciando`; em `desistiu`, quantas foram feitas (0 com `DGCLAW_AUTO_RECOVERY=off`) |
+| `motivo` | opcional, só em `desistiu`: `desligado` (`DGCLAW_AUTO_RECOVERY=off`), `limite` (tentativas esgotadas) ou `sem_gravar` (o contador de reinícios não pôde ser gravado). O vigia escolhe o aviso por ele; runner antigo não o publica e o vigia cai na contagem de tentativas |
+
+- **Queda.** Status `resumable` ou `stopped` com `runner:pty-saiu` e (código diferente de 0 ou sinal), ou `errored` com
+  `runner:spawn-falhou`. Código 0 sem sinal (a pessoa digitou `/exit`) não reinicia. Esperas de 5 s, 30 s e 120 s; no máximo 3 em
+  30 min; depois `desistiu`, sem mais tentativas até um reinício manual (a sessão voltar a `spawning` sem ter sido o runner).
+  No disparo confere que não há PTY e que a `geracao` é a de quando agendou (parar, remover, reviver e login cancelam). Reinicia
+  com `subir("retomar")`.
+- **Congelado.** Silêncio não prova nada (um `sleep 45` deixa zero byte). Só com `working`, 5 min sem nenhum byte do PTY, sem
+  compactação, sem o PTY pausado pelo emulador, sem login expirado e com o laço do próprio runner em dia, sai uma sonda: o PTY é
+  redimensionado (colunas + 1 e de volta, sempre restaurando o tamanho). Um TUI vivo redesenha, mesmo no meio de uma ferramenta
+  longa; qualquer byte zera a contagem. 4 sondas seguidas sem byte, espaçadas por 30 s, valem como congelado: `pararEEsperar` e
+  `subir("retomar")`, dentro do mesmo limite. Pergunta, permissão, `idle` e `errored` nunca são sondados, e o tempo de
+  trabalho nunca reinicia.
+- **Turno aberto.** `<pasta de estado>/vida.json`, 0600, gravação atômica, só ids e instantes (nunca texto de mensagem):
+  `{ sessionId, em, esperandoPessoa, reinicios, retomadas, retomadaEmCurso, recadoId, recadoEstado }`. Abre só quando o
+  contador `promptsAceitos` avança (um prompt novo, no Claude e no Codex); um evento atrasado do turno que o Parar fechou não
+  reabre, e um `/compact` com a sessão ociosa (PreCompact e SessionStart) não abre turno. Um turno aberto antes de compactar continua.
+  `stopEm` guarda um Stop real ainda por confirmar (o evento `fimDeTurno` de eventos.ts): se o próprio runner morre nessa janela,
+  o boot não manda continuar. O timer de Stop do fim de um `/compact` não conta como Stop real. Limpa em
+  `idle`, em toda parada pedida (`runner:parado ...`, exceto a do congelado) e quando o botão Parar é aceito (`interromper()` é
+  envolvido por `ligarVida`, sem mudar o contrato, porque com o PTY congelado o Esc nunca vira Stop). Os limites sobrevivem a um reinício do runner.
+  Morte abrupta do RUNNER (SIGKILL, OOM, queda de energia) deixa o arquivo, e no boot seguinte, com o mesmo `sessionId`, sai o recado
+  de CONFERÊNCIA (abaixo), que nunca manda continuar: ninguém sabe o que o agente já fez antes da morte.
+  O SIGTERM (parada limpa do serviço) limpa o turno em dois passos: `aoDesligarOServico()` antes de parar as sessões e
+  `depoisDePararTudo()` depois, porque um recado em voo só volta à fila dentro do parar. Não é queda.
+- **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
+  depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
+  voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
+  Os dois textos terminam com "Se este histórico não mostra trabalho interrompido, ignore este recado." O item leva o `sessionId`
+  da conversa (`soNaConversa`, gravado no arquivo da fila) e a fila o confere antes da primeira escrita e antes do primeiro Enter:
+  se a conversa viva mudou antes de qualquer escrita, o texto é descartado com erro no log (nunca é reenviado); se já estava
+  escrito e sem Enter, fica retido como incerto, sem Enter e sem a marca `naoEnviado` (nunca volta sozinho). Sem `sessionId` conhecido
+  vale como "mudou". Item sem o campo (qualquer outro pedido) segue como sempre.
+  Só quem pode enfileirar é a fila quieta: sem nada na fila, em voo, sem recibo ou como comando de barra; retidos antigos de outros
+  pedidos não bloqueiam (só o retido do próprio recado conta, pelo id).
+- **Esc e Ctrl+C no terminal.** `escrever` é envolvido por `ligarVida` como `interromper`: o texto exato `\x1b` ou `\x03` com o agente em `working` e sem pergunta, permissão, comando de barra, compactação ou segundo Esc em menos de 3 s fecha o turno (mesmo caminho do Parar). A digitação interna nunca escreve essas teclas sozinhas.
+- **Config na ordem do arquivo.** Atribuições e `source` (um nível, caminho absoluto) são avaliados na ordem em que aparecem; caminho relativo, `$` no source ou um source dentro da base (include aninhado) vale desligado, com aviso no log. Um pedido novo aceito desvincula o recado retido do turno anterior, e um recado de conferência ainda pendente sobrevive a falhas de subida.
+- **Dois recados, um envelope.** Queda do PTY com o runner vivo (`aoQueda`): `recadoDeRetomada`, que manda conferir, não repetir
+  ação com efeito fora e continuar. Boot depois da morte do runner: `recadoDeConferencia`, que manda conferir, NÃO repetir nem
+  continuar nada e perguntar ao dono, em uma frase e no canal onde ele pediu, se deve continuar (se o trabalho acabou ou foi
+  interrompido, não faz nada). Mesmo envelope `<plataforma recado="retomada">` e mesmo limite de 2 em 30 min. No boot, o recado
+  que voltou em `retidos` (entrega incerta: o CLI pode ter recebido o Enter) fica retido e não se cria outro; só o item da fila
+  sem nenhuma escrita é removido e decidido de novo.
+- **Recado: identificação e cancelamento.** O id nasce e é gravado em `vida.json` (`recadoEstado: "reservado"`) ANTES de o item
+  entrar na fila (com fsync do arquivo e da pasta; se a gravação falha, o recado não entra), e o mesmo id é passado a `enfileirarQuandoOcioso` (quarto parâmetro opcional em `sessao/fila.ts`; a vida gera 8 hex minúsculos e únicos na fila); depois vira
+  `na_fila`. No boot, reserva sem item na fila significa que o runner morreu entre as duas gravações: não injeta outro (perder o
+  recado é melhor que duplicar). O item é achado pelo id, nunca pelo texto (uma mensagem da pessoa que cita o envelope não o
+  suprime) e conferido na fila, em voo e nos retidos. Queda com o recado ainda na fila: ele segue lá e não se cria outro; recado já
+  entregue e trabalho interrompido: reinicia sem reinjetar.
+  Parada pedida (ou SIGTERM) com o recado ainda na fila tira o item da fila e do arquivo. A troca de conversa entre o enfileirar e o
+  digitar é pega pela fila (`soNaConversa`, acima). `enfileirarQuandoOcioso` recebe o `sessionId` como quinto parâmetro opcional.
+- **Limites conhecidos da sonda.** O progresso conta por byte do terminal OU por evento do agente (hook, rollout), e é revalidado
+  antes de encerrar. Não há sinal confiável de `/compact` do Codex nem de pergunta aberta fora da ferramenta
+  (`AskUserQuestion` e `request_user_input` são reconhecidas): com um `/compact` digitado e sem recibo, ou com uma dessas
+  ferramentas como a última vista, a sessão não é sondada; a resposta da pergunta do Codex (`function_call_output` no rollout,
+  evento `PostToolUse`, com o mesmo `call_id` da pergunta) limpa a ferramenta; o resultado de outra ferramenta não. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
+  transitório `stopPendenteNaSaida`) antes de o timer ser cancelado.
+- **Diálogo de bypass recusado.** O CLI que sai com código depois de `runner:dialogo-bypass` é tratado como parada pedida (o
+  motivo anterior é capturado em `aoSair`), para não reabrir o diálogo. **Troca de conta:** `pararEEsperar` sem PTY também invalida
+  a geração, para uma subida em curso não criar um PTY com a escolha antiga.
+- **Parada sem PTY, troca de conversa, gravação e config.** `ligarVida` também envolve `s.parar` na instância: uma parada
+  explícita sem PTY (a API de remover, o Admin parado durante a espera do reinício) fecha o turno e o recado, porque sem PTY nenhum
+  evento de estado o faria. Ficam de fora o congelado, o `revive` e o Reiniciar da API (`reinicio pedido por API`, que mantém o
+  recado); uma troca de provedor e as demais paradas pedidas perdem o recado, o que é aceito. Se a conversa viva muda por dentro
+  (`/resume`), o recado sai da fila por id e o turno é limpo; a checagem do `sessionId` no instante da digitação continua sendo um
+  limite conhecido (é código da fila). `vida.json` guarda separadas a versão em memória e a última gravação confirmada, e o laço
+  tenta gravar de novo a cada passada enquanto houver diferença; um cancelamento que não ficou gravado vai ao log. As perguntas
+  pendentes do Codex são rastreadas por `call_id` (eventos `perguntaAberta` e `perguntaRespondida`) até o resultado do mesmo id
+  ou o fim do turno. `DGCLAW_AUTO_RECOVERY`, sem recursão: o ambiente definido e não vazio vence (`off` desliga, outro valor liga); senão a última
+  atribuição do `config.sh` (literal vale; `${X:-V}` mantém o valor herdado da base ou vale V; qualquer outra expansão com `$`
+  vale `off` com aviso). O config de base (`source "<caminho literal>"`) é lido em UM nível, e só para o herdado.
+  O recado só entra na fila com a sessão ociosa e a fila toda quieta (nada na fila, em voo, retido, sem recibo ou como comando de
+  barra); antes disso fica pendente (memória e o turno aberto em `vida.json`) e o laço e o idle tentam de novo. Limite: um item que
+  a fila já tirou para digitar não dá para cancelar daqui (precisa de um campo da fila). No boot, todo recado que voltou do disco
+  sai da fila (por id e pelo texto exato) e a vida decide do zero, com `off` e os limites valendo de novo; o Codex tem o fim do turno
+  (`task_complete`, `turn_aborted`) no rollout, mas o runner não o lê no boot antes de a sessão subir, então o recado manda o
+  agente conferir o histórico e não continuar se o trabalho terminou ou foi interrompido. O contador de reinícios só vale gravado:
+  se a gravação falha, o runner não sobe nem encerra processo e desiste com a causa; a regravação do laço loga no máximo um
+  erro por minuto. A parada explícita limpa o turno sempre, exceto os motivos internos (`MOTIVOS_INTERNOS` em `vida.ts`).
+  O vigia só deixa de reiniciar quando `vida` não é null ou a sessão está `resumable` ou `stopped`; `errored` com `vida` null
+  (preparo falhou, por exemplo) segue o comportamento antigo do vigia.
+- **Saída precoce do `--resume` (ciclo.ts).** Comportamento antigo, mantido: um `--resume` que sai com código diferente de 0 nos
+  primeiros 15 s sobe uma sessão NOVA (uma vez por conversa) fora da contagem da vida e mesmo com `DGCLAW_AUTO_RECOVERY=off`.
+  Morte por sinal nunca troca de conversa: cai na política normal de queda.
+- **Sessão caída acordada de fora.** Se uma mensagem da pessoa ou o botão Reiniciar sobe a sessão antes do reinício agendado
+  (nenhuma parada pedida), o runner só cancela o timer e a vida (e zera os reinícios se estava em `desistiu`): o turno e o recado
+  pendente ficam, e o recado sai uma vez, depois da mensagem. Parada pedida continua limpando tudo.
+- **`desistiu` por congelado com o PTY vivo.** Se o CLI volta a falar (byte do terminal ou evento do agente) depois da desistência,
+  a vida volta a `null` e o recado pendente é descartado (o turno seguiu vivo).
+- **`DGCLAW_AUTO_RECOVERY=off`** (no ambiente ou numa linha de `<cwd>/.dgclaw/config.sh`, lida sem executar, sem bloquear, só
+  arquivo regular e até 64 KB): não reinicia, só publica `desistiu`. Se o `config.sh` existe e não dá para lê-lo, vale como `off`,
+  com aviso no log. O `source "<caminho>"` do config de base aceita comentário depois do caminho; um `source` ou `.` com `$`
+  (que só o shell avalia) é inconclusivo e vale `off`, com aviso. O `config.sh` que o instalador gera (`source` literal da base e
+  `${DGCLAW_AUTO_RECOVERY:-on}`) continua ligado, e há teste com esse texto.
+- **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
+  reinicia e avisa o dono uma vez por incidente. Com um runner que publica a chave `vida` (mesmo `null`), o vigia nunca reinicia o
+  serviço por "sem terminal vivo", inclusive na releitura do card antes de agir: quem cuida é o runner, e uma sessão parada a pedido fica parada. Com runner antigo (sem a chave)
+  o comportamento anterior continua. O `saude.json` é gravado também nesses retornos. `alive` e `vida` saem do mesmo card (se a
+  primeira consulta falhou, relê uma vez e usa o mesmo nos dois), e antes de qualquer reinício decidido pelo diagnóstico de saúde
+  o card é relido: se o runner já assumiu a vida (ou desistiu), não reinicia. O aviso de `desistiu` é escolhido pelo campo `motivo`.
+- **Diálogo de bypass recusado.** A recusa ("No, exit") é conferida antes do fallback de `--resume` precoce em `ciclo.ts`: é
+  parada pedida, não abre sessão nova nem troca a conversa, mesmo numa sessão recém-retomada.
+
+Testes: `runner/src/vida.test.ts` (Claude e Codex falsos; `FAKE_REDESENHA_NO_RESIZE=1` faz o falso redesenhar ao ser
+redimensionado, e `SIGUSR2` o faz sair com código 3).
 
 ## Armadilhas já pagas
 

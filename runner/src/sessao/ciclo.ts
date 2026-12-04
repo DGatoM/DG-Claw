@@ -9,13 +9,13 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx } from "./configuracao.js";
-import { RESUME_MORREU_CEDO_MS } from "./constantes.js";
+import { COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
-import { cancelarQuietoDeBoot, cancelarStopPendente } from "./eventos.js";
-import { cancelarReintentoDaFila, devolverSemRecibo } from "./fila.js";
+import { cancelarQuietoDeBoot, cancelarStopPendente, stopRealPendente } from "./eventos.js";
+import { cancelarReintentoDaFila, devolverNaoEnviadosParaAFila, devolverSemRecibo } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
@@ -325,8 +325,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   try {
     esteProc = pty.spawn(binario, args, {
       name: "xterm-256color",
-      cols: 120,
-      rows: 40,
+      cols: COLUNAS_DO_TERMINAL,
+      rows: LINHAS_DO_TERMINAL,
       cwd,
       env: ctx.env,
     });
@@ -350,7 +350,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.bufferBytes = 0;
   // Um emulador por spawn, do mesmo tamanho do PTY: a tela do terminal novo começa limpa, e o anterior é descartado.
   s.emulador?.dispose();
-  s.emulador = new Terminal({ cols: 120, rows: 40, scrollback: 200, allowProposedApi: true });
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: LINHAS_DO_TERMINAL, scrollback: 200, allowProposedApi: true });
   s.emuladorNaoConfiavel = null;
   s.emuladorPendente = 0;
   s.ptyPausadoPeloEmulador = false;
@@ -362,6 +362,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;
+  // Os pedidos escritos no terminal antigo sem nenhum Enter nunca chegaram ao CLI: voltam para a frente da fila.
+  devolverNaoEnviadosParaAFila(s);
   // O Enter que o dono deu no terminal ANTIGO nunca vira recibo do novo: sem isto o primeiro pedido do terminal novo seria
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;
@@ -545,7 +547,12 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
  *  processo continua vivo depois do SIGKILL. */
 export async function pararEEsperar(s: Sessao, motivo: string, prazoMs = 5_000): Promise<boolean> {
   const antigo = s.proc;
-  if (!antigo) return true;
+  if (!antigo) {
+    // Sem PTY ainda pode haver um subir() esperando o preparo: invalida a geração dele, como parar() faz, para ele não criar
+    // um PTY (com a escolha antiga) depois de quem pediu a parada já ter seguido.
+    s.geracao++;
+    return true;
+  }
   const pid = antigo.pid;
   let saiu = false;
   let acordar: () => void = () => {};
@@ -801,6 +808,10 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   log.info(s.a("pty"), `PTY saiu (código ${exitCode}${signal ? `, sinal ${signal}` : ""})`);
   s.proc = null;
   s.subagentesAtivos.clear();
+  // O fim de turno que estava por confirmar quando o terminal saiu: a vida (vida.ts) precisa saber que o turno já tinha acabado.
+  // Só um Stop real vale (o timer do fim de um /compact não prova que o trabalho acabou), e o motivo de antes da saída diz se o
+  // CLI saiu porque a pessoa recusou o diálogo de bypass.
+  Object.assign(s, { stopPendenteNaSaida: stopRealPendente(s), recusouBypassNaSaida: s.estado.statusReason === "runner:dialogo-bypass" });
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);
@@ -822,6 +833,9 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   if (
     retomada &&
     exitCode !== 0 &&
+    !signal &&
+    // "No, exit" no diálogo de bypass é escolha da pessoa: não é retomada que não abriu, e a vida trata como parada pedida.
+    s.estado.statusReason !== "runner:dialogo-bypass" &&
     Date.now() - retomada.em < RESUME_MORREU_CEDO_MS &&
     !s.retomadasQueFalharam.has(retomada.sessionId)
   ) {
@@ -851,7 +865,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   // mostrar falha onde há só um terminal fechado.
   s.mudar({
     status: s.estado.sessionId ? "resumable" : "stopped",
-    statusReason: `runner:pty-saiu codigo=${exitCode}`,
+    statusReason: `runner:pty-saiu codigo=${exitCode}${signal ? ` sinal=${signal}` : ""}`,
     error: exitCode === 0 ? null : `o processo ${s.motor.binario} saiu com código ${exitCode}`,
   });
 }

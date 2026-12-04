@@ -4,7 +4,7 @@ import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO } from "../transcript.js";
 import { spawn } from "./ciclo.js";
 import { STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS } from "./constantes.js";
-import { confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
+import { confirmarRecibos, conversaConhecidaDeNovo, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
 import { nonceConfere } from "./telas.js";
 
@@ -86,6 +86,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     });
   }
 
+  if (payload.sessionId && !payload.subagentId) conversaConhecidaDeNovo(s);
+
   // Ferramenta de um subagente (em especial o que roda em segundo plano) não decide o estado da sessão principal.
   // O session_id é o mesmo, então sem este filtro cada PreToolUse dele cancelava o Stop já confirmado da
   // principal: o status ficava em working e as mensagens do dono presas na fila de ocioso por ~25 min.
@@ -157,7 +159,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       if (payload.source === "compact") {
         s.compactando = null;
         log.info(s.a("hook"), "fim do compact (SessionStart source=compact): volto para idle depois da janela quieta");
-        agendarStop(s);
+        // Não é um fim de turno real: a vida não pode tomar este timer por prova de que o trabalho acabou.
+        agendarStop(s, false);
       }
       if (s.estado.status === "spawning") {
         // Retomada de uma sessão que já tinha morrido por login expirado (runner reiniciado nesse meio tempo).
@@ -221,6 +224,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       s.stopBloqueadoAte = 0;
       // Guardado sempre: o Notification de permissão não traz o id, e o do último PreToolUse é o da ferramenta que pede.
       s.ultimoToolUseId = payload.toolUseId ?? null;
+      // A pergunta à pessoa do Codex fica aberta até o resultado do MESMO id, mesmo que outra ferramenta comece no meio.
+      if (payload.toolName === "request_user_input") s.emit("perguntaAberta", payload.toolUseId ?? "sem-id");
       // A pergunta de escolha do Claude (AskUserQuestion) abre a tela de opções logo depois deste hook
       // e o turno só continua quando a pessoa responde: para o dono é o mesmo "precisa de você" da permissão.
       if (payload.toolName === "AskUserQuestion") {
@@ -249,10 +254,15 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       }
       break;
     case "PostToolUse":
+      if (payload.toolUseId) s.emit("perguntaRespondida", payload.toolUseId);
       // Só chega para AskUserQuestion (matcher do settings): a pessoa respondeu, o turno segue.
       cancelarStopPendente(s);
       if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         s.mudar({ status: "working", hookLatched: false, currentTool: null, statusReason: "hook:PostToolUse AskUserQuestion" });
+      } else if (s.estado.currentTool === "request_user_input" && payload.toolUseId && payload.toolUseId === s.ultimoToolUseId) {
+        // Codex: o resultado DA pergunta chegou pelo rollout (function_call_output com o mesmo call_id); a espera acabou.
+        // O resultado de outra ferramenta não encerra a espera pela pessoa.
+        s.mudar({ currentTool: null });
       }
       break;
     case "Notification":
@@ -382,10 +392,23 @@ export function aparaTextosDoCodex(s: Sessao): void {
   }
 }
 
-export function agendarStop(s: Sessao): void {
+/** Os timers de Stop que vieram de um Stop real (e não do fim de um /compact): a vida (vida.ts) só confia nestes. */
+const stopsReais = new WeakSet<Sessao>();
+
+/** Há um Stop REAL esperando a confirmação do idle? */
+export function stopRealPendente(s: Sessao): boolean {
+  return s.stopPendente !== null && stopsReais.has(s);
+}
+
+export function agendarStop(s: Sessao, real = true): void {
   cancelarStopPendente(s);
+  if (real) {
+    stopsReais.add(s);
+    s.emit("fimDeTurno", true);
+  }
   s.stopPendente = setTimeout(() => {
     s.stopPendente = null;
+    stopsReais.delete(s);
     if (s.estado.status === "working") {
       s.mudar({
         status: "idle",
@@ -403,6 +426,7 @@ export function cancelarStopPendente(s: Sessao): void {
   if (s.stopPendente) {
     clearTimeout(s.stopPendente);
     s.stopPendente = null;
+    if (stopsReais.delete(s)) s.emit("fimDeTurno", false);
   }
 }
 

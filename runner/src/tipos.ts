@@ -332,6 +332,33 @@ export interface AgentState {
    * permite restaurar a conversa antiga via POST /api/agents/:id/restore-session.
    */
   previousSessionId?: string | null;
+  /**
+   * A vida da sessão principal: o que o runner está fazendo para ela voltar sozinha depois de uma queda ou de um
+   * congelamento (runner/src/sessao/vida.ts). `null` quando está tudo normal. A paralela não leva o campo.
+   */
+  vida?: VidaDoAgente | null;
+}
+
+export interface VidaDoAgente {
+  /** `esperando`: reinício agendado para `proximaEm`. `reiniciando`: o PTY está subindo de novo.
+   *  `congelado`: a sonda provou o congelamento e o PTY está sendo encerrado. `desistiu`: nenhuma tentativa nova
+   *  até um reinício manual (limite de reinícios atingido, ou DGCLAW_AUTO_RECOVERY=off). */
+  situacao: "esperando" | "reiniciando" | "desistiu" | "congelado";
+  causa: "caiu" | "congelado" | "nao_abriu";
+  /** Código de saída do PTY que caiu; null quando não se aplica (congelado, não abriu). */
+  codigo: number | null;
+  /** Sinal que matou o PTY (o node-pty entrega morte por sinal com código 0); null quando não houve. */
+  sinal: number | null;
+  /** Em `esperando` e `reiniciando`, o número da tentativa em curso (1 a `maximo`); em `desistiu`, quantas foram feitas. */
+  tentativas: number;
+  maximo: 3;
+  /** epoch ms do reinício agendado; só em `esperando`. */
+  proximaEm: number | null;
+  /** Só em `desistiu`: por que o runner desistiu (`desligado`: DGCLAW_AUTO_RECOVERY=off; `limite`: tentativas esgotadas;
+   *  `sem_gravar`: não conseguiu gravar o contador de reinícios). Ausente em runner antigo. */
+  motivo?: "desligado" | "limite" | "sem_gravar";
+  /** epoch ms de quando esta situação foi publicada. */
+  em: number;
 }
 
 export interface TodoItem {

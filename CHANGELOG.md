@@ -7,6 +7,44 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Novo: o agente volta sozinho depois de cair ou congelar.** Quando a sessão principal de um agente (ou do Admin, no Claude ou
+no Codex) cai de verdade, o runner reinicia sozinho, com limite e espera crescente (5 segundos, 30 segundos e 2 minutos, no
+máximo 3 vezes em 30 minutos), e retoma a mesma conversa. Depois de 3 tentativas ele desiste, avisa na situação do agente e
+espera você reiniciar. Uma saída limpa (você digitou `/exit`) e uma parada pedida (o botão Parar, o painel, o desligamento do
+serviço) nunca contam como queda. O congelamento é provado por uma sonda: com o agente trabalhando e 5 minutos sem nenhum byte
+na tela, o runner redimensiona o terminal por um instante, e um agente vivo sempre redesenha, mesmo no meio de uma ferramenta
+longa e muda. Só 4 sondas seguidas sem resposta contam como congelado. Pergunta aberta, permissão, login expirado, compactação
+e máquina parada nunca são tomados por travamento, e o tempo de trabalho sozinho nunca reinicia nada. Se o agente estava no meio
+de um trabalho, ele recebe um recado curto da plataforma pedindo que confira no histórico o que fazia, não repita nenhuma ação
+com efeito fora (mensagem, e-mail, pagamento, publicação) sem conferir antes, avise você em uma frase e continue. Se quem caiu
+foi o próprio serviço (runner), ninguém sabe o que o agente já fez: aí o recado só manda conferir, não repetir nem continuar nada,
+e perguntar a você, em uma frase, se deve continuar. Um recado de entrega incerta fica guardado e não é repetido. O recado entra
+na fila normal, sem furar suas mensagens, e não volta a ser deixado se a própria retomada for interrompida. O vigia
+(`watchdog.py`) não reinicia por cima do runner e avisa você uma vez quando o runner desiste. Quem preferir reiniciar sempre à
+mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/config.sh` do agente): o runner passa a só mostrar
+"desistiu" na situação do agente. Vale para os dois motores, Claude e Codex.
+
+### Como atualizar (retomada automática)
+
+O `dgclaw atualizar` padrão aplica a retomada, porque ela fica no runner. Nesta versão há uma instrução nova para o seu agente
+entender o recado de retomada. Ela precisa entrar nas instruções dele sem apagar o que você já personalizou: se algum agente
+antigo não a mostrar depois da atualização, peça ao Admin para regravar a seção de ambiente com
+`sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções
+dele, peça que junte a seção "Retomada automática" do modelo novo ao seu arquivo.
+
+**Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
+(passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
+para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao
+tamanho normal depois), a caixa aparece inteira e a mensagem é enviada inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
+"Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao
+agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
+"Não sei se chegou", avisa que o agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer
+"entregue" quando a mensagem apenas entrou na fila.
+
+### Como atualizar (envio de mensagens longas)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
+atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

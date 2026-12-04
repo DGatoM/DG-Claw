@@ -268,6 +268,10 @@ test("rollout: o que vira evento de status", () => {
   assert.deepEqual(eventoDoRollout(r("response_item", { type: "function_call", name: "shell" })), { evento: "PreToolUse", em: Date.parse("2026-10-12T14:00:00.000Z"), ferramenta: "shell" });
   assert.equal(eventoDoRollout(r("response_item", { type: "custom_tool_call" }))?.evento, "PreToolUse");
   assert.equal(eventoDoRollout(r("response_item", { type: "message", role: "assistant" })), null);
+  assert.equal(eventoDoRollout(r("response_item", { type: "function_call_output", call_id: "c1" }))?.evento, "PostToolUse", "a resposta da ferramenta (inclusive request_user_input)");
+  assert.equal(eventoDoRollout(r("response_item", { type: "custom_tool_call_output" }))?.evento, "PostToolUse");
+  assert.equal(eventoDoRollout(r("response_item", { type: "function_call", name: "request_user_input", call_id: "c9" }))?.callId, "c9");
+  assert.equal(eventoDoRollout(r("response_item", { type: "function_call_output", call_id: "c9" }))?.callId, "c9", "o resultado leva o call_id da chamada");
   assert.equal(eventoDoRollout(r("event_msg", { type: "token_count" })), null);
   assert.equal(eventoDoRollout({ type: "event_msg", payload: { type: "task_started" } }), null, "sem timestamp não vira evento");
 });

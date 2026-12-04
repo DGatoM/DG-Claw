@@ -175,3 +175,23 @@ test("carregar: id fora do formato de 8 hex é trocado por um novo e o id válid
   assert.notEqual(itens[0].id, "abc\nINJETADO");
   assert.equal(itens[1].id, "0a1b2c3d");
 });
+
+test("soNaConversa: grava e lê do disco; tipo errado, vazio ou enorme é ignorado e o resto do item sobrevive", () => {
+  const pasta = pastaTemporaria("fila-so-na-conversa");
+  const caminho = caminhoDaFila(pasta, "sc");
+  gravarFila(caminho, [
+    { texto: "a", em: 1, id: "aaaa0001", soNaConversa: "sess-1234" },
+    { texto: "b", em: 2, id: "aaaa0002" },
+  ], "teste");
+  const lidos = carregarFila(caminho, "teste");
+  assert.equal(lidos[0].soNaConversa, "sess-1234");
+  assert.equal(lidos[1].soNaConversa, undefined, "ausente continua ausente");
+  fs.writeFileSync(caminho, JSON.stringify({ versao: 2, itens: [
+    { texto: "c", em: 3, id: "aaaa0003", soNaConversa: 42 },
+    { texto: "d", em: 4, id: "aaaa0004", soNaConversa: "" },
+    { texto: "e", em: 5, id: "aaaa0005", soNaConversa: "x".repeat(201) },
+    { texto: "f", em: 6, id: "aaaa0006", soNaConversa: { a: 1 } },
+  ] }));
+  const ruins = carregarFila(caminho, "teste");
+  assert.deepEqual(ruins.map((i) => [i.texto, i.soNaConversa]), [["c", undefined], ["d", undefined], ["e", undefined], ["f", undefined]]);
+});
