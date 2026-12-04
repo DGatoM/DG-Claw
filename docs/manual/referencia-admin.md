@@ -141,6 +141,19 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw sentinela testar-avisos` | Manda um aviso de teste em cada canal configurado e diz qual chegou (`--json`) | [SENTINELA.md](../SENTINELA.md) |
 | `dgclaw sentinela configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (token e senhas sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [SENTINELA.md](../SENTINELA.md) |
 
+### Relatório noturno de uso
+
+Só para servidores em plano de manutenção. Vem desligado. Manda a quem dá suporte só números e categorias de lista fechada, nunca um trecho de conversa.
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw relatorio-noturno ajuda` | Mostra a ajuda do relatório noturno | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (tokens sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno rodar` | Monta e envia o relatório agora; com `--ensaio` só mostra o que mandaria (`--json`) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno estado` | O que está configurado (sem mostrar segredo), se o envio toda noite está ligado e o resultado do último envio | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno ligar` | Liga o envio toda noite (exige destino configurado) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno desligar` | Desliga o envio toda noite e mantém a configuração | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+
 ### Botão de emergência
 
 Tira o servidor da internet e mantém só o acesso pelo Tailscale. Se ninguém confirmar em 5 minutos, religa sozinho.

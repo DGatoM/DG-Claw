@@ -33,6 +33,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/ronda-seguranca.sh"
 # shellcheck source=lib/sentinela.sh
 . "$APP_DIR/lib/sentinela.sh"
+# shellcheck source=lib/relatorio-noturno.sh
+. "$APP_DIR/lib/relatorio-noturno.sh"
 # shellcheck source=lib/aviso-atualizacao.sh
 . "$APP_DIR/lib/aviso-atualizacao.sh"
 # shellcheck source=lib/personalizacoes.sh
@@ -264,6 +266,11 @@ Ronda de seguranca
 
 Sentinela do servidor (vigia disco, memoria, agentes e servicos, e avisa por Telegram, e-mail e painel)
   dgclaw sentinela [estado|rodar|levantar|faxinar|reserva|testar-avisos|configurar]   ver "dgclaw sentinela ajuda"
+
+Relatorio noturno de uso (so para quem esta em plano de manutencao; vem DESLIGADO)
+  dgclaw relatorio-noturno [configurar|rodar|estado|ligar|desligar]   ver "dgclaw relatorio-noturno ajuda"
+      Manda toda noite so NUMEROS do uso dos agentes (quem travou, quedas e erros, pedidos parados na fila), nunca um trecho de conversa.
+      Exemplo:  sudo dgclaw relatorio-noturno rodar --ensaio
 
 Botao de emergencia (tirar o servidor do ar)
   dgclaw emergencia estado|simular|preparar|cortar|confirmar|religar
@@ -3175,6 +3182,7 @@ main() {
         seguranca) seguranca_main "$@" ;;
         colaborador) colaborador_main "$@" ;;
         sentinela) sentinela_main "$@" ;;
+        relatorio-noturno) relatorio_noturno_main "$@" ;;
         dominio) dominio_main "$@" ;;
         primeiro-acesso) primeiro_acesso "$@" ;;
         chave-api) chave_api "$@" ;;
