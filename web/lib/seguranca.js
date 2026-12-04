@@ -102,8 +102,8 @@ function criarSeguranca(opcoes) {
     const { adiados, dispensados, dispensados_acao: acoes } = lerAdiados();
     const boletins = l.estado.pendentes.map((b) => {
       const ate = adiados[b.id] && Date.parse(adiados[b.id]) > agora ? adiados[b.id] : null;
-      // a dispensa vale para a ação em que foi feita; a antiga, sem ação gravada, vale, menos para um boletim que hoje pede parada
-      const dispensado = !!dispensados[b.id] && (acoes[b.id] ? acoes[b.id] === b.acao : b.acao !== 'parar-servico');
+      // a dispensa vale para a ação em que foi feita; a antiga, sem ação gravada, vale só enquanto o boletim pede para aguardar
+      const dispensado = !!dispensados[b.id] && (acoes[b.id] ? acoes[b.id] === b.acao : b.acao === 'aguardar');
       return { ...b, pendente: true, adiado_ate: ate, dispensado, mostrar_modal: !ate && !dispensado };
     });
     return H.enviaJson(res, 200, {

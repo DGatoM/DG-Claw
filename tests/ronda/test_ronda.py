@@ -3220,6 +3220,16 @@ class BoasVindas(Base):
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), n + 1, "a reinclusão pede aviso")
 
+    def test_retirada_da_cisa_limpa_a_marca_do_achado_que_nao_aparece_na_rodada(self):
+        self.kernel_vuln()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        del S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"]
+        S["kev"] = [{"cveID": "CVE-2026-11111", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
+            self.assertFalse(json.load(f)["achados"]["UBUNTU-CVE-2026-98432"].get("exploradas_avisadas"))
+
     def test_conjunto_completo_de_cves_exploradas_sem_corte_e_a_11a_gera_novo_recado(self):
         cves = [f"CVE-2026-{20000 + n}" for n in range(11)]
         self.kernel_vuln()

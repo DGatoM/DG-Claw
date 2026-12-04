@@ -290,7 +290,7 @@ test('docs.md: documento para agente, em português, sem travessão', async () =
   } finally { await w.fechar(); }
 });
 
-test('dispensar guarda a ação: se o mesmo boletim passa a pedir parada, a dispensa deixa de valer; a antiga sem ação vale, menos para quem hoje pede parada', async () => {
+test('dispensar guarda a ação: se o mesmo boletim passa a pedir parada, a dispensa deixa de valer; a antiga sem ação vale só enquanto o boletim pede para aguardar', async () => {
   const w = await logado();
   try {
     const le = async (id) => (await w.c.get('/api/v1/seguranca/boletins')).json.boletins.find((b) => b.id === id);
@@ -311,6 +311,8 @@ test('dispensar guarda a ação: se o mesmo boletim passa a pedir parada, a disp
     gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'aguardar' }), bol({ id: 'GHSA-PARA-0002', acao: 'parar-servico' }), bol({ id: 'GHSA-OUTR-0003', acao: 'aguardar' })]);
     assert.equal((await le('GHSA-AGUA-0001')).dispensado, true, 'dispensa antiga continua valendo');
     assert.equal((await le('GHSA-PARA-0002')).dispensado, false, 'menos para quem hoje pede parada');
+    gravaEstado(w, [bol({ id: 'GHSA-AGUA-0001', acao: 'atualizar-dgclaw' }), bol({ id: 'GHSA-PARA-0002', acao: 'parar-servico' }), bol({ id: 'GHSA-OUTR-0003', acao: 'aguardar' })]);
+    assert.equal((await le('GHSA-AGUA-0001')).dispensado, false, 'a orientação mudou para atualizar: volta a aparecer');
     assert.equal((await w.c.post('/api/v1/seguranca/boletins/GHSA-OUTR-0003/dispensar', { json: {} })).status, 200);
     const grav = JSON.parse(fs.readFileSync(arq, 'utf8'));
     assert.deepEqual(grav.outra_coisa, { x: 1 }, 'linha alheia preservada');

@@ -3689,13 +3689,13 @@ def _rodada(cfg, sem_avisar):
                 ja.append(item)
         # ids confirmados pela CISA agora: o conjunto completo de ids do achado (também no reapresentado) contra a lista atual
         if kev_confirmado:
+            # o id que saiu da lista da CISA deixa de valer como comunicado (também no achado que não aparece nesta rodada): se voltar, pede recado de novo
+            for reg in reg_all.values():
+                if reg.get("exploradas_avisadas"):
+                    reg["exploradas_avisadas"] = [x for x in reg["exploradas_avisadas"] if x in ctx["kev"]]
             for o in resultado:
                 a = achado_por_id.get(o["id"]) or {"id": o["id"], "key": "", "aliases": o.get("aliases") or []}
                 confirmados = ids_na_kev(ids_para_kev(a, reg_all.get(o["id"])), ctx["kev"])
-                # o id que saiu da lista da CISA deixa de valer como comunicado: se voltar, pede recado de novo
-                avisadas = reg_all.get(o["id"], {}).get("exploradas_avisadas")
-                if avisadas:
-                    reg_all[o["id"]]["exploradas_avisadas"] = [x for x in avisadas if x in confirmados]
                 if o.get("explorada_ativamente") is True:
                     if confirmados:
                         o["exploradas_ids"] = confirmados
