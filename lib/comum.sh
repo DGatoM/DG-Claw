@@ -57,7 +57,7 @@ falha() { falha_codigo 1 "$@"; }
 
 # falha_codigo <codigo> "<o que falhou>" "<o que fazer>": a mesma mensagem da falha, mas sai com um codigo proprio.
 # Quem chama o comando por programa (a frota) separa pelo codigo as paradas esperadas dos erros. Os codigos do
-# `dgclaw atualizar` estao em ATU_SAIDA_FALTA_OK e ATU_SAIDA_CONFLITO (documentados em docs/ATUALIZAR.md).
+# `dgclaw atualizar` estao em ATU_SAIDA_FALTA_OK, ATU_SAIDA_CONFLITO e ATU_SAIDA_NAO_ENSAIADO (documentados em docs/ATUALIZAR.md).
 falha_codigo() {
     local codigo="$1"; shift
     printf '\n%sNao deu certo:%s %s\n' "$_C_ER" "$_C_0" "$1" >&2
@@ -68,6 +68,8 @@ falha_codigo() {
 ATU_SAIDA_FALTA_OK=20     # falta o parecer sobre a versao de destino ou o ok do dono (parou antes do backup)
 # shellcheck disable=SC2034 # idem
 ATU_SAIDA_CONFLITO=21     # uma personalizacao cruza com a versao nova (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_NAO_ENSAIADO=22 # so na simulacao: nao deu para ensaiar a reaplicacao das personalizacoes, entao nao se sabe se cruzam
 
 # podman_em_escopo <slug> <argumentos do podman...>
 # Roda o podman (create/start de container de agente) num escopo systemd proprio. Sem isso o

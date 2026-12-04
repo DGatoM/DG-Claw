@@ -4,28 +4,22 @@
       "slug": "clinica-exemplo",
       "ssh": "clinica-exemplo",
       "porta": 22,
-      "sudo": "sudo",
-      "url_painel": "https://painel.exemplo.com.br",
-      "diagnostico_token_arquivo": "/home/equipe/.config/dgclaw-frota/tokens/clinica-exemplo",
       "ativo": true,
-      "observacoes": "Alias clinica-exemplo no ~/.ssh/config; usuario com sudo sem senha."
+      "observacoes": "Alias clinica-exemplo no ~/.ssh/config, que entra como root com a chave de suporte da equipe."
     },
     {
       "slug": "loja-exemplo",
-      "ssh": "suporte@203.0.113.10",
+      "ssh": "root@203.0.113.10",
       "porta": 2222,
-      "sudo": "root",
-      "url_painel": "https://agentes.exemplo.com.br",
       "ativo": true,
       "observacoes": "Entra direto como root, por chave."
     },
     {
       "slug": "escritorio-exemplo",
-      "ssh": "ti@203.0.113.20",
+      "ssh": "root@203.0.113.20",
       "porta": 22,
-      "sudo": "sudo-senha",
       "ativo": false,
-      "observacoes": "O sudo pede senha: atualizar junto com o TI do cliente."
+      "observacoes": "Fora do --todos por enquanto."
     }
   ]
 }

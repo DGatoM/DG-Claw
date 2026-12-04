@@ -368,9 +368,10 @@ Quem chama o comando por programa (como a frota, `scripts/frota/dgclaw-frota`) d
 | `0` | a atualização terminou sem erro (ou a simulação terminou) |
 | `20` | falta o parecer sobre a versão de destino ou o ok do dono; nada foi mudado (parou antes do backup) |
 | `21` | uma personalização sua cruza com a versão nova e não é reaplicada sozinha; nada foi mudado (parou antes do backup) |
+| `22` | só na simulação: não deu para ensaiar a reaplicação das personalizações (por exemplo, a pasta temporária ou a worktree de ensaio não pôde ser criada), então não se sabe se elas cruzam com a versão nova; nada foi mudado |
 | `1` | qualquer outro erro: o `git fetch` falhou, a atualização parou no meio, o resumo ficou incompleto |
 
-Os dois códigos `20` e `21` existem só para esses dois casos. Todo o resto continua saindo com `1`.
+Os códigos `20`, `21` e `22` existem só para esses três casos. Todo o resto continua saindo com `1`. O `22` nunca deve ser lido como "sem conflito": quem chama trata como "cruzamento não verificado".
 
 ## Atualização INCOMPLETA (algum agente não foi recriado)
 

@@ -365,6 +365,27 @@ dgclaw atualizar --simular >"$TMP/k2.txt" 2>&1
 igual "na simulacao tambem nao sobra worktree" "1" "$(git -C "$CLONE" worktree list | wc -l)"
 
 
+echo "k2. nao deu para ensaiar a reaplicacao (a worktree de ensaio nao nasce): a simulacao nunca diz livre"
+montar
+personalizar web/public/extra.js '// minha personalizacao'
+registrar web/public/extra.js ativa
+publicar_v2 web/server.js
+mkdir -p "$TMP/git-sem-worktree"
+printf '#!/bin/sh\ncase "$*" in *"worktree add"*) echo "fatal: simulado: sem espaco" >&2; exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" >"$TMP/git-sem-worktree/git"
+chmod +x "$TMP/git-sem-worktree/git"
+HEAD_ANTES="$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw atualizar --simular >"$TMP/k2b.txt" 2>&1; rc=$?
+igual "simulacao sem ensaio possivel: sai com o codigo 22" "22" "$rc"
+nega "nao chega a dizer que a simulacao terminou" grep -q 'Simulacao terminada' "$TMP/k2b.txt"
+nega "nao diz que nenhum arquivo e mexido" grep -q 'nenhum arquivo personalizado e mexido' "$TMP/k2b.txt"
+afirma "diz que nao sabe se cruzam e o que fazer" grep -q 'nao sei se elas cruzam' "$TMP/k2b.txt"
+igual "o HEAD nao mudou" "$HEAD_ANTES" "$(git -C "$CLONE" rev-parse HEAD)"
+PATH="$TMP/git-sem-worktree:$PATH" dgclaw personalizacoes conferir >"$TMP/k2c.txt" 2>&1; rc=$?
+igual "personalizacoes conferir tambem sai com 22 em vez de afirmar que esta livre" "22" "$rc"
+dgclaw atualizar --simular >"$TMP/k2d.txt" 2>&1; rc=$?
+igual "com a worktree funcionando, a mesma simulacao termina com 0" "0" "$rc"
+afirma "e diz que terminou" grep -q 'Simulacao terminada' "$TMP/k2d.txt"
+
 echo "l. o parecer tambem prende as personalizacoes e o modo de instalacao"
 montar
 personalizar web/public/extra.js '// minha personalizacao'

@@ -153,6 +153,13 @@ personalizacoes_conferir() {
         local conflitos erc=0
         conflitos="$(_pers_ensaio_rebase "$(_git rev-parse "$oficial")")" || erc=$?
         if [ "$erc" -eq 1 ]; then cruzados="$conflitos"; fi
+        # Numa simulacao (ou so conferindo), "nao deu para ensaiar" nao pode virar "livre": para com um codigo proprio, e quem
+        # chama (a frota) sabe que o cruzamento nao foi verificado. Na atualizacao de verdade o aviso acima basta: antes de
+        # mexer em qualquer coisa ha o backup, e o proprio rebase reverte se conflitar.
+        if [ "$erc" -eq 2 ] && { [ "$ENSAIO" = 1 ] || [ "${PERS_SO_CONFERIR:-0}" = 1 ]; }; then
+            falha_codigo "$ATU_SAIDA_NAO_ENSAIADO" "nao consegui ensaiar a reaplicacao das personalizacoes sobre a versao nova (o aviso acima diz o motivo), entao nao sei se elas cruzam com ela." \
+                "corrija o que o aviso acima aponta (espaco em disco, permissao do clone $ATU_REPO) e rode a simulacao de novo. Nada foi mudado."
+        fi
     fi
     if [ -z "$cruzados" ]; then
         export PERS_ATIVO=1
