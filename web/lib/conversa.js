@@ -832,7 +832,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   // Só em memória e com validade de 60 s; uma falha comprovada (o runner não recebeu ou recusou) libera na hora.
   const REINICIO_VALE_MS = 60000;
   const reiniciosEmCurso = new Map(); // slug -> { desde (ms) }
-  async function reiniciar(agente, revalida) {
+  async function reiniciar(agente, revalida, opcoes) {
     const emCurso = reiniciosEmCurso.get(agente.slug);
     if (emCurso !== undefined && relogio() - emCurso.desde < REINICIO_VALE_MS) {
       const seg = Math.max(1, Math.round((relogio() - emCurso.desde) / 1000));
@@ -844,6 +844,15 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Imediatamente antes de mandar o runner reiniciar: quem pediu ainda tem acesso e a tela não travou? Se caiu, nada é enviado e a trava sai.
     const caiu = revalida ? revalida() : null;
     if (caiu) return livre({ status: 0, sessaoCaiu: caiu, corpo: null });
+    // O pedido da faixa "ainda não começou" vale para aquele estado: se o agente começou a trabalhar enquanto a pessoa confirmava, reiniciar
+    // interromperia o turno. Sem a condição (menu), o pedido segue como sempre.
+    if (opcoes && opcoes.condicao === 'sem_inicio') {
+      const agora = await runner.estado(agente);
+      if (agora.ok && agora.estado && agora.estado.status === 'working') {
+        log('aviso', `Reinício de ${agente.slug} não feito: ele começou a trabalhar depois que a faixa pediu.`);
+        return livre(erro(409, `${agente.nome} começou a trabalhar enquanto você confirmava; não reiniciei. A faixa mostra o estado dele.`, { codigo: 'AGENTE_COMECOU', nao_reiniciado: true }));
+      }
+    }
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);

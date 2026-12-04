@@ -145,7 +145,7 @@
           return saida({ classe: 'atv-cinza', nome: 'Aguardando confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou, mas ainda não há sinal de que o agente a leu.', situacao: 'aguardando_confirmacao' });
         }
         return saida({ classe: 'atv-alerta', nome: quem + ' ainda não começou a responder',
-                       acao: 'A mensagem chegou, mas nada começou. Reiniciar costuma resolver.', reiniciar: true, situacao: 'nao_respondeu' });
+                       acao: 'A mensagem chegou, mas nada começou. Reiniciar costuma resolver.', reiniciar: true, situacao: 'nao_respondeu', condicao: 'sem_inicio' });
       }
       if (sit === 'nao_confirmada') return saida({ classe: 'atv-cinza', nome: vida.titulo, acao: vida.detalhe || '', situacao: sit });
       return saida({ classe: 'atv-cinza', nome: 'Recebida, ' + quem + ' vai começar', situacao: 'recebida' });
@@ -183,7 +183,7 @@
     caixa.hidden = true; confirma.hidden = true; resultado.hidden = true;
     el.appendChild(caixa);
 
-    let correndo = false;
+    let correndo = false, condicao = null;   // `condicao`: o estado que justificou o botão; o Web a confere antes de parar o agente
     const mostraConfirma = (v) => { confirma.hidden = !v; abre.hidden = v; };
     abre.addEventListener('click', ev => { ev.stopPropagation(); if (correndo) return; resultado.hidden = true; mostraConfirma(true); nao.focus(); });
     nao.addEventListener('click', ev => { ev.stopPropagation(); mostraConfirma(false); abre.focus(); });
@@ -194,7 +194,7 @@
       sim.textContent = 'Reiniciando…';
       let texto;
       try {
-        const r = await reinicia();
+        const r = await reinicia(condicao);
         // A mesma mensagem da faixa de reinício: "enviado" só com o 202 válido; incerto e em andamento dizem o que o servidor disse.
         texto = r && r.incerto ? r.mensagem : 'Pedido de reinício enviado. A faixa abaixo mostra o estado do agente assim que ele responder.';
       } catch (e) {
@@ -210,6 +210,7 @@
     return {
       atualiza(decisao) {
         const quer = !!(decisao && decisao.mostra && decisao.reiniciar);
+        condicao = quer && decisao.condicao ? decisao.condicao : null;
         caixa.hidden = !quer && !correndo;
         if (!quer && !correndo) { mostraConfirma(false); resultado.hidden = true; }
       },

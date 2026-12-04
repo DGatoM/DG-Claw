@@ -427,7 +427,9 @@ test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de 
   assert.match(FONTE, /pend\.semConfirmacao = true; marcaFalhou\(pend, e\.message\)/);
   assert.match(FONTE, /p\.semConfirmacao \? 'sem confirmação de entrega' : 'não foi enviada'/);
   assert.match(FONTE, /if \(\(p\.semConfirmacao \|\| incertaAceita\) && !window\.confirm\(/);
-  assert.doesNotMatch(FONTE, /chaveIncerta|p\.cid = novoClienteId/, 'o reenvio leva sempre a chave original');
+  assert.doesNotMatch(FONTE, /chaveIncerta/);
+  assert.equal((FONTE.match(/p\.cid = novoClienteId/g) || []).length, 1, 'só uma ação gera chave nova');
+  assert.ok(FONTE.slice(FONTE.indexOf('async function enviarComoNova')).startsWith('async function enviarComoNova') && FONTE.indexOf('p.cid = novoClienteId') > FONTE.indexOf('async function enviarComoNova'));
   const dec = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana',
     pendentes: [{ estado: 'falhou', semConfirmacao: true, msgId: 'm1' }] });
   assert.equal(dec.nome, '1 mensagem sem confirmação de entrega');
@@ -664,7 +666,7 @@ test('rodada 6, item 4: 2xx do runner sem { success:true } no /send é incerto e
     } finally { await s.fechar(); }
   }
   assert.match(FONTE, /if \(!d \|\| typeof d !== 'object' \|\| d\.ok !== true\) \{\s*\n\s*const motivo = 'O servidor respondeu sem confirmar o envio/);
-  assert.match(FONTE, /if \(!d \|\| typeof d !== 'object' \|\| d\.ok !== true\) return enviado\('Não recebi a confirmação do pedido de reinício/);
+  assert.match(FONTE, /if \(!d \|\| d\.status !== 202 \|\| !d\.corpo \|\| d\.corpo\.ok !== true\) return enviado\('Não recebi a confirmação do pedido de reinício/);
 });
 
 test('rodada 6, item 5: no reinício, 404 e erro de intermediário (HTML) mantêm a trava e dão incerto; a recusa reconhecida libera', async () => {
@@ -707,4 +709,112 @@ test('rodada 6, item 7: o acompanhamento é reconciliado ao ser registrado e dep
   const ent = FONTE.slice(FONTE.indexOf('function entregue(p, d) {'));
   assert.match(ent.slice(0, 1800), /limpaPendentes\(\);\s*render\(\);[^]*acompanhadosSincroniza\(\);\s*pintaAtividade\(\);\s*return true;/);
   assert.match(FONTE, /carregouUmaVez = true;\n    limpaPendentes\(\);\n    render\(\);\n    acompanhadosSincroniza\(\);/);
+});
+
+// ---- rodada 7 ----
+
+function montaEnvio(erroDaApi) {
+  const ini = FONTE.indexOf('function comecaTentativa(p) {');
+  const fim = FONTE.indexOf('/* Reenviar: antes confere');
+  const trecho = FONTE.slice(ini, fim);
+  const reg = { descartes: [], avisos: [], logins: 0, erros: [] };
+  const ctx = {
+    console, Date, Math, Promise, pendentes: [], acompanhados: [], reg, API: '/api/x', lerRespostas: false, esperando: false,
+    btnEnviar: {}, btnAnexo: {}, entrada: { value: '' }, ajustaCampo() {}, render() {}, pintaAtividade() {}, setEstado() {},
+    mostraErro(m) { reg.erros.push(m); }, limpaPendentes() {}, acompanhadosSincroniza() {}, atvAgoraMs: () => 0, esperaResposta: async () => {},
+    leAbreAoRecusar() { reg.logins += 1; }, descartar(p) { reg.descartes.push(p); ctx.pendentes = ctx.pendentes.filter((x) => x !== p); },
+    api: async () => { throw erroDaApi; }, novoClienteId: () => 'nova',
+  };
+  vm.createContext(ctx);
+  vm.runInContext(trecho + '\nthis.manda = mandaTexto;', ctx);
+  return ctx;
+}
+function erroApi(codigo, extra) { return Object.assign(new Error('recusa ' + codigo), { codigo, status: 409, dados: { codigo } }, extra || {}); }
+
+test('rodada 7, item 1 (vm): com semConfirmacao, PERGUNTA_PENDENTE e LOGIN_EXPIRADO não descartam o balão nem devolvem o texto, e comunicam incerto', async () => {
+  for (const codigo of ['PERGUNTA_PENDENTE', 'LOGIN_EXPIRADO', 'COMANDO_INVALIDO']) {
+    const ctx = montaEnvio(erroApi(codigo));
+    const resultados = [];
+    const pend = { n: 1, texto: 'faz', cid: 'orig', tentativa: 0, estado: 'falhou', semConfirmacao: true, aoEntregar: (ok) => resultados.push(ok) };
+    ctx.pendentes.push(pend);
+    const r = await ctx.manda(pend);
+    assert.equal(r, false, codigo);
+    assert.deepEqual(resultados, ['incerto'], codigo);
+    assert.equal(ctx.reg.descartes.length, 0, codigo + ': não descartou');
+    assert.equal(ctx.entrada.value, '', codigo + ': o texto não voltou ao campo');
+    assert.ok(ctx.pendentes.includes(pend));
+    assert.equal(pend.estado, 'falhou');
+    assert.equal(pend.semConfirmacao, true, 'a dúvida segue');
+    assert.equal(pend.cid, 'orig', 'a chave original segue');
+    assert.equal(ctx.reg.logins, codigo === 'LOGIN_EXPIRADO' ? 1 : 0);
+  }
+  // sem dúvida anterior, o comportamento de antes se mantém (PERGUNTA_PENDENTE devolve o texto ao campo)
+  const ctx = montaEnvio(erroApi('PERGUNTA_PENDENTE'));
+  const pend = { n: 2, texto: 'oi', cid: 'c', tentativa: 0, estado: 'enviando', semConfirmacao: false, aoEntregar: () => {} };
+  ctx.pendentes.push(pend);
+  await ctx.manda(pend);
+  assert.equal(ctx.reg.descartes.length, 1);
+});
+
+test('rodada 7, item 3: JSON com success/ok mas sem o recibo específico da operação é incerto (envio e reinício)', async () => {
+  for (const resposta of [{ status: 200, corpo: { success: true } }, { status: 202, corpo: { success: true, data: { aguardando: 'idle' } } }]) {
+    const s = await colab.cenario({ runnerAna: { respostaInput: resposta } });
+    try {
+      const r = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-recibo-especifico-1' } });
+      assert.equal(r.json.codigo, 'ENTREGA_INCERTA', JSON.stringify(resposta));
+    } finally { await s.fechar(); }
+  }
+  const bom = await colab.cenario({ runnerAna: { respostaInput: { status: 202, corpo: { success: true, data: { enviado: true } } } } });
+  try {
+    const r = await bom.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-recibo-especifico-2' } });
+    assert.equal(r.status, 200, r.texto);
+    assert.equal(r.json.ok, true);
+  } finally { await bom.fechar(); }
+  // reinício: 200 com { ok:true } não é o 202 do runner
+  const s = await colab.cenario({ runnerAna: { falhaReiniciar: { status: 200, corpo: { ok: true } } } });
+  try {
+    const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(a.status, 504);
+    assert.equal(a.json.codigo, 'REINICIO_INCERTO');
+  } finally { await s.fechar(); }
+  // o navegador preserva o status e só aceita 202 com ok === true
+  assert.match(FONTE, /comStatus: true/);
+  assert.match(FONTE, /d\.status !== 202 \|\| !d\.corpo \|\| d\.corpo\.ok !== true/);
+});
+
+test('rodada 7, item 4 (vm): ENTREGA_INCERTA repetido liga a ação "nova mensagem", que é a única a trocar a chave', async () => {
+  const ctx = montaEnvio(erroApi('ENTREGA_INCERTA', { status: 502, dados: { codigo: 'ENTREGA_INCERTA', repetido: true } }));
+  const pend = { n: 1, texto: 'faz', cid: 'orig', tentativa: 0, estado: 'falhou', semConfirmacao: true, aoEntregar: () => {} };
+  ctx.pendentes.push(pend);
+  await ctx.manda(pend);
+  assert.equal(pend.repetidoIncerto, true);
+  assert.equal(pend.cid, 'orig');
+  assert.match(FONTE, /p\.semConfirmacao && p\.repetidoIncerto \? `<button class="mini novachave"/);
+  assert.match(FONTE, /Enviar de novo como nova mensagem/);
+  assert.match(FONTE, /bt\.classList\.contains\('novachave'\)\) enviarComoNova\(p\)/);
+});
+
+test('rodada 7, item 5: o reinício da faixa leva condicao e o Web recusa com 409 se o agente já está trabalhando; o menu segue como antes', async () => {
+  const a = await colab.cenario({ runnerAna: { status: 'working' } });
+  try {
+    const r = await a.dono.post('/api/v1/agents/ana/reiniciar', { json: { condicao: 'sem_inicio' } });
+    assert.equal(r.status, 409);
+    assert.equal(r.json.codigo, 'AGENTE_COMECOU');
+    assert.match(r.json.erro, /não reiniciei/);
+    assert.equal(a.rAna.rec.reinicios, 0);
+    const livre = await a.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(livre.status, 202, 'a trava foi liberada e o menu (sem condição) reinicia');
+  } finally { await a.fechar(); }
+  const b = await colab.cenario({ runnerAna: { status: 'idle' } });
+  try {
+    const r = await b.dono.post('/api/v1/agents/ana/reiniciar', { json: { condicao: 'sem_inicio' } });
+    assert.equal(r.status, 202, r.texto);
+  } finally { await b.fechar(); }
+  const T = Date.now();
+  const dec = EA.decideFaixa({ est: { estado: 'ocioso', vida: { situacao: 'ociosa' }, na_fila: [], digitacao_suspensa: false }, streamAberto: true, jaConectou: true, fotoEm: T, ultimoPulsoEm: T, agora: T, nome: 'Ana',
+    pendentes: [{ estado: 'enviada', msgId: 'm1', aceitoEm: T - 61000, criadoEm: T - 61000 }] });
+  assert.equal(dec.reiniciar, true);
+  assert.equal(dec.condicao, 'sem_inicio');
+  assert.match(FONTE, /body: condicao \? \{ condicao \} : \{\}/);
+  assert.match(FONTE, /if \(e\.codigo === 'AGENTE_COMECOU'\) return enviado\(e\.message\)/);
 });

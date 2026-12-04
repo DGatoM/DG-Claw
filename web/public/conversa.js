@@ -1751,6 +1751,8 @@ async function api(url, opt) {
       erro.status = r.status; erro.codigo = d && d.codigo; erro.dados = d;   // comandos de barra leem isto
       throw erro;
     }
+    // `comStatus`: quem precisa conferir o status HTTP do sucesso (o recibo do reinício é um 202, não qualquer 2xx).
+    if (opt.comStatus) return { status: r.status, corpo: d || {} };
     return d || {};
   } finally {
     if (relogio) clearTimeout(relogio);
@@ -1809,6 +1811,7 @@ function metaPendente(p) {
     return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
            `title="${esc(p.erro || 'motivo desconhecido')}">${p.semConfirmacao ? 'sem confirmação de entrega' : 'não foi enviada'}</span> ` +
            `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>reenviar</button> ` +
+           (p.semConfirmacao && p.repetidoIncerto ? `<button class="mini novachave" data-pend="${p.n}"${ocupado}>Enviar de novo como nova mensagem</button> ` : '') +
            `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
   }
   if (p.estado === 'fila') {
@@ -4342,7 +4345,7 @@ function entregue(p, d) {
   }
   p.estado = 'enviada';
   p.erro = null;
-  p.semConfirmacao = false;   // recibo válido do servidor
+  p.semConfirmacao = false; p.repetidoIncerto = false;   // recibo válido do servidor
   p.ep = d.ep_enviado;
   // O que a faixa precisa saber do envio: quando foi aceito, se o servidor deu a entrega como incerta e se era comando cru.
   p.aceitoEm = Date.now();
@@ -4400,6 +4403,14 @@ async function mandaTexto(pend, semEsperar) {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
+    // A dúvida é do pedido: com uma tentativa anterior sem confirmação, nenhuma recusa da tentativa seguinte (comando, pergunta aberta, login)
+    // descarta o balão, devolve o texto ao campo ou diz "não foi enviada". O balão fica vinculado ao pedido original, com a chave dele.
+    if (pend.semConfirmacao && e.codigo && (/^COMANDO_/.test(e.codigo) || e.codigo === 'PERGUNTA_PENDENTE' || e.codigo === 'LOGIN_EXPIRADO')) {
+      if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') marcaFalhou(pend, e.message);
+      if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
+      avisaEntrega(pend, 'incerto', e.message);
+      return false;
+    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -4431,6 +4442,9 @@ async function mandaTexto(pend, semEsperar) {
     }
     if (e.codigo === 'ENTREGA_INCERTA') {
       // O servidor perdeu a resposta do runner depois de enviar: o pedido pode ter chegado. O balão não diz "não foi enviada".
+      // `repetido`: o Web devolveu o resultado guardado sem chamar o runner de novo. Reenviar com a mesma chave não leva a lugar nenhum: a
+      // tela oferece o envio explícito como nova mensagem.
+      if (e.dados && e.dados.repetido === true) pend.repetidoIncerto = true;
       if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') { pend.semConfirmacao = true; marcaFalhou(pend, e.message); }
       avisaEntrega(pend, 'incerto', e.message);
       return false;
@@ -4509,6 +4523,17 @@ async function reenviar(p) {
   return mandaTexto(p);
 }
 
+/* Única ação que troca a chave: o Web já devolveu "entrega incerta" para a chave original sem chamar o runner, então reenviar com ela não
+   adianta. A pessoa aceita o risco de o agente executar o pedido duas vezes. */
+async function enviarComoNova(p) {
+  if (p.estado !== 'falhou' || p.conferindo || !p.repetidoIncerto) return false;
+  if (!window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + '. Enviar de novo como uma nova mensagem pode fazê-lo executar o pedido duas vezes. Enviar mesmo assim?')) return false;
+  p.cid = novoClienteId();
+  p.repetidoIncerto = false;
+  mostraErro('');
+  return mandaTexto(p);
+}
+
 /* As prévias locais (URL.createObjectURL) do balão otimista. */
 function soltaPrevias(p) {
   for (const a of p.anexos || []) if (a.previa) URL.revokeObjectURL(a.previa);
@@ -4529,6 +4554,7 @@ wrap.addEventListener('click', ev => {
   const p = pendentes.find(x => String(x.n) === bt.getAttribute('data-pend'));
   if (!p) return;
   if (bt.classList.contains('reenviar')) reenviar(p);
+  else if (bt.classList.contains('novachave')) enviarComoNova(p);
   else if (bt.classList.contains('descartar')) descartar(p);
   else if (bt.classList.contains('destravar') && p.retido) destravarEReenviar(p.retido.id, p.retido.chegou === 'incerto');
 });
@@ -5765,14 +5791,16 @@ window.addEventListener('resize', posicionaAlertas);
 
   /* Devolve uma Promise: resolve quando o pedido foi aceito e rejeita com a causa quando o pedido falhou
      (a faixa de cima já mostra o erro). */
-  async function dispara() {
+  async function dispara(condicao) {
     if (emCurso) return { incerto: true, mensagem: 'Já há um pedido de reinício em curso. A faixa abaixo mostra o estado do agente assim que ele responder.' };
     emCurso = true;
     mostra('rodando', 'Pedindo o reinício de ' + AGENTE.nome + '…');
     let d;
     try {
-      d = await api(URL_REINICIO, { method: 'POST', body: {}, timeoutMs: 40000 });
+      d = await api(URL_REINICIO, { method: 'POST', body: condicao ? { condicao } : {}, timeoutMs: 40000, comStatus: true });
     } catch (e) {
+      // O agente começou a trabalhar enquanto a pessoa confirmava: o Web não reiniciou. Não é falha nem pede "Tentar de novo".
+      if (e.codigo === 'AGENTE_COMECOU') return enviado(e.message);
       // 504 ou resposta perdida (sem status HTTP: rede, corte, prazo): o pedido pode ter chegado ao runner. Oferecer
       // "Tentar de novo" já reiniciaria duas vezes, então a faixa só avisa que é incerto.
       if (e.status === 504) return enviado(e.message);   // inclui REINICIO_INCERTO
@@ -5786,8 +5814,8 @@ window.addEventListener('resize', posicionaAlertas);
       throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura
     }
     // Só o corpo { ok: true } do 202 confirma o pedido; um 2xx com outra coisa (HTML de manutenção) é incerto.
-    if (!d || typeof d !== 'object' || d.ok !== true) return enviado('Não recebi a confirmação do pedido de reinício. A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
-    return enviado(null, d);
+    if (!d || d.status !== 202 || !d.corpo || d.corpo.ok !== true) return enviado('Não recebi a confirmação do pedido de reinício. A faixa abaixo mostra o estado de ' + AGENTE.nome + ' assim que ele responder.');
+    return enviado(null, d.corpo);
   }
 
   function abreDialogo() {

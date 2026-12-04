@@ -942,22 +942,25 @@ function criarServidor(opcoes) {
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'reiniciar' && m === 'POST') {
+        let pedido;
+        try { pedido = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+        const condicao = pedido && pedido.condicao === 'sem_inicio' ? 'sem_inicio' : null;
         const r = await conversa.reiniciar(agente, () => {
           if (!sessaoAindaVale(req, sessao)) return 'velha';
           return sessao && !sessao.via && cadeado.travada(req, sessao) ? 'travada' : null;
-        });
+        }, { condicao });
         if (r.sessaoCaiu === 'velha') return recusaSessaoVelha(res, sessao);
         if (r.sessaoCaiu) return H.erroJson(res, 423, MSG_TRAVADO, { travado: true });
         if (sessao.papel === 'colaborador' && r.status >= 400) {
           // O motivo do runner pode trazer endereço, caminho ou orientação técnica: o colaborador recebe só uma causa de lista fechada.
           const emAndamento = r.status === 409 && !!r.corpo && r.corpo.codigo === 'REINICIO_EM_ANDAMENTO';
           const FECHADA = {
-            409: emAndamento ? r.corpo.erro : 'O agente não pôde reiniciar agora. Espere um instante e tente de novo.',
+            409: emAndamento || (r.corpo && r.corpo.codigo === 'AGENTE_COMECOU') ? r.corpo.erro : 'O agente não pôde reiniciar agora. Espere um instante e tente de novo.',
             429: 'Muitos pedidos seguidos. Espere um instante e tente de novo.',
             504: 'Não sei se o pedido de reinício chegou ao agente. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.',
           };
           // O código local (não vem do runner) segue: a tela do colaborador acompanha o reinício que o dono já pediu em vez de oferecer "Tentar de novo".
-          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}, r.corpo && r.corpo.nao_reiniciado === true ? { nao_reiniciado: true } : {}));
+          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}, r.corpo && r.corpo.codigo === 'AGENTE_COMECOU' ? { codigo: 'AGENTE_COMECOU' } : {}, r.corpo && r.corpo.nao_reiniciado === true ? { nao_reiniciado: true } : {}));
         }
         return H.enviaJson(res, r.status, r.corpo);
       }
