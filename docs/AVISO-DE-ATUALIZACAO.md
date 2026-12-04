@@ -48,8 +48,9 @@ commit público, e o `estado.json` ganha dois campos:
 
 O aviso e o recado ao Admin dizem quantas personalizações ficaram por cima, para lembrar que a atualização vai
 precisar juntá-las à versão nova. Sem a referência `origin/main` no clone (nunca houve `git fetch`), o script
-não adivinha a base: registra o motivo e fica sem aviso. Para ler o clone em `/root`, a unidade do aviso usa
-`ProtectHome=read-only` (leitura, nunca escrita).
+não adivinha a base: registra o motivo e fica sem aviso. Para ler o clone em `/root`, a unidade do aviso esconde
+`/root` e `/home` (`ProtectHome=tmpfs`) e mostra só a pasta do clone, em leitura (`BindReadOnlyPaths`).
+Chaves ssh e outras configurações do root continuam invisíveis para ela.
 
 ## O resumo do que mudou
 

@@ -13,11 +13,13 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
     afirma "como root" tem "$s" "User=root"
     afirma "roda o script do app sob flock, esperando ate 90 s pela trava" tem "$s" "ExecStart=/usr/bin/flock -w 90 -E 75 /var/lib/dgclaw/web/atualizacao/.trava /usr/bin/node /opt/dgclaw/app/scripts/checar-atualizacao.mjs"
     afirma "o alvo do flock existe com modo 600" modo_e "$RAIZ/var/lib/dgclaw/web/atualizacao/.trava" 600
-    for linha in NoNewPrivileges=yes ProtectSystem=strict PrivateTmp=yes ProtectHome=read-only ProtectKernelTunables=yes \
+    for linha in NoNewPrivileges=yes ProtectSystem=strict PrivateTmp=yes ProtectHome=tmpfs ProtectKernelTunables=yes \
                  ProtectControlGroups=yes RestrictSUIDSGID=yes TimeoutStartSec=120 \
                  "ReadWritePaths=/var/lib/dgclaw/web/atualizacao /var/log/dgclaw"; do
         afirma "endurecimento: $linha" tem "$s" "$linha"
     done
+    afirma "so o clone aparece em /root, em leitura" grep -qE '^BindReadOnlyPaths=-/' "$s"
+    nega "nada de /root inteiro em leitura" tem "$s" "ProtectHome=read-only"
     afirma "unidade do timer existe" test -f "$u/dgclaw-checar-atualizacao.timer"
     for linha in OnBootSec=15min OnUnitActiveSec=6h RandomizedDelaySec=30min Persistent=true; do
         afirma "timer: $linha" tem "$u/dgclaw-checar-atualizacao.timer" "$linha"

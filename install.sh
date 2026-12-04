@@ -1839,10 +1839,15 @@ FIM
 # /var/lib/dgclaw/web/atualizacao/ para o painel mostrar a faixa. Nao baixa nem instala nada.
 # Quem desliga e a linha DGCLAW_AVISO_ATUALIZACAO=0 do dgclaw.env: o instalador a respeita e NUNCA
 # a reescreve nem a cria (sem a linha, o aviso fica ligado).
-# ProtectHome=read-only (e nao yes): a checagem le o clone git do DG Claw (normalmente em /root/DG-Claw) para achar a base
-# oficial de quem usa a branch de personalizacoes. Continua sem poder gravar nada la.
+# ProtectHome=tmpfs + BindReadOnlyPaths do clone: a checagem le o clone git do DG Claw (normalmente em /root/DG-Claw)
+# para achar a base oficial de quem usa a branch de personalizacoes. So o clone aparece, em leitura; o resto de
+# /root e /home (chaves ssh, configuracoes, segredos) continua invisivel para um script que fala com a rede.
+# O "-" na frente faz a unidade subir mesmo se o clone sumir. Caminho com caractere estranho nao entra na unidade.
 configurar_aviso_atualizacao() {
-    local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar
+    local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar clone_ro=""
+    if [[ "$SCRIPT_DIR" =~ ^/[A-Za-z0-9._/+-]+$ && "$SCRIPT_DIR" != *..* ]]; then
+        clone_ro="BindReadOnlyPaths=-${SCRIPT_DIR#"$R"}"
+    fi
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
     desligar="${desligar//[\'\"]/}"
     criar_pasta 700 "$DG_LIB/web"
@@ -1866,7 +1871,8 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$p_lib/web/atualizacao $p_log
 PrivateTmp=yes
-ProtectHome=read-only
+ProtectHome=tmpfs
+$clone_ro
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
