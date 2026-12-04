@@ -261,14 +261,11 @@ Colaboradores (quem conversa com UM agente)
       Outros: listar [agente], reenviar <id-ou-email>, revogar <id-ou-email>. Ver "dgclaw colaborador ajuda".
       Exemplo:  sudo dgclaw colaborador criar ana maria@empresa.com --nome "Maria"
 
-Equipe (uma pessoa, um agente, as integracoes da funcao dela)
-  dgclaw pessoa convidar <id>
-      Prepara a pessoa ja cadastrada na tela Equipe: cria o agente dela, convida como colaboradora, testa se o agente
-      responde e lista as integracoes a conectar. Nao imprime senha (o dono ve o convite na tela Equipe).
-  dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]
-      Cadastra a pessoa e faz o mesmo que o convidar.
-      Outros: listar [--todas] [--json], desligar <id-ou-email> (nao apaga o agente). Ver "dgclaw pessoa ajuda".
-      Exemplo:  sudo dgclaw pessoa criar --nome "Maria Souza" --email maria@empresa.com --funcao atendimento --motor claude
+Equipe (o registro das pessoas, do agente e das integracoes da funcao dela; o cadastro e na tela Equipe)
+  dgclaw pessoa listar [--json]
+      Mostra id, funcao, agente, motor, estado e pendencias (sem nome nem e-mail).
+  dgclaw pessoa desligar <id>
+      Data a saida da pessoa. Nao revoga login nem apaga o agente: diz o que fazer. Ver "dgclaw pessoa ajuda".
 
 Ronda de seguranca
   dgclaw seguranca [estado|resumo|rodar|aplicar|desfazer|inventario]   ver "dgclaw seguranca ajuda"
