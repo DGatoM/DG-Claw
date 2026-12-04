@@ -97,6 +97,7 @@ def caminhos():
         "reserva": P("var/lib/dgclaw/reserva/balao.bin"), "dir_reserva": P("var/lib/dgclaw/reserva"),
         "log": P("var/log/dgclaw/sentinela.log"), "faxina": os.path.join(AQUI, "faxina.json"),
         "comandos_teste": P("var/lib/dgclaw/sentinela/comandos-teste.log"),
+        "dir_parados": P("var/lib/dgclaw/sentinela/parados"),
     }
 
 
@@ -564,8 +565,10 @@ def cmd_falso(args):
             v = info.get("enabled", "disabled")
             return (0 if v == "enabled" else 1), v + "\n"
         if a[4] == "is-active":
-            v = info.get("active", "active")
+            v = info.get("chrome_active" if a[5] == "dgclaw-tela-chrome.service" else "active", "active")
             return (0 if v == "active" else 3), v + "\n"
+        if a[5] == "dgclaw-tela-chrome.service" and a[4] in ("stop", "start"):
+            return info.get(f"chrome_{a[4]}_rc", 0), ""
         return 0, ""
     if a[:2] == ["systemctl", "is-active"]:
         v = f.get("servicos", {}).get(a[-1], False if a[-1] == "dgclaw-ronda.service" else True)
@@ -891,6 +894,31 @@ def motivo_container(ag):
     if estado == "running":
         return "container ligado mas o programa do agente não responde"
     return "container parado"
+
+
+def parado_pelo_dono(ag):
+    """Marcador gravado por `dgclaw agente parar` E container fora do ar. Com o container ligado o marcador não vale
+    (o agente voltou por outro caminho); container que não existe é problema, não parada."""
+    caminho = os.path.join(caminhos()["dir_parados"], ag["slug"])
+    try:
+        st = os.lstat(caminho)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        ev(f"não consegui ler o marcador de parada do agente {ag['slug']} em {caminho} ({e.strerror or e}); tratei como não parado.")
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    rc, saida = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
+    estado = saida.strip()
+    # Ligado por outro caminho (boot, podman): o marcador venceu, senão esconderia uma queda futura. Os 5 minutos
+    # cobrem o intervalo entre gravar o marcador e o container terminar de parar.
+    if rc == 0 and estado == "running" and agora() - st.st_mtime > 300:
+        try:
+            os.unlink(caminho)
+        except OSError as e:
+            ev(f"não consegui apagar o marcador de parada vencido {caminho} ({e.strerror or e}).")
+    return rc == 0 and estado not in ("", "running")
 
 
 def comando_para(ag, motivo):
@@ -1415,7 +1443,7 @@ def estado_inicial():
     return {"versao": 1, "rodadas": 0, "disco": {"nivel": 0}, "ram": {"nivel": 0, "subindo": 0, "criticas": 0},
             "agentes": {}, "servicos": {}, "notificado": {}, "ultimo_aviso_em": None, "problema_desde": None, "seq": 0,
             "aviso": None, "pendente": None, "faxina": {"ultima": None, "restantes": []},
-            "alivio": {"ronda": False, "chrome": {}}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
+            "alivio": {"ronda": False, "chrome": {}, "fechados": []}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
             "pastas": None, "acoes": [], "canais": {"ultimo_envio_ok": None, "ultima_falha": None}, "config_hash": None}
 
 
@@ -1427,6 +1455,13 @@ def carrega_estado():
             dados = json.load(f)
         for k, v in base.items():
             dados.setdefault(k, v)
+        # Estado gravado por versão antiga: sem "fechados" (ou com lixo no lugar) a lista recomeça vazia.
+        alivio = dados["alivio"] if isinstance(dados.get("alivio"), dict) else {}
+        alivio.setdefault("ronda", False)
+        if not isinstance(alivio.get("chrome"), dict):
+            alivio["chrome"] = {}
+        alivio["fechados"] = [x for x in alivio["fechados"] if isinstance(x, str) and SLUG_RE.match(x)] if isinstance(alivio.get("fechados"), list) else []
+        dados["alivio"] = alivio
         return dados
     except FileNotFoundError:
         return base
@@ -1572,14 +1607,18 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             vistos.add(slug)
             s = est["agentes"].setdefault(slug, {"falhas": 0, "estado": "ok", "desde": None, "motivo": "", "canal": "ok", "canal_desde": None})
             ok, motivo_reg = respostas.get(ag["slug"], (False, ""))
-            if ok is None:
+            if parado_pelo_dono(ag):
+                s["falhas"] = 0
+                s["estado"], s["desde"], s["motivo"] = "parado", None, "parado pelo dono"
+                s["canal"], s["canal_desde"] = "ok", None
+            elif ok is None:
                 s["estado"], s["motivo"] = "desconhecido", motivo_reg
             elif ok:
                 s["falhas"] = 0
                 if s["estado"] == "caido":
                     mudancas.append(("voltou", slug))
                     ev(f"agente {slug} voltou a responder.")
-                if s["estado"] in ("caido", "desconhecido"):
+                if s["estado"] in ("caido", "desconhecido", "parado"):
                     s["estado"], s["desde"], s["motivo"] = "ok", None, ""
             else:
                 s["falhas"] += 1
@@ -1588,7 +1627,7 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
                     s["motivo"] = motivo_container(ag)
                     mudancas.append(("caiu", slug))
                     ev(f"agente {slug} fora do ar: {s['motivo']}.")
-            if rodada_canal and s["estado"] != "caido":
+            if rodada_canal and s["estado"] not in ("caido", "parado"):
                 rc, st = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
                 if rc == 0 and st.strip() == "running":
                     rc1, o1 = cmd(["podman", "exec", ag["container"], "systemctl", "is-enabled", "dgclaw-whatsapp.service"], 10)
@@ -1614,6 +1653,8 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
         s = est["agentes"][ag["slug"]]
         if s["estado"] == "caido":
             estado, motivo, desde = "caido", s["motivo"], s["desde"]
+        elif s["estado"] == "parado":
+            estado, motivo, desde = "parado", s["motivo"], None
         elif s["canal"] == "caido":
             estado, motivo, desde = "canal_caido", "o WhatsApp do agente parou: os clientes não recebem resposta", s["canal_desde"]
         else:
@@ -1707,6 +1748,12 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             est["alivio"]["ronda"] = False
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"alívio de memória falhou ({type(e).__name__}: {e}); sigo com os avisos.")
+    # Religar vale mesmo com ALIVIO_RAM_AUTOMATICO=0: o navegador que a sentinela fechou não pode ficar fechado para sempre.
+    try:
+        if nr == 0:
+            religa_navegador(est, agentes, agora_ts, acoes)
+    except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
+        ev(f"religar o navegador falhou ({type(e).__name__}: {e}); tento de novo na próxima rodada.")
 
     # --- 5/7. decidir o aviso
     aviso = decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, painel_agentes, agentes_mal, servicos_mal, agora_ts)
@@ -1817,27 +1864,73 @@ def alivio_ram(est, agentes, agora_ts, acoes):
         ev("alívio de memória: não entendi a saída do podman stats.")
         return
     por_container = {a["container"]: a for a in agentes}
-    melhor, uso = None, -1.0
-    for s in stats if isinstance(stats, list) else []:
-        nome = s.get("name") or s.get("Name") or ""
+    candidatos = []
+    for s_ in stats if isinstance(stats, list) else []:
+        nome = s_.get("name") or s_.get("Name") or ""
         if nome not in por_container:
             continue
-        v = bytes_de(str(s.get("mem_usage") or s.get("MemUsage") or ""))
-        if v is not None and v > uso:
-            melhor, uso = por_container[nome], v
-    if melhor is None:
+        v = bytes_de(str(s_.get("mem_usage") or s_.get("MemUsage") or ""))
+        if v is not None:
+            candidatos.append((v, por_container[nome]))
+    candidatos.sort(key=lambda x: -x[0])
+    consultas = 0
+    for _, ag in candidatos:
+        ult = est["alivio"]["chrome"].get(ag["slug"])
+        if ult is not None and agora_ts - ult < 1800:
+            continue
+        if consultas >= 4:
+            return
+        consultas += 1
+        rc, ativo = cmd(["podman", "exec", ag["container"], "systemctl", "is-active", "dgclaw-tela-chrome.service"], 10)
+        if rc != 0 or ativo.strip() != "active":
+            continue
+        rc, _ = cmd(["podman", "exec", ag["container"], "systemctl", "stop", "dgclaw-tela-chrome.service"], 20)
+        est["alivio"]["chrome"][ag["slug"]] = agora_ts
+        if rc == 0:
+            if ag["slug"] not in est["alivio"]["fechados"]:
+                est["alivio"]["fechados"].append(ag["slug"])
+            acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": f"fechei o navegador do agente {ag['nome']}",
+                          "texto": f"fechei o navegador do agente {ag['nome']} para liberar memória. A conversa dele continua de pé; o navegador é religado sozinho quando a memória normaliza"})
+            ev(f"alívio de memória: fechei o navegador de {ag['slug']}.")
+        else:
+            ev(f"alívio de memória: não consegui fechar o navegador de {ag['slug']} (código {rc}).")
         return
-    ult = est["alivio"]["chrome"].get(melhor["slug"])
-    if ult is not None and agora_ts - ult < 1800:
+
+
+def religa_navegador(est, agentes, agora_ts, acoes):
+    """Quando a memória normaliza, religa o navegador que o alívio fechou: UM por rodada, para não puxar a memória de volta
+    de uma vez. Container parado sai da lista (ao ligar, a unidade, que é enabled, sobe o navegador junto)."""
+    fechados = est["alivio"]["fechados"]
+    if not fechados:
         return
-    rc, _ = cmd(["podman", "exec", melhor["container"], "systemctl", "stop", "dgclaw-tela-chrome.service"], 20)
-    est["alivio"]["chrome"][melhor["slug"]] = agora_ts
+    slug = fechados[0]
+    ag = next((a for a in agentes if a["slug"] == slug), None)
+    if ag is None:
+        fechados.remove(slug)
+        acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": f"tirei {slug} da lista de navegadores fechados (o agente não existe mais)"})
+        ev(f"alívio de memória: o agente {slug} não existe mais; não há navegador para religar.")
+        return
+    rc, st = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
+    if rc == 125:
+        fechados.remove(slug)
+        acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": f"tirei {slug} da lista de navegadores fechados (o container não existe mais)"})
+        ev(f"alívio de memória: o container de {slug} não existe mais; não há navegador para religar.")
+        return
+    if rc != 0:
+        ev(f"alívio de memória: não consegui ver o estado do container de {slug} (código {rc}); tento religar o navegador na próxima rodada.")
+        return
+    if st.strip() != "running":
+        fechados.remove(slug)
+        ev(f"alívio de memória: o container de {slug} está parado ({st.strip() or 'sem estado'}); o navegador sobe junto quando ele ligar.")
+        return
+    rc, _ = cmd(["podman", "exec", ag["container"], "systemctl", "start", "dgclaw-tela-chrome.service"], 20)
     if rc == 0:
-        acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": f"fechei o navegador do agente {melhor['nome']}",
-                      "texto": f"fechei o navegador do agente {melhor['nome']} para liberar memória. A conversa dele continua de pé; o navegador volta quando ele precisar"})
-        ev(f"alívio de memória: fechei o navegador de {melhor['slug']}.")
+        fechados.remove(slug)
+        acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": f"religuei o navegador do agente {ag['nome']}",
+                      "texto": f"religuei o navegador do agente {ag['nome']}, porque a memória normalizou"})
+        ev(f"alívio de memória: religuei o navegador de {slug}.")
     else:
-        ev(f"alívio de memória: não consegui fechar o navegador de {melhor['slug']} (código {rc}).")
+        ev(f"alívio de memória: não consegui religar o navegador de {slug} (código {rc}); tento de novo na próxima rodada.")
 
 
 # --- avisos ------------------------------------------------------------------------------------

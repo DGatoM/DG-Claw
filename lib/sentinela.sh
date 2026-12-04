@@ -28,6 +28,37 @@ sentinela_py() {
     python3 -I "$SENTINELA_PY" "$@"
 }
 
+# Marcador de "parado pelo dono": $DG_LIB/sentinela/parados/<slug>. A sentinela o le para nao tratar como queda um agente
+# que a propria pessoa desligou. Pasta 700, arquivo 600, nunca por link simbolico; falhar aqui vira aviso, nao falha do comando.
+sentinela_marcar_parado() {
+    local slug="$1" dir="$DG_LIB/sentinela/parados"
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] gravaria o marcador $dir/$slug (agente parado pelo dono)"
+        return 0
+    fi
+    if [ -L "$DG_LIB/sentinela" ] || [ -L "$dir" ]; then
+        aviso "nao gravei o marcador de parada do agente $slug: $dir esta atras de um link simbolico. A sentinela pode avisar que ele caiu; apague o link e rode de novo."
+        return 0
+    fi
+    if ! ( umask 077; mkdir -p -- "$dir" ) 2>/dev/null || ! chmod 700 -- "$dir" 2>/dev/null; then
+        aviso "nao consegui preparar a pasta $dir. A sentinela pode avisar que o agente $slug caiu, mas ele foi parado por voce."
+        return 0
+    fi
+    rm -f -- "$dir/$slug" 2>/dev/null
+    if ! ( umask 077; set -o noclobber; : >"$dir/$slug" ) 2>/dev/null; then
+        aviso "nao consegui gravar o marcador $dir/$slug. A sentinela pode avisar que o agente $slug caiu, mas ele foi parado por voce."
+    fi
+    return 0
+}
+
+sentinela_desmarcar_parado() {
+    local slug="$1" dir="$DG_LIB/sentinela/parados"
+    [ "$ENSAIO" = 1 ] && return 0
+    [ -L "$DG_LIB/sentinela" ] || [ -L "$dir" ] && return 0
+    rm -f -- "$dir/$slug" 2>/dev/null
+    return 0
+}
+
 sentinela_main() {
     local sub="${1:-}"
     [ "$#" -eq 0 ] || shift

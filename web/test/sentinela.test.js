@@ -291,6 +291,23 @@ test('testar: motor ausente, saída ilegível e timeout viram erro em português
   assert.match(lento.erro, /60 segundos/);
 });
 
+test('agente parado pelo dono: a API mantém o estado "parado" e o cartão o mostra sem alarme', async () => {
+  const w = await subirWeb({ agentes: AGENTES });
+  try {
+    await w.login();
+    gravaEstado(w.dados, estado({ nivel_geral: 'ok', agentes: [{ slug: 'luna', nome: 'Luna', estado: 'parado', desde: null, motivo: 'parado pelo dono' }] }));
+    const r = await w.c.get('/api/v1/sentinela');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.agentes[0].estado, 'parado');
+    assert.equal(r.json.agentes[0].motivo, 'parado pelo dono');
+  } finally { await w.fechar(); }
+  const e = { instalado: true, ...estado({ nivel_geral: 'ok', agentes: [{ slug: 'luna', nome: 'Luna', estado: 'parado', motivo: 'parado pelo dono' }] }), parada: false };
+  const h = S.corpoHtml(e, Date.now());
+  assert.match(h, /sd-n-aviso">Parado por você<\/span> <b>Luna/);
+  assert.match(h, /parado pelo dono/);
+  assert.equal(F.situacao(e), null);
+});
+
 test('faixa: só aparece com nível sério, crítico ou agente fora do ar, com a frase certa', () => {
   assert.equal(F.situacao(null), null);
   assert.equal(F.situacao({ instalado: false }), null);

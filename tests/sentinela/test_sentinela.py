@@ -548,7 +548,7 @@ def caso_9_alivio_de_ram():
     c = Cenario()
     c.agentes("luna", "akaki")
     dados = {"disco": [disco(10)], "ram": ram(98), "servicos": {"dgclaw-ronda.service": True},
-             "podman": {"stats": [{"name": "dgclaw-akaki", "mem_percent": "92.0%", "mem_usage": "180MB / 200MB"}, {"name": "dgclaw-luna", "mem_percent": "11.5%", "mem_usage": "3.2GB / 28GB"}, {"name": "outro-container", "mem_percent": "80%", "mem_usage": "9GB / 10GB"}]}}
+             "podman": {"exec": {"akaki": {"chrome_active": "inactive"}}, "stats": [{"name": "dgclaw-akaki", "mem_percent": "92.0%", "mem_usage": "180MB / 200MB"}, {"name": "dgclaw-luna", "mem_percent": "11.5%", "mem_usage": "3.2GB / 28GB"}, {"name": "outro-container", "mem_percent": "80%", "mem_usage": "9GB / 10GB"}]}}
     c.falso(dados)
     for _ in range(4):
         c.rodar()
@@ -579,6 +579,171 @@ def caso_9_alivio_de_ram():
         c.rodar()
     confere(not any(" stop " in x for x in c.comandos()), "ALIVIO_RAM_AUTOMATICO=0 não para nada")
     c.limpar()
+
+
+def estado_com(c, fechados, ram_nivel=0):
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps({"versao": 1, "ram": {"nivel": ram_nivel, "subindo": 0, "criticas": 0},
+              "alivio": {"ronda": True, "chrome": {}, "fechados": fechados}}), 0o600)
+
+
+def caso_9f_navegador_fechado_volta():
+    print("9f. navegador fechado pelo alívio: só fecha quem tem navegador ativo, e religa quando a memória normaliza")
+    chrome_stop = "podman exec dgclaw-{} systemctl stop dgclaw-tela-chrome.service"
+    chrome_start = "podman exec dgclaw-{} systemctl start dgclaw-tela-chrome.service"
+    stats = [{"name": "dgclaw-luna", "mem_usage": "3.2GB / 28GB"}, {"name": "dgclaw-akaki", "mem_usage": "1.0GB / 28GB"}]
+    # navegador inativo é pulado: o próximo da fila é fechado e só ele entra na lista
+    c = Cenario()
+    c.agentes("luna", "akaki")
+    c.falso({"disco": [disco(10)], "ram": ram(98), "podman": {"stats": stats, "exec": {"luna": {"chrome_active": "inactive"}}}})
+    for _ in range(5):
+        c.rodar()
+    cm = c.comandos()
+    confere("podman exec dgclaw-luna systemctl is-active dgclaw-tela-chrome.service" in cm, "consulta se o navegador do maior consumidor está ativo")
+    confere(chrome_stop.format("luna") not in cm, "navegador inativo (luna) não é parado")
+    confere(cm.count(chrome_stop.format("akaki")) == 1, "o próximo da fila (akaki), com navegador ativo, é fechado")
+    confere(c.interno()["alivio"]["fechados"] == ["akaki"], "só o agente de fato fechado entra em alivio.fechados")
+    # a memória normaliza: o navegador volta, um por vez
+    c.falso({"disco": [disco(10)], "ram": ram(50), "podman": {"stats": stats, "exec": {"luna": {"chrome_active": "inactive"}}}})
+    c.rodar()
+    confere(c.comandos().count(chrome_start.format("akaki")) == 1, "com a memória em ok, o navegador do akaki é religado")
+    confere(c.interno()["alivio"]["fechados"] == [], "religado com rc 0 sai da lista")
+    confere("religuei o navegador de akaki" in c.le("var/log/dgclaw/sentinela.log"), "o log registra o que foi feito")
+    confere(any("religuei o navegador" in a["descricao"] for a in c.interno()["acoes"]), "a ação fica no histórico")
+    c.limpar()
+    # stop que falha: não entra na lista
+    c = Cenario()
+    c.agentes("luna")
+    c.falso({"disco": [disco(10)], "ram": ram(98), "podman": {"stats": stats[:1], "exec": {"luna": {"chrome_stop_rc": 1}}}})
+    for _ in range(5):
+        c.rodar()
+    confere(c.comandos().count(chrome_stop.format("luna")) >= 1, "tentou fechar o navegador")
+    confere(c.interno()["alivio"]["fechados"] == [], "stop com código diferente de 0 não entra em alivio.fechados")
+    c.limpar()
+    # religar vale com o alívio automático desligado; um por rodada; falha tenta de novo
+    c = Cenario(conf="ALIVIO_RAM_AUTOMATICO=0")
+    c.agentes("luna", "akaki")
+    estado_com(c, ["luna", "akaki"])
+    c.falso({"disco": [disco(10)], "ram": ram(50), "podman": {"exec": {"luna": {"chrome_start_rc": 1}}}})
+    c.rodar()
+    cm = c.comandos()
+    confere(cm.count(chrome_start.format("luna")) == 1 and cm.count(chrome_start.format("akaki")) == 0, "ALIVIO_RAM_AUTOMATICO=0 ainda religa, e só um navegador por rodada")
+    confere(c.interno()["alivio"]["fechados"] == ["luna", "akaki"], "religar que falhou mantém o agente na lista")
+    confere("não consegui religar o navegador de luna" in c.le("var/log/dgclaw/sentinela.log"), "a falha é registrada com o motivo")
+    c.rodar()
+    confere(c.comandos().count(chrome_start.format("luna")) == 2, "na rodada seguinte tenta de novo o mesmo navegador")
+    c.falso({"disco": [disco(10)], "ram": ram(50)})
+    c.rodar()
+    confere(c.interno()["alivio"]["fechados"] == ["akaki"], "religou com sucesso: luna sai da lista")
+    c.rodar()
+    confere(c.interno()["alivio"]["fechados"] == [] and c.comandos().count(chrome_start.format("akaki")) == 1, "a rodada seguinte religa o akaki")
+    c.limpar()
+    # memória ainda alta: nada é religado
+    c = Cenario()
+    c.agentes("luna")
+    estado_com(c, ["luna"], ram_nivel=1)
+    c.falso({"disco": [disco(10)], "ram": ram(86)})
+    c.rodar()
+    confere(not any("tela-chrome" in x for x in c.comandos()) and c.interno()["alivio"]["fechados"] == ["luna"], "com a memória acima de ok o navegador continua fechado")
+    c.limpar()
+    # container parado e agente que não existe mais saem da lista, sem religar
+    c = Cenario()
+    c.agentes("luna")
+    estado_com(c, ["luna", "fantasma"])
+    c.falso({"disco": [disco(10)], "ram": ram(50), "podman": {"inspect": {"luna": "exited"}}})
+    c.rodar()
+    confere(c.interno()["alivio"]["fechados"] == ["fantasma"] and not any(" start " in x for x in c.comandos()), "container parado sai da lista sem religar nada")
+    c.rodar()
+    confere(c.interno()["alivio"]["fechados"] == [] and any("fantasma" in a["descricao"] for a in c.interno()["acoes"]), "agente que não existe mais sai da lista e a ação é registrada")
+    c.limpar()
+    # estado antigo, sem a chave "fechados"
+    c = Cenario()
+    c.agentes("luna")
+    c.escreve("var/lib/dgclaw/sentinela/estado.json", json.dumps({"versao": 1, "alivio": {"ronda": False, "chrome": {"luna": 5}}}), 0o600)
+    c.falso({"disco": [disco(10)], "ram": ram(50)})
+    r = c.rodar()
+    confere(r.returncode == 0 and c.interno()["alivio"]["fechados"] == [] and c.interno()["alivio"]["chrome"] == {"luna": 5}, "estado antigo sem 'fechados' é aceito, sem perder o resto")
+    c.limpar()
+
+
+def caso_9g_agente_parado_pelo_dono():
+    print("9g. agente parado pelo dono não é alarme; sem marcador ou com o container ligado continua sendo")
+    tg = Gravador()
+    marcador = "var/lib/dgclaw/sentinela/parados/luna"
+    quebrado = {"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}, "podman": {"inspect": {"luna": "exited"}}}
+    # controle positivo: sem marcador o mesmo cenário alarma
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.falso(quebrado)
+    c.rodar()
+    c.rodar()
+    ag = c.painel()["agentes"][0]
+    confere(ag["estado"] == "caido" and ag["motivo"] == "container parado" and c.painel()["nivel_geral"] == "critico", "controle: sem marcador, container parado é agente caído")
+    # o dono parou o agente que estava caído: limpa sem 'voltou'
+    antes = len(c.textos_tg())
+    c.escreve(marcador, "", 0o600)
+    c.rodar()
+    ag = c.painel()["agentes"][0]
+    confere(ag["estado"] == "parado" and ag["motivo"] == "parado pelo dono" and c.painel()["nivel_geral"] == "ok", "com o marcador, o agente vira 'parado pelo dono' e o nível volta a ok")
+    confere(not any("voltou a responder" in t for t in c.textos_tg()[antes:]), "nenhum aviso 'voltou' para o agente parado")
+    for _ in range(3):
+        c.rodar()
+    confere(c.painel()["agentes"][0]["estado"] == "parado" and not any("AGENTE FORA DO AR" in t for t in c.textos_tg()[antes:]), "parado pelo dono segue sem alarme nas rodadas seguintes")
+    # o dono liga de novo: volta a ok sem aviso de queda
+    c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}})
+    antes = len(c.textos_tg())
+    c.rodar()
+    confere(c.painel()["agentes"][0]["estado"] == "ok" and not any("voltou a responder" in t for t in c.textos_tg()[antes:]), "ao ligar de novo o estado volta a ok sem 'voltou'")
+    c.limpar()
+    # marcador desde o começo, nunca houve alarme
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.escreve(marcador, "", 0o600)
+    c.falso(quebrado)
+    for _ in range(4):
+        c.rodar()
+    ag = c.painel()["agentes"][0]
+    confere(ag["estado"] == "parado" and ag["motivo"] == "parado pelo dono" and c.interno()["agentes"]["luna"]["estado"] == "parado", "parado pelo dono: estado e motivo no painel e no estado interno")
+    confere(c.painel()["nivel_geral"] == "ok", "parado pelo dono não conta no nível geral")
+    out = c.rodar("estado")
+    confere("Agente Luna: parado (parado pelo dono)" in out.stdout, "o comando estado mostra o agente como parado")
+    c.limpar()
+    # marcador com o container ligado: ignorado, o runner mudo é problema
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.escreve(marcador, "", 0o600)
+    c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}})
+    c.rodar()
+    c.rodar()
+    ag = c.painel()["agentes"][0]
+    confere(ag["estado"] == "caido" and ag["motivo"] == "container ligado mas o programa do agente não responde", "marcador com o container ligado é ignorado")
+    c.limpar()
+    # ligado por fora do CLI há mais de 5 minutos: o marcador some, e a queda seguinte volta a alarmar
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.escreve(marcador, "", 0o600)
+    c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "ok"}})
+    velho = 86400.0
+    os.utime(c.raiz + "/" + marcador, (velho, velho))
+    c.rodar()
+    confere(not os.path.exists(c.raiz + "/" + marcador), "marcador vencido é apagado com o container ligado")
+    c.falso(quebrado)
+    c.rodar()
+    c.rodar()
+    ag = c.painel()["agentes"][0]
+    confere(ag["estado"] == "caido" and ag["motivo"] == "container parado", "depois de vencer o marcador, a queda real alarma")
+    c.limpar()
+    # marcador que é link simbólico não vale
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.escreve("var/lib/dgclaw/sentinela/alvo", "", 0o600)
+    os.makedirs(c.raiz + "/var/lib/dgclaw/sentinela/parados", exist_ok=True)
+    os.symlink(c.raiz + "/var/lib/dgclaw/sentinela/alvo", c.raiz + "/" + marcador)
+    c.falso(quebrado)
+    c.rodar()
+    c.rodar()
+    confere(c.painel()["agentes"][0]["estado"] == "caido", "marcador que é link simbólico é ignorado")
+    c.limpar()
+    tg.parar()
 
 
 def caso_9b_pastas_ignoram_montagem_remota():

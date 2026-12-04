@@ -127,3 +127,50 @@ test("falha no arquivo do medidor desliga só o statusLine e mantém as regras d
     delete cfg.denyTools;
   }
 });
+
+test("settings do Claude: o Stop leva o hook do runner e depois a trava de resposta, com timeout", async () => {
+  const { TRAVA_RESPOSTA_SOURCE } = await import("./trava-resposta-source.js");
+  (principal.descritor.config as { stopHooks?: string[] }).stopHooks = ["echo extra"];
+  const arquivo = escreverSettings(principal, NONCE);
+  assert.ok(arquivo);
+  const hooks = JSON.parse(fs.readFileSync(arquivo!, "utf8")).hooks.Stop[0].hooks;
+  assert.ok(hooks.length >= 3);
+  assert.match(hooks[0].command, /runner-hook\.mjs/);
+  assert.match(hooks[1].command, /trava-resposta\.mjs" --agent .* --port \d+ --nonce [0-9a-f]{64}$/);
+  assert.equal(hooks[1].timeout, 10);
+  assert.equal(hooks[2].command, "echo extra");
+  const f = path.join(amb.estado, "runner-hooks", "trava-resposta.mjs");
+  assert.equal(fs.readFileSync(f, "utf8"), TRAVA_RESPOSTA_SOURCE);
+  delete (principal.descritor.config as { stopHooks?: string[] }).stopHooks;
+});
+
+test("GET /api/agents/:id traz reciboPendente: false normalmente e true enquanto a vigia do recibo do Enter está ativa", async () => {
+  const antes = await req("GET", `/api/agents/${ID}`);
+  assert.equal(antes.status, 200);
+  assert.equal(antes.corpo.data.reciboPendente, false);
+  principal.vigiaDoRecibo = setTimeout(() => {}, 60_000);
+  principal.vigiaDoRecibo.unref();
+  try {
+    const durante = await req("GET", `/api/agents/${ID}`);
+    assert.equal(durante.corpo.data.reciboPendente, true);
+  } finally {
+    clearTimeout(principal.vigiaDoRecibo);
+    principal.vigiaDoRecibo = null;
+  }
+  const depois = await req("GET", `/api/agents/${ID}`);
+  assert.equal(depois.corpo.data.reciboPendente, false);
+});
+
+test("GET /api/agents/:id traz retidosIncertos: 0 normalmente e a contagem dos pedidos retidos como entrega incerta (reciboPendente continua separado)", async () => {
+  const antes = await req("GET", `/api/agents/${ID}`);
+  assert.equal(antes.corpo.data.retidosIncertos, 0);
+  principal.retidos.push({ texto: "pedido-retido", em: Date.now(), incerto: true } as never);
+  try {
+    const durante = await req("GET", `/api/agents/${ID}`);
+    assert.equal(durante.corpo.data.retidosIncertos, 1);
+    assert.equal(durante.corpo.data.reciboPendente, false, "os retidos como incertos não entram em reciboPendente");
+  } finally {
+    principal.retidos.length = 0;
+  }
+  assert.equal((await req("GET", `/api/agents/${ID}`)).corpo.data.retidosIncertos, 0);
+});

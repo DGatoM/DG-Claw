@@ -42,7 +42,7 @@ Com estado:
 ```
 
 - `nivel_geral` e `nivel` (de cada medida): `ok`, `aviso`, `serio` ou `critico`.
-- Agente: `estado` é `ok`, `caido` (não responde) ou `canal_caido` (o WhatsApp dele parou).
+- Agente: `estado` é `ok`, `caido` (não responde), `canal_caido` (o WhatsApp dele parou) ou `parado` (a pessoa o parou com `dgclaw agente parar`; não é alarme).
 - `canais.*` só diz se o canal está configurado (verdadeiro ou falso), nunca o valor.
 - `idade_s` é há quantos segundos o arquivo foi atualizado; `parada` fica `true` quando passa de 5 minutos
   (a sentinela deveria rodar a cada minuto: peça ao Admin para conferir o `dgclaw-sentinela.timer`).

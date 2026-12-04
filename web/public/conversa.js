@@ -21,13 +21,14 @@ const $ = id => document.getElementById(id);
 /* Regras puras da conversa (conversa-puro.js). Se o arquivo não carregar, a tela segue de pé com
    versões mínimas que não separam nada: o render não pode quebrar por causa de um arquivo auxiliar. */
 const PURO = window.DGConversaPuro || (() => {
-  console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o 🎤, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
+  console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
   return {
     avisoDescansando: () => false,
     registraFechamento: mapa => mapa || {},
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
+    baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
 })();
 
@@ -59,8 +60,28 @@ function mostraErroTela(titulo, texto, agentes) {
   if (barra) barra.hidden = true;
 }
 
+/* O histórico inicial sai junto com a lista de agentes (o slug já está na URL), em vez de esperar
+   por ela. carregar(true) consome a promessa; se ela falhou ou o agente não existe, carregar() pede de
+   novo pelo caminho normal, que mostra o erro de sempre (e leva ao login num 401). */
+let historicoAntecipado = null;
+const PAGINA_INICIAL = 60;   // o mesmo PAGINA de iniciaTela
+
+function antecipaHistorico(slug) {
+  historicoAntecipado = fetch('/api/v1/agents/' + encodeURIComponent(slug) + '/messages?limit=' + PAGINA_INICIAL, { cache: 'no-store' })
+    .then(async r => {
+      let corpo = null;
+      try { corpo = await r.json(); } catch (e) { corpo = null; }
+      if (!r.ok || !corpo || corpo.ok === false) throw new Error('a API respondeu ' + r.status);
+      return corpo;
+    });
+  // quem consome trata a falha; aqui só evita "unhandled rejection" se ninguém chegar a consumir
+  historicoAntecipado.catch(() => {});
+}
+
 async function boot() {
   let d = null;
+  const slugCedo = slugDaUrl();
+  if (slugCedo) antecipaHistorico(slugCedo);
   try {
     const r = await fetch('/api/v1/agents', { cache: 'no-store' });
     if (r.status === 401) {
@@ -196,7 +217,7 @@ const AQUI = location.pathname + location.search;
 const EH_ADMIN = AGENTE.tipo === 'admin';
 /* Colaborador: só este agente. Tira da tela o que é do dono (o servidor também barra; aqui é para não sobrar botão que não leva a lugar nenhum). */
 const COLAB = !!(window.DGPapel && window.DGPapel.colaborador);
-if (COLAB) for (const id of ['btnMesa', 'btnLembretes', 'btnNaoLida', 'trocaBaixo']) { const e = $(id); if (e) e.remove(); }
+if (COLAB) for (const id of ['btnMesa', 'btnLembretes', 'btnNaoLida', 'trocaBaixo', 'btnPararAgente']) { const e = $(id); if (e) e.remove(); }
 /* A Mesa e os Lembretes levam o agente junto (?a=), para o menu deles ser o deste agente. */
 (function () {
   // localStorage para a casca das outras telas; o cookie é o que o servidor lê na rota "/" (abre o último agente usado)
@@ -206,6 +227,8 @@ if (COLAB) for (const id of ['btnMesa', 'btnLembretes', 'btnNaoLida', 'trocaBaix
     if (el) el.href = window.DGMenuLado.comAgente(href, AGENTE.id);
   });
 })();
+/* Em tela larga a Mesa abre AO LADO da conversa (mesa-lado.js); em tela estreita o botão navega como sempre. */
+if (window.DGMesaLado) window.DGMesaLado.inicia({ slug: AGENTE.id, colaborador: COLAB });
 if (window.campoCofre) window.campoCofre.configurar({ agente: AGENTE.id, nome: AGENTE.nome });
 
 /* Anonimizar documentos (docs/ANONIMIZAR.md). Com a opção ligada para este agente: o selo no cabeçalho leva à tela,
@@ -263,7 +286,7 @@ function pintaAvatar(el, a) {
   el.style.background = a.cor || '#2f9e5e';
 }
 document.documentElement.style.setProperty('--accent', AGENTE.cor || '#2f9e5e');
-document.title = AGENTE.nome + ' - DG Claw';
+document.title = AGENTE.nome + ' - ' + dsMarca.nome;
 $('nomeAgente').textContent = AGENTE.nome;
 pintaAvatar(avEl, AGENTE);
 entrada.placeholder = 'Escrever para ' + AGENTE.nome;
@@ -288,6 +311,7 @@ const atividadeEl = $('atividade');
 const atvNomeEl = atividadeEl && atividadeEl.querySelector('.atv-nome');
 const atvSepEl = atividadeEl && atividadeEl.querySelector('.atv-sep');
 const atvAcaoEl = atividadeEl && atividadeEl.querySelector('.atv-acao');
+const atvPararEl = $('btnPararAgente');
 window.atividadeFoto = null;
 let atvDeslocaMs = 0;          // relógio do servidor menos o do aparelho
 let atvDetalheAte = 0;         // até quando o toque mostra o detalhe no lugar do texto
@@ -360,8 +384,10 @@ function pintaAtividade() {
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
     atividadeEl.hidden = !mostra;
   }
-  if (!mostra) { atvBase = null; return; }
+  if (!mostra) { atvBase = null; if (atvPararEl) atvPararEl.hidden = true; return; }
   const f = atvFrase(est);
+  // Parar só quando está trabalhando de verdade: com permissão ou pergunta abertas já há botões próprios
+  if (atvPararEl) atvPararEl.hidden = !(est.estado === 'trabalhando' && est.alerta !== 'permissao' && est.alerta !== 'pergunta');
   atividadeEl.className = f.classe;
   atividadeEl.title = f.titulo;
   if (Date.now() < atvDetalheAte) {
@@ -406,6 +432,33 @@ if (atividadeEl) {
     pintaAtividade();
     setTimeout(pintaAtividade, 4100);
   });
+  /* Botão Parar: um Esc na sessão do agente (POST /parar). Sem confirmação; reabilita depois de 3 s (a trava do runner). */
+  if (atvPararEl) {
+    atvPararEl.addEventListener('click', async ev => {
+      ev.stopPropagation();         // não abre o detalhe da faixa nem as mídias
+      if (atvPararEl.disabled || demoAtividade) return;
+      atvPararEl.disabled = true;
+      // Fica desabilitado até a resposta chegar E a trava de 3 s (ou a espera do 429) passar: nunca dois Esc em voo.
+      const inicio = Date.now();
+      let esperaMs = 3000;
+      try {
+        const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
+        if (d && d.ok === true) mostraSempre(fAviso, d.mensagem || ('Mandei um Esc para ' + AGENTE.nome + '.'));
+        else mostraSempre(fErro, 'A resposta do Parar de ' + AGENTE.nome + ' veio incompleta. Olhe a conversa antes de apertar de novo: dois Esc seguidos podem travar a sessão.');
+      } catch (e) {
+        const espere = e.dados && typeof e.dados.espere_s === 'number' ? e.dados.espere_s : null;
+        if (e.status === 429 && espere !== null) esperaMs = Math.ceil(espere * 1000) + 100;
+        // Sem status HTTP (rede, corte, prazo) ou 504 INCERTO: o Esc pode ter chegado; não diga que falhou.
+        const reconhecido = ['MUITO_RAPIDO', 'NO_PTY', 'NAO_TRABALHANDO', 'COMPACTANDO', 'ESPERANDO_DECISAO', 'RESPOSTA_EM_ANDAMENTO', 'SO_O_DONO', 'RUNNER_FORA', 'RUNNER_ANTIGO', 'AGENTE_DE_OUTRO_RUNNER', 'RECUSADO'].includes(e.codigo);
+        if (!e.status || (e.status === 504 && e.codigo === 'INCERTO') || (e.status >= 500 && !reconhecido)) mostraSempre(fErro, 'Não sei se o pedido de parar chegou a ' + AGENTE.nome + '. Olhe a conversa antes de apertar de novo.');
+        else mostraSempre(fErro, 'Não consegui parar ' + AGENTE.nome + ': ' + e.message);
+      } finally {
+        // A trava de 3 s conta desde o clique; a espera do 429 conta desde a resposta.
+        const atraso = esperaMs === 3000 ? Math.max(0, 3000 - (Date.now() - inicio)) : esperaMs;
+        setTimeout(() => { atvPararEl.disabled = false; }, atraso);
+      }
+    });
+  }
   /* "há 3 min" anda sozinho, sem evento: um timer local. */
   setInterval(() => {
     if (document.visibilityState !== 'visible' || !window.atividadeFoto) return;
@@ -668,9 +721,10 @@ async function lcCopia(texto) {
 /* Abre o cartão. `manual`: veio do /login (fica mesmo com a conta conectada). */
 let lcAvisouColab = false;
 function lcAbre(manual, semConferir) {
-  // Colaborador não conecta conta: o servidor nega o login inteiro. Só avisa, uma vez, em vez de abrir o cartão.
+  // Colaborador conecta a conta pela página Conectar conta (que confere no servidor se o agente está sem conta).
+  // Aqui só avisa, uma vez, em vez de abrir o cartão do dono.
   if (window.DGPapel && window.DGPapel.colaborador) {
-    if (!lcAvisouColab) { lcAvisouColab = true; mostraAviso('O agente precisa entrar numa conta, e isso é só do dono do DG Claw. Avise o dono.'); }
+    if (!lcAvisouColab) { lcAvisouColab = true; mostraAviso('O agente ainda não tem uma conta de IA conectada. Você pode conectar a sua em Conectar conta, no menu. Se o login expirou e a conta não é sua, avise o dono do ' + dsMarca.nome + '.'); }
     return;
   }
   if (lc.aberto) { if (manual) { lc.manual = true; lc.dispensado = false; } lcDesenha(); return; }
@@ -1134,18 +1188,68 @@ async function pqEnvia(perg, cancelar) {
   }
 }
 
-/* Aviso de fila no balão: a mensagem foi entregue ao runner mas o agente ainda não a leu. */
+/* Aviso de fila no balão: a mensagem foi entregue ao runner mas o agente ainda não a leu. Quem manda é o runner
+   (lista `na_fila` da atividade): o aviso fica até a mensagem sair de lá, e uma mensagem que está na fila e não tem
+   balão nesta página (a página foi recarregada, ou o envio veio de outro aparelho) ganha um. Runner que não informa
+   a fila cai na regra antiga: o aviso some quando o agente fica ocioso. */
 function filaSincroniza() {
   let mudou = false;
   const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
+  // lista cortada pelo servidor (muitas mensagens na fila): ausência nela não prova que a mensagem saiu
+  const lista = est && Array.isArray(est.na_fila) ? est.na_fila : null;
+  const completa = !(est && est.na_fila_parcial);   // lista parcial: presença vale, ausência não prova nada
+  if (lista) {
+    const ids = new Set(lista.map(x => x.msg).filter(Boolean));
+    for (const p of pendentes) {
+      // lista atrasada (o runner ainda não tinha a mensagem quando foi consultado) não apaga o aviso: 6 s de folga
+      if (completa && p.fila && p.msgId && !ids.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000) { p.fila = null; mudou = true; }
+      else if (!p.fila && p.msgId && ids.has(p.msgId) && p.estado === 'enviada') { p.fila = 'resposta'; mudou = true; }
+    }
+    // balão que só existia por causa da fila (reconstruído do servidor) sai quando a mensagem sai dela: a cópia
+    // de verdade já está chegando na thread
+    const antes = pendentes.length;
+    if (completa) pendentes = pendentes.filter(p => !(p.daFila && p.msgId && !ids.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000));
+    if (pendentes.length !== antes) mudou = true;
+    // o evento da fila chegou antes da resposta do envio: o balão reconstruído cede ao otimista
+    const ids2 = new Set(pendentes.filter(p => !p.daFila && p.msgId).map(p => p.msgId));
+    const antes2 = pendentes.length;
+    pendentes = pendentes.filter(p => !(p.daFila && ids2.has(p.msgId)));
+    if (pendentes.length !== antes2) mudou = true;
+    for (const x of lista) {
+      if (!x.msg || pendentes.some(p => p.msgId === x.msg)) continue;
+      const quando = new Date(x.em);
+      const horaItem = quando.toTimeString().slice(0, 5);
+      pendentes.push({
+        n: ++seqPendente, texto: x.texto || ('Mensagem enviada às ' + horaItem + ' ainda na fila. O texto não está disponível nesta tela agora.'), estado: 'enviada', erro: null, cid: novoClienteId(),
+        criadoEm: x.em, epLocal: x.em / 1000, ep: x.em / 1000 - 2, tentativa: 1,
+        hhmm: quando.toTimeString().slice(0, 5), dia: quando.toLocaleDateString('pt-BR'),
+        fila: 'resposta', filaEm: x.em, msgId: x.msg, daFila: true,
+      });
+      mudou = true;
+    }
+    // comando sem id (ex.: /context): com a fila vazia, o aviso sai depois da folga
+    if (completa && !lista.length) for (const p of pendentes) {
+      if (p.fila && !p.msgId && atvAgoraMs() - (p.filaEm || 0) > 6000) { p.fila = null; mudou = true; }
+    }
+    for (const p of pendentes) {
+      if (!p.fila || !p.msgId) continue;
+      const x = lista.find(y => y.msg === p.msgId);
+      if (x && p.filaEm !== x.em) { p.filaEm = x.em; mudou = true; }
+    }
+  }
   for (const p of pendentes) {
     if (!p.fila) continue;
-    // agente ocioso e a cópia ainda não apareceu: o aviso já não vale
-    if (est && est.estado === 'ocioso') { p.fila = null; mudou = true; }
-    else mudou = true;
+    // runner sem a lista: agente ocioso e a cópia ainda não apareceu, o aviso já não vale
+    if (!lista && est && est.estado === 'ocioso') { p.fila = null; mudou = true; }
+    else mudou = true;   // o tempo de espera no balão anda sozinho
+  }
+  // balão ainda dentro da folga: olha de novo quando ela acabar (o servidor não repete uma atividade idêntica)
+  if (!filaReavalia && pendentes.some(p => p.fila && p.msgId && atvAgoraMs() - (p.filaEm || 0) <= 6000)) {
+    filaReavalia = setTimeout(() => { filaReavalia = null; filaSincroniza(); }, 6500);
   }
   if (mudou) render();
 }
+let filaReavalia = null;
 
 /* O estado de descanso da tela depende do stream: sem ele as mensagens novas
    não chegam sozinhas, e a pessoa precisa ler isso (sem animação nenhuma). */
@@ -1207,7 +1311,7 @@ function respiroDasFaixas() {
 const mostraErro = t => faixa(fErro, t);
 fErro.querySelector('.x').onclick = () => faixa(fErro, '');
 
-/* Aviso amarelo fechado no ✕ descansa 48 h (a cota de voz voltava toda hora). Passou o prazo
+/* Aviso amarelo fechado no X descansa 48 h (a cota de voz voltava toda hora). Passou o prazo
    e o problema continua, ele volta. Sem localStorage, o aviso só deixa de ser silenciado.
    Não confundir com fechaAviso, que é outra coisa. */
 const CHAVE_DESCANSO = 'dgclaw:avisos-fechados';
@@ -1223,6 +1327,8 @@ function fechaFaixaAviso() {
   }
   faixa(fAviso, '');
 }
+/* Resultado de uma ação do dono (ex.: Parar): sempre aparece, sem passar pelo histórico de avisos dispensados. */
+const mostraSempre = (el, t) => faixa(el, t);
 const mostraAviso = t => {
   if (t && PURO.avisoDescansando(avisosFechados(), t, Date.now())) return;
   faixa(fAviso, t);
@@ -1232,7 +1338,7 @@ fAviso.querySelector('.x').onclick = fechaFaixaAviso;
 /* Avisos que vêm da thread (ex.: "Nenhum transcript...") valem enquanto o
    servidor manda. Lista vazia limpa a faixa, mas só se o que está nela é o aviso
    da thread: aviso de TTS ou de cota fica. O mesmo aviso repetido não reabre a
-   faixa que foi fechada no ✕. */
+   faixa que foi fechada no X. */
 function trataAvisosThread(avisos) {
   if (!Array.isArray(avisos)) return;
   if (avisos.length) {
@@ -1328,9 +1434,16 @@ function textoPuroEmParagrafos(txt) {
     .map(p => `<div class="p">${esc(p.trim()).replace(/\n/g, '<br>')}</div>`).join('');
 }
 
-const ROTULO_MIDIA = { photo: '📷 foto', video: '🎬 vídeo',
-                       document: '📄 arquivo', voice: '🎤 áudio',
-                       audio: '🎤 áudio' };
+/* Rótulo de cada tipo de mídia: o ícone (do sprite) e o texto. `rotuloHtml` sai pronto para entrar em HTML; `rotuloTxt`,
+   para atributos (alt, aria-label). Os textos antigos que o servidor guardava como legenda ("foto") ficam em
+   LEGENDAS_ANTIGAS, só para reconhecer e esconder a legenda repetida. */
+const ROTULO_MIDIA = { photo: { ico: 'camera', txt: 'foto' }, video: { ico: 'video', txt: 'vídeo' },
+                       document: { ico: 'file', txt: 'arquivo' }, voice: { ico: 'mic', txt: 'áudio' },
+                       audio: { ico: 'mic', txt: 'áudio' } };
+const rotuloDe = (kind) => ROTULO_MIDIA[kind] || ROTULO_MIDIA.document;
+const rotuloHtml = (kind) => { const r = rotuloDe(kind); return dsIcone(r.ico) + ' ' + r.txt; };
+const rotuloTxt = (kind) => rotuloDe(kind).txt;
+const LEGENDAS_ANTIGAS = ['\u{1F4F7} foto', '\u{1F3AC} vídeo', '\u{1F4C4} arquivo', '\u{1F3A4} áudio'];
 
 /* Mídia da thread por id, pro lightbox achar o que abrir sem reconsultar a API. */
 const midias = {};
@@ -1348,7 +1461,8 @@ function htmlMidia(m) {
   const md = m.media;
   if (!md) return '';
   midias[md.id] = md;
-  const rot = ROTULO_MIDIA[md.kind] || '📄 arquivo';
+  const rot = rotuloHtml(md.kind);
+  const rotT = rotuloTxt(md.kind);
   if (!md.disponivel) {
     return `<span class="midoff">${rot} (o arquivo não está mais disponível)` +
            `<br><small>${esc(md.nome || '')}</small></span>`;
@@ -1358,35 +1472,35 @@ function htmlMidia(m) {
     // data-aud: é por ele que o render reconhece o player que já está tocando e
     // reaproveita o mesmo nó, em vez de criar outro do zero a cada poll.
     return `<span class="midaudio combx"><audio controls playsinline preload="none" ` +
-           `data-aud="${esc(md.id)}" src="${esc(md.url)}"></audio>${botaoBaixaMidia(md, rot)}</span>`;
+           `data-aud="${esc(md.id)}" src="${esc(md.url)}"></audio>${botaoBaixaMidia(md, rotT)}</span>`;
   }
   if (md.kind === 'document' && !md.thumb && !/\.pdf$/i.test(md.nome || '')) {
-    return `<span class="midcx cxarq">${cartaoArquivo(md, md.id)}${botaoBaixaMidia(md, rot)}</span>`;
+    return `<span class="midcx cxarq">${cartaoArquivo(md, md.id)}${botaoBaixaMidia(md, rotT)}</span>`;
   }
   const legenda = esc(md.nome || '') + (md.bytes ? ' (' + tamanhoHumano(md.bytes) + ')' : '');
   if (md.thumb) {
-    return `<span class="midcx"><button class="mid" data-mid="${esc(md.id)}" aria-label="Abrir ${rot}">` +
-           `<img loading="lazy" alt="${rot}" src="${esc(md.thumb)}" ` +
+    return `<span class="midcx"><button class="mid" data-mid="${esc(md.id)}" aria-label="Abrir ${rotT}">` +
+           `<img loading="lazy" alt="${rotT}" src="${esc(md.thumb)}" ` +
            `onerror="semThumb(this)">` +
            `<span class="midfb">${rot} ${legenda}</span>` +
-           (md.kind === 'video' ? '<span class="play" aria-hidden="true">▶</span>' : '') +
+           (md.kind === 'video' ? `<span class="play" aria-hidden="true">${dsIcone('play')}</span>` : '') +
            `<span class="lupa">${md.kind === 'video' ? 'vídeo' : 'toque para abrir'}</span></button>` +
-           `${botaoBaixaMidia(md, rot)}</span>`;
+           `${botaoBaixaMidia(md, rotT)}</span>`;
   }
   return `<span class="midcx"><button class="mid semthumb" data-mid="${esc(md.id)}">` +
          `<img alt="" src="" hidden><span class="midfb">${rot} ${legenda}</span></button>` +
-         `${botaoBaixaMidia(md, rot)}</span>`;
+         `${botaoBaixaMidia(md, rotT)}</span>`;
 }
 
 /* Cartão de arquivo que não é mídia (zip, planilha, texto, código...): ícone pelo tipo,
    nome como texto comum (outras partes da tela leem e mascaram o texto do balão, então
    o nome não pode ficar só em atributo) e "tamanho · TIPO". */
 const ICONES_ARQ = [
-  ['🗜️', /^(zip|rar|7z|tar|gz|tgz|bz2|xz)$/],
-  ['📊', /^(xlsx|xls|csv|tsv|ods|numbers)$/],
-  ['📝', /^(docx?|odt|rtf|txt|md|pages)$/],
-  ['📽️', /^(pptx?|key|odp)$/],
-  ['🧩', /^(js|mjs|cjs|ts|tsx|jsx|py|sh|bash|json|html?|css|ya?ml|xml|sql|toml|ini|rb|go|rs|java|c|cpp|h|php|ipynb)$/],
+  ['archive', /^(zip|rar|7z|tar|gz|tgz|bz2|xz)$/],
+  ['chart', /^(xlsx|xls|csv|tsv|ods|numbers)$/],
+  ['file-text', /^(docx?|odt|rtf|txt|md|pages)$/],
+  ['presentation', /^(pptx?|key|odp)$/],
+  ['code', /^(js|mjs|cjs|ts|tsx|jsx|py|sh|bash|json|html?|css|ya?ml|xml|sql|toml|ini|rb|go|rs|java|c|cpp|h|php|ipynb)$/],
 ];
 function extDe(nome) {
   const m = /\.([A-Za-z0-9]{1,8})$/.exec(nome || '');
@@ -1394,7 +1508,7 @@ function extDe(nome) {
 }
 function cartaoArquivo(md, mid) {
   const ext = extDe(md.nome);
-  const ic = (ICONES_ARQ.find(i => i[1].test(ext)) || ['📄'])[0];
+  const ic = dsIcone((ICONES_ARQ.find(i => i[1].test(ext)) || ['file'])[0]);
   const info = [md.bytes ? tamanhoHumano(md.bytes) : '', ext ? ext.toUpperCase() : 'ARQUIVO']
     .filter(Boolean).join(' · ');
   const abre = mid ? ` data-mid="${esc(mid)}"` : '';
@@ -1405,11 +1519,11 @@ function cartaoArquivo(md, mid) {
          `<span class="cartaoarq-info">${esc(info)}</span></span></${tag}>`;
 }
 
-/* O ⬇ de todo anexo da thread: um link com `download`, FORA do botão da mídia
+/* O botão de baixar de todo anexo da thread: um link com `download`, FORA do botão da mídia
    (botão dentro de botão não vale). */
 function botaoBaixaMidia(md, rot) {
   return `<a class="midbx" href="${esc(md.url)}" download="${esc(md.nome || '')}" ` +
-         `title="Baixar ${esc(md.nome || '')}" aria-label="Baixar ${rot.replace(/^\S+\s/, '')}">⬇</a>`;
+         `title="Baixar ${esc(md.nome || '')}" aria-label="Baixar ${esc(rot)}">${dsIcone('download')}</a>`;
 }
 
 /* Miniatura que não veio (documento que não é PDF, ou geração falhou): o balão
@@ -1434,7 +1548,7 @@ function htmlAnexosLocal(lista) {
     if (a.kind === 'document' && !/\.pdf$/i.test(a.nome || '')) {
       return cartaoArquivo({ nome: a.nome, bytes: a.bytes }, null);
     }
-    return `<span class="midoff">${ROTULO_MIDIA[a.kind] || '📄 arquivo'} ` +
+    return `<span class="midoff">${rotuloHtml(a.kind)} ` +
            `${esc(a.nome || '')} (${tamanhoHumano(a.bytes)})</span>`;
   });
   return `<span class="midgrade${lista.length > 1 ? ' varios' : ''}">${itens.join('')}</span>`;
@@ -1509,17 +1623,17 @@ function transplantaAudio(velho, novo) {
   }
 }
 
-/* Três estados do balão otimista. 'enviada' fica como "✓ hh:mm" até a cópia
+/* Três estados do balão otimista. 'enviada' fica como "visto + hh:mm" até a cópia
    real aparecer (e para sempre, se ela não vier: a mensagem foi entregue).
    'falhou' não some sozinho: a pessoa decide se reenvia ou descarta. */
 function metaPendente(p) {
   if (p.estado === 'enviada') {
     if (p.fila && TR) {
       const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
-      const t = TR.textoFila(p.fila, !!est && est.alerta === 'permissao');
-      if (t) return `<span class="meta fila" title="entregue ao agente, que ainda não chegou nela">✓ ${esc(p.hhmm)} · ${esc(t)}</span>`;
+      const t = TR.textoFila(p.fila, !!est && est.alerta === 'permissao', p.filaEm, atvAgoraMs());
+      if (t) return `<span class="meta fila" title="entregue ao agente, que ainda não chegou nela">${dsIcone('check')} ${esc(p.hhmm)} · ${esc(t)}</span>`;
     }
-    return `<span class="meta" title="entregue">✓ ${esc(p.hhmm)}</span>`;
+    return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
   if (p.estado === 'falhou' && p.recusado) {   // comando recusado: reenviar daria o mesmo erro
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
@@ -1539,10 +1653,10 @@ function metaPendente(p) {
   return '<span class="meta">enviando…</span>';
 }
 
-/* A legenda que só repete o tipo ("📷 foto" embaixo da foto) não aparece. */
+/* A legenda que só repete o tipo (a antiga "foto" com ícone, embaixo da foto) não aparece. */
 function legendaUtil(m) {
   if (!m.text) return '';
-  if (m.media && Object.values(ROTULO_MIDIA).includes(m.text)) return '';
+  if (m.media && LEGENDAS_ANTIGAS.includes(m.text)) return '';
   return m.text;
 }
 
@@ -1581,9 +1695,9 @@ function htmlCorpo(m) {
     midia = htmlMidia(m);
   } else if (m.kind && m.kind !== 'text' && ROTULO_MIDIA[m.kind]) {
     // veio marcado como mídia e o arquivo não chegou até aqui: o rótulo explica o que era
-    midia = `<span class="midia">${ROTULO_MIDIA[m.kind]} (não baixada)</span>`;
+    midia = `<span class="midia">${rotuloHtml(m.kind)} (não baixada)</span>`;
   }
-  // a marca de áudio transcrito é para o agente: na tela vira um 🎤 no rodapé do balão
+  // a marca de áudio transcrito é para o agente: na tela vira um ícone de microfone no rodapé do balão
   const citaDono = !!m.cita && ehDono({ origin: m.cita.origin });
   const cita = m.cita ? `<div class="cita"><b>${citaDono ? 'Você' :
       esc(AGENTE.nome)}</b>${esc(citaDono ? PURO.separaAudio(m.cita.texto).texto : m.cita.texto)}</div>` : '';
@@ -1598,12 +1712,12 @@ function htmlCorpo(m) {
   const dv = ehDono(m) ? separaDoVisual(leg) : null;
   if (dv) {
     leg = dv.texto;
-    doVisual = `<div class="dovisual">📊 do visual${dv.titulo ? ': ' + esc(dv.titulo) : ''}</div>`;
+    doVisual = `<div class="dovisual">${dsIcone('chart')} do visual${dv.titulo ? ': ' + esc(dv.titulo) : ''}</div>`;
   }
   const dc = !dv && ehDono(m) ? separaDoCofre(leg) : null;
   if (dc) {
     leg = dc.texto;
-    doVisual = `<div class="dovisual">🔑 do cofre</div>`;
+    doVisual = `<div class="dovisual">${dsIcone('key')} do cofre</div>`;
   }
   // [ver a criação] só vira botão em mensagem de quem não é o dono (o texto já sai escapado de paragrafos)
   let htmlLeg = leg ? paragrafos(leg, m.fmt) : '';
@@ -1627,10 +1741,10 @@ function htmlCorpo(m) {
     ? `<span class="reac">${m.reacoes.map(esc).join(' ')}</span>` : '';
   // fone: ouvir esta fala de novo (só aparece com o modo de ouvir ligado, pelo CSS)
   const fone = ehAgente(m) && !m.pendente && m.id && leg && !ehVisual(m.media)
-    ? `<button class="fone" type="button" data-fone="${esc(m.id)}" aria-label="Ouvir de novo" title="Ouvir de novo">🎧</button> ` : '';
+    ? `<button class="fone" type="button" data-fone="${esc(m.id)}" aria-label="Ouvir de novo" title="Ouvir de novo">${dsIcone('headphones')}</button> ` : '';
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
-  if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">🎤</span> · ');
+  if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
   return htmlSelo(m) + cita + midia + corpo + reac + meta;
 }
 
@@ -1680,7 +1794,7 @@ wrap.addEventListener('toggle', ev => {
 
 /* Conversa vazia: nunca tela em branco. */
 function htmlVazio() {
-  return '<div class="vazio"><div class="vz-ico" aria-hidden="true">🦞</div>' +
+  return '<div class="vazio"><div class="vz-ico" aria-hidden="true">' + dsIcone('message') + '</div>' +
     `<b>O ${esc(AGENTE.nome)} está acordando...</b>` +
     '<small>Ele ainda não escreveu nada por aqui. Assim que responder, a conversa ' +
     'aparece nesta tela sozinha. Você já pode mandar a primeira mensagem.</small></div>';
@@ -1873,10 +1987,10 @@ function urlVisual(md) {
 function htmlVisual(m, md) {
   const tit = tituloProvisorio(md.nome);
   return `<div class="visb"><div class="vish">` +
-    `<span class="vist">📊 <span class="visn" data-visn="${esc(md.id)}">${esc(tit)}</span></span>` +
+    `<span class="vist">${dsIcone('chart')} <span class="visn" data-visn="${esc(md.id)}">${esc(tit)}</span></span>` +
     `<button type="button" class="visfull" data-visfull="${esc(md.id)}" ` +
-    `title="Abrir em tela cheia" aria-label="Abrir o visual em tela cheia">⛶</button>` +
-    `${botaoBaixaMidia(md, ROTULO_MIDIA.document)}</div>` +
+    `title="Abrir em tela cheia" aria-label="Abrir o visual em tela cheia">${dsIcone('expand')}</button>` +
+    `${botaoBaixaMidia(md, rotuloTxt('document'))}</div>` +
     `<div class="visq" data-vis="${esc(md.id)}"><span class="visq-msg">carregando o visual…</span></div>` +
     `</div>`;
 }
@@ -1906,7 +2020,7 @@ function mostraTarjaVisual(est, texto) {
 function semPronto(est) {
   if (est.pronto || est.falhou) return;
   mostraTarjaVisual(est, 'O visual não respondeu em ' + (VIS_PRONTO_MS / 1000) +
-    ' s: o script dele travou ou o arquivo não é um visual. Use ⬇ para ver o arquivo.');
+    ' s: o script dele travou ou o arquivo não é um visual. Use o botão de baixar para ver o arquivo.');
   est.semPronto = true;
   console.warn('visual ' + est.md.id + ' (' + est.md.nome + '): sem "pronto" em ' +
                (VIS_PRONTO_MS / 1000) + ' s depois do load');
@@ -2146,7 +2260,7 @@ function abreBarra(est, lim, id, texto) {
   const nao = document.createElement('button');
   nao.type = 'button';
   nao.className = 'vispede-nao';
-  nao.textContent = '✕';
+  nao.innerHTML = dsIcone('x');
   nao.setAttribute('aria-label', 'Cancelar');
   bts.append(ok, nao);
   el.append(rot, tx, bts);
@@ -2232,7 +2346,7 @@ window.addEventListener('message', ev => {
     const desc = typeof d.descricao === 'string' ? d.descricao.trim().slice(0, 300) : '';
     if (tit) {
       est.titulo = tit;
-      if (est.cheia) { if (visTelaNome) visTelaNome.textContent = '📊 ' + tit; }
+      if (est.cheia) { if (visTelaNome) visTelaNome.innerHTML = dsIcone('chart') + ' ' + esc(tit); }
       else {
         const n = est.caixa.parentElement.querySelector('.visn');
         if (n) n.textContent = tit;
@@ -2270,7 +2384,7 @@ window.addEventListener('message', ev => {
                  (isFinite(linha) && linha > 0 ? ' (linha ' + linha + ')' : ''));
     if (doServidor) return;
     if (d.vazio === true) { est.falhou = true; mostraTarjaVisual(est, 'O visual chegou vazio: o arquivo não desenhou nada.'); return; }
-    mostraTarjaVisual(est, '⚠️ O visual teve um erro: ' + msg +
+    mostraTarjaVisual(est, 'O visual teve um erro: ' + msg +
                            (isFinite(linha) && linha > 0 ? ' (linha ' + linha + ')' : ''));
   }
 });
@@ -2297,7 +2411,7 @@ function montaTelaVisual() {
   visTelaEl.setAttribute('aria-label', 'Visual em tela cheia');
   visTelaEl.innerHTML = '<div class="vtctopo"><span class="vtcnome" id="visTelaNome"></span>' +
     '<span id="visTelaBaixa"></span>' +
-    '<button type="button" class="vtcfecha" id="visTelaFecha" aria-label="Fechar">✕</button></div>' +
+    '<button type="button" class="vtcfecha" id="visTelaFecha" aria-label="Fechar">' + dsIcone('x') + '</button></div>' +
     '<div class="vtccorpo" id="visTelaCorpo"></div>';
   document.body.appendChild(visTelaEl);
   visTelaCorpo = document.getElementById('visTelaCorpo');
@@ -2324,8 +2438,8 @@ function abreTelaVisual(md) {
   const jaAberta = visTelaAberta();
   limpaTelaVisual();
   midias[md.id] = md;
-  visTelaNome.textContent = '📊 ' + tituloProvisorio(md.nome);
-  visTelaBaixa.innerHTML = botaoBaixaMidia(md, ROTULO_MIDIA.document);
+  visTelaNome.innerHTML = dsIcone('chart') + ' ' + esc(tituloProvisorio(md.nome));
+  visTelaBaixa.innerHTML = botaoBaixaMidia(md, rotuloTxt('document'));
   const est = { md, caixa: visTelaCorpo, iframe: null, win: null, pronto: false, falhou: false,
                 noViewport: true, relogio: null, tarja: null, cheia: true };
   visTelaEst = est;
@@ -2355,7 +2469,7 @@ function fechaTelaVisual(peloHistorico) {
   }
 }
 /* Registrado antes do popstate do visor de arquivos: se o visor estiver aberto por
-   cima (ex.: ⬇ no celular), este voltar é DELE e a tela cheia continua. */
+   cima (ex.: o botão de baixar no celular), este voltar é DELE e a tela cheia continua. */
 window.addEventListener('popstate', () => {
   if (visTelaVoltaPend) { visTelaVoltaPend = false; clearTimeout(visTelaVoltaRelogio); return; }
   if (visTelaAberta() && visTelaNoHist && !visorAberto()) {
@@ -2451,7 +2565,15 @@ const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);
 async function carregar(primeiraVez) {
   let ok = false;
   try {
-    const d = await api(API + '/messages?limit=' + PAGINA);
+    let d = null;
+    if (primeiraVez && historicoAntecipado) {
+      const promessa = historicoAntecipado;
+      historicoAntecipado = null;
+      try { d = await promessa; } catch (e) {
+        console.warn('histórico antecipado falhou (' + e.message + '); peço de novo pelo caminho normal');
+      }
+    }
+    if (!d) d = await api(API + '/messages?limit=' + PAGINA);
     const novas = d.msgs || [];
     if (primeiraVez || !msgs.length) {
       geracaoJanela++;
@@ -2686,6 +2808,8 @@ document.addEventListener('visibilitychange', () => {
 let precisaRecarregar = false, recargaTimer = null;
 
 function podeRecarregar() {
+  // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
+  if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
          !pendentes.some(p => p.estado === 'enviando' || p.estado === 'falhou' ||
                               p.estado === 'fila');
@@ -2712,7 +2836,7 @@ function ligaResync() {
 
 /* ── Visor de arquivos ────────────────────────────────────────────────────
    Foto, vídeo e áudio abrem direto do arquivo. PDF abre numa moldura (no
-   computador) e todo o resto vira um cartão com "abrir" e "baixar". O ✕ fica
+   computador) e todo o resto vira um cartão com "abrir" e "baixar". O X fica
    sempre no topo (abaixo do notch), e o "voltar" do sistema fecha o visor em
    vez de sair da conversa (pushState ao abrir, popstate fecha). */
 let lbMid = null;
@@ -2720,7 +2844,7 @@ let visorNoHistorico = false, voltaPendente = false, voltaRelogio = null;
 const visorAberto = () => lightbox.classList.contains('abre');
 const btnLbFechar = $('lbFechar');
 const lbTopo = lightbox.querySelector('.lbtopo');
-// o ✕ vai pra esquerda, onde o polegar procura o "voltar" no iPhone
+// o X vai pra esquerda, onde o polegar procura o "voltar" no iPhone
 if (lbTopo && lbTopo.firstElementChild !== btnLbFechar) lbTopo.prepend(btnLbFechar);
 btnLbFechar.setAttribute('aria-label', 'Fechar o arquivo e voltar pra conversa');
 
@@ -2747,10 +2871,10 @@ window.addEventListener('popstate', () => {
   }
 });
 
-const ICONE_DOC = { document: '📄', photo: '🖼️', video: '🎬', audio: '🎤', voice: '🎤' };
+const ICONE_DOC = { document: 'file', photo: 'image', video: 'video', audio: 'mic', voice: 'mic' };
 
 function cartaoDoc(md) {
-  const ico = ICONE_DOC[md.kind] || '📦';
+  const ico = dsIcone(ICONE_DOC[md.kind] || 'package');
   const tam = md.bytes ? tamanhoHumano(md.bytes) : '';
   return `<div class="vcard"><div class="ico" aria-hidden="true">${ico}</div>` +
     `<b>${esc(md.nome || 'arquivo')}</b>` +
@@ -2908,6 +3032,37 @@ document.addEventListener('click', ev => {
   location.href = 'x-safari-' + u.href;
 });
 
+/* Baixar no app instalado no iPhone: o link com `download` levava a janela do app para o arquivo, sem volta.
+   Aqui o app não navega (ver baixarNoPwaIos em conversa-puro.js). Fora do app instalado nada muda. */
+const baixaCache = {};
+function baixaNoPwaIos(url, nome) {
+  // modo escondido ligado: a folha do iPhone mostraria o nome e a prévia do arquivo, que a tela esconde
+  if (document.body.classList.contains('sigilo')) { mostraAviso('Desligue o modo escondido (o olho) para baixar o arquivo.'); return Promise.resolve({ via: 'bloqueado' }); }
+  return PURO.baixarNoPwaIos(url, nome, {
+    fetch: (u, o) => fetch(u, o), nav: navigator, cache: baixaCache,
+    criarArquivo: (blob, n, tipo) => new File([blob], n, { type: tipo }),
+    bloqueado: () => document.body.classList.contains('sigilo'),
+    semArquivoEmMemoria: /\/final\//.test(url),
+    abrir: u => window.open(u, '_blank', 'noopener'),
+  }).then(r => {
+    if (r.via === 'segundo-toque') mostraAviso('O arquivo está pronto. Toque em Baixar mais uma vez para salvar.');
+    else if (r.via === 'erro') mostraAviso('Não consegui baixar o arquivo (' + r.erro + ').');
+    else if (r.via === 'bloqueado') mostraAviso('O modo escondido foi ligado: o arquivo não foi aberto. Desligue o olho e baixe de novo.');
+    return r;
+  });
+}
+document.addEventListener('click', ev => {
+  if (!IOS || !document.documentElement.classList.contains('pwa')) return;
+  const a = ev.target.closest ? ev.target.closest('a[download][href]') : null;
+  if (!a) return;
+  let u;
+  try { u = new URL(a.getAttribute('href'), location.href); } catch (e) { return; }
+  if (u.origin !== location.origin) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  baixaNoPwaIos(u.href, a.getAttribute('download') || '');
+}, true);
+
 async function copiaTexto(t) {
   try {
     await navigator.clipboard.writeText(t);
@@ -3033,12 +3188,12 @@ function falhaAnexo(a, motivo) {
   if (enviarQuandoSubir) {
     enviarQuandoSubir = false;
     mostraErro('A mensagem NÃO saiu: o anexo ' + quem + ' não subiu (' + motivo +
-               '). Toque em "tentar de novo" no cartão dele, ou tire ele no ✕, ' +
+               '). Toque em "tentar de novo" no cartão dele, ou tire ele no X, ' +
                'e envie de novo.');
     setEstado('anexo não subiu', true);
   } else {
     mostraErro('O anexo ' + quem + ' não subiu (' + motivo + '). Toque em ' +
-               '"tentar de novo" no cartão dele ou tire ele no ✕.');
+               '"tentar de novo" no cartão dele ou tire ele no X.');
   }
   tocaSubidas();
 }
@@ -3079,7 +3234,7 @@ function enviarComAnexos() {
     mostraErro('A mensagem não saiu: ' + (falhos.length === 1
       ? 'o anexo "' + falhos[0].nome + '" não subiu'
       : falhos.length + ' anexos não subiram (' + falhos.map(a => a.nome).join(', ') + ')') +
-      '. Toque em "tentar de novo" no cartão, ou tire no ✕, e envie de novo.');
+      '. Toque em "tentar de novo" no cartão, ou tire no X, e envie de novo.');
     return;
   }
   if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(); return; }
@@ -3106,11 +3261,11 @@ function despachaAnexos() {
 }
 
 btnAnexo.onclick = () => {
-  if (gravando) { cancelaGravacao(); return; }   // durante a gravação o 📎 vira ✕
+  if (gravando) { cancelaGravacao(); return; }   // durante a gravação o clipe vira X
   destravarAudio(); inputArquivo.click();
 };
-/* O 📎 também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
-   e só o Enter (ou ➤) manda, tudo numa mensagem só. O input
+/* O clipe também passa pelo chip: anexa, mostra a prévia, a legenda vai no campo
+   e só o Enter (ou seta de enviar) manda, tudo numa mensagem só. O input
    tem `multiple`: no iPhone dá pra marcar várias fotos de uma vez. */
 inputArquivo.onchange = () => {
   const fs = Array.from(inputArquivo.files || []);
@@ -3121,7 +3276,7 @@ inputArquivo.onchange = () => {
 /* ── Anexo pendente: colar (Ctrl+V) ou arrastar ───────────────────────────── */
 /* Print colado ou arquivo solto na thread não vai na hora: vira um cartão no
    chip acima do campo (sobe em segundo plano), a pessoa escreve a legenda se
-   quiser, e o Enter (ou ➤) manda tudo junto. */
+   quiser, e o Enter (ou seta de enviar) manda tudo junto. */
 const PLACEHOLDER_ORIGINAL = entrada.placeholder;
 const raiz = document.documentElement;
 
@@ -3172,29 +3327,28 @@ function criaCartao(a) {
   el.className = 'anx';
   el.setAttribute('role', 'listitem');
   el.dataset.anx = String(a.n);
-  const rotulo = ROTULO_MIDIA[a.kind] || '📄 arquivo';
   let mid;
   if (a.url && a.kind === 'photo') {
     mid = `<img alt="${esc(a.nome)}" src="${a.url}">`;
   } else if (a.url && a.kind === 'video') {
     mid = `<video src="${a.url}" muted playsinline preload="metadata"></video>` +
-          '<span class="anxplay" aria-hidden="true">▶</span>';
+          '<span class="anxplay" aria-hidden="true">' + dsIcone('play') + '</span>';
   } else {
-    mid = `<span class="anxico">${esc(rotulo.split(' ')[0])}</span>`;
+    mid = `<span class="anxico">${dsIcone(rotuloDe(a.kind).ico)}</span>`;
   }
   el.innerHTML =
     `<div class="anxmid">${mid}<span class="anxest"></span></div>` +
     `<div class="anxnome" title="${esc(a.nome)}">${esc(a.nome)}</div>` +
     `<div class="anxtam">${esc(tamanhoHumano(a.bytes))}</div>` +
     `<button class="anxde" type="button" hidden>tentar de novo</button>` +
-    `<button class="anxx" type="button" aria-label="Tirar ${esc(a.nome)} da mensagem">✕</button>`;
+    `<button class="anxx" type="button" aria-label="Tirar ${esc(a.nome)} da mensagem">${dsIcone('x')}</button>`;
   // imagem que o navegador não desenha (HEIC no Chrome): fica o ícone, o envio segue
   const img = el.querySelector('img');
   if (img) {
     img.onerror = () => {
       a.semPrevia = true;
       img.replaceWith(Object.assign(document.createElement('span'),
-                                    { className: 'anxico', textContent: '📷' }));
+                                    { className: 'anxico', innerHTML: dsIcone('camera') }));
     };
   }
   a.el = el;
@@ -3206,9 +3360,9 @@ function atualizaCartao(a) {
   const est = a.el.querySelector('.anxest');
   a.el.dataset.estado = a.estado;
   if (a.estado === 'subindo') a.el.style.setProperty('--pct', (a.pct || 0) + '%');
-  est.textContent = a.estado === 'subindo' ? a.pct + '%'
+  est.innerHTML = a.estado === 'subindo' ? a.pct + '%'
     : a.estado === 'espera' ? 'na fila'
-    : a.estado === 'falhou' ? '⚠ não subiu' : '✓';
+    : a.estado === 'falhou' ? dsIcone('alert') + ' não subiu' : dsIcone('check');
   a.el.title = a.estado === 'falhou' ? a.nome + ': ' + a.erro : a.nome;
   a.el.querySelector('.anxde').hidden = a.estado !== 'falhou';
 }
@@ -3217,7 +3371,7 @@ function atualizaCartao(a) {
 function pintaInfoAnexos() {
   pintaInfoAnexosTexto();
   // o cartão que falhou ganha o botão "tentar de novo" e a linha pode quebrar:
-  // a barra cresce, e as faixas de aviso sobem junto (senão cobrem o ✕)
+  // a barra cresce, e as faixas de aviso sobem junto (senão cobrem o X)
   ajustaBarra();
 }
 
@@ -3373,13 +3527,13 @@ chat.addEventListener('drop', ev => {
   else console.warn('drop na thread sem arquivo legível:', ev.dataTransfer.types);
 });
 
-/* ── Menu lateral (gaveta do ☰) ───────────────────────────────────────────── */
+/* ── Menu lateral (gaveta do menu) ───────────────────────────────────────────── */
 function abreMenu(abrir) {
   if (abrir) atualizaNaoLidas();
   menu.classList.toggle('abre', abrir);
   overlayMenu.classList.toggle('abre', abrir);
 }
-$('btnMenu').onclick = () => { destravarAudio(); abreMenu(true); };
+$('btnMenu').onclick = () => { destravarAudio(); if (!window.DGMenuLado.alternaMenuFixo()) abreMenu(true); };
 $('btnFechaMenu').onclick = () => abreMenu(false);
 overlayMenu.onclick = () => abreMenu(false);
 document.addEventListener('keydown', ev => {
@@ -3440,7 +3594,7 @@ function atualizaNaoLidas() {
   return naoLidasEmVoo;
 }
 
-/* Bolinha no ☰ com a soma dos outros agentes: no computador a fileira de avatares não aparece. */
+/* Bolinha no menu com a soma dos outros agentes: no computador a fileira de avatares não aparece. */
 function pintaBolinhaMenu() {
   const btn = $('btnMenu');
   if (!btn) return;
@@ -3545,9 +3699,33 @@ function pintaTrocaBaixo() {
 function centralizaTrocaBaixo() {
   const baixo = $('trocaBaixo'), atual = baixo && baixo.querySelector('.atual');
   if (atual && baixo.clientWidth) baixo.scrollLeft = atual.offsetLeft - (baixo.clientWidth - atual.offsetWidth) / 2;
+  if (baixo) confereSombraTroca();
+}
+// sombra na borda do lado que ainda tem agente escondido (mesmo padrão .tem-esq/.tem-dir da faixa de ferramentas)
+function confereSombraTroca() {
+  const baixo = $('trocaBaixo');
+  if (!baixo) return;
+  const max = baixo.scrollWidth - baixo.clientWidth;
+  baixo.classList.toggle('tem-esq', baixo.scrollLeft > 2);
+  baixo.classList.toggle('tem-dir', max > 2 && baixo.scrollLeft < max - 2);
+}
+// roda do mouse vertical vira rolagem para o lado, só quando há overflow horizontal e o deltaY domina
+function rodaViraLado(el) {
+  if (!el) return;
+  el.addEventListener('wheel', ev => {
+    // Ctrl + roda é o zoom do navegador; deltaMode 1 = linhas, 2 = páginas
+    if (ev.ctrlKey || el.scrollWidth <= el.clientWidth + 1 || Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
+    ev.preventDefault();
+    el.scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? el.clientWidth : 1);
+  }, { passive: false });
 }
 pintaTrocaBaixo();
 window.addEventListener('resize', centralizaTrocaBaixo);
+if ($('trocaBaixo')) {
+  $('trocaBaixo').addEventListener('scroll', confereSombraTroca, { passive: true });
+  rodaViraLado($('trocaBaixo'));
+}
+rodaViraLado($('tools'));
 // ?texto=... chega do painel (ex.: "editar" numa rotina): o pedido já vem escrito no campo, sem
 // enviar sozinho, e o parâmetro sai da barra para não reaparecer ao recarregar.
 try {
@@ -3626,19 +3804,19 @@ function tempoGravando() {
 
 function pintaMic() {
   btnMic.classList.toggle('gravando', gravando);
-  btnMic.textContent = gravando ? '■' : '🎤';
+  btnMic.innerHTML = gravando ? dsIcone('stop') : dsIcone('mic');
   btnMic.setAttribute('aria-label', gravando
     ? (continua ? 'Parar e enviar' : 'Parar e escrever no campo')
     : 'Gravar áudio');
   btnEnviar.classList.toggle('direto', gravando);
   btnEnviar.setAttribute('aria-label', gravando ? 'Parar e enviar direto' : 'Enviar');
-  /* O estado vai dentro do campo (#micTxt) e o 📎 vira ✕ que cancela a gravação. */
+  /* O estado vai dentro do campo (#micTxt) e o clipe vira um X que cancela a gravação. */
   if (micAbrindo) micTxt.textContent = 'abrindo o microfone…';
   else if (gravando) micTxt.textContent = '● ' + tempoGravando();
   else micTxt.textContent = '';
   micTxt.classList.toggle('vivo', gravando && !micAbrindo);
   btnAnexo.classList.toggle('cancela', gravando);
-  btnAnexo.textContent = gravando ? '✕' : '📎';
+  btnAnexo.innerHTML = gravando ? dsIcone('x') : dsIcone('paperclip');
   btnAnexo.setAttribute('aria-label', gravando ? 'Cancelar a gravação'
     : 'Anexar fotos, vídeos, áudios ou PDFs');
   btnAnexo.title = gravando ? 'Cancelar a gravação (nada é enviado)'
@@ -3782,7 +3960,7 @@ function paraGravacao() {
 /* Para e transcreve. `direto`: manda na hora; senão o texto vai pro campo. */
 async function paraEEnvia(direto) {
   micAbrindo = false;
-  if (!gravando && !gravacao) return;   // dois toques no ■: o segundo não faz nada
+  if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4065,7 +4243,8 @@ async function mandaTexto(pend, semEsperar) {
     pend.casa = d.marca || null;   // o que vai aparecer na thread, para o balão otimista sumir
     pend.anexos = null;
   }
-  if (d && d.fila && d.fila.motivo) pend.fila = d.fila.motivo;
+  if (d && d.msg) pend.msgId = d.msg;
+  if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
   const ficou = entregue(pend, d);
   avisaEntrega(pend, true);
   if (!ficou) return true;
@@ -4166,7 +4345,7 @@ async function esperaPeloWait(since, limite) {
 /* Resposta = qualquer fala nova do agente depois do envio. */
 const ehResposta = (m, since) => ehAgente(m) && m.ep > since;
 /* Só a conversa normal (origin 'agente') entra na fila de voz automática. A rotina também
-   conta como resposta para a espera, mas só toca em voz se a pessoa apertar o 🎧 do balão. */
+   conta como resposta para a espera, mas só toca em voz se a pessoa apertar o fone do balão. */
 const ehRespostaFalavel = (m, since) => !!m && m.origin === 'agente' && m.ep > since;
 
 /* Depois da pergunta por voz, por 5 minutos, toda resposta nova dele também é
@@ -4179,7 +4358,7 @@ const faladas = new Set();
    ouvindo. Ela entra no fim da fila e é lida depois, uma por vez. Com o
    microfone aberto nada toca; a leitura em curso é pausada e guardada
    (`retomadaLeitura`), e quando a gravação termina ela continua de onde parou,
-   seguida do resto da fila. O 🎧 de um balão pula pra ele e segue dali.
+   seguida do resto da fila. O fone de um balão pula pra ele e segue dali.
    Parada pedida pela pessoa (cancelaFala) descarta tudo, e `corteFala` registra
    isso para o fim da fila não reabrir o microfone depois de um "parar".
    Este bloco só decide a ordem. Quem fala de verdade vem de fora, por estas
@@ -4198,7 +4377,7 @@ let geracaoFila = 0;            // sobe a cada pausa, parada ou pulo: o dreno an
 // Sobe a cada parada pedida pela pessoa. É separado de faloGeracao, que cada mensagem
 // sobe ao começar a tocar.
 let corteFala = 0;
-// O 🎧 não reabre o microfone no fim (ouvir de novo não é a vez da pessoa falar). Uma
+// O fone não reabre o microfone no fim (ouvir de novo não é a vez da pessoa falar). Uma
 // resposta nova do agente chegando devolve o fluxo normal da conversa contínua.
 let fimSemMic = false;
 /* `filaFala` é a promessa do dreno em curso (ou uma já resolvida, se não há
@@ -4260,7 +4439,7 @@ async function drena(g, corte) {
     } catch (e) {
       console.warn('fila de leitura: a leitura da mensagem ' + item.id + ' falhou:', e);
       mostraAviso('Não consegui ler uma resposta em voz alta (' + e.message +
-                  '). O texto está na tela. Toque no 🎧 do balão para tentar de novo.');
+                  '). O texto está na tela. Toque no fone do balão para tentar de novo.');
     }
     if (!minha()) return;          // pausaram, pararam ou pularam: o novo dreno cuida do resto
     if (resultado === false) {
@@ -4312,7 +4491,7 @@ function filaRetoma() {
   iniciaDreno();
 }
 
-/* 🎧: toca esta e depois as que vêm depois dela na conversa. O que estava
+/* fone: toca esta e depois as que vêm depois dela na conversa. O que estava
    tocando é descartado (ele pediu). Pendente mais antigo que a escolhida é
    descartado (ele pulou); mais novo fica. */
 function ouvirAPartirDe(item) {
@@ -4370,7 +4549,7 @@ function pintaFilaLeitura() {
     row.classList.remove('fila-tocando', 'fila-espera', 'fila-pausada');
   }
   for (const s of wrap.querySelectorAll('.selo-fila')) s.remove();
-  const marca = (id, classe, texto) => {
+  const marca = (id, classe, icone, texto) => {
     if (id == null) return;
     const row = wrap.querySelector('.row[data-msg="' + CSS.escape(String(id)) + '"]');
     const bub = row && row.querySelector('.bub');
@@ -4378,18 +4557,18 @@ function pintaFilaLeitura() {
     row.classList.add(classe);
     const s = document.createElement('span');
     s.className = 'selo-fila';
-    s.textContent = texto;
+    s.innerHTML = dsIcone(icone) + ' ' + esc(texto);
     bub.appendChild(s);
   };
-  marca(e.tocando, 'fila-tocando', '🔊 tocando agora');
-  marca(e.pausada, 'fila-pausada', '⏸ continua quando você enviar');
-  e.fila.forEach((id, i) => marca(id, 'fila-espera', '⏳ na fila (' + (i + 1) + ')'));
+  marca(e.tocando, 'fila-tocando', 'volume', 'tocando agora');
+  marca(e.pausada, 'fila-pausada', 'pause', 'continua quando você enviar');
+  e.fila.forEach((id, i) => marca(id, 'fila-espera', 'hourglass', 'na fila (' + (i + 1) + ')'));
 }
 
 function falaNovas() {
   if (!escuta || !lerRespostas || Date.now() > escuta.ate) return;
   // visual (vis-*.html) é desenho: não tem o que ler em voz alta. Rotina não entra
-  // sozinha na fila: só toca se a pessoa apertar o 🎧.
+  // sozinha na fila: só toca se a pessoa apertar o fone.
   const novas = msgs.filter(m => ehRespostaFalavel(m, escuta.since) && !faladas.has(m.id) &&
                               !ehVisual(m.media));
   if (!novas.length) return;
@@ -4697,16 +4876,24 @@ wrap.addEventListener('click', async ev => {
       render({ semRolar: true });
       return;
     }
-    const r = await fetch(API_ANON + '/final/' + encodeURIComponent(fin.getAttribute('data-anon-final')), { credentials: 'same-origin', cache: 'no-store' });
+    const urlFinal = API_ANON + '/final/' + encodeURIComponent(fin.getAttribute('data-anon-final'));
+    if (IOS && document.documentElement.classList.contains('pwa')) {
+      // app instalado no iPhone: compartilha o arquivo em vez de navegar a janela do app
+      await baixaNoPwaIos(urlFinal, '');
+      return;
+    }
+    const r = await fetch(urlFinal, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) {
       const d = await r.json().catch(() => null);
       mostraAviso('Não consegui gerar a versão final: ' + ((d && d.erro) || ('o app respondeu ' + r.status)));
       return;
     }
     const nome = (/filename\*=UTF-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '') || [])[1];
-    const url = URL.createObjectURL(await r.blob());
+    const blob = await r.blob();
+    const nomeFinal = nome ? decodeURIComponent(nome) : 'versao-final';
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = nome ? decodeURIComponent(nome) : 'versao-final';
+    a.href = url; a.download = nomeFinal;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   } catch (e) {
@@ -4743,6 +4930,68 @@ entrada.addEventListener('keydown', ev => {
   ev.preventDefault(); destravarAudio(); enviarDoCampo();
 });
 
+/* Botão Voz: fica destacado quando ler OU contínua está ligado; o popover (#menuVoz) guarda os dois controles */
+const btnVoz = $('btnVoz'), menuVoz = $('menuVoz');
+// ler e contínua nascem dentro de #tools (o sigilo.js usa a faixa como referência ao montar o botão dele);
+// aqui, já depois do sigilo.js, eles vão para o quadro da Voz
+if (btnVoz && menuVoz) { menuVoz.append(btnLer, btnContinua); btnVoz.hidden = false; }
+/* Com o quadro fechado, o botão diz qual modo está ligado: a contínua (que reabre o microfone)
+   tem ícone próprio e o nome avisa que ele volta a gravar. */
+function pintaVoz() {
+  if (!btnVoz) return;
+  btnVoz.classList.toggle('on', !!(lerRespostas || continua));
+  const u = btnVoz.querySelector('use');
+  if (u) u.setAttribute('href', '/ds/icones.svg#' + (continua ? 'i-repeat' : lerRespostas ? 'i-volume' : 'i-volume-off'));
+  const nome = continua ? 'Voz: conversa contínua ligada, o microfone volta a gravar depois de cada resposta'
+    : lerRespostas ? 'Voz: leitura em voz alta ligada' : 'Voz: leitura em voz alta e conversa contínua desligadas';
+  btnVoz.title = nome; btnVoz.setAttribute('aria-label', nome);
+}
+function posicionaMenuVoz() {
+  // fixo, calculado: a faixa de ferramentas rola e cortaria um popover absoluto
+  const r = btnVoz.getBoundingClientRect(), larg = Math.min(menuVoz.offsetWidth || 280, window.innerWidth - 16);
+  const esq = Math.max(8, Math.min(r.left, window.innerWidth - larg - 8));
+  menuVoz.style.left = esq + 'px';
+  menuVoz.style.top = (r.bottom + 6) + 'px';
+  // janela baixa: o quadro cabe no que sobra abaixo do botão e rola por dentro, para o controle
+  // da conversa contínua nunca ficar fora de alcance
+  menuVoz.style.maxHeight = Math.max(44, window.innerHeight - r.bottom - 14) + 'px';
+  menuVoz.style.overflowY = 'auto';
+}
+function abreMenuVoz(abre, devolveFoco) {
+  if (!btnVoz || !menuVoz) return;
+  menuVoz.hidden = !abre;
+  btnVoz.setAttribute('aria-expanded', String(abre));
+  if (abre) posicionaMenuVoz();
+  else if (devolveFoco) btnVoz.focus();
+}
+if (btnVoz && menuVoz) {
+  btnVoz.onclick = ev => {
+    abreMenuVoz(menuVoz.hidden);
+    // pelo teclado (Enter/Espaço chegam com detail 0) o foco entra no quadro; Esc devolve ao Voz
+    if (!menuVoz.hidden && ev.detail === 0) { const b = menuVoz.querySelector('button'); if (b) b.focus(); }
+  };
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && !menuVoz.hidden) { ev.stopPropagation(); abreMenuVoz(false, true); }
+  });
+  // captura na window (antes de qualquer tratador do document): o toque de fora fecha o quadro. Ele só é
+  // consumido quando cai na conversa (#chat) fora de um botão: tocar num balão ou num link poderia revelar
+  // um balão mascarado ou abrir uma mídia sem querer. Botão é ação explícita, com rótulo (esconder de novo,
+  // esconder ou ver dados reais), e recebe o toque; o cabeçalho e a barra de digitação também.
+  const conversaEl = $('chat');
+  window.addEventListener('click', ev => {
+    if (menuVoz.hidden) return;
+    // composedPath: pintaLer/pintaContinua trocam o innerHTML e o span tocado já saiu do DOM
+    const caminho = ev.composedPath();
+    if (caminho.includes(menuVoz) || caminho.includes(btnVoz)) return;
+    abreMenuVoz(false);
+    if (!conversaEl || !caminho.includes(conversaEl)) return;
+    // o botão de mídia (.mid) abre o visor: esse continua consumido, como no PASSA_CLIQUE do sigilo.js
+    if (caminho.some(n => n && n.tagName === 'BUTTON' && !n.classList.contains('mid'))) return;
+    ev.preventDefault(); ev.stopPropagation();
+  }, true);
+  window.addEventListener('resize', () => { if (!menuVoz.hidden) posicionaMenuVoz(); });
+}
+
 function pintaLer() {
   document.body.classList.toggle('ler-on', lerRespostas);   // mostra os fones dos balões
   btnLer.classList.toggle('on', lerRespostas);
@@ -4750,8 +4999,9 @@ function pintaLer() {
                               : 'Ler respostas em voz alta: desligado';
   btnLer.setAttribute('aria-pressed', String(lerRespostas));
   btnLer.setAttribute('aria-label', 'Leitura em voz alta: ' + (lerRespostas ? 'ligada' : 'desligada'));
-  btnLer.innerHTML = (lerRespostas ? '🔊' : '🔇') +
-    ' <span class="lbl">' + (lerRespostas ? 'ler: sim' : 'ler: não') + '</span>';
+  btnLer.innerHTML = (lerRespostas ? dsIcone('volume') : dsIcone('volume-off')) +
+    ' <span class="lbl">Ler respostas em voz alta: ' + (lerRespostas ? 'ligado' : 'desligado') + '</span>';
+  pintaVoz();
 }
 btnLer.onclick = () => {
   destravarAudio();
@@ -4765,7 +5015,8 @@ function pintaContinua() {
   btnContinua.classList.toggle('on', continua);
   btnContinua.setAttribute('aria-pressed', String(continua));
   btnContinua.setAttribute('aria-label', 'Conversa contínua: ' + (continua ? 'ligada' : 'desligada'));
-  btnContinua.innerHTML = '🔁 <span class="lbl">' + (continua ? 'contínua: sim' : 'contínua: não') + '</span>';
+  btnContinua.innerHTML = dsIcone('repeat') + ' <span class="lbl">Conversa contínua: ' + (continua ? 'ligada' : 'desligada') + '</span>';
+  pintaVoz();
 }
 btnContinua.onclick = () => {
   destravarAudio();
@@ -4893,15 +5144,30 @@ function passosTutorial() {
     oque: 'Uma faixa que aparece sozinha quando o agente está trabalhando. O que você vê agora é só um exemplo.',
     como: 'Ela mostra o que ele está fazendo naquele momento. Fica amarela se ele estiver esperando uma autorização sua, e cinza se a conexão com ele cair ("sem sinal").',
     porque: 'Alguns pedidos demoram. Com a faixa você sabe que o agente não travou, e sabe quando precisa agir.' });
+  if (!COLAB) passos.push({ alvo: '#btnPararAgente', titulo: 'O botão Parar',
+    antes: () => {
+      demoAtividade = true;
+      const el = $('atividade');
+      el.hidden = false;
+      el.className = '';
+      el.querySelector('.atv-nome').textContent = nome + ' está trabalhando';
+      el.querySelector('.atv-sep').hidden = false;
+      el.querySelector('.atv-acao').textContent = 'lendo um arquivo (exemplo)';
+      $('btnPararAgente').hidden = false;
+    },
+    depois: () => { demoAtividade = false; pintaAtividade(); },
+    oque: 'Um botão que aparece na faixa de atividade enquanto o agente está trabalhando.',
+    como: 'Ao tocar, ele manda um Esc para a sessão do agente, igual ao teclado do terminal. Se o agente estava no meio de um turno, o turno costuma parar em instantes, mas um comando que estava rodando pode continuar executando. Espere 3 segundos entre um toque e outro.',
+    porque: 'Para cortar um trabalho que foi pelo caminho errado sem reiniciar o agente e sem perder a conversa.' });
   passos.push({ alvo: '#btnMenu', antes: fechaM, titulo: 'O botão do menu',
-    oque: 'No celular, o botão ☰ abre o menu do agente. No computador ele não aparece, porque o menu já fica fixo à esquerda.',
-    como: 'Toque nele quando quiser trocar de agente, abrir uma página do painel ou sair. Toque fora do menu, no ✕ ou na tecla Esc para fechar.',
-    porque: 'Mantém a tela da conversa limpa: o que não é conversa fica guardado no menu.' });
+    oque: 'O botão de menu (as três linhas) abre o menu do agente. Em tela larga (computador, tablet ou dobrável aberto) o menu já fica fixo à esquerda, e o botão serve para recolhê-lo e trazê-lo de volta.',
+    como: 'No celular, toque nele para trocar de agente, abrir uma página do painel ou sair, e toque fora do menu, no X ou na tecla Esc para fechar. Em tela larga, toque nele para esconder o menu e dar mais espaço à conversa; toque de novo para ele voltar. A escolha fica guardada neste aparelho.',
+    porque: 'Mantém a tela da conversa limpa no celular e dá mais espaço ao texto quando você quer, sem perder o caminho de volta.' });
   if ($('trocaBaixo') && $('trocaBaixo').offsetParent !== null) {
     passos.push({ alvo: '#trocaBaixo', antes: fechaM, titulo: 'A fileira de agentes',
       oque: 'Um avatar por agente, logo abaixo da barra de escrever. A conversa em que você está fica com um anel na cor dela.',
       como: 'Toque no avatar de outro agente para abrir a conversa com ele. Arraste para o lado se não couberem todos. Ela some enquanto o teclado está aberto.',
-      porque: 'Trocar de agente com o polegar, sem abrir o menu ☰.' });
+      porque: 'Trocar de agente com o polegar, sem abrir o menu.' });
   }
   if (!EH_ADMIN) {
     passos.push({ alvo: '#mlPainel', antes: abreM, titulo: 'As páginas do painel de ' + nome,
@@ -4911,7 +5177,7 @@ function passosTutorial() {
   }
   if (!$('mlConfig').hidden) {
     passos.push({ alvo: '#mlConfig', antes: abreM, titulo: 'Configurações',
-      oque: 'Hoje tem um item: Instalar o app, que coloca o DG Claw como aplicativo na tela inicial do aparelho.',
+      oque: 'Hoje tem um item: Instalar o app, que coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho.',
       como: 'No Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. O item some sozinho quando o app já está instalado.',
       porque: 'O app instalado abre sem a barra do navegador e fica a um toque, como qualquer outro aplicativo.' });
   }
@@ -4921,7 +5187,8 @@ function passosTutorial() {
       como: 'Pede a sua confirmação, reinicia e mostra uma faixa no topo até ele voltar. A conversa continua de onde estava, porque o agente retoma a mesma sessão.',
       porque: 'Quando o agente para de responder, reiniciar costuma resolver, e aqui é um toque.' });
   }
-  passos.push({ alvo: '#loginCartao', titulo: 'Conectar a sua conta',
+  // O cartão de login da conversa é do dono; o colaborador conecta pela página Conectar conta (ver conectar.js).
+  if (!COLAB) passos.push({ alvo: '#loginCartao', titulo: 'Conectar a sua conta',
     antes: () => {
       if (lc.aberto) return;
       lc.demo = true; lc.aberto = true; lc.manual = true; lc.carregando = false; lc.iniciado = false;
@@ -4935,14 +5202,18 @@ function passosTutorial() {
   if ($('btnSessoes') && !$('btnSessoes').hidden) {
     passos.push({ alvo: '#btnSessoes', titulo: 'O botão Sessões',
       oque: 'Um atalho para as sessões de trabalho de ' + nome + ': os cards que andam em paralelo com esta conversa. Uma bolinha vermelha avisa quando alguma espera uma decisão sua.',
-      como: 'Toque nele e a tela de Sessões abre dentro do painel do agente, na mesma janela. No celular o texto some e fica só o ícone 🖥.',
+      como: 'Toque nele e a tela de Sessões abre dentro do painel do agente, na mesma janela. No celular o texto some e fica só o ícone do monitor.',
       porque: 'É o mini-Bunker do agente: você acompanha e cria trabalhos longos sem sair procurando no menu, e o botão fica no topo, em todas as telas.' });
   }
   if (!COLAB) {
   passos.push({ alvo: '#btnMesa', titulo: 'O botão Mesa',
     oque: 'Um atalho para a Mesa de tarefas, onde ficam as tarefas de todos os agentes.',
-    como: 'Toque nele e a Mesa abre na mesma janela. Lá você acompanha o que está pendente e o que já foi feito.',
-    porque: 'Você confere o andamento do trabalho sem sair procurando no menu.' });
+    como: 'No celular, toque nele e a Mesa abre na mesma janela. Em tela larga (tablet ou dobrável aberto) ela abre ao lado da conversa, sem cobrir o texto, e o mesmo botão fecha de novo. Lá você acompanha o que está pendente e o que já foi feito.',
+    porque: 'Você confere o andamento do trabalho sem sair procurando no menu e, em tela larga, sem largar a conversa.' });
+  if (window.DGMesaLado && window.DGMesaLado.visivel()) passos.push({ alvo: '#mesaLadoFecha', titulo: 'Fechar a Mesa ao lado',
+    oque: 'O botão com o X no alto do painel da Mesa, que está aberto ao lado da conversa.',
+    como: 'Toque no X (ou aperte Esc com o foco no painel) e a conversa volta a ocupar o espaço todo. A Mesa lembra se estava aberta: na próxima vez que você entrar numa tela larga, ela reabre sozinha.',
+    porque: 'Você escolhe quando ver a Mesa, e fechá-la devolve a largura para a conversa sem perder nada.' });
   passos.push({ alvo: '#btnNaoLida', titulo: 'Os selos dos agentes e o "não lida"',
     oque: 'Cada agente do menu e da fileira de avatares ganha um selo: pontinhos verdes quando está trabalhando, bolinha vermelha quando terminou e você ainda não leu, e um "!" laranja quando ele precisa de você (pede permissão, fez uma pergunta ou perdeu o login). Este botão marca a conversa de ' + nome + ' como não lida.',
     como: 'O selo vem do estado que o runner de cada agente informa, atualizado a cada 10 segundos com a tela aberta. A bolinha conta as respostas depois da última que você viu. Quem pede a sua atenção também pode mandar um aviso ao celular (ligue em "Ativar avisos neste aparelho"). Ao tocar em "não lida", o menu abre e a bolinha fica até você abrir a conversa de novo; nos outros agentes, use o ⋯ ou segure o dedo no nome.',
@@ -4952,6 +5223,10 @@ function passosTutorial() {
     como: 'Toque nele e a lista abre na mesma janela. Lá você cria, confirma e apaga lembretes.',
     porque: 'Lembrete que insiste até você confirmar só ajuda se for fácil de achar, por isso fica no topo.' });
   }
+  if (!document.documentElement.classList.contains('sem-voz')) passos.push({ alvo: '#btnVoz', titulo: 'O botão Voz',
+    oque: 'Um botão com o ícone de alto-falante que guarda os dois controles de voz: "Ler respostas em voz alta" e "Conversa contínua". Ele fica destacado quando qualquer um dos dois está ligado.',
+    como: 'Toque nele e abre um quadro com os dois controles, cada um dizendo por escrito se está ligado ou desligado. Ligando a leitura, as respostas de ' + nome + ' são faladas. Ligando a conversa contínua, o painel volta a gravar o seu microfone quando termina de tocar a resposta. Esc ou um toque fora fecha o quadro.',
+    porque: 'Os dois controles ficam juntos num botão só para sobrar espaço no topo; o nome de cada um aparece por escrito quando você abre.' });
   if ($('btnAnon') && !$('btnAnon').hidden) passos.push({ alvo: '#btnAnon', titulo: 'Documentos anonimizados',
     oque: 'Um selo que aparece só quando a anonimização de documentos está ligada para ' + nome + '. Ele leva à tela Anonimizar.',
     como: 'Os documentos que você manda pelo clipe passam por um filtro que troca nomes, CPF, telefone e outros dados por marcadores como [PESSOA_1]. O agente só vê os marcadores. Nas respostas dele, o botão "Ver com dados reais" mostra o texto de verdade e "Baixar versão final" entrega o arquivo com os dados reais.',
@@ -4969,7 +5244,8 @@ function iniciaTutorial() {
     mostraErro('A visita guiada não carregou. Recarregue a página e tente de novo.');
     return;
   }
-  window.DGTour.inicia({ passos: passosTutorial(), aoFechar: () => abreMenu(false) });
+  const voltaMenu = window.DGMenuLado.mostraMenuParaTour();   // com o menu recolhido, a visita o mostra e depois devolve
+  window.DGTour.inicia({ passos: passosTutorial(), aoFechar: () => { abreMenu(false); voltaMenu(); } });
 }
 $('btnTutorial').onclick = iniciaTutorial;
 $('gmTutorial').onclick = iniciaTutorial;
@@ -5020,9 +5296,9 @@ function pintaAcervo() {
     else {
       const md = it.media; midias[md.id] = md;
       const img = md.disponivel && md.thumb ? `<img src="${esc(md.thumb)}" loading="lazy" decoding="async" width="320" height="320" alt="${esc(md.nome)}" onerror="this.hidden=true">` : '';
-      corpo = `<button class="${acAba === 'midias' ? 'acfoto' : 'aclinha'}" data-midia="${esc(md.id)}">${esc(md.kind === 'video' ? '▶ ' : '📎 ')}${esc(md.nome)}${img}</button>`;
+      corpo = `<button class="${acAba === 'midias' ? 'acfoto' : 'aclinha'}" data-midia="${esc(md.id)}">${dsIcone(md.kind === 'video' ? 'play' : 'paperclip')} ${esc(md.nome)}${img}</button>`;
     }
-    html += `<div class="acitem">${corpo}<button class="acir" data-origem="${esc(it.msg_id)}" title="Ir para a mensagem de origem">${esc(it.dia || '')} ${esc(it.hhmm || '')} ↪</button></div>`;
+    html += `<div class="acitem">${corpo}<button class="acir" data-origem="${esc(it.msg_id)}" title="Ir para a mensagem de origem">${esc(it.dia || '')} ${esc(it.hhmm || '')} ${dsIcone('reply')}</button></div>`;
   }
   if (acAba === 'midias') html += '</div>';
   if (d.erro && cacheMidias) html += '<button class="acmais" data-tentar>Atualizar novamente</button>';
@@ -5085,7 +5361,23 @@ if (emCache) {
   render();
   rolagem.aoFim();
 }
-carregar(true).then(() => ligaStream());
+/* Link da fila de pedidos: /a/<agente>?msg=<id> abre a conversa rolada até a mensagem da entrega. */
+async function pulaParaMensagemDoLink() {
+  const id = new URLSearchParams(location.search).get('msg');
+  if (!id || !/^[a-f0-9]{16}$/.test(id)) return;
+  try {
+    const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
+    const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
+    msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
+    render({ semRolar: true });
+    const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
+    if (!el) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+    rolagem.mostra(el, { block: 'center' });
+    el.classList.add('alerta-destaque');
+    setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
+  } catch (err) { mostraErro('Não consegui ir até a mensagem da entrega: ' + err.message); }
+}
+carregar(true).then(() => ligaStream()).then(pulaParaMensagemDoLink);
 ligaResync();
 if (caps.voz) conferecota();
 if ('serviceWorker' in navigator) {
@@ -5103,7 +5395,7 @@ function desenhaAlertas() {
   for (const a of alertasLista) {
     if (alertasEmCurso.has(a.id)) continue;
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = a.tipo === 'entrega' ? '✅' : '⚠️';
+    b.type = 'button'; b.innerHTML = a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert');
     b.title = (a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão') + ': ir até a mensagem e retirar o aviso';
     b.setAttribute('aria-label', b.title);
     b.onclick = async () => {
@@ -5133,7 +5425,7 @@ function desenhaAlertas() {
 }
 function passoAlertas() {
   return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
-    oque: '✅ Uma entrega importante ficou pronta. ⚠️ O agente espera uma decisão sua.',
+    oque: 'Um ícone de visto indica que uma entrega importante ficou pronta. Um ícone de alerta indica que o agente espera uma decisão sua.',
     como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
     porque: 'A pilha lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
@@ -5170,7 +5462,7 @@ window.addEventListener('resize', posicionaAlertas);
     clearTimeout(sumir);
     faixaR.className = tipo;
     faixaR.hidden = false;
-    ico.textContent = tipo === 'ok' ? '✓' : tipo === 'erro' ? '!' : '↻';
+    ico.innerHTML = tipo === 'ok' ? dsIcone('check') : tipo === 'erro' ? dsIcone('alert') : dsIcone('refresh');
     txt.textContent = texto;
     faixaR.querySelectorAll('.racoes').forEach(e => e.remove());
     if (acoes && acoes.length) {

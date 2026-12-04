@@ -28,6 +28,7 @@ import { gravarProvedorJson, provedorDoVocabulario } from "./provedores/escolha.
 import { calcularCapacidade, descreverMemoria, type Capacidade } from "./capacidade.js";
 import { Sessao } from "./sessao.js";
 import { log } from "./logger.js";
+import { SUBAGENTE_SEM_SINAL_MAX_MS } from "./sessao/constantes.js";
 
 const NOTA_INTERVALO_MS = 30 * 60_000;
 const LACO_PADRAO_MS = 60_000;
@@ -152,6 +153,7 @@ export class GerenteDeSessoes {
       porta,
       { pastaDeEstado, idsEmUso: () => this.idsDeSessaoEmUso() },
     );
+    this.principal.irmas = () => this.todas();
     for (const s of validarSessoes(descritor)) this.registrar(s, "boot");
     this.carregarExtras();
   }
@@ -199,6 +201,7 @@ export class GerenteDeSessoes {
       escolhaDescrita: { provider: s.provider, model: s.model, auth: s.auth },
       idsEmUso: () => this.idsDeSessaoEmUso(),
     });
+    sessao.irmas = () => this.todas();
     this.mapaParalelas.set(s.id, sessao);
     log.info("boot", `sessão paralela ${s.id} (${s.tipo}, chat ${s.chat}${origem === "extra" ? ", criada por API" : ""}) registrada, dormindo até alguém escrever`);
     for (const f of this.aoCriar) f(sessao);
@@ -520,6 +523,13 @@ export class GerenteDeSessoes {
     const agora = Date.now();
     for (const s of this.mapaParalelas.values()) {
       if (!s.temPtyVivo() || s.estado.status !== "idle" || s.tamanhoDaFila() > 0) continue;
+      for (const [id, sinal] of s.subagentesAtivos) {
+        if (agora - sinal > SUBAGENTE_SEM_SINAL_MAX_MS) s.subagentesAtivos.delete(id);
+      }
+      if (s.subagentesAtivos.size > 0) {
+        log.debug("sessoes", `não suspendo ${s.id}: ${s.subagentesAtivos.size} subagente(s) ainda em andamento`);
+        continue;
+      }
       const limite = (s.ociosoMinutos ?? 20) * 60_000;
       const parada = agora - s.ultimaAtividadeEm();
       if (parada <= limite) continue;

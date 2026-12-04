@@ -17,6 +17,7 @@ O endereço do painel é o que o instalador mostrou no fim da instalação. Toda
 | `/conectar` | Conectar ou reconectar a conta de IA de cada agente | Menu ☰, item Conectar conta |
 | `/anonimizar` | Troca os dados pessoais dos documentos por marcadores | Botão Anonimizar na conversa ou menu ☰ |
 | `/seguranca` | Ronda de segurança, boletins e botão de emergência | Menu ☰, item Segurança. Veja [seguranca.md](seguranca.md) |
+| `/logs` | Histórico do que cada agente fez (mensagens, comandos, arquivos), só leitura e só para o dono | Menu ☰ do Admin, item Logs. Veja [LOGS.md](../../web/docs/LOGS.md) |
 | `/manual` | Esta documentação, dentro do painel | Menu ☰, item Manual |
 | `/colaboradores` | Convite para outra pessoa conversar com um agente | Menu ☰, item Convidar colaborador. Veja [agentes.md](agentes.md) |
 | `/trocar-senha` | O colaborador troca a senha temporária | O colaborador cai aqui no primeiro acesso |
@@ -36,7 +37,7 @@ Em toda tela existe o botão **Tutorial**, ao lado do título. Ele faz uma visit
 ## A conversa
 
 **O que é.** O chat do navegador, o canal principal de cada agente. O Telegram e o WhatsApp são opcionais (veja [canais.md](canais.md)) e caem na mesma conversa.
-**Como usar.** Abra `/a/<slug>`, escreva e envie. A resposta aparece quando o agente a manda. O cabeçalho mostra "agente sem sinal" quando o serviço dele não responde.
+**Como usar.** Abra `/a/<slug>`, escreva e envie. A resposta aparece quando o agente a manda. O cabeçalho mostra "agente sem sinal" quando o serviço dele não responde. Os botões do cabeçalho (Mesa, Sessões, Lembretes, não lida e outros) mostram só o ícone, e o nome aparece ao passar o mouse ou na leitura de tela. O botão Voz (alto-falante) agrupa a leitura das respostas em voz alta e a conversa contínua: ao tocar nele abre um quadro com os dois controles, cada um dizendo se está ligado ou desligado, e o botão fica destacado quando qualquer um está ligado. Em tela larga (tablet, dobrável aberto ou computador, a partir de 720 px de largura e 480 px de altura) o menu fica fixo à esquerda, e o botão do menu o recolhe e o traz de volta; nessa tela o botão Mesa abre a Mesa de tarefas ao lado da conversa, sem cobrir o texto, e o mesmo botão (ou o X do painel) a fecha. Entre 720 e 899 px, com a Mesa aberta, o menu volta a ser gaveta para a conversa não ficar espremida. No celular a fileira de avatares dos agentes rola para o lado, com uma sombra na borda do lado que ainda tem agentes, e o agente atual fica sempre à vista.
 **Precisa de.** O agente criado e a conta de IA dele conectada (veja [provedores.md](provedores.md)).
 **Limites.** A conversa mostra o que o agente envia pelo chat. Um agente trabalhando em silêncio parece parado, por isso ele deve avisar quando começa algo demorado.
 **Se der erro.** "Agente sem sinal": peça ao Admin `dgclaw agente reparar <slug>` (veja [agentes.md](agentes.md)). Pedido de login: a conversa abre o cartão para entrar na conta, descrito em [Conectar conta](#conectar-conta).
@@ -61,6 +62,13 @@ Mais em [../../web/docs/ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES
 **Limites.** Isso depende do motor: no Claude funciona; no Codex o pedido de permissão e a pergunta de escolha ainda não funcionam (veja [provedores.md](provedores.md)).
 **Se der erro.** Cartão que não aparece: o selo "precisa de você" no menu mostra que o agente está esperando. Mais em [../../web/docs/TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md).
 
+### Parar o agente
+
+**O que é.** Quando o agente está trabalhando, a faixa "está trabalhando" ganha o botão **Parar**. Ele manda um Esc, o mesmo que apertar Esc no terminal: se ele estava no meio de um turno, o turno costuma parar em instantes (um comando que estava rodando pode continuar executando, e no Codex isso vale até para o que estava em primeiro plano; confira antes de mexer nos mesmos arquivos), sem reiniciar o agente e sem perder a conversa. Não pede confirmação.
+**Precisa de.** Ser o dono. O colaborador não tem o botão.
+**Limites.** Um comando que o agente deixou rodando em segundo plano pode continuar. Com o agente esperando uma permissão ou pergunta, o Parar não vale: responda no cartão. Entre um toque e outro é preciso esperar 3 segundos, porque dois Esc colados travam a sessão. Funciona no Claude e no Codex.
+**Se der erro.** A tela mostra o motivo. Se disser que o agente não tem sessão aberta, não há o que parar. Se disser que o serviço do agente é antigo, peça ao Admin para atualizar. Mais em [../../web/docs/PARAR.md](../../web/docs/PARAR.md).
+
 ### Mídias, links e arquivos (Compartilhados)
 
 **O que é.** Tocar na foto ou no nome do agente abre a lista de tudo o que foi trocado na conversa, em abas de mídias, links e arquivos.
@@ -75,7 +83,7 @@ Mais em [../../web/docs/ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES
 
 ## Voz: falar e ouvir
 
-**O que é.** O botão 🎤 grava um áudio que o painel transcreve e manda ao agente como texto. O botão 🔊 faz o agente responder em voz alta, e o 🔁 (conversa contínua) volta a gravar depois de cada resposta.
+**O que é.** O botão 🎤 grava um áudio que o painel transcreve e manda ao agente como texto. O botão de voz (alto-falante) no cabeçalho abre dois controles: "Ler respostas em voz alta", que faz o agente responder falando, e "Conversa contínua", que volta a gravar depois de cada resposta.
 **Precisa de.** Uma chave no `web.env`. Para transcrever, vale `GROQ_API_KEY` (gratuita), `ELEVENLABS_API_KEY` ou `OPENAI_API_KEY`, nessa ordem de preferência: ElevenLabs, Groq, OpenAI. Para o agente falar, só `ELEVENLABS_API_KEY`, mais uma voz escolhida para o agente. O agente tem a skill `groq-audio`, que guia o dono para conectar a Groq ("quero falar por áudio").
 **Limites.** A resposta é lida em pedaços (o primeiro de até 450 caracteres, os outros de até 1200, no máximo 40 pedaços). Tabelas, código e links não viram fala. O áudio transcrito chega ao agente marcado como `[áudio transcrito]`, e ele sabe que a transcrição pode ter erros.
 **Se der erro.** Sem chave, a tela esconde os botões e a rota responde com o motivo ("falta GROQ_API_KEY..."). Peça ao Admin: "conecta a Groq para eu falar por áudio".
@@ -148,7 +156,7 @@ Mais em [../../web/docs/ALERTAS.md](../../web/docs/ALERTAS.md).
 
 ## Uso da assinatura
 
-**O que é.** Mostra quanto da janela de 5 horas e da janela semanal da assinatura de cada agente já foi gasto. Fica no Status do painel do agente e no menu ☰, item Uso das assinaturas. As cores são verde abaixo de 70%, âmbar de 70% a 89% e vermelho a partir de 90%.
+**O que é.** Mostra quanto da janela de 5 horas e da janela semanal da assinatura de cada agente já foi gasto. Fica no Status do painel do agente e no menu, logo abaixo do seletor de agentes, sempre à mostra. O bloco do menu é o da assinatura do agente selecionado: para ver a de outra conta, troque de agente. As cores são verde abaixo de 70%, âmbar de 70% a 89% e vermelho a partir de 90%.
 **Como o agente usa.** Antes de uma tarefa pesada ele consulta o próprio uso. Passou de 90% na janela de 5 horas, ele avisa o dono.
 **Limites.** O número vem do próprio Claude Code (linha de status) ou do Codex (arquivo da conversa), a cada resposta. Antes da primeira resposta, o campo fica vazio, e vazio quer dizer "ainda não medido", nunca zero. Agente que paga por chave de API não tem janela.
 Mais em [../../web/docs/USO-DA-ASSINATURA.md](../../web/docs/USO-DA-ASSINATURA.md).
@@ -181,6 +189,7 @@ Cada agente tem um painel em `/p/<slug>/` com abas. O colaborador convidado vê 
 | `aba:personality` | Os números que regulam o jeito dele e as metas | [agentes.md](agentes.md) |
 | `aba:apps` | O que o agente produziu sozinho, etapa por etapa | [../../panel/docs/ABA-APPS.md](../../panel/docs/ABA-APPS.md) |
 | `aba:skills` | Lista das skills do agente e onde cada uma fica | [agentes.md](agentes.md) |
+| `aba:integracoes` | O mapa dos sistemas externos em que o agente está ligado, com a cor do uso real de cada um | [../../panel/docs/INTEGRACOES.md](../../panel/docs/INTEGRACOES.md) |
 | `aba:rotinas` | Os compromissos que o agente marcou a pedido do dono | [memoria-e-rotinas.md](memoria-e-rotinas.md) |
 | `aba:arquivos` | A pasta do agente (aba Pasta): ver, baixar e enviar arquivos | [../../panel/docs/PASTA-E-ASSETS.md](../../panel/docs/PASTA-E-ASSETS.md) |
 | `aba:tela` | O navegador do agente, para o dono fazer logins | [agentes.md](agentes.md) |

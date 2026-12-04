@@ -105,6 +105,62 @@ Suspensão: a cada 60 s, paralela em `idle`, com fila vazia e parada além de
 input a acorda com `--resume`). `working`, `waiting_input` e `spawning` nunca são
 suspensas. A fila de ocioso agora é FIFO (antes o segundo texto apagava o primeiro).
 
+Pedido sem recibo: um texto da fila só conta como entregue quando o CLI confirma que o aceitou
+(`UserPromptSubmit` no Claude, `task_started` do rollout no Codex). A fila solta no máximo um texto
+sem recibo por vez: enquanto houver um digitado sem confirmação, o próximo espera. Antes da primeira
+escrita no terminal o item é gravado no arquivo da fila com `digitado: true`; se a gravação falhar
+(disco cheio, por exemplo), nada é digitado, o item volta para a frente da fila e o log diz o arquivo e
+o que fazer. A gravação só conta como feita depois do `fsync` do temporário, do `rename` e do `fsync` da
+pasta, e o arquivo é escrito com `versao: 2` (a leitura aceita 1 e 2; um item vindo da versão 1 não tem
+`digitado` nem `incerto`, e um runner antigo, que só aceita 1, recusa o arquivo em vez de executar um pedido
+incerto). O pedido que está digitado sem recibo, o comando de barra à espera do recibo e os que esperam na
+fila aparecem juntos (sem repetir) em `naFila` e em `naFilaTotal`, só com os metadados que o painel já recebia.
+
+Comando de barra (`/compact`, `/clear`) também é gravado como `digitado` antes de ser digitado, mas não
+entra em `semRecibo` (não dispara `UserPromptSubmit`). Ele fica em `barraPendente`, no arquivo da fila e ligado
+à vigia do Enter, até o recibo próprio (o `PreCompact` do `/compact`) ou até ser retido como incerto; o `finally`
+do envio não o apaga enquanto a vigia estiver armada. Comando de barra sem recibo próprio (`/clear`) conta como
+consumido quando a caixa aparece vazia depois do Enter. Enquanto houver um comando de barra pendente, a fila não
+digita outro texto.
+
+O recibo só tira o pendente da frente se o Enter dele já foi escrito; um recibo que chega antes é de outro
+turno. Confirmar o recibo não solta a fila: o próximo texto só sai no próximo idle, depois que o turno
+começou e terminou.
+
+Cada envio de texto recebe o item dele explicitamente (a rotina do Enter não consulta um campo global da
+sessão para saber de quem é o Enter), e os envios de texto de um mesmo terminal são serializados: a fila e o
+`POST /input` com `submit: true` não colam um texto no meio do outro. O terminal é capturado no começo do
+envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
+trocado, o runner para de escrever e retém o pedido.
+
+O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
+continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
+outro texto: nenhum Enter é escrito e o pedido fica retido como incerto, com a digitação do terminal suspensa.
+Caixa vazia: o texto saiu dela, então o runner só espera o recibo, sem Enter. Quando a tela pode ter ficado com
+um paste colapsado (o TUI troca o texto longo por um marcador), o runner não consegue provar que é o mesmo texto
+e também não repete o Enter.
+
+Um item digitado sem recibo NUNCA é digitado de novo sozinho. Terminal que sai, terminal trocado no meio do
+envio, retomada que falha, sessão nova, troca de provedor ou de conta, runner reiniciado com item `digitado` no
+arquivo, outra escrita no terminal durante a repetição do Enter, caixa que mudou, vigia do Enter esgotada sem
+recibo e Claude sem nenhum hook além do prazo de 60 s levam o item para `retidos`, marcado `incerto: true` no
+arquivo da fila. Retido não trava os próximos. O log avisa com o id e o tamanho (nunca o texto), diz onde o
+texto está guardado e o que fazer: conferir na conversa se o pedido foi executado e, se não foi, reenviá-lo pelo
+chat. Passados 60 s do spawn sem nenhum hook, o pedido NÃO é declarado entregue: não existe recibo possível,
+então o runner escreve o Enter, espera uma vez e retém o pedido como incerto.
+
+Suspensão da digitação: quando a caixa pode ter texto (rascunho do dono, pedido que ficou na caixa) ou um
+diálogo, a digitação automática do terminal fica suspensa. Um recibo NÃO a encerra (pode ser de outro turno).
+Ela só acaba quando, num idle, a tela mostra a caixa de composição vazia; enquanto isso o log avisa uma vez e
+a fila olha de novo a cada poucos segundos. Um pedido que entra com um item sem recibo ou com a suspensão ativa
+recebe o aviso de atraso (`esperou`). O Claude só é tratado como agente sem hooks (sem recibo possível) depois
+de 60 s do spawn sem nenhum hook, e a prova de hooks vivos é zerada a cada spawn. A fila não é solta no boot
+sem o `SessionStart` ou o prompt na tela (teto de 30 s, com aviso no log). Antes de `--resume`, o runner
+confere se o transcript (Claude, na pasta de configuração do motor) ou o rollout (Codex, entregue ao vigia)
+do id existe: só a ausência comprovada (ENOENT) sobe direto a sessão nova. Um erro de leitura em uma pasta de
+projeto (permissão, link em laço) não interrompe a busca nas outras pastas; só se o arquivo não for achado em
+nenhuma o resultado é "inconclusivo" e o `--resume` é mantido, com aviso no log.
+
 ## Provedores (Claude e Codex)
 
 Cada sessão (a principal e as paralelas) roda o CLI que o dono escolheu: **Claude Code**
@@ -174,6 +230,7 @@ Erro sempre `{success:false, error, howToFix, code}`.
 | `POST /api/provedor/login/codigo` | `{codigo}`: só em `aguardando_codigo` (Claude) |
 | `DELETE /api/provedor/login` | cancela |
 | `POST /api/agents/<id>/reiniciar` | reinicia o CLI da sessão |
+| `POST /api/agents/<id>/interromper` | botão Parar: escreve um único Esc no PTY (o mesmo que apertar Esc no terminal). Corpo ignorado. Trava de 3 s por sessão (dois Esc colados abrem o menu de voltar): `429 MUITO_RAPIDO` com `espereS`. Sem PTY vivo: `409 NO_PTY` (a sessão não é acordada). Sucesso: `{enviado, enviadoEm, statusAntes, provedor}` |
 | `POST /api/sessoes` | cria uma sessão paralela em tempo de execução (ver abaixo) |
 | `DELETE /api/sessoes/<id>` | remove uma sessão criada por API |
 
@@ -392,13 +449,21 @@ Quatro coisas que não podem ser trocadas por engano:
   `agent`, um por agente. Repassar apagaria do banco todos os cards do Bunker.
 - **O mesmo agente no Bunker E no runner** é o pior estado possível (dois PTYs na
   mesma conversa). O `backends.ts` detecta e loga como erro.
-- **O `Stop` tem DOIS hooks em série**, nesta ordem: primeiro o `runner-hook.mjs`
-  (o status), depois cada comando de `config.stopHooks` (no caso dos agentes de
-  canal, o `stop-force-reply.py`). É a mesma ordem que o Bunker usava. Se um dia
-  o segundo bloquear sem motivo aparente, lembrar que o primeiro roda antes.
-- **Recado de operação mandado à mão precisa de envelope.** O `stop-force-reply.py`
-  distingue a fala da PESSOA (`<dgchat `) do recado da PLATAFORMA (`<plataforma `,
-  o `envelope()` do poker.ts). Um texto cru enviado por `curl` no `/input` não é
-  nenhum dos dois, então o hook o trata como a pessoa falando e cobra a resposta
-  pela tool. Aconteceu na migração de 20/08: o recado "você saiu do Bunker" foi
-  injetado pelado, e o agente reclamou do hook. O hook estava certo.
+- **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
+  resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
+  `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num
+  envelope `<dgchat>` (ou `<canal-externo>`) e o agente terminou só com texto, sem chamar
+  `mcp__dgchat__reply`/`send_file` (ou `whatsapp_reply`/`whatsapp_send_file`), ela devolve o
+  turno pedindo o reenvio pela tool. Deixa passar na segunda parada do mesmo turno, em recado
+  `<plataforma>`, texto cru, turno sem nenhum texto do agente e em qualquer erro dela. Registra
+  Só conta a chamada da tool do canal certo (`reply`/`send_file` para `<dgchat>`, as de WhatsApp para
+  `<canal-externo>`) cujo `tool_result` não veio com `is_error`; erro de entrega incerta ("Pode ou não
+  ter saído") conta como entregue, para não duplicar a mensagem. Ao bloquear, ela avisa o runner com o
+  evento `StopBloqueado` (`/api/agent-hook`, mesmo nonce do runner-hook), que cancela o idle agendado
+  pelo `Stop` e a soltura da fila (`stopBloqueadoAte` cobre o aviso chegar antes do `Stop`). Registra
+  as decisões (sem o conteúdo das mensagens) em `trava-resposta.log`, ao lado do script, na
+  pasta `runner-hooks` do estado. O antigo `stop-force-reply.py` do Bunker não existe aqui.
+- **Recado de operação mandado à mão precisa de envelope.** A trava de resposta distingue a fala
+  da PESSOA (`<dgchat `) do recado da PLATAFORMA (`<plataforma `, o `envelope()` do poker.ts) e
+  só cobra a primeira. Texto cru enviado por `curl` no `/input` passa sem cobrança, então o agente
+  não é lembrado de responder pela tool: use o envelope certo para o que espera resposta.

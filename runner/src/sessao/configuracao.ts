@@ -4,6 +4,7 @@ import type { Sessao } from "../sessao.js";
 import { randomBytes } from "node:crypto";
 import { HOOK_HANDLER_SOURCE } from "../hook-handler-source.js";
 import { log } from "../logger.js";
+import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
@@ -161,6 +162,10 @@ function statusLineDeOutroDono(s: Sessao): string | null {
   return s.descritor.config.statusLine ? "campo statusLine do descritor" : null;
 }
 
+type HookCmd = { type: string; command: string; timeout?: number };
+/** Segundos que o Claude espera por um hook do runner antes de matá-lo (ver escreverSettings). */
+export const HOOK_TIMEOUT_S = 10;
+
 export function escreverSettings(s: Sessao, nonce: string): string | null {
   try {
     const dir = pastaDeHooks(s);
@@ -171,10 +176,35 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
 
     const cfg = s.descritor.config;
     const base = `"${process.execPath}" "${handler}" --agent ${s.descritor.id} --port ${s.porta} --nonce ${nonce}`;
+    // Teto de cada hook do runner, em segundos. O handler saudável termina em até 2,5 s pelo cinto de
+    // segurança, mas um node que trava ANTES de executar o JavaScript (deadlock no arranque quando o
+    // serviço está no teto de tarefas) não roda timer nenhum. Sem `timeout` no settings o Claude espera o
+    // padrão dele, que é longo: o SessionStart ou o UserPromptSubmit fica em "running hook" e o pedido de
+    // um card fica parado na caixa. Com o teto o Claude mata o processo, registra o erro do hook (não
+    // bloqueante) e segue. A folga acima dos 2,5 s cobre a partida do node numa máquina carregada.
     const para = (ev: string, matcher = "") => [
-      { matcher, hooks: [{ type: "command", command: `${base} --event ${ev}` }] },
+      { matcher, hooks: [{ type: "command", command: `${base} --event ${ev}`, timeout: HOOK_TIMEOUT_S } as HookCmd] },
     ];
-    const stop = [{ type: "command", command: `${base} --event Stop` }];
+    const stop: HookCmd[] = [
+      { type: "command", command: `${base} --event Stop`, timeout: HOOK_TIMEOUT_S },
+    ];
+    // A trava de resposta (só Claude; o Codex ignora stopHooks) vem logo depois do hook do runner e antes
+    // dos stopHooks do descritor. Falha ao gravar o arquivo tira só a trava, e o resto do settings segue.
+    if (s.motor.provedor === "claude") {
+      const trava = path.join(dir, "trava-resposta.mjs");
+      try {
+        const travaAtual = fs.existsSync(trava) ? fs.readFileSync(trava, "utf8") : "";
+        if (travaAtual !== TRAVA_RESPOSTA_SOURCE) fs.writeFileSync(trava, TRAVA_RESPOSTA_SOURCE, "utf8");
+        stop.push({ type: "command", command: `"${process.execPath}" "${trava}" --agent ${s.descritor.id} --port ${s.porta} --nonce ${nonce}`, timeout: 10 });
+      } catch (err) {
+        log.erro(
+          s.a("hook"),
+          `não consegui preparar ${trava}: ${err instanceof Error ? err.message : err}`,
+          `o agente sobe normalmente, mas sem a trava que devolve o turno quando ele responde só em texto ` +
+            `(a resposta fica no terminal e não chega ao dono). Conferir se esse caminho é um arquivo gravável e reiniciar o agente`,
+        );
+      }
+    }
     for (const extra of cfg.stopHooks ?? []) {
       if (typeof extra === "string" && extra.trim()) {
         stop.push({ type: "command", command: extra.trim() });
@@ -215,6 +245,9 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       },
     };
     if (s.motor.provedor === "claude") {
+      // Só o Claude tem SubagentStart e SubagentStop: dizem ao runner que o subagente começou e terminou (ver subagentesAtivos).
+      (settings.hooks as Record<string, unknown>).SubagentStart = para("SubagentStart");
+      (settings.hooks as Record<string, unknown>).SubagentStop = para("SubagentStop");
       const dono = statusLineDeOutroDono(s);
       if (dono) {
         log.aviso(

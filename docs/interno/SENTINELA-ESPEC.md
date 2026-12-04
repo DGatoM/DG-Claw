@@ -1,10 +1,9 @@
 # Sentinela do servidor: especificação de construção (frentes 1 e 2)
 
-Pedido do Danilo, 10/11/2026 08h00, depois que o disco da VPS principal lotou de madrugada e ele ficou
-trancado fora: "Se essa IA vai atender clientes, ela não pode de forma alguma ficar fora do ar. O sistema
-tem que avisar todo mundo com muita antecedência."
+Motivação: um disco cheio derrubou o servidor e deixou a pessoa dona sem acesso. Um servidor que atende clientes
+não pode ficar fora do ar sem que todos sejam avisados com antecedência.
 
-Este documento é o contrato para quem implementa. Decisões já tomadas; não reabrir sem motivo forte
+Este documento é o contrato para quem implementa. As decisões já foram tomadas e só se reabrem com motivo forte
 (se achar um, anote no relatório final em vez de mudar o desenho).
 
 ## Visão geral
@@ -126,6 +125,12 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
   `podman exec dgclaw-<slug> systemctl is-enabled dgclaw-whatsapp.service` e, se `enabled`,
   `... is-active ...` (timeout 10 s cada). Habilitado e não ativo = agente `canal_caido`, motivo "o WhatsApp
   do agente parou: os clientes não recebem resposta". Também conta como crítico.
+- Agente parado pelo dono: `dgclaw agente parar` grava o marcador `/var/lib/dgclaw/sentinela/parados/<slug>` (pasta 700,
+  arquivo 600) antes do `podman stop`, e o remove se o stop falhar; `iniciar` e `remover` também o removem. Com o
+  marcador presente E o container fora do ar (`podman inspect` com rc 0 e estado diferente de `running`), o agente
+  fica no estado `parado` (motivo "parado pelo dono"): não entra em `agentes_mal`, não gera aviso "voltou" e, se
+  estava `caido`, é limpo sem aviso. Com o container ligado o marcador é ignorado; sem marcador, container parado
+  continua sendo alarme.
 - Serviços do servidor: `systemctl is-active dgclaw-web dgclaw-admin caddy` (os que existirem com
   `systemctl cat`; o que não existe não entra). Inativo 2 rodadas seguidas = crítico, motivo com o nome.
 - A sentinela **não reinicia agente nem serviço** sozinha (reiniciar no meio de uma conversa de cliente é
@@ -181,11 +186,19 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 1. Se `dgclaw-ronda.service` está ativo: `systemctl stop dgclaw-ronda.service` (o vigia da ronda roda de novo
    depois, no modo econômico).
 2. Se continuar crítico na rodada seguinte: achar o container de agente que mais usa memória
-   (`podman stats --no-stream --format json`, timeout 20 s) e fechar **só o navegador** dele:
-   `podman exec dgclaw-<slug> systemctl stop dgclaw-tela-chrome.service`. No máximo uma vez a cada 30 minutos
-   por agente. **Nunca** parar o runner, o WhatsApp, o painel do agente, o Web, o Admin nem o Caddy.
+   (`podman stats --no-stream --format json`, timeout 20 s) e fechar **só o navegador** dele. Percorre os
+   containers por uso decrescente, pula os que foram tratados há menos de 30 minutos e os que não têm o navegador
+   ativo (`podman exec <c> systemctl is-active dgclaw-tela-chrome.service` diferente de `active`), faz no máximo 4
+   consultas por rodada e para no primeiro que serve:
+   `podman exec dgclaw-<slug> systemctl stop dgclaw-tela-chrome.service`. Só se o stop devolveu 0 o slug entra em
+   `alivio.fechados` do estado (estado antigo sem a chave começa com a lista vazia). **Nunca** parar o runner, o
+   WhatsApp, o painel do agente, o Web, o Admin nem o Caddy.
 3. Aviso dizendo o que foi feito: "Fechei o navegador do agente X para liberar memória. A conversa dele
-   continua de pé; o navegador volta quando ele precisar."
+   continua de pé; o navegador é religado sozinho quando a memória normaliza."
+4. Quando o nível da memória volta a `ok`, religa UM navegador por rodada (`systemctl start
+   dgclaw-tela-chrome.service`), mesmo com `ALIVIO_RAM_AUTOMATICO=0`, para não deixar fechado para sempre. Sucesso ou
+   agente inexistente tira da lista (com ação e evento); falha registra e tenta na rodada seguinte; container
+   parado tira da lista, porque ao ligar a unidade (enabled) sobe o navegador junto.
 
 ### Proteção do que não pode morrer (instalador)
 
@@ -267,9 +280,9 @@ Toda rodada termina com um pulso, se `PULSO_URL` estiver configurado:
 - Nível geral `critico` ou agente caído: `POST <PULSO_URL>/fail` com o resumo de uma linha no corpo.
 - Voltou: o próximo `GET` normal já fecha o alerta no serviço.
 
-Com o healthchecks.io configurado com período de 2 minutos e tolerância de 3, se a VPS travar, desligar, perder
+Com o healthchecks.io configurado com período de 2 minutos e tolerância de 3, se o servidor travar, desligar, perder
 rede ou a sentinela parar de rodar, o serviço externo avisa por e-mail/Telegram em uns 5 minutos. Isso não
-depende de nada da VPS funcionar. O doc do dono explica o passo a passo de criar a conta e o check.
+depende de nada do servidor funcionar. O doc do dono explica o passo a passo de criar a conta e o check.
 
 ## Estado para o painel (`/var/lib/dgclaw/web/sentinela/estado.json`)
 
@@ -308,7 +321,7 @@ mandar push, sem ter cadência própria. `canais.*` só diz se está configurado
 | `configurar` | lê `CHAVE=valor` da entrada padrão (ver acima) |
 | `ajuda` | uso |
 
-Toda falha diz o que falhou, com que entrada, e o que fazer (padrão de erro do Danilo). Código de saída != 0
+Toda falha diz o que falhou, com que entrada, e o que fazer (padrão de erro do projeto). Código de saída != 0
 quando o pedido não foi feito.
 
 ## Web (painel)
@@ -330,7 +343,7 @@ quando o pedido não foi feito.
   curta ("Disco do servidor em 93%: os agentes podem parar. Ver o que fazer") com link para o cartão. Não some
   ao fechar enquanto for crítico; no sério pode ser recolhida por 1 hora.
 - **Cartão "Saúde do servidor"** na tela Segurança (id `saude-servidor`): barras de disco por ponto e de RAM
-  com a cor do nível, reserva (ligada/existe/liberada em), agentes (ok/caído com motivo), serviços, maiores
+  com a cor do nível, reserva (ligada/existe/liberada em), agentes (ok, caído com motivo ou parado pelo dono), serviços, maiores
   pastas, últimas ações automáticas, canais configurados (Telegram/e-mail/pulso/Admin: "ligado" ou "não
   configurado: peça ao Admin para configurar") e um botão **Testar avisos**. Celular: sem rolagem
   horizontal, barras empilhadas, alvo de toque de ~32 px.

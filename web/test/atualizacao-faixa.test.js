@@ -1,5 +1,7 @@
 'use strict';
 // Faixa de nova versão: funções puras (fora do DOM), escape do texto vindo do GitHub e ligação nas telas.
+require('./_ds-stub');
+/* global dsIcone -- definido em global pelo _ds-stub */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,8 +24,34 @@ test('esc cobre & < > " e aspa simples', () => {
 
 test('rótulo das versões: usa o número, ou os 7 primeiros do commit', () => {
   assert.equal(F.rotuloVersoes(estado()), 'v1-aaaaaaaaaaaa → 1.1.0');
-  assert.equal(F.rotuloVersoes(estado({ publicado: { commit: B, versao: null } })), 'v1-aaaaaaaaaaaa → bbbbbbb');
-  assert.equal(F.rotuloVersoes(estado({ instalado: null })), '? → 1.1.0');
+  assert.equal(F.rotuloVersoes(estado({ publicado: { commit: B, versao: null } })), 'v1-aaaaaaaaaaaa (aaaaaaa) → bbbbbbb');
+  assert.equal(F.rotuloVersoes(estado({ instalado: null })), '? → 1.1.0 (bbbbbbb)');
+});
+
+test('rótulo das versões: números diferentes mostram só os números, sem commit', () => {
+  const e = estado({ instalado: { commit: A, versao: '1.0.0' }, publicado: { commit: B, versao: '1.1.0' } });
+  assert.equal(F.rotuloVersoes(e), '1.0.0 → 1.1.0');
+});
+
+test('rótulo das versões: números iguais com commits diferentes mostram o commit dos dois lados', () => {
+  const e = estado({ instalado: { commit: A, versao: '1.0.0' }, publicado: { commit: B, versao: '1.0.0' } });
+  assert.equal(F.rotuloVersoes(e), '1.0.0 (aaaaaaa) → 1.0.0 (bbbbbbb)');
+  const sem = estado({ instalado: { commit: A, versao: null }, publicado: { commit: B, versao: null } });
+  assert.equal(F.rotuloVersoes(sem), 'aaaaaaa → bbbbbbb');
+});
+
+test('rótulo das versões: commits com o mesmo começo ganham mais caracteres, até distinguir', () => {
+  const x = '0'.repeat(10) + 'a' + '1'.repeat(29), y = '0'.repeat(10) + 'b' + '1'.repeat(29);
+  const e = estado({ instalado: { commit: x, versao: '1.0.0' }, publicado: { commit: y, versao: '1.0.0' } });
+  assert.equal(F.rotuloVersoes(e), `1.0.0 (${x.slice(0, 11)}) → 1.0.0 (${y.slice(0, 11)})`);
+  const [de, para] = F.rotuloVersoes(e).split(' → ');
+  assert.notEqual(de, para);
+});
+
+test('o commit no rótulo também sai escapado na faixa', () => {
+  const h = F.faixaHtml(estado({ instalado: { commit: '<b>' + A, versao: '1.0.0' }, publicado: { commit: B, versao: '1.0.0' } }));
+  assert.ok(h.includes('(&lt;b&gt;aaaa)'));
+  assert.ok(!h.includes('(<b>'));
 });
 
 test('a faixa tem uma linha com os três botões, o ? do tutorial e a lista fechada', () => {
@@ -47,7 +75,7 @@ test('texto vindo do GitHub sai escapado: <img onerror> nunca vira tag', () => {
   }));
   assert.doesNotMatch(h, /<img/i);
   assert.doesNotMatch(h, /<script/i);
-  assert.doesNotMatch(h, /<svg/i);
+  assert.doesNotMatch(h.replace(dsIcone('sparkle'), ''), /<svg/i); // só o ícone do próprio faixa é permitido
   assert.ok(h.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(h.includes('&quot;&gt;&lt;script&gt;alert(2)&lt;/script&gt;'));
   assert.ok(h.includes('&lt;/b&gt;&lt;svg onload=alert(3)&gt;'));

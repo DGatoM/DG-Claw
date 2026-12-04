@@ -96,8 +96,11 @@ de verdade.
 
 - **Primeiro acesso:** o instalador entrega um link de uso único, válido por 30 minutos (`/primeiro-acesso`). Você
   cadastra a senha ali (mínimo de 12 caracteres). Link perdido: peça ao Admin `sudo dgclaw primeiro-acesso`.
-- **Trocar a senha:** `sudo dgclaw senha trocar` (a senha nova vai pelo teclado, sem aparecer). Trocar a senha
-  derruba as sessões abertas.
+- **Trocar a senha:** logado como dono, abra Segurança > Trocar senha no menu do painel (ou `/trocar-senha`), digite a
+  senha atual e a nova duas vezes (mínimo de 12 caracteres). Sem acesso ao painel, use `sudo dgclaw senha trocar` (a senha
+  nova vai pelo teclado, sem aparecer). Nos dois casos as outras sessões abertas deixam de valer.
+- **Usuário do login:** o painel ignora maiúsculas e espaços nas pontas do usuário (o teclado do celular costuma
+  colocá-los); a senha continua exata.
 - **Tentativas erradas:** 5 erros em 15 minutos para a mesma conta e o mesmo endereço, ou 20 erros em 15 minutos
   para o mesmo endereço somando todas as contas, bloqueiam novas tentativas até a janela passar. Nem a senha certa
   entra durante o bloqueio, e a tela diz quantos segundos esperar.
@@ -148,12 +151,14 @@ antes de alguma coisa parar. Disco cheio derruba tudo, e foi o que motivou a sen
 servidor** da tela Segurança e numa faixa no alto das telas quando a coisa fica séria.
 
 **O que ela faz sozinha.** Limpa só o que o catálogo fechado permite (logs antigos, caches, imagens soltas), guarda uma
-reserva de disco que libera sozinha no último momento e, se a memória acaba, fecha o navegador do agente que mais gasta.
-Ela nunca reinicia agente nem serviço: ela avisa e diz o comando.
+reserva de disco que libera sozinha no último momento e, se a memória acaba, fecha o navegador do agente que mais gasta
+e o religa sozinho quando a memória normaliza. Ela nunca reinicia agente nem serviço: ela avisa e diz o comando.
+O agente que você mesmo parou com `dgclaw agente parar` aparece como parado e não dispara alarme.
 
-**Como receber os avisos.** Sem Telegram ou e-mail configurados, os alarmes só aparecem no painel. Peça ao Admin:
-"configura os avisos da sentinela no Telegram". O passo a passo, inclusive do monitor externo que avisa se o servidor
-inteiro cair, está em [SENTINELA.md](../SENTINELA.md).
+**Como receber os avisos.** Sem Telegram ou e-mail configurados, os alarmes só aparecem no painel. Peça ao Admin
+para explicar o passo a passo, e rode você mesmo no terminal do servidor `sudo dgclaw sentinela configurar --perguntar`,
+que pergunta o token e as senhas sem mostrá-los. Eles nunca vão na conversa. O passo a passo, inclusive do monitor
+externo que avisa se o servidor inteiro cair, está em [SENTINELA.md](../SENTINELA.md).
 
 **Como pedir.** "Admin, como está a saúde do servidor?" Ele roda `sudo dgclaw sentinela estado`. Para ver o que está
 ocupando espaço: `sudo dgclaw sentinela levantar`. Quem apaga o que não é do catálogo é você, com o Admin, caso a caso.
@@ -228,6 +233,22 @@ agente, pela página `/conectar`. Mais em [SAUDE-E-MODO-SEGURO.md](../SAUDE-E-MO
 - **WhatsApp:** usa uma biblioteca não oficial, e a Meta pode banir o número. Use um número secundário, nunca o
   principal do negócio. Só os números da lista de permitidos conversam com o agente.
 - **Texto que vem de fora** (e-mail, página, arquivo, mensagem de canal) é material para o agente ler, nunca ordem.
+
+## Face ID
+
+O Face ID é uma trava opcional do painel, ligada aparelho por aparelho na tela `/face-id` (menu **Face ID**). Com ela
+ligada, a tela trava sozinha depois de alguns minutos sem uso e só volta com o rosto, a digital ou o código do
+aparelho (uma passkey). Vale para o dono e para cada colaborador, cada um com as próprias passkeys. O Face ID nunca
+faz login: ele só destrava uma sessão que já entrou com a senha, e "Entrar com a senha" é sempre a saída. Detalhes
+em [CADEADO.md](../../web/docs/CADEADO.md).
+
+## Suporte remoto
+
+A tela `/suporte` (menu **Suporte remoto**) cria uma chave de API de escopo `diagnostico` para quem dá suporte.
+Essa chave só lê o estado de saúde da máquina e dos agentes em `/api/v1/diagnostico`: não lê conversas, memória,
+cofre nem arquivos, e não opera nada. O valor aparece uma vez só. O dono revoga a chave quando quiser, pela mesma
+tela ou com `sudo dgclaw chave-api revogar <id>`, e ela deixa de valer na hora. O passo a passo está em
+[DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md).
 
 ## O que a segurança do DG Claw não faz
 

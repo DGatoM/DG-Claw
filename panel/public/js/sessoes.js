@@ -43,7 +43,7 @@
     ['esperando_voce', 'Esperando você', true, 'O card parou pedindo permissão ou esperando uma resposta sua. Ele não anda enquanto ninguém decidir (a decisão é no DG Telegram).'],
     ['trabalhando', 'Trabalhando', true, 'O card está trabalhando agora: o Bunker diz que ele está ativo, ou a conversa dele mexeu há menos de 1 minuto.'],
     ['concluido', 'Concluídas', true, 'O terminal está aberto, o card parou e terminou o que tinha para fazer.'],
-    ['parado', 'Paradas', true, 'O terminal está aberto e o card parou sem ter terminado. Vale abrir e ler a conversa.'],
+    ['parado', 'Paradas', true, 'O terminal está aberto e o card parou sem ter terminado, ou está aguardando o primeiro turno. Vale abrir e ler a conversa.'],
     ['erro', 'Com erro', true, 'O Bunker marcou erro no card, ou o estado dele não é conhecido.'],
     ['fechado', 'Fechadas', false, 'Cards sem terminal aberto (foram parados ou terminaram). Dá para retomar. A lista mostra só as 60 mais recentes.'],
     ['arquivado', 'Arquivadas', false, 'Cards que você escondeu da lista. Dá para desarquivar quando quiser.'],
@@ -61,6 +61,16 @@
   // ─── Utilidades ───────────────────────────────────────────────
 
   /** Monta um elemento. Todo texto entra por nó de texto, nunca como HTML. */
+  /* Ícone do sprite como nó, sem innerHTML (esta tela inteira escreve por textContent). O nome é sempre um literal do código. */
+  function ico(nome) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const caixa = document.createElement('span'); caixa.className = 'sx-ico';
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'ds-ico'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    const uso = document.createElementNS(NS, 'use'); uso.setAttribute('href', '/ds/icones.svg#i-' + nome);
+    svg.appendChild(uso); caixa.appendChild(svg);
+    return caixa;
+  }
+
   function el(tag, props, ...filhos) {
     const e = document.createElement(tag);
     if (props) {
@@ -84,6 +94,12 @@
   const raiz = () => $('sessoes-root');
   const urlSegura = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : '');
   const grupoDe = (it) => (it.arquivado ? 'arquivado' : (GRUPOS[it.grupo] ? it.grupo : 'parado'));
+  // O card que espera o primeiro turno fica no grupo 'parado' (os filtros dependem disso), mas o rótulo não diz "Parado":
+  // o runner ainda não observou o turno, e isso não prova que o card esteja parado.
+  const infoDe = (it) => {
+    const info = GRUPOS[grupoDe(it)];
+    return it.estado === 'esperando_primeiro_turno' ? { ...info, rotulo: 'Aguardando o primeiro turno' } : info;
+  };
   const precisaRetomar = (it) => !!it && (!it.tem_terminal || it.grupo === 'fechado');
 
   function tamanho(n) {
@@ -110,7 +126,7 @@
   }
 
   /**
-   * O card pode ter um prefixo de status no nome ("▶️ ATIVA [VPS] — "). A tela edita só o
+   * O card pode ter um prefixo de status no nome (o desenho de status, ATIVA e a origem, antes do traço). A tela edita só o
    * nome limpo e devolve o prefixo como estava, igual à tela do DG Telegram.
    */
   function prefixoNome(it) {
@@ -192,7 +208,7 @@
       porque: 'Quem lê o pedido não viu a sua conversa. Por isso o formulário pede que você diga o que é e onde fica, em vez de deixar a sessão adivinhar. Há um limite de sessões abertas ao mesmo tempo; se ele for atingido, a tela diz como liberar uma vaga.',
     },
     detalhe: {
-      corpo: 'No alto ficam o nome, o estado e a pasta. A estrela marca como favorito e o lápis renomeia. Se o nome tiver o prefixo de status (▶️, ✅ ou ⏳), ele é mantido: você muda só o resto. O nome fica guardado no painel.',
+      corpo: 'No alto ficam o nome, o estado e a pasta. A estrela marca como favorito e o lápis renomeia. Se o nome tiver o prefixo de status (como ATIVA ou ENCERRADA, com o desenho que vem antes), ele é mantido: você muda só o resto. O nome fica guardado no painel.',
       porque: 'O prefixo é como as outras sessões e agentes reconhecem o estado pelo nome. Perdê-lo bagunçaria a leitura da lista.',
     },
     acoes: {
@@ -299,7 +315,7 @@
         chave: 'detalhe',
         alvo: '#sx-vista-det .sx-info',
         titulo: 'O card aberto',
-        corpo: 'No alto ficam o nome, o estado e a pasta. A estrela marca como favorito e o lápis renomeia. Ao renomear, o prefixo de status que o card já tinha (▶️, ✅ ou ⏳) é mantido; você muda só o resto do nome.',
+        corpo: 'No alto ficam o nome, o estado e a pasta. A estrela marca como favorito e o lápis renomeia. Ao renomear, o prefixo de status que o card já tinha (como ATIVA ou ENCERRADA) é mantido; você muda só o resto do nome.',
         porque: 'O prefixo é como o dono e os outros agentes reconhecem o estado do card pelo nome. Perder esse prefixo bagunçaria a lista de quem olha o Bunker.',
       },
       {
@@ -508,13 +524,13 @@
   }
 
   function itemDaLista(it) {
-    const info = GRUPOS[grupoDe(it)];
+    const info = infoDe(it);
     const meta = [it.pasta, quando(it.desde)].filter(Boolean).join(' · ');
     const topo = el('button', { type: 'button', class: 'sx-item-topo', style: `--cor:${info.cor}`, onclick: () => abreDetalhe(it.id, it) },
       el('span', { class: `sx-bol${info.pulsa ? ' pulsa' : ''}`, 'aria-hidden': 'true' }),
       el('span', { class: 'sx-meio' },
         el('span', { class: 'sx-nome' },
-          it.favorito ? el('span', { class: 'sx-estrela', title: 'Favorito: fica antes dos outros na lista', 'aria-label': 'Favorito' }, '⭐ ') : null,
+          it.favorito ? el('span', { class: 'sx-estrela', title: 'Favorito: fica antes dos outros na lista', 'aria-label': 'Favorito' }, ico('star'), ' ') : null,
           it.nome_limpo || it.nome || 'Card sem nome'),
         el('span', { class: 'sx-meta' }, el('span', { class: 'est' }, info.rotulo), meta ? ` · ${meta}` : ''),
         it.motivo ? el('span', { class: 'sx-motivo' }, it.motivo) : null,
@@ -739,7 +755,7 @@
     r.livre = el('input', { type: 'checkbox', id: 'sx-livre' });
     r.livre.checked = rasc.livre;
     r.enviar = el('button', { type: 'button', class: 'sx-btn prim', onclick: () => envia(false) }, 'Enviar');
-    r.anexar = el('button', { type: 'button', class: 'sx-btn sec sx-mini', hidden: true, title: 'Anexa uma foto ou arquivo: o caminho dele entra no recado para o card ler.', 'aria-label': 'Anexar uma foto ou arquivo' }, '📎');
+    r.anexar = el('button', { type: 'button', class: 'sx-btn sec sx-mini', hidden: true, title: 'Anexa uma foto ou arquivo: o caminho dele entra no recado para o card ler.', 'aria-label': 'Anexar uma foto ou arquivo' }, ico('paperclip'));
     r.arquivo = el('input', { type: 'file', hidden: true });
     r.anexar.addEventListener('click', () => { if (!r.anexar.disabled) r.arquivo.click(); });
     r.arquivo.addEventListener('change', anexa);
@@ -751,7 +767,7 @@
 
     vista.append(
       el('div', { class: 'sx-det-topo' },
-        el('button', { type: 'button', class: 'sx-btn sec sx-voltar', onclick: voltaLista, title: 'Volta para a lista de sessões.' }, '← Voltar à lista')),
+        el('button', { type: 'button', class: 'sx-btn sec sx-voltar', onclick: voltaLista, title: 'Volta para a lista de sessões.' }, ico('arrow-left'), ' Voltar à lista')),
       el('div', { class: 'cartao' },
         el('div', { class: 'section-title' }, 'O card', ajuda('detalhe', 'O que aparece no alto do card')),
         r.info, r.pedido),
@@ -819,13 +835,13 @@
           type: 'button', class: 'sx-ico-mini', 'aria-pressed': String(!!it.favorito),
           title: it.favorito ? 'Tirar dos favoritos' : 'Marcar como favorito: fica antes dos outros na lista',
           'aria-label': it.favorito ? 'Tirar dos favoritos' : 'Marcar como favorito', onclick: () => acaoFavorito(d),
-        }, it.favorito ? '⭐' : '☆'));
+        }, ico('star')));
       }
       if (recOn('renomear') && !soLeitura()) {
         botoes.push(el('button', {
-          type: 'button', class: 'sx-ico-mini', title: 'Renomear a sessão (o prefixo de status ▶️/✅/⏳ é mantido)', 'aria-label': 'Renomear a sessão',
+          type: 'button', class: 'sx-ico-mini', title: 'Renomear a sessão (o prefixo de status, como ATIVA ou ENCERRADA, é mantido)', 'aria-label': 'Renomear a sessão',
           onclick: () => { d.editandoNome = true; d.sigInfo = ''; renderDetalhe(); },
-        }, '✏️'));
+        }, ico('pencil')));
       }
       linha = el('span', { class: 'sx-nome-linha' }, el('span', { class: 'sx-nome' }, nomeAtual), botoes.length ? el('span', { class: 'sx-nome-btns' }, botoes) : null);
     }
@@ -844,9 +860,9 @@
     const it = d.item;
     const r = d.ref;
     if (!it) { r.info.textContent = 'Carregando o card...'; return; }
-    const info = GRUPOS[grupoDe(it)];
+    const info = infoDe(it);
 
-    const sigInfo = JSON.stringify([it.nome_limpo, it.nome, grupoDe(it), it.motivo, it.pasta, it.cwd, it.desde, it.favorito, d.editandoNome, d.salvandoNome, recOn('favorito'), recOn('renomear')]);
+    const sigInfo = JSON.stringify([it.nome_limpo, it.nome, grupoDe(it), it.estado, it.motivo, it.pasta, it.cwd, it.desde, it.favorito, d.editandoNome, d.salvandoNome, recOn('favorito'), recOn('renomear')]);
     if (sigInfo !== d.sigInfo) {
       d.sigInfo = sigInfo;
       r.info.textContent = '';
@@ -928,7 +944,7 @@
     r.nota.classList.toggle('erro', !bloqueio && !!d.notaEnvio && d.notaEnvio.tom === 'erro');
     r.anexar.hidden = !recOn('anexo');
     r.anexar.disabled = bloqueio || d.anexando;
-    r.anexar.textContent = d.anexando ? '⏳' : '📎';
+    r.anexar.replaceChildren(ico(d.anexando ? 'hourglass' : 'paperclip'));
     r.notaAnexo.textContent = d.anexando ? 'Enviando o anexo...' : (d.notaAnexo ? d.notaAnexo.texto : '');
     r.notaAnexo.classList.toggle('erro', !d.anexando && !!d.notaAnexo && d.notaAnexo.tom === 'erro');
   }
@@ -936,6 +952,9 @@
   async function pollDetalhe() {
     const d = det;
     if (!d || !cfg || !cfg.ligado) return;
+    const chaveDaEspera = (it) => (it ? [it.estado, it.motivo, it.tem_terminal].join('|') : '');
+    const estadoAntes = d.item && d.item.estado;
+    const esperaAntes = chaveDaEspera(d.item);
     try {
       const res = await chama(`/api/sessoes/${encodeURIComponent(d.id)}`);
       if (det !== d) return;
@@ -958,22 +977,36 @@
       return;
     }
     renderDetalhe();
-    if (d.item && d.item.grupo === 'trabalhando') carregaConversa('poll');
+    // Durante ou ao sair de "esperando o primeiro turno" (inclusive direto para concluído ou erro), mudança de estado,
+    // de motivo ou de terminal muda a orientação da conversa vazia: recarrega mesmo fora do grupo trabalhando.
+    // Entrar nela vindo de outro estado (ex.: "Conversa nova" acabou de zerar a conversa) também troca a orientação.
+    const saiuDaEspera = estadoAntes === 'esperando_primeiro_turno' && chaveDaEspera(d.item) !== esperaAntes;
+    const entrouNaEspera = d.item && d.item.estado === 'esperando_primeiro_turno' && estadoAntes !== 'esperando_primeiro_turno';
+    if (d.item && (d.item.grupo === 'trabalhando' || saiuDaEspera || entrouNaEspera)) carregaConversa('poll');
   }
 
   // ─── Conversa ─────────────────────────────────────────────────
 
   async function carregaConversa(modo) {
     const d = det;
-    if (!d || d.carregandoConv) return;
+    if (!d) return;
+    if (d.carregandoConv) {
+      // Pedido de atualização durante uma carga em andamento: guarda e refaz ao terminar, senão a orientação fica velha.
+      if (modo === 'poll') d.recarregarConv = true;
+      return;
+    }
     d.carregandoConv = true;
+    // Geração da conversa: "Conversa nova" a incrementa, e a resposta de uma carga iniciada antes dela é da conversa antiga.
+    const geracao = d.geracaoConv || 0;
+    let obsoleta = false;
     let url = `/api/sessoes/${encodeURIComponent(d.id)}/conversa?`;
     if (modo === 'antigos') url += `limite=30&before=${encodeURIComponent(d.antes)}`;
     else url += `limite=${Math.min(100, Math.max(30, d.msgs.length + 15))}`;
     try {
       const res = await chama(url);
       if (det !== d) return;
-      if (!res.ok) {
+      if ((d.geracaoConv || 0) !== geracao) obsoleta = true;
+      else if (!res.ok) {
         d.erroConv = textoErro(res);
       } else {
         d.erroConv = '';
@@ -981,15 +1014,27 @@
         d.msgs = modo === 'antigos' ? lista.concat(d.msgs) : lista;
         d.antes = res.corpo.antes;
         d.truncado = !!res.corpo.truncado;
+        d.motivoVazio = typeof res.corpo.motivo_vazio === 'string' ? res.corpo.motivo_vazio : '';
         d.carregouConv = true;
       }
     } catch (e) {
       if (det !== d) return;
-      d.erroConv = e.message;
+      if ((d.geracaoConv || 0) !== geracao) obsoleta = true;
+      else d.erroConv = e.message;
     } finally {
       d.carregandoConv = false;
     }
+    if (obsoleta) {
+      // Resposta da conversa antiga: descarta sem tocar na tela e refaz a carga da conversa atual.
+      d.recarregarConv = false;
+      carregaConversa('poll');
+      return;
+    }
     renderConversa(modo === 'antigos');
+    if (d.recarregarConv && det === d) {
+      d.recarregarConv = false;
+      carregaConversa('poll');
+    }
   }
 
   function renderConversa(manterTopo) {
@@ -999,7 +1044,7 @@
     r.convEstado.hidden = false;
     if (d.erroConv) { r.convEstado.textContent = d.erroConv; r.convEstado.className = 'sx-msg erro'; }
     else if (!d.carregouConv) { r.convEstado.textContent = 'Carregando a conversa...'; r.convEstado.className = 'sx-vazio'; }
-    else if (!d.msgs.length) { r.convEstado.textContent = 'Esta sessão ainda não tem mensagens.'; r.convEstado.className = 'sx-vazio'; }
+    else if (!d.msgs.length) { r.convEstado.textContent = d.motivoVazio || 'Esta sessão ainda não tem mensagens.'; r.convEstado.className = 'sx-vazio'; }
     else r.convEstado.hidden = true;
     r.mais.hidden = !(d.truncado && d.antes != null && !d.erroConv);
     const sig = JSON.stringify(d.msgs);
@@ -1016,6 +1061,14 @@
   }
 
   // ─── Recado e anexo ───────────────────────────────────────────
+
+  /** O que a tela faz depois que o painel aceitou o recado. Com entregaIncerta o texto PODE não ter chegado: não se apaga o campo. */
+  function resultadoDoRecado(corpo, livre) {
+    if (corpo && corpo.entregaIncerta) {
+      return { limpaCampo: false, nota: { texto: `${corpo.aviso || 'Não sei se o card recebeu o recado. Confira a conversa antes de reenviar.'} O texto continua na caixa para você reenviar se precisar.`, tom: 'erro' } };
+    }
+    return { limpaCampo: true, nota: { texto: livre ? 'Recado na fila: entra quando o card terminar.' : 'Recado enviado.', tom: 'ok' } };
+  }
 
   async function envia(retomar) {
     const d = det;
@@ -1042,9 +1095,10 @@
       });
       if (res.ok) {
         if (det === d) {
-          r.texto.value = '';
-          rascunhos.delete(d.id);
-          d.notaEnvio = { texto: livre ? 'Recado na fila: entra quando o card terminar.' : 'Recado enviado.', tom: 'ok' };
+          const fim = resultadoDoRecado(res.corpo, livre);
+          // Entrega incerta: o campo e o rascunho ficam como estão, porque o texto pode não ter chegado e o reenvio é do dono.
+          if (fim.limpaCampo) { r.texto.value = ''; rascunhos.delete(d.id); } else guardaRascunho();
+          d.notaEnvio = fim.nota;
         }
         setTimeout(() => { if (det === d) { pollDetalhe(); carregaConversa('poll'); } }, 1800);
       } else if (res.status === 409 && !retomar && /retomar/i.test(res.corpo.como_resolver || '')) {
@@ -1149,7 +1203,19 @@
     if (acao === 'retomar' || acao === 'retomar-nova') {
       const nova = acao === 'retomar-nova';
       const ok = nova ? 'Abri uma conversa nova nessa sessão.' : (modoLocal() ? 'Pedi ao agente para retomar a conversa dessa sessão.' : `Pedi ao ${FN()} para reabrir o terminal desse card.`);
-      if (await postAcao(d, '/retomar', nova ? { nova: true } : {}, ok)) pollDetalhe();
+      if (await postAcao(d, '/retomar', nova ? { nova: true } : {}, ok)) {
+        if (nova && det === d) {
+          // A conversa antiga ficou guardada no disco: some da tela já, e a carga traz a da conversa nova.
+          d.geracaoConv = (d.geracaoConv || 0) + 1;
+          d.msgs = [];
+          d.antes = null;
+          d.truncado = false;
+          d.motivoVazio = '';
+          renderConversa(false);
+          carregaConversa('poll');
+        }
+        pollDetalhe();
+      }
     }
   }
 
@@ -1388,6 +1454,6 @@
   window.DGSessoes = {
     carregar,
     abrirTutorial,
-    _interno: { prefixoNome, linkDoTelegram, passosDoTutorial, grupoDe, textoErro, GRUPOS, CHIPS },
+    _interno: { resultadoDoRecado, prefixoNome, linkDoTelegram, passosDoTutorial, grupoDe, textoErro, GRUPOS, CHIPS },
   };
 })();

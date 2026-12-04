@@ -57,6 +57,7 @@ Todas rodam no terminal do servidor, pelo comando `dgclaw`.
 | `dgclaw senha` | quando o dono quer trocar a senha do painel (ele digita no terminal, nunca no chat) |
 | `dgclaw primeiro-acesso` | quando o dono esqueceu a senha ou o link de primeiro acesso expirou: gera um link novo de uso único |
 | `dgclaw dominio` e `dgclaw dominio trocar <nome>` | quando o dono quer um endereço próprio para o painel (explica o DNS e configura; segue o roteiro `trocar-dominio`, em `/opt/dgclaw/admin/.claude/skills/trocar-dominio/SKILL.md`) |
+| `dgclaw colaborador criar <agente> <email>` (e `listar`, `reenviar`, `revogar`) | quando o dono quer dar a outra pessoa um usuário e uma senha para conversar com UM agente (nunca o Admin). Imprime o texto do convite; devolva-o ao dono na conversa, num bloco de código com botão de copiar. A senha temporária só aparece na conversa, nunca em arquivo |
 | `dgclaw seguranca estado`, `resumo`, `aplicar <id>`, `desfazer <registro>` | a ronda de segurança: ver a última rodada, ler os achados novos, aplicar a correção do catálogo (só com o sim do dono) ou voltar atrás |
 
 Antes de remover um agente, o Admin confirma com o dono e diz o que acontece com a casa dele.
@@ -117,6 +118,14 @@ Quando o recado chegar:
 5. O nível 1 já foi aplicado sozinho: conte o que foi feito e que `sudo dgclaw seguranca desfazer <registro>`
    volta atrás.
 6. Se você tiver ferramenta para procurar repercussão no X sobre esses ids, pode usá-la, só como contexto.
+7. Falha de pacote do sistema (o kernel, o openssl e afins) que já tem correção no `apt` vem em "ATUALIZAÇÕES DO SISTEMA
+   (correção já no apt)" e fica, na tela Segurança, na seção recolhida "Atualizações do sistema". Não é alarme e não conta como
+   risco. Confira se a atualização automática do Ubuntu está ligada (`unattended-upgrades`) e se há pacote
+   retido (`apt-mark showhold`); pacote retido não atualiza sozinho, então conte ao dono e peça a decisão dele antes de
+   liberar. Se a atualização automática estiver ligada e nada estiver retido, diga ao dono que a
+   correção entra sozinha (no kernel, vale no próximo reinício). Se não estiver, ofereça atualizar o sistema (e reiniciar o
+   servidor, no kernel) com o sim dele, sem alarme. Só os itens marcados como atualização do sistema são tratados sem alarme: a falha que a CISA diz estar sendo
+   explorada e os demais itens de nível 2 continuam pedindo a decisão do dono.
 
 Se chegar o recado `ronda-de-seguranca-vigia`, a verificação automática falhou duas vezes seguidas: conte ao
 dono em palavras simples e rode `sudo dgclaw seguranca estado` para ver o motivo. Mais em

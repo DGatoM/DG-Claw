@@ -12,6 +12,8 @@ const TS = '2026-10-12T15:00:00.000Z';
 let seq = 0;
 const turnoUsuario = (texto, de) => { seq += 1; return { type: 'user', timestamp: new Date(Date.parse(TS) + seq * 1000).toISOString(), message: { role: 'user', content: `<dgchat from="${de || 'pessoa'}" chat="c_ana" msg="m${seq}" ts="${TS}">${texto}</dgchat>` } }; };
 const sendFile = (caminho) => ({ type: 'assistant', timestamp: '2026-10-12T15:00:05.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u-' + caminho.length, name: 'mcp__dgchat__send_file', input: { chat: 'c_ana', path: caminho, caption: 'arquivo' } }] } });
+const resultadoOk = (caminho) => ({ type: 'user', timestamp: '2026-10-12T15:00:06.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'u-' + caminho.length, content: 'ok' }] } });
+const envioConfirmado = (caminho) => [sendFile(caminho), resultadoOk(caminho)];
 const mediasDe = (resp) => resp.json.msgs.filter((m) => m.media).map((m) => m.media);
 
 /** Lê o stream por um tempo curto e devolve tudo o que veio. */
@@ -61,7 +63,7 @@ test('achado 1: colaborador não baixa arquivo oculto da casa nem nada do dataDi
     const dados = path.join(s.t.dados, 'segredo-do-servidor.json');
     fs.writeFileSync(dados, '{}');
     s.escreveTranscript([
-      sendFile('/home/agente/.claude/cred.json'), sendFile('/home/agente/out/.escondido.txt'), sendFile(dados), sendFile('/home/agente/out/a.txt'),
+      ...envioConfirmado('/home/agente/.claude/cred.json'), ...envioConfirmado('/home/agente/out/.escondido.txt'), ...envioConfirmado(dados), ...envioConfirmado('/home/agente/out/a.txt'),
     ]);
     const x = await colaboradorAtivo(s);
     const medias = mediasDe(await s.dono.get('/api/v1/agents/ana/messages'));
@@ -136,31 +138,33 @@ test('achado 3: login que verificou o hash antigo não emite sessão depois de u
 
 // ── 4. confirmação do turno do dono: ver colaboradores-correcoes.test.js (autor preso ao turno e ao id da pendência) ──
 
-// ── 5. login da conta do agente é só do dono ──
-test('achado 5: colaborador não vê o link, não inicia, não manda código e não cancela o login, com ou sem conta, em andamento ou não', async () => {
+// ── 5. login da conta do agente: o colaborador só age quando o agente está sem conta de verdade (ver conta-colaborador.test.js) ──
+test('achado 5: sem confirmação clara de que falta conta, o colaborador não vê, não inicia, não manda código e não cancela o login', async () => {
+  // Runner sem /api/provedor (auth e conferido desconhecidos) e login expirado: é dúvida, e na dúvida se recusa.
   for (const runnerAna of [undefined, { status: 'errored', statusReason: 'runner:login-expirado' }]) {
     const s = await cenario(runnerAna ? { runnerAna } : undefined);
     try {
       const x = await colaboradorAtivo(s);
       for (const [m, p] of [['GET', ''], ['POST', ''], ['DELETE', ''], ['POST', '/codigo'], ['POST', '/oi']]) {
         const r = await x.c.pedir(m, '/api/v1/agents/ana/login' + p, m === 'GET' ? {} : { json: { codigo: 'abc123' } });
-        assert.equal(r.status, 403, `${m} ${p}: ${r.texto}`);
-        assert.match(r.json.erro, /precisa entrar numa conta, e isso é só do dono do DG Claw\. Avise o dono\./);
+        assert.ok(r.status >= 400, `${m} ${p}: ${r.status} ${r.texto}`);
+        assert.ok(!/claude\.ai|"link"|codigoDispositivo/.test(r.texto), `${m} ${p} vazou algo: ${r.texto}`);
       }
       assert.equal((await x.c.get('/p/ana/api/provedor/login')).status, 403);
       assert.equal(s.rAna.rec.loginPosts, 0);
+      assert.equal(s.rAna.rec.loginDeletes, 0);
       assert.equal(s.rAna.rec.codigos.length, 0);
       assert.equal((await s.dono.post('/api/v1/agents/ana/login', { json: {} })).status, 202, 'o dono continua podendo');
     } finally { await s.fechar(); }
   }
 });
 
-test('achado 5: o colaborador que segura o corpo do login enquanto o dono conecta não troca a conta', async () => {
-  const s = await cenario({ runnerAna: { status: 'errored', statusReason: 'runner:login-expirado' } });
+test('achado 5: login expirado de conta que não é dele continua só do dono', async () => {
+  const s = await cenario({ runnerAna: { status: 'errored', statusReason: 'runner:login-expirado', provedor: { provedor: 'claude', auth: 'assinatura', conferido: { ok: false } } } });
   try {
     const x = await colaboradorAtivo(s);
     const r = await x.c.post('/api/v1/agents/ana/login', { json: {} });
-    assert.equal(r.status, 403);
+    assert.equal(r.status, 403); assert.match(r.json.erro, /só o dono do DG Claw reconecta/);
     assert.equal(s.rAna.rec.loginPosts, 0);
   } finally { await s.fechar(); }
 });

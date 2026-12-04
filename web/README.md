@@ -6,7 +6,7 @@ Servidor Node 22, sem nenhuma dependência npm (só módulos nativos), que roda 
 2. **Chat** em `/a/<agente>` (e `/`, que leva ao primeiro agente): a conversa com cada agente, montada a partir do registro da sessão dele.
 3. **Proxy** dos painéis em `/p/<agente>/...`, só para quem está logado.
 
-Ele escuta em `127.0.0.1:8300` e fica atrás de um proxy reverso com HTTPS (Caddy, nginx). Roda como root, porque lê as pastas dos agentes.
+Ele escuta em `127.0.0.1:8300` (o instalador troca a porta com `--porta-painel`) e fica atrás de um proxy reverso com HTTPS (Caddy, nginx). Roda como root, porque lê as pastas dos agentes.
 
 ## Como rodar
 
@@ -109,6 +109,7 @@ API (todas com sessão; erros sempre `{ok:false, erro:"motivo em português"}`):
 | `GET /api/v1/cofre/docs.md` | Como o agente pede uma chave ao dono pela conversa (bloco `dgcofre` ou peça `dv-cofre`), o aviso `[cofre] NOME guardada (final xxxx).` e as garantias. Fonte: `docs/COFRE-NA-CONVERSA.md`. A caixa grava pela rota do cofre do agente (`POST /p/<agente>/api/cofre`). |
 | `GET`/`PUT`/`DELETE /api/v1/foco/:agente`, `POST .../itens`, `PATCH`/`DELETE .../itens/:id`, `GET .../eventos?desde_id`, `GET /api/v1/foco/docs.md` | Modo foco: lista curta por agente que o agente monta e o dono tica na tela; evento `foco` no stream. Docs em `docs/MODO-FOCO.md`. |
 | `GET`/`POST`/`PATCH`/`DELETE /api/v1/tarefas[/:id]` | Mesa de tarefas dos agentes (criar, atualizar, concluir, cancelar). Contrato completo em `docs/MESA.md` (também em `GET /api/v1/tarefas/docs.md`). |
+| `GET`/`POST`/`PATCH`/`DELETE /api/v1/pedidos[/:id]`, `POST /api/v1/pedidos/:id/abrir` | Fila de pedidos (aba Pedidos da Mesa): o agente cria e move os próprios itens; o dono abre, marca como feito e cancela. O agente não marca feito. Contrato em `docs/PEDIDOS.md` (também em `GET /api/v1/pedidos/docs.md`). |
 | `ANY /p/<slug>/*` | Proxy do painel do agente. |
 
 **Mensagem da thread:** `{id, ep, hhmm, dia, origin, text, kind, media, fmt, editada, reacoes, cita, via, quem}`. `origin` é `dono`, `agente` ou `rotina`. `media` é `{id, kind, nome, bytes, disponivel, url, thumb, path}`.
@@ -157,6 +158,7 @@ O valor do `guardar` entra sempre pelo stdin; valor em argumento e stdin de tecl
 - **Senha:** scrypt com `crypto.scrypt`, N máximo de 2^20, comparação com `timingSafeEqual`; o usuário também é comparado em tempo constante. O scrypt roda mesmo com o usuário errado, para o tempo não revelar qual dos dois falhou. Sem hash válido, o login fica trancado (ninguém entra) e a tela diz que falta rodar o gerador de hash do instalador.
 - **Limite de tentativas:** 5 erros por IP em 15 minutos viram 429 com `Retry-After`. O IP vem da conexão; `X-Forwarded-For` só vale (o último valor) quando a conexão vem de 127.0.0.1, ::1 ou de um IP de `DGCLAW_WEB_PROXIES_CONFIAVEIS`.
 - **Sessão:** token aleatório de 32 bytes no cookie `dgclaw_sessao` (`HttpOnly`, `SameSite=Lax`, `Path=/`, 30 dias, `Secure` quando o proxy local avisa `X-Forwarded-Proto: https`). No disco fica só o sha256 do token, em `sessoes.json` (escrita atômica, permissão 600).
+- **Face ID (cadeado opcional):** passkey WebAuthn por aparelho que só destrava uma sessão já autenticada (nunca cria sessão). Estado em `passkeys.json` e `cadeado-sessoes.json` (600, escrita atômica); `passkeys.json` ilegível fecha o cadeado e nunca é regravado. Sessão travada recebe 423 na API, redirecionamento nas páginas, recusa em `/p/` e WebSocket, e o stream avisa com `event: travado`. Contrato em `docs/CADEADO.md`.
 - **CSRF:** toda escrita (POST, PUT, PATCH, DELETE, inclusive login, sair e proxy) exige `Origin` igual à origem do próprio Web ou listada em `DGCLAW_WEB_ORIGENS`. Sem `Origin`, ou `null`: 403 com o motivo. Vale também para o upgrade de WebSocket.
 - **Proxy dos painéis:** só logado; apaga do pedido `X-DGClaw-Proxy` e `X-DGClaw-Usuario` (em qualquer caixa) e acrescenta os dois, com o segredo lido de `proxy_segredo_arquivo` e o usuário logado; tira o cookie da sessão do Web do que vai ao painel; repassa em stream (SSE, corpo grande) e WebSocket. O segredo não aparece em log nem em resposta. Painel fora do ar: 502 com motivo. Agente sem painel: 404 com motivo.
 - **Mídia:** só sai arquivo dentro do `home_host` do agente dono (ou de `DGCLAW_WEB_DATA`), conferido com `realpath` a cada pedido; link simbólico para fora é recusado. Arquivos estáticos: sem listar pasta e sem sair de `web/public/`.

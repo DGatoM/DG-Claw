@@ -48,7 +48,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Recurso | No Claude | No Codex hoje | Prova | Como fazer no Codex | Horas |
 | --- | --- | --- | --- | --- | --- |
 | Identidade e instruções | `--append-system-prompt-file` + `CLAUDE.md` do workspace | funciona | `runner/src/provedores/codex.ts:297-309` (`developer_instructions`, teto de 120 KB) | nada | 0 |
-| `AGENTS.md` do agente | `CLAUDE.md.tmpl` (288 linhas) | parcial | `templates/AGENTS.md.tmpl` tem 218 linhas; faltam lousa, quadro de avisos, tela de logins, agendar, texto para copiar | gerar os dois arquivos de uma fonte só; `doctor.sh` conferir o `AGENTS.md` também (`doctor.sh:253,618`) | 0,5 |
+| `AGENTS.md` do agente | `CLAUDE.md.tmpl` | funciona | `templates/instrucoes-agente.md.tmpl` é a fonte única; `scripts/gerar-instrucoes.sh` gera `templates/CLAUDE.md.tmpl` e `AGENTS.md.tmpl` (e o par do Admin a partir de `templates/admin/instrucoes-admin.md.tmpl`); `tests/instrucoes/rodar.sh` reprova arquivo desatualizado, seção do Claude ausente no Codex e marcador sobrando; `scripts/doctor.sh` confere e, com `--fix`, completa o `AGENTS.md` do agente | exceção de motor registrada no teste: a seção do canal Telegram (plugin do Claude Code) fica só no Claude; no Codex as skills são abertas pelo nome (`.dgclaw/plugin/skills/<nome>/SKILL.md`) e a memória é lida no começo da sessão, sem o `@` | 0 |
 | Envio de mensagem e fila | PTY, recibo pelo hook `UserPromptSubmit` | funciona | `runner/src/sessao/digitacao.ts:14-163`; recibo por `task_started` do rollout | nada (o app-server elimina o Enter duplo) | 0 |
 | Ocioso e ocupado | hooks do `--settings` | funciona | `runner/src/sessao/vigias.ts:282-326`, `codex-rollout.ts:172-185` | nada | 0 |
 | Esperando resposta (pergunta ou permissão) | `Notification` e `AskUserQuestion` | não funciona | `runner/src/sessao.ts:472,506` (`PERMISSAO_SO_CLAUDE`, `PERGUNTA_SO_CLAUDE` = 501) | app-server: `item/tool/requestUserInput` e `item/*/requestApproval` | na linha do app-server |
@@ -57,27 +57,33 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Login assistido | `claude auth login` pelo painel | funciona | `codex login --device-auth` (`provedores/login.ts`, `codex.ts:318-340`) | nada; o PR #86 (Conectar conta) já trata o `provedor` | 0 |
 | Login expirado | erro sintético no transcript + vigia de `.credentials.json` | funciona | `runner/src/provedores/codex-rollout.ts` (`erroDeTurnoDoRollout`, `erroDeLoginDoCodex`), `runner/src/sessao/vigias.ts` (`aoErroDeTurno`), `runner/src/sessao/login.ts` (`arquivoDaCredencial` escolhe `auth.json` no Codex); testes `Codex login expirado:` em `sessao-codex.test.ts` e `erro de fim de turno` em `codex-motor.test.ts` | nada. O `task_complete` com `error.codex_error_info` `unauthorized` (ou 401/refresh token quando a categoria é `other`), posterior ao `auth.json`, põe o agente em `errored` com `runner:login-expirado`; o `auth.json` regravado reinicia com `codex resume <id>`. Limite de uso e sobrecarga não contam como login (limite de uso do Codex segue sem estado próprio) | 0 |
 | Compactação manual | `/compact`, recibo pelo `PreCompact` | parcial | `/compact` funciona; `digitacao.ts:154-157` espera recibo do `PreCompact`, que não vem | recibo pelo registro `compacted` do rollout ou por `thread/compact/start` | 0,25 |
+| `/compact` recusado ("Not enough messages to compact.") | o CLI manda só o `PreCompact`; o runner acha a recusa no transcript (`system/local_command` com `commandRun.command` = `compact`, sem `compact_boundary` depois) e volta para idle só com a recusa confirmada (`runner/src/sessao/vigias.ts`, `conferirCompactSemFim`); sem prova, o aviso de fila parada do watchdog cobre | não se aplica | o Codex não manda `PreCompact`, então o agente não entra no estado "hook:PreCompact" que travava | exceção de motor: nada a fazer enquanto o motor Codex não tiver recibo de compactação (linha acima) | 0 (exceção) |
 | Aviso de compactação na conversa | `compact_boundary` no transcript | não funciona | `web/lib/thread.js:47-58`; `web/lib/rollout.js` não trata compactação | traduzir o registro `compacted` em `AVISO_COMPACTANDO`/`AVISO_COMPACTADA` | 0,25 |
 | Codex por app-server | (não se aplica) | não existe | o motor Codex digita no PTY e lê o rollout (`codex.ts`, `codex-rollout.ts`) | motor novo por JSON-RPC: eventos estruturados, aprovações, id sem corrida, compactação com evento | 1,5 |
 | Subagentes | ferramenta Task | parcial | `templates/ambiente/agente.md:82-85` manda usar card | o Codex tem `multi_agent` estável; testar e documentar no `agente.md` | 0,25 |
+| Subagente em segundo plano e a fila | os hooks `PreToolUse` e `PostToolUse` de dentro do subagente trazem `agent_id` e `agent_type`; o runner os ignora para o status (`runner/src/sessao/eventos.ts`), e os hooks `SubagentStart` e `SubagentStop` (registrados só no Claude, em `configuracao.ts`) abrem e encerram o rastreio de `subagentesAtivos` (com validade de 2 horas sem sinal), que impede suspender o card com subagente em andamento | exceção registrada | o status do Codex vem do rollout e dos eventos do app, não dos hooks do Claude; `runner/src/sessao/eventos.ts` só filtra o que chega com `subagentId`, e nenhum evento do Codex chega assim | nada hoje: se o `multi_agent` do Codex passar a deixar a sessão principal em `working` depois do fim do turno, o caminho é marcar no rollout o que pertence ao subagente e filtrar do mesmo jeito | 0 (exceção) |
 | Busca na web | WebSearch nativo | parcial | `codex --search` existe; não está nos argumentos do runner | ligar `-c web_search="live"` no motor Codex | 0,1 |
+| Botão Parar (um Esc no terminal) | `POST /api/agents/<id>/interromper` escreve o byte Esc no PTY; interrompe o turno, mata a ferramenta Bash em primeiro plano e mostra "Interrupted" | funciona (18/11) | testado no Codex 0.169.0 num tmux, em pasta vazia: com o comando `sleep 40` rodando a tela mostrava "Working (11s • esc to interrupt)"; depois de UM Esc apareceu "■ Conversation interrupted - use /feedback if something went wrong", o comando ficou como "1 background terminal running" (continua em segundo plano) e a mensagem seguinte entrou normal e foi respondida. O runner escreve o mesmo Esc nos dois motores (`runner/src/sessao.ts`, `interromper`) e a volta ao ocioso depois do Esc usa a detecção normal de fim de turno de cada motor: no Claude, o registro "[Request interrupted by user]" (ou "... for tool use]") no fim do transcript, reconhecido com o terminal quieto; no Codex, `turn_aborted`/`task_aborted` no rollout, tratado como `task_complete`. No Codex real só se confirmou o texto da tela e que a mensagem seguinte entra normal; o registro `turn_aborted` no rollout real depois de um Esc não foi conferido | nada | 0 |
 
 ### Hooks, memória e skills
 
 | Recurso | No Claude | No Codex hoje | Prova | Como fazer no Codex | Horas |
 | --- | --- | --- | --- | --- | --- |
-| Recall de memória a cada mensagem | hook `UserPromptSubmit` (`hooks/memory-recall.sh`) | não funciona | `codex.ts:214-221` ignora `promptHooks` | hook nativo do Codex chamando o mesmo `hooks/dispatch.ts` | 1 (os quatro hooks juntos) |
-| Quadro de avisos | hook `avisos` (`hooks/avisos.py`) | parcial | postar funciona; a leitura é hook | mesmo hook nativo; seção que falta no `AGENTS.md.tmpl` | (incluso acima) |
-| Contexto de início e pós-compactação | hook `SessionStart` (`hooks/session-context.sh`, `avisos-reset`) | não funciona | `hooks/hooks.json` só chega ao Claude | `SessionStart` nativo do Codex (`source` = `startup`, `resume`, `compact`) | (incluso acima) |
+| Recall de memória a cada mensagem | hook `UserPromptSubmit` (`hooks/memory-recall.sh`) | funciona (07/11) | `runner/src/provedores/codex-hooks.ts` grava o hook nativo; `dispatch.ts user-prompt` com o stdin do Codex devolveu `MEMORIA RELACIONADA ... ABACAXI-7731`; num turno real do `codex exec` o hook rodou (`hook: UserPromptSubmit Completed`) | feito: `CODEX_HOME/hooks.json` + `[hooks.state]` no `config.toml` | 0 (feito) |
+| Quadro de avisos | hook `avisos` (`hooks/avisos.py`) | funciona (07/11) | mesmo hook nativo (`avisos` e `avisos-reset`); roda com os mesmos campos (`session_id`, `prompt`), e sai calado sem o retrato local, como no Claude | feito | (incluso) |
+| Contexto de início e pós-compactação | hook `SessionStart` (`hooks/session-context.sh`, `avisos-reset`) | funciona (07/11) | turno real: o modelo respondeu o conteúdo da `working-memory.md` sem abrir arquivo; `session-context.sh` lê o `AGENTS.md` (não o `CLAUDE.md`) quando `DGCLAW_MOTOR=codex`, porque o Codex não importa arquivos com `@` | feito (`source` = `compact` aciona `avisos-reset` pelo `matcher` `compact\|clear`; a compactação em si não foi reproduzida num turno real) | (incluso) |
 | Fio do Telegram na mensagem | hook `inject-telegram-thread.py` | não se aplica | depende do Telegram | volta junto com a ponte de Telegram | (na ponte) |
+| Trava de resposta do chat (devolve o turno que terminou só em texto) | hook `Stop` nativo `trava-resposta.mjs` (`runner/src/trava-resposta-source.ts`, instalado em `escreverSettings`), só nos agentes Claude | não funciona | `runner/src/provedores/codex.ts:173` ignora `stopHooks`; o hook `Stop` do Codex exige confiança por hook e o runner hoje não instala um `Stop` bloqueante lá | exceção registrada: no Codex vale a regra do canal na identidade (`bin/dgclaw`, `regra_canal_dgchat`, e `templates/ambiente/agente.md`), que manda responder pela tool `mcp__dgchat__reply`; instalar um `Stop` bloqueante no `hooks.json` com a confiança resolvida é o caminho se a falha aparecer no Codex | 0 (exceção) |
 | Skills do DG Claw | link em `~/.claude/skills` (`bin/dgclaw:926-940`) | parcial | só o painel contorna, mandando o caminho do `SKILL.md` (`web/lib/comandos.js:357`) | linkar as mesmas pastas em `.agents/skills` do agente Codex; trocar `${CLAUDE_PLUGIN_ROOT}` pelo caminho `.dgclaw/plugin` que já existe | 0,5 |
 | Comandos `/dgclaw:*` | namespace do plugin | exclusivo Anthropic | o Codex não tem plugin com namespace de comandos | a skill nativa cobre o mesmo uso (o agente chama a skill pelo nome) | (nas skills) |
 | Leitura da conversa (`thread_log`) | transcript JSONL | funciona | `scripts/_lib/thread_log.py:279-281,510`; `test_thread_log_rollout.py` 23/23 verdes | nada | 0 |
 | Lista de conversas (working memory, FTS, reflexão) | `glob("*.jsonl")` em `~/.claude/projects` | parcial | `build-working-memory.py:436`, `conversas_fts.py:380`, `reflection.sh:143` | `listar_sessoes()` em `thread_log.py` incluindo `CODEX_HOME/sessions/**/rollout-*.jsonl` | 0,25 |
 | Memória semântica (índice) | arquivos `.md` + embedder | funciona | `scripts/memory_index/reindex.py`, `embedder.py` não dependem do motor | nada | 0 |
-| Auto-compact | `auto-compact.py` lê `message.usage` e `compact_boundary` | não funciona | `scripts/_lib/auto_compact/transcript.py:58-91`; sai em "sem usage, no-op" | ler `token_count` (`total_token_usage`, `model_context_window`) e `task_*` do rollout; ou perguntar ao runner | 0,5 |
+| Auto-compact | `auto-compact.py` lê `message.usage` e `compact_boundary` | não funciona | `scripts/_lib/auto_compact/transcript.py:58-91`; sai em "sem usage, no-op"; a guarda de ganho mínimo (`base_pos_compactacao`) herda a mesma exceção | ler `token_count` (`total_token_usage`, `model_context_window`) e `task_*` do rollout; ou perguntar ao runner | 0,5 |
 | Watchdog (turno travado) | transcript do Claude | parcial | `scripts/watchdog.py:114-118,328-340` | `ultimo_turno_epoch` ler o rollout | 0,25 |
+| Watchdog (fila parada) | estado do card no runner (`naFila`, `updatedAt`, `status`) + transcript mudo | não funciona (só Claude) | `scripts/watchdog.py` (`fila_parada`); o card do runner é igual nos dois motores. No Codex o `ultimo_turno_epoch` não lê o rollout (linha acima), então o watchdog não reinicia em nenhum dos motores: só avisa o dono uma vez por ocorrência e grava `so_observou` no `saude.json`. O aviso exige o transcript do Claude medido e mudo: no Codex (ou sem medição) não há aviso, porque um turno que só escreve texto não renova o card e o aviso sairia com o agente trabalhando | a mesma da linha acima | (na linha acima) |
 | Saúde e modo seguro | `saude_sessao.py` + `claude auth status` | não funciona | `scripts/_lib/saude_sessao.py:251-275,561-651` | ramo de rollout e login pelo `codex login status` (já em `conferido.ts`) | 0,5 |
+| Aviso da equipe (agente retido fora do ar) | `web/lib/vigia-saude-retida.js` lê o `saude.json` | parcial | lê o mesmo `saude.json` da linha acima, então no Codex só funciona até onde ele funciona; o tipo `vigia_parado` (container parado, vigia sem conferir há mais de 30 min) pega os dois motores; texto troca Claude por Codex (`web/test/vigia-saude-retida.test.js`) | o mesmo da linha "Saúde e modo seguro" (ramo de rollout e `codex login status`); até lá o caminho alternativo é o `vigia_parado` | 0 |
 
 ### Canais e integrações
 
@@ -93,12 +99,14 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Cofre na conversa | bloco `dgcofre` | funciona | `templates/AGENTS.md.tmpl:179` | nada | 0 |
 | Cards em outro provedor | `bin/dgclaw-card` | funciona | `bin/dgclaw-card:178,192-216` | nada | 0 |
 | Lembretes | agendador do Web + `/input` | funciona | `web/lib/lembretes.js:207` | nada | 0 |
+| Sentinela do servidor (recado ao Admin) | `POST /api/agents/admin/input` com `injectWhenIdle` e Bearer do runner | funciona (independe do motor) | `seguranca/sentinela/sentinela.py` (`avisa_admin`); rota, campo e autenticação em `runner/src/servidor.ts` e `runner/src/autenticacao.ts`, iguais para Claude e Codex | nada | 0 |
 | Pokes e heartbeat | `inject.py` em modo bunker | funciona | `scripts/_lib/inject.py:442-474,552`; `poke_ledger.py` não depende do motor | nada | 0 |
 | Crons headless (reflexão headless, post, comentários, poderes) | `claude --print` | não funciona | `reflection.sh:303-313`, `scripts/cron/dgclaw-post.sh:105`, `dgclaw-comentarios.sh:101` | um `motor-headless` que escolhe `claude -p` ou `codex exec ... </dev/null` | 0,5 |
+| Busca do eco do passado (`memory_search.py`, Haiku sem ferramentas e sem MCP) | `claude --print --model haiku` | não funciona | `scripts/memory_index/memory_search.py` (`call_haiku`) | usar o mesmo `motor-headless` dos crons; até lá a busca com Codex cai no termo exato do índice | 0,25 |
 | Custos (tokens por mensagem) | `channels-tokens-logger.py` lê o transcript | não funciona | `scripts/channels-tokens-logger.py:76-80,119-136` | ler `token_count` do rollout; na assinatura do ChatGPT não há custo em dólar, só tokens | 0,25 |
 | Mesa de tarefas | `dgclaw-mesa` | funciona | `templates/AGENTS.md.tmpl:155` | nada | 0 |
 | Modo monitor | `dgclaw-monitor` | funciona | `docs/MODO-MONITOR.md:40` | nada | 0 |
-| Modo escondido, voz, anexos, visuais | rodam no Web | funciona | `web/lib/sigilo.js`, `voz.js`, `uploads.js`, `rollout.js:34` (`send_file`) | seção da lousa no `AGENTS.md.tmpl` | (no `AGENTS.md`) |
+| Modo escondido, voz, anexos, visuais | rodam no Web | funciona | `web/lib/sigilo.js`, `voz.js`, `uploads.js`, `rollout.js:34` (`send_file`) | a seção da lousa já está no `AGENTS.md.tmpl` | 0 |
 | Ronda de segurança | lê configs de Claude e Codex | funciona | `seguranca/ronda/ronda.py:986,1141` | nada | 0 |
 | Radiografia | texto fixo | funciona | `docs/RADIOGRAFIA.md:117` diz "assinatura do Claude" | texto neutro | 0,05 |
 
@@ -110,6 +118,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Conectores do claude.ai (Gmail, Agenda, Drive e outros) | MCP próprio por serviço; até lá, o que precisa deles fica num agente Claude ou num card Claude |
 | Namespace de comandos de plugin (`/dgclaw:x`) | skills nativas do Codex pelo nome |
 | `statusLine` | o rollout e o app-server já trazem o uso do plano |
+| Diálogo de confiança por `--add-dir` (Claude Code 2.1.326: marcação de `hasTrustDialogAccepted` antes do boot e erro `runner:tela-de-confianca`) | Sem equivalente a fazer: o Codex não pergunta por pasta extra, só tem o menu "Trust this folder?" do cwd, que já é tratado por `telaDeConfiancaDoCodex` e pelo `trust_level` gravado. A correção é específica do Claude porque a pergunta nasce no CLI dele |
 | Regras `allow`/`ask`/`deny` por ferramenta | `enabled_tools`/`disabled_tools` por servidor MCP e a política de aprovação do Codex |
 
 ## Total
@@ -152,6 +161,30 @@ levar dias.
    **Admin, que roda como root**, vale o mesmo, e o arquivo de hooks do DG Claw tem de ser de root e
    ficar fora de qualquer pasta em que um agente escreva. A Fase 1 só fecha com um teste que põe um
    hook externo malicioso num projeto e confere que ele **não** roda.
+
+   **Feito em 07/11 (hooks nativos do Codex).** Onde o Codex 0.163 lê: `<CODEX_HOME>/hooks.json` (fonte
+   `user`); a chave de cada hook é `<caminho do hooks.json>:<evento em snake_case>:<grupo>:<posição>`.
+   A confiança mora no `config.toml`, em `[hooks.state."<chave>"]` com `trusted_hash = "sha256:..."`,
+   e o hash é o sha256 do JSON compacto, de chaves ordenadas, de `{event_name, matcher, hooks:[{type,
+   command, timeout, async:false}]}` (conferido contra o `currentHash` do `hooks/list` do app-server).
+   O runner (`runner/src/provedores/codex-hooks.ts`, chamado em `preparar` do motor Codex) mescla no
+   `hooks.json` os hooks do DG Claw (`dispatch.ts session-start`, `avisos-reset`, `user-prompt`,
+   `avisos`, com os timeouts do `hooks/hooks.json`) mais um hook fixo, `hooks/prompt-hooks-sessao.py`,
+   que roda os `promptHooks` da sessão. O conjunto sai só de dados do runner e é igual para todas as
+   sessões do agente; o que já estava no arquivo e tem a marca do DG Claw mas não é um desses
+   comandos é descartado, e a pessoa mantém os hooks dela, sem confiança nossa. Os `promptHooks` de
+   cada sessão ficam em `<pasta de estado do runner>/prompt-hooks/<id da sessão>.json` (0600, gravado
+   no preparo; o id só aceita letras, números, `_` e `-`), e o despachante os lê pelo
+   `DGCLAW_SESSAO_ID` que o runner põe no ambiente do Codex. A confiança é gravada SÓ para esses
+   comandos, regravando o hash quando o conteúdo muda; a leitura e a gravação rodam sob uma trava de
+   pasta e, sem a trava, nada é gravado. O plugin é achado a partir do
+   próprio runner (`/opt/dgclaw/app`, da imagem, de root), nunca em `.dgclaw/plugin`, que o agente
+   escreve. Nada passa `--dangerously-bypass-hook-trust`. Prova: `hooks/list` mostra os cinco como
+   `trusted`; um turno real com `.codex/hooks.json` malicioso no projeto (pasta confiada) não
+   executou o hook externo (ele fica `untrusted`), e o teste `codex-hooks.test.ts` repete isso com o
+   codex real. No Admin o arquivo é o `/root/.codex/hooks.json`, de root; atalho no lugar do arquivo
+   é recusado. Fica de fora: a prova de uma compactação real (só o `source=compact` simulado) e o
+   hook `post-tool` do fio do Telegram (depende da ponte).
 2. **O Codex muda toda semana.** Hooks, skills e app-server são recentes, e o protocolo do
    app-server muda de versão em versão. Fixar a versão testada no instalador e o `doctor` avisar
    quando sair dela.
@@ -161,8 +194,8 @@ levar dias.
 4. **`codex exec` pendura sem stdin fechado** ("Reading additional input from stdin"). Todo script
    headless tem de chamar com `</dev/null`.
 5. **Duas fontes de instrução.** O Codex lê o `AGENTS.md` e usa o `CLAUDE.md` só quando não existe
-   `AGENTS.md` na pasta (`project_doc_fallback_filenames`). Se os dois forem escritos à mão, eles
-   divergem, como já aconteceu (218 contra 288 linhas).
+   `AGENTS.md` na pasta (`project_doc_fallback_filenames`). Por isso os dois saem de uma fonte só
+   (`scripts/gerar-instrucoes.sh`); antes, escritos à mão, eles divergiram (218 contra 288 linhas).
 6. **Prova de campo.** A maior parte das linhas "funciona" vem do código e de testes com rollouts
    fabricados. Cada fase só fecha depois de rodar num agente Codex de verdade.
 7. **Gmail sem trava equivalente.** Um MCP próprio de Gmail só pode ser liberado com a lista de

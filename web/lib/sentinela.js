@@ -20,7 +20,7 @@ const MAX_ARQUIVO = 1024 * 1024;
 const TIMEOUT_TESTE_MS = 60 * 1000;
 const MAX_SAIDA = 256 * 1024;
 const NIVEIS = ['ok', 'aviso', 'serio', 'critico'];
-const ESTADOS_AGENTE = ['ok', 'caido', 'canal_caido'];
+const ESTADOS_AGENTE = ['ok', 'caido', 'canal_caido', 'parado'];
 const COMO_REFAZER = 'Rode "sudo dgclaw sentinela rodar" no servidor para refazê-lo.';
 
 const INVISIVEIS = '\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028-\\u2029\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF';

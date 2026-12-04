@@ -13,7 +13,7 @@
 })(this, function (raiz) {
   const POLL_MS = 60 * 1000;
   const ROTULO_NIVEL = { ok: 'Tudo certo', aviso: 'Atenção', serio: 'Sério', critico: 'Crítico' };
-  const ROTULO_AGENTE = { ok: 'No ar', caido: 'Fora do ar', canal_caido: 'WhatsApp parado', desconhecido: 'Estado desconhecido' };
+  const ROTULO_AGENTE = { ok: 'No ar', caido: 'Fora do ar', canal_caido: 'WhatsApp parado', parado: 'Parado por você', desconhecido: 'Estado desconhecido' };
 
   const esc = s => String(s == null ? '' : s)
     .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,8 +77,8 @@
   function agentesHtml(lista) {
     if (!Array.isArray(lista) || !lista.length) return '<p class="sd-vazio">Nenhum agente de trabalho cadastrado neste servidor.</p>';
     return '<ul class="sd-lista">' + lista.map(a => {
-      const ok = a.estado === 'ok';
-      return '<li><span class="sd-tag ' + (ok ? 'sd-n-ok' : 'sd-n-critico') + '">' + esc(ROTULO_AGENTE[a.estado] || ROTULO_AGENTE.desconhecido) + '</span> <b>' + esc(a.nome || a.slug || 'agente') + '</b>' +
+      const classe = a.estado === 'ok' ? 'sd-n-ok' : (a.estado === 'parado' ? 'sd-n-aviso' : 'sd-n-critico');
+      return '<li><span class="sd-tag ' + classe + '">' + esc(ROTULO_AGENTE[a.estado] || ROTULO_AGENTE.desconhecido) + '</span> <b>' + esc(a.nome || a.slug || 'agente') + '</b>' +
         (a.motivo ? '<p class="sd-fraco">' + esc(a.motivo) + '</p>' : '') + '</li>';
     }).join('') + '</ul>';
   }
@@ -197,7 +197,7 @@
       porque: 'Nada muda no seu servidor sem aparecer aqui. Você vê o que foi feito e quanto adiantou.' },
     { alvo: '#sdCanais', titulo: 'Onde os avisos chegam',
       oque: 'Os canais pelos quais a sentinela avisa: Telegram, e-mail, pulso externo e recado ao Admin. O painel e o celular avisam sempre.',
-      como: 'Cada canal aparece como Ligado ou Não configurado. A sentinela não mostra endereço, senha nem token, só se o canal está configurado. Quem configura é o Admin, conversando com você.',
+      como: 'Cada canal aparece como Ligado ou Não configurado. A sentinela não mostra endereço, senha nem token, só se o canal está configurado. Quem configura é você, no terminal do servidor, com sudo dgclaw sentinela configurar --perguntar; o Admin explica o passo a passo.',
       porque: 'Um alarme que só toca no painel não acorda ninguém de madrugada. O Telegram e o pulso externo avisam mesmo com o servidor travado.' },
     { alvo: '#sdTestar', titulo: 'Testar avisos',
       oque: 'Um botão que manda um aviso de teste em cada canal configurado e mostra qual chegou e qual falhou.',

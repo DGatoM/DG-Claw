@@ -27,6 +27,10 @@ resolver, não minutos.
 | 🔴 Crítico | a partir de 92% | a partir de 96% | Risco real de parar. Também é crítico qualquer agente ou serviço fora do ar |
 | ✅ Resolvido | | | Tudo voltou ao normal. Você recebe esta mensagem dizendo quanto tempo durou |
 
+Um agente que você mesmo parou com `sudo dgclaw agente parar` não é alarme: a sentinela o mostra como **parado** (motivo
+"parado pelo dono") e não avisa que ele caiu nem que ele voltou. Se o container ficar fora do ar sem esse comando, continua
+sendo um agente fora do ar.
+
 Para não ficar alternando entre dois níveis, o nível só desce quando o número fica 3 pontos percentuais abaixo do limite.
 Os limites são ajustáveis (veja "Ajustes" no fim).
 
@@ -49,8 +53,9 @@ item aceita comando livre.
   reserva e avisa.
 - **Alívio de memória** (quando a memória fica crítica por 3 minutos seguidos): primeiro para a ronda de segurança, que
   roda de novo depois no modo econômico. Se continuar crítico, fecha **só o navegador** do agente que mais gasta
-  memória. A conversa dele continua de pé e o navegador volta quando ele precisar. Ela nunca para o programa do agente,
-  o WhatsApp, o painel, o Admin nem o Caddy.
+  memória. A conversa dele continua de pé, e o navegador é religado sozinho quando a memória normaliza (um por vez, a cada
+  minuto). Isso vale mesmo com o alívio automático desligado. Ela nunca para o programa do agente, o WhatsApp, o painel,
+  o Admin nem o Caddy.
 
 Ela **nunca reinicia** um agente ou um serviço sozinha, porque reiniciar no meio da conversa de um cliente é uma decisão
 sua. Ela avisa e escreve o comando exato (por exemplo `sudo dgclaw agente reiniciar luna`).
@@ -74,28 +79,25 @@ com o painel aberto, ninguém avisa. Configure pelo menos o Telegram e o pulso e
 
 ### Ligar os avisos no Telegram
 
-O jeito mais fácil: peça ao Admin, no chat, "configura os avisos da sentinela no Telegram". Ele guia você. Em resumo:
+O jeito mais fácil: peça ao Admin, no chat, "me explica como ligar os avisos da sentinela no Telegram". Ele guia você, e
+quem digita o token é você, no terminal do servidor. Em resumo:
 
 1. No Telegram, abra uma conversa com o **@BotFather**, mande `/newbot` e siga as perguntas. No fim ele entrega um
    **token** (números, dois-pontos e letras). Guarde, é a chave do seu bot.
 2. Abra uma conversa com o bot novo e mande qualquer mensagem (um "oi"). Sem isso o bot não pode escrever para você.
 3. Descubra o seu **id de chat**: mande uma mensagem para o **@userinfobot** e ele responde com o seu id (um número).
    Para avisar também outras pessoas de confiança, junte os ids delas separados por vírgula.
-4. Cadastre as duas coisas na sentinela, por um destes dois caminhos (nenhum deixa o token no histórico do servidor):
-   - **Pelo painel (recomendado):** abra a tela **Segurança**, vá ao cartão **Saúde do servidor** e preencha o formulário
-     **Ligar avisos** com o token e o id do chat.
-   - **Pelo terminal:** rode `sudo dgclaw sentinela configurar --perguntar`. Ele pergunta cada campo e não mostra o que você
-     digita no token.
+4. Cadastre as duas coisas na sentinela, no terminal do servidor: rode `sudo dgclaw sentinela configurar --perguntar`. Ele
+   pergunta cada campo e não mostra o que você digita no token, que por isso não fica no histórico do servidor.
 
    **Não cole o token na conversa com o Admin nem em comandos.** O Admin nunca pede token, senha ou endereço do pulso.
-5. Teste: `sudo dgclaw sentinela testar-avisos`, ou o botão **Testar avisos** do cartão Saúde do servidor. Deve chegar
+5. Teste: `sudo dgclaw sentinela testar-avisos`, ou o botão **Testar avisos** do cartão Saúde do servidor (tela Segurança). Deve chegar
    uma mensagem de teste no seu Telegram.
 
 ### Ligar os avisos por e-mail (opcional)
 
 Separe os dados do seu servidor de e-mail (endereço do servidor SMTP, porta, usuário e senha; no Gmail, uma "senha de app")
-e preencha o formulário **Ligar avisos** do cartão **Saúde do servidor** (tela Segurança), ou rode
-`sudo dgclaw sentinela configurar --perguntar` no servidor. A senha nunca vai para a conversa nem para um comando.
+e rode `sudo dgclaw sentinela configurar --perguntar` no terminal do servidor. A senha nunca vai para a conversa nem para um comando.
 
 ## O pulso externo: quem avisa quando o servidor inteiro cai
 
@@ -111,8 +113,7 @@ O serviço gratuito mais simples é o **healthchecks.io**:
 4. Na aba **Integrations**, ligue o Telegram (ou o e-mail) para receber o alerta quando o pulso falhar. O próprio site
    explica a conexão, é só seguir os botões.
 5. Na página do check aparece uma **URL de ping**, parecida com `https://hc-ping.com/xxxxxxxx-xxxx-...`. Copie.
-6. Cole a URL no campo do pulso do formulário **Ligar avisos** (cartão Saúde do servidor, tela Segurança) ou responda a ela em
-   `sudo dgclaw sentinela configurar --perguntar`. A URL é um segredo: quem a conhece pode mandar pulsos falsos.
+6. Responda com essa URL quando o `sudo dgclaw sentinela configurar --perguntar` perguntar pelo pulso. A URL é um segredo: quem a conhece pode mandar pulsos falsos.
 
 7. Em um ou dois minutos o check fica verde no healthchecks.io. Daí em diante, se o pulso sumir por mais de uns 5
    minutos, você recebe o alerta. Quando o servidor tem um problema grave mas continua ligado, a sentinela avisa o
@@ -150,7 +151,7 @@ Se a solução for mais espaço, o caminho é aumentar o disco no provedor da VP
 ## Ajustes
 
 Os padrões servem para a maioria. O arquivo é `/etc/dgclaw/sentinela.conf` (formato `CHAVE=valor`) e a atualização do DG
-Claw nunca o reescreve. Para mudar, use `sudo dgclaw sentinela configurar --perguntar` ou o formulário do painel, que trocam só as linhas que você mandou e mantém
+Claw nunca o reescreve. Para mudar, use `sudo dgclaw sentinela configurar --perguntar`, que troca só as linhas que você mandou e mantém
 as outras.
 
 | Chave | Padrão | O que é |
