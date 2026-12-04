@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# curl de mentira do dgclaw-frota: guarda o argv em $STUB_LOG.curl e o que veio pela entrada padrao em $STUB_LOG.curl-stdin
+# (e por la que o token tem de chegar). Responde com um diagnostico de mentira; $STUB_ESTADO/curl-rc muda o codigo.
+est="${STUB_ESTADO:?}"
+{ printf 'curl'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >>"${STUB_LOG:?}.curl"
+case " $* " in *" @- "*) cat >>"$STUB_LOG.curl-stdin" ;; *) : ;; esac
+if [ -f "$est/curl-rc" ]; then echo "curl: (22) The requested URL returned error: 401 Bearer dgc_vazou" >&2; exit "$(cat "$est/curl-rc")"; fi
+printf '{"ok":true,"schema":1,"resumo":{"estado":"saudavel","frase":"Tudo de pe."}}\n'

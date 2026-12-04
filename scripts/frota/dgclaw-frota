@@ -1,0 +1,527 @@
+#!/usr/bin/env bash
+# dgclaw-frota: atualiza e confere vários servidores de clientes por SSH. Roda na máquina da EQUIPE, nunca no cliente.
+# Guia: docs/FROTA.md.
+#
+#   dgclaw-frota listar
+#   dgclaw-frota estado <slug>|--todos
+#   dgclaw-frota verificar <slug>|--todos [--sem-prova]
+#   dgclaw-frota atualizar <slug>|--todos [--ensaio] [--sim] [--sem-prova]
+#
+# A lista de clientes NUNCA entra no Git: vem de ${DGCLAW_FROTA_LISTA:-$HOME/.config/dgclaw-frota/clientes.json}, que
+# precisa ser do seu usuário e ter permissão 600 (ou menor). Formato e exemplo: scripts/frota/clientes.exemplo.json.
+#
+# Segurança:
+#   - os comandos que rodam no cliente são FIXOS aqui dentro (roteiros mandados pela entrada padrão do ssh para
+#     "bash -s"); nada que vem do JSON entra num comando remoto. Do JSON só saem slug, destino ssh, porta e URL, todos
+#     validados por formato antes de qualquer uso, e o destino vai sempre depois de "--";
+#   - tudo o que volta do cliente é dado não confiável: tamanho limitado (512 KB por chamada), sem caractere de controle
+#     antes de ir para o terminal ou para o log, e nunca interpretado como comando;
+#   - o token de diagnóstico vai para o curl pela entrada padrão (-H @-), nunca em argumento, nem em log;
+#   - o ssh roda com BatchMode e StrictHostKeyChecking=yes: servidor que você nunca acessou precisa ser aceito antes,
+#     a mão, uma vez (ssh <destino>). Este programa nunca aceita chave de servidor sozinho.
+#
+# Saída: 0 tudo certo (parado e pulado não contam como falha), 1 se algum cliente falhou, 2 uso errado ou lista recusada.
+set -uo pipefail
+export LC_ALL=C
+
+PROG="dgclaw-frota"
+TMP=""
+LISTA_ARQ=""
+declare -a C_SLUG=() C_SSH=() C_PORTA=() C_SUDO=() C_URL=() C_TOKEN=() C_ATIVO=() C_OBS=()
+
+SSH_OPCOES=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6
+            -o ForwardAgent=no -o ForwardX11=no -o RequestTTY=no)
+
+# limpa [maximo de bytes]: texto de fora (stdin) sem caractere de controle, numa linha só e cortado.
+limpa() { head -c "${1:-300}" | tr -d '\000-\010\013-\037\177' | tr '\t\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//'; }
+
+die() { local c="$1"; shift; printf '%s: %s\n' "$PROG" "$*" >&2; exit "$c"; }
+
+limpar_ao_sair() { if [ -n "$TMP" ]; then rm -rf "$TMP"; fi; }
+trap limpar_ao_sair EXIT
+trap 'exit 130' INT TERM
+
+uso() {
+    cat <<'FIM'
+uso: dgclaw-frota <comando> [opcoes]
+
+  listar                                  clientes da lista (sem tocar em nenhum servidor)
+  estado <slug>|--todos                   so leitura: versao, commit, branch, quanto falta para a main, personalizacoes
+                                          e se elas cruzam com a versao nova, mais dgclaw implantacao verificar --sem-prova
+  verificar <slug>|--todos [--sem-prova]  so a verificacao (dgclaw implantacao verificar --json), com a prova de resposta
+  atualizar <slug>|--todos [--ensaio] [--sim] [--sem-prova]
+                                          um cliente por vez: estado, sudo dgclaw atualizar, verificacao e diagnostico.
+                                          Sem --sim mostra o plano e pede a confirmacao digitada (recusa sem terminal).
+                                          --ensaio so le (o relatorio do dgclaw atualizar --simular) e nao atualiza nada.
+
+Lista: ${DGCLAW_FROTA_LISTA:-$HOME/.config/dgclaw-frota/clientes.json} (do seu usuario, permissao 600).
+Log: ${XDG_STATE_HOME:-$HOME/.local/state}/dgclaw-frota/AAAA-MM-DD.log
+Guia: docs/FROTA.md
+FIM
+}
+
+# --- log ---------------------------------------------------------------------------------------------
+
+registrar() {
+    local dir="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/dgclaw-frota" arq
+    arq="$dir/$(date -u +%Y-%m-%d).log"
+    mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null
+    if ! printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(printf '%s' "$*" | limpa 500)" >>"$arq" 2>/dev/null; then
+        printf '%s: aviso: nao consegui gravar o log em %s (confira a permissao da pasta).\n' "$PROG" "$dir" >&2
+        return 0
+    fi
+    chmod 600 "$arq" 2>/dev/null
+    return 0
+}
+
+# --- a lista de clientes ---------------------------------------------------------------------------------
+
+RX_SLUG='^[a-z0-9][a-z0-9-]{1,39}$'
+# Destino do ssh: alias ou usuario@host, sem espaco, sem caractere de shell e sem comecar por "-".
+RX_DESTINO='^[A-Za-z0-9_][A-Za-z0-9._:-]*(@[A-Za-z0-9_][A-Za-z0-9._:-]*)?$'
+RX_URL='^https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]{0,200})?$'
+RX_CAMINHO='^/[A-Za-z0-9._/-]{1,200}$'
+
+carregar_lista() {
+    local arq="${DGCLAW_FROTA_LISTA:-}" dono modo i n campos erro
+    if [ -z "$arq" ]; then
+        [ -n "${HOME:-}" ] || die 2 "a variavel HOME nao esta definida e DGCLAW_FROTA_LISTA tambem nao: nao sei onde esta a lista de clientes. Defina DGCLAW_FROTA_LISTA=<arquivo>."
+        arq="$HOME/.config/dgclaw-frota/clientes.json"
+    fi
+    LISTA_ARQ="$arq"
+    [ -e "$arq" ] || die 2 "nao achei a lista de clientes em $arq. Copie scripts/frota/clientes.exemplo.json para la, preencha e rode: chmod 600 $arq"
+    [ -f "$arq" ] || die 2 "$arq nao e um arquivo comum. Aponte DGCLAW_FROTA_LISTA para o arquivo da lista."
+    dono="$(stat -Lc %u -- "$arq" 2>/dev/null)"; modo="$(stat -Lc %a -- "$arq" 2>/dev/null)"
+    [[ "$modo" =~ ^[0-7]{3,4}$ ]] || die 2 "nao consegui ler a permissao de $arq."
+    [ "$dono" = "$(id -u)" ] || die 2 "a lista $arq nao e do seu usuario (dono uid $dono, voce e uid $(id -u)). Corrija com: sudo chown \"\$(id -un)\" $arq"
+    if (( (8#$modo & 8#177) != 0 )); then
+        die 2 "a lista $arq tem permissao $modo, e ela traz o endereco dos servidores dos clientes. Recusei. Corrija com: chmod 600 $arq"
+    fi
+    command -v jq >/dev/null 2>&1 || die 2 "falta o programa jq no PATH. Instale com: sudo apt-get install -y jq"
+    if ! jq -e '(.clientes | type == "array") and (.clientes | all(type == "object"))' "$arq" >/dev/null 2>&1; then
+        die 2 "a lista $arq nao e um JSON valido no formato {\"clientes\": [ {...}, {...} ]}. Veja scripts/frota/clientes.exemplo.json."
+    fi
+    n="$(jq '.clientes | length' "$arq")"
+    # Campos vazios saem como "-" porque o read juntaria tabs seguidos e deslocaria as colunas.
+    campos="$(jq -r '.clientes[] | [
+        (.slug | if type == "string" and . != "" then . else "-" end),
+        (.ssh | if type == "string" and . != "" then . else "-" end),
+        (.porta // 22 | tostring),
+        (.sudo // "sudo" | if type == "string" then . else "-" end),
+        (.url_painel // "-" | if type == "string" and . != "" then . else "-" end),
+        (.diagnostico_token_arquivo // "-" | if type == "string" and . != "" then . else "-" end),
+        (if has("ativo") then (.ativo | tostring) else "true" end),
+        (.observacoes // "-" | if type == "string" and . != "" then . else "-" end)] | @tsv' "$arq")" \
+        || die 2 "nao consegui ler os clientes de $arq."
+    i=0
+    while IFS=$'\t' read -r s h p u url tok at obs; do
+        [ "$i" -lt "$n" ] || break
+        C_SLUG[i]="$s"; C_SSH[i]="$h"; C_PORTA[i]="$p"; C_SUDO[i]="$u"; C_URL[i]="${url%/}"; C_TOKEN[i]="$tok"; C_ATIVO[i]="$at"; C_OBS[i]="$obs"
+        i=$((i + 1))
+    done <<<"$campos"
+    [ "$i" -eq "$n" ] || die 2 "li $i dos $n clientes de $arq (algum campo tem quebra de linha ou formato estranho). Corrija o arquivo."
+    for ((i = 0; i < n; i++)); do
+        erro=""
+        local ident="cliente numero $((i + 1))"
+        [[ "${C_SLUG[i]}" =~ $RX_SLUG ]] || erro="o slug '$(printf '%s' "${C_SLUG[i]}" | limpa 50)' nao serve: use letras minusculas, numeros e hifen, de 2 a 40 caracteres, comecando por letra ou numero"
+        if [ -z "$erro" ]; then ident="cliente '${C_SLUG[i]}'"; fi
+        if [ -z "$erro" ]; then
+            [[ "${C_SSH[i]}" =~ $RX_DESTINO ]] && [ "${#C_SSH[i]}" -le 253 ] \
+                || erro="o campo ssh '$(printf '%s' "${C_SSH[i]}" | limpa 50)' nao serve: use um alias do ~/.ssh/config ou usuario@host, sem espaco, sem aspas e sem comecar por hifen"
+        fi
+        if [ -z "$erro" ]; then
+            if ! [[ "${C_PORTA[i]}" =~ ^[0-9]{1,5}$ ]] || [ "$((10#${C_PORTA[i]}))" -lt 1 ] || [ "$((10#${C_PORTA[i]}))" -gt 65535 ]; then
+                erro="a porta '$(printf '%s' "${C_PORTA[i]}" | limpa 20)' nao serve: use um numero de 1 a 65535"
+            else C_PORTA[i]="$((10#${C_PORTA[i]}))"; fi
+        fi
+        if [ -z "$erro" ]; then
+            case "${C_SUDO[i]}" in root|sudo|sudo-senha) ;; *) erro="o campo sudo '$(printf '%s' "${C_SUDO[i]}" | limpa 30)' nao serve: use root, sudo ou sudo-senha" ;; esac
+        fi
+        if [ -z "$erro" ] && [ "${C_URL[i]}" != - ]; then
+            [[ "${C_URL[i]}" =~ $RX_URL ]] || erro="a url_painel '$(printf '%s' "${C_URL[i]}" | limpa 60)' nao serve: precisa comecar por https:// e nao pode ter espaco, ? nem #"
+        fi
+        if [ -z "$erro" ] && [ "${C_TOKEN[i]}" != - ]; then
+            { [[ "${C_TOKEN[i]}" =~ $RX_CAMINHO ]] && [[ "${C_TOKEN[i]}" != *..* ]]; } \
+                || erro="o diagnostico_token_arquivo '$(printf '%s' "${C_TOKEN[i]}" | limpa 60)' nao serve: use um caminho absoluto simples, sem .."
+        fi
+        if [ -z "$erro" ]; then
+            case "${C_ATIVO[i]}" in true|false) ;; *) erro="o campo ativo precisa ser true ou false" ;; esac
+        fi
+        if [ -z "$erro" ]; then
+            local j
+            for ((j = 0; j < i; j++)); do [ "${C_SLUG[j]}" != "${C_SLUG[i]}" ] || erro="o slug aparece duas vezes na lista"; done
+        fi
+        [ -z "$erro" ] || die 2 "$ident em $arq esta invalido: $erro. Recusei a lista inteira por seguranca; corrija o arquivo."
+    done
+    NCLIENTES="$n"
+}
+
+# escolher <slug>|--todos: preenche SELECAO (indices). --todos pega so os ativos.
+escolher() {
+    local alvo="${1:-}" i achou=0
+    SELECAO=()
+    case "$alvo" in
+        "") die 2 "faltou dizer o cliente: informe o slug ou --todos. Veja: $PROG listar" ;;
+        --todos)
+            for ((i = 0; i < NCLIENTES; i++)); do [ "${C_ATIVO[i]}" = true ] && SELECAO+=("$i"); done
+            [ "${#SELECAO[@]}" -gt 0 ] || die 2 "nao ha cliente ativo em $LISTA_ARQ (todos estao com ativo=false)." ;;
+        *)
+            [[ "$alvo" =~ $RX_SLUG ]] || die 2 "o slug '$(printf '%s' "$alvo" | limpa 50)' nao serve: use letras minusculas, numeros e hifen. Veja os nomes com: $PROG listar"
+            for ((i = 0; i < NCLIENTES; i++)); do
+                if [ "${C_SLUG[i]}" = "$alvo" ]; then SELECAO+=("$i"); achou=1; fi
+            done
+            [ "$achou" = 1 ] || die 2 "nao ha cliente '$alvo' na lista $LISTA_ARQ. Veja os nomes com: $PROG listar"
+            [ "${C_ATIVO[${SELECAO[0]}]}" = true ] || die 2 "o cliente '$alvo' esta com ativo=false na lista. Troque para true se quiser mexer nele." ;;
+    esac
+}
+
+# --- roteiros remotos (FIXOS) -------------------------------------------------------------------------------
+
+DGC=/usr/local/bin/dgclaw
+
+roteiro() {
+    case "$1" in
+        estado) cat <<'FIM'
+set -u
+env=/etc/dgclaw/dgclaw.env
+valor() { sed -n "s/^$1=//p" "$env" 2>/dev/null | tail -n 1 | tr -d '\047"' | head -c 200; }
+printf 'versao=%s\n' "$(head -c 64 /opt/dgclaw/app/VERSION 2>/dev/null | head -n 1)"
+printf 'commit=%s\n' "$(valor DGCLAW_COMMIT)"
+repo="$(valor DGCLAW_REPO)"
+if [ -n "$repo" ]; then printf 'branch=%s\n' "$(git -c safe.directory="$repo" -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null | head -c 100)"; fi
+printf 'estado=%s\n' "$(head -c 20000 /var/lib/dgclaw/web/atualizacao/estado.json 2>/dev/null | jq -c . 2>/dev/null)"
+exit 0
+FIM
+            ;;
+        verificar-sem-prova) printf '%s implantacao verificar --json --sem-prova 2>/dev/null\n' "$DGC" ;;
+        verificar-com-prova) printf '%s implantacao verificar --json 2>/dev/null\n' "$DGC" ;;
+        simular) printf '%s atualizar --simular </dev/null 2>&1\n' "$DGC" ;;
+        atualizar) printf '%s atualizar </dev/null 2>&1\n' "$DGC" ;;
+        *) die 2 "erro interno: roteiro '$1' nao existe." ;;
+    esac
+}
+
+# remoto <indice> <roteiro> <prazo em segundos>: roda o roteiro no cliente. Saida em $TMP/remoto.out (no maximo 512 KB:
+# passou disso o processo e interrompido), erros do ssh em $TMP/remoto.err, codigo em REMOTO_RC (255 = o ssh nao conectou).
+remoto() {
+    local i="$1" nome="$2" prazo="$3" prefixo=""
+    case "${C_SUDO[$i]}" in sudo) prefixo="sudo -n " ;; esac
+    : >"$TMP/remoto.out"; : >"$TMP/remoto.err"
+    # O roteiro vai por um arquivo (e nao por pipe) para um ssh que sai sem ler a entrada nao dar SIGPIPE no codigo de saida.
+    roteiro "$nome" >"$TMP/roteiro.sh"
+    (
+        ulimit -f 512 2>/dev/null
+        timeout "$prazo" ssh "${SSH_OPCOES[@]}" -p "${C_PORTA[$i]}" -- "${C_SSH[$i]}" "${prefixo}bash -s" <"$TMP/roteiro.sh" >"$TMP/remoto.out" 2>"$TMP/remoto.err"
+    )
+    REMOTO_RC=$?
+}
+
+# explica_ssh <rc>: a frase para o codigo de saida de quando o remoto nao rodou.
+explica_ssh() {
+    local rc="$1" erro
+    erro="$(tail -n 2 "$TMP/remoto.err" 2>/dev/null | limpa 200)"
+    case "$rc" in
+        124) printf 'passou do prazo sem terminar' ;;
+        153) printf 'a saida do cliente passou de 512 KB e foi interrompida' ;;
+        255) printf 'o ssh nao conectou%s (se o servidor e novo, aceite a chave dele a mao uma vez: ssh <destino>)' "${erro:+: $erro}" ;;
+        *) printf 'saiu com codigo %s%s' "$rc" "${erro:+: $erro}" ;;
+    esac
+}
+
+# --- leitura do que volta do cliente ------------------------------------------------------------------------------
+
+E_VERSAO=""; E_COMMIT=""; E_BRANCH=""; E_DISP=""; E_AFRENTE=0; E_PERS=0; E_MOTIVO=""; E_CRUZA=""; E_ERRO=""
+
+# coletar_estado <i>: preenche E_*. Devolve 1 se o cliente nao respondeu.
+coletar_estado() {
+    local i="$1" json v c b campos
+    E_VERSAO=""; E_COMMIT=""; E_BRANCH=""; E_DISP=""; E_AFRENTE=0; E_PERS=0; E_MOTIVO=""; E_CRUZA=""; E_ERRO=""
+    remoto "$i" estado 120
+    if [ "$REMOTO_RC" -ne 0 ]; then E_ERRO="$(explica_ssh "$REMOTO_RC")"; return 1; fi
+    v="$(sed -n 's/^versao=//p' "$TMP/remoto.out" | head -n 1 | head -c 64)"
+    c="$(sed -n 's/^commit=//p' "$TMP/remoto.out" | head -n 1 | head -c 64)"
+    b="$(sed -n 's/^branch=//p' "$TMP/remoto.out" | head -n 1 | head -c 120)"
+    [[ "$v" =~ ^[0-9A-Za-z._+-]{1,40}$ ]] && E_VERSAO="$v"
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] && E_COMMIT="$c"
+    [[ "$b" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] && E_BRANCH="$b"
+    json="$(sed -n 's/^estado=//p' "$TMP/remoto.out" | head -n 1 | head -c 20000)"
+    if [ -n "$json" ] && campos="$(printf '%s' "$json" | jq -r '[
+            (if .desligado == true then "desligado" elif .disponivel == true then "sim" else "nao" end),
+            (.commits_a_frente | if type == "number" then floor else 0 end),
+            (.personalizacoes_locais | if type == "number" then floor else 0 end),
+            ((.motivo // "-") | tostring | .[0:60] | gsub("[^A-Za-z0-9_-]"; "?"))] | @tsv' 2>/dev/null)"; then
+        IFS=$'\t' read -r E_DISP E_AFRENTE E_PERS E_MOTIVO <<<"$campos"
+        [[ "$E_AFRENTE" =~ ^[0-9]{1,7}$ ]] || E_AFRENTE=0
+        [[ "$E_PERS" =~ ^[0-9]{1,7}$ ]] || E_PERS=0
+        [ "$E_MOTIVO" != - ] || E_MOTIVO=""
+    fi
+    return 0
+}
+
+rotulo_versao() {
+    local r="${E_VERSAO:-?}"
+    [ -z "$E_COMMIT" ] || r="$r (${E_COMMIT:0:7})"
+    printf '%s' "$r"
+}
+
+# simular_cliente <i>: roda o dgclaw atualizar --simular (so le) e define E_CRUZA = sim | nao | desconhecido e E_ERRO.
+simular_cliente() {
+    local i="$1" out
+    E_CRUZA="desconhecido"
+    remoto "$i" simular 900
+    out="$TMP/remoto.out"
+    if grep -q 'personalizacao sua tambem mexeu\|personalizacoes sua tambem mexeu' "$out" 2>/dev/null; then E_CRUZA=sim; return 0; fi
+    if [ "$REMOTO_RC" -eq 0 ] && grep -q 'Simulacao terminada' "$out"; then E_CRUZA=nao; return 0; fi
+    E_ERRO="$(grep -m1 'Nao deu certo' "$out" 2>/dev/null | limpa 240)"
+    [ -n "$E_ERRO" ] || E_ERRO="$(explica_ssh "$REMOTO_RC")"
+    return 1
+}
+
+V_ESTADO=""; V_RESUMO=""; V_DETALHE=""
+
+# verificar_cliente <i> <com-prova|sem-prova>: define V_ESTADO (ok | falha | indisponivel) e V_RESUMO.
+verificar_cliente() {
+    local i="$1" modo="$2" prazo ro ids total
+    V_ESTADO=indisponivel; V_RESUMO=""; V_DETALHE=""
+    if [ "$modo" = com-prova ]; then ro=verificar-com-prova; prazo=3600; else ro=verificar-sem-prova; prazo=600; fi
+    remoto "$i" "$ro" "$prazo"
+    if ! jq -e 'type == "object" and (.ok | type == "boolean") and (.itens | type == "array")' "$TMP/remoto.out" >/dev/null 2>&1; then
+        if [ "$REMOTO_RC" -ne 0 ] && [ "$REMOTO_RC" -ne 1 ] && [ "$REMOTO_RC" -ne 127 ]; then V_RESUMO="indisponivel: $(explica_ssh "$REMOTO_RC")"
+        else V_RESUMO="indisponivel: o DG Claw do cliente nao respondeu em JSON (versao antiga, sem o comando implantacao? atualize primeiro)"; fi
+        return 1
+    fi
+    total="$(jq -r '[.itens[] | select(.estado == "falha")] | length' "$TMP/remoto.out" 2>/dev/null)"
+    [[ "$total" =~ ^[0-9]{1,5}$ ]] || total=0
+    if [ "$total" -eq 0 ] && [ "$(jq -r '.ok' "$TMP/remoto.out")" = true ]; then
+        V_ESTADO=ok; V_RESUMO="ok"; return 0
+    fi
+    ids="$(jq -r '[.itens[] | select(.estado == "falha") | ((.id | tostring | .[0:30]) + (if (.agente | type) == "string" then ":" + (.agente | .[0:32]) else "" end))] | unique | .[0:8] | join(",")' "$TMP/remoto.out" 2>/dev/null | limpa 160)"
+    V_ESTADO=falha; V_RESUMO="FALHA em ${ids:-?}"
+    V_DETALHE="$(jq -r '.itens[] | select(.estado == "falha") | "     - [" + (.id | tostring | .[0:30]) + (if (.agente | type) == "string" then " " + (.agente | .[0:32]) else "" end) + "] " + (.motivo | tostring | .[0:240]) + " | O que fazer: " + (.o_que_fazer | tostring | .[0:240])' "$TMP/remoto.out" 2>/dev/null | head -n 12 | tr -d '\000-\010\013-\037\177')"
+    return 1
+}
+
+D_RESUMO=""
+
+# diagnostico_cliente <i>: se ha url e arquivo de token, consulta GET /api/v1/diagnostico. Define D_RESUMO ("" quando nao se aplica).
+diagnostico_cliente() {
+    local i="$1" dono modo token rc resumo url arq
+    url="${C_URL[$i]}"; arq="${C_TOKEN[$i]}"
+    D_RESUMO=""
+    [ "$url" != - ] && [ "$arq" != - ] || return 0
+    command -v curl >/dev/null 2>&1 || { D_RESUMO="diagnostico: falta o curl nesta maquina"; return 0; }
+    if [ ! -f "$arq" ]; then D_RESUMO="diagnostico: o arquivo do token ($arq) nao existe"; return 0; fi
+    dono="$(stat -Lc %u -- "$arq" 2>/dev/null)"; modo="$(stat -Lc %a -- "$arq" 2>/dev/null)"
+    if [ "$dono" != "$(id -u)" ] || ! [[ "$modo" =~ ^[0-7]{3,4}$ ]] || (( (8#$modo & 8#177) != 0 )); then
+        D_RESUMO="diagnostico: o arquivo do token ($arq) precisa ser seu e ter permissao 600 (chmod 600 $arq)"; return 0
+    fi
+    token="$(head -c 600 "$arq" | tr -d '\r\n')"
+    if ! [[ "$token" =~ ^[A-Za-z0-9._~+/=-]{8,512}$ ]]; then D_RESUMO="diagnostico: o arquivo do token ($arq) nao tem um token no formato esperado"; return 0; fi
+    # O token so passa pelo printf (comando interno do shell) e pela entrada padrao do curl: fica fora do argv e do ps.
+    printf 'Authorization: Bearer %s\n' "$token" \
+        | curl -sS --fail-with-body --max-time 40 --max-redirs 0 --proto '=https' -H @- -- "$url/api/v1/diagnostico" >"$TMP/diag.out" 2>"$TMP/diag.err"
+    rc=$?
+    token=""
+    if [ "$rc" -ne 0 ]; then
+        D_RESUMO="diagnostico: o curl saiu com codigo $rc ($(tail -n 1 "$TMP/diag.err" 2>/dev/null | sed 's/Bearer [^ ]*/Bearer ***/' | limpa 120))"
+        return 0
+    fi
+    resumo="$(head -c 262144 "$TMP/diag.out" | jq -r '(.resumo.estado | strings | .[0:20]) + ": " + (.resumo.frase | strings | .[0:160])' 2>/dev/null | limpa 200)"
+    D_RESUMO="diagnostico ${resumo:-sem resumo legivel}"
+    return 0
+}
+
+# --- comandos ------------------------------------------------------------------------------------------------------
+
+cmd_listar() {
+    local i obs
+    printf '%-40s %-28s %-6s %-10s %-6s %s\n' CLIENTE SSH PORTA SUDO ATIVO OBSERVACOES
+    for ((i = 0; i < NCLIENTES; i++)); do
+        obs="${C_OBS[i]}"; if [ "$obs" = - ]; then obs=""; fi
+        printf '%-40s %-28s %-6s %-10s %-6s %s\n' "${C_SLUG[i]}" "$(printf '%s' "${C_SSH[i]}" | limpa 28)" "${C_PORTA[i]}" "${C_SUDO[i]}" "${C_ATIVO[i]}" \
+            "$(printf '%s' "$obs" | limpa 80)"
+    done
+}
+
+# precisa_sudo <i>: o cliente com sudo que pede senha nao da para operar sem terminal.
+sudo_pede_senha() { [ "${C_SUDO[$1]}" = sudo-senha ]; }
+MSG_SUDO_SENHA="o sudo pede senha; atualize junto com o TI"
+
+cmd_estado() {
+    local i falhou=0
+    TMP="$(mktemp -d)" || die 2 "nao consegui criar uma pasta temporaria."
+    for i in "${SELECAO[@]}"; do
+        printf '\n== %s\n' "${C_SLUG[i]}"
+        if sudo_pede_senha "$i"; then printf '   pulado: %s\n' "$MSG_SUDO_SENHA"; registrar "${C_SLUG[i]} estado pulado: sudo pede senha"; continue; fi
+        if ! coletar_estado "$i"; then
+            printf '   FALHA: nao consegui ler o estado: %s\n' "$E_ERRO"
+            registrar "${C_SLUG[i]} estado falhou: $E_ERRO"; falhou=1; continue
+        fi
+        printf '   versao: %s%s\n' "$(rotulo_versao)" "${E_BRANCH:+, branch $E_BRANCH}"
+        case "$E_DISP" in
+            sim) printf '   atualizacao: ha versao nova, %s mudanca(s) a frente da main\n' "$E_AFRENTE" ;;
+            nao) if [ -n "$E_MOTIVO" ]; then printf '   atualizacao: sem como comparar (motivo: %s)\n' "$E_MOTIVO"; else printf '   atualizacao: em dia com a main\n'; fi ;;
+            desligado) printf '   atualizacao: o aviso de nova versao esta desligado neste cliente\n' ;;
+            *) printf '   atualizacao: o cliente ainda nao gravou a checagem de versao\n' ;;
+        esac
+        if [ "$E_PERS" -gt 0 ] || [ "$E_BRANCH" = personalizacoes ]; then
+            printf '   personalizacoes: sim%s\n' "$([ "$E_PERS" -gt 0 ] && printf ' (%s commit(s) locais)' "$E_PERS")"
+        else
+            printf '   personalizacoes: nenhuma registrada\n'
+        fi
+        if [ "$E_DISP" = sim ] || [ -z "$E_DISP" ]; then
+            simular_cliente "$i" || true
+            if [ "$E_CRUZA" = sim ]; then printf '   cruzam com a versao nova: SIM (a atualizacao vai parar; veja docs/ATUALIZAR.md)\n'
+            elif [ "$E_CRUZA" = nao ]; then printf '   cruzam com a versao nova: nao\n'
+            else printf '   cruzam com a versao nova: nao deu para saber (%s)\n' "$E_ERRO"; fi
+        else
+            printf '   cruzam com a versao nova: nao se aplica (nada novo)\n'
+        fi
+        verificar_cliente "$i" sem-prova || true
+        printf '   verificacao: %s\n' "$V_RESUMO"
+        [ -z "$V_DETALHE" ] || printf '%s\n' "$V_DETALHE"
+        [ "$V_ESTADO" != falha ] || falhou=1
+        registrar "${C_SLUG[i]} estado versao=$(rotulo_versao) disponivel=${E_DISP:-?} verificacao=$V_RESUMO"
+    done
+    return "$falhou"
+}
+
+cmd_verificar() {
+    local sem_prova="$1" modo falhou=0 i
+    TMP="$(mktemp -d)" || die 2 "nao consegui criar uma pasta temporaria."
+    modo=com-prova; [ "$sem_prova" != 1 ] || modo=sem-prova
+    for i in "${SELECAO[@]}"; do
+        printf '\n== %s\n' "${C_SLUG[i]}"
+        if sudo_pede_senha "$i"; then printf '   pulado: %s\n' "$MSG_SUDO_SENHA"; registrar "${C_SLUG[i]} verificar pulado: sudo pede senha"; continue; fi
+        if verificar_cliente "$i" "$modo"; then printf '   verificacao: ok\n'
+        else printf '   verificacao: %s\n' "$V_RESUMO"; [ -z "$V_DETALHE" ] || printf '%s\n' "$V_DETALHE"; falhou=1; fi
+        registrar "${C_SLUG[i]} verificar $V_RESUMO"
+    done
+    return "$falhou"
+}
+
+# Resultado de cada cliente em atualizar, para a tabela do fim.
+declare -a T_CLIENTE=() T_ANTES=() T_DEPOIS=() T_VERIF=() T_MOTIVO=()
+tabela_linha() { T_CLIENTE+=("$1"); T_ANTES+=("$2"); T_DEPOIS+=("$3"); T_VERIF+=("$4"); T_MOTIVO+=("$5"); }
+
+cmd_atualizar() {
+    local ensaio="$1" sim="$2" sem_prova="$3" i falhou=0 resp rc saida motivo antes depois verif modo lista=""
+    TMP="$(mktemp -d)" || die 2 "nao consegui criar uma pasta temporaria."
+    for i in "${SELECAO[@]}"; do lista+="${lista:+, }${C_SLUG[i]}"; done
+    if [ "$ensaio" = 1 ]; then
+        printf 'Ensaio em %s cliente(s): %s. So leio; nada sera atualizado.\n' "${#SELECAO[@]}" "$lista"
+    else
+        printf 'Plano: rodar "sudo dgclaw atualizar" em %s cliente(s), um por vez e na ordem da lista: %s.\n' "${#SELECAO[@]}" "$lista"
+        printf 'Antes de cada um confiro o estado; depois rodo a verificacao e, se houver token, o diagnostico.\n'
+        printf 'O DG Claw do cliente para sozinho quando falta o parecer e o ok do dono, ou quando uma personalizacao cruza com a versao nova;\n'
+        printf 'nesses casos eu so registro "parado: <motivo>" e sigo para o proximo. Cliente com sudo que pede senha e pulado.\n'
+        if [ "$sim" != 1 ]; then
+            if [ ! -t 0 ]; then
+                die 2 "sem --sim e sem um terminal para a confirmacao digitada. Nada foi feito em nenhum cliente. Confira o plano acima e rode de novo com --sim, ou use --ensaio para so ler."
+            fi
+            printf 'Digite "atualizar" para continuar: '
+            IFS= read -r resp
+            [ "$resp" = atualizar ] || die 2 "confirmacao nao digitada (veio '$(printf '%s' "$resp" | limpa 20)'). Nada foi feito em nenhum cliente."
+        fi
+    fi
+    modo=com-prova; [ "$sem_prova" != 1 ] || modo=sem-prova
+    for i in "${SELECAO[@]}"; do
+        printf '\n== %s\n' "${C_SLUG[i]}"
+        if sudo_pede_senha "$i"; then
+            printf '   pulado: %s\n' "$MSG_SUDO_SENHA"
+            registrar "${C_SLUG[i]} atualizar pulado: sudo pede senha"
+            tabela_linha "${C_SLUG[i]}" - - - "pulado: $MSG_SUDO_SENHA"; continue
+        fi
+        if ! coletar_estado "$i"; then
+            printf '   FALHA: nao consegui ler o estado: %s\n' "$E_ERRO"
+            registrar "${C_SLUG[i]} atualizar falhou no estado: $E_ERRO"
+            tabela_linha "${C_SLUG[i]}" - - - "falhou: $(printf '%s' "$E_ERRO" | limpa 90)"; falhou=1; continue
+        fi
+        antes="$(rotulo_versao)"
+        printf '   antes: %s%s\n' "$antes" "${E_BRANCH:+, branch $E_BRANCH}"
+        if [ "$ensaio" = 1 ]; then
+            if simular_cliente "$i"; then printf '   ensaio: sem bloqueio (cruzam com a versao nova: %s)\n' "$E_CRUZA"; verif="-"; motivo="ensaio: nada a impedir"
+            elif [ "$E_CRUZA" = sim ]; then printf '   ensaio: uma personalizacao cruza com a versao nova; a atualizacao vai parar\n'; verif="-"; motivo="ensaio: personalizacao cruza com a versao nova"
+            else printf '   ensaio: a simulacao parou: %s\n' "$E_ERRO"; verif="-"; motivo="ensaio: $(printf '%s' "$E_ERRO" | limpa 90)"; fi
+            registrar "${C_SLUG[i]} ensaio $motivo"
+            tabela_linha "${C_SLUG[i]}" "$antes" "$antes" "$verif" "$motivo"; continue
+        fi
+        if [ "$E_DISP" = nao ] && [ -z "$E_MOTIVO" ]; then
+            printf '   em dia: nada a atualizar\n'
+            depois="$antes"; motivo="em dia"
+        else
+            remoto "$i" atualizar 3600
+            rc="$REMOTO_RC"; saida="$TMP/remoto.out"
+            if [ "$rc" -eq 0 ]; then
+                motivo="atualizado"; printf '   atualizado: o dgclaw atualizar terminou sem erro\n'
+            elif [ "$rc" -eq 1 ] && grep -q 'Nada foi mudado' "$saida" 2>/dev/null; then
+                motivo="parado: $(grep -m1 'Nao deu certo' "$saida" 2>/dev/null | sed 's/^[^:]*: //' | limpa 160)"
+                printf '   %s\n' "$motivo"
+            else
+                motivo="falhou: $(grep -m1 'Nao deu certo\|A atualizacao parou em' "$saida" 2>/dev/null | limpa 140)"
+                [ "$motivo" != "falhou: " ] || motivo="falhou: $(explica_ssh "$rc")"
+                printf '   FALHA: o dgclaw atualizar nao terminou (codigo %s). %s\n' "$rc" "${motivo#falhou: }"
+                falhou=1
+            fi
+            registrar "${C_SLUG[i]} atualizar rc=$rc $motivo"
+            depois="$antes"
+            if [ "$rc" -eq 0 ]; then
+                if coletar_estado "$i"; then depois="$(rotulo_versao)"; else depois="?"; fi
+            fi
+        fi
+        verificar_cliente "$i" "$modo" || true
+        verif="$V_RESUMO"
+        printf '   verificacao: %s\n' "$V_RESUMO"
+        [ -z "$V_DETALHE" ] || printf '%s\n' "$V_DETALHE"
+        [ "$V_ESTADO" != falha ] || falhou=1
+        diagnostico_cliente "$i"
+        if [ -n "$D_RESUMO" ]; then printf '   %s\n' "$D_RESUMO"; verif="$verif; $D_RESUMO"; fi
+        registrar "${C_SLUG[i]} verificacao $V_RESUMO ${D_RESUMO:+| $D_RESUMO}"
+        tabela_linha "${C_SLUG[i]}" "$antes" "$depois" "$verif" "$motivo"
+    done
+    printf '\nResumo\n'
+    printf '%-24s %-22s %-22s %-34s %s\n' CLIENTE ANTES DEPOIS VERIFICACAO MOTIVO
+    for ((i = 0; i < ${#T_CLIENTE[@]}; i++)); do
+        printf '%-24s %-22s %-22s %-34s %s\n' "${T_CLIENTE[i]}" "$(printf '%s' "${T_ANTES[i]}" | limpa 22)" "$(printf '%s' "${T_DEPOIS[i]}" | limpa 22)" \
+            "$(printf '%s' "${T_VERIF[i]}" | limpa 34)" "$(printf '%s' "${T_MOTIVO[i]}" | limpa 120)"
+    done
+    if [ "$falhou" -ne 0 ]; then printf '\nAlgum cliente falhou: veja as linhas FALHA acima e o log.\n'; fi
+    return "$falhou"
+}
+
+# --- principal -------------------------------------------------------------------------------------------------------
+
+main() {
+    local cmd="${1:-}" alvo="" ensaio=0 sim=0 sem_prova=0 a
+    case "$cmd" in
+        ""|ajuda|--ajuda|-h|--help) uso; [ -n "$cmd" ] || return 2; return 0 ;;
+        listar|estado|verificar|atualizar) shift ;;
+        *) printf '%s: o comando "%s" nao existe.\n' "$PROG" "$(printf '%s' "$cmd" | limpa 30)" >&2; uso >&2; return 2 ;;
+    esac
+    for a in "$@"; do
+        case "$a" in
+            --ensaio) [ "$cmd" = atualizar ] || die 2 "--ensaio so existe em: $PROG atualizar"; ensaio=1 ;;
+            --sim) [ "$cmd" = atualizar ] || die 2 "--sim so existe em: $PROG atualizar"; sim=1 ;;
+            --sem-prova) { [ "$cmd" = atualizar ] || [ "$cmd" = verificar ]; } || die 2 "--sem-prova so existe em: $PROG verificar e $PROG atualizar"; sem_prova=1 ;;
+            --todos) [ -z "$alvo" ] || die 2 "informe um cliente ou --todos, nao os dois."; alvo="--todos" ;;
+            -*) die 2 "a opcao '$(printf '%s' "$a" | limpa 30)' nao existe. Veja: $PROG ajuda" ;;
+            *) [ -z "$alvo" ] || die 2 "informe um cliente so (ou --todos). Veja: $PROG ajuda"; alvo="$a" ;;
+        esac
+    done
+    if [ "$ensaio" = 1 ] && [ "$sim" = 1 ]; then die 2 "--ensaio e --sim se contradizem: um so le, o outro atualiza."; fi
+    carregar_lista
+    if [ "$cmd" = listar ]; then
+        [ -z "$alvo" ] || die 2 "'listar' nao recebe cliente."
+        cmd_listar; return 0
+    fi
+    command -v ssh >/dev/null 2>&1 || die 2 "falta o programa ssh no PATH."
+    command -v timeout >/dev/null 2>&1 || die 2 "falta o programa timeout no PATH (pacote coreutils)."
+    escolher "$alvo"
+    case "$cmd" in
+        estado) cmd_estado ;;
+        verificar) cmd_verificar "$sem_prova" ;;
+        atualizar) cmd_atualizar "$ensaio" "$sim" "$sem_prova" ;;
+    esac
+}
+
+main "$@"
