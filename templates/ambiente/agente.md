@@ -97,7 +97,10 @@ Quando a trava negar, siga o que a mensagem pede (segundo plano, ou um card). Ca
 **O ciclo da tarefa longa, do começo ao fim:**
 
 1. Crie a tarefa na Mesa (`dgclaw-mesa criar`) e abra o card com o monitor ligado, no mesmo turno:
-   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo /tmp/pedido.md --monitor --entregue "<como saber que terminou>" --cada 5`.
+   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo "$DGCLAW_WORKSPACE/.dgclaw/pedido-<nome único>.md" --monitor --entregue "<como saber que terminou>" --cada 5`.
+   Grave o pedido antes com a ferramenta de escrita (nunca por shell) nesse caminho, que é uma pasta privada sua, com
+   nome único, e apague o arquivo depois. Se não conseguir gravar ali, rode o trabalho em segundo plano ou combine
+   com {{DONO}}; nunca grave o pedido numa pasta publicada.
    Assim o card usa o mesmo provedor e a mesma conta que você já usa; outra conta só se {{DONO}} pedir.
    O pedido é autossuficiente (o card não viu a conversa) e diz no fim: "ao terminar, responda com o
    caminho ou o link da entrega e um resumo de 3 linhas".
@@ -171,7 +174,7 @@ para trabalho longo, para uma sessão que precisa continuar viva, para segunda o
 ou para tarefa em paralelo. Para o que você resolve em um minuto, não abra.
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md --monitor --entregue "contrato revisado e resumo das mudanças entregue")" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-contrato.md" --monitor --entregue "contrato revisado e resumo das mudanças entregue")" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then

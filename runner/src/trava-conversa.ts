@@ -123,12 +123,14 @@ function comandosDe(cmd: string): string[] {
 }
 
 // Começo de um comando: início do texto ou depois de ; & | ( ou quebra de linha, com prefixos comuns na frente.
-const PREFIXO = /(?:^|[;&|(\n]|\bdo\s)\s*(?:(?:sudo|exec|nohup|time|env|timeout\s+\S+)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+)*/.source;
+const PREFIXO = /(?:^|[;&|(\n])\s*(?:(?:sudo|exec|nohup|time|env|timeout\s+\S+)\s+(?:-\S+\s+)*|[A-Za-z_]\w*=\S*\s+|(?:!|then|do|else|elif|if|while|until)\s+)*/.source;
 const INICIO = PREFIXO + /(?:\S*\/)?/.source;
 const cmdRe = (corpo: RegExp, flags = "m") => new RegExp(INICIO + corpo.source, flags);
 
-const SEGUROS_ATUALIZAR = /(^|\s)--(segundo-plano|simular|checar|parecer|aviso|ajuda|help|ensaio)(\s|=|$)/;
-const SEGUROS_INSTALL = /(^|\s)--(simular|ajuda|help|ensaio)(\s|=|$)/;
+// -h é ajuda na CLI e no install.sh, como --ajuda e --help.
+const SEGUROS_ATUALIZAR = /(^|\s)(?:--(?:segundo-plano|simular|checar|parecer|aviso|ajuda|help|ensaio)(?:\s|=|$)|-h(?:\s|$))/;
+const SEGUROS_INSTALL = /(^|\s)(?:--(?:simular|ajuda|help|ensaio)(?:\s|=|$)|-h(?:\s|$))/;
+const SO_CONSULTA = /(^|\s)(?:--(?:simular|checar|parecer|aviso|ajuda|help|ensaio)(?:\s|=|$)|-h(?:\s|$))/;
 
 function segundosDeSleep(c: string): number {
   const r = cmdRe(/sleep\s+(\d+(?:\.\d+)?)([smhd]?)(?=\s|;|&|\||$)/, "gm");
@@ -143,7 +145,7 @@ function segundosDeSleep(c: string): number {
 // delimitador no meio do texto executaria o resto) na pasta privada (700) .dgclaw do workspace da sessão, com nome único.
 // --espera-turno 0 devolve a conversa na hora; o aceite do card se confere depois com dgclaw-card estado.
 const PASTA_PRIVADA = (process.env.DGCLAW_WORKSPACE && path.isAbsolute(process.env.DGCLAW_WORKSPACE) ? process.env.DGCLAW_WORKSPACE : "<a pasta de trabalho da sua sessão>") + "/.dgclaw";
-const EXEMPLO_CARD = `1) Grave o pedido, autossuficiente, com a ferramenta de escrita (nunca por shell) em ${PASTA_PRIVADA}/pedido-<nome único>.md (se a escrita da sua sessão for limitada a outras pastas, grave o pedido numa pasta em que você pode escrever e use esse caminho no passo 2)\n2) dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --pedido-arquivo <o caminho do passo 1> --monitor --entregue "<como saber que terminou>" --espera-turno 0\n3) Confira o aceite com dgclaw-card estado <id> e apague o arquivo do pedido (rm).`;
+const EXEMPLO_CARD = `1) Grave o pedido, autossuficiente, com a ferramenta de escrita (nunca por shell) em ${PASTA_PRIVADA}/pedido-<nome único>.md (se não conseguir gravar ali, rode o trabalho em segundo plano ou combine com o dono; nunca grave o pedido numa pasta publicada)\n2) dgclaw-card abrir --provedor ${provedorDaSessao} --auth ${authDaSessao} --titulo "<título curto>" --pedido-arquivo ${PASTA_PRIVADA}/pedido-<nome único>.md --monitor --entregue "<como saber que terminou>" --espera-turno 0\n3) Confira o aceite com dgclaw-card estado <id> e apague o arquivo do pedido (rm).`;
 const CARD_BG = codex
   ? "Abra um card (com o provedor da sua própria sessão) e siga conversando, que o monitor avisa quando terminar:\n" + EXEMPLO_CARD
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
@@ -164,7 +166,7 @@ function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, compl
     if (/(^|\s)--segundo-plano(\s|$)/.test(m[0])) {
       // A atualização de verdade derruba a sessão que a dispara: só a conversa principal a despacha. Card e subagente
       // ficam com consulta e simulação.
-      if (!completo && !/(^|\s)--(simular|checar|parecer|aviso|ajuda|help|ensaio)(\s|=|$)/.test(m[0])) {
+      if (!completo && !SO_CONSULTA.test(m[0])) {
         return { despachado, negativa: { regra: "atualizar-card", motivo: "A atualização de verdade reinicia o Admin e derruba esta sessão no meio do trabalho. Termine o que está fazendo e devolva esta etapa à conversa principal, que roda: sudo dgclaw atualizar <opções> --segundo-plano. Aqui só valem a consulta e a simulação (--checar, --simular, --parecer, --aviso)." } };
       }
       despachado = true;
@@ -174,6 +176,21 @@ function avaliarReinicio(cmd: string, c: string, bg: boolean, cwd: string, compl
   if (despachado) {
     const comandos = c.split(/&&|\|\||[;&|\n]/).map((x) => x.trim()).filter((x) => x && !/^cd(\s|$)/.test(x));
     despachado = comandos.length === 1;
+  }
+
+  // `dgclaw restaurar` real agenda o reinício do Admin no fim e não tem --segundo-plano: na principal só passa por uma
+  // unidade do systemd (systemd-run), que sobrevive ao reinício; card e subagente devolvem a etapa à principal.
+  for (const x of comandosDe(cmd)) {
+    const direto = cmdRe(/dgclaw\s+(?:-\S+\s+)*restaurar\b(.*)/).exec(x);
+    const unidade = direto ? null : cmdRe(/systemd-run\s+.*?\bdgclaw\s+(?:-\S+\s+)*restaurar\b(.*)/).exec(x);
+    const r = direto ?? unidade;
+    if (!r || SO_CONSULTA.test(r[1])) continue;
+    if (!completo) {
+      return { despachado, negativa: { regra: "restaurar-card", motivo: "A restauração de verdade reinicia o Admin e derruba esta sessão no meio do trabalho. Termine o que está fazendo e devolva esta etapa à conversa principal, que a roda numa unidade do systemd. Aqui só vale a simulação (dgclaw restaurar <pasta-do-backup> --simular)." } };
+    }
+    if (direto) {
+      return { despachado, negativa: { regra: "restaurar", motivo: "A restauração de verdade reinicia o Admin no fim e derruba você no meio do comando. Avise o dono de que a conversa volta em instantes e rode por uma unidade do systemd, que sobrevive ao reinício: sudo systemd-run --unit=dgclaw-restaurar-<nome único> --collect $(command -v dgclaw) restaurar <pasta-do-backup> [opções]. Confira o resultado depois com journalctl -u dgclaw-restaurar-<nome único> -n 50 (sem -f)." } };
+    }
   }
 
   // Parar ou reiniciar o serviço do Admin por dentro de uma sessão do Admin mata o próprio processo. Verbo e unidade

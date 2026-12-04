@@ -36,12 +36,12 @@ A sessão nova não viu a conversa. O pedido precisa trazer sozinho:
 4. as restrições (não editar arquivos, só ler, ser breve).
 
 Pedido longo vai por arquivo ou pipe, sem se preocupar com aspas:
-`dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md`.
+`dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md"`.
 
 ## Passo 4: abra, espere, leia
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md)" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md")" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then
@@ -81,7 +81,7 @@ Se o card vai levar mais que alguns minutos (construir, migrar, levantar, revisa
 ligue o modo monitor no mesmo comando que abre o card, com `--monitor` e o critério de entregue:
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" --pedido-arquivo /tmp/pedido.md \
+cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md" \
   --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções")" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.

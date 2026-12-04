@@ -184,6 +184,7 @@ caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
     afirma "traz o admin.md depois da regra" tem "$amb" "## Onde você está e o que você consegue fazer"
     afirma "a regra manda reiniciar so com --segundo-plano" tem "$amb" "sudo dgclaw atualizar <opções> --segundo-plano"
     afirma "a regra vem antes do admin.md" igual "1" "$(awk '/^# REGRA NÚMERO 1/{a=NR} /^## Onde você está e o que você consegue fazer/{b=NR} END{print (a>0 && b>a) ? 1 : 0}' "$amb")"
+    nega "o ambiente.md montado inteiro nao tem pedido em /tmp/pedido (caminho publico e previsivel)" grep -q "/tmp/pedido" "$amb"
     # A atualizacao regrava o arquivo sem duplicar a regra.
     afirma "segunda rodada" instalar "" --usuario maria --provedor claude
     afirma "a regra aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^# REGRA NÚMERO 1' "$amb")"

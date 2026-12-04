@@ -352,10 +352,9 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
  *  persona incompleta ainda é melhor que uma sessão que nem sobe.
  *  Exceção: o card do Admin (que roda no host como root) mantém a identidade do Admin, porque
  *  é nela que ficam as regras de segurança do servidor; as dos agentes de trabalho não se herdam. */
-export const ADMIN_ID = "admin";
 export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null } {
   const relativos = [
-    ...((s.papel === "principal" || s.descritor.id === ADMIN_ID) && s.descritor.config.identidadeArquivo?.trim()
+    ...(s.descritor.config.identidadeArquivo?.trim()
       ? [s.descritor.config.identidadeArquivo.trim()]
       : []),
     ...s.identidade,
