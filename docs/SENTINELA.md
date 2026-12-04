@@ -29,7 +29,11 @@ resolver, não minutos.
 
 Um agente que você mesmo parou com `sudo dgclaw agente parar` não é alarme: a sentinela o mostra como **parado** (motivo
 "parado pelo dono") e não avisa que ele caiu nem que ele voltou. Se o container ficar fora do ar sem esse comando, continua
-sendo um agente fora do ar.
+sendo um agente fora do ar. O mesmo vale se o agente voltar por outro caminho (reinício do servidor, por exemplo) e cair de
+novo: aí o aviso volta.
+
+Se a sentinela não conseguir ler o cadastro dos agentes, ela não conclui que "está tudo bem": mantém o último estado conhecido de
+cada agente, avisa no nível **Sério** que não consegue vigiar os agentes e o pulso externo vai como falha até a leitura voltar.
 
 Para não ficar alternando entre dois níveis, o nível só desce quando o número fica 3 pontos percentuais abaixo do limite.
 Os limites são ajustáveis (veja "Ajustes" no fim).
@@ -58,7 +62,8 @@ item aceita comando livre.
   o Admin nem o Caddy.
 
 Ela **nunca reinicia** um agente ou um serviço sozinha, porque reiniciar no meio da conversa de um cliente é uma decisão
-sua. Ela avisa e escreve o comando exato (por exemplo `sudo dgclaw agente reiniciar luna`).
+sua. Ela avisa e escreve o comando exato (`sudo dgclaw agente iniciar luna` se o container está parado, `sudo dgclaw agente reiniciar luna` se
+ele está ligado e o programa do agente não responde).
 
 O servidor também ganha duas proteções: o painel, o ssh e o Caddy ficam por último na fila de quem o sistema fecha
 quando falta memória (para você nunca ficar trancado fora), e o diário do sistema (journal) passa a ter um teto de 1 GB,
@@ -71,7 +76,7 @@ a menos que você já tenha definido o seu.
 | Painel (faixa no alto das telas, cartão **Saúde do servidor** na tela Segurança e notificação no celular) | Não. Funciona sozinho |
 | Telegram | Sim |
 | E-mail | Sim (opcional) |
-| Admin (recebe um recado e conversa com você) | Não. Funciona sozinho |
+| Admin (recebe um recado e conversa com você) | Não. Funciona sozinho. Se o Admin estiver parado, ele não recebe o recado |
 | Pulso externo (avisa se o servidor inteiro cair) | Sim, e é o mais importante: veja abaixo |
 
 **Sem Telegram nem e-mail configurados, os alarmes só aparecem no painel.** Se o servidor travar ou você não estiver

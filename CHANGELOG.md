@@ -13,7 +13,7 @@ no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servid
 celular), e o Admin recebe um recado para conversar com você. Sozinha, ela limpa só o que um catálogo fechado permite (logs
 antigos, caches e imagens soltas), guarda uma reserva de disco que libera no último momento e, com a memória no limite, fecha
 só o navegador do agente que mais gasta, e o religa sozinho quando a memória normaliza. O agente que você parou com
-`dgclaw agente parar` aparece como parado e não gera alarme. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
+`dgclaw agente parar` aparece como parado e não gera alarme; se ele voltar por outro caminho e cair de novo o alarme volta. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
 último na fila de quem o sistema fecha quando falta memória, e o diário do sistema ganha um teto de 1 GB. O passo a passo,
 inclusive o do monitor externo que avisa se o servidor inteiro cair, está em `docs/SENTINELA.md`.
 

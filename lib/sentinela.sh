@@ -29,9 +29,12 @@ sentinela_py() {
 }
 
 # Marcador de "parado pelo dono": $DG_LIB/sentinela/parados/<slug>. A sentinela o le para nao tratar como queda um agente
-# que a propria pessoa desligou. Pasta 700, arquivo 600, nunca por link simbolico; falhar aqui vira aviso, nao falha do comando.
+# que a propria pessoa desligou. O conteudo e o StartedAt da execucao que esta sendo parada: se o container subir de novo
+# por outro caminho (StartedAt diferente), o marcador deixa de valer. Vazio quando o podman nao respondeu.
+# Pasta 700, arquivo 600, nunca por link simbolico; falhar aqui vira aviso, nao falha do comando.
+# Uso: sentinela_marcar_parado <slug> <container>
 sentinela_marcar_parado() {
-    local slug="$1" dir="$DG_LIB/sentinela/parados"
+    local slug="$1" container="$2" dir="$DG_LIB/sentinela/parados" iniciado=""
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] gravaria o marcador $dir/$slug (agente parado pelo dono)"
         return 0
@@ -44,8 +47,9 @@ sentinela_marcar_parado() {
         aviso "nao consegui preparar a pasta $dir. A sentinela pode avisar que o agente $slug caiu, mas ele foi parado por voce."
         return 0
     fi
+    iniciado="$(podman inspect -f '{{.State.StartedAt}}' "$container" 2>/dev/null | head -n 1 | tr -cd '[:print:]' | head -c 100)" || iniciado=""
     rm -f -- "$dir/$slug" 2>/dev/null
-    if ! ( umask 077; set -o noclobber; : >"$dir/$slug" ) 2>/dev/null; then
+    if ! ( umask 077; set -o noclobber; printf '%s\n' "$iniciado" >"$dir/$slug" ) 2>/dev/null; then
         aviso "nao consegui gravar o marcador $dir/$slug. A sentinela pode avisar que o agente $slug caiu, mas ele foi parado por voce."
     fi
     return 0

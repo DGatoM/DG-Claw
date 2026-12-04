@@ -162,6 +162,25 @@ test('push: a primeira leitura só guarda; manda só quando aviso.seq aumenta; r
   assert.equal(enviados.length, 3, 'e continua mandando os novos');
 });
 
+test('push: a primeira leitura saudável (sem aviso) vira a referência e o primeiro incidente depois dela vai ao celular', async () => {
+  const { s, dados, enviados } = novaSentinela();
+  const arq = path.join(dados, 'sentinela', 'estado.json');
+  const grava = (est, seg) => {
+    fs.mkdirSync(path.dirname(arq), { recursive: true });
+    fs.writeFileSync(arq, JSON.stringify(est));
+    const t = new Date(Date.now() + seg * 1000);
+    fs.utimesSync(arq, t, t);
+  };
+  grava(estado({ aviso: null }), 1);
+  await s.verificar();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dados, 'sentinela', 'push.json'), 'utf8')).seq, 0, 'guardou a referência');
+  assert.equal(enviados.length, 0, 'sem aviso, nada a mandar');
+  grava(estado({ aviso: { seq: 1, nivel: 'critico', titulo: 'Primeiro', corpo: 'C', em: null } }), 2);
+  await s.verificar();
+  assert.equal(enviados.length, 1, 'o primeiro aviso depois de uma instalação saudável chega ao celular');
+  assert.equal(enviados[0].titulo, 'Primeiro');
+});
+
 test('push que falha vai para o log e não derruba a verificação nem repete no tick seguinte', async () => {
   const { s, dados, cap, enviados } = novaSentinela({ push: { enviar: async () => { throw new TypeError('aviso inválido de teste'); } } });
   const arq = path.join(dados, 'sentinela', 'estado.json');

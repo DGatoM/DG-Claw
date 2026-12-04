@@ -156,7 +156,7 @@ function criarSentinela(opcoes) {
     }
   }
 
-  /** Manda push quando aviso.seq cresceu. A primeira leitura só guarda. Nunca lança. */
+  /** Manda push quando aviso.seq cresceu. A primeira leitura só guarda: um aviso que já existia ao iniciar não vai ao celular. Nunca lança. */
   async function verificar() {
     const l = lerEstado();
     if (l.ausente) return;
@@ -166,8 +166,12 @@ function criarSentinela(opcoes) {
     }
     falhaLogada = null;
     const aviso = l.estado.aviso;
-    if (!aviso || aviso.seq == null) return;
     const antes = lerSeqGuardado();
+    if (!aviso || aviso.seq == null) {
+      // Servidor saudável e sem aviso: é a referência. O primeiro incidente depois disto (seq 1) é novo e vai ao celular.
+      if (antes == null) gravaSeq(0);
+      return;
+    }
     if (antes === aviso.seq) return;
     gravaSeq(aviso.seq);
     if (antes == null || aviso.seq < antes) return;   // primeira leitura, ou a sentinela recomeçou a contagem: só guarda

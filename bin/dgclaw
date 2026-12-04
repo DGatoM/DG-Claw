@@ -1487,7 +1487,7 @@ agente_acao() {
         parar)
             # O marcador vai antes do stop: a sentinela nunca ve o container parado sem ele. Se o stop falha, o agente
             # continua ligado e o marcador sai.
-            sentinela_marcar_parado "$slug"
+            sentinela_marcar_parado "$slug" "$c"
             local rc=0
             ( executar podman stop "$c" >/dev/null ) || rc=$?
             if [ "$rc" -ne 0 ]; then

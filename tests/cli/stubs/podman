@@ -183,6 +183,8 @@ case "${1:-}" in
                 else echo $((resta - 1)) > "$est/stopping-resta-$nome"; fi
             fi
         fi
+        # `inspect -f {{.State.StartedAt}}`: inicio-<nome> (o teste troca o valor); sem ele, um valor fixo.
+        if printf '%s ' "$@" | grep -q 'State.StartedAt'; then cat "$est/inicio-$nome" 2>/dev/null || echo "2026-01-01 00:00:00 +0000 UTC"; exit 0; fi
         if printf '%s ' "$@" | grep -q 'HostConfig.Dns'; then cat "$est/dns-$nome" 2>/dev/null || echo "[]"; exit 0; fi
         if printf '%s ' "$@" | grep -q '{{.Image}}'; then cat "$est/img-$nome" 2>/dev/null || echo imagem-velha; exit 0; fi
         if printf '%s ' "$@" | grep -q ExitCode; then

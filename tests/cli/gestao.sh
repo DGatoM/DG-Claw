@@ -23,6 +23,7 @@ dgclaw agente parar ana >/dev/null 2>&1
 afirma "parar chama podman stop" grep -q '^podman stop dgclaw-ana' "$STUB_LOG"
 afirma "parar grava o marcador de parado pelo dono (a sentinela nao alarma)" test -f "$MARCADOR"
 igual "o marcador e 600" "600" "$(stat -c %a "$MARCADOR")"
+igual "o marcador guarda o StartedAt da execucao parada" "2026-01-01 00:00:00 +0000 UTC" "$(cat "$MARCADOR")"
 igual "a pasta do marcador e 700" "700" "$(stat -c %a "$LIB/sentinela/parados")"
 nega "reiniciar com o agente parado explica e falha" dgclaw agente reiniciar ana
 dgclaw agente iniciar ana >/dev/null 2>&1
