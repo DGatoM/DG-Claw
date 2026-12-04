@@ -474,3 +474,14 @@ test('a tela /seguranca exige login e serve o HTML', async () => {
     assert.match(r.texto, /seguranca de teste/);
   } finally { await w.fechar(); }
 });
+
+test('so_dgclaw passa pela API só quando é exatamente true', async () => {
+  const w = await logado();
+  try {
+    gravaRonda(w, ronda([achado({ id: 'GHSA-aaaa-bbbb-cccc', so_dgclaw: true }), achado({ id: 'GHSA-dddd-eeee-ffff', so_dgclaw: 'sim' })]));
+    const r = await w.c.get('/api/v1/seguranca/ronda');
+    const todos = [].concat(...Object.values(r.json.niveis));
+    assert.equal(todos.find((x) => x.id === 'GHSA-AAAA-BBBB-CCCC').so_dgclaw, true);
+    assert.equal(todos.find((x) => x.id === 'GHSA-DDDD-EEEE-FFFF').so_dgclaw, undefined);
+  } finally { await w.fechar(); }
+});

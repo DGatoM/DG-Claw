@@ -16,6 +16,9 @@
    Ela só reabre sozinha se aparecer um id novo, se a pior gravidade piorar, ou se passarem 24 h do último fechamento
    (no máximo uma vez por dia). Na própria tela /seguranca ela não abre sozinha e o selo some (a tela já é o detalhe).
    Enquanto houver pontos em risco, o selo discreto no alto leva à tela Segurança.
+   Duas travas de produto (decisão do dono do projeto, 04/12/2026): (1) instalação nova nunca recebe a janela sozinha nas primeiras 72 h
+   (o selo pode existir); (2) falha em dependência do próprio DG Claw (o dono não corrige sozinho) nunca abre a janela:
+   fica no selo e na tela Segurança, e some com a atualização normal.
    Tudo que vem da API é escapado. Falha de rede ou 401 nunca derruba a tela. Testes: web/test/seguranca-resumo.test.js. */
 (function (raiz, fabrica) {
   const R = typeof module === 'object' && module.exports ? require('./ronda-comum') : raiz.DGRondaComum;
@@ -30,7 +33,7 @@
   const CHAVE_ASSINATURA = 'dgclaw:seguranca:resumo';
   const API_BOLETINS = R.API + '/boletins';
   const SEM_PESO = 9;
-
+  
   const peso = sev => (R.PESO[sev] != null ? R.PESO[sev] : SEM_PESO);
 
   /* ── regras puras ───────────────────────────────────────────────────────── */
@@ -44,7 +47,7 @@
     const boletimPorId = new Map();
     for (const b of Array.isArray(e.boletins) ? e.boletins : []) {
       if (!b || typeof b.id !== 'string' || b.dispensado) continue;
-      const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade };
+      const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade, proprio: b.acao === 'atualizar-dgclaw' };
       boletimPorId.set(b.id, item);
       itens.push(item);
     }
@@ -55,11 +58,22 @@
       if (igual) {
         // Mesmo problema nas duas fontes: conta uma vez, com a gravidade maior (as fontes não precisam concordar).
         if (peso(a.severidade) < peso(igual.severidade)) igual.severidade = a.severidade;
+        if (!R.ehDoProprioDgclaw(a)) igual.proprio = false;
         continue;
       }
-      itens.push({ tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade });
+      itens.push({ tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade, proprio: R.ehDoProprioDgclaw(a) });
     }
     return R.ordenaPorGravidade(itens);
+  }
+
+  /* Só estes podem abrir a janela sozinha: falha em dependência do próprio DG Claw (que o dono não corrige sozinho)
+     vira item da tela Segurança e selo, e entra na atualização normal. */
+  const paraJanela = itens => itens.filter(i => !i.proprio);
+
+  /* Instalação nova (primeiras 72 h, contadas pelo SERVIDOR em GET /instalacao): sem janela automática. Sem resposta do
+     servidor vale como "nova": melhor não assustar do que assustar à toa. O selo não é afetado. */
+  function emCarencia(instalacao) {
+    return !instalacao || instalacao.em_carencia !== false;
   }
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);
@@ -158,6 +172,7 @@
   };
 
   const puras = {
+    paraJanela, emCarencia,
     pontosEmRisco, textoContagem, textoSelo, recorta, textoResto, assinaturaDe, lerAssinatura, gravaAssinatura, deveReabrir,
     itemHtml, modalHtml, passosDoModal, PASSO_SELO, passoSelo: () => PASSO_SELO, CHAVE_ASSINATURA, REABRE_MS, MAX_LISTA,
   };
@@ -171,7 +186,7 @@
   let ocupado = false;
   let itens = [];
   let naJanela = [];   // a lista que a janela está mostrando; fechar grava só ela, para o que chegou depois ainda reabrir
-  const fontes = { boletins: null, ronda: null, emergencia: null };   // última leitura boa de cada fonte
+  const fontes = { instalacao: null, boletins: null, ronda: null, emergencia: null };   // última leitura boa de cada fonte
 
   /* Navegador que bloqueia o localStorage (modo privado restrito, política da empresa) lança erro só de tocar na
      propriedade. Aí a assinatura vive em memória: a janela volta a cada carregamento, mas o alerta nunca some. */
@@ -229,16 +244,17 @@
   }
 
   function abre() {
-    if (fundo || !itens.length) return;
+    const lista = paraJanela(itens);
+    if (fundo || !lista.length) return;
     garanteCss();
-    naJanela = itens.slice();
+    naJanela = lista;
     fundo = document.createElement('div');
     fundo.id = 'srFundo';
     fundo.className = 'sr-fundo';
     fundo.setAttribute('role', 'alertdialog');
     fundo.setAttribute('aria-modal', 'true');
     fundo.setAttribute('aria-labelledby', 'srTitulo');
-    fundo.innerHTML = modalHtml(itens);
+    fundo.innerHTML = modalHtml(lista);
     fundo.addEventListener('click', aoClicar);
     document.body.appendChild(fundo);
     document.addEventListener('keydown', aoTeclar, true);
@@ -288,14 +304,15 @@
     if (ocupado) return;
     ocupado = true;
     try {
-      await Promise.all([le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
+      await Promise.all([le('instalacao', R.API + '/instalacao'), le('boletins', API_BOLETINS), le('ronda', R.API + '/ronda'), le('emergencia', R.API + '/emergencia')]);
       const agora = Date.now();
       itens = pontosEmRisco({
         boletins: fontes.boletins && fontes.boletins.boletins, ronda: fontes.ronda, emergencia: fontes.emergencia,
         storage: armazenamento(), agora,
       });
       pintaSelo();
-      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && deveReabrir(itens, lerAssinatura(armazenamento()), agora)) abre();
+      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && !emCarencia(fontes.instalacao)
+        && deveReabrir(paraJanela(itens), lerAssinatura(armazenamento()), agora)) abre();
     } catch (err) {
       console.warn('seguranca-resumo: falhou ao montar o aviso de segurança:', err);
     } finally { ocupado = false; }

@@ -771,6 +771,7 @@ class Fontes(Base):
         a = self.achado("UBUNTU-CVE-2026-33333")
         self.assertEqual(a["nivel"], 2)
         self.assertTrue(a.get("explorada_ativamente"))
+        self.assertIs(a["so_dgclaw"], False, "pacote do sistema (dpkg) nunca é 'só do DG Claw'")
 
     def test_usn_do_github_casa_com_a_versao_instalada(self):
         S["gh_commits"] = ["a" * 40]

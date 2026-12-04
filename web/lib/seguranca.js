@@ -14,6 +14,7 @@ const C = require('./boletim-contrato');
 
 const BASE = '/api/v1/seguranca';
 const ADIAR_MS = 24 * 3600 * 1000;
+const CARENCIA_MS = 72 * 3600 * 1000;   // instalação nova: o painel não abre a janela de risco sozinho nesse prazo
 const COMO_REFAZER = 'Rode "sudo systemctl start dgclaw-checar-boletins.service" no servidor para refazê-lo.';
 
 const texto = (v, max) => (typeof v === 'string' ? Array.from(v).slice(0, max).join('') : null);
@@ -81,6 +82,41 @@ function criarSeguranca(opcoes) {
   function falhaDeGravacao(res, e) {
     log('erro', `Segurança: não consegui gravar ${arqAdiados} (${e.code || e.message}).`);
     return H.erroJson(res, 500, 'Não consegui guardar a sua escolha. Peça ao Admin para conferir o espaço em disco e as permissões de /var/lib/dgclaw/web/atualizacao.');
+  }
+
+  /* Quando esta instalação nasceu (ISO): arquivo gravado uma vez, que só o Web escreve. Na primeira leitura vale a data de
+     criação da pasta de dados (VPS antiga, de meses, não ganha carência nova; instalação nova nasce dentro dela); sem
+     essa data, vale agora. Arquivo vazio ou truncado é regravado uma vez. Sem conseguir ler nem gravar, devolve null. */
+  function instaladoEm() {
+    const arq = path.join(dir, 'instalado-em');
+    try {
+      const v = fs.readFileSync(arq, 'utf8').trim();
+      if (data(v) && !Number.isNaN(Date.parse(v))) return v;
+      log('aviso', `Segurança: ${arq} está vazio ou ilegível; regravo com a data de criação da pasta de dados.`);
+    } catch (e) {
+      if (e.code !== 'ENOENT') { log('aviso', `Segurança: não consegui ler ${arq} (${e.code || e.message}); trato a instalação como nova.`); return null; }
+    }
+    let ms = relogio();
+    try { const b = fs.statSync(dataDir).birthtimeMs; if (b > 0 && b <= ms) ms = b; } catch { /* sem a data da pasta: vale agora */ }
+    const iso = new Date(ms).toISOString();
+    const tmp = `${arq}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tmp, `${iso}\n`, { flag: 'wx', mode: 0o600 });
+      fs.renameSync(tmp, arq);
+      return iso;
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch { /* o temporário pode nem ter sido criado */ }
+      log('aviso', `Segurança: não consegui gravar ${arq} (${e.code || e.message}); uso a data de criação da pasta sem guardá-la. Confira o espaço em disco.`);
+      return iso;
+    }
+  }
+
+  /** A carência é calculada AQUI (relógio do servidor), não no aparelho, e não depende da leitura dos boletins. */
+  function instalacao(res) {
+    const iso = instaladoEm();
+    const em_carencia = iso === null ? true : relogio() - Date.parse(iso) < CARENCIA_MS;
+    return H.enviaJson(res, 200, { ok: true, instalado_em: iso, em_carencia });
   }
 
   function listar(res) {
@@ -182,6 +218,7 @@ function criarSeguranca(opcoes) {
     const metodoErrado = (usar) => { H.erroJson(res, 405, `Use ${usar} em ${p}.`); return true; };
     try {
       if (sub === '/boletins') { if (m !== 'GET') return metodoErrado('GET'); listar(res); return true; }
+      if (sub === '/instalacao') { if (m !== 'GET') return metodoErrado('GET'); instalacao(res); return true; }
       if (sub === '/docs.md') { if (m !== 'GET') return metodoErrado('GET'); docs(res); return true; }
       const acao = /^\/boletins\/([^/]+)\/(adiar|dispensar)$/.exec(sub);
       if (acao) {
