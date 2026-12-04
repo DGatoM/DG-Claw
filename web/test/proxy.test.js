@@ -80,7 +80,7 @@ test('proxy: apaga X-DGClaw-* do navegador (em qualquer caixa) e acrescenta os d
   try {
     const r = await s.t.c.get('/p/ana/api/estado?x=1', { headers: { 'X-DGClaw-Proxy': 'forjado', 'x-dgclaw-usuario': 'invasor', 'X-DGCLAW-PROXY': 'forjado2', Accept: 'application/json' } });
     assert.equal(r.status, 200);
-    assert.equal(r.headers['x-do-painel'], 'sim', 'cabeçalhos do painel passam');
+    assert.equal(r.headers['x-do-painel'], undefined, 'cabeçalho fora da lista de permissão não passa');
     assert.equal(r.headers['set-cookie'], undefined, 'Set-Cookie do painel não chega ao navegador');
     assert.equal(r.json.ok, true, 'o corpo chega igual');
     assert.match(String(r.headers['content-type']), /application\/json/);
@@ -184,7 +184,8 @@ test('proxy: WebSocket (upgrade) passa com os mesmos cabeçalhos de confiança e
     const ok = await abre({ Cookie: cookie, Origin: `http://127.0.0.1:${s.t.porta}`, 'X-DGClaw-Proxy': 'forjado' });
     assert.equal(ok.status, 101); assert.equal(ok.eco, 'eco:oi');
     assert.equal(ok.headers['set-cookie'], undefined, 'Set-Cookie do painel não passa na resposta 101');
-    assert.equal(ok.headers['x-do-painel'], 'ws', 'os outros cabeçalhos da 101 passam');
+    assert.equal(ok.headers['x-do-painel'], undefined, 'a 101 leva só upgrade, connection e sec-websocket-*');
+    assert.match(String(ok.headers.upgrade), /websocket/i);
     const up = s.painel.visto.find((v) => v.metodo === 'UPGRADE');
     assert.equal(up.headers['x-dgclaw-proxy'], VALOR_PROXY);
     assert.equal(up.headers['x-dgclaw-usuario'], 'dono');
@@ -193,4 +194,30 @@ test('proxy: WebSocket (upgrade) passa com os mesmos cabeçalhos de confiança e
     const origemRuim = await abre({ Cookie: cookie, Origin: 'https://mal.com' });
     assert.notEqual(origemRuim.status, 101);
   } finally { await s.fechar(); }
+});
+
+test('proxy: lista de permissão dos cabeçalhos da resposta do painel (filtraCabecalhosDaResposta e locationValido)', () => {
+  const { filtraCabecalhosDaResposta: filtra, locationValido, PROIBIDOS_DO_NAVEGADOR } = require('../lib/proxy');
+  const hostil = {
+    'content-type': 'text/html', 'content-length': '5', 'content-encoding': 'gzip', 'content-disposition': 'attachment; filename="a.pdf"', 'content-range': 'bytes 0-1/2',
+    'content-language': 'pt-BR', 'accept-ranges': 'bytes', etag: 'W/"x"', 'last-modified': 'Wed, 01 Jan 2031 00:00:00 GMT', vary: 'Accept',
+    'clear-site-data': '"cookies", "storage"', 'x-accel-redirect': '/interno', 'x-accel-buffering': 'no', refresh: '0;url=https://mal.example', link: '<https://mal.example>; rel=preload',
+    'x-powered-by': 'Express', 'access-control-allow-origin': 'https://mal.example', 'set-cookie': 'a=1', 'strict-transport-security': 'max-age=0', 'x-frame-options': 'ALLOWALL',
+    'cache-control': 'public, max-age=31536000', expires: 'Wed, 01 Jan 2031 00:00:00 GMT', pragma: 'cache', 'x-content-type-options': 'sniff', 'referrer-policy': 'unsafe-url',
+    'content-security-policy': ["default-src 'self'"], location: '/p/ana/login.html',
+  };
+  const p = filtra(hostil, { pv: false, base: '/p/ana' });
+  assert.deepEqual(Object.keys(p.h).map((k) => k.toLowerCase()).sort(), ['accept-ranges', 'cache-control', 'content-disposition', 'content-encoding', 'content-language', 'content-length', 'content-range', 'content-type', 'etag', 'expires', 'last-modified', 'location', 'pragma', 'vary']);
+  assert.deepEqual(p.csps, ["default-src 'self'"]);
+  assert.deepEqual([...new Set(p.descartados)].sort(), ['clear-site-data', 'link', 'refresh', 'x-accel-buffering', 'x-accel-redirect']);
+  const v = filtra(hostil, { pv: true, base: '/pv/tok' });
+  assert.ok(!['cache-control', 'expires', 'pragma'].some((k) => k in v.h), 'cache-control, expires e pragma só em /p');
+  assert.equal(v.h.Location, undefined, 'location de outra base é descartado');
+  assert.ok(v.descartados.includes('location'));
+  for (const [loc, base, vale] of [
+    ['/pv/tok/login.html', '/pv/tok', true], ['/pv/tok/', '/pv/tok', true], ['/pv/tok', '/pv/tok', true], ['login.html', '/pv/tok', true], ['../x', '/pv/tok', false],
+    ['/pv/tok2/x', '/pv/tok', false], ['/p/ana/x', '/pv/tok', false], ['//mal.example/pv/tok', '/pv/tok', false], ['https://mal.example/pv/tok/', '/pv/tok', false], ['javascript:alert(1)', '/pv/tok', false],
+    ['/pv/tok/a\\b', '/pv/tok', false], ['/pv/tok/a\r\nSet-Cookie: x=1', '/pv/tok', false], ['/pv/tok/%2e%2e/x', '/pv/tok', false], ['/p/ana/', '/p/ana', true], ['', '/p/ana', false], [5, '/p/ana', false],
+  ]) assert.equal(locationValido(loc, base), vale, `${JSON.stringify(loc)} em ${base}`);
+  for (const nome of ['x-dgclaw-painel', 'x-dgclaw-confirmacao', 'x-dgclaw-proxy', 'x-dgclaw-base']) assert.ok(PROIBIDOS_DO_NAVEGADOR.has(nome), `${nome} nunca chega ao container`);
 });

@@ -17,6 +17,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 const AQUI = path.dirname(new URL(import.meta.url).pathname);
 const fonte = fs.readFileSync(path.join(AQUI, 'public/js/tutoriais.js'), 'utf-8');
@@ -105,6 +106,30 @@ for (const aba of ['apps', 'arquivos', 'cofre']) {
   const ajudas = [...fonteSocorro.matchAll(/data-tutorial="([^"]+)"/g)].map((m) => m[1]);
   ok(ajudas.every((c) => passosSocorro.includes(c)), 'todo "?" da aba Socorro abre um passo que existe');
   ok(html.includes('id="panel-socorro"') && html.includes('data-tab="socorro"'), 'a aba Socorro está no menu e tem painel');
+}
+
+// A aba Socorro aberta por link (#aba=socorro) não passa pelo clique: o app.js chama garantir(), que carrega só na primeira vez.
+{
+  const appJs = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf-8');
+  ok(/case 'socorro': await window\.DGSocorro\.garantir\(\); break;/.test(appJs), 'o loadPanel carrega a aba Socorro (abertura por link)');
+  const abrir = (ordem) => {
+    const buscas = []; let clique = null;
+    const aba = { addEventListener: (t, f) => { if (t === 'click') clique = f; }, title: '' };
+    const raizSocorro = { innerHTML: '' };
+    const janela = { DGCLAW_BASE: '' };
+    const ctx = vm.createContext({
+      window: janela, console,
+      document: { readyState: 'complete', querySelector: () => aba, getElementById: (id) => (id === 'socorro-root' ? raizSocorro : null), querySelectorAll: () => [], addEventListener() {} },
+      fetch: (u) => { buscas.push(u); return new Promise(() => {}); }, setTimeout: () => 0, clearTimeout() {},
+    });
+    vm.runInContext(fs.readFileSync(path.join(AQUI, 'public/js/socorro.js'), 'utf-8'), ctx);
+    for (const passo of ordem) { if (passo === 'link') janela.DGSocorro.garantir(); else clique(); }
+    return buscas.length;
+  };
+  ok(abrir(['link']) === 1, 'link sozinho (sem clique): a aba carrega e busca o estado uma vez');
+  ok(abrir(['clique', 'link']) === 1, 'clique e depois o loadPanel: carrega uma vez só, não duas');
+  ok(abrir(['link', 'link']) === 1, 'garantir repetido não recarrega');
+  ok(abrir(['link', 'clique']) === 2, 'controle positivo: clicar de novo com a aba já carregada só atualiza');
 }
 
 // A aba Tela (30/10/2026) também desenha a si mesma: o tutorial dela mora em js/tela.js.

@@ -66,7 +66,7 @@
     const NS = 'http://www.w3.org/2000/svg';
     const caixa = document.createElement('span'); caixa.className = 'sx-ico';
     const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'ds-ico'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-    const uso = document.createElementNS(NS, 'use'); uso.setAttribute('href', '/ds/icones.svg#i-' + nome);
+    const uso = document.createElementNS(NS, 'use'); uso.setAttribute('href', (window.DS_SPRITE != null ? window.DS_SPRITE : '/ds/icones.svg') + '#i-' + nome);
     svg.appendChild(uso); caixa.appendChild(svg);
     return caixa;
   }
@@ -1378,6 +1378,14 @@
     const doc = d && d.docs && d.docs[i];
     if (!doc) return;
     if (['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp'].includes((doc.tipo || '').toLowerCase())) {
+      // Isolado (iframe sandbox): a URL da API não leva a credencial e um endereço com ela iria parar na barra de uma aba
+      // nova. O arquivo é baixado por fetch (com a credencial, em memória) e entregue como download por blob.
+      if (window.DGCLAW_ISOLADO && window.DGCasca && window.DGCasca.baixar) {
+        try { await window.DGCasca.baixar(urlDocumento(d.id, doc.caminho), doc.nome || 'documento'); } catch (e) {
+          if (det === d) { d.docsErro = `Não consegui baixar ${doc.nome}: ${e.message}`; renderDocs(); }
+        }
+        return;
+      }
       window.open(urlDocumento(d.id, doc.caminho), '_blank', 'noopener');
       return;
     }

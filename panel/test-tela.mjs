@@ -97,6 +97,13 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   c = conta('/agente/ana/painel/index.html');
   ok(c.prefixo === '/agente/ana/painel' && c.path === 'agente/ana/painel/tela/websockify', 'com BASE e index.html: o prefixo é o do painel');
   ok(conta('/p/ana').path === 'p/ana/tela/websockify', 'sem barra no fim dá o mesmo caminho');
+  // Isolado: o bilhete de uso único vai na query do websockify (dentro do `path` do noVNC), e o noVNC não reconecta sozinho
+  c = conta('/pv/tok.mac/', 'BIL_unico-1');
+  ok(c.websockifyComBilhete === '/pv/tok.mac/tela/websockify?dgbilhete=BIL_unico-1' && c.websockify === '/pv/tok.mac/tela/websockify', 'com bilhete: o caminho do WebSocket leva ?dgbilhete=, o websockify puro não');
+  ok(c.novnc === '/pv/tok.mac/tela/novnc/vnc.html?path=pv%2Ftok.mac%2Ftela%2Fwebsockify&autoconnect=1&resize=scale#dgbilhete=BIL_unico-1', 'com bilhete: a URL do noVNC leva o bilhete só no FRAGMENTO (que o navegador não manda no GET do vnc.html) e SEM reconnect');
+  ok(!c.novnc.split('#')[0].includes('dgbilhete'), 'com bilhete: a parte da URL que vai pela rede (caminho e query) não tem o bilhete');
+  ok(!conta('/pv/tok.mac/', 'BIL_unico-1').novnc.split('#')[0].includes('BIL_unico-1'), 'o valor do bilhete não aparece fora do fragmento');
+  ok(conta('/p/ana/').websockifyComBilhete === '/p/ana/tela/websockify', 'sem bilhete (fora do isolamento): o caminho é o de sempre');
 
   // A aba abre no formulário da senha quando ainda não há senha.
   const { htmlDaAba } = janela.DGTela;
@@ -111,6 +118,8 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   ok(/imagem sem a Tela/.test(semTela.status) && /Peça ao Admin\./.test(semTela.status), 'imagem sem a Tela: o problema aparece em linguagem de dono');
   const fonteTela = fonte;
   ok(/reconnect=1&reconnect_delay=2000/.test(fonteTela), 'o iframe reconecta sozinho depois que o x11vnc reinicia');
+  ok(/bilheteDaTela/.test(fonteTela) && /ISOLADO \? await bilheteDaTela\(\)/.test(fonteTela) && /\/api\/dgclaw\/bilhete-tela/.test(fonteTela), 'isolado: a sonda e o noVNC pedem bilhete de uso único (um para cada)');
+  ok(/tela-caiu/.test(fonteTela) && /REABRIR_MAX/.test(fonteTela) && /ev\.source !== quadro\.contentWindow/.test(fonteTela), 'isolado: quando o noVNC avisa que caiu, a aba reabre com bilhete novo (só da janela do noVNC, com limite por minuto)');
 
   const passos = passosDoTutorial();
   ok(passos.length >= 4 && passos[0].alvo === null && passos.every((p) => p.titulo && p.corpo && p.porque), 'o tutorial: todo passo responde o que é, como funciona e por que está aqui');
@@ -129,11 +138,21 @@ async function livre() {
   return new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 }
 
-const visto = { cabecalhos: null, caminho: null };
+const visto = { cabecalhos: null, caminho: null, http: [] };
 const conexoesFalsas = new Set();
+let vncGrande = false; // o vnc.html falso passa a mandar sem parar, sem Content-Length
 const falso = http.createServer((req, res) => {
+  visto.http.push({ url: req.url, cabecalhos: req.headers });
+  if (vncGrande && req.url.startsWith('/vnc.html')) {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    const bloco = Buffer.alloc(256 * 1024, 'a');
+    const mandar = () => { while (!res.destroyed && res.write(bloco)); if (!res.destroyed) res.once('drain', mandar); };
+    res.on('error', () => {});
+    mandar();
+    return;
+  }
   res.writeHead(req.url === '/' ? 200 : (req.url.startsWith('/vnc.html') ? 200 : 404), { 'content-type': 'text/html' });
-  res.end(req.url.startsWith('/vnc.html') ? 'NOVNC-FALSO' : 'ok');
+  res.end(req.url.startsWith('/vnc.html') ? '<html><head><title>x</title></head><body>NOVNC-FALSO</body></html>' : 'ok');
 });
 falso.on('upgrade', (req, socket) => {
   visto.cabecalhos = req.headers;
@@ -286,11 +305,78 @@ try {
   r = await fetch(`${p.url}/api/tela`, { headers: { Authorization: `Bearer ${chave}` } });
   ok(r.status === 200, 'a chave de API LÊ o status (só não troca a senha)');
 
+  console.log('\nO substituto de armazenamento (painel em sandbox)');
+  {
+    const { SHIM } = require('./lib/tela-armazenamento.js');
+    const vm = require('node:vm');
+    const bloqueada = {};
+    for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(bloqueada, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+    bloqueada.console = console;
+    vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: bloqueada, console });
+    bloqueada.localStorage.setItem('a', 1);
+    ok(bloqueada.localStorage.getItem('a') === '1' && bloqueada.localStorage.getItem('b') === null && bloqueada.localStorage.length === 1 && bloqueada.localStorage.key(0) === 'a', 'sem armazenamento: localStorage vira memória');
+    bloqueada.localStorage.removeItem('a'); bloqueada.sessionStorage.setItem('x', 'y'); bloqueada.sessionStorage.clear();
+    ok(bloqueada.localStorage.length === 0 && bloqueada.sessionStorage.length === 0, 'removeItem e clear funcionam');
+    const normal = { localStorage: { getItem: () => null }, location: { hash: '' } };
+    vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normal, console });
+    ok(normal.localStorage.getItem.toString() === '() => null', 'com armazenamento normal: o script não troca nada');
+    // No sandbox o WebSocket do noVNC avisa o painel quando cai (o bilhete é de uso único: a aba reabre com bilhete novo)
+    {
+      const avisos = []; const ouvintes = [];
+      class WSFalso { constructor(url, prot) { this.url = url; this.prot = prot; } addEventListener(t, f) { ouvintes.push([t, f]); } }
+      WSFalso.OPEN = 1; WSFalso.CLOSED = 3;
+      const sand = { WebSocket: WSFalso, location: { hash: '', pathname: '/pv/t/tela/novnc/vnc.html', search: '?path=x' }, history: { replaceState() {} }, parent: { postMessage: (m, alvo) => avisos.push({ m, alvo }) } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(sand, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: sand, console });
+      const ws = new sand.WebSocket('wss://x/y?dgbilhete=b', ['binary']);
+      ok(ws instanceof WSFalso && ws.url === 'wss://x/y?dgbilhete=b' && ws.prot[0] === 'binary' && sand.WebSocket.OPEN === 1 && sand.WebSocket.CLOSED === 3, 'no sandbox o WebSocket embrulhado continua sendo um WebSocket (instanceof, url, protocolos, constantes)');
+      ouvintes.find(([t]) => t === 'close')[1]();
+      ok(avisos.length === 1 && avisos[0].m.tipo === 'tela-caiu' && avisos[0].m.dgclaw === 1 && Object.keys(avisos[0].m).length === 2, 'quando a conexão cai, avisa a janela de cima só com { dgclaw, tipo: tela-caiu }');
+      const normalWs = { WebSocket: WSFalso, location: { hash: '' }, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, parent: { postMessage: () => { throw new Error('não devia'); } } };
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: normalWs, console });
+      ok(normalWs.WebSocket === WSFalso, 'fora do sandbox o WebSocket não é trocado');
+    }
+    // O bilhete chega no fragmento: o vnc.html servido o lê, o tira da barra e o acrescenta ao PRIMEIRO WebSocket do websockify
+    {
+      const trocas = [];
+      class WSFalso2 { constructor(url, prot) { this.url = url; this.prot = prot; } addEventListener() {} }
+      const sand = { WebSocket: WSFalso2, location: { hash: '#dgbilhete=BIL_unico-1', pathname: '/pv/t/tela/novnc/vnc.html', search: '?path=pv%2Ft%2Ftela%2Fwebsockify&autoconnect=1' }, history: { replaceState: (a, b, url) => trocas.push(url) }, parent: { postMessage() {} } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(sand, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: sand, console });
+      ok(trocas.length === 1 && trocas[0] === '/pv/t/tela/novnc/vnc.html?path=pv%2Ft%2Ftela%2Fwebsockify&autoconnect=1', 'o fragmento com o bilhete sai da barra de endereço');
+      const outro = new sand.WebSocket('wss://x/pv/t/tela/websockify', ['binary']);
+      ok(outro.url === 'wss://x/pv/t/tela/websockify?dgbilhete=BIL_unico-1', 'o primeiro WebSocket do websockify leva o bilhete na query');
+      const seg = new sand.WebSocket('wss://x/pv/t/tela/websockify');
+      ok(seg.url === 'wss://x/pv/t/tela/websockify', 'o bilhete é de uso único: o segundo WebSocket não o leva');
+      // fragmento com lixo ou sem bilhete: nada é acrescentado
+      const lixo = { WebSocket: WSFalso2, location: { hash: '#dgbilhete=<x>', pathname: '/a', search: '' }, history: { replaceState() { throw new Error('não devia'); } }, parent: { postMessage() {} } };
+      for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(lixo, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true });
+      vm.runInNewContext(SHIM.replace(/window/g, 'W'), { W: lixo, console });
+      ok(new lixo.WebSocket('wss://x/tela/websockify').url === 'wss://x/tela/websockify', 'fragmento fora do formato do bilhete é ignorado');
+    }
+  }
+
   console.log('\nOs arquivos do noVNC por HTTP');
   r = await fetch(`${p.url}/tela/novnc/vnc.html?autoconnect=1`, { redirect: 'manual' });
   ok(r.status === 302, 'sem login: não entrega o noVNC (redireciona para o login)');
   r = await fetch(`${p.url}/tela/novnc/vnc.html?autoconnect=1`, { headers: { cookie } });
-  ok(r.status === 200 && (await r.text()) === 'NOVNC-FALSO', 'com login: o arquivo vem do noVNC falso');
+  const htmlNovnc = await r.text();
+  ok(r.status === 200 && htmlNovnc.includes('NOVNC-FALSO'), 'com login: o arquivo vem do noVNC falso');
+  ok(htmlNovnc.indexOf('<script>') > htmlNovnc.indexOf('<head>') && htmlNovnc.indexOf('<script>') < htmlNovnc.indexOf('<title>') && htmlNovnc.includes('sessionStorage'), 'o vnc.html leva o substituto de localStorage antes de tudo (painel em sandbox)');
+  visto.http.length = 0;
+  const FICHA_HTTP = 'ficha-do-endereco-so-de-teste.assinatura-so-de-teste';
+  r = await fetch(`${p.url}/tela/novnc/vnc.html?path=pv%2F${FICHA_HTTP}%2Ftela%2Fwebsockify&autoconnect=1`, { headers: { cookie, Referer: `${p.url}/pv/${FICHA_HTTP}/`, 'X-DGClaw-Base': `/pv/${FICHA_HTTP}` } });
+  ok(r.status === 200 && (await r.text()).includes('NOVNC-FALSO'), 'controle positivo: o vnc.html com a query do navegador abre normalmente');
+  await fetch(`${p.url}/tela/novnc/app/ui.js?v=${FICHA_HTTP}`, { headers: { cookie } });
+  ok(visto.http.length === 2 && visto.http[0].url === '/vnc.html' && visto.http[1].url === '/app/ui.js', `o noVNC buscou o vnc.html e o estático SEM query (viu: ${visto.http.map((h) => h.url).join(' e ')})`);
+  ok(visto.http.every((h) => Object.keys(h.cabecalhos).every((k) => ['accept', 'host', 'connection'].includes(k))) && !JSON.stringify(visto.http).includes(FICHA_HTTP), 'e só com accept e host (e o connection do próprio Node): sem cookie, Referer, X-DGClaw-Base nem a ficha do endereço');
+  vncGrande = true;
+  r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { cookie } });
+  const textoGrande = await r.text();
+  vncGrande = false;
+  ok(r.status === 502 && /grande demais/.test(textoGrande), 'vnc.html que passa de 2 MB sem Content-Length: 502 com motivo fixo, sem acumular a resposta');
+  r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { cookie } });
+  ok(r.status === 200 && (await r.text()).includes('NOVNC-FALSO'), 'controle positivo: depois do corte, a página pequena passa');
   r = await fetch(`${p.url}/tela/novnc/%2e%2e%2f%2e%2e%2fetc/passwd`, { headers: { cookie } });
   ok(r.status === 400, 'caminho com .. codificado: 400');
   r = await fetch(`${p.url}/tela/novnc/vnc.html`, { headers: { Authorization: `Bearer ${chave}` }, redirect: 'manual' });
@@ -320,6 +406,20 @@ try {
   ok(u.status === 101, 'cookie com Origin da mesma origem: 101');
   ok(visto.caminho === '/websockify', 'o websockify recebeu o caminho /websockify');
   ok(!visto.cabecalhos.cookie && !visto.cabecalhos.origin && !visto.cabecalhos['x-dgclaw-proxy'], 'e não recebeu cookie, Origin nem segredo');
+  u.socket.destroy();
+  // O noVNC pode ser um servidor à parte: ele recebe só o handshake. Nada de ficha do endereço, cookie, Referer, X-DGClaw-* nem query.
+  const FICHA_WS = 'ficha-do-endereco-so-de-teste.assinatura-so-de-teste';
+  const VALOR_API = 'valor-de-api-so-de-teste';
+  u = await upgrade(p, '/tela/websockify?dgbilhete=bilhete-so-de-teste&x=1', {
+    Cookie: cookie, Origin: p.url, Referer: `${p.url}/pv/${FICHA_WS}/tela/novnc/vnc.html`, 'X-DGClaw-Base': `/pv/${FICHA_WS}`, 'X-DGClaw-Qualquer': 'valor',
+    'X-DGClaw-Painel': VALOR_API, 'User-Agent': 'navegador-de-teste', 'Sec-WebSocket-Protocol': 'binary', 'Sec-WebSocket-Extensions': 'permessage-deflate', 'X-Forwarded-For': '203.0.113.9',
+  });
+  ok(u.status === 101, 'o upgrade com todos esses cabeçalhos passa');
+  const recebidos = Object.keys(visto.cabecalhos).sort();
+  ok(recebidos.every((k) => ['host', 'upgrade', 'connection', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol'].includes(k)), `o noVNC recebeu só cabeçalhos do handshake (recebeu: ${recebidos.join(', ')})`);
+  ok(visto.cabecalhos['sec-websocket-protocol'] === 'binary' && !!visto.cabecalhos['sec-websocket-key'] && visto.cabecalhos.upgrade === 'websocket', 'controle positivo: o handshake chegou completo (key, versão, protocolo binary)');
+  ok(visto.caminho === '/websockify', 'e o caminho é só /websockify, sem a query com o bilhete');
+  ok(!JSON.stringify(visto.cabecalhos).includes(FICHA_WS) && !JSON.stringify(visto.cabecalhos).includes(VALOR_API), 'nada do endereço nem da API chegou ao noVNC');
   const bytes = 'bytes-crus-\x00\x01\x02-do-vnc';
   ok((await eco(u.socket, bytes)).includes(bytes), 'os bytes vão e voltam em eco, pelo repasse');
   u.socket.destroy();

@@ -103,6 +103,21 @@ test('marca: ícone do app só vale PNG quadrado de pelo menos 192', () => {
   assert.equal(JSON.parse(m.manifest()).icons[0].sizes, '512x512');
 });
 
+test('marca: a fonte própria sai com CORS público (o painel isolado tem origem opaca); o logo não', async () => {
+  const dir = pasta({ logo: 'logo.png', fontes: { base: { familia: 'Inter Tight', arquivo: 'inter.woff2' } } },
+    { 'logo.png': pngFalso(64), 'inter.woff2': Buffer.from('wOF2....') });
+  const t = await subirWeb({ agentes: [{ slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a1' }], env: { DGCLAW_MARCA_DIR: dir } });
+  try {
+    const f = await t.c.get('/marca/fonte/base');
+    assert.equal(f.status, 200);
+    assert.equal(f.headers['access-control-allow-origin'], '*');
+    assert.equal(f.headers['access-control-allow-credentials'], undefined);
+    const logo = await t.c.get('/marca/logo');
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers['access-control-allow-origin'], undefined);
+  } finally { await t.fechar(); }
+});
+
 test('marca: rotas públicas do Web (sem sessão), logo SVG isolado, manifesto dinâmico e sem vazar caminho', async () => {
   const dir = pasta({
     nome: 'Acme Bot', titulo_login: 'Entre no Acme', logo: 'logo.svg', logo_tem_nome: false,

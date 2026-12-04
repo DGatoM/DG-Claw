@@ -625,17 +625,17 @@ test('HTTPS: sem ele (e fora de localhost) o cadastro explica o motivo; atrás d
     const d = pessoa(s);
     await d.login('dono', s.t.senha);
     // http puro num nome que não é localhost
-    const http1 = await d.get('/api/v1/cadeado/cadastro/opcoes', { headers: { Host: 'painel.exemplo.com' } });
+    const http1 = await d.get('/api/v1/cadeado/cadastro/opcoes', { origin: 'http://painel.exemplo.com', headers: { Host: 'painel.exemplo.com' } });
     assert.equal(http1.status, 400); assert.equal(http1.json.motivo, 'ambiente'); assert.match(http1.json.erro, /HTTPS/);
-    const est = await d.get('/api/v1/cadeado/estado', { headers: { Host: 'painel.exemplo.com' } });
+    const est = await d.get('/api/v1/cadeado/estado', { origin: 'http://painel.exemplo.com', headers: { Host: 'painel.exemplo.com' } });
     assert.equal(est.json.https, null); assert.match(est.json.ambiente_erro, /HTTPS/);
     // IP não serve de rpId
-    const ip = await d.get('/api/v1/cadeado/cadastro/opcoes', { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': '203.0.113.7' } });
+    const ip = await d.get('/api/v1/cadeado/cadastro/opcoes', { origin: 'https://203.0.113.7', headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': '203.0.113.7' } });
     assert.equal(ip.status, 400); assert.match(ip.json.erro, /IP/);
     // proxy local avisando https (como o Caddy faz)
     const cab = { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'painel.exemplo.com' };
     const origem = 'https://painel.exemplo.com';
-    const op = await d.pedir('GET', '/api/v1/cadeado/cadastro/opcoes', { headers: cab });
+    const op = await d.pedir('GET', '/api/v1/cadeado/cadastro/opcoes', { origin: origem, headers: cab });
     assert.equal(op.status, 200, op.texto); assert.equal(op.json.publicKey.rp.id, 'painel.exemplo.com'); assert.equal(op.json.publicKey.rp.name, 'DG Claw');
     assert.equal(op.json.publicKey.authenticatorSelection.userVerification, 'required');
     const ap = aparelhoFalso();
@@ -643,7 +643,7 @@ test('HTTPS: sem ele (e fora de localhost) o cadastro explica o motivo; atrás d
     assert.equal(r.status, 201, r.texto);
     assert.match([].concat(r.headers['set-cookie']).find((x) => x.startsWith('dgclaw_aparelho=')), /; Secure/);
     // a passkey é presa ao endereço: em outro endereço não há o que verificar
-    const outro = await d.get('/api/v1/cadeado/verificar/opcoes', { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'outro.exemplo.com' } });
+    const outro = await d.get('/api/v1/cadeado/verificar/opcoes', { origin: 'https://outro.exemplo.com', headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'outro.exemplo.com' } });
     assert.equal(outro.status, 404); assert.equal(outro.json.motivo, 'sem_passkey');
   });
 });
@@ -1055,6 +1055,44 @@ test('tela: o prazo vencido cobre a tela sem depender do servidor e só descobre
   travado = false;
   await janela.DGTrava.confere();
   assert.equal(raiz().hidden, true, 'descoberta só depois da confirmação do servidor');
+});
+
+test('tela: travar e destravar avisam a moldura do painel pelos eventos dgclaw:travou e dgclaw:destravou, uma vez por mudança', async () => {
+  const vm = require('node:vm');
+  const codigo = fs.readFileSync(path.join(PUBLICO_REAL, 'trava.js'), 'utf8');
+  let travado = false;
+  const avisos = [];
+  const elementos = {};
+  const el = (id) => elementos[id] || (elementos[id] = {
+    id, textContent: '', hidden: false, disabled: false, innerHTML: '', style: {}, classList: { add() {}, remove() {} },
+    addEventListener() {}, setAttribute() {}, querySelector: (sel) => el(sel), blur() {},
+  });
+  const document = {
+    readyState: 'complete', visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {} } }, activeElement: null,
+    head: { appendChild() {} }, body: { appendChild() {}, hasAttribute: () => false },
+    createElement: (tag) => el('novo-' + tag), addEventListener() {}, querySelectorAll: () => [],
+    dispatchEvent: (ev) => { avisos.push(ev.type); return true; },
+  };
+  const resposta = (status, corpo) => Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(corpo) });
+  const janela = {
+    document, console, URLSearchParams, Promise, TypeError, CustomEvent: class { constructor(tipo) { this.type = tipo; } },
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 }, location: { search: '', pathname: '/a/ana', host: 'x.com' },
+    addEventListener() {}, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url) => (url.endsWith('/estado') ? resposta(200, { ok: true, ativo: true, travado, resta_s: travado ? 0 : 60, trava_min: 1 }) : resposta(200, { ok: true })),
+  };
+  janela.window = janela;
+  vm.createContext(janela);
+  vm.runInContext(codigo, janela, { filename: 'trava.js' });
+  const vazio = () => new Promise((r) => setImmediate(r));
+  await vazio(); await vazio();
+  assert.deepEqual(avisos, [], 'destravada ao carregar: nenhum aviso');
+  travado = true;
+  await janela.DGTrava.confere();
+  await janela.DGTrava.confere();
+  assert.deepEqual(avisos, ['dgclaw:travou'], 'travou: um aviso só, mesmo conferindo de novo');
+  travado = false;
+  await janela.DGTrava.confere();
+  assert.deepEqual(avisos, ['dgclaw:travou', 'dgclaw:destravou'], 'o servidor confirmou o destravamento: aviso de destravou');
 });
 
 // ── saturação do estado ─────────────────────────────────────────────────────
@@ -1855,3 +1893,27 @@ for (const [nome, estraga] of [['ausente', (f) => fs.rmSync(f)], ['corrompido', 
     } finally { await t.fechar(); }
   });
 }
+
+test('painel isolado (/pv/): o token não fura o cadeado; trava junto com a sessão e volta quando ela destrava', async () => {
+  const s = await cenarioWs();
+  try {
+    const d = pessoa(s);
+    await d.login('dono', s.t.senha);
+    const ap = aparelhoFalso();
+    assert.equal((await d.cadastra(ap, 'iPhone')).status, 201);
+    const r = await d.post('/api/v1/agents/ana/painel-token');
+    assert.equal(r.status, 200, r.texto);
+    const token = r.json.token;
+    let api = r.json.api;
+    const sandbox = cliente(s.t.porta);
+    const pv = () => sandbox.pedir('GET', `/pv/${token}/api/x`, { semCookie: true, origin: 'null', headers: { 'X-DGClaw-Painel': api } });
+    assert.equal((await pv()).status, 200, 'destravada, o painel isolado responde');
+    s.relogio.t += 16 * MIN;
+    const travado = await pv();
+    assert.equal(travado.status, 423, `travada, o token não vale: ${travado.texto}`);
+    assert.equal((await d.destrava(ap)).status, 200);
+    // o segredo de API vive 5 min e a moldura o renova; o token do endereço é o mesmo
+    api = (await d.post('/api/v1/agents/ana/painel-token')).json.api;
+    assert.equal((await pv()).status, 200, 'destravada de novo, o mesmo token volta a valer');
+  } finally { await s.fechar(); }
+});

@@ -146,5 +146,35 @@
     }
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /**
+   * O rascunho que uma tela do Web deixa para a conversa (a faixa de atualização, "Instalar"): um item de sessionStorage da origem
+   * do Web, {slug, texto, criado}, de uso único, que vence em 2 minutos e só é consumido pela conversa do agente de `slug`.
+   * Só uma página da origem do Web escreve ali: o painel isolado tem origem opaca e não alcança esse armazenamento, e a conversa
+   * não lê texto da URL (o ?texto= é só retirado da barra). `armazem` é o sessionStorage (ou um igual).
+   * Devolve o texto (no máximo 2000 caracteres) ou null; se o item é de outra conversa ele fica onde está até vencer.
+   */
+  const CHAVE_RASCUNHO = 'dgclaw-rascunho-conversa';
+  const VENCE_RASCUNHO_MS = 2 * 60 * 1000;
+  const MAX_RASCUNHO = 2000;
+  function consomeRascunho(armazem, slug, agora) {
+    try {
+      const bruto = armazem.getItem(CHAVE_RASCUNHO);
+      if (bruto === null || bruto === undefined) return null;
+      let r = null;
+      try { r = JSON.parse(bruto); } catch (_) { r = null; }
+      const idade = r && typeof r.criado === 'number' ? agora - r.criado : NaN;
+      if (!r || typeof r !== 'object' || typeof r.slug !== 'string' || typeof r.texto !== 'string' || !(idade >= 0 && idade <= VENCE_RASCUNHO_MS)) {
+        armazem.removeItem(CHAVE_RASCUNHO);
+        return null;
+      }
+      if (r.slug !== slug) return null;
+      armazem.removeItem(CHAVE_RASCUNHO);
+      return r.texto ? r.texto.slice(0, MAX_RASCUNHO) : null;
+    } catch (e) {
+      console.warn('[conversa] não consegui ler o rascunho guardado pela tela anterior (' + e.message + '); o campo fica vazio.');
+      return null;
+    }
+  }
+
+  return { consomeRascunho, CHAVE_RASCUNHO, VENCE_RASCUNHO_MS, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

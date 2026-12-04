@@ -281,8 +281,16 @@ const tabLoaded = {};
 // Sob a plataforma (BASE = "/p/<slug>") a tela principal do agente é a conversa do chat
 // (/a/<slug>) e este painel são as "páginas" dele. Painel solto tem BASE vazio: nada muda.
 const NA_PLATAFORMA = !!BASE;
-const SLUG_PLATAFORMA = (BASE.match(/^\/p\/([^/]+)/) || [])[1] || '';
+// Dentro da moldura do Web (iframe sandbox, BASE = "/pv/<token>") o servidor diz o agente em DGCLAW_ISOLADO e o painel
+// não navega o topo: pede à moldura, por postMessage (casca-ponte.js).
+const ISOLADO = !!window.DGCLAW_ISOLADO;
+const SLUG_PLATAFORMA = ISOLADO ? String(window.DGCLAW_ISOLADO.slug || '') : ((BASE.match(/^\/p\/([^/]+)/) || [])[1] || '');
 const URL_CONVERSA = SLUG_PLATAFORMA ? `/a/${SLUG_PLATAFORMA}` : '/';
+// `destino` é o NOME de um destino da lista fechada da moldura ("conversa", "mesa"...); isolado, só ele sai daqui.
+function irParaPaginaDoWeb(url, destino) {
+  if (ISOLADO && window.DGCasca && window.DGCasca.ir) window.DGCasca.ir(destino);
+  else location.href = url;
+}
 const ABAS_VALIDAS = [...document.querySelectorAll('.tab[data-tab]')].map((t) => t.dataset.tab);
 
 // O retrato grande do menu antigo (.lado). Sob a plataforma a foto do agente é UMA só, a da casca
@@ -324,7 +332,7 @@ document.getElementById('tabs').addEventListener('click', (e) => {
 
   // Sob a plataforma a conversa é a tela principal do chat, não uma aba daqui.
   if (NA_PLATAFORMA && tab === 'conversa') {
-    location.href = URL_CONVERSA;
+    irParaPaginaDoWeb(URL_CONVERSA, 'conversa');
     return;
   }
 
@@ -649,8 +657,9 @@ async function loadPanel(tab, force) {
     case 'integracoes': await window.DGIntegracoes.carregar({ foto: APP_CONFIG.avatar }); break;
     case 'rotinas': await carregarRotinas(); break;
     case 'arquivos': await window.DGArquivos.carregar(); break;
-    // A aba Socorro (js/socorro.js, de outra frente) se carrega sozinha no clique da
-    // aba dela. Chamar daqui também carregaria duas vezes.
+    // A aba Socorro (js/socorro.js) se carrega no clique da aba dela; por link (#aba=socorro) é daqui.
+    // garantir() carrega só na primeira vez, então clique e link juntos não carregam duas vezes.
+    case 'socorro': await window.DGSocorro.garantir(); break;
     case 'cofre': await window.DGCofre.carregar(); break;
     // A Tela é aberta também por link (#aba=tela, o item do menu do agente na conversa), que não
     // passa pelo clique da aba; por isso quem carrega é o loadPanel, e o clique só atualiza.
@@ -1179,7 +1188,7 @@ async function loadReunioes(query) {
 
   try {
     const url = BASE + '/api/reunioes' + (query ? `?q=${encodeURIComponent(query)}` : '');
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: 'same-origin' });
     const data = await res.json();
     if (!data.items || data.items.length === 0) {
       listEl.innerHTML = '<div style="color:var(--text-dim);padding:20px">Nenhuma reunião encontrada.</div>';
@@ -1223,7 +1232,7 @@ async function openReuniaoDetail(id) {
   detailEl.innerHTML = dsCarregando({ rotulo: 'Carregando', tamanho: 'p' }) + ' Carregando...';
 
   try {
-    const res = await fetch(`${BASE}/api/reunioes/${id}`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/reunioes/${id}`, { credentials: 'same-origin' });
     const m = await res.json();
     if (!res.ok) throw new Error(m.error || 'erro');
     const dt = m.date ? new Date(m.date) : null;
@@ -1329,7 +1338,7 @@ async function openReuniaoDetail(id) {
 
       <div class="rt-panel" id="rt-audio">
         ${m.has_audio
-          ? `<audio controls src="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" style="width:100%"></audio>
+          ? `<audio controls ${ISOLADO ? 'data-dgclaw-fonte' : 'src'}="${BASE}/api/reunioes/${encodeURIComponent(m.id)}/audio.wav" style="width:100%"></audio>
              <div style="color:var(--text-dim);margin-top:8px">${(numeroSeguro(m.bytes_audio) / 1024 / 1024).toFixed(1)} MB</div>`
           : '(sem audio.raw)'}
       </div>
@@ -1471,10 +1480,12 @@ const RESULTADO_ROTINA = {
  * como criar a primeira.
  */
 // Editar uma rotina = pedir ao agente: ele mexe no agendador de verdade, e a tela não guarda
-// cópia nenhuma que possa discordar do systemd. O link abre a conversa com o pedido pronto.
-function linkEditarRotina(x) {
-  const texto = `Quero mudar a rotina "${x.nome}" (${x.quando || 'sem horário'}): `;
-  return `<div class="rotina-acoes"><a class="btn-editar-rotina" href="${URL_CONVERSA}?texto=${encodeURIComponent(texto)}"
+// cópia nenhuma que possa discordar do systemd. O link abre a conversa, e a pessoa descreve a mudança.
+function linkEditarRotina() {
+  // O texto não viaja mais pela URL (a conversa não lê ?texto=): o link só abre a conversa e a pessoa digita o pedido. Isolado, a
+  // moldura abre a conversa deste agente; fora do isolamento o link vai direto a ela.
+  const ligacao = ISOLADO ? 'href="#" data-dgclaw-ir="conversa"' : `href="${URL_CONVERSA}"`;
+  return `<div class="rotina-acoes"><a class="btn-editar-rotina" ${ligacao}
     style="display:inline-flex;align-items:center;min-height:36px;padding:0 14px;margin-top:8px;border-radius:9px;border:1px solid var(--borda, #ddd);text-decoration:none;font-weight:600">editar</a></div>`;
 }
 
@@ -1509,7 +1520,7 @@ function renderSuasRotinas(r, elId = 'home-rotinas', comDica = false) {
       ${x.recado ? `<div class="rotina-recado" title="O recado que ele recebe quando a rotina dispara.">“${ricoLinhaCurta(x.recado, 180)}”</div>`
                  : (x.descricao ? `<div class="rotina-desc">${ricoLinhaCurta(x.descricao, 140)}</div>` : '')}
       <div class="rotina-pe">${resultado} · ${escapeHtml(ultima)} · ${escapeHtml(proxima)}</div>
-      ${comDica && NA_PLATAFORMA ? linkEditarRotina(x) : ''}
+      ${comDica && NA_PLATAFORMA ? linkEditarRotina() : ''}
     </div>`;
   }).join('');
   for (const i of inconsistencias) {
@@ -2853,9 +2864,11 @@ function htmlSeletorPlataforma(agentes, slugAtual, fotoAtual) {
     const miolo = `${imagem}
       <span class="quem">${escapeHtml(rotulo)}<small>${escapeHtml(a.subtitulo || '')}</small></span>
       ${atual ? '<span class="aqui">aqui</span>' : ''}`;
-    return atual
-      ? `<span class="item">${miolo}</span>`
-      : `<a href="/a/${encodeURIComponent(a.id)}">${miolo}</a>`;
+    // Isolado, o painel não escolhe OUTRO agente (a moldura só abre a conversa do agente dela): os demais aparecem sem link,
+    // e a troca de agente fica no menu da própria moldura.
+    if (atual) return `<span class="item">${miolo}</span>`;
+    if (ISOLADO) return `<span class="item" style="opacity:.6" title="Troque de agente pelo menu do DG Claw, no topo da página.">${miolo}</span>`;
+    return `<a href="/a/${encodeURIComponent(a.id)}">${miolo}</a>`;
   }).join('');
 }
 
@@ -2913,6 +2926,8 @@ async function atualizarSeletorDeAgentes() {
   const troca = document.getElementById('troca');
   const lista = document.getElementById('lista-agentes');
   if (!troca || !lista) return;
+  // Isolado: a lista de agentes é da API do Web, que este painel não alcança. O seletor da casca (na moldura) já troca de agente.
+  if (ISOLADO) { troca.style.display = 'none'; return; }
 
   let agentes = [];
   let falha = '';
@@ -2920,7 +2935,7 @@ async function atualizarSeletorDeAgentes() {
     // Sob a plataforma a lista vem da rota do chat (mesma origem, cookie já vale), com a foto
     // de cada agente. Fora dela, da rota do próprio painel.
     const url = NA_PLATAFORMA ? '/api/v1/agents' : BASE + '/api/agents';
-    const r = await fetch(url, { credentials: 'include' });
+    const r = await fetch(url, { credentials: 'same-origin' });
     // A rota do chat devolve `agentes`; a do painel, `agents`.
     if (r.ok) { const d = await r.json(); agentes = (NA_PLATAFORMA ? d.agentes : d.agents) || []; }
     else if (NA_PLATAFORMA) falha = `A lista de agentes respondeu ${r.status}.`;

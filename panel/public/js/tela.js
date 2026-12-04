@@ -15,7 +15,10 @@
 
 (function () {
   const BASE = window.DGCLAW_BASE || '';
+  const ISOLADO = !!window.DGCLAW_ISOLADO;   // dentro da moldura do Web: o WebSocket usa bilhete de uso único
   const ESPERA_SONDA_MS = 8000;
+  const REABRIR_MAX = 4;                     // quedas da tela em 1 minuto antes de desistir de reabrir sozinho
+  const REABRIR_ESPERA_MS = 2000;
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -30,15 +33,24 @@
    *   "/agente/ana/painel/"       -> prefixo "/agente/ana/painel"
    *   "/p/ana/index.html"         -> igual a "/p/ana/"
    */
-  function contaDosCaminhos(pathname) {
+  function contaDosCaminhos(pathname, bilhete) {
     const prefixo = String(pathname || '/').replace(/\/index\.html$/, '').replace(/\/+$/, '');
     const websockify = `${prefixo}/tela/websockify`;
-    const params = `path=${encodeURIComponent(websockify.replace(/^\//, ''))}&autoconnect=1&resize=scale&reconnect=1&reconnect_delay=2000`;
+    // Isolado: o navegador não manda cabeçalho num WebSocket, então o bilhete de uso único (30 s) vai na query do websockify.
+    // Para a sonda (um WebSocket direto) isso basta. Para o noVNC o bilhete vai no FRAGMENTO da página (#dgbilhete=), que o navegador
+    // nunca manda em pedido HTTP: o GET do vnc.html não o leva a nenhum dos dois servidores nem a registro. O vnc.html servido
+    // (lib/tela-armazenamento.js) lê o fragmento, o apaga da barra e o acrescenta ao WebSocket do noVNC. Um bilhete vale uma
+    // conexão só, então o noVNC NÃO reconecta sozinho (reconnect=1 reusaria o bilhete gasto): quem reabre é a aba (aoCairTela).
+    const comBilhete = bilhete ? `${websockify}?dgbilhete=${encodeURIComponent(bilhete)}` : websockify;
+    const reconexao = bilhete ? '' : '&reconnect=1&reconnect_delay=2000';
+    const params = `path=${encodeURIComponent(websockify.replace(/^\//, ''))}&autoconnect=1&resize=scale${reconexao}`;
+    const fragmento = bilhete ? `#dgbilhete=${encodeURIComponent(bilhete)}` : '';
     return {
       prefixo,
       websockify,
+      websockifyComBilhete: comBilhete,
       path: websockify.replace(/^\//, ''),
-      novnc: `${prefixo}/tela/novnc/vnc.html?${params}`,
+      novnc: `${prefixo}/tela/novnc/vnc.html?${params}${fragmento}`,
     };
   }
 
@@ -302,31 +314,83 @@
     if (botao) botao.disabled = false;
   }
 
+  /** Isolado: pede ao Web um bilhete de uso único para um WebSocket da Tela (POST pela API, com a credencial da ponte). */
+  async function bilheteDaTela() {
+    const r = await chamar('/api/dgclaw/bilhete-tela', { method: 'POST' });
+    if (!r.ok || !r.corpo || typeof r.corpo.bilhete !== 'string') throw new Error(motivoDoErro(r));
+    return r.corpo.bilhete;
+  }
+
+  function falhouBilhete(e) {
+    limparSonda();
+    abrindo = false;
+    mostrarResultado(`<div class="app-erro"><strong>Não consegui pedir a permissão para abrir a tela.</strong>
+      <p>${esc(e.message)}</p><p>Recarregue a página e tente de novo; se repetir, avise quem instalou o DG Claw.</p></div>`);
+    const botao = document.getElementById('tela-abrir-btn');
+    if (botao) botao.disabled = false;
+  }
+
   // Testa o WebSocket ANTES de montar o iframe: o noVNC, quando falha, mostra uma tela preta
   // com um aviso pequeno, e a pessoa não saberia o que fazer. A sonda abre e fecha na hora.
-  function abrirTela() {
+  // Isolado: a sonda e o noVNC usam um bilhete cada (uso único).
+  async function abrirTela() {
     if (abrindo || precisaDefinirSenha(estado)) return;
     abrindo = true;
     limparSonda();
-    const c = contaDosCaminhos(window.location.pathname);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     mostrarResultado('<p class="tela-nota">Testando a ligação com a tela...</p>');
     const botao = document.getElementById('tela-abrir-btn');
     if (botao) botao.disabled = true;
+    let c;
     try {
-      sonda = new WebSocket(`${proto}//${window.location.host}${c.websockify}`);
+      c = contaDosCaminhos(window.location.pathname, ISOLADO ? await bilheteDaTela() : null);
+    } catch (e) {
+      falhouBilhete(e);
+      return;
+    }
+    try {
+      sonda = new WebSocket(`${proto}//${window.location.host}${c.websockifyComBilhete}`);
     } catch (e) {
       falhouConexao();
       return;
     }
     relogioSonda = setTimeout(falhouConexao, ESPERA_SONDA_MS);
-    sonda.onopen = () => {
+    sonda.onopen = async () => {
       limparSonda();
+      let url = c.novnc;
+      if (ISOLADO) {
+        try { url = contaDosCaminhos(window.location.pathname, await bilheteDaTela()).novnc; } catch (e) { falhouBilhete(e); return; }
+      }
       abrindo = false;
-      montarJanela(c.novnc);
+      montarJanela(url);
     };
     sonda.onerror = falhouConexao;
     sonda.onclose = falhouConexao;
+  }
+
+  // Isolado: o noVNC não reconecta sozinho (o bilhete é de uso único). O vnc.html servido avisa, por postMessage, que a
+  // conexão caiu (ver lib/tela-armazenamento.js), e a aba reabre com bilhete novo, no máximo REABRIR_MAX vezes por minuto.
+  let reaberturas = [];
+  function aoCairTela() {
+    const agora = Date.now();
+    reaberturas = reaberturas.filter((t) => agora - t < 60000);
+    if (reaberturas.length >= REABRIR_MAX) {
+      fecharTela();
+      mostrarResultado(`<div class="app-erro"><strong>A tela caiu ${REABRIR_MAX} vezes em um minuto.</strong>
+        <p>Parei de reconectar sozinho. Clique em "Abrir a tela" quando quiser tentar de novo; se continuar caindo, peça ao Admin para conferir o serviço da tela.</p></div>`);
+      reaberturas = [];
+      return;
+    }
+    reaberturas.push(agora);
+    setTimeout(() => { if (document.querySelector('#tela-janela iframe') && !abrindo) { fecharTela(); abrirTela(); } }, REABRIR_ESPERA_MS);
+  }
+  if (ISOLADO) {
+    window.addEventListener('message', (ev) => {
+      const quadro = document.querySelector('#tela-janela iframe');
+      if (!quadro || ev.source !== quadro.contentWindow) return;
+      const d = ev.data;
+      if (d && d.dgclaw === 1 && d.tipo === 'tela-caiu') aoCairTela();
+    });
   }
 
   function montarJanela(url) {

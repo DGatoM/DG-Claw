@@ -29,6 +29,18 @@ As respostas e os registros da sessão alimentam a conversa exibida no navegador
 O painel de cada agente, em `/p/<nome>/`, reúne configurações como assinatura, conexões,
 arquivos e memória. O chat fica em `/a/<nome>`. O Admin tem a conversa `/a/admin`.
 
+### Origem isolada do painel
+
+O painel é um processo dentro do container do agente, e o navegador nunca o recebe na origem do Web.
+Abrir `/p/<nome>/...` devolve uma moldura (`web/public/painel.html` e `painel-moldura.js`): o Web monta o
+cabeçalho e o menu e põe o painel num iframe com `sandbox`, sem `allow-same-origin`. O iframe carrega
+`/pv/<token>/...`, e o Web troca o token pela sessão, reescreve o caminho para `/p/<nome>/...` e repassa ao painel
+pelo mesmo proxy de sempre, com o cabeçalho `X-DGClaw-Base: /pv/<token>` para o painel gerar os endereços
+certos. O token da URL abre só páginas e arquivos estáticos; a API pede também uma credencial de 5 minutos no cabeçalho
+`X-DGClaw-Painel`, que a moldura renova e a ponte acrescenta a cada `fetch`, e as operações do servidor (cofre, provedor, reinício do agente e os reinícios da aba Saúde) pedem a confirmação do dono: um diálogo da moldura que mostra a chave, se há reinício, o modo e o provedor, e um bilhete de 60 segundos amarrado a esses efeitos, que o Web compara com o pedido real (de esquema fechado por operação) antes de qualquer efeito, encaminhando ao painel só a representação canônica. A moldura prova que o painel aberto é o mesmo com o token da abertura, e o canal da credencial só abre para o documento que devolve o número aleatório posto no endereço (sempre a página inicial do painel, nunca o caminho do link), junto com a porta de um `MessageChannel` criado pela ponte (a moldura responde só por essa porta, e todo envio leva `dgclaw: 1`). A credencial de API e o bilhete trafegam entre a moldura e a ponte por essa porta, fechada se o iframe navegar para outra página ou se o cadeado travar (a moldura descarrega o iframe e o reabre ao destravar). Dentro do iframe o painel não carrega a casca do Web: `panel/public/js/casca-ponte.js` repassa à moldura,
+por `postMessage`, só a aba ativa, o título, os itens extras do menu e os pedidos de navegação (`ir`, de uma lista fechada de destinos). O desenho e os limites estão em
+[SEGURANCA.md](SEGURANCA.md#origem-isolada-dos-painéis).
+
 ## Admin e agentes de trabalho
 
 O Admin é uma sessão normal de Claude Code ou Codex com permissão de administrador da VPS.

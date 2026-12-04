@@ -35,7 +35,10 @@ const http = require('http');
 const net = require('net');
 const rateLimit = require('express-rate-limit');
 const { validarSenha, gravarRfbauth } = require('./tela-senha');
+const { injetar } = require('./tela-armazenamento');
 
+// Teto do vnc.html lido em memória para receber o substituto de localStorage (a página real tem poucas dezenas de KB).
+const TETO_VNC_HTML = 2 * 1024 * 1024;
 const PADRAO_NOVNC = '127.0.0.1:6080';
 const PADRAO_SENHA = '/home/agente/.dgclaw/tela/vnc.senha';
 const PADRAO_CDP = '127.0.0.1:9222';
@@ -264,10 +267,40 @@ function registrar(router, o) {
     if (decodificado.split(/[\\/]/).includes('..') || decodificado.includes('\0')) {
       return res.status(400).type('text/plain; charset=utf-8').send('Caminho inválido para a tela.');
     }
+    // O noVNC (que pode ser um servidor à parte) recebe o arquivo SEM a query: o navegador põe nela o caminho do WebSocket, que no
+    // painel isolado leva o token do endereço, e o noVNC não precisa dela para servir um arquivo estático.
     const preq = http.request({
-      host: novnc.host, port: novnc.port, path: bruto, method: 'GET', timeout: 10000,
+      host: novnc.host, port: novnc.port, path: bruto.split('?')[0], method: 'GET', timeout: 10000,
       headers: { accept: req.headers.accept || '*/*', host: `${novnc.host}:${novnc.port}` },
     }, (pres) => {
+      // O vnc.html ganha o substituto de localStorage (o painel roda em sandbox sem allow-same-origin).
+      if (decodificado === '/vnc.html' && pres.statusCode === 200) {
+        const partes = [];
+        let lidos = 0;
+        let estourou = false;
+        pres.on('data', (c) => {
+          lidos += c.length;
+          if (lidos > TETO_VNC_HTML) {
+            // Servidor defeituoso ou adulterado que não para de mandar: corta aqui, com ou sem Content-Length.
+            estourou = true;
+            pres.destroy();
+            log(`[painel] Tela: o ${decodificado} de ${novnc.host}:${novnc.port} passou de ${TETO_VNC_HTML / 1048576} MB; recusei (502).`);
+            if (!res.headersSent) res.status(502).type('text/plain; charset=utf-8').send('A página da tela veio grande demais e foi recusada. Peça a quem instalou para conferir o serviço da tela.');
+            return;
+          }
+          partes.push(c);
+        });
+        pres.on('end', () => {
+          if (estourou) return;
+          const corpo = Buffer.from(injetar(Buffer.concat(partes).toString('utf8')), 'utf8');
+          const hh = { 'content-type': pres.headers['content-type'] || 'text/html', 'content-length': corpo.length };
+          if (pres.headers['cache-control']) hh['cache-control'] = pres.headers['cache-control'];
+          res.writeHead(200, hh);
+          res.end(corpo);
+        });
+        pres.on('error', () => { if (!estourou) res.destroy(); });
+        return;
+      }
       const h = {};
       for (const k of ['content-type', 'content-length', 'cache-control', 'etag', 'last-modified']) {
         if (pres.headers[k]) h[k] = pres.headers[k];
@@ -319,12 +352,13 @@ function registrar(router, o) {
       return recusar(socket, 503, 'A tela não está configurada neste painel. Peça a quem instalou para conferir DGCLAW_TELA_NOVNC.');
     }
 
-    const SEM_REPASSE = new Set(['host', 'cookie', 'authorization', 'origin', 'x-dgclaw-proxy', 'x-dgclaw-usuario',
-      'sec-websocket-extensions', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto']);
+    // Só o que o handshake do WebSocket precisa vai ao noVNC (que pode ser um servidor à parte): nenhum cookie, Referer, token,
+    // X-DGClaw-Base nem outro X-DGClaw-*, e nada da query do pedido. A extensão de compressão fica de fora (o repasse é de bytes crus).
+    const DO_HANDSHAKE = new Set(['upgrade', 'connection', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']);
     let pedido = `GET /websockify HTTP/1.1\r\nHost: ${novnc.host}:${novnc.port}\r\n`;
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const nome = req.rawHeaders[i];
-      if (SEM_REPASSE.has(nome.toLowerCase())) continue;
+      if (!DO_HANDSHAKE.has(nome.toLowerCase())) continue;
       pedido += `${nome}: ${String(req.rawHeaders[i + 1]).replace(/[\r\n]/g, ' ')}\r\n`;
     }
     pedido += '\r\n';

@@ -167,7 +167,7 @@
     return e;
   }
   function iconeSvg(nome, atributos, pai) {
-    const el = s('use', Object.assign({ href: '/ds/icones.svg#i-' + iconeSeguro(nome) }, atributos || {}), pai);
+    const el = s('use', Object.assign({ href: (window.DS_SPRITE != null ? window.DS_SPRITE : '/ds/icones.svg') + '#i-' + iconeSeguro(nome) }, atributos || {}), pai);
     return el;
   }
   const el$ = (id) => document.getElementById(id);

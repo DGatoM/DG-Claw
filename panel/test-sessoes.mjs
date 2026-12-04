@@ -312,6 +312,38 @@ try {
     ok(get.status === 200, 'GET sem Origin continua passando');
   }
 
+  console.log('\n8c. Segredo do proxy com Origin null (painel isolado) passa; sem o segredo continua 403');
+  {
+    const SEGREDO_PROXY = 'segredo-do-proxy-so-para-teste-8c-12345';
+    const q = await subirPainel({
+      DGCLAW_PANEL_SESSOES_URL: URL_ORIGEM, DGCLAW_PANEL_SESSOES_KEY: CHAVE, DGCLAW_PANEL_PROXY_SECRET: SEGREDO_PROXY,
+    });
+    servidores.push(q);
+    const antes = chamadas.length;
+    const url = `http://127.0.0.1:${q.porta}/api/sessoes/c1/recado`;
+    const corpo = '{"texto":"x","quando":"agora"}';
+    const envia = (h) => fetch(url, { method: 'POST', body: corpo, headers: { 'Content-Type': 'application/json', ...h } });
+    const comSegredo = await ler(await envia({ Origin: 'null', 'X-DGClaw-Proxy': SEGREDO_PROXY }));
+    ok(comSegredo.status === 200, 'escrita com o segredo do proxy e Origin null: 2xx');
+    ok(chamadas.length === antes + 1, 'e chegou ao DG Telegram falso');
+    const segredoErrado = await ler(await envia({ Origin: 'null', 'X-DGClaw-Proxy': 'outro-segredo-qualquer-123456' }));
+    ok(segredoErrado.status === 401, 'segredo errado com Origin null, sem cookie: 401');
+    const semNada = await ler(await envia({ Origin: 'null' }));
+    ok(semNada.status === 401, 'Origin null sem segredo e sem cookie: 401');
+    const semSegredo = await ler(await envia({ Origin: 'null', Cookie: q.cookie }));
+    ok(semSegredo.status === 403 && /^Este pedido veio de outro site, e não da tela do painel/.test(semSegredo.json.error || semSegredo.json.erro || ''),
+      'cookie com Origin null, sem o segredo: 403 da checagem de origem do painel');
+    const segredoErradoComCookie = await ler(await envia({ Origin: 'null', Cookie: q.cookie, 'X-DGClaw-Proxy': 'outro-segredo-qualquer-123456' }));
+    ok(segredoErradoComCookie.status === 403 && /^Este pedido veio de outro site, e não da tela do painel/.test(segredoErradoComCookie.json.error || segredoErradoComCookie.json.erro || ''),
+      'cookie com segredo errado e Origin null: 403 da checagem de origem do painel');
+    const semOrigin = await ler(await envia({ Cookie: q.cookie }));
+    ok(semOrigin.status === 403 && /Origin ausente ou de outro site/.test(semOrigin.json.erro || ''),
+      'cookie sem Origin: 403 da checagem de origem da própria aba Sessões');
+    ok(chamadas.length === antes + 1, 'nenhuma dessas recusadas chegou ao DG Telegram');
+    const daTela = await ler(await envia({ Origin: `http://127.0.0.1:${q.porta}`, Cookie: q.cookie }));
+    ok(daTela.status === 200 && chamadas.length === antes + 2, 'controle: o mesmo pedido com o cookie e a Origin da própria tela passa');
+  }
+
   console.log('\n9. A chave nunca aparece');
   {
     const eco = await ler(await p.pedir('/api/sessoes/c1/ecoa'));
