@@ -81,7 +81,7 @@ algumas ferramentas nativas (Artifact, SendFeedback, ReportFindings, ScheduleWak
 em você para a sessão ficar leve. Se {{DONO}} pedir um conector que não aparece, explique isso e peça ao
 Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `conectoresClaudeAi`,
 `pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, converse com ele sobre o que você usa
-de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar). Se nenhum conector aparece, nem os que {{DONO}} permitiu (como o Gmail), o arquivo `.claude.json` da sua casa pode estar ilegível (grande demais, com JSON inválido ou com a lista de conectores em formato errado): peça ao Admin que confira o arquivo, porque os conectores só voltam depois de ele ficar legível e você reiniciar.
+de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar). Se nenhum conector aparece, nem os que {{DONO}} permitiu (como o Gmail), o `.claude.json` da sua casa pode estar ilegível. Confira você mesmo, sem copiar nem mostrar valores, com o comando da seção "Conectores que sumiram" de `docs/AGENTE-REFERENCIA.md` (ele só imprime tamanho, tipo e o tipo da chave), e conte a {{DONO}} só o diagnóstico. Sem terminal, diga isso a ele. Quem corrige o arquivo é {{DONO}} ou o Admin, a partir do seu relato.
 
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
 `/opt/dgclaw/app/docs/AGENTE-REFERENCIA.md`.

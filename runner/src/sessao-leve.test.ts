@@ -178,6 +178,14 @@ test(".claude.json grande, que não é arquivo comum, com JSON inválido ou com 
     fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: segredo }));
     confere(/\(claudeAiMcpEverConnected não é uma lista\)/);
     assert.ok(!lerTexto(amb.logDoRunner).includes(segredo), "o valor de tipo errado não vai para o log");
+    fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: [null] }));
+    confere(/\(claudeAiMcpEverConnected tem um item que não é texto, o primeiro no índice 0;/);
+    fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: ["claude.ai Gmail", 3] }));
+    confere(/\(claudeAiMcpEverConnected tem um item que não é texto, o primeiro no índice 1;/);
+    fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: ["claude.ai Gmail", "claude.ai Outro"] }));
+    const ok = settingsCom({ conectoresClaudeAi: ["Gmail"] }); // controle positivo: só textos, lê normalmente
+    assert.equal(ok.disableClaudeAiConnectors, undefined);
+    assert.deepEqual(ok.deniedMcpServers, [{ serverName: "claude.ai Outro" }]);
     fs.writeFileSync(arquivoClaudeJson, "[1,2]");
     confere(/\(o conteúdo não é um objeto JSON\)/);
     fs.rmSync(arquivoClaudeJson);

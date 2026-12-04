@@ -497,22 +497,46 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
         self.assertNotIn('"', vistos[0])
         self.assertNotIn("\n", vistos[0])
 
-    def test_caminho_nao_simples_nunca_vai_para_o_comando_de_host(self):
+    def test_comando_de_host_com_caminho_nao_simples_so_sem_marcador(self):
         from auto_compact import poke
+        caminho = "/tmp/pasta com espaco/p.md"
+        # sem marcador: o recado vai pelo stdin e o comando e chamado
         with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
-             mock.patch.object(poke, "notify_owner") as aviso, \
-             mock.patch.object(poke, "rodar_comando_de_host") as host, \
-             mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": "enviar {file}"}):
-            rc = poke.send_resume_poke("teste", "bunker", "/tmp/pasta com espaco/p.md", False)
-        self.assertEqual(rc, 5)
-        host.assert_not_called()
-        self.assertNotIn("pasta com espaco", str(aviso.call_args))
+             mock.patch.object(poke, "notify_owner"), \
+             mock.patch.object(poke, "rodar_comando_de_host", return_value=0) as host, \
+             mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": "cat >> /tmp/entrada"}):
+            self.assertEqual(poke.send_resume_poke("teste", "bunker", caminho, False), 0)
+        host.assert_called_once()
+        self.assertIn(caminho, host.call_args.args[1])
+        # com qualquer marcador: zero chamadas, motivo no log e aviso sem o caminho
+        for marcador in ("enviar {file}", 'enviar "{text}"', "enviar {text_json}"):
+            with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log") as lg, \
+                 mock.patch.object(poke, "notify_owner") as aviso, \
+                 mock.patch.object(poke, "rodar_comando_de_host") as host, \
+                 mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": marcador}):
+                rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+            self.assertEqual(rc, 5, marcador)
+            host.assert_not_called()
+            self.assertIn("entram no shell sem escape", _texto_do_log(lg))
+            self.assertNotIn("pasta com espaco", str(aviso.call_args) + _texto_do_log(lg))
+        # controle positivo: caminho simples com marcador ainda usa o comando
         with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
              mock.patch.object(poke, "notify_owner"), \
              mock.patch.object(poke, "rodar_comando_de_host", return_value=0) as host, \
              mock.patch.dict(os.environ, {"DGCLAW_RESUME_POKE_CMD": "enviar {file}"}):
             self.assertEqual(poke.send_resume_poke("teste", "bunker", "/tmp/simples/p.md", False), 0)
-        host.assert_called_once()   # controle positivo: caminho simples ainda usa o comando de host
+        host.assert_called_once()
+
+    def test_comando_de_host_sem_marcador_recebe_o_recado_no_stdin_de_verdade(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t:
+            saida = Path(t) / "stdin.txt"
+            amb = {"DGCLAW_RESUME_POKE_CMD": f"cat > {saida}"}
+            with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
+                 mock.patch.object(poke, "notify_owner"), mock.patch.dict(os.environ, amb):
+                rc = poke.send_resume_poke("teste", "bunker", f"{t}/pasta com espaco/p.md", False)
+            self.assertEqual(rc, 0)
+            self.assertIn("o arquivo de caminho: " + t + "/pasta com espaco/p.md . Execute o que ele pede", saida.read_text())
 
     def test_caminho_com_caractere_de_shell_ou_nao_imprimivel_recusa_com_motivo(self):
         from auto_compact import poke

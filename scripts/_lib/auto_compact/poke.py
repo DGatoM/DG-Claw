@@ -40,6 +40,8 @@ def caminho_do_poke_entregavel(workspace: Path, slug: str, stamp: str = "0000000
     return caminho_entregavel(resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt")
 
 
+MARCADORES_DO_COMANDO = ("{file}", "{text}", "{text_json}")
+
 MOTIVO_CAMINHO = ("o caminho do arquivo do poke tem caractere que poderia virar comando de shell (crase, $, aspas, \\, < > | ; &) "
                   "ou nao imprimivel; mude DGCLAW_LOGS_DIR para um caminho sem esses caracteres (o caminho nao e impresso aqui)")
 
@@ -234,8 +236,14 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     # Se DGCLAW_INJECT_CMD estiver configurada, o inject_text acima JA usou o transporte do
     # host: a env abaixo e so pra quem quer um caminho DIFERENTE pro poke (raro).
     cmd = env("DGCLAW_RESUME_POKE_CMD")
-    # {file} entra no comando de shell tal como esta: caminho nao simples nunca vai para ele.
-    if cmd and simples and rodar_comando_de_host(cmd, texto, path, dry_run,
+    # rodar_comando_de_host troca {file}, {text} e {text_json} no texto do comando antes de passar ao bash. Com caminho nao
+    # simples o recado carrega o caminho, entao so serve um comando sem nenhum marcador (o recado chega pelo stdin).
+    if cmd and not simples and any(m in cmd for m in MARCADORES_DO_COMANDO):
+        log("DGCLAW_RESUME_POKE_CMD nao foi usado: o caminho do poke tem espaco ou acento e o comando usa {file}, {text} ou "
+            "{text_json}, que entram no shell sem escape; use um comando sem esses marcadores (le o recado do stdin) ou um "
+            "DGCLAW_LOGS_DIR de caminho simples")
+        cmd = None
+    if cmd and rodar_comando_de_host(cmd, texto, path, dry_run,
                                      "DGCLAW_RESUME_POKE_CMD") == 0:
         return 0
     if not dry_run:

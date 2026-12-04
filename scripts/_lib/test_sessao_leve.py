@@ -451,5 +451,49 @@ class AclEBytesDaGravacao(EnsaioRecusaComoAGravacao):
         self.assertNotIn(b"\\u00e3", dados)
 
 
+class ComandoDeDiagnosticoDoClaudeJson(unittest.TestCase):
+    """O comando que o agente roda (docs/AGENTE-REFERENCIA.md, "Conectores que sumiram") so imprime tamanho, tipo e tipo da chave."""
+    SEGREDO = "sk-fake-SEGREDO123"
+
+    @classmethod
+    def setUpClass(cls):
+        import re
+        doc = open(os.path.join(AQUI, "..", "..", "docs", "AGENTE-REFERENCIA.md"), encoding="utf-8").read()
+        secao = doc.split("## Conectores que sumiram", 1)[1].split("\n## ", 1)[0]
+        cls.comando = re.search(r"```bash\n(.*?)\n```", secao, re.S).group(1)
+
+    def rodar(self, conteudo=None, como_pasta=False):
+        import subprocess
+        home = tempfile.mkdtemp()
+        alvo = os.path.join(home, ".claude.json")
+        if como_pasta:
+            os.mkdir(alvo)
+        elif conteudo is not None:
+            with open(alvo, "wb") as f:
+                f.write(conteudo)
+        r = subprocess.run(["bash", "-c", self.comando], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "HOME": home})
+        self.assertNotIn("SEGREDO", r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def test_lista_boa_mostra_tipo_tamanho_e_chave(self):
+        saida = self.rodar(b'{"claudeAiMcpEverConnected": ["claude.ai Gmail"]}')
+        self.assertIn("arquivo comum", saida)
+        self.assertIn("claudeAiMcpEverConnected: list", saida)
+        self.assertIn("nenhum", saida)
+
+    def test_chave_ausente_e_tipo_errado_e_item_que_nao_e_texto(self):
+        self.assertIn("claudeAiMcpEverConnected: (ausente)", self.rodar(b"{}"))
+        self.assertIn("claudeAiMcpEverConnected: str", self.rodar(b'{"claudeAiMcpEverConnected": "%s"}' % self.SEGREDO.encode()))
+        self.assertIn("indices: [1]", self.rodar(b'{"claudeAiMcpEverConnected": ["a", 3]}'))
+
+    def test_json_invalido_raiz_errada_grande_e_nao_comum_sem_mostrar_conteudo(self):
+        self.assertIn("json: invalido", self.rodar(b'{"x": %s' % self.SEGREDO.encode()))
+        self.assertIn("raiz nao e um objeto", self.rodar(b'["%s"]' % self.SEGREDO.encode()))
+        self.assertIn("2097152", self.rodar(b'{"x": "' + b"a" * 2097200 + b'"}'))
+        self.assertIn("NAO e arquivo comum", self.rodar(como_pasta=True))
+        self.assertIn("nao consegui ver", self.rodar(None))
+
+
 if __name__ == "__main__":
     unittest.main()

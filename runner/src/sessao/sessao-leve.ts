@@ -143,7 +143,9 @@ function conectoresConhecidos(
     return { lista: null, falhou: false };
   }
   if (!Array.isArray(lista)) return falhaDeLeitura(area, arquivo, "claudeAiMcpEverConnected não é uma lista");
-  return { lista: lista.filter((x): x is string => typeof x === "string"), falhou: false };
+  const ruim = lista.findIndex((x) => typeof x !== "string");
+  if (ruim >= 0) return falhaDeLeitura(area, arquivo, `claudeAiMcpEverConnected tem um item que não é texto, o primeiro no índice ${ruim}; o valor não vai para o log`);
+  return { lista: lista as string[], falhou: false };
 }
 
 /** Falha real de leitura: sem saber quais conectores existem, a sessão sobe sem nenhum (nem os permitidos). */
