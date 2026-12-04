@@ -1075,6 +1075,12 @@ test('ponto 16: operação de host por /pv/ (cofre, provedor, login, reinício) 
       assert.equal(r.json.caminho, OPS.normaliza(resto));
       assert.match(r.json.erro, /confirmação/);
     }
+    // método que não é operação conhecida num caminho de host: recusado antes do diálogo e de qualquer efeito
+    for (const [metodo, resto] of [['DELETE', '/api/provedor/login/codigo'], ['PUT', '/api/provedor/login'], ['PATCH', '/api/saude/reiniciar'], ['DELETE', '/api/cofre/aplicar']]) {
+      const r = await sem(metodo, resto);
+      assert.equal(r.status, 405, `${metodo} ${resto}: ${r.texto}`);
+      assert.equal(r.json.codigo, 'operacao_desconhecida');
+    }
     assert.equal(m.painel.visto.length, 0, 'sem confirmação nada chega ao painel');
     assert.equal(m.runner.visto.length, 0);
     assert.equal(lerCofre(m), '');

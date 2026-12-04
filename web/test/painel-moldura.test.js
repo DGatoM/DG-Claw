@@ -130,6 +130,12 @@ test('ponto 3 (r6): iniciar e cancelar o login têm frases próprias, e o cancel
   const OPS = require('../public/painel-operacoes');
   assert.equal(OPS.classificar('POST', '/api/provedor/login'), 'provedor-login');
   assert.equal(OPS.classificar('DELETE', '/api/provedor/login'), 'provedor-login-cancelar');
+  assert.equal(OPS.classificar('DELETE', '/api/provedor/login/codigo'), null, 'DELETE no código não vira "enviar código"');
+  assert.equal(OPS.naoPrevista('DELETE', '/api/provedor/login/codigo'), true);
+  assert.equal(OPS.naoPrevista('PUT', '/api/provedor/login'), true);
+  assert.equal(OPS.naoPrevista('POST', '/api/provedor/login/codigo'), false);
+  assert.equal(OPS.naoPrevista('GET', '/api/provedor/login/codigo'), false);
+  assert.equal(OPS.naoPrevista('POST', '/api/sessoes'), false);
   const ini = M.textoDaConfirmacao('Ana', 'provedor-login', 'POST', '/api/provedor/login');
   const can = M.textoDaConfirmacao('Ana', 'provedor-login-cancelar', 'DELETE', '/api/provedor/login');
   assert.match(ini.frase, /quer iniciar o login da conta de IA do agente/);

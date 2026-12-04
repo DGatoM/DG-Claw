@@ -69,10 +69,19 @@
     if (c === '/api/cofre/aplicar') return m === 'POST' ? 'cofre-aplicar' : null;
     if (c === '/api/cofre') return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
     if (c.startsWith('/api/cofre/')) return m === 'DELETE' ? 'cofre-revogar' : 'cofre-guardar';
-    if (c === '/api/provedor/login/codigo') return 'provedor-codigo';
-    if (c === '/api/provedor/login') return m === 'DELETE' ? 'provedor-login-cancelar' : 'provedor-login';
+    if (c === '/api/provedor/login/codigo') return m === 'POST' ? 'provedor-codigo' : null;
+    if (c === '/api/provedor/login') return m === 'DELETE' ? 'provedor-login-cancelar' : m === 'POST' ? 'provedor-login' : null;
     if (c === '/api/provedor' || c.startsWith('/api/provedor/')) return 'provedor-trocar';
     return null;
+  }
+
+  /** Escrita num caminho de operação de host (cofre, provedor, reinício) com método que não é nenhuma operação conhecida: o Web
+   *  recusa antes do diálogo, da fila e de qualquer efeito (um DELETE no código do login não pode virar cancelamento). */
+  function naoPrevista(metodo, caminho) {
+    const m = String(metodo || '').toUpperCase();
+    if (!ESCRITA.has(m) || classificar(m, caminho)) return false;
+    const c = normaliza(caminho);
+    return c === '/api/cofre' || c.startsWith('/api/cofre/') || c === '/api/provedor' || c.startsWith('/api/provedor/') || c === '/api/saude/reiniciar';
   }
 
   const temEsquema = (operacao) => Object.prototype.hasOwnProperty.call(ESQUEMAS, operacao);
@@ -229,5 +238,5 @@
     return linhas;
   }
 
-  return { OPERACOES, ESQUEMAS, classificar, normaliza, validaEfeitos, canonico, extrair, descreveEfeitos, RX_JSON_UTF8 };
+  return { OPERACOES, ESQUEMAS, classificar, naoPrevista, normaliza, validaEfeitos, canonico, extrair, descreveEfeitos, RX_JSON_UTF8 };
 });

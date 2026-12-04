@@ -1886,6 +1886,9 @@ function criarServidor(opcoes) {
         }
         // Operação de host feita pelo Web em nome do painel (cofre, provedor, reinício): o dono confirma na moldura, e o
         // bilhete de 60 s (uso único, amarrado a agente, instância, sessão, método, caminho e efeitos) vem no X-DGClaw-Confirmacao.
+        if (OPS_PAINEL.naoPrevista(m, pp[2])) {
+          return H.erroJson(res, 405, 'Este método não é uma operação do painel neste caminho (cofre, provedor ou reinício). Nada foi feito.', { codigo: 'operacao_desconhecida', metodo: m });
+        }
         const op = OPS_PAINEL.classificar(m, pp[2]);
         if (op) {
           const caminhoNorm = OPS_PAINEL.normaliza(pp[2]);
