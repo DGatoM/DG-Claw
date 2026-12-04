@@ -109,13 +109,13 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 
 **O que é.** A tela `/equipe` (menu ☰, grupo **Segurança**, item **Equipe**) lista as pessoas da empresa. Cada pessoa tem o próprio agente, com login próprio (como colaboradora) e o motor do plano dela, Claude ou ChatGPT (Codex). Cada função (atendimento, comercial, financeiro, administrativo, gestão, marketing, outro) pede integrações diferentes, e a tela mostra, pessoa por pessoa, o estado do agente, as integrações com uma palavra (Conectada, Atenção, Com defeito, Sem uso recente, Falta conectar) e o que ainda falta para ela trabalhar.
 
-**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Depois, na linha da pessoa, toque em **Pedir ao Admin**: a conversa do Admin abre com o pedido já escrito e você só envia. O Admin cria o agente, convida a pessoa e ajuda a conectar cada integração com o guia dela. A tela não executa comando no servidor.
+**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Depois, na linha da pessoa, toque em **Pedir ao Admin**: a conversa do Admin abre com um pedido curto, que traz só o código da pessoa e o comando `dgclaw pessoa convidar`, e você só envia. O Admin cria o agente, convida a pessoa e ajuda a conectar cada integração. O convite sai por e-mail; sem e-mail configurado, a senha temporária aparece uma vez na tela Equipe, no botão **Ver convite**, só para você e nunca no chat. A tela não executa comando no servidor.
 
 **Funções.** O botão **Editar funções** muda os nomes e as integrações de cada função e cria funções novas. A cópia fica só na sua instalação e sobrevive às atualizações; a lista de fábrica nunca é alterada.
 
 **Desligar.** Tira o login da pessoa na hora e guarda a data. O agente dela continua existindo (memória e arquivos); para apagá-lo, peça ao Admin `dgclaw agente remover <agente>`.
 
-**Pelo Admin.** `dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]` faz tudo de uma vez (agente, convite, registro na Equipe, teste de resposta quando o comando existir, convite e lista de integrações). Também há `dgclaw pessoa listar [--todas] [--json]` e `dgclaw pessoa desligar <id-ou-email>`.
+**Pelo Admin.** `dgclaw pessoa convidar <id>` prepara uma pessoa já cadastrada na tela (agente, convite e teste de resposta quando o comando existir, e lista de integrações). `dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]` cadastra e faz o mesmo. Nenhum dos dois imprime senha. Também há `dgclaw pessoa listar [--todas] [--json]` e `dgclaw pessoa desligar <id-ou-email>`.
 
 **Limites.** "Falta conectar" quer dizer que o agente ainda não registrou nenhum uso daquela integração, mesmo que a conta já esteja configurada; depois do primeiro uso real o estado verdadeiro aparece. A API e os detalhes estão em [../../web/docs/EQUIPE.md](../../web/docs/EQUIPE.md).
 
