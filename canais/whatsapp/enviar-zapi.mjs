@@ -11,18 +11,48 @@
 //        (para grupo, "grupo":"<id>" no lugar de "para")
 //        ou {"ok":false,"codigo":"...","erro":"motivo em portugues, com o que fazer"}.
 // Codigo de saida 0 quando enviou, 1 quando recusou ou falhou, 2 quando o comando foi mal usado.
-// Chaves no ambiente: ZAPI_INSTANCE, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN (vem do cofre do agente).
+// Chaves no ambiente (vem do cofre do agente): ZAPI_INSTANCE, ZAPI_TOKEN e, conforme o provedor,
+// ZAPI_CLIENT_TOKEN (classica, o padrao) ou ZAPI_OMNI_SECRET (omni). ZAPI_PROVEDOR escolhe: classica | omni.
 // Estado e config ficam em ~/.dgclaw/whatsapp/envio/ e ~/.dgclaw/whatsapp/envio.json, os mesmos da ponte:
 // ponte e Z-API contam como UM so remetente (mesmo ritmo, mesmo teto, mesma trava).
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { criarAdaptadorZapi } from './lib/adaptador-zapi.mjs';
+import { criarAdaptadorZapi, PROVEDORES } from './lib/adaptador-zapi.mjs';
 import { criarEnvioSeguro } from './lib/envio-seguro.mjs';
 import { LIMITE_TEXTO } from './lib/limites.mjs';
 import { idDeGrupoValido, lerGruposLiberados, motivoGrupoInvalido } from './lib/grupos.mjs';
 import { motivoNumeroInvalido, normalizar } from './lib/numeros.mjs';
 import { falha, motivoErro } from './lib/util.mjs';
+
+/**
+ * Qual provedor vale: ZAPI_PROVEDOR quando preenchido; sem ele, a presenca de ZAPI_OMNI_SECRET indica a Omni
+ * (assim continuam funcionando as instalacoes que ja usavam a Omni por personalizacao local, sem ZAPI_PROVEDOR);
+ * sem nenhum dos dois, a classica.
+ */
+export function provedorDoAmbiente(env) {
+  const pedido = (env.ZAPI_PROVEDOR || '').trim();
+  if (pedido) return pedido;
+  return (env.ZAPI_OMNI_SECRET || '').trim() ? 'omni' : 'classica';
+}
+
+/**
+ * Monta o adaptador conforme o provedor. Lanca erro em portugues, sem chave.
+ * Na Omni tambem valem os nomes ZAPI_OMNI_CHANNEL_ID e ZAPI_OMNI_CHANNEL_TOKEN (usados por personalizacoes
+ * locais anteriores a esta versao) quando ZAPI_INSTANCE e ZAPI_TOKEN nao existem.
+ */
+function adaptadorDoAmbiente(env, fetchImpl) {
+  const provedor = provedorDoAmbiente(env);
+  const omni = provedor === 'omni';
+  return criarAdaptadorZapi({
+    provedor,
+    instancia: env.ZAPI_INSTANCE || (omni ? env.ZAPI_OMNI_CHANNEL_ID : undefined),
+    token: env.ZAPI_TOKEN || (omni ? env.ZAPI_OMNI_CHANNEL_TOKEN : undefined),
+    clientToken: env.ZAPI_CLIENT_TOKEN,
+    omniSecret: env.ZAPI_OMNI_SECRET,
+    fetchImpl,
+  });
+}
 
 function lerArgs(argv) {
   const a = { _: [] };
@@ -50,6 +80,11 @@ async function lerStdin(entrada) {
 export async function executar(argv, { env = process.env, home = os.homedir(), stdin = process.stdin, uid = process.getuid?.(), fetchImpl, agora, dormir, aleatorio } = {}) {
   const a = lerArgs(argv);
   if (a.erro) return { codigoSaida: 2, resposta: falha('USO_INVALIDO', `${a.erro}; uso: enviar --para <numero> --texto "..." | enviar --grupo <id> --texto-stdin < arquivo | grupos | status`) };
+  // Um provedor que nao existe e erro de configuracao: recusa clara antes de qualquer outra coisa, sem tocar na rede.
+  const provedorPedido = (env.ZAPI_PROVEDOR || '').trim();
+  if (['enviar', 'grupos', 'status'].includes(a._[0]) && provedorPedido && !PROVEDORES.includes(provedorPedido)) {
+    return { codigoSaida: 1, resposta: falha('PROVEDOR_INVALIDO', `ZAPI_PROVEDOR="${provedorPedido.slice(0, 30)}" nao existe; use "classica" ou "omni" (ou apague a variavel para usar a classica). Avise o dono, que corrige no cofre do agente`) };
+  }
   // Grupos: a lista traz nomes escolhidos por terceiros e o envio usa a lista liberada pelo dono. O Admin
   // nao faz nenhum dos dois (mesmo criterio de bin/dgclaw-agente), e a recusa vem antes de criar estado ou tocar na rede.
   const ehOperacaoDeGrupo = a._[0] === 'grupos' || (a._[0] === 'enviar' && a.grupo !== undefined);
@@ -71,7 +106,17 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
 
   if (cmd === 'status') {
     const p = envio.paradoMotivo();
-    return { codigoSaida: 0, resposta: { ok: true, parado: !!p, motivo: p, pendente: envio.pendente() } };
+    const resposta = { ok: true, parado: !!p, motivo: p, pendente: envio.pendente() };
+    // So na Omni o status tambem pergunta a conexao do numero: na classica a saida continua exatamente a de sempre.
+    // Falha aqui nao derruba o comando (a trava local continua valendo); o motivo vai no campo conexao.
+    if (provedorDoAmbiente(env) === 'omni') {
+      try {
+        resposta.conexao = { ok: true, ...(await adaptadorDoAmbiente(env, fetchImpl).status()) };
+      } catch (e) {
+        resposta.conexao = { ok: false, erro: motivoErro(e) };
+      }
+    }
+    return { codigoSaida: 0, resposta };
   }
   if (cmd === 'retomar') {
     const r = await envio.liberarComTrava();
@@ -112,7 +157,7 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
   }
   let adaptador;
   try {
-    adaptador = criarAdaptadorZapi({ instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, fetchImpl });
+    adaptador = adaptadorDoAmbiente(env, fetchImpl);
   } catch (e) {
     return { codigoSaida: 1, resposta: falha('SEM_CHAVE', motivoErro(e)) };
   }
@@ -132,7 +177,7 @@ export function emitir(resposta, codigoSaida) {
 async function listarGrupos({ env, fetchImpl, arqGrupos }) {
   let adaptador;
   try {
-    adaptador = criarAdaptadorZapi({ instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, fetchImpl });
+    adaptador = adaptadorDoAmbiente(env, fetchImpl);
   } catch (e) {
     return { codigoSaida: 1, resposta: falha('SEM_CHAVE', motivoErro(e)) };
   }

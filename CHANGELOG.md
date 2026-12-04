@@ -7,6 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**WhatsApp pela Z-API Omni.** Contas novas da Z-API caem na Z-API Omni; nela o Client-Token não existe e no lugar entra
+a Chave de API do workspace. O envio por `enviar-zapi.mjs` agora entende os dois provedores. Quem já usa a Z-API clássica
+não precisa fazer nada: sem a chave `ZAPI_PROVEDOR` tudo continua como estava, com as mesmas travas contra banimento.
+O comando `status` ganhou o campo `conexao` na Omni. Detalhes em `docs/CANAL-WHATSAPP.md`.
+
+### Como atualizar (Z-API Omni)
+
+Só quem tem conta nova da Z-API (Omni) precisa agir: guarde no cofre do agente `ZAPI_PROVEDOR` com o valor `omni`,
+`ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_OMNI_SECRET` (a Chave de API do painel da Omni, em Administração > Segurança >
+Credenciais da API), sem `ZAPI_CLIENT_TOKEN`. Quem usa a conta clássica deixa tudo como está.
+
 **Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
 memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
 no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no

@@ -1,44 +1,89 @@
 // Adaptador da Z-API (https://developer.z-api.io/message/send-text): manda UM texto por chamada.
 // Quem decide se pode mandar, e quando, e o envio-seguro.mjs; aqui so se fala com a Z-API.
 //
-// Credenciais (nunca no log, nunca no erro): instancia, token da instancia e Client-Token da conta.
+// Dois provedores, escolhidos por `provedor`:
+//   classica (padrao): api.z-api.io, autenticacao pelo header Client-Token da conta.
+//   omni: contas novas da Z-API caem na Z-API Omni. O envio usa a camada de compatibilidade
+//     (zapi.omni.z-api.io, mesmo caminho /instances/{id}/token/{t}/...) e a autenticacao e o header
+//     Authorization: Bearer com a Chave de API do workspace. Na Omni o Client-Token nao existe e nunca e enviado.
+//
+// Credenciais (nunca no log, nunca no erro): instancia, token da instancia e Client-Token da conta (classica)
+// ou a Chave de API da Omni (omni).
+//
+// Na Omni, HTTP 200 no envio so quer dizer "aceito pela fila", nao "entregue": o id devolvido prova que a
+// Omni recebeu o pedido, e nao que o WhatsApp entregou a mensagem.
 import { idDeGrupoValido, limparNome } from './grupos.mjs';
 
-const BASE = 'https://api.z-api.io';
+const BASE_CLASSICA = 'https://api.z-api.io';
+const BASE_OMNI_COMPAT = 'https://zapi.omni.z-api.io';
+const BASE_OMNI_NATIVA = 'https://api.omni.z-api.io';
 
-export function criarAdaptadorZapi({ instancia, token, clientToken, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
-  for (const [nome, v] of [['ZAPI_INSTANCE', instancia], ['ZAPI_TOKEN', token], ['ZAPI_CLIENT_TOKEN', clientToken]]) {
+export const PROVEDORES = ['classica', 'omni'];
+
+const ONDE_ACHAR_OMNI = 'a Chave de API fica no painel da Omni, em Administracao > Seguranca > Credenciais da API';
+
+export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, clientToken, omniSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
+  if (!PROVEDORES.includes(provedor)) {
+    throw new Error(`provedor "${String(provedor).slice(0, 30)}" nao existe; use "classica" ou "omni" (variavel ZAPI_PROVEDOR)`);
+  }
+  const omni = provedor === 'omni';
+  const exigidas = omni
+    ? [['ZAPI_INSTANCE', instancia], ['ZAPI_TOKEN', token], ['ZAPI_OMNI_SECRET', omniSecret]]
+    : [['ZAPI_INSTANCE', instancia], ['ZAPI_TOKEN', token], ['ZAPI_CLIENT_TOKEN', clientToken]];
+  for (const [nome, v] of exigidas) {
     if (typeof v !== 'string' || !v.trim()) {
-      throw new Error(`falta ${nome}; guarde as tres chaves da Z-API no cofre do agente (ZAPI_INSTANCE, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN)`);
+      throw new Error(omni
+        ? `falta ${nome}; no modo omni guarde no cofre do agente ZAPI_INSTANCE, ZAPI_TOKEN e ZAPI_OMNI_SECRET (${ONDE_ACHAR_OMNI}); na Omni nao existe Client-Token`
+        : `falta ${nome}; guarde as tres chaves da Z-API no cofre do agente (ZAPI_INSTANCE, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN)`);
     }
   }
   // O token vai no caminho da URL, entao nada que volte daqui pode conter a URL nem o token.
-  const limpar = (s) => String(s)
-    .split(token).join('***').split(clientToken).join('***').split(instancia).join('***')
+  // Na omni o Client-Token nao e usado, mas se existir no ambiente tambem nao pode vazar.
+  const limpar = (s) => [token, clientToken, omniSecret, instancia]
+    .filter((v) => typeof v === 'string' && v)
+    .reduce((t, v) => t.split(v).join('***'), String(s))
     .replace(/\s+/g, ' ').slice(0, 300);
 
-  const raiz = `${BASE}/instances/${encodeURIComponent(instancia)}/token/${encodeURIComponent(token)}`;
+  // Grupos: a rota compat `groups` na Omni e atendida no WhatsApp Web, entao segue pela mesma base de envio.
+  const raiz = `${omni ? BASE_OMNI_COMPAT : BASE_CLASSICA}/instances/${encodeURIComponent(instancia)}/token/${encodeURIComponent(token)}`;
+  const cabecalhos = omni
+    ? { Authorization: `Bearer ${omniSecret}`, 'Content-Type': 'application/json' }
+    : { 'Client-Token': clientToken, 'Content-Type': 'application/json' };
+  const nomeApi = omni ? 'a Z-API Omni' : 'a Z-API';
 
-  /** Chama a Z-API e devolve o corpo JSON; erro sai em portugues e sem credencial. */
-  async function chamar(caminho, init, oQue) {
+  // Erros 422 da Omni que valem uma orientacao propria. So no modo omni: a classica mantem a mensagem de sempre.
+  function traduzirOmni(status, motivoBruto) {
+    if (status !== 422) return null;
+    const m = String(motivoBruto).toLowerCase();
+    if (m.includes('failed to send message: channel is disconnected')) return 'WhatsApp desconectado, reconecte pelo painel da Omni';
+    if (m.includes('instance middleware is not meta_whatsapp') || m.includes('this channel does not support')) return 'recurso nao existe no WhatsApp Web da Omni';
+    if (m.includes('need_sign_zapi') || m.includes('signature required')) return 'ative a assinatura do canal no painel da Omni';
+    return null;
+  }
+
+  /** Chama a Z-API (ou a Omni) e devolve o corpo JSON; erro sai em portugues e sem credencial. */
+  async function chamarUrl(url, init, oQue) {
     let resp;
     try {
-      resp = await fetchImpl(`${raiz}/${caminho}`, {
-        ...init,
-        headers: { 'Client-Token': clientToken, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      resp = await fetchImpl(url, { ...init, headers: cabecalhos, signal: AbortSignal.timeout(timeoutMs) });
     } catch (e) {
-      throw new Error(`nao consegui falar com a Z-API (${limpar(e && e.message ? e.message : e)})`);
+      throw new Error(`nao consegui falar com ${nomeApi} (${limpar(e && e.message ? e.message : e)})`);
     }
     let corpo = null;
     try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
     if (!resp.ok) {
-      const motivo = corpo && !Array.isArray(corpo) && (corpo.error || corpo.message) ? limpar(corpo.error || corpo.message) : 'sem detalhe';
-      throw new Error(`a Z-API recusou ${oQue} (HTTP ${resp.status}: ${motivo})`);
+      // `error` pode vir como objeto (ex.: NEED_SIGN_ZAPI da Omni); so os campos de texto entram no motivo.
+      const textos = corpo && !Array.isArray(corpo) && typeof corpo === 'object'
+        ? [corpo.error, corpo.message].filter((v) => typeof v === 'string' && v)
+        : [];
+      const bruto = textos.length ? textos.join(' | ') : null;
+      const orientacao = omni && bruto ? traduzirOmni(resp.status, bruto) : null;
+      const motivo = orientacao || (bruto ? limpar(bruto) : 'sem detalhe');
+      throw new Error(`${nomeApi} recusou ${oQue} (HTTP ${resp.status}: ${motivo})`);
     }
     return corpo;
   }
+  const chamar = (caminho, init, oQue) => chamarUrl(`${raiz}/${caminho}`, init, oQue);
 
   /**
    * `destino`: um numero (texto; so os digitos vao) ou { tipo: 'numero' | 'grupo', valor }.
@@ -50,7 +95,7 @@ export function criarAdaptadorZapi({ instancia, token, clientToken, fetchImpl = 
     const corpo = await chamar('send-text', { method: 'POST', body: JSON.stringify({ phone, message: texto }) }, 'o envio');
     // Resposta de sucesso traz zaapId/messageId. Sem nenhum dos dois, nao se sabe se saiu.
     const id = corpo && (corpo.messageId || corpo.zaapId || corpo.id);
-    if (!id) throw new Error('a Z-API respondeu sem id de mensagem; nao da para confirmar que saiu');
+    if (!id) throw new Error(`${nomeApi} respondeu sem id de mensagem; nao da para confirmar que saiu`);
     return { id: String(id) };
   }
 
@@ -66,7 +111,7 @@ export function criarAdaptadorZapi({ instancia, token, clientToken, fetchImpl = 
     let truncado = false;
     for (let pagina = 1; pagina <= maxPaginas; pagina++) {
       const corpo = await chamar(`groups?page=${pagina}&pageSize=${tamanhoPagina}`, { method: 'GET' }, 'a lista de grupos');
-      if (!Array.isArray(corpo)) throw new Error('a Z-API respondeu a lista de grupos num formato inesperado (esperava uma lista)');
+      if (!Array.isArray(corpo)) throw new Error(`${nomeApi} respondeu a lista de grupos num formato inesperado (esperava uma lista)`);
       let novos = 0;
       for (const g of corpo) {
         const id = g && typeof g.phone === 'string' ? g.phone : null;
@@ -82,5 +127,25 @@ export function criarAdaptadorZapi({ instancia, token, clientToken, fetchImpl = 
     return { grupos: [...vistos].map(([id, nome]) => ({ id, nome })), truncado, omitidos };
   }
 
-  return { enviarTexto, listarGrupos };
+  /**
+   * Estado da conexao do numero. Na Omni usa a rota nativa (a rota compat de status da 422 no WhatsApp Web),
+   * que fica em outra base e leva o canal no caminho, sem o token. Devolve { conectado, celularConectado, motivo }
+   * com null onde a resposta nao trouxe o campo (nao medido nunca vira false).
+   */
+  async function status() {
+    const url = omni
+      ? `${BASE_OMNI_NATIVA}/v1/channels/${encodeURIComponent(instancia)}/zapi/status`
+      : `${raiz}/status`;
+    const corpo = await chamarUrl(url, { method: 'GET' }, 'a consulta de status');
+    if (!corpo || typeof corpo !== 'object' || typeof corpo.connected !== 'boolean') {
+      throw new Error(`${nomeApi} respondeu o status sem o campo "connected"; nao da para saber se o numero esta conectado`);
+    }
+    return {
+      conectado: corpo.connected,
+      celularConectado: typeof corpo.smartphoneConnected === 'boolean' ? corpo.smartphoneConnected : null,
+      motivo: typeof corpo.error === 'string' && corpo.error ? limpar(corpo.error) : null,
+    };
+  }
+
+  return { enviarTexto, listarGrupos, status };
 }
