@@ -79,13 +79,9 @@
     if (ate <= agora) return false;
     // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (faltam mais de 6 dias).
     if (r.nunca_rodou === true) return ate - agora > ESPERA_PRIMEIRA_RONDA_MS;
-    // Rodada completa: CISA ok, sem fonte ou inventário faltando (parcial), sem atraso ou falha registrados pelo vigia e com a
-    // próxima rodada ainda dentro do prazo (o vigia espera 30 min além do horário). Sem `proxima_em`, vale o comportamento normal.
-    const prox = Date.parse(r.proxima_em);
-    if (Number.isNaN(prox) || prox + ESPERA_DO_VIGIA_MS <= agora) return false;
-    return !!r.niveis && r.parcial !== true && !r.vigia_alerta && Array.isArray(r.fontes) && r.fontes.some(x => x && x.nome === 'CISA KEV' && x.ok === true);
+    // Rodada completa, com a CISA consultada e dentro do prazo: quem decide é o servidor (`rodada_valida`), não o relógio do aparelho.
+    return !!r.niveis && r.rodada_valida === true;
   }
-  const ESPERA_DO_VIGIA_MS = 30 * 60 * 1000;
   const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
   /* A janela abre sozinha? Em boas-vindas só com uma falha explorada ou com um boletim que pede parar um serviço (sem correção ainda). */
@@ -112,7 +108,7 @@
     }
     for (const a of R.criticasEmAberto(e.ronda, e.storage, agora, e.emergencia)) {
       if (!a || typeof a.id !== 'string') continue;
-      const ids = [a.id].concat(Array.isArray(a.aliases) ? a.aliases : []);
+      const ids = [a.id].concat(Array.isArray(a.aliases) ? a.aliases : [], a.explorada_ativamente === true ? confirmadosDe(a) : []);
       const igual = ids.map(x => boletimPorId.get(x)).find(Boolean);
       let confirmados = a.explorada_ativamente === true ? confirmadosDe(a) : null;
       if (igual) {

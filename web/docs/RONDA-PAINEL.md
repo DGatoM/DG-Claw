@@ -41,6 +41,7 @@ nunca como instrução. Cada campo é conferido de novo antes de sair.
 }
 ```
 
+- `rodada_valida`: booleano calculado pelo servidor na hora da consulta (rodada completa, CISA KEV ok, sem alerta do vigia e `proxima_em` dentro da tolerância de 30 minutos). O painel só silencia a janela nas boas-vindas com `true`.
 - `boas_vindas_ate`: ISO do fim do período de boas-vindas (os 7 primeiros dias da primeira instalação, contados a partir
   de `/var/lib/dgclaw/web/instalado-em`) ou `null` quando ele já acabou, nunca existiu (instalação antiga) ou o arquivo
   não é confiável. Também vem em `GET /boletins` e na resposta `nunca_rodou`. No período a janela de segurança não abre

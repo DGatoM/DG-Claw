@@ -288,7 +288,7 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
 /* ── boas-vindas e exceção da falha explorada ──────────────────────────── */
 const explorado = (extra) => achado(Object.assign({ id: 'UBUNTU-CVE-KEV', explorada_ativamente: true, nome_simples: 'Falha no kernel explorada' }, extra || {}));
 const ATE = new Date(AGORA + 3 * 24 * HORA).toISOString();
-const cisa = (ok) => ({ fontes: [{ nome: 'CISA KEV', ok, motivo: null }], proxima_em: new Date(Date.now() + HORA).toISOString() });
+const cisa = (ok) => ({ fontes: [{ nome: 'CISA KEV', ok, motivo: null }], rodada_valida: ok });
 const rondaCisa = (...a) => Object.assign(ronda(...a), cisa(true));
 const ATE_VENCIDO = new Date(AGORA - HORA).toISOString();
 
@@ -401,13 +401,6 @@ test('DOM: boletim em boas-vindas com a ronda sem leitura ou sem a CISA não é 
   assert.equal(janelas(d.corpo).length, 0, 'ronda boa com a CISA: silencia');
 });
 
-test('boas-vindas: ronda parcial ou com atraso/falha do vigia não silencia', () => {
-  const ok = Object.assign(rondaCisa(), { boas_vindas_ate: ATE });
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: ok }, AGORA), true);
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, ok, { parcial: true }) }, AGORA), false, 'parcial (ex.: OSV fora)');
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, ok, { vigia_alerta: { quando: null, motivo: 'atrasada' } }) }, AGORA), false);
-});
-
 test('DOM: leitura antiga da ronda não autoriza o silêncio quando a consulta atual falha', async () => {
   const ate = new Date(Date.now() + 3 * 24 * HORA).toISOString();
   let falha = false;
@@ -440,14 +433,13 @@ test('falha explorada vem antes das mais graves, entra na lista cortada e é ide
   assert.equal(S.modalHtml(itens).split('sendo explorada</span>').length, 2, 'só a linha da falha explorada');
 });
 
-test('boas-vindas: rodada vencida (proxima_em além da espera do vigia) ou sem proxima_em não silencia', () => {
-  const ok = Object.assign(rondaCisa(), { boas_vindas_ate: ATE });
-  const com = (prox) => Object.assign({}, ok, { proxima_em: prox });
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 10 * 60 * 1000).toISOString()) }, AGORA), true, 'atrasada 10 min: dentro da tolerância');
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 31 * 60 * 1000).toISOString()) }, AGORA), false, 'atrasada além dos 30 min do vigia');
-  assert.equal(S.emBoasVindas({ boletins: null, ronda: com(new Date(AGORA - 4 * 24 * HORA).toISOString()) }, AGORA), false, 'timers parados há dias');
-  const sem = Object.assign({}, ok); delete sem.proxima_em;
+test('boas-vindas: quem decide se a rodada vale é o servidor (rodada_valida), não o relógio do aparelho', () => {
+  const base = Object.assign(rondaCisa(), { boas_vindas_ate: ATE });
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: base }, AGORA), true);
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, base, { rodada_valida: false }) }, AGORA), false);
+  const sem = Object.assign({}, base); delete sem.rodada_valida;
   assert.equal(S.emBoasVindas({ boletins: null, ronda: sem }, AGORA), false, 'campo ausente: normal');
+  assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign({}, base, { proxima_em: '2000-01-01T00:00:00Z' }) }, AGORA), true, 'o relógio do aparelho não entra na conta');
 });
 
 test('dedupe: a CVE que só aparece em relacionados do boletim não vira uma segunda linha', () => {
@@ -502,4 +494,10 @@ test('pedido de parada: vem antes no recorte, tem rotulo proprio e a mudanca de 
   assert.equal(S.deveReabrir(antes, ass, AGORA + HORA), false);
   assert.equal(S.deveReabrir(depois, ass, AGORA + HORA), true, 'passou a pedir parada');
   assert.equal(S.deveReabrir(depois, S.assinaturaDe(depois, AGORA), AGORA + HORA), false);
+});
+
+test('o id confirmado que ficou fora dos aliases publicados casa com o boletim e não vira segunda linha', () => {
+  const usn = bol({ id: 'USN-9', relacionados: ['CVE-A'] });
+  const itens = S.pontosEmRisco({ boletins: [usn], ronda: ronda(achado({ id: 'USN-9-RONDA', aliases: [], explorada_ativamente: true, exploradas_ids: ['CVE-A'] })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(itens.map((i) => [i.id, i.explorada]), [['USN-9', true]], 'uma CVE, uma linha');
 });

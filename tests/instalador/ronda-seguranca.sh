@@ -228,6 +228,19 @@ caso_ronda_desligada_nao_dispara_a_primeira_rodada_e_nao_registra_o_instalado_em
     limpar_cenario
 }
 
+caso_ronda_desligada_com_aspas_tambem_nao_registra_o_instalado_em() {
+    local v
+    for v in '0' '"0"' "'0'"; do
+        novo_cenario
+        mkdir -p "$RAIZ/etc/dgclaw"
+        printf 'DGCLAW_RONDA_SEGURANCA=%s\n' "$v" >"$RAIZ/etc/dgclaw/dgclaw.env"
+        afirma "a instalacao termina com $v" instalacao_basica
+        nega "$v: sem periodo de boas-vindas" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
+        nega "$v: nenhuma rodada" tem "$STUB_LOG" "systemctl start --no-block dgclaw-ronda.service"
+        limpar_cenario
+    done
+}
+
 caso_ronda_ensaio_so_descreve() {
     novo_cenario
     afirma "o ensaio termina" instalar "$PAINEL_PW" --usuario maria --provedor claude --ensaio

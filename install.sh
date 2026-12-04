@@ -232,6 +232,14 @@ env_valor() {
     sed -n "s/^$1=//p;T;q" "$DG_ETC/dgclaw.env"
 }
 
+# ronda_valor_desligar: o valor de DGCLAW_RONDA_SEGURANCA sem aspas (0, "0" e '0' valem igual). Uma leitura so, para o
+# passo da ronda e o instalado-em decidirem do mesmo jeito.
+ronda_valor_desligar() {
+    local v
+    v="$(env_valor DGCLAW_RONDA_SEGURANCA)"
+    printf '%s' "${v//[\'\"]/}"
+}
+
 # detectar_instalacao_nova: instalacao NOVA e a que ainda nao tem DGCLAW_COMMIT nem DGCLAW_VERSAO no dgclaw.env e nem o
 # marcador admin-saudado. Tem de rodar ANTES de qualquer passo que grave um deles. Decide o periodo de boas-vindas do
 # aviso de seguranca (registrar_instalado_em) e a primeira rodada da ronda (primeira_ronda).
@@ -252,7 +260,7 @@ registrar_instalado_em() {
     local arq="$DG_LIB/web/instalado-em"
     [ "$INSTALACAO_NOVA" = 1 ] || return 0
     # ronda desligada: nenhuma rodada vai produzir o ronda.json, e o periodo de boas-vindas silenciaria o aviso dos boletins sem a CISA
-    [ "$(env_valor DGCLAW_RONDA_SEGURANCA)" = 0 ] && return 0
+    [ "$(ronda_valor_desligar)" = 0 ] && return 0
     if [ -e "$arq" ] || [ -L "$arq" ]; then return 0; fi
     criar_pasta 700 "$DG_LIB/web"
     date -u +%Y-%m-%dT%H:%M:%SZ | escrever_arquivo "$arq" 600
@@ -2049,8 +2057,7 @@ ronda_servidor_pequeno() {
 
 configurar_ronda_seguranca() {
     local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" p_bin="${DG_BIN#"$R"}" desligar horarios h linhas="" py cargas limites
-    desligar="$(env_valor DGCLAW_RONDA_SEGURANCA)"
-    desligar="${desligar//[\'\"]/}"
+    desligar="$(ronda_valor_desligar)"
     horarios="$(env_valor DGCLAW_RONDA_HORARIOS)"
     horarios="${horarios//[\'\"]/}"
     if [ -z "$horarios" ]; then

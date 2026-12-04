@@ -127,7 +127,7 @@ function validaAchado(a) {
   };
   if (a.explorada_ativamente === true) achado.explorada_ativamente = true;
   if (a.explorada_ativamente === true) {
-    const ex = lista(a.exploradas_ids, 10).map(idAchado).filter(Boolean);
+    const ex = lista(a.exploradas_ids, 100).map(idAchado).filter(Boolean);
     if (ex.length) achado.exploradas_ids = ex;
   }
   if (paliativo) achado.paliativo = paliativo;
@@ -262,7 +262,12 @@ function criarRondaPainel(opcoes) {
     const boasVindas = boasVindasAte({ dataDir, agora: relogio, log });
     if (l.ausente) return H.enviaJson(res, 200, { ok: true, nunca_rodou: true, boas_vindas_ate: boasVindas });
     if (l.erro) return falha(res, l);
-    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda, boas_vindas_ate: boasVindas });
+    // Quem decide se a rodada vale é o servidor (o relógio do aparelho pode estar errado): completa, CISA ok, sem alerta do
+    // vigia e com a próxima rodada dentro do prazo (o vigia espera 30 min além do horário).
+    const prox = Date.parse(l.ronda.proxima_em);
+    const rodadaValida = !Number.isNaN(prox) && prox + 30 * 60 * 1000 > relogio() && !l.ronda.parcial && !l.ronda.vigia_alerta
+      && l.ronda.fontes.some((f) => f.nome === 'CISA KEV' && f.ok);
+    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda, rodada_valida: rodadaValida, boas_vindas_ate: boasVindas });
   }
 
   // ── pedidos ────────────────────────────────────────────────────────────────

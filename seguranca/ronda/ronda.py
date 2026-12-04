@@ -2248,7 +2248,7 @@ def cruzar_candidatos(cfg, inv, ctx, osv_ok):
 
 def ids_na_kev(ids, kev):
     """Os ids que a CISA de fato confirmou (o painel usa só eles para dizer o que está sendo explorado)."""
-    return sorted(c for c in ids if c in kev and RX_ID.match(c))[:10]
+    return sorted(c for c in ids if c in kev and RX_ID.match(c))
 
 
 def ids_exploradas(o):
@@ -3553,7 +3553,7 @@ def _rodada(cfg, sem_avisar):
                 reg = reg_all[a["id"]] = {"primeira_vez_em": iso(t0), "avisado_em": None, "estado": "aberto"}
             elif reg.get("estado") == "corrigido":
                 reg.update(estado="aberto", avisado_em=None, primeira_vez_em=iso(t0))
-                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados"):
+                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados", "exploradas_avisadas"):
                     reg.pop(velho, None)   # a reincidência recomeça: fica aberta até uma consulta válida da CISA
             reg["visto_em"] = iso(t0)
             reg["componente"] = limpa(a["componente"], 80)
@@ -3690,6 +3690,9 @@ def _rodada(cfg, sem_avisar):
                     confirmados = ids_na_kev(ids_para_kev(a, reg_all.get(o["id"])), ctx["kev"])
                     if confirmados:
                         o["exploradas_ids"] = confirmados
+                    else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale
+                        o.pop("exploradas_ids", None)
+                        o["explorada_ativamente"] = False
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)

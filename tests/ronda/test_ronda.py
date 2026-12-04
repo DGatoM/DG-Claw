@@ -3194,6 +3194,48 @@ class BoasVindas(Base):
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 2)
 
+    def test_conjunto_completo_de_cves_exploradas_sem_corte_e_a_11a_gera_novo_recado(self):
+        cves = [f"CVE-2026-{20000 + n}" for n in range(11)]
+        self.kernel_vuln()
+        S["osv_vulns"]["UBUNTU-CVE-2026-98432"]["aliases"] = cves
+        S["kev"] = [{"cveID": c, "dateAdded": "2026-10-30"} for c in cves[:10]]
+        self.ronda("executar")
+        self.assertEqual(len(self.achado("UBUNTU-CVE-2026-98432")["exploradas_ids"]), 10)
+        self.assertEqual(len(S["recados"]), 1)
+        S["kev"].append({"cveID": cves[10], "dateAdded": "2026-10-31"})
+        self.ronda("executar")
+        self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["exploradas_ids"], cves)
+        self.assertEqual(len(S["recados"]), 2, "a 11ª CVE é um id novo")
+
+    def test_cisa_respondeu_sem_o_id_o_achado_reapresentado_deixa_de_ser_explorado(self):
+        self.kernel_vuln()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertTrue(self.achado("UBUNTU-CVE-2026-98432")["explorada_ativamente"])
+        del S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"]   # o achado só volta do estado anterior
+        S["fora"].add("hn")
+        S["kev"] = [{"cveID": "CVE-2026-11111", "dateAdded": "2026-10-30"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("UBUNTU-CVE-2026-98432")
+        self.assertFalse(a.get("explorada_ativamente"))
+        self.assertNotIn("exploradas_ids", a)
+        self.assertEqual(a["estado"], "aberto")
+
+    def test_reincidencia_limpa_as_exploracoes_ja_avisadas(self):
+        self.kernel_vuln()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
+            est = json.load(f)
+        reg = est["achados"]["UBUNTU-CVE-2026-98432"]
+        self.assertEqual(reg["exploradas_avisadas"], ["CVE-2026-98432"])
+        reg.update(estado="corrigido", tratado_em=AGORA)
+        self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
+        S["fora"].add("kev")
+        self.ronda("executar", "--sem-avisar")
+        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
+            self.assertNotIn("exploradas_avisadas", json.load(f)["achados"]["UBUNTU-CVE-2026-98432"])
+
     def test_escalada_de_exploracao_vai_na_frente_do_corte_e_a_urgencia_olha_todos_os_pendentes(self):
         self.instalado_em("2026-10-29T10:00:00Z")
         self.kernel_vuln()
