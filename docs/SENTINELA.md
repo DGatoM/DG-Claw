@@ -55,9 +55,8 @@ item aceita comando livre.
   Se o disco passar de 97%, ela apaga esse arquivo sozinha. Isso devolve fôlego para o servidor seguir funcionando
   enquanto você resolve. **Compra tempo, não resolve.** Quando o disco volta a menos de 70% por meia hora, ela recria a
   reserva e avisa.
-- **Alívio de memória** (quando a memória fica crítica por 3 minutos seguidos): primeiro para a ronda de segurança, que
-  roda de novo depois no modo econômico. Se continuar crítico, fecha **só o navegador** do agente que mais gasta
-  memória. A conversa dele continua de pé, e o navegador é religado sozinho quando a memória normaliza (um por vez, a cada
+- **Alívio de memória** (quando a memória fica crítica por 3 minutos seguidos): fecha **só o navegador** do agente que mais gasta
+  memória. Ela não para a ronda de segurança, que pode estar aplicando uma correção. A conversa dele continua de pé, e o navegador é religado sozinho quando a memória normaliza (um por vez, a cada
   minuto). Isso vale mesmo com o alívio automático desligado. Ela nunca para o programa do agente, o WhatsApp, o painel,
   o Admin nem o Caddy.
 
@@ -167,7 +166,7 @@ as outras.
 | `RAM_AVISO`, `RAM_SERIO`, `RAM_CRITICO` | 85, 92, 96 | Limites da memória, em % |
 | `RESERVA_GB` | 2 | Tamanho da reserva de disco. `0` desliga |
 | `FAXINA_AUTOMATICA` | 1 | `0` desliga a faxina sozinha |
-| `ALIVIO_RAM_AUTOMATICO` | 1 | `0` desliga o fechamento do navegador e a parada da ronda |
+| `ALIVIO_RAM_AUTOMATICO` | 1 | `0` desliga o fechamento do navegador |
 | `REPETIR_AVISO_MIN`, `REPETIR_SERIO_MIN`, `REPETIR_CRITICO_MIN` | 360, 60, 10 | De quanto em quanto tempo repete o aviso |
 | `AGENTE_CAIDO_RODADAS` | 2 | Quantos minutos seguidos sem responder até dar o agente como caído |
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHATS` | vazio | Telegram (veja acima) |

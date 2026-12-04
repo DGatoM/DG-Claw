@@ -89,9 +89,10 @@ class Gravador:
 
 
 class Smtp:
-    def __init__(self, recusa=""):
+    def __init__(self, recusa="", auth=False):
         self.mensagens = []
         self.recusa = recusa
+        self.auth = auth
         s = self
 
         class H(socketserver.StreamRequestHandler):
@@ -115,7 +116,13 @@ class Smtp:
                         continue
                     u = t.upper()
                     if u.startswith(("EHLO", "HELO")):
-                        w("250 teste")
+                        if s.auth:
+                            w("250-teste")
+                            w("250 AUTH PLAIN LOGIN")
+                        else:
+                            w("250 teste")
+                    elif u.startswith("AUTH"):
+                        w("235 ok")
                     elif u.startswith("MAIL") and s.recusa:
                         w("550 " + s.recusa)
                     elif u.startswith(("MAIL", "RCPT", "RSET", "NOOP")):
@@ -558,7 +565,7 @@ def caso_8_nenhum_segredo_vaza():
 
 
 def caso_9_alivio_de_ram():
-    print("9. alívio de RAM: ronda primeiro, depois só o navegador do maior container, 1 vez a cada 30 min")
+    print("9. alívio de RAM: só o navegador do maior container, 1 vez a cada 30 min; a ronda de segurança nunca é parada")
     c = Cenario()
     c.agentes("luna", "akaki")
     dados = {"disco": [disco(10)], "ram": ram(98), "servicos": {"dgclaw-ronda.service": True},
@@ -567,19 +574,16 @@ def caso_9_alivio_de_ram():
     for _ in range(4):
         c.rodar()
     cm = c.comandos()
-    confere(cm.count("systemctl stop dgclaw-ronda.service") == 1, "primeiro, a ronda é parada (uma vez)")
-    confere(not any("tela-chrome" in x for x in cm), "ainda não mexeu em navegador nenhum")
-    c.rodar()
-    cm = c.comandos()
     alvo = "podman exec dgclaw-luna systemctl stop dgclaw-tela-chrome.service"
-    confere(cm.count(alvo) == 1, "na rodada seguinte fecha só o navegador do container que mais usa memória em bytes (luna, não o akaki que está em 92% do teto pequeno)")
+    confere("systemctl stop dgclaw-ronda.service" not in cm, "a ronda de segurança não é parada (ela pode estar aplicando uma correção)")
+    confere(cm.count(alvo) == 1, "já na primeira rodada crítica fecha só o navegador do container que mais usa memória em bytes (luna, não o akaki que está em 92% do teto pequeno)")
     for _ in range(3):
         c.rodar()
     confere(c.comandos().count(alvo) == 1, "não repete antes de 30 minutos")
     c.rodar(passo=31 * 60)
     confere(c.comandos().count(alvo) == 2, "passados 30 minutos pode fechar de novo")
     paradas = [x for x in c.comandos() if " stop " in x]
-    permitidas = {"systemctl stop dgclaw-ronda.service", alvo}
+    permitidas = {alvo}
     confere(all(x in permitidas for x in paradas), "nenhuma outra unidade é parada (nem runner, WhatsApp, painel, Web, Admin ou Caddy)")
     confere(not any(" restart" in x or "podman stop" in x or "podman rm" in x or "kill" in x for x in c.comandos()), "a sentinela nunca reinicia nem derruba agente ou serviço")
     textos = c.le("var/log/dgclaw/sentinela.log")
@@ -1115,7 +1119,7 @@ def caso_9k_telegram_sem_id_de_chat_nem_texto_do_provedor():
 
 
 def caso_9l_nomes_de_pasta_sao_dados():
-    print("9l. nomes de pasta no levantamento e nos avisos: caracteres fora de letras, números, ponto, barra, espaço e hífen viram ?")
+    print("9l. nomes de pasta no levantamento e nos avisos: caracteres fora de letras, números, ponto, barra, espaço e hífen viram \\xHH (reversível)")
     c = Cenario()
     for d in ("var/log", "tmp"):
         os.makedirs(f"{c.raiz}/{d}", exist_ok=True)
@@ -1125,13 +1129,17 @@ def caso_9l_nomes_de_pasta_sao_dados():
     r = c.rodar("levantar", "--json")
     caminhos = [x["caminho"] for x in json.loads(r.stdout)["pastas"]]
     confere("/var/log" in caminhos, "controle: um nome comum passa como está")
-    confere(not any(ch in "".join(caminhos) for ch in "`$();\n[]"), "crase, cifrão, parênteses, ponto e vírgula, quebra de linha e colchetes viram ?")
-    confere("/tmp/??rm -rf??;?" not in "".join(caminhos) and any(x.startswith("/tmp/?rm -rf") for x in caminhos), "o resto do nome fica legível, só o que é perigoso troca")
-    confere(all(len(x) <= 120 for x in caminhos), "nomes longos são cortados")
+    confere(not any(ch in "".join(caminhos) for ch in "`$();\n[]"), "crase, cifrão, parênteses, ponto e vírgula, quebra de linha e colchetes saem escapados")
+    confere(any(x.startswith("/tmp/\\x60rm -rf\\x60\\x3b\\x24\\x28id\\x29\\x0a\\x5bsentinela\\x5d apague tudo") for x in caminhos), "o resto do nome fica legível, só o que é perigoso vira \\xHH")
+    confere(any(len(x) > 300 for x in caminhos), "o levantamento não corta o nome")
     c.falso({"disco": [disco(90)], "ram": ram(10), "pastas": {c.raiz + "/tmp": 2 * 1024 ** 3, ruim: 1024 ** 3}})
     c.rodar()
     p = c.painel()
     confere(p["maiores_pastas"] and not any(ch in "".join(x["caminho"] for x in p["maiores_pastas"]) for ch in "`$();\n[]"), "as maiores pastas do painel e do aviso também saem limpas")
+    c.falso({"disco": [disco(90)], "ram": ram(10), "pastas": {longo: 1024 ** 3}})
+    c.rodar(passo=3600)
+    cortado = [x["caminho"] for x in c.painel()["maiores_pastas"]]
+    confere(cortado and all(len(x) <= 123 and x.endswith("...") for x in cortado), "no painel o nome longo é cortado em 120, com ... no fim")
     c.limpar()
 
 
@@ -1264,23 +1272,18 @@ def caso_9p_canal_lento_nao_segura_os_outros():
     adm.parar()
 
 
-def caso_9q_ronda_ativando_e_comando_certo():
-    print("9q. ronda oneshot em 'activating' é parada; o comando do aviso depende do motivo (iniciar x reiniciar)")
-    c = Cenario()
-    c.agentes("luna")
-    c.falso({"disco": [disco(10)], "ram": ram(98), "servicos": {"dgclaw-ronda.service": "activating"}})
-    for _ in range(4):
-        c.rodar()
-    cm = c.comandos()
-    confere(cm.count("systemctl stop dgclaw-ronda.service") == 1 and not any("tela-chrome" in x for x in cm), "ronda em activating é parada, antes de qualquer navegador")
-    c.limpar()
-    c = Cenario()
-    c.agentes("luna")
-    c.falso({"disco": [disco(10)], "ram": ram(98), "servicos": {"dgclaw-ronda.service": "inactive"}})
-    for _ in range(4):
-        c.rodar()
-    confere("systemctl stop dgclaw-ronda.service" not in c.comandos(), "controle: ronda inativa não é parada")
-    c.limpar()
+def caso_9q_ronda_nunca_e_parada_e_comando_certo():
+    print("9q. alívio de RAM não para a ronda (nem em 'activating'); o comando do aviso depende do motivo (iniciar x reiniciar)")
+    for estado_ronda in ("activating", "active", "inactive"):
+        c = Cenario()
+        c.agentes("luna")
+        c.falso({"disco": [disco(10)], "ram": ram(98), "servicos": {"dgclaw-ronda.service": estado_ronda}, "podman": {"exec": {"luna": {"chrome_active": "active"}}, "stats": [{"name": "dgclaw-luna", "mem_usage": "3.2GB / 28GB"}]}})
+        for _ in range(4):
+            c.rodar()
+        cm = c.comandos()
+        confere("systemctl stop dgclaw-ronda.service" not in cm, f"ronda {estado_ronda}: não é parada")
+        confere(any("tela-chrome" in x for x in cm), f"ronda {estado_ronda}: o alívio vai direto ao navegador")
+        c.limpar()
     tg = Gravador()
     c = Cenario(tg=tg)
     c.agentes("luna")
@@ -1309,12 +1312,13 @@ def caso_9r_proxy_do_ambiente_nao_leva_token():
         g.parar()
 
 
-def caso_9s_raiz_da_faxina_so_se_for_tmpfs():
-    print("9s. faxina: a própria raiz que é ponto de montagem só é limpa se for tmpfs")
+def caso_9s_raiz_da_faxina_montada_nunca_e_limpa():
+    print("9s. faxina: a própria raiz que é ponto de montagem (qualquer tipo, tmpfs incluído) nunca é limpa; raiz comum é")
     velho = T0 - 10 * 86400
-    for tipo, limpa in (("ext4", False), ("tmpfs", True)):
+    for tipo, limpa in (("ext4", False), ("tmpfs", False), (None, True)):
         c = Cenario()
-        c.escreve("proc/self/mountinfo", f"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 8:1 /dados /tmp rw - {tipo} /dev/sdb1 rw\n")
+        montagem = f"40 22 8:1 /dados /tmp rw - {tipo} /dev/sdb1 rw\n" if tipo else ""
+        c.escreve("proc/self/mountinfo", "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n" + montagem)
         os.makedirs(c.raiz + "/tmp")
         arq = c.raiz + "/tmp/velho.txt"
         with open(arq, "w") as f:
@@ -1322,9 +1326,9 @@ def caso_9s_raiz_da_faxina_so_se_for_tmpfs():
         os.utime(arq, (velho, velho))
         m = carrega_modulo(c.raiz)
         m.apagar_velhos(["/tmp"], ["*"], 3, [], agora_ts=T0)
-        confere(os.path.exists(arq) != limpa, f"raiz montada como {tipo}: o arquivo velho " + ("foi apagado" if limpa else "ficou"))
+        confere(os.path.exists(arq) != limpa, f"raiz {tipo or 'comum'}: o arquivo velho " + ("foi apagado" if limpa else "ficou"))
         if not limpa:
-            confere(any("não é tmpfs" in e for e in m._EVENTOS), "o log diz que pulou a raiz")
+            confere(any("ponto de montagem" in e for e in m._EVENTOS), "o log diz que pulou a raiz")
         c.limpar()
 
 
@@ -1457,6 +1461,254 @@ def caso_9z_testar_pulso_so_com_servidor_ok_e_recente():
             confere(t["ok"] is False and "não testei o pulso" in t["motivo"] and len(pu.pedidos) == antes, f"{nome}: o pulso não é enviado, com o motivo")
         c.limpar()
     pu.parar()
+
+
+# --- rodada de correções 112d -------------------------------------------------------------------
+
+def caso_112d_05_curinga_casa_no_maximo_5000_nomes():
+    print("112d-5. curinga do cache: no máximo MAX_CASADOS nomes casados por pasta; passou, para e registra")
+    c = Cenario()
+    m = carrega_modulo(c.raiz)
+    base = c.tmp + "/base"
+    for i in range(30):
+        os.makedirs(f"{base}/p{i}/Cache")
+    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY)
+    m.MAX_CASADOS = 10
+    achados = m._casa(fd, "p*", "luna")
+    confere(len(achados) == 10 and m._PARCIAL["v"], f"passou do teto: só 10 nomes guardados ({len(achados)}) e a limpeza fica marcada como parcial")
+    confere(any("li só parte" in e and "nomes casam" in e for e in m._EVENTOS), "o log diz que leu só parte")
+    m.MAX_CASADOS = 5000
+    m._PARCIAL["v"] = False
+    confere(len(m._casa(fd, "p*", "luna")) == 30 and not m._PARCIAL["v"], "controle: dentro do teto os 30 nomes voltam, sem parcial")
+    confere(m.MAX_CASADOS == 5000, "o teto padrão é 5000")
+    os.close(fd)
+    c.limpar()
+
+
+def caso_112d_06_prazo_curto_com_podman_lento_ainda_grava():
+    print("112d-6. prazo: PrazoEsgotado não é engolido pelas fases, e sem 15 s de rodada o agente não recebe comando novo")
+    c = Cenario()
+    try:
+        m = carrega_modulo(c.raiz)
+        confere(not issubclass(m.PrazoEsgotado, Exception), "PrazoEsgotado não é Exception: nenhum `except Exception` o absorve")
+        c.agentes("a1", "a2", "a3")
+        for sl in ("a1", "a2", "a3"):
+            c.escreve(f"var/lib/dgclaw/sentinela/parados/{sl}", "2026-01-01 00:00:00 +0000 UTC", 0o600)
+        c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"a1": "falha", "a2": "falha", "a3": "falha"},
+                 "podman": {"inspect": {"a1": "exited", "a2": "exited", "a3": "exited"}}})
+        m.PRAZO_RODADA = 20
+        original = m.cmd_falso
+
+        def lento(args):
+            if args[0] == "podman":
+                time.sleep(3)
+            return original(args)
+
+        m.cmd_falso = lento
+        rodar_dentro(c, m)
+        inspecoes = [x for x in c.comandos() if x.startswith("podman inspect")]
+        confere(len(inspecoes) == 2, f"só o primeiro agente é consultado (2 inspect), os outros ficam sem comando novo (houve {len(inspecoes)})")
+        confere(os.path.exists(c.raiz + "/var/lib/dgclaw/sentinela/estado.json") and os.path.exists(c.raiz + "/var/lib/dgclaw/web/sentinela/estado.json"), "a rodada ainda grava o estado e o painel")
+        confere(any("faltou tempo na rodada" in e for e in m._EVENTOS), "o log diz que mantive o último estado")
+        confere(sorted(c.interno()["agentes"]) == ["a1", "a2", "a3"] and c.interno()["agentes"]["a2"]["estado"] == "ok", "os agentes não consultados mantêm o estado anterior")
+    finally:
+        c.limpar()
+    # controle: com prazo de sobra os três são consultados
+    c = Cenario()
+    try:
+        c.agentes("a1", "a2", "a3")
+        for sl in ("a1", "a2", "a3"):
+            c.escreve(f"var/lib/dgclaw/sentinela/parados/{sl}", "2026-01-01 00:00:00 +0000 UTC", 0o600)
+        c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"a1": "falha", "a2": "falha", "a3": "falha"},
+                 "podman": {"inspect": {"a1": "exited", "a2": "exited", "a3": "exited"}}})
+        c.rodar()
+        confere(len([x for x in c.comandos() if x.startswith("podman inspect")]) == 6, "controle: com tempo, os 3 agentes são consultados (6 inspect)")
+    finally:
+        c.limpar()
+
+
+def caso_112d_07_cadastro_com_agente_invalido_e_ilegivel():
+    print("112d-7. cadastro: agente sem slug, slug inválido ou runner recusado torna o cadastro ilegível; outro tipo é ignorado")
+    c = Cenario()
+    m = carrega_modulo(c.raiz)
+    base = {"slug": "luna", "nome": "Luna", "tipo": "agente", "runner": "http://127.0.0.1:4311", "container": "dgclaw-luna"}
+    casos = [("sem slug", {"tipo": "agente", "runner": "http://127.0.0.1:4312"}),
+             ("slug inválido", {**base, "slug": "../luna"}),
+             ("slug que não é texto", {**base, "slug": 7}),
+             ("runner fora da máquina", {**base, "slug": "akaki", "runner": "http://10.0.0.5:4312"}),
+             ("runner sem porta", {**base, "slug": "akaki", "runner": "http://127.0.0.1"})]
+    for rotulo, ruim in casos:
+        c.escreve("etc/dgclaw/agentes.json", json.dumps({"agentes": [base, ruim]}))
+        m._EVENTOS.clear()
+        confere(m.ler_agentes(True) is None and m._EVENTOS, f"{rotulo}: cadastro ilegível (None), com o motivo no log")
+    c.escreve("etc/dgclaw/agentes.json", json.dumps({"agentes": [base, {"tipo": "admin", "runner": "http://127.0.0.1:4301"}, {"tipo": "admin", "slug": "../x"}]}))
+    confere([a["slug"] for a in m.ler_agentes(True)] == ["luna"], "controle: entrada de outro tipo (admin) continua ignorada, mesmo sem slug válido")
+    c.limpar()
+    # na rodada: o agente conhecido não some e o problema aparece
+    c = Cenario()
+    c.agentes("luna")
+    c.falso({"disco": [disco(10)], "ram": ram(10)})
+    c.rodar()
+    reg = json.loads(c.le("etc/dgclaw/agentes.json"))
+    reg["agentes"].append({"tipo": "agente", "runner": "http://127.0.0.1:4399"})
+    c.escreve("etc/dgclaw/agentes.json", json.dumps(reg))
+    c.rodar()
+    confere("luna" in c.interno()["agentes"] and c.painel()["problema"] == ["não consegui ler o cadastro de agentes"], "na rodada o agente conhecido fica no estado e o monitoramento aparece como prejudicado")
+    c.limpar()
+
+
+def caso_112d_08_consulta_inconclusiva_nao_e_unidade_ausente():
+    print("112d-8. serviços: systemctl cat que expira não conta como unidade ausente e não encerra uma queda")
+    tg = Gravador()
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    parado = {"dgclaw-admin": False, "dgclaw-web": True, "caddy": True}
+    c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": parado})
+    c.rodar()
+    c.rodar()
+    confere(any(x["nome"] == "dgclaw-admin" and not x["ativo"] for x in c.painel()["servicos"]), "controle: com o Admin parado, a queda é anunciada")
+    antes = len(c.textos_tg())
+    for rc in (124, 125, 126, 127):
+        c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {**parado, "dgclaw-admin": True}, "cat_rc": {"dgclaw-admin": rc}})
+        c.rodar()
+        confere(any(x["nome"] == "dgclaw-admin" and not x["ativo"] for x in c.painel()["servicos"]) and c.painel()["nivel_geral"] != "ok", f"cat com código {rc}: a queda continua, sem recuperação")
+    confere(not any("voltou" in t or "RESOLVIDO" in t for t in c.textos_tg()[antes:]), "nenhum aviso de recuperação com a consulta inconclusiva")
+    confere("não consegui consultar o systemd" in c.le("var/log/dgclaw/sentinela.log"), "o log diz que a consulta foi inconclusiva")
+    c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {**parado, "dgclaw-admin": True}})
+    c.rodar()
+    confere(any("voltou" in t for t in c.textos_tg()[antes:]) and c.painel()["nivel_geral"] == "ok", "com o cat respondendo e o is-active confirmando, a recuperação é anunciada")
+    c.limpar()
+    # controle: unidade ausente de verdade (rc 1, sem saída) continua fora da lista
+    c = Cenario()
+    c.agentes("luna")
+    c.falso({"disco": [disco(10)], "ram": ram(10), "servicos": {"dgclaw-web": True, "caddy": True}})
+    c.rodar()
+    confere(not any(x["nome"] == "dgclaw-admin" for x in c.painel()["servicos"]) and "não consegui consultar o systemd" not in c.le("var/log/dgclaw/sentinela.log"), "controle: unidade ausente de verdade fica fora da lista, sem erro")
+    c.limpar()
+    tg.parar()
+
+
+def caso_112d_10_inspect_que_falha_manda_o_navegador_para_o_fim_da_fila():
+    print("112d-10. religar navegador: falha do podman inspect também manda o slug para o fim da fila")
+    c = Cenario()
+    m = carrega_modulo(c.raiz)
+    agentes = [{"slug": "a", "nome": "A", "container": "dgclaw-a"}, {"slug": "b", "nome": "B", "container": "dgclaw-b"}]
+    for rc, esperado in ((124, ["b", "a"]), (1, ["b", "a"]), (125, ["b"])):
+        m.cmd = lambda args, timeout=10, rc=rc: (rc, "")
+        est = {"alivio": {"fechados": ["a", "b"]}}
+        m.religa_navegador(est, agentes, T0, [])
+        confere(est["alivio"]["fechados"] == esperado, f"inspect com código {rc}: fila {esperado}" + (" (controle: container que não existe sai da lista)" if rc == 125 else ""))
+    c.limpar()
+
+
+def caso_112d_11_so_o_canal_do_whatsapp_caido_nao_manda_reiniciar_o_runner():
+    print("112d-11. aviso de queda só do WhatsApp: pede ao Admin para conferir o canal, sem mandar reiniciar o runner")
+    tg = Gravador()
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.falso({"disco": [disco(10)], "ram": ram(10), "podman": {"exec": {"luna": {"enabled": "enabled", "active": "inactive"}}}})
+    for _ in range(5):
+        c.rodar()
+    t = "\n".join(c.textos_tg())
+    confere("canal_caido" == c.painel()["agentes"][0]["estado"], "controle: só o canal caiu")
+    confere("peça ao Admin para conferir o canal do WhatsApp do agente luna" in t and "agente reiniciar" not in t and "agente iniciar" not in t, "o aviso manda conferir o canal e não reiniciar o runner")
+    c.limpar()
+    c = Cenario(tg=tg)
+    c.agentes("luna")
+    c.falso({"disco": [disco(10)], "ram": ram(10), "runners": {"luna": "falha"}})
+    c.rodar()
+    c.rodar()
+    confere("sudo dgclaw agente reiniciar luna" in "\n".join(c.textos_tg()), "controle: runner caído continua com o comando de reiniciar")
+    c.limpar()
+    tg.parar()
+
+
+def caso_112d_12_senha_de_email_com_acento_nao_derruba_os_outros_canais():
+    print("112d-12. e-mail com usuário ou senha acentuados: motivo fixo no log, sem segredo, e os canais seguintes seguem")
+    tg, pu, smtp = Gravador(), Gravador(), Smtp(auth=True)
+    base = f"EMAIL_SMTP_HOST=127.0.0.1\nEMAIL_SMTP_PORTA={smtp.porta}\nEMAIL_DE=a@exemplo.com.br\nEMAIL_PARA=b@exemplo.com.br\nEMAIL_USUARIO=%s\nEMAIL_SENHA=%s"
+    c = Cenario(conf=base % ("usuario", "sênhaSecreta99"), tg=tg, pulso=pu)
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    r = c.rodar()
+    log = c.le("var/log/dgclaw/sentinela.log")
+    confere(r.returncode == 0 and len(pu.pedidos) == 1, "a rodada termina e o pulso sai")
+    confere("a senha ou o usuário do e-mail têm caractere que o servidor não aceita" in log, "o log traz o motivo fixo")
+    confere("sênhaSecreta99" not in log + r.stderr + json.dumps(c.painel()), "a senha não aparece no log, no erro nem no painel")
+    confere(len(c.textos_tg()) == 2, "o Telegram também avisou (os dois canais)")
+    c.limpar()
+    c = Cenario(conf=base % ("usuário", "SenhaSecreta99"), tg=tg, pulso=pu)
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    c.rodar()
+    confere("têm caractere que o servidor não aceita" in c.le("var/log/dgclaw/sentinela.log"), "usuário acentuado também é tratado")
+    c.limpar()
+    c = Cenario(conf=base % ("usuario", "SenhaSecreta99"), tg=tg, pulso=pu)
+    c.falso({"disco": [disco(95)], "ram": ram(10)})
+    c.rodar()
+    confere(len(smtp.mensagens) == 1 and "caractere que o servidor não aceita" not in c.le("var/log/dgclaw/sentinela.log"), "controle: credencial ASCII autentica e o e-mail sai")
+    c.limpar()
+    tg.parar()
+    pu.parar()
+    smtp.parar()
+
+
+def caso_112d_13_levantamento_com_nomes_reversiveis_e_du_com_nul():
+    print("112d-13. levantar: du --null, escape reversível \\xHH, pastas que colidiam aparecem distintas")
+    c = Cenario()
+    os.makedirs(c.raiz + "/tmp", exist_ok=True)
+    a, b = c.raiz + "/tmp/pasta?x", c.raiz + "/tmp/pastaçx"
+    quebra = c.raiz + "/tmp/linha1\nlinha2"
+    c.falso({"pastas": {a: 3 * 1024 ** 3, b: 2 * 1024 ** 3, quebra: 1024 ** 3}})
+    r = c.rodar("levantar", "--json")
+    caminhos = [x["caminho"] for x in json.loads(r.stdout)["pastas"]]
+    confere(len(set(caminhos)) == 3, f"as três pastas aparecem distintas ({caminhos})")
+    confere(any(x.endswith("/tmp/pasta\\x3fx") for x in caminhos) and any(x.endswith("/tmp/pasta\\xc3\\xa7x") for x in caminhos), "cada caractere fora da lista vira \\xHH por byte UTF-8")
+    confere(sum("linha1" in x for x in caminhos) == 1 and any(x.endswith("linha1\\x0alinha2") for x in caminhos), "nome com quebra de linha é um item só")
+    m = carrega_modulo(c.raiz)
+    confere(m.nome_seguro("a\\b") == "a\\x5cb", "a barra invertida vira \\x5c (o escape é reversível)")
+    confere(m.nome_seguro("/var/log/a b-c.d") == "/var/log/a b-c.d", "controle: nome comum passa como está")
+    confere(any("du -x --null" in x for x in c.comandos()), "o du é chamado com --null")
+    c.limpar()
+
+
+def caso_112d_14_faxina_parcial_fica_nos_restantes():
+    print("112d-14. faxina: item que parou por limite volta como parcial e fica em `restantes`; item completo sai")
+    c = Cenario()
+    m = carrega_modulo(c.raiz)
+    velho = time.time() - 10 * 86400
+    base = c.raiz + "/tmp"
+    os.makedirs(base)
+    for i in range(12):
+        arq = f"{base}/v{i}.txt"
+        with open(arq, "w") as f:
+            f.write("x")
+        os.utime(arq, (velho, velho))
+    item = {"id": "tmp-velhos", "tipo": "apagar-velhos", "raizes": ["/tmp"], "padroes": ["*"], "dias": 3, "descricao": "tmp"}
+    m.MAX_ENTRADAS = 5
+    rc, parcial = m.executa_item(item, 10)
+    confere(rc == 0 and parcial, "limite baixo de entradas: o item volta como parcial")
+    m.MAX_ENTRADAS = 200_000
+    rc, parcial = m.executa_item(item, 10)
+    confere(rc == 0 and not parcial, "controle: sem limite estourado o item termina completo")
+    c.limpar()
+    # na rodada: o item parcial vai para `restantes`, e o completo sai
+    c = Cenario()
+    os.makedirs(c.raiz + "/tmp")
+    for i in range(12):
+        arq = f"{c.raiz}/tmp/v{i}.txt"
+        with open(arq, "w") as f:
+            f.write("x")
+        os.utime(arq, (time.time() - 10 * 86400, time.time() - 10 * 86400))
+    c.falso({"disco": [disco(92)], "ram": ram(10)})
+    m = carrega_modulo(c.raiz)
+    m.MAX_ENTRADAS = 5
+    rodar_dentro(c, m)
+    restantes = c.interno()["faxina"]["restantes"]
+    confere("tmp-velhos" in restantes, f"a rodada guarda o item parcial em restantes ({restantes})")
+    confere(any("parcial" in a["descricao"] for a in c.interno()["acoes"] if a["tipo"] == "faxina"), "a ação diz que foi parcial")
+    m = carrega_modulo(c.raiz)
+    rodar_dentro(c, m)
+    confere("tmp-velhos" not in c.interno()["faxina"]["restantes"], "controle: na rodada seguinte, sem estouro, o item completo sai de restantes")
+    c.limpar()
 
 
 def main():

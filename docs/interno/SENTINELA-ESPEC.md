@@ -119,8 +119,8 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
 
 - Agentes: `/etc/dgclaw/agentes.json`, itens com `tipo == "agente"`. Cada um tem `runner` no formato
   `host:porta`. Rodada: `GET http://127.0.0.1:<porta>/api/saude` com timeout de 3 s (aceitar só host
-  127.0.0.1/localhost; outro host no registro = não consulta e marca `motivo: registro com endereço fora da
-  máquina`). Falhou `AGENTE_CAIDO_RODADAS` rodadas seguidas: o agente vira `caido`; aí, uma vez, rodar
+  127.0.0.1/localhost com porta; um agente sem `slug` válido ou com `runner` recusado torna o cadastro ilegível,
+  com o motivo no log; entradas de outro tipo, como o Admin, são ignoradas). Falhou `AGENTE_CAIDO_RODADAS` rodadas seguidas: o agente vira `caido`; aí, uma vez, rodar
   `podman inspect -f '{{.State.Status}}' dgclaw-<slug>` (timeout 10 s) para o motivo: "container parado",
   "container não existe", "container ligado mas o programa do agente não responde".
 - A cada 5 rodadas, para cada container ligado, conferir o canal do WhatsApp:
@@ -141,12 +141,18 @@ O `nivel_geral` é o pior entre disco, RAM, agentes e serviços (agente ou servi
   marcador é ignorado; sem marcador, container parado continua sendo alarme. Com o container `running` e o marcador com mais
   de 300 s (mtime), o marcador também vence e é apagado, mesmo com o `StartedAt` igual (a parada não se completou).
 - Serviços do servidor: `systemctl is-active dgclaw-web dgclaw-admin caddy` (os que existirem com
-  `systemctl cat`; o que não existe não entra). Inativo 2 rodadas seguidas = crítico, motivo com o nome.
+  `systemctl cat`; o que não existe, com código 1 ou 4, não entra). `systemctl cat` com código 124 a 127 é consulta
+  inconclusiva: o serviço mantém o estado anterior, o log diz "não consegui consultar o systemd" e uma queda só
+  termina com o `is-active` confirmando ativo. Inativo 2 rodadas seguidas = crítico, motivo com o nome.
+- Com menos de 15 s de rodada, a conferência por agente (marcador de parada, `podman inspect`) não começa comando novo:
+  o agente fica com o último estado e o log diz que faltou tempo. `PrazoEsgotado` herda de `BaseException`, então
+  nenhum `except Exception` das fases o absorve.
 - A sentinela **não reinicia agente nem serviço** sozinha (reiniciar no meio de uma conversa de cliente é
   decisão do dono e o runner já tem `--restart unless-stopped`). Ela avisa com o comando exato:
   `sudo dgclaw agente iniciar <slug>` (container parado) / `sudo dgclaw agente reiniciar <slug>` (container ligado e
   runner mudo; a CLI recusa reiniciar com o container desligado) / `sudo systemctl restart <serviço>` / "peça ao
-  Admin". Cadastro `agentes.json` que existe e não pôde ser lido não vale como "sem agentes": o último estado de cada
+  Admin". Agente só com o canal do WhatsApp caído: "peça ao Admin para conferir o canal do WhatsApp do agente <slug>"
+  (reiniciar o runner não religa o canal). Cadastro `agentes.json` que existe e não pôde ser lido não vale como "sem agentes": o último estado de cada
   agente é guardado, o painel mostra o problema de monitoramento ("não consegui ler o cadastro de agentes", nível
   `serio`) e o pulso vai como falha até uma leitura válida. A chave `agentes` precisa ser uma lista (`{}` é ilegível), e o
   arquivo que sumiu depois de a sentinela já conhecer agentes conta como ilegível; sem agente conhecido, a ausência do
@@ -181,12 +187,15 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 - O mesmo vale para `apagar-velhos`: `os.walk(..., followlinks=False)`, `os.lstat` antes de apagar, só
   `stat.S_ISREG`, e conferir `st_dev` igual ao da raiz.
 - Nenhuma das duas limpezas atravessa ponto de montagem, bind mount incluído (o `st_dev` dele é o do disco de
-  origem, então só a lista de `/proc/self/mountinfo`, lida uma vez, o denuncia). A raiz do cache também. A raiz do `apagar-velhos`, se for ponto de montagem, só é limpa quando o tipo do sistema de
-  arquivos for `tmpfs`; outro tipo (bind mount, disco à parte) é pulado com registro. Se o
+  origem, então só a lista de `/proc/self/mountinfo`, lida uma vez, o denuncia). A raiz do cache também. A raiz do `apagar-velhos`, se for ponto de montagem (de qualquer tipo, tmpfs incluído, que fica em memória e não alivia o disco), é pulada com registro. Se o
   `mountinfo` não puder ser lido, a faxina não limpa nada e registra o motivo. O curinga do cache lê os nomes um a
-  um (`scandir`, sem ordenar) com o mesmo limite de entradas e de tempo, e o log da rodada guarda no máximo 200
-  eventos. Nomes de pasta mostrados no `levantar` e nos avisos trocam por `?` tudo fora de letras, números, ponto,
-  barra, espaço e hífen, e são cortados em 120 caracteres.
+  um (`scandir`, sem ordenar) com o mesmo limite de entradas e de tempo, guarda no máximo 5000 nomes casados por
+  pasta (passou, para e registra que leu só parte), e o log da rodada guarda no máximo 200
+  eventos. O `levantar` lê o `du` com `--null` e mostra o caminho inteiro com escape reversível: cada caractere fora
+  de letras, números, ponto, barra, espaço e hífen vira `\xHH` (um por byte UTF-8, e a barra invertida vira `\x5c`).
+  No painel e nos avisos o nome é cortado em 120 caracteres, com `...` no fim.
+- Item da faxina que parou por limite de entradas ou de tempo é parcial: fica em `faxina.restantes`, a ação e o log
+  dizem "parcial", e a próxima rodada tenta de novo (sem guardar progresso).
 - Teste obrigatório: casa falsa com `.cache/pip` como link para uma pasta "de fora" com um arquivo; depois da
   faxina o arquivo de fora tem de continuar lá.
 
@@ -204,19 +213,17 @@ estranhos; ele pode trocar `.cache/pip` por um link simbólico para `/etc`. A re
 
 **Alívio de RAM** (`ALIVIO_RAM_AUTOMATICO=1`): RAM em `critico` por 3 rodadas seguidas.
 
-1. Se `dgclaw-ronda.service` está ativo: `systemctl stop dgclaw-ronda.service` (o vigia da ronda roda de novo
-   depois, no modo econômico).
-2. Se continuar crítico na rodada seguinte: achar o container de agente que mais usa memória
+1. Achar o container de agente que mais usa memória
    (`podman stats --no-stream --format json`, timeout 20 s) e fechar **só o navegador** dele. Percorre os
    containers por uso decrescente, pula os que foram tratados há menos de 30 minutos e os que não têm o navegador
    ativo (`podman exec <c> systemctl is-active dgclaw-tela-chrome.service` diferente de `active`), faz no máximo 4
    consultas por rodada e para no primeiro que serve:
    `podman exec dgclaw-<slug> systemctl stop dgclaw-tela-chrome.service`. Só se o stop devolveu 0 o slug entra em
    `alivio.fechados` do estado (estado antigo sem a chave começa com a lista vazia). **Nunca** parar o runner, o
-   WhatsApp, o painel do agente, o Web, o Admin nem o Caddy.
-3. Aviso dizendo o que foi feito: "Fechei o navegador do agente X para liberar memória. A conversa dele
+   WhatsApp, o painel do agente, o Web, o Admin, o Caddy nem a ronda de segurança (ela pode estar aplicando uma correção).
+2. Aviso dizendo o que foi feito: "Fechei o navegador do agente X para liberar memória. A conversa dele
    continua de pé; o navegador é religado sozinho quando a memória normaliza."
-4. Quando o nível da memória volta a `ok`, religa UM navegador por rodada (`systemctl start
+3. Quando o nível da memória volta a `ok`, religa UM navegador por rodada (`systemctl start
    dgclaw-tela-chrome.service`), mesmo com `ALIVIO_RAM_AUTOMATICO=0`, para não deixar fechado para sempre. Sucesso ou
    agente inexistente tira da lista (com ação e evento); falha registra e tenta na rodada seguinte; container
    parado tira da lista, porque ao ligar a unidade (enabled) sobe o navegador junto.
@@ -294,7 +301,8 @@ minutos. Timeout = escreve "não deu tempo de medir as pastas".
 Cada canal tem o seu prazo (o que sobra da rodada dividido entre os que faltam, Telegram com teto de 20 s), e o
 estado, o aviso pendente e o estado do painel são gravados antes da primeira chamada de rede e de novo depois. O
 destino do Telegram aparece pela posição ("destino 1"), nunca pelo id do chat, e o texto que o Telegram ou o
-servidor de e-mail devolveu não entra no motivo: só o status ou uma causa de lista fechada.
+servidor de e-mail devolveu não entra no motivo: só o status ou uma causa de lista fechada. Usuário ou senha do e-mail com caractere que o `smtplib` não codifica (acento) viram o motivo
+"a senha ou o usuário do e-mail têm caractere que o servidor não aceita", sem o segredo, e os canais seguintes continuam.
 
 Falha de envio: loga o canal, o status e o motivo (sem segredo), grava em `canais.ultima_falha` do estado do
 painel, e tenta de novo na rodada seguinte (o aviso fica pendente até sair em pelo menos um canal externo).
@@ -431,7 +439,7 @@ Casos mínimos:
    com motivo, permissão 600.
 8. Nenhum segredo (token, senha, URL do pulso) aparece no log, no estado do painel, na saída `--json` nem nas
    mensagens de erro.
-9. Alívio de RAM: para a ronda primeiro, depois só o navegador do maior container, nunca mais de uma vez em
+9. Alívio de RAM: só o navegador do maior container, nunca mais de uma vez em
    30 min por agente, nunca outra unidade.
 10. Instalador (`tests/instalador`): as unidades são escritas com os campos acima; `sentinela.conf` existente
     com linha alheia não é tocado; drop-in do journald não é criado se já existe `SystemMaxUse`.

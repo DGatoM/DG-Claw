@@ -37,6 +37,7 @@ EMOJI = {"aviso": "🟡", "serio": "🟠", "critico": "🔴", "ok": "✅"}
 PRAZO_RODADA = 45
 GB = 1024 ** 3
 MB = 1024 ** 2
+RESERVA_COMANDOS_S = 15  # com menos que isso de rodada, as consultas por agente não começam comando novo
 SERVICOS_SERVIDOR = ["dgclaw-web", "dgclaw-admin", "caddy"]
 PONTOS_DISCO = ["/", "/var/lib/dgclaw", "/var/lib/containers", "/var/log", "/tmp", "/home"]
 PASTAS_MEDIDAS = ["/var/lib/containers", "/var/log", "/tmp", "/var/tmp", "/root", "/home", "/opt"]
@@ -60,8 +61,9 @@ MAX_EVENTOS = 200
 _FAKE = {"dados": None, "lido": False}
 
 
-class PrazoEsgotado(Exception):
-    """Não herda de OSError de propósito: as escritas protegidas não podem engolir o estouro do tempo da rodada."""
+class PrazoEsgotado(BaseException):
+    """Herda de BaseException de propósito: nem as escritas protegidas (OSError) nem os `except Exception` das fases da rodada
+    podem engolir o estouro do tempo. Só `rodar()` a trata."""
 
 
 class ErroSentinela(Exception):
@@ -184,9 +186,17 @@ def ev(texto):
         _EVENTOS.append(f"{iso(agora())} passou de {MAX_EVENTOS} eventos nesta rodada; os seguintes não foram registrados.")
 
 
-def nome_seguro(caminho, limite=120):
-    """Nome de pasta vindo do disco é dado, nunca instrução: o que não é letra, número, ponto, barra, espaço ou hífen vira `?`."""
-    return re.sub(r"[^A-Za-z0-9._/ -]", "?", str(caminho))[:limite]
+def nome_seguro(caminho):
+    """Nome de pasta vindo do disco é dado, nunca instrução. Escape reversível, sem cortar: cada caractere fora de letras,
+    números, ponto, barra, espaço e hífen vira `\\xHH` por byte UTF-8 (a barra invertida vira `\\x5c`), então duas pastas
+    diferentes nunca aparecem com o mesmo nome e uma quebra de linha não parte o nome em dois."""
+    return "".join(c if re.fullmatch(r"[A-Za-z0-9._/ -]", c) else "".join(f"\\x{b:02x}" for b in c.encode("utf-8", "surrogateescape"))
+                   for c in str(caminho))
+
+
+def corta(texto, limite=120):
+    """Para o painel e os avisos: passou do limite, termina em `...`."""
+    return texto if len(texto) <= limite else texto[:limite] + "..."
 
 
 def stderr(texto):
@@ -631,18 +641,23 @@ def cmd_falso(args):
             return (0 if v == "active" else 3), v + "\n"
         return (0, "active\n") if v else (3, "inactive\n")
     if a[:2] == ["systemctl", "cat"]:
+        if a[-1] in f.get("cat_rc", {}):
+            return f["cat_rc"][a[-1]], ""
         padrao = a[-1] in SERVICOS_SERVIDOR if "servicos" not in f else a[-1] in f["servicos"]
         return (0, "") if padrao else (1, "")
     if "du" in a:
         pastas = f.get("pastas", {})
-        linhas = [f"{b}\t{p}" for p, b in pastas.items()]
-        return 0, "\n".join(linhas) + ("\n" if linhas else "")
+        return 0, "".join(f"{b}\t{p}\0" for p, b in pastas.items())
     return 0, ""
 
 
 def existe_servico(nome):
+    """True se a unidade existe, False se não existe, None se a consulta foi inconclusiva (tempo esgotado, sem permissão,
+    comando não achado): inconclusiva não prova que a unidade sumiu."""
     rc, _ = cmd(["systemctl", "cat", nome], 5)
-    return rc == 0
+    if rc == 0:
+        return True
+    return None if rc in RC_FALHA_CMD else False
 
 
 def servico_ativo(nome, estados=("active",)):
@@ -730,19 +745,21 @@ MOTIVOS_EMAIL = (
     (smtplib.SMTPSenderRefused, "o servidor de e-mail recusou o remetente"),
     (smtplib.SMTPException, "o servidor de e-mail devolveu um erro"),
     (OSError, "não consegui conectar ao servidor de e-mail"),
+    # UnicodeError é ValueError: o smtplib só codifica usuário e senha em ASCII, e a montagem da mensagem também pode recusar.
+    (ValueError, "a senha ou o usuário do e-mail têm caractere que o servidor não aceita"),
 )
 
 
 def envia_email(cfg, texto):
     para = [x for x in cfg["EMAIL_PARA"].split(",") if x]
-    msg = EmailMessage()
-    msg["Subject"] = texto.splitlines()[0][:200] if texto else "Aviso da sentinela"
-    msg["From"] = cfg["EMAIL_DE"]
-    msg["To"] = ", ".join(para)
-    msg.set_content(texto)
     host, porta = cfg["EMAIL_SMTP_HOST"], int(cfg["EMAIL_SMTP_PORTA"])
     espera = max(1, min(15, restante() - 1))
     try:
+        msg = EmailMessage()
+        msg["Subject"] = texto.splitlines()[0][:200] if texto else "Aviso da sentinela"
+        msg["From"] = cfg["EMAIL_DE"]
+        msg["To"] = ", ".join(para)
+        msg.set_content(texto)
         if teste() and host in ("127.0.0.1", "localhost"):
             s = smtplib.SMTP(host, porta, timeout=espera)
         elif porta == 465:
@@ -757,7 +774,7 @@ def envia_email(cfg, texto):
                 s.login(cfg["EMAIL_USUARIO"], cfg["EMAIL_SENHA"])
             s.send_message(msg)
         return True, ""
-    except (smtplib.SMTPException, OSError) as e:
+    except (smtplib.SMTPException, OSError, ValueError) as e:
         # O texto que o servidor de e-mail devolveu não entra no motivo: só uma causa da lista abaixo.
         return False, next(m for t, m in MOTIVOS_EMAIL if isinstance(e, t))
 
@@ -910,6 +927,15 @@ def processos_ram():
     return sorted(([n, mb] for n, mb in soma.items()), key=lambda x: -x[1])[:5]
 
 
+def porta_do_runner(r):
+    """Porta do runner de um agente, só se o endereço é desta máquina; None se foi recusado."""
+    try:
+        u = urllib.parse.urlparse(r if "://" in r else "//" + r)
+        return u.port if u.hostname in ("127.0.0.1", "localhost") else None
+    except ValueError:
+        return None
+
+
 def ler_agentes(ja_conhecidos=False):
     """Lista de agentes; [] se ainda não há cadastro (e nenhum agente era conhecido); None se o cadastro não deu para ler, não
     tem a lista `agentes` ou sumiu depois de a sentinela já conhecer agentes (não é o mesmo que vazio)."""
@@ -928,8 +954,14 @@ def ler_agentes(ja_conhecidos=False):
         return None
     out = []
     for a in dados["agentes"]:
-        if a.get("tipo") != "agente" or not SLUG_RE.match(str(a.get("slug", ""))):
+        if a.get("tipo") != "agente":
             continue
+        if not isinstance(a.get("slug"), str) or not SLUG_RE.match(a["slug"]):
+            ev(f"o registro de agentes {caminhos()['agentes']} tem um agente sem nome válido (slug {limpa(str(a.get('slug', '')), 40) or 'ausente'}); sem ele não sei quais agentes vigiar. Mantive o último estado conhecido.")
+            return None
+        if porta_do_runner(str(a.get("runner", ""))) is None:
+            ev(f"o registro de agentes {caminhos()['agentes']} tem o agente {a['slug']} com um endereço de runner que a sentinela recusa (só aceita 127.0.0.1 ou localhost, com porta); sem ele não sei vigiar esse agente. Mantive o último estado conhecido.")
+            return None
         out.append({"slug": a["slug"], "nome": a.get("nome") or a["slug"], "runner": str(a.get("runner", "")),
                     "container": a.get("container") or f"dgclaw-{a['slug']}"})
     return out
@@ -940,12 +972,11 @@ def consulta_runner(ag):
     f = fake()
     if f is not None and "runners" in f:
         return f["runners"].get(ag["slug"], "ok") == "ok", ""
-    r = ag["runner"]
-    u = urllib.parse.urlparse(r if "://" in r else "//" + r)
-    if u.hostname not in ("127.0.0.1", "localhost") or not u.port:
+    porta = porta_do_runner(ag["runner"])
+    if porta is None:
         return None, "registro com endereço fora da máquina"
     try:
-        st, _ = http(f"http://127.0.0.1:{u.port}/api/saude", "GET", None, None, 3, ler_corpo=False)
+        st, _ = http(f"http://127.0.0.1:{porta}/api/saude", "GET", None, None, 3, ler_corpo=False)
     except OSError:
         return False, ""
     return 200 <= st < 300, ""
@@ -993,7 +1024,7 @@ def parado_pelo_dono(ag):
     """Marcador gravado por `dgclaw agente parar` E container fora do ar. O marcador guarda o StartedAt da execução que o dono
     parou: se o container já subiu de novo por outro caminho (StartedAt diferente), o marcador é de outra vida e é apagado,
     senão esconderia uma queda futura. Marcador vazio (StartedAt não lido na hora de parar) vale só enquanto o container
-    não for visto ligado. Container que não existe é problema, não parada."""
+    não for visto ligado. Container que não existe é problema, não parada. Devolve None (não medido) quando falta tempo na rodada."""
     caminho = os.path.join(caminhos()["dir_parados"], ag["slug"])
     try:
         st = os.lstat(caminho)
@@ -1007,6 +1038,8 @@ def parado_pelo_dono(ag):
     except OSError as e:
         ev(f"não consegui ler o marcador de parada do agente {ag['slug']} em {caminho} ({e.strerror or e}); tratei como não parado.")
         return False
+    if restante() < RESERVA_COMANDOS_S:
+        return None
     rc, saida = cmd(["podman", "inspect", "-f", "{{.State.Status}}", ag["container"]], 10)
     estado = saida.strip()
     if rc != 0:
@@ -1054,6 +1087,8 @@ def espaco_livre():
 
 MAX_PROFUNDIDADE = 64
 MAX_ENTRADAS = 200_000
+MAX_CASADOS = 5000  # nomes que um curinga pode casar numa pasta: o agente controla os nomes e a memória da sentinela é pequena
+_PARCIAL = {"v": False}  # a limpeza em curso parou por limite (entradas, tempo): o item não terminou
 _ABRE_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -1078,21 +1113,19 @@ _MONTAGENS = {"lidas": False, "pontos": None}
 
 def montagens_do_sistema():
     """Pontos de montagem de /proc/self/mountinfo, lidos uma vez por processo (bind mount incluído: o st_dev dele é o mesmo
-    do disco de origem, então só a lista de montagens o denuncia). Devolve {ponto: tipo do sistema de arquivos}, ou None se
-    o arquivo não pôde ser lido."""
+    do disco de origem, então só a lista de montagens o denuncia). Devolve o conjunto de pontos, ou None se o arquivo não
+    pôde ser lido."""
     if not _MONTAGENS["lidas"]:
         _MONTAGENS["lidas"] = True
         caminho = P("proc/self/mountinfo") if raiz() else "/proc/self/mountinfo"
-        pontos = {}
+        pontos = set()
         try:
             with open(caminho, encoding="utf-8", errors="replace") as f:
                 for l in f:
                     p = l.split(" ")
                     if len(p) > 4 and p[4] != "/":
                         mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), p[4])
-                        # Tipo do sistema de arquivos: o campo logo depois do " - " que fecha os campos opcionais.
-                        tipo = l.split(" - ", 1)[1].split(" ")[0] if " - " in l else ""
-                        pontos[os.path.realpath(P(mp))] = tipo
+                        pontos.add(os.path.realpath(P(mp)))
             _MONTAGENS["pontos"] = pontos
         except OSError as e:
             ev(f"não consegui ler {caminho} ({e.strerror or e}); sem a lista de montagens a faxina não limpa nada.")
@@ -1196,14 +1229,13 @@ def apagar_velhos(raizes, padroes, dias, pular, simular=False, agora_ts=None):
         except OSError:
             continue
         dev_raiz = _dev(st0)
-        # A própria raiz só é limpa se for pasta comum ou tmpfs: bind mount ou disco à parte (dados do dono) fica como está.
+        # A própria raiz só é limpa se for pasta comum: ponto de montagem (bind mount, disco à parte, tmpfs) fica como está.
         try:
             onde = os.readlink(f"/proc/self/fd/{fd0}")
         except OSError:
             onde = None
-        tipo = montagens_do_sistema().get(onde) if onde is not None else None
-        if onde is None or (tipo is not None and tipo != "tmpfs"):
-            ev(f"pulei {topo}: " + ("é um ponto de montagem que não é tmpfs" if onde is not None else "não consegui conferir se é montagem"))
+        if onde is None or onde in montagens_do_sistema():
+            ev(f"pulei {topo}: " + ("é um ponto de montagem" if onde is not None else "não consegui conferir se é montagem"))
             os.close(fd0)
             continue
         pilha, entradas = [], 0
@@ -1261,6 +1293,7 @@ def apagar_velhos(raizes, padroes, dias, pular, simular=False, agora_ts=None):
                 total += st.st_size
                 qtd += 1
         except Excedido as ex:
+            _PARCIAL["v"] = True
             ev(f"a faxina de {topo} parou: {ex}.")
         except OSError as ex:
             ev(f"não consegui percorrer {topo} para a faxina ({ex.strerror or ex}).")
@@ -1314,8 +1347,11 @@ def _casa(fd, parte, rotulo):
                 entradas += 1
                 _confere_limites(entradas)
                 if fnmatch.fnmatch(e.name, parte):
+                    if len(achados) >= MAX_CASADOS:
+                        raise Excedido(f"mais de {MAX_CASADOS} nomes casam com {parte!r}")
                     achados.append(e.name)
     except Excedido as ex:
+        _PARCIAL["v"] = True
         ev(f"li só parte de {rotulo or '.'}: {ex}; o que não li será tentado na próxima faxina.")
     except OSError:
         return []
@@ -1342,6 +1378,7 @@ def _percorre(fd, partes, rotulo, simular):
                 try:
                     total += arvore(fd, nome, not simular)
                 except Excedido as e:
+                    _PARCIAL["v"] = True
                     ev(f"parei em {rot}: {e}; o que ficou será tentado na próxima faxina.")
                 except OSError as e:
                     ev(f"não consegui apagar {rot} por inteiro: {e.strerror or e}")
@@ -1467,12 +1504,12 @@ def filtra_alvos(alvos, remotos):
 
 def du_bytes(caminhos_, timeout=20, extra=None, excluir=()):
     """Um du (com nice/ionice) numa lista de caminhos. Devolve ({caminho: bytes}, completou)."""
-    base = ["nice", "-n", "19", "ionice", "-c3", "du", "-x"] + (extra if extra else ["-s"]) + ["-B1"]
+    base = ["nice", "-n", "19", "ionice", "-c3", "du", "-x", "--null"] + (extra if extra else ["-s"]) + ["-B1"]
     base += [f"--exclude={x}" for x in excluir]
     rc, saida = cmd(base + ["--"] + list(caminhos_), timeout)
     res = {}
-    for l in saida.splitlines():
-        m = re.match(r"(\d+)\s+(.+)$", l)
+    for registro in saida.split("\0"):
+        m = re.fullmatch(r"(\d+)\t(.+)", registro, re.DOTALL)
         if m:
             res[m.group(2)] = int(m.group(1))
     return res, rc != 124
@@ -1521,8 +1558,10 @@ def estima_item(item):
 
 
 def executa_item(item, timeout):
-    """Roda um item do catálogo. Devolve a descrição do que fez; só tipos conhecidos, nunca comando livre."""
+    """Roda um item do catálogo; só tipos conhecidos, nunca comando livre. Devolve (código, parcial): parcial é True quando a
+    limpeza parou por limite de entradas ou de tempo e o item precisa rodar de novo."""
     t = item["tipo"]
+    _PARCIAL["v"] = False
     if t == "journal-vacuum":
         rc, _ = cmd(["journalctl", "--vacuum-size=500M"], timeout)
     elif t == "apt-clean":
@@ -1537,7 +1576,7 @@ def executa_item(item, timeout):
         rc = 0
     else:
         raise ErroSentinela(f"o item {item.get('id')} do catálogo tem tipo desconhecido ({t!r}).", "o catálogo só muda por versão nova do DG Claw.")
-    return rc
+    return rc, _PARCIAL["v"]
 
 
 def faxinar_agora(ids=None, executar=True):
@@ -1556,7 +1595,7 @@ def faxinar_agora(ids=None, executar=True):
             continue
         antes = espaco_livre()
         try:
-            rc = executa_item(item, 30 if not _PRAZO.get("limite") else max(1, min(30, _PRAZO["limite"] - time.time())))
+            rc, parcial = executa_item(item, 30 if not _PRAZO.get("limite") else max(1, min(30, _PRAZO["limite"] - time.time())))
         except Exception as e:  # noqa: BLE001 - um item que falha não impede os outros
             ev(f"faxina {item.get('id')} falhou ({type(e).__name__}: {e}).")
             resultado.append({"id": item["id"], "descricao": item["descricao"], "liberou_mb": 0, "ok": False, "pulado": False})
@@ -1564,7 +1603,9 @@ def faxinar_agora(ids=None, executar=True):
         lib = max(0, espaco_livre() - antes)
         if rc != 0:
             ev(f"faxina {item['id']}: o comando terminou com código {rc}.")
-        resultado.append({"id": item["id"], "descricao": item["descricao"], "liberou_mb": round(lib / MB, 1), "ok": rc == 0, "pulado": False})
+        resultado.append({"id": item["id"], "descricao": item["descricao"], "liberou_mb": round(lib / MB, 1), "ok": rc == 0, "pulado": False, "parcial": parcial})
+        if parcial:
+            ev(f"faxina {item['id']}: parcial, parou por limite e o que ficou será tentado de novo.")
     return resultado
 
 
@@ -1655,7 +1696,7 @@ def estado_inicial():
     return {"versao": 1, "rodadas": 0, "disco": {"nivel": 0}, "ram": {"nivel": 0, "subindo": 0, "criticas": 0},
             "agentes": {}, "servicos": {}, "notificado": {}, "ultimo_aviso_em": None, "problema_desde": None, "seq": 0,
             "aviso": None, "pendente": None, "faxina": {"ultima": None, "restantes": []},
-            "alivio": {"ronda": False, "chrome": {}, "fechados": []}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
+            "alivio": {"chrome": {}, "fechados": []}, "reserva": {"criada_em": None, "liberada_em": None, "abaixo_desde": None},
             "pastas": None, "acoes": [], "canais": {"ultimo_envio_ok": None, "ultima_falha": None}, "config_hash": None}
 
 
@@ -1669,7 +1710,6 @@ def carrega_estado():
             dados.setdefault(k, v)
         # Estado gravado por versão antiga: sem "fechados" (ou com lixo no lugar) a lista recomeça vazia.
         alivio = dados["alivio"] if isinstance(dados.get("alivio"), dict) else {}
-        alivio.setdefault("ronda", False)
         if not isinstance(alivio.get("chrome"), dict):
             alivio["chrome"] = {}
         alivio["fechados"] = [x for x in alivio["fechados"] if isinstance(x, str) and SLUG_RE.match(x)] if isinstance(alivio.get("fechados"), list) else []
@@ -1710,7 +1750,7 @@ def maiores_pastas(est, agora_ts):
     res, completo, puladas = du_por_pasta(alvos, 20, 8)
     for p in puladas:
         ev(f"maiores pastas: pulei {p}")
-    lista = [{"caminho": nome_seguro(no_sistema(c)), "gb": round(b / GB, 1)} for c, b in sorted(res.items(), key=lambda x: -x[1])[:5]]
+    lista = [{"caminho": corta(nome_seguro(no_sistema(c))), "gb": round(b / GB, 1)} for c, b in sorted(res.items(), key=lambda x: -x[1])[:5]]
     est["pastas"] = {"em": agora_ts, "lista": lista, "completo": completo and bool(res)}
     return lista, completo and bool(res)
 
@@ -1845,7 +1885,11 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
             vistos.add(slug)
             s = est["agentes"].setdefault(slug, {"falhas": 0, "estado": "ok", "desde": None, "motivo": "", "canal": "ok", "canal_desde": None})
             ok, motivo_reg = respostas.get(ag["slug"], (False, ""))
-            if parado_pelo_dono(ag):
+            pelo_dono = parado_pelo_dono(ag)
+            if pelo_dono is None:
+                ev(f"agente {slug}: faltou tempo na rodada para conferir se foi parado pelo dono; mantive o último estado.")
+                continue
+            if pelo_dono:
                 s["falhas"] = 0
                 s["estado"], s["desde"], s["motivo"] = "parado", None, "parado pelo dono"
                 s["canal"], s["canal_desde"] = "ok", None
@@ -1860,7 +1904,9 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
                     s["estado"], s["desde"], s["motivo"] = "ok", None, ""
             else:
                 s["falhas"] += 1
-                if s["falhas"] >= cfg["AGENTE_CAIDO_RODADAS"] and s["estado"] != "caido":
+                if s["falhas"] >= cfg["AGENTE_CAIDO_RODADAS"] and s["estado"] != "caido" and restante() < RESERVA_COMANDOS_S:
+                    ev(f"agente {slug}: faltou tempo na rodada para conferir o container; a queda será decidida na próxima.")
+                elif s["falhas"] >= cfg["AGENTE_CAIDO_RODADAS"] and s["estado"] != "caido":
                     s["estado"], s["desde"] = "caido", agora_ts
                     s["motivo"] = motivo_container(ag)
                     mudancas.append(("caiu", slug))
@@ -1923,7 +1969,16 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     servicos_mal = []
     for nome in SERVICOS_SERVIDOR:
         try:
-            if not existe_servico(nome):
+            existe = existe_servico(nome)
+            if existe is None:
+                ev(f"serviço {nome}: não consegui consultar o systemd (consulta inconclusiva); mantive o estado anterior.")
+                anterior = est["servicos"].get(nome)
+                if anterior:
+                    painel_servicos.append({"nome": nome, "ativo": not anterior["caido"]})
+                    if anterior["caido"]:
+                        servicos_mal.append(nome)
+                continue
+            if not existe:
                 continue
             ativo = servico_ativo(nome)
             s = est["servicos"].setdefault(nome, {"inativo": 0, "caido": False})
@@ -1963,11 +2018,11 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
         try:
             ids = est["faxina"]["restantes"] or None
             res = faxinar_agora(ids, True)
-            est["faxina"]["restantes"] = [r["id"] for r in res if r.get("pulado")]
+            est["faxina"]["restantes"] = [r["id"] for r in res if r.get("pulado") or r.get("parcial")]
             est["faxina"]["ultima"] = agora_ts
             total_mb = sum(r.get("liberou_mb", 0) for r in res)
             for r in res:
-                acoes.append({"em": agora_ts, "tipo": "faxina", "descricao": f"{r['id']}: liberou {r.get('liberou_mb', 0):.0f} MB" + (" (faltou tempo, fica para a próxima rodada)" if r.get("pulado") else ""),
+                acoes.append({"em": agora_ts, "tipo": "faxina", "descricao": f"{r['id']}: liberou {r.get('liberou_mb', 0):.0f} MB" + (" (faltou tempo, fica para a próxima rodada)" if r.get("pulado") else " (parcial: parou por limite, fica para a próxima rodada)" if r.get("parcial") else ""),
                               "liberou_mb": r.get("liberou_mb", 0)})
             acoes.append({"em": agora_ts, "tipo": "faxina-resumo", "descricao": "", "texto": f"limpei caches e logs antigos (liberou {fmt_bytes(int(total_mb * MB))})"})
             ev(f"faxina automática: liberou {total_mb:.0f} MB.")
@@ -2003,8 +2058,6 @@ def _rodada(cfg, problemas, discos, reserva_liberada):
     try:
         if cfg["ALIVIO_RAM_AUTOMATICO"] and est["ram"]["criticas"] >= 3:
             alivio_ram(est, agentes, agora_ts, acoes)
-        elif nr < 3:
-            est["alivio"]["ronda"] = False
     except Exception as e:  # noqa: BLE001 - uma fase que falha nunca pode impedir avisos, pulso e estado
         ev(f"alívio de memória falhou ({type(e).__name__}: {e}); sigo com os avisos.")
     # Religar vale mesmo com ALIVIO_RAM_AUTOMATICO=0: o navegador que a sentinela fechou não pode ficar fechado para sempre.
@@ -2113,16 +2166,6 @@ def bytes_de(texto):
 
 def alivio_ram(est, agentes, agora_ts, acoes):
     """Só fecha o navegador do agente que mais usa memória; nunca runner, WhatsApp, painel, Web, Admin ou Caddy."""
-    if not est["alivio"]["ronda"]:
-        est["alivio"]["ronda"] = True
-        # A ronda é oneshot: enquanto roda, o systemd a mostra como "activating", não "active".
-        if servico_ativo("dgclaw-ronda.service", ("active", "activating")):
-            rc, _ = cmd(["systemctl", "stop", "dgclaw-ronda.service"], 20)
-            if rc == 0:
-                acoes.append({"em": agora_ts, "tipo": "alivio-ram", "descricao": "parei a ronda de segurança para liberar memória",
-                              "texto": "parei a ronda de segurança para liberar memória (ela roda de novo depois, no modo econômico)"})
-                ev("alívio de memória: parei dgclaw-ronda.service.")
-            return
     rc, saida = cmd(["podman", "stats", "--no-stream", "--format", "json"], 20)
     if rc != 0:
         ev(f"alívio de memória: o podman stats falhou (código {rc}); não fechei navegador nenhum.")
@@ -2186,7 +2229,10 @@ def religa_navegador(est, agentes, agora_ts, acoes):
         ev(f"alívio de memória: o container de {slug} não existe mais; não há navegador para religar.")
         return
     if rc != 0:
-        ev(f"alívio de memória: não consegui ver o estado do container de {slug} (código {rc}); tento religar o navegador na próxima rodada.")
+        # Vai para o fim da fila: um container que não responde não pode impedir os outros de voltar.
+        fechados.remove(slug)
+        fechados.append(slug)
+        ev(f"alívio de memória: não consegui ver o estado do container de {slug} (código {rc}); passei para o fim da fila e tento de novo na próxima rodada.")
         return
     if st.strip() != "running":
         fechados.remove(slug)
@@ -2240,7 +2286,6 @@ def decide_aviso(cfg, est, mudancas, acoes, geral, nd, nr, pior, discos, ram, pa
     elif tipo == "resolvido":
         aviso["titulo"] = "✅ RESOLVIDO · tudo voltou ao normal"
         est["problema_desde"] = None
-        est["alivio"]["ronda"] = False
     else:
         partes = []
         if nd:
@@ -2280,6 +2325,10 @@ def corpo_aviso(cfg, a, est, agentes_mal, agora_ts):
     for ag in agentes_mal:
         L.append(f"🔴 AGENTE FORA DO AR · {ag['nome']}" + (f" (há {duracao(agora_ts - est['agentes'][ag['slug']]['desde'])})" if ag["estado"] == "caido" and est["agentes"][ag["slug"]].get("desde") else ""))
         L.append(ag["motivo"] + ".")
+        if ag["estado"] == "canal_caido":
+            # Só o canal parou: o programa do agente está de pé e reiniciá-lo não religa o WhatsApp, só interrompe o resto.
+            L.append(f"O que fazer: peça ao Admin para conferir o canal do WhatsApp do agente {ag['slug']}.")
+            continue
         cmdo = comando_para({"slug": ag["slug"]}, ag["motivo"])
         L.append(f"O que fazer: {cmdo}" if cmdo.startswith("sudo") else f"O que fazer: {cmdo}.")
     for s in a["servicos_mal"]:
@@ -2534,7 +2583,7 @@ def cmd_faxinar(args):
         print("Faxina feita:" if executar else "Simulação (nada foi apagado). Para executar: sudo dgclaw sentinela faxinar --executar")
         for r in res:
             if executar:
-                print(f"  {r['id']}: liberou {r['liberou_mb']:.0f} MB" + ("" if r["ok"] else "  (não deu certo, veja o log)"))
+                print(f"  {r['id']}: liberou {r['liberou_mb']:.0f} MB" + ("" if r["ok"] else "  (não deu certo, veja o log)") + ("  (parcial, rode de novo)" if r.get("parcial") else ""))
             else:
                 e = r["estimativa_mb"]
                 print(f"  {r['id']}: " + ("liberaria cerca de %.0f MB" % e if e is not None else "não consegui estimar"))
