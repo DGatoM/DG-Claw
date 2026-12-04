@@ -8,6 +8,6 @@
       return '';
     }
     const extra = typeof classe === 'string' && /^[a-z0-9 -]+$/.test(classe) ? ' ' + classe : '';
-    return '<svg class="ds-ico' + extra + '" aria-hidden="true" focusable="false"><use href="/ds/icones.svg#i-' + nome + '"/></svg>';
+    return '<svg class="ds-ico' + extra + '" aria-hidden="true" focusable="false"><use href="' + (window.DS_SPRITE != null ? window.DS_SPRITE : '/ds/icones.svg') + '#i-' + nome + '"/></svg>';
   };
 })();

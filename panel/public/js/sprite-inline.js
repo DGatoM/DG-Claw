@@ -5,6 +5,8 @@
 (function () {
   'use strict';
   const PREFIXO = '/ds/icones.svg#';
+  // Quem monta ícone (dsIcone, sessões, integrações) passa a gerar "#i-x" direto: assim o navegador nem tenta o sprite externo.
+  globalThis.DS_SPRITE = '';
 
   function reescreve(no) {
     if (!no || no.nodeType !== 1) return;
