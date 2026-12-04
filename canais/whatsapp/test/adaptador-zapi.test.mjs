@@ -11,7 +11,7 @@ import { executar } from '../enviar-zapi.mjs';
 const NUM = '5511999999999';
 const G1 = '120363000000000000-group';
 const CLASSICA = { instancia: 'INST123', token: 'TOK456', clientToken: 'CLI789' };
-const OMNI = { provedor: 'omni', instancia: 'INST123', token: 'TOK456', omniSecret: 'SEGREDO-OMNI-999' };
+const OMNI = { provedor: 'omni', instancia: 'INST123', token: 'TOK456', omniSecret: 'teste-omni-999' };
 
 function fetchGravando(resposta = { ok: true, status: 200, json: async () => ({ messageId: 'M1' }) }) {
   const chamadas = [];
@@ -72,7 +72,7 @@ test('omni: base compat, mesmo path, Bearer e nenhum Client-Token', async () => 
   const a = criarAdaptadorZapi({ ...OMNI, clientToken: 'CLI789', fetchImpl: g.fetchImpl });
   assert.deepEqual(await a.enviarTexto({ tipo: 'grupo', valor: G1 }, 'oi'), { id: 'M1' });
   assert.equal(g.chamadas[0].url, 'https://zapi.omni.z-api.io/instances/INST123/token/TOK456/send-text');
-  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer SEGREDO-OMNI-999');
+  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
   assert.equal(g.chamadas[0].init.headers['Client-Token'], undefined);
   assert.deepEqual(JSON.parse(g.chamadas[0].init.body), { phone: G1, message: 'oi' });
 });
@@ -93,7 +93,7 @@ test('omni: grupos pela rota compat na base compat, com Bearer', async () => {
   const r = await criarAdaptadorZapi({ ...OMNI, fetchImpl: g.fetchImpl }).listarGrupos();
   assert.deepEqual(r.grupos, [{ id: G1, nome: 'Grupo A' }]);
   assert.equal(g.chamadas[0].url, 'https://zapi.omni.z-api.io/instances/INST123/token/TOK456/groups?page=1&pageSize=50');
-  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer SEGREDO-OMNI-999');
+  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
 });
 
 test('omni: status pela rota nativa, com Bearer e sem o token no caminho', async () => {
@@ -102,7 +102,7 @@ test('omni: status pela rota nativa, com Bearer e sem o token no caminho', async
   assert.deepEqual(s, { conectado: true, celularConectado: false, motivo: null });
   assert.equal(g.chamadas[0].url, 'https://api.omni.z-api.io/v1/channels/INST123/zapi/status');
   assert.equal(g.chamadas[0].init.method, 'GET');
-  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer SEGREDO-OMNI-999');
+  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
   assert.doesNotMatch(g.chamadas[0].url, /TOK456/);
 });
 
@@ -142,7 +142,7 @@ test('omni: 422 desconhecido e outros status mantem o texto do servidor, sem cre
 });
 
 test('omni: o omniSecret, o token e a instancia nunca aparecem em erro algum', async () => {
-  const eco = 'Bearer SEGREDO-OMNI-999 em /instances/INST123/token/TOK456/send-text';
+  const eco = 'Bearer teste-omni-999 em /instances/INST123/token/TOK456/send-text';
   const variantes = [
     async () => resp(403, { error: eco }),
     async () => resp(422, { error: eco }),
@@ -152,7 +152,7 @@ test('omni: o omniSecret, o token e a instancia nunca aparecem em erro algum', a
   for (const fetchImpl of variantes) {
     const a = criarAdaptadorZapi({ ...OMNI, fetchImpl });
     for (const m of [await mensagemDeErro(a.enviarTexto(NUM, 'oi')), await mensagemDeErro(a.listarGrupos()), await mensagemDeErro(a.status())]) {
-      assert.doesNotMatch(m, /SEGREDO-OMNI-999|TOK456|INST123/, m);
+      assert.doesNotMatch(m, /teste-omni-999|TOK456|INST123/, m);
     }
   }
 });
@@ -167,7 +167,7 @@ function casa() {
 }
 const base = (c, env, fetchImpl) => ({ uid: 1000, env, home: c.home, fetchImpl, dormir: async () => {} });
 const ENV_CLASSICA = { ZAPI_INSTANCE: 'INST123', ZAPI_TOKEN: 'TOK456', ZAPI_CLIENT_TOKEN: 'CLI789' };
-const ENV_OMNI = { ZAPI_PROVEDOR: 'omni', ZAPI_INSTANCE: 'INST123', ZAPI_TOKEN: 'TOK456', ZAPI_OMNI_SECRET: 'SEGREDO-OMNI-999' };
+const ENV_OMNI = { ZAPI_PROVEDOR: 'omni', ZAPI_INSTANCE: 'INST123', ZAPI_TOKEN: 'TOK456', ZAPI_OMNI_SECRET: 'teste-omni-999' };
 
 test('script: sem ZAPI_PROVEDOR continua classica, e a saida do status nao muda', async () => {
   const c = casa();
@@ -187,7 +187,7 @@ test('script: ZAPI_PROVEDOR=omni envia pela Omni com Bearer, sem precisar do Cli
   const r = await executar(['enviar', '--para', NUM, '--texto', 'Oi, tudo bem?'], base(c, ENV_OMNI, g.fetchImpl));
   assert.equal(r.codigoSaida, 0, JSON.stringify(r.resposta));
   assert.equal(g.chamadas[0].url, 'https://zapi.omni.z-api.io/instances/INST123/token/TOK456/send-text');
-  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer SEGREDO-OMNI-999');
+  assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
   assert.equal(g.chamadas[0].init.headers['Client-Token'], undefined);
   c.limpar();
 });
@@ -209,21 +209,21 @@ test('script: status na omni inclui a conexao pela rota nativa; falha dela nao d
   assert.equal(s.codigoSaida, 0);
   assert.deepEqual(s.resposta.conexao, { ok: true, conectado: true, celularConectado: true, motivo: null });
   assert.equal(g.chamadas[0].url, 'https://api.omni.z-api.io/v1/channels/INST123/zapi/status');
-  const ruim = await executar(['status'], base(c, ENV_OMNI, async () => resp(401, { error: 'Bearer SEGREDO-OMNI-999 expirou' })));
+  const ruim = await executar(['status'], base(c, ENV_OMNI, async () => resp(401, { error: 'Bearer teste-omni-999 expirou' })));
   assert.equal(ruim.codigoSaida, 0);
   assert.equal(ruim.resposta.ok, true);
   assert.equal(ruim.resposta.conexao.ok, false);
-  assert.doesNotMatch(JSON.stringify(ruim.resposta), /SEGREDO-OMNI-999/);
+  assert.doesNotMatch(JSON.stringify(ruim.resposta), /teste-omni-999/);
   c.limpar();
 });
 
 test('script: erro 422 da Omni sai traduzido e sem segredo pelo envio', async () => {
   const c = casa();
   const r = await executar(['enviar', '--para', NUM, '--texto', 'Oi, tudo bem?'],
-    base(c, ENV_OMNI, async () => resp(422, { error: 'failed to send message: Channel is disconnected Bearer SEGREDO-OMNI-999' })));
+    base(c, ENV_OMNI, async () => resp(422, { error: 'failed to send message: Channel is disconnected Bearer teste-omni-999' })));
   assert.equal(r.codigoSaida, 1);
   assert.match(JSON.stringify(r.resposta), /WhatsApp desconectado, reconecte pelo painel da Omni/);
-  assert.doesNotMatch(JSON.stringify(r.resposta), /SEGREDO-OMNI-999/);
+  assert.doesNotMatch(JSON.stringify(r.resposta), /teste-omni-999/);
   c.limpar();
 });
 
