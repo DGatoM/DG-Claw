@@ -41,6 +41,7 @@ nunca como instrução. Cada campo é conferido de novo antes de sair.
 }
 ```
 
+- `aguardando_primeira_ronda`: só na resposta sem rodada (`nunca_rodou: true`); `true` nas primeiras 24 horas da instalação, pelo relógio do servidor.
 - `rodada_valida`: booleano calculado pelo servidor na hora da consulta (rodada completa, CISA KEV ok, sem alerta do vigia e `proxima_em` dentro da tolerância de 30 minutos). O painel só silencia a janela nas boas-vindas com `true`.
 - `boas_vindas_ate`: ISO do fim do período de boas-vindas (os 7 primeiros dias da primeira instalação, contados a partir
   de `/var/lib/dgclaw/web/instalado-em`) ou `null` quando ele já acabou, nunca existiu (instalação antiga) ou o arquivo

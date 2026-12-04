@@ -296,9 +296,10 @@ test('boas-vindas: só vale com boas_vindas_ate no futuro em alguma fonte; ausen
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: rondaCisa() }, AGORA), true);
   assert.equal(S.emBoasVindas({ boletins: null, ronda: Object.assign(rondaCisa(), { boas_vindas_ate: ATE }) }, AGORA), true);
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: null }, AGORA), false, 'ronda sem leitura válida: normal');
-  const fimNunca = h => ({ boletins: { boas_vindas_ate: new Date(AGORA + h * 3600 * 1000).toISOString() }, ronda: { nunca_rodou: true } });
-  assert.equal(S.emBoasVindas(fimNunca(167), AGORA), true, 'primeira hora, ronda ainda por rodar: silêncio');
-  assert.equal(S.emBoasVindas(fimNunca(143), AGORA), false, 'ronda que nunca rodou depois de 24 h: normal');
+  const fimNunca = (h, aguardando) => ({ boletins: { boas_vindas_ate: new Date(AGORA + h * 3600 * 1000).toISOString() }, ronda: { nunca_rodou: true, aguardando_primeira_ronda: aguardando } });
+  assert.equal(S.emBoasVindas(fimNunca(167, true), AGORA), true, 'primeira hora, ronda ainda por rodar: silêncio');
+  assert.equal(S.emBoasVindas(fimNunca(167), AGORA), false, 'sem o campo do servidor: normal');
+  assert.equal(S.emBoasVindas(fimNunca(143, false), AGORA), false, 'ronda que nunca rodou depois de 24 h (decisão do servidor): normal');
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: Object.assign(ronda(), cisa(false)) }, AGORA), false, 'CISA fora do ar: normal');
   assert.equal(S.emBoasVindas({ boletins: { boas_vindas_ate: ATE }, ronda: ronda() }, AGORA), false, 'sem a CISA na lista de fontes: normal');
   assert.equal(S.emBoasVindas({ boletins: { boletins: [] }, ronda: { niveis: {} } }, AGORA), false, 'cliente sem o campo: normal');

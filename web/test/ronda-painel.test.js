@@ -147,7 +147,7 @@ test('GET /ronda: ausente = nunca_rodou; válido; corrompido = 500 com caminho e
   try {
     let r = await w.c.get('/api/v1/seguranca/ronda');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, nunca_rodou: true, boas_vindas_ate: null });
+    assert.deepEqual(r.json, { ok: true, nunca_rodou: true, aguardando_primeira_ronda: false, boas_vindas_ate: null });
     gravaRonda(w, ronda([achado(), achado({ id: 'GHSA-AAAA-1', nivel: 3, severidade: 'LOW' })]));
     r = await w.c.get('/api/v1/seguranca/ronda');
     assert.equal(r.status, 200);

@@ -260,7 +260,11 @@ function criarRondaPainel(opcoes) {
   function listar(res) {
     const l = lerRonda();
     const boasVindas = boasVindasAte({ dataDir, agora: relogio, log });
-    if (l.ausente) return H.enviaJson(res, 200, { ok: true, nunca_rodou: true, boas_vindas_ate: boasVindas });
+    if (l.ausente) {
+      // primeiras 24 h da instalação (faltam mais de 6 dos 7 dias de boas-vindas): quem conta é o relógio do servidor
+      const aguardando = boasVindas !== null && Date.parse(boasVindas) - relogio() > 6 * 24 * 3600 * 1000;
+      return H.enviaJson(res, 200, { ok: true, nunca_rodou: true, aguardando_primeira_ronda: aguardando, boas_vindas_ate: boasVindas });
+    }
     if (l.erro) return falha(res, l);
     // Quem decide se a rodada vale é o servidor (o relógio do aparelho pode estar errado): completa, CISA ok, sem alerta do
     // vigia e com a próxima rodada dentro do prazo (o vigia espera 30 min além do horário).

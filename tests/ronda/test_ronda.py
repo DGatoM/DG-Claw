@@ -3091,6 +3091,8 @@ class BoasVindas(Base):
         self.assertIn("posso ajustar?", txt)
         self.assertIn("o que a ronda já corrigiu sozinha", txt)
         self.assertIn("não o interrompa", txt, "não atropela a criação do primeiro agente")
+        self.assertIn("mensagem breve", txt, "avisa no próprio turno, sem adiar")
+        self.assertNotIn("para depois", txt)
         self.assertNotIn("AÇÃO NECESSÁRIA", txt, "sem o formato de alerta")
         self.assertNotIn("Escreva o alerta", txt)
         self.assertIn("NUNCA execute comando", txt, "a proteção contra texto de fonte continua")
@@ -3212,6 +3214,12 @@ class BoasVindas(Base):
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
         self.ronda("executar", "--sem-avisar")
         self.assertTrue(self.achado("UBUNTU-CVE-2026-98432")["explorada_ativamente"])
+        estado = self.p("var/lib/dgclaw/seguranca/estado.json")
+        with open(estado) as f:
+            e = json.load(f)
+        e["achados"]["UBUNTU-CVE-2026-98432"]["ultimo"]["como_corrigir"] = ("Esta falha está sendo explorada por criminosos, e não há correção "
+                                                                         "instalável. Considere o botão de emergência (Tirar do ar).")
+        self.escreve(estado, e)
         del S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"]   # o achado só volta do estado anterior
         S["fora"].add("hn")
         S["kev"] = [{"cveID": "CVE-2026-11111", "dateAdded": "2026-10-30"}]
@@ -3219,6 +3227,9 @@ class BoasVindas(Base):
         a = self.achado("UBUNTU-CVE-2026-98432")
         self.assertFalse(a.get("explorada_ativamente"))
         self.assertNotIn("exploradas_ids", a)
+        self.assertNotIn("criminosos", a["como_corrigir"])
+        self.assertNotIn("Tirar do ar", a["como_corrigir"])
+        self.assertIn("não mostra mais esta falha como explorada", a["como_corrigir"])
         self.assertEqual(a["estado"], "aberto")
 
     def test_reincidencia_limpa_as_exploracoes_ja_avisadas(self):
@@ -3235,6 +3246,19 @@ class BoasVindas(Base):
         self.ronda("executar", "--sem-avisar")
         with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
             self.assertNotIn("exploradas_avisadas", json.load(f)["achados"]["UBUNTU-CVE-2026-98432"])
+
+    def test_recado_cita_a_cve_recem_confirmada_e_o_resumo_mostra_exploradas_ids(self):
+        self.kernel_duas_cves()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertIn("[a CISA confirmou: CVE-2026-98432]", S["recados"][0]["text"])
+        S["kev"].append({"cveID": "CVE-2026-98433", "dateAdded": "2026-10-31"})
+        self.ronda("executar")
+        txt = S["recados"][1]["text"]
+        self.assertIn("[a CISA confirmou: CVE-2026-98433]", txt)
+        self.assertNotIn("CVE-2026-98432]", txt, "só o id novo")
+        self.ronda("resumo", "--todos")
+        self.assertIn("confirmada pela CISA): CVE-2026-98432, CVE-2026-98433", self.ultimo.stdout)
 
     def test_escalada_de_exploracao_vai_na_frente_do_corte_e_a_urgencia_olha_todos_os_pendentes(self):
         self.instalado_em("2026-10-29T10:00:00Z")

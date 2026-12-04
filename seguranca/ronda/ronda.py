@@ -2322,6 +2322,9 @@ def texto_promovido_por_kev(ultimo):
     return TEXTO_KEV_SEM_CORRECAO
 
 
+TEXTO_KEV_RETIRADA = "A lista da CISA não mostra mais esta falha como explorada. "
+TEXTO_RETIRADA_COM_CORRECAO = "Há uma correção ou proteção disponível: veja o que fazer no painel ou fale com o Admin."
+TEXTO_RETIRADA_SEM_CORRECAO = "Ainda não há correção publicada: a ronda confere a cada rodada e avisa quando ela sair."
 TEXTO_ACAO_NO_CATALOGO = ("Apareceu uma ação no catálogo do DG Claw para esta falha. Peça ao Admin para rodar "
                           "sudo dgclaw seguranca rodar: com a falha detectada de novo, a ação aparece no painel para aplicar, se servir.")
 
@@ -3202,7 +3205,8 @@ FORMATO_ALERTA = (
 
 TEXTO_BOAS_VINDAS_CALMO = (
     "Esta instalação é nova (primeiros dias): fale com calma, sem alarme, sem o formato de alerta e sem emojis de aviso. "
-    "Se o dono ainda estiver criando o primeiro agente, não o interrompa: deixe este assunto para depois dessa conversa. "
+    "Se o dono estiver no meio de outra coisa (por exemplo, criando o primeiro agente), não o interrompa nem adie o aviso: dê uma mensagem breve, "
+    "de uma ou duas frases, no próprio turno de resposta, e siga com o que ele pediu. "
     "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Se o recado ou a tela Segurança mostrar o que a "
     "ronda já corrigiu sozinha, conte isso em linguagem simples e, só sobre o que ficou pendente, pergunte: posso ajustar? "
     "Não aplique nada pendente sem o sim dele. ")
@@ -3220,9 +3224,10 @@ def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None, cis
         urgente = any(i.get("explorada") and i.get("estado") not in ESTADOS_AGUARDANDO for i in novos)
     def item(i):
         explorada = ", explorada ativamente" if i.get("explorada") else ""
+        confirmou = f" [a CISA confirmou: {', '.join(i['cves'])}]" if i.get("cves") else ""
         if i.get("estado") == ESTADO_ATUALIZACAO:
-            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']}{explorada})"
-        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']}{explorada})"
+            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']}{explorada}){confirmou}"
+        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']}{explorada}){confirmou}"
     itens = "; ".join(item(i) for i in novos)
     if restantes:
         itens += f"; e mais {restantes}"
@@ -3693,6 +3698,9 @@ def _rodada(cfg, sem_avisar):
                     else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale
                         o.pop("exploradas_ids", None)
                         o["explorada_ativamente"] = False
+                        if "criminosos" in (o.get("como_corrigir") or ""):   # o texto de emergência da promoção vence junto
+                            corr = o.get("correcao") or {}
+                            o["como_corrigir"] = TEXTO_KEV_RETIRADA + (TEXTO_RETIRADA_COM_CORRECAO if corr.get("disponivel") or corr.get("paliativo") else TEXTO_RETIRADA_SEM_CORRECAO)
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
@@ -3743,8 +3751,11 @@ def _rodada(cfg, sem_avisar):
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
         if novos and not sem_avisar:
+            # ids de exploração ainda não comunicados, até 5 por achado: só os citados no recado são marcados como comunicados
+            citados = {o["id"]: [x for x in ids_exploradas(o) if x not in (reg_all[o["id"]].get("exploradas_avisadas") or [])][:5] for o in lista_recado}
             visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"],
-                         "explorada": o.get("explorada_ativamente") is True}
+                         "explorada": o.get("explorada_ativamente") is True,
+                         "cves": citados[o["id"]] if o.get("exploradas_ids") else []}
                         for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
             entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas(),
                                            urgente=any(o.get("explorada_ativamente") is True and o["estado"] not in ESTADOS_AGUARDANDO for o in novos),
@@ -3753,7 +3764,7 @@ def _rodada(cfg, sem_avisar):
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
                     if o.get("explorada_ativamente") is True:
-                        reg_all[o["id"]]["exploradas_avisadas"] = sorted(set(reg_all[o["id"]].get("exploradas_avisadas") or []) | set(ids_exploradas(o)))
+                        reg_all[o["id"]]["exploradas_avisadas"] = sorted(set(reg_all[o["id"]].get("exploradas_avisadas") or []) | set(citados[o["id"]]))
         # --- fim: o que faz a rodada contar como bem-sucedida
         motivo_falha = None
         ativas = {n: s for n, s in status.items() if not s.get("desligada")}
@@ -4250,7 +4261,8 @@ def resumo(todos=False, como_json=False):
                        "componente": externo(a["componente"], 80), "publicado_em": a.get("publicado_em"), "fonte_url": url_https(a.get("fonte_url")),
                        "noticia_url": url_https(a.get("noticia_url")), "onde": [externo(o, 160) for o in a.get("onde") or []][:5],
                        "o_que_faz": externo(a.get("o_que_faz"), 240), "como_corrigir": externo(a.get("como_corrigir"), 400),
-                       "correcao": a.get("correcao"), "aplicado": a.get("aplicado"), "paliativo": a.get("paliativo")})
+                       "correcao": a.get("correcao"), "aplicado": a.get("aplicado"), "paliativo": a.get("paliativo"),
+                       "exploradas_ids": [x for x in a.get("exploradas_ids") or [] if isinstance(x, str) and RX_ID.match(x)][:20]})
     dados = {"rodada_em": r["rodada_em"], "parcial": r["parcial"], "fontes_fora": [{"nome": limpa(f["nome"], 60), "motivo": externo(f.get("motivo"), 200)} for f in r["fontes"] if not f["ok"]],
              "achados": limpos, "ja_tratadas": [{"id": j["id"], "componente": externo(j["componente"], 60), "como": externo(j["como"], 160)} for j in r.get("ja_tratadas") or []]}
     if como_json:
@@ -4287,6 +4299,8 @@ def resumo(todos=False, como_json=False):
             imprime(a["nome_simples"])
             imprime(f"  id: {a['id']} | gravidade: {a['severidade']} ({SEV_PT.get(a['severidade'], '')}) | estado: {a['estado']}")
             imprime(f"  📅 publicada em: {data_br(a['publicado_em']) or 'data não informada'}")
+            if a["exploradas_ids"]:
+                imprime(f"  🚨 explorada ativamente (confirmada pela CISA): {', '.join(a['exploradas_ids'])}")
             imprime(f"  🎯 onde afeta: {'; '.join(a['onde'])}")
             imprime(f"  💥 o que faz: {a['o_que_faz']}")
             imprime(f"  ✅ como corrigir: {a['como_corrigir']}")

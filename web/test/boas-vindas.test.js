@@ -47,6 +47,21 @@ test('boasVindasAte: fim do período, instalação antiga, data futura, lixo e l
   assert.equal(calcula(d), null, 'pasta no lugar do arquivo');
 });
 
+test('GET /ronda sem rodada: aguardando_primeira_ronda vale so nas primeiras 24 h da instalacao, pelo relogio do servidor', async () => {
+  const w = await subirWeb({ agentes: AGENTES, opcoesServidor: { agora: () => AGORA } });
+  try {
+    await w.login();
+    const arq = path.join(w.dados, 'instalado-em');
+    const le = async () => (await w.c.get('/api/v1/seguranca/ronda')).json;
+    fs.writeFileSync(arq, `${iso(AGORA - 2 * 3600 * 1000)}\n`, { mode: 0o600 });
+    assert.equal((await le()).aguardando_primeira_ronda, true);
+    fs.writeFileSync(arq, `${iso(AGORA - 2 * DIA)}\n`, { mode: 0o600 });
+    assert.equal((await le()).aguardando_primeira_ronda, false);
+    fs.unlinkSync(arq);
+    assert.equal((await le()).aguardando_primeira_ronda, false, 'sem o arquivo');
+  } finally { await w.fechar(); }
+});
+
 test('boasVindasAte: data valida seguida de espacos ate o byte 64 e lixo depois e recusada', () => {
   const d = pasta();
   fs.writeFileSync(path.join(d, 'instalado-em'), iso(AGORA - DIA).padEnd(64, ' ') + 'x');

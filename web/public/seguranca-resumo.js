@@ -77,12 +77,11 @@
       return Number.isNaN(t) ? 0 : t;
     }));
     if (ate <= agora) return false;
-    // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (faltam mais de 6 dias).
-    if (r.nunca_rodou === true) return ate - agora > ESPERA_PRIMEIRA_RONDA_MS;
+    // A primeira ronda sai no fim da instalação: enquanto ela não rodou, o silêncio vale só nas primeiras 24 h (o servidor diz).
+    if (r.nunca_rodou === true) return r.aguardando_primeira_ronda === true;
     // Rodada completa, com a CISA consultada e dentro do prazo: quem decide é o servidor (`rodada_valida`), não o relógio do aparelho.
     return !!r.niveis && r.rodada_valida === true;
   }
-  const ESPERA_PRIMEIRA_RONDA_MS = 6 * 24 * 3600 * 1000;
 
   /* A janela abre sozinha? Em boas-vindas só com uma falha explorada ou com um boletim que pede parar um serviço (sem correção ainda). */
   function podeAbrirSozinha(itens, boasVindas) { return !boasVindas || temExplorada(itens) || itens.some(i => i.parar === true); }
