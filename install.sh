@@ -1839,6 +1839,8 @@ FIM
 # /var/lib/dgclaw/web/atualizacao/ para o painel mostrar a faixa. Nao baixa nem instala nada.
 # Quem desliga e a linha DGCLAW_AVISO_ATUALIZACAO=0 do dgclaw.env: o instalador a respeita e NUNCA
 # a reescreve nem a cria (sem a linha, o aviso fica ligado).
+# ProtectHome=read-only (e nao yes): a checagem le o clone git do DG Claw (normalmente em /root/DG-Claw) para achar a base
+# oficial de quem usa a branch de personalizacoes. Continua sem poder gravar nada la.
 configurar_aviso_atualizacao() {
     local p_app="${DG_APP#"$R"}" p_lib="${DG_LIB#"$R"}" p_log="${DG_LOG#"$R"}" desligar
     desligar="$(env_valor DGCLAW_AVISO_ATUALIZACAO)"
@@ -1864,7 +1866,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$p_lib/web/atualizacao $p_log
 PrivateTmp=yes
-ProtectHome=yes
+ProtectHome=read-only
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes

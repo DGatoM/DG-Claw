@@ -112,7 +112,7 @@ aviso_atualizacao_main() {
 # aviso_atualizacao_status: a linha "atualizacao: ..." do `dgclaw status`. Nunca derruba o status:
 # problema para ler o estado vira aviso, nao falha (o aviso de versao nao e essencial).
 aviso_atualizacao_status() {
-    local arq="$DG_LIB/web/atualizacao/estado.json" saida disp motivo erro de para
+    local arq="$DG_LIB/web/atualizacao/estado.json" saida disp motivo erro de para pers complemento=""
     # O status ja carregou o dgclaw.env com `source`, que tira as aspas do valor.
     if [ "${DGCLAW_AVISO_ATUALIZACAO:-1}" = 0 ]; then
         s_ok "atualizacao: aviso desligado (para ligar: sudo dgclaw atualizar --aviso ligar)"
@@ -123,18 +123,20 @@ aviso_atualizacao_status() {
         return 0
     fi
     if ! saida="$(jq -r '[(.disponivel // false), (.motivo // "-"), (.erro.motivo // "-"),
-                          (.instalado.versao // (.instalado.commit // "?" | .[0:7])),
-                          (.publicado.versao // (.publicado.commit // "?" | .[0:7]))] | @tsv' "$arq" 2>&1)"; then
+                          ((.base_oficial // .instalado // {}) | (.versao // (.commit // "?" | .[0:7]))),
+                          (.publicado.versao // (.publicado.commit // "?" | .[0:7])),
+                          (.personalizacoes_locais // 0 | if type == "number" then floor else 0 end)] | @tsv' "$arq" 2>&1)"; then
         s_aviso "atualizacao: nao consegui ler $arq ($(printf '%s' "$saida" | head -n 1 | aviso_limpa)). Refaca com: sudo dgclaw atualizar --checar"
         return 0
     fi
     # "-" marca campo vazio: o read junta tabs seguidos e deslocaria os campos.
-    IFS=$'\t' read -r disp motivo erro de para <<<"$saida"
+    IFS=$'\t' read -r disp motivo erro de para pers <<<"$saida"
     [ "$motivo" != "-" ] || motivo=""
     [ "$erro" != "-" ] || erro=""
     de="$(printf '%s' "$de" | aviso_limpa)"; para="$(printf '%s' "$para" | aviso_limpa)"
+    case "$pers" in ''|*[!0-9]*|0) ;; *) complemento=" (comparada a partir da base oficial das suas $pers personalizacao(oes) locais)" ;; esac
     if [ "$disp" = true ]; then
-        s_aviso "atualizacao: versao nova disponivel ($de → $para), rode: sudo dgclaw atualizar"
+        s_aviso "atualizacao: versao nova disponivel ($de → $para)$complemento, rode: sudo dgclaw atualizar"
     elif [ -n "$motivo" ]; then
         case "$motivo" in
             instalacao-fora-do-github) s_ok "atualizacao: sem como comparar (esta instalacao veio de um commit que nao esta no GitHub oficial)" ;;

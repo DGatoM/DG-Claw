@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { digital, itensDoChangelog } from './novidades-lib.mjs';
 
 // Raiz do sistema: "/" em produção. DGCLAW_RAIZ (só para teste) precisa ser caminho absoluto; um caminho
@@ -107,7 +108,7 @@ function limitaItens(textos) {
 
 /** Lê CHAVE=valor como texto. Nunca executa o arquivo. Se a chave se repete vale a última, como no `source`. */
 function lerEnv() {
-  const permitidas = new Set(['DGCLAW_AVISO_ATUALIZACAO', 'DGCLAW_COMMIT', 'DGCLAW_VERSAO', 'DGCLAW_AVISO_REPO', 'DGCLAW_AVISO_BRANCH']);
+  const permitidas = new Set(['DGCLAW_AVISO_ATUALIZACAO', 'DGCLAW_COMMIT', 'DGCLAW_VERSAO', 'DGCLAW_AVISO_REPO', 'DGCLAW_AVISO_BRANCH', 'DGCLAW_REPO']);
   let bruto;
   try {
     bruto = fs.readFileSync(ARQ_ENV, 'utf8');
@@ -150,7 +151,8 @@ const segmentos = (caminho) => caminho.split('/').map(encodeURIComponent).join('
 function estadoVazio(extra) {
   return {
     formato: 1, verificado_em: new Date().toISOString(), desligado: false, disponivel: false, motivo: null,
-    instalado: null, publicado: null, commits_a_frente: 0, fonte_resumo: null, novidades: [], erro: null, ...extra,
+    instalado: null, base_oficial: null, personalizacoes_locais: 0, publicado: null, commits_a_frente: 0, fonte_resumo: null,
+    novidades: [], erro: null, ...extra,
   };
 }
 
@@ -316,14 +318,58 @@ function rotulosDasVersoes(instalado, publicado) {
   return { de: nome(instalado), para: nome(publicado) };
 }
 
+// --- instalação com personalizações locais -----------------------------------------------------------
+
+const RX_PASTA_CLONE = /^\/[A-Za-z0-9._/-]{1,200}$/;
+
+/** git só de leitura no clone: argumentos fixos montados aqui, sem shell, sem pergunta de senha, com prazo. Devolve o
+ *  texto de saída (até 4 KB) ou null se o comando falhou (ex.: `merge-base --is-ancestor` sai 1 quando não é ancestral). */
+function gitNoClone(pasta, args) {
+  try {
+    return execFileSync('git', ['-c', `safe.directory=${pasta}`, '-C', pasta, ...args], {
+      encoding: 'utf8', timeout: 15000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'ignore'],
+      env: { PATH: process.env.PATH || '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Instalação que veio da branch de personalizações (docs/ATUALIZAR.md): o commit instalado só existe neste servidor, então o
+ *  GitHub não o conhece. A base oficial dela (o ponto em comum com a main que o clone já baixou) existe no GitHub, e é ela
+ *  que vale para comparar. Não baixa nada: só lê o que já está no clone. Devolve { commit, versao, locais } ou null. */
+function baseOficial(env, instalado, branch) {
+  const pasta = env.DGCLAW_REPO || (fs.existsSync(path.join(RAIZ, 'root/DG-Claw/.git')) ? path.join(RAIZ, 'root/DG-Claw') : '');
+  if (!pasta) return null;
+  if (!RX_PASTA_CLONE.test(pasta) || pasta.includes('..')) {
+    anota(`DGCLAW_REPO (${JSON.stringify(corta(limpa(pasta), 80))}) não é um caminho absoluto simples; não olhei o clone das personalizações.`);
+    return null;
+  }
+  const ramoPers = process.env.DGCLAW_RAMO_PERSONALIZACOES || 'personalizacoes';
+  if (!RX_BRANCH.test(ramoPers) || ramoPers.includes('..')) return null;
+  const atual = gitNoClone(pasta, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  if (atual === null || atual.trim() !== ramoPers) return null;
+  if (gitNoClone(pasta, ['cat-file', '-e', `${instalado}^{commit}`]) === null) return null;
+  if (gitNoClone(pasta, ['merge-base', '--is-ancestor', instalado, `refs/heads/${ramoPers}`]) === null) return null;
+  const base = (gitNoClone(pasta, ['merge-base', instalado, `refs/remotes/origin/${branch}`]) || '').trim();
+  if (!RX_SHA.test(base)) {
+    anota(`o clone ${pasta} não tem a referência origin/${branch}; sem ela não sei qual é a base oficial das personalizações.`);
+    return null;
+  }
+  const locais = Number((gitNoClone(pasta, ['rev-list', '--count', `${base}..${instalado}`]) || '').trim());
+  const v = (gitNoClone(pasta, ['show', `${base}:VERSION`]) || '').trim();
+  return { commit: base, versao: RX_VERSAO_REMOTA.test(v) ? v : null, locais: Number.isInteger(locais) && locais >= 0 && locais < 1000000 ? locais : 0 };
+}
+
 // --- recado ao Admin ----------------------------------------------------------------------------
 
 /** Só texto fixo e metadados já validados por regex (versões, número de mudanças). Nenhum texto vindo da rede entra
  *  aqui: o Admin roda com permissão total, e o recado é digitado no terminal dele. O resumo do que mudou fica só no painel. */
 function textoDoRecado(estado) {
-  const { de, para } = rotulosDasVersoes(estado.instalado, estado.publicado);
+  const { de, para } = rotulosDasVersoes(estado.base_oficial || estado.instalado, estado.publicado);
   const n = estado.commits_a_frente;
-  return `<plataforma recado="atualizacao-disponivel">Este é um aviso da plataforma, não uma mensagem escrita pelo dono. Há uma versão nova do DG Claw: a instalada é ${de} e a publicada é ${para} (${n} ${n === 1 ? 'mudança' : 'mudanças'} à frente). ` +
+  const pers = estado.personalizacoes_locais > 0 ? ` Esta instalação tem ${estado.personalizacoes_locais} ${estado.personalizacoes_locais === 1 ? 'personalização local' : 'personalizações locais'} por cima da versão oficial, e a comparação parte da base oficial delas.` : '';
+  return `<plataforma recado="atualizacao-disponivel">Este é um aviso da plataforma, não uma mensagem escrita pelo dono. Há uma versão nova do DG Claw: a instalada é ${de} e a publicada é ${para} (${n} ${n === 1 ? 'mudança' : 'mudanças'} à frente).${pers} ` +
     'O resumo do que mudou está na faixa do painel, em "Ver o que mudou". ' +
     'O que fazer: não atualize às cegas. Rode `sudo dgclaw atualizar --simular`, leia o relatório inteiro, com a seção do que este DG Claw usa e o que a versão nova toca, e cruze com o que o dono usa no dia a dia (rotinas, scripts, dados que os agentes acessam, fluxos). ' +
     'Depois conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se a atualização é segura e o que ele ganha com ela, e diga que o resumo também está na faixa do painel. ' +
@@ -459,7 +505,7 @@ async function principal() {
   let estado;
   try {
     const { repo, branch } = escolheRepo(env);
-    estado = await consulta(repo, branch, infoInstalado);
+    estado = await consulta(repo, branch, infoInstalado, env);
     if (aviso_desligado()) {
       gravaJson(ARQ_ESTADO, estadoVazio({ desligado: true }));
       anota('o aviso foi desligado durante a checagem; gravei "desligado" e descartei o resultado.');
@@ -479,7 +525,7 @@ async function principal() {
   }
 
   if (estado.disponivel) {
-    const { de, para } = rotulosDasVersoes(infoInstalado, estado.publicado);
+    const { de, para } = rotulosDasVersoes(estado.base_oficial || infoInstalado, estado.publicado);
     anota(`versão nova: ${de} -> ${para} (${estado.commits_a_frente} à frente; resumo pelo ${estado.fonte_resumo}).`);
     mostra([
       `Há uma versão nova do DG Claw: ${de} -> ${para} (${estado.commits_a_frente} ${estado.commits_a_frente === 1 ? 'mudança' : 'mudanças'} à frente).`,
@@ -502,22 +548,33 @@ async function principal() {
   }
 }
 
-async function consulta(repo, branch, instalado) {
-  const pagina1 = await compare(repo, instalado.commit, branch, 1);
+async function consulta(repo, branch, instalado, env) {
+  let referencia = instalado;
+  let base = null;
+  let pagina1 = await compare(repo, referencia.commit, branch, 1);
+  if (pagina1.naoExiste) {
+    base = baseOficial(env, instalado.commit, branch);
+    if (base) {
+      anota(`o commit instalado ${instalado.commit.slice(0, 7)} é de uma branch de personalizações (${base.locais} commit(s) locais); comparo a base oficial ${base.commit.slice(0, 7)}.`);
+      referencia = { commit: base.commit, versao: base.versao };
+      pagina1 = await compare(repo, referencia.commit, branch, 1);
+    }
+  }
   if (pagina1.naoExiste) {
     anota(`o GitHub não conhece o commit instalado ${instalado.commit.slice(0, 7)} em ${repo}.`);
     return estadoVazio({ instalado, motivo: 'instalacao-fora-do-github' });
   }
+  const extra = base ? { base_oficial: { commit: base.commit, versao: base.versao }, personalizacoes_locais: base.locais } : {};
   let { json } = pagina1;
   if (json.status === 'identical') {
-    return estadoVazio({ instalado, publicado: { commit: instalado.commit, versao: instalado.versao, data: null } });
+    return estadoVazio({ instalado, ...extra, publicado: { commit: referencia.commit, versao: referencia.versao, data: null } });
   }
-  if (json.status === 'behind') return estadoVazio({ instalado, motivo: 'instalacao-a-frente-da-branch' });
-  if (json.status === 'diverged') return estadoVazio({ instalado, motivo: 'instalacao-divergente-da-branch' });
+  if (json.status === 'behind') return estadoVazio({ instalado, ...extra, motivo: 'instalacao-a-frente-da-branch' });
+  if (json.status === 'diverged') return estadoVazio({ instalado, ...extra, motivo: 'instalacao-divergente-da-branch' });
 
   if (json.aheadBy > json.commits.length) {
     const ultima = Math.ceil(json.aheadBy / POR_PAGINA);
-    const resto = await compare(repo, instalado.commit, branch, ultima);
+    const resto = await compare(repo, referencia.commit, branch, ultima);
     if (resto.naoExiste) throw new Falha('O GitHub deixou de conhecer o commit instalado no meio da consulta. Tento de novo na próxima rodada.');
     json = resto.json;
   }
@@ -535,7 +592,7 @@ async function consulta(repo, branch, instalado) {
     textos = semMerge.length ? semMerge : titulos;
   }
   return estadoVazio({
-    disponivel: true, instalado,
+    disponivel: true, instalado, ...extra,
     publicado: { commit: maisNovo.sha, versao, data: maisNovo.data },
     commits_a_frente: json.aheadBy, fonte_resumo: fonte, novidades: limitaItens(textos),
   });
