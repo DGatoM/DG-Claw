@@ -104,6 +104,21 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 **Limites.** Um agente pode ter vários colaboradores, e cada colaborador acessa um agente só. O Admin nunca é compartilhado. As mensagens dele chegam ao agente marcadas como vindas de um colaborador. O dono revoga o acesso a qualquer momento e a sessão cai na hora.
 **Se der erro.** E-mail não enviado: a tela mostra o motivo e o texto do convite para copiar. Mais em [../../web/docs/COLABORADORES.md](../../web/docs/COLABORADORES.md). A criação do colaborador pelo Admin (`dgclaw colaborador`) está em [em-desenvolvimento.md](em-desenvolvimento.md).
 
+
+## Equipe: uma pessoa, um agente, as integrações da função
+
+**O que é.** A tela `/equipe` (menu ☰, grupo **Segurança**, item **Equipe**) lista as pessoas da empresa. Cada pessoa tem o próprio agente, com login próprio (como colaboradora) e o motor do plano dela, Claude ou ChatGPT (Codex). Cada função (atendimento, comercial, financeiro, administrativo, gestão, marketing, outro) pede integrações diferentes, e a tela mostra, pessoa por pessoa, o estado do agente, as integrações com uma palavra (Conectada, Atenção, Com defeito, Sem uso recente, Falta conectar) e o que ainda falta para ela trabalhar.
+
+**Funcionário novo.** Toque em **Nova pessoa** (nome, e-mail, função, motor e, se já existir, o agente). Depois, na linha da pessoa, toque em **Pedir ao Admin**: a conversa do Admin abre com o pedido já escrito e você só envia. O Admin cria o agente, convida a pessoa e ajuda a conectar cada integração com o guia dela. A tela não executa comando no servidor.
+
+**Funções.** O botão **Editar funções** muda os nomes e as integrações de cada função e cria funções novas. A cópia fica só na sua instalação e sobrevive às atualizações; a lista de fábrica nunca é alterada.
+
+**Desligar.** Tira o login da pessoa na hora e guarda a data. O agente dela continua existindo (memória e arquivos); para apagá-lo, peça ao Admin `dgclaw agente remover <agente>`.
+
+**Pelo Admin.** `dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]` faz tudo de uma vez (agente, convite, registro na Equipe, teste de resposta quando o comando existir, convite e lista de integrações). Também há `dgclaw pessoa listar [--todas] [--json]` e `dgclaw pessoa desligar <id-ou-email>`.
+
+**Limites.** "Falta conectar" quer dizer que o agente ainda não registrou nenhum uso daquela integração, mesmo que a conta já esteja configurada; depois do primeiro uso real o estado verdadeiro aparece. A API e os detalhes estão em [../../web/docs/EQUIPE.md](../../web/docs/EQUIPE.md).
+
 ## Skills
 
 Skill é um roteiro escrito (um arquivo `SKILL.md`) que o agente lê antes de fazer um trabalho. O dono pede em português e o agente escolhe a skill; para chamar uma delas direto, digite `/` na conversa (veja [conversa-e-telas.md](conversa-e-telas.md)). A aba `aba:skills` lista todas as que o agente tem. Quando o dono e o agente repetem um processo de 3 passos ou mais, a skill `aprender` oferece guardá-lo como skill própria, e só cria com o "sim" do dono.

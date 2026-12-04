@@ -20,6 +20,7 @@ O endereço do painel é o que o instalador mostrou no fim da instalação. Toda
 | `/logs` | Histórico do que cada agente fez (mensagens, comandos, arquivos), só leitura e só para o dono | Menu ☰ do Admin, item Logs. Veja [LOGS.md](../../web/docs/LOGS.md) |
 | `/manual` | Esta documentação, dentro do painel | Menu ☰, item Manual |
 | `/colaboradores` | Convite para outra pessoa conversar com um agente | Menu ☰, item Convidar colaborador. Veja [agentes.md](agentes.md) |
+| `/equipe` | As pessoas da empresa, o agente e o plano de IA de cada uma, e as integrações que a função de cada uma pede (quem falta conectar) | Menu ☰, grupo Segurança, item Equipe. Veja [agentes.md](agentes.md) |
 | `/trocar-senha` | O colaborador troca a senha temporária | O colaborador cai aqui no primeiro acesso |
 
 O painel de cada agente fica em `/p/<slug>/`, com as abas da tabela da seção [Painel do agente](#painel-do-agente).
