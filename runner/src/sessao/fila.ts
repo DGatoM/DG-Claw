@@ -457,11 +457,15 @@ export function conversaMudou(s: Sessao, item: ItemDaFila): boolean {
   return item.soNaConversa !== undefined && s.estado.sessionId !== item.soNaConversa;
 }
 
-function registrarDescarteDeOutraConversa(s: Sessao, item: ItemDaFila, escrito: boolean): void {
+/** Valor de `soNaConversa` que a parada explícita grava num recado já em digitação: nenhuma conversa viva coincide com ele, então a
+ *  conferência antes de cada escrita restante o interrompe. */
+export const CONVERSA_CANCELADA = "cancelado-pela-parada";
+
+function registrarDescarteDeOutraConversa(s: Sessao, item: ItemDaFila, escrito: boolean, comEnter = false): void {
   log.erro(
     s.a("entrada"),
-    `descartei o pedido ${item.id ?? "?"} (${item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa` +
-      (escrito ? "; o texto já estava na caixa do terminal, sem Enter, e fica retido" : "; nada foi escrito no terminal"),
+    `${escrito ? "parei" : "descartei"} o pedido ${item.id ?? "?"} (${item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa` +
+      (escrito ? `; o texto já estava na caixa do terminal${comEnter ? ", com o Enter já dado" : ", sem Enter"}, e fica retido como incerto (não repeto o Enter nem o reenvio sozinho)` : "; nada foi escrito no terminal"),
     escrito
       ? "abrir o terminal do agente (aba Sessões, botão Terminal) e apagar o texto da caixa (ou usar o Destravar do painel); o pedido não é reenviado sozinho"
       : "nada a fazer: o pedido era uma instrução para a conversa anterior (por exemplo, o recado de retomada) e não vale nesta",
@@ -484,8 +488,9 @@ export function descartarDeOutraConversa(s: Sessao, entrada: SemRecibo): void {
  *  incerto, sem a marca `naoEnviado` (nunca volta sozinho). A caixa do terminal fica suspensa, como em qualquer texto parado nela. */
 export function pararPorOutraConversa(s: Sessao, entrada: SemRecibo): false {
   entrada.outraConversa = true;
-  registrarDescarteDeOutraConversa(s, entrada.item, true);
-  entrada.parada = { tipo: "caixa", motivo: "a conversa mudou depois de o texto ser escrito e antes do Enter" };
+  entrada.interrompido = true;
+  registrarDescarteDeOutraConversa(s, entrada.item, true, entrada.enterEscrito);
+  entrada.parada = { tipo: "caixa", motivo: "a conversa mudou depois de o texto ser escrito: não escrevi mais nada nem repeti o Enter" };
   return false;
 }
 

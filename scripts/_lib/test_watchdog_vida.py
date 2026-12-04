@@ -253,6 +253,29 @@ class VidaNoWatchdog(unittest.TestCase):
                 wd.attempt_restart("x", "travada", st, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60)
                 dr.assert_called_once()
 
+    def test_reinicio_por_sessao_morta_exige_que_o_ultimo_card_ainda_mostre_morta(self):
+        """A primeira leitura disse morta, mas a releitura final ja mostra working com vida null: a sessao se recuperou
+        (nao e "assumida" pelo runner, e esta viva). Reiniciar o servico pararia o terminal novo."""
+        for card in ({"status": "working", "vida": None}, {"status": "idle", "vida": None}):
+            with tempfile.TemporaryDirectory() as d:
+                with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                     mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
+                     mock.patch.object(wd, "do_restart", side_effect=AssertionError("reinicio")):
+                    v = wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                           exigir_morta=True)
+                    self.assertIn("nao reiniciei", v)
+                    self.assertIn("viva", v)
+        # Ainda morta na ultima leitura (ou sem card): reinicia. E os outros motivos (travada) nao ganham a exigencia.
+        for card in ({"status": "stopped"}, None):
+            with tempfile.TemporaryDirectory() as d:
+                with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                     mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
+                     mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                     mock.patch.object(wd, "notify_owner", return_value=True):
+                    wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                       exigir_morta=True)
+                    dr.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

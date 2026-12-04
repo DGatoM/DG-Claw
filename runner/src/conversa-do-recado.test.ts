@@ -118,6 +118,68 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
   s.digitacaoSuspensaEm = null;
 });
 
+test("a conversa muda no meio da colagem em pedaços: o resto não é escrito, nenhum Enter, fica retido como incerto e não volta sozinho", async () => {
+  const sid = await subirLimpo();
+  const texto = "colagem-longa-" + "x".repeat(400);
+  const original = s.escrever;
+  let pedacos = 0;
+  s.escrever = function (this: typeof s, t: string): void {
+    original.call(this, t);
+    if (texto.includes(t) && t.length > 0) {
+      pedacos += 1;
+      if (pedacos === 1) this.estado.sessionId = "conversa-nova-1111";
+    }
+  };
+  try {
+    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    await esperarAte(() => s.retidos.some((i) => i.texto === texto), 15_000, "o texto ficar retido");
+  } finally {
+    s.escrever = original;
+  }
+  await dormir(1_000);
+  assert.equal(pedacos, 1, "só o primeiro pedaço foi escrito");
+  const retido = s.retidos.find((i) => i.texto === texto)!;
+  assert.equal(retido.incerto, true);
+  assert.equal(retido.naoEnviado, undefined);
+  assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
+  s.estado.sessionId = sid;
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+});
+
+test("a conversa muda com o Enter engolido: a repetição do Enter não acontece, o item fica retido como incerto", async () => {
+  const sid = await subirLimpo();
+  const texto = "enter-engolido-e-conversa-mudou";
+  const original = s.escrever;
+  let enters = 0;
+  // O primeiro Enter é engolido (não envia). Antes da repetição, a conversa passa a ser outra.
+  s.escrever = function (this: typeof s, t: string): void {
+    if (t === "\r") {
+      enters += 1;
+      if (enters === 1) {
+        this.estado.sessionId = "conversa-nova-2222";
+        return;
+      }
+    }
+    original.call(this, t);
+  };
+  try {
+    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    await esperarAte(() => s.retidos.some((i) => i.texto === texto), 20_000, "o texto ficar retido");
+  } finally {
+    s.escrever = original;
+  }
+  await dormir(1_000);
+  assert.equal(enters, 1, "o Enter não foi repetido");
+  const retido = s.retidos.find((i) => i.texto === texto)!;
+  assert.equal(retido.incerto, true);
+  assert.equal(retido.naoEnviado, undefined);
+  assert.equal(promptsDe(texto), 0);
+  s.estado.sessionId = sid;
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+});
+
 test("recuperação do disco: o campo sobrevive ao boot e, com a conversa diferente, o item é descartado antes de qualquer escrita", async () => {
   const id = "sess-so-na-conversa";
   const pasta = path.join(amb.estado, id);

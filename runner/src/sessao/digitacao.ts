@@ -393,6 +393,8 @@ async function digitar(
       parou = { escreveu: i > 0 };
       break;
     }
+    // Antes de CADA pedaço depois do primeiro: se a conversa mudou no meio da colagem, o resto não é escrito e o item fica retido.
+    if (i > 0 && envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
     if (i === 0) {
       const recusaDoItem = antesDoPrimeiroByte();
       if (recusaDoItem === DESCARTADO) return false;
@@ -667,7 +669,10 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
     if (s.proc !== proc) return terminalTrocado(s, envio);
     let escreveuEnter = false;
     if (tentativa > 1) {
+      // Repetir o Enter numa conversa que já não é a do pedido o mandaria à conversa errada: as tentativas acabam aqui.
+      if (envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       const d = await decidirEnter(s, texto, entradasEsperadas);
+      if (s.proc === proc && envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       if (s.proc !== proc) return terminalTrocado(s, envio);
       if (d.acao === "parar") {
         log.aviso(
@@ -884,6 +889,18 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
     if (comandoDeBarra && !compact && d.acao === "esperar" && d.valida) {
       // Comando de barra sem recibo próprio e a caixa vazia: o comando foi consumido.
       if (envio?.barra) liberarBarra(s, envio);
+      return acabar();
+    }
+    // A vigia também só escreve na conversa do pedido: com a troca, ela para e o item fica retido como incerto.
+    if (envio && conversaMudou(s, envio.item)) {
+      envio.outraConversa = true;
+      envio.interrompido = true;
+      log.erro(
+        s.a("entrada"),
+        `parei de vigiar o pedido ${envio.item.id ?? "?"} (${envio.item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa; não repeti o Enter e o pedido fica retido como incerto`,
+        "abrir o terminal do agente (aba Sessões, botão Terminal) e limpar a caixa se o texto ainda estiver lá; o pedido não é reenviado sozinho",
+      );
+      reterEste("a conversa mudou antes do recibo", true);
       return acabar();
     }
     if (i >= passos.length) {

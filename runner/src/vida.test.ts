@@ -275,7 +275,7 @@ export DGCLAW_TZ="\${DGCLAW_TZ:-America/Sao_Paulo}"
   }
 });
 
-test("DGCLAW_AUTO_RECOVERY: o ambiente definido vence; senão a última atribuição do config.sh; `${X:-V}` vale o herdado ou V; outra expansão vale off; a base é lida em UM nível", () => {
+test("DGCLAW_AUTO_RECOVERY: o ambiente definido vence; senão a última atribuição do config.sh; `${X:-V}` vale o herdado ou V; outra expansão vale off; a base é lida em UM nível e um include dentro dela vale off", () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-base-"));
   try {
     fs.mkdirSync(path.join(cwd, ".dgclaw"));
@@ -309,7 +309,10 @@ test("DGCLAW_AUTO_RECOVERY: o ambiente definido vence; senão a última atribui�
     const outra = path.join(cwd, "outra.sh");
     fs.writeFileSync(outra, "export DGCLAW_AUTO_RECOVERY=off\n");
     fs.writeFileSync(base, `source "${outra}"\n`);
-    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "sem recursão");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "include dentro do include é inconclusivo: desligado, nunca ligado por engano");
+    // O mesmo include na base que NÃO tem source continua valendo normalmente.
+    fs.writeFileSync(base, "export OUTRA=1\n");
+    assert.equal(autoRecoveryDesligado(cwd, "t"), false, "a base sem source segue valendo");
   } finally {
     delete process.env.DGCLAW_AUTO_RECOVERY;
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -742,6 +745,62 @@ test("retomada: parada pedida com o recado ainda na fila (não digitado) tira o 
   await esperarAte(() => m.s.estado.status === "idle", 8_000);
   await dormir(7_500);
   assert.equal(recados().length, antes, "o recado cancelado nunca chegou ao CLI");
+  encerrar(m);
+});
+
+test("retomada: parada pedida com o recado retido como naoEnviado tira o recado dos retidos e do disco antes de qualquer retomada", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const soltar = segurarDigitacao(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila, sem ser digitado");
+  // O terminal parou com o recado já escrito na caixa: ele fica retido, com a marca que o devolveria à fila.
+  const i = m.s.filaQuandoIdle.findIndex(eRecado);
+  const [item] = m.s.filaQuandoIdle.splice(i, 1);
+  item.naoEnviado = true;
+  m.s.retidos.push(item);
+  m.s.parar("a pessoa mandou parar com o recado retido");
+  soltar();
+  assert.equal(m.s.retidos.some(eRecado), false, "saiu dos retidos");
+  assert.equal(m.s.pendentesDaFila().some(eRecado), false);
+  // Fila vazia apaga o arquivo; o que importa é que o recado não esteja nele.
+  const noDisco = fs.existsSync(m.s.arquivoDaFila) ? (JSON.parse(fs.readFileSync(m.s.arquivoDaFila, "utf8")).itens as Array<{ texto: string }>) : [];
+  assert.equal(noDisco.some(eRecado), false, "o cancelamento já está no disco");
+  await m.s.subir("retomar");
+  await esperarAte(() => m.s.estado.status === "idle", 8_000);
+  await dormir(7_500);
+  assert.equal(recados().length, antes, "o recado cancelado nunca chegou ao CLI");
+  encerrar(m);
+});
+
+test("retomada: parada pedida com o recado em voo marca o item como cancelado, para as escritas que faltam", async () => {
+  const m = await subirClaude();
+  await trabalhar(m);
+  const soltar = segurarDigitacao(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila");
+  const item = m.s.filaQuandoIdle.find(eRecado)!;
+  m.s.itemEmVoo = item;
+  m.s.parar("a pessoa mandou parar com o recado em voo");
+  soltar();
+  assert.equal(item.soNaConversa, "cancelado-pela-parada");
+  m.s.itemEmVoo = null;
+  encerrar(m);
+});
+
+test("o arquivo de vida é gravado inteiro mesmo quando writeSync grava só parte dos bytes", async () => {
+  const m = await subirClaude();
+  const original = fs.writeSync;
+  (fs as unknown as { writeSync: unknown }).writeSync = (fd: number, buf: Buffer, off: number, len: number) =>
+    typeof buf === "string" ? original(fd, buf) : original(fd, buf, off, Math.min(7, len));
+  try {
+    await trabalhar(m, "uma mensagem qualquer");
+  } finally {
+    (fs as unknown as { writeSync: unknown }).writeSync = original;
+  }
+  const d = lerArquivo(m);
+  assert.equal(d.sessionId, m.s.estado.sessionId, "o JSON está inteiro e legível");
   encerrar(m);
 });
 

@@ -16,8 +16,9 @@ import path from "node:path";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { VidaDoAgente } from "../tipos.js";
+import { escreverTudo } from "../fila-ocioso.js";
 import { stopRealPendente } from "./eventos.js";
-import { enfileirarQuandoOcioso, espelharFila } from "./fila.js";
+import { CONVERSA_CANCELADA, enfileirarQuandoOcioso, espelharFila } from "./fila.js";
 
 export const MAXIMO_DE_REINICIOS = 3;
 export const JANELA_DA_VIDA_MS = 30 * 60_000;
@@ -182,7 +183,8 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = 
     fs.mkdirSync(path.dirname(arquivo), { recursive: true });
     const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try {
-      fs.writeSync(fd, JSON.stringify(dados) + "\n");
+      // writeSync pode gravar menos bytes que o pedido (disco quase cheio, sinal): escreverTudo insiste até o fim, e o rename só vem depois.
+      escreverTudo(fd, Buffer.from(JSON.stringify(dados) + "\n"));
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
@@ -213,7 +215,7 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = 
 type ValorDoConfig = { tipo: "valor"; valor: string | null } | { tipo: "erro" };
 
 /** Avalia um arquivo de config na ORDEM em que o shell o executaria, sem executar nada: cada atribuição de DGCLAW_AUTO_RECOVERY
- *  e cada `source`/`.` (um nível: o include de dentro de um include não é seguido) mexe no valor corrente. `${X:-V}` mantém o valor
+ *  e cada `source`/`.` (um nível: um include dentro do include é inconclusivo e vale desligado) mexe no valor corrente. `${X:-V}` mantém o valor
  *  corrente se houver, senão vale V. Qualquer coisa que dependa de executar o shell (expansão que não é o padrão, source com `$` ou
  *  com caminho relativo) é inconclusiva e vale desligado. `inicial` é o valor que já valia antes do arquivo. */
 function lerConfig(arquivo: string, area: string, inicial: string | null, nivel = 0): ValorDoConfig {
@@ -227,7 +229,11 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
   for (const linha of leitura.texto.split("\n")) {
     const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$#]+))\s*(?:#.*)?$/);
     if (s1) {
-      if (nivel > 0) continue;
+      if (nivel > 0) {
+        // Um include dentro do include não é seguido (um nível só) e pode esconder um `off`: inconclusivo vale desligado.
+        log.aviso(area, `${arquivo} inclui outro arquivo, e include dentro de include eu não sigo (poderia esconder um off); trato DGCLAW_AUTO_RECOVERY como off`);
+        return { tipo: "erro" };
+      }
       const alvo = s1[1] ?? s1[2] ?? s1[3];
       if (!path.isAbsolute(alvo)) {
         log.aviso(area, `${arquivo} inclui "${alvo}" com caminho relativo, que só o shell resolve; trato DGCLAW_AUTO_RECOVERY como off`);
@@ -413,16 +419,27 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     return itens.some((i) => i?.id === id);
   };
 
-  /** Parada pedida com o recado ainda na fila e sem ser digitado: tira da fila (e do arquivo), para não mandar continuar
-   *  um trabalho que a pessoa mandou parar. O recado leva o sessionId da conversa (`soNaConversa`): se a conversa mudar, a fila o
-   *  descarta antes de escrever e o retém se já estava escrito sem Enter, então não depende desta limpeza. */
+  /** Parada pedida: o recado de retomada não pode mais ser entregue, onde quer que esteja. Sai da fila; sai dos retidos quando
+   *  voltaria sozinho para a fila (`naoEnviado`: o terminal parado o deixava escrito sem Enter); e, se está sendo digitado ou
+   *  espera recibo, é marcado como de uma conversa que não existe (`CONVERSA_CANCELADA`), o que interrompe as escritas que
+   *  faltam. O arquivo da fila é regravado AQUI, antes de o chamador limpar o turno e de a sessão poder ser retomada. */
   const descartarRecadoNaoDigitado = (): void => {
     const id = dados.recadoId;
     if (!id) return;
+    let mudou = false;
     const i = s.filaQuandoIdle.findIndex((x) => x.id === id && x !== s.itemEmVoo);
-    if (i < 0) return;
-    s.filaQuandoIdle.splice(i, 1);
-    if (!espelharFila(s)) log.aviso(area, "tirei o recado de retomada da fila, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
+    if (i >= 0) { s.filaQuandoIdle.splice(i, 1); mudou = true; }
+    const j = s.retidos.findIndex((x) => x.id === id && x.naoEnviado);
+    if (j >= 0) { s.retidos.splice(j, 1); mudou = true; }
+    const emVoo = [s.itemEmVoo, ...s.semRecibo.map((e) => e.item), s.barraPendente?.item].find((x) => x?.id === id);
+    if (emVoo && emVoo.soNaConversa !== CONVERSA_CANCELADA) { emVoo.soNaConversa = CONVERSA_CANCELADA; mudou = true; }
+    if (!mudou) return;
+    if (!espelharFila(s)) {
+      // Sem a gravação o disco ainda tem o recado com `naoEnviado`: um boot o devolveria à fila. Os que estavam nos retidos
+      // ficam lá, mas sem a marca, e a próxima gravação bem-sucedida leva o cancelamento ao disco.
+      for (const x of s.retidos) if (x.id === id) delete x.naoEnviado;
+      log.aviso(area, "cancelei o recado de retomada, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
+    }
   };
 
   /** Decide, na queda ou no congelamento, se haverá recado de retomada quando a sessão voltar a ficar ociosa.

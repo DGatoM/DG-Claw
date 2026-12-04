@@ -294,12 +294,14 @@ def observe_only(service, reason, state, state_path) -> str:
 
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
-def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min) -> str:
+def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min, exigir_morta=False) -> str:
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
     NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
     Antes de tudo relê o card: se o runner assumiu a sessao (ou ela foi parada a pedido) desde a primeira consulta, nao reinicia."""
     if _runner_assumiu_a_vida():
         return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
+    if exigir_morta and _ultimo_card_mostra_viva():
+        return "nao reiniciei: a ultima leitura do card mostra a sessao viva (ela se recuperou desde a primeira consulta)"
     recents = recent_restarts(state, now, window_min)
     state["restarts"] = recents  # state ja podado
 
@@ -557,6 +559,16 @@ def _runner_assumiu_a_vida():
     return isinstance(novo, dict) and _runner_cuida_da_vida(novo)
 
 
+def _ultimo_card_mostra_viva():
+    """Releitura final para o reinicio motivado por sessao MORTA: so reinicia se o card mais novo ainda mostra a sessao morta.
+    Uma sessao que ja voltou (working, idle...) com `vida` null nao e "assumida" pelo runner, mas tambem nao esta morta, e
+    reiniciar o servico pararia o terminal novo e interromperia o trabalho. Sem card (runner fora) vale a decisao anterior."""
+    if inject.resolve_mode() != "bunker":
+        return False
+    novo = inject._bunker_estado()
+    return isinstance(novo, dict) and inject._bunker_vivo(novo)
+
+
 def cuidar_da_saude(diag, ctx):
     """Age conforme o tipo do diagnostico. Devolve (tratado, veredito). tratado=True quer
     dizer "ja decidi, nao siga para as heuristicas de restart": para login, limite e
@@ -790,7 +802,7 @@ def rodada() -> str:
                 log(f"sessao '{name}' sem terminal vivo, mas a releitura mostra que o runner publica a vida -> {verdict}")
                 return verdict
         verdict = attempt_restart(service, "estava MORTA (canal fora do ar)",
-                                  state, state_path, now, max_restarts, window_min)
+                                  state, state_path, now, max_restarts, window_min, exigir_morta=True)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")
         return verdict
 
