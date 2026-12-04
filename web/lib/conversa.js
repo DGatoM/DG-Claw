@@ -15,6 +15,7 @@ const TTL_RUNNER_MS = 2000;
 const TTL_ROTULO_MS = 60 * 1000;
 const TTL_ENVIO_MS = 60 * 60 * 1000;
 const MAX_ENVIOS = 2000;
+const RX_ID_RETIDO = /^[0-9a-f]{8}$/;
 const RX_CLIENTE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_ANEXOS = 10;
 // Pausa entre uma tecla e outra ao responder a pergunta de escolha: a TUI redesenha a tela a cada tecla e
@@ -444,9 +445,16 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     atividadeAnterior.set(agente.slug, { chave, desde });
     est.desde = est.estado === 'ocioso' ? null : desde;
     // Só quando o runner informa a fila (runner antigo não informa): a tela usa isto para manter o aviso "na fila".
+    // Pedidos retidos (o runner não sabe se chegaram ao agente) e digitação parada: só quando o runner informa (runner antigo não informa).
+    let retidosMsgs = null;
+    if (r.ok && Array.isArray(r.estado.retidosLista)) {
+      est.retidos = retidosParaTela(agente.slug, r.estado.retidosLista);
+      retidosMsgs = new Set(est.retidos.map((x) => x.msg).filter(Boolean));
+    }
+    if (r.ok && typeof r.estado.digitacaoSuspensa === 'boolean') est.digitacao_suspensa = r.estado.digitacaoSuspensa;
     if (r.ok && Array.isArray(r.estado.naFila)) {
       const parcial = typeof r.estado.naFilaTotal === 'number' && r.estado.naFilaTotal > r.estado.naFila.length;
-      est.na_fila = filaParaTela(agente.slug, r.estado.naFila, parcial);
+      est.na_fila = filaParaTela(agente.slug, r.estado.naFila, parcial, retidosMsgs);
       // fila maior que a lista devolvida: a tela não pode tratar ausência como "já saiu"
       if (parcial) est.na_fila_parcial = true;
     }
@@ -598,7 +606,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     while (m.size > MAX_NA_FILA) m.delete(m.keys().next().value);
   }
   /** A fila do runner no formato da tela: [{ msg, em (ms), texto? }]. O texto só vai se este Web o guardou. */
-  function filaParaTela(slug, naFilaRunner, parcial) {
+  function filaParaTela(slug, naFilaRunner, parcial, retidosMsgs) {
     if (!Array.isArray(naFilaRunner)) return undefined;
     const guardados = textosNaFila.get(slug);
     // Defesa contra runner que devolve lista enorme ou repetida: só ids válidos, sem repetir, no máximo MAX_NA_FILA.
@@ -614,13 +622,30 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Só esquece o texto de quem sumiu da lista E já tem mais que o cache do estado (TTL_RUNNER_MS) de vida:
     // um retrato do runner anterior ao envio não pode apagar uma mensagem que ainda espera. Lista parcial (fila
     // maior que o corte): ausência não prova que saiu, então nada é esquecido.
-    if (guardados && !parcial) for (const [k, g] of Array.from(guardados.entries())) if (!vistos.has(k) && relogio() - g.em > TTL_RUNNER_MS + 3000) guardados.delete(k);
+    // Quem está retido continua precisando do texto: a tela o mostra no balão "não chegou" e o reenvio depende dele.
+    if (guardados && !parcial) for (const [k, g] of Array.from(guardados.entries())) if (!vistos.has(k) && !(retidosMsgs && retidosMsgs.has(k)) && relogio() - g.em > TTL_RUNNER_MS + 3000) guardados.delete(k);
     return validos.map((x) => {
       const g = x.msg && guardados ? guardados.get(x.msg) : null;
       const item = { msg: x.msg || null, em: x.em };
       if (g) item.texto = g.texto;
       return item;
     });
+  }
+  /** Os retidos do runner no formato da tela: [{ id, msg, em (ms), chegou: 'nao'|'incerto', texto? }]. Só ids e formatos válidos; o
+   *  texto só vai se este Web o guardou (fala de colaborador nunca é guardada). */
+  function retidosParaTela(slug, lista) {
+    const guardados = textosNaFila.get(slug);
+    const saida = [];
+    for (const x of lista) {
+      if (!x || typeof x.id !== 'string' || !RX_ID_RETIDO.test(x.id) || typeof x.em !== 'number' || !Number.isFinite(x.em)) continue;
+      const msg = typeof x.msg === 'string' && x.msg.length <= 80 ? x.msg : null;
+      const item = { id: x.id, msg, em: x.em, chegou: x.chegou === 'nao' ? 'nao' : 'incerto' };
+      const g = msg && guardados ? guardados.get(msg) : null;
+      if (g) item.texto = g.texto;
+      saida.push(item);
+      if (saida.length >= 20) break;
+    }
+    return saida;
   }
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
@@ -648,8 +673,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }
-    log('info', `Mensagem entregue a ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
-    const corpo = { ok: true, ep_enviado: epEnviado, agente: agente.slug };
+    // O runner só enfileirou (202): quem digita é ele, depois. "Entregue" só vale quando o agente confirmar (o balão sai da fila).
+    log('info', `Mensagem aceita na fila de ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
+    const corpo = { ok: true, ep_enviado: epEnviado, agente: agente.slug, entrega: r.entregaIncerta ? 'incerta' : 'na_fila' };
     if (r.entregaIncerta) {
       log('aviso', `Entrega incerta para ${agente.slug}: ${r.aviso}`);
       corpo.entrega_incerta = true;
@@ -814,6 +840,42 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const dados = r.corpo || {};
     log('info', `Reinício de ${agente.slug}: pedido pela tela (sessão ${dados.sessao || '?'}, modo ${dados.modo || '?'}).`);
     return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null } };
+  }
+
+  /**
+   * O botão "Destravar e reenviar": pede ao runner que esvazie a caixa do terminal e devolva à fila os pedidos retidos escolhidos.
+   * Os ids vêm de `retidos` da atividade. Devolve { status, corpo } com motivo e o que fazer em toda falha.
+   */
+  async function destravar(agente, corpo, quem) {
+    const c = corpo && typeof corpo === 'object' ? corpo : {};
+    const ids = c.reenviar === undefined ? [] : c.reenviar;
+    if (!Array.isArray(ids) || ids.length > 20 || ids.some((x) => typeof x !== 'string' || !RX_ID_RETIDO.test(x)) || new Set(ids).size !== ids.length) {
+      return erro(400, 'O campo "reenviar" precisa ser uma lista de até 20 ids de pedidos retidos (vêm em "retidos" da atividade do agente). Nada foi feito.');
+    }
+    if (c.aceitarDuplicar !== undefined && typeof c.aceitarDuplicar !== 'boolean') {
+      return erro(400, 'O campo "aceitarDuplicar" precisa ser verdadeiro ou falso. Nada foi feito.');
+    }
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/destravar`, { reenviar: ids, aceitarDuplicar: c.aceitarDuplicar === true });
+    if (r.erro) {
+      log('erro', `Destravar ${agente.slug} (por ${quem}): não consegui falar com o runner: ${r.erro}`);
+      return erro(503, `${r.erro} Nada foi feito: os pedidos continuam guardados. Tente de novo em instantes.`);
+    }
+    if (r.status === 404) {
+      const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de destravar (POST /api/agents/${agente.agente_id}/destravar). Atualize o agente pelo Admin; enquanto isso, use o botão Reiniciar.`;
+      log('erro', `Destravar ${agente.slug}: ${msg}`);
+      return erro(501, msg);
+    }
+    if (!r.ok) {
+      const motivo = motivoDoRunner(agente, r);
+      log('erro', `Destravar ${agente.slug} (por ${quem}) recusado pelo runner (HTTP ${r.status}): ${motivo}`);
+      const codigo = r.corpo && typeof r.corpo.code === 'string' ? r.corpo.code : undefined;
+      return erro(r.status === 409 ? 409 : 502, `O runner de ${agente.nome} não destravou: ${motivo} Os pedidos continuam guardados.`, codigo ? { codigo } : undefined);
+    }
+    const dados = (r.corpo && r.corpo.data) || {};
+    const reenfileirados = Array.isArray(dados.reenfileirados) ? dados.reenfileirados.filter((x) => typeof x === 'string' && RX_ID_RETIDO.test(x)) : [];
+    estadoRunner.delete(agente.slug);   // a tela precisa ver já a caixa liberada, não o cache de 2 s
+    log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${reenfileirados.length} pedido(s) de volta à fila.`);
+    return { status: 200, corpo: { ok: true, agente: agente.slug, reenfileirados } };
   }
 
   /** Texto vindo do runner que entra no log: sem caracteres de controle nem quebra de linha, e curto. */
@@ -992,7 +1054,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   }
 
   return {
-    montarEnvelope, validaControle, autoriaDaPendencia, estado, thread, threadCompartilhada, atividade, rotuloProvedor, ultimaMensagemTs, umaVez, enviar, comando, comandos, entregar, permissao, responderPergunta, reiniciar, parar,
+    montarEnvelope, validaControle, autoriaDaPendencia, estado, thread, threadCompartilhada, atividade, rotuloProvedor, ultimaMensagemTs, umaVez, enviar, comando, comandos, entregar, permissao, destravar, responderPergunta, reiniciar, parar,
     RX_CLIENTE_ID,
   };
 }

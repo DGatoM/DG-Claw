@@ -15,6 +15,19 @@ limite da assinatura ou um erro do provedor impediu a resposta, o aviso diz que 
 O que o painel não consegue medir aparece como "ainda não confirmei", nunca como pronto. Vale para os agentes e para o
 Admin, no Claude e no Codex (no Codex, o limite de uso e a sobrecarga ainda não têm aviso próprio).
 
+**Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
+(passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
+para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao
+tamanho normal depois), a caixa aparece inteira e a mensagem é enviada inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
+"Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao
+agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
+"Não sei se chegou", avisa que o agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer
+"entregue" quando a mensagem apenas entrou na fila.
+
+### Como atualizar (envio de mensagens longas)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
+atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
@@ -61,6 +74,22 @@ agente, rode `dgclaw agente recriar <agente> --forcar`; o `--forcar` pula a conf
 do container, então copie antes para a casa do agente o que precisar guardar. Para escolher o nível de um agente, use
 `dgclaw agente prioridade <agente> alta`, `normal` ou `baixa` (o principal ignora o nível). Se você tinha definido
 `DGCLAW_CONTAINER_MEMORIA` no `/etc/dgclaw/dgclaw.env`, esse valor continua vencendo o cálculo.
+
+**Ajuste no bloco de uso da assinatura do menu: um bloco só, sempre à mostra, logo abaixo do seletor de agentes.** O uso
+ficava numa seção recolhida, com uma lista repetida para cada agente, embora a assinatura seja da conta. Agora o menu mostra
+um bloco compacto com o título, a linha "5 horas" com a barra e o percentual, a frase de quando a janela zera ("zera hoje às
+18h40"), a linha "Semana" com a sua barra e a sua frase, e embaixo só "medido há 1 minuto". Os rótulos ficam numa coluna,
+as barras logo depois e os percentuais à direita, sem rolagem lateral no celular. Quando a janela já virou, aparece 0% com
+a frase "zerou às 14h". O bloco mostra o uso da assinatura do agente selecionado, com a medição que o próprio agente fez; ao trocar de agente, o
+número passa a ser o da conta dele, e um agente que ainda não respondeu mostra "sem medição ainda". A consulta do uso a cada
+runner agora tem limite de tamanho e de tempo. O número é atualizado a cada
+minuto enquanto o menu está à mostra. O botão Tutorial do menu virou um "?" pequeno no canto superior esquerdo, para
+não ocupar uma linha inteira.
+
+### Como atualizar (bloco de uso da assinatura)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. Se depois de atualizar o menu ainda mostrar a seção antiga
+"Uso das assinaturas", feche e abra o app (ou recarregue a página): é o navegador usando a cópia guardada da tela.
 
 **Correção no sistema de rotinas próprias do agente: remarcar uma rotina que já tinha disparado.** Uma rotina de uma vez
 só, depois de disparar, fica no estado `elapsed` do systemd. Quando o agente a remarcava com `persona-cron-mgr edit`, o

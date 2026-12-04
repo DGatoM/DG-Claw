@@ -44,7 +44,7 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, espelharFila, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
@@ -504,6 +504,9 @@ export class Sessao extends EventEmitter {
       this.escritaDeForaSeq = this.seq;
       this.escritaDeForaEm = Date.now();
     }
+    // Escrita de fora com efeito no texto ou Enter: o que estiver na caixa já não é só o que o runner escreveu, então um pedido retido
+    // como "não enviado" passa a ser um incerto comum (e deixa de voltar sozinho para a fila).
+    if (texto !== "" && (ehEnterDoDono(texto) || !ehEntradaSemEfeitoNoTexto(texto))) this.tirarMarcaDeNaoEnviado();
     if (ehEnterDoDono(texto)) {
       // `proc` é o terminal que recebeu a tecla: o recibo de outro terminal não pode ser dela (zerado também na troca, em ciclo.ts).
       this.enterManualPendente = { promptsAntes: this.promptsAceitos, em: Date.now(), proc: this.proc };
@@ -512,6 +515,18 @@ export class Sessao extends EventEmitter {
       // aparecer vazia.
       suspenderPorRascunho(this);
     }
+  }
+
+  private tirarMarcaDeNaoEnviado(): void {
+    const marcados = this.retidos.filter((it) => it.naoEnviado);
+    if (marcados.length === 0) return;
+    for (const it of marcados) delete it.naoEnviado;
+    log.aviso(
+      this.a("entrada"),
+      `alguém escreveu no terminal: ${marcados.length} pedido(s) retido(s) (${marcados.map((it) => it.id ?? "?").join(", ")}) deixam de valer como "não enviado" ` +
+        `e passam a incertos comuns, que não voltam sozinhos para a fila`,
+    );
+    espelharFila(this);
   }
 
   /** Os valores do cofre que não podem aparecer na tela nem no histórico. */

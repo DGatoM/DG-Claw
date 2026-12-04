@@ -706,7 +706,16 @@ function criarServidor(opcoes) {
     if (p === '/api/v1/uso') {
       if (falhaDoRegistro(req, res, true)) return undefined;
       if (m !== 'GET') return H.erroJson(res, 405, 'Use GET para ver quanto da assinatura de cada agente já foi usado.');
-      try { return H.enviaJson(res, 200, { ok: true, agentes: await uso.consultar(caixa.ehPedidoDaCaixa(req)) }); } catch (e) {
+      // Pedido da caixa: sempre o slug da caixa (a query é ignorada). Senão, `agente=<slug>` mede só aquele agente.
+      let soSlug = caixa.ehPedidoDaCaixa(req);
+      if (!soSlug) {
+        const pedido = new URL(req.url, 'http://x').searchParams.get('agente');
+        if (pedido !== null) {
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(pedido)) return H.erroJson(res, 400, 'O parâmetro agente é inválido: use só letras, números, hífen e sublinhado, até 64 caracteres.');
+          soSlug = pedido;
+        }
+      }
+      try { return H.enviaJson(res, 200, { ok: true, agentes: await uso.consultar(soSlug) }); } catch (e) {
         return H.erroJson(res, e.status || 500, `Não consegui juntar o uso das assinaturas (${e.message}).`);
       }
     }
@@ -903,6 +912,18 @@ function criarServidor(opcoes) {
         const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id);
         return H.enviaJson(res, r.status, r.corpo);
       }
+      if (acao === 'destravar' && m === 'POST') {
+        const corpo = await lerEnvio(req, res);
+        if (!corpo) return undefined;
+        // Só o dono: o destravar apaga o que estiver escrito na caixa do terminal do agente.
+        if (sessao.papel === 'colaborador') {
+          log('aviso', `Destravar ${agente.slug}: colaborador:${sessao.colaborador_id} (${sessao.usuario}) barrado, só o dono pode destravar.`);
+          return H.erroJson(res, 403, 'Só o dono do DG Claw pode destravar o agente.', { codigo: 'SO_O_DONO' });
+        }
+        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+        const r = await conversa.destravar(agente, corpo, 'dono');
+        return H.enviaJson(res, r.status, r.corpo);
+      }
       if (acao === 'pergunta' && m === 'POST') {
         const corpo = await lerEnvio(req, res);
         if (!corpo) return undefined;
@@ -1008,6 +1029,8 @@ function criarServidor(opcoes) {
     const copia = Object.assign({}, ativ);
     delete copia.na_fila;   // o colaborador não vê a fila de mensagens do dono
     if (copia.vida) copia.vida = paraColaborador(copia.vida);   // sem comando de servidor nem "peça ao Admin"
+    delete copia.retidos;   // nem os pedidos retidos, que trazem o texto do dono
+    delete copia.digitacao_suspensa;
     vinculaPendencia(agente.slug, sessao, ativ);
     const id = (ativ.permissao && ativ.permissao.id) || (ativ.pergunta && ativ.pergunta.id) || null;
     if (!(await pendenciaEhDele(agente, sessao, id))) { delete copia.permissao; delete copia.pergunta; copia.detalhe = null; }

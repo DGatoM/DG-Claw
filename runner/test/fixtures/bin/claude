@@ -157,9 +157,25 @@ let linha = "";
 // FAKE_IGNORA_ENTER=n: os n primeiros Enters não enviam nada e o texto continua na caixa (o Enter "engolido" do TUI real).
 let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
 // Como o TUI de verdade, redesenha a caixa de composição a cada tecla: o runner olha a tela antes de repetir um Enter.
+// FAKE_CAIXA_ALTA=1: como o Claude real, a caixa tem moldura e cresce com as LINHAS do texto (o "\n" colado vira quebra de linha dentro dela e só o
+// "\r" envia); passando da altura da tela a borda de cima e o marcador saem dela, e o rodapé fica na última linha.
+const caixaAlta = process.env.FAKE_CAIXA_ALTA === "1";
 function desenharCaixa() {
+  if (caixaAlta) {
+    const borda = "\u2500".repeat(120);
+    const linhasDaTela = [borda, ...("\u276f " + linha.split("\n").join("\n  ")).split("\n"), borda, "  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)"];
+    // Mais linhas que a tela: o topo (borda e marcador) sai dela, como no Claude de verdade.
+    const altura = process.stdout.rows || 40;
+    process.stdout.write("\u001b[2J\u001b[H" + linhasDaTela.slice(-altura).join("\r\n"));
+    return;
+  }
   process.stdout.write("\u001b[2J\u001b[H\u276f " + linha + "\r\n? for shortcuts\r\n");
 }
+// O TUI redesenha ao receber o novo tamanho do terminal, e o teste confere por este registro que o terminal ficou alto na colagem e voltou.
+if (caixaAlta) process.stdout.on("resize", () => {
+  registrar({ modo: "tamanho", linhas: process.stdout.rows });
+  desenharCaixa();
+});
 // FAKE_DIALOGO_APOS_ENTER=1: depois do primeiro Enter abre um diálogo de permissão por cima, sem apagar a caixa.
 let dialogoAposEnter = process.env.FAKE_DIALOGO_APOS_ENTER === "1";
 let dialogoAbertoAposEnter = false;
@@ -174,6 +190,17 @@ process.stdin.on("data", (d) => {
     return;
   }
   for (const ch of d.toString()) {
+    // Ctrl+C com texto na caixa apaga o texto, como o TUI de verdade (o primeiro Ctrl+C numa caixa vazia só avisa).
+    if (ch === "\u0003") {
+      registrar({ modo: "ctrl-c", comTexto: linha !== "" });
+      // FAKE_CTRLC_NAO_LIMPA=1: o texto continua na caixa depois do Ctrl+C.
+      if (process.env.FAKE_CTRLC_NAO_LIMPA !== "1") linha = "";
+      continue;
+    }
+    if (caixaAlta && ch === "\n") {
+      linha += "\n";
+      continue;
+    }
     if (ch === "\r" || ch === "\n") {
       const texto = linha.trim();
       if (dialogoAposEnter) {
