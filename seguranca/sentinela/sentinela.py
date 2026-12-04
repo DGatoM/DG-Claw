@@ -1100,12 +1100,14 @@ def montagens_do_sistema():
         caminho = P("proc/self/mountinfo") if raiz() else "/proc/self/mountinfo"
         pontos = set()
         try:
-            with open(caminho, encoding="utf-8", errors="replace") as f:
+            # Em bytes e decodificado como o sistema decodifica nomes (os.fsdecode): um nome que não é UTF-8 válido fica igual
+            # ao que os.readlink e os.listdir devolvem, e a comparação com a montagem não falha por causa da decodificação.
+            with open(caminho, "rb") as f:
                 for l in f:
-                    p = l.split(" ")
-                    if len(p) > 4 and p[4] != "/":
-                        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), p[4])
-                        pontos.add(os.path.realpath(P(mp)))
+                    p = l.split(b" ")
+                    if len(p) > 4 and p[4] != b"/":
+                        mp = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), p[4])
+                        pontos.add(os.path.realpath(P(os.fsdecode(mp))))
             _MONTAGENS["pontos"] = pontos
         except OSError as e:
             ev(f"não consegui ler {caminho} ({e.strerror or e}); sem a lista de montagens a faxina não limpa nada.")

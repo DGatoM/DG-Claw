@@ -938,6 +938,28 @@ def caso_9h_admin_nao_recebe_recado():
     tg.parar()
 
 
+def caso_112e_r5_montagem_com_nome_fora_do_utf8():
+    print("112e-r5. montagem cujo caminho tem byte fora do UTF-8 também é reconhecida e não é atravessada")
+    item = {"base": "/var/lib/dgclaw/agentes", "casa": "home", "caminhos": [".npm/_cacache"]}
+    c = Cenario()
+    casa = c.raiz + "/var/lib/dgclaw/agentes/luna/home"
+    estranho = os.fsdecode(b"x\xff")
+    os.makedirs(casa + "/.npm/_cacache/" + estranho)
+    with open(casa + "/.npm/_cacache/" + estranho + "/original", "w") as f:
+        f.write("z")
+    with open(casa + "/.npm/_cacache/lixo", "w") as f:
+        f.write("z")
+    linha = b"22 1 8:1 / / rw - ext4 /dev/sda1 rw\n41 22 8:1 /dados /var/lib/dgclaw/agentes/luna/home/.npm/_cacache/x\\377 rw - ext4 /dev/sda1 rw\n"
+    os.makedirs(c.raiz + "/proc/self", exist_ok=True)
+    with open(c.raiz + "/proc/self/mountinfo", "wb") as f:
+        f.write(linha)
+    m = carrega_modulo(c.raiz)
+    m.limpar_cache_agentes(item)
+    confere(os.path.exists(casa + "/.npm/_cacache/" + estranho + "/original"), "a montagem com nome fora do UTF-8 sobreviveu")
+    confere(not os.path.exists(casa + "/.npm/_cacache/lixo"), "controle: o resto do cache foi apagado")
+    c.limpar()
+
+
 def caso_9i_faxina_nao_atravessa_montagem():
     print("9i. faxina: ponto de montagem (bind mount incluído) nunca é atravessado; sem a lista de montagens não limpa")
     # cache dos agentes: a montagem no meio da árvore e a raiz do cache
