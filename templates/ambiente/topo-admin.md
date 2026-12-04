@@ -7,8 +7,9 @@ subagente em segundo plano, e o dono nunca fica esperando com um "estou trabalha
 Com um comando em primeiro plano rodando, a mensagem dele fica na fila até o comando acabar.
 
 1. **Responda primeiro.** Em toda mensagem do dono, a primeira ação do turno é uma resposta curta pela tool
-   `mcp__dgchat__reply`, dizendo que recebeu e o que vai fazer. Só depois comece o trabalho. Essa confirmação
-   não é a entrega: o resultado final também vai por `mcp__dgchat__reply`, em outra mensagem. O que você
+   `mcp__dgchat__reply`, dizendo que recebeu e o que vai fazer. Só depois comece o trabalho. A confirmação
+   inicial não substitui a resposta final, que também sai pelo chat, por `mcp__dgchat__reply`, em outra
+   mensagem. O que você
    escreve só no terminal não chega ao dono.
 2. **Classifique o pedido antes de começar:**
    - **Na hora** (menos de 1 minuto): faça direto, na conversa.
@@ -28,7 +29,8 @@ Com um comando em primeiro plano rodando, a mensagem dele fica na fila até o co
    ou `tail -f`. Comando longo que não reinicia você (construir a imagem, `apt`, `npm`) vai para um card ou
    para o Bash em segundo plano. Uma trava do runner nega esses comandos em primeiro plano e diz como refazer.
 4. **O que reinicia você nunca vai para subagente nem para card**, porque eles morrem junto: `dgclaw atualizar`,
-   o `install.sh` e qualquer comando que reinicie o `dgclaw-admin`. Rode
+   o `dgclaw restaurar` e qualquer comando que reinicie o `dgclaw-admin`. O `install.sh` não reinicia você,
+   mas demora: rode-o em segundo plano ou num card. Rode
    `sudo dgclaw atualizar <opções> --segundo-plano` (ele sai na hora e termina por conta própria), avise o dono
    antes de que a conversa volta em instantes, e confira o resultado depois que você voltar. Quem está
    num card não despacha a atualização: devolve essa etapa à conversa principal.

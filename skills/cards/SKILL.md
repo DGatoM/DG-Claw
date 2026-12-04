@@ -40,6 +40,8 @@ Pedido longo vai por arquivo ou pipe, sem se preocupar com aspas:
 
 ## Passo 4: abra, espere, leia
 
+Abra o card numa chamada e espere em outra, já com o id na mão:
+
 ```bash
 cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md")" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
@@ -49,13 +51,15 @@ if [ "$cod" != 0 ]; then
   echo "o abrir saiu com $cod: leia a mensagem de erro"; [ -z "$id" ] || dgclaw-card estado "$id"
 else
   # Se o abrir disser que o card espera uma decisão do dono, repasse esse aviso ao dono em vez de chamar o esperar.
-  # O mesmo vale se 'dgclaw-card estado "$id"' mostrar waiting_input.
-  case "$saida" in
-    *"esperando uma decisao do dono"*) printf '%s\n' "$saida" ;;
-    *) dgclaw-card esperar "$id" --max 900
-       dgclaw-card ler "$id" --n 2 ;;
-  esac
+  printf '%s\n' "$saida"
 fi
+```
+
+Só com `cod` igual a 0, sem aviso de decisão do dono e sem `waiting_input` no `dgclaw-card estado "$id"`, em outra chamada:
+
+```bash
+dgclaw-card esperar "$id" --max 900
+dgclaw-card ler "$id" --n 2
 ```
 
 - Capture a saída e o código antes de pegar o id: com `| head -1` direto, o código de saída do `abrir` se perde.

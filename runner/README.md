@@ -457,17 +457,15 @@ Quatro coisas que não podem ser trocadas por engano:
   deixaria a mensagem do dono na fila (o runner só digita com o agente ocioso): Bash com `timeout` acima de
   60000, `sleep` somando 20 s ou mais, laço com `sleep`, `tail -f`, `journalctl -f`, `watch`,
   `dgclaw-card esperar` (a negativa manda consultar `estado`, `ler` e o monitor do card existente, nunca abrir outro), `dgclaw imagem construir`, `apt`, `npm ci|install|run build`, `docker|podman build`,
-  instalador de terceiro, e `Agent`/`Task` com `run_in_background: false` explícito (sem o parâmetro o Claude
+  o `install.sh` (que não reinicia o Admin: é só um comando longo, liberado em segundo plano), e `Agent`/`Task` com `run_in_background: false` explícito (sem o parâmetro o Claude
   2.1.335 já sobe o subagente em segundo plano, medido). **Só reinício** (card, `--so-reinicio`, matcher `Bash|Monitor`; e qualquer evento
   com `agent_id`, que é subagente): só as regras de autorreinício, porque `dgclaw atualizar` (sem
-  `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) e o `install.sh` do DG Claw
-  reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
+  `--segundo-plano`, `--simular`, `--checar`, `--parecer`, `--aviso`, `--ajuda`) reiniciam o Admin e matariam o próprio processo; são negados até com `run_in_background`. Cada ocorrência
   na chamada é avaliada. O comando do `Monitor` (que roda shell por conta própria) passa só por essas regras. A atualização
   real com `--segundo-plano` só é despachada na conversa principal: card e subagente ficam com consulta e simulação e
-  devolvem a etapa à principal. O `install.sh` é do DG Claw quando
-  na pasta do script (caminho efetivo: absoluto, ou relativo resolvido pelo `cd` simples anterior (já sem aspas) ou pelo `cwd` do evento,
-  com `realpath`) existe `bin/dgclaw`; de outro lugar só é negado em primeiro plano; caminho que não dá para
-  resolver recebe um motivo genérico. `systemctl stop|restart|try-restart|reload-or-restart|kill dgclaw-admin`
+  devolvem a etapa à principal. `dgclaw restaurar` real (também por `systemd-run`) é negado nos dois modos, sem receita:
+  a restauração reinicia o Admin e fica com o dono, no terminal do servidor; a simulação é livre. Opções globais antes do
+  subcomando (`--ensaio`, `-h`) valem. `systemctl stop|restart|try-restart|reload-or-restart|kill dgclaw-admin`
   também é negado nos dois modos. O despacho com `--segundo-plano` só escapa do timeout se for o único comando da
   chamada. A orientação de abrir um card usa o provedor e a autenticação da sessão (`--provedor`/`--auth` no
   Claude; `DGCLAW_TRAVA_PROVEDOR`/`DGCLAW_TRAVA_AUTH` no Codex) e entrega o pedido por `--pedido-arquivo`. Ignora o que está entre aspas e em heredoc (não é um parser de
