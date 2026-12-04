@@ -10,8 +10,9 @@ Este documento tem duas partes: a primeira é para o dono do DG Claw ou para que
 
 1. Abra o menu, grupo **Segurança**, e toque em **Equipe** (ou vá em `/equipe`).
 2. Toque em **Nova pessoa** e preencha: nome, e-mail (será o login), função, motor de IA (o plano que a pessoa tem) e o agente. Se a pessoa ainda não tem agente, deixe "Criar um agente novo".
-3. Na linha da pessoa, toque em **Pedir ao Admin**. A conversa do Admin abre com um pedido curto (o código da pessoa e o comando `dgclaw pessoa convidar`) e você só envia. O Admin cria o agente, convida a pessoa com login próprio, testa se o agente responde e ajuda a conectar cada integração. Nome, e-mail e senha não vão no pedido.
-4. Volte à Equipe: a coluna **O que falta** diz o que ainda está pendente. Quando ela mostrar "Nada: está pronta(o) para trabalhar", é só passar o convite à pessoa. Se o servidor tem e-mail configurado, o convite já saiu por e-mail. Se não tem, o botão **Ver convite (aparece uma vez)** mostra o login e a senha temporária só para você, e depois some. O Admin nunca vê essa senha.
+3. Se a pessoa ainda não tem agente, toque em **Pedir ao Admin**. A conversa do Admin abre com um pedido curto, que traz só o nome curto proposto para o agente, o motor e os ids das integrações (nunca nome nem e-mail). Você só envia, e o Admin cria o agente com `dgclaw agente criar` e ajuda a conectar as integrações.
+4. Quando o agente existir, toque em **Editar** na linha da pessoa e escolha o agente. A Equipe guarda o nome curto e a instância dele.
+5. O login da pessoa se cria na tela **Colaboradores** (a Equipe não cria login nem convite). Depois volte à Equipe: a coluna **O que falta** diz o que ainda está pendente.
 
 A tela nunca executa comando no servidor. Quem mexe no servidor é o Admin, e cada passo passa pela sua aprovação.
 
@@ -19,7 +20,7 @@ A tela nunca executa comando no servidor. Quem mexe no servidor é o Admin, e ca
 
 - **Estado**: Sem agente (ainda não criado), Falta entrar na conta de IA (o agente existe, mas a conta da pessoa não foi conectada), Precisa de você (o agente parou esperando uma resposta), Sem sinal (não consegui falar com o agente) ou Funcionando. Embaixo, se a pessoa já foi convidada e se já entrou no painel.
 - **Integrações**: uma etiqueta por integração que a função da pessoa pede, mais as extras que você marcou. A palavra diz o estado: **Conectada**, **Atenção**, **Com defeito**, **Sem uso recente**, **Falta conectar** ou **Sem leitura**.
-- **O que falta**: a lista do que impede a pessoa de trabalhar (criar o agente, convidar, conectar a conta de IA, conectar ou consertar cada integração, motor diferente do agente).
+- **O que falta**: a lista do que impede a pessoa de trabalhar (criar o agente, convidar a pessoa na tela Colaboradores, conectar a conta de IA, conectar ou consertar cada integração, motor diferente do agente).
 
 Atenção ao "Falta conectar": o DG Claw descobre as integrações pelo que o próprio agente registrou ao usar cada sistema. Uma integração que o agente nunca usou aparece como "Falta conectar", mesmo que a conta já esteja configurada. Depois do primeiro uso real ela passa a aparecer com o estado verdadeiro. "Sem leitura" quer dizer que não consegui ler o estado daquele agente (o motivo aparece ao tocar na etiqueta, no computador); não significa que esteja com defeito.
 
@@ -29,18 +30,20 @@ Já vêm sete funções prontas (atendimento, comercial, financeiro, administrat
 
 ### Desligar
 
-**Desligar** tira o login da pessoa na hora (revoga o acesso de colaboradora, pelo código do login guardado na pessoa, e derruba as sessões dela) e guarda a data. Se o DG Claw não conseguir confirmar que o login foi revogado, ele recusa e explica, em vez de dizer que deu certo. Se a pessoa conectou a conta de IA dela no agente, a confirmação avisa que a conta continua conectada. O registro não é apagado. O **agente dela continua existindo**, com a memória e os arquivos, para você não perder o trabalho; se quiser apagá-lo, peça ao Admin (`dgclaw agente remover <agente>`).
+**Desligar** só guarda a data da saída. O DG Claw não revoga o login, não apaga o agente e não mexe na conta de IA, e a confirmação diz o que fazer: revogar o login da pessoa na tela **Colaboradores** e, se ela conectou a conta de IA dela no agente, desconectá-la (Conectar conta, na tela do agente). O registro não é apagado. O agente continua existindo, com a memória e os arquivos; se quiser apagá-lo, peça ao Admin (`dgclaw agente remover <agente>`). Se o vínculo com o agente era antigo (hoje aquele nome curto é de outro agente), a confirmação avisa e não sugere apagar nada.
+
+### Vínculo com o agente
+
+A pessoa guarda o nome curto e a **instância** do agente (a identidade dele, que muda se ele for removido e criado de novo com o mesmo nome). Um agente é de uma pessoa ativa só: cadastrar ou editar com um agente que já é de outra pessoa dá 409. Se a instância de hoje for diferente da guardada, a linha mostra "O vínculo ... é antigo", e a única forma de religar é o botão **Ligar ao agente atual**. Salvar a edição comum nunca religa.
 
 ### Pelo terminal (o Admin usa)
 
 ```
-sudo dgclaw pessoa convidar <id>
-sudo dgclaw pessoa criar --nome "Maria Souza" --email maria@empresa.com --funcao atendimento --motor claude [--agente maria-souza]
 sudo dgclaw pessoa listar [--json]
-sudo dgclaw pessoa desligar <id-ou-email>
+sudo dgclaw pessoa desligar <id>
 ```
 
-O `pessoa convidar` busca a pessoa no Web pelo código, reserva o nome curto do agente (ligado ao código dela), cria o agente, liga-o à pessoa, pede ao Web o convite de colaboradora, testa se o agente responde (quando o comando `dgclaw implantacao verificar` existe) e lista as integrações a conectar. O `pessoa criar` cadastra a pessoa primeiro (o limite de 200 é conferido aí, antes de qualquer container) e segue o mesmo caminho. Os dois rodam sob uma trava, para nunca haver dois provisionamentos ao mesmo tempo, e **não imprimem senha**: nem a do convite, nem a da Tela do agente. Se já existir agente, container ou pasta com o nome curto reservado e eles não nasceram dessa reserva, o comando recusa em vez de reaproveitar.
+O cadastro é feito na tela. O `pessoa listar` mostra id, função, agente, motor, estado e quantidade de pendências, e o `pessoa desligar` data a saída. A saída desses comandos vai para a conversa do Admin, então traz só identificadores validados e textos fixos: nunca nome, e-mail, nome livre de função nem texto devolvido pelo servidor (os motivos de erro ficam na tela). O comando não cria agente nem login.
 
 ## API
 
@@ -76,8 +79,8 @@ Lista as pessoas ativas (`?desligadas=1` inclui as desligadas), já com o estado
 - `integracoes[].estado`: `conectada` (verde), `atencao` (amarelo), `com_defeito` (vermelho), `sem_uso_recente`, `falta_conectar` (o agente nunca registrou uso, ou a pessoa não tem agente) ou `nao_medida` (o estado do agente não pôde ser lido; o motivo vai em `detalhe`). `nao_medida` nunca é tratado como conectada nem como falta.
 - `integracoes[].origem`: `funcao` (vem da função) ou `extra` (marcada para a pessoa).
 - As integrações são lidas pelo mesmo caminho blindado das integrações com defeito (ver `INTEGRACOES.md`).
-- Se `equipe.json` estiver ilegível, ou tiver um registro inválido (pessoa sem `id`, função ou motor inválidos), a resposta é 500 com o registro a reparar, e o arquivo não é tocado: nada some em silêncio. O mesmo vale para `PUT /funcoes` quando a cópia da instalação tem um registro inválido.
-- `vinculo`: `ok` ou `desatualizado` (o agente de hoje com aquele nome não é o que foi ligado à pessoa). `colaborador.convite_para_ver` diz se há convite para ver uma vez.
+- Se `equipe.json` estiver ilegível, ou tiver um registro inválido (pessoa sem `id`, função ou motor inválidos), a resposta é 500 com o registro a reparar (inclusive dois registros com o mesmo `id`), e o arquivo não é tocado: nada some em silêncio. O mesmo vale para `PUT /funcoes` quando a cópia da instalação tem um registro inválido.
+- `vinculo`: `ok` ou `desatualizado` (o agente de hoje com aquele nome não é o que foi ligado à pessoa).
 
 ### POST /api/v1/equipe/pessoas
 
@@ -87,41 +90,25 @@ Corpo: `{"nome", "email", "funcao", "motor", "agente", "integracoes_extra"}`. Re
 - `email`: válido, até 254; único entre as pessoas ativas (409 se repetir).
 - `funcao`: um id de `GET /api/v1/equipe/funcoes`.
 - `motor`: `claude` ou `codex`.
-- `agente`: opcional. O slug de um agente existente no registro (nunca o Admin); `null` ou ausente quando ainda não existe. Erros: 400 (formato), 404 (não existe).
+- `agente`: opcional. O slug de um agente existente no registro (nunca o Admin, nunca um que já é de outra pessoa ativa: 409); `null` ou ausente quando ainda não existe. Erros: 400 (formato), 404 (não existe).
 - `integracoes_extra`: lista de ids (`^[a-z0-9][a-z0-9-]{0,31}$`), até 20.
 - No máximo 200 pessoas ativas.
 
 ### PATCH /api/v1/equipe/pessoas/\<id\>
 
-Mesmos campos do POST, todos opcionais: só muda o que vier. `"agente": null` desliga a pessoa do agente. Trocar o agente guarda a instância do novo; mandar o mesmo agente só refaz o vínculo com `"refazer_vinculo": true`. 404 se o id não existe, 409 se a pessoa já foi desligada ou o e-mail já é de outra.
+Mesmos campos do POST, todos opcionais: só muda o que vier. `"agente": null` desliga a pessoa do agente. Trocar o agente guarda a instância do novo (409 se ele já é de outra pessoa ativa); mandar o mesmo agente não muda nada, nem a instância. 404 se o id não existe, 409 se a pessoa já foi desligada ou o e-mail já é de outra.
 
 ### POST /api/v1/equipe/pessoas/\<id\>/desligar
 
-Data o desligamento (`desligado_em`) e **revoga o acesso de colaborador** da pessoa, pelo `colaborador_id` guardado (ou, se a pessoa nunca foi convidada por aqui, pelo e-mail), dentro da mesma fila do convite. Se não der para confirmar a revogação (arquivo de colaboradores ilegível, ou o colaborador guardado não foi achado), responde 500 ou 409 com o motivo e **não desliga**. O agente não é apagado. Resposta: `{"ok": true, "pessoa": {...}, "colaborador_revogado": true, "avisos": [], "contas_de_ia": [], "agente_mantido": "..."}`. 409 se já estava desligada.
+Só data o desligamento (`desligado_em`). Não revoga login, não apaga agente e não mexe em conta de IA. Resposta: `{"ok": true, "pessoa": {...}, "vinculo_confere": true, "orientacao": ["...revogue na tela Colaboradores...", "...desconecte a conta de IA..."], "agente_mantido": "..."}`. `agente_mantido` só cita o comando de remoção quando `vinculo_confere` é verdadeiro. 409 se já estava desligada.
 
-### GET /api/v1/equipe/pessoas/\<id\>
+### POST /api/v1/equipe/pessoas/\<id\>/religar-agente
 
-Devolve `{"ok": true, "pessoa": {...}, "funcao_nome": "...", "integracoes": [{"id", "nome"}]}`: a pessoa (com `agente`, `agente_instancia`, `agente_reservado` e `colaborador_id`) e as integrações dela (as da função e as extras). É o que o comando `dgclaw pessoa convidar` lê.
-
-### POST /api/v1/equipe/pessoas/\<id\>/reservar-agente
-
-Reserva, sob a fila de gravações, o nome curto do agente da pessoa (derivado do nome dela, com `-2`, `-3`... se já estiver em uso por outra pessoa, por uma reserva ou pelo registro de agentes). Repetir devolve a mesma reserva. Responde `{"ok": true, "pessoa": {...}}` com `agente_reservado`.
-
-### POST /api/v1/equipe/pessoas/\<id\>/vincular-agente
-
-Corpo: `{"agente": "<nome curto>"}`. Liga à pessoa o agente que nasceu da reserva (ou um agente que não é de ninguém) e guarda a instância dele. 409 se o agente já é de outra pessoa ou se não é o nome reservado.
-
-### POST /api/v1/equipe/pessoas/\<id\>/convidar
-
-Concede o acesso de colaborador, numa única operação que confere, dentro dela, que a pessoa está ativa e que o agente de hoje e a instância dele são os do vínculo (instância diferente: 409, "refaça o vínculo"). Guarda o `colaborador_id` na pessoa. Resposta, **sem senha**: `{"ok": true, "estado": "enviado_por_email" | "na_tela" | "ja_preparado"}` (em `na_tela` vem `email_motivo`). `ja_preparado` só quando o colaborador, o agente e a instância coincidem; qualquer outro conflito (e-mail de outro agente, por exemplo) é 409 e nada é alterado.
-
-### GET /api/v1/equipe/pessoas/\<id\>/convite
-
-Só pelo painel (sessão do navegador do dono), nunca pelo socket do host (403). Devolve `{"ok": true, "convite": {...}}` com o login e a senha temporária do convite que não saiu por e-mail, **uma única vez**: o convite fica só na memória do Web (some após uso, em 24 horas ou se o Web reiniciar; depois, use "Mandar convite de novo" na tela Colaboradores). 404 se não há convite guardado.
+A ação explícita "Ligar ao agente atual": guarda na pessoa a instância que hoje tem o nome curto do agente dela (recusa se o agente já é de outra pessoa ativa). É a única forma de religar um vínculo antigo. Resposta: `{"ok": true, "pessoa": {...}}`.
 
 ### GET /api/v1/equipe/pessoas/\<id\>/pedido-ao-admin
 
-Devolve `{"ok": true, "texto": "..."}`: o texto para o Admin, só com o código da pessoa (conferido contra `^[A-Za-z0-9_-]{8,64}$`) e o comando fixo `sudo dgclaw pessoa convidar <id>`, mais a instrução de não pedir nem repetir senha. Nome, e-mail, função e integrações não entram no texto: o comando os busca pelo socket. A tela abre a conversa do Admin com esse texto, sem enviar.
+Devolve `{"ok": true, "texto": "..."}`: o texto para o Admin, só com identificadores validados: o nome curto proposto (formato de nome curto, com `-2`, `-3`... se já existir), o motor (`claude` ou `codex`) e os ids das integrações. O comando citado é o `sudo dgclaw agente criar <nome-curto> --provedor <motor>`. Nome, e-mail e função não entram. Se a pessoa já tem agente ligado, o texto diz para não criar nem remover agente.
 
 ### GET /api/v1/equipe/funcoes e PUT /api/v1/equipe/funcoes
 

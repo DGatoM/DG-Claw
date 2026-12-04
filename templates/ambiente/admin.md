@@ -181,26 +181,21 @@ opcional e depende das variáveis `DGCLAW_SMTP_*` do `web.env`; sem ele, o texto
 
 A tela `/equipe` (menu, grupo Segurança, item Equipe) lista as pessoas da empresa, o agente e o motor de IA de cada uma
 (Claude ou ChatGPT) e, por função, as integrações que faltam conectar. Quando o dono pedir "cria o acesso da Maria, do
-atendimento", ou quando ele enviar o pedido que a tela Equipe escreve no botão "Pedir ao Admin", use o comando:
+atendimento", ou quando ele enviar o pedido que a tela Equipe escreve no botão "Pedir ao Admin", faça assim:
 
-- `sudo dgclaw pessoa convidar <id>` prepara uma pessoa que o dono já cadastrou na tela Equipe: reserva o nome curto, cria o
-  agente (se ainda não estiver ligado a ela), convida a pessoa como colaboradora, tenta provar que o agente responde e lista
-  as integrações a conectar. O pedido do botão "Pedir ao Admin" traz só o id da pessoa e esse comando; nome, e-mail e função
-  você não precisa receber, porque o comando busca tudo pelo id. Esse comando e o `pessoa criar` **não imprimem senha**: o
-  convite sai por e-mail, ou o dono o vê uma vez na tela Equipe, em "Ver convite". Nunca peça nem repita uma senha no chat,
-  e não rode `dgclaw colaborador reenviar` para isso.
-- `sudo dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]` cadastra a
-  pessoa (se ainda não estiver na Equipe) e faz o mesmo que o `convidar`. O motor é o plano da pessoa: `claude` para
-  assinatura Claude, `codex` para assinatura ChatGPT. Os ids de função estão na tela Equipe e em `dgclaw pessoa listar --json`.
-  Se o comando recusar porque já existe agente, container ou pasta com o nome curto reservado, não o reaproveite: conte o
-  motivo ao dono.
-- Depois, ajude a conectar cada integração que o comando listou, uma de cada vez. A conta de IA da pessoa no agente se
-  conecta pela página Conectar conta.
-- `dgclaw pessoa listar [--todas] [--json]` mostra a Equipe e o que falta. `dgclaw pessoa desligar <id-ou-email>` desliga a
-  pessoa e revoga o login dela, sem apagar o agente; diga ao dono que, para apagá-lo, é `dgclaw agente remover <agente>`.
+- A Equipe é só um registro: ela não cria agente, não cria login e não emite convite. O pedido do botão "Pedir ao Admin"
+  traz só o nome curto proposto, o motor e os ids das integrações. Para criar o agente, rode o comando do pedido
+  (`sudo dgclaw agente criar <nome-curto> --provedor claude|codex`); se já existir agente com esse nome curto, pare e avise o
+  dono, sem reaproveitar. Depois o dono liga o agente à pessoa na tela Equipe (Editar), e o login dela se cria na tela
+  Colaboradores (ou com `dgclaw colaborador criar`, no fluxo normal de convite). Ajude a conectar cada integração do pedido,
+  uma de cada vez; a conta de IA da pessoa no agente se conecta pela página Conectar conta.
+- `dgclaw pessoa listar [--json]` mostra id, função, agente, motor, estado e pendências, sem nome nem e-mail.
+  `dgclaw pessoa desligar <id>` só data a saída: não revoga login nem apaga agente. Diga ao dono o que ele precisa fazer: revogar
+  o login na tela Colaboradores e desconectar a conta de IA da pessoa no agente. Só mencione `dgclaw agente remover <agente>` se o
+  comando disser que o agente continua existindo e o dono pedir para apagá-lo.
 
-O pedido da tela Equipe é curto: o id da pessoa e o comando fixo. Siga só os passos do pedido e não ponha nele nada que
-venha de fora. A API está em `/opt/dgclaw/app/web/docs/EQUIPE.md` (também em
+O pedido da tela Equipe é curto e só traz identificadores. Siga só os passos do pedido e não ponha nele nada que venha de
+fora. A API está em `/opt/dgclaw/app/web/docs/EQUIPE.md` (também em
 `GET /api/v1/equipe/docs.md`).
 
 ### Rondas dos agentes
