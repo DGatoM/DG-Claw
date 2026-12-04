@@ -130,6 +130,15 @@ Agentes
       Saida: 0 deu certo, 1 recusa (o motivo vem escrito).
       Exemplo:  dgclaw agente restricoes ana --sem-bash sim --escrita-so-em relatorios,rascunhos
 
+  dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]
+      Sem opcoes, mostra as tres listas que o agente Claude tem hoje no runner.json (conectores do claude.ai,
+      plugins sincronizados e ferramentas nativas desligadas). Com opcoes, grava EXATAMENTE as listas que voce
+      der e so elas (use "" para lista vazia), mostrando antes e depois (nao guarda copia de seguranca), e NAO reinicia: reinicie quando o agente
+      estiver ocioso (dgclaw agente reiniciar <slug>). As listas quem decide e o dono, conversando
+      com o agente sobre o que ele usa; o Admin so grava. Limite: um plugin que a conta sincroniza pela primeira
+      vez so sai depois do proximo reinicio do agente. No Codex nao se aplica.
+      Exemplo:  dgclaw agente sessao-leve ana --conectores "Gmail,Google Calendar,Google Drive" --plugins ""
+
   dgclaw agente identidade <slug>        regrava so o identidade.md (AGENT.md + regra do canal + "Onde voce esta e o que voce consegue fazer")
       Nao reinicia nada: vale na proxima sessao do agente.
       Exemplo:  dgclaw agente identidade ana
@@ -606,7 +615,15 @@ gerar_runner_json() {
                              RUNNER_TOKEN_FILE: "/run/dgclaw/segredos/runner.token"},
                   promptHooks: ["node /opt/dgclaw/app/scripts/foco-hook.mjs",
                                 "node /opt/dgclaw/app/scripts/novidades-hook.mjs"],
-                  tags: ["dgclaw", $slug], cofre: []}}'
+                  tags: ["dgclaw", $slug], cofre: []}}
+        # Sessao leve (so Claude): o padrao de quem nasce agora. Num descritor que ja existe, quem publica
+        # (aplicar_restricoes --runner-novo, sob a trava) devolve as tres chaves que o dono deixou.
+        # Para ajustar: dgclaw agente sessao-leve <slug>.
+        | if $provider == "local-cli" then
+            .config += {conectoresClaudeAi: ["Gmail", "Google Calendar", "Google Drive"],
+                        pluginsSincronizados: [],
+                        ferramentasDesligadas: ["Artifact", "SendFeedback", "ReportFindings", "ScheduleWakeup"]}
+          else . end'
 }
 
 gerar_mcp_json() {
@@ -1271,6 +1288,8 @@ registrar_agente() {
 _criar_ao_sair() {
     local rc=$?
     [ "$rc" -eq 0 ] && return 0
+    # 78: descritor do agente existente e link (lib/restricoes.sh); a orientacao dela ja diz para NAO rodar criar de novo.
+    [ "$rc" -eq 78 ] && return 0
     {
         printf '\nO agente %s NAO ficou pronto (parou em: %s).\n' "$C_SLUG" "${C_ETAPA:-validacao}"
         printf 'O que ficou criado ate aqui:\n'
@@ -2204,6 +2223,32 @@ agente_identidade() {
     ok "identidade do agente $slug regravada. Vale na proxima sessao dele (nada foi reiniciado)."
 }
 
+# agente_sessao_leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]: mostra as chaves conectoresClaudeAi,
+# pluginsSincronizados e ferramentasDesligadas do runner.json e grava exatamente as listas dadas (scripts/_lib/sessao_leve.py).
+# Nao le a casa do agente, que nao e confiavel: quem mede o uso e o proprio agente.
+agente_sessao_leve() {
+    [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha_uso "faltou o nome curto (slug) do agente, ou ele nao e valido (o valor nao e mostrado)" "exemplo: dgclaw agente sessao-leve ana"
+    exigir_slug "${1:-}" sessao-leve
+    local slug="$1" py="$APP_DIR/scripts/_lib/sessao_leve.py" opcoes=() pos=0
+    shift
+    while [ $# -gt 0 ]; do
+        pos=$((pos + 1))
+        case "$1" in
+            --conectores|--plugins|--ferramentas)
+                [ $# -ge 2 ] || falha_uso "faltou o valor de $1" "use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]"
+                opcoes+=("$1=$2"); shift; pos=$((pos + 1)) ;;
+            *) falha_uso "o argumento $pos depois do agente nao e uma opcao aceita (o valor nao e mostrado)" "sintaxe: --conectores A,B, --plugins A,B ou --ferramentas A,B, com o valor como argumento separado (nao use --opcao=valor); use: dgclaw agente sessao-leve <slug> [--conectores A,B] [--plugins A,B] [--ferramentas A,B]" ;;
+        esac
+        shift
+    done
+    exigir_ferramentas python3
+    [ -n "$(agentes_obter "$slug")" ] || falha "o agente '$slug' nao esta no agentes.json." \
+        "veja os agentes que existem com: dgclaw agente listar"
+    [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."
+    local ensaio=(); [ "$ENSAIO" != 1 ] || ensaio=(--ensaio)
+    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${opcoes[@]+"${opcoes[@]}"} ${ensaio[@]+"${ensaio[@]}"}
+}
+
 # estado_container <slug>: running, exited... ou ausente.
 estado_container() {
     local e
@@ -2658,13 +2703,14 @@ agente_main() {
         prioridade) agente_prioridade "$@" ;;
         restricoes) agente_restricoes "$@" ;;
         identidade) agente_identidade "$@" ;;
+        sessao-leve) agente_sessao_leve "$@" ;;
         cofre) agente_cofre "$@" ;;
         tela-senha) agente_tela_senha "$@" ;;
         tela) agente_tela "$@" ;;
         youtube) agente_youtube "$@" ;;
         remover) agente_remover "$@" ;;
-        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
-        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, sessao-leve, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
     esac
 }
 

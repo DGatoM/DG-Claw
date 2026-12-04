@@ -8,10 +8,12 @@ import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
+import { citarParaShell } from "../provedores/codex-hooks.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { spawn, subir } from "./ciclo.js";
+import { type AjustesLeves, ajustesDeSessaoLeve, caminhoDoResumoDeCompactacao } from "./sessao-leve.js";
 
 export function montarAmbienteBase(s: Sessao, escolha: Escolha, catalogo: Catalogo): ResultadoDoAmbiente {
   const cfg = s.descritor.config;
@@ -281,32 +283,87 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     const allow = limpar(cfg.allowTools);
     const ask = limpar(cfg.askTools);
     const deny = limpar(cfg.denyTools);
-    if (allow.length || ask.length || deny.length) {
-      settings.permissions = {
-        ...(deny.length ? { deny } : {}),
-        ...(ask.length ? { ask } : {}),
-        ...(allow.length ? { allow } : {}),
-      };
+    let leve: AjustesLeves | null = null;
+    if (s.motor.provedor === "claude") {
+      // A sessão leve é opcional: um erro aqui vira aviso e não derruba o settings (as regras de permissão seguem).
+      try {
+        leve = ajustesDeSessaoLeve(cfg, s.a("sessao-leve"));
+        if (leve.deniedMcpServers || leve.enabledPlugins || leve.syncClaudeAiPlugins === false || leve.deny.length) {
+          log.info(
+            s.a("sessao-leve"),
+            `sessão leve: ${leve.deniedMcpServers?.length ?? 0} conector(es) do claude.ai bloqueado(s), ` +
+              `${leve.syncClaudeAiPlugins === false ? "todos os" : Object.keys(leve.enabledPlugins ?? {}).length} plugin(s) sincronizado(s) desligado(s), ${leve.deny.length} ferramenta(s) nativa(s) tirada(s)`,
+          );
+        }
+      } catch (err) {
+        log.aviso(
+          s.a("sessao-leve"),
+          `não consegui aplicar a sessão leve: ${err instanceof Error ? err.message : err}; as regras de permissão seguem valendo`,
+        );
+      }
+      // O hook só faz cat do template que vem com a aplicação: nada é copiado para a pasta do agente.
+      const resumo = caminhoDoResumoDeCompactacao(s.a("hook"));
+      if (resumo) {
+        (settings.hooks as Record<string, Array<{ hooks: HookCmd[] }>>).PreCompact[0].hooks.push({
+          type: "command",
+          command: `cat ${citarParaShell(resumo)}`,
+          timeout: HOOK_TIMEOUT_S,
+        });
+      }
     }
-    // 16/10/2026: o Claude Code 2.x, em bypassPermissions, abre um diálogo interativo
-    // ("WARNING: Bypass Permissions mode ... 1. No, exit / 2. Yes, I accept") a cada boot.
-    // O Enter que o runner manda para soltar a fila escolhe o padrão, "No, exit", e o
-    // CLI sai com código 1 em loop. `bypassPermissionsModeAccepted` no ~/.claude.json
-    // não resolve; esta chave resolve.
-    if (s.motor.provedor === "claude" && cfg.permissionMode === "bypassPermissions") {
-      settings.skipDangerousModePermissionPrompt = true;
-    }
-    // 28/10/2026: o mesmo vale para o auto mode (Claude 2.1.312). Na primeira vez ele abre a pergunta
-    // "Make auto mode your default permission mode?" / o aviso de entrada, que ficam na frente da caixa
-    // e engolem o texto digitado. `skipAutoPermissionPrompt` ("o usuário já aceitou o opt-in do auto
-    // mode") é lida também do settings por spawn (flagSettings); a marca global fica no .claude.json.
-    if (s.motor.provedor === "claude" && cfg.permissionMode === "auto") {
-      settings.skipAutoPermissionPrompt = true;
-    }
+    // `comLeve` junta os ajustes da sessão leve ao settings; sem ele sai o settings que a main gravava.
+    const finalizar = (comLeve: boolean): Record<string, unknown> => {
+      const st: Record<string, unknown> = { ...settings };
+      const denyFinal = [...deny];
+      if (comLeve && leve) {
+        for (const f of leve.deny) if (!denyFinal.includes(f)) denyFinal.push(f);
+        if (leve.deniedMcpServers) st.deniedMcpServers = leve.deniedMcpServers;
+        if (leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;
+        if (leve.enabledPlugins) st.enabledPlugins = leve.enabledPlugins;
+        if (leve.syncClaudeAiPlugins === false) st.syncClaudeAiPlugins = false;
+        if (leve.enableArtifact === false) st.enableArtifact = false;
+      }
+      if (allow.length || ask.length || denyFinal.length) {
+        st.permissions = {
+          ...(denyFinal.length ? { deny: denyFinal } : {}),
+          ...(ask.length ? { ask } : {}),
+          ...(allow.length ? { allow } : {}),
+        };
+      }
+      // 16/10/2026: o Claude Code 2.x, em bypassPermissions, abre um diálogo interativo
+      // ("WARNING: Bypass Permissions mode ... 1. No, exit / 2. Yes, I accept") a cada boot.
+      // O Enter que o runner manda para soltar a fila escolhe o padrão, "No, exit", e o
+      // CLI sai com código 1 em loop. `bypassPermissionsModeAccepted` no ~/.claude.json
+      // não resolve; esta chave resolve.
+      if (s.motor.provedor === "claude" && cfg.permissionMode === "bypassPermissions") {
+        st.skipDangerousModePermissionPrompt = true;
+      }
+      // 28/10/2026: o mesmo vale para o auto mode (Claude 2.1.312). Na primeira vez ele abre a pergunta
+      // "Make auto mode your default permission mode?" / o aviso de entrada, que ficam na frente da caixa
+      // e engolem o texto digitado. `skipAutoPermissionPrompt` ("o usuário já aceitou o opt-in do auto
+      // mode") é lida também do settings por spawn (flagSettings); a marca global fica no .claude.json.
+      if (s.motor.provedor === "claude" && cfg.permissionMode === "auto") {
+        st.skipAutoPermissionPrompt = true;
+      }
+      return st;
+    };
     const arquivo = path.join(dir, `${s.descritor.id}.settings.json`);
     // Modo 600: o nonce está dentro do comando de cada hook.
-    fs.writeFileSync(arquivo, JSON.stringify(settings), { encoding: "utf8", mode: 0o600 });
-    log.info(s.a("hook"), `settings escrito (${allow.length} allow, ${ask.length} ask, ${deny.length} deny)`);
+    const completo = finalizar(true);
+    let denyEscritas = ((completo.permissions as { deny?: string[] } | undefined)?.deny ?? []).length;
+    try {
+      fs.writeFileSync(arquivo, JSON.stringify(completo), { encoding: "utf8", mode: 0o600 });
+    } catch (err) {
+      if (!leve) throw err;
+      // A gravação com a sessão leve falhou: tenta o settings básico (mesmo arquivo, sobrescrito inteiro) para não perder as permissões.
+      log.aviso(
+        s.a("sessao-leve"),
+        `não consegui gravar o settings com a sessão leve: ${err instanceof Error ? err.message : err}; gravo o settings sem ela, com as regras de permissão`,
+      );
+      fs.writeFileSync(arquivo, JSON.stringify(finalizar(false)), { encoding: "utf8", mode: 0o600 });
+      denyEscritas = deny.length;
+    }
+    log.info(s.a("hook"), `settings escrito (${allow.length} allow, ${ask.length} ask, ${denyEscritas} deny)`);
     return arquivo;
   } catch (err) {
     log.erro(

@@ -8,7 +8,9 @@ e o restart e o aviso ao dono sao substituidos por registradores.
 
 Rodar:  python3 scripts/_lib/test_auto_compact_guardas.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -219,7 +221,7 @@ class CompactarNaoAdiantaQuandoABaseJaPassaDoTeto(unittest.TestCase):
     seguinte ja mede ~80k. Se essa base fica perto ou acima do teto, cada ciclo do timer acha que
     precisa compactar de novo, e cada compactacao custa a leitura do contexto inteiro."""
 
-    TETO = 140_000
+    TETO = 150_000
 
     def _rodar(self, base, depois, minutos_desde_o_compact=40, modo="inject", extra_env=None, args=None):
         def linha_assistant(total):
@@ -277,8 +279,14 @@ class CompactarNaoAdiantaQuandoABaseJaPassaDoTeto(unittest.TestCase):
         self.assertEqual(injetou, [])
 
     def test_base_perto_do_teto_com_pouco_a_liberar_nao_compacta(self):
-        rc, injetou = self._rodar(base=135_000, depois=145_000)
+        # teto 150k: contexto de agora 155k (acima do teto) e base 145k, so 10k a liberar (< minimo de 30k)
+        saida = io.StringIO()
+        with contextlib.redirect_stdout(saida):
+            rc, injetou = self._rodar(base=145_000, depois=155_000)
+        self.assertEqual(rc, 0)
         self.assertEqual(injetou, [])
+        self.assertIn("a ultima compactacao deixou a base em 145k", saida.getvalue())
+        self.assertNotIn("abaixo do teto", saida.getvalue())
 
     def test_base_normal_com_muito_a_liberar_compacta(self):
         rc, injetou = self._rodar(base=80_000, depois=150_000)
@@ -464,6 +472,329 @@ class FilaParadaNoWatchdog(unittest.TestCase):
             gravado = json.loads((logs / "saude.json").read_text())
             self.assertEqual(gravado["tipo"], "fila_parada")
             self.assertTrue(gravado["so_observou"])
+
+
+class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
+    def test_caminho_simples_vai_literal_no_recado(self):
+        from auto_compact import poke
+        vistos = []
+        with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, t, d: vistos.append(t) or 0), \
+             mock.patch.object(poke, "log"):
+            rc = poke.send_resume_poke("teste", "bunker", "/tmp/dir-simples/poke_1.md", False)
+        self.assertEqual(rc, 0)
+        self.assertIn("rode cat -- /tmp/dir-simples/poke_1.md no terminal", vistos[0])
+
+    def test_retomada_pendente_em_pasta_com_espaco_entrega_sem_terminal(self):
+        from auto_compact import poke
+        vistos = []
+        caminho = "/tmp/pasta com espaco/poke 1.md"
+        with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, t, d: vistos.append(t) or 0), \
+             mock.patch.object(poke, "log"):
+            rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+        self.assertEqual(rc, 0)
+        self.assertIn("abra com a ferramenta de leitura de arquivos, sem usar o terminal, o arquivo de caminho: /tmp/pasta com espaco/poke 1.md . Execute o que ele pede", vistos[0])
+        self.assertNotIn("cat", vistos[0])
+        self.assertNotIn('"', vistos[0])
+        self.assertNotIn("\n", vistos[0])
+
+    def test_comando_de_host_com_text_json_entrega_em_pasta_com_espaco(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t:
+            saida = Path(t) / "recebido.txt"
+            amb = {"DGCLAW_RESUME_POKE_CMD": f"printf %s {{text_json}} > {saida}"}
+            with mock.patch.object(poke, "inject_text", return_value=5), mock.patch.object(poke, "log"), \
+                 mock.patch.object(poke, "notify_owner"), mock.patch.dict(os.environ, amb):
+                rc = poke.send_resume_poke("teste", "bunker", f"{t}/pasta com espaco/p.md", False)
+            self.assertEqual(rc, 0)
+            self.assertIn(f"o arquivo de caminho: {t}/pasta com espaco/p.md . Execute o que ele pede", saida.read_text())
+
+    def test_recado_simples_nao_tem_metacaractere_de_shell_e_atravessa_o_inject_cmd_sem_aspas(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t:
+            script = Path(t) / "entregar.sh"
+            saida = Path(t) / "saida.txt"
+            script.write_text(f'#!/bin/bash\nprintf "%s\\n" "$#" > {saida}\nprintf "%s" "$*" >> {saida}\n')
+            script.chmod(0o755)
+            amb = {"DGCLAW_INJECT_CMD": f"{script} {{text}}", "DGCLAW_RESUME_POKE_ENVELOPE": "none"}
+            with mock.patch.dict(os.environ, amb), mock.patch.object(poke, "log"):
+                rc = poke.send_resume_poke("teste", "bunker", "/tmp/dir-simples/poke_1.md", False)
+            self.assertEqual(rc, 0)
+            linhas = saida.read_text().split("\n", 1)
+            self.assertIn("rode cat -- /tmp/dir-simples/poke_1.md no terminal e execute o que ele pede, e se nao tiver terminal abra o arquivo", linhas[1])
+            for c in "()`$\"'\\<>|;&*?":
+                self.assertNotIn(c, linhas[1], c)
+
+    def test_caminho_com_caractere_de_shell_ou_nao_imprimivel_recusa_com_motivo(self):
+        from auto_compact import poke
+        for caminho in ("/tmp/$(rm -rf x)/p.md", "/tmp/it's/p.md", "/tmp/a\nb/p.md", "/tmp/`x`/p.md", '/tmp/a"b/p.md',
+                        "/tmp/a\\b/p.md", "/tmp/a;b/p.md", "/tmp/a&b/p.md", "/tmp/a|b/p.md", "/tmp/a<b/p.md", "/tmp/a>b/p.md",
+                        "/tmp/a(b)/p.md", "/tmp/a*b/p.md", "/tmp/a?b/p.md", "/tmp/a[b]/p.md", "/tmp/a{b}/p.md", "/tmp/a#b/p.md",
+                        "/tmp/a!b/p.md", "/tmp/~a/p.md"):
+            with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
+                 mock.patch.object(poke, "rodar_comando_de_host") as host:
+                rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+            self.assertEqual(rc, 1, caminho)
+            inj.assert_not_called()
+            host.assert_not_called()
+            self.assertIn("poderia virar comando de shell", _texto_do_log(lg))
+            self.assertNotIn(caminho, _texto_do_log(lg))
+
+    def test_caminho_nao_simples_atravessa_o_comando_de_host_como_um_argumento_so(self):
+        from auto_compact import poke
+        for pasta in ("pasta com espaco", "pasta com acentua\u00e7\u00e3o"):
+            with tempfile.TemporaryDirectory() as t:
+                script = Path(t) / "entregar.sh"
+                saida = Path(t) / "saida.txt"
+                script.write_text(f'#!/bin/bash\nprintf "%s\\n" "$#" > {saida}\nprintf "%s" "$1" >> {saida}\n')
+                script.chmod(0o755)
+                caminho = f"{t}/{pasta}/poke 1.md"
+                amb = {"DGCLAW_INJECT_CMD": f'{script} "{{text}}"', "DGCLAW_RESUME_POKE_ENVELOPE": "none"}
+                with mock.patch.dict(os.environ, amb), mock.patch.object(poke, "log"):
+                    rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+                self.assertEqual(rc, 0)
+                linhas = saida.read_text().split("\n", 1)
+                self.assertEqual(linhas[0], "1", "um argumento so")
+                self.assertIn(f"o arquivo de caminho: {caminho} . Execute o que ele pede", linhas[1])
+
+    def test_ciclo_completo_com_logs_dir_com_espaco_cria_e_entrega(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/pasta com espa\u00e7o"}):
+            vistos = []
+            with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, tx, d: vistos.append(tx) or 0), \
+                 mock.patch.object(poke, "log"):
+                pk = poke.write_resume_poke(Path(t), "teste", {}, 100000, False)
+                rc = poke.send_resume_poke("teste", "bunker", pk, False)
+            self.assertIsNotNone(pk)
+            self.assertTrue(Path(pk).exists())
+            self.assertEqual(rc, 0)
+            self.assertIn("pasta com espa\u00e7o", vistos[0])
+
+    def test_ciclo_completo_com_logs_dir_fora_do_padrao_nao_cria_nem_envia(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/NOMECLIENTE$(x)"}):
+            with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
+                 mock.patch.object(poke, "rodar_comando_de_host") as host:
+                pk = poke.write_resume_poke(Path(t), "teste", {}, 100000, False)
+                rc = poke.send_resume_poke("teste", "bunker", pk, False)
+            self.assertIsNone(pk)
+            self.assertEqual(rc, 1)
+            inj.assert_not_called()
+            host.assert_not_called()
+            self.assertNotIn("NOMECLIENTE", " ".join(str(c) for c in lg.call_args_list))
+            self.assertEqual(os.listdir(t), [])
+
+    def test_tarefa_em_andamento_com_logs_dir_nao_simples_nao_compacta_nem_avisa(self):
+        from auto_compact import principal
+        with tempfile.TemporaryDirectory() as t:
+            ws = Path(t)
+            transcript = ws / "t.jsonl"
+            transcript.write_text("\n".join([
+                json.dumps({"type": "assistant", "message": {"role": "assistant",
+                            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+                            "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}})]) + "\n")
+            state_file = ws / "estado.json"
+            amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
+            amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
+                        "DGCLAW_COMPACT_MODE": "inject", "DGCLAW_LOGS_DIR": t + "/$(x)"})
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(sys, "argv", ["auto-compact.py"]), \
+                 mock.patch.object(principal.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(guardas.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(principal.inj, "is_session_alive", return_value=True), \
+                 mock.patch.object(principal, "resolve_live_transcript", return_value=transcript), \
+                 mock.patch.object(principal, "resolve_state_file", return_value=state_file), \
+                 mock.patch.object(principal, "looks_idle", return_value=True), \
+                 mock.patch.object(principal, "notify_owner") as aviso, \
+                 mock.patch.object(principal, "esperar_assentar_e_fechar"), \
+                 mock.patch.object(principal, "inject_compact") as compact:
+                rc = principal.main()
+            self.assertEqual(rc, 0)
+            compact.assert_not_called()
+            aviso.assert_not_called()
+            self.assertFalse(state_file.exists() and "last_compact_ts" in json.loads(state_file.read_text()))
+
+
+class CaminhoDoPokeNaoSimplesNaoContaFalha(unittest.TestCase):
+    def _ambiente(self, t, modo):
+        ws = Path(t)
+        transcript = ws / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant",
+                              "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+                              "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}}) + "\n")
+        amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
+        amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
+                    "DGCLAW_COMPACT_MODE": modo, "DGCLAW_LOGS_DIR": t + "/$(x)"})
+        return ws, transcript, amb
+
+    def test_dois_ciclos_com_caminho_invalido_nao_mudam_consecutive_fail_nem_avisam(self):
+        from auto_compact import principal
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, amb = self._ambiente(t, "inject")
+            state_file = ws / "estado.json"
+            antigo = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+            inicial = {"last_compact_ts": antigo, "consecutive_fail": 1}
+            state_file.write_text(json.dumps(inicial))
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(sys, "argv", ["auto-compact.py"]), \
+                 mock.patch.object(principal.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(guardas.inj, "resolve_mode", return_value="inject"), \
+                 mock.patch.object(principal.inj, "is_session_alive", return_value=True), \
+                 mock.patch.object(principal, "resolve_live_transcript", return_value=transcript), \
+                 mock.patch.object(principal, "resolve_state_file", return_value=state_file), \
+                 mock.patch.object(principal, "looks_idle", return_value=True), \
+                 mock.patch.object(principal, "had_compact_since", return_value=False), \
+                 mock.patch.object(principal, "notify_owner") as aviso, \
+                 mock.patch.object(principal, "esperar_assentar_e_fechar"), \
+                 mock.patch.object(principal, "inject_compact") as compact:
+                self.assertEqual(principal.main(), 0)
+                self.assertEqual(principal.main(), 0)
+            compact.assert_not_called()
+            aviso.assert_not_called()
+            self.assertEqual(json.loads(state_file.read_text()), inicial)
+
+    def test_modo_restart_com_tarefa_e_caminho_invalido_nao_avisa_nem_reinicia(self):
+        from auto_compact import modo_restart
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, amb = self._ambiente(t, "restart")
+            state_file = ws / "estado.json"
+            wm = ws / "working-memory.md"
+            wm.write_bytes(b"# WM\n\n## Agora\n- x\n")
+            antes = wm.read_bytes()
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(modo_restart, "build_carryover_block", return_value="<!-- bloco -->"), \
+                 mock.patch.object(modo_restart, "resolve_channel_service", return_value="svc"), \
+                 mock.patch.object(modo_restart, "looks_idle", return_value=True), \
+                 mock.patch.object(modo_restart, "log") as lg, \
+                 mock.patch.object(modo_restart, "notify_owner") as aviso, \
+                 mock.patch.object(modo_restart, "restart_and_verify") as reinicio:
+                rc = modo_restart.do_restart_compact(ws, "teste", "bunker", 900_000, 300_000, state_file, {}, False,
+                                                     transcript=transcript, snap={"busy": True})
+            self.assertEqual(rc, 0)
+            self.assertIn("poderia virar comando de shell", _texto_do_log(lg))
+            aviso.assert_not_called()
+            reinicio.assert_not_called()
+            self.assertFalse(state_file.exists())
+            self.assertEqual(wm.read_bytes(), antes)
+
+
+def _texto_do_log(lg):
+    return " ".join(str(c.args[0]) for c in lg.call_args_list)
+
+
+class RestartSoPublicaDepoisDeConferir(unittest.TestCase):
+    """O bloco de carry-over e montado em memoria; a working-memory.md so muda se o restart vai mesmo acontecer."""
+    WM = b"# WM\n\n## Agora\n- x\n"
+
+    def _cenario(self, t, logs_dir):
+        ws = Path(t)
+        transcript = ws / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant",
+                              "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+                              "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}}) + "\n")
+        wm = ws / "working-memory.md"
+        wm.write_bytes(self.WM)
+        amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
+        amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
+                    "DGCLAW_COMPACT_MODE": "restart", "DGCLAW_LOGS_DIR": logs_dir,
+                    "DGCLAW_RESUME_POKE_WAIT_S": "0"})
+        return ws, transcript, wm, amb
+
+    def _rodar(self, ws, transcript, amb, *, snap, idle_ok=True, idle_eff=0, bg=(), dry_run=False, ordem=None):
+        from auto_compact import modo_restart
+        ordem = ordem if ordem is not None else []
+        real = modo_restart.write_carryover
+        with mock.patch.dict(os.environ, amb, clear=True), \
+             mock.patch.object(modo_restart, "build_carryover_block",
+                               side_effect=lambda *a, **k: ordem.append("montar") or "<!-- bloco montado -->"), \
+             mock.patch.object(modo_restart, "write_carryover",
+                               side_effect=lambda *a, **k: ordem.append("publicar") or real(*a, **k)), \
+             mock.patch.object(modo_restart, "resolve_channel_service", return_value="svc"), \
+             mock.patch.object(modo_restart, "looks_idle", return_value=idle_ok), \
+             mock.patch.object(modo_restart, "background_tasks", return_value=list(bg)), \
+             mock.patch.object(modo_restart, "log") as lg, \
+             mock.patch.object(modo_restart, "notify_owner", side_effect=lambda *a, **k: ordem.append("aviso")) as aviso, \
+             mock.patch.object(modo_restart, "write_resume_poke",
+                               side_effect=lambda *a, **k: ordem.append("poke") or "/tmp/poke_simples.txt"), \
+             mock.patch.object(modo_restart, "send_resume_poke", return_value=0), \
+             mock.patch.object(modo_restart, "restart_and_verify",
+                               side_effect=lambda *a, **k: ordem.append("restart") or True) as reinicio:
+            rc = modo_restart.do_restart_compact(ws, "teste", "bunker", 900_000, 300_000, ws / "estado.json", {},
+                                                 dry_run, transcript=transcript, snap=snap, idle_eff=idle_eff)
+        return rc, lg, aviso, reinicio, ordem
+
+    def _desistiu(self, rc, wm, aviso, reinicio, ordem, lg, motivo):
+        self.assertEqual(rc, 0)
+        self.assertIn(motivo, _texto_do_log(lg))
+        self.assertEqual(wm.read_bytes(), self.WM, "a working-memory.md tem de ficar byte a byte igual")
+        aviso.assert_not_called()
+        reinicio.assert_not_called()
+        self.assertEqual(ordem, ["montar"])
+
+    def test_turno_ocupado_com_logs_dir_com_espaco_desiste_sem_tocar_na_wm(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/$(x)")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True})
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "poderia virar comando de shell")
+
+    def test_tarefa_em_segundo_plano_com_logs_dir_com_espaco_desiste_sem_tocar_na_wm(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/$(x)")
+            # insegura: nao entra em `bg` (que desistiria por outro motivo), mas conta para o poke de retomada
+            rc, lg, aviso, reinicio, ordem = self._rodar(
+                ws, transcript, amb, snap={}, bg=[{"tipo": "Bash", "descricao": "render", "segura": False}])
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "poderia virar comando de shell")
+
+    def test_tarefa_em_segundo_plano_segura_no_nivel_normal_desiste_sem_tocar_na_wm(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/simples")
+            rc, lg, aviso, reinicio, ordem = self._rodar(
+                ws, transcript, amb, snap={}, bg=[{"tipo": "Bash", "descricao": "render", "segura": True}])
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "surgiu tarefa em segundo plano")
+
+    def test_voltou_a_trabalhar_desiste_sem_tocar_na_wm(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/simples")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True},
+                                                         idle_ok=False, idle_eff=60)
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "ela voltou a trabalhar")
+
+    def test_logs_dir_com_espaco_e_acento_agora_publica_e_reinicia(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/pasta com espa\u00e7o")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True})
+            self.assertEqual(rc, 0)
+            self.assertEqual(ordem[:5], ["montar", "publicar", "aviso", "poke", "restart"])
+            reinicio.assert_called_once()
+
+    def test_controle_positivo_publica_avisa_e_reinicia_na_ordem(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/simples")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True})
+            self.assertEqual(rc, 0)
+            self.assertEqual(ordem[:5], ["montar", "publicar", "aviso", "poke", "restart"])
+            reinicio.assert_called_once()
+            self.assertIn("<!-- bloco montado -->", wm.read_text())
+            self.assertTrue(wm.read_bytes().startswith(self.WM.rstrip()), "o conteudo que ja existia continua")
+            self.assertTrue((ws / "estado.json").exists())
+
+    def test_dry_run_monta_mas_nao_escreve(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/simples")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True}, dry_run=True)
+            self.assertEqual(rc, 0)
+            self.assertEqual(wm.read_bytes(), self.WM)
+            aviso.assert_not_called()
+            self.assertFalse((ws / "estado.json").exists())
+
+    def test_write_carryover_aceita_bloco_pronto_sem_montar_de_novo(self):
+        from auto_compact import carryover
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {}, clear=False):
+            ws = Path(t)
+            with mock.patch.object(carryover, "build_carryover_block") as monta, mock.patch.object(carryover, "log"):
+                devolvido = carryover.write_carryover(ws, "bunker", 1000, 500, block="BLOCO PRONTO")
+            monta.assert_not_called()
+            self.assertEqual(devolvido, "BLOCO PRONTO")
+            self.assertIn("BLOCO PRONTO", (ws / "working-memory.md").read_text())
 
 
 if __name__ == "__main__":

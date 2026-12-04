@@ -181,6 +181,12 @@ garantir_pular_aviso_bypass() {
 # - JSON ilegivel (ou promptHooks que nao e lista): falha dizendo onde e o que fazer, sem sobrescrever;
 # - o runner so le o arquivo ao iniciar: avisa qual comando reinicia.
 garantir_gancho_runner() {
+    # A leitura, a troca e a publicacao do descritor ficam sob a mesma trava de `dgclaw agente sessao-leve` e das
+    # restricoes (lib/restricoes.sh): sem ela, uma gravacao das listas entre a leitura e a troca seria desfeita.
+    restricoes_com_trava "${2:-<slug>}" _garantir_gancho_runner_sem_trava "$@"
+}
+
+_garantir_gancho_runner_sem_trava() {
     local alvo="$1" slug="${2:-<slug>}" gancho="$3" rotulo="$4" novo
     [ -f "$alvo" ] || return 0
     if ! jq -e '(.config | type) == "object" and ((.config.promptHooks // []) | type) == "array"' "$alvo" >/dev/null 2>&1; then

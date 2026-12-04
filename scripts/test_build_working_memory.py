@@ -108,13 +108,16 @@ def novo_ws(nome, wm=None, transcript=None):
     return ws, sess
 
 
-def build(ws, sess, agora, *flags):
+def build(ws, sess, agora, *flags, extra_env=None, stderr=None):
     env = {**os.environ, "DGCLAW_WORKSPACE": str(ws), "DGCLAW_SESSION_DIR": str(sess),
            "DGCLAW_OWNER": "Paulo", "DGCLAW_NAME": "Bento", "DGCLAW_TZ": "America/Sao_Paulo",
-           "DGCLAW_WM_AGORA": agora}
+           "DGCLAW_WM_AGORA": agora, **(extra_env or {})}
+    env.pop("DGCLAW_WM_MAX_BYTES", None) if extra_env is None else None
     r = subprocess.run([sys.executable, str(BUILD), *flags], capture_output=True, text=True, env=env)
     if r.returncode != 0:
         print("    (stderr do build:", r.stderr.strip()[:500], ")")
+    if stderr is not None:
+        stderr.append(r.stderr)
     return r.returncode, (ws / "working-memory.md").read_text(encoding="utf-8")
 
 
@@ -234,6 +237,30 @@ try:
     ws, sess = novo_ws("novo")
     rc, wm = build(ws, sess, "2026-10-01T07:00")
     confere("o build cria o arquivo do zero", (rc, secoes(wm)[0]), (0, "Objetivos do Paulo"))
+
+    print("\n8. teto ajustavel por DGCLAW_WM_MAX_BYTES")
+    for bruto in ("abc", "2999", "-5", "9000.5"):
+        ws, sess = novo_ws("teto-invalido-" + bruto.replace(".", "p"), WM_ANTIGA, conversa)
+        err = []
+        rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": bruto}, stderr=err)
+        confere(f"valor invalido '{bruto}': o build sai 0 e o log diz o motivo",
+                (rc, "DGCLAW_WM_MAX_BYTES" in err[0] and "invalido" in err[0]), (0, True))
+        confere(f"valor invalido '{bruto}': usa o padrao de 9000 bytes", len(wm.encode("utf-8")) <= 9000, True)
+    ws, sess = novo_ws("teto-segredo", WM_ANTIGA, conversa)
+    err = []
+    rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "sk-fake-SEGREDO\nlinha falsa"}, stderr=err)
+    log_wm = (ws / ".dgclaw" / "logs" / "build-wm.log").read_text(encoding="utf-8")
+    confere("valor invalido com segredo: nem o stderr nem o log trazem o valor",
+            (rc, "SEGREDO" in err[0], "SEGREDO" in log_wm, "linha falsa" in log_wm, "DGCLAW_WM_MAX_BYTES" in log_wm),
+            (0, False, False, False, True))
+    ws, sess = novo_ws("teto-grande", WM_ANTIGA, conversa)
+    err = []
+    rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "12000"}, stderr=err)
+    confere("valor valido (12000): aceito sem aviso", (rc, "DGCLAW_WM_MAX_BYTES" in err[0]), (0, False))
+    ws, sess = novo_ws("teto-pequeno", WM_ANTIGA, conversa)
+    rc, wm = build(ws, sess, "2026-10-01T07:00", extra_env={"DGCLAW_WM_MAX_BYTES": "3000"})
+    confere("valor valido no minimo (3000): o build termina e nao some linha da antiga",
+            (rc, "[APLICADO" in wm), (0, False))
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

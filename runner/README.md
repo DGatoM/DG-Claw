@@ -429,8 +429,8 @@ Quatro coisas que não podem ser trocadas por engano:
   agente fica esperando calado, que é a mesma assinatura da trava de 8 dias de
   um agente de cliente em setembro. Também é redundante: o auto-compact só escreve na sessão depois de já ter
   decidido que ela está ociosa.
-- **O `text` é uma linha só** (`leia <caminho do poke> e execute`). O conteúdo
-  pesado fica no arquivo, que a persona lê com a própria ferramenta.
+- **O `text` é uma linha só** (`rode cat <caminho do poke> no terminal e execute o que ele pede`). O conteúdo
+  pesado fica no arquivo, que a persona lê com `cat`: a saída do terminal não volta depois da compactação.
 
 ## Armadilhas já pagas
 

@@ -561,6 +561,30 @@ _aplicar_restricoes_sem_trava() {
 
     # --- monta o runner.json novo (na memoria) ---
     if [ "$runner_novo" = 0 ] && [ -f "$rj" ]; then base="$(cat "$rj")"; fi
+    # Repetir `agente criar` num descritor que ja existe nao devolve os padroes da sessao leve: as tres chaves
+    # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
+    # sob a mesma trava em que o descritor e publicado.
+    if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
+        # exit 78: o `agente criar` reconhece este caso e nao sugere "rode de novo" (criar recria o descritor com o padrao).
+        ( falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
+            "pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
+    fi
+    if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
+        # O jq aceita o que o runner (JSON.parse) recusa (numero 01, NaN): valida antes com JSON estrito.
+        python3 -I -c 'import json, sys
+def recusa(c): raise ValueError(c)
+json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/dev/null 2>&1 \
+            || { ( falha "o runner.json $rj do agente $slug nao e JSON estrito valido (o runner recusaria, por exemplo, numero com zero a esquerda ou NaN); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj; pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
+        # shellcheck disable=SC2016 # os $ sao variaveis do jq
+        base="$(jq -c --slurpfile atual "$rj" '
+            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
+            | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
+               else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
+            | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
+            || { ( falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -s length $rj (deve dar 1) e jq -r '.config | type' $rj (deve dar object); pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
+    fi
     if [ -z "$base" ]; then
         if [ "$deny_json" != '[]' ]; then
             falha "nao achei $rj, entao nao consigo aplicar as restricoes do agente $slug." \
@@ -569,7 +593,7 @@ _aplicar_restricoes_sem_trava() {
     else
         if ! printf '%s' "$base" | jq -e '(.config | type) == "object"' >/dev/null 2>&1; then
             falha "o runner.json $rj do agente $slug nao e um JSON valido com \"config\"; nao apliquei as restricoes." \
-                "confira com: jq . $rj (corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\")."
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj (deve dar object); corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\"."
         fi
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         novo_rj="$(printf '%s' "$base" | jq --argjson querem "$deny_json" '
@@ -585,7 +609,7 @@ _aplicar_restricoes_sem_trava() {
                else . end)
             | if ($add | length) + ($tirar | length) > 0 then .restricoesAplicadas = {deny: $add, allow_removidas: $tirar}
               else del(.restricoesAplicadas) end')" \
-            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq . $rj) e rode de novo."
+            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq -r '.config | type' $rj, deve dar object) e rode de novo."
     fi
 
     # --- monta a configuracao administrada (na memoria) ---
@@ -658,7 +682,7 @@ _aplicar_restricoes_sem_trava() {
     fi
     if [ -n "$novo_rj" ] && [ "$(jq -c . "$rj" 2>/dev/null || true)" != "$(printf '%s' "$novo_rj" | jq -c .)" ]; then
         falha "reli $rj depois de gravar e o conteudo nao e o esperado; nao vou dizer que as restricoes do agente $slug foram aplicadas." \
-            "veja o arquivo (jq . $rj) e rode de novo: dgclaw agente reparar $slug"
+            "veja so o formato (jq -r '.config | type' $rj) e rode de novo: dgclaw agente reparar $slug"
     fi
     # Os arquivos aplicados batem com o restricoes.json: a transacao terminou (inclusive quando nada mudou).
     rm -f -- "$casa/runner/restricoes-transacao.pendente"
