@@ -6,11 +6,13 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -165,7 +167,9 @@ class Cenario:
             os.makedirs(os.path.join(casa, ".dgclaw", "logs"), exist_ok=True)
             with open(os.path.join(casa, ".dgclaw", "logs", "runner.log"), "w") as f:
                 f.write(RUNNER_LOG)
-        self.agentes.append({"slug": slug, "tipo": tipo, "provedor": motor, "home_host": casa})
+        # o formato que registrar_agente (bin/dgclaw) grava, com o transcripts_dir que o agente consegue reescrever
+        self.agentes.append({"slug": slug, "nome": slug, "tipo": tipo, "provedor": motor, "home_host": casa,
+                             "home_container": "/home/agente", "transcripts_dir": os.path.join(casa, ".codex", "sessions") if motor == "codex" else pasta})
         self.grava_registro()
         return pasta
 
@@ -471,6 +475,179 @@ class Blindagem(Base):
         self.assertIn("O que fazer", p.stderr)
 
 
+# --- rodada 1 da revisao adversarial (PR 198) --------------------------------------------------
+
+def x_meta(ts, cwd):
+    return {"timestamp": ts, "type": "session_meta", "payload": {"id": "33333333-aaaa-4bbb-8ccc-444444444444", "cwd": cwd}}
+
+
+def x_fim_de_turno(ts, erro):
+    return {"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": None, "error": erro}}
+
+
+class Leitura(Base):
+    def test_link_em_pasta_do_caminho_pula_o_agente_mesmo_com_transcripts_dir_no_registro(self):
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        beto = self.c.agente("beto", "claude", [c_user(t("10:00"), "mensagem do beto"), c_user(t("10:05"), "outra do beto")])
+        projetos = os.path.join(self.c.casa("ana"), ".claude", "projects")
+        shutil.rmtree(projetos)
+        os.symlink(os.path.dirname(beto), projetos)
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertEqual((a["classificacao"], a["motivo_sem_medida"]), ("sem_medida", "leitura_negada"))
+        self.assertIsNone(a["mensagens_da_pessoa"])
+
+    def test_link_no_ultimo_componente_do_transcripts_dir_nao_entrega_a_pasta_do_outro(self):
+        ana = self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        beto = self.c.agente("beto", "claude", [c_user(t("10:00"), "mensagem do beto"), c_user(t("10:05"), "outra do beto")])
+        shutil.rmtree(ana)
+        os.symlink(beto, ana)
+        rel = self.c.relatorio()[0]
+        self.assertEqual(por_nome(rel)["ana"]["mensagens_da_pessoa"], 0, "nada do beto aparece sob o nome da ana")
+        self.assertEqual(por_nome(rel)["beto"]["mensagens_da_pessoa"], 2)
+
+    def test_link_em_codex_api_pula_o_agente(self):
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        alvo = os.path.join(self.c.tmp, "alheio")
+        os.makedirs(os.path.join(alvo, "sessions"))
+        api = os.path.join(self.c.casa("ana"), ".plataforma", "codex-api")
+        os.makedirs(api)
+        os.symlink(alvo, os.path.join(api, "11111111-aaaa-4bbb-8ccc-222222222222"))
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertEqual(a["motivo_sem_medida"], "leitura_negada")
+
+    def test_teto_de_leitura_debita_o_que_foi_lido_mesmo_sem_quebra_de_linha(self):
+        pasta = self.c.agente("ana", "claude")
+        for i in range(8):
+            with open(os.path.join(pasta, f"{i:08d}-aaaa-4bbb-8ccc-222222222222.jsonl"), "wb") as f:
+                f.truncate(17 * 1024 * 1024)  # so zeros, sem uma quebra de linha: a cauda parcial e toda descartada
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertEqual(a["leitura"]["arquivos_lidos"], 6, "96 MiB de teto / 16 MiB lidos por arquivo")
+        self.assertGreaterEqual(a["leitura"]["arquivos_parciais"], 2)
+
+    def test_historico_grande_nao_estoura_o_tempo(self):
+        reg = []
+        for i in range(20000):
+            seg = i % 3600
+            ts = f"{DIA}T{3 + i // 3600:02d}:{seg // 60:02d}:{seg % 60:02d}Z"
+            reg.append(c_user(ts, f"pergunta {i}"))
+            reg.append(c_agente(ts, "Vou fazer isso agora"))
+        self.c.agente("ana", "claude", reg)
+        antes = time.time()
+        self.c.relatorio()
+        self.assertLess(time.time() - antes, 40)
+
+
+class Sessoes(Base):
+    def test_resposta_em_outra_sessao_nao_apaga_a_pendencia(self):
+        reg = [c_user(t("10:00"), "alguém aí?", "sessao-A"), c_agente(t("10:00", 20), "oi", sid="sessao-B")]
+        self.c.agente("ana", "claude", reg)
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertEqual(a["sem_resposta"], 1)
+
+    def test_resposta_na_mesma_sessao_resolve(self):
+        reg = [c_user(t("10:00"), "alguém aí?", "sessao-A"), c_agente(t("10:00", 20), "oi", sid="sessao-A"),
+               c_user(t("10:30"), "e agora?", "sessao-A"), c_agente(t("10:41"), "agora vai", sid="sessao-A")]
+        self.c.agente("ana", "claude", reg)
+        a = por_nome(self.c.relatorio()[0])["ana"]
+        self.assertEqual(a["sem_resposta"], 1, "a segunda pergunta so foi respondida depois de 10 min")
+
+    def test_promessa_so_e_entregue_por_atividade_da_mesma_sessao(self):
+        reg = [c_user(t("10:00"), "faz", "sessao-A"), c_agente(t("10:01"), "Vou fazer agora.", sid="sessao-A"),
+               c_ferramenta(t("10:05"), "sessao-B")]
+        self.c.agente("ana", "claude", reg)
+        self.assertEqual(por_nome(self.c.relatorio()[0])["ana"]["promessas_sem_entrega"], 1)
+
+
+class AdminNoCodex(Base):
+    def admin(self, provedor, **extra):
+        casa = os.path.join(self.c.tmp, "opt-admin")
+        os.makedirs(casa, exist_ok=True)
+        e = {"slug": "admin", "nome": "Admin", "tipo": "admin", "provedor": provedor, "home_host": casa, "home_container": casa}
+        e.update(extra)
+        self.c.agentes.append(e)
+        self.c.grava_registro()
+        return casa
+
+    def rollout(self, pasta, nome, cwd, registros):
+        os.makedirs(pasta, exist_ok=True)
+        with open(os.path.join(pasta, nome), "w") as f:
+            f.write(jl([x_meta(t("09:00"), cwd)] + registros))
+
+    def test_admin_no_codex_le_codex_home_sessions_e_so_os_rollouts_do_admin(self):
+        chome = os.path.join(self.c.tmp, "root-codex")
+        casa = self.admin("codex", codex_home_host=chome, transcripts_dir=chome + "/sessions")
+        pasta = os.path.join(chome, "sessions", "2026", "12", "03")
+        self.rollout(pasta, "rollout-1-aaaaaaaa-aaaa-4bbb-8ccc-444444444444.jsonl", casa,
+                     x_user(t("10:00"), "oi admin") + x_agente(t("10:01"), "oi") + x_user(t("10:10"), "e agora") + x_agente(t("10:11"), "ok"))
+        self.rollout(pasta, "rollout-2-bbbbbbbb-aaaa-4bbb-8ccc-444444444444.jsonl", "/root/outra-coisa",
+                     x_user(t("10:00"), "de outra sessao do root") + x_user(t("10:30"), "mais uma"))
+        a = por_nome(self.c.relatorio()[0])["admin"]
+        self.assertEqual((a["motor"], a["classificacao"]), ("codex", "ok"))
+        self.assertEqual((a["mensagens_da_pessoa"], a["respostas_do_agente"], a["sessoes_ativas"]), (2, 2, 1))
+
+    def test_admin_no_claude_segue_pelo_transcripts_dir(self):
+        chome = os.path.join(self.c.tmp, "root-codex")
+        pasta = os.path.join(self.c.tmp, "root-claude", "projects", "-opt-dgclaw-admin")
+        self.admin("claude", codex_home_host=chome, transcripts_dir=pasta)
+        os.makedirs(pasta)
+        with open(os.path.join(pasta, "11111111-aaaa-4bbb-8ccc-222222222222.jsonl"), "w") as f:
+            f.write(jl([c_user(t("10:00"), "oi"), c_agente(t("10:01"), "oi!")]))
+        a = por_nome(self.c.relatorio()[0])["admin"]
+        self.assertEqual((a["motor"], a["mensagens_da_pessoa"], a["respostas_do_agente"]), ("claude", 1, 1))
+
+
+class ErrosDoCodex(Base):
+    def reg(self, erro, com_error_event=False):
+        r = x_user(t("10:00"), "faz isso") + x_agente(t("10:01"), "ok")
+        r.append(x_fim_de_turno(t("10:02"), erro))
+        if com_error_event:
+            r.append(x_erro(t("10:02", 1), "Something went wrong, try again"))
+        return r
+
+    def erros(self, registros):
+        self.c.agente("beto", "codex", registros)
+        return por_nome(self.c.relatorio()[0])["beto"]["erros"]
+
+    def test_limite_de_uso_vem_do_fim_de_turno(self):
+        e = self.erros(self.reg({"message": "You've hit your usage limit", "codex_error_info": "usage_limit_exceeded"}))
+        self.assertEqual(e["limite"], 1)
+        self.assertEqual(sum(e.values()), 1)
+
+    def test_a_mesma_falha_em_dois_eventos_conta_uma_vez(self):
+        e = self.erros(self.reg({"message": "You've hit your usage limit", "codex_error_info": "usage_limit_exceeded"}, True))
+        self.assertEqual((e["limite"], sum(e.values())), (1, 1))
+
+    def test_login_e_status_estruturado(self):
+        self.assertEqual(self.erros(self.reg({"message": "x", "codex_error_info": "unauthorized"}))["login"], 1)
+
+    def test_fim_de_turno_sem_erro_nao_conta(self):
+        self.assertEqual(sum(self.erros(self.reg(None)).values()), 0)
+
+
+class QuedaDoPty(Base):
+    def quedas(self, linhas):
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi"), c_agente(t("10:01"), "oi")])
+        os.makedirs(os.path.join(self.c.casa("ana"), ".dgclaw", "logs"))
+        with open(os.path.join(self.c.casa("ana"), ".dgclaw", "logs", "runner.log"), "w") as f:
+            f.write("".join(f"[{DIA}T{h}.000Z] INFO  pty      {m}\n" for h, m in linhas))
+        return por_nome(self.c.relatorio()[0])["ana"]["erros"]["sessao_caida"]
+
+    def test_codigo_diferente_de_zero_e_queda(self):
+        self.assertEqual(self.quedas([("14:00:00", "PTY saiu (código 1)")]), 1)
+
+    def test_codigo_zero_nao_e_queda(self):
+        self.assertEqual(self.quedas([("14:00:00", "PTY saiu (código 0)")]), 0)
+
+    def test_parada_pedida_por_sighup_nao_e_queda(self):
+        self.assertEqual(self.quedas([("14:00:00", "PTY saiu (código 129, sinal 1)"), ("14:10:00", "PTY saiu (código 143, sinal 15)")]), 0)
+
+    def test_pty_antigo_encerrado_de_proposito_nao_e_queda(self):
+        self.assertEqual(self.quedas([("14:00:00", "PTY antigo (pid 12) terminou depois de ter sido encerrado de propósito (código 1)")]), 0)
+
+    def test_morte_por_sinal_inesperado_e_queda(self):
+        self.assertEqual(self.quedas([("14:00:00", "PTY saiu (código 137, sinal 9)")]), 1)
+
+
 class Envio(Base):
     def servidor(self, status=200):
         recebidos = []
@@ -576,6 +753,102 @@ class Envio(Base):
         self.assertEqual(p.returncode, 0)
         self.assertEqual(recebidos, [])
 
+    def servidor_ext(self, decide=None, location=None):
+        recebidos = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                corpo = self.rfile.read(n).decode()
+                recebidos.append({"caminho": self.path, "auth": self.headers.get("Authorization"), "corpo": corpo})
+                self.send_response(302 if location else (decide(corpo) if decide else 200))
+                if location:
+                    self.send_header("Location", location)
+                self.end_headers()
+
+            def do_GET(self):
+                recebidos.append({"caminho": self.path, "auth": self.headers.get("Authorization"), "corpo": "GET"})
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        return srv, recebidos
+
+    def test_redirecionamento_e_recusado_e_o_token_nao_segue(self):
+        alvo, no_alvo = self.servidor_ext()
+        srv, recebidos = self.servidor_ext(location=f"http://127.0.0.1:{alvo.server_port}/outro")
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        self.c.roda("configurar", entrada=f"DESTINO_URL=http://127.0.0.1:{srv.server_port}/recebe\nDESTINO_TOKEN={SEGREDO_FALSO}\n")
+        p = self.c.roda("rodar", "--agora", AGORA)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("302", p.stderr)
+        self.assertEqual(no_alvo, [], "o destino do redirecionamento nao recebeu nada")
+        self.assertEqual(len(recebidos), 1)
+        self.assertFalse(self.c.ultimo()["ok"])
+        self.assertNotIn(SEGREDO_FALSO, p.stdout + p.stderr + self.arquivos_de_saida())
+
+    def test_resposta_que_nao_e_http_nao_vaza_o_texto_e_nao_para_o_telegram(self):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(5)
+        self.addCleanup(sock.close)
+
+        def serve():
+            while True:
+                try:
+                    con, _ = sock.accept()
+                except OSError:
+                    return
+                con.recv(65536)
+                con.sendall(b"TEXTO_DO_DESTINO_QUE_NAO_PODE_VAZAR sem versao http\r\n\r\n")
+                con.close()
+        threading.Thread(target=serve, daemon=True).start()
+        tg, no_tg = self.servidor_ext()
+        self.c.agente("ana", "claude", conversa_claude())
+        self.c.roda("configurar", entrada=f"DESTINO_URL=http://127.0.0.1:{sock.getsockname()[1]}/x\nTELEGRAM_TOKEN=123:{SEGREDO_FALSO}\nTELEGRAM_CHATS=111\n")
+        p = self.c.roda("rodar", "--agora", AGORA, extra_env={"DGCLAW_RELATORIO_TELEGRAM_API": f"http://127.0.0.1:{tg.server_port}"})
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(len(no_tg), 1, "o Telegram foi tentado depois da falha do destino")
+        saida = p.stdout + p.stderr + self.arquivos_de_saida()
+        self.assertNotIn("TEXTO_DO_DESTINO_QUE_NAO_PODE_VAZAR", saida)
+        self.assertNotIn(SEGREDO_FALSO, saida)
+        u = self.c.ultimo()
+        self.assertFalse(u["ok"])
+        self.assertIn("destino", u["motivo"])
+
+    def test_telegram_com_um_chat_so_recebendo_e_entrega_parcial(self):
+        srv, recebidos = self.servidor_ext(decide=lambda corpo: 400 if "chat_id=222" in corpo else 200)
+        self.c.agente("ana", "claude", conversa_claude())
+        self.c.roda("configurar", entrada=f"TELEGRAM_TOKEN=123:{SEGREDO_FALSO}\nTELEGRAM_CHATS=111,222\n")
+        p = self.c.roda("rodar", "--agora", AGORA, extra_env={"DGCLAW_RELATORIO_TELEGRAM_API": f"http://127.0.0.1:{srv.server_port}"})
+        self.assertEqual(p.returncode, 1)
+        u = self.c.ultimo()
+        self.assertFalse(u["ok"])
+        self.assertIn("entrega parcial", u["motivo"])
+        self.assertIn("chat 2", u["motivo"])
+        self.assertNotIn("chat 1:", u["motivo"])
+        saida = p.stdout + p.stderr + self.arquivos_de_saida()
+        self.assertNotIn(SEGREDO_FALSO, saida)
+        self.assertNotIn("222", saida)
+
+    def test_opcao_desconhecida_do_rodar_nao_envia_nada(self):
+        srv, recebidos = self.servidor_ext()
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        self.c.roda("configurar", entrada=f"DESTINO_URL=http://127.0.0.1:{srv.server_port}/x\n")
+        for args in (["rodar", "--ensiao"], ["rodar", "--ensaio", "lixo"], ["rodar", "--horas"], ["estado", "--x"], ["validar", "--x"],
+                     ["hora", "--x"], ["configurar", "--perguntar-x"], ["ajuda", "--x"], ["subcomando-que-nao-existe"]):
+            p = self.c.roda(*args, entrada="")
+            self.assertEqual(p.returncode, 2, f"{args}: {p.stderr}")
+            self.assertIn("O que fazer", p.stderr)
+        self.assertEqual(recebidos, [], "nenhum envio saiu")
+        self.assertFalse(os.path.exists(os.path.join(self.c.raiz, "var", "lib", "dgclaw", "relatorio-noturno", "ultimo.json")))
+
 
 class Configuracao(Base):
     def test_h_linha_alheia_sobrevive_ao_configurar(self):
@@ -618,6 +891,82 @@ class Configuracao(Base):
         self.assertEqual(p.returncode, 0)
         self.assertNotIn(SEGREDO_FALSO, p.stdout)
         self.assertNotIn("caminho-secreto", p.stdout)
+
+    def test_url_com_credencial_nunca_aparece(self):
+        sorteio = "senha_" + secrets.token_hex(6)
+        self.c.conf(f"DESTINO_URL=https://usuario:{sorteio}@exemplo.org/x\n")
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        saida = ""
+        for args in (["estado"], ["rodar", "--ensaio", "--agora", AGORA], ["validar"], ["hora"]):
+            p = self.c.roda(*args)
+            saida += p.stdout + p.stderr
+        p = self.c.roda("configurar", entrada=f"DESTINO_URL=https://usuario:{sorteio}@exemplo.org/y\n")
+        saida += p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("DESTINO_URL", saida)
+        self.assertNotIn(sorteio, saida)
+        self.assertNotIn("usuario", saida)
+
+    def test_privacidade_invalida_recusa_ligar_e_todo_envio(self):
+        self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\nANONIMIZAR_AGENTES=true\n")
+        self.c.agente("cliente-maria", "claude", [c_user(t("10:00"), "oi")])
+        for args in (["validar"], ["rodar", "--agora", AGORA], ["rodar", "--ensaio", "--agora", AGORA]):
+            p = self.c.roda(*args)
+            self.assertEqual(p.returncode, 1, args)
+            self.assertIn("ANONIMIZAR_AGENTES", p.stderr)
+            self.assertIn("0 (", p.stderr)
+            self.assertIn("1 (", p.stderr)
+            self.assertNotIn("cliente-maria", p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.c.raiz, "var", "lib", "dgclaw", "relatorio-noturno", "ultimo.json")))
+
+    def test_chave_duplicada_e_recusada_sem_mostrar_valor(self):
+        caminho = self.c.conf("DESTINO_URL=https://um.exemplo.org/a\nHORA=03:00\nDESTINO_URL=https://dois.exemplo.org/b\n")
+        with open(caminho) as f:
+            antes = f.read()
+        for args, entrada in ((["configurar"], "HORA=04:00\n"), (["rodar", "--ensaio", "--agora", AGORA], None), (["validar"], None), (["hora"], None)):
+            p = self.c.roda(*args, entrada=entrada)
+            self.assertEqual(p.returncode, 1, args)
+            self.assertIn("DESTINO_URL", p.stderr)
+            self.assertIn("1, 3", p.stderr)
+            self.assertNotIn("exemplo.org", p.stdout + p.stderr)
+        with open(caminho) as f:
+            self.assertEqual(f.read(), antes)
+
+    def test_conf_maior_que_o_teto_nao_e_regravado(self):
+        caminho = self.c.conf("HORA=03:00\n" + ("# linha da Marta\n" * 6000) + "OUTRA=fim\n")
+        with open(caminho, "rb") as f:
+            antes = f.read()
+        self.assertGreater(len(antes), 64 * 1024)
+        p = self.c.roda("configurar", entrada="HORA=04:00\n")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("KiB", p.stderr)
+        self.assertIn("O que fazer", p.stderr)
+        with open(caminho, "rb") as f:
+            self.assertEqual(f.read(), antes)
+
+    def test_configuracoes_simultaneas_nao_perdem_nenhuma(self):
+        self.c.conf("# da Marta\nLINHA_DA_MARTA=oi\n")
+        entradas = ["APELIDO_SERVIDOR=cli-01\n", "DESTINO_URL=http://127.0.0.1:9/x\n", "DESTINO_TOKEN=abc\n", "TELEGRAM_TOKEN=1:abc\n",
+                    "TELEGRAM_CHATS=111\n", "ANONIMIZAR_AGENTES=1\n", "HORA=04:15\n"]
+        env = {"PATH": os.environ.get("PATH", ""), "DGCLAW_RAIZ": self.c.raiz, "DGCLAW_RELATORIO_TESTE": "1"}
+        saidas, inicio = [], threading.Barrier(len(entradas))
+
+        def uma(e):
+            inicio.wait()
+            saidas.append(subprocess.run([sys.executable, "-I", MOTOR, "configurar"], input=e, capture_output=True, text=True, env=env, timeout=60))
+        fios = [threading.Thread(target=uma, args=(e,)) for e in entradas]
+        for f in fios:
+            f.start()
+        for f in fios:
+            f.join()
+        self.assertEqual([r.returncode for r in saidas], [0] * len(entradas), [r.stderr for r in saidas])
+        with open(os.path.join(self.c.raiz, "etc", "dgclaw", "relatorio-noturno.conf")) as f:
+            linhas = f.read().splitlines()
+        for e in entradas:
+            self.assertIn(e.strip(), linhas)
+        self.assertIn("LINHA_DA_MARTA=oi", linhas)
+        trava = os.path.join(self.c.raiz, "etc", "dgclaw", "relatorio-noturno.conf.lock")
+        self.assertEqual(stat.S_IMODE(os.stat(trava).st_mode), 0o600)
 
 
 class Anonimizar(Base):
