@@ -34,7 +34,10 @@ IMP_SO_LER=0
 IMP_TETO=65536    # bytes de saida de container que se aceita guardar por captura
 IMP_CARD_ID=""        # card da prova ainda aberto (a limpeza o fecha se o comando for interrompido)
 IMP_CARD_CONTAINER=""
+IMP_CARD_SLUG=""
 IMP_TMP=""
+IMP_RX_CARD='^card-[0-9a-f]{6}$'   # o unico formato de id que o runner gera para um card (runner/src/sessoes.ts)
+IMP_LIMITE_FRESCO=$((26 * 3600))    # o timer de checagem roda de 6 em 6 horas
 
 # _imp_limpa <maximo de bytes>: o texto de fora (stdin) sem caractere de controle, numa linha e cortado.
 _imp_limpa() { head -c "${1:-300}" | tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | sed 's/[[:space:]]\{2,\}/ /g; s/^ //; s/ $//'; }
@@ -68,12 +71,17 @@ _imp_env_valor() {
 }
 
 _imp_limpar() {
-    local rc=$?
-    if [ -n "$IMP_CARD_ID" ] && [ -n "$IMP_CARD_CONTAINER" ]; then
-        timeout 30 podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token -e RUNNER_PORT=4300 \
-            "$IMP_CARD_CONTAINER" dgclaw-card fechar "$IMP_CARD_ID" --forcar >/dev/null 2>&1 || true
-        IMP_CARD_ID=""
+    local rc=$? id=""
+    id="$IMP_CARD_ID"
+    # Interrompido no meio do "abrir": o id ja pode estar no arquivo da captura, mesmo sem ter chegado a IMP_CARD_ID.
+    if [ -z "$id" ] && [ -n "$IMP_TMP" ] && [ -s "$IMP_TMP/abrir.out" ]; then
+        id="$(head -n 1 "$IMP_TMP/abrir.out" 2>/dev/null | head -c 20 | tr -d '\r')"
     fi
+    if [[ "$id" =~ $IMP_RX_CARD ]] && [ -n "$IMP_CARD_CONTAINER" ]; then
+        timeout 30 podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token -e RUNNER_PORT=4300 \
+            "$IMP_CARD_CONTAINER" dgclaw-card fechar "$id" --forcar >/dev/null 2>&1 || true
+    fi
+    IMP_CARD_ID=""
     if [ -n "$IMP_TMP" ]; then rm -rf "$IMP_TMP"; IMP_TMP=""; fi
     return "$rc"
 }
@@ -112,7 +120,7 @@ _imp_versao() {
         _imp_item inconclusivo atualizacao "" "ainda nao ha checagem de versao gravada ($estado)." "rode: sudo dgclaw atualizar --checar"
         return 0
     fi
-    local campos disp motivo erro de para pers dispensado extra
+    local campos disp motivo erro de para pers dispensado extra valido
     if ! campos="$(jq -r '[(.desligado // false), (.disponivel // false), (.motivo // "-"), (.erro.motivo // "-"),
                           ((.base_oficial // .instalado // {}) | (.versao // (.commit // "?" | .[0:7]))),
                           (.publicado.versao // (.publicado.commit // "?" | .[0:7])),
@@ -145,6 +153,19 @@ _imp_versao() {
     elif [ -n "$erro" ]; then
         _imp_item aviso atualizacao "" "a ultima checagem de versao falhou: $erro" "rode: sudo dgclaw atualizar --checar"
     else
+        # "Em dia" so vale com uma comparacao que de fato aconteceu para ESTA instalacao: campos obrigatorios validos (disponivel
+        # booleano, erro nulo, data), menos de 26 horas e o commit comparado igual ao DGCLAW_COMMIT de agora. Um {} ou o resultado de
+        # antes de uma reversao nao diz nada.
+        valido="$(jq -r --arg c "$IMP_COMMIT" --argjson lim "$IMP_LIMITE_FRESCO" '
+            ((.verificado_em | strings | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch null) // null) as $t
+            | ((.instalado.commit? | strings) // "") as $i
+            | if has("erro") and .erro == null and .disponivel == false and ((.desligado // false) == false)
+                  and $t != null and (now - $t) < $lim and (now - $t) > -300 and $c != "" and $i == $c
+              then "sim" else "nao" end' "$estado" 2>/dev/null)" || valido=nao
+        if [ "$valido" != sim ]; then
+            _imp_item inconclusivo atualizacao "" "a checagem de versao gravada ($estado) nao serve para dizer que esta em dia: falta a data ou algum campo, passou de 26 horas, nao comparou nada ou e de outro commit que nao o instalado agora." "rode: sudo dgclaw atualizar --checar e verifique de novo"
+            return 0
+        fi
         extra=""
         if _imp_so_digitos "$pers" 6 && [ "$pers" -gt 0 ]; then extra=" ($pers personalizacao(oes) local(is) por cima da base oficial)"; fi
         _imp_item ok atualizacao "" "em dia com a versao publicada$extra" ""
@@ -156,39 +177,45 @@ _imp_versao() {
 # A janela "Seu ambiente esta em risco" (web/public/seguranca-resumo.js) abre para o dono quando ha boletim de seguranca
 # pendente e nao dispensado, ou falha de nivel 2 da ronda em estado aberto, sem o sistema fora do ar por corte. Aqui se
 # conta o mesmo, lendo os arquivos que o painel le. O que o dono ja fechou no navegador dele nao da para saber daqui.
+# _imp_pontos_ronda <ronda.json>: os ids das falhas de nivel 2 em estado aberto, um por linha.
+_imp_pontos_ronda() {
+    jq -r '[(.achados // [])[]? | select((.nivel == 2) and ((.estado // "aberto") as $s | $s == "aberto" or ($s | IN("aplicado-sozinho","aplicado-pelo-dono","mitigado","agendado","protegido-aguardando","aguardando-fornecedor","atualizacao-sistema") | not))) | (.id | tostring)] | .[]' "$1" 2>/dev/null | head -c 20000
+    return "${PIPESTATUS[0]}"
+}
+
 _imp_seguranca() {
     _imp_titulo "2. Seguranca no primeiro acesso"
     local ronda="$DG_LIB/web/seguranca/ronda.json" emerg="$DG_LIB/web/seguranca/emergencia.json"
     local bol="$DG_LIB/web/atualizacao/boletins.json" adiados="$DG_LIB/web/atualizacao/boletins-adiados.json"
-    local tem_ronda=0 tem_bol=0 pontos_ronda="" pontos_bol="" total cortado dispensados
-    [ -f "$ronda" ] && tem_ronda=1
-    [ -f "$bol" ] && tem_bol=1
-    if [ "$tem_ronda" = 0 ] && [ "$tem_bol" = 0 ]; then
+    local ronda_st=ok bol_st=ok pontos_ronda="" pontos_bol="" total n_ronda n_bol cortado dispensados problemas=""
+    [ -f "$ronda" ] || ronda_st=ausente
+    [ -f "$bol" ] || bol_st=ausente
+    if [ "$ronda_st" = ausente ] && [ "$bol_st" = ausente ]; then
         _imp_item inconclusivo seguranca "" "nem a ronda de seguranca ($ronda) nem a checagem de boletins ($bol) rodaram ainda, entao nao sei se a janela de risco vai abrir." "rode: sudo dgclaw seguranca rodar e sudo systemctl start dgclaw-checar-boletins.service; depois verifique de novo"
         return 0
     fi
-    # Arquivo sem os campos obrigatorios nao e prova de ausencia de risco: o painel o recusa, e aqui vira INCONCLUSIVO.
-    if [ "$tem_ronda" = 1 ] && ! timeout 5 jq -e 'type == "object" and (.achados | type == "array")' "$ronda" >/dev/null 2>&1; then
-        _imp_item inconclusivo seguranca "" "a ronda de seguranca ($ronda) nao tem a lista achados (arquivo vazio, de outro formato ou corrompido), entao nao sei se ha falha critica aberta." "rode de novo: sudo dgclaw seguranca rodar"
-        return 0
-    fi
-    if [ "$tem_bol" = 1 ] && ! timeout 5 jq -e 'type == "object" and (.pendentes | type == "array")' "$bol" >/dev/null 2>&1; then
-        _imp_item inconclusivo seguranca "" "a checagem de boletins ($bol) nao tem a lista pendentes (arquivo vazio, de outro formato ou corrompido), entao nao sei se ha boletim em aberto." "rode: sudo systemctl start dgclaw-checar-boletins.service e verifique de novo"
-        return 0
-    fi
-    if [ "$tem_ronda" = 1 ]; then
-        if ! pontos_ronda="$(jq -r '[(.achados // [])[]? | select((.nivel == 2) and ((.estado // "aberto") as $s | $s == "aberto" or ($s | IN("aplicado-sozinho","aplicado-pelo-dono","mitigado","agendado","protegido-aguardando","aguardando-fornecedor","atualizacao-sistema") | not))) | (.id | tostring)] | .[]' "$ronda" 2>/dev/null | head -c 20000)"; then
-            _imp_item inconclusivo seguranca "" "nao consegui ler a ronda de seguranca ($ronda)." "rode de novo: sudo dgclaw seguranca rodar"
-            return 0
+    # As duas fontes sao lidas cada uma por si: o que uma confirma como pendente vale mesmo quando a outra esta ausente ou
+    # corrompida. Arquivo sem os campos obrigatorios nao e prova de ausencia de risco: o painel o recusa, e aqui nao conta como OK.
+    if [ "$ronda_st" = ok ]; then
+        if ! timeout 5 jq -e 'type == "object" and (.achados | type == "array")' "$ronda" >/dev/null 2>&1; then
+            ronda_st=invalida
+        elif ! pontos_ronda="$(_imp_pontos_ronda "$ronda")"; then
+            ronda_st=invalida; pontos_ronda=""
         fi
     fi
-    if [ "$tem_bol" = 1 ]; then
-        # Arquivo de adiados ausente ou ilegivel vale como "nada dispensado", como no painel (web/lib/seguranca.js).
-        dispensados="$(jq -c '.dispensados // {} | if type == "object" then . else {} end' "$adiados" 2>/dev/null || true)"
-        [ -n "$dispensados" ] || dispensados='{}'
-        if ! pontos_bol="$(jq -r --argjson d "$dispensados" '[.pendentes[]? | (.id | tostring) | select(. as $i | $d | has($i) | not)] | .[]' "$bol" 2>/dev/null | head -c 20000)"; then
-            _imp_item inconclusivo seguranca "" "nao consegui ler os boletins de seguranca ($bol)." "rode: sudo systemctl start dgclaw-checar-boletins.service"
-            return 0
+    if [ "$bol_st" = ok ]; then
+        if ! timeout 5 jq -e 'type == "object" and (.pendentes | type == "array")' "$bol" >/dev/null 2>&1; then
+            bol_st=invalido
+        else
+            # Arquivo de adiados ausente ou ilegivel vale como "nada dispensado", como no painel (web/lib/seguranca.js).
+            dispensados="$(jq -c '.dispensados // {} | if type == "object" then . else {} end' "$adiados" 2>/dev/null || true)"
+            [ -n "$dispensados" ] || dispensados='{}'
+            if ! pontos_bol="$(jq -r --argjson d "$dispensados" '[.pendentes[]? | (.id | tostring) | select(. as $i | $d | has($i) | not)] | .[]' "$bol" 2>/dev/null | head -c 20000)"; then
+                bol_st=invalido; pontos_bol=""
+            # Uma consulta que falhou ou que esta desligada grava a lista vazia: so vale como "sem boletim" a consulta que deu certo.
+            elif ! timeout 5 jq -e '.erro == null and ((.desligado // false) == false) and (.verificado_em | type == "string" and length > 0)' "$bol" >/dev/null 2>&1; then
+                bol_st=sem-consulta
+            fi
         fi
     fi
     cortado="$(jq -r '.estado | if .cortado == true and .inconsistente != true then "sim" else "nao" end' "$emerg" 2>/dev/null || true)"
@@ -196,13 +223,24 @@ _imp_seguranca() {
         _imp_item aviso seguranca "" "o servidor esta fora do ar pelo botao de emergencia, e com ele cortado o painel nao abre a janela de risco." "religue quando a emergencia passar: sudo dgclaw emergencia religar"
         return 0
     fi
-    total="$(printf '%s\n%s\n' "$pontos_ronda" "$pontos_bol" | grep -c . || true)"
+    n_ronda="$(printf '%s' "$pontos_ronda" | grep -c . || true)"
+    n_bol="$(printf '%s' "$pontos_bol" | grep -c . || true)"
+    total=$((n_ronda + n_bol))
     if [ "$total" -gt 0 ]; then
-        _imp_item falha seguranca "" "o painel vai abrir a janela \"Seu ambiente esta em risco\" no primeiro acesso: $total ponto(s) de seguranca em aberto ($(printf '%s' "$pontos_bol" | grep -c . || true) boletim(ns) e $(printf '%s' "$pontos_ronda" | grep -c . || true) falha(s) critica(s) da ronda)." "veja o detalhe com: sudo dgclaw seguranca resumo; aplique as correcoes com o dono (docs/RONDA-DE-SEGURANCA.md) e verifique de novo"
-    elif [ "$tem_ronda" = 0 ]; then
-        _imp_item inconclusivo seguranca "" "nao ha boletim em aberto, mas a ronda de seguranca ($ronda) ainda nao rodou, entao falhas criticas dela ainda podem abrir a janela." "rode: sudo dgclaw seguranca rodar e verifique de novo"
-    elif [ "$tem_bol" = 0 ]; then
-        _imp_item inconclusivo seguranca "" "a ronda nao tem falha critica aberta, mas a checagem de boletins ($bol) ainda nao rodou." "rode: sudo systemctl start dgclaw-checar-boletins.service e verifique de novo"
+        _imp_item falha seguranca "" "o painel vai abrir a janela \"Seu ambiente esta em risco\" no primeiro acesso: $total ponto(s) de seguranca em aberto ($n_bol boletim(ns) e $n_ronda falha(s) critica(s) da ronda)." "veja o detalhe com: sudo dgclaw seguranca resumo; aplique as correcoes com o dono (docs/RONDA-DE-SEGURANCA.md) e verifique de novo"
+        return 0
+    fi
+    case "$ronda_st" in
+        ausente) problemas="a ronda de seguranca ($ronda) ainda nao rodou" ;;
+        invalida) problemas="a ronda de seguranca ($ronda) nao tem a lista achados (arquivo vazio, de outro formato ou corrompido)" ;;
+    esac
+    case "$bol_st" in
+        ausente) problemas+="${problemas:+ e }a checagem de boletins ($bol) ainda nao rodou" ;;
+        invalido) problemas+="${problemas:+ e }a checagem de boletins ($bol) nao tem a lista pendentes (arquivo vazio, de outro formato ou corrompido)" ;;
+        sem-consulta) problemas+="${problemas:+ e }a checagem de boletins ($bol) nao tem uma consulta bem-sucedida (a ultima deu erro, esta desligada ou o arquivo nao traz a data)" ;;
+    esac
+    if [ -n "$problemas" ]; then
+        _imp_item inconclusivo seguranca "" "nenhum ponto em aberto nas fontes que li, mas $problemas, entao nao sei se a janela de risco vai abrir." "rode: sudo dgclaw seguranca rodar e sudo systemctl start dgclaw-checar-boletins.service; depois verifique de novo"
     else
         _imp_item ok seguranca "" "sem falha critica aberta na ronda e sem boletim pendente: a janela de risco nao abre (o que o dono ja fechou no navegador dele nao entra nessa conta)." ""
     fi
@@ -241,8 +279,9 @@ _imp_servicos() {
 
 # Le DENTRO do container, como o usuario agente, o provedor.json da sessao principal (o que o painel grava quando o dono troca
 # o provedor, a forma de pagar ou o modelo). Mesmo padrao seguro do PROVEDOR_JS (lib/restricoes.sh): O_NOFOLLOW e O_NONBLOCK,
-# fstat, so arquivo regular de ate 64 KiB. Imprime "ausente", "?" ou "provedor<TAB>auth<TAB>modelo" (campos de texto, vazios
-# se faltarem). O que sai daqui e validado por formato no host antes de qualquer uso.
+# fstat, so arquivo regular de ate 64 KiB. Imprime "ausente", "?" ou um JSON {provedor, auth, modelo} (campos de texto, vazios
+# se faltarem). Em JSON o campo vazio nao some, como sumiria entre tabulacoes. O que sai daqui e validado por formato no host
+# antes de qualquer uso.
 IMP_ESCOLHA_JS='const fs = require("fs");
 let fd;
 try { fd = fs.openSync(process.argv[1], fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
@@ -255,7 +294,7 @@ try {
   const j = JSON.parse(buf.toString("utf8", 0, n));
   if (!j || typeof j !== "object" || Array.isArray(j)) { console.log("?"); process.exit(0); }
   const t = (v) => (typeof v === "string" ? v.trim() : "");
-  console.log([t(j.provedor), t(j.auth), t(j.modelo)].join("\t"));
+  console.log(JSON.stringify({ provedor: t(j.provedor), auth: t(j.auth), modelo: t(j.modelo) }));
 } catch (e) { console.log("?"); } finally { try { fs.closeSync(fd); } catch (_) {} }'
 
 # _imp_escolha <slug> <container>: a escolha EFETIVA da sessao principal, na mesma ordem do runner (provedor.json, depois
@@ -268,10 +307,16 @@ _imp_escolha() {
     if [ "$lido" = ausente ]; then
         rj="$DG_CASAS/$slug/runner/runner.json"
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
-        lido="$(head -c 262144 "$rj" 2>/dev/null | timeout 5 jq -r '(.config // {}) as $c | if ($c | type) != "object" then "?" else [$c.provider, $c.auth, $c.model] | map(if . == null then "" elif type == "string" then gsub("^\\s+|\\s+$"; "") else "?" end) | @tsv end' 2>/dev/null | head -c 400 | head -n 1)" || lido=""
+        lido="$(head -c 262144 "$rj" 2>/dev/null | timeout 5 jq -c '(.config // {}) as $c | if ($c | type) != "object" then "?" else
+            ([$c.provider, $c.auth, $c.model] | map(if . == null or type == "string" then . else "?" end)) as $v
+            | {provedor: ($v[0] // "" | gsub("^\\s+|\\s+$"; "")), auth: ($v[1] // "" | gsub("^\\s+|\\s+$"; "")), modelo: ($v[2] // "" | gsub("^\\s+|\\s+$"; ""))} end' 2>/dev/null | head -c 400 | head -n 1)" || lido=""
     fi
-    [ -n "$lido" ] && [ "$lido" != "?" ] && [ "$lido" != ausente ] || return 1
-    IFS=$'\t' read -r p a m <<<"$lido"
+    [ -n "$lido" ] && [ "$lido" != '"?"' ] && [ "$lido" != "?" ] && [ "$lido" != ausente ] || return 1
+    printf '%s' "$lido" | jq -e 'type == "object"' >/dev/null 2>&1 || return 1
+    # Um campo por vez: o vazio continua vazio (um provedor sem auth cai na assinatura, como no runner) e nao desloca os outros.
+    p="$(printf '%s' "$lido" | jq -r '.provedor | if type == "string" then . else error("tipo") end' 2>/dev/null)" || return 1
+    a="$(printf '%s' "$lido" | jq -r '.auth | if type == "string" then . else error("tipo") end' 2>/dev/null)" || return 1
+    m="$(printf '%s' "$lido" | jq -r '.modelo | if type == "string" then . else error("tipo") end' 2>/dev/null)" || return 1
     case "$p" in ""|claude|local-cli|claude-code) p=claude ;; codex|codex-cli) p=codex ;; *) return 1 ;; esac
     case "$a" in "") a=assinatura ;; assinatura|api|token) ;; *) return 1 ;; esac
     [[ "$m" =~ ^[A-Za-z0-9._:/-]{0,100}$ ]] || return 1
@@ -314,7 +359,9 @@ _imp_card() {
 # imprime e guardado alem disso. Define IMP_RC (codigo do dgclaw-card) e IMP_TETO_BATIDO (1 se a saida chegou ao teto).
 _imp_card_cap() {
     local arq="$1"; shift
-    _imp_card "$@" 2>/dev/null | head -c "$IMP_TETO" >"$arq"
+    # dd (e nao head -c) porque ele grava cada pedaco assim que le: se o comando for interrompido no meio do abrir, o id que ja
+    # saiu esta no arquivo e a limpeza o recupera. O head -c so descarrega no fim.
+    _imp_card "$@" 2>/dev/null | dd of="$arq" bs=4096 iflag=count_bytes count="$IMP_TETO" 2>/dev/null
     IMP_RC="${PIPESTATUS[0]}"
     IMP_TETO_BATIDO=0
     [ "$(stat -c %s "$arq" 2>/dev/null || echo 0)" -lt "$IMP_TETO" ] || IMP_TETO_BATIDO=1
@@ -328,16 +375,20 @@ _imp_prova() {
 }
 
 _imp_prova_corpo() {
-    local slug="$1" prov="$2" auth="$3" modelo="$4" c="$5" rc=0 id="" resposta="" args
-    IMP_CARD_CONTAINER="$c"
+    local slug="$1" prov="$2" auth="$3" modelo="$4" c="$5" rc=0 rc_ler=0 id="" resposta="" args
+    IMP_CARD_CONTAINER="$c"; IMP_CARD_SLUG="$slug"
+    rm -f "$IMP_TMP/abrir.out"
     args=(abrir --provedor "$prov" --auth "$auth" --titulo "Prova de implantacao" --espera-turno 120 --pedido "Responda apenas com a palavra PRONTO.")
     [ -z "$modelo" ] || args+=(--modelo "$modelo")
     _imp_card_cap "$IMP_TMP/abrir.out" "$c" 200 "${args[@]}"
     rc="$IMP_RC"
-    id="$(head -n 1 "$IMP_TMP/abrir.out" 2>/dev/null | head -c 101 | tr -d '\r')"
-    [[ "$id" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || id=""
-    # Com o codigo 5 (sem login) o proprio dgclaw-card ja fechou o card: nao ha o que fechar.
-    if [ "$rc" -ne 5 ]; then IMP_CARD_ID="$id"; fi
+    # So se aceita o formato exato que o runner gera: o que vem de dentro do container nao e confiavel, e este id vai para o
+    # argv do podman. Vale mesmo com o codigo 5: o dgclaw-card tenta fechar o card sozinho, mas a exclusao pode falhar, e o
+    # fechamento no fim da prova e idempotente.
+    id="$(head -n 1 "$IMP_TMP/abrir.out" 2>/dev/null | head -c 20 | tr -d '\r')"
+    [[ "$id" =~ $IMP_RX_CARD ]] || id=""
+    IMP_CARD_ID="$id"
+    rm -f "$IMP_TMP/abrir.out"
     if [ "$IMP_TETO_BATIDO" = 1 ]; then
         _imp_item falha prova "$slug" "o container de $slug devolveu mais de $((IMP_TETO / 1024)) KiB ao abrir o card de prova; interrompi e descartei a saida." "veja o agente no painel e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
         return 0
@@ -364,27 +415,37 @@ _imp_prova_corpo() {
         return 0
     fi
     _imp_card_cap "$IMP_TMP/ler.raw" "$c" 60 ler "$id" --n 1
+    rc_ler="$IMP_RC"
     if [ "$IMP_TETO_BATIDO" = 1 ]; then
         _imp_item falha prova "$slug" "o container de $slug devolveu mais de $((IMP_TETO / 1024)) KiB ao ler a resposta da prova (etapa ler); interrompi e descartei a saida." "veja o agente no painel e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
         return 0
     fi
+    if [ "$rc_ler" -ne 0 ]; then
+        _imp_item falha prova "$slug" "nao consegui ler a resposta do card de prova de $slug (etapa ler, codigo $rc_ler)." "veja o agente no painel (aba Sessoes) e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
+        return 0
+    fi
     head -c 2048 "$IMP_TMP/ler.raw" | tr -d '\000-\010\013-\037\177' >"$IMP_TMP/ler.out"
-    # Texto do agente: so se procura a palavra, depois do marcador da resposta. Nada daqui e executado.
+    # Texto do agente: depois do marcador da resposta, so vale a resposta INTEIRA igual a PRONTO (sem os espacos das pontas):
+    # "NAO ESTOU PRONTO" tem a palavra e nao e confirmacao. Nada daqui e executado.
     resposta="$(awk 'achou { print } /^\[resposta\]$/ { achou = 1 }' "$IMP_TMP/ler.out" | head -c 2048)"
-    if [[ "$resposta" == *PRONTO* ]]; then
+    resposta="${resposta#"${resposta%%[![:space:]]*}"}"; resposta="${resposta%"${resposta##*[![:space:]]}"}"
+    if [ "$resposta" = PRONTO ]; then
         _imp_item ok prova "$slug" "o agente respondeu ao pedido de teste pelo motor $prov" ""
     else
-        _imp_item falha prova "$slug" "o card de prova de $slug terminou, mas a resposta nao trouxe a palavra PRONTO (li $(printf '%s' "$resposta" | wc -c) bytes)." "abra o agente no painel e converse com ele; confira o login e o modelo do provedor $prov"
+        _imp_item falha prova "$slug" "o card de prova de $slug terminou, mas a resposta nao foi exatamente PRONTO (li $(printf '%s' "$resposta" | wc -c) bytes)." "abra o agente no painel e converse com ele; confira o login e o modelo do provedor $prov"
     fi
 }
 
+# Fechar e idempotente: se o fechamento falha, olha a lista de cards, e card que ja nao esta nela foi removido (sucesso).
 _imp_fechar_card() {
     [ -n "$IMP_CARD_ID" ] || return 0
-    local id="$IMP_CARD_ID"
+    local id="$IMP_CARD_ID" lista rc_lista
     IMP_CARD_ID=""
-    if ! _imp_card "$IMP_CARD_CONTAINER" 30 fechar "$id" --forcar >/dev/null 2>&1; then
-        _imp_item aviso prova_limpeza "" "nao consegui fechar o card de prova $id em $IMP_CARD_CONTAINER." "feche pelo painel (aba Sessoes) ou com: podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token $IMP_CARD_CONTAINER dgclaw-card fechar $id --forcar"
-    fi
+    _imp_card "$IMP_CARD_CONTAINER" 30 fechar "$id" --forcar >/dev/null 2>&1 && return 0
+    lista="$(_imp_card "$IMP_CARD_CONTAINER" 30 listar 2>/dev/null | head -c "$IMP_TETO"; printf 'rc=%s' "${PIPESTATUS[0]}")"
+    rc_lista="${lista##*rc=}"; lista="${lista%rc=*}"
+    if [ "$rc_lista" = 0 ] && ! printf '%s\n' "$lista" | cut -f1 | grep -qxF "$id"; then return 0; fi
+    _imp_item aviso prova_limpeza "$IMP_CARD_SLUG" "nao consegui fechar o card de prova do agente $IMP_CARD_SLUG." "feche pelo painel (aba Sessoes) ou, dentro do container, com dgclaw-card listar e dgclaw-card fechar <id do card> --forcar: podman exec --user agente -e RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token -e RUNNER_PORT=4300 $IMP_CARD_CONTAINER dgclaw-card listar"
 }
 
 _imp_agentes() {

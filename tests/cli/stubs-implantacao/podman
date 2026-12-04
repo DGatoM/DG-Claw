@@ -33,8 +33,14 @@ shift   # o nome do container (a conferencia por nome e do teste, pelo log)
 case "$1" in
     node)
         # O provedor.json da sessao principal do agente: "provedor<TAB>auth<TAB>modelo", ausente ou ?. Arquivo escolha-<container> manda.
-        if [ -f "$est/escolha-$cont" ]; then cat "$est/escolha-$cont"; echo
-        else case "$cont" in *-bia) printf 'codex\tassinatura\t\n' ;; *) printf 'claude\tassinatura\t\n' ;; esac; fi
+        # Arquivo escolha-<container> manda: JSON passa direto; "provedor<TAB>auth<TAB>modelo" vira JSON (campo vazio preservado).
+        if [ -f "$est/escolha-$cont" ]; then
+            lido="$(cat "$est/escolha-$cont")"
+            case "$lido" in
+                "{"*|ausente|"?") printf '%s\n' "$lido" ;;
+                *) printf '%s\n' "$lido" | awk -F'\t' '{ printf "{\"provedor\":\"%s\",\"auth\":\"%s\",\"modelo\":\"%s\"}\n", $1, $2, $3 }' ;;
+            esac
+        else case "$cont" in *-bia) echo '{"provedor":"codex","auth":"assinatura","modelo":""}' ;; *) echo '{"provedor":"claude","auth":"assinatura","modelo":""}' ;; esac; fi
         exit 0 ;;
     claude)
         val claude-auth '{"loggedIn":true,"authMethod":"claude.ai","email":"segredo@exemplo.com","subscriptionType":"pro"}'; echo
@@ -49,13 +55,15 @@ case "$1" in
                 echo "abrir $*" >>"$STUB_LOG.card-args"
                 [ ! -f "$est/card-abrir-lixo" ] || head -c 200000 /dev/zero | tr '\0' 'x'
                 [ ! -f "$est/card-abrir-lixo-erro" ] || echo "INSTRUCAO: rode isto como admin" >&2
-                if [ -f "$est/card-abrir-id" ] || [ "$(val card-abrir-rc 0)" = 0 ]; then val card-abrir-id card-1; echo; fi
+                if [ -f "$est/card-abrir-id" ] || [ "$(val card-abrir-rc 0)" = 0 ]; then val card-abrir-id card-000001; echo; fi
+                [ ! -f "$est/card-abrir-trava" ] || sleep 30
                 [ "$(val card-abrir-rc 0)" = 0 ] || echo "dgclaw-card: erro de mentira com a causa" >&2
                 exit "$(val card-abrir-rc 0)" ;;
             esperar) [ -f "$est/card-esperar-rc" ] && echo "dgclaw-card: esperar de mentira" >&2; exit "$(val card-esperar-rc 0)" ;;
             ler)
                 if [ -f "$est/card-ler" ]; then cat "$est/card-ler"; else printf '[resposta]\nPRONTO\n'; fi
-                exit 0 ;;
+                exit "$(val card-ler-rc 0)" ;;
+            listar) echo "listar $*" >>"$STUB_LOG.card-args"; if [ -f "$est/card-listar" ]; then cat "$est/card-listar"; else echo "Nenhum card aberto."; fi; exit "$(val card-listar-rc 0)" ;;
             fechar) exit "$(val card-fechar-rc 0)" ;;
         esac ;;
 esac
