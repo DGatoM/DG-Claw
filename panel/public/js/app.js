@@ -2073,7 +2073,7 @@ const SAUDE_VISUAL = {
  * servidor antigo), vale o comportamento de antes, pelo SAUDE_VISUAL.
  *
  * Contrato: { estado: ativo|atencao|inativo|indeterminado, tipo, frase, trecho,
- * desde, ocorrencias, recomendacao: nada|esperar|reiniciar|modo_seguro|refazer_login,
+ * desde, ocorrencias, recomendacao: nada|esperar|reiniciar|modo_seguro|refazer_login|regularizar_assinatura,
  * comoResolver, sessionId, verificadoEm }.
  */
 const DIAG_VISUAL = {
