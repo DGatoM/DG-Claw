@@ -198,3 +198,30 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.equal((await P.baixarNoPwaIos('/v', 'v.txt', deps)).via, 'aba');
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
+
+test('avaliaVolta (item 6): "voltou" no reinício exige processo novo e agente pronto; só contato fica incerto', () => {
+  const foto = (agora, extra, vida) => ({ agora, agentes: { ana: Object.assign({ estado: 'ocioso', vida: vida || { situacao: 'ociosa' } }, extra) } });
+  const base = { marco: 100, ultimoAgora: null, vivas: 0, agenteId: 'ana', streamAberto: true, decorridoMs: 5000, processoNovo: { antes: 5000, desdeMs: 100000 } };
+  // o processo antigo continua respondendo (o pedido se perdeu): duas fotos vivas não bastam
+  let v = P.avaliaVolta(Object.assign({}, base, { foto: foto(101, { iniciada_em: 5000 }) }));
+  assert.deepEqual([v.acao, v.vivas, v.contato], ['esperar', 0, true]);
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(103, { iniciada_em: 5000 }), vivas: 1, ultimoAgora: 101 }));
+  assert.deepEqual([v.acao, v.contato], ['esperar', true]);
+  // sem a marca (runner antigo): contato, nunca voltou
+  assert.equal(P.avaliaVolta(Object.assign({}, base, { foto: foto(103, {}), vivas: 1, ultimoAgora: 101 })).acao, 'esperar');
+  // processo novo, duas fotos: voltou
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(101, { iniciada_em: 9000 }) }));
+  assert.deepEqual([v.acao, v.vivas], ['esperar', 1]);
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(103, { iniciada_em: 9000 }), vivas: 1, ultimoAgora: 101 }));
+  assert.equal(v.acao, 'voltou');
+  // nao_confirmada nunca conta como voltou, mesmo com processo novo
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(103, { iniciada_em: 9000 }, { situacao: 'nao_confirmada' }), vivas: 1, ultimoAgora: 101 }));
+  assert.deepEqual([v.acao, v.contato], ['esperar', true]);
+  // sem a marca de antes: vale o processo que abriu depois do pedido
+  const semAntes = Object.assign({}, base, { processoNovo: { antes: null, desdeMs: 100000 } });
+  assert.equal(P.avaliaVolta(Object.assign({}, semAntes, { foto: foto(103, { iniciada_em: 99000 }), vivas: 1, ultimoAgora: 101 })).acao, 'esperar');
+  assert.equal(P.avaliaVolta(Object.assign({}, semAntes, { foto: foto(103, { iniciada_em: 100500 }), vivas: 1, ultimoAgora: 101 })).acao, 'voltou');
+  // fora do reinício (login reconectado) a regra de antes segue valendo
+  const semProva = Object.assign({}, base); delete semProva.processoNovo;
+  assert.equal(P.avaliaVolta(Object.assign({}, semProva, { foto: foto(103, {}), vivas: 1, ultimoAgora: 101 })).acao, 'voltou');
+});

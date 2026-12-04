@@ -50,8 +50,11 @@
    * (`foto.agora`, em segundos): maior que o `marco` do pedido e diferente do último já contado.
    * Devolve { acao: 'esperar'|'voltou'|'sem_login'|'login_expirado', vivas, ultimoAgora, motivo? }.
    * "Voltou" = 2 retratos novos seguidos com o agente fora de sem_sinal, stream aberto e 3 s passados.
+   * `processoNovo` ({ antes, desdeMs }, só no reinício): "voltou" exige também prova de processo novo, o início do processo
+   * (`iniciada_em`, epoch em ms) diferente do de antes (ou, sem o de antes, posterior ao pedido), e o agente pronto
+   * (`nao_confirmada` nunca conta). Sem a prova, a resposta é só contato: `esperar` com `contato: true`.
    */
-  function avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId, streamAberto, decorridoMs }) {
+  function avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId, streamAberto, decorridoMs, processoNovo }) {
     const parado = { acao: 'esperar', vivas: vivas || 0, ultimoAgora: ultimoAgora == null ? null : ultimoAgora };
     if (!foto || typeof foto.agora !== 'number' || !(foto.agora > marco) || foto.agora === ultimoAgora) return parado;
     const est = foto.agentes ? foto.agentes[agenteId] : null;
@@ -62,8 +65,18 @@
       if (decorridoMs < 3000) return { acao: 'esperar', vivas: 0, ultimoAgora: foto.agora };
       return { acao: 'login_expirado', vivas: 0, ultimoAgora: foto.agora, motivo: est.motivo || null };
     }
-    const n = est && est.estado !== 'sem_sinal' && streamAberto && decorridoMs >= 3000 ? (vivas || 0) + 1 : 0;
-    return { acao: n >= 2 ? 'voltou' : 'esperar', vivas: n, ultimoAgora: foto.agora };
+    let vivo = !!est && est.estado !== 'sem_sinal' && streamAberto && decorridoMs >= 3000;
+    let soContato = false;
+    if (vivo && processoNovo) {
+      const i = typeof est.iniciada_em === 'number' ? est.iniciada_em : null;
+      const novo = i !== null && (processoNovo.antes != null ? i > processoNovo.antes : i >= processoNovo.desdeMs);
+      const pronto = !(est.vida && est.vida.situacao === 'nao_confirmada');
+      if (!novo || !pronto) { vivo = false; soContato = true; }
+    }
+    const n = vivo ? (vivas || 0) + 1 : 0;
+    const r = { acao: n >= 2 ? 'voltou' : 'esperar', vivas: n, ultimoAgora: foto.agora };
+    if (soContato) r.contato = true;
+    return r;
   }
 
   /**

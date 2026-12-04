@@ -204,7 +204,10 @@ test('(f) ocioso só por boot-timer, sem hook, é "não confirmada" no Claude; c
   const cx = v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false });
   assert.equal(cx.situacao, 'nao_confirmada');
   assert.equal(cx.causa, 'nao_medido_codex');
-  assert.equal(v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false, sessionId: 'abc' }).situacao, 'ociosa');
+  // O id da conversa é herdado da sessão anterior antes do processo abrir: não prova que o processo atual está pronto.
+  const herdado = v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false, sessionId: 'abc' });
+  assert.equal(herdado.situacao, 'nao_confirmada');
+  assert.equal(herdado.causa, 'nao_medido_codex');
   assert.equal(v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: true }).situacao, 'ociosa');
   assert.equal(v(codex, { status: 'idle', statusReason: 'hook:Stop', hookActive: false }).situacao, 'ociosa');
 });
@@ -348,4 +351,21 @@ test('sse: o evento escreve no formato de sempre (guarda do módulo carregado)',
   let saida = '';
   sse({ write: (s) => { saida += s; } }, 'pulso', { agora: 1 });
   assert.equal(saida, 'event: pulso\ndata: {"agora":1}\n\n');
+});
+
+test('401 e 403 do runner viram causa própria de chave recusada, sem oferecer reinício', () => {
+  for (const status of [401, 403]) {
+    const r = vidaDoAgente(ana, { ok: false, status, erro: 'O runner recusou: Bearer sk-ant-SEGREDO em 10.0.0.5' }, 0);
+    assert.equal(r.situacao, 'sem_contato');
+    assert.equal(r.causa, 'chave_recusada');
+    assert.equal(r.pode_reiniciar, false);
+    assert.match(r.titulo, /não conseguiu se autenticar/);
+    assert.match(r.detalhe, /peça ao Admin para conferir a chave do painel/);
+    assert.ok(!/SEGREDO|10\.0\.0\.5/.test(JSON.stringify(r)));
+    assert.match(paraColaborador(r).detalhe, /avise o dono do DG Claw/);
+  }
+  const adm = vidaDoAgente({ nome: 'Admin', tipo: 'admin', provedor: 'claude' }, { ok: false, status: 401, erro: 'x' }, 0);
+  assert.equal(adm.causa, 'chave_recusada');
+  assert.doesNotMatch(adm.detalhe, /peça ao Admin/);
+  assert.equal(vidaDoAgente(ana, { ok: false, status: 500, erro: 'x' }, 0).causa, 'runner_fora', 'outro status segue como serviço fora');
 });

@@ -461,6 +461,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     // Situação de vida em texto fechado (a faixa da conversa usa; servidor antigo não manda e a tela segue como sempre).
     est.vida = vidaDoAgente(agente, r, agoraMs);
+    // Início do processo atual: prova de que um reinício trocou de processo (null quando o runner não informa ou ainda não abriu).
+    est.iniciada_em = r.ok && typeof r.estado.spawnEm === 'number' && r.estado.spawnEm > 0 ? r.estado.spawnEm : null;
     return est;
   }
 
@@ -673,6 +675,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const r = await runner.input(agente, { text: payload, submit: true, injectWhenIdle: true, ...(motivoFila ? { esperou: true } : {}) });
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
+      // Sem resposta HTTP e sem a marca de "nem abriu a conexão": o runner pode ter recebido e a resposta se perdeu.
+      // Dizer "não chegou" levaria a repetir um pedido que o agente talvez já esteja executando.
+      if (!r.status && !r.antesDoEnvio) {
+        return erro(502, `Não sei se a mensagem chegou a ${agente.nome}: a resposta do serviço dele se perdeu depois do envio. Ela pode ter chegado, então olhe a conversa antes de reenviar.`, { codigo: 'ENTREGA_INCERTA' });
+      }
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }

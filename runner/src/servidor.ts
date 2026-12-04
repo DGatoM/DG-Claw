@@ -61,7 +61,9 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     retidosLista: listaDeRetidos(s),
     // A digitação automática está parada porque a caixa do terminal pode ter texto ou um diálogo.
     digitacaoSuspensa: s.digitacaoSuspensaEm !== null,
-    ultimoEventoEm: s.ultimoEventoEm };
+    ultimoEventoEm: s.ultimoEventoEm,
+    // Quando o processo atual do agente abriu (epoch em ms; 0 enquanto nenhum abriu). O painel usa para provar que um reinício trocou de processo.
+    spawnEm: s.spawnEm };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
   // (o recibo do Enter). Zero com a sessão ociosa quer dizer que nenhum pedido virou turno ainda.

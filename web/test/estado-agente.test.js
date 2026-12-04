@@ -315,3 +315,19 @@ test('conversa.html e sw.js carregam o estado-agente antes do conversa.js', () =
   assert.match(sw, /'\/estado-agente\.js'/);
   assert.match(sw, /'\/estado-agente\.css'/);
 });
+
+test('botão (item 11): a confirmação diz que o agente tenta retomar e o resultado usa o modo devolvido', async () => {
+  const m = monta(async () => ({ ok: true, modo: 'retomar' }));
+  assert.doesNotMatch(m.pergunta.textContent, /continua de onde estava/);
+  assert.match(m.pergunta.textContent, /tenta retomar a conversa/);
+  assert.doesNotMatch(m.abre.title, /continua de onde estava/);
+  m.c.atualiza({ mostra: true, reiniciar: true });
+  await m.abre.clica();
+  await m.sim.clica();
+  assert.doesNotMatch(m.resultado.textContent, /conversa nova/);
+  const n = monta(async () => ({ ok: true, modo: 'nova' }));
+  n.c.atualiza({ mostra: true, reiniciar: true });
+  await n.abre.clica();
+  await n.sim.clica();
+  assert.match(n.resultado.textContent, /abriu uma conversa nova porque não conseguiu retomar a anterior/);
+});

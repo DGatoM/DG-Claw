@@ -13,8 +13,8 @@
 
   const num = v => typeof v === 'number' && isFinite(v);
 
-  // "Não chegou" só para falha comprovada: o runner disse que o pedido ficou retido sem ser escrito (chegou: 'nao') ou o envio falhou
-  // aqui mesmo. Retido `incerto`, retido sem detalhe (número) e envio com resposta incerta (/send com entrega_incerta) são
+  // "Não chegou" só para falha comprovada: o runner disse que o pedido ficou retido sem ser escrito (chegou: 'nao') ou o envio foi
+  // recusado (o balão `falhou` sem `semConfirmacao`). Retido `incerto`, retido sem detalhe (número) e envio com resposta incerta (/send com entrega_incerta) são
   // "sem confirmação de entrega": o pedido pode ter chegado, e dizer o contrário levaria a repeti-lo.
   function contaEntrega(est, pendentes) {
     const ret = est && est.retidos;
@@ -25,7 +25,8 @@
     const vistos = new Set();
     for (const p of pendentes || []) {
       if (!p || (p.msgId && ids.has(p.msgId))) continue;
-      if (p.estado === 'falhou') naoChegou++;
+      // Falha com resposta perdida (`semConfirmacao`): o pedido pode ter chegado, então não é "não chegou".
+      if (p.estado === 'falhou') { if (p.semConfirmacao) semConfirmacao++; else naoChegou++; }
       else if (p.estado === 'enviada' && p.incerta && !(p.msgId && vistos.has(p.msgId))) { semConfirmacao++; if (p.msgId) vistos.add(p.msgId); }
     }
     return { naoChegou, semConfirmacao };
@@ -79,8 +80,11 @@
     const emVoo = (pendentes || []).filter(p => p && (p.estado === 'enviando' || p.estado === 'enviada') && !p.copia);
     // Depois de enviar sempre há estado: sem foto ainda, a faixa diz que está conferindo, nunca some. A falha local aparece mesmo sem foto.
     if (!est) {
-      const falhas = (pendentes || []).filter(p => p && p.estado === 'falhou').length;
+      const falhou = (pendentes || []).filter(p => p && p.estado === 'falhou');
+      const falhas = falhou.filter(p => !p.semConfirmacao).length;
+      const incertas = falhou.length - falhas;
       if (falhas > 0) return saida({ classe: 'atv-alerta', nome: plural(falhas, 'mensagem não chegou', 'mensagens não chegaram'), acao: 'Veja os balões na conversa.', situacao: 'nao_chegou' });
+      if (incertas > 0) return saida({ classe: 'atv-alerta', nome: plural(incertas, 'mensagem sem confirmação de entrega', 'mensagens sem confirmação de entrega'), acao: 'Ela pode ter chegado. Olhe a conversa antes de enviar de novo.', situacao: 'sem_confirmacao' });
       return emVoo.length ? saida({ classe: 'atv-cinza', nome: 'Conferindo ' + quem, situacao: 'conferindo' }) : escondida;
     }
 
@@ -154,9 +158,9 @@
 
     const caixa = cria('span', 'atv-reiniciar-caixa');
     const abre = botao('atv-reiniciar', 'Reiniciar o agente');
-    abre.title = 'Reinicia a sessão de ' + quem + '. A conversa continua de onde estava.';
+    abre.title = 'Reinicia a sessão de ' + quem + '. Ele tenta retomar a conversa.';
     const confirma = cria('span', 'atv-confirma');
-    const pergunta = cria('span', 'atv-confirma-txt', 'Reiniciar agora? A conversa continua de onde estava.');
+    const pergunta = cria('span', 'atv-confirma-txt', 'Reiniciar agora? O agente tenta retomar a conversa.');
     const sim = botao('atv-reiniciar atv-sim', 'Sim, reiniciar');
     const nao = botao('atv-reiniciar atv-nao', 'Cancelar');
     const resultado = cria('span', 'atv-resultado');
@@ -177,8 +181,9 @@
       sim.textContent = 'Reiniciando…';
       let texto;
       try {
-        await reinicia();
-        texto = 'Pedi o reinício de ' + quem + '. Acompanhe o aviso no topo da conversa.';
+        const r = await reinicia();
+        // O `modo` é o que o servidor devolveu: só ele diz se a conversa foi retomada ou se abriu outra.
+        texto = 'Pedi o reinício de ' + quem + (r && r.modo === 'nova' ? ', que abriu uma conversa nova porque não conseguiu retomar a anterior' : '') + '. Acompanhe o aviso no topo da conversa.';
       } catch (e) {
         texto = 'Não consegui pedir o reinício de ' + quem + ': ' + ((e && e.message) || 'sem detalhe') + '.';
       }

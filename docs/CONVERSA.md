@@ -87,7 +87,9 @@ informação: o que o painel não mediu aparece como "ainda não confirmei".
 | Recebida, o agente vai começar | a mensagem chegou e o agente ainda não confirmou que começou (até 60 s) |
 | Na fila | o agente está terminando outra coisa e vai ler a mensagem em seguida |
 | O agente ainda não começou a responder | passou de 60 s sem começar e sem fila; aparece o botão **Reiniciar o agente** |
-| 1 mensagem não chegou | a entrega ficou incerta (o balão da conversa tem o reenvio) |
+| 1 mensagem não chegou | só quando a recusa é comprovada: o painel ou o runner recusou o pedido, ou o runner confirmou que ele ficou retido sem ser escrito (o balão da conversa tem o reenvio) |
+| 1 mensagem sem confirmação de entrega | o pedido pode ter chegado: a resposta do runner se perdeu depois do envio, ou ele não conseguiu provar que o agente recebeu. Olhe a conversa antes de reenviar; o reenvio pede uma confirmação, porque o agente pode executar o pedido duas vezes |
+| O painel não conseguiu se autenticar no agente | o agente respondeu, mas recusou a chave do painel (401 ou 403). Ele pode estar trabalhando normalmente; a faixa orienta pedir ao Admin para conferir a chave e não oferece o botão, porque reiniciar não resolve |
 | Sem conexão com o painel, reconectando | o stream fechou ou ficou 40 s sem sinal do servidor |
 | Conferindo o agente, Enviando | logo depois de enviar, enquanto ainda não chegou a foto do agente ou a mensagem está saindo |
 | A sessão do agente caiu e vai reiniciar em N s | a sessão caiu e o runner vai tentar de novo; o botão reinicia na hora |
@@ -95,8 +97,10 @@ informação: o que o painel não mediu aparece como "ainda não confirmei".
 | A sessão não abriu por causa das restrições, ou parou num aviso do Claude Code | são ajustes de quem administra o DG Claw; a faixa explica e não oferece o botão, porque reiniciar não resolve |
 | A última mensagem não foi respondida | limite da assinatura, sobrecarga do provedor ou outro erro de API; sem botão, porque reiniciar não resolve |
 
-O botão **Reiniciar o agente** pede uma confirmação curta e usa o mesmo reinício do menu (`POST /reiniciar`); a conversa
-continua de onde estava. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
+O botão **Reiniciar o agente** pede uma confirmação curta e usa o mesmo reinício do menu (`POST /reiniciar`); o agente
+tenta retomar a conversa, e a resposta diz se ele precisou abrir uma nova (`modo`). O aviso "voltou" só aparece com a prova de
+um processo novo (o runner informa quando o processo atual abriu); se o agente responde mas essa prova não vem, a faixa diz que
+não conseguiu confirmar o reinício. Quando o serviço do agente não responde, a faixa não oferece botão: diz que ele costuma voltar
 sozinho e pede ao Admin para conferir (para o próprio Admin, o comando `systemctl restart dgclaw-admin`).
 
 Comando cru (como `/context`) não vira turno, então não gera o aviso de "ainda não começou". Para o colaborador a faixa não traz comando de servidor nem a fila do dono. Os textos vêm de uma lista fechada em `web/lib/vida-agente.js`. Mensagem de erro do runner, da API ou do terminal nunca

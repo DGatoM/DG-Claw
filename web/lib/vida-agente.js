@@ -80,7 +80,7 @@ function daVida(vida, nome, agoraMs) {
     return situacao('parada', `A sessão de ${nome} parou`, `${o.detalhe} ${n}Use o botão para tentar de novo.`.trim(), { pode_reiniciar: true, causa: o.causa });
   }
   if (vida.situacao === 'congelado') {
-    return situacao('parada', `A sessão de ${nome} congelou`, 'A sessão parou de responder. Reiniciar costuma resolver, e a conversa continua de onde estava.', { pode_reiniciar: true, causa: 'congelou' });
+    return situacao('parada', `A sessão de ${nome} congelou`, 'A sessão parou de responder. Reiniciar costuma resolver, e o agente tenta retomar a conversa.', { pode_reiniciar: true, causa: 'congelou' });
   }
   return null;
 }
@@ -100,7 +100,7 @@ function dePtyOuParada(e, nome) {
   }
   if (razao.startsWith('runner:suspensa')) return situacao('parada', `${sessao} está suspensa`, 'A conversa está guardada e a sessão volta quando for preciso.', { pode_reiniciar: true, causa: 'suspensa' });
   if (razao.startsWith('runner:parado')) return situacao('parada', `${sessao} foi parada`, 'Alguém pediu para parar. Reinicie quando quiser que ela volte.', { pode_reiniciar: true, causa: 'parada' });
-  return situacao('parada', `${sessao} está parada`, 'O painel não sabe dizer por quê. Você pode reiniciar, e a conversa continua de onde estava.', { pode_reiniciar: true, causa: 'parada_sem_motivo' });
+  return situacao('parada', `${sessao} está parada`, 'O painel não sabe dizer por quê. Você pode reiniciar, e o agente tenta retomar a conversa.', { pode_reiniciar: true, causa: 'parada_sem_motivo' });
 }
 
 // errored: uma frase fechada por motivo, fiel ao que o runner quis dizer. Reiniciar só é oferecido onde resolve.
@@ -128,6 +128,14 @@ function doErro(e, nome) {
   }
 }
 
+// 401 e 403: o runner está de pé e recusou a chave do painel. Reiniciar o agente não conserta, e interromperia o trabalho dele.
+function recusouAChave(agente) {
+  const nome = agente.nome;
+  const quem = agente.tipo === 'admin' ? 'quem administra o servidor precisa conferir a chave do painel' : 'peça ao Admin para conferir a chave do painel';
+  return situacao('sem_contato', `O painel não conseguiu se autenticar em ${nome}`,
+    `O agente respondeu, mas recusou a chave do painel. Ele pode estar trabalhando normalmente. Para resolver, ${quem}. Reiniciar o agente não adianta.`, { causa: 'chave_recusada' });
+}
+
 function semContato(agente) {
   const nome = agente.nome;
   if (agente.tipo === 'admin') {
@@ -145,6 +153,7 @@ function semContato(agente) {
 function vidaDoAgente(agente, r, agora) {
   const nome = (agente && agente.nome) || 'O agente';
   const agoraMs = typeof agora === 'number' ? agora : Date.now();
+  if (r && !r.ok && (r.status === 401 || r.status === 403)) return recusouAChave(Object.assign({ nome }, agente || {}));
   if (!r || !r.ok || !r.estado || typeof r.estado !== 'object') return semContato(Object.assign({ nome }, agente || {}));
   const e = r.estado;
 
@@ -187,12 +196,13 @@ function vidaDoAgente(agente, r, agora) {
       }
       const codex = /codex/i.test(String((agente && agente.provedor) || ''));
       // Ocioso só por temporizador de boot ou pela tela do terminal, sem nenhum hook: o runner não mediu.
-      // No Codex a prova é um evento do rollout (hookActive) ou o id da conversa já descoberto; sem nenhum dos dois o
-      // temporizador é tudo o que há. Numa sessão nova esse é o estado normal até o primeiro turno, por isso a causa é
-      // própria: a faixa só fala dele quando há mensagem em voo, e o menu não o trata como "sem sinal".
+      // No Codex a prova é um evento do rollout (hookActive), que o runner zera a cada processo novo. O id da conversa
+      // não vale: o runner o herda da sessão anterior antes de abrir o processo. Sem evento o temporizador é tudo o que
+      // há, e esse é o estado normal até o primeiro turno, por isso a causa é própria: a faixa só fala dele quando há
+      // mensagem em voo (a pessoa continua podendo mandar o primeiro pedido), e o menu não o trata como "sem sinal".
       if (/^(runner:boot-timer|pty:)/.test(razao) && e.hookActive !== true) {
         if (!codex && e.hookActive === false) return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas ainda não mandou sinal de que está pronta.', { causa: 'nao_medido' });
-        if (codex && !e.sessionId) return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas o Codex ainda não mostrou sinal de que está pronto.', { causa: 'nao_medido_codex' });
+        if (codex) return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas o Codex ainda não mostrou sinal de que está pronto.', { causa: 'nao_medido_codex' });
       }
       // Fila e recibo pendente não entram aqui: revelariam o que o dono mandou a quem só vê a própria conversa.
       // A faixa decide "recebida" e "na fila" pelas mensagens do próprio navegador.
