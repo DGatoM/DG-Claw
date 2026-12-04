@@ -3693,6 +3693,10 @@ def _rodada(cfg, sem_avisar):
                 if o.get("explorada_ativamente") is True:
                     a = achado_por_id.get(o["id"]) or {"id": o["id"], "key": "", "aliases": o.get("aliases") or []}
                     confirmados = ids_na_kev(ids_para_kev(a, reg_all.get(o["id"])), ctx["kev"])
+                    # o id que saiu da lista da CISA deixa de valer como comunicado: se voltar, pede recado de novo
+                    avisadas = reg_all.get(o["id"], {}).get("exploradas_avisadas")
+                    if avisadas:
+                        reg_all[o["id"]]["exploradas_avisadas"] = [x for x in avisadas if x in confirmados]
                     if confirmados:
                         o["exploradas_ids"] = confirmados
                     else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale

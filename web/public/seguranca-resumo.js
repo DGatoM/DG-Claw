@@ -129,10 +129,10 @@
       if (confirmados) { novo.explorada = true; novo.idsExplorados = confirmados; }
       itens.push(novo);
     }
-    // Falha explorada de verdade e pedido de parada vêm antes, para nunca ficarem fora do corte da lista.
+    // Falha explorada de verdade e depois o pedido de parada vêm antes, para nunca ficarem fora do corte da lista.
     const ordenados = R.ordenaPorGravidade(itens);
-    const urgente = i => i.explorada === true || i.parar === true;
-    return ordenados.filter(urgente).concat(ordenados.filter(i => !urgente(i)));
+    const posto = i => (i.explorada === true ? 0 : i.parar === true ? 1 : 2);
+    return [0, 1, 2].flatMap(n => ordenados.filter(i => posto(i) === n));
   }
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);

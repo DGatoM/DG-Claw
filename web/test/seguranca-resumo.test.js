@@ -489,6 +489,9 @@ test('pedido de parada: vem antes no recorte, tem rotulo proprio e a mudanca de 
   const itens = S.pontosEmRisco({ boletins: cinco.concat([bol({ id: 'GHSA-P', severidade: 'HIGH', acao: 'parar-servico' })]), ronda: null, storage: memoria(), agora: AGORA });
   assert.equal(itens[0].id, 'GHSA-P', 'entra na frente do corte de cinco linhas');
   assert.ok(S.recorta(itens).mostrados.some((i) => i.id === 'GHSA-P'));
+  const paradas = [1, 2, 3, 4, 5].map((n) => bol({ id: 'GHSA-S' + n, severidade: 'CRITICAL', acao: 'parar-servico' }));
+  const comExplorada = S.pontosEmRisco({ boletins: paradas, ronda: ronda(achado({ id: 'CVE-X', severidade: 'HIGH', explorada_ativamente: true })), storage: memoria(), agora: AGORA });
+  assert.equal(comExplorada[0].id, 'CVE-X', 'a explorada motiva o título e nunca fica fora do corte');
   const antes = S.pontosEmRisco({ boletins: [bol({ acao: 'aguardar' })], ronda: null, storage: memoria(), agora: AGORA });
   const ass = S.assinaturaDe(antes, AGORA);
   const depois = S.pontosEmRisco({ boletins: [bol({ acao: 'parar-servico' })], ronda: null, storage: memoria(), agora: AGORA + HORA });
