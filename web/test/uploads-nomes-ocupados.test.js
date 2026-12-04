@@ -24,7 +24,8 @@ test('com os 1000 nomes ocupados dá erro claro com pasta e nome, não Reference
     assert.throws(() => gravaSemSobrescrever(pasta, 'a.txt', Buffer.from('y')), (e) => {
       assert.ok(!(e instanceof ReferenceError));
       assert.match(e.message, /"a\.txt"/);
-      assert.ok(e.message.includes(pasta));
+      assert.ok(e.message.includes(path.basename(pasta)));
+      assert.ok(!e.message.includes(os.tmpdir()), "não expõe o caminho completo");
       assert.match(e.message, /1000 nomes/);
       assert.match(e.message, /Limpe a pasta/);
       return true;

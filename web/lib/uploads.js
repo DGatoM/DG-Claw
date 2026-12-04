@@ -90,7 +90,7 @@ function gravaSemSobrescrever(pasta, nome, dados) {
       if (e.code !== 'EEXIST') throw e;
     }
   }
-  throw new Error(`Não consegui gravar "${nome}" em ${pasta}: os 1000 nomes possíveis (${nome}, ${raiz}-1${ext} até ${raiz}-999${ext}) já estão ocupados. Limpe a pasta e envie de novo.`);
+  throw new Error(`Não consegui gravar "${nome}" na pasta "${path.basename(pasta)}": os 1000 nomes possíveis (${nome}, ${raiz}-1${ext} até ${raiz}-999${ext}) já estão ocupados. Limpe a pasta e envie de novo.`);
 }
 
 module.exports = { lerMultipart, nomeSeguro, nomeNeutro, gravaSemSobrescrever, FLAGS_NOVO };
