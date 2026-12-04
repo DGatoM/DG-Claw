@@ -239,13 +239,17 @@ cada um responde.
    cada um entre aspas, como argumento separado (ou digite os valores à mão, sem colar texto vindo do cliente):
 
    ```bash
+   (
    read -r -p "Nome curto (slug): " slug
    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || { echo "slug inválido"; exit 1; }
    read -r -p "Nome: " nome
    read -r -p "O que o agente faz (papel): " papel
    read -r -p "Como o agente chama a pessoa: " dono
    sudo dgclaw agente criar "$slug" --nome "$nome" --provedor claude --papel "$papel" --dono "$dono"
+   )
    ```
+
+   Os parênteses fazem o `exit` de um nome curto inválido parar só o bloco, sem fechar a sua sessão.
 
    Use `--provedor codex` para quem tem o plano ChatGPT. O agente criado também pode ser pedido ao Admin pelo painel.
    O comando `dgclaw pessoa criar`, que faz agente, login, motor e prova de resposta num passo só, chega na fase 3
