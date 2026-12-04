@@ -20,8 +20,9 @@ function chaveAtividade(a) {
   // Pedidos retidos e digitação parada também: a tela do dono mostra o "Destravar" nos outros aparelhos abertos.
   const retidos = Array.isArray(a.retidos) ? a.retidos.map((x) => `${x.id}:${x.chegou}`).join(',') : '';
   // Motivo e vida (situação, causa, título) também: trocar de "caiu" para "congelou" tem que chegar à tela.
-  // A contagem (proxima_em) fica de fora de propósito: a tela a refaz sozinha, sem um evento por segundo.
-  const v = a.vida && typeof a.vida === 'object' ? [a.vida.situacao, a.vida.causa, a.vida.titulo].join('~') : '';
+  // Os segundos que faltam (proxima_em) ficam de fora de propósito: a tela os refaz sozinha, sem um evento por segundo. Entram a
+  // tentativa e o prazo ABSOLUTO (proxima_em_ms): ficam estáveis entre tiques e mudam quando o runner reagenda.
+  const v = a.vida && typeof a.vida === 'object' ? [a.vida.situacao, a.vida.causa, a.vida.titulo, a.vida.tentativa, a.vida.proxima_em_ms].join('~') : '';
   return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : '', a.motivo || '', v].join('|');
 }
 
@@ -151,7 +152,8 @@ function abrirStream({ req, res, agente, since, fontes, log, tickMs, pulsoMs, pi
   res.on('close', encerra);
   res.on('error', encerra);
 
-  sse(res, 'ola', { agora: Date.now() / 1000, agente: agente.slug, versao_js: fontes.versaoJs() });
+  // `pulso: true` anuncia que este servidor manda o evento pulso: a tela só arma o relógio de 40 s com esse aviso.
+  sse(res, 'ola', { agora: Date.now() / 1000, agente: agente.slug, versao_js: fontes.versaoJs(), pulso: true });
   tique(true);
   return encerra;
 }

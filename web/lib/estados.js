@@ -52,6 +52,15 @@ function estadoBase(agente, r) {
       return { estado: 'sem_sinal', motivo: v.causa, resumo: RESUMO_DA_VIDA[v.causa] || 'está com a sessão parada', erro: null };
     }
   }
+  // Ocioso sem prova de prontidão (a faixa da conversa diz "ainda não confirmei"): o selo concorda e nunca diz "terminou" nem "ocioso".
+  // No Codex de sessão nova isso é o normal até o primeiro turno: segue como ocioso, mas sem virar "terminou".
+  if (['idle', 'completed'].includes(e.status)) {
+    const v = vidaDoAgente(agente, r, Date.now());
+    if (v.situacao === 'nao_confirmada') {
+      if (v.causa === 'nao_medido_codex') return { estado: 'ocioso', motivo: null, resumo: null, erro: null, nao_confirmado: true };
+      return { estado: 'sem_sinal', motivo: v.causa, resumo: 'ainda não confirmou que está pronto', erro: null };
+    }
+  }
   switch (e.status) {
     case 'working':
       return { estado: 'trabalhando', motivo: null, resumo: null, erro: null };
@@ -104,7 +113,7 @@ function criarEstados({ conversa, naoLidas, registro, log }) {
       const nl = lidas[a.slug] || { nao_lidas: null };
       const marcada = nl.marcada_nao_lida === true;
       let estado = base.estado;
-      if (estado === 'ocioso' && ((typeof nl.nao_lidas === 'number' && nl.nao_lidas > 0) || marcada)) estado = 'terminou';
+      if (estado === 'ocioso' && !base.nao_confirmado && ((typeof nl.nao_lidas === 'number' && nl.nao_lidas > 0) || marcada)) estado = 'terminou';
       const item = {
         estado, motivo: base.motivo, resumo: base.resumo,
         nao_lidas: nl.nao_lidas, marcada_nao_lida: marcada,

@@ -23,3 +23,5 @@
 #atividade[data-situacao] .atv-pts i{background:var(--cor-texto-2)}
 #atividade[data-situacao].atv-alerta .atv-pts i{background:var(--cor-aviso)}
 #atividade[data-situacao].atv-erro .atv-pts i{background:var(--cor-perigo)}
+/* Região de leitor de tela da faixa: só a situação, sem a contagem. Fora da vista, dentro da árvore de acessibilidade. */
+#atividade .atv-aviso{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}

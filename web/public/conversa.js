@@ -321,6 +321,9 @@ let atividadeFotoEm = null;    // quando chegou a última foto de atividade (rel
 let ultimoPulsoEm = null;      // quando chegou o último pulso do stream; null = ainda sem nenhum nesta conexão
 let faixaReiniciar = null;     // o botão "Reiniciar o agente" da faixa (ligado junto do bloco de reinício)
 let atvContagemTimer = null;   // repinta a faixa a cada segundo enquanto ela conta os segundos do reinício
+let pulsoSuportado = false;    // o `ola` desta conexão anunciou o evento pulso (servidor antigo não anuncia, e o relógio não arma)
+const atvAvisoEl = atividadeEl && atividadeEl.querySelector('.atv-aviso');
+const acompanhados = [];       // envios aceitos que ainda esperam prova de início, resposta ou falha (o balão pode sumir antes)
 const EA = window.DGEstadoAgente;
 
 function atvAgoraMs() { return Date.now() + atvDeslocaMs; }
@@ -378,13 +381,36 @@ function atvFrase(est) {
            acao: oQue + (longa && d ? ', há ' + d : ''),
            base: oQue, classe: longa ? 'atv-longa' : '', titulo: est.detalhe || '' };
 }
+/* Os envios que a faixa acompanha: os balões do navegador e, para os já entregues, o acompanhamento que sobrevive à troca do
+   balão pela cópia na conversa (a cópia chega antes do agente começar). */
+function pendentesDaFaixa() {
+  const ids = new Set(pendentes.map(p => p.msgId).filter(Boolean));
+  return pendentes.concat(acompanhados.filter(a => !ids.has(a.msgId)));
+}
+/* Prova de início, resposta ou falha: o acompanhamento acaba. O agente trabalhando só vale para a mensagem que NÃO está na fila. */
+function acompanhadosSincroniza() {
+  if (!acompanhados.length) return;
+  const foto = window.atividadeFoto;
+  const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
+  const naFila = new Set(est && Array.isArray(est.na_fila) ? est.na_fila.map(x => x && x.msg).filter(Boolean) : []);
+  const retidos = new Set(est && Array.isArray(est.retidos) ? est.retidos.map(x => x && x.msg).filter(Boolean) : []);
+  for (let i = acompanhados.length - 1; i >= 0; i--) {
+    const a = acompanhados[i];
+    const respondeu = msgs.some(m => !ehDono(m) && m.ep > a.ep);
+    const comecou = !!est && est.estado === 'trabalhando' && atividadeFotoEm !== null && atividadeFotoEm > a.aceitoEm && !naFila.has(a.msgId);
+    if (respondeu || comecou || retidos.has(a.msgId) || Date.now() - a.aceitoEm > 10 * 60000) acompanhados.splice(i, 1);
+  }
+}
 function pintaAtividade() {
   if (!atividadeEl || demoAtividade) return;
   const foto = window.atividadeFoto;
   const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
   // Quem decide o que a faixa diz é o estado-agente.js: sem o stream aberto ou sem pulso a foto está velha e não vira "pronto".
-  const dec = EA.decideFaixa({ est, streamAberto, fotoEm: atividadeFotoEm, ultimoPulsoEm, pendentes, agora: Date.now(), nome: AGENTE.nome });
+  const dec = EA.decideFaixa({ est, streamAberto, jaConectou, fotoEm: atividadeFotoEm, ultimoPulsoEm, pendentes: pendentesDaFaixa(), agora: Date.now(), nome: AGENTE.nome });
   if (faixaReiniciar) faixaReiniciar.atualiza(dec);
+  // Região de leitor de tela: só a situação, e só quando ela muda (os segundos da contagem e os botões ficam fora dela).
+  const anuncio = dec.mostra ? dec.anuncio : '';
+  if (atvAvisoEl && atvAvisoEl.textContent !== anuncio) atvAvisoEl.textContent = anuncio;
   if (atividadeEl.hidden === dec.mostra) {
     // a faixa entra e sai do fluxo e a área de mensagens muda de altura: o
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
@@ -434,6 +460,7 @@ function integraAtividade(d) {
   if (typeof d.agora === 'number') atvDeslocaMs = d.agora * 1000 - Date.now();
   window.atividadeFoto = d;
   atividadeFotoEm = Date.now();
+  acompanhadosSincroniza();
   if (telaOciosa()) estadoOcioso();
   else pintaAtividade();
   lcSincroniza();
@@ -2597,6 +2624,8 @@ function integra(d) {
   msgs.sort((a, b) => a.ep - b.ep);
   limpaPendentes();
   render();
+  acompanhadosSincroniza();
+  pintaAtividade();
   atualizaSeta();
   if (!lista) trataAvisosThread(d.avisos);
   for (const f of ouvintesChegada.slice()) {
@@ -2764,6 +2793,12 @@ function maiorEp() {
   return ep;
 }
 
+/* Perdeu a conexão: a foto de atividade é a de antes e não pode mais sustentar um botão nem um "pronto". A nova conexão manda a primeira. */
+function invalidaFoto() {
+  window.atividadeFoto = null;
+  atividadeFotoEm = null;
+}
+
 function mudouStream() {
   pintaAtividade();
   if (streamAberto) {
@@ -2781,7 +2816,8 @@ function ligaStream() {
   if (religaTimer) { clearTimeout(religaTimer); religaTimer = null; }
   if (fonte) fonte.close();
   streamAberto = false;
-  ultimoPulsoEm = null;
+  ultimoPulsoEm = null; pulsoSuportado = false;
+  invalidaFoto();
   const ep = maiorEp();
   const since = ep ? Math.floor(ep - 120) : 0;
   const es = new EventSource(API + '/stream?since=' + since);
@@ -2811,7 +2847,9 @@ function ligaStream() {
     fn(d);
   });
   ouve('ola', d => {
-    ultimoPulsoEm = Date.now();
+    // Só o servidor que anuncia o pulso arma o relógio de 40 s: um servidor antigo nunca o mandaria, e a conexão boa seria derrubada.
+    pulsoSuportado = !!(d && d.pulso === true);
+    ultimoPulsoEm = pulsoSuportado ? Date.now() : null;
     if (d && d.versao_js) {
       if (versaoVista === null) versaoVista = d.versao_js;
       else if (versaoVista !== d.versao_js) {
@@ -2822,13 +2860,13 @@ function ligaStream() {
       }
     }
   }, true);
-  ouve('pulso', () => { ultimoPulsoEm = Date.now(); pintaAtividade(); }, false);
+  ouve('pulso', () => { if (pulsoSuportado) { ultimoPulsoEm = Date.now(); pintaAtividade(); } }, false);
   ouve('msgs', integra, true);
   ouve('atividade', integraAtividade, false);
   ouve('foco', d => window.DGFoco && window.DGFoco.recebe(d), false);
   es.onerror = () => {
     if (fonte !== es) return;
-    if (streamAberto) { streamAberto = false; mudouStream(); }
+    if (streamAberto) { streamAberto = false; invalidaFoto(); mudouStream(); }
     if (es.readyState !== EventSource.CLOSED) return;   // o navegador religa sozinho
     console.warn('stream: conexão encerrada em ' + API + '/stream, religo em ' +
                  (religaEspera / 1000) + ' s');
@@ -2846,7 +2884,7 @@ function ligaStream() {
    está aberta (rede que caiu sem avisar): religa por conta própria. */
 setInterval(() => {
   if (!fonte || !streamAberto || ultimoPulsoEm === null) return;
-  if (Date.now() - ultimoPulsoEm <= EA.SEM_PULSO_MS) return;
+  if (!pulsoSuportado || Date.now() - ultimoPulsoEm <= EA.SEM_PULSO_MS) return;
   console.warn('stream: sem pulso do servidor há mais de ' + (EA.SEM_PULSO_MS / 1000) + ' s, religo a conexão');
   ligaStream();
 }, 5000);
@@ -4181,6 +4219,7 @@ function comecaTentativa(p) {
   p.estado = 'enviando';
   p.erro = null;
   p.tentouEm = Date.now();
+  p.aceitoEm = null; p.incerta = false; p.comandoCru = false;   // a tentativa nova começa do zero: nada herda do envio anterior
   pintaAtividade();
   return p.tentativa;
 }
@@ -4216,6 +4255,13 @@ function entregue(p, d) {
   p.estado = 'enviada';
   p.erro = null;
   p.ep = d.ep_enviado;
+  // O que a faixa precisa saber do envio: quando foi aceito, se o servidor deu a entrega como incerta e se era comando cru.
+  p.aceitoEm = Date.now();
+  p.incerta = !!(d && d.entrega_incerta === true);
+  p.comandoCru = !!(d && d.comando && d.comando.entregue_como === 'cru');
+  if (p.msgId && !p.comandoCru && !acompanhados.some(a => a.msgId === p.msgId)) {
+    acompanhados.push({ estado: 'enviada', msgId: p.msgId, aceitoEm: p.aceitoEm, criadoEm: p.aceitoEm, ep: p.ep, fila: p.fila || null, incerta: p.incerta, comandoCru: false, texto: '' });
+  }
   limpaPendentes();
   render();
   pintaAtividade();
@@ -5594,8 +5640,12 @@ window.addEventListener('resize', posicionaAlertas);
     const marco = atvAgoraMs() / 1000;
     let vivas = 0, ultimoAgora = null;
     mostra('rodando', textoInicial || 'Reiniciando a sessão de ' + AGENTE.nome + '…');
-    const volta = () => {
-      const v = PURO.avaliaVolta({ marco, ultimoAgora, vivas, foto: window.atividadeFoto, agenteId: AGENTE.id, streamAberto, decorridoMs: Date.now() - ini });
+    // Medição nova a cada rodada, pela consulta de atividade: o stream só publica quando algo muda (um agente que voltou e ficou
+    // ocioso e estável não gera foto) e o pulso prova a conexão, não o agente. Consulta que falha conta como "sem medição".
+    const volta = async () => {
+      let foto = null;
+      try { foto = await api(API + '/atividade', { timeoutMs: 8000 }); } catch (e) { foto = null; }
+      const v = PURO.avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId: AGENTE.id, streamAberto: foto !== null, decorridoMs: Date.now() - ini });
       vivas = v.vivas; ultimoAgora = v.ultimoAgora;
       if (v.acao === 'indeterminado') {
         emCurso = false;
@@ -5631,9 +5681,11 @@ window.addEventListener('resize', posicionaAlertas);
     try {
       await api(URL_REINICIO, { method: 'POST', body: {}, timeoutMs: 40000 });
     } catch (e) {
-      // 504: o pedido pode ter chegado ao runner. Oferecer "Tentar de novo" já reiniciaria duas vezes,
-      // então a faixa mostra o aviso e passa a acompanhar até o agente responder.
+      // 504 ou resposta perdida (sem status HTTP: rede, corte, prazo): o pedido pode ter chegado ao runner. Oferecer
+      // "Tentar de novo" já reiniciaria duas vezes, então a faixa mostra o aviso e passa a acompanhar até o agente responder.
       if (e.status === 504) return acompanha(e.message);
+      if (e.codigo === 'REINICIO_EM_ANDAMENTO') return acompanha(e.message);   // outra aba ou aparelho já pediu
+      if (!e.status) return acompanha('Não sei se o pedido de reinício chegou (' + e.message + '). Acompanho a volta de ' + AGENTE.nome + '.');
       emCurso = false;
       falha(e.message);
       throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura

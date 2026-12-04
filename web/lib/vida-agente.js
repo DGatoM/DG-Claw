@@ -24,25 +24,29 @@ const ERROS_DA_API = {
   max_output_tokens: { causa: 'resposta_longa', detalhe: 'A resposta passou do tamanho máximo que o provedor aceita.' },
 };
 const ERRO_DA_API_OUTRO = { causa: 'erro_api', detalhe: 'O provedor devolveu um erro.' };
-const RX_STOPFAILURE = /^hook:StopFailure(?: com pergunta aberta)? ([a-z_]{1,40})\s*$/;
+// O código é opcional: o Claude pode emitir o StopFailure sem ele, e a falha continua sendo uma falha conhecida.
+const RX_STOPFAILURE = /^hook:StopFailure(?: com pergunta aberta)?(?: ([a-z_]{1,40}))?\s*$/;
 
 const COMANDO_ADMIN = 'systemctl restart dgclaw-admin';
 
 const paraMs = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 
 // Só estes status deixam a vida mandar: com working ou waiting_input o agente voltou e a faixa mostra o trabalho,
-// a pergunta ou a permissão.
+// a pergunta ou a permissão. Única exceção: o congelamento confirmado pelo runner (o processo segue de pé com o status
+// working, e é justamente aí que o botão de reiniciar faz falta).
 const STATUS_COM_VIDA = ['idle', 'completed', 'spawning', 'resumable', 'stopped', 'errored'];
+const congeladoConfirmado = (v) => v.situacao === 'congelado' || (v.situacao === 'desistiu' && v.causa === 'congelado');
 const RX_PTY_SAIU = /^runner:pty-saiu codigo=(-?\d+)(?: sinal=(\d+))?\s*$/;
 const RX_LOGIN_PARADO = (e) => e.status === 'errored' && (e.statusReason === 'runner:login-expirado' || e.statusReason === 'runner:sem-login' || e.motivo === 'login');
 
 /** O estado do runner traz uma vida que vale mostrar? */
 function vidaVale(e) {
-  return !!(e && e.vida && typeof e.vida === 'object' && STATUS_COM_VIDA.includes(e.status) && !RX_LOGIN_PARADO(e));
+  if (!(e && e.vida && typeof e.vida === 'object' && !RX_LOGIN_PARADO(e))) return false;
+  return STATUS_COM_VIDA.includes(e.status) || (e.status === 'working' && congeladoConfirmado(e.vida));
 }
 
 function situacao(sit, titulo, detalhe, extra) {
-  return Object.assign({ situacao: sit, titulo, detalhe: detalhe || null, pode_reiniciar: false, proxima_em: null, causa: null }, extra || {});
+  return Object.assign({ situacao: sit, titulo, detalhe: detalhe || null, pode_reiniciar: false, proxima_em: null, proxima_em_ms: null, tentativa: null, causa: null }, extra || {});
 }
 
 function oQueAconteceu(vida, nome) {
@@ -59,15 +63,17 @@ function oQueAconteceu(vida, nome) {
 
 function daVida(vida, nome, agoraMs) {
   const o = oQueAconteceu(vida, nome);
-  const tent = Number.isInteger(vida.tentativas) && Number.isInteger(vida.maximo) && vida.maximo > 0 ? ` Tentativa ${Math.min(vida.tentativas + 1, vida.maximo)} de ${vida.maximo}.` : '';
+  // `tentativas` já é o ordinal da tentativa agendada (a primeira chega como 1): mostra o que o runner mandou, sem somar.
+  const ordinal = Number.isInteger(vida.tentativas) && Number.isInteger(vida.maximo) && vida.maximo > 0 ? Math.min(Math.max(vida.tentativas, 1), vida.maximo) : null;
+  const tent = ordinal === null ? '' : ` Tentativa ${ordinal} de ${vida.maximo}.`;
   if (vida.situacao === 'esperando') {
     const alvo = paraMs(vida.proximaEm);
     const seg = alvo === null ? null : Math.max(0, Math.ceil((alvo - agoraMs) / 1000));
     // O título não leva os segundos: ele não muda a cada tique (a tela refaz a contagem a partir de proxima_em).
-    return situacao('reiniciando', `${o.sujeito} e vai reiniciar`, o.detalhe + tent, { pode_reiniciar: true, proxima_em: seg, causa: o.causa });
+    return situacao('reiniciando', `${o.sujeito} e vai reiniciar`, o.detalhe + tent, { pode_reiniciar: true, proxima_em: seg, proxima_em_ms: alvo, tentativa: ordinal, causa: o.causa });
   }
   if (vida.situacao === 'reiniciando') {
-    return situacao('reiniciando', `Reiniciando a sessão de ${nome}`, o.detalhe + tent, { causa: o.causa });
+    return situacao('reiniciando', `Reiniciando a sessão de ${nome}`, o.detalhe + tent, { tentativa: ordinal, causa: o.causa });
   }
   if (vida.situacao === 'desistiu') {
     const n = Number.isInteger(vida.tentativas) && vida.tentativas > 0 ? `Tentei reiniciar ${vida.tentativas} ${vida.tentativas === 1 ? 'vez' : 'vezes'} e não deu. ` : '';
@@ -176,13 +182,17 @@ function vidaDoAgente(agente, r, agora) {
       const razao = String(e.statusReason || '');
       const falha = RX_STOPFAILURE.exec(razao);
       if (falha) {
-        const info = ERROS_DA_API[falha[1]] || ERRO_DA_API_OUTRO;
+        const info = (falha[1] && ERROS_DA_API[falha[1]]) || ERRO_DA_API_OUTRO;
         return situacao('nao_respondeu', 'A última mensagem não foi respondida', info.detalhe, { causa: info.causa });
       }
       const codex = /codex/i.test(String((agente && agente.provedor) || ''));
       // Ocioso só por temporizador de boot ou pela tela do terminal, sem nenhum hook: o runner não mediu.
-      if (!codex && e.hookActive === false && /^(runner:boot-timer|pty:)/.test(razao)) {
-        return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas ainda não mandou sinal de que está pronta.', { causa: 'nao_medido' });
+      // No Codex a prova é um evento do rollout (hookActive) ou o id da conversa já descoberto; sem nenhum dos dois o
+      // temporizador é tudo o que há. Numa sessão nova esse é o estado normal até o primeiro turno, por isso a causa é
+      // própria: a faixa só fala dele quando há mensagem em voo, e o menu não o trata como "sem sinal".
+      if (/^(runner:boot-timer|pty:)/.test(razao) && e.hookActive !== true) {
+        if (!codex && e.hookActive === false) return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas ainda não mandou sinal de que está pronta.', { causa: 'nao_medido' });
+        if (codex && !e.sessionId) return situacao('nao_confirmada', `Ainda não confirmei se ${nome} está pronto`, 'A sessão abriu, mas o Codex ainda não mostrou sinal de que está pronto.', { causa: 'nao_medido_codex' });
       }
       // Fila e recibo pendente não entram aqui: revelariam o que o dono mandou a quem só vê a própria conversa.
       // A faixa decide "recebida" e "na fila" pelas mensagens do próprio navegador.

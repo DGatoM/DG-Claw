@@ -21,7 +21,7 @@ test('toda situação devolvida está na lista e o objeto tem sempre os mesmos c
   for (const c of casos) {
     const r = vidaDoAgente(ana, c, AGORA);
     assert.ok(SITUACOES.includes(r.situacao), r.situacao);
-    assert.deepEqual(Object.keys(r).sort(), ['causa', 'detalhe', 'pode_reiniciar', 'proxima_em', 'situacao', 'titulo']);
+    assert.deepEqual(Object.keys(r).sort(), ['causa', 'detalhe', 'pode_reiniciar', 'proxima_em', 'proxima_em_ms', 'situacao', 'tentativa', 'titulo']);
   }
 });
 
@@ -126,7 +126,9 @@ test('queda com tentativa marcada: reinicia em N s, com o botão', () => {
   assert.equal(r.situacao, 'reiniciando');
   assert.equal(r.proxima_em, 13);
   assert.equal(r.titulo, 'A sessão de Ana caiu e vai reiniciar');
-  assert.match(r.detalhe, /Tentativa 2 de 3/);
+  assert.match(r.detalhe, /Tentativa 1 de 3/, 'o ordinal que o runner mandou, sem somar um');
+  assert.equal(r.tentativa, 1);
+  assert.equal(r.proxima_em_ms, AGORA + 12_300);
   assert.equal(r.pode_reiniciar, true);
   assert.equal(r.causa, 'caiu');
 });
@@ -197,7 +199,45 @@ test('(f) ocioso só por boot-timer, sem hook, é "não confirmada" no Claude; c
   assert.equal(v(ana, { status: 'idle', statusReason: 'pty:? for shortcuts (sem hooks)', hookActive: false }).situacao, 'nao_confirmada');
   assert.equal(v(ana, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: true }).situacao, 'ociosa');
   assert.equal(v(ana, { status: 'idle', statusReason: 'hook:Stop', hookActive: true }).situacao, 'ociosa');
-  assert.equal(v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false }).situacao, 'ociosa');
+  // Codex: sem evento do rollout e sem id de conversa só há o temporizador (sessão nova, rollout vazio): causa própria, que a faixa
+  // não anuncia sozinha. Com id da conversa ou com evento, é ociosa e nunca fica presa em "não confirmada".
+  const cx = v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false });
+  assert.equal(cx.situacao, 'nao_confirmada');
+  assert.equal(cx.causa, 'nao_medido_codex');
+  assert.equal(v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false, sessionId: 'abc' }).situacao, 'ociosa');
+  assert.equal(v(codex, { status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: true }).situacao, 'ociosa');
+  assert.equal(v(codex, { status: 'idle', statusReason: 'hook:Stop', hookActive: false }).situacao, 'ociosa');
+});
+
+test('congelamento confirmado manda mesmo com working; outras vidas não vencem o working', () => {
+  const desistiu = v(ana, { status: 'working', vida: { situacao: 'desistiu', causa: 'congelado', tentativas: 3, maximo: 3 } });
+  assert.equal(desistiu.situacao, 'parada');
+  assert.equal(desistiu.pode_reiniciar, true);
+  assert.equal(desistiu.causa, 'congelou');
+  assert.equal(v(ana, { status: 'working', vida: { situacao: 'congelado', causa: 'congelado' } }).situacao, 'parada');
+  assert.equal(v(ana, { status: 'working', vida: { situacao: 'desistiu', causa: 'caiu' } }).situacao, 'trabalhando');
+  assert.equal(v(ana, { status: 'working', vida: { situacao: 'esperando', causa: 'caiu', proximaEm: AGORA + 1000 } }).situacao, 'trabalhando');
+  // a vida limpa pelo runner: volta ao trabalho
+  assert.equal(v(ana, { status: 'working', vida: null }).situacao, 'trabalhando');
+});
+
+test('StopFailure sem código é falha conhecida, com o texto genérico; o conteúdo cru nunca aparece', () => {
+  const r = v(ana, { status: 'idle', statusReason: 'hook:StopFailure', hookActive: true });
+  assert.equal(r.situacao, 'nao_respondeu');
+  assert.equal(r.causa, 'erro_api');
+  assert.equal(v(ana, { status: 'idle', statusReason: 'hook:StopFailure com pergunta aberta', hookActive: true }).situacao, 'nao_respondeu');
+  assert.equal(v(ana, { status: 'idle', statusReason: 'hook:StopFailure ' + 'x'.repeat(80), hookActive: true }).situacao, 'ociosa');
+});
+
+test('selo do menu concorda com a faixa: ocioso sem prova no Claude é sem_sinal; Codex de sessão nova não vira terminou', () => {
+  const { estadoBase } = require('../lib/estados');
+  const claude = estadoBase(ana, ok({ status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false }));
+  assert.equal(claude.estado, 'sem_sinal');
+  assert.equal(claude.motivo, 'nao_medido');
+  const novo = estadoBase(codex, ok({ status: 'idle', statusReason: 'runner:boot-timer 8s', hookActive: false }));
+  assert.equal(novo.estado, 'ocioso');
+  assert.equal(novo.nao_confirmado, true);
+  assert.equal(estadoBase(ana, ok({ status: 'working', vida: { situacao: 'desistiu', causa: 'congelado' } })).estado, 'sem_sinal');
 });
 
 test('(6) fila e recibo pendente não entram na vida (a faixa decide pelas mensagens do próprio navegador)', () => {

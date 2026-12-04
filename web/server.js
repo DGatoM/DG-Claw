@@ -902,6 +902,8 @@ function criarServidor(opcoes) {
       }
       if (acao === 'messages' && m === 'GET') return mensagens(req, res, url, agente, sessao);
       if (acao === 'stream' && m === 'GET') return stream(req, res, url, agente, sessao);
+      // A foto de atividade por consulta (mesma do evento do stream): o acompanhamento do reinício pede medição nova por aqui.
+      if (acao === 'atividade' && m === 'GET') return H.enviaJson(res, 200, { ok: true, agentes: { [agente.slug]: await atividadePara(sessao, agente, await conversa.atividade(agente)) }, agora: Date.now() / 1000 });
       if (acao === 'wait' && m === 'GET') return esperar(req, res, url, agente, sessao);
       if (acao === 'send' && m === 'POST') return enviar(req, res, agente, sessao);
       if (acao === 'permissao' && m === 'POST') {
@@ -943,6 +945,15 @@ function criarServidor(opcoes) {
       }
       if (acao === 'reiniciar' && m === 'POST') {
         const r = await conversa.reiniciar(agente);
+        if (sessao.papel === 'colaborador' && r.status >= 400) {
+          // O motivo do runner pode trazer endereço, caminho ou orientação técnica: o colaborador recebe só uma causa de lista fechada.
+          const FECHADA = {
+            409: r.corpo && r.corpo.codigo === 'REINICIO_EM_ANDAMENTO' ? r.corpo.erro : 'O agente não pôde reiniciar agora. Espere um instante e tente de novo.',
+            429: 'Muitos pedidos seguidos. Espere um instante e tente de novo.',
+            504: 'Não sei se o pedido de reinício chegou ao agente. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.',
+          };
+          return H.enviaJson(res, r.status, { ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' });
+        }
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'parar' && m === 'POST') {
@@ -985,7 +996,7 @@ function criarServidor(opcoes) {
       if (acao === 'upload' && m === 'POST') return upload(req, res, agente, sessao);
       if (acao === 'comandos' && m === 'GET') return H.enviaJson(res, 200, Object.assign({ ok: true, agente: agente.slug }, await comandos.catalogo(agente)));
       if (acao === 'comando' && m === 'POST') return comandoPost(req, res, agente, sessao);
-      return H.erroJson(res, ['messages', 'stream', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
+      return H.erroJson(res, ['messages', 'stream', 'atividade', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
     }
 
     mm = /^\/api\/v1\/media\/([0-9a-f]{16})\/visual$/.exec(p);
@@ -1028,6 +1039,7 @@ function criarServidor(opcoes) {
     if (!ehColab(sessao)) return ativ;
     const copia = Object.assign({}, ativ);
     delete copia.na_fila;   // o colaborador não vê a fila de mensagens do dono
+    delete copia.na_fila_parcial;   // nem o aviso de que a fila do dono passou do limite
     if (copia.vida) copia.vida = paraColaborador(copia.vida);   // sem comando de servidor nem "peça ao Admin"
     delete copia.retidos;   // nem os pedidos retidos, que trazem o texto do dono
     delete copia.digitacao_suspensa;

@@ -820,7 +820,18 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Reinicia a sessão do agente no runner: a MESMA conversa continua, só o processo é refeito.
    * Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
+  // Um reinício por agente de cada vez (vale para todas as abas e aparelhos): o pedido repetido pararia o processo de novo.
+  // Só em memória e com validade de 60 s; uma falha comprovada (o runner não recebeu ou recusou) libera na hora.
+  const REINICIO_VALE_MS = 60000;
+  const reiniciosEmCurso = new Map(); // slug -> quando o pedido foi aceito (ms)
   async function reiniciar(agente) {
+    const desde = reiniciosEmCurso.get(agente.slug);
+    if (desde !== undefined && relogio() - desde < REINICIO_VALE_MS) {
+      const seg = Math.max(1, Math.round((relogio() - desde) / 1000));
+      return erro(409, `Já há um reinício de ${agente.nome} em andamento (pedido há ${seg} s). Espere até um minuto para ele terminar antes de pedir outro.`, { codigo: 'REINICIO_EM_ANDAMENTO' });
+    }
+    reiniciosEmCurso.set(agente.slug, relogio());
+    const livre = (res) => { reiniciosEmCurso.delete(agente.slug); return res; };
     const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);
@@ -828,17 +839,17 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         // Timeout ou conexão derrubada depois do envio: o runner pode ter recebido e estar reiniciando.
         return erro(504, `Não sei se o reinício chegou ao runner de ${agente.nome} (${r.erro}). Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`);
       }
-      return erro(503, `${r.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`);
+      return livre(erro(503, `${r.erro} O reinício não foi pedido. Se o agente está parado, peça ao Admin para conferir o serviço dele.`));
     }
     if (r.status === 404) {
       const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de reinício (POST /api/agents/${agente.agente_id}/reiniciar). Atualize o agente pelo Admin.`;
       log('erro', `Reinício de ${agente.slug}: ${msg}`);
-      return erro(501, msg);
+      return livre(erro(501, msg));
     }
     if (!r.ok) {
       const motivo = motivoDoRunner(agente, r);
       log('erro', `Reinício de ${agente.slug} recusado pelo runner (HTTP ${r.status}): ${motivo}`);
-      return erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`);
+      return livre(erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`));
     }
     const dados = r.corpo || {};
     log('info', `Reinício de ${agente.slug}: pedido pela tela (sessão ${dados.sessao || '?'}, modo ${dados.modo || '?'}).`);

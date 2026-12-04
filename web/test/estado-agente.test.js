@@ -144,17 +144,23 @@ test('ocioso de verdade e sem nada em voo: a faixa fica escondida', () => {
   assert.equal(faixa({ est: ocioso() }).mostra, false);
 });
 
-test('"Não chegou": só a contagem, sem texto da mensagem e sem botão; runner sem o campo não quebra', () => {
-  const um = faixa({ est: ocioso({ retidos: [{ id: 'r1', em: T - 5000, msg: 'm9', chegou: 'incerto', texto: 'conteúdo secreto' }] }) });
-  assert.equal(um.nome, '1 mensagem não chegou');
-  assert.equal(um.reiniciar, false);
-  assert.ok(!/secreto/.test(JSON.stringify(um)));
-  assert.equal(faixa({ est: ocioso({ retidos: 2 }) }).nome, '2 mensagens não chegaram');
+test('"Não chegou" só para falha comprovada; retido incerto e entrega incerta são "sem confirmação de entrega"', () => {
+  const incerto = faixa({ est: ocioso({ retidos: [{ id: 'r1', em: T - 5000, msg: 'm9', chegou: 'incerto', texto: 'conteúdo secreto' }] }) });
+  assert.equal(incerto.nome, '1 mensagem sem confirmação de entrega');
+  assert.equal(incerto.reiniciar, false);
+  assert.ok(!/secreto/.test(JSON.stringify(incerto)));
+  const nao = faixa({ est: ocioso({ retidos: [{ id: 'r1', msg: 'm9', chegou: 'nao' }] }) });
+  assert.equal(nao.nome, '1 mensagem não chegou');
+  assert.equal(faixa({ est: ocioso({ retidos: 2 }) }).nome, '2 mensagens sem confirmação de entrega');
   assert.equal(faixa({ est: ocioso({ retidos: [] }) }).mostra, false);
   assert.equal(faixa({ est: ocioso({ digitacao_suspensa: true }) }).mostra, false, 'o aviso de digitação suspensa é da bolha');
   // o balão que falhou e o retido da mesma mensagem não contam duas vezes
-  const dup = faixa({ est: ocioso({ retidos: [{ id: 'r1', msg: 'm1' }] }), pendentes: [{ estado: 'falhou', msgId: 'm1' }, { estado: 'falhou', msgId: 'm2' }] });
+  const dup = faixa({ est: ocioso({ retidos: [{ id: 'r1', msg: 'm1', chegou: 'nao' }] }), pendentes: [{ estado: 'falhou', msgId: 'm1' }, { estado: 'falhou', msgId: 'm2' }] });
   assert.equal(dup.nome, '2 mensagens não chegaram');
+  // /send com entrega_incerta: não é "recebida" nem "não chegou"
+  const via = faixa({ est: ocioso(), pendentes: [enviada({ incerta: true })] });
+  assert.equal(via.nome, '1 mensagem sem confirmação de entrega');
+  assert.equal(via.situacao, 'sem_confirmacao');
 });
 
 test('a conexão vence tudo: com a queda na foto e sem pulso, o aviso é de conexão', () => {
@@ -162,16 +168,55 @@ test('a conexão vence tudo: com a queda na foto e sem pulso, o aviso é de cone
   assert.equal(faixa({ est, fotoEm: T - 60_000, ultimoPulsoEm: T - 60_000 }).nome, 'Sem conexão com o painel, reconectando');
 });
 
-test('(4) comando cru (sem id ou começando por "/") não vira "não começou" nem pede reinício', () => {
+test('(4) comando cru vem do servidor (entregue_como): sem id ou marcado cru não vira "não começou"; texto com "/" entregue como envelope é mensagem', () => {
   const velho = T - 120_000;
-  for (const p of [enviada({ criadoEm: velho, msgId: null, texto: '/context' }), enviada({ criadoEm: velho, texto: '/compact' }), enviada({ criadoEm: velho, texto: '  /clear' })]) {
+  for (const p of [enviada({ criadoEm: velho, msgId: null, texto: '/context' }), enviada({ criadoEm: velho, comandoCru: true })]) {
     const f = faixa({ est: ocioso(), pendentes: [p] });
     assert.equal(f.mostra, false, JSON.stringify(p));
     assert.equal(f.reiniciar, false);
   }
-  // o comando não esconde a mensagem de verdade que veio junto
+  const envelope = faixa({ est: ocioso(), pendentes: [enviada({ criadoEm: velho, texto: '//texto com barra' })] });
+  assert.equal(envelope.reiniciar, true, 'um texto que só começa por barra mas tem id e não é cru é mensagem');
   const junto = faixa({ est: ocioso(), pendentes: [enviada({ criadoEm: velho, msgId: null, texto: '/context' }), enviada({ criadoEm: velho })] });
   assert.equal(junto.reiniciar, true);
+});
+
+test('os 60 s contam do aceite da tentativa corrente, e a falha local aparece mesmo sem foto', () => {
+  const reenvio = faixa({ est: ocioso(), pendentes: [enviada({ criadoEm: T - 600_000, aceitoEm: T - 1000 })] });
+  assert.equal(reenvio.nome, 'Recebida, Ana vai começar');
+  assert.equal(reenvio.reiniciar, false);
+  const semFoto = faixa({ est: null, pendentes: [{ estado: 'falhou', msgId: null, criadoEm: T - 1000 }] });
+  assert.equal(semFoto.mostra, true);
+  assert.equal(semFoto.nome, '1 mensagem não chegou');
+});
+
+test('pedido na fila atrás de outro: "Na fila" antes de "trabalhando"; com a digitação suspensa, "parada até destravar"', () => {
+  const trab = { estado: 'trabalhando', acao: 'Bash', alerta: null, vida: { situacao: 'trabalhando' } };
+  const naFila = faixa({ est: { ...trab, na_fila: [{ msg: 'm1', em: T }] }, pendentes: [enviada()] });
+  assert.equal(naFila.nome, 'Na fila');
+  assert.equal(naFila.padrao, false);
+  const parada = faixa({ est: { ...trab, na_fila: [{ msg: 'm1', em: T }], digitacao_suspensa: true }, pendentes: [enviada()] });
+  assert.equal(parada.nome, 'Na fila, parada até destravar');
+  // o pedido que não está na fila é o do turno corrente: faixa de trabalho
+  assert.equal(faixa({ est: trab, pendentes: [enviada()] }).padrao, true);
+  const ociosaParada = faixa({ est: ocioso({ digitacao_suspensa: true }), pendentes: [enviada()] });
+  assert.equal(ociosaParada.nome, 'Parada até destravar');
+});
+
+test('servidor antigo (sem pulso anunciado): ultimoPulsoEm nulo nunca vira "sem conexão"; foto invalidada com conexão já feita mostra a queda', () => {
+  const est = { estado: 'trabalhando', acao: 'Bash', alerta: null };
+  assert.equal(faixa({ est, fotoEm: T - 300_000, ultimoPulsoEm: null }).padrao, true);
+  const queda = decideFaixa({ est: null, streamAberto: false, jaConectou: true, fotoEm: null, ultimoPulsoEm: null, pendentes: [], agora: T, nome: NOME });
+  assert.equal(queda.situacao, 'sem_conexao');
+  assert.equal(decideFaixa({ est: null, streamAberto: true, jaConectou: true, fotoEm: null, ultimoPulsoEm: null, pendentes: [], agora: T, nome: NOME }).mostra, false);
+});
+
+test('o texto da região de leitor de tela não leva os segundos da contagem', () => {
+  const est = { estado: 'sem_sinal', vida: { situacao: 'reiniciando', titulo: 'A sessão de Ana caiu e vai reiniciar', detalhe: 'x', pode_reiniciar: true, proxima_em: 20 } };
+  const f = faixa({ est, fotoEm: T - 5000, ultimoPulsoEm: T - 5000 });
+  assert.match(f.nome, / em 15 s$/);
+  assert.equal(f.anuncio, 'A sessão de Ana caiu e vai reiniciar');
+  assert.equal(faixa({ est: { estado: 'trabalhando', vida: { situacao: 'trabalhando' } } }).anuncio, '');
 });
 
 test('(5) depois de enviar sempre há estado: sem foto ou sem stream é "Conferindo", nunca escondida', () => {
