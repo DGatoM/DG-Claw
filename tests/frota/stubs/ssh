@@ -3,7 +3,7 @@
 # padrao em $STUB_LOG.roteiros. A resposta vem de arquivos em $STUB_ESTADO, por destino e tipo de roteiro:
 #   <destino>.rc            codigo de saida do ssh inteiro (ex.: 255 = nao conectou); sem saida
 #   <destino>.<tipo>.out    o que o "servidor" imprime;  <destino>.<tipo>.rc  o codigo
-# tipo = estado | vsp (verificar sem prova) | vcp (verificar com prova) | simular | atualizar
+# tipo = estado | vsl (verificar --so-ler) | vsp (verificar sem prova) | vcp (verificar com prova) | simular | atualizar
 est="${STUB_ESTADO:?}"
 log="${STUB_LOG:?}"
 { printf 'ssh'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >>"$log"
@@ -16,6 +16,7 @@ if [ -f "$est/$dest.rc" ]; then echo "ssh: connect to host $dest port 22: Connec
 case "$script" in
     *estado.json*) t=estado ;;
     *"atualizar --simular"*) t=simular ;;
+    *"implantacao verificar --json --so-ler"*) t=vsl ;;
     *"implantacao verificar --json --sem-prova"*) t=vsp ;;
     *"implantacao verificar --json"*) t=vcp ;;
     *"dgclaw atualizar"*) t=atualizar ;;
@@ -25,8 +26,8 @@ printf '%s %s | %s\n' "$dest" "$t" "$cmd" >>"$log.roteiros"
 if [ -f "$est/$dest.$t.out" ]; then cat "$est/$dest.$t.out"; else
     zero="$(printf 'a%.0s' $(seq 1 40))"
     case "$t" in
-        estado) printf 'versao=1.2.3\ncommit=%s\nbranch=main\nestado={"disponivel":true,"commits_a_frente":3,"personalizacoes_locais":0,"motivo":null}\n' "$zero" ;;
-        vsp|vcp) printf '{"ok":true,"versao":"1.2.3","commit":"%s","itens":[{"id":"versao","estado":"ok","motivo":"DG Claw 1.2.3","o_que_fazer":""}]}\n' "$zero" ;;
+        estado) printf 'versao=1.2.3\ncommit=%s\nbranch=main\nagora=%s\nestado={"disponivel":true,"commits_a_frente":3,"personalizacoes_locais":0,"motivo":null,"erro":null,"verificado_em":"%s"}\n' "$zero" "$(date -u +%s)" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" ;;
+        vsl|vsp|vcp) printf '{"ok":true,"versao":"1.2.3","commit":"%s","itens":[{"id":"versao","estado":"ok","motivo":"DG Claw 1.2.3","o_que_fazer":""}]}\n' "$zero" ;;
         simular) printf 'SIMULACAO: nada sera mudado.\nSimulacao terminada: nada foi mudado.\n' ;;
         atualizar) printf 'Atualizacao concluida.\n' ;;
     esac

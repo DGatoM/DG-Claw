@@ -5,4 +5,6 @@ est="${STUB_ESTADO:?}"
 { printf 'curl'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >>"${STUB_LOG:?}.curl"
 case " $* " in *" @- "*) cat >>"$STUB_LOG.curl-stdin" ;; *) : ;; esac
 if [ -f "$est/curl-rc" ]; then echo "curl: (22) The requested URL returned error: 401 Bearer dgc_vazou" >&2; exit "$(cat "$est/curl-rc")"; fi
-printf '{"ok":true,"schema":1,"resumo":{"estado":"saudavel","frase":"Tudo de pe."}}\n'
+if [ -f "$est/curl-lixo" ]; then head -c 300000 /dev/zero | tr '\0' 'x'; exit 0; fi
+# O resumo real do painel: estado ok|atencao|quebrado e contagens. A "frase" reflete o cabecalho de proposito (um servidor hostil).
+printf '{"ok":true,"schema":1,"resumo":{"estado":"ok","frase":"Tudo de pe. %s","contagem":{"ok":5,"atencao":0,"quebrado":0,"nao_medido":1}}}\n' "$(tr -d '\n' <"$STUB_LOG.curl-stdin" 2>/dev/null)"
