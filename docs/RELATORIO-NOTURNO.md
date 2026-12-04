@@ -14,9 +14,13 @@ mesma hora, sem ser guardado. Quem quiser o nome do agente também escondido lig
 `agente-1`, `agente-2`, com a correspondência guardada só no servidor (`/var/lib/dgclaw/relatorio-noturno/anonimos.json`, modo
 600). Um slug com caractere fora de `a-z 0-9 _ -` também é trocado por `agente-N`.
 
-Tudo o que vem da casa do agente é tratado como não confiável, porque o próprio agente escreve ali: atalho (symlink) não é
-seguido, arquivo com mais de um nome no disco é recusado, o caminho real precisa ficar dentro da casa do agente, cada
-arquivo é lido só pelo final (até 16 MiB), linha com mais de 1 MiB é pulada, e JSON quebrado vira contagem, nunca erro.
+Tudo o que vem da casa do agente é tratado como não confiável, porque o próprio agente escreve ali. O caminho das sessões de
+um agente de trabalho é montado só a partir de `home_host` (o campo `transcripts_dir` do registro não é usado), e cada pasta
+do caminho é aberta sem seguir atalho: se qualquer uma for atalho (symlink), o agente é pulado e aparece como `sem_medida`
+com o motivo `leitura_negada`. Dentro das sessões, atalho também não é seguido, arquivo com mais de um nome no disco é
+recusado e o caminho real precisa ficar dentro da casa do agente. Cada arquivo é lido só pelo final (até 16 MiB), cada agente
+tem um teto de 96 MiB lidos (conta o que saiu do disco, inclusive a linha cortada que foi descartada), linha com mais de
+1 MiB é pulada, e JSON quebrado vira contagem, nunca erro.
 
 ## Como ligar
 
@@ -30,21 +34,30 @@ sudo dgclaw relatorio-noturno desligar
 
 A configuração fica em `/etc/dgclaw/relatorio-noturno.conf` (modo 600, `CHAVE=valor`, lido como texto e nunca executado).
 O instalador cria o arquivo só se ele não existir. Atualizar o DG Claw não religa nem desliga o envio, não troca o horário e
-não reescreve o arquivo. O `configurar` troca só as chaves que você mandou e mantém as demais linhas, na ordem.
+não reescreve o arquivo. O `configurar` troca só as chaves que você mandou e mantém as demais linhas, na ordem. Ele trabalha
+com uma trava (`relatorio-noturno.conf.lock`, ao lado do arquivo), então dois `configurar` ao mesmo tempo não perdem nenhuma
+mudança. Duas linhas com a mesma chave, ou um arquivo maior que 64 KiB, são recusados com a explicação do que arrumar (a
+mensagem diz a chave e as linhas, nunca os valores) e o arquivo não é tocado.
 
 | Chave | Para que serve |
 | --- | --- |
 | `APELIDO_SERVIDOR` | Nome do servidor no relatório (até 60 caracteres: letras, números, espaço, ponto, hífen, sublinhado). Não ponha nome de pessoa. |
-| `DESTINO_URL` | Endereço que recebe o JSON por POST. Só `https://`. |
+| `DESTINO_URL` | Endereço que recebe o JSON por POST. Só `https://`, sem usuário nem senha dentro do endereço. O envio não segue redirecionamento: resposta 301, 302, 303 ou 307 conta como falha, então ponha o endereço final. |
 | `DESTINO_TOKEN` | Mandado no cabeçalho `Authorization: Bearer <token>`. |
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHATS` | Opcionais: mandam o texto curto (abaixo) para o Telegram da equipe. |
-| `ANONIMIZAR_AGENTES` | `1` troca os nomes dos agentes por `agente-N`. |
+| `ANONIMIZAR_AGENTES` | `1` troca os nomes dos agentes por `agente-N`; `0` mostra os nomes. Qualquer outro valor (por exemplo `true`) é recusado: o `ligar` e todo envio param até você corrigir, para os nomes reais nunca saírem por engano. |
 | `HORA` | Horário do envio, `HH:MM` (padrão `02:30`, com atraso aleatório de até 15 minutos). |
 
 Os tokens nunca vão em argumento de comando nem para o log: o `configurar` recebe os valores pela entrada padrão (ou pelo
 `--perguntar`, sem eco) e o envio põe o token no cabeçalho dentro do próprio processo. Se o envio falhar, o comando sai com
 código 1, diz o motivo e o que fazer, registra uma linha em `/var/log/dgclaw/relatorio-noturno.log` (sem segredo) e guarda o
-resultado em `/var/lib/dgclaw/relatorio-noturno/ultimo.json`.
+resultado em `/var/lib/dgclaw/relatorio-noturno/ultimo.json`. A mensagem de falha é sempre escrita pelo próprio relatório: nada
+do que o servidor de destino respondeu e nenhum pedaço do endereço configurado entra nela. Uma falha no destino não impede o
+envio ao Telegram, e com vários chats do Telegram em que só alguns recebem, o resultado fica registrado como entrega parcial,
+dizendo a posição do chat que falhou (1 é o primeiro de `TELEGRAM_CHATS`), nunca o id nem o token.
+
+Opção que o comando não conhece (um erro de digitação como `--ensiao`) é recusada com código 2 antes de ler ou enviar qualquer
+coisa, para uma prévia nunca virar envio de verdade.
 
 Para testar sem esperar a noite, com outra janela: `sudo dgclaw relatorio-noturno rodar --ensaio --json`. O motor também
 aceita `--horas N`, `--desde <ISO>` e `--agora <ISO>` quando chamado direto (`python3 -I scripts/relatorio-noturno/relatorio.py rodar ...`).
@@ -53,8 +66,9 @@ aceita `--horas N`, `--desde <ISO>` e `--agora <ISO>` quando chamado direto (`py
 
 A janela é das últimas 24 horas. Cada número é por agente, e o agente é lido nos dois motores: o Claude em
 `<casa>/.claude/projects/**/*.jsonl` (no Admin, `transcripts_dir`) e o Codex em `<casa>/.codex/sessions/**/rollout-*.jsonl`
-e `<casa>/.plataforma/codex-api/<id>/sessions` (no Admin, `codex_home_host`). Os arquivos de subagente do Claude ficam de
-fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed` e `response_item`) conta uma vez só.
+e `<casa>/.plataforma/codex-api/<id>/sessions`. No Admin, o Codex fica em `<codex_home_host>/sessions`, uma pasta que o root
+divide com outras sessões dele, então só contam os rollouts cujo diretório de trabalho (`cwd`, na primeira linha do arquivo)
+é o do Admin. Os arquivos de subagente do Claude ficam de fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed` e `response_item`) conta uma vez só.
 
 | Campo | Como é calculado |
 | --- | --- |
@@ -62,7 +76,7 @@ fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed
 | `respostas_do_agente` | Mensagens de texto do agente na janela. |
 | `sessoes_ativas` | Sessões com alguma atividade na janela. |
 | `ultima_atividade` | Horário do último registro na janela (ISO, UTC), ou `null` se não houve. |
-| `sem_resposta` | Mensagens da pessoa sem nenhuma resposta do agente em até 10 minutos. Só entram as que já passaram 10 minutos do fim da janela. |
+| `sem_resposta` | Mensagens da pessoa sem nenhuma resposta do agente, **na mesma sessão**, em até 10 minutos. Só entram as que já passaram 10 minutos do fim da janela. |
 | `erros` | Contagem por categoria fechada: `login`, `limite`, `recusa`, `sobrecarga`, `sessao_caida`, `erro_api`, `ferramenta_falhou`. Registros do mesmo erro em menos de 20 segundos contam como um. |
 | `promessas_sem_entrega` | Respostas do agente com uma expressão de promessa da lista fechada ("estou fazendo", "já estou", "vou fazer", "em andamento", "já volto", "te aviso quando", "aguarde", "um momento" e equivalentes em inglês) e depois **nenhuma** resposta nem uso de ferramenta do agente por 30 minutos na mesma sessão. Promessa feita há menos de 30 minutos do fim da janela não é julgada. |
 | `sinais_de_frustracao` | Mensagens da pessoa que batem numa lista fechada ("não funciona", "não funcionou", "de novo", "já pedi", "já falei", "travou", "cadê", "não respondeu", "???", "pare", "esquece", "que demora", palavrões comuns, e equivalentes em inglês), mais a mesma mensagem (normalizada, sem acento nem pontuação) repetida pela pessoa em até 15 minutos. Cada mensagem conta uma vez. |
@@ -72,8 +86,12 @@ fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed
 | `leitura` | `arquivos_lidos`, `arquivos_parciais` (cortados pelo limite de tamanho), `atalhos_ignorados`, `linhas_ilegiveis`. |
 
 Os erros vêm de assinaturas do transcript (erro de API sintético do Claude, recusa do filtro de segurança, `event_msg` de erro
-do Codex) e do log do runner do agente (`<casa>/.dgclaw/logs/runner.log`; no Admin, `/var/log/dgclaw/admin-runner.log`), onde
-`sessao_caida` aparece quando o terminal do agente encerra e `login` quando o runner registra login expirado. As expressões
+do Codex e o erro com que o Codex fecha um turno, `task_complete.error`, lido pela categoria que ele traz, como
+`usage_limit_exceeded`; a mesma falha gravada nos dois lugares conta uma vez) e do log do runner do agente
+(`<casa>/.dgclaw/logs/runner.log`; no Admin, `/var/log/dgclaw/admin-runner.log`). Lá, `login` aparece quando o runner registra
+login expirado e `sessao_caida` quando o terminal do agente sai sem ter sido pedido: o runner grava `PTY saiu (código N)` e
+não grava o motivo, então o relatório conta como queda o código diferente de zero e deixa de fora o código 0 e a parada
+pedida (sinal 1 ou 15). As expressões
 das listas fechadas ficam em `scripts/relatorio-noturno/relatorio.py` (`PROMESSAS`, `FRUSTRACAO`); frase fora da lista não é
 medida, então os números são um piso, nunca o total.
 
@@ -86,7 +104,7 @@ medida, então os números são um piso, nunca o total.
   se recuperou.
 - **ok**: nada disso.
 - **sem_medida**: não deu para ler o agente. Os números vêm como `null` (nunca `0`) e o `motivo_sem_medida` diz por quê:
-  `sem_registro_da_casa`, `sem_pasta_de_sessoes`, `leitura_negada` (a pasta é atalho para fora da casa) ou
+  `sem_registro_da_casa`, `sem_pasta_de_sessoes`, `leitura_negada` (alguma pasta do caminho até as sessões é atalho) ou
   `formato_ilegivel` (os arquivos existem, mas nenhuma linha é JSON válido).
 
 ## Formato do JSON

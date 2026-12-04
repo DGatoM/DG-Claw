@@ -11,7 +11,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 suporte um relatório só com números do uso de todos os agentes: quem travou, quantas mensagens ficaram sem resposta, quantos
 sinais de frustração apareceram e quais pedidos ficaram parados. Nunca sai um trecho de conversa, nome de arquivo, comando,
 e-mail, telefone ou CPF, e dá para trocar o nome dos agentes por `agente-1`, `agente-2`. **Vem desligado**: nada é enviado
-até você configurar o destino e ligar. O guia está em `docs/RELATORIO-NOTURNO.md`.
+até você configurar o destino e ligar. O envio não segue redirecionamento, e uma opção de anonimização escrita errada (por
+exemplo `true`) faz o relatório recusar o envio em vez de mandar os nomes reais. O guia está em `docs/RELATORIO-NOTURNO.md`.
 
 ### Como atualizar (relatório noturno)
 

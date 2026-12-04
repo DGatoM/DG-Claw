@@ -2393,7 +2393,7 @@ FIM
 FIM
     fi
     executar systemctl daemon-reload
-    info "relatorio noturno instalado e DESLIGADO. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
+    info "relatorio noturno: as unidades foram instaladas e a sua escolha anterior (ligado ou desligado) foi preservada; numa instalacao nova ele comeca desligado. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
 }
 
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------

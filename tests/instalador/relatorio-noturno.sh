@@ -38,6 +38,8 @@ caso_relatorio_noturno_atualizar_nao_toca_no_conf_nem_no_horario() {
     afirma "a atualizacao (instalador de novo) termina" instalacao_basica
     afirma "e o .conf segue identico" cmp -s "$TMP/conf.antes" "$RAIZ/etc/dgclaw/relatorio-noturno.conf"
     nega "o instalador nunca liga nem desliga o timer" tem "$STUB_LOG" "relatorio-noturno.timer"
+    nega "a atualizacao nao diz que o relatorio esta DESLIGADO" tem "$SAIDA" "instalado e DESLIGADO"
+    afirma "diz que a escolha anterior foi preservada" tem "$SAIDA" "escolha anterior"
     limpar_cenario
 }
 

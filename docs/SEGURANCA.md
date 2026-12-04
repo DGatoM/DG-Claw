@@ -188,7 +188,8 @@ atende outra pessoa usa a credencial dela.
 O relatório noturno (`dgclaw relatorio-noturno`, desligado por padrão, [RELATORIO-NOTURNO.md](RELATORIO-NOTURNO.md)) só envia
 números de uso, nomes de agente (ou `agente-N`, se anonimizado) e categorias de lista fechada, ao endereço https que a pessoa
 configurou. Nenhum trecho de conversa, nome de arquivo, comando, endereço, e-mail, telefone nem CPF. O token do destino fica
-em `/etc/dgclaw/relatorio-noturno.conf` (modo 600) e vai só no cabeçalho `Authorization`.
+em `/etc/dgclaw/relatorio-noturno.conf` (modo 600) e vai só no cabeçalho `Authorization`. O envio não segue redirecionamento
+(o token não pode ir para outro endereço), e o relatório recusa enviar enquanto `ANONIMIZAR_AGENTES` estiver com valor inválido.
 
 ## Segredos fora do lugar
 
