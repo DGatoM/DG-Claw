@@ -50,6 +50,8 @@ const NOME_PERMITIDO = [
   // ID da instância da Z-API (conexão de WhatsApp). Nome exato, nunca o sufixo `_INSTANCE`: o sufixo
   // liberaria variáveis que mudam o alvo de ferramentas, como `CLOUDSDK_SPANNER_INSTANCE` no gcloud.
   /^ZAPI_INSTANCE$/,
+  // Qual Z-API o agente usa (`classica` ou `omni`). Nome exato; nao e segredo, mas o `enviar-zapi.mjs` le do mesmo cofre.
+  /^ZAPI_PROVEDOR$/,
 ];
 
 /**
