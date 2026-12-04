@@ -53,11 +53,21 @@ aviso() { printf '   %saviso%s  %s\n' "$_C_AV" "$_C_0" "$1" >&2; }
 # falha "<o que falhou, com que entrada>" "<o que fazer>"
 # Sai com 1. As duas metades sao obrigatorias: um erro sem o "o que fazer" deixa
 # a pessoa (ou o Claude dela) sem saida, e a saida vira adivinhar.
-falha() {
+falha() { falha_codigo 1 "$@"; }
+
+# falha_codigo <codigo> "<o que falhou>" "<o que fazer>": a mesma mensagem da falha, mas sai com um codigo proprio.
+# Quem chama o comando por programa (a frota) separa pelo codigo as paradas esperadas dos erros. Os codigos do
+# `dgclaw atualizar` estao em ATU_SAIDA_FALTA_OK e ATU_SAIDA_CONFLITO (documentados em docs/ATUALIZAR.md).
+falha_codigo() {
+    local codigo="$1"; shift
     printf '\n%sNao deu certo:%s %s\n' "$_C_ER" "$_C_0" "$1" >&2
     printf 'O que fazer: %s\n' "${2:-veja a mensagem acima.}" >&2
-    exit 1
+    exit "$codigo"
 }
+# shellcheck disable=SC2034 # usados em lib/atualizar.sh e lib/personalizacoes.sh
+ATU_SAIDA_FALTA_OK=20     # falta o parecer sobre a versao de destino ou o ok do dono (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_CONFLITO=21     # uma personalizacao cruza com a versao nova (parou antes do backup)
 
 # podman_em_escopo <slug> <argumentos do podman...>
 # Roda o podman (create/start de container de agente) num escopo systemd proprio. Sem isso o

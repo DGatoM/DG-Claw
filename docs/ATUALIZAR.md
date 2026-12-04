@@ -359,6 +359,19 @@ dele. O passo a passo com o dono (confirmar cada mudança, reaplicar na branch d
 registrar, testar e rodar `sudo dgclaw personalizacoes concluir`) está no capítulo "Quem já tinha o DG
 Claw antes desta versão" do `PERSONALIZAR.md`.
 
+## Códigos de saída do `dgclaw atualizar`
+
+Quem chama o comando por programa (como a frota, `scripts/frota/dgclaw-frota`) distingue as paradas esperadas dos erros pelo código de saída:
+
+| Código | Quando |
+| --- | --- |
+| `0` | a atualização terminou sem erro (ou a simulação terminou) |
+| `20` | falta o parecer sobre a versão de destino ou o ok do dono; nada foi mudado (parou antes do backup) |
+| `21` | uma personalização sua cruza com a versão nova e não é reaplicada sozinha; nada foi mudado (parou antes do backup) |
+| `1` | qualquer outro erro: o `git fetch` falhou, a atualização parou no meio, o resumo ficou incompleto |
+
+Os dois códigos `20` e `21` existem só para esses dois casos. Todo o resto continua saindo com `1`.
+
 ## Atualização INCOMPLETA (algum agente não foi recriado)
 
 Se **qualquer** agente falhar ao recriar, ou não responder no fim, o resumo diz

@@ -186,7 +186,7 @@ ${lista%$'\n'}
         info "O que fazer: $oque_fazer Nada foi mudado."
         return 0
     fi
-    falha "$msg_cruza" "nada foi mudado (parei antes do backup). Se o dono disser sim: $oque_fazer"
+    falha_codigo "$ATU_SAIDA_CONFLITO" "$msg_cruza" "nada foi mudado (parei antes do backup). Se o dono disser sim: $oque_fazer"
 }
 
 # _pers_ensaio_rebase <destino>: ensaia `git rebase <destino>` numa worktree descartavel (o clone, a
@@ -602,7 +602,7 @@ _om_exigir_ok() {
         info "Antes dele, a analise: com o relatorio lido e cruzado com o que este DG Claw usa, grave o parecer: sudo dgclaw atualizar --parecer segura|arriscada --motivo \"<texto curto>\". Parecer arriscada bloqueia a instalacao."
         return 0
     fi
-    falha "$motivo e eu ainda nao tenho o ok do dono.${arq:+ O relatorio esta em $arq.}" \
+    falha_codigo "$ATU_SAIDA_FALTA_OK" "$motivo e eu ainda nao tenho o ok do dono.${arq:+ O relatorio esta em $arq.}" \
           "mostre ${arq:+o relatorio }ao dono em linguagem simples (diga se a atualizacao e segura para os arquivos, os dados, as rotinas e as personalizacoes dele e se vale a pena), grave o parecer (sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo \"<texto curto>\"), espere o ok e rode: sudo dgclaw atualizar --ok-do-dono --segundo-plano. Nada foi mudado (parei antes do backup)."
 }
 
