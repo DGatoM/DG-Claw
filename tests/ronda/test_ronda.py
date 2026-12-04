@@ -3286,6 +3286,7 @@ class BoasVindas(Base):
         self.ronda("executar", "--sem-avisar")
         original = self.achado("UBUNTU-CVE-2026-98432")["como_corrigir"]
         self.assertNotIn("criminosos", original)
+        antes = {k: self.achado("UBUNTU-CVE-2026-98432")[k] for k in ("estado", "nivel")}
         del S["osv_paginas"][f"{ECO}|linux|6.8.0-147.153"]   # o achado só volta do estado anterior
         S["fora"].add("hn")
         for _ in range(2):   # retirada e reinclusão repetidas: o original sempre volta
@@ -3296,6 +3297,7 @@ class BoasVindas(Base):
             self.ronda("executar", "--sem-avisar")
             a = self.achado("UBUNTU-CVE-2026-98432")
             self.assertEqual(a["como_corrigir"], original)
+            self.assertEqual({k: a[k] for k in antes}, antes, "o estado e o nível voltam junto com o texto")
             self.assertFalse(a.get("explorada_ativamente"))
 
     def test_recado_cita_a_cve_recem_confirmada_e_o_resumo_mostra_exploradas_ids(self):

@@ -270,6 +270,7 @@ function criarRondaPainel(opcoes) {
     // vigia e com a próxima rodada dentro do prazo (o vigia espera 30 min além do horário).
     const prox = Date.parse(l.ronda.proxima_em);
     const rodadaValida = !Number.isNaN(prox) && prox + 30 * 60 * 1000 > relogio() && !l.ronda.parcial && !l.ronda.vigia_alerta
+      && l.ronda.fontes_fora.length === 0
       && l.ronda.fontes.some((f) => f.nome === 'CISA KEV' && f.ok);
     return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda, rodada_valida: rodadaValida, boas_vindas_ate: boasVindas });
   }

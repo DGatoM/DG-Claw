@@ -497,6 +497,8 @@ test('GET /ronda: rodada_valida é decidida pelo servidor (CISA ok, completa, se
     assert.equal(await le(), false, 'CISA fora');
     gravaRonda(w, ronda([], { fontes: cisaOk, proxima_em: prox(60), parcial: true }));
     assert.equal(await le(), false, 'parcial');
+    gravaRonda(w, ronda([], { fontes: cisaOk.concat([{ nome: 'OSV.dev', ok: false, motivo: 'x' }]), proxima_em: prox(60) }));
+    assert.equal(await le(), false, 'outra fonte fora');
   } finally { await w.fechar(); }
 });
 

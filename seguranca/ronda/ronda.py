@@ -2344,8 +2344,8 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
             return o
         return ultimo
     o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
-    # o texto de antes da promoção fica guardado: se a CISA retirar a falha, ele volta
-    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o, como_corrigir_antes_da_kev=ultimo.get("como_corrigir"))
+    # o estado, o nível e o texto de antes da promoção ficam guardados: se a CISA retirar a falha, eles voltam
+    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o, antes_da_kev={k: ultimo.get(k) for k in ("estado", "nivel", "como_corrigir")})
     return o
 
 
@@ -3702,9 +3702,14 @@ def _rodada(cfg, sem_avisar):
                     else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale
                         o.pop("exploradas_ids", None)
                         o["explorada_ativamente"] = False
-                        original = reg_all.get(o["id"], {}).pop("como_corrigir_antes_da_kev", None)
-                        if "criminosos" in (o.get("como_corrigir") or ""):   # o texto de emergência da promoção vence junto
-                            o["como_corrigir"] = original if isinstance(original, str) and original else TEXTO_KEV_RETIRADA
+                        reg = reg_all.get(o["id"], {})
+                        antes = reg.pop("antes_da_kev", None)
+                        if "criminosos" in (o.get("como_corrigir") or ""):   # a promoção vence junto
+                            if isinstance(antes, dict) and antes.get("estado") and antes.get("nivel") and antes.get("como_corrigir"):
+                                o.update(antes)
+                                reg["estado_contrato"] = antes["estado"]
+                            else:
+                                o["como_corrigir"] = TEXTO_KEV_RETIRADA
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
