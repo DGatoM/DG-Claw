@@ -92,22 +92,13 @@ Como fazer:
 A extensão **só mostra o caminho** até as telas das três credenciais e para antes de abri-las. Quem abre a instância e a
 área de segurança, numa aba sem a extensão, e copia e cola no cofre é você, como no Caminho A.
 
-## Último recurso: login pela Tela do agente
+## Último recurso: diagnóstico no navegador do cliente
 
 Se o pareamento por código falhar de novo, ou a conexão da Z-API não ficar de pé, a equipe acompanha pela chamada de
-vídeo enquanto você faz o login do painel da Z-API pela **Tela** do agente.
+vídeo enquanto **você** investiga o painel da Z-API no seu próprio navegador, e encerra a sessão ao terminar.
 
-Use só quando os dois caminhos acima não servem (o sistema não gera chave, a extensão não achou o menu, ou o
-acesso é só por usuário e senha). A equipe acompanha por chamada de vídeo.
-
-1. Abra a **Tela** do agente: no menu do agente, **Navegador**. A Tela é um navegador de verdade, e quem digita é
-   você. Se ainda não definiu a senha da Tela, o painel pede (de 6 a 8 caracteres).
-2. Na Tela, entre no sistema com o seu usuário. A senha é digitada no teclado, **dentro da Tela**: ela não passa pela
-   conversa nem fica em arquivo do agente.
-3. Deixe a sessão aberta. O agente passa a trabalhar nesse navegador já logado.
-4. Prefira um usuário só de leitura, criado para o agente (nunca o usuário pessoal de um funcionário). Quando o
-   sistema pedir código de verificação, é você quem digita.
-Mais detalhes em [TELA-DO-AGENTE.md](../../TELA-DO-AGENTE.md).
+O painel da Z-API mostra o token da instância e o `Client-Token` da conta, e por isso **não se faz login nele pela
+Tela do agente**. O agente recebe só as credenciais previstas para a integração, pela caixa do cofre.
 
 ## Validade e como renovar
 

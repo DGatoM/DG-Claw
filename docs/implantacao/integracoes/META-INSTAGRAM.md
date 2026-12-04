@@ -96,7 +96,8 @@ substitui o anterior). Token vencido derruba as rotinas de comentário e de publ
 
 - Peça ao agente: "mostre o nome e o número de seguidores da conta do Instagram". Confira que são os da conta certa do
   cliente, comparando com o aplicativo.
-- Peça também: "liste os últimos 3 comentários do meu Instagram" e compare com o que aparece no aplicativo.
+- Esse é o aceite da leitura básica. Peça os comentários ("liste os últimos 3 comentários do meu Instagram") só se a
+  permissão de comentários já tiver sido autorizada; não amplie o escopo para fazer esse teste passar.
 - A faixa vermelha do painel avisa se a integração ficar com defeito.
 
 Voltar ao [índice dos guias](README.md). Roteiro completo: [IMPLANTACAO.md](../../IMPLANTACAO.md).

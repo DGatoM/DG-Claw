@@ -97,19 +97,31 @@ dois logins entregues e o primeiro acesso limpo.
    [ ! -e /root/DG-Claw ] || { echo "/root/DG-Claw já existe. Pare e veja com a equipe."; exit 1; }
    read -r -p "Usuário do painel: " usuario
    [[ "$usuario" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "usuário inválido"; exit 1; }
-   read -r -p "Domínio do painel: " dominio
-   [[ "$dominio" =~ ^[a-z0-9.-]+$ ]] || { echo "domínio inválido"; exit 1; }
+   read -r -p "Modo (padrao, tunel ou proxy): " modo
+   [[ "$modo" =~ ^(padrao|tunel|proxy)$ ]] || { echo "modo inválido"; exit 1; }
+   read -r -p "Domínio do painel (vazio só no modo padrao): " dominio
+   if [ -n "$dominio" ]; then
+     [[ "$dominio" =~ ^[a-z0-9.-]+$ ]] || { echo "domínio inválido"; exit 1; }
+   elif [ "$modo" != padrao ]; then
+     echo "Nos modos tunel e proxy o domínio é obrigatório."; exit 1
+   fi
    git clone https://github.com/DGatoM/DG-Claw /root/DG-Claw
    cd /root/DG-Claw
    oficial=$(git ls-remote https://github.com/DGatoM/DG-Claw refs/heads/main | cut -f1)
    [ "$(git rev-parse HEAD)" = "$oficial" ] || { echo "O commit baixado não é o da main oficial. Pare."; exit 1; }
-   ./install.sh --usuario "$usuario" --dominio "$dominio" --com-imagem
+   args=(--usuario "$usuario" --com-imagem)
+   [ -z "$dominio" ] || args+=(--dominio "$dominio")
+   [ "$modo" != tunel ] || args+=(--atras-de-tunel)
+   [ "$modo" != proxy ] || args+=(--proxy-existente)
+   ./install.sh "${args[@]}"
    )
    ```
 
    Os valores são lidos como dados e validados, nunca colados no comando. O `set -e` (dentro dos parênteses, para não
    fechar a sua sessão) faz o bloco parar no primeiro erro, e a pasta que já existe interrompe tudo antes de
-   qualquer clone. Acrescente `--atras-de-tunel` ao `install.sh` se o servidor está sem IP público (ver a etapa 1).
+   qualquer clone. Com o domínio vazio, o modo padrão usa o endereço provisório gratuito do instalador. O modo `tunel` é
+   para o servidor sem IP público (ver a etapa 1) e o `proxy` para o servidor que já tem nginx, Caddy ou túnel nas
+   portas 80 e 443; nos dois o domínio é obrigatório.
    Antes do comando real, o `--ensaio` mostra o que seria feito.
 2. **Crie o agente principal** pelo Admin: no card do Admin, **Quero criar meu primeiro agente**. O contrato do
    fluxo está em [PRIMEIRO-AGENTE.md](../web/docs/PRIMEIRO-AGENTE.md).
@@ -211,7 +223,8 @@ dois logins entregues e o primeiro acesso limpo.
    - **Caminho B:** o cliente usa a extensão do Claude no navegador com um prompt pronto, que só descobre ou gera
      uma chave com o menor escopo, e proíbe qualquer mudança destrutiva
      ([PROMPT-EXTENSAO.md](implantacao/PROMPT-EXTENSAO.md)).
-   - **Último recurso:** o cliente faz o login pela **Tela** do agente, com a equipe acompanhando.
+   - **Último recurso:** o cliente faz o login pela **Tela** do agente, com a equipe acompanhando. Exceções: o Gmail
+    pela Tela não vale para implantação de leitura, e o Instagram de leitura nunca usa login pela Tela.
 3. **A credencial entra pela caixa do cofre na conversa, nunca colada como texto no chat.** O agente mostra o
    cartão (bloco `dgcofre`, veja [COFRE-NA-CONVERSA.md](COFRE-NA-CONVERSA.md)) e o valor vai direto ao cofre, sem
    passar pela conversa. O nome da chave precisa seguir o formato que o cofre aceita: letras maiúsculas, números e
@@ -219,7 +232,9 @@ dois logins entregues e o primeiro acesso limpo.
    `_ACCOUNT` ou outro sufixo da lista de credenciais. Exemplos: `KOMMO_TOKEN`, `OMIE_APP_KEY`, `OMIE_APP_SECRET`.
    Nome fora do padrão é recusado com o motivo.
 4. **Se o cliente colou a chave como texto no chat:** a chave está exposta. Peça para revogá-la no sistema de origem,
-   gerar outra e guardar pela caixa do cofre. Não tente "apagar a mensagem" como solução.
+   gerar outra e guardar pela caixa do cofre. Não tente "apagar a mensagem" como solução. **Exceção:** a chave da Omie
+   pertence a um par que outras integrações usam. Nesse caso não redefina na hora: combine a rotação com quem mais usa
+   o par (ver [OMIE.md](implantacao/integracoes/OMIE.md)).
 5. **Anote a validade de cada chave de API.** Chave vence, e quando vence a rotina que dependia dela para de funcionar
    sem avisar o cliente. Registre na pasta privada da equipe: o sistema, a data de validade e quem renova.
 6. Para cada integração, rode a conferência do guia ("como conferir que funcionou") e peça ao agente, num card de
@@ -344,27 +359,38 @@ cada um responde.
 1. O TI do cliente (ou a pessoa responsável) cria o agente da pessoa nova, como na etapa 4.
 2. Ele consulta a matriz e pede à equipe só as integrações que a função pede.
 3. A equipe conecta, o TI confere com um teste, e a matriz é atualizada.
-4. Quando a pessoa sai, o TI faz tudo isto, nesta ordem:
-   - **suspende as rotinas do agente dela** (aba Rotinas do painel do agente, pausando cada uma) enquanto cuida do
-     resto. Não pare o agente: os comandos de canal abaixo rodam dentro dele e precisam dele de pé;
-   - revoga o login dela: `sudo dgclaw colaborador revogar <id-ou-email>` (ele não desconecta a conta de IA);
-   - **desconecta ou troca a conta de IA** da pessoa: no painel do agente, **Conectar conta**, entre com a conta que
-     fica (a do dono ou a da próxima pessoa), para a rotina não seguir usando a assinatura pessoal de quem saiu;
+4. Quando a pessoa sai, o TI faz tudo isto, nesta ordem. O agente dela **não passa para a próxima pessoa**: o
+   sucessor ganha um agente novo, com casa nova, e o agente antigo é desligado.
+   - **para as rotinas do agente dela.** A aba Rotinas do painel não pausa nada (editar só abre a conversa com um
+     pedido). Peça ao Admin: "pare os timers das rotinas do agente `<agente>` e me mostre que pararam e que nenhuma
+     está rodando agora". Confira você mesmo com `sudo podman exec dgclaw-<agente> systemctl list-timers`: nenhum
+     timer do agente deve aparecer ativo. Só siga quando nenhuma rotina estiver em execução. Não pare o agente ainda:
+     os comandos de canal abaixo rodam dentro dele;
+   - **revoga o login dela no painel:** `sudo dgclaw colaborador revogar <id-ou-email>` (ele não desconecta a conta
+     de IA);
+   - **fecha as entradas do agente.** No WhatsApp, dentro do agente, `dgclaw-agente canal whatsapp remover <numero>`
+     (o número no formato `+5511987654321`; o comando mostra a lista que ficou e recusa se o número não estava nela).
+     No Telegram, `dgclaw-agente canal telegram desligar`. Os canais ficam fechados até a conferência da lista de
+     autorizados, no fim;
+   - **desconecta a conta de IA dela** no painel do agente. Só depois disso qualquer conta nova pode ser conectada;
    - **encerra as sessões pessoais da Tela** (Gmail e outros logins): na Tela do agente, saia de cada conta (o perfil
      fica em `~/.tela-chrome`, ver [TELA-DO-AGENTE.md](TELA-DO-AGENTE.md)) e revogue o acesso do agente nas contas
      pessoais, no próprio provedor;
    - revoga nos sistemas de origem as chaves do agente dela. **Exceção:** quando a chave pertence a um aplicativo que
      outras integrações usam (como a da Omie), não a apague nem a redefina sozinho: levante quem usa a mesma chave,
      combine a janela, redefina e atualize todos;
-   - **tira o número dela dos canais.** No WhatsApp, dentro do agente, `dgclaw-agente canal whatsapp remover <numero>`
-     (o número no formato `+5511987654321`; o comando mostra a lista que ficou, e recusa se o número não estava nela).
-     No Telegram, `dgclaw-agente canal telegram parear --confirmar <chat_id>` com o ID de quem **continua** autorizado
-     (ele substitui a lista inteira; o `parear` sozinho só mostra os candidatos);
-   - **confere a recusa:** no WhatsApp, a lista mostrada pelo `remover` não tem mais o número, e o registro da ponte
-     (`~/.dgclaw/logs/whatsapp.log`, dentro do agente) mostra `recusado <numero>` quando a pessoa manda um "oi" (silêncio
-     sozinho não prova, porque a ponte fora do ar também fica muda). No Telegram, confira que o ID autorizado é só o
-     de quem fica, religue o canal (`dgclaw-agente canal telegram ligar`) e teste com a conta permitida;
-   - só então **reativa as rotinas** que continuam valendo, já com a conta de IA e os canais certos.
+   - **desliga o agente antigo.** O sucessor recebe um agente novo (etapa 4), com casa nova e a conta de IA dele.
+     Passam para ele só os arquivos e as rotinas que o dono revisou e autorizou, um a um;
+   - **confere a lista de autorizados do WhatsApp:** a lista mostrada pelo `remover` não tem mais o número, e o
+     registro da ponte (`~/.dgclaw/logs/whatsapp.log`) mostra `recusado <numero>` quando a pessoa manda um "oi"
+     (silêncio sozinho não prova, porque a ponte fora do ar também fica muda);
+   - **no Telegram, confira a entrada e a saída.** Se alguém vai assumir o canal, atualize a lista de entrada
+     (`dgclaw-agente canal telegram parear --confirmar <chat_id>`, com o ID de quem continua autorizado; ele
+     substitui a lista inteira) e também o destinatário dos avisos de saída, `DGCLAW_OWNER_TELEGRAM_ID` (o
+     `scripts/notify-owner.sh` usa esse valor antes de qualquer outro). Religue o canal
+     (`dgclaw-agente canal telegram ligar`) e teste um aviso de saída antes de religar as rotinas. Se ninguém
+     assumir o canal, ele fica desligado;
+   - só então **religa as rotinas** que o dono autorizou, já com a conta de IA e os canais certos.
 
 A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada integração, chega na fase 3 (ver
 [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)). Até lá a matriz fica numa planilha da equipe.
