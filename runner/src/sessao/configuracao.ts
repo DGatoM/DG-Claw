@@ -345,6 +345,20 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
   }
 }
 
+/** O card do Admin roda no host como root e só pode abrir com as regras de segurança do Admin: se o arquivo de identidade
+ *  configurado está ausente, ilegível ou vazio, devolve o motivo (a sessão fica errored antes de abrir o processo).
+ *  A principal e os cards de agentes de trabalho (que não herdam identidadeArquivo) ficam como estão. */
+export function problemaDaIdentidadeDoCardDoAdmin(s: Sessao): string | null {
+  const rel = s.descritor.config.identidadeArquivo?.trim();
+  if (s.papel === "principal" || !rel) return null;
+  const caminho = path.resolve(s.descritor.config.cwd, rel);
+  try {
+    return fs.readFileSync(caminho, "utf8").trim() ? null : `o arquivo de identidade do Admin (${caminho}) está vazio`;
+  } catch (err) {
+    return `não consegui ler o arquivo de identidade do Admin (${caminho}): ${err instanceof Error ? err.message : err}`;
+  }
+}
+
 /** Junta os arquivos de identidade da sessão num só, a cada spawn (o dono pode ter
  *  editado um deles entre uma subida e outra). Na principal entra o
  *  `config.identidadeArquivo`; na paralela, a lista `identidade` dela (a persona da

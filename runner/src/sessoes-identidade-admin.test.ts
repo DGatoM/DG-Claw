@@ -44,3 +44,31 @@ test("card Codex: traz as regras do agente pai na identidade efetiva", async () 
   const di = entradas()[0].argv.find((a: string) => a.startsWith("developer_instructions=")) ?? "";
   assert.equal(REGRAS.test(di), ESPERADO);
 });
+
+test("card do Admin NÃO sobe se o arquivo de identidade está ausente, vazio ou ilegível, nos dois motores", async () => {
+  const arquivo = path.join(amb.casa, "regras.md");
+  const original = fs.readFileSync(arquivo, "utf8");
+  const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length;
+  const variantes: Array<[string, () => void]> = [
+    ["ausente", () => fs.rmSync(arquivo, { force: true })],
+    ["vazio", () => fs.writeFileSync(arquivo, "  \n")],
+    ["ilegível", () => { fs.rmSync(arquivo, { force: true }); fs.mkdirSync(arquivo); }],
+  ];
+  for (const provedor of ["claude", "codex"] as const) {
+    for (const [rotulo, preparar] of variantes) {
+      preparar();
+      const r = gerente.criarExtra({ provedor, auth: "assinatura", modelo: "" });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      if (!r.ok) throw new Error("card não criado");
+      await r.sessao.subir("nova");
+      assert.equal(r.sessao.estado.status, "errored", `${provedor} ${rotulo}`);
+      assert.equal(r.sessao.estado.statusReason, "runner:identidade-admin", `${provedor} ${rotulo}`);
+      assert.match(r.sessao.estado.error ?? "", /identidade do Admin/);
+      assert.equal(r.sessao.temPtyVivo(), false, `${provedor} ${rotulo}: nenhum processo aberto`);
+      fs.rmSync(arquivo, { recursive: true, force: true });
+      assert.equal(gerente.removerExtra(r.sessao.descritor.id).ok, true, "libera a vaga (o teto de cards por API é 3)");
+    }
+  }
+  assert.equal(lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length, antes, "nenhum CLI foi aberto");
+  fs.writeFileSync(arquivo, original);
+});

@@ -377,3 +377,60 @@ test("dgclaw-card esperar: a regra vem antes do timeout, e a mensagem só fala d
   const junto = negou(rodar(bash('saida="$(dgclaw-card abrir --provedor codex --titulo x)"; dgclaw-card esperar "$id" --max 900'))) ?? "";
   assert.doesNotMatch(junto, /já existe/);
 });
+
+test("espaço dentro de aspas ou escapado não vira argumento: a pasta 'a --simular b' não faz a restauração virar simulação", () => {
+  for (const cmd of [
+    'sudo dgclaw restaurar "/var/backups/a --simular b"',
+    "sudo dgclaw restaurar '/var/backups/a --simular b'",
+    "sudo dgclaw restaurar /var/backups/a\\ --simular\\ b",
+    'sudo dgclaw atualizar --ok-do-dono "/x/a --simular b"',
+    'sudo dgclaw atualizar --ok-do-dono --segundo-plano "a --simular b"',
+  ]) {
+    const principal = negou(rodar(bash(cmd)));
+    assert.ok(principal || cmd.includes("--segundo-plano"), `principal: ${cmd}`);
+    assert.ok(negou(rodar(bash(cmd), ["--so-reinicio"])), `card: ${cmd}`);
+  }
+  // a opção como argumento próprio continua valendo
+  for (const cmd of ['sudo dgclaw restaurar "/var/backups/a b" --simular', "sudo dgclaw atualizar --simular '/x y'"]) {
+    assert.equal(negou(rodar(bash(cmd), ["--so-reinicio"])), null, cmd);
+  }
+});
+
+test("continuação de linha (barra + quebra) é juntada antes de classificar, nas duas grafias", () => {
+  assert.equal(negou(rodar(bash("sudo dgclaw atualizar \\\n  --simular"), ["--so-reinicio"])), null, "quebra entre os argumentos");
+  assert.equal(negou(rodar(bash("sudo dgclaw atualizar --sim\\\nular"), ["--so-reinicio"])), null, "quebra no meio da opção");
+  assert.equal(negou(rodar(bash("sudo dgclaw restaurar /x \\\n --simular"))), null);
+  assert.equal(negou(rodar(bash("sudo dgclaw atualizar \\\r\n  --checar"))), null, "com CRLF");
+  assert.ok(negou(rodar(bash("sudo dgclaw atualizar \\\n --ok-do-dono"))), "a real continua negada");
+  assert.ok(negou(rodar(bash("sudo systemctl restart \\\n dgclaw-admin"))));
+});
+
+test("regex sem retrocesso: entradas adversariais grandes são decididas rápido e a decisão continua certa", () => {
+  const casos: Array<[string, string]> = [
+    ["muitas opções antes do npm", "npm " + "--a b ".repeat(1700) + "x"],
+    ["opções do npm com valor e ci no fim", "npm " + "--a b ".repeat(1500) + "ci"],
+    ["sudo com muitas opções", "sudo " + "-a ".repeat(3000) + "ls"],
+    ["variáveis de ambiente em fila", "A=b ".repeat(2500) + "ls"],
+    ["systemctl com muitos tokens", "systemctl restart " + "a ".repeat(4000) + "dgclaw-admin2"],
+    ["barras e install.sh", "/".repeat(9000) + "x install.sh"],
+    ["tail com um token enorme", "tail -" + "f".repeat(9000) + "!"],
+    ["muitos heredocs sem fim", "cat <<a\n".repeat(1200)],
+    ["aspas e barras", '"' + "\\".repeat(4000) + "x".repeat(4000)],
+    ["systemd-run com muitos tokens", "systemd-run " + "a ".repeat(4000) + "dgclaw restaurar"],
+  ];
+  for (const [rotulo, cmd] of casos) {
+    const ini = Date.now();
+    const s = rodar(bash(cmd));
+    negou(s);
+    assert.ok(Date.now() - ini < 2500, `${rotulo}: ${Date.now() - ini} ms`);
+  }
+  // o limite de tamanho: o que passa de 10 000 caracteres não é avaliado, mas o começo continua valendo
+  assert.ok(negou(rodar(bash("sudo dgclaw atualizar --ok-do-dono; " + "x".repeat(20000)))));
+  // as regras de token continuam certas
+  assert.ok(negou(rodar(bash("npm --prefix runner ci"))));
+  assert.ok(negou(rodar(bash("npm --silent run build"))));
+  assert.equal(negou(rodar(bash("npm --prefix runner test"))), null);
+  assert.ok(negou(rodar(bash("tail -n 5 -F /tmp/x"))));
+  assert.equal(negou(rodar(bash("tail -n 50 /tmp/x"))), null);
+  assert.ok(negou(rodar(bash("journalctl -u x --follow"))));
+});

@@ -102,18 +102,23 @@ function limpar(cmd: string): string {
 // Divide a chamada em comandos (; & | e quebra de linha FORA de aspas), sem heredoc e sem comentário, e tira as aspas
 // dos argumentos: o valor entre aspas continua valendo ("systemctl restart 'dgclaw-admin'"), mas uma unidade de um
 // comando não se mistura com o verbo de outro.
+const NEUTRO = "\u0001";
 function comandosDe(cmd: string): string[] {
   const t = cmd.replace(/<<-?\s*(['"]?)([A-Za-z_][\w]*)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "\n");
   const saida: string[] = [];
   let atual = "";
   let aspa = "";
+  // Espaço dentro de aspas, ou escapado, vira um caractere neutro (não branco): "a --simular b" continua sendo UM argumento
+  // e a opção só conta quando ocupa um argumento próprio.
+  const neutro = (ch: string) => (ch === " " || ch === "\t" ? NEUTRO : ch);
   for (let i = 0; i < t.length; i++) {
     const ch = t[i];
     if (aspa) {
       if (ch === aspa) aspa = "";
-      else if (ch === "\\" && aspa === '"' && i + 1 < t.length) atual += t[++i];
-      else atual += ch;
-    } else if (ch === "'" || ch === '"') aspa = ch;
+      else if (ch === "\\" && aspa === '"' && i + 1 < t.length) atual += neutro(t[++i]);
+      else atual += neutro(ch);
+    } else if (ch === "\\" && i + 1 < t.length && (t[i + 1] === " " || t[i + 1] === "\t")) atual += NEUTRO, i++;
+    else if (ch === "'" || ch === '"') aspa = ch;
     else if (ch === "#" && (i === 0 || /\s/.test(t[i - 1]))) { while (i + 1 < t.length && t[i + 1] !== "\n") i++; }
     else if (ch === ";" || ch === "&" || ch === "|" || ch === "\n") { saida.push(atual); atual = ""; }
     else atual += ch;
@@ -150,16 +155,18 @@ const CARD_BG = codex
   ? "Abra um card (com o provedor da sua própria sessão) e siga conversando, que o monitor avisa quando terminar:\n" + EXEMPLO_CARD
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
 
+const LIMITE_COMANDO = 10000;
 type Negativa = { regra: string; motivo: string };
 interface EntradaBash { command?: unknown; timeout?: unknown }
 
 // Todo `dgclaw atualizar` da chamada é avaliado, um por um.
 // Devolve a negativa e se algum atualizar foi despachado com --segundo-plano.
-function avaliarReinicio(cmd: string, c: string, completo: boolean): { negativa: Negativa | null; despachado: boolean } {
+function avaliarReinicio(cmd: string, completo: boolean): { negativa: Negativa | null; despachado: boolean } {
   let despachado = false;
-  const atualizar = cmdRe(/dgclaw\s+(?:-\S+\s+)*atualizar\b[^\n;&|]*/, "gm");
-  let m: RegExpExecArray | null;
-  while ((m = atualizar.exec(c)) !== null) {
+  const atualizar = cmdRe(/dgclaw\s+(?:-\S+\s+)*atualizar\b.*/);
+  for (const x of comandosDe(cmd)) {
+    const m = atualizar.exec(x);
+    if (!m) continue;
     if (!SEGUROS_ATUALIZAR.test(m[0])) {
       return { despachado, negativa: { regra: "atualizar", motivo: "O dgclaw atualizar reinicia você no meio do comando, então não pode rodar em primeiro plano nem em segundo plano do Bash. Avise o dono de que a conversa volta em instantes e rode: sudo dgclaw atualizar <opções> --segundo-plano. Confira o resultado depois." } };
     }
@@ -174,13 +181,12 @@ function avaliarReinicio(cmd: string, c: string, completo: boolean): { negativa:
   }
   // A exceção do timeout só vale se o despacho for o único comando da chamada (um `cd` antes não conta).
   if (despachado) {
-    const comandos = c.split(/&&|\|\||[;&|\n]/).map((x) => x.trim()).filter((x) => x && !/^cd(\s|$)/.test(x));
-    despachado = comandos.length === 1;
+    despachado = comandosDe(cmd).filter((x) => !/^cd(\s|$)/.test(x)).length === 1;
   }
 
   // `dgclaw restaurar` real agenda o reinício do Admin no fim e derruba a sessão que o disparou. Não há receita para
   // contornar: quem restaura é o dono, no terminal do servidor. Opções globais antes do subcomando (--ensaio, -h) valem.
-  const restaurar = cmdRe(/(?:systemd-run\s+(?:\S+\s+)*?)?(?:\$\(command -v dgclaw\)|(?:\S*\/)?dgclaw)\)?\s+(?:-\S+\s+)*restaurar\b.*/);
+  const restaurar = cmdRe(/(?:systemd-run\s+(?:\S+\s+)*?(?:\S*\/)?)?(?:\$\(command -v dgclaw\)|dgclaw)\)?\s+(?:-\S+\s+)*restaurar\b.*/);
   for (const x of comandosDe(cmd)) {
     const r = restaurar.exec(x);
     if (r && !SO_CONSULTA.test(r[0])) {
@@ -198,14 +204,53 @@ function avaliarReinicio(cmd: string, c: string, completo: boolean): { negativa:
   return { negativa: null, despachado };
 }
 
+// `tail -f`, `tail -F`, `journalctl -f` e `--follow`, olhando os argumentos de cada comando (uma passagem simples por
+// token, sem expressão regular que possa retroceder).
+function seguindoLog(cmd: string): boolean {
+  for (const x of comandosDe(cmd)) {
+    const t = x.split(/\s+/);
+    const i = t.findIndex((k) => ["tail", "journalctl"].includes(k.slice(k.lastIndexOf("/") + 1)));
+    if (i < 0) continue;
+    const journal = t[i].endsWith("journalctl");
+    for (const k of t.slice(i + 1)) {
+      if (k.startsWith("--")) { if (k === "--follow" || (!journal && k.startsWith("--follow"))) return true; continue; }
+      if (k.length > 1 && k[0] === "-" && /^[A-Za-z0-9]+$/.test(k.slice(1)) && (journal ? /^[A-Za-z]+$/.test(k.slice(1)) && k.includes("f") : /[fF]/.test(k))) return true;
+    }
+  }
+  return false;
+}
+
+// `npm ci`, `npm install` e `npm run build`, com opções antes do subcomando (`npm --prefix runner ci`): um token que vem
+// depois de uma opção sem `=` pode ser o valor dela. Passagem única pelos tokens.
+const NPM = cmdRe(/npm(?=\s|$)(.*)/);
+function npmLongo(cmd: string): boolean {
+  for (const x of comandosDe(cmd)) {
+    const m = NPM.exec(x);
+    if (!m) continue;
+    const t = m[1].split(/\s+/).filter(Boolean);
+    let valorPendente = false;
+    for (let i = 0; i < t.length; i++) {
+      const k = t[i];
+      if (k.startsWith("-")) { valorPendente = !k.includes("="); continue; }
+      if (/^(?:ci|install)\b/.test(k) || (k === "run" && /^build\b/.test(t[i + 1] ?? ""))) return true;
+      if (valorPendente) { valorPendente = false; continue; }
+      break;
+    }
+  }
+  return false;
+}
+
 // Devolve a negativa ou null. "bg" diz se a chamada já pediu segundo plano.
 function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Negativa | null {
-  const cmd = typeof entrada.command === "string" ? entrada.command : "";
+  const bruto = typeof entrada.command === "string" ? entrada.command : "";
+  // Só os primeiros LIMITE_COMANDO caracteres são avaliados (a decisão tem de caber no prazo do hook), e a continuação
+  // de linha (barra + quebra) é juntada antes de tudo, como o shell faz.
+  const cmd = bruto.slice(0, LIMITE_COMANDO).replace(/\\\r?\n/g, "");
   if (!cmd.trim()) return null;
   const c = limpar(cmd);
 
   // Estas reiniciam o dgclaw-admin: um subagente, um card ou um Bash em segundo plano morreriam junto.
-  const r = avaliarReinicio(cmd, c, completo);
+  const r = avaliarReinicio(cmd, completo);
   if (r.negativa) return r.negativa;
   if (!completo || bg) return null;
 
@@ -226,7 +271,7 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   if (segundosDeSleep(c) >= 20) {
     return { regra: "sleep", motivo: "Esperar 20 s ou mais com sleep em primeiro plano prende a conversa com o dono. " + CARD_BG };
   }
-  if (/\btail\b[^\n;&|]*\s(?:-[a-zA-Z]*[fF][a-zA-Z0-9]*|--follow\S*)(?=\s|$)/.test(c) || /\bjournalctl\b[^\n;&|]*\s(?:-[a-zA-Z]*f[a-zA-Z]*|--follow)(?=\s|$)/.test(c) || cmdRe(/watch\s/).test(c)) {
+  if (seguindoLog(cmd) || cmdRe(/watch\s/).test(c)) {
     return { regra: "seguir-log", motivo: "Acompanhar um log ou comando sem fim (tail -f, journalctl -f, watch) nunca termina e prende a conversa. Leia só o trecho que importa (tail -n 50, journalctl -n 50)." + (codex ? "" : " Ou rode com run_in_background=true.") };
   }
   // O install.sh não reinicia o Admin (só avisa que o código novo pede reinício): é só um comando longo.
@@ -241,7 +286,7 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   if (cmdRe(/apt(?:-get)?\s+(?:-\S+\s+)*(?:install|upgrade|dist-upgrade|full-upgrade)\b/).test(c)) {
     return { regra: "apt", motivo: "Instalar ou atualizar pacotes com apt demora e prende a conversa. " + CARD_BG };
   }
-  if (cmdRe(/npm(?:\s+-{1,2}[\w-]+(?:[= ]\S+)?)*\s+(?:ci|install|run\s+build)\b/).test(c)) {
+  if (npmLongo(cmd)) {
     return { regra: "npm", motivo: "npm ci, npm install e npm run build demoram e prendem a conversa. " + CARD_BG };
   }
   if (cmdRe(/(?:docker|podman)\s+(?:(?:buildx|image|builder)\s+)?build\b/).test(c)) {
