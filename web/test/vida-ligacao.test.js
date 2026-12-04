@@ -361,7 +361,7 @@ test('reinício: um por agente de cada vez (409 em português), a falha comprova
 });
 
 test('reinício: a recusa do runner libera o lock e o colaborador recebe só uma causa de lista fechada', async () => {
-  const s = await colab.cenario({ runnerAna: { falhaReiniciar: { status: 500, corpo: { success: false, error: 'ENOENT /srv/segredo/token.txt em 10.0.0.5' } } } });
+  const s = await colab.cenario({ runnerAna: { falhaReiniciar: { status: 400, corpo: { success: false, error: 'ENOENT /srv/segredo/token.txt em 10.0.0.5' } } } });
   try {
     const x = await colab.colaboradorAtivo(s);
     const dono = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
@@ -424,10 +424,10 @@ test('envio (item 2): resposta do runner perdida depois do envio vira ENTREGA_IN
 
 test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de entrega" e o reenvio pede confirmação', () => {
   assert.match(FONTE, /e\.codigo === 'ENTREGA_INCERTA'/);
-  assert.match(FONTE, /pend\.semConfirmacao = true; pend\.chaveIncerta = true; marcaFalhou\(pend, e\.message\)/);
+  assert.match(FONTE, /pend\.semConfirmacao = true; marcaFalhou\(pend, e\.message\)/);
   assert.match(FONTE, /p\.semConfirmacao \? 'sem confirmação de entrega' : 'não foi enviada'/);
-  assert.match(FONTE, /if \(p\.semConfirmacao && p\.chaveIncerta\) \{\n    if \(!window\.confirm\(/);
-  assert.match(FONTE, /p\.cid = novoClienteId\(\);   \/\/ reenvio deliberado/);
+  assert.match(FONTE, /if \(p\.semConfirmacao && !window\.confirm\(/);
+  assert.doesNotMatch(FONTE, /chaveIncerta|p\.cid = novoClienteId/, 'o reenvio leva sempre a chave original');
   const dec = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana',
     pendentes: [{ estado: 'falhou', semConfirmacao: true, msgId: 'm1' }] });
   assert.equal(dec.nome, '1 mensagem sem confirmação de entrega');
@@ -452,11 +452,6 @@ test('rodada 3, item 1: o resultado incerto fica sob o cliente_id e nunca vira u
     assert.equal(novo.json.codigo, 'ENTREGA_INCERTA');
     assert.equal(s.rAna.rec.inputs.length, 2, 'chave nova: o reenvio confirmado pela pessoa');
   } finally { await s.fechar(); }
-});
-
-test('rodada 3, item 2: exceção sem status depois do POST e volta do segundo plano viram "sem confirmação", e o reenvio usa chave nova', () => {
-  assert.match(FONTE, /if \(!e\.status && pendentes\.includes\(pend\) && pend\.tentativa === tentativa && pend\.estado === 'enviando'\) pend\.semConfirmacao = true;/);
-  assert.match(FONTE, /p\.semConfirmacao = true;   \/\/ o POST pode ter chegado/);
 });
 
 test('rodada 3, item 7: aviso do sistema não encerra o acompanhamento, e dois pedidos iguais não dividem a mesma cópia', () => {
@@ -514,12 +509,6 @@ test('rodada 4, item 1: o reinício revalida o acesso imediatamente antes do POS
   } finally { await s.fechar(); }
 });
 
-test('rodada 4, item 3: depois de exceção de rede o reenvio repete com a chave ORIGINAL; só o resultado incerto guardado pede confirmação e chave nova', () => {
-  assert.match(FONTE, /if \(p\.semConfirmacao && p\.chaveIncerta\)/);
-  const rede = FONTE.slice(FONTE.indexOf("// Exceção sem status HTTP"), FONTE.indexOf("falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: '"));
-  assert.doesNotMatch(rede, /chaveIncerta/, 'a falha de rede não marca chave incerta, então o reenvio não troca o cliente_id');
-});
-
 test('rodada 4, item 6: as cópias já consumidas persistem entre sincronizações (duas chamadas sobre a mesma conversa)', () => {
   const agora = Date.now();
   const ac = (id) => ({ estado: 'enviada', msgId: id, aceitoEm: agora - 20000, criadoEm: agora - 20000, ep: 100, comandoCru: false, casa: 'oi' });
@@ -562,4 +551,80 @@ test('rodada 4, item 8: depois de 10 min sem evidência o pedido não some: vira
   c.window.atividadeFoto = foto({ estado: 'trabalhando', vida: { situacao: 'trabalhando' }, na_fila: [] });
   c.sincroniza();
   assert.equal(c.acompanhados.length, 0);
+});
+
+test('rodada 5, item 1: ERRO_INTERNO, código desconhecido e 5xx sem código são incertos; só a lista fechada é recusa', async () => {
+  for (const falha of [{ status: 500, corpo: { success: false, error: 'x', code: 'ERRO_INTERNO' } }, { status: 500, corpo: { success: false, error: 'x', code: 'QUALQUER' } }, { status: 503, corpo: { success: false, error: 'x' } }]) {
+    const s = await colab.cenario({ runnerAna: { falhaInput: falha } });
+    try {
+      const um = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-erro-interno-1' } });
+      assert.equal(um.json.codigo, 'ENTREGA_INCERTA', falha.corpo.code || String(falha.status));
+      assert.notEqual(um.json.nao_entregue, true);
+      await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-erro-interno-1' } });
+      assert.equal(s.rAna.rec.inputs.length, 1);
+    } finally { await s.fechar(); }
+  }
+  for (const falha of [{ status: 507, corpo: { success: false, error: 'x', code: 'FILA_NAO_GRAVADA' } }, { status: 503, corpo: { success: false, error: 'x', code: 'FILA_NAO_GRAVADA' } }, { status: 500, corpo: { success: false, error: 'x', code: 'NAO_ACORDOU' } }, { status: 413, corpo: { success: false, error: 'x' } }]) {
+    const s = await colab.cenario({ runnerAna: { falhaInput: falha } });
+    try {
+      const r = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'faz', cliente_id: 'tela-recusa-lista-1' } });
+      assert.notEqual(r.json.codigo, 'ENTREGA_INCERTA', `${falha.status} ${falha.corpo.code}`);
+      assert.equal(r.json.nao_entregue, true);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('rodada 5, itens 2 e 3: só "nao_entregue" do Web vira "não foi enviada"; o resto é sem confirmação, e o reenvio sempre confirma com a chave original', () => {
+  assert.match(FONTE, /const comprovada = !!\(e\.dados && e\.dados\.nao_entregue === true\);/);
+  assert.match(FONTE, /if \(!comprovada && pendentes\.includes\(pend\)[^\n]*pend\.semConfirmacao = true;/);
+  assert.match(FONTE, /if \(p\.semConfirmacao && !window\.confirm\(/);
+});
+
+test('rodada 5, item 4: no reinício, 5xx e 504 mantêm a trava e dão resultado incerto; só a recusa anterior à parada libera', async () => {
+  const s = await colab.cenario({ runnerAna: { falhaReiniciar: { status: 500, corpo: { success: false, error: 'ERRO_INTERNO', code: 'ERRO_INTERNO' } } } });
+  try {
+    const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(a.status, 504);
+    assert.equal(a.json.codigo, 'REINICIO_INCERTO');
+    const b = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(b.status, 409, 'a trava segue');
+    assert.equal(s.rAna.rec.reinicios, 1 - 1, 'o runner falso não conta a chamada que falhou');
+  } finally { await s.fechar(); }
+});
+
+test('rodada 5, item 5: o botão da faixa mostra o mesmo texto de dispara(): "enviado" só no 202; incerto e em andamento levam a mensagem', () => {
+  assert.match(FONTE, /return texto \? \{ incerto: true, mensagem: texto \} : \(d \|\| \{ ok: true \}\);/);
+  assert.match(FONTE, /if \(emCurso\) return \{ incerto: true, mensagem:/);
+});
+
+test('rodada 5, item 6: o prazo de 10 min vale a cada pintura da faixa, sem sincronizar', () => {
+  const agora = Date.now();
+  const velho = { estado: 'enviada', msgId: 'm1', aceitoEm: agora - 11 * 60000, criadoEm: agora - 11 * 60000, ep: 100, comandoCru: false, casa: 'oi' };
+  const c = montaTela({ atividadeFotoEm: agora, ultimoPulsoEm: agora, acompanhados: [velho] });
+  c.window.atividadeFoto = foto({ estado: 'ocioso', vida: { situacao: 'ociosa' }, na_fila: [], digitacao_suspensa: false });
+  c.pinta();
+  assert.equal(c.atividadeEl.dataset.situacao, 'sem_inicio');
+  assert.equal(c.faixaReiniciar.chamadas.at(-1).reiniciar, false);
+});
+
+test('rodada 5, item 7: o pedido na fila e a digitação parada têm prioridade sobre nao_respondeu e sobre o aviso de 10 min', () => {
+  const T = Date.now();
+  const f = (est, pendentes) => EA.decideFaixa({ est, streamAberto: true, jaConectou: true, fotoEm: T, ultimoPulsoEm: T, pendentes, agora: T, nome: 'Ana' });
+  const falhou = { situacao: 'nao_respondeu', titulo: 'A última mensagem não foi respondida', detalhe: 'x' };
+  const p = { estado: 'enviada', msgId: 'm9', criadoEm: T - 5000, aceitoEm: T - 5000 };
+  assert.equal(f({ estado: 'ocioso', vida: falhou, na_fila: [{ msg: 'm9', em: 1 }], digitacao_suspensa: false }, [p]).situacao, 'na_fila');
+  assert.equal(f({ estado: 'ocioso', vida: falhou, na_fila: [], digitacao_suspensa: true }, [p]).situacao, 'parada_ate_destravar');
+  assert.equal(f({ estado: 'ocioso', vida: falhou, na_fila: [], digitacao_suspensa: false }, []).situacao, 'nao_respondeu', 'sem pedido novo, a falha do turno anterior aparece');
+  const velho = Object.assign({}, p, { semInicio: true, aceitoEm: T - 700000 });
+  assert.equal(f({ estado: 'ocioso', vida: { situacao: 'ociosa' }, na_fila: [], digitacao_suspensa: true }, [velho]).situacao, 'parada_ate_destravar');
+  assert.equal(f({ estado: 'ocioso', vida: { situacao: 'ociosa' }, na_fila: [{ msg: 'm9', em: 1 }], digitacao_suspensa: false }, [velho]).situacao, 'na_fila');
+});
+
+test('rodada 5, item 8: entrega incerta chega ao onboarding como terceiro resultado e não reabilita o botão', () => {
+  assert.match(FONTE, /avisaEntrega\(pend, 'incerto', e\.message\)/);
+  assert.match(FONTE, /if \(ok === 'incerto'\) \{ e\.incerto = true; e\.reenviar = \(\) => reenviar\(pend\); \}/);
+  const ONB = fs.readFileSync(path.join(PUBLICO, 'onboarding.js'), 'utf8');
+  assert.match(ONB, /if \(!pedeReenvio\(teste, e\)\) teste\.disabled=false;/);
+  assert.match(ONB, /if \(!pedeReenvio\(reparar, e\)\) reparar\.disabled=false;/);
+  assert.match(ONB, /Pode ter chegado ao Admin\. Reenviar/);
 });

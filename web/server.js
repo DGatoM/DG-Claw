@@ -1162,7 +1162,7 @@ function criarServidor(opcoes) {
   }
 
   async function lerEnvio(req, res) {
-    try { return await H.lerJson(req, 256 * 1024); } catch (e) { H.erroJson(res, e.status || 400, e.message); return null; }
+    try { return await H.lerJson(req, 256 * 1024); } catch (e) { H.erroJson(res, e.status || 400, e.message, { nao_entregue: true }); return null; }
   }
 
   /** Quem fala na conversa: o dono (sem marca, vira "pessoa" no envelope) ou o colaborador, que o agente precisa distinguir. */
@@ -1247,7 +1247,7 @@ function criarServidor(opcoes) {
     if (!corpo) return undefined;
     const cid = corpo.cliente_id;
     if (cid != null && cid !== '' && !(typeof cid === 'string' && RX_CLIENTE_ID.test(cid))) {
-      return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`);
+      return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`, { nao_entregue: true });
     }
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com
     // argumentos e legenda de anexo. Só fica de fora o comando que o Web executa e que não leva texto ao agente.
@@ -1269,11 +1269,14 @@ function criarServidor(opcoes) {
       }
     } catch (e) {
       log('erro', `Anonimizar: mensagem para ${agente.slug} recusada (${e.codigo || e.message}).`);
-      return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, e.codigo ? { codigo: e.codigo } : undefined);
+      return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, Object.assign({ nao_entregue: true }, e.codigo ? { codigo: e.codigo } : {}));
     }
     // capturado ANTES das esperas do envio: uma entrega marcada durante a espera não é respondida por esta mensagem
     const entreguesAntes = pedidos.entreguesDe(agente.slug);
     const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
+    // O Web só diz "não foi entregue" quando é certo: validação (4xx) ou recusa comprovada. O 409 de "envio em andamento" e qualquer
+    // 5xx sem a marca ficam sem ela, e a tela os trata como sem confirmação de entrega.
+    if (r.status >= 300 && r.corpo && r.corpo.codigo !== 'ENTREGA_INCERTA' && r.corpo.cliente_id === undefined && r.status < 500) r.corpo.nao_entregue = true;
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não

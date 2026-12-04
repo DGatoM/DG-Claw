@@ -682,7 +682,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         return erro(502, `Não sei se a mensagem chegou a ${agente.nome}: a resposta do serviço dele se perdeu depois do envio. Ela pode ter chegado, então olhe a conversa antes de reenviar.`, { codigo: 'ENTREGA_INCERTA' });
       }
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
-      return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
+      return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, Object.assign({ nao_entregue: true }, r.code ? { codigo: r.code } : {}));
     }
     // O runner só enfileirou (202): quem digita é ele, depois. "Entregue" só vale quando o agente confirmar (o balão sai da fila).
     log('info', `Mensagem aceita na fila de ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
@@ -861,6 +861,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (!r.ok) {
       const motivo = motivoDoRunner(agente, r);
       log('erro', `Reinício de ${agente.slug} recusado pelo runner (HTTP ${r.status}): ${motivo}`);
+      // Só as recusas anteriores à parada do agente liberam a trava na hora. O runner para o processo antes de subir o novo: um 5xx
+      // ou um 504 de intermediário pode vir depois da parada, e outro clique interromperia a sessão que acabou de subir.
+      const antesDaParada = [400, 401, 403, 409, 413, 429].includes(r.status) || (r.status === 503 && !!r.corpo && r.corpo.code === 'SEM_CAPACIDADE');
+      if (!antesDaParada) return erro(504, `Não sei se o reinício de ${agente.nome} aconteceu: o serviço dele respondeu com um erro que pode ter vindo depois de parar a sessão. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.`, { codigo: 'REINICIO_INCERTO' });
       return livre(erro(r.status === 409 || r.status === 429 ? r.status : 502, `O runner de ${agente.nome} não reiniciou a sessão: ${motivo}`));
     }
     const dados = r.corpo || {};

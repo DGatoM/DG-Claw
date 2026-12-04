@@ -92,12 +92,14 @@
     const sit = vida ? vida.situacao : null;
     if (sit === 'reiniciando') return saida({ classe: 'atv-alerta', nome: vida.titulo + contagem(vida, fotoEm, agora), anuncio: vida.titulo, acao: vida.detalhe || '', reiniciar: !!vida.pode_reiniciar, situacao: sit });
     if (sit === 'parada' || sit === 'sem_contato') return saida({ classe: 'atv-erro', nome: vida.titulo, acao: vida.detalhe || '', reiniciar: !!vida.pode_reiniciar, situacao: sit });
-    if (sit === 'nao_respondeu') return saida({ classe: 'atv-alerta', nome: vida.titulo, acao: vida.detalhe || '', reiniciar: false, situacao: sit });
+    // O que o runner diz AGORA sobre o pedido novo (na fila, ou parado atrás de um rascunho) vale mais que a falha do turno anterior.
+    const enviadas = emVoo.filter(p => p.estado === 'enviada' && !ehComando(p));
+    const suspensa = est.digitacao_suspensa === true;
+    const pedidoVivo = enviadas.some(p => naFilaDoAgente(est, p)) || (suspensa && enviadas.length > 0);
+    if (sit === 'nao_respondeu' && !pedidoVivo) return saida({ classe: 'atv-alerta', nome: vida.titulo, acao: vida.detalhe || '', reiniciar: false, situacao: sit });
     if (sit === 'ligando') return saida({ classe: 'atv-cinza', nome: vida.titulo, acao: vida.detalhe || '', situacao: sit });
 
     // Um pedido enviado que está na fila ou com a digitação parada ainda não começou, mesmo com o agente trabalhando no pedido anterior.
-    const enviadas = emVoo.filter(p => p.estado === 'enviada' && !ehComando(p));
-    const suspensa = est.digitacao_suspensa === true;
     const trabalhando = sit === 'trabalhando' || (!vida && est.estado !== 'ocioso' && !est.alerta);
     if (trabalhando) {
       const filas = enviadas.filter(p => naFilaDoAgente(est, p));
@@ -110,7 +112,7 @@
     if (sit === 'trabalhando' || sit === 'esperando_voce') return saida({ padrao: true, situacao: sit });
 
     // Sem vida (servidor antigo): só o estado de sempre. Qualquer coisa fora de "ocioso" é da faixa de trabalho.
-    const ociosa = vida ? (sit === 'ociosa' || sit === 'nao_confirmada') : est.estado === 'ocioso';
+    const ociosa = vida ? (sit === 'ociosa' || sit === 'nao_confirmada' || sit === 'nao_respondeu') : est.estado === 'ocioso';
     if (!ociosa) return saida({ padrao: true, situacao: null });
 
     const { naoChegou, semConfirmacao } = contaEntrega(est, pendentes);
@@ -126,14 +128,15 @@
     if (emVoo.some(p => p.estado === 'enviando')) return saida({ classe: 'atv-cinza', nome: 'Enviando', situacao: 'enviando' });
 
     // Passaram 10 min sem prova de início nem de resposta: não some, e não oferece reinício. Fica até chegar evidência ou a pessoa dispensar.
+    // A fila e a digitação parada confirmadas pelo runner vêm antes do aviso de tempo, que só vale para o pedido sem essa evidência.
     const ativas = enviadas.filter(p => !p.semInicio);
-    if (!ativas.length && enviadas.length) {
-      return saida({ classe: 'atv-alerta', nome: 'Sem confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou há mais de 10 minutos e não há sinal de que o agente a leu. Olhe a conversa.', situacao: 'sem_inicio' });
-    }
     if (enviadas.length) {
       if (suspensa) return saida({ classe: 'atv-alerta', nome: 'Parada até destravar', acao: 'A digitação automática está parada. Use o botão Destravar da conversa.', situacao: 'parada_ate_destravar' });
-      const filas = ativas.filter(p => naFilaDoAgente(est, p));
+      const filas = enviadas.filter(p => naFilaDoAgente(est, p));
       if (filas.length) return saida({ classe: 'atv-cinza', nome: 'Na fila', acao: quem + ' lê quando terminar o que está fazendo.', situacao: 'na_fila' });
+      if (!ativas.length) {
+        return saida({ classe: 'atv-alerta', nome: 'Sem confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou há mais de 10 minutos e não há sinal de que o agente a leu. Olhe a conversa.', situacao: 'sem_inicio' });
+      }
       const maisAntiga = Math.min(...ativas.map(p => inicioDe(p, agora)));
       if (agora - maisAntiga > SEM_COMECAR_MS) {
         // Sem a fila e a digitação parada à vista (o colaborador não as recebe) o pedido pode estar guardado atrás de um rascunho do dono:
@@ -191,8 +194,9 @@
       sim.textContent = 'Reiniciando…';
       let texto;
       try {
-        await reinicia();
-        texto = 'Pedido de reinício enviado. A faixa abaixo mostra o estado do agente assim que ele responder.';
+        const r = await reinicia();
+        // A mesma mensagem da faixa de reinício: "enviado" só com o 202 válido; incerto e em andamento dizem o que o servidor disse.
+        texto = r && r.incerto ? r.mensagem : 'Pedido de reinício enviado. A faixa abaixo mostra o estado do agente assim que ele responder.';
       } catch (e) {
         texto = 'Não consegui pedir o reinício de ' + quem + ': ' + ((e && e.message) || 'sem detalhe') + '.';
       }

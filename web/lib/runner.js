@@ -136,13 +136,15 @@ function criarRunner({ log, timeoutMs }) {
     async input(agente, corpo) {
       const r = await chamar(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/input`, corpo);
       if (!r.ok && r.erro) return r;
-      // `recusa`: o runner mesmo respondeu (JSON { success:false, error }) com um status de rejeição antes de gravar o pedido
-      // (400, 401, 403, 404, 409, 413, 429, 503) ou com um `code` seu. 5xx sem isso (um 504 de intermediário, um 500 sem código)
-      // não prova que o pedido não entrou na fila.
+      // `recusa`: LISTA FECHADA do que prova que o pedido não entrou na fila. O runner mesmo respondeu (JSON { success:false, error })
+      // com 400, 401, 403, 404, 409, 413 ou 429, ou com um destes pares (status, code), todos antes de gravar o pedido:
+      // 500 NAO_ACORDOU, 507 FILA_NAO_GRAVADA, 503 FILA_NAO_GRAVADA (nada foi escrito no terminal) e 503 SEM_CAPACIDADE (recusa antes de aceitar).
+      // O resto (ERRO_INTERNO, código desconhecido, 5xx sem código, um 504 de intermediário) pode ter acontecido depois de gravar.
       if (!r.ok) {
         const c = r.corpo;
         const dele = !!c && typeof c === 'object' && c.success === false && typeof c.error === 'string';
-        const recusa = dele && (typeof c.code === 'string' || [400, 401, 403, 404, 409, 413, 429, 503].includes(r.status));
+        const par = `${r.status} ${c && c.code}`;
+        const recusa = dele && ([400, 401, 403, 404, 409, 413, 429].includes(r.status) || ['500 NAO_ACORDOU', '507 FILA_NAO_GRAVADA', '503 FILA_NAO_GRAVADA', '503 SEM_CAPACIDADE'].includes(par));
         return { ok: false, status: r.status, erro: motivoDoRunner(agente, r), code: c && typeof c.code === 'string' ? c.code : undefined, recusa };
       }
       const dados = r.corpo && r.corpo.data;
