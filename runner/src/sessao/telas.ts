@@ -259,6 +259,7 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
 }
 
 const MIN_LINHAS_DO_FIM = 20;
+const MIN_CARACTERES_DO_FIM = 20;
 
 /** As linhas da tela e onde começa o bloco final (rodapé, status, borda de baixo e linhas em branco), ou null se a tela tem diálogo
  *  reconhecido ou marca de diálogo nesse bloco. */
@@ -289,14 +290,20 @@ function topoDaCaixaAlta(r: { linhas: string[]; fim: number }): { de: number; co
 }
 
 /** Sem saber qual texto foi escrito: a tela tem a forma de uma caixa mais alta que ela, sem diálogo. Conservador: o bloco final traz a borda
- *  de baixo e uma linha de rodapé reconhecida (Claude); ou a região começa no marcador e há rodapé, ou nem rodapé há (Codex). */
-export function caixaAltaSemDialogo(tela: string): boolean {
+ *  de baixo e uma linha de rodapé reconhecida (Claude); ou a região começa no marcador e há rodapé (Codex). Sem rodapé nenhum (o Codex não o
+ *  desenha com a caixa alta) a forma sozinha não basta, porque um menu de tela cheia tem a mesma: só vale se a região mostrar o FIM do texto
+ *  de um dos pedidos retidos (`textosRetidos`); sem retido, sem rodapé não vale. */
+export function caixaAltaSemDialogo(tela: string, textosRetidos: string[] = []): boolean {
   const r = regiaoDaCaixa(tela);
   if (r === null) return false;
   const topo = topoDaCaixaAlta(r);
   if (topo === null) return false;
   const bloco = r.linhas.slice(r.fim).filter((l) => l.trim() !== "");
-  if (bloco.length === 0) return topo.comMarcador;
+  if (bloco.length === 0) {
+    if (!topo.comMarcador) return false;
+    const regiao = compacta(r.linhas.slice(topo.de, r.fim).map((l, k) => (k === 0 ? l.replace(RE_MARCADOR_NO_INICIO, "") : l)).join("\n"));
+    return regiao.length >= MIN_CARACTERES_DO_FIM && textosRetidos.some((t) => compacta(t).endsWith(regiao));
+  }
   const rodape = bloco.some((l) => !ehLimiteDaCaixa(l) && ehLinhaDeRodapeDoCodex(l));
   return rodape && (topo.comMarcador || bloco.some((l) => ehLimiteDaCaixa(l)));
 }

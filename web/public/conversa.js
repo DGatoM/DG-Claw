@@ -1286,23 +1286,30 @@ function filaSincroniza() {
   }
   if (est && Array.isArray(est.retidos)) {
     for (const p of pendentes) {
-      const x = p.msgId ? retidos.find(y => y.msg === p.msgId) : null;
+      const x = p.msgId ? retidos.find(y => y.msg === p.msgId) : (p.semMsg && p.retido ? retidos.find(y => y.id === p.retido.id) : null);
       const novo = x ? { id: x.id, chegou: x.chegou } : null;
       if (JSON.stringify(novo) !== JSON.stringify(p.retido || null)) { p.retido = novo; mudou = true; }
     }
     // retido que não tem balão nesta página (recarregou, ou o envio veio de outro aparelho): ganha um
     for (const x of retidos) {
-      if (!x.msg || pendentes.some(p => p.msgId === x.msg)) continue;
+      // Pedido sem mensagem de conversa (um comando cru, ou o que veio de outro canal): aparece pelo código e pelo horário.
+      if (x.msg ? pendentes.some(p => p.msgId === x.msg) : pendentes.some(p => p.semMsg && p.retido && p.retido.id === x.id)) continue;
       const quando = new Date(x.em);
       const hh = quando.toTimeString().slice(0, 5);
       pendentes.push({
-        n: ++seqPendente, texto: x.texto || ('Mensagem enviada às ' + hh + ' que ficou retida. O texto não está disponível nesta tela agora.'), estado: 'enviada', erro: null, cid: novoClienteId(),
+        semMsg: !x.msg,
+        n: ++seqPendente, texto: x.texto || (x.msg ? 'Mensagem enviada às ' + hh + ' que ficou retida. O texto não está disponível nesta tela agora.' : 'Pedido das ' + hh + ' (código ' + x.id + ') que ficou retido. Não é uma mensagem desta conversa e o texto não está disponível nesta tela.'), estado: 'enviada', erro: null, cid: novoClienteId(),
         criadoEm: x.em, epLocal: x.em / 1000, ep: x.em / 1000 - 2, tentativa: 1,
         hhmm: hh, dia: quando.toLocaleDateString('pt-BR'),
-        fila: null, filaEm: x.em, msgId: x.msg, daFila: true, retido: { id: x.id, chegou: x.chegou },
+        fila: null, filaEm: x.em, msgId: x.msg || null, daFila: true, retido: { id: x.id, chegou: x.chegou },
       });
       mudou = true;
     }
+  }
+  if (est && Array.isArray(est.retidos)) {
+    const antesSemMsg = pendentes.length;
+    pendentes = pendentes.filter(p => !(p.semMsg && !p.retido));   // o pedido sem mensagem deixou de ser retido
+    if (pendentes.length !== antesSemMsg) mudou = true;
   }
   avisoDestravarSincroniza(est, retidos);
   for (const p of pendentes) {
@@ -4425,7 +4432,7 @@ async function destravarEReenviar(id, incerto) {
   destravando = true;
   mostraErro('');
   try {
-    const d = await api(API + '/destravar', { method: 'POST', body: id ? { reenviar: [id], aceitarDuplicar: !!incerto } : {}, timeoutMs: 20000 });
+    const d = await api(API + '/destravar', { method: 'POST', body: id ? { reenviar: [id], aceitarDuplicar: !!incerto } : {}, timeoutMs: 30000 });
     const n = d && Array.isArray(d.reenfileirados) ? d.reenfileirados.length : 0;
     mostraAviso(n ? 'Destravei ' + AGENTE.nome + ' e a mensagem voltou para a fila.' : 'Destravei ' + AGENTE.nome + ': a caixa do terminal está livre.');
   } catch (e) {
@@ -4442,7 +4449,7 @@ if (btnDestravar) btnDestravar.onclick = () => destravarEReenviar(null, false);
 function avisoDestravarSincroniza(est, retidos) {
   const el = document.getElementById('avisoDestravar');
   if (!el) return;
-  const mostrar = !!(est && est.digitacao_suspensa) && !retidos.some(x => x.msg);
+  const mostrar = !!(est && est.digitacao_suspensa) && retidos.length === 0;
   el.hidden = !mostrar;
   if (mostrar) el.querySelector('.txt').textContent = 'As mensagens a ' + AGENTE.nome + ' estão paradas: a caixa do terminal dele tem texto ou um aviso aberto.';
 }

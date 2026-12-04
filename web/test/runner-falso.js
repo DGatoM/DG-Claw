@@ -60,9 +60,10 @@ function criarRunnerFalso(opcoes) {
       req.on('data', (c) => partes.push(c));
       req.on('end', () => {
         const corpo = JSON.parse(Buffer.concat(partes).toString('utf8'));
-        if (o.semRotaDestravar) return json(404, { success: false, error: 'sem rota' });
+        if (o.semRotaDestravar) return json(404, { success: false, error: 'sem rota', code: 'ROTA_INEXISTENTE' });
         if (o.falhaDestravar) return json(o.falhaDestravar.status, o.falhaDestravar.corpo);
         rec.destravares.push(corpo);
+        if (o.respostaDestravar) return json(o.respostaDestravar.status, o.respostaDestravar.corpo);
         return json(200, { success: true, data: { destravado: true, reenfileirados: corpo.reenviar || [] } });
       });
       return undefined;

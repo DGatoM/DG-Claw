@@ -14,7 +14,7 @@ logarClaude(amb);
 const { GerenteDeSessoes } = await import("./sessoes.js");
 const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
-const { devolverSemRecibo, espelharFila } = await import("./sessao/fila.js");
+const { destinoDaSessao, devolverNaoEnviadosParaAFila, devolverSemRecibo, espelharFila, talvezSoltarFila } = await import("./sessao/fila.js");
 const { gravarFila } = await import("./fila-ocioso.js");
 const { Sessao } = await import("./sessao.js");
 
@@ -145,18 +145,29 @@ test("terminal novo: o retido não enviado volta para a frente da fila e é entr
   await subirComCaixaAlta();
   s.retidos = [];
   s.filaQuandoIdle = [];
+  const destino = destinoDaSessao(s);
   s.retidos.push(
-    { texto: "incerto-comum", em: 1, digitado: true, incerto: true, id: "bbbb0001" },
-    { texto: "nunca-chegou-1", em: 2, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0002" },
-    { texto: "nunca-chegou-2", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0003" },
+    { texto: "incerto-comum", em: 1, digitado: true, incerto: true, id: "bbbb0001", destino },
+    { texto: "nunca-chegou-1", em: 2, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0002", destino },
+    { texto: "nunca-chegou-2", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0003", destino },
+    { texto: "com-\rcontrole", em: 4, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0004", destino },
   );
   (s.proc as { kill(): void }).kill();
   await esperarAte(() => s.proc === null, 8_000, "o terminal antigo sair");
-  await s.subir("nova"); // terminal novo (reinício)
+  // Sem transcript no disco o "retomar" abre uma conversa NOVA: o destino mudou, e nenhum pedido volta sozinho.
+  await s.subir("retomar");
   await esperarAte(() => s.estado.status === "idle", 8_000, "o terminal novo ficar ocioso");
+  await dormir(500);
+  assert.equal(promptsDe("nunca-chegou-1"), 0, "outra conversa: o pedido não vai sozinho");
+  assert.equal(s.retidos.length, 4);
+  // Na mesma conversa (mesmo destino) o não enviado volta para a frente da fila e é entregue uma vez.
+  const agora = destinoDaSessao(s);
+  for (const it of s.retidos) it.destino = agora;
+  devolverNaoEnviadosParaAFila(s);
+  talvezSoltarFila(s);
   await esperarAte(() => promptsDe("nunca-chegou-1") === 1 && promptsDe("nunca-chegou-2") === 1, 25_000, "os dois voltarem e serem entregues");
   assert.equal(promptsDe("incerto-comum"), 0, "o incerto comum nunca vai sozinho");
-  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto-comum"]);
+  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto-comum", "com-\rcontrole"], "o texto com caractere de controle nunca volta sozinho");
   const ordem = claudes().filter((l) => l.modo === "prompt" && /^nunca-chegou/.test(l.texto)).map((l) => l.texto);
   assert.deepEqual(ordem.slice(-2), ["nunca-chegou-1", "nunca-chegou-2"], "na ordem em que estavam");
   s.retidos = [];
@@ -167,19 +178,27 @@ test("reinício do runner: o item não enviado do disco volta limpo para a frent
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });
   const arquivo = path.join(pasta, "fila-ocioso", `${id}.json`);
+  const nova = (): InstanceType<typeof Sessao> =>
+    new Sessao({ id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" } as never }, porta, {
+      arquivoDeEstado: path.join(pasta, "runner-state.json"),
+      pastaDeEstado: pasta,
+    } as never);
+  const destino = destinoDaSessao(nova());
   gravarFila(arquivo, [
     { texto: "incerto-antigo", em: 1, digitado: true, incerto: true, id: "cccc0001" },
     { texto: "comum-na-fila", em: 2, id: "cccc0002" },
-    { texto: "nao-enviado-antigo", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "cccc0003" },
+    { texto: "nao-enviado-antigo", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "cccc0003", destino },
+    { texto: "de-outro-destino", em: 4, digitado: true, incerto: true, naoEnviado: true, id: "cccc0004", destino: "codex|assinatura|outra-conversa" },
+    { texto: "sem-destino", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "cccc0005" },
   ], "teste");
   const s2 = new Sessao({ id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" } as never }, porta, {
     arquivoDeEstado: path.join(pasta, "runner-state.json"),
     pastaDeEstado: pasta,
   } as never);
   assert.deepEqual(s2.filaQuandoIdle.map((i) => [i.texto, i.digitado, i.incerto, i.naoEnviado]), [["nao-enviado-antigo", undefined, undefined, undefined], ["comum-na-fila", undefined, undefined, undefined]]);
-  assert.deepEqual(s2.retidos.map((i) => i.texto), ["incerto-antigo"]);
+  assert.deepEqual(s2.retidos.map((i) => [i.texto, i.naoEnviado]), [["incerto-antigo", undefined], ["de-outro-destino", true], ["sem-destino", true]], "destino diferente ou ausente continua retido");
   const noDisco = JSON.parse(fs.readFileSync(arquivo, "utf8")).itens;
-  assert.deepEqual(noDisco.map((i: any) => [i.texto, i.naoEnviado]), [["nao-enviado-antigo", undefined], ["comum-na-fila", undefined], ["incerto-antigo", undefined]]);
+  assert.deepEqual(noDisco.map((i: any) => [i.texto, i.naoEnviado]), [["nao-enviado-antigo", undefined], ["comum-na-fila", undefined], ["incerto-antigo", undefined], ["de-outro-destino", true], ["sem-destino", true]]);
   s2.parar("fim do teste");
 });
 
@@ -293,6 +312,68 @@ test("destravar: se o Ctrl+C não esvazia a caixa, 409 CAIXA_NAO_LIMPOU, tudo co
   assert.equal(ctrlCs() - antes, 1, "o segundo Ctrl+C não foi mandado");
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
+});
+
+test("destravar recusa na hora (409 ENVIO_EM_CURSO) se a cadeia de envio está ocupada, sem esperar a vez e sem escrever", async () => {
+  await subirComCaixaAlta();
+  s.retidos = [{ texto: "espera-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a001" }];
+  espelharFila(s);
+  s.enviosNaCadeia = 1;
+  const antes = ctrlCs();
+  try {
+    const r = await destravar({ reenviar: ["1111a001"] });
+    assert.equal(r.status, 409);
+    assert.equal(r.corpo.code, "ENVIO_EM_CURSO");
+  } finally {
+    s.enviosNaCadeia = 0;
+  }
+  assert.equal(ctrlCs(), antes);
+  assert.deepEqual(s.retidos.map((i) => i.id), ["1111a001"]);
+  s.retidos = [];
+  espelharFila(s);
+});
+
+test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido continua retido e nada é reenviado", async () => {
+  await subirComCaixaAlta();
+  s.retidos = [{ texto: "nao-grava-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a002" }];
+  espelharFila(s);
+  s.digitacaoSuspensaEm = Date.now();
+  const arquivo = s.arquivoDaFila;
+  (s as { arquivoDaFila: string }).arquivoDaFila = "/dev/null/fila-que-nao-grava.json";
+  try {
+    const r = await destravar({ reenviar: ["1111a002"] });
+    assert.equal(r.status, 503, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.code, "FILA_NAO_GRAVADA");
+  } finally {
+    (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
+  }
+  assert.deepEqual(s.retidos.map((i) => [i.id, i.naoEnviado]), [["1111a002", true]]);
+  assert.equal(s.filaQuandoIdle.length, 0);
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação continua suspensa");
+  await dormir(300);
+  assert.equal(promptsDe("nao-grava-1"), 0);
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+  espelharFila(s);
+});
+
+test("escrita de fora com a fila sem gravar: a marca de não enviado fica como estava e o motivo é devolvido", async () => {
+  await subirComCaixaAlta();
+  s.retidos = [{ texto: "marca-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a003", destino: destinoDaSessao(s) }];
+  espelharFila(s);
+  const arquivo = s.arquivoDaFila;
+  (s as { arquivoDaFila: string }).arquivoDaFila = "/dev/null/fila-que-nao-grava.json";
+  try {
+    const motivo = s.registrarEscritaDeFora("x");
+    assert.equal(typeof motivo, "string");
+    assert.equal(s.retidos[0].naoEnviado, true, "a marca não foi tirada");
+  } finally {
+    (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
+  }
+  assert.equal(s.registrarEscritaDeFora("x"), null);
+  assert.equal(s.retidos[0].naoEnviado, undefined);
+  s.retidos = [];
+  espelharFila(s);
 });
 
 test("destravar sem terminal vivo é 409 SEM_TERMINAL", async () => {

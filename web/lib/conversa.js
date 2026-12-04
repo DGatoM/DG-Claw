@@ -856,6 +856,26 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     return { status: 202, corpo: { ok: true, agente: agente.slug, sessao: dados.sessao || null, modo: dados.modo || null } };
   }
 
+  // Mensagens locais por código do runner: o texto livre dele nunca chega ao dono nem ao log.
+  const MOTIVOS_DO_DESTRAVAR = {
+    SEM_TERMINAL: 'o agente não tem um terminal vivo. Suba o agente (Retomar ou Reiniciar).',
+    AGENTE_OCUPADO: 'o agente não está ocioso. Espere ele terminar e tente de novo.',
+    ENVIO_EM_CURSO: 'há um envio digitando ou esperando a vez neste agente. Espere terminar (até cerca de 2 minutos) e tente de novo.',
+    PEDIDO_NAO_RETIDO: 'um dos pedidos já não está retido (foi reenviado ou descartado). Atualize a tela.',
+    CHEGADA_INCERTA: 'não se sabe se o pedido chegou ao agente, e reenviá-lo pode fazê-lo executar duas vezes. Confira a conversa e confirme o reenvio.',
+    TELA_INSTAVEL: 'a tela do terminal não parou de mudar. Espere alguns segundos e tente de novo.',
+    DIALOGO_ABERTO: 'o terminal está com um diálogo ou pergunta aberto. Responda no terminal do agente e tente de novo.',
+    CAIXA_NAO_RECONHECIDA: 'a tela do terminal não mostra com clareza a caixa de composição, e nenhuma tecla foi mandada. Use o botão Reiniciar.',
+    AGUARDE: 'um Ctrl+C acabou de ser mandado e um segundo seguido fecharia o agente. Espere alguns segundos ou use o botão Reiniciar.',
+    CAIXA_NAO_LIMPOU: 'mandei um Ctrl+C e a caixa do terminal não ficou vazia. Use o botão Reiniciar.',
+    TERMINAL_TROCADO: 'o terminal do agente foi trocado durante o destravar. Atualize a tela e tente de novo.',
+    ALGUEM_ESCREVEU: 'alguém escreveu no terminal durante a conferência, e o pedido pode ter sido aceito. Confira a conversa, atualize a tela e tente de novo.',
+    PEDIDO_MUDOU: 'um pedido mudou de situação durante o destravar. Atualize a tela e confira os pedidos retidos.',
+    FILA_NAO_GRAVADA: 'o runner não conseguiu gravar a fila no disco, e nada foi reenviado. Confira o espaço em disco e tente de novo.',
+    REENVIAR_INVALIDO: 'o runner recusou a lista de pedidos. Atualize a tela e tente de novo.',
+    ACEITAR_DUPLICAR_INVALIDO: 'o runner recusou o pedido de confirmação. Atualize a tela e tente de novo.',
+  };
+
   /**
    * O botão "Destravar e reenviar": pede ao runner que esvazie a caixa do terminal e devolva à fila os pedidos retidos escolhidos.
    * Os ids vêm de `retidos` da atividade. Devolve { status, corpo } com motivo e o que fazer em toda falha.
@@ -869,24 +889,32 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (c.aceitarDuplicar !== undefined && typeof c.aceitarDuplicar !== 'boolean') {
       return erro(400, 'O campo "aceitarDuplicar" precisa ser verdadeiro ou falso. Nada foi feito.');
     }
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/destravar`, { reenviar: ids, aceitarDuplicar: c.aceitarDuplicar === true });
+    // O destravar pode demorar (espera a tela assentar e a caixa esvaziar): prazo próprio, e resposta pequena.
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/destravar`, { reenviar: ids, aceitarDuplicar: c.aceitarDuplicar === true }, 20000, { maxBytes: 16 * 1024, prazoMs: 20000 });
+    // Depois que o pedido saiu, uma conexão que cai ou uma resposta que não confere deixa em aberto se o runner agiu: nunca "Nada foi feito".
+    const incerto = (porque) => {
+      log('erro', `Destravar ${agente.slug} (por ${quem}): não sei se foi feito (${porque}).`);
+      return erro(504, `Não sei se o destravamento do agente ${agente.nome} foi feito (${porque}). Atualize a tela e confira o terminal e a conversa antes de tentar de novo: o texto da caixa pode ter sido apagado e o pedido pode ter voltado à fila.`, { codigo: 'INCERTO' });
+    };
     if (r.erro) {
-      log('erro', `Destravar ${agente.slug} (por ${quem}): não consegui falar com o runner: ${r.erro}`);
-      return erro(503, `${r.erro} Nada foi feito: os pedidos continuam guardados. Tente de novo em instantes.`);
+      if (!r.antesDoEnvio) return incerto('a conexão caiu, a resposta foi cortada ou passou do prazo');
+      log('erro', `Destravar ${agente.slug} (por ${quem}): não consegui falar com o runner; o pedido não foi enviado.`);
+      return erro(503, `Não consegui falar com o runner de ${agente.nome}. Nada foi feito: os pedidos continuam guardados. Tente de novo em instantes.`, { codigo: 'RUNNER_FORA' });
     }
-    if (r.status === 404) {
-      const msg = `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de destravar (POST /api/agents/${agente.agente_id}/destravar). Atualize o agente pelo Admin; enquanto isso, use o botão Reiniciar.`;
-      log('erro', `Destravar ${agente.slug}: ${msg}`);
-      return erro(501, msg);
+    const corpoR = r.corpo && typeof r.corpo === 'object' ? r.corpo : {};
+    if (r.status === 404 && corpoR.success === false && corpoR.code === 'ROTA_INEXISTENTE') {
+      log('erro', `Destravar ${agente.slug}: o runner respondeu ROTA_INEXISTENTE (HTTP 404).`);
+      return erro(501, `O runner de ${agente.nome} é de uma versão antiga e não tem a rota de destravar (POST /api/agents/${agente.agente_id}/destravar). Atualize o agente pelo Admin; enquanto isso, use o botão Reiniciar.`, { codigo: 'RUNNER_ANTIGO' });
     }
     if (!r.ok) {
-      const motivo = motivoDoRunner(agente, r);
-      log('erro', `Destravar ${agente.slug} (por ${quem}) recusado pelo runner (HTTP ${r.status}): ${motivo}`);
-      const codigo = r.corpo && typeof r.corpo.code === 'string' ? r.corpo.code : undefined;
-      return erro(r.status === 409 ? 409 : 502, `O runner de ${agente.nome} não destravou: ${motivo} Os pedidos continuam guardados.`, codigo ? { codigo } : undefined);
+      const codigo = corpoR.success === false && typeof corpoR.code === 'string' && Object.prototype.hasOwnProperty.call(MOTIVOS_DO_DESTRAVAR, corpoR.code) ? corpoR.code : null;
+      if (!codigo) return incerto(`o runner respondeu HTTP ${Number(r.status) || 0} com um formato que não reconheço`);
+      log('erro', `Destravar ${agente.slug} (por ${quem}) recusado pelo runner: ${codigo} (HTTP ${Number(r.status) || 0}).`);
+      return erro(r.status === 409 ? 409 : 502, `O runner de ${agente.nome} não destravou: ${MOTIVOS_DO_DESTRAVAR[codigo]} Os pedidos continuam guardados.`, { codigo });
     }
-    const dados = (r.corpo && r.corpo.data) || {};
-    const reenfileirados = Array.isArray(dados.reenfileirados) ? dados.reenfileirados.filter((x) => typeof x === 'string' && RX_ID_RETIDO.test(x)) : [];
+    const dados = corpoR.success === true && corpoR.data && typeof corpoR.data === 'object' ? corpoR.data : null;
+    if (!dados || dados.destravado !== true || !Array.isArray(dados.reenfileirados)) return incerto('a resposta do runner não tem o formato esperado');
+    const reenfileirados = dados.reenfileirados.filter((x) => typeof x === 'string' && RX_ID_RETIDO.test(x));
     estadoRunner.delete(agente.slug);   // a tela precisa ver já a caixa liberada, não o cache de 2 s
     log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${reenfileirados.length} pedido(s) de volta à fila.`);
     return { status: 200, corpo: { ok: true, agente: agente.slug, reenfileirados } };

@@ -519,7 +519,11 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           } else {
-            sessao.registrarEscritaDeFora(texto);
+            const recusa = sessao.registrarEscritaDeFora(texto);
+            if (recusa !== null) {
+              json(res, { success: false, error: `Nada foi escrito no terminal: ${recusa}.`, howToFix: "conferir o espaço em disco do runner e repetir o envio", code: "FILA_NAO_GRAVADA" }, 503);
+              return;
+            }
             sessao.escrever(texto);
           }
           json(res, { success: true, data: { enviado: true, submit: enviar, chars: texto.length } });
@@ -821,7 +825,13 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             }
             return;
           }
-          sessao.registrarEscritaDeFora(msg.data);
+          {
+            const recusa = sessao.registrarEscritaDeFora(msg.data);
+            if (recusa !== null) {
+              if (ws.readyState === 1) ws.send(JSON.stringify({ type: "error", code: "FILA_NAO_GRAVADA", message: `A tecla não foi ao terminal: ${recusa}.` }));
+              return;
+            }
+          }
           sessao.escrever(msg.data);
           return;
         case "request_terminal_buffer": {

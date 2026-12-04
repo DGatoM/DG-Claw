@@ -469,6 +469,17 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
 
 /** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
  *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
+/** Provedor, conta e id da conversa de agora: com quem um pedido retido falaria se fosse entregue neste momento. */
+export function destinoDaSessao(s: Sessao): string {
+  const e = s.escolhaAtual();
+  return `${e.provedor}|${e.auth}|${s.estado.sessionId ?? ""}`;
+}
+
+/** Um texto com `\r` ou outro caractere de controle (fora `\n` e `\t`) pode ter acionado o envio por si só ao ser escrito no terminal:
+ *  a falta do nosso Enter não prova que o CLI não o recebeu. */
+const TEM_CONTROLE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+export const textoSemControle = (texto: string): boolean => !TEM_CONTROLE.test(texto);
+
 export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
@@ -478,8 +489,9 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   if (j >= 0) s.filaQuandoIdle.splice(j, 1);
   item.incerto = true;
   // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
-  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais) item.naoEnviado = true;
+  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && textoSemControle(item.texto)) item.naoEnviado = true;
   else delete item.naoEnviado;
+  item.destino = destinoDaSessao(s);
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
   descartarRetidosAlemDoLimite(s);
@@ -632,9 +644,11 @@ export function devolverSemRecibo(s: Sessao, motivo: string): void {
  *  foi dado e ninguém de fora escreveu depois) voltam para a FRENTE da fila, em ordem, limpos das marcas, e são entregues uma vez. Os
  *  incertos comuns continuam retidos e nunca vão sozinhos. */
 export function devolverNaoEnviadosParaAFila(s: Sessao): void {
-  const voltam = s.retidos.filter((it) => it.naoEnviado);
+  const destino = destinoDaSessao(s);
+  const volta = (it: ItemDaFila) => it.naoEnviado === true && it.destino === destino && textoSemControle(it.texto);
+  const voltam = s.retidos.filter(volta);
   if (voltam.length === 0) return;
-  s.retidos = s.retidos.filter((it) => !it.naoEnviado);
+  s.retidos = s.retidos.filter((it) => !volta(it));
   for (const it of voltam) limparMarcasDeRetido(it);
   s.filaQuandoIdle.unshift(...voltam);
   log.info(
@@ -650,6 +664,7 @@ export function limparMarcasDeRetido(it: ItemDaFila): void {
   delete it.digitado;
   delete it.incerto;
   delete it.naoEnviado;
+  delete it.destino;
 }
 
 /** O que o disco guardava no boot: os retidos (incertos) continuam retidos, e os digitados sem recibo (o runner
@@ -663,7 +678,7 @@ export function recuperarDoDisco(s: Sessao): void {
       it.id = randomUUID().slice(0, 8);
       mudou = true;
     }
-    if (it.incerto && it.naoEnviado) {
+    if (it.incerto && it.naoEnviado && it.destino === destinoDaSessao(s) && textoSemControle(it.texto)) {
       // O runner reiniciou, então o terminal é novo: o pedido nunca chegou ao CLI e volta para a frente da fila.
       limparMarcasDeRetido(it);
       naoEnviados.push(it);
