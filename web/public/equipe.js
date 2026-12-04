@@ -5,7 +5,7 @@
    Todo texto que vem do servidor entra com textContent. */
 (function () {
   const $ = id => document.getElementById(id);
-  const est = { dados: null, editando: null, funcoes: null };
+  const est = { dados: null, editando: null, funcoes: null, verDesligadas: false };
   const NOME_MARCA = (typeof dsMarca !== 'undefined' && dsMarca.nome) || 'DG Claw';
 
   function el(tag, classe, texto) {
@@ -21,8 +21,13 @@
     return b;
   };
 
-  function mostraErro(texto) { const e = $('eqMsg'); e.textContent = texto || ''; e.hidden = !texto; if (texto) $('eqOk').hidden = true; }
-  function mostraOk(texto) { const e = $('eqOk'); e.textContent = texto || ''; e.hidden = !texto; if (texto) $('eqMsg').hidden = true; }
+  /* A mensagem fica no topo; no celular o botão que a causou pode estar milhares de pixels abaixo, então ela vem até a vista. */
+  function mostraMsg(id, outro, texto) {
+    const e = $(id); e.textContent = texto || ''; e.hidden = !texto;
+    if (texto) { $(outro).hidden = true; e.scrollIntoView({ block: 'center' }); }
+  }
+  function mostraErro(texto) { mostraMsg('eqMsg', 'eqOk', texto); }
+  function mostraOk(texto) { mostraMsg('eqOk', 'eqMsg', texto); }
 
   async function chama(metodo, url, corpo) {
     let r;
@@ -41,7 +46,7 @@
   }
 
   async function carrega() {
-    est.dados = await chama('GET', '/api/v1/equipe');
+    est.dados = await chama('GET', '/api/v1/equipe' + (est.verDesligadas ? '?desligadas=1' : ''));
     desenhaLista();
     if (est.funcoes) desenhaFuncoes();
   }
@@ -65,7 +70,7 @@
     if (p.estado.detalhe) cEstado.append(el('div', 'eq-email', p.estado.detalhe));
     if (p.estado.codigo !== 'desligada') {
       const c = p.colaborador;
-      cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : 'Convidada(o), ainda não entrou') : 'Sem login próprio'));
+      cEstado.append(el('div', 'eq-email', !p.agente ? '' : c.convidado ? (c.entrou ? 'Já entrou no painel' : 'Convidada(o), ainda não entrou') : 'Ainda sem login no painel'));
     }
     const cInt = celula('Integrações');
     if (p.integracoes.length) {
@@ -111,8 +116,8 @@
     for (const t of ['Pessoa', 'Função', 'Agente', 'Motor de IA', 'Estado', 'Integrações', 'O que falta', 'Ações']) { const th = el('th', '', t); th.scope = 'col'; cab.append(th); }
     const thead = el('thead'); thead.append(cab);
     const tbody = el('tbody');
-    const ativas = d.pessoas.filter(p => !p.desligado_em);
-    tbody.append(...ativas.map(linhaDaPessoa));
+    const visiveis = est.verDesligadas ? d.pessoas : d.pessoas.filter(p => !p.desligado_em);
+    tbody.append(...visiveis.map(linhaDaPessoa));
     tab.append(thead, tbody);
     caixa.push(tab);
     corpo.replaceChildren(...caixa);
@@ -180,22 +185,29 @@
     const salvar = el('button', 'eq-btn eq-pri', p ? 'Salvar' : 'Cadastrar'); salvar.type = 'submit';
     const cancela = botao('Cancelar', '', () => { $('eqFormSec').hidden = true; });
     const linha = el('div', 'eq-acoes'); linha.append(salvar, cancela);
-    const dicaAgente = el('span', 'eq-dica', 'O Web não cria agentes. Se escolher "criar um agente novo", use depois o botão Pedir ao Admin da pessoa.');
+    /* O erro do cadastro aparece aqui, junto do botão: no celular o topo da página fica longe. */
+    const erroForm = el('p', 'eq-msg erro eq-msg-form'); erroForm.setAttribute('role', 'alert'); erroForm.hidden = true;
+    const erroNoForm = (texto, campo) => { erroForm.textContent = texto; erroForm.hidden = false; if (campo) campo.focus({ preventScroll: true }); erroForm.scrollIntoView({ block: 'center' }); };
+    const dicaAgente = el('span', 'eq-dica', 'Esta tela não cria o agente. Se escolher "Criar um agente novo", toque depois em Pedir ao Admin na linha da pessoa.');
+    extras.append(el('span', 'eq-dica eq-dica-linha', 'Só marque se a pessoa precisa de algum sistema além dos da função. Na dúvida, deixe tudo desmarcado.'));
     const lf = campo('Função', fun); lf.append(dicaFuncao);
     const la = campo('Agente', ag); la.append(dicaAgente);
-    f.replaceChildren(campo('Nome', nome), campo('E-mail (será o login da pessoa)', mail), lf, campo('Motor de IA (o plano que a pessoa tem)', mot), la, extras, linha);
+    f.replaceChildren(campo('Nome', nome), campo('E-mail (será o login da pessoa)', mail), lf, campo('Motor de IA (o plano que a pessoa tem)', mot), la, extras, erroForm, linha);
+    f.noValidate = true; // as mensagens saem em português, da tela ou da API, e não do navegador
     f.onsubmit = async ev => {
       ev.preventDefault();
-      mostraErro(''); mostraOk('');
+      mostraErro(''); mostraOk(''); erroForm.hidden = true;
+      if (!nome.value.trim()) { erroNoForm('Escreva o nome da pessoa.', nome); return; }
+      if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa. Ele vira o login dela no painel.', mail); return; }
       salvar.disabled = true;
       const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
       try {
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);
         $('eqFormSec').hidden = true;
-        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Se ela ainda não tem agente, toque em Pedir ao Admin na linha dela para criar o agente, o login e as integrações.');
+        mostraOk(est.editando ? 'Dados salvos.' : 'Pessoa cadastrada. Agora toque em Pedir ao Admin na linha dela: a conversa do Admin abre com o pedido já escrito (criar o agente, se faltar, o login e as integrações). Confira e toque em enviar.');
         await carrega();
-      } catch (e) { mostraErro(e.message); } finally { salvar.disabled = false; }
+      } catch (e) { erroNoForm(e.message); } finally { salvar.disabled = false; }
     };
     $('eqFormSec').hidden = false;
     $('eqFormSec').scrollIntoView({ block: 'nearest' });
@@ -270,6 +282,11 @@
   }
 
   $('eqNova').addEventListener('click', () => abreForm(null));
+  $('eqVerDesligadas').addEventListener('click', ev => {
+    est.verDesligadas = !est.verDesligadas;
+    ev.currentTarget.textContent = est.verDesligadas ? 'Esconder desligadas' : 'Ver desligadas';
+    carrega().catch(e => mostraErro('Não consegui carregar a Equipe. ' + e.message));
+  });
   $('eqEditaFuncoes').addEventListener('click', abreFuncoes);
 
   /* ── Tutorial ───────────────────────────────────────────────────────────── */
@@ -277,7 +294,7 @@
     pessoas: [
       { alvo: '#eqPessoas', titulo: 'Pessoas e agentes',
         oque: 'A lista de quem trabalha na empresa, com o agente de IA de cada pessoa, o plano de IA que ela usa e as integrações que a função dela pede.',
-        como: 'Cada linha (ou cartão, no celular) mostra o estado do agente, as integrações como etiquetas com palavra (Conectada, Atenção, Com defeito, Falta conectar) e a lista do que ainda falta. As etiquetas vêm do que o próprio agente registrou ao usar cada sistema.',
+        como: 'Cada linha (ou cartão, no celular) mostra o estado do agente, as integrações como etiquetas com palavra (Conectada, Atenção, Com defeito, Falta conectar) e a lista do que ainda falta. As etiquetas vêm do que o próprio agente registrou ao usar cada sistema. Sem leitura quer dizer que o painel ainda não consegue ver aquela integração; Sem uso recente, que o agente não a usa há algum tempo.',
         porque: 'Para quem cuida da tecnologia da empresa saber, num lugar só, se cada pessoa já pode trabalhar e o que falta fazer por ela.' },
       { alvo: '[data-tour="eq-nova"]', titulo: 'Nova pessoa',
         oque: 'O cadastro de quem acabou de entrar na empresa: nome, e-mail, função e o plano de IA dela.',
@@ -289,7 +306,7 @@
         porque: 'Assim, ao cadastrar alguém, as integrações certas aparecem sozinhas e ninguém esquece nenhuma.' },
       { alvo: '[data-tour="eq-lista"]', titulo: 'Lista da equipe',
         oque: 'Uma linha por pessoa ativa, com Pedir ao Admin, Editar e Desligar.',
-        como: 'Desligar tira o login da pessoa na hora e guarda a data. O agente dela não é apagado, para você não perder a memória e os arquivos; se quiser apagá-lo, peça ao Admin.',
+        como: 'Pedir ao Admin abre a conversa do Admin com o pedido já escrito no campo de mensagem: confira e toque em enviar. Desligar tira o login da pessoa na hora e guarda a data (o botão Ver desligadas mostra quem saiu). O agente dela não é apagado, para você não perder a memória e os arquivos; se quiser apagá-lo, peça ao Admin.',
         porque: 'Quem sai da empresa não pode continuar com acesso, e o histórico fica guardado.' },
     ],
     form: [

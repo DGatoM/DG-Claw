@@ -22,11 +22,13 @@ body.eq *{box-sizing:border-box}
 .eq-msg.erro{background:#fdecea;border:1px solid #e6a5a0;color:#8c1d18}
 .eq-msg.ok{background:#eaf6ee;border:1px solid #b9dcc6;color:#1f6a3d}
 .eq-msg[hidden]{display:none}
+.eq-msg-form{margin:0 0 10px}
 .eq-aviso{margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fff7e0;border:1px solid #e3c27a;color:#6b4a00;font-size:14px;overflow-wrap:anywhere}
 .eq-campo{display:flex;flex-direction:column;gap:4px;font-size:13.5px;font-weight:600;color:#38523f;margin:0 0 10px;min-width:0}
 .eq-campo input,.eq-campo select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--eq-linha);border-radius:12px;background:#f4f8f4;color:var(--eq-txt);width:100%;max-width:100%}
 .eq-campo input:focus,.eq-campo select:focus{outline:none;border-color:var(--eq-acento);background:#fff}
 .eq-dica{font-weight:400;font-size:13px;color:var(--eq-fraco)}
+.eq-dica-linha{flex:1 0 100%;order:-1}
 .eq-marcas{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 0 10px;padding:0;border:0;min-width:0}
 .eq-marcas legend{font-size:13.5px;font-weight:600;color:#38523f;padding:0;margin-bottom:4px}
 .eq-marca{display:inline-flex;align-items:center;gap:6px;min-height:36px;font-size:14.5px}
@@ -34,7 +36,10 @@ body.eq *{box-sizing:border-box}
 /* Lista: tabela no desktop, cartões no celular */
 .eq-tab{width:100%;border-collapse:collapse}
 .eq-tab th{text-align:left;font-size:12.5px;color:var(--eq-fraco);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--eq-linha)}
-.eq-tab td{padding:10px 8px;border-bottom:1px solid var(--eq-linha);vertical-align:top;overflow-wrap:anywhere;min-width:0}
+/* break-word (e não anywhere) na célula: a coluna cresce até caber a palavra, sem partir "Atendimento" no meio */
+.eq-tab td{padding:10px 8px;border-bottom:1px solid var(--eq-linha);vertical-align:top;overflow-wrap:break-word;min-width:0}
+.eq-tab td.eq-c-pessoa{min-width:170px}
+.eq-tab .eq-email{overflow-wrap:anywhere}
 .eq-nome{font-weight:700}
 .eq-email{color:var(--eq-fraco);font-size:13.5px}
 .eq-pilulas{display:flex;flex-wrap:wrap;gap:6px}
