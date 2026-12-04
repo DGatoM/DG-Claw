@@ -269,7 +269,7 @@ Sentinela do servidor (vigia disco, memoria, agentes e servicos, e avisa por Tel
 
 Relatorio noturno de uso (so para quem esta em plano de manutencao; vem DESLIGADO)
   dgclaw relatorio-noturno [configurar|rodar|estado|ligar|desligar]   ver "dgclaw relatorio-noturno ajuda"
-      Manda toda noite so NUMEROS do uso dos agentes (quem travou, o que ficou sem resposta), nunca um trecho de conversa.
+      Manda toda noite so NUMEROS do uso dos agentes (quem travou, quedas e erros, pedidos parados na fila), nunca um trecho de conversa.
       Exemplo:  sudo dgclaw relatorio-noturno rodar --ensaio
 
 Botao de emergencia (tirar o servidor do ar)

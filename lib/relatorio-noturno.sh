@@ -30,6 +30,12 @@ relatorio_uso_erro() {
     exit 2
 }
 
+relatorio_tem_ensaio() {
+    local a
+    for a in "$@"; do [ "$a" = "--ensaio" ] && return 0; done
+    return 1
+}
+
 # Uso: relatorio_sem_argumentos <subcomando> "$@"
 relatorio_sem_argumentos() {
     local sub="$1"
@@ -50,7 +56,18 @@ relatorio_noturno_main() {
     case "$sub" in
         ""|ajuda|--ajuda) relatorio_sem_argumentos ajuda "$@"; relatorio_py ajuda ;;
         rodar)
-            if [ "$ENSAIO" = 1 ]; then relatorio_py rodar --ensaio "$@"; else relatorio_py rodar "$@"; fi ;;
+            if [ "$ENSAIO" = 1 ] || relatorio_tem_ensaio "$@"; then
+                relatorio_py rodar --ensaio "$@"
+            else
+                # O envio de verdade e sempre a unidade do timer, para o `desligar` alcancar os dois caminhos. A unidade nao
+                # recebe opcoes: opcao sem --ensaio e erro de uso, antes de qualquer efeito.
+                relatorio_sem_argumentos rodar "$@"
+                [ -f "$DG_UNITS/$RELATORIO_SERVICO" ] \
+                    || falha "a unidade $RELATORIO_SERVICO nao existe nesta maquina." "rode sudo dgclaw atualizar (ou o instalador) para criar as unidades e tente de novo."
+                relatorio_py validar || exit $?
+                executar systemctl start "$RELATORIO_SERVICO"
+                relatorio_py estado
+            fi ;;
         estado)
             relatorio_sem_argumentos estado "$@"
             if [ "$ENSAIO" != 1 ] && command -v systemctl >/dev/null 2>&1; then

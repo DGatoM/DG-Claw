@@ -525,17 +525,15 @@ class AdminNoCodex(Base):
         with open(os.path.join(pasta, nome), "w") as f:
             f.write(jl([x_meta(t("09:00"), cwd)] + registros))
 
-    def test_admin_no_codex_le_codex_home_sessions_e_so_os_rollouts_do_admin(self):
+    def test_admin_no_codex_pela_pasta_compartilhada_fica_sem_medida(self):
         chome = os.path.join(self.c.tmp, "root-codex")
         casa = self.admin("codex", codex_home_host=chome, transcripts_dir=chome + "/sessions")
         pasta = os.path.join(chome, "sessions", "2026", "12", "03")
         self.rollout(pasta, "rollout-1-aaaaaaaa-aaaa-4bbb-8ccc-444444444444.jsonl", casa,
-                     x_user(t("10:00"), "oi admin") + x_agente(t("10:01"), "oi") + x_user(t("10:10"), "e agora") + x_agente(t("10:11"), "ok"))
-        self.rollout(pasta, "rollout-2-bbbbbbbb-aaaa-4bbb-8ccc-444444444444.jsonl", "/root/outra-coisa",
-                     x_user(t("10:00"), "de outra sessao do root") + x_user(t("10:30"), "mais uma"))
+                     x_user(t("10:00"), "oi admin") + x_agente(t("10:01"), "oi"))
         a = por_nome(self.c.relatorio()[0])["admin"]
-        self.assertEqual((a["motor"], a["classificacao"]), ("codex", "ok"))
-        self.assertEqual((a["mensagens_da_pessoa"], a["respostas_do_agente"], a["sessoes_ativas"]), (2, 2, 1))
+        self.assertEqual((a["classificacao"], a["motivo_sem_medida"]), ("sem_medida", "fonte_compartilhada"))
+        self.assertIsNone(a["mensagens_da_pessoa"])
 
     def test_admin_no_claude_segue_pelo_transcripts_dir(self):
         chome = os.path.join(self.c.tmp, "root-codex")
@@ -692,7 +690,7 @@ print(vistos)
             for args in (["validar"], ["rodar", "--agora", AGORA], ["configurar"]):
                 p = self.c.roda(*args, entrada="HORA=03:00\n")
                 self.assertEqual(p.returncode, 1, (oct(modo), args))
-                self.assertIn("chmod 600", p.stderr)
+                self.assertIn("troque os tokens", p.stderr)
         os.chmod(caminho, 0o600)
         self.assertEqual(self.c.roda("validar").returncode, 0)
 
@@ -702,7 +700,7 @@ print(vistos)
         os.chown(caminho, 65534, 65534)
         p = self.c.roda("validar")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("chown", p.stderr)
+        self.assertIn("troque os tokens", p.stderr)
 
     # 8. orcamento de eventos
     def test_orcamento_de_eventos_marca_leitura_parcial(self):
@@ -784,6 +782,88 @@ print("\\n".join(r.motivo_de_transporte(c) for c in casos))
         ag = por_nome(rel)
         self.assertEqual((ag["ana"]["classificacao"], ag["ana"]["motivo_sem_medida"]), ("sem_medida", "leitura_negada"))
         self.assertEqual((ag["beto"]["classificacao"], ag["beto"]["mensagens_da_pessoa"]), ("ok", 0))
+
+
+# --- rodada 3 da revisao adversarial (PR 198) --------------------------------------------------
+
+class Rodada3(Base):
+    def destino(self):
+        recebidos = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                recebidos.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        self.c.agente("ana", "claude", [c_user(t("10:00"), "oi")])
+        self.c.conf(f"DESTINO_URL=http://127.0.0.1:{srv.server_port}/x\n")
+        return recebidos
+
+    def test_valor_que_parece_opcao_e_desde_com_horas_sao_recusados_sem_transporte(self):
+        recebidos = self.destino()
+        for args in (["--desde", "2026-12-03T00:00:00Z", "--horas", "--ensaio"], ["--horas", "--json"], ["--agora", "--ensaio"],
+                     ["--desde", "2026-12-03T00:00:00Z", "--horas", "5"]):
+            p = self.c.roda("rodar", *args)
+            self.assertEqual(p.returncode, 2, (args, p.stderr))
+            self.assertIn("O que fazer", p.stderr)
+        self.assertEqual(recebidos, [], "nenhum transporte foi chamado")
+
+    def test_bom_no_inicio_do_conf_nao_derruba_a_anonimizacao(self):
+        self.c.conf("\ufeffANONIMIZAR_AGENTES=1\nDESTINO_URL=http://127.0.0.1:9/x\n")
+        self.c.agente("cliente-maria", "claude", [c_user(t("10:00"), "oi")])
+        rel, _ = self.c.relatorio()
+        self.assertTrue(rel["servidor"]["agentes_anonimizados"])
+        self.assertNotIn("cliente-maria", json.dumps(rel))
+
+    def test_declaracao_fora_do_formato_bloqueia_e_comentario_nao(self):
+        self.c.agente("cliente-maria", "claude", [c_user(t("10:00"), "oi")])
+        caminho = self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\nexport ANONIMIZAR_AGENTES=1\n")
+        for args in (["validar"], ["rodar", "--ensaio", "--agora", AGORA]):
+            p = self.c.roda(*args)
+            self.assertEqual(p.returncode, 1, args)
+            self.assertIn("ANONIMIZAR_AGENTES", p.stderr)
+        with open(caminho) as f:
+            antes = f.read()
+        p = self.c.roda("configurar", entrada="HORA=03:00\n")
+        self.assertEqual(p.returncode, 1)
+        with open(caminho) as f:
+            self.assertEqual(f.read(), antes)
+        self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n# ANONIMIZAR_AGENTES=1 (exemplo)\n")
+        self.assertEqual(self.c.roda("validar").returncode, 0)
+
+    def test_recusa_do_conf_manda_reconferir_destino_e_trocar_tokens(self):
+        caminho = self.c.conf("DESTINO_URL=http://127.0.0.1:9/x\n")
+        os.chmod(caminho, 0o644)
+        p = self.c.roda("validar")
+        self.assertEqual(p.returncode, 1)
+        for trecho in ("Reconfira o destino", "recrie-o como root", "troque os tokens"):
+            self.assertIn(trecho, p.stderr)
+
+    def test_terminal_sem_como_esconder_a_digitacao_vira_erro(self):
+        env = {"PATH": os.environ.get("PATH", ""), "DGCLAW_RAIZ": self.c.raiz, "DGCLAW_RELATORIO_TESTE": "1"}
+        p = subprocess.run([sys.executable, "-I", MOTOR, "configurar", "--perguntar"], input="\nhttps://SEGREDO_URL_X.exemplo.org/\n",
+                           capture_output=True, text=True, env=env, timeout=60, start_new_session=True)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("não consegue esconder", p.stderr)
+        self.assertIn("entrada padrão", p.stderr)
+        self.assertNotIn("SEGREDO_URL_X", p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.c.raiz, "etc", "dgclaw", "relatorio-noturno.conf")))
+
+    def test_conf_que_e_fifo_nao_pendura(self):
+        caminho = os.path.join(self.c.raiz, "etc", "dgclaw", "relatorio-noturno.conf")
+        os.mkfifo(caminho, 0o600)
+        env = {"PATH": os.environ.get("PATH", ""), "DGCLAW_RAIZ": self.c.raiz, "DGCLAW_RELATORIO_TESTE": "1"}
+        for sub in ("estado", "validar"):
+            p = subprocess.run([sys.executable, "-I", MOTOR, sub], capture_output=True, text=True, env=env, timeout=15)
+            self.assertEqual(p.returncode, 1, sub)
+            self.assertIn("não é um arquivo comum", p.stderr)
 
 
 class Envio(Base):

@@ -75,6 +75,21 @@ afirma "e diz a chave" grep -q 'ANONIMIZAR_AGENTES' "$TMP/o.txt"
 chmod 644 "$CONF"
 dgclaw relatorio-noturno ligar >"$TMP/o.txt" 2>&1
 igual "ligar com .conf de modo aberto sai com 1" "1" "$?"
-afirma "e diz o chmod" grep -q 'chmod 600' "$TMP/o.txt"
+afirma "e manda trocar os tokens" grep -q 'troque os tokens' "$TMP/o.txt"
+
+echo "rodar de verdade passa pela unidade do timer"
+printf 'DESTINO_URL=http://127.0.0.1:9/x\n' >"$CONF"; chmod 600 "$CONF"
+dgclaw relatorio-noturno rodar >"$TMP/o.txt" 2>&1
+igual "rodar sem a unidade instalada sai com 1" "1" "$?"
+: >"$UNIDADES/dgclaw-relatorio-noturno.service"
+dgclaw relatorio-noturno rodar >"$TMP/o.txt" 2>&1
+igual "rodar com a unidade sai com 0" "0" "$?"
+afirma "dispara a unidade do servico" grep -q 'systemctl start dgclaw-relatorio-noturno.service' "$STUB_LOG"
+antes="$(wc -l <"$STUB_LOG")"
+dgclaw relatorio-noturno rodar --json >"$TMP/o.txt" 2>&1
+igual "rodar de verdade com opcao sai com 2" "2" "$?"
+igual "e nao dispara nada" "$antes" "$(wc -l <"$STUB_LOG")"
+dgclaw relatorio-noturno rodar --ensaio >"$TMP/o.txt" 2>&1
+igual "rodar --ensaio segue direto e nao dispara a unidade" "$antes" "$(wc -l <"$STUB_LOG")"
 
 fim

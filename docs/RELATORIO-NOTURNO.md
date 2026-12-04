@@ -32,12 +32,17 @@ sudo dgclaw relatorio-noturno estado                     # o que está configura
 sudo dgclaw relatorio-noturno desligar
 ```
 
-O `desligar` desliga o timer e também para a execução que estiver em andamento, para nada sair depois de o dono revogar. Opção que
+O `desligar` desliga o timer e também para a execução que estiver em andamento, para nada sair depois de o dono revogar. O
+`rodar` de verdade (sem `--ensaio`) dispara a mesma unidade do timer e espera ela terminar, para o `desligar` alcançar os dois
+caminhos; por isso ele não aceita opções (`--ensaio`, que só mostra, continua chamando o motor direto). Opção que
 o comando não conhece (por exemplo `ligar --ensiao`) sai com código 2 antes de qualquer efeito.
 
 A configuração fica em `/etc/dgclaw/relatorio-noturno.conf` (modo 600, `CHAVE=valor`, lido como texto e nunca executado).
 O arquivo precisa ser comum, de root e com modo 600 (sem permissão de grupo nem de outros): em qualquer outro caso o relatório
-recusa enviar e o `ligar` também, e a mensagem traz o `chown` e o `chmod` que arrumam. A mesma regra de leitura vale para o
+recusa enviar e o `ligar` também, e a mensagem manda reconferir o destino e os chats por uma fonte confiável, recriar o arquivo como root e trocar os tokens que
+ficaram legíveis (só ajustar dono e modo não basta). Um BOM no início é ignorado, e uma linha que cita `ANONIMIZAR_AGENTES` fora do
+formato exato (por exemplo `export ANONIMIZAR_AGENTES=1`) conta como privacidade inválida. O `configurar --perguntar` recusa
+terminal que não consegue esconder a digitação e indica a entrada padrão. A mesma regra de leitura vale para o
 `configurar`, que usa o mesmo leitor. Uma chave ausente vale o padrão; uma chave presente com valor inválido (inclusive vazio, ou
 com espaço antes do `=`) é erro, e para `ANONIMIZAR_AGENTES` é erro que bloqueia o envio. O instalador cria o arquivo só se ele não existir. Atualizar o DG Claw não religa nem desliga o envio, não troca o horário e
 não reescreve o arquivo. O `configurar` troca só as chaves que você mandou e mantém as demais linhas, na ordem. Ele trabalha
@@ -68,15 +73,17 @@ Opção que o comando não conhece (um erro de digitação como `--ensiao`) é r
 coisa, para uma prévia nunca virar envio de verdade.
 
 Para testar sem esperar a noite, com outra janela: `sudo dgclaw relatorio-noturno rodar --ensaio --json`. O motor também
-aceita `--horas N`, `--desde <ISO>` e `--agora <ISO>` quando chamado direto (`python3 -I scripts/relatorio-noturno/relatorio.py rodar ...`).
+aceita `--horas N`, `--desde <ISO>` e `--agora <ISO>` quando chamado direto (`python3 -I scripts/relatorio-noturno/relatorio.py rodar ...`);
+`--desde` e `--horas` não vão juntos, e um valor que começa com `--` é recusado (código 2).
 
 ## O que mede e como cada número é calculado
 
 A janela é das últimas 24 horas. Cada número é por agente, e o agente é lido nos dois motores: o Claude em
 `<casa>/.claude/projects/**/*.jsonl` (no Admin, `transcripts_dir`) e o Codex em `<casa>/.codex/sessions/**/rollout-*.jsonl`
-e `<casa>/.plataforma/codex-api/<id>/sessions`. No Admin (que precisa de `home_host` absoluto no registro; sem ele aparece como `sem_medida`), o Codex fica em `<codex_home_host>/sessions`, uma pasta que o root
-divide com outras sessões dele, então só contam os rollouts cujo diretório de trabalho (`cwd`, na primeira linha do arquivo)
-é o do Admin, e as sessões por chave de API ficam em `<home_host>/.plataforma/codex-api/<id>/sessions`. Os arquivos de subagente do Claude ficam de fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed` e `response_item`) conta uma vez só.
+e `<casa>/.plataforma/codex-api/<id>/sessions`. No Admin (que precisa de `home_host` absoluto no registro; sem ele aparece como `sem_medida`), o Codex só é lido nas sessões por chave de API, em `<home_host>/.plataforma/codex-api/<id>/sessions`
+(pasta privada do Admin). A pasta `<codex_home_host>/sessions` é compartilhada com outras sessões do root e não dá para provar
+de quem é cada rollout, então ela não é lida: o Admin no Codex sem sessão por chave de API aparece como `sem_medida` com o
+motivo `fonte_compartilhada`. Os arquivos de subagente do Claude ficam de fora. Mensagem que o Codex grava nas duas famílias de registro (`item_completed` e `response_item`) conta uma vez só.
 
 | Campo | Como é calculado |
 | --- | --- |
@@ -110,7 +117,7 @@ medida, então os números são um piso, nunca o total.
   se recuperou.
 - **ok**: nada disso.
 - **sem_medida**: não deu para ler o agente. Os números vêm como `null` (nunca `0`) e o `motivo_sem_medida` diz por quê:
-  `sem_registro_da_casa`, `sem_pasta_de_sessoes`, `leitura_negada` (alguma pasta do caminho até as sessões é atalho, ou a pasta existe mas nenhum arquivo candidato pôde ser lido; uma pasta realmente vazia continua `ok` com zeros) ou
+  `sem_registro_da_casa`, `sem_pasta_de_sessoes`, `fonte_compartilhada` (Admin no Codex sem sessão privada), `leitura_negada` (alguma pasta do caminho até as sessões é atalho, ou a pasta existe mas nenhum arquivo candidato pôde ser lido; uma pasta realmente vazia continua `ok` com zeros) ou
   `formato_ilegivel` (os arquivos existem, mas nenhuma linha é JSON válido).
 
 ## Formato do JSON

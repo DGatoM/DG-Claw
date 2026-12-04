@@ -53,7 +53,6 @@ TETO_ENTRADAS = 20000
 PROFUNDIDADE = 6
 TETO_JSON_PEQUENO = 8 * 1024 * 1024
 TETO_CONF = 64 * 1024
-TETO_CABECA = 64 * 1024              # janela da primeira linha de um rollout do Codex (session_meta, onde esta o cwd)
 TETO_PASTAS_CODEX_API = 200
 TETO_EVENTOS = 300000                # eventos mantidos em memoria por agente, somando todas as pastas
 
@@ -61,7 +60,7 @@ CATS_ERRO = ("login", "limite", "recusa", "sobrecarga", "sessao_caida", "erro_ap
 CATS_FRUSTRACAO = ("nao_funciona", "repeticao_pedido", "travou", "cade", "sem_resposta", "interrogacoes",
                    "parar", "demora", "palavrao", "mensagem_repetida")
 CLASSES = ("ok", "atencao", "travado", "sem_medida")
-MOTIVOS_SEM_MEDIDA = ("sem_registro_da_casa", "sem_pasta_de_sessoes", "leitura_negada", "formato_ilegivel")
+MOTIVOS_SEM_MEDIDA = ("sem_registro_da_casa", "sem_pasta_de_sessoes", "leitura_negada", "formato_ilegivel", "fonte_compartilhada")
 MOTORES = ("claude", "codex", "desconhecido")
 NIVEIS_SENTINELA = ("ok", "aviso", "serio", "critico", "extremo")
 
@@ -252,38 +251,6 @@ def le_cauda(dir_fd, partes, teto=TETO_ARQUIVO):
         nl = dados.find(b"\n")
         dados = dados[nl + 1:] if nl >= 0 else b""
     return dados, inicio > 0, lidos
-
-
-def le_cwd_do_rollout(dir_fd, partes):
-    """(cwd|None, lidos): o cwd do session_meta, na primeira linha do rollout do Codex. So o Admin usa isto, para separar
-    os rollouts dele dos de outras sessoes na casa compartilhada do root."""
-    fd = abre_arquivo(dir_fd, partes)
-    if fd is None:
-        return None, 0
-    try:
-        cabeca = os.read(fd, TETO_CABECA)
-    except OSError:
-        return None, 0
-    finally:
-        os.close(fd)
-    texto = cabeca.decode("utf-8", "replace")
-    linha, achou_fim, cwd = texto.split("\n", 1)[0], "\n" in texto, None
-    if achou_fim:
-        try:
-            o = json.loads(linha)
-            p = o.get("payload") if isinstance(o, dict) and isinstance(o.get("payload"), dict) else o
-            if isinstance(p, dict) and isinstance(p.get("cwd"), str):
-                cwd = p["cwd"]
-        except (ValueError, RecursionError):
-            pass
-    if cwd is None:
-        m = re.search(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"', linha)
-        if m:
-            try:
-                cwd = json.loads('"' + m.group(1) + '"')
-            except ValueError:
-                cwd = None
-    return cwd, len(cabeca)
 
 
 def linhas_json(dados, cont):
@@ -647,12 +614,12 @@ class Fontes:
     """As pastas de sessoes abertas (descritores) de um agente. Quem usa fecha com `fecha()`."""
 
     def __init__(self):
-        self.pastas = []          # (fd, parser, cwd do Admin ou None)
+        self.pastas = []          # (fd, parser)
         self.log = None           # (fd da pasta, nome do arquivo)
         self.motivo = None
 
     def fecha(self):
-        for fd, _, _ in self.pastas:
+        for fd, _ in self.pastas:
             os.close(fd)
         if self.log:
             os.close(self.log[0])
@@ -679,7 +646,7 @@ def abre_codex_api(base, fontes):
             if falha == "negado":
                 return False
             if fd is not None:
-                fontes.pastas.append((fd, eventos_codex, None))
+                fontes.pastas.append((fd, eventos_codex))
     except OSError:
         return False
     finally:
@@ -703,7 +670,7 @@ def fontes_do_agente_de_trabalho(a):
             f.motivo = "leitura_negada"
             return f
         if fd is not None:
-            f.pastas.append((fd, parser, None))
+            f.pastas.append((fd, parser))
     if not abre_codex_api(base, f):
         f.fecha()
         f.motivo = "leitura_negada"
@@ -718,30 +685,29 @@ def fontes_do_agente_de_trabalho(a):
 
 
 def fontes_do_admin(a, runner_log_admin):
-    """O Admin e do root. Claude: transcripts_dir. Codex: a pasta sessions de codex_home_host, que o root divide com outras
-    sessoes dele, entao so contam os rollouts cujo cwd e o home_host do Admin (sem home_host absoluto o Admin fica sem
-    medida: nunca ha filtro vazio). As sessoes por chave de API ficam em <home_host>/.plataforma/codex-api."""
+    """O Admin e do root. Claude: transcripts_dir. Codex: so as sessoes por chave de API, em
+    <home_host>/.plataforma/codex-api/<id>/sessions (pasta privada do Admin). A pasta sessions de codex_home_host e
+    compartilhada com outras sessoes do root e nao da para provar de quem e cada rollout: com o Admin no Codex e sem sessao
+    privada, ele fica sem medida (`fonte_compartilhada`), nunca com numero de outro trabalho."""
     f = Fontes()
-    home, codex_home, transcripts = txt_abs(a, "home_host"), txt_abs(a, "codex_home_host"), txt_abs(a, "transcripts_dir")
+    home, transcripts = txt_abs(a, "home_host"), txt_abs(a, "transcripts_dir")
     if not home:
         f.motivo = "sem_registro_da_casa"
         return f
-    alvos = []
     if transcripts and a.get("provedor") != "codex":
-        alvos.append((transcripts, (), eventos_claude, None))
-    if codex_home:
-        alvos.append((codex_home, ("sessions",), eventos_codex, home))
-    for raiz, partes, parser, cwd in alvos:
-        fd, falha = abre_sem_link(os.path.realpath(raiz), partes)
+        fd, falha = abre_sem_link(os.path.realpath(transcripts), ())
         if falha == "negado":
             f.fecha()
             f.motivo = "leitura_negada"
             return f
         if fd is not None:
-            f.pastas.append((fd, parser, cwd))
+            f.pastas.append((fd, eventos_claude))
     if not abre_codex_api(os.path.realpath(home), f):
         f.fecha()
         f.motivo = "leitura_negada"
+        return f
+    if a.get("provedor") == "codex" and not f.pastas:
+        f.motivo = "fonte_compartilhada"
         return f
     fd, falha = abre_sem_link(os.path.realpath(os.path.dirname(runner_log_admin)), ())
     if fd is not None:
@@ -759,17 +725,12 @@ def le_agente(a, desde_ts, agora_ts, slug, runner_log_admin):
         return ag
     try:
         gasto = 0
-        for i, (fd, parser, cwd_admin) in enumerate(fontes.pastas):
+        for i, (fd, parser) in enumerate(fontes.pastas):
             ag.cont.pasta_existe = True
             for partes in lista_jsonl(fd, desde_ts, ag.cont):
                 if gasto >= TETO_POR_AGENTE or len(ag.eventos) >= TETO_EVENTOS:
                     ag.cont.arquivos_parciais += 1
                     break
-                if cwd_admin:
-                    cwd, lidos = le_cwd_do_rollout(fd, partes)
-                    gasto += lidos
-                    if cwd is None or os.path.normpath(cwd) != os.path.normpath(cwd_admin):
-                        continue
                 restante = TETO_POR_AGENTE - gasto
                 if restante <= 0:
                     ag.cont.arquivos_parciais += 1
@@ -1011,7 +972,7 @@ def le_texto_conf(caminho):
     """O texto do .conf inteiro, ou None se ele nao existe. Passou do teto: recusa (nunca le so um pedaco, porque quem
     regrava a partir de um pedaco apaga o resto)."""
     try:
-        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
         return None
     except OSError as e:
@@ -1020,7 +981,7 @@ def le_texto_conf(caminho):
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
             raise ErroRelatorio(f"{caminho} não é um arquivo comum de root com modo 600 (donos ou permissões de grupo e de outros expõem os tokens e deixam trocar o destino); não enviei nada.",
-                                f"rode: sudo chown root:root {caminho} && sudo chmod 600 {caminho}")
+                                f"alguém além de root pode ter lido ou trocado esse arquivo. Reconfira o destino (DESTINO_URL) e os chats (TELEGRAM_CHATS) por uma fonte confiável, tire o arquivo do lugar (sudo mv {caminho} {caminho}.suspeito), recrie-o como root (sudo dgclaw relatorio-noturno configurar --perguntar, que já grava com modo 600) e troque os tokens (DESTINO_TOKEN, TELEGRAM_TOKEN) que ficaram legíveis. Só ajustar o dono e o modo não basta.")
         dados = b""
         while len(dados) <= TETO_CONF:
             bloco = os.read(fd, TETO_CONF + 1 - len(dados))
@@ -1034,7 +995,7 @@ def le_texto_conf(caminho):
     if len(dados) > TETO_CONF:
         raise ErroRelatorio(f"{caminho} passa de {TETO_CONF // 1024} KiB e não é um arquivo de configuração normal; não mexi em nada.",
                             "abra o arquivo (sudo nano), apague o que não é do relatório noturno e rode de novo.")
-    return dados.decode("utf-8", "replace")
+    return dados.decode("utf-8", "replace").lstrip("\ufeff")
 
 
 _RE_ATRIBUICAO = re.compile(r"\s*([A-Z][A-Z0-9_]*)(\s*)=(.*)")
@@ -1047,6 +1008,13 @@ def atribuicoes(linhas):
         m = _RE_ATRIBUICAO.fullmatch(l)
         if m and m.group(1) in PADROES:
             yield n, m.group(1), m.group(2) == "", m.group(3)
+
+
+def fora_do_formato(linhas):
+    """Linhas que citam ANONIMIZAR_AGENTES sem ser a atribuicao CHAVE=valor (ex.: `export ANONIMIZAR_AGENTES=1`). Comentario
+    (comeca com #) nao conta. Quem le trata como privacidade invalida; quem grava recusa."""
+    ok = {n for n, _, _, _ in atribuicoes(linhas)}
+    return [n for n, l in enumerate(linhas, 1) if "ANONIMIZAR_AGENTES" in l and not l.lstrip().startswith("#") and n not in ok]
 
 
 def confere_sem_duplicata(linhas, caminho):
@@ -1073,6 +1041,8 @@ def ler_pares(caminho):
             pares[chave] = _tira_aspas(valor)
         else:
             mal[chave] = n
+    for n in fora_do_formato(linhas):
+        mal["ANONIMIZAR_AGENTES"] = n
     return pares, mal
 
 
@@ -1085,7 +1055,7 @@ def ler_config(caminho=None):
     cfg["_privacidade_invalida"] = None
     pares, mal = ler_pares(caminho)
     for chave, n in mal.items():
-        problemas.append(f"a linha {n} de {caminho} (chave {chave}) tem espaço antes do =; escreva {chave}=valor, sem espaços. Ignorei essa linha.")
+        problemas.append(f"a linha {n} de {caminho} (chave {chave}) está fora do formato exato {chave}=valor (sem espaço antes do = e sem nada antes da chave). Ignorei essa linha.")
     if "ANONIMIZAR_AGENTES" in mal:
         cfg["_privacidade_invalida"] = f"ANONIMIZAR_AGENTES em {caminho} (linha {mal['ANONIMIZAR_AGENTES']}) está mal escrita"
     for chave, texto in pares.items():
@@ -1148,6 +1118,20 @@ def trava_conf(caminho, modo_pasta=0o755):
         os.close(fd)
 
 
+def le_segredo(prompt):
+    """getpass com eco desligado de verdade. Se o terminal nao deixa desligar, o getpass so AVISA e continua lendo (o segredo
+    apareceria na tela): aqui o aviso vira erro antes de ler qualquer coisa."""
+    import getpass
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise ErroRelatorio("este terminal não consegue esconder o que você digita; não li o valor para ele não aparecer na tela.",
+                                "configure pela entrada padrão, sem eco: read -rs V; printf 'DESTINO_TOKEN=%s\n' \"$V\" | sudo dgclaw relatorio-noturno configurar (troque DESTINO_TOKEN pela chave que quer mudar).")
+
+
 def pergunta_valores():
     import getpass
     atuais, _ = ler_pares(caminhos()["conf"])
@@ -1157,7 +1141,7 @@ def pergunta_valores():
         atual = atuais.get(chave, "")
         estado = ("já configurado" if atual else "não configurado") if segredo else (f"atual: {atual}" if atual else "não configurado")
         for _ in range(3):
-            v = (getpass.getpass if segredo else input)(f"{texto} [{estado}]: ").strip()
+            v = (le_segredo if segredo else input)(f"{texto} [{estado}]: ").strip()
             if v == "":
                 break
             if v == "-" and chave != "ANONIMIZAR_AGENTES":
@@ -1211,6 +1195,10 @@ def configurar(args=()):
         texto = le_texto_conf(caminho)
         linhas = texto.splitlines() if texto is not None else []
         confere_sem_duplicata(linhas, caminho)
+        fora = fora_do_formato(linhas)
+        if fora:
+            raise ErroRelatorio(f"a linha {fora[0]} de {caminho} cita ANONIMIZAR_AGENTES fora do formato exato CHAVE=valor; não gravei nada.",
+                                "abra o arquivo (sudo nano) e deixe só ANONIMIZAR_AGENTES=0 ou ANONIMIZAR_AGENTES=1 nessa linha, sem export nem espaços.")
         ja = set()
         for i, l in enumerate(linhas):
             m = _RE_ATRIBUICAO.fullmatch(l)
@@ -1510,12 +1498,16 @@ def confere_args(args, booleanas=(), com_valor=()):
                 raise ErroUso(f"faltou o valor de {a}.", f"use: {a} <valor>")
             if a in valores:
                 raise ErroUso(f"{a} apareceu mais de uma vez.", f"use {a} uma vez só.")
+            if args[i + 1].startswith("--"):
+                raise ErroUso(f"o valor de {a} ({args[i + 1][:40]!r}) parece outra opção.", f"use: {a} <valor>. Nada foi coletado nem enviado.")
             valores[a] = args[i + 1]
             i += 1
         else:
             aceitas = ", ".join(list(booleanas) + list(com_valor)) or "nenhuma"
             raise ErroUso(f"a opção {a[:40]!r} não existe neste comando.", f"opções aceitas aqui: {aceitas}. Nada foi coletado nem enviado.")
         i += 1
+    if "--desde" in valores and "--horas" in valores:
+        raise ErroUso("--desde e --horas não podem ser usados juntos.", "escolha um dos dois. Nada foi coletado nem enviado.")
     return flags, valores
 
 
