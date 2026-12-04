@@ -47,6 +47,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/dns-containers.sh"
 # shellcheck source=lib/colaborador.sh
 . "$APP_DIR/lib/colaborador.sh"
+# shellcheck source=lib/pessoa.sh
+. "$APP_DIR/lib/pessoa.sh"
 # shellcheck source=lib/limites.sh
 . "$APP_DIR/lib/limites.sh"
 
@@ -258,6 +260,13 @@ Colaboradores (quem conversa com UM agente)
       Cria o acesso e mostra o texto do convite pronto para copiar (endereco, login e senha temporaria).
       Outros: listar [agente], reenviar <id-ou-email>, revogar <id-ou-email>. Ver "dgclaw colaborador ajuda".
       Exemplo:  sudo dgclaw colaborador criar ana maria@empresa.com --nome "Maria"
+
+Equipe (uma pessoa, um agente, as integracoes da funcao dela)
+  dgclaw pessoa criar --nome "<Nome>" --email <email> --funcao <id> --motor claude|codex [--agente <slug>]
+      Cria o agente da pessoa (ou usa o que voce indicar), convida como colaboradora, registra na Equipe, testa se o
+      agente responde e mostra o convite e as integracoes a conectar, com o guia de cada uma.
+      Outros: listar [--todas] [--json], desligar <id-ou-email> (nao apaga o agente). Ver "dgclaw pessoa ajuda".
+      Exemplo:  sudo dgclaw pessoa criar --nome "Maria Souza" --email maria@empresa.com --funcao atendimento --motor claude
 
 Ronda de seguranca
   dgclaw seguranca [estado|resumo|rodar|aplicar|desfazer|inventario]   ver "dgclaw seguranca ajuda"
@@ -3174,6 +3183,7 @@ main() {
         senha) senha_main "$@" ;;
         seguranca) seguranca_main "$@" ;;
         colaborador) colaborador_main "$@" ;;
+        pessoa) pessoa_main "$@" ;;
         sentinela) sentinela_main "$@" ;;
         dominio) dominio_main "$@" ;;
         primeiro-acesso) primeiro_acesso "$@" ;;
