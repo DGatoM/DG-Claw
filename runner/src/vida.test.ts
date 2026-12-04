@@ -994,6 +994,28 @@ async function bootarComArquivo(vidaJson: Record<string, unknown>, sessionId = S
   return m;
 }
 
+test("retomada: o recado entra na fila com o sessionId da conversa e, se a conversa mudar antes de digitar, é descartado sem chegar ao CLI", async () => {
+  const antes = recados().length;
+  const m = await subirClaude();
+  await trabalhar(m);
+  const sid = m.s.estado.sessionId;
+  const soltar = segurarDigitacao(m);
+  matar(m, "SIGKILL");
+  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila, sem ser digitado");
+  const item = m.s.pendentesDaFila().find(eRecado)!;
+  assert.equal(item.soNaConversa, sid, "o recado leva a conversa para a qual ele vale");
+  const noDisco = JSON.parse(fs.readFileSync(m.s.arquivoDaFila, "utf8")).itens.find((i: { id?: string }) => i.id === item.id);
+  assert.equal(noDisco.soNaConversa, sid);
+  // A conversa viva muda antes de a fila digitar: nada é escrito e o recado some (sem ficar retido).
+  m.s.estado.sessionId = "conversa-trocada-0000";
+  soltar();
+  await esperarAte(() => !m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ser descartado");
+  await dormir(1_500);
+  assert.equal(recados().length, antes, "o recado nunca chegou ao CLI");
+  assert.equal(m.s.retidos.some(eRecado), false);
+  encerrar(m);
+});
+
 test("boot depois de morte abrupta (SIGKILL, OOM): o turno aberto com o mesmo sessionId vira UM recado", async () => {
   const antes = recados().length;
   const m = await bootarComArquivo({ sessionId: SID_BOOT, em: Date.now() - 5_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false });

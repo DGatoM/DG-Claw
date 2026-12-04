@@ -414,8 +414,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   };
 
   /** Parada pedida com o recado ainda na fila e sem ser digitado: tira da fila (e do arquivo), para não mandar continuar
-   *  um trabalho que a pessoa mandou parar. Limite: antes da primeira tecla a fila não confere o sessionId de destino,
-   *  então uma troca de conversa entre o enfileirar e o digitar não é detectada aqui. */
+   *  um trabalho que a pessoa mandou parar. O recado leva o sessionId da conversa (`soNaConversa`): se a conversa mudar, a fila o
+   *  descarta antes de escrever e o retém se já estava escrito sem Enter, então não depende desta limpeza. */
   const descartarRecadoNaoDigitado = (): void => {
     const id = dados.recadoId;
     if (!id) return;
@@ -621,7 +621,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       return;
     }
     const antes = antesDados.retomadas;
-    const r = enfileirarQuandoOcioso(s, texto, false, id);
+    const r = enfileirarQuandoOcioso(s, texto, false, id, p.sessionId);
     if (r !== "enfileirado") {
       log.erro(
         area,

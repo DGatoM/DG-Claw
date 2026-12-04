@@ -486,8 +486,11 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 - **Recado de retomada.** `<plataforma recado="retomada">...</plataforma>`, uma linha, pela fila normal (`enfileirarQuandoOcioso`),
   depois do primeiro `idle` da sessão que voltou. Não sai: sem turno aberto; `sessionId` diferente; já há um recado na fila, em
   voo ou retido; a retomada anterior foi interrompida (`retomadaEmCurso`, contra o laço de veneno); mais de 2 retomadas em 30 min.
-  Os dois textos terminam com "Se este histórico não mostra trabalho interrompido, ignore este recado." Limite documentado: a fila
-  não confere o `sessionId` de destino na hora de digitar, então uma troca de conversa entre o enfileirar e o digitar não é detectada.
+  Os dois textos terminam com "Se este histórico não mostra trabalho interrompido, ignore este recado." O item leva o `sessionId`
+  da conversa (`soNaConversa`, gravado no arquivo da fila) e a fila o confere antes da primeira escrita e antes do primeiro Enter:
+  se a conversa viva mudou antes de qualquer escrita, o texto é descartado com erro no log (nunca é reenviado); se já estava
+  escrito e sem Enter, fica retido como incerto, sem Enter e sem a marca `naoEnviado` (nunca volta sozinho). Sem `sessionId` conhecido
+  vale como "mudou". Item sem o campo (qualquer outro pedido) segue como sempre.
   Só quem pode enfileirar é a fila quieta: sem nada na fila, em voo, sem recibo ou como comando de barra; retidos antigos de outros
   pedidos não bloqueiam (só o retido do próprio recado conta, pelo id).
 - **Esc e Ctrl+C no terminal.** `escrever` é envolvido por `ligarVida` como `interromper`: o texto exato `\x1b` ou `\x03` com o agente em `working` e sem pergunta, permissão, comando de barra, compactação ou segundo Esc em menos de 3 s fecha o turno (mesmo caminho do Parar). A digitação interna nunca escreve essas teclas sozinhas.
@@ -504,8 +507,8 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   recado é melhor que duplicar). O item é achado pelo id, nunca pelo texto (uma mensagem da pessoa que cita o envelope não o
   suprime) e conferido na fila, em voo e nos retidos. Queda com o recado ainda na fila: ele segue lá e não se cria outro; recado já
   entregue e trabalho interrompido: reinicia sem reinjetar.
-  Parada pedida (ou SIGTERM) com o recado ainda na fila tira o item da fila e do arquivo. Limite: antes da primeira tecla a fila
-  não confere o `sessionId` de destino, então uma troca de conversa entre o enfileirar e o digitar não é detectada.
+  Parada pedida (ou SIGTERM) com o recado ainda na fila tira o item da fila e do arquivo. A troca de conversa entre o enfileirar e o
+  digitar é pega pela fila (`soNaConversa`, acima). `enfileirarQuandoOcioso` recebe o `sessionId` como quinto parâmetro opcional.
 - **Limites conhecidos da sonda.** O progresso conta por byte do terminal OU por evento do agente (hook, rollout), e é revalidado
   antes de encerrar. Não há sinal confiável de `/compact` do Codex nem de pergunta aberta fora da ferramenta
   (`AskUserQuestion` e `request_user_input` são reconhecidas): com um `/compact` digitado e sem recibo, ou com uma dessas

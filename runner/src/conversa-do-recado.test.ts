@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { dormir, esperarAte, lerLinhasJson, logarClaude, portaLivre, prepararAmbiente } from "./apoio-teste.js";
+
+// O campo `soNaConversa` do item da fila: um texto que só vale numa conversa não chega ao terminal (nem ao Enter) depois de a
+// conversa viva mudar. Roda com o Claude falso (runner/test/fixtures/bin).
+const amb = prepararAmbiente("conversa-do-recado");
+const TOKEN = "teste-" + "c".repeat(40);
+fs.writeFileSync(path.join(amb.raiz, "runner.token"), TOKEN + "\n", { mode: 0o600 });
+process.env.RUNNER_TOKEN_FILE = path.join(amb.raiz, "runner.token");
+logarClaude(amb);
+
+const { GerenteDeSessoes } = await import("./sessoes.js");
+const { criarServidor } = await import("./servidor.js");
+const { lerDescritor } = await import("./config-runner.js");
+const { gravarFila } = await import("./fila-ocioso.js");
+const { Sessao } = await import("./sessao.js");
+const { enfileirarQuandoOcioso } = await import("./sessao/fila.js");
+
+const porta = await portaLivre();
+const descritor = lerDescritor();
+const gerente = new GerenteDeSessoes(descritor, porta);
+const servidor: http.Server = criarServidor(gerente);
+await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
+test.after(() => {
+  gerente.pararTodas("fim dos testes");
+  servidor.closeAllConnections?.();
+  servidor.close();
+});
+const s = gerente.principal;
+
+const claudes = () => lerLinhasJson(amb.logDosClis).filter((l) => l.bin === "claude");
+const promptsDe = (texto: string) => claudes().filter((l) => l.modo === "prompt" && l.texto === texto).length;
+const filaEmDisco = (): Array<Record<string, any>> => {
+  try {
+    return JSON.parse(fs.readFileSync(s.arquivoDaFila, "utf8")).itens;
+  } catch {
+    return [];
+  }
+};
+
+async function subirLimpo(): Promise<string> {
+  if (s.proc) {
+    (s.proc as { kill(): void }).kill();
+    await esperarAte(() => s.proc === null, 8_000, "o terminal antigo sair");
+  }
+  s.retidos = [];
+  s.filaQuandoIdle = [];
+  s.digitacaoSuspensaEm = null;
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle" && !!s.estado.sessionId, 8_000, "o SessionStart virar idle com sessionId");
+  await esperarAte(() => !s.soltandoFila && s.semRecibo.length === 0 && s.itemEmVoo === null && s.vigiaDoRecibo === null, 15_000, "a fila ficar quieta");
+  return s.estado.sessionId as string;
+}
+
+test("conversa diferente antes de qualquer escrita: o texto é descartado, nada chega ao terminal e não é retido nem reenviado", async () => {
+  await subirLimpo();
+  const texto = "recado-de-outra-conversa";
+  assert.equal(enfileirarQuandoOcioso(s, texto, false, undefined, "sessao-que-nao-existe"), "enfileirado");
+  await esperarAte(() => s.filaQuandoIdle.length === 0 && filaEmDisco().length === 0, 10_000, "o item sair da fila e do disco");
+  await dormir(1_500);
+  assert.equal(promptsDe(texto), 0, "nada foi digitado");
+  assert.equal(s.retidos.length, 0, "não ficou retido: nada foi escrito");
+  assert.equal(s.digitacaoSuspensaEm, null);
+  assert.equal(s.itemEmVoo, null);
+});
+
+test("a conversa certa entrega uma vez; o item sem o campo continua sendo entregue como sempre", async () => {
+  const sid = await subirLimpo();
+  enfileirarQuandoOcioso(s, "com-a-conversa-certa", false, undefined, sid);
+  await esperarAte(() => promptsDe("com-a-conversa-certa") === 1, 15_000, "o texto da conversa certa chegar");
+  await esperarAte(() => !s.soltandoFila && filaEmDisco().length === 0, 10_000, "a fila esvaziar");
+  s.enfileirarQuandoOcioso("sem-o-campo");
+  await esperarAte(() => promptsDe("sem-o-campo") === 1, 15_000, "o texto sem campo chegar");
+  await dormir(500);
+  assert.equal(promptsDe("com-a-conversa-certa"), 1);
+  assert.equal(promptsDe("sem-o-campo"), 1);
+});
+
+test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica retido como incerto, sem naoEnviado, e não volta sozinho", async () => {
+  const sid = await subirLimpo();
+  const texto = "escrito-e-a-conversa-mudou";
+  const original = s.escrever;
+  // Logo depois de o texto ser escrito, a conversa viva passa a ser outra (o que um /resume ou /clear faria durante a pausa do Enter).
+  s.escrever = function (this: typeof s, t: string): void {
+    original.call(this, t);
+    if (t === texto) this.estado.sessionId = "conversa-nova-0000";
+  };
+  try {
+    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    await esperarAte(() => s.retidos.some((i) => i.texto === texto), 15_000, "o texto ficar retido");
+  } finally {
+    s.escrever = original;
+  }
+  await dormir(1_000);
+  const retido = s.retidos.find((i) => i.texto === texto)!;
+  assert.equal(retido.incerto, true);
+  assert.equal(retido.naoEnviado, undefined, "nunca volta sozinho para a fila");
+  assert.equal(retido.soNaConversa, sid);
+  assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a caixa tem o texto, então a digitação fica parada");
+  const noDisco = filaEmDisco().find((i) => i.texto === texto);
+  assert.equal(noDisco?.incerto, true);
+  assert.equal(noDisco?.naoEnviado, undefined);
+  // Um terminal novo não o devolve à fila: ele continua retido.
+  s.estado.sessionId = sid;
+  (s.proc as { kill(): void }).kill();
+  await esperarAte(() => s.proc === null, 8_000, "o terminal sair");
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000, "o terminal novo ficar ocioso");
+  await dormir(1_500);
+  assert.equal(promptsDe(texto), 0);
+  assert.equal(s.filaQuandoIdle.some((i) => i.texto === texto), false);
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+});
+
+test("recuperação do disco: o campo sobrevive ao boot e, com a conversa diferente, o item é descartado antes de qualquer escrita", async () => {
+  const id = "sess-so-na-conversa";
+  const pasta = path.join(amb.estado, id);
+  fs.mkdirSync(pasta, { recursive: true });
+  const arquivo = path.join(pasta, "fila-ocioso", `${id}.json`);
+  gravarFila(arquivo, [
+    { texto: "do-disco-com-campo", em: 1, id: "dddd0001", soNaConversa: "conversa-antiga-1111" },
+    { texto: "do-disco-sem-campo", em: 2, id: "dddd0002" },
+  ], "teste");
+  const s2 = new Sessao({ id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" } as never }, porta, {
+    arquivoDeEstado: path.join(pasta, "runner-state.json"),
+    pastaDeEstado: pasta,
+  } as never);
+  assert.deepEqual(s2.filaQuandoIdle.map((i) => [i.texto, i.soNaConversa]), [["do-disco-com-campo", "conversa-antiga-1111"], ["do-disco-sem-campo", undefined]]);
+  s2.parar("fim do teste");
+});

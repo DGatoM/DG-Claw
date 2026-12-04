@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { COLUNAS_DO_TERMINAL, ESPERA_DA_CAIXA_COM_O_TEXTO_MS, ESPERA_DO_DESENHO_MAX_MS, FATOR_DE_ALTURA_DA_COLAGEM, FOLGA_DE_LINHAS_DA_COLAGEM, INTERVALO_MS, LINHAS_DO_TERMINAL, LINHAS_QUE_CABEM_NO_TERMINAL, MAX_BYTES_DIRETOS_ESPERANDO, MAX_LINHAS_DO_TERMINAL, REDESENHO_APOS_REDIMENSIONAR_MS, MAX_ENVIOS_DIRETOS_ESPERANDO, PACIENCIA_NA_COLAGEM_MS, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -348,15 +348,22 @@ async function digitar(
   const antesDoPrimeiroByte = (): string | null => {
     if (!envio) return null;
     if (s.estado.status !== "idle") return `o agente deixou de estar ocioso (${s.estado.status}) durante a leitura da tela; o pedido volta para a fila`;
+    // Última conferência de conversa, sem nenhum await entre ela e a escrita: um texto para outra conversa não chega ao terminal.
+    if (conversaMudou(s, envio.item)) {
+      descartarDeOutraConversa(s, envio);
+      return DESCARTADO;
+    }
     if (!marcarDigitadoAntesDeEscrever(s, envio)) return "não consegui gravar a marca de digitado no arquivo da fila";
     return null;
   };
+  const DESCARTADO = "descartado: conversa mudou";
   const recusarAntes = (motivo: string): false => (porRascunho ? caixaComTexto(s, envio, motivo) : naoEntrou(s, envio, motivo, REENVIAR));
   if (texto.length <= 256) {
     const antes = motivoDeCaixaMudada(s, esperadas) ?? (await caixaLivre(true)) ?? motivoDeCaixaMudada(s, esperadas) ?? (!envio && cancelado() ? "quem pediu desistiu da chamada" : null);
     if (antes) return recusarAntes(antes);
     if (s.proc !== proc) return naoEntrou(s, envio, "o terminal foi trocado antes de o texto ser escrito", REENVIAR);
     const recusaDoItem = antesDoPrimeiroByte();
+    if (recusaDoItem === DESCARTADO) return false;
     if (recusaDoItem) return naoEscreveu(s, envio, recusaDoItem);
     if (envio) envio.escreveuAlgo = true;
     s.escrever(texto);
@@ -388,6 +395,7 @@ async function digitar(
     }
     if (i === 0) {
       const recusaDoItem = antesDoPrimeiroByte();
+      if (recusaDoItem === DESCARTADO) return false;
       if (recusaDoItem) {
         parou = { motivo: recusaDoItem, escreveu: false };
         break;
@@ -709,6 +717,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       if (!caixaIdentificada(tela)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
       // Última conferência da desistência de quem pediu: depois de todos os awaits acima e sem nenhum entre ela e a escrita do Enter.
       if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
+      // A conversa viva mudou entre escrever o texto e dar o Enter: o Enter mandaria a instrução à conversa errada.
+      if (envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       escreveuEnter = true;
     }
     if (escreveuEnter) {

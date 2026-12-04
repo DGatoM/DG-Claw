@@ -43,6 +43,9 @@ export interface SemRecibo {
   /** true quando não deu para gravar a marca `digitado` no disco imediatamente antes da primeira escrita: nada foi escrito
    *  e o item voltou intacto para a frente da fila. */
   gravacaoFalhou?: boolean;
+  /** true quando o envio parou porque a conversa viva já não é a de `item.soNaConversa`: o texto, se foi escrito, fica retido e
+   *  nunca volta sozinho para a fila (nem num terminal novo). */
+  outraConversa?: boolean;
 }
 
 /** `runner:recusa-de-entrada`: o agente deixou de poder conversar (login, chave, restrição) enquanto o pedido esperava a vez;
@@ -65,7 +68,7 @@ export type ResultadoDoEnfileirar = "enfileirado" | "deduplicado" | "nao-gravado
 /** Guarda um texto para digitar assim que o agente ficar ocioso. É como uma
  *  rotina agendada (ou o cliente, numa sessão que estava dormindo) fala com ele
  *  sem atropelar o turno em andamento. A fila é FIFO: nenhum texto apaga outro. */
-export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false, idFixo?: string): ResultadoDoEnfileirar {
+export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false, idFixo?: string, soNaConversa?: string): ResultadoDoEnfileirar {
   s.marcarAtividade();
   // Um /compact atrás de outro /compact só empilha recusas ("Not enough messages to compact."): se já há um na fila,
   // um sendo digitado, ou o PTY de agora está compactando, o segundo não entra. Devolve false nesse caso, para a rota
@@ -93,7 +96,7 @@ export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel
     s.semRecibo.length > 0 ||
     s.barraPendente !== null ||
     s.digitacaoSuspensaEm !== null;
-  const novo: ItemDaFila = { texto, em: Date.now(), id: idFixo ?? randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}) };
+  const novo: ItemDaFila = { texto, em: Date.now(), id: idFixo ?? randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}), ...(soNaConversa ? { soNaConversa } : {}) };
   s.filaQuandoIdle.push(novo);
   // "sem-fsync-da-pasta" vale como enfileirado: o arquivo tem o pedido, e quem pediu não deve reenviar (duplicaria).
   if (espelharFilaDetalhado(s) === "falhou") {
@@ -235,6 +238,14 @@ export function talvezSoltarFila(s: Sessao): void {
   const item = s.filaQuandoIdle[0];
   if (!item) {
     espelharFila(s);
+    return;
+  }
+  // Texto de outra conversa (a viva mudou desde que ele entrou na fila): nada foi escrito, então é descartado aqui, antes de gastar uma leitura de tela.
+  if (conversaMudou(s, item)) {
+    s.filaQuandoIdle.shift();
+    registrarDescarteDeOutraConversa(s, item, false);
+    espelharFila(s);
+    talvezSoltarFila(s);
     return;
   }
   // Um item `digitado` nunca sai de novo sozinho (recuperarDoDisco já retém os do disco; isto é a rede de segurança).
@@ -440,6 +451,44 @@ export function devolverNaoDigitado(s: Sessao, entrada: SemRecibo): boolean {
   return true;
 }
 
+/** O item é de uma conversa e a viva já não é essa? Sem sessionId conhecido também vale como "mudou": não se escreve um texto
+ *  que só faz sentido numa conversa específica sem poder confirmar que é ela. */
+export function conversaMudou(s: Sessao, item: ItemDaFila): boolean {
+  return item.soNaConversa !== undefined && s.estado.sessionId !== item.soNaConversa;
+}
+
+function registrarDescarteDeOutraConversa(s: Sessao, item: ItemDaFila, escrito: boolean): void {
+  log.erro(
+    s.a("entrada"),
+    `descartei o pedido ${item.id ?? "?"} (${item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa` +
+      (escrito ? "; o texto já estava na caixa do terminal, sem Enter, e fica retido" : "; nada foi escrito no terminal"),
+    escrito
+      ? "abrir o terminal do agente (aba Sessões, botão Terminal) e apagar o texto da caixa (ou usar o Destravar do painel); o pedido não é reenviado sozinho"
+      : "nada a fazer: o pedido era uma instrução para a conversa anterior (por exemplo, o recado de retomada) e não vale nesta",
+  );
+}
+
+/** Antes do primeiro byte: a conversa viva não é a do item. Nada foi escrito; o item sai da fila e da memória (não volta para a frente
+ *  dela, ao contrário de devolverNaoDigitado) e o disco é regravado sem ele. */
+export function descartarDeOutraConversa(s: Sessao, entrada: SemRecibo): void {
+  const item = entrada.item;
+  retirarSemRecibo(s, entrada);
+  if (s.itemEmVoo === item) s.itemEmVoo = null;
+  const j = s.filaQuandoIdle.indexOf(item);
+  if (j >= 0) s.filaQuandoIdle.splice(j, 1);
+  registrarDescarteDeOutraConversa(s, item, false);
+  espelharFila(s);
+}
+
+/** Texto já escrito, antes do primeiro Enter: a conversa mudou. O envio para (nenhum Enter é escrito) e o item fica retido como
+ *  incerto, sem a marca `naoEnviado` (nunca volta sozinho). A caixa do terminal fica suspensa, como em qualquer texto parado nela. */
+export function pararPorOutraConversa(s: Sessao, entrada: SemRecibo): false {
+  entrada.outraConversa = true;
+  registrarDescarteDeOutraConversa(s, entrada.item, true);
+  entrada.parada = { tipo: "caixa", motivo: "a conversa mudou depois de o texto ser escrito e antes do Enter" };
+  return false;
+}
+
 /** O comando de barra teve o recibo próprio (ou o comando foi consumido e não tem recibo): sai do disco. */
 export function liberarBarra(s: Sessao, entrada: SemRecibo): void {
   if (s.barraPendente !== entrada) return;
@@ -478,7 +527,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   if (j >= 0) s.filaQuandoIdle.splice(j, 1);
   item.incerto = true;
   // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
-  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais) item.naoEnviado = true;
+  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && !entrada.outraConversa && entrada.entradasAposEscrita === s.entradasManuais) item.naoEnviado = true;
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
