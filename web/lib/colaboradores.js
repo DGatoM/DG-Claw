@@ -139,6 +139,8 @@ function criarColaboradores({ config, log, agora, gerarHash }) {
       return lista.filter((c) => !agente || c.agente === agente).slice().sort((a, b) => b.criado_em - a.criado_em).map(publico);
     },
     obter(id) { carrega(); return lista.find((c) => c.id === id) || null; },
+    /** O motivo, quando o arquivo existe e não dá para ler (então "não achei" não prova que o login não existe); null se está em ordem. */
+    ilegivel() { carrega(); return ilegivel; },
     porEmailAtivo(email) {
       const e = String(email || '').trim().toLowerCase();
       return e ? ativos().find((c) => c.email === e) || null : null;

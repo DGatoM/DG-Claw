@@ -28,6 +28,15 @@ test('equipe.js: nada do servidor entra por innerHTML, e todo passo do tutorial 
   assert.match(j, /faixa\.instalar\(d\.texto\)/, 'Pedir ao Admin abre a conversa do Admin com o texto, sem enviar');
 });
 
+test('equipe.js: o desligamento mostra as contas de IA e os avisos, e o convite sem e-mail se vê uma vez', () => {
+  const j = pub('equipe.js');
+  assert.match(j, /d\.contas_de_ia/);
+  assert.match(j, /d\.avisos/);
+  assert.match(j, /\/convite'/);
+  assert.match(j, /refazer_vinculo/);
+  assert.doesNotMatch(j, /senha_temporaria/, 'a tela mostra o texto do convite, nunca monta a senha por conta própria');
+});
+
 test('equipe.css: celular sem rolagem horizontal, alvos de toque e campos de 16 px', () => {
   const c = pub('equipe.css');
   assert.match(c, /@media \(max-width:820px\)/);

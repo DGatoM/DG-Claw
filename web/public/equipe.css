@@ -29,6 +29,7 @@ body.eq *{box-sizing:border-box}
 .eq-campo input:focus,.eq-campo select:focus{outline:none;border-color:var(--eq-acento);background:#fff}
 .eq-dica{font-weight:400;font-size:13px;color:var(--eq-fraco)}
 .eq-dica-linha{flex:1 0 100%;order:-1}
+.eq-convite{width:100%;box-sizing:border-box;font:13px/1.4 ui-monospace,monospace;padding:8px;border:1px solid #c9d6cc;border-radius:8px;resize:vertical}
 .eq-marcas{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 0 10px;padding:0;border:0;min-width:0}
 .eq-marcas legend{font-size:13.5px;font-weight:600;color:#38523f;padding:0;margin-bottom:4px}
 .eq-marca{display:inline-flex;align-items:center;gap:6px;min-height:36px;font-size:14.5px}

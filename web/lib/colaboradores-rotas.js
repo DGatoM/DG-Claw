@@ -104,6 +104,36 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
     return H.erroJson(res, 500, `${contexto}. O detalhe foi registrado no log do Web.`);
   }
 
+  const erroHttp = (status, mensagem) => { const e = new Error(mensagem); e.status = status; return e; };
+
+  /**
+   * Cria o colaborador e monta o convite (a senha só existe no objeto devolvido). Lança erro com `status` e motivo em
+   * português. Usado pelo POST /api/v1/colaboradores e pelo convite da Equipe.
+   */
+  async function concedeConvite(req, sessao, corpo) {
+    const est = registro.estado();
+    if (!est.ok) throw erroHttp(503, est.erro);
+    const slug = typeof corpo.agente === 'string' ? corpo.agente : '';
+    if (!slug) throw erroHttp(400, 'Diga para qual agente é o convite, no campo "agente" (o slug; veja GET /api/v1/agents).');
+    const ag = registro.obter(slug);
+    if (!ag) throw erroHttp(404, `Não existe agente com o id "${slug.slice(0, 40)}". Veja GET /api/v1/agents.`);
+    if (ag.tipo === 'admin') throw erroHttp(400, 'O Admin nunca pode ser compartilhado: ele mexe no servidor inteiro. Convide para um agente de trabalho.');
+    const mail = colaboradores.normalizaEmail(corpo.email);
+    if (mail === String(auth.usuario || '').trim().toLowerCase()) throw erroHttp(400, 'Esse e-mail é o do próprio dono do DG Claw (o usuário do login). Informe o e-mail do colaborador.');
+    const instancia = instanciaDe(ag);
+    if (!instancia) {
+      log('erro', `Convite para ${slug} recusado: não consegui identificar a instância do agente (sem "instancia" no registro e a casa ${ag.home_host || '(sem home_host)'} não pôde ser lida).`);
+      throw erroHttp(500, `Não consegui identificar esta instância do agente ${slug} (casa ausente ou ilegível), e o convite precisa dela para não valer num agente recriado com o mesmo nome. Rode "dgclaw agente reparar ${slug}" e convide de novo.`);
+    }
+    // Convite de um agente que foi removido e recriado com o mesmo nome não vale e não pode barrar o novo.
+    const velhos = await colaboradores.revogarDeOutraInstancia(slug, instancia);
+    if (velhos) log('aviso', `Convite(s) de uma instância antiga do agente ${slug} revogado(s) (${velhos}): o agente foi removido e criado de novo.`);
+    const r = await colaboradores.criar({ agente: slug, email: mail, nome: corpo.nome, criadoPor: sessao.via === 'host' ? 'admin' : sessao.usuario, instancia });
+    log('info', `Colaborador convidado: ${r.registro.email} para o agente ${slug} (por ${sessao.usuario}).`);
+    const c = await convite(req, sessao, r.registro, r.senha, corpo);
+    return { registro: r.registro, convite: c };
+  }
+
   /** Revoga o acesso, derruba as sessões e devolve o corpo da resposta da API. Usado pelo DELETE e pelo desligamento da Equipe. */
   async function revogaColaborador(id, quem) {
     const r = await colaboradores.revogar(id);
@@ -145,31 +175,8 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
         let corpo;
         try { corpo = await H.lerJson(req, 8 * 1024); } catch (e) { H.erroJson(res, e.status || 400, e.message); return true; }
         try {
-          const est = registro.estado();
-          if (!est.ok) { H.erroJson(res, 503, est.erro); return true; }
-          const slug = typeof corpo.agente === 'string' ? corpo.agente : '';
-          if (!slug) { H.erroJson(res, 400, 'Diga para qual agente é o convite, no campo "agente" (o slug; veja GET /api/v1/agents).'); return true; }
-          const ag = registro.obter(slug);
-          if (!ag) { H.erroJson(res, 404, `Não existe agente com o id "${slug.slice(0, 40)}". Veja GET /api/v1/agents.`); return true; }
-          if (ag.tipo === 'admin') { H.erroJson(res, 400, 'O Admin nunca pode ser compartilhado: ele mexe no servidor inteiro. Convide para um agente de trabalho.'); return true; }
-          const mail = colaboradores.normalizaEmail(corpo.email);
-          if (mail === String(auth.usuario || '').trim().toLowerCase()) {
-            H.erroJson(res, 400, 'Esse e-mail é o do próprio dono do DG Claw (o usuário do login). Informe o e-mail do colaborador.');
-            return true;
-          }
-          const instancia = instanciaDe(ag);
-          if (!instancia) {
-            log('erro', `Convite para ${slug} recusado: não consegui identificar a instância do agente (sem "instancia" no registro e a casa ${ag.home_host || '(sem home_host)'} não pôde ser lida).`);
-            H.erroJson(res, 500, `Não consegui identificar esta instância do agente ${slug} (casa ausente ou ilegível), e o convite precisa dela para não valer num agente recriado com o mesmo nome. Rode "dgclaw agente reparar ${slug}" e convide de novo.`);
-            return true;
-          }
-          // Convite de um agente que foi removido e recriado com o mesmo nome não vale e não pode barrar o novo.
-          const velhos = await colaboradores.revogarDeOutraInstancia(slug, instancia);
-          if (velhos) log('aviso', `Convite(s) de uma instância antiga do agente ${slug} revogado(s) (${velhos}): o agente foi removido e criado de novo.`);
-          const r = await colaboradores.criar({ agente: slug, email: mail, nome: corpo.nome, criadoPor: sessao.via === 'host' ? 'admin' : sessao.usuario, instancia });
-          log('info', `Colaborador convidado: ${r.registro.email} para o agente ${slug} (por ${sessao.usuario}).`);
-          const c = await convite(req, sessao, r.registro, r.senha, corpo);
-          H.enviaJson(res, 201, { ok: true, colaborador: r.registro, convite: c });
+          const r = await concedeConvite(req, sessao, corpo);
+          H.enviaJson(res, 201, { ok: true, colaborador: r.registro, convite: r.convite });
         } catch (e) { falha(res, e, 'Não consegui criar o convite'); }
         return true;
       }
@@ -272,7 +279,7 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
     } catch (e) { falha(res, e, 'Não consegui trocar a senha'); }
   }
 
-  return { tratar, eu, trocarSenha, revogaColaborador };
+  return { tratar, eu, trocarSenha, revogaColaborador, concedeConvite };
 }
 
 module.exports = { criarColaboradoresRotas, SENHA_MIN, SENHA_MAX };

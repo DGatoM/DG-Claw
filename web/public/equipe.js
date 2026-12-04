@@ -95,6 +95,10 @@
   function acoesDa(p) {
     const box = el('div', 'eq-linha-acoes');
     const pedir = botao('Pedir ao Admin', 'eq-pri eq-peq', () => pedirAoAdmin(p, pedir));
+    if (p.colaborador && p.colaborador.convite_para_ver) {
+      const ver = botao('Ver convite (aparece uma vez)', 'eq-peq', () => verConvite(p, box, ver));
+      box.append(ver);
+    }
     const edita = botao('Editar', 'eq-peq', () => abreForm(p));
     const desl = botao('Desligar', 'eq-perigo eq-peq', () => confirmaDesligar(p, box));
     box.append(pedir, edita, desl);
@@ -134,6 +138,21 @@
     } catch (e) { mostraErro(e.message); btn.disabled = false; }
   }
 
+  /* O convite que não saiu por e-mail: a senha só é entregue aqui, ao dono logado, uma vez. O Admin nunca a recebe. */
+  async function verConvite(p, box, btn) {
+    mostraErro('');
+    btn.disabled = true;
+    try {
+      const d = await chama('GET', '/api/v1/equipe/pessoas/' + encodeURIComponent(p.id) + '/convite');
+      const ta = el('textarea', 'eq-convite'); ta.readOnly = true; ta.rows = 9; ta.value = d.convite.texto;
+      const copiar = botao('Copiar convite', 'eq-peq', async () => {
+        try { await navigator.clipboard.writeText(ta.value); copiar.textContent = 'Copiado'; } catch (_) { ta.select(); copiar.textContent = 'Selecione e copie'; }
+      });
+      const fechar = botao('Já copiei, fechar', 'eq-peq', () => carrega().catch(e => mostraErro(e.message)));
+      box.replaceChildren(el('p', 'eq-dica', 'Esta é a única vez que a senha aparece. Mande à pessoa por um canal seguro; ela troca a senha no primeiro acesso.'), ta, copiar, fechar);
+    } catch (e) { mostraErro(e.message); btn.disabled = false; }
+  }
+
   /* Duas etapas: o primeiro toque pede a confirmação, o segundo desliga. */
   function confirmaDesligar(p, box) {
     const ok = botao('Confirmar: desligar agora', 'eq-perigo eq-confirma eq-peq');
@@ -147,6 +166,8 @@
         const partes = [p.nome + ' foi desligada(o).'];
         partes.push(d.colaborador_revogado ? 'O login dela(e) foi revogado.' : 'Ela(e) não tinha login de colaborador.');
         if (d.agente_mantido) partes.push(d.agente_mantido);
+        if (d.contas_de_ia && d.contas_de_ia.length) partes.push('Atenção: a pessoa conectou a conta de IA dela no agente ' + d.contas_de_ia.join(', ') + ', e ela continua conectada. Se quiser trocar, entre com a sua conta em Conectar conta no painel.');
+        for (const a of d.avisos || []) partes.push(a);
         mostraOk(partes.join(' '));
         await carrega();
       } catch (e) { mostraErro(e.message); ok.disabled = false; cancela.disabled = false; ok.textContent = 'Confirmar: desligar agora'; }
@@ -200,7 +221,7 @@
       if (!nome.value.trim()) { erroNoForm('Escreva o nome da pessoa.', nome); return; }
       if (!mail.value.trim()) { erroNoForm('Escreva o e-mail da pessoa. Ele vira o login dela no painel.', mail); return; }
       salvar.disabled = true;
-      const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
+      const corpo = { nome: nome.value, email: mail.value, funcao: fun.value, motor: mot.value, agente: ag.value || null, refazer_vinculo: !!(p && p.vinculo === 'desatualizado'), integracoes_extra: [...extras.querySelectorAll('input:checked')].map(c => c.value) };
       try {
         if (est.editando) await chama('PATCH', '/api/v1/equipe/pessoas/' + encodeURIComponent(est.editando), corpo);
         else await chama('POST', '/api/v1/equipe/pessoas', corpo);

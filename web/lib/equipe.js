@@ -10,10 +10,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { gravaArquivoSeguro } = require('./grava-seguro');
 const { normalizaEmail } = require('./colaboradores');
+const { instanciaDe } = require('./instancia');
 
 const RX_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RX_INTEGRACAO = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const RX_FUNCAO = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const RX_ID_PESSOA = /^[A-Za-z0-9_-]{8,64}$/;
 const MOTORES = ['claude', 'codex'];
 const MAX_PESSOAS = 200;
 const MAX_FUNCOES = 50;
@@ -97,20 +99,39 @@ function criarEquipe({ config, log, agora, registro }) {
     try { return { json: JSON.parse(bruto) }; } catch (e) { return { erro: `JSON quebrado (${e.message})` }; }
   }
 
+  /** O que está errado num registro de pessoa, ou null. Registro estragado bloqueia tudo: nada some em silêncio. */
+  function problemaDoRegistro(p, i) {
+    const quem = `O registro ${i + 1} da lista de pessoas${p && typeof p.email === 'string' ? ` (${p.email.slice(0, 80)})` : ''}`;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return `${quem} não é um objeto`;
+    if (typeof p.id !== 'string' || !RX_ID_PESSOA.test(p.id)) return `${quem} não tem um "id" válido`;
+    if (typeof p.email !== 'string' || !p.email) return `${quem} não tem "email"`;
+    if (typeof p.nome !== 'string' || !p.nome) return `${quem} não tem "nome"`;
+    if (typeof p.funcao !== 'string' || !RX_FUNCAO.test(p.funcao)) return `${quem} tem a "funcao" inválida (${JSON.stringify(p.funcao)})`;
+    if (!MOTORES.includes(p.motor)) return `${quem} tem o "motor" inválido (${JSON.stringify(p.motor)})`;
+    for (const campo of ['agente', 'agente_reservado']) {
+      if (p[campo] != null && (typeof p[campo] !== 'string' || !RX_SLUG.test(p[campo]))) return `${quem} tem "${campo}" inválido`;
+    }
+    if (p.integracoes_extra != null && (!Array.isArray(p.integracoes_extra) || p.integracoes_extra.some((x) => typeof x !== 'string' || !RX_INTEGRACAO.test(x)))) return `${quem} tem "integracoes_extra" inválido`;
+    return null;
+  }
+
   function carregaPessoas() {
     const r = lerJson(arquivo);
     if (r.ausente) return { pessoas: [] };
-    if (r.erro || !r.json || !Array.isArray(r.json.pessoas)) {
-      const motivo = r.erro || 'o conteúdo não tem a lista "pessoas"';
-      log('erro', `O arquivo ${arquivo} está ilegível (${motivo}). Não apaguei nem vou regravar o arquivo. Corrija o JSON (ou renomeie o arquivo para recomeçar) e tente de novo.`);
+    let motivo = r.erro || ((!r.json || !Array.isArray(r.json.pessoas)) ? 'o conteúdo não tem a lista "pessoas"' : null);
+    if (!motivo) {
+      for (let i = 0; i < r.json.pessoas.length && !motivo; i++) motivo = problemaDoRegistro(r.json.pessoas[i], i);
+    }
+    if (motivo) {
+      log('erro', `O arquivo ${arquivo} está ilegível ou com um registro inválido (${motivo}). Não apaguei nem vou regravar o arquivo. Corrija o registro (ou renomeie o arquivo para recomeçar) e tente de novo.`);
       return { ilegivel: motivo };
     }
-    return { pessoas: r.json.pessoas.filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.email === 'string') };
+    return { pessoas: r.json.pessoas };
   }
 
   function exigePessoas() {
     const c = carregaPessoas();
-    if (c.ilegivel) throw erroStatus(500, `O arquivo da Equipe (${arquivo}) está ilegível (${c.ilegivel}), então não mostro nem gravo nada para não perder o que está nele. Corrija o JSON ou renomeie o arquivo para recomeçar.`);
+    if (c.ilegivel) throw erroStatus(500, `O arquivo da Equipe (${arquivo}) está ilegível ou com um registro inválido (${c.ilegivel}), então não mostro nem gravo nada para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo para recomeçar.`);
     return c.pessoas;
   }
 
@@ -157,6 +178,11 @@ function criarEquipe({ config, log, agora, registro }) {
       const lista = normalizaFuncoes(bruto);
       const r = lerJson(arquivoFuncoes);
       if (r.erro) throw erroStatus(500, `O arquivo ${arquivoFuncoes} está ilegível (${r.erro}), então não o sobrescrevo. Corrija o JSON ou renomeie o arquivo e tente de novo.`);
+      if (!r.ausente) {
+        try { normalizaFuncoes(r.json && r.json.funcoes); } catch (e) {
+          throw erroStatus(500, `O arquivo ${arquivoFuncoes} tem um registro que não vale (${e.message}), então não o sobrescrevo para não perder o que está nele. Corrija esse registro no JSON ou renomeie o arquivo e tente de novo.`);
+        }
+      }
       try {
         gravaArquivoSeguro(arquivoFuncoes, `${JSON.stringify({ versao: 1, funcoes: lista }, null, 2)}\n`, { raiz: config.dataDir, modo: 0o600, pasta: PASTA });
       } catch (e) {
@@ -168,13 +194,16 @@ function criarEquipe({ config, log, agora, registro }) {
   }
 
   // ── pessoas ──────────────────────────────────────────────────────────────────
+  /** Valida o agente e devolve { agente, agente_instancia }: o vínculo guarda a instância, para o agente recriado com o mesmo nome não passar por ele. */
   function validaAgente(slug) {
-    if (slug == null || slug === '') return null;
+    if (slug == null || slug === '') return { agente: null, agente_instancia: null };
     if (typeof slug !== 'string' || !RX_SLUG.test(slug)) throw erroStatus(400, `O agente "${String(slug).slice(0, 40)}" não tem o formato de um nome curto (letras minúsculas, números e hífen).`);
     const ag = registro.obter(slug);
     if (!ag) throw erroStatus(404, `Não existe agente com o id "${slug}". Veja GET /api/v1/agents, ou deixe o agente em branco para criar um depois.`);
     if (ag.tipo === 'admin') throw erroStatus(400, 'O Admin não pode ser o agente de uma pessoa: ele mexe no servidor inteiro. Escolha um agente de trabalho.');
-    return slug;
+    const instancia = instanciaDe(ag);
+    if (!instancia) throw erroStatus(500, `Não consegui identificar esta instância do agente ${slug} (casa ausente ou ilegível), e o vínculo precisa dela para não valer num agente recriado com o mesmo nome. Rode "dgclaw agente reparar ${slug}" e tente de novo.`);
+    return { agente: slug, agente_instancia: instancia };
   }
 
   function validaFuncao(id) {
@@ -189,6 +218,11 @@ function criarEquipe({ config, log, agora, registro }) {
   }
 
   const emailIgual = (a, b) => a.email === b;
+  const naoExiste = (id) => erroStatus(404, `Não existe pessoa com o id "${String(id).slice(0, 40)}" na Equipe. Veja GET /api/v1/equipe.`);
+  const jaDesligada = (p, fim) => erroStatus(409, `${p.nome} já foi desligada(o) em ${new Date(p.desligado_em).toISOString()}. ${fim}`);
+
+  /** Nomes curtos que já têm dono: o de qualquer pessoa (inclusive desligada, que mantém o agente) ou uma reserva. */
+  const nomesEmUso = (pessoas, exceto) => new Set(pessoas.filter((x) => x.id !== exceto).flatMap((x) => [x.agente, x.agente_reservado]).filter(Boolean));
 
   return {
     arquivo, arquivoFuncoes, MOTORES,
@@ -206,12 +240,15 @@ function criarEquipe({ config, log, agora, registro }) {
         const email = normalizaEmail(b.email);
         const funcao = validaFuncao(b.funcao);
         const motor = validaMotor(b.motor);
-        const agente = validaAgente(b.agente);
+        const vinculo = validaAgente(b.agente);
         const extras = normalizaIntegracoes(b.integracoes_extra, 'integracoes_extra');
         if (pessoas.filter((p) => !p.desligado_em).length >= MAX_PESSOAS) throw erroStatus(400, `A Equipe já tem ${MAX_PESSOAS} pessoas ativas, que é o limite. Desligue quem saiu da empresa.`);
         if (pessoas.some((p) => !p.desligado_em && emailIgual(p, email))) throw erroStatus(409, `Já existe uma pessoa ativa na Equipe com o e-mail ${email}.`);
         const t = relogio();
-        const pessoa = { id: crypto.randomBytes(9).toString('base64url'), nome, email, funcao, agente, motor, integracoes_extra: extras, criado_em: t, atualizado_em: t, desligado_em: null };
+        const pessoa = {
+          id: crypto.randomBytes(9).toString('base64url'), nome, email, funcao, ...vinculo, agente_reservado: null, colaborador_id: null,
+          motor, integracoes_extra: extras, criado_em: t, atualizado_em: t, desligado_em: null,
+        };
         grava([...pessoas, pessoa]);
         return pessoa;
       });
@@ -222,8 +259,8 @@ function criarEquipe({ config, log, agora, registro }) {
         const b = corpo && typeof corpo === 'object' ? corpo : {};
         const pessoas = exigePessoas();
         const p = pessoas.find((x) => x.id === id);
-        if (!p) throw erroStatus(404, `Não existe pessoa com o id "${String(id).slice(0, 40)}" na Equipe. Veja GET /api/v1/equipe.`);
-        if (p.desligado_em) throw erroStatus(409, `${p.nome} já foi desligada(o) em ${new Date(p.desligado_em).toISOString()}. Cadastre a pessoa de novo se ela voltar.`);
+        if (!p) throw naoExiste(id);
+        if (p.desligado_em) throw jaDesligada(p, 'Cadastre a pessoa de novo se ela voltar.');
         const novo = Object.assign({}, p);
         if ('nome' in b) novo.nome = normalizaNome(b.nome);
         if ('email' in b) {
@@ -232,7 +269,10 @@ function criarEquipe({ config, log, agora, registro }) {
         }
         if ('funcao' in b) novo.funcao = validaFuncao(b.funcao);
         if ('motor' in b) novo.motor = validaMotor(b.motor);
-        if ('agente' in b) novo.agente = validaAgente(b.agente);
+        // O mesmo agente de novo só refaz o vínculo (a instância) quando o dono pede de propósito: sem isso, salvar a
+        // edição de um nome religaria a pessoa a um agente que foi removido e criado de novo.
+        if ('agente' in b && (b.agente || null) !== (p.agente || null)) Object.assign(novo, validaAgente(b.agente), { agente_reservado: null });
+        else if ('agente' in b && b.agente && b.refazer_vinculo === true) Object.assign(novo, validaAgente(b.agente));
         if ('integracoes_extra' in b) novo.integracoes_extra = normalizaIntegracoes(b.integracoes_extra, 'integracoes_extra');
         novo.atualizado_em = relogio();
         grava(pessoas.map((x) => (x.id === id ? novo : x)));
@@ -240,17 +280,67 @@ function criarEquipe({ config, log, agora, registro }) {
       });
     },
 
-    /** Data o desligamento. Devolve { pessoa, antes } (antes: a pessoa como estava, para quem precisa do e-mail e do agente). */
-    desligar(id) {
+    /**
+     * Uma operação sobre a pessoa `id`, na mesma fila de todas as gravações: fn(pessoa, salva, pessoas) roda com a Equipe
+     * recém-lida e `salva(campos)` grava e devolve a pessoa nova. Convite e desligamento passam por aqui, então nunca andam juntos.
+     */
+    operar(id, fn) {
       return transacao(async () => {
         const pessoas = exigePessoas();
         const p = pessoas.find((x) => x.id === id);
-        if (!p) throw erroStatus(404, `Não existe pessoa com o id "${String(id).slice(0, 40)}" na Equipe. Veja GET /api/v1/equipe.`);
-        if (p.desligado_em) throw erroStatus(409, `${p.nome} já foi desligada(o) em ${new Date(p.desligado_em).toISOString()}. Nada a fazer.`);
+        if (!p) throw naoExiste(id);
+        const salva = (campos) => {
+          const novo = Object.assign({}, p, campos, { atualizado_em: relogio() });
+          grava(pessoas.map((x) => (x.id === id ? novo : x)));
+          return novo;
+        };
+        return fn(p, salva, pessoas);
+      });
+    },
+
+    /**
+     * Reserva o nome curto do agente da pessoa, ligado ao id dela: dois cadastros de homônimos nunca escolhem o mesmo,
+     * e repetir o pedido devolve a mesma reserva. Quem já tem agente não reserva nada.
+     */
+    reservarAgente(id) {
+      return this.operar(id, (p, salva, pessoas) => {
+        if (p.desligado_em) throw jaDesligada(p, 'Não há o que reservar.');
+        if (p.agente || p.agente_reservado) return p;
+        const usados = nomesEmUso(pessoas, id);
+        const base = slugDoNome(p.nome);
+        for (let n = 1; n <= 50; n++) {
+          const cand = n === 1 ? base : `${base.slice(0, 27)}-${n}`;
+          if (cand === 'admin' || usados.has(cand) || registro.obter(cand)) continue;
+          return salva({ agente_reservado: cand });
+        }
+        throw erroStatus(409, `Não achei um nome curto livre a partir de "${base}" (tentei até 50). Escolha um agente que já existe, em Editar.`);
+      });
+    },
+
+    /** Liga o agente que acabou de nascer da reserva (ou um agente livre) à pessoa, guardando a instância dele. */
+    vincularAgente(id, slug) {
+      return this.operar(id, (p, salva, pessoas) => {
+        if (p.desligado_em) throw jaDesligada(p, 'Não há o que vincular.');
+        const v = validaAgente(slug);
+        if (!v.agente) throw erroStatus(400, 'Diga qual agente ligar, no campo "agente".');
+        if (p.agente && p.agente !== v.agente) throw erroStatus(409, `${p.nome} já tem o agente ${p.agente}. Para trocar, use Editar na tela Equipe.`);
+        const dono = pessoas.find((x) => x.id !== id && (x.agente === v.agente || x.agente_reservado === v.agente));
+        if (dono) throw erroStatus(409, `O agente ${v.agente} já é de ${dono.nome}. Cada pessoa tem o seu agente: escolha outro, ou deixe o Admin criar um novo.`);
+        if (!p.agente && p.agente_reservado && p.agente_reservado !== v.agente) throw erroStatus(409, `O nome curto reservado para ${p.nome} é ${p.agente_reservado}, não ${v.agente}.`);
+        return salva({ agente: v.agente, agente_instancia: v.agente_instancia, agente_reservado: null });
+      });
+    },
+
+    /**
+     * Data o desligamento. `antes(pessoa)` roda dentro da operação, antes de gravar (o Web revoga o login ali): se lançar
+     * erro, nada é desligado. Devolve { pessoa, antes, resultado } (antes: a pessoa como estava; resultado: o que `antes` devolveu).
+     */
+    desligar(id, antes) {
+      return this.operar(id, async (p, salva) => {
+        if (p.desligado_em) throw jaDesligada(p, 'Nada a fazer.');
+        const resultado = antes ? await antes(p) : null;
         const t = relogio();
-        const novo = Object.assign({}, p, { desligado_em: t, atualizado_em: t });
-        grava(pessoas.map((x) => (x.id === id ? novo : x)));
-        return { pessoa: novo, antes: p };
+        return { pessoa: salva({ desligado_em: t }), antes: p, resultado };
       });
     },
   };
