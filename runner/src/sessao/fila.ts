@@ -477,20 +477,18 @@ export function conversaConhecidaDeNovo(s: Sessao): void {
  *  nenhum recado com destino é digitado até o id novo chegar. Claude não precisa: o SessionStart avisa na hora. */
 export function observarEscritaDeFora(s: Sessao, texto: string): void {
   if (s.motor.provedor !== "codex" || texto === "") return;
-  if (texto.startsWith("\u001b") && !texto.startsWith("\u001b[200~")) {
-    s.linhaDoDono = "";
-    return;
-  }
   for (const ch of texto) {
     if (ch === "\r" || ch === "\n") {
-      if (RX_TROCA_DE_CONVERSA.test(s.linhaDoDono)) s.conversaIncertaNoTerminal = s.proc;
+      // Linha com tecla de edição ou escape (setas, End, Delete, Ctrl+..., colagem): o runner não sabe o que foi submetido.
+      if (s.linhaDoDonoSuja || RX_TROCA_DE_CONVERSA.test(s.linhaDoDono)) s.conversaIncertaNoTerminal = s.proc;
       s.linhaDoDono = "";
+      s.linhaDoDonoSuja = false;
     } else if (ch === "\u007f" || ch === "\b") {
       s.linhaDoDono = s.linhaDoDono.slice(0, -1);
     } else if (ch >= " ") {
       s.linhaDoDono = (s.linhaDoDono + ch).slice(-200);
-    } else {
-      s.linhaDoDono = "";
+    } else if (ch !== "\t") {
+      s.linhaDoDonoSuja = true;
     }
   }
 }

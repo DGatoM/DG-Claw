@@ -252,6 +252,10 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
         log.aviso(area, `${arquivo} inclui "${alvo}" com caminho relativo, que só o shell resolve; trato DGCLAW_AUTO_RECOVERY como off`);
         return { tipo: "erro" };
       }
+      if (/[*?[~]/.test(alvo) || !fs.existsSync(alvo)) {
+        log.aviso(area, `${arquivo} inclui um caminho com curinga, til ou que não existe, que só o shell resolve; trato DGCLAW_AUTO_RECOVERY como off`);
+        return { tipo: "erro" };
+      }
       const r = lerConfig(alvo, area, valor, nivel + 1);
       if (r.tipo === "erro") return r;
       valor = r.valor;
@@ -963,6 +967,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       descartarRecadoNaoDigitado();
       limparTurno();
       avisarSeNaoDurou("o Parar");
+    } else if (!r.ok && r.code === "NO_PTY" && !desligada) {
+      // Parar sem terminal vivo (a espera do reinício automático): a retomada pendente e o temporizador do reinício são cancelados e
+      // o cancelamento é gravado antes de a rota confirmar a parada.
+      aoParadaPedida();
     }
     return r;
   };

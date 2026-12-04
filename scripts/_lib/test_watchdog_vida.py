@@ -301,9 +301,9 @@ class VidaNoWatchdog(unittest.TestCase):
 
     def test_diagnostico_sobre_card_que_mudou_nao_reinicia(self):
         """Diagnostico feito sobre um card errored; a releitura ja mostra idle com vida null (o runner terminou a recuperacao):
-        o diagnostico nao vale mais e nada e reiniciado. Mesmo status e outro pid tambem invalida; mesmo card segue."""
-        diag = {"status": "errored", "vida": None, "pid": 10}
-        casos = ({"status": "idle", "vida": None, "pid": 10}, {"status": "errored", "vida": None, "pid": 11})
+        o diagnostico nao vale mais e nada e reiniciado. Mesmo status e outro spawnEm tambem invalida; mesmo card segue."""
+        diag = {"status": "errored", "vida": None, "spawnEm": 10}
+        casos = ({"status": "idle", "vida": None, "spawnEm": 10}, {"status": "errored", "vida": None, "spawnEm": 11})
         for novo in casos:
             for exigir in (False, True):
                 with tempfile.TemporaryDirectory() as d:
@@ -324,6 +324,26 @@ class VidaNoWatchdog(unittest.TestCase):
                 wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
                                    exigir_morta=True, card_diag=diag)
                 dr.assert_called_once()
+
+    def test_pedido_de_reinicio_leva_o_spawn_do_diagnostico_e_o_runner_pode_recusar(self):
+        diag = {"status": "errored", "vida": None, "spawnEm": 123}
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                 mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "notify_owner", return_value=True):
+                wd.attempt_restart("x", "travada", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60, card_diag=diag)
+                dr.assert_called_once_with("x", 123)
+        # Do lado do reinicio: com spawn o pedido vai a /reiniciar com o campo, e o 409 do runner vira falha sem parar nada.
+        mundo = {"modo": "bunker", "pode": True, "runner": True, "card": {"status": "idle"}}
+        with mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
+             mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
+             mock.patch.object(wd.inject, "_bunker_vivo", return_value=True), \
+             mock.patch.object(wd.reinicio, "_pedir_metodo", side_effect=AssertionError("nao deve parar")), \
+             mock.patch.object(wd.inject, "_bunker_pedir", return_value=(409, {"success": False, "code": "SPAWN_DIFERENTE"})) as bp:
+            r = wd.reinicio.reiniciar_normal("t", origem="watchdog", spawn_em=123)
+            self.assertFalse(r["ok"])
+            bp.assert_called_once_with("/api/agents/ag/reiniciar", {"spawnEm": 123})
 
 
 if __name__ == "__main__":

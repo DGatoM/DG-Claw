@@ -1105,3 +1105,48 @@ test("Codex: a troca para uma conversa fora da janela de 45 dias religa o vigia 
   await esperarAte(() => s.estado.sessionId === velho, 12_000, "o notify trazer o id da conversa antiga");
   await esperarAte(() => s.promptsAceitos > antes, 10_000, "o vigia ler o rollout antigo (task_started do turno)");
 });
+
+test("Codex: linha do dono com tecla de edição (End, setas, colagem) deixa a conversa incerta no Enter; linha limpa comum não", async () => {
+  logarCodex(amb);
+  const { conversaIncerta } = await import("./sessao/fila.js");
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  const dono = async (...partes: string[]) => {
+    for (const parte of partes) {
+      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.escrever(parte);
+      await dormir(20);
+    }
+  };
+  await dono(..."oi", "\r");
+  assert.equal(conversaIncerta(s), false, "linha limpa que não é comando de troca");
+  await dono(..."/resume", "\x1b[F", "\r");
+  assert.equal(conversaIncerta(s), true, "/resume + End + Enter");
+});
+
+test("Codex: A, B, A no mesmo terminal não conta duas vezes os pedidos aceitos da primeira passagem por A", async () => {
+  logarCodex(amb);
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  const dono = async (texto: string) => {
+    for (const parte of [...texto, "\r"]) {
+      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.escrever(parte);
+      await dormir(20);
+    }
+    await dormir(2_500);
+  };
+  await s.digitarEEnviar("a1");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle" && s.promptsAceitos === 1, 12_000, "o turno da A contar");
+  const idA = s.estado.sessionId!;
+  await dono("/new");
+  await s.digitarEEnviar("b1");
+  await esperarAte(() => s.estado.sessionId !== idA && s.estado.status === "idle" && s.promptsAceitos === 2, 15_000, "o turno da B contar");
+  await dono(`/resume ${idA}`);
+  await s.digitarEEnviar("a2");
+  await esperarAte(() => s.estado.sessionId === idA && s.estado.status === "idle" && s.promptsAceitos >= 3, 15_000, "o turno da A de volta contar");
+  await dormir(3_000);
+  assert.equal(s.promptsAceitos, 3, "um aceito por turno digitado: a primeira passagem por A não foi relida");
+});

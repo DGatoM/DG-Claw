@@ -66,7 +66,9 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu
   // (o recibo do Enter). Zero com a sessão ociosa quer dizer que nenhum pedido virou turno ainda.
   // `turnosAceitosSessao` conta só desde o sessionId atual (zera quando a conversa troca) e vem com o id a que se refere.
-  const turnos = { turnosAceitos: s.promptsAceitos, turnosAceitosSessao: s.turnosDaSessao, turnosAceitosSessionId: s.estado.sessionId ?? null };
+  const turnos = { turnosAceitos: s.promptsAceitos, turnosAceitosSessao: s.turnosDaSessao, turnosAceitosSessionId: s.estado.sessionId ?? null,
+    // Identifica o terminal (o spawn) a que este card se refere: o watchdog o compara entre o diagnóstico e a releitura e o manda no pedido de reinício.
+    spawnEm: s.spawnEm };
   if (!comMeta && s.papel === "principal") return { ...s.estado, codexHome: s.codexHome(), ...turnos, ...extra };
   return {
     ...s.estado,
@@ -639,6 +641,23 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               respostaDeRecusa(res, recusa);
               return;
             }
+          }
+          // Campo opcional: quem pede o reinício por causa de um diagnóstico manda o spawn que diagnosticou. Se o terminal já é outro
+          // (a sessão se recuperou no meio), nada é parado.
+          const corpoReinicio = await lerCorpo(req).catch(() => ({}));
+          const spawnPedido = (corpoReinicio as { spawnEm?: unknown }).spawnEm;
+          if (typeof spawnPedido === "number" && spawnPedido !== sessao.spawnEm) {
+            json(
+              res,
+              {
+                success: false,
+                error: `O terminal de ${sessao.id} já não é o que foi diagnosticado (spawn ${spawnPedido}, agora ${sessao.spawnEm}): a sessão mudou desde o diagnóstico, então não reiniciei.`,
+                howToFix: "reler o estado do agente (GET /api/agents/:id) e decidir de novo; reiniciar só se o problema continuar",
+                code: "SPAWN_DIFERENTE",
+              },
+              409,
+            );
+            return;
           }
           sessao.parar("reinicio pedido por API");
           const modo = await sessao.subir("retomar");

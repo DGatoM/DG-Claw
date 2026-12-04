@@ -222,7 +222,7 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual"):
+def reiniciar_normal(motivo="", origem="manual", spawn_em=None):
     m = mundo()
     if not m["pode"]:
         return falha("normal", m["motivo"], m.get("comoResolver"))
@@ -231,6 +231,21 @@ def reiniciar_normal(motivo="", origem="manual"):
         card = m["card"]
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
+        if m["runner"] and isinstance(spawn_em, (int, float)) and not isinstance(spawn_em, bool):
+            # Reinicio de um diagnostico: o runner confere o spawn e recusa (409, SPAWN_DIFERENTE) sem parar nada se o terminal ja mudou.
+            st, corpo = inject._bunker_pedir(f"/api/agents/{cid}/reiniciar", {"spawnEm": spawn_em})
+            if st == 409 and (corpo or {}).get("code") == "SPAWN_DIFERENTE":
+                return falha("normal", "a sessão já é outra desde o diagnóstico (o runner recusou parar o terminal novo)",
+                             "Nada foi parado. O próximo ciclo do vigia olha de novo.")
+            if st not in (200, 202):
+                return falha("normal", f"o runner recusou reiniciar ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
+                             "Tente de novo em alguns segundos.")
+            ok, _c, porque = esperar_de_pe(m)
+            pulso_write("reinicio", "ok" if ok else "erro", f"normal ({origem}): {porque or 'de pe'}")
+            return {"ok": True, "acao": "normal", "dePe": ok, "mundo": "runner",
+                    "frase": "Ele foi reiniciado e volta na mesma conversa." if ok else
+                             f"Pedi para ele voltar, mas ainda não confirmei que voltou: {porque}.",
+                    "motivo": None if ok else porque}
         if vivo:
             rota = f"/api/agents/{cid}/remove" if m["runner"] else f"/api/agents/{cid}"
             st, corpo = _pedir_metodo("DELETE", rota)

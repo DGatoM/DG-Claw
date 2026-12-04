@@ -224,12 +224,12 @@ def service_is_enabled(service: str) -> bool:
     return r.returncode == 0 and r.stdout.strip() == "enabled"
 
 
-def do_restart(service: str):
+def do_restart(service: str, spawn_em=None):
     """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo).
     Mundo bunker: por HTTP, pelo _lib/reinicio.py (parar + /resume); nada de systemctl,
     que na jaula nem tem permissao. Fora dele: systemctl, com sudo -n se nao for root."""
     if inject.resolve_mode() == "bunker":
-        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog")
+        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog", spawn_em=spawn_em)
         return bool(r.get("ok")), r.get("motivo") or ""
     return reinicio._systemctl("restart", service)
 
@@ -316,7 +316,7 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             save_state(state_path, state)
         return f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei"
 
-    ok, erro = do_restart(service)
+    ok, erro = do_restart(service, card_diag.get("spawnEm") if isinstance(card_diag, dict) else None)
     state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
@@ -549,8 +549,8 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     return "aviso NAO saiu"
 
 
-# Campos do card que identificam o terminal (geracao), se o runner os publicar.
-_CARD_GERACAO = ("pid", "ptyPid", "spawnEm", "startedAt", "iniciadoEm", "geracao")
+# Campo do card que identifica o terminal (o spawn): o runner o publica como numero.
+_CARD_GERACAO = ("spawnEm",)
 
 
 def _card_mudou(diag, novo) -> bool:

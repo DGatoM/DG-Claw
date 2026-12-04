@@ -291,6 +291,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
   let ocupado = false;
   let arquivo: string | null = null;
   let deslocamento = 0;
+  // Posição já consumida de cada rollout que este vigia deixou para trás.
+  const consumido = new Map<string, number>();
   let resto = "";
   // Um caractere multibyte pode ficar cortado na fronteira de dois blocos: o decodificador guarda os bytes soltos para o bloco
   // seguinte. É um por arquivo e recomeça quando o arquivo troca ou é truncado.
@@ -305,8 +307,11 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
       fd = await fs.promises.open(proximo, "r");
       const st = await fd.stat();
       if (proximo !== arquivo || st.size < deslocamento) {
+        // Voltar a um rollout já lido (A, B, A) continua da posição consumida, sem reprocessar os eventos da primeira passagem.
+        if (arquivo !== null && proximo !== arquivo) consumido.set(arquivo, deslocamento);
+        const guardado = proximo !== arquivo ? consumido.get(proximo) : undefined;
         arquivo = proximo;
-        deslocamento = op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        deslocamento = guardado !== undefined && guardado <= st.size ? guardado : op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
         resto = "";
         decodificador = new StringDecoder("utf8");
       }

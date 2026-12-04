@@ -1573,6 +1573,15 @@ test("DGCLAW_AUTO_RECOVERY: atribuição ou source dentro de ramo, função, blo
     assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\nif false; then source "${base}"; fi\n`), true, "source dentro de if");
     assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\ntrue && source "${base}"\n`), true, "source com &&");
     assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\nincluir() {\n  . "${base}"\n}\n`), true, "source em função");
+    // Include com curinga, til ou caminho que não existe: o shell resolveria (ou falharia), o runner não sabe.
+    fs.writeFileSync(path.join(cwd, "recuperacao1.sh"), "export DGCLAW_AUTO_RECOVERY=off\n");
+    assert.equal(vale(`source ${cwd}/recuperacao*.sh\n`), true, "curinga que casa com um arquivo que desliga");
+    assert.equal(vale(`source ${cwd}/recuperacao?.sh\n`), true, "curinga ?");
+    assert.equal(vale(`source ${cwd}/recuperacao[0-9].sh\n`), true, "curinga [");
+    assert.equal(vale(`source ~/config.sh\n`), true, "til");
+    assert.equal(vale(`source ${cwd}/nao-existe.sh\n`), true, "caminho que não existe");
+    assert.equal(vale(`source "${cwd}/recuperacao1.sh"\n`), true, "caminho literal que existe e desliga");
+    assert.equal(vale(`source "${base}"\n`), false, "caminho literal que existe e não mexe na variável");
     assert.equal(vale("DGCLAW_AUTO_RECOVERY=on cmd\n"), true, "prefixo de comando não define a variável do shell");
     // O que é simples no topo continua valendo, nos dois sentidos, e o que não toca na variável dentro de bloco não atrapalha.
     // O config.sh que o instalador gera (scripts/install-core.sh), com a linha da mesa ligada, passa na lista branca.
@@ -1613,4 +1622,22 @@ export DGCLAW_MESA_KEY="chave-de-teste"
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("retomada: Parar durante a espera do reinício (sem PTY, NO_PTY) cancela o reinício e a retomada, e nada é injetado", async () => {
+  const antes = recados().length;
+  const m = await subirClaude({ esperasMs: [1_500, 1_500, 1_500] });
+  await trabalhar(m);
+  matar(m, "SIGUSR2");
+  await esperarAte(() => vida(m)?.situacao === "esperando", 5_000, "a vida entrar em esperando");
+  const r = m.s.interromper();
+  assert.equal(r.ok, false);
+  assert.equal(!r.ok && r.code, "NO_PTY");
+  assert.equal(lerArquivo(m).sessionId, null, "o cancelamento já está gravado no vida.json antes de a rota responder");
+  assert.equal(lerArquivo(m).retomadaEmCurso, false);
+  await dormir(4_000);
+  assert.equal(m.s.proc, null, "o temporizador do reinício não subiu o terminal");
+  assert.equal(entradasDe(m).length, 1);
+  assert.equal(recados().length, antes, "nenhum recado foi injetado");
+  encerrar(m);
 });

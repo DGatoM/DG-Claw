@@ -179,6 +179,8 @@ export class Sessao extends EventEmitter {
   conversaIncertaNoTerminal: unknown = null;
   /** O que o dono digitou na linha atual do terminal (só o necessário para reconhecer o comando de troca de conversa). */
   linhaDoDono = "";
+  /** Desde o último Enter do dono chegou tecla de edição ou escape: a linha acima já não diz o que será submetido. */
+  linhaDoDonoSuja = false;
   /** O valor de `entradasManuais` quando a pergunta de escolha atual abriu (PreToolUse da AskUserQuestion). */
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
