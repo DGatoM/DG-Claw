@@ -212,6 +212,17 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = 
   }
 }
 
+/** A linha atribui DGCLAW_AUTO_RECOVERY ou inclui outro arquivo (source ou ponto)? */
+function mencionaOQueImporta(linha: string): boolean {
+  if (/^\s*#/.test(linha)) return false;
+  return /(?:^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY=/.test(linha) || /(?:^|[;&|({]|\b(?:then|do|else))\s*(?:source|\.)\s/.test(linha.replace(/"[^"]*"|'[^']*'/g, '""'));
+}
+
+function inconclusivoPorEstrutura(arquivo: string, area: string, onde: string): ValorDoConfig {
+  log.aviso(area, `${arquivo} mexe em DGCLAW_AUTO_RECOVERY (ou inclui outro arquivo) em ${onde}, e só o shell sabe se isso roda; trato DGCLAW_AUTO_RECOVERY como off`);
+  return { tipo: "erro" };
+}
+
 type ValorDoConfig = { tipo: "valor"; valor: string | null } | { tipo: "erro" };
 
 /** Avalia um arquivo de config na ORDEM em que o shell o executaria, sem executar nada: cada atribuição de DGCLAW_AUTO_RECOVERY
@@ -226,7 +237,31 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
     return { tipo: "erro" };
   }
   let valor = inicial;
+  // Só o nível de topo vale: o que o shell talvez não execute (ramo de if/case, função, subshell, bloco, linha com &&, || ou ;, heredoc) é
+  // inconclusivo e vale desligado. O aviso é fixo: nada do conteúdo do arquivo vai para o log.
+  let profundidade = 0;
+  let heredoc: string | null = null;
+  let continuada = false;
   for (const linha of leitura.texto.split("\n")) {
+    if (heredoc !== null) {
+      if (linha.trim() === heredoc) heredoc = null;
+      else if (mencionaOQueImporta(linha)) return inconclusivoPorEstrutura(arquivo, area, "um bloco de texto (heredoc)");
+      continue;
+    }
+    if (/^\s*#/.test(linha)) continue;
+    const l = linha.replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/, "$1");
+    const abre = (l.match(/(?:^|[;&|({]\s*|\b(?:then|do|else)\s+)(?:if|case|while|until|for|select)\b/g) ?? []).length;
+    const fecha = (l.match(/(?:^|[;&|]\s*|\b(?:then|do|else)\s+)(?:fi|esac|done)(?=\s|;|$|\))/g) ?? []).length;
+    const abreChave = (l.match(/(?:^|[\s;&|(])\{(?=\s|$)/g) ?? []).length;
+    const fechaChave = (l.match(/(?:^|[\s;&|])\}(?=\s|;|$)/g) ?? []).length;
+    const sobra = l.replace(/\$\(/g, "").replace(/\(\)/g, "");
+    const composta = profundidade > 0 || continuada || abre + fecha + abreChave + fechaChave > 0 || /&&|\|\||[;|]\s*\S|&\s*$|[()]/.test(sobra);
+    continuada = /\\\s*$/.test(linha);
+    const profundidadeDepois = Math.max(0, profundidade + abre - fecha + abreChave - fechaChave + (l.trim() === "(" ? 1 : 0) - (l.trim() === ")" ? 1 : 0));
+    const aberturaDeHeredoc = linha.match(/<<-?\s*['"]?\\?(\w+)/);
+    if (composta && mencionaOQueImporta(linha)) return inconclusivoPorEstrutura(arquivo, area, "uma condição, função, bloco ou linha composta");
+    profundidade = profundidadeDepois;
+    if (aberturaDeHeredoc && !/<<</.test(linha)) heredoc = aberturaDeHeredoc[1];
     const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$#]+))\s*(?:#.*)?$/);
     if (s1) {
       if (nivel > 0) {
@@ -249,8 +284,12 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
       log.aviso(area, `${arquivo} tem um source com expansão ($) que não sei avaliar sem executar o arquivo; trato DGCLAW_AUTO_RECOVERY como off`);
       return { tipo: "erro" };
     }
-    const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;]*))/);
-    if (!m) continue;
+    const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;"']*))\s*(?:#.*)?$/);
+    if (!m) {
+      // Menciona a variável de um jeito que não é uma atribuição simples (eval, prefixo de comando, declare...): não sei o efeito.
+      if (/(?:^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY=/.test(linha)) return inconclusivoPorEstrutura(arquivo, area, "uma forma que não é atribuição simples");
+      continue;
+    }
     const bruto = m[1] ?? m[2] ?? m[3] ?? "";
     if (!bruto.includes("$")) {
       valor = bruto;

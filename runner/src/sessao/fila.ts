@@ -240,6 +240,8 @@ export function talvezSoltarFila(s: Sessao): void {
     espelharFila(s);
     return;
   }
+  // Troca de conversa por dentro do terminal ainda sem id novo: o pedido com destino espera (nem digita nem descarta) até o id chegar.
+  if (item.soNaConversa !== undefined && conversaIncerta(s)) return;
   // Texto de outra conversa (a viva mudou desde que ele entrou na fila): nada foi escrito, então é descartado aqui, antes de gastar uma leitura de tela.
   if (conversaMudou(s, item)) {
     s.filaQuandoIdle.shift();
@@ -451,11 +453,48 @@ export function devolverNaoDigitado(s: Sessao, entrada: SemRecibo): boolean {
   return true;
 }
 
+/** Comandos do Codex que trocam a conversa dentro do mesmo terminal. */
+const RX_TROCA_DE_CONVERSA = /^\s*\/(resume|new|fork|clear)(\s|$)/i;
+
+/** A conversa do terminal vivo é desconhecida porque o dono trocou de conversa por dentro e o id novo ainda não chegou? */
+export function conversaIncerta(s: Sessao): boolean {
+  return s.conversaIncertaNoTerminal !== null && s.conversaIncertaNoTerminal === s.proc;
+}
+
+/** Chega o id de uma conversa pelo notify do CLI: o runner volta a saber em qual conversa está (o vigia religa o rollout dela). */
+export function conversaConhecidaDeNovo(s: Sessao): void {
+  s.conversaIncertaNoTerminal = null;
+}
+
+/** Toda escrita do dono passa por aqui. No Codex, o /resume (ou /new, /fork, /clear) seguido de Enter muda a conversa sem que o runner
+ *  saiba (o rollout aberto e o sessionId seguem os antigos até o notify do fim do próximo turno): a conversa passa a ser desconhecida e
+ *  nenhum recado com destino é digitado até o id novo chegar. Claude não precisa: o SessionStart avisa na hora. */
+export function observarEscritaDeFora(s: Sessao, texto: string): void {
+  if (s.motor.provedor !== "codex" || texto === "") return;
+  if (texto.startsWith("\u001b") && !texto.startsWith("\u001b[200~")) {
+    s.linhaDoDono = "";
+    return;
+  }
+  for (const ch of texto) {
+    if (ch === "\r" || ch === "\n") {
+      if (RX_TROCA_DE_CONVERSA.test(s.linhaDoDono)) s.conversaIncertaNoTerminal = s.proc;
+      s.linhaDoDono = "";
+    } else if (ch === "\u007f" || ch === "\b") {
+      s.linhaDoDono = s.linhaDoDono.slice(0, -1);
+    } else if (ch >= " ") {
+      s.linhaDoDono = (s.linhaDoDono + ch).slice(-200);
+    } else {
+      s.linhaDoDono = "";
+    }
+  }
+}
+
 /** O item é de um destino (`soNaConversa`, no formato de destinoDaSessao: provedor, conta e conversa) e o vivo já não é esse? Destino
  *  desconhecido, de um lado ou do outro (sem id de conversa), também vale como "mudou": não se escreve um texto que só faz sentido
  *  num destino específico sem poder confirmar que é ele. */
 export function conversaMudou(s: Sessao, item: ItemDaFila): boolean {
   if (item.soNaConversa === undefined) return false;
+  if (conversaIncerta(s)) return true;
   if (!s.estado.sessionId || item.soNaConversa.endsWith("|")) return true;
   return destinoDaSessao(s) !== item.soNaConversa;
 }

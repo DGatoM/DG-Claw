@@ -1548,3 +1548,39 @@ test("Codex: congelado (SIGSTOP) é detectado pela sonda, reiniciado com resume 
     encerrar(a.m);
   }
 });
+
+test("DGCLAW_AUTO_RECOVERY: atribuição ou source dentro de ramo, função, bloco, linha composta ou heredoc é inconclusivo e vale desligado; o topo simples segue valendo", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vida-estrutura-"));
+  try {
+    fs.mkdirSync(path.join(cwd, ".dgclaw"));
+    const cfg = path.join(cwd, ".dgclaw", "config.sh");
+    const base = path.join(cwd, "base.sh");
+    fs.writeFileSync(base, "export OUTRA=1\n");
+    const vale = (conteudo: string): boolean => {
+      fs.writeFileSync(cfg, conteudo);
+      return autoRecoveryDesligado(cwd, "t");
+    };
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nif false; then export DGCLAW_AUTO_RECOVERY=on; fi\n"), true, "o caso do Codex: off no topo e on num if que não roda");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nif false\nthen\n  export DGCLAW_AUTO_RECOVERY=on\nfi\n"), true, "if em várias linhas");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\ncase x in\n  y) DGCLAW_AUTO_RECOVERY=on ;;\nesac\n"), true, "case");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nligar() {\n  DGCLAW_AUTO_RECOVERY=on\n}\n"), true, "função");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n( DGCLAW_AUTO_RECOVERY=on )\n"), true, "subshell");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n{ DGCLAW_AUTO_RECOVERY=on; }\n"), true, "bloco");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nfalse && export DGCLAW_AUTO_RECOVERY=on\n"), true, "&&");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\ntrue || DGCLAW_AUTO_RECOVERY=on\n"), true, "||");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nX=1; DGCLAW_AUTO_RECOVERY=on\n"), true, "; seguido de outra coisa");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\ncat <<EOF\nDGCLAW_AUTO_RECOVERY=on\nEOF\n"), true, "heredoc");
+    assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\nif false; then source "${base}"; fi\n`), true, "source dentro de if");
+    assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\ntrue && source "${base}"\n`), true, "source com &&");
+    assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\nincluir() {\n  . "${base}"\n}\n`), true, "source em função");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=on cmd\n"), true, "prefixo de comando não define a variável do shell");
+    // O que é simples no topo continua valendo, nos dois sentidos, e o que não toca na variável dentro de bloco não atrapalha.
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n"), true);
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nexport DGCLAW_AUTO_RECOVERY=on\n"), false);
+    assert.equal(vale(`source "${base}"\nexport DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-on}"\n`), false);
+    assert.equal(vale("if true; then echo oi; fi\nDGCLAW_AUTO_RECOVERY=off\n"), true, "bloco sem a variável é irrelevante");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=on\nif true; then echo oi; fi\n"), false);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});

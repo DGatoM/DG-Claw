@@ -1007,3 +1007,50 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.deepEqual(s.retidos.map((i) => i.texto), ["pedido-da-fila-que-espera"], "retido: o recibo pode ser do Enter do dono");
   assert.equal(s.enterManualPendente, null);
 });
+
+test("Codex: /resume ou /new do dono no mesmo terminal bloqueia a digitação de recado com destino até o id novo chegar (a, b, c)", async () => {
+  logarCodex(amb);
+  const { enfileirarQuandoOcioso, destinoDaSessao, conversaIncerta } = await import("./sessao/fila.js");
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  await s.digitarEEnviar("conversa-a");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000, "o turno da conversa A acabar");
+  const idA = s.estado.sessionId!;
+  // O dono digita no terminal pelo mesmo caminho do WebSocket: registra a escrita de fora e escreve no PTY.
+  const donoDigita = async (texto: string) => {
+    for (const parte of [...texto, "\r"]) {
+      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.escrever(parte);
+      await dormir(20);
+    }
+  };
+  // (a) /new: o Codex abre outra conversa por dentro e o sessionId do runner segue o da A até o notify do fim do próximo turno.
+  await donoDigita("/new");
+  assert.equal(conversaIncerta(s), true, "a troca por dentro tornou a conversa desconhecida");
+  assert.equal(s.estado.sessionId, idA, "o id ainda é o antigo: é o intervalo que o teste cobre");
+  enfileirarQuandoOcioso(s, "recado-para-a-conversa-a", false, undefined, destinoDaSessao(s, idA));
+  await dormir(2_500);
+  assert.equal(promptsDe("recado-para-a-conversa-a"), 0, "durante o intervalo o recado com destino não é digitado");
+  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), ["recado-para-a-conversa-a"], "e continua retido na fila, sem ser descartado");
+  // (b) O turno da conversa nova traz o id novo pelo notify: o recado era da A e não vai para a B.
+  await s.digitarEEnviar("turno-na-conversa-b");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.sessionId !== idA && s.estado.status === "idle", 12_000, "o notify trazer o id da conversa B");
+  const idB = s.estado.sessionId!;
+  assert.equal(conversaIncerta(s), false);
+  await esperarAte(() => s.filaQuandoIdle.length === 0, 6_000, "a conferência normal tirar o recado da A da fila");
+  assert.equal(promptsDe("recado-para-a-conversa-a"), 0, "o recado da conversa A nunca foi digitado na B");
+  // (c) De volta à conversa certa: o recado da B espera durante a troca e segue quando o id da B chega de novo.
+  enfileirarQuandoOcioso(s, "recado-para-a-conversa-b", false, undefined, destinoDaSessao(s, idB));
+  await esperarAte(() => promptsDe("recado-para-a-conversa-b") === 1, 10_000, "o recado da B ser digitado na B");
+  await esperarAte(() => s.estado.status === "idle" && s.semRecibo.length === 0, 10_000, "o recado terminar");
+  await donoDigita(`/resume ${idA}`);
+  await donoDigita(`/resume ${idB}`);
+  assert.equal(conversaIncerta(s), true);
+  enfileirarQuandoOcioso(s, "segundo-recado-para-a-conversa-b", false, undefined, destinoDaSessao(s, idB));
+  await dormir(2_500);
+  assert.equal(promptsDe("segundo-recado-para-a-conversa-b"), 0, "bloqueado enquanto a conversa é incerta");
+  await s.digitarEEnviar("turno-de-volta-na-conversa-b");
+  await esperarAte(() => promptsDe("segundo-recado-para-a-conversa-b") === 1, 15_000, "o recado seguir depois de voltar à conversa certa");
+  assert.equal(s.estado.sessionId, idB);
+});

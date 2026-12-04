@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, conversaIncerta, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { COLUNAS_DO_TERMINAL, ESPERA_DA_CAIXA_COM_O_TEXTO_MS, ESPERA_DO_DESENHO_MAX_MS, FATOR_DE_ALTURA_DA_COLAGEM, FOLGA_DE_LINHAS_DA_COLAGEM, INTERVALO_MS, LINHAS_DO_TERMINAL, LINHAS_QUE_CABEM_NO_TERMINAL, MAX_BYTES_DIRETOS_ESPERANDO, MAX_LINHAS_DO_TERMINAL, REDESENHO_APOS_REDIMENSIONAR_MS, MAX_ENVIOS_DIRETOS_ESPERANDO, PACIENCIA_NA_COLAGEM_MS, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -353,6 +353,7 @@ async function digitar(
   const antesDoPrimeiroByte = (): string | null => {
     if (!envio) return null;
     if (s.estado.status !== "idle") return `o agente deixou de estar ocioso (${s.estado.status}) durante a leitura da tela; o pedido volta para a fila`;
+    if (conversaIncerta(s) && envio.item.soNaConversa !== undefined) return "a conversa do terminal é desconhecida (o dono trocou de conversa por dentro); o pedido volta para a fila";
     // Última conferência de conversa, sem nenhum await entre ela e a escrita: um texto para outra conversa não chega ao terminal.
     if (conversaMudou(s, envio.item)) {
       descartarDeOutraConversa(s, envio);

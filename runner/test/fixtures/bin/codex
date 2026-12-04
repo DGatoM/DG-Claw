@@ -169,6 +169,10 @@ function lerStdin() {
         linha = "";
         registrar({ modo: "prompt", texto });
         anterior = texto.slice(0, 60);
+        // /new e /resume <id> trocam a conversa dentro do mesmo terminal, como o Codex de verdade: nenhum notify agora (ele só sai no fim do próximo turno).
+        if (/^\/new(\s|$)/.test(texto)) { id = null; continue; }
+        const troca = texto.match(/^\/resume\s+(\S+)$/);
+        if (troca) { id = troca[1]; continue; }
         if (/^\/compact(\s|$)/.test(texto)) {
           // /compact do Codex: sem task_started e sem mensagem de usuário; só os registros da compactação, um instante depois.
           const f = arquivoDoRollout();

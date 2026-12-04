@@ -4,7 +4,7 @@ import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO } from "../transcript.js";
 import { spawn } from "./ciclo.js";
 import { STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS } from "./constantes.js";
-import { confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
+import { confirmarRecibos, conversaConhecidaDeNovo, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
 import { nonceConfere } from "./telas.js";
 
@@ -85,6 +85,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       previousSessionId: s.estado.sessionId ?? s.estado.previousSessionId ?? null,
     });
   }
+
+  if (payload.sessionId && !payload.subagentId) conversaConhecidaDeNovo(s);
 
   // Ferramenta de um subagente (em especial o que roda em segundo plano) não decide o estado da sessão principal.
   // O session_id é o mesmo, então sem este filtro cada PreToolUse dele cancelava o Stop já confirmado da

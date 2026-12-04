@@ -44,7 +44,7 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, espelharFilaDetalhado, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, espelharFilaDetalhado, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila, observarEscritaDeFora } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
@@ -174,6 +174,11 @@ export class Sessao extends EventEmitter {
    * Entradas e comparação com `entradasNaAbertura` provam que ninguém mexeu na pergunta pelo outro caminho.
    */
   entradasManuais = 0;
+  /** Codex: o terminal (este `proc`) em que o dono deu /resume, /new ou parecido e o id da conversa nova ainda não chegou (só vem no
+   *  notify do fim do turno). Enquanto for o terminal vivo, a conversa é desconhecida e nada com destino é digitado. */
+  conversaIncertaNoTerminal: unknown = null;
+  /** O que o dono digitou na linha atual do terminal (só o necessário para reconhecer o comando de troca de conversa). */
+  linhaDoDono = "";
   /** O valor de `entradasManuais` quando a pergunta de escolha atual abriu (PreToolUse da AskUserQuestion). */
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
@@ -506,6 +511,7 @@ export class Sessao extends EventEmitter {
       const motivo = this.tirarMarcaDeNaoEnviado();
       if (motivo !== null) return motivo;
     }
+    observarEscritaDeFora(this, texto);
     if (texto !== "") {
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
       if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;

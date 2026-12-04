@@ -298,10 +298,9 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
     NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
     Antes de tudo relê o card: se o runner assumiu a sessao (ou ela foi parada a pedido) desde a primeira consulta, nao reinicia."""
-    if _runner_assumiu_a_vida():
-        return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
-    if exigir_morta and _ultimo_card_mostra_viva():
-        return "nao reiniciei: a ultima leitura do card mostra a sessao viva (ela se recuperou desde a primeira consulta)"
+    recusa = _releitura_final(exigir_morta)
+    if recusa:
+        return recusa
     recents = recent_restarts(state, now, window_min)
     state["restarts"] = recents  # state ja podado
 
@@ -550,23 +549,32 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     return "aviso NAO saiu"
 
 
+def _releitura_final(exigir_morta=False):
+    """UMA releitura do card logo antes de QUALQUER reinicio, avaliada por inteiro sobre o mesmo objeto: o runner pode ter passado a
+    cuidar da sessao, ter desistido de vez ou a sessao pode ter sido parada a pedido (resumable/stopped com vida null) desde a
+    primeira consulta da rodada. Com `exigir_morta` (reinicio por sessao MORTA) so reinicia se o card ainda a mostra morta: uma
+    sessao que ja voltou (working, idle...) com `vida` null nao e "assumida" pelo runner, mas tambem nao esta morta, e reiniciar o
+    servico pararia o terminal novo. Devolve o veredito de quem nao reinicia, ou None. So no mundo bunker; sem card (runner fora)
+    vale a decisao anterior."""
+    if inject.resolve_mode() != "bunker":
+        return None
+    novo = inject._bunker_estado()
+    if not isinstance(novo, dict):
+        return None
+    if _runner_cuida_da_vida(novo):
+        return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
+    if exigir_morta and inject._bunker_vivo(novo):
+        return "nao reiniciei: a ultima leitura do card mostra a sessao viva (ela se recuperou desde a primeira consulta)"
+    return None
+
+
 def _runner_assumiu_a_vida():
-    """Releitura do card logo antes de QUALQUER reinicio: o runner pode ter passado a cuidar da sessao, ter desistido de vez ou a
-    sessao pode ter sido parada a pedido (resumable/stopped com vida null) desde a primeira consulta da rodada. So no mundo bunker."""
+    """O runner passou a cuidar da sessao (ou ela foi parada a pedido) segundo uma leitura nova do card? Usado pelos ramos que
+    reiniciam fora de attempt_restart."""
     if inject.resolve_mode() != "bunker":
         return False
     novo = inject._bunker_estado()
     return isinstance(novo, dict) and _runner_cuida_da_vida(novo)
-
-
-def _ultimo_card_mostra_viva():
-    """Releitura final para o reinicio motivado por sessao MORTA: so reinicia se o card mais novo ainda mostra a sessao morta.
-    Uma sessao que ja voltou (working, idle...) com `vida` null nao e "assumida" pelo runner, mas tambem nao esta morta, e
-    reiniciar o servico pararia o terminal novo e interromperia o trabalho. Sem card (runner fora) vale a decisao anterior."""
-    if inject.resolve_mode() != "bunker":
-        return False
-    novo = inject._bunker_estado()
-    return isinstance(novo, dict) and inject._bunker_vivo(novo)
 
 
 def cuidar_da_saude(diag, ctx):

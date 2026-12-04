@@ -106,6 +106,8 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
   const sessaoNova = s.spawnSemRetomada;
   // Arquivo que ESTE spawn acabou de descobrir (rollout novo) também é lido desde o início.
   let descobertoAgora: string | null = null;
+  // O id da conversa a que o `arquivo` pertence (para notar a troca de conversa no mesmo terminal).
+  let idDoArquivo: string | null = null;
   return vigiarRollout({
     desdeMs: desde,
     // Na sessão nova, só o rollout que nasceu depois deste spawn (o mesmo critério de descobrirRollout): um `/resume` digitado no TUI
@@ -113,14 +115,25 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
     lerDesdeOInicio: (a) => a === descobertoAgora || (sessaoNova && nasceuDepoisDoSpawn(a, desde)),
     resolverArquivo: () => {
       if (s.proc !== esteProc) return null;
-      if (arquivo) return arquivo;
       const conhecido = s.estado.sessionId;
+      // O dono deu /resume ou /new no mesmo terminal: o id novo chegou pelo notify e o rollout aberto é o da conversa antiga. Religa
+      // no rollout do id novo (sem achá-lo, o vigia não lê mais o antigo e tenta de novo no pulso seguinte).
+      if (arquivo && conhecido && idDoArquivo && conhecido !== idDoArquivo) {
+        rolloutConhecido = null;
+        arquivo = acharRolloutPorId(conhecido, home);
+        if (arquivo) idDoArquivo = conhecido;
+        descobertoAgora = arquivo;
+        return arquivo;
+      }
+      if (arquivo) return arquivo;
       if (conhecido) {
         arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        if (arquivo) idDoArquivo = conhecido;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
           arquivo = achado.arquivo;
+          idDoArquivo = achado.id;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);
           s.mudar({ sessionId: achado.id });

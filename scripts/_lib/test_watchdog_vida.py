@@ -276,6 +276,29 @@ class VidaNoWatchdog(unittest.TestCase):
                                        exigir_morta=True)
                     dr.assert_called_once()
 
+    def test_reinicio_avalia_parada_e_vida_sobre_a_mesma_leitura_do_card(self):
+        """A primeira consulta da rodada disse errored com vida null (o caller ja a usou); a leitura final mostra stopped com vida
+        null (parada pedida): nao reinicia, nem com `exigir_morta`, e o card e lido UMA vez dentro de attempt_restart."""
+        for exigir in (False, True):
+            with tempfile.TemporaryDirectory() as d:
+                with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                     mock.patch.object(wd.inject, "_bunker_estado",
+                                       side_effect=[{"status": "stopped", "vida": None}, {"status": "errored", "vida": None}]) as le, \
+                     mock.patch.object(wd, "do_restart", side_effect=AssertionError("reinicio")):
+                    v = wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                           exigir_morta=exigir)
+                    self.assertIn("nao reiniciei", v)
+                    self.assertEqual(le.call_count, 1)
+        # errored com vida null (preparo falhou e afins) o runner nao cuida: continua reiniciando.
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                 mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "errored", "vida": None}), \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "notify_owner", return_value=True):
+                wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                   exigir_morta=True)
+                dr.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
