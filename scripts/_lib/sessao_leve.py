@@ -241,6 +241,34 @@ def recusar_se_tem_acl(arq_runner):
                     "se ela e proposital, nao rode este comando e peca ajuda antes de mudar o arquivo")
 
 
+def _tem_acl(fd):
+    try:
+        return "system.posix_acl_access" in os.listxattr(fd)
+    except OSError as e:
+        if e.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            return False
+        raise
+
+
+def ajustar_dono_e_modo(fd, st, arq_runner):
+    """O arquivo novo pode nascer com a ACL padrao da pasta (que muda os bits do modo). Tira a ACL, poe dono e grupo e so
+    depois o modo, e confere o resultado pelo descritor antes de publicar."""
+    try:
+        if _tem_acl(fd):
+            os.removexattr(fd, "system.posix_acl_access")
+        os.fchown(fd, st.st_uid, st.st_gid)
+        os.fchmod(fd, st.st_mode & 0o7777)
+        novo = os.fstat(fd)
+        certo = (novo.st_uid, novo.st_gid, novo.st_mode & 0o7777) == (st.st_uid, st.st_gid, st.st_mode & 0o7777)
+        sem_acl = not _tem_acl(fd)
+    except OSError as e:
+        raise Falha(f"nao consegui ajustar dono, grupo, modo e ACL do arquivo novo de {arq_runner}: {e.strerror}; nao gravei.",
+                    "rode como root (sudo dgclaw ...) e confira a pasta runner do agente (getfacl); o arquivo original nao foi alterado")
+    if not certo or not sem_acl:
+        raise Falha(f"o arquivo novo de {arq_runner} nao ficou com o mesmo dono, grupo e modo do original, ou ficou com ACL; nao gravei.",
+                    "confira com: ls -l e getfacl na pasta runner do agente; o arquivo original nao foi alterado")
+
+
 def gravar(casa, arq_runner, novas, ensaio):
     """Troca so as chaves de `novas`, sobre o que esta no disco dentro da trava. Devolve o valor de antes.
     Com `ensaio` faz a mesma preparacao e conferencia, sem trava e sem gravar."""
@@ -262,8 +290,7 @@ def gravar(casa, arq_runner, novas, ensaio):
         with os.fdopen(fd_tmp, "wb") as ft:
             ft.write(dados)
             ft.flush()
-            os.fchmod(ft.fileno(), modo)
-            os.fchown(ft.fileno(), st.st_uid, st.st_gid)
+            ajustar_dono_e_modo(ft.fileno(), st, arq_runner)
         os.replace(tmp, arq_runner)
         tmp = None
     except OSError as e:

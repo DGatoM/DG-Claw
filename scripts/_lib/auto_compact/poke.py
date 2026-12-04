@@ -20,19 +20,36 @@ def resume_poke_enabled() -> bool:
     return (env("DGCLAW_COMPACT_RESUME_POKE", "1") or "1").strip().lower() not in ("0", "off", "no")
 
 
-def caminho_do_poke_simples(workspace: Path, slug: str, stamp: str = "00000000-000000") -> bool:
-    """O arquivo do poke tem caminho so com letras, numeros, _ . / - (o recado vira comando de terminal)?"""
-    path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
-    return re.fullmatch(r"[A-Za-z0-9_./-]+", str(path)) is not None
+_PROIBIDOS_NO_CAMINHO = re.compile(r"[`$\"'\\<>|;&]")
+
+
+def caminho_entregavel(caminho) -> bool:
+    """O caminho pode ir num recado de uma linha sem virar comando: imprimivel (sem quebra de linha nem controle) e sem
+    ` $ " ' \\ < > | ; &. Espaco e acento passam. E a unica regra: compactacao, restart, criacao e envio do poke usam esta."""
+    c = str(caminho)
+    return bool(c) and c.isprintable() and _PROIBIDOS_NO_CAMINHO.search(c) is None
+
+
+def caminho_simples(caminho) -> bool:
+    """So letras, numeros, _ . / -: o recado pode mandar `cat` sem aspas."""
+    return re.fullmatch(r"[A-Za-z0-9_./-]+", str(caminho)) is not None
+
+
+def caminho_do_poke_entregavel(workspace: Path, slug: str, stamp: str = "00000000-000000") -> bool:
+    """O arquivo do poke de retomada tem um caminho que da para entregar num recado?"""
+    return caminho_entregavel(resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt")
+
+
+MOTIVO_CAMINHO = ("o caminho do arquivo do poke tem caractere que poderia virar comando de shell (crase, $, aspas, \\, < > | ; &) "
+                  "ou nao imprimivel; mude DGCLAW_LOGS_DIR para um caminho sem esses caracteres (o caminho nao e impresso aqui)")
 
 
 def write_resume_poke(workspace: Path, slug: str, snap: dict, ctx: int, dry_run: bool):
     """Escreve o arquivo que a persona vai LER depois da compactacao pra retomar."""
     stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d-%H%M%S")
     path = resolve_logs_dir(workspace) / f".{slug}-retomada-{stamp}.txt"
-    if not caminho_do_poke_simples(workspace, slug, stamp):
-        log("poke de retomada NAO criado: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / -; "
-            "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
+    if not caminho_do_poke_entregavel(workspace, slug, stamp):
+        log(f"poke de retomada NAO criado: {MOTIVO_CAMINHO}")
         return None
     pedido = snap.get("last_user_msg") or "(nao consegui recuperar o pedido do transcript)"
     ultima = snap.get("last_assistant_text") or "(voce nao tinha falado nada ainda sobre isso)"
@@ -199,18 +216,17 @@ def send_resume_poke(slug: str, channel: str, path, dry_run: bool, transcript=No
     if not path:
         return 1
     caminho = str(path)
-    simples = re.fullmatch(r"[A-Za-z0-9_./-]+", caminho) is not None
+    if not caminho_entregavel(caminho):
+        log(f"poke de retomada NAO enviado: {MOTIVO_CAMINHO}")
+        return 1
+    simples = caminho_simples(caminho)
     if simples:
         texto = envelope_poke(f"[retomada-poscompact] rode cat -- {caminho} no terminal e execute o que ele pede (sem terminal, abra o arquivo)", transcript, workspace)
-    elif not caminho.isprintable() or re.search(r"[`$\"'\\<>|;&]", caminho):
-        log("poke de retomada NAO enviado: o caminho do arquivo do poke tem caractere que poderia virar comando de shell; "
-            "mude DGCLAW_LOGS_DIR para um caminho simples (o caminho nao e impresso aqui)")
-        return 1
     else:
-        # Retomada pendente de uma versao anterior, gravada num caminho com espaco ou acento: o caminho nao entra em
-        # comando nenhum, so num recado que manda abrir o arquivo com a ferramenta de leitura.
-        texto = envelope_poke(f"[retomada-poscompact] abra o arquivo {json.dumps(caminho, ensure_ascii=False)} com a ferramenta de leitura de arquivos "
-                              "(sem usar o terminal) e execute o que ele pede", transcript, workspace)
+        # Caminho com espaco ou acento: nao entra em comando nenhum, nem com aspas. Vai cru, numa linha so, para a
+        # ferramenta de leitura de arquivos.
+        texto = envelope_poke(f"[retomada-poscompact] abra com a ferramenta de leitura de arquivos, sem usar o terminal, "
+                              f"o arquivo de caminho: {caminho} . Execute o que ele pede", transcript, workspace)
     rc = inject_text(slug, channel, texto, dry_run)
     if rc == 0:
         log("poke de retomada despachado pela injecao do plugin")

@@ -371,6 +371,38 @@ class AclEBytesDaGravacao(EnsaioRecusaComoAGravacao):
         self.assertEqual(ensaio, real)
         self.assertEqual(open(arq).read(), antes)
 
+    def _acl_padrao_na_pasta(self, pasta):
+        import struct
+        e = lambda t, p, i: struct.pack("<HHI", t, p, i)
+        acl = struct.pack("<I", 2) + e(1, 7, 0xffffffff) + e(2, 7, 1000) + e(4, 7, 0xffffffff) + e(0x10, 7, 0xffffffff) + e(0x20, 0, 0xffffffff)
+        try:
+            os.setxattr(pasta, "system.posix_acl_default", acl)
+        except OSError as erro:
+            self.skipTest(f"sistema de arquivos sem ACL: {erro}")
+
+    def test_acl_padrao_so_na_pasta_runner_nao_deixa_acl_nem_muda_o_modo(self):
+        casa, arq = self._casa('{"config": {}}')
+        os.chmod(arq, 0o660)
+        self._acl_padrao_na_pasta(os.path.dirname(arq))
+        with contextlib.redirect_stdout(io.StringIO()):
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertEqual(json.load(open(arq))["config"]["pluginsSincronizados"], ["agenda"])
+        self.assertEqual(os.stat(arq).st_mode & 0o7777, 0o660)
+        self.assertNotIn("system.posix_acl_access", os.listxattr(arq))
+
+    def test_conferencia_final_recusa_sem_publicar_se_o_arquivo_novo_ficou_diferente(self):
+        casa, arq = self._casa('{"config": {}}')
+        os.chmod(arq, 0o660)
+        antes = open(arq).read()
+        original = os.fchmod
+        os.fchmod = lambda fd, modo: original(fd, 0o600)
+        self.addCleanup(setattr, os, "fchmod", original)
+        with self.assertRaises(sl.Falha) as cm:
+            sl.main(["--casa", casa, "--slug", "ana", "--plugins", "agenda"])
+        self.assertIn("nao ficou com o mesmo dono, grupo e modo", cm.exception.motivo)
+        self.assertEqual(open(arq).read(), antes)
+        self.assertEqual([f for f in os.listdir(os.path.dirname(arq)) if f.startswith(".runner.json.")], [])
+
     def test_controle_positivo_sem_acl_grava(self):
         casa, arq = self._casa('{"config": {}}')
         with contextlib.redirect_stdout(io.StringIO()):

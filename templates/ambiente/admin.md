@@ -257,7 +257,7 @@ e passe cada lista como argumento literal entre aspas, sem montar a linha por co
 `dgclaw agente sessao-leve <slug> --conectores A,B --plugins A,B --ferramentas A,B` grava exatamente as listas dadas, e
 só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins, não para ferramentas; `"*"` junto com outro nome é recusado), sem deixar cópia do `runner.json` ao lado e
 mostrando antes e depois; vale para o agente criado com qualquer motor, e só tem efeito numa sessão Claude; reinicie o agente quando ele estiver ocioso; se ele estava desligado quando o dono rodou `dgclaw atualizar`, o container dele é o antigo e ignora as listas, então use `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>` (sem `--forcar`, que pularia a conferência do que existe só dentro do container; se ele já foi recriado, o `recriar` avisa que não há nada a fazer) (um plugin que a conta sincroniza pela primeira vez só sai depois do próximo reinício). Para religar um conector que o dono pedir,
-grave a lista com o nome acrescentado e reinicie. O teto de compactação padrão é 0.75 de 200 mil tokens (150 mil).
+grave a lista com o nome acrescentado e reinicie. As três listas servem para deixar a sessão leve e não funcionam como barreira de segurança: um conector ou plugin que ainda não apareceu no histórico ou na leitura pode carregar; para barrar de verdade, o dono desconecta o conector na conta do claude.ai ou você usa a lista vazia de conectores. O teto de compactação padrão é 0.75 de 200 mil tokens (150 mil).
 
 ### Onde ler mais
 

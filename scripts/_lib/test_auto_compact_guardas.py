@@ -492,8 +492,10 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
              mock.patch.object(poke, "log"):
             rc = poke.send_resume_poke("teste", "bunker", caminho, False)
         self.assertEqual(rc, 0)
-        self.assertIn('abra o arquivo "/tmp/pasta com espaco/poke 1.md" com a ferramenta de leitura de arquivos (sem usar o terminal)', vistos[0])
+        self.assertIn("abra com a ferramenta de leitura de arquivos, sem usar o terminal, o arquivo de caminho: /tmp/pasta com espaco/poke 1.md . Execute o que ele pede", vistos[0])
         self.assertNotIn("cat", vistos[0])
+        self.assertNotIn('"', vistos[0])
+        self.assertNotIn("\n", vistos[0])
 
     def test_caminho_nao_simples_nunca_vai_para_o_comando_de_host(self):
         from auto_compact import poke
@@ -525,9 +527,39 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
             self.assertIn("poderia virar comando de shell", _texto_do_log(lg))
             self.assertNotIn(caminho, _texto_do_log(lg))
 
+    def test_caminho_nao_simples_atravessa_o_comando_de_host_como_um_argumento_so(self):
+        from auto_compact import poke
+        for pasta in ("pasta com espaco", "pasta com acentua\u00e7\u00e3o"):
+            with tempfile.TemporaryDirectory() as t:
+                script = Path(t) / "entregar.sh"
+                saida = Path(t) / "saida.txt"
+                script.write_text(f'#!/bin/bash\nprintf "%s\\n" "$#" > {saida}\nprintf "%s" "$1" >> {saida}\n')
+                script.chmod(0o755)
+                caminho = f"{t}/{pasta}/poke 1.md"
+                amb = {"DGCLAW_INJECT_CMD": f'{script} "{{text}}"', "DGCLAW_RESUME_POKE_ENVELOPE": "none"}
+                with mock.patch.dict(os.environ, amb), mock.patch.object(poke, "log"):
+                    rc = poke.send_resume_poke("teste", "bunker", caminho, False)
+                self.assertEqual(rc, 0)
+                linhas = saida.read_text().split("\n", 1)
+                self.assertEqual(linhas[0], "1", "um argumento so")
+                self.assertIn(f"o arquivo de caminho: {caminho} . Execute o que ele pede", linhas[1])
+
+    def test_ciclo_completo_com_logs_dir_com_espaco_cria_e_entrega(self):
+        from auto_compact import poke
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/pasta com espa\u00e7o"}):
+            vistos = []
+            with mock.patch.object(poke, "inject_text", side_effect=lambda s, c, tx, d: vistos.append(tx) or 0), \
+                 mock.patch.object(poke, "log"):
+                pk = poke.write_resume_poke(Path(t), "teste", {}, 100000, False)
+                rc = poke.send_resume_poke("teste", "bunker", pk, False)
+            self.assertIsNotNone(pk)
+            self.assertTrue(Path(pk).exists())
+            self.assertEqual(rc, 0)
+            self.assertIn("pasta com espa\u00e7o", vistos[0])
+
     def test_ciclo_completo_com_logs_dir_fora_do_padrao_nao_cria_nem_envia(self):
         from auto_compact import poke
-        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/NOMECLIENTE com espaco"}):
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DGCLAW_LOGS_DIR": t + "/NOMECLIENTE$(x)"}):
             with mock.patch.object(poke, "inject_text") as inj, mock.patch.object(poke, "log") as lg, \
                  mock.patch.object(poke, "rodar_comando_de_host") as host:
                 pk = poke.write_resume_poke(Path(t), "teste", {}, 100000, False)
@@ -551,7 +583,7 @@ class RecadoDeRetomadaSemAspasSimples(unittest.TestCase):
             state_file = ws / "estado.json"
             amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
             amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
-                        "DGCLAW_COMPACT_MODE": "inject", "DGCLAW_LOGS_DIR": t + "/com espaco"})
+                        "DGCLAW_COMPACT_MODE": "inject", "DGCLAW_LOGS_DIR": t + "/$(x)"})
             with mock.patch.dict(os.environ, amb, clear=True), \
                  mock.patch.object(sys, "argv", ["auto-compact.py"]), \
                  mock.patch.object(principal.inj, "resolve_mode", return_value="inject"), \
@@ -579,7 +611,7 @@ class CaminhoDoPokeNaoSimplesNaoContaFalha(unittest.TestCase):
                               "usage": {"input_tokens": 10, "cache_read_input_tokens": 900_000}}}) + "\n")
         amb = {k: v for k, v in os.environ.items() if not k.startswith("DGCLAW_")}
         amb.update({"DGCLAW_WORKSPACE": str(ws), "DGCLAW_SLUG": "teste", "DGCLAW_SESSION_DIR": str(ws),
-                    "DGCLAW_COMPACT_MODE": modo, "DGCLAW_LOGS_DIR": t + "/com espaco"})
+                    "DGCLAW_COMPACT_MODE": modo, "DGCLAW_LOGS_DIR": t + "/$(x)"})
         return ws, transcript, amb
 
     def test_dois_ciclos_com_caminho_invalido_nao_mudam_consecutive_fail_nem_avisam(self):
@@ -626,7 +658,7 @@ class CaminhoDoPokeNaoSimplesNaoContaFalha(unittest.TestCase):
                 rc = modo_restart.do_restart_compact(ws, "teste", "bunker", 900_000, 300_000, state_file, {}, False,
                                                      transcript=transcript, snap={"busy": True})
             self.assertEqual(rc, 0)
-            self.assertIn("caminho do poke de retomada tem caractere fora", _texto_do_log(lg))
+            self.assertIn("poderia virar comando de shell", _texto_do_log(lg))
             aviso.assert_not_called()
             reinicio.assert_not_called()
             self.assertFalse(state_file.exists())
@@ -688,17 +720,17 @@ class RestartSoPublicaDepoisDeConferir(unittest.TestCase):
 
     def test_turno_ocupado_com_logs_dir_com_espaco_desiste_sem_tocar_na_wm(self):
         with tempfile.TemporaryDirectory() as t:
-            ws, transcript, wm, amb = self._cenario(t, t + "/com espaco")
+            ws, transcript, wm, amb = self._cenario(t, t + "/$(x)")
             rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True})
-            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "caminho do poke de retomada tem caractere fora")
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "poderia virar comando de shell")
 
     def test_tarefa_em_segundo_plano_com_logs_dir_com_espaco_desiste_sem_tocar_na_wm(self):
         with tempfile.TemporaryDirectory() as t:
-            ws, transcript, wm, amb = self._cenario(t, t + "/com espaco")
+            ws, transcript, wm, amb = self._cenario(t, t + "/$(x)")
             # insegura: nao entra em `bg` (que desistiria por outro motivo), mas conta para o poke de retomada
             rc, lg, aviso, reinicio, ordem = self._rodar(
                 ws, transcript, amb, snap={}, bg=[{"tipo": "Bash", "descricao": "render", "segura": False}])
-            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "caminho do poke de retomada tem caractere fora")
+            self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "poderia virar comando de shell")
 
     def test_tarefa_em_segundo_plano_segura_no_nivel_normal_desiste_sem_tocar_na_wm(self):
         with tempfile.TemporaryDirectory() as t:
@@ -713,6 +745,14 @@ class RestartSoPublicaDepoisDeConferir(unittest.TestCase):
             rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True},
                                                          idle_ok=False, idle_eff=60)
             self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "ela voltou a trabalhar")
+
+    def test_logs_dir_com_espaco_e_acento_agora_publica_e_reinicia(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/pasta com espa\u00e7o")
+            rc, lg, aviso, reinicio, ordem = self._rodar(ws, transcript, amb, snap={"busy": True})
+            self.assertEqual(rc, 0)
+            self.assertEqual(ordem[:5], ["montar", "publicar", "aviso", "poke", "restart"])
+            reinicio.assert_called_once()
 
     def test_controle_positivo_publica_avisa_e_reinicia_na_ordem(self):
         with tempfile.TemporaryDirectory() as t:
