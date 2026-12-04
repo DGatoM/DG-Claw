@@ -49,6 +49,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/colaborador.sh"
 # shellcheck source=lib/limites.sh
 . "$APP_DIR/lib/limites.sh"
+# shellcheck source=lib/implantacao.sh
+. "$APP_DIR/lib/implantacao.sh"
 
 # Tempo maximo de espera (segundos) do systemd e do /api/saude de dentro do agente.
 # Variavel so para os testes nao esperarem um minuto de verdade.
@@ -264,6 +266,15 @@ Ronda de seguranca
 
 Sentinela do servidor (vigia disco, memoria, agentes e servicos, e avisa por Telegram, e-mail e painel)
   dgclaw sentinela [estado|rodar|levantar|faxinar|reserva|testar-avisos|configurar]   ver "dgclaw sentinela ajuda"
+
+Implantacao (conferir se esta tudo pronto para o dono usar)
+  dgclaw implantacao verificar [--json] [--sem-prova] [--agente <slug>]
+      Confere versao e aviso de atualizacao, a janela de risco de seguranca do primeiro acesso, os servicos do host,
+      o painel (/api/saude) e, para cada agente, o container, o login do motor (Claude ou Codex) e a PROVA DE RESPOSTA:
+      abre um card descartavel dentro do agente, pede "Responda apenas com a palavra PRONTO." e fecha o card
+      (ate 3 minutos por agente). Cada item sai OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer.
+      Sai 0 sem FALHA, 1 com FALHA, 2 uso errado. --json: saida estavel para a frota. --sem-prova pula so a prova.
+      Exemplo:  sudo dgclaw implantacao verificar --agente ana
 
 Botao de emergencia (tirar o servidor do ar)
   dgclaw emergencia estado|simular|preparar|cortar|confirmar|religar
@@ -3191,6 +3202,7 @@ main() {
         personalizacoes) personalizacoes_main "$@" ;;
         emergencia) exec bash "$APP_DIR/lib/emergencia.sh" "$@" ;;
         suporte) suporte_main "$@" ;;
+        implantacao) implantacao_main "$@" ;;
         *) falha "o comando '$cmd' nao existe." "veja os comandos com: dgclaw --ajuda" ;;
     esac
 }

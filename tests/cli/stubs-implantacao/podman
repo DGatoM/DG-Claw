@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# podman de mentira da implantacao: o estado vem de arquivos em $STUB_ESTADO (ausente = valor padrao).
+# "podman exec" imita o que roda dentro do container: claude auth status, codex login status e o dgclaw-card
+# (abrir, esperar, ler, fechar). O stub exige as duas variaveis do dgclaw-card (-e RUNNER_TOKEN_FILE e -e RUNNER_PORT).
+est="${STUB_ESTADO:?}"
+echo "podman $*" >>"${STUB_LOG:?}"
+val() { if [ -f "$est/$1" ]; then cat "$est/$1"; else printf '%s' "$2"; fi; }
+case "${1:-}" in
+    container)
+        [ "${2:-}" = exists ] && exit "$(val existe 0)"
+        exit 0 ;;
+    inspect)
+        case "$*" in
+            *State.Running*) val rodando true; echo ;;
+        esac
+        exit 0 ;;
+    exec) ;;
+    *) exit 0 ;;
+esac
+shift
+usuario=""; tem_token=0; tem_porta=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --user|-u) usuario="$2"; shift 2 ;;
+        -e) case "$2" in RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token) tem_token=1 ;; RUNNER_PORT=4300) tem_porta=1 ;; esac; shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+shift   # o nome do container (a conferencia por nome e do teste, pelo log)
+[ "$usuario" = agente ] || { echo "stub: podman exec sem --user agente" >&2; exit 98; }
+case "$1" in
+    claude)
+        val claude-auth '{"loggedIn":true,"authMethod":"claude.ai","email":"segredo@exemplo.com","subscriptionType":"pro"}'; echo
+        exit 0 ;;
+    codex)
+        echo "Logged in using ChatGPT"
+        exit "$(val codex-rc 0)" ;;
+    dgclaw-card)
+        { [ "$tem_token" = 1 ] && [ "$tem_porta" = 1 ]; } || { echo "stub: dgclaw-card sem RUNNER_TOKEN_FILE e RUNNER_PORT" >&2; exit 97; }
+        case "$2" in
+            abrir)
+                if [ -f "$est/card-abrir-id" ] || [ "$(val card-abrir-rc 0)" = 0 ]; then val card-abrir-id card-1; echo; fi
+                [ "$(val card-abrir-rc 0)" = 0 ] || echo "dgclaw-card: erro de mentira com a causa" >&2
+                exit "$(val card-abrir-rc 0)" ;;
+            esperar) [ -f "$est/card-esperar-rc" ] && echo "dgclaw-card: esperar de mentira" >&2; exit "$(val card-esperar-rc 0)" ;;
+            ler)
+                if [ -f "$est/card-ler" ]; then cat "$est/card-ler"; else printf '[resposta]\nPRONTO\n'; fi
+                exit 0 ;;
+            fechar) exit "$(val card-fechar-rc 0)" ;;
+        esac ;;
+esac
+exit 0
