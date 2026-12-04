@@ -34,6 +34,23 @@ Só há aviso quando o GitHub diz que a `main` está **à frente** do commit ins
 commit que não existe no GitHub (404), de outra branch ou com histórico diferente (`behind`/`diverged`)
 fica sem aviso, com o motivo registrado.
 
+**Instalação com personalizações.** Quem guarda ajustes próprios na branch `personalizacoes` (o clone em
+`/root/DG-Claw`, ou o caminho de `DGCLAW_REPO`) tem um commit instalado que o GitHub não conhece. Nesse caso,
+antes de desistir com `instalacao-fora-do-github`, o script olha o clone local, só lendo: confirma que ele está na
+branch `personalizacoes`, que o commit instalado faz parte dela e acha a base oficial, o ponto em que ela saiu
+da `main` (`git merge-base` com `origin/main`). A comparação com o GitHub passa a partir dessa base, que é um
+commit público, e o `estado.json` ganha dois campos:
+
+| Campo | O que guarda |
+| --- | --- |
+| `base_oficial` | `{ commit, versao }` da base oficial; `versao` é o `VERSION` daquele commit, ou `null` |
+| `personalizacoes_locais` | quantos commits a branch `personalizacoes` tem por cima da base (`0` quando não há) |
+
+O aviso e o recado ao Admin dizem quantas personalizações ficaram por cima, para lembrar que a atualização vai
+precisar juntá-las à versão nova. Sem a referência `origin/main` no clone (nunca houve `git fetch`), o script
+não adivinha a base: registra o motivo e fica sem aviso. Para ler o clone em `/root`, a unidade do aviso usa
+`ProtectHome=read-only` (leitura, nunca escrita).
+
 ## O resumo do que mudou
 
 O script baixa o `CHANGELOG.md` publicado e compara, item a item, com o `CHANGELOG.md` instalado
