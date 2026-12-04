@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Comando `dgclaw implantacao verificar`: confere se a instalação está pronta.** Ele olha a versão e o aviso de atualização, se há uma janela de risco de segurança aberta, os serviços e, em cada agente, o container, o login do motor e uma prova de resposta: um card descartável pede a palavra PRONTO e espera até 180 segundos. Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer, e `--json` traz o mesmo resultado em formato estável. O Admin passa a usá-lo quando o dono pergunta se está tudo pronto.
+
+**Correção no aviso de atualização: instalação na branch `personalizacoes` compara a base oficial com a main.** Antes, quem tinha personalizações recebia o aviso errado, porque o GitHub não conhecia o commit instalado. Agora a comparação parte da base oficial das suas personalizações, e o aviso diz quantos commits seus ficaram de fora. A unidade do aviso passa a ler o clone em modo somente leitura (`ProtectHome=read-only`).
+
+**Comando `scripts/frota/dgclaw-frota`: para a equipe cuidar de vários servidores de clientes.** Roda na máquina da equipe, lê uma lista local (permissão 600) e faz `listar`, `estado`, `verificar` e `atualizar` por ssh, com comandos fixos e a saída do cliente tratada como dado não confiável. `atualizar` só executa com `--sim`; `--ensaio` só lê. O passo a passo está em `docs/FROTA.md`.
+
 **Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
 memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
 no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no

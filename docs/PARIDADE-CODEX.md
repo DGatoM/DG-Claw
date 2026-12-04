@@ -94,6 +94,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Telegram | `--channels plugin:telegram@claude-plugins-official` | exclusivo Anthropic | `codex.ts:221` ignora `--channels` | ponte própria no molde do WhatsApp (Bot API, `/input`, MCP `telegram_reply`); serve aos dois motores | 1,25 |
 | Gmail, Agenda e Drive | conectores do claude.ai | exclusivo Anthropic | `docs/GMAIL-NO-AGENTE.md:15-30` | MCP próprio com OAuth do dono, só leitura e rascunho; a trava vira `enabled_tools` do MCP no Codex | 2 + espera do OAuth do Google |
 | Trava do Gmail (`deny`) | `permissions.deny` em `.claude/settings.local.json` | não se aplica hoje | `scripts/gmail-permissao.sh:44`; `codex.ts:219` ignora `denyTools` | `mcp_servers.<n>.enabled_tools`/`disabled_tools` do Codex | (no MCP do Gmail) |
+| Prova de resposta do `dgclaw implantacao verificar` | card descartável no provedor do agente | funciona | `lib/implantacao.sh`; `tests/cli/implantacao.sh` (stubs nos dois motores) | nada: o login é conferido com `claude auth status --json` ou `codex login status`, conforme o provedor do agente | 0 |
 | Cofre no shell do agente | variáveis do PTY | funciona | teste de 06/11: `FOO_API_KEY` e `BAR_SECRET` chegaram ao `env` do shell | nada | 0 |
 | Cofre nos MCPs | o Claude repassa o ambiente | parcial | o Codex não repassa; `mcp-codex.ts:133-143` só leva `DGCHAT_*` e o `env` literal | campo `envDoCofre` no `mcpConfig`, ou `mcp_servers.<n>.env_vars` (aceito no 0.163) | 0,25 |
 | Cofre na conversa | bloco `dgcofre` | funciona | `templates/AGENTS.md.tmpl:179` | nada | 0 |

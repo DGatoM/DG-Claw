@@ -49,6 +49,7 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente recriar` | Troca o container pelo da imagem nova e mantém casa, cofre, portas e rotinas. `--forcar` recria mesmo com a imagem igual | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente prioridade` | Mostra ou muda a prioridade de memória do agente (`alta`, `normal` ou `baixa`). Vale na próxima recriação | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente identidade` | Regrava só o `identidade.md`; vale na próxima sessão | [PERSONALIZAR.md](../PERSONALIZAR.md) |
+| `dgclaw implantacao verificar` (e `dgclaw implantacao ajuda`) | Confere se a instalação está pronta: versão e aviso de atualização, janela de risco de segurança, serviços e, em cada agente, o container, o login do motor e uma prova de resposta (card descartável que pede a palavra PRONTO, até 180 s). Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer. Aceita `--json`, `--sem-prova` e `--agente <slug>`. Saída 0 (tudo certo), 1 (aviso ou inconclusivo) ou 2 (falha) | [FROTA.md](../FROTA.md) |
 | `dgclaw agente cofre` | Guarda, revoga, lista ou aplica chaves de API do agente (`guardar`, `revogar`, `listar`, `aplicar`). O valor vem sempre pelo STDIN | [COFRE-POR-API.md](../COFRE-POR-API.md) |
 | `dgclaw agente tela` | Confere a Tela do agente e diz, linha a linha, o que falta | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente tela-senha` | Troca a senha da Tela (6 a 8 caracteres ASCII, pelo STDIN) | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
