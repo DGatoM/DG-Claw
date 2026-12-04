@@ -107,8 +107,8 @@ function criarSeguranca(opcoes) {
       return iso;
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* o temporário pode nem ter sido criado */ }
-      log('aviso', `Segurança: não consegui gravar ${arq} (${e.code || e.message}); trato a instalação como nova.`);
-      return null;
+      log('aviso', `Segurança: não consegui gravar ${arq} (${e.code || e.message}); uso a data de criação da pasta sem guardá-la. Confira o espaço em disco.`);
+      return iso;
     }
   }
 

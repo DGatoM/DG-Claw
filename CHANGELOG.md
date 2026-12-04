@@ -18,7 +18,8 @@ atualização normal. Os pacotes também foram atualizados: `cross-spawn` 7.1.2 
 
 O `dgclaw atualizar` padrão já traz as versões corrigidas dos pacotes. Depois dele, a ronda de segurança seguinte (ou
 `sudo systemctl start dgclaw-ronda.service`, se o seu servidor tiver essa unidade) confere os pacotes de novo e o aviso some.
-Nada do que você configurou é alterado.
+Nada do que você configurou é alterado. Um agente com o canal de WhatsApp que estava parado durante a atualização ainda
+tem a imagem antiga, com o `ws` anterior: ligue o agente e rode `dgclaw agente recriar <agente>` antes de voltar a usá-lo.
 
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a

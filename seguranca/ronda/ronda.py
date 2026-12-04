@@ -3076,6 +3076,10 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
             ondes.append(o)
     # Calculado com TODOS os afetados, antes de encurtar a lista para exibição: só vale se nenhum for de fora do DG Claw.
     so_dgclaw = bool(a["afetados"]) and all(str(af.get("onde") or "").startswith("DG Claw:") for af in a["afetados"])
+    # Só afrouxa, nunca aperta de volta: se a rodada anterior viu local de fora do DG Claw, ou falha explorada, o aviso inteiro continua.
+    ultimo = reg.get("ultimo") or {}
+    if ultimo.get("so_dgclaw") is False or ultimo.get("explorada_ativamente"):
+        so_dgclaw = False
     pub = parse_data(a["publicado"]) or (parse_data(a["kev"].get("dateAdded")) if a.get("kev") else None)
     o = {"id": a["id"], "so_dgclaw": so_dgclaw, "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
          "nome_simples": nome_simples(cfg, a), "componente": limpa(a["componente"], 80), "publicado_em": iso(pub) if pub else None,
@@ -3560,6 +3564,8 @@ def _rodada(cfg, sem_avisar):
                 reg["avisado_em"] = None   # a correção chegou (ou a proteção caiu): ponto novo para o recado e para o aviso do painel
             reg["estado_contrato"] = estado
             o = contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal)
+            if coleta_parcial:
+                o["so_dgclaw"] = False   # leitura incompleta: não dá para afirmar que nenhum local de fora foi afetado
             if reg.get("auto_motivo") and nivel == 2 and estado == "aberto":
                 o["como_corrigir"] = limpa("A aplicação sozinha não deu certo: " + reg["auto_motivo"], 300) + " " + o["como_corrigir"]
             reg["ultimo"] = o
