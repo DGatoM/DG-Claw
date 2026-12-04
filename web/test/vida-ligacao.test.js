@@ -477,7 +477,8 @@ test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de 
   assert.match(FONTE, /e\.codigo === 'ENTREGA_INCERTA'/);
   assert.match(FONTE, /pend\.semConfirmacao = true; marcaFalhou\(pend, e\.message\)/);
   assert.match(FONTE, /p\.semConfirmacao \? 'sem confirmação de entrega' : 'não foi enviada'/);
-  assert.match(FONTE, /if \(p\.semConfirmacao && !window\.confirm\(/);
+  assert.match(FONTE, /if \(p\.semConfirmacao\) \{\n    if \(!window\.confirm\(/);
+  assert.match(FONTE, /p\.cid = novoClienteId\(\);   \/\/ reenvio deliberado/);
   const dec = EA.decideFaixa({ est: { estado: 'ocioso' }, streamAberto: true, jaConectou: true, fotoEm: Date.now(), ultimoPulsoEm: null, agora: Date.now(), nome: 'Ana',
     pendentes: [{ estado: 'falhou', semConfirmacao: true, msgId: 'm1' }] });
   assert.equal(dec.nome, '1 mensagem sem confirmação de entrega');
@@ -490,10 +491,68 @@ test('conversa.js (item 2): o balão de envio incerto diz "sem confirmação de 
 
 test('conversa.js (itens 6, 11 e 12): o reinício guarda o processo de antes, o modo devolvido e trata "só contato" como incerto', () => {
   assert.match(FONTE, /const iniciadaAntes = estAntes && typeof estAntes\.iniciada_em === 'number'/);
-  assert.match(FONTE, /avaliaVolta\(\{[^}]*processoNovo \}\)/);
+  assert.match(FONTE, /avaliaVolta\(\{[^}]*processoNovo, processo \}\)/);
   assert.match(FONTE, /modoReinicio = d && \(d\.modo === 'nova'/);
   assert.match(FONTE, /modoReinicio === 'nova' \? 'A conversa anterior não pôde ser retomada, então ele abriu uma conversa nova\.' : 'Ele tentou retomar a conversa de onde estava\.'/);
   assert.match(FONTE, /Não consegui confirmar o reinício de .*não vi sinal de um processo novo/);
-  assert.match(FONTE, /if \(e\.codigo === 'REINICIO_EM_ANDAMENTO'\) return acompanha\(e\.message, pedidoMs, iniciadaAntes\)/);
+  assert.match(FONTE, /if \(e\.codigo === 'REINICIO_EM_ANDAMENTO'\) return acompanha\(e\.message, pedidoMs, ref\)/);
   assert.doesNotMatch(FONTE, /A conversa continua daqui, de onde estava/);
+});
+
+test('rodada 3, item 1: o resultado incerto fica sob o cliente_id e nunca vira uma segunda chamada a input; chave nova é reenvio deliberado', async () => {
+  const s = await colab.cenario({ runnerAna: { derrubaInput: true } });
+  try {
+    const um = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'executa uma vez', cliente_id: 'tela-incerta-0002' } });
+    assert.equal(um.json.codigo, 'ENTREGA_INCERTA');
+    const dois = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'executa uma vez', cliente_id: 'tela-incerta-0002' } });
+    assert.equal(dois.status, 502);
+    assert.equal(dois.json.codigo, 'ENTREGA_INCERTA');
+    assert.equal(dois.json.repetido, true);
+    assert.equal(s.rAna.rec.inputs.length, 1, 'a repetição com a mesma chave não chegou ao runner');
+    const novo = await s.dono.post('/api/v1/agents/ana/send', { json: { text: 'executa uma vez', cliente_id: 'tela-incerta-0003' } });
+    assert.equal(novo.json.codigo, 'ENTREGA_INCERTA');
+    assert.equal(s.rAna.rec.inputs.length, 2, 'chave nova: o reenvio confirmado pela pessoa');
+  } finally { await s.fechar(); }
+});
+
+test('rodada 3, item 2: exceção sem status depois do POST e volta do segundo plano viram "sem confirmação", e o reenvio usa chave nova', () => {
+  assert.match(FONTE, /if \(!e\.status && pendentes\.includes\(pend\) && pend\.tentativa === tentativa && pend\.estado === 'enviando'\) pend\.semConfirmacao = true;/);
+  assert.match(FONTE, /p\.semConfirmacao = true;   \/\/ o POST pode ter chegado/);
+});
+
+test('rodada 3, item 4: o 202 e o 409 do reinício devolvem a mesma referência (início do processo de antes), inclusive ao colaborador', async () => {
+  const s = await colab.cenario({ runnerAna: { spawnEm: 1_700_000_000_777 } });
+  try {
+    const x = await colab.colaboradorAtivo(s);
+    const a = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(a.status, 202);
+    assert.equal(a.json.iniciada_antes, 1_700_000_000_777);
+    const b = await s.dono.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(b.status, 409);
+    assert.equal(b.json.iniciada_antes, 1_700_000_000_777);
+    const c = await x.c.post('/api/v1/agents/ana/reiniciar', { json: {} });
+    assert.equal(c.json.codigo, 'REINICIO_EM_ANDAMENTO');
+    assert.equal(c.json.iniciada_antes, 1_700_000_000_777);
+  } finally { await s.fechar(); }
+});
+
+test('rodada 3, item 5: iniciada_em e na_fila_parcial mudam a chave da atividade', () => {
+  const { chaveAtividade } = require('../lib/sse');
+  const base = { estado: 'ocioso', iniciada_em: 1000 };
+  assert.notEqual(chaveAtividade(base), chaveAtividade({ ...base, iniciada_em: 2000 }));
+  assert.notEqual(chaveAtividade(base), chaveAtividade({ ...base, na_fila: [], na_fila_parcial: true }));
+});
+
+test('rodada 3, item 7: aviso do sistema não encerra o acompanhamento, e dois pedidos iguais não dividem a mesma cópia', () => {
+  const agora = Date.now();
+  const ac = (id, ep) => ({ estado: 'enviada', msgId: id, aceitoEm: agora - 20000, criadoEm: agora - 20000, ep, comandoCru: false, casa: 'oi' });
+  const a = montaTela({ atividadeFotoEm: agora, acompanhados: [ac('m1', 100)], msgs: [{ id: 'c1', origin: 'dono', ep: 101, text: 'oi' }, { id: 's1', origin: 'agente', sistema: 'compactacao', ep: 102 }, { id: 'r1', origin: 'rotina', ep: 103 }, { id: 'k1', origin: 'comando', ep: 104 }] });
+  a.window.atividadeFoto = foto({ estado: 'ocioso' });
+  a.sincroniza();
+  assert.equal(a.acompanhados.length, 1);
+  // dois pedidos iguais, uma só cópia na conversa e uma resposta depois dela: só o mais antigo encerra
+  const b = montaTela({ atividadeFotoEm: agora, acompanhados: [ac('m1', 100), ac('m2', 100)], msgs: [{ id: 'c1', origin: 'dono', ep: 101, text: 'oi' }, { id: 'r2', origin: 'agente', ep: 105 }] });
+  b.window.atividadeFoto = foto({ estado: 'ocioso' });
+  b.sincroniza();
+  assert.deepEqual(b.acompanhados.map(x => x.msgId), ['m2']);
 });

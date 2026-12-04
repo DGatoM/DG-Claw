@@ -19,11 +19,12 @@ function chaveAtividade(a) {
   const fila = Array.isArray(a.na_fila) ? a.na_fila.map((x) => x.msg || x.em).join(',') : '';
   // Pedidos retidos e digitação parada também: a tela do dono mostra o "Destravar" nos outros aparelhos abertos.
   const retidos = Array.isArray(a.retidos) ? a.retidos.map((x) => `${x.id}:${x.chegou}`).join(',') : '';
+  // iniciada_em (prova de troca de processo) e na_fila_parcial (a lista está completa?) também mudam o que a tela pode concluir.
   // Motivo e vida (situação, causa, título) também: trocar de "caiu" para "congelou" tem que chegar à tela.
   // Os segundos que faltam (proxima_em) ficam de fora de propósito: a tela os refaz sozinha, sem um evento por segundo. Entram a
   // tentativa e o prazo ABSOLUTO (proxima_em_ms): ficam estáveis entre tiques e mudam quando o runner reagenda.
   const v = a.vida && typeof a.vida === 'object' ? [a.vida.situacao, a.vida.causa, a.vida.titulo, a.vida.tentativa, a.vida.proxima_em_ms].join('~') : '';
-  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : '', a.motivo || '', v].join('|');
+  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, retidos, a.digitacao_suspensa ? 's' : '', a.motivo || '', v, a.iniciada_em == null ? '' : a.iniciada_em, a.na_fila_parcial ? 'p' : ''].join('|');
 }
 
 /**

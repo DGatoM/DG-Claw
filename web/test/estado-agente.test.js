@@ -14,7 +14,7 @@ const NOME = 'Ana';
 // Cópia da decisão de web/public/conversa.js, pintaAtividade(): `est.estado !== 'ocioso' && streamAberto`.
 const decisaoDeHoje = (est, streamAberto) => !!est && est.estado !== 'ocioso' && streamAberto;
 
-const ocioso = (extra) => Object.assign({ estado: 'ocioso', acao: null, alerta: null, desde: null }, extra);
+const ocioso = (extra) => Object.assign({ estado: 'ocioso', acao: null, alerta: null, desde: null, na_fila: [], digitacao_suspensa: false }, extra);
 const comVida = (estado, ag) => vidaDoAgente({ nome: NOME, tipo: 'agente', provedor: 'claude' }, { ok: true, estado }, T);
 const enviada = (extra) => Object.assign({ estado: 'enviada', criadoEm: T - 2000, msgId: 'm1', texto: 'oi' }, extra);
 const faixa = (o) => decideFaixa(Object.assign({ est: null, streamAberto: true, fotoEm: T - 500, ultimoPulsoEm: T - 500, pendentes: [], agora: T, nome: NOME }, o));
@@ -329,5 +329,16 @@ test('botão (item 11): a confirmação diz que o agente tenta retomar e o resul
   n.c.atualiza({ mostra: true, reiniciar: true });
   await n.abre.clica();
   await n.sim.clica();
-  assert.match(n.resultado.textContent, /abriu uma conversa nova porque não conseguiu retomar a anterior/);
+  assert.match(n.resultado.textContent, /vai tentar abrir uma sessão nova/);
+  assert.doesNotMatch(n.resultado.textContent, /abriu uma conversa nova/, 'o aceite não afirma que abriu');
+});
+
+test('item 6: o colaborador (sem fila nem digitação à vista) não recebe oferta de reinício aos 60 s, só "aguardando confirmação"', () => {
+  const est = { estado: 'ocioso', acao: null, alerta: null, desde: null };
+  const f = faixa({ est, pendentes: [enviada({ criadoEm: T - 61_000 })] });
+  assert.equal(f.reiniciar, false);
+  assert.equal(f.situacao, 'aguardando_confirmacao');
+  assert.match(f.nome, /Aguardando confirmação de que Ana começou/);
+  // com a fila e a digitação à vista a decisão de antes vale
+  assert.equal(faixa({ est: Object.assign({}, est, { na_fila: [], digitacao_suspensa: false }), pendentes: [enviada({ criadoEm: T - 61_000 })] }).reiniciar, true);
 });

@@ -88,5 +88,5 @@ test('reiniciar: o item do menu nasce escondido na casca e a conversa tem o diá
   // a faixa de 3 minutos saiu: nada de "não respondeu em 3 minutos"
   assert.ok(!js.includes('não respondeu em 3 minutos'));
   // 504 (não sei se chegou): acompanha em vez de oferecer "Tentar de novo"
-  assert.match(js, /e\.status === 504\) return acompanha\(e\.message, pedidoMs, iniciadaAntes\)/);
+  assert.match(js, /e\.status === 504\) return acompanha\(e\.message, pedidoMs, ref\)/);
 });

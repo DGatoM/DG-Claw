@@ -136,6 +136,14 @@ function recusouAChave(agente) {
     `O agente respondeu, mas recusou a chave do painel. Ele pode estar trabalhando normalmente. Para resolver, ${quem}. Reiniciar o agente não adianta.`, { causa: 'chave_recusada' });
 }
 
+// Falha local do painel ao ler o arquivo do token (vazio, ilegível): nem chegou a falar com o agente, então reiniciá-lo não ajuda.
+function credencialLocal(agente) {
+  const nome = agente.nome;
+  const quem = agente.tipo === 'admin' ? 'quem administra o servidor precisa conferir' : 'peça ao Admin para conferir';
+  return situacao('sem_contato', `O painel não conseguiu ler a chave de acesso de ${nome}`,
+    `O arquivo do token do agente está vazio ou o painel não tem permissão para lê-lo. Para resolver, ${quem} esse arquivo e a permissão dele. Reiniciar o agente não adianta.`, { causa: 'credencial_local' });
+}
+
 function semContato(agente) {
   const nome = agente.nome;
   if (agente.tipo === 'admin') {
@@ -153,6 +161,7 @@ function semContato(agente) {
 function vidaDoAgente(agente, r, agora) {
   const nome = (agente && agente.nome) || 'O agente';
   const agoraMs = typeof agora === 'number' ? agora : Date.now();
+  if (r && !r.ok && r.local === 'credencial') return credencialLocal(Object.assign({ nome }, agente || {}));
   if (r && !r.ok && (r.status === 401 || r.status === 403)) return recusouAChave(Object.assign({ nome }, agente || {}));
   if (!r || !r.ok || !r.estado || typeof r.estado !== 'object') return semContato(Object.assign({ nome }, agente || {}));
   const e = r.estado;

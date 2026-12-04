@@ -51,11 +51,15 @@
    * Devolve { acao: 'esperar'|'voltou'|'sem_login'|'login_expirado', vivas, ultimoAgora, motivo? }.
    * "Voltou" = 2 retratos novos seguidos com o agente fora de sem_sinal, stream aberto e 3 s passados.
    * `processoNovo` ({ antes, desdeMs }, só no reinício): "voltou" exige também prova de processo novo, o início do processo
-   * (`iniciada_em`, epoch em ms) diferente do de antes (ou, sem o de antes, posterior ao pedido), e o agente pronto
-   * (`nao_confirmada` nunca conta). Sem a prova, a resposta é só contato: `esperar` com `contato: true`.
+   * (`iniciada_em`, epoch em ms) diferente do de antes (ou, sem o de antes, posterior ao pedido), as duas leituras do MESMO
+   * processo e numa situação operacional explícita (nada de parada, congelado, nao_confirmada, sem_contato). A contagem zera
+   * quando a medição falha ou o processo muda. Sem a prova, a resposta é só contato: `esperar` com `contato: true`.
+   * `processo` entra e sai: o `iniciada_em` das leituras já contadas.
    */
-  function avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId, streamAberto, decorridoMs, processoNovo }) {
-    const parado = { acao: 'esperar', vivas: vivas || 0, ultimoAgora: ultimoAgora == null ? null : ultimoAgora };
+  const SITUACOES_OPERACIONAIS = ['ociosa', 'trabalhando', 'esperando_voce', 'nao_respondeu'];
+  function avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId, streamAberto, decorridoMs, processoNovo, processo }) {
+    const parado = { acao: 'esperar', vivas: vivas || 0, ultimoAgora: ultimoAgora == null ? null : ultimoAgora, processo: processo == null ? null : processo };
+    if (processoNovo && !foto) return Object.assign(parado, { vivas: 0, processo: null });   // a consulta falhou: sem medição
     if (!foto || typeof foto.agora !== 'number' || !(foto.agora > marco) || foto.agora === ultimoAgora) return parado;
     const est = foto.agentes ? foto.agentes[agenteId] : null;
     if (est && est.alerta === 'sem_login') return { acao: 'sem_login', vivas: 0, ultimoAgora: foto.agora, motivo: est.motivo || null };
@@ -70,11 +74,12 @@
     if (vivo && processoNovo) {
       const i = typeof est.iniciada_em === 'number' ? est.iniciada_em : null;
       const novo = i !== null && (processoNovo.antes != null ? i > processoNovo.antes : i >= processoNovo.desdeMs);
-      const pronto = !(est.vida && est.vida.situacao === 'nao_confirmada');
-      if (!novo || !pronto) { vivo = false; soContato = true; }
+      const operacional = !!est.vida && SITUACOES_OPERACIONAIS.includes(est.vida.situacao);
+      if (!novo || !operacional) { vivo = false; soContato = true; }
+      else if (processo != null && processo !== i) vivas = 0;   // outro processo: recomeça a contar
     }
     const n = vivo ? (vivas || 0) + 1 : 0;
-    const r = { acao: n >= 2 ? 'voltou' : 'esperar', vivas: n, ultimoAgora: foto.agora };
+    const r = { acao: n >= 2 ? 'voltou' : 'esperar', vivas: n, ultimoAgora: foto.agora, processo: vivo && processoNovo ? est.iniciada_em : null };
     if (soContato) r.contato = true;
     return r;
   }

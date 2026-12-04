@@ -60,6 +60,8 @@ function estadoBase(agente, r) {
       if (v.causa === 'nao_medido_codex') return { estado: 'ocioso', motivo: null, resumo: null, erro: null, nao_confirmado: true };
       return { estado: 'sem_sinal', motivo: v.causa, resumo: 'ainda não confirmou que está pronto', erro: null };
     }
+    // A última mensagem falhou (limite de uso, sobrecarga): o selo não diz "ocioso" nem "terminou". As não lidas seguem contadas à parte.
+    if (v.situacao === 'nao_respondeu') return { estado: 'sem_sinal', motivo: v.causa, resumo: 'não respondeu a última mensagem', erro: null };
   }
   switch (e.status) {
     case 'working':

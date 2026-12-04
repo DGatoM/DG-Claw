@@ -225,3 +225,23 @@ test('avaliaVolta (item 6): "voltou" no reinício exige processo novo e agente p
   const semProva = Object.assign({}, base); delete semProva.processoNovo;
   assert.equal(P.avaliaVolta(Object.assign({}, semProva, { foto: foto(103, {}), vivas: 1, ultimoAgora: 101 })).acao, 'voltou');
 });
+
+test('avaliaVolta (rodada 3, item 3): duas leituras do mesmo processo em situação operacional; zera se a medição falha ou o processo muda', () => {
+  const foto = (agora, i, sit) => ({ agora, agentes: { ana: { estado: 'trabalhando', iniciada_em: i, vida: { situacao: sit } } } });
+  const base = { marco: 100, ultimoAgora: null, vivas: 0, agenteId: 'ana', streamAberto: true, decorridoMs: 5000, processoNovo: { antes: 5000, desdeMs: 0 }, processo: null };
+  // processo novo, mas já declarado parado/congelado: não é "voltou"
+  for (const sit of ['parada', 'nao_confirmada', 'sem_contato', 'reiniciando']) {
+    const v = P.avaliaVolta(Object.assign({}, base, { foto: foto(103, 9000, sit), vivas: 1, ultimoAgora: 101, processo: 9000 }));
+    assert.deepEqual([v.acao, v.vivas, v.contato], ['esperar', 0, true], sit);
+  }
+  let v = P.avaliaVolta(Object.assign({}, base, { foto: foto(101, 9000, 'ociosa') }));
+  assert.deepEqual([v.acao, v.vivas, v.processo], ['esperar', 1, 9000]);
+  // outro processo no meio: recomeça
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(103, 9500, 'ociosa'), vivas: 1, ultimoAgora: 101, processo: 9000 }));
+  assert.deepEqual([v.acao, v.vivas, v.processo], ['esperar', 1, 9500]);
+  // medição que falhou zera a contagem
+  v = P.avaliaVolta(Object.assign({}, base, { foto: null, vivas: 1, ultimoAgora: 101, processo: 9000 }));
+  assert.deepEqual([v.vivas, v.processo], [0, null]);
+  v = P.avaliaVolta(Object.assign({}, base, { foto: foto(105, 9000, 'trabalhando'), vivas: 1, ultimoAgora: 103, processo: 9000 }));
+  assert.equal(v.acao, 'voltou');
+});

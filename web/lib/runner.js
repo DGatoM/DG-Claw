@@ -38,7 +38,7 @@ function criarRunner({ log, timeoutMs }) {
     const op = opcoes || {};
     return new Promise((resolve) => {
       const t = lerToken(agente);
-      if (t.erro) { log('erro', t.erro); resolve({ ok: false, erro: t.erro, antesDoEnvio: true }); return; }
+      if (t.erro) { log('erro', t.erro); resolve({ ok: false, erro: t.erro, antesDoEnvio: true, local: 'credencial' }); return; }
       let url;
       try { url = new URL(agente.runner + caminho); } catch (e) {
         resolve({ ok: false, erro: `A URL do runner de ${agente.nome} (${agente.runner}) é inválida.`, antesDoEnvio: true });

@@ -369,3 +369,13 @@ test('401 e 403 do runner viram causa própria de chave recusada, sem oferecer r
   assert.doesNotMatch(adm.detalhe, /peça ao Admin/);
   assert.equal(vidaDoAgente(ana, { ok: false, status: 500, erro: 'x' }, 0).causa, 'runner_fora', 'outro status segue como serviço fora');
 });
+
+test('rodada 3, item 8: falha local ao ler o token vira causa própria, sem sugerir reiniciar', () => {
+  for (const ag of [ana, admin]) {
+    const r = vidaDoAgente(ag, { ok: false, erro: 'O arquivo do token do runner (/x) está vazio.', antesDoEnvio: true, local: 'credencial' }, 0);
+    assert.equal(r.causa, 'credencial_local');
+    assert.equal(r.pode_reiniciar, false);
+    assert.match(r.detalhe, /arquivo do token/);
+    assert.doesNotMatch(JSON.stringify(r), /systemctl|\/x/);
+  }
+});

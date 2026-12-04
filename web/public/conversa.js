@@ -398,8 +398,8 @@ function pendentesDaFaixa() {
   return pendentes.concat(acompanhados.filter(a => !ids.has(a.msgId)));
 }
 /* A cópia do pedido na conversa (a que o agente leu): é por ela que a resposta se liga ao pedido, e não por hora. */
-function copiaDoAcompanhado(a) {
-  return msgs.find(m => ehDono(m) && m.ep >= a.ep &&
+function copiaDoAcompanhado(a, usadas) {
+  return msgs.find(m => ehDono(m) && m.ep >= a.ep && !(usadas && usadas.has(m.id)) &&
     ((a.path && m.media && m.media.path === a.path) ||
      (a.anexosPaths && m.media && a.anexosPaths.includes(m.media.path)) ||
      (a.casa && normaliza(m.text) === normaliza(a.casa))));
@@ -415,10 +415,15 @@ function acompanhadosSincroniza() {
   const lista = est && Array.isArray(est.na_fila) && !est.na_fila_parcial ? est.na_fila : null;
   const naFila = new Set(lista ? lista.map(x => x && x.msg).filter(Boolean) : []);
   const retidos = new Set(est && Array.isArray(est.retidos) ? est.retidos.map(x => x && x.msg).filter(Boolean) : []);
+  // Cada cópia casa com um acompanhado só (dois pedidos iguais não dividem a mesma cópia); do mais antigo ao mais novo.
+  const usadas = new Set();
+  const copias = new Map();
+  for (const a of acompanhados) { const c = copiaDoAcompanhado(a, usadas); if (c) { usadas.add(c.id); copias.set(a, c); } }
   for (let i = acompanhados.length - 1; i >= 0; i--) {
     const a = acompanhados[i];
-    const copia = copiaDoAcompanhado(a);
-    const respondeu = !!copia && msgs.some(m => !ehDono(m) && m.ep > copia.ep);
+    const copia = copias.get(a);
+    // Só fala do agente encerra: aviso do sistema (compactação), rotina e comando não são resposta ao pedido.
+    const respondeu = !!copia && msgs.some(m => m.origin === 'agente' && !m.sistema && m.ep > copia.ep);
     const foraDaFila = !!lista && !naFila.has(a.msgId) && !retidos.has(a.msgId) && atividadeFotoEm !== null && atividadeFotoEm - a.aceitoEm > 6000;
     const comecou = !!est && est.estado === 'trabalhando' && foraDaFila;
     if (respondeu || comecou || retidos.has(a.msgId) || Date.now() - a.aceitoEm > 10 * 60000) acompanhados.splice(i, 1);
@@ -2939,7 +2944,8 @@ document.addEventListener('visibilitychange', () => {
      chegar depois, mandaTexto promove pra 'enviada'. */
   for (const p of pendentes) {
     if (p.estado === 'enviando' && Date.now() - p.tentouEm > 90000) {
-      marcaFalhou(p, 'o envio ficou pendurado enquanto o app estava em segundo plano');
+      p.semConfirmacao = true;   // o POST pode ter chegado
+      marcaFalhou(p, 'o envio ficou pendurado enquanto o app estava em segundo plano, e ele pode ter chegado. Olhe a conversa antes de reenviar');
     }
   }
   ligaStream();
@@ -4271,7 +4277,7 @@ function marcaFalhou(p, motivo, prefixo) {
   render();
   pintaAtividade();
   // Resposta perdida: o motivo já diz que ela pode ter chegado e o que fazer.
-  mostraErro(p.semConfirmacao ? motivo : (prefixo || 'Não consegui entregar a mensagem: ') + motivo +
+  mostraErro(p.semConfirmacao ? (/pode (já )?ter chegado/.test(motivo) ? motivo : (prefixo || 'Não consegui confirmar a entrega: ') + motivo + '. A mensagem pode ter chegado: olhe a conversa antes de reenviar.') : (prefixo || 'Não consegui entregar a mensagem: ') + motivo +
              '. Toque em "reenviar" no balão.');
   setEstado('erro no envio', true);
   btnEnviar.disabled = false;
@@ -4394,6 +4400,8 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
+    // Exceção sem status HTTP (rede caiu, volta do segundo plano): o POST pode ter chegado, então não é "não foi enviada".
+    if (!e.status && pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') pend.semConfirmacao = true;
     falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
     if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
     avisaEntrega(pend, false, e.message);
@@ -4433,7 +4441,10 @@ async function reenviar(p) {
   if (!pendentes.includes(p)) { estadoOcioso(); return; }
   if (p.estado !== 'falhou') return;   // a resposta atrasada chegou enquanto eu conferia
   // A cópia não apareceu, mas o pedido pode ter chegado: reenviar pode fazer o agente executar duas vezes.
-  if (p.semConfirmacao && !window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + ', e reenviar pode fazê-lo executar o pedido duas vezes. Reenviar mesmo assim?')) return;
+  if (p.semConfirmacao) {
+    if (!window.confirm('Esta mensagem pode já ter chegado a ' + AGENTE.nome + ', e reenviar pode fazê-lo executar o pedido duas vezes. Reenviar mesmo assim?')) return;
+    p.cid = novoClienteId();   // reenvio deliberado: chave nova, a antiga guarda o resultado incerto
+  }
   mostraErro('');
   // com anexos os arquivos já estão no servidor: reenviar não sobe nada de novo
   await mandaTexto(p);
@@ -5690,7 +5701,7 @@ window.addEventListener('resize', posicionaAlertas);
     // Só vale retrato do servidor posterior ao pedido: a foto que já estava na tela pode ser antiga
     // e ainda mostrar o agente "vivo" (ou "sem login") de antes do reinício.
     const marco = atvAgoraMs() / 1000;
-    let vivas = 0, ultimoAgora = null, soContato = false;
+    let vivas = 0, ultimoAgora = null, soContato = false, processo = null;
     // "Voltou" exige prova de processo novo (o runner informa quando o processo atual abriu): resposta de um processo que
     // nunca reiniciou (o pedido pode ter se perdido) é só contato. Sem a marca de antes, vale a que abriu depois do pedido.
     const processoNovo = { antes: typeof iniciadaAntes === 'number' ? iniciadaAntes : null, desdeMs: typeof pedidoMs === 'number' ? pedidoMs : Date.now() };
@@ -5700,8 +5711,8 @@ window.addEventListener('resize', posicionaAlertas);
     const volta = async () => {
       let foto = null;
       try { foto = await api(API + '/atividade', { timeoutMs: 8000 }); } catch (e) { foto = null; }
-      const v = PURO.avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId: AGENTE.id, streamAberto: foto !== null, decorridoMs: Date.now() - ini, processoNovo });
-      vivas = v.vivas; ultimoAgora = v.ultimoAgora;
+      const v = PURO.avaliaVolta({ marco, ultimoAgora, vivas, foto, agenteId: AGENTE.id, streamAberto: foto !== null, decorridoMs: Date.now() - ini, processoNovo, processo });
+      vivas = v.vivas; ultimoAgora = v.ultimoAgora; processo = v.processo;
       if (v.contato) soContato = true;
       if (v.acao === 'indeterminado') {
         emCurso = false;
@@ -5750,15 +5761,17 @@ window.addEventListener('resize', posicionaAlertas);
     } catch (e) {
       // 504 ou resposta perdida (sem status HTTP: rede, corte, prazo): o pedido pode ter chegado ao runner. Oferecer
       // "Tentar de novo" já reiniciaria duas vezes, então a faixa mostra o aviso e passa a acompanhar até o agente responder.
-      if (e.status === 504) return acompanha(e.message, pedidoMs, iniciadaAntes);
-      if (e.codigo === 'REINICIO_EM_ANDAMENTO') return acompanha(e.message, pedidoMs, iniciadaAntes);   // outra aba ou aparelho já pediu
+      // O servidor guarda a referência (o processo de antes) do pedido original e a devolve também no 409 e no 504.
+      const ref = e.dados && e.dados.iniciada_antes !== undefined ? e.dados.iniciada_antes : iniciadaAntes;
+      if (e.status === 504) return acompanha(e.message, pedidoMs, ref);
+      if (e.codigo === 'REINICIO_EM_ANDAMENTO') return acompanha(e.message, pedidoMs, ref);   // outra aba ou aparelho já pediu
       if (!e.status) return acompanha('Não sei se o pedido de reinício chegou (' + e.message + '). Acompanho a volta de ' + AGENTE.nome + '.', pedidoMs, iniciadaAntes);
       emCurso = false;
       falha(e.message);
       throw e;   // o botão da faixa mostra a causa ao lado; quem não precisa dela captura
     }
     modoReinicio = d && (d.modo === 'nova' || d.modo === 'retomar') ? d.modo : null;
-    acompanha(undefined, pedidoMs, iniciadaAntes);
+    acompanha(undefined, pedidoMs, d && d.iniciada_antes !== undefined ? d.iniciada_antes : iniciadaAntes);
     return d;   // o botão da faixa usa o `modo` para dizer se abriu uma conversa nova
   }
 

@@ -131,6 +131,11 @@
       if (filas.length) return saida({ classe: 'atv-cinza', nome: 'Na fila', acao: quem + ' lê quando terminar o que está fazendo.', situacao: 'na_fila' });
       const maisAntiga = Math.min(...enviadas.map(p => inicioDe(p, agora)));
       if (agora - maisAntiga > SEM_COMECAR_MS) {
+        // Sem a fila e a digitação parada à vista (o colaborador não as recebe) o pedido pode estar guardado atrás de um rascunho do dono:
+        // reiniciar o descartaria. Só quem enxerga os dois pode concluir que "nada começou".
+        if (!(Array.isArray(est.na_fila) && typeof est.digitacao_suspensa === 'boolean')) {
+          return saida({ classe: 'atv-cinza', nome: 'Aguardando confirmação de que ' + quem + ' começou', acao: 'A mensagem chegou, mas ainda não há sinal de que o agente a leu.', situacao: 'aguardando_confirmacao' });
+        }
         return saida({ classe: 'atv-alerta', nome: quem + ' ainda não começou a responder',
                        acao: 'A mensagem chegou, mas nada começou. Reiniciar costuma resolver.', reiniciar: true, situacao: 'nao_respondeu' });
       }
@@ -182,8 +187,9 @@
       let texto;
       try {
         const r = await reinicia();
-        // O `modo` é o que o servidor devolveu: só ele diz se a conversa foi retomada ou se abriu outra.
-        texto = 'Pedi o reinício de ' + quem + (r && r.modo === 'nova' ? ', que abriu uma conversa nova porque não conseguiu retomar a anterior' : '') + '. Acompanhe o aviso no topo da conversa.';
+        // O `modo` é só a intenção do runner: o aceite diz que ele vai tentar. Que abriu mesmo uma conversa nova só se diz
+        // depois de observar o processo novo operacional (a faixa de reinício no topo da conversa).
+        texto = 'Pedi o reinício de ' + quem + (r && r.modo === 'nova' ? '. O runner vai tentar abrir uma sessão nova, porque não dá para retomar a anterior' : '. O runner vai tentar retomar a conversa') + '. Acompanhe o aviso no topo da conversa.';
       } catch (e) {
         texto = 'Não consegui pedir o reinício de ' + quem + ': ' + ((e && e.message) || 'sem detalhe') + '.';
       }
