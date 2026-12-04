@@ -2,7 +2,7 @@ import pty from "node-pty";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { type EventoInterno, acharRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
+import { type EventoInterno, acharRolloutPorId, inspecionarRolloutPorId, erroDeLoginDoCodex, descobrirRollout, lerMetaDoRollout, vigiarRollout } from "../provedores/codex-rollout.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import type { CtxMotor } from "../provedores/motor.js";
 import { compactRecusadoNoTranscript, turnoEncerradoNoTranscript } from "../transcript.js";
@@ -94,6 +94,12 @@ export function pararVigiaDoStopPerdido(s: Sessao): void {
   }
 }
 
+/** A conversa trocada por dentro pode ser antiga: procura o rollout em todos os dias, não só na janela da busca comum. */
+function rolloutEmQualquerDia(sessionId: string, home: string): string | null {
+  const r = inspecionarRolloutPorId(sessionId, home);
+  return r.estado === "achou" ? r.arquivo : null;
+}
+
 /** Codex: status e id da sessão vêm do rollout. Devolve a função que para o vigia. */
 export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMotor, rolloutConhecido: string | null = null): () => void {
   const home = ctx.env.CODEX_HOME ?? codexHomeDe({ auth: ctx.escolha.auth, env: ctx.env, cwd: ctx.cwd, id: ctx.id });
@@ -120,14 +126,14 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       // no rollout do id novo (sem achá-lo, o vigia não lê mais o antigo e tenta de novo no pulso seguinte).
       if (arquivo && conhecido && idDoArquivo && conhecido !== idDoArquivo) {
         rolloutConhecido = null;
-        arquivo = acharRolloutPorId(conhecido, home);
+        arquivo = rolloutEmQualquerDia(conhecido, home);
         if (arquivo) idDoArquivo = conhecido;
         descobertoAgora = arquivo;
         return arquivo;
       }
       if (arquivo) return arquivo;
       if (conhecido) {
-        arquivo = rolloutConhecido ?? acharRolloutPorId(conhecido, home);
+        arquivo = rolloutConhecido ?? (idDoArquivo ? rolloutEmQualquerDia(conhecido, home) : acharRolloutPorId(conhecido, home));
         if (arquivo) idDoArquivo = conhecido;
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());

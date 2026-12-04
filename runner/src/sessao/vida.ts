@@ -212,16 +212,10 @@ function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = 
   }
 }
 
-/** A linha atribui DGCLAW_AUTO_RECOVERY ou inclui outro arquivo (source ou ponto)? */
-function mencionaOQueImporta(linha: string): boolean {
-  if (/^\s*#/.test(linha)) return false;
-  return /(?:^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY=/.test(linha) || /(?:^|[;&|({]|\b(?:then|do|else))\s*(?:source|\.)\s/.test(linha.replace(/"[^"]*"|'[^']*'/g, '""'));
-}
-
-function inconclusivoPorEstrutura(arquivo: string, area: string, onde: string): ValorDoConfig {
-  log.aviso(area, `${arquivo} mexe em DGCLAW_AUTO_RECOVERY (ou inclui outro arquivo) em ${onde}, e só o shell sabe se isso roda; trato DGCLAW_AUTO_RECOVERY como off`);
-  return { tipo: "erro" };
-}
+/** `[export ]NOME=valor` sem ;, &&, ||, $( ), crase nem comando depois do valor (só comentário). */
+const RX_ATRIBUICAO_SIMPLES = /^\s*(?:export\s+)?[A-Za-z_]\w*=(?:"(?:[^"`\\$]|\$(?!\())*"|'[^']*'|[^\s"'`;&|()<>#\\]*)\s*(?:#.*)?$/;
+/** `source` ou `.` seguido de um só caminho. O caminho com `$` ou relativo é tratado depois, em lerConfig. */
+const RX_SOURCE_SIMPLES = /^\s*(?:source|\.)\s+(?:"[^"`]*"|'[^']*'|[^\s"'`;&|()<>#]+)\s*(?:#.*)?$/;
 
 type ValorDoConfig = { tipo: "valor"; valor: string | null } | { tipo: "erro" };
 
@@ -237,31 +231,15 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
     return { tipo: "erro" };
   }
   let valor = inicial;
-  // Só o nível de topo vale: o que o shell talvez não execute (ramo de if/case, função, subshell, bloco, linha com &&, || ou ;, heredoc) é
-  // inconclusivo e vale desligado. O aviso é fixo: nada do conteúdo do arquivo vai para o log.
-  let profundidade = 0;
-  let heredoc: string | null = null;
-  let continuada = false;
+  // Lista branca: se o arquivo mexe em DGCLAW_AUTO_RECOVERY (ou inclui outro), cada linha tem que ser uma atribuição simples no topo ou um
+  // source de caminho literal. Qualquer outra (if, case, função, &&, ;, heredoc...) pode ou não rodar no shell: inconclusivo, desligado.
+  // O aviso é fixo: nada do conteúdo do arquivo vai para o log.
+  const estrito = /DGCLAW_AUTO_RECOVERY/.test(leitura.texto) || /(?:^|[^\w])(?:source|\.)\s/m.test(leitura.texto);
   for (const linha of leitura.texto.split("\n")) {
-    if (heredoc !== null) {
-      if (linha.trim() === heredoc) heredoc = null;
-      else if (mencionaOQueImporta(linha)) return inconclusivoPorEstrutura(arquivo, area, "um bloco de texto (heredoc)");
-      continue;
+    if (estrito && !/^\s*(?:#.*)?$/.test(linha) && !RX_ATRIBUICAO_SIMPLES.test(linha) && !RX_SOURCE_SIMPLES.test(linha)) {
+      log.aviso(area, `${arquivo} tem uma linha que não é atribuição simples nem include simples, e só o shell sabe se ela roda; trato DGCLAW_AUTO_RECOVERY como off`);
+      return { tipo: "erro" };
     }
-    if (/^\s*#/.test(linha)) continue;
-    const l = linha.replace(/"[^"]*"|'[^']*'/g, '""').replace(/(^|\s)#.*$/, "$1");
-    const abre = (l.match(/(?:^|[;&|({]\s*|\b(?:then|do|else)\s+)(?:if|case|while|until|for|select)\b/g) ?? []).length;
-    const fecha = (l.match(/(?:^|[;&|]\s*|\b(?:then|do|else)\s+)(?:fi|esac|done)(?=\s|;|$|\))/g) ?? []).length;
-    const abreChave = (l.match(/(?:^|[\s;&|(])\{(?=\s|$)/g) ?? []).length;
-    const fechaChave = (l.match(/(?:^|[\s;&|])\}(?=\s|;|$)/g) ?? []).length;
-    const sobra = l.replace(/\$\(/g, "").replace(/\(\)/g, "");
-    const composta = profundidade > 0 || continuada || abre + fecha + abreChave + fechaChave > 0 || /&&|\|\||[;|]\s*\S|&\s*$|[()]/.test(sobra);
-    continuada = /\\\s*$/.test(linha);
-    const profundidadeDepois = Math.max(0, profundidade + abre - fecha + abreChave - fechaChave + (l.trim() === "(" ? 1 : 0) - (l.trim() === ")" ? 1 : 0));
-    const aberturaDeHeredoc = linha.match(/<<-?\s*['"]?\\?(\w+)/);
-    if (composta && mencionaOQueImporta(linha)) return inconclusivoPorEstrutura(arquivo, area, "uma condição, função, bloco ou linha composta");
-    profundidade = profundidadeDepois;
-    if (aberturaDeHeredoc && !/<<</.test(linha)) heredoc = aberturaDeHeredoc[1];
     const s1 = linha.match(/^\s*(?:source|\.)\s+(?:"([^"$]+)"|'([^'$]+)'|([^\s"'$#]+))\s*(?:#.*)?$/);
     if (s1) {
       if (nivel > 0) {
@@ -285,11 +263,7 @@ function lerConfig(arquivo: string, area: string, inicial: string | null, nivel 
       return { tipo: "erro" };
     }
     const m = linha.match(/^\s*(?:export\s+)?DGCLAW_AUTO_RECOVERY=(?:"([^"]*)"|'([^']*)'|([^\s#;"']*))\s*(?:#.*)?$/);
-    if (!m) {
-      // Menciona a variável de um jeito que não é uma atribuição simples (eval, prefixo de comando, declare...): não sei o efeito.
-      if (/(?:^|[^A-Za-z0-9_])DGCLAW_AUTO_RECOVERY=/.test(linha)) return inconclusivoPorEstrutura(arquivo, area, "uma forma que não é atribuição simples");
-      continue;
-    }
+    if (!m) continue;
     const bruto = m[1] ?? m[2] ?? m[3] ?? "";
     if (!bruto.includes("$")) {
       valor = bruto;

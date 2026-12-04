@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, conversaIncerta, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, conversaIncerta, RX_TROCA_DE_CONVERSA, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { COLUNAS_DO_TERMINAL, ESPERA_DA_CAIXA_COM_O_TEXTO_MS, ESPERA_DO_DESENHO_MAX_MS, FATOR_DE_ALTURA_DA_COLAGEM, FOLGA_DE_LINHAS_DA_COLAGEM, INTERVALO_MS, LINHAS_DO_TERMINAL, LINHAS_QUE_CABEM_NO_TERMINAL, MAX_BYTES_DIRETOS_ESPERANDO, MAX_LINHAS_DO_TERMINAL, REDESENHO_APOS_REDIMENSIONAR_MS, MAX_ENVIOS_DIRETOS_ESPERANDO, PACIENCIA_NA_COLAGEM_MS, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -741,6 +741,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
         envio.promptsAntes = s.promptsAceitos;
         envio.enterEscrito = true;
       }
+      // Comando de troca de conversa (/new, /resume...) digitado pela fila: o CLI muda de conversa neste Enter, antes de o id novo chegar.
+      if (s.motor.provedor === "codex" && RX_TROCA_DE_CONVERSA.test(texto)) s.conversaIncertaNoTerminal = s.proc;
       s.escrever("\r");
       entradasEsperadas = s.entradasManuais;
       if (envio) envio.entradasNoEnter = entradasEsperadas;

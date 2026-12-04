@@ -299,6 +299,32 @@ class VidaNoWatchdog(unittest.TestCase):
                                    exigir_morta=True)
                 dr.assert_called_once()
 
+    def test_diagnostico_sobre_card_que_mudou_nao_reinicia(self):
+        """Diagnostico feito sobre um card errored; a releitura ja mostra idle com vida null (o runner terminou a recuperacao):
+        o diagnostico nao vale mais e nada e reiniciado. Mesmo status e outro pid tambem invalida; mesmo card segue."""
+        diag = {"status": "errored", "vida": None, "pid": 10}
+        casos = ({"status": "idle", "vida": None, "pid": 10}, {"status": "errored", "vida": None, "pid": 11})
+        for novo in casos:
+            for exigir in (False, True):
+                with tempfile.TemporaryDirectory() as d:
+                    with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                         mock.patch.object(wd.inject, "_bunker_estado", return_value=novo), \
+                         mock.patch.object(wd, "do_restart", side_effect=AssertionError("reinicio")):
+                        v = wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                               exigir_morta=exigir, card_diag=diag)
+                        self.assertIn("nao reiniciei", v)
+        with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+             mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "idle", "vida": None}):
+            self.assertTrue(wd._runner_assumiu_a_vida({"status": "errored", "vida": None}))
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                 mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "notify_owner", return_value=True):
+                wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
+                                   exigir_morta=True, card_diag=diag)
+                dr.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

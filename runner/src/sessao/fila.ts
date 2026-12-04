@@ -235,6 +235,12 @@ export function talvezSoltarFila(s: Sessao): void {
     }
     levantarSuspensao(s);
   }
+  // Recado com destino e conversa incerta espera, mas não segura os pedidos comuns atrás dele (o primeiro pedido da conversa nova
+  // é justamente o que faz o id novo chegar): o primeiro item sem destino passa à frente.
+  if (conversaIncerta(s) && s.filaQuandoIdle[0]?.soNaConversa !== undefined) {
+    const livre = s.filaQuandoIdle.findIndex((i) => i.soNaConversa === undefined);
+    if (livre > 0) s.filaQuandoIdle.unshift(...s.filaQuandoIdle.splice(livre, 1));
+  }
   const item = s.filaQuandoIdle[0];
   if (!item) {
     espelharFila(s);
@@ -454,7 +460,7 @@ export function devolverNaoDigitado(s: Sessao, entrada: SemRecibo): boolean {
 }
 
 /** Comandos do Codex que trocam a conversa dentro do mesmo terminal. */
-const RX_TROCA_DE_CONVERSA = /^\s*\/(resume|new|fork|clear)(\s|$)/i;
+export const RX_TROCA_DE_CONVERSA = /^\s*\/(resume|new|fork|clear)(\s|$)/i;
 
 /** A conversa do terminal vivo é desconhecida porque o dono trocou de conversa por dentro e o id novo ainda não chegou? */
 export function conversaIncerta(s: Sessao): boolean {

@@ -212,7 +212,7 @@ test("DGCLAW_AUTO_RECOVERY: lê do ambiente e da linha do config.sh (a última v
     assert.equal(autoRecoveryDesligado(cwd, "t"), false, "a última atribuição vale");
     const marca = path.join(cwd, "executou");
     fs.writeFileSync(cfg, `touch ${marca}\nDGCLAW_AUTO_RECOVERY=on\n`);
-    assert.equal(autoRecoveryDesligado(cwd, "t"), false);
+    assert.equal(autoRecoveryDesligado(cwd, "t"), true, "comando solto num arquivo que mexe na variável é inconclusivo: desligado");
     assert.equal(fs.existsSync(marca), false, "o arquivo nunca é executado");
     process.env.DGCLAW_AUTO_RECOVERY = "off";
     assert.equal(autoRecoveryDesligado(cwd, "t"), true, "o ambiente também vale");
@@ -1575,11 +1575,41 @@ test("DGCLAW_AUTO_RECOVERY: atribuição ou source dentro de ramo, função, blo
     assert.equal(vale(`DGCLAW_AUTO_RECOVERY=off\nincluir() {\n  . "${base}"\n}\n`), true, "source em função");
     assert.equal(vale("DGCLAW_AUTO_RECOVERY=on cmd\n"), true, "prefixo de comando não define a variável do shell");
     // O que é simples no topo continua valendo, nos dois sentidos, e o que não toca na variável dentro de bloco não atrapalha.
+    // O config.sh que o instalador gera (scripts/install-core.sh), com a linha da mesa ligada, passa na lista branca.
+    const gerado = (padrao: string) => `# Config da camada DG Claw de Ana (ana). Gerado por /dgclaw:setup.
+# Herda tudo do config de base (DGCLAW_*, TELEGRAM_STATE_DIR, BUN_BIN_DIR, IS_SANDBOX).
+source "${base}"
+
+export DGCLAW_SLUG="ana"
+export DGCLAW_NAME="Ana"
+export DGCLAW_OWNER="Dono"
+export DGCLAW_OWNER_TELEGRAM_ID="123"
+export DGCLAW_WORKSPACE="\${DGCLAW_WORKSPACE:-/srv/ana}"
+export DGCLAW_PLUGIN_ROOT="\${DGCLAW_WORKSPACE}/.dgclaw/plugin"
+export DGCLAW_PERSONA_DIR="\${DGCLAW_WORKSPACE}/persona"
+# Auto-recovery (Modulo 4): watchdog (ressuscita a sessao viva) + auto-compact (compacta o
+# e troca pra "off" aqui se o dono recusar. off = os crons viram no-op puro (so observam/logam).
+export DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-${padrao}}"
+# Pra trocar: mude aqui e reinicie o servico. Vazio ("") = usa o modelo padrao da conta.
+export DGCLAW_MODEL="\${DGCLAW_MODEL:-opus}"
+export DGCLAW_TZ="\${DGCLAW_TZ:-America/Sao_Paulo}"
+#   export DGCLAW_MESA_URL="http://127.0.0.1:4045/api/v1/tarefas"
+export DGCLAW_MESA_URL="http://127.0.0.1:4045/api/v1/tarefas"
+export DGCLAW_MESA_KEY="chave-de-teste"
+`;
+    assert.equal(vale(gerado("on")), false, "o config gerado passa na lista branca e fica ligado");
+    assert.equal(vale(gerado("off")), true, "e o off do wizard vale");
     assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n"), true);
     assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nexport DGCLAW_AUTO_RECOVERY=on\n"), false);
     assert.equal(vale(`source "${base}"\nexport DGCLAW_AUTO_RECOVERY="\${DGCLAW_AUTO_RECOVERY:-on}"\n`), false);
-    assert.equal(vale("if true; then echo oi; fi\nDGCLAW_AUTO_RECOVERY=off\n"), true, "bloco sem a variável é irrelevante");
-    assert.equal(vale("DGCLAW_AUTO_RECOVERY=on\nif true; then echo oi; fi\n"), false);
+    assert.equal(vale("if true; then echo oi; fi\nDGCLAW_AUTO_RECOVERY=off\n"), true, "arquivo que menciona a variável só aceita linhas simples");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=on\nif true; then echo oi; fi\n"), true, "o if depois do on também é inconclusivo: desligado, nunca ligado por engano");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n  if false\n  then\n    DGCLAW_AUTO_RECOVERY=on\n  fi\n"), true, "if indentado");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\n\tif false; then\n\t\texport DGCLAW_AUTO_RECOVERY=on\n\tfi\n"), true, "if com tabulação");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nX=$(echo oi)\n"), true, "substituição de comando");
+    assert.equal(vale("DGCLAW_AUTO_RECOVERY=off\nX=`echo oi`\n"), true, "crase");
+    assert.equal(vale("OUTRA=1\nOUTRO=2\n"), false, "arquivo que não menciona a variável e não inclui nada segue como antes");
+    assert.equal(vale("if true; then echo oi; fi\n"), false, "idem, mesmo com estrutura");
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }

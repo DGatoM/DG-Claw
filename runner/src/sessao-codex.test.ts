@@ -1054,3 +1054,54 @@ test("Codex: /resume ou /new do dono no mesmo terminal bloqueia a digitação de
   await esperarAte(() => promptsDe("segundo-recado-para-a-conversa-b") === 1, 15_000, "o recado seguir depois de voltar à conversa certa");
   assert.equal(s.estado.sessionId, idB);
 });
+
+test("Codex: /new digitado pela FILA também torna a conversa incerta, e o recado retido não segura o pedido comum atrás dele", async () => {
+  logarCodex(amb);
+  const { enfileirarQuandoOcioso, destinoDaSessao, conversaIncerta } = await import("./sessao/fila.js");
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  await s.digitarEEnviar("conversa-a-da-fila");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000, "o turno da conversa A acabar");
+  const idA = s.estado.sessionId!;
+  enfileirarQuandoOcioso(s, "/new");
+  enfileirarQuandoOcioso(s, "recado-vinculado-a", false, undefined, destinoDaSessao(s, idA));
+  await esperarAte(() => conversaIncerta(s), 10_000, "o /new da fila marcar a conversa como incerta");
+  assert.equal(s.estado.sessionId, idA, "o id ainda é o antigo");
+  await dormir(2_000);
+  assert.equal(promptsDe("recado-vinculado-a"), 0, "o recado não é digitado com a conversa incerta");
+  assert.ok(s.filaQuandoIdle.some((i) => i.texto === "recado-vinculado-a"), "e continua na fila");
+  // Pedido comum pelo chat, atrás do recado: segue, e o notify do turno dele traz o id novo.
+  enfileirarQuandoOcioso(s, "pedido-comum-na-conversa-nova");
+  await esperarAte(() => promptsDe("pedido-comum-na-conversa-nova") === 1, 10_000, "o pedido comum passar na frente do recado");
+  await esperarAte(() => s.estado.sessionId !== idA && s.estado.status === "idle", 12_000, "o id da conversa nova chegar");
+  await esperarAte(() => !s.filaQuandoIdle.some((i) => i.texto === "recado-vinculado-a"), 25_000, "o recado da A sair da fila");
+  assert.equal(promptsDe("recado-vinculado-a"), 0, "o recado da A nunca foi digitado na conversa nova");
+});
+
+test("Codex: a troca para uma conversa fora da janela de 45 dias religa o vigia no rollout dela", async () => {
+  logarCodex(amb);
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  await s.digitarEEnviar("conversa-atual");
+  await esperarAte(() => s.estado.sessionId !== null && s.estado.status === "idle", 10_000, "o turno acabar");
+  const velho = "11111111-2222-4333-8444-555555555555";
+  const pasta = path.join(amb.codexHome, "sessions", "2020", "01", "01");
+  fs.mkdirSync(pasta, { recursive: true });
+  // 46 pastas de dia mais novas: a busca comum (45 dias com sessão) não chega à de 2020.
+  for (let d = 1; d <= 46; d++) fs.mkdirSync(path.join(amb.codexHome, "sessions", "2025", d <= 31 ? "01" : "02", String(d <= 31 ? d : d - 31).padStart(2, "0")), { recursive: true });
+  const arquivo = path.join(pasta, `rollout-2020-01-01T00-00-00-${velho}.jsonl`);
+  fs.writeFileSync(arquivo, JSON.stringify({ timestamp: "2020-01-01T00:00:00Z", type: "session_meta", payload: { id: velho, session_id: velho, cwd: "/tmp" } }) + "\n");
+  assert.equal(acharRolloutPorId(velho, amb.codexHome), null, "fora da janela da busca comum");
+  for (const parte of [..."/resume " + velho, "\r"]) {
+    assert.equal(s.registrarEscritaDeFora(parte), null);
+    s.escrever(parte);
+    await dormir(20);
+  }
+  await dormir(2_500);
+  const antes = s.promptsAceitos;
+  await s.digitarEEnviar("turno-na-conversa-antiga");
+  await esperarAte(() => s.estado.sessionId === velho, 12_000, "o notify trazer o id da conversa antiga");
+  await esperarAte(() => s.promptsAceitos > antes, 10_000, "o vigia ler o rollout antigo (task_started do turno)");
+});
