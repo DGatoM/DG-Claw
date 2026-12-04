@@ -3209,6 +3209,17 @@ class BoasVindas(Base):
         self.assertEqual(len(S["recados"]), 2, "a reinclusão pede aviso")
         self.assertIn("[a CISA confirmou: CVE-2026-98433]", S["recados"][1]["text"])
 
+    def test_ultima_cve_retirada_da_cisa_e_reincluida_pede_recado_de_novo(self):
+        self.kernel_vuln()
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        S["kev"] = [{"cveID": "CVE-2026-11111", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        n = len(S["recados"])
+        S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-30"}]
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), n + 1, "a reinclusão pede aviso")
+
     def test_conjunto_completo_de_cves_exploradas_sem_corte_e_a_11a_gera_novo_recado(self):
         cves = [f"CVE-2026-{20000 + n}" for n in range(11)]
         self.kernel_vuln()
