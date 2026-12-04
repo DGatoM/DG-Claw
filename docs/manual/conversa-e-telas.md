@@ -62,6 +62,14 @@ Mais em [../../web/docs/ESTADO-DOS-AGENTES.md](../../web/docs/ESTADO-DOS-AGENTES
 **Limites.** Isso depende do motor: no Claude funciona; no Codex o pedido de permissão e a pergunta de escolha ainda não funcionam (veja [provedores.md](provedores.md)).
 **Se der erro.** Cartão que não aparece: o selo "precisa de você" no menu mostra que o agente está esperando. Mais em [../../web/docs/TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md).
 
+### Mensagem que não chegou ao agente
+
+**O que é.** Quando a mensagem fica parada na caixa do terminal do agente e o Enter nunca foi dado (por exemplo, um texto muito longo em muitas linhas), o balão mostra "Não chegou ao agente". Se o sistema não consegue provar se o agente recebeu ou não, o balão diz "Não sei se chegou ao agente". Nos dois casos aparece o botão **Destravar e reenviar**: ele apaga o que estiver escrito e não enviado no terminal do agente e coloca a mensagem de novo na frente da fila. Quando a digitação automática está parada e nenhum balão oferece o botão, um aviso discreto traz o **Destravar** sozinho.
+**Como pedir.** Toque no botão do balão. No "Não sei se chegou" e sempre que a digitação estiver parada, o app pergunta antes, porque o texto da caixa é apagado e o agente pode repetir o que você pediu. Pelo agente: `POST /api/v1/agents/<id>/destravar`.
+**Precisa de.** Ser o dono, e o agente ocioso e sem pergunta ou permissão aberta.
+**Limites.** Só um Ctrl+C a cada 5 segundos. Se a caixa não esvaziar, a tela diz para usar o **Reiniciar** e a mensagem continua guardada. Uma mensagem "Não chegou" também volta sozinha para a fila quando o agente é reiniciado.
+**Se der erro.** A tela mostra o motivo. "Versão antiga" quer dizer que o serviço do agente precisa ser atualizado pelo Admin.
+
 ### Parar o agente
 
 **O que é.** Quando o agente está trabalhando, a faixa "está trabalhando" ganha o botão **Parar**. Ele manda um Esc, o mesmo que apertar Esc no terminal: se ele estava no meio de um turno, o turno costuma parar em instantes (um comando que estava rodando pode continuar executando, e no Codex isso vale até para o que estava em primeiro plano; confira antes de mexer nos mesmos arquivos), sem reiniciar o agente e sem perder a conversa. Não pede confirmação.

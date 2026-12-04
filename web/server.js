@@ -911,6 +911,18 @@ function criarServidor(opcoes) {
         const r = await conversa.permissao(agente, corpo.decisao, corpo.tool_use_id);
         return H.enviaJson(res, r.status, r.corpo);
       }
+      if (acao === 'destravar' && m === 'POST') {
+        const corpo = await lerEnvio(req, res);
+        if (!corpo) return undefined;
+        // Só o dono: o destravar apaga o que estiver escrito na caixa do terminal do agente.
+        if (sessao.papel === 'colaborador') {
+          log('aviso', `Destravar ${agente.slug}: colaborador:${sessao.colaborador_id} (${sessao.usuario}) barrado, só o dono pode destravar.`);
+          return H.erroJson(res, 403, 'Só o dono do DG Claw pode destravar o agente.', { codigo: 'SO_O_DONO' });
+        }
+        if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+        const r = await conversa.destravar(agente, corpo, 'dono');
+        return H.enviaJson(res, r.status, r.corpo);
+      }
       if (acao === 'pergunta' && m === 'POST') {
         const corpo = await lerEnvio(req, res);
         if (!corpo) return undefined;
@@ -1015,6 +1027,8 @@ function criarServidor(opcoes) {
     if (!ehColab(sessao)) return ativ;
     const copia = Object.assign({}, ativ);
     delete copia.na_fila;   // o colaborador não vê a fila de mensagens do dono
+    delete copia.retidos;   // nem os pedidos retidos, que trazem o texto do dono
+    delete copia.digitacao_suspensa;
     vinculaPendencia(agente.slug, sessao, ativ);
     const id = (ativ.permissao && ativ.permissao.id) || (ativ.pergunta && ativ.pergunta.id) || null;
     if (!(await pendenciaEhDele(agente, sessao, id))) { delete copia.permissao; delete copia.pergunta; copia.detalhe = null; }

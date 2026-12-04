@@ -32,6 +32,19 @@ antigo não a mostrar depois da atualização, peça ao Admin para regravar a se
 `sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções
 dele, peça que junte a seção "Retomada automática" do modelo novo ao seu arquivo.
 
+**Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
+(passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
+para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao
+tamanho normal depois), a caixa aparece inteira e a mensagem é enviada inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
+"Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao
+agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
+"Não sei se chegou", avisa que o agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer
+"entregue" quando a mensagem apenas entrou na fila.
+
+### Como atualizar (envio de mensagens longas)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
+atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

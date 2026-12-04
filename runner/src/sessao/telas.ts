@@ -258,6 +258,49 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
   return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), marcaDeDialogoDepois };
 }
 
+const MIN_LINHAS_DO_FIM = 20;
+
+/** As linhas da tela e onde começa o bloco final (rodapé, status, borda de baixo e linhas em branco), ou null se a tela tem diálogo
+ *  reconhecido ou marca de diálogo nesse bloco. */
+function regiaoDaCaixa(tela: string): { linhas: string[]; fim: number } | null {
+  if (haDialogoAberto(tela)) return null;
+  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
+  let fim = linhas.length;
+  while (fim > 0 && (ehLinhaDeRodapeDoCodex(linhas[fim - 1]) || ehLinhaDeStatusDoCodex(linhas[fim - 1]) || ehLimiteDaCaixa(linhas[fim - 1]))) fim--;
+  const bloco = linhas.slice(fim).filter((l) => !ehLinhaDeStatusDoCodex(l));
+  if (RE_MARCA_DE_DIALOGO.test(compacta(bloco.join("\n")))) return null;
+  return { linhas, fim };
+}
+
+/** Onde começa a região de uma caixa mais alta que a tela, ou null se a tela não tem esse formato: o bloco final tem rodapé ou borda (ou
+ *  a região vai até o fim da tela, com no máximo uma linha em branco depois), a região ocupa ao menos 20 linhas e começa na linha 0 ou,
+ *  se a primeira linha não vazia é o marcador, nele (o Codex mostra só uma janela do fim do texto, a partir do marcador). */
+function topoDaCaixaAlta(r: { linhas: string[]; fim: number }): { de: number; comMarcador: boolean } | null {
+  const { linhas, fim } = r;
+  const haRodapeOuBorda = linhas.slice(fim).some((l) => l.trim() !== "");
+  if (!haRodapeOuBorda && linhas.length - fim > 1) return null;
+  const primeira = linhas.findIndex((l) => l.trim() !== "");
+  if (primeira < 0 || primeira >= fim) return null;
+  const comMarcador = RE_MARCADOR_NO_INICIO.test(linhas[primeira]);
+  // Sem marcador a região começa na linha 0: as linhas em branco do topo são linhas em branco do próprio texto.
+  const de = comMarcador ? primeira : 0;
+  if (fim - de < MIN_LINHAS_DO_FIM) return null;
+  return { de, comMarcador };
+}
+
+/** Sem saber qual texto foi escrito: a tela tem a forma de uma caixa mais alta que ela, sem diálogo. Conservador: o bloco final traz a borda
+ *  de baixo e uma linha de rodapé reconhecida (Claude); ou a região começa no marcador e há rodapé, ou nem rodapé há (Codex). */
+export function caixaAltaSemDialogo(tela: string): boolean {
+  const r = regiaoDaCaixa(tela);
+  if (r === null) return false;
+  const topo = topoDaCaixaAlta(r);
+  if (topo === null) return false;
+  const bloco = r.linhas.slice(r.fim).filter((l) => l.trim() !== "");
+  if (bloco.length === 0) return topo.comMarcador;
+  const rodape = bloco.some((l) => !ehLimiteDaCaixa(l) && ehLinhaDeRodapeDoCodex(l));
+  return rodape && (topo.comMarcador || bloco.some((l) => ehLimiteDaCaixa(l)));
+}
+
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que

@@ -9,13 +9,13 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx } from "./configuracao.js";
-import { RESUME_MORREU_CEDO_MS } from "./constantes.js";
+import { COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
 import { cancelarQuietoDeBoot, cancelarStopPendente, stopRealPendente } from "./eventos.js";
-import { cancelarReintentoDaFila, devolverSemRecibo } from "./fila.js";
+import { cancelarReintentoDaFila, devolverNaoEnviadosParaAFila, devolverSemRecibo } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
@@ -325,8 +325,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   try {
     esteProc = pty.spawn(binario, args, {
       name: "xterm-256color",
-      cols: 120,
-      rows: 40,
+      cols: COLUNAS_DO_TERMINAL,
+      rows: LINHAS_DO_TERMINAL,
       cwd,
       env: ctx.env,
     });
@@ -350,7 +350,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.bufferBytes = 0;
   // Um emulador por spawn, do mesmo tamanho do PTY: a tela do terminal novo começa limpa, e o anterior é descartado.
   s.emulador?.dispose();
-  s.emulador = new Terminal({ cols: 120, rows: 40, scrollback: 200, allowProposedApi: true });
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: LINHAS_DO_TERMINAL, scrollback: 200, allowProposedApi: true });
   s.emuladorNaoConfiavel = null;
   s.emuladorPendente = 0;
   s.ptyPausadoPeloEmulador = false;
@@ -362,6 +362,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;
+  // Os pedidos escritos no terminal antigo sem nenhum Enter nunca chegaram ao CLI: voltam para a frente da fila.
+  devolverNaoEnviadosParaAFila(s);
   // O Enter que o dono deu no terminal ANTIGO nunca vira recibo do novo: sem isto o primeiro pedido do terminal novo seria
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;
