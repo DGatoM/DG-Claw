@@ -194,7 +194,8 @@
   function criticasEmAberto(ronda, storage, agora, emergencia) {
     if (!ronda || ronda.nunca_rodou || !ronda.niveis) return [];
     if (emergencia && emergencia.estado && emergencia.estado.cortado && !emergencia.estado.inconsistente) return [];
-    return (ronda.niveis['2'] || []).filter(a => a.estado === 'aberto' && !estaDecidido(storage, a.id, agora));
+    // Falha explorada de verdade prevalece sobre uma decisão local antiga: se voltou a ficar aberta, volta a contar.
+    return (ronda.niveis['2'] || []).filter(a => a.estado === 'aberto' && (a.explorada_ativamente === true || !estaDecidido(storage, a.id, agora)));
   }
 
   /* ── boletins de segurança (GET /boletins), mostrados na tela Segurança ─────────────────────────────────────── */

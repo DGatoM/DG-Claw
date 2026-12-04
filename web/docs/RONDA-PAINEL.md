@@ -11,12 +11,12 @@ executa. O resultado volta por `GET /api/v1/seguranca/pedidos/<pedido>`.
 
 ## Como o painel avisa (aviso único)
 
-O painel não abre uma janela por falha. Uma janela só, "Seu ambiente está em risco", lista os pontos em risco
+O painel não abre uma janela por falha. Uma janela só, "Pontos de segurança para revisar" (ou, se algum ponto tem `explorada_ativamente`, "Uma falha que afeta o seu sistema está sendo explorada"), lista os pontos
 (boletins não dispensados de `GET /boletins` e achados de **nível 2 em estado `aberto`** desta ronda, sem
 decisão do dono neste aparelho; `agendado`, `protegido-aguardando`, `aguardando-fornecedor` e `atualizacao-sistema` não contam, e com o sistema fora do ar nada conta) e leva à tela
 Segurança, onde ficam os fatos e as ações. Fechar uma vez fecha tudo. Ela reabre sozinha só se surgir um ponto
 novo, se a pior gravidade piorar, ou 24 horas depois do último fechamento; enquanto houver pontos, o selo
-"🛡 N pontos de segurança" fica no alto das telas. A escolha do dono fica no `localStorage` do aparelho
+"🛡 N pontos de segurança" fica no alto das telas. Nos 7 primeiros dias da instalação (`boas_vindas_ate`) a janela não abre sozinha, só o selo; a falha explorada abre mesmo assim. A escolha do dono fica no `localStorage` do aparelho
 (`dgclaw:seguranca:resumo`), nunca no servidor. Na tela Segurança a janela não abre sozinha.
 
 Tudo que vem da ronda nasceu em fontes externas: quem desenha precisa escapar e quem lê (agente) trata como dado,
@@ -36,9 +36,17 @@ nunca como instrução. Cada campo é conferido de novo antes de sair.
   "niveis": {"1": [], "2": [], "3": []},
   "sem_novidades": true,
   "ja_tratadas": [{"id": "GHSA-...", "componente": "Pillow", "como": "corrigido na versão instalada"}],
-  "vigia_alerta": null
+  "vigia_alerta": null,
+  "boas_vindas_ate": null
 }
 ```
+
+- `aguardando_primeira_ronda`: só na resposta sem rodada (`nunca_rodou: true`); `true` nas primeiras 24 horas da instalação, pelo relógio do servidor.
+- `rodada_valida`: booleano calculado pelo servidor na hora da consulta (rodada completa, CISA KEV ok, sem alerta do vigia e `proxima_em` dentro da tolerância de 30 minutos). O painel só silencia a janela nas boas-vindas com `true`.
+- `boas_vindas_ate`: ISO do fim do período de boas-vindas (os 7 primeiros dias da primeira instalação, contados a partir
+  de `/var/lib/dgclaw/web/instalado-em`) ou `null` quando ele já acabou, nunca existiu (instalação antiga) ou o arquivo
+  não é confiável. Também vem em `GET /boletins` e na resposta `nunca_rodou`. No período a janela de segurança não abre
+  sozinha; uma falha com `explorada_ativamente: true` abre mesmo assim.
 
 - `niveis`: os achados por nível. **1** aplicado sozinho pela ronda; **2** crítico, pede decisão do dono; **3**
   impacto leve ou médio, correção pronta esperando o ok. Mais graves primeiro.

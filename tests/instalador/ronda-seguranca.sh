@@ -173,6 +173,74 @@ caso_ronda_atualizar_roda_de_novo_e_refaz_as_unidades() {
     limpar_cenario
 }
 
+# Periodo de boas-vindas do aviso de seguranca: o instalado-em nasce so na instalacao NOVA, uma vez, e a primeira rodada
+# da ronda sai depois do recado de primeiro boot (para nao atropelar a criacao do primeiro agente).
+caso_ronda_instalado_em_nasce_na_instalacao_nova_e_a_primeira_rodada_vem_depois_do_primeiro_boot() {
+    novo_cenario
+    afirma "a instalacao termina" instalacao_basica
+    local m="$RAIZ/var/lib/dgclaw/web/instalado-em"
+    afirma "o marcador instalado-em existe" test -f "$m"
+    afirma "modo 600" modo_e "$m" 600
+    afirma "e uma data ISO em UTC" grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$m"
+    afirma "a pasta do web segue 700" modo_e "$RAIZ/var/lib/dgclaw/web" 700
+    afirma "so uma rodada, em segundo plano (--no-block)" igual 1 "$(contar "$STUB_LOG" 'systemctl start --no-block dgclaw-ronda.service')"
+    afirma "a primeira rodada vem DEPOIS do recado de primeiro boot" bash -c \
+        'b=$(grep -nE "curl .*--config .*127\.0\.0\.1:4300/api/agents/admin/input" "$1" | head -1 | cut -d: -f1); r=$(grep -n "systemctl start --no-block dgclaw-ronda.service" "$1" | head -1 | cut -d: -f1); [ -n "$b" ] && [ -n "$r" ] && [ "$r" -gt "$b" ]' _ "$STUB_LOG"
+    afirma "os timers da ronda e do vigia sao ligados no passo da ronda, como sempre" bash -c \
+        'e=$(grep -n "systemctl enable dgclaw-ronda.timer" "$1" | head -1 | cut -d: -f1); v=$(grep -n "systemctl enable dgclaw-ronda-vigia.timer" "$1" | head -1 | cut -d: -f1); r=$(grep -n "systemctl start --no-block dgclaw-ronda.service" "$1" | head -1 | cut -d: -f1); [ -n "$e" ] && [ -n "$v" ] && [ "$e" -lt "$r" ] && [ "$v" -lt "$r" ]' _ "$STUB_LOG"
+    limpar_cenario
+}
+
+caso_ronda_instalado_em_nunca_e_regravado_na_atualizacao() {
+    novo_cenario
+    afirma "a primeira instalacao termina" instalacao_basica
+    local m="$RAIZ/var/lib/dgclaw/web/instalado-em"
+    printf '2026-01-02T03:04:05Z\n' >"$m"
+    afirma "a atualizacao (instalador de novo) termina" instalacao_basica
+    afirma "a data da primeira instalacao ficou" tem "$m" "2026-01-02T03:04:05Z"
+    limpar_cenario
+}
+
+caso_ronda_instalacao_antiga_nao_ganha_o_instalado_em() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_VERSAO=0.9.0\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "a atualizacao termina" instalacao_basica
+    nega "sem o marcador: periodo encerrado" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
+    afirma "a rodada sai no passo da ronda, como sempre" tem "$STUB_LOG" "systemctl start --no-block dgclaw-ronda.service"
+    limpar_cenario
+
+    novo_cenario
+    mkdir -p "$RAIZ/var/lib/dgclaw/web"
+    printf 'ok\n' >"$RAIZ/var/lib/dgclaw/web/admin-saudado"
+    afirma "com o marcador do primeiro boot, tambem termina" instalacao_basica
+    nega "o admin ja foi saudado: nao e instalacao nova" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
+    limpar_cenario
+}
+
+caso_ronda_desligada_nao_dispara_a_primeira_rodada_e_nao_registra_o_instalado_em() {
+    novo_cenario
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'DGCLAW_RONDA_SEGURANCA=0\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "a instalacao termina" instalacao_basica
+    nega "ronda desligada: nenhuma rodada" tem "$STUB_LOG" "systemctl start --no-block dgclaw-ronda.service"
+    nega "sem ronda nao ha periodo de boas-vindas" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
+    limpar_cenario
+}
+
+caso_ronda_desligada_com_aspas_tambem_nao_registra_o_instalado_em() {
+    local v
+    for v in '0' '"0"' "'0'"; do
+        novo_cenario
+        mkdir -p "$RAIZ/etc/dgclaw"
+        printf 'DGCLAW_RONDA_SEGURANCA=%s\n' "$v" >"$RAIZ/etc/dgclaw/dgclaw.env"
+        afirma "a instalacao termina com $v" instalacao_basica
+        nega "$v: sem periodo de boas-vindas" test -e "$RAIZ/var/lib/dgclaw/web/instalado-em"
+        nega "$v: nenhuma rodada" tem "$STUB_LOG" "systemctl start --no-block dgclaw-ronda.service"
+        limpar_cenario
+    done
+}
+
 caso_ronda_ensaio_so_descreve() {
     novo_cenario
     afirma "o ensaio termina" instalar "$PAINEL_PW" --usuario maria --provedor claude --ensaio

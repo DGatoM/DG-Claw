@@ -12,6 +12,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const H = require('./http');
 const C = require('./boletim-contrato');
+const { boasVindasAte } = require('./boas-vindas');
 
 const BASE = '/api/v1/seguranca';
 const COMO_REFAZER = 'Rode "sudo dgclaw seguranca rodar" no servidor para refazê-lo.';
@@ -125,6 +126,10 @@ function validaAchado(a) {
     primeira_vez_em: data(a.primeira_vez_em),
   };
   if (a.explorada_ativamente === true) achado.explorada_ativamente = true;
+  if (a.explorada_ativamente === true) {
+    const ex = lista(a.exploradas_ids, 100).map(idAchado).filter(Boolean);
+    if (ex.length) achado.exploradas_ids = ex;
+  }
   if (paliativo) achado.paliativo = paliativo;
   return { achado };
 }
@@ -254,9 +259,20 @@ function criarRondaPainel(opcoes) {
 
   function listar(res) {
     const l = lerRonda();
-    if (l.ausente) return H.enviaJson(res, 200, { ok: true, nunca_rodou: true });
+    const boasVindas = boasVindasAte({ dataDir, agora: relogio, log });
+    if (l.ausente) {
+      // primeiras 24 h da instalação (faltam mais de 6 dos 7 dias de boas-vindas): quem conta é o relógio do servidor
+      const aguardando = boasVindas !== null && Date.parse(boasVindas) - relogio() > 6 * 24 * 3600 * 1000;
+      return H.enviaJson(res, 200, { ok: true, nunca_rodou: true, aguardando_primeira_ronda: aguardando, boas_vindas_ate: boasVindas });
+    }
     if (l.erro) return falha(res, l);
-    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda });
+    // Quem decide se a rodada vale é o servidor (o relógio do aparelho pode estar errado): completa, CISA ok, sem alerta do
+    // vigia e com a próxima rodada dentro do prazo (o vigia espera 30 min além do horário).
+    const prox = Date.parse(l.ronda.proxima_em);
+    const rodadaValida = !Number.isNaN(prox) && prox + 30 * 60 * 1000 > relogio() && !l.ronda.parcial && !l.ronda.vigia_alerta
+      && l.ronda.fontes_fora.length === 0
+      && l.ronda.fontes.some((f) => f.nome === 'CISA KEV' && f.ok);
+    return H.enviaJson(res, 200, { ok: true, nunca_rodou: false, ...l.ronda, rodada_valida: rodadaValida, boas_vindas_ate: boasVindas });
   }
 
   // ── pedidos ────────────────────────────────────────────────────────────────

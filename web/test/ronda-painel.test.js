@@ -147,7 +147,7 @@ test('GET /ronda: ausente = nunca_rodou; válido; corrompido = 500 com caminho e
   try {
     let r = await w.c.get('/api/v1/seguranca/ronda');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, nunca_rodou: true });
+    assert.deepEqual(r.json, { ok: true, nunca_rodou: true, aguardando_primeira_ronda: false, boas_vindas_ate: null });
     gravaRonda(w, ronda([achado(), achado({ id: 'GHSA-AAAA-1', nivel: 3, severidade: 'LOW' })]));
     r = await w.c.get('/api/v1/seguranca/ronda');
     assert.equal(r.status, 200);
@@ -473,4 +473,36 @@ test('a tela /seguranca exige login e serve o HTML', async () => {
     assert.equal(r.status, 200);
     assert.match(r.texto, /seguranca de teste/);
   } finally { await w.fechar(); }
+});
+
+test('exploradas_ids: so ids validos, so com explorada_ativamente, ate 10', () => {
+  const ok = validaAchado(achado({ explorada_ativamente: true, exploradas_ids: ['cve-2026-1', 'lixo com espaco', 5] }));
+  assert.deepEqual(ok.achado.exploradas_ids, ['CVE-2026-1']);
+  assert.equal(validaAchado(achado({ exploradas_ids: ['CVE-2026-1'] })).achado.exploradas_ids, undefined);
+});
+
+test('GET /ronda: rodada_valida é decidida pelo servidor (CISA ok, completa, sem alerta, dentro dos 30 min do vigia)', async () => {
+  const w = await logado();
+  try {
+    const cisaOk = [{ nome: 'CISA KEV', ok: true, motivo: null }];
+    const le = async () => (await w.c.get('/api/v1/seguranca/ronda')).json.rodada_valida;
+    const prox = (min) => new Date(AGORA + min * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    gravaRonda(w, ronda([], { fontes: cisaOk, proxima_em: prox(60) }));
+    assert.equal(await le(), true);
+    gravaRonda(w, ronda([], { fontes: cisaOk, proxima_em: prox(-29) }));
+    assert.equal(await le(), true, 'atrasada dentro da tolerância');
+    gravaRonda(w, ronda([], { fontes: cisaOk, proxima_em: prox(-31) }));
+    assert.equal(await le(), false, 'vencida além da tolerância');
+    gravaRonda(w, ronda([], { fontes: [{ nome: 'CISA KEV', ok: false, motivo: 'x' }], proxima_em: prox(60) }));
+    assert.equal(await le(), false, 'CISA fora');
+    gravaRonda(w, ronda([], { fontes: cisaOk, proxima_em: prox(60), parcial: true }));
+    assert.equal(await le(), false, 'parcial');
+    gravaRonda(w, ronda([], { fontes: cisaOk.concat([{ nome: 'OSV.dev', ok: false, motivo: 'x' }]), proxima_em: prox(60) }));
+    assert.equal(await le(), false, 'outra fonte fora');
+  } finally { await w.fechar(); }
+});
+
+test('exploradas_ids: a leitura do painel aceita até 100 ids', () => {
+  const ids = Array.from({ length: 120 }, (_, n) => `CVE-2026-${10000 + n}`);
+  assert.equal(validaAchado(achado({ explorada_ativamente: true, exploradas_ids: ids })).achado.exploradas_ids.length, 100);
 });

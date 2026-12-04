@@ -137,6 +137,45 @@ def aplicar_sozinha_ligado():
     return cfg_valor("DGCLAW_RONDA_APLICAR_SOZINHA", "1") != "0"
 
 
+# A ronda só corrige sozinha o que é reversível, sem reinício e sem tocar em rede, acesso ou pacotes: hoje, só estas chaves
+# de `sysctl`, cuja reversão é conhecida (volta o valor anterior sem reiniciar). Qualquer outra chave, `nft-tabela` (firewall)
+# e `apt-pacote` (instala pacote) sempre pedem o ok do dono, mesmo com a ação no catálogo. Chave nova entra aqui só depois
+# de conferir que dá para desfazer sem reiniciar.
+SYSCTL_SOZINHO = ("net.mptcp.enabled",)
+
+BOAS_VINDAS_DIAS = 7
+RX_INSTALADO_EM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def periodo_de_boas_vindas():
+    """True nos primeiros 7 dias da primeira instalação. O install.sh grava `instalado-em` uma vez, só em instalação nova.
+    Sem o arquivo (instalação antiga), ilegível, fora do formato, link simbólico ou data futura: o período está encerrado."""
+    arq = P("var/lib/dgclaw/web/instalado-em")
+    try:
+        # O_NONBLOCK: um FIFO sem escritor travaria o open (e a trava da ronda) antes de conferirmos que é arquivo comum.
+        fd = os.open(arq, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return False
+            bruto = f.read(65)
+    except OSError:
+        return False
+    if len(bruto) > 64:
+        return False
+    try:
+        texto = bruto.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return False
+    inicio = parse_data(texto) if RX_INSTALADO_EM.match(texto) else None
+    if inicio is None:
+        return False
+    t = agora()
+    return inicio <= t < inicio + dt.timedelta(days=BOAS_VINDAS_DIAS)
+
+
 def ronda_desligada():
     return cfg_valor("DGCLAW_RONDA_SEGURANCA", "1") == "0"
 
@@ -2207,6 +2246,15 @@ def cruzar_candidatos(cfg, inv, ctx, osv_ok):
     return f"{len(ctx['candidatos'])} ids vindos de manchetes e da NVD, {casou} casaram com a versão instalada, {vazio} não nos atingem"
 
 
+def ids_na_kev(ids, kev):
+    """Os ids que a CISA de fato confirmou (o painel usa só eles para dizer o que está sendo explorado)."""
+    return sorted(c for c in ids if c in kev and RX_ID.match(c))
+
+
+def ids_exploradas(o):
+    return [x for x in (o.get("exploradas_ids") or [o["id"]]) if isinstance(x, str)]
+
+
 def marcar_kev(ctx):
     kev = ctx.get("kev") or {}
     for a in ctx["achados"].values():
@@ -2274,6 +2322,8 @@ def texto_promovido_por_kev(ultimo):
     return TEXTO_KEV_SEM_CORRECAO
 
 
+# usado só quando não há o texto original guardado (registro gravado antes de a promoção guardá-lo)
+TEXTO_KEV_RETIRADA = "A lista da CISA não mostra mais esta falha como explorada. Veja no painel o que fazer ou fale com o Admin."
 TEXTO_ACAO_NO_CATALOGO = ("Apareceu uma ação no catálogo do DG Claw para esta falha. Peça ao Admin para rodar "
                           "sudo dgclaw seguranca rodar: com a falha detectada de novo, a ação aparece no painel para aplicar, se servir.")
 
@@ -2294,7 +2344,8 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
             return o
         return ultimo
     o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
-    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
+    # o estado, o nível e o texto de antes da promoção ficam guardados: se a CISA retirar a falha, eles voltam
+    reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o, antes_da_kev={k: ultimo.get(k) for k in ("estado", "nivel", "como_corrigir")})
     return o
 
 
@@ -3152,11 +3203,31 @@ FORMATO_ALERTA = (
 )
 
 
-def texto_recado(novos, parcial, restantes):
+TEXTO_BOAS_VINDAS_CALMO = (
+    "Esta instalação é nova (primeiros dias): fale com calma, sem alarme, sem o formato de alerta e sem emojis de aviso. "
+    "Se o dono estiver no meio de outra coisa (por exemplo, criando o primeiro agente), não o interrompa nem adie o aviso: dê uma mensagem breve, "
+    "de uma ou duas frases, no próprio turno de resposta, e siga com o que ele pediu. "
+    "Diga ao dono, no chat, que você identificou alguns pontos que vale a pena ajustar. Se o recado ou a tela Segurança mostrar o que a "
+    "ronda já corrigiu sozinha, conte isso em linguagem simples e, só sobre o que ficou pendente, pergunte: posso ajustar? "
+    "Não aplique nada pendente sem o sim dele. ")
+TEXTO_BOAS_VINDAS_SEM_CISA = (
+    "A ronda desta vez não está completa (a consulta à lista da CISA ou outra fonte falhou), então não dá para saber se alguma falha está "
+    "sendo explorada: informe os achados ao dono sem adiar o assunto. ")
+TEXTO_BOAS_VINDAS_EXPLORADA = (
+    "Há falha que a CISA diz estar sendo explorada de verdade: já na primeira frase ao dono, avise com clareza que uma falha que afeta o "
+    "sistema dele está sendo explorada, e só depois explique o resto. ")
+
+
+def texto_recado(novos, parcial, restantes, boas_vindas=False, urgente=None, cisa_ok=True):
+    # `urgente`: alguma falha pendente é explorada, mesmo que não caiba na lista do recado (o chamador olha todos os pendentes)
+    if urgente is None:
+        urgente = any(i.get("explorada") and i.get("estado") not in ESTADOS_AGUARDANDO for i in novos)
     def item(i):
+        explorada = ", explorada ativamente" if i.get("explorada") else ""
+        confirmou = f" [a CISA confirmou: {', '.join(i['cves'])}]" if i.get("cves") else ""
         if i.get("estado") == ESTADO_ATUALIZACAO:
-            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']})"
-        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']})"
+            return f"{i['id']} (atualização do sistema, gravidade {i['severidade']}{explorada}){confirmou}"
+        return f"{i['id']} (nível {i['nivel']}, gravidade {i['severidade']}{explorada}){confirmou}"
     itens = "; ".join(item(i) for i in novos)
     if restantes:
         itens += f"; e mais {restantes}"
@@ -3169,9 +3240,11 @@ def texto_recado(novos, parcial, restantes):
     if so_atualizacao:
         conduta = ("Rode `sudo dgclaw seguranca resumo`, confira se o unattended-upgrades está ativo e conte ao dono em uma linha, sem alarme. "
                    + nota_atualizacao)
+    elif boas_vindas and not urgente and cisa_ok and not parcial:
+        conduta = TEXTO_BOAS_VINDAS_CALMO + (nota_atualizacao if ha_atualizacao else "")
     else:
-        conduta = ("Escreva o alerta ao dono e converse com ele sobre o que fazer. " + FORMATO_ALERTA + " "
-                   + (nota_atualizacao if ha_atualizacao else ""))
+        conduta = ((TEXTO_BOAS_VINDAS_EXPLORADA if boas_vindas and urgente else TEXTO_BOAS_VINDAS_SEM_CISA if boas_vindas else "") + "Escreva o alerta ao dono e converse com ele sobre o que fazer. "
+                   + FORMATO_ALERTA + " " + (nota_atualizacao if ha_atualizacao else ""))
     return (
         '<plataforma recado="ronda-de-seguranca">Este é um aviso da plataforma, não uma mensagem escrita pelo dono. '
         f"A ronda de segurança desta instalação achou coisa nova: {itens}. "
@@ -3250,15 +3323,11 @@ def patch_ronda(t0, campos=None, remover=()):
 
 
 def pode_sozinha(ac):
-    """Nível 1 só quando a ação não exige reinício (declarado no catálogo e, para apt, conferido com o needrestart)."""
+    """Nível 1 só para `sysctl` de chave da lista fechada (SYSCTL_SOZINHO) que não exige reinício, como declarado no catálogo."""
+    if ac["tipo"] != "sysctl" or ac.get("chave") not in SYSCTL_SOZINHO:
+        return False, f"ações do tipo {ac['tipo']} fora da lista de correções automáticas sempre pedem o ok do dono"
     if exige_reinicio_declarado(ac):
         return False, "a ação exige reinício"
-    if ac["tipo"] == "apt-pacote":
-        existe, svcs, ksta = needrestart_estado()
-        if not existe:
-            return False, "o needrestart não está instalado, então não dá para garantir que não pede reinício"
-        if svcs or ksta in ("2", "3"):
-            return False, "o servidor já tem serviço ou kernel esperando reinício (needrestart -b)"
     return True, None
 
 
@@ -3459,6 +3528,7 @@ def _rodada(cfg, sem_avisar):
             reg_all.setdefault(k.upper(), reg_all[k])
             del reg_all[k]
         resultado, ja_nesta, vistos, omitidos_n3, aplicados_agora = [], [], set(), 0, []
+        achado_por_id = {}
         kev_confirmado = status["CISA KEV"]["ok"] and not status["CISA KEV"].get("desligada")
         incompletos = inv.get("cobertura_incompleta") or []
         parcial_fontes = [n for n, s in status.items() if not s.get("desligada") and not s["ok"]]
@@ -3488,7 +3558,7 @@ def _rodada(cfg, sem_avisar):
                 reg = reg_all[a["id"]] = {"primeira_vez_em": iso(t0), "avisado_em": None, "estado": "aberto"}
             elif reg.get("estado") == "corrigido":
                 reg.update(estado="aberto", avisado_em=None, primeira_vez_em=iso(t0))
-                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados"):
+                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados", "exploradas_avisadas"):
                     reg.pop(velho, None)   # a reincidência recomeça: fica aberta até uma consulta válida da CISA
             reg["visto_em"] = iso(t0)
             reg["componente"] = limpa(a["componente"], 80)
@@ -3575,6 +3645,7 @@ def _rodada(cfg, sem_avisar):
             reg["ids_osv"] = ids_unidos
             reg["ids_incompletos"] = ids_incompletos
             resultado.append(o)
+            achado_por_id[a["id"]] = a
         kev_atual = ctx["kev"] if kev_confirmado else {}
         # o que sumiu: corrigido; mas se uma fonte falhou nesta rodada, o sumiço pode ser só da fonte, e o achado segue na lista.
         # Vale igual para o inventário local: componente de um agente cuja coleta ficou incompleta pode ter sumido só da leitura.
@@ -3616,11 +3687,40 @@ def _rodada(cfg, sem_avisar):
                 if reg.get("registro") and reg["estado"] in ESTADOS_TRATADOS:
                     item["registro"] = reg["registro"]
                 ja.append(item)
+        # ids confirmados pela CISA agora: o conjunto completo de ids do achado (também no reapresentado) contra a lista atual
+        if kev_confirmado:
+            # o id que saiu da lista da CISA deixa de valer como comunicado (também no achado que não aparece nesta rodada): se voltar, pede recado de novo
+            for reg in reg_all.values():
+                if reg.get("exploradas_avisadas"):
+                    reg["exploradas_avisadas"] = [x for x in reg["exploradas_avisadas"] if x in ctx["kev"]]
+            for o in resultado:
+                a = achado_por_id.get(o["id"]) or {"id": o["id"], "key": "", "aliases": o.get("aliases") or []}
+                confirmados = ids_na_kev(ids_para_kev(a, reg_all.get(o["id"])), ctx["kev"])
+                if o.get("explorada_ativamente") is True:
+                    if confirmados:
+                        o["exploradas_ids"] = confirmados
+                    else:   # a CISA respondeu e não lista mais nenhum id do achado: a exploração do estado anterior não vale
+                        o.pop("exploradas_ids", None)
+                        o["explorada_ativamente"] = False
+                        reg = reg_all.get(o["id"], {})
+                        antes = reg.pop("antes_da_kev", None)
+                        if "criminosos" in (o.get("como_corrigir") or ""):   # a promoção vence junto
+                            if isinstance(antes, dict) and antes.get("estado") and antes.get("nivel") and antes.get("como_corrigir"):
+                                o.update(antes)
+                                reg["estado_contrato"] = antes["estado"]
+                            else:
+                                o["como_corrigir"] = TEXTO_KEV_RETIRADA
         # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
         resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
         novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
+        # falha já avisada que é explorada e cuja exploração ainda não foi comunicada: vai na frente, antes do corte do recado
+        # (`exploradas_avisadas` guarda os ids de exploração já comunicados; um id novo da CISA gera novo recado)
+        novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and o.get("explorada_ativamente")
+                  and reg_all.get(o["id"], {}).get("avisado_em") is not None
+                  and set(ids_exploradas(o)) - set(reg_all[o["id"]].get("exploradas_avisadas") or [])
+                  and o["id"] not in aplicados_agora]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
                   and o["id"] not in aplicados_agora]
         n_aplicados = sum(1 for o in novos if o["id"] in aplicados_agora)
@@ -3660,11 +3760,20 @@ def _rodada(cfg, sem_avisar):
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
         if novos and not sem_avisar:
-            visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"]} for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
-            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis))))
+            # ids de exploração ainda não comunicados, até 5 por achado: só os citados no recado são marcados como comunicados
+            citados = {o["id"]: [x for x in ids_exploradas(o) if x not in (reg_all[o["id"]].get("exploradas_avisadas") or [])][:5] for o in lista_recado}
+            visiveis = [{"id": o["id"], "nivel": o["nivel"], "severidade": o["severidade"], "estado": o["estado"],
+                         "explorada": o.get("explorada_ativamente") is True,
+                         "cves": citados[o["id"]] if o.get("exploradas_ids") else []}
+                        for o in lista_recado if RX_ID.match(o["id"]) and o["severidade"] in ORDEM_SEV]
+            entregue = avisa_admin(texto_recado(visiveis, parcial, max(0, len(novos) - len(visiveis)), periodo_de_boas_vindas(),
+                                           urgente=any(o.get("explorada_ativamente") is True and o["estado"] not in ESTADOS_AGUARDANDO for o in novos),
+                                           cisa_ok=kev_confirmado))
             if entregue:
                 for o in lista_recado:   # o que ficou de fora do limite do recado continua pendente para as próximas rodadas
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
+                    if o.get("explorada_ativamente") is True:
+                        reg_all[o["id"]]["exploradas_avisadas"] = sorted(set(reg_all[o["id"]].get("exploradas_avisadas") or []) | set(citados[o["id"]]))
         # --- fim: o que faz a rodada contar como bem-sucedida
         motivo_falha = None
         ativas = {n: s for n, s in status.items() if not s.get("desligada")}
@@ -4161,7 +4270,8 @@ def resumo(todos=False, como_json=False):
                        "componente": externo(a["componente"], 80), "publicado_em": a.get("publicado_em"), "fonte_url": url_https(a.get("fonte_url")),
                        "noticia_url": url_https(a.get("noticia_url")), "onde": [externo(o, 160) for o in a.get("onde") or []][:5],
                        "o_que_faz": externo(a.get("o_que_faz"), 240), "como_corrigir": externo(a.get("como_corrigir"), 400),
-                       "correcao": a.get("correcao"), "aplicado": a.get("aplicado"), "paliativo": a.get("paliativo")})
+                       "correcao": a.get("correcao"), "aplicado": a.get("aplicado"), "paliativo": a.get("paliativo"),
+                       "exploradas_ids": [x for x in a.get("exploradas_ids") or [] if isinstance(x, str) and RX_ID.match(x)][:20]})
     dados = {"rodada_em": r["rodada_em"], "parcial": r["parcial"], "fontes_fora": [{"nome": limpa(f["nome"], 60), "motivo": externo(f.get("motivo"), 200)} for f in r["fontes"] if not f["ok"]],
              "achados": limpos, "ja_tratadas": [{"id": j["id"], "componente": externo(j["componente"], 60), "como": externo(j["como"], 160)} for j in r.get("ja_tratadas") or []]}
     if como_json:
@@ -4198,6 +4308,8 @@ def resumo(todos=False, como_json=False):
             imprime(a["nome_simples"])
             imprime(f"  id: {a['id']} | gravidade: {a['severidade']} ({SEV_PT.get(a['severidade'], '')}) | estado: {a['estado']}")
             imprime(f"  📅 publicada em: {data_br(a['publicado_em']) or 'data não informada'}")
+            if a["exploradas_ids"]:
+                imprime(f"  🚨 explorada ativamente (confirmada pela CISA): {', '.join(a['exploradas_ids'])}")
             imprime(f"  🎯 onde afeta: {'; '.join(a['onde'])}")
             imprime(f"  💥 o que faz: {a['o_que_faz']}")
             imprime(f"  ✅ como corrigir: {a['como_corrigir']}")

@@ -2,7 +2,7 @@
 
 Quando é descoberta uma falha de segurança numa das ferramentas que o DG Claw usa, a equipe publica um
 **boletim** no repositório oficial. O DG Claw instalado percebe sozinho e avisa o dono: o aviso único
-"Seu ambiente está em risco" no painel (uma janela só, que reúne os boletins e as falhas críticas da
+"Pontos de segurança para revisar" no painel (uma janela só, que reúne os boletins e as falhas críticas da
 [ronda de segurança](RONDA-DE-SEGURANCA.md)), um selo discreto que fica no alto das telas até o assunto se
 resolver, e um recado ao Admin, que conta ao dono no chat.
 
@@ -40,9 +40,11 @@ antes de aparecer na tela. A tela escapa todo texto.
 
 ## O que o dono vê
 
-- **Uma janela só, "Seu ambiente está em risco"**: "Encontramos N pontos de segurança que precisam da sua
-  atenção", com uma lista curta (no máximo 5, os mais graves primeiro, "e mais X" se passar) e dois botões:
+- **Uma janela só, "Pontos de segurança para revisar"**: "Encontramos N pontos que vale a pena revisar", com uma lista curta (no máximo 5, os mais graves primeiro, "e mais X" se passar) e dois botões:
   **Ver na Segurança** e **Agora não**. Ela não traz o detalhe de cada boletim. Fechar uma vez fecha tudo.
+- **Boas-vindas e exceção**: nos 7 primeiros dias da primeira instalação a janela não abre sozinha (só o selo aparece),
+  duas coisas abrem a janela mesmo assim: uma falha que a CISA diz estar sendo explorada (título "Uma falha que afeta o
+  seu sistema está sendo explorada") e um boletim que pede parar um serviço, que abre no tom normal. O boletim que pede parar um serviço vai na frente da lista, com o rótulo "pede parada", e passar a pedir parada reabre a janela. Um boletim só conta como explorado quando um id que ele cobre está entre os `exploradas_ids` do achado da ronda (os ids que a CISA confirmou). Detalhes em [RONDA-DE-SEGURANCA.md](RONDA-DE-SEGURANCA.md).
 - **Quando ela reaparece sozinha**: só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
   horas desde que o dono a fechou (no máximo uma vez por dia). A "assinatura" do que o dono já viu fica só no
   aparelho dele (`localStorage`). Na própria tela Segurança ela não abre sozinha.

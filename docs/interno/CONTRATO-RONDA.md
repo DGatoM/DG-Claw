@@ -94,7 +94,7 @@ O motor precisa agendar `dgclaw emergencia estado` (timer de 10 min e depois de 
 - `ronda.json`: `vigia_alerta` está sempre presente (`null` ou `{"quando", "motivo", "esperada_para"}`); `ultima_falha` (`{"em", "motivo"}`) aparece quando a última rodada não terminou bem;
   `memoria_pico_mb` (inteiro, MB) é o pico de memória do processo da rodada; `vigia_alerta` pode vir de um vigia em modo econômico, que não refaz a rodada;
   `inventario.acrescentados` é a lista de frases "acrescentado à ronda em DD/MM/AAAA: Notion via MCP do agente luna" (as 10 mais recentes);
-  achado com KEV leva `explorada_ativamente: true`; achado `agendado` leva `agendado_para` (ISO).
+  achado com KEV leva `explorada_ativamente: true` e `exploradas_ids` (os ids, até 10, que a CISA de fato confirmou; o painel só marca esses como explorados); achado `agendado` leva `agendado_para` (ISO).
 - `achado.aplicado` leva também `registro` (nome do arquivo em `/var/lib/dgclaw/seguranca/acoes/`), `por` e `exige_reinicio_agora`; `desfazer` é o texto de como voltar atrás.
 - `achado.correcao.exige_reinicio` só existe quando o motor sabe (`acao-catalogo`, e `apt` de kernel); ausente quer dizer "não sabido", nunca `false` por padrão.
 - `pedidos/feitos/<uuid>.json` leva `dados` só nos pedidos que devolvem um objeto (`emergencia-preparar`).
@@ -144,7 +144,7 @@ Regras da rodada:
 2. sem correção instalável e paliativo verificado: `protegido-aguardando`.
 3. sem correção instalável, paliativo casado e **não** verificado, com `acao_id`: `aberto`, com
    `correcao = {"tipo": "acao-catalogo", "acao_id", "exige_reinicio": false, "disponivel": true, "executavel": true, "paliativo": true}`
-   (o painel oferece Aplicar). Com `DGCLAW_RONDA_APLICAR_SOZINHA` ligado e `pode_sozinho: true`, a ronda aplica na hora, com o mesmo
+   (o painel oferece Aplicar). Com `DGCLAW_RONDA_APLICAR_SOZINHA` ligado, `pode_sozinho: true` e a ação `sysctl` de chave da lista fechada, a ronda aplica na hora, com o mesmo
    teste de saúde do nível 1, e o achado sai `protegido-aguardando` com `aplicado` preenchido (dá para desfazer).
 4. sem correção instalável e sem paliativo: `aguardando-fornecedor` (ou `aberto` se KEV).
 

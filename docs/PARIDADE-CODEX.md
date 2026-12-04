@@ -106,7 +106,7 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Mesa de tarefas | `dgclaw-mesa` | funciona | `templates/AGENTS.md.tmpl:155` | nada | 0 |
 | Modo monitor | `dgclaw-monitor` | funciona | `docs/MODO-MONITOR.md:40` | nada | 0 |
 | Modo escondido, voz, anexos, visuais | rodam no Web | funciona | `web/lib/sigilo.js`, `voz.js`, `uploads.js`, `rollout.js:34` (`send_file`) | a seção da lousa já está no `AGENTS.md.tmpl` | 0 |
-| Ronda de segurança | lê configs de Claude e Codex | funciona | `seguranca/ronda/ronda.py:986,1141` | nada | 0 |
+| Ronda de segurança | lê configs de Claude e Codex; o recado ao Admin (inclusive a variante calma das boas-vindas) é texto por `/input`, igual nos dois motores | funciona | `seguranca/ronda/ronda.py:986,1141` | nada | 0 |
 | Radiografia | texto fixo | funciona | `docs/RADIOGRAFIA.md:117` diz "assinatura do Claude" | texto neutro | 0,05 |
 
 ### Exclusivos da Anthropic (limites registrados)

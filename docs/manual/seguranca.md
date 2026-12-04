@@ -124,8 +124,8 @@ conectou, como Notion ou Google Drive). O resultado aparece na tela `/seguranca`
 
 | Nível | O que é | O que acontece |
 | --- | --- | --- |
-| 1 | Falha crítica com uma ação segura no catálogo, que não pede reinício | A ronda aplica, testa se o painel continua bem e desfaz se algo piorou |
-| 2 | Falha crítica sem ação segura, sem correção, ou que pede reinício | Avisa e espera a sua decisão: aplicar, agendar ou deixar |
+| 1 | Falha crítica com uma ação `sysctl` da lista fechada de correções automáticas, que não pede reinício e se desfaz | A ronda aplica, testa se o painel continua bem e desfaz se algo piorou |
+| 2 | Falha crítica sem ação que a ronda possa aplicar sozinha (firewall e pacote sempre pedem o ok), sem correção, ou que pede reinício | Avisa e espera a sua decisão: aplicar, agendar ou deixar |
 | 3 | Falha leve ou média | Aparece no painel, com a correção quando já existe |
 
 **Como pedir.** "Admin, como está a ronda de segurança?" Ele roda `sudo dgclaw seguranca estado` e
@@ -136,6 +136,14 @@ Segurança. Se existe uma proteção provisória conhecida, o painel oferece **A
 
 **O que sai do servidor.** Nenhuma conversa, chave ou arquivo. As fontes de falhas recebem os nomes e as versões dos
 pacotes instalados e o endereço IP do servidor.
+
+**O que a ronda faz sem perguntar e o que sempre pergunta.** Sem perguntar, só ajuste de parâmetro do kernel
+(`sysctl`) de uma lista fechada de chaves, que não pede reinício e se desfaz. Sempre pergunta antes: regra de firewall, instalar ou atualizar pacote,
+reiniciar, trocar senha, mexer no SSH e apagar algo.
+
+**Nos primeiros dias.** Nos 7 dias depois da primeira instalação o painel não abre a janela de aviso sozinho (só o selo
+discreto aparece), e o Admin conta em tom calmo o que já foi ajustado e pergunta "posso ajustar?" sobre o resto. Se uma
+falha estiver sendo explorada de verdade, o aviso abre com clareza mesmo assim.
 
 **Limites.** Só se corrige sozinho o que uma pessoa escreveu antes no catálogo do DG Claw; nada vem de texto de
 notícia nem é inventado pela IA. Para a ronda nunca aplicar nada sozinha, ponha `DGCLAW_RONDA_APLICAR_SOZINHA=0`
@@ -148,7 +156,7 @@ quando não é. Mais em [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md).
 
 **O que é.** Quando a equipe do DG Claw descobre uma falha numa das ferramentas que o programa usa, publica um
 boletim no repositório oficial. O seu servidor percebe sozinho (consulta pública a cada hora, sem mandar dados seus) e
-mostra o aviso **"Seu ambiente está em risco"**, junto com um selo no alto das telas até o assunto se resolver.
+mostra o aviso **"Pontos de segurança para revisar"** (ou, se a falha já está sendo explorada, "Uma falha que afeta o seu sistema está sendo explorada"), junto com um selo no alto das telas até o assunto se resolver.
 
 **O que você faz.** Abra a tela Segurança, leia o aviso e clique em **Atualizar**: o painel abre o chat do Admin com
 o pedido já escrito. Os botões **Lembrar depois** e **Entendi** adiam ou dispensam, conforme o caso.
