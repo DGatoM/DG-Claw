@@ -85,6 +85,11 @@ export function digitarEEnviar(
     }
   });
   s.cadeiaDeEnvio = elo;
+  s.enviosNaCadeia += 1;
+  const saiuDaCadeia = () => {
+    s.enviosNaCadeia -= 1;
+  };
+  elo.then(saiuDaCadeia, saiuDaCadeia);
   if (sinal && direto) {
     const desistir = () => {
       if (suporte.comecou || suporte.texto === null) return;

@@ -18,7 +18,7 @@ import { log } from "../logger.js";
 import type { VidaDoAgente } from "../tipos.js";
 import { escreverTudo } from "../fila-ocioso.js";
 import { stopRealPendente } from "./eventos.js";
-import { CONVERSA_CANCELADA, enfileirarQuandoOcioso, espelharFila } from "./fila.js";
+import { CONVERSA_CANCELADA, destinoDaSessao, enfileirarQuandoOcioso, espelharFila } from "./fila.js";
 
 export const MAXIMO_DE_REINICIOS = 3;
 export const JANELA_DA_VIDA_MS = 30 * 60_000;
@@ -638,7 +638,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       return;
     }
     const antes = antesDados.retomadas;
-    const r = enfileirarQuandoOcioso(s, texto, false, id, p.sessionId);
+    const r = enfileirarQuandoOcioso(s, texto, false, id, destinoDaSessao(s, p.sessionId));
     if (r !== "enfileirado") {
       log.erro(
         area,

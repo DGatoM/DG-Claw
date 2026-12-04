@@ -31,10 +31,14 @@ export interface ItemDaFila {
    *  escreveu desde então. O CLI nunca recebeu o pedido. Ao nascer um terminal novo ele volta para a frente da fila e é entregue
    *  uma vez; qualquer escrita de fora com efeito no texto ou Enter tira a marca (vira incerto comum). */
   naoEnviado?: true;
-  /** O sessionId da conversa em que este texto faz sentido (o recado de retomada). Antes da primeira escrita e antes do Enter o runner
-   *  compara com o da conversa viva: se mudou, o texto não é digitado (ou, já escrito, fica retido sem Enter). Ausente = vale em
-   *  qualquer conversa. Um runner antigo ignora o campo. */
+  /** O destino em que este texto faz sentido (o recado de retomada), no formato de destinoDaSessao: "provedor|conta|sessionId".
+   *  Antes de cada escrita e do Enter o runner compara com o destino vivo: se mudou (outro provedor, outra conta ou outra conversa), o
+   *  texto não é digitado (ou, já escrito, fica retido sem Enter). Ausente = vale em qualquer destino. Ao contrário de `destino`, é
+   *  gravado ao nascer o pedido e sobrevive a reter e a destravar. Um runner antigo ignora o campo. */
   soNaConversa?: string;
+  /** Para onde o pedido ia quando foi retido (provedor, conta e id da conversa). O pedido `naoEnviado` só volta sozinho para a fila se o
+   *  destino de agora for o mesmo: depois de trocar de provedor, de conta ou de conversa ele continua retido, para o dono decidir. */
+  destino?: string;
 }
 
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */
@@ -86,6 +90,7 @@ export function carregarFila(caminho: string, area: string): ItemDaFila[] {
       if (versao === 2 && it.incerto === true && it.naoEnviado === true) item.naoEnviado = true;
       // Só texto de tamanho razoável vale; qualquer outro tipo é ignorado (o pedido segue como se valesse em qualquer conversa).
       if (typeof it.soNaConversa === "string" && it.soNaConversa !== "" && it.soNaConversa.length <= 200) item.soNaConversa = it.soNaConversa;
+      if (versao === 2 && typeof it.destino === "string" && it.destino.length <= 300) item.destino = it.destino;
       itens.push(item);
     }
     // A base v1 gravava o item em voo na primeira posição, sem distingui-lo dos outros: ele pode já ter sido aceito

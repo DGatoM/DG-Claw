@@ -17,8 +17,9 @@ const { GerenteDeSessoes } = await import("./sessoes.js");
 const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
 const { gravarFila } = await import("./fila-ocioso.js");
+import type { ItemDaFila } from "./fila-ocioso.js";
 const { Sessao } = await import("./sessao.js");
-const { enfileirarQuandoOcioso } = await import("./sessao/fila.js");
+const { enfileirarQuandoOcioso, destinoDaSessao, conversaMudou } = await import("./sessao/fila.js");
 
 const porta = await portaLivre();
 const descritor = lerDescritor();
@@ -59,7 +60,7 @@ async function subirLimpo(): Promise<string> {
 test("conversa diferente antes de qualquer escrita: o texto é descartado, nada chega ao terminal e não é retido nem reenviado", async () => {
   await subirLimpo();
   const texto = "recado-de-outra-conversa";
-  assert.equal(enfileirarQuandoOcioso(s, texto, false, undefined, "sessao-que-nao-existe"), "enfileirado");
+  assert.equal(enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, "sessao-que-nao-existe")), "enfileirado");
   await esperarAte(() => s.filaQuandoIdle.length === 0 && filaEmDisco().length === 0, 10_000, "o item sair da fila e do disco");
   await dormir(1_500);
   assert.equal(promptsDe(texto), 0, "nada foi digitado");
@@ -70,7 +71,7 @@ test("conversa diferente antes de qualquer escrita: o texto é descartado, nada 
 
 test("a conversa certa entrega uma vez; o item sem o campo continua sendo entregue como sempre", async () => {
   const sid = await subirLimpo();
-  enfileirarQuandoOcioso(s, "com-a-conversa-certa", false, undefined, sid);
+  enfileirarQuandoOcioso(s, "com-a-conversa-certa", false, undefined, destinoDaSessao(s, sid));
   await esperarAte(() => promptsDe("com-a-conversa-certa") === 1, 15_000, "o texto da conversa certa chegar");
   await esperarAte(() => !s.soltandoFila && filaEmDisco().length === 0, 10_000, "a fila esvaziar");
   s.enfileirarQuandoOcioso("sem-o-campo");
@@ -90,7 +91,7 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
     if (t === texto) this.estado.sessionId = "conversa-nova-0000";
   };
   try {
-    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, sid));
     await esperarAte(() => s.retidos.some((i) => i.texto === texto), 15_000, "o texto ficar retido");
   } finally {
     s.escrever = original;
@@ -99,7 +100,7 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
   assert.equal(retido.naoEnviado, undefined, "nunca volta sozinho para a fila");
-  assert.equal(retido.soNaConversa, sid);
+  assert.equal(retido.soNaConversa, destinoDaSessao(s, sid));
   assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
   assert.notEqual(s.digitacaoSuspensaEm, null, "a caixa tem o texto, então a digitação fica parada");
   const noDisco = filaEmDisco().find((i) => i.texto === texto);
@@ -131,7 +132,7 @@ test("a conversa muda no meio da colagem em pedaços: o resto não é escrito, n
     }
   };
   try {
-    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, sid));
     await esperarAte(() => s.retidos.some((i) => i.texto === texto), 15_000, "o texto ficar retido");
   } finally {
     s.escrever = original;
@@ -164,7 +165,7 @@ test("a conversa muda com o Enter engolido: a repetição do Enter não acontece
     original.call(this, t);
   };
   try {
-    enfileirarQuandoOcioso(s, texto, false, undefined, sid);
+    enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, sid));
     await esperarAte(() => s.retidos.some((i) => i.texto === texto), 20_000, "o texto ficar retido");
   } finally {
     s.escrever = original;
@@ -178,6 +179,41 @@ test("a conversa muda com o Enter engolido: a repetição do Enter não acontece
   s.estado.sessionId = sid;
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
+});
+
+test("o destino do recado vale por provedor, conta e conversa; destino sem conversa conhecida não escreve; o vínculo sobrevive a reter e a destravar", async () => {
+  const sid = await subirLimpo();
+  const destino = destinoDaSessao(s, sid);
+  assert.match(destino, /^[^|]+\|[^|]+\|.+$/, "formato provedor|conta|conversa");
+  const item: ItemDaFila = { texto: "x", em: 1, id: "dest0001", soNaConversa: destino };
+  assert.equal(conversaMudou(s, item), false, "o mesmo destino vale");
+  const escolha = s.escolhaAtual();
+  const original = s.escolhaAtual;
+  try {
+    s.escolhaAtual = () => ({ ...escolha, provedor: escolha.provedor === "claude" ? "codex" : "claude" }) as typeof escolha;
+    assert.equal(conversaMudou(s, item), true, "outro provedor");
+    s.escolhaAtual = () => ({ ...escolha, auth: escolha.auth === "assinatura" ? "api" : "assinatura" }) as typeof escolha;
+    assert.equal(conversaMudou(s, item), true, "outra conta");
+  } finally {
+    s.escolhaAtual = original;
+  }
+  s.estado.sessionId = "conversa-nova-3333";
+  assert.equal(conversaMudou(s, item), true, "outra conversa");
+  s.estado.sessionId = sid;
+  assert.equal(conversaMudou(s, { ...item, soNaConversa: destinoDaSessao(s, "") }), true, "destino do pedido sem conversa conhecida");
+  s.estado.sessionId = null;
+  assert.equal(conversaMudou(s, item), true, "sem conversa viva conhecida");
+  s.estado.sessionId = sid;
+  // Reter e destravar não apagam o vínculo (limparMarcasDeRetido só limpa as marcas de retido).
+  const { reter, limparMarcasDeRetido } = await import("./sessao/fila.js");
+  reter(s, item, "teste do vínculo");
+  assert.equal(item.soNaConversa, destino, "o vínculo sobrevive a reter");
+  assert.equal(item.destino, destino, "o destino do retido segue a regra dele");
+  limparMarcasDeRetido(item);
+  assert.equal(item.soNaConversa, destino, "o vínculo sobrevive a destravar");
+  assert.equal(item.destino, undefined);
+  s.retidos = [];
+  s.filaQuandoIdle = [];
 });
 
 test("recuperação do disco: o campo sobrevive ao boot e, com a conversa diferente, o item é descartado antes de qualquer escrita", async () => {

@@ -13,6 +13,7 @@ const amb = prepararAmbiente("vida");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { gravarEstado } = await import("./config-runner.js");
+const { destinoDaSessao } = await import("./sessao/fila.js");
 const { ligarVida, recadoDeRetomada, recadoDeConferencia, autoRecoveryDesligado, lerArquivoSeguro } = await import("./sessao/vida.js");
 const { gravarFila, caminhoDaFila } = await import("./fila-ocioso.js");
 type OpcoesDaVida = import("./sessao/vida.js").OpcoesDaVida;
@@ -1062,9 +1063,9 @@ test("retomada: o recado entra na fila com o sessionId da conversa e, se a conve
   matar(m, "SIGKILL");
   await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila, sem ser digitado");
   const item = m.s.pendentesDaFila().find(eRecado)!;
-  assert.equal(item.soNaConversa, sid, "o recado leva a conversa para a qual ele vale");
+  assert.equal(item.soNaConversa, destinoDaSessao(m.s, sid), "o recado leva o destino (provedor, conta e conversa) para o qual ele vale");
   const noDisco = JSON.parse(fs.readFileSync(m.s.arquivoDaFila, "utf8")).itens.find((i: { id?: string }) => i.id === item.id);
-  assert.equal(noDisco.soNaConversa, sid);
+  assert.equal(noDisco.soNaConversa, destinoDaSessao(m.s, sid));
   // A conversa viva muda antes de a fila digitar: nada é escrito e o recado some (sem ficar retido).
   m.s.estado.sessionId = "conversa-trocada-0000";
   soltar();
