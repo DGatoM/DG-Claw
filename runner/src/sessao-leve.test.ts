@@ -23,6 +23,12 @@ function gravarPlugin(bucket: string, pasta: string, nome?: string): void {
 let n = 0;
 /** Escreve o settings de uma sessão com a config dada e devolve o JSON gravado. */
 function settingsCom(config: Record<string, unknown>): any {
+  const arquivo = escreverSettingsCom(config);
+  assert.ok(arquivo, "o settings é escrito");
+  return JSON.parse(fs.readFileSync(arquivo!, "utf8"));
+}
+
+function escreverSettingsCom(config: Record<string, unknown>): string | null {
   n += 1;
   const id = `leve-${n}`;
   const pasta = path.join(amb.estado, id);
@@ -32,9 +38,7 @@ function settingsCom(config: Record<string, unknown>): any {
     4300,
     { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta } as never,
   );
-  const arquivo = escreverSettings(s, "ab".repeat(32));
-  assert.ok(arquivo, "o settings é escrito");
-  return JSON.parse(fs.readFileSync(arquivo!, "utf8"));
+  return escreverSettings(s, "ab".repeat(32));
 }
 
 fs.writeFileSync(arquivoClaudeJson, JSON.stringify({ claudeAiMcpEverConnected: CONHECIDOS }));
@@ -349,5 +353,36 @@ test("lista parcial de plugins com envExtra.HOME diferente do HOME do processo: 
     if (dirGuardado === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = dirGuardado;
     fs.rmSync(outraCasa, { recursive: true, force: true });
+  }
+});
+
+test("se só a gravação com a sessão leve falha, o settings básico sai com as permissões; se a básica também falha, volta null como na main", () => {
+  const config = { conectoresClaudeAi: ["Gmail"], ferramentasDesligadas: ["Artifact"], denyTools: ["Bash(rm:*)"] };
+  const normal = settingsCom(config); // controle positivo: com tudo funcionando entram os dois
+  assert.ok(normal.deniedMcpServers);
+  assert.deepEqual(normal.permissions.deny, ["Bash(rm:*)", "Artifact"]);
+
+  const original = fs.writeFileSync;
+  const gravacoes: string[] = [];
+  const falha = (quando: (conteudo: string) => boolean) => {
+    (fs as any).writeFileSync = (alvo: unknown, dados: unknown, ...resto: unknown[]) => {
+      if (String(alvo).endsWith(".settings.json") && quando(String(dados))) {
+        gravacoes.push("falhou");
+        throw new Error("disco cheio de mentira");
+      }
+      return (original as any)(alvo, dados, ...resto);
+    };
+  };
+  try {
+    falha((c) => c.includes("deniedMcpServers"));
+    const st = settingsCom(config);
+    assert.equal(st.deniedMcpServers, undefined);
+    assert.deepEqual(st.permissions.deny, ["Bash(rm:*)"]);
+    assert.equal(gravacoes.length, 1);
+    assert.match(lerTexto(amb.logDoRunner), /não consegui gravar o settings com a sessão leve: disco cheio de mentira/);
+    falha(() => true);
+    assert.equal(escreverSettingsCom(config), null);
+  } finally {
+    (fs as any).writeFileSync = original;
   }
 });

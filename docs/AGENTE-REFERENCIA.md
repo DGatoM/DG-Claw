@@ -388,38 +388,17 @@ está. `panel/docs/INTEGRACOES.md`.
 ## Conectores que sumiram
 
 Se os conectores do claude.ai somem de uma vez, até os que o dono permitiu, o `.claude.json` da sua casa pode estar
-ilegível (grande demais, que não é arquivo comum, com JSON inválido ou com a lista `claudeAiMcpEverConnected` em formato
-errado). Confira você mesmo com o comando abaixo, que só imprime tamanho, tipo e o tipo da chave, nunca o conteúdo, e conte
-ao dono só o diagnóstico. Sem terminal, diga a ele que não consegue conferir.
+ilegível. Confira você mesmo com dois comandos que só imprimem tipo, tamanho e o tipo da chave, nunca o conteúdo, e conte
+ao dono só o diagnóstico. Sem terminal, diga a ele que não consegue conferir. O limite de leitura do runner é 2 MiB
+(2097152 bytes); a causa que vale é a que está no log do runner.
 
 ```bash
-python3 -I - <<'PY'
-import json, os, stat
-d = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
-p = os.path.join(d, ".claude.json") if d else os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".claude.json")
-try:
-    st = os.lstat(p)
-except OSError as e:
-    raise SystemExit("arquivo: nao consegui ver (" + e.strerror + ")")
-comum = stat.S_ISREG(st.st_mode)
-print("tipo:", "arquivo comum" if comum else "NAO e arquivo comum", "| tamanho:", st.st_size, "bytes (o limite e 2097152)")
-if comum and st.st_size <= 2097152:
-    try:
-        with open(p, "rb") as f:
-            v = json.load(f)
-    except (OSError, ValueError, RecursionError):
-        raise SystemExit("json: invalido ou ilegivel")
-    if not isinstance(v, dict):
-        raise SystemExit("json: a raiz nao e um objeto")
-    lista = v.get("claudeAiMcpEverConnected", "(ausente)")
-    print("claudeAiMcpEverConnected:", lista if lista == "(ausente)" else type(lista).__name__)
-    if isinstance(lista, list):
-        ruins = [i for i, x in enumerate(lista) if not isinstance(x, str)]
-        print("itens que nao sao texto, nos indices:", ruins if ruins else "nenhum")
-PY
+stat -c '%F, %s bytes' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+jq -r '.claudeAiMcpEverConnected | type' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null
 ```
 
-Arquivo ausente ou sem a lista não é problema: só significa que ainda não há histórico de conectores.
+O esperado é `regular file` com menos de 2097152 bytes e `array`. `null` quer dizer que a chave não existe (ainda não há
+histórico de conectores, o que não é problema); sem saída do `jq`, o JSON está inválido.
 
 ## Parar
 

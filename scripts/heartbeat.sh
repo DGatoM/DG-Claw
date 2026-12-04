@@ -147,7 +147,7 @@ fi
 # --- 4. ha motivo: injeta o poke de proatividade na sessao viva (fire-and-forget) ---
 
 NAME="${DGCLAW_NAME:-a assistente}"
-# O caminho entra num recado de uma linha: com crase, $, aspas, barra invertida, < > | ; &, quebra de linha ou outro
+# O caminho entra num recado de uma linha: com crase, $, aspas, barra invertida, < > | ; & ( ) * ? [ ] { } # ! ~, quebra de linha ou outro
 # caractere de controle ele poderia virar comando e o recado nao sai. Espaco e acento passam, mas so a ferramenta de
 # leitura de arquivos abre esse caminho (o cat exigiria aspas). LC_ALL=C porque o cron pode rodar em outro locale, onde
 # [A-Za-z] casaria acento.
@@ -155,7 +155,7 @@ tipo_do_caminho() {
     local LC_ALL=C c="$1"
     case "$c" in
         '') echo recusa; return ;;
-        *'`'* | *'$'* | *'"'* | *"'"* | *'\'* | *'<'* | *'>'* | *'|'* | *';'* | *'&'*) echo recusa; return ;;
+        *'`'* | *'$'* | *'"'* | *"'"* | *'\'* | *'<'* | *'>'* | *'|'* | *';'* | *'&'* | *'('* | *')'* | *'*'* | *'?'* | *'['* | *']'* | *'{'* | *'}'* | *'#'* | *'!'* | *'~'*) echo recusa; return ;;
     esac
     if [[ "$c" =~ [[:cntrl:]] ]]; then echo recusa
     elif [[ "$c" =~ ^[A-Za-z0-9_./-]+$ ]]; then echo simples
@@ -163,7 +163,7 @@ tipo_do_caminho() {
 }
 CAMINHO_TIPO="$(tipo_do_caminho "$WM")"
 if [ "$CAMINHO_TIPO" = recusa ]; then
-    MSG="o caminho da working-memory tem caractere que poderia virar comando de shell (crase, \$, aspas, barra invertida, < > | ; &) ou de controle; nao enviei o poke. O que fazer: mover o workspace para um caminho sem esses caracteres"
+    MSG="o caminho da working-memory tem caractere que poderia virar comando de shell (crase, \$, aspas, barra invertida, < > | ; & ( ) * ? [ ] { } # ! ~) ou de controle; nao enviei o poke. O que fazer: mover o workspace para um caminho sem esses caracteres"
     echo "[$(date '+%F %T')] heartbeat: FALHA, ${MSG} (o caminho nao e impresso aqui)" >> "$LOG"
     declare -F pulso >/dev/null && pulso erro "$MSG"
     exit 1

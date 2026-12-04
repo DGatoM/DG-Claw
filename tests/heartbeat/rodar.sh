@@ -157,7 +157,7 @@ for NOME in "ws com espaco" "ws acentua$(printf '\303\247\303\243')o"; do
 done
 
 echo "heartbeat: caminho com metacaractere ou controle nao vira poke"
-for NOME in 'ws$(x)' "ws'aspa" 'ws;ponto' 'ws`crase`' 'ws<menor' "ws$(printf '\nquebra')"; do
+for NOME in 'ws$(x)' "ws'aspa" 'ws;ponto' 'ws`crase`' 'ws<menor' 'ws(par)' 'ws*curinga' 'ws#hash' 'ws~til' "ws$(printf '\nquebra')"; do
     WS2="$TMP/$NOME"
     rm -rf "$WS2"; mkdir -p "$WS2/.dgclaw/logs"
     config_para "$WS2"

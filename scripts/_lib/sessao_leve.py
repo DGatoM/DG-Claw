@@ -181,12 +181,23 @@ def validar_nao_pedidas(cfg, novas):
                         f"grave tambem essa lista na mesma chamada (ex.: --{OPCOES[k]} \"Gmail\") para corrigi-la")
 
 
+def _recusar_chave_repetida(pares):
+    """Chave repetida no mesmo objeto: o leitor padrao guardaria so a ultima, e gravar apagaria a outra em silencio."""
+    d = {}
+    for k, v in pares:
+        if k in d:
+            raise Falha("o runner.json tem uma chave repetida dentro de um objeto (a chave e o valor nao sao mostrados); nao gravei.",
+                        "abra o arquivo num editor, deixe cada chave uma vez so (conferindo qual valor vale) e rode de novo")
+        d[k] = v
+    return d
+
+
 def preparar_gravacao(original, arq_runner, novas, onde=""):
     """Aplica `novas` sobre o runner.json lido (bytes) e confere o resultado, sem gravar nada. Devolve (bytes finais ja codificados, antes).
     E o que a gravacao real e o --ensaio executam, para recusarem pelos mesmos motivos."""
     como_conferir = f"confira so o formato (sem mostrar valores) com: jq -r '.config | type' {arq_runner} (deve dar object)"
     try:
-        runner = json.loads(original.decode("utf-8"))
+        runner = json.loads(original.decode("utf-8"), object_pairs_hook=_recusar_chave_repetida)
     except (ValueError, UnicodeDecodeError) as e:
         raise Falha(f"nao consegui ler {arq_runner}{onde}: {e}.", f"confira so o formato (sem mostrar valores) com: jq -s length {arq_runner} (deve dar 1) e jq -r '.config | type' {arq_runner} (deve dar object)")
     if not isinstance(runner, dict) or not isinstance(runner.get("config"), dict):
