@@ -21,10 +21,11 @@ Tela), validade da chave e como conferir. O roteiro completo da implantação es
 
 1. **Caminho A**, se você tem perfil de administrador e consegue seguir os passos. É o mais direto.
 2. **Caminho B**, se não achou o menu, se o sistema muda os menus com frequência, ou se prefere ser guiado. A extensão
-   do Claude no navegador acha o menu e gera **uma** chave com o menor escopo. O prompt proíbe apagar, editar,
+   do Claude no navegador acha o menu e para antes de gerar a chave; quem gera é você, numa outra aba. O prompt proíbe apagar, editar,
    mudar configurações, aceitar termos, enviar mensagens e instalar coisas. Ver [PROMPT-EXTENSAO.md](../PROMPT-EXTENSAO.md).
 3. **Último recurso**, se o sistema não gera chave ou só tem usuário e senha: você faz o login pela **Tela** do
-   agente, com a equipe acompanhando.
+   agente, com a equipe acompanhando. Exceção: o Gmail pela Tela não vale para implantação de leitura, porque a trava
+   de envio só existe no conector (ver [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md)).
 
 ## Regras que valem para todos os guias
 

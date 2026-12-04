@@ -8,21 +8,26 @@ Conecta o agente ao CRM Kommo: contatos, negócios e funil de vendas.
 
 - Consultar contatos, empresas e negócios e em que etapa do funil cada um está.
 - Ler o histórico de um cliente antes de uma conversa.
-- Com permissão de escrita, criar e atualizar negócios e notas. Comece só lendo.
+- Com permissão de escrita no usuário do token, criar e atualizar negócios e notas. Comece só lendo, lembrando que
+  "só ler" é regra dada ao agente (ver "Antes de começar").
 
 ## Antes de começar
 
 - [ ] Quem faz precisa ser **administrador** da conta Kommo.
 - [ ] Anote o endereço da conta, que tem o formato `https://suaconta.kommo.com`.
-- [ ] A integração herda as permissões do usuário que a cria: crie-a com um usuário que só veja o que o agente precisa
-      ver.
+- [ ] O token de longa duração tem os direitos do usuário que o gera, e **não existe token só de leitura** no Kommo.
+      Para uso só de consulta, gere o token com um **usuário restrito** (só os funis e as permissões que o agente
+      precisa), nunca com o administrador.
+- [ ] O limite de "só ler" é uma **instrução ao agente**, não uma trava técnica: um token com permissão de escrita
+      consegue escrever. Registre o aceite do dono por escrito, sabendo disso. O que travaria de verdade é um
+      intermediário que guarda o token e expõe só consultas ao agente; ele ainda não existe no DG Claw.
 
 ## Caminho A: você faz sozinho
 
 1. No Kommo, abra **Configurações > Integrações** e crie uma **integração privada** (o nome do menu pode mudar).
 2. Dê o nome **DG Claw - <nome do agente>**.
 3. Na aba de chaves e acessos da integração, gere o **token de longa duração**. Escolha a validade e **anote a data**.
-   Marque só os acessos necessários (de leitura, se o agente só consulta).
+   Gere com o usuário restrito descrito acima. Marque só os acessos necessários.
 4. Guarde no cofre, pela caixa:
 
 Na conversa com o seu agente no DG Claw, peça: "preciso guardar a credencial do Kommo no cofre". O agente mostra uma
@@ -51,18 +56,20 @@ Como fazer:
 1. Procure onde o sistema gera a credencial. Caminho mais provável: Configurações, Integrações, criar integração privada, aba de chaves e acessos, token de longa duração
    (o nome do menu pode mudar; se não achar assim, procure por API, token, integração ou desenvolvedores).
 2. Ao criar, dê o nome exato: "DG Claw - <AGENTE>".
-3. Escolha o MENOR escopo possível. Marque só os acessos de leitura (consultar contatos e negócios).
+3. Escolha o MENOR escopo possível. Marque só os acessos de leitura (consultar contatos e negócios), lembrando que o
+   token vale pelos direitos do usuário que o gera.
    Se a única opção é permissão total, PARE e me avise antes de gerar.
-4. Gere a chave UMA vez. Não gere outras.
-5. Antes de qualquer botão de confirmação que não seja o de gerar a chave, PARE e me pergunte.
+4. PARE antes da tela que gera ou mostra a chave. Navegue só até o ponto onde fica o botão de gerar, NÃO clique nele
+   e me avise "cheguei no botão de gerar". Eu gero a chave numa outra aba, em que você não está ativa.
+5. Antes de qualquer botão de confirmação, PARE e me pergunte.
 
 Sobre a chave:
-- NÃO escreva a chave nesta conversa, não a repita e não a leia em voz alta. Quando ela aparecer na tela, diga só
-  "a chave apareceu na tela" e espere. Eu mesmo copio e colo no cofre do DG Claw.
-- Se o sistema só mostra a chave uma vez, avise antes de fechar a janela.
+- Você nunca vê a chave. Não a gere, não abra a tela que a mostra e não tire captura dela, porque tudo o que
+  aparece na aba entra na conversa. Eu gero numa outra aba, sem a extensão, e colo direto na caixa do cofre do DG Claw.
+- Se o sistema só mostra a chave uma vez, me avise no ponto de parada, antes de eu gerar.
 
-Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome dado à chave, o escopo escolhido
-e a validade. Informe também o endereço da conta (o `https://suaconta.kommo.com` que aparece na barra do navegador).
+Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome que devo dar à chave e os escopos
+que devo marcar na hora de gerar. Informe também o endereço da conta (o `https://suaconta.kommo.com` que aparece na barra do navegador).
 ```
 
 ## Último recurso: login pela Tela do agente

@@ -2,17 +2,18 @@
 
 ## Para que serve
 
-Faz o agente conversar pelo WhatsApp: receber mensagens de quem você liberou e responder pelo mesmo número. O DG Claw
+Faz o agente conversar pelo WhatsApp: receber mensagens de quem você liberou e responder pelo mesmo número (a recepção é da ponte própria). O DG Claw
 tem **dois jeitos** de conectar:
 
 | Jeito | Como funciona | Quando escolher |
 | --- | --- | --- |
 | **Ponte própria** | O número secundário vira um "aparelho conectado" ao agente, pareado por um código de 8 caracteres. Não gera chave nenhuma | Uso interno: o dono ou a equipe falando com o agente. Sem custo extra |
-| **Z-API** | Um serviço pago mantém a conexão com o WhatsApp. O agente usa três chaves guardadas no cofre | Atendimento com mais volume ou quando o cliente quer a conexão fora do servidor |
+| **Z-API** | Um serviço pago mantém a conexão com o WhatsApp. O agente usa três chaves guardadas no cofre | Quando o agente só precisa **enviar** (avisos, cobranças aprovadas, grupos) com a conexão fora do servidor. Não recebe mensagens |
 
 ## O que o agente consegue fazer
 
-- Receber e responder mensagens de texto, áudio, imagens, vídeos e documentos dos números liberados.
+- Pela ponte própria: receber e responder mensagens de texto, áudio, imagens, vídeos e documentos dos números
+  liberados. Pela Z-API o adaptador só envia (ver "Como conferir que funcionou").
 - Mandar arquivos.
 - Pela Z-API, escrever em grupos que você liberar pelo ID.
 - Tudo com **travas contra banimento**: intervalos variados, teto por rodada e por dia, e recusa de texto igual para
@@ -119,8 +120,11 @@ Mais detalhes em [TELA-DO-AGENTE.md](../../TELA-DO-AGENTE.md).
 
 - Ponte própria: `dgclaw-agente canal status` mostra o estado **conectado** e o número secundário. Depois, mande um
   "oi" do número pessoal e confirme que o agente responde.
-- Z-API: `node /opt/dgclaw/app/canais/whatsapp/enviar-zapi.mjs status` devolve o estado da instância. Depois, peça ao
-  agente que responda a uma mensagem de teste.
+- Z-API: o `enviar-zapi.mjs status` só mostra as travas de envio do próprio servidor (`parado` ou `pendente`) e não
+  consulta a instância na Z-API, então ele **não prova** que a conexão funciona. O teste é pedir ao agente que envie
+  uma mensagem para um **número de teste** (o seu) e confirmar no celular que ela chegou. Pela Z-API o adaptador do
+  DG Claw **só envia**: ele não recebe mensagens. Só ofereça atendimento de entrada pela Z-API quando houver um caminho
+  de recepção configurado e testado; para receber, use a ponte própria.
 - Se o agente responder `PARADO`, ele bateu numa trava de envio. Ele explica o motivo; só o dono libera
   (`dgclaw-agente canal whatsapp retomar`), depois de conferir o número no celular.
 

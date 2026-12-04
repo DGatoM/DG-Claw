@@ -74,18 +74,19 @@ Como fazer:
 2. Ao criar, dê o nome exato: "DG Claw - <AGENTE>".
 3. Escolha o MENOR escopo possível. Se o sistema oferece escolha, marque só leitura (consulta).
    Se a única opção é permissão total, PARE e me avise antes de gerar.
-4. Gere a chave UMA vez. Não gere outras.
-5. Antes de qualquer botão de confirmação que não seja o de gerar a chave, PARE e me pergunte.
+4. PARE antes da tela que gera ou mostra a chave. Navegue só até o ponto onde fica o botão de gerar, NÃO clique nele
+   e me avise "cheguei no botão de gerar". Eu gero a chave numa outra aba, em que você não está ativa.
+5. Antes de qualquer botão de confirmação, PARE e me pergunte.
 
 6. Se não achar nenhum menu de API, PARE e me diga. Não procure outro caminho por conta própria.
 
 Sobre a chave:
-- NÃO escreva a chave nesta conversa, não a repita e não a leia em voz alta. Quando ela aparecer na tela, diga só
-  "a chave apareceu na tela" e espere. Eu mesmo copio e colo no cofre do DG Claw.
-- Se o sistema só mostra a chave uma vez, avise antes de fechar a janela.
+- Você nunca vê a chave. Não a gere, não abra a tela que a mostra e não tire captura dela, porque tudo o que
+  aparece na aba entra na conversa. Eu gero numa outra aba, sem a extensão, e colo direto na caixa do cofre do DG Claw.
+- Se o sistema só mostra a chave uma vez, me avise no ponto de parada, antes de eu gerar.
 
-Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome dado à chave, o escopo escolhido
-e a validade. Se o sistema não tiver nenhuma opção de API, diga isso e liste os menus que olhou.
+Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome que devo dar à chave e os escopos
+que devo marcar na hora de gerar. Se o sistema não tiver nenhuma opção de API, diga isso e liste os menus que olhou.
 ```
 
 ## Último recurso: login pela Tela do agente

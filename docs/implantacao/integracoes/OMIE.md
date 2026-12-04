@@ -8,14 +8,18 @@ Conecta o agente ao ERP Omie: clientes, notas, contas a pagar e a receber.
 
 - Consultar clientes, fornecedores, produtos, contas a pagar e a receber.
 - Ler notas e lançamentos.
-- Qualquer escrita (lançar, baixar, emitir) só depois de combinar com o dono. Ação em massa pergunta antes.
+- Qualquer escrita (lançar, baixar, emitir) só depois de combinar com o dono. Ação em massa pergunta antes. A chave
+  tecnicamente permite escrever (ver "Antes de começar").
 
 ## Antes de começar
 
 - [ ] Quem faz precisa ser **administrador** da conta Omie.
 - [ ] A Omie entrega **duas** credenciais: a `app_key` e a `app_secret`. As duas precisam ir para o cofre.
-- [ ] A chave da Omie dá acesso ao que o aplicativo de integração enxerga, e a Omie não oferece escolher "só leitura".
-      Por isso, a regra de não escrever sem perguntar é feita no agente. Decida com a equipe o que ele pode fazer.
+- [ ] O par de chaves da Omie **lê e escreve**, inclusive lançar conta a pagar. Não existe perfil técnico de só
+      leitura pela API, e a regra de não escrever sem perguntar é uma instrução ao agente, não uma trava.
+- [ ] Só conecte com o **aceite do dono por escrito**, sabendo disso, e com a regra de aprovação antes de qualquer
+      escrita (o agente pergunta e espera o "sim" do dono). O caminho para travar de verdade é um intermediário que
+      guarda a chave e expõe só consultas ao agente; ele ainda não existe no DG Claw.
 
 ## Caminho A: você faz sozinho
 
@@ -52,16 +56,17 @@ Como fazer:
 2. Ao criar, dê o nome exato: "DG Claw - <AGENTE>".
 3. Escolha o MENOR escopo possível. A Omie não deixa escolher escopo: gere o par de credenciais só se for essa a única opção, e me avise que não há escopo reduzido.
    Se a única opção é permissão total, PARE e me avise antes de gerar.
-4. Gere a chave UMA vez. Não gere outras.
-5. Antes de qualquer botão de confirmação que não seja o de gerar a chave, PARE e me pergunte.
+4. PARE antes da tela que gera ou mostra a chave. Navegue só até o ponto onde fica o botão de gerar, NÃO clique nele
+   e me avise "cheguei no botão de gerar". Eu gero a chave numa outra aba, em que você não está ativa.
+5. Antes de qualquer botão de confirmação, PARE e me pergunte.
 
 Sobre a chave:
-- NÃO escreva a chave nesta conversa, não a repita e não a leia em voz alta. Quando ela aparecer na tela, diga só
-  "a chave apareceu na tela" e espere. Eu mesmo copio e colo no cofre do DG Claw.
-- Se o sistema só mostra a chave uma vez, avise antes de fechar a janela.
+- Você nunca vê a chave. Não a gere, não abra a tela que a mostra e não tire captura dela, porque tudo o que
+  aparece na aba entra na conversa. Eu gero numa outra aba, sem a extensão, e colo direto na caixa do cofre do DG Claw.
+- Se o sistema só mostra a chave uma vez, me avise no ponto de parada, antes de eu gerar.
 
-Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome dado à chave, o escopo escolhido
-e a validade. Informe também se o par é de aplicativo novo ou se já existia.
+Ao terminar, me mostre: o caminho que você percorreu (cada menu, na ordem), o nome que devo dar à chave e os escopos
+que devo marcar na hora de gerar. Informe também se o par é de aplicativo novo ou se já existia.
 ```
 
 ## Último recurso: login pela Tela do agente
@@ -84,8 +89,11 @@ Mais detalhes em [TELA-DO-AGENTE.md](../../TELA-DO-AGENTE.md).
 ## Validade e como renovar
 
 As credenciais da Omie não vencem por data, mas ficam valendo enquanto o aplicativo existir. Anote **quem as gerou**
-e revogue (apague o aplicativo de integração) quando essa pessoa sair da empresa ou o agente deixar de usá-las. Para
-renovar, gere um par novo, guarde pela caixa (substitui o anterior) e remova o antigo.
+e, quando essa pessoa sair da empresa, tire o **acesso individual dela** (login na Omie e o agente dela). **Não
+apague nem cancele o aplicativo Omie**: a chave pertence ao aplicativo do cliente e pode atender outras integrações, e
+cancelar pode deixar os próprios dados indisponíveis. Se a chave vazou, faça a rotação combinada com os responsáveis
+por todas as integrações que usam o mesmo par, porque redefinir a chave derruba as outras integrações. Para renovar,
+gere o par novo, guarde pela caixa (substitui o anterior) e atualize as demais integrações antes de remover o antigo.
 
 ## Como conferir que funcionou
 

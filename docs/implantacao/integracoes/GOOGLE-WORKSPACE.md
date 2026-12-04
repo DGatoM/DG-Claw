@@ -60,23 +60,17 @@ Como fazer:
 Ao terminar, me diga em que ponto parou e o que apareceu na tela.
 ```
 
-## Último recurso: login pela Tela do agente
+## Sem alternativa pela Tela
 
 Se o administrador do Workspace bloqueou o app e a autorização não passa, a equipe acompanha enquanto o
-administrador libera. Se o caminho com a assinatura do Claude não serve para o seu caso, entre no Gmail pela **Tela**
-do agente.
+administrador libera. **Não use o Gmail aberto na Tela do agente como saída para uma implantação de leitura.** A trava
+que deixa o agente só lendo (as 8 ferramentas do conector) vale apenas para o conector. Com a caixa postal aberta no
+navegador da Tela, o agente consegue **enviar e apagar e-mails** pelos botões da página, mesmo que o dono tenha
+autorizado só leitura.
 
-Use só quando os dois caminhos acima não servem (o sistema não gera chave, a extensão não achou o menu, ou o
-acesso é só por usuário e senha). A equipe acompanha por chamada de vídeo.
-
-1. Abra a **Tela** do agente: no menu do agente, **Navegador**. A Tela é um navegador de verdade, e quem digita é
-   você. Se ainda não definiu a senha da Tela, o painel pede (de 6 a 8 caracteres).
-2. Na Tela, entre no sistema com o seu usuário. A senha é digitada no teclado, **dentro da Tela**: ela não passa pela
-   conversa nem fica em arquivo do agente.
-3. Deixe a sessão aberta. O agente passa a trabalhar nesse navegador já logado.
-4. Prefira um usuário só de leitura, criado para o agente (nunca o usuário pessoal de um funcionário). Quando o
-   sistema pedir código de verificação, é você quem digita.
-Mais detalhes em [TELA-DO-AGENTE.md](../../TELA-DO-AGENTE.md).
+Essa saída só entra se o dono aceitar por escrito, sabendo que o limite de "só ler" passa a ser uma instrução ao
+agente e deixa de ser uma trava técnica. Sem esse aceite escrito, espere o administrador liberar o conector.
+Mais detalhes sobre a Tela em [TELA-DO-AGENTE.md](../../TELA-DO-AGENTE.md).
 
 ## Validade e como renovar
 

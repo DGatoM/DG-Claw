@@ -80,17 +80,26 @@ dois logins entregues e o primeiro acesso limpo.
 
 **Passo a passo**
 
-1. **Instale sempre a versão mais nova da `main`.** O clone é feito na hora, no servidor do cliente, e
-   antes de instalar a pasta precisa estar na ponta da `main` (`git pull` se o clone já existia). Nunca reaproveite
-   um clone antigo guardado na máquina da equipe. O
+1. **Instale sempre a versão mais nova da `main`, numa pasta nova.** O clone é feito na hora, no servidor do cliente,
+   sempre numa pasta que ainda não existe. Nunca reaproveite um clone existente com `git pull` (nem um clone antigo
+   guardado na máquina da equipe): ele pode estar em outra branch ou ter um `install.sh` alterado, e o instalador roda
+   como root. Antes do `sudo`, confira que o commit baixado é o mesmo da `main` oficial; se for diferente, pare. O
    procedimento completo está no [INSTALL.md](../INSTALL.md):
 
    ```bash
-   git clone https://github.com/DGatoM/DG-Claw
-   cd DG-Claw
+   (
+   set -e
+   pasta=$(mktemp -d /root/dgclaw-instalacao.XXXXXX)
+   git clone https://github.com/DGatoM/DG-Claw "$pasta/DG-Claw"
+   cd "$pasta/DG-Claw"
+   oficial=$(git ls-remote https://github.com/DGatoM/DG-Claw refs/heads/main | cut -f1)
+   [ "$(git rev-parse HEAD)" = "$oficial" ] || { echo "O commit baixado não é o da main oficial. Pare."; exit 1; }
    sudo ./install.sh --usuario <usuario-do-painel> --dominio <painel.exemplo.com.br> --com-imagem
+   )
    ```
 
+   O `set -e` (dentro dos parênteses, para não fechar a sua sessão) faz o bloco parar no primeiro erro, e a pasta
+   criada com `mktemp -d` nunca é uma pasta que já existia.
    Acrescente `--atras-de-tunel` se o servidor está sem IP público (ver a etapa 1). Antes do comando real, o
    `--ensaio` mostra o que seria feito.
 2. **Crie o agente principal** pelo Admin: no card do Admin, **Quero criar meu primeiro agente**. O contrato do
@@ -104,14 +113,18 @@ dois logins entregues e o primeiro acesso limpo.
    - **O do dono**, que abre o painel inteiro, Admin incluído: é o usuário criado na instalação, com a senha
      cadastrada pelo link de primeiro acesso (`sudo dgclaw primeiro-acesso` gera outro se o link expirou). Na
      entrega, o próprio cliente troca a senha com `sudo dgclaw senha trocar`.
-5. **Ligue o diagnóstico remoto** e guarde a chave com a equipe:
+5. **Diagnóstico remoto: só com a autorização expressa do dono.** A chave de diagnóstico da equipe não é criada por
+   padrão. Se o dono autorizou, crie e guarde a chave com a equipe:
 
    ```bash
    sudo dgclaw chave-api criar --escopo diagnostico --nome "Suporte"
    ```
 
-   O token aparece uma única vez. A chave só lê o estado de saúde (veja
-   [DIAGNOSTICO-REMOTO.md](../web/docs/DIAGNOSTICO-REMOTO.md)). Anote o id para revogar quando o cliente pedir.
+   O token aparece uma única vez. A chave só lê o estado de saúde (versão instalada, agentes e canais; veja
+   [DIAGNOSTICO-REMOTO.md](../web/docs/DIAGNOSTICO-REMOTO.md)), mas continua válida depois de desligar o suporte SSH.
+   Anote o id. Na entrega, rode `sudo dgclaw chave-api listar` e revogue as chaves provisórias com
+   `sudo dgclaw chave-api revogar <id>`, como pede [ENTREGA-CLIENTE.md](ENTREGA-CLIENTE.md); só fica a que o dono
+   autorizou manter.
 6. **Rode o smoke de entrega** e resolva o que ele acusar, conforme [ENTREGA-CLIENTE.md](ENTREGA-CLIENTE.md):
 
    ```bash
@@ -221,8 +234,17 @@ cada um responde.
    agente que deixaria a VPS no limite.
 2. Para cada pessoa, crie o agente. Escolha o motor pelo plano que ela tem:
 
+   **Nunca monte o comando com os valores da ficha colados no texto.** Um campo com `$(...)` ou crase seria executado
+   pelo shell, como root, antes de o `dgclaw` ver o argumento. Leia cada valor como dado, valide o nome curto e passe
+   cada um entre aspas, como argumento separado (ou digite os valores à mão, sem colar texto vindo do cliente):
+
    ```bash
-   sudo dgclaw agente criar <slug> --nome "<Nome>" --provedor claude --papel "<o que ele faz>" --dono "<como ele chama a pessoa>"
+   read -r -p "Nome curto (slug): " slug
+   [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || { echo "slug inválido"; exit 1; }
+   read -r -p "Nome: " nome
+   read -r -p "O que o agente faz (papel): " papel
+   read -r -p "Como o agente chama a pessoa: " dono
+   sudo dgclaw agente criar "$slug" --nome "$nome" --provedor claude --papel "$papel" --dono "$dono"
    ```
 
    Use `--provedor codex` para quem tem o plano ChatGPT. O agente criado também pode ser pedido ao Admin pelo painel.
@@ -276,8 +298,15 @@ cada um responde.
 1. O TI do cliente (ou a pessoa responsável) cria o agente da pessoa nova, como na etapa 4.
 2. Ele consulta a matriz e pede à equipe só as integrações que a função pede.
 3. A equipe conecta, o TI confere com um teste, e a matriz é atualizada.
-4. Quando a pessoa sai, o TI revoga o login dela (`sudo dgclaw colaborador revogar <id-ou-email>`) e as chaves do
-   agente dela são revogadas nos sistemas de origem.
+4. Quando a pessoa sai, o TI faz tudo isto:
+   - revoga o login dela: `sudo dgclaw colaborador revogar <id-ou-email>`;
+   - revoga nos sistemas de origem as chaves do agente dela;
+   - **tira o número dela do agente.** No WhatsApp, dentro do agente, `dgclaw-agente canal whatsapp remover <numero>`
+     (o número no formato `+5511987654321`; o comando recusa e avisa se ele não estiver na lista). No Telegram, o
+     `dgclaw-agente` não tem comando para tirar um chat só: se a pessoa estava pareada, rode
+     `dgclaw-agente canal telegram desligar` e refaça o `parear` apenas com quem continua autorizado;
+   - confere que a mensagem pelo canal antigo é **recusada**: pelo número da pessoa que saiu, mande um "oi" ao agente
+     e confirme que ele não responde.
 
 A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada integração, chega na fase 3 (ver
 [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)). Até lá a matriz fica numa planilha da equipe.
@@ -299,12 +328,14 @@ A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada 
 
 **O que pedir ao cliente**
 
-- Um vídeo do processo sendo feito (gravação de tela, falando em voz alta o que faz e por quê).
+- Um vídeo do processo sendo feito (gravação de tela, falando em voz alta o que faz e por quê), com **dados
+  fictícios**. O cliente revisa a gravação e esconde nomes de pessoas, dados pessoais e credenciais antes de enviar.
 - A resposta para: quando começa, o que o dispara, o que termina, quem confere o resultado.
 
 **Passo a passo**
 
-1. **Levante.** Peça ao cliente que grave o processo em vídeo e preencha o checklist:
+1. **Levante.** Peça ao cliente que grave o processo em vídeo, com dados fictícios (ele revisa a gravação e esconde dados de pessoas e
+   credenciais antes de mandar), e preencha o checklist:
    - [ ] O que dispara o processo (horário, mensagem, evento)?
    - [ ] Quais sistemas ele usa, na ordem?
    - [ ] Quais decisões a pessoa toma no meio? Qual critério?
@@ -318,7 +349,10 @@ A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada 
    O número aparece na descrição da rotina e muda como ela é testada.
 5. **Ação destrutiva ou em massa pergunta antes.** Apagar, enviar para muita gente, cobrar, alterar registros em
    lote: o agente pergunta ao dono antes de fazer. Confira que a regra "Ação destrutiva ou em massa: pergunte
-   antes" está no `CLAUDE.md` do agente (item do checklist de [PROJETO-DE-CLIENTE.md](PROJETO-DE-CLIENTE.md)).
+   antes" está no arquivo que **cada motor carrega**: o `CLAUDE.md` do agente no Claude e o `AGENTS.md` no Codex (item do
+   checklist de [PROJETO-DE-CLIENTE.md](PROJETO-DE-CLIENTE.md)). Um `AGENTS.md` antigo ou personalizado pode estar sem
+   ela. Depois valide num **ensaio sem efeito externo** (rotina de teste que só lista o que faria, sem enviar nem
+   alterar nada) que a rotina para e pede a aprovação do dono antes de agir.
 6. **Rode em ensaio.** A primeira execução real é supervisionada: a equipe e o cliente olham o resultado juntos.
 
 **Pronto quando**

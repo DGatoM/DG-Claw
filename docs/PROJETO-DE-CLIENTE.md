@@ -94,7 +94,7 @@ ficam como estão.
 - [ ] **Cliente trocou a senha de root no painel da Hostinger logo depois desse teste, antes de qualquer ajuste** (e, se ele colou a nossa chave no painel, tirou essa chave de lá)
 - [ ] Painel abrindo com Pulso, Operações, Rotinas, Pasta e Tela
 - [ ] Caixa do cofre testada na conversa (guardar uma chave de teste e conferir o final)
-- [ ] Regra de ação em massa presente no `CLAUDE.md` do agente (seção "Ação destrutiva ou em massa: pergunte antes")
+- [ ] Regra de ação em massa presente no `CLAUDE.md` (Claude) e no `AGENTS.md` (Codex) do agente, com um ensaio sem efeito externo em que a rotina para e pede aprovação (seção "Ação destrutiva ou em massa: pergunte antes")
 
 **Agente**
 

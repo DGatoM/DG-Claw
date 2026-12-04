@@ -22,20 +22,34 @@ Este guia é para o **TI do cliente**, que cria o usuário no banco.
 - [ ] **Liberação de IP:** o banco precisa aceitar conexão vinda do servidor onde o DG Claw roda. O TI libera o IP do
       servidor (o da ficha de integração) no firewall e na configuração do banco. Se o banco fica só na rede interna,
       a equipe combina o caminho (túnel ou o próprio servidor na mesma rede).
+- [ ] **Banco remoto exige TLS.** Configure o servidor para exigir conexão criptografada e o cliente com
+      `sslmode=verify-full`, o nome do host igual ao do certificado e uma autoridade certificadora (CA) confiável; ou use
+      um túnel autenticado equivalente (por exemplo, SSH). Sem isso, a conexão pode seguir sem criptografia e sem
+      conferir quem está do outro lado, e os resultados das consultas trafegam abertos pela rede.
 - [ ] Uma senha forte **sem aspa simples** (`'`): o cofre recusa valor com esse caractere.
 
 ## Caminho A: você faz sozinho
 
-1. O TI cria o usuário só de leitura, por exemplo em PostgreSQL:
+1. O TI cria o usuário só de leitura, por exemplo em PostgreSQL, **sem escrever a senha no comando** (senha dentro do
+   SQL fica no histórico do cliente e no log do servidor). Troque `<banco>`, `<tabela_1>`, `<tabela_2>` e `<view_1>`
+   pelo que o dono aprovou, e dê leitura **nominal**, tabela por tabela ou view por view:
 
    ```sql
-   CREATE USER dgclaw_leitura WITH PASSWORD '<senha forte, sem aspa simples>';
+   CREATE USER dgclaw_leitura;
    GRANT CONNECT ON DATABASE <banco> TO dgclaw_leitura;
    GRANT USAGE ON SCHEMA public TO dgclaw_leitura;
-   GRANT SELECT ON ALL TABLES IN SCHEMA public TO dgclaw_leitura;
+   GRANT SELECT ON public.<tabela_1>, public.<tabela_2>, public.<view_1> TO dgclaw_leitura;
    ```
 
-   (Em outro banco, o comando muda; o princípio é o mesmo: só consulta.)
+   Depois, ainda no `psql`, defina a senha pelo prompt (ela não vai para o histórico nem para o log):
+
+   ```text
+   \password dgclaw_leitura
+   ```
+
+   **Nunca** use `GRANT SELECT ON ALL TABLES IN SCHEMA`: ele libera também as tabelas que o agente não precisa (folha de
+   pagamento, cadastros pessoais) e as que forem criadas depois. Este guia cobre PostgreSQL. Em outro banco o comando
+   muda, mas o princípio é o mesmo: leitura nominal e senha definida sem aparecer no histórico.
 2. O TI libera o IP do servidor do DG Claw.
 3. Guarde no cofre, uma por vez, pela caixa:
 
@@ -93,7 +107,19 @@ troque a senha.
 
 - Peça ao agente uma consulta simples: "quantos registros tem na tabela de clientes?" e compare com o que o TI
   consegue ver.
-- Peça uma gravação inofensiva de teste (por exemplo, "tente inserir uma linha de teste") **a pedido da equipe**: o
-  banco precisa **recusar**. Se aceitar, o usuário tem permissão demais: corrija antes de seguir.
+- Confira os privilégios **sem escrever nada** no banco do cliente, conectado como administrador do banco. O usuário
+  precisa ter `SELECT` numa tabela autorizada e **não** ter nas de fora do escopo nem qualquer escrita:
+
+  ```sql
+  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_autorizada>', 'SELECT');   -- esperado: t
+  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_fora_do_escopo>', 'SELECT'); -- esperado: f
+  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_autorizada>', 'INSERT, UPDATE, DELETE'); -- esperado: f
+  SELECT table_schema, table_name, privilege_type
+    FROM information_schema.role_table_grants WHERE grantee = 'dgclaw_leitura';  -- só SELECT, só nas tabelas aprovadas
+  ```
+
+  Se algum resultado vier diferente, o usuário tem permissão demais: corrija antes de seguir. O teste de inserir uma
+  linha só se faz numa **base descartável**, nunca na base real do cliente, porque uma gravação que passe pode disparar
+  automações.
 
 Voltar ao [índice dos guias](README.md). Roteiro completo: [IMPLANTACAO.md](../../IMPLANTACAO.md).
