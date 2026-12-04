@@ -1,5 +1,7 @@
 # Projeto de cliente: o DG Claw oficial na VPS do próprio cliente
 
+> O roteiro completo da implantação, da ficha de integração à manutenção, está em [IMPLANTACAO.md](IMPLANTACAO.md). Este guia detalha o acesso de suporte e o checklist de entrega.
+
 Este guia é para o time DG que monta um agente para um cliente. Ele diz qual é o padrão, o passo a passo, por
 que o acesso é por chave SSH temporária e o que conferir antes de entregar.
 
