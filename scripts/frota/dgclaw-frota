@@ -344,9 +344,11 @@ verificar_cliente() {
         || { V_RESUMO="indisponivel: nao consegui contar os itens da verificacao do cliente"; return 1; }
     [ "$np" -eq 0 ] || sufixo=" (a versao nova pendente, que causou a parada, nao conta)"
     if [ "$nf" -gt 0 ]; then
-        ids="$(jq -r --argjson p "$parado" '[.itens[] | select(.estado == "falha" and ($p != 1 or .id != "atualizacao")) | ((.id | tostring | .[0:30]) + (if (.agente | type) == "string" then ":" + (.agente | .[0:32]) else "" end))] | unique | .[0:8] | join(",")' "$TMP/remoto.out" 2>/dev/null | limpa 160)"
+        # Nada de texto do cliente (motivo, o_que_fazer) chega ao terminal: um servidor comprometido poderia escrever uma "orientacao"
+        # com cara de recomendacao da ferramenta. Aqui saem so o id do item e o agente (validados por formato) e a orientacao fixa.
+        ids="$(jq -r --argjson p "$parado" '[.itens[] | select(.estado == "falha" and ($p != 1 or .id != "atualizacao")) | ((.id | if test("^[a-z][a-z0-9_-]{0,29}$") then . else "?" end) + (if has("agente") then ":" + (.agente | if type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$") then . else "?" end) else "" end))] | unique | .[0:8] | join(",")' "$TMP/remoto.out" 2>/dev/null | limpa 160)"
         V_ESTADO=falha; V_RESUMO="falhou: FALHA em ${ids:-?}$sufixo"
-        V_DETALHE="$(jq -r --argjson p "$parado" '.itens[] | select(.estado == "falha" and ($p != 1 or .id != "atualizacao")) | "     - [" + (.id | tostring | .[0:30]) + (if (.agente | type) == "string" then " " + (.agente | .[0:32]) else "" end) + "] " + ((.motivo // "") | tostring | .[0:240]) + " | O que fazer: " + ((.o_que_fazer // "") | tostring | .[0:240])' "$TMP/remoto.out" 2>/dev/null | head -n 12 | tr -d '\000-\010\013-\037\177')"
+        V_DETALHE="     rode \`dgclaw implantacao verificar\` no servidor do cliente para ver o detalhe."
         return 1
     fi
     if [ "$ni" -gt 0 ]; then V_ESTADO=inconclusiva; V_RESUMO="inconclusiva: $ni item(ns) inconclusivo(s) e $na aviso(s); confira a mao antes de entregar$sufixo"

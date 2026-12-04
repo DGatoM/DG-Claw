@@ -4,7 +4,9 @@
 
 ## Como ele entra no cliente
 
-O ssh entra como o usuário da conexão, e esse usuário precisa ser o **root do cliente**: a chave de suporte da equipe fica no `authorized_keys` do root dele, o mesmo modelo de acesso que a equipe já usa hoje. O programa não usa `sudo` e não monta shell privilegiado: ele manda o comando fixo e o roda direto. Se a conexão entrar com outro usuário, o `dgclaw` do cliente recusa (ele exige root) e a frota mostra a falha.
+O ssh entra como o usuário da conexão, e esse usuário precisa ser o **root do cliente**. O programa não usa `sudo` e não monta shell privilegiado: ele manda o comando fixo e o roda direto. Se a conexão entrar com outro usuário, o `dgclaw` do cliente recusa (ele exige root) e a frota mostra a falha.
+
+Não ponha a chave da equipe direto no `authorized_keys` do cliente. O acesso de suporte segue o procedimento de [PROJETO-DE-CLIENTE.md](PROJETO-DE-CLIENTE.md): a chave entra com `sudo dgclaw suporte ligar --chave '<linha ssh>' --dias <prazo>`, tem prazo, e o `sudo dgclaw suporte desligar` (ou o vencimento) a revoga. O dono confere com `sudo dgclaw suporte status`, que tem de dizer "suporte: desligado". Uma chave colada à mão fora desse procedimento não é removida pelo `desligar`, e o acesso continuaria depois da entrega.
 
 ## A lista
 
@@ -43,7 +45,7 @@ No `--ensaio` há três resultados distintos: simulação livre, conflito de per
 
 - Nunca passa `--ok-do-dono`, `--forcar` nem outra opção que contorne as travas do `dgclaw atualizar`. Quando a atualização para por falta do ok do dono, o programa mostra "parado" com o motivo e segue para o próximo.
 - Nunca monta comando remoto com texto vindo da lista ou do cliente. Do JSON só saem o slug, o destino e a porta, todos validados, e o destino vai depois de `--`.
-- Nunca imprime o que o cliente devolveu sem limpar: caracteres de controle somem e as frases são cortadas.
+- Nunca imprime texto do cliente como orientação: na verificação com falha aparecem só o `id` do item, o agente (validado como nome de agente) e o estado, mais uma orientação fixa da própria frota ("rode `dgclaw implantacao verificar` no servidor do cliente para ver o detalhe"). Os campos `motivo` e `o_que_fazer` vindos do cliente nunca vão para o terminal.
 - Nunca usa `sudo`, nunca consulta o painel por HTTP e nunca lê arquivo de token: a frota só fala com o cliente por ssh.
 - Nunca roda `git` no cliente fora da atualização ou da simulação que você pediu.
 

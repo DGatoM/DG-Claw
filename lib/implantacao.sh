@@ -201,6 +201,10 @@ _imp_seguranca() {
             ronda_st=invalida
         elif ! pontos_ronda="$(_imp_pontos_ronda "$ronda")"; then
             ronda_st=invalida; pontos_ronda=""
+        # O estado inicial que o motor grava antes da primeira rodada (rodada_em nulo, parcial verdadeiro, achados vazios) nao e
+        # uma rodada concluida: sem pendencia confirmada, a lista vazia dele nao prova nada.
+        elif ! timeout 5 jq -e '(.rodada_em | type == "string" and test("^\\d{4}-\\d{2}-\\d{2}T[0-9:.]{8,12}(Z|[+-]\\d{2}:\\d{2})$")) and (.parcial != true)' "$ronda" >/dev/null 2>&1; then
+            ronda_st=incompleta
         fi
     fi
     if [ "$bol_st" = ok ]; then
@@ -208,7 +212,8 @@ _imp_seguranca() {
             bol_st=invalido
         else
             # Arquivo de adiados ausente ou ilegivel vale como "nada dispensado", como no painel (web/lib/seguranca.js).
-            dispensados="$(jq -c '.dispensados // {} | if type == "object" then . else {} end' "$adiados" 2>/dev/null || true)"
+            # So vale a dispensa com id e data no formato que o painel aceita (web/lib/seguranca.js, web/lib/boletim-contrato.js).
+            dispensados="$(jq -c '(.dispensados // {}) | if type == "object" then with_entries(select((.key | test("^[A-Z0-9][A-Z0-9._-]{2,60}$")) and (.value | type == "string" and test("^\\d{4}-\\d{2}-\\d{2}T[0-9:.]{8,12}(Z|[+-]\\d{2}:\\d{2})$")))) else {} end' "$adiados" 2>/dev/null || true)"
             [ -n "$dispensados" ] || dispensados='{}'
             if ! pontos_bol="$(jq -r --argjson d "$dispensados" '[.pendentes[]? | (.id | tostring) | select(. as $i | $d | has($i) | not)] | .[]' "$bol" 2>/dev/null | head -c 20000)"; then
                 bol_st=invalido; pontos_bol=""
@@ -219,10 +224,8 @@ _imp_seguranca() {
         fi
     fi
     cortado="$(jq -r '.estado | if .cortado == true and .inconsistente != true then "sim" else "nao" end' "$emerg" 2>/dev/null || true)"
-    if [ "$cortado" = sim ]; then
-        _imp_item aviso seguranca "" "o servidor esta fora do ar pelo botao de emergencia, e com ele cortado o painel nao abre a janela de risco." "religue quando a emergencia passar: sudo dgclaw emergencia religar"
-        return 0
-    fi
+    # Com o corte, o painel deixa de contar so os achados da ronda; os boletins pendentes continuam abrindo a janela.
+    [ "$cortado" != sim ] || pontos_ronda=""
     n_ronda="$(printf '%s' "$pontos_ronda" | grep -c . || true)"
     n_bol="$(printf '%s' "$pontos_bol" | grep -c . || true)"
     total=$((n_ronda + n_bol))
@@ -230,9 +233,14 @@ _imp_seguranca() {
         _imp_item falha seguranca "" "o painel vai abrir a janela \"Seu ambiente esta em risco\" no primeiro acesso: $total ponto(s) de seguranca em aberto ($n_bol boletim(ns) e $n_ronda falha(s) critica(s) da ronda)." "veja o detalhe com: sudo dgclaw seguranca resumo; aplique as correcoes com o dono (docs/RONDA-DE-SEGURANCA.md) e verifique de novo"
         return 0
     fi
+    if [ "$cortado" = sim ]; then
+        _imp_item aviso seguranca "" "o servidor esta fora do ar pelo botao de emergencia, e com ele cortado a ronda nao abre a janela de risco (nenhum boletim pendente)." "religue quando a emergencia passar: sudo dgclaw emergencia religar"
+        return 0
+    fi
     case "$ronda_st" in
         ausente) problemas="a ronda de seguranca ($ronda) ainda nao rodou" ;;
         invalida) problemas="a ronda de seguranca ($ronda) nao tem a lista achados (arquivo vazio, de outro formato ou corrompido)" ;;
+        incompleta) problemas="a ronda de seguranca ($ronda) ainda nao terminou uma rodada (sem data de rodada valida ou marcada como parcial)" ;;
     esac
     case "$bol_st" in
         ausente) problemas+="${problemas:+ e }a checagem de boletins ($bol) ainda nao rodou" ;;
@@ -424,10 +432,11 @@ _imp_prova_corpo() {
         _imp_item falha prova "$slug" "nao consegui ler a resposta do card de prova de $slug (etapa ler, codigo $rc_ler)." "veja o agente no painel (aba Sessoes) e o log do runner: podman exec $c journalctl -u dgclaw-runner -n 50"
         return 0
     fi
-    head -c 2048 "$IMP_TMP/ler.raw" | tr -d '\000-\010\013-\037\177' >"$IMP_TMP/ler.out"
-    # Texto do agente: depois do marcador da resposta, so vale a resposta INTEIRA igual a PRONTO (sem os espacos das pontas):
-    # "NAO ESTOU PRONTO" tem a palavra e nao e confirmacao. Nada daqui e executado.
-    resposta="$(awk 'achou { print } /^\[resposta\]$/ { achou = 1 }' "$IMP_TMP/ler.out" | head -c 2048)"
+    # Texto do agente: a leitura inteira ja capturada (abaixo do teto de 64 KiB, sem corte). Depois do marcador da resposta so
+    # vale a mensagem INTEIRA igual a PRONTO, com espacos apenas nas pontas. Controle no meio recusa, em vez de ser apagado
+    # (apagar poderia fazer outra resposta virar PRONTO). Nada daqui e executado.
+    resposta="$(awk 'achou { print } /^\[resposta\]$/ { achou = 1 }' "$IMP_TMP/ler.raw")"
+    if LC_ALL=C grep -q $'[\001-\010\013\014\016-\037\177]' <<<"$resposta"; then resposta="(com caractere de controle)"; fi
     resposta="${resposta#"${resposta%%[![:space:]]*}"}"; resposta="${resposta%"${resposta##*[![:space:]]}"}"
     if [ "$resposta" = PRONTO ]; then
         _imp_item ok prova "$slug" "o agente respondeu ao pedido de teste pelo motor $prov" ""
@@ -501,6 +510,11 @@ _imp_agentes() {
         esac
         if [ "$sem_prova" = 1 ]; then
             [ "$IMP_JSON" = 1 ] || printf '         (prova de resposta pulada por --sem-prova)\n'
+            continue
+        fi
+        if [ "$motor" = codex ] && [ "$IMP_ESC_AUTH" = api ]; then
+            # O runner grava a chave num auth.json do CODEX_HOME do card, e fechar o card nao apaga esse arquivo: cada prova deixaria uma copia.
+            _imp_item inconclusivo prova "$slug" "a prova por card nao roda com o Codex por chave de API, para nao deixar copia da chave no card; confira conversando com o agente." "converse com o agente pelo painel e veja se ele responde"
             continue
         fi
         if [ "$ENSAIO" = 1 ]; then

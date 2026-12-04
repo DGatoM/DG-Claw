@@ -40,11 +40,13 @@ limpar_estado() {
     printf '1.2.3\n' >"$DGCLAW_RAIZ/opt/dgclaw/app/VERSION"
     printf 'DGCLAW_DOMINIO=teste.exemplo.org\nDGCLAW_COMMIT=%s\n' "$COMMIT" >"$ENV"
     registro
-    echo '{"achados":[]}' >"$WEB/seguranca/ronda.json"
+    ronda_ok
     boletins '[]' 
     jq -n '{compare: {status: 200, body: {status: "identical", ahead_by: 0, commits: []}}}' >"$CENARIO"
     : >"$STUB_LOG"; : >"$STUB_LOG.card-args"
 }
+# ronda_ok: a ronda de uma rodada concluida e sem achados.
+ronda_ok() { jq -n --arg t "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{versao: 1, rodada_em: $t, parcial: false, achados: []}' >"$WEB/seguranca/ronda.json"; }
 # boletins <JSON da lista de pendentes>: o boletins.json de uma consulta que deu certo agora.
 boletins() { jq -n --argjson p "$1" --arg t "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{formato: 1, verificado_em: $t, desligado: false, erro: null, pendentes: $p}' >"$WEB/atualizacao/boletins.json"; }
 item() { jq -r --arg i "$1" --arg a "${2:-}" '.itens[] | select(.id == $i and ((.agente // "") == $a)) | .estado' "$TMP/v.json"; }
@@ -334,10 +336,15 @@ echo "implantacao: a prova usa o provedor, a forma de pagar e o modelo do agente
 limpar_estado
 printf 'codex\tapi\tgpt-5.5\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
 verificar --agente ana
-afirma "o card leva o provedor, a auth e o modelo do provedor.json" grep -q "abrir --provedor codex --auth api --titulo Prova de implantacao --espera-turno 120 --pedido Responda apenas com a palavra PRONTO. --modelo gpt-5.5" "$STUB_LOG.card-args"
+igual "Codex por API: sai com 0 (INCONCLUSIVO)" "0" "$?"
+afirma "Codex por API: prova INCONCLUSIVA com o motivo fixo" grep -q "INCONCLUSIVO \[prova\] (ana) a prova por card nao roda com o Codex por chave de API, para nao deixar copia da chave no card; confira conversando com o agente" "$TMP/v.txt"
+nega "Codex por API: nenhum card aberto (nenhuma copia da chave)" grep -q "dgclaw-ana dgclaw-card" "$STUB_LOG"
 nega "Codex por API: nao confere o diretorio da assinatura" grep -q "dgclaw-ana codex login status" "$STUB_LOG"
-afirma "Codex por API: login INCONCLUSIVO com motivo fixo, a prova decide" grep -q "INCONCLUSIVO \[login\] (ana) o agente usa codex por api" "$TMP/v.txt"
-afirma "Codex por API: a prova roda e passa" grep -q "OK     \[prova\] (ana) o agente respondeu ao pedido de teste pelo motor codex" "$TMP/v.txt"
+limpar_estado
+printf 'codex\tassinatura\tgpt-5.5\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
+verificar --agente ana
+afirma "Codex na assinatura segue com prova: o card leva o provedor, a auth e o modelo" grep -q "abrir --provedor codex --auth assinatura --titulo Prova de implantacao --espera-turno 120 --pedido Responda apenas com a palavra PRONTO. --modelo gpt-5.5" "$STUB_LOG.card-args"
+afirma "Codex na assinatura: a prova roda e passa" grep -q "OK     \[prova\] (ana) o agente respondeu ao pedido de teste pelo motor codex" "$TMP/v.txt"
 limpar_estado
 printf 'claude\tassinatura\tclaude-opus-5-5\n' >"$STUB_ESTADO/escolha-dgclaw-ana"
 verificar --agente ana
@@ -355,9 +362,9 @@ verificar --agente ana
 afirma "Claude por token: o card leva --auth token" grep -q "abrir --provedor claude --auth token" "$STUB_LOG.card-args"
 limpar_estado
 echo ausente >"$STUB_ESTADO/escolha-dgclaw-ana"
-jq -n '{config: {provider: "codex-cli", auth: "api", model: "gpt-5.5"}}' >"$LIB/agentes/ana/runner/runner.json"
+jq -n '{config: {provider: "claude-code", auth: "token", model: "claude-opus-5-5"}}' >"$LIB/agentes/ana/runner/runner.json"
 verificar --agente ana
-afirma "sem provedor.json: vale o config do runner.json" grep -q "abrir --provedor codex --auth api .*--modelo gpt-5.5" "$STUB_LOG.card-args"
+afirma "sem provedor.json: vale o config do runner.json" grep -q "abrir --provedor claude --auth token .*--modelo claude-opus-5-5" "$STUB_LOG.card-args"
 limpar_estado
 echo ausente >"$STUB_ESTADO/escolha-dgclaw-ana"
 rm -f "$LIB/agentes/ana/runner/runner.json"
@@ -431,8 +438,8 @@ nega "o texto da resposta nao e impresso" grep -q 'touch' "$TMP/v.txt"
 limpar_estado
 { printf '[resposta]\n'; head -c 5000 /dev/zero | tr '\0' 'x'; printf ' PRONTO\n'; } >"$STUB_ESTADO/card-ler"
 verificar --agente ana
-igual "PRONTO depois dos 2 KB lidos: nao conta" "1" "$?"
-afirma "o tamanho lido e dito, e e no maximo 2 KB" grep -qE "li ([0-9]|[0-9]{2,3}|1[0-9]{3}|20[0-3][0-9]|204[0-8]) bytes" "$TMP/v.txt"
+igual "PRONTO depois de 5 KB de lixo: nao conta" "1" "$?"
+afirma "o tamanho lido (a mensagem inteira) e dito" grep -qE "li 50[0-9]{2} bytes" "$TMP/v.txt"
 limpar_estado
 { printf 'x%.0s' $(seq 1 300); printf '\n'; } >"$STUB_ESTADO/card-abrir-id"
 verificar --agente ana
@@ -578,6 +585,74 @@ igual "so-ler com checagem valida de 1 hora: ok" "ok" "$(item atualizacao)"
 limpar_estado
 verificar_json --sem-prova
 igual "checagem normal (a que acabou de gravar): ok" "ok" "$(item atualizacao)"
+
+echo "implantacao: a ronda so e limpa com rodada concluida e valida"
+limpar_estado
+# O estado inicial que o motor grava antes da primeira rodada (seguranca/ronda/ronda.py, esqueleto_ronda).
+echo '{"versao":1,"rodada_em":null,"proxima_em":"2026-10-19T12:00:00Z","parcial":true,"vigia_alerta":null,"fontes":[],"achados":[],"ja_tratadas":[]}' >"$WEB/seguranca/ronda.json"
+verificar --sem-prova
+igual "ronda inicial (rodada_em nulo, parcial): sai com 0" "0" "$?"
+afirma "ronda inicial: INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] .*ainda nao terminou uma rodada" "$TMP/v.txt"
+nega "ronda inicial: nunca OK" grep -q "OK     \[seguranca\]" "$TMP/v.txt"
+for caso in '{"rodada_em":"2026-10-19T12:00:00.000Z","parcial":true,"achados":[]}' '{"rodada_em":"ontem","parcial":false,"achados":[]}' '{"parcial":false,"achados":[]}'; do
+    limpar_estado
+    printf '%s\n' "$caso" >"$WEB/seguranca/ronda.json"
+    verificar --sem-prova
+    afirma "ronda '$(printf '%s' "$caso" | head -c 50)': INCONCLUSIVO" grep -q "INCONCLUSIVO \[seguranca\] .*ainda nao terminou uma rodada" "$TMP/v.txt"
+done
+limpar_estado
+echo '{"rodada_em":null,"parcial":true,"achados":[{"id":"X-1","nivel":2,"estado":"aberto"}]}' >"$WEB/seguranca/ronda.json"
+verificar --sem-prova
+igual "ronda incompleta mas com falha critica confirmada: sai com 1" "1" "$?"
+limpar_estado
+verificar --sem-prova
+afirma "ronda concluida e sem achados: OK" grep -q "OK     \[seguranca\]" "$TMP/v.txt"
+
+echo "implantacao: com a emergencia, o corte vale so para a ronda; boletim pendente continua contando"
+limpar_estado
+echo '{"estado":{"cortado":true,"inconsistente":false}}' >"$WEB/seguranca/emergencia.json"
+boletins '[{"id": "DGC-2026-001"}]'
+verificar --sem-prova
+igual "emergencia com boletim pendente: sai com 1" "1" "$?"
+afirma "o boletim conta" grep -q "FALHA  \[seguranca\] .*1 ponto(s) de seguranca em aberto (1 boletim(ns) e 0 falha" "$TMP/v.txt"
+limpar_estado
+echo '{"estado":{"cortado":true,"inconsistente":false}}' >"$WEB/seguranca/emergencia.json"
+jq -n --arg t "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{rodada_em: $t, parcial: false, achados: [{id: "X-1", nivel: 2, estado: "aberto"}]}' >"$WEB/seguranca/ronda.json"
+verificar --sem-prova
+igual "emergencia com falha da ronda e sem boletim: sai com 0 (AVISO)" "0" "$?"
+afirma "o corte esconde so a ronda: AVISO" grep -q "AVISO  \[seguranca\] o servidor esta fora do ar" "$TMP/v.txt"
+
+echo "implantacao: a dispensa de boletim so vale com id e data no formato do painel"
+for disp in '{"dispensados":{"DGC-2026-001":null}}' '{"dispensados":{"DGC-2026-001":"ontem"}}' '{"dispensados":{"DGC-2026-001":123}}' '{"dispensados":{"dgc-minusculo":"2026-10-19T12:00:00Z"}}'; do
+    limpar_estado
+    boletins '[{"id": "DGC-2026-001"}]'
+    printf '%s\n' "$disp" >"$WEB/atualizacao/boletins-adiados.json"
+    verificar --sem-prova; rc=$?
+    igual "dispensa invalida ($(printf '%s' "$disp" | head -c 50)): o boletim continua contando, sai com 1" "1" "$rc"
+done
+limpar_estado
+boletins '[{"id": "DGC-2026-001"}]'
+echo '{"dispensados":{"DGC-2026-001":"2026-10-19T12:00:00Z"}}' >"$WEB/atualizacao/boletins-adiados.json"
+verificar --sem-prova
+igual "dispensa valida: sai com 0" "0" "$?"
+
+echo "implantacao: a resposta e a mensagem inteira capturada, sem corte nem controle interno"
+limpar_estado
+{ printf '[resposta]\nPRONTO'; head -c 3000 /dev/zero | tr '\0' ' '; printf 'mas tenho uma ressalva\n'; } >"$STUB_ESTADO/card-ler"
+verificar --agente ana
+igual "PRONTO, espacos ate passar de 2 KB e uma ressalva depois: falha" "1" "$?"
+limpar_estado
+printf '[resposta]\nPRO\001NTO\n' >"$STUB_ESTADO/card-ler"
+verificar --agente ana
+igual "controle no meio (PRO<SOH>NTO) nao vira PRONTO: falha" "1" "$?"
+limpar_estado
+printf '[resposta]\nPRONTO\033[0m\n' >"$STUB_ESTADO/card-ler"
+verificar --agente ana
+igual "controle depois do PRONTO: falha" "1" "$?"
+limpar_estado
+{ printf '[resposta]\n'; head -c 3000 /dev/zero | tr '\0' ' '; printf 'PRONTO'; head -c 3000 /dev/zero | tr '\0' ' '; printf '\n'; } >"$STUB_ESTADO/card-ler"
+verificar --agente ana
+igual "PRONTO com espacos grandes so nas pontas: passa" "0" "$?"
 
 printf '\nimplantacao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]
