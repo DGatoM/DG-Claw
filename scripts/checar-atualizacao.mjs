@@ -19,7 +19,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { digital, itensDoChangelog } from './novidades-lib.mjs';
 
 // Raiz do sistema: "/" em produção. DGCLAW_RAIZ (só para teste) precisa ser caminho absoluto; um caminho
@@ -108,7 +107,7 @@ function limitaItens(textos) {
 
 /** Lê CHAVE=valor como texto. Nunca executa o arquivo. Se a chave se repete vale a última, como no `source`. */
 function lerEnv() {
-  const permitidas = new Set(['DGCLAW_AVISO_ATUALIZACAO', 'DGCLAW_COMMIT', 'DGCLAW_VERSAO', 'DGCLAW_AVISO_REPO', 'DGCLAW_AVISO_BRANCH', 'DGCLAW_REPO']);
+  const permitidas = new Set(['DGCLAW_AVISO_ATUALIZACAO', 'DGCLAW_COMMIT', 'DGCLAW_VERSAO', 'DGCLAW_AVISO_REPO', 'DGCLAW_AVISO_BRANCH', 'DGCLAW_BASE_OFICIAL', 'DGCLAW_PERSONALIZACOES_LOCAIS']);
   let bruto;
   try {
     bruto = fs.readFileSync(ARQ_ENV, 'utf8');
@@ -320,45 +319,16 @@ function rotulosDasVersoes(instalado, publicado) {
 
 // --- instalação com personalizações locais -----------------------------------------------------------
 
-const RX_PASTA_CLONE = /^\/[A-Za-z0-9._/-]{1,200}$/;
-
-/** git só de leitura no clone: argumentos fixos montados aqui, sem shell, sem pergunta de senha, com prazo. Devolve o
- *  texto de saída (até 4 KB) ou null se o comando falhou (ex.: `merge-base --is-ancestor` sai 1 quando não é ancestral). */
-function gitNoClone(pasta, args) {
-  try {
-    return execFileSync('git', ['-c', `safe.directory=${pasta}`, '-C', pasta, ...args], {
-      encoding: 'utf8', timeout: 15000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'ignore'],
-      env: { PATH: process.env.PATH || '/usr/bin:/bin', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
-    });
-  } catch {
-    return null;
-  }
-}
-
 /** Instalação que veio da branch de personalizações (docs/ATUALIZAR.md): o commit instalado só existe neste servidor, então o
- *  GitHub não o conhece. A base oficial dela (o ponto em comum com a main que o clone já baixou) existe no GitHub, e é ela
- *  que vale para comparar. Não baixa nada: só lê o que já está no clone. Devolve { commit, versao, locais } ou null. */
-function baseOficial(env, instalado, branch) {
-  const pasta = env.DGCLAW_REPO || (fs.existsSync(path.join(RAIZ, 'root/DG-Claw/.git')) ? path.join(RAIZ, 'root/DG-Claw') : '');
-  if (!pasta) return null;
-  if (!RX_PASTA_CLONE.test(pasta) || pasta.includes('..')) {
-    anota(`DGCLAW_REPO (${JSON.stringify(corta(limpa(pasta), 80))}) não é um caminho absoluto simples; não olhei o clone das personalizações.`);
-    return null;
-  }
-  const ramoPers = process.env.DGCLAW_RAMO_PERSONALIZACOES || 'personalizacoes';
-  if (!RX_BRANCH.test(ramoPers) || ramoPers.includes('..')) return null;
-  const atual = gitNoClone(pasta, ['symbolic-ref', '--short', '-q', 'HEAD']);
-  if (atual === null || atual.trim() !== ramoPers) return null;
-  if (gitNoClone(pasta, ['cat-file', '-e', `${instalado}^{commit}`]) === null) return null;
-  if (gitNoClone(pasta, ['merge-base', '--is-ancestor', instalado, `refs/heads/${ramoPers}`]) === null) return null;
-  const base = (gitNoClone(pasta, ['merge-base', instalado, `refs/remotes/origin/${branch}`]) || '').trim();
-  if (!RX_SHA.test(base)) {
-    anota(`o clone ${pasta} não tem a referência origin/${branch}; sem ela não sei qual é a base oficial das personalizações.`);
-    return null;
-  }
-  const locais = Number((gitNoClone(pasta, ['rev-list', '--count', `${base}..${instalado}`]) || '').trim());
-  const v = (gitNoClone(pasta, ['show', `${base}:VERSION`]) || '').trim();
-  return { commit: base, versao: RX_VERSAO_REMOTA.test(v) ? v : null, locais: Number.isInteger(locais) && locais >= 0 && locais < 1000000 ? locais : 0 };
+ *  GitHub não o conhece. Quem descobre a base oficial (o ponto em que a branch saiu da main) é o instalador, que lê o clone
+ *  como root e grava as duas linhas no dgclaw.env. Este script não roda git: só lê as linhas, valida o formato e usa.
+ *  Devolve { commit, versao, locais } ou null quando as linhas não existem ou não têm o formato esperado. */
+function baseOficial(env) {
+  const base = env.DGCLAW_BASE_OFICIAL || '';
+  if (!RX_SHA.test(base)) return null;
+  const n = env.DGCLAW_PERSONALIZACOES_LOCAIS || '0';
+  const locais = /^[0-9]{1,6}$/.test(n) ? Number(n) : 0;
+  return { commit: base, versao: null, locais };
 }
 
 // --- recado ao Admin ----------------------------------------------------------------------------
@@ -553,7 +523,7 @@ async function consulta(repo, branch, instalado, env) {
   let base = null;
   let pagina1 = await compare(repo, referencia.commit, branch, 1);
   if (pagina1.naoExiste) {
-    base = baseOficial(env, instalado.commit, branch);
+    base = baseOficial(env);
     if (base) {
       anota(`o commit instalado ${instalado.commit.slice(0, 7)} é de uma branch de personalizações (${base.locais} commit(s) locais); comparo a base oficial ${base.commit.slice(0, 7)}.`);
       referencia = { commit: base.commit, versao: base.versao };

@@ -35,22 +35,26 @@ commit que não existe no GitHub (404), de outra branch ou com histórico difere
 fica sem aviso, com o motivo registrado.
 
 **Instalação com personalizações.** Quem guarda ajustes próprios na branch `personalizacoes` (o clone em
-`/root/DG-Claw`, ou o caminho de `DGCLAW_REPO`) tem um commit instalado que o GitHub não conhece. Nesse caso,
-antes de desistir com `instalacao-fora-do-github`, o script olha o clone local, só lendo: confirma que ele está na
-branch `personalizacoes`, que o commit instalado faz parte dela e acha a base oficial, o ponto em que ela saiu
-da `main` (`git merge-base` com `origin/main`). A comparação com o GitHub passa a partir dessa base, que é um
-commit público, e o `estado.json` ganha dois campos:
+`/root/DG-Claw`, ou o caminho de `DGCLAW_REPO`) tem um commit instalado que o GitHub não conhece. Quem descobre
+a base oficial dessa instalação é o instalador, que já roda como root e já lê o clone para registrar o commit
+instalado. Quando o clone está na branch `personalizacoes` (o nome vem de `DGCLAW_RAMO_PERSONALIZACOES`), ele
+calcula o ponto em que ela saiu da `origin/main` (`git merge-base HEAD origin/main`) e quantos commits ela tem por
+cima, e grava duas linhas no `dgclaw.env`, sem tocar nas demais:
 
-| Campo | O que guarda |
+| Linha | O que guarda |
 | --- | --- |
-| `base_oficial` | `{ commit, versao }` da base oficial; `versao` é o `VERSION` daquele commit, ou `null` |
-| `personalizacoes_locais` | quantos commits a branch `personalizacoes` tem por cima da base (`0` quando não há) |
+| `DGCLAW_BASE_OFICIAL` | o commit (40 caracteres hexadecimais) em que a branch saiu da main |
+| `DGCLAW_PERSONALIZACOES_LOCAIS` | quantos commits a branch tem por cima da base |
+
+O verificador **não roda git**: só lê essas duas linhas, confere o formato e as usa quando o GitHub não conhece o
+commit instalado (404). Aí compara a partir da base, que é um commit público, e o `estado.json` ganha dois campos:
+`base_oficial` (`{ commit, versao }`, com `versao` sempre `null` por esse caminho) e `personalizacoes_locais`.
 
 O aviso e o recado ao Admin dizem quantas personalizações ficaram por cima, para lembrar que a atualização vai
-precisar juntá-las à versão nova. Sem a referência `origin/main` no clone (nunca houve `git fetch`), o script
-não adivinha a base: registra o motivo e fica sem aviso. Para ler o clone em `/root`, a unidade do aviso esconde
-`/root` e `/home` (`ProtectHome=tmpfs`) e mostra só a pasta do clone, em leitura (`BindReadOnlyPaths`).
-Chaves ssh e outras configurações do root continuam invisíveis para ela.
+precisar juntá-las à versão nova. Fora da branch de personalizações, ou sem `origin/main` no clone (nunca houve
+`git fetch`), as duas linhas que já existiam ficam vazias e o aviso registra o motivo `instalacao-fora-do-github`.
+Quem atualiza com `dgclaw atualizar` grava as duas linhas de novo, porque o instalador da versão nova roda no fim
+da atualização. A unidade do aviso continua com `ProtectHome=yes`: ela não enxerga o clone nem o resto de `/root`.
 
 ## O resumo do que mudou
 

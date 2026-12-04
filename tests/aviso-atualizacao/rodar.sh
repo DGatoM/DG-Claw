@@ -502,43 +502,25 @@ define "{compare: {status: 200, body: $(comparacao ahead 1 "$(sha 8)|Outra")}}"
 igual "sanidade: sem desligar, o recado sai" 1 "$(recados)"
 igual "primeira rodada saiu 0" 0 "$RC1"
 
-echo "personalizacoes: commit instalado so existe no servidor (branch personalizacoes), compara a base oficial"
-# Clone de verdade numa pasta temporaria: dois commits oficiais (o segundo e a ponta da origin/main) e dois commits locais por cima.
-clone_pers() {
-    CLONE="$TMP/clone-$RANDOM$RANDOM"
-    local g=(git -c user.name=t -c user.email=t@exemplo.com -C "$CLONE")
-    mkdir -p "$CLONE" && git -C "$CLONE" init -q -b main
-    printf '1.0.0\n' >"$CLONE/VERSION"; "${g[@]}" add VERSION; "${g[@]}" commit -q -m oficial-1
-    printf '1.0.1\n' >"$CLONE/VERSION"; "${g[@]}" commit -q -a -m oficial-2
-    BASE_OFICIAL="$("${g[@]}" rev-parse HEAD)"
-    "${g[@]}" update-ref refs/remotes/origin/main "$BASE_OFICIAL"
-    "${g[@]}" switch -q -c personalizacoes
-    printf 'a\n' >"$CLONE/minha-a.txt"; "${g[@]}" add minha-a.txt; "${g[@]}" commit -q -m pers-1
-    printf 'b\n' >"$CLONE/minha-b.txt"; "${g[@]}" add minha-b.txt; "${g[@]}" commit -q -m pers-2
-    TOPO="$("${g[@]}" rev-parse HEAD)"
-}
-clone_pers
-raiz_nova "DGCLAW_REPO=$CLONE"
-printf 'DGCLAW_DOMINIO=x.exemplo.org\nDGCLAW_VERSAO=1.0.1\nDGCLAW_COMMIT=%s\nDGCLAW_REPO=%s\n' "$TOPO" "$CLONE" >"$RAIZ/etc/dgclaw/dgclaw.env"
-jq -n --argjson cmp "$(comparacao ahead 1 "$NOVO|Mudanca oficial nova")" --arg topo "$TOPO" --arg base "$BASE_OFICIAL" \
+echo "personalizacoes: commit instalado so existe no servidor (branch personalizacoes), compara a base oficial gravada pelo instalador"
+# O verificador nao roda git: a base oficial e a contagem vem das linhas do dgclaw.env, que o instalador grava.
+TOPO="$(sha 7)"; BASE_OFICIAL="$(sha 6)"
+raiz_nova "DGCLAW_COMMIT=$TOPO" "DGCLAW_BASE_OFICIAL=$BASE_OFICIAL" "DGCLAW_PERSONALIZACOES_LOCAIS=2"
+jq -n --argjson cmp "$(comparacao ahead 1 "$NOVO|Mudanca oficial nova")" --arg base "$BASE_OFICIAL" \
     '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}, raw: {"VERSION": {body: "1.1.0\n"}}}' >"$CENARIO"
 roda
 igual "sai 0" 0 "$RC"
 igual "a faixa aparece: disponivel" true "$(campo .disponivel)"
 igual "sem motivo de desligado" null "$(campo .motivo)"
 igual "o instalado continua sendo o commit local" "$TOPO" "$(campo .instalado.commit)"
-igual "a base oficial e o merge-base com a main" "$BASE_OFICIAL" "$(campo .base_oficial.commit)"
-igual "a versao da base vem do VERSION dela" "1.0.1" "$(campo .base_oficial.versao)"
+igual "a base oficial e a das linhas do env" "$BASE_OFICIAL" "$(campo .base_oficial.commit)"
 igual "o estado conta as personalizacoes locais" 2 "$(campo .personalizacoes_locais)"
 igual "versao publicada" "1.1.0" "$(campo .publicado.versao)"
-tem "stdout fala da versao nova" "Há uma versão nova do DG Claw: 1.0.1 -> 1.1.0" "$OUT"
 tem "pediu o compare do commit local e depois o da base" "compare/$TOPO...main" "$(cat "$REQ")"
 tem "e o da base oficial" "compare/$BASE_OFICIAL...main" "$(cat "$REQ")"
 RECADO="$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
 tem "o recado cita as personalizacoes" "2 personalizações locais" "$RECADO"
 tem "anota no log" "branch de personalizações (2 commit(s) locais)" "$(cat "$LOG")"
-igual "o clone nao foi mexido (continua na branch das personalizacoes)" personalizacoes "$(git -C "$CLONE" symbolic-ref --short HEAD)"
-igual "o clone nao ganhou nenhuma referencia nem arquivo novo" "" "$(git -C "$CLONE" status --porcelain)"
 
 echo "personalizacoes: a base ja e a ponta da main, entao esta em dia (e registra as locais)"
 jq -n --argjson cmp "$(comparacao identical 0)" --arg base "$BASE_OFICIAL" \
@@ -550,30 +532,29 @@ igual "sem motivo" null "$(campo .motivo)"
 igual "registra as personalizacoes" 2 "$(campo .personalizacoes_locais)"
 tem "stdout diz em dia" "em dia" "$OUT"
 
-echo "personalizacoes: clone fora da branch das personalizacoes volta ao motivo de sempre"
-git -C "$CLONE" switch -q main
-jq -n --argjson cmp "$(comparacao ahead 1 "$NOVO|Mudanca")" --arg base "$BASE_OFICIAL" \
-    '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}}' >"$CENARIO"
-roda
-igual "sai 0" 0 "$RC"
-igual "motivo continua fora-do-github" instalacao-fora-do-github "$(campo .motivo)"
-igual "sem faixa" false "$(campo .disponivel)"
+echo "personalizacoes: linhas com formato errado sao ignoradas (o motivo de sempre)"
+for ruim in "DGCLAW_BASE_OFICIAL=nao-e-sha" "DGCLAW_BASE_OFICIAL=${BASE_OFICIAL:0:39}" "DGCLAW_BASE_OFICIAL=\$(id)"; do
+    raiz_nova "DGCLAW_COMMIT=$TOPO" "$ruim" "DGCLAW_PERSONALIZACOES_LOCAIS=2"
+    define '{compare: {status: 404, body: {message: "Not Found"}}}'
+    roda
+    igual "sai 0 com '$ruim'" 0 "$RC"
+    igual "motivo fora-do-github com '$ruim'" instalacao-fora-do-github "$(campo .motivo)"
+    igual "sem base oficial no estado com '$ruim'" null "$(campo .base_oficial)"
+done
 
-echo "personalizacoes: sem a referencia origin/main no clone, nao inventa base"
-git -C "$CLONE" switch -q personalizacoes
-git -C "$CLONE" update-ref -d refs/remotes/origin/main
-roda
-igual "sai 0" 0 "$RC"
-igual "motivo continua fora-do-github" instalacao-fora-do-github "$(campo .motivo)"
-tem "o log explica" "não tem a referência origin/main" "$(cat "$LOG")"
-
-echo "personalizacoes: DGCLAW_REPO com caminho estranho e recusado e a checagem segue"
-raiz_nova 'DGCLAW_REPO=/tmp/a b;rm'
+echo "personalizacoes: sem as linhas, o motivo de sempre; e a contagem invalida vira zero"
+raiz_nova "DGCLAW_COMMIT=$TOPO"
 define '{compare: {status: 404, body: {message: "Not Found"}}}'
 roda
-igual "sai 0" 0 "$RC"
-igual "motivo continua fora-do-github" instalacao-fora-do-github "$(campo .motivo)"
-tem "o log explica" "não é um caminho absoluto simples" "$(cat "$LOG")"
+igual "sem linhas: fora-do-github" instalacao-fora-do-github "$(campo .motivo)"
+raiz_nova "DGCLAW_COMMIT=$TOPO" "DGCLAW_BASE_OFICIAL=$BASE_OFICIAL" "DGCLAW_PERSONALIZACOES_LOCAIS=abc"
+jq -n --argjson cmp "$(comparacao identical 0)" --arg base "$BASE_OFICIAL" \
+    '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}}' >"$CENARIO"
+roda
+igual "contagem invalida vira 0" 0 "$(campo .personalizacoes_locais)"
+
+echo "o verificador nao roda git nem le o clone"
+nao_tem "o script nao importa child_process" "child_process" "$(cat "$AQUI/../../scripts/checar-atualizacao.mjs")"
 
 printf '\naviso-atualizacao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]
