@@ -135,9 +135,11 @@ envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro E
 trocado, o runner para de escrever e retém o pedido.
 
 Colagem de muitas linhas: a caixa do Claude cresce com as linhas do texto, e passando da altura da tela a borda de cima e o marcador saem
-dela (o Codex mostra só uma janela do fim, a partir do marcador, sem rodapé). Antes de cada pedaço e do primeiro Enter, a tela vale também
-quando mostra o texto já escrito (inteiro, ou o fim dele ocupando a tela, por prova positiva em `caixaMostraNossoTexto`). O texto continua
-chegando cru, sem bracketed paste, porque o Claude embrulharia a colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
+dela (o Codex mostra só uma janela do fim, sem rodapé), e o Claude ainda colapsa a colagem em `[Pasted text #1 +N lines]`. Por isso, enquanto
+um texto cuja caixa passa de 10 linhas é colado, o PTY e o emulador ficam mais altos (1,8 vez as linhas do texto, mais 20, até 1000) e voltam a
+40 linhas em qualquer saída do envio; o leitor de caixa de sempre reconhece a caixa inteira a cada pedaço. Acima do teto a caixa pode
+continuar sem ser reconhecida e o envio fica retido. O texto continua chegando cru, sem bracketed paste, porque o Claude embrulharia a
+colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
 
 Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
 terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de

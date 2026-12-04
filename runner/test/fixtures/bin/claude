@@ -163,11 +163,19 @@ const caixaAlta = process.env.FAKE_CAIXA_ALTA === "1";
 function desenharCaixa() {
   if (caixaAlta) {
     const borda = "\u2500".repeat(120);
-    process.stdout.write("\u001b[2J\u001b[H" + borda + "\r\n\u276f " + linha.split("\n").join("\r\n  ") + "\r\n" + borda + "\r\n  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)");
+    const linhasDaTela = [borda, ...("\u276f " + linha.split("\n").join("\n  ")).split("\n"), borda, "  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)"];
+    // Mais linhas que a tela: o topo (borda e marcador) sai dela, como no Claude de verdade.
+    const altura = process.stdout.rows || 40;
+    process.stdout.write("\u001b[2J\u001b[H" + linhasDaTela.slice(-altura).join("\r\n"));
     return;
   }
   process.stdout.write("\u001b[2J\u001b[H\u276f " + linha + "\r\n? for shortcuts\r\n");
 }
+// O TUI redesenha ao receber o novo tamanho do terminal, e o teste confere por este registro que o terminal ficou alto na colagem e voltou.
+if (caixaAlta) process.stdout.on("resize", () => {
+  registrar({ modo: "tamanho", linhas: process.stdout.rows });
+  desenharCaixa();
+});
 // FAKE_DIALOGO_APOS_ENTER=1: depois do primeiro Enter abre um diálogo de permissão por cima, sem apagar a caixa.
 let dialogoAposEnter = process.env.FAKE_DIALOGO_APOS_ENTER === "1";
 let dialogoAbertoAposEnter = false;

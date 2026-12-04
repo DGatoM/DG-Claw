@@ -9,7 +9,7 @@ import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx } from "./configuracao.js";
-import { RESUME_MORREU_CEDO_MS } from "./constantes.js";
+import { COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
@@ -325,8 +325,8 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   try {
     esteProc = pty.spawn(binario, args, {
       name: "xterm-256color",
-      cols: 120,
-      rows: 40,
+      cols: COLUNAS_DO_TERMINAL,
+      rows: LINHAS_DO_TERMINAL,
       cwd,
       env: ctx.env,
     });
@@ -350,7 +350,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.bufferBytes = 0;
   // Um emulador por spawn, do mesmo tamanho do PTY: a tela do terminal novo começa limpa, e o anterior é descartado.
   s.emulador?.dispose();
-  s.emulador = new Terminal({ cols: 120, rows: 40, scrollback: 200, allowProposedApi: true });
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: LINHAS_DO_TERMINAL, scrollback: 200, allowProposedApi: true });
   s.emuladorNaoConfiavel = null;
   s.emuladorPendente = 0;
   s.ptyPausadoPeloEmulador = false;

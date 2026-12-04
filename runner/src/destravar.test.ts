@@ -79,6 +79,7 @@ async function subirComCaixaAlta(extra: Record<string, string> = {}): Promise<vo
     for (const k of Object.keys(extra)) delete process.env[k];
   }
   await esperarAte(() => s.estado.status === "idle", 8_000, "o SessionStart virar idle");
+  await esperarSemEnvio();
 }
 
 /** Espera o envio do teste anterior acabar de vez (a fila e a vigia de recibo), para o destravar não pegar um envio em curso. */
@@ -96,6 +97,12 @@ test("colagem de 2425 caracteres em muitas linhas (caixa mais alta que a tela): 
   assert.equal(promptsDe(texto), 1, "entregue uma vez só");
   assert.equal(s.retidos.length, 0);
   assert.equal(s.digitacaoSuspensaEm, null);
+  // O terminal ficou alto o bastante para a caixa inteira (linhas do texto + folga) e voltou a 40 linhas.
+  const tamanhos = claudes().filter((l) => l.modo === "tamanho").map((l) => l.linhas as number);
+  assert.equal(tamanhos.length, 2, JSON.stringify(tamanhos));
+  assert.ok(tamanhos[0] >= Math.ceil(texto.split("\n").length * 1.8), `o terminal alto tinha só ${tamanhos[0]} linhas`);
+  assert.equal(tamanhos[1], 40);
+  assert.equal(s.emulador?.rows, 40);
 });
 
 test("o pedido retido por tela que mudou no meio da colagem é marcado como não enviado e aparece em retidosLista", async () => {
