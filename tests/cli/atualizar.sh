@@ -69,7 +69,7 @@ igual "dois agentes criados" "2" "$(jq '[.agentes[] | select(.tipo=="agente")] |
 
 # --- dados do aluno -----------------------------------------------------------------------------
 printf 'GROQ_API_KEY=gsk_chave_da_marta\nELEVENLABS_API_KEY=el_chave\nQUALQUER_COISA=1\n' >>"$ETC/web.env"
-printf 'LINHA_DA_MARTA=oi\n' >>"$ETC/dgclaw.env"
+printf 'LINHA_DA_MARTA=oi\nDGCLAW_BASE_OFICIAL=%s\nDGCLAW_PERSONALIZACOES_LOCAIS=3\n' "$(printf 'b%.0s' $(seq 1 40))" >>"$ETC/dgclaw.env"
 for s in ana beto; do
     casa="$LIB/agentes/$s"; h="$casa/home"
     printf '# Memoria de %s\nA Marta prefere cafe sem acucar.\n' "$s" >"$h/MEMORY.md"
@@ -184,6 +184,8 @@ fotografar >"$TMP/depois.txt"
 igual "TODOS os arquivos do aluno intactos (memoria, conversas, cofre, uploads, identidade, rotina, Admin)" "" "$(diff "$TMP/antes.txt" "$TMP/depois.txt")"
 afirma "linhas do aluno no web.env e no dgclaw.env sobreviveram" linhas_do_aluno_ok
 afirma "o dgclaw.env passou a anotar o commit novo" grep -qx "DGCLAW_COMMIT=$COMMIT_V2" "$ETC/dgclaw.env"
+afirma "o clone fora da branch de personalizacoes zera a base oficial, e isso nao conta como linha perdida" grep -qx 'DGCLAW_BASE_OFICIAL=' "$ETC/dgclaw.env"
+afirma "e zera a contagem das personalizacoes" grep -qx 'DGCLAW_PERSONALIZACOES_LOCAIS=0' "$ETC/dgclaw.env"
 afirma "agentes.json: os dois agentes iguais aos de antes" bash -c "[ \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$ETC/agentes.json')\" = \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$TMP/agentes-antes.json')\" ]"
 afirma "agentes.json: o Admin continua registrado" jq -e '[.agentes[] | select(.slug=="admin")] | length == 1' "$ETC/agentes.json"
 igual "CLAUDE.md personalizado do Admin nao foi trocado" "personalizado" "$(grep -q 'Dona Marta' "$ADMIN/CLAUDE.md" && echo personalizado)"

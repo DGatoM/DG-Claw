@@ -118,8 +118,8 @@ $(printf '%s\n' "$sujo" | head -n 15 | sed 's/^/     /')" \
 
 # --- 6. conferencia -----------------------------------------------------------------------
 
-# Chaves do dgclaw.env que a atualizacao troca de proposito.
-_chave_que_muda() { case "$1" in DGCLAW_VERSAO|DGCLAW_COMMIT) return 0 ;; esac; return 1; }
+# Chaves do dgclaw.env que a atualizacao troca de proposito (o instalador novo regrava o commit e a base oficial das personalizacoes).
+_chave_que_muda() { case "$1" in DGCLAW_VERSAO|DGCLAW_COMMIT|DGCLAW_BASE_OFICIAL|DGCLAW_PERSONALIZACOES_LOCAIS) return 0 ;; esac; return 1; }
 
 # _linhas_sobreviveram <arquivo antigo> <arquivo atual> <rotulo>: toda linha do antigo (menos as
 # chaves que mudam de proposito) tem que estar no atual, igual.
