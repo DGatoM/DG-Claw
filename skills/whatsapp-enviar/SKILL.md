@@ -30,7 +30,10 @@ em `/opt/dgclaw/app/docs/CANAL-WHATSAPP.md`.
 `whatsapp_send_file` (arquivo), como descrito na skill `canais`. As travas já estão nelas.
 
 **Pela Z-API:** as chaves `ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_CLIENT_TOKEN` ficam no cofre (peça ao dono
-com o bloco `dgcofre`; nunca peça a chave no chat). Depois:
+com o bloco `dgcofre`; nunca peça a chave no chat). Contas novas da Z-API caem na Z-API Omni: nela o Client-Token
+não existe e no lugar entra a Chave de API do workspace. Nesse caso o cofre guarda `ZAPI_PROVEDOR` (com o valor
+`omni`), `ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_OMNI_SECRET`, sem `ZAPI_CLIENT_TOKEN`. Sem `ZAPI_PROVEDOR`, vale a
+Z-API clássica. O comando de envio é o mesmo nos dois casos. Depois:
 
 ```bash
 node /opt/dgclaw/app/canais/whatsapp/enviar-zapi.mjs enviar --para "+5511999999999" --texto "Oi, Ana, ..."
