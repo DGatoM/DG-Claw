@@ -80,34 +80,55 @@ dois logins entregues e o primeiro acesso limpo.
 
 **Passo a passo**
 
-1. **Instale sempre a versão mais nova da `main`, numa pasta nova.** O clone é feito na hora, no servidor do cliente,
-   sempre numa pasta que ainda não existe. Nunca reaproveite um clone existente com `git pull` (nem um clone antigo
-   guardado na máquina da equipe): ele pode estar em outra branch ou ter um `install.sh` alterado, e o instalador roda
-   como root. Antes do `sudo`, confira que o commit baixado é o mesmo da `main` oficial; se for diferente, pare. O
-   procedimento completo está no [INSTALL.md](../INSTALL.md):
+1. **Instale sempre a versão mais nova da `main`, num clone novo em `/root/DG-Claw`.** O clone é feito na hora, no
+   servidor do cliente. Nunca reaproveite um clone existente com `git pull` (nem um clone antigo guardado na máquina da
+   equipe): ele pode estar em outra branch ou ter um `install.sh` alterado, e o instalador roda como root. Esse clone
+   em `/root/DG-Claw` fica no servidor e é o que as atualizações usam depois. Passe antes para uma sessão
+   administrativa (`sudo -i`), porque o usuário nominal do TI normalmente não escreve em `/root`. O procedimento
+   completo está no [INSTALL.md](../INSTALL.md):
+
+   ```bash
+   sudo -i
+   ```
 
    ```bash
    (
    set -e
-   pasta=$(mktemp -d /root/dgclaw-instalacao.XXXXXX)
-   git clone https://github.com/DGatoM/DG-Claw "$pasta/DG-Claw"
-   cd "$pasta/DG-Claw"
+   [ ! -e /root/DG-Claw ] || { echo "/root/DG-Claw já existe. Pare e veja com a equipe."; exit 1; }
+   read -r -p "Usuário do painel: " usuario
+   [[ "$usuario" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "usuário inválido"; exit 1; }
+   read -r -p "Domínio do painel: " dominio
+   [[ "$dominio" =~ ^[a-z0-9.-]+$ ]] || { echo "domínio inválido"; exit 1; }
+   git clone https://github.com/DGatoM/DG-Claw /root/DG-Claw
+   cd /root/DG-Claw
    oficial=$(git ls-remote https://github.com/DGatoM/DG-Claw refs/heads/main | cut -f1)
    [ "$(git rev-parse HEAD)" = "$oficial" ] || { echo "O commit baixado não é o da main oficial. Pare."; exit 1; }
-   sudo ./install.sh --usuario <usuario-do-painel> --dominio <painel.exemplo.com.br> --com-imagem
+   ./install.sh --usuario "$usuario" --dominio "$dominio" --com-imagem
    )
    ```
 
-   O `set -e` (dentro dos parênteses, para não fechar a sua sessão) faz o bloco parar no primeiro erro, e a pasta
-   criada com `mktemp -d` nunca é uma pasta que já existia.
-   Acrescente `--atras-de-tunel` se o servidor está sem IP público (ver a etapa 1). Antes do comando real, o
-   `--ensaio` mostra o que seria feito.
+   Os valores são lidos como dados e validados, nunca colados no comando. O `set -e` (dentro dos parênteses, para não
+   fechar a sua sessão) faz o bloco parar no primeiro erro, e a pasta que já existe interrompe tudo antes de
+   qualquer clone. Acrescente `--atras-de-tunel` ao `install.sh` se o servidor está sem IP público (ver a etapa 1).
+   Antes do comando real, o `--ensaio` mostra o que seria feito.
 2. **Crie o agente principal** pelo Admin: no card do Admin, **Quero criar meu primeiro agente**. O contrato do
    fluxo está em [PRIMEIRO-AGENTE.md](../web/docs/PRIMEIRO-AGENTE.md).
 3. **Faça o login da IA do agente na própria entrega.** Painel do agente, aba Status, **Entrar com a assinatura**.
    Agente sem login aparece com erro para o cliente.
 4. **Prepare os dois logins do cliente:**
-   - **O colaborador**, que cai só no agente dele: `sudo dgclaw colaborador criar <agente> <email> --nome "Nome"`.
+   - **O colaborador**, que cai só no agente dele. Leia os valores como dados, sem colar texto da ficha no comando:
+
+     ```bash
+     (
+     read -r -p "Agente (nome curto): " agente
+     [[ "$agente" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || { echo "nome curto inválido"; exit 1; }
+     read -r -p "E-mail de login: " email
+     [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "e-mail inválido"; exit 1; }
+     read -r -p "Nome da pessoa: " nome
+     sudo dgclaw colaborador criar "$agente" "$email" --nome "$nome"
+     )
+     ```
+
      O comando imprime o texto do convite, com o link, o login e uma senha temporária que vale 7 dias. Veja
      [COLABORADORES.md](../web/docs/COLABORADORES.md).
    - **O do dono**, que abre o painel inteiro, Admin incluído: é o usuário criado na instalação, com a senha
@@ -142,11 +163,14 @@ dois logins entregues e o primeiro acesso limpo.
 
 **Pronto quando**
 
-- [ ] O smoke de entrega sai com código 0 e nenhum `AVISO` ficou sem resposta.
+- [ ] O smoke de entrega sai com código 0, nenhum `AVISO` ficou sem resposta e cada `INCONCLUSIVO` foi conferido à
+      mão antes de marcar a entrega (código 0 também acontece com `INCONCLUSIVO`).
 - [ ] O primeiro acesso não mostra faixa de atualização nem alerta vermelho.
 - [ ] O agente principal responde e o login da IA está feito.
 - [ ] O colaborador entrou com o login dele e caiu só no agente dele.
-- [ ] A chave de diagnóstico existe e está guardada com a equipe, fora do repositório.
+- [ ] Vale um dos dois: a chave de diagnóstico foi identificada e autorizada pelo dono e está guardada com a equipe,
+      fora do repositório; ou `sudo dgclaw chave-api listar` confirma que não há chave ativa da equipe (o dono consulta
+      o diagnóstico pela própria sessão).
 
 **Armadilhas**
 
@@ -242,6 +266,7 @@ cada um responde.
    (
    read -r -p "Nome curto (slug): " slug
    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || { echo "slug inválido"; exit 1; }
+   if sudo dgclaw agente listar | grep -qwF -- "$slug"; then echo "o agente $slug já existe. Pare."; exit 1; fi
    read -r -p "Nome: " nome
    read -r -p "O que o agente faz (papel): " papel
    read -r -p "Como o agente chama a pessoa: " dono
@@ -249,12 +274,29 @@ cada um responde.
    )
    ```
 
+   O `dgclaw agente criar` reaproveita a casa e o container de um nome curto que já existe, e dois colaboradores no
+   mesmo agente enxergam a mesma conversa, memória e arquivos. Por isso o bloco confere, em `dgclaw agente listar`, que o
+   nome curto não existe e para se existir (se parou por engano, leia a lista). Reaproveite um nome curto só ao
+   **retomar a implantação da mesma pessoa**.
+
    Os parênteses fazem o `exit` de um nome curto inválido parar só o bloco, sem fechar a sua sessão.
 
    Use `--provedor codex` para quem tem o plano ChatGPT. O agente criado também pode ser pedido ao Admin pelo painel.
    O comando `dgclaw pessoa criar`, que faz agente, login, motor e prova de resposta num passo só, chega na fase 3
    (ver [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)).
-3. **Crie o login da pessoa** (colaborador) para o agente dela: `sudo dgclaw colaborador criar <agente> <email>`.
+3. **Crie o login da pessoa** (colaborador) para o agente dela, lendo os valores como dados:
+
+   ```bash
+   (
+   read -r -p "Agente (nome curto): " agente
+   [[ "$agente" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || { echo "nome curto inválido"; exit 1; }
+   read -r -p "E-mail de login: " email
+   [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo "e-mail inválido"; exit 1; }
+   read -r -p "Nome da pessoa: " nome
+   sudo dgclaw colaborador criar "$agente" "$email" --nome "$nome"
+   )
+   ```
+
    Cada colaborador acessa um agente só.
 4. **Faça o login da IA** de cada agente na conta de quem usa. Um agente logado na conta de outra pessoa lê os
    dados dessa outra pessoa e pode ferir os termos da assinatura
@@ -302,15 +344,27 @@ cada um responde.
 1. O TI do cliente (ou a pessoa responsável) cria o agente da pessoa nova, como na etapa 4.
 2. Ele consulta a matriz e pede à equipe só as integrações que a função pede.
 3. A equipe conecta, o TI confere com um teste, e a matriz é atualizada.
-4. Quando a pessoa sai, o TI faz tudo isto:
-   - revoga o login dela: `sudo dgclaw colaborador revogar <id-ou-email>`;
-   - revoga nos sistemas de origem as chaves do agente dela;
-   - **tira o número dela do agente.** No WhatsApp, dentro do agente, `dgclaw-agente canal whatsapp remover <numero>`
-     (o número no formato `+5511987654321`; o comando recusa e avisa se ele não estiver na lista). No Telegram, o
-     `dgclaw-agente` não tem comando para tirar um chat só: se a pessoa estava pareada, rode
-     `dgclaw-agente canal telegram desligar` e refaça o `parear` apenas com quem continua autorizado;
-   - confere que a mensagem pelo canal antigo é **recusada**: pelo número da pessoa que saiu, mande um "oi" ao agente
-     e confirme que ele não responde.
+4. Quando a pessoa sai, o TI faz tudo isto, nesta ordem:
+   - **suspende as rotinas do agente dela** (aba Rotinas do painel do agente, pausando cada uma) enquanto cuida do
+     resto. Não pare o agente: os comandos de canal abaixo rodam dentro dele e precisam dele de pé;
+   - revoga o login dela: `sudo dgclaw colaborador revogar <id-ou-email>` (ele não desconecta a conta de IA);
+   - **desconecta ou troca a conta de IA** da pessoa: no painel do agente, **Conectar conta**, entre com a conta que
+     fica (a do dono ou a da próxima pessoa), para a rotina não seguir usando a assinatura pessoal de quem saiu;
+   - **encerra as sessões pessoais da Tela** (Gmail e outros logins): na Tela do agente, saia de cada conta (o perfil
+     fica em `~/.tela-chrome`, ver [TELA-DO-AGENTE.md](TELA-DO-AGENTE.md)) e revogue o acesso do agente nas contas
+     pessoais, no próprio provedor;
+   - revoga nos sistemas de origem as chaves do agente dela. **Exceção:** quando a chave pertence a um aplicativo que
+     outras integrações usam (como a da Omie), não a apague nem a redefina sozinho: levante quem usa a mesma chave,
+     combine a janela, redefina e atualize todos;
+   - **tira o número dela dos canais.** No WhatsApp, dentro do agente, `dgclaw-agente canal whatsapp remover <numero>`
+     (o número no formato `+5511987654321`; o comando mostra a lista que ficou, e recusa se o número não estava nela).
+     No Telegram, `dgclaw-agente canal telegram parear --confirmar <chat_id>` com o ID de quem **continua** autorizado
+     (ele substitui a lista inteira; o `parear` sozinho só mostra os candidatos);
+   - **confere a recusa:** no WhatsApp, a lista mostrada pelo `remover` não tem mais o número, e o registro da ponte
+     (`~/.dgclaw/logs/whatsapp.log`, dentro do agente) mostra `recusado <numero>` quando a pessoa manda um "oi" (silêncio
+     sozinho não prova, porque a ponte fora do ar também fica muda). No Telegram, confira que o ID autorizado é só o
+     de quem fica, religue o canal (`dgclaw-agente canal telegram ligar`) e teste com a conta permitida;
+   - só então **reativa as rotinas** que continuam valendo, já com a conta de IA e os canais certos.
 
 A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada integração, chega na fase 3 (ver
 [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)). Até lá a matriz fica numa planilha da equipe.
@@ -387,8 +441,8 @@ A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada 
 3. **O relatório noturno de uso**, sem dados pessoais, chega na fase 4 (`dgclaw relatorio-noturno`, ver
    [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)). Ele manda só números por agente: quantas mensagens, quantos erros,
    quantas promessas sem entrega. Nenhum trecho de conversa sai do servidor.
-4. Enquanto o relatório não existe, consulte o diagnóstico remoto com a chave da etapa 2:
-   `GET /api/v1/diagnostico`.
+4. Enquanto o relatório não existe, consulte o diagnóstico remoto com a chave da etapa 2, **se o dono autorizou essa
+   chave**: `GET /api/v1/diagnostico`. Sem a chave, o dono consulta o diagnóstico pela própria sessão.
 
 **Pronto quando**
 

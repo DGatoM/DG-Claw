@@ -14,7 +14,7 @@ Deixa o agente consultar os dados do sistema do cliente direto no banco (vendas,
 
 Este guia é para o **TI do cliente**, que cria o usuário no banco.
 
-- [ ] Um **usuário só de leitura**, criado só para o agente (por exemplo `dgclaw_leitura`), com permissão apenas de
+- [ ] Um **usuário só de leitura**, criado só para o agente (**um papel exclusivo por agente**, por exemplo `dgclaw_<agente>_leitura`, nunca um papel compartilhado), com permissão apenas de
       consulta nas tabelas necessárias.
 - [ ] **Nunca o usuário dono do banco**, nem o usuário que o sistema da empresa usa. Por quê: o dono pode apagar e
       alterar tudo. Um erro do agente, ou um texto malicioso que o convença, viraria perda de dados. Com o usuário só
@@ -30,31 +30,45 @@ Este guia é para o **TI do cliente**, que cria o usuário no banco.
 
 ## Caminho A: você faz sozinho
 
-1. O TI cria o usuário só de leitura, por exemplo em PostgreSQL, **sem escrever a senha no comando** (senha dentro do
-   SQL fica no histórico do cliente e no log do servidor). Troque `<banco>`, `<tabela_1>`, `<tabela_2>` e `<view_1>`
-   pelo que o dono aprovou, e dê leitura **nominal**, tabela por tabela ou view por view:
+1. O TI cria o papel só de leitura, por exemplo em PostgreSQL, **sem escrever a senha no comando** (senha dentro do
+   SQL fica no histórico do cliente e no log do servidor). Use um nome exclusivo do agente, que ainda não exista. Entre
+   como administrador do banco com `psql -v ON_ERROR_STOP=1 ...` e **confirme o banco de destino** antes de criar:
 
    ```sql
-   CREATE USER dgclaw_leitura;
-   GRANT CONNECT ON DATABASE <banco> TO dgclaw_leitura;
-   GRANT USAGE ON SCHEMA public TO dgclaw_leitura;
-   GRANT SELECT ON public.<tabela_1>, public.<tabela_2>, public.<view_1> TO dgclaw_leitura;
+   SELECT current_database();
    ```
 
-   Depois, ainda no `psql`, defina a senha pelo prompt (ela não vai para o histórico nem para o log):
+   Troque `<agente>`, `<tabela_1>`, `<tabela_2>` e `<view_1>` pelo que o dono aprovou e dê leitura **nominal**, tabela
+   por tabela ou view por view, tudo numa transação:
+
+   ```sql
+   BEGIN;
+   CREATE ROLE dgclaw_<agente>_leitura LOGIN;
+   GRANT CONNECT ON DATABASE <banco> TO dgclaw_<agente>_leitura;
+   GRANT USAGE ON SCHEMA public TO dgclaw_<agente>_leitura;
+   GRANT SELECT ON public.<tabela_1>, public.<tabela_2>, public.<view_1> TO dgclaw_<agente>_leitura;
+   COMMIT;
+   ```
+
+   Se qualquer comando der erro (por exemplo, o papel já existe), a transação aborta e o `COMMIT` desfaz tudo: **pare e
+   não defina a senha**. Só depois da criação confirmada, ainda no `psql`, defina a senha pelo prompt (ela não vai para o
+   histórico nem para o log):
 
    ```text
-   \password dgclaw_leitura
+   \password dgclaw_<agente>_leitura
    ```
 
    **Nunca** use `GRANT SELECT ON ALL TABLES IN SCHEMA`: ele libera também as tabelas que o agente não precisa (folha de
    pagamento, cadastros pessoais) e as que forem criadas depois. Este guia cobre PostgreSQL. Em outro banco o comando
-   muda, mas o princípio é o mesmo: leitura nominal e senha definida sem aparecer no histórico.
+   muda, mas o princípio é o mesmo: papel exclusivo, leitura nominal e senha definida sem aparecer no histórico.
 2. O TI libera o IP do servidor do DG Claw.
 3. Guarde no cofre, uma por vez, pela caixa:
 
 Na conversa com o seu agente no DG Claw, peça: "preciso guardar a credencial do banco de dados no cofre". O agente mostra uma
-caixa de cofre. Cole o valor **dentro da caixa** e toque em **Salvar no cofre**. Nomes das chaves: `BANCO_URL` (o endereço do banco **sem** usuário e senha, por exemplo `postgres://servidor.exemplo.com.br:5432/nome_do_banco`), `BANCO_USER` (o usuário de leitura) e `BANCO_PASSWORD` (a senha).
+caixa de cofre. Cole o valor **dentro da caixa** e toque em **Salvar no cofre**. Nomes das chaves: `BANCO_URL` (o endereço do banco **sem** usuário e senha, por exemplo `postgres://servidor.exemplo.com.br:5432/nome_do_banco?sslmode=verify-full` num banco remoto), `BANCO_USER` (o usuário de leitura) e `BANCO_PASSWORD` (a senha).
+O `verify-full` exige que a CA que assinou o certificado do banco seja confiável **para o agente**. Não confirmei o
+caminho exato do certificado dentro do container: a equipe confere a conexão de dentro do agente e, se a CA da
+empresa não for uma autoridade pública, combina onde instalá-la.
 Salvar reinicia o agente para a chave valer, e a conversa continua de onde parou. **Nunca cole a chave como mensagem
 no chat**: se isso acontecer, revogue-a no sistema de origem, gere outra e guarde pela caixa.
 
@@ -107,19 +121,41 @@ troque a senha.
 
 - Peça ao agente uma consulta simples: "quantos registros tem na tabela de clientes?" e compare com o que o TI
   consegue ver.
-- Confira os privilégios **sem escrever nada** no banco do cliente, conectado como administrador do banco. O usuário
-  precisa ter `SELECT` numa tabela autorizada e **não** ter nas de fora do escopo nem qualquer escrita:
+- Confira os privilégios **sem escrever nada** no banco do cliente, conectado como administrador do banco. Liste o que o
+  papel consegue **ler em todas as tabelas e views** fora dos schemas do sistema e compare com a lista aprovada. O
+  `has_table_privilege` considera também o que foi concedido a `PUBLIC`, que uma consulta a `role_table_grants` por
+  `grantee` deixaria de fora:
 
   ```sql
-  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_autorizada>', 'SELECT');   -- esperado: t
-  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_fora_do_escopo>', 'SELECT'); -- esperado: f
-  SELECT has_table_privilege('dgclaw_leitura', 'public.<tabela_autorizada>', 'INSERT, UPDATE, DELETE'); -- esperado: f
-  SELECT table_schema, table_name, privilege_type
-    FROM information_schema.role_table_grants WHERE grantee = 'dgclaw_leitura';  -- só SELECT, só nas tabelas aprovadas
+  SELECT n.nspname, c.relname
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r','v','m','p','f')
+     AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+     AND has_table_privilege('dgclaw_<agente>_leitura', c.oid, 'SELECT')
+   ORDER BY 1, 2;   -- esperado: só as tabelas e views aprovadas
   ```
 
-  Se algum resultado vier diferente, o usuário tem permissão demais: corrija antes de seguir. O teste de inserir uma
-  linha só se faz numa **base descartável**, nunca na base real do cliente, porque uma gravação que passe pode disparar
-  automações.
+  Depois confirme que o papel **não escreve** em nenhuma (o resultado esperado é vazio):
+
+  ```sql
+  SELECT n.nspname, c.relname
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r','p','f')
+     AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+     AND has_table_privilege('dgclaw_<agente>_leitura', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE');
+  ```
+
+  Confira por fim as funções `SECURITY DEFINER` que o papel pode executar, porque uma delas pode gravar dados com
+  os direitos do dono (esperado: nenhuma, ou só as aprovadas):
+
+  ```sql
+  SELECT n.nspname, p.proname
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog','information_schema')
+     AND has_function_privilege('dgclaw_<agente>_leitura', p.oid, 'EXECUTE');
+  ```
+
+  Se algum resultado vier diferente do esperado, o papel tem permissão demais: corrija antes de seguir. O teste de
+  inserir uma linha só se faz numa **base descartável**, nunca na base real do cliente.
 
 Voltar ao [índice dos guias](README.md). Roteiro completo: [IMPLANTACAO.md](../../IMPLANTACAO.md).
