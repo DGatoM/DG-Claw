@@ -1,0 +1,65 @@
+/* equipe.css: a tela /equipe (classes eq-). Celular primeiro: 390 px sem rolagem horizontal, alvos de toque de pelo
+   menos 36 px, campos com fonte de 16 px, texto longo quebra. No desktop a lista é uma tabela; no celular cada linha vira um cartão. */
+body.eq{--eq-txt:#0f1c14;--eq-fraco:#5f7566;--eq-linha:#dfe7e1;--eq-acento:var(--cor-acento);--eq-fundo:#f3f6f3;--eq-verm:#b3261e;
+  margin:0;background:var(--eq-fundo);color:var(--eq-txt);overflow:auto;height:auto;
+  font:15.5px/1.46 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+body.eq *{box-sizing:border-box}
+.eq-main{max-width:1100px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+.eq-sec{background:#fff;border:1px solid var(--eq-linha);border-radius:14px;padding:14px;min-width:0}
+.eq-sec[hidden]{display:none}
+.eq-sec h2{font-size:16.5px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.eq-sec h2>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.eq-ajuda{width:36px;height:36px;border-radius:50%;border:1px solid var(--eq-linha);background:#f2f6f2;color:#38523f;font-weight:700;cursor:pointer;flex:0 0 auto}
+.eq-fraco{color:var(--eq-fraco);font-size:14px;margin:0 0 10px;overflow-wrap:anywhere}
+.eq-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.eq-btn{font:inherit;font-size:15px;font-weight:600;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--eq-linha);background:#f2f6f2;color:#38523f;cursor:pointer}
+.eq-btn.eq-pri{background:var(--botao-fundo);border-color:var(--botao-fundo);color:var(--botao-texto)}
+.eq-btn.eq-perigo{background:#fff;border-color:#e6a5a0;color:var(--eq-verm)}
+.eq-btn.eq-perigo.eq-confirma{background:var(--eq-verm);border-color:var(--eq-verm);color:#fff}
+.eq-btn.eq-peq{min-height:36px;padding:0 12px;font-size:14px}
+.eq-btn:disabled{opacity:.5;cursor:default}
+.eq-msg{margin:0;padding:8px 12px;border-radius:10px;font-size:14px;overflow-wrap:anywhere}
+.eq-msg.erro{background:#fdecea;border:1px solid #e6a5a0;color:#8c1d18}
+.eq-msg.ok{background:#eaf6ee;border:1px solid #b9dcc6;color:#1f6a3d}
+.eq-msg[hidden]{display:none}
+.eq-aviso{margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fff7e0;border:1px solid #e3c27a;color:#6b4a00;font-size:14px;overflow-wrap:anywhere}
+.eq-campo{display:flex;flex-direction:column;gap:4px;font-size:13.5px;font-weight:600;color:#38523f;margin:0 0 10px;min-width:0}
+.eq-campo input,.eq-campo select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border:1px solid var(--eq-linha);border-radius:12px;background:#f4f8f4;color:var(--eq-txt);width:100%;max-width:100%}
+.eq-campo input:focus,.eq-campo select:focus{outline:none;border-color:var(--eq-acento);background:#fff}
+.eq-dica{font-weight:400;font-size:13px;color:var(--eq-fraco)}
+.eq-marcas{display:flex;flex-wrap:wrap;gap:6px 12px;margin:0 0 10px;padding:0;border:0;min-width:0}
+.eq-marcas legend{font-size:13.5px;font-weight:600;color:#38523f;padding:0;margin-bottom:4px}
+.eq-marca{display:inline-flex;align-items:center;gap:6px;min-height:36px;font-size:14.5px}
+.eq-marca input{width:20px;height:20px}
+/* Lista: tabela no desktop, cartões no celular */
+.eq-tab{width:100%;border-collapse:collapse}
+.eq-tab th{text-align:left;font-size:12.5px;color:var(--eq-fraco);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--eq-linha)}
+.eq-tab td{padding:10px 8px;border-bottom:1px solid var(--eq-linha);vertical-align:top;overflow-wrap:anywhere;min-width:0}
+.eq-nome{font-weight:700}
+.eq-email{color:var(--eq-fraco);font-size:13.5px}
+.eq-pilulas{display:flex;flex-wrap:wrap;gap:6px}
+.eq-pil{font-size:12.5px;font-weight:700;padding:3px 9px;border-radius:12px;border:1px solid transparent;background:#eef2ee;color:#38523f;overflow-wrap:anywhere}
+.eq-pil.conectada{background:#eaf6ee;border-color:#b9dcc6;color:#1f6a3d}
+.eq-pil.atencao{background:#fff7e0;border-color:#e3c27a;color:#6b4a00}
+.eq-pil.com_defeito{background:#fdecea;border-color:#e6a5a0;color:#8c1d18}
+.eq-pil.sem_uso_recente,.eq-pil.nao_medida{background:#eef2ee;border-color:#cfd9d1;color:#4a5968}
+.eq-pil.falta_conectar{background:#fff;border:1px dashed #7f9a88;color:#38523f}
+.eq-pil.extra::after{content:" (extra)";font-weight:400}
+.eq-est{font-weight:700}
+.eq-est.ok{color:#1f6a3d}.eq-est.precisa_de_voce,.eq-est.sem_login{color:#6b4a00}.eq-est.sem_sinal{color:#8c1d18}.eq-est.sem_agente{color:#4a5968}.eq-est.desligada{color:#4a5968}
+.eq-falta{margin:0;padding-left:18px}
+.eq-falta li{margin:0 0 2px}
+.eq-nada{color:#1f6a3d}
+.eq-linha-acoes{display:flex;flex-wrap:wrap;gap:6px}
+.eq-deslig td{opacity:.7}
+.eq-sub{font-size:14px;margin:14px 0 6px}
+.eq-fn{border:1px solid var(--eq-linha);border-radius:12px;padding:12px;margin:0 0 10px;min-width:0}
+@media (max-width:820px){
+  .eq-tab,.eq-tab tbody,.eq-tab tr,.eq-tab td{display:block;width:100%}
+  .eq-tab thead{display:none}
+  .eq-tab tr{border:1px solid var(--eq-linha);border-radius:12px;padding:10px 12px;margin:0 0 10px}
+  .eq-tab td{border:0;padding:4px 0}
+  .eq-tab td[data-r]::before{content:attr(data-r);display:block;font-size:12px;font-weight:700;color:var(--eq-fraco)}
+  .eq-tab td.eq-c-pessoa::before{display:none}
+  .eq-acoes .eq-btn,.eq-linha-acoes .eq-btn{flex:1 1 auto}
+}

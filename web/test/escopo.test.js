@@ -48,7 +48,7 @@ const avalia = (sessao, m, cru) => avaliar(sessao, m, new URL(cru, 'http://local
 
 test('escopo: dono e caixa passam por tudo, inclusive o que é só do dono', () => {
   for (const s of [DONO, CAIXA, { usuario: 'antigo' }]) {
-    for (const [m, p] of [...LIBERADOS, ['GET', '/mesa'], ['GET', '/p/bob/'], ['GET', '/p/ana/api/cofre'], ['POST', '/p/ana/api/provedor'], ['GET', '/api/v1/colaboradores'], ['POST', '/api/v1/agents/bob/send'], ['GET', '/api/v1/cofre']]) {
+    for (const [m, p] of [...LIBERADOS, ['GET', '/mesa'], ['GET', '/p/bob/'], ['GET', '/p/ana/api/cofre'], ['POST', '/p/ana/api/provedor'], ['GET', '/api/v1/colaboradores'], ['GET', '/api/v1/equipe'], ['GET', '/equipe'], ['POST', '/api/v1/agents/bob/send'], ['GET', '/api/v1/cofre']]) {
       assert.deepEqual(avalia(s, m, p), { ok: true }, `${s.usuario} ${m} ${p}`);
     }
   }
@@ -83,7 +83,7 @@ test('escopo: slug de outro agente é negado em cada forma, na API e no painel',
 });
 
 test('escopo: páginas de outro agente e telas globais viram redirecionamento para o agente dele', () => {
-  for (const p of ['/a/bob', '/a/admin', '/a/ANA', '/a/An%61', '/mesa', '/lembretes', '/avisos', '/seguranca', '/colaboradores', '/mesa.html', '/conversa.html', '//a/ana', '/a//ana', '/a/ana/extra']) {
+  for (const p of ['/a/bob', '/a/admin', '/a/ANA', '/a/An%61', '/mesa', '/lembretes', '/avisos', '/seguranca', '/colaboradores', '/equipe', '/equipe/', '/equipe.html', '/mesa.html', '/conversa.html', '//a/ana', '/a//ana', '/a/ana/extra']) {
     const r = avaliar(COLAB, 'GET', p);
     assert.equal(r.ok, false, p);
     assert.equal(r.status, 302, p);
@@ -231,6 +231,7 @@ test('escopo: cada forma de desvio do caminho cru é negada no painel e na API',
 test('escopo: rotas da caixa inteira, do dono e sem slug são negadas (rota nova sem slug nasce fechada)', () => {
   const nega = [
     ['GET', '/api/v1/colaboradores'], ['POST', '/api/v1/colaboradores'], ['DELETE', '/api/v1/colaboradores/abc'], ['GET', '/api/v1/colaboradores/docs.md'],
+    ['GET', '/api/v1/equipe'], ['POST', '/api/v1/equipe/pessoas'], ['PATCH', '/api/v1/equipe/pessoas/abc'], ['POST', '/api/v1/equipe/pessoas/abc/desligar'], ['GET', '/api/v1/equipe/pessoas/abc/pedido-ao-admin'], ['GET', '/api/v1/equipe/funcoes'], ['PUT', '/api/v1/equipe/funcoes'], ['GET', '/api/v1/equipe/docs.md'],
     ['GET', '/api/v1/cofre'], ['POST', '/api/v1/cofre'], ['GET', '/api/v1/onboarding'], ['POST', '/api/v1/onboarding'], ['GET', '/api/v1/estados'],
     ['GET', '/api/v1/uso'], ['GET', '/api/v1/push/chave'], ['POST', '/api/v1/push/preferencias'], ['GET', '/api/v1/avisos'], ['GET', '/api/v1/lembretes'], ['POST', '/api/v1/lembretes'],
     ['GET', '/api/v1/foco/ana'], ['GET', '/api/v1/tarefas'], ['POST', '/api/v1/tarefas'], ['GET', '/api/v1/pedidos'], ['POST', '/api/v1/pedidos/1/abrir'], ['GET', '/api/v1/atualizacao'], ['GET', '/api/v1/seguranca'], ['POST', '/api/v1/sigilo'], ['GET', '/api/v1/sigilo/estado'],

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR" data-tema="{{MARCA_TEMA}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Equipe - {{MARCA_NOME}}</title>
+<meta name="marca-nome" content="{{MARCA_NOME}}">
+<meta name="marca-logo-tem-nome" content="{{MARCA_LOGO_TEM_NOME}}">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="{{MARCA_COR_TEMA}}">
+<link rel="apple-touch-icon" href="/marca/icone-app">
+<link rel="icon" href="/marca/favicon">
+<link rel="stylesheet" href="/ds/tokens.css">
+<link rel="stylesheet" href="/ds/componentes.css">
+<script src="/ds/contraste.js"></script>
+<link rel="stylesheet" href="/ds/carregando.css">
+<link rel="stylesheet" href="/marca.css">
+<link rel="stylesheet" href="/equipe.css">
+<link rel="stylesheet" href="/casca.css">
+<link rel="stylesheet" href="/menu-lado.css">
+<link rel="stylesheet" href="/sem-zoom.css">
+<script src="/ds/marca.js"></script>
+<script src="/ds/icone.js"></script>
+<script src="/ds/carregando.js"></script>
+<script src="/sem-zoom.js"></script>
+<script src="/trava.js"></script>
+</head>
+<body class="eq">
+<main class="eq-main">
+  <p class="eq-msg erro" id="eqMsg" role="alert" hidden></p>
+  <p class="eq-msg ok" id="eqOk" role="status" hidden></p>
+
+  <section class="eq-sec" id="eqPessoas" aria-label="Pessoas da equipe">
+    <h2><span>Pessoas e agentes</span><button type="button" class="eq-ajuda" data-eq="ajuda" data-secao="pessoas" aria-label="Tutorial desta seção">?</button></h2>
+    <p class="eq-fraco">Cada pessoa da empresa tem o seu agente, com login próprio. Aqui você vê quem falta conectar e o que falta para cada um começar a trabalhar.</p>
+    <div class="eq-acoes">
+      <button type="button" class="eq-btn eq-pri" id="eqNova" data-tour="eq-nova">Nova pessoa</button>
+      <button type="button" class="eq-btn" id="eqEditaFuncoes" data-tour="eq-funcoes-btn">Editar funções</button>
+    </div>
+    <div id="eqCorpo" data-tour="eq-lista"><p class="eq-fraco"><span data-carregando="Carregando" data-tam="p"></span> Carregando…</p></div>
+  </section>
+
+  <section class="eq-sec" id="eqFormSec" aria-label="Cadastro de pessoa" hidden>
+    <h2><span id="eqFormTitulo">Nova pessoa</span><button type="button" class="eq-ajuda" data-eq="ajuda" data-secao="form" aria-label="Tutorial do cadastro">?</button></h2>
+    <form id="eqForm" autocomplete="off"></form>
+  </section>
+
+  <section class="eq-sec" id="eqFuncoesSec" aria-label="Funções da empresa" hidden>
+    <h2><span>Funções da empresa</span><button type="button" class="eq-ajuda" data-eq="ajuda" data-secao="funcoes" aria-label="Tutorial das funções">?</button></h2>
+    <p class="eq-fraco" id="eqFuncoesOrigem"></p>
+    <div id="eqFuncoesCorpo"></div>
+  </section>
+</main>
+
+<script src="/tour.js"></script>
+<script src="/menu-lado.js"></script>
+<script src="/atualizacao-faixa.js"></script>
+<script src="/sentinela-faixa.js"></script>
+<script src="/casca.js"></script>
+<script src="/equipe.js"></script>
+</body>
+</html>
