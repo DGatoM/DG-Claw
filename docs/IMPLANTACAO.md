@@ -224,7 +224,7 @@ dois logins entregues e o primeiro acesso limpo.
      uma chave com o menor escopo, e proíbe qualquer mudança destrutiva
      ([PROMPT-EXTENSAO.md](implantacao/PROMPT-EXTENSAO.md)).
    - **Último recurso:** o cliente faz o login pela **Tela** do agente, com a equipe acompanhando. Exceções: o Gmail
-    pela Tela não vale para implantação de leitura, e o Instagram de leitura nunca usa login pela Tela.
+     pela Tela não vale para implantação de leitura, e o Instagram de leitura nunca usa login pela Tela.
 3. **A credencial entra pela caixa do cofre na conversa, nunca colada como texto no chat.** O agente mostra o
    cartão (bloco `dgcofre`, veja [COFRE-NA-CONVERSA.md](COFRE-NA-CONVERSA.md)) e o valor vai direto ao cofre, sem
    passar pela conversa. O nome da chave precisa seguir o formato que o cofre aceita: letras maiúsculas, números e
@@ -379,18 +379,12 @@ cada um responde.
    - revoga nos sistemas de origem as chaves do agente dela. **Exceção:** quando a chave pertence a um aplicativo que
      outras integrações usam (como a da Omie), não a apague nem a redefina sozinho: levante quem usa a mesma chave,
      combine a janela, redefina e atualize todos;
-   - **desliga o agente antigo.** O sucessor recebe um agente novo (etapa 4), com casa nova e a conta de IA dele.
-     Passam para ele só os arquivos e as rotinas que o dono revisou e autorizou, um a um;
-   - **confere a lista de autorizados do WhatsApp:** a lista mostrada pelo `remover` não tem mais o número, e o
-     registro da ponte (`~/.dgclaw/logs/whatsapp.log`) mostra `recusado <numero>` quando a pessoa manda um "oi"
-     (silêncio sozinho não prova, porque a ponte fora do ar também fica muda);
-   - **no Telegram, confira a entrada e a saída.** Se alguém vai assumir o canal, atualize a lista de entrada
-     (`dgclaw-agente canal telegram parear --confirmar <chat_id>`, com o ID de quem continua autorizado; ele
-     substitui a lista inteira) e também o destinatário dos avisos de saída, `DGCLAW_OWNER_TELEGRAM_ID` (o
-     `scripts/notify-owner.sh` usa esse valor antes de qualquer outro). Religue o canal
-     (`dgclaw-agente canal telegram ligar`) e teste um aviso de saída antes de religar as rotinas. Se ninguém
-     assumir o canal, ele fica desligado;
-   - só então **religa as rotinas** que o dono autorizou, já com a conta de IA e os canais certos.
+   - **confere a recusa do WhatsApp:** a lista mostrada pelo `remover` não tem mais o número, e o registro da ponte
+     (`~/.dgclaw/logs/whatsapp.log`) mostra `recusado <numero>` quando a pessoa manda um "oi" (silêncio sozinho não
+     prova, porque a ponte fora do ar também fica muda);
+   - **desliga o agente antigo:** `sudo dgclaw agente parar <agente>`. Os canais e as rotinas dele não são religados.
+   - o sucessor recebe um agente novo (etapa 4), com casa nova, a conta de IA dele e os canais pareados com ele. Passam
+     para esse agente só os arquivos e as rotinas que o dono revisou e autorizou, um a um.
 
 A tela **Equipe**, que mostra a pessoa, a função, o agente e o estado de cada integração, chega na fase 3 (ver
 [PLANO-IMPLANTACAO.md](PLANO-IMPLANTACAO.md)). Até lá a matriz fica numa planilha da equipe.
