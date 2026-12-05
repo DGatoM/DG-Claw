@@ -43,7 +43,9 @@ done
 afirma "agente.md ensina o agente a criar o proprio ERROS.md" grep -qF 'crie você mesmo, com o título `# Log de erros`' "$AMB/agente.md"
 afirma "agente.md nao grava log em repositorio de terceiros" grep -qF 'Num repositório de terceiros, não grave nele' "$AMB/agente.md"
 nega "admin.md nao abre card para segunda opiniao" grep -qF 'dgclaw-card abrir --provedor' <(sed -n '/^### Quando algo dá erro/,/^### Onde ler mais/p' "$AMB/admin.md")
-afirma "agente.md nao manda card no Codex com travas do dono" grep -qF 'não abra card no Codex' "$AMB/agente.md"
+afirma "agente.md abre a segunda opiniao no mesmo motor" grep -qF 'Nunca abra no outro motor para isso' "$AMB/agente.md"
+afirma "agente.md confere link simbolico antes de gravar docs/ERROS.md" grep -qF '[ ! -L docs ] && [ ! -L docs/ERROS.md ]' "$AMB/agente.md"
+afirma "agente.md manda o card so opinar" grep -qF 'o card só opina, não altera arquivo' "$AMB/agente.md"
 afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o `ERROS.md` de projetos' "$AMB/admin.md"
 for t in agente admin; do
     afirma "$t.md manda limpar segredo antes de pesquisar" grep -qF 'endereço com assinatura' "$AMB/$t.md"

@@ -119,6 +119,19 @@ caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
     limpar_cenario
 }
 
+caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    EXTRA_ENV=("DGCLAW_STUB_LN_CORRIDA=$erros")
+    afirma "instala com o Admin gravando no meio" instalacao_basica
+    EXTRA_ENV=()
+    afirma "a entrada do Admin ficou" grep -qx 'entrada do Admin na corrida' "$erros"
+    nega "o modelo nao substituiu a entrada" grep -q '^# Log de erros' "$erros"
+    nega "nenhum temporario sobrou" compgen -G "$RAIZ/opt/dgclaw/admin/.ERROS.md.*"
+    limpar_cenario
+}
+
 caso_admin_settings_existente_e_mesclado_sem_perder_nada() {
     novo_cenario
     local st="$RAIZ/root/.claude/settings.json"
