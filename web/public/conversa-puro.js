@@ -146,5 +146,13 @@
     }
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /** A resposta do destravar confirma EXATAMENTE os pedidos pedidos? Resposta ilegível (JSON cortado vira {}), sem ok:true ou com ids
+   *  diferentes, repetidos ou a mais não é sucesso: a tela mostra resultado incerto. */
+  function confereDestravar(d, ids) {
+    if (!d || d.ok !== true || !Array.isArray(d.reenfileirados) || !Array.isArray(ids)) return false;
+    const r = d.reenfileirados;
+    return r.length === ids.length && new Set(r).size === r.length && r.every((x) => typeof x === 'string' && ids.includes(x));
+  }
+
+  return { confereDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

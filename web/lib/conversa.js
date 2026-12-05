@@ -900,7 +900,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     const dados = corpoR.success === true && corpoR.data && typeof corpoR.data === 'object' ? corpoR.data : null;
     if (!dados || dados.destravado !== true || !Array.isArray(dados.reenfileirados)) return incerto('a resposta do runner não tem o formato esperado');
-    const reenfileirados = dados.reenfileirados.filter((x) => typeof x === 'string' && RX_ID_RETIDO.test(x));
+    // O runner precisa confirmar EXATAMENTE os pedidos que foram pedidos (nem mais, nem menos, nem repetidos): qualquer outra coisa deixa em
+    // aberto o que aconteceu com a fila, e não pode virar "reenviado" na tela.
+    const reenfileirados = dados.reenfileirados;
+    const pedidos = new Set(ids);
+    if (reenfileirados.length !== ids.length || new Set(reenfileirados).size !== reenfileirados.length || reenfileirados.some((x) => typeof x !== 'string' || !pedidos.has(x))) {
+      return incerto('o runner confirmou pedidos diferentes dos que foram pedidos');
+    }
     estadoRunner.delete(agente.slug);   // a tela precisa ver já a caixa liberada, não o cache de 2 s
     log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${reenfileirados.length} pedido(s) de volta à fila.`);
     return { status: 200, corpo: { ok: true, agente: agente.slug, reenfileirados } };

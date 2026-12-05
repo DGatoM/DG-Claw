@@ -1,9 +1,9 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { ItemDaFila } from "../fila-ocioso.js";
-import { limparMarcasDeRetido, espelharFilaDetalhado, outroEnvioSemRecibo, levantarSuspensao, talvezSoltarFila, caixaVaziaComProva } from "./fila.js";
+import { limparMarcasDeRetido, espelharFilaDetalhado, outroEnvioSemRecibo, levantarSuspensao, talvezSoltarFila, caixaVaziaComProva, telaServeDeProva, escritoDe } from "./fila.js";
 import { lerTelaSemSaidaNova } from "./digitacao.js";
-import { caixaAltaSemDialogo, caixaIdentificada, caixaVaziaNaTela, haDialogoNaTela } from "./telas.js";
+import { caixaAltaSemDialogo, caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haDialogoNaTela } from "./telas.js";
 import { TRAVA_CTRL_C_MS, ESPERA_CAIXA_LIMPAR_MS } from "./constantes.js";
 
 export interface PedidoDeDestravar {
@@ -85,8 +85,15 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
     itens.push(item);
   }
 
+  // A prova é uma leitura de agora, feita depois deste pedido, e só vale se o terminal já redesenhou depois da última tecla do dono (uma tecla
+  // sem redesenho deixa a tela como era antes dela). Com a tecla ainda sem redesenho espera um pouco; se não vem, recusa.
+  if (!(await esperarTelaDeProva(s, proc))) {
+    if (s.proc !== proc) return falha(409, "TERMINAL_TROCADO", "O terminal foi trocado durante a conferência da tela.", "tentar de novo");
+    return falha(409, "TELA_ANTIGA", "O dono escreveu no terminal e a tela ainda não mostra o redesenho depois da tecla, então ela não prova o que está na caixa.", "esperar alguns segundos e tentar de novo");
+  }
   const tela = await lerTelaSemSaidaNova(s, proc);
   if (s.proc !== proc) return falha(409, "TERMINAL_TROCADO", "O terminal foi trocado durante a conferência da tela.", "tentar de novo");
+  if (!telaServeDeProva(s)) return falha(409, "TELA_ANTIGA", "O dono escreveu no terminal enquanto eu lia a tela, e a leitura já não vale.", "esperar alguns segundos e tentar de novo");
   if (tela === "") return falha(409, "TELA_INSTAVEL", "A saída do terminal não parou de mudar e não deu para ler a tela com segurança.", "esperar alguns segundos e tentar de novo");
   if (haDialogoNaTela(tela)) {
     return falha(409, "DIALOGO_ABERTO", "O terminal está com um diálogo ou pergunta aberto, e um Ctrl+C ali poderia respondê-lo.", "responder o diálogo no terminal do agente (aba Sessões, botão Terminal) e tentar de novo");
@@ -96,7 +103,9 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
 
   let entradasDepois = entradas;
   if (!caixaVaziaComProva(s, tela)) {
-    const comTexto = (caixaIdentificada(tela) && !caixaVaziaNaTela(tela)) || caixaAltaSemDialogo(tela, s.retidos.map((it) => it.texto));
+    // O que está na caixa precisa ser o trecho que o runner REALMENTE escreveu (até onde a colagem chegou), em qualquer formato de tela.
+    const escritos = s.retidos.map((it) => escritoDe(it)).filter((e): e is string => typeof e === "string" && e.trim() !== "");
+    const comTexto = (caixaIdentificada(tela) && !caixaVaziaNaTela(tela) && escritos.some((e) => estadoDaCaixa(tela, e) === "mesmo-texto")) || caixaAltaSemDialogo(tela, escritos);
     if (!comTexto) {
       return falha(409, "CAIXA_NAO_RECONHECIDA", "A tela do terminal não mostra com clareza a caixa de composição, e não vou mandar tecla nenhuma sem ter certeza do que está nela.", USAR_REINICIAR);
     }
@@ -157,4 +166,14 @@ async function caixaEsvaziou(s: Sessao, proc: Sessao["proc"]): Promise<boolean> 
     if (seguidas >= 2) return true;
   }
   return false;
+}
+
+/** Espera (até ESPERA_CAIXA_LIMPAR_MS) o terminal redesenhar depois da última tecla do dono. false = não veio, ou o terminal foi trocado. */
+async function esperarTelaDeProva(s: Sessao, proc: Sessao["proc"]): Promise<boolean> {
+  const limite = Date.now() + ESPERA_CAIXA_LIMPAR_MS;
+  while (!telaServeDeProva(s)) {
+    if (s.proc !== proc || Date.now() >= limite) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return s.proc === proc;
 }

@@ -143,8 +143,14 @@ colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
 
 Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
 terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de
-`digitacaoSuspensa`). Terminal novo (spawn, reinício do serviço) devolve esses itens à frente da fila, uma vez; os incertos comuns continuam
-retidos e nunca vão sozinhos. Qualquer escrita de fora com efeito no texto ou Enter tira a marca.
+`digitacaoSuspensa`). Um terminal novo no mesmo serviço devolve esses itens à frente da fila, uma vez, só se o destino gravado no pedido
+(`provedor|forma de pagar|conta|id da conversa`, com a conta e o id conhecidos) é o de agora e a conversa ORIGINAL foi retomada (`--resume`
+com o histórico no disco); conta diferente, conversa nova ou id desconhecido deixam o pedido retido para o botão do dono. Depois de reiniciar o
+serviço nenhum retido volta sozinho (o destino é apagado do arquivo). Os incertos comuns continuam retidos e nunca vão sozinhos. Qualquer
+escrita de fora com efeito no texto ou Enter tira a marca, e a tecla só segue depois de a remoção da marca estar gravada de forma durável
+(`gravado`). O texto é escrito cru: no Codex uma quebra de linha envia a linha, então um pedido com `\n` escrito nunca é `naoEnviado`
+(fica incerto). O destravar só manda o Ctrl+C se a tela, lida depois do pedido e depois do último redesenho após uma tecla do dono, mostra na
+caixa o trecho que o runner realmente escreveu (até onde a colagem chegou, com o aviso de atraso), também no formato com borda e rodapé.
 
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com

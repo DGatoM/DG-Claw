@@ -12,7 +12,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao
 tamanho normal depois), a caixa aparece inteira e a mensagem é enviada inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
 "Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao
-agente volta sozinho para a fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
+agente volta sozinho para a fila quando o agente é reiniciado e a mesma conversa, na mesma conta, é retomada; depois de reiniciar o serviço, ou com outra conta
+ou outra conversa, ele continua guardado e só o botão o devolve. No Codex, um texto com quebra de linha fica como "Não sei se chegou", porque ele pode ter enviado a primeira linha. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no
 "Não sei se chegou", avisa que o agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer
 "entregue" quando a mensagem apenas entrou na fila.
 

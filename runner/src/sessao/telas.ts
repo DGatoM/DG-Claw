@@ -289,23 +289,23 @@ function topoDaCaixaAlta(r: { linhas: string[]; fim: number }): { de: number; co
   return { de, comMarcador };
 }
 
-/** Sem saber qual texto foi escrito: a tela tem a forma de uma caixa mais alta que ela, sem diálogo. Conservador: o bloco final traz a borda
- *  de baixo e uma linha de rodapé reconhecida (Claude); ou a região começa no marcador e há rodapé (Codex). Sem rodapé nenhum (o Codex não o
- *  desenha com a caixa alta) a forma sozinha não basta, porque um menu de tela cheia tem a mesma: só vale se a região mostrar o FIM do texto
- *  de um dos pedidos retidos (`textosRetidos`); sem retido, sem rodapé não vale. */
-export function caixaAltaSemDialogo(tela: string, textosRetidos: string[] = []): boolean {
+/** A tela tem a forma de uma caixa mais alta que ela, sem diálogo, E a região dela é o fim do que o runner escreveu no terminal (`escritos`: o
+ *  trecho REALMENTE escrito de cada pedido retido, até onde a colagem chegou, com o aviso de atraso quando houve). A forma sozinha não basta
+ *  em nenhum caminho, porque um menu de tela cheia tem a mesma (borda de baixo e rodapé inclusive): a região precisa mostrar o fim do texto
+ *  escrito. Formas aceitas: o bloco final traz a borda de baixo e uma linha de rodapé reconhecida (Claude); a região começa no marcador e há
+ *  rodapé (Codex); ou a região começa no marcador e não há rodapé nenhum (o Codex não o desenha com a caixa alta). Sem trecho escrito, falso. */
+export function caixaAltaSemDialogo(tela: string, escritos: string[] = []): boolean {
   const r = regiaoDaCaixa(tela);
   if (r === null) return false;
   const topo = topoDaCaixaAlta(r);
   if (topo === null) return false;
   const bloco = r.linhas.slice(r.fim).filter((l) => l.trim() !== "");
-  if (bloco.length === 0) {
-    if (!topo.comMarcador) return false;
-    const regiao = compacta(r.linhas.slice(topo.de, r.fim).map((l, k) => (k === 0 ? l.replace(RE_MARCADOR_NO_INICIO, "") : l)).join("\n"));
-    return regiao.length >= MIN_CARACTERES_DO_FIM && textosRetidos.some((t) => compacta(t).endsWith(regiao));
-  }
-  const rodape = bloco.some((l) => !ehLimiteDaCaixa(l) && ehLinhaDeRodapeDoCodex(l));
-  return rodape && (topo.comMarcador || bloco.some((l) => ehLimiteDaCaixa(l)));
+  const forma = bloco.length === 0
+    ? topo.comMarcador
+    : bloco.some((l) => !ehLimiteDaCaixa(l) && ehLinhaDeRodapeDoCodex(l)) && (topo.comMarcador || bloco.some((l) => ehLimiteDaCaixa(l)));
+  if (!forma) return false;
+  const regiao = compacta(r.linhas.slice(topo.de, r.fim).map((l, k) => (k === 0 ? l.replace(RE_MARCADOR_NO_INICIO, "") : l)).join("\n"));
+  return regiao.length >= MIN_CARACTERES_DO_FIM && escritos.some((t) => compacta(t).endsWith(regiao));
 }
 
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante

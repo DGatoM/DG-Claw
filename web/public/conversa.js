@@ -28,6 +28,7 @@ const PURO = window.DGConversaPuro || (() => {
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
+    confereDestravar: () => false,
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
 })();
@@ -4347,8 +4348,14 @@ async function destravarEReenviar(id, incerto) {
   destravando = true;
   mostraErro('');
   try {
-    const d = await api(API + '/destravar', { method: 'POST', body: id ? { reenviar: [id], aceitarDuplicar: !!incerto } : {}, timeoutMs: 30000 });
-    const n = d && Array.isArray(d.reenfileirados) ? d.reenfileirados.length : 0;
+    const ids = id ? [id] : [];
+    const d = await api(API + '/destravar', { method: 'POST', body: id ? { reenviar: ids, aceitarDuplicar: !!incerto } : {}, timeoutMs: 30000 });
+    // Só vale como feito o que o runner confirmou com o id exato do pedido: resposta cortada, sem ok ou com outros ids é resultado incerto.
+    if (!PURO.confereDestravar(d, ids)) {
+      mostraErro('Não sei se o destravamento de ' + AGENTE.nome + ' foi feito: a resposta não confirma o pedido. Atualize a tela e confira o terminal e a conversa antes de tentar de novo.');
+      return;
+    }
+    const n = d.reenfileirados.length;
     mostraAviso(n ? 'Destravei ' + AGENTE.nome + ' e a mensagem voltou para a fila.' : 'Destravei ' + AGENTE.nome + ': a caixa do terminal está livre.');
   } catch (e) {
     mostraErro('Não consegui destravar ' + AGENTE.nome + ': ' + e.message);

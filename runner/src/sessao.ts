@@ -531,7 +531,8 @@ export class Sessao extends EventEmitter {
     const marcados = this.retidos.filter((it) => it.naoEnviado);
     if (marcados.length === 0) return null;
     for (const it of marcados) delete it.naoEnviado;
-    if (espelharFilaDetalhado(this) === "falhou") {
+    // Só segue com a gravação durável: "sem-fsync-da-pasta" também não prova que o disco perdeu a marca, e a tecla pode enviar o pedido.
+    if (espelharFilaDetalhado(this) !== "gravado") {
       for (const it of marcados) it.naoEnviado = true;
       const motivo = `não consegui gravar no disco que o pedido retido (${marcados.map((it) => it.id ?? "?").join(", ")}) pode ter sido enviado por esta tecla; a tecla não foi ao terminal`;
       log.erro(this.a("entrada"), motivo, `conferir o espaço em disco e as permissões de ${this.arquivoDaFila} e repetir a tecla`);

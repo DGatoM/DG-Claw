@@ -185,3 +185,28 @@ test('destravar: runner fora do ar antes do envio é 503 RUNNER_FORA; conexão q
     else assert.match(r.json.erro, /Não sei se/);
   } finally { await s.t.fechar(); }
 });
+
+test('destravar: ids confirmados pelo runner diferentes dos pedidos (a mais, a menos, outro ou repetido) viram resultado incerto, nunca "reenviado"', async () => {
+  const casos = [
+    ['bbbb0002'],
+    [],
+    ['aaaa0001', 'bbbb0002'],
+    ['aaaa0001', 'aaaa0001'],
+    [7],
+  ];
+  for (const reenfileirados of casos) {
+    const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, reenfileirados } } } });
+    try {
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+      assert.equal(r.status, 504, `${JSON.stringify(reenfileirados)}: ${r.texto}`);
+      assert.equal(r.json.codigo, 'INCERTO');
+      assert.doesNotMatch(r.texto, /reenfileirados/);
+    } finally { await s.fechar(); }
+  }
+  // Sem pedido (só liberar a caixa): o runner não pode confirmar pedido nenhum.
+  const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, reenfileirados: ['aaaa0001'] } } } });
+  try {
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: {} });
+    assert.equal(r.status, 504, r.texto);
+  } finally { await s.fechar(); }
+});

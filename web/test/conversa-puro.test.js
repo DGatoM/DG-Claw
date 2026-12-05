@@ -198,3 +198,16 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.equal((await P.baixarNoPwaIos('/v', 'v.txt', deps)).via, 'aba');
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
+
+test('confereDestravar: só vale ok:true com exatamente os ids pedidos; resposta cortada ({}) ou com outros ids é incerta', () => {
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: ['aaaa0001'] }, ['aaaa0001']), true);
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: [] }, []), true);
+  assert.equal(P.confereDestravar({}, ['aaaa0001']), false, 'JSON cortado vira {}');
+  assert.equal(P.confereDestravar({}, []), false, 'sem ok:true nem o "caixa livre" vale');
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: ['bbbb0002'] }, ['aaaa0001']), false);
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: ['aaaa0001', 'bbbb0002'] }, ['aaaa0001']), false);
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: ['aaaa0001'] }, []), false);
+  assert.equal(P.confereDestravar({ ok: true, reenfileirados: ['aaaa0001', 'aaaa0001'] }, ['aaaa0001', 'aaaa0002']), false);
+  assert.equal(P.confereDestravar(null, []), false);
+  assert.equal(P.confereDestravar({ ok: false, reenfileirados: [] }, []), false);
+});
