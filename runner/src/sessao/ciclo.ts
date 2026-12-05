@@ -8,7 +8,7 @@ import { type CtxMotor, ErroDeMotor, redigirArgs } from "../provedores/motor.js"
 import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
-import { montarCtx, problemaDaIdentidadeDoCardDoAdmin } from "./configuracao.js";
+import { montarCtx, montarIdentidade } from "./configuracao.js";
 import { RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
@@ -189,16 +189,16 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   }
 
   // O card do Admin não abre sem as regras de segurança do Admin (vale nos dois motores).
-  const semIdentidade = problemaDaIdentidadeDoCardDoAdmin(s);
-  if (semIdentidade) {
-    const comoResolver = "regravar o ambiente do Admin com sudo dgclaw atualizar (ou ./install.sh) e abrir o card de novo; nenhum processo foi aberto";
-    s.mudar({ status: "errored", error: `${semIdentidade}. O que fazer: ${comoResolver}.`, statusReason: "runner:identidade-admin" });
-    log.erro(s.a("spawn"), `card do Admin não abriu: ${semIdentidade}`, comoResolver);
+  // A decisão usa o resultado da própria montagem (leitura e gravação), a mesma que o motor vai receber.
+  const identidade = montarIdentidade(s);
+  if (identidade.problema) {
+    s.mudar({ status: "errored", error: identidade.problema, statusReason: "runner:identidade-admin" });
+    log.erro(s.a("spawn"), `card do Admin não abriu: ${identidade.problema}`, "ver o que fazer na própria mensagem");
     s.modoDoUltimoSpawn = modo;
     return modo;
   }
 
-  const ctx = montarCtx(s, escolha, catalogo);
+  const ctx = montarCtx(s, escolha, catalogo, identidade);
   s.ctxVivo = ctx;
 
   // SEM LOGIN, O PTY SOBE ASSIM MESMO, E ISSO É DELIBERADO.

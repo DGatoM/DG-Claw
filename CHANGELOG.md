@@ -15,7 +15,7 @@ plano ou num card), e o Admin passou a ter a mesma regra número 1 no topo das i
 a atualização do DG Claw reinicia o próprio Admin e por isso roda só com `--segundo-plano`. Os cards e os subagentes
 continuam esperando à vontade, mas também não podem rodar a atualização do DG Claw por dentro, porque ela reinicia o Admin e mataria o próprio card (o mesmo vale para a restauração com `dgclaw restaurar`, que fica com o dono no terminal do servidor; a simulação é livre). O `install.sh` não reinicia o Admin: é tratado só como comando longo. O card do Admin mantém a identidade do Admin, com as regras de segurança do servidor, e os comandos do `Monitor` passam pelas mesmas travas de reinício. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
 `run_in_background`, que ele não tem). Quem precisar desligar a trava num agente de trabalho coloca `"travaConversa": false` no
-descritor dele; o Admin tem a trava sempre ligada. A atualização já regrava a identidade de cada agente, então não
+descritor dele; o Admin tem a trava sempre ligada. Comando acima de 10.000 caracteres é negado em qualquer sessão (a trava não consegue conferi-lo inteiro; divida ou grave num script). O instalador recusa os textos do Admin (`admin.md` e `topo-admin.md`) vazios, sem mexer no ambiente atual. A atualização já regrava a identidade de cada agente, então não
 há passo manual.
 
 **Aviso de erro do sistema ao dono.** Quando o Claude responde com uma mensagem de sistema em vez de responder (login vencido,

@@ -246,6 +246,10 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   // Só os primeiros LIMITE_COMANDO caracteres são avaliados (a decisão tem de caber no prazo do hook), e a continuação
   // de linha (barra + quebra) é juntada antes de tudo, como o shell faz.
   const cmd = bruto.slice(0, LIMITE_COMANDO).replace(/\\\r?\n/g, "");
+  // O que passa do limite não é avaliado, e ali poderia haver um reinício escondido: a chamada é recusada em qualquer sessão.
+  if (bruto.length > LIMITE_COMANDO) {
+    return { regra: "comando-longo", motivo: `Comando longo demais para conferir (mais de ${LIMITE_COMANDO} caracteres). Divida em comandos menores, ou grave os passos num script com a ferramenta de escrita e rode só o script.` };
+  }
   if (!cmd.trim()) return null;
   const c = limpar(cmd);
 

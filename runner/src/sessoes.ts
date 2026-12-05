@@ -193,6 +193,7 @@ export class GerenteDeSessoes {
       arquivoDeEstado,
       pastaDeEstado: this.pastaDeEstado,
       papel: "paralela",
+      agentePaiId: this.descritor.id,
       tipo: s.tipo,
       chat: s.chat,
       titulo: s.titulo,

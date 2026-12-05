@@ -42,7 +42,7 @@ export function montarAmbienteBase(s: Sessao, escolha: Escolha, catalogo: Catalo
 }
 
 /** Monta o contexto de um spawn: ambiente por modo, canal Telegram, identidade e hooks. */
-export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo): CtxMotor {
+export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo, identidadeMontada?: { arquivo: string | null; texto: string | null }): CtxMotor {
   const cfg = s.descritor.config;
   const amb = montarAmbienteBase(s, escolha, catalogo);
   // Só os NOMES vão para o log, nunca os valores.
@@ -89,7 +89,7 @@ export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo
 
   const nonce = randomBytes(32).toString("hex");
   s.nonce = nonce;
-  const identidade = montarIdentidade(s);
+  const identidade = identidadeMontada ?? montarIdentidade(s);
   const settings = s.motor.usaHooks ? escreverSettings(s, nonce) : null;
 
   return {
@@ -345,18 +345,9 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
   }
 }
 
-/** O card do Admin roda no host como root e só pode abrir com as regras de segurança do Admin: se o arquivo de identidade
- *  configurado está ausente, ilegível ou vazio, devolve o motivo (a sessão fica errored antes de abrir o processo).
- *  A principal e os cards de agentes de trabalho (que não herdam identidadeArquivo) ficam como estão. */
-export function problemaDaIdentidadeDoCardDoAdmin(s: Sessao): string | null {
-  const rel = s.descritor.config.identidadeArquivo?.trim();
-  if (s.papel === "principal" || !rel) return null;
-  const caminho = path.resolve(s.descritor.config.cwd, rel);
-  try {
-    return fs.readFileSync(caminho, "utf8").trim() ? null : `o arquivo de identidade do Admin (${caminho}) está vazio`;
-  } catch (err) {
-    return `não consegui ler o arquivo de identidade do Admin (${caminho}): ${err instanceof Error ? err.message : err}`;
-  }
+/** O card do Admin é a sessão paralela cujo agente pai é o Admin (id "admin"). */
+export function ehCardDoAdmin(s: Sessao): boolean {
+  return s.papel !== "principal" && s.agentePaiId === "admin";
 }
 
 /** Junta os arquivos de identidade da sessão num só, a cada spawn (o dono pode ter
@@ -366,20 +357,27 @@ export function problemaDaIdentidadeDoCardDoAdmin(s: Sessao): string | null {
  *  persona incompleta ainda é melhor que uma sessão que nem sobe.
  *  Exceção: o card do Admin (que roda no host como root) mantém a identidade do Admin, porque
  *  é nela que ficam as regras de segurança do servidor; as dos agentes de trabalho não se herdam. */
-export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null } {
+export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null; problema?: string } {
+  const exigida = ehCardDoAdmin(s);
+  const comoResolver = "regravar o ambiente do Admin com sudo dgclaw atualizar (ou ./install.sh) e abrir o card de novo; nenhum processo foi aberto";
   const relativos = [
     ...(s.descritor.config.identidadeArquivo?.trim()
       ? [s.descritor.config.identidadeArquivo.trim()]
       : []),
     ...s.identidade,
   ];
+  if (exigida && !s.descritor.config.identidadeArquivo?.trim()) {
+    return { arquivo: null, texto: null, problema: `o descritor do Admin não tem o campo identidadeArquivo, então o card não tem as regras de segurança do Admin. O que fazer: ${comoResolver}.` };
+  }
   if (!relativos.length) return { arquivo: null, texto: null };
   const partes: string[] = [];
+  let leitura: string | null = null;
   for (const rel of relativos) {
     const caminho = path.resolve(s.descritor.config.cwd, rel);
     try {
       partes.push(fs.readFileSync(caminho, "utf8").trim());
     } catch (err) {
+      leitura ??= `não consegui ler o arquivo de identidade do Admin (${caminho}): ${err instanceof Error ? err.message : err}`;
       log.erro(
         s.a("spawn"),
         `não consegui ler o arquivo de identidade ${caminho}: ${err instanceof Error ? err.message : err}`,
@@ -387,8 +385,13 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
       );
     }
   }
+  // O card do Admin só abre com a identidade montada e gravada de verdade: o resultado desta montagem decide.
+  if (exigida && leitura) return { arquivo: null, texto: null, problema: `${leitura}. O que fazer: ${comoResolver}.` };
   if (!partes.length) return { arquivo: null, texto: null };
   const texto = partes.join("\n\n---\n\n");
+  if (exigida && !texto.replace(/[\s-]/g, "")) {
+    return { arquivo: null, texto: null, problema: `o arquivo de identidade do Admin está vazio. O que fazer: ${comoResolver}.` };
+  }
   try {
     const dir = pastaDeHooks(s);
     fs.mkdirSync(dir, { recursive: true });
@@ -401,6 +404,9 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
       `não consegui gravar a identidade concatenada: ${err instanceof Error ? err.message : err}`,
       `conferir permissão de escrita em ${pastaDeHooks(s)}; a sessão sobe sem a identidade`,
     );
+    if (exigida) {
+      return { arquivo: null, texto: null, problema: `não consegui gravar a identidade do Admin em ${pastaDeHooks(s)}: ${err instanceof Error ? err.message : err}. O que fazer: conferir a permissão de escrita nessa pasta e abrir o card de novo; nenhum processo foi aberto.` };
+    }
     return { arquivo: null, texto: null };
   }
 }

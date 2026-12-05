@@ -202,6 +202,21 @@ caso_admin_ambiente_nao_e_publicado_pela_metade_se_a_leitura_falha() {
     afirma "o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
 }
 
+caso_admin_com_admin_md_ou_topo_vazio_recusa_sem_mexer_no_ambiente() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md" tpl
+    cp "$amb" "$TMP/ambiente-antes.md"
+    for tpl in admin.md topo-admin.md; do
+        cp "$FALSO/templates/ambiente/$tpl" "$TMP/$tpl.bak"
+        printf '  \n\t\n' >"$FALSO/templates/ambiente/$tpl"
+        nega "$tpl vazio para a instalacao" instalar "" --usuario maria --provedor claude
+        afirma "$tpl vazio: a mensagem diz qual arquivo" tem "$SAIDA" "$tpl esta vazio"
+        afirma "$tpl vazio: o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+        cp "$TMP/$tpl.bak" "$FALSO/templates/ambiente/$tpl"
+    done
+}
+
 caso_admin_sem_topo_admin_sobe_so_com_o_admin_md_e_avisa() {
     novo_cenario
     rm -f "$FALSO/templates/ambiente/topo-admin.md"

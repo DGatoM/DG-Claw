@@ -72,3 +72,25 @@ test("card do Admin NÃO sobe se o arquivo de identidade está ausente, vazio ou
   assert.equal(lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length, antes, "nenhum CLI foi aberto");
   fs.writeFileSync(arquivo, original);
 });
+
+test("card do Admin NÃO sobe se a identidade não pode ser gravada, nos dois motores", async () => {
+  const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length;
+  for (const provedor of ["claude", "codex"] as const) {
+    const r = gerente.criarExtra({ provedor, auth: "assinatura", modelo: "" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    if (!r.ok) throw new Error("card não criado");
+    // A pasta de hooks vira um arquivo: a gravação da identidade montada falha (vale até para root).
+    const pasta = path.join(r.sessao.pastaDeEstado, "runner-hooks");
+    fs.rmSync(pasta, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(pasta), { recursive: true });
+    fs.writeFileSync(pasta, "nao e pasta");
+    await r.sessao.subir("nova");
+    assert.equal(r.sessao.estado.status, "errored", provedor);
+    assert.equal(r.sessao.estado.statusReason, "runner:identidade-admin", provedor);
+    assert.match(r.sessao.estado.error ?? "", /não consegui gravar a identidade do Admin.*O que fazer/, provedor);
+    assert.equal(r.sessao.temPtyVivo(), false, `${provedor}: nenhum processo aberto`);
+    fs.rmSync(pasta, { force: true });
+    assert.equal(gerente.removerExtra(r.sessao.descritor.id).ok, true);
+  }
+  assert.equal(lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length, antes, "nenhum CLI foi aberto");
+});

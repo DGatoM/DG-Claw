@@ -1679,6 +1679,13 @@ configurar_admin() {
     # e do AGENTS.md de proposito: esses o dono pode personalizar, e este e regravado sempre.
     # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
+        # Arquivo vazio (ou so com espaco) publicaria um Admin sem as regras: recusa antes de mexer no ambiente.md atual.
+        local vazio_tpl
+        for vazio_tpl in templates/ambiente/admin.md templates/ambiente/topo-admin.md; do
+            if fonte_tem "$vazio_tpl" && ! grep -q '[^[:space:]]' "$SCRIPT_DIR/$vazio_tpl"; then
+                falha "$vazio_tpl esta vazio neste repositorio; sem ele o Admin subiria sem as regras de seguranca." "baixe o DG Claw de novo (git pull ou clone limpo) e rode ./install.sh outra vez; o ambiente.md atual do Admin nao foi mexido."
+            fi
+        done
         if fonte_tem templates/ambiente/topo-admin.md; then
             # Junta num temporario e so publica depois de ler as duas fontes inteiras: uma leitura que falhe no meio
             # nunca deixa o Admin com a identidade pela metade.

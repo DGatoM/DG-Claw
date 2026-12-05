@@ -434,3 +434,13 @@ test("regex sem retrocesso: entradas adversariais grandes são decididas rápido
   assert.equal(negou(rodar(bash("tail -n 50 /tmp/x"))), null);
   assert.ok(negou(rodar(bash("journalctl -u x --follow"))));
 });
+
+test("comando acima do limite é recusado em qualquer sessão; no limite exato segue como hoje", () => {
+  const com = (n: number) => "echo " + "a".repeat(n - 5);
+  for (const args of [[], ["--so-reinicio"]]) {
+    const motivo = negou(rodar(bash(com(10001)), args));
+    assert.match(motivo ?? "", /demais para conferir/);
+    assert.match(motivo ?? "", /script/);
+    assert.equal(negou(rodar(bash(com(10000)), args)), null, "10.000 caracteres segue como hoje");
+  }
+});
