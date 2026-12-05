@@ -93,7 +93,8 @@ class TestContrato(unittest.TestCase):
     def checa(self, pub):
         self.assertEqual(set(pub), self.CAMPOS)
         self.assertIn(pub["estado"], ("ativo", "atencao", "inativo", "indeterminado"))
-        self.assertIn(pub["recomendacao"], ("nada", "esperar", "reiniciar", "modo_seguro", "refazer_login"))
+        self.assertIn(pub["recomendacao"], ("nada", "esperar", "reiniciar", "modo_seguro", "refazer_login",
+                                              "regularizar_assinatura"))
         self.assertNotIn("—", pub["frase"] + pub["comoResolver"], "travessao em texto para leigo")
         if pub["trecho"] is not None:
             self.assertLessEqual(len(pub["trecho"]), 200)
@@ -330,6 +331,201 @@ class TestDiagnostico(unittest.TestCase):
         self.assertIs(interno["login"]["logado"], False)
 
 
+class TestErrosDeSistemaReais(unittest.TestCase):
+    """Os textos reais que o Claude Code grava como resposta de sistema (linha sintetica com
+    isApiErrorMessage). Se o Claude Code mudar o texto, e aqui que o teste tem que mudar."""
+
+    LIMITE = "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) · out of usage credits"
+    ASSINATURA = ("Your organization's payment is past due · Pay or renew at "
+                  "https://claude.ai/settings/billing")
+
+    def tipo_de(self, texto, error):
+        pub, _ = analisar([dono(0), resposta(1), dono(2), erro_api(3, texto, error=error)], 10)
+        return pub
+
+    def test_os_casos_reais(self):
+        casos = [
+            ("Login expired · Please run /login", "authentication_failed", "login", "inativo", "refazer_login"),
+            (self.LIMITE, "rate_limit", "limite", "inativo", "esperar"),
+            ("You've hit your 5-hour limit · resets 3pm (America/Sao_Paulo)", "rate_limit", "limite", "inativo", "esperar"),
+            ("You've hit your session limit", "rate_limit", "limite", "inativo", "esperar"),
+            ("API Error: 529 Overloaded. This is a server-side issue, usually temporary · try again in a moment.",
+             "server_error", "sobrecarga", "atencao", "esperar"),
+            ("API Error: 500 Internal server error. This is a server-side issue.", "server_error",
+             "sobrecarga", "atencao", "esperar"),
+            ("The response stopped arriving before it finished.", "server_error", "sobrecarga", "atencao", "esperar"),
+            (self.ASSINATURA, "oauth_org_not_allowed", "assinatura", "inativo", "regularizar_assinatura"),
+        ]
+        for texto, error, tipo, estado, rec in casos:
+            with self.subTest(texto=texto[:40]):
+                pub = self.tipo_de(texto, error)
+                self.assertEqual((pub["tipo"], pub["estado"], pub["recomendacao"]), (tipo, estado, rec))
+                self.assertEqual(pub["trecho"], texto, "o trecho e o texto literal do Claude")
+
+    def test_assinatura_testada_antes_do_limite_e_do_login(self):
+        # Sem o campo error, so o texto: "billing" nao pode cair em limite nem "oauth" em login.
+        self.assertEqual(ss.classificar_texto_erro(self.ASSINATURA), "assinatura")
+        self.assertEqual(ss.classificar_texto_erro("x", erro="oauth_org_not_allowed"), "assinatura")
+        # O limite semanal com "out of usage credits" continua sendo limite.
+        self.assertEqual(ss.classificar_texto_erro(self.LIMITE), "limite")
+
+    def test_assinatura_frase_e_como_resolver_para_leigo(self):
+        pub = self.tipo_de(self.ASSINATURA, "oauth_org_not_allowed")
+        self.assertIn("pagamento da assinatura", pub["frase"])
+        self.assertIn("claude.ai/settings/billing", pub["comoResolver"])
+
+    def test_no_response_requested_nao_e_erro(self):
+        sintetica = {"type": "assistant", "timestamp": ts(3), "sessionId": SID, "isApiErrorMessage": False,
+                     "message": {"model": "<synthetic>", "role": "assistant",
+                                 "content": [{"type": "text", "text": "No response requested."}]}}
+        pub, _ = analisar([dono(0), resposta(1), dono(2), sintetica], 5)
+        self.assertNotIn(pub["tipo"], ("limite", "sobrecarga", "login", "assinatura", "erro_api", "desconhecido"))
+
+    def test_desde_e_o_do_primeiro_erro_da_sequencia(self):
+        regs = [dono(0), resposta(1), dono(2),
+                erro_api(3, self.LIMITE, "rate_limit"), dono(4), erro_api(5, self.LIMITE, "rate_limit")]
+        pub, _ = analisar(regs, 10)
+        self.assertEqual(pub["desde"], ts(3))
+        self.assertEqual(pub["ocorrencias"], 2)
+
+    def test_tipo_que_muda_no_meio_recomeca_o_desde(self):
+        regs = [dono(0), resposta(1), dono(2),
+                erro_api(3, "API Error: 529 Overloaded.", "server_error"), dono(4),
+                erro_api(5, self.LIMITE, "rate_limit")]
+        pub, _ = analisar(regs, 10)
+        self.assertEqual((pub["tipo"], pub["desde"]), ("limite", ts(5)))
+
+    def test_turno_normal_depois_do_erro_encerra_o_incidente(self):
+        pub, _ = analisar([dono(0), resposta(1), dono(2), erro_api(3, self.LIMITE, "rate_limit"),
+                           dono(4), resposta(5)], 10)
+        self.assertEqual((pub["estado"], pub["tipo"]), ("ativo", "ok"))
+
+    def test_extrair_volta_com_data(self):
+        self.assertEqual(ss.extrair_volta(self.LIMITE)[1], "Dec 5, 1pm (America/Sao_Paulo)")
+        self.assertEqual(ss.extrair_volta("limit reached resets 3pm (America/Sao_Paulo)")[1],
+                         "3pm (America/Sao_Paulo)")
+
+
+class TestUltimoErroTerminalECodigo(unittest.TestCase):
+    """Itens da revisao adversarial: vale o ULTIMO erro de API, o codigo estruturado manda sobre o texto
+    e so a linha sintetica real conta como prova."""
+    LIMITE = TestErrosDeSistemaReais.LIMITE
+
+    def test_ultimo_erro_terminal_vence_a_prioridade(self):
+        regs = [dono(0), resposta(1), dono(2), erro_api(3, self.LIMITE, "rate_limit"), dono(4),
+                erro_api(5, "API Error: 529 Overloaded.", "server_error")]
+        pub, _ = analisar(regs, 10)
+        self.assertEqual((pub["tipo"], pub["desde"]), ("sobrecarga", ts(5)))
+
+    def test_desde_e_o_inicio_da_sequencia_consecutiva_do_ultimo_tipo(self):
+        regs = [dono(0), resposta(1), dono(2), erro_api(3, "API Error: 529 Overloaded.", "server_error"),
+                erro_api(4, self.LIMITE, "rate_limit"), erro_api(5, self.LIMITE, "rate_limit")]
+        pub, _ = analisar(regs, 10)
+        self.assertEqual((pub["tipo"], pub["desde"]), ("limite", ts(4)))
+        # Um tipo diferente no meio quebra a sequencia.
+        regs = [dono(0), resposta(1), erro_api(3, self.LIMITE, "rate_limit"),
+                erro_api(4, "API Error: 529 Overloaded.", "server_error"), erro_api(5, self.LIMITE, "rate_limit")]
+        pub, _ = analisar(regs, 10)
+        self.assertEqual((pub["tipo"], pub["desde"]), ("limite", ts(5)))
+
+    def test_recusa_continua_com_a_prioridade_especial(self):
+        regs = [dono(0), resposta(1), dono(2)] + recusa(3) + [erro_api(5, "API Error: 529 Overloaded.", "server_error")]
+        pub, _ = analisar(regs, 30)
+        self.assertEqual((pub["tipo"], pub["recomendacao"]), ("recusa", "modo_seguro"))
+
+    def test_codigo_estruturado_manda_sobre_o_texto(self):
+        c = ss.classificar_texto_erro
+        self.assertEqual(c("API Error: 500 authentication service unavailable", "server_error"), "sobrecarga")
+        self.assertEqual(c("You've hit your limit; Pay or renew", "rate_limit"), "limite")
+        self.assertEqual(c("Login expired", "oauth_org_not_allowed"), "assinatura")
+        self.assertEqual(c("server error 500", "authentication_failed"), "login")
+
+    def test_sem_codigo_conhecido_cai_no_texto(self):
+        c = ss.classificar_texto_erro
+        self.assertEqual(c("Your organization's payment is past due", "codigo_novo"), "assinatura")
+        self.assertEqual(c("Login expired", None), "login")
+        self.assertNotEqual(c("see settings/billing for details", None), "assinatura", "a regex de pagamento e estreita")
+
+    def test_erro_sintetico_vai_para_o_bloco_interno(self):
+        _, interno = analisar([dono(0), resposta(1), dono(2), erro_api(3, self.LIMITE, "rate_limit")], 10)
+        self.assertIs(interno["erroSintetico"], True)
+
+    def test_system_api_error_nao_e_sintetico(self):
+        tentativa = {"type": "system", "subtype": "api_error", "timestamp": ts(3), "sessionId": SID,
+                     "content": "API Error: 529 Overloaded", "error": {"status": 529}}
+        pub, interno = analisar([dono(0), resposta(1), dono(2), tentativa], 10)
+        self.assertEqual(pub["tipo"], "sobrecarga")
+        self.assertIs(interno["erroSintetico"], False)
+
+    def test_assistant_com_isApiErrorMessage_mas_sem_modelo_sintetico_nao_e_sintetico(self):
+        r = erro_api(3, self.LIMITE, "rate_limit")
+        r["message"]["model"] = "claude-opus-5-5"
+        _, interno = analisar([dono(0), resposta(1), dono(2), r], 10)
+        self.assertIs(interno["erroSintetico"], False)
+
+    def test_login_fraco_do_remote_control_nao_vira_sintetico(self):
+        fraco = {"type": "system", "subtype": "informational", "timestamp": ts(3), "sessionId": SID,
+                 "content": "OAuth token unavailable, run /login"}
+        pub, interno = analisar([dono(0), resposta(1), fraco], 10)
+        self.assertEqual((pub["estado"], pub["tipo"]), ("atencao", "login"))
+        self.assertIs(interno["erroSintetico"], False)
+
+
+class TestSegundaRevisao(unittest.TestCase):
+    LIMITE = TestErrosDeSistemaReais.LIMITE
+
+    def test_529_sintetico_seguido_de_login_fraco_nao_quebra(self):
+        fraco = {"type": "system", "subtype": "informational", "timestamp": ts(4), "sessionId": SID,
+                 "content": "OAuth token unavailable, run /login"}
+        pub, interno = analisar([dono(0), resposta(1), dono(2), erro_api(3, "API Error: 529 Overloaded.", "server_error"),
+                                 fraco], 10)
+        self.assertEqual((pub["tipo"], pub["desde"]), ("sobrecarga", ts(3)))
+        self.assertIs(interno["erroSintetico"], True)
+
+    def test_so_desconhecido_nao_quebra(self):
+        sintetico_estranho = {"type": "assistant", "timestamp": ts(3), "sessionId": SID,
+                              "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "???"}]}}
+        pub, _ = analisar([dono(0), resposta(1), dono(2), sintetico_estranho], 10)
+        self.assertEqual(pub["tipo"], "desconhecido")
+
+    def test_error_que_nao_e_string_nao_levanta(self):
+        for ruim in ({"code": "rate_limit"}, ["rate_limit"], 5):
+            with self.subTest(ruim=ruim):
+                self.assertEqual(ss.classificar_texto_erro("API Error: 529 Overloaded", ruim), "sobrecarga")
+                pub, _ = analisar([dono(0), resposta(1), dono(2),
+                                   erro_api(3, "API Error: 529 Overloaded", error=ruim)], 10)
+                self.assertEqual(pub["tipo"], "sobrecarga")
+
+    def test_isApiErrorMessage_so_vale_como_booleano_true(self):
+        r = erro_api(3, self.LIMITE, "rate_limit")
+        r["isApiErrorMessage"] = "false"
+        pub, interno = analisar([dono(0), resposta(1), dono(2), r], 10)
+        self.assertEqual(pub["tipo"], "desconhecido", "a string 'false' nao e erro de API")
+        self.assertIsNot(interno.get("erroSintetico"), True)
+
+    def test_origem_do_login_sem_turno(self):
+        fraco = {"type": "system", "subtype": "informational", "timestamp": ts(3), "sessionId": SID,
+                 "content": "OAuth token unavailable, run /login"}
+        _, interno = analisar([dono(0), resposta(1), fraco], 10)
+        self.assertEqual(interno["origemLogin"], "remote_control")
+        tentativa = {"type": "system", "subtype": "api_error", "timestamp": ts(3), "sessionId": SID,
+                     "content": "API Error: 401 Unauthorized", "error": {"status": 401}}
+        pub, interno = analisar([dono(0), resposta(1), dono(2), tentativa], 10)
+        self.assertEqual(pub["tipo"], "login")
+        self.assertNotIn("origemLogin", interno, "api_error 401 do transcript nao e sondagem")
+
+    def test_subagente_nao_conta_como_resposta_normal(self):
+        sub = dict(resposta(5), isSidechain=True)
+        pub, interno = analisar([dono(0), resposta(1), dono(2), erro_api(3, self.LIMITE, "rate_limit"), sub], 10)
+        self.assertEqual((pub["estado"], pub["tipo"]), ("inativo", "limite"))
+        self.assertEqual(interno["ultimoNormalEm"], ts(1))
+
+    def test_ultimo_erro_vai_para_o_bloco_interno(self):
+        _, interno = analisar([dono(0), resposta(1), dono(2), erro_api(3, self.LIMITE, "rate_limit"), dono(4),
+                               erro_api(5, self.LIMITE, "rate_limit")], 10)
+        self.assertEqual(interno["ultimoErroEm"], ts(5))
+
+
 class TestAceiteProducao(unittest.TestCase):
     """Teste de ACEITE com os transcripts reais (so leitura), quando a maquina os tem.
     dois agentes mudos por "Login expired": o detector tem
@@ -357,6 +553,87 @@ class TestAceiteProducao(unittest.TestCase):
         if pub["tipo"] == "ok":
             self.skipTest("o login da Ana ja foi refeito; o caso de aceite passou")
         self.assertEqual((pub["estado"], pub["tipo"]), ("inativo", "login"))
+
+
+class TestErroSinteticoEhODesfecho(unittest.TestCase):
+    """interno["erroSintetico"] so vale se a linha sintetica for o desfecho do turno. Mesmos casos do runner
+    (transcript.test.ts, erroDeSistemaNoFimDoTranscript)."""
+
+    def base(self):
+        return [dono(0), resposta(1), dono(2), erro_api(3, "You've hit your weekly limit", "rate_limit")]
+
+    def sintetico(self, extra):
+        pub, interno = analisar(self.base() + extra, 10)
+        self.assertEqual(pub["tipo"], "limite")
+        return interno["erroSintetico"]
+
+    def test_sem_nada_depois_e_contabilidade_pulada(self):
+        self.assertTrue(self.sintetico([]))
+        self.assertTrue(self.sintetico([{"type": "attachment", "timestamp": ts(4)},
+                                        {"type": "ai-title"}, {"type": "last-prompt"}, fila(4)]))
+
+    def test_conversa_que_andou_depois_e_sem_prova(self):
+        sem_isMeta = {"type": "user", "timestamp": ts(4), "sessionId": SID, "message": {"role": "user", "content": "oi"}}
+        for nome, outro in (
+            ("dono", dono(4)),
+            ("user", sem_isMeta),
+            ("user isMeta", dict(sem_isMeta, isMeta=True)),
+            ("No response requested.", {"type": "assistant", "timestamp": ts(4), "sessionId": SID,
+                                        "message": {"model": "<synthetic>",
+                                                    "content": [{"type": "text", "text": "No response requested."}]}}),
+            ("dequeue", {"type": "queue-operation", "operation": "dequeue", "timestamp": ts(4), "sessionId": SID}),
+            ("compact", {"type": "system", "subtype": "compact_boundary", "timestamp": ts(4), "sessionId": SID}),
+        ):
+            with self.subTest(nome):
+                self.assertFalse(self.sintetico([outro]))
+
+    def test_subagente_depois_do_erro_e_ignorado(self):
+        self.assertTrue(self.sintetico([dict(dono(4), isSidechain=True), dict(resposta(4), isSidechain=True)]))
+
+    def test_ultima_linha_incompleta_e_sem_prova(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / f"{SID}.jsonl"
+            linhas = "".join(json.dumps(r) + "\n" for r in self.base())
+            p.write_text(linhas + '{"type":"assistant","timest')
+            _, _, incompleta = ss.ler_cauda(str(p), com_fim=True)
+            self.assertTrue(incompleta)
+            pub, interno = ss.diagnosticar("x", str(p), agora=T0 + timedelta(minutes=10), vivo=True, checar_login=False)
+            self.assertEqual(pub["tipo"], "limite")
+            self.assertFalse(interno["erroSintetico"])
+            p.write_text(linhas)
+            _, interno = ss.diagnosticar("x", str(p), agora=T0 + timedelta(minutes=10), vivo=True, checar_login=False)
+            self.assertTrue(interno["erroSintetico"])
+
+
+class TestSoRaciocinioNaoEhResposta(unittest.TestCase):
+    def thinking(self, m):
+        return {"type": "assistant", "timestamp": ts(m), "sessionId": SID,
+                "message": {"model": "claude-opus-5-5", "role": "assistant", "stop_reason": "end_turn",
+                            "content": [{"type": "thinking", "thinking": "hmm", "signature": "x"}]}}
+
+    def test_nao_conta_para_ultimo_normal_nem_para_a_saude(self):
+        regs = [dono(0), resposta(1), dono(2), erro_api(3, "You've hit your weekly limit", "rate_limit"), self.thinking(5)]
+        pub, interno = analisar(regs, 10)
+        self.assertEqual(pub["tipo"], "limite")
+        self.assertEqual(interno["ultimoNormalEm"], ts(1))
+
+    def test_content_vazio_nao_conta(self):
+        vazio = dict(self.thinking(5))
+        vazio["message"] = dict(vazio["message"], content=[])
+        texto_vazio = dict(self.thinking(6))
+        texto_vazio["message"] = dict(texto_vazio["message"], content=[{"type": "text", "text": "  "}])
+        regs = [dono(0), resposta(1), dono(2), erro_api(3, "You've hit your weekly limit", "rate_limit"), vazio, texto_vazio]
+        pub, interno = analisar(regs, 10)
+        self.assertEqual((pub["tipo"], interno["ultimoNormalEm"]), ("limite", ts(1)))
+
+    def test_com_texto_ou_ferramenta_conta(self):
+        com_texto = dict(self.thinking(5))
+        com_texto["message"] = dict(com_texto["message"], content=[
+            {"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "pronto"}])
+        regs = [dono(0), resposta(1), dono(2), erro_api(3, "You've hit your weekly limit", "rate_limit"), com_texto]
+        pub, interno = analisar(regs, 10)
+        self.assertEqual((pub["estado"], interno["ultimoNormalEm"]), ("ativo", ts(5)))
 
 
 if __name__ == "__main__":

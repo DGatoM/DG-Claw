@@ -18,6 +18,34 @@ continuam esperando à vontade, mas também não podem rodar a atualização do 
 descritor dele; o Admin tem a trava sempre ligada. A atualização já regrava a identidade de cada agente, então não
 há passo manual.
 
+**Aviso de erro do sistema ao dono.** Quando o Claude responde com uma mensagem de sistema em vez de responder (login vencido,
+limite semanal ou de 5 horas, API Error 500 ou 529, assinatura com pagamento atrasado), o dono recebe um aviso na rodada seguinte do
+vigia da sessão (em até 5 minutos; o vigia só é instalado com a recuperação automática ligada, que é o padrão), com o texto do Claude, o que fazer e desde que horas. Antes, limite e sobrecarga só eram avisados depois de 30 minutos, e a assinatura
+pendente era tratada como limite. O aviso só sai com a linha real do Claude Code, leva o texto reconstruído de moldes conhecidos (nunca texto livre do servidor), sai uma vez por incidente, espera 15 minutos antes de repetir o mesmo tipo
+(`DGCLAW_ERRO_SISTEMA_RESFRIA_MIN`) e, quando o agente volta a responder, manda "voltou a responder". Não reinicia o agente e vale
+com o auto-recovery desligado. Assinatura pendente é um tipo novo de saúde (`assinatura`, recomendação `regularizar_assinatura`).
+No runner, se o terminal calar com essa resposta de sistema no fim da conversa, o agente deixa de aparecer como "trabalhando" e a
+fila é solta. Vale só para o Claude; a exceção do Codex está em `docs/PARIDADE-CODEX.md`.
+
+**Sentinela do servidor: avisa antes de o disco encher ou a memória acabar.** Uma vigia leve olha, a cada minuto, o disco, a
+memória, os agentes (inclusive o WhatsApp deles) e os serviços do servidor. Quando algo sai do normal, ela avisa no Telegram,
+no e-mail e no painel (uma faixa no alto das telas, o cartão **Saúde do servidor** na tela Segurança e uma notificação no
+celular). Sozinha, ela limpa só o que um catálogo fechado permite (registros
+antigos do journal, caches dos agentes e imagens soltas; nunca `/tmp`, `/var/tmp` nem `/var/log`), guarda uma reserva de disco que libera no último momento e, com a memória no limite, fecha
+só o navegador do agente que mais gasta, e o religa sozinho quando a memória normaliza. O agente que você parou com
+`dgclaw agente parar` aparece como parado e não gera alarme; se ele voltar por outro caminho e cair de novo o alarme volta. Ela nunca reinicia agente nem serviço. O painel, o ssh e o Caddy passam a ficar por
+último na fila de quem o sistema fecha quando falta memória, e o diário do sistema ganha um teto de 1 GB. O passo a passo,
+inclusive o do monitor externo que avisa se o servidor inteiro cair, está em `docs/SENTINELA.md`. O botão **Testar avisos** só testa o pulso externo quando o servidor está bem e a sentinela rodou há menos de 3 minutos; senão ele diz que não testou, para não apagar um alarme de verdade no monitor externo.
+
+### Como atualizar (sentinela)
+
+Peça ao Admin, no chat: "atualiza o DG Claw". A sentinela já nasce ligada e o painel mostra o estado dela, mas **os avisos
+no seu celular só chegam depois que você os configurar**: sem Telegram e sem o monitor externo, os alarmes só aparecem no
+painel, e um servidor travado não consegue mostrar painel nenhum. Depois de atualizar, rode no terminal do servidor
+`sudo dgclaw sentinela configurar --perguntar` e informe o Telegram e o endereço do monitor externo do healthchecks.io. O Admin explica o passo a passo, mas nunca pede o token, a senha nem o
+endereço do pulso na conversa. Se você já tinha definido um teto para o diário do sistema (`SystemMaxUse` do journald), ele não é trocado. O
+arquivo `/etc/dgclaw/sentinela.conf` é criado só se não existir, e nunca é reescrito.
+
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as

@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { RX_LOGIN_EXPIRADO } from "../transcript.js";
+import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
 import { spawn } from "./ciclo.js";
 import { STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS } from "./constantes.js";
 import { confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
@@ -314,7 +314,10 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       // O turno terminou com erro da API e o hook Stop NÃO dispara: sem este ramo o agente fica
       // "working" para sempre. Medido no Claude Code 2.1.303.
       const texto = mascarar(payload.lastAssistantMessage ?? "", s.segredosParaMascara());
-      if (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto)) {
+      const categoria = categoriaDoErroDeSistema(payload.error, texto);
+      // Login expirado bloqueia entradas: só com o código authentication_failed ou o texto do login vencido, e só se a
+      // categoria for login (assinatura pendente e server_error que fale em "authentication" nunca entram aqui).
+      if (categoria === "login" && (payload.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
         marcarLoginExpirado(s, "hook StopFailure", null, texto || payload.error || null);
         break;
       }
@@ -325,12 +328,12 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       );
       cancelarStopPendente(s);
       if (s.estado.status === "working") {
-        s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: `hook:StopFailure ${payload.error ?? ""}`.trim() });
+        s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("hook:StopFailure", payload.error, categoria) });
       } else if (s.estado.status === "waiting_input" && s.estado.motivo === "pergunta") {
         // Mesmo caso do Stop: pergunta dispensada (Esc) não gera PostToolUse. Sem isto, Esc seguido de falha do
         // turno deixaria o pendenteId antigo e o chat recusaria toda mensagem com PERGUNTA_PENDENTE.
         // Permissão fica de fora porque o Stop também não a trata.
-        s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: `hook:StopFailure com pergunta aberta ${payload.error ?? ""}`.trim() });
+        s.mudar({ status: "idle", hookLatched: true, currentTool: null, statusReason: motivoDeErroDeSistema("hook:StopFailure com pergunta aberta", payload.error, categoria) });
       }
       talvezSoltarFila(s);
       break;

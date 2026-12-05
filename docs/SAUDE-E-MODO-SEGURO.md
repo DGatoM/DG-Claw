@@ -36,7 +36,8 @@ normal.
 | `recusa` | inativo (atenção nos primeiros 2 minutos) | `modo_seguro` | O filtro de segurança da Anthropic bloqueou uma resposta. Reiniciar do jeito normal recarrega a mesma conversa e o bloqueio volta. |
 | `contexto` | inativo | `modo_seguro` | A conversa ficou grande demais ("prompt is too long"). Só uma conversa nova resolve. |
 | `login` | inativo | `refazer_login` | O login venceu. Reiniciar não resolve: ele volta sem login do mesmo jeito. Quem cuida do servidor refaz o login da conta do agente (passo a passo no manual de emergência, seção 3.4). |
-| `limite` | inativo | `esperar` | O limite de uso da conta acabou. A frase diz quando volta, se a mensagem trouxer o horário. |
+| `assinatura` | inativo | `regularizar_assinatura` | O pagamento da assinatura do Claude está pendente ("Your organization's payment is past due"). Só quem paga a conta resolve, em `claude.ai/settings/billing`. Reiniciar não ajuda. |
+| `limite` | inativo | `esperar` | O limite de uso da conta acabou (semanal, de 5 horas ou da sessão). A frase diz quando volta, se a mensagem trouxer o horário. |
 | `sobrecarga` | atenção (inativo depois de 30 minutos) | `esperar` | 529, 500, "connection lost". Passa sozinho. **Não reinicie**: reiniciar zera o cache e cada resposta fica mais lenta e mais cara enquanto a falha durar. |
 | `erro_api` | atenção (inativo depois de 30 minutos) | `esperar`, depois `reiniciar` | Um erro da Anthropic que não foi possível classificar. |
 | `sem_resposta` | atenção | `reiniciar` | O dono mandou mensagem há mais de 10 minutos, a sessão está parada e não houve resposta. |
@@ -45,7 +46,8 @@ normal.
 
 O resumo que o `/compact` grava na conversa não conta como mensagem do dono, mesmo citando mensagens antigas dele: ele nunca dispara `sem_resposta`.
 
-Um turno normal **depois** do erro apaga o erro: o problema é passado, volta a `ativo`.
+Um turno normal **depois** do erro apaga o erro: o problema é passado, volta a `ativo`. Vários erros
+seguidos do mesmo tipo são um incidente só, e o "desde" é o do primeiro deles.
 As regras acima estão no cabeçalho de `scripts/_lib/saude_sessao.py`.
 
 ## De onde vem o dado e onde o dono vê
@@ -63,9 +65,13 @@ arquivo inteiro; um transcript longo passa de 50 MB) e acha o último turno do a
 - **Login:** além do transcript, o script consulta `claude auth status --json` sem gastar turno
   (resultado guardado por 5 minutos). Como esse comando olha o diretório de configuração do
   próprio processo, "sem login" só por ele vira `atencao`, nunca `inativo` sozinho.
-- **Limite e "prompt is too long":** as expressões que reconhecem esses dois são inferidas do
-  texto que o Claude Code costuma mostrar e largas de propósito, porque ainda não apareceram
-  num transcript real.
+  Textos reais já vistos, pelo valor de `error`: `rate_limit` ("You've hit your weekly limit",
+  "5-hour limit", "session limit"), `server_error` ("API Error: 529 Overloaded", "API Error: 500",
+  "The response stopped arriving") e `oauth_org_not_allowed` ("Your organization's payment is past
+  due", que é o tipo `assinatura`). A linha "No response requested." também é sintética, mas
+  tem `isApiErrorMessage` falso e não é erro.
+- **"Prompt is too long":** a expressão que reconhece esse é inferida do texto que o Claude Code
+  costuma mostrar e larga de propósito, porque ainda não apareceu num transcript real.
 
 **Na tela do agente** (`panel/lib/rotas-saude.js` e `panel/lib/saude.js`): a rota
 `GET /api/saude` do painel traz o campo `diagnostico`, medido na hora e guardado em cache por
@@ -83,6 +89,50 @@ Quem administra roda o diagnóstico direto no transcript do agente, a partir do 
 F=$(ls -t /var/lib/dgclaw/agentes/<slug>/home/.claude/projects/-home-agente/*.jsonl | head -1)
 python3 /opt/dgclaw/app/scripts/_lib/saude_sessao.py --json --jsonl "$F" --sem-checar-vida
 ```
+
+## O aviso "Erro do sistema" ao dono
+
+Quando o Claude devolve uma resposta de sistema em vez de responder (tipos `login`, `assinatura`,
+`limite`, `sobrecarga` e `erro_api`), o `scripts/watchdog.py` avisa o dono pelo `scripts/notify-owner.sh`
+**na primeira rodada que vê o incidente** (o timer roda a cada 5 minutos). A mensagem, sem markdown:
+
+```text
+⚠️ Erro do sistema · Agente Teste
+O Claude devolveu uma resposta de sistema em vez de responder:
+
+"You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) · out of usage credits"
+
+O que fazer: esperar a renovação do limite (volta: Dec 5, 1pm (America/Sao_Paulo)) ou trocar de conta ou de plano.
+Desde 07h10.
+```
+
+- **Um aviso por incidente.** Um incidente é a sequência de erros do mesmo tipo depois da última resposta
+  normal. Aviso que não chegou ao dono é tentado de novo na rodada seguinte.
+- **Só com a linha real do Claude Code.** O aviso só sai quando o diagnóstico vem da linha sintética de
+  verdade (`isApiErrorMessage` e `model: "<synthetic>"`). Um registro intermediário, como a tentativa que o
+  CLI ainda vai repetir, não avisa. O login que vem de `claude auth status` ou do Remote Control (sem turno)
+  usa o aviso próprio de login ("🔑 ... está sem login ..."), uma vez por incidente.
+- **Resfriamento.** Se o mesmo tipo já foi avisado há menos de 15 minutos
+  (`DGCLAW_ERRO_SISTEMA_RESFRIA_MIN`), o incidente novo fica pendente: se ainda persistir na primeira rodada
+  depois dos 15 minutos, avisa; se recuperar antes, nada sai. Isso evita uma rajada quando a pessoa insiste
+  e o erro se repete.
+- **Volta.** Quando o diagnóstico volta a `ativo`, há uma resposta normal do assistente (com texto ou chamada de ferramenta, que não seja de subagente) mais nova que o último erro
+  avisado e o aviso chegou ao dono, sai uma única mensagem, "✅ Agente Teste voltou a responder.". Uma sessão
+  nova que só recebeu a mensagem do dono não conta. Os outros avisos do watchdog não geram esse recado.
+- **O texto do Claude é de fora.** O aviso nunca repassa texto livre: ele é reconstruído de moldes conhecidos
+  (login vencido, limite semanal, de 5 horas ou da sessão com o horário de volta, API Error com o código e o
+  nome padrão, resposta que parou de chegar, conexão perdida, pagamento pendente). Cada pedaço só entra se casar
+  uma regra fechada; o que não casa vira só o código "API Error: NNN" ou a categoria em português. A mensagem vai ao
+  `notify-owner.sh` pelo stdin, e o registro de falha nunca leva o corpo dela.
+- **O erro mais recente vale.** Para os erros de API, vale o último erro terminal, e o "desde" é o início da
+  sequência seguida desse mesmo tipo. O código estruturado do `error` (`authentication_failed`, `rate_limit`,
+  `server_error`, `oauth_org_not_allowed`) manda sobre o texto.
+- **Nunca reinicia.** Reiniciar não resolve nenhum desses tipos, e o aviso vale mesmo com
+  `DGCLAW_AUTO_RECOVERY=off`.
+- **No runner.** Se o terminal do agente calar e o fim do transcript for essa resposta de sistema, o runner
+  devolve o agente a `idle` (motivo `transcript:erro do sistema (<categoria>)`) e solta a fila, em vez de
+  deixar o painel mostrando "trabalhando". O hook `StopFailure` também leva a categoria no motivo.
+- **Só no Claude.** O Codex não grava essa linha; a exceção está em `docs/PARIDADE-CODEX.md`.
 
 ## O que o dono faz
 

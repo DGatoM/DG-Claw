@@ -20,6 +20,8 @@ set -uo pipefail
 . "$AQUI/ronda-seguranca.sh"
 # shellcheck source=tests/instalador/proxy.sh
 . "$AQUI/proxy.sh"
+# shellcheck source=tests/instalador/sentinela.sh
+. "$AQUI/sentinela.sh"
 
 main() {
     local filtro="${1:-}" total=0 ruins=0 caso rc
