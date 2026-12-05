@@ -1677,8 +1677,30 @@ configurar_admin() {
     # A secao "Onde voce esta e o que voce consegue fazer" do Admin vai num arquivo proprio, que o
     # runner injeta como system prompt (identidadeArquivo; Claude e Codex). Fica fora do CLAUDE.md
     # e do AGENTS.md de proposito: esses o dono pode personalizar, e este e regravado sempre.
+    # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
-        executar install -m 644 "$SCRIPT_DIR/templates/ambiente/admin.md" "$DG_ADMIN/.plataforma/ambiente.md"
+        # Arquivo vazio (ou so com espaco) publicaria um Admin sem as regras: recusa antes de mexer no ambiente.md atual.
+        local vazio_tpl
+        for vazio_tpl in templates/ambiente/admin.md templates/ambiente/topo-admin.md; do
+            if fonte_tem "$vazio_tpl" && ! grep -q '[^[:space:]]' "$SCRIPT_DIR/$vazio_tpl"; then
+                falha "$vazio_tpl esta vazio neste repositorio; sem ele o Admin subiria sem as regras de seguranca." "baixe o DG Claw de novo (git pull ou clone limpo) e rode ./install.sh outra vez; o ambiente.md atual do Admin nao foi mexido."
+            fi
+        done
+        if fonte_tem templates/ambiente/topo-admin.md; then
+            # Junta num temporario e so publica depois de ler as duas fontes inteiras: uma leitura que falhe no meio
+            # nunca deixa o Admin com a identidade pela metade.
+            local ambiente_tmp
+            ambiente_tmp="$(mktemp)"
+            if ! cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" >"$ambiente_tmp"; then
+                rm -f "$ambiente_tmp"
+                falha "nao consegui ler templates/ambiente/topo-admin.md e admin.md para montar o ambiente do Admin." "confira as permissoes desses dois arquivos no repositorio e rode ./install.sh de novo; o ambiente.md atual do Admin nao foi mexido."
+            fi
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$ambiente_tmp"
+            rm -f "$ambiente_tmp"
+        else
+            aviso "templates/ambiente/topo-admin.md nao existe neste repositorio; o Admin vai subir sem a regra numero 1 (responder primeiro e ficar livre). Rode ./install.sh de novo quando ele chegar."
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$SCRIPT_DIR/templates/ambiente/admin.md"
+        fi
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi

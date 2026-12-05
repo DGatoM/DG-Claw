@@ -231,6 +231,11 @@ export interface AgentConfig {
    */
   stopHooks?: string[];
   /**
+   * A trava da conversa (hook PreToolUse que nega comando em primeiro plano que prende a conversa com o dono:
+   * sleep longo, atualização, instalação, build). Só a sessão principal a recebe. Padrão ligado; `false` desliga.
+   */
+  travaConversa?: boolean;
+  /**
    * A pasta do PROJETO a que este card pertence, quando ela não é o `cwd`.
    *
    * Existe por causa do card do gestor (Fase 1.6a). O board agrupa por pasta, e o
