@@ -75,7 +75,6 @@ body.dgl-aberto{overflow:hidden}
 .dgl-aviso{font-size:13.5px;color:var(--fraco);background:var(--fundo2);border-radius:10px;padding:9px 12px;margin:0 0 14px;max-width:72ch}
 .dgl-alerta{color:var(--erro)}
 .dgl-vazio{color:var(--fraco)}
-.dgl-comentario{color:var(--fraco);font-size:.9em;font-style:italic;white-space:pre-wrap;overflow-wrap:anywhere;margin:.5em 0}
 .dgl-texto{font:14px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;margin:0}
 .dgl-json{max-height:none!important}
 .dgl-rotulo-editor{font-size:12.5px;color:var(--fraco);margin-bottom:6px}

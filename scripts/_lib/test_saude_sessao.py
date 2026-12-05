@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -358,6 +359,19 @@ class TestDiagnostico(unittest.TestCase):
         self.assertNotEqual(pub.get("frase", "")[:20], "Ainda não conectado ")
         self.assertEqual(interno.get("motor"), "codex")
         self.assertNotIn("login", interno, "o login do Claude nem foi sondado")
+
+    def test_runner_sem_login_vale_antes_do_diario_nos_dois_motores(self):
+        # Agente recem-criado: sem transcricao nenhuma, o runner so diz statusReason runner:sem-login.
+        for provedor in ("claude", "codex"):
+            card = {"status": "errored", "statusReason": "runner:sem-login", "config": {"provider": provedor}}
+            with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
+                    mock.patch.object(ss.inject, "_bunker_vivo", return_value=False), \
+                    mock.patch.object(ss.inject, "live_transcript", return_value=None):
+                pub, _ = ss.diagnosticar("novo", None, agora=T0, checar_login=False)
+            self.assertTrue(pub.get("semLogin"), provedor)
+            self.assertEqual(pub["tipo"], "login", provedor)
+            self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"), provedor)
 
     def test_login_vencido_usa_texto_neutro(self):
         regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",

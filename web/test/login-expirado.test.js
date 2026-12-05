@@ -88,7 +88,7 @@ test('conversa.js liga o pop-up: Esc vira "Agora não", 409 LOGIN_EXPIRADO não 
   const js = pub('conversa.js');
   assert.match(js, /leDlg\.addEventListener\('cancel', ev => \{ ev\.preventDefault\(\); leFecha\(true\); \}\)/);
   assert.match(js, /e\.codigo === 'LOGIN_EXPIRADO'/);
-  assert.match(js, /e\.codigo === 'SEM_LOGIN' \|\| e\.codigo === 'LOGIN_EXPIRADO'\) \{\s*if \([^\n]*marcaSemLogin\(pend, e\)/, 'o texto fica no balão guardado, não volta ao campo');
+  assert.match(js, /e\.codigo === 'SEM_LOGIN' \|\| e\.codigo === 'LOGIN_EXPIRADO' \|\| e\.codigo === 'CHAVE_RECUSADA'\) && !pend\.anexos\) \{/, 'sem anexo, o texto volta ao campo');
   assert.match(js, /if \(e\.codigo === 'LOGIN_EXPIRADO'\) leAbreAoRecusar\(\)/);
   assert.match(js, /if \(!lc\.expirado\) \{\s*api\(LOGIN_API \+ '\/oi'/);
   assert.match(js, /leSincroniza\(\);/);

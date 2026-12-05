@@ -170,9 +170,10 @@ test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; log
   assert.match(lh, /<form [^>]*novalidate>/);
   assert.match(lh, /Esqueci a senha/);
   assert.match(lh, /sudo dgclaw senha trocar/);
-  assert.match(lj, /dgclaw-ultimo-usuario/);
+  assert.match(lh, /Mandar convite de novo/);
+  // nada de lembrar o usuário: o código só apaga a chave antiga
+  assert.doesNotMatch(lj, /setItem/);
+  assert.match(lj, /localStorage\.removeItem\('dgclaw-ultimo-usuario'\)/);
   assert.match(lj, /Digite o seu usuário/);
   assert.match(lj, /prefers-reduced-motion: reduce/);
-  // a senha nunca vai para o armazenamento do navegador
-  assert.doesNotMatch(lj.match(/CHAVE_PENDENTE, [^)]*\)/g).join(''), /senha|campo\.value/i);
 });

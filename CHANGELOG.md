@@ -17,10 +17,12 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
   "Entrar com outra conta"; agente que nunca entrou aparece como "Ainda não conectado" em amarelo, e não "Inativo";
   a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
 - Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** e o detalhe técnico em
-  "ver detalhes"; o balão guarda o texto (mesmo se a página recarregar) e, depois do login, oferece **Enviar minha
-  mensagem**.
-- Criação do primeiro agente: recarregar a página volta ao passo em que a pessoa estava, com o que ela já tinha
-  digitado, e o botão não manda a mesma frase de novo ao Admin. A pílula "Criando..." some quando termina e, no
+  "ver detalhes", e o texto recusado volta para o campo de digitar (junto com o que você já tivesse escrito) enquanto
+  a página estiver aberta. Se o servidor recusar a chave de API do agente, a faixa diz que a chave foi recusada e leva
+  ao Cofre, em vez de oferecer um login de assinatura. O botão **Gerar link novo** do cartão de login não traz mais o
+  código antigo de volta.
+- Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
+  não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
   celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
 - Conversa: um botão só para parar o agente ("Parar" com o nome dele); o aviso depois do Parar diz "Pronto, pedi para
   ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
@@ -29,13 +31,15 @@ seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o p
 - Horários: a lista de lembretes mostra a hora no fuso do aparelho, os avisos da ronda saem no fuso do painel (antes,
   hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
 - Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
-  digitar, com botão de mostrar a senha; o login lembra o último usuário, explica o que fazer em "Esqueci a senha" e
-  as mensagens de campo vazio são do produto, e não balões do navegador.
-- Memória na aba Status sem os comentários do modelo, com "Nada anotado ainda." quando está vazia, e o modelo da
-  memória com acentos (vale para agentes novos).
+  digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
+  terminal da VPS, o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.
+- Agentes novos nascem com a memória (`MEMORY.md`) sem os comentários do modelo e com acentos; a orientação de como
+  preenchê-la passou para as instruções do agente. Agentes que já existem não mudam.
 - Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
-  errada) e, ao criar um lembrete, diz onde ele vai aparecer e oferece ligar os avisos do aparelho ou um canal.
-- INSTALL.md: o caminho da aula (hospedagem que já vem com o Claude Code), a tela "Quick safety check" em inglês, o
+  errada) e, ao criar um lembrete, diz onde ele vai aparecer, qual o intervalo e o limite de envios daquele lembrete, e oferece
+  ligar os avisos do aparelho ou um canal.
+- INSTALL.md: o caminho da aula (hospedagem que já vem com o Claude Code), abrir o Claude numa pasta vazia só para a
+  instalação e conferir a pasta na tela "Quick safety check" (em inglês), o
   `claude` que não abre depois do instalador oficial e o que volta numa reinstalação.
 
 ### Como atualizar (primeiros passos)

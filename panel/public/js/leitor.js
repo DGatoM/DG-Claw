@@ -50,46 +50,6 @@
 
   const QUEM = { agente: 'ele', rotina: 'uma rotina automática', dono: 'você' };
 
-  /** Parte o texto em pedaços de texto e de comentário HTML, numa varredura só (linear). Comentário sem
-      fechamento não é comentário: `<!--` e o que vem depois ficam como texto normal. */
-  const pedacos = (t) => {
-    const saida = [];
-    let i = 0, ini = 0;
-    for (;;) {
-      const a = t.indexOf('<!--', i);
-      if (a < 0) break;
-      const f = t.indexOf('-->', a + 4);
-      if (f < 0) break;
-      if (a > ini) saida.push({ comentario: false, texto: t.slice(ini, a) });
-      saida.push({ comentario: true, texto: t.slice(a + 4, f) });
-      i = ini = f + 3;
-    }
-    if (ini < t.length) saida.push({ comentario: false, texto: t.slice(ini) });
-    return saida;
-  };
-  const semComentarios = (t) => pedacos(t).filter(x => !x.comentario).map(x => x.texto).join('');
-
-  /** O conteúdo do comentário aparece como texto discreto (escapado), nunca escondido: o agente também o lê. */
-  function mdComentarios(texto) {
-    return pedacos(String(texto || '')).map(x => x.comentario
-      ? (x.texto.trim() ? `<div class="dgl-comentario">${esc(x.texto.trim())}</div>` : '')
-      : md(x.texto)).join('');
-  }
-
-  /** Markdown como a pessoa lê: se fora dos comentários não sobra conteúdo de verdade (só títulos, campos
-      sem valor e "(nada ainda)"), a frase "Nada anotado ainda."; senão, o texto com os comentários visíveis. */
-  function vazioParaLeitura(texto) {
-    const fora = semComentarios(String(texto || ''));
-    const sobra = fora.split('\n').map(l => l.trim()).filter(l => l
-      && !/^#{1,6}\s/.test(l)
-      && !/^[-*_]{3,}$/.test(l)
-      && !/^\*\*[^*]*:\*\*$/.test(l)
-      && !/^\*\*[^\p{L}\p{N}*]*\*\*$/u.test(l)   // negrito sem letra nem número: resto do modelo
-      && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
-      && !(l.length > 2 && l[0] === '*' && l[1] !== '*' && l[l.length - 1] === '*' && l.toLowerCase().includes('gerada por dg claw')));   // rodapé do modelo, sem regex
-    return !sobra.length;
-  }
-
   /** O miolo renderizado de um arquivo, conforme o tipo. Também usado pelo raio-X. */
   function renderizar(tipo, conteudo) {
     if (tipo === 'json') {
@@ -100,7 +60,7 @@
       }
       return `<pre class="app-code dgl-json">${esc(bonito)}</pre>`;
     }
-    if (tipo === 'md') return vazioParaLeitura(conteudo) ? md('Nada anotado ainda.') : mdComentarios(conteudo);
+    if (tipo === 'md') return md(String(conteudo || '').replace(/^\s*<!--[\s\S]*?-->\s*/, ''));
     return `<pre class="dgl-texto">${esc(conteudo)}</pre>`;
   }
 
@@ -300,5 +260,5 @@
     modoLeitura();
   }
 
-  window.DGLeitor = { abrir, fechar: () => fechar(false), renderizar, mdComentarios, haQuanto };
+  window.DGLeitor = { abrir, fechar: () => fechar(false), renderizar, haQuanto };
 })();

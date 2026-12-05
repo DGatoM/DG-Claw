@@ -138,13 +138,11 @@ test('send recusado por outro motivo continua com o texto antigo e sem "detalhe"
 });
 
 // ── A: cliente ────────────────────────────────────────────────────────────────
-test('cliente: faixa de uma linha, detalhe escondido e escapado, balão com Conectar conta e texto guardado', () => {
+test('cliente: faixa de uma linha, detalhe escondido e escapado, sem botão de reenvio pós-login', () => {
   assert.match(FONTE, /b\.textContent = 'Conectar agora'/);
   assert.match(FONTE, /r\.textContent = 'ver detalhes'/);
   assert.match(FONTE, /t\.textContent = String\(detalhe\)/, 'o detalhe técnico entra como texto, nunca como HTML');
-  assert.match(FONTE, /conectar-conta[^`]*>Conectar conta</);
-  assert.match(FONTE, /Enviar minha mensagem/);
-  assert.doesNotMatch(FONTE, /SL_CHAVE|slGuarda|slRestaura|sem-login:/, 'a mensagem recusada fica só na memória da página');
+  assert.doesNotMatch(FONTE, /Enviar minha mensagem|conectar-conta|enviar-guardada|slSincroniza|slLoginPronto|marcaSemLogin|viuSemLogin/);
   assert.match(FONTE, /e\.codigo === 'SEM_LOGIN' \|\| e\.codigo === 'LOGIN_EXPIRADO'/);
 });
 
@@ -159,19 +157,60 @@ test('marcaFalhou não duplica a frase "Não consegui" nem termina em ".."', () 
   assert.equal(erros[1], 'Não consegui entregar a mensagem: o app não respondeu. Toque em "reenviar" no balão.');
 });
 
-test('"Enviar minha mensagem" só aparece com confirmação positiva de login (sem_sinal não conta)', () => {
-  const render = [];
-  const ctx = carrega(['slSincroniza'], { render: () => render.push(1), mostraErro() {} });
-  const mk = () => ({ semLogin: true, estado: 'falhou', loginOk: false, viuSemLogin: false });
-  ctx.pendentes = [mk()];
-  vm.runInContext('var pendentes = this.pendentes;', ctx);
-  const p = ctx.pendentes[0];
-  ctx.slSincroniza(true, false);                 // a foto mostra que falta conta
-  assert.equal(p.viuSemLogin, true);
-  ctx.slSincroniza(false, false);                // sem alerta, mas sem sinal do agente: continua pendente
-  assert.equal(p.loginOk, false);
-  ctx.slSincroniza(false, true);                 // estado conhecido e sem alerta: conectado
-  assert.equal(p.loginOk, true);
+/** Roda mandaTexto recortada do arquivo real, com a API recusando por falta de login. */
+async function mandaRecusada(codigo, { campo = '', anexos = null, texto = 'oi, tudo bem?' } = {}) {
+  const log = { descartou: 0, erroLogin: null, expirado: 0 };
+  const pend = { n: 1, texto, tentativa: 1, anexos };
+  const ctx = carrega(['mandaTexto'], {
+    pendentes: [pend], comecaTentativa: () => 1, render() {}, setEstado() {}, lerRespostas: false,
+    btnEnviar: {}, entrada: { value: campo }, ajustaCampo() {},
+    api: async () => { throw Object.assign(new Error('Falta conectar.'), { codigo, dados: { detalhe: 'det' } }); },
+    descartar() { log.descartou++; }, leAbreAoRecusar() { log.expirado++; },
+    mostraErroLogin: (m, d, chave) => { log.erroLogin = [m, d, chave]; },
+    avisaEntrega() {}, falhouTentativa() { log.falhou = true; }, API: '/a', mostraErro() {},
+  });
+  await ctx.mandaTexto(pend);
+  return { log, entrada: ctx.entrada };
+}
+
+test('mensagem recusada por falta de login: o balão sai e o texto volta ao campo, sem sobrescrever o que já havia', async () => {
+  let r = await mandaRecusada('SEM_LOGIN');
+  assert.equal(r.log.descartou, 1);
+  assert.equal(r.entrada.value, 'oi, tudo bem?');
+  assert.deepEqual(r.log.erroLogin, ['Falta conectar.', 'det', false]);
+  assert.equal(r.log.expirado, 0);
+  r = await mandaRecusada('LOGIN_EXPIRADO', { campo: 'outra coisa' });
+  assert.equal(r.entrada.value, 'oi, tudo bem?\noutra coisa', 'junta, nunca sobrescreve');
+  assert.equal(r.log.expirado, 1, 'LOGIN_EXPIRADO continua abrindo o pop-up');
+  r = await mandaRecusada('CHAVE_RECUSADA');
+  assert.equal(r.log.erroLogin[2], true, 'chave recusada leva ao Cofre');
+  assert.equal(r.log.expirado, 0);
+});
+
+test('mensagem recusada por falta de login com anexo: segue o caminho comum de falha', async () => {
+  const r = await mandaRecusada('SEM_LOGIN', { anexos: [{ id: 'a' }] });
+  assert.equal(r.log.falhou, true);
+  assert.equal(r.log.descartou, 0);
+  assert.equal(r.entrada.value, '');
+});
+
+test('chave de API recusada: a faixa mostra o link do Cofre em vez de "Conectar agora"', () => {
+  assert.match(FONTE, /Abrir o Cofre/);
+  assert.match(FONTE, /#aba=cofre/);
+});
+
+test('"Gerar link novo" limpa o código no campo antes do redesenho (o redesenho copia o campo para lc.codigo)', async () => {
+  const campo = { value: '999999' };
+  const lc = { ocupado: false, erro: '', erroCodigo: '', codigo: '999999', enviouEm: 5 };
+  let valorNoRedesenho = null;
+  const ctx = carrega(['lcNovoLink', 'lcLimpaCampoCodigo'], {
+    lc, LOGIN_API: '/x', window: {}, document: { getElementById: () => campo },
+    lcDesenha() { valorNoRedesenho = campo.value; if (campo.value) lc.codigo = campo.value; },
+    api: async () => ({}), lcAbre() {}, lcInicia() {}, lcComeca() {}, mostraErro() {},
+  });
+  await ctx.lcNovoLink().catch(() => {});
+  assert.equal(valorNoRedesenho, '', 'o campo já estava vazio no primeiro redesenho');
+  assert.equal(lc.codigo, '');
 });
 
 // ── Código do login: o módulo real de tradução de erros (window.DGConectar) é o que a conversa usa ───────────

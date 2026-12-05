@@ -88,6 +88,17 @@ test('enviar: o 409 LOGIN_EXPIRADO do runner chega à tela com codigo e com a ca
   } finally { await s.fechar(); }
 });
 
+test('enviar: LOGIN_EXPIRADO com texto de chave de API recusada vira CHAVE_RECUSADA, com a frase do Cofre', async () => {
+  const s = await cenario({ status: 'errored', statusReason: 'runner:login-expirado',
+    falhaInput: { status: 409, corpo: { success: false, error: 'Invalid API key · Please run /login', code: 'LOGIN_EXPIRADO' } } });
+  try {
+    const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'oi' } });
+    assert.equal(r.status, 409); assert.equal(J(r).codigo, 'CHAVE_RECUSADA');
+    assert.equal(J(r).erro, 'A chave de API de Ana foi recusada. Confira a chave no Cofre.');
+    assert.match(J(r).detalhe, /Invalid API key/);
+  } finally { await s.fechar(); }
+});
+
 test('login: POST começa, codigo e DELETE repassam ao runner', async () => {
   const s = await cenario({ status: 'errored', statusReason: 'runner:sem-login' });
   try {

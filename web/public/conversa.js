@@ -695,7 +695,6 @@ async function lcConfere() {
 function lcConcluiu() {
   if (lc.fechaTimer) return;
   lcPara();
-  slLoginPronto();
   leLoginConcluido();
   // O oi é pedido já: o servidor espera o agente subir (até 60 s) e entrega uma vez só. Com o login
   // EXPIRADO não há oi: o runner reinicia a mesma sessão e entrega o recado "login-reconectado".
@@ -718,6 +717,11 @@ async function lcComeca() {
   } finally { lc.ocupado = false; lcDesenha(); }
 }
 
+function lcLimpaCampoCodigo() {
+  const campo = document.getElementById('lcCodigo');
+  if (campo) campo.value = '';
+}
+
 async function lcEnviaCodigo() {
   if (lc.ocupado) return;
   const campo = document.getElementById('lcCodigo');
@@ -727,6 +731,7 @@ async function lcEnviaCodigo() {
   try {
     await api(LOGIN_API + '/codigo', { method: 'POST', body: { codigo }, timeoutMs: 20000 });
     lc.codigo = '';
+    lcLimpaCampoCodigo();
     lc.enviouEm = Date.now();
   } catch (e) {
     // o motivo vem do servidor (traduzido para gente); sem motivo, a frase padrão
@@ -740,7 +745,9 @@ async function lcEnviaCodigo() {
 /* Código recusado: cancela o login parado e começa outro, de uma vez (o runner só aceita um login por vez). */
 async function lcNovoLink() {
   if (lc.ocupado) return;
-  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lc.codigo = ''; lcDesenha();
+  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lc.codigo = '';
+  lcLimpaCampoCodigo();   // o redesenho copia o campo para lc.codigo: sem limpar o campo, o código antigo voltaria
+  lcDesenha();
   try {
     await api(LOGIN_API, { method: 'DELETE', timeoutMs: 20000 });
   } catch (e) {
@@ -798,7 +805,6 @@ function lcSincroniza() {
   const expirado = !!est && est.alerta === 'login_expirado';
   const semLogin = !!est && (est.alerta === 'sem_login' || expirado);
   if (!semLogin) lc.dispensado = false;
-  if (est) slSincroniza(semLogin, !semLogin && est.estado !== 'sem_sinal');
   if (expirado) lc.expirado = true;
   if (semLogin && !lc.aberto && !lc.dispensado) lcAbre(false);
   else if (!semLogin && lc.aberto && !lc.manual && !lc.iniciado) lcFecha(false);
@@ -1708,15 +1714,6 @@ function metaPendente(p) {
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
            `${esc(p.erro || 'motivo desconhecido')} ` +
            `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
-  }
-  if (p.estado === 'falhou' && p.semLogin) {   // falta de login: o botão leva ao login; reenviar só depois de conectar
-    const ocupado = p.conferindo ? ' disabled' : '';
-    const acao = p.loginOk
-      ? `<button class="mini enviar-guardada" data-pend="${p.n}"${ocupado}>Enviar minha mensagem</button> `
-      : `<button class="mini conectar-conta" data-pend="${p.n}">Conectar conta</button> `;
-    return `<span class="meta"><span style="color:#c0392b;font-weight:600" title="${esc(p.erro || '')}">` +
-           `${p.loginOk ? 'conta conectada, falta enviar' : 'não foi enviada'}</span> ${acao}` +
-           `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
   }
   if (p.estado === 'falhou') {
     const ocupado = p.conferindo ? ' disabled' : '';
@@ -4206,14 +4203,22 @@ function conectarAgora() {
 }
 
 /* Faixa vermelha de UMA linha: a frase de gente, "Conectar agora", e o texto técnico só atrás de "ver detalhes". */
-function mostraErroLogin(mensagem, detalhe) {
+function mostraErroLogin(mensagem, detalhe, porChave) {
   mostraErro(mensagem);
   const acoes = document.createElement('div');
   acoes.className = 'acoes';
-  const b = document.createElement('button');
-  b.type = 'button'; b.className = 'mini'; b.textContent = 'Conectar agora';
-  b.addEventListener('click', conectarAgora);
-  acoes.append(b);
+  if (porChave) {   // chave de API recusada: o caminho é o Cofre do painel (só o dono), não um login de assinatura
+    if (!COLAB) {
+      const l = document.createElement('a');
+      l.className = 'mini'; l.href = '/p/' + encodeURIComponent(AGENTE.id) + '/#aba=cofre'; l.textContent = 'Abrir o Cofre';
+      acoes.append(l);
+    }
+  } else {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'mini'; b.textContent = 'Conectar agora';
+    b.addEventListener('click', conectarAgora);
+    acoes.append(b);
+  }
   if (detalhe) {
     const d = document.createElement('details');
     const r = document.createElement('summary');
@@ -4225,39 +4230,6 @@ function mostraErroLogin(mensagem, detalhe) {
   }
   fErro.append(acoes);
   respiroDasFaixas();
-}
-
-/* O envio voltou por falta de login (ou login vencido): o balão fica como "não foi enviada" com "Conectar conta". */
-function marcaSemLogin(p, e) {
-  const est = leEstAtual();
-  p.estado = 'falhou';
-  p.semLogin = true;
-  p.loginOk = false;
-  p.viuSemLogin = !!est && (est.alerta === 'sem_login' || est.alerta === 'login_expirado');
-  p.erro = e.message;
-  render();
-  mostraErroLogin(e.message, e.dados && e.dados.detalhe);
-  setEstado('sem conta conectada', true);
-  btnEnviar.disabled = false;
-  btnAnexo.disabled = false;
-}
-
-/* A conta foi conectada: os balões guardados passam a oferecer "Enviar minha mensagem" (nunca envia sozinho). */
-function slLoginPronto() {
-  let mudou = false;
-  for (const p of pendentes) if (p.semLogin && p.estado === 'falhou' && !p.loginOk) { p.loginOk = true; mudou = true; }
-  if (mudou) { mostraErro(''); render(); }
-}
-/* Chamado a cada foto de atividade. `semLogin`: a foto diz que falta conta ou que ela expirou. `conectado`: a foto
-   confirma que o agente responde (estado conhecido e sem alerta de login); sem sinal não conta como conectado. */
-function slSincroniza(semLogin, conectado) {
-  let mudou = false;
-  for (const p of pendentes) {
-    if (!p.semLogin || p.estado !== 'falhou' || p.loginOk) continue;
-    if (semLogin) p.viuSemLogin = true;
-    else if (p.viuSemLogin && conectado) { p.loginOk = true; mudou = true; }
-  }
-  if (mudou) { mostraErro(''); render(); }
 }
 
 function marcaFalhou(p, motivo, prefixo) {
@@ -4378,9 +4350,19 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'SEM_LOGIN' || e.codigo === 'LOGIN_EXPIRADO') {
-      if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') marcaSemLogin(pend, e);
-    } else falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
+    if ((e.codigo === 'SEM_LOGIN' || e.codigo === 'LOGIN_EXPIRADO' || e.codigo === 'CHAVE_RECUSADA') && !pend.anexos) {
+      // A mensagem não se perde: o balão sai e o texto volta ao campo, antes do que a pessoa já tenha digitado.
+      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
+        descartar(pend);
+        entrada.value = entrada.value.trim() ? pend.texto + '\n' + entrada.value : pend.texto;
+        ajustaCampo();
+      }
+      if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
+      mostraErroLogin(e.message, e.dados && e.dados.detalhe, e.codigo === 'CHAVE_RECUSADA');
+      avisaEntrega(pend, false, e.message);
+      return false;
+    }
+    falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
     if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
     avisaEntrega(pend, false, e.message);
     return false;
@@ -4441,8 +4423,7 @@ wrap.addEventListener('click', ev => {
   if (!bt) return;
   const p = pendentes.find(x => String(x.n) === bt.getAttribute('data-pend'));
   if (!p) return;
-  if (bt.classList.contains('reenviar') || bt.classList.contains('enviar-guardada')) reenviar(p);
-  else if (bt.classList.contains('conectar-conta')) conectarAgora();
+  if (bt.classList.contains('reenviar')) reenviar(p);
   else if (bt.classList.contains('descartar')) descartar(p);
 });
 

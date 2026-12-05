@@ -651,6 +651,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         return erro(409, `Falta conectar ${agente.nome} à sua conta da IA.`, { codigo: 'SEM_LOGIN', detalhe: String(r.erro || '') });
       }
       if (r.code === 'LOGIN_EXPIRADO') {
+        // O runner não informa o modo de acesso do agente: só o texto do erro (RX_LOGIN_EXPIRADO inclui "invalid api key").
+        // Se o texto fala em chave de API, a assinatura não tem culpa: o código próprio leva a pessoa ao Cofre.
+        if (/api[ _-]?key|x-api-key|chave/i.test(String(r.erro || ''))) {
+          return erro(409, `A chave de API de ${agente.nome} foi recusada. Confira a chave no Cofre.`, { codigo: 'CHAVE_RECUSADA', detalhe: String(r.erro || '') });
+        }
         return erro(409, `O login de ${agente.nome} expirou.`, { codigo: 'LOGIN_EXPIRADO', detalhe: String(r.erro || '') });
       }
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);

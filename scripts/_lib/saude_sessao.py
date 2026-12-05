@@ -783,6 +783,15 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     "Espere um minuto. Se continuar, avise quem cuida do sistema.", agora), interno
             interno["cardStatus"] = card.get("status")
             vivo = inject._bunker_vivo(card)
+            # O runner diz sozinho, nos dois motores, que o agente nunca entrou na conta. Vale antes de olhar o
+            # diario: o agente recem-criado nem tem transcricao, e sem isto ele aparecia como "Inativo".
+            if str(card.get("statusReason") or "") == "runner:sem-login":
+                interno["origemLogin"] = "runner"
+                interno["erroSintetico"] = False
+                publico = _saida("inativo" if vivo is False else "atencao", "login", "login_ausente", "refazer_login",
+                                 trecho="runner:sem-login", agora=agora)
+                publico["semLogin"] = True
+                return publico, interno
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None

@@ -44,25 +44,8 @@
     document.getElementById('campoSenha').focus();
   }
 
-  /* Lembra só o NOME do último usuário que entrou (nunca a senha). Como o envio é um POST comum, o site só
-     fica sabendo que deu certo na volta: no envio o nome vira "pendente"; se a página volta com ?erro, a
-     tentativa falhou e o pendente é descartado; se ela volta sem erro (a pessoa saiu e entrou de novo), o
-     pendente já tinha entrado e vira o último. */
-  const CHAVE_ULTIMO = 'dgclaw-ultimo-usuario', CHAVE_PENDENTE = 'dgclaw-usuario-pendente';
-  const guarda = (k, v) => { try { if (v) localStorage.setItem(k, v); } catch (e) { /* sem armazenamento: só não lembra */ } };
-  try {
-    const pendente = sessionStorage.getItem(CHAVE_PENDENTE);
-    sessionStorage.removeItem(CHAVE_PENDENTE);
-    if (pendente && !q.has('erro')) guarda(CHAVE_ULTIMO, pendente);
-  } catch (e) { /* sem armazenamento: só não lembra */ }
-  if (!u) {
-    let ultimo = '';
-    try { ultimo = localStorage.getItem(CHAVE_ULTIMO) || ''; } catch (e) { /* idem */ }
-    if (ultimo && ultimo.length < 80) {
-      document.getElementById('usuario').value = ultimo;
-      document.getElementById('campoSenha').focus();
-    }
-  }
+  /* Versões antigas guardavam o último usuário no navegador: apaga a chave velha. */
+  try { localStorage.removeItem('dgclaw-ultimo-usuario'); sessionStorage.removeItem('dgclaw-usuario-pendente'); } catch (e) { /* sem armazenamento: nada a apagar */ }
 
   /* Tremida curta no formulário quando o login não passa (respeita "reduzir movimento"). */
   const tremer = () => {
@@ -102,7 +85,6 @@
       tremer();
       return;
     }
-    try { sessionStorage.setItem(CHAVE_PENDENTE, usuarioEl.value.trim()); } catch (e) { /* sem armazenamento: só não lembra */ }
     setTimeout(() => {
       entrar.disabled = true;
       entrar.innerHTML = window.dsCarregando({ rotulo: 'Entrando', tamanho: 'p' }) + '<span>Entrando…</span>';
