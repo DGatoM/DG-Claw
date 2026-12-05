@@ -28,7 +28,7 @@ export interface ItemDaFila {
    *  sozinho, nunca, e não bloqueia os próximos. */
   incerto?: boolean;
   /** Só com `incerto`: o envio parou depois de o texto ser escrito no terminal e ANTES de qualquer Enter nosso, e ninguém de fora
-   *  escreveu desde então. O CLI nunca recebeu o pedido. Ele NUNCA volta sozinho para a fila (nem no boot, nem no spawn): só o botão Destravar do dono o devolve; qualquer escrita de fora com efeito no texto ou Enter tira a marca (vira incerto comum). */
+   *  escreveu desde então. O CLI nunca recebeu o pedido. Ele NUNCA volta sozinho para a fila (nem no boot, nem no spawn): o botão Destravar do dono só o descarta (nunca o reenvia); qualquer escrita de fora com efeito no texto ou Enter tira a marca (vira incerto comum). */
   naoEnviado?: true;
 }
 

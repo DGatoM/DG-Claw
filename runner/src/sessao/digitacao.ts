@@ -851,7 +851,9 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
     // caixa, e acabar() solta a fila logo depois: sem ela, o próximo pedido seria digitado por cima dele.
     if (suspender && (!envio || envio.aguardando)) suspenderPorRascunho(s);
     if (!envio?.aguardando) return;
-    reter(s, envio.item, motivo);
+    // Passa o envio e o contador da última tecla do próprio runner: o Destravar precisa do trecho escrito e do terminal para provar que a caixa
+    // só tem o que o runner escreveu (sem eles ele recusaria o Ctrl+C e o dono teria de limpar a caixa à mão).
+    reter(s, envio.item, motivo, envio, entradasEsperadas);
     talvezSoltarFila(s);
   };
 

@@ -64,7 +64,7 @@ function criarRunnerFalso(opcoes) {
         if (o.falhaDestravar) return json(o.falhaDestravar.status, o.falhaDestravar.corpo);
         rec.destravares.push(corpo);
         if (o.respostaDestravar) return json(o.respostaDestravar.status, o.respostaDestravar.corpo);
-        return json(200, { success: true, data: { destravado: true, reenfileirados: corpo.reenviar || [] } });
+        return json(200, { success: true, data: { destravado: true, descartados: corpo.descartar || [] } });
       });
       return undefined;
     }

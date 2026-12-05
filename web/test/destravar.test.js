@@ -69,26 +69,26 @@ test('envio: a resposta diz que a mensagem entrou na fila (entrega) e o log não
   } finally { await s.fechar(); }
 });
 
-test('destravar: repassa os ids ao runner e devolve os reenfileirados', async () => {
+test('destravar: repassa os ids ao runner como pedidos a DESCARTAR e devolve os descartados (nada é reenviado)', async () => {
   const s = await cenario({ status: 'idle' });
   try {
-    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'], aceitarDuplicar: true } });
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'], aceitarDuplicar: true, reenviar: ['aaaa0001'] } });
     assert.equal(r.status, 200, r.texto);
-    assert.deepEqual(r.json, { ok: true, agente: 'ana', reenfileirados: ['aaaa0001'] });
-    assert.deepEqual(s.runner.rec.destravares, [{ reenviar: ['aaaa0001'], aceitarDuplicar: true }]);
+    assert.deepEqual(r.json, { ok: true, agente: 'ana', descartados: ['aaaa0001'] });
+    assert.deepEqual(s.runner.rec.destravares, [{ descartar: ['aaaa0001'] }], 'só o campo de descarte segue ao runner: campos antigos de reenvio são ignorados');
     const so = await s.t.c.post('/api/v1/agents/ana/destravar', { json: {} });
     assert.equal(so.status, 200, so.texto);
-    assert.deepEqual(s.runner.rec.destravares[1], { reenviar: [], aceitarDuplicar: false });
+    assert.deepEqual(s.runner.rec.destravares[1], { descartar: [] });
   } finally { await s.fechar(); }
 });
 
 test('destravar: ids inválidos são 400 e nada vai ao runner', async () => {
   const s = await cenario({ status: 'idle' });
   try {
-    for (const json of [{ reenviar: 'aaaa0001' }, { reenviar: ['../x'] }, { reenviar: ['aaaa0001', 'aaaa0001'] }, { reenviar: Array(21).fill('aaaa0001') }, { aceitarDuplicar: 'sim' }]) {
+    for (const json of [{ descartar: 'aaaa0001' }, { descartar: ['../x'] }, { descartar: ['aaaa0001', 'aaaa0001'] }, { descartar: Array(21).fill('aaaa0001') }]) {
       const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json });
       assert.equal(r.status, 400, JSON.stringify(json).slice(0, 40));
-      assert.match(r.json.erro, /reenviar|aceitarDuplicar/);
+      assert.match(r.json.erro, /descartar/);
     }
     assert.equal(s.runner.rec.destravares.length, 0);
   } finally { await s.fechar(); }
@@ -97,7 +97,7 @@ test('destravar: ids inválidos são 400 e nada vai ao runner', async () => {
 test('destravar: runner que recusa (409) volta com motivo e o que fazer; runner antigo (404) volta com mensagem clara', async () => {
   const s = await cenario({ status: 'idle', falhaDestravar: { status: 409, corpo: { success: false, error: 'O terminal está com um diálogo aberto.', howToFix: 'responder o diálogo.', code: 'DIALOGO_ABERTO' } } });
   try {
-    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
     assert.equal(r.status, 409);
     assert.equal(r.json.codigo, 'DIALOGO_ABERTO');
     assert.match(r.json.erro, /diálogo ou pergunta aberto/);
@@ -106,7 +106,7 @@ test('destravar: runner que recusa (409) volta com motivo e o que fazer; runner 
   } finally { await s.fechar(); }
   const antigo = await cenario({ status: 'idle', semRotaDestravar: true });
   try {
-    const r = await antigo.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    const r = await antigo.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
     assert.equal(r.status, 501);
     assert.match(r.json.erro, /versão antiga/);
     assert.match(r.json.erro, /Reiniciar/);
@@ -116,7 +116,7 @@ test('destravar: runner que recusa (409) volta com motivo e o que fazer; runner 
 test('destravar: sem sessão é recusado e nada vai ao runner', async () => {
   const s = await cenario({ status: 'idle' }, { login: false });
   try {
-    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
     assert.ok(r.status === 401 || r.status === 403, `status ${r.status}`);
     assert.equal(s.runner.rec.destravares.length, 0);
   } finally { await s.fechar(); }
@@ -156,7 +156,7 @@ test('destravar: código desconhecido, formato errado de sucesso ou texto do run
   for (const respostaDestravar of casos) {
     const s = await cenario({ status: 'idle', respostaDestravar });
     try {
-      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
       assert.equal(r.status, 504, r.texto);
       assert.equal(r.json.codigo, 'INCERTO');
       assert.match(r.json.erro, /Não sei se/);
@@ -168,7 +168,7 @@ test('destravar: código desconhecido, formato errado de sucesso ou texto do run
 test('destravar: a fila que o runner não conseguiu gravar volta com o motivo em português e o código', async () => {
   const s = await cenario({ status: 'idle', respostaDestravar: { status: 503, corpo: { success: false, error: 'x', code: 'FILA_NAO_GRAVADA' } } });
   try {
-    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
     assert.equal(r.status, 502, r.texto);
     assert.equal(r.json.codigo, 'FILA_NAO_GRAVADA');
     assert.match(r.json.erro, /Os pedidos continuam guardados/);
@@ -179,7 +179,7 @@ test('destravar: runner fora do ar antes do envio é 503 RUNNER_FORA; conexão q
   const s = await cenario({ status: 'idle' });
   try {
     await s.runner.fechar();
-    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
+    const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
     assert.ok(r.status === 503 || r.status === 504, r.texto);
     if (r.status === 503) assert.match(r.json.erro, /Nada foi feito/);
     else assert.match(r.json.erro, /Não sei se/);
@@ -194,17 +194,17 @@ test('destravar: ids confirmados pelo runner diferentes dos pedidos (a mais, a m
     ['aaaa0001', 'aaaa0001'],
     [7],
   ];
-  for (const reenfileirados of casos) {
-    const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, reenfileirados } } } });
+  for (const descartados of casos) {
+    const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, descartados } } } });
     try {
-      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { reenviar: ['aaaa0001'] } });
-      assert.equal(r.status, 504, `${JSON.stringify(reenfileirados)}: ${r.texto}`);
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
+      assert.equal(r.status, 504, `${JSON.stringify(descartados)}: ${r.texto}`);
       assert.equal(r.json.codigo, 'INCERTO');
-      assert.doesNotMatch(r.texto, /reenfileirados/);
+      assert.doesNotMatch(r.texto, /descartados/);
     } finally { await s.fechar(); }
   }
   // Sem pedido (só liberar a caixa): o runner não pode confirmar pedido nenhum.
-  const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, reenfileirados: ['aaaa0001'] } } } });
+  const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, descartados: ['aaaa0001'] } } } });
   try {
     const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: {} });
     assert.equal(r.status, 504, r.texto);

@@ -561,16 +561,12 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             json(res, { success: false, error: (corpo as { __erro: string }).__erro }, 400);
             return;
           }
-          const { reenviar, aceitarDuplicar } = corpo as { reenviar?: unknown; aceitarDuplicar?: unknown };
-          if (reenviar !== undefined && (!Array.isArray(reenviar) || reenviar.length > 20 || reenviar.some((x) => typeof x !== "string" || !/^[0-9a-f]{8}$/.test(x)) || new Set(reenviar).size !== reenviar.length)) {
-            json(res, { success: false, error: '"reenviar" precisa ser uma lista de até 20 ids de pedidos retidos (8 caracteres, sem repetir).', howToFix: "pegar os ids em retidosLista, na resposta de GET /api/agents/:id", code: "REENVIAR_INVALIDO" }, 400);
+          const { descartar } = corpo as { descartar?: unknown };
+          if (descartar !== undefined && (!Array.isArray(descartar) || descartar.length > 20 || descartar.some((x) => typeof x !== "string" || !/^[0-9a-f]{8}$/.test(x)) || new Set(descartar).size !== descartar.length)) {
+            json(res, { success: false, error: '"descartar" precisa ser uma lista de até 20 ids de pedidos retidos (8 caracteres, sem repetir).', howToFix: "pegar os ids em retidosLista, na resposta de GET /api/agents/:id", code: "DESCARTAR_INVALIDO" }, 400);
             return;
           }
-          if (aceitarDuplicar !== undefined && typeof aceitarDuplicar !== "boolean") {
-            json(res, { success: false, error: `"aceitarDuplicar" precisa ser true ou false. Recebido: ${typeof aceitarDuplicar}`, code: "ACEITAR_DUPLICAR_INVALIDO" }, 400);
-            return;
-          }
-          const r = await destravar(sessao, { reenviar: (reenviar as string[] | undefined) ?? [], aceitarDuplicar: aceitarDuplicar === true });
+          const r = await destravar(sessao, { descartar: (descartar as string[] | undefined) ?? [] });
           if (!r.ok) {
             json(res, { success: false, error: r.erro, howToFix: r.comoResolver, code: r.code }, r.status);
             return;

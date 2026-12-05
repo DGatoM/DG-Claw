@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { ItemDaFila } from "../fila-ocioso.js";
@@ -7,14 +8,12 @@ import { caixaAltaSemDialogo, caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa
 import { TRAVA_CTRL_C_MS, ESPERA_CAIXA_LIMPAR_MS } from "./constantes.js";
 
 export interface PedidoDeDestravar {
-  /** Ids dos pedidos retidos que voltam para a frente da fila, na ordem pedida. */
-  reenviar: string[];
-  /** Confirma que um pedido com chegada incerta pode ser entregue de novo (o agente pode executá-lo duas vezes). */
-  aceitarDuplicar: boolean;
+  /** Ids dos pedidos retidos que são descartados da fila. Nenhum pedido volta para a fila por aqui: o dono manda de novo pela conversa. */
+  descartar: string[];
 }
 
 export type RespostaDeDestravar =
-  | { ok: true; data: { destravado: true; reenfileirados: string[] } }
+  | { ok: true; data: { destravado: true; descartados: string[] } }
   | { ok: false; status: number; erro: string; comoResolver: string; code: string };
 
 const falha = (status: number, code: string, erro: string, comoResolver: string): RespostaDeDestravar => ({ ok: false, status, erro, comoResolver, code });
@@ -23,8 +22,9 @@ const USAR_REINICIAR = "usar o botão Reiniciar do agente (aba Sessões); os ped
 /** O último Ctrl+C que o destravar mandou, por sessão: dois seguidos fecham o CLI. */
 const ultimoCtrlC = new WeakMap<Sessao, number>();
 
-/** Esvazia a caixa do terminal (um Ctrl+C só, e nunca com a caixa vazia) e devolve para a frente da fila os pedidos retidos pedidos.
- *  Roda na cadeia de envio do terminal, então não se intercala com uma digitação. Se qualquer exigência falha, nada muda: os pedidos
+/** Esvazia a caixa do terminal (um Ctrl+C só, e nunca com a caixa vazia), solta a digitação suspensa e DESCARTA os pedidos retidos pedidos.
+ *  Nada é reenviado: o texto de um pedido retido não volta para a fila, e quem quiser o pedido de novo manda pela conversa (assim ele passa
+ *  pelos mesmos filtros de qualquer envio novo). Roda na cadeia de envio do terminal, então não se intercala com uma digitação. Se qualquer exigência falha, nada muda: os pedidos
  *  seguem retidos e nenhuma tecla foi escrita (a única escrita é o Ctrl+C, e só depois de todas as conferências). */
 export function destravar(s: Sessao, pedido: PedidoDeDestravar): Promise<RespostaDeDestravar> {
   // O terminal é o do recebimento do pedido, e a vez na cadeia não se espera: com um envio digitando (uma colagem leva segundos) o
@@ -48,7 +48,7 @@ export function destravar(s: Sessao, pedido: PedidoDeDestravar): Promise<Respost
 
 /** Algo mudou desde as conferências? Alguém escreveu no terminal (um Enter do dono em outra aba pode ter aceito o pedido), o agente deixou
  *  de estar ocioso, o terminal foi trocado ou os pedidos já não estão como estavam. Cada passo que age (a tecla, a fila) confere de novo. */
-function mudouDesde(s: Sessao, proc: Sessao["proc"], entradas: number, itens: ItemDaFila[], aceitarDuplicar: boolean): RespostaDeDestravar | null {
+function mudouDesde(s: Sessao, proc: Sessao["proc"], entradas: number, itens: ItemDaFila[]): RespostaDeDestravar | null {
   if (s.proc !== proc || !proc) return falha(409, "TERMINAL_TROCADO", "O terminal foi trocado durante o destravar.", "tentar de novo");
   if (s.entradasManuais !== entradas) {
     return falha(409, "ALGUEM_ESCREVEU", "Alguém escreveu no terminal enquanto eu conferia, e a tela que li já não vale.", "olhar o terminal do agente e tentar de novo");
@@ -57,8 +57,8 @@ function mudouDesde(s: Sessao, proc: Sessao["proc"], entradas: number, itens: It
     return falha(409, "AGENTE_OCUPADO", `O agente está ${s.estado.status} e não ocioso, e só se destrava com ele parado.`, "esperar o agente terminar o que está fazendo e tentar de novo");
   }
   for (const item of itens) {
-    if (!s.retidos.includes(item) || (!item.naoEnviado && !aceitarDuplicar)) {
-      return falha(409, "PEDIDO_MUDOU", `O pedido ${item.id ?? "?"} mudou enquanto eu conferia (foi reenviado, descartado ou deixou de ser seguro reenviar).`, "atualizar a tela e conferir os pedidos retidos");
+    if (!s.retidos.includes(item)) {
+      return falha(409, "PEDIDO_MUDOU", `O pedido ${item.id ?? "?"} mudou enquanto eu conferia (já foi descartado).`, "atualizar a tela e conferir os pedidos retidos");
     }
   }
   return null;
@@ -66,7 +66,7 @@ function mudouDesde(s: Sessao, proc: Sessao["proc"], entradas: number, itens: It
 
 async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sessao["proc"]): Promise<RespostaDeDestravar> {
   const proc = s.proc;
-  if (!proc) return falha(409, "SEM_TERMINAL", "O agente não tem um terminal vivo para destravar.", "subir o agente (Retomar ou Reiniciar) e tentar de novo; os pedidos retidos voltam sozinhos quando o terminal novo subir, se nunca chegaram ao agente");
+  if (!proc) return falha(409, "SEM_TERMINAL", "O agente não tem um terminal vivo para destravar.", "subir o agente (Retomar ou Reiniciar) e tentar de novo; os pedidos retidos continuam guardados e nada volta sozinho nem pelo botão: o dono manda de novo pela conversa o que ainda quiser");
   if (proc !== procRecebido) return falha(409, "TERMINAL_TROCADO", "O terminal foi trocado desde que o pedido chegou.", "tentar de novo");
   if (s.estado.status !== "idle") {
     return falha(409, "AGENTE_OCUPADO", `O agente está ${s.estado.status} e não ocioso, e só se destrava com ele parado.`, "esperar o agente terminar o que está fazendo e tentar de novo");
@@ -76,12 +76,9 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
 
   const entradas = s.entradasManuais;
   const itens: ItemDaFila[] = [];
-  for (const id of pedido.reenviar) {
+  for (const id of pedido.descartar) {
     const item = s.retidos.find((it) => it.id === id);
-    if (!item) return falha(409, "PEDIDO_NAO_RETIDO", `O pedido ${id} não está entre os retidos deste agente (já foi reenviado ou descartado).`, "atualizar a tela e conferir quais pedidos ainda aparecem como retidos");
-    if (!item.naoEnviado && !pedido.aceitarDuplicar) {
-      return falha(409, "CHEGADA_INCERTA", `Não sei se o pedido ${id} chegou ao agente. Reenviá-lo pode fazer o agente executá-lo duas vezes.`, 'conferir a conversa do agente e, se for reenviar mesmo assim, repetir o pedido com "aceitarDuplicar": true');
-    }
+    if (!item) return falha(409, "PEDIDO_NAO_RETIDO", `O pedido ${id} não está entre os retidos deste agente (já foi descartado).`, "atualizar a tela e conferir quais pedidos ainda aparecem como retidos");
     itens.push(item);
   }
 
@@ -98,7 +95,7 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
   if (haDialogoNaTela(tela)) {
     return falha(409, "DIALOGO_ABERTO", "O terminal está com um diálogo ou pergunta aberto, e um Ctrl+C ali poderia respondê-lo.", "responder o diálogo no terminal do agente (aba Sessões, botão Terminal) e tentar de novo");
   }
-  const mudou1 = mudouDesde(s, proc, entradas, itens, pedido.aceitarDuplicar);
+  const mudou1 = mudouDesde(s, proc, entradas, itens);
   if (mudou1) return mudou1;
 
   let entradasDepois = entradas;
@@ -115,7 +112,7 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
         409,
         "CAIXA_MEXIDA",
         "A caixa do terminal pode ter sido editada à mão, ou o terminal foi trocado desde que o pedido foi escrito, e por isso não mando Ctrl+C: ele poderia apagar texto que não é do pedido.",
-        "abrir o terminal do agente (aba Sessões, botão Terminal), limpar a caixa à mão e tentar de novo; com a caixa vazia o pedido volta para a fila",
+        "abrir o terminal do agente (aba Sessões, botão Terminal), limpar a caixa à mão e tentar de novo; com a caixa vazia o Destravar solta a digitação",
       );
     }
     const escritos = validos.map((e) => e.trecho);
@@ -127,7 +124,7 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
     if (desde < TRAVA_CTRL_C_MS) {
       return falha(409, "AGUARDE", `Já mandei um Ctrl+C há ${Math.ceil(desde / 1000)}s e um segundo seguido fecharia o agente.`, `esperar ${Math.ceil((TRAVA_CTRL_C_MS - desde) / 1000)}s e tentar de novo, ou usar Reiniciar`);
     }
-    const mudou2 = mudouDesde(s, proc, entradas, itens, pedido.aceitarDuplicar);
+    const mudou2 = mudouDesde(s, proc, entradas, itens);
     if (mudou2) return mudou2;
     ultimoCtrlC.set(s, Date.now());
     log.aviso(s.a("entrada"), "destravar: a caixa do terminal tem texto que ninguém vai enviar; mandando um Ctrl+C só para esvaziá-la");
@@ -146,29 +143,38 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
     }
   }
 
-  const mudou3 = mudouDesde(s, proc, entradasDepois, itens, pedido.aceitarDuplicar);
+  const mudou3 = mudouDesde(s, proc, entradasDepois, itens);
   if (mudou3) return mudou3;
-  // Só solta a fila e responde sucesso depois de gravar: com o disco falhando o estado anterior volta inteiro.
-  const retidosAntes = [...s.retidos];
-  const filaAntes = [...s.filaQuandoIdle];
-  const copias = itens.map((it) => ({ ...it }));
-  for (const item of itens) {
-    s.retidos.splice(s.retidos.indexOf(item), 1);
-    limparMarcasDeRetido(item);
-  }
-  s.filaQuandoIdle.unshift(...itens);
-  if (espelharFilaDetalhado(s) === "falhou") {
-    s.retidos = retidosAntes;
-    s.filaQuandoIdle = filaAntes;
-    itens.forEach((item, k) => Object.assign(item, copias[k]));
-    espelharFilaDetalhado(s);
-    log.erro(s.a("entrada"), "destravar: não consegui gravar a fila no disco; os pedidos continuam retidos e a fila não foi solta", `conferir o espaço em disco e as permissões de ${s.arquivoDaFila} e tentar de novo`);
-    return falha(503, "FILA_NAO_GRAVADA", "Não consegui gravar a fila no disco, então nada foi reenviado.", "conferir o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
+  // Descarta os pedidos escolhidos. Só solta a digitação e responde sucesso depois de gravar: com o disco falhando o estado anterior volta inteiro.
+  if (itens.length > 0) {
+    // Um arquivo da fila que existe e não dá para ler não pode ser tratado como fila vazia: gravar por cima apagaria o que há nele.
+    try {
+      fs.readFileSync(s.arquivoDaFila);
+    } catch (err) {
+      const codigo = (err as NodeJS.ErrnoException).code;
+      if (codigo !== "ENOENT" && codigo !== "ENOTDIR") {
+        log.erro(s.a("entrada"), `destravar: não consegui ler o arquivo da fila ${s.arquivoDaFila} (${err instanceof Error ? err.message : String(err)}); não gravei nada e os pedidos continuam retidos`, `conferir as permissões de ${s.arquivoDaFila} e tentar de novo`);
+        return falha(503, "FILA_ILEGIVEL", "Não consegui ler o arquivo da fila no disco, e não vou gravar por cima dele.", "conferir as permissões e o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
+      }
+    }
+    const retidosAntes = [...s.retidos];
+    const copias = itens.map((it) => ({ ...it }));
+    for (const item of itens) {
+      s.retidos.splice(s.retidos.indexOf(item), 1);
+      limparMarcasDeRetido(item);
+    }
+    if (espelharFilaDetalhado(s) === "falhou") {
+      s.retidos = retidosAntes;
+      itens.forEach((item, k) => Object.assign(item, copias[k]));
+      espelharFilaDetalhado(s);
+      log.erro(s.a("entrada"), "destravar: não consegui gravar a fila no disco; os pedidos continuam retidos e a digitação não foi solta", `conferir o espaço em disco e as permissões de ${s.arquivoDaFila} e tentar de novo`);
+      return falha(503, "FILA_NAO_GRAVADA", "Não consegui gravar a fila no disco, então nada foi descartado.", "conferir o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
+    }
   }
   levantarSuspensao(s);
-  log.info(s.a("entrada"), `destravar: a caixa está vazia e a digitação voltou; ${itens.length} pedido(s) retido(s) (${itens.map((it) => it.id ?? "?").join(", ") || "nenhum"}) voltaram para a frente da fila`);
+  log.info(s.a("entrada"), `destravar: a caixa está vazia e a digitação voltou; ${itens.length} pedido(s) retido(s) descartado(s) (${itens.map((it) => it.id ?? "?").join(", ") || "nenhum"}), nenhum reenviado`);
   talvezSoltarFila(s);
-  return { ok: true, data: { destravado: true, reenfileirados: itens.map((it) => it.id as string) } };
+  return { ok: true, data: { destravado: true, descartados: itens.map((it) => it.id as string) } };
 }
 
 /** Espera a tela assentar (até ESPERA_CAIXA_LIMPAR_MS) e exige a caixa vazia em duas leituras seguidas. */

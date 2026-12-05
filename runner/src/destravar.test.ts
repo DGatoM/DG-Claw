@@ -14,7 +14,7 @@ logarClaude(amb);
 const { GerenteDeSessoes } = await import("./sessoes.js");
 const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
-const { devolverSemRecibo, espelharFila, registrarEscrito, talvezSoltarFila, textoSemControle } = await import("./sessao/fila.js");
+const { devolverSemRecibo, escritoDe, espelharFila, registrarEscrito, talvezSoltarFila, textoSemControle } = await import("./sessao/fila.js");
 const { gravarFila } = await import("./fila-ocioso.js");
 const { Sessao } = await import("./sessao.js");
 
@@ -206,7 +206,7 @@ test("reinício do runner: NENHUM retido volta sozinho para a fila; o não envia
   s2.parar("fim do teste");
 });
 
-test("destravar: se o terminal mudou ou alguém escreveu depois do texto, NÃO manda Ctrl+C (409 CAIXA_MEXIDA); com a caixa vazia ainda devolve o pedido à fila", async () => {
+test("destravar: se o terminal mudou ou alguém escreveu depois do texto, NÃO manda Ctrl+C (409 CAIXA_MEXIDA); com a caixa vazia só descarta o pedido (nada volta à fila)", async () => {
   await subirComCaixaAlta();
   await esperarSemEnvio();
   s.retidos = [];
@@ -221,7 +221,7 @@ test("destravar: se o terminal mudou ou alguém escreveu depois do texto, NÃO m
   s.escrever(" edição do dono");
   await dormir(600);
   let antes = ctrlCs();
-  let r = await destravar({ reenviar: ["dddd0009"] });
+  let r = await destravar({ descartar: ["dddd0009"] });
   assert.equal(r.status, 409, JSON.stringify(r.corpo));
   assert.equal(r.corpo.code, "CAIXA_MEXIDA");
   assert.match(r.corpo.howToFix ?? r.corpo.comoResolver ?? "", /limpar a caixa à mão/);
@@ -229,32 +229,35 @@ test("destravar: se o terminal mudou ou alguém escreveu depois do texto, NÃO m
   assert.equal(s.retidos.length, 1, "o pedido continua retido");
   // Outro terminal: o PTY guardado já não é o de agora.
   registrarEscrito(item, sujo, {} as never, s.entradasManuais);
-  r = await destravar({ reenviar: ["dddd0009"] });
+  r = await destravar({ descartar: ["dddd0009"] });
   assert.equal(r.status, 409, JSON.stringify(r.corpo));
   assert.equal(r.corpo.code, "CAIXA_MEXIDA");
   assert.equal(ctrlCs(), antes);
-  // O dono limpou a caixa à mão: com a caixa vazia o pedido volta para a fila, sem Ctrl+C.
+  // O dono limpou a caixa à mão: com a caixa vazia o pedido é descartado e NÃO volta para a fila, sem Ctrl+C.
   s.escrever("\u0003");
   await dormir(600);
   antes = ctrlCs();
-  r = await destravar({ reenviar: ["dddd0009"] });
+  r = await destravar({ descartar: ["dddd0009"] });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(ctrlCs(), antes, "caixa vazia: sem Ctrl+C");
-  await esperarAte(() => promptsDe(item.texto) === 1, 25_000, "o pedido ser entregue");
+  await dormir(500);
+  assert.equal(promptsDe(item.texto), 0, "o pedido descartado nunca é enviado");
+  assert.equal(s.retidos.length, 0);
+  assert.equal(s.filaQuandoIdle.length, 0);
   await esperarSemEnvio();
   s.retidos = [];
 });
 
 test("POST /destravar: corpo inválido é 400 com o motivo", async () => {
-  for (const corpo of [{ reenviar: "aaaa0001" }, { reenviar: ["../x"] }, { reenviar: ["aaaa0001", "aaaa0001"] }, { reenviar: Array(21).fill("aaaa0001") }, { aceitarDuplicar: "sim" }]) {
+  for (const corpo of [{ descartar: "aaaa0001" }, { descartar: ["../x"] }, { descartar: ["aaaa0001", "aaaa0001"] }, { descartar: Array(21).fill("aaaa0001") }]) {
     const r = await destravar(corpo);
     assert.equal(r.status, 400, JSON.stringify(corpo).slice(0, 50));
-    assert.match(r.corpo.error, /reenviar|aceitarDuplicar/);
+    assert.match(r.corpo.error, /descartar/);
     assert.ok(r.corpo.code);
   }
 });
 
-test("destravar: caixa com texto que ninguém vai enviar leva UM Ctrl+C, o pedido volta para a frente da fila e é entregue uma vez", async () => {
+test("destravar: caixa com texto que ninguém vai enviar leva UM Ctrl+C, o pedido é descartado, não volta à fila e a fila seguinte anda", async () => {
   await subirComCaixaAlta();
   s.retidos = [];
   const sujo = textoLongo(2000);
@@ -269,15 +272,20 @@ test("destravar: caixa com texto que ninguém vai enviar leva UM Ctrl+C, o pedid
   s.digitacaoSuspensaEm = Date.now();
   assert.equal((await req("GET", `/api/agents/${ID}`)).corpo.data.digitacaoSuspensa, true);
 
-  const r = await destravar({ reenviar: ["dddd0001"] });
+  const r = await destravar({ descartar: ["dddd0001"] });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
-  assert.deepEqual(r.corpo, { success: true, data: { destravado: true, reenfileirados: ["dddd0001"] } });
+  assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: ["dddd0001"] } });
   assert.equal(ctrlCs() - antes, 1, "um Ctrl+C só");
   assert.equal(s.digitacaoSuspensaEm, null);
-  await esperarAte(() => promptsDe(texto) === 1, 25_000, "o pedido ser entregue");
-  await esperarSemEnvio();
-  assert.equal(claudes().filter((l) => l.modo === "prompt" && l.texto === sujo.trim()).length, 0, "o texto parcial que ficou na caixa nunca foi enviado");
   assert.equal(s.retidos.length, 0);
+  assert.equal(s.filaQuandoIdle.length, 0, "nada voltou para a fila");
+  assert.deepEqual(filaEmDisco(), [], "o arquivo da fila não guarda o pedido descartado");
+  // A fila seguinte anda: um pedido novo, depois do destravar, é digitado e entregue uma vez.
+  s.enfileirarQuandoOcioso("pedido-seguinte-depois-do-destravar");
+  await esperarAte(() => promptsDe("pedido-seguinte-depois-do-destravar") === 1, 25_000, "o pedido seguinte ser entregue");
+  await esperarSemEnvio();
+  assert.equal(promptsDe(texto), 0, "o pedido descartado nunca foi enviado");
+  assert.equal(claudes().filter((l) => l.modo === "prompt" && l.texto === sujo.trim()).length, 0, "o texto parcial que ficou na caixa nunca foi enviado");
 });
 
 test("destravar: o que está na caixa precisa ser o trecho que o runner escreveu, também com borda e rodapé; texto de outra origem recusa sem tecla", async () => {
@@ -291,14 +299,14 @@ test("destravar: o que está na caixa precisa ser o trecho que o runner escreveu
   s.escrever(textoLongo(2000).replace(/item/g, "coisa"));   // texto de outra origem, mais alto que a tela (tela com borda e rodapé do Claude)
   registrarEscrito(item, item.texto, s.proc, s.entradasManuais);
   await dormir(600);
-  const r = await destravar({ reenviar: ["dddd0003"] });
+  const r = await destravar({ descartar: ["dddd0003"] });
   assert.equal(r.status, 409, JSON.stringify(r.corpo));
   assert.equal(r.corpo.code, "CAIXA_NAO_RECONHECIDA");
   assert.equal(ctrlCs(), antes, "nenhuma tecla foi escrita");
   assert.deepEqual(s.retidos.map((i) => i.id), ["dddd0003"]);
   // Sem trecho escrito conhecido (o terminal em que o pedido foi escrito já não existe), a caixa com texto nunca é apagada por palpite.
   s.retidos = [{ texto: "sem-trecho", em: 6, digitado: true, incerto: true, naoEnviado: true, id: "dddd0004" }];
-  const r2 = await destravar({ reenviar: ["dddd0004"] });
+  const r2 = await destravar({ descartar: ["dddd0004"] });
   assert.equal(r2.status, 409);
   assert.equal(r2.corpo.code, "CAIXA_NAO_RECONHECIDA");
   assert.equal(ctrlCs(), antes);
@@ -321,7 +329,7 @@ test("destravar: tecla do dono sem redesenho depois dela é tela antiga (409 TEL
   const antes = ctrlCs();
   s.registrarEscritaDeFora("x");   // o dono digitou e o terminal ainda não redesenhou: a tela é a imagem de antes da tecla
   try {
-    const r = await destravar({ reenviar: ["dddd0005"], aceitarDuplicar: true });
+    const r = await destravar({ descartar: ["dddd0005"] });
     assert.equal(r.status, 409, JSON.stringify(r.corpo));
     assert.equal(r.corpo.code, "TELA_ANTIGA");
     assert.equal(ctrlCs(), antes, "nenhuma tecla foi escrita");
@@ -336,20 +344,22 @@ test("destravar: tecla do dono sem redesenho depois dela é tela antiga (409 TEL
   }
 });
 
-test("destravar com a caixa vazia: nenhuma tecla é escrita, e o pedido volta para a fila", async () => {
+test("destravar com a caixa vazia: nenhuma tecla é escrita, e o pedido é só descartado", async () => {
   await subirComCaixaAlta();
   await esperarSemEnvio();
   s.retidos = [{ texto: "caixa-vazia-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "dddd0002" }];
   s.digitacaoSuspensaEm = Date.now();
   const antes = ctrlCs();
-  const r = await destravar({ reenviar: ["dddd0002"] });
+  const r = await destravar({ descartar: ["dddd0002"] });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(ctrlCs(), antes, "com a caixa vazia o Ctrl+C nunca é mandado");
-  await esperarAte(() => promptsDe("caixa-vazia-1") === 1, 25_000, "o pedido ser entregue");
+  await dormir(500);
+  assert.equal(promptsDe("caixa-vazia-1"), 0, "o pedido descartado nunca é enviado");
+  assert.equal(s.filaQuandoIdle.length, 0);
   await esperarSemEnvio();
 });
 
-test("destravar recusa com 409 e SEM escrever nada: diálogo aberto, pedido de chegada incerta sem aceitarDuplicar, id desconhecido", async () => {
+test("destravar recusa com 409 e SEM escrever nada: diálogo aberto e id desconhecido", async () => {
   await subirComCaixaAlta();
   await esperarSemEnvio();
   s.retidos = [
@@ -358,33 +368,32 @@ test("destravar recusa com 409 e SEM escrever nada: diálogo aberto, pedido de c
   ];
   espelharFila(s);
   const antes = ctrlCs();
-  const incerto = await destravar({ reenviar: ["eeee0001"] });
-  assert.equal(incerto.status, 409);
-  assert.equal(incerto.corpo.code, "CHEGADA_INCERTA");
-  assert.match(incerto.corpo.howToFix, /aceitarDuplicar/);
-  const desconhecido = await destravar({ reenviar: ["ffff9999"] });
+  const desconhecido = await destravar({ descartar: ["ffff9999"] });
   assert.equal(desconhecido.status, 409);
   assert.equal(desconhecido.corpo.code, "PEDIDO_NAO_RETIDO");
 
   // Diálogo de permissão na tela: um Ctrl+C ali poderia responder.
   await alimentarTela(s, "\u001b[2J\u001b[HMake auto mode your default permission mode?\r\n\r\n Auto mode lets Claude handle permission prompts automatically.\r\n ❯ Yes, set auto mode as my default permission mode\r\n   No, keep Default\r\n");
-  const dialogo = await destravar({ reenviar: ["eeee0002"] });
+  const dialogo = await destravar({ descartar: ["eeee0002"] });
   assert.equal(dialogo.status, 409);
   assert.equal(dialogo.corpo.code, "DIALOGO_ABERTO");
   // Um menu que o leitor não reconhece como diálogo também é recusado, sem tecla nenhuma.
   await alimentarTela(s, "\u001b[2J\u001b[H Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n");
-  const menu = await destravar({ reenviar: ["eeee0002"] });
+  const menu = await destravar({ descartar: ["eeee0002"] });
   assert.equal(menu.status, 409);
   assert.match(menu.corpo.code, /^(DIALOGO_ABERTO|CAIXA_NAO_RECONHECIDA)$/);
   assert.equal(ctrlCs(), antes, "nenhuma tecla foi escrita");
   assert.deepEqual(s.retidos.map((i) => i.id), ["eeee0001", "eeee0002"], "tudo continua retido");
   assert.equal(filaEmDisco().length, 2);
 
-  // Com aceitarDuplicar o incerto passa (caixa vazia na tela falsa).
+  // Com a caixa vazia na tela falsa, o incerto também é só descartado (nunca reenviado).
   await alimentarTela(s, "\u001b[2J\u001b[H❯ \r\n? for shortcuts\r\n");
-  const ok = await destravar({ reenviar: ["eeee0001"], aceitarDuplicar: true });
+  const ok = await destravar({ descartar: ["eeee0001"] });
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
-  await esperarAte(() => promptsDe("incerto-1") === 1, 25_000, "o pedido ser entregue");
+  await dormir(500);
+  assert.equal(promptsDe("incerto-1"), 0, "o pedido incerto descartado nunca é reenviado");
+  assert.deepEqual(s.retidos.map((i) => i.id), ["eeee0002"], "só o escolhido saiu dos retidos");
+  assert.equal(s.filaQuandoIdle.length, 0);
   await esperarSemEnvio();
   s.retidos = [];
 });
@@ -399,7 +408,7 @@ test("destravar: se o Ctrl+C não esvazia a caixa, 409 CAIXA_NAO_LIMPOU, tudo co
   s.digitacaoSuspensaEm = Date.now();
   await dormir(600);
   const antes = ctrlCs();
-  const r = await destravar({ reenviar: ["ffff0001"] });
+  const r = await destravar({ descartar: ["ffff0001"] });
   assert.equal(r.status, 409, JSON.stringify(r.corpo));
   assert.equal(r.corpo.code, "CAIXA_NAO_LIMPOU");
   assert.match(r.corpo.howToFix, /Reiniciar/);
@@ -408,7 +417,7 @@ test("destravar: se o Ctrl+C não esvazia a caixa, 409 CAIXA_NAO_LIMPOU, tudo co
   assert.notEqual(s.digitacaoSuspensaEm, null);
   assert.equal(filaEmDisco().length, 1);
 
-  const segundo = await destravar({ reenviar: ["ffff0001"] });
+  const segundo = await destravar({ descartar: ["ffff0001"] });
   assert.equal(segundo.status, 409);
   assert.equal(segundo.corpo.code, "AGUARDE");
   assert.equal(ctrlCs() - antes, 1, "o segundo Ctrl+C não foi mandado");
@@ -423,7 +432,7 @@ test("destravar recusa na hora (409 ENVIO_EM_CURSO) se a cadeia de envio está o
   s.enviosNaCadeia = 1;
   const antes = ctrlCs();
   try {
-    const r = await destravar({ reenviar: ["1111a001"] });
+    const r = await destravar({ descartar: ["1111a001"] });
     assert.equal(r.status, 409);
     assert.equal(r.corpo.code, "ENVIO_EM_CURSO");
   } finally {
@@ -435,7 +444,7 @@ test("destravar recusa na hora (409 ENVIO_EM_CURSO) se a cadeia de envio está o
   espelharFila(s);
 });
 
-test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido continua retido e nada é reenviado", async () => {
+test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido continua retido e nada é descartado", async () => {
   await subirComCaixaAlta();
   s.retidos = [{ texto: "nao-grava-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a002" }];
   espelharFila(s);
@@ -443,7 +452,7 @@ test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido c
   const arquivo = s.arquivoDaFila;
   (s as { arquivoDaFila: string }).arquivoDaFila = "/dev/null/fila-que-nao-grava.json";
   try {
-    const r = await destravar({ reenviar: ["1111a002"] });
+    const r = await destravar({ descartar: ["1111a002"] });
     assert.equal(r.status, 503, JSON.stringify(r.corpo));
     assert.equal(r.corpo.code, "FILA_NAO_GRAVADA");
   } finally {
@@ -457,6 +466,79 @@ test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido c
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
   espelharFila(s);
+});
+
+test("destravar sem nenhum pedido a descartar: não grava a fila (mesmo com o disco falhando), solta a digitação e responde 200", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [];
+  s.digitacaoSuspensaEm = Date.now();
+  const arquivo = s.arquivoDaFila;
+  (s as { arquivoDaFila: string }).arquivoDaFila = "/dev/null/fila-que-nao-grava.json";
+  try {
+    const r = await destravar({});
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: [] } });
+  } finally {
+    (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
+  }
+  assert.equal(s.digitacaoSuspensaEm, null);
+});
+
+test("destravar: arquivo da fila que existe e não dá para ler NÃO é fila vazia: 503 FILA_ILEGIVEL, nada é gravado e o pedido continua retido", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [{ texto: "ilegivel-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a006" }];
+  espelharFila(s);
+  s.digitacaoSuspensaEm = Date.now();
+  const arquivo = s.arquivoDaFila;
+  const pasta = fs.mkdtempSync(path.join(amb.raiz, "fila-ilegivel-"));   // um diretório no lugar do arquivo: a leitura falha com EISDIR
+  (s as { arquivoDaFila: string }).arquivoDaFila = pasta;
+  try {
+    const r = await destravar({ descartar: ["1111a006"] });
+    assert.equal(r.status, 503, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.code, "FILA_ILEGIVEL");
+    assert.match(r.corpo.error, /ler o arquivo da fila/);
+  } finally {
+    (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
+  }
+  assert.deepEqual(s.retidos.map((i) => i.id), ["1111a006"]);
+  assert.deepEqual(fs.readdirSync(pasta), [], "nada foi gravado no lugar do arquivo");
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação continua suspensa");
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+  espelharFila(s);
+});
+
+test("vigia que esgota os Enters: o pedido retido guarda trecho, terminal e contador da última tecla do runner, e o Destravar limpa a caixa com um Ctrl+C", async () => {
+  const passosOriginais = s.reciboVigiaPassosMs;
+  (s as { reciboVigiaPassosMs: number[] }).reciboVigiaPassosMs = [200, 200];
+  try {
+    await subirComCaixaAlta({ FAKE_IGNORA_ENTER: "99" });
+    s.retidos = [];
+    const texto = textoLongo(1200);
+    s.enfileirarQuandoOcioso(texto);
+    await esperarAte(() => s.retidos.length === 1, 30_000, "a vigia esgotar e reter o pedido");
+    const item = s.retidos[0];
+    const escrito = escritoDe(item);
+    assert.ok(escrito, "a vigia preservou o trecho escrito");
+    assert.equal(escrito!.proc, s.proc, "e o terminal onde foi escrito");
+    assert.equal(escrito!.entradas, s.entradasManuais, "e o contador logo depois da última tecla do próprio runner");
+    assert.equal(escrito!.trecho, texto.slice(0, escrito!.trecho.length));
+    assert.ok(escrito!.trecho.length > 1000);
+    assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação ficou suspensa");
+    await dormir(600);
+    const antes = ctrlCs();
+    const r = await destravar({ descartar: [item.id!] });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.equal(ctrlCs() - antes, 1, "um Ctrl+C só, sem a limpeza à mão");
+    assert.deepEqual(r.corpo.data.descartados, [item.id]);
+    assert.equal(s.retidos.length, 0);
+    assert.equal(s.digitacaoSuspensaEm, null);
+    assert.equal(promptsDe(texto.trim()), 0, "nada foi reenviado");
+  } finally {
+    (s as { reciboVigiaPassosMs: number[] }).reciboVigiaPassosMs = passosOriginais;
+  }
 });
 
 test("escrita de fora com a fila sem gravar: a marca de não enviado fica como estava e o motivo é devolvido", async () => {

@@ -844,44 +844,41 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
 
   // Mensagens locais por código do runner: o texto livre dele nunca chega ao dono nem ao log.
   const MOTIVOS_DO_DESTRAVAR = {
-    SEM_TERMINAL: 'o agente não tem um terminal vivo. Suba o agente (Retomar ou Reiniciar).',
+    SEM_TERMINAL: 'o agente não tem um terminal vivo. Suba o agente (Retomar ou Reiniciar). Nada volta sozinho nem pelo botão: mande de novo pela conversa o que ainda quiser.',
     AGENTE_OCUPADO: 'o agente não está ocioso. Espere ele terminar e tente de novo.',
     ENVIO_EM_CURSO: 'há um envio digitando ou esperando a vez neste agente. Espere terminar (até cerca de 2 minutos) e tente de novo.',
-    PEDIDO_NAO_RETIDO: 'um dos pedidos já não está retido (foi reenviado ou descartado). Atualize a tela.',
-    CHEGADA_INCERTA: 'não se sabe se o pedido chegou ao agente, e reenviá-lo pode fazê-lo executar duas vezes. Confira a conversa e confirme o reenvio.',
+    PEDIDO_NAO_RETIDO: 'um dos pedidos já não está retido (já foi descartado). Atualize a tela.',
     TELA_INSTAVEL: 'a tela do terminal não parou de mudar. Espere alguns segundos e tente de novo.',
     DIALOGO_ABERTO: 'o terminal está com um diálogo ou pergunta aberto. Responda no terminal do agente e tente de novo.',
     CAIXA_NAO_RECONHECIDA: 'a tela do terminal não mostra com clareza a caixa de composição, e nenhuma tecla foi mandada. Use o botão Reiniciar.',
     AGUARDE: 'um Ctrl+C acabou de ser mandado e um segundo seguido fecharia o agente. Espere alguns segundos ou use o botão Reiniciar.',
-    CAIXA_MEXIDA: 'a caixa do terminal pode ter sido editada à mão ou o terminal foi trocado, e por isso nenhum Ctrl+C foi mandado. Abra o terminal do agente (aba Sessões, botão Terminal), limpe a caixa à mão e tente de novo: com a caixa vazia o pedido volta para a fila.',
+    CAIXA_MEXIDA: 'a caixa do terminal pode ter sido editada à mão ou o terminal foi trocado, e por isso nenhum Ctrl+C foi mandado. Abra o terminal do agente (aba Sessões, botão Terminal), limpe a caixa à mão e tente de novo: com a caixa vazia o Destravar só solta a digitação.',
     CAIXA_NAO_LIMPOU: 'mandei um Ctrl+C e a caixa do terminal não ficou vazia. Use o botão Reiniciar.',
     TERMINAL_TROCADO: 'o terminal do agente foi trocado durante o destravar. Atualize a tela e tente de novo.',
     ALGUEM_ESCREVEU: 'alguém escreveu no terminal durante a conferência, e o pedido pode ter sido aceito. Confira a conversa, atualize a tela e tente de novo.',
     PEDIDO_MUDOU: 'um pedido mudou de situação durante o destravar. Atualize a tela e confira os pedidos retidos.',
-    FILA_NAO_GRAVADA: 'o runner não conseguiu gravar a fila no disco, e nada foi reenviado. Confira o espaço em disco e tente de novo.',
-    REENVIAR_INVALIDO: 'o runner recusou a lista de pedidos. Atualize a tela e tente de novo.',
-    ACEITAR_DUPLICAR_INVALIDO: 'o runner recusou o pedido de confirmação. Atualize a tela e tente de novo.',
+    FILA_NAO_GRAVADA: 'o runner não conseguiu gravar a fila no disco, e nada foi descartado. Confira o espaço em disco e tente de novo.',
+    FILA_ILEGIVEL: 'o runner não conseguiu ler o arquivo da fila no disco e não gravou nada por cima dele. Confira as permissões e o espaço em disco e tente de novo.',
+    DESCARTAR_INVALIDO: 'o runner recusou a lista de pedidos. Atualize a tela e tente de novo.',
   };
 
   /**
-   * O botão "Destravar e reenviar": pede ao runner que esvazie a caixa do terminal e devolva à fila os pedidos retidos escolhidos.
+   * O botão "Destravar": pede ao runner que esvazie a caixa do terminal, solte a digitação parada e DESCARTE os pedidos retidos escolhidos.
+   * Nada volta à fila: quem quiser a mensagem de novo manda pela conversa, e ela passa pelos mesmos filtros de qualquer envio novo.
    * Os ids vêm de `retidos` da atividade. Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
   async function destravar(agente, corpo, quem) {
     const c = corpo && typeof corpo === 'object' ? corpo : {};
-    const ids = c.reenviar === undefined ? [] : c.reenviar;
+    const ids = c.descartar === undefined ? [] : c.descartar;
     if (!Array.isArray(ids) || ids.length > 20 || ids.some((x) => typeof x !== 'string' || !RX_ID_RETIDO.test(x)) || new Set(ids).size !== ids.length) {
-      return erro(400, 'O campo "reenviar" precisa ser uma lista de até 20 ids de pedidos retidos (vêm em "retidos" da atividade do agente). Nada foi feito.');
-    }
-    if (c.aceitarDuplicar !== undefined && typeof c.aceitarDuplicar !== 'boolean') {
-      return erro(400, 'O campo "aceitarDuplicar" precisa ser verdadeiro ou falso. Nada foi feito.');
+      return erro(400, 'O campo "descartar" precisa ser uma lista de até 20 ids de pedidos retidos (vêm em "retidos" da atividade do agente). Nada foi feito.', { codigo: 'DESCARTAR_INVALIDO' });
     }
     // O destravar pode demorar (espera a tela assentar e a caixa esvaziar): prazo próprio, e resposta pequena.
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/destravar`, { reenviar: ids, aceitarDuplicar: c.aceitarDuplicar === true }, 20000, { maxBytes: 16 * 1024, prazoMs: 20000 });
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/destravar`, { descartar: ids }, 20000, { maxBytes: 16 * 1024, prazoMs: 20000 });
     // Depois que o pedido saiu, uma conexão que cai ou uma resposta que não confere deixa em aberto se o runner agiu: nunca "Nada foi feito".
     const incerto = (porque) => {
       log('erro', `Destravar ${agente.slug} (por ${quem}): não sei se foi feito (${porque}).`);
-      return erro(504, `Não sei se o destravamento do agente ${agente.nome} foi feito (${porque}). Atualize a tela e confira o terminal e a conversa antes de tentar de novo: o texto da caixa pode ter sido apagado e o pedido pode ter voltado à fila.`, { codigo: 'INCERTO' });
+      return erro(504, `Não sei se o destravamento do agente ${agente.nome} foi feito (${porque}). Atualize a tela e confira o terminal e a conversa antes de tentar de novo: o texto da caixa pode ter sido apagado e o pedido retido pode ter sido descartado.`, { codigo: 'INCERTO' });
     };
     if (r.erro) {
       if (!r.antesDoEnvio) return incerto('a conexão caiu, a resposta foi cortada ou passou do prazo');
@@ -900,17 +897,17 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       return erro(r.status === 409 ? 409 : 502, `O runner de ${agente.nome} não destravou: ${MOTIVOS_DO_DESTRAVAR[codigo]} Os pedidos continuam guardados.`, { codigo });
     }
     const dados = corpoR.success === true && corpoR.data && typeof corpoR.data === 'object' ? corpoR.data : null;
-    if (!dados || dados.destravado !== true || !Array.isArray(dados.reenfileirados)) return incerto('a resposta do runner não tem o formato esperado');
+    if (!dados || dados.destravado !== true || !Array.isArray(dados.descartados)) return incerto('a resposta do runner não tem o formato esperado');
     // O runner precisa confirmar EXATAMENTE os pedidos que foram pedidos (nem mais, nem menos, nem repetidos): qualquer outra coisa deixa em
-    // aberto o que aconteceu com a fila, e não pode virar "reenviado" na tela.
-    const reenfileirados = dados.reenfileirados;
+    // aberto o que aconteceu com a fila, e não pode virar "descartado" na tela.
+    const descartados = dados.descartados;
     const pedidos = new Set(ids);
-    if (reenfileirados.length !== ids.length || new Set(reenfileirados).size !== reenfileirados.length || reenfileirados.some((x) => typeof x !== 'string' || !pedidos.has(x))) {
+    if (descartados.length !== ids.length || new Set(descartados).size !== descartados.length || descartados.some((x) => typeof x !== 'string' || !pedidos.has(x))) {
       return incerto('o runner confirmou pedidos diferentes dos que foram pedidos');
     }
     estadoRunner.delete(agente.slug);   // a tela precisa ver já a caixa liberada, não o cache de 2 s
-    log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${reenfileirados.length} pedido(s) de volta à fila.`);
-    return { status: 200, corpo: { ok: true, agente: agente.slug, reenfileirados } };
+    log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${descartados.length} pedido(s) retido(s) descartado(s), nenhum reenviado.`);
+    return { status: 200, corpo: { ok: true, agente: agente.slug, descartados } };
   }
 
   /** Texto vindo do runner que entra no log: sem caracteres de controle nem quebra de linha, e curto. */

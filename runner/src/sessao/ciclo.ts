@@ -362,7 +362,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;
-  // Os pedidos retidos do terminal antigo (mesmo os que nunca chegaram ao CLI) continuam retidos: só o botão Destravar os devolve à fila.
+  // Os pedidos retidos do terminal antigo (mesmo os que nunca chegaram ao CLI) continuam retidos: nada os devolve à fila (o botão Destravar só os descarta, e o dono manda de novo pela conversa).
   // O Enter que o dono deu no terminal ANTIGO nunca vira recibo do novo: sem isto o primeiro pedido do terminal novo seria
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;

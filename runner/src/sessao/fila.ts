@@ -487,9 +487,12 @@ export const registrarEscrito = (item: ItemDaFila, trecho: string, proc: Sessao[
 const TEM_CONTROLE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 export const textoSemControle = (texto: string, provedor: string): boolean => !TEM_CONTROLE.test(texto) && !(provedor === "codex" && texto.includes("\n"));
 
-/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os próximos. O log diz o que
+/** `entradasDoRunner`: o contador `entradasManuais` logo depois da última tecla do PRÓPRIO runner para o pedido (o texto ou um Enter repetido pela
+ *  vigia). É ele que prova ao Destravar que ninguém de fora escreveu depois, então a vigia que esgota os Enters o passa.
+ *
+ *  O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os próximos. O log diz o que
  *  aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
-export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo): void {
+export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo, entradasDoRunner?: number): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
   if (s.barraPendente?.item === item) s.barraPendente = null;
@@ -499,7 +502,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   item.incerto = true;
   // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
   const escrito = entrada && entrada.escritoAte !== undefined && entrada.textoEnviado !== undefined ? entrada.textoEnviado.slice(0, entrada.escritoAte) : undefined;
-  if (escrito !== undefined) registrarEscrito(item, escrito, s.proc, entrada?.entradasAposEscrita ?? s.entradasManuais);
+  if (escrito !== undefined) registrarEscrito(item, escrito, s.proc, entradasDoRunner ?? entrada?.entradasAposEscrita ?? s.entradasManuais);
   else escritoDoRetido.delete(item);
   if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && escrito !== undefined && textoSemControle(escrito, s.motor.provedor)) item.naoEnviado = true;
   else delete item.naoEnviado;
@@ -669,11 +672,11 @@ export function recuperarDoDisco(s: Sessao): void {
       mudou = true;
     }
     if (it.incerto && it.naoEnviado) {
-      // O pedido retido nunca volta sozinho para a fila, nem depois de um reinício: só o botão Destravar do dono o devolve.
+      // O pedido retido nunca volta sozinho para a fila, nem depois de um reinício: só o botão Destravar do dono o descarta (ele nunca o reenvia).
       s.retidos.push(it);
       log.aviso(
         s.a("fila"),
-        `o pedido ${it.id} (${it.texto.length} caracteres) estava escrito no terminal sem nenhum Enter antes do runner parar; continua retido e só volta para a fila pelo botão Destravar do dono`,
+        `o pedido ${it.id} (${it.texto.length} caracteres) estava escrito no terminal sem nenhum Enter antes do runner parar; continua retido e nunca volta para a fila (o botão Destravar do dono só o descarta; para tê-lo de novo, mandar pela conversa)`,
       );
     } else if (it.incerto) {
       s.retidos.push(it);

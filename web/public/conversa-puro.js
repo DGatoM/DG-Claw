@@ -146,24 +146,39 @@
     }
   }
 
-  /** A resposta do destravar confirma EXATAMENTE os pedidos pedidos? Resposta ilegível (JSON cortado vira {}), sem ok:true ou com ids
-   *  diferentes, repetidos ou a mais não é sucesso: a tela mostra resultado incerto. */
+  /** A resposta do destravar confirma EXATAMENTE os pedidos descartados que foram pedidos? Resposta ilegível (JSON cortado vira {}), sem
+   *  ok:true ou com ids diferentes, repetidos ou a mais não é sucesso: a tela mostra resultado incerto. */
   function confereDestravar(d, ids) {
-    if (!d || d.ok !== true || !Array.isArray(d.reenfileirados) || !Array.isArray(ids)) return false;
-    const r = d.reenfileirados;
+    if (!d || d.ok !== true || !Array.isArray(d.descartados) || !Array.isArray(ids)) return false;
+    const r = d.descartados;
     return r.length === ids.length && new Set(r).size === r.length && r.every((x) => typeof x === 'string' && ids.includes(x));
   }
 
-  /** O destravar falhou COM CERTEZA? Só quando o servidor respondeu com um status e um motivo escrito no corpo (uma recusa do runner). Falha de
-   *  rede, tempo esgotado, resposta ilegível ou sem motivo (um 502 de proxy, ou o código INCERTO do servidor) não prova que nada mudou: o pedido pode ter voltado à fila. */
+  /** Combinações de status e código que o Web emite para uma recusa que não mudou nada (ver MOTIVOS_DO_DESTRAVAR e as validações em
+   *  web/lib/conversa.js e web/server.js). Qualquer outra (um 5xx genérico, um proxy, o código INCERTO) não prova que nada mudou. */
+  const RECUSAS_CERTAS = {
+    400: ['DESCARTAR_INVALIDO'],
+    403: ['SO_O_DONO'],
+    409: ['SEM_TERMINAL', 'AGENTE_OCUPADO', 'ENVIO_EM_CURSO', 'PEDIDO_NAO_RETIDO', 'TELA_ANTIGA', 'TELA_INSTAVEL', 'DIALOGO_ABERTO', 'CAIXA_NAO_RECONHECIDA', 'CAIXA_MEXIDA', 'AGUARDE', 'CAIXA_NAO_LIMPOU', 'TERMINAL_TROCADO', 'ALGUEM_ESCREVEU', 'PEDIDO_MUDOU'],
+    501: ['RUNNER_ANTIGO'],
+    502: ['FILA_NAO_GRAVADA', 'FILA_ILEGIVEL', 'DESCARTAR_INVALIDO'],
+    503: ['RUNNER_FORA'],
+  };
+
+  /** O destravar falhou COM CERTEZA? Só quando o servidor respondeu com uma combinação conhecida de status e código e com o motivo escrito
+   *  no corpo. Falha de rede, tempo esgotado, resposta ilegível, 5xx genérico ou o código INCERTO não provam que nada mudou: o runner pode ter
+   *  esvaziado a caixa e descartado o pedido. */
   function destravarFalhouComCerteza(e) {
-    return !!e && typeof e.status === 'number' && !!e.dados && typeof e.dados === 'object' && typeof e.dados.erro === 'string' && e.dados.erro !== '' && e.dados.codigo !== 'INCERTO';
+    if (!e || typeof e.status !== 'number' || !e.dados || typeof e.dados !== 'object') return false;
+    if (typeof e.dados.erro !== 'string' || e.dados.erro === '') return false;
+    const codigos = RECUSAS_CERTAS[e.status];
+    return Array.isArray(codigos) && codigos.includes(e.dados.codigo);
   }
 
-  /** O texto do erro do destravar: a recusa certa diz o motivo; a falha incerta manda conferir a conversa antes de mandar de novo. */
+  /** O texto do erro do destravar: a recusa certa diz o motivo; a falha incerta manda conferir a conversa. */
   function mensagemDeErroDoDestravar(nome, e) {
     if (destravarFalhouComCerteza(e)) return 'Não consegui destravar ' + nome + ': ' + e.message;
-    return 'Não sei se o pedido voltou à fila. Confira a conversa antes de mandar de novo.';
+    return 'Não sei se destravou. Confira a conversa.';
   }
 
   return { confereDestravar, destravarFalhouComCerteza, mensagemDeErroDoDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };

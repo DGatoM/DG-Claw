@@ -49,7 +49,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `GET /api/agents` | a lista (com um item só) |
 | `GET /api/agents/:id` | o estado, mais `codexHome` (só leitura): o CODEX_HOME do último spawn, para ler o rollout do disco; `null` no Claude e antes do primeiro spawn |
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
-| `POST /api/agents/:id/destravar` | corpo `{reenviar?: string[], aceitarDuplicar?: boolean}`. Esvazia a caixa do terminal (um Ctrl+C só, nunca com a caixa vazia, no máximo um a cada 5 s) e devolve para a frente da fila os pedidos retidos pedidos. Exige terminal vivo, agente ocioso, nenhum envio em curso e nenhum diálogo na tela; senão 409 com o motivo e o que fazer. Pedido retido com `chegou: "incerto"` só volta com `aceitarDuplicar: true`. Falhou: nada muda e tudo continua retido. Resposta `{destravado, reenfileirados}` |
+| `POST /api/agents/:id/destravar` | corpo `{descartar?: string[]}`. Esvazia a caixa do terminal (um Ctrl+C só, nunca com a caixa vazia, no máximo um a cada 5 s), solta a digitação suspensa e DESCARTA os pedidos retidos pedidos; nenhum pedido volta para a fila (o dono manda de novo pela conversa). Sem pedido a descartar, não grava a fila; um arquivo da fila que existe e não dá para ler responde 503 `FILA_ILEGIVEL` sem gravar por cima. Exige terminal vivo, agente ocioso, nenhum envio em curso e nenhum diálogo na tela; senão 409 com o motivo e o que fazer. Falhou: nada muda e tudo continua retido. Resposta `{destravado, descartados}` |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
@@ -144,12 +144,12 @@ colagem em `<pasted_content>` e quebraria o envelope `<dgchat>`.
 Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
 terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de
 `digitacaoSuspensa`). Pedido retido NUNCA volta sozinho para a fila: nem no boot do serviço, nem num terminal novo, nem na retomada da conversa
-(não há conta nem id de conversa gravados no pedido para decidir isso). Só o botão do dono (`POST /destravar`) o devolve, e os pedidos seguintes
-da fila saem normalmente com ele retido. Qualquer
+(não há conta nem id de conversa gravados no pedido para decidir isso). O botão do dono (`POST /destravar`) só o descarta, nunca o reenvia, e os pedidos seguintes
+da fila saem normalmente com ele retido. A vigia que esgota os Enters (`reter` sem recibo) também guarda o trecho escrito, o terminal e o contador da última tecla do próprio runner, para o botão limpar a caixa sem precisar de limpeza à mão. Qualquer
 escrita de fora com efeito no texto ou Enter tira a marca, e a tecla só segue depois de a remoção da marca estar gravada de forma durável
 (`gravado`). O texto é escrito cru: no Codex uma quebra de linha envia a linha, então um pedido com `\n` escrito nunca é `naoEnviado`
 (fica incerto). O destravar só manda o Ctrl+C se a tela, lida depois do pedido e depois do último redesenho após uma tecla do dono, mostra na
-caixa o trecho que o runner realmente escreveu (até onde a colagem chegou, com o aviso de atraso), também no formato com borda e rodapé. O trecho só vale como prova se foi escrito neste mesmo terminal e nenhuma tecla entrou depois dele (guardam-se o terminal e o contador `entradasManuais` no retido); caso contrário o destravar responde 409 `CAIXA_MEXIDA` sem mandar Ctrl+C, pedindo para limpar a caixa à mão, e com a caixa vazia ainda devolve o pedido à fila.
+caixa o trecho que o runner realmente escreveu (até onde a colagem chegou, com o aviso de atraso), também no formato com borda e rodapé. O trecho só vale como prova se foi escrito neste mesmo terminal e nenhuma tecla entrou depois dele (guardam-se o terminal e o contador `entradasManuais` no retido); caso contrário o destravar responde 409 `CAIXA_MEXIDA` sem mandar Ctrl+C, pedindo para limpar a caixa à mão, e com a caixa vazia só descarta o pedido e solta a digitação.
 
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
