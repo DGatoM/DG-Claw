@@ -41,6 +41,7 @@ const { criarCaixaAgente, quemChamou } = require('./lib/caixa-agente');
 const { criarPush } = require('./lib/push');
 const { criarLembretes } = require('./lib/lembretes');
 const { criarEstados } = require('./lib/estados');
+const { paraColaborador } = require('./lib/vida-agente');
 const { criarPrefsAtencao } = require('./lib/prefs-atencao');
 const { criarModalLoginPrefs } = require('./lib/modal-login-prefs');
 const { criarVigiaAtencao } = require('./lib/vigia-atencao');
@@ -945,7 +946,26 @@ function criarServidor(opcoes) {
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'reiniciar' && m === 'POST') {
-        const r = await conversa.reiniciar(agente);
+        let pedido;
+        try { pedido = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+        const condicao = pedido && pedido.condicao === 'sem_inicio' ? 'sem_inicio' : null;
+        const r = await conversa.reiniciar(agente, () => {
+          if (!sessaoAindaVale(req, sessao)) return 'velha';
+          return sessao && !sessao.via && cadeado.travada(req, sessao) ? 'travada' : null;
+        }, { condicao });
+        if (r.sessaoCaiu === 'velha') return recusaSessaoVelha(res, sessao);
+        if (r.sessaoCaiu) return H.erroJson(res, 423, MSG_TRAVADO, { travado: true });
+        if (sessao.papel === 'colaborador' && r.status >= 400) {
+          // O motivo do runner pode trazer endereço, caminho ou orientação técnica: o colaborador recebe só uma causa de lista fechada.
+          const emAndamento = r.status === 409 && !!r.corpo && r.corpo.codigo === 'REINICIO_EM_ANDAMENTO';
+          const FECHADA = {
+            409: emAndamento || (r.corpo && r.corpo.codigo === 'AGENTE_COMECOU') ? r.corpo.erro : 'O agente não pôde reiniciar agora. Espere um instante e tente de novo.',
+            429: 'Muitos pedidos seguidos. Espere um instante e tente de novo.',
+            504: 'Não sei se o pedido de reinício chegou ao agente. Espere uns 30 s e olhe se ele voltou a responder antes de tentar de novo.',
+          };
+          // O código local (não vem do runner) segue: a tela do colaborador acompanha o reinício que o dono já pediu em vez de oferecer "Tentar de novo".
+          return H.enviaJson(res, r.status, Object.assign({ ok: false, erro: FECHADA[r.status] || 'Não consegui reiniciar o agente agora. Avise o dono do DG Claw.' }, emAndamento ? { codigo: 'REINICIO_EM_ANDAMENTO' } : {}, r.corpo && r.corpo.codigo === 'AGENTE_COMECOU' ? { codigo: 'AGENTE_COMECOU' } : {}, r.corpo && r.corpo.nao_reiniciado === true ? { nao_reiniciado: true } : {}));
+        }
         return H.enviaJson(res, r.status, r.corpo);
       }
       if (acao === 'parar' && m === 'POST') {
@@ -1031,6 +1051,8 @@ function criarServidor(opcoes) {
     if (!ehColab(sessao)) return ativ;
     const copia = Object.assign({}, ativ);
     delete copia.na_fila;   // o colaborador não vê a fila de mensagens do dono
+    delete copia.na_fila_parcial;   // nem o aviso de que a fila do dono passou do limite
+    if (copia.vida) copia.vida = paraColaborador(copia.vida);   // sem comando de servidor nem "peça ao Admin"
     delete copia.retidos;   // nem os pedidos retidos, que trazem o texto do dono
     delete copia.digitacao_suspensa;
     vinculaPendencia(agente.slug, sessao, ativ);
@@ -1147,7 +1169,7 @@ function criarServidor(opcoes) {
   }
 
   async function lerEnvio(req, res) {
-    try { return await H.lerJson(req, 256 * 1024); } catch (e) { H.erroJson(res, e.status || 400, e.message); return null; }
+    try { return await H.lerJson(req, 256 * 1024); } catch (e) { H.erroJson(res, e.status || 400, e.message, { nao_entregue: true }); return null; }
   }
 
   /** Quem fala na conversa: o dono (sem marca, vira "pessoa" no envelope) ou o colaborador, que o agente precisa distinguir. */
@@ -1232,7 +1254,7 @@ function criarServidor(opcoes) {
     if (!corpo) return undefined;
     const cid = corpo.cliente_id;
     if (cid != null && cid !== '' && !(typeof cid === 'string' && RX_CLIENTE_ID.test(cid))) {
-      return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`);
+      return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`, { nao_entregue: true });
     }
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com
     // argumentos e legenda de anexo. Só fica de fora o comando que o Web executa e que não leva texto ao agente.
@@ -1254,11 +1276,14 @@ function criarServidor(opcoes) {
       }
     } catch (e) {
       log('erro', `Anonimizar: mensagem para ${agente.slug} recusada (${e.codigo || e.message}).`);
-      return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, e.codigo ? { codigo: e.codigo } : undefined);
+      return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, Object.assign({ nao_entregue: true }, e.codigo ? { codigo: e.codigo } : {}));
     }
     // capturado ANTES das esperas do envio: uma entrega marcada durante a espera não é respondida por esta mensagem
     const entreguesAntes = pedidos.entreguesDe(agente.slug);
     const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
+    // O Web só diz "não foi entregue" quando é certo: validação (4xx) ou recusa comprovada. O 409 de "envio em andamento" e qualquer
+    // 5xx sem a marca ficam sem ela, e a tela os trata como sem confirmação de entrega.
+    if (r.status >= 300 && r.corpo && r.corpo.codigo !== 'ENTREGA_INCERTA' && r.corpo.cliente_id === undefined && r.status < 500) r.corpo.nao_entregue = true;
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não

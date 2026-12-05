@@ -5,12 +5,15 @@
 //   precisa_de_voce  ele parou esperando a pessoa (permissão, pergunta de escolha ou login da conta)
 //   terminou         ocioso, com resposta que a pessoa ainda não leu (ou que ela marcou como não lida)
 //   ocioso           ocioso e tudo lido
-//   sem_sinal        não consegui falar com o runner (nunca vira "ocioso": não sei não é "parado")
+//   sem_sinal        não consegui falar com o runner (nunca vira "ocioso": não sei não é "parado"). Também cobre o agente
+//                    que está ligando, suspenso, parado ou caído: o `motivo` diz qual (ligando, suspensa, parada, caiu,
+//                    congelou...) e o `resumo` é uma frase da lista fechada abaixo, sem `erro`.
 //
 // O `resumo` é uma frase curta montada aqui, só com o NOME da ferramenta. Nunca o comando nem o texto do
 // pedido: o selo aparece no menu e no aviso do aparelho, e esse conteúdo pode ter segredo.
 
 const { mascarar } = require('./mascara');
+const { vidaDoAgente, vidaVale } = require('./vida-agente');
 
 const LIMITE_RESUMO = 80;
 const RX_FERRAMENTA = /^[A-Za-z][A-Za-z0-9_.:-]{0,39}$/;
@@ -27,6 +30,13 @@ function resumoDaPermissao(ferramenta) {
   return f === 'Bash' ? 'pede permissão para rodar Bash' : `pede permissão para usar ${f}`;
 }
 
+const RESUMO_DA_VIDA = {
+  ligando: 'está ligando', retomando: 'está retomando a conversa', sessao_nova: 'está abrindo uma sessão nova',
+  suspensa: 'está com a sessão suspensa', parada: 'está com a sessão parada', parada_sem_motivo: 'está com a sessão parada',
+  caiu: 'está com a sessão caída', encerrada: 'está com a sessão encerrada', encerrada_pelo_sistema: 'teve a sessão encerrada pelo sistema',
+  congelou: 'está com a sessão congelada', nao_abriu: 'está com a sessão sem abrir',
+};
+
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
 function estadoBase(agente, r) {
   if (!r || !r.ok) {
@@ -34,9 +44,27 @@ function estadoBase(agente, r) {
     return { estado: 'sem_sinal', motivo: null, resumo: null, erro };
   }
   const e = r.estado;
+  // Ligando, suspenso, parado, caído ou congelado não é "trabalhando" nem "ocioso". A causa vem da mesma lista
+  // fechada que a faixa da conversa usa, para o selo do menu e a faixa não discordarem.
+  if (vidaVale(e) || ['spawning', 'resumable', 'stopped'].includes(e.status)) {
+    const v = vidaDoAgente(agente, r, Date.now());
+    if (['ligando', 'parada', 'reiniciando'].includes(v.situacao)) {
+      return { estado: 'sem_sinal', motivo: v.causa, resumo: RESUMO_DA_VIDA[v.causa] || 'está com a sessão parada', erro: null };
+    }
+  }
+  // Ocioso sem prova de prontidão (a faixa da conversa diz "ainda não confirmei"): o selo concorda e nunca diz "terminou" nem "ocioso".
+  // No Codex de sessão nova isso é o normal até o primeiro turno: segue como ocioso, mas sem virar "terminou".
+  if (['idle', 'completed'].includes(e.status)) {
+    const v = vidaDoAgente(agente, r, Date.now());
+    if (v.situacao === 'nao_confirmada') {
+      if (v.causa === 'nao_medido_codex') return { estado: 'ocioso', motivo: null, resumo: null, erro: null, nao_confirmado: true };
+      return { estado: 'sem_sinal', motivo: v.causa, resumo: 'ainda não confirmou que está pronto', erro: null };
+    }
+    // A última mensagem falhou (limite de uso, sobrecarga): o selo não diz "ocioso" nem "terminou". As não lidas seguem contadas à parte.
+    if (v.situacao === 'nao_respondeu') return { estado: 'sem_sinal', motivo: v.causa, resumo: 'não respondeu a última mensagem', erro: null };
+  }
   switch (e.status) {
     case 'working':
-    case 'spawning':
       return { estado: 'trabalhando', motivo: null, resumo: null, erro: null };
     case 'waiting_input': {
       // Runner antigo não manda `motivo`: o único waiting_input que ele conhecia era o de permissão.
@@ -87,7 +115,7 @@ function criarEstados({ conversa, naoLidas, registro, log }) {
       const nl = lidas[a.slug] || { nao_lidas: null };
       const marcada = nl.marcada_nao_lida === true;
       let estado = base.estado;
-      if (estado === 'ocioso' && ((typeof nl.nao_lidas === 'number' && nl.nao_lidas > 0) || marcada)) estado = 'terminou';
+      if (estado === 'ocioso' && !base.nao_confirmado && ((typeof nl.nao_lidas === 'number' && nl.nao_lidas > 0) || marcada)) estado = 'terminou';
       const item = {
         estado, motivo: base.motivo, resumo: base.resumo,
         nao_lidas: nl.nao_lidas, marcada_nao_lida: marcada,
