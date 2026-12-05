@@ -143,7 +143,9 @@ test('cliente: faixa de uma linha, detalhe escondido e escapado, balão com Cone
   assert.match(FONTE, /t\.textContent = String\(detalhe\)/, 'o detalhe técnico entra como texto, nunca como HTML');
   assert.match(FONTE, /conectar-conta[^`]*>Conectar conta</);
   assert.match(FONTE, /Enviar minha mensagem/);
-  assert.match(FONTE, /'dgclaw:sem-login:' \+ AGENTE\.id/);
+  assert.match(FONTE, /'dgclaw:sem-login:' \+ \(typeof caps\.conta/);
+  assert.match(FONTE, /sessionStorage\.getItem\(SL_CHAVE/);
+  assert.doesNotMatch(FONTE, /localStorage\.\w+Item\(SL_CHAVE/);
   assert.match(FONTE, /e\.codigo === 'SEM_LOGIN' \|\| e\.codigo === 'LOGIN_EXPIRADO'/);
 });
 
@@ -161,13 +163,14 @@ test('marcaFalhou não duplica a frase "Não consegui" nem termina em ".."', () 
 test('guarda de mensagens sem login: só texto, por agente, com limites, apaga ao enviar', () => {
   const guarda = new Map();
   const ctx = carrega(['slLe', 'slGrava', 'slGuarda', 'slApaga'], {
-    localStorage: { getItem: (k) => (guarda.has(k) ? guarda.get(k) : null), setItem: (k, v) => guarda.set(k, v), removeItem: (k) => guarda.delete(k) },
+    sessionStorage: { getItem: (k) => (guarda.has(k) ? guarda.get(k) : null), setItem: (k, v) => guarda.set(k, v), removeItem: (k) => guarda.delete(k) },
     AGENTE: { id: 'ana' },
   });
-  vm.runInContext("var SL_CHAVE = 'dgclaw:sem-login:ana', SL_MAX_ITENS = 5, SL_MAX_TEXTO = 8000;", ctx);
+  vm.runInContext("var SL_CHAVE = 'dgclaw:sem-login:ana', SL_MAX_ITENS = 5, SL_MAX_TEXTO = 8000, SL_PARECE_TOKEN = /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/;", ctx);
   ctx.slGuarda({ cid: 'a', texto: 'primeira' });
   ctx.slGuarda({ cid: 'b', texto: 'segunda', anexos: [{ id: 'x' }] });   // com anexo: não guarda
   ctx.slGuarda({ cid: 'c', texto: 'x'.repeat(8001) });                   // grande demais: não guarda
+  ctx.slGuarda({ cid: 't', texto: '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9' });   // token do Telegram: nunca guarda
   assert.deepEqual(JSON.parse(guarda.get('dgclaw:sem-login:ana')), [{ cid: 'a', texto: 'primeira' }]);
   for (let i = 0; i < 8; i++) ctx.slGuarda({ cid: 'k' + i, texto: 't' + i });
   assert.equal(JSON.parse(guarda.get('dgclaw:sem-login:ana')).length, 5);

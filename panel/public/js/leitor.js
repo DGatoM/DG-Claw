@@ -50,16 +50,31 @@
 
   const QUEM = { agente: 'ele', rotina: 'uma rotina automática', dono: 'você' };
 
+  /** Tira os comentários HTML numa varredura só (linear). */
+  const semComentarios = (t) => {
+    let saida = '', i = 0;
+    for (;;) {
+      const a = t.indexOf('<!--', i);
+      if (a < 0) { saida += t.slice(i); break; }
+      saida += t.slice(i, a);
+      const f = t.indexOf('-->', a + 4);
+      if (f < 0) break;   // sem fechamento: corta até o fim
+      i = f + 3;
+    }
+    return saida;
+  };
+
   /** Markdown como a pessoa lê: sem nenhum comentário HTML; se não sobrar conteúdo de verdade
       (só títulos, campos sem valor e "(nada ainda)"), a frase "Nada anotado ainda.". Mesma regra de lib/memoria.js. */
   function paraLeitura(texto) {
-    const limpo = String(texto || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
+    const limpo = semComentarios(String(texto || ''));
     const sobra = limpo.split('\n').map(l => l.trim()).filter(l => l
       && !/^#{1,6}\s/.test(l)
       && !/^[-*_]{3,}$/.test(l)
-      && !/^\*\*[^*]*\*\*$/.test(l)
+      && !/^\*\*[^*]*:\*\*$/.test(l)
+      && !/^\*\*[^\p{L}\p{N}*]*\*\*$/u.test(l)   // negrito sem letra nem número: resto do modelo
       && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
-      && !/^\*[^*].*\*$/.test(l));
+      && !/^\*[^*].*gerada por DG Claw.*\*$/i.test(l));
     return sobra.length ? limpo.trim() : 'Nada anotado ainda.';
   }
 

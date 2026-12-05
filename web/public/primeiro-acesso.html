@@ -29,7 +29,7 @@
   <h1>Primeiro acesso</h1>
   <p class="sub">Cadastre sua senha</p>
   <div id="erro" class="erro" role="alert" hidden></div>
-  <form id="form" autocomplete="off" novalidate>
+  <form id="form" method="post" action="/api/primeiro-acesso" autocomplete="off" novalidate>
     <p class="sub" id="quem">Seu usuário do painel é o que você escolheu na instalação. Anote: você vai usar para entrar.</p>
     <p class="sub" id="regra">A senha precisa ter pelo menos 12 caracteres.</p>
     <label for="senha">Senha</label>
@@ -42,7 +42,7 @@
       <input id="confirmacao" name="confirmacao" type="password" autocomplete="new-password" aria-required="true">
       <button type="button" class="ver-senha" data-alvo="confirmacao" aria-pressed="false" aria-label="Mostrar senha" title="Mostrar senha"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-eye"/></svg></button>
     </div>
-    <button type="submit" id="salvar">Salvar e entrar</button>
+    <button type="submit" id="salvar" disabled>Salvar e entrar</button>
   </form>
 </main>
 <script src="/primeiro-acesso.js"></script>

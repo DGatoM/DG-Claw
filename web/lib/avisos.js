@@ -64,25 +64,22 @@ function curto(ms) {
   return `${pad(p.dia)}/${pad(p.mes)} ${pad(p.hora)}:${pad(p.min)}`;
 }
 
-/** Deslocamento ("-03:00") do fuso do painel na data/hora local "AAAA-MM-DDTHH:MM[:SS]". */
-function deslocamentoDe(local) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(local);
-  if (!m) return 'Z';
-  const ms = F.localParaEpoch(fuso, +m[1], +m[2], +m[3], +m[4], +m[5]);
-  return F.isoLocal(ms, fuso).slice(-6);
+/** Instante (ms) da data/hora local "AAAA-MM-DDTHH:MM[:SS]" no fuso do painel; null se não for esse formato.
+    Usa direto a rotina de fuso, que trata hora repetida e hora que não existe (horário de verão). */
+function localParaMs(local) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(local);
+  if (!m) return null;
+  return F.localParaEpoch(fuso, +m[1], +m[2], +m[3], +m[4], +m[5]) + (m[6] ? +m[6] * 1000 : 0);
 }
 
 /** "AAAA-MM-DD" (meia-noite no fuso do painel) ou ISO (sem fuso vale o do painel) -> ms; null se não der. */
 function leMomento(valor) {
   let v = String(valor || '').trim();
   if (!v) return null;
-  if (RX_DIA.test(v)) {
-    const ms = Date.parse(`${v}T00:00:00${deslocamentoDe(`${v}T00:00:00`)}`);
-    return Number.isNaN(ms) ? null : ms;
-  }
+  if (RX_DIA.test(v)) return localParaMs(`${v}T00:00:00`);
   if (v.includes('T')) v = v.replace(' ', '+'); // o '+' do fuso chega como espaço na query
   if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
-  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) v += deslocamentoDe(v);
+  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) return localParaMs(v);
   const ms = Date.parse(v);
   return Number.isNaN(ms) ? null : ms;
 }

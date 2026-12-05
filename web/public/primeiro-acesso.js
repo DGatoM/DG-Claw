@@ -65,4 +65,6 @@
       })
       .catch(() => { mostra('Não consegui falar com o servidor. Confira a conexão e tente de novo.'); botao.disabled = false; });
   });
+  // O botão nasce desligado: sem este script o formulário não envia a senha de nenhum jeito.
+  botao.disabled = false;
 })();

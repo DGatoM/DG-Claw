@@ -895,7 +895,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const enviadoEm = new Date().toISOString();
     const statusAntes = STATUS_CONHECIDOS.has(d.statusAntes) ? d.statusAntes : '?';
     log('info', `Parar ${agente.slug}: Esc enviado por ${quem} em ${enviadoEm} (estado antes: ${statusAntes}).`);
-    const mensagem = `Pronto, pedi para ${agente.nome} parar.`;
+    const mensagem = `Pronto, pedi para ${agente.nome} parar. Se um comando já estava rodando, ele pode terminar antes; confira antes de mexer nos mesmos arquivos.`;
     return { status: 200, corpo: { ok: true, agente: agente.slug, enviado_em: enviadoEm, trabalhando: true, mensagem } };
   }
 
@@ -921,7 +921,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         return g.erro;
       }
       const r = await entregar(agente, g.marca, { cru: false });
-      if (r.status >= 300) return r;
+      if (r.status >= 300) {
+        // O token já está guardado: a resposta nunca devolve só o erro, senão a tela ficaria com o texto cru.
+        log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${(r.corpo && r.corpo.codigo) || 'sem código'}).`);
+        return { status: 200, corpo: { ok: true, agente: agente.slug, token_guardado: true, mascarado: g.mascarado, marca: g.marca, aviso_entregue: false,
+          aviso: `O token foi guardado. Não consegui avisar ${agente.nome} agora; o aviso chega quando você conectar a conta da IA.` } };
+      }
       log('info', `Token do Telegram de ${agente.slug} guardado no .env do agente (${g.mascarado}).`);
       return { status: 200, corpo: Object.assign({}, r.corpo, { token_guardado: true, mascarado: g.mascarado, marca: g.marca }) };
     }

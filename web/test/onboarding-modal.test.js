@@ -85,7 +85,7 @@ test('a chegada do agente reabre o modal mesmo se a pessoa o minimizou (criaçã
 
 test('retomar a criação: rascunho no navegador, sem a foto, e envio sem repetir a frase', () => {
   const js = lê('onboarding.js');
-  assert.match(js, /dgclaw-onboarding-rascunho/);
+  assert.match(js, /dgclaw:onboarding-rascunho/);
   assert.match(js, /function enviarUma/);
   assert.doesNotMatch(js, /await enviar\('Quero criar/);           // todo envio passa por enviarUma
   assert.match(js, /if \(d\.fase !== 'boas-vindas' && d\.fase !== 'inativo'\)/); // criação já existente: abre o acompanhamento

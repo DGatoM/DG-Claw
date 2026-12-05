@@ -58,16 +58,16 @@
     /* Rascunho do assistente: o passo e o que a pessoa digitou (nunca a foto) ficam neste navegador até a criação
        terminar, para recarregar a página não voltar ao "Bem-vindo". `enviadas` guarda as frases que já foram ao
        chat do Admin, para um clique repetido ou uma volta ao passo não mandar a mesma frase duas vezes. */
-    const CHAVE_RASCUNHO = 'dgclaw-onboarding-rascunho';
+    const CHAVE_RASCUNHO = 'dgclaw:onboarding-rascunho';
     function lerRascunho() {
-      try { const r = JSON.parse(localStorage.getItem(CHAVE_RASCUNHO) || 'null'); return r && typeof r === 'object' ? r : {}; }
+      try { const r = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO) || 'null'); return r && typeof r === 'object' ? r : {}; }
       catch (_) { return {}; }
     }
     function gravaRascunho(patch) {
-      try { localStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ ...lerRascunho(), ...patch })); }
+      try { sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ ...lerRascunho(), ...patch })); }
       catch (_) { /* sem armazenamento local o assistente funciona, só não retoma depois de recarregar */ }
     }
-    function limpaRascunho() { try { localStorage.removeItem(CHAVE_RASCUNHO); } catch (_) { /* nada a limpar */ } }
+    function limpaRascunho() { try { sessionStorage.removeItem(CHAVE_RASCUNHO); } catch (_) { /* nada a limpar */ } }
     const envios = new Map();
     // Manda a frase ao chat uma única vez: se o primeiro envio ainda está pendente, espera por ele; se já foi, não repete.
     function enviarUma(frase) {

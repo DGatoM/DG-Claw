@@ -363,6 +363,7 @@
   /* Saída pela senha: encerra a sessão travada e leva ao login. Entrar com a senha cria uma sessão já destravada. */
   function entrarComSenha() {
     senhaEl.disabled = true; msgEl.textContent = '';
+    try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k); }); } catch (_) { /* sem armazenamento */ }
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);

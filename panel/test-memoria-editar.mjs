@@ -247,6 +247,24 @@ console.log('\nVisualização: comentários HTML não aparecem e modelo vazio vi
   const preenchido = paraLeitura('# MEMORY.md\n\n## Meu Nascimento\n<!-- x -->\n**05/12/2026.** Nasci hoje.\n');
   ok(preenchido.includes('Nasci hoje.') && !preenchido.includes('<!--'), 'com conteúdo de verdade, mostra o conteúdo');
   ok(paraLeitura('') === 'Nada anotado ainda.', 'arquivo vazio também');
+  const negrito = '# MEMORY.md\n\n## Em andamento\n\n**Renovação cancelada em dezembro.**\n';
+  ok(paraLeitura(negrito).includes('Renovação cancelada em dezembro.'), 'anotação só em negrito não vira "Nada anotado ainda."');
+  ok(paraLeitura('## X\n\n*Cliente prefere contato por voz.*\n').includes('Cliente prefere'), 'anotação só em itálico também fica');
+  ok(paraLeitura('## X\n\n**Quem é:**\n') === 'Nada anotado ainda.', 'campo com rótulo e sem valor continua vazio');
+  const lento = '<!--'.repeat(2000);
+  const t0 = Date.now();
+  const rLento = paraLeitura('Antes\n' + lento);
+  ok(Date.now() - t0 < 200 && rLento === 'Antes', `2000 "<!--" sem fechar terminam rápido (${Date.now() - t0} ms)`);
+  // o mesmo no leitor do navegador (js/leitor.js), carregado com um window de mentira
+  const vm = require('node:vm');
+  const janela = { DGMarkdown: { md: (t) => t } };
+  vm.runInNewContext(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'public', 'js', 'leitor.js'), 'utf8'), { window: janela, document: {}, console });
+  const rn = janela.DGLeitor.renderizar;
+  ok(rn('md', negrito).includes('Renovação cancelada em dezembro.'), 'leitor do navegador: negrito não vira vazio');
+  ok(rn('md', '## X\n\n**Quem é:**\n') === 'Nada anotado ainda.', 'leitor do navegador: rótulo sem valor continua vazio');
+  const t1 = Date.now();
+  ok(rn('md', 'Antes\n' + lento) === 'Antes' && Date.now() - t1 < 200, 'leitor do navegador: 2000 "<!--" sem fechar terminam rápido');
+  ok(rn('md', modelo) === 'Nada anotado ainda.', 'leitor do navegador: modelo vazio mostra "Nada anotado ainda."');
   escrever('memory/modelo.md', '<!-- recado -->\n# T\n\n- (nada ainda)\n');
   const c = mem.ler('memory/modelo.md');
   ok(c.status === 200 && String(c.corpo.conteudo || '').includes('<!-- recado -->'), 'a leitura do arquivo continua devolvendo o texto inteiro para edição');

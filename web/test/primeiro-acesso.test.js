@@ -158,7 +158,9 @@ test('gravaHashNoEnv: com duas definições (a primeira com export) fica uma só
 test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; login lembra só o nome', () => {
   const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
   const pah = pub('primeiro-acesso.html'), paj = pub('primeiro-acesso.js');
-  assert.match(pah, /<form id="form" autocomplete="off" novalidate>/);
+  assert.match(pah, /<form id="form" method="post" action="\/api\/primeiro-acesso" autocomplete="off" novalidate>/, 'sem JS o envio nunca vira GET com a senha na URL');
+  assert.match(pah, /<button type="submit" id="salvar" disabled>/, 'o botão só liga depois que o script instala o envio');
+  assert.match(paj, /botao\.disabled = false;\n/);
   assert.match(pah, /A senha precisa ter pelo menos 12 caracteres\./);
   assert.equal((pah.match(/class="ver-senha"/g) || []).length, 2);
   assert.match(paj, /Seu usuário do painel é /);

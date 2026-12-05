@@ -414,6 +414,12 @@ test('horário dos avisos no fuso do painel: America/Sao_Paulo e UTC', async () 
     assert.equal(iso(T0), '2026-10-17T18:00:00+00:00');
     assert.equal(leMomento('2026-10-17T18:00:00'), T0);
     assert.equal(leMomento('2026-10-17'), Date.parse('2026-10-17T00:00:00Z'));
+    // início do horário de verão: 02:30 não existe em Nova York em 08/03/2026; vale o primeiro instante depois do buraco (03:00 EDT = 07:00Z)
+    const w4 = await montar({ tz: 'America/New_York' });
+    w4.fechar && await w4.fechar();
+    assert.equal(leMomento('2026-03-08T02:30'), Date.parse('2026-03-08T07:00:00Z'));
+    assert.equal(leMomento('2026-03-08T01:30:15'), Date.parse('2026-03-08T06:30:15Z'));
+    assert.equal(leMomento('2026-03-08'), Date.parse('2026-03-08T05:00:00Z'));
   } finally {
     const w3 = await montar({ tz: 'America/Sao_Paulo' });
     w3.fechar && await w3.fechar();

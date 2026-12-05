@@ -267,7 +267,6 @@ let lerRespostas = false;   // sempre desligada ao abrir; só o toque no botão 
 let continua = false;
 let gravando = false, esperando = false, falando = false;
 let pararPedido = false;
-let esperaFechadaPeloParar = false;   // o Parar do agente fechou a espera da resposta (sem o aviso "parei de esperar")
 let resyncTimer = null;
 let audioDestravado = false, ctxAudio = null;
 let fonte = null;                   // EventSource do /stream
@@ -468,12 +467,10 @@ if (atividadeEl) {
       try {
         const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
         if (d && d.ok === true) {
-          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar.');
+          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar. Se um comando já estava rodando, ele pode terminar antes; confira antes de mexer nos mesmos arquivos.');
           mostraSempre(fAviso, aviso);
           // o aviso some sozinho em 5 s (o X continua); só some se ainda é este, sem apagar outro aviso que chegou depois
           setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);
-          // a espera da resposta fecha junto: o agente parou, não há mais o que esperar
-          if (esperando) { esperaFechadaPeloParar = true; pararPedido = true; }
         } else mostraSempre(fErro, 'Não deu para confirmar que ' + AGENTE.nome + ' parou. Olhe a conversa antes de tocar em Parar de novo.');
       } catch (e) {
         const espere = e.dados && typeof e.dados.espere_s === 'number' ? e.dados.espere_s : null;
@@ -2773,6 +2770,7 @@ $('formSair').addEventListener('submit', async ev => {
   ev.preventDefault();
   try {
     for (const k of Object.keys(localStorage)) if (k.indexOf('dgclaw:') === 0) localStorage.removeItem(k);
+    for (const k of Object.keys(sessionStorage)) if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k);
   } catch (e) { console.warn('não consegui limpar o aparelho ao sair:', e.message); }
   if (cacheMidias) await cacheMidias.limpar();
   ev.target.submit();
@@ -4197,23 +4195,25 @@ function comecaTentativa(p) {
 }
 
 /* Mensagens que não saíram por falta de login: o texto (só o texto) fica no aparelho, por agente, para sobreviver
-   a recarregar a página (o login obriga a sair e voltar). Sai de lá quando é enviada ou descartada. */
-const SL_CHAVE = 'dgclaw:sem-login:' + AGENTE.id;
+   a recarregar a página (o login obriga a sair e voltar). Sai de lá quando é enviada ou descartada. Fica só na aba
+   (sessionStorage) e com o usuário na chave; sair do painel apaga tudo com prefixo dgclaw:. Nunca guarda token do Telegram. */
+const SL_CHAVE = 'dgclaw:sem-login:' + (typeof caps.conta === 'string' && caps.conta ? caps.conta + ':' : '') + AGENTE.id;
+const SL_PARECE_TOKEN = /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/;
 const SL_MAX_ITENS = 5, SL_MAX_TEXTO = 8000;
 function slLe() {
   try {
-    const l = JSON.parse(localStorage.getItem(SL_CHAVE) || '[]');
+    const l = JSON.parse(sessionStorage.getItem(SL_CHAVE) || '[]');
     return Array.isArray(l) ? l.filter(x => x && typeof x.texto === 'string' && typeof x.cid === 'string' && x.texto) : [];
   } catch (e) { console.warn('mensagens sem login: não consegui ler o que ficou guardado (' + e.message + ').'); return []; }
 }
 function slGrava(lista) {
   try {
-    if (lista.length) localStorage.setItem(SL_CHAVE, JSON.stringify(lista));
-    else localStorage.removeItem(SL_CHAVE);
+    if (lista.length) sessionStorage.setItem(SL_CHAVE, JSON.stringify(lista));
+    else sessionStorage.removeItem(SL_CHAVE);
   } catch (e) { console.warn('mensagens sem login: não consegui guardar o texto no aparelho (' + e.message + ').'); }
 }
 function slGuarda(p) {
-  if (p.anexos || !p.texto || p.texto.length > SL_MAX_TEXTO) return;   // anexos e textos enormes não se guardam
+  if (p.anexos || !p.texto || p.texto.length > SL_MAX_TEXTO || SL_PARECE_TOKEN.test(p.texto.trim())) return;   // anexos, textos enormes e tokens não se guardam
   const lista = slLe().filter(x => x.cid !== p.cid);
   lista.push({ cid: p.cid, texto: p.texto });
   slGrava(lista.slice(-SL_MAX_ITENS));
@@ -4404,16 +4404,6 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
-      // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
-      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
-        descartar(pend);
-        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
-      }
-      leAbreAoRecusar();
-      avisaEntrega(pend, false, e.message);
-      return false;
-    }
     if (e.codigo === 'SEM_LOGIN' || e.codigo === 'LOGIN_EXPIRADO') {
       if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') marcaSemLogin(pend, e);
     } else falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
@@ -4428,6 +4418,12 @@ async function mandaTexto(pend, semEsperar) {
     pend.texto = d.mascarado;
     pend.casa = d.marca || null;   // o que vai aparecer na thread, para o balão otimista sumir
     pend.anexos = null;
+  }
+  if (d && d.aviso_entregue === false) {   // token guardado, mas o aviso ao agente não seguiu: só a máscara fica, sem esperar resposta
+    entregue(pend, d);
+    avisaEntrega(pend, true);
+    mostraErro(d.aviso || 'O token foi guardado, mas não consegui avisar o agente agora.');
+    return true;
   }
   if (d && d.msg) pend.msgId = d.msg;
   if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
@@ -4779,7 +4775,6 @@ function armaEscuta(since) {
 async function esperaResposta(since) {
   esperando = true;
   pararPedido = false;
-  esperaFechadaPeloParar = false;
   setEstado('esperando a ' + AGENTE.nome + '…');
   const limite = Date.now() + LIMITE_ESPERA_MS;
   const temResposta = () => msgs.some(m => ehResposta(m, since));
@@ -4806,10 +4801,7 @@ async function esperaResposta(since) {
 
   esperando = false;
   const respostas = msgs.filter(m => ehResposta(m, since));
-  if (pararPedido && esperaFechadaPeloParar) {
-    esperaFechadaPeloParar = false;
-    estadoOcioso();
-  } else if (pararPedido) {
+  if (pararPedido) {
     setEstado('parei de esperar');
     mostraAviso('Parei de esperar. A mensagem foi entregue: a resposta aparece ' +
                 'aqui sozinha quando ela mandar.');
@@ -5535,7 +5527,9 @@ function passoAcervo() {
 $('acervoAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAcervo()] });
 document.addEventListener('click', async e => {
   const a = e.target.closest('a[href="/sair"]'); if (!a) return;
-  e.preventDefault(); if (cacheMidias) await cacheMidias.limpar(); location.href = a.href;
+  e.preventDefault();
+  try { for (const k of Object.keys(sessionStorage)) if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k); } catch (_) { /* sem armazenamento */ }
+  if (cacheMidias) await cacheMidias.limpar(); location.href = a.href;
 });
 
 /* ── Partida ──────────────────────────────────────────────────────────────── */
