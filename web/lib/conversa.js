@@ -646,6 +646,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (!r.ok) {
       log('erro', `Envio para ${agente.slug} não entregue (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}): ${r.erro}`);
       // O código do runner (LOGIN_EXPIRADO) segue até a tela, que abre o pop-up de reconectar em vez de só dar erro.
+      // Sem login: frase curta de gente, o código estável (a tela mostra "Conectar agora") e o detalhe técnico à parte.
+      if (r.code === 'SEM_LOGIN') {
+        return erro(409, `Falta conectar ${agente.nome} à sua conta da IA.`, { codigo: 'SEM_LOGIN', detalhe: String(r.erro || '') });
+      }
       return erro(r.status === 409 ? 409 : 502, `Não consegui entregar a mensagem a ${agente.nome}: ${r.erro}`, r.code ? { codigo: r.code } : undefined);
     }
     log('info', `Mensagem entregue a ${agente.slug} (${cru ? 'comando cru' : `${textoFinal.length} caracteres`}).`);
@@ -888,7 +892,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const enviadoEm = new Date().toISOString();
     const statusAntes = STATUS_CONHECIDOS.has(d.statusAntes) ? d.statusAntes : '?';
     log('info', `Parar ${agente.slug}: Esc enviado por ${quem} em ${enviadoEm} (estado antes: ${statusAntes}).`);
-    const mensagem = `Mandei um Esc para ${agente.nome} (o mesmo que apertar Esc no terminal). Se ele estava no meio de um turno, o turno costuma parar em instantes; um comando que estava rodando pode continuar executando (no Codex, até o que estava em primeiro plano). Confira antes de mexer nos mesmos arquivos.`;
+    const mensagem = `Pronto, pedi para ${agente.nome} parar. Se um comando já estava rodando, ele pode terminar antes; confira antes de mexer nos mesmos arquivos.`;
     return { status: 200, corpo: { ok: true, agente: agente.slug, enviado_em: enviadoEm, trabalhando: true, mensagem } };
   }
 
@@ -914,7 +918,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         return g.erro;
       }
       const r = await entregar(agente, g.marca, { cru: false });
-      if (r.status >= 300) return r;
+      if (r.status >= 300) {
+        // O token já está guardado, mas o aviso não chegou ao agente: devolve o status de erro da entrega (assim o
+        // servidor não conta como resposta do dono) e o corpo diz que o token está salvo, sem nunca devolver o texto cru.
+        log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${(r.corpo && r.corpo.codigo) || 'sem código'}).`);
+        return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
+          erro: `O token do Telegram foi guardado. Não consegui avisar ${agente.nome} agora. Depois de conectar a conta da IA, escreva para ${agente.nome}: "o token do Telegram já está salvo".` }) };
+      }
       log('info', `Token do Telegram de ${agente.slug} guardado no .env do agente (${g.mascarado}).`);
       return { status: 200, corpo: Object.assign({}, r.corpo, { token_guardado: true, mascarado: g.mascarado, marca: g.marca }) };
     }

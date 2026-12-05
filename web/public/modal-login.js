@@ -103,6 +103,16 @@
     if (dlg.close) dlg.close(); else dlg.removeAttribute('open');
   }
 
+  /* O foco inicial vai para o botão principal do primeiro agente que precisa de login; nunca para "Entrar com outra
+     conta". Sem agente pendente, vai para o título. */
+  function focoInicial() {
+    const pendente = Array.from($('mlCartoes').children).find(c => c.dataset && c.dataset.fase !== 'conectado' && c.dataset.fase !== 'api');
+    const alvo = pendente && pendente.querySelector('.cn-btn.cn-principal');
+    const f = alvo || $('mlTit');
+    if (f === $('mlTit')) f.tabIndex = -1;
+    try { f.focus({ preventScroll: true }); } catch (e) { console.warn('modal de login: não consegui pôr o foco inicial:', e.message); }
+  }
+
   function abre(ctrl, n, principalNome) {
     est.aberto = true; est.abriu = true;
     // o modal substitui o pop-up de login expirado: se ele já estava aberto, conversa.js o fecha
@@ -113,7 +123,7 @@
     $('mlComecar').onclick = () => fecha(false);
     dlg.addEventListener('cancel', ev => { ev.preventDefault(); fecha(false); });
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
-    // o foco inicial fica com o navegador: o primeiro elemento do primeiro cartão (Gerar link de login)
+    focoInicial();
   }
 
   async function inicia() {
@@ -141,12 +151,17 @@
     const lista = $('mlCartoes');
     lista.replaceChildren();
     const ctrl = CC.cria({
-      lista, agentes, principal, prefixoId: 'mlCodigo-',
+      lista, agentes, principal, prefixoId: 'mlCodigo-', recolherConectado: true,
       voltarPara: location.pathname + location.search,
       aoMudar: c => { if (est.aberto && P.modalCompleto(c.selos())) mostraFim(agentes.length, principal && principal.nome); },
     });
     est.ctrl = ctrl;
     try { await ctrl.inicia(); } catch (e) { console.warn('modal de login: a conferência dos logins falhou (' + e.message + '); não abro o modal.'); ctrl.para(); return; }
+    // quem precisa de login vem primeiro na folha
+    for (const a of P.ordenarPorLogin(agentes, ctrl.selos())) {
+      const c = Array.from(lista.children).find(x => x.dataset && x.dataset.agente === a.id);
+      if (c) lista.append(c);
+    }
     const novos = COLAB ? agentes.filter((a, i) => ctrl.selos()[i].chave === 'falta').map(a => a.id)
       : P.agentesNovosParaModal(agentes.map(a => a.id), ctrl.selos(), pref);
     if (novos.length) {

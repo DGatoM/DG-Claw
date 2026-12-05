@@ -431,11 +431,14 @@ TEXTOS = {
     "contexto": ("A conversa ficou grande demais para ele ler de uma vez, e ele parou de responder.",
                  "Reinicie em modo de segurança: ele começa uma conversa nova e leve, e a anterior "
                  "fica guardada."),
-    "login": ("O login da conta dele na Anthropic não está valendo (expirou ou foi desfeito), então ele "
+    "login": ("O agente não está conectado à conta da IA (nunca entrou ou o login expirou), então ele "
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
-    "login_fraco": ("A conta dele na Anthropic deu sinal de login vencido. Ele ainda pode estar "
+    "login_ausente": ("Ainda não conectado à conta da IA. Conecte na página Conectar conta.",
+                      "Abra a página Conectar conta e faça o login deste agente. Reiniciar não resolve: "
+                      "ele não responde enquanto a conta não estiver conectada."),
+    "login_fraco": ("A conta da IA dele deu sinal de login vencido. Ele ainda pode estar "
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
                     "Reiniciar não resolve."),
@@ -719,6 +722,14 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
+def _motor_codex(caminho, provider):
+    """True quando ha sinal de que o agente roda no Codex: o diario e um rollout do Codex
+    (rollout-*.jsonl) ou o card declara o provedor codex. Sem sinal, vale o padrao (Claude)."""
+    if caminho and Path(str(caminho)).name.startswith("rollout-"):
+        return True
+    return str(provider or "").strip().lower() in ("codex", "codex-cli")
+
+
 def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None, checar_login=None):
     """O diagnostico da sessao viva do agente (ou do transcript dado). Devolve
     (publico, interno). Nunca levanta: falha de leitura vira 'indeterminado' COM o
@@ -735,15 +746,22 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
 
     # O login, conferido sem gastar turno. So rebaixa um diagnostico que nao tinha
     # problema mais grave: "sem login" nao apaga uma recusa nem um limite.
-    if checar_login and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
+    # `claude auth status` so diz algo sobre o login do CLAUDE: com o motor Codex a conta e outra, e esse
+    # comando deslogado nao prova nada sobre ela. Nao ha sondagem de login do Codex aqui; ficamos com o
+    # diagnostico de antes (sessao caida etc.).
+    if checar_login and interno.get("motor") != "codex" \
+            and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
             and publico["estado"] != "indeterminado":
         cfg = (interno.get("cardConfigDir") or config_dir)
         login = estado_do_login(cfg)
         interno["login"] = login
         if login["logado"] is False:
+            # Sem credencial nenhuma: o agente nunca entrou na conta (ou o login foi desfeito).
+            # Estado proprio (`semLogin`), para o painel mostrar "Ainda nao conectado" em vez de "Inativo".
             publico = _saida("inativo" if publico["estado"] == "inativo" else "atencao", "login",
-                             "login", "refazer_login", trecho="claude auth status: loggedIn=false",
+                             "login_ausente", "refazer_login", trecho="claude auth status: loggedIn=false",
                              sid=publico.get("sessionId"), agora=agora)
+            publico["semLogin"] = True
             interno["erroSintetico"] = False
             interno["origemLogin"] = "sondagem"
     return publico, interno
@@ -758,12 +776,22 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 env_extra = ((card.get("config") or {}).get("envExtra") or {})
                 if env_extra.get("CLAUDE_CONFIG_DIR"):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
+                interno["cardProvider"] = (card.get("config") or {}).get("provider")
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",
                     "Espere um minuto. Se continuar, avise quem cuida do sistema.", agora), interno
             interno["cardStatus"] = card.get("status")
             vivo = inject._bunker_vivo(card)
+            # O runner diz sozinho, nos dois motores, que o agente nunca entrou na conta. Vale antes de olhar o
+            # diario: o agente recem-criado nem tem transcricao, e sem isto ele aparecia como "Inativo".
+            if str(card.get("statusReason") or "") == "runner:sem-login":
+                interno["origemLogin"] = "runner"
+                interno["erroSintetico"] = False
+                publico = _saida("inativo" if vivo is False else "atencao", "login", "login_ausente", "refazer_login",
+                                 trecho="runner:sem-login", agora=agora)
+                publico["semLogin"] = True
+                return publico, interno
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))
                 interno["cardErro"] = erro.strip() or None
@@ -772,6 +800,8 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
 
     caminho = jsonl or inject.live_transcript(slug)
     interno["transcript"] = caminho
+    if _motor_codex(caminho, interno.get("cardProvider")):
+        interno["motor"] = "codex"
     if not caminho:
         if vivo is False:
             erro = interno.get("cardErro") or ""

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { criarAvisos, validar, injetaveisPara, textoInjecao, textoRecado } = require('../lib/avisos');
+const { criarAvisos, iso, leMomento, validar, injetaveisPara, textoInjecao, textoRecado } = require('../lib/avisos');
 const { pastaTemp } = require('./ajuda');
 
 const T0 = Date.parse('2026-10-17T15:00:00-03:00');
@@ -20,7 +20,7 @@ const AGENTES = [
 async function montar(extra) {
   const x = Object.assign({ env: {}, falhaRunner: {}, falhaRetrato: {}, agentes: AGENTES }, extra || {});
   const dir = pastaTemp('avisos');
-  const config = { dataDir: dir };
+  const config = { dataDir: dir, tz: x.tz };
   const rec = { inputs: [], retratos: [], logs: [] };
   const ctx = { agoraMs: T0 };
   const registro = { estado: () => ({ ok: true, agentes: x.agentes }) };
@@ -401,4 +401,52 @@ test('persistência: um módulo novo lê o quadro gravado e continua os ids', as
     assert.equal(res.status, 200);
     assert.equal(JSON.parse(res.corpo).aviso.texto, 'um');
   } finally { w.fechar(); }
+});
+
+test('leMomento valida a entrada inteira e preserva os milissegundos', async () => {
+  const w = await montar({ tz: 'America/Sao_Paulo' });
+  try {
+    for (const ruim of ['2026-13-01', '2026-00-10', '2026-02-30', '2026-04-31', '2026-10-17T24:00:00', '2026-10-17T09:60', '2026-10-17T09:00:60',
+      '2026-10-17T09:00:00-25:00', '2026-10-17 e lixo', '2026-10-17T09:00:00.', 'x2026-10-17', '2026-10-17T09']) {
+      assert.equal(leMomento(ruim), null, ruim);
+    }
+    assert.equal(leMomento('2028-02-29'), Date.parse('2028-02-29T00:00:00-03:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00.750'), Date.parse('2026-10-17T09:00:00.750-03:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00.75Z'), Date.parse('2026-10-17T09:00:00.750Z'));
+    assert.equal(leMomento('2026-10-17T09:00:00+02:00'), Date.parse('2026-10-17T09:00:00+02:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00 02:00'), Date.parse('2026-10-17T09:00:00+02:00'));
+  } finally { w.fechar && await w.fechar(); }
+});
+
+test('GET com desde inválido responde 400 em português, dizendo o que veio e o formato', async () => {
+  const w = await montar();
+  try {
+    const r = await w.pedir('dono', 'GET', '/api/v1/avisos?desde=2026-13-01');
+    assert.equal(r.status, 400);
+    assert.match(r.json.erro, /desde: use uma data AAAA-MM-DD/);
+    assert.match(r.json.erro, /2026-13-01/);
+  } finally { w.fechar && await w.fechar(); }
+});
+
+test('horário dos avisos no fuso do painel: America/Sao_Paulo e UTC', async () => {
+  try {
+    const w1 = await montar({ tz: 'America/Sao_Paulo' });
+    w1.fechar && await w1.fechar();
+    assert.equal(iso(T0), '2026-10-17T15:00:00-03:00');
+    assert.equal(leMomento('2026-10-17'), Date.parse('2026-10-17T00:00:00-03:00'));
+    const w2 = await montar({ tz: 'UTC' });
+    w2.fechar && await w2.fechar();
+    assert.equal(iso(T0), '2026-10-17T18:00:00+00:00');
+    assert.equal(leMomento('2026-10-17T18:00:00'), T0);
+    assert.equal(leMomento('2026-10-17'), Date.parse('2026-10-17T00:00:00Z'));
+    // início do horário de verão: 02:30 não existe em Nova York em 08/03/2026; vale o primeiro instante depois do buraco (03:00 EDT = 07:00Z)
+    const w4 = await montar({ tz: 'America/New_York' });
+    w4.fechar && await w4.fechar();
+    assert.equal(leMomento('2026-03-08T02:30'), Date.parse('2026-03-08T07:00:00Z'));
+    assert.equal(leMomento('2026-03-08T01:30:15'), Date.parse('2026-03-08T06:30:15Z'));
+    assert.equal(leMomento('2026-03-08'), Date.parse('2026-03-08T05:00:00Z'));
+  } finally {
+    const w3 = await montar({ tz: 'America/Sao_Paulo' });
+    w3.fechar && await w3.fechar();
+  }
 });

@@ -11,6 +11,7 @@
      voltarPara  destino do /login?next= quando a sessão do painel vence (401)
      aoMudar     função(controlador) chamada depois de cada desenho geral
      desenhar    false para não tocar no DOM (usado pelo teste da corrida)
+     recolherConectado  true recolhe o cartão do Admin já conectado numa linha só (um toque expande)
    Devolve { inicia, selos, visaoDe, para, novoLink, est }.
 
    Usa só rotas que já existem: GET /api/v1/agents e GET/POST/DELETE /api/v1/agents/<id>/login, mais
@@ -51,7 +52,7 @@
 
   const urlLogin = id => '/api/v1/agents/' + encodeURIComponent(id) + '/login';
   const novoEstado = () => ({ dados: null, erroConferir: '', iniciado: false, concluiuAgora: false, ocupado: false,
-                              erro: '', erroPoll: '', aviso: '', copiado: false, confirmando: false, oiFeito: false, conferindo: false,
+                              erro: '', erroPoll: '', aviso: '', copiado: false, expandido: false, confirmando: false, oiFeito: false, conferindo: false,
                               geracao: 0 });
   const emAndamento = e => !!e.dados && P.emAndamento(e.dados.estado);
 
@@ -113,6 +114,21 @@
       if (!cartao) { cartao = el('article', 'cn-cartao'); cartao.dataset.agente = a.id; lista.append(cartao); }
       cartao.dataset.fase = v.fase;
 
+      // Admin já conectado, no modal: só uma linha, sem o botão "Entrar com outra conta" à vista.
+      if (o.recolherConectado && a.tipo === 'admin' && v.fase === 'conectado' && !e.expandido) {
+        cartao.dataset.recolhido = '1';
+        const linha = el('div', 'cn-topo');
+        const sel = el('span', 'cn-selo cn-verde', 'Conectado');
+        const quem = el('div', 'cn-quem');
+        quem.append(el('b', 'cn-nome', v.rotulo + ': conectado'));
+        const mais = botao('Ver detalhes', 'cn-leve', () => { e.expandido = true; desenhaCartao(a); });
+        mais.setAttribute('aria-expanded', 'false');
+        linha.append(foto(a), quem, sel);
+        cartao.replaceChildren(linha, mais);
+        return;
+      }
+      delete cartao.dataset.recolhido;
+
       // o campo do código é refeito junto com o cartão: guarda o texto e o foco para o teclado não fechar
       const antes = cartao.querySelector('.cn-campo');
       const valor = antes ? antes.value : '';
@@ -158,7 +174,7 @@
         campo.dataset.tour = 'cn-codigo';
         campo.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); enviaCodigo(a); } });
         const linha = el('div', 'cn-linha');
-        linha.append(campo, botao(e.ocupado ? 'Enviando…' : 'Conectar', 'cn-principal', () => enviaCodigo(a), e.ocupado));
+        linha.append(campo, botao(e.ocupado ? 'Enviando…' : 'Enviar', 'cn-principal', () => enviaCodigo(a), e.ocupado));
         corpo.push(rot, linha);
       }
       if (e.erro || e.erroPoll) { const p = el('p', 'cn-erro', e.erro || e.erroPoll); p.setAttribute('role', 'alert'); corpo.push(p); }

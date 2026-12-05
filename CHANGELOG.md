@@ -7,6 +7,48 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Primeiros passos mais claros para quem instala sozinho.** Um teste de 05/12/2026, feito como um aluno sem experiência
+seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o produto controla:
+
+- Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
+  (cada agente entra uma vez na conta da IA); os três lugares de login (cartão da conversa, página **Conectar conta** e
+  aba Status) mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
+  sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  "Entrar com outra conta"; agente que nunca entrou aparece como "Ainda não conectado" em amarelo, e não "Inativo";
+  a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
+- Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** (para o colaborador, um
+  link para a página Conectar conta) e o detalhe técnico em "ver detalhes". A mensagem recusada fica no balão de falha,
+  com o botão de reenviar, e o campo de digitar nunca é alterado. O código recusado no cartão de login ganha uma
+  mensagem e o código antigo não volta ao campo.
+- Criação do primeiro agente: fechar a janela de criação e abrir de novo mantém o passo e o que foi digitado, e o botão
+  não manda a mesma frase de novo ao Admin enquanto a página fica aberta (recarregar a página recomeça do zero). A pílula "Criando..." some quando termina e, no
+  celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
+- Conversa: um botão só para parar o agente ("Parar" com o nome dele); o aviso depois do Parar diz "Pronto, pedi para
+  ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
+  das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
+  aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
+- Horários: a lista de lembretes mostra a próxima vez no fuso do aparelho (e, se o servidor está em outro fuso, rotula
+  a regra como "horário do servidor" e a próxima vez como "no seu horário"), os avisos da ronda saem no fuso do painel (antes,
+  hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
+- Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
+  digitar, com botão de mostrar a senha; o login explica o que fazer em "Esqueci a senha" (o dono troca a senha pelo
+  terminal da VPS, digitando a nova ali mesmo e nunca numa conversa com a IA; o colaborador pede um convite novo ao dono) e as mensagens de campo vazio são do produto, e não balões do navegador.
+- Agentes novos nascem com a memória (`MEMORY.md`) sem os comentários do modelo e com acentos; a orientação de como
+  preenchê-la passou para as instruções do agente. Agentes que já existem não mudam.
+- Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
+  errada) e, ao criar um lembrete, diz onde ele vai aparecer, qual o intervalo e o limite de envios daquele lembrete, e oferece
+  ligar os avisos do aparelho ou um canal.
+- INSTALL.md: o caminho da aula (hospedagem que já vem com o Claude Code), abrir o Claude numa pasta nova e privada (criada na hora com `mktemp`) só para a
+  instalação e conferir a pasta na tela "Quick safety check" (em inglês), o
+  `claude` que não abre depois do instalador oficial e o que volta numa reinstalação.
+
+### Como atualizar (primeiros passos)
+
+Nesta versão há duas regras novas para os seus agentes de trabalho: calcular valores com uma ferramenta antes de dizer e
+explicar onde o lembrete vai aparecer. O `dgclaw atualizar` regrava a identidade de cada agente com elas e não mexe no que
+você personalizou. Se alguma página do painel continuar com a cara antiga depois de atualizar, recarregue a página uma
+vez.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais

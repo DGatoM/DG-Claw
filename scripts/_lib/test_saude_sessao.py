@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -329,6 +330,57 @@ class TestDiagnostico(unittest.TestCase):
             os.environ.update(velho)
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
+        # Nunca entrou: texto proprio, marca `semLogin`, sem a palavra Anthropic.
+        self.assertTrue(pub.get("semLogin"))
+        self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"))
+        self.assertNotIn("Anthropic", pub["frase"] + pub["comoResolver"])
+
+    def test_agente_codex_nao_vira_ainda_nao_conectado_pelo_login_do_claude(self):
+        # Codex com a sessao caida e o Claude deslogado: o `claude auth status` nao vale para ele.
+        d = tempfile.mkdtemp(prefix="saude-bin-")
+        self.addCleanup(shutil.rmtree, d, True)
+        fake = Path(d, "claude")
+        fake.write_text("#!/bin/sh\necho '{\"loggedIn\": false, \"authMethod\": \"none\"}'\n")
+        fake.chmod(0o755)
+        pasta = Path(d, "sessions", "2026", "12", "05")
+        pasta.mkdir(parents=True)
+        rollout = pasta / "rollout-2026-12-05T10-00-00-0123abcd-0123.jsonl"
+        rollout.write_text("\n".join(json.dumps(r) for r in [dono(0), resposta(1)]) + "\n")
+        velho = dict(os.environ)
+        try:
+            os.environ["DGCLAW_CLAUDE_BIN"] = str(fake)
+            os.environ["DGCLAW_WORKSPACE"] = d
+            pub, interno = ss.diagnosticar("teste", str(rollout), agora=T0 + timedelta(minutes=5),
+                                           vivo=False, checar_login=True)
+        finally:
+            os.environ.clear()
+            os.environ.update(velho)
+        self.assertFalse(pub.get("semLogin"))
+        self.assertNotEqual(pub.get("frase", "")[:20], "Ainda não conectado ")
+        self.assertEqual(interno.get("motor"), "codex")
+        self.assertNotIn("login", interno, "o login do Claude nem foi sondado")
+
+    def test_runner_sem_login_vale_antes_do_diario_nos_dois_motores(self):
+        # Agente recem-criado: sem transcricao nenhuma, o runner so diz statusReason runner:sem-login.
+        for provedor in ("claude", "codex"):
+            card = {"status": "errored", "statusReason": "runner:sem-login", "config": {"provider": provedor}}
+            with mock.patch.object(ss.inject, "resolve_mode", return_value="bunker"), \
+                    mock.patch.object(ss.inject, "_bunker_estado", return_value=card), \
+                    mock.patch.object(ss.inject, "_bunker_vivo", return_value=False), \
+                    mock.patch.object(ss.inject, "live_transcript", return_value=None):
+                pub, _ = ss.diagnosticar("novo", None, agora=T0, checar_login=False)
+            self.assertTrue(pub.get("semLogin"), provedor)
+            self.assertEqual(pub["tipo"], "login", provedor)
+            self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"), provedor)
+
+    def test_login_vencido_usa_texto_neutro(self):
+        regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",
+                                                       error="authentication_failed")]
+        pub, _ = analisar(regs, 6)
+        self.assertEqual(pub["tipo"], "login")
+        self.assertNotIn("Anthropic", pub["frase"])
+        self.assertIn("nunca entrou ou o login expirou", pub["frase"])
+        self.assertFalse(pub.get("semLogin"))
 
 
 class TestErrosDeSistemaReais(unittest.TestCase):
