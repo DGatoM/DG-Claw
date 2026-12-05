@@ -107,6 +107,18 @@ caso_admin_claude_pula_o_aviso_do_bypass() {
     limpar_cenario
 }
 
+caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    afirma "ERROS.md do Admin nasce com o cabecalho" grep -q '^# Log de erros' "$erros"
+    printf 'linha alheia do Admin\n' >>"$erros"
+    afirma "segunda execucao do instalador" instalacao_basica
+    afirma "a linha alheia do ERROS.md sobreviveu" grep -qx 'linha alheia do Admin' "$erros"
+    limpar_cenario
+}
+
 caso_admin_settings_existente_e_mesclado_sem_perder_nada() {
     novo_cenario
     local st="$RAIZ/root/.claude/settings.json"

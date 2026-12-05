@@ -1682,6 +1682,14 @@ configurar_admin() {
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
+    # Log geral de erros do Admin: criado so se ainda nao existe (o Admin o mantem depois).
+    if fonte_tem templates/ERROS.md.tmpl; then
+        if [ ! -e "$DG_ADMIN/ERROS.md" ]; then
+            executar install -m 644 "$SCRIPT_DIR/templates/ERROS.md.tmpl" "$DG_ADMIN/ERROS.md"
+        fi
+    else
+        aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
+    fi
     local skill
     for skill in criar-agente trocar-dominio; do
         if fonte_tem "skills/$skill"; then

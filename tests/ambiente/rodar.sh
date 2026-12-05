@@ -35,6 +35,13 @@ for t in agente admin; do
     afirma "$t.md explica a marca [áudio transcrito]" grep -qF '[áudio transcrito]' "$AMB/$t.md"
 done
 
+echo "ambiente: log de erros e escada de resolucao"
+for t in agente admin; do
+    afirma "$t.md cita o ERROS.md" grep -qF 'ERROS.md' "$AMB/$t.md"
+    afirma "$t.md manda pedir segunda opinião" grep -qF 'segunda opinião' "$AMB/$t.md"
+done
+nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
+
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"
 afirma "a skill criar-agente oferece o acesso na entrega" grep -qF 'dgclaw colaborador criar' "$REPO/skills/criar-agente/SKILL.md"

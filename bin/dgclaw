@@ -574,6 +574,10 @@ regravar_identidade_md() {
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
     [ -f "$tpl/ambiente/topo.md" ] || falha "o modelo $tpl/ambiente/topo.md nao existe." \
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
+    # Log geral de erros do agente: criado so se ainda nao existe (o agente o mantem depois).
+    if [ -f "$tpl/ERROS.md.tmpl" ]; then
+        escrever_se_novo "$h/ERROS.md" 644 "$ug" <"$tpl/ERROS.md.tmpl"
+    fi
     {
         # A regra numero 1 (responder primeiro, rapida/curta/longa) vai no TOPO: no fim, depois de um
         # AGENT.md personalizado grande, o agente deixava de segui-la e prendia a conversa.

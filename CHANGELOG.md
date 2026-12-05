@@ -7,6 +7,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Log de erros e escada de resolução.** O agente e o Admin passam a manter um arquivo `ERROS.md`: o do agente fica na pasta dele e o do Admin em `/opt/dgclaw/admin/ERROS.md` (e, quando trabalham num projeto, também o `docs/ERROS.md` dele). Diante de um erro, eles procuram a mensagem nesses arquivos antes de corrigir e gravam uma entrada curta depois de resolver. Se o erro persiste, seguem uma escada: até 2 tentativas próprias, pesquisa da mensagem exata na internet, segunda opinião de outro modelo por um card no outro motor (Claude ou Codex) e só então avisam o dono. Se a mesma classe de problema volta pela 3ª rodada, revisam o plano em vez de corrigir caso a caso, e antes de cada tarefa escrevem um critério de pronto que um programa consiga conferir. O `dgclaw atualizar` cria o `ERROS.md` que faltar e nunca toca num que já existe.
+
 **Aviso de erro do sistema ao dono.** Quando o Claude responde com uma mensagem de sistema em vez de responder (login vencido,
 limite semanal ou de 5 horas, API Error 500 ou 529, assinatura com pagamento atrasado), o dono recebe um aviso na rodada seguinte do
 vigia da sessão (em até 5 minutos; o vigia só é instalado com a recuperação automática ligada, que é o padrão), com o texto do Claude, o que fazer e desde que horas. Antes, limite e sobrecarga só eram avisados depois de 30 minutos, e a assinatura

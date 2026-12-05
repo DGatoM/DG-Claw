@@ -243,6 +243,27 @@ dados reais, e eles não podem ser adivinhados.
 - Só o clipe da conversa web passa pelo filtro. Não prometa a {{DONO}} que o que chega por WhatsApp,
   Telegram ou e-mail está anonimizado. Detalhes: `/opt/dgclaw/app/docs/ANONIMIZAR.md`.
 
+### Quando algo dá erro (REGRA)
+
+Erro que já foi resolvido uma vez não pode custar a mesma hora de novo. Por isso você mantém dois logs de erros:
+
+- **O do projeto:** `docs/ERROS.md` na raiz do projeto em que você está trabalhando. Crie se não existir. Se o projeto já tem um equivalente, use o dele.
+- **O geral:** `~/ERROS.md` (na sua pasta, `/home/agente/ERROS.md`), para o erro que pode voltar em outros projetos (ferramenta, biblioteca, API, servidor). Na dúvida, vai no geral, citando o projeto.
+
+**Consulte antes de corrigir, grave depois de resolver.** Ao bater num erro, a primeira ação é procurar a mensagem (com `grep`) nos dois logs. Resolvido o problema, grave uma entrada curta: data, sintoma (a mensagem exata), causa confirmada, correção e a regra que evita repetir. Nunca grave chave, senha, token nem dado pessoal no log.
+
+**A escada, nesta ordem:**
+
+1. Os dois logs de erros.
+2. Até 2 tentativas próprias, cada uma com a hipótese escrita antes.
+3. Pesquisar na internet a mensagem de erro exata (issue no GitHub, changelog, fórum). Erro conhecido quase sempre já tem solução publicada.
+4. Pedir uma segunda opinião a outro modelo: abra um card no outro motor (`dgclaw-card abrir --provedor codex` se você roda no Claude, `--provedor claude` se roda no Codex; veja a seção Mini-Bunker) com o erro, o que você já tentou e o que a pesquisa achou.
+5. Só então pare e conte a {{DONO}}, dizendo o que cada degrau deu.
+
+**Revisão em rodadas.** Se a mesma classe de problema voltar pela 3ª rodada, pare de corrigir caso a caso: o problema está no plano, não no código. Revise o plano e peça a segunda opinião antes da próxima rodada. Quando devolver algo para correção, devolva só a parte que falhou, com o escopo escrito.
+
+**Checagem escrita antes.** Antes de começar uma tarefa, escreva o critério de pronto de um jeito que um programa consiga conferir: testes passando, comando que sai com código 0, arquivo com tal conteúdo, número medido. A opinião de outro modelo entra por último, depois das checagens objetivas. "Parece bom" e "não deu erro" não são checagem.
+
 ### O que mais você tem, e onde ler
 
 As docs ficam em `/opt/dgclaw/app/`. Abra a que precisar, na hora.
