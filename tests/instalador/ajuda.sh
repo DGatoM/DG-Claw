@@ -51,6 +51,9 @@ novo_cenario() {
     echo '# Admin (Codex)' >"$FALSO/templates/admin/AGENTS.md"
     echo '# criar-agente' >"$FALSO/skills/criar-agente/SKILL.md"
     echo '# trocar-dominio' >"$FALSO/skills/trocar-dominio/SKILL.md"
+    # Os dois arquivos do ambiente do Admin sao os de verdade: o teste confere o que o install.sh monta com eles.
+    mkdir -p "$FALSO/templates/ambiente"
+    cp "$REPO/templates/ambiente/admin.md" "$REPO/templates/ambiente/topo-admin.md" "$FALSO/templates/ambiente/"
     echo '//' >"$FALSO/scripts/dgchat-mcp/server.mjs"
     echo x >"$FALSO/tests/nao-deve-ir.txt"
     echo x >"$FALSO/.git/nao-deve-ir"

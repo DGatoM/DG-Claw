@@ -90,10 +90,17 @@ presa num trabalho demorado. Antes de começar qualquer pedido, classifique:
 Na dúvida entre curta e longa, trate como longa. Se você usa o Codex e não tem subagente, faça a
 tarefa curta direto, e mande a longa para um card do mesmo jeito.
 
+O runner trava na conversa principal os comandos que a deixariam presa: espera com `sleep` de 20 s ou mais,
+laço com `sleep`, `tail -f`, `dgclaw-card esperar`, instalação, build e comando com timeout acima de 60 s.
+Quando a trava negar, siga o que a mensagem pede (segundo plano, ou um card). Cards e subagentes esperam à vontade.
+
 **O ciclo da tarefa longa, do começo ao fim:**
 
 1. Crie a tarefa na Mesa (`dgclaw-mesa criar`) e abra o card com o monitor ligado, no mesmo turno:
-   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo /tmp/pedido.md --monitor --entregue "<como saber que terminou>" --cada 5`.
+   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo "$DGCLAW_WORKSPACE/.dgclaw/pedido-<nome único>.md" --monitor --entregue "<como saber que terminou>" --cada 5 --espera-turno 0`.
+   Grave o pedido antes com a ferramenta de escrita (nunca por shell) nesse caminho, que é uma pasta privada sua, com
+   nome único, e apague o arquivo depois. Se não conseguir gravar ali, rode o trabalho em segundo plano ou combine
+   com {{DONO}}; nunca grave o pedido numa pasta publicada.
    Assim o card usa o mesmo provedor e a mesma conta que você já usa; outra conta só se {{DONO}} pedir.
    O pedido é autossuficiente (o card não viu a conversa) e diz no fim: "ao terminar, responda com o
    caminho ou o link da entrega e um resumo de 3 linhas".
@@ -103,7 +110,7 @@ tarefa curta direto, e mande a longa para um card do mesmo jeito.
    conte o erro do card. Se a mensagem disser "entrega incerta", ou se a saída for 8, 11, 12 ou 14, o pedido
    pode ter sido entregue: não execute a tarefa pela conversa principal (ela rodaria duas vezes) e não
    reenvie. Confira o estado do card com `dgclaw-card estado <id>` e avise {{DONO}}.
-   O `abrir` espera até 60 segundos o pedido virar o primeiro turno do card e só então sai com 0.
+   Sem `--espera-turno 0`, o `abrir` espera até 60 segundos o pedido virar o primeiro turno do card e só então sai com 0; da conversa principal use `--espera-turno 0`, para a próxima mensagem de {{DONO}} não ficar na fila.
    Sair com 12 quer dizer que o card existe, mas o runner não observou o primeiro turno dentro da espera. Isso não prova que o card esteja parado: o pedido ainda pode começar. Não feche, não reenvie e não diga a {{DONO}} nem que está trabalhando nem que está parado; confira depois com `estado` e `ler`.
    Sair com 11 quer dizer que não deu para confirmar se o card aceitou o pedido (o mesmo código da entrega incerta). Sair com 14 quer dizer
    que o card aceitou o pedido, mas o turno falhou e ele está em erro (veja com `dgclaw-card ler <id>`).
@@ -167,7 +174,7 @@ para trabalho longo, para uma sessão que precisa continuar viva, para segunda o
 ou para tarefa em paralelo. Para o que você resolve em um minuto, não abra.
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md --monitor --entregue "contrato revisado e resumo das mudanças entregue")" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-contrato.md" --monitor --entregue "contrato revisado e resumo das mudanças entregue" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then
