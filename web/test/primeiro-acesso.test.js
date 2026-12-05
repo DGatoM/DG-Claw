@@ -154,3 +154,23 @@ test('gravaHashNoEnv: com duas definições (a primeira com export) fica uma só
     assert.match(achado, /^scrypt\$/);
   } finally { await x.t.fechar(); }
 });
+
+test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; login lembra só o nome', () => {
+  const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+  const pah = pub('primeiro-acesso.html'), paj = pub('primeiro-acesso.js');
+  assert.match(pah, /<form id="form" autocomplete="off" novalidate>/);
+  assert.match(pah, /A senha precisa ter pelo menos 12 caracteres\./);
+  assert.equal((pah.match(/class="ver-senha"/g) || []).length, 2);
+  assert.match(paj, /Seu usuário do painel é /);
+  assert.match(paj, /As duas senhas são diferentes/);
+  assert.match(paj, /sudo dgclaw senha trocar/);
+  const lh = pub('login.html'), lj = pub('login.js');
+  assert.match(lh, /<form [^>]*novalidate>/);
+  assert.match(lh, /Esqueci a senha/);
+  assert.match(lh, /sudo dgclaw senha trocar/);
+  assert.match(lj, /dgclaw-ultimo-usuario/);
+  assert.match(lj, /Digite o seu usuário/);
+  assert.match(lj, /prefers-reduced-motion: reduce/);
+  // a senha nunca vai para o armazenamento do navegador
+  assert.doesNotMatch(lj.match(/CHAVE_PENDENTE, [^)]*\)/g).join(''), /senha|campo\.value/i);
+});

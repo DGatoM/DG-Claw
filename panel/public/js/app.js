@@ -2083,6 +2083,10 @@ const DIAG_VISUAL = {
   indeterminado: { cor: '', texto: 'Sem contato', ajuda: 'O painel não conseguiu ver como ele está agora. Isso não quer dizer que ele caiu.' },
 };
 
+// Agente que nunca entrou na conta da IA: não está "Inativo" em vermelho, só falta conectar (amarelo).
+const DIAG_SEM_LOGIN = { cor: 'yellow', texto: 'Ainda não conectado', ajuda: 'Ele ainda não entrou na conta da IA. Conecte na página Conectar conta.' };
+const visualDoDiag = d => (d && d.tipo === 'login' && d.semLogin === true) ? DIAG_SEM_LOGIN : DIAG_VISUAL[d && d.estado];
+
 // A faixa da Conversa está oferecendo uma ação? Enquanto estiver, o "acordar" antigo
 // some (ver desenharSinal): dois botões para a mesma coisa confundem.
 let _faixaTemAcao = false;
@@ -2114,12 +2118,14 @@ async function atualizaSaude() {
     return;
   }
 
-  const d = s.diagnostico;
+  let d = s.diagnostico;
+  // Nunca entrou na conta da IA: falta conectar (amarelo), não é um agente "Inativo" em vermelho.
+  if (d && d.tipo === 'login' && d.semLogin === true && d.estado === 'inativo') d = { ...d, estado: 'atencao' };
   _diagSinal = d || null;
   desenharFaixaStatus(d);
   if (_ultimoEstadoSinal) desenharSinal(_ultimoEstadoSinal);
-  if (d && DIAG_VISUAL[d.estado]) {
-    const v = DIAG_VISUAL[d.estado];
+  if (d && visualDoDiag(d)) {
+    const v = visualDoDiag(d);
     dot.className = `status-dot ${v.cor}`;
     label.textContent = v.texto;
     if (selo) {

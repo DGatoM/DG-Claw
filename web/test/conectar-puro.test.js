@@ -154,7 +154,10 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
   assert.equal(t(400, srv, 'codigo').texto, srv);
   assert.equal(t(400, srv, 'codigo').sessaoExpirada, false);
   const venc = t(422, 'código inválido ou expirado', 'codigo');
-  assert.equal(venc.texto, 'O código não valeu. Ele vence em poucos minutos e só serve uma vez. Toque em Gerar novo link e cole o código novo logo em seguida.');
+  assert.equal(venc.texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
+  // recusa sem motivo do servidor: sempre uma frase dizendo o que fazer
+  assert.equal(t(400, '', 'codigo').texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
+  assert.equal(t(422, '', 'codigo').texto, 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.');
   assert.match(t(500, 'O login não foi concluído em 15 minutos e foi cancelado.', 'conferir').texto, /15 minutos/);
   assert.match(t(504, 'não ficou pronto em 60 s', 'oi', 'Ana').texto, /Ana/);
   const rede = t(0, 'Failed to fetch', 'gerar'); assert.match(rede.texto, /Failed to fetch/); assert.match(rede.texto, /internet/);
@@ -163,10 +166,35 @@ test('erros traduzidos: cada um diz o que houve e o que fazer', () => {
 });
 
 test('falha do runner: código ruim e prazo viram frase de leigo; o resto passa como veio', () => {
-  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /O código não valeu/);
+  assert.match(P.traduzFalha('O login do Claude não terminou. Confira se o código colado é o da página de autorização e inicie de novo.'), /Esse código não foi aceito/);
   assert.match(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), /prazo de 15 minutos/);
   assert.equal(P.traduzFalha('Outra coisa específica.'), 'Outra coisa específica.');
-  assert.match(P.traduzFalha(''), /Gerar link de login/);
+  assert.match(P.traduzFalha(''), /Gere um link novo/);
+  // nunca repete "O login não deu certo", venha da tela ou do runner
+  assert.equal(P.traduzFalha('O login não deu certo: algo específico.'), 'algo específico.');
+  assert.doesNotMatch(P.traduzFalha('O login não deu certo'), /O login não deu certo/);
+  assert.equal(P.traduzFalha('O login não foi concluído em 15 minutos e foi cancelado. Inicie de novo'), 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.');
+});
+
+test('os três passos do login são os mesmos em todo lugar e o Codex tem os dele', () => {
+  const cod = P.visaoCartao({ estado: 'aguardando_codigo', provedor: 'claude', link: LINK }, { agente: ANA, iniciado: true });
+  assert.deepEqual(cod.passos, [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar.',
+  ]);
+  const nav = P.visaoCartao({ estado: 'aguardando_navegador', provedor: 'codex', link: LINK, codigoDispositivo: 'ABCD-1234' }, { agente: ANA, iniciado: true });
+  assert.match(nav.passos[1], /digite o código grande/);
+  assert.doesNotMatch(nav.passos.join(' '), /Colar|Cole/);
+});
+
+test('ordenarPorLogin: o agente que precisa de login vem primeiro, o Admin conectado depois', () => {
+  const adm = { id: 'admin', tipo: 'admin', nome: 'Admin' }, ana = { id: 'ana', nome: 'Ana' }, rita = { id: 'rita', nome: 'Rita' };
+  const lista = [adm, ana, rita];
+  const selos = [{ chave: 'conectado' }, { chave: 'falta' }, { chave: 'expirou' }];
+  assert.deepEqual(P.ordenarPorLogin(lista, selos).map(a => a.id), ['ana', 'rita', 'admin']);
+  assert.deepEqual(P.ordenarPorLogin(lista, [{ chave: 'conectado' }, { chave: 'conectado' }, { chave: 'conectado' }]).map(a => a.id), ['admin', 'ana', 'rita']);
+  assert.deepEqual(P.ordenarPorLogin(lista, [{ chave: 'falta' }, { chave: 'falta' }, { chave: 'conectado' }]).map(a => a.id), ['admin', 'ana', 'rita']);
 });
 
 test('nenhum texto da parte pura tem travessão', () => {

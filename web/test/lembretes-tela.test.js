@@ -82,6 +82,11 @@ test('página: cada estado dos avisos no aparelho tem frase e botões, inclusive
   assert.equal(Tela.fraseAvisos('iphone-precisa-instalar').ativar, false);
   assert.match(Tela.fraseAvisos('negado').texto, /bloqueou/);
   assert.match(Tela.fraseAvisos('sem-suporte').texto, /não aceita avisos/);
-  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00'), '20/10/2026 14:30');
-  assert.equal(Tela.fmt(null), '-');
+  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00', 'America/Sao_Paulo'), '20/10/2026 14:30');
+  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00', 'UTC'), '20/10/2026 17:30');
+  assert.equal(Tela.fmt('2026-10-20T17:30:00+00:00', 'America/Sao_Paulo'), '20/10/2026 14:30');
+  for (const ruim of [null, undefined, '', 'amanhã', '2026-13-45T99:00:00Z']) assert.equal(Tela.fmt(ruim, 'UTC'), 'sem data');
+  assert.equal(Tela.textoFuso('UTC', 'America/Sao_Paulo').startsWith('Horários no fuso deste aparelho (America/Sao_Paulo).'), true);
+  assert.match(Tela.textoFuso('UTC', 'America/Sao_Paulo'), /O servidor está em UTC/);
+  assert.doesNotMatch(Tela.textoFuso('America/Sao_Paulo', 'America/Sao_Paulo'), /servidor/);
 });

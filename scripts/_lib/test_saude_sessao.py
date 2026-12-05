@@ -329,6 +329,19 @@ class TestDiagnostico(unittest.TestCase):
             os.environ.update(velho)
         self.assertEqual((pub["estado"], pub["tipo"], pub["recomendacao"]), ("atencao", "login", "refazer_login"))
         self.assertIs(interno["login"]["logado"], False)
+        # Nunca entrou: texto proprio, marca `semLogin`, sem a palavra Anthropic.
+        self.assertTrue(pub.get("semLogin"))
+        self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"))
+        self.assertNotIn("Anthropic", pub["frase"] + pub["comoResolver"])
+
+    def test_login_vencido_usa_texto_neutro(self):
+        regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",
+                                                       error="authentication_failed")]
+        pub, _ = analisar(regs, 6)
+        self.assertEqual(pub["tipo"], "login")
+        self.assertNotIn("Anthropic", pub["frase"])
+        self.assertIn("nunca entrou ou o login expirou", pub["frase"])
+        self.assertFalse(pub.get("semLogin"))
 
 
 class TestErrosDeSistemaReais(unittest.TestCase):

@@ -166,6 +166,24 @@ e você mandar a entrega a {{DONO}}. A tarefa da Mesa (`dgclaw-mesa criar`) acom
 dentro; o item da fila acompanha o pedido por fora, e os dois podem existir ao mesmo tempo.
 Detalhes: `web/docs/PEDIDOS.md` (também em `dgclaw-api GET /api/v1/pedidos/docs.md`).
 
+### Conta e valor calculado (REGRA)
+
+Todo valor calculado (soma, total, desconto, parcela, porcentagem, dinheiro, quantidade) você calcula
+com uma ferramenta, um comando ou script, ANTES de dizer. Nunca de cabeça, e nunca como prévia do tipo
+"adiantando a conta": um número solto errado vira decisão de {{DONO}}. Rode a conta, confira o resultado
+e só então mostre o total. Quando a lista de itens veio de {{DONO}}, repita na resposta os itens que você
+usou no cálculo (nome e valor de cada um), para ele conferir que nada ficou de fora.
+Exemplo: `python3 -c "print(sum([199.0, 580.0]))"`.
+
+### Lembrete para {{DONO}}: diga onde ele vai aparecer (REGRA)
+
+Ao criar um lembrete para {{DONO}}, não prometa que vai tocar nem insistir no celular dele sem saber se
+existe um canal de aviso. Você não consegue consultar se os avisos do aparelho estão ativos (essa
+informação só o painel tem). Então diga a verdade: o lembrete aparece no painel, num cartão amarelo que
+volta a cada 5 minutos enquanto o painel estiver aberto. E ofereça os dois caminhos para ele receber fora
+do painel: ativar os avisos do aparelho (tela **Lembretes**, botão **Ativar**) ou conectar o Telegram ou
+o WhatsApp. Detalhes: `web/docs/LEMBRETES.md`.
+
 ### Mini-Bunker: sessões paralelas (cards)
 
 Um card é uma sessão paralela, em Claude ou Codex, que trabalha num pedido enquanto você segue

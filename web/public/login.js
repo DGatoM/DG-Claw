@@ -44,6 +44,34 @@
     document.getElementById('campoSenha').focus();
   }
 
+  /* Lembra só o NOME do último usuário que entrou (nunca a senha). Como o envio é um POST comum, o site só
+     fica sabendo que deu certo na volta: no envio o nome vira "pendente"; se a página volta com ?erro, a
+     tentativa falhou e o pendente é descartado; se ela volta sem erro (a pessoa saiu e entrou de novo), o
+     pendente já tinha entrado e vira o último. */
+  const CHAVE_ULTIMO = 'dgclaw-ultimo-usuario', CHAVE_PENDENTE = 'dgclaw-usuario-pendente';
+  const guarda = (k, v) => { try { if (v) localStorage.setItem(k, v); } catch (e) { /* sem armazenamento: só não lembra */ } };
+  try {
+    const pendente = sessionStorage.getItem(CHAVE_PENDENTE);
+    sessionStorage.removeItem(CHAVE_PENDENTE);
+    if (pendente && !q.has('erro')) guarda(CHAVE_ULTIMO, pendente);
+  } catch (e) { /* sem armazenamento: só não lembra */ }
+  if (!u) {
+    let ultimo = '';
+    try { ultimo = localStorage.getItem(CHAVE_ULTIMO) || ''; } catch (e) { /* idem */ }
+    if (ultimo && ultimo.length < 80) {
+      document.getElementById('usuario').value = ultimo;
+      document.getElementById('campoSenha').focus();
+    }
+  }
+
+  /* Tremida curta no formulário quando o login não passa (respeita "reduzir movimento"). */
+  const tremer = () => {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const f = document.getElementById('form');
+    if (f.animate) f.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(0)' }], { duration: 300, easing: 'ease-in-out' });
+  };
+  if (q.has('erro')) tremer();
+
   /* Olho: mostra e esconde a senha. */
   const ver = document.getElementById('verSenha');
   const campo = document.getElementById('campoSenha');
@@ -60,7 +88,21 @@
   /* Envio: o botão mostra o carregando e fica desabilitado (a página volta pelo bfcache com o botão normal). */
   const form = document.getElementById('form');
   const entrar = document.getElementById('entrar');
-  form.addEventListener('submit', () => {
+  form.addEventListener('submit', (ev) => {
+    // Validação do produto, em português (o form tem novalidate: sem os balões do navegador).
+    const usuarioEl = document.getElementById('usuario');
+    const vazios = (usuarioEl.value.trim() ? 0 : 1) + (campo.value ? 0 : 1);
+    if (vazios) {
+      ev.preventDefault();
+      const caixa = document.getElementById('erro');
+      caixa.classList.remove('info');
+      caixa.textContent = vazios === 2 ? 'Preencha o usuário e a senha.' : (usuarioEl.value.trim() ? 'Digite a sua senha.' : 'Digite o seu usuário.');
+      caixa.hidden = false;
+      (usuarioEl.value.trim() ? campo : usuarioEl).focus();
+      tremer();
+      return;
+    }
+    try { sessionStorage.setItem(CHAVE_PENDENTE, usuarioEl.value.trim()); } catch (e) { /* sem armazenamento: só não lembra */ }
     setTimeout(() => {
       entrar.disabled = true;
       entrar.innerHTML = window.dsCarregando({ rotulo: 'Entrando', tamanho: 'p' }) + '<span>Entrando…</span>';

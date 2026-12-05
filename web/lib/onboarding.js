@@ -30,12 +30,12 @@ const FAIXA_IMAGEM = [5, 30], FAIXA_CRIACAO = [30, 80];
 const FIXOS = {
   enviando: [2, 'Enviando suas escolhas ao Admin'],
   solicitado: [5, 'O Admin está lendo o seu pedido'],
-  login: [85, 'Falta conectar a assinatura'],
+  login: [85, 'Agente criado. Conecte sua conta para conversar.'],
   testando: [92, 'Esperando o primeiro oi do agente'],
   pronto: [100, 'Pronto! Seu agente chegou'],
 };
 // Marco seguinte de cada fase fixa (a imagem e a criação calculam o seu pelo passo).
-const PROXIMOS = { enviando: FIXOS.solicitado[0], solicitado: FAIXA_IMAGEM[1], login: FIXOS.testando[0], testando: FIXOS.pronto[0], pronto: 100 };
+const PROXIMOS = { enviando: FIXOS.solicitado[0], solicitado: FAIXA_IMAGEM[1], login: FIXOS.login[0], testando: FIXOS.pronto[0], pronto: 100 };
 const ETAPA_IMAGEM = 'Preparando a imagem dos agentes (só na primeira vez, pode levar de 5 a 15 minutos)';
 // Ordem e títulos de `dgclaw agente criar` (bin/dgclaw). O texto do log vem sem acento.
 const ETAPAS = [

@@ -431,11 +431,14 @@ TEXTOS = {
     "contexto": ("A conversa ficou grande demais para ele ler de uma vez, e ele parou de responder.",
                  "Reinicie em modo de segurança: ele começa uma conversa nova e leve, e a anterior "
                  "fica guardada."),
-    "login": ("O login da conta dele na Anthropic não está valendo (expirou ou foi desfeito), então ele "
+    "login": ("O agente não está conectado à conta da IA (nunca entrou ou o login expirou), então ele "
               "não consegue responder.",
               "Quem cuida do sistema precisa refazer o login da conta deste agente. Reiniciar não "
               "resolve: ele volta sem login do mesmo jeito."),
-    "login_fraco": ("A conta dele na Anthropic deu sinal de login vencido. Ele ainda pode estar "
+    "login_ausente": ("Ainda não conectado à conta da IA. Conecte na página Conectar conta.",
+                      "Abra a página Conectar conta e faça o login deste agente. Reiniciar não resolve: "
+                      "ele não responde enquanto a conta não estiver conectada."),
+    "login_fraco": ("A conta da IA dele deu sinal de login vencido. Ele ainda pode estar "
                     "respondendo, mas o login precisa ser refeito logo.",
                     "Avise quem cuida do sistema para refazer o login da conta deste agente. "
                     "Reiniciar não resolve."),
@@ -741,9 +744,12 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
         login = estado_do_login(cfg)
         interno["login"] = login
         if login["logado"] is False:
+            # Sem credencial nenhuma: o agente nunca entrou na conta (ou o login foi desfeito).
+            # Estado proprio (`semLogin`), para o painel mostrar "Ainda nao conectado" em vez de "Inativo".
             publico = _saida("inativo" if publico["estado"] == "inativo" else "atencao", "login",
-                             "login", "refazer_login", trecho="claude auth status: loggedIn=false",
+                             "login_ausente", "refazer_login", trecho="claude auth status: loggedIn=false",
                              sid=publico.get("sessionId"), agora=agora)
+            publico["semLogin"] = True
             interno["erroSintetico"] = False
             interno["origemLogin"] = "sondagem"
     return publico, interno

@@ -83,7 +83,8 @@ test('enviar: o 409 LOGIN_EXPIRADO do runner chega à tela com codigo e com a ca
   try {
     const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'oi, tudo bem?' } });
     assert.equal(r.status, 409); assert.equal(J(r).ok, false); assert.equal(J(r).codigo, 'LOGIN_EXPIRADO');
-    assert.match(J(r).erro, /expirou às 14:05/); assert.match(J(r).erro, /reconectar a conta/);
+    assert.equal(J(r).erro, 'O login de Ana expirou.');
+    assert.match(J(r).detalhe, /expirou às 14:05/);   // o texto técnico do runner fica à parte, para "ver detalhes"
   } finally { await s.fechar(); }
 });
 

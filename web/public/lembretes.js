@@ -2,7 +2,7 @@
 /* lembretes.js: a tela /lembretes. Lista, filtra, cria, pausa, retoma e apaga lembretes, mostra o
    histórico de cada um e liga os avisos neste aparelho (window.DGClawAvisos).
    Tudo passa pela API (web/docs/LEMBRETES.md); nenhuma informação vem de outro lugar.
-   As funções que só montam dados (montaCorpo, fmt, fraseAvisos) ficam fora do DOM e têm teste em
+   As funções que só montam dados (montaCorpo, fmt, textoFuso, fraseAvisos) ficam fora do DOM e têm teste em
    web/test/lembretes-tela.test.js. */
 (function (raiz, fabrica) {
   const m = fabrica(raiz);
@@ -17,10 +17,36 @@
   const esc = s => String(s == null ? '' : s)
     .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  /* "2026-10-20T14:30:00-03:00" -> "20/10/2026 14:30". O servidor já manda no fuso dele. */
-  function fmt(iso) {
-    if (typeof iso !== 'string' || iso.length < 16) return '-';
-    return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) + ' ' + iso.slice(11, 16);
+  /* Fuso do aparelho (ex.: "America/Sao_Paulo"), ou '' se o navegador não diz. */
+  function fusoDoAparelho() {
+    try { return new Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+  }
+
+  /* "2026-10-20T14:30:00-03:00" -> "20/10/2026 14:30", no fuso do aparelho (ou no `tz` dado, nos testes).
+     O servidor manda um instante com o deslocamento dele; aqui ele é convertido para a hora de quem olha.
+     Vazio ou data que não existe: "sem data" (nunca "Invalid Date"). */
+  function fmt(iso, tz) {
+    if (typeof iso !== 'string' || !iso) return 'sem data';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'sem data';
+    let p;
+    try {
+      p = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).formatToParts(d);
+    } catch (e) { return 'sem data'; }
+    const g = t => (p.find(x => x.type === t) || {}).value || '';
+    return g('day') + '/' + g('month') + '/' + g('year') + ' ' + g('hour') + ':' + g('minute');
+  }
+
+  /* Rodapé da tela: o fuso em que os horários aparecem e, se o servidor estiver em outro, o dele. */
+  function textoFuso(fusoServidor, fusoAparelho) {
+    let t = 'Horários no fuso deste aparelho (' + (fusoAparelho || 'não identificado') + ').';
+    if (fusoServidor && fusoAparelho && fusoServidor !== fusoAparelho) {
+      t += ' O servidor está em ' + fusoServidor + ': a hora que você escolhe ao criar um lembrete vale nesse fuso, e a tela mostra tudo no do aparelho.';
+    }
+    return t;
   }
 
   /* Valores do formulário -> corpo do POST. Devolve { corpo } ou { erro }. */
@@ -101,7 +127,7 @@
     },
   };
 
-  if (!raiz.document) return { montaCorpo, fmt, fraseAvisos, ROTULO_ESTADO, PASSOS };
+  if (!raiz.document) return { montaCorpo, fmt, textoFuso, fraseAvisos, ROTULO_ESTADO, PASSOS };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
@@ -205,7 +231,7 @@
       `<button type="button" class="lp-btn perigo" data-apagar="${esc(l.id)}">Apagar</button>`;
     return `<tr data-id="${esc(l.id)}"><td data-r="Lembrete">${esc(l.texto)}<span class="lp-regra">${esc(l.regra_texto)}</span></td>` +
       `<td data-r="Agente">${esc(l.agente_nome || l.agente)}</td>` +
-      `<td data-r="Próxima">${esc(fmt(l.proxima))}</td>` +
+      `<td data-r="Próxima">${esc(fmt(l.proxima, fusoDoAparelho()))}</td>` +
       `<td data-r="Estado"><span class="lp-chip ${esc(l.estado)}">${esc(ROTULO_ESTADO[l.estado] || l.estado)}</span></td>` +
       `<td class="acoes">${acoes}</td></tr>` +
       (aberto ? `<tr class="lp-hist" data-hist-de="${esc(l.id)}"><td colspan="5"><p class="lp-fraco">${dsCarregando({ rotulo: 'Carregando o histórico', tamanho: 'p' })} Carregando o histórico…</p></td></tr>` : '');
@@ -234,7 +260,7 @@
       const abertoOc = ['insistindo', 'adiada', 'sem_resposta'].includes(o.estado);
       const bot = abertoOc
         ? `<button type="button" class="lp-btn pri" data-feito="${esc(o.id)}">Feito</button><button type="button" class="lp-btn" data-adiar="${esc(o.id)}">Adiar 10 min</button>` : '';
-      return `<li><b>${esc(fmt(o.agendada_para))}</b><span class="lp-chip ${esc(o.estado)}">${esc(ROTULO_ESTADO[o.estado] || o.estado)}</span>` +
+      return `<li><b>${esc(fmt(o.agendada_para, fusoDoAparelho()))}</b><span class="lp-chip ${esc(o.estado)}">${esc(ROTULO_ESTADO[o.estado] || o.estado)}</span>` +
         `<span class="lp-fraco">${o.total_envios} aviso(s)${quem}${o.motivo ? ', ' + esc(o.motivo) : ''}</span>${bot}</li>`;
     }).join('') + '</ul>';
   }
@@ -255,7 +281,7 @@
     const a = r.json.agendador || {};
     $('agendador').textContent = a.erro
       ? 'Atenção: o agendador está parado. ' + a.erro
-      : 'Fuso: ' + (a.fuso || '?') + '. Última conferência do agendador: ' + fmt(a.ultimo_tique_em) + ' (confere a cada ' + (a.intervalo_s || 15) + ' s).';
+      : textoFuso(a.fuso, fusoDoAparelho()) + ' Última conferência do agendador: ' + fmt(a.ultimo_tique_em, fusoDoAparelho()) + ' (confere a cada ' + (a.intervalo_s || 15) + ' s).';
   }
 
   async function carregaAgentes() {
@@ -317,7 +343,7 @@
     $('btnCriar').disabled = false;
     if (!r.ok) { msg('novoMsg', r.erro, 'erro'); return; }
     const l = r.json.lembrete;
-    msg('novoMsg', 'Criado: ' + l.regra_texto + '. Próxima vez: ' + fmt(l.proxima) + '.', 'ok');
+    msg('novoMsg', 'Criado: ' + l.regra_texto + '. Próxima vez: ' + fmt(l.proxima, fusoDoAparelho()) + '.', 'ok');
     $('fTexto').value = '';
     carrega();
   }
@@ -363,5 +389,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { montaCorpo, fmt, fraseAvisos, ROTULO_ESTADO, PASSOS };
+  return { montaCorpo, fmt, textoFuso, fraseAvisos, ROTULO_ESTADO, PASSOS };
 });

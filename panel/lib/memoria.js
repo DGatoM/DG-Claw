@@ -145,6 +145,22 @@ function previa(texto, teto) {
   return { texto: t.slice(0, corte > teto * 0.5 ? corte : teto).trimEnd(), cortado: true };
 }
 
+/**
+ * O markdown como a pessoa deve ler: sem NENHUM comentário HTML (são recados para máquina, ex.: o
+ * modelo da memória) e, se só sobrarem títulos, separadores, campos sem valor e "(nada ainda)",
+ * a frase "Nada anotado ainda.". Só para a visualização: o arquivo no disco não muda.
+ */
+function paraLeitura(texto) {
+  const limpo = String(texto || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
+  const sobra = limpo.split('\n').map((l) => l.trim()).filter((l) => l
+    && !/^#{1,6}\s/.test(l)
+    && !/^[-*_]{3,}$/.test(l)
+    && !/^\*\*[^*]*\*\*$/.test(l)
+    && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
+    && !/^\*[^*].*\*$/.test(l));
+  return sobra.length ? limpo.trim() : 'Nada anotado ainda.';
+}
+
 function buildMemoria(config) {
   const AGENT_DIR = config.agentDir;
   const { explicarRecusa } = buildSanitizer(config);
@@ -298,9 +314,9 @@ function buildMemoria(config) {
       const p = jsonComoMarkdown(lido.conteudo, 900);
       return { ...base, previa: p.texto, cortado: p.cortado };
     }
-    // Tira o comentário HTML de cabeçalho que o instalador deixa nos arquivos
-    // ("<!-- CREATOR.md: gerado por DG Claw ... -->"): é recado para máquina.
-    const limpo = lido.conteudo.replace(/^\s*<!--[\s\S]*?-->\s*/, '');
+    // Tira os comentários HTML que o instalador deixa nos arquivos ("<!-- CREATOR.md: gerado por
+    // DG Claw ... -->", as instruções do modelo da memória): são recados para máquina.
+    const limpo = paraLeitura(lido.conteudo);
     const p = previa(limpo, extra.teto || 1100);
     return { ...base, previa: p.texto, cortado: p.cortado };
   }
@@ -541,4 +557,4 @@ function buildMemoria(config) {
   return { cerebro, ler, gravar, BACKUP_DIR, LOG_EDICOES };
 }
 
-module.exports = { buildMemoria, EDITAVEIS, _interno: { secoes, secaoVazia, versaoDe, normal } };
+module.exports = { buildMemoria, EDITAVEIS, _interno: { paraLeitura, secoes, secaoVazia, versaoDe, normal } };

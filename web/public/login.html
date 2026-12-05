@@ -30,18 +30,22 @@
   <div class="marca"><img class="marca-logo" src="/marca/logo" alt="" width="56" height="56"><span class="marca-nome">{{MARCA_NOME}}</span></div>
   <h1>{{MARCA_TITULO_LOGIN}}</h1>
   <div id="erro" class="erro" role="alert" hidden></div>
-  <form method="post" action="/login" id="form" autocomplete="on">
+  <form method="post" action="/login" id="form" autocomplete="on" novalidate>
     <input type="hidden" name="next" id="next" value="/">
     <label for="usuario">Usuário</label>
     <input id="usuario" name="usuario" type="text" autocomplete="username" autocapitalize="none"
-           autocorrect="off" spellcheck="false" required autofocus>
+           autocorrect="off" spellcheck="false" aria-required="true" autofocus>
     <label for="campoSenha">Senha</label>
     <div class="campo-senha">
-      <input id="campoSenha" name="senha" type="password" autocomplete="current-password" required>
+      <input id="campoSenha" name="senha" type="password" autocomplete="current-password" aria-required="true">
       <button type="button" class="ver-senha" id="verSenha" aria-pressed="false" aria-label="Mostrar senha" title="Mostrar senha"><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-eye"/></svg></button>
     </div>
     <button type="submit" id="entrar">Entrar</button>
   </form>
+  <details class="esqueci" id="esqueci">
+    <summary>Esqueci a senha</summary>
+    <p class="sub">Peça ao Claude no terminal da VPS para trocar a senha do painel. Ou rode <code>sudo dgclaw senha trocar</code>.</p>
+  </details>
   <p class="slogan">{{MARCA_SLOGAN}}</p>
 </main>
 <script src="/login.js"></script>

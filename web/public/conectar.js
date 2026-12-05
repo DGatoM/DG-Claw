@@ -117,8 +117,8 @@
   const PASSOS = {
     passos: [
       { alvo: '#cnPassos', titulo: 'O passo a passo',
-        oque: 'Os quatro passos para conectar a conta do Claude de cada agente, sem terminal.',
-        como: 'Não há conta aqui: cada passo é uma ação sua. Você gera o link, entra na sua conta do Claude, copia o código que a página mostra e cola no cartão.',
+        oque: 'Os três passos para conectar a conta da IA de cada agente, sem terminal.',
+        como: 'Não há conta aqui: cada passo é uma ação sua. Você gera o link, abre a página de login e entra na sua conta, copia o código que a página mostra e cola no cartão. Repita no próximo cartão.',
         porque: 'O link de login vale por poucos minutos. Por isso ele só nasce quando você toca em Gerar, e não antes.' },
     ],
     agentes: [

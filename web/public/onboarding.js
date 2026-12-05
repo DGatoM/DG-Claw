@@ -55,10 +55,35 @@
       try { await json('/api/v1/onboarding/animacao-vista', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i }) }); }
       catch (e) { console.warn('onboarding: não consegui guardar no servidor que a animação já tocou (' + e.message + '). Ela fica marcada só neste navegador; a próxima abertura tenta de novo.'); }
     }
+    /* Rascunho do assistente: o passo e o que a pessoa digitou (nunca a foto) ficam neste navegador até a criação
+       terminar, para recarregar a página não voltar ao "Bem-vindo". `enviadas` guarda as frases que já foram ao
+       chat do Admin, para um clique repetido ou uma volta ao passo não mandar a mesma frase duas vezes. */
+    const CHAVE_RASCUNHO = 'dgclaw-onboarding-rascunho';
+    function lerRascunho() {
+      try { const r = JSON.parse(localStorage.getItem(CHAVE_RASCUNHO) || 'null'); return r && typeof r === 'object' ? r : {}; }
+      catch (_) { return {}; }
+    }
+    function gravaRascunho(patch) {
+      try { localStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ ...lerRascunho(), ...patch })); }
+      catch (_) { /* sem armazenamento local o assistente funciona, só não retoma depois de recarregar */ }
+    }
+    function limpaRascunho() { try { localStorage.removeItem(CHAVE_RASCUNHO); } catch (_) { /* nada a limpar */ } }
+    const envios = new Map();
+    // Manda a frase ao chat uma única vez: se o primeiro envio ainda está pendente, espera por ele; se já foi, não repete.
+    function enviarUma(frase) {
+      if (envios.has(frase)) return envios.get(frase);
+      if ((lerRascunho().enviadas || []).includes(frase)) return Promise.resolve();
+      const p = Promise.resolve(enviar(frase)).then(() => {
+        gravaRascunho({ enviadas: [...(lerRascunho().enviadas || []), frase] });
+      }).finally(() => envios.delete(frase));
+      envios.set(frase, p);
+      return p;
+    }
     function pedeRender() { if (typeof refazer === 'function') refazer(); }
     const temConteudo = () => host.childElementCount > 0;
     function atualizaPilula() {
-      const mostra = minimizado && !aberto && temConteudo();
+      // Criação pronta: a pílula some (o cartão final e o histórico tomam o lugar dela).
+      const mostra = minimizado && !aberto && temConteudo() && faseAtual !== 'pronto';
       pilula.hidden = !mostra;
       if (mostra) pilula.textContent = textoPilula({ tela, fase: faseAtual, nome: nomeAtual || nome, comErro: comErroAtual });
     }
@@ -102,7 +127,8 @@
       escondeModal();
       pilula.hidden = true;
       host.innerHTML = ''; tela = ''; finalDe = null; minimizado = false;
-      pararTique(); exibido = 0; realPct = 0; proxPct = 0; temErro = false; ultimaBarra = '';
+      limpaRascunho();
+      pararTique(); exibido = 0; realPct = 0; proxPct = 0; temErro = false; esperaAluno = false; ultimaBarra = '';
       document.body.classList.remove('admin-primeiro-acesso');
     }
     bFechar.onclick = fechaModal;
@@ -212,45 +238,72 @@
       host.querySelector('.nas-tutorial').onclick = () => tutorial('[data-tour="nas-inicio"]');
       host.querySelector('#nasComecar').onclick = async () => {
         const b = host.querySelector('#nasComecar'); b.disabled = true;
-        try { await enviar('Quero criar meu primeiro agente'); boasVindas(); }
-        catch (e) { erro(e.message); b.disabled = false; }
+        try {
+          // Se o servidor já tem uma criação em andamento ou pronta, abre o acompanhamento em vez de pedir de novo.
+          const d = await json('/api/v1/onboarding');
+          if (d.fase !== 'boas-vindas' && d.fase !== 'inativo') { limpaRascunho(); ultimaFase = d.fase; mostrar(d); agendar(); return; }
+          await enviarUma('Quero criar meu primeiro agente');
+          gravaRascunho({ tela: 'boas-vindas' });
+          boasVindas();
+        } catch (e) { erro(e.message); b.disabled = false; }
       };
     }
-    function boasVindas() {
+    function boasVindas(pre) {
       tela = 'boas-vindas';
-      host.innerHTML = cab('Vamos criar seu primeiro agente?') + '<p>Eu sou o Admin. Cuido deste servidor e preparo seus agentes. Como vai se chamar o primeiro?</p><form id="nasNome"><section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeInput">Nome do agente</label><button type="button" data-ajuda="[data-tour=nas-nome]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeInput" name="nome" maxlength="70" placeholder="Ex.: Sofia" required autocomplete="off"><button class="nas-principal" type="submit" data-pergunta="Quero criar meu primeiro agente">Continuar</button></section></form><p class="nas-erro" role="alert" hidden></p>';
+      host.innerHTML = cab('Vamos criar seu primeiro agente?') + '<p>Eu sou o Admin. Cuido deste servidor e preparo seus agentes. Como vai se chamar o primeiro?</p><form id="nasNome" novalidate><section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeInput">Nome do agente</label><button type="button" data-ajuda="[data-tour=nas-nome]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeInput" name="nome" maxlength="70" placeholder="Ex.: Sofia" aria-required="true" autocomplete="off"><button class="nas-principal" type="submit" data-pergunta="Quero criar meu primeiro agente">Continuar</button></section></form><p class="nas-erro" role="alert" hidden></p>';
       abreModal();
       // Os seletores de tutorial são âncoras estáveis, sem dependência da aparência.
       host.querySelector('[data-ajuda]').onclick = () => tutorial('[data-tour="nas-nome"]');
       host.querySelector('.nas-tutorial').onclick = () => tutorial('[data-tour="nas-nome"]');
+      const campoNome = host.querySelector('input');
+      if (pre && pre.nome) { campoNome.value = pre.nome; nome = pre.nome; }
+      campoNome.addEventListener('input', () => gravaRascunho({ tela: 'boas-vindas', nome: campoNome.value }));
       host.querySelector('form').onsubmit = async ev => {
-        ev.preventDefault(); nome = host.querySelector('input').value.trim(); if (!nome) return;
+        ev.preventDefault(); nome = campoNome.value.trim();
+        if (!nome) { erro('Digite o nome do agente para continuar.'); campoNome.focus(); return; }
         const bot = host.querySelector('[type=submit]'); bot.disabled = true;
-        try { await enviar('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); formulario(); }
+        try { await enviarUma('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); gravaRascunho({ tela: 'formulario', nome }); formulario(); }
         catch (e) { erro(e.message); bot.disabled = false; }
       };
     }
     // Só a caixa do modal rola (o chat por trás não é tocado). Chamado quando o formulário abre.
     function topoDoFormulario() { rolo.scrollTop = 0; }
-    function formulario() {
-      preenchendo = true; tela = 'formulario'; id = id || novoId();
-      host.innerHTML = cab('Dê um jeito só dele') + '<p>Me conte o que você quer delegar. Eu preparo o resto.</p><form id="nasForm">'+
-        '<section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeCompleto">Nome</label><button type="button" data-ajuda="[data-tour=&quot;nas-nome&quot;]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeCompleto" name="nome" value="'+esc(nome)+'" maxlength="70" required><label for="nasDono">Como você quer ser chamado?</label><input id="nasDono" name="dono" maxlength="70" placeholder="Seu nome (opcional)" autocomplete="given-name"></section>'+
-        '<section data-tour="nas-papel"><div class="nas-rotulo"><label for="nasPapel">O que ele vai fazer por você?</label><button type="button" data-ajuda="[data-tour=&quot;nas-papel&quot;]" aria-label="Ajuda sobre função e tom">?</button></div><textarea id="nasPapel" name="papel" rows="3" maxlength="700" placeholder="Ex.: organizar minha agenda e me ajudar a escrever para o Instagram" required></textarea><label for="nasTom" title="O jeito de conversar que será gravado na identidade do agente">Tom da conversa</label><select id="nasTom" name="jeito"><option>Acolhedor e direto</option><option>Descontraído e bem-humorado</option><option>Formal e objetivo</option><option>Paciente e didático</option></select></section>'+
-        '<section data-tour="nas-foto"><div class="nas-rotulo"><label for="nasFoto">Foto <span>(opcional)</span></label><button type="button" data-ajuda="[data-tour=&quot;nas-foto&quot;]" aria-label="Ajuda sobre a foto">?</button></div><div class="nas-foto"><div class="nas-avatar" id="nasPrevia" aria-label="Avatar neutro">' + dsIcone('user') + '</div><div><input id="nasFoto" type="file" accept="image/png,image/jpeg,image/webp"><small>PNG, JPEG ou WebP · até 5 MB</small><button type="button" id="nasGerarFoto" title="Cria um avatar ilustrado neste navegador, sem IA e sem custo">Gerar avatar</button></div></div></section>'+
-        '<p class="nas-nota">Ao tocar em criar, você confirma essas escolhas. Seu agente usará a mesma assinatura do Admin e vocês conversarão aqui no painel.</p><button type="submit" class="nas-principal" data-pergunta="Crie meu agente com as escolhas deste formulário">Criar meu agente</button></form><p class="nas-erro" role="alert" hidden></p>';
+    function formulario(pre) {
+      preenchendo = true; tela = 'formulario';
+      if (pre && pre.id) id = pre.id;
+      id = id || novoId();
+      if (pre && pre.nome) nome = pre.nome;
+      host.innerHTML = cab('Dê um jeito só dele') + '<p>Me conte o que você quer delegar. Eu preparo o resto.</p><form id="nasForm" novalidate>'+
+        '<section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeCompleto">Nome</label><button type="button" data-ajuda="[data-tour=&quot;nas-nome&quot;]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeCompleto" name="nome" value="'+esc(nome)+'" maxlength="70" aria-required="true"><label for="nasDono">Como você quer ser chamado?</label><input id="nasDono" name="dono" maxlength="70" placeholder="Seu nome (opcional)" autocomplete="given-name"></section>'+
+        '<section data-tour="nas-papel"><div class="nas-rotulo"><label for="nasPapel">O que ele vai fazer por você?</label><button type="button" data-ajuda="[data-tour=&quot;nas-papel&quot;]" aria-label="Ajuda sobre função e tom">?</button></div><textarea id="nasPapel" name="papel" rows="3" maxlength="700" placeholder="Ex.: organizar minha agenda e me ajudar a escrever para o Instagram" aria-required="true"></textarea><label for="nasTom" title="O jeito de conversar que será gravado na identidade do agente">Tom da conversa</label><select id="nasTom" name="jeito"><option>Acolhedor e direto</option><option>Descontraído e bem-humorado</option><option>Formal e objetivo</option><option>Paciente e didático</option></select></section>'+
+        '<section data-tour="nas-foto"><div class="nas-rotulo"><label for="nasFoto">Foto <span>(opcional)</span></label><button type="button" data-ajuda="[data-tour=&quot;nas-foto&quot;]" aria-label="Ajuda sobre a foto">?</button></div><div class="nas-foto"><div class="nas-avatar" id="nasPrevia" aria-label="Avatar neutro">' + dsIcone('user') + '</div><div><input id="nasFoto" type="file" accept="image/png,image/jpeg,image/webp" hidden><button type="button" id="nasEscolherFoto">Escolher foto</button> <span id="nasFotoNome" class="nas-foto-nome" role="status">Nenhuma foto escolhida</span><small>PNG, JPEG ou WebP · até 5 MB</small><button type="button" id="nasGerarFoto" title="Cria um avatar ilustrado neste navegador, sem IA e sem custo">Gerar avatar</button></div></div></section>'+
+        '<p class="nas-nota">Ao tocar em criar, você confirma essas escolhas. Cada agente entra uma vez na sua conta da IA (pode ser a mesma do Admin). Vou te guiar nisso logo depois de criar.</p><button type="submit" class="nas-principal" data-pergunta="Crie meu agente com as escolhas deste formulário">Criar meu agente</button></form><p class="nas-erro" role="alert" hidden></p>';
       abreModal();
       ligarAjuda();
       topoDoFormulario();
+      const form = host.querySelector('form');
+      if (pre) for (const k of ['dono', 'papel', 'jeito']) if (pre[k] != null && form.elements[k]) form.elements[k].value = pre[k];
+      form.addEventListener('input', () => gravaRascunho({ tela: 'formulario', id, nome: form.elements.nome.value, dono: form.elements.dono.value, papel: form.elements.papel.value, jeito: form.elements.jeito.value }));
+      form.addEventListener('change', () => gravaRascunho({ tela: 'formulario', id, nome: form.elements.nome.value, dono: form.elements.dono.value, papel: form.elements.papel.value, jeito: form.elements.jeito.value }));
+      gravaRascunho({ tela: 'formulario', id });
+      const nomeFoto = host.querySelector('#nasFotoNome');
+      host.querySelector('#nasEscolherFoto').onclick = () => host.querySelector('#nasFoto').click();
       host.querySelector('#nasFoto').onchange = () => {
         const f = host.querySelector('#nasFoto').files[0]; foto = null;
         const prev = host.querySelector('#nasPrevia'); prev.innerHTML = dsIcone('user');
+        nomeFoto.textContent = 'Nenhuma foto escolhida';
         if (!f) return;
         if (!['image/png','image/jpeg','image/webp'].includes(f.type) || f.size > 5*1024*1024) { erro('Escolha uma foto PNG, JPEG ou WebP de até 5 MB.'); host.querySelector('#nasFoto').value = ''; return; }
-        foto = f;
+        foto = f; nomeFoto.textContent = f.name;
         const url = URL.createObjectURL(f), img = new Image(); img.alt = 'Foto escolhida'; img.onload = () => URL.revokeObjectURL(url); img.src = url; prev.replaceChildren(img);
       };
       host.querySelector('#nasGerarFoto').onclick = () => {
+        const bGerar = host.querySelector('#nasGerarFoto');
+        bGerar.disabled = true; bGerar.textContent = 'Gerando…';
+        const pronto = () => { bGerar.disabled = false; bGerar.textContent = 'Gerar avatar'; };
+        // Dá um quadro para o "Gerando…" aparecer antes de o desenho começar.
+        requestAnimationFrame(() => setTimeout(desenha, 0));
+        function desenha() {
         const c = document.createElement('canvas'); c.width = c.height = 320;
         const x = c.getContext('2d'), cores = [['#e1ecdc','#477553'],['#e7e2f3','#7963a7'],['#f5e3d6','#b57750'],['#dceaf3','#497c9a']];
         const cor = cores[crypto.getRandomValues(new Uint8Array(1))[0] % cores.length];
@@ -262,20 +315,26 @@
         x.strokeStyle = '#fffefa'; x.lineWidth = 8; x.lineCap = 'round'; x.beginPath(); x.arc(160,175,30,.15,Math.PI-.15); x.stroke();
         x.fillStyle = cor[1]; x.beginPath(); x.roundRect(95,257,130,65,24); x.fill();
         c.toBlob(blob => {
+          pronto();
           if (!blob || tela !== 'formulario') return;
           foto = new File([blob], 'avatar.png', { type:'image/png' });
           host.querySelector('#nasFoto').value = '';
+          nomeFoto.textContent = 'Avatar gerado';
           const img = new Image(); img.alt = 'Avatar ilustrado gerado'; img.src = c.toDataURL('image/png'); host.querySelector('#nasPrevia').replaceChildren(img);
         }, 'image/png');
+        }
       };
       host.querySelector('form').onsubmit = async ev => {
-        ev.preventDefault(); const f = ev.target, bot = f.querySelector('[type=submit]'); bot.disabled = true; bot.textContent = 'Enviando suas escolhas…';
+        ev.preventDefault(); const f = ev.target, bot = f.querySelector('[type=submit]');
+        if (!f.elements.nome.value.trim()) { erro('Digite o nome do agente.'); f.elements.nome.focus(); return; }
+        if (!f.elements.papel.value.trim()) { erro('Conte o que você quer que o agente faça por você.'); f.elements.papel.focus(); return; }
+        bot.disabled = true; bot.textContent = 'Enviando suas escolhas…';
         try {
           let fotoId = null;
           if (foto) { const fd = new FormData(); fd.append('file',foto); fd.append('enviar','0'); fd.append('cliente_id',id+'-foto'); const up = await json('/api/v1/agents/'+encodeURIComponent(agente.id)+'/upload',{method:'POST',body:fd}); fotoId = up.anexo.id; }
           const pedido = { id, dono:f.elements.dono.value.trim() || undefined, nome:f.elements.nome.value.trim(), papel:f.elements.papel.value.trim().replace(/\s+/g,' '), jeito:f.elements.jeito.value, foto:fotoId };
           const d = await json('/api/v1/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pedido)});
-          preenchendo = false; mostrar(d);
+          preenchendo = false; limpaRascunho(); mostrar(d);
         } catch(e) { erro(e.message); bot.disabled = false; bot.textContent = 'Tentar enviar novamente'; }
       };
     }
@@ -285,28 +344,33 @@
         '<div class="nas-trilho" role="progressbar" aria-label="Andamento da criação do agente" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="nas-barra"></div></div>'+
         '<div class="nas-prog-erro" role="alert" hidden><b></b><span></span></div></div>';
     }
-    let ultimaBarra = '', exibido = 0, realPct = 0, proxPct = 0, temErro = false, tique = null;
+    let ultimaBarra = '', exibido = 0, realPct = 0, proxPct = 0, temErro = false, tique = null, esperaAluno = false;
     const pararTique = () => { clearInterval(tique); tique = null; };
     // Largura exibida: só cresce (ver passoOtimista). O número acompanha o exibido; 100 só com o real em 100.
     function desenhaBarra() {
       const el = host.querySelector('.nas-prog');
       if (!el) { pararTique(); return; }
       el.querySelector('.nas-barra').style.width = exibido + '%';
-      el.querySelector('.nas-pct').textContent = (realPct >= 100 ? 100 : Math.min(99, Math.round(exibido))) + '%';
+      // Agente criado e esperando a pessoa conectar a conta: a barra para e o lugar do número diz o que fazer.
+      el.dataset.espera = esperaAluno ? '1' : '0';
+      el.querySelector('.nas-pct').textContent = esperaAluno ? TEXTO_ESPERA : (realPct >= 100 ? 100 : Math.min(99, Math.round(exibido))) + '%';
       el.dataset.anda = tique ? '1' : '0';
     }
     function ligaTique() {
-      const anda = !temErro && realPct < 100;
+      const anda = !temErro && realPct < 100 && !esperaAluno;
       if (!anda) { pararTique(); desenhaBarra(); return; }
       if (!tique) tique = setInterval(() => { exibido = passoOtimista(exibido, realPct, proxPct); desenhaBarra(); }, 250);
       desenhaBarra();
     }
+    const TEXTO_ESPERA = 'Agente criado. Conecte sua conta para conversar.';
     function pintaBarra(d) {
       const pr = d.progresso, el = host.querySelector('.nas-prog');
       if (!pr || !el) return;
       realPct = Math.max(0, Math.min(100, Math.round(pr.pct || 0)));
       proxPct = typeof pr.proximo === 'number' ? pr.proximo : realPct;
       temErro = !!pr.erro;
+      esperaAluno = d.fase === 'login';
+      if (esperaAluno) exibido = realPct;
       if (realPct > exibido) exibido = realPct;   // pula até o real; nunca volta
       const chave = JSON.stringify(pr);
       if (chave !== ultimaBarra || el.dataset.pintada !== d.id) {
@@ -338,7 +402,15 @@
         encerraModal(); return;
       }
       if (d.fase === 'inativo') { encerraModal(); return; }
-      if (d.fase === 'boas-vindas') { if (!tela) inicio(); return; }
+      if (d.fase === 'boas-vindas') {
+        if (!tela) {
+          // Recarregou no meio do assistente: volta ao passo em que estava, com os campos preenchidos.
+          const r = lerRascunho();
+          if (r.tela === 'formulario') formulario(r); else if (r.tela === 'boas-vindas') boasVindas(r); else inicio();
+        }
+        return;
+      }
+      limpaRascunho(); // o servidor já tem a criação: o rascunho não vale mais
       const comErro = !!(d.progresso && d.progresso.erro);
       if (d.fase === 'pronto' && d.conversa) {
         if (animando === d.id) return;
@@ -355,12 +427,12 @@
       tela = assinatura; ultimaBarra = '';
       const pronto = d.fase === 'pronto' && d.conversa;
       const ocupado = ['solicitado','enviando','criando','testando'].includes(d.fase);
-      const tit = pronto ? 'Seu agente chegou.' : d.fase === 'login' ? 'Falta conectar sua assinatura' : d.fase === 'erro' || d.fase === 'erro-envio' ? 'Vamos resolver juntos' : 'Um começo só seu';
+      const tit = pronto ? 'Seu agente chegou.' : d.fase === 'login' ? 'Falta conectar sua conta' : d.fase === 'erro' || d.fase === 'erro-envio' ? 'Vamos resolver juntos' : 'Um começo só seu';
       const fotoHtml = d.foto ? '<img src="'+esc(d.foto)+'" alt="Foto de '+esc(d.nome)+'">' : '<span aria-label="Avatar neutro">' + dsIcone('user') + '</span>';
       host.innerHTML = cab(tit) + '<section data-tour="nas-estado"><div class="nas-rotulo"><span class="nas-status">'+(pronto?'PRONTO PARA CONVERSAR':ocupado?'PREPARANDO '+esc(d.nome).toUpperCase():'PRÓXIMO PASSO')+'</span><button type="button" data-ajuda="[data-tour=&quot;nas-estado&quot;]" aria-label="Entenda esta etapa">?</button></div><div class="nas-palco '+(pronto?'nas-abriu':ocupado?'nas-gerando':'')+'" aria-hidden="true"><div class="nas-aura"></div><div class="nas-cubo"><div class="nas-face nas-frente"></div><div class="nas-face nas-lado"></div><div class="nas-face nas-tampa"></div><div class="nas-racha"></div></div></div>'+
         barraHtml()+
         (pronto?'<div class="nas-cx">'+botaoX(d.id, d.nome)+'<a class="nas-badge" href="'+esc(d.conversa)+'"><div class="nas-retrato">'+fotoHtml+'</div><strong>Oi, eu sou '+esc(d.nome)+'.</strong><span>Clique aqui pra gente começar a conversar <b aria-hidden="true">' + dsIcone('external') + '</b></span></a></div>':'<p class="nas-andamento" role="status" aria-live="polite">'+esc(d.mensagem)+'</p>')+
-        (d.fase==='login' && d.login?'<a class="nas-principal" href="'+esc(d.login)+'" target="_blank" rel="noopener">Conectar minha assinatura</a><button type="button" id="nasTestar">Já entrei. Pode testar.</button>':'')+
+        (d.fase==='login' && d.login?'<a class="nas-principal" href="'+esc(d.login)+'" target="_blank" rel="noopener">Conectar minha conta</a><button type="button" id="nasTestar">Já entrei. Pode testar.</button>':'')+
         (d.fase==='erro'||d.fase==='erro-envio'||comErro?'<button type="button" id="nasReparar" class="nas-principal">Pedir ajuda ao Admin</button>':'')+
         '<p class="nas-erro" role="alert" hidden></p></section>';
       pintaBarra(d);
@@ -409,9 +481,10 @@
   function textoPilula({ tela, fase, nome, comErro } = {}) {
     const n = String(nome || '').trim();
     if (['inicio', 'boas-vindas', 'formulario'].includes(tela) || !fase) return 'Continuar a criação do agente';
-    if (fase === 'pronto') return (n || 'Seu agente') + ' está pronto. Ver';
-    if (comErro || fase === 'erro' || fase === 'erro-envio') return 'A criação ' + (n ? 'do ' + n : 'do agente') + ' parou. Ver';
-    return n ? 'Criando o ' + n + '… ver' : 'Criando seu agente… ver';
+    if (fase === 'pronto') return (n || 'Seu agente') + ' chegou. Ver';
+    if (fase === 'login' && !comErro) return 'Falta conectar a conta. Ver';
+    if (comErro || fase === 'erro' || fase === 'erro-envio') return 'A criação ' + (n ? 'de ' + n : 'do agente') + ' parou. Ver';
+    return n ? 'Criando ' + n + '… ver' : 'Criando seu agente… ver';
   }
   /* O texto do Admin traz [ver a criação]; já escapado, vira um botão que reabre o modal. */
   const MARCADOR = /\[ver a criação\]/g;

@@ -26,10 +26,8 @@ test('parar: trabalhando => 200 com trabalhando e a mensagem de interrupção', 
     assert.equal(r.json.trabalhando, true);
     assert.notEqual(r.json.enviado_em, '2020-01-01T00:00:00.000Z', 'o horário é o medido pelo Web, não o do runner');
     assert.ok(Math.abs(Date.parse(r.json.enviado_em) - Date.now()) < 10000);
-    assert.match(r.json.mensagem, /Mandei um Esc para Ana/);
-    assert.match(r.json.mensagem, /pode continuar executando/);
-    assert.match(r.json.mensagem, /pode continuar/);
-    assert.doesNotMatch(r.json.mensagem, /foi interrompido|para na hora/);
+    assert.equal(r.json.mensagem, 'Pronto, pedi para Ana parar.');
+    assert.doesNotMatch(r.json.mensagem, /Esc|terminal|primeiro plano/);
     assert.equal(s.runner.rec.interrupcoes, 1);
   } finally { await s.fechar(); }
 });
@@ -282,7 +280,7 @@ test('parar: a tela diz "não sei se chegou" em erro de rede/corte e em 504 INCE
   const fs = require('node:fs');
   const path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
-  assert.match(js, /if \(!e\.status \|\| \(e\.status === 504 && e\.codigo === 'INCERTO'\) \|\| \(e\.status >= 500 && !reconhecido\)\) mostraSempre\(fErro, 'Não sei se o pedido de parar chegou a '/);
+  assert.match(js, /if \(!e\.status \|\| \(e\.status === 504 && e\.codigo === 'INCERTO'\) \|\| \(e\.status >= 500 && !reconhecido\)\) mostraSempre\(fErro, 'Não sei se o pedido chegou a '/);
 });
 
 test('parar: 404 sem corpo e 500 com code NO_PTY não são diagnóstico: 504 INCERTO', async () => {
@@ -306,7 +304,8 @@ test('parar: runner compactando (409 COMPACTANDO) => 409 claro; a tela mostra o 
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   const i = js.indexOf("atvPararEl.addEventListener('click'");
   const trecho = js.slice(i, js.indexOf('/* "há 3 min" anda sozinho', i));
-  assert.match(trecho, /mostraSempre\(fAviso, d\.mensagem/);
+  assert.match(trecho, /d\.mensagem \|\| \('Pronto, pedi para '/);
+  assert.match(trecho, /mostraSempre\(fAviso, aviso\)/);
   assert.doesNotMatch(trecho, /mostraAviso\(|mostraErro\(/, 'o resultado do Parar não pode passar pelo aviso que lembra os dispensados');
 });
 

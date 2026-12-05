@@ -235,5 +235,22 @@ await porHttp();
 
 fs.rmSync(RAIZ, { recursive: true, force: true });
 fs.rmSync(FORA, { recursive: true, force: true });
+console.log('\nVisualização: comentários HTML não aparecem e modelo vazio vira "Nada anotado ainda."');
+{
+  const { paraLeitura } = require('./lib/memoria.js')._interno;
+  const modelo = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'templates', 'MEMORY.md.tmpl'), 'utf8')
+    .replace(/\{\{[A-Z_]+\}\}/g, '');
+  ok(paraLeitura(modelo) === 'Nada anotado ainda.', 'o modelo da memória sem preencher mostra "Nada anotado ainda."');
+  const meio = 'Antes\n<!-- um\n comentário -->\nDepois <!-- outro --> fim\n<!-- sem fechar';
+  const v = paraLeitura(meio);
+  ok(!v.includes('<!--') && v.includes('Antes') && v.includes('Depois') && v.includes('fim'), 'tira TODOS os comentários, no meio e sem fechar');
+  const preenchido = paraLeitura('# MEMORY.md\n\n## Meu Nascimento\n<!-- x -->\n**05/12/2026.** Nasci hoje.\n');
+  ok(preenchido.includes('Nasci hoje.') && !preenchido.includes('<!--'), 'com conteúdo de verdade, mostra o conteúdo');
+  ok(paraLeitura('') === 'Nada anotado ainda.', 'arquivo vazio também');
+  escrever('memory/modelo.md', '<!-- recado -->\n# T\n\n- (nada ainda)\n');
+  const c = mem.ler('memory/modelo.md');
+  ok(c.status === 200 && String(c.corpo.conteudo || '').includes('<!-- recado -->'), 'a leitura do arquivo continua devolvendo o texto inteiro para edição');
+}
+
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}\n`);
 process.exit(falhas === 0 ? 0 : 1);

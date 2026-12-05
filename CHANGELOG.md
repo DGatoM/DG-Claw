@@ -7,6 +7,44 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Primeiros passos mais claros para quem instala sozinho.** Um teste de 05/12/2026, feito como um aluno sem experiência
+seguindo a aula, mostrou onde a pessoa travava, e esta versão corrige o que o produto controla:
+
+- Conectar a conta do agente: o formulário de criação não promete mais que o agente usa a mesma assinatura do Admin
+  (cada agente entra uma vez na conta da IA); os três lugares de login (cartão da conversa, página **Conectar conta** e
+  aba Status) mostram os mesmos três passos numerados; a falha não repete "O login não deu certo"; código recusado
+  sempre ganha uma mensagem; no celular, o cartão do Admin já conectado fica recolhido e o foco não cai mais em
+  "Entrar com outra conta"; agente que nunca entrou aparece como "Ainda não conectado" em amarelo, e não "Inativo";
+  a barra de criação para de andar quando espera a pessoa e diz "Agente criado. Conecte sua conta para conversar.".
+- Mensagem mandada antes do login: a faixa vermelha virou uma linha com **Conectar agora** e o detalhe técnico em
+  "ver detalhes"; o balão guarda o texto (mesmo se a página recarregar) e, depois do login, oferece **Enviar minha
+  mensagem**.
+- Criação do primeiro agente: recarregar a página volta ao passo em que a pessoa estava, com o que ela já tinha
+  digitado, e o botão não manda a mesma frase de novo ao Admin. A pílula "Criando..." some quando termina e, no
+  celular, fica no topo sem cobrir as mensagens. Foto com botão em português e "Gerando..." no avatar.
+- Conversa: um botão só para parar o agente ("Parar" com o nome dele); o aviso depois do Parar diz "Pronto, pedi para
+  ... parar." e some em 5 segundos; os alertas viram um botão com contador em vez de uma coluna que crescia por cima
+  das mensagens; a barra de atividade diz "rodando um comando" em vez do nome da ferramenta; itálico com sublinhado
+  aparece formatado; os nomes dos agentes não levam mais artigo fixo ("Criando o Ana").
+- Horários: a lista de lembretes mostra a hora no fuso do aparelho, os avisos da ronda saem no fuso do painel (antes,
+  hora UTC marcada como Brasília) e a etiqueta "Ativo" não quebra mais.
+- Entrar no painel: o primeiro acesso mostra o nome de usuário para anotar e a regra dos 12 caracteres antes de
+  digitar, com botão de mostrar a senha; o login lembra o último usuário, explica o que fazer em "Esqueci a senha" e
+  as mensagens de campo vazio são do produto, e não balões do navegador.
+- Memória na aba Status sem os comentários do modelo, com "Nada anotado ainda." quando está vazia, e o modelo da
+  memória com acentos (vale para agentes novos).
+- Agente de trabalho: calcula qualquer valor com uma ferramenta antes de dizer (no teste, uma conta "adiantada" saiu
+  errada) e, ao criar um lembrete, diz onde ele vai aparecer e oferece ligar os avisos do aparelho ou um canal.
+- INSTALL.md: o caminho da aula (hospedagem que já vem com o Claude Code), a tela "Quick safety check" em inglês, o
+  `claude` que não abre depois do instalador oficial e o que volta numa reinstalação.
+
+### Como atualizar (primeiros passos)
+
+Nesta versão há duas regras novas para os seus agentes de trabalho: calcular valores com uma ferramenta antes de dizer e
+explicar onde o lembrete vai aparecer. O `dgclaw atualizar` regrava a identidade de cada agente com elas e não mexe no que
+você personalizou. Se alguma página do painel continuar com a cara antiga depois de atualizar, recarregue a página uma
+vez.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais

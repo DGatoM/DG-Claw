@@ -50,6 +50,19 @@
 
   const QUEM = { agente: 'ele', rotina: 'uma rotina automática', dono: 'você' };
 
+  /** Markdown como a pessoa lê: sem nenhum comentário HTML; se não sobrar conteúdo de verdade
+      (só títulos, campos sem valor e "(nada ainda)"), a frase "Nada anotado ainda.". Mesma regra de lib/memoria.js. */
+  function paraLeitura(texto) {
+    const limpo = String(texto || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
+    const sobra = limpo.split('\n').map(l => l.trim()).filter(l => l
+      && !/^#{1,6}\s/.test(l)
+      && !/^[-*_]{3,}$/.test(l)
+      && !/^\*\*[^*]*\*\*$/.test(l)
+      && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
+      && !/^\*[^*].*\*$/.test(l));
+    return sobra.length ? limpo.trim() : 'Nada anotado ainda.';
+  }
+
   /** O miolo renderizado de um arquivo, conforme o tipo. Também usado pelo raio-X. */
   function renderizar(tipo, conteudo) {
     if (tipo === 'json') {
@@ -60,7 +73,7 @@
       }
       return `<pre class="app-code dgl-json">${esc(bonito)}</pre>`;
     }
-    if (tipo === 'md') return md(String(conteudo || '').replace(/^\s*<!--[\s\S]*?-->\s*/, ''));
+    if (tipo === 'md') return md(paraLeitura(conteudo));
     return `<pre class="dgl-texto">${esc(conteudo)}</pre>`;
   }
 

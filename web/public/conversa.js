@@ -267,6 +267,7 @@ let lerRespostas = false;   // sempre desligada ao abrir; só o toque no botão 
 let continua = false;
 let gravando = false, esperando = false, falando = false;
 let pararPedido = false;
+let esperaFechadaPeloParar = false;   // o Parar do agente fechou a espera da resposta (sem o aviso "parei de esperar")
 let resyncTimer = null;
 let audioDestravado = false, ctxAudio = null;
 let fonte = null;                   // EventSource do /stream
@@ -313,6 +314,13 @@ const atvSepEl = atividadeEl && atividadeEl.querySelector('.atv-sep');
 const atvAcaoEl = atividadeEl && atividadeEl.querySelector('.atv-acao');
 const atvPararEl = $('btnPararAgente');
 window.atividadeFoto = null;
+if (atvPararEl) {
+  // um só botão para parar o agente, com o nome dele no texto (no celular também)
+  const rotulo = atvPararEl.querySelector('span');
+  if (rotulo) rotulo.textContent = 'Parar ' + AGENTE.nome;
+  atvPararEl.setAttribute('aria-label', 'Parar ' + AGENTE.nome);
+  atvPararEl.title = 'Pedir para ' + AGENTE.nome + ' parar o que está fazendo';
+}
 let atvDeslocaMs = 0;          // relógio do servidor menos o do aparelho
 let atvDetalheAte = 0;         // até quando o toque mostra o detalhe no lugar do texto
 let atvBase = null;            // a ação mostrada, pra fazer a troca com fade só quando ela muda
@@ -328,8 +336,24 @@ function atvDuracao(ms) {
 function atvHora(iso) {
   const t = Date.parse(iso || '');
   if (!isFinite(t)) return '';
-  return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit',
-    timeZone: 'America/Sao_Paulo' }).replace(':', 'h');
+  // fuso do aparelho, o mesmo de fmtLocal/horaLocal: tudo na conversa sai na mesma hora
+  return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
+}
+/* O nome da ferramenta que o motor reporta (Claude Code ou Codex) em palavras de gente.
+   Frase que já é de gente (ex.: "pensando") passa; nome desconhecido vira "trabalhando". */
+function atvAcaoGente(acao) {
+  const t = String(acao == null ? '' : acao).trim();
+  if (!t) return 'trabalhando';
+  if (/^mcp[_.:-]/i.test(t)) return 'usando uma conexão';
+  const k = t.toLowerCase();
+  if (['bash', 'shell', 'exec_command', 'local_shell', 'shell_command', 'write_stdin', 'bashoutput', 'killshell', 'powershell'].includes(k)) return 'rodando um comando';
+  if (['read', 'glob', 'grep', 'ls', 'notebookread', 'view_image'].includes(k)) return 'lendo arquivos';
+  if (['edit', 'write', 'multiedit', 'notebookedit', 'apply_patch'].includes(k)) return 'escrevendo';
+  if (['webfetch', 'websearch', 'web_search', 'web_fetch'].includes(k)) return 'pesquisando na internet';
+  if (['task', 'agent'].includes(k)) return 'pedindo ajuda a um ajudante';
+  if (['todowrite', 'update_plan'].includes(k)) return 'organizando as tarefas';
+  if (/\s/.test(t) || k === 'pensando') return t;   // já é uma frase pronta
+  return 'trabalhando';
 }
 /* {nome, acao, classe, titulo}: as duas metades da linha e o estilo */
 function atvFrase(est) {
@@ -358,7 +382,7 @@ function atvFrase(est) {
     return { nome: nome + ' fez uma pergunta para você', acao: '', classe: 'atv-alerta', titulo: 'O agente abriu uma pergunta de escolha e está parado até ela ser respondida' };
   }
   if (est.alerta === 'ferramenta_longa') {
-    return { nome: nome, acao: (est.detalhe || est.acao) + ' rodando' + (d ? ' há ' + d : ''), classe: 'atv-alerta',
+    return { nome: nome, acao: (est.detalhe || atvAcaoGente(est.acao)) + ' rodando' + (d ? ' há ' + d : ''), classe: 'atv-alerta',
              titulo: est.detalhe || '' };
   }
   if (est.alerta === 'sem_escrita') {
@@ -368,7 +392,7 @@ function atvFrase(est) {
   }
   const longa = est.acao !== 'pensando' && est.desde &&
     atvAgoraMs() - Date.parse(est.desde) >= 60000;
-  const oQue = est.detalhe || est.acao;
+  const oQue = est.detalhe || atvAcaoGente(est.acao);
   return { nome: nome + ' está trabalhando',
            acao: oQue + (longa && d ? ', há ' + d : ''),
            base: oQue, classe: longa ? 'atv-longa' : '', titulo: est.detalhe || '' };
@@ -443,15 +467,21 @@ if (atividadeEl) {
       let esperaMs = 3000;
       try {
         const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
-        if (d && d.ok === true) mostraSempre(fAviso, d.mensagem || ('Mandei um Esc para ' + AGENTE.nome + '.'));
-        else mostraSempre(fErro, 'A resposta do Parar de ' + AGENTE.nome + ' veio incompleta. Olhe a conversa antes de apertar de novo: dois Esc seguidos podem travar a sessão.');
+        if (d && d.ok === true) {
+          const aviso = d.mensagem || ('Pronto, pedi para ' + AGENTE.nome + ' parar.');
+          mostraSempre(fAviso, aviso);
+          // o aviso some sozinho em 5 s (o X continua); só some se ainda é este, sem apagar outro aviso que chegou depois
+          setTimeout(() => { if (fAviso.querySelector('.txt').textContent === aviso) mostraSempre(fAviso, ''); }, 5000);
+          // a espera da resposta fecha junto: o agente parou, não há mais o que esperar
+          if (esperando) { esperaFechadaPeloParar = true; pararPedido = true; }
+        } else mostraSempre(fErro, 'Não deu para confirmar que ' + AGENTE.nome + ' parou. Olhe a conversa antes de tocar em Parar de novo.');
       } catch (e) {
         const espere = e.dados && typeof e.dados.espere_s === 'number' ? e.dados.espere_s : null;
         if (e.status === 429 && espere !== null) esperaMs = Math.ceil(espere * 1000) + 100;
         // Sem status HTTP (rede, corte, prazo) ou 504 INCERTO: o Esc pode ter chegado; não diga que falhou.
         const reconhecido = ['MUITO_RAPIDO', 'NO_PTY', 'NAO_TRABALHANDO', 'COMPACTANDO', 'ESPERANDO_DECISAO', 'RESPOSTA_EM_ANDAMENTO', 'SO_O_DONO', 'RUNNER_FORA', 'RUNNER_ANTIGO', 'AGENTE_DE_OUTRO_RUNNER', 'RECUSADO'].includes(e.codigo);
-        if (!e.status || (e.status === 504 && e.codigo === 'INCERTO') || (e.status >= 500 && !reconhecido)) mostraSempre(fErro, 'Não sei se o pedido de parar chegou a ' + AGENTE.nome + '. Olhe a conversa antes de apertar de novo.');
-        else mostraSempre(fErro, 'Não consegui parar ' + AGENTE.nome + ': ' + e.message);
+        if (!e.status || (e.status === 504 && e.codigo === 'INCERTO') || (e.status >= 500 && !reconhecido)) mostraSempre(fErro, 'Não sei se o pedido chegou a ' + AGENTE.nome + '. Olhe a conversa antes de tocar em Parar de novo.');
+        else mostraSempre(fErro, 'Não consegui parar ' + AGENTE.nome + '. ' + e.message);
       } finally {
         // A trava de 3 s conta desde o clique; a espera do 429 conta desde a resposta.
         const atraso = esperaMs === 3000 ? Math.max(0, 3000 - (Date.now() - inicio)) : esperaMs;
@@ -477,11 +507,14 @@ const LC = window.DGLoginCartao;
 const lcEl = $('loginCartao');
 const lc = { aberto: false, manual: false, iniciado: false, demo: false, dispensado: false,
              carregando: false, ocupado: false, dados: null, erro: '', codigo: '', copiado: false,
-             timer: null, conferindo: false, chave: '', fechaTimer: null, expirado: false };
+             timer: null, conferindo: false, chave: '', fechaTimer: null, expirado: false,
+             erroCodigo: '', enviouEm: 0 };
 const LOGIN_API = API + '/login';
 
 function lcVisao() {
-  return LC.visao(lc.dados, { iniciado: lc.iniciado, agente: AGENTE.nome });
+  const puro = window.DGConectarPuro;
+  return LC.visao(lc.dados, { iniciado: lc.iniciado, agente: AGENTE.nome,
+                              traduzFalha: puro && typeof puro.traduzFalha === 'function' ? puro.traduzFalha : null });
 }
 function lcBotao(texto, classe, aoClicar) {
   const b = document.createElement('button');
@@ -503,7 +536,7 @@ function lcDesenha() {
   const v = lc.carregando
     ? { fase: 'carregando', provedor: LC.nomeProvedor(lc.dados && lc.dados.provedor), titulo: 'Conferindo a conta…', texto: '', passos: [], aviso: 'Conferindo a conta' }
     : lcVisao();
-  const chave = JSON.stringify([v, lc.erro, lc.ocupado, lc.copiado]);
+  const chave = JSON.stringify([v, lc.erro, lc.erroCodigo, lc.ocupado, lc.copiado]);
   if (chave === lc.chave && !lcEl.hidden) return;
   lc.chave = chave;
   const tinhaFoco = lcEl.contains(document.activeElement);
@@ -550,12 +583,15 @@ function lcDesenha() {
     linha.append(campo, lcBotao('Enviar código', 'lc-principal', lcEnviaCodigo));
     corpo.push(rot, linha);
   }
-  if (lc.erro) {
-    const e = lcEl_('p', 'lc-erro', lc.erro);
+  for (const msg of [lc.erroCodigo, lc.erro]) {
+    if (!msg) continue;
+    const e = lcEl_('p', 'lc-erro', msg);
     e.setAttribute('role', 'alert');
     corpo.push(e);
   }
   const pe = lcEl_('div', 'lc-pe');
+  // código recusado: o botão de tentar de novo fica à vista, ao lado do campo
+  if (lc.erroCodigo && v.fase === 'codigo') pe.append(lcBotao('Gerar link novo', 'lc-principal', lcNovoLink));
   if (v.botao) pe.append(lcBotao(lc.ocupado && v.fase === 'inicio' ? 'Conectando…' : v.botao, 'lc-principal', lcComeca));
   if (v.entrarDeNovo) pe.append(lcBotao('Entrar de novo', 'lc-leve', lcComeca));
   if (v.cancelar) pe.append(lcBotao('Cancelar', 'lc-leve', lcCancela));
@@ -615,7 +651,7 @@ function lcFecha(dispensar) {
   clearTimeout(lc.fechaTimer);
   if (dispensar) lc.dispensado = true;
   Object.assign(lc, { aberto: false, manual: false, iniciado: false, demo: false, carregando: false,
-                      ocupado: false, erro: '', codigo: '', copiado: false, expirado: false });
+                      ocupado: false, erro: '', erroCodigo: '', enviouEm: 0, codigo: '', copiado: false, expirado: false });
   const era = !lcEl.hidden;
   lcDesenha();
   if (era) estadoOcioso();
@@ -641,6 +677,12 @@ async function lcConfere() {
     const eraEmAndamento = lcEmAndamento();
     lc.dados = d;
     lc.carregando = false;
+    // O runner digita o código e continua pedindo outro quando a página o recusa: sem nada na tela, o campo só esvaziava.
+    if (lc.enviouEm) {
+      if (d.estado !== 'aguardando_codigo') lc.enviouEm = 0;
+      else if (Date.now() - lc.enviouEm > 20000) { lc.enviouEm = 0; lc.erroCodigo = 'Esse código ainda não foi aceito. Confira se colou o código inteiro; se não mudar, gere um link novo e cole o código que aparecer.'; }
+    }
+    if (d.estado !== 'aguardando_codigo') lc.erroCodigo = '';
     if (lcEmAndamento()) { lc.iniciado = true; lcAgenda(); }
     else if (d.estado === 'concluido' && (lc.iniciado || eraEmAndamento)) { lc.iniciado = true; lcConcluiu(); }
     else if (!lc.iniciado || d.estado === 'falhou') lcPara();
@@ -656,6 +698,7 @@ async function lcConfere() {
 function lcConcluiu() {
   if (lc.fechaTimer) return;
   lcPara();
+  slLoginPronto();
   leLoginConcluido();
   // O oi é pedido já: o servidor espera o agente subir (até 60 s) e entrega uma vez só. Com o login
   // EXPIRADO não há oi: o runner reinicia a mesma sessão e entrega o recado "login-reconectado".
@@ -668,7 +711,7 @@ function lcConcluiu() {
 
 async function lcComeca() {
   if (lc.ocupado) return;
-  lc.ocupado = true; lc.erro = ''; lcDesenha();
+  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lcDesenha();
   try {
     const d = await api(LOGIN_API, { method: 'POST', body: {}, timeoutMs: 20000 });
     lc.dados = d; lc.iniciado = true; lc.carregando = false;
@@ -683,14 +726,31 @@ async function lcEnviaCodigo() {
   const campo = document.getElementById('lcCodigo');
   const codigo = campo ? campo.value.trim() : '';
   if (!codigo) { lc.erro = 'Cole o código que a página mostrou no fim do login.'; lcDesenha(); if (campo) campo.focus(); return; }
-  lc.codigo = codigo; lc.ocupado = true; lc.erro = ''; lcDesenha();
+  lc.codigo = codigo; lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lcDesenha();
   try {
     await api(LOGIN_API + '/codigo', { method: 'POST', body: { codigo }, timeoutMs: 20000 });
     lc.codigo = '';
+    lc.enviouEm = Date.now();
   } catch (e) {
-    lc.erro = 'Não consegui enviar o código: ' + e.message;
+    // o motivo vem do servidor (traduzido para gente); sem motivo, a frase padrão
+    const puro = window.DGConectarPuro;
+    const t = puro && typeof puro.traduzErro === 'function' ? puro.traduzErro(e.status, e.message, 'codigo', AGENTE.nome, COLAB) : null;
+    lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
   } finally { lc.ocupado = false; lcDesenha(); }
-  if (!lc.erro) lcConfere();
+  if (!lc.erroCodigo) lcConfere();
+}
+
+/* Código recusado: cancela o login parado e começa outro, de uma vez (o runner só aceita um login por vez). */
+async function lcNovoLink() {
+  if (lc.ocupado) return;
+  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lc.codigo = ''; lcDesenha();
+  try {
+    await api(LOGIN_API, { method: 'DELETE', timeoutMs: 20000 });
+  } catch (e) {
+    console.warn('cartão de login: o cancelamento antes do link novo falhou (' + e.message + '); tento gerar mesmo assim.');
+  }
+  lc.ocupado = false;
+  await lcComeca();
 }
 
 async function lcCancela() {
@@ -741,6 +801,7 @@ function lcSincroniza() {
   const expirado = !!est && est.alerta === 'login_expirado';
   const semLogin = !!est && (est.alerta === 'sem_login' || expirado);
   if (!semLogin) lc.dispensado = false;
+  if (est) slSincroniza(semLogin);
   if (expirado) lc.expirado = true;
   if (semLogin && !lc.aberto && !lc.dispensado) lcAbre(false);
   else if (!semLogin && lc.aberto && !lc.manual && !lc.iniciado) lcFecha(false);
@@ -1218,11 +1279,11 @@ function filaSincroniza() {
     for (const x of lista) {
       if (!x.msg || pendentes.some(p => p.msgId === x.msg)) continue;
       const quando = new Date(x.em);
-      const horaItem = quando.toTimeString().slice(0, 5);
+      const horaItem = fmtLocal(x.em / 1000).hhmm;
       pendentes.push({
         n: ++seqPendente, texto: x.texto || ('Mensagem enviada às ' + horaItem + ' ainda na fila. O texto não está disponível nesta tela agora.'), estado: 'enviada', erro: null, cid: novoClienteId(),
         criadoEm: x.em, epLocal: x.em / 1000, ep: x.em / 1000 - 2, tentativa: 1,
-        hhmm: quando.toTimeString().slice(0, 5), dia: quando.toLocaleDateString('pt-BR'),
+        hhmm: fmtLocal(x.em / 1000).hhmm, dia: quando.toLocaleDateString('pt-BR'),
         fila: 'resposta', filaEm: x.em, msgId: x.msg, daFila: true,
       });
       mudou = true;
@@ -1383,6 +1444,13 @@ function formata(htmlSeguro, fmt) {
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<b>$2</b>')
          .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')
          .replace(/\\([_*\[\]()~`>#+\-=|{}.!\\])/g, '$1');
+  } else {
+    // Mensagem normal: itálico com _texto_ ou *texto*, só quando o marcador cola na palavra e fica na borda de
+    // uma palavra (snake_case, nomes_com_sublinhado e o negrito **x** não entram). Não mexe dentro de tags
+    // (href de link, <code>): o texto é cortado nelas antes.
+    s = s.split(/(<a [^>]*>[^<]*<\/a>|<code>[^<]*<\/code>|<b>[^<]*<\/b>)/).map((parte, i) => i % 2 ? parte
+      : parte.replace(/(^|[\s(])\*(?![\s*])([^*\n]*[^\s*])\*(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')
+             .replace(/(^|[\s(])_(?![\s_])([^_\n]*[^\s_])_(?=[\s).,!?:;]|$)/g, '$1<i>$2</i>')).join('');
   }
   return s;
 }
@@ -1640,6 +1708,15 @@ function metaPendente(p) {
            `${esc(p.erro || 'motivo desconhecido')} ` +
            `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
   }
+  if (p.estado === 'falhou' && p.semLogin) {   // falta de login: o botão leva ao login; reenviar só depois de conectar
+    const ocupado = p.conferindo ? ' disabled' : '';
+    const acao = p.loginOk
+      ? `<button class="mini enviar-guardada" data-pend="${p.n}"${ocupado}>Enviar minha mensagem</button> `
+      : `<button class="mini conectar-conta" data-pend="${p.n}">Conectar conta</button> `;
+    return `<span class="meta"><span style="color:#c0392b;font-weight:600" title="${esc(p.erro || '')}">` +
+           `${p.loginOk ? 'conta conectada, falta enviar' : 'não foi enviada'}</span> ${acao}` +
+           `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
+  }
   if (p.estado === 'falhou') {
     const ocupado = p.conferindo ? ' disabled' : '';
     return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
@@ -1795,7 +1872,7 @@ wrap.addEventListener('toggle', ev => {
 /* Conversa vazia: nunca tela em branco. */
 function htmlVazio() {
   return '<div class="vazio"><div class="vz-ico" aria-hidden="true">' + dsIcone('message') + '</div>' +
-    `<b>O ${esc(AGENTE.nome)} está acordando...</b>` +
+    `<b>${esc(AGENTE.nome)} está acordando...</b>` +
     '<small>Ele ainda não escreveu nada por aqui. Assim que responder, a conversa ' +
     'aparece nesta tela sozinha. Você já pode mandar a primeira mensagem.</small></div>';
 }
@@ -2511,6 +2588,7 @@ function limpaPendentes() {
        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
     if (!achou) return true;
     consumidas.add(achou.id);
+    slApaga(p);
     soltaPrevias(p);
     return false;
   });
@@ -4103,7 +4181,7 @@ function novoPendente(texto) {
   return {
     n: ++seqPendente, texto: texto, estado: 'enviando', erro: null, cid: novoClienteId(),
     criadoEm: Date.now(), epLocal: Date.now() / 1000, tentativa: 0,
-    hhmm: agora.toTimeString().slice(0, 5),
+    hhmm: fmtLocal(agora.getTime() / 1000).hhmm,
     dia: agora.toLocaleDateString('pt-BR'),
   };
 }
@@ -4118,11 +4196,116 @@ function comecaTentativa(p) {
   return p.tentativa;
 }
 
+/* Mensagens que não saíram por falta de login: o texto (só o texto) fica no aparelho, por agente, para sobreviver
+   a recarregar a página (o login obriga a sair e voltar). Sai de lá quando é enviada ou descartada. */
+const SL_CHAVE = 'dgclaw:sem-login:' + AGENTE.id;
+const SL_MAX_ITENS = 5, SL_MAX_TEXTO = 8000;
+function slLe() {
+  try {
+    const l = JSON.parse(localStorage.getItem(SL_CHAVE) || '[]');
+    return Array.isArray(l) ? l.filter(x => x && typeof x.texto === 'string' && typeof x.cid === 'string' && x.texto) : [];
+  } catch (e) { console.warn('mensagens sem login: não consegui ler o que ficou guardado (' + e.message + ').'); return []; }
+}
+function slGrava(lista) {
+  try {
+    if (lista.length) localStorage.setItem(SL_CHAVE, JSON.stringify(lista));
+    else localStorage.removeItem(SL_CHAVE);
+  } catch (e) { console.warn('mensagens sem login: não consegui guardar o texto no aparelho (' + e.message + ').'); }
+}
+function slGuarda(p) {
+  if (p.anexos || !p.texto || p.texto.length > SL_MAX_TEXTO) return;   // anexos e textos enormes não se guardam
+  const lista = slLe().filter(x => x.cid !== p.cid);
+  lista.push({ cid: p.cid, texto: p.texto });
+  slGrava(lista.slice(-SL_MAX_ITENS));
+}
+function slApaga(p) {
+  if (!p || !p.cid) return;
+  const lista = slLe();
+  if (lista.some(x => x.cid === p.cid)) slGrava(lista.filter(x => x.cid !== p.cid));
+}
+
+/* Abre o login deste agente: o pop-up quando o login expirou, o cartão do fim da conversa nos outros casos. */
+function conectarAgora() {
+  const est = leEstAtual();
+  if (est && LE && LE.expirado(est)) { leAbreAoRecusar(); return; }
+  lc.dispensado = false;
+  lcAbre(true);
+  rolagem.aoFim();
+}
+
+/* Faixa vermelha de UMA linha: a frase de gente, "Conectar agora", e o texto técnico só atrás de "ver detalhes". */
+function mostraErroLogin(mensagem, detalhe) {
+  mostraErro(mensagem);
+  const acoes = document.createElement('div');
+  acoes.className = 'acoes';
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'mini'; b.textContent = 'Conectar agora';
+  b.addEventListener('click', conectarAgora);
+  acoes.append(b);
+  if (detalhe) {
+    const d = document.createElement('details');
+    const r = document.createElement('summary');
+    r.textContent = 'ver detalhes';
+    const t = document.createElement('p');
+    t.className = 'detalhe-tecnico'; t.textContent = String(detalhe);   // sempre texto, nunca HTML
+    d.append(r, t);
+    acoes.append(d);
+  }
+  fErro.append(acoes);
+  respiroDasFaixas();
+}
+
+/* O envio voltou por falta de login (ou login vencido): o balão fica como "não foi enviada" com "Conectar conta". */
+function marcaSemLogin(p, e) {
+  const est = leEstAtual();
+  p.estado = 'falhou';
+  p.semLogin = true;
+  p.loginOk = false;
+  p.viuSemLogin = !!est && (est.alerta === 'sem_login' || est.alerta === 'login_expirado');
+  p.erro = e.message;
+  slGuarda(p);
+  render();
+  mostraErroLogin(e.message, e.dados && e.dados.detalhe);
+  setEstado('sem conta conectada', true);
+  btnEnviar.disabled = false;
+  btnAnexo.disabled = false;
+}
+
+/* A conta foi conectada: os balões guardados passam a oferecer "Enviar minha mensagem" (nunca envia sozinho). */
+function slLoginPronto() {
+  let mudou = false;
+  for (const p of pendentes) if (p.semLogin && p.estado === 'falhou' && !p.loginOk) { p.loginOk = true; mudou = true; }
+  if (mudou) { mostraErro(''); render(); }
+}
+/* Chamado a cada foto de atividade. `semLogin`: a foto diz que falta conta ou que ela expirou. */
+function slSincroniza(semLogin) {
+  let mudou = false;
+  for (const p of pendentes) {
+    if (!p.semLogin || p.estado !== 'falhou' || p.loginOk) continue;
+    if (semLogin) p.viuSemLogin = true;
+    else if (p.viuSemLogin || p.restaurado) { p.loginOk = true; mudou = true; }
+  }
+  if (mudou) { mostraErro(''); render(); }
+}
+/* Ao abrir a página: o que ficou guardado volta como balão "não foi enviada". */
+function slRestaura() {
+  for (const x of slLe()) {
+    if (pendentes.some(p => p.cid === x.cid)) continue;
+    const p = novoPendente(x.texto);
+    p.cid = x.cid; p.estado = 'falhou'; p.semLogin = true; p.restaurado = true; p.loginOk = false;
+    p.erro = 'A conta ainda não estava conectada.';
+    pendentes.push(p);
+  }
+}
+slRestaura();
+
 function marcaFalhou(p, motivo, prefixo) {
   p.estado = 'falhou';
   p.erro = motivo;
   render();
-  mostraErro((prefixo || 'Não consegui entregar a mensagem: ') + motivo +
+  const base = String(motivo || '').replace(/[.\s]+$/, '');
+  // a mensagem do servidor já pode começar com "Não consegui...": nada de repetir a frase nem terminar em ".."
+  mostraErro((/^Não consegui/i.test(base) ? '' : (prefixo || 'Não consegui entregar a mensagem: ')) + base +
              '. Toque em "reenviar" no balão.');
   setEstado('erro no envio', true);
   btnEnviar.disabled = false;
@@ -4147,6 +4330,7 @@ function entregue(p, d) {
   }
   p.estado = 'enviada';
   p.erro = null;
+  slApaga(p);
   p.ep = d.ep_enviado;
   limpaPendentes();
   render();
@@ -4230,7 +4414,9 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
+    if (e.codigo === 'SEM_LOGIN' || e.codigo === 'LOGIN_EXPIRADO') {
+      if (pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando') marcaSemLogin(pend, e);
+    } else falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
     if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
     avisaEntrega(pend, false, e.message);
     return false;
@@ -4279,6 +4465,7 @@ function soltaPrevias(p) {
 }
 
 function descartar(p) {
+  slApaga(p);
   pendentes = pendentes.filter(x => x !== p);
   soltaPrevias(p);
   mostraErro('');
@@ -4291,7 +4478,8 @@ wrap.addEventListener('click', ev => {
   if (!bt) return;
   const p = pendentes.find(x => String(x.n) === bt.getAttribute('data-pend'));
   if (!p) return;
-  if (bt.classList.contains('reenviar')) reenviar(p);
+  if (bt.classList.contains('reenviar') || bt.classList.contains('enviar-guardada')) reenviar(p);
+  else if (bt.classList.contains('conectar-conta')) conectarAgora();
   else if (bt.classList.contains('descartar')) descartar(p);
 });
 
@@ -4591,8 +4779,7 @@ function armaEscuta(since) {
 async function esperaResposta(since) {
   esperando = true;
   pararPedido = false;
-  btnParar.style.display = '';
-  btnParar.textContent = 'parar de esperar';
+  esperaFechadaPeloParar = false;
   setEstado('esperando a ' + AGENTE.nome + '…');
   const limite = Date.now() + LIMITE_ESPERA_MS;
   const temResposta = () => msgs.some(m => ehResposta(m, since));
@@ -4618,9 +4805,11 @@ async function esperaResposta(since) {
   }
 
   esperando = false;
-  btnParar.style.display = 'none';
   const respostas = msgs.filter(m => ehResposta(m, since));
-  if (pararPedido) {
+  if (pararPedido && esperaFechadaPeloParar) {
+    esperaFechadaPeloParar = false;
+    estadoOcioso();
+  } else if (pararPedido) {
     setEstado('parei de esperar');
     mostraAviso('Parei de esperar. A mensagem foi entregue: a resposta aparece ' +
                 'aqui sozinha quando ela mandar.');
@@ -5385,20 +5574,28 @@ if ('serviceWorker' in navigator) {
 }
 /* Alertas de mensagem. O servidor guarda o reconhecimento entre aparelhos. */
 const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem');
+const alertasBotao = $('alertasBotao'), alertasAjuda = $('alertasAjuda');
 let alertasLista = [], alertasLendo = false, alertasRevisao = 0;
 const alertasEmCurso = new Set();
 function posicionaAlertas() {
   alertasCaixa.style.bottom = Math.round(fundoLivre() + 74) + 'px';
 }
+function fechaAlertas() {
+  alertasPilha.hidden = true;
+  alertasBotao.setAttribute('aria-expanded', 'false');
+}
+/* Um botão só, com o número de avisos pendentes; tocar abre a lista (uma linha por alerta, mais a ajuda). */
 function desenhaAlertas() {
+  const pendentesA = alertasLista.filter(a => !alertasEmCurso.has(a.id));
   alertasPilha.replaceChildren();
-  for (const a of alertasLista) {
-    if (alertasEmCurso.has(a.id)) continue;
+  for (const a of pendentesA) {
     const b = document.createElement('button');
-    b.type = 'button'; b.innerHTML = a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert');
-    b.title = (a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão') + ': ir até a mensagem e retirar o aviso';
-    b.setAttribute('aria-label', b.title);
+    b.type = 'button'; b.className = 'alerta-item';
+    const rotulo = a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão';
+    b.innerHTML = (a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert')) + ' <span>' + esc(rotulo) + '</span>';
+    b.title = rotulo + ': ir até a mensagem e retirar o aviso';
     b.onclick = async () => {
+      fechaAlertas();
       alertasRevisao++; alertasEmCurso.add(a.id); desenhaAlertas();
       try {
         const d = await api(API + '/alertas/' + encodeURIComponent(a.id) + '/mensagem');
@@ -5420,16 +5617,32 @@ function desenhaAlertas() {
     };
     alertasPilha.append(b);
   }
-  alertasCaixa.hidden = !alertasPilha.childElementCount;
+  // a ajuda mora dentro da lista, não é mais um botão solto na tela
+  alertasPilha.append(alertasAjuda);
+  const n = pendentesA.length;
+  alertasCaixa.hidden = !n;
+  if (!n) fechaAlertas();
+  const temPedido = pendentesA.some(a => a.tipo !== 'entrega');
+  alertasBotao.innerHTML = (temPedido ? dsIcone('alert') : dsIcone('check-circle')) + '<span class="alertas-n">' + n + '</span>';
+  alertasBotao.setAttribute('aria-label', n === 1 ? '1 aviso para ver' : n + ' avisos para ver');
+  alertasBotao.title = alertasBotao.getAttribute('aria-label') + ': toque para abrir a lista';
   posicionaAlertas();
 }
+alertasBotao.onclick = () => {
+  const abrir = alertasPilha.hidden;
+  alertasPilha.hidden = !abrir;
+  alertasBotao.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+};
+document.addEventListener('click', ev => {
+  if (!alertasPilha.hidden && !alertasCaixa.contains(ev.target)) fechaAlertas();
+});
 function passoAlertas() {
   return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
     oque: 'Um ícone de visto indica que uma entrega importante ficou pronta. Um ícone de alerta indica que o agente espera uma decisão sua.',
-    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
-    porque: 'A pilha lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
+    como: 'O botão mostra quantos avisos esperam. Toque nele e escolha um da lista para ir até a mensagem e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
+    porque: 'O contador lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
-$('alertasAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAlertas()] });
+alertasAjuda.onclick = () => { fechaAlertas(); window.DGTour.inicia({ passos: [passoAlertas()] }); };
 async function consultaAlertas() {
   if (alertasLendo || document.hidden) return;
   alertasLendo = true;

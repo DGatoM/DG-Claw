@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const H = require('./http');
+const F = require('./lembretes-fuso');
 
 const TIPOS = ['decisao', 'preferencia', 'entrega', 'aprendizado', 'referencia', 'pedido', 'resumo_do_dia'];
 const ROTULO_TIPO = {
@@ -47,30 +48,41 @@ const RX_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
 const pad = (n) => String(n).padStart(2, '0');
 
-/** ms -> ISO com fuso -03:00 (Brasília, sem horário de verão), como o Python. */
+/* Fuso em que os horários dos avisos são escritos e lidos: o do painel (config.tz), definido em
+   criarAvisos. Antes disso (ou se o fuso do painel for inválido) vale Brasília. */
+let fuso = 'America/Sao_Paulo';
+
+/** ms -> ISO no fuso do painel, com o deslocamento certo dele (ex.: -03:00 em Brasília, +00:00 em UTC). */
 function iso(ms) {
   if (ms === null || ms === undefined) return null;
-  const d = new Date(ms - 3 * 3600 * 1000);
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}-03:00`;
+  return F.isoLocal(ms, fuso);
 }
 
-/** ms -> "05/10 15:59" em Brasília. */
+/** ms -> "05/10 15:59" no fuso do painel. */
 function curto(ms) {
-  const d = new Date(ms - 3 * 3600 * 1000);
-  return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  const p = F.partes(ms, fuso);
+  return `${pad(p.dia)}/${pad(p.mes)} ${pad(p.hora)}:${pad(p.min)}`;
 }
 
-/** "AAAA-MM-DD" (meia-noite de Brasília) ou ISO (sem fuso vale Brasília) -> ms; null se não der. */
+/** Deslocamento ("-03:00") do fuso do painel na data/hora local "AAAA-MM-DDTHH:MM[:SS]". */
+function deslocamentoDe(local) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(local);
+  if (!m) return 'Z';
+  const ms = F.localParaEpoch(fuso, +m[1], +m[2], +m[3], +m[4], +m[5]);
+  return F.isoLocal(ms, fuso).slice(-6);
+}
+
+/** "AAAA-MM-DD" (meia-noite no fuso do painel) ou ISO (sem fuso vale o do painel) -> ms; null se não der. */
 function leMomento(valor) {
   let v = String(valor || '').trim();
   if (!v) return null;
   if (RX_DIA.test(v)) {
-    const ms = Date.parse(`${v}T00:00:00-03:00`);
+    const ms = Date.parse(`${v}T00:00:00${deslocamentoDe(`${v}T00:00:00`)}`);
     return Number.isNaN(ms) ? null : ms;
   }
   if (v.includes('T')) v = v.replace(' ', '+'); // o '+' do fuso chega como espaço na query
   if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
-  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) v += '-03:00';
+  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) v += deslocamentoDe(v);
   const ms = Date.parse(v);
   return Number.isNaN(ms) ? null : ms;
 }
@@ -275,6 +287,7 @@ function criarAvisos(opcoes) {
   const log = o.log || H.logPadrao;
   const agora = o.agora || (() => Date.now());
   const env = o.env || process.env;
+  if (config.tz && !F.erroDoFuso(config.tz)) fuso = config.tz;
   const arquivo = path.join(config.dataDir, 'avisos.json');
   const quemChamouInjetado = o.quemChamou;
   const desligado = () => String(env.DGCLAW_WEB_AVISOS || '').trim().toLowerCase() === 'off';

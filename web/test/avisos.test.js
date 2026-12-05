@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { criarAvisos, validar, injetaveisPara, textoInjecao, textoRecado } = require('../lib/avisos');
+const { criarAvisos, iso, leMomento, validar, injetaveisPara, textoInjecao, textoRecado } = require('../lib/avisos');
 const { pastaTemp } = require('./ajuda');
 
 const T0 = Date.parse('2026-10-17T15:00:00-03:00');
@@ -20,7 +20,7 @@ const AGENTES = [
 async function montar(extra) {
   const x = Object.assign({ env: {}, falhaRunner: {}, falhaRetrato: {}, agentes: AGENTES }, extra || {});
   const dir = pastaTemp('avisos');
-  const config = { dataDir: dir };
+  const config = { dataDir: dir, tz: x.tz };
   const rec = { inputs: [], retratos: [], logs: [] };
   const ctx = { agoraMs: T0 };
   const registro = { estado: () => ({ ok: true, agentes: x.agentes }) };
@@ -401,4 +401,21 @@ test('persistência: um módulo novo lê o quadro gravado e continua os ids', as
     assert.equal(res.status, 200);
     assert.equal(JSON.parse(res.corpo).aviso.texto, 'um');
   } finally { w.fechar(); }
+});
+
+test('horário dos avisos no fuso do painel: America/Sao_Paulo e UTC', async () => {
+  try {
+    const w1 = await montar({ tz: 'America/Sao_Paulo' });
+    w1.fechar && await w1.fechar();
+    assert.equal(iso(T0), '2026-10-17T15:00:00-03:00');
+    assert.equal(leMomento('2026-10-17'), Date.parse('2026-10-17T00:00:00-03:00'));
+    const w2 = await montar({ tz: 'UTC' });
+    w2.fechar && await w2.fechar();
+    assert.equal(iso(T0), '2026-10-17T18:00:00+00:00');
+    assert.equal(leMomento('2026-10-17T18:00:00'), T0);
+    assert.equal(leMomento('2026-10-17'), Date.parse('2026-10-17T00:00:00Z'));
+  } finally {
+    const w3 = await montar({ tz: 'America/Sao_Paulo' });
+    w3.fechar && await w3.fechar();
+  }
 });

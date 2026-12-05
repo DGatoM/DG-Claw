@@ -65,7 +65,7 @@ body.lp *{box-sizing:border-box}
 .lp-tabela td{padding:8px;border-bottom:1px solid var(--lp-linha);vertical-align:top;overflow-wrap:anywhere}
 .lp-tabela td.acoes{display:flex;gap:6px;flex-wrap:wrap}
 .lp-regra{display:block;color:var(--lp-fraco);font-size:13px}
-.lp-chip{display:inline-block;padding:1px 9px;border-radius:12px;font-size:12.5px;font-weight:600;background:#e8f1ea;color:#1f7a45}
+.lp-chip{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 9px;border-radius:12px;font-size:12.5px;font-weight:600;background:#e8f1ea;color:#1f7a45}
 .lp-chip.pausado,.lp-chip.adiada{background:#fff1d0;color:#7a5a00}
 .lp-chip.encerrado,.lp-chip.feito,.lp-chip.cancelada,.lp-chip.perdida{background:#eceeed;color:#55605a}
 .lp-chip.insistindo,.lp-chip.sem_resposta{background:#ffe0e0;color:#a01818}
