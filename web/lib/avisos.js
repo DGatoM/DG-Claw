@@ -44,7 +44,6 @@ const TIMEOUT_RUNNER_MS = 4000;
 const REDISTRIBUI_A_CADA_MS = 10 * 60 * 1000;
 
 const RX_LINK = /^https?:\/\/[^\s<>"']+$/;
-const RX_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -64,24 +63,33 @@ function curto(ms) {
   return `${pad(p.dia)}/${pad(p.mes)} ${pad(p.hora)}:${pad(p.min)}`;
 }
 
-/** Instante (ms) da data/hora local "AAAA-MM-DDTHH:MM[:SS]" no fuso do painel; null se não for esse formato.
-    Usa direto a rotina de fuso, que trata hora repetida e hora que não existe (horário de verão). */
-function localParaMs(local) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(local);
+/** Lê a entrada INTEIRA: AAAA-MM-DD, ou AAAA-MM-DDTHH:MM[:SS[.mmm]] com fuso opcional (Z, +HH:MM ou +HHMM).
+    Confere o calendário (mês 1-12, dia que existe naquele mês) e o relógio (hora 0-23, minuto e segundo 0-59).
+    Sem fuso vale o do painel: usa direto a rotina de fuso, que trata hora repetida e hora que não existe
+    (horário de verão), e os milissegundos são somados depois. Devolve ms, ou null se a entrada não vale. */
+const RX_MOMENTO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function lerMomento(v) {
+  const m = RX_MOMENTO.exec(v);
   if (!m) return null;
-  return F.localParaEpoch(fuso, +m[1], +m[2], +m[3], +m[4], +m[5]) + (m[6] ? +m[6] * 1000 : 0);
+  const [ano, mes, dia] = [+m[1], +m[2], +m[3]];
+  const hora = m[4] === undefined ? 0 : +m[4], min = m[5] === undefined ? 0 : +m[5], seg = m[6] === undefined ? 0 : +m[6];
+  if (mes < 1 || mes > 12 || dia < 1 || dia > new Date(Date.UTC(ano, mes, 0)).getUTCDate()) return null;
+  if (hora > 23 || min > 59 || seg > 59) return null;
+  const mil = m[7] ? +m[7].padEnd(3, '0').slice(0, 3) : 0;
+  if (m[8]) {
+    const desloc = m[8] === 'Z' ? 0 : (m[8][0] === '-' ? -1 : 1) * (+m[8].slice(1, 3) * 60 + +m[8].slice(-2));
+    if (m[8] !== 'Z' && (+m[8].slice(1, 3) > 23 || +m[8].slice(-2) > 59)) return null;
+    return Date.UTC(ano, mes - 1, dia, hora, min, seg, mil) - desloc * 60000;
+  }
+  return F.localParaEpoch(fuso, ano, mes, dia, hora, min) + seg * 1000 + mil;
 }
 
 /** "AAAA-MM-DD" (meia-noite no fuso do painel) ou ISO (sem fuso vale o do painel) -> ms; null se não der. */
 function leMomento(valor) {
   let v = String(valor || '').trim();
   if (!v) return null;
-  if (RX_DIA.test(v)) return localParaMs(`${v}T00:00:00`);
   if (v.includes('T')) v = v.replace(' ', '+'); // o '+' do fuso chega como espaço na query
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
-  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) return localParaMs(v);
-  const ms = Date.parse(v);
-  return Number.isNaN(ms) ? null : ms;
+  return lerMomento(v);
 }
 
 const ehAtivo = (a) => !a.retirado_em && !a.substituido_por;

@@ -55,27 +55,15 @@
       try { await json('/api/v1/onboarding/animacao-vista', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i }) }); }
       catch (e) { console.warn('onboarding: não consegui guardar no servidor que a animação já tocou (' + e.message + '). Ela fica marcada só neste navegador; a próxima abertura tenta de novo.'); }
     }
-    /* Rascunho do assistente: o passo e o que a pessoa digitou (nunca a foto) ficam neste navegador até a criação
-       terminar, para recarregar a página não voltar ao "Bem-vindo". `enviadas` guarda as frases que já foram ao
-       chat do Admin, para um clique repetido ou uma volta ao passo não mandar a mesma frase duas vezes. */
-    const CHAVE_RASCUNHO = 'dgclaw:onboarding-rascunho';
-    function lerRascunho() {
-      try { const r = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO) || 'null'); return r && typeof r === 'object' ? r : {}; }
-      catch (_) { return {}; }
-    }
-    function gravaRascunho(patch) {
-      try { sessionStorage.setItem(CHAVE_RASCUNHO, JSON.stringify({ ...lerRascunho(), ...patch })); }
-      catch (_) { /* sem armazenamento local o assistente funciona, só não retoma depois de recarregar */ }
-    }
-    function limpaRascunho() { try { sessionStorage.removeItem(CHAVE_RASCUNHO); } catch (_) { /* nada a limpar */ } }
-    const envios = new Map();
-    // Manda a frase ao chat uma única vez: se o primeiro envio ainda está pendente, espera por ele; se já foi, não repete.
+    /* Frases que já foram ao chat do Admin nesta página (só na memória; recarregar a página zera, como antes).
+       Cada frase ganha o seu `cliente_id` ANTES do primeiro envio e o mantém nas novas tentativas: se a entrega
+       chegou e a confirmação se perdeu, o servidor reconhece a repetição e não entrega duas vezes. */
+    const envios = new Map(), enviadas = new Set(), idsDeEnvio = new Map();
     function enviarUma(frase) {
       if (envios.has(frase)) return envios.get(frase);
-      if ((lerRascunho().enviadas || []).includes(frase)) return Promise.resolve();
-      const p = Promise.resolve(enviar(frase)).then(() => {
-        gravaRascunho({ enviadas: [...(lerRascunho().enviadas || []), frase] });
-      }).finally(() => envios.delete(frase));
+      if (enviadas.has(frase)) return Promise.resolve();
+      if (!idsDeEnvio.has(frase)) idsDeEnvio.set(frase, 'nas-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10));
+      const p = Promise.resolve(enviar(frase, idsDeEnvio.get(frase))).then(() => { enviadas.add(frase); }).finally(() => envios.delete(frase));
       envios.set(frase, p);
       return p;
     }
@@ -127,7 +115,6 @@
       escondeModal();
       pilula.hidden = true;
       host.innerHTML = ''; tela = ''; finalDe = null; minimizado = false;
-      limpaRascunho();
       pararTique(); exibido = 0; realPct = 0; proxPct = 0; temErro = false; esperaAluno = false; ultimaBarra = '';
       document.body.classList.remove('admin-primeiro-acesso');
     }
@@ -241,14 +228,13 @@
         try {
           // Se o servidor já tem uma criação em andamento ou pronta, abre o acompanhamento em vez de pedir de novo.
           const d = await json('/api/v1/onboarding');
-          if (d.fase !== 'boas-vindas' && d.fase !== 'inativo') { limpaRascunho(); ultimaFase = d.fase; mostrar(d); agendar(); return; }
+          if (d.fase !== 'boas-vindas' && d.fase !== 'inativo') { ultimaFase = d.fase; mostrar(d); agendar(); return; }
           await enviarUma('Quero criar meu primeiro agente');
-          gravaRascunho({ tela: 'boas-vindas' });
           boasVindas();
         } catch (e) { erro(e.message); b.disabled = false; }
       };
     }
-    function boasVindas(pre) {
+    function boasVindas() {
       tela = 'boas-vindas';
       host.innerHTML = cab('Vamos criar seu primeiro agente?') + '<p>Eu sou o Admin. Cuido deste servidor e preparo seus agentes. Como vai se chamar o primeiro?</p><form id="nasNome" novalidate><section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeInput">Nome do agente</label><button type="button" data-ajuda="[data-tour=nas-nome]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeInput" name="nome" maxlength="70" placeholder="Ex.: Sofia" aria-required="true" autocomplete="off"><button class="nas-principal" type="submit" data-pergunta="Quero criar meu primeiro agente">Continuar</button></section></form><p class="nas-erro" role="alert" hidden></p>';
       abreModal();
@@ -256,23 +242,18 @@
       host.querySelector('[data-ajuda]').onclick = () => tutorial('[data-tour="nas-nome"]');
       host.querySelector('.nas-tutorial').onclick = () => tutorial('[data-tour="nas-nome"]');
       const campoNome = host.querySelector('input');
-      if (pre && pre.nome) { campoNome.value = pre.nome; nome = pre.nome; }
-      campoNome.addEventListener('input', () => gravaRascunho({ tela: 'boas-vindas', nome: campoNome.value }));
       host.querySelector('form').onsubmit = async ev => {
         ev.preventDefault(); nome = campoNome.value.trim();
         if (!nome) { erro('Digite o nome do agente para continuar.'); campoNome.focus(); return; }
         const bot = host.querySelector('[type=submit]'); bot.disabled = true;
-        try { await enviarUma('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); gravaRascunho({ tela: 'formulario', nome }); formulario(); }
+        try { await enviarUma('Quero criar meu primeiro agente. O nome será ' + nome + '. Vou preencher a função, o tom e a foto no formulário do painel. Aguarde minha confirmação em Criar meu agente.'); formulario(); }
         catch (e) { erro(e.message); bot.disabled = false; }
       };
     }
     // Só a caixa do modal rola (o chat por trás não é tocado). Chamado quando o formulário abre.
     function topoDoFormulario() { rolo.scrollTop = 0; }
-    function formulario(pre) {
-      preenchendo = true; tela = 'formulario';
-      if (pre && pre.id) id = pre.id;
-      id = id || novoId();
-      if (pre && pre.nome) nome = pre.nome;
+    function formulario() {
+      preenchendo = true; tela = 'formulario'; id = id || novoId();
       host.innerHTML = cab('Dê um jeito só dele') + '<p>Me conte o que você quer delegar. Eu preparo o resto.</p><form id="nasForm" novalidate>'+
         '<section data-tour="nas-nome"><div class="nas-rotulo"><label for="nasNomeCompleto">Nome</label><button type="button" data-ajuda="[data-tour=&quot;nas-nome&quot;]" aria-label="Ajuda sobre o nome">?</button></div><input id="nasNomeCompleto" name="nome" value="'+esc(nome)+'" maxlength="70" aria-required="true"><label for="nasDono">Como você quer ser chamado?</label><input id="nasDono" name="dono" maxlength="70" placeholder="Seu nome (opcional)" autocomplete="given-name"></section>'+
         '<section data-tour="nas-papel"><div class="nas-rotulo"><label for="nasPapel">O que ele vai fazer por você?</label><button type="button" data-ajuda="[data-tour=&quot;nas-papel&quot;]" aria-label="Ajuda sobre função e tom">?</button></div><textarea id="nasPapel" name="papel" rows="3" maxlength="700" placeholder="Ex.: organizar minha agenda e me ajudar a escrever para o Instagram" aria-required="true"></textarea><label for="nasTom" title="O jeito de conversar que será gravado na identidade do agente">Tom da conversa</label><select id="nasTom" name="jeito"><option>Acolhedor e direto</option><option>Descontraído e bem-humorado</option><option>Formal e objetivo</option><option>Paciente e didático</option></select></section>'+
@@ -281,11 +262,6 @@
       abreModal();
       ligarAjuda();
       topoDoFormulario();
-      const form = host.querySelector('form');
-      if (pre) for (const k of ['dono', 'papel', 'jeito']) if (pre[k] != null && form.elements[k]) form.elements[k].value = pre[k];
-      form.addEventListener('input', () => gravaRascunho({ tela: 'formulario', id, nome: form.elements.nome.value, dono: form.elements.dono.value, papel: form.elements.papel.value, jeito: form.elements.jeito.value }));
-      form.addEventListener('change', () => gravaRascunho({ tela: 'formulario', id, nome: form.elements.nome.value, dono: form.elements.dono.value, papel: form.elements.papel.value, jeito: form.elements.jeito.value }));
-      gravaRascunho({ tela: 'formulario', id });
       const nomeFoto = host.querySelector('#nasFotoNome');
       host.querySelector('#nasEscolherFoto').onclick = () => host.querySelector('#nasFoto').click();
       host.querySelector('#nasFoto').onchange = () => {
@@ -334,7 +310,7 @@
           if (foto) { const fd = new FormData(); fd.append('file',foto); fd.append('enviar','0'); fd.append('cliente_id',id+'-foto'); const up = await json('/api/v1/agents/'+encodeURIComponent(agente.id)+'/upload',{method:'POST',body:fd}); fotoId = up.anexo.id; }
           const pedido = { id, dono:f.elements.dono.value.trim() || undefined, nome:f.elements.nome.value.trim(), papel:f.elements.papel.value.trim().replace(/\s+/g,' '), jeito:f.elements.jeito.value, foto:fotoId };
           const d = await json('/api/v1/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pedido)});
-          preenchendo = false; limpaRascunho(); mostrar(d);
+          preenchendo = false; mostrar(d);
         } catch(e) { erro(e.message); bot.disabled = false; bot.textContent = 'Tentar enviar novamente'; }
       };
     }
@@ -402,15 +378,7 @@
         encerraModal(); return;
       }
       if (d.fase === 'inativo') { encerraModal(); return; }
-      if (d.fase === 'boas-vindas') {
-        if (!tela) {
-          // Recarregou no meio do assistente: volta ao passo em que estava, com os campos preenchidos.
-          const r = lerRascunho();
-          if (r.tela === 'formulario') formulario(r); else if (r.tela === 'boas-vindas') boasVindas(r); else inicio();
-        }
-        return;
-      }
-      limpaRascunho(); // o servidor já tem a criação: o rascunho não vale mais
+      if (d.fase === 'boas-vindas') { if (!tela) inicio(); return; }
       const comErro = !!(d.progresso && d.progresso.erro);
       if (d.fase === 'pronto' && d.conversa) {
         if (animando === d.id) return;

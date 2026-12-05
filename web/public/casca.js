@@ -98,14 +98,6 @@
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
-
-  /* Sair apaga os rascunhos da aba (sessionStorage com prefixo dgclaw:), em qualquer tela que tenha o botão Sair. */
-  if (document.addEventListener) document.addEventListener('submit', ev => {
-    const f = ev.target;
-    if (!f || f.getAttribute('action') !== '/sair') return;
-    try { Object.keys(sessionStorage).forEach(k => { if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k); }); }
-    catch (e) { console.warn('casca: não consegui limpar os rascunhos da aba ao sair:', e.message); }
-  });
   const est = { pagina: '', titulo: '', aoTutorial: null, pronto: false, extras: null, agente: null, lista: [] };
 
   const abreMenu = sim => {

@@ -922,10 +922,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       }
       const r = await entregar(agente, g.marca, { cru: false });
       if (r.status >= 300) {
-        // O token já está guardado: a resposta nunca devolve só o erro, senão a tela ficaria com o texto cru.
+        // O token já está guardado, mas o aviso não chegou ao agente: devolve o status de erro da entrega (assim o
+        // servidor não conta como resposta do dono) e o corpo diz que o token está salvo, sem nunca devolver o texto cru.
         log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${(r.corpo && r.corpo.codigo) || 'sem código'}).`);
-        return { status: 200, corpo: { ok: true, agente: agente.slug, token_guardado: true, mascarado: g.mascarado, marca: g.marca, aviso_entregue: false,
-          aviso: `O token foi guardado. Não consegui avisar ${agente.nome} agora; o aviso chega quando você conectar a conta da IA.` } };
+        return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
+          erro: `O token do Telegram foi guardado. Não consegui avisar ${agente.nome} agora. Depois de conectar a conta da IA, escreva para ${agente.nome}: "o token do Telegram já está salvo".` }) };
       }
       log('info', `Token do Telegram de ${agente.slug} guardado no .env do agente (${g.mascarado}).`);
       return { status: 200, corpo: Object.assign({}, r.corpo, { token_guardado: true, mascarado: g.mascarado, marca: g.marca }) };

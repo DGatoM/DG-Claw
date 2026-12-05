@@ -250,7 +250,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
     })
     .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'));
 })();
-if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
+if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: (texto, cid) => new Promise((resolve, reject) => { enviarTexto(texto, null, { cid, aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
 let novasAbaixo = 0, setaVisivel = false;   // a seta pro fim e o contador dela
 /* mp3 de 0,08s em silêncio: é o que destrava o áudio no iOS dentro do gesto. */
@@ -509,7 +509,7 @@ const lc = { aberto: false, manual: false, iniciado: false, demo: false, dispens
 const LOGIN_API = API + '/login';
 
 function lcVisao() {
-  const puro = window.DGConectarPuro;
+  const puro = window.DGConectar;
   return LC.visao(lc.dados, { iniciado: lc.iniciado, agente: AGENTE.nome,
                               traduzFalha: puro && typeof puro.traduzFalha === 'function' ? puro.traduzFalha : null });
 }
@@ -730,7 +730,7 @@ async function lcEnviaCodigo() {
     lc.enviouEm = Date.now();
   } catch (e) {
     // o motivo vem do servidor (traduzido para gente); sem motivo, a frase padrão
-    const puro = window.DGConectarPuro;
+    const puro = window.DGConectar;
     const t = puro && typeof puro.traduzErro === 'function' ? puro.traduzErro(e.status, e.message, 'codigo', AGENTE.nome, COLAB) : null;
     lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
   } finally { lc.ocupado = false; lcDesenha(); }
@@ -798,7 +798,7 @@ function lcSincroniza() {
   const expirado = !!est && est.alerta === 'login_expirado';
   const semLogin = !!est && (est.alerta === 'sem_login' || expirado);
   if (!semLogin) lc.dispensado = false;
-  if (est) slSincroniza(semLogin);
+  if (est) slSincroniza(semLogin, !semLogin && est.estado !== 'sem_sinal');
   if (expirado) lc.expirado = true;
   if (semLogin && !lc.aberto && !lc.dispensado) lcAbre(false);
   else if (!semLogin && lc.aberto && !lc.manual && !lc.iniciado) lcFecha(false);
@@ -1700,6 +1700,10 @@ function metaPendente(p) {
     }
     return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
+  if (p.estado === 'falhou' && p.tokenGuardado) {   // o token está salvo: não há o que reenviar
+    return `<span class="meta"><span style="color:#c0392b;font-weight:600">token guardado, agente não avisado</span> ` +
+           `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
+  }
   if (p.estado === 'falhou' && p.recusado) {   // comando recusado: reenviar daria o mesmo erro
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
            `${esc(p.erro || 'motivo desconhecido')} ` +
@@ -2585,8 +2589,7 @@ function limpaPendentes() {
        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
     if (!achou) return true;
     consumidas.add(achou.id);
-    slApaga(p);
-    soltaPrevias(p);
+      soltaPrevias(p);
     return false;
   });
 }
@@ -2770,7 +2773,6 @@ $('formSair').addEventListener('submit', async ev => {
   ev.preventDefault();
   try {
     for (const k of Object.keys(localStorage)) if (k.indexOf('dgclaw:') === 0) localStorage.removeItem(k);
-    for (const k of Object.keys(sessionStorage)) if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k);
   } catch (e) { console.warn('não consegui limpar o aparelho ao sair:', e.message); }
   if (cacheMidias) await cacheMidias.limpar();
   ev.target.submit();
@@ -4194,36 +4196,6 @@ function comecaTentativa(p) {
   return p.tentativa;
 }
 
-/* Mensagens que não saíram por falta de login: o texto (só o texto) fica no aparelho, por agente, para sobreviver
-   a recarregar a página (o login obriga a sair e voltar). Sai de lá quando é enviada ou descartada. Fica só na aba
-   (sessionStorage) e com o usuário na chave; sair do painel apaga tudo com prefixo dgclaw:. Nunca guarda token do Telegram. */
-const SL_CHAVE = 'dgclaw:sem-login:' + (typeof caps.conta === 'string' && caps.conta ? caps.conta + ':' : '') + AGENTE.id;
-const SL_PARECE_TOKEN = /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/;
-const SL_MAX_ITENS = 5, SL_MAX_TEXTO = 8000;
-function slLe() {
-  try {
-    const l = JSON.parse(sessionStorage.getItem(SL_CHAVE) || '[]');
-    return Array.isArray(l) ? l.filter(x => x && typeof x.texto === 'string' && typeof x.cid === 'string' && x.texto) : [];
-  } catch (e) { console.warn('mensagens sem login: não consegui ler o que ficou guardado (' + e.message + ').'); return []; }
-}
-function slGrava(lista) {
-  try {
-    if (lista.length) sessionStorage.setItem(SL_CHAVE, JSON.stringify(lista));
-    else sessionStorage.removeItem(SL_CHAVE);
-  } catch (e) { console.warn('mensagens sem login: não consegui guardar o texto no aparelho (' + e.message + ').'); }
-}
-function slGuarda(p) {
-  if (p.anexos || !p.texto || p.texto.length > SL_MAX_TEXTO || SL_PARECE_TOKEN.test(p.texto.trim())) return;   // anexos, textos enormes e tokens não se guardam
-  const lista = slLe().filter(x => x.cid !== p.cid);
-  lista.push({ cid: p.cid, texto: p.texto });
-  slGrava(lista.slice(-SL_MAX_ITENS));
-}
-function slApaga(p) {
-  if (!p || !p.cid) return;
-  const lista = slLe();
-  if (lista.some(x => x.cid === p.cid)) slGrava(lista.filter(x => x.cid !== p.cid));
-}
-
 /* Abre o login deste agente: o pop-up quando o login expirou, o cartão do fim da conversa nos outros casos. */
 function conectarAgora() {
   const est = leEstAtual();
@@ -4263,7 +4235,6 @@ function marcaSemLogin(p, e) {
   p.loginOk = false;
   p.viuSemLogin = !!est && (est.alerta === 'sem_login' || est.alerta === 'login_expirado');
   p.erro = e.message;
-  slGuarda(p);
   render();
   mostraErroLogin(e.message, e.dados && e.dados.detalhe);
   setEstado('sem conta conectada', true);
@@ -4277,27 +4248,17 @@ function slLoginPronto() {
   for (const p of pendentes) if (p.semLogin && p.estado === 'falhou' && !p.loginOk) { p.loginOk = true; mudou = true; }
   if (mudou) { mostraErro(''); render(); }
 }
-/* Chamado a cada foto de atividade. `semLogin`: a foto diz que falta conta ou que ela expirou. */
-function slSincroniza(semLogin) {
+/* Chamado a cada foto de atividade. `semLogin`: a foto diz que falta conta ou que ela expirou. `conectado`: a foto
+   confirma que o agente responde (estado conhecido e sem alerta de login); sem sinal não conta como conectado. */
+function slSincroniza(semLogin, conectado) {
   let mudou = false;
   for (const p of pendentes) {
     if (!p.semLogin || p.estado !== 'falhou' || p.loginOk) continue;
     if (semLogin) p.viuSemLogin = true;
-    else if (p.viuSemLogin || p.restaurado) { p.loginOk = true; mudou = true; }
+    else if (p.viuSemLogin && conectado) { p.loginOk = true; mudou = true; }
   }
   if (mudou) { mostraErro(''); render(); }
 }
-/* Ao abrir a página: o que ficou guardado volta como balão "não foi enviada". */
-function slRestaura() {
-  for (const x of slLe()) {
-    if (pendentes.some(p => p.cid === x.cid)) continue;
-    const p = novoPendente(x.texto);
-    p.cid = x.cid; p.estado = 'falhou'; p.semLogin = true; p.restaurado = true; p.loginOk = false;
-    p.erro = 'A conta ainda não estava conectada.';
-    pendentes.push(p);
-  }
-}
-slRestaura();
 
 function marcaFalhou(p, motivo, prefixo) {
   p.estado = 'falhou';
@@ -4330,7 +4291,6 @@ function entregue(p, d) {
   }
   p.estado = 'enviada';
   p.erro = null;
-  slApaga(p);
   p.ep = d.ep_enviado;
   limpaPendentes();
   render();
@@ -4346,6 +4306,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
   mostraErro('');
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
+  if (opts && opts.cid) pend.cid = opts.cid;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
   pendentes.push(pend);
   await mandaTexto(pend);
@@ -4375,6 +4336,19 @@ async function mandaTexto(pend, semEsperar) {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
+    if (e.dados && e.dados.token_guardado && e.dados.mascarado) {   // token guardado, aviso ao agente falhou: só a máscara fica
+      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
+        pend.texto = e.dados.mascarado;   // o texto cru não fica no balão, no campo nem para reenviar
+        pend.casa = e.dados.marca || null;
+        pend.anexos = null;
+        pend.tokenGuardado = true;
+        pend.recusado = true;
+        marcaFalhou(pend, e.message, '');
+        mostraErro(e.message);
+      }
+      avisaEntrega(pend, false, e.message);
+      return false;
+    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -4419,12 +4393,6 @@ async function mandaTexto(pend, semEsperar) {
     pend.casa = d.marca || null;   // o que vai aparecer na thread, para o balão otimista sumir
     pend.anexos = null;
   }
-  if (d && d.aviso_entregue === false) {   // token guardado, mas o aviso ao agente não seguiu: só a máscara fica, sem esperar resposta
-    entregue(pend, d);
-    avisaEntrega(pend, true);
-    mostraErro(d.aviso || 'O token foi guardado, mas não consegui avisar o agente agora.');
-    return true;
-  }
   if (d && d.msg) pend.msgId = d.msg;
   if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
   const ficou = entregue(pend, d);
@@ -4461,7 +4429,6 @@ function soltaPrevias(p) {
 }
 
 function descartar(p) {
-  slApaga(p);
   pendentes = pendentes.filter(x => x !== p);
   soltaPrevias(p);
   mostraErro('');
@@ -5527,9 +5494,7 @@ function passoAcervo() {
 $('acervoAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAcervo()] });
 document.addEventListener('click', async e => {
   const a = e.target.closest('a[href="/sair"]'); if (!a) return;
-  e.preventDefault();
-  try { for (const k of Object.keys(sessionStorage)) if (k.indexOf('dgclaw:') === 0) sessionStorage.removeItem(k); } catch (_) { /* sem armazenamento */ }
-  if (cacheMidias) await cacheMidias.limpar(); location.href = a.href;
+  e.preventDefault(); if (cacheMidias) await cacheMidias.limpar(); location.href = a.href;
 });
 
 /* ── Partida ──────────────────────────────────────────────────────────────── */

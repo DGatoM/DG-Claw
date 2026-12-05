@@ -83,17 +83,16 @@ test('a chegada do agente reabre o modal mesmo se a pessoa o minimizou (criaçã
   assert.match(lê('onboarding.js'), /if \(pronto\) minimizado = false;\n\s*abreModal\(\);/);
 });
 
-test('retomar a criação: rascunho no navegador, sem a foto, e envio sem repetir a frase', () => {
+test('assistente de criação: nada digitado vai para o armazenamento do navegador e o envio não se repete', () => {
   const js = lê('onboarding.js');
-  assert.match(js, /dgclaw:onboarding-rascunho/);
+  assert.doesNotMatch(js, /onboarding-rascunho|gravaRascunho|lerRascunho/);
+  assert.doesNotMatch(js, /sessionStorage\.setItem\('dgclaw:/);
   assert.match(js, /function enviarUma/);
   assert.doesNotMatch(js, /await enviar\('Quero criar/);           // todo envio passa por enviarUma
   assert.match(js, /if \(d\.fase !== 'boas-vindas' && d\.fase !== 'inativo'\)/); // criação já existente: abre o acompanhamento
-  assert.match(js, /formulario\(r\)/);
-  // o rascunho guarda os campos de texto; a foto nunca vai para o armazenamento
-  const grava = js.match(/function gravaRascunho[\s\S]*?\n    }\n/)[0];
-  assert.doesNotMatch(grava, /foto/);
-  assert.doesNotMatch(js.match(/form\.addEventListener\('input'[^\n]*/)[0], /foto/);
+  // o cliente_id da etapa nasce antes do primeiro envio e é reaproveitado nas tentativas
+  assert.match(js, /idsDeEnvio\.has\(frase\)/);
+  assert.match(js, /enviar\(frase, idsDeEnvio\.get\(frase\)\)/);
 });
 
 test('formulário do agente: novalidate, mensagens do produto, botão de foto e texto sem a "mesma assinatura"', () => {

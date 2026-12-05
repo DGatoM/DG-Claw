@@ -722,6 +722,14 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
+def _motor_codex(caminho, provider):
+    """True quando ha sinal de que o agente roda no Codex: o diario e um rollout do Codex
+    (rollout-*.jsonl) ou o card declara o provedor codex. Sem sinal, vale o padrao (Claude)."""
+    if caminho and Path(str(caminho)).name.startswith("rollout-"):
+        return True
+    return str(provider or "").strip().lower() in ("codex", "codex-cli")
+
+
 def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None, checar_login=None):
     """O diagnostico da sessao viva do agente (ou do transcript dado). Devolve
     (publico, interno). Nunca levanta: falha de leitura vira 'indeterminado' COM o
@@ -738,7 +746,11 @@ def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None,
 
     # O login, conferido sem gastar turno. So rebaixa um diagnostico que nao tinha
     # problema mais grave: "sem login" nao apaga uma recusa nem um limite.
-    if checar_login and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
+    # `claude auth status` so diz algo sobre o login do CLAUDE: com o motor Codex a conta e outra, e esse
+    # comando deslogado nao prova nada sobre ela. Nao ha sondagem de login do Codex aqui; ficamos com o
+    # diagnostico de antes (sessao caida etc.).
+    if checar_login and interno.get("motor") != "codex" \
+            and publico["tipo"] in ("ok", "sem_resposta", "desconhecido", "sessao_caida") \
             and publico["estado"] != "indeterminado":
         cfg = (interno.get("cardConfigDir") or config_dir)
         login = estado_do_login(cfg)
@@ -764,6 +776,7 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                 env_extra = ((card.get("config") or {}).get("envExtra") or {})
                 if env_extra.get("CLAUDE_CONFIG_DIR"):
                     interno["cardConfigDir"] = env_extra["CLAUDE_CONFIG_DIR"]
+                interno["cardProvider"] = (card.get("config") or {}).get("provider")
             if card is None:
                 return _indeterminado(
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",
@@ -778,6 +791,8 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
 
     caminho = jsonl or inject.live_transcript(slug)
     interno["transcript"] = caminho
+    if _motor_codex(caminho, interno.get("cardProvider")):
+        interno["motor"] = "codex"
     if not caminho:
         if vivo is False:
             erro = interno.get("cardErro") or ""

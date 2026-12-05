@@ -145,35 +145,36 @@ function previa(texto, teto) {
   return { texto: t.slice(0, corte > teto * 0.5 ? corte : teto).trimEnd(), cortado: true };
 }
 
-/** Tira os comentários HTML numa varredura só (linear). */
+/** O texto sem os comentários HTML, só para decidir se há conteúdo (numa varredura só, linear). Comentário
+    sem fechamento não conta como comentário: `<!--` e o resto ficam como texto normal. */
 const semComentarios = (t) => {
   let saida = '', i = 0;
   for (;;) {
     const a = t.indexOf('<!--', i);
-    if (a < 0) { saida += t.slice(i); break; }
-    saida += t.slice(i, a);
+    if (a < 0) break;
     const f = t.indexOf('-->', a + 4);
-    if (f < 0) break;   // sem fechamento: corta até o fim
+    if (f < 0) break;
+    saida += t.slice(i, a);
     i = f + 3;
   }
-  return saida;
+  return saida + t.slice(i);
 };
 
 /**
- * O markdown como a pessoa deve ler: sem NENHUM comentário HTML (são recados para máquina, ex.: o
- * modelo da memória) e, se só sobrarem títulos, separadores, campos sem valor e "(nada ainda)",
- * a frase "Nada anotado ainda.". Só para a visualização: o arquivo no disco não muda.
+ * O markdown como a pessoa deve ler. Os comentários HTML NÃO são escondidos (o agente os lê, então a pessoa
+ * também vê; a tela os mostra como texto discreto). Se, fora dos comentários, só sobrarem títulos, separadores,
+ * campos sem valor e "(nada ainda)", a frase "Nada anotado ainda.". Só para a visualização: o arquivo não muda.
  */
 function paraLeitura(texto) {
-  const limpo = semComentarios(String(texto || ''));
-  const sobra = limpo.split('\n').map((l) => l.trim()).filter((l) => l
+  const original = String(texto || '');
+  const sobra = semComentarios(original).split('\n').map((l) => l.trim()).filter((l) => l
     && !/^#{1,6}\s/.test(l)
     && !/^[-*_]{3,}$/.test(l)
     && !/^\*\*[^*]*:\*\*$/.test(l)
     && !/^\*\*[^\p{L}\p{N}*]*\*\*$/u.test(l)   // negrito sem letra nem número: resto do modelo
     && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
     && !/^\*[^*].*gerada por DG Claw.*\*$/i.test(l));
-  return sobra.length ? limpo.trim() : 'Nada anotado ainda.';
+  return sobra.length ? original.trim() : 'Nada anotado ainda.';
 }
 
 function buildMemoria(config) {
@@ -329,8 +330,8 @@ function buildMemoria(config) {
       const p = jsonComoMarkdown(lido.conteudo, 900);
       return { ...base, previa: p.texto, cortado: p.cortado };
     }
-    // Tira os comentários HTML que o instalador deixa nos arquivos ("<!-- CREATOR.md: gerado por
-    // DG Claw ... -->", as instruções do modelo da memória): são recados para máquina.
+    // Os comentários HTML ficam no texto (a tela os mostra como texto discreto); só o modelo vazio vira
+    // "Nada anotado ainda.".
     const limpo = paraLeitura(lido.conteudo);
     const p = previa(limpo, extra.teto || 1100);
     return { ...base, previa: p.texto, cortado: p.cortado };

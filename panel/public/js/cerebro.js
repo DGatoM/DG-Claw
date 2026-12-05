@@ -22,6 +22,8 @@
   // Texto livre (12/10/2026): marcas viram negrito/código/link pelo renderizador único; sem ele, escape.
   const rl = (t) => (window.DGMarkdown && window.DGMarkdown.ricoLinha ? window.DGMarkdown.ricoLinha(t) : esc(t));
   const md = (t) => (window.DGMarkdown ? window.DGMarkdown.md(t) : esc(t));
+  // com os comentários HTML do arquivo visíveis como texto discreto (o leitor sabe separá-los)
+  const mdc = (t) => (window.DGLeitor && window.DGLeitor.mdComentarios ? window.DGLeitor.mdComentarios(t) : md(t));
   const haQuanto = (iso) => (window.DGLeitor ? window.DGLeitor.haQuanto(iso) : '');
 
   function bytes(n) {
@@ -41,14 +43,14 @@
       corpo = c.destaques.map((d) => `<div class="cb-secao">
           <div class="cb-secao-titulo">${esc(d.titulo)}</div>
           ${d.vazia ? '<div class="cb-secao-vazia">nada anotado aqui ainda</div>'
-            : `<div class="md-leitura compacto">${md(d.markdown)}</div>${d.cortado ? '<div class="cb-mais">continua no arquivo</div>' : ''}`}
+            : `<div class="md-leitura compacto">${mdc(d.markdown)}</div>${d.cortado ? '<div class="cb-mais">continua no arquivo</div>' : ''}`}
         </div>`).join('');
       if ((c.faltamSecoesNovas || []).length) {
         corpo += `<div class="cb-nota" title="Estas seções estão chegando com uma atualização do plugin. Quando ele começar a escrevê-las, elas aparecem aqui sozinhas.">
           Ainda não existe nesta memória: ${esc(c.faltamSecoesNovas.join(', '))}.</div>`;
       }
     } else {
-      corpo = `<div class="md-leitura compacto">${md(c.previa || '')}</div>${c.cortado ? '<div class="cb-mais">continua no arquivo</div>' : ''}`;
+      corpo = `<div class="md-leitura compacto">${mdc(c.previa || '')}</div>${c.cortado ? '<div class="cb-mais">continua no arquivo</div>' : ''}`;
     }
     const grande = Array.isArray(c.destaques) ? ' grande' : '';
     return `<article class="cb-cartao${grande}" data-i="${i}" tabindex="0" role="button"

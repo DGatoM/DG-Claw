@@ -334,6 +334,31 @@ class TestDiagnostico(unittest.TestCase):
         self.assertTrue(pub["frase"].startswith("Ainda não conectado à conta da IA"))
         self.assertNotIn("Anthropic", pub["frase"] + pub["comoResolver"])
 
+    def test_agente_codex_nao_vira_ainda_nao_conectado_pelo_login_do_claude(self):
+        # Codex com a sessao caida e o Claude deslogado: o `claude auth status` nao vale para ele.
+        d = tempfile.mkdtemp(prefix="saude-bin-")
+        self.addCleanup(shutil.rmtree, d, True)
+        fake = Path(d, "claude")
+        fake.write_text("#!/bin/sh\necho '{\"loggedIn\": false, \"authMethod\": \"none\"}'\n")
+        fake.chmod(0o755)
+        pasta = Path(d, "sessions", "2026", "12", "05")
+        pasta.mkdir(parents=True)
+        rollout = pasta / "rollout-2026-12-05T10-00-00-0123abcd-0123.jsonl"
+        rollout.write_text("\n".join(json.dumps(r) for r in [dono(0), resposta(1)]) + "\n")
+        velho = dict(os.environ)
+        try:
+            os.environ["DGCLAW_CLAUDE_BIN"] = str(fake)
+            os.environ["DGCLAW_WORKSPACE"] = d
+            pub, interno = ss.diagnosticar("teste", str(rollout), agora=T0 + timedelta(minutes=5),
+                                           vivo=False, checar_login=True)
+        finally:
+            os.environ.clear()
+            os.environ.update(velho)
+        self.assertFalse(pub.get("semLogin"))
+        self.assertNotEqual(pub.get("frase", "")[:20], "Ainda não conectado ")
+        self.assertEqual(interno.get("motor"), "codex")
+        self.assertNotIn("login", interno, "o login do Claude nem foi sondado")
+
     def test_login_vencido_usa_texto_neutro(self):
         regs = [dono(0), resposta(1), dono(5), erro_api(5, "Login expired · Please run /login",
                                                        error="authentication_failed")]

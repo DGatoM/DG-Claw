@@ -403,6 +403,31 @@ test('persistência: um módulo novo lê o quadro gravado e continua os ids', as
   } finally { w.fechar(); }
 });
 
+test('leMomento valida a entrada inteira e preserva os milissegundos', async () => {
+  const w = await montar({ tz: 'America/Sao_Paulo' });
+  try {
+    for (const ruim of ['2026-13-01', '2026-00-10', '2026-02-30', '2026-04-31', '2026-10-17T24:00:00', '2026-10-17T09:60', '2026-10-17T09:00:60',
+      '2026-10-17T09:00:00-25:00', '2026-10-17 e lixo', '2026-10-17T09:00:00.', 'x2026-10-17', '2026-10-17T09']) {
+      assert.equal(leMomento(ruim), null, ruim);
+    }
+    assert.equal(leMomento('2028-02-29'), Date.parse('2028-02-29T00:00:00-03:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00.750'), Date.parse('2026-10-17T09:00:00.750-03:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00.75Z'), Date.parse('2026-10-17T09:00:00.750Z'));
+    assert.equal(leMomento('2026-10-17T09:00:00+02:00'), Date.parse('2026-10-17T09:00:00+02:00'));
+    assert.equal(leMomento('2026-10-17T09:00:00 02:00'), Date.parse('2026-10-17T09:00:00+02:00'));
+  } finally { w.fechar && await w.fechar(); }
+});
+
+test('GET com desde inválido responde 400 em português, dizendo o que veio e o formato', async () => {
+  const w = await montar();
+  try {
+    const r = await w.pedir('dono', 'GET', '/api/v1/avisos?desde=2026-13-01');
+    assert.equal(r.status, 400);
+    assert.match(r.json.erro, /desde: use uma data AAAA-MM-DD/);
+    assert.match(r.json.erro, /2026-13-01/);
+  } finally { w.fechar && await w.fechar(); }
+});
+
 test('horário dos avisos no fuso do painel: America/Sao_Paulo e UTC', async () => {
   try {
     const w1 = await montar({ tz: 'America/Sao_Paulo' });

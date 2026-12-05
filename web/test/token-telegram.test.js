@@ -119,7 +119,7 @@ test('token sozinho: gravado com o dono da casa, runner só recebe a frase masca
   assert.ok(!cap.saida.join('\n').includes(TOKEN));
 });
 
-test('token guardado e entrega sem login (409 SEM_LOGIN): 200 com a máscara, sem o token no corpo e sem erro', async () => {
+test('token guardado e entrega sem login (409 SEM_LOGIN): devolve o erro da entrega, com a máscara e sem o token no corpo', async () => {
   const cap = capturaConsole();
   const s = await subir();
   let r;
@@ -127,12 +127,12 @@ test('token guardado e entrega sem login (409 SEM_LOGIN): 200 com a máscara, se
     s.rAna.opcoes.falhaInput = { status: 409, corpo: { success: false, error: 'Sem login: arquivo de credencial ausente.', code: 'SEM_LOGIN' } };
     r = await s.cli.post('/api/v1/agents/ana/send', { json: { text: TOKEN, cliente_id: 'cid-token-0002' } });
   } finally { await s.fechar(); cap.volta(); }
-  assert.equal(r.status, 200);
-  assert.equal(r.json.ok, true);
+  assert.equal(r.status, 409, 'status de erro: o servidor não conta como resposta do dono nem fecha pedidos entregues');
+  assert.equal(r.json.ok, false);
   assert.equal(r.json.token_guardado, true);
-  assert.equal(r.json.aviso_entregue, false);
   assert.equal(r.json.mascarado, `123456789:••••••${FINAL}`);
-  assert.equal(r.json.aviso, 'O token foi guardado. Não consegui avisar Ana agora; o aviso chega quando você conectar a conta da IA.');
+  assert.ok(r.json.marca.includes(FINAL));
+  assert.equal(r.json.erro, 'O token do Telegram foi guardado. Não consegui avisar Ana agora. Depois de conectar a conta da IA, escreva para Ana: "o token do Telegram já está salvo".');
   assert.ok(!r.texto.includes(TOKEN) && !r.texto.includes(TOKEN.split(':')[1]), 'o corpo nunca traz o token');
   assert.equal(s.g.chamadas.length, 1);
   assert.ok(!s.cap.texto().includes(TOKEN.split(':')[1]) && !cap.saida.join('\n').includes(TOKEN.split(':')[1]), 'o log nunca traz o token');
