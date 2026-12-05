@@ -35,6 +35,25 @@ for t in agente admin; do
     afirma "$t.md explica a marca [áudio transcrito]" grep -qF '[áudio transcrito]' "$AMB/$t.md"
 done
 
+echo "ambiente: log de erros e escada de resolucao"
+for t in agente admin; do
+    afirma "$t.md cita o ERROS.md" grep -qF 'ERROS.md' "$AMB/$t.md"
+    afirma "$t.md fala de segunda opinião" grep -qF 'segunda opinião' "$AMB/$t.md"
+done
+afirma "agente.md ensina o agente a criar o proprio ERROS.md" grep -qF 'crie você mesmo, com o título `# Log de erros`' "$AMB/agente.md"
+afirma "agente.md nao grava log em repositorio de terceiros" grep -qF 'Num repositório de terceiros, não grave nele' "$AMB/agente.md"
+nega "admin.md nao abre card para segunda opiniao" grep -qF 'dgclaw-card abrir --provedor' <(sed -n '/^### Quando algo dá erro/,/^### Onde ler mais/p' "$AMB/admin.md")
+afirma "agente.md abre a segunda opiniao no mesmo motor" grep -qF 'Nunca abra no outro motor para isso' "$AMB/agente.md"
+afirma "agente.md confere link simbolico antes de gravar docs/ERROS.md" grep -qF '[ ! -L docs ] && [ ! -L docs/ERROS.md ]' "$AMB/agente.md"
+afirma "agente.md manda o card so opinar" grep -qF 'o card só opina, não altera arquivo' "$AMB/agente.md"
+afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o `ERROS.md` de projetos' "$AMB/admin.md"
+for t in agente admin; do
+    afirma "$t.md manda limpar segredo antes de usar a mensagem" grep -qF 'endereço com assinatura' "$AMB/$t.md"
+done
+afirma "admin.md confere que o log e arquivo comum antes de usar" grep -qF '[ ! -L /opt/dgclaw/admin/ERROS.md ]' "$AMB/admin.md"
+afirma "admin.md nao manda o Admin pesquisar em forum" grep -qF 'Você não pesquisa em fórum nem em issue' "$AMB/admin.md"
+nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
+
 echo "ambiente: convite de colaborador pelo comando"
 afirma "admin.md manda usar dgclaw colaborador criar" grep -qF 'dgclaw colaborador criar' "$AMB/admin.md"
 afirma "a skill criar-agente oferece o acesso na entrega" grep -qF 'dgclaw colaborador criar' "$REPO/skills/criar-agente/SKILL.md"

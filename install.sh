@@ -1188,6 +1188,42 @@ instalar_registro_personalizacoes() {
     fi
 }
 
+# instalar_log_erros_admin: cria o $DG_ADMIN/ERROS.md (o log de erros do Admin) so se ele ainda nao
+# existe. O modelo vai para um temporario na mesma pasta, ja com o modo certo, e e publicado com `ln`,
+# que falha se o destino ja existe: se o Admin gravar a primeira entrada entre a checagem e a publicacao,
+# a entrada dele fica e o modelo e descartado. Nunca substitui o que ja esta la.
+instalar_log_erros_admin() {
+    local alvo="$DG_ADMIN/ERROS.md" tmp
+    if ! fonte_tem templates/ERROS.md.tmpl; then
+        aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
+        return 0
+    fi
+    if [ -L "$alvo" ]; then
+        aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
+        return 0
+    fi
+    if [ -e "$alvo" ]; then
+        [ -f "$alvo" ] || aviso "$alvo existe mas nao e um arquivo comum, e o Admin nao vai usa-lo como log de erros. Nao mexi nele; se ele nao e seu, apague e rode o instalador de novo."
+        return 0
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
+        return 0
+    fi
+    tmp="$(mktemp "$DG_ADMIN/.ERROS.md.XXXXXX")" \
+        || falha "nao consegui criar um temporario em $DG_ADMIN para o log de erros do Admin." "confira o espaco em disco e as permissoes de $DG_ADMIN; depois rode o instalador de novo."
+    if ! { cat "$SCRIPT_DIR/templates/ERROS.md.tmpl" >"$tmp" && chmod 644 "$tmp"; }; then
+        rm -f "$tmp"
+        falha "nao consegui preparar o log de erros do Admin em $tmp." "confira o espaco em disco em $DG_ADMIN; depois rode o instalador de novo."
+    fi
+    # ln -T falha se o destino ja existe (o Admin gravou antes): a entrada dele fica e o modelo e descartado.
+    ln -T "$tmp" "$alvo" 2>/dev/null || true
+    rm -f "$tmp"
+    if [ -L "$alvo" ] || [ ! -f "$alvo" ]; then
+        aviso "nao consegui criar o log de erros do Admin em $alvo. O Admin funciona sem ele; rode o instalador de novo para tentar outra vez."
+    fi
+}
+
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
@@ -1682,6 +1718,7 @@ configurar_admin() {
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
+    instalar_log_erros_admin
     local skill
     for skill in criar-agente trocar-dominio; do
         if fonte_tem "skills/$skill"; then

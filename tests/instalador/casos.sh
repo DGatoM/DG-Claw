@@ -107,6 +107,57 @@ caso_admin_claude_pula_o_aviso_do_bypass() {
     limpar_cenario
 }
 
+caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    afirma "ERROS.md do Admin nasce com o cabecalho" grep -q '^# Log de erros' "$erros"
+    printf 'linha alheia do Admin\n' >>"$erros"
+    afirma "segunda execucao do instalador" instalacao_basica
+    afirma "a linha alheia do ERROS.md sobreviveu" grep -qx 'linha alheia do Admin' "$erros"
+    limpar_cenario
+}
+
+caso_admin_erros_md_link_e_preservado_com_aviso() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"
+    ln -s "$RAIZ/projeto-alheio/docs/ERROS.md" "$erros"
+    afirma "reinstala com o link no lugar" instalacao_basica
+    afirma "o link continua la, intocado" test -L "$erros"
+    nega "o destino do link nao foi criado" test -e "$RAIZ/projeto-alheio/docs/ERROS.md"
+    afirma "o instalador avisa do link" tem "$SAIDA" "e um link simbolico"
+    limpar_cenario
+}
+
+caso_admin_erros_md_pasta_no_lugar_e_avisada() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"; mkdir "$erros"
+    afirma "reinstala com uma pasta no lugar" instalacao_basica
+    afirma "a pasta continua la" test -d "$erros"
+    afirma "o instalador avisa que nao e arquivo comum" tem "$SAIDA" "nao e um arquivo comum"
+    limpar_cenario
+}
+
+caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    EXTRA_ENV=("DGCLAW_STUB_LN_CORRIDA=$erros")
+    afirma "instala com o Admin gravando no meio" instalacao_basica
+    EXTRA_ENV=()
+    afirma "a entrada do Admin ficou" grep -qx 'entrada do Admin na corrida' "$erros"
+    nega "o modelo nao substituiu a entrada" grep -q '^# Log de erros' "$erros"
+    nega "nenhum temporario sobrou" compgen -G "$RAIZ/opt/dgclaw/admin/.ERROS.md.*"
+    limpar_cenario
+}
+
 caso_admin_settings_existente_e_mesclado_sem_perder_nada() {
     novo_cenario
     local st="$RAIZ/root/.claude/settings.json"
