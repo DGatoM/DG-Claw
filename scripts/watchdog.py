@@ -31,9 +31,17 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
                             DGCLAW_WATCHDOG_SEGURO_COOLDOWN_MIN (60), e dentro do mesmo cap
                             anti-storm dos restarts. NUNCA restart de systemd aqui: no runner
                             ele sobe `claude --resume` e o veneno volta junto.
-       login             -> so avisa o dono, 1 vez por incidente. Reiniciar nao resolve.
-       limite/sobrecarga/erro_api -> nao reinicia (reiniciar zera o cache e piora); avisa 1
-                            vez se passar de 30 min.
+       login / assinatura / limite / sobrecarga / erro_api -> o "ERRO DO SISTEMA": o Claude
+                            devolveu uma resposta de sistema em vez de responder. NUNCA reinicia
+                            (reiniciar nao resolve e zera o cache). Avisa o dono NA PRIMEIRA
+                            rodada que ve o incidente (antes esperava 30 min), 1 vez por incidente
+                            (chave tipo:sessionId:desde), com o texto literal do Claude e o que
+                            fazer. Resfriamento: se o MESMO tipo foi avisado ha menos de
+                            DGCLAW_ERRO_SISTEMA_RESFRIA_MIN (15) min, o incidente novo e marcado
+                            como avisado sem mandar mensagem (a pessoa insiste e o erro se repete).
+                            Quando o diagnostico volta a ativo e havia aviso entregue, manda "voltou
+                            a responder" uma vez. Vale com auto-recovery=off (e so aviso). Aviso que
+                            falhou e tentado de novo na rodada seguinte.
        sem_resposta      -> restart normal (o de sempre, com o mesmo cap).
      O diagnostico vai para <ws>/.dgclaw/logs/saude.json (o painel e o doctor leem) e para o
      ledger do Pulso com id `saude`.
@@ -75,6 +83,9 @@ Env:
   DGCLAW_WATCHDOG_MAX_RESTARTS (opcional) cap de restarts na janela. Default 3.
   DGCLAW_WATCHDOG_WINDOW_MIN   (opcional) janela do cap, em min. Default 60.
   DGCLAW_WATCHDOG_POKE_GRACE_MIN (opcional) "poke recente" = poke ha <= isso min. Default 30.
+  DGCLAW_ERRO_SISTEMA_RESFRIA_MIN (opcional) minutos de resfriamento do aviso de erro do sistema
+                            por tipo. Default 15.
+  DGCLAW_NAME           (opcional)  nome do agente nos avisos (default: o slug).
   DGCLAW_FILA_PARADA_MIN (opcional) minutos da mensagem mais antiga da fila E do card sem mudar de
                             estado para contar como fila parada (so runner). Default 15.
   DGCLAW_OWNER_TELEGRAM_ID / TELEGRAM_STATE_DIR  consumidos por notify-owner.sh.
@@ -83,9 +94,11 @@ Cron sugerido: */5 * * * *  (timer systemd a cada ~5min).
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+import zoneinfo
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
@@ -145,21 +158,28 @@ def env_int(name, default: int) -> int:
 
 def notify_owner(msg: str) -> bool:
     """Avisa o dono. Devolve True SO se o notify-owner disse que entregou (rc 0). Aviso
-    que nao chegou entra em FALHAS: o dono nao saber de nada e o defeito, nao um detalhe."""
+    que nao chegou entra em FALHAS: o dono nao saber de nada e o defeito, nao um detalhe.
+    A mensagem vai pelo STDIN (nunca no argv, que qualquer usuario le no `ps`) e o motivo
+    da falha nunca leva o corpo dela."""
     no = Path(__file__).resolve().parent / "notify-owner.sh"
     if not no.exists():
         FALHAS.append(f"aviso ao dono NAO saiu: notify-owner.sh ausente em {no}")
         sys.stderr.write(f"[watchdog] {FALHAS[-1]}\n")
         return False
     try:
-        r = subprocess.run(["bash", str(no), msg], timeout=60, capture_output=True, text=True)
+        r = subprocess.run(["bash", str(no)], input=msg, timeout=60, capture_output=True, text=True)
+    except subprocess.TimeoutExpired:
+        FALHAS.append("aviso ao dono NAO saiu: o notify-owner.sh passou de 60 s")
+        sys.stderr.write(f"[watchdog] {FALHAS[-1]}\n")
+        return False
     except Exception as e:
-        FALHAS.append(f"aviso ao dono NAO saiu: {e}")
+        FALHAS.append(f"aviso ao dono NAO saiu: o notify-owner.sh nao rodou ({type(e).__name__})")
         sys.stderr.write(f"[watchdog] {FALHAS[-1]}\n")
         return False
     if r.returncode != 0:
-        motivo = (r.stderr or r.stdout or "").strip().replace("\n", " | ")[:300]
-        FALHAS.append(f"aviso ao dono NAO saiu (notify-owner rc {r.returncode}): {motivo}")
+        # A saida do notify-owner.sh pode ecoar o corpo do aviso (texto do servidor): nada dela entra aqui.
+        FALHAS.append(f"aviso ao dono NAO saiu (notify-owner rc {r.returncode}): o notify-owner.sh nao entregou; "
+                      f"a saida dele nao e registrada")
         sys.stderr.write(f"[watchdog] {FALHAS[-1]}\n")
         return False
     return True
@@ -169,9 +189,10 @@ def notify_owner(msg: str) -> bool:
 
 def load_state(state_path: Path) -> dict:
     try:
-        return json.loads(state_path.read_text())
+        state = json.loads(state_path.read_text())
     except Exception:
         return {}
+    return state if isinstance(state, dict) else {}
 
 
 def save_state(state_path: Path, state: dict) -> None:
@@ -459,6 +480,208 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     return True, "fila parada, so observei (aviso NAO saiu, tento de novo na proxima rodada)", diag
 
 
+# ─── o aviso "Erro do sistema" ────────────────────────────────────────────────
+# O Claude devolveu uma resposta de SISTEMA (login vencido, limite, 5xx, assinatura pendente)
+# em vez de responder. Reiniciar nunca resolve; o que falta e o dono saber na hora.
+
+TIPOS_ERRO_SISTEMA = ("login", "limite", "sobrecarga", "erro_api", "assinatura")
+
+# O texto do Claude vem do servidor e nao e de confianca: o aviso NUNCA repassa texto livre. Ele e reconstruido
+# de moldes conhecidos, com so os pedacos que casam uma regex fechada. Fora dos moldes, so a categoria.
+_MESES = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+_H12, _H24, _MIN = r"(?:1[0-2]|0?[1-9])", r"(?:[01]?\d|2[0-3])", r"[0-5]\d"
+_DATA = rf"(?:(?:{_MESES}) \d{{1,2}}, )"
+_RE_CORPO_VOLTA = (
+    re.compile(rf"{_DATA}?{_H12}(?::{_MIN})?\s*(?:am|pm)"),
+    re.compile(rf"{_DATA}?{_H24}:{_MIN}"),  # 24 h, com data opcional: "resets at 15:00", "resets Dec 5, 15:00"
+)
+_DIAS_DO_MES = {m: d for m, d in zip(_MESES.split("|"), (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31))}
+_RE_LIMITE_TIPO = re.compile(r"You['\u2019]ve hit your (weekly|5-hour|session) limit")
+_RE_CODIGO_API = re.compile(r"API Error: (\d{3})\b")
+_NOMES_HTTP = (
+    (re.compile(r"\bOverloaded\b", re.I), "Overloaded"),
+    (re.compile(r"\bInternal server error\b", re.I), "Internal server error"),
+    (re.compile(r"\bBad gateway\b", re.I), "Bad gateway"),
+    (re.compile(r"\bService unavailable\b", re.I), "Service unavailable"),
+    (re.compile(r"\bGateway timeout\b", re.I), "Gateway timeout"),
+)
+_CATEGORIA_PT = {"login": "login da conta", "limite": "limite de uso", "sobrecarga": "sobrecarga da API",
+                 "erro_api": "erro de API", "assinatura": "pagamento da assinatura"}
+
+
+def _fuso_conhecido(fuso) -> bool:
+    return fuso == "UTC" or fuso in zoneinfo.available_timezones()
+
+
+def volta_validada(trecho):
+    """O horario de volta do limite, extraido UMA vez do texto original e ja formatado: so entra o que casa um
+    formato fechado de horario, e o fuso so fica se for um fuso real (zoneinfo) ou UTC; senao sai sem ele."""
+    iso, literal = saude_sessao.extrair_volta(trecho)
+    if iso is not None:
+        return literal  # o formato "dd/mm as HH:MM" so nasce do epoch validado do molde antigo, nunca do texto
+    m = re.fullmatch(r"(.*?)(?: \(([^()]*)\))?", literal or "", re.S)
+    if not m or not any(rx.fullmatch(m.group(1)) for rx in _RE_CORPO_VOLTA):
+        return None
+    data = re.match(rf"({_MESES}) (\d{{1,2}}),", m.group(1))
+    if data and not 1 <= int(data.group(2)) <= _DIAS_DO_MES[data.group(1)]:
+        return None  # data impossivel ("Feb 31")
+    fuso = m.group(2)
+    return m.group(1) + (f" ({fuso})" if fuso and _fuso_conhecido(fuso) else "")
+
+
+def trecho_conhecido(tipo, trecho, volta=None) -> str:
+    """O texto do Claude como vai ao dono: reconstruido de moldes conhecidos, nunca repassado. `volta` e o
+    horario ja validado por volta_validada()."""
+    t = str(trecho or "")
+    if tipo == "login" and re.search(r"Login expired", t):
+        return "Login expired · Please run /login"
+    if tipo == "limite":
+        m = _RE_LIMITE_TIPO.search(t)
+        if m:
+            out = f"You've hit your {m.group(1)} limit"
+            if volta and re.search(r"resets", t):
+                out += f" · resets {volta}"
+            if "out of usage credits" in t:
+                out += " · out of usage credits"
+            return out
+        if "usage limit reached" in t:  # formato antigo do Claude Code
+            return "Claude AI usage limit reached" + (f" · resets {volta}" if volta else "")
+    if tipo == "assinatura":
+        if re.search(r"payment is past due", t, re.I):
+            return "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing"
+        return "Pagamento da assinatura pendente"
+    if tipo in ("sobrecarga", "erro_api"):
+        if re.search(r"response stopped arriving", t, re.I):
+            return "The response stopped arriving before it finished."
+        if re.search(r"connection lost mid-response", t, re.I):
+            return "Connection lost mid-response"
+        m = _RE_CODIGO_API.search(t)
+        if m:
+            nome = next((n for rx, n in _NOMES_HTTP if rx.search(t)), None)
+            out = f"API Error: {m.group(1)}" + (f" {nome}." if nome else "")
+            if nome and "This is a server-side issue, usually temporary" in t:
+                out += " This is a server-side issue, usually temporary"
+                if "try again in a moment" in t:
+                    out += " · try again in a moment"
+                out += "."
+            return out
+    m = _RE_CODIGO_API.search(t)
+    if m:
+        return f"API Error: {m.group(1)}"
+    return _CATEGORIA_PT.get(tipo, "erro de sistema")
+
+
+def _o_que_fazer(tipo, volta) -> str:
+    if tipo == "login":
+        return "reconectar a conta do agente pelo painel (cartão de login na conversa). Reiniciar não resolve."
+    if tipo == "limite":
+        quando = f" (volta: {volta})" if volta else ""
+        return f"esperar a renovação do limite{quando} ou trocar de conta ou de plano."
+    if tipo == "assinatura":
+        return "o pagamento da assinatura do Claude está pendente. Regularize em claude.ai/settings/billing."
+    return "é instabilidade da Anthropic. Mande a mensagem de novo em alguns minutos."
+
+
+def _data(valor):
+    """ISO8601 -> datetime aware (UTC quando vem sem fuso), ou None se o valor nao serve."""
+    if not isinstance(valor, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _hora_local(iso) -> str:
+    dt = _data(iso)
+    return dt.astimezone().strftime("%Hh%M") if dt else "horário desconhecido"
+
+
+def texto_erro_do_sistema(nome, diag) -> str:
+    """O aviso, sem markdown (o Telegram nao renderiza)."""
+    bruto = diag.get("trecho") or diag.get("frase") or ""
+    volta = volta_validada(bruto)
+    trecho = trecho_conhecido(diag.get("tipo"), bruto, volta)
+    return (f"⚠️ Erro do sistema · {nome}\n"
+            f"O Claude devolveu uma resposta de sistema em vez de responder:\n\n"
+            f"\"{trecho}\"\n\n"
+            f"O que fazer: {_o_que_fazer(diag.get('tipo'), volta)}\n"
+            f"Desde {_hora_local(diag.get('desde'))}.")
+
+
+def _minutos_desde(valor, now):
+    """Minutos entre `valor` e `now`; None quando o valor do state nao e uma data valida."""
+    dt = _data(valor)
+    return (now - dt).total_seconds() / 60 if dt else None
+
+
+def _avisar_erro_do_sistema(diag, ctx, nome, incidente) -> str:
+    """Um aviso por incidente, na primeira rodada que o ve. Devolve o que aconteceu, para o log."""
+    state, state_path, now = ctx["state"], ctx["state_path"], ctx["now"]
+    # (a) O horario do ULTIMO erro terminal observado (nao o do primeiro, que sai da janela lida), guardado em toda
+    # rodada com o incidente aberto, mesmo que o envio falhe ou fique em resfriamento.
+    ultimo_erro = (ctx.get("interno") or {}).get("ultimoErroEm") or diag.get("desde")
+    visto = state.get("erro_sistema_ultimo_erro")
+    visto = visto if isinstance(visto, dict) and visto.get("incidente") == incidente else None
+    normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
+    erro_anterior = _data(visto.get("erroEm")) if visto else None
+    if erro_anterior is not None and normal_em is not None and normal_em > erro_anterior:
+        # Houve resposta normal depois do ultimo erro guardado: o incidente anterior acabou, mesmo que nenhuma
+        # rodada tenha visto o estado ativo. O erro de agora e incidente novo (sujeito ao resfriamento por tipo).
+        if state.get("saude_avisado") == incidente:
+            state.pop("saude_avisado", None)
+        state.pop("erro_sistema_entregue", None)
+    if not visto or visto.get("erroEm") != ultimo_erro:
+        state["erro_sistema_ultimo_erro"] = {"incidente": incidente, "erroEm": ultimo_erro}
+        save_state(state_path, state)
+    if state.get("saude_avisado") == incidente:
+        return "ja avisado"
+    tipo = diag.get("tipo")
+    resfria = env_int("DGCLAW_ERRO_SISTEMA_RESFRIA_MIN", 15)
+    avisos = state.get("erro_sistema_avisos")
+    if not isinstance(avisos, dict):
+        avisos = {}
+        state["erro_sistema_avisos"] = avisos
+    idade = _minutos_desde(avisos.get(tipo), now)
+    if tipo in avisos and idade is None:
+        avisos.pop(tipo, None)  # entrada ruim no state: descarta so ela
+    elif idade is not None and idade < resfria:
+        # Fica PENDENTE (nao e marcado como avisado): se ainda persistir quando o resfriamento
+        # acabar, a primeira rodada depois avisa. Se recuperar antes, nada sai.
+        return f"incidente novo do mesmo tipo, avisado ha {int(idade)} min: em resfriamento, aviso pendente"
+    if not notify_owner(texto_erro_do_sistema(nome, diag)):
+        return "aviso NAO saiu, tento de novo na proxima rodada"
+    state["saude_avisado"] = incidente
+    state["erro_sistema_entregue"] = {"incidente": incidente}  # (b) ha aviso entregue esperando a volta
+    avisos[tipo] = now.isoformat()
+    save_state(state_path, state)
+    return "avisei o dono (erro do sistema)"
+
+
+def avisar_voltou(diag, ctx, nome) -> None:
+    """O diagnostico voltou a ativo, ha um aviso entregue esperando a volta e uma resposta NORMAL do assistente
+    mais nova que o ultimo erro observado: diz que voltou, uma vez. So para estes avisos. Sessao nova que so
+    recebeu a mensagem do dono nao conta. Se a mensagem falhar, o estado fica e a proxima rodada tenta de novo."""
+    state, state_path = ctx["state"], ctx["state_path"]
+    entregue = state.get("erro_sistema_entregue")
+    if entregue is None or diag.get("estado") != "ativo":
+        return
+    visto = state.get("erro_sistema_ultimo_erro")
+    erro_em = _data(visto.get("erroEm")) if isinstance(entregue, dict) and isinstance(visto, dict) else None
+    if erro_em is None:
+        state.pop("erro_sistema_entregue", None)  # entrada ruim no state: descarta so ela
+        save_state(state_path, state)
+        return
+    normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
+    if normal_em is None or normal_em <= erro_em:
+        return
+    if notify_owner(f"✅ {nome} voltou a responder."):
+        state.pop("erro_sistema_entregue", None)
+        state.pop("erro_sistema_ultimo_erro", None)
+        save_state(state_path, state)
+
+
 def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     """Avisa o dono so uma vez por incidente. A chave so e gravada se o aviso CHEGOU:
     aviso que falhou e tentado de novo na proxima rodada, em vez de dar por avisado.
@@ -473,6 +696,58 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     return "aviso NAO saiu"
 
 
+def _motivo_inconclusivo(diag, ctx, cauda_incompleta):
+    """Por que a leitura desta rodada nao prova nada (ou None): a ultima linha do transcript estava incompleta, ou ha
+    aviso de erro do sistema entregue esperando a volta e o diagnostico "ativo" nao traz a prova de recuperacao."""
+    interno = ctx.get("interno") or {}
+    if cauda_incompleta:
+        # Login confirmado pela sondagem independe do transcript: a linha parcial nao o esconde do host.
+        if diag.get("tipo") == "login" and interno.get("origemLogin") in ("sondagem", "remote_control"):
+            return None
+        return "o transcript estava sendo gravado"
+    state = ctx["state"]
+    visto = state.get("erro_sistema_ultimo_erro")
+    # Vale com ou sem aviso entregue pelo container: com os avisos retidos, quem avisa e o host, e ele nao pode
+    # anunciar a volta antes de uma resposta normal depois do erro.
+    if diag.get("estado") != "ativo" or not isinstance(visto, dict):
+        return None
+    erro_em = _data(visto.get("erroEm"))
+    normal_em = _data(interno.get("ultimoNormalEm"))
+    if erro_em is not None and (normal_em is None or normal_em <= erro_em):
+        return "ainda não há resposta normal depois do último erro do sistema"
+    return None
+
+
+def limpar_incidente_resolvido(diag, ctx) -> None:
+    """Diagnostico ativo: o proximo incidente avisa de novo. Para o incidente de erro do sistema so vale a mesma
+    prova do "voltou" (resposta normal mais nova que o ultimo erro guardado): um "ativo" sem ela (sessao nova so
+    com a mensagem do dono) nao limpa. Os outros avisos do watchdog limpam como sempre."""
+    state, state_path = ctx["state"], ctx["state_path"]
+    if diag.get("estado") != "ativo":
+        return
+    visto = state.get("erro_sistema_ultimo_erro")
+    sem_prova = False
+    if state.get("saude_avisado") and isinstance(visto, dict) and visto.get("incidente") == state["saude_avisado"]:
+        erro_em = _data(visto.get("erroEm"))
+        normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
+        sem_prova = erro_em is not None and (normal_em is None or normal_em <= erro_em)
+    mexeu = False
+    for chave in ("saude_avisado", "login_preventivo_avisado"):
+        if state.get(chave) and not (chave == "saude_avisado" and sem_prova):
+            state.pop(chave)
+            mexeu = True
+    # Recuperacao provada (resposta normal depois do ultimo erro) e nenhum "voltou" local pendente: o erro acabou.
+    # Sem isto a marca ficava para sempre com os avisos retidos e uma sessao nova voltava a gravar "indeterminado".
+    if isinstance(visto, dict) and not state.get("erro_sistema_entregue"):
+        erro_em = _data(visto.get("erroEm"))
+        normal_em = _data((ctx.get("interno") or {}).get("ultimoNormalEm"))
+        if erro_em is not None and normal_em is not None and normal_em > erro_em:
+            state.pop("erro_sistema_ultimo_erro", None)
+            mexeu = True
+    if mexeu:
+        save_state(state_path, state)
+
+
 def cuidar_da_saude(diag, ctx):
     """Age conforme o tipo do diagnostico. Devolve (tratado, veredito). tratado=True quer
     dizer "ja decidi, nao siga para as heuristicas de restart": para login, limite e
@@ -482,6 +757,9 @@ def cuidar_da_saude(diag, ctx):
     nome = env("DGCLAW_NAME") or ctx["slug"]
     incidente = f"{tipo}:{diag.get('sessionId')}:{diag.get('desde')}"
     trecho = (diag.get("trecho") or "")[:160]
+    # O incidente do erro do sistema e tipo:sessao, sem o "desde" (que muda quando o primeiro erro sai da janela
+    # lida). Ele fecha quando o diagnostico volta a ativo ou quando o tipo muda.
+    incidente_erro = f"{tipo}:{diag.get('sessionId')}"
 
     veneno = (tipo in ("recusa", "contexto") and estado == "inativo") or \
              (tipo == "sessao_caida" and diag.get("recomendacao") == "modo_seguro")
@@ -526,23 +804,31 @@ def cuidar_da_saude(diag, ctx):
                         else "Mande uma mensagem simples para ele, tipo \"oi, o que houve?\"."))
         return True, f"{tipo}: reiniciei em MODO DE SEGURANCA (recado entregue={r.get('recadoEntregue')})"
 
-    if tipo == "login":
-        aviso = _avisar_uma_vez(state, state_path, incidente,
-                        f"🔑 {nome} esta sem login na Anthropic e nao consegue responder ({trecho}). "
-                        f"Reiniciar nao resolve: quem cuida do sistema precisa refazer o login da conta "
-                        f"deste agente.")
-        return True, f"login: {aviso} (1 aviso por incidente), sem reiniciar"
-
-    if tipo in ("limite", "sobrecarga", "erro_api") and estado in ("atencao", "inativo"):
-        persiste = env_int("DGCLAW_SAUDE_PERSISTE_MIN", 30)
-        desde = saude_sessao._ts({"timestamp": diag.get("desde")}) if diag.get("desde") else None
-        dur = (now - desde).total_seconds() / 60 if desde else 0
-        if dur > persiste:
-            aviso = _avisar_uma_vez(state, state_path, incidente,
-                            f"⏳ {nome} nao consegue responder ha {int(dur)} min: {diag.get('frase')} "
-                            f"{diag.get('comoResolver')}")
-            return True, f"{tipo}: ha {int(dur)} min, {aviso} (sem reiniciar)"
-        return True, f"{tipo}: ha {int(dur)} min, esperando (reiniciar pioraria)"
+    if tipo in TIPOS_ERRO_SISTEMA and estado in ("atencao", "inativo"):
+        interno = ctx.get("interno") or {}
+        if not interno.get("erroSintetico"):
+            # A rodada ainda confere a fila parada: o bloqueio de reinicio continua, mas um erro sem prova de
+            # desfecho nao pode esconder uma fila presa.
+            ctx["erro_sem_prova"] = True
+            # Sem a linha sintetica real do Claude Code (isApiErrorMessage + <synthetic>) nao ha prova de que a
+            # resposta de sistema foi o desfecho do turno: pode ser uma tentativa que o CLI ainda repete.
+            if tipo == "login" and interno.get("origemLogin"):
+                # Login que vem da sondagem (`claude auth status`), do Remote Control ou do card do runner, sem
+                # turno: o aviso preventivo de antes. Chave PROPRIA: nao pode suprimir o aviso definitivo.
+                if state.get("login_preventivo_avisado") == incidente_erro:
+                    aviso = "ja avisado"
+                elif notify_owner(f"🔑 {nome} esta sem login na Anthropic e nao consegue responder "
+                                  f"({trecho_conhecido('login', trecho)}). Reiniciar nao resolve: quem cuida do sistema precisa "
+                                  f"refazer o login da conta deste agente."):
+                    state["login_preventivo_avisado"] = incidente_erro
+                    save_state(state_path, state)
+                    aviso = "avisei"
+                else:
+                    aviso = "aviso NAO saiu"
+                return True, f"login: {aviso} (1 aviso preventivo por incidente), sem reiniciar"
+            return True, f"{tipo}: sem a linha sintetica do Claude Code, nao aviso (sem reiniciar)"
+        aviso = _avisar_erro_do_sistema(diag, ctx, nome, incidente_erro)
+        return True, f"{tipo}: {aviso} (sem reiniciar)"
 
     if tipo == "sem_resposta" and ctx["alive"]:
         if ctx["auto_recovery"] == "off":
@@ -626,15 +912,12 @@ def rodada() -> str:
 
     # ── 0) A RESPOSTA: o ultimo turno foi normal? ──
     try:
-        diag, _interno = saude_sessao.diagnosticar(slug)
+        diag, interno_diag = saude_sessao.diagnosticar(slug)
     except Exception as e:  # noqa: BLE001
         FALHAS.append(f"o diagnostico de saude quebrou: {type(e).__name__}: {e}")
+        interno_diag = {}
         diag = {"estado": "indeterminado", "tipo": "desconhecido",
                 "frase": f"o watchdog nao conseguiu medir ({e})"}
-    estado_pulso = {"ativo": "ok", "inativo": "erro"}.get(diag.get("estado"), "aviso")
-    pulso_write("saude", estado_pulso, f"{diag.get('estado')}/{diag.get('tipo')}: {diag.get('frase')}"
-                + (f" | {diag.get('trecho')}" if diag.get("trecho") else ""))
-
     # Modo de seguranca que ja cumpriu o papel: 24 h com ele respondendo normal, encerra.
     marca = reinicio.ler_marca()
     if marca and marca.get("ativo") and diag.get("estado") == "ativo":
@@ -648,14 +931,35 @@ def rodada() -> str:
 
     ctx = {"state": state, "state_path": state_path, "now": now, "slug": slug, "service": service,
            "auto_recovery": auto_recovery, "max_restarts": max_restarts, "window_min": window_min,
-           "alive": alive}
-    if diag.get("estado") == "ativo" and state.get("saude_avisado"):
-        state.pop("saude_avisado", None)  # voltou ao normal: o proximo incidente avisa de novo
-        save_state(state_path, state)
+           "alive": alive, "interno": interno_diag}
+    # Cauda incompleta (a ultima linha ainda esta sendo escrita): o desfecho nao e conhecido, entao nao ha "voltou"
+    # nem incidente encerrado. Fica para a proxima leitura completa.
+    cauda_completa = not (interno_diag or {}).get("caudaIncompleta")
+    if cauda_completa:
+        avisar_voltou(diag, ctx, env("DGCLAW_NAME") or slug)
+    if cauda_completa:
+        limpar_incidente_resolvido(diag, ctx)
     tratado, verdict = cuidar_da_saude(diag, ctx)
-    gravar_saude(logs_dir, diag, verdict or "nenhuma (seguiu para as checagens de vida)", now)
+    # Leitura inconclusiva: o saude.json e o Pulso dizem "indeterminado" (o vigia do host mantem o incidente aberto,
+    # nao avisa e nao acusa vigia parado), em vez de um "ativo" sem prova.
+    inconclusiva = _motivo_inconclusivo(diag, ctx, not cauda_completa)
+    diag_gravado = diag
+    if inconclusiva:
+        diag_gravado = dict(diag, estado="indeterminado", tipo=diag.get("tipo") or "desconhecido", recomendacao="esperar",
+                            frase=f"A leitura desta conferência foi inconclusiva ({inconclusiva}).",
+                            verificadoEm=now.isoformat())
+    estado_pulso = {"ativo": "ok", "inativo": "erro"}.get(diag_gravado.get("estado"), "aviso")
+    pulso_write("saude", estado_pulso, f"{diag_gravado.get('estado')}/{diag_gravado.get('tipo')}: {diag_gravado.get('frase')}"
+                + (f" | {diag_gravado.get('trecho')}" if diag_gravado.get("trecho") else ""))
+    gravar_saude(logs_dir, diag_gravado, verdict or "nenhuma (seguiu para as checagens de vida)", now)
     if tratado:
         log(f"saude: {diag.get('estado')}/{diag.get('tipo')} -> {verdict}")
+        login_confirmado = diag.get("tipo") == "login" and (ctx.get("interno") or {}).get("origemLogin")
+        if ctx.get("erro_sem_prova") and not login_confirmado:  # login confirmado segue sendo o diagnostico
+            v_fila = _fila_parada_da_rodada(slug, diag, ctx, logs_dir, now)
+            if v_fila:
+                log(f"sessao '{name}' com erro do sistema sem prova de desfecho e com a FILA PARADA -> {v_fila}")
+                return v_fila
         return verdict
 
     # ── 1) LIVENESS ──

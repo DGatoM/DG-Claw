@@ -31,6 +31,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/versao.sh"
 # shellcheck source=lib/ronda-seguranca.sh
 . "$APP_DIR/lib/ronda-seguranca.sh"
+# shellcheck source=lib/sentinela.sh
+. "$APP_DIR/lib/sentinela.sh"
 # shellcheck source=lib/aviso-atualizacao.sh
 . "$APP_DIR/lib/aviso-atualizacao.sh"
 # shellcheck source=lib/personalizacoes.sh
@@ -259,6 +261,9 @@ Colaboradores (quem conversa com UM agente)
 
 Ronda de seguranca
   dgclaw seguranca [estado|resumo|rodar|aplicar|desfazer|inventario]   ver "dgclaw seguranca ajuda"
+
+Sentinela do servidor (vigia disco, memoria, agentes e servicos, e avisa por Telegram, e-mail e painel)
+  dgclaw sentinela [estado|rodar|levantar|faxinar|reserva|testar-avisos|configurar]   ver "dgclaw sentinela ajuda"
 
 Botao de emergencia (tirar o servidor do ar)
   dgclaw emergencia estado|simular|preparar|cortar|confirmar|religar
@@ -1480,10 +1485,19 @@ agente_acao() {
         "veja os que existem com: dgclaw agente listar"
     case "$acao" in
         parar)
-            executar podman stop "$c" >/dev/null
+            # O marcador vai antes do stop: a sentinela nunca ve o container parado sem ele. Se o stop falha, o agente
+            # continua ligado e o marcador sai.
+            sentinela_marcar_parado "$slug" "$c"
+            local rc=0
+            ( executar podman stop "$c" >/dev/null ) || rc=$?
+            if [ "$rc" -ne 0 ]; then
+                sentinela_desmarcar_parado "$slug"
+                exit "$rc"
+            fi
             ok "agente $slug parado"
             ;;
         iniciar)
+            sentinela_desmarcar_parado "$slug"
             # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro.
             restricoes_com_trava "$slug" _agente_iniciar_sob_trava "$slug"
             ok "agente $slug iniciado"
@@ -2268,6 +2282,7 @@ agente_remover() {
 
     local destino
     destino="$DG_APOSENTADOS/$slug-$(date +%Y%m%d-%H%M%S)"
+    sentinela_desmarcar_parado "$slug"
     passo "Removendo o agente $slug (a casa vai para $destino)"
     if [ "$ENSAIO" = 1 ] || podman container exists "$c" >/dev/null 2>&1; then
         executar podman stop "$c" >/dev/null
@@ -3159,6 +3174,7 @@ main() {
         senha) senha_main "$@" ;;
         seguranca) seguranca_main "$@" ;;
         colaborador) colaborador_main "$@" ;;
+        sentinela) sentinela_main "$@" ;;
         dominio) dominio_main "$@" ;;
         primeiro-acesso) primeiro_acesso "$@" ;;
         chave-api) chave_api "$@" ;;
