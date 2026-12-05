@@ -17,12 +17,12 @@ Com um comando em primeiro plano rodando, a mensagem dele fica na fila até o co
    - **Longa** (mais de uns 5 minutos, várias etapas ou entrega grande): grave o pedido, autossuficiente, com a
      ferramenta de escrita (nunca por shell) em `/opt/dgclaw/admin/.dgclaw/pedido-<nome único>.md` (pasta
      privada, só do root) e abra o card:
-     `dgclaw-card abrir --provedor claude --auth assinatura --titulo "Montagem do relatório mensal"
+     `dgclaw-card abrir --provedor <claude ou codex> --titulo "Montagem do relatório mensal"
      --pedido-arquivo /opt/dgclaw/admin/.dgclaw/pedido-<nome único>.md --monitor
      --entregue "relatório salvo e resumo enviado" --espera-turno 0`. Com `--espera-turno 0` a conversa fica livre
-     na hora: confira o aceite depois, com `dgclaw-card estado <id>`, e apague o arquivo do pedido. Use o provedor e
-     a autenticação da sua própria sessão (`--provedor` é `claude` ou `codex`; `--auth` é `assinatura`, `api` ou
-     `token`): a negativa da trava já traz os valores certos. Os detalhes do card estão mais abaixo.
+     na hora: confira o aceite depois, com `dgclaw-card estado <id>`, e apague o arquivo do pedido. O `--provedor` é
+     obrigatório (`claude` ou `codex`): use o da sua própria sessão. Sem `--auth` o card usa a assinatura; se a sua
+     sessão usa `api` ou `token`, acrescente `--auth` com esse valor. A negativa da trava já traz os valores certos. Os detalhes do card estão mais abaixo.
    Na dúvida entre curta e longa, trate como longa. Se você roda no Codex e não tem subagente, faça direto
    só o que couber em menos de 1 minuto; o resto vai para um card.
 3. **Nunca espere em primeiro plano** uma atualização, uma instalação ou um build, nem faça laço com `sleep`

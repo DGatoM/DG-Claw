@@ -119,7 +119,7 @@ aba Sessões do painel. Os comandos `dgclaw-card` e `dgclaw-monitor` já falam c
 Antes, grave o pedido com a ferramenta de escrita (nunca por shell) em `/opt/dgclaw/admin/.dgclaw/pedido-<nome único>.md` (pasta privada, só do root) e apague o arquivo depois. Se não conseguir gravar ali, rode o trabalho em segundo plano ou combine com o dono; nunca grave o pedido numa pasta publicada.
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Montagem do relatório mensal" --pedido-arquivo /opt/dgclaw/admin/.dgclaw/pedido-relatorio.md --monitor --entregue "relatório salvo e resumo enviado")" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Montagem do relatório mensal" --pedido-arquivo /opt/dgclaw/admin/.dgclaw/pedido-relatorio.md --monitor --entregue "relatório salvo e resumo enviado" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then

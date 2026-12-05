@@ -94,3 +94,26 @@ test("card do Admin NÃO sobe se a identidade não pode ser gravada, nos dois mo
   }
   assert.equal(lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length, antes, "nenhum CLI foi aberto");
 });
+
+test("card do Admin NÃO sobe se o arquivo obrigatório está vazio, mesmo com persona própria com conteúdo, nos dois motores", async () => {
+  const arquivo = path.join(amb.casa, "regras.md");
+  const persona = path.join(amb.casa, "persona-card.md");
+  const original = fs.readFileSync(arquivo, "utf8");
+  fs.writeFileSync(persona, "Persona do card com conteudo valido.");
+  fs.writeFileSync(arquivo, "  \n");
+  const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length;
+  for (const provedor of ["claude", "codex"] as const) {
+    const r = gerente.criarExtra({ provedor, auth: "assinatura", modelo: "", identidade: "persona-card.md" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    if (!r.ok) throw new Error("card não criado");
+    await r.sessao.subir("nova");
+    assert.equal(r.sessao.estado.status, "errored", provedor);
+    assert.equal(r.sessao.estado.statusReason, "runner:identidade-admin", provedor);
+    assert.match(r.sessao.estado.error ?? "", /identidade do Admin está vazio/, provedor);
+    assert.equal(r.sessao.temPtyVivo(), false, `${provedor}: nenhum processo aberto`);
+    assert.equal(gerente.removerExtra(r.sessao.descritor.id).ok, true);
+  }
+  assert.equal(lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "interativo").length, antes, "nenhum CLI foi aberto");
+  fs.writeFileSync(arquivo, original);
+  fs.rmSync(persona, { force: true });
+});

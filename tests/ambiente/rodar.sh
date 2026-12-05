@@ -32,13 +32,14 @@ nega "topo-admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{'
 afirma "topo-admin.md manda usar --segundo-plano na atualizacao" grep -qF -- '--segundo-plano' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda responder pelo mcp__dgchat__reply" grep -qF 'mcp__dgchat__reply' "$AMB/topo-admin.md"
 afirma "topo-admin.md diz que a confirmacao inicial nao substitui a resposta final" grep -qF 'não substitui a resposta final' "$AMB/topo-admin.md"
-afirma "topo-admin.md traz o dgclaw-card abrir completo, com --pedido-arquivo numa pasta privada e --espera-turno 0" grep -qE 'dgclaw-card abrir --provedor claude --auth assinatura --titulo "[^"]+" --pedido-arquivo /opt/dgclaw/admin/\.dgclaw/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0' <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
+afirma "topo-admin.md traz o dgclaw-card abrir completo, com --pedido-arquivo numa pasta privada e --espera-turno 0" grep -qE 'dgclaw-card abrir --provedor <claude ou codex> --titulo "[^"]+" --pedido-arquivo /opt/dgclaw/admin/\.dgclaw/pedido-<nome único>\.md --monitor --entregue "[^"]+" --espera-turno 0' <(tr '\n' ' ' <"$AMB/topo-admin.md" | sed 's/  */ /g')
+afirma "exemplos de abrir card da conversa principal levam --espera-turno 0" bash -c 'grep -qF -- "--espera-turno 0" "$1/admin.md" && grep -qF -- "--espera-turno 0" "$1/agente.md" && grep -qF -- "--espera-turno 0" "$2"' _ "$AMB" "$REPO/skills/cards/SKILL.md"
 nega "topo-admin.md sem heredoc nem arquivo fixo no /tmp para o pedido" grep -qE "/tmp/pedido|<<'?PEDIDO" "$AMB/topo-admin.md"
 nega "topo-admin.md sem o titulo de exemplo que lembra a atualizacao" grep -qF 'Atualização do servidor' "$AMB/topo-admin.md"
 afirma "topo-admin.md manda gravar o pedido com a ferramenta de escrita" grep -qF 'ferramenta de escrita (nunca por shell)' "$AMB/topo-admin.md"
 afirma "topo-admin.md: no card o Admin executa o trabalho; a regra de delegar e so da principal" grep -qF "Em um card, você executa o trabalho" "$AMB/topo-admin.md"
 nega "nenhum template de ambiente manda o pedido do card para /tmp/pedido" grep -rq "/tmp/pedido" "$AMB"
-afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'autenticação da sua própria sessão' "$AMB/topo-admin.md"
+afirma "topo-admin.md manda usar o provedor da propria sessao" grep -qF 'use o da sua própria sessão' "$AMB/topo-admin.md"
 afirma "topo.md abre com o objetivo de ficar disponivel" grep -qF 'sempre disponível para falar com' "$AMB/topo.md"
 
 echo "ambiente: toda doc de capacidade esta citada no agente.md"

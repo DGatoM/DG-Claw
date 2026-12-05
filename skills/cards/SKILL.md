@@ -77,7 +77,7 @@ ligue o modo monitor no mesmo comando que abre o card, com `--monitor` e o crit�
 
 ```bash
 cod=0; saida="$(dgclaw-card abrir --provedor codex --titulo "Relatório de vendas" --pedido-arquivo "$HOME/.dgclaw/pedido-nome-unico.md" \
-  --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções")" || cod=$?
+  --monitor --entregue "o arquivo /home/agente/relatorio.md existe e tem as três seções" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then

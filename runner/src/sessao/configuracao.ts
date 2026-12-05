@@ -372,10 +372,14 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
   if (!relativos.length) return { arquivo: null, texto: null };
   const partes: string[] = [];
   let leitura: string | null = null;
-  for (const rel of relativos) {
+  let obrigatorioVazio = false;
+  for (const [indice, rel] of relativos.entries()) {
     const caminho = path.resolve(s.descritor.config.cwd, rel);
     try {
-      partes.push(fs.readFileSync(caminho, "utf8").trim());
+      const lido = fs.readFileSync(caminho, "utf8").trim();
+      // O arquivo obrigatório (o primeiro, identidadeArquivo) é conferido à parte: a persona do card não pode mascarar um vazio.
+      if (exigida && indice === 0 && !lido.replace(/[\s-]/g, "")) obrigatorioVazio = true;
+      partes.push(lido);
     } catch (err) {
       leitura ??= `não consegui ler o arquivo de identidade do Admin (${caminho}): ${err instanceof Error ? err.message : err}`;
       log.erro(
@@ -389,7 +393,7 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
   if (exigida && leitura) return { arquivo: null, texto: null, problema: `${leitura}. O que fazer: ${comoResolver}.` };
   if (!partes.length) return { arquivo: null, texto: null };
   const texto = partes.join("\n\n---\n\n");
-  if (exigida && !texto.replace(/[\s-]/g, "")) {
+  if (exigida && (obrigatorioVazio || !texto.replace(/[\s-]/g, ""))) {
     return { arquivo: null, texto: null, problema: `o arquivo de identidade do Admin está vazio. O que fazer: ${comoResolver}.` };
   }
   try {
