@@ -31,6 +31,15 @@ export interface SemRecibo {
   /** true depois que algum byte deste envio foi escrito no terminal (marcado imediatamente antes da primeira escrita).
    *  Sem ele, parar ou reiniciar o terminal devolve o pedido para a frente da fila em vez de retê-lo como incerto. */
   escreveuAlgo?: boolean;
+  /** true quando o envio parou porque a caixa não mostrou a mensagem inteira antes do Enter: o pedido é retido como incerto (nunca como
+   *  "não enviado"), porque o CLI pode ter consumido parte do texto (no Codex, uma quebra de linha crua pode ter submetido uma linha). */
+  semProvaDoTexto?: boolean;
+  /** O valor de `entradasManuais` logo depois da última escrita do TEXTO deste envio (não do Enter). Se for o mesmo quando o envio é
+   *  retido sem Enter, ninguém de fora escreveu no terminal depois do texto: o pedido nunca chegou ao CLI (ver ItemDaFila.naoEnviado). */
+  entradasAposEscrita?: number;
+  /** Quantos caracteres de `textoEnviado` já foram escritos no terminal (atualizado a cada escrita do texto, nunca do Enter). O trecho
+   *  `textoEnviado.slice(0, escritoAte)` é o que a caixa do terminal pode mostrar, e é com ele que o destravar compara a tela. */
+  escritoAte?: number;
   /** true para o comando de barra (/compact, /clear): não tem o recibo do prompt (UserPromptSubmit). Fica em
    *  `Sessao.barraPendente`, no disco, até o recibo próprio (PreCompact) ou até ser retido como incerto. */
   barra?: boolean;
@@ -280,7 +289,7 @@ export function talvezSoltarFila(s: Sessao): void {
       if (entrada.parada) {
         // Só a caixa que mudou (rascunho, diálogo) suspende a digitação: terminal trocado ou sem hooks não deixam nada na caixa.
         if (entrada.parada.tipo === "caixa") suspenderPorRascunho(s);
-        reter(s, item, entrada.parada.motivo);
+        reter(s, item, entrada.parada.motivo, entrada);
         talvezSoltarFila(s);
         return;
       }
@@ -323,7 +332,7 @@ export function talvezSoltarFila(s: Sessao): void {
         "conferir se o pedido chegou ao agente; o texto fica guardado como incerto e, se não foi atendido, reenviar pela conversa",
       );
       // O texto pode ter sido digitado em parte: fica retido, nunca é digitado de novo sozinho.
-      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio");
+      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio", entrada);
     })
     .finally(() => {
       s.soltandoFila = false;
@@ -464,9 +473,29 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
   return lista;
 }
 
-/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
- *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
-export function reter(s: Sessao, item: ItemDaFila, motivo: string): void {
+/** O que o runner realmente escreveu no terminal para um pedido retido (só em memória, vale para o terminal vivo): o trecho do texto, o terminal
+ *  onde foi escrito e o contador `entradasManuais` logo depois da escrita. O destravar só manda Ctrl+C se o terminal é o mesmo e ninguém
+ *  escreveu nele depois. */
+export interface EscritoDoRetido {
+  trecho: string;
+  proc: Sessao["proc"];
+  entradas: number;
+}
+const escritoDoRetido = new WeakMap<ItemDaFila, EscritoDoRetido>();
+export const escritoDe = (item: ItemDaFila): EscritoDoRetido | undefined => escritoDoRetido.get(item);
+export const registrarEscrito = (item: ItemDaFila, trecho: string, proc: Sessao["proc"], entradas: number): void => void escritoDoRetido.set(item, { trecho, proc, entradas });
+
+/** O texto escrito pode ter acionado o envio por si só? Um `\r` ou outro caractere de controle (fora `\n` e `\t`) sim, em qualquer motor. No Codex
+ *  o texto é escrito cru, sem bracketed paste, e um `\n` também envia a linha: a falta do nosso Enter não prova que ele não recebeu o pedido. */
+const TEM_CONTROLE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+export const textoSemControle = (texto: string, provedor: string): boolean => !TEM_CONTROLE.test(texto) && !(provedor === "codex" && texto.includes("\n"));
+
+/** `entradasDoRunner`: o contador `entradasManuais` logo depois da última tecla do PRÓPRIO runner para o pedido (o texto ou um Enter repetido pela
+ *  vigia). É ele que prova ao Destravar que ninguém de fora escreveu depois, então a vigia que esgota os Enters o passa.
+ *
+ *  O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os próximos. O log diz o que
+ *  aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
+export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo, entradasDoRunner?: number): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
   if (s.barraPendente?.item === item) s.barraPendente = null;
@@ -474,6 +503,12 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string): void {
   const j = s.filaQuandoIdle.indexOf(item);
   if (j >= 0) s.filaQuandoIdle.splice(j, 1);
   item.incerto = true;
+  // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
+  const escrito = entrada && entrada.escritoAte !== undefined && entrada.textoEnviado !== undefined ? entrada.textoEnviado.slice(0, entrada.escritoAte) : undefined;
+  if (escrito !== undefined) registrarEscrito(item, escrito, s.proc, entradasDoRunner ?? entrada?.entradasAposEscrita ?? s.entradasManuais);
+  else escritoDoRetido.delete(item);
+  if (entrada && !entrada.semProvaDoTexto && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && escrito !== undefined && textoSemControle(escrito, s.motor.provedor)) item.naoEnviado = true;
+  else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
   descartarRetidosAlemDoLimite(s);
@@ -613,13 +648,20 @@ export function devolverSemRecibo(s: Sessao, motivo: string): void {
   const pendentes = s.semRecibo;
   s.semRecibo = [];
   for (const e of pendentes) {
-    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo);
+    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo, e);
   }
   // O comando de barra (em digitação ou à espera do recibo próprio) não está em semRecibo, mas também está marcado como digitado.
   const barra = s.barraPendente;
-  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`);
+  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`, barra);
   const emVoo = s.itemEmVoo;
   if (emVoo && emVoo.digitado && s.soltandoFila && !emVoo.incerto) reter(s, emVoo, `a digitação foi interrompida no meio (${motivo})`);
+}
+
+/** O item deixa de ser retido: sem as marcas de digitado, incerto e não enviado, é um pedido comum da fila. */
+export function limparMarcasDeRetido(it: ItemDaFila): void {
+  delete it.digitado;
+  delete it.incerto;
+  delete it.naoEnviado;
 }
 
 /** O que o disco guardava no boot: os retidos (incertos) continuam retidos, e os digitados sem recibo (o runner
@@ -632,7 +674,14 @@ export function recuperarDoDisco(s: Sessao): void {
       it.id = randomUUID().slice(0, 8);
       mudou = true;
     }
-    if (it.incerto) {
+    if (it.incerto && it.naoEnviado) {
+      // O pedido retido nunca volta sozinho para a fila, nem depois de um reinício: só o botão Destravar do dono o descarta (ele nunca o reenvia).
+      s.retidos.push(it);
+      log.aviso(
+        s.a("fila"),
+        `o pedido ${it.id} (${it.texto.length} caracteres) estava escrito no terminal sem nenhum Enter antes do runner parar; continua retido e nunca volta para a fila (o botão Destravar do dono só o descarta; para tê-lo de novo, mandar pela conversa)`,
+      );
+    } else if (it.incerto) {
       s.retidos.push(it);
       log.aviso(
         s.a("fila"),

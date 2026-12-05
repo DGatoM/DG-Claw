@@ -7,6 +7,19 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
+(passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
+para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao
+tamanho normal depois), a caixa aparece inteira e a mensagem é enviada inteira, no Claude e no Codex. Se mesmo assim um envio parar antes do Enter, o pedido não se perde: o balão da conversa mostra
+"Não chegou ao agente" (ou "Não sei se chegou", quando não dá para provar), com o botão **Destravar**, e um pedido que nunca chegou ao
+agente fica guardado e nunca volta sozinho para a fila (nem quando o agente é reiniciado, nem quando o serviço reinicia, nem com outra conta ou outra conversa). O botão também não reenvia: ele só limpa a caixa e solta a fila, os pedidos seguintes saem normalmente e a mensagem retida é descartada. Depois do Destravar, o balão e a faixa dizem a mesma coisa, conforme o que o sistema sabe daquele pedido: "Não chegou ao agente. Mande de novo pela conversa." quando ele nunca chegou, ou "Pode ter chegado ao agente. Confira a conversa antes de mandar de novo." quando não dá para provar. Assim a mensagem reenviada passa pelos mesmos filtros de qualquer envio novo. O texto do pedido retido não é mais mandado de volta à tela. Se a caixa do terminal não mostra a mensagem inteira depois de até 30 segundos, o Enter não é dado: a mensagem não é enviada pela metade, fica retida como "Não sei se chegou" e a digitação fica parada até o Destravar. No Codex, um texto com quebra de linha fica sempre como "Não sei se chegou", porque ele pode ter enviado a primeira linha. Se o arquivo da fila no disco não é um arquivo comum, ou o disco não confirma a gravação, o Destravar não conta o descarte como feito e avisa. O botão apaga o que estiver escrito e não enviado no terminal do agente e pede confirmação antes. Quem usa a API tem `POST /api/v1/agents/<id>/destravar`, com o corpo `{"descartar": ["<id do pedido>"]}` (a lista é opcional). Também deixou de aparecer
+"entregue" quando a mensagem apenas entrou na fila.
+
+### Como atualizar (envio de mensagens longas)
+
+O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar** só funciona depois que o serviço do agente também é
+atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais
@@ -45,7 +58,6 @@ painel, e um servidor travado não consegue mostrar painel nenhum. Depois de atu
 `sudo dgclaw sentinela configurar --perguntar` e informe o Telegram e o endereço do monitor externo do healthchecks.io. O Admin explica o passo a passo, mas nunca pede o token, a senha nem o
 endereço do pulso na conversa. Se você já tinha definido um teto para o diário do sistema (`SystemMaxUse` do journald), ele não é trocado. O
 arquivo `/etc/dgclaw/sentinela.conf` é criado só se não existir, e nunca é reescrito.
-
 **Correção na Tela do agente: conexão que caía a cada minuto e maiúsculas trocadas.** A atualização automática do painel,
 de minuto em minuto, redesenhava a aba Tela e fechava a conexão no meio de um login (issue #108). Agora ela só atualiza a
 situação, sem mexer na tela aberta nem no que você está digitando no formulário de senha. Com o Caps Lock ligado, as
