@@ -143,6 +143,10 @@ antes_erros="$(md5sum <"$H/ERROS.md")"
 dgclaw agente identidade ana >/dev/null 2>&1
 igual "agente identidade preserva o ERROS.md existente" "$antes_erros" "$(md5sum <"$H/ERROS.md")"
 afirma "a linha alheia do ERROS.md sobreviveu" grep -qx 'linha alheia do agente' "$H/ERROS.md"
+mv "$H/ERROS.md" "$H/.erros-guardado"
+dgclaw agente identidade ana >/dev/null 2>&1
+nega "agente identidade (roda com o agente vivo) nao cria ERROS.md na casa dele" test -e "$H/ERROS.md"
+mv "$H/.erros-guardado" "$H/ERROS.md"
 afirma "config.sh tem o slug" grep -q "DGCLAW_SLUG='ana'" "$H/.dgclaw/config.sh"
 afirma "config.sh aponta o plugin para /opt/dgclaw/app" grep -q "DGCLAW_PLUGIN_ROOT='/opt/dgclaw/app'" "$H/.dgclaw/config.sh"
 afirma "config.sh manda o inject.py para o runner do container" grep -q "DGCLAW_INJECT_MODE='bunker'" "$H/.dgclaw/config.sh"

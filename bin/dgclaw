@@ -558,6 +558,12 @@ gerar_identidade() {
     renderizar_template "$tpl/CLAUDE.md.tmpl" | escrever_se_novo "$h/CLAUDE.md" 644 "$ug"
     renderizar_template "$tpl/AGENTS.md.tmpl" | escrever_se_novo "$h/AGENTS.md" 644 "$ug"
     renderizar_template "$tpl/MEMORY.md.tmpl" | escrever_se_novo "$h/MEMORY.md" 644 "$ug"
+    # Log geral de erros: so na criacao, com o agente ainda parado. Nunca no regravar_identidade_md, que
+    # roda a cada atualizacao com o agente vivo, e a casa dele e gravavel por ele (corrida com root).
+    # O agente que ja existe cria o proprio a partir do modelo (templates/ambiente/agente.md).
+    if [ -f "$tpl/ERROS.md.tmpl" ]; then
+        escrever_se_novo "$h/ERROS.md" 644 "$ug" <"$tpl/ERROS.md.tmpl"
+    fi
 
     regravar_identidade_md
 }
@@ -574,10 +580,6 @@ regravar_identidade_md() {
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
     [ -f "$tpl/ambiente/topo.md" ] || falha "o modelo $tpl/ambiente/topo.md nao existe." \
         "a copia do DG Claw em $APP_DIR esta incompleta; reinstale com o instalador."
-    # Log geral de erros do agente: criado so se ainda nao existe (o agente o mantem depois).
-    if [ -f "$tpl/ERROS.md.tmpl" ]; then
-        escrever_se_novo "$h/ERROS.md" 644 "$ug" <"$tpl/ERROS.md.tmpl"
-    fi
     {
         # A regra numero 1 (responder primeiro, rapida/curta/longa) vai no TOPO: no fim, depois de um
         # AGENT.md personalizado grande, o agente deixava de segui-la e prendia a conversa.

@@ -40,6 +40,12 @@ for t in agente admin; do
     afirma "$t.md cita o ERROS.md" grep -qF 'ERROS.md' "$AMB/$t.md"
     afirma "$t.md manda pedir segunda opinião" grep -qF 'segunda opinião' "$AMB/$t.md"
 done
+afirma "agente.md ensina a criar o ERROS.md a partir do modelo" grep -qF '/opt/dgclaw/app/templates/ERROS.md.tmpl' "$AMB/agente.md"
+afirma "agente.md nao manda card no Codex com travas do dono" grep -qF 'não abra card no Codex' "$AMB/agente.md"
+afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o `ERROS.md` de projetos' "$AMB/admin.md"
+for t in agente admin; do
+    afirma "$t.md manda limpar segredo antes de pesquisar" grep -qF 'endereço com assinatura' "$AMB/$t.md"
+done
 nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
 
 echo "ambiente: convite de colaborador pelo comando"
