@@ -1198,7 +1198,11 @@ instalar_log_erros_admin() {
         aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
         return 0
     fi
-    if [ -e "$alvo" ] || [ -L "$alvo" ]; then return 0; fi
+    if [ -L "$alvo" ]; then
+        aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
+        return 0
+    fi
+    if [ -e "$alvo" ]; then return 0; fi
     if [ "$ENSAIO" = 1 ]; then
         printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
         return 0
@@ -1209,8 +1213,12 @@ instalar_log_erros_admin() {
         rm -f "$tmp"
         falha "nao consegui preparar o log de erros do Admin em $tmp." "confira o espaco em disco em $DG_ADMIN; depois rode o instalador de novo."
     fi
-    ln "$tmp" "$alvo" 2>/dev/null || true
+    # ln -T falha se o destino ja existe (o Admin gravou antes): a entrada dele fica e o modelo e descartado.
+    ln -T "$tmp" "$alvo" 2>/dev/null || true
     rm -f "$tmp"
+    if [ -L "$alvo" ] || [ ! -f "$alvo" ]; then
+        aviso "nao consegui criar o log de erros do Admin em $alvo. O Admin funciona sem ele; rode o instalador de novo para tentar outra vez."
+    fi
 }
 
 # --- 4. codigo ------------------------------------------------------------------

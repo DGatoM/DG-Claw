@@ -48,8 +48,9 @@ afirma "agente.md confere link simbolico antes de gravar docs/ERROS.md" grep -qF
 afirma "agente.md manda o card so opinar" grep -qF 'o card só opina, não altera arquivo' "$AMB/agente.md"
 afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o `ERROS.md` de projetos' "$AMB/admin.md"
 for t in agente admin; do
-    afirma "$t.md manda limpar segredo antes de pesquisar" grep -qF 'endereço com assinatura' "$AMB/$t.md"
+    afirma "$t.md manda limpar segredo antes de usar a mensagem" grep -qF 'endereço com assinatura' "$AMB/$t.md"
 done
+afirma "admin.md nao manda o Admin pesquisar em forum" grep -qF 'Você não pesquisa em fórum nem em issue' "$AMB/admin.md"
 nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
 
 echo "ambiente: convite de colaborador pelo comando"

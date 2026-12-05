@@ -119,6 +119,20 @@ caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
     limpar_cenario
 }
 
+caso_admin_erros_md_link_e_preservado_com_aviso() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"
+    ln -s "$RAIZ/projeto-alheio/docs/ERROS.md" "$erros"
+    afirma "reinstala com o link no lugar" instalacao_basica
+    afirma "o link continua la, intocado" test -L "$erros"
+    nega "o destino do link nao foi criado" test -e "$RAIZ/projeto-alheio/docs/ERROS.md"
+    afirma "o instalador avisa do link" tem "$SAIDA" "e um link simbolico"
+    limpar_cenario
+}
+
 caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
     novo_cenario
     local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
