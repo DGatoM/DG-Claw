@@ -133,6 +133,18 @@ caso_admin_erros_md_link_e_preservado_com_aviso() {
     limpar_cenario
 }
 
+caso_admin_erros_md_pasta_no_lugar_e_avisada() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"; mkdir "$erros"
+    afirma "reinstala com uma pasta no lugar" instalacao_basica
+    afirma "a pasta continua la" test -d "$erros"
+    afirma "o instalador avisa que nao e arquivo comum" tem "$SAIDA" "nao e um arquivo comum"
+    limpar_cenario
+}
+
 caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
     novo_cenario
     local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"

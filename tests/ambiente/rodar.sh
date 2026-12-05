@@ -50,6 +50,7 @@ afirma "admin.md usa so o proprio log de erros" grep -qF 'não leia nem grave o 
 for t in agente admin; do
     afirma "$t.md manda limpar segredo antes de usar a mensagem" grep -qF 'endereço com assinatura' "$AMB/$t.md"
 done
+afirma "admin.md confere que o log e arquivo comum antes de usar" grep -qF '[ ! -L /opt/dgclaw/admin/ERROS.md ]' "$AMB/admin.md"
 afirma "admin.md nao manda o Admin pesquisar em forum" grep -qF 'Você não pesquisa em fórum nem em issue' "$AMB/admin.md"
 nega "o modelo ERROS.md.tmpl sem campo {{...}}" grep -q '{{' "$REPO/templates/ERROS.md.tmpl"
 

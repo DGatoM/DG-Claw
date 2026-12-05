@@ -1202,7 +1202,10 @@ instalar_log_erros_admin() {
         aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
         return 0
     fi
-    if [ -e "$alvo" ]; then return 0; fi
+    if [ -e "$alvo" ]; then
+        [ -f "$alvo" ] || aviso "$alvo existe mas nao e um arquivo comum, e o Admin nao vai usa-lo como log de erros. Nao mexi nele; se ele nao e seu, apague e rode o instalador de novo."
+        return 0
+    fi
     if [ "$ENSAIO" = 1 ]; then
         printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
         return 0
