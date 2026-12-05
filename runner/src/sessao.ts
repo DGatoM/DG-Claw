@@ -66,6 +66,8 @@ export interface IdentidadeDaSessao {
 }
 
 export interface OpcoesDaSessao {
+  /** O id do agente a que esta sessão paralela pertence (o card do Admin tem "admin"). */
+  agentePaiId?: string;
   /** Onde esta sessão guarda sessionId e status. Padrão: STATE_FILE (a principal). */
   arquivoDeEstado?: string;
   /** A pasta onde o runner GRAVA (runner-hooks/, provedor.json da principal). Padrão: PASTA_DE_ESTADO. */
@@ -298,6 +300,7 @@ export class Sessao extends EventEmitter {
   readonly arquivoDeEstado: string;
   readonly promptHooks: string[];
   readonly identidade: string[];
+  readonly agentePaiId: string | null;
   readonly escolhaDescrita: CamposDeEscolha | undefined;
   readonly idsEmUso: () => ReadonlySet<string>;
   /** O último uso da assinatura medido nesta sessão (ver uso.ts). */
@@ -328,6 +331,7 @@ export class Sessao extends EventEmitter {
     this.filaQuandoIdle = carregarFila(this.arquivoDaFila, this.a("fila"));
     this.promptHooks = opcoes.promptHooks ?? descritor.config.promptHooks ?? [];
     this.identidade = opcoes.identidade ?? [];
+    this.agentePaiId = opcoes.agentePaiId ?? null;
     this.escolhaDescrita = opcoes.escolhaDescrita;
     this.idsEmUso = opcoes.idsEmUso ?? (() => new Set());
     this.uso = new MedidorDeUso(path.join(path.dirname(this.arquivoDeEstado), "uso.json"), Date.now, this.a("uso"));

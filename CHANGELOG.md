@@ -20,6 +20,17 @@ agente fica guardado e nunca volta sozinho para a fila (nem quando o agente é r
 O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar** só funciona depois que o serviço do agente também é
 atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
 
+**Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
+espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
+de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais
+seguiam prendendo a conversa. Agora o runner nega esses comandos na conversa principal e diz como refazer (em segundo
+plano ou num card), e o Admin passou a ter a mesma regra número 1 no topo das instruções dele, com o cuidado extra de que
+a atualização do DG Claw reinicia o próprio Admin e por isso roda só com `--segundo-plano`. Os cards e os subagentes
+continuam esperando à vontade, mas também não podem rodar a atualização do DG Claw por dentro, porque ela reinicia o Admin e mataria o próprio card (o mesmo vale para a restauração com `dgclaw restaurar`, que fica com o dono no terminal do servidor; a simulação é livre). O `install.sh` não reinicia o Admin: é tratado só como comando longo. O card do Admin mantém a identidade do Admin, com as regras de segurança do servidor, e os comandos do `Monitor` passam pelas mesmas travas de reinício. Vale para o Claude e para o Codex (no Codex a trava não olha subagente nem
+`run_in_background`, que ele não tem). Quem precisar desligar a trava num agente de trabalho coloca `"travaConversa": false` no
+descritor dele; o Admin tem a trava sempre ligada. Comando acima de 10.000 caracteres é negado em qualquer sessão (a trava não consegue conferi-lo inteiro; divida ou grave num script). O instalador recusa os textos do Admin (`admin.md` e `topo-admin.md`) vazios, sem mexer no ambiente atual. A atualização já regrava a identidade de cada agente, então não
+há passo manual.
+
 **Aviso de erro do sistema ao dono.** Quando o Claude responde com uma mensagem de sistema em vez de responder (login vencido,
 limite semanal ou de 5 horas, API Error 500 ou 529, assinatura com pagamento atrasado), o dono recebe um aviso na rodada seguinte do
 vigia da sessão (em até 5 minutos; o vigia só é instalado com a recuperação automática ligada, que é o padrão), com o texto do Claude, o que fazer e desde que horas. Antes, limite e sobrecarga só eram avisados depois de 30 minutos, e a assinatura

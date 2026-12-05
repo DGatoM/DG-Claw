@@ -176,6 +176,56 @@ caso_sem_opcao_os_dois_logados_escolhe_claude() {
     limpar_cenario
 }
 
+caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
+    novo_cenario
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "primeira linha do ambiente.md do Admin" igual "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$amb")"
+    afirma "traz o admin.md depois da regra" tem "$amb" "## Onde você está e o que você consegue fazer"
+    afirma "a regra manda reiniciar so com --segundo-plano" tem "$amb" "sudo dgclaw atualizar <opções> --segundo-plano"
+    afirma "a regra vem antes do admin.md" igual "1" "$(awk '/^# REGRA NÚMERO 1/{a=NR} /^## Onde você está e o que você consegue fazer/{b=NR} END{print (a>0 && b>a) ? 1 : 0}' "$amb")"
+    nega "o ambiente.md montado inteiro nao tem pedido em /tmp/pedido (caminho publico e previsivel)" grep -q "/tmp/pedido" "$amb"
+    # A atualizacao regrava o arquivo sem duplicar a regra.
+    afirma "segunda rodada" instalar "" --usuario maria --provedor claude
+    afirma "a regra aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^# REGRA NÚMERO 1' "$amb")"
+    afirma "o admin.md aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^## Onde você está e o que você consegue fazer' "$amb")"
+}
+
+caso_admin_ambiente_nao_e_publicado_pela_metade_se_a_leitura_falha() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    cp "$amb" "$TMP/ambiente-antes.md"
+    # admin.md vira uma pasta: existe, mas a leitura falha (vale ate para root, que ignora permissao de arquivo)
+    rm -f "$FALSO/templates/ambiente/admin.md" && mkdir "$FALSO/templates/ambiente/admin.md"
+    nega "a leitura que falha para a instalacao" instalar "" --usuario maria --provedor claude
+    afirma "o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+}
+
+caso_admin_com_admin_md_ou_topo_vazio_recusa_sem_mexer_no_ambiente() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md" tpl
+    cp "$amb" "$TMP/ambiente-antes.md"
+    for tpl in admin.md topo-admin.md; do
+        cp "$FALSO/templates/ambiente/$tpl" "$TMP/$tpl.bak"
+        printf '  \n\t\n' >"$FALSO/templates/ambiente/$tpl"
+        nega "$tpl vazio para a instalacao" instalar "" --usuario maria --provedor claude
+        afirma "$tpl vazio: a mensagem diz qual arquivo" tem "$SAIDA" "$tpl esta vazio"
+        afirma "$tpl vazio: o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+        cp "$TMP/$tpl.bak" "$FALSO/templates/ambiente/$tpl"
+    done
+}
+
+caso_admin_sem_topo_admin_sobe_so_com_o_admin_md_e_avisa() {
+    novo_cenario
+    rm -f "$FALSO/templates/ambiente/topo-admin.md"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "avisa que falta o topo-admin.md" tem "$SAIDA" "topo-admin.md nao existe"
+    afirma "o ambiente.md comeca pelo admin.md" igual "## Onde você está e o que você consegue fazer" "$(head -1 "$amb")"
+}
+
 caso_rodar_duas_vezes_nao_duplica() {
     novo_cenario
     afirma "primeira rodada" instalacao_basica

@@ -11,6 +11,7 @@ const amb = prepararAmbiente("sessao-claude");
 const { Sessao, nonceConfere } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { HOOK_TIMEOUT_S } = await import("./sessao/configuracao.js");
+const { caminhoDaTravaConversa } = await import("./provedores/codex-hooks.js");
 const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 
 const OAI = chaveFalsaOpenai();
@@ -512,6 +513,45 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
   hook("PostToolUse", { toolName: "AskUserQuestion" });
   assert.equal(s.estado.status, "working");
   assert.equal(s.estado.motivo, null);
+});
+
+async function gruposPreToolUse(config: Record<string, unknown>, opcoes: Record<string, unknown>) {
+  logarClaude(amb);
+  const { s, pasta, id } = await nova(config, opcoes);
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000);
+  const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
+  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number }[] }[], pasta };
+}
+
+test("trava da conversa: a principal recebe o PreToolUse completo, apontando para o dist do runner (não para a pasta de estado)", async () => {
+  const { grupos, pasta } = await gruposPreToolUse({}, {});
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
+  assert.ok(g, "falta o grupo da trava da conversa");
+  assert.equal(g.matcher, "Bash|Agent|Task|Monitor");
+  assert.equal(g.hooks[0].timeout, 5);
+  assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
+  assert.ok(g.hooks[0].command.includes("--provedor claude --auth assinatura"), "o hook sabe o provedor e a autenticação da sessão");
+  const script = g.hooks[0].command.match(/"([^"]*trava-conversa\.js)"/)![1];
+  assert.equal(script, caminhoDaTravaConversa());
+  assert.ok(fs.existsSync(script), "o arquivo compilado existe");
+  assert.equal(script.startsWith(pasta), false, "não é um arquivo da pasta de estado do agente");
+  assert.ok(g.hooks[0].command.includes(`--log "${path.join(pasta, "runner-hooks", "trava-conversa.log")}"`), "só o log fica na pasta de estado");
+  assert.equal(fs.existsSync(path.join(pasta, "runner-hooks", "trava-conversa.mjs")), false, "nada é gravado como texto na pasta de estado");
+  assert.ok(grupos.some((x) => x.hooks.some((h) => h.command.includes("runner-hook.mjs"))), "o hook do runner continua");
+});
+
+test("trava da conversa: card (sessão paralela) recebe só o modo de autorreinício, no matcher Bash", async () => {
+  const { grupos } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
+  assert.ok(g);
+  assert.equal(g.matcher, "Bash|Monitor");
+  assert.match(g.hooks[0].command, /--so-reinicio$/);
+});
+
+test("trava da conversa: travaConversa=false no descritor a desliga", async () => {
+  const { grupos } = await gruposPreToolUse({ travaConversa: false }, {});
+  assert.equal(grupos.some((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js"))), false);
 });
 
 test("permissão: Notification põe motivo permissao, e sair de waiting_input limpa o motivo", async () => {
