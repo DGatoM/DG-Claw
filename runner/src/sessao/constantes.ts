@@ -23,7 +23,27 @@ export const VIGIA_LOGIN_EXPIRADO_MS = 30_000;
 export const PAUSA_TECLA_PERGUNTA_MS = 350;
 /** Colagem: pedaços de 128 a cada 25ms, e o Enter só depois de drenar. */
 export const PEDACO = 128;
+
+/** O tamanho do terminal dos agentes. */
+export const COLUNAS_DO_TERMINAL = 120;
+export const LINHAS_DO_TERMINAL = 40;
+/** Colagem com muitas linhas: a caixa de composição cresce com elas e, passando do que cabe, o CLI esconde parte do texto (o Claude tira a borda
+ *  de cima e o marcador e colapsa a colagem em "[Pasted text #1 +N lines]"; o Codex mostra só uma janela do fim, com altura de uns 65% da tela).
+ *  Por isso, enquanto um texto assim é colado, o terminal fica mais alto (as linhas do texto vezes este fator, mais a folga, até o teto) e
+ *  volta ao normal depois. */
+export const FATOR_DE_ALTURA_DA_COLAGEM = 1.8;
+export const FOLGA_DE_LINHAS_DA_COLAGEM = 20;
+/** Até quantas linhas a caixa cabe no terminal normal (40 linhas): o Codex mostra cerca de 12 linhas de texto nele. Passando disso o terminal é aumentado. */
+export const LINHAS_QUE_CABEM_NO_TERMINAL = 10;
+export const MAX_LINHAS_DO_TERMINAL = 1000;
+export const REDESENHO_APOS_REDIMENSIONAR_MS = 300;
 export const INTERVALO_MS = 25;
+/** Teto da espera, depois de cada pedaço da colagem, para o CLI desenhar a tela em resposta antes do pedaço seguinte. */
+export const ESPERA_DO_DESENHO_MAX_MS = 250;
+/** Quanto tempo, no meio de uma colagem, a leitura da caixa insiste antes de achar que a tela já não mostra a caixa de composição. */
+export const PACIENCIA_NA_COLAGEM_MS = 1_500;
+/** Teto da espera, depois do último pedaço de uma colagem grande, para a caixa mostrar o texto inteiro antes do Enter. */
+export const ESPERA_DA_CAIXA_COM_O_TEXTO_MS = 30_000;
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;
@@ -68,6 +88,10 @@ export const AVISO_DE_FILA_APOS_MS = 20_000;
 
 /** Um Enter vindo de fora (o dono, pelo terminal) segura a fila até o recibo dele chegar ou até este prazo. */
 export const ENTER_MANUAL_SEGURA_FILA_MS = 15_000;
+/** Destravar: o Ctrl+C que esvazia a caixa só pode ser mandado de novo depois disto (dois seguidos fecham o CLI), e a tela tem este
+ *  tempo para mostrar a caixa vazia depois dele. */
+export const TRAVA_CTRL_C_MS = 5_000;
+export const ESPERA_CAIXA_LIMPAR_MS = 3_000;
 /** Quantos pedidos retidos (incertos) ficam guardados no arquivo; ao passar disso o mais antigo é descartado, com aviso. */
 export const MAX_RETIDOS = 20;
 

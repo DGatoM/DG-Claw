@@ -2,7 +2,7 @@ import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
-import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
+import { COLUNAS_DO_TERMINAL, ESPERA_DA_CAIXA_COM_O_TEXTO_MS, ESPERA_DO_DESENHO_MAX_MS, FATOR_DE_ALTURA_DA_COLAGEM, FOLGA_DE_LINHAS_DA_COLAGEM, INTERVALO_MS, LINHAS_DO_TERMINAL, LINHAS_QUE_CABEM_NO_TERMINAL, MAX_BYTES_DIRETOS_ESPERANDO, MAX_LINHAS_DO_TERMINAL, REDESENHO_APOS_REDIMENSIONAR_MS, MAX_ENVIOS_DIRETOS_ESPERANDO, PACIENCIA_NA_COLAGEM_MS, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
 
 /**
@@ -79,12 +79,17 @@ export function digitarEEnviar(
     largar();
     suporte.texto = null;
     try {
-      resolver(await digitar(s, t, daFila, envio, procAceito, cancelado));
+      resolver(await comTerminalAltoParaColar(s, t, procAceito, () => digitar(s, t, daFila, envio, procAceito, cancelado)));
     } catch (err) {
       rejeitar(err);
     }
   });
   s.cadeiaDeEnvio = elo;
+  s.enviosNaCadeia += 1;
+  const saiuDaCadeia = () => {
+    s.enviosNaCadeia -= 1;
+  };
+  elo.then(saiuDaCadeia, saiuDaCadeia);
   if (sinal && direto) {
     const desistir = () => {
       if (suporte.comecou || suporte.texto === null) return;
@@ -96,6 +101,47 @@ export function digitarEEnviar(
     else sinal.addEventListener("abort", desistir, { once: true });
   }
   return resposta;
+}
+
+/** Quantas linhas o texto ocupa na caixa de composição (cada linha do texto quebra a cada ~COLUNAS_DO_TERMINAL colunas; conta a mais, nunca a menos). */
+export function linhasDaCaixa(texto: string): number {
+  const largura = COLUNAS_DO_TERMINAL - 6;
+  let n = 0;
+  for (const linha of texto.split("\n")) n += Math.max(1, Math.ceil(linha.length / largura));
+  return n;
+}
+
+/**
+ * Enquanto um texto com muitas linhas é colado, o terminal (o PTY e o emulador) fica mais alto: com a caixa de composição inteira na
+ * tela o leitor de caixa de sempre a reconhece a cada pedaço, e o Claude não colapsa a colagem em "[Pasted text +N lines]". O tamanho
+ * volta ao normal em qualquer saída (envio feito, retido, erro), desde que seja o mesmo terminal: o CLI redesenha nos dois tamanhos.
+ * Se o texto passa do teto, o terminal chega ao teto e a caixa pode continuar sem ser reconhecida: o envio fica retido, como antes.
+ */
+async function comTerminalAltoParaColar<T>(s: Sessao, texto: string, proc: Sessao["proc"], enviar: () => Promise<T>): Promise<T> {
+  const caixa = linhasDaCaixa(texto);
+  if (caixa <= LINHAS_QUE_CABEM_NO_TERMINAL || s.proc !== proc || !proc) return enviar();
+  const linhas = Math.min(Math.ceil(caixa * FATOR_DE_ALTURA_DA_COLAGEM) + FOLGA_DE_LINHAS_DA_COLAGEM, MAX_LINHAS_DO_TERMINAL);
+  try {
+    proc.resize(COLUNAS_DO_TERMINAL, linhas);
+    s.emulador?.resize(COLUNAS_DO_TERMINAL, linhas);
+  } catch (err) {
+    log.aviso(s.a("entrada"), `não consegui aumentar o terminal para ${linhas} linhas antes de colar o texto (${err instanceof Error ? err.message : String(err)}); sigo com o tamanho normal`);
+    return enviar();
+  }
+  // O CLI redesenha a tela ao receber o novo tamanho; sem esta espera a primeira leitura pegaria o desenho antigo.
+  await new Promise((r) => setTimeout(r, REDESENHO_APOS_REDIMENSIONAR_MS));
+  try {
+    return await enviar();
+  } finally {
+    if (s.proc === proc) {
+      try {
+        proc.resize(COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL);
+        s.emulador?.resize(COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL);
+      } catch (err) {
+        log.aviso(s.a("entrada"), `não consegui devolver o terminal ao tamanho normal (${LINHAS_DO_TERMINAL} linhas): ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
 }
 
 /** Envios diretos demais esperando a vez de um mesmo agente (a rota responde 429 ENVIOS_DEMAIS). Nada foi escrito. */
@@ -139,7 +185,10 @@ async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscri
   // Antes do primeiro byte a caixa também precisa estar VAZIA (e a tela precisa ser posterior à última tecla do dono).
   const pronta = (tela: string) => caixaIdentificada(tela) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
   let tela = await lerTelaSemSaidaNova(s, proc);
-  for (let k = 0; k < 2 && s.proc === proc && !pronta(tela); k++) {
+  // No meio de uma colagem o CLI desenha sem parar (com o terminal alto, cada pedaço redesenha a caixa inteira) e a leitura pode vir
+  // pela metade: ali a paciência é maior. Antes do primeiro byte continuam as 2 releituras.
+  const limite = Date.now() + (paraPrimeiraEscrita ? 2 * (SILENCIO_DA_MASCARA_MS + 30) : PACIENCIA_NA_COLAGEM_MS);
+  for (let k = 0; s.proc === proc && !pronta(tela) && (k < 2 || (!paraPrimeiraEscrita && Date.now() < limite)); k++) {
     await new Promise((r) => setTimeout(r, SILENCIO_DA_MASCARA_MS + 30));
     tela = await lerTelaSemSaidaNova(s, proc);
   }
@@ -317,6 +366,10 @@ async function digitar(
     if (envio) envio.escreveuAlgo = true;
     s.escrever(texto);
     esperadas = s.entradasManuais;
+    if (envio) {
+      envio.entradasAposEscrita = esperadas;
+      envio.escritoAte = texto.length;
+    }
     await new Promise((r) => setTimeout(r, pausa));
     if (s.proc !== proc) return terminalTrocado(s, envio);
     // O cliente do envio direto desistiu durante a pausa: o Enter não é apertado, e o texto fica na caixa.
@@ -349,14 +402,23 @@ async function digitar(
       }
     }
     if (envio) envio.escreveuAlgo = true;
+    const seqAntes = s.seq;
     s.escrever(pedacoEm(texto, i));
     esperadas = s.entradasManuais;
     i += pedacoEm(texto, i).length;
+    if (envio) {
+      envio.entradasAposEscrita = esperadas;
+      envio.escritoAte = i;
+    }
     if (i >= texto.length) {
       // Uma folga depois do último pedaço: o TUI ainda está processando o burst quando o write retorna.
       await new Promise((r) => setTimeout(r, Math.max(120, pausa)));
     } else {
       await new Promise((r) => setTimeout(r, INTERVALO_MS));
+      // Contrapressão (só no Claude): o próximo pedaço só sai depois de o CLI desenhar algo em resposta a este, com teto de espera. Dois
+      // pedaços que ele lê juntos, com a máquina carregada, parecem uma colagem, e ele a troca por <pasted_content>. No Codex isto
+      // atrapalha: com as pausas maiores entre os pedaços ele deixa de tratar o texto como colagem e o consome muito devagar (medido).
+      if (s.motor.provedor === "claude") for (let t = INTERVALO_MS; s.seq === seqAntes && t < ESPERA_DO_DESENHO_MAX_MS && s.proc === proc; t += 10) await new Promise((r) => setTimeout(r, 10));
     }
   }
   if (parou) {
@@ -368,7 +430,22 @@ async function digitar(
   if (s.proc !== proc) return terminalTrocado(s, envio);
   // O cliente do envio direto desistiu enquanto os últimos pedaços eram colados: o Enter não é apertado, e o texto fica na caixa.
   if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_NA_COLAGEM);
+  // Com o terminal alto o CLI leva segundos para consumir uma colagem grande (cada tecla redesenha a caixa inteira): o Enter vai atrás do texto
+  // no terminal e seria processado na ordem, mas o recibo dele só chega depois disso e a espera dele (reciboMs) é curta. Esperar a caixa
+  // mostrar o texto todo evita dar o pedido como incerto à toa.
+  if (linhasDaCaixa(texto) > LINHAS_QUE_CABEM_NO_TERMINAL) await esperarCaixaComOTexto(s, proc, texto);
+  if (s.proc !== proc) return terminalTrocado(s, envio);
   return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
+}
+
+/** Espera, até ESPERA_DA_CAIXA_COM_O_TEXTO_MS, a tela mostrar na caixa o texto inteiro (ou o terminal ser trocado). Passado o prazo segue
+ *  assim mesmo: quem decide o que fazer com a tela é o Enter, como sempre. */
+async function esperarCaixaComOTexto(s: Sessao, proc: Sessao["proc"], texto: string): Promise<void> {
+  const limite = Date.now() + ESPERA_DA_CAIXA_COM_O_TEXTO_MS;
+  while (s.proc === proc && Date.now() < limite) {
+    if (estadoDaCaixa(await s.telaAtualSincronizada(), texto) === "mesmo-texto") return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
 }
 
 /** Por que a colagem longa de um envio direto parou depois de já ter escrito algo: quem pediu (a CLI, com timeout) desistiu. */
@@ -774,7 +851,9 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
     // caixa, e acabar() solta a fila logo depois: sem ela, o próximo pedido seria digitado por cima dele.
     if (suspender && (!envio || envio.aguardando)) suspenderPorRascunho(s);
     if (!envio?.aguardando) return;
-    reter(s, envio.item, motivo);
+    // Passa o envio e o contador da última tecla do próprio runner: o Destravar precisa do trecho escrito e do terminal para provar que a caixa
+    // só tem o que o runner escreveu (sem eles ele recusaria o Ctrl+C e o dono teria de limpar a caixa à mão).
+    reter(s, envio.item, motivo, envio, entradasEsperadas);
     talvezSoltarFila(s);
   };
 

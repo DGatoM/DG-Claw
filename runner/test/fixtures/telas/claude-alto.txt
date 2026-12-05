@@ -1,0 +1,39 @@
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e vírgulas
+
+  Segundo parágrafo normal, explicando o contexto.
+  Ajuste o painel conforme a lista abaixo, com cuidado.
+  - item de teste com acentuação e v.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                                                  ctrl+g to edit in Vim

@@ -28,6 +28,8 @@ const PURO = window.DGConversaPuro || (() => {
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
+    confereDestravar: () => false,
+    mensagemDeErroDoDestravar: () => 'Não sei se o pedido voltou à fila. Confira a conversa antes de mandar de novo.',
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
 })();
@@ -1198,17 +1200,20 @@ function filaSincroniza() {
   // lista cortada pelo servidor (muitas mensagens na fila): ausência nela não prova que a mensagem saiu
   const lista = est && Array.isArray(est.na_fila) ? est.na_fila : null;
   const completa = !(est && est.na_fila_parcial);   // lista parcial: presença vale, ausência não prova nada
+  // Pedido retido pelo runner (não chegou, ou não se sabe): sair da fila não é "entregue" enquanto ele estiver aqui.
+  const retidos = est && Array.isArray(est.retidos) ? est.retidos : [];
+  const idsRet = new Set(retidos.map(x => x.msg).filter(Boolean));
   if (lista) {
     const ids = new Set(lista.map(x => x.msg).filter(Boolean));
     for (const p of pendentes) {
       // lista atrasada (o runner ainda não tinha a mensagem quando foi consultado) não apaga o aviso: 6 s de folga
-      if (completa && p.fila && p.msgId && !ids.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000) { p.fila = null; mudou = true; }
+      if (completa && p.fila && p.msgId && !ids.has(p.msgId) && !idsRet.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000) { p.fila = null; mudou = true; }
       else if (!p.fila && p.msgId && ids.has(p.msgId) && p.estado === 'enviada') { p.fila = 'resposta'; mudou = true; }
     }
     // balão que só existia por causa da fila (reconstruído do servidor) sai quando a mensagem sai dela: a cópia
     // de verdade já está chegando na thread
     const antes = pendentes.length;
-    if (completa) pendentes = pendentes.filter(p => !(p.daFila && p.msgId && !ids.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000));
+    if (completa) pendentes = pendentes.filter(p => !(p.daFila && !p.descartado && p.msgId && !ids.has(p.msgId) && !idsRet.has(p.msgId) && atvAgoraMs() - (p.filaEm || 0) > 6000));
     if (pendentes.length !== antes) mudou = true;
     // o evento da fila chegou antes da resposta do envio: o balão reconstruído cede ao otimista
     const ids2 = new Set(pendentes.filter(p => !p.daFila && p.msgId).map(p => p.msgId));
@@ -1237,6 +1242,34 @@ function filaSincroniza() {
       if (x && p.filaEm !== x.em) { p.filaEm = x.em; mudou = true; }
     }
   }
+  if (est && Array.isArray(est.retidos)) {
+    for (const p of pendentes) {
+      const x = p.msgId ? retidos.find(y => y.msg === p.msgId) : (p.semMsg && p.retido ? retidos.find(y => y.id === p.retido.id) : null);
+      const novo = x ? { id: x.id, chegou: x.chegou } : null;
+      if (JSON.stringify(novo) !== JSON.stringify(p.retido || null)) { p.retido = novo; mudou = true; }
+    }
+    // retido que não tem balão nesta página (recarregou, ou o envio veio de outro aparelho): ganha um
+    for (const x of retidos) {
+      // Pedido sem mensagem de conversa (um comando cru, ou o que veio de outro canal): aparece pelo código e pelo horário.
+      if (x.msg ? pendentes.some(p => p.msgId === x.msg) : pendentes.some(p => p.semMsg && p.retido && p.retido.id === x.id)) continue;
+      const quando = new Date(x.em);
+      const hh = quando.toTimeString().slice(0, 5);
+      pendentes.push({
+        semMsg: !x.msg,
+        n: ++seqPendente, texto: x.texto || (x.msg ? 'Mensagem enviada às ' + hh + ' que ficou retida. O texto não está disponível nesta tela agora.' : 'Pedido das ' + hh + ' (código ' + x.id + ') que ficou retido. Não é uma mensagem desta conversa e o texto não está disponível nesta tela.'), estado: 'enviada', erro: null, cid: novoClienteId(),
+        criadoEm: x.em, epLocal: x.em / 1000, ep: x.em / 1000 - 2, tentativa: 1,
+        hhmm: hh, dia: quando.toLocaleDateString('pt-BR'),
+        fila: null, filaEm: x.em, msgId: x.msg || null, daFila: true, retido: { id: x.id, chegou: x.chegou }, semTexto: !x.texto,
+      });
+      mudou = true;
+    }
+  }
+  if (est && Array.isArray(est.retidos)) {
+    const antesSemMsg = pendentes.length;
+    pendentes = pendentes.filter(p => !(p.semMsg && !p.retido && !p.descartado));   // o pedido sem mensagem deixou de ser retido
+    if (pendentes.length !== antesSemMsg) mudou = true;
+  }
+  avisoDestravarSincroniza(est, retidos);
   for (const p of pendentes) {
     if (!p.fila) continue;
     // runner sem a lista: agente ocioso e a cópia ainda não apareceu, o aviso já não vale
@@ -1628,12 +1661,24 @@ function transplantaAudio(velho, novo) {
    'falhou' não some sozinho: a pessoa decide se reenvia ou descarta. */
 function metaPendente(p) {
   if (p.estado === 'enviada') {
+    // O botão Destravar não reenvia: o pedido retido é descartado e o dono manda de novo pela conversa (o texto, se está na tela, pode ser copiado para a caixa).
+    const copiar = p.semTexto ? '' : ` <button class="mini copiar" data-pend="${p.n}">Copiar texto</button>`;
+    if (p.descartado) {
+      const incerto = p.descartado.chegou === 'incerto';
+      return `<span class="meta retido">${dsIcone('alert')} ${incerto ? 'Pode não ter chegado ao agente. Confira a conversa antes de mandar de novo.' : 'Não chegou ao agente. Mande de novo pela conversa.'}${copiar}</span>`;
+    }
+    if (p.retido) {
+      const nao = p.retido.chegou === 'nao';
+      return `<span class="meta retido" title="${nao ? 'O runner escreveu o texto no terminal mas nunca deu o Enter' : 'O runner não conseguiu provar que o agente recebeu o pedido'}">` +
+             `${dsIcone('alert')} ${nao ? 'Não chegou ao agente' : 'Não sei se chegou ao agente'} ` +
+             `<button class="mini destravar" data-pend="${p.n}">Destravar</button>${copiar}</span>`;
+    }
     if (p.fila && TR) {
       const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
       const t = TR.textoFila(p.fila, !!est && est.alerta === 'permissao', p.filaEm, atvAgoraMs());
-      if (t) return `<span class="meta fila" title="entregue ao agente, que ainda não chegou nela">${dsIcone('check')} ${esc(p.hhmm)} · ${esc(t)}</span>`;
+      if (t) return `<span class="meta fila" title="na fila do agente, que ainda não chegou nela">${dsIcone('check')} ${esc(p.hhmm)} · ${esc(t)}</span>`;
     }
-    return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
+    return `<span class="meta" title="enviada ao agente">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
   if (p.estado === 'falhou' && p.recusado) {   // comando recusado: reenviar daria o mesmo erro
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">recusado</span> ` +
@@ -4293,7 +4338,63 @@ wrap.addEventListener('click', ev => {
   if (!p) return;
   if (bt.classList.contains('reenviar')) reenviar(p);
   else if (bt.classList.contains('descartar')) descartar(p);
+  else if (bt.classList.contains('destravar') && p.retido) destravar(p.retido.id, p.retido.chegou === 'incerto');
+  else if (bt.classList.contains('copiar') && !p.semTexto) copiarParaOCampo(p);
 });
+
+/* Destravar: o runner esvazia a caixa do terminal do agente (um Ctrl+C) e solta a digitação parada. Ele NÃO reenvia nada: o pedido retido é
+   descartado e a pessoa manda de novo pela conversa, passando pelos mesmos filtros de qualquer envio novo. A confirmação diz o que se perde. */
+let destravando = false;
+async function destravar(id, incerto) {
+  if (destravando) return;
+  const est = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
+  if (id || (est && est.digitacao_suspensa)) {
+    const frase = 'O que estiver escrito e não enviado no terminal de ' + AGENTE.nome + ' será apagado' +
+      (id ? ', e esta mensagem sai da fila sem ser enviada. ' + (incerto ? 'Ela pode já ter chegado ao agente. ' : '') + 'Para mandar de novo, use a conversa.' : '.') + ' Continuar?';
+    if (!window.confirm(frase)) return;
+  }
+  destravando = true;
+  mostraErro('');
+  try {
+    const ids = id ? [id] : [];
+    const d = await api(API + '/destravar', { method: 'POST', body: { descartar: ids }, timeoutMs: 30000 });
+    // Só vale como feito o que o runner confirmou com o id exato do pedido: resposta cortada, sem ok ou com outros ids é resultado incerto.
+    if (!PURO.confereDestravar(d, ids)) {
+      mostraErro('Não sei se o destravamento de ' + AGENTE.nome + ' foi feito: a resposta não confirma o pedido. Atualize a tela e confira o terminal e a conversa antes de tentar de novo.');
+      return;
+    }
+    for (const p of pendentes) {
+      if (p.retido && ids.includes(p.retido.id)) { p.descartado = { chegou: p.retido.chegou }; p.retido = null; }
+    }
+    render();
+    mostraAviso(ids.length ? 'Destravei ' + AGENTE.nome + ': a mensagem não foi enviada, mande de novo pela conversa.' : 'Destravei ' + AGENTE.nome + ': a caixa do terminal está livre.');
+  } catch (e) {
+    mostraErro(PURO.mensagemDeErroDoDestravar(AGENTE.nome, e));
+  } finally {
+    destravando = false;
+  }
+}
+
+/* Copia o texto do balão para a caixa de mensagem da conversa, sem enviar nada: a pessoa confere e manda como qualquer mensagem nova. */
+function copiarParaOCampo(p) {
+  if (!p.texto) return;
+  entrada.value = p.texto;
+  ajustaCampo();
+  entrada.focus();
+  mostraAviso('O texto voltou para a caixa de mensagem. Confira e envie quando quiser.');
+}
+
+/* Aviso discreto: a digitação automática está parada (a caixa do terminal tem texto ou um diálogo) e nenhum balão de pedido retido
+   está na tela para oferecer o botão. O texto vem de textContent, nunca de innerHTML. */
+const btnDestravar = document.getElementById('btnDestravar');
+if (btnDestravar) btnDestravar.onclick = () => destravar(null, false);
+function avisoDestravarSincroniza(est, retidos) {
+  const el = document.getElementById('avisoDestravar');
+  if (!el) return;
+  const mostrar = !!(est && est.digitacao_suspensa) && retidos.length === 0;
+  el.hidden = !mostrar;
+  if (mostrar) el.querySelector('.txt').textContent = 'As mensagens a ' + AGENTE.nome + ' estão paradas: a caixa do terminal dele tem texto ou um aviso aberto.';
+}
 
 const LIMITE_ESPERA_MS = 180000;   // 3 minutos, com botão de parar
 
@@ -4622,7 +4723,7 @@ async function esperaResposta(since) {
   const respostas = msgs.filter(m => ehResposta(m, since));
   if (pararPedido) {
     setEstado('parei de esperar');
-    mostraAviso('Parei de esperar. A mensagem foi entregue: a resposta aparece ' +
+    mostraAviso('Parei de esperar. A mensagem foi enviada ao agente: a resposta aparece ' +
                 'aqui sozinha quando ela mandar.');
   } else if (!respostas.length) {
     // sem faixa de propósito: a resposta chega sozinha pelo stream, e a escuta continua

@@ -198,3 +198,40 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.equal((await P.baixarNoPwaIos('/v', 'v.txt', deps)).via, 'aba');
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
+
+test('confereDestravar: só vale ok:true com exatamente os ids pedidos; resposta cortada ({}) ou com outros ids é incerta', () => {
+  assert.equal(P.confereDestravar({ ok: true, descartados: ['aaaa0001'] }, ['aaaa0001']), true);
+  assert.equal(P.confereDestravar({ ok: true, descartados: [] }, []), true);
+  assert.equal(P.confereDestravar({}, ['aaaa0001']), false, 'JSON cortado vira {}');
+  assert.equal(P.confereDestravar({}, []), false, 'sem ok:true nem o "caixa livre" vale');
+  assert.equal(P.confereDestravar({ ok: true, descartados: ['bbbb0002'] }, ['aaaa0001']), false);
+  assert.equal(P.confereDestravar({ ok: true, descartados: ['aaaa0001', 'bbbb0002'] }, ['aaaa0001']), false);
+  assert.equal(P.confereDestravar({ ok: true, descartados: ['aaaa0001'] }, []), false);
+  assert.equal(P.confereDestravar({ ok: true, descartados: ['aaaa0001', 'aaaa0001'] }, ['aaaa0001', 'aaaa0002']), false);
+  assert.equal(P.confereDestravar(null, []), false);
+  assert.equal(P.confereDestravar({ ok: false, descartados: [] }, []), false);
+});
+
+test('mensagemDeErroDoDestravar: rede, tempo esgotado e resposta ilegível dizem que não se sabe; só a recusa conhecida diz "Não consegui destravar"', () => {
+  const incerta = 'Não sei se destravou. Confira a conversa.';
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', new Error('o app não respondeu (sem rede)')), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', new Error('o app não respondeu em 30 s')), incerta);
+  const ilegivel = Object.assign(new Error('a API respondeu 502'), { status: 502, dados: null });
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', ilegivel), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('x'), { status: 504, dados: {} })), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('Não sei se o destravamento foi feito'), { status: 504, codigo: 'INCERTO', dados: { erro: 'Não sei se o destravamento foi feito', codigo: 'INCERTO' } })), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', null), incerta);
+  const recusa = Object.assign(new Error('Há um envio em curso.'), { status: 409, dados: { erro: 'Há um envio em curso.', codigo: 'ENVIO_EM_CURSO' } });
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', recusa), 'Não consegui destravar Ana: Há um envio em curso.');
+  // Só combinações conhecidas de status e código emitidas pelo Web valem como falha definitiva.
+  const com = (status, codigo, erro = 'motivo') => Object.assign(new Error(erro), { status, dados: { erro, codigo } });
+  for (const [status, codigo] of [[400, 'DESCARTAR_INVALIDO'], [403, 'SO_O_DONO'], [409, 'CAIXA_NAO_LIMPOU'], [501, 'RUNNER_ANTIGO'], [502, 'FILA_NAO_GRAVADA'], [502, 'FILA_ILEGIVEL'], [503, 'RUNNER_FORA']]) {
+    assert.equal(P.destravarFalhouComCerteza(com(status, codigo)), true, `${status} ${codigo}`);
+  }
+  for (const [status, codigo] of [[500, undefined], [500, 'ENVIO_EM_CURSO'], [502, undefined], [502, 'CODIGO_QUE_NAO_CONHECO'], [504, 'INCERTO'], [504, 'RUNNER_FORA'], [409, 'FILA_NAO_GRAVADA'], [403, 'ENVIO_EM_CURSO']]) {
+    assert.equal(P.destravarFalhouComCerteza(com(status, codigo)), false, `${status} ${codigo}`);
+    assert.equal(P.mensagemDeErroDoDestravar('Ana', com(status, codigo)), incerta, `${status} ${codigo}`);
+  }
+  // Um 5xx genérico com texto de erro (um proxy, por exemplo) também é incerto.
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('Bad Gateway'), { status: 502, dados: { erro: 'Bad Gateway' } })), incerta);
+});
