@@ -171,6 +171,8 @@ test('telas: primeiro acesso destaca o usuário e a regra dos 12 caracteres; log
   assert.match(lh, /Esqueci a senha/);
   assert.match(lh, /sudo dgclaw senha trocar/);
   assert.match(lh, /Mandar convite de novo/);
+  assert.doesNotMatch(lh, /Claude do terminal/);
+  assert.match(lh, /Nunca escreva a senha numa conversa com a IA/);
   // nada de lembrar o usuário: o código só apaga a chave antiga
   assert.doesNotMatch(lj, /setItem/);
   assert.match(lj, /localStorage\.removeItem\('dgclaw-ultimo-usuario'\)/);

@@ -587,8 +587,6 @@ function lcDesenha() {
     corpo.push(e);
   }
   const pe = lcEl_('div', 'lc-pe');
-  // código recusado: o botão de tentar de novo fica à vista, ao lado do campo
-  if (lc.erroCodigo && v.fase === 'codigo') pe.append(lcBotao('Gerar link novo', 'lc-principal', lcNovoLink));
   if (v.botao) pe.append(lcBotao(lc.ocupado && v.fase === 'inicio' ? 'Conectando…' : v.botao, 'lc-principal', lcComeca));
   if (v.entrarDeNovo) pe.append(lcBotao('Entrar de novo', 'lc-leve', lcComeca));
   if (v.cancelar) pe.append(lcBotao('Cancelar', 'lc-leve', lcCancela));
@@ -740,21 +738,6 @@ async function lcEnviaCodigo() {
     lc.erroCodigo = (t && t.texto) || 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
   } finally { lc.ocupado = false; lcDesenha(); }
   if (!lc.erroCodigo) lcConfere();
-}
-
-/* Código recusado: cancela o login parado e começa outro, de uma vez (o runner só aceita um login por vez). */
-async function lcNovoLink() {
-  if (lc.ocupado) return;
-  lc.ocupado = true; lc.erro = ''; lc.erroCodigo = ''; lc.enviouEm = 0; lc.codigo = '';
-  lcLimpaCampoCodigo();   // o redesenho copia o campo para lc.codigo: sem limpar o campo, o código antigo voltaria
-  lcDesenha();
-  try {
-    await api(LOGIN_API, { method: 'DELETE', timeoutMs: 20000 });
-  } catch (e) {
-    console.warn('cartão de login: o cancelamento antes do link novo falhou (' + e.message + '); tento gerar mesmo assim.');
-  }
-  lc.ocupado = false;
-  await lcComeca();
 }
 
 async function lcCancela() {
@@ -4202,17 +4185,15 @@ function conectarAgora() {
   rolagem.aoFim();
 }
 
-/* Faixa vermelha de UMA linha: a frase de gente, "Conectar agora", e o texto técnico só atrás de "ver detalhes". */
-function mostraErroLogin(mensagem, detalhe, porChave) {
-  mostraErro(mensagem);
+/* Complemento da faixa de erro de login: "Conectar agora" (o dono abre o login aqui; o colaborador vai à página
+   Conectar conta) e o texto técnico só atrás de "ver detalhes". */
+function mostraErroLogin(detalhe) {
   const acoes = document.createElement('div');
   acoes.className = 'acoes';
-  if (porChave) {   // chave de API recusada: o caminho é o Cofre do painel (só o dono), não um login de assinatura
-    if (!COLAB) {
-      const l = document.createElement('a');
-      l.className = 'mini'; l.href = '/p/' + encodeURIComponent(AGENTE.id) + '/#aba=cofre'; l.textContent = 'Abrir o Cofre';
-      acoes.append(l);
-    }
+  if (COLAB) {
+    const l = document.createElement('a');
+    l.className = 'mini'; l.href = '/conectar'; l.textContent = 'Conectar agora';
+    acoes.append(l);
   } else {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'mini'; b.textContent = 'Conectar agora';
@@ -4350,15 +4331,22 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if ((e.codigo === 'SEM_LOGIN' || e.codigo === 'LOGIN_EXPIRADO' || e.codigo === 'CHAVE_RECUSADA') && !pend.anexos) {
-      // A mensagem não se perde: o balão sai e o texto volta ao campo, antes do que a pessoa já tenha digitado.
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
+      // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
-        entrada.value = entrada.value.trim() ? pend.texto + '\n' + entrada.value : pend.texto;
-        ajustaCampo();
+        if (!entrada.value.trim()) { entrada.value = pend.texto; ajustaCampo(); }
       }
-      if (e.codigo === 'LOGIN_EXPIRADO') leAbreAoRecusar();
-      mostraErroLogin(e.message, e.dados && e.dados.detalhe, e.codigo === 'CHAVE_RECUSADA');
+      leAbreAoRecusar();
+      avisaEntrega(pend, false, e.message);
+      return false;
+    }
+    if (e.codigo === 'SEM_LOGIN') {
+      // Como em qualquer falha de envio: o balão fica com "reenviar" e o campo de digitar não é tocado.
+      // A faixa ganha só o "Conectar agora".
+      const vale = pendentes.includes(pend) && pend.tentativa === tentativa && pend.estado === 'enviando';
+      falhouTentativa(pend, tentativa, 'Não consegui entregar a mensagem: ', e.message);
+      if (vale) mostraErroLogin(e.dados && e.dados.detalhe);
       avisaEntrega(pend, false, e.message);
       return false;
     }

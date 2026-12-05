@@ -40,11 +40,28 @@
     return g('day') + '/' + g('month') + '/' + g('year') + ' ' + g('hour') + ':' + g('minute');
   }
 
+  /* Os fusos são diferentes? Só então a tela rotula a regra ("horário do servidor") e a próxima vez ("no seu horário"). */
+  function fusosDiferem(fusoServidor, fusoAparelho) {
+    return !!(fusoServidor && fusoAparelho && fusoServidor !== fusoAparelho);
+  }
+
+  /* "todo dia às 09:00" é hora do servidor; com o aparelho em outro fuso ganha o rótulo. */
+  function textoRegra(regraTexto, fusoServidor, fusoAparelho) {
+    const t = String(regraTexto || '');
+    return fusosDiferem(fusoServidor, fusoAparelho) ? t + ' (horário do servidor)' : t;
+  }
+
+  /* A próxima vez aparece no fuso do aparelho; com fusos diferentes, diz isso. */
+  function textoProxima(proxima, fusoServidor, fusoAparelho) {
+    const t = fmt(proxima, fusoAparelho);
+    return fusosDiferem(fusoServidor, fusoAparelho) && t !== 'sem data' ? t + ' (no seu horário)' : t;
+  }
+
   /* Rodapé da tela: o fuso em que os horários aparecem e, se o servidor estiver em outro, o dele. */
   function textoFuso(fusoServidor, fusoAparelho) {
-    let t = 'Horários no fuso deste aparelho (' + (fusoAparelho || 'não identificado') + ').';
+    let t = 'As datas das próximas vezes aparecem no fuso deste aparelho (' + (fusoAparelho || 'não identificado') + ').';
     if (fusoServidor && fusoAparelho && fusoServidor !== fusoAparelho) {
-      t += ' O servidor está em ' + fusoServidor + ': a hora que você escolhe ao criar um lembrete vale nesse fuso, e a tela mostra tudo no do aparelho.';
+      t += ' O servidor está em ' + fusoServidor + ': a hora que você escolhe ao criar um lembrete e a regra ("todo dia às 09:00") valem nesse fuso.';
     }
     return t;
   }
@@ -127,7 +144,7 @@
     },
   };
 
-  if (!raiz.document) return { montaCorpo, fmt, textoFuso, fraseAvisos, ROTULO_ESTADO, PASSOS };
+  if (!raiz.document) return { montaCorpo, fmt, textoFuso, textoRegra, textoProxima, fraseAvisos, ROTULO_ESTADO, PASSOS };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   const $ = id => document.getElementById(id);
@@ -222,6 +239,8 @@
     if (trabalho.length) sel.value = trabalho[0].id;
   }
 
+  let fusoServidor = '';   // fuso em que o servidor lê as regras (vem do agendador)
+
   function linhaHtml(l) {
     const aberto = abertos.has(l.id);
     const acoes = `<button type="button" class="lp-btn" data-hist="${esc(l.id)}">${aberto ? 'Esconder histórico' : 'Histórico'}</button>` +
@@ -229,9 +248,9 @@
         ? `<button type="button" class="lp-btn" data-retomar="${esc(l.id)}">Retomar</button>`
         : `<button type="button" class="lp-btn" data-pausar="${esc(l.id)}">Pausar</button>`) +
       `<button type="button" class="lp-btn perigo" data-apagar="${esc(l.id)}">Apagar</button>`;
-    return `<tr data-id="${esc(l.id)}"><td data-r="Lembrete">${esc(l.texto)}<span class="lp-regra">${esc(l.regra_texto)}</span></td>` +
+    return `<tr data-id="${esc(l.id)}"><td data-r="Lembrete">${esc(l.texto)}<span class="lp-regra">${esc(textoRegra(l.regra_texto, fusoServidor, fusoDoAparelho()))}</span></td>` +
       `<td data-r="Agente">${esc(l.agente_nome || l.agente)}</td>` +
-      `<td data-r="Próxima">${esc(fmt(l.proxima, fusoDoAparelho()))}</td>` +
+      `<td data-r="Próxima">${esc(textoProxima(l.proxima, fusoServidor, fusoDoAparelho()))}</td>` +
       `<td data-r="Estado"><span class="lp-chip ${esc(l.estado)}">${esc(ROTULO_ESTADO[l.estado] || l.estado)}</span></td>` +
       `<td class="acoes">${acoes}</td></tr>` +
       (aberto ? `<tr class="lp-hist" data-hist-de="${esc(l.id)}"><td colspan="5"><p class="lp-fraco">${dsCarregando({ rotulo: 'Carregando o histórico', tamanho: 'p' })} Carregando o histórico…</p></td></tr>` : '');
@@ -277,8 +296,9 @@
       return;
     }
     msg('msgGeral', '');
-    pintaLista(r.json.lembretes || []);
     const a = r.json.agendador || {};
+    fusoServidor = a.fuso || '';
+    pintaLista(r.json.lembretes || []);
     $('agendador').textContent = a.erro
       ? 'Atenção: o agendador está parado. ' + a.erro
       : textoFuso(a.fuso, fusoDoAparelho()) + ' Última conferência do agendador: ' + fmt(a.ultimo_tique_em, fusoDoAparelho()) + ' (confere a cada ' + (a.intervalo_s || 15) + ' s).';
@@ -389,5 +409,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { montaCorpo, fmt, textoFuso, fraseAvisos, ROTULO_ESTADO, PASSOS };
+  return { montaCorpo, fmt, textoFuso, textoRegra, textoProxima, fraseAvisos, ROTULO_ESTADO, PASSOS };
 });

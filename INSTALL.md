@@ -30,16 +30,17 @@ caminho recomendado. Contrate a VPS com esse template, abra o terminal dela, dig
 conta e peça: **"Baixa, analisa e instala o DG Claw: https://github.com/DGatoM/DG-Claw"**. O Claude faz o
 resto e mostra os links no fim. Se preferir instalar na mão, siga os três comandos abaixo.
 
-Abra o Claude numa pasta vazia, só para a instalação:
+Primeiro crie uma pasta nova e privada só para a instalação, entre nela e só então abra o Claude:
 
 ```sh
-mkdir -p /root/instalar-dgclaw && cd /root/instalar-dgclaw && claude
+cd "$(mktemp -d /root/instalar-dgclaw-XXXXXX)" && pwd && claude
 ```
 
-Na primeira vez que o Claude Code abre numa pasta, ele mostra a tela **"Quick safety check"**, em inglês,
-com a opção **"No, exit"** já marcada. A tela mostra o caminho da pasta. Se for exatamente
-`/root/instalar-dgclaw`, use a seta do teclado para marcar **"Yes, I trust this folder"** e aperte Enter.
-Se for qualquer outra pasta, escolha **"No, exit"** e abra de novo pelo comando acima.
+A linha mostra o caminho da pasta criada agora. Na primeira vez que o Claude Code abre numa pasta, ele
+mostra a tela **"Quick safety check"**, em inglês, com a opção **"No, exit"** já marcada. Se a pasta
+mostrada nessa tela é exatamente a que acabou de aparecer na linha acima, use a seta do teclado para marcar
+**"Yes, I trust this folder"** e aperte Enter. Se for qualquer outra, escolha **"No, exit"** e rode a linha
+de novo.
 
 ## Os três comandos
 
