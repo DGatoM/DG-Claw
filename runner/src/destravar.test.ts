@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { alimentarTela, dormir, esperarAte, lerLinhasJson, logarClaude, portaLivre, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("destravar");
+process.env.DGCLAW_ESPERA_CAIXA_MS = "2000";   // a espera de 30 s pela caixa com o texto inteiro, encurtada para o teste do Enter retido
 const TOKEN = "teste-" + "b".repeat(40);
 fs.writeFileSync(path.join(amb.raiz, "runner.token"), TOKEN + "\n", { mode: 0o600 });
 process.env.RUNNER_TOKEN_FILE = path.join(amb.raiz, "runner.token");
@@ -274,7 +276,7 @@ test("destravar: caixa com texto que ninguém vai enviar leva UM Ctrl+C, o pedid
 
   const r = await destravar({ descartar: ["dddd0001"] });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
-  assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: ["dddd0001"] } });
+  assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: ["dddd0001"], estados: { dddd0001: "naoEnviado" } } });
   assert.equal(ctrlCs() - antes, 1, "um Ctrl+C só");
   assert.equal(s.digitacaoSuspensaEm, null);
   assert.equal(s.retidos.length, 0);
@@ -478,7 +480,7 @@ test("destravar sem nenhum pedido a descartar: não grava a fila (mesmo com o di
   try {
     const r = await destravar({});
     assert.equal(r.status, 200, JSON.stringify(r.corpo));
-    assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: [] } });
+    assert.deepEqual(r.corpo, { success: true, data: { destravado: true, descartados: [], estados: {} } });
   } finally {
     (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
   }
@@ -498,7 +500,7 @@ test("destravar: arquivo da fila que existe e não dá para ler NÃO é fila vaz
     const r = await destravar({ descartar: ["1111a006"] });
     assert.equal(r.status, 503, JSON.stringify(r.corpo));
     assert.equal(r.corpo.code, "FILA_ILEGIVEL");
-    assert.match(r.corpo.error, /ler o arquivo da fila/);
+    assert.match(r.corpo.error, /abrir o arquivo da fila/);
   } finally {
     (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
   }
@@ -507,6 +509,99 @@ test("destravar: arquivo da fila que existe e não dá para ler NÃO é fila vaz
   assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação continua suspensa");
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
+  espelharFila(s);
+});
+
+test("destravar devolve o estado de entrega de cada pedido descartado: naoEnviado (nunca chegou ao CLI) ou incerto (pode ter chegado)", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [
+    { texto: "estado-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111b001" },
+    { texto: "estado-2", em: 6, digitado: true, incerto: true, id: "1111b002" },
+  ];
+  s.digitacaoSuspensaEm = Date.now();
+  const r = await destravar({ descartar: ["1111b001", "1111b002"] });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.deepEqual(r.corpo.data.estados, { "1111b001": "naoEnviado", "1111b002": "incerto" });
+  assert.equal(JSON.stringify(r.corpo).includes("estado-1"), false, "a resposta não leva o texto dos pedidos");
+  assert.equal(s.retidos.length, 0);
+  espelharFila(s);
+});
+
+test("destravar: um FIFO no lugar do arquivo da fila não trava a leitura: 503 FILA_ILEGIVEL, nada é gravado e o pedido continua retido", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [{ texto: "fifo-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a007" }];
+  s.digitacaoSuspensaEm = Date.now();
+  const arquivo = s.arquivoDaFila;
+  const fifo = path.join(fs.mkdtempSync(path.join(amb.raiz, "fila-fifo-")), "fila.json");
+  execFileSync("mkfifo", [fifo]);
+  (s as { arquivoDaFila: string }).arquivoDaFila = fifo;
+  try {
+    const r = await Promise.race([destravar({ descartar: ["1111a007"] }), dormir(10_000).then(() => "travou" as const)]);
+    assert.notEqual(r, "travou", "a conferência do arquivo da fila travou num FIFO");
+    assert.equal((r as { status: number }).status, 503, JSON.stringify((r as { corpo: unknown }).corpo));
+    assert.equal((r as { corpo: { code: string } }).corpo.code, "FILA_ILEGIVEL");
+  } finally {
+    (s as { arquivoDaFila: string }).arquivoDaFila = arquivo;
+  }
+  assert.deepEqual(s.retidos.map((i) => i.id), ["1111a007"]);
+  assert.equal(fs.statSync(fifo).isFIFO(), true, "o FIFO continua no lugar, sem ser sobrescrito");
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+  espelharFila(s);
+});
+
+test("destravar: gravação da fila sem o fsync da pasta não é sucesso: 503 DESCARTE_INCERTO, o pedido continua retido e a digitação suspensa", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [{ texto: "sem-fsync-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a008" }];
+  espelharFila(s);
+  s.digitacaoSuspensaEm = Date.now();
+  const original = fs.fsyncSync;
+  // Só o fsync da pasta falha (o do arquivo temporário passa).
+  fs.fsyncSync = ((fd: number) => {
+    if (fs.fstatSync(fd).isDirectory()) throw new Error("fsync da pasta falhou de propósito");
+    return original(fd);
+  }) as typeof fs.fsyncSync;
+  try {
+    const r = await destravar({ descartar: ["1111a008"] });
+    assert.equal(r.status, 503, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.code, "DESCARTE_INCERTO");
+    assert.match(r.corpo.error, /não sei se o descarte valeu/);
+  } finally {
+    fs.fsyncSync = original;
+  }
+  assert.deepEqual(s.retidos.map((i) => [i.id, i.naoEnviado]), [["1111a008", true]]);
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação continua suspensa");
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+  espelharFila(s);
+});
+
+test("colagem longa em que a caixa nunca mostra a mensagem inteira (Claude): o Enter NÃO é dado, o pedido fica retido como incerto e nada é enviado", async () => {
+  await subirComCaixaAlta({ FAKE_CAIXA_SO_O_FIM: "1" });
+  s.retidos = [];
+  const texto = textoLongo(1500);
+  assert.ok(texto.split("\n").length > 15);
+  const promptsAntes = claudes().filter((l) => l.modo === "prompt").length;
+  s.enfileirarQuandoOcioso(texto);
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
+  await dormir(600);
+  assert.equal(promptsDe(texto), 0, "o Enter não foi dado");
+  assert.equal(claudes().filter((l) => l.modo === "prompt").length, promptsAntes, "nenhum prompt chegou ao agente");
+  const item = s.retidos[0]!;
+  assert.equal(item.incerto, true);
+  assert.equal(item.naoEnviado, undefined, "sem prova do texto inteiro, o pedido é incerto, nunca \"não enviado\"");
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação fica suspensa com a caixa suja");
+  const visao = (await req("GET", `/api/agents/${ID}`)).corpo.data;
+  assert.equal(visao.retidosLista[0].chegou, "incerto");
+  // Limpa a caixa para os testes seguintes.
+  s.retidos = [];
+  s.digitacaoSuspensaEm = null;
+  s.escrever("\u0003");
+  await dormir(600);
   espelharFila(s);
 });
 

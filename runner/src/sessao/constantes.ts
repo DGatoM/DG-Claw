@@ -43,7 +43,7 @@ export const ESPERA_DO_DESENHO_MAX_MS = 250;
 /** Quanto tempo, no meio de uma colagem, a leitura da caixa insiste antes de achar que a tela já não mostra a caixa de composição. */
 export const PACIENCIA_NA_COLAGEM_MS = 1_500;
 /** Teto da espera, depois do último pedaço de uma colagem grande, para a caixa mostrar o texto inteiro antes do Enter. */
-export const ESPERA_DA_CAIXA_COM_O_TEXTO_MS = 30_000;
+export const ESPERA_DA_CAIXA_COM_O_TEXTO_MS = prazoDoAmbiente("DGCLAW_ESPERA_CAIXA_MS", 30_000);
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;
@@ -114,3 +114,10 @@ export const MAX_BYTES_DIRETOS_ESPERANDO = 1024 * 1024;
 /** Controle de fluxo PTY -> emulador: acima de PENDENTE_PAUSA o PTY é pausado, e só volta a ler abaixo de PENDENTE_RETOMA. */
 export const EMULADOR_PENDENTE_PAUSA = 4 * 1024 * 1024;
 export const EMULADOR_PENDENTE_RETOMA = 1024 * 1024;
+
+/** Prazo em ms que os testes encurtam por variável de ambiente (nunca é configuração do usuário). Valor ausente, não numérico ou fora de
+ *  100 ms a 10 min cai no padrão, para um erro de digitação não zerar a espera. */
+function prazoDoAmbiente(nome: string, padrao: number): number {
+  const v = Number(process.env[nome]);
+  return Number.isFinite(v) && v >= 100 && v <= 600_000 ? v : padrao;
+}

@@ -160,10 +160,13 @@ let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
 // FAKE_CAIXA_ALTA=1: como o Claude real, a caixa tem moldura e cresce com as LINHAS do texto (o "\n" colado vira quebra de linha dentro dela e só o
 // "\r" envia); passando da altura da tela a borda de cima e o marcador saem dela, e o rodapé fica na última linha.
 const caixaAlta = process.env.FAKE_CAIXA_ALTA === "1";
+// FAKE_CAIXA_SO_O_FIM=1 (com FAKE_CAIXA_ALTA): a tela só mostra a última linha do texto, como um TUI que ainda não desenhou (ou perdeu) o começo.
+const soOFim = process.env.FAKE_CAIXA_SO_O_FIM === "1";
 function desenharCaixa() {
   if (caixaAlta) {
     const borda = "\u2500".repeat(120);
-    const linhasDaTela = [borda, ...("\u276f " + linha.split("\n").join("\n  ")).split("\n"), borda, "  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)"];
+    const mostrada = soOFim ? linha.split("\n").slice(-1).join("\n") : linha;
+    const linhasDaTela = [borda, ...("\u276f " + mostrada.split("\n").join("\n  ")).split("\n"), borda, "  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)"];
     // Mais linhas que a tela: o topo (borda e marcador) sai dela, como no Claude de verdade.
     const altura = process.stdout.rows || 40;
     process.stdout.write("\u001b[2J\u001b[H" + linhasDaTela.slice(-altura).join("\r\n"));

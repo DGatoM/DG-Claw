@@ -433,19 +433,29 @@ async function digitar(
   // Com o terminal alto o CLI leva segundos para consumir uma colagem grande (cada tecla redesenha a caixa inteira): o Enter vai atrás do texto
   // no terminal e seria processado na ordem, mas o recibo dele só chega depois disso e a espera dele (reciboMs) é curta. Esperar a caixa
   // mostrar o texto todo evita dar o pedido como incerto à toa.
-  if (linhasDaCaixa(texto) > LINHAS_QUE_CABEM_NO_TERMINAL) await esperarCaixaComOTexto(s, proc, texto);
+  if (linhasDaCaixa(texto) > LINHAS_QUE_CABEM_NO_TERMINAL) {
+    const espera = await esperarCaixaComOTexto(s, proc, texto);
+    if (espera === "terminal-trocado" || s.proc !== proc) return terminalTrocado(s, envio);
+    // Sem a prova de que a caixa tem a mensagem INTEIRA, o Enter não sai: ele mandaria um pedaço (no Codex, um resto sem o começo).
+    // O pedido fica retido como incerto, nunca como "não enviado" (o texto pode ter sido consumido em parte).
+    if (espera === "sem-confirmacao") {
+      if (envio) envio.semProvaDoTexto = true;
+      return parouComTextoNaCaixa(s, envio, `a caixa do terminal não mostrou a mensagem inteira em ${Math.round(ESPERA_DA_CAIXA_COM_O_TEXTO_MS / 1000)} s, e o Enter não foi dado para não enviar só um pedaço`);
+    }
+  }
   if (s.proc !== proc) return terminalTrocado(s, envio);
   return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
 }
 
-/** Espera, até ESPERA_DA_CAIXA_COM_O_TEXTO_MS, a tela mostrar na caixa o texto inteiro (ou o terminal ser trocado). Passado o prazo segue
- *  assim mesmo: quem decide o que fazer com a tela é o Enter, como sempre. */
-async function esperarCaixaComOTexto(s: Sessao, proc: Sessao["proc"], texto: string): Promise<void> {
+/** Espera, até ESPERA_DA_CAIXA_COM_O_TEXTO_MS, a tela mostrar na caixa o texto inteiro. "confirmado" = a caixa tem a mensagem inteira;
+ *  "terminal-trocado" = o terminal saiu ou foi trocado; "sem-confirmacao" = o prazo acabou sem essa prova (quem chama NÃO dá o Enter). */
+async function esperarCaixaComOTexto(s: Sessao, proc: Sessao["proc"], texto: string): Promise<"confirmado" | "terminal-trocado" | "sem-confirmacao"> {
   const limite = Date.now() + ESPERA_DA_CAIXA_COM_O_TEXTO_MS;
   while (s.proc === proc && Date.now() < limite) {
-    if (estadoDaCaixa(await s.telaAtualSincronizada(), texto) === "mesmo-texto") return;
+    if (estadoDaCaixa(await s.telaAtualSincronizada(), texto) === "mesmo-texto") return "confirmado";
     await new Promise((r) => setTimeout(r, 150));
   }
+  return s.proc === proc ? "sem-confirmacao" : "terminal-trocado";
 }
 
 /** Por que a colagem longa de um envio direto parou depois de já ter escrito algo: quem pediu (a CLI, com timeout) desistiu. */

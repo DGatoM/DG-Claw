@@ -31,6 +31,9 @@ export interface SemRecibo {
   /** true depois que algum byte deste envio foi escrito no terminal (marcado imediatamente antes da primeira escrita).
    *  Sem ele, parar ou reiniciar o terminal devolve o pedido para a frente da fila em vez de retê-lo como incerto. */
   escreveuAlgo?: boolean;
+  /** true quando o envio parou porque a caixa não mostrou a mensagem inteira antes do Enter: o pedido é retido como incerto (nunca como
+   *  "não enviado"), porque o CLI pode ter consumido parte do texto (no Codex, uma quebra de linha crua pode ter submetido uma linha). */
+  semProvaDoTexto?: boolean;
   /** O valor de `entradasManuais` logo depois da última escrita do TEXTO deste envio (não do Enter). Se for o mesmo quando o envio é
    *  retido sem Enter, ninguém de fora escreveu no terminal depois do texto: o pedido nunca chegou ao CLI (ver ItemDaFila.naoEnviado). */
   entradasAposEscrita?: number;
@@ -504,7 +507,7 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   const escrito = entrada && entrada.escritoAte !== undefined && entrada.textoEnviado !== undefined ? entrada.textoEnviado.slice(0, entrada.escritoAte) : undefined;
   if (escrito !== undefined) registrarEscrito(item, escrito, s.proc, entradasDoRunner ?? entrada?.entradasAposEscrita ?? s.entradasManuais);
   else escritoDoRetido.delete(item);
-  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && escrito !== undefined && textoSemControle(escrito, s.motor.provedor)) item.naoEnviado = true;
+  if (entrada && !entrada.semProvaDoTexto && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && escrito !== undefined && textoSemControle(escrito, s.motor.provedor)) item.naoEnviado = true;
   else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);

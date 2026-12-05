@@ -17,7 +17,7 @@ async function cenario(opRunner, { login = true } = {}) {
 }
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('retidos: a atividade leva id, chegada e o texto que o Web guardou, e o texto não é esquecido enquanto o pedido está retido', async () => {
+test('retidos: a atividade leva id e chegada do pedido retido, e nunca o texto dele', async () => {
   const s = await cenario({ status: 'idle' });
   try {
     const r = await s.t.web.conversa.entregar(s.agente, 'pedido grande', { cru: false, from: 'pessoa' });
@@ -25,15 +25,13 @@ test('retidos: a atividade leva id, chegada e o texto que o Web guardou, e o tex
     const msg = r.corpo.msg;
     s.runner.opcoes.retidosLista = [{ id: 'aaaa0001', em: 1000, msg, chegou: 'nao' }, { id: 'aaaa0002', em: 2000, msg: null, chegou: 'incerto' }, { id: 'ruim', em: 1, msg: null, chegou: 'nao' }];
     s.runner.opcoes.digitacaoSuspensa = true;
-    s.runner.opcoes.naFila = [];   // saiu da fila do runner e está retido: o texto precisa continuar guardado
+    s.runner.opcoes.naFila = [];
     await espera(2100);            // o estado do runner fica 2 s em cache
     const a = await s.t.web.conversa.atividade(s.agente);
-    assert.deepEqual(a.retidos, [{ id: 'aaaa0001', msg, em: 1000, chegou: 'nao', texto: 'pedido grande' }, { id: 'aaaa0002', msg: null, em: 2000, chegou: 'incerto' }]);
+    assert.deepEqual(a.retidos, [{ id: 'aaaa0001', msg, em: 1000, chegou: 'nao' }, { id: 'aaaa0002', msg: null, em: 2000, chegou: 'incerto' }]);
     assert.equal(a.digitacao_suspensa, true);
-    await espera(3100 + 2100);     // passa a folga de esquecimento da fila
-    await s.t.web.conversa.atividade(s.agente);
-    const b = await s.t.web.conversa.atividade(s.agente);
-    assert.equal(b.retidos[0].texto, 'pedido grande', 'o retido não esquece o texto');
+    assert.equal(JSON.stringify(a).includes('pedido grande'), false, 'o texto do pedido retido não vai para a tela');
+    const b = a;
     // O reenvio muda a chave do stream: os outros aparelhos abertos precisam receber.
     const antes = chaveAtividade(Object.assign({}, b, { retidos: [], digitacao_suspensa: false }));
     assert.notEqual(chaveAtividade(b), antes);
@@ -41,7 +39,7 @@ test('retidos: a atividade leva id, chegada e o texto que o Web guardou, e o tex
   } finally { await s.fechar(); }
 });
 
-test('retidos: fala de colaborador retida não tem texto; runner antigo não inventa retidos nem digitacao_suspensa', async () => {
+test('retidos: runner antigo não inventa retidos nem digitacao_suspensa', async () => {
   const s = await cenario({ status: 'idle' });
   try {
     const r = await s.t.web.conversa.entregar(s.agente, 'segredo do colega', { cru: false, from: 'colaborador', colaboradorId: 'c1' });
@@ -74,7 +72,7 @@ test('destravar: repassa os ids ao runner como pedidos a DESCARTAR e devolve os 
   try {
     const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'], aceitarDuplicar: true, reenviar: ['aaaa0001'] } });
     assert.equal(r.status, 200, r.texto);
-    assert.deepEqual(r.json, { ok: true, agente: 'ana', descartados: ['aaaa0001'] });
+    assert.deepEqual(r.json, { ok: true, agente: 'ana', descartados: ['aaaa0001'], estados: { aaaa0001: 'incerto' } });
     assert.deepEqual(s.runner.rec.destravares, [{ descartar: ['aaaa0001'] }], 'só o campo de descarte segue ao runner: campos antigos de reenvio são ignorados');
     const so = await s.t.c.post('/api/v1/agents/ana/destravar', { json: {} });
     assert.equal(so.status, 200, so.texto);
@@ -209,4 +207,34 @@ test('destravar: ids confirmados pelo runner diferentes dos pedidos (a mais, a m
     const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: {} });
     assert.equal(r.status, 504, r.texto);
   } finally { await s.fechar(); }
+});
+
+test('destravar: o estado de entrega de cada descartado vem do runner; só naoEnviado vira "nao", qualquer outro valor ou ausência é "incerto"', async () => {
+  const casos = [
+    [{ aaaa0001: 'naoEnviado', aaaa0002: 'incerto' }, { aaaa0001: 'nao', aaaa0002: 'incerto' }],
+    [{ aaaa0001: 'naoEnviado' }, { aaaa0001: 'nao', aaaa0002: 'incerto' }],
+    [{ aaaa0001: 'chegou', aaaa0002: 7 }, { aaaa0001: 'incerto', aaaa0002: 'incerto' }],
+    [undefined, { aaaa0001: 'incerto', aaaa0002: 'incerto' }],
+    [['naoEnviado'], { aaaa0001: 'incerto', aaaa0002: 'incerto' }],
+  ];
+  for (const [estados, esperado] of casos) {
+    const s = await cenario({ status: 'idle', respostaDestravar: { status: 200, corpo: { success: true, data: { destravado: true, descartados: ['aaaa0001', 'aaaa0002'], estados } } } });
+    try {
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001', 'aaaa0002'] } });
+      assert.equal(r.status, 200, r.texto);
+      assert.deepEqual(r.json.estados, esperado, JSON.stringify(estados));
+    } finally { await s.fechar(); }
+  }
+});
+
+test('destravar: DESCARTE_INCERTO e FILA_ILEGIVEL do runner não viram sucesso nem "nada foi feito" sem motivo conhecido', async () => {
+  for (const code of ['DESCARTE_INCERTO', 'FILA_ILEGIVEL']) {
+    const s = await cenario({ status: 'idle', falhaDestravar: { status: 503, corpo: { success: false, error: 'texto do runner', howToFix: 'x', code } } });
+    try {
+      const r = await s.t.c.post('/api/v1/agents/ana/destravar', { json: { descartar: ['aaaa0001'] } });
+      assert.notEqual(r.status, 200, code);
+      assert.doesNotMatch(r.texto, /texto do runner/);
+      if (code === 'DESCARTE_INCERTO') assert.equal(r.json.codigo, 'INCERTO', 'sem motivo conhecido, o Web trata como resultado incerto');
+    } finally { await s.fechar(); }
+  }
 });

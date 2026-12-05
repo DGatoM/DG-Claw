@@ -446,15 +446,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     est.desde = est.estado === 'ocioso' ? null : desde;
     // Só quando o runner informa a fila (runner antigo não informa): a tela usa isto para manter o aviso "na fila".
     // Pedidos retidos (o runner não sabe se chegaram ao agente) e digitação parada: só quando o runner informa (runner antigo não informa).
-    let retidosMsgs = null;
-    if (r.ok && Array.isArray(r.estado.retidosLista)) {
-      est.retidos = retidosParaTela(agente.slug, r.estado.retidosLista);
-      retidosMsgs = new Set(est.retidos.map((x) => x.msg).filter(Boolean));
-    }
+    if (r.ok && Array.isArray(r.estado.retidosLista)) est.retidos = retidosParaTela(r.estado.retidosLista);
     if (r.ok && typeof r.estado.digitacaoSuspensa === 'boolean') est.digitacao_suspensa = r.estado.digitacaoSuspensa;
     if (r.ok && Array.isArray(r.estado.naFila)) {
       const parcial = typeof r.estado.naFilaTotal === 'number' && r.estado.naFilaTotal > r.estado.naFila.length;
-      est.na_fila = filaParaTela(agente.slug, r.estado.naFila, parcial, retidosMsgs);
+      est.na_fila = filaParaTela(agente.slug, r.estado.naFila, parcial);
       // fila maior que a lista devolvida: a tela não pode tratar ausência como "já saiu"
       if (parcial) est.na_fila_parcial = true;
     }
@@ -606,7 +602,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     while (m.size > MAX_NA_FILA) m.delete(m.keys().next().value);
   }
   /** A fila do runner no formato da tela: [{ msg, em (ms), texto? }]. O texto só vai se este Web o guardou. */
-  function filaParaTela(slug, naFilaRunner, parcial, retidosMsgs) {
+  function filaParaTela(slug, naFilaRunner, parcial) {
     if (!Array.isArray(naFilaRunner)) return undefined;
     const guardados = textosNaFila.get(slug);
     // Defesa contra runner que devolve lista enorme ou repetida: só ids válidos, sem repetir, no máximo MAX_NA_FILA.
@@ -622,8 +618,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Só esquece o texto de quem sumiu da lista E já tem mais que o cache do estado (TTL_RUNNER_MS) de vida:
     // um retrato do runner anterior ao envio não pode apagar uma mensagem que ainda espera. Lista parcial (fila
     // maior que o corte): ausência não prova que saiu, então nada é esquecido.
-    // Quem está retido continua precisando do texto: a tela o mostra no balão "não chegou" e o reenvio depende dele.
-    if (guardados && !parcial) for (const [k, g] of Array.from(guardados.entries())) if (!vistos.has(k) && !(retidosMsgs && retidosMsgs.has(k)) && relogio() - g.em > TTL_RUNNER_MS + 3000) guardados.delete(k);
+    if (guardados && !parcial) for (const [k, g] of Array.from(guardados.entries())) if (!vistos.has(k) && relogio() - g.em > TTL_RUNNER_MS + 3000) guardados.delete(k);
     return validos.map((x) => {
       const g = x.msg && guardados ? guardados.get(x.msg) : null;
       const item = { msg: x.msg || null, em: x.em };
@@ -631,18 +626,14 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       return item;
     });
   }
-  /** Os retidos do runner no formato da tela: [{ id, msg, em (ms), chegou: 'nao'|'incerto', texto? }]. Só ids e formatos válidos; o
-   *  texto só vai se este Web o guardou (fala de colaborador nunca é guardada). */
-  function retidosParaTela(slug, lista) {
-    const guardados = textosNaFila.get(slug);
+  /** Os retidos do runner no formato da tela: [{ id, msg, em (ms), chegou: 'nao'|'incerto' }]. Só ids e formatos válidos; o texto do
+   *  pedido nunca vai para a tela por aqui. */
+  function retidosParaTela(lista) {
     const saida = [];
     for (const x of lista) {
       if (!x || typeof x.id !== 'string' || !RX_ID_RETIDO.test(x.id) || typeof x.em !== 'number' || !Number.isFinite(x.em)) continue;
       const msg = typeof x.msg === 'string' && x.msg.length <= 80 ? x.msg : null;
-      const item = { id: x.id, msg, em: x.em, chegou: x.chegou === 'nao' ? 'nao' : 'incerto' };
-      const g = msg && guardados ? guardados.get(msg) : null;
-      if (g) item.texto = g.texto;
-      saida.push(item);
+      saida.push({ id: x.id, msg, em: x.em, chegou: x.chegou === 'nao' ? 'nao' : 'incerto' });
       if (saida.length >= 20) break;
     }
     return saida;
@@ -907,7 +898,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     estadoRunner.delete(agente.slug);   // a tela precisa ver já a caixa liberada, não o cache de 2 s
     log('info', `Destravar ${agente.slug} (por ${quem}): caixa liberada e ${descartados.length} pedido(s) retido(s) descartado(s), nenhum reenviado.`);
-    return { status: 200, corpo: { ok: true, agente: agente.slug, descartados } };
+    // O estado de entrega de cada pedido descartado, como o runner o viu: só dois valores valem, e o que faltar ou vier diferente é "incerto"
+    // (a frase que a tela mostra para "incerto" é a prudente: ela manda conferir a conversa antes de mandar de novo).
+    const recebidos = dados.estados && typeof dados.estados === 'object' && !Array.isArray(dados.estados) ? dados.estados : {};
+    const estados = {};
+    for (const id of descartados) estados[id] = recebidos[id] === 'naoEnviado' ? 'nao' : 'incerto';
+    return { status: 200, corpo: { ok: true, agente: agente.slug, descartados, estados } };
   }
 
   /** Texto vindo do runner que entra no log: sem caracteres de controle nem quebra de linha, e curto. */

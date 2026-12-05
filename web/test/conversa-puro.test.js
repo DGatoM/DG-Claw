@@ -235,3 +235,13 @@ test('mensagemDeErroDoDestravar: rede, tempo esgotado e resposta ilegível dizem
   // Um 5xx genérico com texto de erro (um proxy, por exemplo) também é incerto.
   assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('Bad Gateway'), { status: 502, dados: { erro: 'Bad Gateway' } })), incerta);
 });
+
+test('estadoDescartado e fraseDoDescartado: incerto (ou ausente) manda conferir a conversa; só "nao" diz que não chegou', () => {
+  assert.equal(P.estadoDescartado({ estados: { aaaa0001: 'nao' } }, 'aaaa0001'), 'nao');
+  assert.equal(P.estadoDescartado({ estados: { aaaa0001: 'incerto' } }, 'aaaa0001'), 'incerto');
+  assert.equal(P.estadoDescartado({ estados: {} }, 'aaaa0001'), 'incerto');
+  assert.equal(P.estadoDescartado({}, 'aaaa0001'), 'incerto');
+  assert.equal(P.estadoDescartado(null, 'aaaa0001'), 'incerto');
+  assert.equal(P.fraseDoDescartado('incerto'), 'Pode ter chegado ao agente. Confira a conversa antes de mandar de novo.');
+  assert.equal(P.fraseDoDescartado('nao'), 'Não chegou ao agente. Mande de novo pela conversa.');
+});

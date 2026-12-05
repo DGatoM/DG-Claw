@@ -181,5 +181,18 @@
     return 'Não sei se destravou. Confira a conversa.';
   }
 
-  return { confereDestravar, destravarFalhouComCerteza, mensagemDeErroDoDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /** O estado de entrega de um pedido descartado, como a resposta do destravar o trouxe: 'nao' (nunca chegou) ou 'incerto' (pode ter chegado).
+   *  Resposta sem o estado daquele id vale 'incerto', a leitura prudente. */
+  function estadoDescartado(d, id) {
+    return d && d.estados && typeof d.estados === 'object' && d.estados[id] === 'nao' ? 'nao' : 'incerto';
+  }
+
+  const FRASE_NAO_CHEGOU = 'Não chegou ao agente. Mande de novo pela conversa.';
+  const FRASE_INCERTO = 'Pode ter chegado ao agente. Confira a conversa antes de mandar de novo.';
+  /** A frase do balão E da faixa para um pedido descartado, pelo estado de entrega ('nao' ou 'incerto'). */
+  function fraseDoDescartado(chegou) {
+    return chegou === 'nao' ? FRASE_NAO_CHEGOU : FRASE_INCERTO;
+  }
+
+  return { estadoDescartado, fraseDoDescartado, confereDestravar, destravarFalhouComCerteza, mensagemDeErroDoDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

@@ -12,8 +12,11 @@ export interface PedidoDeDestravar {
   descartar: string[];
 }
 
+/** O que se sabe da entrega de um pedido descartado: `naoEnviado` = nunca chegou ao CLI; `incerto` = pode ter chegado. */
+export type EstadoDeEntrega = "naoEnviado" | "incerto";
+
 export type RespostaDeDestravar =
-  | { ok: true; data: { destravado: true; descartados: string[] } }
+  | { ok: true; data: { destravado: true; descartados: string[]; estados: Record<string, EstadoDeEntrega> } }
   | { ok: false; status: number; erro: string; comoResolver: string; code: string };
 
 const falha = (status: number, code: string, erro: string, comoResolver: string): RespostaDeDestravar => ({ ok: false, status, erro, comoResolver, code });
@@ -145,36 +148,62 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
 
   const mudou3 = mudouDesde(s, proc, entradasDepois, itens);
   if (mudou3) return mudou3;
+  // O estado de entrega de cada pedido, lido ANTES de as marcas de retido saírem dele.
+  const estados: Record<string, EstadoDeEntrega> = {};
+  for (const it of itens) estados[it.id as string] = it.naoEnviado ? "naoEnviado" : "incerto";
   // Descarta os pedidos escolhidos. Só solta a digitação e responde sucesso depois de gravar: com o disco falhando o estado anterior volta inteiro.
   if (itens.length > 0) {
-    // Um arquivo da fila que existe e não dá para ler não pode ser tratado como fila vazia: gravar por cima apagaria o que há nele.
-    try {
-      fs.readFileSync(s.arquivoDaFila);
-    } catch (err) {
-      const codigo = (err as NodeJS.ErrnoException).code;
-      if (codigo !== "ENOENT" && codigo !== "ENOTDIR") {
-        log.erro(s.a("entrada"), `destravar: não consegui ler o arquivo da fila ${s.arquivoDaFila} (${err instanceof Error ? err.message : String(err)}); não gravei nada e os pedidos continuam retidos`, `conferir as permissões de ${s.arquivoDaFila} e tentar de novo`);
-        return falha(503, "FILA_ILEGIVEL", "Não consegui ler o arquivo da fila no disco, e não vou gravar por cima dele.", "conferir as permissões e o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
-      }
+    // Um arquivo da fila que existe e não dá para abrir como arquivo comum não pode ser tratado como fila vazia: gravar por cima apagaria o que há nele.
+    // Abre sem seguir link e sem bloquear (um FIFO no lugar do arquivo travaria a leitura), confere pelo descritor que é arquivo regular e fecha.
+    const ilegivel = await conferirArquivoDaFila(s);
+    if (ilegivel) {
+      log.erro(s.a("entrada"), `destravar: não consegui abrir o arquivo da fila ${s.arquivoDaFila} como arquivo comum (${ilegivel}); não gravei nada e os pedidos continuam retidos`, `conferir o tipo e as permissões de ${s.arquivoDaFila} e tentar de novo`);
+      return falha(503, "FILA_ILEGIVEL", "Não consegui abrir o arquivo da fila no disco como arquivo comum, e não vou gravar por cima dele.", "conferir o tipo e as permissões do arquivo da fila e o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
     }
+    if (s.proc !== proc) return falha(409, "TERMINAL_TROCADO", "O terminal foi trocado durante o destravar.", "tentar de novo");
+    const mudou4 = mudouDesde(s, proc, entradasDepois, itens);
+    if (mudou4) return mudou4;
     const retidosAntes = [...s.retidos];
     const copias = itens.map((it) => ({ ...it }));
     for (const item of itens) {
       s.retidos.splice(s.retidos.indexOf(item), 1);
       limparMarcasDeRetido(item);
     }
-    if (espelharFilaDetalhado(s) === "falhou") {
+    const gravacao = espelharFilaDetalhado(s);
+    if (gravacao !== "gravado") {
       s.retidos = retidosAntes;
       itens.forEach((item, k) => Object.assign(item, copias[k]));
       espelharFilaDetalhado(s);
-      log.erro(s.a("entrada"), "destravar: não consegui gravar a fila no disco; os pedidos continuam retidos e a digitação não foi solta", `conferir o espaço em disco e as permissões de ${s.arquivoDaFila} e tentar de novo`);
-      return falha(503, "FILA_NAO_GRAVADA", "Não consegui gravar a fila no disco, então nada foi descartado.", "conferir o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
+      if (gravacao === "falhou") {
+        log.erro(s.a("entrada"), "destravar: não consegui gravar a fila no disco; os pedidos continuam retidos e a digitação não foi solta", `conferir o espaço em disco e as permissões de ${s.arquivoDaFila} e tentar de novo`);
+        return falha(503, "FILA_NAO_GRAVADA", "Não consegui gravar a fila no disco, então nada foi descartado.", "conferir o espaço em disco do runner e tentar de novo; os pedidos continuam retidos");
+      }
+      // O arquivo novo foi publicado, mas a pasta não foi confirmada no disco: não dá para afirmar o que um reinício encontraria.
+      log.erro(s.a("entrada"), "destravar: a fila foi gravada, mas o disco não confirmou a pasta (sem fsync); o resultado do descarte é incerto, e voltei os pedidos para retidos e a digitação não foi solta", `conferir a conversa e o espaço em disco do runner, atualizar a tela e tentar de novo`);
+      return falha(503, "DESCARTE_INCERTO", "Gravei a fila, mas o disco não confirmou a gravação, então não sei se o descarte valeu.", "atualizar a tela, conferir se o pedido ainda aparece como retido e tentar de novo");
     }
   }
   levantarSuspensao(s);
   log.info(s.a("entrada"), `destravar: a caixa está vazia e a digitação voltou; ${itens.length} pedido(s) retido(s) descartado(s) (${itens.map((it) => it.id ?? "?").join(", ") || "nenhum"}), nenhum reenviado`);
   talvezSoltarFila(s);
-  return { ok: true, data: { destravado: true, descartados: itens.map((it) => it.id as string) } };
+  return { ok: true, data: { destravado: true, descartados: itens.map((it) => it.id as string), estados } };
+}
+
+/** O arquivo da fila, se existe, é um arquivo comum que se consegue abrir? Devolve o motivo em palavras quando não, ou null. Sem ler o
+ *  conteúdo: abre sem seguir link (O_NOFOLLOW) e sem bloquear (O_NONBLOCK, para um FIFO não travar), confere pelo descritor e fecha. */
+async function conferirArquivoDaFila(s: Sessao): Promise<string | null> {
+  let fd: fs.promises.FileHandle | null = null;
+  try {
+    fd = await fs.promises.open(s.arquivoDaFila, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = await fd.stat();
+    return st.isFile() ? null : "não é um arquivo comum";
+  } catch (err) {
+    const codigo = (err as NodeJS.ErrnoException).code;
+    if (codigo === "ENOENT" || codigo === "ENOTDIR") return null;
+    return err instanceof Error ? err.message : String(err);
+  } finally {
+    if (fd) await fd.close().catch((err: unknown) => log.aviso(s.a("entrada"), `destravar: não consegui fechar o arquivo da fila depois de conferir (${err instanceof Error ? err.message : String(err)})`));
+  }
 }
 
 /** Espera a tela assentar (até ESPERA_CAIXA_LIMPAR_MS) e exige a caixa vazia em duas leituras seguidas. */

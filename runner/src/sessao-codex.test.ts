@@ -7,6 +7,7 @@ import {
 } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("sessao-codex");
+process.env.DGCLAW_ESPERA_CAIXA_MS = "2000";   // a espera de 30 s pela caixa com o texto inteiro, encurtada para o teste do Enter retido
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
@@ -442,6 +443,24 @@ const filaEmDisco = (s: { arquivoDaFila: string }): Array<Record<string, unknown
   }
 };
 const matarOTerminal = (s: { proc: unknown }) => (s.proc as { kill(): void }).kill();
+
+test("Codex: colagem longa em que só o resto do texto ficou na caixa: o Enter NÃO é dado e o pedido fica retido como incerto, nunca como não enviado", async () => {
+  logarCodex(amb);
+  const { s } = await nova();
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 6_000);
+  // O Codex falso trata cada quebra de linha crua como Enter: as linhas de cima viram prompts e só a última fica na caixa.
+  const linhas = Array.from({ length: 16 }, (_, i) => `linha ${i + 1} do pedido longo do codex`);
+  const texto = linhas.join("\n");
+  s.enfileirarQuandoOcioso(texto);
+  await esperarAte(() => s.retidos.length === 1, 25_000, "o pedido ficar retido");
+  const item = s.retidos[0]!;
+  assert.equal(item.incerto, true);
+  assert.equal(item.naoEnviado, undefined, "no Codex uma quebra de linha crua pode ter submetido parte do texto: sempre incerto");
+  assert.equal(promptsDe(texto), 0, "o texto inteiro nunca chegou como um pedido");
+  assert.equal(s.filaQuandoIdle.length, 0, "não volta para a fila");
+  assert.notEqual(s.digitacaoSuspensaEm, null, "a digitação fica suspensa com a caixa suja");
+});
 
 test("Codex sem recibo: o pedido digitado sem task_started fica pendente e, com o terminal morto, fica retido e NUNCA é digitado de novo", async () => {
   const marcaDoLog = lerTexto(amb.logDoRunner).length;
