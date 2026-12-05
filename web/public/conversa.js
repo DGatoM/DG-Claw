@@ -29,6 +29,7 @@ const PURO = window.DGConversaPuro || (() => {
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
     confereDestravar: () => false,
+    mensagemDeErroDoDestravar: () => 'Não sei se o pedido voltou à fila. Confira a conversa antes de mandar de novo.',
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
 })();
@@ -4358,7 +4359,7 @@ async function destravarEReenviar(id, incerto) {
     const n = d.reenfileirados.length;
     mostraAviso(n ? 'Destravei ' + AGENTE.nome + ' e a mensagem voltou para a fila.' : 'Destravei ' + AGENTE.nome + ': a caixa do terminal está livre.');
   } catch (e) {
-    mostraErro('Não consegui destravar ' + AGENTE.nome + ': ' + e.message);
+    mostraErro(PURO.mensagemDeErroDoDestravar(AGENTE.nome, e));
   } finally {
     destravando = false;
   }

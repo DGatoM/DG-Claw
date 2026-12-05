@@ -211,3 +211,16 @@ test('confereDestravar: só vale ok:true com exatamente os ids pedidos; resposta
   assert.equal(P.confereDestravar(null, []), false);
   assert.equal(P.confereDestravar({ ok: false, reenfileirados: [] }, []), false);
 });
+
+test('mensagemDeErroDoDestravar: rede, tempo esgotado e resposta ilegível dizem que não se sabe; só a recusa com motivo diz "Não consegui destravar"', () => {
+  const incerta = 'Não sei se o pedido voltou à fila. Confira a conversa antes de mandar de novo.';
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', new Error('o app não respondeu (sem rede)')), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', new Error('o app não respondeu em 30 s')), incerta);
+  const ilegivel = Object.assign(new Error('a API respondeu 502'), { status: 502, dados: null });
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', ilegivel), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('x'), { status: 504, dados: {} })), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', Object.assign(new Error('Não sei se o destravamento foi feito'), { status: 504, codigo: 'INCERTO', dados: { erro: 'Não sei se o destravamento foi feito', codigo: 'INCERTO' } })), incerta);
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', null), incerta);
+  const recusa = Object.assign(new Error('Há um envio em curso.'), { status: 409, dados: { erro: 'Há um envio em curso.' } });
+  assert.equal(P.mensagemDeErroDoDestravar('Ana', recusa), 'Não consegui destravar Ana: Há um envio em curso.');
+});

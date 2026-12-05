@@ -853,6 +853,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     DIALOGO_ABERTO: 'o terminal está com um diálogo ou pergunta aberto. Responda no terminal do agente e tente de novo.',
     CAIXA_NAO_RECONHECIDA: 'a tela do terminal não mostra com clareza a caixa de composição, e nenhuma tecla foi mandada. Use o botão Reiniciar.',
     AGUARDE: 'um Ctrl+C acabou de ser mandado e um segundo seguido fecharia o agente. Espere alguns segundos ou use o botão Reiniciar.',
+    CAIXA_MEXIDA: 'a caixa do terminal pode ter sido editada à mão ou o terminal foi trocado, e por isso nenhum Ctrl+C foi mandado. Abra o terminal do agente (aba Sessões, botão Terminal), limpe a caixa à mão e tente de novo: com a caixa vazia o pedido volta para a fila.',
     CAIXA_NAO_LIMPOU: 'mandei um Ctrl+C e a caixa do terminal não ficou vazia. Use o botão Reiniciar.',
     TERMINAL_TROCADO: 'o terminal do agente foi trocado durante o destravar. Atualize a tela e tente de novo.',
     ALGUEM_ESCREVEU: 'alguém escreveu no terminal durante a conferência, e o pedido pode ter sido aceito. Confira a conversa, atualize a tela e tente de novo.',

@@ -28,12 +28,8 @@ export interface ItemDaFila {
    *  sozinho, nunca, e não bloqueia os próximos. */
   incerto?: boolean;
   /** Só com `incerto`: o envio parou depois de o texto ser escrito no terminal e ANTES de qualquer Enter nosso, e ninguém de fora
-   *  escreveu desde então. O CLI nunca recebeu o pedido. Ao nascer um terminal novo ele volta para a frente da fila e é entregue
-   *  uma vez; qualquer escrita de fora com efeito no texto ou Enter tira a marca (vira incerto comum). */
+   *  escreveu desde então. O CLI nunca recebeu o pedido. Ele NUNCA volta sozinho para a fila (nem no boot, nem no spawn): só o botão Destravar do dono o devolve; qualquer escrita de fora com efeito no texto ou Enter tira a marca (vira incerto comum). */
   naoEnviado?: true;
-  /** Para onde o pedido ia quando foi retido (provedor, conta e id da conversa). O pedido `naoEnviado` só volta sozinho para a fila se o
-   *  destino de agora for o mesmo: depois de trocar de provedor, de conta ou de conversa ele continua retido, para o dono decidir. */
-  destino?: string;
 }
 
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */
@@ -83,7 +79,6 @@ export function carregarFila(caminho: string, area: string): ItemDaFila[] {
       if (versao === 2 && it.incerto === true) item.incerto = true;
       // `naoEnviado` só vale junto com `incerto`: sozinho não diz que o item estava retido.
       if (versao === 2 && it.incerto === true && it.naoEnviado === true) item.naoEnviado = true;
-      if (versao === 2 && typeof it.destino === "string" && it.destino.length <= 300) item.destino = it.destino;
       itens.push(item);
     }
     // A base v1 gravava o item em voo na primeira posição, sem distingui-lo dos outros: ele pode já ter sido aceito

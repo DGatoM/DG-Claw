@@ -1,9 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Sessao } from "../sessao.js";
 import { type ItemDaFila, type ResultadoDaGravacao, gravarFila } from "../fila-ocioso.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { configDirDoClaude } from "../provedores/claude.js";
 import { caixaVaziaNaTela } from "./telas.js";
 import { AVISO_DE_FILA_APOS_MS, JANELA_DE_PRONTIDAO_MS, REDESENHO_DEPOIS_DA_TECLA_MS, PRONTO_APOS_SPAWN_MS, QUIETO_ANTES_DE_DIGITAR_MS, QUIETO_PARA_LER_TELA_MS, ENTER_MANUAL_SEGURA_FILA_MS, MAX_RETIDOS } from "./constantes.js";
 
@@ -471,48 +470,25 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
   return lista;
 }
 
-/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
- *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
-/** Identificador estável da conta que o terminal usa: o CLAUDE_CONFIG_DIR do Claude ou o CODEX_HOME do Codex (cada conta tem o seu). Vai
- *  em hash curto, para o caminho não ficar no arquivo da fila. Vazio quando não deu para descobrir (o pedido então nunca volta sozinho). */
-export function contaDaSessao(s: Sessao): string {
-  try {
-    const e = s.escolhaAtual();
-    const amb = s.ambienteDaEscolha(e, s.lerEscolha().catalogo);
-    const lugar = e.provedor === "codex" ? amb.codexHome : configDirDoClaude({ env: amb.env });
-    return lugar ? createHash("sha256").update(`${e.provedor}|${lugar}`).digest("hex").slice(0, 12) : "";
-  } catch (err) {
-    log.aviso(s.a("fila"), `não consegui identificar a conta do terminal (${err instanceof Error ? err.message : String(err)}); os pedidos retidos agora não voltam sozinhos para a fila`);
-    return "";
-  }
+/** O que o runner realmente escreveu no terminal para um pedido retido (só em memória, vale para o terminal vivo): o trecho do texto, o terminal
+ *  onde foi escrito e o contador `entradasManuais` logo depois da escrita. O destravar só manda Ctrl+C se o terminal é o mesmo e ninguém
+ *  escreveu nele depois. */
+export interface EscritoDoRetido {
+  trecho: string;
+  proc: Sessao["proc"];
+  entradas: number;
 }
-
-/** Provedor, forma de pagar, conta e id da conversa de agora: com quem um pedido retido falaria se fosse entregue neste momento. */
-export function destinoDaSessao(s: Sessao): string {
-  const e = s.escolhaAtual();
-  return `${e.provedor}|${e.auth}|${contaDaSessao(s)}|${s.estado.sessionId ?? ""}`;
-}
-
-/** O destino só vale para devolver o pedido sozinho se traz a conta e o id da conversa: sem um dos dois não há como provar que é a mesma. */
-export function destinoConhecido(destino: string | undefined): destino is string {
-  if (!destino) return false;
-  const p = destino.split("|");
-  return p.length === 4 && p[0] !== "" && p[2] !== "" && p[3] !== "";
-}
-
-/** O id da conversa guardado no destino. */
-const conversaDoDestino = (destino: string): string => destino.split("|")[3] ?? "";
-
-/** O trecho do texto que o runner realmente escreveu no terminal para cada pedido retido (só em memória: vale para o terminal vivo). */
-const escritoDoRetido = new WeakMap<ItemDaFila, string>();
-export const escritoDe = (item: ItemDaFila): string | undefined => escritoDoRetido.get(item);
-export const registrarEscrito = (item: ItemDaFila, trecho: string): void => void escritoDoRetido.set(item, trecho);
+const escritoDoRetido = new WeakMap<ItemDaFila, EscritoDoRetido>();
+export const escritoDe = (item: ItemDaFila): EscritoDoRetido | undefined => escritoDoRetido.get(item);
+export const registrarEscrito = (item: ItemDaFila, trecho: string, proc: Sessao["proc"], entradas: number): void => void escritoDoRetido.set(item, { trecho, proc, entradas });
 
 /** O texto escrito pode ter acionado o envio por si só? Um `\r` ou outro caractere de controle (fora `\n` e `\t`) sim, em qualquer motor. No Codex
  *  o texto é escrito cru, sem bracketed paste, e um `\n` também envia a linha: a falta do nosso Enter não prova que ele não recebeu o pedido. */
 const TEM_CONTROLE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 export const textoSemControle = (texto: string, provedor: string): boolean => !TEM_CONTROLE.test(texto) && !(provedor === "codex" && texto.includes("\n"));
 
+/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os próximos. O log diz o que
+ *  aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
 export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
@@ -523,11 +499,10 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   item.incerto = true;
   // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
   const escrito = entrada && entrada.escritoAte !== undefined && entrada.textoEnviado !== undefined ? entrada.textoEnviado.slice(0, entrada.escritoAte) : undefined;
-  if (escrito !== undefined) registrarEscrito(item, escrito);
+  if (escrito !== undefined) registrarEscrito(item, escrito, s.proc, entrada?.entradasAposEscrita ?? s.entradasManuais);
   else escritoDoRetido.delete(item);
   if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && entrada.entradasAposEscrita === s.entradasManuais && escrito !== undefined && textoSemControle(escrito, s.motor.provedor)) item.naoEnviado = true;
   else delete item.naoEnviado;
-  item.destino = destinoDaSessao(s);
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
   descartarRetidosAlemDoLimite(s);
@@ -676,35 +651,11 @@ export function devolverSemRecibo(s: Sessao, motivo: string): void {
   if (emVoo && emVoo.digitado && s.soltandoFila && !emVoo.incerto) reter(s, emVoo, `a digitação foi interrompida no meio (${motivo})`);
 }
 
-/** Terminal novo (a caixa dele está vazia): os pedidos retidos que nunca chegaram ao CLI (`naoEnviado`: o texto foi escrito, nenhum Enter
- *  foi dado e ninguém de fora escreveu depois) voltam para a FRENTE da fila, em ordem, limpos das marcas, e são entregues uma vez. Os
- *  incertos comuns continuam retidos e nunca vão sozinhos. */
-export function devolverNaoEnviadosParaAFila(s: Sessao): void {
-  const destino = destinoDaSessao(s);
-  // Só volta sozinho o pedido cujo destino traz a conta e a conversa, é igual ao de agora e cuja conversa foi RETOMADA (o CLI subiu com
-  // --resume dela, com o histórico no disco): conversa nova, conta diferente ou id desconhecido deixam o pedido retido para o dono decidir.
-  const retomada = s.retomando?.sessionId ?? null;
-  const volta = (it: ItemDaFila) =>
-    it.naoEnviado === true && destinoConhecido(it.destino) && it.destino === destino && conversaDoDestino(it.destino) === retomada && textoSemControle(it.texto, s.motor.provedor);
-  const voltam = s.retidos.filter(volta);
-  if (voltam.length === 0) return;
-  s.retidos = s.retidos.filter((it) => !volta(it));
-  for (const it of voltam) limparMarcasDeRetido(it);
-  s.filaQuandoIdle.unshift(...voltam);
-  log.info(
-    s.a("entrada"),
-    `${voltam.length} pedido(s) retido(s) (${voltam.map((it) => it.id ?? "?").join(", ")}) tinham sido escritos no terminal antigo sem nenhum Enter, então o agente nunca os recebeu; ` +
-      `a conversa original foi retomada, e eles voltam para a frente da fila e saem uma vez no terminal novo`,
-  );
-  espelharFila(s);
-}
-
 /** O item deixa de ser retido: sem as marcas de digitado, incerto e não enviado, é um pedido comum da fila. */
 export function limparMarcasDeRetido(it: ItemDaFila): void {
   delete it.digitado;
   delete it.incerto;
   delete it.naoEnviado;
-  delete it.destino;
 }
 
 /** O que o disco guardava no boot: os retidos (incertos) continuam retidos, e os digitados sem recibo (o runner
@@ -718,12 +669,7 @@ export function recuperarDoDisco(s: Sessao): void {
       mudou = true;
     }
     if (it.incerto && it.naoEnviado) {
-      // O runner reiniciou: a conversa que o CLI vai abrir só se sabe depois do spawn (se o histórico sumiu abre uma NOVA), então o pedido
-      // nunca volta sozinho depois de um reinício. Continua retido como "não enviado" e só o botão Destravar do dono o devolve à fila.
-      if (it.destino !== undefined) {
-        delete it.destino;
-        mudou = true;
-      }
+      // O pedido retido nunca volta sozinho para a fila, nem depois de um reinício: só o botão Destravar do dono o devolve.
       s.retidos.push(it);
       log.aviso(
         s.a("fila"),

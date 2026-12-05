@@ -14,7 +14,7 @@ logarClaude(amb);
 const { GerenteDeSessoes } = await import("./sessoes.js");
 const { criarServidor } = await import("./servidor.js");
 const { lerDescritor } = await import("./config-runner.js");
-const { destinoDaSessao, devolverNaoEnviadosParaAFila, devolverSemRecibo, espelharFila, registrarEscrito, talvezSoltarFila, textoSemControle } = await import("./sessao/fila.js");
+const { devolverSemRecibo, espelharFila, registrarEscrito, talvezSoltarFila, textoSemControle } = await import("./sessao/fila.js");
 const { gravarFila } = await import("./fila-ocioso.js");
 const { Sessao } = await import("./sessao.js");
 
@@ -141,111 +141,108 @@ test("o retido não enviado NÃO é marcado se alguém de fora escreveu depois d
   s.retidos = [];
 });
 
-test("terminal novo: o retido não enviado volta para a frente da fila e é entregue uma vez; o incerto comum continua retido", async () => {
-  await subirComCaixaAlta();
-  s.retidos = [];
-  s.filaQuandoIdle = [];
-  const destino = destinoDaSessao(s);
-  s.retidos.push(
-    { texto: "incerto-comum", em: 1, digitado: true, incerto: true, id: "bbbb0001", destino },
-    { texto: "nunca-chegou-1", em: 2, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0002", destino },
-    { texto: "nunca-chegou-2", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0003", destino },
-    { texto: "com-\rcontrole", em: 4, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0004", destino },
-  );
-  (s.proc as { kill(): void }).kill();
-  await esperarAte(() => s.proc === null, 8_000, "o terminal antigo sair");
-  // Sem transcript no disco o "retomar" abre uma conversa NOVA: o destino mudou, e nenhum pedido volta sozinho.
-  await s.subir("retomar");
-  await esperarAte(() => s.estado.status === "idle", 8_000, "o terminal novo ficar ocioso");
-  await dormir(500);
-  assert.equal(promptsDe("nunca-chegou-1"), 0, "outra conversa: o pedido não vai sozinho");
-  assert.equal(s.retidos.length, 4);
-  // Na mesma conversa (mesmo destino, conversa original retomada) o não enviado volta para a frente da fila e é entregue uma vez.
-  const agora = destinoDaSessao(s);
-  for (const it of s.retidos) it.destino = agora;
-  s.retomando = { sessionId: s.estado.sessionId as string, em: Date.now() };
-  devolverNaoEnviadosParaAFila(s);
-  talvezSoltarFila(s);
-  await esperarAte(() => promptsDe("nunca-chegou-1") === 1 && promptsDe("nunca-chegou-2") === 1, 25_000, "os dois voltarem e serem entregues");
-  assert.equal(promptsDe("incerto-comum"), 0, "o incerto comum nunca vai sozinho");
-  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto-comum", "com-\rcontrole"], "o texto com caractere de controle nunca volta sozinho");
-  const ordem = claudes().filter((l) => l.modo === "prompt" && /^nunca-chegou/.test(l.texto)).map((l) => l.texto);
-  assert.deepEqual(ordem.slice(-2), ["nunca-chegou-1", "nunca-chegou-2"], "na ordem em que estavam");
-  s.retidos = [];
-});
-
-test("destino do retido: só volta sozinho com a mesma conta, um id de conversa conhecido e a conversa ORIGINAL retomada", async () => {
+test("terminal novo: NENHUM retido volta sozinho para a fila (nem o não enviado, nem na conversa retomada); os pedidos seguintes saem normalmente", async () => {
   await subirComCaixaAlta();
   await esperarSemEnvio();
-  const id = s.estado.sessionId as string;
-  const destino = destinoDaSessao(s);
-  const partes = destino.split("|");
-  assert.equal(partes.length, 4, "provedor|forma de pagar|conta|conversa");
-  assert.ok(partes[2] !== "" && partes[3] === id, `o destino precisa trazer a conta e o id da conversa: ${destino}`);
-  const com = (i: number, v: string) => partes.map((p, k) => (k === i ? v : p)).join("|");
-  const mk = (texto: string, idc: string, d?: string) => ({ texto, em: 1, digitado: true, incerto: true, naoEnviado: true as const, id: idc, ...(d === undefined ? {} : { destino: d }) });
+  s.retidos = [];
   s.filaQuandoIdle = [];
-  s.retidos = [
-    mk("mesma-conta-e-conversa", "99990001", destino),
-    mk("outra-conta", "99990002", com(2, "outraconta0")),
-    mk("outra-conversa", "99990003", com(3, "outra-conversa")),
-    mk("conversa-desconhecida", "99990004", com(3, "")),
-    mk("conta-desconhecida", "99990005", com(2, "")),
-    mk("sem-destino", "99990006"),
-  ];
-  s.retomando = { sessionId: id, em: Date.now() };
-  devolverNaoEnviadosParaAFila(s);
-  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), ["mesma-conta-e-conversa"]);
-  assert.deepEqual(s.retidos.map((i) => i.texto), ["outra-conta", "outra-conversa", "conversa-desconhecida", "conta-desconhecida", "sem-destino"], "o resto fica retido para o dono decidir no botão");
-  // Conversa NOVA (o histórico não estava no disco, nada foi retomado): mesmo com o mesmo destino, não volta.
-  s.filaQuandoIdle = [];
-  s.retidos = [mk("conversa-nova", "99990007", destino)];
-  s.retomando = null;
-  devolverNaoEnviadosParaAFila(s);
-  assert.equal(s.filaQuandoIdle.length, 0);
-  assert.equal(s.retidos.length, 1);
-  // Retomou outra conversa que não é a do pedido.
-  s.retomando = { sessionId: "outra-conversa-retomada", em: Date.now() };
-  devolverNaoEnviadosParaAFila(s);
-  assert.equal(s.filaQuandoIdle.length, 0);
+  s.retidos.push(
+    { texto: "incerto-comum", em: 1, digitado: true, incerto: true, id: "bbbb0001" },
+    { texto: "nunca-chegou-1", em: 2, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0002" },
+    { texto: "nunca-chegou-2", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0003" },
+  );
+  espelharFila(s);
+  (s.proc as { kill(): void }).kill();
+  await esperarAte(() => s.proc === null, 8_000, "o terminal antigo sair");
+  await s.subir("retomar");
+  await esperarAte(() => s.estado.status === "idle", 8_000, "o terminal novo ficar ocioso");
+  // Mesmo com a conversa original marcada como retomada, nada volta sozinho.
+  s.retomando = { sessionId: s.estado.sessionId as string, em: Date.now() };
+  s.enfileirarQuandoOcioso("pedido-seguinte");
+  talvezSoltarFila(s);
+  await esperarAte(() => promptsDe("pedido-seguinte") === 1, 25_000, "o pedido seguinte ser entregue apesar dos retidos");
+  await dormir(500);
+  for (const t of ["incerto-comum", "nunca-chegou-1", "nunca-chegou-2"]) assert.equal(promptsDe(t), 0, `${t} não vai sozinho`);
+  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto-comum", "nunca-chegou-1", "nunca-chegou-2"]);
+  assert.deepEqual(filaEmDisco().map((i) => i.texto), ["incerto-comum", "nunca-chegou-1", "nunca-chegou-2"], "continuam guardados no disco");
   s.retomando = null;
   s.retidos = [];
   espelharFila(s);
 });
 
-test("reinício do runner: NENHUM retido volta sozinho para a fila (a conversa que o CLI abre só se sabe depois do spawn); o não enviado fica retido e sem destino", async () => {
+test("retido que não é o primeiro da fila de retidos não trava os pedidos seguintes (vários pedidos, em ordem)", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.filaQuandoIdle = [];
+  s.retidos = [{ texto: "preso", em: 1, digitado: true, incerto: true, naoEnviado: true, id: "bbbb0010" }];
+  s.enfileirarQuandoOcioso("seguinte-1");
+  s.enfileirarQuandoOcioso("seguinte-2");
+  await esperarAte(() => promptsDe("seguinte-1") === 1 && promptsDe("seguinte-2") === 1, 30_000, "os dois pedidos seguintes saírem");
+  assert.equal(promptsDe("preso"), 0);
+  assert.equal(s.retidos.length, 1);
+  s.retidos = [];
+  espelharFila(s);
+});
+
+test("reinício do runner: NENHUM retido volta sozinho para a fila; o não enviado fica retido e só o pedido comum fica na fila", async () => {
   const id = "sess-reinicio";
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });
   const arquivo = path.join(pasta, "fila-ocioso", `${id}.json`);
-  const nova = (): InstanceType<typeof Sessao> =>
-    new Sessao({ id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" } as never }, porta, {
-      arquivoDeEstado: path.join(pasta, "runner-state.json"),
-      pastaDeEstado: pasta,
-    } as never);
-  // Estado com um sessionId cujo histórico NÃO está no disco: o spawn abriria uma conversa nova, e o pedido não pode ir para ela.
   fs.writeFileSync(path.join(pasta, "runner-state.json"), JSON.stringify({ sessionId: "11111111-2222-3333-4444-555555555555", escolha: { provedor: "claude", auth: "assinatura", modelo: "" } }));
-  const destino = destinoDaSessao(nova());
   gravarFila(arquivo, [
     { texto: "incerto-antigo", em: 1, digitado: true, incerto: true, id: "cccc0001" },
     { texto: "comum-na-fila", em: 2, id: "cccc0002" },
-    { texto: "nao-enviado-antigo", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "cccc0003", destino },
-    { texto: "de-outro-destino", em: 4, digitado: true, incerto: true, naoEnviado: true, id: "cccc0004", destino: "codex|assinatura|outra-conta|outra-conversa" },
-    { texto: "sem-destino", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "cccc0005" },
+    { texto: "nao-enviado-antigo", em: 3, digitado: true, incerto: true, naoEnviado: true, id: "cccc0003" },
   ], "teste");
   const s2 = new Sessao({ id, slug: id, config: { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" } as never }, porta, {
     arquivoDeEstado: path.join(pasta, "runner-state.json"),
     pastaDeEstado: pasta,
   } as never);
   assert.deepEqual(s2.filaQuandoIdle.map((i) => i.texto), ["comum-na-fila"], "só o pedido comum fica na fila");
-  assert.deepEqual(s2.retidos.map((i) => [i.texto, i.naoEnviado, i.destino]), [["incerto-antigo", undefined, undefined], ["nao-enviado-antigo", true, undefined], ["de-outro-destino", true, undefined], ["sem-destino", true, undefined]]);
+  assert.deepEqual(s2.retidos.map((i) => [i.texto, i.naoEnviado]), [["incerto-antigo", undefined], ["nao-enviado-antigo", true]]);
   const noDisco = JSON.parse(fs.readFileSync(arquivo, "utf8")).itens;
-  assert.deepEqual(noDisco.map((i: any) => [i.texto, i.naoEnviado, i.destino]), [["comum-na-fila", undefined, undefined], ["incerto-antigo", undefined, undefined], ["nao-enviado-antigo", true, undefined], ["de-outro-destino", true, undefined], ["sem-destino", true, undefined]]);
-  // Um terminal novo depois do reinício, mesmo na conversa original retomada, também não os devolve: sem destino não há prova.
-  s2.retomando = { sessionId: "11111111-2222-3333-4444-555555555555", em: Date.now() };
-  devolverNaoEnviadosParaAFila(s2);
-  assert.deepEqual(s2.filaQuandoIdle.map((i) => i.texto), ["comum-na-fila"]);
+  assert.deepEqual(noDisco.map((i: any) => [i.texto, i.naoEnviado]), [["incerto-antigo", undefined], ["comum-na-fila", undefined], ["nao-enviado-antigo", true]]);
   s2.parar("fim do teste");
+});
+
+test("destravar: se o terminal mudou ou alguém escreveu depois do texto, NÃO manda Ctrl+C (409 CAIXA_MEXIDA); com a caixa vazia ainda devolve o pedido à fila", async () => {
+  await subirComCaixaAlta();
+  await esperarSemEnvio();
+  s.retidos = [];
+  const sujo = textoLongo(2000);
+  s.escrever(sujo);
+  await dormir(600);
+  const item = { texto: sujo + "\nCAUDA", em: 5, digitado: true, incerto: true, naoEnviado: true as const, id: "dddd0009" };
+  s.retidos.push(item);
+  registrarEscrito(item, sujo, s.proc, s.entradasManuais);
+  s.digitacaoSuspensaEm = Date.now();
+  // Edição manual depois da escrita: o contador andou.
+  s.escrever(" edição do dono");
+  await dormir(600);
+  let antes = ctrlCs();
+  let r = await destravar({ reenviar: ["dddd0009"] });
+  assert.equal(r.status, 409, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.code, "CAIXA_MEXIDA");
+  assert.match(r.corpo.howToFix ?? r.corpo.comoResolver ?? "", /limpar a caixa à mão/);
+  assert.equal(ctrlCs(), antes, "nenhuma tecla foi escrita");
+  assert.equal(s.retidos.length, 1, "o pedido continua retido");
+  // Outro terminal: o PTY guardado já não é o de agora.
+  registrarEscrito(item, sujo, {} as never, s.entradasManuais);
+  r = await destravar({ reenviar: ["dddd0009"] });
+  assert.equal(r.status, 409, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.code, "CAIXA_MEXIDA");
+  assert.equal(ctrlCs(), antes);
+  // O dono limpou a caixa à mão: com a caixa vazia o pedido volta para a fila, sem Ctrl+C.
+  s.escrever("\u0003");
+  await dormir(600);
+  antes = ctrlCs();
+  r = await destravar({ reenviar: ["dddd0009"] });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(ctrlCs(), antes, "caixa vazia: sem Ctrl+C");
+  await esperarAte(() => promptsDe(item.texto) === 1, 25_000, "o pedido ser entregue");
+  await esperarSemEnvio();
+  s.retidos = [];
 });
 
 test("POST /destravar: corpo inválido é 400 com o motivo", async () => {
@@ -268,7 +265,7 @@ test("destravar: caixa com texto que ninguém vai enviar leva UM Ctrl+C, o pedid
   await dormir(600);
   const item = { texto, em: 5, digitado: true, incerto: true, naoEnviado: true as const, id: "dddd0001" };
   s.retidos.push(item);
-  registrarEscrito(item, sujo);
+  registrarEscrito(item, sujo, s.proc, s.entradasManuais);
   s.digitacaoSuspensaEm = Date.now();
   assert.equal((await req("GET", `/api/agents/${ID}`)).corpo.data.digitacaoSuspensa, true);
 
@@ -289,10 +286,10 @@ test("destravar: o que está na caixa precisa ser o trecho que o runner escreveu
   s.retidos = [];
   const item = { texto: "pedido que o runner escreveu e não é o da caixa", em: 5, digitado: true, incerto: true, naoEnviado: true as const, id: "dddd0003" };
   s.retidos.push(item);
-  registrarEscrito(item, item.texto);
   s.digitacaoSuspensaEm = Date.now();
   const antes = ctrlCs();
   s.escrever(textoLongo(2000).replace(/item/g, "coisa"));   // texto de outra origem, mais alto que a tela (tela com borda e rodapé do Claude)
+  registrarEscrito(item, item.texto, s.proc, s.entradasManuais);
   await dormir(600);
   const r = await destravar({ reenviar: ["dddd0003"] });
   assert.equal(r.status, 409, JSON.stringify(r.corpo));
@@ -320,7 +317,7 @@ test("destravar: tecla do dono sem redesenho depois dela é tela antiga (409 TEL
   await dormir(600);
   const item = { texto: sujo, em: 5, digitado: true, incerto: true, id: "dddd0005" };
   s.retidos.push(item);
-  registrarEscrito(item, sujo);
+  registrarEscrito(item, sujo, s.proc, s.entradasManuais);
   const antes = ctrlCs();
   s.registrarEscritaDeFora("x");   // o dono digitou e o terminal ainda não redesenhou: a tela é a imagem de antes da tecla
   try {
@@ -396,10 +393,10 @@ test("destravar: se o Ctrl+C não esvazia a caixa, 409 CAIXA_NAO_LIMPOU, tudo co
   await subirComCaixaAlta({ FAKE_CTRLC_NAO_LIMPA: "1" });
   await esperarSemEnvio();
   s.retidos = [{ texto: "preso-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "ffff0001" }];
-  registrarEscrito(s.retidos[0], "texto que fica na caixa mesmo com Ctrl+C");
+  s.escrever("texto que fica na caixa mesmo com Ctrl+C");
+  registrarEscrito(s.retidos[0], "texto que fica na caixa mesmo com Ctrl+C", s.proc, s.entradasManuais);
   espelharFila(s);
   s.digitacaoSuspensaEm = Date.now();
-  s.escrever("texto que fica na caixa mesmo com Ctrl+C");
   await dormir(600);
   const antes = ctrlCs();
   const r = await destravar({ reenviar: ["ffff0001"] });
@@ -464,7 +461,7 @@ test("destravar: se a fila não grava no disco, 503 FILA_NAO_GRAVADA, o pedido c
 
 test("escrita de fora com a fila sem gravar: a marca de não enviado fica como estava e o motivo é devolvido", async () => {
   await subirComCaixaAlta();
-  s.retidos = [{ texto: "marca-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a003", destino: destinoDaSessao(s) }];
+  s.retidos = [{ texto: "marca-1", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a003" }];
   espelharFila(s);
   const arquivo = s.arquivoDaFila;
   (s as { arquivoDaFila: string }).arquivoDaFila = "/dev/null/fila-que-nao-grava.json";
@@ -483,7 +480,7 @@ test("escrita de fora com a fila sem gravar: a marca de não enviado fica como e
 
 test("escrita de fora: com 'sem-fsync-da-pasta' a tecla também é recusada e a marca fica; só a gravação durável libera", async () => {
   await subirComCaixaAlta();
-  s.retidos = [{ texto: "marca-2", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a004", destino: destinoDaSessao(s) }];
+  s.retidos = [{ texto: "marca-2", em: 5, digitado: true, incerto: true, naoEnviado: true, id: "1111a004" }];
   espelharFila(s);
   const original = fs.fsyncSync;
   fs.fsyncSync = ((fd: number) => {

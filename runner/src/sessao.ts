@@ -363,7 +363,6 @@ export class Sessao extends EventEmitter {
       statusReason: "runner:boot",
       worktree: null,
     };
-    // Depois da escolha e do estado: o destino de cada pedido guardado se compara com o provedor e a conversa de agora.
     recuperarDoDisco(this);
     if (this.filaQuandoIdle.length) {
       log.info(

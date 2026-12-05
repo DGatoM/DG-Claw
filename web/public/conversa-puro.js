@@ -154,5 +154,17 @@
     return r.length === ids.length && new Set(r).size === r.length && r.every((x) => typeof x === 'string' && ids.includes(x));
   }
 
-  return { confereDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /** O destravar falhou COM CERTEZA? Só quando o servidor respondeu com um status e um motivo escrito no corpo (uma recusa do runner). Falha de
+   *  rede, tempo esgotado, resposta ilegível ou sem motivo (um 502 de proxy, ou o código INCERTO do servidor) não prova que nada mudou: o pedido pode ter voltado à fila. */
+  function destravarFalhouComCerteza(e) {
+    return !!e && typeof e.status === 'number' && !!e.dados && typeof e.dados === 'object' && typeof e.dados.erro === 'string' && e.dados.erro !== '' && e.dados.codigo !== 'INCERTO';
+  }
+
+  /** O texto do erro do destravar: a recusa certa diz o motivo; a falha incerta manda conferir a conversa antes de mandar de novo. */
+  function mensagemDeErroDoDestravar(nome, e) {
+    if (destravarFalhouComCerteza(e)) return 'Não consegui destravar ' + nome + ': ' + e.message;
+    return 'Não sei se o pedido voltou à fila. Confira a conversa antes de mandar de novo.';
+  }
+
+  return { confereDestravar, destravarFalhouComCerteza, mensagemDeErroDoDestravar, avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
 });

@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { ItemDaFila } from "../fila-ocioso.js";
-import { limparMarcasDeRetido, espelharFilaDetalhado, outroEnvioSemRecibo, levantarSuspensao, talvezSoltarFila, caixaVaziaComProva, telaServeDeProva, escritoDe } from "./fila.js";
+import { limparMarcasDeRetido, espelharFilaDetalhado, outroEnvioSemRecibo, levantarSuspensao, talvezSoltarFila, caixaVaziaComProva, telaServeDeProva, escritoDe, registrarEscrito } from "./fila.js";
 import { lerTelaSemSaidaNova } from "./digitacao.js";
 import { caixaAltaSemDialogo, caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haDialogoNaTela } from "./telas.js";
 import { TRAVA_CTRL_C_MS, ESPERA_CAIXA_LIMPAR_MS } from "./constantes.js";
@@ -104,7 +104,21 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
   let entradasDepois = entradas;
   if (!caixaVaziaComProva(s, tela)) {
     // O que está na caixa precisa ser o trecho que o runner REALMENTE escreveu (até onde a colagem chegou), em qualquer formato de tela.
-    const escritos = s.retidos.map((it) => escritoDe(it)).filter((e): e is string => typeof e === "string" && e.trim() !== "");
+    // Só vale como prova o trecho escrito NESTE terminal e sem nenhuma outra escrita depois dele: com outro terminal ou com uma tecla do dono
+    // no meio, o que está na caixa pode ser outra coisa (uma edição à mão), e um Ctrl+C ali apagaria texto que não é do runner.
+    const todos = s.retidos.map((it) => escritoDe(it)).filter((e): e is NonNullable<ReturnType<typeof escritoDe>> => e !== undefined && e.trecho.trim() !== "");
+    const validos = todos.filter((e) => e.proc === proc && e.entradas === s.entradasManuais);
+    const itensValidos = s.retidos.filter((it) => validos.includes(escritoDe(it) as NonNullable<ReturnType<typeof escritoDe>>));
+    if (validos.length === 0 && todos.length > 0) {
+      log.aviso(s.a("entrada"), "destravar: o texto da caixa foi escrito em outro terminal ou houve escrita de fora depois dele; não mandei Ctrl+C");
+      return falha(
+        409,
+        "CAIXA_MEXIDA",
+        "A caixa do terminal pode ter sido editada à mão, ou o terminal foi trocado desde que o pedido foi escrito, e por isso não mando Ctrl+C: ele poderia apagar texto que não é do pedido.",
+        "abrir o terminal do agente (aba Sessões, botão Terminal), limpar a caixa à mão e tentar de novo; com a caixa vazia o pedido volta para a fila",
+      );
+    }
+    const escritos = validos.map((e) => e.trecho);
     const comTexto = (caixaIdentificada(tela) && !caixaVaziaNaTela(tela) && escritos.some((e) => estadoDaCaixa(tela, e) === "mesmo-texto")) || caixaAltaSemDialogo(tela, escritos);
     if (!comTexto) {
       return falha(409, "CAIXA_NAO_RECONHECIDA", "A tela do terminal não mostra com clareza a caixa de composição, e não vou mandar tecla nenhuma sem ter certeza do que está nela.", USAR_REINICIAR);
@@ -119,6 +133,9 @@ async function executar(s: Sessao, pedido: PedidoDeDestravar, procRecebido: Sess
     log.aviso(s.a("entrada"), "destravar: a caixa do terminal tem texto que ninguém vai enviar; mandando um Ctrl+C só para esvaziá-la");
     s.escrever("\u0003");
     entradasDepois = s.entradasManuais;
+    // O Ctrl+C é escrita nossa, sabida: a prova dos retidos que a justificaram segue valendo para uma nova tentativa (se a caixa não limpou,
+    // o AGUARDE segura o segundo Ctrl+C seguido).
+    for (const it of itensValidos) registrarEscrito(it, escritoDe(it)!.trecho, proc, entradasDepois);
     if (!(await caixaEsvaziou(s, proc))) {
       log.erro(
         s.a("entrada"),
