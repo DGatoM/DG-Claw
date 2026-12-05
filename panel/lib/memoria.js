@@ -173,7 +173,7 @@ function paraLeitura(texto) {
     && !/^\*\*[^*]*:\*\*$/.test(l)
     && !/^\*\*[^\p{L}\p{N}*]*\*\*$/u.test(l)   // negrito sem letra nem número: resto do modelo
     && !/^[-*]\s*\(nada ainda[^)]*\)$/i.test(l)
-    && !/^\*[^*].*gerada por DG Claw.*\*$/i.test(l));
+    && !(l.length > 2 && l[0] === '*' && l[1] !== '*' && l[l.length - 1] === '*' && l.toLowerCase().includes('gerada por dg claw')));   // rodapé do modelo, sem regex
   return sobra.length ? original.trim() : 'Nada anotado ainda.';
 }
 

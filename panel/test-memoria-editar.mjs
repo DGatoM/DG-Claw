@@ -233,8 +233,6 @@ async function porHttp() {
 
 await porHttp();
 
-fs.rmSync(RAIZ, { recursive: true, force: true });
-fs.rmSync(FORA, { recursive: true, force: true });
 console.log('\nVisualização: comentários HTML ficam visíveis (texto discreto, escapado) e modelo vazio vira "Nada anotado ainda."');
 {
   const { paraLeitura } = require('./lib/memoria.js')._interno;
@@ -275,4 +273,7 @@ console.log('\nVisualização: comentários HTML ficam visíveis (texto discreto
 }
 
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}\n`);
+// limpeza só no fim: a pasta temporária fica viva enquanto algum teste ainda escreve nela
+fs.rmSync(RAIZ, { recursive: true, force: true });
+fs.rmSync(FORA, { recursive: true, force: true });
 process.exit(falhas === 0 ? 0 : 1);

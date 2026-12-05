@@ -87,8 +87,6 @@
   function adaptaParaColaborador() {
     const titulo = document.querySelector('#cnAgentes h2 span');
     if (titulo) titulo.textContent = 'O seu agente';
-    const ultimo = document.querySelector('#cnPassos .cn-passos li:last-child');
-    if (ultimo) ultimo.remove();
     const aviso = document.querySelector('#cnPassos .cn-fraco');
     if (aviso) aviso.textContent = 'Só dá para conectar quando o agente ainda não tem uma conta. O link vale por poucos minutos: gere só quando for fazer o login na hora.';
   }
@@ -118,7 +116,7 @@
     passos: [
       { alvo: '#cnPassos', titulo: 'O passo a passo',
         oque: 'Os três passos para conectar a conta da IA de cada agente, sem terminal.',
-        como: 'Não há conta aqui: cada passo é uma ação sua. Você gera o link, abre a página de login e entra na sua conta, copia o código que a página mostra e cola no cartão. Repita no próximo cartão.',
+        como: 'Não há conta aqui: cada passo é uma ação sua. Você gera o link, abre a página de login e entra na sua conta, segue o que a página pedir (com o Claude, copia o código e cola no cartão; com o ChatGPT, digita lá o código do cartão). Repita no próximo cartão.',
         porque: 'O link de login vale por poucos minutos. Por isso ele só nasce quando você toca em Gerar, e não antes.' },
     ],
     agentes: [
