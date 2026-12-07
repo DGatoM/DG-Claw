@@ -929,18 +929,29 @@ def enter_conferido(mandar_enter, caminho, marca, alvo: str, texto: str) -> str:
     janela = _janela_conferencia()
     r = _aguardar(LeitorTranscript(caminho, marca, texto), janela)
     if r == ALHEIO:
-        print(f"[dgclaw-inject] o transcript de {alvo} andou, mas ainda sem a linha desta "
-              f"mensagem (turno em voo ou fila do TUI); ela deve entrar quando a sessao "
-              f"ficar livre", file=sys.stderr)
+        print(f"[dgclaw-inject] houve atividade na sessao em {alvo}, mas a linha desta "
+              f"mensagem nao apareceu no transcript: envio nao confirmado", file=sys.stderr)
     elif r == INCERTO:
         print(f"[dgclaw-inject] nao consegui concluir pela leitura do transcript "
               f"({caminho}) se a mensagem saiu em {alvo}", file=sys.stderr)
     elif r == NADA:
         print(f"[dgclaw-inject] AVISO: {janela:.0f} s depois do Enter a sessao em {alvo} nao "
               f"registrou nada. O texto provavelmente ficou parado na caixa de entrada. O que "
-              f"fazer: abrir a sessao e dar Enter nela; nao reenvie, senao o texto entra duas "
-              f"vezes.", file=sys.stderr)
+              f"fazer: abrir a sessao e olhar a caixa. So de Enter se ela ainda mostrar "
+              f"exatamente esta mensagem; se houver outro texto ou um pedido de permissao, nao "
+              f"mexa no teclado. Nao reenvie, senao o texto entra duas vezes.", file=sys.stderr)
     return r
+
+
+def _transcript_opcional(slug: str, name: str):
+    """O transcript para a conferencia, que e opcional: um erro ao procura-lo (caminho
+    com ciclo de atalhos, permissao) nunca pode impedir a digitacao. Vira SEM_TRANSCRIPT."""
+    try:
+        return live_transcript(slug, name)
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"[dgclaw-inject] nao consegui procurar o transcript para conferir o envio "
+              f"({type(e).__name__}: {e}); sigo sem conferencia", file=sys.stderr)
+        return None
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
@@ -1089,15 +1100,25 @@ def main():
         try:
             time.sleep(2)
             sock, sess = _tmux_sock(slug), _tmux_session(slug)
-            caminho = live_transcript(slug, name)
+            # O painel e fixado ANTES de digitar: com o nome da sessao, o tmux resolveria o
+            # painel ativo a cada chamada, e uma troca de painel durante a espera mandaria o
+            # Enter para outro terminal.
+            painel = subprocess.run(["tmux", "-L", sock, "display-message", "-p", "-t", sess,
+                                     "#{pane_id}"], capture_output=True, text=True, check=True
+                                    ).stdout.strip()
+            if not painel.startswith("%"):
+                print(f"[dgclaw-inject] nao consegui identificar o painel tmux de {sess} "
+                      f"({painel!r}) — NAO injetei", file=sys.stderr)
+                sys.exit(2)
+            caminho = _transcript_opcional(slug, name)
             desde = _marca_transcript(caminho)
             # C-u limpa lixo na caixa de input antes de digitar (senao concatena e submete garbled)
-            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "C-u"], check=True)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, "C-u"], check=True)
             time.sleep(0.3)
-            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, a.text], check=True)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, a.text], check=True)
             time.sleep(espera_antes_do_enter(a.text))
             resultado = enter_conferido(
-                lambda: subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "Enter"],
+                lambda: subprocess.run(["tmux", "-L", sock, "send-keys", "-t", painel, "Enter"],
                                        check=True),
                 caminho, desde, sess, a.text)
             time.sleep(2)
@@ -1135,7 +1156,7 @@ def main():
             # como colagem e o \r grudado no fim vira parte dela: o poke ficava parado na caixa.
             # Espera proporcional + Enter conferido no transcript (07/12/2026): 1 s fixo
             # nao bastava para ~1.100 caracteres e o \r ainda se perdia as vezes.
-            caminho = live_transcript(slug, name)
+            caminho = _transcript_opcional(slug, name)
             desde = _marca_transcript(caminho)
             _inject_tiocsti(pts, a.text)
             time.sleep(espera_antes_do_enter(a.text))

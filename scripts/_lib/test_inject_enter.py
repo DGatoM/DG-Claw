@@ -80,7 +80,7 @@ class EnterConferido(Base):
         r, err = self.conferir(lambda: None)
         self.assertEqual(r, inject.NADA)
         self.assertIn("AVISO", err)
-        self.assertIn("nao reenvie", err)
+        self.assertIn("Nao reenvie", err)
 
     def test_mensagem_em_blocos_e_espacos_diferentes(self):
         def enter():
@@ -102,7 +102,20 @@ class EnterConferido(Base):
             _grava(self.tr, {"type": "assistant", "message": {"role": "assistant", "content": "..."}})
         r, err = self.conferir(enter)
         self.assertEqual(r, inject.ALHEIO)
-        self.assertIn("fila", err)
+        self.assertIn("envio nao confirmado", err)
+        self.assertNotIn("fila", err, "sem evidencia de fila, nao promete entrega")
+
+    def test_aviso_manda_conferir_a_caixa_antes_do_enter(self):
+        _, err = self.conferir(lambda: None)
+        self.assertIn("exatamente esta mensagem", err)
+        self.assertIn("pedido de permissao", err)
+
+    def test_erro_ao_procurar_transcript_nao_impede_digitar(self):
+        err = io.StringIO()
+        with mock.patch.object(inject, "live_transcript", side_effect=RuntimeError("ciclo")), \
+             redirect_stderr(err):
+            self.assertIsNone(inject._transcript_opcional("x", "dgclaw-x"))
+        self.assertIn("sigo sem conferencia", err.getvalue())
 
     def test_transcript_removido_e_incerto(self):
         self.assertEqual(self.conferir(lambda: self.tr.unlink())[0], inject.INCERTO)
