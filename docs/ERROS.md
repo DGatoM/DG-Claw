@@ -23,9 +23,12 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   (`DGCLAW_INJECT_CONFIRM_SEC`, de 0,1 a 30 s) procurando a linha do usuário com exatamente o
   texto digitado. No modo tiocsti, se a leitura conclui que nada chegou, manda outro Enter (no
   máximo dois), e só com todas as provas juntas: o mesmo processo no mesmo pts (aberto uma vez só),
+  a sessão rodando sob `script` com a entrada em `/dev/null` (ninguém além do TIOCSTI digita ali),
   o mesmo arquivo de transcript (inode) e um transcript escrito depois que o processo nasceu.
-  Qualquer dúvida (conversa alheia, arquivo trocado, linha ilegível, teto de leitura) encerra sem
-  repetir. Se a mensagem não foi confirmada, o injetor sai com o código 6 e o aviso "ENVIO NAO
+  Medido: o Claude Code grava a linha do usuário cerca de 330 ms depois do Enter.
+  Qualquer dúvida (conversa alheia, mensagem na fila do TUI, arquivo trocado, linha ilegível, teto
+  de leitura) encerra sem repetir. Bracketed paste foi testado e descartado: o Claude Code grava a
+  mensagem como `<pasted_content>`, o que muda o que o agente recebe e esconde o envelope. Se a mensagem não foi confirmada, o injetor sai com o código 6 e o aviso "ENVIO NAO
   CONFIRMADO" em vez de dizer "injetado". No tmux o Enter não se repete (a tela não separa a caixa
   do histórico): só confere e avisa. Sem transcript, fica o comportamento antigo. Teste:
   `scripts/_lib/test_inject_enter.py`.

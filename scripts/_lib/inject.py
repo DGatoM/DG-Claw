@@ -356,6 +356,10 @@ def _find_live_transcript(session_dir: Path, channel: str):
         return st.st_mtime if stat.S_ISREG(st.st_mode) else None
 
     candidatos = [(m, f) for f in files for m in [_mtime(f)] if m is not None]
+    # Um candidato MAIS NOVO cujo cabecalho nao deu para ler inteiro (linha maior que o
+    # limite antes da 9a) pode ser a sessao atual: nesse caso nao se escolhe um historico
+    # mais velho com o mesmo titulo. Sem transcript, --require-idle adia e o envio nao repete.
+    duvida_mais_nova = False
     for _, p in sorted(candidatos, key=lambda par: par[0], reverse=True)[:80]:
         bruto = _abrir_regular(p)  # sem seguir atalho e sem travar numa FIFO
         if bruto is None:
@@ -365,7 +369,9 @@ def _find_live_transcript(session_dir: Path, channel: str):
                 cabeca = bruto.read(CABECALHO_MAX)  # so o comeco: as 9 primeiras linhas
         except OSError:
             continue
-        for linha in cabeca.split(b"\n")[:9]:
+        linhas = cabeca.split(b"\n")
+        truncado = len(cabeca) >= CABECALHO_MAX and len(linhas) <= 9
+        for linha in linhas[:9]:
             linha = linha.strip()
             if not linha:
                 continue
@@ -374,7 +380,14 @@ def _find_live_transcript(session_dir: Path, channel: str):
             except Exception:
                 continue
             if isinstance(o, dict) and o.get("customTitle") == channel:
+                if duvida_mais_nova:
+                    print(f"[dgclaw-inject] ha um transcript mais novo que {p.name} cujo "
+                          f"cabecalho passa de {CABECALHO_MAX} bytes; nao sei qual e a sessao "
+                          f"atual de '{channel}', entao nao escolhi nenhum", file=sys.stderr)
+                    return None
                 return p
+        if truncado:
+            duvida_mais_nova = True
     return None
 
 
@@ -693,15 +706,31 @@ def _normaliza(texto: str) -> str:
     return " ".join(texto.split())
 
 
-def _texto_da_linha(o: dict) -> str:
-    """O texto de uma linha de usuario: transcript do Claude (string ou blocos 'text')."""
-    c = (o.get("message") or {}).get("content")
+def _texto_da_linha(o: dict):
+    """O texto de uma linha de usuario (string ou blocos 'text'), ou None se o registro
+    tem uma forma que este leitor nao conhece."""
+    msg = o.get("message")
+    if not isinstance(msg, dict):
+        return None
+    c = msg.get("content")
     if isinstance(c, str):
         return c
     if isinstance(c, list):
-        return " ".join(b.get("text", "") for b in c
-                        if isinstance(b, dict) and b.get("type") == "text")
-    return ""
+        partes = []
+        for b in c:
+            if not isinstance(b, dict):
+                return None
+            if b.get("type") == "text":
+                if not isinstance(b.get("text"), str):
+                    return None
+                partes.append(b["text"])
+        return " ".join(partes)
+    return None
+
+
+def _payload(o: dict) -> dict:
+    p = o.get("payload")
+    return p if isinstance(p, dict) else {}
 
 
 def _linha_de_conversa(o: dict) -> bool:
@@ -709,7 +738,14 @@ def _linha_de_conversa(o: dict) -> bool:
     t = o.get("type")
     if t in ("user", "assistant"):
         return True
-    payload = o.get("payload") or {}
+    # Mensagem que entrou na FILA do TUI (turno em voo): o mesmo formato que o painel le
+    # em web/lib/thread.js. E prova de recebimento, entao um Enter extra seria demais.
+    if t == "queue-operation" and o.get("operation") == "enqueue":
+        return True
+    if t == "attachment" and isinstance(o.get("attachment"), dict) \
+            and o["attachment"].get("type") == "queued_command":
+        return True
+    payload = _payload(o)
     if t == "event_msg" and payload.get("type") in ("user_message", "agent_message"):
         return True
     if t == "response_item" and payload.get("role") in ("user", "assistant"):
@@ -724,10 +760,16 @@ def _e_o_nosso_envio(o: dict, esperado: str) -> bool:
         return False
     t = o.get("type")
     if t == "user":
-        return _normaliza(_texto_da_linha(o)) == esperado
-    payload = o.get("payload") or {}
+        texto = _texto_da_linha(o)
+        if texto is None:
+            raise ValueError("linha de usuario com forma desconhecida")
+        return _normaliza(texto) == esperado
+    payload = _payload(o)
     if t == "event_msg" and payload.get("type") == "user_message":
-        return _normaliza(str(payload.get("message") or "")) == esperado
+        m = payload.get("message")
+        if not isinstance(m, str):
+            raise ValueError("user_message com forma desconhecida")
+        return _normaliza(m) == esperado
     return False
 
 
@@ -799,10 +841,14 @@ class LeitorTranscript:
             if not isinstance(o, dict):
                 self.inconclusivo = True
                 continue
-            if not _linha_de_conversa(o):
+            try:
+                if not _linha_de_conversa(o):
+                    continue
+                if _e_o_nosso_envio(o, self.esperado):
+                    return True
+            except (ValueError, TypeError, AttributeError):
+                self.inconclusivo = True
                 continue
-            if _e_o_nosso_envio(o, self.esperado):
-                return True
             self.viu_conversa = True
         return False
 
@@ -826,10 +872,14 @@ def enter_conferido(mandar_enter, caminho, marca, alvo: str, texto: str,
     sessao e a mesma). Sem `pode_repetir`, nao repete. Devolve CONFIRMADO, ALHEIO, NADA,
     INCERTO ou SEM_TRANSCRIPT."""
     mandar_enter()
-    if not caminho or marca is None:
+    if not caminho:
         print(f"[dgclaw-inject] sem transcript da sessao em {alvo}: mandei o Enter e nao "
               f"conferi se a mensagem saiu (nao repito o Enter as cegas)", file=sys.stderr)
         return SEM_TRANSCRIPT
+    if marca is None:
+        print(f"[dgclaw-inject] achei o transcript ({caminho}) mas nao consegui marca-lo "
+              f"antes de digitar; nao da para conferir o envio em {alvo}", file=sys.stderr)
+        return INCERTO
     janela = _janela_conferencia()
     leitor = LeitorTranscript(caminho, marca, texto)
     for extra in range(extras + 1):
@@ -881,11 +931,45 @@ def _inicio_do_processo(pid) -> float:
         return None
 
 
+def _ppid(pid):
+    try:
+        campos = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(campos[1])
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+
+
+def sem_terminal_humano(pid) -> bool:
+    """True so quando a sessao roda do jeito que o DG Claw sobe: dentro de `script`, cujo
+    stdin e /dev/null (unidade systemd). Ai o unico jeito de algo chegar a caixa de entrada
+    e o TIOCSTI, e todo escritor TIOCSTI pega o mesmo lock por slug: ninguem digita um
+    rascunho nem roda /resume durante a espera. Sessao aberta num terminal de verdade nao
+    passa, e o Enter extra fica desligado."""
+    atual = pid
+    for _ in range(8):
+        atual = _ppid(atual)
+        if not atual or atual <= 1:
+            return False
+        try:
+            nome = Path(f"/proc/{atual}/comm").read_text().strip()
+        except OSError:
+            return False
+        if nome == "script":
+            try:
+                return os.readlink(f"/proc/{atual}/fd/0") == "/dev/null"
+            except OSError:
+                return False
+    return False
+
+
 def mesma_sessao_tiocsti(name: str, pid, pts: str, caminho) -> bool:
-    """Prova de que um Enter extra cai na MESMA sessao: o --name ainda aponta para o mesmo
-    pid no mesmo pts, e o transcript foi escrito depois que esse processo nasceu (senao
+    """Prova de que um Enter extra cai na MESMA sessao e em nenhuma outra coisa: o --name
+    ainda aponta para o mesmo pid no mesmo pts, ninguem alem do TIOCSTI digita nela
+    (sem_terminal_humano) e o transcript foi escrito depois que esse processo nasceu (senao
     pode ser o historico de uma sessao anterior com o mesmo nome)."""
     if find_pts(name) != (pid, pts):
+        return False
+    if not sem_terminal_humano(pid):
         return False
     nasceu = _inicio_do_processo(pid)
     if nasceu is None:
@@ -1118,7 +1202,8 @@ def main():
             print("[dgclaw-inject] PermissionError no TIOCSTI — precisa ser root "
                   "(dev.tty.legacy_tiocsti=0) ou use DGCLAW_INJECT_MODE=tmux", file=sys.stderr)
             sys.exit(3)
-        time.sleep(4)            # segura o lock: o proximo injetor espera o prompt ser submetido
+        if resultado != CONFIRMADO:
+            time.sleep(4)        # segura o lock: o proximo injetor espera o prompt ser submetido
     finally:
         if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_UN)

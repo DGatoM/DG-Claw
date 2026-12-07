@@ -317,10 +317,84 @@ class MesmaSessao(unittest.TestCase):
             tr = Path(d) / "velho.jsonl"
             tr.write_text("{}\n")
             os.utime(tr, (1, 1))
-            with mock.patch.object(inject, "find_pts", return_value=(os.getpid(), "/dev/pts/9")):
+            with mock.patch.object(inject, "find_pts", return_value=(os.getpid(), "/dev/pts/9")), \
+                 mock.patch.object(inject, "sem_terminal_humano", return_value=True):
                 self.assertFalse(inject.mesma_sessao_tiocsti("x", os.getpid(), "/dev/pts/9", str(tr)))
                 os.utime(tr, None)
                 self.assertTrue(inject.mesma_sessao_tiocsti("x", os.getpid(), "/dev/pts/9", str(tr)))
+
+    def test_sessao_num_terminal_de_verdade_nao_repete(self):
+        # Este processo de teste nao roda dentro de `script` com stdin /dev/null.
+        with mock.patch.object(inject, "find_pts", return_value=(os.getpid(), "/dev/pts/9")):
+            self.assertFalse(inject.mesma_sessao_tiocsti("x", os.getpid(), "/dev/pts/9", __file__))
+
+
+class SemTerminalHumano(unittest.TestCase):
+    def test_script_com_stdin_dev_null(self):
+        arvore = {10: 9, 9: 8}
+        nomes = {9: "bash", 8: "script"}
+        with mock.patch.object(inject, "_ppid", side_effect=lambda p: arvore.get(p)), \
+             mock.patch.object(inject.Path, "read_text", lambda self: nomes[int(self.parts[2])] + "\n"), \
+             mock.patch.object(inject.os, "readlink", return_value="/dev/null"):
+            self.assertTrue(inject.sem_terminal_humano(10))
+        with mock.patch.object(inject, "_ppid", side_effect=lambda p: arvore.get(p)), \
+             mock.patch.object(inject.Path, "read_text", lambda self: nomes[int(self.parts[2])] + "\n"), \
+             mock.patch.object(inject.os, "readlink", return_value="/dev/pts/3"):
+            self.assertFalse(inject.sem_terminal_humano(10))
+
+    def test_sem_script_na_arvore(self):
+        with mock.patch.object(inject, "_ppid", return_value=1):
+            self.assertFalse(inject.sem_terminal_humano(10))
+
+
+class Rodada3(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.tr = Path(self.d.name) / "sessao.jsonl"
+        _grava(self.tr, {"type": "assistant", "message": {"content": "ola"}})
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def _leitor(self):
+        return inject.LeitorTranscript(str(self.tr), inject._marca_transcript(str(self.tr)), TEXTO)
+
+    def test_fila_do_tui_conta_como_atividade(self):
+        for linha in ({"type": "queue-operation", "operation": "enqueue", "content": TEXTO},
+                      {"type": "attachment", "attachment": {"type": "queued_command", "prompt": TEXTO}}):
+            leitor = self._leitor()
+            _grava(self.tr, linha)
+            self.assertEqual(leitor.consultar(), inject.ALHEIO, linha)
+
+    def test_formas_estranhas_viram_incerto(self):
+        for linha in ({"type": "user", "message": "texto solto"},
+                      {"type": "user", "message": {"content": [{"type": "text", "text": None}]}},
+                      {"type": "user", "message": {"content": ["x"]}},
+                      {"type": "event_msg", "payload": {"type": "user_message", "message": 3}}):
+            leitor = self._leitor()
+            _grava(self.tr, linha)
+            self.assertEqual(leitor.consultar(), inject.INCERTO, linha)
+
+    def test_marca_falhou_com_caminho_conhecido_e_incerto(self):
+        chamadas = []
+        with redirect_stderr(io.StringIO()):
+            r = inject.enter_conferido(lambda: chamadas.append(1), str(self.tr), None, "pts", TEXTO,
+                                       pode_repetir=lambda: True)
+        self.assertEqual(r, inject.INCERTO)
+        self.assertEqual(len(chamadas), 1)
+
+    def test_cabecalho_grande_mais_novo_impede_escolher_historico(self):
+        d = Path(self.d.name)
+        velho = d / "velho.jsonl"
+        _grava(velho, {"customTitle": "dgclaw-x"})
+        os.utime(velho, (1000, 1000))
+        novo = d / "novo.jsonl"
+        _grava(novo, {"type": "summary", "x": "y" * (inject.CABECALHO_MAX + 10)})
+        _grava(novo, {"customTitle": "dgclaw-x"})
+        with redirect_stderr(io.StringIO()):
+            self.assertIsNone(inject._find_live_transcript(d, "dgclaw-x"))
+        novo.unlink()
+        self.assertEqual(inject._find_live_transcript(d, "dgclaw-x"), velho)
 
 
 if __name__ == "__main__":
