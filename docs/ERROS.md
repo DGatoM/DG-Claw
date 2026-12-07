@@ -20,11 +20,13 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** a espera antes do Enter passou a ser proporcional ao tamanho do texto
   (`espera_antes_do_enter`: 1 s + 2 s a cada 1.000 bytes, teto de 8 s). Depois do Enter,
   `enter_conferido` lê o transcript vivo (`live_transcript`) por até 5 s
-  (`DGCLAW_INJECT_CONFIRM_SEC`): se nenhuma linha de conversa nova apareceu, manda outro Enter, no
-  máximo duas vezes, e registra cada tentativa no stderr. Qualquer atividade nova no transcript
-  conta como envio, para não dar Enter numa caixa vazia quando a sessão estava respondendo. Sem
-  transcript, fica só o primeiro Enter e um aviso. O modo tmux ganhou o mesmo cuidado. Teste:
-  `scripts/_lib/test_inject_enter.py`.
+  (`DGCLAW_INJECT_CONFIRM_SEC`, de 0,1 a 30 s) procurando a linha do usuário com o próprio texto.
+  Só repete o Enter (no máximo duas vezes) quando o transcript ficou totalmente parado; conversa
+  alheia, arquivo trocado ou erro de leitura encerram sem repetir, para não mandar outra coisa.
+  Se os três Enters não aparecem, sai com o código 6 (envio não confirmado) em vez de dizer
+  "injetado". A leitura é incremental e com teto, e só abre arquivo regular (sem atalho e sem
+  travar em FIFO). No tmux, antes de repetir, confere na tela que o texto ainda está na caixa.
+  Teste: `scripts/_lib/test_inject_enter.py`.
 - **Regra:** toda injeção de teclado numa sessão viva confere o efeito no transcript antes de
   dizer que entregou. Espera fixa entre digitar e dar Enter não serve para texto de tamanho
   variável.

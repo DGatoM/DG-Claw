@@ -28,16 +28,19 @@ def _grava(tr: Path, o: dict):
         f.write(json.dumps(o) + "\n")
 
 
+TEXTO = "Rotina de teste. Abra a fila e confira os itens produzindo hoje de manha, um por um."
+
+
 class EnterSimulado:
     """Enter que se perde nas `perdidos` primeiras vezes e depois envia a mensagem."""
 
-    def __init__(self, tr: Path, perdidos: int):
-        self.tr, self.perdidos, self.chamadas = tr, perdidos, 0
+    def __init__(self, tr: Path, perdidos: int, texto: str = TEXTO):
+        self.tr, self.perdidos, self.texto, self.chamadas = tr, perdidos, texto, 0
 
     def __call__(self):
         self.chamadas += 1
         if self.chamadas > self.perdidos:
-            _grava(self.tr, {"type": "user", "message": {"role": "user", "content": "poke"}})
+            _grava(self.tr, {"type": "user", "message": {"role": "user", "content": self.texto}})
 
 
 class EnterConferido(unittest.TestCase):
@@ -53,60 +56,140 @@ class EnterConferido(unittest.TestCase):
         self.env.stop()
         self.d.cleanup()
 
-    def _rodar(self, perdidos):
+    def _rodar(self, enter, pode_repetir=None):
         desde = inject._marca_transcript(str(self.tr))
-        enter = EnterSimulado(self.tr, perdidos)
         err = io.StringIO()
         with redirect_stderr(err):
-            ok = inject.enter_conferido(enter, str(self.tr), desde, "/dev/pts/teste")
-        return ok, enter.chamadas, err.getvalue()
+            r = inject.enter_conferido(enter, str(self.tr), desde, "/dev/pts/teste", TEXTO,
+                                       pode_repetir=pode_repetir)
+        return r, err.getvalue()
 
     def test_primeiro_enter_funciona_nao_repete(self):
-        ok, chamadas, err = self._rodar(perdidos=0)
-        self.assertTrue(ok)
-        self.assertEqual(chamadas, 1, "Enter extra numa caixa vazia vira linha vazia enviada")
+        enter = EnterSimulado(self.tr, perdidos=0)
+        r, err = self._rodar(enter)
+        self.assertEqual(r, inject.CONFIRMADO)
+        self.assertEqual(enter.chamadas, 1, "Enter extra numa caixa vazia vira linha vazia enviada")
         self.assertEqual(err, "")
 
     def test_primeiro_enter_perdido_segundo_envia(self):
-        ok, chamadas, err = self._rodar(perdidos=1)
-        self.assertTrue(ok)
-        self.assertEqual(chamadas, 2)
+        enter = EnterSimulado(self.tr, perdidos=1)
+        r, err = self._rodar(enter)
+        self.assertEqual(r, inject.CONFIRMADO)
+        self.assertEqual(enter.chamadas, 2)
         self.assertIn("tentativa extra 1 de 2", err)
         self.assertIn("confirmada", err)
 
     def test_nunca_confirma_para_em_tres_enters_e_avisa(self):
-        ok, chamadas, err = self._rodar(perdidos=99)
-        self.assertFalse(ok)
-        self.assertEqual(chamadas, 3, "no maximo 2 Enters extras")
+        enter = EnterSimulado(self.tr, perdidos=99)
+        r, err = self._rodar(enter)
+        self.assertEqual(r, inject.NADA)
+        self.assertEqual(enter.chamadas, 3, "no maximo 2 Enters extras")
         self.assertIn("AVISO", err)
+
+    def test_mensagem_em_blocos_de_texto_confirma(self):
+        def enter():
+            _grava(self.tr, {"type": "user", "message": {"role": "user", "content": [
+                {"type": "text", "text": "<plataforma origem=\"rotina\">\n" + TEXTO + "\n</plataforma>"}]}})
+        r, _ = self._rodar(enter)
+        self.assertEqual(r, inject.CONFIRMADO)
+
+    def test_resposta_alheia_nao_confirma_nem_repete(self):
+        # Um turno anterior respondendo durante a espera nao prova que a rotina saiu, e
+        # um Enter extra ali poderia mandar outra coisa: encerra sem repetir.
+        chamadas = []
+
+        def enter():
+            chamadas.append(1)
+            _grava(self.tr, {"type": "assistant", "message": {"role": "assistant", "content": "..."}})
+        r, err = self._rodar(enter)
+        self.assertEqual(r, inject.ALHEIO)
+        self.assertEqual(len(chamadas), 1)
+        self.assertIn("nao repeti", err)
+
+    def test_transcript_removido_e_incerto(self):
+        chamadas = []
+
+        def enter():
+            chamadas.append(1)
+            self.tr.unlink()
+        r, _ = self._rodar(enter)
+        self.assertEqual(r, inject.INCERTO)
+        self.assertEqual(len(chamadas), 1)
+
+    def test_tela_sem_o_texto_nao_repete(self):
+        enter = EnterSimulado(self.tr, perdidos=99)
+        r, err = self._rodar(enter, pode_repetir=lambda: False)
+        self.assertEqual(r, inject.INCERTO)
+        self.assertEqual(enter.chamadas, 1)
+        self.assertIn("nao esta", err)
 
     def test_sem_transcript_manda_um_enter_so(self):
         enter = EnterSimulado(self.tr, perdidos=99)
         err = io.StringIO()
         with redirect_stderr(err):
-            ok = inject.enter_conferido(enter, None, None, "/dev/pts/teste")
-        self.assertFalse(ok)
+            r = inject.enter_conferido(enter, None, None, "/dev/pts/teste", TEXTO)
+        self.assertEqual(r, inject.INCERTO)
         self.assertEqual(enter.chamadas, 1)
         self.assertIn("nao conferi", err.getvalue())
 
-    def test_turno_em_voo_conta_como_envio(self):
-        # Sessao respondendo: o texto entra na fila do TUI. Linha de assistant nova basta
-        # para nao repetir o Enter.
+    def test_linha_que_nao_e_conversa_e_linha_pela_metade(self):
         desde = inject._marca_transcript(str(self.tr))
-        _grava(self.tr, {"type": "assistant", "message": {"role": "assistant", "content": "..."}})
-        self.assertTrue(inject.envio_apareceu(str(self.tr), desde))
-
-    def test_linha_que_nao_e_conversa_nao_conta(self):
-        desde = inject._marca_transcript(str(self.tr))
+        leitor = inject.LeitorTranscript(str(self.tr), desde, TEXTO)
         _grava(self.tr, {"type": "file-history-snapshot"})
         with self.tr.open("a") as f:
-            f.write('{"type": "user", "mess')  # linha pela metade
-        self.assertFalse(inject.envio_apareceu(str(self.tr), desde))
+            f.write('{"type": "user", "mess')
+        self.assertEqual(leitor.consultar(), inject.NADA)
+        with self.tr.open("a") as f:
+            f.write('age": {"content": ' + json.dumps(TEXTO) + '}}\n')
+        self.assertEqual(leitor.consultar(), inject.CONFIRMADO, "o cursor junta a linha partida")
+
+    def test_linha_gigante_e_descartada(self):
+        desde = inject._marca_transcript(str(self.tr))
+        leitor = inject.LeitorTranscript(str(self.tr), desde, TEXTO)
+        with mock.patch.object(inject, "LINHA_MAX", 1000), \
+             mock.patch.object(inject, "LEITURA_POR_VEZ", 300):
+            _grava(self.tr, {"type": "assistant", "x": "y" * 5000})
+            self.assertEqual(leitor.consultar(), inject.NADA)
+            _grava(self.tr, {"type": "user", "message": {"content": TEXTO}})
+            self.assertEqual(leitor.consultar(), inject.CONFIRMADO)
+
+    def test_orcamento_de_leitura(self):
+        desde = inject._marca_transcript(str(self.tr))
+        leitor = inject.LeitorTranscript(str(self.tr), desde, TEXTO)
+        with mock.patch.object(inject, "LEITURA_ORCAMENTO", 100):
+            _grava(self.tr, {"type": "file-history-snapshot", "x": "y" * 500})
+            self.assertEqual(leitor.consultar(), inject.INCERTO)
 
     def test_rollout_do_codex(self):
         desde = inject._marca_transcript(str(self.tr))
-        _grava(self.tr, {"type": "event_msg", "payload": {"type": "user_message", "message": "x"}})
-        self.assertTrue(inject.envio_apareceu(str(self.tr), desde))
+        leitor = inject.LeitorTranscript(str(self.tr), desde, TEXTO)
+        _grava(self.tr, {"type": "event_msg", "payload": {"type": "user_message", "message": TEXTO}})
+        self.assertEqual(leitor.consultar(), inject.CONFIRMADO)
+
+
+class Janela(unittest.TestCase):
+    def test_valores_invalidos_viram_o_padrao(self):
+        for v in ("inf", "nan", "-1", "0", "999", "abc", ""):
+            with mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": v}):
+                self.assertEqual(inject._janela_conferencia(), inject.CONFERENCIA_PADRAO_S, v)
+
+    def test_valor_valido(self):
+        with mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": "2.5"}):
+            self.assertEqual(inject._janela_conferencia(), 2.5)
+
+
+class BuscaDoTranscript(unittest.TestCase):
+    def test_fifo_e_atalho_sao_ignorados(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            os.mkfifo(d / "fifo.jsonl")
+            (d / "quebrado.jsonl").symlink_to(d / "nao-existe")
+            boa = d / "boa.jsonl"
+            _grava(boa, {"customTitle": "dgclaw-teste"})
+            (d / "atalho.jsonl").symlink_to(boa)
+            self.assertEqual(inject._find_live_transcript(d, "dgclaw-teste"), boa)
+            self.assertIsNone(inject._abrir_regular(d / "fifo.jsonl"))
+            self.assertIsNone(inject._abrir_regular(d / "atalho.jsonl"))
 
 
 class EsperaProporcional(unittest.TestCase):
@@ -123,23 +206,24 @@ class EsperaProporcional(unittest.TestCase):
 class MainTiocsti(unittest.TestCase):
     """O main() no modo tiocsti: texto, espera proporcional e Enter conferido."""
 
-    def test_fluxo_completo_com_enter_perdido(self):
+    def _main(self, perdidos_iniciais):
         with tempfile.TemporaryDirectory() as d:
             tr = Path(d) / "sessao.jsonl"
             _grava(tr, {"type": "assistant", "message": {"role": "assistant", "content": "ola"}})
             enviados = []
-            perdidos = {"n": 1}
+            perdidos = {"n": perdidos_iniciais}
+            texto = "rotina longa " * 100
 
-            def falso_tiocsti(pts, texto):
-                enviados.append(texto)
-                if texto == "\r":
+            def falso_tiocsti(pts, t):
+                enviados.append(t)
+                if t == "\r":
                     if perdidos["n"]:
                         perdidos["n"] -= 1
                     else:
-                        _grava(tr, {"type": "user", "message": {"role": "user", "content": "x"}})
+                        _grava(tr, {"type": "user", "message": {"role": "user", "content": texto}})
 
-            texto = "rotina " * 200
             err = io.StringIO()
+            codigo = 0
             with mock.patch.object(inject, "resolve_mode", return_value="tiocsti"), \
                  mock.patch.object(inject, "find_pts", return_value=(123, "/dev/pts/9")), \
                  mock.patch.object(inject, "live_transcript", return_value=str(tr)), \
@@ -151,13 +235,25 @@ class MainTiocsti(unittest.TestCase):
                  mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": "0.2"}), \
                  mock.patch.object(sys, "argv", ["inject.py", "--slug", "teste", texto]), \
                  redirect_stderr(err):
-                # _aguardar_envio usa time.sleep: com sleep falso o laco gira ate o prazo
-                inject.main()
-            self.assertEqual(enviados[0], texto)
-            self.assertEqual(enviados[1:], ["\r", "\r"])
+                try:
+                    inject.main()
+                except SystemExit as e:
+                    codigo = e.code
             esperas = [c.args[0] for c in dormir.call_args_list]
-            self.assertIn(inject.espera_antes_do_enter(texto), esperas)
-            self.assertIn("injetado em /dev/pts/9", err.getvalue())
+            return texto, enviados, esperas, err.getvalue(), codigo
+
+    def test_fluxo_completo_com_enter_perdido(self):
+        texto, enviados, esperas, err, codigo = self._main(1)
+        self.assertEqual(codigo, 0)
+        self.assertEqual(enviados, [texto, "\r", "\r"])
+        self.assertIn(inject.espera_antes_do_enter(texto), esperas)
+        self.assertIn("injetado em /dev/pts/9", err)
+
+    def test_nunca_confirma_sai_com_codigo_proprio(self):
+        texto, enviados, _, err, codigo = self._main(99)
+        self.assertEqual(codigo, inject.EXIT_ENVIO_INCERTO)
+        self.assertEqual(enviados, [texto, "\r", "\r", "\r"])
+        self.assertNotIn("injetado em", err)
 
 
 if __name__ == "__main__":
