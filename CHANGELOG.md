@@ -10,11 +10,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Rotina que ficava parada na caixa de entrada.** No modo padrão de injeção (tiocsti), uma rotina com texto longo às
 vezes era digitada na sessão do agente, mas o Enter se perdia e ela só era enviada quando a rotina seguinte chegava,
 mesmo com o log dizendo "injetado". O injetor agora espera mais antes do Enter quando o texto é longo e confere no
-registro da conversa se a mensagem saiu. Se nada apareceu em 5 segundos e ele consegue provar que a sessão é a mesma,
-dá mais um Enter (no máximo duas vezes). Quando a mensagem não é confirmada, o injetor sai com o código 6 e o aviso
-"ENVIO NAO CONFIRMADO" em vez de dizer "injetado", e a aba Conversa mostra esse aviso: confira a sessão antes de
-reenviar. No modo tmux ele espera e confere do mesmo jeito, mas não repete o Enter. Não há passo manual: o
-`dgclaw atualizar` leva a correção.
+registro da conversa se a mensagem saiu. Se a sessão não reagiu, ele sai com o código 6 e deixa no log um aviso para
+abrir a sessão e dar Enter nela, em vez de dizer "injetado". Ele não reenvia nem dá Enter sozinho de novo, para não
+mandar nada duas vezes. O modo tmux ganhou o mesmo cuidado. Não há passo manual: o `dgclaw atualizar` leva a
+correção.
 
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra

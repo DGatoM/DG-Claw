@@ -624,15 +624,13 @@ def _inject_tmux(slug: str, text: str):
 # de um agente, com ~1.100 caracteres, so era enviada as 08:30). Agora a espera cresce com o
 # tamanho do texto e, depois do Enter, o transcript vivo confirma que a mensagem saiu.
 #
-# O Enter extra e a parte perigosa: uma tecla a mais na hora errada envia outra coisa. Por
-# isso ele so existe no tiocsti e so sai com TODAS as provas juntas (mesmo processo no mesmo
-# pts, mesmo arquivo de transcript, transcript escrito por este processo, leitura conclusiva
-# de que nada chegou). Qualquer duvida encerra sem repetir e sai com EXIT_ENVIO_INCERTO.
+# Nao ha Enter extra automatico: uma tecla a mais na hora errada envia outra coisa, e nao
+# ha como provar o que esta na caixa naquele instante (decisao de 07/12/2026, depois de
+# quatro rodadas de revisao adversarial). Quando a mensagem nao aparece, o injetor avisa.
 
 ENTER_ESPERA_BASE_S = 1.0        # o que ja era usado para texto curto
 ENTER_ESPERA_POR_CHAR_S = 0.002  # +2 s a cada 1.000 bytes
 ENTER_ESPERA_MAX_S = 8.0
-ENTER_TENTATIVAS_EXTRAS = 2      # no maximo mais dois Enters depois do primeiro (so tiocsti)
 CONFERENCIA_PADRAO_S = 5.0
 CONFERENCIA_MAX_S = 30.0
 LEITURA_POR_VEZ = 256 * 1024     # bytes lidos do transcript a cada consulta
@@ -643,11 +641,11 @@ CABECALHO_MAX = 64 * 1024        # quanto se le de cada candidato para achar o c
 # Resultado da conferencia
 CONFIRMADO = "confirmado"   # a linha do usuario com exatamente o nosso texto apareceu
 ALHEIO = "alheio"           # houve conversa nova, mas nao a nossa mensagem
-NADA = "nada"               # leitura conclusiva: nenhuma linha de conversa nova
+NADA = "nada"               # leitura conclusiva: a sessao nao fez nada (texto parado na caixa)
 INCERTO = "incerto"         # nao deu para concluir (arquivo trocado, linha ilegivel, teto...)
 SEM_TRANSCRIPT = "sem-transcript"  # nao ha transcript para conferir (comportamento antigo)
 
-EXIT_ENVIO_INCERTO = 6      # o envio nao foi confirmado: confira antes de reenviar
+EXIT_ENVIO_INCERTO = 6      # a sessao nao reagiu ao Enter: o texto ficou parado na caixa
 
 
 def espera_antes_do_enter(texto: str) -> float:
@@ -740,7 +738,9 @@ def _linha_de_conversa(o: dict) -> bool:
         return True
     # Mensagem que entrou na FILA do TUI (turno em voo): o mesmo formato que o painel le
     # em web/lib/thread.js. E prova de recebimento, entao um Enter extra seria demais.
-    if t == "queue-operation" and o.get("operation") == "enqueue":
+    if t == "queue-operation" and o.get("operation") in ("enqueue", "dequeue"):
+        return True
+    if t == "system" and o.get("subtype") in ("compact_boundary", "local_command"):
         return True
     if t == "attachment" and isinstance(o.get("attachment"), dict) \
             and o["attachment"].get("type") == "queued_command":
@@ -862,131 +862,34 @@ def _aguardar(leitor: LeitorTranscript, janela: float) -> str:
         time.sleep(0.25)
 
 
-def enter_conferido(mandar_enter, caminho, marca, alvo: str, texto: str,
-                    pode_repetir=None, extras: int = ENTER_TENTATIVAS_EXTRAS) -> str:
-    """Manda o Enter e confere no transcript que a NOSSA mensagem saiu.
-
-    Repete o Enter (no maximo `extras` vezes) so com leitura conclusiva de NADA (o Claude
-    Code grava a linha do usuario no instante do envio, entao silencio total quer dizer
-    texto parado na caixa) E com `pode_repetir()` verdadeiro (quem chama prova que a
-    sessao e a mesma). Sem `pode_repetir`, nao repete. Devolve CONFIRMADO, ALHEIO, NADA,
-    INCERTO ou SEM_TRANSCRIPT."""
+def enter_conferido(mandar_enter, caminho, marca, alvo: str, texto: str) -> str:
+    """Manda UM Enter e confere no transcript que a NOSSA mensagem saiu. Nao repete o
+    Enter (ver o comentario do bloco). Devolve CONFIRMADO, ALHEIO, NADA, INCERTO ou
+    SEM_TRANSCRIPT, e explica no stderr tudo que nao for CONFIRMADO."""
     mandar_enter()
     if not caminho:
         print(f"[dgclaw-inject] sem transcript da sessao em {alvo}: mandei o Enter e nao "
-              f"conferi se a mensagem saiu (nao repito o Enter as cegas)", file=sys.stderr)
+              f"conferi se a mensagem saiu", file=sys.stderr)
         return SEM_TRANSCRIPT
     if marca is None:
         print(f"[dgclaw-inject] achei o transcript ({caminho}) mas nao consegui marca-lo "
               f"antes de digitar; nao da para conferir o envio em {alvo}", file=sys.stderr)
         return INCERTO
     janela = _janela_conferencia()
-    leitor = LeitorTranscript(caminho, marca, texto)
-    for extra in range(extras + 1):
-        r = _aguardar(leitor, janela)
-        if r == CONFIRMADO:
-            if extra:
-                print(f"[dgclaw-inject] mensagem confirmada no transcript depois de {extra} "
-                      f"Enter(s) extra(s) em {alvo}", file=sys.stderr)
-            return r
-        if r == ALHEIO:
-            print(f"[dgclaw-inject] o transcript de {alvo} andou, mas sem a linha desta "
-                  f"mensagem (turno em voo, fila ou outra conversa); nao repeti o Enter",
-                  file=sys.stderr)
-            return r
-        if r == INCERTO:
-            print(f"[dgclaw-inject] nao consegui concluir pela leitura do transcript "
-                  f"({caminho}) se a mensagem saiu em {alvo}; nao repeti o Enter",
-                  file=sys.stderr)
-            return r
-        if extra == extras:
-            break
-        if pode_repetir is None or not pode_repetir():
-            print(f"[dgclaw-inject] o transcript nao mostrou a mensagem em {janela:.0f} s e "
-                  f"nao ha como provar que a sessao em {alvo} e a mesma; nao repeti o Enter",
-                  file=sys.stderr)
-            return NADA
-        print(f"[dgclaw-inject] o Enter nao chegou em {janela:.0f} s (texto parado na caixa "
-              f"de {alvo}?): mandando outro Enter, tentativa extra {extra + 1} de {extras}",
-              file=sys.stderr)
-        mandar_enter()
-    return NADA
-
-
-def aviso_envio_incerto(resultado: str, alvo: str):
-    print(f"[dgclaw-inject] ENVIO NAO CONFIRMADO em {alvo} ({resultado}). A mensagem pode "
-          f"estar parada na caixa ou na fila da sessao. O que fazer: abrir a sessao e conferir "
-          f"antes de reenviar, para nao mandar duas vezes.", file=sys.stderr)
-
-
-def _inicio_do_processo(pid) -> float:
-    """Hora (epoch) em que o processo nasceu, pelo /proc. None se nao der para saber."""
-    try:
-        campos = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
-        ticks = int(campos[19])  # campo 22 (starttime); a lista comeca no campo 3
-        btime = next(int(l.split()[1]) for l in Path("/proc/stat").read_text().splitlines()
-                     if l.startswith("btime "))
-        return btime + ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration, TypeError):
-        return None
-
-
-def _ppid(pid):
-    try:
-        campos = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
-        return int(campos[1])
-    except (OSError, ValueError, IndexError, TypeError):
-        return None
-
-
-def sem_terminal_humano(pid) -> bool:
-    """True so quando a sessao roda do jeito que o DG Claw sobe: dentro de `script`, cujo
-    stdin e /dev/null (unidade systemd). Ai o unico jeito de algo chegar a caixa de entrada
-    e o TIOCSTI, e todo escritor TIOCSTI pega o mesmo lock por slug: ninguem digita um
-    rascunho nem roda /resume durante a espera. Sessao aberta num terminal de verdade nao
-    passa, e o Enter extra fica desligado."""
-    atual = pid
-    for _ in range(8):
-        atual = _ppid(atual)
-        if not atual or atual <= 1:
-            return False
-        try:
-            nome = Path(f"/proc/{atual}/comm").read_text().strip()
-        except OSError:
-            return False
-        if nome == "script":
-            try:
-                return os.readlink(f"/proc/{atual}/fd/0") == "/dev/null"
-            except OSError:
-                return False
-    return False
-
-
-def mesma_sessao_tiocsti(name: str, pid, pts: str, caminho) -> bool:
-    """Prova de que um Enter extra cai na MESMA sessao e em nenhuma outra coisa: o --name
-    ainda aponta para o mesmo pid no mesmo pts, ninguem alem do TIOCSTI digita nela
-    (sem_terminal_humano) e o transcript foi escrito depois que esse processo nasceu (senao
-    pode ser o historico de uma sessao anterior com o mesmo nome)."""
-    if find_pts(name) != (pid, pts):
-        return False
-    if not sem_terminal_humano(pid):
-        return False
-    nasceu = _inicio_do_processo(pid)
-    if nasceu is None:
-        return False
-    try:
-        return os.lstat(caminho).st_mtime >= nasceu
-    except OSError:
-        return False
-
-
-def _abrir_pts(pts: str) -> int:
-    return os.open(pts, os.O_WRONLY | os.O_NOCTTY)
-
-
-def _tiocsti_fd(fd: int, text: str):
-    for byte in text.encode("utf-8"):
-        fcntl.ioctl(fd, termios.TIOCSTI, bytes([byte]))
+    r = _aguardar(LeitorTranscript(caminho, marca, texto), janela)
+    if r == ALHEIO:
+        print(f"[dgclaw-inject] o transcript de {alvo} andou, mas ainda sem a linha desta "
+              f"mensagem (turno em voo ou fila do TUI); ela deve entrar quando a sessao "
+              f"ficar livre", file=sys.stderr)
+    elif r == INCERTO:
+        print(f"[dgclaw-inject] nao consegui concluir pela leitura do transcript "
+              f"({caminho}) se a mensagem saiu em {alvo}", file=sys.stderr)
+    elif r == NADA:
+        print(f"[dgclaw-inject] AVISO: {janela:.0f} s depois do Enter a sessao em {alvo} nao "
+              f"registrou nada. O texto provavelmente ficou parado na caixa de entrada. O que "
+              f"fazer: abrir a sessao e dar Enter nela; nao reenvie, senao o texto entra duas "
+              f"vezes.", file=sys.stderr)
+    return r
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
@@ -1142,18 +1045,15 @@ def main():
             time.sleep(0.3)
             subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, a.text], check=True)
             time.sleep(espera_antes_do_enter(a.text))
-            # No tmux o Enter NAO se repete: a tela nao separa a caixa de entrada do
-            # historico, entao nao ha prova de onde a tecla extra cairia. So confere e avisa.
             resultado = enter_conferido(
                 lambda: subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "Enter"],
                                        check=True),
-                caminho, desde, sess, a.text, extras=0)
+                caminho, desde, sess, a.text)
             time.sleep(2)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-        if resultado not in (CONFIRMADO, SEM_TRANSCRIPT):
-            aviso_envio_incerto(resultado, sess)
+        if resultado == NADA:
             sys.exit(EXIT_ENVIO_INCERTO)
         print(f"[dgclaw-inject] injetado (tmux) em {_tmux_session(slug)}", file=sys.stderr)
         return
@@ -1185,19 +1085,12 @@ def main():
             # como colagem e o \r grudado no fim vira parte dela: o poke ficava parado na caixa.
             # Espera proporcional + Enter conferido no transcript (07/12/2026): 1 s fixo
             # nao bastava para ~1.100 caracteres e o \r ainda se perdia as vezes.
-            # O pts e aberto UMA vez e o mesmo descritor serve ao texto e a todos os Enters;
-            # antes de cada Enter extra, mesma_sessao_tiocsti prova que o processo e o mesmo.
             caminho = live_transcript(slug, name)
             desde = _marca_transcript(caminho)
-            fd = _abrir_pts(pts)
-            try:
-                _tiocsti_fd(fd, a.text)
-                time.sleep(espera_antes_do_enter(a.text))
-                resultado = enter_conferido(
-                    lambda: _tiocsti_fd(fd, "\r"), caminho, desde, pts, a.text,
-                    pode_repetir=lambda: mesma_sessao_tiocsti(name, pid, pts, caminho))
-            finally:
-                os.close(fd)
+            _inject_tiocsti(pts, a.text)
+            time.sleep(espera_antes_do_enter(a.text))
+            resultado = enter_conferido(lambda: _inject_tiocsti(pts, "\r"), caminho, desde,
+                                        pts, a.text)
         except PermissionError:
             print("[dgclaw-inject] PermissionError no TIOCSTI — precisa ser root "
                   "(dev.tty.legacy_tiocsti=0) ou use DGCLAW_INJECT_MODE=tmux", file=sys.stderr)
@@ -1208,8 +1101,7 @@ def main():
         if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-    if resultado not in (CONFIRMADO, SEM_TRANSCRIPT):
-        aviso_envio_incerto(resultado, pts)
+    if resultado == NADA:
         sys.exit(EXIT_ENVIO_INCERTO)
     print(f"[dgclaw-inject] injetado em {pts} (pid {pid})", file=sys.stderr)
 
