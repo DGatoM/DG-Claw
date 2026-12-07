@@ -20,11 +20,12 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** a espera antes do Enter passou a ser proporcional ao tamanho do texto
   (`espera_antes_do_enter`: 1 s + 2 s a cada 1.000 bytes, teto de 8 s), o que ataca a causa.
   Depois do Enter, `enter_conferido` lê o transcript vivo (`live_transcript`) por até 5 s
-  (`DGCLAW_INJECT_CONFIRM_SEC`, de 0,1 a 30 s) procurando a linha do usuário com exatamente o
+  (`DGCLAW_INJECT_CONFIRM_SEC`, de 2 a 30 s) procurando a linha do usuário com exatamente o
   texto digitado (medido: o Claude Code grava essa linha cerca de 330 ms depois do Enter). Se a
-  sessão não registrou nada, o injetor sai com o código 6 e um AVISO no log dizendo para abrir a
-  sessão e dar Enter, sem reenviar. Fila do TUI, conversa alheia ou leitura incerta saem com 0 e
-  uma nota no log. A leitura é incremental, com teto, e só abre arquivo regular (sem atalho e sem
+  sessão não registrou nada, o log ganha um AVISO dizendo para abrir a sessão e dar Enter, sem
+  reenviar, e a linha final passa a dizer "ENVIO NAO CONFIRMADO" em vez de só "injetado". O
+  código de saída continua o da main. Fila do TUI, fim de turno, conversa alheia ou leitura
+  incerta ficam como nota no log. A leitura é incremental, com teto, e só abre arquivo regular (sem atalho e sem
   travar em FIFO). Teste: `scripts/_lib/test_inject_enter.py`.
   Descartados depois de quatro rodadas de revisão adversarial: o Enter extra automático (não há
   como provar o que está na caixa no instante da tecla, e cada trava abria um caso novo) e o

@@ -356,39 +356,71 @@ def _find_live_transcript(session_dir: Path, channel: str):
         return st.st_mtime if stat.S_ISREG(st.st_mode) else None
 
     candidatos = [(m, f) for f in files for m in [_mtime(f)] if m is not None]
-    # Um candidato MAIS NOVO cujo cabecalho nao deu para ler inteiro (linha maior que o
-    # limite antes da 9a) pode ser a sessao atual: nesse caso nao se escolhe um historico
-    # mais velho com o mesmo titulo. Sem transcript, --require-idle adia e o envio nao repete.
+    # Um candidato MAIS NOVO cujo cabecalho nao deu para ler inteiro (passou do orcamento
+    # antes da 9a linha) pode ser a sessao atual: nesse caso nao se escolhe um historico
+    # mais velho com o mesmo titulo. Sem transcript, --require-idle adia.
     duvida_mais_nova = False
     for _, p in sorted(candidatos, key=lambda par: par[0], reverse=True)[:80]:
-        bruto = _abrir_regular(p)  # sem seguir atalho e sem travar numa FIFO
-        if bruto is None:
-            continue
-        try:
-            with bruto:
-                cabeca = bruto.read(CABECALHO_MAX)  # so o comeco: as 9 primeiras linhas
-        except OSError:
-            continue
-        linhas = cabeca.split(b"\n")
-        truncado = len(cabeca) >= CABECALHO_MAX and len(linhas) <= 9
-        for linha in linhas[:9]:
-            linha = linha.strip()
-            if not linha:
-                continue
-            try:
-                o = json.loads(linha.decode("utf-8", errors="replace"))
-            except Exception:
-                continue
-            if isinstance(o, dict) and o.get("customTitle") == channel:
-                if duvida_mais_nova:
-                    print(f"[dgclaw-inject] ha um transcript mais novo que {p.name} cujo "
-                          f"cabecalho passa de {CABECALHO_MAX} bytes; nao sei qual e a sessao "
-                          f"atual de '{channel}', entao nao escolhi nenhum", file=sys.stderr)
-                    return None
-                return p
-        if truncado:
+        achou, completo = _titulo_no_cabecalho(p, channel)
+        if achou:
+            if duvida_mais_nova:
+                print(f"[dgclaw-inject] ha um transcript mais novo que {p.name} cujo "
+                      f"cabecalho nao consegui ler inteiro; nao sei qual e a sessao atual "
+                      f"de '{channel}', entao nao escolhi nenhum", file=sys.stderr)
+                return None
+            return p
+        if not completo:
             duvida_mais_nova = True
     return None
+
+
+def _titulo_no_cabecalho(p, channel: str):
+    """(achou, completo): procura customTitle == channel nas 9 primeiras linhas, lendo em
+    blocos. Linha maior que CABECALHO_MAX e pulada sem ser guardada; o total lido tem teto
+    (CABECALHO_ORCAMENTO). `completo` e False quando o teto acabou antes da 9a linha."""
+    bruto = _abrir_regular(p)  # sem seguir atalho e sem travar numa FIFO
+    if bruto is None:
+        return False, True
+    linhas, atual, pulando, lido = 0, b"", False, 0
+    try:
+        with bruto:
+            while linhas < 9:
+                if lido >= CABECALHO_ORCAMENTO:
+                    return False, False
+                bloco = bruto.read(min(64 * 1024, CABECALHO_ORCAMENTO - lido))
+                if not bloco:
+                    break
+                lido += len(bloco)
+                partes = bloco.split(b"\n")
+                for k, parte in enumerate(partes):
+                    fim_de_linha = k < len(partes) - 1
+                    if not pulando:
+                        atual += parte
+                        if len(atual) > CABECALHO_MAX:
+                            atual, pulando = b"", True
+                    if not fim_de_linha:
+                        continue
+                    if not pulando and atual.strip():
+                        try:
+                            o = json.loads(atual.decode("utf-8", errors="replace"))
+                            if isinstance(o, dict) and o.get("customTitle") == channel:
+                                return True, True
+                        except Exception:
+                            pass
+                    atual, pulando = b"", False
+                    linhas += 1
+                    if linhas >= 9:
+                        break
+            if linhas < 9 and not pulando and atual.strip():
+                try:
+                    o = json.loads(atual.decode("utf-8", errors="replace"))
+                    if isinstance(o, dict) and o.get("customTitle") == channel:
+                        return True, True
+                except Exception:
+                    pass
+    except OSError:
+        return False, True
+    return False, True
 
 
 def _codex_homes(codex_home=None) -> list:
@@ -632,11 +664,14 @@ ENTER_ESPERA_BASE_S = 1.0        # o que ja era usado para texto curto
 ENTER_ESPERA_POR_CHAR_S = 0.002  # +2 s a cada 1.000 bytes
 ENTER_ESPERA_MAX_S = 8.0
 CONFERENCIA_PADRAO_S = 5.0
+CONFERENCIA_MIN_S = 2.0          # bem acima dos ~330 ms medidos entre o Enter e a linha
 CONFERENCIA_MAX_S = 30.0
 LEITURA_POR_VEZ = 256 * 1024     # bytes lidos do transcript a cada consulta
 LEITURA_ORCAMENTO = 8 * 1024 * 1024  # total lido numa conferencia; passou disso, incerto
 LINHA_MAX = 1024 * 1024          # linha maior que isso e descartada (e a leitura fica inconclusiva)
-CABECALHO_MAX = 64 * 1024        # quanto se le de cada candidato para achar o customTitle
+CABECALHO_MAX = 64 * 1024        # linha de cabecalho maior que isso e pulada sem guardar
+CABECALHO_ORCAMENTO = 4 * 1024 * 1024  # total lido de cada candidato atras do customTitle
+METADADOS_SILENCIOSOS = ("file-history-snapshot",)  # gravados sem a sessao agir
 
 # Resultado da conferencia
 CONFIRMADO = "confirmado"   # a linha do usuario com exatamente o nosso texto apareceu
@@ -645,7 +680,16 @@ NADA = "nada"               # leitura conclusiva: a sessao nao fez nada (texto p
 INCERTO = "incerto"         # nao deu para concluir (arquivo trocado, linha ilegivel, teto...)
 SEM_TRANSCRIPT = "sem-transcript"  # nao ha transcript para conferir (comportamento antigo)
 
-EXIT_ENVIO_INCERTO = 6      # a sessao nao reagiu ao Enter: o texto ficou parado na caixa
+
+
+def _sufixo_conferencia(resultado: str) -> str:
+    """O codigo de saida continua o da main (0 depois de digitar); o resultado da
+    conferencia vai no log, para o journal mostrar quando o envio nao foi confirmado."""
+    if resultado == CONFIRMADO:
+        return ", envio confirmado no transcript"
+    if resultado == NADA:
+        return ", ENVIO NAO CONFIRMADO (ver o AVISO acima)"
+    return f", envio sem confirmacao ({resultado})"
 
 
 def espera_antes_do_enter(texto: str) -> float:
@@ -655,13 +699,15 @@ def espera_antes_do_enter(texto: str) -> float:
 
 
 def _janela_conferencia() -> float:
-    """DGCLAW_INJECT_CONFIRM_SEC, so numero finito entre 0,1 e 30 s; o resto vira 5 s."""
+    """DGCLAW_INJECT_CONFIRM_SEC, so numero finito entre 2 e 30 s; o resto vira 5 s. O
+    minimo existe porque o veredito NADA (AVISO no log) afirma que a sessao nao reagiu: com
+    janela curta ele seria dado antes de a linha do usuario ter tempo de chegar."""
     import math
     try:
         v = float(os.environ.get("DGCLAW_INJECT_CONFIRM_SEC", ""))
     except (TypeError, ValueError):
         return CONFERENCIA_PADRAO_S
-    if not math.isfinite(v) or v < 0.1 or v > CONFERENCIA_MAX_S:
+    if not math.isfinite(v) or v < CONFERENCIA_MIN_S or v > CONFERENCIA_MAX_S:
         return CONFERENCIA_PADRAO_S
     return v
 
@@ -843,6 +889,11 @@ class LeitorTranscript:
                 continue
             try:
                 if not _linha_de_conversa(o):
+                    # Fim de turno, hook, evento de sistema, tipo novo: tudo isso e a sessao
+                    # se mexendo. So o metadado que ela grava sozinha (snapshot de arquivos)
+                    # fica de fora; o veredito NADA exige silencio de verdade.
+                    if o.get("type") not in METADADOS_SILENCIOSOS:
+                        self.viu_conversa = True
                     continue
                 if _e_o_nosso_envio(o, self.esperado):
                     return True
@@ -1053,9 +1104,8 @@ def main():
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-        if resultado == NADA:
-            sys.exit(EXIT_ENVIO_INCERTO)
-        print(f"[dgclaw-inject] injetado (tmux) em {_tmux_session(slug)}", file=sys.stderr)
+        print(f"[dgclaw-inject] injetado (tmux) em {_tmux_session(slug)}"
+              f"{_sufixo_conferencia(resultado)}", file=sys.stderr)
         return
 
     # ── modo tiocsti (default) ──
@@ -1101,9 +1151,8 @@ def main():
         if lock is not None:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
-    if resultado == NADA:
-        sys.exit(EXIT_ENVIO_INCERTO)
-    print(f"[dgclaw-inject] injetado em {pts} (pid {pid})", file=sys.stderr)
+    print(f"[dgclaw-inject] injetado em {pts} (pid {pid}){_sufixo_conferencia(resultado)}",
+          file=sys.stderr)
 
 
 if __name__ == "__main__":

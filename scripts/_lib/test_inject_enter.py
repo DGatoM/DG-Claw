@@ -42,8 +42,11 @@ class Base(unittest.TestCase):
         _grava(self.tr, {"type": "assistant", "message": {"role": "assistant", "content": "ola"}})
         self.env = mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": "0.3"})
         self.env.start()
+        self.minimo = mock.patch.object(inject, "CONFERENCIA_MIN_S", 0.1)  # teste rapido
+        self.minimo.start()
 
     def tearDown(self):
+        self.minimo.stop()
         self.env.stop()
         self.d.cleanup()
 
@@ -130,7 +133,10 @@ class Leitor(Base):
                       {"type": "queue-operation", "operation": "dequeue"},
                       {"type": "attachment", "attachment": {"type": "queued_command", "prompt": TEXTO}},
                       {"type": "system", "subtype": "compact_boundary"},
-                      {"type": "system", "subtype": "local_command"}):
+                      {"type": "system", "subtype": "local_command"},
+                      {"type": "system", "subtype": "stop_hook_summary"},
+                      {"type": "system", "subtype": "turn_duration"},
+                      {"type": "tipo-que-ainda-nao-existe"}):
             leitor = self.leitor()
             _grava(self.tr, linha)
             self.assertEqual(leitor.consultar(), inject.ALHEIO, linha)
@@ -184,7 +190,7 @@ class Leitor(Base):
 
 class Janela(unittest.TestCase):
     def test_valores_invalidos_viram_o_padrao(self):
-        for v in ("inf", "nan", "-1", "0", "999", "abc", ""):
+        for v in ("inf", "nan", "-1", "0", "0.1", "1.9", "999", "abc", ""):
             with mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": v}):
                 self.assertEqual(inject._janela_conferencia(), inject.CONFERENCIA_PADRAO_S, v)
 
@@ -217,6 +223,14 @@ class BuscaDoTranscript(unittest.TestCase):
             self.assertIsNone(inject._abrir_regular(d / "fifo.jsonl"))
             self.assertIsNone(inject._abrir_regular(d / "atalho.jsonl"))
 
+    def test_primeira_linha_grande_nao_esconde_o_titulo(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tr = d / "sessao.jsonl"
+            _grava(tr, {"type": "summary", "x": "y" * (inject.CABECALHO_MAX * 3)})
+            _grava(tr, {"customTitle": "dgclaw-x"})
+            self.assertEqual(inject._find_live_transcript(d, "dgclaw-x"), tr)
+
     def test_cabecalho_grande_mais_novo_impede_escolher_historico(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -224,9 +238,10 @@ class BuscaDoTranscript(unittest.TestCase):
             _grava(velho, {"customTitle": "dgclaw-x"})
             os.utime(velho, (1000, 1000))
             novo = d / "novo.jsonl"
-            _grava(novo, {"type": "summary", "x": "y" * (inject.CABECALHO_MAX + 10)})
+            _grava(novo, {"type": "summary", "x": "y" * 5000})
             _grava(novo, {"customTitle": "dgclaw-x"})
-            with redirect_stderr(io.StringIO()):
+            with mock.patch.object(inject, "CABECALHO_ORCAMENTO", 1000), \
+                 redirect_stderr(io.StringIO()):
                 self.assertIsNone(inject._find_live_transcript(d, "dgclaw-x"))
             novo.unlink()
             self.assertEqual(inject._find_live_transcript(d, "dgclaw-x"), velho)
@@ -258,6 +273,7 @@ class MainTiocsti(unittest.TestCase):
                  mock.patch.object(inject.fcntl, "flock"), \
                  mock.patch.object(inject.time, "sleep") as dormir, \
                  mock.patch.dict(os.environ, {"DGCLAW_INJECT_CONFIRM_SEC": "0.2"}), \
+                 mock.patch.object(inject, "CONFERENCIA_MIN_S", 0.1), \
                  mock.patch.object(sys, "argv", ["inject.py", "--slug", "teste", texto]), \
                  redirect_stderr(err):
                 try:
@@ -274,12 +290,17 @@ class MainTiocsti(unittest.TestCase):
         self.assertIn(inject.espera_antes_do_enter(texto), esperas)
         self.assertIn("injetado em /dev/pts/9", err)
 
-    def test_enter_perdido_sai_com_codigo_proprio_sem_repetir(self):
+    def test_enter_perdido_avisa_no_log_sem_repetir(self):
+        # Codigo de saida igual ao da main (0): o resultado vai no log, nao no codigo.
         texto, enviados, _, err, codigo = self._main(False)
-        self.assertEqual(codigo, inject.EXIT_ENVIO_INCERTO)
+        self.assertEqual(codigo, 0)
         self.assertEqual(enviados, [texto, "\r"])
-        self.assertNotIn("injetado em", err)
         self.assertIn("AVISO", err)
+        self.assertIn("ENVIO NAO CONFIRMADO", err)
+
+    def test_envio_confirmado_aparece_no_log(self):
+        _, _, _, err, _ = self._main(True)
+        self.assertIn("envio confirmado no transcript", err)
 
 
 if __name__ == "__main__":
