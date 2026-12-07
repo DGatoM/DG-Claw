@@ -591,6 +591,130 @@ def _inject_tmux(slug: str, text: str):
     subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "Enter"], check=True)
 
 
+# ─── Enter conferido (tiocsti e tmux) ─────────────────────────────────────────
+#
+# Por que existe (07/12/2026): o texto longo chega ao TUI como rajada, o Claude Code trata
+# como colagem e ainda esta processando quando o Enter chega. Com 1 s fixo, o \r se perdia
+# e o poke ficava PARADO na caixa ate a proxima injecao dar Enter (a rotina das 07:00
+# de um agente, com ~1.100 caracteres, so era enviada as 08:30). Agora a espera cresce com o
+# tamanho do texto e, depois do Enter, o transcript vivo confirma que a mensagem saiu.
+
+ENTER_ESPERA_BASE_S = 1.0       # o que ja era usado para texto curto
+ENTER_ESPERA_POR_CHAR_S = 0.002  # +2 s a cada 1.000 caracteres
+ENTER_ESPERA_MAX_S = 8.0
+ENTER_TENTATIVAS_EXTRAS = 2      # no maximo mais dois \r depois do primeiro
+
+
+def espera_antes_do_enter(texto: str) -> float:
+    """Segundos entre o fim da digitacao e o Enter, proporcional ao tamanho do texto."""
+    n = len(texto.encode("utf-8"))
+    return min(ENTER_ESPERA_MAX_S, ENTER_ESPERA_BASE_S + n * ENTER_ESPERA_POR_CHAR_S)
+
+
+def _janela_conferencia() -> float:
+    try:
+        return max(0.1, float(os.environ.get("DGCLAW_INJECT_CONFIRM_SEC", "5")))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def _marca_transcript(caminho):
+    """Tamanho do transcript ANTES de digitar. So o que aparecer depois disso conta."""
+    if not caminho:
+        return None
+    try:
+        return os.path.getsize(caminho)
+    except OSError:
+        return None
+
+
+def _linha_de_conversa(o: dict) -> bool:
+    """Linha que so aparece quando a sessao recebeu ou esta respondendo uma mensagem:
+    user/assistant no transcript do Claude; user_message/response_item no rollout do Codex."""
+    t = o.get("type")
+    if t in ("user", "assistant"):
+        return True
+    payload = o.get("payload") or {}
+    if t == "event_msg" and payload.get("type") in ("user_message", "agent_message"):
+        return True
+    if t == "response_item" and payload.get("role") in ("user", "assistant"):
+        return True
+    return False
+
+
+def envio_apareceu(caminho, desde: int) -> bool:
+    """True se o transcript ganhou alguma linha de conversa depois de `desde` (bytes).
+    Qualquer atividade conta, e nao so a nossa mensagem: se um turno estava em voo, o
+    texto entra na fila do TUI e um \\r extra seria Enter numa caixa vazia. Na duvida,
+    o veredito e 'apareceu' (nao repete), porque o pior caso e o comportamento antigo."""
+    try:
+        tam = os.path.getsize(caminho)
+    except OSError:
+        return True
+    if tam < desde:
+        return True  # transcript foi trocado/encolhido: nao da pra conferir, nao repete
+    if tam == desde:
+        return False
+    try:
+        with open(caminho, "rb") as f:
+            f.seek(desde)
+            novo = f.read()
+    except OSError:
+        return True
+    for linha in novo.decode("utf-8", errors="replace").splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        try:
+            o = json.loads(linha)
+        except Exception:
+            continue  # linha ainda pela metade
+        if isinstance(o, dict) and _linha_de_conversa(o):
+            return True
+    return False
+
+
+def _aguardar_envio(caminho, desde: int, janela: float) -> bool:
+    fim = time.monotonic() + janela
+    while True:
+        if envio_apareceu(caminho, desde):
+            return True
+        if time.monotonic() >= fim:
+            return False
+        time.sleep(0.25)
+
+
+def enter_conferido(mandar_enter, caminho, desde, alvo: str) -> bool:
+    """Manda o Enter e confere no transcript que a mensagem saiu. Se em ~5 s nada
+    apareceu, o texto ficou parado na caixa: manda outro Enter (no maximo
+    ENTER_TENTATIVAS_EXTRAS vezes). Sem transcript nao ha como conferir, e um Enter as
+    cegas poderia virar envio de linha vazia: fica so o primeiro. Devolve True quando
+    confirmou."""
+    mandar_enter()
+    if not caminho or desde is None:
+        print(f"[dgclaw-inject] sem transcript da sessao em {alvo}: mandei o Enter e nao "
+              f"conferi se a mensagem saiu (nao repito o Enter as cegas)", file=sys.stderr)
+        return False
+    janela = _janela_conferencia()
+    for extra in range(ENTER_TENTATIVAS_EXTRAS + 1):
+        if _aguardar_envio(caminho, desde, janela):
+            if extra:
+                print(f"[dgclaw-inject] mensagem confirmada no transcript depois de {extra} "
+                      f"Enter(s) extra(s) em {alvo}", file=sys.stderr)
+            return True
+        if extra == ENTER_TENTATIVAS_EXTRAS:
+            break
+        print(f"[dgclaw-inject] o Enter nao chegou em {janela:.0f} s (texto parado na caixa "
+              f"de {alvo}?): mandando outro Enter, tentativa extra {extra + 1} de "
+              f"{ENTER_TENTATIVAS_EXTRAS}", file=sys.stderr)
+        mandar_enter()
+    print(f"[dgclaw-inject] AVISO: depois de {ENTER_TENTATIVAS_EXTRAS + 1} Enters o "
+          f"transcript ({caminho}) nao mostrou a mensagem nova. O texto pode estar parado na "
+          f"caixa de {alvo}. O que fazer: abrir a sessao e conferir; se estiver la, dar Enter.",
+          file=sys.stderr)
+    return False
+
+
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -736,7 +860,18 @@ def main():
             sys.exit(4)
         try:
             time.sleep(2)
-            _inject_tmux(slug, a.text)
+            sock, sess = _tmux_sock(slug), _tmux_session(slug)
+            caminho = live_transcript(slug, name)
+            desde = _marca_transcript(caminho)
+            # C-u limpa lixo na caixa de input antes de digitar (senao concatena e submete garbled)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "C-u"], check=True)
+            time.sleep(0.3)
+            subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, a.text], check=True)
+            time.sleep(espera_antes_do_enter(a.text))
+            enter_conferido(
+                lambda: subprocess.run(["tmux", "-L", sock, "send-keys", "-t", sess, "Enter"],
+                                       check=True),
+                caminho, desde, sess)
             time.sleep(2)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
@@ -750,7 +885,10 @@ def main():
         print(f"[dgclaw-inject] sessao '{name}' sem pts (pid={pid}) — NAO injetei", file=sys.stderr)
         sys.exit(2)
     if a.dry_run:
-        print(f"[dgclaw-inject] DRYRUN (tiocsti) — injetaria em {pts} (pid {pid}): {a.text!r}", file=sys.stderr)
+        tr = live_transcript(slug, name)
+        print(f"[dgclaw-inject] DRYRUN (tiocsti) — injetaria em {pts} (pid {pid}), Enter apos "
+              f"{espera_antes_do_enter(a.text):.1f} s, conferido em "
+              f"{tr or 'NADA (sem transcript, sem conferencia)'}: {a.text!r}", file=sys.stderr)
         return
 
     # serializa com outros injetores na MESMA sessao (anti-colisao de keystrokes).
@@ -766,9 +904,13 @@ def main():
         try:
             # Enter separado (02/10/2026). Texto longo chega como rajada, o TUI trata
             # como colagem e o \r grudado no fim vira parte dela: o poke ficava parado na caixa.
+            # Espera proporcional + Enter conferido no transcript (07/12/2026): 1 s fixo
+            # nao bastava para ~1.100 caracteres e o \r ainda se perdia as vezes.
+            caminho = live_transcript(slug, name)
+            desde = _marca_transcript(caminho)
             _inject_tiocsti(pts, a.text)
-            time.sleep(1.0)
-            _inject_tiocsti(pts, "\r")
+            time.sleep(espera_antes_do_enter(a.text))
+            enter_conferido(lambda: _inject_tiocsti(pts, "\r"), caminho, desde, pts)
         except PermissionError:
             print("[dgclaw-inject] PermissionError no TIOCSTI — precisa ser root "
                   "(dev.tty.legacy_tiocsti=0) ou use DGCLAW_INJECT_MODE=tmux", file=sys.stderr)
