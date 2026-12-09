@@ -23,6 +23,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
             browser = await pw.chromium.launch()
             self.addAsyncCleanup(browser.close)
             async def pagina(rota):
+                if rota.request.url.endswith("/fim"):
+                    return '<main>Sessão expirada</main>'
                 if rota.request.url.endswith("/app"):
                     html = """<main id="autenticado">Sistema aberto</main>
                     <script>if (!sessionStorage.ok && !localStorage.ok) location.replace('/entrar')</script>"""
@@ -80,6 +82,11 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                     while s.pagina == pagina_anterior or s.estado != "ativa":
                         await asyncio.sleep(.05)
                 self.assertEqual((await s.agir({"acao": "ler"}))["conteudo"], "Sistema aberto")
+                anterior = s.pagina
+                await s.pagina.goto("https://sistema.invalid/fim")
+                async with asyncio.timeout(15):
+                    while s.pagina == anterior or s.estado != "ativa":
+                        await asyncio.sleep(.05)
                 modo = "desafio"
                 await s.pagina.evaluate("localStorage.clear()")
                 await s.pagina.goto(PERFIL["entrada"])

@@ -35,6 +35,7 @@ class Sessao:
         self.falhas = 0
         self.prazo = 0
         self.autenticando = False
+        self.sem_marcador_desde = None
 
     def estado_novo(self, estado):
         if estado != self.estado:
@@ -45,7 +46,8 @@ class Sessao:
         pedido = rota.request
         destino = origem(pedido.url)
         principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
-        if destino not in self.redes or (principal and destino != self.origem):
+        if (destino not in self.redes or (principal and destino != self.origem)
+                or (destino != self.origem and pedido.method not in ("GET", "HEAD"))):
             return await rota.abort()
         # A API de routing do Chromium não chama o handler para todos os saltos.
         # Fazemos UMA requisição sem seguir redirects e nunca entregamos um 30x
@@ -70,6 +72,7 @@ class Sessao:
 
     async def login(self):
         self.autenticando = True
+        self.sem_marcador_desde = None
         self.estado_novo("renovando")
         self.prazo = asyncio.get_running_loop().time() + 30
         if self.contexto:
@@ -105,6 +108,7 @@ class Sessao:
                 and await self.visivel("recusado")):
             self.estado_novo("senha-invalida")
         elif await self.visivel("desafio"):
+            self.sem_marcador_desde = None
             self.estado_novo("desafio")
         elif await self.visivel("autenticado") and not await self.visivel("senha"):
             if self.estado != "ativa":
@@ -116,10 +120,18 @@ class Sessao:
                 if origem(outra.url) != self.origem or not await self.visivel("autenticado"):
                     raise ValueError("sessao")
             self.falhas = 0
+            self.sem_marcador_desde = None
             self.autenticando = False
             self.estado_novo("ativa")
         elif self.estado == "ativa" and await self.visivel("senha"):
             await self.login()
+        elif self.estado in ("ativa", "desafio"):
+            # Uma sessão expirada também pode cair em uma página de aviso sem formulário.
+            agora = asyncio.get_running_loop().time()
+            if self.sem_marcador_desde is None:
+                self.sem_marcador_desde = agora
+            elif agora - self.sem_marcador_desde >= 2:
+                self.estado_novo("indisponivel")
         elif self.estado == "renovando" and asyncio.get_running_loop().time() > self.prazo:
             raise ValueError("tempo")
 
