@@ -156,10 +156,12 @@ ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n
 afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
 jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
 cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
-printf 'RECURSO_TESTE=\n' >"$casa/cofre/global.env"
+printf '%s\n' '{"versao":1,"contas":[]}' >"$RAIZ/srv/empresa-web/donos.json"
+printf 'RECURSO_TESTE=\n'  >"$casa/cofre/global.env"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
+nega "o cadastro de donos posterior ao backup é retirado" test -e "$RAIZ/srv/empresa-web/donos.json"
 nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"
 afirma "mantém a configuração alheia" grep -qx LINHA_DA_PESSOA=preservada "$ETC/web.env"

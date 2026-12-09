@@ -10,7 +10,7 @@ Em 9 de dezembro de 2026, o roteiro de bancada abriu a tela pelo menu do Admin e
 | Unidade systemd com UID/GID subordinados em Podman | A conferência da unidade aceitou a revisão aplicada, leu o ambiente global sintético e recusou a partida quando o selo foi retirado. |
 | Backup e restauração | 81 verificações passaram em raízes temporárias, incluindo as casas com o mesmo nome e identidades diferentes, um caminho personalizado do cofre e uma versão de skill incompleta. |
 | Dois donos da instalação | Login individual, rotação de senha, acesso ao cofre, identificação na auditoria e revogação de um dono mantendo a sessão do outro passaram nos testes Web. |
-| Atualização pelo Admin em VPS de teste | Backup integral conferido no armazenamento externo. Teste de atualização pendente. |
+| Atualização pelo Admin em VPS de teste | No commit `2bfc537`, o Admin atualizou a instalação após o backup integral. Login pelo formulário, menu do Admin, tutorial, catálogo, manual, cadastro e revogação de token passaram em Chrome a 1440 e 390 px. A revogação do segundo dono encerrou sua sessão. |
 
 O navegador abriu `/empresa` no próprio domínio do painel. A prova da interface usou o servidor Web, as rotas reais da aplicação e registros sintéticos. A ativação do agente foi simulada nessa prova. O teste de distribuição em Podman usou a imagem instalada com a rede desligada.
 

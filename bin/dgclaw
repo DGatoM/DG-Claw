@@ -3246,7 +3246,11 @@ main() {
         imagem) imagem_main "$@" ;;
         senha) senha_main "$@" ;;
         seguranca) seguranca_main "$@" ;;
-        dono) python3 -I "$APP_DIR/web/bin/dono.py" "$(colab_socket)" "$@" ;;
+        dono)
+            local sock_donos
+            sock_donos="$(colab_socket)" || falha "nao consegui identificar o socket do Web." "confira a configuracao da pasta de dados."
+            python3 -I "$APP_DIR/web/bin/dono.py" "$sock_donos" "$@"
+            ;;
         colaborador) colaborador_main "$@" ;;
         sentinela) sentinela_main "$@" ;;
         dominio) dominio_main "$@" ;;

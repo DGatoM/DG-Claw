@@ -57,6 +57,11 @@ test('herança, precedência pessoal, nomes sem valores, retirada e novo agente 
   const verificar = () => execFileSync('python3', ['-I', '-c',
     "import runpy,sys; from pathlib import Path; sys.exit(0 if runpy.run_path(sys.argv[1])['pronta'](Path(sys.argv[2]),Path(sys.argv[3])) else 1)", partida, runner, global]);
   verificar();
+  const vigente = fs.readFileSync(global);
+  fs.writeFileSync(global, '');
+  assert.throws(verificar);
+  fs.writeFileSync(global, vigente);
+  verificar();
   const selo = fs.readFileSync(path.join(runner, 'empresa-esperada'));
   const semInventario = path.join(raiz, 'runner-vazio');
   fs.mkdirSync(semInventario);
@@ -156,7 +161,7 @@ test('login protegido, desafio humano, revogação e recusa sem retentar', async
   await assert.rejects(logins.operar('um', { id }, false), { status: 409 });
   entrada = origem;
   assert.equal((await logins.operar('um', { id }, false)).estado, 'abrindo');
-  processo.stdout.write('{"pedirLogin":true}\n');
+  processo.stdout.write(JSON.stringify({ pedirLogin: crypto.randomBytes(16).toString('hex') }) + '\n');
   assert.ok(recursos.acesso('um', id).tentativa);
   assert.equal(recursos.tentativa(id, recursos.acesso('um', id).versao, 'outra-sessao', 'reservar'), false);
   processo.stdout.write('{"estado":"desafio"}\n');
@@ -229,26 +234,28 @@ test('saída do navegador aceita apenas túneis HTTPS para o destino do perfil',
     assert.equal(permiteEndereco(ip, net.isIP(ip), locais), false);
   }
   assert.equal(permiteEndereco('1.1.1.1', 4, locais), true);
-  const servidor = net.createServer(s => s.once('data', () => s.end('resposta da bancada')));
+  const http = require('node:http');
+  const servidor = http.createServer((req, res) => { res.end('resposta da bancada'); });
   await new Promise(r => servidor.listen(0, '127.0.0.1', r));
   t.after(() => servidor.close());
   let conectou = 0;
-  const rede = await abrirRede({ entrada: 'https://agenda.invalid' }, destino => {
-    assert.deepEqual(destino, { host: 'agenda.invalid', port: 443 });
+  const rede = await abrirRede({ entrada: 'https://agenda.invalid' }, (url, op, cb) => {
+    assert.equal(url.hostname, 'agenda.invalid');
+    assert.equal(op.servername, url.hostname);
+    assert.equal(op.rejectUnauthorized, true);
+    assert.equal(op.headers.host, undefined);
     conectou++;
-    return net.connect(servidor.address().port, '127.0.0.1');
-  });
+    return http.request({ host: '127.0.0.1', port: servidor.address().port, path: url.pathname }, cb);
+  }, async () => [{ address: '127.0.0.1', family: 4 }]);
   t.after(rede.fechar);
-  const recusado = net.connect(rede.arquivo);
-  recusado.write('CONNECT outro.invalid:443 HTTP/1.1\r\n\r\n');
-  await once(recusado, 'close');
+  async function consultar(destino) {
+    const req = http.get({ socketPath: rede.arquivo, path: '/recurso', headers: { 'x-dgclaw-url': destino } });
+    const [res] = await once(req, 'response');
+    const partes = [];
+    for await (const parte of res) partes.push(parte);
+    return [res.statusCode, Buffer.concat(partes).toString()];
+  }
+  assert.equal((await consultar('https://outro.invalid'))[0], 403);
   assert.equal(conectou, 0);
-  const autorizado = net.connect(rede.arquivo);
-  const confirmou = once(autorizado, 'data');
-  autorizado.write('CONNECT agenda.invalid:443 HTTP/1.1\r\n\r\n');
-  assert.match(String((await confirmou)[0]), /^HTTP\/1.1 200 /);
-  const resposta = once(autorizado, 'data');
-  autorizado.write('consulta');
-  assert.equal(String((await resposta)[0]), 'resposta da bancada');
-  autorizado.destroy();
+  assert.deepEqual(await consultar('https://agenda.invalid/pagina'), [200, 'resposta da bancada']);
 });

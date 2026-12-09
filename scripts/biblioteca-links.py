@@ -5,6 +5,7 @@ from pathlib import Path
 
 def sincronizar(casa, biblioteca):
     nomes = {p.name for p in biblioteca.iterdir() if p.is_dir()} if biblioteca.is_dir() else set()
+    colisao = False
     for motor in (".claude", ".agents"):
         pasta = casa / motor / "skills"
         if not nomes and not pasta.exists():
@@ -18,8 +19,12 @@ def sincronizar(casa, biblioteca):
             if alvo.is_symlink() and alvo.readlink() == biblioteca / nome:
                 continue
             if alvo.exists() or alvo.is_symlink():
-                raise FileExistsError("Já existe uma skill pessoal com este nome. Renomeie uma das duas.")
+                colisao = True
+                continue
             alvo.symlink_to(biblioteca / nome, target_is_directory=True)
+
+    if colisao:
+        raise FileExistsError("Uma skill pessoal tem o mesmo nome. As demais foram ligadas.")
 
 
 if __name__ == "__main__":

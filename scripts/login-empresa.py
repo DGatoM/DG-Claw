@@ -3,6 +3,9 @@ import asyncio
 import base64
 import json
 import html
+import http.client
+import socket
+import secrets
 import sys
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
@@ -20,8 +23,38 @@ def emitir(objeto):
     print(json.dumps(objeto, ensure_ascii=True), flush=True)
 
 
+def requisicao_https(url, metodo, cabecalhos, corpo):
+    class CanalLocal(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(15)
+            self.sock.connect("/run/dgclaw-login-https.sock")
+
+    headers = {k: v for k, v in cabecalhos.items() if k.lower() not in
+               ("host", "content-length", "connection", "transfer-encoding", "x-dgclaw-url")}
+    headers["x-dgclaw-url"] = url
+    con = CanalLocal("localhost", timeout=15)
+    try:
+        con.request(metodo, "/recurso", body=corpo, headers=headers)
+        resposta = con.getresponse()
+        dados = resposta.read(8 * 1024 * 1024 + 1)
+        if len(dados) > 8 * 1024 * 1024:
+            raise ValueError("tamanho")
+        saida = {}
+        for chave, valor in resposta.getheaders():
+            chave = chave.lower()
+            if chave not in ("transfer-encoding", "content-length", "connection", "keep-alive"):
+                saida[chave] = (saida[chave] + "\n" + valor) if chave == "set-cookie" and chave in saida else valor
+        return resposta.status, saida, dados
+    finally:
+        con.close()
+
+
 class Sessao:
-    def __init__(self, navegador, perfil, credencial, autorizar=None):
+    def __init__(self, navegador, perfil, credencial, autorizar=None, requisitar=requisicao_https):
+        self.requisitar = requisitar
+        self.cdp = None
+        self.documento_do_login = None
         self.autorizar = autorizar
         self.navegador = navegador
         self.perfil = perfil
@@ -65,23 +98,22 @@ class Sessao:
         # A API de routing do Chromium não chama o handler para todos os saltos.
         # Fazemos UMA requisição sem seguir redirects e nunca entregamos um 30x
         # ao navegador. Toda navegação seguinte reentra na política de origens.
-        resposta = None
         try:
-            resposta = await rota.fetch(max_redirects=0, timeout=15000)
-            if resposta.status in (301, 302, 303, 307, 308):
-                proxima = urljoin(pedido.url, resposta.headers.get("location", ""))
+            status, headers, dados = await asyncio.to_thread(
+                self.requisitar, pedido.url, pedido.method, await pedido.all_headers(), pedido.post_data_buffer)
+            if status in (301, 302, 303, 307, 308):
+                proxima = urljoin(pedido.url, headers.get("location", ""))
                 if (not pedido.is_navigation_request() or origem(proxima) != destino or
-                        (resposta.status in (307, 308) and pedido.method not in ("GET", "HEAD"))):
+                        (status in (307, 308) and pedido.method not in ("GET", "HEAD"))):
                     return await rota.abort()
-                # Uma navegação GET limpa também o corpo do formulário anterior.
                 pagina = '<meta http-equiv="refresh" content="0;url=%s">' % html.escape(proxima, quote=True)
-                return await rota.fulfill(status=200, content_type="text/html", body=pagina)
-            await rota.fulfill(response=resposta)
-        except BrowserError:
+                cab = {"content-type": "text/html; charset=utf-8"}
+                if "set-cookie" in headers:
+                    cab["set-cookie"] = headers["set-cookie"]
+                return await rota.fulfill(status=200, headers=cab, body=pagina)
+            await rota.fulfill(status=status, headers=headers, body=dados)
+        except (BrowserError, OSError, http.client.HTTPException, ValueError):
             await rota.abort()
-        finally:
-            if resposta is not None:
-                await resposta.dispose()
 
     async def login(self):
         self.autenticando = True
@@ -104,15 +136,26 @@ class Sessao:
                 self.estado_novo("indisponivel")
         self.contexto.on("response", expirou)
         await self.pagina.goto(self.perfil["entrada"], wait_until="domcontentloaded")
-        if origem(self.pagina.url) != self.origem:
-            raise ValueError("origem")
+        def pagina_de_login():
+            return (origem(self.pagina.url) == self.origem and
+                    urlsplit(self.pagina.url).path == urlsplit(self.perfil["entrada"]).path)
+        if not pagina_de_login():
+            raise ValueError("página de login")
         if self.autorizar:
             await self.autorizar()
+        if not pagina_de_login():
+            raise ValueError("página de login")
+        self.cdp = await self.contexto.new_cdp_session(self.pagina)
+        self.documento_do_login = await self.documento()
         self.envio_inconclusivo = True
         await self.pagina.locator(self.perfil["usuario"]).fill(self.usuario)
         await self.pagina.locator(self.perfil["senha"]).fill(self.senha)
         await self.pagina.locator(self.perfil["enviar"]).click()
         await self.classificar()
+
+    async def documento(self):
+        arvore = await self.cdp.send("Page.getFrameTree")
+        return arvore["frameTree"]["frame"]["loaderId"]
 
     async def visivel(self, chave):
         return await self.pagina.locator(self.perfil[chave]).first.is_visible()
@@ -160,7 +203,7 @@ class Sessao:
                         await self.login()
                     elif self.estado not in ("senha-invalida", "revisar-login"):
                         await self.classificar()
-            except (BrowserError, ValueError):
+            except (BrowserError, ValueError, TimeoutError):
                 self.falhas += 1
                 self.estado_novo("revisar-login" if self.envio_inconclusivo else "indisponivel")
             await asyncio.sleep(min(60, 2 ** min(self.falhas, 6)))
@@ -181,6 +224,10 @@ class Sessao:
                 return {"estado": "renovando"}
             acao = p.get("acao")
             if desafio:
+                # O documento que recebeu a senha pode desenhá-la em qualquer posição.
+                # Só um documento distinto pode produzir uma imagem para a Tela.
+                if not self.documento_do_login or await self.documento() == self.documento_do_login:
+                    return {"erro": "Use uma página de verificação separada no perfil deste sistema."}
                 quadro = pagina.locator(self.perfil["desafio"]).first
                 caixa = await quadro.bounding_box()
                 if not caixa or caixa["width"] > 960 or caixa["height"] > 700:
@@ -229,53 +276,32 @@ class Sessao:
             return {"estado": self.estado}
 
 
-async def ponte_https(leitor, escritor):
-    remoto = None
-    tarefas = set()
-    async def copiar(entrada, saida):
-        while bloco := await entrada.read(65536):
-            saida.write(bloco)
-            await saida.drain()
-    try:
-        leitor_remoto, remoto = await asyncio.open_unix_connection("/run/dgclaw-login-https.sock")
-        tarefas = {asyncio.create_task(copiar(leitor, remoto)), asyncio.create_task(copiar(leitor_remoto, escritor))}
-        await asyncio.wait(tarefas, return_when=asyncio.FIRST_COMPLETED)
-    except (ConnectionError, OSError):
-        pass
-    finally:
-        for t in tarefas:
-            t.cancel()
-        await asyncio.gather(*tarefas, return_exceptions=True)
-        escritor.close()
-        if remoto:
-            remoto.close()
-
-
 async def servir():
     # A primeira linha vem exclusivamente do Web no host. Nenhum segredo em argv,
     # diretório persistente, variável de ambiente ou canal entregue ao agente.
     entrada = asyncio.StreamReader(limit=100000)
     await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(entrada), sys.stdin)
     inicio = json.loads(await entrada.readline())
-    ponte = await asyncio.start_server(ponte_https, "127.0.0.1", 0)
-    porta = ponte.sockets[0].getsockname()[1]
-    async with ponte, async_playwright() as pw:
+    async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, chromium_sandbox=True,
-            proxy={"server": f"http://127.0.0.1:{porta}"},
-            args=["--disable-dev-shm-usage", "--disable-quic", "--proxy-bypass-list=<-loopback>"])
-        permissoes = asyncio.Queue(maxsize=1)
+            args=["--disable-dev-shm-usage", "--disable-quic"])
+        permissoes = {}
         async def autorizar_envio():
-            while True:
-                emitir({"pedirLogin": True})
-                if await asyncio.wait_for(permissoes.get(), 30):
-                    return
-                await asyncio.sleep(2)
+            pedido = secrets.token_hex(16)
+            resposta = asyncio.get_running_loop().create_future()
+            permissoes[pedido] = resposta
+            try:
+                emitir({"pedirLogin": pedido})
+                if not await asyncio.wait_for(resposta, 30):
+                    raise ValueError("envio ocupado")
+            finally:
+                permissoes.pop(pedido, None)
         s = Sessao(browser, inicio["perfil"], inicio["credencial"], autorizar_envio)
         vigia = asyncio.create_task(s.acompanhar())
         async def responder(p):
             try:
                 resultado = await s.agir(p)
-            except (BrowserError, ValueError):
+            except (BrowserError, ValueError, KeyError, TypeError, TimeoutError):
                 resultado = {"erro": "A página mudou. Releia a sessão e confira o controle solicitado."}
             emitir({"resposta": p["numero"], **resultado})
         operacoes = set()
@@ -283,7 +309,11 @@ async def servir():
             while linha := await entrada.readline():
                 p = json.loads(linha)
                 if "permitirLogin" in p:
-                    permissoes.put_nowait(p["permitirLogin"] is True)
+                    futuro = permissoes.get(p.get("pedido"))
+                    if futuro and not futuro.done():
+                        futuro.set_result(p["permitirLogin"] is True)
+                elif len(operacoes) >= 2:
+                    emitir({"resposta": p.get("numero"), "erro": "Aguarde a operação em andamento."})
                 else:
                     tarefa = asyncio.create_task(responder(p))
                     operacoes.add(tarefa)

@@ -2384,7 +2384,10 @@ FIM
 
 # --- 10. imagem -----------------------------------------------------------------
 imagem_pronta() {
-    [ -s "$DG_ETC/login-imagem-$VERSAO" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
+    local id
+    [ -s "$DG_ETC/login-imagem-$VERSAO" ] || return 1
+    id="$(podman image inspect --format '{{.Id}}' "localhost/dgclaw-login:$VERSAO" 2>/dev/null)" || return 1
+    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$DG_ETC/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
         podman image exists "localhost/dgclaw-login:$VERSAO" >/dev/null 2>&1
 }
 

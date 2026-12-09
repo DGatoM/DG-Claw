@@ -23,7 +23,8 @@ function temSystemdCreds() {
   try {
     execFileSync('systemd-creds', ['--version'], { stdio: 'ignore', timeout: 3000 });
     return true;
-  } catch {
+  } catch (e) {
+    if (e.code === 'ETIMEDOUT') throw new Error('O serviço de cifragem demorou para responder. Confira o servidor e tente novamente.');
     return false;
   }
 }

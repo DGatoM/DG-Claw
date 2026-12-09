@@ -58,7 +58,7 @@ function cabecalhosDeDados(headers) {
     if (headers[k]) h[k] = headers[k];
   }
   const tipo = (headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  h['content-type'] = /^(?:application\/(?:json|pdf)|text\/(?:plain|markdown|event-stream)|image\/(?:jpeg|png|gif|webp)|audio\/(?:mpeg|ogg|wav)|video\/(?:mp4|webm))$/.test(tipo)
+  h['content-type'] = /^(?:application\/(?:json|pdf)|text\/(?:plain|markdown|event-stream|csv)|image\/(?:jpeg|png|gif|webp)|audio\/(?:mpeg|ogg|wav|webm|mp4)|video\/(?:mp4|webm|quicktime))$/.test(tipo)
     ? tipo : 'application/octet-stream';
   if (h['content-type'] === 'application/octet-stream' && !/^attachment(?:;|$)/i.test(h['content-disposition'] || '')) h['content-disposition'] = 'attachment';
   return h;

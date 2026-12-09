@@ -3,6 +3,8 @@
 const fs = require('node:fs');
 const dns = require('node:dns').promises;
 const net = require('node:net');
+const http = require('node:http');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { exigir } = require('./biblioteca-skills');
@@ -21,7 +23,7 @@ function permiteEndereco(address, familia, locais) {
   return net.isIP(address) === familia && (familia === 4 || globalV6.check(address, tipo))
     && !internos.check(address, tipo) && !locais.check(address, tipo);
 }
-async function conectarExterno({ host, port }) {
+async function enderecosPublicos(host) {
   const locais = new net.BlockList();
   for (const grupo of Object.values(os.networkInterfaces())) {
     for (const ip of grupo || []) locais.addAddress(ip.address.split('%')[0], ip.family === 'IPv6' ? 'ipv6' : 'ipv4');
@@ -29,55 +31,61 @@ async function conectarExterno({ host, port }) {
   const enderecos = await dns.lookup(host, { all: true });
   exigir(enderecos.length && enderecos.every(ip => permiteEndereco(ip.address, ip.family, locais)),
     'O sistema não resolveu para um endereço externo permitido.', 409);
-  return net.connect({ host: enderecos[0].address, family: enderecos[0].family, port });
+  return enderecos;
 }
 
-// O navegador tem somente loopback. Esta porta Unix individual aceita CONNECT
-// para os destinos HTTPS aprovados no perfil de instalação do dono.
-async function abrirRede(perfil, conectar = conectarExterno) {
-  const destinos = new Set();
-  for (const endereco of [perfil.entrada, ...(perfil.origensRecursos || [])]) {
+// O host escolhe o destino TLS, verifica o certificado e monta o Host HTTP a cada pedido.
+// O processo no container não recebe um túnel TCP nem escolhe o endereço IP.
+async function abrirRede(perfil, enviar = https.request, resolver = enderecosPublicos) {
+  const principal = new URL(perfil.entrada).origin;
+  const destinos = new Set([perfil.entrada, ...(perfil.origensRecursos || [])].map(endereco => {
     const u = new URL(endereco);
-    exigir(u.protocol === 'https:' && !u.username && !u.password, 'Confira as origens HTTPS do perfil.', 409);
-    destinos.add(u.hostname + ':' + (u.port || '443'));
-  }
+    exigir(u.protocol === 'https:' && !u.username && !u.password && !net.isIP(u.hostname.replace(/^\[|\]$/g, '')),
+      'Confira os nomes HTTPS do perfil.', 409);
+    return u.origin;
+  }));
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-login-rede-'));
   const arquivo = path.join(pasta, 'https.sock');
   const conexoes = new Set();
-  const servidor = net.createServer(cliente => {
-    if (conexoes.size >= 48) return cliente.destroy();
-    conexoes.add(cliente);
-    cliente.on('error', () => cliente.destroy());
-    cliente.once('close', () => conexoes.delete(cliente));
-    cliente.setTimeout(10000, () => cliente.destroy());
-    let cab = Buffer.alloc(0);
-    async function receber(dados) {
-      cab = Buffer.concat([cab, dados]);
-      const fim = cab.indexOf('\r\n\r\n');
-      if (fim < 0) { if (cab.length > 8192) cliente.destroy(); return; }
-      if (fim > 8192) return cliente.destroy();
-      const linha = cab.subarray(0, fim).toString('latin1').split('\r\n')[0];
-      const pedido = /^CONNECT ([a-zA-Z0-9.[\]:-]+) HTTP\/1\.[01]$/.exec(linha);
-      if (!pedido || !destinos.has(pedido[1].toLowerCase())) return cliente.destroy();
-      cliente.removeListener('data', receber);
-      cliente.pause();
-      const destino = new URL('https://' + pedido[1]);
-      let externo;
-      try { externo = await conectar({ host: destino.hostname.replace(/^\[|\]$/g, ''), port: Number(destino.port || 443) }); }
-      catch { return cliente.destroy(); }
-      if (cliente.destroyed) return externo.destroy();
-      externo.on('error', () => cliente.destroy());
-      externo.once('close', () => cliente.destroy());
-      cliente.once('close', () => externo.destroy());
-      externo.once('connect', () => {
-        cliente.setTimeout(120000);
-        cliente.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (cab.length > fim + 4) externo.write(cab.subarray(fim + 4));
-        cab = Buffer.alloc(0);
-        cliente.pipe(externo).pipe(cliente);
+  const servidor = http.createServer({ requestTimeout: 15000, headersTimeout: 8000, maxHeaderSize: 32768 }, async (req, res) => {
+    let externo;
+    const negar = () => { if (res.destroyed || res.writableEnded) return; if (res.headersSent) res.destroy(); else { res.writeHead(403); res.end(); } };
+    const encerrar = () => externo?.destroy();
+    res.once('close', encerrar);
+    try {
+      if (req.url !== '/recurso') return negar();
+      const u = new URL(req.headers['x-dgclaw-url']);
+      if (u.username || u.password || !destinos.has(u.origin) || !['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method)
+          || (u.origin !== principal && !['GET','HEAD'].includes(req.method))) return negar();
+      const enderecos = await resolver(u.hostname);
+      if (res.destroyed) return;
+      const headers = { 'accept-encoding': 'identity' };
+      for (const k of ['accept','accept-language','user-agent','content-type','origin','referer','cookie','authorization','x-csrf-token','x-xsrf-token','x-requested-with']) {
+        if (req.headers[k]) headers[k] = req.headers[k];
+      }
+      const lookup = (_nome, op, cb) => op.all ? cb(null, enderecos) : cb(null, enderecos[0].address, enderecos[0].family);
+      externo = enviar(u, { method: req.method, headers, lookup, agent: false, servername: u.hostname,
+        rejectUnauthorized: true, timeout: 15000 }, recebido => {
+        const h = { ...recebido.headers };
+        for (const k of ['connection','keep-alive','transfer-encoding','upgrade','proxy-authenticate','trailer']) delete h[k];
+        res.writeHead(recebido.statusCode, h);
+        recebido.on('error', () => res.destroy());
+        recebido.pipe(res);
       });
-    }
-    cliente.on('data', receber);
+      externo.on('error', negar);
+      externo.on('timeout', encerrar);
+      let bytes = 0;
+      req.on('data', bloco => {
+        bytes += bloco.length;
+        if (bytes > 2 * 1024 * 1024) { encerrar(); negar(); }
+      });
+      req.pipe(externo);
+    } catch { encerrar(); negar(); }
+  });
+  servidor.maxConnections = 48;
+  servidor.on('connection', cliente => {
+    conexoes.add(cliente);
+    cliente.once('close', () => conexoes.delete(cliente));
   });
   let fechada = false;
   function fechar() {

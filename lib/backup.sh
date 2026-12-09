@@ -60,6 +60,7 @@ _empresa_dados() {
     dir="${dir:-/var/lib/dgclaw/web}"
     [[ "$dir" == /* && "$dir" != *$'\n'* && "$dir" != */../* && "$dir" != */.. ]] || return 1
     if [ -n "$R" ] && [[ "$dir" != "$R/"* ]]; then dir="$R$dir"; fi
+    [ -n "${dir%/}" ] && [ "$(realpath -m -- "$dir")" = "${dir%/}" ] || return 1
     printf '%s' "${dir%/}"
 }
 
@@ -411,13 +412,26 @@ restaurar_main() {
 
     local empresa=0 web_ligado=0 dados_atuais dados_destino dir candidato
     dados_atuais="$(_empresa_dados_configurados)" || falha "nao consegui identificar a pasta de dados do Web." "confira o servico antes de restaurar."
-    dados_atuais="$(_empresa_dados "$dados_atuais")"
-    dados_destino="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
-    if [ -z "$dados_destino" ]; then
-        dados_destino="$( { tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null || true; } | node "$APP_DIR/web/bin/empresa-pasta-dados.js" - 0)"
+    dados_atuais="$(_empresa_dados "$dados_atuais")" || falha "pasta ativa do Web invalida." "confira os caminhos e links antes de restaurar."
+    local configurado manifesto parte
+    configurado="$( { tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null || true; } | node "$APP_DIR/web/bin/empresa-pasta-dados.js" - 0)" || falha "configuracao arquivada ilegivel." "confira o backup."
+    configurado="$(_empresa_dados "$configurado")" || falha "pasta arquivada invalida." "confira o backup."
+    manifesto="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
+    dados_destino="$configurado"
+    if [ -n "$manifesto" ]; then
+        dados_destino="$(_empresa_dados "$manifesto")" || falha "pasta invalida no manifesto." "confira o backup."
+        [ "$dados_destino" = "$configurado" ] || [ "$dados_destino" = "$dados_atuais" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
     fi
-    dados_destino="$(_empresa_dados "$dados_destino")"
-    if [ -f "$b/dados.tar.gz" ] && { [ -d "$dados_atuais/empresa" ] || [ -d "$dados_destino/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/empresa/" 'index($0,pasta)==1 {achou=1} END {exit !achou}'; }; then
+    for dir in "$dados_atuais" "$dados_destino"; do
+        for parte in empresa empresa.chave donos.json; do
+            [ ! -L "$dir/$parte" ] || falha "um arquivo empresarial e link simbolico." "confira o diretorio antes de restaurar."
+            if [ -e "$dir/$parte" ]; then empresa=1; fi
+        done
+    done
+    if [ "$empresa" = 1 ] && [ ! -f "$b/dados.tar.gz" ]; then
+        falha "o backup nao tem o pacote de dados do Web." "escolha um backup integral antes de restaurar."
+    fi
+    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
         empresa=1
         local modo_casas=--sem-casas
         if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
@@ -437,11 +451,13 @@ restaurar_main() {
         fi
         local indice=0
         for dir in "$dados_atuais" "$dados_destino"; do
-            [ -d "$dir/empresa" ] || continue
-            indice=$((indice + 1))
-            candidato="$antes/empresa-antes-da-extracao-$indice"
-            [ ! -e "$candidato" ] || falha "a copia protegida do catalogo ja existe." "confira o backup antes de repetir."
-            mv -- "$dir/empresa" "$candidato"
+            for parte in empresa empresa.chave donos.json; do
+                [ -e "$dir/$parte" ] || continue
+                indice=$((indice + 1))
+                candidato="$antes/$parte-antes-da-extracao-$indice"
+                [ ! -e "$candidato" ] || falha "a copia protegida anterior ja existe." "confira o backup antes de repetir."
+                mv -- "$dir/$parte" "$candidato"
+            done
         done
     fi
     _restaurar_extrair_tudo "$b" "$antes"

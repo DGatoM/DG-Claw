@@ -114,7 +114,8 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     clearInterval(s.vigia);
     if (s.enviando) {
       s.enviando = false;
-      recursos.tentativa(s.id, s.versao, s.dono, 'inconclusiva');
+      // A reserva já está persistida. Se o disco falhar, a próxima abertura exige revisão.
+      try { recursos.tentativa(s.id, s.versao, s.dono, 'inconclusiva'); } catch { /* limpar o processo mesmo assim */ }
     }
     if (sessoes.get(s.chave) === s) sessoes.delete(s.chave);
     s.processo.stdin.end();
@@ -178,9 +179,9 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
       try {
         const msg = JSON.parse(linha);
         if (!conferir(s)) return;
-        if (msg.pedirLogin === true) {
+        if (typeof msg.pedirLogin === 'string' && /^[a-f0-9]{32}$/.test(msg.pedirLogin)) {
           s.enviando = recursos.tentativa(id, s.versao, s.dono, 'reservar');
-          processo.stdin.write(JSON.stringify({ permitirLogin: s.enviando }) + '\n');
+          processo.stdin.write(JSON.stringify({ permitirLogin: s.enviando, pedido: msg.pedirLogin }) + '\n');
           return;
         }
         if (msg.estado === 'ativa' && s.enviando) {
@@ -239,12 +240,16 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     const s = humano ? sessoes.get(chave) : await abrir(slug, p.id);
     if (humano) exigir(s && conferir(s) && s.estado === 'desafio' && s.desafio === p.desafio,
       'A verificação mudou. Reabra a Tela para usar o desafio atual.', 409);
-    s.ultimoUso = Date.now();
+    if (acao !== 'estado' && acao !== 'ver') s.ultimoUso = Date.now();
     if (acao === 'estado' || (humano ? s.estado !== 'desafio' : s.estado !== 'ativa')) return { estado: s.estado };
     exigir(s.pedidos.size === 0, 'Há outra ação em andamento nesta Tela.', 409);
     const numero = ++s.numero;
     const resultado = await new Promise(resolve => {
-      const timer = setTimeout(() => { parar(s); }, 15000);
+      const timer = setTimeout(() => {
+        if (s.enviando || s.estado === 'renovando') {
+          s.pedidos.get(numero)?.({ estado: s.estado });
+        } else parar(s);
+      }, 15000);
       s.pedidos.set(numero, msg => { clearTimeout(timer); s.pedidos.delete(numero); resolve(msg); });
       s.processo.stdin.write(JSON.stringify({ numero, humano, acao, x: p.x, y: p.y, texto: p.texto, nome: p.nome }) + '\n');
     });

@@ -12,6 +12,9 @@
   function mensagem(texto) { el('mensagem').textContent = texto; }
   async function pedido(url, opcoes) {
     const res = await fetch(url, { cache: 'no-store', ...opcoes });
+    if (!(res.headers.get('content-type') || '').includes('application/json')) {
+      throw new Error('O painel devolveu HTTP ' + res.status + '. Confira a conexão e entre novamente.');
+    }
     const j = await res.json();
     if (!res.ok) throw new Error(j.erro || 'Não foi possível concluir. Entre novamente e tente outra vez.');
     return j;
@@ -59,6 +62,7 @@
     campo('skill', 'id').value = id;
     campo('skill', 'id').readOnly = !!id;
     el('historico').hidden = !s;
+    campo('historico', 'versao').replaceChildren();
     base = null; arquivos = {}; campo('skill', 'roteiro').value = '';
     campo('skill', 'executaveis').value = '';
     try {
@@ -71,16 +75,22 @@
       opcoes(campo('historico', 'versao'), s.versoes.map((v, i) =>
         [v.codigo, (i + 1) + ' · ' + new Date(v.data).toLocaleString('pt-BR') + (v.codigo === s.atual ? ' · atual' : '')]), s.atual);
     } catch (e) { mensagem(e.message); }
-    finally { if (turno === leitura) carregandoSkill = false; }
+    finally {
+      if (turno === leitura) {
+        carregandoSkill = !!s && !base;
+        el('skill').querySelector('button').disabled = carregandoSkill;
+        el('historico').querySelector('button').disabled = carregandoSkill;
+      }
+    }
   }
   async function mostrar(j) {
     estado = j;
     el('nomesChaves').textContent = j.chaves.join(', ') || 'Nenhuma chave global cadastrada.';
     el('loginsEstado').textContent = j.logins.map(l => l.id + (l.revisar ? ' · revisar retorno do login' : l.invalida ? ' · senha inválida' : ' · cadastrado')).join(' / ');
     el('revogarLogin').hidden = !j.logins.length;
-    opcoes(campo('revogarLogin', 'id'), j.logins.map(l => [l.id, l.id]));
+    opcoes(campo('revogarLogin', 'id'), j.logins.map(l => [l.id, l.id]), campo('revogarLogin', 'id').value);
     el('revogar').hidden = !j.chaves.length;
-    opcoes(campo('revogar', 'nome'), j.chaves.map(n => [n, n]));
+    opcoes(campo('revogar', 'nome'), j.chaves.map(n => [n, n]), campo('revogar', 'nome').value);
     opcoes(el('skillEscolhida'), [['', 'Nova skill'], ...j.skills.map(s => [s.id, s.id])], el('skillEscolhida').value);
     opcoes(el('alvo'), [...j.agentes.map(a => ['agente/' + a.slug, 'Agente · ' + a.nome]),
       ...Object.keys(j.papeis).map(p => ['papel/' + p, 'Papel · ' + p]), ['novo/', 'Criar papel']], el('alvo').value);
@@ -110,18 +120,23 @@
     });
   }
   formulario('chave', f => { campo('chave', 'valor').value = ''; return { acao: 'chave', nome: f.get('nome'), valor: f.get('valor') }; });
-  formulario('revogar', f => window.confirm('Revogar esta chave para todos os agentes que a recebem?') && { acao: 'revogar-chave', nome: f.get('nome') });
-  formulario('revogarLogin', f => window.confirm('Excluir a credencial e retirar este login de todos os agentes?') && { acao: 'revogar-login', id: f.get('id') });
+  formulario('revogar', f => window.confirm('Revogar ' + f.get('nome') + ' para os agentes que a recebem?') && { acao: 'revogar-chave', nome: f.get('nome') });
+  formulario('revogarLogin', f => window.confirm('Excluir a credencial ' + f.get('id') + ' e retirar o acesso dos agentes?') && { acao: 'revogar-login', id: f.get('id') });
   formulario('login', f => { campo('login', 'senha').value = ''; return { acao: 'login', id: f.get('id'), origem: f.get('origem'), usuario: f.get('usuario'), senha: f.get('senha'), invalida: f.has('invalida') }; });
   formulario('skill', async f => {
     if (carregandoSkill) return;
     const turno = leitura;
     const versao = base;
     const pacote = { ...arquivos };
-    for (const file of campo('skill', 'anexos').files) {
+    const anexos = [...campo('skill', 'anexos').files];
+    if (anexos.length > 128 || anexos.reduce((soma, f) => soma + f.size, 0) > 1024 * 1024) {
+      throw new Error('Escolha até 128 arquivos de texto que somem até 1 MiB.');
+    }
+    for (const file of anexos) {
       const nome = file.webkitRelativePath.split('/').slice(1).join('/') || file.name;
       if (file.size > 1024 * 1024) throw new Error('Escolha arquivos de até 1 MiB.');
-      pacote[nome] = await file.text();
+      try { pacote[nome] = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
+      catch { throw new Error('O arquivo ' + nome + ' precisa estar em texto UTF-8.'); }
     }
     pacote['SKILL.md'] = f.get('roteiro');
     if (turno !== leitura) throw new Error('A skill aberta mudou durante a leitura dos anexos. Selecione a pasta novamente.');
@@ -152,7 +167,7 @@
     el('imagemDesafio').removeAttribute('src'); campo('codigoDesafio', 'codigo').value = '';
   }
   async function operarTela(acao, dados = {}) {
-    if (!desafio || operando) return;
+    if (!desafio || operando || (acao !== 'ver' && (!el('imagemDesafio').naturalWidth || !el('imagemDesafio').hasAttribute('src')))) return;
     const atual = desafio;
     operando = true;
     try {
@@ -161,7 +176,7 @@
       if (atual !== desafio) return;
       if (r.estado !== 'desafio') { fecharTela(); mensagem('Verificação encerrada. Estado da sessão: ' + r.estado); }
       else if (r.imagem) el('imagemDesafio').src = 'data:image/jpeg;base64,' + r.imagem;
-    } catch (e) { fecharTela(); mensagem(e.message); }
+    } catch (e) { if (atual === desafio) { fecharTela(); mensagem(e.message); } }
     finally { operando = false; }
   }
   async function atualizarDesafios() {
@@ -172,7 +187,7 @@
       el('desafios').replaceChildren(...lista.map(d => {
         const b = document.createElement('button'); b.className = 'co-btn';
         b.textContent = 'Abrir Tela · ' + d.id + ' · ' + d.slug;
-        b.onclick = () => { desafio = d; el('telaDesafio').hidden = false; operarTela('ver'); };
+        b.onclick = () => { if (operando) return; fecharTela(); desafio = d; el('telaDesafio').hidden = false; operarTela('ver'); };
         return b;
       }));
     } catch (e) { mensagem(e.message); }

@@ -17,6 +17,11 @@ function validarId(id) {
   return id;
 }
 
+function caminhoValido(nome) {
+  return typeof nome === 'string' && nome.length <= 180
+    && nome.split('/').every(p => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(p));
+}
+
 function validarArquivos(arquivos) {
   exigir(arquivos && typeof arquivos === 'object' && !Array.isArray(arquivos)
     && Object.hasOwn(arquivos, 'SKILL.md'), 'Inclua o roteiro SKILL.md no pacote.');
@@ -24,7 +29,7 @@ function validarArquivos(arquivos) {
   exigir(itens.length <= 128, 'Cada skill pode ter até 128 arquivos.');
   let bytes = 0;
   for (const [nome, conteudo] of itens) {
-    exigir(nome.length <= 180 && nome.split('/').every(p => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(p))
+    exigir(caminhoValido(nome)
       && typeof conteudo === 'string' && !conteudo.includes('\0'), 'Use arquivos de texto e caminhos relativos sem atalhos.');
     bytes += Buffer.byteLength(conteudo);
   }
@@ -34,7 +39,22 @@ function validarArquivos(arquivos) {
 
 function criarBibliotecaSkills(raiz) {
   function pasta(id, revisao) {
+    exigir(typeof revisao.codigo === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(revisao.codigo),
+      'O identificador da versão é inválido.', 409);
     return path.join(raiz, 'versoes', validarId(id), revisao.codigo);
+  }
+  function arquivosDoMestre(id, revisao) {
+    const dir = pasta(id, revisao);
+    exigir(Array.isArray(revisao.arquivos) && revisao.arquivos.length <= 128 && revisao.arquivos.includes('SKILL.md'),
+      'O catálogo aponta para uma versão incompleta.', 409);
+    return revisao.arquivos.map(nome => {
+      exigir(caminhoValido(nome), 'O catálogo contém um caminho inválido.', 409);
+      const arquivo = path.join(dir, nome);
+      const st = fs.lstatSync(arquivo);
+      exigir(fs.realpathSync(arquivo) === arquivo && st.isFile() && st.uid === process.getuid() && st.size <= 1024 * 1024,
+        'Confira os arquivos da versão antes de publicar.', 409);
+      return [nome, arquivo];
+    });
   }
   function publicar(id, arquivos, executaveis = []) {
     validarArquivos(arquivos);
@@ -60,8 +80,7 @@ function criarBibliotecaSkills(raiz) {
     return revisao;
   }
   function ler(id, revisao) {
-    return Object.fromEntries(revisao.arquivos.map(nome =>
-      [nome, fs.readFileSync(path.join(pasta(id, revisao), nome), 'utf8')]));
+    return Object.fromEntries(arquivosDoMestre(id, revisao).map(([nome, arquivo]) => [nome, fs.readFileSync(arquivo, 'utf8')]));
   }
 
   // A pasta runner é do host e já entra somente leitura no container. Cada publicação
@@ -77,10 +96,9 @@ function criarBibliotecaSkills(raiz) {
     try {
       for (const [id, revisao] of selecao) {
         const executam = new Set(revisao.executaveis || []);
-        for (const nome of revisao.arquivos) {
+        for (const [nome, mestre] of arquivosDoMestre(id, revisao)) {
           const alvo = path.join(temp, id, nome);
           fs.mkdirSync(path.dirname(alvo), { recursive: true, mode: 0o755 });
-          const mestre = path.join(pasta(id, revisao), nome);
           fs.chmodSync(mestre, executam.has(nome) ? 0o555 : 0o444);
           fs.linkSync(mestre, alvo);
         }

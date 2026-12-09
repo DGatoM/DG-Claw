@@ -1160,9 +1160,9 @@ function criarServidor(opcoes) {
   const decodificaSeguro = (t) => { try { return decodeURIComponent(t); } catch (_) { return t; } };
   const turnos = new Map(); // slug -> { autor: { dono:true } | { colaborador_id }, misto: bool }
   const pendencias = new Map(); // slug -> { id, ok } (ok: o colaborador pode responder)
-  const autorDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id } : { dono: true });
+  const autorDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id } : { dono: true, ...(sessao?.dono_id ? { dono_id: sessao.dono_id } : {}) });
   const identidadeDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao?.dono_id ? 'dono:' + sessao.dono_id : 'dono'));
-  const mesmoAutor = (a, b) => (a.dono ? !!b.dono : a.colaborador_id === b.colaborador_id);
+  const mesmoAutor = (a, b) => (a.dono ? !!b.dono && a.dono_id === b.dono_id : a.colaborador_id === b.colaborador_id);
   /**
    * Só a execução efetiva de um envio chama isto (nunca a devolução do cache de um cliente_id repetido).
    * `r` é a resposta do envio: com `r.corpo.fila` a mensagem só entrou na fila. Turno novo, turno que muda de autor
@@ -1678,7 +1678,7 @@ function criarServidor(opcoes) {
 
     if (p === '/empresa.html') return H.paginaErro(res, 404, 'Endereço indisponível', 'Abra Recursos da empresa pelo menu do Admin.');
     if (p === '/empresa' && (m === 'GET' || m === 'HEAD')) {
-      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'");
+      res.setHeader('Content-Security-Policy', "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       if (!sessao) return semSessaoPagina(req, res, url);
       if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
@@ -1883,7 +1883,7 @@ function criarServidor(opcoes) {
           } else if (dados.acao === 'revogar') {
             const id = auth.donos.revogar(dados.email);
             proxy.revalidar();
-            if (id) await cadeado.removerDoTitular('dono:' + id);
+            await cadeado.removerDoTitular(id ? 'dono:' + id : 'dono');
           } else return H.erroJson(res, 400, 'Escolha adicionar ou revogar.');
           log('info', `Administração local pelo socket: ${dados.acao} dono ${String(dados.email).trim().toLowerCase()}.`);
           return H.enviaJson(res, 200, { donos: auth.donos.lista() });
@@ -1891,7 +1891,7 @@ function criarServidor(opcoes) {
           return H.erroJson(res, e.status || 503, e.status ? e.message : 'Confira o cadastro, o disco e as permissões do Web.');
         }
       }
-      if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill') {
+      if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill' || p === '/api/v1/empresa/docs.md') {
         return empresa.rota(req, res, url, { usuario: 'host (socket privado)', papel: 'dono' });
       }
       if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {

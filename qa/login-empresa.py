@@ -23,51 +23,26 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
             self.addAsyncCleanup(browser.close)
-            async def pagina(rota):
-                if rota.request.url.endswith("/fim"):
-                    return '<main>Sessão expirada</main>'
-                if rota.request.url.endswith("/app"):
+            def pagina(url, metodo, cabecalhos, corpo):
+                if url.endswith("/fim"):
+                    return 200, {'content-type':'text/html'}, b'<main>Expirada</main>'
+                if url.endswith("/confirmar"):
+                    return 200, {"content-type":"text/html"}, b"""<button id="desafio">Verificar</button>
+                    <script>desafio.onclick=()=>{localStorage.ok='1';location='/app'}</script>"""
+                if url.endswith("/app"):
                     html = """<main id="autenticado">Sistema aberto</main>
                     <script>if (!sessionStorage.ok && !localStorage.ok) location.replace('/entrar')</script>"""
                 else:
                     ao_enviar = {
                         "aceitar": "localStorage.ok='1';location='/app'",
-                        "desafio": """document.body.insertAdjacentHTML('beforeend','<button id="desafio">Verificar</button>');
-                        desafio.onclick=()=>{if(senha.value && usuario.value){localStorage.ok='1';location='/app'}}""",
+                        "desafio": """document.body.insertAdjacentHTML('beforeend','<button id="desafio">Verificar</button>')""",
                         "recusar": "document.body.innerHTML='<p id=recusado>Recusado</p>'",
                     }[modo]
                     html = """<input id="usuario"><input id="senha" type="password">
                     <button id="enviar">Entrar</button><script>enviar.onclick=()=>{%s}</script>""" % ao_enviar
-                return html
+                return 200, {"content-type":"text/html; charset=utf-8"}, html.encode()
 
-            class NavegadorLocal:
-                async def new_context(self, **opcoes):
-                    contexto = await browser.new_context(**opcoes)
-                    # Mantém a filtragem real do robô. A saída permitida é atendida em memória.
-                    registrar = contexto.route
-                    async def instalar(padrao, filtro):
-                        async def atender(rota):
-                            class RedeSimulada:
-                                request = rota.request
-                                abort = rota.abort
-
-                                async def fetch(self, *, max_redirects, timeout):
-                                    if max_redirects != 0:
-                                        raise AssertionError("A rede só permite uma requisição por vez")
-                                    class Resposta:
-                                        status = 200
-                                        async def dispose(self):
-                                            pass
-                                    return Resposta()
-
-                                async def fulfill(self, **opcoes):
-                                    await rota.fulfill(status=200, content_type="text/html", body=await pagina(rota))
-                            await filtro(RedeSimulada())
-                        await registrar(padrao, atender)
-                    contexto.route = instalar
-                    return contexto
-
-            s = robo.Sessao(NavegadorLocal(), PERFIL, [secrets.token_hex(12), secrets.token_hex(24)])
+            s = robo.Sessao(browser, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=pagina)
             tarefa = asyncio.create_task(s.acompanhar())
             async def esperar(estado):
                 async with asyncio.timeout(15):
@@ -94,10 +69,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 await esperar("desafio")
                 self.assertEqual(await s.agir({"acao": "ler"}), {"estado": "desafio"})
                 await s.pagina.locator("#senha").evaluate("(el) => { el.type = 'text'; }")
-                original = s.perfil["desafio"]
-                s.perfil["desafio"] = "body"
                 self.assertNotIn("imagem", await s.agir({"acao": "ver", "humano": True}))
-                s.perfil["desafio"] = original
+                await s.pagina.goto("https://sistema.invalid/confirmar")
                 self.assertIn("imagem", await s.agir({"acao": "ver", "humano": True}))
                 await s.agir({"acao": "clicar", "humano": True, "x": 2, "y": 2})
                 await esperar("ativa")

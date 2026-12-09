@@ -187,7 +187,11 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const linhas = chaves.map(n => linhaDeAmbiente(n, decifrar(n, e.chaves[n])) + '\n');
     const pasta = path.dirname(a.cofre_arquivo);
     const st = fs.lstatSync(pasta);
-    gravaArquivoSeguro(path.join(pasta, 'global.env'), linhas.join(''), { raiz: casa, modo: 0o600, uid: st.uid, gid: st.gid });
+    const arquivo = linhas.join('');
+    const opcoes = { raiz: casa, modo: 0o600, uid: st.uid, gid: st.gid };
+    gravaArquivoSeguro(path.join(pasta, 'global.env'), arquivo, opcoes);
+    const soma = crypto.createHash('sha256').update(arquivo).digest('hex');
+    gravaArquivoSeguro(path.join(pasta, 'global.integridade'), revisaoEfetiva(e, a) + ':' + soma, opcoes);
     biblioteca.distribuir(casa, skills.map(id => [id, revisao(e, id)]), fs.lstatSync(path.join(casa, 'home')).gid);
     inventariar(e, a, revisaoEfetiva(e, a));
   }
@@ -233,7 +237,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       for (const a of lista) {
         const casa = path.dirname(path.dirname(a.cofre_arquivo));
         const marca = path.join(casa, 'runner/integrado.json');
-        if (!fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'runner/empresa-esperada')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
+        if (!Object.hasOwn(e.agentes, a.slug) && !fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'runner/empresa-esperada')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
           && !fs.existsSync(path.join(casa, 'runner/biblioteca'))) continue;
         let instalada, esperada;
         try {
@@ -241,7 +245,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
           esperada = fs.readFileSync(path.join(casa, 'runner/empresa-esperada'), 'utf8');
         } catch { /* reconciliar */ }
         if (instalada?.instancia !== instanciaDe(a) || instalada.revisaoAplicada !== revisaoEfetiva(e, a)
-          || esperada !== instalada.revisaoAplicada) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
+          || esperada !== instalada.revisaoAplicada || !fs.existsSync(path.join(casa, 'cofre/global.integridade'))) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
       }
       alterar(e, p, lista);
       lista.forEach((a, i) => {
@@ -347,7 +351,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     try { return await operacao(); } finally { fs.closeSync(fd); }
   }
   async function reconciliar() {
-    if (Object.keys(ler().pendentes).length) await executar({ acao: 'aplicar' });
+    if (fs.existsSync(arquivo) || fs.existsSync(transacao)) await executar({ acao: 'aplicar' });
   }
   return { painel, conteudo, executar, reconciliar, acesso, recusado, comAgente, restaurarProjecoes, tentativa };
 }

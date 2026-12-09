@@ -38,6 +38,8 @@ test('dois donos individuais consultam o Admin e o cofre, trocam a própria senh
   assert.equal((await sessao.post('/api/v1/dono/senha', { json: { atual: senha, nova, confirmacao: nova } })).status, 200);
   assert.equal((await web.c.get('/api/v1/empresa')).status, 200);
   assert.equal((await cliente(web.porta).post('/login', { json: { usuario: email, senha } })).status, 401);
+  assert.equal((await sessao.post('/login', { json: { usuario: email, senha: nova } })).status, 200);
+  assert.equal((await sessao.get('/api/v1/empresa')).status, 200);
   assert.equal((await local(web, { acao: 'revogar', email })).status, 200);
   assert.equal((await sessao.get('/api/v1/empresa')).status, 401);
   assert.equal((await web.c.get('/api/v1/empresa')).status, 200);
@@ -52,4 +54,34 @@ test('dois donos individuais consultam o Admin e o cofre, trocam a própria senh
   assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
   assert.ok(!fs.readFileSync(arq, 'utf8').includes(nova));
   assert.ok(!web.log.texto().includes(senha) && !web.log.texto().includes(nova));
+});
+
+test('o CLI cadastra pelo terminal com a senha oculta nos dois prompts', async t => {
+  const web = await subirWeb();
+  t.after(() => web.fechar());
+  const { promisify } = require('node:util');
+  const executar = promisify(require('node:child_process').execFile);
+  const programa = String.raw`
+import os, pty, secrets, select, sys
+senha = secrets.token_urlsafe(28).encode()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("python3", ["python3", "-I", sys.argv[1], sys.argv[2], "adicionar", "teste-cli@example.invalid"])
+def ler_ate(marca):
+    dados = b""
+    while marca not in dados:
+        if not select.select([fd], [], [], 5)[0]:
+            raise SystemExit("O terminal nao apresentou a etapa esperada.")
+        dados += os.read(fd, 4096)
+    if senha in dados:
+        raise SystemExit("O terminal exibiu a senha.")
+for esperado in [b"novo dono: ", b"a senha: "]:
+    ler_ate(esperado)
+    os.write(fd, senha + b"\n")
+ler_ate(b"teste-cli@example.invalid")
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+  await executar('python3', ['-c', programa, path.resolve(__dirname, '../bin/dono.py'), path.join(web.dados, 'admin.sock')], { timeout: 20000 });
+  assert.ok((await local(web)).dados.donos.some(c => c.usuario === 'teste-cli@example.invalid'));
 });

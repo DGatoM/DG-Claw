@@ -12,7 +12,7 @@ def inventario(raiz, pessoais):
     nomes = []
     if pessoais.exists():
         nomes = sorted({linha[:-1] for linha in pessoais.read_text().splitlines()
-                        if re.fullmatch(r"[A-Z_][A-Z0-9_]*=", linha)})
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=", linha)})
     globais = dados.get("globais", [])
     esperadas = dados.get("pessoaisEsperadas", [])
     logins = dados.get("logins", [])
@@ -30,5 +30,5 @@ if __name__ == "__main__":
             pessoais = Path("/run/dgclaw-cofre-pessoais")
         print(json.dumps(inventario(Path("/etc/dgclaw-runner"), pessoais),
                          indent=2, ensure_ascii=False))
-    except (ValueError, OSError):
+    except (ValueError, KeyError, TypeError, OSError):
         sys.exit("Não consegui ler o inventário. Peça ao Admin para aplicar as pendências da empresa.")

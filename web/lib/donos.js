@@ -16,7 +16,16 @@ function criarDonos(dataDir, principal) {
   let estado;
   try {
     estado = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-    if (estado.versao !== 1 || !Array.isArray(estado.contas)) throw new Error();
+    if (estado.versao !== 1 || typeof estado.principalRevogado !== 'boolean' || !Array.isArray(estado.contas)
+        || estado.contas.length > 100 || (estado.principalRevogado && !estado.contas.length)) throw new Error();
+    const ids = new Set(), emails = new Set([principal.toLowerCase()]);
+    for (const c of estado.contas) {
+      if (typeof c.id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(c.id)
+          || typeof c.email !== 'string' || c.email !== normalizaEmail(c.email)
+          || typeof c.hash !== 'string' || !/^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/.test(c.hash)
+          || ids.has(c.id) || emails.has(c.email)) throw new Error();
+      ids.add(c.id); emails.add(c.email);
+    }
   } catch (e) {
     if (e.code !== 'ENOENT') throw new Error('O cadastro de donos está ilegível. Restaure o cadastro antes de iniciar o Web.');
     estado = { versao: 1, contas: [], principalRevogado: false };

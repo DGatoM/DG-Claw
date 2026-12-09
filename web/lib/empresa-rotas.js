@@ -13,7 +13,8 @@ const rodar = promisify(execFile);
 async function ativar(a, reiniciar) {
   const container = 'dgclaw-' + a.slug;
   const opcoes = { timeout: 60000, maxBuffer: 65536 };
-  if (reiniciar) await rodar('/usr/local/bin/dgclaw', ['agente', 'reiniciar', a.slug], opcoes);
+  // A materialização já detém a trava usada pela CLI para recriação e reparo.
+  if (reiniciar) await rodar('podman', ['exec', container, 'systemctl', 'restart', 'dgclaw-runner.service'], opcoes);
   await rodar('podman', ['exec', '--user', 'agente', '--env', 'HOME=/home/agente', container,
     '/usr/bin/python3', '-I', '/opt/dgclaw/app/scripts/biblioteca-links.py'], opcoes);
 }
@@ -49,6 +50,8 @@ function criarEmpresaRotas({ config, registro, ativarAgente, log }) {
       if (req.method === 'GET') return H.enviaJson(res, 200, recursos.painel());
       if (req.method !== 'POST') return H.erroJson(res, 405, 'Use GET para consultar e POST para alterar.');
       const pedido = await H.lerJson(req, 2 * 1024 * 1024);
+      const conhecidas = ['chave', 'revogar-chave', 'login', 'revogar-login', 'skill', 'restaurar', 'papel', 'agente', 'aplicar'];
+      if (log && conhecidas.includes(pedido?.acao)) log('info', `Recursos da empresa: ${sessao.usuario} solicitou ${pedido.acao}.`);
       const resultado = await recursos.executar(pedido);
       if (log) log('info', `Recursos da empresa: ${sessao.usuario} aplicou ${pedido.acao}.`);
       return H.enviaJson(res, 200, resultado);

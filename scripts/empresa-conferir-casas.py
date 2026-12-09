@@ -43,7 +43,11 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
         estados = catalogos(arquivo, dados)
     if not estados or somente_arquivo:
         return
-    concedidos = estados[-1]["agentes"]
+    identidades = {}
+    for estado in estados:
+        for slug, vinculo in estado["agentes"].items():
+            if any(vinculo.get(k) for k in ("chaves", "skills", "logins", "papeis")):
+                identidades.setdefault(slug, set()).add(vinculo["instancia"])
     with tarfile.open(backup / "config.tar.gz", "r:gz") as arquivo:
         remoto = json.loads(ler_tar(arquivo, "etc/dgclaw/agentes.json"))
         registro = (ler_tar(arquivo, "etc/dgclaw/registro.tsv") or b"").decode()
@@ -51,16 +55,20 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
     atuais = {a["slug"]: a for a in json.loads((etc / "agentes.json").read_text())["agentes"]}
     for a in remoto["agentes"]:
         slug = a["slug"]
-        if slug not in concedidos or not any(concedidos[slug].get(k) for k in ("chaves", "skills", "logins", "papeis")):
+        if slug not in identidades:
             continue
         if not isinstance(slug, str) or "/" in slug or slug in (".", ".."):
             raise ValueError("registro inválido")
+        if a.get("instancia") and identidades[slug] != {"i:" + a["instancia"]}:
+            raise ValueError("identidade da concessão diferente do registro arquivado")
         container = "dgclaw-" + slug
         existe = subprocess.run(["podman", "container", "exists", container],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
         if existe not in (0, 1):
             raise ValueError("não foi possível conferir o container")
         if slug not in atuais and inclui_casas and existe == 1 and not (casas / slug).exists():
+            if not a.get("instancia"):
+                raise ValueError("casa legada sem identidade portável")
             continue
         if slug not in atuais:
             raise ValueError("instância ausente")
@@ -75,7 +83,7 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
             if montagens.get("/home/agente") != str(casa):
                 raise ValueError("container usa outra casa")
         esperado = "i:" + a["instancia"] if a.get("instancia") else f"casa:{st.st_uid}:{st.st_ino}"
-        if atuais[slug].get("instancia") != a.get("instancia") or esperado != concedidos[slug]["instancia"]:
+        if atuais[slug].get("instancia") != a.get("instancia") or {esperado} != identidades[slug]:
             raise ValueError("casa diferente")
 
 

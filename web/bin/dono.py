@@ -4,6 +4,7 @@ import http.client
 import json
 import socket
 import sys
+import warnings
 
 
 class WebLocal(http.client.HTTPConnection):
@@ -19,7 +20,8 @@ def executar(socket_path, argumentos):
     elif len(argumentos) == 2 and argumentos[0] in ("adicionar", "revogar"):
         metodo, pedido = "POST", {"acao": argumentos[0], "email": argumentos[1]}
         if argumentos[0] == "adicionar":
-            with open("/dev/tty", "r+") as tty:
+            with open("/dev/tty", "w") as tty, warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
                 senha = getpass.getpass("Senha do novo dono: ", stream=tty)
                 if senha != getpass.getpass("Confirme a senha: ", stream=tty):
                     sys.exit("As senhas são diferentes. Nada foi cadastrado.")
@@ -43,5 +45,5 @@ def executar(socket_path, argumentos):
 if __name__ == "__main__":
     try:
         executar(sys.argv[1], sys.argv[2:])
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, ValueError, getpass.GetPassWarning, http.client.HTTPException):
         sys.exit("Confira o serviço Web e o acesso ao terminal privado do servidor.")

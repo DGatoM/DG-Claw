@@ -173,6 +173,15 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     const preq = http.request(opcoes, (pres) => {
       if (servirFachada(req, res, slug, pres)) return;
       const h = cabecalhosDeDados(pres.headers);
+      if ([301, 302, 303, 307, 308].includes(pres.statusCode)) {
+        let alvo;
+        try { alvo = new URL(pres.headers.location, new URL(req.url, 'http://painel.local')); } catch { /* recusar */ }
+        if (!pres.headers.location || !alvo || alvo.origin !== 'http://painel.local' || !alvo.pathname.startsWith('/p/' + slug + '/')) {
+          pres.destroy();
+          return erroJson(res, 502, 'O painel devolveu um redirecionamento fora da sua área. Reabra a página pelo menu.');
+        }
+        h.location = alvo.pathname + alvo.search + alvo.hash;
+      }
       res.writeHead(pres.statusCode, h);
       pres.pipe(res);
       pres.on('error', () => res.destroy());
