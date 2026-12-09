@@ -11,7 +11,7 @@ O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cof
 
 As chaves globais e pessoais chegam ao ambiente do runner pelo systemd. Se o nome coincidir, **a pessoal prevalece**. O arquivo de ambiente pessoal é preservado. A chave global mestra usa a cifra do cofre do DG Claw no host. O arquivo de ambiente destinado ao agente autorizado recebe o mesmo modo 0600 do cofre pessoal. Um agente que recebeu um token consegue usá-lo e copiá-lo. Ao retirar acesso, revogue no provedor qualquer token que precise deixar de funcionar fora do DG Claw.
 
-As concessões acompanham a instância do agente. Recriar o container preservando a casa mantém o vínculo. Criar uma pessoa nova com o mesmo identificador exige uma concessão nova. Alterar o ambiente reinicia o runner. Se uma aplicação falhar, a tela identifica os agentes pendentes e permite repetir. Uma pendência de retirada exige atenção porque o processo anterior ainda pode ter a chave.
+As concessões acompanham a instância do agente. Recriar o container preservando a casa mantém o vínculo. Criar uma pessoa nova com o mesmo identificador exige uma concessão nova. Revogar uma chave remove suas concessões diretas e por papel. Cadastrá-la de novo exige nova atribuição. Alterar o valor de uma chave existente preserva as concessões e reinicia o runner pelo caminho que confere as restrições do agente. Se uma aplicação falhar, a tela identifica os agentes pendentes e permite repetir. Uma pendência de retirada exige atenção porque o processo anterior ainda pode ter a chave.
 
 ## Como as skills chegam aos dois motores
 
@@ -66,8 +66,8 @@ O corpo de POST da empresa tem `acao` e os campos correspondentes. Envie chaves,
 | login | `id`, `usuario`, `senha`, `invalida` |
 | skill | `id`, `base` (versão aberta ou null), `arquivos` (caminho relativo para texto, incluindo SKILL.md) |
 | restaurar | `id`, `base`, `versao` |
-| papel | `id` e as listas completas `chaves`, `skills`, `logins`, `pessoais` |
-| agente | `slug`, `instancia` vinda da consulta, `papeis` e as quatro listas completas |
+| papel | `id`, `base` (revisão aberta ou null) e as listas completas `chaves`, `skills`, `logins`, `pessoais` |
+| agente | `base` (revisão do vínculo aberto ou null), `slug`, `instancia` vinda da consulta, `papeis` e as quatro listas completas |
 | aplicar | Repete as aplicações pendentes |
 
 Exemplo para o agente consultar a sessão autorizada de um sistema chamado agenda:

@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync, execFile } = require('node:child_process');
 const readline = require('node:readline');
 const { validarId, exigir } = require('./biblioteca-skills');
 
@@ -30,12 +30,23 @@ function perfilLocal(id) {
 }
 
 function iniciarProcesso(slug, perfil, credencial) {
-  const processo = spawn('podman', ['run', '--rm', '-i', '--pull=never', '--read-only',
-    '--network', 'dgclaw-' + slug, '--http-proxy=false', '--cap-drop=all', '--security-opt=no-new-privileges',
-    '--user', 'agente', '--env', 'HOME=/tmp', '--memory=768m', '--pids-limit=256', '--cpus=1',
-    '--entrypoint', '/opt/venv/bin/python', 'localhost/dgclaw-agente:latest', '-I',
-    '/opt/dgclaw/app/scripts/login-empresa.py'], { stdio: ['pipe', 'pipe', 'ignore'] });
-  // A imagem é a construída pelo host. A casa, os volumes e o perfil do agente ficam fora.
+  const inspecao = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, maxBuffer: 8192 };
+  const principal = 'dgclaw-' + slug;
+  const dns = JSON.parse(execFileSync('podman', ['inspect', '-f', '{{json .HostConfig.Dns}}', principal], inspecao)) || [];
+  const imagem = execFileSync('podman', ['inspect', '-f', '{{.Image}}', principal], inspecao).trim();
+  exigir(/^(?:sha256:)?[a-f0-9]{64}$/.test(imagem), 'Confira a imagem local do agente e tente novamente.', 409);
+  // O ID imutável identifica a imagem original do agente, inclusive em instalações com nome personalizado.
+  const id = execFileSync('podman', ['create', '--rm', '-i', '--pull=never', '--read-only', '--log-driver=none',
+    '--label', 'io.dgclaw.login=' + slug, '--network', 'dgclaw-' + slug, ...dns.flatMap(ip => ['--dns', ip]),
+    '--http-proxy=false', '--cap-drop=all', '--security-opt=no-new-privileges', '--user', 'agente',
+    '--env', 'HOME=/tmp', '--memory=768m', '--pids-limit=256', '--cpus=1', '--entrypoint', '/opt/venv/bin/python',
+    imagem, '-I', '/opt/dgclaw/app/scripts/login-empresa.py'], inspecao).trim();
+  exigir(/^[a-f0-9]{64}$/.test(id), 'O Podman não confirmou o navegador criado.', 503);
+  const processo = spawn('podman', ['start', '--attach', '--interactive', id], { stdio: ['pipe', 'pipe', 'ignore'] });
+  processo.once('close', () => {
+    // Também libera um container que foi criado mas não chegou a iniciar.
+    execFile('podman', ['rm', '-f', id], { timeout: 10000 }, () => {});
+  });
   processo.stdin.on('error', () => {});
   processo.stdin.write(JSON.stringify({ perfil, credencial }) + '\n');
   return processo;
@@ -69,7 +80,12 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     if (existente && conferir(existente)) return existente;
     exigir(sessoes.size < 16, 'O limite de navegadores ativos foi atingido. Feche uma sessão sem uso.', 429);
     const perfil = perfilDe(id);
-    const processo = iniciar(slug, perfil, acesso.abrirCredencial());
+    const processo = recursos.comAgente(slug, () => {
+      const atual = recursos.acesso(slug, id);
+      exigir(atual && !atual.invalida && atual.versao === acesso.versao && atual.instancia === acesso.instancia,
+        'A permissão mudou enquanto a sessão abria.', 409);
+      return iniciar(slug, perfil, atual.abrirCredencial());
+    });
     const s = { chave, slug, id, instancia: acesso.instancia, versao: acesso.versao, processo, pedidos: new Map(),
       estado: 'abrindo', ultimoUso: Date.now(), numero: 0 };
     sessoes.set(chave, s);

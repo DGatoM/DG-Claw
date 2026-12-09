@@ -29,13 +29,13 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 else:
                     ao_enviar = {
                         "aceitar": "localStorage.ok='1';location='/app'",
-                        "desafio": """document.body.innerHTML='<button id="desafio">Verificar</button>';
-                        desafio.onclick=()=>{localStorage.ok='1';location='/app'}""",
+                        "desafio": """document.body.insertAdjacentHTML('beforeend','<button id="desafio">Verificar</button>');
+                        desafio.onclick=()=>{if(senha.value && usuario.value){localStorage.ok='1';location='/app'}}""",
                         "recusar": "document.body.innerHTML='<p id=recusado>Recusado</p>'",
                     }[modo]
                     html = """<input id="usuario"><input id="senha" type="password">
                     <button id="enviar">Entrar</button><script>enviar.onclick=()=>{%s}</script>""" % ao_enviar
-                await rota.fulfill(status=200, content_type="text/html", body=html)
+                return html
 
             class NavegadorLocal:
                 async def new_context(self, **opcoes):
@@ -48,8 +48,17 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                                 request = rota.request
                                 abort = rota.abort
 
-                                async def continue_(self):
-                                    await pagina(rota)
+                                async def fetch(self, *, max_redirects, timeout):
+                                    if max_redirects != 0:
+                                        raise AssertionError("A rede só permite uma requisição por vez")
+                                    class Resposta:
+                                        status = 200
+                                        async def dispose(self):
+                                            pass
+                                    return Resposta()
+
+                                async def fulfill(self, **opcoes):
+                                    await rota.fulfill(status=200, content_type="text/html", body=await pagina(rota))
                             await filtro(RedeSimulada())
                         await registrar(padrao, atender)
                     contexto.route = instalar

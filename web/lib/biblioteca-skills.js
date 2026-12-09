@@ -5,8 +5,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
+class ErroEmpresa extends Error {}
+
 function exigir(condicao, mensagem, status = 400) {
-  if (!condicao) throw Object.assign(new Error(mensagem), { status });
+  if (!condicao) throw Object.assign(new ErroEmpresa(mensagem), { status });
 }
 
 function validarId(id) {
@@ -58,7 +60,7 @@ function criarBibliotecaSkills(raiz) {
 
   // A pasta runner é do host e já entra somente leitura no container. Cada publicação
   // troca a árvore inteira. Os hard links compartilham os mesmos inodes do mestre.
-  function distribuir(casa, selecao) {
+  function distribuir(casa, selecao, gidDoAgente) {
     const runner = path.join(casa, 'runner');
     for (const dir of [casa, runner]) {
       const st = fs.lstatSync(dir);
@@ -82,7 +84,10 @@ function criarBibliotecaSkills(raiz) {
           else fs.chmodSync(path.join(dir, item.name), 0o444);
         }
       }
-      abrirDiretorios(temp);
+      // A UID do host só atravessa esta raiz se pertencer ao GID mapeado do agente.
+      for (const entrada of fs.readdirSync(temp)) abrirDiretorios(path.join(temp, entrada));
+      fs.chownSync(temp, process.getuid(), gidDoAgente);
+      fs.chmodSync(temp, 0o750);
       const alvo = path.join(runner, 'biblioteca');
       if (fs.existsSync(alvo)) {
         execFileSync('python3', ['-I', path.join(__dirname, 'trocar-diretorios.py'), temp, alvo], { stdio: 'ignore' });
@@ -93,4 +98,4 @@ function criarBibliotecaSkills(raiz) {
   }
   return { publicar, ler, distribuir };
 }
-module.exports = { criarBibliotecaSkills, exigir, validarId };
+module.exports = { ErroEmpresa, criarBibliotecaSkills, exigir, validarId };

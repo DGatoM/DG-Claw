@@ -90,6 +90,9 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
   }
   function decifrar(nome, item) { return cifra.decifrar(item.motor, Buffer.from(item.cifra, 'base64'), nome); }
 
+  function conferirBase(atual, base) {
+    exigir((atual?.revisao || null) === (base || null), 'As permissões mudaram desde a abertura. Recarregue a tela antes de salvar.', 409);
+  }
   function alterar(e, p, lista) {
     switch (p.acao) {
     case 'chave': {
@@ -102,6 +105,11 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     case 'revogar-chave':
       exigir(typeof p.nome === 'string' && Object.hasOwn(e.chaves, p.nome), 'Chave global ausente.', 404);
       delete e.chaves[p.nome];
+      for (const pacoteAtual of [...Object.values(e.agentes), ...Object.values(e.papeis)]) {
+        if (!pacoteAtual.chaves.includes(p.nome)) continue;
+        pacoteAtual.chaves = pacoteAtual.chaves.filter(n => n !== p.nome);
+        pacoteAtual.revisao = crypto.randomUUID();
+      }
       break;
     case 'login': {
       const id = validarId(p.id);
@@ -125,13 +133,16 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       break;
     }
     case 'papel':
-      e.papeis[validarId(p.id)] = pacote(p);
+      validarId(p.id);
+      conferirBase(e.papeis[p.id], p.base);
+      e.papeis[p.id] = { ...pacote(p), revisao: crypto.randomUUID() };
       break;
     case 'agente': {
       const a = lista.find(item => item.slug === p.slug);
       exigir(a && p.instancia === instanciaDe(a), 'O agente mudou. Atualize a lista antes de conceder acesso.', 409);
       exigir(Array.isArray(p.papeis) && p.papeis.every(id => Object.hasOwn(e.papeis, validarId(id))), 'Escolha um papel cadastrado.');
-      e.agentes[a.slug] = { ...pacote(p), papeis: unico(p.papeis), instancia: instanciaDe(a) };
+      conferirBase(vinculo(e, a), p.base);
+      e.agentes[a.slug] = { ...pacote(p), revisao: crypto.randomUUID(), papeis: unico(p.papeis), instancia: instanciaDe(a) };
       break;
     }
     case 'aplicar': break;
@@ -148,7 +159,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const pasta = path.dirname(a.cofre_arquivo);
     const st = fs.lstatSync(pasta);
     gravaArquivoSeguro(path.join(pasta, 'global.env'), linhas.join(''), { raiz: casa, modo: 0o600, uid: st.uid, gid: st.gid });
-    biblioteca.distribuir(casa, skills.map(id => [id, revisao(e, id)]));
+    biblioteca.distribuir(casa, skills.map(id => [id, revisao(e, id)]), fs.lstatSync(path.join(casa, 'home')).gid);
     inventariar(e, a);
   }
 
@@ -160,8 +171,8 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const faltam = [...v.chaves.filter(n => !chaves.includes(n)), ...v.skills.filter(n => !skills.includes(n))];
     const logins = v.logins.map(id => ({ id, estado: !e.logins[id] ? 'falta cadastrar'
       : e.logins[id].invalida ? 'senha inválida, peça a correção ao responsável' : 'cadastrado' }));
-    gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
-      { raiz: casa, modo: 0o644 });
+    gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ instancia: instanciaDe(a), globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
+      { raiz: casa, modo: 0o640, gid: fs.lstatSync(path.join(casa, 'home')).gid });
   }
 
   function travarAgente(slug) {
@@ -184,6 +195,16 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       const e = ler();
       const antes = lista.map(a => assinatura(e, a));
       const ambientes = lista.map(a => ambiente(e, a));
+      // Uma restauração pode trazer arquivos anteriores ao registro ou ao catálogo atual.
+      for (const a of lista) {
+        const casa = path.dirname(path.dirname(a.cofre_arquivo));
+        const marca = path.join(casa, 'runner/integrado.json');
+        if (!fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
+          && !fs.existsSync(path.join(casa, 'runner/biblioteca'))) continue;
+        let instalada;
+        try { instalada = JSON.parse(fs.readFileSync(marca, 'utf8')).instancia; } catch { /* reconciliar */ }
+        if (instalada !== instanciaDe(a)) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
+      }
       alterar(e, p, lista);
       lista.forEach((a, i) => {
         if (antes[i] !== assinatura(e, a)) e.pendentes[a.slug] = { instancia: instanciaDe(a),
@@ -234,6 +255,10 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       }
     }
   }
-  return { painel, conteudo, executar, acesso, recusado };
+  function comAgente(slug, operacao) {
+    const fd = travarAgente(slug);
+    try { return operacao(); } finally { fs.closeSync(fd); }
+  }
+  return { painel, conteudo, executar, acesso, recusado, comAgente };
 }
 module.exports = { criarRecursosEmpresa };

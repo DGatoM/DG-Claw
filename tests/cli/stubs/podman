@@ -20,6 +20,11 @@ nome_do() {
     echo "$1"
 }
 case "${1:-}" in
+    ps)
+        if [[ "${*: -1}" == label=io.dgclaw.login=* ]]; then
+            slug="${*: -1}"; slug="${slug#label=io.dgclaw.login=}"
+            [ ! -f "$est/login-$slug" ] || cat "$est/login-$slug"
+        fi ;;
     image)
         # `image inspect -f {{.Id}}`: o id da imagem "atual" (muda quando o teste escreve estado/imagem-id).
         # Com .Labels: o label dgclaw.configuracao-administrada (presente por padrao; a flag sem-label o tira).

@@ -52,6 +52,7 @@
   }
   async function abrirSkill() {
     const turno = ++leitura;
+    campo('skill', 'anexos').value = '';
     const id = el('skillEscolhida').value;
     const s = estado.skills.find(item => item.id === id);
     carregandoSkill = !!s;
@@ -109,6 +110,8 @@
   formulario('login', f => { campo('login', 'senha').value = ''; return { acao: 'login', id: f.get('id'), usuario: f.get('usuario'), senha: f.get('senha'), invalida: f.has('invalida') }; });
   formulario('skill', async f => {
     if (carregandoSkill) return;
+    const turno = leitura;
+    const versao = base;
     const pacote = { ...arquivos };
     for (const file of campo('skill', 'anexos').files) {
       const nome = file.webkitRelativePath.split('/').slice(1).join('/') || file.name;
@@ -116,13 +119,15 @@
       pacote[nome] = await file.text();
     }
     pacote['SKILL.md'] = f.get('roteiro');
-    return { acao: 'skill', id: f.get('id'), base, arquivos: pacote };
+    if (turno !== leitura) throw new Error('A skill aberta mudou durante a leitura dos anexos. Selecione a pasta novamente.');
+    return { acao: 'skill', id: f.get('id'), base: versao, arquivos: pacote };
   });
   formulario('historico', f => !carregandoSkill && { acao: 'restaurar', id: el('skillEscolhida').value, base, versao: f.get('versao') });
   formulario('permissoes', f => {
-    const { tipo, id, a } = alvoAtual();
+    const { tipo, id, a, pacote } = alvoAtual();
     const p = tipo === 'agente' ? { acao: 'agente', slug: id, instancia: a.instancia } : { acao: 'papel', id: id || f.get('id') };
     for (const k of ['chaves', 'skills', 'logins', 'papeis']) p[k] = [...el(k).querySelectorAll(':checked')].map(c => c.value);
+    p.base = pacote.revisao || null;
     p.pessoais = String(f.get('pessoais')).split(/[\s,]+/).filter(Boolean);
     return p;
   });

@@ -2,8 +2,9 @@
 import asyncio
 import base64
 import json
+import html
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from playwright.async_api import async_playwright, Error as BrowserError
 
@@ -33,28 +34,51 @@ class Sessao:
         self.trava = asyncio.Lock()
         self.falhas = 0
         self.prazo = 0
+        self.autenticando = False
 
     def estado_novo(self, estado):
         if estado != self.estado:
             self.estado = estado
             emitir({"estado": estado})
 
+    async def filtrar(self, rota):
+        pedido = rota.request
+        destino = origem(pedido.url)
+        principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
+        if destino not in self.redes or (principal and destino != self.origem):
+            return await rota.abort()
+        # A API de routing do Chromium não chama o handler para todos os saltos.
+        # Fazemos UMA requisição sem seguir redirects e nunca entregamos um 30x
+        # ao navegador. Toda navegação seguinte reentra na política de origens.
+        resposta = None
+        try:
+            resposta = await rota.fetch(max_redirects=0, timeout=15000)
+            if resposta.status in (301, 302, 303, 307, 308):
+                proxima = urljoin(pedido.url, resposta.headers.get("location", ""))
+                if (not pedido.is_navigation_request() or origem(proxima) != destino or
+                        (resposta.status in (307, 308) and pedido.method not in ("GET", "HEAD"))):
+                    return await rota.abort()
+                # Uma navegação GET limpa também o corpo do formulário anterior.
+                pagina = '<meta http-equiv="refresh" content="0;url=%s">' % html.escape(proxima, quote=True)
+                return await rota.fulfill(status=200, content_type="text/html", body=pagina)
+            await rota.fulfill(response=resposta)
+        except BrowserError:
+            await rota.abort()
+        finally:
+            if resposta is not None:
+                await resposta.dispose()
+
     async def login(self):
+        self.autenticando = True
         self.estado_novo("renovando")
         self.prazo = asyncio.get_running_loop().time() + 30
         if self.contexto:
             await self.contexto.close()
         self.contexto = await self.navegador.new_context(
             service_workers="block", accept_downloads=False, viewport={"width": 960, "height": 700})
-        async def filtrar(rota):
-            destino = origem(rota.request.url)
-            principal = (rota.request.is_navigation_request() and
-                         rota.request.frame.parent_frame is None)
-            if destino not in self.redes or (principal and destino != self.origem):
-                await rota.abort()
-            else:
-                await rota.continue_()
-        await self.contexto.route("**/*", filtrar)
+        await self.contexto.route("**/*", self.filtrar)
+        # WebSockets têm um caminho próprio no Chromium. O perfil HTTP não os autoriza.
+        await self.contexto.route_web_socket("**/*", lambda socket: socket.close())
         self.pagina = await self.contexto.new_page()
         self.pagina.set_default_timeout(9000)
         async def expirou(resposta):
@@ -77,7 +101,8 @@ class Sessao:
     async def classificar(self):
         if origem(self.pagina.url) != self.origem:
             raise ValueError("origem")
-        if await self.visivel("recusado"):
+        if (self.autenticando and urlsplit(self.pagina.url).path == urlsplit(self.perfil["entrada"]).path
+                and await self.visivel("recusado")):
             self.estado_novo("senha-invalida")
         elif await self.visivel("desafio"):
             self.estado_novo("desafio")
@@ -91,6 +116,7 @@ class Sessao:
                 if origem(outra.url) != self.origem or not await self.visivel("autenticado"):
                     raise ValueError("sessao")
             self.falhas = 0
+            self.autenticando = False
             self.estado_novo("ativa")
         elif self.estado == "ativa" and await self.visivel("senha"):
             await self.login()
@@ -120,12 +146,9 @@ class Sessao:
             pagina = self.pagina
             if origem(pagina.url) != self.origem:
                 return {"estado": "indisponivel"}
-            # Nunca mostra um formulário que ainda contenha a senha, inclusive se
-            # o provedor apresentar o segundo fator sobre o próprio formulário.
-            if desafio:
-                await pagina.locator('input[type="password"]').evaluate_all(
-                    "(campos) => campos.forEach(c => { c.value = ''; })")
-            elif await self.visivel("senha") or not await self.visivel("autenticado"):
+            # A captura aplica máscara visual. Alterar o formulário aqui quebraria
+            # provedores que validam senha e segundo fator no mesmo envio.
+            if not desafio and (await self.visivel("senha") or not await self.visivel("autenticado")):
                 return {"estado": "renovando"}
             acao = p.get("acao")
             if desafio:

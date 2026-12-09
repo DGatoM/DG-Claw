@@ -34,7 +34,7 @@ function bancada(t) {
     if (reiniciar) reinicios.push(a.slug);
   } });
   const pacote = { chaves: [], pessoais: [], logins: [], skills: [], papeis: [] };
-  const conceder = (dados, slug = 'um') => recursos.executar({ ...pacote, acao: 'agente', slug, instancia: 'i:' + registro.obter(slug).instancia, ...dados });
+  const conceder = (dados, slug = 'um') => recursos.executar({ ...pacote, acao: 'agente', slug, instancia: 'i:' + registro.obter(slug).instancia, base: recursos.painel().agentes.find(a => a.slug === slug).vinculo.revisao || null, ...dados });
   return { raiz, lista, recursos, conceder, pacote, reinicios, dataDir };
 }
 
@@ -64,9 +64,19 @@ test('herança, precedência pessoal, nomes sem valores, retirada e novo agente 
   assert.ok(!inventario.includes(chave) && !inventario.includes(pessoal));
   await recursos.executar({ acao: 'revogar-chave', nome: entrada });
   assert.equal(fs.readFileSync(global, 'utf8'), '');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(raiz, 'um/runner/integrado.json'))).faltam, [entrada]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(raiz, 'um/runner/integrado.json'))).faltam, []);
+  await recursos.executar({ acao: 'chave', nome: entrada, valor: crypto.randomUUID() });
+  assert.equal(fs.readFileSync(global, 'utf8'), '');
+  const antiga = recursos.painel().agentes[0].vinculo.revisao;
+  await conceder({ pessoais: ['OUTRO_TOKEN'] });
+  await assert.rejects(conceder({ base: antiga }), { status: 409 });
+  await conceder({ chaves: [entrada] });
+  assert.ok(fs.statSync(global).size > 0);
   lista[0].instancia = crypto.randomUUID();
   assert.deepEqual(recursos.painel().agentes[0].efetivo.chaves, []);
+  await recursos.executar({ acao: 'aplicar' });
+  assert.equal(fs.statSync(global).size, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(raiz, 'um/runner/integrado.json'))).instancia, 'i:' + lista[0].instancia);
 });
 
 test('edição e restauração ao vivo nos dois motores, script auxiliar e isolamento', async t => {
@@ -78,6 +88,12 @@ test('edição e restauração ao vivo nos dois motores, script auxiliar e isola
   await conceder({ skills: [id] });
   const home = path.join(raiz, 'um/home');
   const view = path.join(raiz, 'um/runner/biblioteca');
+  assert.equal(fs.statSync(view).mode & 0o777, 0o750);
+  if (process.getuid() === 0) {
+    fs.chmodSync(raiz, 0o711);
+    const leitura = ['-r', path.join(view, id, 'SKILL.md')];
+    assert.throws(() => execFileSync('test', leitura, { uid: 65534, gid: 65534, stdio: 'ignore' }));
+  }
   const helper = path.join(__dirname, '../../scripts/biblioteca-links.py');
   execFileSync('python3', ['-I', '-c', "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])['sincronizar'](Path(sys.argv[2]), Path(sys.argv[3]))", helper, home, view]);
   const v2 = (await publicar('segunda', v1)).skills[0].atual;

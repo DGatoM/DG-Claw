@@ -970,8 +970,25 @@ criar_container() {
     restricoes_com_trava "$C_SLUG" _criar_container_ligar_sob_trava "$C_SLUG" "$c"
 }
 
+# Uma casa restaurada só pode ligar com as concessões da mesma instância.
+conferir_instancia_empresa() {
+    local slug="$1" casa="$DG_CASAS/$1" meta registro esperada
+    [ "$ENSAIO" != 1 ] || return 0
+    meta="$casa/runner/integrado.json"
+    [ -e "$casa/cofre/global.env" ] || [ -e "$casa/runner/biblioteca" ] || [ -e "$meta" ] || return 0
+    registro="$(agentes_obter "$slug")"
+    esperada="$(jq -r 'if (.instancia // "") != "" then "i:" + .instancia else empty end' <<<"$registro")"
+    if [ -z "$esperada" ] && [ -n "$registro" ] && [ -d "$casa/home" ]; then
+        esperada="$(stat -c 'casa:%u:%i' "$casa/home")"
+    fi
+    if [ -z "$esperada" ] || [ ! -f "$meta" ] || ! jq -e --arg id "$esperada" '.instancia == $id' "$meta" >/dev/null; then
+        falha "os recursos da empresa em $slug precisam ser conferidos antes da partida." "use Recursos da empresa > Aplicar pendências para reconciliar a casa com o registro."
+    fi
+}
+
 _criar_container_ligar_sob_trava() {
     local slug="$1" c="$2"
+    conferir_instancia_empresa "$slug"
     restricoes_antes_de_ligar "$slug"
     podman_em_escopo "$slug" start "$c" >/dev/null
     restricoes_conferir_ao_iniciar "$slug"
@@ -1249,13 +1266,18 @@ rodar_isolamento() {
 }
 
 registrar_agente() {
-    local transcripts
+    local transcripts anterior instancia
     if [ "$C_PROVEDOR" = codex ]; then transcripts="$C_HOME/.codex/sessions"
     else transcripts="$C_HOME/.claude/projects/-home-agente"; fi
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] registraria o agente $C_SLUG em $DG_AGENTES_JSON"
         return 0
     fi
+    # Repetir o criar na mesma casa é idempotente, inclusive para permissões.
+    # Instalações antigas sem UUID continuam usando o UID/inode na função instanciaDe.
+    anterior="$(agentes_obter "$C_SLUG")"
+    if [ -n "$anterior" ]; then instancia="$(jq -r '.instancia // empty' <<<"$anterior")"
+    else instancia="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"; fi
     # shellcheck disable=SC2016 # os $ sao variaveis do jq
     jq -n \
         --arg slug "$C_SLUG" --arg nome "$C_NOME" --arg runner "http://127.0.0.1:$C_PORTA_RUNNER" \
@@ -1263,7 +1285,7 @@ registrar_agente() {
         --arg td "$transcripts" --argjson pp "$C_PORTA_PAINEL" \
         --arg psa "$DG_ETC/proxy/$C_SLUG.segredo" --arg rta "$DG_ETC/runner/$C_SLUG.token" \
         --arg hh "$C_HOME" --arg cofre "${C_HOME%/home}/cofre/cofre.env" \
-        --arg inst "$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')" '
+        --arg inst "$instancia" '
         {slug: $slug, nome: $nome, tipo: "agente", runner: $runner, agente_id: $slug,
          chat_id: ("c_" + $slug), avatar: $avatar, cor: $cor, provedor: $prov, modelo: $modelo,
          transcripts_dir: $td, porta_painel: $pp, proxy_segredo_arquivo: $psa,
@@ -1374,6 +1396,9 @@ agente_criar() {
 
     C_CASA="$DG_CASAS/$C_SLUG"
     C_HOME="$C_CASA/home"
+    if [ "$ENSAIO" != 1 ] && { [ -e "$C_CASA/cofre/global.env" ] || [ -e "$C_CASA/runner/biblioteca" ]; } && [ -z "$(agentes_obter "$C_SLUG")" ]; then
+        falha "a casa de $C_SLUG contem recursos de uma instancia anterior sem registro." "preserve a casa em backup e restaure o registro correspondente ou crie o novo agente com outro nome."
+    fi
     # Antes de gravar qualquer coisa: um restricoes.json estragado para aqui, com tudo como estava.
     restricoes_conferir "$C_SLUG"
 
@@ -1451,6 +1476,7 @@ existe_agente() {
 # container se falhar. Chamado dentro de restricoes_com_trava.
 _agente_iniciar_sob_trava() {
     local slug="$1" c="dgclaw-$1" t
+    conferir_instancia_empresa "$slug"
     restricoes_antes_de_ligar "$slug"
     podman_em_escopo "$slug" start "$c" >/dev/null
     if [ "$ENSAIO" != 1 ]; then
@@ -1470,6 +1496,7 @@ _agente_reiniciar_sob_trava() {
     if [ "$ENSAIO" != 1 ] && [ "$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" != running ]; then
         falha "o agente $slug esta parado, nao tem o que reiniciar." "ligue com: dgclaw agente iniciar $slug"
     fi
+    conferir_instancia_empresa "$slug"
     restricoes_antes_de_ligar "$slug"
     # So o runner: e ele que le o cofre.env. O container inteiro nao precisa cair.
     executar podman exec "$c" systemctl restart dgclaw-runner >/dev/null
@@ -2283,6 +2310,17 @@ agente_remover() {
 
     trava_agente_pegar "$slug"
     podman() { command podman "$@" 6>&-; }
+    # O Web segura a mesma trava ao criar um navegador. Encerra só os auxiliares
+    # deste agente antes de retirar a rede, mesmo se o Web tiver sido reiniciado.
+    local auxiliares cid
+    if [ "$ENSAIO" != 1 ]; then
+        auxiliares="$(podman ps --all --quiet --no-trunc --filter "label=io.dgclaw.login=$slug")" || falha "nao consegui listar as sessoes de navegador de $slug." "confira o Podman antes de remover o agente."
+        while IFS= read -r cid; do
+            [ -n "$cid" ] || continue
+            [[ "$cid" =~ ^[a-f0-9]{64}$ ]] || falha "o Podman devolveu um identificador de navegador invalido." "confira o estado dos containers e repita."
+            executar podman rm --force --ignore "$cid" >/dev/null
+        done <<<"$auxiliares"
+    fi
     local destino
     destino="$DG_APOSENTADOS/$slug-$(date +%Y%m%d-%H%M%S)"
     sentinela_desmarcar_parado "$slug"

@@ -6,13 +6,14 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { criarLoginsEmpresa } = require('./login-empresa');
 const H = require('./http');
+const { ErroEmpresa } = require('./biblioteca-skills');
 const { criarRecursosEmpresa } = require('./recursos-empresa');
 
 const rodar = promisify(execFile);
 async function ativar(a, reiniciar) {
   const container = 'dgclaw-' + a.slug;
   const opcoes = { timeout: 60000, maxBuffer: 65536 };
-  if (reiniciar) await rodar('podman', ['exec', container, 'systemctl', 'restart', 'dgclaw-runner'], opcoes);
+  if (reiniciar) await rodar('/usr/local/bin/dgclaw', ['agente', 'reiniciar', a.slug], opcoes);
   await rodar('podman', ['exec', '--user', 'agente', '--env', 'HOME=/home/agente', container,
     '/usr/bin/python3', '-I', '/opt/dgclaw/app/scripts/biblioteca-links.py'], opcoes);
 }
@@ -49,7 +50,7 @@ function criarEmpresaRotas({ config, registro, ativarAgente }) {
       return H.enviaJson(res, 200, await recursos.executar(pedido));
     } catch (e) {
       // Uma falha de disco, Podman ou cifra pode carregar entrada/saída do processo. Nunca serializá-la.
-      return H.erroJson(res, e.status || 500, e.status ? e.message : 'Falha ao acessar os recursos. Confira o disco e as permissões do serviço Web.');
+      return H.erroJson(res, e instanceof ErroEmpresa ? e.status : 500, e instanceof ErroEmpresa ? e.message : 'Falha ao acessar os recursos. Confira o disco e as permissões do serviço Web.');
     }
   }
   return { rota, parar: logins.parar };
