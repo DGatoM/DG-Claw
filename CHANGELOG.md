@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Gravar não trava mais a tela com o Face ID.** Um áudio gravado na conversa podia se perder quando a trava do Face ID vencia
+durante uma gravação longa e, ao destravar, a página recarregava. Agora gravar, ouvir a voz do agente (com o som tocando)
+e esperar a resposta (por até 20 minutos) contam como uso da trava, e destravar não recarrega mais a conversa: ela se
+religa sozinha e, se não conseguir, tenta de novo a cada 5 segundos. A atualização automática da página só recarrega com a
+tela escondida e a conversa livre (sem gravação, texto no campo, anexos nem envio em curso). A atualização já regrava a
+identidade de cada agente, então não há passo manual. Detalhes em `web/docs/CADEADO.md`.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais

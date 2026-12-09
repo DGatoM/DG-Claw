@@ -3,7 +3,9 @@
 
    Entra com uma tag <script> no <head> de toda tela que exige login e não depende de nenhum outro arquivo.
    Quem decide se a sessão está travada é o SERVIDOR (web/lib/cadeado.js); este arquivo só:
-     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto;
+     - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 30 s enquanto a conversa visível
+       está ocupada (gravando, ouvindo a voz do agente ou esperando a resposta: window.DGConversaOcupada());
+     - ao destravar, devolve a conversa sem recarregar a página quando ela expõe window.DGConversaRetoma();
      - pergunta o estado ao voltar para o app, no relógio e a cada minuto;
      - cobre a tela inteira quando o servidor diz que travou (resposta 423 ou "event: travado" no stream);
      - chama o Face ID dentro do toque do botão e manda a assinatura para o servidor;
@@ -20,6 +22,7 @@
   const API = '/api/v1/cadeado';
   const USO_MIN_MS = 20000;           // no máximo 1 aviso de uso a cada 20 s (o menor prazo configurável é 1 min)
   const OPCOES_VALIDADE_MS = 90000;   // o desafio vale 2 min no servidor; renovo antes
+  const BATIDA_MS = 30000;            // conversa visível e ocupada: um aviso de uso a cada 30 s
 
   /* ── partes puras (sem DOM), com teste em web/test/face-id-tela.test.js ───── */
   function b64uParaBuf(s) {
@@ -107,7 +110,26 @@
     return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
   }
 
-  const puro = { mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
+  /* A conversa visível e ocupada (gravando, ouvindo a voz, esperando o agente) conta como uso, mesmo sem toque. */
+  function deveBater(e) { return !!e && e.visivel === 'visible' && !e.aberto && !!e.ocupada; }
+
+  /* Depois de destravar: o que fazer com a página. 'navega' (página /cadeado, que existe só para isso), 'retoma' (a conversa
+     sabe se religar), 'esconde' (só tira a cobertura) ou 'recarrega'. Recarregar joga fora gravação, texto digitado e balões
+     em envio, então só com a tela ESCONDIDA e a página ociosa: com ela à vista a página nunca some sozinha. */
+  function decideRetomada(e) {
+    if (e.modoPagina) return 'navega';
+    if (e.temGancho) return 'retoma';
+    return e.visivel === 'hidden' && !e.ocupada ? 'recarrega' : 'esconde';
+  }
+  /* O gancho de retomada falhou: 'recarrega' só com a tela escondida e a página ociosa (nada a perder); à vista, ou com algo
+     a preservar, não recarrega e 'tenta' ler de novo em alguns segundos. */
+  function decideFalhaRetomada(e) {
+    if (!e) return 'tenta';
+    if (e.visivel === 'visible' || e.ocupada) return 'tenta';
+    return 'recarrega';
+  }
+
+  const puro = { deveBater, decideRetomada, decideFalhaRetomada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
   if (!janela.document) return puro;
 
   /* ── Parte com DOM ──────────────────────────────────────────────────────── */
@@ -124,6 +146,18 @@
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
   const modoPagina = () => !!(document.body && document.body.hasAttribute('data-cadeado-pagina'));
+  function destino() {
+    if (modoPagina()) return destinoSeguro(new URLSearchParams(location.search).get('next'));
+    return location.pathname + location.search;
+  }
+
+  /* Ganchos que a conversa expõe (conversa.js). Uma exceção neles nunca derruba o cadeado: vale "não está ocupada". */
+  function chamaGancho(nome) {
+    try { return typeof janela[nome] === 'function' ? !!janela[nome]() : false; } catch (e) { console.warn('trava: ' + nome + ' falhou:', e.message); return false; }
+  }
+  const conversaOcupada = () => chamaGancho('DGConversaOcupada');
+  // a conversa diz se a página pode ser deixada sem perder nada (sem texto no campo, envio ou cópia de gravação em uso)
+  const conversaPodeSair = () => (typeof janela.DGConversaPodeSair === 'function' ? chamaGancho('DGConversaPodeSair') : true);
   function destino() {
     if (modoPagina()) return destinoSeguro(new URLSearchParams(location.search).get('next'));
     return location.pathname + location.search;
@@ -328,9 +362,26 @@
     });
   }
 
-  function vaiPraFrente() {
-    if (modoPagina()) location.replace(destino());
-    else location.reload();   // tudo novo: stream, conversa e mídia
+  /* Destravou. A conversa se religa sozinha (stream e thread) em vez de recarregar a página: recarregar joga fora a
+     gravação em andamento, o texto digitado e o que ainda está sendo enviado. */
+  function vaiPraFrente(estadoNovo) {
+    const acao = decideRetomada({ modoPagina: modoPagina(), temGancho: typeof janela.DGConversaRetoma === 'function', ocupada: !conversaPodeSair(), visivel: document.visibilityState });
+    if (acao === 'navega') { location.replace(destino()); return; }
+    if (acao === 'recarrega') { location.reload(); return; }
+    if (estadoNovo) aplicaEstado(estadoNovo);   // antes de esconder: o relógio velho cobriria a tela de novo
+    esconde();
+    if (btn) { btn.disabled = false; btn.textContent = textoBotao(); }
+    if (acao === 'esconde') return;
+    retoma();
+  }
+  /* Religa a conversa. Se falhar: escondida e ociosa recarrega; à vista, ou com algo a preservar, NUNCA recarrega e tenta de novo em 5 s. */
+  function retoma() {
+    Promise.resolve().then(function () { return janela.DGConversaRetoma(); }).catch(function (e) {
+      console.warn('trava: a conversa não conseguiu se religar depois de destravar (' + (e && e.message ? e.message : 'sem motivo') + ')');
+      const dec = decideFalhaRetomada({ ocupada: !conversaPodeSair(), visivel: document.visibilityState });
+      if (dec === 'recarrega') location.reload();
+      else if (dec === 'tenta') setTimeout(retoma, 5000);
+    });
   }
 
   function destravar() {
@@ -351,7 +402,8 @@
     }).then(function (r) {
       if (!r.ok) { const e = new Error((r.d && r.d.erro) || ('o servidor respondeu ' + r.status)); e.servidor = true; throw e; }
       btn.textContent = 'Destravado';
-      vaiPraFrente();
+      ocupado = false;   // sem isto a segunda trava da mesma página ignorava o toque no botão
+      vaiPraFrente(r.d && r.d.estado);
     }).catch(function (e) {
       ocupado = false;
       btn.disabled = false; btn.textContent = textoBotao();
@@ -385,6 +437,8 @@
   setInterval(function () { if (document.visibilityState === 'visible' && !aberto) confere(false); }, 60000);
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
+  // Gravar, ouvir a voz do agente e esperar a resposta sem tocar na tela também é uso: sem isto o cadeado travava no meio.
+  setInterval(function () { if (deveBater({ visivel: document.visibilityState, aberto: aberto, ocupada: conversaOcupada() })) avisaUso(); }, BATIDA_MS);
 
   function inicia() {
     if (modoPagina()) mostra();

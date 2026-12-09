@@ -33,13 +33,19 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
 - **A senha é a saída.** Na tela travada, "Entrar com a senha" encerra a sessão e leva ao login; entrar com a senha
   cria uma sessão já destravada. Serve para aparelho sem biometria, Face ID falhando ou passkey apagada.
 - **O tempo conta uso de verdade.** A tela avisa o servidor quando a pessoa toca, digita ou rola, no máximo uma
-  vez a cada 20 segundos. O servidor sempre conta o aviso como uso; só a gravação em disco é limitada a uma por minuto. O que roda em segundo plano (atualizar a conversa, o stream) não conta. O padrão é 15 minutos; a
+  vez a cada 20 segundos. O servidor sempre conta o aviso como uso; só a gravação em disco é limitada a uma por minuto. O que roda em segundo plano (atualizar a conversa, o stream) não conta. A conversa visível e ocupada também conta, sem precisar tocar: gravar um áudio (com o gravador já rodando), ouvir a voz do agente (só com o som tocando de verdade: pausado, não conta) e esperar a resposta dele (por até 20 minutos) avisam o uso a cada 30 segundos (só com a tela à vista e destravada; escondida, nada conta). Antes disso uma gravação longa travava a tela no meio. O padrão é 15 minutos; a
   pessoa escolhe de 1 a 120. A cada uso o servidor grava o instante em que a sessão trava (o uso mais o tempo configurado
   naquele momento). Mudar o tempo depois vale a partir do próximo uso de cada sessão, para mais ou para menos: não destrava
   ninguém que já venceu e não trava de repente quem está em uso. Uma sessão vencida só reabre com o Face ID ou com a senha,
   mesmo que o tempo seja aumentado ou que os ajustes se percam. Com o `passkeys.json` ilegível, toda sessão que já estava no
   estado vale como vencida e só a senha reabre (a sessão nova, criada pela senha, nasce destravada).
 
+- **Destravar não recarrega a conversa.** Depois do Face ID a página continua a mesma: o stream e a conversa são religados
+  sozinhos, e o que estava na tela (um texto digitado, uma gravação, um envio em curso) fica. Se a conversa não conseguir se
+  religar, ela tenta de novo a cada 5 segundos, sem recarregar; só com a tela escondida e a conversa livre ela recarrega.
+  A atualização automática da página (para pegar o JS novo) também só recarrega com a tela ESCONDIDA e a conversa livre
+  (sem gravação, áudio ainda sem texto, texto no campo, anexos nem envio em curso). A página `/cadeado` continua levando de
+  volta ao endereço de origem. A gravação fica só na memória da página: fechar a aba durante a gravação perde o áudio.
 - **Sem rede, a tela também cobre.** Quando o prazo acaba, a própria tela se cobre sem esperar o servidor e só se descobre quando o servidor confirma que a sessão está destravada. Sem conexão, ela avisa que precisa de internet para destravar.
 
 ## O que trava

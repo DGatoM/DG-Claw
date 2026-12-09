@@ -60,6 +60,9 @@ function mostraErroTela(titulo, texto, agentes) {
   if (barra) barra.hidden = true;
 }
 
+/* Regras puras da conversa (gravacao-puro.js): cadeado, ocupação e recarga. */
+const PUROG = window.DGGravacaoPuro || null;
+
 /* O histórico inicial sai junto com a lista de agentes (o slug já está na URL), em vez de esperar
    por ela. carregar(true) consome a promessa; se ela falhou ou o agente não existe, carregar() pede de
    novo pelo caminho normal, que mostra o erro de sempre (e leva ao login num 401). */
@@ -272,6 +275,8 @@ let audioDestravado = false, ctxAudio = null;
 let fonte = null;                   // EventSource do /stream
 let streamAberto = false, jaConectou = false;
 let religaTimer = null, religaEspera = 3000;
+let esperandoDesde = 0;   // quando começou a espera pela resposta (o cadeado só conta uns 20 min dela como uso)
+let audioSemTexto = null;   // o áudio parado que ainda não virou texto (fica em memória para o "Tentar de novo")
 let avisoThread = null;             // último aviso da THREAD posto na faixa amarela
 const ouvintesChegada = [];         // chamados no fim de cada integra()
 let anexos = [];                    // arquivos colados/arrastados/escolhidos esperando o Enter
@@ -2807,7 +2812,30 @@ document.addEventListener('visibilitychange', () => {
    recarrega com tudo isso vazio, e tenta de novo a cada 5 s. */
 let precisaRecarregar = false, recargaTimer = null;
 
+/* ── Ganchos do cadeado (trava.js) ──────────────────────────────────────── */
+/* Gravando, ouvindo a voz do agente (com o som tocando) ou esperando a resposta conta como uso do cadeado, mesmo sem toque. */
+window.DGConversaOcupada = () => {
+  const tocando = PUROG ? PUROG.falandoDeVerdade({ falando: falando, pausado: player.paused, terminou: player.ended }) : (falando && !player.paused && !player.ended);
+  return PUROG ? PUROG.ocupadaAgora({ gravando: gravando, micAbrindo: micAbrindo, falando: tocando, esperando: esperando, esperandoDesde: esperandoDesde, agora: Date.now() })
+    : !!((gravando && !micAbrindo) || tocando);
+};
+/* A página pode ser recarregada sem perder nada? Não, com gravação ativa, áudio ainda sem texto, texto no campo, anexos ou
+   envios em curso: tudo isso só existe na memória desta página. */
+window.DGConversaPodeSair = () => podeRecarregar();
+/* Depois de destravar a página NÃO recarrega (perderia a gravação, o texto digitado e os envios em curso): o stream
+   é religado e a conversa lida de novo. Falhou: o trava.js tenta de novo (à vista) ou recarrega (escondida e ociosa). */
+window.DGConversaRetoma = async () => {
+  religaEspera = 3000;
+  ligaStream();
+  const ok = await carregar(false);
+  if (!ok) throw new Error('não consegui ler a conversa de novo');
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' && precisaRecarregar) tentaRecarregar();
+});
+
 function podeRecarregar() {
+  if (gravando || gravacao || audioSemTexto) return false;   // a gravação (ou o áudio ainda sem texto) se perderia
   // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
   if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
@@ -2817,7 +2845,10 @@ function podeRecarregar() {
 
 function tentaRecarregar() {
   if (!precisaRecarregar) return;
-  if (podeRecarregar()) {
+  // Só com a tela escondida: com ela à vista a pessoa está olhando, e a página não some debaixo do dedo.
+  const escondida = PUROG ? PUROG.decideRecarregar({ visivel: document.visibilityState, ociosa: podeRecarregar() })
+    : document.visibilityState === 'hidden' && podeRecarregar();
+  if (escondida) {
     console.warn('recarregando a página pra pegar o JS novo');
     location.reload();
     return;
@@ -4018,6 +4049,7 @@ async function transcreveAudio(item) {
 async function transcreveEEntrega(item) {
   if (transcrevendo) return;
   transcrevendo = true;
+  audioSemTexto = item;   // em memória até virar texto: o "Tentar de novo" reaproveita este mesmo blob
   mostraErro('');
   setEstado('transcrevendo…');
   micTxt.textContent = 'transcrevendo…';
@@ -4026,6 +4058,7 @@ async function transcreveEEntrega(item) {
   let texto = '';
   try {
     texto = await transcreveAudio(item);
+    audioSemTexto = null;
   } catch (e) {
     erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
                         '. O áudio ficou guardado nesta tela até você sair dela.', item);
@@ -4590,6 +4623,7 @@ function armaEscuta(since) {
 
 async function esperaResposta(since) {
   esperando = true;
+  esperandoDesde = Date.now();
   pararPedido = false;
   btnParar.style.display = '';
   btnParar.textContent = 'parar de esperar';
@@ -4732,6 +4766,13 @@ function tocaPedaco(blob, inicio) {
     player.onended = fim;
     player.onerror = () => {
       mostraAviso('O iPhone não tocou o áudio da resposta. O texto está na tela.');
+      fim(false);
+    };
+    // pausado por fora (o cadeado, uma ligação): a espera acaba e a leitura para, em vez de ficar "falando" para sempre.
+    // O pause que vem junto do fim natural (ended já true) não conta.
+    player.onpause = () => {
+      if (pronto || player.ended) return;
+      mostraAviso('A leitura em voz alta parou porque o som foi pausado. Toque no fone do balão para ouvir de novo.');
       fim(false);
     };
     player.src = url;
