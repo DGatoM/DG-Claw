@@ -2,6 +2,12 @@
 
 O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cofre da empresa, os logins protegidos, a biblioteca de skills e as atribuições. O tutorial fica no cabeçalho. A aba **Cofre** do próprio agente continua guardando suas contas pessoais.
 
+## Endereço de administração
+
+Reserve um nome HTTPS exclusivo para o cofre e as concessões. O endereço que exibe conteúdo dos containers precisa ter outro nome de host. O menu do Admin encaminha a pessoa para o endereço reservado. No primeiro acesso por esse endereço, ela entra novamente com a conta do dono. A sessão fica vinculada à origem em que foi emitida.
+
+No `web.env`, defina `DGCLAW_EMPRESA_ORIGEM=https://cofre.exemplo.org` com a origem da instância. Configure também `DGCLAW_PAINEL_ORIGEM` com o endereço HTTPS do painel principal para voltar à conversa pelo menu. Encaminhe o nome do cofre para o DG Claw Web por um proxy HTTPS que preserve o cabeçalho Host e informe o esquema original. Reinicie o Web após salvar. A origem reservada recusa páginas dos containers e conexões WebSocket. Sem essa configuração, o socket Unix do host continua disponível para a administração local.
+
 ## Conceder acesso
 
 1. Guarde uma chave de serviço no cofre global. Para uma senha de navegador, use **Logins protegidos**.
@@ -21,7 +27,7 @@ Claude descobre os links em `~/.claude/skills` e Codex em `~/.agents/skills`. Um
 
 ## Login de navegador
 
-O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
+O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
 
 ```json
 {
@@ -40,7 +46,7 @@ O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pas
 
 `entrada` e `inicio` têm a mesma origem. `origensRecursos` admite origens HTTPS exatas para recursos auxiliares do provedor, como o quadro da verificação. `verificacao` é o caminho da consulta que devolve 401 quando a sessão expira. `caminhosRecusa` permite listar outros caminhos da mesma origem em que o provedor apresenta o marcador de senha recusada durante a autenticação. Logins federados que exigem navegação principal em várias origens precisam de adaptação específica.
 
-O robô abre um Chromium em um container efêmero e exclusivo do par agente/serviço, com a imagem privativa construída junto ao DG Claw e namespaces de usuário do Podman. A construção oficial produz a imagem local privativa do intermediário. Se ela estiver ausente, use `dgclaw imagem construir` e confira `dgclaw imagem status`. O Podman precisa de faixas subordinadas para o namespace automático. Cada agente pode abrir um navegador por vez. O limite total considera a memória e a CPU do servidor. O agente opera a página autenticada pela própria caixa do DG Claw. A senha entra pelo stdin privado do robô. Senha, perfil de navegador e cookies permanecem fora da casa do agente.
+O robô abre um Chromium em um container efêmero e exclusivo do par agente/serviço, com a imagem privativa construída junto ao DG Claw e namespaces de usuário do Podman. A construção oficial produz a imagem local privativa do intermediário. Se ela estiver ausente, use `dgclaw imagem construir` e confira `dgclaw imagem status`. O Podman precisa de faixas subordinadas para o namespace automático. Cada agente pode abrir um navegador por vez. O limite total considera a memória e a CPU do servidor. O navegador dispõe apenas da rede de loopback. Um socket Unix exclusivo permite conexões HTTPS para as origens exatas do perfil da instalação. A resolução de nomes usa o host. O agente opera a página autenticada pela própria caixa do DG Claw. A senha entra pelo stdin privado do robô. Senha, perfil de navegador e cookies permanecem fora da casa do agente.
 
 O robô vê o retorno ao formulário ou o 401 da consulta configurada e abre uma sessão nova. Na recusa explícita, aguarda a correção da senha. Se o sistema receber o formulário e a confirmação ficar inconclusiva, o robô pausa para evitar bloqueio da conta. O dono confere o perfil e guarda o login novamente para retomar. CAPTCHA e segundo fator abrem **Tela de verificação** em Recursos da empresa. A pessoa toca no desafio ou digita o código. A próxima leitura do agente recebe a página autenticada. O navegador é encerrado depois de 30 minutos sem uso. Ao usar o serviço novamente o agente abre outra sessão automaticamente.
 
@@ -64,7 +70,7 @@ O corpo de POST da empresa tem `acao` e os campos correspondentes. Envie chaves,
 | --- | --- |
 | chave / revogar-chave | `nome` e, para guardar, `valor` |
 | revogar-login | `id`. Exclui a credencial e retira as concessões diretas e por papel |
-| login | `id`, `usuario`, `senha`, `invalida` |
+| login | `id`, `origem` HTTPS aprovada (exigida para ativar o serviço), `usuario`, `senha`, `invalida` |
 | skill | `id`, `base` (versão aberta ou null), `arquivos` (caminho relativo para texto, incluindo SKILL.md), `executaveis` (lista opcional de caminhos do pacote) |
 | restaurar | `id`, `base`, `versao` |
 | papel | `id`, `base` (revisão aberta ou null) e as listas completas `chaves`, `skills`, `logins`, `pessoais` |

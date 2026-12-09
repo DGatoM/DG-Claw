@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const readline = require('node:readline');
+const { abrirRede } = require('./login-rede');
 const { validarId, exigir } = require('./biblioteca-skills');
 
 const ESTADOS = new Set(['abrindo', 'ativa', 'renovando', 'desafio', 'senha-invalida', 'revisar-login', 'indisponivel']);
@@ -40,18 +41,22 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
   const campo = async (comando, formato, nome) => (await podman('podman',
     [...comando, '-f', formato, nome], opcoes)).stdout.trim();
   const [estado, imagem] = await Promise.all([
-    campo(['inspect'], '{{.State.Running}}|{{json .HostConfig.Dns}}|{{.HostConfig.CgroupParent}}', principal),
+    campo(['inspect'], '{{.State.Running}}|{{.HostConfig.CgroupParent}}', principal),
     campo(['image', 'inspect'], '{{.Id}}', 'localhost/dgclaw-login:instalada')
   ]);
-  const [ligado, dnsJson, pai] = estado.split('|');
+  const [ligado, pai] = estado.split('|');
   exigir(ligado === 'true', 'Ligue o agente antes de abrir a sessão.', 409);
   exigir(/^(?:sha256:)?[a-f0-9]{64}$/.test(imagem), 'Reconstrua a imagem privativa de login pelo DG Claw.', 409);
-  const dns = JSON.parse(dnsJson) || [];
-  const { stdout } = await podman('podman', ['create', '--rm', '-i', '--pull=never', '--read-only', '--log-driver=none',
-    '--label', 'io.dgclaw.login=' + slug, '--network', 'dgclaw-' + slug, ...dns.flatMap(ip => ['--dns', ip]),
-    ...(pai && pai !== '<no value>' ? ['--cgroup-parent', pai] : []),
-    '--userns=auto:size=65536', '--http-proxy=false', '--cap-drop=all', '--security-opt=no-new-privileges', '--user', 'agente',
-    '--env', 'HOME=/tmp', '--memory=768m', '--pids-limit=256', '--cpus=1', imagem], opcoes);
+  const rede = await abrirRede(perfil);
+  let stdout;
+  try {
+    ({ stdout } = await podman('podman', ['create', '--rm', '-i', '--pull=never', '--read-only', '--log-driver=none',
+      '--label', 'io.dgclaw.login=' + slug, '--network=none', '--volume', rede.arquivo + ':/run/dgclaw-login-https.sock:ro',
+      ...(pai && pai !== '<no value>' ? ['--cgroup-parent', pai] : []),
+      '--userns=auto:size=65536', '--http-proxy=false', '--cap-drop=all', '--cap-add=SYS_CHROOT',
+      '--security-opt=no-new-privileges', '--user', 'agente', '--env', 'HOME=/tmp', '--memory=768m',
+      '--pids-limit=256', '--cpus=1', imagem], opcoes));
+  } catch (e) { rede.fechar(); throw e; }
   const id = stdout.trim();
   exigir(/^[a-f0-9]{64}$/.test(id), 'O Podman não confirmou o navegador criado.', 503);
   let credencial;
@@ -66,11 +71,13 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
     }
     credencial = conferirCredencial();
   } catch (e) {
+    rede.fechar();
     await podman('podman', ['rm', '--force', '--ignore', id], opcoes).catch(() => {});
     throw e;
   }
   const processo = spawn('podman', ['start', '--attach', '--interactive', id], { stdio: ['pipe', 'pipe', 'ignore'] });
   processo.once('close', () => {
+    rede.fechar();
     // Também libera um container que foi criado mas não chegou a iniciar.
     execFile('podman', ['rm', '-f', id], { timeout: 10000 }, () => {});
   });
@@ -85,6 +92,10 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
   const ultimaAbertura = new Map();
   function parar(s) {
     clearInterval(s.vigia);
+    if (s.enviando) {
+      s.enviando = false;
+      recursos.tentativa(s.id, s.versao, s.dono, 'inconclusiva');
+    }
     if (sessoes.get(s.chave) === s) sessoes.delete(s.chave);
     s.processo.stdin.end();
     s.processo.kill('SIGTERM');
@@ -105,6 +116,10 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     exigir(acesso, 'Este agente não recebeu o login solicitado.', 403);
     exigir(!acesso.revisar, 'O sistema não confirmou o login anterior. Revise o perfil e guarde o login de novo para retomar.', 409);
     exigir(!acesso.invalida, 'Senha inválida. Peça ao responsável para corrigi-la no cofre global.', 409);
+    if (acesso.tentativa && ![...sessoes.values()].some(s => s.dono === acesso.tentativa)) {
+      recursos.recusado(id, acesso.versao, true);
+      exigir(false, 'A tentativa anterior foi interrompida. Confira o login no cofre antes de retomar.', 409);
+    }
     const chave = slug + '/' + id;
     const existente = sessoes.get(chave);
     if (existente && conferir(existente)) return existente;
@@ -116,6 +131,8 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     for (const [nome, inicio] of ultimaAbertura) if (agora - inicio >= 5000) ultimaAbertura.delete(nome);
     exigir(!ultimaAbertura.has(slug), 'Aguarde alguns segundos antes de abrir outro navegador.', 429);
     const perfil = perfilDe(id);
+    exigir(acesso.origem && acesso.origem === new URL(perfil.entrada).origin,
+      'A origem do perfil difere da aprovada no cofre. Confira o destino e cadastre novamente a credencial.', 409);
     ultimaAbertura.set(slug, agora);
     abrindo.add(slug);
     let processo;
@@ -127,7 +144,7 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
         return atual.abrirCredencial();
       }));
     } finally { abrindo.delete(slug); }
-    const s = { chave, slug, id, instancia: acesso.instancia, versao: acesso.versao, processo, pedidos: new Map(),
+    const s = { chave, slug, id, dono: crypto.randomUUID(), enviando: false, instancia: acesso.instancia, versao: acesso.versao, processo, pedidos: new Map(),
       estado: 'abrindo', ultimoUso: Date.now(), numero: 0 };
     sessoes.set(chave, s);
     s.vigia = setInterval(() => {
@@ -142,6 +159,15 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
       try {
         const msg = JSON.parse(linha);
         if (!conferir(s)) return;
+        if (msg.pedirLogin === true) {
+          s.enviando = recursos.tentativa(id, s.versao, s.dono, 'reservar');
+          processo.stdin.write(JSON.stringify({ permitirLogin: s.enviando }) + '\n');
+          return;
+        }
+        if (msg.estado === 'ativa' && s.enviando) {
+          recursos.tentativa(id, s.versao, s.dono, 'concluida');
+          s.enviando = false;
+        }
         if (ESTADOS.has(msg.estado)) {
           if (msg.estado !== s.estado) s.desafio = msg.estado === 'desafio' ? crypto.randomUUID() : null;
           s.estado = msg.estado;

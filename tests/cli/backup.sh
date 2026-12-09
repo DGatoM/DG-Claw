@@ -143,4 +143,36 @@ for f in backup_caminhos_extras backup_aplicar_retencao depois_de_restaurar depo
     afirma "$f existe no lib/backup.sh com o padrao que nao faz nada" grep -q "^$f() { return 0; }" "$REPO/lib/backup.sh"
 done
 
+echo "cofre empresarial em diretório de dados personalizado"
+casa="$LIB/agentes/prova"
+mkdir -p "$RAIZ/srv/empresa-web/empresa" "$casa/runner" "$casa/home" "$casa/cofre"
+jq -n --arg cofre "$casa/cofre/cofre.env" --arg home "$casa/home" \
+    '{versao:1, agentes:[{slug:"prova",tipo:"agente",agente_id:"prova",instancia:"teste",home_host:$home,cofre_arquivo:$cofre,runner:"http://127.0.0.1:4311"}]}' > "$ETC/agentes.json"
+printf 'DGCLAW_WEB_DATA=/srv/empresa-web\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
+printf '%s\n' '{"agentes":{},"chaves":{},"logins":{},"papeis":{},"skills":{},"pendentes":{}}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
+dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
+igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
+ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
+printf '%s\n' '{"obsoleto":true}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
+printf 'RECURSO_TESTE=\n' >"$casa/cofre/global.env"
+dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
+rc=$?
+igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
+nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"
+afirma "mantém a configuração alheia" grep -qx LINHA_DA_PESSOA=preservada "$ETC/web.env"
+
+# Um backup que concedia recursos a uma instância não autoriza a casa nova do mesmo slug.
+jq '.agentes.prova={instancia:"i:teste",skills:["roteiro"]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo.json"
+cp "$TMP/catalogo.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+dgclaw backup --sem-casas >"$TMP/empresa-sem-casa.txt" 2>&1
+ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+jq '.agentes[0].instancia="outra"' "$ETC/agentes.json" > "$TMP/prova-nova.json"
+cp "$TMP/prova-nova.json" "$ETC/agentes.json"
+dgclaw restaurar "$ultimo" >"$TMP/empresa-instancia.txt" 2>&1
+nega "recusa restauração sobre outra instância com o mesmo nome" test "$?" = 0
+afirma "explica que a casa preservada é diferente" grep -q 'casa diferente' "$TMP/empresa-instancia.txt"
+afirma "o registro atual fica intacto" cmp -s "$TMP/prova-nova.json" "$ETC/agentes.json"
+
 fim

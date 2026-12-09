@@ -1,6 +1,7 @@
 """Prova de renovação com Chromium e provedor em memória, sem conta externa."""
 import asyncio
 import importlib.util
+import os
 from pathlib import Path
 import secrets
 import unittest
@@ -20,7 +21,7 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch()
+            browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
             self.addAsyncCleanup(browser.close)
             async def pagina(rota):
                 if rota.request.url.endswith("/fim"):

@@ -44,6 +44,7 @@
   </section>
   <section class="co-sec"><h2>Logins protegidos</h2><p>O robô usa estas credenciais para abrir o sistema. O agente recebe a sessão.</p>
     <p id="loginsEstado"></p><form method="post" id="login"><label>Sistema<input name="id" required placeholder="sistema" pattern="[a-z][a-z0-9-]{0,31}"></label>
+    <label>Origem HTTPS do serviço<input name="origem" type="url" placeholder="https://sistema.example"></label>
     <label>Usuário<input data-sensivel disabled name="usuario" required autocomplete="off"></label><label>Senha<input type="password" data-sensivel disabled name="senha" required autocomplete="new-password"></label>
     <label class="opcao"><input type="checkbox" name="invalida"> Senha já recusada pelo serviço. Aguardar correção.</label>
     <button class="co-btn co-pri">Guardar login</button></form>

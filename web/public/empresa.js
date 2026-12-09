@@ -112,7 +112,7 @@
   formulario('chave', f => { campo('chave', 'valor').value = ''; return { acao: 'chave', nome: f.get('nome'), valor: f.get('valor') }; });
   formulario('revogar', f => window.confirm('Revogar esta chave para todos os agentes que a recebem?') && { acao: 'revogar-chave', nome: f.get('nome') });
   formulario('revogarLogin', f => window.confirm('Excluir a credencial e retirar este login de todos os agentes?') && { acao: 'revogar-login', id: f.get('id') });
-  formulario('login', f => { campo('login', 'senha').value = ''; return { acao: 'login', id: f.get('id'), usuario: f.get('usuario'), senha: f.get('senha'), invalida: f.has('invalida') }; });
+  formulario('login', f => { campo('login', 'senha').value = ''; return { acao: 'login', id: f.get('id'), origem: f.get('origem'), usuario: f.get('usuario'), senha: f.get('senha'), invalida: f.has('invalida') }; });
   formulario('skill', async f => {
     if (carregandoSkill) return;
     const turno = leitura;

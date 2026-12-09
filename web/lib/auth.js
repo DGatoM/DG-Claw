@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseCookies, ipDoPedido, esquemaDoPedido } = require('./http');
 
+const { limiteEmpresa } = require('./origem-empresa');
 const NOME_COOKIE = 'dgclaw_sessao';
 const MAX_N = 2 ** 20;
 const TENTATIVAS_MAX = 5;
@@ -294,6 +295,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
         abreVagaParaODono();
       }
       const reg = { usuario: nomeUsuario || usuario, criada, expira: expiraFinal, marca: marcaAtual() };
+      const limite = limiteEmpresa(req, config);
+      if (limite.seguro) reg.origemEmpresa = limite.origem;
       if (colaborador) Object.assign(reg, { papel: 'colaborador', colaborador_id: colaborador.id, agente: colaborador.agente, senha_versao: colaborador.senha_versao });
       if (antesDeCriar) {
         try { Object.assign(reg, antesDeCriar({ req, colaborador }) || {}); } catch (e) { log('erro', `O gancho de sessão nova (cadeado) falhou antes de gravar: ${e.message}. A sessão nasce sem a marca do Face ID.`); }
@@ -317,6 +320,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
       if (!s) return null;
       if (!marcaConfere(s)) { sessoes.delete(sha256hex(token)); salva(); return null; }
       if (s.expira <= relogio()) { sessoes.delete(sha256hex(token)); salva(); return null; }
+      const limite = limiteEmpresa(req, config);
+      if ((s.origemEmpresa || null) !== (limite.seguro ? limite.origem : null)) return null;
       if (s.papel === 'colaborador') return sessaoDeColaborador(token, s);
       return { usuario: s.usuario, expira: s.expira, papel: 'dono', agente: null };
     },

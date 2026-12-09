@@ -44,6 +44,17 @@ _env_de() {
     sed -n "s/^$2=//p;T;q" "$1"
 }
 
+# Mesmo diretório de dados em que o Web lê o catálogo. O caminho absoluto do
+# arquivo de ambiente é relativo à raiz de instalação durante os testes.
+_empresa_dados() {
+    local dir="$1"
+    dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir%\'}"; dir="${dir#\'}"
+    dir="${dir:-/var/lib/dgclaw/web}"
+    [[ "$dir" == /* && "$dir" != *$'\n'* && "$dir" != */../* && "$dir" != */.. ]] || return 1
+    if [ -n "$R" ] && [[ "$dir" != "$R/"* ]]; then dir="$R$dir"; fi
+    printf '%s' "${dir%/}"
+}
+
 # _rel <caminho absoluto>: o caminho sem o prefixo da raiz falsa e sem a barra inicial.
 _rel() { local p="${1#"$R"}"; printf '%s' "${p#/}"; }
 
@@ -111,6 +122,13 @@ atualizar_backup() {
     # dados.tar.gz: /var/lib/dgclaw (casas dos agentes, cofres, web). O pesado.
     if [ -d "$DG_LIB" ]; then
         caminhos=("$(_rel "$DG_LIB")")
+        local dados_empresa parte
+        dados_empresa="$(_empresa_dados "$(_env_de "$DG_ETC/web.env" DGCLAW_WEB_DATA)")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
+        if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
+            for parte in empresa empresa.chave; do
+                if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
+            done
+        fi
         if [ "$sem_homes" = 1 ]; then
             _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
         else
@@ -368,31 +386,39 @@ restaurar_main() {
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
     atualizar_backup "$antes" antes-de-restaurar 0
 
+    local empresa=0 web_ligado=0 dados_atuais dados_destino dir candidato
+    dados_atuais="$(_empresa_dados "$(_env_de "$DG_ETC/web.env" DGCLAW_WEB_DATA)")"
+    dados_destino="$(_empresa_dados "$(tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null | sed -n 's/^DGCLAW_WEB_DATA=//p;T;q')")"
+    if [ -f "$b/dados.tar.gz" ] && { [ -d "$dados_atuais/empresa" ] || [ -d "$dados_destino/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/empresa/" 'index($0,pasta)==1 {achou=1} END {exit !achou}'; }; then
+        empresa=1
+        if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
+            python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_destino")" ||
+                falha "o backup concede recursos a uma casa diferente da que seria preservada." "use um backup com as casas originais ou restaure em ambiente isolado. Os arquivos atuais estao preservados."
+        fi
+    fi
+
     passo "Parando os agentes que estao ligados"
     for slug in $ligados; do agente_acao parar "$slug"; done
     if [ -z "$ligados" ]; then info "nenhum agente estava ligado"; fi
 
     passo "Restaurando configuracao, Admin e dados do backup"
-    # Antes de extrair (agentes ja parados): se a restauracao parar no meio, nenhum agente fica com a conta dedicada
-    # do YouTube ligada sobre um perfil da Tela que voltou do backup. Depois de extrair, a mesma limpeza tira o que veio nele.
-    # O tar extrai por cima. Um backup anterior ao cofre empresarial não
-    # contém o catálogo que hoje autoriza chaves, logins e skills.
-    local empresa=0 web_ligado=0 fonte
-    if [ -f "$b/dados.tar.gz" ] && { [ -d "$DG_LIB/web/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk '/(^|\/)web\/empresa(\/|$)/ { achou=1 } END {exit !achou}'; }; then
-        empresa=1
+    if [ "$empresa" = 1 ]; then
         if systemctl is-active --quiet dgclaw-web.service; then
             web_ligado=1
             executar systemctl stop dgclaw-web.service
         fi
-        if [ -d "$DG_LIB/web/empresa" ]; then
-            fonte="$antes/empresa-antes-da-extracao"
-            [ ! -e "$fonte" ] || falha "a copia protegida do catalogo ja existe." "confira o backup antes de repetir."
-            mv -- "$DG_LIB/web/empresa" "$fonte"
-        fi
+        local indice=0
+        for dir in "$dados_atuais" "$dados_destino"; do
+            [ -d "$dir/empresa" ] || continue
+            indice=$((indice + 1))
+            candidato="$antes/empresa-antes-da-extracao-$indice"
+            [ ! -e "$candidato" ] || falha "a copia protegida do catalogo ja existe." "confira o backup antes de repetir."
+            mv -- "$dir/empresa" "$candidato"
+        done
     fi
     _restaurar_extrair_tudo "$b" "$antes"
     if [ "$empresa" = 1 ]; then
-        node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$DG_LIB/web" \
+        node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_destino" \
             || falha "os recursos da empresa nao puderam ser reconstruidos." "o backup anterior esta em $antes; confira o catalogo e as casas antes de religar."
         if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
     fi

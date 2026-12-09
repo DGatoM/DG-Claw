@@ -21,7 +21,8 @@ def emitir(objeto):
 
 
 class Sessao:
-    def __init__(self, navegador, perfil, credencial):
+    def __init__(self, navegador, perfil, credencial, autorizar=None):
+        self.autorizar = autorizar
         self.navegador = navegador
         self.perfil = perfil
         self.usuario, self.senha = credencial
@@ -48,6 +49,9 @@ class Sessao:
         pedido = rota.request
         destino = origem(pedido.url)
         principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
+        if (destino != self.origem and pedido.resource_type in ("script", "worker", "sharedworker")
+                and origem(pedido.frame.url) != destino):
+            return await rota.abort()
         if (destino not in self.redes or (principal and destino != self.origem)
                 or (destino != self.origem and pedido.method not in ("GET", "HEAD"))):
             return await rota.abort()
@@ -95,6 +99,8 @@ class Sessao:
         await self.pagina.goto(self.perfil["entrada"], wait_until="domcontentloaded")
         if origem(self.pagina.url) != self.origem:
             raise ValueError("origem")
+        if self.autorizar:
+            await self.autorizar()
         await self.pagina.locator(self.perfil["usuario"]).fill(self.usuario)
         await self.pagina.locator(self.perfil["senha"]).fill(self.senha)
         self.envio_inconclusivo = True
@@ -180,10 +186,10 @@ class Sessao:
                     return {"estado": "desafio", "imagem": base64.b64encode(foto).decode("ascii")}
             else:
                 if acao == "ler":
-                    conteudo = (await pagina.locator("body").inner_text())[:24000]
+                    conteudo = await pagina.locator("body").inner_text()
                     if self.senha in conteudo:
                         return {"erro": "Conteúdo protegido"}
-                    return {"estado": "ativa", "conteudo": conteudo}
+                    return {"estado": "ativa", "conteudo": conteudo[:24000]}
                 if acao == "clicar":
                     await pagina.get_by_role("button", name=p["nome"], exact=True).click(timeout=2500)
                 elif acao == "abrir-link":
@@ -193,25 +199,69 @@ class Sessao:
             return {"estado": self.estado}
 
 
+async def ponte_https(leitor, escritor):
+    remoto = None
+    tarefas = set()
+    async def copiar(entrada, saida):
+        while bloco := await entrada.read(65536):
+            saida.write(bloco)
+            await saida.drain()
+    try:
+        leitor_remoto, remoto = await asyncio.open_unix_connection("/run/dgclaw-login-https.sock")
+        tarefas = {asyncio.create_task(copiar(leitor, remoto)), asyncio.create_task(copiar(leitor_remoto, escritor))}
+        await asyncio.wait(tarefas, return_when=asyncio.FIRST_COMPLETED)
+    except (ConnectionError, OSError):
+        pass
+    finally:
+        for t in tarefas:
+            t.cancel()
+        await asyncio.gather(*tarefas, return_exceptions=True)
+        escritor.close()
+        if remoto:
+            remoto.close()
+
+
 async def servir():
     # A primeira linha vem exclusivamente do Web no host. Nenhum segredo em argv,
     # diretório persistente, variável de ambiente ou canal entregue ao agente.
     entrada = asyncio.StreamReader(limit=100000)
     await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(entrada), sys.stdin)
     inicio = json.loads(await entrada.readline())
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
-        s = Sessao(browser, inicio["perfil"], inicio["credencial"])
+    ponte = await asyncio.start_server(ponte_https, "127.0.0.1", 0)
+    porta = ponte.sockets[0].getsockname()[1]
+    async with ponte, async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True, chromium_sandbox=True,
+            proxy={"server": f"http://127.0.0.1:{porta}"},
+            args=["--disable-dev-shm-usage", "--disable-quic", "--proxy-bypass-list=<-loopback>"])
+        permissoes = asyncio.Queue(maxsize=1)
+        async def autorizar_envio():
+            while True:
+                emitir({"pedirLogin": True})
+                if await asyncio.wait_for(permissoes.get(), 30):
+                    return
+                await asyncio.sleep(2)
+        s = Sessao(browser, inicio["perfil"], inicio["credencial"], autorizar_envio)
         vigia = asyncio.create_task(s.acompanhar())
+        async def responder(p):
+            try:
+                resultado = await s.agir(p)
+            except (BrowserError, ValueError):
+                resultado = {"erro": "A página mudou. Releia a sessão e confira o controle solicitado."}
+            emitir({"resposta": p["numero"], **resultado})
+        operacoes = set()
         try:
             while linha := await entrada.readline():
                 p = json.loads(linha)
-                try:
-                    resultado = await s.agir(p)
-                except (BrowserError, ValueError):
-                    resultado = {"erro": "A página mudou. Releia a sessão e confira o controle solicitado."}
-                emitir({"resposta": p["numero"], **resultado})
+                if "permitirLogin" in p:
+                    permissoes.put_nowait(p["permitirLogin"] is True)
+                else:
+                    tarefa = asyncio.create_task(responder(p))
+                    operacoes.add(tarefa)
+                    tarefa.add_done_callback(operacoes.discard)
         finally:
+            for tarefa in operacoes:
+                tarefa.cancel()
+            await asyncio.gather(*operacoes, return_exceptions=True)
             vigia.cancel()
             await asyncio.gather(vigia, return_exceptions=True)
             await browser.close()

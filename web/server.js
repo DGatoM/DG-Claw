@@ -25,6 +25,7 @@ const { instanciaDe } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
+const { apiEmpresa, limiteEmpresa, permitirNaEmpresa } = require('./lib/origem-empresa');
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
@@ -607,7 +608,10 @@ function criarServidor(opcoes) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     const m = req.method;
-    if (p === '/api/v1/sessao-empresa' || p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/')) return empresa.rota(req, res, url, sessao);
+    if (apiEmpresa(p) && !limiteEmpresa(req, config).seguro) {
+      return H.erroJson(res, 403, 'A administração do cofre exige o endereço exclusivo da empresa. Abra Recursos da empresa pelo menu do Admin.');
+    }
+    if (p === '/api/v1/sessao-empresa' || apiEmpresa(p)) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
 
     if (p.startsWith('/api/v1/tarefas') && await mesa.rota(req, res, url, sessao)) return undefined;
@@ -1447,6 +1451,27 @@ function criarServidor(opcoes) {
     const p = url.pathname;
     const m = req.method;
 
+    const limite = limiteEmpresa(req, config);
+    if (limite.reservado) {
+      if (!limite.seguro || (ehMutacao(req) && req.headers.origin !== limite.origem)) {
+        return H.erroJson(res, 403, 'Abra o cofre pelo endereço HTTPS exclusivo.');
+      }
+      if (p === '/' && m === 'GET') {
+        res.writeHead(302, { Location: '/empresa', 'Cache-Control': 'no-store' }); return res.end();
+      }
+      if (!permitirNaEmpresa(p, m)) {
+        if (limite.painel && m === 'GET' && req.headers['sec-fetch-dest'] === 'document'
+            && /^\/(?:a|p)\/[a-z0-9][a-z0-9-]{0,30}(?:\/|$)/.test(p)) {
+          res.writeHead(302, { Location: limite.painel + p + url.search, 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+        return H.erroJson(res, 404, 'Esta rota pertence ao painel principal.');
+      }
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; worker-src 'none'; base-uri 'none'; object-src 'none'");
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    }
+
     if (p === '/api/saude' && (m === 'GET' || m === 'HEAD')) {
       const est = registro.estado();
       return H.enviaJson(res, 200, { ok: true, agentes: est.ok ? est.agentes.length : null, registro_ok: est.ok, login_trancado: auth.trancado });
@@ -1667,11 +1692,18 @@ function criarServidor(opcoes) {
       return undefined;
     }
 
+    if (p === '/empresa.html') return H.paginaErro(res, 404, 'Endereço indisponível', 'Abra Recursos da empresa pelo menu do Admin.');
     if (p === '/empresa' && (m === 'GET' || m === 'HEAD')) {
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       if (!sessao) return semSessaoPagina(req, res, url);
       if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
+      if (!limite.seguro) {
+        if (!limite.origem) return H.paginaErro(res, 503, 'O cofre precisa de endereço próprio',
+          'Configure DGCLAW_EMPRESA_ORIGEM no Web e encaminhe esse endereço HTTPS para o DG Claw. O catálogo também está disponível no socket privado do host.');
+        res.writeHead(302, { Location: limite.origem + '/empresa?agente=admin', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
       if (!servirArquivo(req, res, path.join(config.publicDir, 'empresa.html'), 'no-store')) {
         H.paginaErro(res, 500, 'Tela indisponível', 'Confira a instalação do DG Claw Web.');
       }
@@ -1791,6 +1823,7 @@ function criarServidor(opcoes) {
     if (m === 'GET' || m === 'HEAD') {
       const arq = arquivoPublico(p);
       if (arq) {
+        if (path.basename(arq) === 'empresa.html') return H.paginaErro(res, 404, 'Endereço indisponível', 'Abra o cofre pelo menu do Admin.');
         const ehHtml = arq.endsWith('.html');
         const livre = ['login.html', 'primeiro-acesso.html'].includes(path.basename(arq));
         if (ehHtml && !livre && !sessao) return semSessaoPagina(req, res, url);
@@ -1812,6 +1845,7 @@ function criarServidor(opcoes) {
   servidor.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url, 'http://local');
+      if (limiteEmpresa(req, config).reservado) { socket.destroy(); return; }
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
       const sessao = auth.sessaoDoPedido(req);
       const nega = (status, motivo) => { socket.write(`HTTP/1.1 ${status} Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${motivo}`); socket.destroy(); };

@@ -54,6 +54,14 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     return JSON.stringify([v, v.chaves.map(n => e.chaves[n]?.versao), v.skills.map(n => e.skills[n]?.atual),
       v.logins.map(n => e.logins[n]?.versao)]);
   }
+  function revisaoEfetiva(e, a) {
+    return crypto.createHash('sha256').update(JSON.stringify([instanciaDe(a), assinatura(e, a)])).digest('hex');
+  }
+  function exigirRevisao(e, a) {
+    const casa = path.dirname(path.dirname(a.cofre_arquivo));
+    gravaArquivoSeguro(path.join(casa, 'runner/empresa-esperada'), revisaoEfetiva(e, a),
+      { raiz: casa, modo: 0o640, gid: fs.lstatSync(path.join(casa, 'home')).gid });
+  }
   function painel() {
     const e = ler();
     return { chaves: Object.keys(e.chaves), skills: Object.entries(e.skills).map(([id, s]) => ({ id, ...s })),
@@ -126,7 +134,16 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       const id = validarId(p.id);
       exigir(typeof p.usuario === 'string' && p.usuario.length > 0 && p.usuario.length <= 512
         && typeof p.senha === 'string' && p.senha.length > 0 && p.senha.length <= 4096, 'Informe o usuário e a senha do serviço.');
-      e.logins[id] = { ...cifrar(id, JSON.stringify([p.usuario, p.senha])), invalida: p.invalida === true };
+      let origem = null;
+      if (p.origem) {
+        let url;
+        try { url = new URL(p.origem); } catch { /* erro de validação abaixo */ }
+        exigir(url?.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash,
+          'Informe apenas a origem HTTPS do serviço, sem caminho ou credencial.');
+        origem = url.origin;
+      }
+      exigir(origem || p.invalida === true, 'Confirme a origem HTTPS antes de ativar o login.');
+      e.logins[id] = { origem, ...cifrar(id, JSON.stringify([p.usuario, p.senha])), invalida: p.invalida === true };
       break;
     }
     case 'skill': {
@@ -171,10 +188,10 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const st = fs.lstatSync(pasta);
     gravaArquivoSeguro(path.join(pasta, 'global.env'), linhas.join(''), { raiz: casa, modo: 0o600, uid: st.uid, gid: st.gid });
     biblioteca.distribuir(casa, skills.map(id => [id, revisao(e, id)]), fs.lstatSync(path.join(casa, 'home')).gid);
-    inventariar(e, a);
+    inventariar(e, a, revisaoEfetiva(e, a));
   }
 
-  function inventariar(e, a) {
+  function inventariar(e, a, revisaoAplicada) {
     const casa = path.dirname(path.dirname(a.cofre_arquivo));
     const v = efetivo(e, a);
     const chaves = v.chaves.filter(n => Object.hasOwn(e.chaves, n));
@@ -183,7 +200,11 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const logins = v.logins.map(id => ({ id, estado: !e.logins[id] ? 'falta cadastrar'
       : e.logins[id].revisar ? 'revisar o retorno do sistema antes de tentar de novo'
       : e.logins[id].invalida ? 'senha inválida, peça a correção ao responsável' : 'cadastrado' }));
-    gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ instancia: instanciaDe(a), globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
+    if (!revisaoAplicada) {
+      try { revisaoAplicada = JSON.parse(fs.readFileSync(path.join(casa, 'runner/integrado.json'), 'utf8')).revisaoAplicada; }
+      catch { /* nunca confirmar a distribuição numa atualização apenas de estado de login */ }
+    }
+    gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ revisaoAplicada, instancia: instanciaDe(a), globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
       { raiz: casa, modo: 0o640, gid: fs.lstatSync(path.join(casa, 'home')).gid });
   }
 
@@ -211,17 +232,31 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       for (const a of lista) {
         const casa = path.dirname(path.dirname(a.cofre_arquivo));
         const marca = path.join(casa, 'runner/integrado.json');
-        if (!fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
+        if (!fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'runner/empresa-esperada')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
           && !fs.existsSync(path.join(casa, 'runner/biblioteca'))) continue;
-        let instalada;
-        try { instalada = JSON.parse(fs.readFileSync(marca, 'utf8')).instancia; } catch { /* reconciliar */ }
-        if (instalada !== instanciaDe(a)) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
+        let instalada, esperada;
+        try {
+          instalada = JSON.parse(fs.readFileSync(marca, 'utf8'));
+          esperada = fs.readFileSync(path.join(casa, 'runner/empresa-esperada'), 'utf8');
+        } catch { /* reconciliar */ }
+        if (instalada?.instancia !== instanciaDe(a) || instalada.revisaoAplicada !== revisaoEfetiva(e, a)
+          || esperada !== instalada.revisaoAplicada) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
       }
       alterar(e, p, lista);
       lista.forEach((a, i) => {
         if (antes[i] !== assinatura(e, a)) e.pendentes[a.slug] = { instancia: instanciaDe(a),
           reiniciar: ambientes[i] !== ambiente(e, a) || !!e.pendentes[a.slug]?.reiniciar };
       });
+      // Antes do novo catálogo, a unidade já deve recusar a partida com a
+      // distribuição anterior, inclusive numa queda durante a aplicação.
+      for (const a of lista) {
+        if (e.pendentes[a.slug]?.instancia !== instanciaDe(a)) continue;
+        const fd = travarAgente(a.slug);
+        try {
+          exigir(instanciaDe(registro.obter(a.slug)) === instanciaDe(a), 'A instância mudou. Atualize a lista.', 409);
+          exigirRevisao(e, a);
+        } finally { fs.closeSync(fd); }
+      }
       salvar(e);
       const falhas = [];
       for (const a of lista) {
@@ -251,12 +286,28 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const e = ler();
     if (!Object.hasOwn(e.logins, id) || !efetivo(e, a).logins.includes(id)) return null;
     const item = e.logins[id];
-    return { instancia: instanciaDe(a), versao: item.versao, invalida: item.invalida, revisar: !!item.revisar,
+    return { instancia: instanciaDe(a), versao: item.versao, tentativa: item.tentativa, origem: item.origem || null, invalida: item.invalida, revisar: !!item.revisar,
       abrirCredencial: () => JSON.parse(decifrar(id, item)) };
+  }
+  function tentativa(id, versao, dono, acao) {
+    const e = ler();
+    const l = e.logins[id];
+    if (!l || l.versao !== versao) return false;
+    if (acao === 'reservar') {
+      if (l.invalida || l.revisar || l.tentativa) return false;
+      l.tentativa = dono;
+    } else {
+      if (l.tentativa !== dono) return false;
+      delete l.tentativa;
+      if (acao === 'inconclusiva' && !l.invalida) l.revisar = true;
+    }
+    salvar(e);
+    return true;
   }
   function recusado(id, versao, revisar = false) {
     const e = ler();
     if (e.logins[id]?.versao === versao) {
+      delete e.logins[id].tentativa;
       e.logins[id].invalida = !revisar;
       e.logins[id].revisar = revisar;
       salvar(e);
@@ -279,6 +330,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       const fd = travarAgente(a.slug);
       try {
         exigir(instanciaDe(registro.obter(a.slug)) === instanciaDe(a), 'A instância mudou durante a restauração.', 409);
+        exigirRevisao(e, a);
         materializar(e, a);
       } finally { fs.closeSync(fd); }
     }
@@ -287,6 +339,6 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const fd = travarAgente(slug);
     try { return await operacao(); } finally { fs.closeSync(fd); }
   }
-  return { painel, conteudo, executar, acesso, recusado, comAgente, restaurarProjecoes };
+  return { painel, conteudo, executar, acesso, recusado, comAgente, restaurarProjecoes, tentativa };
 }
 module.exports = { criarRecursosEmpresa };
