@@ -1,0 +1,81 @@
+# Recursos da empresa
+
+O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cofre da empresa, os logins protegidos, a biblioteca de skills e as atribuições. O tutorial fica no cabeçalho. A aba **Cofre** do próprio agente continua guardando suas contas pessoais.
+
+## Conceder acesso
+
+1. Guarde uma chave de serviço no cofre global. Para uma senha de navegador, use **Logins protegidos**.
+2. Para publicar uma skill, informe o identificador e o roteiro. A pasta opcional inclui scripts, referências e outros arquivos de texto. Uma edição parte da versão aberta. A restauração aponta novamente para a versão escolhida.
+3. Se várias pessoas precisam dos mesmos recursos, crie um papel em **Atribuições** e marque nele os recursos. Selecione o agente, marque o papel e as concessões adicionais e salve. Remover uma marca retira o acesso quando nenhum outro papel ou concessão ainda o fornece.
+4. Cadastre os nomes das chaves pessoais esperadas para o trabalho. O agente consulta seu inventário com `dgclaw-integrado`. Ele informa as globais, as pessoais, as skills, os logins e o que falta. A presença de uma chave indica cadastro. A confirmação de que ela funciona vem do uso do serviço.
+
+As chaves globais e pessoais chegam ao ambiente do runner pelo systemd. Se o nome coincidir, **a pessoal prevalece**. O arquivo de ambiente pessoal é preservado. A chave global mestra usa a cifra do cofre do DG Claw no host. O arquivo de ambiente destinado ao agente autorizado recebe o mesmo modo 0600 do cofre pessoal. Um agente que recebeu um token consegue usá-lo e copiá-lo. Ao retirar acesso, revogue no provedor qualquer token que precise deixar de funcionar fora do DG Claw.
+
+As concessões acompanham a instância do agente. Recriar o container preservando a casa mantém o vínculo. Criar uma pessoa nova com o mesmo identificador exige uma concessão nova. Alterar o ambiente reinicia o runner. Se uma aplicação falhar, a tela identifica os agentes pendentes e permite repetir. Uma pendência de retirada exige atenção porque o processo anterior ainda pode ter a chave.
+
+## Como as skills chegam aos dois motores
+
+Cada versão tem uma árvore imutável de arquivos no host. O Web publica apenas os arquivos concedidos na pasta `runner/biblioteca` de cada agente usando hard links. O conteúdo de cada arquivo existe em um único inode. A montagem `/etc/dgclaw-runner:ro` já faz parte dos containers. A troca atômica da árvore remove a versão anterior da visão do agente e as leituras seguintes recebem a versão nova. Um trabalho que já carregou o texto continua com o texto que leu.
+
+Claude descobre os links em `~/.claude/skills` e Codex em `~/.agents/skills`. Um roteiro pessoal com o mesmo identificador precisa ser renomeado por seu dono para liberar o nome. A publicação pressupõe o layout padrão, com o diretório de dados do Web e as casas no mesmo sistema de arquivos. Um bind a cada concessão exigiria recriar o container e poderia interromper trabalho ou perder pacotes instalados fora da casa.
+
+## Login de navegador
+
+O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
+
+```json
+{
+  "entrada": "https://sistema.example/entrar",
+  "inicio": "https://sistema.example/inicio",
+  "usuario": "#usuario",
+  "senha": "input[type=password]",
+  "enviar": "button[type=submit]",
+  "recusado": "[data-login=recusado]",
+  "desafio": "[data-login=segundo-fator], [data-login=captcha]",
+  "autenticado": "[data-conta=conectada]",
+  "verificacao": "/api/minha-conta",
+  "origensRecursos": []
+}
+```
+
+`entrada` e `inicio` têm a mesma origem. `origensRecursos` admite origens HTTPS exatas para recursos auxiliares do provedor, como o quadro da verificação. `verificacao` é o caminho da consulta que devolve 401 quando a sessão expira. Logins federados que exigem navegação principal em várias origens precisam de adaptação específica.
+
+O robô abre um Chromium em um container efêmero e exclusivo do par agente/serviço, com a imagem local com navegador. O agente opera a página autenticada pela própria caixa do DG Claw. A senha entra pelo stdin privado do robô. Senha, perfil de navegador e cookies permanecem fora da casa do agente.
+
+O robô vê o retorno ao formulário ou o 401 da consulta configurada e abre uma sessão nova. Na recusa explícita de senha, pausa até o dono corrigi-la. CAPTCHA e segundo fator abrem **Tela de verificação** em Recursos da empresa. A pessoa toca no desafio ou digita o código. A próxima leitura do agente recebe a página autenticada. O navegador é encerrado depois de 30 minutos sem uso. Ao usar o serviço novamente o agente abre outra sessão automaticamente.
+
+## API
+
+O cookie do dono autoriza a administração. O Admin do servidor também pode consultar e alterar o catálogo pelo socket Unix privado `/var/lib/dgclaw/web/admin.sock` nas rotas `/api/v1/empresa` e `/api/v1/empresa/skill`. Em uma importação, um programa local lê as credenciais na origem e envia o JSON pelo socket. Assim o valor fica fora da conversa e da linha de comando. As mutações no navegador exigem a origem do painel. As respostas de administração do cofre contêm apenas os nomes e estados.
+
+| Método e rota | Operação |
+| --- | --- |
+| GET /api/v1/empresa | Nomes, histórico das skills, papéis, agentes, permissões e pendências |
+| GET /api/v1/empresa/skill?id=ID&versao=UUID | Arquivos de texto de uma versão. Sem `versao`, lê a atual |
+| POST /api/v1/empresa | Uma das ações abaixo |
+| GET /api/v1/empresa/desafios | Desafios ativos que precisam do dono |
+| POST /api/v1/empresa/tela | `slug`, `id` e ação humana `ver`, `clicar` (x, y), `digitar` (texto) ou `enter` |
+| GET /api/v1/empresa/docs.md | Este contrato |
+| POST /api/v1/sessao-empresa | Pela caixa do agente. Requer concessão do login `id`. Ações `estado`, `ler`, `clicar` (nome do botão), `abrir-link` (nome), `preencher` (nome e texto), `fechar` |
+
+O corpo de POST da empresa tem `acao` e os campos correspondentes. Envie chaves, usuários e senhas por HTTPS no corpo do pedido. Exclua-os de logs e históricos.
+
+| Ação | Campos |
+| --- | --- |
+| chave / revogar-chave | `nome` e, para guardar, `valor` |
+| login | `id`, `usuario`, `senha`, `invalida` |
+| skill | `id`, `base` (versão aberta ou null), `arquivos` (caminho relativo para texto, incluindo SKILL.md) |
+| restaurar | `id`, `base`, `versao` |
+| papel | `id` e as listas completas `chaves`, `skills`, `logins`, `pessoais` |
+| agente | `slug`, `instancia` vinda da consulta, `papeis` e as quatro listas completas |
+| aplicar | Repete as aplicações pendentes |
+
+Exemplo para o agente consultar a sessão autorizada de um sistema chamado agenda:
+
+```sh
+dgclaw-api POST /api/v1/sessao-empresa '{"id":"agenda","acao":"estado"}'
+```
+
+## Cópia de segurança
+
+O backup de dados inclui o catálogo, as versões e a mestra do motor AES local. Quando o cofre usar `systemd-creds`, a recuperação em outra VPS também exige a chave do host em `/var/lib/systemd/credential.secret`. Guarde uma cópia protegida e separada antes de trocar de servidor.

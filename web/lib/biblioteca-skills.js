@@ -1,0 +1,96 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+function exigir(condicao, mensagem, status = 400) {
+  if (!condicao) throw Object.assign(new Error(mensagem), { status });
+}
+
+function validarId(id) {
+  exigir(typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id)
+    && !Object.hasOwn(Object.prototype, id), 'Use um identificador de até 32 caracteres com letras minúsculas, números e hífen.');
+  return id;
+}
+
+function validarArquivos(arquivos) {
+  exigir(arquivos && typeof arquivos === 'object' && !Array.isArray(arquivos)
+    && Object.hasOwn(arquivos, 'SKILL.md'), 'Inclua o roteiro SKILL.md no pacote.');
+  const itens = Object.entries(arquivos);
+  exigir(itens.length <= 128, 'Cada skill pode ter até 128 arquivos.');
+  let bytes = 0;
+  for (const [nome, conteudo] of itens) {
+    exigir(nome.length <= 180 && nome.split('/').every(p => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(p))
+      && typeof conteudo === 'string' && !conteudo.includes('\0'), 'Use arquivos de texto e caminhos relativos sem atalhos.');
+    bytes += Buffer.byteLength(conteudo);
+  }
+  exigir(bytes <= 1024 * 1024, 'A skill excede 1 MiB. Reduza o tamanho dos arquivos.');
+  exigir(arquivos['SKILL.md'].trim(), 'O roteiro SKILL.md está vazio.');
+}
+
+function criarBibliotecaSkills(raiz) {
+  function pasta(id, revisao) {
+    return path.join(raiz, 'versoes', validarId(id), revisao.codigo);
+  }
+  function publicar(id, arquivos) {
+    validarArquivos(arquivos);
+    const revisao = { codigo: crypto.randomUUID(), data: new Date().toISOString(), arquivos: Object.keys(arquivos).sort() };
+    const destino = pasta(id, revisao);
+    fs.mkdirSync(destino, { recursive: true, mode: 0o700 });
+    try {
+      for (const [nome, conteudo] of Object.entries(arquivos)) {
+        const arquivo = path.join(destino, nome);
+        fs.mkdirSync(path.dirname(arquivo), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(arquivo, conteudo, { mode: 0o444, flag: 'wx' });
+      }
+    } catch (e) {
+      fs.rmSync(destino, { recursive: true, force: true });
+      throw e;
+    }
+    return revisao;
+  }
+  function ler(id, revisao) {
+    return Object.fromEntries(revisao.arquivos.map(nome =>
+      [nome, fs.readFileSync(path.join(pasta(id, revisao), nome), 'utf8')]));
+  }
+
+  // A pasta runner é do host e já entra somente leitura no container. Cada publicação
+  // troca a árvore inteira. Os hard links compartilham os mesmos inodes do mestre.
+  function distribuir(casa, selecao) {
+    const runner = path.join(casa, 'runner');
+    for (const dir of [casa, runner]) {
+      const st = fs.lstatSync(dir);
+      exigir(st.isDirectory() && st.uid === process.getuid() && !(st.mode & 0o022) && fs.realpathSync(dir) === dir,
+        'Confira o dono e a permissão da casa e da pasta runner antes de aplicar.', 409);
+    }
+    const temp = fs.mkdtempSync(path.join(casa, '.biblioteca-'));
+    try {
+      for (const [id, revisao] of selecao) {
+        for (const nome of revisao.arquivos) {
+          const alvo = path.join(temp, id, nome);
+          fs.mkdirSync(path.dirname(alvo), { recursive: true, mode: 0o755 });
+          fs.linkSync(path.join(pasta(id, revisao), nome), alvo);
+        }
+      }
+      // A umask do serviço pode ser 0077. Só a projeção tem leitura pública dentro do container.
+      function abrirDiretorios(dir) {
+        fs.chmodSync(dir, 0o755);
+        for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (item.isDirectory()) abrirDiretorios(path.join(dir, item.name));
+          else fs.chmodSync(path.join(dir, item.name), 0o444);
+        }
+      }
+      abrirDiretorios(temp);
+      const alvo = path.join(runner, 'biblioteca');
+      if (fs.existsSync(alvo)) {
+        execFileSync('python3', ['-I', path.join(__dirname, 'trocar-diretorios.py'), temp, alvo], { stdio: 'ignore' });
+      } else fs.renameSync(temp, alvo);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  }
+  return { publicar, ler, distribuir };
+}
+module.exports = { criarBibliotecaSkills, exigir, validarId };

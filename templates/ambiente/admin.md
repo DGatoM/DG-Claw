@@ -351,3 +351,5 @@ painel sobre esse arquivo novo:
 Ele responde `corpo` (aceito), `ausente` ou `erro` (recusado, com o motivo). Só troque com
 `mv "$novo" /etc/dgclaw/app-android/assetlinks.json` se vier `corpo` com exatamente a lista que o dono aprovou. Para
 retirar a última chave, apague o arquivo (sem app, o endereço responde "não encontrada", que é o certo). Diga ao dono o que deu.
+
+Use Recursos da empresa, no menu do Admin, para conceder chaves globais, logins e skills por agente ou papel. O contrato está em `web/docs/EMPRESA.md` e em `GET /api/v1/empresa/docs.md`. Contas pessoais continuam no cofre de cada agente e prevalecem quando o nome coincide. O inventário do agente se chama `dgclaw-integrado`.

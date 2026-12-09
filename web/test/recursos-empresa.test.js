@@ -1,0 +1,146 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { criarRecursosEmpresa } = require('../lib/recursos-empresa');
+const { criarLoginsEmpresa } = require('../lib/login-empresa');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+
+function bancada(t) {
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'recursos-empresa-'));
+  t.after(() => fs.rmSync(raiz, { force: true, recursive: true }));
+  // A bancada usa a cifra AES do próprio cofre com mestra temporária.
+  const bin = path.join(raiz, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'systemd-creds'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const busca = process.env.PATH;
+  process.env.PATH = bin + ':' + busca;
+  t.after(() => { process.env.PATH = busca; });
+  const lista = ['um', 'dois'].map(slug => {
+    const casa = path.join(raiz, slug);
+    for (const dir of ['runner', 'cofre', 'config', 'home']) fs.mkdirSync(path.join(casa, dir), { recursive: true });
+    return { slug, tipo: 'agente', nome: slug, instancia: crypto.randomUUID(), cofre_arquivo: path.join(casa, 'cofre/cofre.env') };
+  });
+  const reinicios = [];
+  const dataDir = path.join(raiz, 'web');
+  const registro = { obter: slug => lista.find(a => a.slug === slug), estado: () => ({ ok: true, agentes: lista }) };
+  const recursos = criarRecursosEmpresa({ config: { dataDir }, registro, ativar: async (a, reiniciar) => {
+    if (reiniciar) reinicios.push(a.slug);
+  } });
+  const pacote = { chaves: [], pessoais: [], logins: [], skills: [], papeis: [] };
+  const conceder = (dados, slug = 'um') => recursos.executar({ ...pacote, acao: 'agente', slug, instancia: 'i:' + registro.obter(slug).instancia, ...dados });
+  return { raiz, lista, recursos, conceder, pacote, reinicios, dataDir };
+}
+
+test('herança, precedência pessoal, nomes sem valores, retirada e novo agente de mesmo slug', async t => {
+  const { raiz, lista, recursos, conceder, pacote, dataDir } = bancada(t);
+  const chave = crypto.randomBytes(24).toString('hex');
+  const pessoal = crypto.randomBytes(24).toString('hex');
+  const entrada = 'EXEMPLO_KEY';
+  const legado = '# linha externa\nOUTRO_ID=valor-local\n' + entrada + "='" + pessoal + "'\n";
+  fs.writeFileSync(lista[0].cofre_arquivo, legado);
+  const resposta = await recursos.executar({ acao: 'chave', nome: entrada, valor: chave });
+  assert.ok(!JSON.stringify(resposta).includes(chave));
+  assert.ok(!fs.readFileSync(path.join(dataDir, 'empresa/catalogo.json'), 'utf8').includes(chave));
+  await recursos.executar({ acao: 'papel', id: 'equipe', ...pacote, chaves: [entrada] });
+  await conceder({ papeis: ['equipe'], pessoais: ['PESSOAL_TOKEN'] });
+  const global = path.join(raiz, 'um/cofre/global.env');
+  assert.ok(fs.readFileSync(global, 'utf8').includes(chave));
+  assert.equal(fs.statSync(global).mode & 0o777, 0o600);
+  assert.equal(fs.existsSync(path.join(raiz, 'dois/cofre/global.env')), false);
+  const unidade = fs.readFileSync(path.join(__dirname, '../../container/units/dgclaw-runner.service'), 'utf8');
+  const arquivos = [...unidade.matchAll(/^EnvironmentFile=-\/run\/dgclaw\/cofre\/(.+)$/gm)].map(m => path.join(raiz, 'um/cofre', m[1]));
+  // A última atribuição é a que o systemd entrega aos dois motores.
+  const efetivo = execFileSync('bash', ['-c', 'for f do source "$f"; done; printf %s "$EXEMPLO_KEY"', 'ambiente', ...arquivos], { encoding: 'utf8' });
+  assert.ok(efetivo === pessoal);
+  assert.ok(fs.readFileSync(lista[0].cofre_arquivo, 'utf8') === legado);
+  const inventario = fs.readFileSync(path.join(raiz, 'um/runner/integrado.json'), 'utf8');
+  assert.ok(!inventario.includes(chave) && !inventario.includes(pessoal));
+  await recursos.executar({ acao: 'revogar-chave', nome: entrada });
+  assert.equal(fs.readFileSync(global, 'utf8'), '');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(raiz, 'um/runner/integrado.json'))).faltam, [entrada]);
+  lista[0].instancia = crypto.randomUUID();
+  assert.deepEqual(recursos.painel().agentes[0].efetivo.chaves, []);
+});
+
+test('edição e restauração ao vivo nos dois motores, script auxiliar e isolamento', async t => {
+  const { raiz, recursos, conceder, reinicios } = bancada(t);
+  const id = 'resumo';
+  const publicar = (texto, base) => recursos.executar({ acao: 'skill', id, base,
+    arquivos: { 'SKILL.md': texto, 'scripts/ler.py': 'print(1)' } });
+  const v1 = (await publicar('primeira')).skills[0].atual;
+  await conceder({ skills: [id] });
+  const home = path.join(raiz, 'um/home');
+  const view = path.join(raiz, 'um/runner/biblioteca');
+  const helper = path.join(__dirname, '../../scripts/biblioteca-links.py');
+  execFileSync('python3', ['-I', '-c', "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])['sincronizar'](Path(sys.argv[2]), Path(sys.argv[3]))", helper, home, view]);
+  const v2 = (await publicar('segunda', v1)).skills[0].atual;
+  for (const motor of ['.claude', '.agents']) {
+    const arquivo = path.join(home, motor, 'skills', id, 'SKILL.md');
+    assert.equal(fs.readFileSync(arquivo, 'utf8'), 'segunda');
+    assert.equal(fs.statSync(arquivo).ino, fs.statSync(path.join(raiz, 'web/empresa/versoes', id, v2, 'SKILL.md')).ino);
+    assert.equal(fs.statSync(arquivo).mode & 0o222, 0);
+  }
+  assert.equal(fs.existsSync(path.join(raiz, 'dois/runner/biblioteca', id)), false);
+  await recursos.executar({ acao: 'restaurar', id, versao: v1, base: v2 });
+  assert.equal(fs.readFileSync(path.join(home, '.agents/skills/resumo/SKILL.md'), 'utf8'), 'primeira');
+  assert.equal(fs.readFileSync(path.join(view, id, 'scripts/ler.py'), 'utf8'), 'print(1)');
+  assert.deepEqual(reinicios, []);
+  await assert.rejects(publicar('concorrente', v2), { status: 409 });
+  await conceder({});
+  assert.equal(fs.existsSync(path.join(home, '.claude/skills/resumo/SKILL.md')), false);
+});
+
+test('login protegido, desafio humano, revogação e recusa sem retentar', async t => {
+  const { raiz, recursos, conceder } = bancada(t);
+  const id = 'agenda';
+  const senha = crypto.randomUUID();
+  const usuario = crypto.randomUUID();
+  let processo;
+  const logins = criarLoginsEmpresa({ recursos, perfilDe: () => ({}), iniciar: (_slug, _perfil, credencial) => {
+    assert.ok(credencial[0] === usuario && credencial[1] === senha);
+    processo = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stdin: new PassThrough(), kill() {} });
+    return processo;
+  } });
+  t.after(() => logins.parar());
+  await recursos.executar({ acao: 'login', id, usuario, senha });
+  await conceder({ logins: [id] });
+  const env = fs.readFileSync(path.join(raiz, 'um/cofre/global.env'), 'utf8');
+  assert.ok(!env.includes(usuario) && !env.includes(senha));
+  await assert.rejects(logins.operar('dois', { id }, false), { status: 403 });
+  assert.equal((await logins.operar('um', { id }, false)).estado, 'abrindo');
+  processo.stdout.write('{"estado":"desafio"}\n');
+  assert.deepEqual(await logins.operar('um', { id, acao: 'ler' }, false), { estado: 'desafio' });
+  assert.deepEqual(logins.desafios(), [{ slug: 'um', id }]);
+  processo.stdout.write('{"estado":"ativa"}\n');
+  assert.equal((await logins.operar('um', { id }, false)).estado, 'ativa');
+  await conceder({});
+  await assert.rejects(logins.operar('um', { id }, false), { status: 403 });
+  await conceder({ logins: [id] });
+  await logins.operar('um', { id }, false);
+  processo.stdout.write('{"estado":"senha-invalida"}\n');
+  await assert.rejects(logins.operar('um', { id }, false), { status: 409 });
+  assert.ok(!JSON.stringify(recursos.painel()).includes(senha));
+});
+
+test('o servidor exige sessão do dono, origem própria e bloqueia a administração pela caixa', async t => {
+  const { subirWeb } = require('./ajuda');
+  const { avaliar } = require('../lib/escopo');
+  const web = await subirWeb({ agentes: [{ slug: 'admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'admin' }] });
+  t.after(() => web.fechar());
+  const api = '/api/v1/empresa';
+  assert.equal((await web.c.get(api)).status, 401);
+  await web.login();
+  assert.equal((await web.c.get(api)).status, 200);
+  assert.equal((await web.c.post(api, { origin: 'https://alheio.invalid', json: { acao: 'aplicar' } })).status, 403);
+  assert.equal((await web.c.get(api + '/docs.md')).status, 200);
+  assert.equal(web.web.caixa.rotaPermitida(api), false);
+  assert.equal(web.web.caixa.rotaPermitida(api + '/tela'), false);
+  assert.equal(avaliar({ papel: 'colaborador', agente: 'um' }, 'GET', api, api).ok, false);
+});

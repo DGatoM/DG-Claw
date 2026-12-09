@@ -21,7 +21,7 @@ const { execFileSync } = require('child_process');
 
 function temSystemdCreds() {
   try {
-    execFileSync('systemd-creds', ['--version'], { stdio: 'ignore' });
+    execFileSync('systemd-creds', ['--version'], { stdio: 'ignore', timeout: 3000 });
     return true;
   } catch {
     return false;
@@ -103,7 +103,7 @@ function criarCifra({ slug, DIR, SEGREDOS, CHAVE_MESTRA }) {
           // herdada ela iria parar no log do painel a cada gravação, virando
           // ruído que esconde o aviso que importa. Em caso de falha o texto vem
           // dentro do erro, e o `registrarFalha` o mostra.
-          { input: valor, maxBuffer: 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] },
+          { input: valor, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] },
         );
         return { motor: 'systemd-creds', blob };
       } catch (err) {
@@ -134,7 +134,7 @@ function criarCifra({ slug, DIR, SEGREDOS, CHAVE_MESTRA }) {
       return execFileSync(
         'systemd-creds',
         ['decrypt', '--name', nome, '-', '-'],
-        { input: blob, maxBuffer: 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] },
+        { input: blob, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] },
       ).toString('utf-8');
     }
     const iv = blob.subarray(0, 12);

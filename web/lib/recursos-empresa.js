@@ -1,0 +1,239 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { criarCifra } = require('../../panel/lib/cofre-cifra');
+const { validarChave, linhaDeAmbiente, NOME_FORMA_OK } = require('../../panel/lib/cofre-regras');
+const { gravaArquivoSeguro } = require('./grava-seguro');
+const { instanciaDe } = require('./instancia');
+const { criarBibliotecaSkills, exigir, validarId } = require('./biblioteca-skills');
+
+const CAMPOS = ['chaves', 'skills', 'pessoais', 'logins'];
+const vazio = () => ({ chaves: [], skills: [], pessoais: [], logins: [] });
+const unico = lista => [...new Set(lista)].sort();
+
+function criarRecursosEmpresa({ config, registro, ativar }) {
+  const raiz = path.join(config.dataDir, 'empresa');
+  const arquivo = path.join(raiz, 'catalogo.json');
+  const biblioteca = criarBibliotecaSkills(raiz);
+  const cifra = criarCifra({ slug: 'empresa', DIR: raiz, SEGREDOS: path.join(raiz, 'segredos'),
+    CHAVE_MESTRA: path.join(config.dataDir, 'empresa.chave') });
+  let ocupado = false;
+
+  function ler() {
+    try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      return { chaves: {}, skills: {}, logins: {}, papeis: {}, agentes: {}, pendentes: {} };
+    }
+  }
+  function salvar(estado) {
+    fs.mkdirSync(raiz, { recursive: true, mode: 0o700 });
+    gravaArquivoSeguro(arquivo, JSON.stringify(estado), { raiz: config.dataDir, modo: 0o600 });
+  }
+  function agentes() {
+    const r = registro.estado();
+    exigir(r.ok, 'O registro de agentes não está disponível. Confira o registro e tente novamente.', 503);
+    return r.agentes.filter(a => a.tipo !== 'admin' && a.cofre_arquivo && instanciaDe(a));
+  }
+  function vinculo(e, a) {
+    const v = Object.hasOwn(e.agentes, a.slug) && e.agentes[a.slug];
+    return v && v.instancia === instanciaDe(a) ? v : { ...vazio(), papeis: [] };
+  }
+  function efetivo(e, a) {
+    const v = vinculo(e, a);
+    const pacotes = [v, ...v.papeis.map(p => e.papeis[p]).filter(Boolean)];
+    return Object.fromEntries(CAMPOS.map(c => [c, unico(pacotes.flatMap(p => p[c]))]));
+  }
+  function ambiente(e, a) {
+    return JSON.stringify(efetivo(e, a).chaves.map(n => [n, e.chaves[n]?.versao]));
+  }
+  function assinatura(e, a) {
+    const v = efetivo(e, a);
+    return JSON.stringify([v, v.chaves.map(n => e.chaves[n]?.versao), v.skills.map(n => e.skills[n]?.atual),
+      v.logins.map(n => e.logins[n]?.versao)]);
+  }
+  function painel() {
+    const e = ler();
+    return { chaves: Object.keys(e.chaves), skills: Object.entries(e.skills).map(([id, s]) => ({ id, ...s })),
+      logins: Object.entries(e.logins).map(([id, l]) => ({ id, invalida: l.invalida })), papeis: e.papeis,
+      agentes: agentes().map(a => ({ slug: a.slug, nome: a.nome, instancia: instanciaDe(a),
+        vinculo: vinculo(e, a), efetivo: efetivo(e, a), pendente: e.pendentes[a.slug]?.instancia === instanciaDe(a) })) };
+  }
+  function revisao(e, id, codigo) {
+    validarId(id);
+    const skill = e.skills[id];
+    const r = skill?.versoes.find(v => v.codigo === (codigo || skill.atual));
+    exigir(r, 'Esta versão não está na biblioteca. Atualize a lista.', 404);
+    return r;
+  }
+  function conteudo(id, codigo) {
+    const e = ler();
+    return biblioteca.ler(id, revisao(e, id, codigo));
+  }
+  function pacote(p) {
+    const v = vazio();
+    for (const c of CAMPOS) {
+      exigir(Array.isArray(p[c]) && p[c].length <= 128, 'Envie a lista completa de cada tipo de recurso.');
+      for (const id of p[c]) {
+        if (c === 'chaves' || c === 'pessoais') exigir(typeof id === 'string' && NOME_FORMA_OK.test(id), 'Confira o nome da chave.');
+        else validarId(id);
+      }
+      v[c] = unico(p[c]);
+    }
+    return v;
+  }
+  function cifrar(nome, valor) {
+    const { motor, blob } = cifra.cifrar(nome, valor);
+    return { motor, cifra: blob.toString('base64'), versao: crypto.randomUUID() };
+  }
+  function decifrar(nome, item) { return cifra.decifrar(item.motor, Buffer.from(item.cifra, 'base64'), nome); }
+
+  function alterar(e, p, lista) {
+    switch (p.acao) {
+    case 'chave': {
+      const v = validarChave({ envName: p.nome, valor: p.valor });
+      exigir(!v.erro, 'Confira o nome de variável permitido e o valor da chave de serviço.');
+      exigir(!/_(?:PASSWORD|SENHA)$/.test(v.nome), 'Guarde senhas de navegador em Logins protegidos.');
+      e.chaves[v.nome] = cifrar(v.nome, v.valor);
+      break;
+    }
+    case 'revogar-chave':
+      exigir(typeof p.nome === 'string' && Object.hasOwn(e.chaves, p.nome), 'Chave global ausente.', 404);
+      delete e.chaves[p.nome];
+      break;
+    case 'login': {
+      const id = validarId(p.id);
+      exigir(typeof p.usuario === 'string' && p.usuario.length > 0 && p.usuario.length <= 512
+        && typeof p.senha === 'string' && p.senha.length > 0 && p.senha.length <= 4096, 'Informe o usuário e a senha do serviço.');
+      e.logins[id] = { ...cifrar(id, JSON.stringify([p.usuario, p.senha])), invalida: p.invalida === true };
+      break;
+    }
+    case 'skill': {
+      const id = validarId(p.id);
+      const skill = e.skills[id] || { atual: null, versoes: [] };
+      exigir((p.base || null) === skill.atual, 'A skill mudou desde que foi aberta. Reabra antes de salvar.', 409);
+      const versao = biblioteca.publicar(id, p.arquivos);
+      e.skills[id] = { atual: versao.codigo, versoes: [...skill.versoes, versao] };
+      break;
+    }
+    case 'restaurar': {
+      const v = revisao(e, p.id, p.versao);
+      exigir(p.base === e.skills[p.id].atual, 'A versão atual mudou. Reabra a skill antes de restaurar.', 409);
+      e.skills[p.id].atual = v.codigo;
+      break;
+    }
+    case 'papel':
+      e.papeis[validarId(p.id)] = pacote(p);
+      break;
+    case 'agente': {
+      const a = lista.find(item => item.slug === p.slug);
+      exigir(a && p.instancia === instanciaDe(a), 'O agente mudou. Atualize a lista antes de conceder acesso.', 409);
+      exigir(Array.isArray(p.papeis) && p.papeis.every(id => Object.hasOwn(e.papeis, validarId(id))), 'Escolha um papel cadastrado.');
+      e.agentes[a.slug] = { ...pacote(p), papeis: unico(p.papeis), instancia: instanciaDe(a) };
+      break;
+    }
+    case 'aplicar': break;
+    default: exigir(false, 'Operação desconhecida. Reabra a página da empresa.');
+    }
+  }
+
+  function materializar(e, a) {
+    const casa = path.dirname(path.dirname(a.cofre_arquivo));
+    const v = efetivo(e, a);
+    const chaves = v.chaves.filter(n => Object.hasOwn(e.chaves, n));
+    const skills = v.skills.filter(n => Object.hasOwn(e.skills, n));
+    const linhas = chaves.map(n => linhaDeAmbiente(n, decifrar(n, e.chaves[n])) + '\n');
+    const pasta = path.dirname(a.cofre_arquivo);
+    const st = fs.lstatSync(pasta);
+    gravaArquivoSeguro(path.join(pasta, 'global.env'), linhas.join(''), { raiz: casa, modo: 0o600, uid: st.uid, gid: st.gid });
+    biblioteca.distribuir(casa, skills.map(id => [id, revisao(e, id)]));
+    inventariar(e, a);
+  }
+
+  function inventariar(e, a) {
+    const casa = path.dirname(path.dirname(a.cofre_arquivo));
+    const v = efetivo(e, a);
+    const chaves = v.chaves.filter(n => Object.hasOwn(e.chaves, n));
+    const skills = v.skills.filter(n => Object.hasOwn(e.skills, n));
+    const faltam = [...v.chaves.filter(n => !chaves.includes(n)), ...v.skills.filter(n => !skills.includes(n))];
+    const logins = v.logins.map(id => ({ id, estado: !e.logins[id] ? 'falta cadastrar'
+      : e.logins[id].invalida ? 'senha inválida, peça a correção ao responsável' : 'cadastrado' }));
+    gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
+      { raiz: casa, modo: 0o644 });
+  }
+
+  function travarAgente(slug) {
+    const dir = path.join(path.dirname(config.agentesPath || path.join(config.dataDir, 'agentes.json')), 'travas', 'agentes');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const fd = fs.openSync(path.join(dir, slug + '.lock'), fs.constants.O_NOFOLLOW | fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
+    try {
+      // flock no filho usa a mesma descrição de arquivo aberta no Web. A exclusão
+      // dura até closeSync, inclusive durante o reinício e a leitura do registro.
+      execFileSync('flock', ['-xn', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] });
+      return fd;
+    } catch (e) { fs.closeSync(fd); throw e; }
+  }
+
+  async function executar(p) {
+    exigir(!ocupado, 'Outra alteração está sendo aplicada. Aguarde e atualize a lista.', 409);
+    ocupado = true;
+    try {
+      const lista = agentes();
+      const e = ler();
+      const antes = lista.map(a => assinatura(e, a));
+      const ambientes = lista.map(a => ambiente(e, a));
+      alterar(e, p, lista);
+      lista.forEach((a, i) => {
+        if (antes[i] !== assinatura(e, a)) e.pendentes[a.slug] = { instancia: instanciaDe(a),
+          reiniciar: ambientes[i] !== ambiente(e, a) || !!e.pendentes[a.slug]?.reiniciar };
+      });
+      salvar(e);
+      const falhas = [];
+      for (const a of lista) {
+        const alvo = e.pendentes[a.slug];
+        if (!alvo || alvo.instancia !== instanciaDe(a)) continue;
+        let fd;
+        try {
+          fd = travarAgente(a.slug);
+          exigir(instanciaDe(registro.obter(a.slug)) === alvo.instancia, 'O agente mudou durante a aplicação.', 409);
+          materializar(e, a);
+          await ativar(a, alvo.reiniciar);
+          const atualizado = ler();
+          delete atualizado.pendentes[a.slug];
+          salvar(atualizado);
+        } catch { falhas.push(a.slug); }
+        finally { if (fd !== undefined) fs.closeSync(fd); }
+      }
+      exigir(!falhas.length, 'Alteração guardada. Aplicação pendente em ' + falhas.join(', ')
+        + '. Confira a imagem atualizada, o container ligado, o disco e possíveis skills pessoais de mesmo nome. Use Aplicar pendências.', 503);
+      return painel();
+    } finally { ocupado = false; }
+  }
+
+  function acesso(slug, id) {
+    const a = registro.obter(slug);
+    if (!a || a.tipo === 'admin' || !instanciaDe(a)) return null;
+    const e = ler();
+    if (!Object.hasOwn(e.logins, id) || !efetivo(e, a).logins.includes(id)) return null;
+    const item = e.logins[id];
+    return { instancia: instanciaDe(a), versao: item.versao, invalida: item.invalida,
+      abrirCredencial: () => JSON.parse(decifrar(id, item)) };
+  }
+  function recusado(id, versao) {
+    const e = ler();
+    if (e.logins[id]?.versao === versao) {
+      e.logins[id].invalida = true;
+      salvar(e);
+      for (const a of agentes()) {
+        if (!efetivo(e, a).logins.includes(id)) continue;
+        const fd = travarAgente(a.slug);
+        try { if (instanciaDe(registro.obter(a.slug)) === instanciaDe(a)) inventariar(e, a); }
+        finally { fs.closeSync(fd); }
+      }
+    }
+  }
+  return { painel, conteudo, executar, acesso, recusado };
+}
+module.exports = { criarRecursosEmpresa };

@@ -25,6 +25,7 @@ const { instanciaDe } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
+const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
 const { criarAlertas } = require('./lib/alertas');
@@ -192,6 +193,7 @@ function criarServidor(opcoes) {
   const compartilhados = criarCompartilhados(conversa);
   const onboarding = criarOnboarding({ config, registro, conversa, midia, log, imagem: opcoes.imagem });
   const login = criarLogin({ runner, conversa, log, agora: opcoes.agora, oiPrazoMs: opcoes.loginOiPrazoMs, oiPassoMs: opcoes.loginOiPassoMs, provedores: opcoes.provedores });
+  const empresa = criarEmpresaRotas({ config, registro, ativarAgente: opcoes.ativarRecursosEmpresa });
   const cofreAgente = criarCofreAgente({ config, log, reiniciar: opcoes.reiniciarCofre });
   const voz = opcoes.voz || criarVoz({ env: config.env, log });
   const contaColab = criarContaColaborador({ dataDir: config.dataDir, login, log, agora: opcoes.agora, escreveArquivo: opcoes.escreveContaAgentes });
@@ -228,6 +230,7 @@ function criarServidor(opcoes) {
   caixa.permitir('/api/v1/avisos');
   // Só o caminho exato da documentação do cofre (os templates mandam o agente ler); o cofre em si não é rota da caixa.
   caixa.permitir('/api/v1/cofre/docs.md');
+  caixa.permitir('/api/v1/sessao-empresa');
   // A doc do Anonimizar é pública; as rotas dele NÃO entram aqui (agente não as chama).
   caixa.permitir('/api/v1/anonimizar/docs.md');
   // O manual (docs/manual) é só leitura: o agente consulta pelo dgclaw-api antes de dizer que algo não existe.
@@ -604,6 +607,7 @@ function criarServidor(opcoes) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     const m = req.method;
+    if (p === '/api/v1/sessao-empresa' || p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/')) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
 
     if (p.startsWith('/api/v1/tarefas') && await mesa.rota(req, res, url, sessao)) return undefined;
@@ -1663,6 +1667,14 @@ function criarServidor(opcoes) {
       return undefined;
     }
 
+    if (p === '/empresa' && (m === 'GET' || m === 'HEAD')) {
+      if (!sessao) return semSessaoPagina(req, res, url);
+      if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
+      if (!servirArquivo(req, res, path.join(config.publicDir, 'empresa.html'), 'no-store')) {
+        H.paginaErro(res, 500, 'Tela indisponível', 'Confira a instalação do DG Claw Web.');
+      }
+      return undefined;
+    }
     if ((p === '/colaboradores' || p === '/colaboradores/') && (m === 'GET' || m === 'HEAD')) {
       if (!sessao) return semSessaoPagina(req, res, url);
       if (!servirArquivo(req, res, path.join(config.publicDir, 'colaboradores.html'), 'no-store')) {
@@ -1835,7 +1847,7 @@ function criarServidor(opcoes) {
 
   // ── socket de administração do host ──────────────────────────────────────────
   // O comando `dgclaw colaborador` (root, no servidor) fala com o Web por um socket Unix em <dataDir>/admin.sock
-  // (pasta 0700, socket 0600). Só atende /api/v1/colaboradores*; a sessão é a do dono, sem cookie. Quem chega por ele já
+  // (pasta 0700, socket 0600). Atende colaboradores e o catálogo da empresa; a sessão é a do dono, sem cookie. Quem chega por ele já
   // é root no servidor, e nenhum agente, caixa ou colaborador consegue abrir esse arquivo.
   const caminhoSocketAdmin = path.join(config.dataDir, 'admin.sock');
   const sessaoDoHost = () => ({ usuario: auth.usuario, via: 'host', papel: 'dono' });
@@ -1844,8 +1856,11 @@ function criarServidor(opcoes) {
       let url;
       try { url = new URL(req.url, 'http://local'); } catch (_) { return H.erroJson(res, 400, 'Não entendi o endereço pedido.'); }
       const p = url.pathname;
+      if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill') {
+        return empresa.rota(req, res, url, { usuario: auth.usuario, papel: 'dono' });
+      }
       if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {
-        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
+        return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);
       }
       if (falhaDoRegistro(req, res, true)) return undefined;
       if (await colabRotas.tratar(req, res, url, sessaoDoHost())) return undefined;
@@ -1901,7 +1916,7 @@ function criarServidor(opcoes) {
         });
       });
     },
-    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { empresa.parar(); caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

@@ -282,3 +282,5 @@ As docs ficam em `/opt/dgclaw/app/`. Abra a que precisar, na hora.
 
 Se algo não funcionar como descrito aqui, conte a {{DONO}} em uma frase simples o que falhou e peça
 ao Admin (pelo chat dele) para conferir o seu ambiente com `dgclaw agente reparar {{SLUG}}`.
+
+Para responder “estou integrado?”, use `dgclaw-integrado`. Liste os nomes recebidos e o que falta. Uma chave pessoal prevalece sobre uma global de mesmo nome. Para um login de sistema concedido, consulte `dgclaw-api POST /api/v1/sessao-empresa` com um objeto JSON contendo `id` e `acao` igual a `estado` ou `ler`. Quando o estado for desafio, encaminhe ao dono o link da Tela informado pela API. O contrato dos comandos está em `web/docs/EMPRESA.md`.
