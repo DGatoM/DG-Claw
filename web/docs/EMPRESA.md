@@ -5,7 +5,7 @@ O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cof
 ## Conceder acesso
 
 1. Guarde uma chave de serviço no cofre global. Para uma senha de navegador, use **Logins protegidos**.
-2. Para publicar uma skill, informe o identificador e o roteiro. A pasta opcional inclui scripts, referências e outros arquivos de texto. Uma edição parte da versão aberta. A restauração aponta novamente para a versão escolhida.
+2. Para publicar uma skill, informe o identificador e o roteiro. A pasta opcional inclui scripts, referências e outros arquivos de texto. A lista de caminhos executáveis preserva os scripts que o agente inicia diretamente. Uma edição parte da versão aberta. A restauração aponta novamente para a versão escolhida.
 3. Se várias pessoas precisam dos mesmos recursos, crie um papel em **Atribuições** e marque nele os recursos. Selecione o agente, marque o papel e as concessões adicionais e salve. Remover uma marca retira o acesso quando nenhum outro papel ou concessão ainda o fornece.
 4. Cadastre os nomes das chaves pessoais esperadas para o trabalho. O agente consulta seu inventário com `dgclaw-integrado`. Ele informa as globais, as pessoais, as skills, os logins e o que falta. A presença de uma chave indica cadastro. A confirmação de que ela funciona vem do uso do serviço.
 
@@ -38,11 +38,11 @@ O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pas
 }
 ```
 
-`entrada` e `inicio` têm a mesma origem. `origensRecursos` admite origens HTTPS exatas para recursos auxiliares do provedor, como o quadro da verificação. `verificacao` é o caminho da consulta que devolve 401 quando a sessão expira. Logins federados que exigem navegação principal em várias origens precisam de adaptação específica.
+`entrada` e `inicio` têm a mesma origem. `origensRecursos` admite origens HTTPS exatas para recursos auxiliares do provedor, como o quadro da verificação. `verificacao` é o caminho da consulta que devolve 401 quando a sessão expira. `caminhosRecusa` permite listar outros caminhos da mesma origem em que o provedor apresenta o marcador de senha recusada durante a autenticação. Logins federados que exigem navegação principal em várias origens precisam de adaptação específica.
 
-O robô abre um Chromium em um container efêmero e exclusivo do par agente/serviço, com a imagem local com navegador. O agente opera a página autenticada pela própria caixa do DG Claw. A senha entra pelo stdin privado do robô. Senha, perfil de navegador e cookies permanecem fora da casa do agente.
+O robô abre um Chromium em um container efêmero e exclusivo do par agente/serviço, com a imagem privativa construída junto ao DG Claw e namespaces de usuário do Podman. A construção oficial produz a imagem local privativa do intermediário. Se ela estiver ausente, use `dgclaw imagem construir` e confira `dgclaw imagem status`. O Podman precisa de faixas subordinadas para o namespace automático. Cada agente pode abrir um navegador por vez. O limite total considera a memória e a CPU do servidor. O agente opera a página autenticada pela própria caixa do DG Claw. A senha entra pelo stdin privado do robô. Senha, perfil de navegador e cookies permanecem fora da casa do agente.
 
-O robô vê o retorno ao formulário ou o 401 da consulta configurada e abre uma sessão nova. Na recusa explícita de senha, pausa até o dono corrigi-la. CAPTCHA e segundo fator abrem **Tela de verificação** em Recursos da empresa. A pessoa toca no desafio ou digita o código. A próxima leitura do agente recebe a página autenticada. O navegador é encerrado depois de 30 minutos sem uso. Ao usar o serviço novamente o agente abre outra sessão automaticamente.
+O robô vê o retorno ao formulário ou o 401 da consulta configurada e abre uma sessão nova. Na recusa explícita, aguarda a correção da senha. Se o sistema receber o formulário e a confirmação ficar inconclusiva, o robô pausa para evitar bloqueio da conta. O dono confere o perfil e guarda o login novamente para retomar. CAPTCHA e segundo fator abrem **Tela de verificação** em Recursos da empresa. A pessoa toca no desafio ou digita o código. A próxima leitura do agente recebe a página autenticada. O navegador é encerrado depois de 30 minutos sem uso. Ao usar o serviço novamente o agente abre outra sessão automaticamente.
 
 ## API
 
@@ -54,7 +54,7 @@ O cookie do dono autoriza a administração. O Admin do servidor também pode co
 | GET /api/v1/empresa/skill?id=ID&versao=UUID | Arquivos de texto de uma versão. Sem `versao`, lê a atual |
 | POST /api/v1/empresa | Uma das ações abaixo |
 | GET /api/v1/empresa/desafios | Desafios ativos que precisam do dono |
-| POST /api/v1/empresa/tela | `slug`, `id` e ação humana `ver`, `clicar` (x, y), `digitar` (texto) ou `enter` |
+| POST /api/v1/empresa/tela | `slug`, `id`, `desafio` vigente e ação humana `ver`, `clicar` (x, y), `digitar` (texto) ou `enter` |
 | GET /api/v1/empresa/docs.md | Este contrato |
 | POST /api/v1/sessao-empresa | Pela caixa do agente. Requer concessão do login `id`. Ações `estado`, `ler`, `clicar` (nome do botão), `abrir-link` (nome), `preencher` (nome e texto), `fechar` |
 
@@ -63,8 +63,9 @@ O corpo de POST da empresa tem `acao` e os campos correspondentes. Envie chaves,
 | Ação | Campos |
 | --- | --- |
 | chave / revogar-chave | `nome` e, para guardar, `valor` |
+| revogar-login | `id`. Exclui a credencial e retira as concessões diretas e por papel |
 | login | `id`, `usuario`, `senha`, `invalida` |
-| skill | `id`, `base` (versão aberta ou null), `arquivos` (caminho relativo para texto, incluindo SKILL.md) |
+| skill | `id`, `base` (versão aberta ou null), `arquivos` (caminho relativo para texto, incluindo SKILL.md), `executaveis` (lista opcional de caminhos do pacote) |
 | restaurar | `id`, `base`, `versao` |
 | papel | `id`, `base` (revisão aberta ou null) e as listas completas `chaves`, `skills`, `logins`, `pessoais` |
 | agente | `base` (revisão do vínculo aberto ou null), `slug`, `instancia` vinda da consulta, `papeis` e as quatro listas completas |

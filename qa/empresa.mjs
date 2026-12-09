@@ -39,6 +39,9 @@ try {
       await page.locator('#btnTutorial').click();
       assert.ok(await page.locator('details').evaluate(d => d.open));
       await page.getByText('Tutorial desta tela', { exact: true }).click();
+      for (const input of await page.locator('[data-sensivel]').all()) {
+        assert.equal(await input.evaluate(c => c.form.method), 'post');
+      }
       const form = page.locator('#skill');
       await form.getByLabel('Identificador').fill('resumo');
       await form.getByLabel('Roteiro SKILL.md').fill('Primeira versão de teste');

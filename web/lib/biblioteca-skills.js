@@ -36,16 +36,22 @@ function criarBibliotecaSkills(raiz) {
   function pasta(id, revisao) {
     return path.join(raiz, 'versoes', validarId(id), revisao.codigo);
   }
-  function publicar(id, arquivos) {
+  function publicar(id, arquivos, executaveis = []) {
     validarArquivos(arquivos);
-    const revisao = { codigo: crypto.randomUUID(), data: new Date().toISOString(), arquivos: Object.keys(arquivos).sort() };
+    exigir(Array.isArray(executaveis) && executaveis.length <= 128
+      && executaveis.every(nome => typeof nome === 'string' && Object.hasOwn(arquivos, nome)),
+    'Indique apenas caminhos executáveis que existem nesta versão.');
+    const executam = new Set(executaveis);
+    const revisao = { codigo: crypto.randomUUID(), data: new Date().toISOString(), arquivos: Object.keys(arquivos).sort(), executaveis: [...executam].sort() };
     const destino = pasta(id, revisao);
     fs.mkdirSync(destino, { recursive: true, mode: 0o700 });
     try {
       for (const [nome, conteudo] of Object.entries(arquivos)) {
         const arquivo = path.join(destino, nome);
         fs.mkdirSync(path.dirname(arquivo), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(arquivo, conteudo, { mode: 0o444, flag: 'wx' });
+        const modo = executam.has(nome) ? 0o555 : 0o444;
+        fs.writeFileSync(arquivo, conteudo, { mode: modo, flag: 'wx' });
+        fs.chmodSync(arquivo, modo);
       }
     } catch (e) {
       fs.rmSync(destino, { recursive: true, force: true });
@@ -70,10 +76,13 @@ function criarBibliotecaSkills(raiz) {
     const temp = fs.mkdtempSync(path.join(casa, '.biblioteca-'));
     try {
       for (const [id, revisao] of selecao) {
+        const executam = new Set(revisao.executaveis || []);
         for (const nome of revisao.arquivos) {
           const alvo = path.join(temp, id, nome);
           fs.mkdirSync(path.dirname(alvo), { recursive: true, mode: 0o755 });
-          fs.linkSync(path.join(pasta(id, revisao), nome), alvo);
+          const mestre = path.join(pasta(id, revisao), nome);
+          fs.chmodSync(mestre, executam.has(nome) ? 0o555 : 0o444);
+          fs.linkSync(mestre, alvo);
         }
       }
       // A umask do serviço pode ser 0077. Só a projeção tem leitura pública dentro do container.
@@ -81,7 +90,6 @@ function criarBibliotecaSkills(raiz) {
         fs.chmodSync(dir, 0o755);
         for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
           if (item.isDirectory()) abrirDiretorios(path.join(dir, item.name));
-          else fs.chmodSync(path.join(dir, item.name), 0o444);
         }
       }
       // A UID do host só atravessa esta raiz se pertencer ao GID mapeado do agente.

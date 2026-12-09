@@ -60,11 +60,13 @@
     campo('skill', 'id').readOnly = !!id;
     el('historico').hidden = !s;
     base = null; arquivos = {}; campo('skill', 'roteiro').value = '';
+    campo('skill', 'executaveis').value = '';
     try {
       if (!s) return;
       const j = await pedido(api + '/skill?' + new URLSearchParams({ id, versao: s.atual }));
       if (leitura !== turno) return;
       arquivos = j.arquivos; base = s.atual;
+      campo('skill', 'executaveis').value = (s.versoes.find(v => v.codigo === base)?.executaveis || []).join('\n');
       campo('skill', 'roteiro').value = arquivos['SKILL.md'];
       opcoes(campo('historico', 'versao'), s.versoes.map((v, i) =>
         [v.codigo, (i + 1) + ' · ' + new Date(v.data).toLocaleString('pt-BR') + (v.codigo === s.atual ? ' · atual' : '')]), s.atual);
@@ -74,7 +76,9 @@
   async function mostrar(j) {
     estado = j;
     el('nomesChaves').textContent = j.chaves.join(', ') || 'Nenhuma chave global cadastrada.';
-    el('loginsEstado').textContent = j.logins.map(l => l.id + (l.invalida ? ' · senha inválida' : ' · cadastrado')).join(' / ');
+    el('loginsEstado').textContent = j.logins.map(l => l.id + (l.revisar ? ' · revisar retorno do login' : l.invalida ? ' · senha inválida' : ' · cadastrado')).join(' / ');
+    el('revogarLogin').hidden = !j.logins.length;
+    opcoes(campo('revogarLogin', 'id'), j.logins.map(l => [l.id, l.id]));
     el('revogar').hidden = !j.chaves.length;
     opcoes(campo('revogar', 'nome'), j.chaves.map(n => [n, n]));
     opcoes(el('skillEscolhida'), [['', 'Nova skill'], ...j.skills.map(s => [s.id, s.id])], el('skillEscolhida').value);
@@ -107,6 +111,7 @@
   }
   formulario('chave', f => { campo('chave', 'valor').value = ''; return { acao: 'chave', nome: f.get('nome'), valor: f.get('valor') }; });
   formulario('revogar', f => window.confirm('Revogar esta chave para todos os agentes que a recebem?') && { acao: 'revogar-chave', nome: f.get('nome') });
+  formulario('revogarLogin', f => window.confirm('Excluir a credencial e retirar este login de todos os agentes?') && { acao: 'revogar-login', id: f.get('id') });
   formulario('login', f => { campo('login', 'senha').value = ''; return { acao: 'login', id: f.get('id'), usuario: f.get('usuario'), senha: f.get('senha'), invalida: f.has('invalida') }; });
   formulario('skill', async f => {
     if (carregandoSkill) return;
@@ -120,7 +125,8 @@
     }
     pacote['SKILL.md'] = f.get('roteiro');
     if (turno !== leitura) throw new Error('A skill aberta mudou durante a leitura dos anexos. Selecione a pasta novamente.');
-    return { acao: 'skill', id: f.get('id'), base: versao, arquivos: pacote };
+    const executaveis = String(f.get('executaveis') || '').split(/\r?\n/).map(n => n.trim()).filter(Boolean);
+    return { acao: 'skill', id: f.get('id'), base: versao, arquivos: pacote, executaveis };
   });
   formulario('historico', f => !carregandoSkill && { acao: 'restaurar', id: el('skillEscolhida').value, base, versao: f.get('versao') });
   formulario('permissoes', f => {
@@ -185,5 +191,7 @@
   el('enterDesafio').onclick = () => operarTela('enter');
   window.setInterval(atualizarDesafios, 2500);
   atualizarDesafios();
-  pedido(api).then(mostrar).catch(e => mensagem(e.message));
+  pedido(api).then(mostrar).then(() => {
+    for (const campo of document.querySelectorAll('[data-sensivel]')) campo.disabled = false;
+  }).catch(e => mensagem(e.message));
 })();

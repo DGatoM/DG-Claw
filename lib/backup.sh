@@ -375,7 +375,27 @@ restaurar_main() {
     passo "Restaurando configuracao, Admin e dados do backup"
     # Antes de extrair (agentes ja parados): se a restauracao parar no meio, nenhum agente fica com a conta dedicada
     # do YouTube ligada sobre um perfil da Tela que voltou do backup. Depois de extrair, a mesma limpeza tira o que veio nele.
+    # O tar extrai por cima. Um backup anterior ao cofre empresarial não
+    # contém o catálogo que hoje autoriza chaves, logins e skills.
+    local empresa=0 web_ligado=0 fonte
+    if [ -f "$b/dados.tar.gz" ] && { [ -d "$DG_LIB/web/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk '/(^|\/)web\/empresa(\/|$)/ { achou=1 } END {exit !achou}'; }; then
+        empresa=1
+        if systemctl is-active --quiet dgclaw-web.service; then
+            web_ligado=1
+            executar systemctl stop dgclaw-web.service
+        fi
+        if [ -d "$DG_LIB/web/empresa" ]; then
+            fonte="$antes/empresa-antes-da-extracao"
+            [ ! -e "$fonte" ] || falha "a copia protegida do catalogo ja existe." "confira o backup antes de repetir."
+            mv -- "$DG_LIB/web/empresa" "$fonte"
+        fi
+    fi
     _restaurar_extrair_tudo "$b" "$antes"
+    if [ "$empresa" = 1 ]; then
+        node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$DG_LIB/web" \
+            || falha "os recursos da empresa nao puderam ser reconstruidos." "o backup anterior esta em $antes; confira o catalogo e as casas antes de religar."
+        if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
+    fi
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
         aviso "esse backup foi feito sem as casas dos agentes (--sem-casas): a memoria e as conversas dos agentes ficaram como estavam."

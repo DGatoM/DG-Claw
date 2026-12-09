@@ -35,6 +35,8 @@ class Sessao:
         self.falhas = 0
         self.prazo = 0
         self.autenticando = False
+        self.envio_inconclusivo = False
+        self.caminhos_recusa = {urlsplit(perfil["entrada"]).path, *perfil.get("caminhosRecusa", [])}
         self.sem_marcador_desde = None
 
     def estado_novo(self, estado):
@@ -95,6 +97,7 @@ class Sessao:
             raise ValueError("origem")
         await self.pagina.locator(self.perfil["usuario"]).fill(self.usuario)
         await self.pagina.locator(self.perfil["senha"]).fill(self.senha)
+        self.envio_inconclusivo = True
         await self.pagina.locator(self.perfil["enviar"]).click()
         await self.classificar()
 
@@ -104,7 +107,7 @@ class Sessao:
     async def classificar(self):
         if origem(self.pagina.url) != self.origem:
             raise ValueError("origem")
-        if (self.autenticando and urlsplit(self.pagina.url).path == urlsplit(self.perfil["entrada"]).path
+        if (self.autenticando and urlsplit(self.pagina.url).path in self.caminhos_recusa
                 and await self.visivel("recusado")):
             self.estado_novo("senha-invalida")
         elif await self.visivel("desafio"):
@@ -122,6 +125,7 @@ class Sessao:
             self.falhas = 0
             self.sem_marcador_desde = None
             self.autenticando = False
+            self.envio_inconclusivo = False
             self.estado_novo("ativa")
         elif self.estado == "ativa" and await self.visivel("senha"):
             await self.login()
@@ -131,7 +135,7 @@ class Sessao:
             if self.sem_marcador_desde is None:
                 self.sem_marcador_desde = agora
             elif agora - self.sem_marcador_desde >= 2:
-                self.estado_novo("indisponivel")
+                self.estado_novo("revisar-login" if self.envio_inconclusivo else "indisponivel")
         elif self.estado == "renovando" and asyncio.get_running_loop().time() > self.prazo:
             raise ValueError("tempo")
 
@@ -141,11 +145,11 @@ class Sessao:
                 async with self.trava:
                     if self.estado in ("abrindo", "indisponivel"):
                         await self.login()
-                    elif self.estado != "senha-invalida":
+                    elif self.estado not in ("senha-invalida", "revisar-login"):
                         await self.classificar()
             except (BrowserError, ValueError):
                 self.falhas += 1
-                self.estado_novo("indisponivel")
+                self.estado_novo("revisar-login" if self.envio_inconclusivo else "indisponivel")
             await asyncio.sleep(min(60, 2 ** min(self.falhas, 6)))
 
     async def agir(self, p):

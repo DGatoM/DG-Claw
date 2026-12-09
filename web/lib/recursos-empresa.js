@@ -57,7 +57,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
   function painel() {
     const e = ler();
     return { chaves: Object.keys(e.chaves), skills: Object.entries(e.skills).map(([id, s]) => ({ id, ...s })),
-      logins: Object.entries(e.logins).map(([id, l]) => ({ id, invalida: l.invalida })), papeis: e.papeis,
+      logins: Object.entries(e.logins).map(([id, l]) => ({ id, invalida: l.invalida, revisar: !!l.revisar })), papeis: e.papeis,
       agentes: agentes().map(a => ({ slug: a.slug, nome: a.nome, instancia: instanciaDe(a),
         vinculo: vinculo(e, a), efetivo: efetivo(e, a), pendente: e.pendentes[a.slug]?.instancia === instanciaDe(a) })) };
   }
@@ -111,6 +111,17 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
         pacoteAtual.revisao = crypto.randomUUID();
       }
       break;
+    case 'revogar-login': {
+      const id = validarId(p.id);
+      exigir(Object.hasOwn(e.logins, id), 'Login global ausente.', 404);
+      delete e.logins[id];
+      for (const pacoteAtual of [...Object.values(e.agentes), ...Object.values(e.papeis)]) {
+        if (!pacoteAtual.logins.includes(id)) continue;
+        pacoteAtual.logins = pacoteAtual.logins.filter(n => n !== id);
+        pacoteAtual.revisao = crypto.randomUUID();
+      }
+      break;
+    }
     case 'login': {
       const id = validarId(p.id);
       exigir(typeof p.usuario === 'string' && p.usuario.length > 0 && p.usuario.length <= 512
@@ -122,7 +133,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       const id = validarId(p.id);
       const skill = e.skills[id] || { atual: null, versoes: [] };
       exigir((p.base || null) === skill.atual, 'A skill mudou desde que foi aberta. Reabra antes de salvar.', 409);
-      const versao = biblioteca.publicar(id, p.arquivos);
+      const versao = biblioteca.publicar(id, p.arquivos, p.executaveis);
       e.skills[id] = { atual: versao.codigo, versoes: [...skill.versoes, versao] };
       break;
     }
@@ -170,6 +181,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const skills = v.skills.filter(n => Object.hasOwn(e.skills, n));
     const faltam = [...v.chaves.filter(n => !chaves.includes(n)), ...v.skills.filter(n => !skills.includes(n))];
     const logins = v.logins.map(id => ({ id, estado: !e.logins[id] ? 'falta cadastrar'
+      : e.logins[id].revisar ? 'revisar o retorno do sistema antes de tentar de novo'
       : e.logins[id].invalida ? 'senha inválida, peça a correção ao responsável' : 'cadastrado' }));
     gravaArquivoSeguro(path.join(casa, 'runner', 'integrado.json'), JSON.stringify({ instancia: instanciaDe(a), globais: chaves, pessoaisEsperadas: v.pessoais, skills, logins, faltam }),
       { raiz: casa, modo: 0o640, gid: fs.lstatSync(path.join(casa, 'home')).gid });
@@ -239,13 +251,14 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const e = ler();
     if (!Object.hasOwn(e.logins, id) || !efetivo(e, a).logins.includes(id)) return null;
     const item = e.logins[id];
-    return { instancia: instanciaDe(a), versao: item.versao, invalida: item.invalida,
+    return { instancia: instanciaDe(a), versao: item.versao, invalida: item.invalida, revisar: !!item.revisar,
       abrirCredencial: () => JSON.parse(decifrar(id, item)) };
   }
-  function recusado(id, versao) {
+  function recusado(id, versao, revisar = false) {
     const e = ler();
     if (e.logins[id]?.versao === versao) {
-      e.logins[id].invalida = true;
+      e.logins[id].invalida = !revisar;
+      e.logins[id].revisar = revisar;
       salvar(e);
       for (const a of agentes()) {
         if (!efetivo(e, a).logins.includes(id)) continue;
@@ -255,10 +268,25 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
       }
     }
   }
-  function comAgente(slug, operacao) {
-    const fd = travarAgente(slug);
-    try { return operacao(); } finally { fs.closeSync(fd); }
+  // Chamado pela restauração com o Web e os agentes parados. O catálogo
+  // restaurado determina a árvore completa, inclusive as concessões vazias.
+  function restaurarProjecoes() {
+    const e = ler();
+    for (const a of agentes()) {
+      const casa = path.dirname(path.dirname(a.cofre_arquivo));
+      if (!Object.hasOwn(e.agentes, a.slug) && !fs.existsSync(path.join(casa, 'runner/integrado.json'))
+          && !fs.existsSync(path.join(casa, 'runner/biblioteca')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))) continue;
+      const fd = travarAgente(a.slug);
+      try {
+        exigir(instanciaDe(registro.obter(a.slug)) === instanciaDe(a), 'A instância mudou durante a restauração.', 409);
+        materializar(e, a);
+      } finally { fs.closeSync(fd); }
+    }
   }
-  return { painel, conteudo, executar, acesso, recusado, comAgente };
+  async function comAgente(slug, operacao) {
+    const fd = travarAgente(slug);
+    try { return await operacao(); } finally { fs.closeSync(fd); }
+  }
+  return { painel, conteudo, executar, acesso, recusado, comAgente, restaurarProjecoes };
 }
 module.exports = { criarRecursosEmpresa };

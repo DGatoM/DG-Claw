@@ -1668,6 +1668,8 @@ function criarServidor(opcoes) {
     }
 
     if (p === '/empresa' && (m === 'GET' || m === 'HEAD')) {
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'");
+      res.setHeader('X-Frame-Options', 'DENY');
       if (!sessao) return semSessaoPagina(req, res, url);
       if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
       if (!servirArquivo(req, res, path.join(config.publicDir, 'empresa.html'), 'no-store')) {

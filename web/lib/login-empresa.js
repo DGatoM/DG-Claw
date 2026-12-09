@@ -1,12 +1,17 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn, execFileSync, execFile } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const readline = require('node:readline');
 const { validarId, exigir } = require('./biblioteca-skills');
 
-const ESTADOS = new Set(['abrindo', 'ativa', 'renovando', 'desafio', 'senha-invalida', 'indisponivel']);
+const ESTADOS = new Set(['abrindo', 'ativa', 'renovando', 'desafio', 'senha-invalida', 'revisar-login', 'indisponivel']);
+const sistema = require('node:os');
+const podman = require('node:util').promisify(execFile);
+const MEMORIA = 768 * 1024 * 1024;
+const MAX_SESSOES = Math.max(1, Math.min(4, Math.floor(sistema.totalmem() / (MEMORIA * 6)), sistema.availableParallelism()));
 const RECADO = 'A sessão ainda não respondeu. Aguarde e confira a imagem com navegador e o perfil do sistema.';
 function perfilLocal(id) {
   const arquivo = path.join('/etc/dgclaw/logins.d', validarId(id) + '.json');
@@ -29,19 +34,41 @@ function perfilLocal(id) {
   return p;
 }
 
-function iniciarProcesso(slug, perfil, credencial) {
-  const inspecao = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000, maxBuffer: 8192 };
+async function iniciarProcesso(slug, perfil, conferirCredencial) {
+  const opcoes = { encoding: 'utf8', timeout: 12000, maxBuffer: 8192 };
   const principal = 'dgclaw-' + slug;
-  const dns = JSON.parse(execFileSync('podman', ['inspect', '-f', '{{json .HostConfig.Dns}}', principal], inspecao)) || [];
-  const imagem = execFileSync('podman', ['inspect', '-f', '{{.Image}}', principal], inspecao).trim();
-  exigir(/^(?:sha256:)?[a-f0-9]{64}$/.test(imagem), 'Confira a imagem local do agente e tente novamente.', 409);
-  // O ID imutável identifica a imagem original do agente, inclusive em instalações com nome personalizado.
-  const id = execFileSync('podman', ['create', '--rm', '-i', '--pull=never', '--read-only', '--log-driver=none',
+  const campo = async (comando, formato, nome) => (await podman('podman',
+    [...comando, '-f', formato, nome], opcoes)).stdout.trim();
+  const [estado, imagem] = await Promise.all([
+    campo(['inspect'], '{{.State.Running}}|{{json .HostConfig.Dns}}|{{.HostConfig.CgroupParent}}', principal),
+    campo(['image', 'inspect'], '{{.Id}}', 'localhost/dgclaw-login:instalada')
+  ]);
+  const [ligado, dnsJson, pai] = estado.split('|');
+  exigir(ligado === 'true', 'Ligue o agente antes de abrir a sessão.', 409);
+  exigir(/^(?:sha256:)?[a-f0-9]{64}$/.test(imagem), 'Reconstrua a imagem privativa de login pelo DG Claw.', 409);
+  const dns = JSON.parse(dnsJson) || [];
+  const { stdout } = await podman('podman', ['create', '--rm', '-i', '--pull=never', '--read-only', '--log-driver=none',
     '--label', 'io.dgclaw.login=' + slug, '--network', 'dgclaw-' + slug, ...dns.flatMap(ip => ['--dns', ip]),
-    '--http-proxy=false', '--cap-drop=all', '--security-opt=no-new-privileges', '--user', 'agente',
-    '--env', 'HOME=/tmp', '--memory=768m', '--pids-limit=256', '--cpus=1', '--entrypoint', '/opt/venv/bin/python',
-    imagem, '-I', '/opt/dgclaw/app/scripts/login-empresa.py'], inspecao).trim();
+    ...(pai && pai !== '<no value>' ? ['--cgroup-parent', pai] : []),
+    '--userns=auto:size=65536', '--http-proxy=false', '--cap-drop=all', '--security-opt=no-new-privileges', '--user', 'agente',
+    '--env', 'HOME=/tmp', '--memory=768m', '--pids-limit=256', '--cpus=1', imagem], opcoes);
+  const id = stdout.trim();
   exigir(/^[a-f0-9]{64}$/.test(id), 'O Podman não confirmou o navegador criado.', 503);
+  let credencial;
+  try {
+    const mapa = JSON.parse(await campo(['inspect'], '{{json .HostConfig.IDMappings}}', id));
+    // UID 1001 do navegador deve estar mapeado para uma identidade subordinada do host.
+    for (const lista of [mapa.UidMap, mapa.GidMap]) {
+      exigir(Array.isArray(lista) && lista.some(m => {
+        const [inicio, host, tamanho] = typeof m === 'string' ? m.split(':').map(Number) : [m.ContainerID, m.HostID, m.Size];
+        return [inicio, host, tamanho].every(Number.isSafeInteger) && inicio <= 1001 && 1001 < inicio + tamanho && host >= 65536;
+      }), 'Confira as faixas subordinadas de UID e GID do Podman antes de abrir o login.', 409);
+    }
+    credencial = conferirCredencial();
+  } catch (e) {
+    await podman('podman', ['rm', '--force', '--ignore', id], opcoes).catch(() => {});
+    throw e;
+  }
   const processo = spawn('podman', ['start', '--attach', '--interactive', id], { stdio: ['pipe', 'pipe', 'ignore'] });
   processo.once('close', () => {
     // Também libera um container que foi criado mas não chegou a iniciar.
@@ -52,8 +79,10 @@ function iniciarProcesso(slug, perfil, credencial) {
   return processo;
 }
 
-function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = iniciarProcesso }) {
+function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = iniciarProcesso, relogio = Date.now }) {
   const sessoes = new Map();
+  const abrindo = new Set();
+  const ultimaAbertura = new Map();
   function parar(s) {
     clearInterval(s.vigia);
     if (sessoes.get(s.chave) === s) sessoes.delete(s.chave);
@@ -64,28 +93,40 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
   }
   function conferir(s) {
     const atual = recursos.acesso(s.slug, s.id);
-    if (!atual || atual.instancia !== s.instancia || atual.versao !== s.versao || atual.invalida) {
+    if (!atual || atual.instancia !== s.instancia || atual.versao !== s.versao || atual.invalida || atual.revisar) {
       parar(s);
       return false;
     }
     return true;
   }
-  function abrir(slug, id) {
+  async function abrir(slug, id) {
     validarId(id);
     const acesso = recursos.acesso(slug, id);
     exigir(acesso, 'Este agente não recebeu o login solicitado.', 403);
+    exigir(!acesso.revisar, 'O sistema não confirmou o login anterior. Revise o perfil e guarde o login de novo para retomar.', 409);
     exigir(!acesso.invalida, 'Senha inválida. Peça ao responsável para corrigi-la no cofre global.', 409);
     const chave = slug + '/' + id;
     const existente = sessoes.get(chave);
     if (existente && conferir(existente)) return existente;
-    exigir(sessoes.size < 16, 'O limite de navegadores ativos foi atingido. Feche uma sessão sem uso.', 429);
+    exigir(!abrindo.has(slug) && ![...sessoes.values()].some(s => s.slug === slug),
+      'Já existe um navegador deste agente. Feche a sessão anterior antes de abrir outra.', 409);
+    exigir(sessoes.size + abrindo.size < MAX_SESSOES && sistema.freemem() >= MEMORIA,
+      'O servidor está no limite de navegadores disponíveis. Feche uma sessão e tente novamente.', 429);
+    const agora = relogio();
+    for (const [nome, inicio] of ultimaAbertura) if (agora - inicio >= 5000) ultimaAbertura.delete(nome);
+    exigir(!ultimaAbertura.has(slug), 'Aguarde alguns segundos antes de abrir outro navegador.', 429);
     const perfil = perfilDe(id);
-    const processo = recursos.comAgente(slug, () => {
-      const atual = recursos.acesso(slug, id);
-      exigir(atual && !atual.invalida && atual.versao === acesso.versao && atual.instancia === acesso.instancia,
-        'A permissão mudou enquanto a sessão abria.', 409);
-      return iniciar(slug, perfil, atual.abrirCredencial());
-    });
+    ultimaAbertura.set(slug, agora);
+    abrindo.add(slug);
+    let processo;
+    try {
+      processo = await recursos.comAgente(slug, () => iniciar(slug, perfil, () => {
+        const atual = recursos.acesso(slug, id);
+        exigir(atual && !atual.invalida && !atual.revisar && atual.versao === acesso.versao && atual.instancia === acesso.instancia,
+          'A permissão mudou enquanto a sessão abria.', 409);
+        return atual.abrirCredencial();
+      }));
+    } finally { abrindo.delete(slug); }
     const s = { chave, slug, id, instancia: acesso.instancia, versao: acesso.versao, processo, pedidos: new Map(),
       estado: 'abrindo', ultimoUso: Date.now(), numero: 0 };
     sessoes.set(chave, s);
@@ -101,9 +142,12 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
       try {
         const msg = JSON.parse(linha);
         if (!conferir(s)) return;
-        if (ESTADOS.has(msg.estado)) s.estado = msg.estado;
-        if (msg.estado === 'senha-invalida') {
-          recursos.recusado(id, s.versao);
+        if (ESTADOS.has(msg.estado)) {
+          if (msg.estado !== s.estado) s.desafio = msg.estado === 'desafio' ? crypto.randomUUID() : null;
+          s.estado = msg.estado;
+        }
+        if (msg.estado === 'senha-invalida' || msg.estado === 'revisar-login') {
+          recursos.recusado(id, s.versao, msg.estado === 'revisar-login');
           parar(s);
           return;
         }
@@ -124,9 +168,16 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     for (const k of ['texto', 'nome']) {
       exigir(p[k] == null || (typeof p[k] === 'string' && p[k].length <= 4096), 'O campo excede o limite desta ação.');
     }
-    const s = abrir(slug, p.id);
+    const chave = slug + '/' + validarId(p.id);
+    if (acao === 'fechar') {
+      const existente = sessoes.get(chave);
+      if (existente) parar(existente);
+      return { estado: 'fechada' };
+    }
+    const s = humano ? sessoes.get(chave) : await abrir(slug, p.id);
+    if (humano) exigir(s && conferir(s) && s.estado === 'desafio' && s.desafio === p.desafio,
+      'A verificação mudou. Reabra a Tela para usar o desafio atual.', 409);
     s.ultimoUso = Date.now();
-    if (acao === 'fechar') { parar(s); return { estado: 'fechada' }; }
     if (acao === 'estado' || (humano ? s.estado !== 'desafio' : s.estado !== 'ativa')) return { estado: s.estado };
     exigir(s.pedidos.size === 0, 'Há outra ação em andamento nesta Tela.', 409);
     const numero = ++s.numero;
@@ -143,7 +194,7 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     return r;
   }
   function desafios() {
-    return [...sessoes.values()].filter(s => conferir(s) && s.estado === 'desafio').map(s => ({ slug: s.slug, id: s.id }));
+    return [...sessoes.values()].filter(s => conferir(s) && s.estado === 'desafio').map(s => ({ slug: s.slug, id: s.id, desafio: s.desafio }));
   }
   return { operar, desafios, parar: () => [...sessoes.values()].forEach(parar) };
 }

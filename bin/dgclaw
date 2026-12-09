@@ -1399,6 +1399,9 @@ agente_criar() {
     if [ "$ENSAIO" != 1 ] && { [ -e "$C_CASA/cofre/global.env" ] || [ -e "$C_CASA/runner/biblioteca" ]; } && [ -z "$(agentes_obter "$C_SLUG")" ]; then
         falha "a casa de $C_SLUG contem recursos de uma instancia anterior sem registro." "preserve a casa em backup e restaure o registro correspondente ou crie o novo agente com outro nome."
     fi
+    if [ "$ENSAIO" != 1 ] && [ -n "$(agentes_obter "$C_SLUG")" ] && { [ ! -d "$C_HOME" ] || [ -L "$C_HOME" ]; }; then
+        falha "a casa registrada de $C_SLUG esta ausente ou mudou de lugar." "restaure a casa original de um backup ou use outro identificador para criar um agente."
+    fi
     # Antes de gravar qualquer coisa: um restricoes.json estragado para aqui, com tudo como estava.
     restricoes_conferir "$C_SLUG"
 
@@ -1504,6 +1507,21 @@ _agente_reiniciar_sob_trava() {
     restricoes_conferir_ao_iniciar "$slug"
 }
 
+parar_logins_empresa() {
+    local slug="$1"
+    # O Web segura a mesma trava ao criar um navegador. Encerra só os auxiliares
+    # deste agente antes de retirar a rede, mesmo se o Web tiver sido reiniciado.
+    local auxiliares cid
+    if [ "$ENSAIO" != 1 ]; then
+        auxiliares="$(podman ps --all --quiet --no-trunc --filter "label=io.dgclaw.login=$slug")" || falha "nao consegui listar as sessoes de navegador de $slug." "confira o Podman antes de remover o agente."
+        while IFS= read -r cid; do
+            [ -n "$cid" ] || continue
+            [[ "$cid" =~ ^[a-f0-9]{64}$ ]] || falha "o Podman devolveu um identificador de navegador invalido." "confira o estado dos containers e repita."
+            executar podman rm --force --ignore "$cid" >/dev/null
+        done <<<"$auxiliares"
+    fi
+}
+
 agente_acao() {
     local acao="$1"; shift
     exigir_slug "${1:-}" "$acao"
@@ -1512,7 +1530,10 @@ agente_acao() {
     existe_agente "$slug" || falha "nao conheco o agente '$slug' (nao esta no agentes.json e nao tem container)." \
         "veja os que existem com: dgclaw agente listar"
     case "$acao" in
-        parar)
+        parar) (
+            trava_agente_pegar "$slug"
+            podman() { command podman "$@" 6>&-; }
+            parar_logins_empresa "$slug"
             # O marcador vai antes do stop: a sentinela nunca ve o container parado sem ele. Se o stop falha, o agente
             # continua ligado e o marcador sai.
             sentinela_marcar_parado "$slug" "$c"
@@ -1523,7 +1544,7 @@ agente_acao() {
                 exit "$rc"
             fi
             ok "agente $slug parado"
-            ;;
+            ) ;;
         iniciar)
             sentinela_desmarcar_parado "$slug"
             # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro.
@@ -2310,17 +2331,7 @@ agente_remover() {
 
     trava_agente_pegar "$slug"
     podman() { command podman "$@" 6>&-; }
-    # O Web segura a mesma trava ao criar um navegador. Encerra só os auxiliares
-    # deste agente antes de retirar a rede, mesmo se o Web tiver sido reiniciado.
-    local auxiliares cid
-    if [ "$ENSAIO" != 1 ]; then
-        auxiliares="$(podman ps --all --quiet --no-trunc --filter "label=io.dgclaw.login=$slug")" || falha "nao consegui listar as sessoes de navegador de $slug." "confira o Podman antes de remover o agente."
-        while IFS= read -r cid; do
-            [ -n "$cid" ] || continue
-            [[ "$cid" =~ ^[a-f0-9]{64}$ ]] || falha "o Podman devolveu um identificador de navegador invalido." "confira o estado dos containers e repita."
-            executar podman rm --force --ignore "$cid" >/dev/null
-        done <<<"$auxiliares"
-    fi
+    parar_logins_empresa "$slug"
     local destino
     destino="$DG_APOSENTADOS/$slug-$(date +%Y%m%d-%H%M%S)"
     sentinela_desmarcar_parado "$slug"
@@ -2779,7 +2790,7 @@ imagem_construir() {
             ok "construcao da imagem iniciada em segundo plano. Acompanhe com: dgclaw imagem status"
             ;;
         --agora)
-            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DGCLAW_IMAGEM")
+            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DGCLAW_IMAGEM" -t localhost/dgclaw-login-base:instalada)
             [ -f "$ctx/container/Containerfile" ] || falha "nao achei $ctx/container/Containerfile." "reinstale o DG Claw com o instalador."
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
             criar_pasta 750 0:0 "$DG_LOG"
@@ -2793,6 +2804,8 @@ imagem_construir() {
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
             podman build --http-proxy=false "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | tee -a "$log" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
+            podman build --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada "$ctx/container/login" >>"$log" 2>&1 \
+                || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
             ok "imagem pronta"
             ;;
         *) falha "opcao desconhecida: $1" "use: dgclaw imagem construir [--agora]" ;;

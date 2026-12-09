@@ -72,6 +72,9 @@ test('herança, precedência pessoal, nomes sem valores, retirada e novo agente 
   await assert.rejects(conceder({ base: antiga }), { status: 409 });
   await conceder({ chaves: [entrada] });
   assert.ok(fs.statSync(global).size > 0);
+  fs.writeFileSync(global, 'conteudo desatualizado');
+  recursos.restaurarProjecoes();
+  assert.ok(!fs.readFileSync(global, 'utf8').includes('desatualizado'));
   lista[0].instancia = crypto.randomUUID();
   assert.deepEqual(recursos.painel().agentes[0].efetivo.chaves, []);
   await recursos.executar({ acao: 'aplicar' });
@@ -83,7 +86,7 @@ test('edição e restauração ao vivo nos dois motores, script auxiliar e isola
   const { raiz, recursos, conceder, reinicios } = bancada(t);
   const id = 'resumo';
   const publicar = (texto, base) => recursos.executar({ acao: 'skill', id, base,
-    arquivos: { 'SKILL.md': texto, 'scripts/ler.py': 'print(1)' } });
+    executaveis: ['scripts/ler.py'], arquivos: { 'SKILL.md': texto, 'scripts/ler.py': 'print(1)' } });
   const v1 = (await publicar('primeira')).skills[0].atual;
   await conceder({ skills: [id] });
   const home = path.join(raiz, 'um/home');
@@ -94,6 +97,7 @@ test('edição e restauração ao vivo nos dois motores, script auxiliar e isola
     const leitura = ['-r', path.join(view, id, 'SKILL.md')];
     assert.throws(() => execFileSync('test', leitura, { uid: 65534, gid: 65534, stdio: 'ignore' }));
   }
+  assert.equal(fs.statSync(path.join(view, id, 'scripts/ler.py')).mode & 0o777, 0o555);
   const helper = path.join(__dirname, '../../scripts/biblioteca-links.py');
   execFileSync('python3', ['-I', '-c', "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])['sincronizar'](Path(sys.argv[2]), Path(sys.argv[3]))", helper, home, view]);
   const v2 = (await publicar('segunda', v1)).skills[0].atual;
@@ -119,7 +123,9 @@ test('login protegido, desafio humano, revogação e recusa sem retentar', async
   const senha = crypto.randomUUID();
   const usuario = crypto.randomUUID();
   let processo;
-  const logins = criarLoginsEmpresa({ recursos, perfilDe: () => ({}), iniciar: (_slug, _perfil, credencial) => {
+  let agora = 0;
+  const logins = criarLoginsEmpresa({ recursos, perfilDe: () => ({}), relogio: () => agora, iniciar: (_slug, _perfil, abrir) => {
+    const credencial = abrir();
     assert.ok(credencial[0] === usuario && credencial[1] === senha);
     processo = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stdin: new PassThrough(), kill() {} });
     return processo;
@@ -133,16 +139,26 @@ test('login protegido, desafio humano, revogação e recusa sem retentar', async
   assert.equal((await logins.operar('um', { id }, false)).estado, 'abrindo');
   processo.stdout.write('{"estado":"desafio"}\n');
   assert.deepEqual(await logins.operar('um', { id, acao: 'ler' }, false), { estado: 'desafio' });
-  assert.deepEqual(logins.desafios(), [{ slug: 'um', id }]);
+  const [desafio] = logins.desafios();
+  assert.equal(desafio.slug, 'um');
+  assert.equal(desafio.id, id);
+  assert.ok(desafio.desafio);
+  await assert.rejects(logins.operar('um', { id, acao: 'ver', desafio: 'vencido' }, true), { status: 409 });
   processo.stdout.write('{"estado":"ativa"}\n');
   assert.equal((await logins.operar('um', { id }, false)).estado, 'ativa');
   await conceder({});
   await assert.rejects(logins.operar('um', { id }, false), { status: 403 });
   await conceder({ logins: [id] });
+  agora += 5000;
   await logins.operar('um', { id }, false);
   processo.stdout.write('{"estado":"senha-invalida"}\n');
   await assert.rejects(logins.operar('um', { id }, false), { status: 409 });
   assert.ok(!JSON.stringify(recursos.painel()).includes(senha));
+  await recursos.executar({ acao: 'revogar-login', id });
+  assert.deepEqual(recursos.painel().logins, []);
+  await recursos.executar({ acao: 'login', id, usuario, senha });
+  assert.equal(recursos.acesso('um', id), null);
+  assert.deepEqual(await logins.operar('dois', { id, acao: 'fechar' }, false), { estado: 'fechada' });
 });
 
 test('o servidor exige sessão do dono, origem própria e bloqueia a administração pela caixa', async t => {

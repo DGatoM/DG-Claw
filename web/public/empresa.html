@@ -37,34 +37,36 @@
     <p>Se houver uma chave pessoal com o mesmo nome, o agente usa a pessoal.</p></details>
   <p id="mensagem" role="status" aria-live="polite"></p>
   <section class="co-sec"><h2>Cofre global</h2><p id="nomesChaves"></p>
-    <form id="chave"><label>Nome da variável<input name="nome" required placeholder="SERVICO_API_KEY" autocomplete="off"></label>
-    <label>Valor<input name="valor" type="password" required autocomplete="new-password"></label>
+    <form method="post" id="chave"><label>Nome da variável<input name="nome" required placeholder="SERVICO_API_KEY" autocomplete="off"></label>
+    <label>Valor<input data-sensivel disabled name="valor" type="password" required autocomplete="new-password"></label>
     <button class="co-btn co-pri">Guardar chave</button></form>
-    <form id="revogar"><label>Chave a revogar<select name="nome" required></select></label><button class="co-btn">Revogar chave</button></form>
+    <form method="post" id="revogar"><label>Chave a revogar<select name="nome" required></select></label><button class="co-btn">Revogar chave</button></form>
   </section>
   <section class="co-sec"><h2>Logins protegidos</h2><p>O robô usa estas credenciais para abrir o sistema. O agente recebe a sessão.</p>
-    <p id="loginsEstado"></p><form id="login"><label>Sistema<input name="id" required placeholder="sistema" pattern="[a-z][a-z0-9-]{0,31}"></label>
-    <label>Usuário<input name="usuario" required autocomplete="off"></label><label>Senha<input type="password" name="senha" required autocomplete="new-password"></label>
+    <p id="loginsEstado"></p><form method="post" id="login"><label>Sistema<input name="id" required placeholder="sistema" pattern="[a-z][a-z0-9-]{0,31}"></label>
+    <label>Usuário<input data-sensivel disabled name="usuario" required autocomplete="off"></label><label>Senha<input type="password" data-sensivel disabled name="senha" required autocomplete="new-password"></label>
     <label class="opcao"><input type="checkbox" name="invalida"> Senha já recusada pelo serviço. Aguardar correção.</label>
-    <button class="co-btn co-pri">Guardar login</button></form><div id="desafios"></div>
+    <button class="co-btn co-pri">Guardar login</button></form>
+    <form method="post" id="revogarLogin" hidden><label>Login a excluir<select name="id" required></select></label><button class="co-btn">Excluir login e retirar acessos</button></form><div id="desafios"></div>
     <div id="telaDesafio" hidden><h3>Tela de verificação</h3>
       <p>Toque no desafio. Se precisar digitar, toque primeiro no campo da imagem.</p>
       <img id="imagemDesafio" alt="Desafio de verificação do sistema" draggable="false">
-      <form id="codigoDesafio"><label>Código ou texto da verificação<input name="codigo" type="password" autocomplete="off"></label>
+      <form method="post" id="codigoDesafio"><label>Código ou texto da verificação<input data-sensivel disabled name="codigo" type="password" autocomplete="off"></label>
       <button class="co-btn">Digitar na Tela</button></form>
       <button class="co-btn" id="enterDesafio">Pressionar Enter</button>
       <button class="co-btn" id="fecharDesafio">Fechar Tela</button></div></section>
   <section class="co-sec"><h2>Biblioteca de skills</h2><label>Skill<select id="skillEscolhida"></select></label>
-    <form id="skill"><label>Identificador<input name="id" required pattern="[a-z][a-z0-9-]{0,31}" placeholder="relatorio"></label>
+    <form method="post" id="skill"><label>Identificador<input name="id" required pattern="[a-z][a-z0-9-]{0,31}" placeholder="relatorio"></label>
     <label>Roteiro SKILL.md<textarea name="roteiro" rows="9" required spellcheck="false"></textarea></label>
     <label>Adicionar ou substituir arquivos de apoio<input name="anexos" type="file" multiple webkitdirectory></label>
     <small>Escolha a pasta da skill para incluir scripts e subpastas. O campo acima edita o roteiro.</small>
+    <label>Arquivos executáveis, um caminho por linha<textarea name="executaveis" rows="2" spellcheck="false" placeholder="scripts/relatorio.py"></textarea></label>
     <button class="co-btn co-pri">Publicar versão</button></form>
-    <form id="historico"><label>Histórico de versões<select name="versao"></select></label><button class="co-btn">Restaurar versão</button></form>
+    <form method="post" id="historico"><label>Histórico de versões<select name="versao"></select></label><button class="co-btn">Restaurar versão</button></form>
   </section>
   <section class="co-sec"><h2>Atribuições</h2>
     <label>Agente ou papel<select id="alvo"></select></label>
-    <form id="permissoes"><label id="novoPapel">Nome do papel<input name="id" placeholder="atendimento"></label>
+    <form method="post" id="permissoes"><label id="novoPapel">Nome do papel<input name="id" placeholder="atendimento"></label>
     <fieldset id="papeis"><legend>Papéis recebidos</legend></fieldset>
     <fieldset id="chaves"><legend>Chaves globais</legend></fieldset>
     <fieldset id="skills"><legend>Skills da biblioteca</legend></fieldset>

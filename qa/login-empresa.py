@@ -96,6 +96,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 caixa = await s.pagina.locator("#desafio").bounding_box()
                 await s.agir({"acao": "clicar", "humano": True, "x": caixa["x"] + 2, "y": caixa["y"] + 2})
                 await esperar("ativa")
+                await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")
+                self.assertEqual((await s.agir({"acao": "ler"}))["estado"], "ativa")
                 modo = "recusar"
                 await s.pagina.goto(PERFIL["entrada"])
                 await esperar("senha-invalida")
