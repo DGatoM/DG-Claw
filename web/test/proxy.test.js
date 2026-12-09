@@ -16,6 +16,10 @@ function painelFalso() {
     req.on('data', (c) => partes.push(c));
     req.on('end', () => {
       visto.push({ metodo: req.method, url: req.url, headers: req.headers, corpo: Buffer.concat(partes).toString('utf8') });
+      if (req.url === '/p/ana/index.html' || req.url === '/p/ana/js/api.js' || req.url === '/p/ana/api/documento') {
+        res.writeHead(200, { 'Content-Type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' });
+        res.end('documento de bancada vindo do container'); return;
+      }
       if (req.url.startsWith('/p/ana/sse')) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         res.write('data: um\n\n');
@@ -80,7 +84,7 @@ test('proxy: apaga X-DGClaw-* do navegador (em qualquer caixa) e acrescenta os d
   try {
     const r = await s.t.c.get('/p/ana/api/estado?x=1', { headers: { 'X-DGClaw-Proxy': 'forjado', 'x-dgclaw-usuario': 'invasor', 'X-DGCLAW-PROXY': 'forjado2', Accept: 'application/json' } });
     assert.equal(r.status, 200);
-    assert.equal(r.headers['x-do-painel'], 'sim', 'cabeçalhos do painel passam');
+    assert.equal(r.headers['x-do-painel'], undefined, 'somente cabeçalhos de dados autorizados passam');
     assert.equal(r.headers['set-cookie'], undefined, 'Set-Cookie do painel não chega ao navegador');
     assert.equal(r.json.ok, true, 'o corpo chega igual');
     assert.match(String(r.headers['content-type']), /application\/json/);
@@ -184,7 +188,7 @@ test('proxy: WebSocket (upgrade) passa com os mesmos cabeçalhos de confiança e
     const ok = await abre({ Cookie: cookie, Origin: `http://127.0.0.1:${s.t.porta}`, 'X-DGClaw-Proxy': 'forjado' });
     assert.equal(ok.status, 101); assert.equal(ok.eco, 'eco:oi');
     assert.equal(ok.headers['set-cookie'], undefined, 'Set-Cookie do painel não passa na resposta 101');
-    assert.equal(ok.headers['x-do-painel'], 'ws', 'os outros cabeçalhos da 101 passam');
+    assert.equal(ok.headers['x-do-painel'], undefined, 'somente cabeçalhos do protocolo passam');
     const up = s.painel.visto.find((v) => v.metodo === 'UPGRADE');
     assert.equal(up.headers['x-dgclaw-proxy'], VALOR_PROXY);
     assert.equal(up.headers['x-dgclaw-usuario'], 'dono');
@@ -192,5 +196,23 @@ test('proxy: WebSocket (upgrade) passa com os mesmos cabeçalhos de confiança e
     assert.notEqual(semSessao.status, 101);
     const origemRuim = await abre({ Cookie: cookie, Origin: 'https://mal.com' });
     assert.notEqual(origemRuim.status, 101);
+  } finally { await s.fechar(); }
+});
+
+test('página e script executáveis do painel vêm do host; documento de um agente recebe isolamento', async () => {
+  const s = await cenario();
+  try {
+    await s.t.login();
+    const html = await s.t.c.get('/p/ana/index.html');
+    assert.equal(html.status, 200);
+    assert.ok(!html.texto.includes('documento de bancada vindo do container'));
+    assert.match(html.texto, /<script nonce=/);
+    assert.match(html.headers['content-security-policy'], /script-src-attr 'none'/);
+    const js = await s.t.c.get('/p/ana/js/api.js');
+    assert.ok(!js.texto.includes('documento de bancada vindo do container'));
+    assert.match(js.headers['content-type'], /javascript/);
+    const arquivo = await s.t.c.get('/p/ana/api/documento');
+    assert.equal(arquivo.headers['content-type'], 'application/octet-stream');
+    assert.match(arquivo.headers['content-security-policy'], /sandbox/);
   } finally { await s.fechar(); }
 });

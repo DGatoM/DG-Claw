@@ -254,6 +254,8 @@ Personalizacoes do programa (o que o Admin mudou no DG Claw)
       Exemplo:  sudo dgclaw personalizacoes conferir
 
 Colaboradores (quem conversa com UM agente)
+  dgclaw dono listar | adicionar <email> | revogar <usuario>
+      Cada dono tem senha própria e acessa todos os agentes e o Admin.
   dgclaw colaborador criar <agente> <email> [--nome "<Nome>"] [--json]
       Cria o acesso e mostra o texto do convite pronto para copiar (endereco, login e senha temporaria).
       Outros: listar [agente], reenviar <id-ou-email>, revogar <id-ou-email>. Ver "dgclaw colaborador ajuda".
@@ -3244,6 +3246,7 @@ main() {
         imagem) imagem_main "$@" ;;
         senha) senha_main "$@" ;;
         seguranca) seguranca_main "$@" ;;
+        dono) python3 -I "$APP_DIR/web/bin/dono.py" "$(colab_socket)" "$@" ;;
         colaborador) colaborador_main "$@" ;;
         sentinela) sentinela_main "$@" ;;
         dominio) dominio_main "$@" ;;

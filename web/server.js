@@ -25,7 +25,7 @@ const { instanciaDe } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
-const { apiEmpresa, limiteEmpresa, permitirNaEmpresa } = require('./lib/origem-empresa');
+const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/');
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
@@ -170,7 +170,7 @@ function criarServidor(opcoes) {
   const registro = criarRegistro({ caminho: config.agentesPath, log });
   const runner = criarRunner({ log, timeoutMs: opcoes.timeoutRunnerMs });
   const auth = criarAuth({ config, log, agora: opcoes.agora });
-  const colaboradores = criarColaboradores({ config, log, agora: opcoes.agora, gerarHash: (senha) => auth.gerarHash(senha) });
+  const colaboradores = criarColaboradores({ config, log, ehDono: email => auth.donos.doPrincipal(email) || !!auth.donos.obter(email), agora: opcoes.agora, gerarHash: (senha) => auth.gerarHash(senha) });
   auth.ligarColaboradores(colaboradores);
   // Cadeado com Face ID (opcional, por aparelho): destrava sessão já autenticada, nunca cria sessão. Ver lib/cadeado.js.
   const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax });
@@ -194,7 +194,7 @@ function criarServidor(opcoes) {
   const compartilhados = criarCompartilhados(conversa);
   const onboarding = criarOnboarding({ config, registro, conversa, midia, log, imagem: opcoes.imagem });
   const login = criarLogin({ runner, conversa, log, agora: opcoes.agora, oiPrazoMs: opcoes.loginOiPrazoMs, oiPassoMs: opcoes.loginOiPassoMs, provedores: opcoes.provedores });
-  const empresa = criarEmpresaRotas({ config, registro, ativarAgente: opcoes.ativarRecursosEmpresa });
+  const empresa = criarEmpresaRotas({ config, registro, log, ativarAgente: opcoes.ativarRecursosEmpresa });
   const cofreAgente = criarCofreAgente({ config, log, reiniciar: opcoes.reiniciarCofre });
   const voz = opcoes.voz || criarVoz({ env: config.env, log });
   const contaColab = criarContaColaborador({ dataDir: config.dataDir, login, log, agora: opcoes.agora, escreveArquivo: opcoes.escreveContaAgentes });
@@ -484,7 +484,7 @@ function criarServidor(opcoes) {
     const r = await auth.verificaSenha(usuarioDigitado, String(campos.senha), ip);
     if (r.ok) {
       let s;
-      try { s = auth.criaSessao(r.usuario, req, r.colaborador); } catch (e) {
+      try { s = auth.criaSessao(r.usuario, req, r.colaborador, r.dono); } catch (e) {
         log('aviso', `Login de ${r.usuario} (ip ${ip}) não emitiu sessão: ${e.message}`);
         return json ? H.erroJson(res, e.status || 500, e.message) : voltaAoLogin(res, 'credenciais', next, usuarioDigitado);
       }
@@ -608,11 +608,8 @@ function criarServidor(opcoes) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     const m = req.method;
-    if (apiEmpresa(p) && !limiteEmpresa(req, config).seguro) {
-      return H.erroJson(res, 403, 'A administração do cofre exige o endereço exclusivo da empresa. Abra Recursos da empresa pelo menu do Admin.');
-    }
-    if (apiEmpresa(p) && cadeado.precisaVincularEmpresa(req, sessao)) {
-      return H.erroJson(res, 423, 'Abra /face-id no endereço do cofre e cadastre este aparelho para usar os recursos da empresa.');
+    if (apiEmpresa(p) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
+      return H.erroJson(res, 403, 'Abra o cofre pelo endereço do próprio painel.');
     }
     if (p === '/api/v1/sessao-empresa' || apiEmpresa(p)) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
@@ -1164,7 +1161,7 @@ function criarServidor(opcoes) {
   const turnos = new Map(); // slug -> { autor: { dono:true } | { colaborador_id }, misto: bool }
   const pendencias = new Map(); // slug -> { id, ok } (ok: o colaborador pode responder)
   const autorDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? { colaborador_id: sessao.colaborador_id } : { dono: true });
-  const identidadeDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : 'dono');
+  const identidadeDe = (sessao) => (sessao && sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao?.dono_id ? 'dono:' + sessao.dono_id : 'dono'));
   const mesmoAutor = (a, b) => (a.dono ? !!b.dono : a.colaborador_id === b.colaborador_id);
   /**
    * Só a execução efetiva de um envio chama isto (nunca a devolução do cache de um cliente_id repetido).
@@ -1454,27 +1451,6 @@ function criarServidor(opcoes) {
     const p = url.pathname;
     const m = req.method;
 
-    const limite = limiteEmpresa(req, config);
-    if (limite.reservado) {
-      if (!limite.seguro || (ehMutacao(req) && req.headers.origin !== limite.origem)) {
-        return H.erroJson(res, 403, 'Abra o cofre pelo endereço HTTPS exclusivo.');
-      }
-      if (p === '/' && m === 'GET') {
-        res.writeHead(302, { Location: '/empresa', 'Cache-Control': 'no-store' }); return res.end();
-      }
-      if (!permitirNaEmpresa(p, m)) {
-        if (limite.painel && m === 'GET' && req.headers['sec-fetch-dest'] === 'document'
-            && /^\/(?:a|p)\/[a-z0-9][a-z0-9-]{0,30}(?:\/|$)/.test(p)) {
-          res.writeHead(302, { Location: limite.painel + p + url.search, 'Cache-Control': 'no-store' });
-          return res.end();
-        }
-        return H.erroJson(res, 404, 'Esta rota pertence ao painel principal.');
-      }
-      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; worker-src 'none'; base-uri 'none'; object-src 'none'");
-      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    }
-
     if (p === '/api/saude' && (m === 'GET' || m === 'HEAD')) {
       const est = registro.estado();
       return H.enviaJson(res, 200, { ok: true, agentes: est.ok ? est.agentes.length : null, registro_ok: est.ok, login_trancado: auth.trancado });
@@ -1579,6 +1555,11 @@ function criarServidor(opcoes) {
     if (p === '/api/v1/anonimizar/docs.md' && (m === 'GET' || m === 'HEAD')) { rotasAnonimizar.servirDocs(res); return undefined; }
     // O índice do manual também é público (o agente lê sem credencial, como as outras docs.md).
     if (p === '/api/v1/manual/docs.md' && (m === 'GET' || m === 'HEAD')) return servirManual(req, res, m, 'README');
+    if (sessao?.papel === 'dono' && !sessao.via && ehMutacao(req)) {
+      // Apenas o método, a família da rota e o resultado. Texto, valores e URLs de consulta ficam fora da auditoria.
+      const recurso = p.match(/^\/(api\/v1\/)?([a-z][a-z-]{0,31})(?:\/|$)/)?.[2] || 'painel';
+      res.once('finish', () => log('info', `Auditoria do dono ${sessao.usuario}: ${m} ${recurso}, HTTP ${res.statusCode}.`));
+    }
     if (sessao && !sessao.via) {
       // O cookie de papel só serve para a tela esconder o que não é do colaborador; aqui ele se conserta sozinho.
       if (H.parseCookies(req.headers.cookie).dgclaw_papel !== sessao.papel) res.setHeader('Set-Cookie', auth.cookiePapel(sessao.papel, req));
@@ -1701,15 +1682,6 @@ function criarServidor(opcoes) {
       res.setHeader('X-Frame-Options', 'DENY');
       if (!sessao) return semSessaoPagina(req, res, url);
       if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
-      if (!limite.seguro) {
-        if (!limite.origem) return H.paginaErro(res, 503, 'O cofre precisa de endereço próprio',
-          'Configure DGCLAW_EMPRESA_ORIGEM no Web e encaminhe esse endereço HTTPS para o DG Claw. O catálogo também está disponível no socket privado do host.');
-        res.writeHead(302, { Location: limite.origem + '/empresa?agente=admin', 'Cache-Control': 'no-store' });
-        return res.end();
-      }
-      if (cadeado.precisaVincularEmpresa(req, sessao)) {
-        res.writeHead(302, { Location: '/face-id', 'Cache-Control': 'no-store' }); return res.end();
-      }
       if (!servirArquivo(req, res, path.join(config.publicDir, 'empresa.html'), 'no-store')) {
         H.paginaErro(res, 500, 'Tela indisponível', 'Confira a instalação do DG Claw Web.');
       }
@@ -1851,7 +1823,6 @@ function criarServidor(opcoes) {
   servidor.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url, 'http://local');
-      if (limiteEmpresa(req, config).reservado) { socket.destroy(); return; }
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
       const sessao = auth.sessaoDoPedido(req);
       const nega = (status, motivo) => { socket.write(`HTTP/1.1 ${status} Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${motivo}`); socket.destroy(); };
@@ -1898,8 +1869,30 @@ function criarServidor(opcoes) {
       let url;
       try { url = new URL(req.url, 'http://local'); } catch (_) { return H.erroJson(res, 400, 'Não entendi o endereço pedido.'); }
       const p = url.pathname;
+      if (p === '/api/v1/donos') {
+        if (req.method === 'GET') return H.enviaJson(res, 200, { donos: auth.donos.lista() });
+        if (req.method !== 'POST') return H.erroJson(res, 405, 'Use GET ou POST no socket privado.');
+        const dados = await H.lerJson(req, 8192);
+        try {
+          if (dados.acao === 'adicionar') {
+            if (typeof dados.senha !== 'string' || dados.senha.length < 12 || dados.senha.length > 512) return H.erroJson(res, 400, 'Use uma senha de 12 a 512 caracteres.');
+            const email = colaboradores.normalizaEmail(dados.email);
+            const hash = await auth.gerarHash(dados.senha);
+            if (colaboradores.porEmailAtivo(email)) return H.erroJson(res, 409, 'Revogue o vínculo de colaborador antes de cadastrar o dono.');
+            auth.donos.adicionar(email, hash);
+          } else if (dados.acao === 'revogar') {
+            const id = auth.donos.revogar(dados.email);
+            proxy.revalidar();
+            if (id) await cadeado.removerDoTitular('dono:' + id);
+          } else return H.erroJson(res, 400, 'Escolha adicionar ou revogar.');
+          log('info', `Administração local pelo socket: ${dados.acao} dono ${String(dados.email).trim().toLowerCase()}.`);
+          return H.enviaJson(res, 200, { donos: auth.donos.lista() });
+        } catch (e) {
+          return H.erroJson(res, e.status || 503, e.status ? e.message : 'Confira o cadastro, o disco e as permissões do Web.');
+        }
+      }
       if (p === '/api/v1/empresa' || p === '/api/v1/empresa/skill') {
-        return empresa.rota(req, res, url, { usuario: auth.usuario, papel: 'dono' });
+        return empresa.rota(req, res, url, { usuario: 'host (socket privado)', papel: 'dono' });
       }
       if (p !== '/api/v1/colaboradores' && !p.startsWith('/api/v1/colaboradores/')) {
         return H.erroJson(res, 404, `Este canal do servidor só atende /api/v1/colaboradores e o catálogo /api/v1/empresa (recebi ${req.method} ${p.slice(0, 120)}). As outras rotas são do painel, no navegador.`);

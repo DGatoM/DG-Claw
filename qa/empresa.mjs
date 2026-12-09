@@ -24,18 +24,13 @@ try {
       { slug: 'teste', nome: 'Agente de teste', agente_id: 'a1', instancia: crypto.randomUUID(),
         runner: 'http://127.0.0.1:1', home_host: path.join(temp, 'home'), cofre_arquivo: path.join(temp, 'cofre/cofre.env') }],
     opcoesServidor: { publicDir: path.join(raiz, 'web/public'), ativarRecursosEmpresa: async () => {}, semSocketAdmin: true } });
-    const protegida = 'http://localhost:' + t.porta;
-    t.web.config.env.DGCLAW_EMPRESA_ORIGEM = protegida;
-    t.web.config.env.DGCLAW_PAINEL_ORIGEM = 'http://127.0.0.1:' + t.porta;
+    const protegida = 'http://127.0.0.1:' + t.porta;
     const ctx = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 }, baseURL: 'http://127.0.0.1:' + t.porta });
     try {
       const page = await ctx.newPage();
       const login = await ctx.request.post('/login', { data: { usuario: 'dono', senha }, headers: { Origin: 'http://127.0.0.1:' + t.porta } });
       assert.equal(login.status(), 200);
-      const segundo = await ctx.request.post(protegida + '/login', { data: { usuario: 'dono', senha }, headers: { Origin: protegida } });
-      assert.equal(segundo.status(), 200);
-      assert.equal((await ctx.request.get(protegida + '/p/teste/')).status(), 404);
-      assert.equal((await ctx.request.get('/api/v1/empresa')).status(), 403);
+      assert.equal((await ctx.request.get('/api/v1/empresa')).status(), 200);
       await page.goto('/a/admin');
       if (width === 390) await page.locator('#btnMenu').click();
       const grupo = page.locator('#mlG-seguranca-b');
@@ -71,7 +66,7 @@ try {
         await page.screenshot({ path: path.join(saida, 'empresa-' + width + '.png') });
       }
       await page.goto(protegida + '/a/admin');
-      assert.equal(new URL(page.url()).origin, t.web.config.env.DGCLAW_PAINEL_ORIGEM);
+      assert.equal(new URL(page.url()).origin, protegida);
       console.log(width + ' px: tutorial, publicação, atribuição, edição e largura aprovados.');
     } finally {
       await ctx.close();

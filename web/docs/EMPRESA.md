@@ -4,9 +4,9 @@ O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cof
 
 ## Endereço de administração
 
-Reserve um nome HTTPS exclusivo para o cofre e as concessões. O endereço que exibe conteúdo dos containers precisa ter outro nome de host. O menu do Admin encaminha a pessoa para o endereço reservado. No primeiro acesso por esse endereço, ela entra novamente com a conta do dono. A sessão fica vinculada à origem em que foi emitida. Se a conta já usa Face ID, cadastre o aparelho também em **Face ID** no endereço do cofre. O bloqueio por inatividade e a saída da conta passam a valer nessa sessão.
+Abra **Recursos da empresa** no menu do Admin ou acesse `/empresa` no endereço HTTPS do painel. O Web serve a interface instalada no host. O navegador recebe os dados dos agentes pelo proxy. Qualquer dono ativo pode aplicar concessões. A auditoria registra a identidade de quem as aplicou.
 
-No `web.env`, defina `DGCLAW_EMPRESA_ORIGEM=https://cofre.exemplo.org` com a origem da instância. Configure também `DGCLAW_PAINEL_ORIGEM` com o endereço HTTPS do painel principal para voltar à conversa pelo menu. Encaminhe o nome do cofre para o DG Claw Web por um proxy HTTPS que preserve o cabeçalho Host e informe o esquema original. Reinicie o Web após salvar. A origem reservada recusa páginas dos containers e conexões WebSocket. Sem essa configuração, o socket Unix do host continua disponível para a administração local.
+Cada dono entra com sua própria senha. No terminal do servidor, use `dgclaw dono adicionar <email>`, `dgclaw dono listar` e `dgclaw dono revogar <usuario>`. O cadastro pede a senha no terminal privado e guarda o hash scrypt. O acesso revogado perde suas sessões. Pelo menos um dono precisa permanecer ativo. O Face ID e a troca de senha são individuais.
 
 ## Conceder acesso
 

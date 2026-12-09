@@ -206,16 +206,12 @@ test('o servidor exige sessão do dono, origem própria e bloqueia a administra�
   const api = '/api/v1/empresa';
   assert.equal((await web.c.get(api)).status, 401);
   await web.login();
-  assert.equal((await web.c.get(api)).status, 403);
-  web.web.config.env.DGCLAW_EMPRESA_ORIGEM = 'http://127.0.0.1:' + web.porta;
-  assert.equal((await web.c.get(api)).status, 401);
-  await web.login();
   assert.equal((await web.c.get('/p/um/')).status, 404);
   assert.equal((await web.c.get(api)).status, 200);
   assert.equal((await web.c.post(api, { origin: 'https://alheio.invalid', json: { acao: 'aplicar' } })).status, 403);
   assert.equal((await web.c.get(api + '/docs.md')).status, 200);
   const anterior = { ...web.c.jar };
-  assert.equal((await web.c.post('/sair', { origin: web.web.config.env.DGCLAW_EMPRESA_ORIGEM })).status, 303);
+  assert.equal((await web.c.post('/sair', { origin: 'http://127.0.0.1:' + web.porta })).status, 303);
   Object.assign(web.c.jar, anterior);
   assert.equal((await web.c.get(api)).status, 401);
   assert.equal(web.web.caixa.rotaPermitida(api), false);

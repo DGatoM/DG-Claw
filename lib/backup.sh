@@ -134,7 +134,7 @@ atualizar_backup() {
         dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
         dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
         if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
-            for parte in empresa empresa.chave; do
+            for parte in empresa empresa.chave donos.json; do
                 if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
             done
         fi
@@ -150,7 +150,7 @@ atualizar_backup() {
             python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$dest" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_empresa")" --arquivo ||
                 falha "o catalogo do backup tem uma versao de skill incompleta." "confira a biblioteca e repita a copia antes de continuar."
         fi
-        for parte in empresa/catalogo.json empresa.chave; do
+        for parte in empresa/catalogo.json empresa.chave donos.json; do
             if [ -e "$dados_empresa/$parte" ]; then
                 tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
                     falha "o backup nao contem todos os arquivos do cofre." "confira a pasta de dados do Web."

@@ -18,7 +18,7 @@ async function ativar(a, reiniciar) {
     '/usr/bin/python3', '-I', '/opt/dgclaw/app/scripts/biblioteca-links.py'], opcoes);
 }
 
-function criarEmpresaRotas({ config, registro, ativarAgente }) {
+function criarEmpresaRotas({ config, registro, ativarAgente, log }) {
   const recursos = criarRecursosEmpresa({ config, registro, ativar: ativarAgente || ativar });
   // As pendências ficam visíveis para nova tentativa se um container ainda estiver desligado.
   void recursos.reconciliar().catch(() => {});
@@ -49,7 +49,9 @@ function criarEmpresaRotas({ config, registro, ativarAgente }) {
       if (req.method === 'GET') return H.enviaJson(res, 200, recursos.painel());
       if (req.method !== 'POST') return H.erroJson(res, 405, 'Use GET para consultar e POST para alterar.');
       const pedido = await H.lerJson(req, 2 * 1024 * 1024);
-      return H.enviaJson(res, 200, await recursos.executar(pedido));
+      const resultado = await recursos.executar(pedido);
+      if (log) log('info', `Recursos da empresa: ${sessao.usuario} aplicou ${pedido.acao}.`);
+      return H.enviaJson(res, 200, resultado);
     } catch (e) {
       // Uma falha de disco, Podman ou cifra pode carregar entrada/saída do processo. Nunca serializá-la.
       return H.erroJson(res, e instanceof ErroEmpresa ? e.status : 500, e instanceof ErroEmpresa ? e.message : 'Falha ao acessar os recursos. Confira o disco e as permissões do serviço Web.');
