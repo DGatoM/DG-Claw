@@ -4,10 +4,11 @@ from pathlib import Path
 import sys
 
 
-def pronta(runner):
+def pronta(runner, global_env):
     selo = runner / "empresa-esperada"
     if not selo.exists():
-        return not (runner / "integrado.json").exists() and not (runner / "biblioteca").exists()
+        return (not (runner / "integrado.json").exists() and not (runner / "biblioteca").exists()
+                and not global_env.exists())
     esperada = selo.read_text()
     instalada = json.loads((runner / "integrado.json").read_text()).get("revisaoAplicada")
     return len(esperada) == 64 and esperada == instalada
@@ -15,7 +16,7 @@ def pronta(runner):
 
 if __name__ == "__main__":
     try:
-        if pronta(Path("/etc/dgclaw-runner")):
+        if pronta(Path("/etc/dgclaw-runner"), Path("/run/dgclaw/cofre/global.env")):
             sys.exit(0)
     except (ValueError, OSError):
         pass

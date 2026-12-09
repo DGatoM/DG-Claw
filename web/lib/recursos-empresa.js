@@ -242,11 +242,16 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
         if (instalada?.instancia !== instanciaDe(a) || instalada.revisaoAplicada !== revisaoEfetiva(e, a)
           || esperada !== instalada.revisaoAplicada) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
       }
+      const anterior = structuredClone(e);
       alterar(e, p, lista);
       lista.forEach((a, i) => {
         if (antes[i] !== assinatura(e, a)) e.pendentes[a.slug] = { instancia: instanciaDe(a),
           reiniciar: ambientes[i] !== ambiente(e, a) || !!e.pendentes[a.slug]?.reiniciar };
       });
+      if (Object.keys(e.pendentes).length) {
+        anterior.pendentes = { ...e.pendentes };
+        salvar(anterior);
+      }
       // Antes do novo catálogo, a unidade já deve recusar a partida com a
       // distribuição anterior, inclusive numa queda durante a aplicação.
       for (const a of lista) {
@@ -339,6 +344,9 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     const fd = travarAgente(slug);
     try { return await operacao(); } finally { fs.closeSync(fd); }
   }
-  return { painel, conteudo, executar, acesso, recusado, comAgente, restaurarProjecoes, tentativa };
+  async function reconciliar() {
+    if (Object.keys(ler().pendentes).length) await executar({ acao: 'aplicar' });
+  }
+  return { painel, conteudo, executar, reconciliar, acesso, recusado, comAgente, restaurarProjecoes, tentativa };
 }
 module.exports = { criarRecursosEmpresa };

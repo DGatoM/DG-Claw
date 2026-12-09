@@ -2806,7 +2806,7 @@ imagem_construir() {
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
             local tags_login=(-t localhost/dgclaw-login:instalada)
             [ -z "${DGCLAW_VERSAO:-}" ] || tags_login+=(-t "localhost/dgclaw-login:$DGCLAW_VERSAO")
-            podman build --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
+            podman build --iidfile "$DG_ETC/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
             ok "imagem pronta"
             ;;
@@ -3204,6 +3204,17 @@ status_geral() {
 
 # --- main ---------------------------------------------------------------------------------------------
 
+# O processo pai guarda a trava durante a operação. Os subprocessos que criam
+# o container e o conmon não herdam o descritor. A trava mora fora do backup.
+com_trava_de_restauracao() (
+    local modo="$1" fd
+    shift
+    ( umask 077; mkdir -p "$R/run/dgclaw-travas" )
+    exec {fd}>"$R/run/dgclaw-travas/casas.lock"
+    flock "$modo" -w 60 "$fd" || falha "outra operacao esta mudando as casas dos agentes." "aguarde a operacao terminar e repita."
+    ( exec {fd}>&-; "$@" )
+)
+
 main() {
     local args=() a pede_ajuda=0
     for a in "$@"; do
@@ -3225,7 +3236,11 @@ main() {
     local cmd="${args[0]}"
     set -- "${args[@]:1}"
     case "$cmd" in
-        agente) agente_main "$@" ;;
+        agente)
+            case "${1:-}" in
+                criar|remover|reparar|recriar|iniciar|parar|reiniciar) com_trava_de_restauracao -s agente_main "$@" ;;
+                *) agente_main "$@" ;;
+            esac ;;
         imagem) imagem_main "$@" ;;
         senha) senha_main "$@" ;;
         seguranca) seguranca_main "$@" ;;
@@ -3242,7 +3257,7 @@ main() {
                 *) atualizar_main "$@" ;;
             esac ;;
         backup) backup_main "$@" ;;
-        restaurar) restaurar_main "$@" ;;
+        restaurar) com_trava_de_restauracao -x restaurar_main "$@" ;;
         versao|--version) versao_main "$@" ;;
         personalizacoes) personalizacoes_main "$@" ;;
         emergencia) exec bash "$APP_DIR/lib/emergencia.sh" "$@" ;;

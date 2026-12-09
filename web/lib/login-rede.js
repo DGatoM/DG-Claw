@@ -1,14 +1,40 @@
 'use strict';
 
 const fs = require('node:fs');
+const dns = require('node:dns').promises;
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { exigir } = require('./biblioteca-skills');
 
+const internos = new net.BlockList();
+for (const [rede, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+  ['224.0.0.0', 4], ['240.0.0.0', 4]]) internos.addSubnet(rede, bits, 'ipv4');
+const globalV6 = new net.BlockList();
+globalV6.addSubnet('2000::', 3, 'ipv6');
+for (const [rede, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]]) internos.addSubnet(rede, bits, 'ipv6');
+
+function permiteEndereco(address, familia, locais) {
+  const tipo = familia === 6 ? 'ipv6' : 'ipv4';
+  return net.isIP(address) === familia && (familia === 4 || globalV6.check(address, tipo))
+    && !internos.check(address, tipo) && !locais.check(address, tipo);
+}
+async function conectarExterno({ host, port }) {
+  const locais = new net.BlockList();
+  for (const grupo of Object.values(os.networkInterfaces())) {
+    for (const ip of grupo || []) locais.addAddress(ip.address.split('%')[0], ip.family === 'IPv6' ? 'ipv6' : 'ipv4');
+  }
+  const enderecos = await dns.lookup(host, { all: true });
+  exigir(enderecos.length && enderecos.every(ip => permiteEndereco(ip.address, ip.family, locais)),
+    'O sistema não resolveu para um endereço externo permitido.', 409);
+  return net.connect({ host: enderecos[0].address, family: enderecos[0].family, port });
+}
+
 // O navegador tem somente loopback. Esta porta Unix individual aceita CONNECT
 // para os destinos HTTPS aprovados no perfil de instalação do dono.
-async function abrirRede(perfil, conectar = net.connect) {
+async function abrirRede(perfil, conectar = conectarExterno) {
   const destinos = new Set();
   for (const endereco of [perfil.entrada, ...(perfil.origensRecursos || [])]) {
     const u = new URL(endereco);
@@ -25,7 +51,7 @@ async function abrirRede(perfil, conectar = net.connect) {
     cliente.once('close', () => conexoes.delete(cliente));
     cliente.setTimeout(10000, () => cliente.destroy());
     let cab = Buffer.alloc(0);
-    function receber(dados) {
+    async function receber(dados) {
       cab = Buffer.concat([cab, dados]);
       const fim = cab.indexOf('\r\n\r\n');
       if (fim < 0) { if (cab.length > 8192) cliente.destroy(); return; }
@@ -36,7 +62,10 @@ async function abrirRede(perfil, conectar = net.connect) {
       cliente.removeListener('data', receber);
       cliente.pause();
       const destino = new URL('https://' + pedido[1]);
-      const externo = conectar({ host: destino.hostname.replace(/^\[|\]$/g, ''), port: Number(destino.port || 443) });
+      let externo;
+      try { externo = await conectar({ host: destino.hostname.replace(/^\[|\]$/g, ''), port: Number(destino.port || 443) }); }
+      catch { return cliente.destroy(); }
+      if (cliente.destroyed) return externo.destroy();
       externo.on('error', () => cliente.destroy());
       externo.once('close', () => cliente.destroy());
       cliente.once('close', () => externo.destroy());
@@ -50,7 +79,10 @@ async function abrirRede(perfil, conectar = net.connect) {
     }
     cliente.on('data', receber);
   });
+  let fechada = false;
   function fechar() {
+    if (fechada) return;
+    fechada = true;
     for (const cliente of conexoes) cliente.destroy();
     servidor.close();
     fs.rmSync(pasta, { recursive: true, force: true });
@@ -63,4 +95,4 @@ async function abrirRede(perfil, conectar = net.connect) {
   } catch (e) { fechar(); throw e; }
   return { arquivo, fechar };
 }
-module.exports = { abrirRede };
+module.exports = { abrirRede, permiteEndereco };

@@ -4,7 +4,7 @@ O dono acessa **Recursos da empresa** pelo menu do Admin. A página reúne o cof
 
 ## Endereço de administração
 
-Reserve um nome HTTPS exclusivo para o cofre e as concessões. O endereço que exibe conteúdo dos containers precisa ter outro nome de host. O menu do Admin encaminha a pessoa para o endereço reservado. No primeiro acesso por esse endereço, ela entra novamente com a conta do dono. A sessão fica vinculada à origem em que foi emitida.
+Reserve um nome HTTPS exclusivo para o cofre e as concessões. O endereço que exibe conteúdo dos containers precisa ter outro nome de host. O menu do Admin encaminha a pessoa para o endereço reservado. No primeiro acesso por esse endereço, ela entra novamente com a conta do dono. A sessão fica vinculada à origem em que foi emitida. Se a conta já usa Face ID, cadastre o aparelho também em **Face ID** no endereço do cofre. O bloqueio por inatividade e a saída da conta passam a valer nessa sessão.
 
 No `web.env`, defina `DGCLAW_EMPRESA_ORIGEM=https://cofre.exemplo.org` com a origem da instância. Configure também `DGCLAW_PAINEL_ORIGEM` com o endereço HTTPS do painel principal para voltar à conversa pelo menu. Encaminhe o nome do cofre para o DG Claw Web por um proxy HTTPS que preserve o cabeçalho Host e informe o esquema original. Reinicie o Web após salvar. A origem reservada recusa páginas dos containers e conexões WebSocket. Sem essa configuração, o socket Unix do host continua disponível para a administração local.
 
@@ -27,7 +27,7 @@ Claude descobre os links em `~/.claude/skills` e Codex em `~/.agents/skills`. Um
 
 ## Login de navegador
 
-O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
+O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Se o formulário publicar em outro caminho, indique o endereço HTTPS do POST em `autenticar`. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
 
 ```json
 {

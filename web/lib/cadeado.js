@@ -890,6 +890,9 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
 
   return {
     rotas, gate, travada, ligado, livreTravado, aoCriarSessao, marcaParaSessaoNova, removerDoTitular, limpaOrfaos, destinoSeguro,
+    precisaVincularEmpresa(req, sessao) {
+      return titularDe(sessao) === 'dono' && (falhaCarga || passkeysDe('dono').length > 0) && !ligado(req, sessao);
+    },
     get falhaCarga() { return falhaCarga; },
     aguardar() { return Promise.all([gravConf.aguardar(), gravEstado.aguardar(), fila]); },
   };

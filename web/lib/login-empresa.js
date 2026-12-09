@@ -40,13 +40,25 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
   const principal = 'dgclaw-' + slug;
   const campo = async (comando, formato, nome) => (await podman('podman',
     [...comando, '-f', formato, nome], opcoes)).stdout.trim();
+  const versao = fs.readFileSync(path.join(__dirname, '../../VERSION'), 'utf8').trim();
+  exigir(/^[a-zA-Z0-9_.+-]+$/.test(versao), 'Confira a versão instalada.', 409);
+  const arquivoImagem = path.join('/etc/dgclaw', 'login-imagem-' + versao);
+  let registrada;
+  try {
+    const fd = fs.openSync(arquivoImagem, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.uid !== 0 || st.mode & 0o022 || st.size > 80) throw new Error();
+      registrada = fs.readFileSync(fd, 'utf8').trim().replace(/^sha256:/, '');
+    } finally { fs.closeSync(fd); }
+  } catch { exigir(false, 'Reconstrua a imagem privativa com dgclaw imagem construir antes de abrir o login.', 409); }
   const [estado, imagem] = await Promise.all([
-    campo(['inspect'], '{{.State.Running}}|{{.HostConfig.CgroupParent}}', principal),
-    campo(['image', 'inspect'], '{{.Id}}', 'localhost/dgclaw-login:instalada')
+    campo(['inspect'], '{{.State.Running}}|{{.HostConfig.CgroupParent}}|{{.Id}}', principal),
+    campo(['image', 'inspect'], '{{.Id}}', 'localhost/dgclaw-login:' + versao)
   ]);
-  const [ligado, pai] = estado.split('|');
-  exigir(ligado === 'true', 'Ligue o agente antes de abrir a sessão.', 409);
-  exigir(/^(?:sha256:)?[a-f0-9]{64}$/.test(imagem), 'Reconstrua a imagem privativa de login pelo DG Claw.', 409);
+  const [ligado, pai, principalId] = estado.split('|');
+  exigir(ligado === 'true' && /^[a-f0-9]{64}$/.test(principalId), 'Ligue o agente antes de abrir a sessão.', 409);
+  exigir(/^[a-f0-9]{64}$/.test(registrada) && registrada === imagem.replace(/^sha256:/, ''), 'Reconstrua a imagem privativa de login pelo DG Claw.', 409);
   const rede = await abrirRede(perfil);
   let stdout;
   try {
@@ -76,7 +88,16 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
     throw e;
   }
   const processo = spawn('podman', ['start', '--attach', '--interactive', id], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const vigia = spawn('podman', ['wait', '--condition=stopped', principalId], { stdio: 'ignore' });
+  function encerrarAuxiliar() {
+    rede.fechar();
+    processo.kill('SIGTERM');
+  }
+  vigia.once('error', encerrarAuxiliar);
+  vigia.once('exit', encerrarAuxiliar);
   processo.once('close', () => {
+    vigia.removeListener('exit', encerrarAuxiliar);
+    vigia.kill('SIGTERM');
     rede.fechar();
     // Também libera um container que foi criado mas não chegou a iniciar.
     execFile('podman', ['rm', '-f', id], { timeout: 10000 }, () => {});

@@ -4,7 +4,7 @@ import base64
 import json
 import html
 import sys
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 from playwright.async_api import async_playwright, Error as BrowserError
 
@@ -47,6 +47,13 @@ class Sessao:
 
     async def filtrar(self, rota):
         pedido = rota.request
+        if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
+            return await rota.abort()
+        if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
+            endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
+            if (pedido.method != "POST" or origem(pedido.url) != self.origem
+                    or urlsplit(pedido.url).path != urlsplit(endpoint).path):
+                return await rota.abort()
         destino = origem(pedido.url)
         principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
         if (destino != self.origem and pedido.resource_type in ("script", "worker", "sharedworker")
@@ -101,9 +108,9 @@ class Sessao:
             raise ValueError("origem")
         if self.autorizar:
             await self.autorizar()
+        self.envio_inconclusivo = True
         await self.pagina.locator(self.perfil["usuario"]).fill(self.usuario)
         await self.pagina.locator(self.perfil["senha"]).fill(self.senha)
-        self.envio_inconclusivo = True
         await self.pagina.locator(self.perfil["enviar"]).click()
         await self.classificar()
 

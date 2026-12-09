@@ -611,6 +611,9 @@ function criarServidor(opcoes) {
     if (apiEmpresa(p) && !limiteEmpresa(req, config).seguro) {
       return H.erroJson(res, 403, 'A administração do cofre exige o endereço exclusivo da empresa. Abra Recursos da empresa pelo menu do Admin.');
     }
+    if (apiEmpresa(p) && cadeado.precisaVincularEmpresa(req, sessao)) {
+      return H.erroJson(res, 423, 'Abra /face-id no endereço do cofre e cadastre este aparelho para usar os recursos da empresa.');
+    }
     if (p === '/api/v1/sessao-empresa' || apiEmpresa(p)) return empresa.rota(req, res, url, sessao);
     if (p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) { await cadeado.rotas(req, res, url, sessao); return undefined; }
 
@@ -1694,7 +1697,7 @@ function criarServidor(opcoes) {
 
     if (p === '/empresa.html') return H.paginaErro(res, 404, 'Endereço indisponível', 'Abra Recursos da empresa pelo menu do Admin.');
     if (p === '/empresa' && (m === 'GET' || m === 'HEAD')) {
-      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'");
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       if (!sessao) return semSessaoPagina(req, res, url);
       if (sessao.via || sessao.papel !== 'dono') return H.erroJson(res, 403, 'Entre com a conta do dono.');
@@ -1703,6 +1706,9 @@ function criarServidor(opcoes) {
           'Configure DGCLAW_EMPRESA_ORIGEM no Web e encaminhe esse endereço HTTPS para o DG Claw. O catálogo também está disponível no socket privado do host.');
         res.writeHead(302, { Location: limite.origem + '/empresa?agente=admin', 'Cache-Control': 'no-store' });
         return res.end();
+      }
+      if (cadeado.precisaVincularEmpresa(req, sessao)) {
+        res.writeHead(302, { Location: '/face-id', 'Cache-Control': 'no-store' }); return res.end();
       }
       if (!servirArquivo(req, res, path.join(config.publicDir, 'empresa.html'), 'no-store')) {
         H.paginaErro(res, 500, 'Tela indisponível', 'Confira a instalação do DG Claw Web.');

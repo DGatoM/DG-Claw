@@ -44,6 +44,14 @@ _env_de() {
     sed -n "s/^$2=//p;T;q" "$1"
 }
 
+# Usa o mesmo leitor KEY=VALOR do Web. Do ambiente de um Web em execução
+# somente os dois caminhos da configuração são considerados.
+_empresa_dados_configurados() {
+    local pid=0
+    if [ -z "$R" ]; then pid="$(systemctl show -p MainPID --value dgclaw-web.service 2>/dev/null || true)"; fi
+    node "$APP_DIR/web/bin/empresa-pasta-dados.js" "$DG_ETC/web.env" "${pid:-0}"
+}
+
 # Mesmo diretório de dados em que o Web lê o catálogo. O caminho absoluto do
 # arquivo de ambiente é relativo à raiz de instalação durante os testes.
 _empresa_dados() {
@@ -96,6 +104,7 @@ _tar_backup() {
 atualizar_backup() {
     local dest="$1" motivo="$2" sem_homes="$3" casa agentes="" f commit_manifesto ramo=""
     local caminhos=() transc=() extras=()
+    local dados_empresa="" parte
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] criaria o backup em $dest com: etc/dgclaw, var/lib/dgclaw$([ "$sem_homes" = 1 ] && printf ' (sem as casas dos agentes)'), opt/dgclaw/admin, transcricoes do Admin e o MANIFESTO.txt"
         return 0
@@ -122,8 +131,8 @@ atualizar_backup() {
     # dados.tar.gz: /var/lib/dgclaw (casas dos agentes, cofres, web). O pesado.
     if [ -d "$DG_LIB" ]; then
         caminhos=("$(_rel "$DG_LIB")")
-        local dados_empresa parte
-        dados_empresa="$(_empresa_dados "$(_env_de "$DG_ETC/web.env" DGCLAW_WEB_DATA)")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
+        dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
+        dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
         if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
             for parte in empresa empresa.chave; do
                 if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
@@ -134,6 +143,15 @@ atualizar_backup() {
         else
             _tar_backup "$dest/dados.tar.gz" "${caminhos[@]}"
         fi
+    fi
+
+    if [ -n "$dados_empresa" ]; then
+        for parte in empresa/catalogo.json empresa.chave; do
+            if [ -e "$dados_empresa/$parte" ]; then
+                tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
+                    falha "o backup nao contem todos os arquivos do cofre." "confira a pasta de dados do Web."
+            fi
+        done
     fi
 
     # extras.tar.gz: o que uma edicao que estende o DG Claw quiser guardar junto (ver o topo).
@@ -161,6 +179,7 @@ atualizar_backup() {
         printf 'versao=%s\n' "${DGCLAW_VERSAO:-desconhecida}"
         printf 'commit_instalado=%s\n' "$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_COMMIT)"
         printf 'imagem=%s\n' "${DGCLAW_IMAGEM:-}"
+        if [ -n "$dados_empresa" ]; then printf 'empresa_dados=/%s\n' "$(_rel "$dados_empresa")"; fi
         printf 'agentes=%s\n' "$agentes"
         if [ -f "$dest/app.tar.gz" ]; then printf 'app_tar_gz_sha256=%s\n' "$(_sha "$dest/app.tar.gz")"; fi
         printf 'casas_dos_agentes_no_backup=%s\n' "$([ "$sem_homes" = 1 ] && printf nao || printf sim)"
@@ -387,8 +406,13 @@ restaurar_main() {
     atualizar_backup "$antes" antes-de-restaurar 0
 
     local empresa=0 web_ligado=0 dados_atuais dados_destino dir candidato
-    dados_atuais="$(_empresa_dados "$(_env_de "$DG_ETC/web.env" DGCLAW_WEB_DATA)")"
-    dados_destino="$(_empresa_dados "$(tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null | sed -n 's/^DGCLAW_WEB_DATA=//p;T;q')")"
+    dados_atuais="$(_empresa_dados_configurados)" || falha "nao consegui identificar a pasta de dados do Web." "confira o servico antes de restaurar."
+    dados_atuais="$(_empresa_dados "$dados_atuais")"
+    dados_destino="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
+    if [ -z "$dados_destino" ]; then
+        dados_destino="$( { tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null || true; } | node "$APP_DIR/web/bin/empresa-pasta-dados.js" - 0)"
+    fi
+    dados_destino="$(_empresa_dados "$dados_destino")"
     if [ -f "$b/dados.tar.gz" ] && { [ -d "$dados_atuais/empresa" ] || [ -d "$dados_destino/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/empresa/" 'index($0,pasta)==1 {achou=1} END {exit !achou}'; }; then
         empresa=1
         if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then

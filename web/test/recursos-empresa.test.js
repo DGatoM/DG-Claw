@@ -55,9 +55,13 @@ test('herança, precedência pessoal, nomes sem valores, retirada e novo agente 
   const runner = path.join(raiz, 'um/runner');
   const partida = path.join(__dirname, '../../scripts/empresa-partida.py');
   const verificar = () => execFileSync('python3', ['-I', '-c',
-    "import runpy,sys; from pathlib import Path; sys.exit(0 if runpy.run_path(sys.argv[1])['pronta'](Path(sys.argv[2])) else 1)", partida, runner]);
+    "import runpy,sys; from pathlib import Path; sys.exit(0 if runpy.run_path(sys.argv[1])['pronta'](Path(sys.argv[2]),Path(sys.argv[3])) else 1)", partida, runner, global]);
   verificar();
   const selo = fs.readFileSync(path.join(runner, 'empresa-esperada'));
+  const semInventario = path.join(raiz, 'runner-vazio');
+  fs.mkdirSync(semInventario);
+  assert.throws(() => execFileSync('python3', ['-I', '-c',
+    "import runpy,sys; from pathlib import Path; sys.exit(0 if runpy.run_path(sys.argv[1])['pronta'](Path(sys.argv[2]),Path(sys.argv[3])) else 1)", partida, semInventario, global]));
   fs.writeFileSync(path.join(runner, 'empresa-esperada'), crypto.randomUUID());
   assert.throws(verificar);
   fs.writeFileSync(path.join(runner, 'empresa-esperada'), selo);
@@ -180,6 +184,20 @@ test('login protegido, desafio humano, revogação e recusa sem retentar', async
   assert.deepEqual(await logins.operar('dois', { id, acao: 'fechar' }, false), { estado: 'fechada' });
 });
 
+test('uma alteração interrompida guarda a pendência e reconcilia com a concessão anterior', async t => {
+  const { recursos, conceder, pacote } = bancada(t);
+  await recursos.executar({ acao: 'papel', id: 'equipe', ...pacote });
+  await conceder({ papeis: ['equipe'] }, 'um');
+  await conceder({ papeis: ['equipe'] }, 'dois');
+  const base = recursos.painel().papeis.equipe.revisao;
+  await recursos.comAgente('dois', async () => {
+    await assert.rejects(recursos.executar({ acao: 'papel', id: 'equipe', base, ...pacote, pessoais: ['CONTA_LOCAL'] }));
+  });
+  assert.ok(recursos.painel().agentes.every(a => a.pendente));
+  await recursos.reconciliar();
+  assert.ok(recursos.painel().agentes.every(a => !a.pendente && a.efetivo.pessoais.length === 0));
+});
+
 test('o servidor exige sessão do dono, origem própria e bloqueia a administração pela caixa', async t => {
   const { subirWeb } = require('./ajuda');
   const { avaliar } = require('../lib/escopo');
@@ -196,6 +214,10 @@ test('o servidor exige sessão do dono, origem própria e bloqueia a administra�
   assert.equal((await web.c.get(api)).status, 200);
   assert.equal((await web.c.post(api, { origin: 'https://alheio.invalid', json: { acao: 'aplicar' } })).status, 403);
   assert.equal((await web.c.get(api + '/docs.md')).status, 200);
+  const anterior = { ...web.c.jar };
+  assert.equal((await web.c.post('/sair', { origin: web.web.config.env.DGCLAW_EMPRESA_ORIGEM })).status, 303);
+  Object.assign(web.c.jar, anterior);
+  assert.equal((await web.c.get(api)).status, 401);
   assert.equal(web.web.caixa.rotaPermitida(api), false);
   assert.equal(web.web.caixa.rotaPermitida(api + '/tela'), false);
   assert.equal(avaliar({ papel: 'colaborador', agente: 'um' }, 'GET', api, api).ok, false);
@@ -204,7 +226,13 @@ test('o servidor exige sessão do dono, origem própria e bloqueia a administra�
 test('saída do navegador aceita apenas túneis HTTPS para o destino do perfil', async t => {
   const net = require('node:net');
   const { once } = require('node:events');
-  const { abrirRede } = require('../lib/login-rede');
+  const { abrirRede, permiteEndereco } = require('../lib/login-rede');
+  const locais = new net.BlockList();
+  locais.addAddress('8.8.8.8', 'ipv4');
+  for (const ip of ['127.0.0.1', '10.0.0.2', '169.254.1.2', '8.8.8.8', '::ffff:127.0.0.1', 'fe80::1', '2001:db8::1']) {
+    assert.equal(permiteEndereco(ip, net.isIP(ip), locais), false);
+  }
+  assert.equal(permiteEndereco('1.1.1.1', 4, locais), true);
   const servidor = net.createServer(s => s.once('data', () => s.end('resposta da bancada')));
   await new Promise(r => servidor.listen(0, '127.0.0.1', r));
   t.after(() => servidor.close());

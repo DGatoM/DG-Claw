@@ -20,6 +20,8 @@ async function ativar(a, reiniciar) {
 
 function criarEmpresaRotas({ config, registro, ativarAgente }) {
   const recursos = criarRecursosEmpresa({ config, registro, ativar: ativarAgente || ativar });
+  // As pendências ficam visíveis para nova tentativa se um container ainda estiver desligado.
+  void recursos.reconciliar().catch(() => {});
   const logins = criarLoginsEmpresa({ recursos });
   async function rota(req, res, url, sessao) {
     try {

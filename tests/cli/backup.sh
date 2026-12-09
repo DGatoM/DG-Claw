@@ -148,7 +148,7 @@ casa="$LIB/agentes/prova"
 mkdir -p "$RAIZ/srv/empresa-web/empresa" "$casa/runner" "$casa/home" "$casa/cofre"
 jq -n --arg cofre "$casa/cofre/cofre.env" --arg home "$casa/home" \
     '{versao:1, agentes:[{slug:"prova",tipo:"agente",agente_id:"prova",instancia:"teste",home_host:$home,cofre_arquivo:$cofre,runner:"http://127.0.0.1:4311"}]}' > "$ETC/agentes.json"
-printf 'DGCLAW_WEB_DATA=/srv/empresa-web\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
+printf 'DGCLAW_WEB_DATA=/srv/anterior\nexport DGCLAW_WEB_DATA = "/srv/empresa-web"\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
 printf '%s\n' '{"agentes":{},"chaves":{},"logins":{},"papeis":{},"skills":{},"pendentes":{}}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"

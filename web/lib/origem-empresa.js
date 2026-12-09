@@ -3,8 +3,8 @@ const H = require('./http');
 
 // O mesmo processo pode atender os dois endereços atrás do HTTPS. Apenas
 // recursos do host são servidos no endereço que aceita o cookie do cofre.
-const PAGINAS = new Set(['/empresa', '/login', '/logout', '/api/login-estado', '/api/v1/agents', '/api/v1/uso']);
-const ESTATICOS = new Set(('empresa.css empresa.js login.css login.js casca.css casca.js colaboradores.css '
+const PAGINAS = new Set(['/empresa', '/login', '/sair', '/face-id', '/cadeado', '/api/login-estado', '/api/v1/agents', '/api/v1/uso']);
+const ESTATICOS = new Set(('empresa.css empresa.js login.css login.js face-id.css face-id.js cadeado.css cadeado.js casca.css casca.js colaboradores.css '
   + 'menu-lado.css menu-lado.js tour.js atualizacao-faixa.js sentinela-faixa.js sem-zoom.css sem-zoom.js trava.js marca.css').split(' ').map(n => '/' + n));
 const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/');
 function limiteEmpresa(req, config) {
@@ -33,7 +33,7 @@ function limiteEmpresa(req, config) {
   return { origem: url.origin, reservado, seguro, painel };
 }
 function permitirNaEmpresa(p, metodo) {
-  if (PAGINAS.has(p) || apiEmpresa(p)) return true;
+  if (PAGINAS.has(p) || apiEmpresa(p) || p === '/api/v1/cadeado' || p.startsWith('/api/v1/cadeado/')) return true;
   return ['GET', 'HEAD'].includes(metodo) && (ESTATICOS.has(p) || /^\/ds\/[A-Za-z0-9_.-]+\.(?:css|js|svg|woff2)$/.test(p));
 }
 module.exports = { apiEmpresa, limiteEmpresa, permitirNaEmpresa };

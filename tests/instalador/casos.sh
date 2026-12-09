@@ -73,6 +73,7 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "Web so e ligado depois do Admin (registro ja existe)" bash -c \
         "a=\$(grep -nE 'systemctl (start|restart) dgclaw-admin.service' '$STUB_LOG' | head -1 | cut -d: -f1); w=\$(grep -nE 'systemctl (start|restart) dgclaw-web.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$w\" ] && [ \"\$w\" -gt \"\$a\" ]"
     afirma "unidade da imagem com navegador (render de vídeo das skills)" tem "$u/dgclaw-imagem.service" "COM_NAVEGADOR=1"
+    afirma "guarda o identificador da imagem privativa da versao" tem "$u/dgclaw-imagem.service" "login-imagem-1.0.0-teste --pull=never"
     afirma "unidade constroi tambem o intermediario privativo da versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-login:1.0.0-teste"
     afirma "unidade da imagem com a versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-agente:1.0.0-teste"
     afirma "unidade-modelo do detector de nomes existe" test -f "$u/dgclaw-anonimizar-instalar@.service"
