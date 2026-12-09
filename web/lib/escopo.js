@@ -13,6 +13,7 @@
 //     menos as exceções fechadas abaixo;
 //   - /api/v1/agents/<dele>/** (todas as ações, as de hoje e as futuras), menos /comando e /comandos. Inclui
 //     /login, /login/codigo e /login/oi: o portão real é o handler (conta-colaborador.js), que recusa na dúvida;
+//   - gravações em andamento (/api/v1/gravacoes/**: o handler filtra por titular e agente dele),
 //   - mídia (a entrega confere que o arquivo é do agente dele), arquivos estáticos, /, /conectar, /trocar-senha,
 //     /api/v1/eu, /api/v1/eu/senha, /api/v1/agents (só o dele, filtrado no handler), /api/v1/nao-lidas (idem),
 //     transcribe, tts e as documentações;
@@ -71,6 +72,7 @@ const CADEADO_ROTAS = [
   [/^\/api\/v1\/cadeado\/ajustes$/, ['PUT']],
 ];
 const RX_AGENTE = /^\/api\/v1\/agents\/([^/]+)(?:\/([^/]*))?(?:\/.*)?$/;
+const RX_GRAVACAO = /^\/api\/v1\/gravacoes\/[A-Za-z0-9_-]{8,64}(?:\/(?:pedacos|finalizar|recuperar))?\/?$/;
 const RX_MIDIA = /^\/api\/v1\/media\/[0-9a-f]{16}(?:\/(?:thumb|visual))?$/;
 const RX_PAGINA_AGENTE = /^\/a\/([^/]+)\/?$/;
 const RX_PAINEL = /^\/p\/([^/]+)(\/.*)?$/;
@@ -198,6 +200,9 @@ function avaliaApi(m, p, meuSlug) {
   if (p === '/api/v1/tts') return metodo(m === 'POST', 'Use POST com o texto.');
   if (p === '/api/v1/tts/cota') return metodo(m === 'GET', 'Use GET para ver a cota de voz.');
   if (RX_DOCS.test(p)) return metodo(m === 'GET', 'Use GET para ler a documentação.');
+  // Gravação à prova de queda: o handler guarda por titular e fixa o agente do colaborador (web/lib/gravacoes.js).
+  if (p === '/api/v1/gravacoes' || p === '/api/v1/gravacoes/') return metodo(m === 'GET', 'Use GET para listar as suas gravações abertas.');
+  if (RX_GRAVACAO.test(p)) return LIBERA;
   // Face ID (cadeado): só as rotas dele, cada pessoa com as próprias passkeys (o handler filtra pelo titular da sessão).
   if (p.startsWith('/api/v1/cadeado/')) {
     const c = CADEADO_ROTAS.find(([rx]) => rx.test(p));

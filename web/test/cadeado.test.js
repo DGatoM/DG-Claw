@@ -299,6 +299,30 @@ test('sem o cookie de aparelho uma sessão que nunca esteve ligada a ele não tr
   });
 });
 
+test('travada: as rotas das gravações também dão 423 (sem exceção do cadeado) e destravada voltam a responder', async () => {
+  const s = await cenario();
+  await verde(s, async () => {
+    const d = await dono(s);
+    const ap = aparelhoFalso();
+    await d.cadastra(ap, 'iPhone');
+    const gid = 'tela-1700000000000-abcd1234';
+    const lote = (de, ate) => d.pedir('POST', `/api/v1/gravacoes/${gid}/pedacos?de=${de}&ate=${ate}&agent_id=ana`, { corpo: Buffer.alloc(2048, 3), headers: { 'Content-Type': 'audio/webm' } });
+    assert.equal((await lote(0, 1)).status, 200);
+    s.relogio.t += 20 * MIN;
+    for (const [m, rota] of [['GET', '/api/v1/gravacoes'], ['GET', `/api/v1/gravacoes/${gid}`], ['POST', `/api/v1/gravacoes/${gid}/recuperar`], ['POST', `/api/v1/gravacoes/${gid}/finalizar`], ['DELETE', `/api/v1/gravacoes/${gid}`]]) {
+      const r = await d.pedir(m, rota);
+      assert.equal(r.status, 423, `${m} ${rota}`); assert.equal(r.json.travado, true);
+    }
+    const travado = await lote(2, 3);
+    assert.equal(travado.status, 423, 'o lote também espera o Face ID');
+    assert.equal(fs.readdirSync(path.join(s.t.dados, 'gravacoes')).length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.t.dados, 'gravacoes', gid, 'meta.json'), 'utf8')).ate, 1, 'o lote recusado não entrou');
+    assert.equal((await d.destrava(ap)).status, 200);
+    assert.equal((await lote(2, 3)).status, 200);
+    assert.equal((await d.get('/api/v1/gravacoes')).json.gravacoes[0].pedacos, 4);
+  });
+});
+
 test('a senha destrava: sair e entrar de novo cria sessão destravada, mesmo com o aparelho travado', async () => {
   const s = await cenario();
   await verde(s, async () => {

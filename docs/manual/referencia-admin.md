@@ -246,6 +246,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/compartilhados` | Documentação do acervo de mídias | Dono, Colab | [MIDIAS-CACHE.md](../../web/docs/MIDIAS-CACHE.md) |
 | `/api/v1/media` | Entrega uma mídia da conversa (`/api/v1/media/:id`, miniatura, e `/visual` para os visuais) | Dono, Colab (só mídia do agente dele) | [MIDIAS-CACHE.md](../../web/docs/MIDIAS-CACHE.md) |
 | `/api/v1/transcribe` | Transcreve um áudio (POST) | Dono, Colab | Sem documento próprio (citado em [COLABORADORES.md](../../web/docs/COLABORADORES.md)) |
+| `/api/v1/gravacoes` | Gravação à prova de queda: a tela sobe os pedaços do microfone enquanto grava, e depois de uma queda recupera, transcreve e entrega o áudio ao agente (lista, lotes, finalizar, recuperar, descartar) | Dono, Colab (só as dele e do agente dele). Chave de API não alcança. Trava com o Face ID | [GRAVACAO.md](../../web/docs/GRAVACAO.md) |
 | `/api/v1/tts` | Lê um texto em voz alta (POST); `/api/v1/tts/cota` mostra a cota de voz | Dono, Colab | [CONVERSA.md](../CONVERSA.md) |
 | `/api/v1/sigilo` | Pede ao modelo a lista de trechos a esconder no modo escondido (POST); `/api/v1/sigilo/estado` diz se o modelo está ligado | Dono | [MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md), [SIGILO.md](../../web/docs/SIGILO.md) |
 
