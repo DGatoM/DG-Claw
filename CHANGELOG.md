@@ -10,13 +10,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Gravação de áudio à prova de queda, e a tela que não fecha sozinha.** Um áudio gravado na conversa podia se perder se a
 página caísse no meio, por exemplo quando a trava do Face ID vencia durante uma gravação longa e, ao destravar, a página
 recarregava. Agora a gravação sobe ao servidor aos poucos e também fica guardada no aparelho; se a página cair, a
-próxima abertura mostra a faixa "Recuperar áudio de X min" (com Recuperar e Descartar), e uma gravação esquecida por mais
-de 10 minutos é transcrita e entregue ao agente sozinha, com o aviso "(áudio recuperado após o app fechar)". Gravar, ouvir
+próxima abertura mostra a faixa "Recuperar áudio de X min" (com Recuperar e Descartar), e nada é entregue ao agente sem
+alguém tocar em Recuperar (a mensagem chega com o aviso "(áudio recuperado após o app fechar)"). Gravar, ouvir
 a voz do agente e esperar a resposta passaram a contar como uso da trava, e destravar não recarrega mais a conversa. Com a
-tela à vista, a sessão que expirou mostra um aviso com o botão "Entrar de novo" em vez de levar ao login de surpresa, e a
+tela à vista, a sessão que expirou cobre a tela com o botão "Entrar de novo" em vez de levar ao login de surpresa, e a
 atualização automática da tela só recarrega a página quando ela está escondida. As gravações ficam guardadas só até serem
-entregues ou descartadas (no máximo 7 dias), são de cada pessoa e respeitam o Face ID. Com o `ffmpeg` instalado o áudio
-recuperado sai mais limpo; sem ele, funciona do mesmo jeito. A atualização já regrava a identidade de cada agente, então
+entregues ou descartadas (no máximo 7 dias, e sair do painel apaga as cópias do aparelho), são de cada pessoa e respeitam
+o Face ID. A atualização já regrava a identidade de cada agente, então
 não há passo manual. Detalhes em `web/docs/GRAVACAO.md`.
 
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma

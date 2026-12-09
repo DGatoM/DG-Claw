@@ -9,15 +9,26 @@ guarda o áudio em dois lugares, e na abertura seguinte oferece recuperá-lo.
 - **Duas cópias.** A cada pedaço que o gravador entrega (um por segundo), a tela o guarda no aparelho (IndexedDB, banco
   `dg-gravacoes`) e, a cada 6 segundos, sobe ao servidor o lote dos pedaços novos. Sem rede, sessão expirada ou tela
   travada, a gravação continua e os lotes sobem quando der.
-- **Fim normal.** Ao parar, o que faltava sobe, o áudio inteiro vai para `POST /api/v1/transcribe` com o mesmo código
-  da gravação (`cliente_id`), o servidor apaga a cópia parcial e a tela limpa a cópia do aparelho.
+- **Fim normal.** Ao parar, o que faltava sobe e o áudio inteiro vai para `POST /api/v1/transcribe`, que só transcreve.
+  A gravação continua aberta no servidor e fora da faixa de recuperação (a tela guarda na memória que ela está em
+  uso). Só depois que a mensagem com esse texto é enviada com sucesso (envio direto, ou o texto revisado no modo de
+  revisão) a tela chama `finalizar`, o servidor apaga o áudio e a tela limpa a cópia do aparelho.
 - **Fim por queda.** Na próxima abertura da conversa aparece a faixa "Recuperar áudio de X min?" com os botões
   **Recuperar** e **Descartar**. Recuperar monta o áudio, transcreve e entrega ao agente agora. Se o aparelho tem
   pedaços que o servidor não tem, a tela sobe o que falta antes.
-- **Sem abrir o app.** Uma gravação parada há mais de 10 minutos é recuperada e entregue ao agente sozinha, por uma
-  varredura do servidor a cada minuto. A mensagem chega com `(áudio recuperado após o app fechar)` na frente.
-- **Nada acumula.** Entregue, finalizada ou descartada, a pasta da gravação é apagada na hora. Qualquer gravação
-  guardada há mais de 7 dias é apagada, seja qual for o estado.
+- **Nada é entregue sem alguém pedir.** Uma gravação esquecida continua `gravando` no servidor e aparece na faixa da
+  tela na próxima abertura. A varredura do servidor (a cada minuto) só aplica a retenção, passa para `falhou` uma
+  entrega que ficou presa em `entregando` e apaga o que já venceu. Entregar é sempre um toque em Recuperar.
+- **Recuperar confere quem pede.** O servidor guarda a instância do agente no primeiro lote. Ao recuperar, e de novo
+  logo antes de entregar, confere que o agente ainda existe, que é a mesma instância e, para colaborador, que o
+  cadastro continua válido. Se não bater, não entrega: a gravação vira `descartada` e a resposta é `409` com o motivo.
+- **Lápide.** Entregue, finalizada ou descartada, o servidor grava primeiro o estado final (`entregue`, `finalizada` ou
+  `descartada`) no `meta.json` e só depois apaga o áudio. O `meta.json` fica até a retenção. A listagem não mostra os
+  estados finais, e um lote novo para um código já finalizado responde `409` com `final: true`; a tela limpa então a
+  cópia do aparelho. Qualquer gravação guardada há mais de 7 dias é apagada, seja qual for o estado.
+- **No aparelho.** Cópias locais com mais de 7 dias são apagadas ao abrir a conversa, e sair (`/sair`) apaga o banco
+  `dg-gravacoes` inteiro. "Descartar" só limpa a cópia local depois que o servidor respondeu `200` (ou `404`/`409`
+  final); com sessão vencida, tela travada ou sem rede, a tela mostra a falha e mantém a cópia.
 
 ## Quem enxerga o quê
 
@@ -44,9 +55,9 @@ caracteres entre letras, números, `-` e `_`; qualquer outra coisa é `400`.
 | `GET /api/v1/gravacoes?agent_id=` | as gravações abertas do titular (`gravando`, `entregando`, `falhou`), com `pedacos`, `duracao_s`, `bytes`, `estado`, `motivo` e `parado_ha_s` |
 | `POST /api/v1/gravacoes/:gid/pedacos?de=N&ate=M&agent_id=` | corpo binário com os pedaços `N` a `M` (contando de 0), `Content-Type` do gravador (`audio/webm`, `audio/mp4`...). Entra só se `N` é o próximo (`N = ate do servidor + 1`); repetido responde `200` com `repetido: true`; buraco ou sobreposição responde `409` com o `ate` do servidor |
 | `GET /api/v1/gravacoes/:gid` | uma gravação do titular |
-| `POST /api/v1/gravacoes/:gid/finalizar` | a tela mandou o áudio inteiro pelo fluxo normal: apaga a cópia parcial (repetir não dá erro) |
-| `POST /api/v1/gravacoes/:gid/recuperar` | monta, transcreve e entrega ao agente agora; se a transcrição ou a entrega falham, a gravação vira `falhou`, com o motivo, e continua guardada |
-| `DELETE /api/v1/gravacoes/:gid` | descarta (repetir não dá erro) |
+| `POST /api/v1/gravacoes/:gid/finalizar` | a mensagem com o texto desse áudio foi enviada: marca `finalizada` e apaga o áudio (repetir não dá erro) |
+| `POST /api/v1/gravacoes/:gid/recuperar` | confere agente, instância e colaborador, monta, transcreve e entrega ao agente agora; se a transcrição ou a entrega falham, a gravação vira `falhou`, com o motivo, e continua guardada; se a conferência falha, vira `descartada` (`409`) |
+| `DELETE /api/v1/gravacoes/:gid` | descarta: marca `descartada` e apaga o áudio (repetir não dá erro) |
 
 ## Limites
 
@@ -55,19 +66,20 @@ caracteres entre letras, números, `-` e `_`; qualquer outra coisa é `400`.
 | Gravação inteira | 25 MB (o que o serviço de transcrição aceita); passou disso, o que já está guardado continua recuperável |
 | Um lote | 8 MB (a tela manda até 4 MB por vez) |
 | Gravações abertas por pessoa | 5 |
-| Gravação parada até virar órfã | 10 minutos |
 | Retenção máxima | 7 dias |
 
 ## Montagem do áudio
 
-Com o `ffmpeg` instalado no servidor, os lotes são remontados sem recodificar (`-c copy`); se isso falhar, o áudio é
-recodificado. Sem o `ffmpeg` (ele é opcional), os lotes são juntados na ordem, que é o suficiente para os formatos
-do gravador do navegador. O `ffmpeg` roda sem shell, com tempo limite e só sobre arquivos da pasta da gravação.
+Os lotes são juntados na ordem, num único arquivo `audio.<ext>`, cortado no tamanho que o servidor registrou
+(`meta.bytes`). Isso basta para os formatos do gravador do navegador, e nenhum programa externo é usado. Cada lote é
+escrito até somar todos os bytes; se a escrita falha no meio (disco cheio, por exemplo), o arquivo volta ao tamanho
+anterior, a gravação não avança e a resposta é `507` ou `500` com o motivo. A criação das gravações de uma pessoa é
+serializada, então o limite de 5 abertas vale mesmo com vários primeiros lotes ao mesmo tempo.
 
 ## Onde fica no disco
 
-`<DGCLAW_WEB_DATA>/gravacoes/<gid>/` (pasta 0700, arquivos 0600): `meta.json` (titular, agente, estado, até que
-pedaço o servidor tem) e o áudio. O texto transcrito e o conteúdo do áudio nunca vão para o log.
+`<DGCLAW_WEB_DATA>/gravacoes/<gid>/` (pasta 0700, arquivos 0600): `meta.json` (titular, agente, instância do agente, estado, até que
+pedaço o servidor tem) e o áudio (que some quando a gravação termina). O texto transcrito e o conteúdo do áudio nunca vão para o log.
 
 ## Se algo der errado
 

@@ -115,15 +115,77 @@ test('conversa.js: nenhum 401 redireciona direto, os ganchos do cadeado existem 
   assert.match(fonte, /function vaiPraLogin\(\) \{\n\s+if \(window\.DGTrava && typeof window\.DGTrava\.vaiPraLogin === 'function'\)/);
   assert.equal((fonte.match(/vaiPraLogin\(\)/g) || []).length >= 9, true, 'os cinco pontos antigos mais os da gravação usam a função central');
   for (const g of ['DGConversaOcupada', 'DGConversaGravando', 'DGConversaRetoma']) assert.match(fonte, new RegExp(`window\\.${g} =`));
-  assert.match(fonte, /window\.DGConversaOcupada = \(\) => !!\(gravando \|\| pedindoMic \|\| micAbrindo \|\| falando \|\| esperando \|\| transcrevendo\)/);
+  assert.match(fonte, /window\.DGConversaOcupada = \(\) => \(PUROG \? PUROG\.ocupadaAgora\(\{ gravando: gravando, micAbrindo: micAbrindo, falando: falando, esperando: esperando, esperandoDesde: esperandoDesde/);
+  assert.match(fonte, /window\.DGConversaGravando = \(\) => !!\(gravando \|\| gravacao\);/);
   assert.match(fonte, /PUROG\.decideRecarregar\(\{ visivel: document\.visibilityState, ociosa: podeRecarregar\(\) \}\)/);
   assert.doesNotMatch(fonte.slice(fonte.indexOf('function tentaRecarregar'), fonte.indexOf('function tentaRecarregar') + 700), /if \(podeRecarregar\(\)\) \{/);
   // a gravação sobe lotes, guarda no aparelho e a transcrição leva o mesmo código
   assert.match(fonte, /clienteId: g \? g\.gid : novoClienteId\(\)/);
   assert.match(fonte, /guardaPedacoLocal\(g, g\.pedacos\.length - 1, ev\.data\)/);
   assert.match(fonte, /g\.timerLote = setInterval\(\(\) => \{ sobeLote\(g\); \}, PUROG \? PUROG\.INTERVALO_LOTE_MS : 6000\)/);
-  assert.match(fonte, /if \(item\.gid\) finalizaGravacao\(item\.gid\)/);
+  assert.match(fonte, /if \(item\.gid\) gidsEmUso\.add\(item\.gid\)/, 'a gravação fica aberta e fora da faixa até o texto ser enviado');
+  assert.doesNotMatch(fonte, /texto = await transcreveAudio\(item\);\n\s+if \(item\.gid\) finalizaGravacao/, 'transcrever não encerra a gravação');
+  assert.match(fonte, /aoEntregar: ok => \{ if \(ok\) finalizaGravacao\(gid\); \}/, 'o envio direto encerra só depois do /send');
+  assert.match(fonte, /aoEntregar: ok => \{ if \(ok\) gids\.forEach\(finalizaGravacao\); \}/, 'o texto revisado encerra quando é enviado');
+  assert.match(fonte, /enviarTexto\(t, null, opcoesDeEnvioDoCampo\(\)\)/);
+  assert.match(fonte, /LOCAL\.limpaAntigas\(LOCAL\.RETENCAO_MS\)/);
+  assert.equal((fonte.match(/await apagaGravacoesDoAparelho\(\)/g) || []).length, 2, 'os dois pontos de sair apagam o banco');
+  assert.match(fonte, /if \(r\.ok \|\| r\.status === 404 \|\| \(r\.status === 409 && corpo && corpo\.final === true\)\) \{\n\s+if \(LOCAL\) await LOCAL\.apaga/, 'descartar só limpa o aparelho depois do servidor');
   assert.match(fonte, /rotulo: 'Recuperar'/); assert.match(fonte, /rotulo: 'Descartar'/);
+});
+
+test('ocupadaAgora: só gravando de verdade, ouvindo ou esperando a resposta por até 20 min; pedir o microfone e transcrever não contam', () => {
+  const base = { gravando: false, micAbrindo: false, falando: false, esperando: false, esperandoDesde: 0, agora: 10_000_000_000 };
+  assert.equal(G.ocupadaAgora(base), false);
+  assert.equal(G.ocupadaAgora({ ...base, gravando: true }), true);
+  assert.equal(G.ocupadaAgora({ ...base, gravando: true, micAbrindo: true }), false, 'o gravador ainda não começou');
+  assert.equal(G.ocupadaAgora({ ...base, falando: true }), true);
+  assert.equal(G.ocupadaAgora({ ...base, esperando: true, esperandoDesde: base.agora - 19 * 60 * 1000 }), true);
+  assert.equal(G.ocupadaAgora({ ...base, esperando: true, esperandoDesde: base.agora - 21 * 60 * 1000 }), false, 'espera velha demais não segura o cadeado');
+  assert.equal(G.ocupadaAgora({ ...base, esperando: true }), false, 'sem o instante do envio, não vale');
+});
+
+test('mesclaGravacoes: o texto que ainda espera para ser enviado (gidsEmUso) não é oferecido de novo', () => {
+  const r = G.mesclaGravacoes({ servidor: [{ gid: 'x', pedacos: 50, estado: 'gravando', parado_ha_s: 900 }, { gid: 'y', pedacos: 50, estado: 'gravando', parado_ha_s: 900 }], local: [], gidsEmUso: ['x'], agora: 1 });
+  assert.deepEqual(r.map((i) => i.gid), ['y']);
+});
+
+test('trava.js: duas travas e destravas na mesma página funcionam (o botão não fica preso em "ocupado")', async () => {
+  const vm = require('node:vm');
+  const codigo = le('trava.js');
+  const el = (id) => { const e = { id, textContent: '', hidden: false, disabled: false, innerHTML: '', style: {}, classList: { add() {}, remove() {} }, handlers: {}, addEventListener(t, f) { e.handlers[t] = f; }, setAttribute() {}, querySelector: (sel) => elementos[sel] || (elementos[sel] = el(sel)), blur() {} }; return e; };
+  const elementos = {};
+  const document = { readyState: 'complete', visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {} } }, activeElement: null, head: { appendChild() {} }, body: { appendChild() {}, hasAttribute: () => false, children: [] }, createElement: () => (elementos.raiz = elementos.raiz || el('raiz')), addEventListener() {}, querySelectorAll: () => [] };
+  let verificacoes = 0;
+  const resp = (status, corpo) => Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(corpo), clone: () => resp(status, corpo) });
+  const janela = {
+    document, console, URLSearchParams, Promise, Date, TypeError, atob, btoa, Uint8Array,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5, credentials: { get: async () => ({ id: 'a', rawId: new Uint8Array([1]).buffer, type: 'public-key', response: { clientDataJSON: new Uint8Array([1]).buffer, authenticatorData: new Uint8Array([1]).buffer, signature: new Uint8Array([1]).buffer } }) } },
+    PublicKeyCredential: function () {}, location: { search: '', pathname: '/a/ana', host: 'x.com', reload() { janela.recarregou = true; } },
+    addEventListener() {}, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    DGConversaOcupada: () => true, DGConversaRetoma: async () => {},
+    fetch: (url, init) => {
+      if (url.endsWith('/verificar/opcoes')) return resp(200, { ok: true, publicKey: { challenge: 'AQ', rpId: 'x.com', timeout: 1, allowCredentials: [] } });
+      if (url.endsWith('/verificar')) { verificacoes += 1; return resp(200, { ok: true, estado: { ativo: true, travado: false, resta_s: 60, trava_min: 1 } }); }
+      return resp(200, { ok: true, ativo: true, travado: false, resta_s: 60, trava_min: 1 });
+    },
+  };
+  janela.window = janela;
+  vm.createContext(janela);
+  vm.runInContext(codigo, janela, { filename: 'trava.js' });
+  const vazio = () => new Promise((r) => setImmediate(r));
+  await vazio(); await vazio();
+  for (let ciclo = 1; ciclo <= 2; ciclo++) {
+    janela.DGTrava.mostra('travou');
+    await vazio(); await vazio();
+    const botao = elementos['#dgclawTravaBtn'];
+    assert.equal(botao.disabled, false, `ciclo ${ciclo}: o botão está livre`);
+    botao.handlers.click();
+    for (let i = 0; i < 8; i++) await vazio();
+    assert.equal(verificacoes, ciclo, `ciclo ${ciclo}: o toque chegou ao servidor`);
+    assert.equal(elementos.raiz.hidden, true, `ciclo ${ciclo}: a cobertura saiu`);
+  }
+  assert.ok(!janela.recarregou, 'nenhum dos dois ciclos recarregou a página');
 });
 
 test('o 401 da mesa ao lado sobe pelo trava.js (sem tirar a conversa da tela durante a gravação)', () => {

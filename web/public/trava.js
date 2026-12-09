@@ -362,6 +362,7 @@
     if (acao === 'recarrega') { location.reload(); return; }
     if (estadoNovo) aplicaEstado(estadoNovo);   // antes de esconder: o relógio velho cobriria a tela de novo
     esconde();
+    if (btn) { btn.disabled = false; btn.textContent = textoBotao(); }
     if (acao === 'esconde') return;
     Promise.resolve().then(function () { return janela.DGConversaRetoma(); }).catch(function (e) {
       console.warn('trava: a conversa não conseguiu se religar depois de destravar (' + (e && e.message ? e.message : 'sem motivo') + ')');
@@ -378,26 +379,41 @@
     if (decideExpirada({ visivel: visivel, gravando: conversaGravando() }) === 'redireciona') { location.href = alvo; return; }
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { vaiPraLogin(destinoNext); }, { once: true }); return; }
     if (avisoLogin && avisoLogin.isConnected !== false) return;
+    // Cobertura OPACA de tela inteira: nada do que está por baixo fica à mostra nem recebe toque. A gravação, se houver,
+    // continua rodando por baixo (o gravador não é tocado aqui) e fica guardada no aparelho e no servidor.
     const st = document.createElement('style');
     st.textContent =
-      '#dgclawLoginExpirou{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:2147483000;' +
-      'max-width:480px;margin:0 auto;background:#fdf3d0;color:#5c4509;border:1px solid #efe0a8;border-radius:14px;padding:14px 16px;' +
-      'font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.18);box-sizing:border-box}' +
-      '#dgclawLoginExpirou p{margin:0 0 10px;overflow-wrap:anywhere}' +
-      '#dgclawLoginExpirou button{min-height:44px;padding:0 18px;border:0;border-radius:10px;background:#2f9e5e;color:#fff;font:inherit;font-weight:700;cursor:pointer}';
+      'html.dgclaw-expirou body>*:not(#dgclawLoginExpirou){visibility:hidden!important;pointer-events:none!important}' +
+      '#dgclawLoginExpirou{position:fixed;inset:0;z-index:2147483647;background:#12251b;color:#eef6ef;display:flex;align-items:center;justify-content:center;' +
+      'padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box;visibility:visible!important;pointer-events:auto!important;' +
+      'font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+      '#dgclawLoginExpirou .cx{width:100%;max-width:380px;text-align:center}' +
+      '#dgclawLoginExpirou h1{font-size:22px;margin:0 0 8px;font-weight:700}' +
+      '#dgclawLoginExpirou p{margin:0 0 22px;color:#b7cdbd;overflow-wrap:anywhere}' +
+      '#dgclawLoginExpirou button{width:100%;min-height:56px;border:0;border-radius:16px;background:#2f9e5e;color:#fff;font:inherit;font-size:18px;font-weight:700;cursor:pointer}';
     (document.head || document.documentElement).appendChild(st);
     avisoLogin = document.createElement('div');
     avisoLogin.id = 'dgclawLoginExpirou';
-    avisoLogin.setAttribute('role', 'alert');
+    avisoLogin.setAttribute('role', 'alertdialog'); avisoLogin.setAttribute('aria-modal', 'true');
+    const cx = document.createElement('div'); cx.className = 'cx';
+    const h = document.createElement('h1'); h.textContent = 'Sua sessão expirou';
     const t = document.createElement('p');
     t.textContent = conversaGravando()
-      ? 'A sua sessão expirou. A gravação continua e o que já foi gravado está guardado. Toque em "Entrar de novo" só depois de parar de gravar.'
-      : 'A sua sessão expirou. Entre de novo para continuar; o que está na tela não se perde até lá.';
+      ? 'A gravação continua e o que já foi gravado está guardado neste aparelho e no servidor. Ao entrar de novo, a conversa oferece recuperar o áudio.'
+      : 'Entre de novo para continuar.';
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = 'Entrar de novo';
     b.addEventListener('click', function () { location.href = alvo; });
-    avisoLogin.appendChild(t); avisoLogin.appendChild(b);
+    cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); avisoLogin.appendChild(cx);
     document.body.appendChild(avisoLogin);
+    document.documentElement.classList.add('dgclaw-expirou');
+    const irmaos = document.body.children;
+    for (let i = 0; i < irmaos.length; i++) {
+      if (irmaos[i] === avisoLogin) continue;
+      try { irmaos[i].setAttribute('inert', ''); irmaos[i].setAttribute('aria-hidden', 'true'); } catch (e) { console.warn('trava: não consegui isolar um elemento sob a cobertura:', e.message); }
+    }
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) { console.warn('trava: blur falhou:', e.message); }
+    b.focus();
   }
 
   function destravar() {
@@ -418,6 +434,7 @@
     }).then(function (r) {
       if (!r.ok) { const e = new Error((r.d && r.d.erro) || ('o servidor respondeu ' + r.status)); e.servidor = true; throw e; }
       btn.textContent = 'Destravado';
+      ocupado = false;   // sem isto a segunda trava da mesma página ignorava o toque no botão
       vaiPraFrente(r.d && r.d.estado);
     }).catch(function (e) {
       ocupado = false;
@@ -430,6 +447,8 @@
   /* Saída pela senha: encerra a sessão travada e leva ao login. Entrar com a senha cria uma sessão já destravada. */
   function entrarComSenha() {
     senhaEl.disabled = true; msgEl.textContent = '';
+    // sair da conta apaga as gravações guardadas neste aparelho (a conversa também faz isto no botão Sair)
+    if (janela.DGGravacaoLocal && typeof janela.DGGravacaoLocal.apagaBanco === 'function') janela.DGGravacaoLocal.apagaBanco().catch(function (e) { console.warn('trava: não apaguei as gravações guardadas ao sair:', e.message); });
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);

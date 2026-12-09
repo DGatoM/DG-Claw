@@ -71,5 +71,24 @@
     });
   }
 
-  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, apaga };
+  /** Apaga as gravações paradas há mais de `idadeMs` (ninguém recupera um áudio de semanas atrás). */
+  async function limpaAntigas(idadeMs) {
+    const limite = Date.now() - idadeMs;
+    const todos = await transacao('readonly', (pedacos, resumos) => pedido(resumos.getAll()));
+    for (const r of todos || []) if (r && typeof r.em === 'number' && r.em < limite) await apaga(r.gid);
+  }
+
+  /** Sair da conta: apaga o banco inteiro (todas as contas e agentes deste aparelho). */
+  async function apagaBanco() {
+    if (banco) { try { (await banco).close(); } catch (e) { /* já estava fechado */ } banco = null; }
+    if (!raiz.indexedDB) return;
+    await new Promise((resolve, reject) => {
+      const r = raiz.indexedDB.deleteDatabase(NOME);
+      r.onsuccess = () => resolve();
+      r.onerror = () => reject(r.error || new Error('não consegui apagar o banco de gravações'));
+      r.onblocked = () => { console.warn('gravações: outra janela ainda usa o banco; ele some quando ela fechar'); resolve(); };
+    });
+  }
+
+  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, apaga, limpaAntigas, apagaBanco, RETENCAO_MS: 7 * 24 * 3600 * 1000 };
 })(typeof window !== 'undefined' ? window : globalThis);

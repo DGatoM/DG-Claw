@@ -35,6 +35,9 @@ async function monta(extra) {
 }
 
 const lote = (c, gid, de, ate, bytes, agente, mime) => c.pedir('POST', `/api/v1/gravacoes/${gid}/pedacos?de=${de}&ate=${ate}&agent_id=${agente || 'ana'}`, { corpo: Buffer.isBuffer(bytes) ? bytes : Buffer.alloc(bytes || 2048, 7), headers: { 'Content-Type': mime || 'audio/webm;codecs=opus' } });
+/** Estado gravado no meta.json (marca que fica depois de terminar) e se ainda há áudio na pasta. */
+const metaDe = (s, gid) => JSON.parse(fs.readFileSync(path.join(s.dir(gid), 'meta.json'), 'utf8'));
+const temAudio = (s, gid) => fs.existsSync(s.dir(gid)) && fs.readdirSync(s.dir(gid)).some((f) => f.startsWith('audio.'));
 const nomeDoAgenteNaEntrada = (s) => s.rAna.rec.inputs.map((i) => i.text);
 
 test('gid: só letras, números, "-" e "_" de 8 a 64; o tipo de áudio ignora o codec', () => {
@@ -136,7 +139,7 @@ test('tetos: bytes por lote, bytes por gravação (o que já entrou continua) e 
   } finally { await s.fechar(); }
 });
 
-test('listar, ver e descartar: a pasta some do disco', async () => {
+test('listar, ver e descartar: o áudio some do disco e o meta.json fica como marca final', async () => {
   const s = await monta();
   try {
     const d = s.dono;
@@ -152,19 +155,19 @@ test('listar, ver e descartar: a pasta some do disco', async () => {
     assert.equal(um.json.gravacao.gid, GID);
     const del = await d.pedir('DELETE', `/api/v1/gravacoes/${GID}`);
     assert.equal(del.status, 200); assert.equal(del.json.existia, true);
-    assert.equal(fs.existsSync(s.dir(GID)), false);
+    assert.equal(temAudio(s, GID), false); assert.equal(metaDe(s, GID).estado, 'descartada');
     assert.equal((await d.get(`/api/v1/gravacoes/${GID}`)).status, 404);
     // repetir não é erro: a tela pode chamar de novo sem medo
     assert.equal((await d.pedir('DELETE', `/api/v1/gravacoes/${GID}`)).json.existia, false);
     const fin = await d.post(`/api/v1/gravacoes/${OUTRO}/finalizar`);
-    assert.equal(fin.status, 200); assert.equal(fs.existsSync(s.dir(OUTRO)), false);
+    assert.equal(fin.status, 200); assert.equal(temAudio(s, OUTRO), false); assert.equal(metaDe(s, OUTRO).estado, 'finalizada');
     assert.equal((await d.get('/api/v1/gravacoes')).json.gravacoes.length, 0);
     assert.equal((await d.pedir('PUT', '/api/v1/gravacoes')).status, 405);
     assert.equal((await d.get(`/api/v1/gravacoes/${GID}/pedacos`)).status, 405);
   } finally { await s.fechar(); }
 });
 
-test('recuperar monta o áudio, transcreve e entrega ao agente com o aviso e a marca; a pasta some', async () => {
+test('recuperar junta o áudio, transcreve e entrega ao agente com o aviso e a marca; fica a marca "entregue" sem áudio', async () => {
   const s = await monta();
   try {
     const d = s.dono;
@@ -173,14 +176,17 @@ test('recuperar monta o áudio, transcreve e entrega ao agente com o aviso e a m
     const r = await d.post(`/api/v1/gravacoes/${GID}/recuperar`);
     assert.equal(r.status, 200, r.texto); assert.equal(r.json.entregue, true);
     assert.equal(s.voz.chamadas.length, 1);
-    assert.deepEqual(s.voz.chamadas[0].dados, Buffer.concat([a, b]), 'sem ffmpeg, a concatenação crua na ordem dos lotes');
+    assert.deepEqual(s.voz.chamadas[0].dados, Buffer.concat([a, b]), 'a junção crua dos lotes, na ordem');
     assert.equal(s.voz.chamadas[0].mime, 'audio/webm');
     const textos = nomeDoAgenteNaEntrada(s);
     assert.equal(textos.length, 1);
     assert.match(textos[0], /^<dgchat from="pessoa" chat="c_ana"/);
     assert.ok(textos[0].includes(`${AVISO_RECUPERADO}${MARCA_AUDIO}olá, isto foi dito`), textos[0]);
-    assert.equal(fs.existsSync(s.dir(GID)), false);
+    assert.equal(temAudio(s, GID), false); assert.equal(metaDe(s, GID).estado, 'entregue');
     assert.equal((await d.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 404);
+    assert.equal((await d.get('/api/v1/gravacoes')).json.gravacoes.length, 0, 'estado final não aparece na lista');
+    const depois = await lote(d, GID, 4, 5, 1500);
+    assert.equal(depois.status, 409); assert.equal(depois.json.final, true); assert.equal(depois.json.estado, 'entregue');
     assert.doesNotMatch(s.t.log.texto(), /olá, isto foi dito/, 'o texto transcrito não vai para o log');
     assert.match(s.t.log.texto(), /Gravação tela-1700000000000-abcd1234 entregue ao agente ana/);
   } finally { await s.fechar(); }
@@ -193,7 +199,7 @@ test('recuperar uma gravação vazia a descarta e explica; recuperar duas vezes 
     await lote(d, GID, 0, 0, 100);
     const r = await d.post(`/api/v1/gravacoes/${GID}/recuperar`);
     assert.equal(r.status, 422); assert.equal(r.json.descartada, true); assert.match(r.json.erro, /veio vazia/);
-    assert.equal(fs.existsSync(s.dir(GID)), false);
+    assert.equal(temAudio(s, GID), false); assert.equal(metaDe(s, GID).estado, 'descartada');
     await lote(d, OUTRO, 0, 3, 3000);
     const [x, y] = await Promise.all([d.post(`/api/v1/gravacoes/${OUTRO}/recuperar`), d.post(`/api/v1/gravacoes/${OUTRO}/recuperar`)]);
     assert.deepEqual([x.status, y.status].sort(), [200, 404]);
@@ -235,40 +241,37 @@ test('entrega ao agente que falha (runner fora do ar) vira "falhou" com o motivo
   } finally { await s.fechar(); }
 });
 
-test('varredura: gravação parada há mais de 10 min é entregue sozinha; com menos disso, não', async () => {
+test('varredura: gravação parada há mais de 10 min NÃO é entregue; continua guardada e listada para a pessoa decidir', async () => {
   const s = await monta();
   try {
     const d = s.dono;
     await lote(d, GID, 0, 3, 3000);
-    s.relogio.t += 9 * MIN;
+    s.relogio.t += 11 * MIN;
     await s.gr.varrer();
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 0, 'com 9 min ainda pode estar gravando');
-    assert.ok(fs.existsSync(s.dir(GID)));
-    // um lote novo zera o relógio
-    await lote(d, GID, 4, 5, 1500);
-    s.relogio.t += 9 * MIN;
+    s.relogio.t += 5 * 24 * 60 * MIN;
     await s.gr.varrer();
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 0);
-    s.relogio.t += 2 * MIN;
-    await s.gr.varrer();
-    const textos = nomeDoAgenteNaEntrada(s);
-    assert.equal(textos.length, 1);
-    assert.ok(textos[0].includes(`${AVISO_RECUPERADO}${MARCA_AUDIO}olá, isto foi dito`));
-    assert.equal(fs.existsSync(s.dir(GID)), false, 'entregue, apaga');
-    await s.gr.varrer();
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 1, 'não entrega duas vezes');
+    assert.equal(nomeDoAgenteNaEntrada(s).length, 0, 'a varredura nunca entrega');
+    assert.equal(s.voz.chamadas.length, 0, 'nem transcreve');
+    assert.ok(temAudio(s, GID));
+    const l = (await d.get('/api/v1/gravacoes')).json.gravacoes;
+    assert.equal(l.length, 1); assert.equal(l[0].estado, 'gravando'); assert.ok(l[0].parado_ha_s > 600);
+    // só a pessoa recupera
+    assert.equal((await d.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 200);
+    assert.equal(nomeDoAgenteNaEntrada(s).length, 1);
   } finally { await s.fechar(); }
 });
 
-test('varredura: o timer existe, é desligado no fechamento e a passada não explode sem a pasta', async () => {
+test('varredura: o timer existe e é desligado no fechamento; a passada não explode sem a pasta', async () => {
   const s = await monta({ opcoesServidor: { gravacoesIntervaloMs: 20 } });
   try {
-    const d = s.dono;
-    await lote(d, GID, 0, 3, 3000);
+    await lote(s.dono, GID, 0, 3, 3000);
+    const arq = path.join(s.dir(GID), 'meta.json');
+    const m = metaDe(s, GID); m.estado = 'entregando'; fs.writeFileSync(arq, JSON.stringify(m));
     s.relogio.t += 11 * MIN;
     const ate = Date.now() + 3000;
-    while (nomeDoAgenteNaEntrada(s).length === 0 && Date.now() < ate) await new Promise((r) => setTimeout(r, 25));
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 1, 'o timer entregou sozinho');
+    while (metaDe(s, GID).estado !== 'falhou' && Date.now() < ate) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(metaDe(s, GID).estado, 'falhou', 'o timer rodou sozinho');
+    assert.equal(nomeDoAgenteNaEntrada(s).length, 0);
   } finally { await s.fechar(); }
   const s2 = await monta();
   try { await s2.gr.varrer(); } finally { await s2.fechar(); }
@@ -292,84 +295,71 @@ test('varredura: entrega que ficou pendurada vira "falhou" (não repete sozinha)
     await s.gr.varrer();
     assert.equal(fs.existsSync(s.dir(GID)), false);
     assert.match(s.t.log.texto(), /passou de 7 dias guardada e foi apagada/);
+    // a marca de um estado final também vence na retenção
+    await lote(s.dono, OUTRO, 0, 3, 3000);
+    await s.dono.pedir('DELETE', `/api/v1/gravacoes/${OUTRO}`);
+    assert.equal(metaDe(s, OUTRO).estado, 'descartada');
+    await s.gr.varrer();
+    assert.ok(fs.existsSync(s.dir(OUTRO)), 'antes do prazo a marca fica');
+    s.relogio.t += 8 * 24 * 60 * MIN;
+    await s.gr.varrer();
+    assert.equal(fs.existsSync(s.dir(OUTRO)), false);
   } finally { await s.fechar(); }
 });
 
-test('o /transcribe com o código da gravação apaga a cópia parcial; se a transcrição falha, a cópia fica', async () => {
+test('o /transcribe não mexe na gravação (quem encerra é o envio da mensagem, pela tela); finalizar encerra', async () => {
   const s = await monta();
   try {
     const d = s.dono;
     await lote(d, GID, 0, 3, 3000);
-    const multipart = (campos) => {
-      const b = '----gravacaoteste';
-      const partes = [];
-      for (const [k, v] of Object.entries(campos)) partes.push(Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
-      partes.push(Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="audio"; filename="fala.webm"\r\nContent-Type: audio/webm\r\n\r\n`), Buffer.alloc(2048, 9), Buffer.from(`\r\n--${b}--\r\n`));
-      return { corpo: Buffer.concat(partes), headers: { 'Content-Type': `multipart/form-data; boundary=${b}` } };
-    };
-    s.voz.resposta = { erro: 'falhou lá', status: 502 };
-    assert.equal((await d.pedir('POST', '/api/v1/transcribe', multipart({ cliente_id: GID, agent_id: 'ana' }))).status, 502);
-    assert.ok(fs.existsSync(s.dir(GID)), 'transcrição falhou: a cópia do servidor é a rede de segurança');
-    s.voz.resposta = { texto: 'inteiro' };
-    const ok = await d.pedir('POST', '/api/v1/transcribe', multipart({ cliente_id: GID, agent_id: 'ana' }));
-    assert.equal(ok.status, 200); assert.equal(ok.json.text, 'inteiro');
-    assert.equal(fs.existsSync(s.dir(GID)), false);
-    s.relogio.t += 30 * MIN;
-    await s.gr.varrer();
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 0, 'nada entregue em dobro');
-    // o código de outro titular não apaga a gravação dos outros
-    await lote(d, OUTRO, 0, 3, 3000);
-    const x = await colaboradorAtivo(s);
-    assert.equal((await x.c.pedir('POST', '/api/v1/transcribe', multipart({ cliente_id: OUTRO, agent_id: 'ana' }))).status, 200);
-    assert.ok(fs.existsSync(s.dir(OUTRO)), 'a transcrição da Maria não apagou a gravação do dono');
+    const b = '----gravacaoteste';
+    const corpo = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="cliente_id"\r\n\r\n${GID}\r\n--${b}\r\nContent-Disposition: form-data; name="audio"; filename="fala.webm"\r\nContent-Type: audio/webm\r\n\r\n`), Buffer.alloc(2048, 9), Buffer.from(`\r\n--${b}--\r\n`)]);
+    const r = await d.pedir('POST', '/api/v1/transcribe', { corpo, headers: { 'Content-Type': `multipart/form-data; boundary=${b}` } });
+    assert.equal(r.status, 200);
+    assert.equal(metaDe(s, GID).estado, 'gravando', 'a gravação continua aberta até a tela enviar o texto');
+    assert.ok(temAudio(s, GID));
+    assert.equal((await d.post(`/api/v1/gravacoes/${GID}/finalizar`)).status, 200);
+    assert.equal(metaDe(s, GID).estado, 'finalizada'); assert.equal(temAudio(s, GID), false);
   } finally { await s.fechar(); }
 });
 
-test('ffmpeg: ausente usa a concatenação; presente remonta (copy); se o copy falha, recodifica; se tudo falha, concatena', async () => {
-  // ausente
-  const semFfmpeg = await monta({ opcoesServidor: { execFileGravacoes: async () => { const e = new Error('spawn ffmpeg ENOENT'); e.code = 'ENOENT'; throw e; } } });
+test('escrita do lote: write parcial é completado em laço; falha no meio volta o arquivo e não avança', async () => {
+  // escreve só metade a cada chamada: o laço termina o serviço
+  const metade = async (arq, flags, modo) => {
+    const fh = await fs.promises.open(arq, flags, modo);
+    return { write: (buf, off, len, pos) => fh.write(buf, off, Math.max(1, Math.floor(len / 2)), pos), truncate: (n) => fh.truncate(n), close: () => fh.close() };
+  };
+  const a = await monta({ opcoesServidor: { abrirArquivoGravacoes: metade } });
   try {
-    await lote(semFfmpeg.dono, GID, 0, 1, Buffer.alloc(2000, 5));
-    assert.equal((await semFfmpeg.dono.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 200);
-    assert.deepEqual(semFfmpeg.voz.chamadas[0].dados, Buffer.alloc(2000, 5));
-    assert.match(semFfmpeg.t.log.texto(), /o ffmpeg não está instalado neste servidor/);
-  } finally { await semFfmpeg.fechar(); }
+    const bytes = Buffer.from(Array.from({ length: 3000 }, (_, i) => i % 251));
+    assert.equal((await lote(a.dono, GID, 0, 3, bytes)).status, 200);
+    assert.deepEqual(fs.readFileSync(path.join(a.dir(GID), 'audio.webm')), bytes);
+    assert.equal(metaDe(a, GID).bytes, 3000);
+  } finally { await a.fechar(); }
+  // escreve metade e quebra: o servidor desfaz
+  let chamadas = 0;
+  const quebra = async (arq, flags, modo) => {
+    const fh = await fs.promises.open(arq, flags, modo);
+    return { write: async (buf, off, len, pos) => { chamadas += 1; if (chamadas === 1) return { bytesWritten: 500 }; await fh.write(buf, off, 500, pos); throw Object.assign(new Error('disco cheio'), { code: 'ENOSPC' }); }, truncate: (n) => fh.truncate(n), close: () => fh.close() };
+  };
+  const b = await monta({ opcoesServidor: { abrirArquivoGravacoes: async (arq, f, m) => (chamadas = 0, quebra(arq, f, m)) } });
+  try {
+    assert.equal((await lote(b.dono, GID, 0, 1, 2048)).status, 507, 'sem espaço');
+    assert.equal(metaDe(b, GID).ate, -1); assert.equal(metaDe(b, GID).bytes, 0);
+    assert.equal(fs.statSync(path.join(b.dir(GID), 'audio.webm')).size, 0, 'o arquivo volta ao que o meta conta');
+    assert.match(b.t.log.texto(), /não consegui gravar o lote 0 a 1 \(2048 bytes\)/);
+  } finally { await b.fechar(); }
+});
 
-  // presente: o "ffmpeg" escreve a saída (último argumento) e o servidor entrega o que ele fez
-  const chamadas = [];
-  const feito = Buffer.alloc(3000, 8);
-  const comFfmpeg = await monta({ opcoesServidor: { execFileGravacoes: async (bin, args, opt) => { chamadas.push({ bin, args, opt }); fs.writeFileSync(args[args.length - 1], feito); return { stdout: '', stderr: '' }; } } });
+test('limite de gravações abertas: 6 primeiros lotes ao mesmo tempo criam só 5', async () => {
+  const s = await monta();
   try {
-    await lote(comFfmpeg.dono, GID, 0, 1, Buffer.alloc(2000, 5));
-    assert.equal((await comFfmpeg.dono.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 200);
-    assert.deepEqual(comFfmpeg.voz.chamadas[0].dados, feito);
-    assert.equal(chamadas.length, 1);
-    assert.equal(chamadas[0].bin, 'ffmpeg');
-    assert.deepEqual(chamadas[0].args.slice(0, 7), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', path.join(comFfmpeg.dir(GID), 'audio.webm')]);
-    assert.ok(chamadas[0].args.includes('copy'));
-    assert.ok(chamadas[0].opt.timeout > 0, 'com tempo limite');
-    assert.ok(!('shell' in chamadas[0].opt) || chamadas[0].opt.shell === false, 'sem shell');
-  } finally { await comFfmpeg.fechar(); }
-
-  // o copy falha, a recodificação funciona
-  let n = 0;
-  const recod = Buffer.alloc(2500, 3);
-  const so = await monta({ opcoesServidor: { execFileGravacoes: async (bin, args) => { n += 1; if (n === 1) throw new Error('Invalid data found'); fs.writeFileSync(args[args.length - 1], recod); return {}; } } });
-  try {
-    await lote(so.dono, GID, 0, 1, Buffer.alloc(2000, 5));
-    assert.equal((await so.dono.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 200);
-    assert.deepEqual(so.voz.chamadas[0].dados, recod); assert.equal(so.voz.chamadas[0].mime, 'audio/ogg');
-    assert.equal(n, 2);
-  } finally { await so.fechar(); }
-
-  // tudo falha: concatenação crua, com aviso no log
-  const falha = await monta({ opcoesServidor: { execFileGravacoes: async () => { throw new Error('quebrou'); } } });
-  try {
-    await lote(falha.dono, GID, 0, 1, Buffer.alloc(2000, 5));
-    assert.equal((await falha.dono.post(`/api/v1/gravacoes/${GID}/recuperar`)).status, 200);
-    assert.deepEqual(falha.voz.chamadas[0].dados, Buffer.alloc(2000, 5));
-    assert.match(falha.t.log.texto(), /usei a junção crua dos pedaços/);
-  } finally { await falha.fechar(); }
+    const gids = Array.from({ length: 6 }, (_, i) => `tela-17000000000${i}0-aaaa000${i}`);
+    const r = await Promise.all(gids.map((g) => lote(s.dono, g, 0, 1, 2048)));
+    assert.equal(r.filter((x) => x.status === 200).length, 5);
+    assert.equal(r.filter((x) => x.status === 429).length, 1);
+    assert.equal(fs.readdirSync(path.join(s.t.dados, 'gravacoes')).length, 5);
+  } finally { await s.fechar(); }
 });
 
 test('colaborador: só vê, recupera e descarta as gravações dele; agent_id de outro agente é ignorado; o dono não enxerga as dele', async () => {
@@ -440,17 +430,39 @@ test('sem login: 401; chave de API: recusada (a chave só lê o diagnóstico)', 
   } finally { await s.fechar(); }
 });
 
-test('colaborador revogado: a varredura descarta a gravação dele em vez de entregar', async () => {
+test('antes de transcrever e de novo antes de entregar: agente recriado ou colaborador revogado descarta sem entregar', async () => {
+  // instância do agente diferente da gravada (agente apagado e recriado com o mesmo nome)
   const s = await monta();
   try {
-    const x = await colaboradorAtivo(s);
+    await lote(s.dono, GID, 0, 3, 3000);
+    const m = metaDe(s, GID); m.instancia = 'casa:0:1'; fs.writeFileSync(path.join(s.dir(GID), 'meta.json'), JSON.stringify(m));
+    const r = await s.dono.post(`/api/v1/gravacoes/${GID}/recuperar`);
+    assert.equal(r.status, 409); assert.equal(r.json.descartada, true); assert.match(r.json.erro, /foi recriado/);
+    assert.equal(s.voz.chamadas.length, 0, 'nem chegou a transcrever');
+    assert.equal(metaDe(s, GID).estado, 'descartada'); assert.equal(temAudio(s, GID), false);
+    assert.equal(nomeDoAgenteNaEntrada(s).length, 0);
+  } finally { await s.fechar(); }
+  // a troca acontece durante a transcrição: a segunda conferência barra a entrega
+  const t = await monta();
+  try {
+    await lote(t.dono, GID, 0, 3, 3000);
+    t.voz.resposta = () => { t.t.web.registro.obter('ana').instancia = 'recriado-durante-a-transcricao'; return { texto: 'dito' }; };
+    const r = await t.dono.post(`/api/v1/gravacoes/${GID}/recuperar`);
+    assert.equal(r.status, 409); assert.match(r.json.erro, /foi recriado/);
+    assert.equal(t.voz.chamadas.length, 1);
+    assert.equal(nomeDoAgenteNaEntrada(t).length, 0);
+    assert.match(t.t.log.texto(), /descartada sem entregar \(antes de entregar\)/);
+  } finally { await t.fechar(); }
+  // colaborador revogado depois de gravar
+  const u = await monta();
+  try {
+    const x = await colaboradorAtivo(u);
     const g = 'tela-1700000000009-aaaabbbb';
     await lote(x.c, g, 0, 3, 3000);
-    assert.equal((await s.dono.pedir('DELETE', `/api/v1/colaboradores/${x.id}`)).status, 200);
-    s.relogio.t += 11 * MIN;
-    await s.gr.varrer();
-    assert.equal(fs.existsSync(s.dir(g)), false);
-    assert.equal(nomeDoAgenteNaEntrada(s).length, 0);
-    assert.match(s.t.log.texto(), /não tem mais acesso\. Descartada sem entregar/);
-  } finally { await s.fechar(); }
+    assert.equal((await u.dono.pedir('DELETE', `/api/v1/colaboradores/${x.id}`)).status, 200);
+    const r = await u.gr.recuperar(g, { titular: `colaborador:${x.id}`, agenteFixo: 'ana' });
+    assert.equal(r.status, 409); assert.match(r.corpo.erro, /não tem mais acesso/);
+    assert.equal(metaDe(u, g).estado, 'descartada');
+    assert.equal(nomeDoAgenteNaEntrada(u).length, 0);
+  } finally { await u.fechar(); }
 });

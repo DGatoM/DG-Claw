@@ -211,10 +211,19 @@ function criarServidor(opcoes) {
   const filtroAnon = (slug, t) => (typeof t === 'string' && t && anonimizar.aplicaDigitado(slug) ? anonimizar.trocarDigitado(slug, t).texto : t);
   // Gravação à prova de queda: os pedaços do microfone chegam aqui enquanto a pessoa grava (ver lib/gravacoes.js).
   const gravacoes = criarGravacoes({
-    dataDir: config.dataDir, log, agora: opcoes.agora, voz, execFile: opcoes.execFileGravacoes, ffmpeg: opcoes.ffmpegGravacoes,
+    dataDir: config.dataDir, log, agora: opcoes.agora, voz, abrirArquivo: opcoes.abrirArquivoGravacoes,
     intervaloMs: opcoes.gravacoesIntervaloMs, orfaMs: opcoes.gravacoesOrfaMs, maxBytes: opcoes.gravacoesMaxBytes, maxLoteBytes: opcoes.gravacoesMaxLoteBytes, maxAbertas: opcoes.gravacoesMaxAbertas,
     entregarTexto: (meta, texto) => entregarGravacao(meta, texto),
-    titularVale: (meta) => { const m = /^colaborador:(.+)$/.exec(meta.titular); if (!m) return true; const c = colaboradores.obter(m[1]); return !!c && !c.revogado_em; },
+    // Antes de transcrever e de novo antes de entregar: o agente existe, é a mesma instância (não foi apagado e recriado
+    // com o mesmo nome) e, se a gravação é de colaborador, ele continua com acesso.
+    conferirEntrega: (meta) => {
+      const ag = registro.obter(meta.agente);
+      if (!ag) return { ok: false, motivo: `o agente ${meta.agente} não existe mais` };
+      if (instanciaDe(ag) !== (meta.instancia || null)) return { ok: false, motivo: `o agente ${meta.agente} foi recriado depois da gravação` };
+      const m = /^colaborador:(.+)$/.exec(meta.titular);
+      if (m) { const c = colaboradores.obter(m[1]); if (!c || c.revogado_em) return { ok: false, motivo: 'o colaborador que gravou não tem mais acesso' }; }
+      return { ok: true };
+    },
   });
   const lembretes = criarLembretes({ config, registro, runner, push, log, agora: opcoes.agora, filtro: filtroAnon });
   caixa.permitir('/api/v1/lembretes');
@@ -1009,7 +1018,7 @@ function criarServidor(opcoes) {
     }
 
     if (p === '/api/v1/gravacoes' || p.startsWith('/api/v1/gravacoes/')) return rotasGravacoes(req, res, url, sessao);
-    if (p === '/api/v1/transcribe' && m === 'POST') return transcrever(req, res, sessao);
+    if (p === '/api/v1/transcribe' && m === 'POST') return transcrever(req, res);
     if (p === '/api/v1/tts' && m === 'POST') return falar(req, res, sessao);
     if (p === '/api/v1/tts/cota' && m === 'GET') {
       const r = await voz.cota();
@@ -1371,7 +1380,7 @@ function criarServidor(opcoes) {
     return H.enviaJson(res, r.status, r.corpo);
   }
 
-  async function transcrever(req, res, sessao) {
+  async function transcrever(req, res) {
     if (!voz.microfone) return H.erroJson(res, 503, voz.semChaveMic, { microfone: false });
     let mp;
     try { mp = await lerMultipart(req, 25 * 1024 * 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
@@ -1380,14 +1389,6 @@ function criarServidor(opcoes) {
     if (a.dados.length < 1024) return H.erroJson(res, 400, `O áudio chegou com ${a.dados.length} bytes, que é menos de 1 KB: a gravação veio vazia. Toque para falar, diga algo e toque de novo.`);
     const r = await voz.transcrever(a.dados, a.nome, a.tipo);
     if (r.erro) return H.erroJson(res, r.status, r.erro);
-    // A tela mandou o áudio inteiro com o código da gravação em andamento: a cópia parcial não precisa mais ser entregue.
-    // Só depois do texto voltar: se a transcrição falhar, a cópia do servidor continua sendo a rede de segurança.
-    const gid = mp.campos && mp.campos.cliente_id;
-    if (validaGidGravacao(gid)) {
-      try { await gravacoes.completar(gid, quemGravou(sessao)); } catch (e) {
-        log('erro', `Gravação ${gid}: não consegui apagar a cópia parcial depois do /transcribe (${e.code || e.message}). Ela pode ser entregue de novo pela varredura em 10 min; descarte-a na conversa se aparecer duplicada.`);
-      }
-    }
     return H.enviaJson(res, 200, { ok: true, text: r.texto, bytes: a.dados.length, audio_id: null });
   }
 
@@ -1456,7 +1457,7 @@ function criarServidor(opcoes) {
     const ate = Number(url.searchParams.get('ate'));
     let dados;
     try { dados = await H.lerCorpo(req, LIMITE_LOTE_HTTP); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
-    return devolve(await gravacoes.receberLote({ gid, quem, agente: agente.slug, mime: req.headers['content-type'], de, ate, dados }));
+    return devolve(await gravacoes.receberLote({ gid, quem, agente: agente.slug, instancia: instanciaDe(agente), mime: req.headers['content-type'], de, ate, dados }));
   }
 
   async function falar(req, res, sessao) {

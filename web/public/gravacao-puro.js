@@ -13,6 +13,7 @@
   const INTERVALO_LOTE_MS = 6000;           // a cada quanto a tela sobe o que gravou
   const LOTE_MAX_BYTES = 4 * 1024 * 1024;   // metade do teto do servidor: um lote nunca estoura o limite
   const RECENTE_S = 90;                     // gravação mexida há menos que isto ainda pode estar rolando em outra janela
+  const ESPERA_MAX_MS = 20 * 60 * 1000;     // esperar a resposta do agente conta como uso por no máximo este tempo
   const MAX_VOLTAS = 20;                    // voltas seguidas de uma rodada de envio (o resto fica para a próxima)
 
   /**
@@ -66,10 +67,11 @@
   /**
    * Junta as gravações abertas do servidor e as do aparelho (IndexedDB), uma por `gid`, da mais antiga para a mais nova.
    * Servidor: { gid, pedacos, estado, parado_ha_s, mime, motivo }. Aparelho: { gid, pedacos, mime, em (ms) }.
-   * Fora da lista: a que esta página está gravando (`gidAtual`) e a que mexeu há menos de RECENTE_S, que pode estar
+   * Fora da lista: a que esta página está gravando (`gidAtual`) ou ainda está usando (`gidsEmUso`: o texto dela espera para ser enviado) e a que mexeu há menos de RECENTE_S, que pode estar
    * rolando em outra janela e não pode ser entregue por baixo dela.
    */
-  function mesclaGravacoes({ servidor, local, gidAtual, agora }) {
+  function mesclaGravacoes({ servidor, local, gidAtual, gidsEmUso, agora }) {
+    const emUso = new Set([gidAtual].concat(gidsEmUso || []).filter(Boolean));
     const porGid = new Map();
     for (const s of servidor || []) {
       porGid.set(s.gid, { gid: s.gid, pedacosServidor: s.pedacos || 0, pedacosLocal: 0, estado: s.estado, mime: s.mime, motivo: s.motivo || null, paradaHaS: typeof s.parado_ha_s === 'number' ? s.parado_ha_s : null, iniciadaEm: null });
@@ -85,7 +87,7 @@
     }
     const itens = [];
     for (const x of porGid.values()) {
-      if (x.gid === gidAtual) continue;
+      if (emUso.has(x.gid)) continue;
       if (x.estado === 'entregando') continue;   // a entrega está em andamento no servidor
       if (x.estado !== 'falhou' && x.paradaHaS != null && x.paradaHaS < RECENTE_S) continue;
       x.pedacos = Math.max(x.pedacosServidor, x.pedacosLocal);
@@ -118,5 +120,16 @@
     return visivel === 'hidden' && !!ociosa;
   }
 
-  return { INTERVALO_LOTE_MS, LOTE_MAX_BYTES, RECENTE_S, MAX_VOLTAS, planejaLote, trataRespostaLote, rotuloDuracao, mesclaGravacoes, planoDeRecuperacao, textoFaixa, decideRecarregar };
+  /**
+   * A conversa está ocupada, para o cadeado contar como uso sem toque na tela: gravando de verdade (o gravador já
+   * começou), ouvindo a voz do agente, ou esperando a resposta há no máximo 20 min desde o envio.
+   * NÃO conta: pedir o microfone, abrir o gravador nem transcrever.
+   */
+  function ocupadaAgora({ gravando, micAbrindo, falando, esperando, esperandoDesde, agora }) {
+    if (gravando && !micAbrindo) return true;
+    if (falando) return true;
+    return !!esperando && typeof esperandoDesde === 'number' && typeof agora === 'number' && agora - esperandoDesde <= ESPERA_MAX_MS;
+  }
+
+  return { ESPERA_MAX_MS, ocupadaAgora, INTERVALO_LOTE_MS, LOTE_MAX_BYTES, RECENTE_S, MAX_VOLTAS, planejaLote, trataRespostaLote, rotuloDuracao, mesclaGravacoes, planoDeRecuperacao, textoFaixa, decideRecarregar };
 });

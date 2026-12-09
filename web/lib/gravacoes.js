@@ -2,11 +2,14 @@
 // Gravações à prova de queda: a tela manda os pedaços do MediaRecorder ao servidor enquanto grava; se a página
 // morrer no meio (cadeado, sessão expirada, aba descarregada), o áudio já está aqui e pode ser recuperado.
 // Este módulo só cuida de disco, montagem e entrega. As rotas, o login e o cadeado ficam no server.js.
+// Nada é entregue ao agente sem a pessoa pedir: a gravação órfã fica "gravando" e a tela a oferece (Recuperar / Descartar).
 //
 // Disco (dentro de <dados>/gravacoes, pastas 0700 e arquivos 0600):
 //   <gid>/meta.json   quem gravou (titular, agente, ator), estado, até que pedaço o servidor tem, bytes
 //   <gid>/audio.<ext> os lotes, um depois do outro; só vale o que o meta.json conta (bytes)
-// Estados: gravando -> entregando -> (apagada) | falhou. Entregue, finalizada e descartada apagam a pasta na hora.
+// Estados: gravando -> entregando -> entregue | falhou; finalizada e descartada também são finais. Ao chegar num estado
+// final o meta.json é gravado primeiro (é ele que impede qualquer entrega) e só depois o áudio é apagado; o meta.json fica
+// como marca até a retenção (7 dias), quando a varredura apaga a pasta.
 //
 // Dono: o titular da sessão ('dono' ou 'colaborador:<id>'). Outra sessão do mesmo titular enxerga e recupera
 // (é o caso de reabrir o app). O colaborador só enxerga o que gravou, e só com o agente dele (`agenteFixo`).
@@ -14,13 +17,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile: execFileCb } = require('node:child_process');
-const { promisify } = require('node:util');
 
 const RX_GID = /^[A-Za-z0-9_-]{8,64}$/;
 const MARCA_AUDIO = '[áudio transcrito] ';   // a mesma de web/public/conversa-puro.js (teste confere)
 const AVISO_RECUPERADO = '(áudio recuperado após o app fechar) ';
 const ABERTAS = ['gravando', 'entregando', 'falhou'];
+const FINAIS = ['entregue', 'finalizada', 'descartada'];
 const MIMES = {
   'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'video/webm': 'webm',
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav',
@@ -35,21 +37,18 @@ function mimeAceito(cabecalho) {
   return Object.prototype.hasOwnProperty.call(MIMES, base) ? base : null;
 }
 
-function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, execFile, ffmpeg, intervaloMs, orfaMs, retencaoMs, maxBytes, maxLoteBytes, maxAbertas, timeoutFfmpegMs }) {
+function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, conferirEntrega, abrirArquivo, intervaloMs, orfaMs, retencaoMs, maxBytes, maxLoteBytes, maxAbertas }) {
   const raiz = path.join(dataDir, 'gravacoes');
   const relogio = () => (typeof agora === 'function' ? +agora() : Date.now());
-  const executar = execFile || promisify(execFileCb);
-  const bin = ffmpeg || 'ffmpeg';
+  const abre = abrirArquivo || fs.promises.open;
   const LIM = {
     intervalo: intervaloMs || 60 * 1000,
-    orfa: orfaMs || 10 * 60 * 1000,                 // sem lote novo há tanto tempo: a página morreu
+    orfa: orfaMs || 10 * 60 * 1000,                 // uma entrega sem terminar há tanto tempo virou entrega perdida
     retencao: retencaoMs || 7 * 24 * 3600 * 1000,   // nada fica guardado além disto, qualquer que seja o estado
     bytes: maxBytes || 25 * 1024 * 1024,            // o teto de áudio que o serviço de transcrição aceita
     lote: maxLoteBytes || 8 * 1024 * 1024,
     abertas: maxAbertas || 5,
-    ffmpegMs: timeoutFfmpegMs || 60 * 1000,
   };
-  let semFfmpeg = false;
   let timer = null;
   let varrendo = false;
   const trilhos = new Map();   // gid -> fim da fila de operações dessa gravação
@@ -90,6 +89,17 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
     await fs.promises.rename(tmp, alvo);
   }
 
+  /** Estado final: grava o meta primeiro (impede qualquer entrega), depois apaga só o áudio. O meta fica como marca. */
+  async function terminar(meta, estado, motivo) {
+    meta.estado = estado; meta.motivo = null; meta.ultimoEm = relogio();
+    await gravaMeta(meta);
+    try {
+      await fs.promises.rm(path.join(dirDe(meta.gid), meta.arquivo), { force: true });
+    } catch (e) {
+      log('erro', `Gravação ${meta.gid}: está "${estado}" (${motivo}), mas não consegui apagar o áudio ${path.join(dirDe(meta.gid), meta.arquivo)} (${e.code || e.message}). Ele não será entregue; a varredura apaga a pasta em ${Math.round(LIM.retencao / 86400000)} dias, ou apague o arquivo à mão.`);
+    }
+  }
+
   async function apaga(gid, motivo) {
     try {
       await fs.promises.rm(dirDe(gid), { recursive: true, force: true });
@@ -126,7 +136,7 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
   }
 
   /** Um lote contíguo de pedaços: `de` a `ate` (inclusive, a partir de 0). Devolve { status, corpo }. */
-  function receberLote({ gid, quem, agente, mime, de, ate, dados }) {
+  function receberLote({ gid, quem, agente, instancia, mime, de, ate, dados }) {
     if (!validaGid(gid)) return Promise.resolve({ status: 400, corpo: { ok: false, erro: 'O código da gravação (gid) precisa ter de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi guardado.' } });
     if (!Number.isInteger(de) || de < 0 || !Number.isInteger(ate) || ate < de) {
       return Promise.resolve({ status: 400, corpo: { ok: false, erro: 'Mande "de" e "ate" como números inteiros, com "ate" igual ou maior que "de" (o índice do primeiro e do último pedaço do lote, contando de 0). Nada foi guardado.' } });
@@ -146,14 +156,21 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
         if (de !== 0) return { status: 409, corpo: { ok: false, erro: 'O servidor não tem essa gravação (ou ela já foi entregue). Reenvie desde o pedaço 0.', ate: -1 } };
         const tipo = mimeAceito(mime);
         if (!tipo) return { status: 415, corpo: { ok: false, erro: `O tipo ${JSON.stringify(String(mime || '').slice(0, 60))} não é um áudio que eu aceite. Mande o corpo com o Content-Type do MediaRecorder (por exemplo audio/webm ou audio/mp4).` } };
-        const abertas = (await metasDoTitular(quem)).filter((m) => ABERTAS.includes(m.estado)).length;
-        if (abertas >= LIM.abertas) {
-          return { status: 429, corpo: { ok: false, erro: `Já existem ${abertas} gravações abertas para você e o limite é ${LIM.abertas}. Recupere ou descarte as antigas antes de gravar outra.` } };
-        }
-        await fs.promises.mkdir(dirDe(gid), { recursive: true, mode: 0o700 });
-        const t = relogio();
-        meta = { gid, titular: quem.titular, agente, ator: quem.ator || null, mime: tipo, arquivo: `audio.${MIMES[tipo]}`, estado: 'gravando', ate: -1, bytes: 0, criadaEm: t, ultimoEm: t };
-        await fs.promises.writeFile(path.join(dirDe(gid), meta.arquivo), '', { mode: 0o600 });
+        // Contar, criar a pasta e gravar o meta é uma operação só por titular: sem isto, vários primeiros lotes ao mesmo
+        // tempo passariam todos pela contagem antes de qualquer um existir.
+        const barrado = await comTrava(`t:${quem.titular}`, async () => {
+          const abertas = (await metasDoTitular(quem)).filter((m) => ABERTAS.includes(m.estado)).length;
+          if (abertas >= LIM.abertas) {
+            return { status: 429, corpo: { ok: false, erro: `Já existem ${abertas} gravações abertas para você e o limite é ${LIM.abertas}. Recupere ou descarte as antigas antes de gravar outra.` } };
+          }
+          await fs.promises.mkdir(dirDe(gid), { recursive: true, mode: 0o700 });
+          const t = relogio();
+          meta = { gid, titular: quem.titular, agente, instancia: instancia || null, ator: quem.ator || null, mime: tipo, arquivo: `audio.${MIMES[tipo]}`, estado: 'gravando', ate: -1, bytes: 0, criadaEm: t, ultimoEm: t };
+          await fs.promises.writeFile(path.join(dirDe(gid), meta.arquivo), '', { mode: 0o600 });
+          await gravaMeta(meta);
+          return null;
+        });
+        if (barrado) return barrado;
       }
       if (meta.agente !== agente) return { status: 400, corpo: { ok: false, erro: `Essa gravação é do agente ${meta.agente}, não de ${agente}.` } };
       if (meta.estado !== 'gravando') {
@@ -167,8 +184,21 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
         log('aviso', `Gravação ${gid}: passou de ${LIM.bytes} bytes (teria ${meta.bytes + dados.length}). O que já está guardado (até o pedaço ${meta.ate}) continua recuperável.`);
         return { status: 413, corpo: { ok: false, erro: `A gravação passou de ${Math.round(LIM.bytes / 1048576)} MB, o máximo que o serviço de transcrição aceita. O que já está guardado (até o pedaço ${meta.ate}) continua recuperável.`, ate: meta.ate } };
       }
-      const fh = await fs.promises.open(path.join(dirDe(gid), meta.arquivo), fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
-      try { await fh.write(dados, 0, dados.length, meta.bytes); } finally { await fh.close(); }
+      let fh;
+      try {
+        fh = await abre(path.join(dirDe(gid), meta.arquivo), fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
+        let gravado = 0;
+        while (gravado < dados.length) {
+          const r = await fh.write(dados, gravado, dados.length - gravado, meta.bytes + gravado);
+          if (!r || !(r.bytesWritten > 0)) throw Object.assign(new Error('o disco não aceitou mais bytes'), { code: 'EIO' });
+          gravado += r.bytesWritten;
+        }
+      } catch (e) {
+        // Lote pela metade nunca vale: volta o arquivo ao que o meta.json conta e não avança.
+        try { if (fh) await fh.truncate(meta.bytes); } catch (e2) { log('erro', `Gravação ${gid}: não consegui desfazer o lote pela metade (${e2.code || e2.message}). O áudio é truncado em ${meta.bytes} bytes na hora de montar, então nada se perde.`); }
+        log('erro', `Gravação ${gid}: não consegui gravar o lote ${de} a ${ate} (${dados.length} bytes) em ${dirDe(gid)} (${e.code || e.message}). Confira o espaço em disco e a permissão da pasta de dados.`);
+        return { status: e.code === 'ENOSPC' ? 507 : 500, corpo: { ok: false, erro: `O servidor não conseguiu gravar o lote (${e.code || e.message}). O que já estava guardado (até o pedaço ${meta.ate}) não foi alterado.`, ate: meta.ate } };
+      } finally { if (fh) { try { await fh.close(); } catch (_) { /* já fechado */ } } }
       meta.ate = ate; meta.bytes += dados.length; meta.ultimoEm = relogio();
       await gravaMeta(meta);
       return { status: 200, corpo: { ok: true, ate: meta.ate } };
@@ -181,31 +211,20 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
     return metas.map(visao);
   }
 
-  /** O que o /send fez com o texto transcrito: o áudio some do disco. */
-  function finalizar(gid, quem) {
+  /** A tela já enviou o texto desta gravação, ou a pessoa desistiu: estado final e o áudio some. Repetir não dá erro. */
+  function encerrar(gid, quem, estado) {
     if (!validaGid(gid)) return Promise.resolve({ status: 400, corpo: { ok: false, erro: 'Código de gravação inválido.' } });
     return comTrava(gid, async () => {
       const meta = await lerMeta(gid);
-      // Sem gravação (já entregue, já finalizada) a resposta é a mesma: a tela pode repetir sem medo.
       if (!meta) return { status: 200, corpo: { ok: true, existia: false } };
       if (!doTitular(meta, quem)) return { status: 404, corpo: { ok: false, erro: 'Não achei essa gravação.' } };
-      await apaga(gid, 'finalizar');
+      if (FINAIS.includes(meta.estado)) return { status: 200, corpo: { ok: true, existia: false, estado: meta.estado } };
+      await terminar(meta, estado, estado === 'finalizada' ? 'a tela enviou o texto' : 'descartada pela pessoa');
       return { status: 200, corpo: { ok: true, existia: true } };
     });
   }
-
-  function descartar(gid, quem) { return finalizar(gid, quem); }
-
-  /** O /transcribe com este código já devolveu o texto à tela: não entregar de novo. Só apaga se for dele e ainda estiver gravando. */
-  function completar(gid, quem) {
-    if (!validaGid(gid)) return Promise.resolve(false);
-    return comTrava(gid, async () => {
-      const meta = await lerMeta(gid);
-      if (!meta || !doTitular(meta, quem) || meta.estado !== 'gravando') return false;
-      await apaga(gid, 'o /transcribe da própria tela');
-      return true;
-    });
-  }
+  const finalizar = (gid, quem) => encerrar(gid, quem, 'finalizada');
+  const descartar = (gid, quem) => encerrar(gid, quem, 'descartada');
 
   async function lerAudio(meta) {
     const arq = path.join(dirDe(meta.gid), meta.arquivo);
@@ -213,35 +232,10 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
     return arq;
   }
 
-  const ehAusente = (e) => e && (e.code === 'ENOENT' || /ENOENT/.test(String(e.message)));
-
-  /** { dados, mime, nome, via } com o áudio inteiro: remux com ffmpeg, depois reencode, depois a concatenação crua. */
+  /** { dados, mime, nome }: os lotes juntados na ordem, sem reprocessar (o arquivo já é a junção, truncada em meta.bytes). */
   async function montar(meta) {
     const entrada = await lerAudio(meta);
-    const crua = async (via) => ({ dados: await fs.promises.readFile(entrada), mime: meta.mime, nome: `gravacao.${MIMES[meta.mime]}`, via });
-    if (semFfmpeg) return crua('concatenacao');
-    const dir = dirDe(meta.gid);
-    const tentativas = [
-      { saida: path.join(dir, `remux.${MIMES[meta.mime]}`), mime: meta.mime, args: ['-c', 'copy'], via: 'remux' },
-      { saida: path.join(dir, 'recodificada.ogg'), mime: 'audio/ogg', args: ['-c:a', 'libopus', '-b:a', '32k'], via: 'recodificacao' },
-    ];
-    for (const t of tentativas) {
-      try {
-        await executar(bin, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', entrada, '-vn', ...t.args, t.saida], { timeout: LIM.ffmpegMs, maxBuffer: 65536 });
-        const dados = await fs.promises.readFile(t.saida);
-        if (dados.length >= MIN_BYTES) return { dados, mime: t.mime, nome: path.basename(t.saida), via: t.via };
-        log('aviso', `Gravação ${meta.gid}: o ffmpeg (${t.via}) devolveu só ${dados.length} bytes. Tentei o próximo jeito.`);
-      } catch (e) {
-        if (ehAusente(e)) {
-          semFfmpeg = true;
-          log('aviso', `Gravação ${meta.gid}: o ffmpeg não está instalado neste servidor, então montei o áudio juntando os pedaços sem reprocessar. Instale o ffmpeg para o áudio recuperado sair mais limpo.`);
-          return crua('concatenacao');
-        }
-        log('aviso', `Gravação ${meta.gid}: o ffmpeg (${t.via}) falhou (${String(e.message).split('\n')[0].slice(0, 200)}). Tentei o próximo jeito.`);
-      }
-    }
-    log('aviso', `Gravação ${meta.gid}: o ffmpeg não conseguiu remontar o áudio; usei a junção crua dos pedaços.`);
-    return crua('concatenacao');
+    return { dados: await fs.promises.readFile(entrada), mime: meta.mime, nome: `gravacao.${MIMES[meta.mime]}` };
   }
 
   async function marcaFalha(meta, motivo) {
@@ -252,15 +246,26 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
   /** Monta, transcreve e entrega ao agente. Já dentro da trava da gravação. */
   async function entregaDentroDaTrava(gid, quem, porQue) {
     const meta = await lerMeta(gid);
-    if (!meta || (quem && !doTitular(meta, quem))) return { status: 404, corpo: { ok: false, erro: 'Não achei essa gravação.' } };
+    if (!meta || (quem && !doTitular(meta, quem)) || FINAIS.includes(meta.estado)) return { status: 404, corpo: { ok: false, erro: 'Não achei essa gravação.' } };
     if (meta.estado !== 'gravando' && meta.estado !== 'falhou') {
       return { status: 409, corpo: { ok: false, erro: `Essa gravação está em "${meta.estado}" e não pode ser recuperada agora.`, estado: meta.estado } };
     }
     if (meta.bytes < MIN_BYTES) {
-      await apaga(gid, 'recuperar vazia');
+      await terminar(meta, 'descartada', 'vazia');
       log('aviso', `Gravação ${gid}: tinha só ${meta.bytes} bytes (${meta.ate + 1} pedaços), então foi descartada em vez de entregue (${porQue}).`);
       return { status: 422, corpo: { ok: false, erro: `A gravação guardada tem só ${meta.bytes} bytes: veio vazia, então foi descartada. Grave de novo.`, descartada: true } };
     }
+    // O agente, a instância dele e o titular precisam ser os da gravação, agora e de novo logo antes de entregar.
+    const confere = async (momento) => {
+      const v = typeof conferirEntrega === 'function' ? await conferirEntrega(meta) : { ok: true };
+      if (v && v.ok) return null;
+      const motivo = (v && v.motivo) || 'o agente ou o titular mudou';
+      await terminar(meta, 'descartada', `${momento}: ${motivo}`);
+      log('aviso', `Gravação ${gid}: descartada sem entregar (${momento}): ${motivo}.`);
+      return { status: 409, corpo: { ok: false, erro: `Não entreguei o áudio: ${motivo}. A gravação foi descartada.`, descartada: true, estado: 'descartada', final: true } };
+    };
+    const antes = await confere('antes de transcrever');
+    if (antes) return antes;
     meta.estado = 'entregando'; meta.motivo = null; meta.ultimoEm = relogio();
     await gravaMeta(meta);
     let audio;
@@ -272,10 +277,12 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
     }
     const t = await voz.transcrever(audio.dados, audio.nome, audio.mime);
     if (t.erro) {
-      log('erro', `Gravação ${gid}: a transcrição falhou (HTTP ${t.status}: ${t.erro}). Montagem: ${audio.via}, ${audio.dados.length} bytes. O áudio fica guardado; tente Recuperar de novo.`);
+      log('erro', `Gravação ${gid}: a transcrição falhou (HTTP ${t.status}: ${t.erro}). Áudio de ${audio.dados.length} bytes. O áudio fica guardado; tente Recuperar de novo.`);
       await marcaFalha(meta, t.erro);
       return { status: t.status || 502, corpo: { ok: false, erro: `Não consegui transcrever o áudio recuperado: ${t.erro}`, estado: 'falhou' } };
     }
+    const depois = await confere('antes de entregar');
+    if (depois) return depois;
     const r = await entregarTexto(meta, `${AVISO_RECUPERADO}${MARCA_AUDIO}${t.texto}`);
     if (!r || !r.ok) {
       const motivo = (r && r.erro) || 'o envio ao agente falhou sem explicação';
@@ -283,8 +290,8 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
       await marcaFalha(meta, `a entrega ao agente falhou: ${motivo}`);
       return { status: (r && r.status) || 502, corpo: { ok: false, erro: `Transcrevi o áudio, mas não consegui entregá-lo ao agente: ${motivo}`, estado: 'falhou' } };
     }
-    await apaga(gid, 'a entrega');
-    log('info', `Gravação ${gid} entregue ao agente ${meta.agente} (${porQue}; ${meta.ate + 1} pedaços, ${meta.bytes} bytes, montagem por ${audio.via}).`);
+    await terminar(meta, 'entregue', 'entregue ao agente');
+    log('info', `Gravação ${gid} entregue ao agente ${meta.agente} (${porQue}; ${meta.ate + 1} pedaços, ${meta.bytes} bytes).`);
     return { status: 200, corpo: { ok: true, entregue: true, agente: meta.agente, pedacos: meta.ate + 1 } };
   }
 
@@ -297,11 +304,11 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
   async function obter(gid, quem) {
     if (!validaGid(gid)) return { status: 400, corpo: { ok: false, erro: 'Código de gravação inválido.' } };
     const meta = await lerMeta(gid);
-    if (!meta || !doTitular(meta, quem)) return { status: 404, corpo: { ok: false, erro: 'Não achei essa gravação.' } };
+    if (!meta || !doTitular(meta, quem) || FINAIS.includes(meta.estado)) return { status: 404, corpo: { ok: false, erro: 'Não achei essa gravação.' } };
     return { status: 200, corpo: { ok: true, gravacao: visao(meta) } };
   }
 
-  /** Uma passada: entrega as órfãs, desfaz entregas que ficaram penduradas e apaga o que passou da retenção. */
+  /** Uma passada. NÃO entrega nada: só desfaz entregas penduradas e apaga o que passou da retenção (inclusive as marcas de estado final). */
   async function varrer() {
     if (varrendo) return;
     varrendo = true;
@@ -324,7 +331,7 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
               return;
             }
             if (t - meta.ultimoEm > LIM.retencao) {
-              log('aviso', `Gravação ${gid} (${meta.estado}) passou de ${Math.round(LIM.retencao / 86400000)} dias guardada e foi apagada.`);
+              if (!FINAIS.includes(meta.estado)) log('aviso', `Gravação ${gid} (${meta.estado}) passou de ${Math.round(LIM.retencao / 86400000)} dias guardada e foi apagada.`);
               await apaga(gid, 'retenção');
               return;
             }
@@ -334,14 +341,6 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
               log('aviso', `Gravação ${gid}: ficou "entregando" sem terminar. Virou "falhou"; a pessoa decide se recupera de novo (confira a conversa antes).`);
               return;
             }
-            if (meta.estado !== 'gravando' || t - meta.ultimoEm <= LIM.orfa) return;
-            if (typeof titularVale === 'function' && !titularVale(meta)) {
-              log('aviso', `Gravação ${gid}: o titular ${meta.titular} não tem mais acesso. Descartada sem entregar.`);
-              await apaga(gid, 'titular sem acesso');
-              return;
-            }
-            const r = await entregaDentroDaTrava(gid, null, `órfã há mais de ${Math.round(LIM.orfa / 60000)} min, entregue pela varredura`);
-            if (r.status !== 200) log('aviso', `Gravação ${gid}: a varredura não conseguiu entregar (HTTP ${r.status}: ${r.corpo.erro}).`);
           });
         } catch (e) {
           log('erro', `Gravação ${gid}: a varredura falhou (${e.code || e.message}). Vou tentar de novo na próxima passada.`);
@@ -361,7 +360,7 @@ function criarGravacoes({ dataDir, log, agora, voz, entregarTexto, titularVale, 
   /** Espera o que está em andamento (testes e fechamento do servidor). */
   async function aguardar() { await Promise.all([...trilhos.values()]); }
 
-  return { receberLote, listar, obter, finalizar, descartar, completar, recuperar, varrer, iniciar, parar, aguardar, raiz, LIM };
+  return { receberLote, listar, obter, finalizar, descartar, recuperar, varrer, iniciar, parar, aguardar, raiz, LIM };
 }
 
 module.exports = { criarGravacoes, validaGid, mimeAceito, RX_GID, MARCA_AUDIO, AVISO_RECUPERADO };
