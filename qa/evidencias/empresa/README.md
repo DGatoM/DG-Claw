@@ -13,6 +13,6 @@ A prova da interface usou o servidor Web, as rotas reais da aplicação e regist
 
 ## Capturas
 
-![Página Recursos da empresa no computador](empresa-1440.png)
+[Captura em 1440 × 900](https://raw.githubusercontent.com/DGatoM/DG-Claw/699773b08b92b1c3e4ab43eb9e7088750125e949/qa/evidencias/empresa/empresa-1440.png)
 
-![Página Recursos da empresa no celular](empresa-390.png)
+[Captura em 390 × 844](https://raw.githubusercontent.com/DGatoM/DG-Claw/699773b08b92b1c3e4ab43eb9e7088750125e949/qa/evidencias/empresa/empresa-390.png)
