@@ -41,10 +41,12 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
   estado vale como vencida e só a senha reabre (a sessão nova, criada pela senha, nasce destravada).
 
 - **Destravar não recarrega a conversa.** Depois do Face ID a página continua a mesma: o stream e a conversa são religados
-  sozinhos, e o que estava na tela (um texto digitado, uma gravação, um envio em curso) fica. A página só é recarregada como
-  último recurso, e nunca com a conversa ocupada. A página `/cadeado` continua levando de volta ao endereço de origem.
+  sozinhos, e o que estava na tela (um texto digitado, uma gravação, um envio em curso) fica. Se a conversa não conseguir se
+  religar, ela tenta de novo a cada 5 segundos, sem recarregar. A página só é recarregada sozinha com a tela ESCONDIDA e a
+  conversa livre (sem gravação, texto no campo ou envio em curso); com a tela à vista nenhum caminho automático recarrega
+  nem leva a outra página. A página `/cadeado` continua levando de volta ao endereço de origem.
 - **Sessão expirada com a tela à vista não tira a pessoa dela.** Em vez de levar ao login de surpresa, a tela é coberta por
-  uma camada opaca, sem nada clicável por baixo, com o botão "Entrar de novo". Ao aparecer, a cobertura pausa todo som e vídeo da página. Com a tela escondida e sem gravação, vai ao login como antes.
+  uma camada opaca, sem nada clicável por baixo, com o botão "Entrar de novo". Ao aparecer, a cobertura pausa todo som e vídeo da página e cancela a fila de leitura em voz alta (nada toca por baixo). Só com a tela escondida, sem gravação e com a conversa livre (sem texto no campo nem envio em curso) vai ao login como antes. Expirar a sessão nunca apaga as gravações guardadas: depois de entrar de novo com a mesma conta, a conversa oferece recuperá-las.
   Durante uma gravação a cobertura aparece e o microfone continua gravando por baixo; a gravação fica guardada no aparelho (ver [GRAVACAO.md](GRAVACAO.md)).
 - **Sem rede, a tela também cobre.** Quando o prazo acaba, a própria tela se cobre sem esperar o servidor e só se descobre quando o servidor confirma que a sessão está destravada. Sem conexão, ela avisa que precisa de internet para destravar.
 

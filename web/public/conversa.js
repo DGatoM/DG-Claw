@@ -65,7 +65,12 @@ function mostraErroTela(titulo, texto, agentes) {
    não carregou, segue como antes. */
 function vaiPraLogin() {
   if (window.DGTrava && typeof window.DGTrava.vaiPraLogin === 'function') { window.DGTrava.vaiPraLogin(); return; }
-  location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+  // sem o trava.js só a tela escondida e livre sai sozinha; à vista (ou gravando) a pessoa decide quando entrar de novo
+  if (document.visibilityState === 'hidden' && !gravacao && window.DGConversaPodeSair && window.DGConversaPodeSair()) {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    return;
+  }
+  mostraErro('Sua sessão expirou. Entre de novo para continuar (a gravação em curso fica guardada neste aparelho).');
 }
 
 /* Regras puras da gravação à prova de queda (gravacao-puro.js) e a cópia no aparelho (gravacao-local.js). */
@@ -2705,20 +2710,13 @@ function leCache() {
   }
   return null;
 }
-/* Sair da conta apaga também as gravações guardadas neste aparelho (o banco inteiro), direto no indexedDB. A conexão desta
-   página é fechada antes; `onblocked` não conta como apagado (outra janela ainda segura o banco): espera o onsuccess por
-   até 3 s e, se ele não vier, avisa no console e deixa a pessoa sair do mesmo jeito. */
+/* Sair da conta DE PROPÓSITO apaga as gravações guardadas neste aparelho: esta aba para de gravar no banco e a função única de
+   limpa-gravacoes.js avisa as outras abas e apaga o banco (onsuccess é o que vale; a saída não fica presa por isso). Sessão
+   expirada e 401 não passam por aqui. */
 async function apagaGravacoesDoAparelho() {
-  if (LOCAL) await LOCAL.fecha();
-  if (!window.indexedDB) return;
-  const ok = await new Promise(resolve => {
-    let r;
-    try { r = window.indexedDB.deleteDatabase('dg-gravacoes'); } catch (e) { console.warn('não pedi para apagar as gravações guardadas ao sair:', e.message); resolve(false); return; }
-    const prazo = setTimeout(() => { console.warn('as gravações deste aparelho não foram apagadas a tempo (outra janela as segura)'); resolve(false); }, 3000);
-    r.onsuccess = () => { clearTimeout(prazo); resolve(true); };
-    r.onerror = () => { clearTimeout(prazo); console.warn('o navegador recusou apagar as gravações guardadas ao sair:', r.error && r.error.message); resolve(false); };
-    r.onblocked = () => console.warn('outra janela ainda usa as gravações deste aparelho; o apagar vale quando ela soltar');
-  });
+  if (LOCAL) await LOCAL.encerra();
+  if (!window.DGLimpaGravacoes) { console.warn('limpa-gravacoes.js não carregou: as gravações guardadas neste aparelho não foram apagadas ao sair'); return; }
+  const ok = await window.DGLimpaGravacoes.sair();
   if (ok) console.info('gravações deste aparelho apagadas ao sair');
 }
 /* Sair apaga o que ficou guardado neste aparelho. */
@@ -2842,6 +2840,11 @@ window.DGConversaOcupada = () => {
     : !!((gravando && !micAbrindo) || tocando);
 };
 window.DGConversaGravando = () => !!(gravando || gravacao);
+/* A página pode ser deixada (recarregar, ir ao login) sem perder nada? Não, com gravação ativa, cópia de gravação em uso (o
+   texto dela está no campo ou o envio está em curso) ou o resto do que o podeRecarregar() já protege. */
+window.DGConversaPodeSair = () => podeRecarregar();
+/* A cobertura de sessão expirada para a fila de leitura em voz alta e a geração de voz (o trava.js pausa o resto). */
+window.DGConversaSilencia = () => pararTudoFila();
 /* Depois de destravar a página NÃO recarrega (perderia a gravação, o texto digitado e os envios em curso): o stream
    é religado e a conversa lida de novo. Falhou: o trava.js decide se recarrega (só fora de ocupação). */
 window.DGConversaRetoma = async () => {
@@ -2866,6 +2869,7 @@ let precisaRecarregar = false, recargaTimer = null;
 function podeRecarregar() {
   // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
   if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
+  if (gravando || gravacao || gidsEmUso.size || gravacoesDoCampo.size) return false;   // a gravação (ou a cópia dela em uso) se perderia
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
          !pendentes.some(p => p.estado === 'enviando' || p.estado === 'falhou' ||
                               p.estado === 'fila');
@@ -3817,6 +3821,7 @@ function destravarAudio() {
     console.warn('AudioContext:', e.message);
   }
   try {
+    if (coberturaAtiva()) return;   // a cobertura de sessão expirada não deixa som nenhum
     player.src = SILENCIO;
     const p = player.play();
     if (p && p.catch) p.catch(e => console.warn('destrave:', e.message));
@@ -3856,7 +3861,24 @@ function opcoesDeEnvioDoCampo() {
   if (!gravacoesDoCampo.size) return undefined;
   const gids = Array.from(gravacoesDoCampo);
   gravacoesDoCampo.clear();
-  return { aoEntregar: ok => { if (ok) gids.forEach(finalizaGravacao); } };
+  return { aoEntregar: aoEntregarGravacoes(gids) };
+}
+/* O que fazer com as cópias quando o /send da mensagem que contém o áudio responde: com sucesso, apaga; se falhou, elas
+   ficam guardadas e voltam a ser oferecidas pela faixa. (O aoEntregar roda a cada tentativa, inclusive em "reenviar".) */
+function aoEntregarGravacoes(gids) {
+  return ok => {
+    const apaga = PUROG ? PUROG.eventoApagaCopia(ok ? 'envio-ok' : 'envio-falhou') : !!ok;
+    gids.forEach(gid => { if (apaga) finalizaGravacao(gid); else soltaGravacaoEmUso(gid); });
+    if (!apaga) checaGravacoesAbertas();
+  };
+}
+/* A pessoa esvaziou o campo sem enviar: a cópia continua guardada e a faixa volta a oferecê-la. */
+function soltaGravacoesDoCampoSeVazio() {
+  if (!gravacoesDoCampo.size || entrada.value.trim()) return false;
+  const gids = Array.from(gravacoesDoCampo);
+  gravacoesDoCampo.clear();
+  gids.forEach(soltaGravacaoEmUso);
+  return true;
 }
 let micAbrindo = false;
 let gravacao = null;       // { stream, rec, pedacos, mime, inicio, parado }
@@ -3940,6 +3962,7 @@ async function comecaGravar() {
   const g = { stream: stream, rec: null, pedacos: [], mime: mime, inicio: 0, parado: false,
               erro: null, blob: null, aoParar: null,
               gid: novoClienteId(), avisouLocal: false, semCopiaLocal: false };
+  pegaGravacao(g.gid);   // o lock da gravação fica com esta aba até a cópia ser apagada ou a aba fechar
   let r;
   try {
     r = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
@@ -3995,6 +4018,7 @@ async function comecaGravar() {
     gravando = false;
     gravacao = null;
     g.semCopiaLocal = true;
+    soltaGravacao(g.gid);
     soltaMicrofone(g);
     pintaMic();
     mostraErro('Não consegui começar a gravar (' + e.message + ').');
@@ -4020,12 +4044,43 @@ function guardaPedacoLocal(g, i, blob) {
     });
 }
 
-/* Gravações que esta página ainda usa (o texto transcrito espera para ser enviado): a faixa "Recuperar" não as oferece. */
+/* Gravações que esta página ainda usa (o texto transcrito espera no campo ou o envio está em curso): a faixa não as oferece. */
 const gidsEmUso = new Set();
 
-/* O texto desta gravação foi enviado ao agente: o aparelho limpa a cópia. */
-function finalizaGravacao(gid) {
+/* Lock por gravação entre abas (Web Locks): a aba que grava, e enquanto o texto dela está no campo, segura 'dg-grav-<gid>'
+   até a cópia ser apagada ou a aba fechar. As outras abas não oferecem nem mexem numa gravação com lock tomado. Sem Web
+   Locks no navegador, vale só a regra dos 90 s da faixa. */
+const locksGravacao = new Map();   // gid -> { solto, libera }
+const temLocks = () => !!(navigator.locks && typeof navigator.locks.request === 'function');
+/* Tenta pegar o lock da gravação agora (ifAvailable). Resolve true se esta aba o tem (e o segura), false se outra aba o tem. */
+function pegaGravacao(gid) {
+  if (!PUROG || !temLocks() || locksGravacao.has(gid)) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const h = { solto: false, libera: null };
+    navigator.locks.request(PUROG.nomeDoLock(gid), { ifAvailable: true }, lock => {
+      if (!lock) { resolve(false); return undefined; }
+      locksGravacao.set(gid, h);
+      resolve(true);
+      return new Promise(res => { h.libera = res; if (h.solto) res(); });
+    }).catch(e => { console.warn('gravação: não consegui pegar o lock de ' + gid + ' (' + e.message + ')'); resolve(true); });
+  });
+}
+function soltaGravacao(gid) {
+  const h = locksGravacao.get(gid);
+  if (!h) return;
+  locksGravacao.delete(gid);
+  h.solto = true;
+  if (h.libera) h.libera();
+}
+/* Esta página deixou de usar a gravação (o texto saiu do campo ou o envio falhou): a cópia fica, e a faixa pode oferecê-la. */
+function soltaGravacaoEmUso(gid) {
   gidsEmUso.delete(gid);
+  soltaGravacao(gid);
+}
+
+/* A mensagem com o áudio foi enviada com sucesso: o aparelho limpa a cópia. */
+function finalizaGravacao(gid) {
+  soltaGravacaoEmUso(gid);
   if (LOCAL) LOCAL.apaga(gid).catch(e => console.warn('gravação: não limpei a cópia do aparelho (' + e.message + ')'));
 }
 
@@ -4037,9 +4092,8 @@ function abandonaGravacao(g) {
 
 /* Apaga a cópia do aparelho. Devolve true se apagou; se falhou, mostra o motivo e a gravação continua guardada. */
 async function descartaGravacaoAberta(gid) {
-  gidsEmUso.delete(gid);
-  if (!LOCAL) return true;
-  try { await LOCAL.apaga(gid); return true; } catch (e) {
+  if (!LOCAL) { soltaGravacaoEmUso(gid); return true; }
+  try { await LOCAL.apaga(gid); soltaGravacaoEmUso(gid); return true; } catch (e) {
     console.warn('gravação: não consegui apagar ' + gid + ' do aparelho (' + e.message + ').');
     mostraErro('Não consegui apagar a gravação deste aparelho: ' + e.message + '. Ela continua guardada.');
     return false;
@@ -4056,62 +4110,70 @@ async function checaGravacoesAbertas() {
   timerGravacoes = null;
   const fa = $('faixaAudio');
   try {
+    soltaGravacoesDoCampoSeVazio();
     let local = [];
     try { local = await LOCAL.lista(caps.conta, AGENTE.id); } catch (e) { console.warn('gravação: não consegui ler as gravações guardadas no aparelho (' + e.message + ')'); return; }
-    const r = PUROG.gravacoesRecuperaveis({ local: local, gidAtual: gravacao && gravacao.gid, gidsEmUso: Array.from(gidsEmUso), agora: Date.now() });
-    // uma gravação mexida há menos de 90 s pode estar rolando em outra janela: confere de novo quando o prazo dela vencer
+    let comLock = null;
+    if (temLocks() && typeof navigator.locks.query === 'function') {
+      try { comLock = PUROG.gidsComLock(await navigator.locks.query()); } catch (e) { console.warn('gravação: não consegui perguntar quais gravações estão em uso em outras abas (' + e.message + ')'); }
+    }
+    const r = PUROG.gravacoesRecuperaveis({ local: local, gidAtual: gravacao && gravacao.gid, gidsEmUso: Array.from(gidsEmUso), comLock: comLock, agora: Date.now() });
+    // sem Web Locks vale a regra dos 90 s: confere de novo quando o prazo da primeira ignorada vencer
     if (r.voltarEmMs != null) timerGravacoes = setTimeout(checaGravacoesAbertas, r.voltarEmMs + 500);
     if (!r.itens.length) { if (fa.dataset.gravacao) { delete fa.dataset.gravacao; faixa(fa, ''); } return; }
     const g = r.itens[0];
+    let c = { usados: g.pedacos, lacuna: false };
+    try { c = PUROG.contiguidade(await LOCAL.indicesDe(g.gid)); } catch (e) { console.warn('gravação: não consegui conferir os pedaços de ' + g.gid + ' (' + e.message + ')'); }
     fa.dataset.gravacao = g.gid;
-    faixaComAcoes(fa, PUROG.textoFaixa(g, r.itens.length), [
+    faixaComAcoes(fa, PUROG.textoFaixa(g, { agente: AGENTE.nome, usados: c.usados, lacuna: c.lacuna, total: r.itens.length }), [
       { rotulo: 'Recuperar', fn: () => recuperaGravacao(g) },
       { rotulo: 'Descartar', fn: () => descartaGravacao(g) },
     ]);
   } finally { checandoGravacoes = false; }
 }
 
-/* Recuperar: monta o áudio com o prefixo contíguo dos pedaços do aparelho, transcreve pelo mesmo /transcribe e envia pelo
-   mesmo /send do envio normal, com o mesmo cliente_id (um áudio já enviado não vai duas vezes). A cópia do aparelho só sai
-   depois que o /send dá certo; antes dele a gravação é marcada 'enviando', e uma página que reabra com ela pergunta. */
+/* Recuperar NUNCA envia ao agente: monta o áudio com o prefixo contíguo dos pedaços do aparelho, transcreve pelo mesmo
+   /transcribe e coloca o texto no campo de mensagem (somando ao que já houver), com o aviso do prefixo. A pessoa revisa e
+   envia. A cópia só sai do aparelho quando a mensagem que a contém for enviada com sucesso (ou em Descartar). */
 async function recuperaGravacao(g) {
   const fa = $('faixaAudio');
+  if (!(await pegaGravacao(g.gid))) {
+    mostraErro('Esta gravação está em uso em outra aba.');
+    checaGravacoesAbertas();
+    return;
+  }
   document.querySelectorAll('#faixaAudio button').forEach(b => { b.disabled = true; });
   faixa(fa, 'Recuperando o áudio…');
   gidsEmUso.add(g.gid);
-  let enviou = false;
-  let nota = '';
+  let noCampo = false;
   try {
-    const cid = cidDaGravacao(g.gid);
-    if (!LOCAL || !cid) throw new Error(!LOCAL ? 'o aparelho não guarda gravações' : 'o código da gravação não vale para o envio');
+    if (!LOCAL) throw new Error('o aparelho não guarda gravações');
     const pre = PUROG.prefixoContiguo(await LOCAL.pedacosDe(g.gid));
     if (!pre.usados) throw new Error('o aparelho não tem mais pedaços desta gravação');
-    if (pre.lacuna) { nota = PUROG.textoLacuna(pre.usados); faixa(fa, 'Recuperando o áudio (' + nota + ')…'); }
+    if (pre.lacuna) faixa(fa, 'Recuperando o áudio (' + PUROG.textoLacuna(pre.usados) + ')…');
     const blob = new Blob(pre.blobs, { type: g.mime || 'audio/webm' });
     if (blob.size < 1024) throw new Error('o áudio guardado ficou vazio (' + blob.size + ' bytes)');
     const texto = await transcreveAudio({ blob: blob, clienteId: novoClienteId() });
     if (!texto) throw new Error('a transcrição voltou vazia: não ouvi fala nenhuma nesse áudio');
-    await LOCAL.marca(g.gid, 'enviando');
-    const r = await new Promise(resolve => {
-      enviarTexto(PUROG.PREFIXO_RECUPERADO + PURO.textoDaFala(texto, true), null, {
-        cid: cid,
-        aoEntregar: (ok, motivo) => { if (ok) finalizaGravacao(g.gid); resolve({ ok: ok, motivo: motivo }); },
-      });
-    });
-    if (!r.ok) throw new Error(r.motivo || 'o envio não foi confirmado');
-    enviou = true;
+    await entregaTranscricao(PUROG.textoRecuperado(texto, pre.lacuna), false, g.gid);
+    noCampo = true;
     delete fa.dataset.gravacao;
     faixa(fa, '');
-    mostraSempre(fAviso, 'O áudio foi recuperado, transcrito e enviado ao agente. A resposta aparece na conversa.' + (nota ? ' Atenção: ' + nota + '.' : ''));
+    mostraSempre(fAviso, 'O áudio foi transcrito e colocado no campo de mensagem. Revise e envie: a gravação só sai deste aparelho depois do envio.' + (pre.lacuna ? ' Atenção: ' + PUROG.textoLacuna(pre.usados) + '.' : ''));
   } catch (e) {
     mostraErro('Não consegui recuperar o áudio: ' + e.message + '. Ele continua guardado neste aparelho.');
   } finally {
-    if (!enviou) gidsEmUso.delete(g.gid);
+    if (!noCampo) soltaGravacaoEmUso(g.gid);
   }
   checaGravacoesAbertas();
 }
 
 async function descartaGravacao(g) {
+  if (!(await pegaGravacao(g.gid))) {
+    mostraErro('Esta gravação está em uso em outra aba.');
+    checaGravacoesAbertas();
+    return;
+  }
   document.querySelectorAll('#faixaAudio button').forEach(b => { b.disabled = true; });
   await descartaGravacaoAberta(g.gid);   // falhou: mostra o motivo e a faixa volta com a gravação
   checaGravacoesAbertas();
@@ -4251,7 +4313,7 @@ async function entregaTranscricao(texto, manda, gid) {
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
   // a cópia do aparelho só sai depois que o /send dessa mensagem der certo; o cliente_id do envio é o da gravação
-  await enviarTexto(PURO.textoDaFala(texto, true), null, gid ? { cid: cidDaGravacao(gid), aoEntregar: ok => { if (ok) finalizaGravacao(gid); } } : undefined);
+  await enviarTexto(PURO.textoDaFala(texto, true), null, gid ? { cid: cidDaGravacao(gid), aoEntregar: aoEntregarGravacoes([gid]) } : undefined);
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4910,6 +4972,9 @@ async function pegaPedacoVoz(texto, i, sinal) {
   return { blob, partes };
 }
 
+/* A cobertura de "sua sessão expirou" (trava.js) está na tela. */
+function coberturaAtiva() { return document.documentElement.classList.contains('dgclaw-expirou'); }
+
 /* Resolve true se o pedaço tocou até o fim (ou foi parado) e false se o aparelho não tocou. */
 function tocaPedaco(blob, inicio) {
   return new Promise(resolve => {
@@ -4922,6 +4987,7 @@ function tocaPedaco(blob, inicio) {
       URL.revokeObjectURL(url);
       resolve(tocou);
     };
+    if (coberturaAtiva()) { fim(false); return; }   // antes de cada play(): com a cobertura de sessão expirada nada toca
     fimToque = fim;
     player.onended = fim;
     // pausado por fora (o cadeado, uma ligação): a espera acaba e a leitura para, em vez de ficar "falando" para sempre.
@@ -5581,6 +5647,14 @@ async function pulaParaMensagemDoLink() {
 carregar(true).then(() => ligaStream()).then(pulaParaMensagemDoLink);
 ligaResync();
 if (caps.voz) conferecota();
+// o campo esvaziado sem enviar devolve a gravação à faixa; sair da conta em outra aba para de guardar gravações aqui
+entrada.addEventListener('input', () => { if (soltaGravacoesDoCampoSeVazio()) checaGravacoesAbertas(); });
+if (LOCAL && window.DGLimpaGravacoes) {
+  window.DGLimpaGravacoes.escutaSaida(() => {
+    LOCAL.encerra();
+    mostraSempre(fAviso, 'Você saiu da conta em outra aba: as gravações guardadas neste aparelho foram apagadas.');
+  });
+}
 // gravações guardadas há mais de 7 dias não servem mais: saem do aparelho
 if (LOCAL) LOCAL.limpaAntigas(LOCAL.RETENCAO_MS).catch(e => console.warn('gravação: não limpei as gravações antigas do aparelho (' + e.message + ')'));
 checaGravacoesAbertas();

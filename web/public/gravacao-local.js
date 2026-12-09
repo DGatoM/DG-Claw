@@ -4,15 +4,17 @@
      pedacos  chave [gid, índice] -> { i, blob }
      resumos  chave gid           -> { gid, conta, agente, mime, pedacos, iniciadaEm, em, estado? }
    Cada gravação leva o nome da conta e o agente: outra pessoa que use o mesmo navegador não vê o áudio de quem gravou.
-   Apagar o banco inteiro (ao sair) é feito por quem sai, direto no indexedDB, e por isso esta conexão se fecha sozinha
-   quando alguém pede para trocar a versão ou apagar o banco (onversionchange): senão ela bloquearia o apagar. */
+   Apagar o banco inteiro (ao sair) é feito por limpa-gravacoes.js, direto no indexedDB, e por isso esta conexão se fecha
+   sozinha quando alguém pede para trocar a versão ou apagar o banco (onversionchange): senão ela bloquearia o apagar. */
 (function (raiz) {
   'use strict';
   const NOME = 'dg-gravacoes';
   const VERSAO = 1;
   let banco = null;
+  let encerrado = false;
 
   function abre() {
+    if (encerrado) return Promise.reject(new Error('a conta saiu: as gravações deste aparelho foram apagadas'));
     if (!banco) {
       banco = new Promise((resolve, reject) => {
         if (!raiz.indexedDB) return reject(new Error('este navegador não guarda dados no aparelho (sem IndexedDB)'));
@@ -70,12 +72,10 @@
       .then((regs) => (regs || []).filter((r) => r && Number.isInteger(r.i)).map((r) => ({ i: r.i, blob: r.blob })));
   }
 
-  /** Marca o estado da gravação no resumo (por exemplo 'enviando'), sem mexer no resto. */
-  function marca(gid, estado) {
-    return transacao('readwrite', (pedacos, resumos) => {
-      const rq = resumos.get(gid);
-      rq.onsuccess = () => { if (rq.result) resumos.put(Object.assign({}, rq.result, { estado }), gid); };
-    });
+  /** Só os índices dos pedaços guardados (sem ler os áudios): para a faixa saber se há buraco antes de recuperar. */
+  function indicesDe(gid) {
+    return transacao('readonly', (pedacos) => pedido(pedacos.getAllKeys(raiz.IDBKeyRange.bound([gid, 0], [gid, Infinity]))))
+      .then((chaves) => (chaves || []).map((k) => k[1]));
   }
 
   function apaga(gid) {
@@ -92,12 +92,16 @@
     for (const r of todos || []) if (r && typeof r.em === 'number' && r.em < limite) await apaga(r.gid);
   }
 
-  /** Fecha a conexão desta página (antes de apagar o banco inteiro). */
-  async function fecha() {
+  /**
+   * A conta saiu (nesta aba ou em outra): fecha a conexão e não reabre o banco até a página ser recarregada. Depois disto
+   * guarda() recusa, e a gravação em curso segue só na memória da página.
+   */
+  async function encerra() {
+    encerrado = true;
     if (!banco) return;
     const b = banco; banco = null;
     try { (await b).close(); } catch (e) { /* já estava fechado ou nunca abriu */ }
   }
 
-  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, marca, apaga, limpaAntigas, fecha, RETENCAO_MS: 7 * 24 * 3600 * 1000 };
+  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, indicesDe, apaga, limpaAntigas, encerra, RETENCAO_MS: 7 * 24 * 3600 * 1000 };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,14 +10,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Gravação de áudio à prova de queda, e a tela que não fecha sozinha.** Um áudio gravado na conversa podia se perder se a
 página caísse no meio, por exemplo quando a trava do Face ID vencia durante uma gravação longa e, ao destravar, a página
 recarregava. Agora cada pedaço da gravação fica guardado no próprio aparelho (nada vai ao servidor); se a página cair, a
-próxima abertura mostra a faixa "Recuperar áudio de X min" (com Recuperar e Descartar). Recuperar transcreve e envia pelo
-mesmo caminho do envio normal, com o aviso "(áudio recuperado após o app fechar)", e uma gravação que pode já ter sido
-enviada pergunta antes de repetir. Gravar, ouvir a voz do agente (com o som tocando) e esperar a resposta (por até 20
-minutos) passaram a contar como uso da trava, e destravar não recarrega mais a conversa. Com a tela à vista, a sessão que
-expirou cobre a tela com o botão "Entrar de novo" e pausa o som, em vez de levar ao login de surpresa, e a atualização
-automática da tela só recarrega a página quando ela está escondida. As gravações do aparelho somem ao enviar, ao descartar,
-depois de 7 dias e ao sair do painel, e cada pessoa só vê as dela. A atualização já regrava a identidade de cada agente,
-então não há passo manual. Detalhes em `web/docs/GRAVACAO.md`.
+próxima abertura mostra a faixa "Recuperar áudio de X min do agente Y, gravado em tal dia" (com Recuperar e Descartar).
+Recuperar transcreve e coloca o texto no campo de mensagem, com o aviso "(áudio recuperado após o app fechar)", e quem
+envia é a pessoa, depois de revisar: nada vai ao agente sozinho. O aparelho só apaga a cópia depois que a mensagem com o
+áudio é enviada, ao descartar, depois de 7 dias ou quando a pessoa sai da conta de propósito (sessão expirada não
+apaga). Várias abas abertas não disputam a mesma gravação. Gravar, ouvir a voz do agente (com o som tocando) e esperar a
+resposta (por até 20 minutos) passaram a contar como uso da trava, e destravar não recarrega mais a conversa. Com a
+tela à vista, a sessão que expirou cobre a tela com o botão "Entrar de novo", pausa o som e cancela a leitura em voz
+alta, em vez de levar ao login de surpresa, e nenhuma atualização automática recarrega a página com a tela à vista. A
+atualização já regrava a identidade de cada agente, então não há passo manual. Detalhes em `web/docs/GRAVACAO.md`.
 
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra

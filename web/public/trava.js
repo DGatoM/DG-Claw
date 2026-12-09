@@ -109,46 +109,34 @@
   /* A conversa visível e ocupada (gravando, ouvindo a voz, esperando o agente) conta como uso, mesmo sem toque. */
   function deveBater(e) { return !!e && e.visivel === 'visible' && !e.aberto && !!e.ocupada; }
 
-  /* Depois de destravar: o que fazer com a página. 'navega' (página /cadeado), 'retoma' (a conversa sabe se religar),
-     'esconde' (ocupada e sem gancho: só tira a cobertura) ou 'recarrega' (último recurso). */
+  /* Depois de destravar: o que fazer com a página. 'navega' (página /cadeado, que existe só para isso), 'retoma' (a conversa
+     sabe se religar), 'esconde' (só tira a cobertura) ou 'recarrega'. Recarregar joga fora gravação, texto digitado e balões
+     em envio, então só com a tela ESCONDIDA e a página ociosa: com ela à vista a página nunca some sozinha. */
   function decideRetomada(e) {
     if (e.modoPagina) return 'navega';
     if (e.temGancho) return 'retoma';
+    return e.visivel === 'hidden' && !e.ocupada ? 'recarrega' : 'esconde';
+  }
+  /* O gancho de retomada falhou: 'recarrega' só com a tela escondida e a página ociosa; à vista, 'tenta' ler de novo em
+     alguns segundos; escondida mas ocupada, 'esconde' (não faz nada). */
+  function decideFalhaRetomada(e) {
+    if (!e) return 'esconde';
+    if (e.visivel === 'visible') return 'tenta';
     return e.ocupada ? 'esconde' : 'recarrega';
   }
-  /* O gancho de retomada falhou: recarregar joga fora gravação, texto digitado e balões em envio, então só fora de ocupação. */
-  function decideFalhaRetomada(e) { return e && e.ocupada ? 'esconde' : 'recarrega'; }
 
-  /* Sessão expirada (401): tela à vista ou gravando nunca sai sozinha. Só com a tela escondida e sem gravação redireciona. */
-  function decideExpirada(e) { return e && (e.visivel === 'visible' || e.gravando) ? 'aviso' : 'redireciona'; }
+  /* Sessão expirada (401): tela à vista ou gravando nunca sai sozinha. Só com a tela escondida, sem gravação e com a página
+     livre (`podeSair`: sem texto no campo, sem envio em curso) redireciona. */
+  function decideExpirada(e) { return e && e.visivel === 'hidden' && !e.gravando && e.podeSair !== false ? 'redireciona' : 'aviso'; }
 
   /* Sem rede com a tela coberta: precisa de conexão para destravar. */
   function mensagemSemConexao(motivo) {
     return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
   }
 
-  /**
-   * Apaga o banco das gravações guardadas no aparelho (`dg-gravacoes`), direto no indexedDB e sem depender do
-   * gravacao-local.js. Só resolve true quando o navegador confirma (onsuccess). `onblocked` não é sucesso: outra janela
-   * ainda segura o banco, então espera até `esperaMs` pelo onsuccess e, passado esse prazo, resolve false para quem está
-   * saindo não ficar preso (o apagar continua pendente e vale quando a outra janela soltar).
-   */
-  function apagaBancoGravacoes(idb, esperaMs) {
-    return new Promise(function (resolve) {
-      if (!idb || typeof idb.deleteDatabase !== 'function') { resolve(false); return; }
-      let fim = false; let prazo = null;
-      const acaba = function (ok, aviso) { if (fim) return; fim = true; clearTimeout(prazo); if (aviso) console.warn(aviso); resolve(ok); };
-      let r;
-      try { r = idb.deleteDatabase('dg-gravacoes'); } catch (e) { acaba(false, 'trava: não consegui pedir para apagar as gravações do aparelho (' + e.message + ')'); return; }
-      r.onsuccess = function () { acaba(true); };
-      r.onerror = function () { acaba(false, 'trava: o navegador recusou apagar as gravações do aparelho (' + ((r.error && r.error.message) || 'sem motivo') + ')'); };
-      r.onblocked = function () { console.warn('trava: outra janela ainda usa as gravações do aparelho; o apagar vale quando ela soltar'); };
-      prazo = setTimeout(function () { acaba(false, 'trava: as gravações do aparelho não foram apagadas a tempo (outra janela as segura)'); }, esperaMs == null ? 3000 : esperaMs);
-    });
-  }
-
   /** Para tudo o que toca na página (áudio, vídeo, voz do navegador): a cobertura de sessão expirada não deixa som por baixo. */
-  function silenciaMidia(doc, sintese) {
+  function silenciaMidia(doc, sintese, aoSilenciar) {
+    try { if (typeof aoSilenciar === 'function') aoSilenciar(); } catch (e) { console.warn('trava: a conversa não parou a fila de voz:', e.message); }
     try {
       const itens = doc.querySelectorAll ? doc.querySelectorAll('audio,video') : [];
       for (let i = 0; i < itens.length; i++) { try { itens[i].pause(); } catch (e) { console.warn('trava: não pausei uma mídia:', e.message); } }
@@ -156,7 +144,7 @@
     try { if (sintese && typeof sintese.cancel === 'function') sintese.cancel(); } catch (e) { console.warn('trava: não cancelei a voz do navegador:', e.message); }
   }
 
-  const puro = { apagaBancoGravacoes, silenciaMidia, deveBater, decideRetomada, decideFalhaRetomada, decideExpirada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
+  const puro = { silenciaMidia, deveBater, decideRetomada, decideFalhaRetomada, decideExpirada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
   if (!janela.document) return puro;
 
   /* ── Parte com DOM ──────────────────────────────────────────────────────── */
@@ -179,6 +167,8 @@
   }
   const conversaOcupada = () => chamaGancho('DGConversaOcupada');
   const conversaGravando = () => chamaGancho('DGConversaGravando');
+  // a conversa diz se a página pode ser deixada sem perder nada (sem texto no campo, envio ou cópia de gravação em uso)
+  const conversaPodeSair = () => (typeof janela.DGConversaPodeSair === 'function' ? chamaGancho('DGConversaPodeSair') : true);
   function destino() {
     if (modoPagina()) return destinoSeguro(new URLSearchParams(location.search).get('next'));
     return location.pathname + location.search;
@@ -386,16 +376,22 @@
   /* Destravou. A conversa se religa sozinha (stream e thread) em vez de recarregar a página: recarregar joga fora a
      gravação em andamento, o texto digitado e o que ainda está sendo enviado. */
   function vaiPraFrente(estadoNovo) {
-    const acao = decideRetomada({ modoPagina: modoPagina(), temGancho: typeof janela.DGConversaRetoma === 'function', ocupada: conversaOcupada() });
+    const acao = decideRetomada({ modoPagina: modoPagina(), temGancho: typeof janela.DGConversaRetoma === 'function', ocupada: conversaOcupada() || !conversaPodeSair(), visivel: document.visibilityState });
     if (acao === 'navega') { location.replace(destino()); return; }
     if (acao === 'recarrega') { location.reload(); return; }
     if (estadoNovo) aplicaEstado(estadoNovo);   // antes de esconder: o relógio velho cobriria a tela de novo
     esconde();
     if (btn) { btn.disabled = false; btn.textContent = textoBotao(); }
     if (acao === 'esconde') return;
+    retoma();
+  }
+  /* Religa a conversa. Se falhar: escondida e ociosa recarrega; à vista NUNCA recarrega, tenta de novo em 5 s. */
+  function retoma() {
     Promise.resolve().then(function () { return janela.DGConversaRetoma(); }).catch(function (e) {
       console.warn('trava: a conversa não conseguiu se religar depois de destravar (' + (e && e.message ? e.message : 'sem motivo') + ')');
-      if (decideFalhaRetomada({ ocupada: conversaOcupada() }) === 'recarrega') location.reload();
+      const dec = decideFalhaRetomada({ ocupada: conversaOcupada() || !conversaPodeSair(), visivel: document.visibilityState });
+      if (dec === 'recarrega') location.reload();
+      else if (dec === 'tenta') setTimeout(retoma, 5000);
     });
   }
 
@@ -405,7 +401,7 @@
   function vaiPraLogin(destinoNext) {
     const alvo = '/login?next=' + encodeURIComponent(destinoNext || destino());
     const visivel = document.visibilityState;
-    if (decideExpirada({ visivel: visivel, gravando: conversaGravando() }) === 'redireciona') { location.href = alvo; return; }
+    if (decideExpirada({ visivel: visivel, gravando: conversaGravando(), podeSair: conversaPodeSair() }) === 'redireciona') { location.href = alvo; return; }
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { vaiPraLogin(destinoNext); }, { once: true }); return; }
     if (avisoLogin && avisoLogin.isConnected !== false) return;
     // Cobertura OPACA de tela inteira: nada do que está por baixo fica à mostra nem recebe toque. A gravação, se houver,
@@ -436,7 +432,8 @@
     cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); avisoLogin.appendChild(cx);
     document.body.appendChild(avisoLogin);
     document.documentElement.classList.add('dgclaw-expirou');
-    silenciaMidia(document, janela.speechSynthesis);   // o microfone continua gravando: só o que toca para
+    // o microfone continua gravando: só o que toca para (inclusive a fila de leitura em voz alta, que a conversa cancela)
+    silenciaMidia(document, janela.speechSynthesis, janela.DGConversaSilencia);
     const irmaos = document.body.children;
     for (let i = 0; i < irmaos.length; i++) {
       if (irmaos[i] === avisoLogin) continue;
@@ -478,7 +475,9 @@
   function entrarComSenha() {
     senhaEl.disabled = true; msgEl.textContent = '';
     // sair da conta apaga as gravações guardadas neste aparelho (a conversa também faz isto no botão Sair)
-    const apagou = apagaBancoGravacoes(janela.indexedDB);
+    // a limpeza é uma função só (limpa-gravacoes.js): avisa as outras abas e apaga o banco; a saída não fica presa por ela
+    const apagou = janela.DGLimpaGravacoes ? janela.DGLimpaGravacoes.sair() : Promise.resolve(false);
+    if (!janela.DGLimpaGravacoes) console.warn('trava: limpa-gravacoes.js não carregou; as gravações guardadas neste aparelho não foram apagadas ao sair.');
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);

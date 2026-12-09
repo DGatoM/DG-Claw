@@ -4,7 +4,8 @@
 
    O desenho: enquanto a pessoa grava, cada pedaço do MediaRecorder vai para o IndexedDB do aparelho (gravacao-local.js).
    Se a página cair, a faixa "Recuperar áudio" da próxima abertura monta o áudio com o que o aparelho guardou, transcreve
-   pelo mesmo /api/v1/transcribe e envia pelo mesmo caminho do envio normal. Nada fica no servidor. Contrato: web/docs/GRAVACAO.md. */
+   pelo mesmo /api/v1/transcribe e COLOCA o texto no campo de mensagem: quem envia é a pessoa, depois de revisar. Recuperar
+   nunca envia nada ao agente. Nada fica no servidor. Contrato: web/docs/GRAVACAO.md. */
 (function (raiz, fabrica) {
   const m = fabrica();
   if (typeof module === 'object' && module.exports) module.exports = m;
@@ -13,11 +14,13 @@
   const RECENTE_S = 90;                     // gravação mexida há menos que isto ainda pode estar rolando em outra janela
   const ESPERA_MAX_MS = 20 * 60 * 1000;     // esperar a resposta do agente conta como uso por no máximo este tempo
   const PREFIXO_RECUPERADO = '(áudio recuperado após o app fechar) ';
+  const PREFIXO_RECUPERADO_COM_LACUNA = '(áudio recuperado após o app fechar; falta um trecho no meio) ';
+  const PREFIXO_LOCK = 'dg-grav-';          // navigator.locks: a aba que grava (ou que tem o texto dela no campo) segura 'dg-grav-<gid>'
   const LIMITE_CLIENTE_ID = 64;             // o /send aceita de 8 a 64 caracteres [A-Za-z0-9_-] no cliente_id
 
   /**
-   * O cliente_id do /send desta gravação, o mesmo no envio direto e na recuperação: se um dos dois já tiver ido, o
-   * servidor reconhece o repetido e não entrega o áudio duas vezes. Null se o gid não cabe nas regras do servidor.
+   * O cliente_id do /send do envio direto desta gravação (o servidor reconhece o repetido e não entrega o áudio duas
+   * vezes). Null se o gid não cabe nas regras do servidor.
    */
   function clienteIdDaGravacao(gid) {
     const cid = 'grav-' + gid;
@@ -31,27 +34,56 @@
     return Math.round(s / 60) + ' min';
   }
 
+  /** O texto que vai para o campo: o prefixo (com o aviso do buraco, se houver) e o que foi transcrito. */
+  function textoRecuperado(texto, lacuna) {
+    return (lacuna ? PREFIXO_RECUPERADO_COM_LACUNA : PREFIXO_RECUPERADO) + String(texto == null ? '' : texto).trim();
+  }
+
+  /** O nome do lock de uma gravação. */
+  const nomeDoLock = (gid) => PREFIXO_LOCK + gid;
+
+  /** Do que navigator.locks.query() devolveu ({ held: [{ name }] }) tira os códigos de gravação que alguma aba está segurando. */
+  function gidsComLock(consulta) {
+    const set = new Set();
+    for (const l of (consulta && consulta.held) || []) {
+      if (l && typeof l.name === 'string' && l.name.startsWith(PREFIXO_LOCK)) set.add(l.name.slice(PREFIXO_LOCK.length));
+    }
+    return set;
+  }
+
   /**
    * As gravações do aparelho que a faixa pode oferecer, da mais antiga para a mais nova. `local`: [{ gid, pedacos, mime,
-   * iniciadaEm, em (ms), estado }]. Ficam de fora a que esta página está gravando (`gidAtual`), a que ainda usa
-   * (`gidsEmUso`: o texto dela espera para ser enviado) e a mexida há menos de RECENTE_S, que pode estar rolando em outra
-   * janela. Devolve { itens, voltarEmMs }: `voltarEmMs` é quanto falta para a primeira das ignoradas vencer o prazo
-   * (a tela confere de novo nessa hora), ou null se não há nenhuma.
+   * iniciadaEm, em (ms) }]. Ficam de fora a que esta página está gravando (`gidAtual`), a que ainda usa (`gidsEmUso`: o
+   * texto dela está no campo ou o envio está em curso) e a que alguma aba segura (`comLock`, um Set de gids vindo de
+   * navigator.locks.query(): a página que cai solta o lock na hora, então não há espera). Sem Web Locks (`comLock`
+   * ausente) vale a regra dos 90 s: a gravação mexida há menos de RECENTE_S pode estar rolando em outra janela.
+   * Devolve { itens, voltarEmMs }: `voltarEmMs` é quanto falta para a primeira ignorada pela regra dos 90 s vencer o
+   * prazo (a tela confere de novo nessa hora), ou null.
    */
-  function gravacoesRecuperaveis({ local, gidAtual, gidsEmUso, agora }) {
+  function gravacoesRecuperaveis({ local, gidAtual, gidsEmUso, comLock, agora }) {
     const emUso = new Set([gidAtual].concat(gidsEmUso || []).filter(Boolean));
     const itens = [];
     let voltarEmMs = null;
     for (const l of local || []) {
       if (!l || emUso.has(l.gid) || !(l.pedacos >= 1)) continue;
-      if (typeof l.em === 'number' && typeof agora === 'number') {
+      if (comLock) {
+        if (comLock.has(l.gid)) continue;
+      } else if (typeof l.em === 'number' && typeof agora === 'number') {
         const faltaMs = RECENTE_S * 1000 - (agora - l.em);
         if (faltaMs > 0) { voltarEmMs = voltarEmMs == null ? faltaMs : Math.min(voltarEmMs, faltaMs); continue; }
       }
-      itens.push({ gid: l.gid, pedacos: l.pedacos, mime: l.mime, iniciadaEm: l.iniciadaEm || 0, estado: l.estado || null });
+      itens.push({ gid: l.gid, pedacos: l.pedacos, mime: l.mime, iniciadaEm: l.iniciadaEm || 0 });
     }
     itens.sort((a, b) => a.iniciadaEm - b.iniciadaEm || (a.gid < b.gid ? -1 : 1));
     return { itens, voltarEmMs };
+  }
+
+  /** Dos índices dos pedaços guardados: quantos formam o prefixo contíguo a partir do 0 e se há buraco depois dele. */
+  function contiguidade(indices) {
+    const idx = (indices || []).filter((i) => Number.isInteger(i) && i >= 0).sort((a, b) => a - b);
+    let usados = 0;
+    for (const i of idx) { if (i !== usados) break; usados += 1; }
+    return { usados, lacuna: usados < idx.length, total: idx.length };
   }
 
   /**
@@ -61,21 +93,31 @@
    */
   function prefixoContiguo(pares) {
     const lista = (pares || []).filter((p) => p && Number.isInteger(p.i) && p.i >= 0).sort((a, b) => a.i - b.i);
-    const blobs = [];
-    for (const p of lista) {
-      if (p.i !== blobs.length) break;
-      blobs.push(p.blob);
-    }
-    return { blobs, usados: blobs.length, lacuna: blobs.length < lista.length, total: lista.length };
+    const c = contiguidade(lista.map((p) => p.i));
+    return { blobs: lista.slice(0, c.usados).map((p) => p.blob), usados: c.usados, lacuna: c.lacuna, total: c.total };
   }
 
-  /** O texto da faixa. Um pedaço por segundo: a duração é o número de pedaços. `total` é quantas gravações abertas há. */
-  function textoFaixa(g, total) {
-    const dur = rotuloDuracao(g.pedacos);
-    let t = g.estado === 'enviando'
-      ? 'Este áudio de ' + dur + ' pode já ter sido enviado. Recuperar mesmo assim?'
-      : 'Recuperar áudio de ' + dur + '? A gravação foi interrompida e ficou guardada neste aparelho.';
-    if (total > 1) t += ' (mais ' + (total - 1) + ' depois desta)';
+  /** "09/12/2026 14:05", na hora do aparelho. */
+  function dataHora(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '';
+    const d = new Date(ms);
+    const p2 = (n) => String(n).padStart(2, '0');
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+
+  /**
+   * O texto da faixa, antes do toque: quanto áudio será recuperado, de qual agente e de quando, e o buraco, se houver.
+   * `g`: { pedacos, iniciadaEm }; `ctx`: { agente, usados (pedaços do prefixo contíguo), lacuna, total (quantas gravações abertas) }.
+   * Um pedaço por segundo: a duração é o número de pedaços.
+   */
+  function textoFaixa(g, ctx) {
+    const c = ctx || {};
+    const usados = Number.isInteger(c.usados) ? c.usados : g.pedacos;
+    const quando = dataHora(g.iniciadaEm);
+    let t = 'Recuperar áudio de ' + rotuloDuracao(usados) + (c.agente ? ' do agente ' + c.agente : '') + (quando ? ', gravado em ' + quando : '') + '? ' +
+      'A gravação foi interrompida e ficou guardada neste aparelho. O texto vai para o campo de mensagem, e você revisa antes de enviar.';
+    if (c.lacuna) t += ' Atenção: ' + textoLacuna(usados) + '.';
+    if (c.total > 1) t += ' (mais ' + (c.total - 1) + ' depois desta)';
     return t;
   }
 
@@ -83,6 +125,14 @@
   function textoLacuna(usados) {
     return 'falta um trecho no meio; vou recuperar só até ' + rotuloDuracao(usados);
   }
+
+  /**
+   * Quando a cópia do aparelho é apagada. Só: a mensagem que contém o áudio foi enviada com sucesso ('envio-ok'), a
+   * pessoa tocou em Descartar, passaram os 7 dias ('retencao') ou a pessoa saiu da conta de propósito ('sair').
+   * Transcrição que falha, texto recuperado para o campo, campo esvaziado, envio que falha e sessão expirada NÃO apagam.
+   */
+  const APAGAM_A_COPIA = new Set(['envio-ok', 'descartar', 'retencao', 'sair']);
+  function eventoApagaCopia(evento) { return APAGAM_A_COPIA.has(evento); }
 
   /**
    * Recarregar a página sozinha (para pegar o JS novo): só com a tela escondida e ociosa. Com a tela à vista a pessoa
@@ -108,5 +158,5 @@
     return !!esperando && typeof esperandoDesde === 'number' && typeof agora === 'number' && agora - esperandoDesde <= ESPERA_MAX_MS;
   }
 
-  return { ESPERA_MAX_MS, RECENTE_S, PREFIXO_RECUPERADO, LIMITE_CLIENTE_ID, clienteIdDaGravacao, rotuloDuracao, gravacoesRecuperaveis, prefixoContiguo, textoFaixa, textoLacuna, decideRecarregar, falandoDeVerdade, ocupadaAgora };
+  return { ESPERA_MAX_MS, RECENTE_S, PREFIXO_RECUPERADO, PREFIXO_RECUPERADO_COM_LACUNA, PREFIXO_LOCK, LIMITE_CLIENTE_ID, clienteIdDaGravacao, rotuloDuracao, textoRecuperado, nomeDoLock, gidsComLock, gravacoesRecuperaveis, contiguidade, prefixoContiguo, dataHora, textoFaixa, textoLacuna, eventoApagaCopia, decideRecarregar, falandoDeVerdade, ocupadaAgora };
 });
