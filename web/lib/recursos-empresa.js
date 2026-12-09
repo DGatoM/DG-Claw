@@ -335,8 +335,21 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
   // Chamado pela restauração com o Web e os agentes parados. O catálogo
   // restaurado determina a árvore completa, inclusive as concessões vazias.
   function restaurarProjecoes() {
+    const lista = agentes();
+    const atuais = new Set(lista.map(a => a.slug));
+    for (const destino of [arquivo, transacao]) {
+      if (!fs.existsSync(destino)) continue;
+      const cadastro = JSON.parse(fs.readFileSync(destino, 'utf8'));
+      let mudou = false;
+      for (const grupo of [cadastro.agentes, cadastro.pendentes]) {
+        for (const slug of Object.keys(grupo)) {
+          if (!atuais.has(slug)) { delete grupo[slug]; mudou = true; }
+        }
+      }
+      if (mudou) salvar(cadastro, destino);
+    }
     const e = ler();
-    for (const a of agentes()) {
+    for (const a of lista) {
       const casa = path.dirname(path.dirname(a.cofre_arquivo));
       if (!Object.hasOwn(e.agentes, a.slug) && !fs.existsSync(path.join(casa, 'runner/integrado.json'))
           && !fs.existsSync(path.join(casa, 'runner/biblioteca')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))) continue;

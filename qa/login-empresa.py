@@ -33,6 +33,25 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(s.envio_inconclusivo)
             await s.contexto.close()
 
+    async def test_metodo_alterado_durante_autorizacao(self):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
+            self.addAsyncCleanup(browser.close)
+            pedidos = []
+            def servir(url, *_):
+                pedidos.append(url)
+                return 200, {"content-type": "text/html"}, (
+                    b'<form method="post"><input id="usuario"><input id="senha">'
+                    b'<button id="enviar">Entrar</button></form>')
+            async def alterar():
+                await s.pagina.locator("#enviar").evaluate("(b) => b.formMethod = 'get'")
+            s = robo.Sessao(browser, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], alterar, servir)
+            with self.assertRaises(ValueError):
+                await s.login()
+            self.assertEqual(await s.pagina.locator("#senha").input_value(), "")
+            self.assertEqual(pedidos, [PERFIL["entrada"]])
+            await s.contexto.close()
+
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"
         async with async_playwright() as pw:

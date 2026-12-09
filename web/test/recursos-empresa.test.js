@@ -243,10 +243,12 @@ test('saída do navegador aceita apenas túneis HTTPS para o destino do perfil',
   const rede = await abrirRede({ entrada: 'https://agenda.invalid' }, (url, op, cb) => {
     assert.equal(url.hostname, 'agenda.invalid');
     assert.equal(op.servername, url.hostname);
+    assert.equal(url.pathname, '/');
+    assert.equal(op.path, '/pagina');
     assert.equal(op.rejectUnauthorized, true);
     assert.equal(op.headers.host, undefined);
     conectou++;
-    return http.request({ host: '127.0.0.1', port: servidor.address().port, path: url.pathname }, cb);
+    return http.request({ host: '127.0.0.1', port: servidor.address().port, path: op.path }, cb);
   }, async () => [{ address: '127.0.0.1', family: 4 }]);
   t.after(rede.fechar);
   async function consultar(destino) {

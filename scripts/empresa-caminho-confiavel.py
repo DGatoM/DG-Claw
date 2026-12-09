@@ -1,4 +1,5 @@
 """Valida caminhos de dados com links administrados pela instalação."""
+import collections
 import os
 from pathlib import Path
 import stat
@@ -6,11 +7,11 @@ import sys
 
 
 def conferir(raiz, caminho, esperado):
-    fila = list(caminho.relative_to(raiz).parts)
+    fila = collections.deque(caminho.relative_to(raiz).parts)
     atual = raiz
     links = 0
     while fila:
-        nome = fila.pop(0)
+        nome = fila.popleft()
         if nome == "..":
             if atual == raiz:
                 return False
@@ -21,7 +22,7 @@ def conferir(raiz, caminho, esperado):
             st = atual.lstat()
         except FileNotFoundError:
             continue
-        if st.st_uid != 0:
+        if st.st_uid != os.geteuid():
             return False
         if stat.S_ISLNK(st.st_mode):
             links += 1
@@ -30,7 +31,7 @@ def conferir(raiz, caminho, esperado):
             destino = Path(os.readlink(atual))
             atual = raiz if destino.is_absolute() else atual.parent
             partes = destino.relative_to(raiz).parts if destino.is_absolute() else destino.parts
-            fila = list(partes) + fila
+            fila.extendleft(reversed(partes))
         elif not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o022:
             return False
     return atual == esperado

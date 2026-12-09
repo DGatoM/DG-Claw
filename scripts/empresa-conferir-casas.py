@@ -58,8 +58,16 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
     uids = {partes[0]: int(partes[1]) + 1001 for linha in registro.splitlines() if (partes := linha.split("\t")) and len(partes) >= 2}
     atuais = {a["slug"]: a for a in json.loads((etc / "agentes.json").read_text())["agentes"]}
     slugs = [a["slug"] for a in remoto["agentes"]]
-    if len(set(slugs)) != len(slugs) or not identidades.keys() <= set(slugs):
+    if len(set(slugs)) != len(slugs):
         raise ValueError("concessão sem registro único no backup")
+    for slug in identidades.keys() - set(slugs):
+        if not isinstance(slug, str) or "/" in slug or slug in ("", ".", ".."):
+            raise ValueError("nome inválido")
+        existe = subprocess.run(["podman", "container", "exists", "dgclaw-" + slug],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
+        if slug in atuais or (casas / slug).exists() or existe != 1:
+            raise ValueError("concessão sem registro ainda tem destino")
+        print("Uma atribuição de agente removido será descartada na restauração.", file=sys.stderr)
     for a in remoto["agentes"]:
         slug = a["slug"]
         if slug not in identidades:

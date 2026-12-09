@@ -38,11 +38,11 @@ async function enderecosPublicos(host) {
 // O processo no container não recebe um túnel TCP nem escolhe o endereço IP.
 async function abrirRede(perfil, enviar = https.request, resolver = enderecosPublicos) {
   const principal = new URL(perfil.entrada).origin;
-  const destinos = new Set([perfil.entrada, ...(perfil.origensRecursos || [])].map(endereco => {
+  const destinos = new Map([perfil.entrada, ...(perfil.origensRecursos || [])].map(endereco => {
     const u = new URL(endereco);
     exigir(u.protocol === 'https:' && !u.username && !u.password && !net.isIP(u.hostname.replace(/^\[|\]$/g, '')),
       'Confira os nomes HTTPS do perfil.', 409);
-    return u.origin;
+    return [u.origin, new URL(u.origin)];
   }));
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-login-rede-'));
   const arquivo = path.join(pasta, 'https.sock');
@@ -55,9 +55,10 @@ async function abrirRede(perfil, enviar = https.request, resolver = enderecosPub
     try {
       if (req.url !== '/recurso') return negar();
       const u = new URL(req.headers['x-dgclaw-url']);
-      if (u.username || u.password || !destinos.has(u.origin) || !['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method)
+      const destino = destinos.get(u.origin);
+      if (u.username || u.password || !destino || !['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method)
           || (u.origin !== principal && !['GET','HEAD'].includes(req.method))) return negar();
-      const enderecos = await resolver(u.hostname);
+      const enderecos = await resolver(destino.hostname);
       if (res.destroyed) return;
       const headers = { 'accept-encoding': 'identity' };
       for (const k of ['accept','accept-language','user-agent','content-type','origin','referer','cookie','authorization','x-csrf-token','x-csrftoken','if-none-match','x-xsrf-token','x-requested-with']) {
@@ -73,7 +74,7 @@ async function abrirRede(perfil, enviar = https.request, resolver = enderecosPub
       if (res.destroyed) return;
       if (bytes || !['GET', 'HEAD'].includes(req.method)) headers['content-length'] = String(bytes);
       const lookup = (_nome, op, cb) => op.all ? cb(null, enderecos) : cb(null, enderecos[0].address, enderecos[0].family);
-      externo = enviar(u, { method: req.method, headers, lookup, agent: false, servername: u.hostname,
+      externo = enviar(destino, { path: u.pathname + u.search, method: req.method, headers, lookup, agent: false, servername: destino.hostname,
         rejectUnauthorized: true, timeout: 15000 }, recebido => {
         const h = { ...recebido.headers };
         for (const k of ['connection','keep-alive','transfer-encoding','upgrade','proxy-authenticate','trailer']) delete h[k];

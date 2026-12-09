@@ -85,7 +85,7 @@ class Sessao:
         if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
             endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
             if (pedido.method != "POST" or origem(pedido.url) != self.origem
-                    or urlsplit(pedido.url).path != urlsplit(endpoint).path):
+                    or urlsplit(pedido.url)._replace(fragment="") != urlsplit(endpoint)._replace(fragment="")):
                 return await rota.abort()
         destino = origem(pedido.url)
         principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
@@ -140,30 +140,41 @@ class Sessao:
         self.documento_do_login = await self.documento()
         documento = await self.pagina.evaluate_handle("document")
         campos = []
+        reserva = None
         try:
             for chave in ("usuario", "senha", "enviar"):
                 campos.append(await self.pagina.locator(self.perfil[chave]).element_handle())
             async def conferir_documento():
-                ok = await documento.evaluate("""(doc, [entrada, ...campos]) => {
+                ok = await documento.evaluate("""(doc, [entrada, endpoint, usuario, senha, enviar]) => {
                     const destino = new URL(entrada);
-                    return doc === document && location.origin === destino.origin &&
-                        location.pathname === destino.pathname &&
-                        campos.every(el => el && el.isConnected && el.ownerDocument === doc);
-                }""", [self.perfil["entrada"], *campos])
+                    if (doc !== document || location.origin !== destino.origin ||
+                        location.pathname !== destino.pathname ||
+                        ![usuario, senha, enviar].every(el => el && el.isConnected && el.ownerDocument === doc))
+                        return false;
+                    const form = senha.form;
+                    if (!form) return !usuario.form && !enviar.form;
+                    if (form !== usuario.form || form !== enviar.form) return false;
+                    const metodo = enviar.hasAttribute('formmethod') ? enviar.formMethod : form.method;
+                    const url = new URL(enviar.hasAttribute('formaction') ? enviar.formAction : form.action);
+                    url.hash = '';
+                    return metodo.toLowerCase() === 'post' && url.href === new URL(endpoint).href;
+                }""", [self.perfil["entrada"], self.perfil.get("autenticar", self.perfil["entrada"]), *campos])
                 if not ok or self.documento_do_login != await self.documento():
                     raise ValueError("documento de login mudou")
             await conferir_documento()
             if self.autorizar:
-                await self.autorizar()
+                reserva = await self.autorizar()
             await conferir_documento()
-            self.envio_inconclusivo = True
             usuario, senha, enviar = campos
             await usuario.fill(self.usuario)
             await conferir_documento()
+            self.envio_inconclusivo = True
             await senha.fill(self.senha)
             await conferir_documento()
             await enviar.click()
         finally:
+            if reserva and not self.envio_inconclusivo:
+                emitir({"loginNaoEnviado": reserva})
             for handle in [documento, *campos]:
                 if handle:
                     await handle.dispose()
@@ -310,6 +321,7 @@ async def servir():
                 emitir({"pedirLogin": pedido})
                 if not await asyncio.wait_for(resposta, 30):
                     raise ValueError("envio ocupado")
+                return pedido
             finally:
                 permissoes.pop(pedido, None)
         s = Sessao(browser, inicio["perfil"], inicio["credencial"], autorizar_envio)

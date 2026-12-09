@@ -86,3 +86,5 @@ dgclaw-api POST /api/v1/sessao-empresa '{"id":"agenda","acao":"estado"}'
 ## Cópia de segurança
 
 O backup de dados inclui o catálogo, as versões e a mestra do motor AES local. Quando o cofre usar `systemd-creds`, a recuperação em outra VPS também exige a chave do host em `/var/lib/systemd/credential.secret`. Guarde uma cópia protegida e separada antes de trocar de servidor. Restrinja o acesso ao backup integral. Ele contém as projeções de ambiente dos agentes e, no motor local, a chave mestra. A restauração exige que a identidade de cada concessão corresponda à casa que receberá os recursos.
+
+Ao restaurar em outro servidor com um diretório do Web personalizado, prepare primeiro o mesmo caminho e os links da instalação de origem, sob controle do administrador. A restauração confere o destino do manifesto, mantém o Web parado ao copiar e recupera os arquivos anteriores se a extração falhar. Uma concessão sem agente no registro do backup só é descartada automaticamente quando também não há registro, casa ou container correspondente no destino. O backup anterior e os arquivos de recuperação ficam na pasta privada de backups, sujeitos à retenção da instalação.

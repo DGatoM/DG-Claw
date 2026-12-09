@@ -176,6 +176,21 @@ PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-interrom
 nega "a falha pós-extração é informada" test "$?" = 0
 afirma "recuperação devolve o catálogo anterior" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 afirma "recuperação devolve o cadastro anterior" test -f "$RAIZ/srv/empresa-web/donos.json"
+# A recuperação pode falhar ao reler o tar. Ainda assim, devolve os originais guardados.
+cat >"$TMP/interromper/tar" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" = -xzf && "${2:-}" == *antes-de-restaurar*/config.tar.gz && -f "$STUB_ESTADO/segunda-falha" ]]; then
+    exit 1
+fi
+exec /usr/bin/tar "$@"
+STUB
+chmod +x "$TMP/interromper/tar"
+mv "$STUB_ESTADO/reconstrucao-interrompida" "$STUB_ESTADO/segunda-falha"
+PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-dupla-falha.txt" 2>&1
+nega "falha de recuperação retorna erro" test "$?" = 0
+afirma "a pessoa encontra o backup e sabe que os serviços estão parados" grep -q 'recuperacao incompleta; servicos permanecem parados' "$TMP/empresa-dupla-falha.txt"
+afirma "devolve o catálogo mesmo com tar de recuperação interrompido" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+afirma "devolve os donos mesmo com tar de recuperação interrompido" test -f "$RAIZ/srv/empresa-web/donos.json"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"

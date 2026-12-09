@@ -186,6 +186,11 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
           processo.stdin.write(JSON.stringify({ permitirLogin: permitido, pedido: msg.pedirLogin }) + '\n');
           return;
         }
+        if (s.enviando && msg.loginNaoEnviado === s.pedidoLogin) {
+          recursos.tentativa(id, s.versao, s.dono, 'cancelada');
+          s.enviando = false;
+          return;
+        }
         if (msg.estado === 'ativa' && s.enviando) {
           recursos.tentativa(id, s.versao, s.dono, 'concluida');
           s.enviando = false;
@@ -250,7 +255,11 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
       // Só a resposta do navegador ou o encerramento da sessão libera o pedido.
       // O prazo limita a espera HTTP, inclusive quando o clique ainda pode ocorrer.
       const timer = setTimeout(() => resolve({ incerto: true }), 45000);
-      s.pedidos.set(numero, msg => { clearTimeout(timer); s.pedidos.delete(numero); resolve(msg); });
+      const limite = setTimeout(() => parar(s), 75000);
+      s.pedidos.set(numero, msg => {
+        clearTimeout(timer); clearTimeout(limite);
+        s.pedidos.delete(numero); resolve(msg);
+      });
       s.processo.stdin.write(JSON.stringify({ numero, humano, acao, x: p.x, y: p.y, texto: p.texto, nome: p.nome }) + '\n');
     });
     exigir(sessoes.get(s.chave) === s && conferir(s), 'A sessão foi encerrada. Consulte o acesso novamente.', 409);
