@@ -95,6 +95,7 @@ dgclaw imagem construir >/dev/null 2>&1
 afirma "construir inicia a unidade em segundo plano" grep -q '^systemctl start --no-block dgclaw-imagem.service' "$STUB_LOG"
 dgclaw imagem construir --agora >/dev/null 2>&1
 afirma "construir --agora: podman build sem o proxy do host" grep -q '^podman build --http-proxy=false ' "$STUB_LOG"
+afirma "o identificador gerado fica fora do diretório de configuração preservado" grep -Fq -- "--iidfile $DGCLAW_RAIZ/var/lib/dgclaw-imagens/login-imagem-" "$STUB_LOG"
 
 echo "primeiro-acesso"
 printf 'DGCLAW_PANEL_USER=maria\nDGCLAW_PANEL_PASSWORD_HASH=\n' >"$ETC/web.env.pa"

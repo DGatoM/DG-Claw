@@ -2806,9 +2806,10 @@ imagem_construir() {
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
             podman build --http-proxy=false "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | tee -a "$log" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
+            criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)
             [ -z "${DGCLAW_VERSAO:-}" ] || tags_login+=(-t "localhost/dgclaw-login:$DGCLAW_VERSAO")
-            podman build --iidfile "$DG_ETC/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
+            podman build --iidfile "$R/var/lib/dgclaw-imagens/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
             ok "imagem pronta"
             ;;

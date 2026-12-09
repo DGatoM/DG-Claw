@@ -82,6 +82,9 @@ class Sessao:
         pedido = rota.request
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
+        if (self.envio_inconclusivo and pedido.is_navigation_request() and pedido.method in ("GET", "HEAD")
+                and urlsplit(pedido.url).query):
+            return await rota.abort()
         if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
             endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
             if (pedido.method != "POST" or origem(pedido.url) != self.origem
@@ -153,7 +156,7 @@ class Sessao:
                         return false;
                     const form = senha.form;
                     if (!form) return !usuario.form && !enviar.form;
-                    if (form !== usuario.form || form !== enviar.form) return false;
+                    if (form !== usuario.form || form !== (enviar.form || enviar.closest('form'))) return false;
                     const metodo = enviar.hasAttribute('formmethod') ? enviar.formMethod : form.method;
                     const url = new URL(enviar.hasAttribute('formaction') ? enviar.formAction : form.action);
                     url.hash = '';
@@ -322,6 +325,9 @@ async def servir():
                 if not await asyncio.wait_for(resposta, 30):
                     raise ValueError("envio ocupado")
                 return pedido
+            except (ValueError, TimeoutError):
+                emitir({"loginNaoEnviado": pedido})
+                raise
             finally:
                 permissoes.pop(pedido, None)
         s = Sessao(browser, inicio["perfil"], inicio["credencial"], autorizar_envio)

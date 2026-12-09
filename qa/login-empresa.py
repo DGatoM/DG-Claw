@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import unittest
+from unittest.mock import patch
 
 from playwright.async_api import async_playwright
 
@@ -45,12 +46,27 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                     b'<button id="enviar">Entrar</button></form>')
             async def alterar():
                 await s.pagina.locator("#enviar").evaluate("(b) => b.formMethod = 'get'")
+                return reserva
+            reserva = secrets.token_hex(16)
             s = robo.Sessao(browser, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], alterar, servir)
-            with self.assertRaises(ValueError):
-                await s.login()
+            with patch.object(robo, "emitir") as aviso:
+                with self.assertRaises(ValueError):
+                    await s.login()
+                aviso.assert_any_call({"loginNaoEnviado": reserva})
             self.assertEqual(await s.pagina.locator("#senha").input_value(), "")
             self.assertEqual(pedidos, [PERFIL["entrada"]])
             await s.contexto.close()
+
+    async def test_requisicao_de_navegacao_durante_envio(self):
+        from unittest.mock import AsyncMock, Mock
+        rota = AsyncMock()
+        rota.request = Mock(url="https://sistema.invalid/entrar?campo=teste", method="GET")
+        rota.request.is_navigation_request.return_value = True
+        s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=Mock())
+        s.envio_inconclusivo = True
+        await s.filtrar(rota)
+        rota.abort.assert_awaited_once()
+        s.requisitar.assert_not_called()
 
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"

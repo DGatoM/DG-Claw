@@ -2385,9 +2385,9 @@ FIM
 # --- 10. imagem -----------------------------------------------------------------
 imagem_pronta() {
     local id
-    [ -s "$DG_ETC/login-imagem-$VERSAO" ] || return 1
+    [ -s "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO" ] || return 1
     id="$(podman image inspect --format '{{.Id}}' "localhost/dgclaw-login:$VERSAO" 2>/dev/null)" || return 1
-    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$DG_ETC/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
+    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
         podman image exists "localhost/dgclaw-login:$VERSAO" >/dev/null 2>&1
 }
 
@@ -2397,6 +2397,7 @@ construir_imagem() {
         aviso "container/Containerfile ainda nao existe neste repositorio; a imagem nao foi construida. Rode ./install.sh de novo quando ele chegar."
         return 0
     fi
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
     # O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-imagem.service" 644
 [Unit]
@@ -2409,7 +2410,7 @@ Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
 ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
-ExecStart=/bin/bash -c 'exec podman build --iidfile /etc/dgclaw/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
     if [ "$SEM_IMAGEM" = 1 ]; then

@@ -159,6 +159,9 @@ jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalo
 cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 printf '%s\n' '{"versao":1,"contas":[]}' >"$RAIZ/srv/empresa-web/donos.json"
 printf 'RECURSO_TESTE=\n'  >"$casa/cofre/global.env"
+head -c 32 /dev/urandom >"$RAIZ/srv/empresa-web/empresa.chave"
+cp "$RAIZ/srv/empresa-web/empresa.chave" "$TMP/chave-anterior"
+cp "$RAIZ/srv/empresa-web/donos.json" "$TMP/donos-anteriores"
 # Injeta uma única falha depois da extração. A segunda chamada é a recuperação real.
 mkdir "$TMP/interromper"
 export QA_NODE_REAL
@@ -186,11 +189,15 @@ exec /usr/bin/tar "$@"
 STUB
 chmod +x "$TMP/interromper/tar"
 mv "$STUB_ESTADO/reconstrucao-interrompida" "$STUB_ESTADO/segunda-falha"
+: >"$STUB_LOG"
 PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-dupla-falha.txt" 2>&1
 nega "falha de recuperação retorna erro" test "$?" = 0
 afirma "a pessoa encontra o backup e sabe que os serviços estão parados" grep -q 'recuperacao incompleta; servicos permanecem parados' "$TMP/empresa-dupla-falha.txt"
 afirma "devolve o catálogo mesmo com tar de recuperação interrompido" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
-afirma "devolve os donos mesmo com tar de recuperação interrompido" test -f "$RAIZ/srv/empresa-web/donos.json"
+afirma "devolve os donos mesmo com tar de recuperação interrompido" cmp -s "$TMP/donos-anteriores" "$RAIZ/srv/empresa-web/donos.json"
+afirma "devolve a chave anterior por inteiro" cmp -s "$TMP/chave-anterior" "$RAIZ/srv/empresa-web/empresa.chave"
+afirma "devolve o catálogo anterior por inteiro" cmp -s "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
@@ -198,6 +205,20 @@ nega "o cadastro de donos posterior ao backup é retirado" test -e "$RAIZ/srv/em
 nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"
 afirma "mantém a configuração alheia" grep -qx LINHA_DA_PESSOA=preservada "$ETC/web.env"
+
+# Uma reserva nunca pode ser criada dentro de um dos itens que ela mesma vai mover.
+mkdir -p "$RAIZ/srv/empresa-web/empresa/subdiretorio/empresa"
+cp "$RAIZ/srv/empresa-web/empresa/catalogo.json" "$RAIZ/srv/empresa-web/empresa/subdiretorio/empresa/catalogo.json"
+cp "$ETC/web.env" "$TMP/web-antes-do-aninhamento"
+printf 'DGCLAW_WEB_DATA=/srv/empresa-web/empresa/subdiretorio\n' >>"$ETC/web.env"
+dgclaw backup --sem-casas >"$TMP/backup-aninhado.log" 2>&1
+igual "cria o backup com caminho aninhado" 0 "$?"
+aninhado="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+cp "$TMP/web-antes-do-aninhamento" "$ETC/web.env"
+dgclaw restaurar "$aninhado" >"$TMP/recusa-aninhado.log" 2>&1
+nega "recusa restauração que moveria um ancestral do destino" test "$?" = 0
+afirma "informa o conflito antes de tocar no catálogo" grep -q 'pastas de dados do Web se sobrepoem' "$TMP/recusa-aninhado.log"
+afirma "mantém a configuração ativa após recusar os caminhos aninhados" cmp -s "$TMP/web-antes-do-aninhamento" "$ETC/web.env"
 
 # Um backup que concedia recursos a uma instância não autoriza a casa nova do mesmo slug.
 jq '.agentes.prova={instancia:"i:teste",skills:["roteiro"]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo.json"

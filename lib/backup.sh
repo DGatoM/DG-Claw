@@ -350,11 +350,11 @@ _restaurar_desligar_youtube() {
 # YouTube desligada antes e depois.
 _restaurar_extrair_tudo() {
     local b="$1" antes="$2"
-    _restaurar_desligar_youtube
-    _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes"
-    if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes"; fi
-    if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes"; fi
-    if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes"; fi
+    _restaurar_desligar_youtube || return 1
+    _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes" || return 1
+    if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes" || return 1; fi
+    if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes" || return 1; fi
+    if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes" || return 1; fi
     _restaurar_desligar_youtube
 }
 
@@ -362,8 +362,12 @@ _restaurar_extrair_tudo() {
 _restaurar_empresa() (
     set -e
     local b="$1" antes="$2" atual="$3" destino="$4" ligado=0 extraindo=0 dir parte i reserva=""
-    local -a dirs=("$atual") alvos=() movidos=() parados=()
-    [ "$destino" = "$atual" ] || dirs+=("$destino")
+    local -a dirs=("$atual") alvos=() movidos=() parados=() reservas=() pastas_reserva=()
+    if [ "$destino" != "$atual" ]; then
+        [[ "$destino/" != "$atual/"* && "$atual/" != "$destino/"* ]] ||
+            falha "as pastas de dados do Web se sobrepoem." "use caminhos independentes e confira a configuracao antes de restaurar."
+        dirs+=("$destino")
+    fi
     # A função é chamada pela trap EXIT abaixo.
     # shellcheck disable=SC2317
     recuperar_empresa() {
@@ -376,17 +380,17 @@ _restaurar_empresa() (
         fi
         for ((i=0; i<${#alvos[@]}; i++)); do
             if [ "$extraindo" = 1 ] && { [ -e "${alvos[i]}" ] || [ -L "${alvos[i]}" ]; }; then
-                mv -T -- "${alvos[i]}" "$reserva/parcial-$i" || { erro=1; continue; }
+                mv -T -- "${alvos[i]}" "${reservas[i]}/parcial-$i" || { erro=1; continue; }
             fi
             if [ "${movidos[i]:-0}" = 1 ]; then
-                mv -T -- "$reserva/original-$i" "${alvos[i]}" || erro=1
+                mv -T -- "${reservas[i]}/original-$i" "${alvos[i]}" || erro=1
             fi
         done
         if [ "$extraindo" = 1 ] && [ "$erro" = 0 ]; then
             node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" || erro=1
         fi
         if [ "$erro" != 0 ]; then
-            aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais em $reserva."
+            aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais listados em $antes/originais-locais."
             exit 1
         fi
         if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service || exit 1; fi
@@ -401,16 +405,21 @@ _restaurar_empresa() (
     fi
     for slug in $ligados; do agente_acao parar "$slug"; parados+=("$slug"); done
     atualizar_backup "$antes" antes-de-restaurar 0 "$atual"
-    reserva="$(mktemp -d -- "$antes/originais-XXXXXXXX")"
     for dir in "${dirs[@]}"; do
+        if [ ! -d "$dir" ]; then (umask 077; mkdir -p -- "$dir"); fi
+        reserva="$(mktemp -d -- "$dir/.dgclaw-restaurar-XXXXXXXX")"
+        pastas_reserva+=("$reserva")
+        printf '%s\n' "$reserva" >>"$antes/originais-locais"
+
         for parte in empresa empresa.chave donos.json; do
             [ ! -L "$dir/$parte" ] || exit 1
             alvos+=("$dir/$parte")
+            reservas+=("$reserva")
         done
     done
     for ((i=0; i<${#alvos[@]}; i++)); do
         if [ -e "${alvos[i]}" ]; then
-            mv -T -- "${alvos[i]}" "$reserva/original-$i"
+            mv -T -- "${alvos[i]}" "${reservas[i]}/original-$i"
             movidos[i]=1
         fi
     done
@@ -423,6 +432,10 @@ _restaurar_empresa() (
         falha "os recursos da empresa nao puderam ser reconstruidos." "confira o catalogo e as casas antes de religar."
     if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
     trap - EXIT
+    for i in "${!pastas_reserva[@]}"; do
+        mv -T -- "${pastas_reserva[i]}" "$antes/reserva-encerrada-$i" ||
+            aviso "os dados estao restaurados. A reserva ficou no caminho listado em $antes/originais-locais."
+    done
 )
 
 restaurar_main() {

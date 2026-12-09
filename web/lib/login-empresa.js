@@ -41,7 +41,7 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
     [...comando, '-f', formato, nome], opcoes)).stdout.trim();
   const versao = fs.readFileSync(path.join(__dirname, '../../VERSION'), 'utf8').trim();
   exigir(/^[a-zA-Z0-9_.+-]+$/.test(versao), 'Confira a versão instalada.', 409);
-  const arquivoImagem = path.join('/etc/dgclaw', 'login-imagem-' + versao);
+  const arquivoImagem = path.join('/var/lib/dgclaw-imagens', 'login-imagem-' + versao);
   let registrada;
   try {
     const fd = fs.openSync(arquivoImagem, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
