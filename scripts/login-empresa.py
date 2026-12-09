@@ -55,6 +55,8 @@ class Sessao:
         self.requisitar = requisitar
         self.cdp = None
         self.documento_do_login = None
+        self.resposta_do_envio = False
+        self.redirecionamento_do_envio = None
         self.autorizar = autorizar
         self.navegador = navegador
         self.perfil = perfil
@@ -84,7 +86,12 @@ class Sessao:
             return await rota.abort()
         if (self.envio_inconclusivo and pedido.method in ("GET", "HEAD")
                 and urlsplit(pedido.url).query):
-            return await rota.abort()
+            if not self.resposta_do_envio:
+                return await rota.abort()
+            if pedido.url == self.redirecionamento_do_envio and pedido.is_navigation_request():
+                self.redirecionamento_do_envio = None
+            elif self.documento_do_login == await self.documento():
+                return await rota.abort()
         if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
             endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
             if (pedido.method != "POST" or origem(pedido.url) != self.origem
@@ -104,11 +111,18 @@ class Sessao:
         try:
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, await pedido.all_headers(), pedido.post_data_buffer)
+            envio = self.autenticando and pedido.method == "POST"
+            if envio:
+                self.resposta_do_envio = True
             if status in (301, 302, 303, 307, 308):
-                proxima = urljoin(pedido.url, headers.get("location", ""))
+                if not headers.get("location"):
+                    return await rota.abort()
+                proxima = urljoin(pedido.url, headers["location"])
                 if (not pedido.is_navigation_request() or origem(proxima) != destino or
                         (status in (307, 308) and pedido.method not in ("GET", "HEAD"))):
                     return await rota.abort()
+                if envio:
+                    self.redirecionamento_do_envio = proxima
                 pagina = '<meta http-equiv="refresh" content="0;url=%s">' % html.escape(proxima, quote=True)
                 cab = {"content-type": "text/html; charset=utf-8"}
                 if "set-cookie" in headers:
@@ -119,6 +133,8 @@ class Sessao:
             await rota.abort()
 
     async def login(self):
+        self.resposta_do_envio = False
+        self.redirecionamento_do_envio = None
         self.autenticando = True
         self.sem_marcador_desde = None
         self.estado_novo("renovando")

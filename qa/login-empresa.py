@@ -70,8 +70,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
 
     async def test_redirecionamento_de_post_permanece_no_intermediario(self):
         from unittest.mock import AsyncMock, Mock
-        for status in (307, 308):
-            provedor = Mock(return_value=(status, {"location": "https://outro.invalid/"}, b""))
+        for status, destino in ((307, "/interno"), (308, "/interno"), (307, "https://outro.invalid/"), (308, "")):
+            provedor = Mock(return_value=(status, {"location": destino}, b""))
             s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=provedor)
             s.autenticando = True
             rota = AsyncMock()
@@ -82,6 +82,34 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
             rota.abort.assert_awaited_once()
             rota.fulfill.assert_not_called()
             provedor.assert_called_once_with(PERFIL["entrada"], "POST", {}, b"")
+
+    async def test_sessao_confirmada_com_redirecionamento_e_script_versionado(self):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
+            self.addAsyncCleanup(browser.close)
+            pedidos = []
+            def servir(url, metodo, cabecalhos, corpo):
+                pedidos.append((metodo, url))
+                if metodo == "POST":
+                    return 303, {"location": "/app?retorno=1"}, b""
+                if url.endswith("/app?retorno=1"):
+                    return 200, {"content-type": "text/html"}, b'<main>Sessao ativa</main><script src="/app.js?v=3"></script>'
+                if url.endswith("/app.js?v=3"):
+                    return 200, {"content-type": "application/javascript"}, b"document.querySelector('main').id='autenticado'"
+                return 200, {"content-type": "text/html"}, (
+                    b'<form method="post"><input name="usuario" id="usuario">'
+                    b'<input name="senha" type="password" id="senha"><button id="enviar">Entrar</button></form>')
+            perfil = {**PERFIL, "inicio": "https://sistema.invalid/app?retorno=1"}
+            s = robo.Sessao(browser, perfil, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=servir)
+            try:
+                await s.login()
+                await s.pagina.wait_for_selector("#autenticado", state="attached")
+                await s.classificar()
+                self.assertEqual(s.estado, "ativa")
+                self.assertIn(("POST", PERFIL["entrada"]), pedidos)
+                self.assertIn(("GET", "https://sistema.invalid/app.js?v=3"), pedidos)
+            finally:
+                await s.contexto.close()
 
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"

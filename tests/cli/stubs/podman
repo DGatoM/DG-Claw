@@ -43,6 +43,10 @@ case "${1:-}" in
         if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q '\.Labels'; then
             [ -f "$est/sem-label" ] || echo 1; exit 0
         fi
+        if [ "$2" = inspect ] && [[ "${!#}" == localhost/dgclaw-login:* ]]; then
+            { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1
+            exit 0
+        fi
         if [ "$2" = inspect ]; then cat "$est/imagem-id" 2>/dev/null || echo imagem-nova; exit 0; fi
         [ "$2" = exists ] && [ ! -f "$est/sem-imagem" ]; exit $? ;;
     container)

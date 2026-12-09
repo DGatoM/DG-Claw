@@ -151,6 +151,8 @@ jq -n --arg cofre "$casa/cofre/cofre.env" --arg home "$casa/home" \
 ln -s empresa-web "$RAIZ/srv/web-ativo"
 printf 'DGCLAW_WEB_DATA=/srv/anterior\nexport DGCLAW_WEB_DATA = "/srv/web-ativo"\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
 printf '%s\n' '{"agentes":{},"chaves":{},"logins":{},"papeis":{},"skills":{},"pendentes":{}}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
+mkdir -p "$ETC/logins.d"
+printf '{}\n' >"$ETC/logins.d/arquivado.json"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
@@ -162,6 +164,7 @@ printf 'RECURSO_TESTE=\n'  >"$casa/cofre/global.env"
 head -c 32 /dev/urandom >"$RAIZ/srv/empresa-web/empresa.chave"
 cp "$RAIZ/srv/empresa-web/empresa.chave" "$TMP/chave-anterior"
 cp "$RAIZ/srv/empresa-web/donos.json" "$TMP/donos-anteriores"
+mv "$ETC/logins.d/arquivado.json" "$ETC/logins.d/atual.json"
 # Injeta uma única falha depois da extração. A segunda chamada é a recuperação real.
 mkdir "$TMP/interromper"
 export QA_NODE_REAL
@@ -178,6 +181,8 @@ chmod +x "$TMP/interromper/node"
 PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-interrompida.txt" 2>&1
 nega "a falha pós-extração é informada" test "$?" = 0
 afirma "recuperação devolve o catálogo anterior" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+nega "perfil apenas do backup não sobrevive ao rollback" test -e "$ETC/logins.d/arquivado.json"
+afirma "rollback repõe a árvore anterior de perfis" test -f "$ETC/logins.d/atual.json"
 afirma "recuperação devolve o cadastro anterior" test -f "$RAIZ/srv/empresa-web/donos.json"
 # A recuperação pode falhar ao reler o tar. Ainda assim, devolve os originais guardados.
 cat >"$TMP/interromper/tar" <<'STUB'
@@ -204,6 +209,8 @@ nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemct
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
+afirma "a restauração aceita repõe os perfis arquivados" test -f "$ETC/logins.d/arquivado.json"
+nega "a restauração aceita retira perfis posteriores ao backup" test -e "$ETC/logins.d/atual.json"
 nega "o cadastro de donos posterior ao backup é retirado" test -e "$RAIZ/srv/empresa-web/donos.json"
 nega "a versão posterior do catálogo não reaparece" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "o ambiente posterior revogado não volta à casa" test -s "$casa/cofre/global.env"

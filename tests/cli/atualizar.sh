@@ -172,7 +172,8 @@ afirma "o relatorio termina com a instrucao do ok" grep -q -- 'sudo dgclaw atual
 
 echo "atualizar de verdade"
 # O identificador da imagem muda quando o código muda dentro da mesma versão.
-printf '%s\n' identificador-anterior >"$ETC/login-imagem-legado"
+versao_instalada="$(sed -n 's/^DGCLAW_VERSAO=//p' "$ETC/dgclaw.env")"
+printf '%s\n' identificador-anterior >"$ETC/login-imagem-$versao_instalada"
 echo imagem-v2 >"$STUB_ESTADO/imagem-id"   # a imagem "mudou": os containers velhos precisam ser recriados
 : >"$STUB_LOG"
 parecer_segura
@@ -211,7 +212,7 @@ afirma "o backup guarda a conversa do Admin" bash -c "tar -xzOf '$B1/transcricoe
 
 afirma "reconstruiu a imagem" grep -q '^podman build ' "$STUB_LOG"
 afirma "o build publica o novo identificador fora da configuração" grep -rlqx "$(sha256sum <"$STUB_ESTADO/imagem-id" | cut -d' ' -f1)" "$RAIZ/var/lib/dgclaw-imagens"
-afirma "a atualização preserva o identificador legado em /etc" grep -qx identificador-anterior "$ETC/login-imagem-legado"
+afirma "a atualização preserva o identificador legado em /etc" grep -qx identificador-anterior "$ETC/login-imagem-$versao_instalada"
 for s in ana beto; do
     afirma "$s: container parado e removido" bash -c "grep -q '^podman stop -t 60 dgclaw-$s' '$STUB_LOG' && grep -q '^podman rm dgclaw-$s' '$STUB_LOG'"
     afirma "$s: container criado de novo com a mesma casa" grep -q "^podman create .*--name dgclaw-$s .*--volume $LIB/agentes/$s/home:/home/agente:rw" "$STUB_LOG"

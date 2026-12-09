@@ -309,7 +309,7 @@ backup_listar() {
 
 # _restaurar_extrair <tar> <rotulo> <backup agora>: extrai por cima, sem apagar o que for mais novo.
 _restaurar_extrair() {
-    tar -xzf "$1" -C "${R:-/}" --numeric-owner \
+    tar -xzf "$1" -C "${R:-/}" --numeric-owner --exclude="$(_rel "$DG_CASAS")/*/config/youtube-conta-dedicada" \
         || falha "nao consegui restaurar $1 ($2)." "os agentes ja foram parados; o estado de antes de restaurar esta em $3. Veja a mensagem do tar acima e rode de novo,"
 }
 
@@ -363,7 +363,7 @@ _restaurar_extrair_tudo() {
 # Mantém o Web parado até que configuração, autoridade e projeções formem um conjunto.
 _restaurar_empresa() (
     set -e
-    local b="$1" antes="$2" atual="$3" destino="$4" ligado=0 extraindo=0 dir parte i reserva=""
+    local b="$1" antes="$2" atual="$3" destino="$4" ligado=0 extraindo=0 dir i
     local -a dirs=("$atual") alvos=() movidos=() parados=() reservas=() pastas_reserva=()
     if [ "$destino" != "$atual" ]; then
         [[ "$destino/" != "$atual/"* && "$atual/" != "$destino/"* ]] ||
@@ -407,18 +407,21 @@ _restaurar_empresa() (
     fi
     for slug in $ligados; do agente_acao parar "$slug"; parados+=("$slug"); done
     atualizar_backup "$antes" antes-de-restaurar 0 "$atual"
-    for dir in "${dirs[@]}"; do
+    reservar_grupo() {
+        local dir="$1" parte reserva
+        shift
         if [ ! -d "$dir" ]; then (umask 077; mkdir -p -- "$dir"); fi
         reserva="$(mktemp -d -- "$dir/.dgclaw-restaurar-XXXXXXXX")"
         pastas_reserva+=("$reserva")
         printf '%s\n' "$reserva" >>"$antes/originais-locais"
-
-        for parte in empresa empresa.chave donos.json; do
+        for parte in "$@"; do
             [ ! -L "$dir/$parte" ] || exit 1
             alvos+=("$dir/$parte")
             reservas+=("$reserva")
         done
-    done
+    }
+    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json; done
+    reservar_grupo "$DG_ETC" logins.d
     for ((i=0; i<${#alvos[@]}; i++)); do
         if [ -e "${alvos[i]}" ]; then
             mv -T -- "${alvos[i]}" "${reservas[i]}/original-$i"
@@ -506,11 +509,15 @@ restaurar_main() {
         [ "$dados_destino" = "$configurado" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
     fi
     for dir in "$dados_atuais" "$dados_destino"; do
+        [[ "$dir/" != "$DG_ETC/logins.d/"* && "$DG_ETC/logins.d/" != "$dir/empresa/"* ]] ||
+            falha "as pastas de dados do Web se sobrepoem ao diretorio de perfis." "separe os caminhos antes de restaurar."
         for parte in empresa empresa.chave donos.json; do
             [ ! -L "$dir/$parte" ] || falha "um arquivo empresarial e link simbolico." "confira o diretorio antes de restaurar."
             if [ -e "$dir/$parte" ]; then empresa=1; fi
         done
     done
+    [ ! -L "$DG_ETC/logins.d" ] || falha "o diretorio de perfis e um link." "confira os perfis antes de restaurar."
+    if [ -d "$DG_ETC/logins.d" ] || tar -tzf "$b/config.tar.gz" "$(_rel "$DG_ETC")/logins.d" >/dev/null 2>&1; then empresa=1; fi
     if [ "$empresa" = 1 ] && [ ! -f "$b/dados.tar.gz" ]; then
         falha "o backup nao tem o pacote de dados do Web." "escolha um backup integral antes de restaurar."
     fi
