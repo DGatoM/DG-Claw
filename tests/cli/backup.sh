@@ -148,7 +148,8 @@ casa="$LIB/agentes/prova"
 mkdir -p "$RAIZ/srv/empresa-web/empresa" "$casa/runner" "$casa/home" "$casa/cofre"
 jq -n --arg cofre "$casa/cofre/cofre.env" --arg home "$casa/home" \
     '{versao:1, agentes:[{slug:"prova",tipo:"agente",agente_id:"prova",instancia:"teste",home_host:$home,cofre_arquivo:$cofre,runner:"http://127.0.0.1:4311"}]}' > "$ETC/agentes.json"
-printf 'DGCLAW_WEB_DATA=/srv/anterior\nexport DGCLAW_WEB_DATA = "/srv/empresa-web"\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
+ln -s empresa-web "$RAIZ/srv/web-ativo"
+printf 'DGCLAW_WEB_DATA=/srv/anterior\nexport DGCLAW_WEB_DATA = "/srv/web-ativo"\nLINHA_DA_PESSOA=preservada\n' >>"$ETC/web.env"
 printf '%s\n' '{"agentes":{},"chaves":{},"logins":{},"papeis":{},"skills":{},"pendentes":{}}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
@@ -158,6 +159,23 @@ jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalo
 cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 printf '%s\n' '{"versao":1,"contas":[]}' >"$RAIZ/srv/empresa-web/donos.json"
 printf 'RECURSO_TESTE=\n'  >"$casa/cofre/global.env"
+# Injeta uma única falha depois da extração. A segunda chamada é a recuperação real.
+mkdir "$TMP/interromper"
+export QA_NODE_REAL
+QA_NODE_REAL="$(command -v node)"
+cat >"$TMP/interromper/node" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$1" == */empresa-restaurar.js && ! -f "$STUB_ESTADO/reconstrucao-interrompida" ]]; then
+    touch "$STUB_ESTADO/reconstrucao-interrompida"
+    exit 1
+fi
+exec "$QA_NODE_REAL" "$@"
+STUB
+chmod +x "$TMP/interromper/node"
+PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-interrompida.txt" 2>&1
+nega "a falha pós-extração é informada" test "$?" = 0
+afirma "recuperação devolve o catálogo anterior" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+afirma "recuperação devolve o cadastro anterior" test -f "$RAIZ/srv/empresa-web/donos.json"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"
@@ -183,6 +201,18 @@ afirma "o registro atual fica intacto" cmp -s "$TMP/prova-nova.json" "$ETC/agent
 dgclaw restaurar "$com_casas" >"$TMP/empresa-instancia-com-casa.txt" 2>&1
 nega "o backup completo também recusa outra instância" test "$?" = 0
 afirma "a recusa do backup completo preserva o registro" cmp -s "$TMP/prova-nova.json" "$ETC/agentes.json"
+
+# O catálogo não pode conceder a um nome ausente nem a dois registros de mesmo nome.
+for caso in ausente duplicado; do
+    alterado="$TMP/registro-$caso"
+    mkdir -p "$alterado/etc/dgclaw"
+    cp "$ultimo/dados.tar.gz" "$alterado/dados.tar.gz"
+    if [ "$caso" = ausente ]; then filtro='.agentes=[]'; else filtro='.agentes+=.agentes'; fi
+    tar -xOzf "$ultimo/config.tar.gz" etc/dgclaw/agentes.json | jq "$filtro" >"$alterado/etc/dgclaw/agentes.json"
+    tar -C "$alterado" -czf "$alterado/config.tar.gz" etc
+    nega "concessão recusada com registro $caso" python3 -I "$REPO/scripts/empresa-conferir-casas.py" \
+        "$alterado" "$ETC" "$LIB/agentes" srv/empresa-web
+done
 
 jq '.skills.roteiro={versoes:[{codigo:"revisao",arquivos:["SKILL.md"]}]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/incompleto.json"
 cp "$TMP/incompleto.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"

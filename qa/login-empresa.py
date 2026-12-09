@@ -18,6 +18,21 @@ PERFIL = {"entrada": "https://sistema.invalid/entrar", "inicio": "https://sistem
 
 
 class Renovacao(unittest.IsolatedAsyncioTestCase):
+    async def test_troca_do_documento_durante_autorizacao(self):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
+            self.addAsyncCleanup(browser.close)
+            def servir(*_):
+                return 200, {"content-type": "text/html"}, b'<input id="usuario"><input id="senha"><button id="enviar"></button>'
+            async def autorizar():
+                await s.pagina.reload()
+            s = robo.Sessao(browser, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], autorizar, servir)
+            with self.assertRaises((robo.BrowserError, ValueError)):
+                await s.login()
+            self.assertEqual(await s.pagina.locator("#senha").input_value(), "")
+            self.assertFalse(s.envio_inconclusivo)
+            await s.contexto.close()
+
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"
         async with async_playwright() as pw:

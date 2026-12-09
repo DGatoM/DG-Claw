@@ -65,7 +65,7 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
       '--label', 'io.dgclaw.login=' + slug, '--network=none', '--volume', rede.arquivo + ':/run/dgclaw-login-https.sock:ro',
       ...(pai && pai !== '<no value>' ? ['--cgroup-parent', pai] : []),
       '--userns=auto:size=65536', '--http-proxy=false', '--cap-drop=all', '--cap-add=SYS_CHROOT',
-      '--security-opt=no-new-privileges', '--user', 'agente', '--env', 'HOME=/tmp', '--memory=768m',
+      '--security-opt=no-new-privileges', '--user', '1001:1001', '--env', 'HOME=/tmp', '--memory=768m',
       '--pids-limit=256', '--cpus=1', imagem], opcoes));
   } catch (e) { rede.fechar(); throw e; }
   const id = stdout.trim();
@@ -180,8 +180,10 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
         const msg = JSON.parse(linha);
         if (!conferir(s)) return;
         if (typeof msg.pedirLogin === 'string' && /^[a-f0-9]{32}$/.test(msg.pedirLogin)) {
-          s.enviando = recursos.tentativa(id, s.versao, s.dono, 'reservar');
-          processo.stdin.write(JSON.stringify({ permitirLogin: s.enviando, pedido: msg.pedirLogin }) + '\n');
+          const repetido = s.enviando && s.pedidoLogin === msg.pedirLogin;
+          const permitido = repetido || (!s.enviando && recursos.tentativa(id, s.versao, s.dono, 'reservar'));
+          if (permitido) { s.enviando = true; s.pedidoLogin = msg.pedirLogin; }
+          processo.stdin.write(JSON.stringify({ permitirLogin: permitido, pedido: msg.pedirLogin }) + '\n');
           return;
         }
         if (msg.estado === 'ativa' && s.enviando) {
@@ -245,15 +247,14 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     exigir(s.pedidos.size === 0, 'Há outra ação em andamento nesta Tela.', 409);
     const numero = ++s.numero;
     const resultado = await new Promise(resolve => {
-      const timer = setTimeout(() => {
-        if (s.enviando || s.estado === 'renovando') {
-          s.pedidos.get(numero)?.({ estado: s.estado });
-        } else parar(s);
-      }, 15000);
+      // Só a resposta do navegador ou o encerramento da sessão libera o pedido.
+      // O prazo limita a espera HTTP, inclusive quando o clique ainda pode ocorrer.
+      const timer = setTimeout(() => resolve({ incerto: true }), 45000);
       s.pedidos.set(numero, msg => { clearTimeout(timer); s.pedidos.delete(numero); resolve(msg); });
       s.processo.stdin.write(JSON.stringify({ numero, humano, acao, x: p.x, y: p.y, texto: p.texto, nome: p.nome }) + '\n');
     });
     exigir(sessoes.get(s.chave) === s && conferir(s), 'A sessão foi encerrada. Consulte o acesso novamente.', 409);
+    exigir(!resultado.incerto, 'O navegador ainda não confirmou a ação. Aguarde e confira a página antes de repetir.', 409);
     exigir(!resultado.erro, 'O controle solicitado não está disponível. Releia a página e tente novamente.', 409);
     const r = { estado: s.estado };
     if (!humano && s.estado === 'ativa' && typeof resultado.conteudo === 'string' && resultado.conteudo.length <= 24000) r.conteudo = resultado.conteudo;

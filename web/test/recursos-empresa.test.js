@@ -60,7 +60,8 @@ test('herança, precedência pessoal, nomes sem valores, retirada e novo agente 
   const vigente = fs.readFileSync(global);
   fs.writeFileSync(global, '');
   assert.throws(verificar);
-  fs.writeFileSync(global, vigente);
+  await recursos.executar({ acao: 'aplicar' });
+  assert.ok(fs.readFileSync(global).equals(vigente));
   verificar();
   const selo = fs.readFileSync(path.join(runner, 'empresa-esperada'));
   const semInventario = path.join(raiz, 'runner-vazio');

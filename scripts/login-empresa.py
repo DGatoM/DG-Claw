@@ -136,21 +136,37 @@ class Sessao:
                 self.estado_novo("indisponivel")
         self.contexto.on("response", expirou)
         await self.pagina.goto(self.perfil["entrada"], wait_until="domcontentloaded")
-        def pagina_de_login():
-            return (origem(self.pagina.url) == self.origem and
-                    urlsplit(self.pagina.url).path == urlsplit(self.perfil["entrada"]).path)
-        if not pagina_de_login():
-            raise ValueError("página de login")
-        if self.autorizar:
-            await self.autorizar()
-        if not pagina_de_login():
-            raise ValueError("página de login")
         self.cdp = await self.contexto.new_cdp_session(self.pagina)
         self.documento_do_login = await self.documento()
-        self.envio_inconclusivo = True
-        await self.pagina.locator(self.perfil["usuario"]).fill(self.usuario)
-        await self.pagina.locator(self.perfil["senha"]).fill(self.senha)
-        await self.pagina.locator(self.perfil["enviar"]).click()
+        documento = await self.pagina.evaluate_handle("document")
+        campos = []
+        try:
+            for chave in ("usuario", "senha", "enviar"):
+                campos.append(await self.pagina.locator(self.perfil[chave]).element_handle())
+            async def conferir_documento():
+                ok = await documento.evaluate("""(doc, [entrada, ...campos]) => {
+                    const destino = new URL(entrada);
+                    return doc === document && location.origin === destino.origin &&
+                        location.pathname === destino.pathname &&
+                        campos.every(el => el && el.isConnected && el.ownerDocument === doc);
+                }""", [self.perfil["entrada"], *campos])
+                if not ok or self.documento_do_login != await self.documento():
+                    raise ValueError("documento de login mudou")
+            await conferir_documento()
+            if self.autorizar:
+                await self.autorizar()
+            await conferir_documento()
+            self.envio_inconclusivo = True
+            usuario, senha, enviar = campos
+            await usuario.fill(self.usuario)
+            await conferir_documento()
+            await senha.fill(self.senha)
+            await conferir_documento()
+            await enviar.click()
+        finally:
+            for handle in [documento, *campos]:
+                if handle:
+                    await handle.dispose()
         await self.classificar()
 
     async def documento(self):

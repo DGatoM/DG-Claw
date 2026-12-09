@@ -239,13 +239,15 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
         const marca = path.join(casa, 'runner/integrado.json');
         if (!Object.hasOwn(e.agentes, a.slug) && !fs.existsSync(marca) && !fs.existsSync(path.join(casa, 'runner/empresa-esperada')) && !fs.existsSync(path.join(casa, 'cofre/global.env'))
           && !fs.existsSync(path.join(casa, 'runner/biblioteca'))) continue;
-        let instalada, esperada;
+        let instalada, esperada, integra = false;
         try {
           instalada = JSON.parse(fs.readFileSync(marca, 'utf8'));
           esperada = fs.readFileSync(path.join(casa, 'runner/empresa-esperada'), 'utf8');
+          const soma = crypto.createHash('sha256').update(fs.readFileSync(path.join(casa, 'cofre/global.env'))).digest('hex');
+          integra = fs.readFileSync(path.join(casa, 'cofre/global.integridade'), 'utf8') === esperada + ':' + soma;
         } catch { /* reconciliar */ }
         if (instalada?.instancia !== instanciaDe(a) || instalada.revisaoAplicada !== revisaoEfetiva(e, a)
-          || esperada !== instalada.revisaoAplicada || !fs.existsSync(path.join(casa, 'cofre/global.integridade'))) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
+          || esperada !== instalada.revisaoAplicada || !integra) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
       }
       alterar(e, p, lista);
       lista.forEach((a, i) => {

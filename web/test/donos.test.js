@@ -85,3 +85,16 @@ sys.exit(os.waitstatus_to_exitcode(status))
   await executar('python3', ['-c', programa, path.resolve(__dirname, '../bin/dono.py'), path.join(web.dados, 'admin.sock')], { timeout: 20000 });
   assert.ok((await local(web)).dados.donos.some(c => c.usuario === 'teste-cli@example.invalid'));
 });
+
+test('o segundo dono mantém a senha e a identidade após reiniciar o Web', async t => {
+  const agentes = [{ slug: 'admin', tipo: 'admin', agente_id: 'admin', runner: 'http://127.0.0.1:1' }];
+  const um = await subirWeb({ agentes });
+  const email = 'retorno@example.invalid', senha = crypto.randomUUID();
+  try { assert.equal((await local(um, { acao: 'adicionar', email, senha })).status, 200); }
+  finally { await um.fechar(); }
+  const dois = await subirWeb({ agentes, env: um.env, opcoesServidor: { dataDir: um.dados } });
+  t.after(() => dois.fechar());
+  const cli = cliente(dois.porta);
+  assert.equal((await cli.post('/login', { json: { usuario: email, senha } })).status, 200);
+  assert.equal((await cli.get('/api/v1/empresa')).status, 200);
+});

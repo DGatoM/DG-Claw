@@ -11,7 +11,7 @@ function exigir(ok, status, mensagem) {
 }
 
 // Único escritor: o Web. O CLI usa o socket privado do serviço.
-function criarDonos(dataDir, principal) {
+function criarDonos(dataDir, principal, analisarHash) {
   const arquivo = path.join(dataDir, 'donos.json');
   let estado;
   try {
@@ -22,7 +22,7 @@ function criarDonos(dataDir, principal) {
     for (const c of estado.contas) {
       if (typeof c.id !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(c.id)
           || typeof c.email !== 'string' || c.email !== normalizaEmail(c.email)
-          || typeof c.hash !== 'string' || !/^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/.test(c.hash)
+          || typeof c.hash !== 'string' || analisarHash(c.hash).erro
           || ids.has(c.id) || emails.has(c.email)) throw new Error();
       ids.add(c.id); emails.add(c.email);
     }

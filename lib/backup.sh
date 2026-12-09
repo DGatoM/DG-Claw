@@ -55,13 +55,18 @@ _empresa_dados_configurados() {
 # Mesmo diretório de dados em que o Web lê o catálogo. O caminho absoluto do
 # arquivo de ambiente é relativo à raiz de instalação durante os testes.
 _empresa_dados() {
-    local dir="$1"
+    local dir="$1" resolvido
     dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir%\'}"; dir="${dir#\'}"
     dir="${dir:-/var/lib/dgclaw/web}"
     [[ "$dir" == /* && "$dir" != *$'\n'* && "$dir" != */../* && "$dir" != */.. ]] || return 1
     if [ -n "$R" ] && [[ "$dir" != "$R/"* ]]; then dir="$R$dir"; fi
-    [ -n "${dir%/}" ] && [ "$(realpath -m -- "$dir")" = "${dir%/}" ] || return 1
-    printf '%s' "${dir%/}"
+    resolvido="$(realpath -m -- "$dir")" || return 1
+    [[ "$resolvido" == "$R/"* && "$resolvido" != "$R/" && "$resolvido" != "$R" ]] || return 1
+    if [ "$resolvido" != "${dir%/}" ]; then
+        # Confere cada componente, inclusive o destino de links encadeados, antes de usá-lo como root.
+        python3 -I "$APP_DIR/scripts/empresa-caminho-confiavel.py" "${R:-/}" "$dir" "$resolvido" || return 1
+    fi
+    printf '%s' "$resolvido"
 }
 
 # _rel <caminho absoluto>: o caminho sem o prefixo da raiz falsa e sem a barra inicial.
@@ -356,6 +361,69 @@ _restaurar_extrair_tudo() {
     _restaurar_desligar_youtube
 }
 
+# Mantém o Web parado até que configuração, autoridade e projeções formem um conjunto.
+_restaurar_empresa() (
+    set -e
+    local b="$1" antes="$2" atual="$3" destino="$4" ligado=0 extraindo=0 dir parte i
+    local -a dirs=("$atual") alvos=() copias=()
+    [ "$destino" = "$atual" ] || dirs+=("$destino")
+    if systemctl is-active --quiet dgclaw-web.service; then
+        executar systemctl stop dgclaw-web.service
+        ligado=1
+    fi
+    # A função é chamada pela trap EXIT abaixo.
+    # shellcheck disable=SC2317
+    recuperar_empresa() {
+        local codigo="$?" i
+        trap - EXIT
+        [ "$codigo" -ne 0 ] || return 0
+        # Uma extração parcial pode ter criado um cadastro que não existia antes.
+        # Retirá-lo antes de repor o backup evita combinar dois conjuntos de donos.
+        for ((i=0; i<${#alvos[@]}; i++)); do
+            if [ -e "${alvos[i]}" ] || [ -L "${alvos[i]}" ]; then
+                if [ "$extraindo" = 1 ] || [ -e "${copias[i]}" ]; then
+                    mv -- "${alvos[i]}" "$antes/empresa-tentativa-$i" || exit 1
+                fi
+            fi
+        done
+        if [ "$extraindo" = 1 ]; then
+            _restaurar_extrair_tudo "$antes" "$antes"
+        fi
+        for ((i=0; i<${#alvos[@]}; i++)); do
+            if [ -e "${copias[i]}" ]; then
+                if [ -e "${alvos[i]}" ]; then mv -- "${alvos[i]}" "$antes/empresa-reextraida-$i" || exit 1; fi
+                mv -- "${copias[i]}" "${alvos[i]}" || exit 1
+            fi
+        done
+        if [ "$extraindo" = 1 ]; then
+            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" || exit 1
+        fi
+        if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service || exit 1; fi
+        for slug in $ligados; do agente_acao iniciar "$slug" || exit 1; done
+        aviso "a restauracao falhou; o estado empresarial anterior foi recuperado. Confira o backup em $antes."
+        exit "$codigo"
+    }
+    trap recuperar_empresa EXIT
+    for dir in "${dirs[@]}"; do
+        for parte in empresa empresa.chave donos.json; do
+            i="${#alvos[@]}"
+            alvos+=("$dir/$parte")
+            copias+=("$antes/empresa-antes-da-extracao-$i")
+            [ ! -e "${copias[i]}" ] || exit 1
+            if [ -e "${alvos[i]}" ]; then mv -- "${alvos[i]}" "${copias[i]}"; fi
+        done
+    done
+    extraindo=1
+    _restaurar_extrair_tudo "$b" "$antes"
+    local configurado
+    configurado="$(_empresa_dados_configurados)"
+    [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
+    node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$destino" ||
+        falha "os recursos da empresa nao puderam ser reconstruidos." "confira o catalogo e as casas antes de religar."
+    if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
+    trap - EXIT
+)
+
 restaurar_main() {
     local pasta="" mesmo_assim=0 a b versao_backup versao_atual novos antes slug ligados="" resumo_arq log_arq
     while [ $# -gt 0 ]; do
@@ -410,7 +478,7 @@ restaurar_main() {
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
     atualizar_backup "$antes" antes-de-restaurar 0
 
-    local empresa=0 web_ligado=0 dados_atuais dados_destino dir candidato
+    local empresa=0 dados_atuais dados_destino dir
     dados_atuais="$(_empresa_dados_configurados)" || falha "nao consegui identificar a pasta de dados do Web." "confira o servico antes de restaurar."
     dados_atuais="$(_empresa_dados "$dados_atuais")" || falha "pasta ativa do Web invalida." "confira os caminhos e links antes de restaurar."
     local configurado manifesto parte
@@ -420,7 +488,7 @@ restaurar_main() {
     dados_destino="$configurado"
     if [ -n "$manifesto" ]; then
         dados_destino="$(_empresa_dados "$manifesto")" || falha "pasta invalida no manifesto." "confira o backup."
-        [ "$dados_destino" = "$configurado" ] || [ "$dados_destino" = "$dados_atuais" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
+        [ "$dados_destino" = "$configurado" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
     fi
     for dir in "$dados_atuais" "$dados_destino"; do
         for parte in empresa empresa.chave donos.json; do
@@ -445,26 +513,9 @@ restaurar_main() {
 
     passo "Restaurando configuracao, Admin e dados do backup"
     if [ "$empresa" = 1 ]; then
-        if systemctl is-active --quiet dgclaw-web.service; then
-            web_ligado=1
-            executar systemctl stop dgclaw-web.service
-        fi
-        local indice=0
-        for dir in "$dados_atuais" "$dados_destino"; do
-            for parte in empresa empresa.chave donos.json; do
-                [ -e "$dir/$parte" ] || continue
-                indice=$((indice + 1))
-                candidato="$antes/$parte-antes-da-extracao-$indice"
-                [ ! -e "$candidato" ] || falha "a copia protegida anterior ja existe." "confira o backup antes de repetir."
-                mv -- "$dir/$parte" "$candidato"
-            done
-        done
-    fi
-    _restaurar_extrair_tudo "$b" "$antes"
-    if [ "$empresa" = 1 ]; then
-        node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_destino" \
-            || falha "os recursos da empresa nao puderam ser reconstruidos." "o backup anterior esta em $antes; confira o catalogo e as casas antes de religar."
-        if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
+        _restaurar_empresa "$b" "$antes" "$dados_atuais" "$dados_destino"
+    else
+        _restaurar_extrair_tudo "$b" "$antes"
     fi
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then

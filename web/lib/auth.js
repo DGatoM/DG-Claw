@@ -92,7 +92,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
   const relogio = agora || (() => Date.now());
   const usuario = String(config.env.DGCLAW_PANEL_USER || '').trim();
-  const donos = criarDonos(config.dataDir, usuario);
+  const donos = criarDonos(config.dataDir, usuario, parseHash);
   const marcaDono = conta => sha256hex(conta.id + '\n' + conta.hash);
   const hashInicial = String(config.env.DGCLAW_PANEL_PASSWORD_HASH || '').trim();
   // "sem senha ainda": o usuário existe e o hash está vazio (instalação sem senha, esperando o primeiro acesso).

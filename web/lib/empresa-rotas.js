@@ -15,7 +15,7 @@ async function ativar(a, reiniciar) {
   const opcoes = { timeout: 60000, maxBuffer: 65536 };
   // A materialização já detém a trava usada pela CLI para recriação e reparo.
   if (reiniciar) await rodar('podman', ['exec', container, 'systemctl', 'restart', 'dgclaw-runner.service'], opcoes);
-  await rodar('podman', ['exec', '--user', 'agente', '--env', 'HOME=/home/agente', container,
+  await rodar('podman', ['exec', '--user', '1001:1001', '--env', 'HOME=/home/agente', container,
     '/usr/bin/python3', '-I', '/opt/dgclaw/app/scripts/biblioteca-links.py'], opcoes);
 }
 

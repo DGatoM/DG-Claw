@@ -47,12 +47,15 @@ function criarBibliotecaSkills(raiz) {
     const dir = pasta(id, revisao);
     exigir(Array.isArray(revisao.arquivos) && revisao.arquivos.length <= 128 && revisao.arquivos.includes('SKILL.md'),
       'O catálogo aponta para uma versão incompleta.', 409);
+    let bytes = 0;
     return revisao.arquivos.map(nome => {
       exigir(caminhoValido(nome), 'O catálogo contém um caminho inválido.', 409);
       const arquivo = path.join(dir, nome);
       const st = fs.lstatSync(arquivo);
       exigir(fs.realpathSync(arquivo) === arquivo && st.isFile() && st.uid === process.getuid() && st.size <= 1024 * 1024,
         'Confira os arquivos da versão antes de publicar.', 409);
+      bytes += st.size;
+      exigir(bytes <= 1024 * 1024, 'O pacote restaurado excede 1 MiB.', 409);
       return [nome, arquivo];
     });
   }

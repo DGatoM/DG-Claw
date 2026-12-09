@@ -26,13 +26,17 @@ def catalogos(arquivo, dados):
         estado = json.loads(bruto)
         for ident, skill in estado["skills"].items():
             for versao in skill["versoes"]:
+                total = 0
+                if len(versao["arquivos"]) > 128:
+                    raise ValueError("quantidade de arquivos")
                 for parcial in versao["arquivos"]:
                     caminho = f'{dados}/empresa/versoes/{ident}/{versao["codigo"]}/{parcial}'
                     membro = arquivo.getmember(caminho)
                     # O tar pode encontrar o mesmo inode primeiro na projeção do agente.
                     if membro.islnk():
                         membro = arquivo.getmember(membro.linkname)
-                    if not membro.isfile() or membro.size > 1024 * 1024:
+                    total += membro.size
+                    if not membro.isfile() or total > 1024 * 1024:
                         raise ValueError("versão incompleta")
         estados.append(estado)
     return estados
@@ -53,6 +57,9 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
         registro = (ler_tar(arquivo, "etc/dgclaw/registro.tsv") or b"").decode()
     uids = {partes[0]: int(partes[1]) + 1001 for linha in registro.splitlines() if (partes := linha.split("\t")) and len(partes) >= 2}
     atuais = {a["slug"]: a for a in json.loads((etc / "agentes.json").read_text())["agentes"]}
+    slugs = [a["slug"] for a in remoto["agentes"]]
+    if len(set(slugs)) != len(slugs) or not identidades.keys() <= set(slugs):
+        raise ValueError("concessão sem registro único no backup")
     for a in remoto["agentes"]:
         slug = a["slug"]
         if slug not in identidades:

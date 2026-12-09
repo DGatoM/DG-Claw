@@ -60,9 +60,18 @@ async function abrirRede(perfil, enviar = https.request, resolver = enderecosPub
       const enderecos = await resolver(u.hostname);
       if (res.destroyed) return;
       const headers = { 'accept-encoding': 'identity' };
-      for (const k of ['accept','accept-language','user-agent','content-type','origin','referer','cookie','authorization','x-csrf-token','x-xsrf-token','x-requested-with']) {
+      for (const k of ['accept','accept-language','user-agent','content-type','origin','referer','cookie','authorization','x-csrf-token','x-csrftoken','if-none-match','x-xsrf-token','x-requested-with']) {
         if (req.headers[k]) headers[k] = req.headers[k];
       }
+      const partes = [];
+      let bytes = 0;
+      for await (const bloco of req) {
+        bytes += bloco.length;
+        if (bytes > 2 * 1024 * 1024) return negar();
+        partes.push(bloco);
+      }
+      if (res.destroyed) return;
+      if (bytes || !['GET', 'HEAD'].includes(req.method)) headers['content-length'] = String(bytes);
       const lookup = (_nome, op, cb) => op.all ? cb(null, enderecos) : cb(null, enderecos[0].address, enderecos[0].family);
       externo = enviar(u, { method: req.method, headers, lookup, agent: false, servername: u.hostname,
         rejectUnauthorized: true, timeout: 15000 }, recebido => {
@@ -74,12 +83,7 @@ async function abrirRede(perfil, enviar = https.request, resolver = enderecosPub
       });
       externo.on('error', negar);
       externo.on('timeout', encerrar);
-      let bytes = 0;
-      req.on('data', bloco => {
-        bytes += bloco.length;
-        if (bytes > 2 * 1024 * 1024) { encerrar(); negar(); }
-      });
-      req.pipe(externo);
+      externo.end(Buffer.concat(partes, bytes));
     } catch { encerrar(); negar(); }
   });
   servidor.maxConnections = 48;
