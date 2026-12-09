@@ -4,7 +4,6 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
-const readline = require('node:readline');
 const { abrirRede } = require('./login-rede');
 const { validarId, exigir } = require('./biblioteca-skills');
 
@@ -175,8 +174,7 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
       } catch { parar(s); }
     }, 2000);
     s.vigia.unref();
-    const linhas = readline.createInterface({ input: processo.stdout });
-    linhas.on('line', linha => {
+    function mensagem(linha) {
       try {
         const msg = JSON.parse(linha);
         if (!conferir(s)) return;
@@ -201,6 +199,23 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
         const concluir = s.pedidos.get(msg.resposta);
         if (concluir) concluir(msg);
       } catch { parar(s); }
+    }
+    // O socket é controlado por um container. A verificação vem antes da
+    // decodificação UTF-8 e do JSON, inclusive quando não chegou a quebra de linha.
+    let partes = [], tamanho = 0;
+    processo.stdout.on('data', bloco => {
+      const bytes = Buffer.isBuffer(bloco) ? bloco : Buffer.from(bloco);
+      let pos = 0;
+      while (pos < bytes.length && sessoes.get(chave) === s) {
+        const fim = bytes.indexOf(10, pos);
+        const parte = bytes.subarray(pos, fim < 0 ? bytes.length : fim);
+        tamanho += parte.length;
+        if (tamanho > 1024 * 1024) { processo.stdout.destroy(); parar(s); return; }
+        partes.push(parte);
+        if (fim < 0) break;
+        mensagem(Buffer.concat(partes, tamanho).toString('utf8'));
+        partes = []; tamanho = 0; pos = fim + 1;
+      }
     });
     processo.once('exit', () => parar(s));
     processo.once('error', () => parar(s));
@@ -236,8 +251,8 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
     exigir(sessoes.get(s.chave) === s && conferir(s), 'A sessão foi encerrada. Consulte o acesso novamente.', 409);
     exigir(!resultado.erro, 'O controle solicitado não está disponível. Releia a página e tente novamente.', 409);
     const r = { estado: s.estado };
-    if (!humano && s.estado === 'ativa' && typeof resultado.conteudo === 'string') r.conteudo = resultado.conteudo;
-    if (humano && s.estado === 'desafio' && typeof resultado.imagem === 'string') r.imagem = resultado.imagem;
+    if (!humano && s.estado === 'ativa' && typeof resultado.conteudo === 'string' && resultado.conteudo.length <= 24000) r.conteudo = resultado.conteudo;
+    if (humano && s.estado === 'desafio' && typeof resultado.imagem === 'string' && resultado.imagem.length <= 960000) r.imagem = resultado.imagem;
     return r;
   }
   function desafios() {

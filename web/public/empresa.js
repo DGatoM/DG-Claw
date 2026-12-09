@@ -179,8 +179,8 @@
   }
   el('imagemDesafio').onclick = e => {
     const rect = e.target.getBoundingClientRect();
-    operarTela('clicar', { x: Math.floor((e.clientX - rect.left) * 960 / rect.width),
-      y: Math.floor((e.clientY - rect.top) * 700 / rect.height) });
+    operarTela('clicar', { x: Math.floor((e.clientX - rect.left) * e.target.naturalWidth / rect.width),
+      y: Math.floor((e.clientY - rect.top) * e.target.naturalHeight / rect.height) });
   };
   el('codigoDesafio').onsubmit = e => {
     e.preventDefault();

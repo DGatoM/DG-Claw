@@ -181,15 +181,38 @@ class Sessao:
                 return {"estado": "renovando"}
             acao = p.get("acao")
             if desafio:
+                quadro = pagina.locator(self.perfil["desafio"]).first
+                caixa = await quadro.bounding_box()
+                if not caixa or caixa["width"] > 960 or caixa["height"] > 700:
+                    return {"erro": "Confira a região do desafio no perfil."}
                 if acao == "clicar":
-                    await pagina.mouse.click(p["x"], p["y"])
-                elif acao == "digitar":
-                    await pagina.keyboard.insert_text(p["texto"])
-                elif acao == "enter":
-                    await pagina.keyboard.press("Enter")
+                    if not (0 <= p["x"] < caixa["width"] and 0 <= p["y"] < caixa["height"]):
+                        return {"erro": "Toque dentro da região do desafio."}
+                    await quadro.click(position={"x": p["x"], "y": p["y"]})
+                elif acao in ("digitar", "enter"):
+                    if not await quadro.evaluate("(el) => el.contains(document.activeElement)"):
+                        return {"erro": "Selecione primeiro o campo do desafio."}
+                    if acao == "digitar":
+                        await pagina.keyboard.insert_text(p["texto"])
+                    else:
+                        await pagina.keyboard.press("Enter")
                 elif acao == "ver":
-                    foto = await pagina.screenshot(type="jpeg", quality=60,
-                        mask=[pagina.locator('input[type="password"]')])
+                    # O provedor pode alternar o tipo do campo que recebeu a senha.
+                    # Recuse se a região do desafio o contém ou se sobrepõe a ele.
+                    campos = await pagina.locator("input").all()
+                    if len(campos) > 128:
+                        return {"erro": "A página mudou. Revise a região do desafio."}
+                    for campo in campos:
+                        if await campo.input_value() != self.senha:
+                            continue
+                        r = await campo.bounding_box()
+                        if (r and caixa["x"] < r["x"] + r["width"] and r["x"] < caixa["x"] + caixa["width"]
+                                and caixa["y"] < r["y"] + r["height"] and r["y"] < caixa["y"] + caixa["height"]):
+                            return {"erro": "Separe o desafio do campo de senha no perfil."}
+                    if self.senha in (await quadro.inner_text()):
+                        return {"erro": "Conteúdo protegido."}
+                    foto = await quadro.screenshot(type="jpeg", quality=60,
+                        mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])
                     return {"estado": "desafio", "imagem": base64.b64encode(foto).decode("ascii")}
             else:
                 if acao == "ler":

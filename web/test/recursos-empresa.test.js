@@ -184,7 +184,7 @@ test('login protegido, desafio humano, revogação e recusa sem retentar', async
   assert.deepEqual(await logins.operar('dois', { id, acao: 'fechar' }, false), { estado: 'fechada' });
 });
 
-test('uma alteração interrompida guarda a pendência e reconcilia com a concessão anterior', async t => {
+test('uma alteração interrompida guarda a pendência e reconcilia com a concessão solicitada', async t => {
   const { recursos, conceder, pacote } = bancada(t);
   await recursos.executar({ acao: 'papel', id: 'equipe', ...pacote });
   await conceder({ papeis: ['equipe'] }, 'um');
@@ -195,7 +195,7 @@ test('uma alteração interrompida guarda a pendência e reconcilia com a conces
   });
   assert.ok(recursos.painel().agentes.every(a => a.pendente));
   await recursos.reconciliar();
-  assert.ok(recursos.painel().agentes.every(a => !a.pendente && a.efetivo.pessoais.length === 0));
+  assert.ok(recursos.painel().agentes.every(a => !a.pendente && a.efetivo.pessoais.includes('CONTA_LOCAL')));
 });
 
 test('o servidor exige sessão do dono, origem própria e bloqueia a administração pela caixa', async t => {

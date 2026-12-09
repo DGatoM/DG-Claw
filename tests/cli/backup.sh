@@ -154,7 +154,8 @@ dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
-printf '%s\n' '{"obsoleto":true}' >"$RAIZ/srv/empresa-web/empresa/catalogo.json"
+jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
+cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 printf 'RECURSO_TESTE=\n' >"$casa/cofre/global.env"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
@@ -168,11 +169,23 @@ jq '.agentes.prova={instancia:"i:teste",skills:["roteiro"]}' "$RAIZ/srv/empresa-
 cp "$TMP/catalogo.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 dgclaw backup --sem-casas >"$TMP/empresa-sem-casa.txt" 2>&1
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+dgclaw backup >"$TMP/empresa-com-casa.txt" 2>&1
+com_casas="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 jq '.agentes[0].instancia="outra"' "$ETC/agentes.json" > "$TMP/prova-nova.json"
 cp "$TMP/prova-nova.json" "$ETC/agentes.json"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-instancia.txt" 2>&1
 nega "recusa restauração sobre outra instância com o mesmo nome" test "$?" = 0
 afirma "explica que a casa preservada é diferente" grep -q 'casa diferente' "$TMP/empresa-instancia.txt"
 afirma "o registro atual fica intacto" cmp -s "$TMP/prova-nova.json" "$ETC/agentes.json"
+
+dgclaw restaurar "$com_casas" >"$TMP/empresa-instancia-com-casa.txt" 2>&1
+nega "o backup completo também recusa outra instância" test "$?" = 0
+afirma "a recusa do backup completo preserva o registro" cmp -s "$TMP/prova-nova.json" "$ETC/agentes.json"
+
+jq '.skills.roteiro={versoes:[{codigo:"revisao",arquivos:["SKILL.md"]}]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/incompleto.json"
+cp "$TMP/incompleto.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+dgclaw backup >"$TMP/empresa-incompleta.txt" 2>&1
+nega "recusa um backup que perdeu o arquivo da versao" test "$?" = 0
+afirma "explica a versao de skill incompleta" grep -q 'versao de skill incompleta' "$TMP/empresa-incompleta.txt"
 
 fim

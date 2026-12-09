@@ -17,20 +17,21 @@ const unico = lista => [...new Set(lista)].sort();
 function criarRecursosEmpresa({ config, registro, ativar }) {
   const raiz = path.join(config.dataDir, 'empresa');
   const arquivo = path.join(raiz, 'catalogo.json');
+  const transacao = path.join(raiz, 'alteracao.json');
   const biblioteca = criarBibliotecaSkills(raiz);
   const cifra = criarCifra({ slug: 'empresa', DIR: raiz, SEGREDOS: path.join(raiz, 'segredos'),
     CHAVE_MESTRA: path.join(config.dataDir, 'empresa.chave') });
   let ocupado = false;
 
   function ler() {
-    try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch (e) {
+    try { return JSON.parse(fs.readFileSync(fs.existsSync(transacao) ? transacao : arquivo, 'utf8')); } catch (e) {
       if (e.code !== 'ENOENT') throw e;
       return { chaves: {}, skills: {}, logins: {}, papeis: {}, agentes: {}, pendentes: {} };
     }
   }
-  function salvar(estado) {
+  function salvar(estado, destino = fs.existsSync(transacao) ? transacao : arquivo) {
     fs.mkdirSync(raiz, { recursive: true, mode: 0o700 });
-    gravaArquivoSeguro(arquivo, JSON.stringify(estado), { raiz: config.dataDir, modo: 0o600 });
+    gravaArquivoSeguro(destino, JSON.stringify(estado), { raiz: config.dataDir, modo: 0o600 });
   }
   function agentes() {
     const r = registro.estado();
@@ -242,18 +243,17 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
         if (instalada?.instancia !== instanciaDe(a) || instalada.revisaoAplicada !== revisaoEfetiva(e, a)
           || esperada !== instalada.revisaoAplicada) e.pendentes[a.slug] = { instancia: instanciaDe(a), reiniciar: true };
       }
-      const anterior = structuredClone(e);
       alterar(e, p, lista);
       lista.forEach((a, i) => {
         if (antes[i] !== assinatura(e, a)) e.pendentes[a.slug] = { instancia: instanciaDe(a),
           reiniciar: ambientes[i] !== ambiente(e, a) || !!e.pendentes[a.slug]?.reiniciar };
       });
       if (Object.keys(e.pendentes).length) {
-        anterior.pendentes = { ...e.pendentes };
-        salvar(anterior);
+        // A intenção sobrevive à queda ou à trava ocupada. Uma revogação
+        // passa a valer para o intermediário antes da distribuição física.
+        salvar(e, transacao);
       }
-      // Antes do novo catálogo, a unidade já deve recusar a partida com a
-      // distribuição anterior, inclusive numa queda durante a aplicação.
+      // Sele a revisão de cada casa antes de publicar o ambiente e a biblioteca.
       for (const a of lista) {
         if (e.pendentes[a.slug]?.instancia !== instanciaDe(a)) continue;
         const fd = travarAgente(a.slug);
@@ -262,7 +262,8 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
           exigirRevisao(e, a);
         } finally { fs.closeSync(fd); }
       }
-      salvar(e);
+      salvar(e, arquivo);
+      if (fs.existsSync(transacao)) fs.unlinkSync(transacao);
       const falhas = [];
       for (const a of lista) {
         const alvo = e.pendentes[a.slug];
@@ -290,6 +291,7 @@ function criarRecursosEmpresa({ config, registro, ativar }) {
     if (!a || a.tipo === 'admin' || !instanciaDe(a)) return null;
     const e = ler();
     if (!Object.hasOwn(e.logins, id) || !efetivo(e, a).logins.includes(id)) return null;
+    if (e.pendentes[a.slug]?.instancia === instanciaDe(a)) return null;
     const item = e.logins[id];
     return { instancia: instanciaDe(a), versao: item.versao, tentativa: item.tentativa, origem: item.origem || null, invalida: item.invalida, revisar: !!item.revisar,
       abrirCredencial: () => JSON.parse(decifrar(id, item)) };

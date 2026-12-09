@@ -27,7 +27,7 @@ Claude descobre os links em `~/.claude/skills` e Codex em `~/.agents/skills`. Um
 
 ## Login de navegador
 
-O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Se o formulário publicar em outro caminho, indique o endereço HTTPS do POST em `autenticar`. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
+O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Se o formulário publicar em outro caminho, indique o endereço HTTPS do POST em `autenticar`. Em `desafio`, indique a região visível dos controles de verificação, separada do campo de senha. A Tela recorta essa região e interpreta os toques dentro dela. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
 
 ```json
 {

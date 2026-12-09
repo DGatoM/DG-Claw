@@ -146,6 +146,10 @@ atualizar_backup() {
     fi
 
     if [ -n "$dados_empresa" ]; then
+        if [ -d "$dados_empresa/empresa" ]; then
+            python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$dest" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_empresa")" --arquivo ||
+                falha "o catalogo do backup tem uma versao de skill incompleta." "confira a biblioteca e repita a copia antes de continuar."
+        fi
         for parte in empresa/catalogo.json empresa.chave; do
             if [ -e "$dados_empresa/$parte" ]; then
                 tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
@@ -415,10 +419,10 @@ restaurar_main() {
     dados_destino="$(_empresa_dados "$dados_destino")"
     if [ -f "$b/dados.tar.gz" ] && { [ -d "$dados_atuais/empresa" ] || [ -d "$dados_destino/empresa" ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/empresa/" 'index($0,pasta)==1 {achou=1} END {exit !achou}'; }; then
         empresa=1
-        if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
-            python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_destino")" ||
-                falha "o backup concede recursos a uma casa diferente da que seria preservada." "use um backup com as casas originais ou restaure em ambiente isolado. Os arquivos atuais estao preservados."
-        fi
+        local modo_casas=--sem-casas
+        if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
+        python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_destino")" "$modo_casas" ||
+            falha "o backup concede recursos a uma casa diferente da que seria usada." "restaure em ambiente isolado e confira os agentes antes de liberar as concessoes."
     fi
 
     passo "Parando os agentes que estao ligados"

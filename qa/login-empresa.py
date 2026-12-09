@@ -93,9 +93,13 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 await s.pagina.goto(PERFIL["entrada"])
                 await esperar("desafio")
                 self.assertEqual(await s.agir({"acao": "ler"}), {"estado": "desafio"})
+                await s.pagina.locator("#senha").evaluate("(el) => { el.type = 'text'; }")
+                original = s.perfil["desafio"]
+                s.perfil["desafio"] = "body"
+                self.assertNotIn("imagem", await s.agir({"acao": "ver", "humano": True}))
+                s.perfil["desafio"] = original
                 self.assertIn("imagem", await s.agir({"acao": "ver", "humano": True}))
-                caixa = await s.pagina.locator("#desafio").bounding_box()
-                await s.agir({"acao": "clicar", "humano": True, "x": caixa["x"] + 2, "y": caixa["y"] + 2})
+                await s.agir({"acao": "clicar", "humano": True, "x": 2, "y": 2})
                 await esperar("ativa")
                 await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")
                 self.assertEqual((await s.agir({"acao": "ler"}))["estado"], "ativa")

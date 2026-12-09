@@ -50,7 +50,7 @@ EnvironmentFile=-/run/dgclaw/cofre/cofre.env
 # como root (o "+") copia só os NOMES para um arquivo legível. O "-" deixa o agente subir
 # se o passo falhar; o motivo fica no journal da unidade.
 Environment=DGCLAW_COFRE_ARQUIVO=/run/dgclaw-cofre-nomes
-ExecStartPre=+/usr/bin/python3 -I /opt/dgclaw/app/scripts/empresa-partida.py
+ExecStartPre=+/usr/bin/setpriv --regid=agente --clear-groups /usr/bin/python3 -I /opt/dgclaw/app/scripts/empresa-partida.py
 ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-nomes /run/dgclaw/cofre/global.env
 ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-pessoais
 ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py

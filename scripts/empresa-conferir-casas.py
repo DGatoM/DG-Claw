@@ -1,6 +1,7 @@
 """Confere concessões do backup contra as casas preservadas por --sem-casas."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 
@@ -16,12 +17,33 @@ def ler_tar(arquivo, nome, limite=16 * 1024 * 1024):
         return leitor.read()
 
 
-def conferir(backup, etc, casas, dados):
+def catalogos(arquivo, dados):
+    estados = []
+    for nome in ("catalogo.json", "alteracao.json"):
+        bruto = ler_tar(arquivo, dados + "/empresa/" + nome)
+        if bruto is None:
+            continue
+        estado = json.loads(bruto)
+        for ident, skill in estado["skills"].items():
+            for versao in skill["versoes"]:
+                for parcial in versao["arquivos"]:
+                    caminho = f'{dados}/empresa/versoes/{ident}/{versao["codigo"]}/{parcial}'
+                    membro = arquivo.getmember(caminho)
+                    # O tar pode encontrar o mesmo inode primeiro na projeção do agente.
+                    if membro.islnk():
+                        membro = arquivo.getmember(membro.linkname)
+                    if not membro.isfile() or membro.size > 1024 * 1024:
+                        raise ValueError("versão incompleta")
+        estados.append(estado)
+    return estados
+
+
+def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=False):
     with tarfile.open(backup / "dados.tar.gz", "r:gz") as arquivo:
-        bruto = ler_tar(arquivo, dados + "/empresa/catalogo.json")
-    if bruto is None:
+        estados = catalogos(arquivo, dados)
+    if not estados or somente_arquivo:
         return
-    concedidos = json.loads(bruto)["agentes"]
+    concedidos = estados[-1]["agentes"]
     with tarfile.open(backup / "config.tar.gz", "r:gz") as arquivo:
         remoto = json.loads(ler_tar(arquivo, "etc/dgclaw/agentes.json"))
         registro = (ler_tar(arquivo, "etc/dgclaw/registro.tsv") or b"").decode()
@@ -31,12 +53,27 @@ def conferir(backup, etc, casas, dados):
         slug = a["slug"]
         if slug not in concedidos or not any(concedidos[slug].get(k) for k in ("chaves", "skills", "logins", "papeis")):
             continue
-        if slug not in atuais or "/" in slug or slug in (".", ".."):
+        if not isinstance(slug, str) or "/" in slug or slug in (".", ".."):
+            raise ValueError("registro inválido")
+        container = "dgclaw-" + slug
+        existe = subprocess.run(["podman", "container", "exists", container],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
+        if existe not in (0, 1):
+            raise ValueError("não foi possível conferir o container")
+        if slug not in atuais and inclui_casas and existe == 1 and not (casas / slug).exists():
+            continue
+        if slug not in atuais:
             raise ValueError("instância ausente")
         casa = casas / slug / "home"
         st = casa.lstat()
         if casa.is_symlink() or not casa.is_dir() or (st.st_uid, st.st_gid) != (uids.get(slug), uids.get(slug)):
             raise ValueError("mapeamento diferente")
+        if existe == 0:
+            bruto = subprocess.check_output(["podman", "inspect", "-f", "{{json .Mounts}}", container],
+                                            stderr=subprocess.DEVNULL, timeout=15)
+            montagens = {m["Destination"]: m["Source"] for m in json.loads(bruto)}
+            if montagens.get("/home/agente") != str(casa):
+                raise ValueError("container usa outra casa")
         esperado = "i:" + a["instancia"] if a.get("instancia") else f"casa:{st.st_uid}:{st.st_ino}"
         if atuais[slug].get("instancia") != a.get("instancia") or esperado != concedidos[slug]["instancia"]:
             raise ValueError("casa diferente")
@@ -44,6 +81,6 @@ def conferir(backup, etc, casas, dados):
 
 if __name__ == "__main__":
     try:
-        conferir(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
-    except (OSError, tarfile.TarError, ValueError, KeyError, TypeError):
+        conferir(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], "--arquivo" in sys.argv[5:], "--com-casas" in sys.argv[5:])
+    except (OSError, subprocess.SubprocessError, tarfile.TarError, ValueError, KeyError, TypeError):
         sys.exit(1)
