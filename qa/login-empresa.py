@@ -61,12 +61,27 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, Mock
         rota = AsyncMock()
         rota.request = Mock(url="https://sistema.invalid/entrar?campo=teste", method="GET")
-        rota.request.is_navigation_request.return_value = True
+        rota.request.is_navigation_request.return_value = False
         s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=Mock())
         s.envio_inconclusivo = True
         await s.filtrar(rota)
         rota.abort.assert_awaited_once()
         s.requisitar.assert_not_called()
+
+    async def test_redirecionamento_de_post_permanece_no_intermediario(self):
+        from unittest.mock import AsyncMock, Mock
+        for status in (307, 308):
+            provedor = Mock(return_value=(status, {"location": "https://outro.invalid/"}, b""))
+            s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=provedor)
+            s.autenticando = True
+            rota = AsyncMock()
+            rota.request = Mock(url=PERFIL["entrada"], method="POST", resource_type="document",
+                                post_data_buffer=b"", all_headers=AsyncMock(return_value={}))
+            rota.request.frame.parent_frame = None
+            await s.filtrar(rota)
+            rota.abort.assert_awaited_once()
+            rota.fulfill.assert_not_called()
+            provedor.assert_called_once_with(PERFIL["entrada"], "POST", {}, b"")
 
     async def test_queda_desafio_e_recusa(self):
         modo = "aceitar"

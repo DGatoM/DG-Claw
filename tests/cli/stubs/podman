@@ -20,6 +20,18 @@ nome_do() {
     echo "$1"
 }
 case "${1:-}" in
+    build)
+        shift
+        while [ "$#" -gt 1 ]; do
+            if [ "$1" = --iidfile ]; then
+                { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1 >"$2" || exit 1
+                break
+            fi
+            shift
+        done
+        echo "build simulado"
+        exit 0
+        ;;
     ps)
         if [[ "${*: -1}" == label=io.dgclaw.login=* ]]; then
             slug="${*: -1}"; slug="${slug#label=io.dgclaw.login=}"
@@ -381,6 +393,5 @@ case "${1:-}" in
             cat "$est/pacotes-imagem" 2>/dev/null || printf 'base-files\nbash\n'
         fi
         exit 0 ;;
-    build) echo "build simulado" ;;
 esac
 exit 0

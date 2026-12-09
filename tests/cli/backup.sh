@@ -183,6 +183,8 @@ afirma "recuperação devolve o cadastro anterior" test -f "$RAIZ/srv/empresa-we
 cat >"$TMP/interromper/tar" <<'STUB'
 #!/usr/bin/env bash
 if [[ "${1:-}" = -xzf && "${2:-}" == *antes-de-restaurar*/config.tar.gz && -f "$STUB_ESTADO/segunda-falha" ]]; then
+    mkdir -p "$DGCLAW_RAIZ/var/lib/dgclaw/agentes/prova/config"
+    touch "$DGCLAW_RAIZ/var/lib/dgclaw/agentes/prova/config/youtube-conta-dedicada"
     exit 1
 fi
 exec /usr/bin/tar "$@"
@@ -197,6 +199,7 @@ afirma "devolve o catálogo mesmo com tar de recuperação interrompido" grep -q
 afirma "devolve os donos mesmo com tar de recuperação interrompido" cmp -s "$TMP/donos-anteriores" "$RAIZ/srv/empresa-web/donos.json"
 afirma "devolve a chave anterior por inteiro" cmp -s "$TMP/chave-anterior" "$RAIZ/srv/empresa-web/empresa.chave"
 afirma "devolve o catálogo anterior por inteiro" cmp -s "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
+nega "a dupla falha mantém a conta dedicada desligada" test -e "$casa/config/youtube-conta-dedicada"
 nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?

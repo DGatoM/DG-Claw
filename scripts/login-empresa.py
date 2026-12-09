@@ -82,7 +82,7 @@ class Sessao:
         pedido = rota.request
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
-        if (self.envio_inconclusivo and pedido.is_navigation_request() and pedido.method in ("GET", "HEAD")
+        if (self.envio_inconclusivo and pedido.method in ("GET", "HEAD")
                 and urlsplit(pedido.url).query):
             return await rota.abort()
         if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
@@ -155,7 +155,7 @@ class Sessao:
                         ![usuario, senha, enviar].every(el => el && el.isConnected && el.ownerDocument === doc))
                         return false;
                     const form = senha.form;
-                    if (!form) return !usuario.form && !enviar.form;
+                    if (!form) return !usuario.form && !(enviar.form || enviar.closest('form'));
                     if (form !== usuario.form || form !== (enviar.form || enviar.closest('form'))) return false;
                     const metodo = enviar.hasAttribute('formmethod') ? enviar.formMethod : form.method;
                     const url = new URL(enviar.hasAttribute('formaction') ? enviar.formAction : form.action);

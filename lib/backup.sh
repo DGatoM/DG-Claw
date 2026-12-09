@@ -351,10 +351,12 @@ _restaurar_desligar_youtube() {
 _restaurar_extrair_tudo() {
     local b="$1" antes="$2"
     _restaurar_desligar_youtube || return 1
-    _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes" || return 1
-    if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes" || return 1; fi
-    if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes" || return 1; fi
-    if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes" || return 1; fi
+    (
+        _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes" || return 1
+        if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes" || return 1; fi
+        if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes" || return 1; fi
+        if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes" || return 1; fi
+    ) || { local rc=$?; _restaurar_desligar_youtube; return "$rc"; }
     _restaurar_desligar_youtube
 }
 
