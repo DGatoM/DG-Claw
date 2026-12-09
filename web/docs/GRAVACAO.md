@@ -2,91 +2,69 @@
 
 Um áudio gravado na conversa (o botão do microfone) não se perde mais se a página cair no meio: a trava de
 inatividade, a sessão expirada, o app fechado pelo sistema ou a internet que sumiu. Enquanto a pessoa grava, a tela
-guarda o áudio em dois lugares, e na abertura seguinte oferece recuperá-lo.
+guarda o áudio no próprio aparelho e, na abertura seguinte, oferece recuperá-lo. Nada da gravação fica no servidor.
 
 ## Como funciona
 
-- **Duas cópias.** A cada pedaço que o gravador entrega (um por segundo), a tela o guarda no aparelho (IndexedDB, banco
-  `dg-gravacoes`) e, a cada 6 segundos, sobe ao servidor o lote dos pedaços novos. Sem rede, sessão expirada ou tela
-  travada, a gravação continua e os lotes sobem quando der.
-- **Fim normal.** Ao parar, o que faltava sobe e o áudio inteiro vai para `POST /api/v1/transcribe`, que só transcreve.
-  A gravação continua aberta no servidor e fora da faixa de recuperação (a tela guarda na memória que ela está em
-  uso). Só depois que a mensagem com esse texto é enviada com sucesso (envio direto, ou o texto revisado no modo de
-  revisão) a tela chama `finalizar`, o servidor apaga o áudio e a tela limpa a cópia do aparelho.
-- **Fim por queda.** Na próxima abertura da conversa aparece a faixa "Recuperar áudio de X min?" com os botões
-  **Recuperar** e **Descartar**. Recuperar monta o áudio, transcreve e entrega ao agente agora. Se o aparelho tem
-  pedaços que o servidor não tem, a tela sobe o que falta antes.
-- **Nada é entregue sem alguém pedir.** Uma gravação esquecida continua `gravando` no servidor e aparece na faixa da
-  tela na próxima abertura. A varredura do servidor (a cada minuto) só aplica a retenção, passa para `falhou` uma
-  entrega que ficou presa em `entregando` e apaga o que já venceu. Entregar é sempre um toque em Recuperar.
-- **Recuperar confere quem pede.** O servidor guarda a instância do agente no primeiro lote. Ao recuperar, e de novo
-  logo antes de entregar, confere que o agente ainda existe, que é a mesma instância e, para colaborador, que o
-  cadastro continua válido. Se não bater, não entrega: a gravação vira `descartada` e a resposta é `409` com o motivo.
-- **Lápide.** Entregue, finalizada ou descartada, o servidor grava primeiro o estado final (`entregue`, `finalizada` ou
-  `descartada`) no `meta.json` e só depois apaga o áudio. O `meta.json` fica até a retenção. A listagem não mostra os
-  estados finais, e um lote novo para um código já finalizado responde `409` com `final: true`; a tela limpa então a
-  cópia do aparelho. Qualquer gravação guardada há mais de 7 dias é apagada, seja qual for o estado.
-- **No aparelho.** Cópias locais com mais de 7 dias são apagadas ao abrir a conversa, e sair (`/sair`) apaga o banco
-  `dg-gravacoes` inteiro. "Descartar" só limpa a cópia local depois que o servidor respondeu `200` (ou `404`/`409`
-  final); com sessão vencida, tela travada ou sem rede, a tela mostra a falha e mantém a cópia.
+- **Cópia no aparelho.** A cada pedaço que o gravador entrega (um por segundo), a tela o guarda no IndexedDB do
+  navegador (banco `dg-gravacoes`). Sem rede, sessão expirada ou tela travada, a gravação continua do mesmo jeito.
+- **Fim normal.** Ao parar, o áudio inteiro vai para `POST /api/v1/transcribe`, como sempre. A cópia do aparelho só é
+  apagada depois que a mensagem com o texto é enviada com sucesso: no envio direto, quando o `/send` responde; no modo
+  de revisão, quando a pessoa envia o texto revisado. Enquanto isso a gravação fica fora da faixa de recuperação (a
+  tela sabe, na memória, que ela está em uso). O `cliente_id` desse `/send` é `grav-<código da gravação>`.
+- **Fim por queda.** Na próxima abertura da conversa aparece a faixa "Recuperar áudio de X min?", com os botões
+  **Recuperar** e **Descartar**, para as gravações deste aparelho, desta conta e deste agente. Uma gravação mexida há
+  menos de 90 segundos não aparece (pode estar sendo gravada em outra janela); a tela confere de novo quando o prazo
+  dela vence.
+- **Recuperar.** A tela monta o áudio com os pedaços guardados, manda pelo mesmo `POST /api/v1/transcribe` do fluxo
+  normal e envia pelo mesmo caminho do envio normal (o `/send`, com o filtro de anonimização, o nome de quem enviou e a
+  regra de duplicidade de sempre). O texto vai com `(áudio recuperado após o app fechar) ` na frente, seguido da marca
+  de áudio transcrito. O `cliente_id` é o mesmo do envio direto (`grav-<código>`): se um dos dois já tiver ido, o
+  servidor reconhece o repetido e não entrega duas vezes. A cópia do aparelho só sai depois que o `/send` dá certo.
+- **Já pode ter sido enviado.** Antes do `/send` da recuperação a gravação é marcada como `enviando` no aparelho. Se a
+  página reabrir com uma gravação assim, a faixa diz "Este áudio pode já ter sido enviado. Recuperar mesmo assim?".
+- **Buraco no meio.** O áudio só serve do primeiro pedaço até o primeiro que falta. Se faltar um trecho no meio (por
+  exemplo, falta de espaço no aparelho), a tela recupera só o começo e avisa "falta um trecho no meio; vou recuperar só
+  até X min".
+- **Descartar.** Apaga a cópia do aparelho. Se a limpeza falhar, a tela mostra o motivo e a gravação continua guardada.
 
-## Quem enxerga o quê
+## Privacidade e limpeza
 
-A gravação é do titular da sessão: o dono ou cada colaborador. Outra sessão do mesmo titular (reabrir o app no
-celular depois de gravar no computador) enxerga e recupera. O colaborador só enxerga as gravações dele e só do agente
-dele, qualquer que seja o `agent_id` pedido. Para quem não é o titular a gravação "não existe" (`404`). Chave de API
-não alcança estas rotas (a chave só lê o diagnóstico). A entrega usa o mesmo caminho do `/send`: filtro de
-anonimização, o nome do colaborador que gravou e a mesma regra de duplicidade.
+A cópia fica no aparelho de quem gravou, num banco separado por conta e por agente: outra pessoa que use o mesmo
+navegador não vê o áudio. Não há criptografia própria; vale a proteção do navegador e do aparelho.
 
-## O cadeado
+- Gravações paradas há mais de 7 dias são apagadas quando a conversa abre.
+- Sair da conta apaga o banco `dg-gravacoes` inteiro: no botão Sair da conversa, no link de sair e no "Entrar com a
+  senha" da tela travada. A tela só considera apagado quando o navegador confirma. Se outra janela ainda segura o
+  banco, o apagar fica pendente e vale quando ela soltar (a conexão da conversa se fecha sozinha para não bloquear).
+- Descartar e enviar com sucesso apagam a gravação na hora.
 
-As rotas passam pelo mesmo login e pelo mesmo cadeado das outras rotas da conversa: com a tela travada, todas
-respondem `423`. Não há exceção. A gravação que estava no meio fica guardada no aparelho e no servidor, e os lotes
-voltam a subir depois de destravar. Ver [CADEADO.md](CADEADO.md) para o que conta como uso.
+## O cadeado e a sessão
 
-## Rotas (`/api/v1/gravacoes`)
+O servidor não participa da gravação, então o cadeado não muda nada nela: gravar, recuperar e descartar funcionam
+como o resto da conversa (o envio e a transcrição passam pelo login e pelo cadeado de sempre).
 
-Todas pedem a sessão de quem entrou pelo painel. A escrita segue a checagem de `Origin` de sempre. Erros voltam em
-português, com `{ "ok": false, "erro": "..." }` e o status certo. O código da gravação (`gid`) tem de 8 a 64
-caracteres entre letras, números, `-` e `_`; qualquer outra coisa é `400`.
-
-| Rota | O que faz |
-| --- | --- |
-| `GET /api/v1/gravacoes?agent_id=` | as gravações abertas do titular (`gravando`, `entregando`, `falhou`), com `pedacos`, `duracao_s`, `bytes`, `estado`, `motivo` e `parado_ha_s` |
-| `POST /api/v1/gravacoes/:gid/pedacos?de=N&ate=M&agent_id=` | corpo binário com os pedaços `N` a `M` (contando de 0), `Content-Type` do gravador (`audio/webm`, `audio/mp4`...). Entra só se `N` é o próximo (`N = ate do servidor + 1`); repetido responde `200` com `repetido: true`; buraco ou sobreposição responde `409` com o `ate` do servidor |
-| `GET /api/v1/gravacoes/:gid` | uma gravação do titular |
-| `POST /api/v1/gravacoes/:gid/finalizar` | a mensagem com o texto desse áudio foi enviada: marca `finalizada` e apaga o áudio (repetir não dá erro) |
-| `POST /api/v1/gravacoes/:gid/recuperar` | confere agente, instância e colaborador, monta, transcreve e entrega ao agente agora; se a transcrição ou a entrega falham, a gravação vira `falhou`, com o motivo, e continua guardada; se a conferência falha, vira `descartada` (`409`) |
-| `DELETE /api/v1/gravacoes/:gid` | descarta: marca `descartada` e apaga o áudio (repetir não dá erro) |
+- A conversa ocupada conta como uso do cadeado sem toque na tela (ver [CADEADO.md](CADEADO.md)): gravando de verdade,
+  ouvindo a voz do agente com o som tocando e esperando a resposta por até 20 minutos.
+- Destravar não recarrega a página: a gravação em curso continua.
+- Sessão expirada com a tela à vista: uma cobertura opaca com "Entrar de novo", que pausa todo som da página. O
+  microfone continua gravando por baixo e a gravação fica guardada no aparelho.
 
 ## Limites
 
 | O quê | Limite |
 | --- | --- |
-| Gravação inteira | 25 MB (o que o serviço de transcrição aceita); passou disso, o que já está guardado continua recuperável |
-| Um lote | 8 MB (a tela manda até 4 MB por vez) |
-| Gravações abertas por pessoa | 5 |
-| Retenção máxima | 7 dias |
-
-## Montagem do áudio
-
-Os lotes são juntados na ordem, num único arquivo `audio.<ext>`, cortado no tamanho que o servidor registrou
-(`meta.bytes`). Isso basta para os formatos do gravador do navegador, e nenhum programa externo é usado. Cada lote é
-escrito até somar todos os bytes; se a escrita falha no meio (disco cheio, por exemplo), o arquivo volta ao tamanho
-anterior, a gravação não avança e a resposta é `507` ou `500` com o motivo. A criação das gravações de uma pessoa é
-serializada, então o limite de 5 abertas vale mesmo com vários primeiros lotes ao mesmo tempo.
-
-## Onde fica no disco
-
-`<DGCLAW_WEB_DATA>/gravacoes/<gid>/` (pasta 0700, arquivos 0600): `meta.json` (titular, agente, instância do agente, estado, até que
-pedaço o servidor tem) e o áudio (que some quando a gravação termina). O texto transcrito e o conteúdo do áudio nunca vão para o log.
+| Áudio enviado à transcrição | 25 MB (o que o serviço de transcrição aceita); acima disso a recuperação falha com o motivo e a cópia fica guardada |
+| Retenção no aparelho | 7 dias |
+| Gravação mexida há menos de | 90 segundos: não aparece na faixa |
 
 ## Se algo der errado
 
-- **A faixa "Recuperar" não aparece e o áudio sumiu.** Só funciona se pelo menos um lote subiu ou o aparelho guardou
-  pedaços. Em navegação privada o iPhone pode não guardar no aparelho; a cópia do servidor continua valendo.
+- **A faixa "Recuperar" não aparece e o áudio sumiu.** Só funciona se o aparelho guardou pelo menos um pedaço. Em
+  navegação privada o iPhone pode não guardar nada; a tela avisa na hora ("Não consegui guardar a gravação neste
+  aparelho") e a gravação segue sem poder ser recuperada.
 - **A recuperação falha com "não consegui transcrever".** Confira a chave de transcrição no `web.env`
   (`GROQ_API_KEY`, `ELEVENLABS_API_KEY` ou `OPENAI_API_KEY`). A gravação fica guardada: depois de corrigir, toque em
   Recuperar de novo.
-- **O servidor reiniciou no meio da entrega.** A gravação aparece como `falhou`. Confira a conversa antes de
-  recuperar de novo, para não duplicar a mensagem.
+- **O envio falhou depois de transcrever.** A gravação continua guardada e marcada como `enviando`; a faixa vai
+  perguntar antes de recuperar de novo. Confira a conversa antes, para não duplicar a mensagem.

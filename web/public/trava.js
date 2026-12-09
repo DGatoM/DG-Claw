@@ -127,7 +127,36 @@
     return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
   }
 
-  const puro = { deveBater, decideRetomada, decideFalhaRetomada, decideExpirada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
+  /**
+   * Apaga o banco das gravações guardadas no aparelho (`dg-gravacoes`), direto no indexedDB e sem depender do
+   * gravacao-local.js. Só resolve true quando o navegador confirma (onsuccess). `onblocked` não é sucesso: outra janela
+   * ainda segura o banco, então espera até `esperaMs` pelo onsuccess e, passado esse prazo, resolve false para quem está
+   * saindo não ficar preso (o apagar continua pendente e vale quando a outra janela soltar).
+   */
+  function apagaBancoGravacoes(idb, esperaMs) {
+    return new Promise(function (resolve) {
+      if (!idb || typeof idb.deleteDatabase !== 'function') { resolve(false); return; }
+      let fim = false; let prazo = null;
+      const acaba = function (ok, aviso) { if (fim) return; fim = true; clearTimeout(prazo); if (aviso) console.warn(aviso); resolve(ok); };
+      let r;
+      try { r = idb.deleteDatabase('dg-gravacoes'); } catch (e) { acaba(false, 'trava: não consegui pedir para apagar as gravações do aparelho (' + e.message + ')'); return; }
+      r.onsuccess = function () { acaba(true); };
+      r.onerror = function () { acaba(false, 'trava: o navegador recusou apagar as gravações do aparelho (' + ((r.error && r.error.message) || 'sem motivo') + ')'); };
+      r.onblocked = function () { console.warn('trava: outra janela ainda usa as gravações do aparelho; o apagar vale quando ela soltar'); };
+      prazo = setTimeout(function () { acaba(false, 'trava: as gravações do aparelho não foram apagadas a tempo (outra janela as segura)'); }, esperaMs == null ? 3000 : esperaMs);
+    });
+  }
+
+  /** Para tudo o que toca na página (áudio, vídeo, voz do navegador): a cobertura de sessão expirada não deixa som por baixo. */
+  function silenciaMidia(doc, sintese) {
+    try {
+      const itens = doc.querySelectorAll ? doc.querySelectorAll('audio,video') : [];
+      for (let i = 0; i < itens.length; i++) { try { itens[i].pause(); } catch (e) { console.warn('trava: não pausei uma mídia:', e.message); } }
+    } catch (e) { console.warn('trava: não consegui achar as mídias da página:', e.message); }
+    try { if (sintese && typeof sintese.cancel === 'function') sintese.cancel(); } catch (e) { console.warn('trava: não cancelei a voz do navegador:', e.message); }
+  }
+
+  const puro = { apagaBancoGravacoes, silenciaMidia, deveBater, decideRetomada, decideFalhaRetomada, decideExpirada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
   if (!janela.document) return puro;
 
   /* ── Parte com DOM ──────────────────────────────────────────────────────── */
@@ -399,7 +428,7 @@
     const h = document.createElement('h1'); h.textContent = 'Sua sessão expirou';
     const t = document.createElement('p');
     t.textContent = conversaGravando()
-      ? 'A gravação continua e o que já foi gravado está guardado neste aparelho e no servidor. Ao entrar de novo, a conversa oferece recuperar o áudio.'
+      ? 'A gravação continua e o que já foi gravado está guardado neste aparelho. Ao entrar de novo, a conversa oferece recuperar o áudio.'
       : 'Entre de novo para continuar.';
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = 'Entrar de novo';
@@ -407,6 +436,7 @@
     cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); avisoLogin.appendChild(cx);
     document.body.appendChild(avisoLogin);
     document.documentElement.classList.add('dgclaw-expirou');
+    silenciaMidia(document, janela.speechSynthesis);   // o microfone continua gravando: só o que toca para
     const irmaos = document.body.children;
     for (let i = 0; i < irmaos.length; i++) {
       if (irmaos[i] === avisoLogin) continue;
@@ -448,11 +478,11 @@
   function entrarComSenha() {
     senhaEl.disabled = true; msgEl.textContent = '';
     // sair da conta apaga as gravações guardadas neste aparelho (a conversa também faz isto no botão Sair)
-    if (janela.DGGravacaoLocal && typeof janela.DGGravacaoLocal.apagaBanco === 'function') janela.DGGravacaoLocal.apagaBanco().catch(function (e) { console.warn('trava: não apaguei as gravações guardadas ao sair:', e.message); });
+    const apagou = apagaBancoGravacoes(janela.indexedDB);
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);
-        location.href = '/login?next=' + encodeURIComponent(destino());   // pedido explícito da pessoa: vai direto
+        return apagou.then(function () { location.href = '/login?next=' + encodeURIComponent(destino()); });   // pedido explícito da pessoa: vai direto
       }).catch(function (e) {
         senhaEl.disabled = false;
         msgEl.textContent = 'Não consegui encerrar a sessão para você entrar com a senha (' + (e.message || 'sem rede') + '). Confira a internet e toque de novo.';

@@ -10,68 +10,74 @@ const T = require('../public/trava');
 const PUBLICO = path.join(__dirname, '..', 'public');
 const le = (n) => fs.readFileSync(path.join(PUBLICO, n), 'utf8');
 
-test('planejaLote: leva os pedaços pendentes até o teto de bytes, sempre ao menos um', () => {
-  assert.deepEqual(G.planejaLote({ de: 0, tamanhos: [100, 100, 100], maxBytes: 1000 }), { de: 0, ate: 2, bytes: 300 });
-  assert.deepEqual(G.planejaLote({ de: 5, tamanhos: [400, 400, 400], maxBytes: 1000 }), { de: 5, ate: 6, bytes: 800 });
-  assert.deepEqual(G.planejaLote({ de: 2, tamanhos: [5000, 10], maxBytes: 1000 }), { de: 2, ate: 2, bytes: 5000 }, 'um pedaço maior que o teto vai sozinho');
-  assert.equal(G.planejaLote({ de: 3, tamanhos: [], maxBytes: 1000 }), null, 'sem pendência não há lote');
-  assert.equal(G.planejaLote({ de: -1, tamanhos: [1] }), null);
-  assert.equal(G.planejaLote({ de: 0, tamanhos: [G.LOTE_MAX_BYTES, 1] }).ate, 0, 'o teto padrão é o do módulo');
-});
-
-test('trataRespostaLote: 200 avança, 409 recomeça do "ate" do servidor, falha de rede e 401/423 esperam, recusa definitiva para', () => {
-  assert.deepEqual(G.trataRespostaLote({ status: 200, corpo: { ok: true, ate: 9 } }, 4), { acao: 'ok', enviado: 9 });
-  assert.equal(G.trataRespostaLote({ status: 200, corpo: { ok: true, repetido: true, ate: 3 } }, 9).enviado, 9, 'nunca anda para trás');
-  assert.deepEqual(G.trataRespostaLote({ status: 409, corpo: { ate: 6 } }, 9), { acao: 'reenvia', enviado: 6 });
-  assert.deepEqual(G.trataRespostaLote({ status: 409, corpo: { ate: -1 } }, 4), { acao: 'reenvia', enviado: -1 }, 'o servidor perdeu a gravação: recomeça do 0');
-  assert.equal(G.trataRespostaLote({ status: 409, corpo: {} }, 4).acao, 'espera', '409 sem "ate" não dá para reenviar');
-  const final = G.trataRespostaLote({ status: 409, corpo: { ate: 8, final: true, erro: 'já foi entregue' } }, 4);
-  assert.equal(final.acao, 'para'); assert.match(final.motivo, /já foi entregue/);
-  for (const status of [0, 401, 423, 500, 502, 503]) {
-    const d = G.trataRespostaLote({ status, corpo: null }, 4);
-    assert.equal(d.acao, 'espera', String(status)); assert.equal(d.enviado, 4);
-  }
-  assert.match(G.trataRespostaLote({ status: 0 }, 1).motivo, /sem rede/);
-  for (const status of [400, 404, 413, 415, 429]) assert.equal(G.trataRespostaLote({ status, corpo: { erro: 'recusado' } }, 4).acao, 'para', String(status));
-  assert.equal(G.trataRespostaLote(undefined, 2).acao, 'espera');
-});
-
 test('a faixa diz quantos minutos: segundos abaixo de 1 min, minutos arredondados acima', () => {
   assert.equal(G.rotuloDuracao(40), '40 s');
   assert.equal(G.rotuloDuracao(60), '1 min');
   assert.equal(G.rotuloDuracao(12 * 60 + 20), '12 min');
   assert.equal(G.rotuloDuracao(14 * 60 + 40), '15 min');
   assert.equal(G.rotuloDuracao(undefined), '0 s');
-  assert.equal(G.textoFaixa({ pedacos: 720, estado: 'gravando' }, 1), 'Recuperar áudio de 12 min? A gravação foi interrompida e ficou guardada.');
-  assert.match(G.textoFaixa({ pedacos: 120, estado: 'gravando' }, 3), /mais 2 depois desta/);
-  const falhou = G.textoFaixa({ pedacos: 300, estado: 'falhou', motivo: 'sem crédito na transcrição' }, 1);
-  assert.match(falhou, /5 min/); assert.match(falhou, /sem crédito na transcrição/); assert.match(falhou, /Tentar de novo\?/);
-  for (const t of [G.textoFaixa({ pedacos: 9 }, 1), falhou]) assert.doesNotMatch(t, /[—–]/);
+  assert.equal(G.textoFaixa({ pedacos: 720 }, 1), 'Recuperar áudio de 12 min? A gravação foi interrompida e ficou guardada neste aparelho.');
+  assert.match(G.textoFaixa({ pedacos: 120 }, 3), /mais 2 depois desta/);
+  const enviando = G.textoFaixa({ pedacos: 300, estado: 'enviando' }, 1);
+  assert.match(enviando, /Este áudio de 5 min pode já ter sido enviado\. Recuperar mesmo assim\?/);
+  assert.equal(G.textoLacuna(150), 'falta um trecho no meio; vou recuperar só até 3 min');
+  for (const t of [G.textoFaixa({ pedacos: 9 }, 1), enviando, G.textoLacuna(30)]) assert.doesNotMatch(t, /[—–]/);
 });
 
-test('mesclaGravacoes: junta servidor e aparelho por código, ignora a gravação desta página, as recentes e as em entrega', () => {
+test('clienteIdDaGravacao: grav-<gid> inteiro, dentro das regras do cliente_id do /send (8 a 64, letras, números, - e _)', () => {
+  assert.equal(G.clienteIdDaGravacao('tela-1700000000000-abcd1234'), 'grav-tela-1700000000000-abcd1234');
+  assert.equal(G.clienteIdDaGravacao('x'.repeat(59)), 'grav-' + 'x'.repeat(59), 'o limite é 64 contando o prefixo');
+  assert.equal(G.clienteIdDaGravacao('x'.repeat(60)), null, 'passou de 64: não vale');
+  assert.equal(G.clienteIdDaGravacao('com espaço'), null);
+  assert.equal(G.clienteIdDaGravacao(undefined), null);
+  // o gid que a tela gera (novoClienteId) cabe com folga
+  const gerado = 'tela-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
+  assert.ok(G.clienteIdDaGravacao(gerado));
+  assert.equal(G.PREFIXO_RECUPERADO, '(áudio recuperado após o app fechar) ');
+});
+
+test('gravacoesRecuperaveis: só o aparelho, sem a gravação desta página nem a que espera ser enviada, e adia a recente', () => {
   const agora = 10_000_000;
-  const servidor = [
-    { gid: 'a', pedacos: 100, estado: 'gravando', parado_ha_s: 700, mime: 'audio/webm' },
-    { gid: 'b', pedacos: 50, estado: 'gravando', parado_ha_s: 20 },        // outra janela ainda grava
-    { gid: 'c', pedacos: 30, estado: 'entregando', parado_ha_s: 900 },     // o servidor está entregando
-    { gid: 'd', pedacos: 40, estado: 'falhou', parado_ha_s: 5, motivo: 'x' }, // falhou: aparece mesmo recente
-    { gid: 'atual', pedacos: 10, estado: 'gravando', parado_ha_s: 700 },
-  ];
   const local = [
-    { gid: 'a', pedacos: 130, mime: 'audio/webm', iniciadaEm: 1000, em: agora - 800000 },   // o aparelho tem mais pedaços
-    { gid: 'e', pedacos: 20, mime: 'audio/mp4', iniciadaEm: 500, em: agora - 600000 },        // só no aparelho
-    { gid: 'f', pedacos: 20, mime: 'audio/mp4', iniciadaEm: 600, em: agora - 10000 },         // mexida há 10 s em outra aba
+    { gid: 'a', pedacos: 130, mime: 'audio/webm', iniciadaEm: 1000, em: agora - 800000 },
+    { gid: 'e', pedacos: 20, mime: 'audio/mp4', iniciadaEm: 500, em: agora - 600000, estado: 'enviando' },
+    { gid: 'f', pedacos: 20, mime: 'audio/mp4', iniciadaEm: 600, em: agora - 10000 },    // mexida há 10 s: outra janela
+    { gid: 'g', pedacos: 20, iniciadaEm: 700, em: agora - 60000 },                       // mexida há 60 s: ainda recente
+    { gid: 'atual', pedacos: 10, iniciadaEm: 800, em: agora - 800000 },
+    { gid: 'uso', pedacos: 10, iniciadaEm: 900, em: agora - 800000 },
+    { gid: 'vazia', pedacos: 0, iniciadaEm: 950, em: agora - 800000 },
   ];
-  const r = G.mesclaGravacoes({ servidor, local, gidAtual: 'atual', agora });
-  assert.deepEqual(r.map((x) => x.gid), ['d', 'e', 'a'].sort((x, y) => (({ d: 0, e: 500, a: 1000 })[x] - ({ d: 0, e: 500, a: 1000 })[y])));
-  const a = r.find((x) => x.gid === 'a');
-  assert.equal(a.pedacos, 130); assert.equal(a.pedacosServidor, 100); assert.equal(a.pedacosLocal, 130);
-  assert.equal(G.planoDeRecuperacao(a), 'subir-e-recuperar');
-  assert.equal(G.planoDeRecuperacao({ pedacosServidor: 100, pedacosLocal: 100 }), 'recuperar');
-  assert.equal(G.planoDeRecuperacao({ pedacosServidor: 100, pedacosLocal: 0 }), 'recuperar');
-  assert.equal(G.planoDeRecuperacao(r.find((x) => x.gid === 'e')), 'subir-e-recuperar', 'só no aparelho: sobe tudo');
-  assert.deepEqual(G.mesclaGravacoes({ servidor: [], local: [], agora }), []);
+  const r = G.gravacoesRecuperaveis({ local, gidAtual: 'atual', gidsEmUso: ['uso'], agora });
+  assert.deepEqual(r.itens.map((x) => x.gid), ['e', 'a'], 'da mais antiga para a mais nova');
+  assert.equal(r.itens[0].estado, 'enviando');
+  assert.equal(r.voltarEmMs, 30000, 'a primeira recente vence o prazo de 90 s em 30 s: a tela confere de novo nessa hora');
+  assert.equal(G.gravacoesRecuperaveis({ local: [], agora }).voltarEmMs, null);
+  assert.deepEqual(G.gravacoesRecuperaveis({ local: undefined, agora }).itens, []);
+  const venceu = G.gravacoesRecuperaveis({ local: [{ gid: 'f', pedacos: 20, em: agora - 91000 }], agora });
+  assert.deepEqual(venceu.itens.map((x) => x.gid), ['f']); assert.equal(venceu.voltarEmMs, null);
+});
+
+test('prefixoContiguo: usa só os pedaços de 0 até o primeiro buraco e avisa da lacuna', () => {
+  const par = (i) => ({ i, blob: 'b' + i });
+  const inteiro = G.prefixoContiguo([par(2), par(0), par(1)]);
+  assert.deepEqual(inteiro.blobs, ['b0', 'b1', 'b2']); assert.equal(inteiro.lacuna, false); assert.equal(inteiro.usados, 3);
+  const buraco = G.prefixoContiguo([par(0), par(1), par(3), par(4)]);
+  assert.deepEqual(buraco.blobs, ['b0', 'b1']); assert.equal(buraco.lacuna, true); assert.equal(buraco.usados, 2); assert.equal(buraco.total, 4);
+  const semOZero = G.prefixoContiguo([par(1), par(2)]);
+  assert.equal(semOZero.usados, 0, 'sem o primeiro pedaço (cabeçalho) não há áudio'); assert.equal(semOZero.lacuna, true);
+  assert.equal(G.prefixoContiguo([]).usados, 0); assert.equal(G.prefixoContiguo(undefined).lacuna, false);
+  assert.deepEqual(G.prefixoContiguo([par(0), { i: 'x', blob: 'z' }, null]).blobs, ['b0'], 'registro torto é ignorado');
+});
+
+test('falandoDeVerdade: só conta com o player tocando; pausado pelo cadeado ou terminado não é uso', () => {
+  assert.equal(G.falandoDeVerdade({ falando: true, pausado: false, terminou: false }), true);
+  assert.equal(G.falandoDeVerdade({ falando: true, pausado: true, terminou: false }), false);
+  assert.equal(G.falandoDeVerdade({ falando: true, pausado: false, terminou: true }), false);
+  assert.equal(G.falandoDeVerdade({ falando: false, pausado: false, terminou: false }), false);
+  // e o que o cadeado enxerga: pausado, só a espera da resposta (até 20 min) ou a gravação seguram
+  const base = { gravando: false, micAbrindo: false, esperando: false, esperandoDesde: 0, agora: 10_000_000_000 };
+  assert.equal(G.ocupadaAgora({ ...base, falando: G.falandoDeVerdade({ falando: true, pausado: true, terminou: false }) }), false);
+  assert.equal(G.ocupadaAgora({ ...base, falando: G.falandoDeVerdade({ falando: true, pausado: false, terminou: false }) }), true);
 });
 
 test('decideRecarregar: só com a tela escondida e ociosa', () => {
@@ -113,25 +119,48 @@ test('conversa.js: nenhum 401 redireciona direto, os ganchos do cadeado existem 
   const diretos = fonte.split('\n').filter((l) => /location\.href\s*=\s*'\/login\?next=/.test(l));
   assert.equal(diretos.length, 1, 'só o desvio de reserva dentro de vaiPraLogin (se o trava.js não carregou)');
   assert.match(fonte, /function vaiPraLogin\(\) \{\n\s+if \(window\.DGTrava && typeof window\.DGTrava\.vaiPraLogin === 'function'\)/);
-  assert.equal((fonte.match(/vaiPraLogin\(\)/g) || []).length >= 9, true, 'os cinco pontos antigos mais os da gravação usam a função central');
   for (const g of ['DGConversaOcupada', 'DGConversaGravando', 'DGConversaRetoma']) assert.match(fonte, new RegExp(`window\\.${g} =`));
-  assert.match(fonte, /window\.DGConversaOcupada = \(\) => \(PUROG \? PUROG\.ocupadaAgora\(\{ gravando: gravando, micAbrindo: micAbrindo, falando: falando, esperando: esperando, esperandoDesde: esperandoDesde/);
+  assert.match(fonte, /PUROG\.falandoDeVerdade\(\{ falando: falando, pausado: player\.paused, terminou: player\.ended \}\)/, 'falando só vale com o player tocando');
+  assert.match(fonte, /PUROG\.ocupadaAgora\(\{ gravando: gravando, micAbrindo: micAbrindo, falando: tocando, esperando: esperando, esperandoDesde: esperandoDesde/);
   assert.match(fonte, /window\.DGConversaGravando = \(\) => !!\(gravando \|\| gravacao\);/);
   assert.match(fonte, /PUROG\.decideRecarregar\(\{ visivel: document\.visibilityState, ociosa: podeRecarregar\(\) \}\)/);
   assert.doesNotMatch(fonte.slice(fonte.indexOf('function tentaRecarregar'), fonte.indexOf('function tentaRecarregar') + 700), /if \(podeRecarregar\(\)\) \{/);
-  // a gravação sobe lotes, guarda no aparelho e a transcrição leva o mesmo código
-  assert.match(fonte, /clienteId: g \? g\.gid : novoClienteId\(\)/);
+  // o player pausado por fora (cadeado) encerra a espera do pedaço
+  assert.match(fonte, /player\.onpause = \(\) => \{\n\s+if \(pronto \|\| player\.ended\) return;/);
+});
+
+test('conversa.js: a gravação é só local, e o envio normal e a recuperação usam o mesmo /send com o mesmo cliente_id', () => {
+  const fonte = le('conversa.js');
+  assert.doesNotMatch(fonte, /api\/v1\/gravacoes|URL_GRAVACOES|sobeLote|encerraUpload|timerLote/, 'nada de cópia no servidor');
   assert.match(fonte, /guardaPedacoLocal\(g, g\.pedacos\.length - 1, ev\.data\)/);
-  assert.match(fonte, /g\.timerLote = setInterval\(\(\) => \{ sobeLote\(g\); \}, PUROG \? PUROG\.INTERVALO_LOTE_MS : 6000\)/);
-  assert.match(fonte, /if \(item\.gid\) gidsEmUso\.add\(item\.gid\)/, 'a gravação fica aberta e fora da faixa até o texto ser enviado');
+  assert.match(fonte, /clienteId: novoClienteId\(\), gid: g \? g\.gid : null/, 'o /transcribe segue com o cliente_id de sempre');
+  assert.match(fonte, /const cidDaGravacao = gid => \(PUROG && gid && PUROG\.clienteIdDaGravacao\(gid\)\) \|\| null;/);
+  // envio direto: cid da gravação, e a cópia só sai quando o /send dá certo
+  assert.match(fonte, /enviarTexto\(PURO\.textoDaFala\(texto, true\), null, gid \? \{ cid: cidDaGravacao\(gid\), aoEntregar: ok => \{ if \(ok\) finalizaGravacao\(gid\); \} \} : undefined\)/);
+  assert.match(fonte, /if \(opts && opts\.cid\) pend\.cid = opts\.cid;/);
+  assert.match(fonte, /if \(item\.gid\) gidsEmUso\.add\(item\.gid\)/, 'a gravação fica fora da faixa até o texto ser enviado');
   assert.doesNotMatch(fonte, /texto = await transcreveAudio\(item\);\n\s+if \(item\.gid\) finalizaGravacao/, 'transcrever não encerra a gravação');
-  assert.match(fonte, /aoEntregar: ok => \{ if \(ok\) finalizaGravacao\(gid\); \}/, 'o envio direto encerra só depois do /send');
   assert.match(fonte, /aoEntregar: ok => \{ if \(ok\) gids\.forEach\(finalizaGravacao\); \}/, 'o texto revisado encerra quando é enviado');
   assert.match(fonte, /enviarTexto\(t, null, opcoesDeEnvioDoCampo\(\)\)/);
-  assert.match(fonte, /LOCAL\.limpaAntigas\(LOCAL\.RETENCAO_MS\)/);
-  assert.equal((fonte.match(/await apagaGravacoesDoAparelho\(\)/g) || []).length, 2, 'os dois pontos de sair apagam o banco');
-  assert.match(fonte, /if \(r\.ok \|\| r\.status === 404 \|\| \(r\.status === 409 && corpo && corpo\.final === true\)\) \{\n\s+if \(LOCAL\) await LOCAL\.apaga/, 'descartar só limpa o aparelho depois do servidor');
+  // recuperação: mesmo /transcribe, marca 'enviando' antes do /send, prefixo + marca de áudio, mesmo cid, apaga só após o /send
+  const rec = fonte.slice(fonte.indexOf('async function recuperaGravacao'), fonte.indexOf('async function descartaGravacao(g)'));
+  assert.match(rec, /transcreveAudio\(\{ blob: blob, clienteId: novoClienteId\(\) \}\)/);
+  assert.match(rec, /PUROG\.prefixoContiguo\(await LOCAL\.pedacosDe\(g\.gid\)\)/);
+  assert.match(rec, /PUROG\.textoLacuna\(pre\.usados\)/);
+  assert.ok(rec.indexOf("LOCAL.marca(g.gid, 'enviando')") > 0 && rec.indexOf("LOCAL.marca(g.gid, 'enviando')") < rec.indexOf('enviarTexto('), "marca 'enviando' antes do /send");
+  assert.match(rec, /enviarTexto\(PUROG\.PREFIXO_RECUPERADO \+ PURO\.textoDaFala\(texto, true\), null, \{\n\s+cid: cid,\n\s+aoEntregar: \(ok, motivo\) => \{ if \(ok\) finalizaGravacao\(g\.gid\); resolve/);
+  assert.equal((rec.match(/finalizaGravacao\(/g) || []).length, 1, 'a cópia só sai dentro do aoEntregar com ok');
+  // a faixa: recente é ignorada e a checagem é agendada para quando o prazo vencer
+  assert.match(fonte, /if \(r\.voltarEmMs != null\) timerGravacoes = setTimeout\(checaGravacoesAbertas, r\.voltarEmMs \+ 500\)/);
+  assert.match(fonte, /PUROG\.gravacoesRecuperaveis\(\{ local: local, gidAtual: gravacao && gravacao\.gid, gidsEmUso: Array\.from\(gidsEmUso\)/);
   assert.match(fonte, /rotulo: 'Recuperar'/); assert.match(fonte, /rotulo: 'Descartar'/);
+  // limpeza de 7 dias e logout: direto no indexedDB, com a conexão da página fechada antes, e onblocked não é sucesso
+  assert.match(fonte, /LOCAL\.limpaAntigas\(LOCAL\.RETENCAO_MS\)/);
+  const sair = fonte.slice(fonte.indexOf('async function apagaGravacoesDoAparelho'), fonte.indexOf('/* Sair apaga o que ficou guardado'));
+  assert.match(sair, /await LOCAL\.fecha\(\)/); assert.match(sair, /deleteDatabase\('dg-gravacoes'\)/);
+  assert.match(sair, /r\.onsuccess = \(\) => \{ clearTimeout\(prazo\); resolve\(true\); \}/);
+  assert.match(sair, /r\.onblocked = \(\) => console\.warn\(/, 'blocked só avisa, não vira sucesso');
+  assert.equal((fonte.match(/await apagaGravacoesDoAparelho\(\)/g) || []).length, 2, 'os dois pontos de sair apagam o banco');
 });
 
 test('ocupadaAgora: só gravando de verdade, ouvindo ou esperando a resposta por até 20 min; pedir o microfone e transcrever não contam', () => {
@@ -143,11 +172,6 @@ test('ocupadaAgora: só gravando de verdade, ouvindo ou esperando a resposta por
   assert.equal(G.ocupadaAgora({ ...base, esperando: true, esperandoDesde: base.agora - 19 * 60 * 1000 }), true);
   assert.equal(G.ocupadaAgora({ ...base, esperando: true, esperandoDesde: base.agora - 21 * 60 * 1000 }), false, 'espera velha demais não segura o cadeado');
   assert.equal(G.ocupadaAgora({ ...base, esperando: true }), false, 'sem o instante do envio, não vale');
-});
-
-test('mesclaGravacoes: o texto que ainda espera para ser enviado (gidsEmUso) não é oferecido de novo', () => {
-  const r = G.mesclaGravacoes({ servidor: [{ gid: 'x', pedacos: 50, estado: 'gravando', parado_ha_s: 900 }, { gid: 'y', pedacos: 50, estado: 'gravando', parado_ha_s: 900 }], local: [], gidsEmUso: ['x'], agora: 1 });
-  assert.deepEqual(r.map((i) => i.gid), ['y']);
 });
 
 test('trava.js: duas travas e destravas na mesma página funcionam (o botão não fica preso em "ocupado")', async () => {
@@ -188,6 +212,35 @@ test('trava.js: duas travas e destravas na mesma página funcionam (o botão nã
   assert.ok(!janela.recarregou, 'nenhum dos dois ciclos recarregou a página');
 });
 
+test('trava.js: apagaBancoGravacoes só diz que apagou no onsuccess; onblocked não é sucesso e o prazo não prende quem sai', async () => {
+  const falso = (comportamento) => ({ pedidos: [], deleteDatabase(nome) { const r = {}; this.pedidos.push(nome); setImmediate(() => comportamento(r)); return r; } });
+  const ok = falso((r) => r.onsuccess());
+  assert.equal(await T.apagaBancoGravacoes(ok, 50), true);
+  assert.deepEqual(ok.pedidos, ['dg-gravacoes']);
+  const bloqueado = falso((r) => r.onblocked());
+  assert.equal(await T.apagaBancoGravacoes(bloqueado, 30), false, 'só blocked, sem success: não conta como apagado');
+  const bloqueadoLiberou = falso((r) => { r.onblocked(); setTimeout(() => r.onsuccess(), 5); });
+  assert.equal(await T.apagaBancoGravacoes(bloqueadoLiberou, 200), true, 'blocked e depois success: apagou');
+  const erro = falso((r) => { r.error = { message: 'negado' }; r.onerror(); });
+  assert.equal(await T.apagaBancoGravacoes(erro, 50), false);
+  assert.equal(await T.apagaBancoGravacoes(null, 50), false, 'sem indexedDB, nada a apagar');
+  assert.equal(await T.apagaBancoGravacoes({ deleteDatabase() { throw new Error('boom'); } }, 50), false);
+});
+
+test('trava.js: a cobertura de sessão expirada pausa todo áudio e vídeo e cancela a voz do navegador', () => {
+  const pausados = [];
+  const midia = (n) => ({ pause() { pausados.push(n); } });
+  let cancelou = 0;
+  T.silenciaMidia({ querySelectorAll: (sel) => { assert.equal(sel, 'audio,video'); return [midia('a'), midia('v')]; } }, { cancel() { cancelou += 1; } });
+  assert.deepEqual(pausados, ['a', 'v']); assert.equal(cancelou, 1);
+  T.silenciaMidia({ querySelectorAll: () => [{ pause() { throw new Error('x'); } }, midia('depois')] }, null);
+  assert.ok(pausados.includes('depois'), 'uma mídia que não pausa não impede as outras');
+  const fonte = le('trava.js');
+  assert.match(fonte, /silenciaMidia\(document, janela\.speechSynthesis\);/);
+  assert.match(fonte, /const apagou = apagaBancoGravacoes\(janela\.indexedDB\);/, 'Entrar com a senha apaga o banco direto, sem o gravacao-local.js');
+  assert.doesNotMatch(fonte, /DGGravacaoLocal/);
+});
+
 test('o 401 da mesa ao lado sobe pelo trava.js (sem tirar a conversa da tela durante a gravação)', () => {
   const fonte = le('mesa-lado.js');
   assert.match(fonte, /raiz\.DGTrava\.vaiPraLogin\(raiz\.location\.pathname \+ raiz\.location\.search\)/);
@@ -210,6 +263,9 @@ test('gravacao-local.js: o banco tem duas lojas criadas só se faltam (upgrade s
   assert.match(fonte, /if \(!db\.objectStoreNames\.contains\('pedacos'\)\) db\.createObjectStore\('pedacos'\)/);
   assert.match(fonte, /if \(!db\.objectStoreNames\.contains\('resumos'\)\) db\.createObjectStore\('resumos'\)/);
   assert.match(fonte, /r\.conta === conta && r\.agente === agente/);
+  assert.match(fonte, /db\.onversionchange = \(\) => \{ db\.close\(\); banco = null; \}/, 'a conexão se fecha para não bloquear o apagar do banco');
+  assert.match(fonte, /pedacos\.put\(\{ i, blob \}, \[gid, i\]\)/, 'cada pedaço guarda o próprio índice');
+  assert.match(fonte, /\.map\(\(r\) => \(\{ i: r\.i, blob: r\.blob \}\)\)/, 'a leitura devolve pares (índice, blob)');
   assert.doesNotMatch(fonte, /[—–]/);
 });
 

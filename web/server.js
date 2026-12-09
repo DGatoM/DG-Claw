@@ -66,7 +66,6 @@ const { criarCadeado, MSG_TRAVADO } = require('./lib/cadeado');
 const { criarMarca } = require('./lib/marca');
 const { lerAssetlinks } = require('./lib/assetlinks');
 const escopo = require('./lib/escopo');
-const { criarGravacoes, validaGid: validaGidGravacao } = require('./lib/gravacoes');
 
 const METODOS_QUE_ESCREVEM = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const TIPOS_ESTATICOS = {
@@ -209,22 +208,6 @@ function criarServidor(opcoes) {
   try { push.garantirChaves(); } catch (e) { log('erro', e.message); }
   // Texto livre que vai ao agente por outros caminhos (lembrete, mesa, aviso) passa pelo mesmo filtro do /send; lança se a config estiver ilegível.
   const filtroAnon = (slug, t) => (typeof t === 'string' && t && anonimizar.aplicaDigitado(slug) ? anonimizar.trocarDigitado(slug, t).texto : t);
-  // Gravação à prova de queda: os pedaços do microfone chegam aqui enquanto a pessoa grava (ver lib/gravacoes.js).
-  const gravacoes = criarGravacoes({
-    dataDir: config.dataDir, log, agora: opcoes.agora, voz, abrirArquivo: opcoes.abrirArquivoGravacoes,
-    intervaloMs: opcoes.gravacoesIntervaloMs, orfaMs: opcoes.gravacoesOrfaMs, maxBytes: opcoes.gravacoesMaxBytes, maxLoteBytes: opcoes.gravacoesMaxLoteBytes, maxAbertas: opcoes.gravacoesMaxAbertas,
-    entregarTexto: (meta, texto) => entregarGravacao(meta, texto),
-    // Antes de transcrever e de novo antes de entregar: o agente existe, é a mesma instância (não foi apagado e recriado
-    // com o mesmo nome) e, se a gravação é de colaborador, ele continua com acesso.
-    conferirEntrega: (meta) => {
-      const ag = registro.obter(meta.agente);
-      if (!ag) return { ok: false, motivo: `o agente ${meta.agente} não existe mais` };
-      if (instanciaDe(ag) !== (meta.instancia || null)) return { ok: false, motivo: `o agente ${meta.agente} foi recriado depois da gravação` };
-      const m = /^colaborador:(.+)$/.exec(meta.titular);
-      if (m) { const c = colaboradores.obter(m[1]); if (!c || c.revogado_em) return { ok: false, motivo: 'o colaborador que gravou não tem mais acesso' }; }
-      return { ok: true };
-    },
-  });
   const lembretes = criarLembretes({ config, registro, runner, push, log, agora: opcoes.agora, filtro: filtroAnon });
   caixa.permitir('/api/v1/lembretes');
   // Modo foco: o agente chega pela caixa (dgclaw-api), o retrato vai para a casa dele e o PUT do agente avisa o celular.
@@ -1017,7 +1000,6 @@ function criarServidor(opcoes) {
       return H.enviaJson(res, 200, Object.assign({ ok: true }, await sigilo.analisar(v.textos)));
     }
 
-    if (p === '/api/v1/gravacoes' || p.startsWith('/api/v1/gravacoes/')) return rotasGravacoes(req, res, url, sessao);
     if (p === '/api/v1/transcribe' && m === 'POST') return transcrever(req, res);
     if (p === '/api/v1/tts' && m === 'POST') return falar(req, res, sessao);
     if (p === '/api/v1/tts/cota' && m === 'GET') {
@@ -1390,74 +1372,6 @@ function criarServidor(opcoes) {
     const r = await voz.transcrever(a.dados, a.nome, a.tipo);
     if (r.erro) return H.erroJson(res, r.status, r.erro);
     return H.enviaJson(res, 200, { ok: true, text: r.texto, bytes: a.dados.length, audio_id: null });
-  }
-
-  // ── gravação à prova de queda ────────────────────────────────────────────
-  /** Quem é dono da gravação: o titular da sessão (dono ou colaborador). O colaborador só vê as do agente dele. */
-  function quemGravou(sessao) {
-    const colab = sessao && sessao.papel === 'colaborador';
-    return {
-      titular: identidadeDe(sessao),
-      agenteFixo: colab ? sessao.agente : null,
-      ator: colab ? { colaborador_id: sessao.colaborador_id, nome: sessao.nome || null, usuario: sessao.usuario } : null,
-    };
-  }
-
-  /** Entrega o texto recuperado pelo mesmo caminho do /send: filtro de anonimização, ator de quem gravou, idempotência. */
-  async function entregarGravacao(meta, texto) {
-    const agente = registro.obter(meta.agente);
-    if (!agente) return { ok: false, status: 404, erro: `o agente ${meta.agente} não existe mais` };
-    let final;
-    try { final = filtroAnon(agente.slug, texto); } catch (e) {
-      log('erro', `Anonimizar: texto recuperado de uma gravação para ${agente.slug} recusado (${e.codigo || e.message}).`);
-      return { ok: false, status: e.status || 503, erro: e.status ? e.message : `não consegui trocar os dados pessoais do texto: ${e.message}` };
-    }
-    const sessaoDe = meta.ator ? { papel: 'colaborador', agente: meta.agente, colaborador_id: meta.ator.colaborador_id, nome: meta.ator.nome, usuario: meta.ator.usuario } : { papel: 'dono' };
-    const cid = `grav-${meta.gid}`.slice(0, 64);
-    const entreguesAntes = pedidos.entreguesDe(agente.slug);
-    const r = await conversa.umaVez(agente, 'send', cid, () => conversa.enviar(agente, { text: final, cliente_id: cid }, atorDa(sessaoDe)), identidadeDe(sessaoDe));
-    if (r.status >= 300) return { ok: false, status: r.status, erro: (r.corpo && r.corpo.erro) || `o envio respondeu ${r.status}` };
-    if (!(r.corpo && r.corpo.repetido)) {
-      marcaAutor(agente.slug, sessaoDe, r);
-      if (!meta.ator) pedidos.donoRespondeu(agente.slug, opcoes.agora ? +opcoes.agora() : Date.now(), entreguesAntes);
-    }
-    return { ok: true };
-  }
-
-  const RX_ROTA_GRAVACAO = /^\/api\/v1\/gravacoes(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/;
-  const LIMITE_LOTE_HTTP = 9 * 1024 * 1024;   // um pouco acima do teto do lote, para a recusa sair com o motivo
-
-  async function rotasGravacoes(req, res, url, sessao) {
-    const m = req.method;
-    const r = RX_ROTA_GRAVACAO.exec(url.pathname);
-    if (!r) return H.erroJson(res, 404, `Não existe ${m} ${url.pathname.slice(0, 120)}.`);
-    const [, gid, acao] = r;
-    const quem = quemGravou(sessao);
-    const devolve = (x) => H.enviaJson(res, x.status, x.corpo);
-    if (!gid) {
-      if (m !== 'GET') return H.erroJson(res, 405, 'Use GET para listar as gravações abertas.');
-      // Colaborador fala só do agente dele, qualquer que seja o agent_id pedido (como o /tts).
-      const slug = quem.agenteFixo || url.searchParams.get('agent_id') || null;
-      return H.enviaJson(res, 200, { ok: true, gravacoes: await gravacoes.listar(quem, slug) });
-    }
-    if (!validaGidGravacao(gid)) return H.erroJson(res, 400, 'O código da gravação precisa ter de 8 a 64 caracteres entre letras, números, "-" e "_".');
-    if (!acao) {
-      if (m === 'GET') return devolve(await gravacoes.obter(gid, quem));
-      if (m === 'DELETE') return devolve(await gravacoes.descartar(gid, quem));
-      return H.erroJson(res, 405, 'Use GET para ver ou DELETE para descartar a gravação.');
-    }
-    if (m !== 'POST') return H.erroJson(res, 405, `Use POST em /api/v1/gravacoes/${gid}/${acao}.`);
-    if (acao === 'finalizar') return devolve(await gravacoes.finalizar(gid, quem));
-    if (acao === 'recuperar') return devolve(await gravacoes.recuperar(gid, quem));
-    if (acao !== 'pedacos') return H.erroJson(res, 404, `Não existe a ação "${acao.slice(0, 40)}" em /api/v1/gravacoes/<gid>.`);
-    const slug = quem.agenteFixo || url.searchParams.get('agent_id');
-    const agente = slug ? registro.obter(slug) : null;
-    if (!agente) return H.erroJson(res, 400, 'Diga de qual agente é a gravação em "agent_id" (o id de um agente que existe). Nada foi guardado.');
-    const de = Number(url.searchParams.get('de'));
-    const ate = Number(url.searchParams.get('ate'));
-    let dados;
-    try { dados = await H.lerCorpo(req, LIMITE_LOTE_HTTP); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
-    return devolve(await gravacoes.receberLote({ gid, quem, agente: agente.slug, instancia: instanciaDe(agente), mime: req.headers['content-type'], de, ate, dados }));
   }
 
   async function falar(req, res, sessao) {
@@ -1968,7 +1882,7 @@ function criarServidor(opcoes) {
   }
 
   return {
-    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, gravacoes, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
+    servidor, servidorAdmin, caminhoSocketAdmin, config, registro, auth, colaboradores, cadeado, contaColab, proxy, midia, conversa, anonimizar, filtroAnon, log, caixa, push, lembretes, avisos, chavesApi, diagnostico, estados, vigiaAtencao, vigiaSaudeRetida, prefsAtencao, integracoesVigia, sentinela,
     ouvir(porta, host) {
       return new Promise((resolve, reject) => {
         servidor.once('error', reject);
@@ -1981,14 +1895,13 @@ function criarServidor(opcoes) {
           vigiaSaudeRetida.iniciar();
           integracoesVigia.iniciar();
           sentinela.iniciar();
-          gravacoes.iniciar();
           if (vigiaYoutube) vigiaYoutube.iniciar();
           if (opcoes.semSocketAdmin) return resolve(servidor.address());
           return abreSocketAdmin().then(() => resolve(servidor.address()));
         });
       });
     },
-    fechar() { return Promise.all([cadeado.aguardar().catch(() => {}), gravacoes.aguardar().catch(() => {})]).then(() => new Promise((resolve) => { caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); gravacoes.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
+    fechar() { return cadeado.aguardar().catch(() => {}).then(() => new Promise((resolve) => { caixa.parar(); lembretes.parar(); avisos.parar(); vigiaAtencao.parar(); vigiaSaudeRetida.parar(); integracoesVigia.parar(); sentinela.parar(); if (vigiaYoutube) vigiaYoutube.parar(); proxy.fecharTudo(); anonimizar.encerrar(); servidorAdmin.closeAllConnections(); servidorAdmin.close(); servidor.closeAllConnections && servidor.closeAllConnections(); servidor.close(() => resolve()); })); },
   };
 }
 

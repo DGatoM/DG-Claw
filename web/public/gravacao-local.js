@@ -1,9 +1,11 @@
 /* gravacao-local.js: guarda no aparelho (IndexedDB) cada pedaço do áudio que está sendo gravado, para a gravação
-   sobreviver a uma página que cai. É a segunda cópia: a primeira vai ao servidor (ver gravacao-puro.js).
+   sobreviver a uma página que cai. É a única cópia: nada disto vai ao servidor (ver gravacao-puro.js).
    Banco próprio ("dg-gravacoes"), duas lojas:
-     pedacos  chave [gid, índice] -> { blob }
-     resumos  chave gid           -> { gid, conta, agente, mime, pedacos, iniciadaEm, em }
-   Cada gravação leva o nome da conta e o agente: outra pessoa que use o mesmo navegador não vê o áudio de quem gravou. */
+     pedacos  chave [gid, índice] -> { i, blob }
+     resumos  chave gid           -> { gid, conta, agente, mime, pedacos, iniciadaEm, em, estado? }
+   Cada gravação leva o nome da conta e o agente: outra pessoa que use o mesmo navegador não vê o áudio de quem gravou.
+   Apagar o banco inteiro (ao sair) é feito por quem sai, direto no indexedDB, e por isso esta conexão se fecha sozinha
+   quando alguém pede para trocar a versão ou apagar o banco (onversionchange): senão ela bloquearia o apagar. */
 (function (raiz) {
   'use strict';
   const NOME = 'dg-gravacoes';
@@ -20,7 +22,11 @@
           if (!db.objectStoreNames.contains('pedacos')) db.createObjectStore('pedacos');
           if (!db.objectStoreNames.contains('resumos')) db.createObjectStore('resumos');
         };
-        r.onsuccess = () => resolve(r.result);
+        r.onsuccess = () => {
+          const db = r.result;
+          db.onversionchange = () => { db.close(); banco = null; };
+          resolve(db);
+        };
         r.onerror = () => reject(r.error || new Error('não consegui abrir o banco de gravações'));
         r.onblocked = () => reject(new Error('o banco de gravações está bloqueado por outra janela'));
       });
@@ -47,21 +53,29 @@
   /** Guarda o pedaço `i` e atualiza o resumo da gravação, na mesma transação. */
   function guarda({ gid, conta, agente, mime, i, blob, iniciadaEm }) {
     return transacao('readwrite', (pedacos, resumos) => {
-      pedacos.put({ blob }, [gid, i]);
+      pedacos.put({ i, blob }, [gid, i]);
       resumos.put({ gid, conta, agente, mime, pedacos: i + 1, iniciadaEm, em: Date.now() }, gid);
     });
   }
 
-  /** As gravações guardadas desta conta e deste agente: [{ gid, mime, pedacos, iniciadaEm, em }]. */
+  /** As gravações guardadas desta conta e deste agente: [{ gid, mime, pedacos, iniciadaEm, em, estado }]. */
   function lista(conta, agente) {
     return transacao('readonly', (pedacos, resumos) => pedido(resumos.getAll()))
       .then((todos) => (todos || []).filter((r) => r && r.conta === conta && r.agente === agente));
   }
 
-  /** Os pedaços (Blob) de `de` em diante, em ordem. */
-  function pedacosDe(gid, de) {
-    return transacao('readonly', (pedacos) => pedido(pedacos.getAll(raiz.IDBKeyRange.bound([gid, de], [gid, Infinity]))))
-      .then((regs) => (regs || []).map((r) => r.blob));
+  /** Os pedaços da gravação, como pares { i, blob } (sem garantia de ordem nem de continuidade: quem usa confere). */
+  function pedacosDe(gid) {
+    return transacao('readonly', (pedacos) => pedido(pedacos.getAll(raiz.IDBKeyRange.bound([gid, 0], [gid, Infinity]))))
+      .then((regs) => (regs || []).filter((r) => r && Number.isInteger(r.i)).map((r) => ({ i: r.i, blob: r.blob })));
+  }
+
+  /** Marca o estado da gravação no resumo (por exemplo 'enviando'), sem mexer no resto. */
+  function marca(gid, estado) {
+    return transacao('readwrite', (pedacos, resumos) => {
+      const rq = resumos.get(gid);
+      rq.onsuccess = () => { if (rq.result) resumos.put(Object.assign({}, rq.result, { estado }), gid); };
+    });
   }
 
   function apaga(gid) {
@@ -78,17 +92,12 @@
     for (const r of todos || []) if (r && typeof r.em === 'number' && r.em < limite) await apaga(r.gid);
   }
 
-  /** Sair da conta: apaga o banco inteiro (todas as contas e agentes deste aparelho). */
-  async function apagaBanco() {
-    if (banco) { try { (await banco).close(); } catch (e) { /* já estava fechado */ } banco = null; }
-    if (!raiz.indexedDB) return;
-    await new Promise((resolve, reject) => {
-      const r = raiz.indexedDB.deleteDatabase(NOME);
-      r.onsuccess = () => resolve();
-      r.onerror = () => reject(r.error || new Error('não consegui apagar o banco de gravações'));
-      r.onblocked = () => { console.warn('gravações: outra janela ainda usa o banco; ele some quando ela fechar'); resolve(); };
-    });
+  /** Fecha a conexão desta página (antes de apagar o banco inteiro). */
+  async function fecha() {
+    if (!banco) return;
+    const b = banco; banco = null;
+    try { (await b).close(); } catch (e) { /* já estava fechado ou nunca abriu */ }
   }
 
-  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, apaga, limpaAntigas, apagaBanco, RETENCAO_MS: 7 * 24 * 3600 * 1000 };
+  raiz.DGGravacaoLocal = { guarda, lista, pedacosDe, marca, apaga, limpaAntigas, fecha, RETENCAO_MS: 7 * 24 * 3600 * 1000 };
 })(typeof window !== 'undefined' ? window : globalThis);

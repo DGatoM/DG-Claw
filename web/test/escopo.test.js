@@ -27,8 +27,6 @@ const LIBERADOS = [
   ['GET', '/api/v1/agents/ana/rota-nova'], ['PUT', '/api/v1/agents/ana/algo/mais/fundo'], ['DELETE', '/api/v1/agents/ana/qualquer-coisa'],
   ['GET', '/api/v1/media/0123456789abcdef'], ['GET', '/api/v1/media/0123456789abcdef/thumb'], ['GET', '/api/v1/media/0123456789abcdef/visual'],
   ['POST', '/api/v1/transcribe'], ['POST', '/api/v1/tts'], ['GET', '/api/v1/tts/cota'],
-  ['GET', '/api/v1/gravacoes'], ['GET', '/api/v1/gravacoes/tela-1700000000000-abcd1234'], ['DELETE', '/api/v1/gravacoes/tela-1700000000000-abcd1234'],
-  ['POST', '/api/v1/gravacoes/tela-1700000000000-abcd1234/pedacos'], ['POST', '/api/v1/gravacoes/tela-1700000000000-abcd1234/finalizar'], ['POST', '/api/v1/gravacoes/tela-1700000000000-abcd1234/recuperar'],
   ['GET', '/api/v1/conectar/docs.md'], ['GET', '/api/v1/login/docs.md'],
   // o painel inteiro do agente dele
   ['GET', '/p/ana/'], ['GET', '/p/ana'], ['GET', '/p/ana/index.html'], ['GET', '/p/ana/js/app.js'], ['GET', '/p/ana/css/estilo.css'],
@@ -306,12 +304,4 @@ test('escopo: os logs dos agentes são fechados para o colaborador (rotas, docum
   assert.equal(pag.status, 302);
   assert.equal(pag.redirecionar, '/a/ana');
   assert.equal(avalia(COLAB_LOGS, 'GET', '/p/ana/api/v1/logs/agentes').ok, true, 'o painel da ana é dela; a trava de /p/.../logs fica no server.js');
-});
-
-test('escopo: gravações em andamento: só as formas certas passam ao colaborador; o resto nasce fechado', () => {
-  const gid = 'tela-1700000000000-abcd1234';
-  assert.equal(avalia(COLAB, 'POST', '/api/v1/gravacoes').status, 405, 'a lista só aceita GET');
-  for (const v of ['/api/v1/gravacoes/curto', `/api/v1/gravacoes/${gid}/outra`, `/api/v1/gravacoes/${gid}/pedacos/x`, '/api/v1/gravacoes/..%2Fx', `/api/v1/gravacoes/${gid}%2f..`, '/api/v1/gravacoesx', `/api/v1/gravacoes//${gid}`]) {
-    for (const m of ['GET', 'POST', 'DELETE']) assert.equal(avalia(COLAB, m, v).ok, false, `${m} ${v}`);
-  }
 });
