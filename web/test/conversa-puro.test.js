@@ -52,7 +52,7 @@ test('conversa.js: só o envio direto marca o áudio, o caminho do campo não', 
   const ramoCampo = corpo.slice(corpo.indexOf('if (!manda) {'), corpo.indexOf('await enviarTexto('));
   assert.ok(ramoCampo.includes('entrada.value'), 'achou o ramo do campo');
   assert.ok(!/textoDaFala|marcaAudio/.test(ramoCampo), 'o ramo do campo não marca');
-  assert.match(corpo, /enviarTexto\(PURO\.textoDaFala\(texto, true\), null,/);
+  assert.match(corpo, /enviarTexto\(PURO\.textoDaFala\(texto, true\)\)/);
 });
 
 test('conversa.html carrega o conversa-puro.js antes do conversa.js', () => {

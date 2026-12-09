@@ -46,8 +46,17 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
   conversa livre (sem gravação, texto no campo ou envio em curso); com a tela à vista nenhum caminho automático recarrega
   nem leva a outra página. A página `/cadeado` continua levando de volta ao endereço de origem.
 - **Sessão expirada com a tela à vista não tira a pessoa dela.** Em vez de levar ao login de surpresa, a tela é coberta por
-  uma camada opaca, sem nada clicável por baixo, com o botão "Entrar de novo". Ao aparecer, a cobertura pausa todo som e vídeo da página e cancela a fila de leitura em voz alta (nada toca por baixo). Só com a tela escondida, sem gravação e com a conversa livre (sem texto no campo nem envio em curso) vai ao login como antes. Expirar a sessão nunca apaga as gravações guardadas: depois de entrar de novo com a mesma conta, a conversa oferece recuperá-las.
-  Durante uma gravação a cobertura aparece e o microfone continua gravando por baixo; a gravação fica guardada no aparelho (ver [GRAVACAO.md](GRAVACAO.md)).
+  uma camada opaca, sem nada clicável por baixo, com o botão "Entrar de novo". Ao aparecer, a cobertura pausa todo som e
+  vídeo da página, cancela a fila de leitura em voz alta e esvazia os quadros dos visuais da conversa (voltam ao
+  Continuar). Se há algo só na memória da página (gravação em andamento, áudio ainda sem texto, texto no campo, anexos ou
+  envios em curso), "Entrar de novo" NÃO navega esta aba: abre o login numa aba nova, e a cobertura passa a pedir "Depois
+  de entrar na outra aba, volte aqui e toque em Continuar". Continuar confere a sessão (`GET /api/v1/agents`): com
+  `200` tira a cobertura e a conversa se religa sem recarregar; com `401` a cobertura fica com a mensagem. A gravação
+  continuou por baixo e, quando a pessoa parar, segue o fluxo normal (transcrever e enviar) já com a sessão nova; se a
+  transcrição de um áudio parado der `401`, o áudio fica em memória e o "Tentar de novo" o reaproveita depois do
+  Continuar. Sem nada a preservar, o botão navega esta aba como sempre. Só com a tela escondida e a conversa livre a
+  página vai ao login sozinha. Se o `trava.js` não carregou, a própria conversa mostra uma cobertura mínima equivalente.
+  A gravação nunca é guardada fora da memória da página: fechar a aba durante a gravação perde o áudio.
 - **Sem rede, a tela também cobre.** Quando o prazo acaba, a própria tela se cobre sem esperar o servidor e só se descobre quando o servidor confirma que a sessão está destravada. Sem conexão, ela avisa que precisa de internet para destravar.
 
 ## O que trava

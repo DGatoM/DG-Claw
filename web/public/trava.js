@@ -395,9 +395,44 @@
     });
   }
 
-  /* Sessão expirada. Tela à vista (ou gravando): um aviso com botão, a pessoa decide quando sair. Tela escondida e
-     sem gravação: vai ao login como sempre. `destinoNext` é o caminho para voltar depois de entrar. */
+  /* Sessão expirada. Tela à vista (ou com algo a preservar): uma cobertura opaca com o botão "Entrar de novo". Tela escondida e
+     página livre: vai ao login como sempre. `destinoNext` é o caminho para voltar depois de entrar.
+     Com gravação em andamento, áudio sem texto, texto no campo, anexos ou envios em curso (a conversa diz, em
+     DGConversaPodeSair), "Entrar de novo" NÃO navega esta aba: abre o login numa aba nova, e a cobertura passa a pedir
+     "Continuar" quando a pessoa voltar. Continuar confere a sessão; com ela renovada, tira a cobertura e a conversa se
+     religa, e a gravação (que seguiu por baixo) vai pelo fluxo normal já com a sessão nova. Sem nada a preservar, o botão
+     navega esta aba. */
   let avisoLogin = null;
+  const iframesSuspensos = [];
+  /* Os visuais da conversa (iframes) podem tocar mídia: sob a cobertura ficam em about:blank, e voltam ao Continuar. */
+  function suspendeIframes() {
+    const fs = document.querySelectorAll ? document.querySelectorAll('iframe') : [];
+    for (let i = 0; i < fs.length; i++) {
+      const f = fs[i];
+      try {
+        const src = f.getAttribute('src');
+        if (!src || src === 'about:blank') continue;
+        iframesSuspensos.push({ f: f, src: src });
+        f.setAttribute('src', 'about:blank');
+      } catch (e) { console.warn('trava: não suspendi um quadro sob a cobertura:', e.message); }
+    }
+  }
+  function restauraIframes() {
+    while (iframesSuspensos.length) {
+      const x = iframesSuspensos.pop();
+      try { x.f.setAttribute('src', x.src); } catch (e) { console.warn('trava: não restaurei um quadro:', e.message); }
+    }
+  }
+  function tiraCobertura() {
+    if (avisoLogin && avisoLogin.parentNode) avisoLogin.parentNode.removeChild(avisoLogin);
+    avisoLogin = null;
+    document.documentElement.classList.remove('dgclaw-expirou');
+    const irmaos = document.body ? document.body.children : [];
+    for (let i = 0; i < irmaos.length; i++) {
+      try { irmaos[i].removeAttribute('inert'); irmaos[i].removeAttribute('aria-hidden'); } catch (e) { console.warn('trava: não reabri um elemento sob a cobertura:', e.message); }
+    }
+    restauraIframes();
+  }
   function vaiPraLogin(destinoNext) {
     const alvo = '/login?next=' + encodeURIComponent(destinoNext || destino());
     const visivel = document.visibilityState;
@@ -405,7 +440,7 @@
     if (!document.body) { document.addEventListener('DOMContentLoaded', function () { vaiPraLogin(destinoNext); }, { once: true }); return; }
     if (avisoLogin && avisoLogin.isConnected !== false) return;
     // Cobertura OPACA de tela inteira: nada do que está por baixo fica à mostra nem recebe toque. A gravação, se houver,
-    // continua rodando por baixo (o gravador não é tocado aqui) e fica guardada no aparelho e no servidor.
+    // continua rodando por baixo (o gravador não é tocado aqui).
     const st = document.createElement('style');
     st.textContent =
       'html.dgclaw-expirou body>*:not(#dgclawLoginExpirou){visibility:hidden!important;pointer-events:none!important}' +
@@ -415,7 +450,7 @@
       '#dgclawLoginExpirou .cx{width:100%;max-width:380px;text-align:center}' +
       '#dgclawLoginExpirou h1{font-size:22px;margin:0 0 8px;font-weight:700}' +
       '#dgclawLoginExpirou p{margin:0 0 22px;color:#b7cdbd;overflow-wrap:anywhere}' +
-      '#dgclawLoginExpirou button{width:100%;min-height:56px;border:0;border-radius:16px;background:#2f9e5e;color:#fff;font:inherit;font-size:18px;font-weight:700;cursor:pointer}';
+      '#dgclawLoginExpirou button{width:100%;min-height:56px;border:0;border-radius:16px;background:#2f9e5e;color:#fff;font:inherit;font-size:18px;font-weight:700;cursor:pointer;margin-bottom:12px}';
     (document.head || document.documentElement).appendChild(st);
     avisoLogin = document.createElement('div');
     avisoLogin.id = 'dgclawLoginExpirou';
@@ -423,17 +458,38 @@
     const cx = document.createElement('div'); cx.className = 'cx';
     const h = document.createElement('h1'); h.textContent = 'Sua sessão expirou';
     const t = document.createElement('p');
-    t.textContent = conversaGravando()
-      ? 'A gravação continua e o que já foi gravado está guardado neste aparelho. Ao entrar de novo, a conversa oferece recuperar o áudio.'
-      : 'Entre de novo para continuar.';
+    t.textContent = conversaPodeSair()
+      ? 'Entre de novo para continuar.'
+      : 'O que está aberto nesta página (gravação, texto ou envio) continua aqui. Toque em Entrar de novo: o login abre em outra aba, para você não perder nada.';
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = 'Entrar de novo';
-    b.addEventListener('click', function () { location.href = alvo; });
-    cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); avisoLogin.appendChild(cx);
+    const c = document.createElement('button');
+    c.type = 'button'; c.textContent = 'Continuar'; c.hidden = true;
+    b.addEventListener('click', function () {
+      // conferido no toque: o que havia para preservar pode ter acabado (a gravação parou e foi enviada, por exemplo)
+      if (conversaPodeSair()) { location.href = alvo; return; }
+      janela.open('/login?next=/', '_blank', 'noopener');
+      t.textContent = 'Depois de entrar na outra aba, volte aqui e toque em Continuar.';
+      c.hidden = false;
+    });
+    c.addEventListener('click', function () {
+      c.disabled = true;
+      fetchOriginal('/api/v1/agents', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+        if (r.status === 401) { t.textContent = 'A sessão ainda não foi renovada. Entre na outra aba e toque em Continuar.'; return; }
+        if (!r.ok) { t.textContent = 'Não consegui conferir a sessão (o app respondeu ' + r.status + '). Toque em Continuar de novo.'; return; }
+        tiraCobertura();
+        confere(true);
+        if (typeof janela.DGConversaRetoma === 'function') retoma();
+      }).catch(function (e) {
+        t.textContent = e instanceof TypeError ? mensagemSemConexao(e.message) : 'Não consegui conferir a sessão (' + (e.message || 'sem motivo') + '). Toque em Continuar de novo.';
+      }).then(function () { c.disabled = false; });
+    });
+    cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); cx.appendChild(c); avisoLogin.appendChild(cx);
     document.body.appendChild(avisoLogin);
     document.documentElement.classList.add('dgclaw-expirou');
-    // o microfone continua gravando: só o que toca para (inclusive a fila de leitura em voz alta, que a conversa cancela)
+    // o microfone continua gravando: só o que toca para (a fila de leitura em voz alta, que a conversa cancela, e os quadros dos visuais)
     silenciaMidia(document, janela.speechSynthesis, janela.DGConversaSilencia);
+    suspendeIframes();
     const irmaos = document.body.children;
     for (let i = 0; i < irmaos.length; i++) {
       if (irmaos[i] === avisoLogin) continue;
@@ -474,14 +530,10 @@
   /* Saída pela senha: encerra a sessão travada e leva ao login. Entrar com a senha cria uma sessão já destravada. */
   function entrarComSenha() {
     senhaEl.disabled = true; msgEl.textContent = '';
-    // sair da conta apaga as gravações guardadas neste aparelho (a conversa também faz isto no botão Sair)
-    // a limpeza é uma função só (limpa-gravacoes.js): avisa as outras abas e apaga o banco; a saída não fica presa por ela
-    const apagou = janela.DGLimpaGravacoes ? janela.DGLimpaGravacoes.sair() : Promise.resolve(false);
-    if (!janela.DGLimpaGravacoes) console.warn('trava: limpa-gravacoes.js não carregou; as gravações guardadas neste aparelho não foram apagadas ao sair.');
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);
-        return apagou.then(function () { location.href = '/login?next=' + encodeURIComponent(destino()); });   // pedido explícito da pessoa: vai direto
+        location.href = '/login?next=' + encodeURIComponent(destino());   // pedido explícito da pessoa: vai direto
       }).catch(function (e) {
         senhaEl.disabled = false;
         msgEl.textContent = 'Não consegui encerrar a sessão para você entrar com a senha (' + (e.message || 'sem rede') + '). Confira a internet e toque de novo.';

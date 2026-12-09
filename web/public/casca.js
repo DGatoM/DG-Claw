@@ -229,16 +229,6 @@
     document.head.appendChild(s);
   }
 
-  /* A limpeza das gravações guardadas no aparelho ao sair (limpa-gravacoes.js) também precisa estar em toda tela com o
-     menu, inclusive nas páginas do painel (/p/<agente>/), que só carregam este arquivo. */
-  function carregaLimpeza() {
-    if (raiz.DGLimpaGravacoes || document.querySelector('script[src="/limpa-gravacoes.js"]')) return;
-    const s = document.createElement('script');
-    s.src = '/limpa-gravacoes.js';
-    s.onerror = () => console.warn('casca: /limpa-gravacoes.js não carregou; o botão Sair não apagará as gravações guardadas neste aparelho.');
-    document.head.appendChild(s);
-  }
-
   function monta(opcoes) {
     const o = opcoes || {};
     est.pagina = o.pagina || '';
@@ -247,7 +237,6 @@
     if (!document.body) { document.addEventListener('DOMContentLoaded', () => monta(o)); return Promise.resolve(); }
     if ($('cabecalho')) return Promise.resolve();   // já montada
     carregaTrava();
-    carregaLimpeza();
     document.documentElement.classList.add('casca');
     document.body.insertAdjacentHTML('afterbegin', MARCACAO_CABECALHO + marcacaoMenu());
     pintaTitulo();
@@ -308,5 +297,5 @@
     if (est.pronto && raiz.DGMenuLado) raiz.DGMenuLado.extras(lista);
   }
 
-  return { monta, ativa, extras, escolheAgente, abreMenu, tutorialMenu, injetaMenu, guardaAgente, carregaTrava, carregaLimpeza };
+  return { monta, ativa, extras, escolheAgente, abreMenu, tutorialMenu, injetaMenu, guardaAgente, carregaTrava };
 });
