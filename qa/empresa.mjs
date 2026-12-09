@@ -17,18 +17,24 @@ try {
   for (const width of [1440, 390]) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-empresa-'));
     for (const item of ['runner', 'cofre', 'config', 'home']) fs.mkdirSync(path.join(temp, item));
+    if (process.getuid() === 0) fs.chownSync(path.join(temp, 'home'), 1001, 1001);
     const senha = crypto.randomUUID();
     const t = await ajuda.subirWeb({ senha, agentes: [
       { slug: 'admin', nome: 'Admin', agente_id: 'a0', runner: 'http://127.0.0.1:1' },
       { slug: 'teste', nome: 'Agente de teste', agente_id: 'a1', instancia: crypto.randomUUID(),
-        runner: 'http://127.0.0.1:1', cofre_arquivo: path.join(temp, 'cofre/cofre.env') }],
+        runner: 'http://127.0.0.1:1', home_host: path.join(temp, 'home'), cofre_arquivo: path.join(temp, 'cofre/cofre.env') }],
     opcoesServidor: { publicDir: path.join(raiz, 'web/public'), ativarRecursosEmpresa: async () => {}, semSocketAdmin: true } });
     const ctx = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 }, baseURL: 'http://127.0.0.1:' + t.porta });
     try {
       const page = await ctx.newPage();
       const login = await ctx.request.post('/login', { data: { usuario: 'dono', senha }, headers: { Origin: 'http://127.0.0.1:' + t.porta } });
       assert.equal(login.status(), 200);
-      await page.goto('/empresa?agente=admin');
+      await page.goto('/a/admin');
+      if (width === 390) await page.locator('#btnMenu').click();
+      const grupo = page.locator('#mlG-seguranca-b');
+      if (await grupo.getAttribute('aria-expanded') !== 'true') await grupo.click();
+      await page.getByRole('link', { name: 'Recursos da empresa', exact: true }).click();
+      await page.waitForURL('**/empresa?agente=admin');
       await page.getByText('Nova skill', { exact: true }).waitFor({ state: 'attached' });
       await page.locator('#btnTutorial').click();
       assert.ok(await page.locator('details').evaluate(d => d.open));
