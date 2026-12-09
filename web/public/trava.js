@@ -6,7 +6,6 @@
      - avisa o uso (toque, tecla, rolagem), no máximo 1 aviso por minuto, e a cada 30 s enquanto a conversa visível
        está ocupada (gravando, ouvindo a voz do agente ou esperando a resposta: window.DGConversaOcupada());
      - ao destravar, devolve a conversa sem recarregar a página quando ela expõe window.DGConversaRetoma();
-     - sessão expirada (401) com a tela à vista vira um aviso com botão, nunca um redirecionamento de surpresa (vaiPraLogin);
      - pergunta o estado ao voltar para o app, no relógio e a cada minuto;
      - cobre a tela inteira quando o servidor diz que travou (resposta 423 ou "event: travado" no stream);
      - chama o Face ID dentro do toque do botão e manda a assinatura para o servidor;
@@ -106,6 +105,11 @@
     return { id: cred.id, rawId: bufParaB64u(cred.rawId), type: cred.type, response: resp };
   }
 
+  /* Sem rede com a tela coberta: precisa de conexão para destravar. */
+  function mensagemSemConexao(motivo) {
+    return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
+  }
+
   /* A conversa visível e ocupada (gravando, ouvindo a voz, esperando o agente) conta como uso, mesmo sem toque. */
   function deveBater(e) { return !!e && e.visivel === 'visible' && !e.aberto && !!e.ocupada; }
 
@@ -117,34 +121,15 @@
     if (e.temGancho) return 'retoma';
     return e.visivel === 'hidden' && !e.ocupada ? 'recarrega' : 'esconde';
   }
-  /* O gancho de retomada falhou: 'recarrega' só com a tela escondida e a página ociosa; à vista, 'tenta' ler de novo em
-     alguns segundos; escondida mas ocupada, 'esconde' (não faz nada). */
+  /* O gancho de retomada falhou: 'recarrega' só com a tela escondida e a página ociosa (nada a perder); à vista, ou com algo
+     a preservar, não recarrega e 'tenta' ler de novo em alguns segundos. */
   function decideFalhaRetomada(e) {
-    if (!e) return 'esconde';
-    if (e.visivel === 'visible') return 'tenta';
-    return e.ocupada ? 'esconde' : 'recarrega';
+    if (!e) return 'tenta';
+    if (e.visivel === 'visible' || e.ocupada) return 'tenta';
+    return 'recarrega';
   }
 
-  /* Sessão expirada (401): tela à vista ou gravando nunca sai sozinha. Só com a tela escondida, sem gravação e com a página
-     livre (`podeSair`: sem texto no campo, sem envio em curso) redireciona. */
-  function decideExpirada(e) { return e && e.visivel === 'hidden' && !e.gravando && e.podeSair !== false ? 'redireciona' : 'aviso'; }
-
-  /* Sem rede com a tela coberta: precisa de conexão para destravar. */
-  function mensagemSemConexao(motivo) {
-    return 'Sem conexão com o servidor' + (motivo ? ' (' + motivo + ')' : '') + '. Preciso de internet para destravar: confira a conexão e toque de novo.';
-  }
-
-  /** Para tudo o que toca na página (áudio, vídeo, voz do navegador): a cobertura de sessão expirada não deixa som por baixo. */
-  function silenciaMidia(doc, sintese, aoSilenciar) {
-    try { if (typeof aoSilenciar === 'function') aoSilenciar(); } catch (e) { console.warn('trava: a conversa não parou a fila de voz:', e.message); }
-    try {
-      const itens = doc.querySelectorAll ? doc.querySelectorAll('audio,video') : [];
-      for (let i = 0; i < itens.length; i++) { try { itens[i].pause(); } catch (e) { console.warn('trava: não pausei uma mídia:', e.message); } }
-    } catch (e) { console.warn('trava: não consegui achar as mídias da página:', e.message); }
-    try { if (sintese && typeof sintese.cancel === 'function') sintese.cancel(); } catch (e) { console.warn('trava: não cancelei a voz do navegador:', e.message); }
-  }
-
-  const puro = { silenciaMidia, deveBater, decideRetomada, decideFalhaRetomada, decideExpirada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
+  const puro = { deveBater, decideRetomada, decideFalhaRetomada, BATIDA_MS, mensagemSemConexao, b64uParaBuf, bufParaB64u, rotuloBiometria, comArtigo, traduzErro, destinoSeguro, publicKeyGet, publicKeyCreate, credParaJson, API };
   if (!janela.document) return puro;
 
   /* ── Parte com DOM ──────────────────────────────────────────────────────── */
@@ -161,12 +146,16 @@
   let raiz = null; let btn = null; let msgEl = null; let subEl = null; let senhaEl = null;
 
   const modoPagina = () => !!(document.body && document.body.hasAttribute('data-cadeado-pagina'));
+  function destino() {
+    if (modoPagina()) return destinoSeguro(new URLSearchParams(location.search).get('next'));
+    return location.pathname + location.search;
+  }
+
   /* Ganchos que a conversa expõe (conversa.js). Uma exceção neles nunca derruba o cadeado: vale "não está ocupada". */
   function chamaGancho(nome) {
     try { return typeof janela[nome] === 'function' ? !!janela[nome]() : false; } catch (e) { console.warn('trava: ' + nome + ' falhou:', e.message); return false; }
   }
   const conversaOcupada = () => chamaGancho('DGConversaOcupada');
-  const conversaGravando = () => chamaGancho('DGConversaGravando');
   // a conversa diz se a página pode ser deixada sem perder nada (sem texto no campo, envio ou cópia de gravação em uso)
   const conversaPodeSair = () => (typeof janela.DGConversaPodeSair === 'function' ? chamaGancho('DGConversaPodeSair') : true);
   function destino() {
@@ -232,7 +221,7 @@
   function confere(contaComoUso) {
     if (!fetchOriginal) return Promise.resolve();
     return pede(API + '/estado').then(function (r) {
-      if (r.status === 401) { vaiPraLogin(); return; }   // sem sessão: aviso com botão (ou login, se a tela está escondida)
+      if (r.status === 401) return;          // sem sessão: a própria página leva ao login
       if (!r.ok) { console.warn('trava: /estado respondeu ' + r.status, r.d.erro || ''); avisaSemConexao('o servidor respondeu ' + r.status); return; }
       aplicaEstado(r.d);
       if (r.d.travado) { mostra(); return; }
@@ -360,7 +349,7 @@
   }
   function buscaOpcoes() {
     return pede(API + '/verificar/opcoes').then(function (r) {
-      if (r.status === 401) { vaiPraLogin(); throw new Error(''); }
+      if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(destino()); throw new Error(''); }
       if (!r.ok) {
         if (r.d && r.d.motivo === 'sem_passkey') {
           if (btn) btn.disabled = true;
@@ -376,7 +365,7 @@
   /* Destravou. A conversa se religa sozinha (stream e thread) em vez de recarregar a página: recarregar joga fora a
      gravação em andamento, o texto digitado e o que ainda está sendo enviado. */
   function vaiPraFrente(estadoNovo) {
-    const acao = decideRetomada({ modoPagina: modoPagina(), temGancho: typeof janela.DGConversaRetoma === 'function', ocupada: conversaOcupada() || !conversaPodeSair(), visivel: document.visibilityState });
+    const acao = decideRetomada({ modoPagina: modoPagina(), temGancho: typeof janela.DGConversaRetoma === 'function', ocupada: !conversaPodeSair(), visivel: document.visibilityState });
     if (acao === 'navega') { location.replace(destino()); return; }
     if (acao === 'recarrega') { location.reload(); return; }
     if (estadoNovo) aplicaEstado(estadoNovo);   // antes de esconder: o relógio velho cobriria a tela de novo
@@ -385,118 +374,14 @@
     if (acao === 'esconde') return;
     retoma();
   }
-  /* Religa a conversa. Se falhar: escondida e ociosa recarrega; à vista NUNCA recarrega, tenta de novo em 5 s. */
+  /* Religa a conversa. Se falhar: escondida e ociosa recarrega; à vista, ou com algo a preservar, NUNCA recarrega e tenta de novo em 5 s. */
   function retoma() {
     Promise.resolve().then(function () { return janela.DGConversaRetoma(); }).catch(function (e) {
       console.warn('trava: a conversa não conseguiu se religar depois de destravar (' + (e && e.message ? e.message : 'sem motivo') + ')');
-      const dec = decideFalhaRetomada({ ocupada: conversaOcupada() || !conversaPodeSair(), visivel: document.visibilityState });
+      const dec = decideFalhaRetomada({ ocupada: !conversaPodeSair(), visivel: document.visibilityState });
       if (dec === 'recarrega') location.reload();
       else if (dec === 'tenta') setTimeout(retoma, 5000);
     });
-  }
-
-  /* Sessão expirada. Tela à vista (ou com algo a preservar): uma cobertura opaca com o botão "Entrar de novo". Tela escondida e
-     página livre: vai ao login como sempre. `destinoNext` é o caminho para voltar depois de entrar.
-     Com gravação em andamento, áudio sem texto, texto no campo, anexos ou envios em curso (a conversa diz, em
-     DGConversaPodeSair), "Entrar de novo" NÃO navega esta aba: abre o login numa aba nova, e a cobertura passa a pedir
-     "Continuar" quando a pessoa voltar. Continuar confere a sessão; com ela renovada, tira a cobertura e a conversa se
-     religa, e a gravação (que seguiu por baixo) vai pelo fluxo normal já com a sessão nova. Sem nada a preservar, o botão
-     navega esta aba. */
-  let avisoLogin = null;
-  const iframesSuspensos = [];
-  /* Os visuais da conversa (iframes) podem tocar mídia: sob a cobertura ficam em about:blank, e voltam ao Continuar. */
-  function suspendeIframes() {
-    const fs = document.querySelectorAll ? document.querySelectorAll('iframe') : [];
-    for (let i = 0; i < fs.length; i++) {
-      const f = fs[i];
-      try {
-        const src = f.getAttribute('src');
-        if (!src || src === 'about:blank') continue;
-        iframesSuspensos.push({ f: f, src: src });
-        f.setAttribute('src', 'about:blank');
-      } catch (e) { console.warn('trava: não suspendi um quadro sob a cobertura:', e.message); }
-    }
-  }
-  function restauraIframes() {
-    while (iframesSuspensos.length) {
-      const x = iframesSuspensos.pop();
-      try { x.f.setAttribute('src', x.src); } catch (e) { console.warn('trava: não restaurei um quadro:', e.message); }
-    }
-  }
-  function tiraCobertura() {
-    if (avisoLogin && avisoLogin.parentNode) avisoLogin.parentNode.removeChild(avisoLogin);
-    avisoLogin = null;
-    document.documentElement.classList.remove('dgclaw-expirou');
-    const irmaos = document.body ? document.body.children : [];
-    for (let i = 0; i < irmaos.length; i++) {
-      try { irmaos[i].removeAttribute('inert'); irmaos[i].removeAttribute('aria-hidden'); } catch (e) { console.warn('trava: não reabri um elemento sob a cobertura:', e.message); }
-    }
-    restauraIframes();
-  }
-  function vaiPraLogin(destinoNext) {
-    const alvo = '/login?next=' + encodeURIComponent(destinoNext || destino());
-    const visivel = document.visibilityState;
-    if (decideExpirada({ visivel: visivel, gravando: conversaGravando(), podeSair: conversaPodeSair() }) === 'redireciona') { location.href = alvo; return; }
-    if (!document.body) { document.addEventListener('DOMContentLoaded', function () { vaiPraLogin(destinoNext); }, { once: true }); return; }
-    if (avisoLogin && avisoLogin.isConnected !== false) return;
-    // Cobertura OPACA de tela inteira: nada do que está por baixo fica à mostra nem recebe toque. A gravação, se houver,
-    // continua rodando por baixo (o gravador não é tocado aqui).
-    const st = document.createElement('style');
-    st.textContent =
-      'html.dgclaw-expirou body>*:not(#dgclawLoginExpirou){visibility:hidden!important;pointer-events:none!important}' +
-      '#dgclawLoginExpirou{position:fixed;inset:0;z-index:2147483647;background:#12251b;color:#eef6ef;display:flex;align-items:center;justify-content:center;' +
-      'padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));box-sizing:border-box;visibility:visible!important;pointer-events:auto!important;' +
-      'font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
-      '#dgclawLoginExpirou .cx{width:100%;max-width:380px;text-align:center}' +
-      '#dgclawLoginExpirou h1{font-size:22px;margin:0 0 8px;font-weight:700}' +
-      '#dgclawLoginExpirou p{margin:0 0 22px;color:#b7cdbd;overflow-wrap:anywhere}' +
-      '#dgclawLoginExpirou button{width:100%;min-height:56px;border:0;border-radius:16px;background:#2f9e5e;color:#fff;font:inherit;font-size:18px;font-weight:700;cursor:pointer;margin-bottom:12px}';
-    (document.head || document.documentElement).appendChild(st);
-    avisoLogin = document.createElement('div');
-    avisoLogin.id = 'dgclawLoginExpirou';
-    avisoLogin.setAttribute('role', 'alertdialog'); avisoLogin.setAttribute('aria-modal', 'true');
-    const cx = document.createElement('div'); cx.className = 'cx';
-    const h = document.createElement('h1'); h.textContent = 'Sua sessão expirou';
-    const t = document.createElement('p');
-    t.textContent = conversaPodeSair()
-      ? 'Entre de novo para continuar.'
-      : 'O que está aberto nesta página (gravação, texto ou envio) continua aqui. Toque em Entrar de novo: o login abre em outra aba, para você não perder nada.';
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = 'Entrar de novo';
-    const c = document.createElement('button');
-    c.type = 'button'; c.textContent = 'Continuar'; c.hidden = true;
-    b.addEventListener('click', function () {
-      // conferido no toque: o que havia para preservar pode ter acabado (a gravação parou e foi enviada, por exemplo)
-      if (conversaPodeSair()) { location.href = alvo; return; }
-      janela.open('/login?next=/', '_blank', 'noopener');
-      t.textContent = 'Depois de entrar na outra aba, volte aqui e toque em Continuar.';
-      c.hidden = false;
-    });
-    c.addEventListener('click', function () {
-      c.disabled = true;
-      fetchOriginal('/api/v1/agents', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
-        if (r.status === 401) { t.textContent = 'A sessão ainda não foi renovada. Entre na outra aba e toque em Continuar.'; return; }
-        if (!r.ok) { t.textContent = 'Não consegui conferir a sessão (o app respondeu ' + r.status + '). Toque em Continuar de novo.'; return; }
-        tiraCobertura();
-        confere(true);
-        if (typeof janela.DGConversaRetoma === 'function') retoma();
-      }).catch(function (e) {
-        t.textContent = e instanceof TypeError ? mensagemSemConexao(e.message) : 'Não consegui conferir a sessão (' + (e.message || 'sem motivo') + '). Toque em Continuar de novo.';
-      }).then(function () { c.disabled = false; });
-    });
-    cx.appendChild(h); cx.appendChild(t); cx.appendChild(b); cx.appendChild(c); avisoLogin.appendChild(cx);
-    document.body.appendChild(avisoLogin);
-    document.documentElement.classList.add('dgclaw-expirou');
-    // o microfone continua gravando: só o que toca para (a fila de leitura em voz alta, que a conversa cancela, e os quadros dos visuais)
-    silenciaMidia(document, janela.speechSynthesis, janela.DGConversaSilencia);
-    suspendeIframes();
-    const irmaos = document.body.children;
-    for (let i = 0; i < irmaos.length; i++) {
-      if (irmaos[i] === avisoLogin) continue;
-      try { irmaos[i].setAttribute('inert', ''); irmaos[i].setAttribute('aria-hidden', 'true'); } catch (e) { console.warn('trava: não consegui isolar um elemento sob a cobertura:', e.message); }
-    }
-    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) { console.warn('trava: blur falhou:', e.message); }
-    b.focus();
   }
 
   function destravar() {
@@ -533,7 +418,7 @@
     fetchOriginal('/sair', { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) {
         if (r.type !== 'opaqueredirect' && !r.ok && r.status !== 303) throw new Error('o servidor respondeu ' + r.status);
-        location.href = '/login?next=' + encodeURIComponent(destino());   // pedido explícito da pessoa: vai direto
+        location.href = '/login?next=' + encodeURIComponent(destino());
       }).catch(function (e) {
         senhaEl.disabled = false;
         msgEl.textContent = 'Não consegui encerrar a sessão para você entrar com a senha (' + (e.message || 'sem rede') + '). Confira a internet e toque de novo.';
@@ -550,10 +435,10 @@
   janela.addEventListener('pageshow', function (ev) { if (ev.persisted) aoVoltar(); });
   ['pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(function (t) { janela.addEventListener(t, avisaUso, { passive: true, capture: true }); });
   setInterval(function () { if (document.visibilityState === 'visible' && !aberto) confere(false); }, 60000);
-  // Gravar, ouvir a voz do agente e esperar a resposta sem tocar na tela também é uso: sem isto o cadeado travava no meio.
-  setInterval(function () { if (deveBater({ visivel: document.visibilityState, aberto: aberto, ocupada: conversaOcupada() })) avisaUso(); }, BATIDA_MS);
   // Os temporizadores dormem com a aba em segundo plano e na economia de bateria: este confere o prazo local a cada 5 s.
   setInterval(venceuOPrazo, 5000);
+  // Gravar, ouvir a voz do agente e esperar a resposta sem tocar na tela também é uso: sem isto o cadeado travava no meio.
+  setInterval(function () { if (deveBater({ visivel: document.visibilityState, aberto: aberto, ocupada: conversaOcupada() })) avisaUso(); }, BATIDA_MS);
 
   function inicia() {
     if (modoPagina()) mostra();
@@ -566,7 +451,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia); else inicia();
 
   return Object.assign({}, puro, {
-    vaiPraLogin: vaiPraLogin, confere: confere, mostra: mostra, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
+    confere: confere, mostra: mostra, pede: pede, rotulo: rotulo, comArtigo: artigo, temApi: temApi,
     traduz: function (e, acao) { return traduzErro(e, acao, temApi(), rotulo(), location.host); },
   });
 });

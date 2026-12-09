@@ -2,9 +2,9 @@
 /* gravacao-puro.js: as regras puras que mantêm a conversa viva com a tela à vista (testadas em
    web/test/gravacao-tela.test.js). Carregado antes do conversa.js; no navegador vira window.DGGravacaoPuro.
 
-   O objetivo: a gravação em andamento (que só existe na memória da página) sobrevive ao cadeado e à sessão expirada.
-   Para isso o cadeado precisa contar a conversa ocupada como uso, e a página nunca recarrega nem sai sozinha com a
-   tela à vista. Nada da gravação é guardado fora da memória da página. Contrato: web/docs/CADEADO.md. */
+   O objetivo: a gravação em andamento (que só existe na memória da página) sobrevive ao cadeado. Para isso o cadeado
+   precisa contar a conversa ocupada como uso, e a página nunca recarrega sozinha com a tela à vista. Nada da gravação
+   é guardado fora da memória da página. Contrato: web/docs/CADEADO.md. */
 (function (raiz, fabrica) {
   const m = fabrica();
   if (typeof module === 'object' && module.exports) module.exports = m;

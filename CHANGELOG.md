@@ -7,15 +7,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**A tela que não fecha sozinha: a gravação sobrevive ao Face ID e à sessão expirada.** Um áudio gravado na conversa podia
-se perder quando a trava do Face ID vencia durante uma gravação longa e, ao destravar, a página recarregava. Agora gravar,
-ouvir a voz do agente (com o som tocando) e esperar a resposta (por até 20 minutos) contam como uso da trava, e destravar
-não recarrega mais a conversa: ela se religa sozinha e, se não conseguir, tenta de novo. Com a tela à vista, nenhum caminho
-automático recarrega a página nem leva ao login: a atualização automática só recarrega com a tela escondida e a conversa
-livre. Quando a sessão expira, a tela é coberta por um aviso com o botão "Entrar de novo", pausa o som, cancela a leitura em
-voz alta e esvazia os quadros dos visuais. Se houver uma gravação em andamento, um áudio ainda sem texto, texto no campo ou
-um envio em curso, o login abre numa aba nova, e o botão "Continuar" volta para a conversa com a gravação intacta. A
-gravação continua só na memória da página (nada é guardado no aparelho nem no servidor). A atualização já regrava a
+**Gravar não trava mais a tela com o Face ID.** Um áudio gravado na conversa podia se perder quando a trava do Face ID vencia
+durante uma gravação longa e, ao destravar, a página recarregava. Agora gravar, ouvir a voz do agente (com o som tocando)
+e esperar a resposta (por até 20 minutos) contam como uso da trava, e destravar não recarrega mais a conversa: ela se
+religa sozinha e, se não conseguir, tenta de novo a cada 5 segundos. A atualização automática da página só recarrega com a
+tela escondida e a conversa livre (sem gravação, texto no campo, anexos nem envio em curso). A atualização já regrava a
 identidade de cada agente, então não há passo manual. Detalhes em `web/docs/CADEADO.md`.
 
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma

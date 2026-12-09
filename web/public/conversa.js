@@ -60,58 +60,6 @@ function mostraErroTela(titulo, texto, agentes) {
   if (barra) barra.hidden = true;
 }
 
-/* ── Sessão expirada (401) ────────────────────────────────────────────────
-   Com a tela à vista a página NUNCA sai sozinha: o trava.js (DGTrava.vaiPraLogin) cobre a tela com o botão "Entrar de novo".
-   Se o trava.js não carregou, esta cobertura mínima faz o mesmo: opaca, sem depender de nada da tela (por isso fica aqui,
-   no topo, e não mostra erro). Só com a tela escondida e a página livre (nada a preservar) vai direto ao login. */
-function coberturaMinimaDeSessao() {
-  if (document.getElementById('dgclawLoginExpirou')) return;
-  const alvo = '/login?next=' + encodeURIComponent(location.pathname + location.search);
-  const livre = () => typeof window.DGConversaPodeSair === 'function' && window.DGConversaPodeSair();
-  const div = document.createElement('div');
-  div.id = 'dgclawLoginExpirou';
-  div.setAttribute('role', 'alertdialog');
-  div.setAttribute('aria-modal', 'true');
-  div.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#12251b;color:#eef6ef;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;font:16px/1.5 sans-serif';
-  const t = document.createElement('p');
-  t.textContent = livre() ? 'Sua sessão expirou. Entre de novo para continuar.' : 'Sua sessão expirou. O que está aberto nesta página continua aqui. Toque em Entrar de novo: o login abre em outra aba.';
-  const mk = (rotulo) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = rotulo; b.style.cssText = 'min-height:52px;min-width:220px;border:0;border-radius:14px;background:#2f9e5e;color:#fff;font:inherit;font-size:18px;font-weight:700'; return b; };
-  const entrar = mk('Entrar de novo');
-  const seguir = mk('Continuar');
-  seguir.hidden = true;
-  entrar.onclick = () => {
-    if (livre()) { location.href = alvo; return; }
-    window.open('/login?next=/', '_blank', 'noopener');
-    t.textContent = 'Depois de entrar na outra aba, volte aqui e toque em Continuar.';
-    seguir.hidden = false;
-  };
-  seguir.onclick = async () => {
-    try {
-      const r = await fetch('/api/v1/agents', { cache: 'no-store', credentials: 'same-origin' });
-      if (r.status === 401) { t.textContent = 'A sessão ainda não foi renovada. Entre na outra aba e toque em Continuar.'; return; }
-      if (!r.ok) { t.textContent = 'Não consegui conferir a sessão (o app respondeu ' + r.status + '). Toque em Continuar de novo.'; return; }
-    } catch (e) { t.textContent = 'Sem conexão para conferir a sessão (' + e.message + '). Toque em Continuar de novo.'; return; }
-    div.remove();
-    irmaos.forEach(e => { e.removeAttribute('inert'); e.removeAttribute('aria-hidden'); });
-    if (typeof window.DGConversaRetoma === 'function') window.DGConversaRetoma().catch(e => console.warn('retomada depois de entrar de novo:', e.message));
-  };
-  div.append(t, entrar, seguir);
-  const irmaos = Array.from(document.body.children);
-  document.body.appendChild(div);
-  irmaos.forEach(e => { e.setAttribute('inert', ''); e.setAttribute('aria-hidden', 'true'); });
-  try { if (typeof window.DGConversaSilencia === 'function') window.DGConversaSilencia(); } catch (e) { console.warn('cobertura: não parei a voz:', e.message); }
-  document.querySelectorAll('audio,video').forEach(m => { try { m.pause(); } catch (e) { console.warn('cobertura: não pausei uma mídia:', e.message); } });
-  entrar.focus();
-}
-function vaiPraLogin() {
-  if (window.DGTrava && typeof window.DGTrava.vaiPraLogin === 'function') { window.DGTrava.vaiPraLogin(); return; }
-  if (document.visibilityState === 'hidden' && typeof window.DGConversaPodeSair === 'function' && window.DGConversaPodeSair()) {
-    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
-    return;
-  }
-  coberturaMinimaDeSessao();
-}
-
 /* Regras puras da conversa (gravacao-puro.js): cadeado, ocupação e recarga. */
 const PUROG = window.DGGravacaoPuro || null;
 
@@ -140,7 +88,7 @@ async function boot() {
   try {
     const r = await fetch('/api/v1/agents', { cache: 'no-store' });
     if (r.status === 401) {
-      vaiPraLogin();
+      location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
       return;
     }
     try { d = await r.json(); } catch (e) { d = null; }
@@ -321,14 +269,14 @@ let pendentes = [];     // balões otimistas de quem escreve, ainda não confirm
 let lerRespostas = false;   // sempre desligada ao abrir; só o toque no botão liga
 let continua = false;
 let gravando = false, esperando = false, falando = false;
-let esperandoDesde = 0;   // quando começou a espera pela resposta (o cadeado só conta uns 20 min dela como uso)
-let audioSemTexto = null;   // o áudio parado que ainda não virou texto (fica em memória para o "Tentar de novo")
 let pararPedido = false;
 let resyncTimer = null;
 let audioDestravado = false, ctxAudio = null;
 let fonte = null;                   // EventSource do /stream
 let streamAberto = false, jaConectou = false;
 let religaTimer = null, religaEspera = 3000;
+let esperandoDesde = 0;   // quando começou a espera pela resposta (o cadeado só conta uns 20 min dela como uso)
+let audioSemTexto = null;   // o áudio parado que ainda não virou texto (fica em memória para o "Tentar de novo")
 let avisoThread = null;             // último aviso da THREAD posto na faixa amarela
 const ouvintesChegada = [];         // chamados no fim de cada integra()
 let anexos = [];                    // arquivos colados/arrastados/escolhidos esperando o Enter
@@ -1638,7 +1586,7 @@ async function api(url, opt) {
       throw new Error('o app não respondeu (' + (e.message || 'sem rede') + ')');
     }
     if (r.status === 401) {
-      vaiPraLogin();
+      location.href = '/login?next=' + encodeURIComponent(AQUI);
       throw new Error('sessão expirada');
     }
     let d = null;
@@ -2858,6 +2806,12 @@ document.addEventListener('visibilitychange', () => {
   carregar(false);
 });
 
+/* ── Página velha: o servidor avisa no "ola" que o JS mudou ─────────────── */
+/* Recarregar joga fora o que só existe na memória desta página: gravação,
+   espera, chip de anexo, texto no campo e balão ainda não resolvido. Então só
+   recarrega com tudo isso vazio, e tenta de novo a cada 5 s. */
+let precisaRecarregar = false, recargaTimer = null;
+
 /* ── Ganchos do cadeado (trava.js) ──────────────────────────────────────── */
 /* Gravando, ouvindo a voz do agente (com o som tocando) ou esperando a resposta conta como uso do cadeado, mesmo sem toque. */
 window.DGConversaOcupada = () => {
@@ -2865,12 +2819,9 @@ window.DGConversaOcupada = () => {
   return PUROG ? PUROG.ocupadaAgora({ gravando: gravando, micAbrindo: micAbrindo, falando: tocando, esperando: esperando, esperandoDesde: esperandoDesde, agora: Date.now() })
     : !!((gravando && !micAbrindo) || tocando);
 };
-window.DGConversaGravando = () => !!(gravando || gravacao);
-/* A página pode ser deixada (recarregar, ir ao login) sem perder nada? Não, com gravação ativa, áudio ainda sem texto, texto no
-   campo, anexos ou envios em curso: tudo isso só existe na memória desta página. */
+/* A página pode ser recarregada sem perder nada? Não, com gravação ativa, áudio ainda sem texto, texto no campo, anexos ou
+   envios em curso: tudo isso só existe na memória desta página. */
 window.DGConversaPodeSair = () => podeRecarregar();
-/* A cobertura de sessão expirada para a fila de leitura em voz alta e a geração de voz (o trava.js pausa o resto). */
-window.DGConversaSilencia = () => pararTudoFila();
 /* Depois de destravar a página NÃO recarrega (perderia a gravação, o texto digitado e os envios em curso): o stream
    é religado e a conversa lida de novo. Falhou: o trava.js tenta de novo (à vista) ou recarrega (escondida e ociosa). */
 window.DGConversaRetoma = async () => {
@@ -2883,16 +2834,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' && precisaRecarregar) tentaRecarregar();
 });
 
-/* ── Página velha: o servidor avisa no "ola" que o JS mudou ─────────────── */
-/* Recarregar joga fora o que só existe na memória desta página: gravação,
-   espera, chip de anexo, texto no campo e balão ainda não resolvido. Então só
-   recarrega com tudo isso vazio, e tenta de novo a cada 5 s. */
-let precisaRecarregar = false, recargaTimer = null;
-
 function podeRecarregar() {
+  if (gravando || gravacao || audioSemTexto) return false;   // a gravação (ou o áudio ainda sem texto) se perderia
   // texto digitado ou formulário aberto na Mesa ao lado também se perderia na recarga
   if (window.DGMesaLado && window.DGMesaLado.rascunhoNoQuadro()) return false;
-  if (gravando || gravacao || audioSemTexto) return false;   // a gravação (ou o áudio ainda sem texto) se perderia
   return telaOciosa() && !anexos.length && !entrada.value.trim() &&
          !pendentes.some(p => p.estado === 'enviando' || p.estado === 'falhou' ||
                               p.estado === 'fila');
@@ -3240,8 +3185,7 @@ function subirAnexo(a) {
   };
   xhr.onload = () => {
     if (xhr.status === 401) {
-      vaiPraLogin();
-      falhaAnexo(a, 'a sessão expirou');
+      location.href = '/login?next=' + encodeURIComponent(AQUI);
       return;
     }
     let d = null;
@@ -3844,7 +3788,6 @@ function destravarAudio() {
     console.warn('AudioContext:', e.message);
   }
   try {
-    if (coberturaAtiva()) return;   // a cobertura de sessão expirada não deixa som nenhum
     player.src = SILENCIO;
     const p = player.play();
     if (p && p.catch) p.catch(e => console.warn('destrave:', e.message));
@@ -4092,7 +4035,7 @@ async function transcreveAudio(item) {
     throw new Error('a rede caiu antes da resposta (' + (e.message || 'sem rede') + ')');
   }
   if (r.status === 401) {
-    vaiPraLogin();
+    location.href = '/login?next=' + encodeURIComponent(AQUI);
     throw new Error('a sessão expirou');
   }
   let d = null;
@@ -4787,7 +4730,7 @@ async function pegaPedacoVoz(texto, i, sinal) {
     body: JSON.stringify({ agent_id: AGENTE.id, text: texto, parte: i }),
   });
   if (r.status === 401) {
-    vaiPraLogin();
+    location.href = '/login?next=' + encodeURIComponent(AQUI);
     throw new Error('sessão expirada');
   }
   if (!r.ok) {
@@ -4807,9 +4750,6 @@ async function pegaPedacoVoz(texto, i, sinal) {
   return { blob, partes };
 }
 
-/* A cobertura de "sua sessão expirou" (trava.js ou a cobertura mínima daqui) está na tela. */
-function coberturaAtiva() { return !!document.getElementById('dgclawLoginExpirou'); }
-
 /* Resolve true se o pedaço tocou até o fim (ou foi parado) e false se o aparelho não tocou. */
 function tocaPedaco(blob, inicio) {
   return new Promise(resolve => {
@@ -4822,18 +4762,17 @@ function tocaPedaco(blob, inicio) {
       URL.revokeObjectURL(url);
       resolve(tocou);
     };
-    if (coberturaAtiva()) { fim(false); return; }   // antes de cada play(): com a cobertura de sessão expirada nada toca
     fimToque = fim;
     player.onended = fim;
+    player.onerror = () => {
+      mostraAviso('O iPhone não tocou o áudio da resposta. O texto está na tela.');
+      fim(false);
+    };
     // pausado por fora (o cadeado, uma ligação): a espera acaba e a leitura para, em vez de ficar "falando" para sempre.
     // O pause que vem junto do fim natural (ended já true) não conta.
     player.onpause = () => {
       if (pronto || player.ended) return;
       mostraAviso('A leitura em voz alta parou porque o som foi pausado. Toque no fone do balão para ouvir de novo.');
-      fim(false);
-    };
-    player.onerror = () => {
-      mostraAviso('O iPhone não tocou o áudio da resposta. O texto está na tela.');
       fim(false);
     };
     player.src = url;

@@ -6,12 +6,7 @@
   const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function json(url, op) {
     const r = await fetch(url, { cache: 'no-store', ...op });
-    if (r.status === 401) {
-      // com a tela à vista o trava.js cobre a tela com o botão "Entrar de novo" em vez de navegar de surpresa
-      if (window.DGTrava && typeof window.DGTrava.vaiPraLogin === 'function') window.DGTrava.vaiPraLogin();
-      else location.href = '/login?next=' + encodeURIComponent(location.pathname);
-      throw new Error('Entre novamente para continuar.');
-    }
+    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Entre novamente para continuar.'); }
     const d = await r.json();
     if (!r.ok || d.ok === false) throw new Error(d.erro || 'Não consegui falar com o servidor. Tente novamente.');
     return d;

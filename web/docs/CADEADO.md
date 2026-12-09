@@ -42,21 +42,10 @@ Este documento serve para a pessoa e para o agente que a ajuda. As rotas ficam e
 
 - **Destravar não recarrega a conversa.** Depois do Face ID a página continua a mesma: o stream e a conversa são religados
   sozinhos, e o que estava na tela (um texto digitado, uma gravação, um envio em curso) fica. Se a conversa não conseguir se
-  religar, ela tenta de novo a cada 5 segundos, sem recarregar. A página só é recarregada sozinha com a tela ESCONDIDA e a
-  conversa livre (sem gravação, texto no campo ou envio em curso); com a tela à vista nenhum caminho automático recarrega
-  nem leva a outra página. A página `/cadeado` continua levando de volta ao endereço de origem.
-- **Sessão expirada com a tela à vista não tira a pessoa dela.** Em vez de levar ao login de surpresa, a tela é coberta por
-  uma camada opaca, sem nada clicável por baixo, com o botão "Entrar de novo". Ao aparecer, a cobertura pausa todo som e
-  vídeo da página, cancela a fila de leitura em voz alta e esvazia os quadros dos visuais da conversa (voltam ao
-  Continuar). Se há algo só na memória da página (gravação em andamento, áudio ainda sem texto, texto no campo, anexos ou
-  envios em curso), "Entrar de novo" NÃO navega esta aba: abre o login numa aba nova, e a cobertura passa a pedir "Depois
-  de entrar na outra aba, volte aqui e toque em Continuar". Continuar confere a sessão (`GET /api/v1/agents`): com
-  `200` tira a cobertura e a conversa se religa sem recarregar; com `401` a cobertura fica com a mensagem. A gravação
-  continuou por baixo e, quando a pessoa parar, segue o fluxo normal (transcrever e enviar) já com a sessão nova; se a
-  transcrição de um áudio parado der `401`, o áudio fica em memória e o "Tentar de novo" o reaproveita depois do
-  Continuar. Sem nada a preservar, o botão navega esta aba como sempre. Só com a tela escondida e a conversa livre a
-  página vai ao login sozinha. Se o `trava.js` não carregou, a própria conversa mostra uma cobertura mínima equivalente.
-  A gravação nunca é guardada fora da memória da página: fechar a aba durante a gravação perde o áudio.
+  religar, ela tenta de novo a cada 5 segundos, sem recarregar; só com a tela escondida e a conversa livre ela recarrega.
+  A atualização automática da página (para pegar o JS novo) também só recarrega com a tela ESCONDIDA e a conversa livre
+  (sem gravação, áudio ainda sem texto, texto no campo, anexos nem envio em curso). A página `/cadeado` continua levando de
+  volta ao endereço de origem. A gravação fica só na memória da página: fechar a aba durante a gravação perde o áudio.
 - **Sem rede, a tela também cobre.** Quando o prazo acaba, a própria tela se cobre sem esperar o servidor e só se descobre quando o servidor confirma que a sessão está destravada. Sem conexão, ela avisa que precisa de internet para destravar.
 
 ## O que trava

@@ -116,11 +116,7 @@
   function aoCarregarQuadro() {
     try {
       const l = quadro.contentWindow.location;
-      if (deveSubirLogin(l.pathname)) {
-        // Com a conversa à vista (ou gravando) a janela principal não sai sozinha: o trava.js mostra o aviso com o botão.
-        if (raiz.DGTrava && typeof raiz.DGTrava.vaiPraLogin === 'function') raiz.DGTrava.vaiPraLogin(raiz.location.pathname + raiz.location.search);
-        else raiz.location.href = urlLoginDaConversa(raiz.location.pathname, raiz.location.search);
-      }
+      if (deveSubirLogin(l.pathname)) raiz.location.href = urlLoginDaConversa(raiz.location.pathname, raiz.location.search);
     } catch (e) { console.warn('mesa: não consegui ver a página do quadro da Mesa (sigo sem checar o login):', e.message); }
   }
 
