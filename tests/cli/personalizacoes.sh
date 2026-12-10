@@ -29,7 +29,8 @@ montar() {
         "$TRAB/templates/admin" "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
     printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     : >"$DGCLAW_STUB_LOG"; : >"$STUB_LOG"
-    cp "$REPO/install.sh" "$TRAB/install.sh"
+    # A origem fictícia começa como distribuição legada, anterior à primeira chave.
+    sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
     cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
     printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"

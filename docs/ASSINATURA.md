@@ -10,7 +10,7 @@ projeto.
 - A chave pública do projeto viaja em `seguranca/assinatura/allowed_signers`, mas **a chave que vale fica
   fora do clone**, em `/etc/dgclaw/assinatura/allowed_signers` (só o root grava). Ao lado dela ficam dois
   marcadores: `ativada` (a proteção já foi ligada nesta máquina) e `instalado` (o commit que foi instalado
-  depois de conferido). Quem altera o clone não altera a chave que vale.
+  depois de conferido). O marcador adicional `/etc/dgclaw/assinatura-ativada` preserva a exigência de assinatura se a pasta inteira se perder. Quem altera o clone não altera a chave que vale.
 - A versão nova só é aceita se for assinada pela chave que **já estava gravada**. A chave do repositório só
   entra na máquina depois que a versão que a traz foi aceita e o instalador dela terminou com sucesso. Troca
   de chave: a versão que traz a chave nova vem assinada pela chave antiga.
@@ -45,18 +45,158 @@ projeto.
 
 ## Primeira adoção (quem ainda não tem a chave)
 
-A instalação que ainda não tem a chave gravada não tem como conferir a versão que traz a chave. Esse é o
-único momento sem verificação. O comando mostra a **impressão digital** (`SHA256:...`) da chave que passa a
-valer (e é gravada em `/etc/dgclaw/assinatura`, o que liga a proteção para sempre). Confira com a impressão digital que o Danilo divulgou **fora do repositório** (aula, site ou mensagem
-direta). Se for diferente, interrompa ou volte com `sudo dgclaw atualizar --voltar <backup>`.
+A v1.2.0 é a primeira versão assinada com a chave SSH Ed25519 oficial do DG Claw.
+A impressão digital dessa chave é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
 
-Quem quer evitar até esse momento recebe o arquivo `allowed_signers` por um canal de confiança e roda:
+O instalador da v1.2.0 guarda a chave da distribuição em `/etc/dgclaw/assinatura/allowed_signers` antes de ativar os serviços. A primeira atualização já confere as tags com essa chave. Reinstalações preservam a chave estabelecida. O instalador mostra a impressão digital na primeira gravação.
+
+Para uma instalação anterior sem chave gravada, a primeira atualização deve autenticar a versão por um
+canal independente antes de executar o novo instalador. A impressão digital mostrada pelo instalador
+serve para conferir qual chave ficou gravada. Use o procedimento da v1.1.0 abaixo ou, nos CLIs que
+já oferecem a opção, entregue o arquivo público ao comando de atualização.
+
+Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento recebe o arquivo `allowed_signers` por um canal de confiança e roda:
 
 ```bash
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers
 ```
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
+
+### Primeira atualização a partir da v1.1.0 publicada
+
+O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão pode pedir
+ao Admin que confira a tag **antes de executar qualquer arquivo novo**. Para essa migração, o
+Admin precisa do arquivo público oficial `allowed_signers` e dos comandos de verificação vindos da aula ou de uma mensagem independente do clone que vai atualizar. Confira a impressão digital por esse canal. Se o clone pertence à pessoa que usou `sudo` para instalar, veja também a subseção “Clone pertencente ao usuário de sudo”. O procedimento abaixo se aplica a uma instalação sem mudanças
+locais no código. Se o clone instalado tiver personalizações, o Admin deve identificá-las no backup
+e combinar a preservação delas com o dono antes de avançar.
+
+No terminal administrativo do servidor, defina `SIGNATARIOS` como o caminho absoluto desse arquivo
+de confiança. Use o arquivo de confiança em uma pasta privada de root e o clone já registrado na instalação, que deve estar sob controle exclusivo do administrador. O CLI da v1.1.0 confere esse caminho na restauração e na atualização.
+
+```bash
+set -euo pipefail
+: "${SIGNATARIOS:?informe o arquivo oficial de confiança}"
+[[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
+oficial=https://github.com/DGatoM/DG-Claw.git
+dgclaw backup
+clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env)
+[[ "$clone" = /* && -d "$clone/.git" ]]
+# O caminho registrado precisa ser canônico e o administrador deve controlar os diretórios.
+python3 - "$clone" <<'PYTHON'
+import os, stat, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if os.geteuid() != 0 or p != p.resolve(strict=True):
+    sys.exit("Use o terminal de root e confira o caminho do clone.")
+for diretorio in (p, *p.parents):
+    st = diretorio.stat()
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit("Confira o dono e a permissão dos diretórios antes de continuar.")
+# O Git antigo só é consultado depois de conferir os metadados que ele pode carregar.
+def falha_leitura(erro):
+    raise erro
+for pasta, dirs, arquivos in os.walk(p / ".git", onerror=falha_leitura):
+    for item in [Path(pasta), *(Path(pasta) / n for n in dirs + arquivos)]:
+        st = item.lstat()
+        if st.st_uid != 0 or st.st_mode & 0o022 or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            sys.exit("O repositório contém metadados fora do controle de root. Conserve o clone e examine-o antes da migração.")
+PYTHON
+origem=$(git -C "$clone" remote get-url origin)
+origem=${origem%/}
+test "${origem%.git}" = "${oficial%.git}"
+test "$(git -C "$clone" symbolic-ref --short HEAD)" = main
+estado=$(git -C "$clone" -c core.hooksPath=/dev/null -c core.fsmonitor=false status --porcelain --untracked-files=all --ignored)
+test -z "$estado"
+ocultos=$(git -C "$clone" ls-files -v | sed -n '/^[a-zS] /p')
+test -z "$ocultos"
+anterior=$(git -C "$clone" rev-parse HEAD)
+reserva=$(mktemp -d -- "$(dirname "$clone")/.dgclaw-migracao.XXXXXXXX")
+git -c core.hooksPath=/dev/null clone --no-checkout "$oficial" "$reserva/clone"
+cd "$reserva/clone"
+git -c core.hooksPath=/dev/null fetch --no-tags "$oficial" refs/tags/v1.2.0
+obj=$(git rev-parse --verify FETCH_HEAD)
+test "$(git cat-file -t "$obj")" = tag
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
+destino=$(git rev-parse "$obj^{commit}")
+test "$(git show "$destino:VERSION")" = 1.2.0
+git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
+git merge-base --is-ancestor "$anterior" "$destino"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+chmod 700 "$reserva/clone"
+cd /
+# Troca atômica no Linux: a árvore conferida passa ao caminho registrado e a antiga fica na reserva.
+python3 - "$clone" "$reserva/clone" <<'PYTHON'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2):
+    erro = ctypes.get_errno()
+    raise OSError(erro, os.strerror(erro))
+PYTHON
+printf 'Clone anterior preservado em %s\n' "$reserva/clone"
+cd "$clone"
+test "$(git rev-parse HEAD)" = "$destino"
+dgclaw atualizar --repo "$clone" --sem-baixar --simular
+```
+
+O Admin confere se a linha `DESTINO=` da simulação coincide com `$destino`, lê o relatório
+e apresenta o parecer ao dono. Depois de um parecer seguro e da confirmação do dono, no mesmo terminal:
+
+```bash
+test "$(git rev-parse HEAD)" = "$destino"
+estado=$(git status --porcelain --untracked-files=all --ignored)
+test -z "$estado"
+dgclaw atualizar --repo "$clone" --sem-baixar --parecer segura --commit "$destino" --motivo "Tag SSH e relatório conferidos"
+# No terminal administrativo, aguarde o comando terminar.
+dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono
+```
+
+Quando a atualização ocorrer pelo **chat do Admin**, use `dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono --segundo-plano` no lugar do último comando. O Admin acompanha a unidade e o log informados pelo comando até ler o resumo, confirmar a v1.2.0 instalada e conferir os agentes.
+
+Aqui a opção `--sem-baixar` mantém o commit que acabou de ser autenticado. O novo instalador grava a chave
+na área protegida. As próximas atualizações usam o fluxo normal pelo Admin.
+
+#### Clone pertencente ao usuário de sudo
+
+A v1.1.0 permitia clonar como usuário comum e executar o instalador com `sudo`. Nesse caso, conserve
+o clone original no lugar. Peça à pessoa que confira, **na conta dela**, a branch, o status e possíveis
+personalizações. Se houver trabalho local a incorporar, resolva a migração dessas mudanças antes de prosseguir.
+
+No terminal de root, faça o backup nativo e guarde o caminho do clone original junto com o recibo.
+Adquira a chave e as instruções pelo canal independente. Os comandos abaixo preparam um clone privado
+em uma pasta nova. A conferência usa apenas o Git do sistema e os dados gravados pelo DG Claw.
+
+```bash
+set -euo pipefail
+: "${SIGNATARIOS:?informe o arquivo oficial de confiança}"
+[[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
+dgclaw backup
+instalado=$(sed -n 's/^DGCLAW_COMMIT=//p' /etc/dgclaw/dgclaw.env)
+[[ "$instalado" =~ ^[0-9a-f]{40}$ ]]
+clone=$(mktemp -d /root/dgclaw-release.XXXXXXXX)
+git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git "$clone"
+cd "$clone"
+obj=$(git rev-parse --verify refs/tags/v1.2.0)
+test "$(git cat-file -t "$obj")" = tag
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
+destino=$(git rev-parse "$obj^{commit}")
+test "$(git show "$destino:VERSION")" = 1.2.0
+git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
+git merge-base --is-ancestor "$instalado" "$destino"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+printf 'Nova linha de configuração: DGCLAW_REPO=%s\n' "$clone"
+```
+
+Em `sudoedit /etc/dgclaw/dgclaw.env`, substitua **somente** a linha `DGCLAW_REPO=` pela linha exibida.
+A conferência final da v1.1.0 exige que esse caminho já esteja registrado quando a atualização começar.
+Use `grep -Fx -- "DGCLAW_REPO=$clone" /etc/dgclaw/dgclaw.env` para conferir, execute
+`dgclaw atualizar --repo "$clone" --sem-baixar --simular` e siga os passos de parecer, aplicação e
+conferência acima. O DG Claw passa a usar o clone protegido para as próximas atualizações e para voltar
+aos commits do histórico. O backup inicial conserva a configuração anterior.
 
 ## Passo a passo de quem mantém o projeto (uma vez)
 
@@ -69,12 +209,8 @@ Os comandos rodam no computador de quem assina; a chave **privada** nunca sai de
    e subir por PR como qualquer mudança.
 3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e divulgá-la **fora do repositório**
    (aula, site, mensagem direta), para a primeira adoção poder ser conferida.
-4. Configurar o git para assinar com SSH:
-   `git config gpg.format ssh` e `git config user.signingkey ~/.ssh/dgclaw_assinatura.pub`
-5. A cada versão, depois do merge na `main`, criar e subir a tag **assinada**:
-   `git tag -s vX.Y.Z -m "DG Claw X.Y.Z"` e `git push origin vX.Y.Z`
-   (confira antes com `git -c gpg.ssh.allowedSignersFile=seguranca/assinatura/allowed_signers verify-tag vX.Y.Z`).
-6. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
+4. Para cada versão, use o [roteiro de release](RELEASE.md). Ele assina a tag no commit de merge aprovado, confere a assinatura com o arquivo público de confiança e publica a versão. A configuração de assinatura vale apenas para o comando.
+5. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
    a tag aparecer como "Verified" na página de releases.
 
 A primeira versão com a chave (e o código que confere) deve ser a versão que o arquivo `allowed_signers` acompanha:

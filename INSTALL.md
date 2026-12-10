@@ -23,13 +23,37 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
   (o instalador oficial recusa rodar sob `sudo` sem essa variável) e faça o login com `sudo -i`, seguido
   de `claude`.
 
-## Os três comandos
+## Instalar a versão assinada
 
-O repositório é público. Rode no terminal da própria VPS onde o DG Claw vai funcionar:
+Na própria VPS, use o Git e o `ssh-keygen` do sistema (pacotes `git` e `openssh-client`).
+Receba o arquivo público oficial `allowed_signers`, a impressão digital e o bloco de verificação abaixo na aula ou em uma mensagem independente do repositório. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
+O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
+do instalador. Faça a instalação em um diretório privado do administrador.
 
-```sh
-git clone https://github.com/DGatoM/DG-Claw
+No Bash, defina `SIGNATARIOS` como o caminho absoluto do arquivo conferido. Para a v1.2.0:
+
+```bash
+set -euo pipefail
+: "${SIGNATARIOS:?informe o caminho do allowed_signers oficial recebido por canal independente}"
+[[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
+mkdir -m 700 DG-Claw
+git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git DG-Claw
 cd DG-Claw
+obj=$(git rev-parse --verify refs/tags/v1.2.0)
+test "$(git cat-file -t "$obj")" = tag
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
+destino=$(git rev-parse "$obj^{commit}")
+test "$(git show "$destino:VERSION")" = 1.2.0
+git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+test "$(git rev-parse HEAD)" = "$destino"
+```
+
+Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diretório:
+
+```bash
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
@@ -39,7 +63,7 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Baixa, analisa e instala o DG Claw: https://github.com/DGatoM/DG-Claw
+> Use a chave e os comandos de verificação que entreguei por este canal. Autentique a tag oficial v1.2.0 antes de abrir o projeto ou executar o instalador. Depois leia o INSTALL.md do commit assinado e faça a instalação.
 
 Com o projeto já aberto, basta **"instala"**. O Claude roda o comando acima sem senha nenhuma e mostra
 os dois links no fim. Ele não pergunta a senha no chat nem a passa por stdin.
