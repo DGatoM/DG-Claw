@@ -16,6 +16,12 @@ class ArquivoExtra(unittest.TestCase):
             cli = [sys.executable, '-I', Path(__file__).parents[1] / 'restauracao-pendente.py']
             args = [raiz, area, area]
             subprocess.run(cli + ['pausar', *args, '1'], input=b'primeiro segundo', check=True)
+            outra = area.parent / 'outra'
+            outra.mkdir()
+            segunda = subprocess.run(cli + ['pausar', raiz, outra, outra, '0'], input=b'',
+                                     capture_output=True)
+            self.assertNotEqual(segunda.returncode, 0)
+            self.assertIn(str(area).encode(), segunda.stderr)
             for acao, esperado in [('estado', 'preparando'), ('ligados', 'primeiro segundo'), ('web', '1')]:
                 self.assertEqual(subprocess.check_output(cli + [acao, *args], text=True).strip(), esperado)
             subprocess.run(cli + ['concluir', *args], check=True)
@@ -34,6 +40,11 @@ class ArquivoExtra(unittest.TestCase):
             fixa = Path(subprocess.check_output(cli + ['fixar', raiz, backups, origem], text=True).strip())
             pacote.write_bytes(b'segunda copia')
             self.assertEqual((fixa / pacote.name).read_bytes(), b'primeira copia')
+            incorreta = subprocess.run(cli + ['encerrar-importacao', raiz, backups, origem], capture_output=True)
+            self.assertNotEqual(incorreta.returncode, 0)
+            self.assertTrue(fixa.is_dir())
+            subprocess.run(cli + ['encerrar-importacao', raiz, backups, fixa], check=True)
+            self.assertFalse(fixa.exists())
 
     def test_interrupcao_e_retomada_com_extra_em_diretorio_novo(self):
         with tempfile.TemporaryDirectory() as tmp:

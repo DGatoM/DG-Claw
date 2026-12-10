@@ -317,7 +317,7 @@ class Sessao:
             const observar = () => [regiao, ...regiao.querySelectorAll('button,input,textarea,select,[role=button]')];
             const posicao = (el) => {
                 const r = el.getBoundingClientRect();
-                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.name,el.value,el.checked,
+                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.matches(':disabled'),el.name,el.value,el.checked,
                     el.options ? JSON.stringify(Array.from(el.options, o => [o.value, o.selected, o.matches(':disabled')])) : null,
                     el.matches("button,[role=button]") ? el.textContent : null,
                     el.matches("input[type=submit]") ? el.value : null];

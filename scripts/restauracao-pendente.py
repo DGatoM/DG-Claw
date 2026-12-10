@@ -71,11 +71,9 @@ def pasta_privada(pilha, pais, area, registro):
         os.fsync(base)
         st = os.stat(nome, dir_fd=base, follow_symlinks=False)
         pasta = os.path.join(os.readlink(f"/proc/self/fd/{base}"), nome)
-        with open(".quarentenas-em-preparo", "a", opener=lambda arq, flags: os.open(arq, flags | os.O_NOFOLLOW, 0o600, dir_fd=area)) as lista:
-            lista.write(json.dumps([pasta, [st.st_dev, st.st_ino]]) + "\n")
-            lista.flush()
-            os.fsync(lista.fileno())
-        os.fsync(area)
+        indice = hashlib.sha256(os.fsencode(pasta)).hexdigest()
+        registro_q = Path(os.readlink(f"/proc/self/fd/{area}")) / (".quarentena-em-preparo-" + indice)
+        sincronizar_json(registro_q, [pasta, [st.st_dev, st.st_ino]])
     except FileExistsError:
         pass
     q = abrir(pilha, nome, base)
@@ -314,10 +312,12 @@ def conferir_formato(origem):
 
 def limpar_preparo(area, registro):
     lista = area / ".quarentenas-em-preparo"
-    if not lista.exists():
-        return
-    for linha in lista.read_text().splitlines():
-        caminho, identidade = json.loads(linha)
+    entradas = [json.loads(p.read_text()) for p in area.glob(".quarentena-em-preparo-*")]
+    if lista.exists():
+        for linha in lista.read_text().splitlines(keepends=True):
+            if linha.endswith("\n"):
+                entradas.append(json.loads(linha))
+    for caminho, identidade in entradas:
         pasta = Path(caminho)
         if pasta.name != ".dgclaw-recuperacao-" + registro["id"]:
             raise ValueError("registro de preparo inválido")
@@ -337,12 +337,14 @@ def limpar_preparo(area, registro):
             os.fsync(pai)
 
 
-def limpar_importacao(base, recibo):
+def limpar_importacao(base, recibo, esperada=None):
     if not recibo.exists():
         return
     nome, identidade = json.loads(recibo.read_text())
     if Path(nome).name != nome or not nome.startswith(".dgclaw-importacao-"):
         raise ValueError("recibo de importação inválido")
+    if esperada is not None and base / nome != esperada:
+        raise ValueError("recibo de outra importação")
     with ExitStack() as pilha:
         pai = abrir(pilha, base)
         if os.path.lexists(base / nome):
@@ -400,7 +402,7 @@ def fixar_fonte(base, origem):
 
 def executar(acao, raiz, area, origem, *extras):
     if acao == "encerrar-importacao":
-        limpar_importacao(area, area / ".recibo-importacao")
+        limpar_importacao(area, area / ".recibo-importacao", origem)
         return
     if acao == "formato":
         conferir_formato(origem)
@@ -424,8 +426,10 @@ def executar(acao, raiz, area, origem, *extras):
         if not protegido(d):
             raise ValueError("pasta sem proteção")
         selo = area / ".id-da-restauracao"
-        ultima = area.parent / ".ultima-restauracao"
         if acao == "pausar":
+            for velho in area.parent.glob(".restauracao-pendente-*"):
+                transacao = json.loads(velho.read_text())
+                sys.exit("Existe uma restauração interrompida. Recupere primeiro: sudo dgclaw restaurar " + transacao["pasta"])
             reg = {"modo": "preparando", "id": secrets.token_hex(16), "pasta": str(area),
                    "web": extras == ("1",), "ligados": sys.stdin.read().split(), "itens": {}}
             with selo.open("x") as arq:
@@ -433,16 +437,7 @@ def executar(acao, raiz, area, origem, *extras):
                 arq.flush()
                 os.fsync(arq.fileno())
             os.fsync(d)
-            with arquivo.open("x") as arq:
-                json.dump(reg, arq)
-                arq.flush()
-                os.fsync(arq.fileno())
-            with tempfile.NamedTemporaryFile(dir=area.parent, mode="w", delete=False) as arq:
-                arq.write(reg["id"])
-                arq.flush()
-                os.fsync(arq.fileno())
-            os.replace(arq.name, ultima)
-            os.fsync(abrir(pilha, area.parent))
+            sincronizar_json(arquivo, reg)
             return
         if acao in ("iniciar", "iniciar-empresa"):
             anterior = json.loads(arquivo.read_text()) if arquivo.exists() else {}
@@ -491,8 +486,6 @@ def executar(acao, raiz, area, origem, *extras):
                     recuperar_grupos(area)
                 return
             if acao == "estado":
-                if ultima.exists() and ultima.read_text() != reg["id"]:
-                    sys.exit("Existe uma restauração mais recente. Para restaurar esse backup como arquivo comum, use uma cópia privada em outra pasta.")
                 print(reg["modo"])
                 return
             if acao == "web":

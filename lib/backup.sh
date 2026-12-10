@@ -376,6 +376,12 @@ _restaurar_registro() {
     info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
 }
 
+_restaurar_guardar_servicos() {
+    if systemctl is-active --quiet dgclaw-web.service; then web_ligado=1; fi
+    printf '%s\n' "$ligados" | "${registro[@]}" pausar "${R:-/}" "$antes" "$b" "$web_ligado" || return 1
+    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
+}
+
 # Mantém o Web parado até que configuração, autoridade e projeções formem um conjunto.
 _restaurar_empresa() (
     set -e
@@ -426,6 +432,7 @@ _restaurar_empresa() (
         aviso "a restauracao falhou; o estado empresarial anterior foi recuperado. Confira o backup em $antes."
         exit "$codigo"
     }
+    _restaurar_guardar_servicos || exit 1
     trap recuperar_empresa EXIT
     if systemctl is-active --quiet dgclaw-web.service; then
         executar systemctl stop dgclaw-web.service
@@ -530,7 +537,6 @@ restaurar_main() (
     fi
     b="$(backup_conferir_pasta "$b")"
     ok "o backup tem MANIFESTO.txt e todos os arquivos abrem"
-    "${registro[@]}" formato "${R:-/}" "$b" "$b" || falha "o formato do pacote impede a restauracao." "confira tipos especiais, caminhos duplicados, espaco final e quebras de linha nos nomes. Os servicos ainda estao como estavam."
 
     if [ "$pendente" = iniciar ] || [ "$pendente" = iniciar-empresa ]; then
         info "Recuperando a restauracao interrompida a partir do registro local."
@@ -538,8 +544,11 @@ restaurar_main() (
         ligados="$("${registro[@]}" ligados "${R:-/}" "$pasta_pendente" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$pasta_pendente" "$b")" || return 1
         if systemctl is-active --quiet dgclaw-web.service; then executar systemctl stop dgclaw-web.service || return 1; fi
-        local candidatos slug_ativo
+        local candidatos slug_ativo casa_recuperada
         candidatos="$( { printf '%s\n' "$ligados" | tr ' ' '\n'; _env_de "$b/MANIFESTO.txt" agentes | tr ',' '\n'
+            for casa_recuperada in "$DG_CASAS"/*; do
+                if [ -d "$casa_recuperada" ] && [ ! -L "$casa_recuperada" ]; then basename -- "$casa_recuperada"; fi
+            done
             if [ -f "$DG_AGENTES_JSON" ]; then jq -r '.agentes[] | select(.tipo == "agente") | .slug' "$DG_AGENTES_JSON" 2>/dev/null || true; fi
         } | sort -u)"
         while IFS= read -r slug_ativo; do
@@ -569,10 +578,11 @@ restaurar_main() (
         resumo_arq="${log_arq%.log}.resumo.txt"
         (umask 027; mkdir -p "$DG_LOG"; printf 'Recuperado o estado anterior em %s.\n' "$b" >"$resumo_arq")
         atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
-        depois_de_restaurar "$pasta"
+        depois_de_restaurar "$b"
         ok "estado anterior recuperado e agentes religados"
         return 0
     fi
+    "${registro[@]}" formato "${R:-/}" "$b" "$b" || falha "o formato do pacote impede a restauracao." "confira tipos especiais, caminhos duplicados, espaco final e quebras de linha nos nomes. Os servicos ainda estao como estavam."
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     versao_backup="$(_env_de "$b/MANIFESTO.txt" versao)"
@@ -641,13 +651,11 @@ restaurar_main() (
     fi
 
 
-    if systemctl is-active --quiet dgclaw-web.service; then web_ligado=1; fi
-    printf '%s\n' "$ligados" | "${registro[@]}" pausar "${R:-/}" "$antes" "$b" "$web_ligado" || return 1
-    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
     passo "Restaurando configuracao, Admin e dados do backup"
     if [ "$empresa" = 1 ]; then
         _restaurar_empresa "$b" "$antes" "$dados_atuais" "$dados_destino"
     else
+        _restaurar_guardar_servicos || return 1
         if [ "$web_ligado" = 1 ]; then executar systemctl stop dgclaw-web.service || return 1; fi
         for slug in $ligados; do agente_acao parar "$slug" || return 1; done
         atualizar_backup "$antes" antes-de-restaurar 0
@@ -686,7 +694,7 @@ restaurar_main() (
 
     passo "Reiniciando o Admin (por ultimo)"
     atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
-    depois_de_restaurar "$pasta"
+    depois_de_restaurar "$b"
     printf '\nRestaurado o backup %s.\n' "$pasta"
     printf '  Backup do estado de antes: %s\n' "$antes"
     printf '  Para desfazer: sudo dgclaw restaurar %s\n' "$antes"
