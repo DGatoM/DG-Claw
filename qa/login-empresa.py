@@ -201,7 +201,10 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
     async def test_queda_desafio_e_recusa(self):
         await self.exercitar_desafio(campo_externo=False)
 
-    async def exercitar_desafio(self, campo_externo):
+    async def test_confirmacao_com_clique(self):
+        await self.exercitar_desafio(False, usar_enter=False)
+
+    async def exercitar_desafio(self, campo_externo, usar_enter=True):
         modo = "aceitar"
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
@@ -216,7 +219,7 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 if url.endswith("/concluido?retorno=1"):
                     return 200, {"content-type":"text/html"}, b"<script>localStorage.ok='1';location='/app'</script>"
                 if url.endswith("/confirmar"):
-                    return 200, {"content-type":"text/html"}, b'<form id="quadro" action="/validar" method="post" accept-charset="UTF-8"><input type="hidden" name="etapa" value="pagina 1"><button name="acao" value="ok" id="desafio">Verificar</button></form>'
+                    return 200, {"content-type":"text/html"}, b'<form id="quadro" action="/validar" method="post" accept-charset="UTF-8"><input type="hidden" name="action" value="pagina 1"><button name="acao" value="ok" id="desafio">Verificar</button></form>'
                 if url.endswith("/app"):
                     html = """<main id="autenticado">Sistema aberto</main>
                     <script>if (!sessionStorage.ok && !localStorage.ok) location.replace('/entrar')</script>"""
@@ -230,7 +233,7 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                     <button id="enviar">Entrar</button><script>enviar.onclick=()=>{%s}</script>""" % ao_enviar
                 return 200, {"content-type":"text/html; charset=utf-8"}, html.encode()
 
-            perfil = {**PERFIL, "desafio": "#quadro, #desafio", "camposOcultosDesafio": ["etapa"], "confirmarDesafio": "https://sistema.invalid/validar"}
+            perfil = {**PERFIL, "desafio": "#quadro, #desafio", "camposOcultosDesafio": ["action"], "confirmarDesafio": "https://sistema.invalid/validar"}
             s = robo.Sessao(browser, perfil, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=pagina)
             tarefa = asyncio.create_task(s.acompanhar())
             async def esperar(estado):
@@ -291,14 +294,21 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                     await s.agir(clique)
                     self.assertEqual(confirmados, [])
                     return
-                await s.pagina.locator("#desafio").focus()
-                enter = {"acao": "enter", "humano": True, "captura": clique["captura"]}
-                await s.pagina.locator("form").evaluate("(f) => f.addEventListener('submit', e => e.preventDefault(), {once:true})")
-                await s.agir(enter)
-                self.assertEqual(confirmados, [])
-                await s.agir(enter)
+                if usar_enter:
+                    await s.pagina.locator("#desafio").focus()
+                    enter = {"acao": "enter", "humano": True, "captura": (await s.agir({"acao": "ver", "humano": True}))["captura"]}
+                    await s.pagina.locator("form").evaluate("(f) => f.addEventListener('submit', e => e.preventDefault(), {once:true})")
+                    await s.agir(enter)
+                    self.assertEqual(confirmados, [])
+                    enter["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
+                    self.assertNotIn("erro", await s.agir(enter))
+                else:
+                    await s.pagina.locator("#desafio").evaluate("b => b.style.backgroundColor = 'orange'")
+                    self.assertIn("erro", await s.agir(clique))
+                    clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
+                    self.assertNotIn("erro", await s.agir(clique))
                 await esperar("ativa")
-                self.assertEqual(confirmados, [b"etapa=pagina+1&acao=ok"])
+                self.assertEqual(confirmados, [b"action=pagina+1&acao=ok"])
                 await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")
                 self.assertEqual((await s.agir({"acao": "ler"}))["estado"], "ativa")
                 modo = "recusar"

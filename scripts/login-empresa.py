@@ -306,6 +306,10 @@ class Sessao:
         self.cdp = cdp
         self.geracao_pagina = object()
 
+    async def foto_desafio(self, pagina, quadro):
+        return await quadro.screenshot(type="jpeg", quality=60,
+            mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])
+
     async def guardar_controles(self):
         arvore = await self.cdp.send("Page.getFrameTree")
         frame = arvore["frameTree"]["frame"]
@@ -315,10 +319,15 @@ class Sessao:
             const regiao = document.querySelector(seletor);
             if (!regiao) return false;
             const observar = () => [regiao, ...regiao.querySelectorAll('button,input,textarea,select,[role=button]')];
+            // Campos de mesmo nome não substituem as propriedades nativas do formulário.
+            globalThis.propriedadeDoForm = (form, nome) => form instanceof HTMLFormElement
+                ? Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, nome).get.call(form) : null;
             const posicao = (el) => {
                 const r = el.getBoundingClientRect();
-                return [r.x,r.y,r.width,r.height,el.form,el.type,el.form?.action,el.form?.method,el.form?.enctype,
-                    el.formAction,el.formMethod,el.formEnctype,el.disabled,el.matches(':disabled'),el.name,el.value,el.checked,
+                const form = el instanceof HTMLFormElement ? el : el.form;
+                return [r.x,r.y,r.width,r.height,form,el.type,
+                    ...['action','method','enctype','target','acceptCharset'].map(n => globalThis.propriedadeDoForm(form, n)),
+                    el.formAction,el.formMethod,el.formEnctype,el.formTarget,el.disabled,el.matches(':disabled'),el.name,el.value,el.checked,
                     el.options ? JSON.stringify(Array.from(el.options, o => [o.value, o.selected, o.matches(':disabled')])) : null,
                     el.matches("button,[role=button]") ? el.textContent : null,
                     el.matches("input[type=submit]") ? el.value : null];
@@ -379,16 +388,18 @@ class Sessao:
                 if (evento === 'click' && e.submitter !== controle) return;
                 const botao = e.submitter;
                 if (botao && (!regiao.contains(botao) || botao.type === 'image')) return;
-                const metodo = botao?.hasAttribute('formmethod') ? botao.formMethod : e.target.method;
-                const url = botao?.hasAttribute('formaction') ? botao.formAction : e.target.action;
-                const tipo = botao?.hasAttribute('formenctype') ? botao.formEnctype : e.target.enctype;
+                const metodo = botao?.hasAttribute('formmethod') ? botao.formMethod : globalThis.propriedadeDoForm(e.target, 'method');
+                const url = botao?.hasAttribute('formaction') ? botao.formAction : globalThis.propriedadeDoForm(e.target, 'action');
+                const tipo = botao?.hasAttribute('formenctype') ? botao.formEnctype : globalThis.propriedadeDoForm(e.target, 'enctype');
+                const destino = botao?.hasAttribute('formtarget') ? botao.formTarget : globalThis.propriedadeDoForm(e.target, 'target');
+                if (destino && destino.toLowerCase() !== '_self') return;
                 if (metodo.toLowerCase() !== 'post' || !endpoint || url !== new URL(endpoint).href
                     || tipo !== 'application/x-www-form-urlencoded') return;
-                const charset = (e.target.acceptCharset || document.characterSet).toLowerCase();
+                const charset = (globalThis.propriedadeDoForm(e.target, 'acceptCharset') || document.characterSet).toLowerCase();
                 if (charset !== 'utf-8') return;
                 const params = new URLSearchParams();
                 const normalizar = valor => valor.replace(/\r\n|\r|\n/g, '\r\n');
-                for (const el of e.target.elements) {
+                for (const el of globalThis.propriedadeDoForm(e.target, 'elements')) {
                     if (!el.name || el.disabled || el.tagName === 'FIELDSET') continue;
                     if (!globalThis.controlesExibidos.includes(el) || el.type === 'password') return;
                     if (el.type === 'hidden' && (!permitidos.includes(el.name)
@@ -527,6 +538,10 @@ class Sessao:
                     return {"erro": "Confira a região do desafio no perfil."}
                 if acao != "ver" and (not self.captura or self.captura[:2] != (geracao, p.get("captura"))):
                     return {"erro": "A Tela mudou. Abra a imagem atual e repita a ação."}
+                if acao in ("clicar", "enter"):
+                    foto = await self.foto_desafio(pagina, quadro)
+                    if not secrets.compare_digest(hashlib.sha256(foto).digest(), self.captura[3]):
+                        return {"erro": "A imagem do desafio mudou. Abra a captura atual."}
                 if acao == "clicar":
                     if not (0 <= p["x"] < caixa["width"] and 0 <= p["y"] < caixa["height"]):
                         return {"erro": "Toque dentro da região do desafio."}
@@ -578,12 +593,11 @@ class Sessao:
                         return {"erro": "Conteúdo protegido."}
                     await quadro.scroll_into_view_if_needed()
                     ctx = await self.guardar_controles()
-                    foto = await quadro.screenshot(type="jpeg", quality=60,
-                        mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])
+                    foto = await self.foto_desafio(pagina, quadro)
                     if geracao is not self.geracao_pagina:
                         return {"erro": "A Tela mudou. Abra a imagem atual."}
                     await self.no_mundo(ctx, "globalThis.telaAtual()")
-                    self.captura = (geracao, secrets.token_hex(16), ctx)
+                    self.captura = (geracao, secrets.token_hex(16), ctx, hashlib.sha256(foto).digest())
                     return {"estado": "desafio", "captura": self.captura[1], "imagem": base64.b64encode(foto).decode("ascii")}
             else:
                 if acao == "ler":

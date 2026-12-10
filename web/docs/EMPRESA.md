@@ -104,3 +104,5 @@ O desafio suportado usa seletores CSS, controles no documento principal e um for
 No perfil, `desafio` deve abranger os controles do formulário de confirmação. Se o provedor exigir campos ocultos, inclua os nomes em `camposOcultosDesafio`. A Tela confere os valores desses campos em memória e solicita outra captura se o texto visível ou os controles mudarem.
 
 Para confirmar pela Tela, posicione os controles nativos dentro da região fotografada. Campos cobertos, ocultos por CSS ou fora da janela precisam de ajuste no perfil do sistema. Uma alteração no grupo de opções pede uma nova captura.
+
+A confirmação requer a mesma imagem do desafio no momento de clicar ou pressionar Enter. Se o provedor mudar a imagem, atualize a captura antes de confirmar. O perfil aceita formulários que abrem na própria janela.
