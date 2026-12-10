@@ -8,6 +8,33 @@ from pathlib import Path
 
 
 class ArquivoExtra(unittest.TestCase):
+    def test_interrupcao_antes_do_backup_preserva_a_intencao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            area = raiz / 'backups' / 'antes'
+            area.mkdir(parents=True)
+            cli = [sys.executable, '-I', Path(__file__).parents[1] / 'restauracao-pendente.py']
+            args = [raiz, area, area]
+            subprocess.run(cli + ['pausar', *args, '1'], input=b'primeiro segundo', check=True)
+            for acao, esperado in [('estado', 'preparando'), ('ligados', 'primeiro segundo'), ('web', '1')]:
+                self.assertEqual(subprocess.check_output(cli + [acao, *args], text=True).strip(), esperado)
+            subprocess.run(cli + ['concluir', *args], check=True)
+            self.assertEqual(subprocess.check_output(cli + ['estado', *args]), b'')
+
+    def test_origem_compartilhada_fica_fixada_antes_da_conferencia(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            origem, backups = raiz / 'origem', raiz / 'backups'
+            origem.mkdir()
+            backups.mkdir()
+            (origem / 'MANIFESTO.txt').write_text('manifesto')
+            pacote = origem / 'dados.tar.gz'
+            pacote.write_bytes(b'primeira copia')
+            cli = [sys.executable, '-I', Path(__file__).parents[1] / 'restauracao-pendente.py']
+            fixa = Path(subprocess.check_output(cli + ['fixar', raiz, backups, origem], text=True).strip())
+            pacote.write_bytes(b'segunda copia')
+            self.assertEqual((fixa / pacote.name).read_bytes(), b'primeira copia')
+
     def test_interrupcao_e_retomada_com_extra_em_diretorio_novo(self):
         with tempfile.TemporaryDirectory() as tmp:
             raiz = Path(tmp)
