@@ -137,3 +137,9 @@ Claw (a enterprise, por exemplo) carrega o arquivo e **redefine** as que precisa
 | `depois_de_atualizar <resultado>` | roda no fim de um `dgclaw atualizar`; o resultado é `concluida`, `incompleta` ou `voltou-sozinho` |
 
 Tanto `dgclaw restaurar` quanto `dgclaw atualizar --voltar` conferem o manifesto antes de alterar a instalação. Backups novos incluem o SHA-256 de cada pacote. Se um backup antigo registrou a memória enquanto o agente a escrevia, os hashes individuais podem divergir do arquivo compactado. Nesse caso, preserve a cópia original e use um backup conferido para a restauração.
+
+### Recuperar uma restauração interrompida
+
+Antes de extrair, a CLI mostra o comando para recuperar o estado anterior. Rode `sudo dgclaw restaurar /var/backups/dgclaw/<pasta-antes-de-restaurar>` se houver interrupção, inclusive após reiniciar a VPS. Use a pasta original criada nessa VPS. A CLI guarda em quarentena os arquivos introduzidos pela tentativa e restaura o conteúdo anterior. Arquivos alheios criados depois são preservados. Os agentes que estavam ligados antes da interrupção voltam depois da conferência.
+
+O registro local associa os caminhos originais aos índices dos arquivos em quarentena. A quarentena fica na pasta do backup anterior ou, para outro volume, na raiz protegida desse volume, em `.dgclaw-recuperacao-<id>`. O nome de cada arquivo começa pelo seu índice na lista `folhas` do registro. Ao concluir, o registro fica em `restauracao-concluida.json` na pasta do backup anterior.

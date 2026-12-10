@@ -179,8 +179,10 @@ printf '%s\n' '{"agentes":{},"chaves":{},"logins":{},"papeis":{},"skills":{},"pe
 mkdir -p "$ETC/logins.d"
 printf 'apenas no backup\n' >"$ETC/configuracao-arquivada.conf"
 printf '{}\n' >"$ETC/logins.d/arquivado.json"
+printf 'presente apenas no backup\n' >"$ADMIN/relatorio-do-backup"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
+mv "$ADMIN/relatorio-do-backup" "$TMP/relatorio-guardado"
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
 jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
@@ -227,6 +229,7 @@ PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-interrom
 nega "a falha pós-extração é informada" test "$?" = 0
 afirma "recuperação devolve o catálogo anterior" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "adição de configuração só da tentativa fica fora da instalação" test -e "$ETC/configuracao-arquivada.conf"
+nega "a recuperação empresarial também recolhe adições do Admin" test -e "$ADMIN/relatorio-do-backup"
 nega "perfil apenas do backup não sobrevive ao rollback" test -e "$ETC/logins.d/arquivado.json"
 afirma "rollback repõe a árvore anterior de perfis" test -f "$ETC/logins.d/atual.json"
 afirma "recuperação devolve o cadastro anterior" test -f "$RAIZ/srv/empresa-web/donos.json"
@@ -320,5 +323,30 @@ igual "backup de perfis vazios sem catálogo" 0 "$?"
 sem_catalogo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
+
+echo "restaurar o estado de antes após interrupção"
+mkdir -p "$TMP/falhar-uma-extracao" "$ADMIN/roteiros" "$LIB/agentes/ana/home/pasta"
+printf 'somente no arquivo de backup\n' >"$ADMIN/roteiros/arquivado"
+cp "$ADMIN/roteiros/arquivado" "$LIB/agentes/ana/home/pasta/arquivado"
+dgclaw backup >"$TMP/backup-para-interromper.log" 2>&1
+alvo=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d | sort | tail -1)
+mv "$ADMIN/roteiros/arquivado" "$TMP/admin-guardado"
+mv "$LIB/agentes/ana/home/pasta/arquivado" "$TMP/casa-guardada"
+cat >"$TMP/falhar-uma-extracao/tar" <<'FIM_TAR'
+#!/usr/bin/env bash
+/usr/bin/tar "$@" || exit $?
+if [[ "$1" = -xzf && "$2" = "$ARQUIVO_INTERROMPIDO/dados.tar.gz" ]]; then exit 1; fi
+FIM_TAR
+chmod 700 "$TMP/falhar-uma-extracao/tar"
+ARQUIVO_INTERROMPIDO="$alvo" PATH="$TMP/falhar-uma-extracao:$PATH" dgclaw restaurar "$alvo" >"$TMP/interrompida.log" 2>&1
+nega "a falha da extração interrompe a CLI" test "$?" = 0
+anterior=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/interrompida.log" | tail -1)
+printf 'documento independente\n' >"$ADMIN/roteiros/criado-depois"
+dgclaw restaurar "$anterior" >"$TMP/recuperada.log" 2>&1
+igual "a CLI recupera o estado anterior" "0" "$?"
+nega "arquivo da tentativa recolhido no Admin" test -e "$ADMIN/roteiros/arquivado"
+nega "arquivo da tentativa recolhido na casa" test -e "$LIB/agentes/ana/home/pasta/arquivado"
+afirma "o documento independente permanece ativo" test -f "$ADMIN/roteiros/criado-depois"
+igual "os dois conteúdos recolhidos foram preservados" "2" "$(find "$anterior" -path '*/.dgclaw-recuperacao-*/*' -type f | wc -l)"
 
 fim

@@ -352,6 +352,26 @@ _restaurar_extrair_tudo() {
     _restaurar_desligar_youtube
 }
 
+# O preparo ocorre depois de parar os escritores e antes da primeira extração.
+_restaurar_registro() {
+    local b="$1" antes="$2" dados="${3:-}" extra acao=iniciar
+    local -a bases=()
+    if [ -n "$dados" ]; then
+        acao=iniciar-empresa
+        bases+=("$(_rel "$dados")")
+    fi
+    while IFS= read -r extra; do
+        [ -z "$extra" ] || bases+=("$(_rel "$extra")")
+    done < <(backup_caminhos_extras)
+    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b" >"$antes/agentes-recuperados" ||
+            falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."
+    fi
+    printf '%s\n' "$ligados" | python3 -I "$APP_DIR/scripts/restauracao-pendente.py" "$acao" "${R:-/}" "$antes" "$b" "${bases[@]}" ||
+        falha "nao consegui preparar o registro da restauracao." "confira os pacotes e os caminhos configurados."
+    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
+}
+
 # Mantém o Web parado até que configuração, autoridade e projeções formem um conjunto.
 _restaurar_empresa() (
     set -e
@@ -376,6 +396,7 @@ _restaurar_empresa() (
         [ "$codigo" -ne 0 ] || return 0
         if [ "$extraindo" = 1 ]; then
             python3 -I "$APP_DIR/scripts/empresa-config-backup.py" recolher "$DG_ETC" "$antes/adicoes-config.json" "${pastas_reserva[-1]}/configuracao-da-tentativa" || erro=1
+            python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$antes" "$antes" >/dev/null || erro=1
             # Mesmo que o tar falhe, todos os originais protegidos precisam ser repostos.
             ( _restaurar_extrair_tudo "$antes" "$antes" ) || erro=1
         fi
@@ -394,6 +415,9 @@ _restaurar_empresa() (
             aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais listados em $antes/originais-locais."
             exit 1
         fi
+        if [ "$extraindo" = 1 ]; then
+            python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$antes" "$antes" || exit 1
+        fi
         encerrar_reservas
         if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service || exit 1; fi
         for slug in "${parados[@]}"; do agente_acao iniciar "$slug" || exit 1; done
@@ -407,6 +431,7 @@ _restaurar_empresa() (
     fi
     for slug in $ligados; do agente_acao parar "$slug"; parados+=("$slug"); done
     atualizar_backup "$antes" antes-de-restaurar 0 "$atual"
+    _restaurar_registro "$b" "$antes" "$destino"
     reservar_grupo() {
         local dir="$1" parte reserva
         shift
@@ -457,7 +482,7 @@ restaurar_main() {
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum python3 podman
+    exigir_ferramentas jq tar sha256sum python3 podman flock
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -496,6 +521,9 @@ restaurar_main() {
 
     passo "Guardando o estado de agora (para poder desfazer a restauracao)"
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
+    local recuperando="" retorno trava_restaurar
+    exec {trava_restaurar}>"$DG_BACKUPS/.restaurar.lock"
+    flock -n "$trava_restaurar" || falha "ja existe uma restauracao em andamento." "acompanhe a primeira tentativa."
 
     local empresa=0 dados_atuais dados_destino dir
     dados_atuais="$(_empresa_dados_configurados)" || falha "nao consegui identificar a pasta de dados do Web." "confira o servico antes de restaurar."
@@ -537,6 +565,7 @@ restaurar_main() {
     else
         atualizar_backup "$antes" antes-de-restaurar 0
         for slug in $ligados; do agente_acao parar "$slug"; done
+        _restaurar_registro "$b" "$antes"
         _restaurar_extrair_tudo "$b" "$antes" || return 1
     fi
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
@@ -545,6 +574,15 @@ restaurar_main() {
     fi
     if [ "$empresa" != 1 ]; then _restaurar_conferir "$b"; fi
 
+    [ "$RES_PROBLEMAS" = 0 ] || falha "a conferencia do backup restaurado encontrou divergencias." "os agentes continuam parados. Para recuperar: sudo dgclaw restaurar $antes"
+    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$antes" "$antes"
+    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$b" "$b"
+    fi
+    if [ -f "$antes/agentes-recuperados" ]; then recuperando="$(cat "$antes/agentes-recuperados")"; fi
+    for retorno in $recuperando; do
+        [[ " $ligados " == *" $retorno "* ]] || ligados+=" $retorno"
+    done
     passo "Religando os agentes que estavam ligados"
     for slug in $ligados; do agente_acao iniciar "$slug"; done
     if [ -z "$ligados" ]; then info "nenhum a religar"; fi
