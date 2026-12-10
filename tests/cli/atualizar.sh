@@ -951,6 +951,7 @@ igual "o commit instalado gravado e o da tag" "$COMMIT_REAL" "$(cat "$ETC/assina
 echo "instalação legada sem âncora adota a chave por canal independente"
 # A raiz é descartável. Reconstitui a ausência de estado das instalações anteriores à assinatura.
 rm -rf -- "$ETC/assinatura"
+rm -f -- "$ETC/assinatura-ativada"
 git -C "$TRAB" commit -q --allow-empty -m "atualização de instalação legada"
 git -C "$TRAB" -c gpg.format=ssh -c "user.signingkey=$KD" tag -s -m "versao" v9.0.4
 git -C "$TRAB" push -q origin HEAD:main --tags

@@ -36,6 +36,7 @@ ASS_ARQ_REL="seguranca/assinatura/allowed_signers"
 ASS_DIR="$DG_ETC/assinatura"
 ASS_ANCORA="$ASS_DIR/allowed_signers"    # a chave que vale (fora do clone)
 ASS_ATIVADA="$ASS_DIR/ativada"           # existe = a protecao ja foi ligada: nao volta para a adocao
+ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"  # sobrevive à perda isolada da pasta de assinatura
 ASS_INSTALADO="$ASS_DIR/instalado"       # o commit instalado depois de conferido
 ATU_ASSINATURA=""          # ativa | adocao (vazio = nao conferido, ex.: --sem-baixar)
 ATU_ASSINATURA_TAG=""      # a tag assinada que foi aceita
@@ -183,12 +184,12 @@ _ass_head_autenticado() {
 }
 
 _ass_ja_ativada() {
-    [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ] || grep -qxF 'DGCLAW_ASSINATURA_ATIVADA=1' "$DG_ETC/dgclaw.env" 2>/dev/null
+    [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ] || [ -e "$ASS_MARCO_EXTERNO" ]
 }
 
 _ass_area_protegida() {
     local arq
-    for arq in "$DG_ETC" "$ASS_DIR" "$ASS_ANCORA" "$ASS_ATIVADA" "$ASS_INSTALADO"; do
+    for arq in "$DG_ETC" "$ASS_DIR" "$ASS_ANCORA" "$ASS_ATIVADA" "$ASS_INSTALADO" "$ASS_MARCO_EXTERNO"; do
         [ -e "$arq" ] || [ -L "$arq" ] || continue
         if [ -L "$arq" ] || [ ! -O "$arq" ] || (( (8#$(stat -c %a -- "$arq") & 022) != 0 )); then
             falha "o estado da assinatura tem dono, tipo ou permissões inseguros." "confira os caminhos em $DG_ETC antes de reinstalar."
@@ -210,7 +211,7 @@ assinatura_inicializar_instalacao() (
     if [ -e "$ASS_ANCORA" ]; then
         _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança."
         [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA") || return 1
-        definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_ASSINATURA_ATIVADA 1 644
+        [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO")
         return
     fi
     if _ass_ja_ativada; then
@@ -226,7 +227,7 @@ assinatura_inicializar_instalacao() (
     (umask 022; date +%F > "$temp/ativada") || return 1
     chmod 755 "$temp" || return 1
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
-    definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_ASSINATURA_ATIVADA 1 644 || return 1
+    [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
     info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
     _ass_impressoes "$ASS_ANCORA"
 )

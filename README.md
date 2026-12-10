@@ -30,14 +30,10 @@ disponíveis e o Claude Code ou o Codex já logado no servidor. O instalador mos
 português e pode ser executado de novo sem estragar nada. Ao terminar, ele entrega o endereço do painel e
 um link de primeiro acesso (uso único, 30 minutos), onde você cadastra a senha no navegador.
 
-```sh
-git clone https://github.com/DGatoM/DG-Claw
-cd DG-Claw
-sudo ./install.sh --usuario admin --com-imagem
-```
-
-O guia completo, com requisitos, etapas e o que muda na máquina, está em [INSTALL.md](INSTALL.md).
-`sudo ./install.sh --ensaio` só lista o que faria, sem mudar nada.
+Para instalar, receba o arquivo público de assinatura por um canal de confiança e siga o
+[roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada). Ele confere a
+tag e a chave antes de executar o instalador no servidor. Após a verificação,
+`sudo ./install.sh --ensaio` mostra as etapas previstas.
 
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
 

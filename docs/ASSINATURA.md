@@ -10,7 +10,7 @@ projeto.
 - A chave pública do projeto viaja em `seguranca/assinatura/allowed_signers`, mas **a chave que vale fica
   fora do clone**, em `/etc/dgclaw/assinatura/allowed_signers` (só o root grava). Ao lado dela ficam dois
   marcadores: `ativada` (a proteção já foi ligada nesta máquina) e `instalado` (o commit que foi instalado
-  depois de conferido). Quem altera o clone não altera a chave que vale.
+  depois de conferido). O marcador adicional `/etc/dgclaw/assinatura-ativada` preserva a exigência de assinatura se a pasta inteira se perder. Quem altera o clone não altera a chave que vale.
 - A versão nova só é aceita se for assinada pela chave que **já estava gravada**. A chave do repositório só
   entra na máquina depois que a versão que a traz foi aceita e o instalador dela terminou com sucesso. Troca
   de chave: a versão que traz a chave nova vem assinada pela chave antiga.
@@ -84,7 +84,9 @@ dgclaw backup
 clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env)
 [[ "$clone" = /* && -d "$clone/.git" ]]
 cd "$clone"
-test "$(git remote get-url origin)" = "$oficial"
+origem=$(git remote get-url origin)
+origem=${origem%/}
+test "${origem%.git}" = "${oficial%.git}"
 test "$(git symbolic-ref --short HEAD)" = main
 test -z "$(git status --porcelain --untracked-files=all --ignored)"
 test -z "$(git ls-files -v | sed -n '/^[a-zS] /p')"
