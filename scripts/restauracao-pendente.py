@@ -386,7 +386,7 @@ def executar(acao, raiz, area, origem, *extras):
             for velho in area.parent.glob(".restauracao-pendente-*"):
                 transacao = json.loads(velho.read_text())
                 sys.exit("Existe uma restauração interrompida. Recupere primeiro: sudo dgclaw restaurar " + transacao["pasta"])
-            reg = {"modo": "preparando", "id": secrets.token_hex(16), "pasta": str(area),
+            reg = {"protocolo": 2, "modo": "preparando", "id": secrets.token_hex(16), "pasta": str(area),
                    "web": extras == ("1",), "ligados": sys.stdin.read().split(), "itens": {}}
             with selo.open("x") as arq:
                 arq.write(reg["id"])
@@ -402,7 +402,7 @@ def executar(acao, raiz, area, origem, *extras):
             dados = [relativo("var/lib/dgclaw")]
             bases = {"config": [relativo("etc/dgclaw")], "admin": [relativo("opt/dgclaw/admin")],
                      "dados": dados, "extras": [relativo(p) for p in extras]}
-            reg = {"modo": acao, "id": secrets.token_hex(16), "itens": {}, "ligados": sys.stdin.read().split(), "pasta": str(area)}
+            reg = {"protocolo": 2, "modo": acao, "id": secrets.token_hex(16), "itens": {}, "ligados": sys.stdin.read().split(), "pasta": str(area)}
             if not anterior:
                 with selo.open("x") as arq:
                     arq.write(reg["id"])
@@ -428,6 +428,14 @@ def executar(acao, raiz, area, origem, *extras):
             if selo.read_text() != reg["id"] or reg["pasta"] != str(area) or acao not in ("recuperar","publicar","hardlinks","concluir","estado","ligados","web"):
                 raise ValueError("registro inválido")
             if acao == "estado":
+                # A versão de desenvolvimento anterior conseguia deixar duas pendências.
+                # Nenhum dos estados ambíguos pode parar serviços ou reabrir os cofres.
+                ativos = list(area.parent.glob(".restauracao-pendente-*"))
+                ultima_legada = area.parent / ".ultima-restauracao"
+                if reg.get("protocolo") != 2 and ultima_legada.exists() and ultima_legada.read_text() != reg["id"]:
+                    sys.exit("O registro desta versão foi superado. Preserve a pasta e confira o backup da operação seguinte.")
+                if len(ativos) != 1:
+                    sys.exit("Há mais de uma restauração pendente. Preserve todas as pastas de backup e confira os registros antes da recuperação.")
                 print(reg["modo"])
                 return
             if acao == "web":
