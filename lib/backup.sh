@@ -66,6 +66,11 @@ _empresa_dados() {
     printf '%s' "$resolvido"
 }
 
+_backup_conferir_volumes() {
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" montagens "${R:-/}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$@" ||
+        falha "um volume declarado nao esta montado conforme o fstab." "confira os volumes de dados e do Web antes de repetir."
+}
+
 # A restauração usa o web.env que foi arquivado, inclusive depois de parar o Web.
 _empresa_dados_arquivados() {
     local b="$1" configurado
@@ -144,15 +149,7 @@ atualizar_backup() {
     local pasta_arquivada
     pasta_arquivada="$(_empresa_dados_arquivados "$dest")" || falha "nao consegui identificar o diretorio do Web no backup." "confira o web.env antes de repetir."
     [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
-    # Uma montagem desmontada pode deixar para trás um ponto de montagem vazio.
-    local ponto="$DG_LIB" relativo
-    while [ -f "$R/etc/fstab" ] && [ "$ponto" != "${R:-/}" ]; do
-        relativo="/$(_rel "$ponto")"
-        if findmnt --fstab --tab-file "$R/etc/fstab" --mountpoint "$relativo" --noheadings --output TARGET >/dev/null 2>&1; then
-            mountpoint -q -- "$ponto" || falha "o volume declarado para $relativo nao esta montado." "confira a montagem antes de repetir o backup."
-        fi
-        ponto="$(dirname "$ponto")"
-    done
+    _backup_conferir_volumes "$dados_empresa"
     if [ -d "$DG_LIB" ]; then
         caminhos+=("$(_rel "$DG_LIB")")
     elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
@@ -165,9 +162,9 @@ atualizar_backup() {
     fi
     if [ "${#caminhos[@]}" -gt 0 ]; then
         if [ "$sem_homes" = 1 ]; then
-            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
         else
-            _tar_backup "$dest/dados.tar.gz" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "${caminhos[@]}"
         fi
     fi
 
@@ -279,7 +276,7 @@ backup_main() {
         esac
         shift
     done
-    exigir_ferramentas jq tar sha256sum python3 node findmnt mountpoint
+    exigir_ferramentas jq tar sha256sum python3 node findmnt
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -460,7 +457,11 @@ _restaurar_empresa() (
             fi
         done
         if [ "$extraindo" = 1 ] && [ "$erro" = 0 ]; then
-            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" "$DG_CASAS" || erro=1
+            if _restaurar_destinos_anteriores conferir-destinos "$antes" "$antes"; then
+                node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" "$DG_CASAS" || erro=1
+            else
+                erro=1
+            fi
             _restaurar_conferir "$antes"
             if [ "$RES_PROBLEMAS" != 0 ]; then erro=1; fi
         fi
@@ -539,7 +540,7 @@ restaurar_main() (
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum python3 node findmnt mountpoint podman flock
+    exigir_ferramentas jq tar sha256sum python3 node findmnt podman flock
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
 
     local trava_restaurar pendente="" pasta_pendente="" web_ligado=0
@@ -583,6 +584,9 @@ restaurar_main() (
 
     if [ "$pendente" = iniciar ] || [ "$pendente" = iniciar-empresa ]; then
         info "Recuperando a restauracao interrompida a partir do registro local."
+        local caminho_anterior
+        caminho_anterior="$(_empresa_dados "$(_env_de "$b/MANIFESTO.txt" empresa_dados)")" || return 1
+        _backup_conferir_volumes "$caminho_anterior"
         [ "$ENSAIO" != 1 ] || return 0
         ligados="$("${registro[@]}" ligados "${R:-/}" "$pasta_pendente" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$pasta_pendente" "$b")" || return 1
@@ -615,6 +619,8 @@ restaurar_main() (
             if [ -z "$esperado" ] || [ "$dados_recuperados" != "$(_empresa_dados "$esperado")" ]; then
                 falha "o diretorio do Web diverge do registro da recuperacao." "confira DGCLAW_WEB_DATA antes de religar os servicos."
             fi
+            _restaurar_destinos_anteriores conferir-destinos "$b" "$pasta_pendente" ||
+                falha "o destino de uma concessao mudou durante a extracao." "os servicos continuam parados. Confira a casa, o cofre e o container antes de repetir."
             node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_recuperados" "$DG_CASAS" || return 1
         fi
         _restaurar_conferir "$b"
@@ -677,6 +683,7 @@ restaurar_main() (
         dados_destino="$(_empresa_dados "$manifesto")" || falha "pasta invalida no manifesto." "confira o backup."
         [ "$dados_destino" = "$configurado" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
     fi
+    _backup_conferir_volumes "$dados_atuais" "$dados_destino"
     for dir in "$dados_atuais" "$dados_destino"; do
         [[ "$dir/" != "$DG_ETC/logins.d/"* && "$DG_ETC/logins.d/" != "$dir/empresa/"* ]] ||
             falha "as pastas de dados do Web se sobrepoem ao diretorio de perfis." "separe os caminhos antes de restaurar."

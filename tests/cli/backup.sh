@@ -222,6 +222,11 @@ afirma "distingue o diretório vazio do volume montado" grep -q 'nao esta montad
 mv "$RAIZ/etc/fstab" "$TMP/fstab-anterior"
 rmdir "$LIB"
 mv "$TMP/montagem-original" "$LIB"
+printf 'LABEL=empresa /srv/empresa-web ext4 noauto 0 2\n' >"$RAIZ/etc/fstab"
+dgclaw backup --sem-casas >"$TMP/volume-web.log" 2>&1
+nega "recusa volume ausente também na pasta externa do Web" test "$?" = 0
+afirma "explica a recusa da montagem externa" grep -q 'conforme o fstab' "$TMP/volume-web.log"
+mv "$RAIZ/etc/fstab" "$TMP/fstab-web"
 # O serviço pode usar outro diretório por uma variável fora do web.env.
 mkdir "$TMP/web-com-outra-pasta"
 cat >"$TMP/web-com-outra-pasta/node" <<'STUB_PASTA'
@@ -302,7 +307,23 @@ STUB
 chmod +x "$TMP/interromper/tar"
 mv "$STUB_ESTADO/reconstrucao-interrompida" "$STUB_ESTADO/segunda-falha"
 : >"$STUB_LOG"
-PATH="$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-dupla-falha.txt" 2>&1
+mkdir "$TMP/container-substituido"
+cat >"$TMP/container-substituido/podman" <<'PODMAN_IDENTIDADE'
+#!/usr/bin/env bash
+if [[ "$*" == 'container exists dgclaw-prova' ]]; then exit 0; fi
+if [[ "$1" == inspect && "${*: -1}" == dgclaw-prova ]]; then
+    if [[ "$*" == *'.Mounts'* ]]; then
+        jq -n --arg base "$CASA_PROVA" '[{Source:($base+"/home"),Destination:"/home/agente",RW:true},{Source:($base+"/cofre"),Destination:"/run/dgclaw/cofre",RW:false},{Source:($base+"/runner"),Destination:"/etc/dgclaw-runner",RW:false}]'
+        exit 0
+    elif [[ "$*" == *'.Id'* ]]; then
+        printf '%064d\n' "$ID_CONTAINER_PROVA"
+        exit 0
+    fi
+fi
+exec "$PODMAN_DA_BANCADA" "$@"
+PODMAN_IDENTIDADE
+chmod 700 "$TMP/container-substituido/podman"
+PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" ID_CONTAINER_PROVA=1 PATH="$TMP/container-substituido:$TMP/interromper:$PATH" dgclaw restaurar "$ultimo" >"$TMP/empresa-dupla-falha.txt" 2>&1
 nega "falha de recuperação retorna erro" test "$?" = 0
 afirma "a pessoa encontra o backup e sabe que os serviços estão parados" grep -q 'recuperacao incompleta; servicos permanecem parados' "$TMP/empresa-dupla-falha.txt"
 afirma "devolve o catálogo mesmo com tar de recuperação interrompido" grep -q obsoleto "$RAIZ/srv/empresa-web/empresa/catalogo.json"
@@ -313,29 +334,13 @@ nega "a dupla falha mantém a conta dedicada desligada" test -e "$casa/config/yo
 nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 antes_dupla=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/empresa-dupla-falha.txt" | tail -1)
 igual "a dupla falha preserva o diário empresarial" iniciar-empresa "$(python3 -I "$REPO/scripts/restauracao-pendente.py" estado "$RAIZ" "$antes_dupla" "$antes_dupla")"
-mkdir "$TMP/container-substituido"
-cat >"$TMP/container-substituido/podman" <<'PODMAN_IDENTIDADE'
-#!/usr/bin/env bash
-if [[ "$*" == 'container exists dgclaw-prova' ]]; then exit 0; fi
-if [[ "$1" == inspect && "${*: -1}" == dgclaw-prova ]]; then
-    if [[ "$*" == *'.Mounts'* ]]; then
-        jq -n --arg base "$CASA_PROVA" '[{Source:($base+"/home"),Destination:"/home/agente",RW:true},{Source:($base+"/cofre"),Destination:"/run/dgclaw/cofre",RW:false},{Source:($base+"/runner"),Destination:"/etc/dgclaw-runner",RW:false}]'
-        exit 0
-    elif [[ "$*" == *'.Id'* ]]; then
-        printf '%064d\n' 1
-        exit 0
-    fi
-fi
-exec "$PODMAN_DA_BANCADA" "$@"
-PODMAN_IDENTIDADE
-chmod 700 "$TMP/container-substituido/podman"
 : >"$STUB_LOG"
-PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" PATH="$TMP/container-substituido:$PATH" dgclaw restaurar "$antes_dupla" >"$TMP/retomada-recusada.log" 2>&1
+PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" ID_CONTAINER_PROVA=2 PATH="$TMP/container-substituido:$PATH" dgclaw restaurar "$antes_dupla" >"$TMP/retomada-recusada.log" 2>&1
 nega "a retomada via CLI recusa substituição do container beneficiário" test "$?" = 0
 afirma "a CLI identifica o destino divergente" grep -q 'identidade de uma casa ou container' "$TMP/retomada-recusada.log"
 nega "a recusa mantém Web e agentes parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 printf '{\n' >"$ETC/agentes.json"
-dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
+PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" ID_CONTAINER_PROVA=1 PATH="$TMP/container-substituido:$PATH" dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
 igual "retoma pelo registro empresarial após dupla falha e cadastro incompleto" 0 "$?"
 afirma "a retomada recompõe os donos anteriores" cmp -s "$TMP/donos-anteriores" "$RAIZ/srv/empresa-web/donos.json"
 afirma "encerra o registro após refazer as projeções" test -f "$antes_dupla/restauracao-concluida.json"

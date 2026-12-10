@@ -1,6 +1,9 @@
 """Confere o conteúdo arquivado da configuração e guarda adições de uma tentativa rejeitada."""
 import hashlib
 import json
+import os
+import stat
+import subprocess
 import re
 from pathlib import Path, PurePosixPath
 import sys
@@ -126,11 +129,65 @@ def conferir(backup, manifesto=None):
 
 
 
+def montagens(raiz, *pastas):
+    fstab = raiz / "etc/fstab"
+    try:
+        linhas = fstab.read_bytes().splitlines()
+    except FileNotFoundError:
+        return
+    if not any(l.split(b"#", 1)[0].strip() for l in linhas):
+        return
+
+    def tabela(*args):
+        saida = subprocess.check_output(["findmnt", "--json", "--list", *args], stderr=subprocess.DEVNULL)
+        return json.loads(saida)["filesystems"]
+
+    configuradas = tabela("--fstab", "--tab-file", str(fstab), "--evaluate", "-o", "TARGET,SOURCE,FSTYPE,OPTIONS")
+    caminhos = [p.resolve().relative_to(raiz) for p in pastas]
+    ativas = None
+    for volume in configuradas:
+        alvo = Path(volume["target"])
+        if not alvo.is_absolute() or alvo == Path("/"):
+            continue
+        relativo = alvo.relative_to("/")
+        if not any(c.is_relative_to(relativo) for c in caminhos):
+            continue
+        if ativas is None:
+            linhas = tabela("--kernel", "--nofsroot", "-o", "TARGET,SOURCE,FSTYPE,FSROOT,MAJ:MIN,FS-OPTIONS")
+            ativas = {f["target"]: f for f in linhas}
+        ponto = raiz / relativo
+        atual = ativas.get(str(ponto))
+        if not atual:
+            raise ValueError("volume ausente")
+        tipo = volume["fstype"]
+        fonte = volume["source"]
+        opcoes = (volume["options"] or "").split(",")
+        if "bind" in opcoes or "rbind" in opcoes:
+            if not fonte.startswith("/") or not os.path.samefile(raiz / fonte.lstrip("/"), ponto):
+                raise ValueError("bind diferente")
+            continue
+        if tipo not in ("auto", atual["fstype"]):
+            raise ValueError("tipo diferente")
+        if fonte.startswith("/"):
+            st = os.stat(raiz / fonte.lstrip("/"))
+            if not stat.S_ISBLK(st.st_mode) or atual["maj:min"] != f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}":
+                raise ValueError("dispositivo diferente")
+        elif fonte != atual["source"] and not (fonte == "none" and tipo in ("tmpfs", "ramfs")):
+            raise ValueError("fonte diferente")
+        for op in opcoes:
+            if op.startswith("subvol=") and atual["fsroot"] != "/" + op.removeprefix("subvol=").lstrip("/"):
+                raise ValueError("subvolume diferente")
+            if op.startswith("subvolid=") and op not in (atual["fs-options"] or "").split(","):
+                raise ValueError("ID de subvolume diferente")
+
+
 if __name__ == "__main__":
     try:
         acao, *argumentos = sys.argv[1:]
         args = [Path(a) for a in argumentos]
-        if acao == "pacotes":
+        if acao == "montagens":
+            montagens(*args)
+        elif acao == "pacotes":
             print("\n".join(hashes_dos_pacotes(args[0])))
         elif acao == "hashes":
             for nome, valor in sorted(hashes(args[0]).items()):
@@ -141,5 +198,5 @@ if __name__ == "__main__":
             conferir(*args)
         else:
             sys.exit(1)
-    except (OSError, TypeError, ValueError, tarfile.TarError, KeyError):
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError, tarfile.TarError, KeyError):
         sys.exit(1)
