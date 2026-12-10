@@ -1,8 +1,12 @@
 import importlib.util
 import json
+import os
+import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -23,9 +27,9 @@ class Montagens(unittest.TestCase):
 
             def consultar(args, **_):
                 volume = configurada if "--fstab" in args else ativa
-                return json.dumps({"filesystems": [volume]}).encode()
+                return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": [volume]}).encode(), b"")
 
-            with patch.object(backup.subprocess, "check_output", side_effect=consultar):
+            with patch.object(backup.subprocess, "run", side_effect=consultar):
                 backup.montagens(raiz, alvo / "empresa")
                 ativa["source"] = "servidor:/outros"
                 with self.assertRaises(ValueError):
@@ -36,3 +40,45 @@ class Montagens(unittest.TestCase):
                     backup.montagens(raiz, alvo)
                 ativa["fsroot"] = "/empresa"
                 backup.montagens(raiz, alvo)
+
+    def test_bind_depende_da_montagem_de_origem_e_volume_filho(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            (raiz / "etc").mkdir()
+            (raiz / "etc/fstab").write_text("tmpfs /origem tmpfs defaults 0 0\n")
+            origem = raiz / "origem"
+            origem.mkdir()
+            (origem / "cofre").mkdir()
+            destino = raiz / "agentes/prova/cofre"
+            destino.parent.mkdir(parents=True)
+            destino.symlink_to(origem / "cofre")
+            cfg = [{"target": "/origem", "source": "tmpfs", "fstype": "tmpfs", "options": "defaults"},
+                   {"target": "/agentes/prova/cofre", "source": "/origem/cofre", "fstype": "none", "options": "bind"}]
+            ativas = [{"target": str(destino), "fstype": "tmpfs", "source": "tmpfs"}]
+
+            def consultar(args, **_):
+                volumes = cfg if "--fstab" in args else ativas
+                return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": volumes}).encode(), b"")
+
+            with patch.object(backup.subprocess, "run", side_effect=consultar):
+                with self.assertRaises(ValueError):
+                    backup.montagens(raiz, raiz / "agentes")
+                ativas.append({"target": str(origem), "fstype": "tmpfs", "source": "tmpfs", "fs-options": ""})
+                backup.montagens(raiz, raiz / "agentes")
+
+    def test_dispositivo_inteiro_e_subvolume_btrfs(self):
+        cfg = {"target": "/dados", "source": "/dev/disco", "fstype": "ext4", "options": "defaults"}
+        ativa = {"source": "/dev/disco", "fstype": "ext4", "maj:min": "8:1", "fsroot": "/", "fs-options": ""}
+        st = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, 1))
+        with patch.object(Path, "stat", return_value=st):
+            backup.conferir_volume(Path("/"), cfg, ativa)
+            ativa["fsroot"] = "/outra"
+            with self.assertRaises(ValueError):
+                backup.conferir_volume(Path("/"), cfg, ativa)
+            ativa.update(fstype="btrfs", fsroot="/empresa", **{"maj:min": "0:12", "fs-options": "subvolid=256"})
+            cfg.update(fstype="btrfs", options="subvol=empresa,subvolid=256")
+            with patch.object(os.path, "samefile", return_value=True):
+                backup.conferir_volume(Path("/"), cfg, ativa)
+                ativa["fsroot"] = "/outra"
+                with self.assertRaises(ValueError):
+                    backup.conferir_volume(Path("/"), cfg, ativa)

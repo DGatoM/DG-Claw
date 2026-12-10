@@ -67,8 +67,14 @@ _empresa_dados() {
 }
 
 _backup_conferir_volumes() {
-    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" montagens "${R:-/}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$@" ||
-        falha "um volume declarado nao esta montado conforme o fstab." "confira os volumes de dados e do Web antes de repetir."
+    local acao=montagens extra
+    local -a pastas=()
+    if [ "${1:-}" = --retomada ]; then acao=montagens-retomada; pastas+=("$2"); shift 2; fi
+    while IFS= read -r extra; do
+        if [ -n "$extra" ]; then pastas+=("$extra"); fi
+    done < <(backup_caminhos_extras)
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" "$acao" "${R:-/}" "${pastas[@]}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$@" ||
+        falha "um volume declarado nao esta montado conforme o fstab, tem outra origem ou nao foi possivel identifica-lo." "confira os volumes de dados e do Web antes de repetir."
 }
 
 # A restauração usa o web.env que foi arquivado, inclusive depois de parar o Web.
@@ -124,6 +130,9 @@ atualizar_backup() {
         info "[ensaio] criaria o backup em $dest com: etc/dgclaw, var/lib/dgclaw$([ "$sem_homes" = 1 ] && printf ' (sem as casas dos agentes)'), opt/dgclaw/admin, transcricoes do Admin e o MANIFESTO.txt"
         return 0
     fi
+    [ -n "$dados_empresa" ] || dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
+    dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
+    _backup_conferir_volumes "$dados_empresa"
     ( umask 077; mkdir -p "$dest" )
     chmod 700 "$DG_BACKUPS" "$dest"
 
@@ -144,12 +153,9 @@ atualizar_backup() {
     if [ "${#transc[@]}" -gt 0 ]; then _tar_backup "$dest/transcricoes-admin.tar.gz" "${transc[@]}"; fi
 
     # dados.tar.gz: /var/lib/dgclaw (casas dos agentes, cofres, web). O pesado.
-    [ -n "$dados_empresa" ] || dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
-    dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
     local pasta_arquivada
     pasta_arquivada="$(_empresa_dados_arquivados "$dest")" || falha "nao consegui identificar o diretorio do Web no backup." "confira o web.env antes de repetir."
     [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
-    _backup_conferir_volumes "$dados_empresa"
     if [ -d "$DG_LIB" ]; then
         caminhos+=("$(_rel "$DG_LIB")")
     elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
@@ -561,6 +567,10 @@ restaurar_main() (
         [ "$ENSAIO" != 1 ] || return 0
         ligados="$("${registro[@]}" ligados "${R:-/}" "$b" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$b" "$b")" || return 1
+        local pasta_preparo
+        pasta_preparo="$(_empresa_dados_configurados)" || return 1
+        pasta_preparo="$(_empresa_dados "$pasta_preparo")" || return 1
+        _backup_conferir_volumes "$pasta_preparo"
         carregar_env_dgclaw
         if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service || return 1; fi
         for slug in $ligados; do agente_acao iniciar "$slug" || return 1; done
@@ -586,7 +596,7 @@ restaurar_main() (
         info "Recuperando a restauracao interrompida a partir do registro local."
         local caminho_anterior
         caminho_anterior="$(_empresa_dados "$(_env_de "$b/MANIFESTO.txt" empresa_dados)")" || return 1
-        _backup_conferir_volumes "$caminho_anterior"
+        _backup_conferir_volumes --retomada "$pasta_pendente" "$caminho_anterior"
         [ "$ENSAIO" != 1 ] || return 0
         ligados="$("${registro[@]}" ligados "${R:-/}" "$pasta_pendente" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$pasta_pendente" "$b")" || return 1
