@@ -129,58 +129,63 @@ def conferir(backup, manifesto=None):
 
 
 
+class ErroMontagem(ValueError):
+    """Diagnóstico de montagem sem imprimir origens nem opções do fstab."""
+
+
 def conferir_volume(raiz, volume, atual):
     if not atual:
-        raise ValueError("volume ausente")
+        raise ErroMontagem("volume ausente")
     ponto = raiz / volume["target"].lstrip("/")
     tipo, fonte = volume["fstype"], volume["source"]
     opcoes = (volume["options"] or "").split(",")
     if "bind" in opcoes or "rbind" in opcoes:
         if not fonte.startswith("/") or not os.path.samefile(raiz / fonte.lstrip("/"), ponto):
-            raise ValueError("origem do bind diferente")
+            raise ErroMontagem("origem do bind diferente")
         return
     familias = {"nfs": {"nfs", "nfs4"}, "sshfs": {"sshfs", "fuse.sshfs"}}
     if tipo != "auto" and atual["fstype"] not in familias.get(tipo, {tipo}):
-        raise ValueError("tipo de volume diferente")
+        raise ErroMontagem("tipo de volume diferente")
     if fonte.startswith("/") and not fonte.startswith("//"):
         esperado = raiz / fonte.lstrip("/")
         st = esperado.stat()
         if not stat.S_ISBLK(st.st_mode):
-            raise ValueError("fonte local não identificada como dispositivo")
+            raise ErroMontagem("fonte local não identificada como dispositivo")
         if atual["fstype"] == "btrfs":
             origem = atual["source"]
             if not origem.startswith("/") or not os.path.samefile(esperado, raiz / origem.lstrip("/")):
                 uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", str(esperado)],
                                                stderr=subprocess.DEVNULL, text=True).strip()
                 if not uuid or uuid != atual.get("uuid"):
-                    raise ValueError("sistema de arquivos Btrfs diferente")
+                    raise ErroMontagem("sistema de arquivos Btrfs diferente")
             if any(op.startswith("subvolid=") for op in opcoes) and not any(op.startswith("subvol=") for op in opcoes):
                 if ponto.stat().st_ino != 256:
-                    raise ValueError("o destino não é a raiz do subvolume")
+                    raise ErroMontagem("o destino não é a raiz do subvolume")
             if atual["fsroot"] != "/" and not any(op.startswith(("subvol=", "subvolid=")) for op in opcoes):
-                raise ValueError("declare o subvolume Btrfs em uso no fstab")
+                raise ErroMontagem("declare o subvolume Btrfs em uso no fstab")
         elif atual["maj:min"] != f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}" or atual["fsroot"] != "/":
-            raise ValueError("dispositivo ou raiz da montagem diferente")
+            raise ErroMontagem("dispositivo ou raiz da montagem diferente")
     elif fonte != atual["source"] and not (fonte == "none" and tipo in ("tmpfs", "ramfs")):
-        raise ValueError("fonte diferente")
+        raise ErroMontagem("fonte diferente")
     if not fonte.startswith("/") or fonte.startswith("//"):
-        raizes = {"/"}
-        raizes.update("/" + op.removeprefix("prefixpath=").strip("/") for op in opcoes if op.startswith("prefixpath="))
-        if atual["fsroot"] not in raizes:
-            raise ValueError("raiz do volume diferente")
+        raizes = {"/" + op.removeprefix("prefixpath=").strip("/") for op in opcoes if op.startswith("prefixpath=")}
+        if len(raizes) > 1 or atual["fsroot"] != next(iter(raizes), "/"):
+            raise ErroMontagem("raiz do volume diferente")
     ativas = (atual["fs-options"] or "").split(",")
+    menor = next((op.split("=", 1)[1] for op in opcoes if op.startswith("minorversion=")), None)
+    if menor is not None and atual["fstype"] in ("nfs", "nfs4") and "vers=4." + menor not in ativas:
+        raise ErroMontagem("versão menor de NFS diferente")
     for op in opcoes:
         if op.startswith("subvol=") and atual["fsroot"] != "/" + op.removeprefix("subvol=").lstrip("/"):
-            raise ValueError("subvolume diferente")
+            raise ErroMontagem("subvolume diferente")
         if op.startswith("subvolid=") and op not in ativas:
-            raise ValueError("ID de subvolume diferente")
+            raise ErroMontagem("ID de subvolume diferente")
         if op.startswith(("vers=", "nfsvers=")) and atual["fstype"] in ("nfs", "nfs4"):
             versao = "vers=" + op.split("=", 1)[1]
-            menor = next((v.split("=", 1)[1] for v in opcoes if v.startswith("minorversion=")), None)
             if menor is not None and "." not in versao:
                 versao += "." + menor
             if not any(v == versao or v.startswith(versao + ".") for v in ativas):
-                raise ValueError("versão NFS diferente")
+                raise ErroMontagem("versão NFS diferente")
 
 
 def id_montagem(ponto):
@@ -189,7 +194,7 @@ def id_montagem(ponto):
         for linha in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
             if linha.startswith("mnt_id:"):
                 return linha.split()[1]
-        raise ValueError("montagem sem identificador")
+        raise ErroMontagem("montagem sem identificador")
     finally:
         os.close(fd)
 
@@ -207,11 +212,22 @@ def montagens(raiz, *pastas):
     def tabela(*args):
         saida = subprocess.run(["findmnt", "--json", "--list", *args], capture_output=True, check=True)
         if saida.stderr.strip():
-            raise ValueError("tabela de montagens ambígua")
+            raise ErroMontagem("tabela de montagens ambígua")
         return json.loads(saida.stdout)["filesystems"]
 
     entradas = tabela("--fstab", "--tab-file", str(fstab), "--evaluate", "-o", "TARGET,SOURCE,FSTYPE,OPTIONS")
-    configuradas = {Path(v["target"]): v for v in entradas if v.get("target") and Path(v["target"]).is_absolute()}
+    def fisico(alvo):
+        p = (raiz / Path(alvo).relative_to("/")).resolve()
+        return Path("/") / p.relative_to(raiz)
+
+    configuradas = {}
+    for volume in entradas:
+        if not volume.get("target") or not Path(volume["target"]).is_absolute():
+            continue
+        alvo = fisico(volume["target"])
+        if alvo in configuradas:
+            raise ErroMontagem("mais de uma entrada para o mesmo destino")
+        configuradas[alvo] = volume
     resolvidos = [p.resolve() for p in pastas]
     caminhos = [Path("/") / p.relative_to(raiz) for p in resolvidos if p.is_relative_to(raiz)]
     alvos = {a for a in configuradas if any(c.is_relative_to(a) or a.is_relative_to(c) for c in caminhos)}
@@ -224,7 +240,12 @@ def montagens(raiz, *pastas):
 
     def visivel(ponto):
         candidatas = ativas.get(ponto)
-        return candidatas.get(id_montagem(ponto)) if candidatas else None
+        if not candidatas:
+            return None
+        try:
+            return candidatas.get(id_montagem(ponto))
+        except (FileNotFoundError, NotADirectoryError):
+            return None
 
     def filhos(ponto):
         return {p.relative_to(ponto) for p in ativas if p != ponto and p.is_relative_to(ponto) and visivel(p)}
@@ -235,12 +256,12 @@ def montagens(raiz, *pastas):
         if alvo in conferidos:
             return
         if alvo in caminho:
-            raise ValueError("ciclo entre montagens")
+            raise ErroMontagem("ciclo entre montagens")
         volume = configuradas[alvo]
         opcoes = (volume["options"] or "").split(",")
         destino = raiz / alvo.relative_to("/")
         if {"bind", "rbind"}.intersection(opcoes):
-            origem = Path(volume["source"])
+            origem = fisico(volume["source"])
             for pai in configuradas:
                 if origem.is_relative_to(pai) or ("rbind" in opcoes and pai.is_relative_to(origem)):
                     visitar(pai, caminho | {alvo})
@@ -248,7 +269,7 @@ def montagens(raiz, *pastas):
                 fonte = raiz / origem.relative_to("/")
                 submontagens = filhos(fonte)
                 if submontagens != filhos(destino) or any(not os.path.samefile(fonte / f, destino / f) for f in submontagens):
-                    raise ValueError("submontagens do bind recursivo diferentes")
+                    raise ErroMontagem("submontagens do bind recursivo diferentes")
         conferir_volume(raiz, volume, visivel(destino))
         conferidos.add(alvo)
 
@@ -262,6 +283,7 @@ if __name__ == "__main__":
         args = [Path(a) for a in argumentos]
         if acao == "montagens-retomada":
             raiz, diario, *pastas = args
+            montagens(raiz, diario)
             grupos = diario / "grupos-locais.json"
             if grupos.exists():
                 pastas.extend(Path(g["alvo"]).parent for g in json.loads(grupos.read_bytes()))
@@ -279,5 +301,7 @@ if __name__ == "__main__":
             conferir(*args)
         else:
             sys.exit(1)
+    except ErroMontagem as erro:
+        sys.exit("Conferência dos volumes: " + str(erro) + ". Confira o destino e a origem com findmnt.")
     except (OSError, subprocess.SubprocessError, TypeError, ValueError, tarfile.TarError, KeyError):
         sys.exit(1)

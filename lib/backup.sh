@@ -553,8 +553,8 @@ restaurar_main() (
 
     local trava_restaurar pendente="" pasta_pendente="" web_ligado=0
     local -a registro=(python3 -I "$APP_DIR/scripts/restauracao-pendente.py")
+    _backup_conferir_volumes "$pasta"
     if [ "$ENSAIO" != 1 ]; then
-        _backup_conferir_volumes "$pasta"
         (umask 077; mkdir -p -- "$DG_BACKUPS")
         exec {trava_restaurar}>"$DG_BACKUPS/.restaurar.lock"
         flock -n "$trava_restaurar" || falha "ja existe uma restauracao em andamento." "acompanhe a primeira tentativa."

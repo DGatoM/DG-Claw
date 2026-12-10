@@ -52,7 +52,7 @@ class Montagens(unittest.TestCase):
             (origem / "cofre").mkdir()
             destino = raiz / "agentes/prova/cofre"
             destino.parent.mkdir(parents=True)
-            destino.symlink_to(origem / "cofre")
+            destino.mkdir()
             cfg = [{"target": "/origem", "source": "tmpfs", "fstype": "tmpfs", "options": "defaults"},
                    {"target": "/agentes/prova/cofre", "source": "/origem/cofre", "fstype": "none", "options": "bind"}]
             ativas = [{"id": 1, "target": str(destino), "fstype": "tmpfs", "source": "tmpfs"}]
@@ -61,7 +61,9 @@ class Montagens(unittest.TestCase):
                 volumes = cfg if "--fstab" in args else ativas
                 return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": volumes}).encode(), b"")
 
-            with patch.object(backup.subprocess, "run", side_effect=consultar), patch.object(backup, "id_montagem", return_value="1"):
+            with (patch.object(backup.subprocess, "run", side_effect=consultar),
+                  patch.object(backup, "id_montagem", return_value="1"),
+                  patch.object(os.path, "samefile", return_value=True)):
                 with self.assertRaises(ValueError):
                     backup.montagens(raiz, raiz / "agentes")
                 ativas.append({"id": 1, "target": str(origem), "fstype": "tmpfs", "source": "tmpfs", "fsroot": "/", "fs-options": ""})
@@ -72,7 +74,9 @@ class Montagens(unittest.TestCase):
             raiz = Path(tmp)
             (raiz / "etc").mkdir()
             (raiz / "etc/fstab").write_text("/origem /dados none rbind 0 0\n")
-            cfg = [{"target": "/dados", "source": "/origem", "fstype": "none", "options": "rbind"}]
+            (raiz / "origem").mkdir()
+            (raiz / "alias").symlink_to(raiz / "origem")
+            cfg = [{"target": "/dados", "source": "/alias", "fstype": "none", "options": "rbind"}]
             volumes = [{"target": str(raiz / nome), "id": 1} for nome in ("dados", "origem/filho")]
 
             def consultar(args, **_):
@@ -103,3 +107,17 @@ class Montagens(unittest.TestCase):
                 ativa["fsroot"] = "/outra"
                 with self.assertRaises(ValueError):
                     backup.conferir_volume(Path("/"), cfg, ativa)
+
+    def test_prefixo_cifs_e_versao_menor_nfs(self):
+        cfg = {"target": "/dados", "source": "//arquivos/dados", "fstype": "cifs", "options": "prefixpath=empresa"}
+        ativa = {"source": "//arquivos/dados", "fstype": "cifs", "fsroot": "/", "fs-options": ""}
+        with self.assertRaises(ValueError):
+            backup.conferir_volume(Path("/"), cfg, ativa)
+        ativa["fsroot"] = "/empresa"
+        backup.conferir_volume(Path("/"), cfg, ativa)
+        cfg.update(source="servidor:/dados", fstype="nfs4", options="minorversion=1")
+        ativa.update(source="servidor:/dados", fstype="nfs4", fsroot="/", **{"fs-options": "vers=4.2"})
+        with self.assertRaises(ValueError):
+            backup.conferir_volume(Path("/"), cfg, ativa)
+        ativa["fs-options"] = "vers=4.1"
+        backup.conferir_volume(Path("/"), cfg, ativa)
