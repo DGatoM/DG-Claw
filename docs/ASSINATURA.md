@@ -45,6 +45,9 @@ projeto.
 
 ## Primeira adoção (quem ainda não tem a chave)
 
+A v1.2.0 é a primeira versão assinada com a chave SSH Ed25519 oficial do DG Claw.
+A impressão digital dessa chave é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
+
 A instalação que ainda não tem a chave gravada não tem como conferir a versão que traz a chave. Esse é o
 único momento sem verificação. O comando mostra a **impressão digital** (`SHA256:...`) da chave que passa a
 valer (e é gravada em `/etc/dgclaw/assinatura`, o que liga a proteção para sempre). Confira com a impressão digital que o Danilo divulgou **fora do repositório** (aula, site ou mensagem
