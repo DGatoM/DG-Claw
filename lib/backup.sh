@@ -277,7 +277,7 @@ backup_main() {
 # backup_listar: uma linha por backup, do mais antigo ao mais novo.
 backup_listar() {
     [ $# -eq 0 ] || falha "'backup listar' nao tem opcoes (recebi: $*)." "use: sudo dgclaw backup listar"
-    if [ ! -d "$DG_BACKUPS" ] || [ -z "$(find "$DG_BACKUPS" -mindepth 1 -maxdepth 1 -type d -print -quit)" ]; then
+    if [ ! -d "$DG_BACKUPS" ] || [ -z "$(find "$DG_BACKUPS" -mindepth 1 -maxdepth 1 ! -name '.*' -type d -print -quit)" ]; then
         printf 'Ainda nao ha backups em %s. Para fazer um: sudo dgclaw backup\n' "$DG_BACKUPS"
         return 0
     fi
@@ -293,7 +293,7 @@ backup_listar() {
         casas="$(_env_de "$m" casas_dos_agentes_no_backup)"
         printf '%-34s %-19s %-18s %-12s %-8s %s\n' "$(basename "$d")" "$(_env_de "$m" criado_em | cut -c1-19)" \
             "$(_env_de "$m" motivo)" "$(_env_de "$m" versao)" "$tam" "${casas:--}"
-    done < <(find "$DG_BACKUPS" -mindepth 1 -maxdepth 1 -type d | sort)
+    done < <(find "$DG_BACKUPS" -mindepth 1 -maxdepth 1 ! -name '.*' -type d | sort)
     printf '\nPara voltar a um deles: sudo dgclaw restaurar %s/<pasta>\n' "$DG_BACKUPS"
 }
 
@@ -523,12 +523,14 @@ restaurar_main() (
             falha "nao foi possivel fixar a origem da restauracao." "confira os pacotes e o espaco na pasta de backups."
         if [ "$fixa" != "$b" ]; then
             # Nome criado por mkdtemp na raiz privada. Limpa só a cópia desta execução.
-            trap 'rm -rf -- "$fixa"' EXIT
+            [[ "$(dirname -- "$fixa")" = "$DG_BACKUPS" && "$(basename -- "$fixa")" = .dgclaw-importacao-* ]] || return 1
+            trap '"${registro[@]}" encerrar-importacao "${R:-/}" "$DG_BACKUPS" "$fixa"' EXIT
             b="$fixa"
         fi
     fi
     b="$(backup_conferir_pasta "$b")"
     ok "o backup tem MANIFESTO.txt e todos os arquivos abrem"
+    "${registro[@]}" formato "${R:-/}" "$b" "$b" || falha "o formato do pacote impede a restauracao." "confira tipos especiais, caminhos duplicados, espaco final e quebras de linha nos nomes. Os servicos ainda estao como estavam."
 
     if [ "$pendente" = iniciar ] || [ "$pendente" = iniciar-empresa ]; then
         info "Recuperando a restauracao interrompida a partir do registro local."
@@ -536,9 +538,14 @@ restaurar_main() (
         ligados="$("${registro[@]}" ligados "${R:-/}" "$pasta_pendente" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$pasta_pendente" "$b")" || return 1
         if systemctl is-active --quiet dgclaw-web.service; then executar systemctl stop dgclaw-web.service || return 1; fi
-        for slug in $ligados; do
-            if [ "$(estado_container "$slug")" = running ]; then agente_acao parar "$slug" || return 1; fi
-        done
+        local candidatos slug_ativo
+        candidatos="$( { printf '%s\n' "$ligados" | tr ' ' '\n'; _env_de "$b/MANIFESTO.txt" agentes | tr ',' '\n'
+            if [ -f "$DG_AGENTES_JSON" ]; then jq -r '.agentes[] | select(.tipo == "agente") | .slug' "$DG_AGENTES_JSON" 2>/dev/null || true; fi
+        } | sort -u)"
+        while IFS= read -r slug_ativo; do
+            if [[ ! "$slug_ativo" =~ ^[a-z0-9][a-z0-9-]*$ || "$slug_ativo" = admin ]]; then continue; fi
+            if [ "$(estado_container "$slug_ativo")" = running ]; then agente_acao parar "$slug_ativo" || return 1; fi
+        done <<<"$candidatos"
         "${registro[@]}" recuperar "${R:-/}" "$pasta_pendente" "$b" >/dev/null || return 1
         if [ "$pendente" = iniciar-empresa ]; then
             "${registro[@]}" repor-grupos "${R:-/}" "$pasta_pendente" "$b" || return 1
@@ -562,7 +569,7 @@ restaurar_main() (
         resumo_arq="${log_arq%.log}.resumo.txt"
         (umask 027; mkdir -p "$DG_LOG"; printf 'Recuperado o estado anterior em %s.\n' "$b" >"$resumo_arq")
         atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
-        depois_de_restaurar "$b"
+        depois_de_restaurar "$pasta"
         ok "estado anterior recuperado e agentes religados"
         return 0
     fi
@@ -572,14 +579,14 @@ restaurar_main() (
     versao_atual="${DGCLAW_VERSAO:-desconhecida}"
     if [ "$versao_backup" != "$versao_atual" ] && [ "$mesmo_assim" != 1 ]; then
         falha "o backup e da versao '${versao_backup:-desconhecida}' e o DG Claw instalado e '$versao_atual'. Restaurar so os dados e a configuracao de uma versao no codigo de outra pode deixar o sistema inconsistente. Nada foi mudado." \
-              "para voltar codigo e dados juntos: sudo dgclaw atualizar --voltar $b. Se tem certeza de que quer so os dados e a configuracao: sudo dgclaw restaurar $b --mesmo-assim"
+              "para voltar codigo e dados juntos: sudo dgclaw atualizar --voltar $pasta. Se tem certeza de que quer so os dados e a configuracao: sudo dgclaw restaurar $pasta --mesmo-assim"
     fi
     if [ "$versao_backup" != "$versao_atual" ]; then aviso "versao do backup ($versao_backup) diferente da instalada ($versao_atual); sigo por causa do --mesmo-assim."; fi
 
     novos="$(backup_agentes_novos "$b/MANIFESTO.txt")"
     if [ -n "$novos" ] && [ "$mesmo_assim" != 1 ]; then
         falha "estes agentes foram criados DEPOIS desse backup:$novos. Restaurar o agentes.json do backup os tiraria do painel (as pastas deles ficam, mas eles somem da lista). Nada foi mudado." \
-              "se quer restaurar mesmo assim: sudo dgclaw restaurar $b --mesmo-assim. Se nao, escolha um backup mais recente: sudo dgclaw backup listar"
+              "se quer restaurar mesmo assim: sudo dgclaw restaurar $pasta --mesmo-assim. Se nao, escolha um backup mais recente: sudo dgclaw backup listar"
     fi
 
     while IFS= read -r slug; do
@@ -674,14 +681,15 @@ restaurar_main() (
     resumo_arq="${log_arq%.log}.resumo.txt"
     ( umask 027; mkdir -p "$DG_LOG"
       printf 'Restaurei o backup %s (feito em %s, versao %s).\n  Backup do estado de antes de restaurar: %s\n  Para desfazer esta restauracao: sudo dgclaw restaurar %s\n  Se o painel (dgclaw-web) ainda mostrar valores antigos, reinicie-o de fora do chat: sudo systemctl restart dgclaw-web\n' \
-          "$b" "$(_env_de "$b/MANIFESTO.txt" criado_em)" "$versao_backup" "$antes" "$antes" >"$resumo_arq" ) \
+          "$pasta" "$(_env_de "$b/MANIFESTO.txt" criado_em)" "$versao_backup" "$antes" "$antes" >"$resumo_arq" ) \
         || falha "nao consegui gravar o resumo em $resumo_arq." "confira o espaco e a permissao de $DG_LOG; a restauracao em si ja terminou."
 
     passo "Reiniciando o Admin (por ultimo)"
     atualizar_agendar_reinicio_do_admin "$resumo_arq" "$log_arq"
-    depois_de_restaurar "$b"
-    printf '\nRestaurado o backup %s.\n' "$b"
+    depois_de_restaurar "$pasta"
+    printf '\nRestaurado o backup %s.\n' "$pasta"
     printf '  Backup do estado de antes: %s\n' "$antes"
     printf '  Para desfazer: sudo dgclaw restaurar %s\n' "$antes"
+    printf '  Apos a conclusao, esse comando repoe o conteudo anterior e preserva os arquivos adicionais.\n'
     printf '  O Admin reinicia em alguns segundos. O painel (dgclaw-web) so le o web.env ao subir: se ele mostrar valores antigos, rode sudo systemctl restart dgclaw-web de fora do chat.\n'
 )

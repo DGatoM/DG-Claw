@@ -102,3 +102,5 @@ Na restauração de dados, o DG Claw confere o manifesto antes de alterar a inst
 O desafio suportado usa seletores CSS, controles no documento principal e um formulário HTML UTF-8 do tipo `application/x-www-form-urlencoded` enviado pelo botão de confirmação ou por Enter. O intermediário confere o destino, o tipo e os bytes do formulário confirmado antes de enviá-lo. Quando o controle muda, a Tela precisa exibir uma nova captura. Quadros de terceiros e confirmação automática no último dígito exigem outro fluxo de verificação do provedor.
 
 No perfil, `desafio` deve abranger os controles do formulário de confirmação. Se o provedor exigir campos ocultos, inclua os nomes em `camposOcultosDesafio`. A Tela confere os valores desses campos em memória e solicita outra captura se o texto visível ou os controles mudarem.
+
+Para confirmar pela Tela, posicione os controles nativos dentro da região fotografada. Campos cobertos, ocultos por CSS ou fora da janela precisam de ajuste no perfil do sistema. Uma alteração no grupo de opções pede uma nova captura.

@@ -69,6 +69,13 @@ def pasta_privada(pilha, pais, area, registro):
     try:
         os.mkdir(nome, 0o700, dir_fd=base)
         os.fsync(base)
+        st = os.stat(nome, dir_fd=base, follow_symlinks=False)
+        pasta = os.path.join(os.readlink(f"/proc/self/fd/{base}"), nome)
+        with open(".quarentenas-em-preparo", "a", opener=lambda arq, flags: os.open(arq, flags | os.O_NOFOLLOW, 0o600, dir_fd=area)) as lista:
+            lista.write(json.dumps([pasta, [st.st_dev, st.st_ino]]) + "\n")
+            lista.flush()
+            os.fsync(lista.fileno())
+        os.fsync(area)
     except FileExistsError:
         pass
     q = abrir(pilha, nome, base)
@@ -128,7 +135,7 @@ def registrar(raiz, area, origem, bases, registro, geridos):
                             item["alvo"] = str(relativo(m.linkname))
                             continue
                         if tipo == "dir":
-                            os.mkdir(slot, 0o755, dir_fd=q)
+                            os.mkdir(slot, 0o700, dir_fd=q)
                         elif m.issym():
                             os.symlink(m.linkname, slot, dir_fd=q)
                         else:
@@ -289,7 +296,73 @@ def recuperar_grupos(area):
         sincronizar_json(arquivo, grupos)
 
 
+def conferir_formato(origem):
+    for pacote in ("config", "admin", "dados", "extras"):
+        caminho = origem / (pacote + ".tar.gz")
+        if not caminho.exists():
+            continue
+        with tarfile.open(caminho, "r|gz") as tar:
+            vistos = set()
+            for m in tar:
+                p = relativo(m.name)
+                if p in vistos or m.name.rstrip("/") not in (str(p), "./" + str(p)):
+                    raise ValueError("nome duplicado ou ambíguo")
+                if not (m.isdir() or m.isreg() or m.issym() or m.islnk()):
+                    raise ValueError("tipo de arquivo incompatível")
+                vistos.add(p)
+
+
+def limpar_preparo(area, registro):
+    lista = area / ".quarentenas-em-preparo"
+    if not lista.exists():
+        return
+    for linha in lista.read_text().splitlines():
+        caminho, identidade = json.loads(linha)
+        pasta = Path(caminho)
+        if pasta.name != ".dgclaw-recuperacao-" + registro["id"]:
+            raise ValueError("registro de preparo inválido")
+        with ExitStack() as pilha:
+            pai = abrir(pilha, pasta.parent)
+            if not mesmo(pai, pasta.name, identidade):
+                if os.path.lexists(pasta):
+                    raise ValueError("quarentena mudou")
+                continue
+            q = abrir(pilha, pasta.name, pai)
+            for nome in os.listdir(q):
+                if not nome.startswith("orig-") or not nome[5:].isdecimal():
+                    raise ValueError("entrada inesperada no preparo")
+                st = os.stat(nome, dir_fd=q, follow_symlinks=False)
+                (os.rmdir if stat.S_ISDIR(st.st_mode) else os.unlink)(nome, dir_fd=q)
+            os.rmdir(pasta.name, dir_fd=pai)
+            os.fsync(pai)
+
+
+def limpar_importacao(base, recibo):
+    if not recibo.exists():
+        return
+    nome, identidade = json.loads(recibo.read_text())
+    if Path(nome).name != nome or not nome.startswith(".dgclaw-importacao-"):
+        raise ValueError("recibo de importação inválido")
+    with ExitStack() as pilha:
+        pai = abrir(pilha, base)
+        if os.path.lexists(base / nome):
+            if not mesmo(pai, nome, identidade):
+                raise ValueError("a pasta de importação mudou")
+            q = abrir(pilha, nome, pai)
+            if not protegido(q) or os.fstat(q).st_mode & 0o077:
+                raise ValueError("origem temporária sem proteção")
+            for arq in os.listdir(q):
+                if arq != "MANIFESTO.txt" and not arq.endswith(".tar.gz"):
+                    raise ValueError("arquivo alheio na importação")
+                os.unlink(arq, dir_fd=q)
+            os.rmdir(nome, dir_fd=pai)
+        recibo.unlink()
+        os.fsync(pai)
+
+
 def fixar_fonte(base, origem):
+    recibo = base / ".recibo-importacao"
+    limpar_importacao(base, recibo)
     # Backups nativos têm pais e pacotes privados, publicados pela CLI.
     # Uma origem compartilhada é copiada antes da primeira conferência.
     with ExitStack() as pilha:
@@ -308,6 +381,13 @@ def fixar_fonte(base, origem):
         if privada:
             return origem
         destino = Path(tempfile.mkdtemp(prefix=".dgclaw-importacao-", dir=base))
+        st = destino.stat()
+        with tempfile.NamedTemporaryFile(mode="w", dir=base, delete=False) as arq:
+            json.dump([destino.name, [st.st_dev, st.st_ino]], arq)
+            arq.flush()
+            os.fsync(arq.fileno())
+        os.replace(arq.name, recibo)
+        os.fsync(abrir(pilha, base))
         try:
             for nome, arquivo in fontes:
                 with (destino / nome).open("xb") as saida:
@@ -319,19 +399,32 @@ def fixar_fonte(base, origem):
 
 
 def executar(acao, raiz, area, origem, *extras):
+    if acao == "encerrar-importacao":
+        limpar_importacao(area, area / ".recibo-importacao")
+        return
+    if acao == "formato":
+        conferir_formato(origem)
+        return
     if acao == "fixar":
         print(fixar_fonte(area, origem))
         return
     with ExitStack() as pilha:
         r, d = abrir(pilha, raiz), abrir(pilha, area)
-        if not protegido(d):
-            raise ValueError("pasta sem proteção")
         area = area.resolve(strict=True)
         if not protegido(abrir(pilha, area.parent)):
             raise ValueError("base de backups sem proteção")
         identificador = hashlib.sha256(os.fsencode(area.name)).hexdigest()
         arquivo = area.parent / (".restauracao-pendente-" + identificador)
+        if acao == "estado" and not arquivo.exists():
+            # Formato de preparação usado nas primeiras revisões desta funcionalidade.
+            for antigo in area.parent.glob(".restauracao-pendente-*-*"):
+                if antigo.is_file() and json.loads(antigo.read_text()).get("pasta") == str(area):
+                    sys.exit("Registro de uma versão anterior. Preserve a pasta e use a versão que iniciou a restauração para recuperar antes de atualizar.")
+            return
+        if not protegido(d):
+            raise ValueError("pasta sem proteção")
         selo = area / ".id-da-restauracao"
+        ultima = area.parent / ".ultima-restauracao"
         if acao == "pausar":
             reg = {"modo": "preparando", "id": secrets.token_hex(16), "pasta": str(area),
                    "web": extras == ("1",), "ligados": sys.stdin.read().split(), "itens": {}}
@@ -344,6 +437,11 @@ def executar(acao, raiz, area, origem, *extras):
                 json.dump(reg, arq)
                 arq.flush()
                 os.fsync(arq.fileno())
+            with tempfile.NamedTemporaryFile(dir=area.parent, mode="w", delete=False) as arq:
+                arq.write(reg["id"])
+                arq.flush()
+                os.fsync(arq.fileno())
+            os.replace(arq.name, ultima)
             os.fsync(abrir(pilha, area.parent))
             return
         if acao in ("iniciar", "iniciar-empresa"):
@@ -393,6 +491,8 @@ def executar(acao, raiz, area, origem, *extras):
                     recuperar_grupos(area)
                 return
             if acao == "estado":
+                if ultima.exists() and ultima.read_text() != reg["id"]:
+                    sys.exit("Existe uma restauração mais recente. Para restaurar esse backup como arquivo comum, use uma cópia privada em outra pasta.")
                 print(reg["modo"])
                 return
             if acao == "web":
@@ -403,6 +503,8 @@ def executar(acao, raiz, area, origem, *extras):
                 return
             # A troca durável encerra a transação antes da limpeza opcional da quarentena.
             if acao == "concluir":
+                if reg["modo"] == "preparando":
+                    limpar_preparo(area, reg)
                 arquivo.rename(area / "restauracao-concluida.json")
                 os.fsync(d)
                 os.fsync(abrir(pilha, area.parent))
