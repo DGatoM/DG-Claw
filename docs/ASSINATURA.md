@@ -70,10 +70,10 @@ ao Admin que confira a tag **antes de executar qualquer arquivo novo**. Para ess
 Admin precisa do arquivo público oficial `allowed_signers`, recebido por canal independente e
 conferido pela impressão digital. O procedimento abaixo se aplica à instalação padrão, sem mudanças
 locais no código. Se o clone instalado tiver personalizações, o Admin deve identificá-las no backup
-e combinar a preservação delas com o dono antes de trocar de clone.
+e combinar a preservação delas com o dono antes de avançar.
 
 No terminal administrativo do servidor, defina `SIGNATARIOS` como o caminho absoluto desse arquivo
-de confiança. O clone novo fica em uma pasta privada, persistente e exclusiva da instalação.
+de confiança. Use o clone já registrado na instalação, que deve estar sob controle exclusivo do administrador. O CLI da v1.1.0 confere esse caminho na restauração e na atualização.
 
 ```bash
 set -euo pipefail
@@ -81,18 +81,24 @@ set -euo pipefail
 [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
 oficial=https://github.com/DGatoM/DG-Claw.git
 dgclaw backup
-clone=$(mktemp -d /root/dgclaw-release.XXXXXXXX)
-git -c core.hooksPath=/dev/null clone --no-checkout "$oficial" "$clone"
+clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env)
+[[ "$clone" = /* && -d "$clone/.git" ]]
 cd "$clone"
-obj=$(git rev-parse --verify refs/tags/v1.2.0)
+test "$(git remote get-url origin)" = "$oficial"
+test "$(git symbolic-ref --short HEAD)" = main
+test -z "$(git status --porcelain --untracked-files=all --ignored)"
+test -z "$(git ls-files -v | sed -n '/^[a-zS] /p')"
+git -c core.hooksPath=/dev/null fetch --no-tags "$oficial" refs/tags/v1.2.0
+obj=$(git rev-parse --verify FETCH_HEAD)
 test "$(git cat-file -t "$obj")" = tag
 test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
 git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
 destino=$(git rev-parse "$obj^{commit}")
 test "$(git show "$destino:VERSION")" = 1.2.0
 git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
-git -c core.hooksPath=/dev/null checkout -B main "$destino"
-git branch --set-upstream-to=origin/main main
+git merge-base --is-ancestor HEAD "$destino"
+git -c core.hooksPath=/dev/null -c submodule.recurse=false merge --ff-only "$destino"
+test "$(git rev-parse HEAD)" = "$destino"
 dgclaw atualizar --repo "$clone" --sem-baixar --simular
 ```
 
