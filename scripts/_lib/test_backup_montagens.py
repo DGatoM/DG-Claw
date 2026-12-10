@@ -16,30 +16,31 @@ spec.loader.exec_module(backup)
 
 
 class Montagens(unittest.TestCase):
-    def test_fonte_e_subvolume_da_pasta_do_web(self):
+    def test_fonte_raiz_e_visibilidade_da_pasta_do_web(self):
         with tempfile.TemporaryDirectory() as raiz_temp:
             raiz = Path(raiz_temp)
             (raiz / "etc").mkdir()
             (raiz / "etc/fstab").write_text("servidor:/dados /srv/web nfs defaults 0 0\n")
             alvo = raiz / "srv/web"
             configurada = {"target": "/srv/web", "source": "servidor:/dados", "fstype": "nfs", "options": "defaults"}
-            ativa = {"target": str(alvo), "source": "servidor:/dados", "fstype": "nfs", "fsroot": "/", "fs-options": ""}
+            ativa = {"id": 1, "target": str(alvo), "source": "servidor:/dados", "fstype": "nfs", "fsroot": "/", "fs-options": ""}
 
             def consultar(args, **_):
                 volume = configurada if "--fstab" in args else ativa
                 return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": [volume]}).encode(), b"")
 
-            with patch.object(backup.subprocess, "run", side_effect=consultar):
+            with patch.object(backup.subprocess, "run", side_effect=consultar), patch.object(backup, "id_montagem", return_value="1"):
                 backup.montagens(raiz, alvo / "empresa")
                 ativa["source"] = "servidor:/outros"
                 with self.assertRaises(ValueError):
                     backup.montagens(raiz, alvo)
                 ativa["source"] = configurada["source"]
-                configurada["options"] = "subvol=empresa"
+                ativa["fsroot"] = "/subdiretorio"
                 with self.assertRaises(ValueError):
                     backup.montagens(raiz, alvo)
-                ativa["fsroot"] = "/empresa"
-                backup.montagens(raiz, alvo)
+                ativa["fsroot"] = "/"
+                with patch.object(backup, "id_montagem", return_value="2"), self.assertRaises(ValueError):
+                    backup.montagens(raiz, alvo)
 
     def test_bind_depende_da_montagem_de_origem_e_volume_filho(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,17 +55,37 @@ class Montagens(unittest.TestCase):
             destino.symlink_to(origem / "cofre")
             cfg = [{"target": "/origem", "source": "tmpfs", "fstype": "tmpfs", "options": "defaults"},
                    {"target": "/agentes/prova/cofre", "source": "/origem/cofre", "fstype": "none", "options": "bind"}]
-            ativas = [{"target": str(destino), "fstype": "tmpfs", "source": "tmpfs"}]
+            ativas = [{"id": 1, "target": str(destino), "fstype": "tmpfs", "source": "tmpfs"}]
 
             def consultar(args, **_):
                 volumes = cfg if "--fstab" in args else ativas
                 return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": volumes}).encode(), b"")
 
-            with patch.object(backup.subprocess, "run", side_effect=consultar):
+            with patch.object(backup.subprocess, "run", side_effect=consultar), patch.object(backup, "id_montagem", return_value="1"):
                 with self.assertRaises(ValueError):
                     backup.montagens(raiz, raiz / "agentes")
-                ativas.append({"target": str(origem), "fstype": "tmpfs", "source": "tmpfs", "fs-options": ""})
+                ativas.append({"id": 1, "target": str(origem), "fstype": "tmpfs", "source": "tmpfs", "fsroot": "/", "fs-options": ""})
                 backup.montagens(raiz, raiz / "agentes")
+
+    def test_bind_recursivo_exige_mesmos_filhos_visiveis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            (raiz / "etc").mkdir()
+            (raiz / "etc/fstab").write_text("/origem /dados none rbind 0 0\n")
+            cfg = [{"target": "/dados", "source": "/origem", "fstype": "none", "options": "rbind"}]
+            volumes = [{"target": str(raiz / nome), "id": 1} for nome in ("dados", "origem/filho")]
+
+            def consultar(args, **_):
+                resultado = cfg if "--fstab" in args else volumes
+                return subprocess.CompletedProcess(args, 0, json.dumps({"filesystems": resultado}).encode(), b"")
+
+            with (patch.object(backup.subprocess, "run", side_effect=consultar),
+                  patch.object(backup, "id_montagem", return_value="1"),
+                  patch.object(os.path, "samefile", return_value=True)):
+                with self.assertRaises(ValueError):
+                    backup.montagens(raiz, raiz / "dados")
+                volumes.append({"target": str(raiz / "dados/filho"), "id": 1})
+                backup.montagens(raiz, raiz / "dados")
 
     def test_dispositivo_inteiro_e_subvolume_btrfs(self):
         cfg = {"target": "/dados", "source": "/dev/disco", "fstype": "ext4", "options": "defaults"}

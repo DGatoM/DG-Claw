@@ -73,7 +73,8 @@ _backup_conferir_volumes() {
     while IFS= read -r extra; do
         if [ -n "$extra" ]; then pastas+=("$extra"); fi
     done < <(backup_caminhos_extras)
-    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" "$acao" "${R:-/}" "${pastas[@]}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$@" ||
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" "$acao" "${R:-/}" "${pastas[@]}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$DG_APP" "$DG_BACKUPS" \
+        "$R/root/.claude/projects/-opt-dgclaw-admin" "$R/root/.codex/sessions" "$@" ||
         falha "um volume declarado nao esta montado conforme o fstab, tem outra origem ou nao foi possivel identifica-lo." "confira os volumes de dados e do Web antes de repetir."
 }
 
@@ -98,6 +99,7 @@ _tamanho_humano() {
 # atualizar_pasta_backup [sufixo]: imprime a pasta nova (data e hora, com o sufixo se vier um;
 # ganha um numero no fim se ja existir).
 atualizar_pasta_backup() {
+    if [ "$ENSAIO" != 1 ]; then _backup_conferir_volumes "$DG_BACKUPS" || return 1; fi
     personalizacoes_reservar_pasta "$DG_BACKUPS/$(date +%Y%m%d-%H%M%S)${1:+-$1}"
 }
 
@@ -132,7 +134,7 @@ atualizar_backup() {
     fi
     [ -n "$dados_empresa" ] || dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
     dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
-    _backup_conferir_volumes "$dados_empresa"
+    _backup_conferir_volumes "$dados_empresa" "$dest"
     ( umask 077; mkdir -p "$dest" )
     chmod 700 "$DG_BACKUPS" "$dest"
 
@@ -552,6 +554,7 @@ restaurar_main() (
     local trava_restaurar pendente="" pasta_pendente="" web_ligado=0
     local -a registro=(python3 -I "$APP_DIR/scripts/restauracao-pendente.py")
     if [ "$ENSAIO" != 1 ]; then
+        _backup_conferir_volumes "$pasta"
         (umask 077; mkdir -p -- "$DG_BACKUPS")
         exec {trava_restaurar}>"$DG_BACKUPS/.restaurar.lock"
         flock -n "$trava_restaurar" || falha "ja existe uma restauracao em andamento." "acompanhe a primeira tentativa."
