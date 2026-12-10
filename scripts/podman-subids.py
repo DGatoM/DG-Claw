@@ -19,15 +19,25 @@ def reservar(etc):
     with ExitStack() as pilha:
         diretorio = os.open(etc, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         pilha.callback(os.close, diretorio)
-        real = os.path.samestat(os.fstat(diretorio), os.stat("/etc"))
+        estado_diretorio = os.fstat(diretorio)
+        if estado_diretorio.st_uid != os.geteuid() or estado_diretorio.st_mode & 0o022:
+            raise ValueError("diretório de identidades sem proteção")
+        real = os.path.samestat(estado_diretorio, os.stat("/etc"))
         if real:
             libc = ctypes.CDLL(None)
             if libc.lckpwdf() != 0:
                 raise ValueError("cadastro de identidades ocupado")
             pilha.callback(libc.ulckpwdf)
-        nss = Path(f"/proc/self/fd/{diretorio}/nsswitch.conf")
-        if nss.exists():
-            for linha in nss.read_text().splitlines():
+        try:
+            nss_fd = os.open("nsswitch.conf", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=diretorio)
+        except FileNotFoundError:
+            nss_fd = None
+        if nss_fd is not None:
+            nss = pilha.enter_context(os.fdopen(nss_fd, encoding="utf-8"))
+            conf = os.fstat(nss_fd)
+            if not stat.S_ISREG(conf.st_mode) or conf.st_uid != os.geteuid() or conf.st_mode & 0o022:
+                raise ValueError("fonte de IDs sem proteção")
+            for linha in nss:
                 nome, _, fontes = linha.partition(":")
                 if nome.strip() == "subid" and fontes.split("#")[0].split() != ["files"]:
                     raise ValueError("a fonte de IDs subordinados é externa")
@@ -39,9 +49,9 @@ def reservar(etc):
             fd = os.open(nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644, dir_fd=diretorio)
             arquivo = pilha.enter_context(os.fdopen(fd, "r+b"))
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid() or st.st_mode & 0o022:
                 raise ValueError("cadastro de IDs sem proteção")
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             conteudo = arquivo.read()
             atende = False
             faixas = []

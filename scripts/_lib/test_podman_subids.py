@@ -14,6 +14,27 @@ class Reserva(unittest.TestCase):
             for tabela in ('subuid', 'subgid'):
                 self.assertEqual((etc / tabela).read_text(), 'containers:100000:65536\n')
 
+    def test_respeita_fonte_externa_antes_de_criar_as_tabelas(self):
+        with TemporaryDirectory() as pasta:
+            etc = Path(pasta)
+            (etc / 'nsswitch.conf').write_text('subid: sss\n')
+            script = Path(__file__).parents[1] / 'podman-subids.py'
+            resultado = subprocess.run([sys.executable, '-I', script, etc], capture_output=True)
+            self.assertNotEqual(resultado.returncode, 0)
+            self.assertFalse((etc / 'subuid').exists())
+            self.assertFalse((etc / 'subgid').exists())
+
+    def test_recusa_duas_tabelas_com_o_mesmo_inode(self):
+        with TemporaryDirectory() as pasta:
+            etc = Path(pasta)
+            uid = etc / 'subuid'
+            uid.write_text('# cadastro local\n')
+            (etc / 'subgid').hardlink_to(uid)
+            script = Path(__file__).parents[1] / 'podman-subids.py'
+            resultado = subprocess.run([sys.executable, '-I', script, etc], capture_output=True, timeout=3)
+            self.assertNotEqual(resultado.returncode, 0)
+            self.assertEqual(uid.read_text(), '# cadastro local\n')
+
     def test_preserva_as_duas_tabelas_e_pula_colisoes(self):
         with TemporaryDirectory() as pasta:
             etc = Path(pasta)
