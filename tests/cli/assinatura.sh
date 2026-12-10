@@ -387,6 +387,14 @@ echo "volta (rollback): nao repete a conferencia da atualizacao"
 afirma "atualizar_voltar zera o estado de assinatura antes de reinstalar" bash -c "sed -n '/^atualizar_voltar()/,/^}/p' '$REPO/lib/atualizar.sh' | grep -q 'ATU_ASSINATURA=\"\"; ASS_DESTINO=\"\"'"
 afirma "o estado so e gravado depois que o instalador termina com sucesso" bash -c "sed -n '/^atualizar_rodar_install()/,/^}/p' '$REPO/lib/atualizar.sh' | tail -n 3 | grep -q assinatura_gravar_estado"
 
+echo "atualização confere permissões antes de ler a chave"
+monta com-chave
+chmod 666 "$ASS_ANCORA"
+resolver HEAD
+nega "chave gravável por outro usuário é recusada" test "$RC" -eq 0
+afirma "o diagnóstico explica a permissão" grep -q 'permissões inseguros' "$TMP/s.txt"
+chmod 644 "$ASS_ANCORA"
+
 echo "recuperação com âncora local corrompida e chave externa verificada"
 monta com-chave
 printf 'chave ilegível\n' >"$ASS_ANCORA"

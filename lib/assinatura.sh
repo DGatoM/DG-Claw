@@ -98,6 +98,7 @@ _ass_chaves_validas() {
 # _ass_ancora: monta o arquivo de chaves que serve de ancora. Origem, na ordem: o arquivo que a pessoa
 # entregou (--chave-assinatura) e a ancora gravada em $ASS_ANCORA (fora do clone). Nunca o clone.
 _ass_ancora() {
+    _ass_area_protegida
     assinatura_limpar
     local tmp
     tmp="$(mktemp)" || falha "nao consegui criar um arquivo temporario para a chave de assinatura." \

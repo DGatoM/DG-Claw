@@ -83,13 +83,28 @@ oficial=https://github.com/DGatoM/DG-Claw.git
 dgclaw backup
 clone=$(sed -n 's/^DGCLAW_REPO=//p' /etc/dgclaw/dgclaw.env)
 [[ "$clone" = /* && -d "$clone/.git" ]]
-cd "$clone"
-origem=$(git remote get-url origin)
+# O caminho registrado precisa ser canônico e o administrador deve controlar os diretórios.
+python3 - "$clone" <<'PYTHON'
+import os, stat, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if os.geteuid() != 0 or p != p.resolve(strict=True):
+    sys.exit("Use o terminal de root e confira o caminho do clone.")
+for diretorio in (p, *p.parents):
+    st = diretorio.stat()
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        sys.exit("Confira o dono e a permissão dos diretórios antes de continuar.")
+PYTHON
+origem=$(git -C "$clone" remote get-url origin)
 origem=${origem%/}
 test "${origem%.git}" = "${oficial%.git}"
-test "$(git symbolic-ref --short HEAD)" = main
-test -z "$(git status --porcelain --untracked-files=all --ignored)"
-test -z "$(git ls-files -v | sed -n '/^[a-zS] /p')"
+test "$(git -C "$clone" symbolic-ref --short HEAD)" = main
+test -z "$(git -C "$clone" -c core.hooksPath=/dev/null -c core.fsmonitor=false status --porcelain --untracked-files=all --ignored)"
+test -z "$(git -C "$clone" ls-files -v | sed -n '/^[a-zS] /p')"
+anterior=$(git -C "$clone" rev-parse HEAD)
+reserva=$(mktemp -d -- "$(dirname "$clone")/.dgclaw-migracao.XXXXXXXX")
+git -c core.hooksPath=/dev/null clone --no-checkout "$oficial" "$reserva/clone"
+cd "$reserva/clone"
 git -c core.hooksPath=/dev/null fetch --no-tags "$oficial" refs/tags/v1.2.0
 obj=$(git rev-parse --verify FETCH_HEAD)
 test "$(git cat-file -t "$obj")" = tag
@@ -98,8 +113,21 @@ git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin
 destino=$(git rev-parse "$obj^{commit}")
 test "$(git show "$destino:VERSION")" = 1.2.0
 git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
-git merge-base --is-ancestor HEAD "$destino"
-git -c core.hooksPath=/dev/null -c submodule.recurse=false merge --ff-only "$destino"
+git merge-base --is-ancestor "$anterior" "$destino"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+chmod 700 "$reserva/clone"
+cd /
+# Troca atômica no Linux: a árvore conferida passa ao caminho registrado e a antiga fica na reserva.
+python3 - "$clone" "$reserva/clone" <<'PYTHON'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2):
+    erro = ctypes.get_errno()
+    raise OSError(erro, os.strerror(erro))
+PYTHON
+printf 'Clone anterior preservado em %s\n' "$reserva/clone"
+cd "$clone"
 test "$(git rev-parse HEAD)" = "$destino"
 dgclaw atualizar --repo "$clone" --sem-baixar --simular
 ```
