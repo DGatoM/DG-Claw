@@ -5,6 +5,7 @@
 // O segredo nunca vai para log nem para resposta.
 
 const fs = require('node:fs');
+const { servirFachada, cabecalhosDeDados } = require('./painel-fachada');
 const http = require('node:http');
 const { erroJson, paginaErro, ipDoPedido, esquemaDoPedido, hostDoPedido, lerCorpo } = require('./http');
 const { NOME_COOKIE } = require('./auth');
@@ -170,12 +171,18 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     };
     if (corpoLido) opcoes.headers['content-length'] = String(corpoLido.length);
     const preq = http.request(opcoes, (pres) => {
-      const h = {};
-      // Set-Cookie do painel do agente nunca chega ao navegador: o painel pode estar comprometido
-      // e plantaria cookie no domínio do Web. O painel não depende de cookie atrás do proxy
-      // (confia no X-DGClaw-Proxy).
-      for (const [k, v] of Object.entries(pres.headers)) if (!HOP.has(k.toLowerCase()) && k.toLowerCase() !== 'set-cookie') h[k] = v;
-      res.writeHead(pres.statusCode, pres.statusMessage, h);
+      if (servirFachada(req, res, slug, pres)) return;
+      const h = cabecalhosDeDados(pres.headers);
+      if ([301, 302, 303, 307, 308].includes(pres.statusCode)) {
+        let alvo;
+        try { alvo = new URL(pres.headers.location, new URL(req.url, 'http://painel.local')); } catch { /* recusar */ }
+        if (!pres.headers.location || !alvo || alvo.origin !== 'http://painel.local' || !alvo.pathname.startsWith('/p/' + slug + '/')) {
+          pres.destroy();
+          return erroJson(res, 502, 'O painel devolveu um redirecionamento fora da sua área. Reabra a página pelo menu.');
+        }
+        h.location = alvo.pathname + alvo.search + alvo.hash;
+      }
+      res.writeHead(pres.statusCode, h);
       pres.pipe(res);
       pres.on('error', () => res.destroy());
       if (aoTerminar) {
@@ -226,7 +233,7 @@ function criarProxy({ config, registro, log, cofreRotas }) {
       let cab = `HTTP/1.1 ${pres.statusCode} ${pres.statusMessage}\r\n`;
       // Set-Cookie do painel não passa para o navegador (mesma regra do HTTP comum).
       for (let i = 0; i < pres.rawHeaders.length; i += 2) {
-        if (pres.rawHeaders[i].toLowerCase() === 'set-cookie') continue;
+        if (!['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions'].includes(pres.rawHeaders[i].toLowerCase())) continue;
         cab += `${pres.rawHeaders[i]}: ${pres.rawHeaders[i + 1]}\r\n`;
       }
       socket.write(`${cab}\r\n`);

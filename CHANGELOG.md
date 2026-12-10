@@ -7,6 +7,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.
+
+### Como atualizar (recursos da empresa)
+
+Se o sistema envia a confirmação manual por formulário, o perfil de login precisa de `confirmarDesafio` com o endereço HTTPS exato. Esse endereço precisa ter a mesma origem do formulário de login. Para instalações com Podman executado pelo root, o instalador reserva um bloco livre de 65.536 IDs para `containers` nas duas tabelas da VPS, preservando as faixas existentes.
+
+A tela do cofre abre em `/empresa` no endereço do painel. Um segundo dono pode ser cadastrado com `dgclaw dono adicionar <email>` no terminal do servidor. Na atualização, a imagem dos agentes precisa incluir o novo runner, os auxiliares da biblioteca e a imagem privativa do login. Ao detectar um ambiente empresarial incompleto ou com integridade divergente, o Web reconstrói a projeção e reinicia o runner afetado. Depois, a tela **Recursos da empresa** permite conceder as primeiras permissões. Para usar login automático, a imagem precisa incluir o navegador. Cada sistema também precisa de um [perfil de login conferido pelo Admin](web/docs/EMPRESA.md). O inventário passa a aparecer nas instruções novas dos agentes. Quem personalizou as instruções pode acrescentar a orientação de consultar `dgclaw-integrado` preservando o restante do texto.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais

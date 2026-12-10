@@ -205,6 +205,7 @@ print(json.dumps({"recall": ""}))
 PY
 MARCA="$TMP/EXECUTOU"
 rm -f "$MARCA"
+# shellcheck disable=SC2016 # O teste precisa preservar o texto literal.
 printf 'nota normal\n""" + str(__import__("os").system("touch %s")) + """\nfim ${HOME} $(touch %s.sub) `touch %s.crase`\n' "$MARCA" "$MARCA" "$MARCA" >"$WS/working-memory.md"
 { linha_dono 12:00:00 "bom dia"; linha_resposta 12:00:05 "bom dia!"; } | sessao hoje "$DIA 12:01"
 rodar env DGCLAW_MEMORY_INDEX_DIR="$IDX"
@@ -213,6 +214,7 @@ nega "o codigo escondido na memoria nao executou" test -e "$MARCA"
 nega "a substituicao de comando nao executou" test -e "$MARCA.sub"
 nega "a crase nao executou" test -e "$MARCA.crase"
 afirma "a busca recebeu o texto literal, com as aspas triplas" grep -qF '""" + str(__import__' "$IDX/memory_search.py.recebido"
+# shellcheck disable=SC2016 # O teste precisa preservar o texto literal.
 afirma "a busca recebeu o dollar-HOME sem expandir" grep -qF '${HOME}' "$IDX/memory_search.py.recebido"
 
 echo "DGCLAW_REFLECT_SEMPRE=1 forca"

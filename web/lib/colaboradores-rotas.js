@@ -138,7 +138,7 @@ function criarColaboradoresRotas({ colaboradores, auth, registro, email, config,
           if (!ag) { H.erroJson(res, 404, `Não existe agente com o id "${slug.slice(0, 40)}". Veja GET /api/v1/agents.`); return true; }
           if (ag.tipo === 'admin') { H.erroJson(res, 400, 'O Admin nunca pode ser compartilhado: ele mexe no servidor inteiro. Convide para um agente de trabalho.'); return true; }
           const mail = colaboradores.normalizaEmail(corpo.email);
-          if (mail === String(auth.usuario || '').trim().toLowerCase()) {
+          if (mail === String(auth.usuario || '').trim().toLowerCase() || auth.donos?.obter(mail)) {
             H.erroJson(res, 400, 'Esse e-mail é o do próprio dono do DG Claw (o usuário do login). Informe o e-mail do colaborador.');
             return true;
           }

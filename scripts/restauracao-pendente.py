@@ -240,6 +240,60 @@ def operar(acao, raiz, registro):
                         raise
 
 
+def sincronizar_json(arquivo, dados):
+    with tempfile.NamedTemporaryFile(mode="w", dir=arquivo.parent, delete=False) as arq:
+        json.dump(dados, arq)
+        arq.flush()
+        os.fsync(arq.fileno())
+    os.replace(arq.name, arquivo)
+    with ExitStack() as pilha:
+        os.fsync(abrir(pilha, arquivo.parent))
+
+
+def preparar_grupos(area, args):
+    grupos = []
+    for i in range(0, len(args), 2):
+        alvo, reserva = map(Path, args[i:i+2])
+        if alvo.name not in ("empresa", "empresa.chave", "donos.json", "logins.d") or reserva.parent != alvo.parent:
+            raise ValueError("grupo empresarial inválido")
+        with ExitStack() as pilha:
+            if not protegido(abrir(pilha, reserva)) or not protegido(abrir(pilha, alvo.parent)):
+                raise ValueError("diretório empresarial sem proteção")
+            os.fsync(abrir(pilha, alvo.parent))
+        grupos.append({"alvo": str(alvo), "reserva": str(reserva), "existia": os.path.lexists(alvo)})
+    sincronizar_json(area / "grupos-locais.json", grupos)
+
+
+def recuperar_grupos(area):
+    arquivo = area / "grupos-locais.json"
+    if not arquivo.exists():
+        return  # O processo ainda não começou a mover os grupos.
+    grupos = json.loads(arquivo.read_text())
+    reservas = list(dict.fromkeys(g["reserva"] for g in grupos))
+    for i, g in enumerate(grupos):
+        if g.get("reposto"):
+            continue
+        alvo, reserva = Path(g["alvo"]), Path(g["reserva"])
+        if not reserva.exists():
+            reserva = area / ("reserva-encerrada-" + str(reservas.index(g["reserva"])))
+        with ExitStack() as pilha:
+            pai, q = abrir(pilha, alvo.parent), abrir(pilha, reserva)
+            if not protegido(q) or not protegido(pai):
+                raise ValueError("diretório empresarial sem proteção")
+            orig = "original-" + str(i)
+            tem_original = os.path.lexists(reserva / orig)
+            if (tem_original or not g["existia"]) and os.path.lexists(alvo):
+                trocar_sem_substituir(pai, alvo.name, q, "recuperado-" + secrets.token_hex(16))
+            if tem_original:
+                trocar_sem_substituir(q, orig, pai, alvo.name)
+            elif g["existia"] and not os.path.lexists(alvo):
+                raise ValueError("original empresarial indisponível")
+            os.fsync(pai)
+            os.fsync(q)
+        g["reposto"] = True
+        sincronizar_json(arquivo, grupos)
+
+
 def conferir_formato(origem):
     for pacote in ("config", "admin", "dados", "extras"):
         caminho = origem / (pacote + ".tar.gz")
@@ -254,16 +308,6 @@ def conferir_formato(origem):
                 if not (m.isdir() or m.isreg() or m.issym() or m.islnk()):
                     raise ValueError("tipo de arquivo incompatível")
                 vistos.add(p)
-
-
-def sincronizar_json(arquivo, dados):
-    with tempfile.NamedTemporaryFile(mode="w", dir=arquivo.parent, delete=False) as arq:
-        json.dump(dados, arq)
-        arq.flush()
-        os.fsync(arq.fileno())
-    os.replace(arq.name, arquivo)
-    with ExitStack() as pilha:
-        os.fsync(abrir(pilha, arquivo.parent))
 
 
 def limpar_preparo(area, registro):
@@ -395,11 +439,17 @@ def executar(acao, raiz, area, origem, *extras):
             os.fsync(d)
             sincronizar_json(arquivo, reg)
             return
-        if acao == "iniciar":
+        if acao in ("iniciar", "iniciar-empresa"):
             anterior = json.loads(arquivo.read_text()) if arquivo.exists() else {}
             if anterior and (anterior["modo"] != "preparando" or anterior["pasta"] != str(area)):
                 raise ValueError("registro de recuperação já existe")
             dados = [relativo("var/lib/dgclaw")]
+            geridos = []
+            if acao == "iniciar-empresa":
+                base, *extras = extras
+                geridos = [relativo(base) / parte for parte in ("empresa", "empresa.chave", "donos.json")]
+                dados.extend(geridos)
+                geridos.append(relativo("etc/dgclaw/logins.d"))
             bases = {"config": [relativo("etc/dgclaw")], "admin": [relativo("opt/dgclaw/admin")],
                      "dados": dados, "extras": [relativo(p) for p in extras]}
             reg = {"protocolo": 2, "modo": acao, "id": secrets.token_hex(16), "itens": {}, "ligados": sys.stdin.read().split(), "pasta": str(area)}
@@ -412,7 +462,7 @@ def executar(acao, raiz, area, origem, *extras):
                 raise ValueError("registro local não corresponde ao backup")
             if anterior:
                 reg.update({k: anterior[k] for k in ("web", "ligados", "id")})
-            registrar(r, d, origem, bases, reg, [])
+            registrar(r, d, origem, bases, reg, geridos)
             with (area / "adicoes-lista").open("x") as lista:
                 for n, item in reg["itens"].items():
                     if item["tipo"] != "dir":
@@ -425,8 +475,16 @@ def executar(acao, raiz, area, origem, *extras):
             tmp.rename(arquivo)
         elif arquivo.exists():
             reg = json.loads(arquivo.read_text())
-            if selo.read_text() != reg["id"] or reg["pasta"] != str(area) or acao not in ("recuperar","publicar","hardlinks","concluir","estado","ligados","web"):
+            if selo.read_text() != reg["id"] or reg["pasta"] != str(area) or acao not in ("recuperar","publicar","hardlinks","concluir","estado","ligados","web","grupos","repor-grupos"):
                 raise ValueError("registro inválido")
+            if acao in ("grupos", "repor-grupos"):
+                if reg["modo"] != "iniciar-empresa":
+                    raise ValueError("modo empresarial ausente")
+                if acao == "grupos":
+                    preparar_grupos(area, extras)
+                else:
+                    recuperar_grupos(area)
+                return
             if acao == "estado":
                 # A versão de desenvolvimento anterior conseguia deixar duas pendências.
                 # Nenhum dos estados ambíguos pode parar serviços ou reabrir os cofres.

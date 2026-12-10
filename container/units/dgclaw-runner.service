@@ -43,13 +43,17 @@ ExecStopPost=-/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/1001 /usr/bin/systemctl --us
 # O runner junta esta frase ao aviso de "ainda não fez login" que o dono vê.
 Environment="RUNNER_LOGIN_HINT=Abra o painel do agente e use o botão Entrar com a assinatura."
 # Cofre do agente (chaves de API). O "-" deixa a unidade subir mesmo sem o arquivo.
+EnvironmentFile=-/run/dgclaw/cofre/global.env
 EnvironmentFile=-/run/dgclaw/cofre/cofre.env
 # O runner precisa saber QUAIS variáveis vieram do cofre para entregá-las ao agente (as
 # herdadas ele tira). O cofre.env é do root e o runner roda como agente, então um passo
 # como root (o "+") copia só os NOMES para um arquivo legível. O "-" deixa o agente subir
 # se o passo falhar; o motivo fica no journal da unidade.
 Environment=DGCLAW_COFRE_ARQUIVO=/run/dgclaw-cofre-nomes
-ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-nomes
+ExecStartPre=+/usr/bin/setpriv --regid=agente --clear-groups /usr/bin/python3 -I /opt/dgclaw/app/scripts/empresa-partida.py
+ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-nomes /run/dgclaw/cofre/global.env
+ExecStartPre=+-/bin/bash /opt/dgclaw/app/scripts/cofre-nomes.sh /run/dgclaw/cofre/cofre.env /run/dgclaw-cofre-pessoais
+ExecStartPre=-/usr/bin/python3 -I /opt/dgclaw/app/scripts/biblioteca-links.py
 # Catálogo dos provedores (Claude, Codex). O runner já o acha sozinho por este mesmo
 # caminho; fica explícito para não depender de onde o dist foi parar.
 Environment=DGCLAW_CATALOGO=/opt/dgclaw/app/providers/catalogo.json

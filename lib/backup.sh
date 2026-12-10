@@ -44,6 +44,47 @@ _env_de() {
     sed -n "s/^$2=//p;T;q" "$1"
 }
 
+# Usa o mesmo leitor KEY=VALOR do Web. Do ambiente de um Web em execução
+# somente os dois caminhos da configuração são considerados.
+_empresa_dados_configurados() {
+    local pid=0
+    if [ -z "$R" ]; then pid="$(systemctl show -p MainPID --value dgclaw-web.service 2>/dev/null || true)"; fi
+    node "$APP_DIR/web/bin/empresa-pasta-dados.js" "$DG_ETC/web.env" "${pid:-0}"
+}
+
+# Mesmo diretório de dados em que o Web lê o catálogo. O caminho absoluto do
+# arquivo de ambiente é relativo à raiz de instalação durante os testes.
+_empresa_dados() {
+    local dir="$1" resolvido
+    dir="${dir%\"}"; dir="${dir#\"}"; dir="${dir%\'}"; dir="${dir#\'}"
+    dir="${dir:-/var/lib/dgclaw/web}"
+    [[ "$dir" == /* && "$dir" != *$'\n'* && "$dir" != */../* && "$dir" != */.. ]] || return 1
+    if [ -n "$R" ] && [[ "$dir" != "$R/"* ]]; then dir="$R$dir"; fi
+    resolvido="$(realpath -m -- "$dir")" || return 1
+    [[ "$resolvido" == "$R/"* && "$resolvido" != "$R/" && "$resolvido" != "$R" ]] || return 1
+    python3 -I "$APP_DIR/scripts/empresa-caminho-confiavel.py" "${R:-/}" "$dir" "$resolvido" || return 1
+    printf '%s' "$resolvido"
+}
+
+_backup_conferir_volumes() {
+    local acao=montagens extra
+    local -a pastas=()
+    if [ "${1:-}" = --retomada ]; then acao=montagens-retomada; pastas+=("$2"); shift 2; fi
+    while IFS= read -r extra; do
+        if [ -n "$extra" ]; then pastas+=("$extra"); fi
+    done < <(backup_caminhos_extras)
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" "$acao" "${R:-/}" "${pastas[@]}" "$DG_LIB" "$DG_ETC" "$DG_ADMIN" "$DG_APP" "$DG_BACKUPS" \
+        "$R/root/.claude/projects/-opt-dgclaw-admin" "$R/root/.codex/sessions" "$@" ||
+        falha "um volume declarado nao esta montado conforme o fstab, tem outra origem ou nao foi possivel identifica-lo." "confira os volumes de dados e do Web antes de repetir."
+}
+
+# A restauração usa o web.env que foi arquivado, inclusive depois de parar o Web.
+_empresa_dados_arquivados() {
+    local b="$1" configurado
+    configurado="$( { tar -xOzf "$b/config.tar.gz" "$(_rel "$DG_ETC/web.env")" 2>/dev/null || true; } | node "$APP_DIR/web/bin/empresa-pasta-dados.js" - 0)" || return 1
+    _empresa_dados "$configurado"
+}
+
 # _rel <caminho absoluto>: o caminho sem o prefixo da raiz falsa e sem a barra inicial.
 _rel() { local p="${1#"$R"}"; printf '%s' "${p#/}"; }
 
@@ -58,6 +99,7 @@ _tamanho_humano() {
 # atualizar_pasta_backup [sufixo]: imprime a pasta nova (data e hora, com o sufixo se vier um;
 # ganha um numero no fim se ja existir).
 atualizar_pasta_backup() {
+    if [ "$ENSAIO" != 1 ]; then _backup_conferir_volumes "$DG_BACKUPS" || return 1; fi
     personalizacoes_reservar_pasta "$DG_BACKUPS/$(date +%Y%m%d-%H%M%S)${1:+-$1}"
 }
 
@@ -83,18 +125,22 @@ _tar_backup() {
 
 # atualizar_backup <pasta destino> <motivo> <sem-homes 0|1>
 atualizar_backup() {
-    local dest="$1" motivo="$2" sem_homes="$3" casa agentes="" f commit_manifesto ramo=""
+    local dest="$1" motivo="$2" sem_homes="$3" agentes="" f commit_manifesto ramo=""
     local caminhos=() transc=() extras=()
+    local dados_empresa="${4:-}" parte
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] criaria o backup em $dest com: etc/dgclaw, var/lib/dgclaw$([ "$sem_homes" = 1 ] && printf ' (sem as casas dos agentes)'), opt/dgclaw/admin, transcricoes do Admin e o MANIFESTO.txt"
         return 0
     fi
+    [ -n "$dados_empresa" ] || dados_empresa="$(_empresa_dados_configurados)" || falha "nao consegui identificar o diretorio ativo do Web." "confira o servico antes de repetir o backup."
+    dados_empresa="$(_empresa_dados "$dados_empresa")" || falha "diretorio do cofre invalido no web.env." "confira DGCLAW_WEB_DATA."
+    _backup_conferir_volumes "$dados_empresa" "$dest"
     ( umask 077; mkdir -p "$dest" )
     chmod 700 "$DG_BACKUPS" "$dest"
 
     # config.tar.gz: /etc/dgclaw inteiro (chaves, hash da senha, agentes.json, tokens).
     [ -d "$DG_ETC" ] || falha "nao existe $DG_ETC; o DG Claw nao parece instalado." "instale primeiro: sudo ./install.sh --usuario <nome>"
-    _tar_backup "$dest/config.tar.gz" "$(_rel "$DG_ETC")"
+    _tar_backup "$dest/config.tar.gz" "--exclude=$(_rel "$DG_ETC")/.dgclaw-restaurar-*" "$(_rel "$DG_ETC")"
 
     # admin.tar.gz: a pasta do Admin (CLAUDE.md, AGENTS.md, uploads, skills).
     if [ -d "$DG_ADMIN" ]; then _tar_backup "$dest/admin.tar.gz" "$(_rel "$DG_ADMIN")"; fi
@@ -109,13 +155,38 @@ atualizar_backup() {
     if [ "${#transc[@]}" -gt 0 ]; then _tar_backup "$dest/transcricoes-admin.tar.gz" "${transc[@]}"; fi
 
     # dados.tar.gz: /var/lib/dgclaw (casas dos agentes, cofres, web). O pesado.
+    local pasta_arquivada
+    pasta_arquivada="$(_empresa_dados_arquivados "$dest")" || falha "nao consegui identificar o diretorio do Web no backup." "confira o web.env antes de repetir."
+    [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
     if [ -d "$DG_LIB" ]; then
-        caminhos=("$(_rel "$DG_LIB")")
+        caminhos+=("$(_rel "$DG_LIB")")
+    elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
+        falha "a pasta de dados do DG Claw esta ausente e existem recursos empresariais." "confira a montagem de $DG_LIB e repita o backup antes de continuar."
+    fi
+    if [[ "$dados_empresa/" != "$DG_LIB/"* ]]; then
+        for parte in empresa empresa.chave donos.json; do
+            if [ -e "$dados_empresa/$parte" ]; then caminhos+=("$(_rel "$dados_empresa/$parte")"); fi
+        done
+    fi
+    if [ "${#caminhos[@]}" -gt 0 ]; then
         if [ "$sem_homes" = 1 ]; then
-            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
         else
-            _tar_backup "$dest/dados.tar.gz" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "${caminhos[@]}"
         fi
+    fi
+
+    if [ -n "$dados_empresa" ]; then
+        if [ -d "$dados_empresa/empresa" ]; then
+            python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$dest" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_empresa")" --arquivo ||
+                falha "o catalogo do backup tem uma versao de skill incompleta." "confira a biblioteca e repita a copia antes de continuar."
+        fi
+        for parte in empresa/catalogo.json empresa.chave donos.json; do
+            if [ -e "$dados_empresa/$parte" ]; then
+                tar -tzf "$dest/dados.tar.gz" "$(_rel "$dados_empresa/$parte")" >/dev/null ||
+                    falha "o backup nao contem todos os arquivos do cofre." "confira a pasta de dados do Web."
+            fi
+        done
     fi
 
     # extras.tar.gz: o que uma edicao que estende o DG Claw quiser guardar junto (ver o topo).
@@ -124,8 +195,8 @@ atualizar_backup() {
     done < <(backup_caminhos_extras)
     if [ "${#extras[@]}" -gt 0 ]; then _tar_backup "$dest/extras.tar.gz" "${extras[@]}"; fi
 
-    while IFS= read -r casa; do agentes+="${agentes:+,}$casa"; done \
-        < <(agentes_ler | jq -r '.agentes[] | select(.tipo == "agente") | .slug')
+    agentes="$(python3 -I "$APP_DIR/scripts/empresa-config-backup.py" agentes "$dest")" ||
+        falha "nao foi possivel conferir o registro de agentes arquivado." "confira o config.tar.gz antes de usar este backup."
 
     # O commit que estava INSTALADO. Sem clone (backup manual) vem do dgclaw.env.
     commit_manifesto="$ATU_COMMIT_ANTIGO"
@@ -143,13 +214,20 @@ atualizar_backup() {
         printf 'versao=%s\n' "${DGCLAW_VERSAO:-desconhecida}"
         printf 'commit_instalado=%s\n' "$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_COMMIT)"
         printf 'imagem=%s\n' "${DGCLAW_IMAGEM:-}"
+        if [ -n "$dados_empresa" ]; then printf 'empresa_dados=/%s\n' "$(_rel "$dados_empresa")"; fi
         printf 'agentes=%s\n' "$agentes"
         if [ -f "$dest/app.tar.gz" ]; then printf 'app_tar_gz_sha256=%s\n' "$(_sha "$dest/app.tar.gz")"; fi
         printf 'casas_dos_agentes_no_backup=%s\n' "$([ "$sem_homes" = 1 ] && printf nao || printf sim)"
+        printf 'integridade_pacotes=1\n'
+        python3 -I "$APP_DIR/scripts/empresa-config-backup.py" pacotes "$dest" ||
+            falha "nao consegui conferir os pacotes do backup." "confira se os arquivos podem ser lidos."
         printf '\n[sha256]\n'
-        atualizar_hashes_do_manifesto
-    } >"$dest/MANIFESTO.txt"
-    chmod 600 "$dest/MANIFESTO.txt"
+        atualizar_hashes_do_manifesto "$dest"
+    } >"$dest/.manifesto-em-preparo"
+    chmod 600 "$dest/.manifesto-em-preparo"
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$dest" "$dest/.manifesto-em-preparo" ||
+        falha "o manifesto nao permite conferir o backup." "confira os arquivos de configuracao e os pacotes antes de tentar novamente."
+    mv -- "$dest/.manifesto-em-preparo" "$dest/MANIFESTO.txt"
     ok "backup conferido em $dest ($(du -sh "$dest" | cut -f1))"
     info "ele guarda as chaves e o hash da senha: so o root le (pasta 700). Para voltar: sudo dgclaw restaurar $dest (mesma versao) ou sudo dgclaw atualizar --voltar $dest (volta tambem o codigo)"
     backup_aplicar_retencao "$DG_BACKUPS"
@@ -158,24 +236,8 @@ atualizar_backup() {
 # atualizar_hashes_do_manifesto: "<sha256>  <caminho relativo>" de tudo o que a conferencia
 # final compara. Arquivos de configuracao, do Admin, cofres e os .md de identidade e memoria.
 atualizar_hashes_do_manifesto() {
-    local f casa
-    {
-        if [ -d "$DG_ETC" ]; then find "$DG_ETC" -type f ! -name '.agentes.lock'; fi
-        for f in "$DG_ADMIN/CLAUDE.md" "$DG_ADMIN/AGENTS.md" "$DG_LIB/web/sessoes.json"; do
-            if [ -f "$f" ]; then printf '%s\n' "$f"; fi
-        done
-        for casa in "$DG_CASAS"/*/; do
-            [ -d "$casa" ] || continue
-            casa="${casa%/}"
-            for f in "$casa/cofre/cofre.env" "$casa/home/.plataforma/identidade.md" "$casa/home/.dgclaw/self-crons.json"; do
-                if [ -f "$f" ]; then printf '%s\n' "$f"; fi
-            done
-            if [ -d "$casa/home" ]; then find "$casa/home" -maxdepth 1 -type f -name '*.md'; fi
-            if [ -d "$casa/home/memory" ]; then find "$casa/home/memory" -maxdepth 1 -type f -name '*.md'; fi
-        done
-    } | sort -u | while IFS= read -r f; do
-        printf '%s  %s\n' "$(_sha "$f")" "$(_rel "$f")"
-    done
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" hashes "$1" ||
+        falha "nao foi possivel calcular os hashes dos arquivos do backup." "confira os pacotes antes de usar este backup."
 }
 
 # backup_conferir_pasta <pasta>: a pasta e um backup do DG Claw e todo tar dele abre. Sai da CLI
@@ -192,6 +254,8 @@ backup_conferir_pasta() {
             || falha "o arquivo $t do backup nao abre (esta corrompido ou incompleto). Nada foi mudado." \
                      "use outro backup (sudo dgclaw backup listar) ou, se este e o unico, copie-o para fora do servidor antes de mexer: tar -tzf $t mostra o erro."
     done
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$b" ||
+        falha "os arquivos do backup divergem do manifesto." "escolha um backup com todos os hashes dos arquivos arquivados."
     printf '%s' "$b"
 }
 
@@ -220,7 +284,7 @@ backup_main() {
         esac
         shift
     done
-    exigir_ferramentas jq tar sha256sum
+    exigir_ferramentas jq tar sha256sum python3 node findmnt
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -269,7 +333,7 @@ _restaurar_extrair() {
     if [ -n "${lista_restauracao:-}" ]; then
         filtro=(--anchored --no-wildcards --exclude-from "$lista_restauracao" --wildcards --no-anchored)
     fi
-    tar -xzf "$1" -C "${R:-/}" --numeric-owner "${filtro[@]}" \
+    tar -xzf "$1" -C "${R:-/}" --numeric-owner "${filtro[@]}" --anchored --no-wildcards-match-slash --exclude="$(_rel "$DG_CASAS")/*/config/youtube-conta-dedicada" \
         || falha "nao consegui restaurar $1 ($2)." "os agentes ja foram parados; o estado de antes de restaurar esta em $3. Veja a mensagem do tar acima e rode de novo,"
 }
 
@@ -310,13 +374,166 @@ _restaurar_desligar_youtube() {
 # YouTube desligada antes e depois.
 _restaurar_extrair_tudo() {
     local b="$1" antes="$2" lista_restauracao="${3:-}"
-    _restaurar_desligar_youtube
-    _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes"
-    if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes"; fi
-    if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes"; fi
-    if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes"; fi
+    _restaurar_desligar_youtube || return 1
+    (
+        _restaurar_extrair "$b/config.tar.gz" "a configuracao em /etc/dgclaw" "$antes" || return 1
+        if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes" || return 1; fi
+        if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes" || return 1; fi
+        if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes" || return 1; fi
+    ) || { local rc=$?; _restaurar_desligar_youtube; return "$rc"; }
     _restaurar_desligar_youtube
 }
+
+# O preparo ocorre depois de parar os escritores e antes da primeira extração.
+_restaurar_registro() {
+    local b="$1" antes="$2" dados="${3:-}" extra acao=iniciar
+    local -a bases=()
+    if [ -n "$dados" ]; then
+        acao=iniciar-empresa
+        bases+=("$(_rel "$dados")")
+    fi
+    while IFS= read -r extra; do
+        [ -z "$extra" ] || bases+=("$(_rel "$extra")")
+    done < <(backup_caminhos_extras)
+    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b" >"$antes/agentes-recuperados" ||
+            falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."
+    fi
+    printf '%s\n' "$ligados" | python3 -I "$APP_DIR/scripts/restauracao-pendente.py" "$acao" "${R:-/}" "$antes" "$b" "${bases[@]}" ||
+        falha "nao consegui preparar o registro da restauracao." "confira os pacotes e os caminhos configurados."
+    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
+}
+
+_restaurar_guardar_servicos() {
+    if systemctl is-active --quiet dgclaw-web.service; then web_ligado=1; fi
+    printf '%s\n' "$ligados" | "${registro[@]}" pausar "${R:-/}" "$antes" "$b" "$web_ligado" || return 1
+    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
+}
+
+_restaurar_conferir_casas() {
+    local b="$1" destino="$2" modo_casas=--sem-casas
+    if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
+    python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$destino")" "$modo_casas" ||
+        falha "o backup concede recursos a uma casa diferente da que seria usada." "confira os agentes antes de liberar as concessoes."
+}
+
+_restaurar_destinos_anteriores() {
+    local acao="$1" backup="$2" diario="$3" dados
+    dados="$(_env_de "$backup/MANIFESTO.txt" empresa_dados)"
+    dados="$(_empresa_dados "$dados")" || return 1
+    python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$acao" "$backup" "$DG_CASAS" "$(_rel "$dados")" "$diario/destinos-empresa.json"
+}
+
+# Mantém o Web parado até que configuração, autoridade e projeções formem um conjunto.
+_restaurar_empresa() (
+    set -e
+    local b="$1" antes="$2" atual="$3" destino="$4" ligado=0 extraindo=0 dir i
+    local -a dirs=("$atual") alvos=() movidos=() parados=() reservas=() pastas_reserva=()
+    if [ "$destino" != "$atual" ]; then
+        [[ "$destino/" != "$atual/"* && "$atual/" != "$destino/"* ]] ||
+            falha "as pastas de dados do Web se sobrepoem." "use caminhos independentes e confira a configuracao antes de restaurar."
+        dirs+=("$destino")
+    fi
+    encerrar_reservas() {
+        for i in "${!pastas_reserva[@]}"; do
+            # Em outra montagem a reserva deve ficar íntegra no próprio volume.
+            python3 -I -c 'import os, sys; os.rename(*sys.argv[1:])' "${pastas_reserva[i]}" "$antes/reserva-encerrada-$i" 2>/dev/null ||
+                aviso "os dados estao restaurados. A reserva ficou no caminho listado em $antes/originais-locais."
+        done
+    }
+    # A função é chamada pela trap EXIT abaixo.
+    # shellcheck disable=SC2317
+    recuperar_empresa() {
+        local codigo="$?" erro=0 i
+        trap - EXIT
+        [ "$codigo" -ne 0 ] || return 0
+        if [ "$extraindo" = 1 ]; then
+            if ! _restaurar_destinos_anteriores conferir-destinos "$antes" "$antes"; then
+                aviso "o destino de uma concessao mudou. Os servicos permanecem parados; confira as casas e containers em $antes antes de retomar."
+                exit 1
+            fi
+            python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$antes" "$antes" >/dev/null || erro=1
+            # Mesmo que o tar falhe, todos os originais protegidos precisam ser repostos.
+            ( _restaurar_extrair_tudo "$antes" "$antes" ) || erro=1
+        fi
+        for ((i=0; i<${#alvos[@]}; i++)); do
+            if [ "$extraindo" = 1 ] && { [ -e "${alvos[i]}" ] || [ -L "${alvos[i]}" ]; }; then
+                mv -T -- "${alvos[i]}" "${reservas[i]}/parcial-$i" || { erro=1; continue; }
+            fi
+            if [ "${movidos[i]:-0}" = 1 ]; then
+                mv -T -- "${reservas[i]}/original-$i" "${alvos[i]}" || erro=1
+            fi
+        done
+        if [ "$extraindo" = 1 ] && [ "$erro" = 0 ]; then
+            if _restaurar_destinos_anteriores conferir-destinos "$antes" "$antes"; then
+                node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" "$DG_CASAS" || erro=1
+            else
+                erro=1
+            fi
+            _restaurar_conferir "$antes"
+            if [ "$RES_PROBLEMAS" != 0 ]; then erro=1; fi
+        fi
+        if [ "$erro" != 0 ]; then
+            aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais listados em $antes/originais-locais."
+            exit 1
+        fi
+        encerrar_reservas
+        if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service || exit 1; fi
+        for slug in "${parados[@]}"; do agente_acao iniciar "$slug" || exit 1; done
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$antes" "$antes" || exit 1
+        aviso "a restauracao falhou; o estado empresarial anterior foi recuperado. Confira o backup em $antes."
+        exit "$codigo"
+    }
+    _restaurar_guardar_servicos || exit 1
+    trap recuperar_empresa EXIT
+    if systemctl is-active --quiet dgclaw-web.service; then
+        executar systemctl stop dgclaw-web.service || exit 1
+        ligado=1
+    fi
+    for slug in $ligados; do agente_acao parar "$slug" || exit 1; parados+=("$slug"); done
+    atualizar_backup "$antes" antes-de-restaurar 0 "$atual"
+    _restaurar_destinos_anteriores registrar-destinos "$antes" "$antes" || falha "nao consegui registrar os destinos das concessoes." "confira as casas e os containers antes de restaurar."
+    _restaurar_conferir_casas "$b" "$destino"
+    _restaurar_registro "$b" "$antes" "$destino"
+    reservar_grupo() {
+        local dir="$1" parte reserva
+        shift
+        if [ ! -d "$dir" ]; then (umask 077; mkdir -p -- "$dir"); fi
+        reserva="$(mktemp -d -- "$dir/.dgclaw-restaurar-XXXXXXXX")"
+        pastas_reserva+=("$reserva")
+        printf '%s\n' "$reserva" >>"$antes/originais-locais"
+        for parte in "$@"; do
+            [ ! -L "$dir/$parte" ] || exit 1
+            alvos+=("$dir/$parte")
+            reservas+=("$reserva")
+        done
+    }
+    for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json; done
+    reservar_grupo "$DG_ETC" logins.d
+    local -a plano=()
+    for i in "${!alvos[@]}"; do plano+=("${alvos[i]}" "${reservas[i]}"); done
+    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" grupos "${R:-/}" "$antes" "$antes" "${plano[@]}" || exit 1
+    for ((i=0; i<${#alvos[@]}; i++)); do
+        if [ -e "${alvos[i]}" ]; then
+            mv -T -- "${alvos[i]}" "${reservas[i]}/original-$i" || exit 1
+            movidos[i]=1
+        fi
+    done
+    extraindo=1
+    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
+    _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
+    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
+    local configurado
+    configurado="$(_empresa_dados_configurados)"
+    [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
+    node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$destino" "$DG_CASAS" ||
+        falha "os recursos da empresa nao puderam ser reconstruidos." "confira o catalogo e as casas antes de religar."
+    _restaurar_conferir "$b"
+    [ "$RES_PROBLEMAS" -eq 0 ] || falha "a integridade do estado restaurado diverge do manifesto." "a restauracao vai recuperar o estado anterior."
+    if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
+    trap - EXIT
+    encerrar_reservas
+)
 
 restaurar_main() (
     local pasta="" mesmo_assim=0 a b versao_backup versao_atual novos antes slug ligados="" resumo_arq log_arq
@@ -331,11 +548,12 @@ restaurar_main() (
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum podman python3 flock
+    exigir_ferramentas jq tar sha256sum python3 node findmnt podman flock
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
 
     local trava_restaurar pendente="" pasta_pendente="" web_ligado=0
     local -a registro=(python3 -I "$APP_DIR/scripts/restauracao-pendente.py")
+    _backup_conferir_volumes "$pasta"
     if [ "$ENSAIO" != 1 ]; then
         (umask 077; mkdir -p -- "$DG_BACKUPS")
         exec {trava_restaurar}>"$DG_BACKUPS/.restaurar.lock"
@@ -352,6 +570,10 @@ restaurar_main() (
         [ "$ENSAIO" != 1 ] || return 0
         ligados="$("${registro[@]}" ligados "${R:-/}" "$b" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$b" "$b")" || return 1
+        local pasta_preparo
+        pasta_preparo="$(_empresa_dados_configurados)" || return 1
+        pasta_preparo="$(_empresa_dados "$pasta_preparo")" || return 1
+        _backup_conferir_volumes "$pasta_preparo"
         carregar_env_dgclaw
         if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service || return 1; fi
         for slug in $ligados; do agente_acao iniciar "$slug" || return 1; done
@@ -373,8 +595,11 @@ restaurar_main() (
     b="$(backup_conferir_pasta "$b")"
     ok "o backup tem MANIFESTO.txt e todos os arquivos abrem"
 
-    if [ "$pendente" = iniciar ]; then
+    if [ "$pendente" = iniciar ] || [ "$pendente" = iniciar-empresa ]; then
         info "Recuperando a restauracao interrompida a partir do registro local."
+        local caminho_anterior
+        caminho_anterior="$(_empresa_dados "$(_env_de "$b/MANIFESTO.txt" empresa_dados)")" || return 1
+        _backup_conferir_volumes --retomada "$pasta_pendente" "$caminho_anterior"
         [ "$ENSAIO" != 1 ] || return 0
         ligados="$("${registro[@]}" ligados "${R:-/}" "$pasta_pendente" "$b")" || return 1
         web_ligado="$("${registro[@]}" web "${R:-/}" "$pasta_pendente" "$b")" || return 1
@@ -390,8 +615,27 @@ restaurar_main() (
             if [[ ! "$slug_ativo" =~ ^[a-z0-9][a-z0-9-]*$ || "$slug_ativo" = admin ]]; then continue; fi
             if [ "$(estado_container "$slug_ativo")" = running ]; then agente_acao parar "$slug_ativo" || return 1; fi
         done <<<"$candidatos"
+        if [ "$pendente" = iniciar-empresa ]; then
+            _restaurar_destinos_anteriores conferir-destinos "$b" "$pasta_pendente" ||
+                falha "a identidade de uma casa ou container diverge da copia anterior." "os servicos continuam parados. Preserve o backup e confira os destinos originais antes de repetir."
+        fi
         "${registro[@]}" recuperar "${R:-/}" "$pasta_pendente" "$b" >/dev/null || return 1
+        if [ "$pendente" = iniciar-empresa ]; then
+            "${registro[@]}" repor-grupos "${R:-/}" "$pasta_pendente" "$b" || return 1
+        fi
         _restaurar_extrair_tudo "$b" "$b" || return 1
+        if [ "$pendente" = iniciar-empresa ]; then
+            local dados_recuperados esperado
+            dados_recuperados="$(_empresa_dados_configurados)" || return 1
+            dados_recuperados="$(_empresa_dados "$dados_recuperados")" || return 1
+            esperado="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
+            if [ -z "$esperado" ] || [ "$dados_recuperados" != "$(_empresa_dados "$esperado")" ]; then
+                falha "o diretorio do Web diverge do registro da recuperacao." "confira DGCLAW_WEB_DATA antes de religar os servicos."
+            fi
+            _restaurar_destinos_anteriores conferir-destinos "$b" "$pasta_pendente" ||
+                falha "o destino de uma concessao mudou durante a extracao." "os servicos continuam parados. Confira a casa, o cofre e o container antes de repetir."
+            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_recuperados" "$DG_CASAS" || return 1
+        fi
         _restaurar_conferir "$b"
         [ "$RES_PROBLEMAS" = 0 ] || falha "a recuperacao ainda diverge do manifesto." "preserve o backup e repita: sudo dgclaw restaurar $b"
         carregar_env_dgclaw
@@ -439,42 +683,64 @@ restaurar_main() (
 
     passo "Guardando o estado de agora (para poder desfazer a restauracao)"
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
-    local recuperando="" extra retorno
-    local -a caminhos_extras=()
-    if systemctl is-active --quiet dgclaw-web.service; then web_ligado=1; fi
-    printf '%s\n' "$ligados" | "${registro[@]}" pausar "${R:-/}" "$antes" "$b" "$web_ligado" || return 1
-    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
-    if [ "$web_ligado" = 1 ]; then executar systemctl stop dgclaw-web.service || return 1; fi
-    for slug in $ligados; do agente_acao parar "$slug" || return 1; done
-    atualizar_backup "$antes" antes-de-restaurar 0
+    local recuperando="" retorno
+
+    local empresa=0 dados_atuais dados_destino dir
+    dados_atuais="$(_empresa_dados_configurados)" || falha "nao consegui identificar a pasta de dados do Web." "confira o servico antes de restaurar."
+    dados_atuais="$(_empresa_dados "$dados_atuais")" || falha "pasta ativa do Web invalida." "confira os caminhos e links antes de restaurar."
+    local configurado manifesto parte
+    configurado="$(_empresa_dados_arquivados "$b")" || falha "pasta arquivada invalida." "confira o backup."
+    manifesto="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
+    dados_destino="$configurado"
+    if [ -n "$manifesto" ]; then
+        dados_destino="$(_empresa_dados "$manifesto")" || falha "pasta invalida no manifesto." "confira o backup."
+        [ "$dados_destino" = "$configurado" ] || falha "manifesto e configuracao divergem sobre a pasta do Web." "confira o diretorio da instalacao."
+    fi
+    _backup_conferir_volumes "$dados_atuais" "$dados_destino"
+    for dir in "$dados_atuais" "$dados_destino"; do
+        [[ "$dir/" != "$DG_ETC/logins.d/"* && "$DG_ETC/logins.d/" != "$dir/empresa/"* ]] ||
+            falha "as pastas de dados do Web se sobrepoem ao diretorio de perfis." "separe os caminhos antes de restaurar."
+        for parte in empresa empresa.chave donos.json; do
+            [ ! -L "$dir/$parte" ] || falha "um arquivo empresarial e link simbolico." "confira o diretorio antes de restaurar."
+            if [ -e "$dir/$parte" ]; then empresa=1; fi
+        done
+    done
+    [ ! -L "$DG_ETC/logins.d" ] || falha "o diretorio de perfis e um link." "confira os perfis antes de restaurar."
+    if [ -d "$DG_ETC/logins.d" ] || tar -tzf "$b/config.tar.gz" "$(_rel "$DG_ETC")/logins.d" >/dev/null 2>&1; then empresa=1; fi
+    if [ "$empresa" = 1 ] && [ ! -f "$b/dados.tar.gz" ]; then
+        falha "o backup nao tem o pacote de dados do Web." "escolha um backup integral antes de restaurar."
+    fi
+    if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
+        empresa=1
+        _restaurar_conferir_casas "$b" "$dados_destino"
+    fi
+
 
     passo "Restaurando configuracao, Admin e dados do backup"
-    # Antes de extrair (agentes ja parados): se a restauracao parar no meio, nenhum agente fica com a conta dedicada
-    # do YouTube ligada sobre um perfil da Tela que voltou do backup. Depois de extrair, a mesma limpeza tira o que veio nele.
-    while IFS= read -r extra; do
-        [ -z "$extra" ] || caminhos_extras+=("$(_rel "$extra")")
-    done < <(backup_caminhos_extras)
-    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
-        recuperando="$(python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b")" ||
-            falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."
+    if [ "$empresa" = 1 ]; then
+        _restaurar_empresa "$b" "$antes" "$dados_atuais" "$dados_destino"
+    else
+        _restaurar_guardar_servicos || return 1
+        if [ "$web_ligado" = 1 ]; then executar systemctl stop dgclaw-web.service || return 1; fi
+        for slug in $ligados; do agente_acao parar "$slug" || return 1; done
+        atualizar_backup "$antes" antes-de-restaurar 0 "$dados_atuais"
+        _restaurar_registro "$b" "$antes"
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
+        _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
     fi
-    printf '%s\n' "$ligados" | python3 -I "$APP_DIR/scripts/restauracao-pendente.py" iniciar "${R:-/}" "$antes" "$b" "${caminhos_extras[@]}" ||
-        falha "nao consegui preparar o registro da restauracao." "confira os pacotes e os caminhos configurados."
-    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
-    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
-    _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
-    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
         aviso "esse backup foi feito sem as casas dos agentes (--sem-casas): a memoria e as conversas dos agentes ficaram como estavam."
     fi
-    _restaurar_conferir "$b"
+    if [ "$empresa" != 1 ]; then _restaurar_conferir "$b"; fi
 
     [ "$RES_PROBLEMAS" = 0 ] || falha "a conferencia do backup restaurado encontrou divergencias." "os agentes continuam parados. Para recuperar: sudo dgclaw restaurar $antes"
+    if [ -f "$antes/agentes-recuperados" ]; then recuperando="$(cat "$antes/agentes-recuperados")"; fi
     for retorno in $recuperando; do
         [[ " $ligados " == *" $retorno "* ]] || ligados+=" $retorno"
     done
-    if [ "$web_ligado" = 1 ]; then executar systemctl start dgclaw-web.service || return 1; fi
+    if [ "$web_ligado" = 1 ] && [ "$empresa" != 1 ]; then executar systemctl start dgclaw-web.service || return 1; fi
     passo "Religando os agentes que estavam ligados"
     for slug in $ligados; do agente_acao iniciar "$slug"; done
     if [ -z "$ligados" ]; then info "nenhum a religar"; fi

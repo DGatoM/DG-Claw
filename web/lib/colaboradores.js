@@ -50,7 +50,7 @@ function geraSenhaTemporaria() {
 /**
  * config: { dataDir }; log; agora (relógio injetável); gerarHash(senha) -> Promise<string> (o do auth.js).
  */
-function criarColaboradores({ config, log, agora, gerarHash }) {
+function criarColaboradores({ config, log, agora, gerarHash, ehDono }) {
   const relogio = agora || (() => Date.now());
   const arquivo = path.join(config.dataDir, 'colaboradores.json');
   let lista = [];
@@ -155,6 +155,7 @@ function criarColaboradores({ config, log, agora, gerarHash }) {
         if (doEmail) throw erroStatus(409, `O e-mail ${mail} já é colaborador do agente ${doEmail.agente}. Hoje cada pessoa acessa um agente só: revogue o acesso dela lá antes de convidar para este.`);
         const senha = geraSenhaTemporaria();
         const hash = await gerarHash(senha);
+        if (ehDono?.(mail)) throw erroStatus(409, 'O e-mail já pertence a um dono.');
         const t = relogio();
         const registro = {
           id: crypto.randomBytes(16).toString('base64url'), email: mail, nome: nomeOk, agente, instancia, hash,

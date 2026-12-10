@@ -51,6 +51,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "runner.json 444" modo_e "$a/admin/.plataforma/runner.json" 444
     afirma "runner.json do admin" jq -e '.id == "admin" and .config.provider == "local-cli" and .config.cwd == "/opt/dgclaw/admin" and .config.identidadeArquivo == "/opt/dgclaw/admin/.plataforma/ambiente.md" and .config.envExtra.CODEX_HOME == "/root/.codex"' "$a/admin/.plataforma/runner.json"
     afirma "dgchat.mcp.json do admin" jq -e '.mcpServers.dgchat.command == "node" and .mcpServers.dgchat.args[0] == "/opt/dgclaw/app/scripts/dgchat-mcp/server.mjs"' "$a/admin/.plataforma/dgchat.mcp.json"
+    afirma "instalador reserva IDs de usuário para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subuid"
+    afirma "instalador reserva IDs de grupo para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subgid"
     afirma "codigo copiado" test -f "$a/app/install.sh"
     nega "tests nao vai para o app" test -e "$a/app/tests"
     nega ".git nao vai para o app" test -e "$a/app/.git"
@@ -73,6 +75,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "Web so e ligado depois do Admin (registro ja existe)" bash -c \
         "a=\$(grep -nE 'systemctl (start|restart) dgclaw-admin.service' '$STUB_LOG' | head -1 | cut -d: -f1); w=\$(grep -nE 'systemctl (start|restart) dgclaw-web.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$w\" ] && [ \"\$w\" -gt \"\$a\" ]"
     afirma "unidade da imagem com navegador (render de vídeo das skills)" tem "$u/dgclaw-imagem.service" "COM_NAVEGADOR=1"
+    afirma "guarda o identificador da imagem privativa da versao" tem "$u/dgclaw-imagem.service" "/var/lib/dgclaw-imagens/login-imagem-1.0.0-teste --pull=never"
+    afirma "unidade constroi tambem o intermediario privativo da versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-login:1.0.0-teste"
     afirma "unidade da imagem com a versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-agente:1.0.0-teste"
     afirma "unidade-modelo do detector de nomes existe" test -f "$u/dgclaw-anonimizar-instalar@.service"
     afirma "unidade do detector roda o script com o nivel (%i)" tem "$u/dgclaw-anonimizar-instalar@.service" "ExecStart=/bin/bash /opt/dgclaw/app/lib/anonimizar-instalar.sh %i"

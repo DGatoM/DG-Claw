@@ -78,7 +78,7 @@ sem tela.
 ## Cofre de cada agente
 
 - Cada agente tem o próprio cofre. Uma chave guardada num agente vale só para ele.
-  Compartilhar com outro agente é guardar de novo no outro, por decisão de quem administra.
+  O dono também pode conceder uma chave do cofre global a agentes ou papéis. A pessoal prevalece em conflito de nome. Veja [Recursos da empresa](../web/docs/EMPRESA.md).
 - A tela e a API mostram quem guardou, quando e os 4 últimos caracteres. Nunca o valor.
 - O valor chega ao agente por um arquivo de ambiente montado só leitura dentro do container.
   O agente precisa do valor para usar a chave, então um agente com `sudo` dentro do container (é o
