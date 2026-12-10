@@ -213,6 +213,15 @@ dgclaw backup --sem-casas >"$TMP/empresa-sem-dados.log" 2>&1
 nega "recusa backup com catálogo externo quando a montagem dos agentes sumiu" test "$?" = 0
 afirma "explica como recuperar a montagem de dados" grep -q 'confira a montagem' "$TMP/empresa-sem-dados.log"
 mv "$TMP/dados-desmontados" "$LIB"
+mv "$LIB" "$TMP/montagem-original"
+mkdir "$LIB"
+printf 'LABEL=dados /var/lib/dgclaw ext4 defaults 0 2\n' >"$RAIZ/etc/fstab"
+dgclaw backup --sem-casas >"$TMP/montagem-vazia.log" 2>&1
+nega "recusa ponto de montagem existente sem o volume declarado" test "$?" = 0
+afirma "distingue o diretório vazio do volume montado" grep -q 'nao esta montado' "$TMP/montagem-vazia.log"
+mv "$RAIZ/etc/fstab" "$TMP/fstab-anterior"
+rmdir "$LIB"
+mv "$TMP/montagem-original" "$LIB"
 # O serviço pode usar outro diretório por uma variável fora do web.env.
 mkdir "$TMP/web-com-outra-pasta"
 cat >"$TMP/web-com-outra-pasta/node" <<'STUB_PASTA'
@@ -232,7 +241,7 @@ igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
 mv "$ADMIN/relatorio-do-backup" "$TMP/relatorio-guardado"
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 afirma "o catálogo está no backup" tar -tzf "$ultimo/dados.tar.gz" "srv/empresa-web/empresa/catalogo.json"
-jq '.obsoleto=true' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
+jq '.obsoleto=true | .papeis.equipe={chaves:[],logins:[],skills:[]} | .agentes.prova={instancia:"i:teste",papeis:["equipe"]}' "$RAIZ/srv/empresa-web/empresa/catalogo.json" > "$TMP/catalogo-posterior.json"
 cp "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 printf '%s\n' '{"versao":1,"contas":[]}' >"$RAIZ/srv/empresa-web/donos.json"
 printf 'RECURSO_TESTE=\n'  >"$casa/cofre/global.env"
@@ -304,6 +313,27 @@ nega "a dupla falha mantém a conta dedicada desligada" test -e "$casa/config/yo
 nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 antes_dupla=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/empresa-dupla-falha.txt" | tail -1)
 igual "a dupla falha preserva o diário empresarial" iniciar-empresa "$(python3 -I "$REPO/scripts/restauracao-pendente.py" estado "$RAIZ" "$antes_dupla" "$antes_dupla")"
+mkdir "$TMP/container-substituido"
+cat >"$TMP/container-substituido/podman" <<'PODMAN_IDENTIDADE'
+#!/usr/bin/env bash
+if [[ "$*" == 'container exists dgclaw-prova' ]]; then exit 0; fi
+if [[ "$1" == inspect && "${*: -1}" == dgclaw-prova ]]; then
+    if [[ "$*" == *'.Mounts'* ]]; then
+        jq -n --arg base "$CASA_PROVA" '[{Source:($base+"/home"),Destination:"/home/agente",RW:true},{Source:($base+"/cofre"),Destination:"/run/dgclaw/cofre",RW:false},{Source:($base+"/runner"),Destination:"/etc/dgclaw-runner",RW:false}]'
+        exit 0
+    elif [[ "$*" == *'.Id'* ]]; then
+        printf '%064d\n' 1
+        exit 0
+    fi
+fi
+exec "$PODMAN_DA_BANCADA" "$@"
+PODMAN_IDENTIDADE
+chmod 700 "$TMP/container-substituido/podman"
+: >"$STUB_LOG"
+PODMAN_DA_BANCADA="$(command -v podman)" CASA_PROVA="$casa" PATH="$TMP/container-substituido:$PATH" dgclaw restaurar "$antes_dupla" >"$TMP/retomada-recusada.log" 2>&1
+nega "a retomada via CLI recusa substituição do container beneficiário" test "$?" = 0
+afirma "a CLI identifica o destino divergente" grep -q 'identidade de uma casa ou container' "$TMP/retomada-recusada.log"
+nega "a recusa mantém Web e agentes parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 printf '{\n' >"$ETC/agentes.json"
 dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
 igual "retoma pelo registro empresarial após dupla falha e cadastro incompleto" 0 "$?"
@@ -343,6 +373,16 @@ dgclaw backup >"$TMP/empresa-com-casa.txt" 2>&1
 com_casas="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 prova_destino=(python3 -I "$REPO/scripts/empresa-conferir-casas.py")
 parametros=("$ultimo" "$LIB/agentes" srv/empresa-web "$TMP/destinos.json")
+desviado="$TMP/cofre-de-outra-casa"
+mkdir -p "$desviado/etc/dgclaw"
+cp "$ultimo/dados.tar.gz" "$desviado/dados.tar.gz"
+tar -C "$desviado" -xzf "$ultimo/config.tar.gz"
+jq --arg cofre "$LIB/agentes/outra/cofre/cofre.env" '.agentes[0].cofre_arquivo=$cofre' "$desviado/etc/dgclaw/agentes.json" >"$TMP/registro-outro-cofre.json"
+cp "$TMP/registro-outro-cofre.json" "$desviado/etc/dgclaw/agentes.json"
+tar -C "$desviado" -czf "$desviado/config.tar.gz" etc
+nega "a concessão recusa outro cofre mesmo com a casa original" "${prova_destino[@]}" "$desviado" "$ETC" "$LIB/agentes" srv/empresa-web --sem-casas
+nega "o diário não aceita assinar a identidade do cofre de outro agente" "${prova_destino[@]}" registrar-destinos "$desviado" "$LIB/agentes" srv/empresa-web "$TMP/diario-recusado"
+nega "a reconstrução confere o cofre antes de gravar as projeções" node "$REPO/web/bin/empresa-restaurar.js" "$TMP/registro-outro-cofre.json" "$RAIZ/srv/empresa-web" "$LIB/agentes"
 afirma "identidade física da casa fica no diário" "${prova_destino[@]}" registrar-destinos "${parametros[@]}"
 mv "$casa/home" "$TMP/home-anterior"
 mkdir "$casa/home"

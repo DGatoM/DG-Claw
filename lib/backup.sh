@@ -124,7 +124,7 @@ atualizar_backup() {
 
     # config.tar.gz: /etc/dgclaw inteiro (chaves, hash da senha, agentes.json, tokens).
     [ -d "$DG_ETC" ] || falha "nao existe $DG_ETC; o DG Claw nao parece instalado." "instale primeiro: sudo ./install.sh --usuario <nome>"
-    _tar_backup "$dest/config.tar.gz" "$(_rel "$DG_ETC")"
+    _tar_backup "$dest/config.tar.gz" "--exclude=$(_rel "$DG_ETC")/.dgclaw-restaurar-*" "$(_rel "$DG_ETC")"
 
     # admin.tar.gz: a pasta do Admin (CLAUDE.md, AGENTS.md, uploads, skills).
     if [ -d "$DG_ADMIN" ]; then _tar_backup "$dest/admin.tar.gz" "$(_rel "$DG_ADMIN")"; fi
@@ -144,6 +144,15 @@ atualizar_backup() {
     local pasta_arquivada
     pasta_arquivada="$(_empresa_dados_arquivados "$dest")" || falha "nao consegui identificar o diretorio do Web no backup." "confira o web.env antes de repetir."
     [ "$dados_empresa" = "$pasta_arquivada" ] || falha "a pasta efetiva do Web diverge do web.env arquivado." "alinhe DGCLAW_WEB_DATA no web.env com o servico antes de criar um backup restauravel."
+    # Uma montagem desmontada pode deixar para trás um ponto de montagem vazio.
+    local ponto="$DG_LIB" relativo
+    while [ -f "$R/etc/fstab" ] && [ "$ponto" != "${R:-/}" ]; do
+        relativo="/$(_rel "$ponto")"
+        if findmnt --fstab --tab-file "$R/etc/fstab" --mountpoint "$relativo" --noheadings --output TARGET >/dev/null 2>&1; then
+            mountpoint -q -- "$ponto" || falha "o volume declarado para $relativo nao esta montado." "confira a montagem antes de repetir o backup."
+        fi
+        ponto="$(dirname "$ponto")"
+    done
     if [ -d "$DG_LIB" ]; then
         caminhos+=("$(_rel "$DG_LIB")")
     elif [ -d "$DG_ETC/logins.d" ] || [ -e "$dados_empresa/empresa" ] || [ -e "$dados_empresa/donos.json" ] || [ -e "$dados_empresa/empresa.chave" ]; then
@@ -270,7 +279,7 @@ backup_main() {
         esac
         shift
     done
-    exigir_ferramentas jq tar sha256sum python3 node
+    exigir_ferramentas jq tar sha256sum python3 node findmnt mountpoint
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -451,12 +460,9 @@ _restaurar_empresa() (
             fi
         done
         if [ "$extraindo" = 1 ] && [ "$erro" = 0 ]; then
+            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" "$DG_CASAS" || erro=1
             _restaurar_conferir "$antes"
-            if [ "$RES_PROBLEMAS" != 0 ]; then
-                erro=1
-            else
-                node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$atual" || erro=1
-            fi
+            if [ "$RES_PROBLEMAS" != 0 ]; then erro=1; fi
         fi
         if [ "$erro" != 0 ]; then
             aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais listados em $antes/originais-locais."
@@ -511,7 +517,7 @@ _restaurar_empresa() (
     local configurado
     configurado="$(_empresa_dados_configurados)"
     [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
-    node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$destino" ||
+    node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$destino" "$DG_CASAS" ||
         falha "os recursos da empresa nao puderam ser reconstruidos." "confira o catalogo e as casas antes de religar."
     _restaurar_conferir "$b"
     [ "$RES_PROBLEMAS" -eq 0 ] || falha "a integridade do estado restaurado diverge do manifesto." "a restauracao vai recuperar o estado anterior."
@@ -533,7 +539,7 @@ restaurar_main() (
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum python3 node podman flock
+    exigir_ferramentas jq tar sha256sum python3 node findmnt mountpoint podman flock
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
 
     local trava_restaurar pendente="" pasta_pendente="" web_ligado=0
@@ -606,8 +612,10 @@ restaurar_main() (
             dados_recuperados="$(_empresa_dados_configurados)" || return 1
             dados_recuperados="$(_empresa_dados "$dados_recuperados")" || return 1
             esperado="$(_env_de "$b/MANIFESTO.txt" empresa_dados)"
-            [ -n "$esperado" ] && [ "$dados_recuperados" = "$(_empresa_dados "$esperado")" ] || return 1
-            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_recuperados" || return 1
+            if [ -z "$esperado" ] || [ "$dados_recuperados" != "$(_empresa_dados "$esperado")" ]; then
+                falha "o diretorio do Web diverge do registro da recuperacao." "confira DGCLAW_WEB_DATA antes de religar os servicos."
+            fi
+            node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$dados_recuperados" "$DG_CASAS" || return 1
         fi
         _restaurar_conferir "$b"
         [ "$RES_PROBLEMAS" = 0 ] || falha "a recuperacao ainda diverge do manifesto." "preserve o backup e repita: sudo dgclaw restaurar $b"
@@ -695,7 +703,7 @@ restaurar_main() (
         _restaurar_guardar_servicos || return 1
         if [ "$web_ligado" = 1 ]; then executar systemctl stop dgclaw-web.service || return 1; fi
         for slug in $ligados; do agente_acao parar "$slug" || return 1; done
-        atualizar_backup "$antes" antes-de-restaurar 0
+        atualizar_backup "$antes" antes-de-restaurar 0 "$dados_atuais"
         _restaurar_registro "$b" "$antes"
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
         _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1

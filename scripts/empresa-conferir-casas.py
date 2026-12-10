@@ -45,6 +45,28 @@ def catalogos(arquivo, dados):
     return estados
 
 
+def validar_cadastro(agente, casas):
+    slug = agente["slug"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+        raise ValueError("nome de agente inválido")
+    base = casas / slug
+    if (agente.get("home_host") not in (None, str(base / "home"))
+            or agente.get("cofre_arquivo") != str(base / "cofre" / "cofre.env")
+            or agente.get("container", "dgclaw-" + slug) != "dgclaw-" + slug):
+        raise ValueError("cadastro aponta para outro destino")
+    return base
+
+
+def conferir_montagens(container, base):
+    bruto = subprocess.check_output(["podman", "inspect", "-f", "{{json .Mounts}}", container],
+                                    stderr=subprocess.DEVNULL, timeout=15)
+    montagens = {m["Destination"]: m for m in json.loads(bruto)}
+    for nome, destino in (("home", "/home/agente"), ("cofre", "/run/dgclaw/cofre"), ("runner", "/etc/dgclaw-runner")):
+        m = montagens.get(destino, {})
+        if m.get("Source") != str(base / nome) or (nome != "home" and m.get("RW") is not False):
+            raise ValueError("montagem diferente da registrada")
+
+
 def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=False):
     with tarfile.open(backup / "dados.tar.gz", "r:gz") as arquivo:
         estados = catalogos(arquivo, dados)
@@ -79,6 +101,7 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
             raise ValueError("registro inválido")
         if a.get("instancia") and identidades[slug] != {"i:" + a["instancia"]}:
             raise ValueError("identidade da concessão diferente do registro arquivado")
+        base = validar_cadastro(a, casas)
         container = "dgclaw-" + slug
         existe = subprocess.run(["podman", "container", "exists", container],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
@@ -90,16 +113,13 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
             continue
         if slug not in atuais:
             raise ValueError("instância ausente")
-        casa = casas / slug / "home"
+        validar_cadastro(atuais[slug], casas)
+        casa = base / "home"
         st = casa.lstat()
         if casa.is_symlink() or not casa.is_dir() or (st.st_uid, st.st_gid) != (uids.get(slug), uids.get(slug)):
             raise ValueError("mapeamento diferente")
         if existe == 0:
-            bruto = subprocess.check_output(["podman", "inspect", "-f", "{{json .Mounts}}", container],
-                                            stderr=subprocess.DEVNULL, timeout=15)
-            montagens = {m["Destination"]: m["Source"] for m in json.loads(bruto)}
-            if montagens.get("/home/agente") != str(casa):
-                raise ValueError("container usa outra casa")
+            conferir_montagens(container, base)
         esperado = "i:" + a["instancia"] if a.get("instancia") else f"casa:{st.st_uid}:{st.st_ino}"
         if atuais[slug].get("instancia") != a.get("instancia") or {esperado} != identidades[slug]:
             raise ValueError("casa diferente")
@@ -111,27 +131,35 @@ def destinos_recuperacao(backup, casas, dados, diario, registrar):
         estados = catalogos(arquivo, dados)
     slugs = {slug for estado in estados for slug, regra in estado["agentes"].items()
              if any(regra.get(k) for k in ("chaves", "skills", "papeis", "logins"))}
+    with tarfile.open(backup / "config.tar.gz", "r:gz") as arquivo:
+        agentes = json.loads(ler_tar(arquivo, "etc/dgclaw/agentes.json"))["agentes"]
+    registros = {a["slug"]: a for a in agentes}
     observados = {}
     for slug in sorted(slugs):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
             raise ValueError("nome de agente inválido")
-        casa = casas / slug / "home"
-        identidade = None
-        if casa.resolve() != casa:
-            raise ValueError("casa redirecionada")
-        try:
-            st = casa.lstat()
-        except FileNotFoundError:
-            pass
-        else:
-            if not stat.S_ISDIR(st.st_mode):
-                raise ValueError("casa inválida")
-            identidade = [st.st_dev, st.st_ino, st.st_uid, st.st_gid]
+        base = casas / slug
+        if slug in registros:
+            validar_cadastro(registros[slug], casas)
+        identidade = {}
+        for nome in ("home", "cofre", "runner"):
+            pasta = base / nome
+            if pasta.resolve() != casas.resolve() / slug / nome:
+                raise ValueError("diretório redirecionado")
+            try:
+                st = pasta.lstat()
+            except FileNotFoundError:
+                identidade[nome] = None
+            else:
+                if not stat.S_ISDIR(st.st_mode):
+                    raise ValueError("diretório inválido")
+                identidade[nome] = [st.st_dev, st.st_ino, st.st_uid, st.st_gid]
         container = "dgclaw-" + slug
         existe = subprocess.run(["podman", "container", "exists", container],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
         ident_container = None
         if existe == 0:
+            conferir_montagens(container, base)
             ident_container = subprocess.check_output(["podman", "inspect", "-f", "{{.Id}}", container],
                                                       stderr=subprocess.DEVNULL, timeout=15, text=True).strip()
             if not re.fullmatch(r"[0-9a-f]{64}", ident_container):
