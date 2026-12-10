@@ -182,6 +182,43 @@ _ass_head_autenticado() {
     return 1
 }
 
+# O install.sh já está em execução a partir de uma distribuição escolhida pelo dono.
+# Guarda a chave dessa instalação sem declarar seu HEAD autenticado: isso exige tag válida.
+assinatura_inicializar_instalacao() (
+    [ "$ENSAIO" != 1 ] || return 0
+    local fonte="$1" arq temp
+    for arq in "$DG_ETC" "$ASS_DIR" "$ASS_ANCORA" "$ASS_ATIVADA" "$ASS_INSTALADO"; do
+        [ -e "$arq" ] || [ -L "$arq" ] || continue
+        if [ -L "$arq" ] || [ ! -O "$arq" ] || (( (8#$(stat -c %a -- "$arq") & 022) != 0 )); then
+            falha "o estado da assinatura tem dono, tipo ou permissões inseguros." "confira os caminhos em $DG_ETC antes de reinstalar."
+        fi
+        case "$arq" in
+            "$DG_ETC"|"$ASS_DIR") [ -d "$arq" ] || falha "a pasta de confiança não é um diretório." "confira $arq." ;;
+            *) [ -f "$arq" ] || falha "o estado da assinatura não é arquivo regular." "confira $arq." ;;
+        esac
+    done
+    if [ -e "$ASS_ANCORA" ]; then
+        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança."
+        [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA")
+        return
+    fi
+    if [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ]; then
+        falha "a chave da instalação já protegida está ausente." "recupere a chave por um canal de confiança antes de continuar."
+    fi
+    if [ ! -f "$fonte" ] || [ -L "$fonte" ]; then
+        falha "falta a chave pública da distribuição." "confira a origem e a integridade do pacote."
+    fi
+    temp=$(mktemp -d "$DG_ETC/.assinatura.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$temp"' EXIT
+    install -m 644 -- "$fonte" "$temp/allowed_signers" || return 1
+    _ass_chaves_validas "$temp/allowed_signers" || falha "a distribuição trouxe uma chave pública inválida." "confira a origem e a integridade do pacote."
+    (umask 022; date +%F > "$temp/ativada") || return 1
+    chmod 755 "$temp" || return 1
+    mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
+    info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
+    _ass_impressoes "$ASS_ANCORA"
+)
+
 # _ass_persistir <arquivo de chaves> [commit]: grava a ancora, o marcador "ativada" e (se vier) o commit instalado.
 _ass_persistir() {
     ( umask 022; mkdir -p "$ASS_DIR" && chmod 755 "$ASS_DIR" \

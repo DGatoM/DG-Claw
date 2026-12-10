@@ -1867,3 +1867,41 @@ caso_trava_do_web_env_abandonada_e_removida() {
     nega "a trava abandonada saiu" test -e "$RAIZ/etc/dgclaw/.web.env.trava"
     limpar_cenario
 }
+
+caso_assinatura_primeira_atualizacao() {
+    novo_cenario
+    local estado="$RAIZ/etc/dgclaw/assinatura" fonte="$FALSO/seguranca/assinatura/allowed_signers"
+    local resultado="$TMP/atualizacao" cli="$REPO/bin/dgclaw"
+    export GIT_AUTHOR_NAME=teste GIT_AUTHOR_EMAIL=teste@localhost GIT_COMMITTER_NAME=teste GIT_COMMITTER_EMAIL=teste@localhost
+    git init -q -b main "$FALSO" || { afirma "preparação Git da instalação" false; return 1; }
+    ssh-keygen -q -t ed25519 -N '' -f "$TMP/assinante" || { afirma "preparação Git da instalação" false; return 1; }
+    printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$TMP/assinante.pub")" > "$fonte"
+    git -C "$FALSO" add . && git -C "$FALSO" commit -qm inicial || { afirma "preparação Git da instalação" false; return 1; }
+    git clone -q --bare "$FALSO" "$TMP/oficial.git" || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" remote add origin "$TMP/oficial.git"
+    git -C "$FALSO" fetch -q origin && git -C "$FALSO" branch -qu origin/main
+    afirma "instalação nova termina" instalacao_basica
+    afirma "instalador grava chave da distribuição" cmp "$fonte" "$estado/allowed_signers"
+    afirma "instalador ativa verificação" test -s "$estado/ativada"
+    nega "instalação direta não autentica o HEAD" test -e "$estado/instalado"
+    afirma "chave pública protegida de escrita" modo_e "$estado/allowed_signers" 644
+    git clone -q "$TMP/oficial.git" "$TMP/publicador"
+    git -C "$TMP/publicador" commit -q --allow-empty -m proxima
+    git -C "$TMP/publicador" tag -a v2.0.0 -m candidata
+    git -C "$TMP/publicador" push -q origin main --tags || { afirma "preparação Git da instalação" false; return 1; }
+    if env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular >"$resultado" 2>&1; then
+        afirma "primeira atualização recusa a candidata sem assinatura" false
+    fi
+    afirma "causa da recusa é a assinatura" tem "$resultado" "SEM assinatura valida"
+    git -C "$TMP/publicador" -c gpg.format=ssh -c user.signingkey="$TMP/assinante" tag -s v2.0.1 -m assinada
+    git -C "$TMP/publicador" push -q origin refs/tags/v2.0.1 || { afirma "preparação Git da instalação" false; return 1; }
+    afirma "a candidata assinada passa na simulação" env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular
+    # Reinstalar com outra distribuição não pode trocar a âncora já estabelecida.
+    cp "$estado/allowed_signers" "$TMP/chave-estabelecida"
+    cp "$REPO/seguranca/assinatura/allowed_signers" "$fonte"
+    afirma "reinstalação preserva a instalação" instalacao_basica
+    afirma "a chave anterior continua valendo" cmp "$TMP/chave-estabelecida" "$estado/allowed_signers"
+    rm "$estado/allowed_signers"
+    nega "perda de chave após ativação exige recuperação externa" instalacao_basica
+    nega "não reconstitui chave perdida do clone" test -e "$estado/allowed_signers"
+}

@@ -191,6 +191,8 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 ### Como atualizar (assinatura das versões)
 
+Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
+
 1. **A atualização em que a conferência passa a existir não tem como ser conferida.** A sua instalação ainda não tem a chave,
    e ela chega junto com a versão nova. O comando mostra a impressão digital (`SHA256:...`) da chave que passa a valer.
    Confira com a que o Danilo divulgou fora do repositório (aula, site ou mensagem direta); se for diferente, não siga e volte

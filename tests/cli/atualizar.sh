@@ -29,7 +29,8 @@ BACKUPS="$RAIZ/var/backups/dgclaw"
 TRAB="$TMP/trabalho"; ORIGEM="$TMP/origem.git"; CLONE="$TMP/clone"
 mkdir -p "$TRAB/bin" "$TRAB/web" "$TRAB/runner" "$TRAB/container" "$TRAB/templates/admin" \
     "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
-cp "$REPO/install.sh" "$TRAB/install.sh"
+# A origem fictícia começa como distribuição legada, anterior à primeira chave.
+sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
 cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
 cp -r "$REPO/lib" "$TRAB/lib"
 printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
@@ -895,7 +896,8 @@ git -C "$CLONE" checkout -q -- . 2>/dev/null; git -C "$CLONE" reset -q 2>/dev/nu
 git -C "$CLONE" fetch -q origin; git -C "$CLONE" reset -q --hard origin/main   # os blocos anteriores deixaram o clone e a origem em historias diferentes
 mkdir -p "$CLONE/seguranca/assinatura"
 printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$KD.pub")" >"$CLONE/seguranca/assinatura/allowed_signers"
-git -C "$CLONE" add seguranca; git -C "$CLONE" commit -q -m "traz a chave de assinatura"
+cp "$REPO/install.sh" "$CLONE/install.sh"
+git -C "$CLONE" add install.sh seguranca; git -C "$CLONE" commit -q -m "traz a chave de assinatura"
 git -C "$CLONE" push -q origin HEAD:main
 git -C "$CLONE" rev-parse HEAD >"$TMP/head-com-chave"
 # A chave que vale fica fora do clone (gravada por uma atualizacao anterior); o commit instalado e este.
@@ -945,5 +947,20 @@ afirma "diz que concluiu" grep -q 'Atualizacao concluida' "$TMP/o15.txt"
 nega "a conferencia nao reclama do estado de assinatura" grep -q 'FALHOU etc/dgclaw/assinatura' "$TMP/o15.txt"
 nega "nao desfez a atualizacao" grep -qi 'voltei\|desfeita' "$TMP/o15.txt"
 igual "o commit instalado gravado e o da tag" "$COMMIT_REAL" "$(cat "$ETC/assinatura/instalado")"
+
+echo "instalação legada sem âncora adota a chave por canal independente"
+# A raiz é descartável. Reconstitui a ausência de estado das instalações anteriores à assinatura.
+rm -rf -- "$ETC/assinatura"
+git -C "$TRAB" commit -q --allow-empty -m "atualização de instalação legada"
+git -C "$TRAB" -c gpg.format=ssh -c "user.signingkey=$KD" tag -s -m "versao" v9.0.4
+git -C "$TRAB" push -q origin HEAD:main --tags
+externa="$TMP/assinante-externo"
+printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$KD.pub")" >"$externa"
+parecer_segura --exigir-assinatura --chave-assinatura "$externa"
+dgclaw atualizar --ok-do-dono --exigir-assinatura --chave-assinatura "$externa" >"$TMP/legado.txt" 2>&1; rc=$?
+igual "primeira atualização real com chave externa conclui" "0" "$rc"
+afirma "grava a chave conferida para a próxima atualização" cmp "$externa" "$ETC/assinatura/allowed_signers"
+igual "commit autenticado é o da tag de adoção" "$(git -C "$TRAB" rev-parse HEAD)" "$(cat "$ETC/assinatura/instalado")"
+
 
 fim

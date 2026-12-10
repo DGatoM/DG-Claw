@@ -1212,7 +1212,8 @@ instalar_codigo() {
     fi
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
-    criar_pasta 755 "$DG_ETC"
+    if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
@@ -2595,6 +2596,8 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
+    # shellcheck source=lib/assinatura.sh
+    . "$SCRIPT_DIR/lib/assinatura.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args

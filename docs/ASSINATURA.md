@@ -48,7 +48,9 @@ projeto.
 A v1.2.0 é a primeira versão assinada com a chave SSH Ed25519 oficial do DG Claw.
 A impressão digital dessa chave é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
 
-A instalação que ainda não tem a chave gravada não tem como conferir a versão que traz a chave. Esse é o
+O instalador da v1.2.0 guarda a chave da distribuição em `/etc/dgclaw/assinatura/allowed_signers` antes de ativar os serviços. A primeira atualização já confere as tags com essa chave. Reinstalações preservam a chave estabelecida. O instalador mostra a impressão digital na primeira gravação.
+
+Uma instalação de versão anterior que ainda não tem a chave gravada não tem como conferir a versão que traz a chave. Esse é o
 único momento sem verificação. O comando mostra a **impressão digital** (`SHA256:...`) da chave que passa a
 valer (e é gravada em `/etc/dgclaw/assinatura`, o que liga a proteção para sempre). Confira com a impressão digital que o Danilo divulgou **fora do repositório** (aula, site ou mensagem
 direta). Se for diferente, interrompa ou volte com `sudo dgclaw atualizar --voltar <backup>`.
@@ -72,12 +74,8 @@ Os comandos rodam no computador de quem assina; a chave **privada** nunca sai de
    e subir por PR como qualquer mudança.
 3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e divulgá-la **fora do repositório**
    (aula, site, mensagem direta), para a primeira adoção poder ser conferida.
-4. Configurar o git para assinar com SSH:
-   `git config gpg.format ssh` e `git config user.signingkey ~/.ssh/dgclaw_assinatura.pub`
-5. A cada versão, depois do merge na `main`, criar e subir a tag **assinada**:
-   `git tag -s vX.Y.Z -m "DG Claw X.Y.Z"` e `git push origin vX.Y.Z`
-   (confira antes com `git -c gpg.ssh.allowedSignersFile=seguranca/assinatura/allowed_signers verify-tag vX.Y.Z`).
-6. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
+4. Para cada versão, use o [roteiro de release](RELEASE.md). Ele assina a tag no commit de merge aprovado, confere a assinatura com o arquivo público de confiança e publica a versão. A configuração de assinatura vale apenas para o comando.
+5. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
    a tag aparecer como "Verified" na página de releases.
 
 A primeira versão com a chave (e o código que confere) deve ser a versão que o arquivo `allowed_signers` acompanha:

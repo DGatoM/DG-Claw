@@ -38,6 +38,8 @@ novo_cenario() {
     mkdir -p "$RAIZ" "$FALSO"
     cp "$REPO/install.sh" "$FALSO/install.sh"
     cp -r "$REPO/lib" "$FALSO/lib"
+    mkdir -p "$FALSO/seguranca"
+    cp -r "$REPO/seguranca/assinatura" "$FALSO/seguranca/"
     mkdir -p "$FALSO/.claude-plugin" "$FALSO/bin" "$FALSO/web" "$FALSO/runner" "$FALSO/container" \
         "$FALSO/templates/admin" "$FALSO/skills/criar-agente" "$FALSO/skills/trocar-dominio" "$FALSO/scripts/dgchat-mcp" \
         "$FALSO/tests" "$FALSO/.git" "$FALSO/web/node_modules"
