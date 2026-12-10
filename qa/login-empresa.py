@@ -244,6 +244,9 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("erro", await s.agir(clique))
                 self.assertIsNone(s.permissao_desafio)
                 await s.pagina.locator("#desafio").evaluate("(botao) => botao.disabled = false")
+                await s.pagina.locator("#desafio").evaluate("(b) => b.replaceWith(b.cloneNode(true))")
+                self.assertIn("erro", await s.agir(clique))
+                clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
                 await s.agir(clique)
                 await esperar("ativa")
                 await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")

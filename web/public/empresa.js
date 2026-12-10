@@ -182,7 +182,16 @@
         await img.decode();
         if (atual === desafio) atual.captura = r.captura;
       }
-    } catch (e) { if (atual === desafio) { fecharTela(); mensagem(e.message); } }
+    } catch (e) {
+      if (atual === desafio) {
+        if (acao === 'ver') fecharTela();
+        else {
+          atual.captura = undefined;
+          setTimeout(() => { if (atual === desafio) operarTela('ver'); }, 0);
+        }
+        mensagem(e.message);
+      }
+    }
     finally { operando = false; }
   }
   async function atualizarDesafios() {

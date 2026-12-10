@@ -152,6 +152,8 @@ class Sessao:
                         or geracao is not permissao[0] or geracao is self.geracao_login
                         or asyncio.get_running_loop().time() > permissao[1]):
                     return await rota.abort()
+                if not pedido.is_navigation_request():
+                    return await rota.abort()
                 self.permissao_desafio = None
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
@@ -256,8 +258,6 @@ class Sessao:
 
     async def observar(self, pagina):
         cdp = await self.contexto.new_cdp_session(pagina)
-        self.cdp = cdp
-        self.geracao_pagina = object()
         def navegou(evento):
             if self.cdp is cdp and not evento["frame"].get("parentId"):
                 self.geracao_pagina = object()
@@ -274,31 +274,82 @@ class Sessao:
         cdp.on("Runtime.bindingCalled", ativou)
         await cdp.send("Page.enable")
         await cdp.send("Runtime.enable")
+        self.cdp = cdp
+        self.geracao_pagina = object()
 
-    async def observar_gesto(self, acao, geracao):
+    async def guardar_controles(self):
         arvore = await self.cdp.send("Page.getFrameTree")
         frame = arvore["frameTree"]["frame"]
         mundo = await self.cdp.send("Page.createIsolatedWorld", {"frameId": frame["id"], "worldName": "Tela DG Claw"})
         ctx = mundo["executionContextId"]
+        configurar = """(seletor) => {
+            const regiao = document.querySelector(seletor);
+            if (!regiao) return false;
+            const observar = () => [regiao, ...regiao.querySelectorAll('button,input,textarea,select,[role=button]')];
+            const posicao = (el) => {
+                const r = el.getBoundingClientRect();
+                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.textContent];
+            };
+            const controles = observar();
+            if (controles.length > 128) return false;
+            const valores = controles.map(posicao);
+            globalThis.telaAtual = () => {
+                if (document.querySelector(seletor) !== regiao) return false;
+                const agora = observar();
+                return agora.length === controles.length && agora.every((el,i) =>
+                    el === controles[i] && posicao(el).every((v,j) => v === valores[i][j]));
+            };
+            globalThis.regiaoTela = regiao;
+            return true;
+        }"""
+        await self.no_mundo(ctx, "(" + configurar + ")(" + json.dumps(self.perfil["desafio"]) + ")")
+        return ctx
+
+    async def no_mundo(self, ctx, expressao):
+        r = await self.cdp.send("Runtime.evaluate", {"contextId": ctx, "expression": expressao, "returnByValue": True})
+        if r.get("exceptionDetails") or not r["result"].get("value"):
+            raise ValueError("A Tela mudou")
+
+    async def observar_gesto(self, acao, geracao):
+        ctx = self.captura[2]
         await self.cdp.send("Runtime.addBinding", {"name": "confirmacaoDaTela", "executionContextId": ctx})
         chave = secrets.token_hex(16)
         # Só um evento confiável de Chromium no controle da região abre o envio.
         # O mundo isolado não disponibiliza a ligação nem a chave ao JavaScript do provedor.
-        configurar = """([seletor, evento, chave]) => {
+        configurar = """([evento, chave, endpoint]) => {
             if (globalThis.cancelarObservador) globalThis.cancelarObservador();
+            if (!globalThis.telaAtual()) return false;
+            const regiao = globalThis.regiaoTela;
+            let controle;
             const ouvir = (e) => {
-                const regiao = document.querySelector(seletor);
-                if (!e.isTrusted || !regiao?.contains(e.target) || e.target.closest(':disabled, [aria-disabled="true"]')
-                    || (evento === 'keydown' && e.key !== 'Enter')) return;
+                if (!e.isTrusted || !globalThis.telaAtual() || !regiao.contains(e.target)
+                    || e.target.closest(':disabled, [aria-disabled="true"]')) return;
+                const botao = e.target.closest('button,input');
+                if (evento === 'keydown' && e.key !== 'Enter') return;
+                if (evento === 'click' && !['submit','image'].includes(botao?.type)) return;
+                if (botao?.form) controle = botao;
+            };
+            const enviar = (e) => {
+                if (!e.isTrusted || !controle || !globalThis.telaAtual() || e.target !== controle.form) return;
+                if (evento === 'click' && e.submitter !== controle) return;
+                const botao = e.submitter;
+                const metodo = botao?.hasAttribute('formmethod') ? botao.formMethod : e.target.method;
+                const url = botao?.hasAttribute('formaction') ? botao.formAction : e.target.action;
+                if (metodo.toLowerCase() !== 'post' || url !== endpoint) return;
                 globalThis.cancelarObservador();
                 globalThis.confirmacaoDaTela(chave);
             };
-            globalThis.cancelarObservador = () => document.removeEventListener(evento, ouvir, true);
-            document.addEventListener(evento, ouvir, true);
+            globalThis.cancelarObservador = () => {
+                window.removeEventListener(evento, ouvir, true);
+                window.removeEventListener('submit', enviar, true);
+            };
+            window.addEventListener(evento, ouvir, true);
+            window.addEventListener('submit', enviar, true);
+            return true;
         }"""
-        args = json.dumps([self.perfil["desafio"], "click" if acao == "clicar" else "keydown", chave])
-        resultado = await self.cdp.send("Runtime.evaluate", {"contextId": ctx, "expression": "(" + configurar + ")(" + args + ")"})
-        if resultado.get("exceptionDetails") or geracao is not self.geracao_pagina:
+        args = json.dumps(["click" if acao == "clicar" else "keydown", chave, self.perfil.get("confirmarDesafio")])
+        await self.no_mundo(ctx, "(" + configurar + ")(" + args + ")")
+        if geracao is not self.geracao_pagina:
             raise ValueError("A Tela mudou")
         self.permissao_desafio = None
         self.interacao = (ctx, chave, geracao)
@@ -317,6 +368,7 @@ class Sessao:
                 and await self.visivel("recusado")):
             self.estado_novo("senha-invalida")
         elif await self.visivel("desafio"):
+            self.autenticando = True
             self.sem_marcador_desde = None
             self.estado_novo("desafio")
         elif await self.visivel("autenticado") and not await self.visivel("senha"):
@@ -328,9 +380,10 @@ class Sessao:
                     await outra.goto(self.perfil["inicio"], wait_until="domcontentloaded")
                     if origem(outra.url) != self.origem or not await outra.locator(self.perfil["autenticado"]).first.is_visible():
                         raise ValueError("sessao")
-                    await self.pagina.close()
-                    self.pagina = outra
+                    anterior = self.pagina
                     await self.observar(outra)
+                    self.pagina = outra
+                    await anterior.close()
                 finally:
                     self.confirmacao = None
                     if outra != self.pagina:
@@ -391,14 +444,17 @@ class Sessao:
                 caixa = await quadro.bounding_box()
                 if not caixa or caixa["width"] > 960 or caixa["height"] > 700:
                     return {"erro": "Confira a região do desafio no perfil."}
-                if acao != "ver" and (not self.captura or self.captura != (geracao, p.get("captura"))):
+                if acao != "ver" and (not self.captura or self.captura[:2] != (geracao, p.get("captura"))):
                     return {"erro": "A Tela mudou. Abra a imagem atual e repita a ação."}
                 if acao == "clicar":
                     if not (0 <= p["x"] < caixa["width"] and 0 <= p["y"] < caixa["height"]):
                         return {"erro": "Toque dentro da região do desafio."}
                     if not await quadro.is_enabled():
                         return {"erro": "O controle ainda está desabilitado."}
-                    await self.observar_gesto(acao, geracao)
+                    try:
+                        await self.observar_gesto(acao, geracao)
+                    except (ValueError, BrowserError):
+                        return {"erro": "A Tela mudou. Abra a imagem atual."}
                     try:
                         await quadro.click(position={"x": p["x"], "y": p["y"]}, timeout=2000)
                     finally:
@@ -407,7 +463,16 @@ class Sessao:
                     if not await quadro.evaluate("(el) => el.contains(document.activeElement)"):
                         return {"erro": "Selecione primeiro o campo do desafio."}
                     if acao == "digitar":
-                        await pagina.keyboard.insert_text(p["texto"])
+                        digitar = """(texto) => {
+                            const el = document.activeElement;
+                            if (!globalThis.telaAtual() || !globalThis.regiaoTela.contains(el)
+                                || !el.matches('input:not([type]),input[type=text],input[type=tel],input[type=number],textarea')
+                                || el.disabled || el.readOnly) return false;
+                            el.value = texto;
+                            el.dispatchEvent(new Event('input', {bubbles:true}));
+                            return true;
+                        }"""
+                        await self.no_mundo(self.captura[2], "(" + digitar + ")(" + json.dumps(p["texto"]) + ")")
                     else:
                         await self.observar_gesto(acao, geracao)
                         try:
@@ -429,11 +494,13 @@ class Sessao:
                             return {"erro": "Separe o desafio do campo de senha no perfil."}
                     if self.senha in (await quadro.inner_text()):
                         return {"erro": "Conteúdo protegido."}
+                    ctx = await self.guardar_controles()
                     foto = await quadro.screenshot(type="jpeg", quality=60,
                         mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])
                     if geracao is not self.geracao_pagina:
                         return {"erro": "A Tela mudou. Abra a imagem atual."}
-                    self.captura = (geracao, secrets.token_hex(16))
+                    await self.no_mundo(ctx, "globalThis.telaAtual()")
+                    self.captura = (geracao, secrets.token_hex(16), ctx)
                     return {"estado": "desafio", "captura": self.captura[1], "imagem": base64.b64encode(foto).decode("ascii")}
             else:
                 if acao == "ler":

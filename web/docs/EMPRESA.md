@@ -99,4 +99,4 @@ Se um backup antigo tiver hashes divergentes, preserve o original e examine uma 
 
 Na restauração de dados, o DG Claw confere o manifesto antes de alterar a instalação. Os novos backups registram também o SHA-256 de cada pacote completo. Para backups anteriores, a conferência usa os arquivos individuais registrados no manifesto.
 
-O desafio suportado usa controles no documento principal e confirmação por botão ou Enter. Quadros de terceiros e confirmação automática no último dígito exigem outro fluxo de verificação do provedor.
+O desafio suportado usa seletores CSS, controles no documento principal e um formulário HTML enviado pelo botão de confirmação ou por Enter. Quando o controle muda, a Tela precisa exibir uma nova captura. Quadros de terceiros e confirmação automática no último dígito exigem outro fluxo de verificação do provedor.

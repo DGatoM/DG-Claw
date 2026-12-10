@@ -103,6 +103,12 @@ igual "nenhum backup novo" "2" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type 
 cp -a "$B1" "$TMP/pacote-recompactado"
 gzip -dc "$B1/admin.tar.gz" | gzip -1 >"$TMP/pacote-recompactado/admin.tar.gz"
 nega "recusa pacote recompresso que diverge do hash integral" python3 -I "$REPO/scripts/empresa-config-backup.py" conferir "$TMP/pacote-recompactado"
+cp -a "$B1" "$TMP/legado-com-programa"
+cp "$B1/admin.tar.gz" "$TMP/legado-com-programa/app.tar.gz"
+sed -i '/^pacote_/d; /^integridade_pacotes=/d; /^app_tar_gz_sha256=/d' "$TMP/legado-com-programa/MANIFESTO.txt"
+nega "backup legado com programa exige o hash do programa" python3 -I "$REPO/scripts/empresa-config-backup.py" conferir "$TMP/legado-com-programa"
+printf '[sha256]\n' >"$TMP/legado-com-programa/.manifesto-em-preparo"
+nega "a CLI confere o manifesto temporário solicitado" python3 -I "$REPO/scripts/empresa-config-backup.py" conferir "$B1" "$TMP/legado-com-programa/.manifesto-em-preparo"
 cp -a "$B1" "$TMP/comum-sem-hashes"
 sed -i '/^\[sha256\]$/,$d' "$TMP/comum-sem-hashes/MANIFESTO.txt"
 dgclaw restaurar "$TMP/comum-sem-hashes" >"$TMP/comum-sem-hashes.log" 2>&1

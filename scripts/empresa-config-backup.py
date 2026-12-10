@@ -96,6 +96,8 @@ def conferir(backup, manifesto=None):
         if sorted(pacotes) != sorted(hashes_dos_pacotes(backup)):
             raise ValueError("integridade dos pacotes")
     app = [l for l in metadados if l.startswith("app_tar_gz_sha256=")]
+    if (backup / "app.tar.gz").exists() and not pacotes and not app:
+        raise ValueError("programa sem hash legado")
     if app:
         with (backup / "app.tar.gz").open("rb") as arq:
             h = hashlib.sha256()
