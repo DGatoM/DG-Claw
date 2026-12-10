@@ -4,6 +4,7 @@ import base64
 import json
 import html
 import http.client
+import hashlib
 import socket
 import secrets
 import sys
@@ -94,6 +95,7 @@ class Sessao:
         post_do_login = self.autenticando and pedido.method == "POST"
         desafio = post_do_login and self.estado == "desafio"
         envio = post_do_login and not desafio and self.envio_inconclusivo
+        gesto = self.interacao if desafio else None
         permissao = self.permissao_desafio if desafio else None
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
@@ -117,7 +119,7 @@ class Sessao:
                 endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
                 if desafio:
                     endpoint = self.perfil.get("confirmarDesafio")
-                    if not endpoint or not permissao:
+                    if not endpoint or not (gesto or permissao):
                         return await rota.abort()
                 elif not envio:
                     return await rota.abort()
@@ -148,13 +150,24 @@ class Sessao:
                     return await rota.abort()
                 self.post_enviado = self.post_em_andamento = pedido
             elif desafio:
-                if (self.estado != "desafio" or self.permissao_desafio is not permissao
+                # O pedido pode chegar pelo CDP antes da confirmação de que o evento
+                # terminou sem cancelamento. Só o gesto desta geração pode concluí-la.
+                if permissao is None and gesto:
+                    try:
+                        await asyncio.wait_for(gesto[3].wait(), 1)
+                    except TimeoutError:
+                        return await rota.abort()
+                    permissao = self.permissao_desafio
+                if (not permissao or not self.autenticando or self.estado != "desafio" or self.permissao_desafio is not permissao
                         or geracao is not permissao[0] or geracao is self.geracao_login
                         or asyncio.get_running_loop().time() > permissao[1]):
                     return await rota.abort()
-                if not pedido.is_navigation_request():
-                    return await rota.abort()
                 self.permissao_desafio = None
+                corpo = pedido.post_data_buffer or b""
+                if (not pedido.is_navigation_request() or pedido.resource_type != "document"
+                        or cabecalhos.get("content-type", "").lower() != "application/x-www-form-urlencoded"
+                        or not secrets.compare_digest(hashlib.sha256(corpo).digest(), permissao[2])):
+                    return await rota.abort()
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
             if tentativa is not self.tentativa:
@@ -266,9 +279,17 @@ class Sessao:
             interacao = self.interacao
             if (self.cdp is cdp and interacao and self.estado == "desafio"
                     and evento.get("executionContextId") == interacao[0]
-                    and evento.get("name") == "confirmacaoDaTela" and evento.get("payload") == interacao[1]
+                    and evento.get("name") == "confirmacaoDaTela"
                     and self.geracao_pagina is interacao[2]):
-                self.permissao_desafio = (interacao[2], asyncio.get_running_loop().time() + 3)
+                try:
+                    chave, corpo = json.loads(evento["payload"])
+                    if chave != interacao[1] or not isinstance(corpo, str) or len(corpo) > 65536:
+                        return
+                    digest = hashlib.sha256(corpo.encode("ascii")).digest()
+                except (TypeError, ValueError, KeyError):
+                    return
+                self.permissao_desafio = (interacao[2], asyncio.get_running_loop().time() + 3, digest)
+                interacao[3].set()
                 self.interacao = None
         cdp.on("Page.frameNavigated", navegou)
         cdp.on("Runtime.bindingCalled", ativou)
@@ -288,7 +309,9 @@ class Sessao:
             const observar = () => [regiao, ...regiao.querySelectorAll('button,input,textarea,select,[role=button]')];
             const posicao = (el) => {
                 const r = el.getBoundingClientRect();
-                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.textContent];
+                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,
+                    el.matches("button,[role=button]") ? el.textContent : null,
+                    el.matches("input[type=submit]") ? el.value : null];
             };
             const controles = observar();
             if (controles.length > 128) return false;
@@ -316,7 +339,7 @@ class Sessao:
         chave = secrets.token_hex(16)
         # Só um evento confiável de Chromium no controle da região abre o envio.
         # O mundo isolado não disponibiliza a ligação nem a chave ao JavaScript do provedor.
-        configurar = """([evento, chave, endpoint]) => {
+        configurar = r"""([evento, chave, endpoint]) => {
             if (globalThis.cancelarObservador) globalThis.cancelarObservador();
             if (!globalThis.telaAtual()) return false;
             const regiao = globalThis.regiaoTela;
@@ -333,11 +356,24 @@ class Sessao:
                 if (!e.isTrusted || !controle || !globalThis.telaAtual() || e.target !== controle.form) return;
                 if (evento === 'click' && e.submitter !== controle) return;
                 const botao = e.submitter;
+                if (botao && (!regiao.contains(botao) || botao.type === 'image')) return;
                 const metodo = botao?.hasAttribute('formmethod') ? botao.formMethod : e.target.method;
                 const url = botao?.hasAttribute('formaction') ? botao.formAction : e.target.action;
-                if (metodo.toLowerCase() !== 'post' || url !== endpoint) return;
+                const tipo = botao?.hasAttribute('formenctype') ? botao.formEnctype : e.target.enctype;
+                if (metodo.toLowerCase() !== 'post' || !endpoint || url !== new URL(endpoint).href
+                    || tipo !== 'application/x-www-form-urlencoded') return;
+                const params = new URLSearchParams();
+                const data = new FormData(e.target, botao || undefined);
+                for (const [nome, valor] of data) {
+                    if (typeof valor !== 'string') return;
+                    params.append(nome.replace(/\r\n|\r|\n/g, '\r\n'), valor.replace(/\r\n|\r|\n/g, '\r\n'));
+                }
+                const corpo = params.toString();
+                if (corpo.length > 65536) return;
                 globalThis.cancelarObservador();
-                globalThis.confirmacaoDaTela(chave);
+                setTimeout(() => {
+                    if (!e.defaultPrevented) globalThis.confirmacaoDaTela(JSON.stringify([chave, corpo]));
+                }, 0);
             };
             globalThis.cancelarObservador = () => {
                 window.removeEventListener(evento, ouvir, true);
@@ -352,7 +388,7 @@ class Sessao:
         if geracao is not self.geracao_pagina:
             raise ValueError("A Tela mudou")
         self.permissao_desafio = None
-        self.interacao = (ctx, chave, geracao)
+        self.interacao = (ctx, chave, geracao, asyncio.Event())
 
     async def documento(self):
         arvore = await self.cdp.send("Page.getFrameTree")
@@ -468,7 +504,8 @@ class Sessao:
                             if (!globalThis.telaAtual() || !globalThis.regiaoTela.contains(el)
                                 || !el.matches('input:not([type]),input[type=text],input[type=tel],input[type=number],textarea')
                                 || el.disabled || el.readOnly) return false;
-                            el.value = texto;
+                            if (typeof el.selectionStart === 'number') el.setRangeText(texto, el.selectionStart, el.selectionEnd, 'end');
+                            else el.value += texto;
                             el.dispatchEvent(new Event('input', {bubbles:true}));
                             return true;
                         }"""
@@ -494,6 +531,7 @@ class Sessao:
                             return {"erro": "Separe o desafio do campo de senha no perfil."}
                     if self.senha in (await quadro.inner_text()):
                         return {"erro": "Conteúdo protegido."}
+                    await quadro.scroll_into_view_if_needed()
                     ctx = await self.guardar_controles()
                     foto = await quadro.screenshot(type="jpeg", quality=60,
                         mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])

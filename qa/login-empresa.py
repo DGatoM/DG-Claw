@@ -98,6 +98,24 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         s.requisitar.assert_not_called()
         self.assertFalse(s.resposta_do_envio)
 
+    async def test_confere_os_bytes_do_formulario_antes_da_rede(self):
+        import hashlib
+        from unittest.mock import AsyncMock, Mock
+        provedor = Mock()
+        perfil = {**PERFIL, "confirmarDesafio": PERFIL["inicio"]}
+        s = robo.Sessao(None, perfil, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=provedor)
+        s.autenticando, s.estado = True, "desafio"
+        s.geracao_login, s.geracao_pagina = object(), object()
+        s.pagina = Mock()
+        s.permissao_desafio = (s.geracao_pagina, asyncio.get_running_loop().time() + 3,
+                               hashlib.sha256(b"etapa=1").digest())
+        rota = AsyncMock()
+        rota.request = Mock(url=perfil["inicio"], method="POST", resource_type="document", post_data_buffer=b"etapa=2",
+                            frame=s.pagina.main_frame, all_headers=AsyncMock(return_value={"content-type":"application/x-www-form-urlencoded"}))
+        await s.filtrar(rota)
+        rota.abort.assert_awaited_once()
+        provedor.assert_not_called()
+
     async def test_documento_novo_precisa_de_outra_autorizacao(self):
         from unittest.mock import AsyncMock, Mock
         provedor = Mock()
@@ -182,15 +200,17 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(chromium_sandbox=os.getuid() != 0)
             self.addAsyncCleanup(browser.close)
+            confirmados = []
             def pagina(url, metodo, cabecalhos, corpo):
                 if url.endswith("/fim"):
                     return 200, {'content-type':'text/html'}, b'<main>Expirada</main>'
                 if url.endswith("/validar") and metodo == "POST":
+                    confirmados.append(corpo)
                     return 303, {"location": "/concluido?retorno=1"}, b""
                 if url.endswith("/concluido?retorno=1"):
                     return 200, {"content-type":"text/html"}, b"<script>localStorage.ok='1';location='/app'</script>"
                 if url.endswith("/confirmar"):
-                    return 200, {"content-type":"text/html"}, b'<form action="/validar" method="post"><button id="desafio">Verificar</button></form>'
+                    return 200, {"content-type":"text/html"}, b'<form action="/validar" method="post"><input type="hidden" name="etapa" value="pagina 1"><button name="acao" value="ok" id="desafio">Verificar</button></form>'
                 if url.endswith("/app"):
                     html = """<main id="autenticado">Sistema aberto</main>
                     <script>if (!sessionStorage.ok && !localStorage.ok) location.replace('/entrar')</script>"""
@@ -247,8 +267,14 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 await s.pagina.locator("#desafio").evaluate("(b) => b.replaceWith(b.cloneNode(true))")
                 self.assertIn("erro", await s.agir(clique))
                 clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
+                await s.pagina.locator("form").evaluate("(f) => f.addEventListener('submit', e => e.preventDefault(), {once:true})")
+                await s.agir(clique)
+                await s.pagina.wait_for_timeout(50)
+                self.assertEqual(confirmados, [])
+                self.assertIsNone(s.permissao_desafio)
                 await s.agir(clique)
                 await esperar("ativa")
+                self.assertEqual(confirmados, [b"etapa=pagina+1&acao=ok"])
                 await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")
                 self.assertEqual((await s.agir({"acao": "ler"}))["estado"], "ativa")
                 modo = "recusar"

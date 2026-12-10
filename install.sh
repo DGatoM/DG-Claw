@@ -2613,6 +2613,10 @@ main() {
     checar_cpu
     exigir_claude
     instalar_pacotes
+    if [ "$ENSAIO" != 1 ]; then
+        python3 -I "$SCRIPT_DIR/scripts/podman-subids.py" "$R/etc" ||
+            falha "nao consegui reservar os IDs de isolamento do navegador." "confira a reserva containers nas tabelas de IDs subordinados da VPS."
+    fi
     instalar_ffmpeg
     configurar_rede_containers
     escolher_dominio

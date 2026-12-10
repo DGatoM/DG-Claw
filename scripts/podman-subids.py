@@ -1,0 +1,79 @@
+"""Reserva IDs subordinados para o namespace automático do Podman executado pelo root."""
+import ctypes
+import fcntl
+import grp
+import os
+import pwd
+import stat
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+
+BLOCO = 65536
+
+
+def reservar(etc):
+    real = etc == Path("/etc")
+    with ExitStack() as pilha:
+        if real:
+            libc = ctypes.CDLL(None)
+            if libc.lckpwdf() != 0:
+                raise ValueError("cadastro de identidades ocupado")
+            pilha.callback(libc.ulckpwdf)
+        nss = etc / "nsswitch.conf"
+        if nss.exists():
+            for linha in nss.read_text().splitlines():
+                nome, _, fontes = linha.partition(":")
+                if nome.strip() == "subid" and fontes.split("#")[0].split() != ["files"]:
+                    raise ValueError("a fonte de IDs subordinados é externa")
+        ocupados, reservados = [], []
+        faltam = []
+        for nome in ("subuid", "subgid"):
+            fd = os.open(etc / nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)
+            arquivo = pilha.enter_context(os.fdopen(fd, "r+b"))
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
+                raise ValueError("cadastro de IDs sem proteção")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            conteudo = arquivo.read()
+            atende = False
+            for linha in conteudo.splitlines():
+                if not linha.strip() or linha.lstrip().startswith(b"#"):
+                    continue
+                titular, primeiro, numero = linha.split(b":")
+                inicio, tamanho = int(primeiro), int(numero)
+                if not titular or inicio < 0 or tamanho < 1 or inicio + tamanho > 2**32:
+                    raise ValueError("faixa de IDs inválida")
+                if titular == b"containers" and tamanho >= BLOCO:
+                    reservados.append(inicio)
+                    atende = True
+                else:
+                    ocupados.append((inicio, inicio + tamanho))
+            if not atende:
+                faltam.append((arquivo, bool(conteudo) and not conteudo.endswith(b"\n")))
+        if not faltam:
+            return
+        if real:
+            usuarios, grupos = pwd.getpwall(), grp.getgrall()
+            if any(u.pw_name == "containers" for u in usuarios) or any(g.gr_name == "containers" for g in grupos):
+                raise ValueError("identidade local já usa o nome reservado containers")
+            ids = {u.pw_uid for u in usuarios} | {g.gr_gid for g in grupos}
+            ocupados.extend((i, i + 1) for i in ids)
+        # Em uma reserva parcial, complete a segunda tabela com o mesmo bloco se ele continuar livre.
+        inicio = next((a for a in reservados if all(a + BLOCO <= x or a >= y for x, y in ocupados)), 100000)
+        for a, b in sorted(ocupados):
+            if inicio < b and inicio + BLOCO > a:
+                inicio += ((b - inicio + BLOCO - 1) // BLOCO) * BLOCO
+        if inicio + BLOCO >= 2**32:
+            raise ValueError("sem bloco livre de 65536 IDs")
+        for arquivo, precisa_quebra in faltam:
+            arquivo.write((b"\n" if precisa_quebra else b"") + f"containers:{inicio}:{BLOCO}\n".encode())
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+
+
+if __name__ == "__main__":
+    try:
+        reservar(Path(sys.argv[1]))
+    except (OSError, ValueError):
+        sys.exit("Confira as permissões, a fonte e as faixas livres em /etc/subuid e /etc/subgid para o Podman.")
