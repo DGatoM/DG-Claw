@@ -33,20 +33,26 @@ def reservar(etc):
         except FileNotFoundError:
             nss_fd = None
         if nss_fd is not None:
-            nss = pilha.enter_context(os.fdopen(nss_fd, encoding="utf-8"))
+            nss = pilha.enter_context(os.fdopen(nss_fd, "rb"))
             conf = os.fstat(nss_fd)
             if not stat.S_ISREG(conf.st_mode) or conf.st_uid != os.geteuid() or conf.st_mode & 0o022:
                 raise ValueError("fonte de IDs sem proteção")
             for linha in nss:
-                nome, _, fontes = linha.partition(":")
-                if nome.strip() == "subid" and fontes.split("#")[0].split() != ["files"]:
+                nome, _, fontes = linha.partition(b":")
+                if nome.strip() == b"subid" and fontes.split(b"#")[0].split() != [b"files"]:
                     raise ValueError("a fonte de IDs subordinados é externa")
         ocupados, reservados = [], []
         usuarios, grupos = (pwd.getpwall(), grp.getgrall()) if real else ([], [])
         ids_host = {"subuid": {u.pw_uid for u in usuarios} | {0}, "subgid": {g.gr_gid for g in grupos} | {u.pw_gid for u in usuarios} | {0}}
         faltam = []
+        ausentes = []
+        flags = os.O_NOFOLLOW | os.O_RDWR | os.O_NONBLOCK
         for nome in ("subuid", "subgid"):
-            fd = os.open(nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644, dir_fd=diretorio)
+            try:
+                fd = os.open(nome, flags, dir_fd=diretorio)
+            except FileNotFoundError:
+                ausentes.append(nome)
+                continue
             arquivo = pilha.enter_context(os.fdopen(fd, "r+b"))
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid() or st.st_mode & 0o022:
@@ -87,7 +93,7 @@ def reservar(etc):
                 raise ValueError("identidade local já usa o nome reservado containers")
             ids = ids_host["subuid"] | ids_host["subgid"]
             ocupados.extend((i, i + 1) for i in ids)
-        if not faltam:
+        if not faltam and not ausentes:
             return
         # Em uma reserva parcial, complete a segunda tabela com o mesmo bloco se ele continuar livre.
         inicio = next((a for a in reservados if all(a + BLOCO <= x or a >= y for x, y in ocupados)), 100000)
@@ -96,14 +102,24 @@ def reservar(etc):
                 inicio += ((b - inicio + BLOCO - 1) // BLOCO) * BLOCO
         if inicio + BLOCO >= 2**32:
             raise ValueError("sem bloco livre de 65536 IDs")
+        # Segure todas as tabelas preexistentes antes de materializar as ausentes.
+        for nome in ausentes:
+            fd = os.open(nome, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=diretorio)
+            arquivo = pilha.enter_context(os.fdopen(fd, "r+b"))
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            faltam.append((arquivo, False))
         for arquivo, precisa_quebra in faltam:
             arquivo.write((b"\n" if precisa_quebra else b"") + f"containers:{inicio}:{BLOCO}\n".encode())
             arquivo.flush()
             os.fsync(arquivo.fileno())
+        if ausentes:
+            os.fsync(diretorio)
 
 
 if __name__ == "__main__":
     try:
         reservar(Path(sys.argv[1]))
+    except BlockingIOError:
+        sys.exit("Cadastro de IDs subordinados em uso. Aguarde o outro processo e tente de novo.")
     except (OSError, ValueError):
-        sys.exit("Confira as permissões, a fonte e as faixas livres em /etc/subuid e /etc/subgid para o Podman.")
+        sys.exit("Confira /etc/subuid e /etc/subgid: use arquivos regulares protegidos, sem links e com faixas livres. Em /etc/nsswitch.conf, a fonte subid deve ser local (files).")

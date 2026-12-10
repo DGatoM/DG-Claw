@@ -1,3 +1,4 @@
+import fcntl
 import subprocess
 import sys
 import unittest
@@ -23,6 +24,40 @@ class Reserva(unittest.TestCase):
             self.assertNotEqual(resultado.returncode, 0)
             self.assertFalse((etc / 'subuid').exists())
             self.assertFalse((etc / 'subgid').exists())
+
+    def test_trava_preserva_cadastro_ausente_e_permite_nova_tentativa(self):
+        with TemporaryDirectory() as pasta:
+            etc = Path(pasta)
+            uid, gid = etc / 'subuid', etc / 'subgid'
+            gid.write_text('# local\n')
+            script = Path(__file__).parents[1] / 'podman-subids.py'
+            with gid.open('rb') as cadastro:
+                fcntl.flock(cadastro, fcntl.LOCK_EX)
+                resultado = subprocess.run([sys.executable, '-I', script, etc], capture_output=True, timeout=3)
+                self.assertNotEqual(resultado.returncode, 0)
+                self.assertFalse(uid.exists())
+                self.assertEqual(gid.read_text(), '# local\n')
+            subprocess.run([sys.executable, '-I', script, etc], check=True, timeout=3)
+            self.assertEqual(uid.read_text(), 'containers:100000:65536\n')
+            self.assertEqual(gid.read_text(), '# local\n' + uid.read_text())
+
+    def test_recusa_permissao_de_escrita_por_grupo_e_nss_em_link(self):
+        for caso in ('diretorio', 'nss', 'link'):
+            with self.subTest(caso=caso), TemporaryDirectory() as pasta:
+                etc = Path(pasta)
+                nss = etc / 'nsswitch.conf'
+                nss.write_text('subid: files\n')
+                if caso == 'link':
+                    nss.rename(etc / 'alternativo')
+                    nss.symlink_to('alternativo')
+                else:
+                    alvo = etc if caso == 'diretorio' else nss
+                    alvo.chmod(alvo.stat().st_mode | 0o020)
+                script = Path(__file__).parents[1] / 'podman-subids.py'
+                resultado = subprocess.run([sys.executable, '-I', script, etc], capture_output=True)
+                self.assertNotEqual(resultado.returncode, 0)
+                self.assertFalse((etc / 'subuid').exists())
+                self.assertFalse((etc / 'subgid').exists())
 
     def test_recusa_duas_tabelas_com_o_mesmo_inode(self):
         with TemporaryDirectory() as pasta:
