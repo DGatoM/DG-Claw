@@ -135,3 +135,11 @@ Claw (a enterprise, por exemplo) carrega o arquivo e **redefine** as que precisa
 | `backup_aplicar_retencao <pasta-dos-backups>` | roda depois de cada backup criado. O padrão não apaga nada |
 | `depois_de_restaurar <pasta>` | roda no fim de um `dgclaw restaurar` que deu certo |
 | `depois_de_atualizar <resultado>` | roda no fim de um `dgclaw atualizar`; o resultado é `concluida`, `incompleta` ou `voltou-sozinho` |
+
+### Recuperar uma restauração interrompida
+
+Antes de extrair, a CLI mostra o comando para recuperar o estado anterior. Rode `sudo dgclaw restaurar /var/backups/dgclaw/<pasta-antes-de-restaurar>` se houver interrupção, inclusive após reiniciar a VPS. Use a pasta original criada nessa VPS. A CLI guarda em quarentena os arquivos introduzidos pela tentativa e restaura o conteúdo anterior. Arquivos alheios criados depois são preservados. A CLI registra quais agentes e se o painel estavam ativos antes da primeira parada. Se a interrupção ocorrer durante a preparação, o mesmo comando religa os serviços. Depois da extração, os serviços voltam após a conferência. Para uma origem compartilhada, reserve espaço para uma cópia privada dos pacotes.
+
+O registro local associa os caminhos originais aos índices dos arquivos em quarentena. A quarentena fica na pasta do backup anterior ou, para outro volume, na raiz protegida desse volume, em `.dgclaw-recuperacao-<id>`. O nome `recolhido-N` corresponde ao campo `slot` de cada caminho em `itens`. Uma referência privada ao arquivo distingue o objeto publicado pela restauração de outro criado depois com o mesmo nome. Ao concluir, o registro fica em `restauracao-concluida.json` na pasta do backup anterior.
+
+Os pacotes nativos ficam em diretório privado do root. Durante a restauração, mantenha esses pacotes sem alterações por outros processos administrativos. Uma restauração já concluída segue a regra normal de sobreposição: restaurar o backup anterior recupera seu conteúdo e preserva arquivos adicionais. A quarentena automática de adições se aplica à retomada de uma tentativa interrompida.
