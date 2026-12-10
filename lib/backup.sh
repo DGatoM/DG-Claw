@@ -327,7 +327,7 @@ restaurar_main() {
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum podman
+    exigir_ferramentas jq tar sha256sum podman python3 flock
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -366,6 +366,10 @@ restaurar_main() {
 
     passo "Guardando o estado de agora (para poder desfazer a restauracao)"
     antes="$(atualizar_pasta_backup antes-de-restaurar)"
+    local recuperando="" extra retorno trava_restaurar
+    local -a caminhos_extras=()
+    exec {trava_restaurar}>"$DG_BACKUPS/.restaurar.lock"
+    flock -n "$trava_restaurar" || falha "ja existe uma restauracao em andamento." "acompanhe a primeira tentativa."
     atualizar_backup "$antes" antes-de-restaurar 0
 
     passo "Parando os agentes que estao ligados"
@@ -375,6 +379,16 @@ restaurar_main() {
     passo "Restaurando configuracao, Admin e dados do backup"
     # Antes de extrair (agentes ja parados): se a restauracao parar no meio, nenhum agente fica com a conta dedicada
     # do YouTube ligada sobre um perfil da Tela que voltou do backup. Depois de extrair, a mesma limpeza tira o que veio nele.
+    while IFS= read -r extra; do
+        [ -z "$extra" ] || caminhos_extras+=("$(_rel "$extra")")
+    done < <(backup_caminhos_extras)
+    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
+        recuperando="$(python3 -I "$APP_DIR/scripts/restauracao-pendente.py" recuperar "${R:-/}" "$b" "$b")" ||
+            falha "nao consegui recolher os arquivos da tentativa interrompida." "preserve $b e confira a quarentena antes de repetir."
+    fi
+    printf '%s\n' "$ligados" | python3 -I "$APP_DIR/scripts/restauracao-pendente.py" iniciar "${R:-/}" "$antes" "$b" "${caminhos_extras[@]}" ||
+        falha "nao consegui preparar o registro da restauracao." "confira os pacotes e os caminhos configurados."
+    info "se esta restauracao for interrompida, o comando de recuperacao e: sudo dgclaw restaurar $antes"
     _restaurar_extrair_tudo "$b" "$antes"
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
@@ -382,6 +396,14 @@ restaurar_main() {
     fi
     _restaurar_conferir "$b"
 
+    [ "$RES_PROBLEMAS" = 0 ] || falha "a conferencia do backup restaurado encontrou divergencias." "os agentes continuam parados. Para recuperar: sudo dgclaw restaurar $antes"
+    python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$antes" "$antes"
+    if [ "$(dirname "$b")" = "$DG_BACKUPS" ]; then
+        python3 -I "$APP_DIR/scripts/restauracao-pendente.py" concluir "${R:-/}" "$b" "$b"
+    fi
+    for retorno in $recuperando; do
+        [[ " $ligados " == *" $retorno "* ]] || ligados+=" $retorno"
+    done
     passo "Religando os agentes que estavam ligados"
     for slug in $ligados; do agente_acao iniciar "$slug"; done
     if [ -z "$ligados" ]; then info "nenhum a religar"; fi

@@ -143,4 +143,29 @@ for f in backup_caminhos_extras backup_aplicar_retencao depois_de_restaurar depo
     afirma "$f existe no lib/backup.sh com o padrao que nao faz nada" grep -q "^$f() { return 0; }" "$REPO/lib/backup.sh"
 done
 
+echo "restaurar o estado de antes após interrupção"
+mkdir -p "$TMP/falhar-uma-extracao" "$ADMIN/roteiros" "$LIB/agentes/ana/home/pasta"
+printf 'somente no arquivo de backup\n' >"$ADMIN/roteiros/arquivado"
+cp "$ADMIN/roteiros/arquivado" "$LIB/agentes/ana/home/pasta/arquivado"
+dgclaw backup >"$TMP/backup-para-interromper.log" 2>&1
+alvo=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d | sort | tail -1)
+mv "$ADMIN/roteiros/arquivado" "$TMP/admin-guardado"
+mv "$LIB/agentes/ana/home/pasta/arquivado" "$TMP/casa-guardada"
+cat >"$TMP/falhar-uma-extracao/tar" <<'FIM_TAR'
+#!/usr/bin/env bash
+/usr/bin/tar "$@" || exit $?
+if [[ "$1" = -xzf && "$2" = "$ARQUIVO_INTERROMPIDO/dados.tar.gz" ]]; then exit 1; fi
+FIM_TAR
+chmod 700 "$TMP/falhar-uma-extracao/tar"
+ARQUIVO_INTERROMPIDO="$alvo" PATH="$TMP/falhar-uma-extracao:$PATH" dgclaw restaurar "$alvo" >"$TMP/interrompida.log" 2>&1
+nega "a falha da extração interrompe a CLI" test "$?" = 0
+anterior=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/interrompida.log" | tail -1)
+printf 'documento independente\n' >"$ADMIN/roteiros/criado-depois"
+dgclaw restaurar "$anterior" >"$TMP/recuperada.log" 2>&1
+igual "a CLI recupera o estado anterior" "0" "$?"
+nega "arquivo da tentativa recolhido no Admin" test -e "$ADMIN/roteiros/arquivado"
+nega "arquivo da tentativa recolhido na casa" test -e "$LIB/agentes/ana/home/pasta/arquivado"
+afirma "o documento independente permanece ativo" test -f "$ADMIN/roteiros/criado-depois"
+igual "os dois conteúdos recolhidos foram preservados" "2" "$(find "$anterior" -path '*/.dgclaw-recuperacao-*/*' -type f | wc -l)"
+
 fim
