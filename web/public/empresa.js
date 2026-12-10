@@ -167,7 +167,7 @@
     el('imagemDesafio').removeAttribute('src'); campo('codigoDesafio', 'codigo').value = '';
   }
   async function operarTela(acao, dados = {}) {
-    if (!desafio || operando || (acao !== 'ver' && (!el('imagemDesafio').naturalWidth || !el('imagemDesafio').hasAttribute('src')))) return;
+    if (!desafio || operando || (acao !== 'ver' && (!desafio.captura || !el('imagemDesafio').naturalWidth || !el('imagemDesafio').hasAttribute('src')))) return;
     const atual = desafio;
     operando = true;
     try {
@@ -175,7 +175,13 @@
         body: JSON.stringify({ ...atual, acao, ...dados }) });
       if (atual !== desafio) return;
       if (r.estado !== 'desafio') { fecharTela(); mensagem('Verificação encerrada. Estado da sessão: ' + r.estado); }
-      else if (r.imagem) el('imagemDesafio').src = 'data:image/jpeg;base64,' + r.imagem;
+      else if (r.imagem) {
+        const img = el('imagemDesafio');
+        atual.captura = undefined;
+        img.src = 'data:image/jpeg;base64,' + r.imagem;
+        await img.decode();
+        if (atual === desafio) atual.captura = r.captura;
+      }
     } catch (e) { if (atual === desafio) { fecharTela(); mensagem(e.message); } }
     finally { operando = false; }
   }

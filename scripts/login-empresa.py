@@ -57,6 +57,7 @@ class Sessao:
         self.documento_do_login = None
         self.geracao_pagina = self.geracao_login = None
         self.permissao_desafio = None
+        self.captura = self.interacao = None
         self.tentativa = None
         self.post_enviado = None
         self.post_em_andamento = None
@@ -82,7 +83,7 @@ class Sessao:
 
     def estado_novo(self, estado):
         if estado != self.estado:
-            self.permissao_desafio = None
+            self.permissao_desafio = self.captura = self.interacao = None
             self.estado = estado
             emitir({"estado": estado})
 
@@ -156,7 +157,7 @@ class Sessao:
                 self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
             if tentativa is not self.tentativa:
                 return await rota.abort()
-            if envio:
+            if envio or desafio:
                 self.resposta_do_envio = True
             if status in (301, 302, 303, 307, 308):
                 if not headers.get("location"):
@@ -165,7 +166,7 @@ class Sessao:
                 if (not pedido.is_navigation_request() or origem(proxima) != destino or
                         (status in (307, 308) and pedido.method not in ("GET", "HEAD"))):
                     return await rota.abort()
-                if envio:
+                if envio or desafio:
                     self.redirecionamento_do_envio = proxima
                 pagina = '<meta http-equiv="refresh" content="0;url=%s">' % html.escape(proxima, quote=True)
                 cab = {"content-type": "text/html; charset=utf-8"}
@@ -208,16 +209,8 @@ class Sessao:
                 self.estado_novo("indisponivel")
         self.contexto.on("response", expirou)
         await self.pagina.goto(self.perfil["entrada"], wait_until="domcontentloaded")
-        self.cdp = await self.contexto.new_cdp_session(self.pagina)
-        # O Chromium pausa a navegação enquanto o filtro decide sobre o POST.
-        # A notificação de documento confirmado evita esperar uma consulta CDP nessa pausa.
-        pagina_login = self.pagina
-        def navegou(quadro):
-            if self.pagina is pagina_login and quadro == pagina_login.main_frame:
-                self.geracao_pagina = object()
-                self.permissao_desafio = None
-        self.geracao_login = self.geracao_pagina = object()
-        pagina_login.on("framenavigated", navegou)
+        await self.observar(self.pagina)
+        self.geracao_login = self.geracao_pagina
         self.documento_do_login = await self.documento()
         documento = await self.pagina.evaluate_handle("document")
         campos = []
@@ -261,6 +254,55 @@ class Sessao:
                     await handle.dispose()
         await self.classificar()
 
+    async def observar(self, pagina):
+        cdp = await self.contexto.new_cdp_session(pagina)
+        self.cdp = cdp
+        self.geracao_pagina = object()
+        def navegou(evento):
+            if self.cdp is cdp and not evento["frame"].get("parentId"):
+                self.geracao_pagina = object()
+                self.permissao_desafio = self.interacao = self.captura = None
+        def ativou(evento):
+            interacao = self.interacao
+            if (self.cdp is cdp and interacao and self.estado == "desafio"
+                    and evento.get("executionContextId") == interacao[0]
+                    and evento.get("name") == "confirmacaoDaTela" and evento.get("payload") == interacao[1]
+                    and self.geracao_pagina is interacao[2]):
+                self.permissao_desafio = (interacao[2], asyncio.get_running_loop().time() + 3)
+                self.interacao = None
+        cdp.on("Page.frameNavigated", navegou)
+        cdp.on("Runtime.bindingCalled", ativou)
+        await cdp.send("Page.enable")
+        await cdp.send("Runtime.enable")
+
+    async def observar_gesto(self, acao, geracao):
+        arvore = await self.cdp.send("Page.getFrameTree")
+        frame = arvore["frameTree"]["frame"]
+        mundo = await self.cdp.send("Page.createIsolatedWorld", {"frameId": frame["id"], "worldName": "Tela DG Claw"})
+        ctx = mundo["executionContextId"]
+        await self.cdp.send("Runtime.addBinding", {"name": "confirmacaoDaTela", "executionContextId": ctx})
+        chave = secrets.token_hex(16)
+        # Só um evento confiável de Chromium no controle da região abre o envio.
+        # O mundo isolado não disponibiliza a ligação nem a chave ao JavaScript do provedor.
+        configurar = """([seletor, evento, chave]) => {
+            if (globalThis.cancelarObservador) globalThis.cancelarObservador();
+            const ouvir = (e) => {
+                const regiao = document.querySelector(seletor);
+                if (!e.isTrusted || !regiao?.contains(e.target) || e.target.closest(':disabled, [aria-disabled="true"]')
+                    || (evento === 'keydown' && e.key !== 'Enter')) return;
+                globalThis.cancelarObservador();
+                globalThis.confirmacaoDaTela(chave);
+            };
+            globalThis.cancelarObservador = () => document.removeEventListener(evento, ouvir, true);
+            document.addEventListener(evento, ouvir, true);
+        }"""
+        args = json.dumps([self.perfil["desafio"], "click" if acao == "clicar" else "keydown", chave])
+        resultado = await self.cdp.send("Runtime.evaluate", {"contextId": ctx, "expression": "(" + configurar + ")(" + args + ")"})
+        if resultado.get("exceptionDetails") or geracao is not self.geracao_pagina:
+            raise ValueError("A Tela mudou")
+        self.permissao_desafio = None
+        self.interacao = (ctx, chave, geracao)
+
     async def documento(self):
         arvore = await self.cdp.send("Page.getFrameTree")
         return arvore["frameTree"]["frame"]["loaderId"]
@@ -286,10 +328,9 @@ class Sessao:
                     await outra.goto(self.perfil["inicio"], wait_until="domcontentloaded")
                     if origem(outra.url) != self.origem or not await outra.locator(self.perfil["autenticado"]).first.is_visible():
                         raise ValueError("sessao")
-                    cdp = await self.contexto.new_cdp_session(outra)
                     await self.pagina.close()
                     self.pagina = outra
-                    self.cdp = cdp
+                    await self.observar(outra)
                 finally:
                     self.confirmacao = None
                     if outra != self.pagina:
@@ -350,19 +391,29 @@ class Sessao:
                 caixa = await quadro.bounding_box()
                 if not caixa or caixa["width"] > 960 or caixa["height"] > 700:
                     return {"erro": "Confira a região do desafio no perfil."}
+                if acao != "ver" and (not self.captura or self.captura != (geracao, p.get("captura"))):
+                    return {"erro": "A Tela mudou. Abra a imagem atual e repita a ação."}
                 if acao == "clicar":
                     if not (0 <= p["x"] < caixa["width"] and 0 <= p["y"] < caixa["height"]):
                         return {"erro": "Toque dentro da região do desafio."}
-                    self.permissao_desafio = (geracao, asyncio.get_running_loop().time() + 3)
-                    await quadro.click(position={"x": p["x"], "y": p["y"]})
+                    if not await quadro.is_enabled():
+                        return {"erro": "O controle ainda está desabilitado."}
+                    await self.observar_gesto(acao, geracao)
+                    try:
+                        await quadro.click(position={"x": p["x"], "y": p["y"]}, timeout=2000)
+                    finally:
+                        self.interacao = None
                 elif acao in ("digitar", "enter"):
                     if not await quadro.evaluate("(el) => el.contains(document.activeElement)"):
                         return {"erro": "Selecione primeiro o campo do desafio."}
                     if acao == "digitar":
                         await pagina.keyboard.insert_text(p["texto"])
                     else:
-                        self.permissao_desafio = (geracao, asyncio.get_running_loop().time() + 3)
-                        await pagina.keyboard.press("Enter")
+                        await self.observar_gesto(acao, geracao)
+                        try:
+                            await pagina.keyboard.press("Enter")
+                        finally:
+                            self.interacao = None
                 elif acao == "ver":
                     # O provedor pode alternar o tipo do campo que recebeu a senha.
                     # Recuse se a região do desafio o contém ou se sobrepõe a ele.
@@ -380,7 +431,10 @@ class Sessao:
                         return {"erro": "Conteúdo protegido."}
                     foto = await quadro.screenshot(type="jpeg", quality=60,
                         mask=[pagina.locator(self.perfil["senha"]), pagina.locator('input[type="password"]')])
-                    return {"estado": "desafio", "imagem": base64.b64encode(foto).decode("ascii")}
+                    if geracao is not self.geracao_pagina:
+                        return {"erro": "A Tela mudou. Abra a imagem atual."}
+                    self.captura = (geracao, secrets.token_hex(16))
+                    return {"estado": "desafio", "captura": self.captura[1], "imagem": base64.b64encode(foto).decode("ascii")}
             else:
                 if acao == "ler":
                     conteudo = await pagina.locator("body").inner_text()

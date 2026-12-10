@@ -31,6 +31,14 @@ function perfilLocal(id) {
   for (const k of ['entrada', 'inicio', 'usuario', 'senha', 'enviar', 'desafio', 'recusado', 'autenticado']) {
     exigir(typeof p[k] === 'string' && p[k].length > 0, 'O perfil do sistema está incompleto. Confira o guia de Recursos da empresa.', 409);
   }
+  if (p.confirmarDesafio) {
+    let valido = false;
+    try {
+      const url = new URL(p.confirmarDesafio);
+      valido = url.protocol === 'https:' && url.origin === new URL(p.entrada).origin && !url.username && !url.password && !url.hash;
+    } catch { valido = false; }
+    exigir(valido, 'Configure o endereço HTTPS da confirmação manual na mesma origem do login.', 409);
+  }
   return p;
 }
 
@@ -67,7 +75,12 @@ async function iniciarProcesso(slug, perfil, conferirCredencial) {
       '--userns=auto:size=65536', '--http-proxy=false', '--cap-drop=all', '--cap-add=SYS_CHROOT',
       '--security-opt=no-new-privileges', '--user', '1001:1001', '--env', 'HOME=/tmp', '--memory=768m',
       '--pids-limit=256', '--cpus=1', imagem], opcoes));
-  } catch (e) { rede.fechar(); throw e; }
+  } catch (e) {
+    rede.fechar();
+    exigir(!String(e.stderr || '').includes('not enough unused IDs in user namespace'),
+      'O Podman esgotou os IDs de isolamento. Peça ao administrador da VPS para conferir a reserva containers em /etc/subuid e /etc/subgid.', 503);
+    throw e;
+  }
   const id = stdout.trim();
   exigir(/^[a-f0-9]{64}$/.test(id), 'O Podman não confirmou o navegador criado.', 503);
   let credencial;
@@ -260,13 +273,14 @@ function criarLoginsEmpresa({ recursos, perfilDe = perfilLocal, iniciar = inicia
         clearTimeout(timer); clearTimeout(limite);
         s.pedidos.delete(numero); resolve(msg);
       });
-      s.processo.stdin.write(JSON.stringify({ numero, humano, acao, x: p.x, y: p.y, texto: p.texto, nome: p.nome }) + '\n');
+      s.processo.stdin.write(JSON.stringify({ numero, humano, acao, captura: humano && typeof p.captura === 'string' && /^[a-f0-9]{32}$/.test(p.captura) ? p.captura : undefined, x: p.x, y: p.y, texto: p.texto, nome: p.nome }) + '\n');
     });
     exigir(sessoes.get(s.chave) === s && conferir(s), 'A sessão foi encerrada. Consulte o acesso novamente.', 409);
     exigir(!resultado.incerto, 'O navegador ainda não confirmou a ação. Aguarde e confira a página antes de repetir.', 409);
     exigir(!resultado.erro, 'O controle solicitado não está disponível. Releia a página e tente novamente.', 409);
     const r = { estado: s.estado };
     if (!humano && s.estado === 'ativa' && typeof resultado.conteudo === 'string' && resultado.conteudo.length <= 24000) r.conteudo = resultado.conteudo;
+    if (humano && s.estado === 'desafio' && /^[a-f0-9]{32}$/.test(resultado.captura || '')) r.captura = resultado.captura;
     if (humano && s.estado === 'desafio' && typeof resultado.imagem === 'string' && resultado.imagem.length <= 960000) r.imagem = resultado.imagem;
     return r;
   }

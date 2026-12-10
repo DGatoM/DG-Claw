@@ -86,8 +86,8 @@ def agentes(backup):
     return slugs
 
 
-def conferir(backup):
-    linhas = (backup / "MANIFESTO.txt").read_text().splitlines()
+def conferir(backup, manifesto=None):
+    linhas = (manifesto or backup / "MANIFESTO.txt").read_text().splitlines()
     if linhas.count("[sha256]") != 1:
         raise ValueError("seção de hashes")
     metadados = linhas[:linhas.index("[sha256]")]
@@ -95,6 +95,14 @@ def conferir(backup):
     if "integridade_pacotes=1" in metadados or pacotes:
         if sorted(pacotes) != sorted(hashes_dos_pacotes(backup)):
             raise ValueError("integridade dos pacotes")
+    app = [l for l in metadados if l.startswith("app_tar_gz_sha256=")]
+    if app:
+        with (backup / "app.tar.gz").open("rb") as arq:
+            h = hashlib.sha256()
+            while bloco := arq.read(1024 * 1024):
+                h.update(bloco)
+        if app != ["app_tar_gz_sha256=" + h.hexdigest()]:
+            raise ValueError("integridade do programa")
     if [l for l in metadados if l.startswith("agentes=")] != ["agentes=" + ",".join(agentes(backup))]:
         raise ValueError("registro diferente do manifesto")
     anotados = {}

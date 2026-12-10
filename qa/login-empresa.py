@@ -186,6 +186,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 if url.endswith("/fim"):
                     return 200, {'content-type':'text/html'}, b'<main>Expirada</main>'
                 if url.endswith("/validar") and metodo == "POST":
+                    return 303, {"location": "/concluido?retorno=1"}, b""
+                if url.endswith("/concluido?retorno=1"):
                     return 200, {"content-type":"text/html"}, b"<script>localStorage.ok='1';location='/app'</script>"
                 if url.endswith("/confirmar"):
                     return 200, {"content-type":"text/html"}, b'<form action="/validar" method="post"><button id="desafio">Verificar</button></form>'
@@ -232,8 +234,17 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 await s.pagina.locator("#senha").evaluate("(el) => { el.type = 'text'; }")
                 self.assertNotIn("imagem", await s.agir({"acao": "ver", "humano": True}))
                 await s.pagina.goto("https://sistema.invalid/confirmar")
-                self.assertIn("imagem", await s.agir({"acao": "ver", "humano": True}))
-                await s.agir({"acao": "clicar", "humano": True, "x": 2, "y": 2})
+                imagem = await s.agir({"acao": "ver", "humano": True})
+                self.assertIn("imagem", imagem)
+                clique = {"acao": "clicar", "humano": True, "x": 2, "y": 2, "captura": imagem["captura"]}
+                await s.pagina.reload()
+                self.assertIn("erro", await s.agir(clique))
+                clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
+                await s.pagina.locator("#desafio").evaluate("(botao) => botao.disabled = true")
+                self.assertIn("erro", await s.agir(clique))
+                self.assertIsNone(s.permissao_desafio)
+                await s.pagina.locator("#desafio").evaluate("(botao) => botao.disabled = false")
+                await s.agir(clique)
                 await esperar("ativa")
                 await s.pagina.evaluate("document.body.insertAdjacentHTML('beforeend','<p id=recusado>Ação recusada</p>')")
                 self.assertEqual((await s.agir({"acao": "ler"}))["estado"], "ativa")

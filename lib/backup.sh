@@ -195,8 +195,11 @@ atualizar_backup() {
             falha "nao consegui conferir os pacotes do backup." "confira se os arquivos podem ser lidos."
         printf '\n[sha256]\n'
         atualizar_hashes_do_manifesto "$dest"
-    } >"$dest/MANIFESTO.txt"
-    chmod 600 "$dest/MANIFESTO.txt"
+    } >"$dest/.manifesto-em-preparo"
+    chmod 600 "$dest/.manifesto-em-preparo"
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$dest" "$dest/.manifesto-em-preparo" ||
+        falha "o manifesto nao permite conferir o backup." "confira os arquivos de configuracao e os pacotes antes de tentar novamente."
+    mv -- "$dest/.manifesto-em-preparo" "$dest/MANIFESTO.txt"
     ok "backup conferido em $dest ($(du -sh "$dest" | cut -f1))"
     info "ele guarda as chaves e o hash da senha: so o root le (pasta 700). Para voltar: sudo dgclaw restaurar $dest (mesma versao) ou sudo dgclaw atualizar --voltar $dest (volta tambem o codigo)"
     backup_aplicar_retencao "$DG_BACKUPS"
