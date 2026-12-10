@@ -56,6 +56,8 @@ class Sessao:
         self.cdp = None
         self.documento_do_login = None
         self.tentativa = None
+        self.post_enviado = None
+        self.post_em_andamento = None
         self.resposta_do_envio = False
         self.redirecionamento_do_envio = None
         self.autorizar = autorizar
@@ -84,7 +86,8 @@ class Sessao:
     async def filtrar(self, rota):
         pedido = rota.request
         tentativa = self.tentativa
-        envio = self.autenticando and self.envio_inconclusivo and pedido.method == "POST"
+        post_do_login = self.autenticando and pedido.method == "POST"
+        envio = post_do_login and self.envio_inconclusivo
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
         if self.envio_inconclusivo and pedido.method in ("GET", "HEAD") and urlsplit(pedido.url).query:
@@ -102,26 +105,36 @@ class Sessao:
                     return await rota.abort()
             except BrowserError:
                 return await rota.abort()
-        if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
-            endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
-            if (pedido.method != "POST" or not self.pagina or pedido.frame != self.pagina.main_frame
-                    or origem(pedido.url) != self.origem
-                    or urlsplit(pedido.url)._replace(fragment="") != urlsplit(endpoint)._replace(fragment="")):
+        try:
+            if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
+                endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
+                if (pedido.method != "POST" or not self.pagina or pedido.frame != self.pagina.main_frame
+                        or origem(pedido.url) != self.origem
+                        or urlsplit(pedido.url)._replace(fragment="") != urlsplit(endpoint)._replace(fragment="")):
+                    return await rota.abort()
+            destino = origem(pedido.url)
+            principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
+            if (destino != self.origem and pedido.resource_type in ("script", "worker", "sharedworker")
+                    and origem(pedido.frame.url) != destino):
                 return await rota.abort()
-        destino = origem(pedido.url)
-        principal = pedido.is_navigation_request() and pedido.frame.parent_frame is None
-        if (destino != self.origem and pedido.resource_type in ("script", "worker", "sharedworker")
-                and origem(pedido.frame.url) != destino):
-            return await rota.abort()
-        if (destino not in self.redes or (principal and destino != self.origem)
-                or (destino != self.origem and pedido.method not in ("GET", "HEAD"))):
+            if (destino not in self.redes or (principal and destino != self.origem)
+                    or (destino != self.origem and pedido.method not in ("GET", "HEAD"))):
+                return await rota.abort()
+        except BrowserError:
             return await rota.abort()
         # A API de routing do Chromium não chama o handler para todos os saltos.
         # Fazemos UMA requisição sem seguir redirects e nunca entregamos um 30x
         # ao navegador. Toda navegação seguinte reentra na política de origens.
         try:
+            cabecalhos = await pedido.all_headers()
+            if tentativa is not self.tentativa or (post_do_login and envio != self.envio_inconclusivo):
+                return await rota.abort()
+            if envio:
+                if self.post_enviado is not None:
+                    return await rota.abort()
+                self.post_enviado = self.post_em_andamento = pedido
             status, headers, dados = await asyncio.to_thread(
-                self.requisitar, pedido.url, pedido.method, await pedido.all_headers(), pedido.post_data_buffer)
+                self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
             if tentativa is not self.tentativa:
                 return await rota.abort()
             if envio:
@@ -144,7 +157,14 @@ class Sessao:
         except (BrowserError, OSError, http.client.HTTPException, ValueError):
             await rota.abort()
 
+        finally:
+            if self.post_em_andamento is pedido:
+                self.post_em_andamento = None
+
     async def login(self):
+        if self.post_em_andamento is not None:
+            return
+        self.post_enviado = None
         self.tentativa = object()
         self.resposta_do_envio = False
         self.redirecionamento_do_envio = None

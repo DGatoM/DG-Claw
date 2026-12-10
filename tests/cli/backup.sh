@@ -175,14 +175,20 @@ cp -a "$ultimo" "$TMP/perfil-divergente"
 sed -i -E '/  etc\/dgclaw\/logins\.d\/arquivado\.json$/s/^[[:xdigit:]]{64}/0000000000000000000000000000000000000000000000000000000000000000/' "$TMP/perfil-divergente/MANIFESTO.txt"
 dgclaw restaurar "$TMP/perfil-divergente" >"$TMP/perfil-hash-invalido.log" 2>&1
 nega "recusa hash divergente do perfil antes de ativar o serviço" test "$?" = 0
-afirma "a conferência explica a divergência de integridade" grep -q 'integridade do estado restaurado diverge' "$TMP/perfil-hash-invalido.log"
+afirma "a conferência explica a divergência de integridade" grep -q 'arquivos do backup divergem do manifesto' "$TMP/perfil-hash-invalido.log"
 afirma "o perfil anterior voltou após divergência de hash" test -e "$ETC/logins.d/atual.json"
 nega "o perfil divergente não ficou disponível" test -e "$ETC/logins.d/arquivado.json"
 cp -a "$ultimo" "$TMP/manifesto-truncado"
 sed -i '/^\[sha256\]$/,$d' "$TMP/manifesto-truncado/MANIFESTO.txt"
 dgclaw restaurar "$TMP/manifesto-truncado" >"$TMP/recusa-manifesto.log" 2>&1
 nega "recusa manifesto truncado antes dos hashes" test "$?" = 0
-afirma "informa que o manifesto não permite validar o estado" grep -q 'integridade do estado restaurado diverge' "$TMP/recusa-manifesto.log"
+afirma "informa que o manifesto não permite validar o estado" grep -q 'arquivos do backup divergem do manifesto' "$TMP/recusa-manifesto.log"
+cp -a "$ultimo" "$TMP/sem-hash-do-admin"
+sed -i '\|  opt/dgclaw/admin/CLAUDE.md$|d' "$TMP/sem-hash-do-admin/MANIFESTO.txt"
+nega "a conferência exige também os hashes do Admin arquivado" python3 -I "$REPO/scripts/empresa-config-backup.py" conferir "$TMP/sem-hash-do-admin"
+cp -a "$ultimo" "$TMP/registro-divergente"
+sed -i 's/^agentes=.*/agentes=outro/' "$TMP/registro-divergente/MANIFESTO.txt"
+nega "a conferência compara a lista de agentes com o registro arquivado" python3 -I "$REPO/scripts/empresa-config-backup.py" conferir "$TMP/registro-divergente"
 # Injeta uma única falha depois da extração. A segunda chamada é a recuperação real.
 mkdir "$TMP/interromper"
 export QA_NODE_REAL

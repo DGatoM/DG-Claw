@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import sys
 import tarfile
@@ -19,40 +20,84 @@ def membros(tar):
         yield nome, membro
 
 
+def selecionar(pacote, nome):
+    if pacote == "config":
+        return nome.is_relative_to(PREFIXO) and nome.name != ".agentes.lock"
+    if pacote == "admin":
+        return str(nome) in ("opt/dgclaw/admin/CLAUDE.md", "opt/dgclaw/admin/AGENTS.md")
+    if str(nome) == "var/lib/dgclaw/web/sessoes.json":
+        return True
+    return re.fullmatch(r"var/lib/dgclaw/agentes/[^/]+/(?:cofre/cofre\.env|"
+                        r"home/(?:[^/]+\.md|memory/[^/]+\.md|\.plataforma/identidade\.md|\.dgclaw/self-crons\.json))",
+                        str(nome)) is not None
+
+
 def hashes(backup):
     resultado = {}
-    with tarfile.open(backup / "config.tar.gz", "r:gz") as tar:
-        for nome, membro in membros(tar):
-            if nome.name == ".agentes.lock" or not (membro.isfile() or membro.islnk()):
-                continue
-            with tar.extractfile(membro) as fonte:
-                h = hashlib.sha256()
-                while bloco := fonte.read(1024 * 1024):
-                    h.update(bloco)
-            resultado[str(nome)] = h.hexdigest()
+    for pacote in ("config", "admin", "dados"):
+        caminho = backup / (pacote + ".tar.gz")
+        if pacote != "config" and not caminho.exists():
+            continue
+        with tarfile.open(caminho, "r:gz") as tar:
+            entradas = membros(tar) if pacote == "config" else ((PurePosixPath(m.name), m) for m in tar)
+            for nome, membro in entradas:
+                if not selecionar(pacote, nome) or not (membro.isfile() or membro.islnk()):
+                    continue
+                if str(nome) in resultado or "\n" in str(nome):
+                    raise ValueError("entrada de manifesto ambígua")
+                with tar.extractfile(membro) as fonte:
+                    h = hashlib.sha256()
+                    while bloco := fonte.read(1024 * 1024):
+                        h.update(bloco)
+                resultado[str(nome)] = h.hexdigest()
     return resultado
+
+
+def agentes(backup):
+    with tarfile.open(backup / "config.tar.gz", "r:gz") as tar:
+        try:
+            arq = tar.getmember(str(PREFIXO / "agentes.json"))
+        except KeyError:
+            return []
+        if not arq.isfile() or arq.size > 16 * 1024 * 1024:
+            raise ValueError("registro inválido")
+        with tar.extractfile(arq) as f:
+            registro = json.load(f)
+    slugs = [a["slug"] for a in registro["agentes"] if a.get("tipo") == "agente"]
+    if len(slugs) != len(set(slugs)) or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*", n) for n in slugs):
+        raise ValueError("registro ambíguo")
+    return slugs
 
 
 def conferir(backup):
     linhas = (backup / "MANIFESTO.txt").read_text().splitlines()
     if linhas.count("[sha256]") != 1:
         raise ValueError("seção de hashes")
+    metadados = linhas[:linhas.index("[sha256]")]
+    if [l for l in metadados if l.startswith("agentes=")] != ["agentes=" + ",".join(agentes(backup))]:
+        raise ValueError("registro diferente do manifesto")
     anotados = {}
-    for linha in linhas[linhas.index("[sha256]") + 1:]:
+    for linha in linhas[len(metadados) + 1:]:
         if not linha.strip():
             continue
         digest, caminho = linha.split("  ", 1)
-        if caminho.startswith(str(PREFIXO) + "/"):
-            if caminho in anotados:
-                raise ValueError("hash repetido")
-            anotados[caminho] = digest
-    if not {str(PREFIXO / nome) for nome in ("agentes.json", "dgclaw.env", "web.env")} <= anotados.keys():
-        raise ValueError("configuração obrigatória sem hash")
-    if anotados != hashes(backup):
+        if caminho in anotados or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("hash inválido")
+        anotados[caminho] = digest
+    obrigatorios = {str(PREFIXO / nome) for nome in ("agentes.json", "dgclaw.env", "web.env")}
+    arquivados = hashes(backup)
+    if not obrigatorios <= arquivados.keys() or any(anotados.get(n) != h for n, h in arquivados.items()):
         raise ValueError("manifesto divergente")
+    extras = anotados.keys() - arquivados.keys()
+    # Backups antigos --sem-casas registravam também arquivos da casa que não estavam no tar.
+    if any("casas_dos_agentes_no_backup=nao" not in metadados or not re.fullmatch(
+            r"var/lib/dgclaw/agentes/[^/]+/home/.+", nome) for nome in extras):
+        raise ValueError("hash sem arquivo")
+
 
 
 def inventariar(backup, etc, lista):
+    etc = etc.resolve(strict=True)
     faltantes = set()
     with tarfile.open(backup / "config.tar.gz", "r:gz") as tar:
         for nome, _ in membros(tar):
@@ -69,6 +114,7 @@ def inventariar(backup, etc, lista):
 
 
 def recolher(etc, lista, destino):
+    etc = etc.resolve(strict=True)
     destino.mkdir(mode=0o700)
     for indice, nome in enumerate(json.loads(lista.read_text())):
         alvo = etc / nome
@@ -85,6 +131,8 @@ if __name__ == "__main__":
         if acao == "hashes":
             for nome, valor in sorted(hashes(args[0]).items()):
                 print(valor + "  " + nome)
+        elif acao == "agentes":
+            print(",".join(agentes(args[0])))
         elif acao == "conferir":
             conferir(*args)
         elif acao == "inventariar":
