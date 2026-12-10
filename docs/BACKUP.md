@@ -138,10 +138,14 @@ Claw (a enterprise, por exemplo) carrega o arquivo e **redefine** as que precisa
 
 Tanto `dgclaw restaurar` quanto `dgclaw atualizar --voltar` conferem o manifesto antes de alterar a instalação. Backups novos incluem o SHA-256 de cada pacote. Se um backup antigo registrou a memória enquanto o agente a escrevia, os hashes individuais podem divergir do arquivo compactado. Nesse caso, preserve a cópia original e use um backup conferido para a restauração.
 
+Se o Web usa uma pasta de dados externa, mantenha o mesmo `DGCLAW_WEB_DATA` no serviço e no `web.env`. A cópia confere se poderá localizar os dados ao restaurar. Se a montagem principal estiver ausente e houver recursos empresariais, o comando pede que ela seja recuperada antes de concluir o backup.
+
 ### Recuperar uma restauração interrompida
 
 Antes de extrair, a CLI mostra o comando para recuperar o estado anterior. Rode `sudo dgclaw restaurar /var/backups/dgclaw/<pasta-antes-de-restaurar>` se houver interrupção, inclusive após reiniciar a VPS. Use a pasta original criada nessa VPS. A CLI guarda em quarentena os arquivos introduzidos pela tentativa e restaura o conteúdo anterior. Arquivos alheios criados depois são preservados. A CLI registra quais agentes e se o painel estavam ativos antes da primeira parada. Se a interrupção ocorrer durante a preparação, o mesmo comando religa os serviços. Depois da extração, os serviços voltam após a conferência. Para uma origem compartilhada, reserve espaço para uma cópia privada dos pacotes.
 
 O registro local associa os caminhos originais aos índices dos arquivos em quarentena. A quarentena fica na pasta do backup anterior ou, para outro volume, na raiz protegida desse volume, em `.dgclaw-recuperacao-<id>`. O nome `recolhido-N` corresponde ao campo `slot` de cada caminho em `itens`. Uma referência privada ao arquivo distingue o objeto publicado pela restauração de outro criado depois com o mesmo nome. Ao concluir, o registro fica em `restauracao-concluida.json` na pasta do backup anterior.
+
+Na restauração empresarial, a CLI confere as concessões com os agentes parados. Para uma retomada, ela registra a identidade da casa e do container que recebiam cada concessão. Se uma casa ou um container tiver sido substituído, os serviços ficam parados até que o administrador confira o destino. O cadastro pode estar incompleto depois da interrupção. O diário e a cópia anterior permitem conferir a identidade sem depender desse cadastro parcial. Em volumes distintos, as reservas de arquivos permanecem nas pastas privadas indicadas em `originais-locais`.
 
 Os pacotes nativos ficam em diretório privado do root. Durante a restauração, mantenha esses pacotes sem alterações por outros processos administrativos. Uma restauração já concluída segue a regra normal de sobreposição: restaurar o backup anterior recupera seu conteúdo e preserva arquivos adicionais. A quarentena automática de adições se aplica à retomada de uma tentativa interrompida.

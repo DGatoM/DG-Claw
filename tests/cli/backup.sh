@@ -168,6 +168,34 @@ for f in backup_caminhos_extras backup_aplicar_retencao depois_de_restaurar depo
     afirma "$f existe no lib/backup.sh com o padrao que nao faz nada" grep -q "^$f() { return 0; }" "$REPO/lib/backup.sh"
 done
 
+echo "restaurar o estado de antes após interrupção"
+mkdir -p "$TMP/falhar-uma-extracao" "$ADMIN/roteiros" "$LIB/agentes/ana/home/pasta"
+printf 'somente no arquivo de backup\n' >"$ADMIN/roteiros/arquivado"
+cp "$ADMIN/roteiros/arquivado" "$LIB/agentes/ana/home/pasta/arquivado"
+dgclaw backup >"$TMP/backup-para-interromper.log" 2>&1
+alvo=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d | sort | tail -1)
+mv "$ADMIN/roteiros/arquivado" "$TMP/admin-guardado"
+mv "$LIB/agentes/ana/home/pasta/arquivado" "$TMP/casa-guardada"
+cat >"$TMP/falhar-uma-extracao/tar" <<'FIM_TAR'
+#!/usr/bin/env bash
+/usr/bin/tar "$@" || exit $?
+if [[ "$1" = -xzf && "$2" = "$ARQUIVO_INTERROMPIDO/dados.tar.gz" ]]; then exit 1; fi
+FIM_TAR
+chmod 700 "$TMP/falhar-uma-extracao/tar"
+ARQUIVO_INTERROMPIDO="$alvo" PATH="$TMP/falhar-uma-extracao:$PATH" dgclaw restaurar "$alvo" >"$TMP/interrompida.log" 2>&1
+nega "a falha da extração interrompe a CLI" test "$?" = 0
+anterior=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/interrompida.log" | tail -1)
+printf 'documento independente\n' >"$ADMIN/roteiros/criado-depois"
+igual "o diário comum exige retomada explícita" iniciar "$(python3 -I "$REPO/scripts/restauracao-pendente.py" estado "$RAIZ" "$anterior" "$anterior")"
+printf '{\n' >"$ETC/agentes.json"
+printf 'DGCLAW_VERSAO=interrompida\n' >"$ETC/dgclaw.env"
+dgclaw restaurar "$anterior" >"$TMP/recuperada.log" 2>&1
+igual "a CLI recupera o estado anterior" "0" "$?"
+nega "arquivo da tentativa recolhido no Admin" test -e "$ADMIN/roteiros/arquivado"
+nega "arquivo da tentativa recolhido na casa" test -e "$LIB/agentes/ana/home/pasta/arquivado"
+afirma "o documento independente permanece ativo" test -f "$ADMIN/roteiros/criado-depois"
+igual "os dois conteúdos recolhidos foram preservados" "2" "$(find "$anterior" -path '*/.dgclaw-recuperacao-*/*' -type f | wc -l)"
+
 echo "cofre empresarial em diretório de dados personalizado"
 casa="$LIB/agentes/prova"
 mkdir -p "$RAIZ/srv/empresa-web/empresa" "$casa/runner" "$casa/home" "$casa/cofre"
@@ -180,6 +208,25 @@ mkdir -p "$ETC/logins.d"
 printf 'apenas no backup\n' >"$ETC/configuracao-arquivada.conf"
 printf '{}\n' >"$ETC/logins.d/arquivado.json"
 printf 'presente apenas no backup\n' >"$ADMIN/relatorio-do-backup"
+mv "$LIB" "$TMP/dados-desmontados"
+dgclaw backup --sem-casas >"$TMP/empresa-sem-dados.log" 2>&1
+nega "recusa backup com catálogo externo quando a montagem dos agentes sumiu" test "$?" = 0
+afirma "explica como recuperar a montagem de dados" grep -q 'confira a montagem' "$TMP/empresa-sem-dados.log"
+mv "$TMP/dados-desmontados" "$LIB"
+# O serviço pode usar outro diretório por uma variável fora do web.env.
+mkdir "$TMP/web-com-outra-pasta"
+cat >"$TMP/web-com-outra-pasta/node" <<'STUB_PASTA'
+#!/usr/bin/env bash
+if [[ "$1" == */empresa-pasta-dados.js && "$2" != "-" ]]; then
+    printf '%s' /srv/override-no-servico
+else
+    exec "$QA_NODE_REAL" "$@"
+fi
+STUB_PASTA
+chmod 700 "$TMP/web-com-outra-pasta/node"
+QA_NODE_REAL="$(command -v node)" PATH="$TMP/web-com-outra-pasta:$PATH" dgclaw backup >"$TMP/web-divergente.log" 2>&1
+nega "recusa publicar um backup que a configuração arquivada não pode restaurar" test "$?" = 0
+afirma "explica onde alinhar a pasta do serviço" grep -q 'web.env arquivado' "$TMP/web-divergente.log"
 dgclaw backup --sem-casas >"$TMP/empresa-backup.txt" 2>&1
 igual "guarda o catálogo de fora da pasta padrão" 0 "$?"
 mv "$ADMIN/relatorio-do-backup" "$TMP/relatorio-guardado"
@@ -256,6 +303,7 @@ afirma "devolve o catálogo anterior por inteiro" cmp -s "$TMP/catalogo-posterio
 nega "a dupla falha mantém a conta dedicada desligada" test -e "$casa/config/youtube-conta-dedicada"
 nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
 antes_dupla=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/empresa-dupla-falha.txt" | tail -1)
+igual "a dupla falha preserva o diário empresarial" iniciar-empresa "$(python3 -I "$REPO/scripts/restauracao-pendente.py" estado "$RAIZ" "$antes_dupla" "$antes_dupla")"
 printf '{\n' >"$ETC/agentes.json"
 dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
 igual "retoma pelo registro empresarial após dupla falha e cadastro incompleto" 0 "$?"
@@ -293,6 +341,16 @@ dgclaw backup --sem-casas >"$TMP/empresa-sem-casa.txt" 2>&1
 ultimo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
 dgclaw backup >"$TMP/empresa-com-casa.txt" 2>&1
 com_casas="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T@ %p\n' | sort -nr | sed -n '1s/^[^ ]* //p')"
+prova_destino=(python3 -I "$REPO/scripts/empresa-conferir-casas.py")
+parametros=("$ultimo" "$LIB/agentes" srv/empresa-web "$TMP/destinos.json")
+afirma "identidade física da casa fica no diário" "${prova_destino[@]}" registrar-destinos "${parametros[@]}"
+mv "$casa/home" "$TMP/home-anterior"
+mkdir "$casa/home"
+chown --reference="$TMP/home-anterior" "$casa/home"
+nega "outra casa do mesmo dono exige reconciliação antes da retomada" "${prova_destino[@]}" conferir-destinos "${parametros[@]}"
+rmdir "$casa/home"
+mv "$TMP/home-anterior" "$casa/home"
+afirma "repor a casa original permite retomar" "${prova_destino[@]}" conferir-destinos "${parametros[@]}"
 jq '.agentes[0].instancia="outra"' "$ETC/agentes.json" > "$TMP/prova-nova.json"
 cp "$TMP/prova-nova.json" "$ETC/agentes.json"
 dgclaw restaurar "$ultimo" >"$TMP/empresa-instancia.txt" 2>&1
@@ -331,35 +389,5 @@ sem_catalogo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T
 dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
 
-echo "restaurar o estado de antes após interrupção"
-mkdir -p "$TMP/falhar-uma-extracao" "$ADMIN/roteiros" "$LIB/agentes/ana/home/pasta"
-printf 'somente no arquivo de backup\n' >"$ADMIN/roteiros/arquivado"
-cp "$ADMIN/roteiros/arquivado" "$LIB/agentes/ana/home/pasta/arquivado"
-dgclaw backup >"$TMP/backup-para-interromper.log" 2>&1
-alvo=$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -name '*-manual*' -type d | sort | tail -1)
-mv "$ADMIN/roteiros/arquivado" "$TMP/admin-guardado"
-mv "$LIB/agentes/ana/home/pasta/arquivado" "$TMP/casa-guardada"
-cat >"$TMP/falhar-uma-extracao/tar" <<'FIM_TAR'
-#!/usr/bin/env bash
-/usr/bin/tar "$@" || exit $?
-if [[ "$1" = -xzf && "$2" = "$ARQUIVO_INTERROMPIDO/dados.tar.gz" ]]; then exit 1; fi
-FIM_TAR
-chmod 700 "$TMP/falhar-uma-extracao/tar"
-ARQUIVO_INTERROMPIDO="$alvo" PATH="$TMP/falhar-uma-extracao:$PATH" dgclaw restaurar "$alvo" >"$TMP/interrompida.log" 2>&1
-nega "a falha da extração interrompe a CLI" test "$?" = 0
-anterior=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/interrompida.log" | tail -1)
-printf 'documento independente\n' >"$ADMIN/roteiros/criado-depois"
-# A restauração empresarial já reverteu a extração na trap antes de devolver o erro.
-# Na restauração comum, o comando abaixo é que faz a reversão.
-if [ ! -f "$anterior/restauracao-concluida.json" ]; then
-    printf '{\n' >"$ETC/agentes.json"
-    printf 'DGCLAW_VERSAO=interrompida\n' >"$ETC/dgclaw.env"
-fi
-dgclaw restaurar "$anterior" >"$TMP/recuperada.log" 2>&1
-igual "a CLI recupera o estado anterior" "0" "$?"
-nega "arquivo da tentativa recolhido no Admin" test -e "$ADMIN/roteiros/arquivado"
-nega "arquivo da tentativa recolhido na casa" test -e "$LIB/agentes/ana/home/pasta/arquivado"
-afirma "o documento independente permanece ativo" test -f "$ADMIN/roteiros/criado-depois"
-igual "os dois conteúdos recolhidos foram preservados" "2" "$(find "$anterior" -path '*/.dgclaw-recuperacao-*/*' -type f | wc -l)"
 
 fim

@@ -1,7 +1,6 @@
 """Confere o conteúdo arquivado da configuração e guarda adições de uma tentativa rejeitada."""
 import hashlib
 import json
-import os
 import re
 from pathlib import Path, PurePosixPath
 import sys
@@ -127,34 +126,6 @@ def conferir(backup, manifesto=None):
 
 
 
-def inventariar(backup, etc, lista):
-    etc = etc.resolve(strict=True)
-    faltantes = set()
-    with tarfile.open(backup / "config.tar.gz", "r:gz") as tar:
-        for nome, _ in membros(tar):
-            prefixo = Path()
-            for componente in nome.relative_to(PREFIXO).parts:
-                prefixo /= componente
-                alvo = etc / prefixo
-                if not os.path.lexists(alvo):
-                    faltantes.add(str(prefixo))
-                    break
-                if alvo.is_symlink() and prefixo != nome.relative_to(PREFIXO):
-                    raise ValueError("configuração passa por link")
-    lista.write_text(json.dumps(sorted(faltantes)))
-
-
-def recolher(etc, lista, destino):
-    etc = etc.resolve(strict=True)
-    destino.mkdir(mode=0o700)
-    for indice, nome in enumerate(json.loads(lista.read_text())):
-        alvo = etc / nome
-        if alvo.parent.resolve() != alvo.parent or not alvo.is_relative_to(etc):
-            raise ValueError("diretório de configuração mudou")
-        if os.path.lexists(alvo):
-            alvo.rename(destino / str(indice))
-
-
 if __name__ == "__main__":
     try:
         acao, *argumentos = sys.argv[1:]
@@ -168,10 +139,6 @@ if __name__ == "__main__":
             print(",".join(agentes(args[0])))
         elif acao == "conferir":
             conferir(*args)
-        elif acao == "inventariar":
-            inventariar(*args)
-        elif acao == "recolher":
-            recolher(*args)
         else:
             sys.exit(1)
     except (OSError, TypeError, ValueError, tarfile.TarError, KeyError):

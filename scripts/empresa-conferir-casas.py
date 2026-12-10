@@ -1,5 +1,8 @@
 """Confere concessões do backup contra as casas preservadas por --sem-casas."""
 import json
+import os
+import re
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -102,8 +105,61 @@ def conferir(backup, etc, casas, dados, somente_arquivo=False, inclui_casas=Fals
             raise ValueError("casa diferente")
 
 
+def destinos_recuperacao(backup, casas, dados, diario, registrar):
+    # Leia os beneficiários da cópia anterior, pois o cadastro ativo pode estar parcial.
+    with tarfile.open(backup / "dados.tar.gz", "r:gz") as arquivo:
+        estados = catalogos(arquivo, dados)
+    slugs = {slug for estado in estados for slug, regra in estado["agentes"].items()
+             if any(regra.get(k) for k in ("chaves", "skills", "papeis", "logins"))}
+    observados = {}
+    for slug in sorted(slugs):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+            raise ValueError("nome de agente inválido")
+        casa = casas / slug / "home"
+        identidade = None
+        if casa.resolve() != casa:
+            raise ValueError("casa redirecionada")
+        try:
+            st = casa.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISDIR(st.st_mode):
+                raise ValueError("casa inválida")
+            identidade = [st.st_dev, st.st_ino, st.st_uid, st.st_gid]
+        container = "dgclaw-" + slug
+        existe = subprocess.run(["podman", "container", "exists", container],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode
+        ident_container = None
+        if existe == 0:
+            ident_container = subprocess.check_output(["podman", "inspect", "-f", "{{.Id}}", container],
+                                                      stderr=subprocess.DEVNULL, timeout=15, text=True).strip()
+            if not re.fullmatch(r"[0-9a-f]{64}", ident_container):
+                raise ValueError("identidade de container inválida")
+        elif existe != 1:
+            raise ValueError("container indisponível")
+        observados[slug] = [identidade, ident_container]
+    if registrar:
+        with diario.open("x") as saida:
+            json.dump(observados, saida)
+            saida.flush()
+            os.fsync(saida.fileno())
+        fd = os.open(diario.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    elif diario.exists() or observados:
+        if json.loads(diario.read_bytes()) != observados:
+            raise ValueError("destino de concessão mudou")
+
+
 if __name__ == "__main__":
     try:
+        if sys.argv[1] in ("registrar-destinos", "conferir-destinos"):
+            acao, backup, casas, dados, diario = sys.argv[1:]
+            destinos_recuperacao(Path(backup), Path(casas), dados, Path(diario), acao == "registrar-destinos")
+            sys.exit(0)
         conferir(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], "--arquivo" in sys.argv[5:], "--com-casas" in sys.argv[5:])
     except (OSError, subprocess.SubprocessError, tarfile.TarError, ValueError, KeyError, TypeError):
         sys.exit(1)
