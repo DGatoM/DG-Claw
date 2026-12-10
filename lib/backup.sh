@@ -191,7 +191,7 @@ atualizar_backup() {
         if [ -f "$dest/app.tar.gz" ]; then printf 'app_tar_gz_sha256=%s\n' "$(_sha "$dest/app.tar.gz")"; fi
         printf 'casas_dos_agentes_no_backup=%s\n' "$([ "$sem_homes" = 1 ] && printf nao || printf sim)"
         printf '\n[sha256]\n'
-        atualizar_hashes_do_manifesto
+        atualizar_hashes_do_manifesto "$dest"
     } >"$dest/MANIFESTO.txt"
     chmod 600 "$dest/MANIFESTO.txt"
     ok "backup conferido em $dest ($(du -sh "$dest" | cut -f1))"
@@ -203,8 +203,9 @@ atualizar_backup() {
 # final compara. Arquivos de configuracao, do Admin, cofres e os .md de identidade e memoria.
 atualizar_hashes_do_manifesto() {
     local f casa
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" hashes "$1" ||
+        falha "nao foi possivel calcular os hashes da configuracao arquivada." "confira o pacote config.tar.gz antes de usar este backup."
     {
-        if [ -d "$DG_ETC" ]; then find "$DG_ETC" -type f ! -name '.agentes.lock'; fi
         for f in "$DG_ADMIN/CLAUDE.md" "$DG_ADMIN/AGENTS.md" "$DG_LIB/web/sessoes.json"; do
             if [ -f "$f" ]; then printf '%s\n' "$f"; fi
         done
@@ -383,6 +384,7 @@ _restaurar_empresa() (
         trap - EXIT
         [ "$codigo" -ne 0 ] || return 0
         if [ "$extraindo" = 1 ]; then
+            python3 -I "$APP_DIR/scripts/empresa-config-backup.py" recolher "$DG_ETC" "$antes/adicoes-config.json" "${pastas_reserva[-1]}/configuracao-da-tentativa" || erro=1
             # Mesmo que o tar falhe, todos os originais protegidos precisam ser repostos.
             ( _restaurar_extrair_tudo "$antes" "$antes" ) || erro=1
         fi
@@ -429,6 +431,7 @@ _restaurar_empresa() (
     }
     for dir in "${dirs[@]}"; do reservar_grupo "$dir" empresa empresa.chave donos.json; done
     reservar_grupo "$DG_ETC" logins.d
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" inventariar "$b" "$DG_ETC" "$antes/adicoes-config.json"
     for ((i=0; i<${#alvos[@]}; i++)); do
         if [ -e "${alvos[i]}" ]; then
             mv -T -- "${alvos[i]}" "${reservas[i]}/original-$i"
@@ -529,6 +532,8 @@ restaurar_main() {
     fi
     if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
         empresa=1
+        python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$b" ||
+            falha "a integridade do estado restaurado diverge do manifesto." "escolha um backup com todos os hashes da configuracao."
         local modo_casas=--sem-casas
         if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
         python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_destino")" "$modo_casas" ||

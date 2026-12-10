@@ -79,6 +79,24 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         rota.abort.assert_awaited_once()
         s.requisitar.assert_not_called()
 
+    async def test_resposta_de_pedido_anterior_nao_confirma_envio(self):
+        from unittest.mock import AsyncMock, Mock
+        s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)],
+                        requisitar=Mock(return_value=(200, {}, b"")))
+        s.autenticando = True
+        s.tentativa = object()
+        rota = AsyncMock()
+        async def durante_o_pedido():
+            s.envio_inconclusivo = True
+            return {}
+        rota.request = Mock(url=PERFIL["entrada"], method="POST", resource_type="document",
+                            post_data_buffer=b"", all_headers=durante_o_pedido)
+        s.pagina = Mock(main_frame=rota.request.frame)
+        rota.request.frame.parent_frame = None
+        await s.filtrar(rota)
+        rota.fulfill.assert_awaited_once()
+        self.assertFalse(s.resposta_do_envio)
+
     async def test_redirecionamento_de_post_permanece_no_intermediario(self):
         from unittest.mock import AsyncMock, Mock
         for status, destino in ((307, "/interno"), (308, "/interno"), (307, "https://outro.invalid/"), (308, "")):
