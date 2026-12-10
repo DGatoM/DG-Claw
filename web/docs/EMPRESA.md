@@ -100,3 +100,5 @@ Se um backup antigo tiver hashes divergentes, preserve o original e examine uma 
 Na restauração de dados, o DG Claw confere o manifesto antes de alterar a instalação. Os novos backups registram também o SHA-256 de cada pacote completo. Para backups anteriores, a conferência usa os arquivos individuais registrados no manifesto.
 
 O desafio suportado usa seletores CSS, controles no documento principal e um formulário HTML UTF-8 do tipo `application/x-www-form-urlencoded` enviado pelo botão de confirmação ou por Enter. O intermediário confere o destino, o tipo e os bytes do formulário confirmado antes de enviá-lo. Quando o controle muda, a Tela precisa exibir uma nova captura. Quadros de terceiros e confirmação automática no último dígito exigem outro fluxo de verificação do provedor.
+
+No perfil, `desafio` deve abranger os controles do formulário de confirmação. Se o provedor exigir campos ocultos, inclua os nomes em `camposOcultosDesafio`. A Tela confere os valores desses campos em memória e solicita outra captura se o texto visível ou os controles mudarem.

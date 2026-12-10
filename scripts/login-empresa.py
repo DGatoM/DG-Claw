@@ -162,12 +162,12 @@ class Sessao:
                         or geracao is not permissao[0] or geracao is self.geracao_login
                         or asyncio.get_running_loop().time() > permissao[1]):
                     return await rota.abort()
-                self.permissao_desafio = None
                 corpo = pedido.post_data_buffer or b""
                 if (not pedido.is_navigation_request() or pedido.resource_type != "document"
                         or cabecalhos.get("content-type", "").lower() != "application/x-www-form-urlencoded"
                         or not secrets.compare_digest(hashlib.sha256(corpo).digest(), permissao[2])):
                     return await rota.abort()
+                self.permissao_desafio = None
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
             if tentativa is not self.tentativa:
@@ -283,7 +283,15 @@ class Sessao:
                     and self.geracao_pagina is interacao[2]):
                 try:
                     chave, corpo = json.loads(evento["payload"])
-                    if chave != interacao[1] or not isinstance(corpo, str) or len(corpo) > 65536:
+                    if chave != interacao[1]:
+                        return
+                    if corpo is None:
+                        interacao[3].set()
+                        self.interacao = None
+                        return
+                    if not isinstance(corpo, str) or len(corpo) > 65536:
+                        return
+                    if any(self.senha in k or self.senha in v for k, v in parse_qsl(corpo, keep_blank_values=True)):
                         return
                     digest = hashlib.sha256(corpo.encode("ascii")).digest()
                 except (TypeError, ValueError, KeyError):
@@ -309,15 +317,20 @@ class Sessao:
             const observar = () => [regiao, ...regiao.querySelectorAll('button,input,textarea,select,[role=button]')];
             const posicao = (el) => {
                 const r = el.getBoundingClientRect();
-                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,
+                return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.name,el.value,el.checked,
+                    el.options ? Array.from(el.options, o => o.selected).join() : null,
                     el.matches("button,[role=button]") ? el.textContent : null,
                     el.matches("input[type=submit]") ? el.value : null];
             };
             const controles = observar();
             if (controles.length > 128) return false;
             const valores = controles.map(posicao);
+            const textoExibido = regiao.innerText;
+            const ocultos = new Map(controles.filter(el => el.matches('input[type=hidden]')).map(el => [el, el.value]));
+            globalThis.controlesExibidos = controles;
+            globalThis.ocultosDaCaptura = ocultos;
             globalThis.telaAtual = () => {
-                if (document.querySelector(seletor) !== regiao) return false;
+                if (document.querySelector(seletor) !== regiao || regiao.innerText !== textoExibido) return false;
                 const agora = observar();
                 return agora.length === controles.length && agora.every((el,i) =>
                     el === controles[i] && posicao(el).every((v,j) => v === valores[i][j]));
@@ -339,7 +352,7 @@ class Sessao:
         chave = secrets.token_hex(16)
         # Só um evento confiável de Chromium no controle da região abre o envio.
         # O mundo isolado não disponibiliza a ligação nem a chave ao JavaScript do provedor.
-        configurar = r"""([evento, chave, endpoint]) => {
+        configurar = r"""([evento, chave, endpoint, permitidos]) => {
             if (globalThis.cancelarObservador) globalThis.cancelarObservador();
             if (!globalThis.telaAtual()) return false;
             const regiao = globalThis.regiaoTela;
@@ -362,17 +375,29 @@ class Sessao:
                 const tipo = botao?.hasAttribute('formenctype') ? botao.formEnctype : e.target.enctype;
                 if (metodo.toLowerCase() !== 'post' || !endpoint || url !== new URL(endpoint).href
                     || tipo !== 'application/x-www-form-urlencoded') return;
+                const charset = (e.target.acceptCharset || document.characterSet).toLowerCase();
+                if (charset !== 'utf-8') return;
                 const params = new URLSearchParams();
-                const data = new FormData(e.target, botao || undefined);
-                for (const [nome, valor] of data) {
-                    if (typeof valor !== 'string') return;
-                    params.append(nome.replace(/\r\n|\r|\n/g, '\r\n'), valor.replace(/\r\n|\r|\n/g, '\r\n'));
+                const normalizar = valor => valor.replace(/\r\n|\r|\n/g, '\r\n');
+                for (const el of e.target.elements) {
+                    if (!el.name || el.disabled || el.tagName === 'FIELDSET') continue;
+                    if (!globalThis.controlesExibidos.includes(el) || el.type === 'password') return;
+                    if (el.type === 'hidden' && (!permitidos.includes(el.name)
+                        || globalThis.ocultosDaCaptura.get(el) !== el.value)) return;
+                    if (el.name === '_charset_' || el.hasAttribute('dirname')) return;
+                    if (el.matches(':disabled') || el.type === 'reset' || el.type === 'button'
+                        || (el.type === 'submit' && el !== botao)
+                        || (['checkbox','radio'].includes(el.type) && !el.checked)) continue;
+                    if (!el.matches('input,select,textarea,button') || ['file','image'].includes(el.type)) return;
+                    const valores = el.options ? Array.from(el.selectedOptions).filter(
+                        o => !o.matches(':disabled')).map(o => o.value) : [el.value];
+                    for (const valor of valores) params.append(normalizar(el.name), normalizar(valor));
                 }
                 const corpo = params.toString();
                 if (corpo.length > 65536) return;
                 globalThis.cancelarObservador();
                 setTimeout(() => {
-                    if (!e.defaultPrevented) globalThis.confirmacaoDaTela(JSON.stringify([chave, corpo]));
+                    globalThis.confirmacaoDaTela(JSON.stringify([chave, e.defaultPrevented ? null : corpo]));
                 }, 0);
             };
             globalThis.cancelarObservador = () => {
@@ -383,12 +408,22 @@ class Sessao:
             window.addEventListener('submit', enviar, true);
             return true;
         }"""
-        args = json.dumps(["click" if acao == "clicar" else "keydown", chave, self.perfil.get("confirmarDesafio")])
+        args = json.dumps(["click" if acao == "clicar" else "keydown", chave, self.perfil.get("confirmarDesafio"), self.perfil.get("camposOcultosDesafio", [])])
         await self.no_mundo(ctx, "(" + configurar + ")(" + args + ")")
         if geracao is not self.geracao_pagina:
             raise ValueError("A Tela mudou")
         self.permissao_desafio = None
         self.interacao = (ctx, chave, geracao, asyncio.Event())
+        return self.interacao
+
+    async def concluir_gesto(self, gesto):
+        if self.interacao is gesto:
+            try:
+                await asyncio.wait_for(gesto[3].wait(), 1)
+            except TimeoutError:
+                pass
+            if self.interacao is gesto:
+                self.interacao = None
 
     async def documento(self):
         arvore = await self.cdp.send("Page.getFrameTree")
@@ -488,13 +523,13 @@ class Sessao:
                     if not await quadro.is_enabled():
                         return {"erro": "O controle ainda está desabilitado."}
                     try:
-                        await self.observar_gesto(acao, geracao)
+                        gesto = await self.observar_gesto(acao, geracao)
                     except (ValueError, BrowserError):
                         return {"erro": "A Tela mudou. Abra a imagem atual."}
                     try:
                         await quadro.click(position={"x": p["x"], "y": p["y"]}, timeout=2000)
                     finally:
-                        self.interacao = None
+                        await self.concluir_gesto(gesto)
                 elif acao in ("digitar", "enter"):
                     if not await quadro.evaluate("(el) => el.contains(document.activeElement)"):
                         return {"erro": "Selecione primeiro o campo do desafio."}
@@ -511,11 +546,11 @@ class Sessao:
                         }"""
                         await self.no_mundo(self.captura[2], "(" + digitar + ")(" + json.dumps(p["texto"]) + ")")
                     else:
-                        await self.observar_gesto(acao, geracao)
+                        gesto = await self.observar_gesto(acao, geracao)
                         try:
                             await pagina.keyboard.press("Enter")
                         finally:
-                            self.interacao = None
+                            await self.concluir_gesto(gesto)
                 elif acao == "ver":
                     # O provedor pode alternar o tipo do campo que recebeu a senha.
                     # Recuse se a região do desafio o contém ou se sobrepõe a ele.

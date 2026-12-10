@@ -31,6 +31,9 @@ function perfilLocal(id) {
   for (const k of ['entrada', 'inicio', 'usuario', 'senha', 'enviar', 'desafio', 'recusado', 'autenticado']) {
     exigir(typeof p[k] === 'string' && p[k].length > 0, 'O perfil do sistema está incompleto. Confira o guia de Recursos da empresa.', 409);
   }
+  if (p.camposOcultosDesafio !== undefined) exigir(Array.isArray(p.camposOcultosDesafio)
+    && p.camposOcultosDesafio.length <= 32 && p.camposOcultosDesafio.every(nome => typeof nome === 'string' && nome.length > 0 && nome.length <= 128),
+  'Informe os nomes dos campos ocultos autorizados para a confirmação manual.', 409);
   if (p.confirmarDesafio) {
     let valido = false;
     try {

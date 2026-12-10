@@ -342,6 +342,12 @@ ARQUIVO_INTERROMPIDO="$alvo" PATH="$TMP/falhar-uma-extracao:$PATH" dgclaw restau
 nega "a falha da extração interrompe a CLI" test "$?" = 0
 anterior=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/interrompida.log" | tail -1)
 printf 'documento independente\n' >"$ADMIN/roteiros/criado-depois"
+# A restauração empresarial já reverteu a extração na trap antes de devolver o erro.
+# Na restauração comum, o comando abaixo é que faz a reversão.
+if [ ! -f "$anterior/restauracao-concluida.json" ]; then
+    printf '{\n' >"$ETC/agentes.json"
+    printf 'DGCLAW_VERSAO=interrompida\n' >"$ETC/dgclaw.env"
+fi
 dgclaw restaurar "$anterior" >"$TMP/recuperada.log" 2>&1
 igual "a CLI recupera o estado anterior" "0" "$?"
 nega "arquivo da tentativa recolhido no Admin" test -e "$ADMIN/roteiros/arquivado"

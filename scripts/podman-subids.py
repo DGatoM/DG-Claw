@@ -27,6 +27,8 @@ def reservar(etc):
                 if nome.strip() == "subid" and fontes.split("#")[0].split() != ["files"]:
                     raise ValueError("a fonte de IDs subordinados é externa")
         ocupados, reservados = [], []
+        usuarios, grupos = (pwd.getpwall(), grp.getgrall()) if real else ([], [])
+        ids_host = {"subuid": {u.pw_uid for u in usuarios} | {0}, "subgid": {g.gr_gid for g in grupos} | {0}}
         faltam = []
         for nome in ("subuid", "subgid"):
             fd = os.open(etc / nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)
@@ -37,6 +39,7 @@ def reservar(etc):
             fcntl.flock(fd, fcntl.LOCK_EX)
             conteudo = arquivo.read()
             atende = False
+            faixas = []
             for linha in conteudo.splitlines():
                 if not linha.strip() or linha.lstrip().startswith(b"#"):
                     continue
@@ -44,21 +47,33 @@ def reservar(etc):
                 inicio, tamanho = int(primeiro), int(numero)
                 if not titular or inicio < 0 or tamanho < 1 or inicio + tamanho > 2**32:
                     raise ValueError("faixa de IDs inválida")
+                faixas.append((inicio, inicio + tamanho, titular))
+                if titular == b"containers" and (inicio < 65536 or any(inicio <= i < inicio + tamanho for i in ids_host[nome])):
+                    raise ValueError("reserva sobreposta a identidades do host")
                 if titular == b"containers" and tamanho >= BLOCO:
                     reservados.append(inicio)
                     atende = True
                 else:
                     ocupados.append((inicio, inicio + tamanho))
+            limite_outros = limite_containers = 0
+            for primeiro, fim, titular in sorted(faixas):
+                if titular == b"containers":
+                    if primeiro < max(limite_containers, limite_outros):
+                        raise ValueError("sobreposição na reserva do Podman")
+                    limite_containers = fim
+                else:
+                    if primeiro < limite_containers:
+                        raise ValueError("reserva do Podman sobreposta")
+                    limite_outros = max(fim, limite_outros)
             if not atende:
                 faltam.append((arquivo, bool(conteudo) and not conteudo.endswith(b"\n")))
-        if not faltam:
-            return
         if real:
-            usuarios, grupos = pwd.getpwall(), grp.getgrall()
             if any(u.pw_name == "containers" for u in usuarios) or any(g.gr_name == "containers" for g in grupos):
                 raise ValueError("identidade local já usa o nome reservado containers")
-            ids = {u.pw_uid for u in usuarios} | {g.gr_gid for g in grupos}
+            ids = ids_host["subuid"] | ids_host["subgid"]
             ocupados.extend((i, i + 1) for i in ids)
+        if not faltam:
+            return
         # Em uma reserva parcial, complete a segunda tabela com o mesmo bloco se ele continuar livre.
         inicio = next((a for a in reservados if all(a + BLOCO <= x or a >= y for x, y in ocupados)), 100000)
         for a, b in sorted(ocupados):

@@ -19,6 +19,17 @@ class Reserva(unittest.TestCase):
             self.assertEqual(gid.read_bytes(), b'outra:165536:10\ncontainers:231072:65536\n')
 
 
+    def test_recusa_sobreposicao_sem_alterar_o_outro_arquivo(self):
+        with TemporaryDirectory() as pasta:
+            etc = Path(pasta)
+            uid = etc / 'subuid'
+            gid = etc / 'subgid'
+            uid.write_text('containers:100000:65536\noutra:110000:10\n')
+            gid.write_text('# reservado\n')
+            script = Path(__file__).parents[1] / 'podman-subids.py'
+            self.assertNotEqual(subprocess.run([sys.executable, '-I', script, etc], capture_output=True).returncode, 0)
+            self.assertEqual(gid.read_text(), '# reservado\n')
+
     def test_completa_apenas_a_tabela_ausente(self):
         with TemporaryDirectory() as pasta:
             etc = Path(pasta)

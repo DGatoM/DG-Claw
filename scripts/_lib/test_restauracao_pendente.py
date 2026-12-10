@@ -23,13 +23,17 @@ class ArquivoExtra(unittest.TestCase):
             cli = [sys.executable, '-I', Path(__file__).parents[1] / 'restauracao-pendente.py']
             args = [raiz, area, backup, 'srv/extensao']
             subprocess.run(cli + ['iniciar', *args], input=b'', check=True)
-            base.mkdir(parents=True)
-            (base / 'arquivado').write_bytes(b'x')
+            subprocess.run(cli + ['publicar', *args], check=True)
+            self.assertEqual((base / 'arquivado').read_bytes(), b'x')
             (base / 'posterior').write_bytes(b'y')
             for _ in range(2):
                 subprocess.run(cli + ['recuperar', *args], check=True, capture_output=True)
             self.assertFalse((base / 'arquivado').exists())
             self.assertEqual((base / 'posterior').read_bytes(), b'y')
+            (base / 'arquivado').write_bytes(b'outro')
+            subprocess.run(cli + ['recuperar', *args], check=True, capture_output=True)
+            self.assertEqual((base / 'arquivado').read_bytes(), b'outro')
+            subprocess.run(cli + ['concluir', *args], check=True)
             self.assertEqual([p.read_bytes() for p in area.glob('.dgclaw-recuperacao-*/*')], [b'x'])
 
 
