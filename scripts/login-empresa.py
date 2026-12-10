@@ -65,7 +65,7 @@ class Sessao:
         if not self.origem or origem(perfil["inicio"]) != self.origem:
             raise ValueError("origem")
         self.redes = {self.origem, *perfil.get("origensRecursos", [])}
-        self.contexto = self.pagina = None
+        self.contexto = self.pagina = self.confirmacao = None
         self.estado = "abrindo"
         self.trava = asyncio.Lock()
         self.falhas = 0
@@ -84,17 +84,25 @@ class Sessao:
         pedido = rota.request
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
-        if (self.envio_inconclusivo and pedido.method in ("GET", "HEAD")
-                and urlsplit(pedido.url).query):
+        if self.envio_inconclusivo and pedido.method in ("GET", "HEAD") and urlsplit(pedido.url).query:
             if not self.resposta_do_envio:
                 return await rota.abort()
-            if pedido.url == self.redirecionamento_do_envio and pedido.is_navigation_request():
-                self.redirecionamento_do_envio = None
-            elif self.documento_do_login == await self.documento():
+            try:
+                quadro = pedido.frame
+                if self.confirmacao is not None and quadro == self.confirmacao.main_frame:
+                    pass  # Aba criada por classificar; nunca recebeu os campos de login.
+                elif not self.pagina or quadro != self.pagina.main_frame:
+                    return await rota.abort()
+                elif pedido.url == self.redirecionamento_do_envio and pedido.is_navigation_request():
+                    self.redirecionamento_do_envio = None
+                elif self.documento_do_login == await self.documento():
+                    return await rota.abort()
+            except BrowserError:
                 return await rota.abort()
         if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
             endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
-            if (pedido.method != "POST" or origem(pedido.url) != self.origem
+            if (pedido.method != "POST" or not self.pagina or pedido.frame != self.pagina.main_frame
+                    or origem(pedido.url) != self.origem
                     or urlsplit(pedido.url)._replace(fragment="") != urlsplit(endpoint)._replace(fragment="")):
                 return await rota.abort()
         destino = origem(pedido.url)
@@ -111,7 +119,7 @@ class Sessao:
         try:
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, await pedido.all_headers(), pedido.post_data_buffer)
-            envio = self.autenticando and pedido.method == "POST"
+            envio = self.autenticando and self.envio_inconclusivo and pedido.method == "POST"
             if envio:
                 self.resposta_do_envio = True
             if status in (301, 302, 303, 307, 308):
@@ -135,6 +143,7 @@ class Sessao:
     async def login(self):
         self.resposta_do_envio = False
         self.redirecionamento_do_envio = None
+        self.confirmacao = None
         self.autenticando = True
         self.sem_marcador_desde = None
         self.estado_novo("renovando")
@@ -219,6 +228,7 @@ class Sessao:
             if self.estado != "ativa":
                 # O formulário que recebeu a senha nunca é manipulado pelo agente.
                 outra = await self.contexto.new_page()
+                self.confirmacao = outra
                 await outra.goto(self.perfil["inicio"], wait_until="domcontentloaded")
                 await self.pagina.close()
                 self.pagina = outra

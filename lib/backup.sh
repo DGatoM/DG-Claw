@@ -309,7 +309,7 @@ backup_listar() {
 
 # _restaurar_extrair <tar> <rotulo> <backup agora>: extrai por cima, sem apagar o que for mais novo.
 _restaurar_extrair() {
-    tar -xzf "$1" -C "${R:-/}" --numeric-owner --exclude="$(_rel "$DG_CASAS")/*/config/youtube-conta-dedicada" \
+    tar -xzf "$1" -C "${R:-/}" --numeric-owner --anchored --no-wildcards-match-slash --exclude="$(_rel "$DG_CASAS")/*/config/youtube-conta-dedicada" \
         || falha "nao consegui restaurar $1 ($2)." "os agentes ja foram parados; o estado de antes de restaurar esta em $3. Veja a mensagem do tar acima e rode de novo,"
 }
 
@@ -370,6 +370,12 @@ _restaurar_empresa() (
             falha "as pastas de dados do Web se sobrepoem." "use caminhos independentes e confira a configuracao antes de restaurar."
         dirs+=("$destino")
     fi
+    encerrar_reservas() {
+        for i in "${!pastas_reserva[@]}"; do
+            mv -T -- "${pastas_reserva[i]}" "$antes/reserva-encerrada-$i" ||
+                aviso "os dados estao restaurados. A reserva ficou no caminho listado em $antes/originais-locais."
+        done
+    }
     # A função é chamada pela trap EXIT abaixo.
     # shellcheck disable=SC2317
     recuperar_empresa() {
@@ -395,6 +401,7 @@ _restaurar_empresa() (
             aviso "recuperacao incompleta; servicos permanecem parados. Confira o backup em $antes e os originais listados em $antes/originais-locais."
             exit 1
         fi
+        encerrar_reservas
         if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service || exit 1; fi
         for slug in "${parados[@]}"; do agente_acao iniciar "$slug" || exit 1; done
         aviso "a restauracao falhou; o estado empresarial anterior foi recuperado. Confira o backup em $antes."
@@ -435,12 +442,11 @@ _restaurar_empresa() (
     [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
     node "$APP_DIR/web/bin/empresa-restaurar.js" "$DG_AGENTES_JSON" "$destino" ||
         falha "os recursos da empresa nao puderam ser reconstruidos." "confira o catalogo e as casas antes de religar."
+    _restaurar_conferir "$b"
+    [ "$RES_PROBLEMAS" -eq 0 ] || falha "a integridade do estado restaurado diverge do manifesto." "a restauracao vai recuperar o estado anterior."
     if [ "$ligado" = 1 ]; then executar systemctl start dgclaw-web.service; fi
     trap - EXIT
-    for i in "${!pastas_reserva[@]}"; do
-        mv -T -- "${pastas_reserva[i]}" "$antes/reserva-encerrada-$i" ||
-            aviso "os dados estao restaurados. A reserva ficou no caminho listado em $antes/originais-locais."
-    done
+    encerrar_reservas
 )
 
 restaurar_main() {
@@ -542,7 +548,7 @@ restaurar_main() {
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
         aviso "esse backup foi feito sem as casas dos agentes (--sem-casas): a memoria e as conversas dos agentes ficaram como estavam."
     fi
-    _restaurar_conferir "$b"
+    if [ "$empresa" != 1 ]; then _restaurar_conferir "$b"; fi
 
     passo "Religando os agentes que estavam ligados"
     for slug in $ligados; do agente_acao iniciar "$slug"; done

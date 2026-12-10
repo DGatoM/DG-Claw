@@ -32,6 +32,8 @@ afirma "avisa que e simulacao" grep -q 'SIMULACAO' "$TMP/o1.txt"
 nega "simular nao cria a pasta de backups" test -e "$BACKUPS"
 
 echo "backup"
+mkdir -p "$LIB/agentes/ana/home/projeto/config"
+printf 'documento do projeto\n' >"$LIB/agentes/ana/home/projeto/config/youtube-conta-dedicada"
 dgclaw backup >"$TMP/o2.txt" 2>&1; rc=$?
 igual "backup sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o2.txt" | tail -n 20
@@ -103,11 +105,13 @@ printf 'novo conteudo da memoria\n' >"$LIB/agentes/ana/home/MEMORY.md"
 sleep 1
 mkdir -p "$LIB/agentes/ana/config" && printf 'sim\n' >"$LIB/agentes/ana/config/youtube-conta-dedicada"
 : >"$STUB_LOG"
+printf 'edicao posterior\n' >"$LIB/agentes/ana/home/projeto/config/youtube-conta-dedicada"
 dgclaw restaurar "$B1" >"$TMP/o7.txt" 2>&1; rc=$?
 igual "restaurar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o7.txt" | tail -n 25
 afirma "a linha alterada do web.env voltou ao valor do backup" grep -qx 'GROQ_API_KEY=gsk_original' "$ETC/web.env"
 nega "a linha criada depois do backup saiu do web.env" grep -qx 'LINHA_NOVA=1' "$ETC/web.env"
+afirma "arquivo pessoal homônimo do marcador também é restaurado" grep -qx 'documento do projeto' "$LIB/agentes/ana/home/projeto/config/youtube-conta-dedicada"
 afirma "a memoria da Ana voltou" grep -q 'A Marta gosta de cafe' "$LIB/agentes/ana/home/MEMORY.md"
 nega "a conta dedicada do YouTube foi desligada pela restauracao" test -e "$LIB/agentes/ana/config/youtube-conta-dedicada"
 afirma "e o aviso diz como ligar de novo" grep -q 'conta dedicada do YouTube desligada no agente ana' "$TMP/o7.txt"
@@ -165,6 +169,13 @@ head -c 32 /dev/urandom >"$RAIZ/srv/empresa-web/empresa.chave"
 cp "$RAIZ/srv/empresa-web/empresa.chave" "$TMP/chave-anterior"
 cp "$RAIZ/srv/empresa-web/donos.json" "$TMP/donos-anteriores"
 mv "$ETC/logins.d/arquivado.json" "$ETC/logins.d/atual.json"
+cp -a "$ultimo" "$TMP/perfil-divergente"
+sed -i -E '/  etc\/dgclaw\/logins\.d\/arquivado\.json$/s/^[[:xdigit:]]{64}/0000000000000000000000000000000000000000000000000000000000000000/' "$TMP/perfil-divergente/MANIFESTO.txt"
+dgclaw restaurar "$TMP/perfil-divergente" >"$TMP/perfil-hash-invalido.log" 2>&1
+nega "recusa hash divergente do perfil antes de ativar o serviço" test "$?" = 0
+afirma "a conferência explica a divergência de integridade" grep -q 'integridade do estado restaurado diverge' "$TMP/perfil-hash-invalido.log"
+afirma "o perfil anterior voltou após divergência de hash" test -e "$ETC/logins.d/atual.json"
+nega "o perfil divergente não ficou disponível" test -e "$ETC/logins.d/arquivado.json"
 # Injeta uma única falha depois da extração. A segunda chamada é a recuperação real.
 mkdir "$TMP/interromper"
 export QA_NODE_REAL
