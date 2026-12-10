@@ -48,6 +48,12 @@ test "$(git show "$destino:VERSION")" = 1.2.0
 git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
 git -c core.hooksPath=/dev/null checkout -B main "$destino"
 git branch --set-upstream-to=origin/main main
+test "$(git rev-parse HEAD)" = "$destino"
+```
+
+Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diretório:
+
+```bash
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
