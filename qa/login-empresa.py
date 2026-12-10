@@ -98,6 +98,20 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         s.requisitar.assert_not_called()
         self.assertFalse(s.resposta_do_envio)
 
+    async def test_documento_novo_precisa_de_outra_autorizacao(self):
+        from unittest.mock import AsyncMock, Mock
+        provedor = Mock()
+        s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=provedor)
+        s.autenticando = s.envio_inconclusivo = True
+        s.geracao_login, s.geracao_pagina = object(), object()
+        s.pagina = Mock()
+        rota = AsyncMock()
+        rota.request = Mock(url=PERFIL["entrada"], method="POST", resource_type="document",
+                            frame=s.pagina.main_frame, all_headers=AsyncMock(return_value={}))
+        await s.filtrar(rota)
+        rota.abort.assert_awaited_once()
+        provedor.assert_not_called()
+
     async def test_uma_autorizacao_entrega_um_post(self):
         from unittest.mock import AsyncMock, Mock
         provedor = Mock(return_value=(200, {}, b""))
@@ -105,6 +119,7 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         s.autenticando = s.envio_inconclusivo = True
         s.tentativa = object()
         s.pagina = Mock()
+        s.geracao_pagina = s.geracao_login = object()
         for indice in range(2):
             rota = AsyncMock()
             rota.request = Mock(url=PERFIL["entrada"], method="POST", resource_type="document",
@@ -122,7 +137,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
         for status, destino in ((307, "/interno"), (308, "/interno"), (307, "https://outro.invalid/"), (308, "")):
             provedor = Mock(return_value=(status, {"location": destino}, b""))
             s = robo.Sessao(None, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=provedor)
-            s.autenticando = True
+            s.autenticando = s.envio_inconclusivo = True
+            s.geracao_pagina = s.geracao_login = object()
             rota = AsyncMock()
             rota.request = Mock(url=PERFIL["entrada"], method="POST", resource_type="document",
                                 post_data_buffer=b"", all_headers=AsyncMock(return_value={}))
@@ -169,9 +185,10 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
             def pagina(url, metodo, cabecalhos, corpo):
                 if url.endswith("/fim"):
                     return 200, {'content-type':'text/html'}, b'<main>Expirada</main>'
+                if url.endswith("/validar") and metodo == "POST":
+                    return 200, {"content-type":"text/html"}, b"<script>localStorage.ok='1';location='/app'</script>"
                 if url.endswith("/confirmar"):
-                    return 200, {"content-type":"text/html"}, b"""<button id="desafio">Verificar</button>
-                    <script>desafio.onclick=()=>{localStorage.ok='1';location='/app'}</script>"""
+                    return 200, {"content-type":"text/html"}, b'<form action="/validar" method="post"><button id="desafio">Verificar</button></form>'
                 if url.endswith("/app"):
                     html = """<main id="autenticado">Sistema aberto</main>
                     <script>if (!sessionStorage.ok && !localStorage.ok) location.replace('/entrar')</script>"""
@@ -185,7 +202,8 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                     <button id="enviar">Entrar</button><script>enviar.onclick=()=>{%s}</script>""" % ao_enviar
                 return 200, {"content-type":"text/html; charset=utf-8"}, html.encode()
 
-            s = robo.Sessao(browser, PERFIL, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=pagina)
+            perfil = {**PERFIL, "confirmarDesafio": "https://sistema.invalid/validar"}
+            s = robo.Sessao(browser, perfil, [secrets.token_hex(12), secrets.token_hex(24)], requisitar=pagina)
             tarefa = asyncio.create_task(s.acompanhar())
             async def esperar(estado):
                 async with asyncio.timeout(15):

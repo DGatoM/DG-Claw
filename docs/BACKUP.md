@@ -135,3 +135,5 @@ Claw (a enterprise, por exemplo) carrega o arquivo e **redefine** as que precisa
 | `backup_aplicar_retencao <pasta-dos-backups>` | roda depois de cada backup criado. O padrão não apaga nada |
 | `depois_de_restaurar <pasta>` | roda no fim de um `dgclaw restaurar` que deu certo |
 | `depois_de_atualizar <resultado>` | roda no fim de um `dgclaw atualizar`; o resultado é `concluida`, `incompleta` ou `voltou-sozinho` |
+
+Tanto `dgclaw restaurar` quanto `dgclaw atualizar --voltar` conferem o manifesto antes de alterar a instalação. Backups novos incluem o SHA-256 de cada pacote. Se um backup antigo registrou a memória enquanto o agente a escrevia, os hashes individuais podem divergir do arquivo compactado. Nesse caso, preserve a cópia original e use um backup conferido para a restauração.

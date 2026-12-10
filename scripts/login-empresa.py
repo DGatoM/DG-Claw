@@ -55,6 +55,8 @@ class Sessao:
         self.requisitar = requisitar
         self.cdp = None
         self.documento_do_login = None
+        self.geracao_pagina = self.geracao_login = None
+        self.permissao_desafio = None
         self.tentativa = None
         self.post_enviado = None
         self.post_em_andamento = None
@@ -80,14 +82,18 @@ class Sessao:
 
     def estado_novo(self, estado):
         if estado != self.estado:
+            self.permissao_desafio = None
             self.estado = estado
             emitir({"estado": estado})
 
     async def filtrar(self, rota):
         pedido = rota.request
         tentativa = self.tentativa
+        geracao = self.geracao_pagina
         post_do_login = self.autenticando and pedido.method == "POST"
-        envio = post_do_login and self.envio_inconclusivo
+        desafio = post_do_login and self.estado == "desafio"
+        envio = post_do_login and not desafio and self.envio_inconclusivo
+        permissao = self.permissao_desafio if desafio else None
         if self.senha in unquote(pedido.url) or any(self.senha in valor for _, valor in parse_qsl(urlsplit(pedido.url).query)):
             return await rota.abort()
         if self.envio_inconclusivo and pedido.method in ("GET", "HEAD") and urlsplit(pedido.url).query:
@@ -108,6 +114,12 @@ class Sessao:
         try:
             if self.autenticando and pedido.method not in ("GET", "HEAD", "OPTIONS"):
                 endpoint = self.perfil.get("autenticar", self.perfil["entrada"])
+                if desafio:
+                    endpoint = self.perfil.get("confirmarDesafio")
+                    if not endpoint or not permissao:
+                        return await rota.abort()
+                elif not envio:
+                    return await rota.abort()
                 if (pedido.method != "POST" or not self.pagina or pedido.frame != self.pagina.main_frame
                         or origem(pedido.url) != self.origem
                         or urlsplit(pedido.url)._replace(fragment="") != urlsplit(endpoint)._replace(fragment="")):
@@ -127,12 +139,19 @@ class Sessao:
         # ao navegador. Toda navegação seguinte reentra na política de origens.
         try:
             cabecalhos = await pedido.all_headers()
-            if tentativa is not self.tentativa or (post_do_login and envio != self.envio_inconclusivo):
+            if tentativa is not self.tentativa or (post_do_login and (not self.autenticando or geracao is not self.geracao_pagina)):
                 return await rota.abort()
             if envio:
-                if self.post_enviado is not None:
+                if (not self.envio_inconclusivo or self.estado == "desafio" or geracao is None
+                        or geracao is not self.geracao_login or self.post_enviado is not None):
                     return await rota.abort()
                 self.post_enviado = self.post_em_andamento = pedido
+            elif desafio:
+                if (self.estado != "desafio" or self.permissao_desafio is not permissao
+                        or geracao is not permissao[0] or geracao is self.geracao_login
+                        or asyncio.get_running_loop().time() > permissao[1]):
+                    return await rota.abort()
+                self.permissao_desafio = None
             status, headers, dados = await asyncio.to_thread(
                 self.requisitar, pedido.url, pedido.method, cabecalhos, pedido.post_data_buffer)
             if tentativa is not self.tentativa:
@@ -190,6 +209,15 @@ class Sessao:
         self.contexto.on("response", expirou)
         await self.pagina.goto(self.perfil["entrada"], wait_until="domcontentloaded")
         self.cdp = await self.contexto.new_cdp_session(self.pagina)
+        # O Chromium pausa a navegação enquanto o filtro decide sobre o POST.
+        # A notificação de documento confirmado evita esperar uma consulta CDP nessa pausa.
+        pagina_login = self.pagina
+        def navegou(quadro):
+            if self.pagina is pagina_login and quadro == pagina_login.main_frame:
+                self.geracao_pagina = object()
+                self.permissao_desafio = None
+        self.geracao_login = self.geracao_pagina = object()
+        pagina_login.on("framenavigated", navegou)
         self.documento_do_login = await self.documento()
         documento = await self.pagina.evaluate_handle("document")
         campos = []
@@ -314,7 +342,9 @@ class Sessao:
             if desafio:
                 # O documento que recebeu a senha pode desenhá-la em qualquer posição.
                 # Só um documento distinto pode produzir uma imagem para a Tela.
-                if not self.documento_do_login or await self.documento() == self.documento_do_login:
+                geracao = self.geracao_pagina
+                documento = await self.documento()
+                if not self.documento_do_login or documento == self.documento_do_login or geracao is self.geracao_login or geracao is not self.geracao_pagina:
                     return {"erro": "Use uma página de verificação separada no perfil deste sistema."}
                 quadro = pagina.locator(self.perfil["desafio"]).first
                 caixa = await quadro.bounding_box()
@@ -323,6 +353,7 @@ class Sessao:
                 if acao == "clicar":
                     if not (0 <= p["x"] < caixa["width"] and 0 <= p["y"] < caixa["height"]):
                         return {"erro": "Toque dentro da região do desafio."}
+                    self.permissao_desafio = (geracao, asyncio.get_running_loop().time() + 3)
                     await quadro.click(position={"x": p["x"], "y": p["y"]})
                 elif acao in ("digitar", "enter"):
                     if not await quadro.evaluate("(el) => el.contains(document.activeElement)"):
@@ -330,6 +361,7 @@ class Sessao:
                     if acao == "digitar":
                         await pagina.keyboard.insert_text(p["texto"])
                     else:
+                        self.permissao_desafio = (geracao, asyncio.get_running_loop().time() + 3)
                         await pagina.keyboard.press("Enter")
                 elif acao == "ver":
                     # O provedor pode alternar o tipo do campo que recebeu a senha.

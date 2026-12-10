@@ -8,13 +8,30 @@ import sys
 import tarfile
 
 PREFIXO = PurePosixPath("etc/dgclaw")
+PACOTES = ("admin", "app", "config", "dados", "extras", "transcricoes-admin")
+
+
+def hashes_dos_pacotes(backup):
+    for pacote in PACOTES:
+        caminho = backup / (pacote + ".tar.gz")
+        if caminho.exists():
+            with caminho.open("rb") as arq:
+                h = hashlib.sha256()
+                while bloco := arq.read(1024 * 1024):
+                    h.update(bloco)
+                yield "pacote_" + pacote + "_sha256=" + h.hexdigest()
+
+
+def nome_de_linha(nome):
+    return nome and nome.splitlines() == [nome] and nome == nome.strip()
+
 
 
 def membros(tar):
     vistos = set()
     for membro in tar:
         nome = PurePosixPath(membro.name)
-        if not nome.is_relative_to(PREFIXO) or ".." in nome.parts or "\n" in membro.name or nome in vistos:
+        if not nome.is_relative_to(PREFIXO) or ".." in nome.parts or not nome_de_linha(membro.name) or nome in vistos:
             raise ValueError("caminho de configuração não representável")
         vistos.add(nome)
         yield nome, membro
@@ -43,7 +60,7 @@ def hashes(backup):
             for nome, membro in entradas:
                 if not selecionar(pacote, nome) or not (membro.isfile() or membro.islnk()):
                     continue
-                if str(nome) in resultado or "\n" in str(nome):
+                if str(nome) in resultado or not nome_de_linha(str(nome)):
                     raise ValueError("entrada de manifesto ambígua")
                 with tar.extractfile(membro) as fonte:
                     h = hashlib.sha256()
@@ -74,6 +91,10 @@ def conferir(backup):
     if linhas.count("[sha256]") != 1:
         raise ValueError("seção de hashes")
     metadados = linhas[:linhas.index("[sha256]")]
+    pacotes = [l for l in metadados if l.startswith("pacote_")]
+    if "integridade_pacotes=1" in metadados or pacotes:
+        if sorted(pacotes) != sorted(hashes_dos_pacotes(backup)):
+            raise ValueError("integridade dos pacotes")
     if [l for l in metadados if l.startswith("agentes=")] != ["agentes=" + ",".join(agentes(backup))]:
         raise ValueError("registro diferente do manifesto")
     anotados = {}
@@ -128,7 +149,9 @@ if __name__ == "__main__":
     try:
         acao, *argumentos = sys.argv[1:]
         args = [Path(a) for a in argumentos]
-        if acao == "hashes":
+        if acao == "pacotes":
+            print("\n".join(hashes_dos_pacotes(args[0])))
+        elif acao == "hashes":
             for nome, valor in sorted(hashes(args[0]).items()):
                 print(valor + "  " + nome)
         elif acao == "agentes":

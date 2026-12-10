@@ -27,7 +27,7 @@ Claude descobre os links em `~/.claude/skills` e Codex em `~/.agents/skills`. Um
 
 ## Login de navegador
 
-O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Se o formulário publicar em outro caminho, indique o endereço HTTPS do POST em `autenticar`. Em `desafio`, indique a região visível dos controles de verificação, separada do campo de senha. A Tela recorta essa região e interpreta os toques dentro dela. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
+O Admin configura um perfil por sistema em `/etc/dgclaw/logins.d/<id>.json`, pasta 0700 e arquivo 0600 do root. Confirme o endereço HTTPS, os seletores e o marcador autenticado na instalação do provedor antes de cadastrar credenciais. O identificador do perfil e o do login no painel precisam coincidir. Se o formulário publicar em outro caminho, indique o endereço HTTPS do POST em `autenticar`. Em `desafio`, indique a região visível dos controles de verificação, separada do campo de senha. Se o desafio exigir um POST, configure `confirmarDesafio` com o endereço HTTPS exato, no mesmo domínio. A confirmação exige um clique ou Enter da pessoa na Tela, em documento separado do formulário que recebeu a senha. A Tela recorta essa região e interpreta os toques dentro dela. O cofre também vincula a credencial à origem HTTPS confirmada pelo dono. Alterar o domínio exige nova confirmação no cadastro. Um perfil ilustrativo para um sistema com formulário convencional segue abaixo.
 
 ```json
 {
@@ -96,3 +96,5 @@ A restauração substitui os perfis de login pelo conjunto arquivado. Se houver 
 A configuração arquivada tem seus próprios hashes no manifesto. Antes de restaurar os recursos da empresa, o DG Claw confere a seção de hashes e os arquivos obrigatórios. Um arquivo de configuração que veio somente de uma tentativa recusada fica na reserva de recuperação. A configuração anterior volta a ser usada antes da partida dos serviços.
 
 Se um backup antigo tiver hashes divergentes, preserve o original e examine uma cópia em ambiente isolado antes de recuperar arquivos. A opção `--mesmo-assim` continua destinada às diferenças de versão e cadastro. No login por JavaScript, o documento que recebeu a senha não pode iniciar GET com parâmetros enquanto a autenticação está pendente. A nova aba de confirmação do perfil pode carregar esses recursos.
+
+Na restauração de dados, o DG Claw confere o manifesto antes de alterar a instalação. Os novos backups registram também o SHA-256 de cada pacote completo. Para backups anteriores, a conferência usa os arquivos individuais registrados no manifesto.

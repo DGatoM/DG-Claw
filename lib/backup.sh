@@ -190,6 +190,9 @@ atualizar_backup() {
         printf 'agentes=%s\n' "$agentes"
         if [ -f "$dest/app.tar.gz" ]; then printf 'app_tar_gz_sha256=%s\n' "$(_sha "$dest/app.tar.gz")"; fi
         printf 'casas_dos_agentes_no_backup=%s\n' "$([ "$sem_homes" = 1 ] && printf nao || printf sim)"
+        printf 'integridade_pacotes=1\n'
+        python3 -I "$APP_DIR/scripts/empresa-config-backup.py" pacotes "$dest" ||
+            falha "nao consegui conferir os pacotes do backup." "confira se os arquivos podem ser lidos."
         printf '\n[sha256]\n'
         atualizar_hashes_do_manifesto "$dest"
     } >"$dest/MANIFESTO.txt"
@@ -220,6 +223,8 @@ backup_conferir_pasta() {
             || falha "o arquivo $t do backup nao abre (esta corrompido ou incompleto). Nada foi mudado." \
                      "use outro backup (sudo dgclaw backup listar) ou, se este e o unico, copie-o para fora do servidor antes de mexer: tar -tzf $t mostra o erro."
     done
+    python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$b" ||
+        falha "os arquivos do backup divergem do manifesto." "escolha um backup com todos os hashes dos arquivos arquivados."
     printf '%s' "$b"
 }
 
@@ -248,7 +253,7 @@ backup_main() {
         esac
         shift
     done
-    exigir_ferramentas jq tar sha256sum
+    exigir_ferramentas jq tar sha256sum python3
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -449,7 +454,7 @@ restaurar_main() {
         shift
     done
     [ -n "$pasta" ] || falha "faltou dizer qual backup restaurar." "veja os que existem com 'sudo dgclaw backup listar' e rode: sudo dgclaw restaurar /var/backups/dgclaw/<pasta>"
-    exigir_ferramentas jq tar sha256sum podman
+    exigir_ferramentas jq tar sha256sum python3 podman
     carregar_env_dgclaw
     [ -f "$DG_ETC/dgclaw.env" ] || falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
     if [ "$ENSAIO" = 1 ]; then printf 'SIMULACAO: nada sera mudado; so mostro o que seria feito.\n'; fi
@@ -516,8 +521,6 @@ restaurar_main() {
     fi
     if [ -f "$b/dados.tar.gz" ] && { [ "$empresa" = 1 ] || tar -tzf "$b/dados.tar.gz" | awk -v pasta="$(_rel "$dados_destino")/" 'index($0,pasta)==1 {nome=substr($0,length(pasta)+1); if(nome ~ /^empresa\// || nome=="empresa.chave" || nome=="donos.json") achou=1} END {exit !achou}'; }; then
         empresa=1
-        python3 -I "$APP_DIR/scripts/empresa-config-backup.py" conferir "$b" ||
-            falha "os arquivos do backup divergem do manifesto." "escolha um backup com todos os hashes dos arquivos arquivados."
         local modo_casas=--sem-casas
         if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" = sim ]; then modo_casas=--com-casas; fi
         python3 -I "$APP_DIR/scripts/empresa-conferir-casas.py" "$b" "$DG_ETC" "$DG_CASAS" "$(_rel "$dados_destino")" "$modo_casas" ||
