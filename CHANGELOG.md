@@ -197,7 +197,7 @@ Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do s
    e ela chega junto com a versão nova. O comando mostra a impressão digital (`SHA256:...`) da chave que passa a valer.
    Confira com a que o Danilo divulgou fora do repositório (aula, site ou mensagem direta); se for diferente, não siga e volte
    com `sudo dgclaw atualizar --voltar <backup>`.
-2. **Para não depender nem desse momento**, peça o arquivo `allowed_signers` por um canal de confiança e rode
+2. **Para quem vem da v1.1.0 publicada**, o Admin confere a tag com Git e o arquivo de confiança antes de rodar o novo instalador. O passo a passo está em [Primeira atualização a partir da v1.1.0 publicada](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada). Se o CLI instalado já aceita `--exigir-assinatura`, peça o arquivo `allowed_signers` por um canal de confiança e rode
    `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>`.
 3. **Depois disso, cada atualização é conferida sozinha.** Se aparecer "versão nova SEM assinatura válida", não contorne:
    espere a versão assinada e avise quem mantém o DG Claw. Quem precisa instalar algo sem assinatura atualiza o clone à mão e

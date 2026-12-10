@@ -92,13 +92,16 @@ ser de outro clone), e a tag local é conferida contra ele antes do push.
     -q "select(.state==\"MERGED\" and .baseRefName==\"main\" and .headRefName==\"release/v$VERSAO\").mergeCommit.oid")"
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
   OFICIAL=https://github.com/DGatoM/DG-Claw.git
-  [ "$(git cat-file -t "refs/tags/v$VERSAO")" = tag ]                  # tag anotada, não leve
-  [ "$(git rev-parse "refs/tags/v$VERSAO^{commit}")" = "$SHA" ]       # a tag local aponta para o SHA do merge
+  TAG_OID="$(git rev-parse --verify "refs/tags/v$VERSAO")"
+  [ "$(git cat-file -t "$TAG_OID")" = tag ]                  # tag anotada, não leve
+  [ "$(git rev-parse "$TAG_OID^{commit}")" = "$SHA" ]       # a tag local aponta para o SHA do merge
   [ -s "$NOTAS" ]                                                 # o arquivo de notas existe e tem texto
   : "${SIGNATARIOS:?informe o caminho absoluto do allowed_signers oficial conferido por canal independente}"
   [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
-  git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" tag -v "v$VERSAO"
-  git push --no-follow-tags "$OFICIAL" "refs/tags/v$VERSAO:refs/tags/v$VERSAO"
+  [ "$(git cat-file tag "$TAG_OID" | sed -n '1,/^$/{s/^tag //p;}')" = "v$VERSAO" ]
+  git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$TAG_OID"
+  git push --no-follow-tags "$OFICIAL" "$TAG_OID:refs/tags/v$VERSAO"
+  [ "$(git ls-remote --refs "$OFICIAL" "refs/tags/v$VERSAO" | cut -f1)" = "$TAG_OID" ]
   [ "$(git ls-remote "$OFICIAL" "refs/tags/v$VERSAO^{}" | cut -f1)" = "$SHA" ]   # a tag no repositório oficial também
   gh release create "v$VERSAO" -R DGatoM/DG-Claw --verify-tag --title "DG Claw $VERSAO" --notes-file "$NOTAS"
 )

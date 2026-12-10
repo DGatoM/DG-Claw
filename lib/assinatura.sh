@@ -131,7 +131,7 @@ _ass_ancora() {
     fi
     rm -f "$tmp"
     ATU_ASSINATURA_CHAVE=""
-    if [ -e "$ASS_ATIVADA" ]; then
+    if _ass_ja_ativada; then
         falha "esta maquina ja confere a assinatura das versoes (marcador $ASS_ATIVADA), mas a chave gravada ($ASS_ANCORA) sumiu ou esta vazia. Voltar ao modo sem conferencia nao e permitido." \
               "nao instalei nada. Se foi voce quem apagou, entregue o arquivo de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers>. Se nao foi, trate como incidente e avise quem mantem o DG Claw."
     fi
@@ -182,11 +182,12 @@ _ass_head_autenticado() {
     return 1
 }
 
-# O install.sh já está em execução a partir de uma distribuição escolhida pelo dono.
-# Guarda a chave dessa instalação sem declarar seu HEAD autenticado: isso exige tag válida.
-assinatura_inicializar_instalacao() (
-    [ "$ENSAIO" != 1 ] || return 0
-    local fonte="$1" arq temp
+_ass_ja_ativada() {
+    [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ] || grep -qxF 'DGCLAW_ASSINATURA_ATIVADA=1' "$DG_ETC/dgclaw.env" 2>/dev/null
+}
+
+_ass_area_protegida() {
+    local arq
     for arq in "$DG_ETC" "$ASS_DIR" "$ASS_ANCORA" "$ASS_ATIVADA" "$ASS_INSTALADO"; do
         [ -e "$arq" ] || [ -L "$arq" ] || continue
         if [ -L "$arq" ] || [ ! -O "$arq" ] || (( (8#$(stat -c %a -- "$arq") & 022) != 0 )); then
@@ -197,12 +198,22 @@ assinatura_inicializar_instalacao() (
             *) [ -f "$arq" ] || falha "o estado da assinatura não é arquivo regular." "confira $arq." ;;
         esac
     done
+}
+
+# O install.sh já está em execução a partir de uma distribuição escolhida pelo dono.
+# Guarda a chave dessa instalação sem declarar seu HEAD autenticado: isso exige tag válida.
+assinatura_inicializar_instalacao() (
+    [ "$ENSAIO" != 1 ] || return 0
+    local fonte="$1" temp
+    _ass_area_protegida
+    command -v ssh-keygen >/dev/null || falha "falta ssh-keygen para conferir a chave pública." "instale o pacote openssh-client e repita."
     if [ -e "$ASS_ANCORA" ]; then
         _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança."
-        [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA")
+        [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA") || return 1
+        definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_ASSINATURA_ATIVADA 1 644
         return
     fi
-    if [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ]; then
+    if _ass_ja_ativada; then
         falha "a chave da instalação já protegida está ausente." "recupere a chave por um canal de confiança antes de continuar."
     fi
     if [ ! -f "$fonte" ] || [ -L "$fonte" ]; then
@@ -215,6 +226,7 @@ assinatura_inicializar_instalacao() (
     (umask 022; date +%F > "$temp/ativada") || return 1
     chmod 755 "$temp" || return 1
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
+    definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_ASSINATURA_ATIVADA 1 644 || return 1
     info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
     _ass_impressoes "$ASS_ANCORA"
 )
@@ -232,7 +244,8 @@ _ass_persistir() {
 assinatura_persistir_antes() {
     [ "$ATU_ASSINATURA" = ativa ] && [ "$ENSAIO" != 1 ] || return 0
     [ -n "$ATU_CHAVE_EXTERNA" ] && [ -s "$ATU_ASSINATURA_CHAVE" ] || return 0
-    if [ -s "$ASS_ANCORA" ] && [ -e "$ASS_ATIVADA" ]; then return 0; fi
+    _ass_area_protegida
+    if [ -e "$ASS_ATIVADA" ] && _ass_chaves_validas "$ASS_ANCORA"; then return 0; fi
     _ass_persistir "$ATU_ASSINATURA_CHAVE" "" \
         || falha "nao consegui gravar a chave de assinatura em $ASS_DIR antes de instalar; sem ela o DG Claw voltaria a atualizar sem conferir." \
                  "confira a permissao e o espaco de $DG_ETC e rode de novo. Nada foi instalado."

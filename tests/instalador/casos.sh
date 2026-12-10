@@ -1876,7 +1876,8 @@ caso_assinatura_primeira_atualizacao() {
     git init -q -b main "$FALSO" || { afirma "preparação Git da instalação" false; return 1; }
     ssh-keygen -q -t ed25519 -N '' -f "$TMP/assinante" || { afirma "preparação Git da instalação" false; return 1; }
     printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$TMP/assinante.pub")" > "$fonte"
-    git -C "$FALSO" add . && git -C "$FALSO" commit -qm inicial || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" add . || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" commit -qm inicial || { afirma "preparação Git da instalação" false; return 1; }
     git clone -q --bare "$FALSO" "$TMP/oficial.git" || { afirma "preparação Git da instalação" false; return 1; }
     git -C "$FALSO" remote add origin "$TMP/oficial.git"
     git -C "$FALSO" fetch -q origin && git -C "$FALSO" branch -qu origin/main
@@ -1904,4 +1905,7 @@ caso_assinatura_primeira_atualizacao() {
     rm "$estado/allowed_signers"
     nega "perda de chave após ativação exige recuperação externa" instalacao_basica
     nega "não reconstitui chave perdida do clone" test -e "$estado/allowed_signers"
+    mv "$estado" "$TMP/estado-anterior"
+    nega "perda da pasta inteira após a troca de chave exige recuperação externa" instalacao_basica
+    nega "conserva a recusa mesmo sem a pasta" test -e "$estado/allowed_signers"
 }

@@ -656,7 +656,7 @@ baixar_chave() {
 
 instalar_pacotes() {
     passo "Instalando os pacotes"
-    local base=(curl ca-certificates gnupg) faltam=() p
+    local base=(curl ca-certificates gnupg openssh-client) faltam=() p
     local todos=(podman uidmap git jq ufw dnsutils rsync python3 build-essential)
     # Atras de um proxy existente quem manda no HTTPS e no firewall de entrada e a pessoa: nada de
     # Caddy nem de ufw instalados por nos (os demais pacotes sao os mesmos).

@@ -55,13 +55,59 @@ Uma instalação de versão anterior que ainda não tem a chave gravada não tem
 valer (e é gravada em `/etc/dgclaw/assinatura`, o que liga a proteção para sempre). Confira com a impressão digital que o Danilo divulgou **fora do repositório** (aula, site ou mensagem
 direta). Se for diferente, interrompa ou volte com `sudo dgclaw atualizar --voltar <backup>`.
 
-Quem quer evitar até esse momento recebe o arquivo `allowed_signers` por um canal de confiança e roda:
+Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento recebe o arquivo `allowed_signers` por um canal de confiança e roda:
 
 ```bash
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers
 ```
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
+
+### Primeira atualização a partir da v1.1.0 publicada
+
+O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão pode pedir
+ao Admin que confira a tag **antes de executar qualquer arquivo novo**. Para essa migração, o
+Admin precisa do arquivo público oficial `allowed_signers`, recebido por canal independente e
+conferido pela impressão digital. O procedimento abaixo se aplica à instalação padrão, sem mudanças
+locais no código. Se o clone instalado tiver personalizações, o Admin deve identificá-las no backup
+e combinar a preservação delas com o dono antes de trocar de clone.
+
+No terminal administrativo do servidor, defina `SIGNATARIOS` como o caminho absoluto desse arquivo
+de confiança. O clone novo fica em uma pasta privada, persistente e exclusiva da instalação.
+
+```bash
+set -euo pipefail
+: "${SIGNATARIOS:?informe o arquivo oficial de confiança}"
+[[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
+oficial=https://github.com/DGatoM/DG-Claw.git
+dgclaw backup
+clone=$(mktemp -d /root/dgclaw-release.XXXXXXXX)
+git -c core.hooksPath=/dev/null clone --no-checkout "$oficial" "$clone"
+cd "$clone"
+obj=$(git rev-parse --verify refs/tags/v1.2.0)
+test "$(git cat-file -t "$obj")" = tag
+test "$(git cat-file tag "$obj" | sed -n '1,/^$/{s/^tag //p;}')" = v1.2.0
+git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$obj"
+destino=$(git rev-parse "$obj^{commit}")
+test "$(git show "$destino:VERSION")" = 1.2.0
+git show "$destino:seguranca/assinatura/allowed_signers" | cmp - "$SIGNATARIOS"
+git -c core.hooksPath=/dev/null checkout -B main "$destino"
+git branch --set-upstream-to=origin/main main
+dgclaw atualizar --repo "$clone" --sem-baixar --simular
+```
+
+O Admin confere se a linha `DESTINO=` da simulação coincide com `$destino`, lê o relatório
+e apresenta o parecer ao dono. Depois de um parecer seguro e da confirmação do dono, no mesmo terminal:
+
+```bash
+test "$(git rev-parse HEAD)" = "$destino"
+test -z "$(git status --porcelain --untracked-files=all --ignored)"
+dgclaw atualizar --repo "$clone" --sem-baixar --parecer segura --commit "$destino" --motivo "Tag SSH e relatório conferidos"
+dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono
+```
+
+Aqui a opção `--sem-baixar` mantém o commit que acabou de ser autenticado. O novo instalador grava a chave
+na área protegida. As próximas atualizações usam o fluxo normal pelo Admin.
 
 ## Passo a passo de quem mantém o projeto (uma vez)
 
