@@ -13,14 +13,19 @@ BLOCO = 65536
 
 
 def reservar(etc):
-    real = etc == Path("/etc")
+    if etc != Path("/etc"):
+        # DGCLAW_RAIZ também aceita uma raiz de instalação ainda vazia.
+        etc.mkdir(mode=0o755, exist_ok=True)
     with ExitStack() as pilha:
+        diretorio = os.open(etc, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        pilha.callback(os.close, diretorio)
+        real = os.path.samestat(os.fstat(diretorio), os.stat("/etc"))
         if real:
             libc = ctypes.CDLL(None)
             if libc.lckpwdf() != 0:
                 raise ValueError("cadastro de identidades ocupado")
             pilha.callback(libc.ulckpwdf)
-        nss = etc / "nsswitch.conf"
+        nss = Path(f"/proc/self/fd/{diretorio}/nsswitch.conf")
         if nss.exists():
             for linha in nss.read_text().splitlines():
                 nome, _, fontes = linha.partition(":")
@@ -31,7 +36,7 @@ def reservar(etc):
         ids_host = {"subuid": {u.pw_uid for u in usuarios} | {0}, "subgid": {g.gr_gid for g in grupos} | {u.pw_gid for u in usuarios} | {0}}
         faltam = []
         for nome in ("subuid", "subgid"):
-            fd = os.open(etc / nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)
+            fd = os.open(nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644, dir_fd=diretorio)
             arquivo = pilha.enter_context(os.fdopen(fd, "r+b"))
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:

@@ -6,6 +6,14 @@ from tempfile import TemporaryDirectory
 
 
 class Reserva(unittest.TestCase):
+    def test_cria_tabelas_na_raiz_de_instalacao_vazia(self):
+        with TemporaryDirectory() as pasta:
+            etc = Path(pasta) / 'etc'
+            script = Path(__file__).parents[1] / 'podman-subids.py'
+            subprocess.run([sys.executable, '-I', script, etc], check=True)
+            for tabela in ('subuid', 'subgid'):
+                self.assertEqual((etc / tabela).read_text(), 'containers:100000:65536\n')
+
     def test_preserva_as_duas_tabelas_e_pula_colisoes(self):
         with TemporaryDirectory() as pasta:
             etc = Path(pasta)
