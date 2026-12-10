@@ -30,6 +30,7 @@ TRAB="$TMP/trabalho"; ORIGEM="$TMP/origem.git"; CLONE="$TMP/clone"
 mkdir -p "$TRAB/bin" "$TRAB/web" "$TRAB/runner" "$TRAB/container" "$TRAB/templates/admin" \
     "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
 cp "$REPO/install.sh" "$TRAB/install.sh"
+cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
 cp -r "$REPO/lib" "$TRAB/lib"
 printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
 echo 'console.log("web")' >"$TRAB/web/server.js"

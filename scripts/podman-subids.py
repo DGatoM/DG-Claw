@@ -28,7 +28,7 @@ def reservar(etc):
                     raise ValueError("a fonte de IDs subordinados é externa")
         ocupados, reservados = [], []
         usuarios, grupos = (pwd.getpwall(), grp.getgrall()) if real else ([], [])
-        ids_host = {"subuid": {u.pw_uid for u in usuarios} | {0}, "subgid": {g.gr_gid for g in grupos} | {0}}
+        ids_host = {"subuid": {u.pw_uid for u in usuarios} | {0}, "subgid": {g.gr_gid for g in grupos} | {u.pw_gid for u in usuarios} | {0}}
         faltam = []
         for nome in ("subuid", "subgid"):
             fd = os.open(etc / nome, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)

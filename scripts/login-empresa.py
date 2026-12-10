@@ -318,9 +318,17 @@ class Sessao:
             const posicao = (el) => {
                 const r = el.getBoundingClientRect();
                 return [r.x,r.y,r.width,r.height,el.form,el.type,el.formAction,el.formMethod,el.disabled,el.name,el.value,el.checked,
-                    el.options ? Array.from(el.options, o => o.selected).join() : null,
+                    el.options ? JSON.stringify(Array.from(el.options, o => [o.value, o.selected, o.disabled])) : null,
                     el.matches("button,[role=button]") ? el.textContent : null,
                     el.matches("input[type=submit]") ? el.value : null];
+            };
+            globalThis.exibidoNaRegiao = el => {
+                const r = el.getBoundingClientRect(), area = regiao.getBoundingClientRect();
+                if (!el.checkVisibility({opacityProperty:true, visibilityProperty:true})
+                    || !r.width || !r.height || r.left < area.left || r.right > area.right
+                    || r.top < area.top || r.bottom > area.bottom) return false;
+                const centro = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                return centro !== null && el.contains(centro);
             };
             const controles = observar();
             if (controles.length > 128) return false;
@@ -384,6 +392,7 @@ class Sessao:
                     if (!globalThis.controlesExibidos.includes(el) || el.type === 'password') return;
                     if (el.type === 'hidden' && (!permitidos.includes(el.name)
                         || globalThis.ocultosDaCaptura.get(el) !== el.value)) return;
+                    if (el.type !== 'hidden' && !globalThis.exibidoNaRegiao(el)) return;
                     if (el.name === '_charset_' || el.hasAttribute('dirname')) return;
                     if (el.matches(':disabled') || el.type === 'reset' || el.type === 'button'
                         || (el.type === 'submit' && el !== botao)

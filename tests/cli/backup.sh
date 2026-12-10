@@ -255,6 +255,13 @@ afirma "devolve a chave anterior por inteiro" cmp -s "$TMP/chave-anterior" "$RAI
 afirma "devolve o catálogo anterior por inteiro" cmp -s "$TMP/catalogo-posterior.json" "$RAIZ/srv/empresa-web/empresa/catalogo.json"
 nega "a dupla falha mantém a conta dedicada desligada" test -e "$casa/config/youtube-conta-dedicada"
 nega "recuperação incompleta mantém os serviços parados" grep -Eq '^systemctl start dgclaw-web|^podman start dgclaw-' "$STUB_LOG"
+antes_dupla=$(sed -n 's/.*o comando de recuperacao e: sudo dgclaw restaurar //p' "$TMP/empresa-dupla-falha.txt" | tail -1)
+printf '{\n' >"$ETC/agentes.json"
+dgclaw restaurar "$antes_dupla" >"$TMP/retomar-dupla.log" 2>&1
+igual "retoma pelo registro empresarial após dupla falha e cadastro incompleto" 0 "$?"
+afirma "a retomada recompõe os donos anteriores" cmp -s "$TMP/donos-anteriores" "$RAIZ/srv/empresa-web/donos.json"
+afirma "encerra o registro após refazer as projeções" test -f "$antes_dupla/restauracao-concluida.json"
+
 dgclaw restaurar "$ultimo" >"$TMP/empresa-restaurada.txt" 2>&1
 rc=$?
 igual "reconcilia após restaurar o catálogo externo" 0 "$rc"

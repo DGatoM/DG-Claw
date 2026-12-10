@@ -30,6 +30,7 @@ montar() {
     printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     : >"$DGCLAW_STUB_LOG"; : >"$STUB_LOG"
     cp "$REPO/install.sh" "$TRAB/install.sh"
+    cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
     printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
     echo 'console.log("web v1")' >"$TRAB/web/server.js"
