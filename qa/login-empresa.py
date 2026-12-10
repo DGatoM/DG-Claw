@@ -273,6 +273,11 @@ class Renovacao(unittest.IsolatedAsyncioTestCase):
                 await s.pagina.locator("#desafio").evaluate("(b) => b.replaceWith(b.cloneNode(true))")
                 self.assertIn("erro", await s.agir(clique))
                 clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
+                # O mesmo formulário e botão podem continuar na tela após a troca do destino.
+                await s.pagina.locator("form").evaluate("(f) => f.action = '/outro-destino'")
+                self.assertIn("erro", await s.agir(clique))
+                await s.pagina.locator("form").evaluate("(f) => f.action = '/validar'")
+                clique["captura"] = (await s.agir({"acao": "ver", "humano": True}))["captura"]
                 await s.pagina.locator("form").evaluate("(f) => f.addEventListener('submit', e => e.preventDefault(), {once:true})")
                 await s.agir(clique)
                 await s.pagina.wait_for_timeout(50)

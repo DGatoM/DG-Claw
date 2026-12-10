@@ -22,6 +22,11 @@ class ArquivoExtra(unittest.TestCase):
                                      capture_output=True)
             self.assertNotEqual(segunda.returncode, 0)
             self.assertIn(str(area).encode(), segunda.stderr)
+            legado = area.parent / '.restauracao-pendente-17-23'
+            legado.write_text('{}')
+            recusa = subprocess.run(cli + ['estado', *args], capture_output=True)
+            self.assertNotEqual(recusa.returncode, 0)
+            legado.unlink()
             for acao, esperado in [('estado', 'preparando'), ('ligados', 'primeiro segundo'), ('web', '1')]:
                 self.assertEqual(subprocess.check_output(cli + [acao, *args], text=True).strip(), esperado)
             subprocess.run(cli + ['concluir', *args], check=True)
