@@ -30,7 +30,7 @@ disponíveis e o Claude Code ou o Codex já logado no servidor. O instalador mos
 português e pode ser executado de novo sem estragar nada. Ao terminar, ele entrega o endereço do painel e
 um link de primeiro acesso (uso único, 30 minutos), onde você cadastra a senha no navegador.
 
-Para instalar, receba o arquivo público de assinatura por um canal de confiança e siga o
+Para instalar, receba o arquivo público de assinatura e os comandos de verificação por um canal independente. Eles também constam no
 [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada). Ele confere a
 tag e a chave antes de executar o instalador no servidor. Após a verificação,
 `sudo ./install.sh --ensaio` mostra as etapas previstas.

@@ -26,7 +26,7 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
 ## Instalar a versão assinada
 
 Na própria VPS, use o Git e o `ssh-keygen` do sistema (pacotes `git` e `openssh-client`).
-Receba o arquivo público oficial `allowed_signers` e a impressão digital por um canal de confiança.
+Receba o arquivo público oficial `allowed_signers`, a impressão digital e o bloco de verificação abaixo na aula ou em uma mensagem independente do repositório. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 
@@ -57,7 +57,7 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Baixe o DG Claw de https://github.com/DGatoM/DG-Claw e siga a seção “Instalar a versão assinada” com o arquivo público que entreguei. Verifique a tag antes de executar o instalador.
+> Use a chave e os comandos de verificação que entreguei por este canal. Autentique a tag oficial v1.2.0 antes de abrir o projeto ou executar o instalador. Depois leia o INSTALL.md do commit assinado e faça a instalação.
 
 Com o projeto já aberto, basta **"instala"**. O Claude roda o comando acima sem senha nenhuma e mostra
 os dois links no fim. Ele não pergunta a senha no chat nem a passa por stdin.

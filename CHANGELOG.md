@@ -193,16 +193,9 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
 
-1. **A atualização em que a conferência passa a existir não tem como ser conferida.** A sua instalação ainda não tem a chave,
-   e ela chega junto com a versão nova. O comando mostra a impressão digital (`SHA256:...`) da chave que passa a valer.
-   Confira com a que o Danilo divulgou fora do repositório (aula, site ou mensagem direta); se for diferente, não siga e volte
-   com `sudo dgclaw atualizar --voltar <backup>`.
-2. **Para quem vem da v1.1.0 publicada**, o Admin confere a tag com Git e o arquivo de confiança antes de rodar o novo instalador. O passo a passo está em [Primeira atualização a partir da v1.1.0 publicada](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada). Se o CLI instalado já aceita `--exigir-assinatura`, peça o arquivo `allowed_signers` por um canal de confiança e rode
-   `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>`.
-3. **Depois disso, cada atualização é conferida sozinha.** Se aparecer "versão nova SEM assinatura válida", não contorne:
-   espere a versão assinada e avise quem mantém o DG Claw. Quem precisa instalar algo sem assinatura atualiza o clone à mão e
-   usa `--sem-baixar`, sabendo que nesse caso nada é conferido.
-4. **A atualização passa a instalar a versão (tag) assinada mais nova**, e não mais a ponta da `main`.
+1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
 (a ponte do DG Claw, a Z-API, a Evolution) tem risco de banimento do número, e em alguns casos até pela API
