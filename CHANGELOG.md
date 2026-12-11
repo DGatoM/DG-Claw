@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+- Fonte oficial da chave de assinatura fora do GitHub: https://cpdf.ai/dgclaw/allowed_signers, com bloco de conferência no README, no INSTALL.md e no docs/ASSINATURA.md. O Admin passa a conferir a chave no cpdf.ai em toda atualização.
+
+### Como atualizar
+
+Nesta versão há uma regra nova para o Admin conferir a chave de assinatura no site cpdf.ai antes de cada atualização. Ela precisa entrar nas instruções do Admin sem apagar o que você já personalizou.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.

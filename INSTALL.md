@@ -26,15 +26,26 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
 ## Instalar a versão assinada
 
 Na própria VPS, use o Git e o `ssh-keygen` do sistema (pacotes `git` e `openssh-client`).
-Receba o arquivo público oficial `allowed_signers`, a impressão digital e o bloco de verificação abaixo na aula ou em uma mensagem independente do repositório. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
+A chave pública oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital esperada é
+`SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Rode este bloco para baixar e conferir (ele define `SIGNATARIOS`):
+
+```bash
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"
+curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$SIGNATARIOS"
+curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | cmp - "$SIGNATARIOS" && echo "cpdf.ai e GitHub trazem a mesma chave"
+awk '{print $3" "$4}' "$SIGNATARIOS" | ssh-keygen -lf -
+```
+
+A última linha deve mostrar `256 SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw no comment (ED25519)`. Se o `cmp` acusar diferença ou a
+impressão digital for outra, pare e avise quem mantém o DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 
-No Bash, defina `SIGNATARIOS` como o caminho absoluto do arquivo conferido. Para a v1.2.0:
+Com o `SIGNATARIOS` já conferido, siga para a v1.2.0:
 
 ```bash
 set -euo pipefail
-: "${SIGNATARIOS:?informe o caminho do allowed_signers oficial recebido por canal independente}"
+: "${SIGNATARIOS:?rode antes o bloco de conferência da chave}"
 [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
 mkdir -m 700 DG-Claw
 git -c core.hooksPath=/dev/null clone --no-checkout https://github.com/DGatoM/DG-Claw.git DG-Claw
@@ -63,7 +74,7 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Use a chave e os comandos de verificação que entreguei por este canal. Autentique a tag oficial v1.2.0 antes de abrir o projeto ou executar o instalador. Depois leia o INSTALL.md do commit assinado e faça a instalação.
+> Baixe a chave de https://cpdf.ai/dgclaw/allowed_signers e confira a impressão digital SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw com o bloco de conferência do INSTALL.md. Autentique a tag oficial v1.2.0 antes de abrir o projeto ou executar o instalador. Depois leia o INSTALL.md do commit assinado e faça a instalação.
 
 Com o projeto já aberto, basta **"instala"**. O Claude roda o comando acima sem senha nenhuma e mostra
 os dois links no fim. Ele não pergunta a senha no chat nem a passa por stdin.

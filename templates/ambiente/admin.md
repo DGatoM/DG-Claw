@@ -307,7 +307,14 @@ versão nova, se é segura e o que ele ganha, grave o parecer e pergunte se quer
 `dgclaw atualizar --checar` confere na hora (mostra só as versões; para o resumo, mande o dono ver a faixa do painel), e `dgclaw atualizar --aviso desligar` desliga o aviso se o dono
 pedir. Detalhes: `/opt/dgclaw/app/docs/AVISO-DE-ATUALIZACAO.md`.
 
-- `dgclaw atualizar` só instala versão (tag `vX.Y.Z`) assinada pela chave do projeto (a chave que vale fica em `/etc/dgclaw/assinatura`, fora do clone; nunca apague nem edite esse arquivo). Se ele recusar por falta de assinatura, **não contorne** (nem com `--sem-baixar`, nem baixando na mão): conte ao dono o que a mensagem disse e espere a versão assinada. Na primeira adoção ele imprime a impressão digital da chave nova: mostre ao dono e peça que confira com a que o Danilo divulgou fora do repositório. Detalhes: `docs/ASSINATURA.md`.
+- `dgclaw atualizar` só instala versão (tag `vX.Y.Z`) assinada pela chave do projeto (a chave que vale fica em `/etc/dgclaw/assinatura`, fora do clone; nunca apague nem edite esse arquivo). Se ele recusar por falta de assinatura, **não contorne** (nem com `--sem-baixar`, nem baixando na mão): conte ao dono o que a mensagem disse e espere a versão assinada.
+- **Em toda atualização, antes de rodar `dgclaw atualizar`, confira a chave no site oficial** (https://cpdf.ai/dgclaw/allowed_signers), nunca só a do GitHub:
+  1. Rode o bloco de conferência do `docs/ASSINATURA.md` (seção "Onde conferir a chave"): ele baixa o arquivo para `$SIGNATARIOS` (`/root/dgclaw-allowed_signers` no Admin, que roda como root; se a variável se perder entre um comando e outro, use esse caminho) e mostra a impressão digital, que deve ser `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
+  2. Se `/etc/dgclaw/assinatura/allowed_signers` já existe, toda impressão digital desse arquivo gravado precisa aparecer também no arquivo do site. Compare as impressões, não o arquivo inteiro, porque uma troca de chave acrescenta uma chave nova.
+  3. Atualize com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS"`, e o CLI confere a assinatura da tag com a chave do site. No CLI da v1.1.0, que não tem essa opção, siga "Primeira atualização a partir da v1.1.0 publicada" do `docs/ASSINATURA.md`, que verifica a tag com o mesmo `$SIGNATARIOS`.
+  4. Se tudo bater, siga a atualização direto, sem pedir ao dono que confira impressão digital.
+  5. Se o download falhar, a impressão digital não for a esperada (ou a gravada não estiver no site), ou a conferência da tag recusar, pare e não instale nada. Diga ao dono exatamente: "A assinatura não está batendo com a que está no site, verifique com o suporte antes de instalar." Nunca contorne (nada de `--sem-baixar`).
+  Detalhes: `docs/ASSINATURA.md`.
 
 ### Integração de um agente com defeito
 

@@ -157,10 +157,12 @@ Opções que você usa só quando preciso:
    os arquivos. Com `--forcar-local` guarda tudo em `git stash push -u -m dgclaw-atualizar-<data>` e
    avisa o nome do stash. Nunca faz `reset --hard` nem `clean`.
 2b. **Confere a assinatura** (junto com o relatório "O que muda", antes do backup, quando a instalação tem a chave): só instala a tag `vX.Y.Z` assinada pela
-   chave do projeto. Se recusar, **não contorne e não use `--sem-baixar` para driblar**: conte ao dono o que a mensagem
-   disse e espere a versão assinada. Na primeira adoção (instalação sem a chave), mostre ao dono a impressão digital que
-   o comando imprime e peça que ele confira com a que o Danilo divulgou fora do repositório antes de seguir. Detalhes em
-   [ASSINATURA.md](ASSINATURA.md).
+   chave do projeto. Em **toda** atualização o Admin antes confere a chave no site oficial:
+   1. roda o bloco de conferência do [ASSINATURA.md](ASSINATURA.md), que baixa https://cpdf.ai/dgclaw/allowed_signers para `$SIGNATARIOS` e mostra a impressão digital (esperada: `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`);
+   2. se `/etc/dgclaw/assinatura/allowed_signers` já existe, toda impressão digital desse arquivo precisa aparecer também no arquivo do site (compare as impressões, não o arquivo inteiro, por causa da troca de chave que acrescenta uma chave nova);
+   3. atualiza com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS"`. No CLI da v1.1.0, que não tem essa opção, segue "Primeira atualização a partir da v1.1.0 publicada" do ASSINATURA.md, que verifica a tag com o mesmo `$SIGNATARIOS`;
+   4. se tudo bater, segue direto, sem pedir ao dono que confira impressão digital;
+   5. se o download falhar, a impressão digital não for a esperada (ou a gravada não estiver no site), ou a conferência da tag recusar, para e não instala nada. Diz ao dono: "A assinatura não está batendo com a que está no site, verifique com o suporte antes de instalar." Nunca contorna, nem com `--sem-baixar`.
 3. **Confere o disco**: precisa do tamanho do backup mais uns 6 GB para a imagem nova.
 4. **Backup datado** em `/var/backups/dgclaw/<AAAAMMDD-HHMMSS>/` (pasta 700, só root): `config.tar.gz`
    (`/etc/dgclaw`), `dados.tar.gz` (`/var/lib/dgclaw` inteiro), `admin.tar.gz` (`/opt/dgclaw/admin`),

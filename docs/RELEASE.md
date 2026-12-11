@@ -96,7 +96,7 @@ ser de outro clone), e a tag local é conferida contra ele antes do push.
   [ "$(git cat-file -t "$TAG_OID")" = tag ]                  # tag anotada, não leve
   [ "$(git rev-parse "$TAG_OID^{commit}")" = "$SHA" ]       # a tag local aponta para o SHA do merge
   [ -s "$NOTAS" ]                                                 # o arquivo de notas existe e tem texto
-  : "${SIGNATARIOS:?informe o caminho absoluto do allowed_signers oficial conferido por canal independente}"
+  : "${SIGNATARIOS:?informe o caminho absoluto do allowed_signers oficial, baixado de https://cpdf.ai/dgclaw/allowed_signers e conferido}"
   [[ "$SIGNATARIOS" = /* && -s "$SIGNATARIOS" ]]
   [ "$(git cat-file tag "$TAG_OID" | sed -n '1,/^$/{s/^tag //p;}')" = "v$VERSAO" ]
   git -c gpg.format=ssh -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.ssh.allowedSignersFile="$SIGNATARIOS" verify-tag "$TAG_OID"
@@ -116,8 +116,8 @@ runner e o primeiro cabeçalho lançado do CHANGELOG dizem o mesmo número. O `p
 ## Assinatura da tag
 
 Toda versão usa uma tag assinada com a chave SSH do projeto. A chave privada fica na máquina
-que assina. A impressão digital pública acompanha as notas de release e é divulgada também por
-um canal independente. Consulte o [procedimento de assinatura](ASSINATURA.md).
+que assina. A impressão digital pública acompanha as notas de release e é divulgada também em
+https://cpdf.ai/dgclaw/allowed_signers (fonte fora do GitHub). Consulte o [procedimento de assinatura](ASSINATURA.md).
 
 ## Por que o aviso às vezes mostra o commit
 

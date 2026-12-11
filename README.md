@@ -30,9 +30,18 @@ disponíveis e o Claude Code ou o Codex já logado no servidor. O instalador mos
 português e pode ser executado de novo sem estragar nada. Ao terminar, ele entrega o endereço do painel e
 um link de primeiro acesso (uso único, 30 minutos), onde você cadastra a senha no navegador.
 
-Para instalar, receba o arquivo público de assinatura e os comandos de verificação por um canal independente. Eles também constam no
-[roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada). Ele confere a
-tag e a chave antes de executar o instalador no servidor. Após a verificação,
+Para instalar, baixe a chave pública de assinatura de https://cpdf.ai/dgclaw/allowed_signers e confira a impressão
+digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw` com este bloco:
+
+```bash
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"
+curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$SIGNATARIOS"
+curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | cmp - "$SIGNATARIOS" && echo "cpdf.ai e GitHub trazem a mesma chave"
+awk '{print $3" "$4}' "$SIGNATARIOS" | ssh-keygen -lf -
+```
+
+O [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada) usa essa chave para
+conferir a tag antes de executar o instalador no servidor. Após a verificação,
 `sudo ./install.sh --ensaio` mostra as etapas previstas.
 
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
