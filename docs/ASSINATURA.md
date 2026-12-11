@@ -53,8 +53,8 @@ A fonte oficial da chave pública fora do GitHub é https://cpdf.ai/dgclaw/allow
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
 ( d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-  curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
-  curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+  curl -fsSL --proto '=https' --max-time 30 --max-filesize 4096 https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+  curl -fsSL --proto '=https' --max-time 30 --max-filesize 4096 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
   cmp -s "$d/site" "$d/github" &&
   echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
   awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
