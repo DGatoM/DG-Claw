@@ -14,14 +14,12 @@ gravar, a tela abre sozinha.
 Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo Web a partir do pacote
 `novnc` do próprio servidor, que o instalador coloca no lugar. Eles não vêm do container do agente: o
 painel nunca executa, na origem que recebe o cookie do dono, código que veio de dentro de um agente. Sem
-o pacote a Tela não abre e o Web responde com o motivo; a correção é `sudo apt-get install -y novnc`.
-O instalador não confere nem reinstala um noVNC que já está instalado, e não instala por cima de uma
-pasta `/usr/share/novnc` feita à mão (só avisa). Quem confere é o Web, a cada abertura da Tela: ele
-compara o `vnc.html` e os módulos que a página usa com o registro do pacote e, se algum estiver diferente,
-explica o motivo e o comando de reparo (`sudo apt-get install --reinstall novnc`, que repõe o pacote inteiro).
-Toda mensagem de reparo pede, antes de reinstalar, para conferir que `/usr/share/novnc`, as pastas dentro dela
-e `/var/lib/dpkg` são pastas comuns do root, sem links e sem escrita de grupo ou outros, porque o apt roda como
-root, segue link de pasta e executa os scripts do pacote guardados ali.
+o pacote a Tela não abre e o Web responde com o caminho exato que falhou, sem dar comando nenhum, e aponta a
+seção [Reparo do noVNC](#reparo-do-novnc) deste documento. Quem confere é o Web, a cada abertura da Tela: ele
+compara o `vnc.html` e os módulos que a página usa com o registro do pacote. O instalador olha o estado
+real do pacote no dpkg: instalado (inclusive retido) fica como está, instalação interrompida e pasta
+`/usr/share/novnc` que já existe sem o pacote viram só um aviso apontando a mesma seção, e só um pacote
+ausente, com o caminho livre, é instalado.
 
 ## Para que serve
 
@@ -144,6 +142,32 @@ agente está desligado. A API `GET <painel>/api/tela` devolve o mesmo em `proble
 | Servidor arm64 | `navegador-alternativo` (aviso, não é erro) | Nada a fazer: a Tela usa o Chromium. |
 
 Em todos os casos o log da unidade diz o resto: `podman exec dgclaw-<slug> journalctl -u dgclaw-tela-<parte> -n 30`.
+
+## Reparo do noVNC
+
+Para quem administra o servidor. Siga na ordem e não pule o passo 2: o apt roda como root, segue link de pasta
+e executa os scripts do pacote guardados em `/var/lib/dpkg/info`.
+
+1. Leia a mensagem da Tela. Ela diz o caminho exato que falhou e o motivo.
+2. Confira cada pasta do caminho, de `/` até `/usr/share/novnc`, e também `/var/lib/dpkg` e
+   `/var/lib/dpkg/info`. Todas devem ser pastas comuns do root, sem link e sem escrita de grupo ou outros:
+   `namei -l /usr/share/novnc/vnc.html` e `namei -l /var/lib/dpkg/info/novnc.md5sums`. Se alguma estava
+   gravável por outra conta, corrigir a permissão não basta: o que estava ali pode ter sido trocado, inclusive
+   os scripts do pacote em `/var/lib/dpkg/info`. Trate o servidor como possivelmente comprometido e restaure
+   de uma fonte confiável antes de rodar qualquer apt.
+3. Veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+
+   | Resultado | Situação |
+   | --- | --- |
+   | `install ok installed` | instalado |
+   | `hold ok installed` | instalado e retido: decida sobre a retenção antes de mexer |
+   | `unpacked`, `half-installed` ou `half-configured` no fim | instalação interrompida: `sudo dpkg --configure -a` e depois reinstale |
+   | sem registro, `not-installed` ou `config-files` | ausente |
+
+4. Se existe um `/usr/share/novnc` personalizado ou de outro serviço, guarde uma cópia antes.
+5. Só então: pacote ausente, `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`); pacote instalado
+   com arquivo faltando ou alterado, `sudo apt-get install --reinstall novnc`.
+6. Abra a Tela de novo.
 
 ## Variáveis do painel
 

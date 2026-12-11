@@ -852,20 +852,66 @@ instalar_ffmpeg() {
     return 0
 }
 
-# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
-# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
-# instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
-# O instalador nao confere nem reinstala um noVNC que ja existe: o Web confere os arquivos do pacote a cada
-# abertura da Tela e explica o problema ali. Uma pasta feita a mao nunca e sobrescrita pelo apt daqui.
-instalar_novnc() {
-    if pacote_instalado novnc; then
-        ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+# novnc_estado: le o estado real do pacote novnc no dpkg e guarda em NOVNC_ESTADO uma palavra: ok, ausente, estranho ou erro.
+# (Sem subshell: o chamador le tambem NOVNC_STATUS e NOVNC_DESEJO.)
+# Em NOVNC_STATUS fica o Status literal, so com letras minusculas, espaco e hifen (o texto sai num aviso).
+# `ok` = instalado e configurado (desejo install ou hold). `ausente` = sem registro, removido ou so com
+# configuracao restante. `estranho` = qualquer estado intermediario (instalacao interrompida, a reinstalar).
+# `erro` = o dpkg-query falhou por outro motivo.
+novnc_estado() {
+    local saida rc=0 desejo marca estado
+    NOVNC_STATUS=""; NOVNC_DESEJO=""; NOVNC_ESTADO=""
+    # shellcheck disable=SC2016
+    saida="$(LC_ALL=C dpkg-query -W -f='${Status}' novnc 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$saida" in
+            *"no packages found"*) NOVNC_ESTADO=ausente ;;
+            *) NOVNC_ESTADO=erro ;;
+        esac
         return 0
     fi
+    read -r desejo marca estado <<<"$saida"
+    NOVNC_STATUS="$(printf '%s' "$saida" | tr -cd 'a-z -')"
+    if [ "$estado" = installed ] && [ "$marca" = ok ] && { [ "$desejo" = install ] || [ "$desejo" = hold ]; }; then
+        NOVNC_DESEJO="$desejo"
+        NOVNC_ESTADO=ok
+    elif [ "$estado" = not-installed ] || [ "$estado" = config-files ]; then
+        NOVNC_ESTADO=ausente
+    else
+        NOVNC_ESTADO=estranho
+    fi
+}
+
+# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
+# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
+# instalacao: tudo vira aviso. Idempotente e sem reiniciar servico.
+# O instalador olha o estado real do pacote no dpkg e so chama o apt quando o pacote esta ausente e nao ha nada
+# em /usr/share/novnc. Pacote retido (hold) fica como esta; instalacao interrompida e pasta que ja existe sao
+# orientadas pela secao "Reparo do noVNC" de docs/TELA-DO-AGENTE.md, nunca mexidas aqui.
+instalar_novnc() {
+    novnc_estado
+    case "$NOVNC_ESTADO" in
+        ok)
+            if [ "$NOVNC_DESEJO" = hold ]; then
+                ok "noVNC ja instalado e retido (hold), a retencao foi mantida (a Tela confere os arquivos do pacote ao ser aberta)"
+            else
+                ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+            fi
+            return 0
+            ;;
+        estranho)
+            aviso "o pacote noVNC esta num estado que o instalador nao mexe (Status: $NOVNC_STATUS). Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+            return 0
+            ;;
+        erro)
+            aviso "nao deu para consultar o estado do pacote noVNC no dpkg. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente pode ficar sem abrir."
+            return 0
+            ;;
+    esac
     # Qualquer coisa ja existente no caminho (pasta, mesmo vazia, arquivo ou link) bloqueia o apt daqui: o apt roda
     # como root, e uma pasta que outra conta controla poderia ser trocada durante a extracao do pacote.
     if [ -L "$R/usr/share/novnc" ] || [ -e "$R/usr/share/novnc" ]; then
-        aviso "existe um /usr/share/novnc que nao veio do pacote novnc, e o instalador nao instala por cima. A Tela do agente usa o pacote. Se essa pasta estiver vazia ou puder ser substituida, guarde uma copia dela, remova-a e rode: sudo apt-get install novnc"
+        aviso "existe um /usr/share/novnc sem o pacote novnc registrado, e o instalador nao instala por cima. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
         return 0
     fi
     local cmd="apt-get install -y novnc"

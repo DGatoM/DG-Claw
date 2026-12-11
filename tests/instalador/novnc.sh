@@ -36,8 +36,9 @@ caso_novnc_pasta_manual_sem_pacote_nao_instala_por_cima() {
     echo 'feito a mao' >"$RAIZ/usr/share/novnc/outro.html"
     afirma "a instalacao termina com sucesso" instalacao_basica
     nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
-    afirma "mostra o aviso" tem "$SAIDA" "nao veio do pacote novnc"
-    afirma "o aviso diz o comando" tem "$SAIDA" "sudo apt-get install novnc"
+    afirma "mostra o aviso sem afirmar a origem" tem "$SAIDA" "existe um /usr/share/novnc sem o pacote novnc registrado"
+    afirma "o aviso aponta a secao do doc" tem "$SAIDA" "Reparo do noVNC"
+    nega "o aviso nao traz comando de remover" grep -qE 'rm -|remova' "$SAIDA"
     nega "o aviso nao lista nome de arquivo" grep -qF "outro.html" "$SAIDA"
     afirma "o arquivo sobreviveu" grep -q "feito a mao" "$RAIZ/usr/share/novnc/outro.html"
     limpar_cenario
@@ -49,7 +50,8 @@ caso_novnc_link_simbolico_sem_pacote_nao_instala_por_cima() {
     ln -s "$TMP/outro-novnc" "$RAIZ/usr/share/novnc"
     afirma "a instalacao termina com sucesso" instalacao_basica
     nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
-    afirma "mostra o aviso" tem "$SAIDA" "nao veio do pacote novnc"
+    afirma "mostra o aviso" tem "$SAIDA" "existe um /usr/share/novnc sem o pacote novnc registrado"
+    afirma "o aviso aponta a secao do doc" tem "$SAIDA" "Reparo do noVNC"
     limpar_cenario
 }
 
@@ -58,7 +60,8 @@ caso_novnc_pasta_vazia_sem_pacote_tambem_nao_instala() {
     mkdir -p "$RAIZ/usr/share/novnc"
     afirma "a instalacao termina com sucesso" instalacao_basica
     nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
-    afirma "mostra o aviso" tem "$SAIDA" "nao veio do pacote novnc"
+    afirma "mostra o aviso" tem "$SAIDA" "existe um /usr/share/novnc sem o pacote novnc registrado"
+    afirma "o aviso aponta a secao do doc" tem "$SAIDA" "Reparo do noVNC"
     limpar_cenario
 }
 
@@ -68,5 +71,50 @@ caso_novnc_com_falha_do_apt_avisa_e_segue() {
     afirma "a instalacao termina mesmo com o apt do novnc falhando" instalacao_basica
     afirma "o aviso diz o que rodar" tem "$SAIDA" "apt-get install -y novnc"
     afirma "o resto da instalacao seguiu (dgclaw.env)" test -f "$RAIZ/etc/dgclaw/dgclaw.env"
+    limpar_cenario
+}
+
+caso_novnc_retido_hold_nao_chama_apt() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_NOVNC_STATUS=hold ok installed")
+    criar_novnc_integro
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "mostra o ok com a retencao mantida" tem "$SAIDA" "a retencao foi mantida"
+    limpar_cenario
+}
+
+caso_novnc_instalacao_interrompida_avisa_e_nao_chama_apt() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_NOVNC_STATUS=install ok unpacked")
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso cita o estado" tem "$SAIDA" "Status: install ok unpacked"
+    afirma "o aviso aponta a secao do doc" tem "$SAIDA" "Reparo do noVNC"
+    limpar_cenario
+}
+
+caso_novnc_consulta_do_dpkg_falha_avisa_e_nao_chama_apt() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_DPKGQ_ERRO=1")
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz que nao deu para consultar" tem "$SAIDA" "nao deu para consultar o estado do pacote noVNC"
+    afirma "o aviso aponta a secao do doc" tem "$SAIDA" "Reparo do noVNC"
+    limpar_cenario
+}
+
+caso_novnc_so_config_restante_sem_pasta_instala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_NOVNC_STATUS=deinstall ok config-files")
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "apt instalou o novnc" grep -qE '^apt-get install -y .*novnc' "$STUB_LOG"
+    limpar_cenario
+}
+
+caso_novnc_sem_registro_e_sem_pasta_instala() {
+    novo_cenario
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "apt instalou o novnc" grep -qE '^apt-get install -y .*novnc' "$STUB_LOG"
     limpar_cenario
 }

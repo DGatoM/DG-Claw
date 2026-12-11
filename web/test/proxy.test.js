@@ -233,6 +233,12 @@ function gravarManifesto(pasta, destino) {
   fs.chmodSync(destino, 0o644);
 }
 
+/** A Tela nao da comando: toda mensagem de reparo aponta a secao do doc e nao traz apt, sudo nem dgclaw atualizar. */
+function conferirReparo(texto, nome) {
+  assert.match(texto, /Reparo do noVNC/, nome);
+  assert.doesNotMatch(texto, /apt|sudo|dgclaw atualizar/, nome);
+}
+
 /** Painel falso que conta os pedidos a /tela/novnc/ (o Web nunca deve consulta-lo) e devolve HTML do agente. */
 async function cenarioNovnc(extra) {
   const os = require('node:os');
@@ -363,10 +369,67 @@ test('noVNC: pasta ou arquivo gravável por grupo ou outros é recusado', async 
     fs.chmodSync(s.pasta, 0o777);
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
-    // Caminho inseguro: primeiro deixar a pasta do root, so depois reinstalar (o apt segue link de pasta).
-    assert.match(v.texto, /Antes de reinstalar, quem administra o servidor precisa conferir/);
-    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+    assert.match(v.texto, new RegExp(`O caminho ${s.pasta} do noVNC tem outro dono ou aceita escrita de grupo ou outros`));
+    conferirReparo(v.texto);
     assert.ok(!v.texto.includes('DO-HOST'));
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: ancestral acima da raiz gravável por grupo dá 503 citando exatamente esse caminho', async () => {
+  const s = await cenarioNovnc({ raizRel: 'inseguro/novnc' });
+  try {
+    const ancestral = path.join(s.pastaBase, 'inseguro');
+    fs.chmodSync(ancestral, 0o775);
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, new RegExp(`O caminho ${ancestral} do noVNC tem outro dono ou aceita escrita de grupo ou outros`));
+    assert.ok(!v.texto.includes(path.join(ancestral, 'novnc')));
+    conferirReparo(v.texto);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: raiz ausente dá 503 citando a pasta que não existe', async () => {
+  const s = await cenarioNovnc({ raizRel: 'nao-existe/novnc', semArquivos: true });
+  try {
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, new RegExp(`A pasta ${path.join(s.pastaBase, 'nao-existe')} nao existe`));
+    conferirReparo(v.texto);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: vnc.html ausente dá 503 citando o arquivo, e outro arquivo ausente segue 404', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.rmSync(path.join(s.pasta, 'vnc.html'));
+    s.fazerManifesto();
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, new RegExp(`O arquivo ${path.join(s.pasta, 'vnc.html')} nao existe`));
+    conferirReparo(v.texto);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/webutil.js?x=1')).status, 200);
+    fs.rmSync(path.join(s.pasta, 'app', 'webutil.js'));
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/webutil.js')).status, 404);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: pasta do manifesto insegura ou ausente dá 503 citando o caminho exato', async () => {
+  const s = await cenarioNovnc();
+  try {
+    const pasta = path.dirname(s.manifesto);
+    fs.chmodSync(pasta, 0o775);
+    let v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, new RegExp(`\\(${pasta}\\) tem outro dono ou aceita escrita de grupo ou outros`));
+    conferirReparo(v.texto);
+    fs.chmodSync(pasta, 0o755);
+    fs.rmSync(s.manifesto);
+    v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, new RegExp(`${s.manifesto}\\) esta ausente`));
+    conferirReparo(v.texto);
   } finally { await s.fechar(); }
 });
 
@@ -375,8 +438,8 @@ test('noVNC: sem o pacote instalado, vnc.html dá 503 com o motivo', async () =>
   try {
     const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
-    assert.match(r.texto, /sudo dgclaw atualizar/);
-    assert.match(r.texto, /sudo apt-get install -y novnc/);
+    assert.match(r.texto, new RegExp(`A pasta ${s.pasta} nao existe, entao o noVNC nao esta instalado ou foi apagado`));
+    conferirReparo(r.texto);
     assert.ok(!r.texto.includes('install.sh'));
   } finally { await s.fechar(); }
 });
@@ -474,8 +537,7 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     assert.equal(r.status, 503);
     assert.match(r.texto, /app\/ui\.js/);
     assert.match(r.texto, /foi alterado/);
-    assert.match(r.texto, /sudo apt-get install --reinstall novnc/);
-    assert.match(r.texto, /guarde uma copia do que tiver personalizado/);
+    conferirReparo(r.texto);
     assert.ok(!r.texto.includes('DO-HOST'));
     s.fazerManifesto();
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
@@ -505,11 +567,12 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
     assert.match(r.texto, /vendor\/pako\/lib\/zlib\/inflate\.js/);
-    // Modulo trocado por link simbolico e caminho inseguro: a mensagem nao manda reinstalar direto.
+    // Modulo trocado por link simbolico: a mensagem cita o arquivo exato e aponta a secao do doc.
     fs.symlinkSync(path.join(s.pasta, 'segredo.js'), path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
-    assert.match(r.texto, /Antes de reinstalar, quem administra o servidor precisa conferir/);
+    assert.match(r.texto, /vendor\/pako\/lib\/zlib\/inflate\.js do noVNC nao e um arquivo comum/);
+    conferirReparo(r.texto);
     fs.rmSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     fs.writeFileSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'), '// vendor/pako/lib/zlib/inflate.js');
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
@@ -605,7 +668,7 @@ test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 
     fs.chmodSync(path.join(s.pasta, 'vnc.html'), 0o600);
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
-    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+    conferirReparo(v.texto);
     fs.chmodSync(path.join(s.pasta, 'vnc.html'), 0o644);
     // O ui.js sem leitura para outros tambem derruba o vnc.html (modulo obrigatorio).
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 503);
@@ -623,7 +686,7 @@ test('noVNC: arquivo alterado depois do manifesto dá 404 (503 no vnc.html)', as
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
     assert.match(v.texto, /foi alterado desde a instalacao do pacote/);
-    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+    conferirReparo(v.texto);
   } finally { await s.fechar(); }
 });
 
@@ -664,7 +727,7 @@ test('noVNC: manifesto ausente, inseguro, malformado ou link simbólico: vnc.htm
       const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
       assert.equal(v.status, 503, nome);
       assert.match(v.texto, /registro do pacote noVNC/, nome);
-      assert.match(v.texto, /sudo apt-get install --reinstall novnc/, nome);
+      conferirReparo(v.texto, nome);
       assert.ok(!v.texto.includes('DO-HOST'), nome);
       assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404, nome);
       assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/locale/pt_BR.json')).status, 404, nome);
