@@ -519,6 +519,7 @@
       // o estado fica no aparelho: ligar ou desligar numa janela (a conversa da Tela, por exemplo) vale nas outras abertas
       if (win.addEventListener) win.addEventListener('storage', (ev) => {
         if (!ev || ev.key !== CHAVE) return;
+        if (ev.newValue !== '0' && ev.newValue !== '1') return;   // remoção ou valor estranho não revela nada
         const novo = ev.newValue === '1';
         if (novo !== ligado) liga(novo, true);
       });

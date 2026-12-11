@@ -6,15 +6,14 @@
    conversa fica exatamente como sempre. Ligado, o CSS (conversa-tela.css) esconde o cabeçalho, o menu e a troca
    de agente; o conversa.js manda `tela: true` no /send; os links para outras telas do app e o login navegam a
    janela de cima; o estado "agente trabalhando" sobe para o painel por postMessage (sem nenhum texto de
-   mensagem); e o texto do campo é guardado como rascunho, porque o painel remove este quadro quando a conversa
-   deixa de estar visível. As partes puras têm teste em web/test/conversa-tela.test.js. */
+   mensagem). O painel remove este quadro quando a conversa deixa de estar visível; o texto não enviado se perde.
+   As partes puras têm teste em web/test/conversa-tela.test.js. */
 (function (raiz, fabrica) {
   const m = fabrica(raiz);
   if (typeof module === 'object' && module.exports) module.exports = m;
   else raiz.DGConversaTela = m;
 })(this, function (raiz) {
   const TIPO_MENSAGEM = 'dgclaw:tela-conversa';
-  const PREFIXO_RASCUNHO = 'dgclaw:tela-rascunho:';
   /* Telas do app que não cabem num quadro estreito: quem clica nelas navega a janela de cima. */
   const TELAS_DO_APP = /^\/(?:a|p|mesa|lembretes|anonimizar|login|sair|empresa|admin)(?:[/?#]|$)|^\/$/;
 
@@ -27,27 +26,6 @@
   /* Só manda quando o estado muda. `ultimo` é o que já foi mandado (null: nada ainda). */
   function deveAvisar(ultimo, atual) {
     return typeof atual === 'boolean' && ultimo !== atual;
-  }
-
-  /* A chave do rascunho, por agente (/a/<slug>); null se o caminho não é de uma conversa. */
-  function chaveRascunho(pathname) {
-    const m = /^\/a\/([a-z0-9][a-z0-9_-]*)(?:[/?#]|$)/i.exec(String(pathname || ''));
-    return m ? PREFIXO_RASCUNHO + m[1] : null;
-  }
-
-  /* Guarda o texto; texto vazio apaga a chave. Só o texto, nada mais. */
-  function guardaRascunho(storage, chave, texto) {
-    if (!storage || !chave) return;
-    try {
-      if (texto) storage.setItem(chave, String(texto));
-      else storage.removeItem(chave);
-    } catch (e) { console.warn('conversa-tela: não consegui guardar o rascunho do campo (ele se perde se o painel fechar a conversa):', e.message); }
-  }
-
-  function lerRascunho(storage, chave) {
-    if (!storage || !chave) return '';
-    try { return storage.getItem(chave) || ''; }
-    catch (e) { console.warn('conversa-tela: não consegui ler o rascunho guardado:', e.message); return ''; }
   }
 
   function urlLoginDeCima(pathname, search) {
@@ -75,7 +53,6 @@
   const ativo = !!raiz.location && ehModoTela(raiz.location.search, dentro);
 
   let ultimoOcupado = null;
-  let sincronizaRascunho = () => {};
   function avisaOcupado(ocupado) {
     if (!ativo || !deveAvisar(ultimoOcupado, ocupado)) return;
     try {
@@ -116,25 +93,8 @@
       navega(destino);
     });
 
-    const chave = chaveRascunho(raiz.location.pathname);
-    let armazem = null;
-    try { armazem = raiz.window.sessionStorage; }
-    catch (e) { console.warn('conversa-tela: o navegador não deixa guardar o rascunho do campo:', e.message); }
-    const campo = () => doc.getElementById('entrada');
-    /* Grava o que está no campo agora. Chamada também pelo conversa.js depois que o envio é entregue: o campo
-       já foi esvaziado e o rascunho velho some (se a pessoa já digitou outra coisa, vale o que está lá). */
-    sincronizaRascunho = () => { const c = campo(); if (c) guardaRascunho(armazem, chave, c.value); };
-    doc.addEventListener('input', ev => { if (ev.target && ev.target.id === 'entrada') sincronizaRascunho(); });
-    const restaura = () => {
-      const c = campo(), texto = lerRascunho(armazem, chave);
-      if (!c || !texto || c.value) return;
-      c.value = texto;
-      c.dispatchEvent(new raiz.window.Event('input', { bubbles: true }));   // o conversa.js reajusta a altura
-    };
-    if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', restaura); else restaura();
-
     avisaOcupado(false);
   }
 
-  return { ehModoTela, deveAvisar, chaveRascunho, guardaRascunho, lerRascunho, sincronizaRascunho: () => sincronizaRascunho(), urlLoginDeCima, destinoDeCima, avisaOcupado, navega, ativo, TIPO_MENSAGEM };
+  return { ehModoTela, deveAvisar, urlLoginDeCima, destinoDeCima, avisaOcupado, navega, ativo, TIPO_MENSAGEM };
 });

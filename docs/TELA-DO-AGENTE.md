@@ -233,30 +233,11 @@ cheia está ativa, e a atualização periódica da aba não a derruba. Fechar a 
   pelo mesmo botão (sem animação com `prefers-reduced-motion`). O iframe da conversa só existe enquanto está à
   vista: nasce ao abrir e é removido do DOM ao recolher a coluna, fechar a gaveta, sair da tela cheia, fechar a
   Tela, mudar a largura ou trocar de seção do painel (`sincronizarConversa`). Assim nenhum quadro escondido segue
-  gravando o microfone, tocando áudio ou avisando que o dono está lendo. O rascunho do campo de texto fica no
-  `sessionStorage` (`dgclaw:tela-rascunho:<slug>`) e volta ao reabrir; o modo sigilo é lido de novo ao recriar e
-  acompanha a mudança feita em outra janela (evento `storage`).
+  gravando o microfone, tocando áudio ou avisando que o dono está lendo. Fechar a conversa perde o texto que ainda não foi enviado. O modo sigilo é lido de novo ao recriar e
+  acompanha a mudança feita em outra janela (evento `storage`). Também recolhe sozinha quando o documento do painel fica
+  oculto (outra aba do navegador) e quando a largura cruza os 900px.
 - **Agente trabalhando.** A conversa embutida avisa a janela de cima com
   `postMessage({ tipo: 'dgclaw:tela-conversa', ocupado: <boolean> }, location.origin)`. O painel só aceita a
   mensagem da mesma origem, vinda da janela do iframe da conversa, com esse formato exato
   (`mensagemDaConversa`). Com `ocupado: true` as bordas da Tela brilham em azul e a barra mostra "O agente
   está trabalhando".
-- **O pedido fica preso à aba que o dono via no envio.** A fila do runner pode atrasar o agente em minutos, e
-  nesse tempo a aba da frente muda ou a mesma aba navega para outra página. Quando a conversa ao lado manda
-  `tela: true`, o DG Claw Web (só para o dono; colaborador com `tela: true` recebe 403) pergunta ao painel do
-  agente, antes de enfileirar, qual aba está à frente: `GET /api/tela/aba-visivel`, com timeout de 2 s, só para o
-  dono. O painel lê `/json/list` do navegador (`DGCLAW_TELA_CDP`), abre o WebSocket de cada página (só se o
-  endereço for do mesmo host e porta do CDP), pergunta `document.visibilityState` e `Page.getFrameTree`, e
-  responde `{ ok: true, aba: { alvo, carga } }` apenas quando exatamente uma página está visível (`alvo` é o
-  targetId, `carga` é o loaderId do frame principal e muda quando a aba navega). Com nenhuma ou várias visíveis
-  responde `aba: null` e `motivo: 'nenhuma'` ou `'varias'`. A resposta nunca traz URL nem título, porque eles
-  podem carregar token e iriam parar no chat.
-- **O envelope.** Com aba válida o Web acrescenta `aba="<alvo>" carga="<carga>"` depois de `tela="1"`. Os dois
-  valores só passam com 1 a 64 caracteres entre letras, números, ponto, `_` e `-`; fora disso o vínculo é
-  descartado. Os campos `aba` e `carga` que vierem no corpo do navegador são ignorados: o vínculo é só do
-  servidor. O agente (skill `tela`, seção "Pedido vindo da Tela") procura a página com esse targetId, confere a
-  carga e a visibilidade, e repete as três conferências antes de cada digitar ou clicar.
-- **Sem vínculo.** Se o painel não responde, demora mais de 2 s, o agente não tem painel, o navegador está
-  parado ou não há uma aba só à frente, o pedido segue só com `tela="1"` e o motivo vai ao log do Web. Sem
-  `aba` e `carga` o agente não age: pede ao dono para trazer a página certa para a frente e mandar de novo, sem
-  listar URLs, títulos nem abas no chat.

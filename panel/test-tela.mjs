@@ -461,7 +461,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     doc.getElementById = (id) => doc.corpo.descendentes().find((n) => n.id === id) || null;
     doc.querySelector = (sel) => (sel === 'iframe' ? doc.corpo.querySelector('iframe') : null);
     doc.querySelectorAll = () => [];
-    const ouvidos = { doc: {}, janela: {} };
+    const ouvidos = { doc: {}, janela: {}, media: {} };
     doc.addEventListener = (t, fn) => { ouvidos.doc[t] = fn; };
     const resp = { status: 200, corpo: { ok: true, instalada: true, senha_definida: true, vnc: true, cdp: true, problemas: [] } };
     const chamadas = [];
@@ -473,7 +473,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     class WebSocketFalso { constructor(url) { this.url = url; sockets.push(this); } close() {} }
     const janela = { DGCLAW_BASE: '', location: { pathname: opcoes.pathname || '/', protocol: 'http:', host: 'painel.teste', origin: 'http://painel.teste' } };
     janela.addEventListener = (t, fn) => { ouvidos.janela[t] = fn; };
-    if (opcoes.larga !== undefined) janela.matchMedia = () => ({ matches: opcoes.larga, addEventListener() {}, removeEventListener() {} });
+    if (opcoes.larga !== undefined) janela.matchMedia = () => ({ get matches() { return opcoes.larga; }, addEventListener(t, fn) { ouvidos.media[t] = fn; }, removeEventListener() {} });
     doc.body = doc.corpo; doc.corpo.style = {};
     // A seção Tela do painel (no index.html ela existe desde o começo) e o vigia dela.
     const secao = new No(doc, 'section', 'id="panel-tela" class="panel active"'); secao.pai = doc.corpo; doc.corpo.filhos.push(secao);
@@ -490,7 +490,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
       if (tab === 'tela') await janela.DGTela.carregar();
     };
     const refresh = new Function('currentTab', 'tabLoaded', 'loadPanel', `${trecho[0]}\nreturn refreshCurrentPanel;`)('tela', tabLoaded, loadPanel);
-    return { doc, janela, ouvidos, secao, vigias, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
+    return { doc, janela, ouvidos, opcoes, secao, vigias, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
   }
   const fonte = fs.readFileSync(path.join(AQUI, 'public/js/tela.js'), 'utf-8');
   const appJs = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf-8');
@@ -712,6 +712,19 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.doc.getElementById('tela-sair-cheia-btn').disparar('click');
     ok(!eh('tela-cheia'), `${rotulo}: o botão X sai da tela cheia`);
 
+    // documento do painel oculto (outra aba do navegador): recolhe e remove o iframe; ao voltar, segue recolhida
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(!!conv(), `${rotulo}: conversa aberta antes de o documento ficar oculto`);
+    env.doc.visibilityState = 'visible'; env.ouvidos.doc.visibilitychange();
+    ok(!!conv(), `${rotulo}: visibilitychange para visível não recolhe`);
+    const ifcOculto = conv();
+    env.doc.visibilityState = 'hidden'; env.ouvidos.doc.visibilitychange();
+    ok(!conv() && !ifcOculto.conectado && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: documento oculto recolhe a conversa e remove o iframe`);
+    env.doc.visibilityState = 'visible'; env.ouvidos.doc.visibilitychange();
+    ok(!conv() && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: ao voltar ela continua recolhida, sem iframe`);
+    env.doc.getElementById('tela-sair-cheia-btn').disparar('click');
+
     // trocar de seção do painel por #aba= sai da tela cheia e remove a conversa
     const abrirConversa = () => {
       env.doc.getElementById('tela-cheia-btn').disparar('click');
@@ -734,6 +747,23 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.doc.getElementById('tela-cheia-btn').disparar('click');
     env.doc.getElementById('tela-fechar-btn').disparar('click');
     ok(!env.doc.querySelector('iframe') && !conv() && env.doc.corpo.style.overflow === '' && env.doc.getElementById('tela-cheia-btn').hidden, `${rotulo}: fechar a tela remove as duas telas e destrava a rolagem`);
+  }
+
+  // Cruzar os 900px (larga, estreita, larga) com a conversa aberta termina recolhida e sem iframe.
+  {
+    const env = montarAmbiente(fonte, appJs, { pathname: '/p/ana/', larga: true });
+    await abrirPeloClique(env);
+    const janelaEl = env.doc.getElementById('tela-janela');
+    const conv = () => env.doc.getElementById('tela-conversa-iframe');
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(!!conv(), 'largura: coluna aberta com iframe');
+    env.opcoes.larga = false; env.ouvidos.media.change();
+    ok(!conv() && !janelaEl.classList.contains('conv-gaveta') && janelaEl.classList.contains('conv-recolhida'), 'largura: larga para estreita recolhe, sem gaveta nem iframe');
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(!!conv() && janelaEl.classList.contains('conv-gaveta'), 'largura: a gaveta abre pelo botão');
+    env.opcoes.larga = true; env.ouvidos.media.change();
+    ok(!conv() && janelaEl.classList.contains('conv-recolhida') && !janelaEl.classList.contains('conv-gaveta'), 'largura: estreita para larga termina recolhida e sem iframe');
   }
 
   // Painel aberto fora de /p/<slug>/: sem conversa ao lado.

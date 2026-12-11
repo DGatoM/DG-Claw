@@ -497,7 +497,7 @@
   // A conversa só existe enquanto está à vista (tela cheia, coluna ou gaveta aberta, seção Tela ativa).
   // Fora disso o iframe é removido do documento (com src em branco antes, para o navegador descarregar de
   // verdade): sem quadro escondido não há microfone aberto, áudio tocando nem "estou vendo" sem ninguém
-  // olhando. O rascunho do campo fica guardado pelo próprio quadro (conversa-tela.js).
+  // olhando. O texto ainda não enviado se perde ao recolher.
   function sincronizarConversa() {
     const corpo = document.getElementById('tela-conversa-corpo');
     if (!corpo) return;
@@ -567,6 +567,15 @@
   }
 
   function aoMudarLargura() {
+    conversaColuna = false;
+    conversaGaveta = false;
+    aplicarModo();
+  }
+
+  // Aba do navegador em segundo plano: a conversa recolhe e o quadro sai do documento. Ao voltar, só abre pelo botão.
+  function aoMudarVisibilidade() {
+    if (document.visibilityState !== 'hidden') return;
+    conversaColuna = false;
     conversaGaveta = false;
     aplicarModo();
   }
@@ -584,6 +593,7 @@
   }
 
   if (typeof document.addEventListener === 'function') document.addEventListener('keydown', aoApertarTecla);
+  if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', aoMudarVisibilidade);
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('message', aoReceberMensagem);
     window.addEventListener('hashchange', aoMudarHash);

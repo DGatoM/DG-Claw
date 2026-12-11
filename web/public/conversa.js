@@ -4252,7 +4252,6 @@ async function mandaTexto(pend, semEsperar) {
   if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
   const ficou = entregue(pend, d);
   avisaEntrega(pend, true);
-  if (window.DGConversaTela) window.DGConversaTela.sincronizaRascunho();   // entregue: o rascunho da Tela some
   if (!ficou) return true;
   // comando que não responde com fala (/compact, /context...): não fica no "esperando a resposta"
   const semResposta = !!(d && d.comando && d.comando.espera_resposta === false);

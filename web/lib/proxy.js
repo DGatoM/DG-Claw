@@ -89,46 +89,12 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     h['x-forwarded-for'] = ipDoPedido(req, config.proxiesConfiaveis);
     h['x-forwarded-proto'] = esquemaDoPedido(req, config.proxiesConfiaveis);
     h['x-forwarded-host'] = hostDoPedido(req, config.proxiesConfiaveis);
-    return Object.assign(h, cabecalhosDeConfianca(usuario, segredo, quem));
-  }
-
-  /** O segredo e a identidade que o painel confere. O navegador nunca consegue mandar estes: são apagados acima. */
-  function cabecalhosDeConfianca(usuario, segredo, quem) {
-    const h = {};
     h['x-dgclaw-proxy'] = segredo;
     h['x-dgclaw-usuario'] = valorSeguro(usuario);
+    // Quem é, para o painel decidir no futuro. O navegador nunca consegue mandar estes: são apagados acima.
     h['x-dgclaw-papel'] = quem && quem.colaborador_id ? 'colaborador' : 'dono';
     if (quem && quem.colaborador_id) h['x-dgclaw-colaborador'] = valorSeguro(quem.colaborador_id);
     return h;
-  }
-
-  /**
-   * Pergunta algo ao painel do agente, de dentro do Web (sem navegador no meio), como o dono. Só GET com
-   * resposta JSON pequena. Nunca lança: devolve { ok:true, status, json } ou { ok:false, motivo }.
-   */
-  function consultarPainel(slug, caminho, { usuario, timeoutMs } = {}) {
-    return new Promise((resolve) => {
-      const d = destino(slug);
-      if (d.status) return resolve({ ok: false, motivo: d.motivo });
-      const { agente, segredo } = d;
-      let feito = false;
-      const fim = (r) => { if (!feito) { feito = true; resolve(r); } };
-      const req = http.request({
-        host: '127.0.0.1', port: agente.porta_painel, method: 'GET', path: caminho, timeout: timeoutMs || 2000,
-        headers: Object.assign({ accept: 'application/json' }, cabecalhosDeConfianca(usuario || 'Dono', segredo, null)),
-      }, (res) => {
-        const pedacos = []; let tam = 0;
-        res.on('data', (c) => { tam += c.length; if (tam > 16 * 1024) { req.destroy(new Error('resposta grande demais')); return; } pedacos.push(c); });
-        res.on('end', () => {
-          try { fim({ ok: true, status: res.statusCode, json: JSON.parse(Buffer.concat(pedacos).toString('utf8')) }); }
-          catch { fim({ ok: false, motivo: `o painel de ${agente.nome} respondeu HTTP ${res.statusCode} sem JSON` }); }
-        });
-        res.on('error', (e) => fim({ ok: false, motivo: `a resposta do painel de ${agente.nome} caiu (${e.code || e.message})` }));
-      });
-      req.on('timeout', () => req.destroy(new Error(`sem resposta em ${timeoutMs || 2000} ms`)));
-      req.on('error', (e) => fim({ ok: false, motivo: `o painel de ${agente.nome} não respondeu (${e.code || e.message})` }));
-      req.end();
-    });
   }
 
   /**
@@ -302,7 +268,7 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     preq.end();
   }
 
-  return { responder, upgrade, destino, consultarPainel, fecharDoColaborador, fecharDaSessao, revalidar, fecharTudo() { clearInterval(relogio); for (const x of socketsAbertos) x.destroy(); socketsAbertos.clear(); deColaborador.clear(); } };
+  return { responder, upgrade, destino, fecharDoColaborador, fecharDaSessao, revalidar, fecharTudo() { clearInterval(relogio); for (const x of socketsAbertos) x.destroy(); socketsAbertos.clear(); deColaborador.clear(); } };
 }
 
 module.exports = { criarProxy, limpaCookie };
