@@ -1002,20 +1002,3 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.deepEqual(s.retidos.map((i) => i.texto), ["pedido-da-fila-que-espera"], "retido: o recibo pode ser do Enter do dono");
   assert.equal(s.enterManualPendente, null);
 });
-
-test("caixa do Codex com 50 linhas: o marcador `› ` continua na tela, a leitura normal a identifica e a regra da caixa cortada não se aplica", async () => {
-  const { caixaIdentificada, caixaCortadaNoTopo } = await import("./sessao/telas.js");
-  const borda = "─".repeat(120);
-  const linhas = Array.from({ length: 20 }, (_, i) => `  linha ${i + 28} do recado de teste`);
-  const tela = [
-    borda,
-    `› linha 27 do recado de teste${" ".repeat(70)}↑`,
-    ...linhas,
-    borda,
-    "  gpt-6.2-astra high · /tmp/pasta",
-    `${" ".repeat(90)}⚠ 2 warnings · f2 to view`,
-  ].join("\r\n");
-  assert.equal(caixaIdentificada(tela), true);
-  const escrito = ["linha 27 do recado de teste", ...linhas.map((l) => l.trim())].join("\n");
-  assert.equal(caixaCortadaNoTopo(tela, escrito, true), false);
-});

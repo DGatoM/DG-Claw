@@ -122,10 +122,6 @@ agente (régua: feature de ~2 mil linhas leva 10 a 30 min).
 | Diálogo de confiança por `--add-dir` (Claude Code 2.1.326: marcação de `hasTrustDialogAccepted` antes do boot e erro `runner:tela-de-confianca`) | Sem equivalente a fazer: o Codex não pergunta por pasta extra, só tem o menu "Trust this folder?" do cwd, que já é tratado por `telaDeConfiancaDoCodex` e pelo `trust_level` gravado. A correção é específica do Claude porque a pergunta nasce no CLI dele |
 | Regras `allow`/`ask`/`deny` por ferramenta | `enabled_tools`/`disabled_tools` por servidor MCP e a política de aprovação do Codex |
 
-A caixa de composição cortada no topo (mensagem de muitas linhas, mais alta que a janela de 40 linhas do emulador) só
-acontece no Claude Code. A caixa do Codex tem altura máxima e rola por dentro, mantendo o marcador `›` na tela, então a
-regra `caixaCortadaNoTopo` do runner não se aplica a ele: a leitura normal da caixa já o identifica.
-
 ## Total
 
 | Fase | O que entra | Horas de agente |

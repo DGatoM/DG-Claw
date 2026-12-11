@@ -265,40 +265,10 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
 export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
   if (haDialogoAberto(tela)) return "indeterminada";
   const caixa = lerCaixa(tela);
-  if (caixa === null) return caixaCortadaNoTopo(tela, texto, true) ? "mesmo-texto" : "indeterminada";
-  if (caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
+  if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
   if (caixa.conteudo === "") return "vazia";
   return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
-}
-
-/** Abaixo disso a coincidência entre a tela e o texto digitado não prova nada (qualquer frase curta é trecho de qualquer
- *  texto). Uma caixa que estourou as 40 linhas da tela tem muito mais que isso. */
-const MINIMO_DA_CAIXA_CORTADA = 80;
-
-/** A caixa do Claude Code, quando o texto digitado tem muitas linhas, fica mais alta que a janela de 40 linhas do emulador: a
- *  borda de cima e o marcador `❯` saem da tela, e o `lerCaixa` não acha caixa nenhuma. Esta função reconhece esse caso só com
- *  prova positiva: TODA a tela acima da borda de baixo é um trecho contínuo do próprio texto que o runner digitou (com
- *  `exigirFim`, o trecho é o FIM do texto, que é o que a tela mostra quando já está tudo escrito; sem ele, basta ser um trecho,
- *  porque no meio da digitação a tela pode estar um pouco atrás do que já foi escrito), com o rodapé da caixa embaixo e nenhuma
- *  marca de diálogo. Havendo marcador na tela, quem decide é o `lerCaixa`.
- *  O que garante que não há rascunho do dono continua sendo o de sempre: a caixa vazia antes do primeiro byte e o contador de
- *  escritas de fora (`entradasManuais`). Risco que fica: um texto digitado pelo runner que contenha algo com cara de borda ou de
- *  rodapé. O lado do erro escolhido é suspender a mais, nunca digitar por cima de texto de alguém. */
-export function caixaCortadaNoTopo(tela: string, escrito: string, exigirFim: boolean): boolean {
-  if (haDialogoAberto(tela)) return false;
-  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
-  if (linhas.some((l) => RE_MARCADOR_NO_INICIO.test(l))) return false;
-  const bordas = linhas.map((l, i) => (ehLimiteDaCaixa(l) ? i : -1)).filter((i) => i >= 0);
-  if (bordas.length !== 1) return false;
-  const b = bordas[0];
-  const depois = linhas.slice(b + 1);
-  if (RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")))) return false;
-  if (!depois.some((l) => RE_RODAPE_DA_CAIXA_VAZIA.test(compacta(l)))) return false;
-  const conteudo = compacta(linhas.slice(0, b).join("\n").replace(/[│┃]\s*$/gm, ""));
-  if (conteudo.length < MINIMO_DA_CAIXA_CORTADA) return false;
-  const digitado = compacta(escrito);
-  return exigirFim ? digitado.endsWith(conteudo) : digitado.includes(conteudo);
 }
 
 /** A tela de agora mostra um diálogo (permissão, pergunta, aviso de modo)? Olha só o que é do diálogo: as telas de aviso
