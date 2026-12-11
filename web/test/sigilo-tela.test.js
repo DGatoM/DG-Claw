@@ -91,3 +91,11 @@ test('o estado do modo escondido vem do localStorage e só a ativação feita em
   assert.ok(!/liga\(novo, true\)/.test(js), 'desligar não atravessa janelas');
   assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
 });
+
+test('o boot prefere o sessionStorage da aba e a ativação vinda de outra janela grava só nele', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
+  assert.match(js, /const daAba = win\.sessionStorage\.getItem\(CHAVE\);/);
+  assert.match(js, /daAba === '0' \|\| daAba === '1' \? daAba === '1' : win\.localStorage\.getItem\(CHAVE\) === '1'/, 'sessionStorage vence; sem valor, vale o localStorage');
+  assert.match(js, /win\.sessionStorage\.setItem\(CHAVE, sim \? '1' : '0'\); \} catch[^\n]*\n\s+if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'grava a aba sempre e o aparelho só quando a mudança é local');
+});

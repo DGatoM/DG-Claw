@@ -92,7 +92,9 @@ with sync_playwright() as p:
     if len(visiveis) != 1:
         raise SystemExit('não há uma única aba à frente: peça ao dono para trazer a página certa')
     # só leitura; sem fill, sem click, sem fechar a aba. Leio SÓ o elemento pedido, com limite de tamanho.
-    alvo = visiveis[0].locator('#seletor-do-trecho').first   # troque pelo seletor específico do que o dono pediu
+    alvo = visiveis[0].locator('#seletor-do-trecho')   # troque pelo seletor específico do que o dono pediu
+    if alvo.count() != 1:
+        raise SystemExit('o seletor não aponta um único trecho: peça ao dono para indicar qual')
     print(alvo.inner_text()[:2000])
 ```
 

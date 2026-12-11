@@ -197,7 +197,11 @@
     const motor = criarMotor();
     const corpo = doc.body;
     let ligado = false;
-    try { ligado = win.localStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
+    // a aba manda: o sessionStorage (por aba, compartilhado pelos iframes dela) vence o localStorage, que outra aba pode ter mudado
+    try {
+      const daAba = win.sessionStorage.getItem(CHAVE);
+      ligado = daAba === '0' || daAba === '1' ? daAba === '1' : win.localStorage.getItem(CHAVE) === '1';
+    } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
 
     const raizes = [wrap, doc.getElementById('acervoLista'), doc.getElementById('permCartao'), doc.getElementById('perguntaCartao'), doc.getElementById('lbNome')].filter(Boolean);
     const origem = new WeakMap();      // nó de texto -> original
@@ -468,6 +472,7 @@
     // deOutraJanela: a mudança veio do evento 'storage' (outra janela já gravou), então não grava de novo.
     function liga(sim, deOutraJanela) {
       ligado = sim;
+      try { win.sessionStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado na aba:', e.message); }
       if (!deOutraJanela) try { win.localStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado no aparelho:', e.message); }
       corpo.classList.toggle('sigilo', sim);
       reveladosId.clear();
