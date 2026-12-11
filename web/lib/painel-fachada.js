@@ -127,19 +127,25 @@ function servirNovnc(req, res, slug) {
       if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script). Reinstale o pacote: sudo apt-get install --reinstall novnc');
       const nonce = crypto.randomBytes(24).toString('base64');
       // Fixa o destino do WebSocket antes do ui.js: hash, query e localStorage nao escolhem outro servidor nem outro agente.
-      const destino = `(function(){var l=location,s=${JSON.stringify(slug).replace(/</g, '\\u003c')},o=new URLSearchParams(l.search),n=new URLSearchParams(),h=l.protocol==='https:';`
-        + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
-        + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
-        + `history.replaceState(null,'',l.pathname+'?'+n.toString());`
-        // Toda conexao (inclusive reconexao) vai para este agente, mesmo que query, hash ou localStorage digam outra coisa.
-        // F devolve um WebSocket nativo (o noVNC 1.3 confere send no prototipo imediato; subclasse quebraria a sessao).
+      // Ordem: primeiro as travas (WebSocket e localStorage); se alguma falhar, a pagina para de carregar (window.stop) e o
+      // ui.js nunca roda. So depois reescreve a URL, e uma falha ali nao desfaz as travas.
+      const destino = `(function(){var l=location,s=${JSON.stringify(slug).replace(/</g, '\\u003c')},h=l.protocol==='https:';`
+        + `try{`
+        // Toda conexao (inclusive reconexao) vai para este agente. F devolve um WebSocket nativo (o noVNC 1.3 confere send
+        // no prototipo imediato; uma subclasse quebraria a sessao).
         + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=function(_,p){return p===undefined?new W(u):new W(u,p);};`
         + `F.prototype=W.prototype;['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(k){F[k]=W[k];});`
         + `Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false});`
+        + `if(window.WebSocket!==F)throw new Error('trava');`
         // Configuracoes do noVNC separadas por agente: a mesma origem serve todos, e o localStorage e compartilhado entre abas.
         + `var P=Storage.prototype,g=P.getItem,t=P.setItem,r=P.removeItem,x='dgclaw-tela:'+s+':';`
         + `[['getItem',function(k){return g.call(this,x+k);}],['setItem',function(k,v){return t.call(this,x+k,v);}],['removeItem',function(k){return r.call(this,x+k);}]]`
-        + `.forEach(function(e){Object.defineProperty(P,e[0],{value:e[1],writable:false,configurable:false});});})();`;
+        + `.forEach(function(e){Object.defineProperty(P,e[0],{value:e[1],writable:false,configurable:false});});`
+        + `}catch(e){try{window.stop();}catch(_){}document.documentElement.textContent='A Tela n\\u00e3o abriu: este navegador n\\u00e3o deixou proteger a conex\\u00e3o com o agente. Atualize o navegador e abra a Tela de novo.';throw e;}`
+        + `try{var o=new URLSearchParams(l.search),n=new URLSearchParams();`
+        + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
+        + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
+        + `history.replaceState(null,'',l.pathname+'?'+n.toString());}catch(e){}})();`;
       // Primeiro <head> fora de comentario HTML (no noVNC 1.0 do Ubuntu 22.04 o primeiro <script> esta comentado).
       let fimHead = -1;
       for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<head(?:\s[^>]*)?>/gi)) {

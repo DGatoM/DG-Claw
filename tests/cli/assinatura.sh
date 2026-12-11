@@ -422,4 +422,13 @@ assinatura_persistir_antes
 afirma "a chave local corrompida foi recuperada" cmp "$ATU_CHAVE_EXTERNA" "$ASS_ANCORA"
 assinatura_limpar
 
+echo "instalação nova: o aviso diz o que é conferido e a exceção do --sem-baixar"
+INI="$TMP/inicializar"; mkdir -p "$INI/etc"; chmod 755 "$INI" "$INI/etc"; signers "$KD" >"$TMP/dist-signers"
+( DG_ETC="$INI/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
+  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
+  assinatura_inicializar_instalacao "$TMP/dist-signers" ) >"$TMP/ini.txt" 2>&1
+afirma "a garantia vale para o comando de atualizar" grep -qF 'o comando de atualizar (sudo dgclaw atualizar, ou pedir ao Admin)' "$TMP/ini.txt"
+afirma "avisa que --sem-baixar não confere assinatura" grep -qF -- '--sem-baixar: ela instala o que já está na pasta' "$TMP/ini.txt"
+afirma "mostra a impressão digital da chave" grep -qF "$(ssh-keygen -lf "$KD.pub" | awk '{print $2}')" "$TMP/ini.txt"
+
 fim

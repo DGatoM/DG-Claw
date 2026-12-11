@@ -357,6 +357,9 @@ test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do co
     assert.ok(/<head>\s*<script nonce="[^"]+">\(function\(\)\{/.test(v.texto), 'injetado logo depois do <head> real');
     assert.ok(primeiro.includes("Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false})"), 'toda conexão (e reconexão) vai para o agente da rota');
     assert.ok(primeiro.includes("'dgclaw-tela:'+s+':'"), 'configurações do noVNC separadas por agente');
+    assert.ok(primeiro.indexOf("Object.defineProperty(window,'WebSocket'") < primeiro.indexOf('history.replaceState'), 'as travas vêm antes de reescrever a URL');
+    assert.match(primeiro, /\}catch\(e\)\{try\{window\.stop\(\);\}catch\(_\)\{\}/, 'se a trava falhar, a página para de carregar');
+    assert.match(primeiro, /try\{var o=new URLSearchParams[\s\S]*history\.replaceState\([\s\S]*?\);\}catch\(e\)\{\}\}\)\(\);$/, 'falha no replaceState não desfaz as travas');
   } finally { await s.fechar(); }
 });
 
