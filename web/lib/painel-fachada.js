@@ -20,74 +20,11 @@ const mimesNovnc = new Map(Object.entries({
 }));
 const caminhoNovnc = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
-// Serve a Tela (noVNC) a partir dos arquivos do servidor. O 200 do painel do agente é a autorização:
-// sem login ele responde 302 e sem Tela responde 502, e esses casos seguem pelo caminho normal.
-function servirNovnc(req, res, resto, pres) {
-  if (!caminhoNovnc.test(resto)) return false;
-  const ext = path.extname(resto);
-  const ehVnc = resto === 'vnc.html';
-  const tipo = ehVnc ? 'text/html; charset=utf-8' : mimesNovnc.get(ext);
-  pres.destroy();
-  const texto = (status, msg) => {
-    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-    res.end(msg);
-    return true;
-  };
-  const pasta = process.env.DGCLAW_NOVNC_DIR || '/usr/share/novnc';
-  let raiz;
-  try { raiz = fs.realpathSync(pasta); } catch {
-    return ehVnc
-      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
-      : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
-  }
-  const arq = path.join(raiz, resto);
-  const donoAceito = (st) => st.uid === 0 || (process.env.DGCLAW_NOVNC_DIR && typeof process.getuid === 'function' && st.uid === process.getuid());
-  const confiavel = (alvo) => { const st = fs.statSync(alvo); return donoAceito(st) && (st.mode & 0o022) === 0; };
-  let confia = true;
-  try {
-    // Em producao confere a raiz e todos os ancestrais ate /. Com a variavel de teste confere so a raiz (o /tmp e gravavel por todos).
-    for (let d = raiz; ; d = path.dirname(d)) {
-      if (!confiavel(d)) { confia = false; break; }
-      if (process.env.DGCLAW_NOVNC_DIR || d === path.dirname(d)) break;
-    }
-    // O arquivo e cada subpasta entre ele e a raiz (ex.: core/) tambem precisam ser so do administrador.
-    if (confia && fs.existsSync(arq) && arq.startsWith(raiz + path.sep)) {
-      for (let d = arq; d !== raiz; d = path.dirname(d)) {
-        if (!confiavel(d)) { confia = false; break; }
-      }
-    }
-  } catch { confia = false; }
-  if (!confia) {
-    return ehVnc
-      ? texto(503, `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc`)
-      : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
-  }
-  try {
-    if (!tipo || !arq.startsWith(raiz + path.sep) || fs.realpathSync(arq) !== arq || !fs.statSync(arq).isFile()) throw new Error();
-    const bytes = fs.readFileSync(arq);
-    const cab = { 'Content-Type': tipo, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
-    let corpo = bytes;
-    if (ehVnc) {
-      const nonce = crypto.randomBytes(24).toString('base64');
-      corpo = Buffer.from(bytes.toString('utf8').replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"'));
-      cab['Cache-Control'] = 'private, no-store';
-      cab['Content-Security-Policy'] = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; connect-src 'self'`;
-    }
-    cab['Content-Length'] = corpo.length;
-    res.writeHead(200, cab);
-    res.end(req.method === 'HEAD' ? undefined : corpo);
-  } catch { return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'); }
-  return true;
-}
-
 // Somente o código instalado no host pode executar na origem que recebe o cookie do dono.
 function servirFachada(req, res, slug, pres) {
-  if (!['GET', 'HEAD'].includes(req.method)) return false;
+  if (!['GET', 'HEAD'].includes(req.method) || pres.statusCode !== 200) return false;
   const base = '/p/' + slug;
   const nome = new URL(req.url, 'http://local').pathname.slice(base.length);
-  // No noVNC, 200 e 404 do painel significam "autorizado" (o 404 e so o container sem aquele arquivo).
-  if (nome.startsWith('/tela/novnc/') && [200, 404].includes(pres.statusCode)) return servirNovnc(req, res, nome.slice('/tela/novnc/'.length), pres);
-  if (pres.statusCode !== 200) return false;
   if ((nome === '/' || nome === '/index.html' || nome === '/login.html') && /^text\/html\b/i.test(pres.headers['content-type'] || '')) {
     pres.destroy();
     let tela = telas.get(slug);
@@ -133,4 +70,77 @@ function cabecalhosDeDados(headers) {
   if (h['content-type'] === 'application/octet-stream' && !/^attachment(?:;|$)/i.test(h['content-disposition'] || '')) h['content-disposition'] = 'attachment';
   return h;
 }
-module.exports = { servirFachada, cabecalhosDeDados };
+
+// Responde /p/<slug>/tela/novnc/* sempre aqui, sem consultar o container. Quem chega já passou pela sessão do Web.
+function servirNovnc(req, res, slug) {
+  const base = '/p/' + slug + '/tela/novnc/';
+  let resto;
+  try { resto = new URL(req.url, 'http://local').pathname.slice(base.length); } catch { resto = ''; }
+  const texto = (status, msg) => {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(msg);
+  };
+  if (!caminhoNovnc.test(resto)) return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
+  const ehVnc = resto === 'vnc.html';
+  const tipo = ehVnc ? 'text/html; charset=utf-8' : mimesNovnc.get(path.extname(resto));
+  if (!tipo) return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
+  const emTeste = !!process.env.DGCLAW_NOVNC_DIR;
+  const donoAceito = (st) => st.uid === 0 || (emTeste && typeof process.getuid === 'function' && st.uid === process.getuid());
+  const seguro = (st) => donoAceito(st) && (st.mode & 0o022) === 0;
+  const msgPermissao = (raiz) => `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc`;
+  let raiz;
+  try { raiz = fs.realpathSync(emTeste ? process.env.DGCLAW_NOVNC_DIR : '/usr/share/novnc'); } catch {
+    return ehVnc
+      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
+      : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
+  }
+  const recusa = (permissao) => (ehVnc && permissao ? texto(503, msgPermissao(raiz)) : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'));
+  // A raiz e, em producao, todos os ancestrais dela precisam ser confiaveis.
+  try {
+    for (let d = raiz; ; d = path.dirname(d)) {
+      const st = fs.statSync(d);
+      if (!st.isDirectory() || !seguro(st)) return recusa(true);
+      if (emTeste || d === path.dirname(d)) break;
+    }
+  } catch { return recusa(true); }
+  // Percorre o caminho pedido um componente por vez, sem seguir link simbolico.
+  const partes = resto.split('/');
+  let atual = raiz;
+  for (let i = 0; i < partes.length; i++) {
+    atual = path.join(atual, partes[i]);
+    let st;
+    try { st = fs.lstatSync(atual); } catch { return recusa(false); }
+    const ultimo = i === partes.length - 1;
+    if (st.isSymbolicLink() || (ultimo ? !st.isFile() : !st.isDirectory())) return recusa(false);
+    if (!seguro(st)) return recusa(true);
+  }
+  let fd;
+  try {
+    const antes = fs.lstatSync(atual);
+    fd = fs.openSync(atual, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (st.dev !== antes.dev || st.ino !== antes.ino || !st.isFile() || !seguro(st)) return recusa(true);
+    let corpo = fs.readFileSync(fd);
+    const cab = { 'Content-Type': tipo, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
+    if (ehVnc) {
+      let html = corpo.toString('utf8');
+      if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script). Reinstale o pacote: sudo apt-get install --reinstall novnc');
+      const nonce = crypto.randomBytes(24).toString('base64');
+      // Fixa o destino do WebSocket antes do ui.js: hash, query e localStorage nao escolhem outro servidor.
+      const destino = `(function(){var l=location,s=${JSON.stringify(slug).replace(/</g, '\\u003c')},o=new URLSearchParams(l.search),n=new URLSearchParams(),h=l.protocol==='https:';`
+        + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
+        + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
+        + `history.replaceState(null,'',l.pathname+'?'+n.toString());})();`;
+      html = html.replace(/<script(?=[\s>])/i, () => '<script>' + destino + '</script><script');
+      html = html.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
+      corpo = Buffer.from(html);
+      cab['Cache-Control'] = 'private, no-store';
+      cab['Content-Security-Policy'] = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; connect-src 'self'`;
+    }
+    cab['Content-Length'] = corpo.length;
+    res.writeHead(200, cab);
+    return res.end(req.method === 'HEAD' ? undefined : corpo);
+  } catch { return recusa(false); } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+module.exports = { servirFachada, cabecalhosDeDados, servirNovnc };

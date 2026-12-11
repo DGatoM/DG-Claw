@@ -232,7 +232,7 @@ assinatura_inicializar_instalacao() (
     info "Proteção das atualizações ligada. Desde a versão 1.2.0, toda versão do DG Claw sai assinada pela equipe da CPDF, e o seu servidor só instala uma atualização se a assinatura for a oficial. Assim ninguém consegue empurrar uma cópia alterada do programa para você."
     printf '   Impressão digital da chave oficial (é a identidade da assinatura):\n'
     _ass_impressoes "$ASS_ANCORA" | sed 's/^/     /'
-    printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, a chave guardada é a oficial, e as próximas atualizações serão conferidas com ela. Se for diferente, pare por aqui e avise no grupo oficial antes de usar o DG Claw.\n'
+    printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, a chave guardada é a oficial, e as próximas atualizações só serão instaladas se vierem assinadas por ela. Se for diferente, esta cópia do DG Claw não é a oficial e já rodou como administrador do servidor: não use o DG Claw e peça ajuda no grupo oficial antes de continuar usando esta VPS.\n'
     printf '   Isto acontece uma vez só: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n'
 )
 
@@ -293,12 +293,12 @@ _ass_aviso_adocao() {
     if [ -n "$para" ] && tmp="$(mktemp)" && _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         imp="$(_ass_impressoes "$tmp")"
         aviso "a partir da versão 1.2.0, toda atualização do DG Claw sai assinada pela equipe da CPDF. Assim o seu servidor só instala versões oficiais, e não uma cópia alterada por outra pessoa."
-        printf '   Por que você está vendo isto: o seu servidor ainda não tem a chave da assinatura oficial. Ela chega junto com esta versão, que por isso ainda não pôde ser conferida. Da próxima atualização em diante a conferência é automática.\n' >&2
+        printf '   Por que você está vendo isto: o seu servidor ainda não tem a chave da assinatura oficial. Ela chega junto com esta versão, então esta versão em si não tem como ser conferida pelo próprio servidor. Da próxima atualização em diante a conferência é automática.\n' >&2
         printf '   Impressão digital da chave que vai ficar guardada (é a identidade da assinatura):\n' >&2
         printf '%s\n' "$imp" | sed 's/^/     /' >&2
-        printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, a chave guardada é a oficial, e todas as próximas atualizações serão conferidas com ela. Se for diferente, interrompa agora com Ctrl+C e avise no grupo oficial; se a atualização já tiver terminado, volte para a versão anterior com: sudo dgclaw atualizar --voltar <backup>.\n' >&2
+        printf '   O que fazer agora: o caminho mais seguro é interromper agora com Ctrl+C, pedir o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rodar sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Assim até esta versão é conferida antes de rodar (veja docs/ASSINATURA.md).\n' >&2
+        printf '   Se você seguir sem interromper, compare a impressão acima com a divulgada no grupo oficial. Igual quer dizer que a chave guardada é a oficial e que as próximas atualizações serão conferidas com ela; não prova que esta versão foi conferida. Diferente quer dizer que esta versão não é a oficial: interrompa já com Ctrl+C. Se ela já terminou de instalar, voltar o backup não basta, porque ela rodou como administrador do servidor: peça ajuda no grupo oficial antes de continuar usando esta VPS.\n' >&2
         printf '   Isto não vai se repetir: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n' >&2
-        printf '   Para conferir também esta primeira versão (o caminho mais seguro): interrompa agora com Ctrl+C, peça o arquivo de chaves no grupo oficial e rode sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo> (veja docs/ASSINATURA.md).\n' >&2
         rm -f "$tmp"
     else
         [ -z "${tmp:-}" ] || rm -f "$tmp"

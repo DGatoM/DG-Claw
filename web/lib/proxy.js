@@ -5,7 +5,7 @@
 // O segredo nunca vai para log nem para resposta.
 
 const fs = require('node:fs');
-const { servirFachada, cabecalhosDeDados } = require('./painel-fachada');
+const { servirFachada, cabecalhosDeDados, servirNovnc } = require('./painel-fachada');
 const http = require('node:http');
 const { erroJson, paginaErro, ipDoPedido, esquemaDoPedido, hostDoPedido, lerCorpo } = require('./http');
 const { NOME_COOKIE } = require('./auth');
@@ -156,6 +156,8 @@ function criarProxy({ config, registro, log, cofreRotas }) {
   }
 
   function encaminhar(req, res, slug, usuario, corpoLido, aoTerminar, quem, corpoJaConferido) {
+    // A Tela (noVNC) e servida pelo Web com os arquivos do servidor, sem consultar o container do agente.
+    if (['GET', 'HEAD'].includes(req.method) && new URL(req.url, 'http://local').pathname.startsWith('/p/' + slug + '/tela/novnc/')) return servirNovnc(req, res, slug);
     // Corpo lido por outro caminho (cofre, legado): a sessão é conferida de novo antes de abrir a conexão.
     if (!corpoJaConferido && corpoLido && quem && quem.colaborador_id && typeof quem.valeAinda === 'function' && !quem.valeAinda()) return recusaSessaoVelha(res, slug, quem);
     const d = destino(slug);
