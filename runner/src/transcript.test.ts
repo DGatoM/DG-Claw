@@ -239,3 +239,15 @@ test("erroDeSistemaNoFimDoTranscript: um attachment grande gravado depois do err
   assert.equal(r.erro, true);
   assert.equal(r.categoria, "limite");
 });
+
+test("a fala do usuário embrulhada em pasted_content aparece sem as tags; ids diferentes ficam como estão", async () => {
+  const { ultimasMensagens } = await import("./transcript.js");
+  const embrulho = (a: string, b: string) => `\n\n<pasted_content id="${a}">\nlinha 1 do recado de teste\nlinha 2 do recado de teste\n</pasted_content id="${b}">\n`;
+  gravar([
+    { type: "user", message: { role: "user", content: embrulho("46f1", "46f1") } },
+    { type: "user", message: { role: "user", content: embrulho("46f1", "9999") } },
+  ]);
+  const r = ultimasMensagens(ID, 10, config);
+  assert.equal(r?.[0].text, "linha 1 do recado de teste\nlinha 2 do recado de teste");
+  assert.match(r?.[1].text ?? "", /^<pasted_content id="46f1">/);
+});

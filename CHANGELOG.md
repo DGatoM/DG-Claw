@@ -7,6 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem de dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas) deixava a caixa de digitação do agente mais alta que a tela do terminal. O runner deixava de reconhecer a caixa no meio da digitação, parava o envio e as mensagens seguintes ficavam presas na fila. Agora esse tipo de mensagem é enviado de uma vez como colagem, no Claude e no Codex, e o texto chega completo, com as linhas em branco.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.

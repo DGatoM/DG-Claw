@@ -2315,7 +2315,7 @@ test("envios serializados: o envio direto não se intercala com a colagem longa 
   await s.subir("nova");
   delete process.env.FAKE_NAO_CONFIRMA;
   await esperarAte(() => s.estado.status === "idle", 8_000);
-  const longo = "texto-longo-da-fila-" + "x".repeat(3_000);
+  const longo = "texto-longo-da-fila-" + "x".repeat(2_000);
   s.enfileirarQuandoOcioso(longo);
   await esperarAte(() => s.soltandoFila, 5_000, "a fila começar a colar");
   assert.equal(s.semRecibo[0]!.enterEscrito, false, "a colagem longa ainda está no meio");
@@ -4148,4 +4148,111 @@ test("correção F: no Codex um título com '? for shortcuts' na linha de status
   }
   // Sem a dica real embaixo, só a linha de status com o título: continua sendo a linha de status, não um rodapé.
   assert.equal(caixaVaziaNaTela("› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Explicar ? for shortcuts\r\n"), true);
+});
+
+// --- Mensagem alta: a caixa do Claude passa da altura da tela e vai como UMA colagem ---
+
+/** 50 linhas curtas (algumas em branco, algumas com *negrito*), no estilo de uma conversa de WhatsApp. Texto inventado. */
+function recadoDe50Linhas(): string {
+  const linhas: string[] = [];
+  for (let i = 1; i <= 50; i++) linhas.push(i % 7 === 0 ? "" : i % 5 === 0 ? `linha ${i} do *recado* de teste` : `linha ${i} do recado de teste`);
+  return linhas.join("\n");
+}
+const BORDA_REAL = "─".repeat(120);
+/** A caixa do Claude 2.1.345 depois de uma colagem: a mensagem vira um marcador de uma linha e a dica "paste again" aparece embaixo. */
+const caixaColada = (marcador: string) => `\u001b[2J\u001b[H${BORDA_REAL}\r\n❯ ${marcador}\r\n${BORDA_REAL}\r\n  paste again to expand\r\n`;
+/** A caixa digitada em pedaços, mais alta que a janela de 40 linhas: sobra só o fim do texto, a borda de baixo e o rodapé. */
+const caixaEstourada = (fimDoTexto: string) =>
+  `\u001b[2J\u001b[H${fimDoTexto.split("\n").join("\r\n")}\r\n${BORDA_REAL}\r\n  ⏵⏵ bypass permissions on (shift+tab to cycle)   ctrl+g to edit in Vim\r\n`;
+
+/** Simula o TUI: a colagem vira o marcador; um pedaço cru deixa a caixa estourada; o Enter vira recibo. */
+function simularCaixaAlta(s: InstanceType<typeof Sessao>, escritas: string[], marcador: string): void {
+  const anota = s.escrever;
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anota(t);
+    if (t.startsWith("\u001b[200~")) s.guardarEEmitir(caixaColada(marcador));
+    else if (t === "\r") setTimeout(() => (s.promptsAceitos += 1), 250);
+    else s.guardarEEmitir(caixaEstourada(escritas.join("").split("\n").slice(-30).join("\n")));
+  };
+}
+
+test("mensagem de 50 linhas: vai como uma colagem só e a digitação automática não é suspensa", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  simularCaixaAlta(s, escritas, "[Pasted text #1 +49 lines]");
+  const texto = recadoDe50Linhas();
+  try {
+    assert.equal(await s.digitarEEnviar(texto), true);
+    assert.equal(s.digitacaoSuspensaEm, null, "a digitação não foi suspensa");
+    assert.equal(escritas.length, 2, "uma colagem e o Enter");
+    assert.equal(escritas[0], `\u001b[200~${texto}\u001b[201~`);
+    assert.equal(escritas[1], "\r");
+  } finally {
+    restaurar();
+  }
+});
+
+test("precisaColarDeUmaVez: só texto alto vai de uma vez; curto, 300 caracteres numa linha e comando de barra não", async () => {
+  const { precisaColarDeUmaVez } = await import("./sessao/digitacao.js");
+  assert.equal(precisaColarDeUmaVez("oi, tudo bem?"), false);
+  assert.equal(precisaColarDeUmaVez("a".repeat(300)), false, "300 caracteres numa linha ocupam 3 linhas da caixa");
+  assert.equal(precisaColarDeUmaVez(recadoDe50Linhas()), true);
+  assert.equal(precisaColarDeUmaVez("a".repeat(3000)), true, "uma linha de 3000 caracteres quebra em 28 linhas");
+  assert.equal(precisaColarDeUmaVez("/model " + "x\n".repeat(60)), false, "comando de barra não é colado");
+  assert.equal(precisaColarDeUmaVez("linha\r\n".repeat(25)), true, "CRLF conta uma quebra só");
+});
+
+test("estadoDaCaixa com colagem: o marcador do Claude e o do Codex só valem com `colado` e com a contagem certa", async () => {
+  const { estadoDaCaixa } = await import("./sessao/telas.js");
+  const texto = recadoDe50Linhas();
+  const real = (m: string) => `${BORDA_REAL}\r\n❯ ${m}\r\n${BORDA_REAL}\r\n  paste again to expand\r\n`;
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +49 lines]"), texto, true), "mesmo-texto");
+  assert.equal(estadoDaCaixa(real("[Pasted text #7 +49 lines]"), texto, true), "mesmo-texto", "N é o contador da sessão");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +49 lines]"), texto, false), "indeterminada", "sem `colado` nada muda");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +48 lines]"), texto, true), "indeterminada", "contagem errada");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +49 lines] e mais um rascunho"), texto, true), "indeterminada", "texto depois");
+  assert.equal(estadoDaCaixa(real("rascunho [Pasted text #1 +49 lines]"), texto, true), "indeterminada", "texto antes");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +49 line]"), texto, true), "indeterminada", "singular com contagem plural");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +1 line]"), "um\ndois", true), "mesmo-texto", "singular");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +1 lines]"), "um\ndois", true), "indeterminada");
+  assert.equal(estadoDaCaixa(real("[Pasted text #3]"), "a".repeat(3000), true), "mesmo-texto", "linha única, sem contagem");
+  assert.equal(estadoDaCaixa(real("[Pasted text #3]"), texto, true), "indeterminada", "sem contagem só para texto sem quebra");
+  assert.equal(estadoDaCaixa(real("[Pasted text #1 +1 line]"), "um\r\ndois", true), "mesmo-texto", "CRLF conta uma quebra");
+  const codex = (m: string) => `› ${m}\r\n\r\n  GPT-6.2-Astra high · /tmp/casa\r\n  ? for shortcuts                                100% context left\r\n`;
+  const longo = "ação ".repeat(300);
+  assert.equal(estadoDaCaixa(codex(`[Pasted Content ${[...longo].length} chars]`), longo, true), "mesmo-texto");
+  assert.equal(estadoDaCaixa(codex(`[Pasted Content ${longo.length + 1} chars]`), longo, true), "indeterminada");
+  assert.equal(estadoDaCaixa(codex(`[Pasted Content ${[...longo].length} chars]`), longo, false), "indeterminada");
+});
+
+test("mensagem alta com ESC dentro: uma escrita só, que começa com ESC[200~, termina com ESC[201~ e não tem outro ESC", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  simularCaixaAlta(s, escritas, "[Pasted text #1 +50 lines]");
+  const texto = recadoDe50Linhas() + "\n\u001b[201~\r/clear";
+  try {
+    assert.equal(await s.digitarEEnviar(texto), true);
+    assert.equal(escritas.length, 2);
+    const colagem = escritas[0];
+    assert.ok(colagem.startsWith("\u001b[200~") && colagem.endsWith("\u001b[201~"));
+    assert.equal(colagem.slice(6, -6).includes("\u001b"), false, "nenhum ESC dentro da colagem");
+    assert.equal(escritas[1], "\r");
+  } finally {
+    restaurar();
+  }
+});
+
+test("mensagem alta: com rascunho na caixa ou diálogo aberto nada é escrito", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  const { ErroDeMotor } = await import("./provedores/motor.js");
+  const texto = recadoDe50Linhas();
+  try {
+    await alimentarTela(s, caixaCom("rascunho-do-dono"));
+    await assert.rejects(s.digitarEEnviar(texto), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:caixa-com-rascunho");
+    await alimentarTela(s, caixaCom("") + DIALOGO_ABERTO);
+    await assert.rejects(s.digitarEEnviar(texto), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:nao-entrou");
+    assert.deepEqual(escritas, []);
+  } finally {
+    restaurar();
+  }
 });

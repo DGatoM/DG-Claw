@@ -24,6 +24,13 @@ export const PAUSA_TECLA_PERGUNTA_MS = 350;
 /** Colagem: pedaços de 128 a cada 25ms, e o Enter só depois de drenar. */
 export const PEDACO = 128;
 export const INTERVALO_MS = 25;
+/** Largura útil de uma linha da caixa ao estimar a altura de um texto: o PTY e o emulador têm 120 colunas, e a folga de 10
+ *  cobre o prefixo da caixa (`❯ `, bordas) e os caracteres largos (emoji, CJK) que ocupam duas colunas. */
+export const LARGURA_UTIL_DA_CAIXA = 110;
+/** Altura máxima estimada da caixa para ainda digitar em pedaços. A tela lida tem 40 linhas; sobram 20 para as bordas, o
+ *  rodapé (1 a 3 linhas) e o cabeçalho. Acima disso a borda de cima e o marcador `❯` saem da janela no meio da digitação, e a
+ *  caixa deixa de ser identificada. Esse texto vai como UMA colagem (o Claude Code e o Codex a resumem num marcador de uma linha). */
+export const LINHAS_MAX_DA_CAIXA = 20;
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;
