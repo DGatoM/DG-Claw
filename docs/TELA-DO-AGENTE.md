@@ -163,12 +163,13 @@ outro `apt-get` do servidor.
    sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
    ```
 
-3. Confira `/usr/share/novnc` e o que está dentro dela, onde o pacote é extraído. Se ela não existe (nem
-   como link), a conferência já dá `fim 0`. Os links de arquivo do próprio pacote (`vnc_auto.html` e, no
-   Ubuntu 24.04, `index.html`) não contam:
+3. Confira `/usr/share/novnc` e o que está dentro dela, onde o pacote é extraído. O `find` parte de
+   `/usr/share` e só entra no noVNC, então uma pasta ausente também dá `fim 0`, e um link (mesmo quebrado)
+   no lugar dela dá `x`. Os links de arquivo do próprio pacote (`vnc_auto.html` e, no Ubuntu 24.04,
+   `index.html`) não contam:
 
    ```
-   d=/usr/share/novnc; if sudo test -L "$d" -o -e "$d"; then sudo find "$d" \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf 'x\n' 2>/dev/null; echo "fim $?"; else echo "fim 0"; fi
+   d=/usr/share/novnc; sudo find /usr/share -mindepth 1 \( ! -path "$d" ! -path "$d/*" -prune \) -o \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf 'x\n' 2>/dev/null; echo "fim $?"
    ```
 
    Se o passo 2 ou o 3 não deu `fim 0` e você não sabe por quê, trate o servidor como possivelmente
