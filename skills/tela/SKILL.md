@@ -78,16 +78,21 @@ with sync_playwright() as p:
     # a aba que ele vê é a única visível; com zero ou mais de uma candidata eu não adivinho
     visiveis = [pg for pg in paginas if pg.evaluate('document.visibilityState') == 'visible']
     if len(visiveis) != 1:
-        print('ABAS:', [pg.url for pg in paginas])   # devolvo a lista ao dono e paro, sem digitar nem clicar
+        print('ABAS:', [(pg.url, pg.title()) for pg in paginas])   # devolvo a lista ao dono e paro, sem digitar nem clicar
         raise SystemExit('pergunte ao dono qual aba usar')
     pagina = visiveis[0]
+    guardada = (pagina.url, pagina.title())   # anotado ao ler o pedido
+    # ... a fila pode atrasar a ação e a aba da frente mudar: logo antes de digitar ou clicar, confiro de novo
+    if (pagina.url, pagina.title()) != guardada:
+        raise SystemExit('a aba mudou: pergunte ao dono antes de agir')
     pagina.get_by_label('Nome').fill('Maria da Silva')
     # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
 ```
 
-Se houver mais de uma aba candidata (mais de uma visível, ou nenhuma), eu não escolho a primeira: mostro
-a lista ao dono, pergunto qual aba usar e só digito ou clico depois da resposta. Se não houver nenhuma
-página aberta, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
+Ao ler o pedido eu guardo a URL e o título da aba visível. Se houver mais de uma visível, ou nenhuma,
+eu não escolho sozinho: mostro a lista ao dono e pergunto qual é. Logo antes de digitar ou clicar, confiro
+de novo a URL e o título; se mudaram, paro e pergunto ao dono antes de agir. Se não houver nenhuma página
+aberta no Chrome, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
 terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o que fiz. Login, senha, 2FA e
 captcha seguem com o dono, pelo teclado dele (seção 1).
 

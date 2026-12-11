@@ -1,6 +1,9 @@
 /* Conversa dentro do painel, ao lado da Tela (conversa-tela.js põe html.conversa-na-tela): só a lista de mensagens,
-   o campo de digitar, anexos e microfone. Cabeçalho, menu e troca de agente ficam com o painel. */
-html.conversa-na-tela #cabecalho,
+   o campo de digitar, anexos e microfone. Menu e troca de agente ficam com o painel. Do cabeçalho sobra só o botão do
+   olho (#btnSigilo, o modo sigilo, que o sigilo.js põe dentro de #tools): quem apresenta a Tela precisa poder escondê-la. */
+html.conversa-na-tela #cabecalho > :not(.ferr),
+html.conversa-na-tela #tools > :not(#btnSigilo),
+html.conversa-na-tela .ferr-sombra,
 html.conversa-na-tela #menuPonto,
 html.conversa-na-tela aside#menu,
 html.conversa-na-tela #overlayMenu,

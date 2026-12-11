@@ -121,7 +121,7 @@
         chave: 'conversa',
         alvo: null,
         titulo: 'Conversa ao lado',
-        corpo: 'Na tela cheia, a conversa com o agente fica numa coluna à direita (no celular, abre pelo botão de menu no canto de cima). Tudo que você manda dali chega ao agente marcado como vindo da Tela, então dá para dizer "preenche aí pra mim" e ele entende que é sobre o que está na tela. A coluna só aparece quando o painel é aberto pelo DG Claw.',
+        corpo: 'Na tela cheia, a conversa com o agente começa recolhida, para não aparecer numa apresentação: ela abre pelo botão Conversa, no topo, numa coluna à direita (no celular, numa gaveta). Tudo que você manda dali chega ao agente marcado como vindo da Tela, então dá para dizer "preenche aí pra mim" e ele entende que é sobre o que está na tela. A coluna só aparece quando o painel é aberto pelo DG Claw.',
         porque: 'Você vê o agente trabalhando e conversa com ele no mesmo lugar, sem sair da tela cheia.',
       },
     ];
@@ -142,7 +142,7 @@
   let esperandoVnc = false; // depois de gravar a primeira senha, espera o x11vnc subir para abrir a tela
   let senhaAberta = false;  // o formulário de troca de senha está aberto (só vale com senha já definida)
   let telaCheia = false;    // a tela ocupa a janela inteira
-  let conversaColuna = true;  // largura grande: a coluna da conversa está à mostra
+  let conversaColuna = false; // largura grande: a coluna da conversa está à mostra (começa recolhida a cada tela cheia)
   let conversaGaveta = false; // largura pequena: a gaveta da conversa está aberta
   let agenteOcupado = false;  // a conversa embutida avisou que o agente está trabalhando (vale enquanto o iframe existir)
   let conversaAvisadaVisivel = null; // o último "visível" mandado ao iframe da conversa (null: nada ainda)
@@ -522,7 +522,7 @@
   function entrarTelaCheia() {
     if (!document.getElementById('tela-barra')) return;
     telaCheia = true;
-    conversaColuna = true;
+    conversaColuna = false;
     conversaGaveta = false;
     aplicarModo();
     garantirConversa();

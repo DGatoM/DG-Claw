@@ -661,12 +661,10 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.doc.getElementById('tela-cheia-btn').disparar('click');
     ok(eh('tela-cheia') && env.doc.corpo.style.overflow === 'hidden', `${rotulo}: tela cheia liga a classe e trava a rolagem`);
     const conv = () => env.doc.getElementById('tela-conversa-iframe');
-    if (larga) ok(!!conv() && /^\/a\/ana\?embutida=1&contexto=tela$/.test(env.doc.getElementById('tela-conversa-corpo').innerHTML.match(/src="([^"]+)"/)[1].replace(/&amp;/g, '&')), 'larga: a conversa nasce já na coluna, com a URL do agente');
-    else {
-      ok(!conv() && !eh('conv-gaveta'), 'estreita: a conversa só nasce quando a gaveta abre');
-      env.doc.getElementById('tela-conversa-btn').disparar('click');
-      ok(!!conv() && eh('conv-gaveta'), 'estreita: o botão abre a gaveta e cria o iframe da conversa');
-    }
+    ok(!conv() && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: ao entrar em tela cheia a conversa começa recolhida e sem iframe`);
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    if (larga) ok(!!conv() && !eh('conv-recolhida') && /^\/a\/ana\?embutida=1&contexto=tela$/.test(env.doc.getElementById('tela-conversa-corpo').innerHTML.match(/src="([^"]+)"/)[1].replace(/&amp;/g, '&')), 'larga: o botão Conversa abre a coluna, com a URL do agente');
+    else ok(!!conv() && eh('conv-gaveta'), 'estreita: o botão abre a gaveta e cria o iframe da conversa');
     const ifc = conv();
     const enviadas = [];
     ifc.contentWindow = { postMessage: (dado, origem) => enviadas.push({ dado, origem }) };
@@ -697,7 +695,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(!eh('tela-agente-ativo'), `${rotulo}: fora da tela cheia o brilho não aparece`);
     msg(false); msg(true);
     env.doc.getElementById('tela-cheia-btn').disparar('click');
-    ok(eh('tela-agente-ativo') && ultimaVisivel() === larga, `${rotulo}: o último estado ocupado sobrevive a sair e voltar da tela cheia (mensagens fora da tela cheia valem)`);
+    ok(eh('tela-agente-ativo') && ultimaVisivel() === false && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: o último estado ocupado sobrevive a sair e voltar da tela cheia, e a conversa volta recolhida avisando visivel:false`);
     env.doc.getElementById('tela-sair-cheia-btn').disparar('click');
     ok(!eh('tela-cheia'), `${rotulo}: o botão X sai da tela cheia`);
     env.doc.getElementById('tela-cheia-btn').disparar('click');

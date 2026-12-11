@@ -227,8 +227,9 @@ cheia está ativa, e a atualização periódica da aba não a derruba. Fechar a 
 - **Conversa ao lado.** É um iframe da página da conversa do mesmo agente,
   `/a/<slug>?embutida=1&contexto=tela`, com o slug lido de `/p/<slug>/...` (`slugDoCaminho`). Painel aberto
   por outra fachada, sem `/p/`, fica sem conversa lateral e a barra avisa. Com 900 px ou mais de largura
-  (`matchMedia`) a conversa é uma coluna à direita, de `clamp(320px, 30vw, 440px)`, aberta ao entrar e
-  recolhida pelo botão Conversa. Abaixo disso é uma gaveta que desliza da direita por cima da Tela, aberta
+  (`matchMedia`) a conversa é uma coluna à direita, de `clamp(320px, 30vw, 440px)`, que começa recolhida a cada
+  entrada em tela cheia (para não aparecer numa apresentação) e abre pelo botão Conversa. O botão do olho
+  (modo sigilo) continua disponível na conversa. Abaixo disso é uma gaveta que desliza da direita por cima da Tela, aberta
   pelo mesmo botão (sem animação com `prefers-reduced-motion`). O iframe da conversa nasce na primeira vez
   que aparece, fica vivo enquanto a tela estiver aberta e é removido em "Fechar a tela".
 - **Agente trabalhando.** A conversa embutida avisa a janela de cima com
