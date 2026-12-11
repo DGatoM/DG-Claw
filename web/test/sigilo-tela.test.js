@@ -83,7 +83,10 @@ test('o estado do modo escondido vem do localStorage e uma mudança feita em out
   assert.match(js, /win\.localStorage\.getItem\(CHAVE\)/);
   assert.match(js, /win\.addEventListener\('storage'/);
   assert.match(js, /ev\.key !== CHAVE/);
-  assert.match(js, /ev\.newValue !== '0' && ev\.newValue !== '1'\) return;/, 'remoção (null) ou valor estranho não muda o modo');
+  assert.match(js, /ev\.storageArea !== win\.localStorage\) return;/, 'só o evento do localStorage vale');
+  assert.match(js, /atual = win\.localStorage\.getItem\(CHAVE\)/, 'decide pelo valor relido');
+  assert.match(js, /atual !== '0' && atual !== '1'\) return;/, 'remoção (null) ou valor estranho não muda o modo');
+  assert.ok(!/ev\.newValue/.test(js), 'o valor do evento não é usado');
   assert.match(js, /liga\(novo, true\)/);
   assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
 });

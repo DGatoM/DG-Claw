@@ -602,12 +602,13 @@ test('send: tela:true põe tela="1" depois do voz; sem tela (ou outro valor) nã
   } finally { await s.fechar(); }
 });
 
-test('send: comando de barra não leva a tag de tela', async () => {
+test('send: comando de barra cru com tela:true é recusado e nada chega ao runner', async () => {
   const s = await cenario();
   try {
     const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: '/compact', tela: true } });
-    assert.equal(r.status, 200, r.texto);
-    for (const i of s.rAna.rec.inputs) assert.ok(!i.text.includes('tela='), i.text);
+    assert.equal(r.status, 400, r.texto);
+    assert.equal(r.json.codigo, 'TELA_COMANDO_CRU');
+    assert.equal(s.rAna.rec.inputs.length, 0);
   } finally { await s.fechar(); }
 });
 

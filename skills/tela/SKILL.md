@@ -76,7 +76,12 @@ A regra, em ordem:
   assunto que o dono vê, e espero ele confirmar. Exemplo: "vou preencher Nome e Telefone na ficha de
   cadastro que está aberta, posso?". Sem URL, sem título copiado e sem dado sensível.
 - Com a confirmação, eu ajo logo, na mesma aba. Se a página mudou desde a minha frase (outra URL, outro
-  registro na tela), não ajo e pergunto de novo.
+  registro na tela), não ajo e pergunto de novo. Confiro a URL e o registro mostrado (o título principal
+  ou um código visível). Se não der para saber qual registro é, a escrita fica com o dono: digo o que
+  preencher e ele faz.
+- Se o pedido com `tela="1"` esperou na fila (o `ts` do envelope tem mais de 1 minuto em relação à hora
+  de agora), antes até de ler a página eu confirmo com o dono, em uma frase e pelo assunto (sem URL),
+  qual página ele quer, porque ele pode ter mudado de página enquanto esperava.
 - Uso timeout curto nas ações (`timeout=2000` em `fill` e `click`) e não espero um campo aparecer em
   outra página: se não achar, paro e conto.
 - Com nenhuma aba visível, ou com mais de uma, eu não escolho: peço ao dono para trazer a página certa
@@ -96,10 +101,16 @@ with sync_playwright() as p:
         raise SystemExit('não há uma única aba à frente: peça ao dono para trazer a página certa')
     pagina = visiveis[0]
     url_da_frase = pagina.url   # só para mim: não vai para o chat
+    # identificador estável do registro mostrado (título principal ou código visível), guardado no turno da frase
+    id_da_frase = pagina.locator('h1').first.inner_text(timeout=2000).strip()
+    if not id_da_frase:
+        raise SystemExit('não sei qual registro é este: diga ao dono o que preencher e deixe com ele')
     # ... escrevo a frase, o dono confirma, e na vez seguinte:
-    if pagina.url != url_da_frase:
-        raise SystemExit('a página mudou desde a minha frase: pergunte de novo')
-    pagina.get_by_label('Nome').fill('Maria da Silva', timeout=2000)
+    if pagina.url != url_da_frase or pagina.locator('h1').first.inner_text(timeout=2000).strip() != id_da_frase:
+        raise SystemExit('a página ou o registro mudou desde a minha frase: pergunte de novo')
+    # preencho só dentro do formulário que contém o identificador, quando houver como restringir
+    form = pagina.locator('form', has=pagina.locator('h1')).first
+    form.get_by_label('Nome').fill('Maria da Silva', timeout=2000)
     # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
 ```
 

@@ -945,7 +945,13 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       const { status, ...corpo } = d.erro;
       return erro(status, corpo.erro, { codigo: corpo.codigo, ...omite(corpo, ['erro', 'codigo']) });
     }
-    if (d.tipo === 'comando') return entregaComando(agente, d, ator);
+    if (d.tipo === 'comando') {
+      // Comando cru chega sem envelope e sem a marca da Tela: o agente não saberia que precisa pedir o ok do dono.
+      if (req.tela === true && d.entregue_como === 'cru') {
+        return erro(400, 'Comandos com barra (/) não são enviados pela conversa da Tela; mande o pedido em texto ou use a conversa normal.', { codigo: 'TELA_COMANDO_CRU' });
+      }
+      return entregaComando(agente, d, ator, { tela: req.tela === true });
+    }
     const base = d.texto !== undefined ? d.texto : texto;
     // Só `voz: true` conta (a tela manda quando o modo de ouvir está ligado); outro valor é sem a tag.
     // `tela: true` (a conversa embutida na Tela do painel) segue a mesma regra.
@@ -957,8 +963,8 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const omite = (o, chaves) => Object.fromEntries(Object.entries(o).filter(([k]) => !chaves.includes(k)));
 
   /** Entrega uma decisão do tipo 'comando' e anexa o objeto `comando` ao corpo 200. */
-  async function entregaComando(agente, d, ator) {
-    const r = await entregar(agente, d.textoParaRunner, { cru: d.entregue_como === 'cru', from: ator && ator.from });
+  async function entregaComando(agente, d, ator, { tela } = {}) {
+    const r = await entregar(agente, d.textoParaRunner, { cru: d.entregue_como === 'cru', tela: tela === true, from: ator && ator.from });
     if (r.status >= 300) return r;
     const comando = Object.assign({}, d.comando, { entregue_como: d.entregue_como });
     return { status: r.status, corpo: Object.assign({}, r.corpo, { comando }) };
