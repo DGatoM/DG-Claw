@@ -64,8 +64,9 @@ SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
 
 Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash SHA-256 `ba64b905...`) e a impressão digital for a oficial. O bloco confere o arquivo inteiro pelo hash e mostra a impressão digital. Com "PARE" ele termina com código de saída diferente de zero e não deixa o arquivo gravado.
 Com "PARE", não siga: procure o suporte do DG Claw. A segunda fonte existe porque o
-cpdf.ai fica em outra infraestrutura: quem alterasse o arquivo no GitHub precisaria alterar também o
-site para enganar a conferência. Os blocos abaixo usam o `$SIGNATARIOS` definido aqui.
+cpdf.ai fica em outra infraestrutura: quem trocasse só o arquivo da chave no GitHub precisaria trocar também o
+site para enganar a conferência. Quem trocasse o bloco inteiro mudaria o endereço ou o hash, por isso confira o
+endereço e a impressão digital com os que a aula mostra. Os blocos abaixo usam o `$SIGNATARIOS` definido aqui.
 
 A v1.2.0 é a primeira versão assinada com a chave SSH Ed25519 oficial do DG Claw.
 A impressão digital dessa chave é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
@@ -231,7 +232,7 @@ Os comandos rodam no computador de quem assina; a chave **privada** nunca sai de
    e subir por PR como qualquer mudança.
 3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e publicá-la **fora do repositório**,
    junto com o arquivo `allowed_signers`, em https://cpdf.ai/dgclaw/allowed_signers (repositório cpdf-platform, arquivo
-   `apps/web/public/dgclaw/allowed_signers`), para a primeira adoção poder ser conferida. A troca de chave também atualiza, nos blocos de conferência (README.md, INSTALL.md e este documento), o hash SHA-256 do arquivo e a impressão digital escritos neles.
+   `apps/web/public/dgclaw/allowed_signers`), para a primeira adoção poder ser conferida. A troca de chave também atualiza, nos blocos de conferência (README.md, INSTALL.md e este documento) e na mensagem de primeira adoção do `lib/assinatura.sh`, o hash SHA-256 do arquivo e a impressão digital escritos neles.
 4. Para cada versão, use o [roteiro de release](RELEASE.md). Ele assina a tag no commit de merge aprovado, confere a assinatura com o arquivo público de confiança e publica a versão. A configuração de assinatura vale apenas para o comando.
 5. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
    a tag aparecer como "Verified" na página de releases.

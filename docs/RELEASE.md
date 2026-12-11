@@ -117,7 +117,7 @@ runner e o primeiro cabeçalho lançado do CHANGELOG dizem o mesmo número. O `p
 
 Toda versão usa uma tag assinada com a chave SSH do projeto. A chave privada fica na máquina
 que assina. A impressão digital pública acompanha as notas de release e é divulgada também em
-https://cpdf.ai/dgclaw/allowed_signers (fonte fora do GitHub). Consulte o [procedimento de assinatura](ASSINATURA.md). Se a chave for trocada, o hash e a impressão digital escritos no bloco de conferência (README.md, INSTALL.md e ASSINATURA.md) também precisam ser atualizados.
+https://cpdf.ai/dgclaw/allowed_signers (fonte fora do GitHub). Consulte o [procedimento de assinatura](ASSINATURA.md). Se a chave for trocada, o hash e a impressão digital escritos no bloco de conferência (README.md, INSTALL.md e ASSINATURA.md) e na mensagem de primeira adoção do `lib/assinatura.sh` também precisam ser atualizados.
 
 ## Por que o aviso às vezes mostra o commit
 
