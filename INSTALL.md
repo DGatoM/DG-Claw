@@ -27,21 +27,24 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
 
 Na própria VPS, use o Git e o `ssh-keygen` do sistema (pacotes `git` e `openssh-client`).
 A chave pública oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital esperada é
-`SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Rode este bloco para baixar e conferir (ele define `SIGNATARIOS`):
+`SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. O bloco abaixo baixa e confere o arquivo inteiro pelo hash SHA-256 (`ba64b905...`), mostra a impressão digital e define `SIGNATARIOS`.
+
+O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado na aula. Se o bloco que você tem em mãos apontar para outro endereço ou outra impressão digital, não rode e fale com o suporte.
 
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
-d=$(mktemp -d) &&
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
-cmp -s "$d/site" "$d/github" &&
-awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
-install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
-rm -rf "$d"
+( d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+  curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 "$d/site" "$SIGNATARIOS.novo" && mv -f "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; echo "PARE: a chave não confere, não instale"; false; }
 ```
 
-Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais e a impressão digital for a oficial.
-Com "PARE", não siga: procure o suporte do DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash) e a impressão digital for a oficial.
+Com "PARE" (o bloco termina com código de saída diferente de zero), não siga: procure o suporte do DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 

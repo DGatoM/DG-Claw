@@ -52,16 +52,17 @@ A fonte oficial da chave pública fora do GitHub é https://cpdf.ai/dgclaw/allow
 
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
-d=$(mktemp -d) &&
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
-cmp -s "$d/site" "$d/github" &&
-awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
-install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
-rm -rf "$d"
+( d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+  curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 "$d/site" "$SIGNATARIOS.novo" && mv -f "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; echo "PARE: a chave não confere, não instale"; false; }
 ```
 
-Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais e a impressão digital for a oficial.
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash SHA-256 `ba64b905...`) e a impressão digital for a oficial. O bloco confere o arquivo inteiro pelo hash e mostra a impressão digital. Com "PARE" ele termina com código de saída diferente de zero e não deixa o arquivo gravado.
 Com "PARE", não siga: procure o suporte do DG Claw. A segunda fonte existe porque o
 cpdf.ai fica em outra infraestrutura: quem alterasse o arquivo no GitHub precisaria alterar também o
 site para enganar a conferência. Os blocos abaixo usam o `$SIGNATARIOS` definido aqui.
@@ -230,7 +231,7 @@ Os comandos rodam no computador de quem assina; a chave **privada** nunca sai de
    e subir por PR como qualquer mudança.
 3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e publicá-la **fora do repositório**,
    junto com o arquivo `allowed_signers`, em https://cpdf.ai/dgclaw/allowed_signers (repositório cpdf-platform, arquivo
-   `apps/web/public/dgclaw/allowed_signers`), para a primeira adoção poder ser conferida.
+   `apps/web/public/dgclaw/allowed_signers`), para a primeira adoção poder ser conferida. A troca de chave também atualiza, nos blocos de conferência (README.md, INSTALL.md e este documento), o hash SHA-256 do arquivo e a impressão digital escritos neles.
 4. Para cada versão, use o [roteiro de release](RELEASE.md). Ele assina a tag no commit de merge aprovado, confere a assinatura com o arquivo público de confiança e publica a versão. A configuração de assinatura vale apenas para o comando.
 5. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
    a tag aparecer como "Verified" na página de releases.

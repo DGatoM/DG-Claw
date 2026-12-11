@@ -31,17 +31,20 @@ português e pode ser executado de novo sem estragar nada. Ao terminar, ele entr
 um link de primeiro acesso (uso único, 30 minutos), onde você cadastra a senha no navegador.
 
 Para instalar, baixe a chave pública de assinatura de https://cpdf.ai/dgclaw/allowed_signers e confira a impressão
-digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw` com este bloco:
+digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw` com o bloco abaixo. Ele confere o arquivo inteiro pelo hash SHA-256 (`ba64b905...`) e mostra a impressão digital.
+
+O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado na aula. Se o bloco que você tem em mãos apontar para outro endereço ou outra impressão digital, não rode e fale com o suporte.
 
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
-d=$(mktemp -d) &&
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
-cmp -s "$d/site" "$d/github" &&
-awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
-install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
-rm -rf "$d"
+( d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+  curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 "$d/site" "$SIGNATARIOS.novo" && mv -f "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; echo "PARE: a chave não confere, não instale"; false; }
 ```
 
 O [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada) usa essa chave para
