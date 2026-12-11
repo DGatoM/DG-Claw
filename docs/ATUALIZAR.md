@@ -166,7 +166,7 @@ Opções que você usa só quando preciso:
         [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
         grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
         { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
-      ) && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
+      ) 2>/dev/null && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
       ```
    2. **máquina protegida que perdeu a chave** (arquivo gravado ausente ou vazio, mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro ou o marcador `/etc/dgclaw/assinatura-ativada`): para, não é primeira adoção;
    3. **máquina sem chave nenhuma** (nada disso existe): não acontece da v1.2.0 em diante, porque o instalador grava a chave. O Admin para, não roda bloco de documento nenhum e não usa `--chave-assinatura` por conta própria; diz ao dono: "Esta instalação ainda não tem a chave de assinatura gravada. Fale com o suporte para fazer a primeira adoção antes de atualizar." A primeira adoção é feita no terminal pelo dono, com a aula ou o suporte, seguindo [ASSINATURA.md](ASSINATURA.md);

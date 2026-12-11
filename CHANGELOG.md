@@ -15,7 +15,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o caminho exato que falhou e aponta a seção "Reparo do noVNC" de `docs/TELA-DO-AGENTE.md`, que traz o passo a passo para quem administra o servidor (a Tela não mostra comandos). O instalador olha o estado real do pacote: respeita um noVNC retido (hold) e não mexe numa instalação interrompida, só avisa e aponta a mesma seção. Se havia uma pasta `/usr/share/novnc` sem o pacote registrado, ele também só avisa e não instala por cima, para não sobrescrever o que é seu.
 
-Nesta versão há uma regra nova para o Admin conferir a chave de assinatura no site cpdf.ai antes de cada atualização. Ela precisa entrar nas instruções do Admin sem apagar o que você já personalizou.
+Nesta versão o Admin passa a conferir a chave de assinatura no site cpdf.ai antes de cada atualização. A regra chega sozinha com a atualização (`dgclaw atualizar`), nas instruções de sistema do Admin; não copie esse texto para as instruções que você personalizou, para não ficar uma segunda cópia que uma correção futura não alcança.
 
 ## [1.2.0] - 2026-12-10
 

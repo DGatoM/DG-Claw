@@ -317,7 +317,7 @@ pedir. Detalhes: `/opt/dgclaw/app/docs/AVISO-DE-ATUALIZACAO.md`.
        [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
        grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
        { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
-     ) && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
+     ) 2>/dev/null && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
      ```
   2. **Máquina protegida que perdeu a chave**: `/etc/dgclaw/assinatura/allowed_signers` não existe (ou está vazio), mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro (`ativada`, `instalado` ou outro) ou o marcador `/etc/dgclaw/assinatura-ativada`. Pare: não é primeira adoção. Diga ao dono a mensagem fixa abaixo.
   3. **Máquina sem chave nenhuma** (nada disso existe): não acontece numa instalação da v1.2.0 em diante, porque o instalador grava a chave. Pare, não rode bloco de documento nenhum e não use `--chave-assinatura` por conta própria. Diga ao dono exatamente: "Esta instalação ainda não tem a chave de assinatura gravada. Fale com o suporte para fazer a primeira adoção antes de atualizar." A primeira adoção é feita no terminal pelo dono, com a aula ou o suporte, seguindo `docs/ASSINATURA.md`.
