@@ -38,6 +38,8 @@ test('fora de um quadro o módulo fica inativo e não manda nada', () => {
 test('login de cima leva a página de cima no next, nunca o quadro', () => {
   assert.equal(T.urlLoginDeCima('/p/ana/', '?aba=tela'), '/login?next=' + encodeURIComponent('/p/ana/?aba=tela'));
   assert.equal(T.urlLoginDeCima('//evil.com', ''), '/login?next=' + encodeURIComponent('/'));
+  assert.equal(T.urlLoginDeCima('/p/ana/', '', '#aba=tela'), '/login?next=' + encodeURIComponent('/p/ana/#aba=tela'), 'a volta do login guarda a aba Tela');
+  assert.equal(T.urlLoginDeCima('/p/ana/', '', '#x"><script>'), '/login?next=' + encodeURIComponent('/p/ana/'), 'outro fragmento não passa');
 });
 
 test('só links de telas do app, da mesma origem, navegam a janela de cima', () => {

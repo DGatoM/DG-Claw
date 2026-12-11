@@ -28,10 +28,11 @@
     return typeof atual === 'boolean' && ultimo !== atual;
   }
 
-  function urlLoginDeCima(pathname, search) {
+  function urlLoginDeCima(pathname, search, hash) {
     const p = String(pathname || '/'), q = String(search || '');
     const caminho = p.startsWith('/') && !p.startsWith('//') ? p : '/';
-    return '/login?next=' + encodeURIComponent(caminho + q);
+    const aba = /^#aba=[a-z-]+$/.test(String(hash || '')) ? String(hash) : '';   // só a aba do painel (ex.: #aba=tela)
+    return '/login?next=' + encodeURIComponent(caminho + q + aba);
   }
 
   /* O destino (caminho + busca) se o link é de uma tela do app na mesma origem; null para o resto
@@ -66,7 +67,7 @@
     if (!ativo) { raiz.location.href = url; return; }
     try {
       const topo = raiz.window.top.location;
-      topo.href = /^\/login(\?|$)/.test(String(url)) ? urlLoginDeCima(topo.pathname, topo.search) : url;
+      topo.href = /^\/login(\?|$)/.test(String(url)) ? urlLoginDeCima(topo.pathname, topo.search, topo.hash) : url;
     } catch (e) {
       console.warn('conversa-tela: a janela de cima não deixou navegar, abro no próprio quadro:', e.message);
       raiz.location.href = url;
