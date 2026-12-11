@@ -56,7 +56,7 @@ system prune --volumes`, `podman rm` de container sem passar por `dgclaw agente 
 3. Simule primeiro. Não muda nada e mostra tudo o que seria feito:
 
    ```bash
-   sudo dgclaw atualizar --simular
+   sudo dgclaw atualizar --exigir-assinatura --simular
    ```
 
    Se a simulação já parar com um erro (clone com alteração, clone não encontrado, disco curto), resolva
@@ -271,7 +271,7 @@ grava o parecer `arriscada` e **não instala**.
 
 O `dgclaw atualizar` força esse passo:
 
-1. `sudo dgclaw atualizar --simular` busca a versão nova (só as referências do git, sem mudar arquivos) e
+1. `sudo dgclaw atualizar --exigir-assinatura --simular` busca a versão nova (só as referências do git, sem mudar arquivos) e
    grava o relatório `/var/log/dgclaw/dgclaw-atualizar-<data>.o-que-muda.txt`: os commits novos, o tamanho
    da mudança, os itens novos do CHANGELOG, os **pontos de atenção** (arquivos alterados em áreas
    sensíveis: instalador, firewall, caixa dos agentes, ganchos de segurança, credenciais, banco de dados,
@@ -299,17 +299,17 @@ O `dgclaw atualizar` força esse passo:
 4. Conte ao dono, em linguagem simples, se a atualização é segura e se vale a pena. Exemplo: "A versão
    nova traz o aviso de atualização no painel e muda o instalador para criar um timer. Nenhuma das suas
    rotinas usa o que mudou, e você ganha o aviso automático. Acho segura. Posso instalar?"
-5. **Grave o parecer**: `sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou
+5. **Grave o parecer**: `sudo dgclaw atualizar --exigir-assinatura --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou
    `--parecer arriscada --commit <commit do DESTINO> --motivo "<o alerta>"`. O `--commit` é obrigatório (40 caracteres) e tem de ser o da linha
    `DESTINO=` do último relatório gravado, o que você leu. Se o repositório andou desde então, o comando
    recusa e manda rodar o `--simular` de novo. O parecer também prende o HEAD da branch `personalizacoes` do clone (ou "nenhuma") e o modo de instalação, que o relatório grava ao lado do `DESTINO=`; se qualquer um mudar depois do parecer, o `--ok-do-dono` recusa e pede um parecer novo. O parecer vale só para essa versão; se saírem commits novos
    antes da instalação, refaça a análise e o parecer.
-6. Só com o ok do dono: `sudo dgclaw atualizar --ok-do-dono --segundo-plano`. Sem `--ok-do-dono`, e havendo
+6. Só com o ok do dono: `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. Sem `--ok-do-dono`, e havendo
    algo novo, o comando para antes do backup e não muda nada. Com `--ok-do-dono` mas sem parecer `segura`
    para aquela versão, também para antes do backup e diz o que fazer.
 7. **Parecer `arriscada` bloqueia a instalação.** Conte o alerta ao dono. Só se ele, depois de ouvir,
    pedir explicitamente para instalar mesmo assim, rode
-   `sudo dgclaw atualizar --ok-do-dono --apesar-do-alerta --segundo-plano`. Silêncio ou "tá bom" a uma
+   `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --apesar-do-alerta --segundo-plano`. Silêncio ou "tá bom" a uma
    pergunta sua não é esse pedido.
 
 Tudo fica registrado: o parecer, o bloqueio e o "apesar do alerta" entram em
@@ -351,8 +351,8 @@ git -C <clone> rebase origin/main                       # para em cada conflito
 Se o conflito ficar grande, `git -C <clone> rebase --abort` devolve tudo ao que era. Quase sempre vale
 aproveitar para refazer a personalização de um jeito que cruze menos (arquivo novo próprio, ou ponto de
 extensão), como sugere a arquitetura do `PERSONALIZAR.md`. Depois: atualize a entrada do registro
-(arquivos e commit), rode `sudo dgclaw atualizar --simular` (o cruzamento deve sumir, porque a branch já
-está por cima da versão nova) e então `sudo dgclaw atualizar --ok-do-dono --segundo-plano`. No fim, teste a
+(arquivos e commit), rode `sudo dgclaw atualizar --exigir-assinatura --simular` (o cruzamento deve sumir, porque a branch já
+está por cima da versão nova) e então `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. No fim, teste a
 personalização pelo "Como testar" e conte ao dono. Nunca `reset --hard`, nunca apagar a branch de cópia.
 
 ### Primeira atualização vinda de uma versão sem o registro
@@ -565,7 +565,7 @@ fazer.
 O que fazer:
 
 1. **Faça a análise antes de falar em instalar** (capítulo "Ler o que muda antes de instalar"): rode
-   `sudo dgclaw atualizar --simular`, leia o relatório, o diff dos pontos de atenção e a seção do que este
+   `sudo dgclaw atualizar --exigir-assinatura --simular`, leia o relatório, o diff dos pontos de atenção e a seção do que este
    DG Claw usa, e cruze com o que o dono faz no dia a dia.
 2. Conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se ela é segura e o que ele
    ganha, e pergunte se quer instalar agora. Grave o parecer (`--parecer segura` ou `--parecer arriscada`).

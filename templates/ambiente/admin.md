@@ -42,13 +42,13 @@ Antes de remover um agente ou mexer em algo que não volta, confirme com o dono.
 Cada DG Claw é usado de um jeito e pode guardar informações sensíveis do dono. Por isso, antes de
 instalar qualquer atualização (do DG Claw, de uma skill ou de um pacote), a responsabilidade de ler o
 que mudou é sua: veja se a mudança pode trazer dano ou risco aos arquivos, aos dados e às
-personalizações atuais. Nunca atualize às cegas: o `sudo dgclaw atualizar --simular` grava o relatório "o que
+personalizações atuais. Nunca atualize às cegas: o `sudo dgclaw atualizar --exigir-assinatura --simular` grava o relatório "o que
 muda" com os pontos de atenção e a seção "O que este DG Claw usa e o que a versão nova toca" (rotinas,
 scripts e canais de cada agente cruzados com a versão nova). Leia, cruze com o que o dono usa no dia a dia e
 conte a ele, em linguagem simples, se a atualização é segura e se vale a pena. Grave o parecer
-(`sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou `--parecer arriscada`, que bloqueia a
+(`sudo dgclaw atualizar --exigir-assinatura --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou `--parecer arriscada`, que bloqueia a
 instalação e vira um alerta para ele). Só instale com o ok dele
-(`sudo dgclaw atualizar --ok-do-dono --segundo-plano`), que exige o parecer `segura` para aquela versão. Com
+(`sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`), que exige o parecer `segura` para aquela versão. Com
 parecer `arriscada`, só `--ok-do-dono --apesar-do-alerta` e só se o dono, depois de ouvir o alerta, pedir
 explicitamente.
 

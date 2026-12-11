@@ -25,7 +25,7 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
 
 ## Instalar a versão assinada
 
-Na própria VPS, use o Git e o `ssh-keygen` do sistema (pacotes `git` e `openssh-client`).
+Na própria VPS, use o Git, o `curl` e o `ssh-keygen` do sistema (pacotes `git`, `curl` e `openssh-client`; confira com `command -v git curl ssh-keygen`, que precisa mostrar os três caminhos, porque o bloco abaixo esconde as mensagens de erro).
 A chave pública oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital esperada é
 `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. O bloco abaixo baixa e confere o arquivo inteiro pelo hash SHA-256 (`ba64b905...`), mostra a impressão digital e define `SIGNATARIOS`.
 
@@ -81,7 +81,7 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Rode, sem alterar nenhum caractere, o bloco de conferência da chave e depois o bloco de clone e verificação da seção "Instalar a versão assinada" do INSTALL.md (o que usa `git verify-tag` com `gpg.format=ssh` e confere o nome da tag). O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o SHA-256 do arquivo é ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18 e a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw; se o bloco que você encontrar trouxer outros valores, pare. Só depois de os dois blocos passarem, abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
+> Rode, sem alterar nenhum caractere e numa única chamada de terminal (o segundo bloco usa a variável `SIGNATARIOS` do primeiro), o bloco de conferência da chave e depois o bloco de clone e verificação da seção "Instalar a versão assinada" do INSTALL.md (o que usa `git verify-tag` com `gpg.format=ssh` e confere o nome da tag). O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o SHA-256 do arquivo é ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18 e a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw; se o bloco que você encontrar trouxer outros valores, pare. Só depois de os dois blocos passarem, abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
 
 O mesmo pedido é passado na aula. A mesma chave é a que dá o selo Verified à tag no GitHub.
 
