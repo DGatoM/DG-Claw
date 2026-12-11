@@ -301,6 +301,13 @@ test("tela de confiança: só conta se o menu for a última coisa desenhada", ()
   assert.equal(telaDeConfiancaDoCodex(menu + "\x1b[2J\x1b[H› \n"), false, "limpou a tela e redesenhou um prompt curto");
 });
 
+test("tela de confiança: menu no topo de um terminal alto (200 linhas, o resto vazio ou só espaços) continua valendo", () => {
+  const menu = "Trust this folder?\n Codex can read, edit, and run files here.\n › 1. Trust and continue\n   2. Quit\n enter continue · esc quit\n";
+  const resto = Array.from({ length: 200 - 6 }, (_, i) => (i % 2 === 0 ? "" : "    ")).join("\n");
+  assert.equal(telaDeConfiancaDoCodex(menu + resto), true);
+  assert.equal(telaDeConfiancaDoCodex(menu + resto + "\n"), true);
+});
+
 // --- login expirado no Codex -----------------------------------------------------------------
 const AUTH = () => path.join(amb.codexHome, "auth.json");
 /** Põe a data do auth.json `deltaMs` em relação a agora (negativo = login antigo, positivo = login refeito depois). */

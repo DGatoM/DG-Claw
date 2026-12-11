@@ -99,7 +99,11 @@ export function pastaDoDialogoDeConfianca(tela: string): string | null {
  *  "2. Quit enter continue · esc quit"; depois de responder, vêm o rodapé e o prompt, bem mais longos.
  *  Errar para o lado do "tem menu" mandaria um "1" como turno a cada mensagem. */
 export function telaDeConfiancaDoCodex(tela: string): boolean {
-  const fim = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r?\n/).slice(-40).join("\n");
+  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r?\n/);
+  // Com o terminal alto (120x200) o menu fica no topo e o resto da tela é linha vazia: sem tirar essas linhas do fim, o
+  // menu sairia da janela das últimas 40 e o runner não responderia à confiança de pasta.
+  while (linhas.length > 0 && linhas[linhas.length - 1].trim() === "") linhas.pop();
+  const fim = linhas.slice(-40).join("\n");
   if (!/Trust this folder\?/.test(fim)) return false;
   const i = fim.lastIndexOf("Trust and continue");
   if (i < 0) return false;
@@ -163,6 +167,11 @@ const RE_MARCADOR_NO_INICIO = /^[\s│┃|]*[❯›]/;
 const RE_SO_MOLDURA = /^[\s│┃|╭╮╰╯┌┐└┘─━]*$/;
 const RE_TRACO_DE_MOLDURA = /[╭╮╰╯┌┐└┘─━]/g;
 const MOLDURA_MINIMA = 40;
+/** Quantas linhas não vazias podem existir DEPOIS da borda de baixo da caixa com moldura. O rodapé real do Claude tem até 3 linhas
+ *  (modo ⏵⏵, aviso de auto-update, às vezes mais uma) e o do Codex com borda tem a linha de status e "⚠ N warnings"; 6 dá folga
+ *  para uma linha quebrada em 120 colunas. Não é uma lista fechada de rodapés de propósito: um rodapé desconhecido viraria
+ *  suspensão em produção. Mais que isso é saída comum abaixo de uma caixa antiga, e a caixa deixa de ser a última coisa da tela. */
+const MAX_LINHAS_DEPOIS_DA_BORDA = 6;
 
 /** Uma linha só é a borda da caixa se tiver SÓ moldura e espaços e ao menos 40 caracteres de moldura (a borda real ocupa a
  *  largura do terminal). Uma linha curta, ou que começa com ─ mas tem texto, é conteúdo do rascunho.
@@ -186,7 +195,7 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
  *  trata como estado indeterminado, que mantém a suspensão. */
-function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
+function lerCaixa(tela: string): { conteudo: string; bruto: string; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
   const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
@@ -222,6 +231,7 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
     // Mais de uma linha plausível de borda abaixo do marcador (um separador dentro do rascunho e a borda de verdade): não dá
     // para saber qual delas fecha a caixa, e o texto entre as duas pode ser do dono. Estado duvidoso, a suspensão se mantém.
     if (bordas > 1) return "duvidosa";
+    if (fim >= 0 && linhas.slice(fim + 1).filter((x) => x.trim() !== "").length > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
   } else {
     // Sem moldura (Codex): o fim da tela é o bloco final feito de linhas de rodapé ou em branco, e antes dele, no Codex real, a linha
     // de status ("  <modelo> <esforço> · <pasta>"). A evidência positiva é esse bloco: a linha de status e/ou uma linha de atalhos.
@@ -255,7 +265,27 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
   const depois = linhas.slice(fim).filter((_, i) => fim + i !== indiceDaLinhaDeStatus);
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
-  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), marcaDeDialogoDepois };
+  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), marcaDeDialogoDepois };
+}
+
+/** O conteúdo da caixa com SÓ os espaços removidos: os caracteres de desenho ficam. `compacta` apaga todo o bloco U+2500 a U+257F,
+ *  e um rascunho feito só de desenho (um diagrama ─╭╮│) viraria "" e a caixa seria lida como vazia.
+ *  A moldura lateral (│ ou ┃) só sai quando a posição prova que é moldura: na mesma coluna do canto ╭ ou ╮ da borda de cima.
+ *  Fora dessa coluna (ou sem borda de cima, ou com caractere largo deslocando a linha) o │ conta como conteúdo: o lado do
+ *  erro é ler a caixa como ocupada, nunca como vazia. `linhasDaCaixa` começa na linha do marcador, ainda com ele. */
+function conteudoBruto(linhasDaCaixa: string[], bordaDeCima: string | null): string {
+  const esq = bordaDeCima === null ? -1 : bordaDeCima.search(/[╭┌┏]/);
+  const dirBorda = bordaDeCima === null ? "" : bordaDeCima.trimEnd();
+  const dir = /[╮┐┓]$/.test(dirBorda) ? dirBorda.length - 1 : -1;
+  const semMoldura = linhasDaCaixa.map((linha, n) => {
+    let x = linha;
+    const fimDaLinha = x.trimEnd().length - 1;
+    if (dir >= 0 && fimDaLinha === dir && /[│┃]/.test(x[dir])) x = x.slice(0, dir);
+    if (n === 0) return x.replace(RE_MARCADOR_NO_INICIO, "");
+    if (esq >= 0 && /[│┃]/.test(x[esq] ?? "") && x.slice(0, esq).trim() === "") x = x.slice(esq + 1);
+    return x;
+  });
+  return semMoldura.join("").replace(/\s+/g, "");
 }
 
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante
@@ -267,7 +297,7 @@ export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
   const caixa = lerCaixa(tela);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
-  if (caixa.conteudo === "") return "vazia";
+  if (caixa.conteudo === "") return caixa.bruto === "" ? "vazia" : "indeterminada";
   return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
 }
 

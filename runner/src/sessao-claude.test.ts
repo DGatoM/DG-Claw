@@ -4194,3 +4194,73 @@ test("correção F: no Codex um título com '? for shortcuts' na linha de status
   // Sem a dica real embaixo, só a linha de status com o título: continua sendo a linha de status, não um rodapé.
   assert.equal(caixaVaziaNaTela("› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Explicar ? for shortcuts\r\n"), true);
 });
+
+// --- Caixa antiga com saída comum abaixo, e rascunho feito só de caracteres de desenho ---
+
+const BORDA_LARGA = "─".repeat(120);
+const RODAPE_REAL_DO_CLAUDE = "  ⏵⏵ bypass permissions on (shift+tab to cycle)   ctrl+g to edit in Vim\r\n  ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\r\n  Tip: use /help para ver os comandos\r\n";
+const caixaLarga = (conteudo: string, rodape = RODAPE_REAL_DO_CLAUDE) => `\u001b[2J\u001b[H${BORDA_LARGA}\r\n❯ ${conteudo}\r\n${BORDA_LARGA}\r\n${rodape}`;
+const saidaComum = (n: number) => Array.from({ length: n }, (_, i) => `linha ${i + 1} de uma saída comum de comando`).join("\r\n") + "\r\n";
+
+test("caixa antiga vazia com 60 linhas de saída comum abaixo: não é caixa identificada e o estado é indeterminado", async () => {
+  const { caixaIdentificada, estadoDaCaixa, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const tela = caixaLarga("", saidaComum(60));
+  assert.equal(caixaIdentificada(tela), false);
+  assert.equal(estadoDaCaixa(tela, "qualquer pedido"), "indeterminada");
+  assert.equal(caixaVaziaNaTela(tela), false);
+});
+
+test("caixa com o rodapé real de 3 linhas do Claude continua identificada e vazia", async () => {
+  const { caixaIdentificada, estadoDaCaixa } = await import("./sessao/telas.js");
+  assert.equal(caixaIdentificada(caixaLarga("")), true);
+  assert.equal(estadoDaCaixa(caixaLarga(""), "qualquer pedido"), "vazia");
+  assert.equal(estadoDaCaixa(caixaLarga("pedido-x"), "pedido-x"), "mesmo-texto");
+});
+
+test("caixa antiga + 60 linhas de saída comum: nenhuma escrita sai para o PTY", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  const { ErroDeMotor } = await import("./provedores/motor.js");
+  await alimentarTela(s, caixaLarga("", saidaComum(60)));
+  await assert.rejects(s.digitarEEnviar("pedido-na-caixa-antiga"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:nao-entrou");
+  assert.deepEqual(escritas, [], "nada foi escrito");
+  restaurar();
+});
+
+test("diagrama de 50 linhas só de caracteres de desenho dentro da caixa: indeterminada, nunca vazia", async () => {
+  const { caixaIdentificada, estadoDaCaixa, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const diagrama = Array.from({ length: 50 }, (_, i) => (i % 3 === 0 ? "╭──────╮" : i % 3 === 1 ? "│" : "╰──────╯"));
+  const [primeira, ...resto] = diagrama;
+  const tela = `\u001b[2J\u001b[H${BORDA_LARGA}\r\n❯ ${primeira}\r\n${resto.map((l) => `  ${l}\r\n`).join("")}${BORDA_LARGA}\r\n${RODAPE_REAL_DO_CLAUDE}`;
+  assert.equal(estadoDaCaixa(tela, "qualquer pedido"), "indeterminada");
+  assert.equal(caixaVaziaNaTela(tela), false);
+  assert.equal(caixaIdentificada(tela), true, "é uma caixa, só não está vazia");
+});
+
+test("rascunho de uma linha só com │ não é caixa vazia", async () => {
+  const { estadoDaCaixa, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  assert.equal(estadoDaCaixa(caixaLarga("│"), "qualquer pedido"), "indeterminada");
+  assert.equal(caixaVaziaNaTela(caixaLarga("│")), false);
+  assert.equal(caixaVaziaNaTela(caixaLarga("")), true, "a caixa vazia de verdade continua vazia");
+});
+
+test("moldura lateral: só o │ na coluna dos cantos da borda de cima é moldura", async () => {
+  const { estadoDaCaixa, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const largura = 60;
+  const cima = "╭" + "─".repeat(largura - 2) + "╮";
+  const baixo = "╰" + "─".repeat(largura - 2) + "╯";
+  const linha = (t: string) => ("│ " + t).padEnd(largura - 1) + "│";
+  const caixa = (...conteudo: string[]) => [cima, ...conteudo, baixo, "? for shortcuts"].join("\r\n") + "\r\n";
+  assert.equal(caixaVaziaNaTela(caixa(linha("❯ "))), true, "caixa vazia de uma linha com moldura dos dois lados");
+  assert.equal(caixaVaziaNaTela(caixa(linha("❯ "), linha(""))), true, "caixa vazia de duas linhas com moldura");
+  assert.equal(estadoDaCaixa(caixa(linha("❯ │")), "x"), "indeterminada", "│ do dono fora da coluna da moldura");
+  assert.equal(estadoDaCaixa(caixa(linha("❯ "), linha("  │")), "x"), "indeterminada", "│ do dono na segunda linha");
+});
+
+test("rascunho só de desenho: o pedido seguinte da fila não é digitado em cima dele", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  const { ErroDeMotor } = await import("./provedores/motor.js");
+  await alimentarTela(s, caixaLarga("╭──╮"));
+  await assert.rejects(s.digitarEEnviar("pedido-em-cima-do-diagrama"), (e: unknown) => e instanceof ErroDeMotor);
+  assert.deepEqual(escritas, [], "nada foi escrito por cima do rascunho");
+  restaurar();
+});
