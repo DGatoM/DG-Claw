@@ -60,6 +60,7 @@ test('a página carrega o script e o CSS novos, e o conversa.js manda tela:true 
   assert.ok(html.indexOf('/conversa-tela.js') < html.indexOf('/conversa.js?v='), 'o módulo carrega antes do conversa.js');
   assert.match(html, /href="\/conversa-tela\.css"/);
   assert.match(pub('conversa.js'), /if \(NA_TELA\) corpo\.tela = true/);
+  assert.match(pub('conversa.js'), /async function pqEnvia\(perg, cancelar\) \{\n  if \(pq\.ocupado \|\| pq\.feito\) return;\n  if \(NA_TELA\) \{ mostraSempre\(fAviso, 'Responda a essa pergunta na conversa principal/, 'na Tela a pergunta não é enviada');
   const css = pub('conversa-tela.css');
   for (const alvo of ['#cabecalho', '#menuPonto', '#trocaBaixo']) assert.ok(css.includes('html.conversa-na-tela ' + alvo), alvo);
 });

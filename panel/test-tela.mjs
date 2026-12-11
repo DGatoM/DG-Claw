@@ -123,6 +123,9 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   ok(['/p/Ana/', '/p/a.b/', '/p//', '/p/../x', '/p/./', '/p/%2e%2e/', '/p/-ana/', '/p/%E0%A4%A/', '/p/' + 'a'.repeat(64) + '/'].every((c) => slugDe(c) === null), 'slug: maiúscula, ponto, vazio, "..", hífen no começo, % quebrado e 64 caracteres são recusados');
   ok(['/', '/agente/ana/painel/', '/x/p/ana/', '/pp/ana/', '', null, undefined].every((c) => slugDe(c) === null), 'slug: sem /p/ no começo devolve null');
   ok(urlConv('ana') === '/a/ana?embutida=1&contexto=tela' && urlConv('Ana') === null && urlConv('a/b') === null && urlConv(null) === null, 'urlConversaLado: monta a URL e recusa slug inválido');
+  const urlValida = janela.DGTela.urlDaConversaValida;
+  ok(urlValida('/a/ana', '?embutida=1&contexto=tela', 'ana') && urlValida('/a/ana/', '?contexto=tela&embutida=1', 'ana'), 'urlDaConversaValida: aceita /a/<slug> com os dois parâmetros');
+  ok(!urlValida('/a/ana', '', 'ana') && !urlValida('/a/ana', '?embutida=1', 'ana') && !urlValida('/conectar', '?embutida=1&contexto=tela', 'ana') && !urlValida('/a/ana/x', '?embutida=1&contexto=tela', 'ana') && !urlValida('/a/bia', '?embutida=1&contexto=tela', 'ana'), 'urlDaConversaValida: recusa sem parâmetros, outra página ou outro agente');
   {
     const w = {}; const o = 'https://painel.teste';
     const boa = { origin: o, source: w, data: { tipo: 'dgclaw:tela-conversa', ocupado: true } };

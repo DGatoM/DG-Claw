@@ -60,6 +60,15 @@
     return `/a/${encodeURIComponent(slug)}?embutida=1&contexto=tela`;
   }
 
+  /** O quadro da conversa ainda está em /a/<slug> com embutida=1 e contexto=tela? Fora disso o envio perderia `tela: true`. */
+  function urlDaConversaValida(pathname, search, slug) {
+    if (typeof slug !== 'string' || !SLUG_VALIDO.test(slug)) return false;
+    const caminho = String(pathname == null ? '' : pathname).replace(/\/$/, '');
+    if (caminho !== `/a/${encodeURIComponent(slug)}`) return false;
+    const q = new URLSearchParams(String(search || ''));
+    return q.get('embutida') === '1' && q.get('contexto') === 'tela';
+  }
+
   /**
    * O que a conversa embutida avisou: { ocupado } ou null. Só vale mensagem da mesma origem,
    * vinda da janela do iframe da conversa e com o formato combinado.
@@ -516,6 +525,18 @@
     const url = urlConversaLado(slugDoCaminho(window.location.pathname));
     if (!url) return;
     corpo.innerHTML = `<iframe class="tela-conversa-iframe" id="tela-conversa-iframe" src="${esc(url)}" title="Conversa com o agente"></iframe>`;
+    const novo = document.getElementById('tela-conversa-iframe');
+    if (novo && typeof novo.addEventListener === 'function') {
+      novo.addEventListener('load', () => {
+        let valida = false;
+        try {
+          const loc = novo.contentWindow.location;
+          // o login no quadro não é reposto (senão vira laço com a sessão vencida); a volta dele guarda os parâmetros da Tela
+          valida = loc.pathname === '/login' || urlDaConversaValida(loc.pathname, loc.search, slugDoCaminho(window.location.pathname));
+        } catch { valida = false; }
+        if (!valida) novo.src = url;
+      });
+    }
   }
 
   // A seção Tela do painel está à vista? Sem o elemento da seção (testes, painel fora do padrão) vale como sim.
@@ -750,5 +771,5 @@
     }
   }
 
-  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba, slugDoCaminho, urlConversaLado, mensagemDaConversa };
+  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba, slugDoCaminho, urlConversaLado, urlDaConversaValida, mensagemDaConversa };
 })();

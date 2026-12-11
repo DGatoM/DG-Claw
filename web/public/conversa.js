@@ -1170,6 +1170,7 @@ function pqDesenha(perg, abrindo) {
 
 async function pqEnvia(perg, cancelar) {
   if (pq.ocupado || pq.feito) return;
+  if (NA_TELA) { mostraSempre(fAviso, 'Responda a essa pergunta na conversa principal do agente, fora da Tela.'); return; }
   if (!cancelar && !pqCompleto(perg)) return;
   const body = cancelar ? { tool_use_id: pq.id, cancelar: true } : {
     tool_use_id: pq.id,

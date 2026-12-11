@@ -15,7 +15,7 @@
 })(this, function (raiz) {
   const TIPO_MENSAGEM = 'dgclaw:tela-conversa';
   /* Telas do app que não cabem num quadro estreito: quem clica nelas navega a janela de cima. */
-  const TELAS_DO_APP = /^\/(?:a|p|mesa|lembretes|anonimizar|login|sair|empresa|admin)(?:[/?#]|$)|^\/$/;
+  const TELAS_DO_APP = /^\/(?:a|p|mesa|lembretes|anonimizar|login|sair|empresa|admin|conectar)(?:[/?#]|$)|^\/$/;
 
   function ehModoTela(search, dentroDeQuadro) {
     if (!dentroDeQuadro) return false;
