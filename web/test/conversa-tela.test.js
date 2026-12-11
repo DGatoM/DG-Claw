@@ -107,24 +107,33 @@ test('conversa.js: tela:true vem da URL, e sem o módulo o envio é bloqueado co
   assert.ok(!/mostraAviso\('(O envio demorou|A conversa da Tela não carregou)/.test(js), 'os dois avisos não passam pelo histórico de dispensados');
 });
 
-test('conversa.js: o bloqueio e o prazo de 60 s valem no caminho comum (enviarTexto), com o gesto do dono como referência', () => {
+test('conversa.js: o bloqueio e o prazo de 60 s valem no caminho comum (enviarTexto), com o gesto do próprio item como referência', () => {
   const js = pub('conversa.js');
   assert.match(js, /LIMITE_ENVIO_TELA_MS = 60000/);
-  assert.match(js, /Date\.now\(\) - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS/);
-  // gestos: Enter e seta passam por enviarDoCampo; o enviar da gravação e o parar passam por paraEEnvia
+  assert.match(js, /function bloqueioDaTela\(gestoEm\)/);
+  assert.match(js, /Date\.now\(\) - \(gestoEm \|\| 0\) > LIMITE_ENVIO_TELA_MS/);
+  assert.ok(!/enviouNaTelaEm/.test(js), 'não há mais instante de gesto da janela inteira');
+  // Enter e seta: o gesto só é registrado depois de conferir que há texto (Enter em campo vazio não renova nada)
   const campo = /function enviarDoCampo\(\) \{([\s\S]*?)\n\}/.exec(js);
-  assert.ok(campo && /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/.test(campo[1]), 'enviarDoCampo registra o gesto');
-  assert.ok(!/bloqueioDaTela/.test(campo[1]), 'a checagem não fica mais só no campo');
+  assert.ok(campo, 'achou enviarDoCampo');
+  assert.ok(campo[1].indexOf('if (!t)') < campo[1].indexOf('const gestoEm = Date.now()'), 'o gesto vem depois de conferir o texto');
+  assert.match(campo[1], /enviarTexto\(t, null, \{ gestoEm \}\)/);
+  assert.match(campo[1], /enviarComAnexos\(Date\.now\(\)\)/);
+  assert.ok(!/bloqueioDaTela/.test(campo[1]), 'a checagem não fica só no campo');
+  // voz: o instante fica no item do áudio e vai até o envio da transcrição
   const voz = /async function paraEEnvia\(direto\) \{([\s\S]*?)\n\}/.exec(js);
-  assert.ok(voz && /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/.test(voz[1]), 'paraEEnvia registra o gesto');
+  assert.ok(voz && /const gestoEm = Date\.now\(\);/.test(voz[1]) && /clienteId: novoClienteId\(\), gestoEm \}/.test(voz[1]), 'paraEEnvia guarda o gesto no item');
+  assert.match(js, /await entregaTranscricao\(texto, item\.manda, item\.gestoEm\)/);
+  assert.match(js, /await enviarTexto\(PURO\.textoDaFala\(texto, true\), null, \{ gestoEm \}\)/);
   // caminho comum: antes de criar o pendente (e do POST /send), e o texto volta para o campo
   const env = /async function enviarTexto\(texto, anexosMsg, opts\) \{([\s\S]*?)\n\}/.exec(js);
   assert.ok(env, 'achou enviarTexto');
-  assert.ok(env[1].indexOf('bloqueioDaTela()') > 0 && env[1].indexOf('bloqueioDaTela()') < env[1].indexOf('novoPendente(texto)'));
+  const i = env[1].indexOf('bloqueioDaTela(opts && opts.gestoEm)');
+  assert.ok(i > 0 && i < env[1].indexOf('novoPendente(texto)'));
   assert.match(env[1], /entrada\.value = entrada\.value\.trim\(\) \? entrada\.value\.trim\(\) \+ ' ' \+ texto : texto;/);
-  // anexos: o bloqueio vem antes de limpar o campo e os cartões
-  const m = /function despachaAnexos\(\) \{([\s\S]*?)\n  const lista =/.exec(js);
-  assert.ok(m && /if \(bloqueioDaTela\(\)\)/.test(m[1]), 'despachaAnexos checa antes de despachar');
+  // anexos: o bloqueio vem antes de limpar o campo e os cartões, com o gesto dos anexos que esperavam
+  const m = /function despachaAnexos\(gestoEm\) \{([\s\S]*?)\n  const lista =/.exec(js);
+  assert.ok(m && /if \(bloqueioDaTela\(gestoEm\)\)/.test(m[1]) && /gestoEm = gestoAnexosEm/.test(m[1]), 'despachaAnexos checa o gesto dos anexos');
   assert.ok(!/entrada\.value = ''/.test(m[1]), 'o campo não é limpo antes do bloqueio');
 });
 

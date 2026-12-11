@@ -77,7 +77,7 @@ test('mudar os trechos invalida o que já foi calculado', () => {
   assert.equal(m.aplica('fale com o Pedro'), 'fale com o P****');
 });
 
-test('o estado do modo escondido vem do localStorage e uma mudança feita em outra janela é aplicada pelo evento storage', () => {
+test('o estado do modo escondido vem do localStorage e só a ativação feita em outra janela é aplicada pelo evento storage', () => {
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
   assert.match(js, /win\.localStorage\.getItem\(CHAVE\)/);
@@ -85,8 +85,9 @@ test('o estado do modo escondido vem do localStorage e uma mudança feita em out
   assert.match(js, /ev\.key !== CHAVE/);
   assert.match(js, /ev\.storageArea !== win\.localStorage\) return;/, 'só o evento do localStorage vale');
   assert.match(js, /atual = win\.localStorage\.getItem\(CHAVE\)/, 'decide pelo valor relido');
-  assert.match(js, /atual !== '0' && atual !== '1'\) return;/, 'remoção (null) ou valor estranho não muda o modo');
+  assert.match(js, /if \(atual !== '1'\) return;/, 'desligar (0), remoção (null) ou valor estranho vindos de outra janela não revelam nada');
   assert.ok(!/ev\.newValue/.test(js), 'o valor do evento não é usado');
-  assert.match(js, /liga\(novo, true\)/);
+  assert.match(js, /if \(!ligado\) liga\(true, true\);/);
+  assert.ok(!/liga\(novo, true\)/.test(js), 'desligar não atravessa janelas');
   assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
 });

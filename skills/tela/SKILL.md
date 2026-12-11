@@ -91,8 +91,13 @@ with sync_playwright() as p:
                 if pg.evaluate('document.visibilityState') == 'visible']
     if len(visiveis) != 1:
         raise SystemExit('não há uma única aba à frente: peça ao dono para trazer a página certa')
-    print(visiveis[0].inner_text('body'))   # só leitura; sem fill, sem click, sem fechar a aba
+    # só leitura; sem fill, sem click, sem fechar a aba. Leio SÓ o elemento pedido, com limite de tamanho.
+    alvo = visiveis[0].locator('#seletor-do-trecho').first   # troque pelo seletor específico do que o dono pediu
+    print(alvo.inner_text()[:2000])
 ```
+
+Se o alvo for ambíguo (o dono não disse qual trecho, ou o seletor pega mais de um elemento), eu peço a ele que
+indique o trecho em vez de ler a página toda. Não imprimo o `body` inteiro: a página pode ter dados que o dono não pediu.
 
 ## 3. O que eu não faço
 

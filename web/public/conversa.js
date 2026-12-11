@@ -253,7 +253,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
     })
     .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'));
 })();
-if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { if (NA_TELA) enviouNaTelaEm = Date.now(); enviarTexto(texto, null, { aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
+if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { gestoEm: Date.now(), aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
 let novasAbaixo = 0, setaVisivel = false;   // a seta pro fim e o contador dela
 /* mp3 de 0,08s em silêncio: é o que destrava o áudio no iOS dentro do gesto. */
@@ -1337,16 +1337,16 @@ const mostraSempre = (el, t) => faixa(el, t);
    módulo não carregou, o envio é bloqueado em vez de sair como conversa normal (sem tela="1" no envelope). */
 const NA_TELA = window.self !== window.top && (q => q.get('embutida') === '1' && q.get('contexto') === 'tela')(new URLSearchParams(location.search));
 const LIMITE_ENVIO_TELA_MS = 60000;
-let enviouNaTelaEm = 0;
-/* Vale para todo envio da conversa ao lado da Tela (campo, anexos, voz). O instante de referência é o do gesto
-   do dono (Enter, seta, enviar a gravação): o dono pode ter mudado de página enquanto o envio esperava. */
-function bloqueioDaTela() {
+/* Vale para todo envio da conversa ao lado da Tela (campo, anexos, voz). `gestoEm` é o instante do gesto do dono
+   (Enter, seta, enviar a gravação) que originou ESTE item, guardado no próprio item: o dono pode ter mudado de
+   página enquanto o envio esperava, e um gesto de outro item não renova o prazo deste. */
+function bloqueioDaTela(gestoEm) {
   if (!NA_TELA) return false;
   if (!window.DGConversaTela) {
     mostraSempre(fAviso, 'A conversa da Tela não carregou por completo. Recarregue a página.');
     return true;
   }
-  if (Date.now() - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS) {
+  if (Date.now() - (gestoEm || 0) > LIMITE_ENVIO_TELA_MS) {
     mostraSempre(fAviso, 'O envio demorou. Confira a página na Tela e envie de novo.');
     return true;
   }
@@ -2322,8 +2322,8 @@ function enviaPergunta(lim, b) {
     if (ok) enviaAoVisual(alvo, { tipo: 'pergunta-ok', id });
     else recusaPergunta(alvo, id, 'envio', 'Não consegui mandar: ' + motivo);
   };
-  if (NA_TELA) enviouNaTelaEm = Date.now(); // a pergunta do visual nasce de um clique do dono agora
-  enviarTexto('[do visual ' + tituloDoEnvio(est) + '] ' + texto, null, { aoEntregar })
+  // a pergunta do visual nasce de um clique do dono agora
+  enviarTexto('[do visual ' + tituloDoEnvio(est) + '] ' + texto, null, { aoEntregar, gestoEm: Date.now() })
     .catch(e => console.warn('visual ' + est.md.id + ': o envio da pergunta falhou:', e));
   if (est.cheia) fechaTelaVisual();
 }
@@ -3146,6 +3146,7 @@ const MAX_ANEXOS = 10;          // teto de arquivos por mensagem
 const SUBIDAS_JUNTAS = 2;       // em paralelo, sem afogar o 4G do iPhone
 let seqAnexo = 0;
 let enviarQuandoSubir = false;  // Enter apertado com anexo ainda subindo
+let gestoAnexosEm = 0;           // instante desse Enter: pertence aos anexos que esperam, não à janela
 
 /* Sobe um anexo (ou tenta de novo). Resposta de tentativa velha, ou de anexo
    já removido, não mexe em nada. */
@@ -3252,7 +3253,7 @@ function tocaSubidas() {
 
 /* Enter com anexos. Tudo pronto: manda já. Algum falhou: não manda, explica.
    Algum ainda subindo: manda sozinho quando o último terminar. */
-function enviarComAnexos() {
+function enviarComAnexos(gestoEm) {
   const falhos = anexos.filter(a => a.estado === 'falhou');
   if (falhos.length) {
     mostraErro('A mensagem não saiu: ' + (falhos.length === 1
@@ -3261,8 +3262,9 @@ function enviarComAnexos() {
       '. Toque em "tentar de novo" no cartão, ou tire no X, e envie de novo.');
     return;
   }
-  if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(); return; }
+  if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(gestoEm); return; }
   enviarQuandoSubir = true;
+  gestoAnexosEm = gestoEm;
   mostraErro('');
   pintaInfoAnexos();
   setEstado('esperando os anexos subirem…');
@@ -3270,9 +3272,11 @@ function enviarComAnexos() {
 
 /* Tudo subiu: o chip esvazia e vira um balão com o texto e as prévias. As URLs
    locais das prévias passam pro balão (ele é que as libera depois). */
-function despachaAnexos() {
+function despachaAnexos(gestoEm) {
+  if (gestoEm === undefined) gestoEm = gestoAnexosEm;   // veio do fim do upload
   enviarQuandoSubir = false;
-  if (bloqueioDaTela()) {
+  gestoAnexosEm = 0;
+  if (bloqueioDaTela(gestoEm)) {
     // o texto e os anexos ficam no campo, e o dono envia de novo
     estadoOcioso();
     return;
@@ -3286,7 +3290,7 @@ function despachaAnexos() {
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
-  enviarTexto(t, lista);
+  enviarTexto(t, lista, { gestoEm });
 }
 
 btnAnexo.onclick = () => {
@@ -3990,7 +3994,7 @@ function paraGravacao() {
 async function paraEEnvia(direto) {
   micAbrindo = false;
   if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
-  if (NA_TELA) enviouNaTelaEm = Date.now();
+  const gestoEm = Date.now();
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4001,7 +4005,7 @@ async function paraEEnvia(direto) {
     estadoOcioso();
     return;
   }
-  const item = { blob: blob, manda: direto || continua, clienteId: novoClienteId() };
+  const item = { blob: blob, manda: direto || continua, clienteId: novoClienteId(), gestoEm };
   await transcreveEEntrega(item);
 }
 
@@ -4066,10 +4070,10 @@ async function transcreveEEntrega(item) {
     btnMic.disabled = false;
     pintaMic();
   }
-  await entregaTranscricao(texto, item.manda);
+  await entregaTranscricao(texto, item.manda, item.gestoEm);
 }
 
-async function entregaTranscricao(texto, manda) {
+async function entregaTranscricao(texto, manda, gestoEm) {
   if (!texto) {
     mostraErro('A transcrição voltou vazia: não ouvi fala nenhuma nesse áudio. ' +
                'Fale mais perto do microfone.');
@@ -4089,7 +4093,7 @@ async function entregaTranscricao(texto, manda) {
     return;
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
-  await enviarTexto(PURO.textoDaFala(texto, true));
+  await enviarTexto(PURO.textoDaFala(texto, true), null, { gestoEm });
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4189,7 +4193,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
   texto = (texto || '').trim();
   const comAnexos = !!(anexosMsg && anexosMsg.length);
   if (!texto && !comAnexos) return;
-  if (bloqueioDaTela()) {
+  if (bloqueioDaTela(opts && opts.gestoEm)) {
     // o texto (inclusive a transcrição da voz) volta para o campo, para o dono revisar
     if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'O envio foi bloqueado na conversa da Tela.');
     else if (texto) {
@@ -4946,19 +4950,19 @@ wrap.addEventListener('click', async ev => {
 
 /* ── Modo texto e toggles ─────────────────────────────────────────────────── */
 function enviarDoCampo() {
-  if (NA_TELA) enviouNaTelaEm = Date.now();
   if (anexos.length) {
     // a legenda é o texto do campo: despachaAnexos lê e limpa o campo sozinho
-    enviarComAnexos();
+    enviarComAnexos(Date.now());
     return;
   }
   const t = entrada.value.trim();
   if (!t) { entrada.focus(); return; }
+  const gestoEm = Date.now();
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t);
+  enviarTexto(t, null, { gestoEm });
 }
 btnEnviar.onclick = () => {
   destravarAudio();

@@ -516,16 +516,17 @@
       btn.innerHTML = '<svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-eye"/></svg> <span class="lbl">mostrando</span>';
       if (tools) tools.insertBefore(btn, doc.getElementById('btnVoz') || (doc.getElementById('btnLembretes') || {}).nextSibling || tools.firstChild); else (doc.getElementById('cabecalho') || corpo).appendChild(btn);
       btn.addEventListener('click', () => liga(!ligado));
-      // o estado fica no aparelho: ligar ou desligar numa janela (a conversa da Tela, por exemplo) vale nas outras abertas
+      // o estado fica no aparelho: ligar numa janela (a conversa da Tela, por exemplo) liga nas outras abertas; desligar só vale na janela onde o dono desligou
       if (win.addEventListener) win.addEventListener('storage', (ev) => {
         if (!ev || ev.key !== CHAVE) return;
         if (ev.storageArea !== win.localStorage) return;
         // decide pelo valor relido, não pelo do evento: só o que está de fato gravado no aparelho vale
         let atual = null;
         try { atual = win.localStorage.getItem(CHAVE); } catch (_) { return; }
-        if (atual !== '0' && atual !== '1') return;   // remoção ou valor estranho não revela nada
-        const novo = atual === '1';
-        if (novo !== ligado) liga(novo, true);
+        // só a ativação atravessa janelas: desligar ('0'), remoção ou valor estranho não revelam nada.
+        // Revelar é sempre ação local do dono, na janela em que ele está.
+        if (atual !== '1') return;
+        if (!ligado) liga(true, true);
       });
       criaAviso();
       wrap.addEventListener('click', aoClicar, true);
