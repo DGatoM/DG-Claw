@@ -1745,8 +1745,89 @@ function htmlCorpo(m) {
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
   if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
-  return htmlSelo(m) + cita + midia + corpo + reac + meta;
+  return htmlSelo(m) + cita + htmlCitaResposta(m) + midia + corpo + reac + meta;
 }
+
+/* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
+/* A marca vem do servidor (resultado ou precisa_de_voce). Mensagem guardada antes da atualização só traz
+   `alerta` (entrega ou pedido), e a tradução evita balão sem cor até a próxima leitura. */
+const MARCA_DO_ALERTA = { entrega: 'resultado', pedido: 'precisa_de_voce' };
+const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_voce' ? m.marca : MARCA_DO_ALERTA[m && m.alerta])) || null;
+
+/* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
+function htmlBotaoResponder(m) {
+  if (m.pendente || !m.id || typeof m.ep !== 'number' || ehVisual(m.media)) return '';
+  return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Responder a esta mensagem" title="Responder a esta mensagem">${dsIcone('reply')}</button>`;
+}
+/* A citação do balão de quem respondeu. O trecho é texto da conversa: entra só escapado. */
+function htmlCitaResposta(m) {
+  const r = m.responde_a;
+  if (!r || typeof r.id !== 'string') return '';
+  const quem = r.autor === 'pessoa' ? 'Você' : r.autor;
+  return `<div class="cita resp-cita" role="button" tabindex="0" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
+    `<b>${esc(quem)}</b>${esc(r.trecho)}</div>`;
+}
+const TRECHO_RESPOSTA_BARRA = 90;
+let respondendoA = null;   // { id, ep, autor, trecho } enquanto a barra "Respondendo a" está aberta
+const respBarra = $('respBarra');
+function trechoCurto(texto) {
+  const t = String(texto || '').replace(/\s+/g, ' ').trim();
+  return t.length > TRECHO_RESPOSTA_BARRA ? t.slice(0, TRECHO_RESPOSTA_BARRA).trimEnd() + '…' : t;
+}
+function abreResposta(m) {
+  const leg = legendaUtil(m);
+  const texto = ehDono(m) ? PURO.separaAudio(leg).texto : leg;
+  const trecho = trechoCurto(texto) || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto');
+  respondendoA = { id: m.id, ep: m.ep, trecho };
+  $('respTrecho').textContent = trecho;
+  respBarra.hidden = false;
+  entrada.focus();
+}
+function fechaResposta() {
+  respondendoA = null;
+  respBarra.hidden = true;
+  $('respTrecho').textContent = '';
+}
+/* Entrega a referência a quem vai enviar e fecha a barra: a resposta vale para UM envio só. */
+function tomaResposta() {
+  if (!respondendoA) return null;
+  const ref = { id: respondendoA.id, ep: respondendoA.ep };
+  fechaResposta();
+  return ref;
+}
+$('respX').onclick = () => { fechaResposta(); entrada.focus(); };
+
+/* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
+async function irParaMensagem(id) {
+  const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
+  const porId = new Map([...(d.msgs || []), ...msgs].map(x => [x.id, x]));
+  msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
+  render({ semRolar: true });
+  const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
+  if (!el) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+  rolagem.mostra(el, { block: 'center' });
+  el.classList.add('alerta-destaque');
+  setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
+}
+async function pulaParaOriginal(id) {
+  try { await irParaMensagem(id); }
+  catch (e) { mostraErro('Não consegui ir até a mensagem original: ' + e.message); }
+}
+wrap.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-responder]');
+  if (b) {
+    const m = msgs.find(x => x.id === b.dataset.responder);
+    if (m) abreResposta(m); else mostraErro('Não achei essa mensagem na tela. Atualize a conversa e tente de novo.');
+    return;
+  }
+  const c = ev.target.closest('[data-resp-pula]');
+  if (c) pulaParaOriginal(c.dataset.respPula);
+});
+wrap.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const c = ev.target.closest('[data-resp-pula]');
+  if (c) { ev.preventDefault(); pulaParaOriginal(c.dataset.respPula); }
+});
 
 /* Trilha de comandos: uma linha discreta e recolhível por sequência de comandos entre duas mensagens.
    Fechada por padrão; o que a pessoa abriu continua aberto quando o grupo cresce (trilhaAbertas).
@@ -1887,10 +1968,10 @@ function render(opt) {
     if (m.origin === 'comando') { itens.push([m.id, htmlResultadoComando(m)]); continue; }
     if (m.cartaoNasc) { itens.push([m.id, window.DGOnboarding.htmlCartao(m.cartaoNasc)]); anterior = null; continue; }
     const lado = ehDono(m) ? 'me' : 'her';
-    const troca = (anterior !== null && anterior !== lado ? ' gap' : '') +
-      (['entrega', 'pedido'].includes(m.alerta) ? ' alerta-' + m.alerta : '');
+    const marca = marcaDe(m);
+    const troca = (anterior !== null && anterior !== lado ? ' gap' : '') + (marca ? ' marca-' + marca : '');
     itens.push([m.id, `<div class="row ${lado}${ehVisual(m.media) ? ' vis' : ''}${troca}" data-msg="${esc(m.id)}">` +
-                      `<div class="bub">${htmlCorpo(m)}</div></div>`]);
+                      `<div class="bub">${htmlBotaoResponder(m)}${htmlCorpo(m)}</div></div>`]);
     anterior = lado;
   }
   if (!itens.length && carregouUmaVez) itens.push(['vazio', htmlVazio()]);
@@ -3257,7 +3338,7 @@ function despachaAnexos() {
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
-  enviarTexto(t, lista);
+  enviarTexto(t, lista, { responde: tomaResposta() });
 }
 
 btnAnexo.onclick = () => {
@@ -4163,6 +4244,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
+  if (opts && opts.responde) pend.respondeA = opts.responde;
   pendentes.push(pend);
   await mandaTexto(pend);
 }
@@ -4186,6 +4268,7 @@ async function mandaTexto(pend, semEsperar) {
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
+  if (pend.respondeA) corpo.responde_a = pend.respondeA;
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
@@ -4916,7 +4999,7 @@ function enviarDoCampo() {
   ajustaCampo();
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t);
+  enviarTexto(t, null, { responde: tomaResposta() });
 }
 btnEnviar.onclick = () => {
   destravarAudio();
@@ -5177,9 +5260,9 @@ function passosTutorial() {
   }
   if (!$('mlConfig').hidden) {
     passos.push({ alvo: '#mlConfig', antes: abreM, titulo: 'Configurações',
-      oque: 'Hoje tem um item: Instalar o app, que coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho.',
-      como: 'No Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. O item some sozinho quando o app já está instalado.',
-      porque: 'O app instalado abre sem a barra do navegador e fica a um toque, como qualquer outro aplicativo.' });
+      oque: 'Dois itens. Instalar o app coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho. "Bolinhas de tarefas finalizadas" é um interruptor que mostra ou esconde a pilha de resultados e pedidos da conversa.',
+      como: 'Para instalar, no Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. Esse item some sozinho quando o app já está instalado. O interruptor diz por escrito se está ligado ou desligado, vale só para você e fica guardado no servidor, então vale em todos os seus aparelhos. A bolinha Resultados continua à mostra mesmo com ele desligado.',
+      porque: 'O app instalado abre sem a barra do navegador e fica a um toque. Já o interruptor existe para quem prefere uma conversa sem pilha de avisos: os resultados continuam a um toque, na bolinha Resultados.' });
   }
   if ($('mlSessao') && !$('mlSessao').hidden) {
     passos.push({ alvo: '#mlSessao', antes: abreM, titulo: 'Reiniciar a sessão',
@@ -5233,6 +5316,8 @@ function passosTutorial() {
     porque: 'O agente e o modelo na nuvem trabalham sem receber os dados pessoais dos seus clientes, e você continua lendo tudo completo.' });
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());
+  passos.push(passoResultados());
+  passos.push(passoResponder());
   if (window.DGFoco && !COLAB) passos.push(window.DGFoco.passoTutorial());
   passos.push(passoAcervo());
   if (window.DGSegurancaResumo) passos.push(window.DGSegurancaResumo.passoSelo());
@@ -5384,11 +5469,24 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(e => console.warn('sw:', e.message));
 }
 /* Alertas de mensagem. O servidor guarda o reconhecimento entre aparelhos. */
-const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem');
+const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem'), btnResultados = $('btnResultados');
 let alertasLista = [], alertasLendo = false, alertasRevisao = 0;
 const alertasEmCurso = new Set();
+/* A escolha "Bolinhas de tarefas finalizadas" (menu, Configurações) é por usuário e vive no servidor. Ligada até provar o contrário. */
+let bolinhasTarefas = true;
 function posicionaAlertas() {
   alertasCaixa.style.bottom = Math.round(fundoLivre() + 74) + 'px';
+}
+/* Marca o alerta de uma mensagem como visto (em todos os aparelhos). Sem alerta aberto para ela, não faz nada. */
+async function vistoDaMensagem(msgId) {
+  const a = alertasLista.find(x => x.mensagem_id === msgId);
+  if (!a) return;
+  alertasRevisao++;
+  try {
+    await api(API + '/alertas/' + encodeURIComponent(a.id) + '/visto', { method: 'POST', body: {} });
+    alertasLista = alertasLista.filter(x => x.id !== a.id);
+  } catch (e) { mostraErro('O alerta foi mantido: ' + e.message); }
+  finally { alertasRevisao++; desenhaAlertas(); }
 }
 function desenhaAlertas() {
   alertasPilha.replaceChildren();
@@ -5396,7 +5494,7 @@ function desenhaAlertas() {
     if (alertasEmCurso.has(a.id)) continue;
     const b = document.createElement('button');
     b.type = 'button'; b.innerHTML = a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert');
-    b.title = (a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão') + ': ir até a mensagem e retirar o aviso';
+    b.title = (a.tipo === 'entrega' ? 'Resultado pronto' : 'Precisa de você') + ': ir até a mensagem e retirar o aviso';
     b.setAttribute('aria-label', b.title);
     b.onclick = async () => {
       alertasRevisao++; alertasEmCurso.add(a.id); desenhaAlertas();
@@ -5420,13 +5518,21 @@ function desenhaAlertas() {
     };
     alertasPilha.append(b);
   }
-  alertasCaixa.hidden = !alertasPilha.childElementCount;
+  // A pilha e o "?" dela somem com a preferência desligada ou sem alertas; a bolinha Resultados fica sempre.
+  const mostraPilha = bolinhasTarefas && alertasPilha.childElementCount > 0;
+  alertasPilha.hidden = !mostraPilha;
+  $('alertasAjuda').hidden = !mostraPilha;
+  const n = alertasLista.length;
+  const contador = $('resultadosN');
+  contador.hidden = n === 0;
+  contador.textContent = n > 99 ? '99+' : String(n);
+  btnResultados.setAttribute('aria-label', 'Resultados do dia' + (n ? ': ' + n + (n === 1 ? ' aviso não visto' : ' avisos não vistos') : ''));
   posicionaAlertas();
 }
 function passoAlertas() {
-  return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
-    oque: 'Um ícone de visto indica que uma entrega importante ficou pronta. Um ícone de alerta indica que o agente espera uma decisão sua.',
-    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
+  return { alvo: '[data-tour="alertas"]', titulo: 'Resultados e pedidos',
+    oque: 'Um ícone de visto indica que um resultado importante ficou pronto. Um ícone de alerta indica que o agente precisa de você: parou esperando uma decisão, uma aprovação ou um dado.',
+    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A borda colorida do balão permanece. Retirar um aviso de "precisa de você" não significa autorizá-lo: responda na conversa. Se essa pilha atrapalhar, desligue "Bolinhas de tarefas finalizadas" nas Configurações do menu.',
     porque: 'A pilha lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
 $('alertasAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAlertas()] });
@@ -5444,6 +5550,110 @@ async function consultaAlertas() {
 consultaAlertas(); setInterval(consultaAlertas, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) consultaAlertas(); });
 window.addEventListener('resize', posicionaAlertas);
+
+/* Preferência das bolinhas: o menu (menu-lado.js) avisa quando a pessoa muda; a primeira leitura é daqui.
+   Falha ao ler: mostra a causa e mantém as bolinhas ligadas, que é o padrão. */
+window.addEventListener('dgclaw:bolinhas', ev => {
+  bolinhasTarefas = !(ev.detail && ev.detail.bolinhas_tarefas === false);
+  desenhaAlertas();
+});
+api('/api/v1/preferencias/bolinhas').then(d => {
+  bolinhasTarefas = !(d.preferencias && d.preferencias.bolinhas_tarefas === false);
+  desenhaAlertas();
+}).catch(e => mostraErro('Não consegui ler a sua escolha sobre as bolinhas (' + e.message + '). Elas ficam ligadas.'));
+
+/* ── Modo Resultados ─────────────────────────────────────────────────────────
+   A lista de mensagens marcadas do dia (GET /resultados) ocupa o lugar da conversa. Tocar na bolinha de novo, o
+   Esc ou tocar numa mensagem sai do modo; a conversa volta com a rolagem de antes. */
+const resPainel = $('resultadosPainel'), resLista = $('resLista'), resFaixa = $('resFaixa'), resAnterior = $('resDiaAnt');
+const resEstado = { ativo: false, dia: null, anterior: null, topo: 0, grudado: true, lendo: 0 };
+const ROTULO_MARCA = { resultado: 'Resultado', precisa_de_voce: 'Precisa de você' };
+function diaPorExtenso(iso) {
+  const g = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return g ? g[3] + '/' + g[2] + '/' + g[1] : '';
+}
+function htmlResultado(m) {
+  const marca = marcaDe(m);
+  return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
+    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span>${htmlCorpo(m)}</div></div>`;
+}
+function pintaResultados(d, hoje) {
+  const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
+  const titulo = hoje ? 'Resultados de hoje' : 'Resultados de ' + diaPorExtenso(d.dia);
+  const nR = c.resultado, nP = c.precisa_de_voce;
+  resFaixa.textContent = titulo + ' · ' + nR + (nR === 1 ? ' resultado' : ' resultados') + ' · ' + nP + (nP === 1 ? ' precisa de você' : ' precisam de você');
+  resAnterior.hidden = !d.dia_anterior;
+  resAnterior.dataset.dia = d.dia_anterior || '';
+  resLista.innerHTML = d.mensagens.length ? d.mensagens.map(htmlResultado).join('')
+    : '<p class="res-vazio">Nenhuma mensagem marcada neste dia.</p>';
+  resLista.scrollTop = 0;
+  chat.scrollTop = 0;
+}
+async function carregaResultados(dia, hoje) {
+  const volta = ++resEstado.lendo;
+  resFaixa.textContent = 'Carregando os resultados…';
+  try {
+    const d = await api(API + '/resultados' + (dia ? '?dia=' + encodeURIComponent(dia) : ''));
+    if (volta !== resEstado.lendo || !resEstado.ativo) return;
+    resEstado.dia = d.dia; resEstado.anterior = d.dia_anterior || null;
+    pintaResultados(d, hoje);
+  } catch (e) {
+    if (volta !== resEstado.lendo || !resEstado.ativo) return;
+    resFaixa.textContent = 'Não consegui carregar os resultados: ' + e.message;
+    resLista.replaceChildren();
+    mostraErro('Não consegui carregar os resultados: ' + e.message);
+  }
+}
+function entraResultados() {
+  if (resEstado.ativo) return;
+  resEstado.ativo = true;
+  resEstado.topo = chat.scrollTop; resEstado.grudado = grudadoNoFim;
+  wrap.hidden = true; resPainel.hidden = false;
+  btnResultados.setAttribute('aria-pressed', 'true');
+  carregaResultados(null, true);
+}
+function saiResultados() {
+  if (!resEstado.ativo) return;
+  resEstado.ativo = false; resEstado.lendo++;
+  resPainel.hidden = true; wrap.hidden = false;
+  btnResultados.setAttribute('aria-pressed', 'false');
+  chat.scrollTop = resEstado.topo; ultimoTopoChat = chat.scrollTop; grudadoNoFim = resEstado.grudado;
+  resLista.replaceChildren();
+}
+btnResultados.onclick = () => (resEstado.ativo ? saiResultados() : entraResultados());
+resAnterior.onclick = () => { if (resEstado.anterior) carregaResultados(resEstado.anterior, false); };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && resEstado.ativo && acPainel.hidden) saiResultados();
+});
+async function abreDoResultado(id) {
+  saiResultados();
+  try {
+    await irParaMensagem(id);
+    await vistoDaMensagem(id);
+  } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
+}
+resLista.addEventListener('click', ev => {
+  if (ev.target.closest('a,button,audio,video,iframe,summary')) return;   // link, botão e player funcionam como sempre
+  const r = ev.target.closest('[data-res]');
+  if (r) abreDoResultado(r.dataset.res);
+});
+resLista.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const r = ev.target.closest('[data-res]');
+  if (r && ev.target === r) { ev.preventDefault(); abreDoResultado(r.dataset.res); }
+});
+function passoResultados() {
+  return { alvo: '#btnResultados', titulo: 'A bolinha Resultados',
+    oque: 'A bolinha com o ícone de prancheta abre a lista de resultados do dia: só as mensagens que o agente marcou como resultado pronto ou como "precisa de você". O número é de avisos que você ainda não viu.',
+    como: 'Toque nela e a lista substitui a conversa, com a faixa "Resultados de hoje" contando quantas mensagens são de cada tipo. "Dia anterior" volta um dia de cada vez, até 60 dias. Toque numa mensagem para ir até ela na conversa e tirar o aviso dela. Toque na bolinha de novo ou aperte Esc para voltar exatamente de onde estava.',
+    porque: 'No fim do dia você confere o que ficou pronto e o que ficou esperando você sem rolar a conversa inteira.' };
+}
+function passoResponder() {
+  return { alvo: '.resp-btn', titulo: 'Responder a uma mensagem',
+    oque: 'O ícone de seta no canto de cima de cada balão. Ele responde a uma mensagem específica, mesmo que ela seja antiga.',
+    como: 'Toque nele e aparece, acima do campo de texto, "Respondendo a:" com o começo da mensagem. Escreva e envie: o agente recebe a sua resposta junto com a mensagem citada. A barra fecha sozinha depois de um envio, ou no X. No balão que você mandou, a citação aparece em cima e um toque nela leva à mensagem original.',
+    porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar o texto.' };
+}
 
 /* ── Reiniciar sessão do agente ─────────────────────────────────────────────
    O item #gmReiniciar mora no menu (casca.js) e nasce escondido: só a Conversa o mostra.

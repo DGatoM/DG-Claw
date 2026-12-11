@@ -132,6 +132,12 @@ aside#menu .gm-tut{position:absolute;top:calc(12px + env(safe-area-inset-top));l
 .ml-ajuda{margin:4px 6px 2px;padding:9px 10px;border-radius:10px;background:var(--ml-fundo2);
   font-size:12.5px;line-height:1.45;color:var(--ml-texto)}
 .ml-ajuda[hidden]{display:none}
+/* Interruptor: o estado vem escrito na própria linha ("ligadas" ou "desligadas") e o ícone apaga quando está desligado */
+.ml-chave[aria-checked="false"] .ml-ico{opacity:.45}
+.ml-chave[aria-checked="true"]::after,.ml-chave[aria-checked="false"]::after{content:"";flex:0 0 auto;margin-left:auto;width:34px;height:20px;border-radius:10px;
+  background:var(--ml-fundo2);border:1px solid var(--ml-linha);box-sizing:border-box;
+  background-image:radial-gradient(circle at 50% 50%,currentColor 0,currentColor 6px,transparent 6.5px);background-repeat:no-repeat;background-size:16px 16px;background-position:2px 50%}
+.ml-chave[aria-checked="true"]::after{background-position:calc(100% - 2px) 50%;border-color:currentColor}
 
 /* Uso da assinatura: bloco compacto sempre à mostra, logo abaixo do seletor de agentes */
 .ml-uso-bloco{flex:0 0 auto;display:grid;gap:6px;min-width:0}

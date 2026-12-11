@@ -527,9 +527,60 @@
     const sec = $('mlConfig');
     if (!sec) return;
     const r = instrucaoInstalar({ standalone: ehStandalone(), ios: ehIos(), promptGuardado: !!promptGuardado });
-    sec.hidden = r.tipo === 'instalado';
+    // A seção segue à mostra por causa dos interruptores; só o item de instalar some com o app já instalado.
+    $('mlInstalar').hidden = r.tipo === 'instalado';
+    if (r.tipo === 'instalado') $('mlInstalarAjuda').hidden = true;
     $('mlInstalarSub').textContent = r.tipo === 'prompt' ? 'atalho na tela, abre sem barra do navegador'
       : 'como colocar na tela inicial';
+  }
+
+  /* Interruptor "Bolinhas de tarefas finalizadas": a escolha é de cada pessoa e fica no servidor
+     (GET e POST /api/v1/preferencias/bolinhas). A conversa escuta o evento dgclaw:bolinhas. */
+  const PREF_BOLINHAS = '/api/v1/preferencias/bolinhas';
+  function pintaBolinhas(ligada) {
+    const b = $('mlBolinhas');
+    if (!b) return;
+    b.setAttribute('aria-checked', String(ligada));
+    $('mlBolinhasSub').textContent = ligada ? 'ligadas' : 'desligadas';
+  }
+  function erroBolinhas(texto) {
+    const c = $('mlBolinhasErro');
+    if (!c) return;
+    c.textContent = texto || '';
+    c.hidden = !texto;
+  }
+  async function pedePrefBolinhas(opcoesFetch) {
+    const r = await fetch(PREF_BOLINHAS, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, opcoesFetch));
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.ok === false || !d.preferencias) throw new Error((d && d.erro) || ('a API respondeu ' + r.status));
+    return d.preferencias;
+  }
+  async function carregaBolinhas() {
+    try {
+      const p = await pedePrefBolinhas();
+      pintaBolinhas(p.bolinhas_tarefas !== false);
+      erroBolinhas('');
+      window.dispatchEvent(new CustomEvent('dgclaw:bolinhas', { detail: p }));
+    } catch (e) {
+      console.warn('menu-lado: não consegui ler as preferências das bolinhas:', e.message);
+      erroBolinhas('Não consegui ler a sua escolha sobre as bolinhas (' + e.message + '). Elas ficam ligadas até isso voltar.');
+    }
+  }
+  async function aoAlternarBolinhas() {
+    const b = $('mlBolinhas');
+    if (!b || b.disabled) return;
+    const antes = b.getAttribute('aria-checked') !== 'false';
+    pintaBolinhas(!antes);
+    b.disabled = true;
+    try {
+      const p = await pedePrefBolinhas({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bolinhas_tarefas: !antes }) });
+      pintaBolinhas(p.bolinhas_tarefas !== false);
+      erroBolinhas('');
+      window.dispatchEvent(new CustomEvent('dgclaw:bolinhas', { detail: p }));
+    } catch (e) {
+      pintaBolinhas(antes);
+      erroBolinhas('Não consegui guardar a sua escolha (' + e.message + '). O interruptor voltou ao que era.');
+    } finally { b.disabled = false; }
   }
 
   function mostraCaixa(texto) {
@@ -927,6 +978,8 @@
     }
     marca(opcoes.ativo || 'conversa');
     $('mlInstalar').onclick = aoInstalar;
+    $('mlBolinhas').onclick = aoAlternarBolinhas;
+    carregaBolinhas();
     // escolher uma página fecha a gaveta (a navegação em seguida troca a tela)
     $('mlTabs').addEventListener('click', ev => { if (ev.target.closest('a')) opcoes.fecha(); });
     if (colab) { const uso = $('mlUso'); if (uso) uso.remove(); } else ligaUso();

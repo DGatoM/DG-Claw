@@ -237,6 +237,9 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/agents/:slug/comandos` | Catálogo de comandos de barra do agente | Dono. Colab recebe 403 | [COMANDOS-DE-BARRA.md](../../web/docs/COMANDOS-DE-BARRA.md) |
 | `/api/v1/agents/:slug/comando` | Executa um comando de barra | Dono. Colab recebe 403 | [COMANDOS-DE-BARRA.md](../../web/docs/COMANDOS-DE-BARRA.md) |
 | `/api/v1/agents/:slug/alertas` | Alertas da conversa (listar, reconhecer em `/visto`, ler a mensagem de origem) | Dono, Colab | [ALERTAS.md](../../web/docs/ALERTAS.md) |
+| `/api/v1/agents/:slug/resultados` | Mensagens marcadas de um dia (modo Resultados) | Dono, Colab | [ALERTAS.md](../../web/docs/ALERTAS.md) |
+| `/api/v1/agents/:slug/messages/:msg/marca` | Marca ou desmarca uma mensagem do agente depois de enviada (PATCH) | Dono, Colab | [ALERTAS.md](../../web/docs/ALERTAS.md) |
+| `/api/v1/preferencias/bolinhas` | Preferências das bolinhas da conversa, por usuário | Dono, Colab (as dele) | [ALERTAS.md](../../web/docs/ALERTAS.md) |
 | `/api/v1/alertas` | Documentação dos alertas da conversa | Dono, Colab | [ALERTAS.md](../../web/docs/ALERTAS.md) |
 | `/api/v1/comandos` | Documentação dos comandos de barra | Dono, Colab | [COMANDOS-DE-BARRA.md](../../web/docs/COMANDOS-DE-BARRA.md) |
 | `/api/v1/trilha` | Documentação da trilha de ações e das permissões | Dono, Colab | [TRILHA-E-PERMISSAO.md](../../web/docs/TRILHA-E-PERMISSAO.md) |

@@ -75,7 +75,9 @@
     '<div id="mlPainel" data-tour="gm-painel" hidden></div></nav>' +
     '<section class="ml-config" id="mlConfig" data-tour="gm-config" aria-label="Configurações"><h3>Configurações</h3>' +
     '<button type="button" class="ml-tab" id="mlInstalar"><span class="ml-ico" aria-hidden="true">' + ico('download') + '</span><span class="ml-tx">Instalar o app<small id="mlInstalarSub"></small></span></button>' +
-    '<p class="ml-ajuda" id="mlInstalarAjuda" role="status" hidden></p></section>' +
+    '<p class="ml-ajuda" id="mlInstalarAjuda" role="status" hidden></p>' +
+    '<button type="button" class="ml-tab ml-chave" id="mlBolinhas" role="switch" aria-checked="true" title="Mostra ou esconde a pilha de bolinhas de resultados e pedidos na conversa"><span class="ml-ico" aria-hidden="true">' + ico('check-circle') + '</span><span class="ml-tx">Bolinhas de tarefas finalizadas<small id="mlBolinhasSub">ligadas</small></span></button>' +
+    '<p class="ml-ajuda" id="mlBolinhasErro" role="alert" hidden></p></section>' +
     '<section class="ml-config" id="mlSessao" data-tour="gm-reiniciar" aria-label="Sessão do agente" hidden><h3>Sessão</h3>' +
     '<button type="button" class="ml-tab" id="gmReiniciar" title="Reinicia o processo do agente quando ele trava. A conversa continua de onde estava."><span class="ml-ico" aria-hidden="true">' + ico('refresh') + '</span>Reiniciar sessão</button></section>' +
     '<div class="pe"><div class="conta"><form method="post" action="/sair" id="formSair"><button type="submit" class="sair">Sair</button></form></div></div>' +

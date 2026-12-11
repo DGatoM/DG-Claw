@@ -95,7 +95,10 @@ API (todas com sessão; erros sempre `{ok:false, erro:"motivo em português"}`):
 | `POST`/`DELETE /api/v1/agents/:id/nao-lido` | Liga/desliga "Marcar como não lida". A marca só sai quando a pessoa abre a conversa (`POST .../lido` com `{ep, abriu:true}`) ou com o `DELETE`; o lido automático da rolagem não limpa. |
 | `POST /api/v1/agents/:id/vendo` | Sinal leve (a cada 20 s, aba visível): quem está olhando a conversa não recebe aviso no celular dela. |
 | `GET`/`POST /api/v1/push/preferencias` | `{precisa_de_voce, terminou}` (padrão ligado): quais avisos dos agentes chegam ao aparelho. Ver `docs/AVISOS-NO-APARELHO.md`. |
-| `POST /api/v1/agents/:id/send` | `{text, anexos?, cliente_id?, voz?}`; idempotente por `cliente_id`. `voz: true` (só o booleano) põe `voz="1"` no envelope: a resposta vai ser ouvida e o agente responde curto, falado, sem tabela nem URL. Ver `docs/CONVERSA.md`. |
+| `PATCH /api/v1/agents/:id/messages/:msg/marca` | `{ep, marca}` com `marca` em `resultado`, `precisa_de_voce` ou `null`: marca (ou tira a marca de) uma mensagem do agente depois de ela já estar na conversa. Docs em `docs/ALERTAS.md`. |
+| `GET /api/v1/agents/:id/resultados?dia&tipos` | As mensagens marcadas de um dia (padrão hoje, até 60 dias atrás): `{ok, dia, mensagens, contagem, dia_anterior}`. |
+| `GET`/`POST /api/v1/preferencias/bolinhas` | `{bolinhas_tarefas, bolinhas_midias}` (padrão ligado), por usuário. |
+| `POST /api/v1/agents/:id/send` | `{text, anexos?, cliente_id?, voz?, responde_a?}`; `responde_a: {id, ep}` cita uma mensagem antiga (ver `docs/ALERTAS.md`); idempotente por `cliente_id`. `voz: true` (só o booleano) põe `voz="1"` no envelope: a resposta vai ser ouvida e o agente responde curto, falado, sem tabela nem URL. Ver `docs/CONVERSA.md`. |
 | `POST /api/v1/agents/:id/upload` | Multipart (`file`, `enviar`, `legenda`, `cliente_id`). |
 | `GET`/`POST`/`DELETE /api/v1/agents/:id/login`, `POST .../login/codigo`, `POST .../login/oi` | Login assistido do Claude/Codex pela conversa (repasse ao runner) e o primeiro oi. Docs em `GET /api/v1/login/docs.md` (fonte: `docs/LOGIN-NA-CONVERSA.md`). |
 | `GET /api/v1/media/:id` e `/thumb` | Arquivo registrado, com `Range`. `?baixar=1` força o download. HTML, SVG, XML e JS abertos direto saem com CSP `sandbox` e `nosniff`. |
@@ -196,10 +199,10 @@ curl -si -c jar -H 'Origin: http://127.0.0.1:8399' -H 'Content-Type: application
 curl -s -b jar http://127.0.0.1:8399/api/v1/agents
 ```
 
-## Alertas de entrega e pedido
+## Resultados e pedidos (alertas)
 
-Veja [a marcação, a API e a persistência](docs/ALERTAS.md). Prefixos `[ENTREGA]`
-e `[PEDIDO]` geram ícones e balões coloridos em todos os chats desta instalação.
+Veja [a marcação, a API e a persistência](docs/ALERTAS.md). Prefixos `[RESULTADO]`
+e `[PRECISA DE VOCÊ]` (e os antigos `[ENTREGA]` e `[PEDIDO]`) geram ícones e balões com borda colorida em todos os chats desta instalação.
 
 ## Acervo com cache no aparelho
 
