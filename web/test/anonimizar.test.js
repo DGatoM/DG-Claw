@@ -291,6 +291,11 @@ test('Correção no envio pela Tela: token do Telegram é recusado sobre o texto
     assert.equal(r2.status, 400, r2.texto);
     assert.equal(r2.json.codigo, 'TELA_TOKEN');
     assert.equal(s.rAna.rec.inputs.length, n0);
+    // dentro de uma URL da API do Telegram (sem separador antes do número)
+    const r3 = await s.c.post('/api/v1/agents/ana/send', { json: { text: `por que falhou? https://api.telegram.org/bot${token}/getMe`, tela: true, cliente_id: `dig-${String(++seq).padStart(8, '0')}` } });
+    assert.equal(r3.status, 400, r3.texto);
+    assert.equal(r3.json.codigo, 'TELA_TOKEN');
+    assert.equal(s.rAna.rec.inputs.length, n0);
   } finally { await s.fechar(); }
 });
 

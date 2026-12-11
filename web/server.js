@@ -18,8 +18,9 @@ const { criarCompartilhados } = require('./lib/compartilhados');
 const { criarLeitor, paraContainer } = require('./lib/thread');
 const { criarLeitorRollout } = require('./lib/rollout');
 const { criarConversa, RX_CLIENTE_ID } = require('./lib/conversa');
-// Token do BotFather em qualquer posição do texto (o envio pela Tela recusa a mensagem inteira).
-const RX_TOKEN_NO_TEXTO = /(^|[^0-9A-Za-z_-])[0-9]{6,12}:[A-Za-z0-9_-]{30,}/;
+// Token do BotFather em qualquer posição do texto, inclusive colado em outra palavra (ex.: URL da API, "bot<token>").
+// O envio pela Tela recusa a mensagem inteira.
+const RX_TOKEN_NO_TEXTO = /[0-9]{6,12}:[A-Za-z0-9_-]{30,}/;
 const { criarComandos } = require('./lib/comandos');
 const { lerMultipart, nomeSeguro, nomeNeutro } = require('./lib/uploads');
 const { gravaAnexo: gravaAnexoReal } = require('./lib/grava-anexo');
