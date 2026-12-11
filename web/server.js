@@ -18,7 +18,8 @@ const { criarCompartilhados } = require('./lib/compartilhados');
 const { criarLeitor, paraContainer } = require('./lib/thread');
 const { criarLeitorRollout } = require('./lib/rollout');
 const { criarConversa, RX_CLIENTE_ID } = require('./lib/conversa');
-const { ehToken } = require('./lib/token-telegram');
+// Token do BotFather em qualquer posição do texto (o envio pela Tela recusa a mensagem inteira).
+const RX_TOKEN_NO_TEXTO = /(^|[^0-9A-Za-z_-])[0-9]{6,12}:[A-Za-z0-9_-]{30,}/;
 const { criarComandos } = require('./lib/comandos');
 const { lerMultipart, nomeSeguro, nomeNeutro } = require('./lib/uploads');
 const { gravaAnexo: gravaAnexoReal } = require('./lib/grava-anexo');
@@ -1230,7 +1231,7 @@ function criarServidor(opcoes) {
       return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`);
     }
     // Antes da anonimização: a tabela pode trocar o prefixo numérico do token e a recusa de conversa.js não casaria mais.
-    if (corpo.tela === true && ehToken(corpo.text)) {
+    if (corpo.tela === true && typeof corpo.text === 'string' && RX_TOKEN_NO_TEXTO.test(corpo.text)) {
       return H.erroJson(res, 400, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.', { codigo: 'TELA_TOKEN' });
     }
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com

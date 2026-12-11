@@ -286,6 +286,11 @@ test('Correção no envio pela Tela: token do Telegram é recusado sobre o texto
     assert.equal(r.json.codigo, 'TELA_TOKEN');
     assert.ok(!r.texto.includes(token));
     assert.equal(s.rAna.rec.inputs.length, n0);
+    // com prefixo (como o envio de um visual interativo) também é recusado
+    const r2 = await s.c.post('/api/v1/agents/ana/send', { json: { text: `[do visual "Formulário"] ${token}`, tela: true, cliente_id: `dig-${String(++seq).padStart(8, '0')}` } });
+    assert.equal(r2.status, 400, r2.texto);
+    assert.equal(r2.json.codigo, 'TELA_TOKEN');
+    assert.equal(s.rAna.rec.inputs.length, n0);
   } finally { await s.fechar(); }
 });
 
