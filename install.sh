@@ -887,6 +887,11 @@ instalar_novnc() {
             avisar_permissao_novnc
             return 0
         fi
+        # Com arquivo alterado, a reinstalacao repora tambem a personalizacao: o reparo fica com quem administra o servidor.
+        if [ -n "$alterados" ]; then
+            aviso "faltam arquivos do noVNC ($faltando), mas nao reinstalei o pacote porque ha arquivos alterados que a reinstalacao sobrescreveria. A Tela do agente nao abre ate o reparo: sudo apt-get install --reinstall novnc"
+            return 0
+        fi
         info "noVNC instalado, mas falta ou esta vazio: $faltando; reinstalando o pacote"
         reinstalar=1
     fi
@@ -915,15 +920,12 @@ instalar_novnc() {
 # O Web recusa servir a Tela se algum arquivo do noVNC tem outro dono que nao root ou aceita escrita de
 # grupo/outros. So avisa: nao reinstala e nao falha. DGCLAW_NOVNC_DONO so vale nos testes (com DGCLAW_RAIZ).
 avisar_permissao_novnc() {
-    local achados="" total=0 c dono=root
+    local dono=root total
     [ -z "${DGCLAW_RAIZ:-}" ] || dono="${DGCLAW_NOVNC_DONO:-root}"
-    while IFS= read -r c; do
-        [ -n "$c" ] || continue
-        total=$((total + 1))
-        [ "$total" -le 5 ] && achados="${achados:+$achados, }${c#"$R"}"
-    done < <(find "$R/usr/share/novnc" ! -type l \( ! -user "$dono" -o -perm -g+w -o -perm -o+w \) -print 2>/dev/null)
+    # Conta sem mostrar nomes: quem cria arquivo numa pasta gravavel escolhe o nome, e o aviso chega ao Admin.
+    total="$({ find "$R/usr/share/novnc" ! -type l \( ! -user "$dono" -o -perm -g+w -o -perm -o+w \) -printf '.' 2>/dev/null || true; } | wc -c)"
     [ "$total" -gt 0 ] || return 0
-    aviso "o Web recusa arquivo do noVNC que nao seja de root ou que aceite escrita de grupo ou outros, e a Tela do agente nao abre ate corrigir. Encontrei $total: $achados. Para cada caminho rode: sudo chown root:root <caminho> e sudo chmod go-w <caminho> (ou reinstale o pacote: sudo apt-get install --reinstall novnc)"
+    aviso "o Web recusa arquivo do noVNC que nao seja de root ou que aceite escrita de grupo ou outros, e a Tela do agente nao abre ate corrigir. Ha $total entradas assim em /usr/share/novnc. Para ver quais: sudo find /usr/share/novnc ! -type l \\( ! -user root -o -perm -g+w -o -perm -o+w \\) -ls"
 }
 
 # --- 3. dominio -----------------------------------------------------------------

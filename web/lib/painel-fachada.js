@@ -72,6 +72,10 @@ function cabecalhosDeDados(headers) {
 }
 
 // Responde /p/<slug>/tela/novnc/* sempre aqui, sem consultar o container. Quem chega já passou pela sessão do Web.
+// Maior arquivo do noVNC 1.0 e do 1.3 fica perto de 2,3 MB; o manifesto do pacote, perto de 9 KB.
+const LIMITE_ARQUIVO_NOVNC = 4 * 1024 * 1024;
+const LIMITE_MANIFESTO_NOVNC = 256 * 1024;
+
 function servirNovnc(req, res, slug, opcoes) {
   const cfg = opcoes || {};
   const base = '/p/' + slug + '/tela/novnc/';
@@ -152,7 +156,7 @@ function servirNovnc(req, res, slug, opcoes) {
       const antesM = fs.lstatSync(caminhoManifesto);
       mfd = fs.openSync(caminhoManifesto, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
       const st = fs.fstatSync(mfd);
-      if (st.dev !== antesM.dev || st.ino !== antesM.ino || !st.isFile() || !seguro(st)) return null;
+      if (st.dev !== antesM.dev || st.ino !== antesM.ino || !st.isFile() || !seguro(st) || st.size > LIMITE_MANIFESTO_NOVNC) return null;
       const mapa = new Map();
       for (const linha of fs.readFileSync(mfd, 'utf8').split('\n')) {
         if (linha === '') continue;
@@ -169,12 +173,14 @@ function servirNovnc(req, res, slug, opcoes) {
     fd = fs.openSync(atual, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const st = fs.fstatSync(fd);
     if (st.dev !== antes.dev || st.ino !== antes.ino || !st.isFile() || !seguro(st) || (st.mode & 0o004) === 0) return recusa(true);
-    let corpo = fs.readFileSync(fd);
-    // Conferencia final: so o que o pacote instalou e esta igual ao registrado. O mesmo buffer conferido e o que sai.
+    // So o que o pacote instalou e esta igual ao registrado: o manifesto e consultado antes de ler, a leitura tem
+    // limite de tamanho, e o mesmo buffer conferido e o que sai.
     const manifesto = lerManifesto();
     if (!manifesto) return falhaPacote(msgManifesto);
     const esperado = manifesto.get(resto);
     if (esperado === undefined) return falhaPacote(`O ${resto} instalado nao pertence ao pacote noVNC. Reinstale o pacote: sudo apt-get install --reinstall novnc`);
+    if (st.size > LIMITE_ARQUIVO_NOVNC) return falhaPacote(`O arquivo ${resto} do noVNC passou de ${LIMITE_ARQUIVO_NOVNC} bytes e nao e o do pacote. Reinstale: sudo apt-get install --reinstall novnc`);
+    let corpo = fs.readFileSync(fd);
     if (crypto.createHash('md5').update(corpo).digest('hex') !== esperado) {
       return falhaPacote(`O arquivo ${resto} do noVNC foi alterado desde a instalacao do pacote. Reinstale: sudo apt-get install --reinstall novnc`);
     }

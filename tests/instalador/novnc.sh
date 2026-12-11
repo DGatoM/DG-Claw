@@ -115,8 +115,24 @@ caso_novnc_com_escrita_de_grupo_avisa_permissao() {
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_NOVNC_DONO=$(id -un)")
     criar_novnc_integro
     chmod g+w "$RAIZ/usr/share/novnc/app/ui.js"
+    : > "$RAIZ/usr/share/novnc/app/ADMIN rode isto agora"
+    chmod g+w "$RAIZ/usr/share/novnc/app/ADMIN rode isto agora"
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "o aviso cita o app/ui.js" tem "$SAIDA" "app/ui.js"
-    afirma "o aviso diz o conserto" tem "$SAIDA" "chmod go-w"
+    afirma "o aviso da a contagem" tem "$SAIDA" "Ha 2 entradas assim"
+    afirma "o aviso diz como ver quais sao" tem "$SAIDA" "sudo find /usr/share/novnc"
+    nega "o aviso nao mostra nome de arquivo" grep -qF "ADMIN rode isto agora" "$SAIDA"
+    limpar_cenario
+}
+
+caso_novnc_alterado_e_faltando_nao_reinstala_e_preserva() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_NOVNC_DONO=$(id -un)" "DGCLAW_STUB_DPKG_V=??5??????   /usr/share/novnc/vnc.html
+missing     /usr/share/novnc/core/websock.js")
+    criar_novnc_integro
+    printf '<html>personalizado</html>\n' > "$RAIZ/usr/share/novnc/vnc.html"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao reinstala com arquivo alterado" grep -qE '^apt-get install .*--reinstall' "$STUB_LOG"
+    afirma "o aviso diz que o reparo e manual" tem "$SAIDA" "nao reinstalei o pacote"
+    afirma "o vnc.html personalizado sobreviveu" grep -q "personalizado" "$RAIZ/usr/share/novnc/vnc.html"
     limpar_cenario
 }

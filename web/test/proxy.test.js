@@ -443,6 +443,19 @@ test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do co
   } finally { await s.fechar(); }
 });
 
+test('noVNC: arquivo do pacote acima do limite de tamanho dá 404 sem ser servido', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.writeFileSync(path.join(s.pasta, 'app', 'grande.js'), Buffer.alloc(4 * 1024 * 1024 + 1, 0x20));
+    fs.chmodSync(path.join(s.pasta, 'app', 'grande.js'), 0o644);
+    s.fazerManifesto();
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/grande.js')).status, 404);
+    fs.writeFileSync(path.join(s.pasta, 'app', 'grande.js'), Buffer.alloc(4 * 1024 * 1024, 0x20));
+    s.fazerManifesto();
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/grande.js')).status, 200);
+  } finally { await s.fechar(); }
+});
+
 test('noVNC: vnc.html sem <head> fora de comentário dá 503', async () => {
   const s = await cenarioNovnc();
   try {
