@@ -104,9 +104,10 @@ function servirNovnc(req, res, slug, opcoes) {
   const seguro = (st) => donoAceito(st) && (st.mode & 0o022) === 0;
   // Ancestral: mesma regra, ou pasta do root com sticky bit (como /tmp), onde ninguem troca o que e dos outros.
   const ancestralSeguro = (st) => seguro(st) || (st.uid === 0 && (st.mode & 0o1000) !== 0);
-  const AVISO_REINSTALAR = ' Reinstalar repoe o pacote inteiro: se voce personalizou algum arquivo do noVNC para outro servico, guarde uma copia antes.';
-  // Caminho inseguro nao leva a reinstalar direto: o apt segue link de pasta e poderia gravar fora do noVNC.
-  const msgPermissao = (raiz) => `Algum caminho do noVNC em ${raiz} nao e so do administrador do servidor (e um link, tem outro dono ou aceita escrita de grupo ou outros), e por seguranca a Tela nao abre. Nao reinstale o pacote com a pasta nesse estado, porque o apt pode gravar fora dela seguindo um link. Quem administra o servidor precisa primeiro deixar ${raiz} como pasta comum do root, sem links e sem escrita de grupo ou outros, e depois rodar: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`;
+  // Um texto so para todo reparo: o apt roda como root, segue link de pasta e executa os scripts do pacote guardados
+  // em /var/lib/dpkg, entao a reinstalacao so e segura depois de conferir essas pastas.
+  const REPARO = ' Antes de reinstalar, quem administra o servidor precisa conferir que /usr/share/novnc e todas as pastas dentro dela sao pastas comuns do root, sem links e sem escrita de grupo ou outros, e que o mesmo vale para /var/lib/dpkg: o apt roda como root, segue link de pasta e executa os scripts do pacote guardados ali. Com isso conferido, guarde uma copia do que tiver personalizado no noVNC para outro servico e rode: sudo apt-get install --reinstall novnc';
+  const msgPermissao = (raiz) => `Algum caminho do noVNC em ${raiz} nao e so do administrador do servidor (e um link, tem outro dono ou aceita escrita de grupo ou outros), e por seguranca a Tela nao abre.${REPARO}`;
   // Nenhum componente do caminho configurado pode ser link simbolico: o caminho e conferido como foi escrito,
   // sem resolver nada antes. Pasta ausente em qualquer ponto = noVNC nao instalado.
   const raiz = path.resolve(cfg.raiz || '/usr/share/novnc');
@@ -128,7 +129,7 @@ function servirNovnc(req, res, slug, opcoes) {
   // Manifesto do pacote (md5 de cada arquivo instalado pelo dpkg), lido a cada pedido, sem cache: so serve o que
   // o pacote instalou e que continua igual. Conferido como a raiz: nenhum link simbolico, dono e permissao seguros.
   const caminhoManifesto = path.resolve(cfg.manifesto || '/var/lib/dpkg/info/novnc.md5sums');
-  const msgManifesto = `O registro do pacote noVNC no servidor (${caminhoManifesto}) esta ausente ou nao e confiavel. Reinstale o pacote: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`;
+  const msgManifesto = `O registro do pacote noVNC no servidor (${caminhoManifesto}) esta ausente ou nao e confiavel, e sem ele a Tela nao abre.${REPARO}`;
   const falhaPacote = (msg) => (ehVnc ? texto(503, msg) : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'));
   const lerManifesto = () => {
     let mfd;
@@ -162,7 +163,7 @@ function servirNovnc(req, res, slug, opcoes) {
   // ou { falha: 'recusa' | 'pacote', permissao, motivo, msg }. `motivo` cita so o nome da lista fixa, nunca conteudo do disco.
   const semTravessia = (st) => (st.mode & 0o001) === 0;
   const conferirArquivo = (rel, obterManifesto) => {
-    // inseguro: link, tipo errado ou permissao; nesses casos a mensagem nao manda reinstalar direto.
+    // inseguro: link, tipo errado ou permissao; no vnc.html vira 503 com o motivo, em vez do 404 generico.
     const recusar = (permissao, motivo, inseguro) => ({ falha: 'recusa', permissao, motivo, inseguro: Boolean(permissao || inseguro) });
     const pacote = (motivo, msg) => ({ falha: 'pacote', motivo, msg });
     const partes = rel.split('/');
@@ -187,11 +188,11 @@ function servirNovnc(req, res, slug, opcoes) {
       const manifesto = obterManifesto();
       if (!manifesto) return pacote('nao pode ser conferido porque o registro do pacote esta ausente ou nao e confiavel', msgManifesto);
       const esperado = manifesto.get(rel);
-      if (esperado === undefined) return pacote('nao pertence ao pacote', `O ${rel} instalado nao pertence ao pacote noVNC. Reinstale o pacote: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
-      if (st.size > LIMITE_ARQUIVO_NOVNC) return pacote('passou do tamanho maximo e nao e o do pacote', `O arquivo ${rel} do noVNC passou de ${LIMITE_ARQUIVO_NOVNC} bytes e nao e o do pacote. Reinstale: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
+      if (esperado === undefined) return pacote('nao pertence ao pacote', `O ${rel} instalado nao pertence ao pacote noVNC.${REPARO}`);
+      if (st.size > LIMITE_ARQUIVO_NOVNC) return pacote('passou do tamanho maximo e nao e o do pacote', `O arquivo ${rel} do noVNC passou de ${LIMITE_ARQUIVO_NOVNC} bytes e nao e o do pacote.${REPARO}`);
       const corpo = fs.readFileSync(fd);
       if (crypto.createHash('md5').update(corpo).digest('hex') !== esperado) {
-        return pacote('foi alterado desde a instalacao do pacote', `O arquivo ${rel} do noVNC foi alterado desde a instalacao do pacote. Reinstale: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
+        return pacote('foi alterado desde a instalacao do pacote', `O arquivo ${rel} do noVNC foi alterado desde a instalacao do pacote.${REPARO}`);
       }
       return { corpo };
     } catch { return recusar(false, 'nao pode ser lido'); } finally { if (fd !== undefined) fs.closeSync(fd); }
@@ -212,8 +213,7 @@ function servirNovnc(req, res, slug, opcoes) {
     const obrigatorios = [...obterManifesto().keys()].filter((rel) => moduloObrigatorioNovnc.test(rel) && caminhoNovnc.test(rel)).sort();
     for (const mod of obrigatorios) {
       const r = conferirArquivo(mod, obterManifesto);
-      if (r.falha && r.inseguro) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}. ${msgPermissao(raiz)}`);
-      if (r.falha) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}, e sem ele a Tela nao abre. Reinstale: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
+      if (r.falha) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}, e sem ele a Tela nao abre.${REPARO}`);
     }
   }
   try {
@@ -222,7 +222,7 @@ function servirNovnc(req, res, slug, opcoes) {
     if (path.extname(resto) === '.svg') cab['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
     if (ehVnc) {
       let html = corpo.toString('utf8');
-      if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script). Reinstale o pacote: sudo apt-get install --reinstall novnc.' + AVISO_REINSTALAR);
+      if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script).' + REPARO);
       const nonce = crypto.randomBytes(24).toString('base64');
       // Fixa o destino do WebSocket antes do ui.js: hash, query e localStorage nao escolhem outro servidor nem outro agente.
       // Ordem: primeiro as travas (WebSocket e localStorage); se alguma falhar, a pagina para de carregar (window.stop) e o
@@ -257,7 +257,7 @@ function servirNovnc(req, res, slug, opcoes) {
         fimHead = m.index + m[0].length;
         break;
       }
-      if (fimHead < 0) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem a tag head). Reinstale o pacote: sudo apt-get install --reinstall novnc.' + AVISO_REINSTALAR);
+      if (fimHead < 0) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem a tag head).' + REPARO);
       html = html.slice(0, fimHead) + '<script>' + destino + '</script>' + html.slice(fimHead);
       html = html.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
       corpo = Buffer.from(html);

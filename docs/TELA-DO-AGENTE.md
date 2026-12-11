@@ -19,8 +19,9 @@ O instalador não confere nem reinstala um noVNC que já está instalado, e não
 pasta `/usr/share/novnc` feita à mão (só avisa). Quem confere é o Web, a cada abertura da Tela: ele
 compara o `vnc.html` e os módulos que a página usa com o registro do pacote e, se algum estiver diferente,
 explica o motivo e o comando de reparo (`sudo apt-get install --reinstall novnc`, que repõe o pacote inteiro).
-Quando o problema é a própria pasta (um link, outro dono ou escrita de grupo), a mensagem pede para deixá-la
-como pasta comum do root antes de reinstalar, porque o apt segue link de pasta e poderia gravar fora dela.
+Toda mensagem de reparo pede, antes de reinstalar, para conferir que `/usr/share/novnc`, as pastas dentro dela
+e `/var/lib/dpkg` são pastas comuns do root, sem links e sem escrita de grupo ou outros, porque o apt roda como
+root, segue link de pasta e executa os scripts do pacote guardados ali.
 
 ## Para que serve
 

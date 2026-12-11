@@ -364,7 +364,7 @@ test('noVNC: pasta ou arquivo gravável por grupo ou outros é recusado', async 
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
     // Caminho inseguro: primeiro deixar a pasta do root, so depois reinstalar (o apt segue link de pasta).
-    assert.match(v.texto, /Nao reinstale o pacote com a pasta nesse estado/);
+    assert.match(v.texto, /Antes de reinstalar, quem administra o servidor precisa conferir/);
     assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
     assert.ok(!v.texto.includes('DO-HOST'));
   } finally { await s.fechar(); }
@@ -475,7 +475,7 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     assert.match(r.texto, /app\/ui\.js/);
     assert.match(r.texto, /foi alterado/);
     assert.match(r.texto, /sudo apt-get install --reinstall novnc/);
-    assert.match(r.texto, /guarde uma copia antes/);
+    assert.match(r.texto, /guarde uma copia do que tiver personalizado/);
     assert.ok(!r.texto.includes('DO-HOST'));
     s.fazerManifesto();
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
@@ -509,7 +509,7 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     fs.symlinkSync(path.join(s.pasta, 'segredo.js'), path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
-    assert.match(r.texto, /Nao reinstale o pacote com a pasta nesse estado/);
+    assert.match(r.texto, /Antes de reinstalar, quem administra o servidor precisa conferir/);
     fs.rmSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     fs.writeFileSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'), '// vendor/pako/lib/zlib/inflate.js');
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
