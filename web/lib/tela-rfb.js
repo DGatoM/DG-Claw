@@ -28,7 +28,7 @@ function criarFiltroRfb() {
     validado = 12;
     if (rfb.length < 13) return null;
     const qtd = rfb[12];
-    if (qtd === 0) return { ok: true };
+    if (qtd === 0) return { recusa: 'servidor sem nenhum tipo de login (lista vazia)' };
     for (let i = 13; i < Math.min(rfb.length, 13 + qtd); i++) {
       if (rfb[i] !== 2) return { recusa: 'tipo de login diferente da senha da Tela' };
     }

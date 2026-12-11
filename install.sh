@@ -858,10 +858,17 @@ instalar_ffmpeg() {
 instalar_novnc() {
     local reinstalar=0
     if pacote_instalado novnc; then
-        if [ -s "$R/usr/share/novnc/vnc.html" ] && [ -s "$R/usr/share/novnc/app/ui.js" ]; then
+        # vnc.html, app/ui.js e os modulos que o ui.js importa (iguais no noVNC 1.0 do Ubuntu 22.04 e no 1.3 do 24.04).
+        local arq faltando=""
+        for arq in vnc.html app/ui.js app/webutil.js app/localization.js core/rfb.js core/util/browser.js \
+            core/util/events.js core/util/logging.js core/input/keyboard.js core/input/keysym.js core/input/keysymdef.js; do
+            [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
+        done
+        if [ -z "$faltando" ]; then
             ok "noVNC ja instalado (Tela do agente)"
             return 0
         fi
+        info "noVNC instalado, mas falta ou esta vazio: $faltando; reinstalando o pacote"
         reinstalar=1
     fi
     local extra=() cmd="apt-get install -y novnc"

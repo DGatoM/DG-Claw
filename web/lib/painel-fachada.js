@@ -113,6 +113,10 @@ function servirNovnc(req, res, slug, opcoes) {
     }
   } catch { return recusa(true); }
   // Percorre o caminho pedido um componente por vez, sem seguir link simbolico.
+  // Cada pasta do caminho publico (a base inclusive) precisa de travessia para outros: o navegador e servido pelo
+  // painel, mas o pacote do noVNC tem que continuar legivel por qualquer conta, como o apt instala.
+  const semTravessia = (st) => (st.mode & 0o001) === 0;
+  try { if (semTravessia(fs.statSync(raiz))) return recusa(true); } catch { return recusa(true); }
   const partes = resto.split('/');
   let atual = raiz;
   for (let i = 0; i < partes.length; i++) {
@@ -122,6 +126,7 @@ function servirNovnc(req, res, slug, opcoes) {
     const ultimo = i === partes.length - 1;
     if (st.isSymbolicLink() || (ultimo ? !st.isFile() : !st.isDirectory())) return recusa(false);
     if (!seguro(st)) return recusa(true);
+    if (!ultimo && semTravessia(st)) return recusa(false);
   }
   let fd;
   try {

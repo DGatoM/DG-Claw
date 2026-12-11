@@ -236,6 +236,8 @@ async function cenarioNovnc(extra) {
   fs.symlinkSync(path.join(pasta, 'segredo.js'), path.join(pasta, 'app', 'link.js'));
   fs.symlinkSync(path.join(pasta, 'app'), path.join(pasta, 'linkdir'));
   }
+  // mkdtemp cria a pasta 0700; a raiz do noVNC real e 0755, e o servirNovnc exige travessia para outros.
+  if (fs.existsSync(pasta)) fs.chmodSync(pasta, 0o755);
   const novncVistos = [];
   const painel = http.createServer((req, res) => {
     if (req.url.includes('/tela/novnc/')) novncVistos.push(req.method + ' ' + req.url);
@@ -445,6 +447,25 @@ test('noVNC: defaults.json e mandatory.json saem {} gerados pelo host, outro .js
   } finally { await s.fechar(); }
 });
 
+test('noVNC: pasta do caminho sem travessia para outros dá 404, base sem travessia no vnc.html dá 503 (conferido pelo modo, não por leitura)', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.mkdirSync(path.join(s.pasta, 'fechada'));
+    fs.writeFileSync(path.join(s.pasta, 'fechada', 'x.js'), '//x');
+    fs.chmodSync(path.join(s.pasta, 'fechada', 'x.js'), 0o644);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/fechada/x.js')).status, 200);
+    fs.chmodSync(path.join(s.pasta, 'fechada'), 0o700);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/fechada/x.js')).status, 404);
+    fs.chmodSync(path.join(s.pasta, 'fechada'), 0o755);
+    fs.chmodSync(s.pasta, 0o700);
+    // a base sem travessia e defeito do pacote: o vnc.html explica (503), os outros arquivos dao 404
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 503);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+    fs.chmodSync(s.pasta, 0o755);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+  } finally { await s.fechar(); }
+});
+
 test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 503', async () => {
   const s = await cenarioNovnc();
   try {
@@ -533,6 +554,16 @@ test('Tela: lista com tipo que não é a senha não chega ao navegador e a conex
       assert.equal(r.fechou, true);
     } finally { await s.fechar(); }
   }
+});
+
+test('Tela: servidor sem nenhum tipo de login (lista vazia) não chega ao navegador e a conexão fecha', async () => {
+  const s = await cenarioTela([quadroBin(V38), quadroBin([0]), quadroBin('depois')]);
+  try {
+    const r = await s.abrir();
+    assert.ok(!r.bytes.includes(quadroBin([0])), 'a lista vazia nao chegou');
+    assert.ok(!r.bytes.includes(Buffer.from('depois')), 'nada posterior chegou');
+    assert.equal(r.fechou, true);
+  } finally { await s.fechar(); }
 });
 
 test('Tela: versão 3.3 é recusada', async () => {

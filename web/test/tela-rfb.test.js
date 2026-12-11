@@ -13,8 +13,8 @@ const quadro = (payload, { op = 2, fin = true, mascara = false, rsv = 0 } = {}) 
 const V38 = Buffer.from('RFB 003.008\n');
 const versao = (t) => Buffer.from(t);
 
-test('aceita 3.8 com [2], [2,2] e falha do servidor (n=0)', () => {
-  for (const lista of [[1, 2], [2, 2, 2], [0, 0, 0, 0, 1, 65]]) {
+test('aceita 3.8 com [2] e [2,2]', () => {
+  for (const lista of [[1, 2], [2, 2, 2]]) {
     const f = criarFiltroRfb();
     const a = f(Buffer.concat([quadro(V38), quadro(lista)]));
     assert.equal(a.fim, 'ok');
@@ -22,6 +22,18 @@ test('aceita 3.8 com [2], [2,2] e falha do servidor (n=0)', () => {
     const b = f(Buffer.from('mais'));
     assert.equal(b.fim, 'ok');
     assert.equal(b.liberar.toString(), 'mais');
+  }
+});
+
+test('lista vazia de tipos de login e recusada e nada depois dela sai', () => {
+  for (const depois of [quadro([1, 2]), quadro('qualquer coisa'), Buffer.alloc(0)]) {
+    const f = criarFiltroRfb();
+    const a = f(Buffer.concat([quadro(V38), quadro([0]), depois]));
+    assert.ok(a.fim && a.fim !== 'ok', 'recusou');
+    assert.equal(a.liberar.length, 0);
+    const b = f(quadro([1, 2]));
+    assert.ok(b.fim && b.fim !== 'ok');
+    assert.equal(b.liberar.length, 0);
   }
 });
 
