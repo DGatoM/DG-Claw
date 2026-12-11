@@ -230,9 +230,9 @@ assinatura_inicializar_instalacao() (
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
     [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
     info "Proteção das atualizações ligada. Desde a versão 1.2.0, toda versão do DG Claw sai assinada pela equipe da CPDF, e o seu servidor só instala uma atualização se a assinatura for a oficial. Assim ninguém consegue empurrar uma cópia alterada do programa para você."
-    printf '   Impressão digital da chave oficial (é a identidade da assinatura):\n'
+    printf '   Impressões digitais das chaves guardadas (%s chave(s); cada uma é uma identidade de assinatura):\n' "$(_ass_impressoes "$ASS_ANCORA" | grep -c .)"
     _ass_impressoes "$ASS_ANCORA" | sed 's/^/     /'
-    printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, a chave guardada é a oficial, e as próximas atualizações só serão instaladas se vierem assinadas por ela. Se for diferente, esta cópia do DG Claw não é a oficial e já rodou como administrador do servidor: não use o DG Claw e peça ajuda no grupo oficial antes de continuar usando esta VPS.\n'
+    printf '   O que fazer agora: compare a lista acima com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF, conferindo todas as impressões e também a quantidade de chaves. Se for exatamente igual, as chaves guardadas são as oficiais, e as próximas atualizações só serão instaladas se vierem assinadas por elas. Se tiver uma impressão diferente ou uma chave a mais, esta cópia do DG Claw não é a oficial e já rodou como administrador do servidor: não use o DG Claw e peça ajuda no grupo oficial antes de continuar usando esta VPS.\n'
     printf '   Isto acontece uma vez só: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n'
 )
 
@@ -292,12 +292,17 @@ _ass_aviso_adocao() {
     fi
     if [ -n "$para" ] && tmp="$(mktemp)" && _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         imp="$(_ass_impressoes "$tmp")"
+        # Em --segundo-plano a atualizacao e uma unidade do systemd: Ctrl+C no tail -f nao a interrompe.
+        local parar="com Ctrl+C"
+        if [ -n "${DGCLAW_ATUALIZAR_LOG:-}" ]; then
+            parar="com sudo systemctl stop $(basename "$DGCLAW_ATUALIZAR_LOG" .log) (ela roda em segundo plano, e Ctrl+C no acompanhamento do log não a para)"
+        fi
         aviso "a partir da versão 1.2.0, toda atualização do DG Claw sai assinada pela equipe da CPDF. Assim o seu servidor só instala versões oficiais, e não uma cópia alterada por outra pessoa."
         printf '   Por que você está vendo isto: o seu servidor ainda não tem a chave da assinatura oficial. Ela chega junto com esta versão, então esta versão em si não tem como ser conferida pelo próprio servidor. Da próxima atualização em diante a conferência é automática.\n' >&2
-        printf '   Impressão digital da chave que vai ficar guardada (é a identidade da assinatura):\n' >&2
+        printf '   Impressões digitais das chaves que vão ficar guardadas (%s chave(s); cada uma é uma identidade de assinatura):\n' "$(printf '%s\n' "$imp" | grep -c .)" >&2
         printf '%s\n' "$imp" | sed 's/^/     /' >&2
-        printf '   O que fazer agora: o caminho mais seguro é interromper agora com Ctrl+C, pedir o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rodar sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Assim até esta versão é conferida antes de rodar (veja docs/ASSINATURA.md).\n' >&2
-        printf '   Se você seguir sem interromper, compare a impressão acima com a divulgada no grupo oficial. Igual quer dizer que a chave guardada é a oficial e que as próximas atualizações serão conferidas com ela; não prova que esta versão foi conferida. Diferente quer dizer que esta versão não é a oficial: interrompa já com Ctrl+C. Se ela já terminou de instalar, voltar o backup não basta, porque ela rodou como administrador do servidor: peça ajuda no grupo oficial antes de continuar usando esta VPS.\n' >&2
+        printf '   O que fazer agora: o caminho mais seguro é interromper agora %s, pedir o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rodar sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Assim até esta versão é conferida antes de rodar (veja docs/ASSINATURA.md).\n' "$parar" >&2
+        printf '   Se você seguir sem interromper, compare a lista acima com a divulgada no grupo oficial: todas as impressões e também a quantidade de chaves. Se a lista for exatamente igual, as chaves guardadas são as oficiais e as próximas atualizações serão conferidas com elas; isso não prova que esta versão foi conferida. Se tiver uma impressão diferente ou uma chave a mais, esta versão não é a oficial: interrompa já %s. Se ela já terminou de instalar, voltar o backup não basta, porque ela rodou como administrador do servidor: peça ajuda no grupo oficial antes de continuar usando esta VPS.\n' "$parar" >&2
         printf '   Isto não vai se repetir: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n' >&2
         rm -f "$tmp"
     else

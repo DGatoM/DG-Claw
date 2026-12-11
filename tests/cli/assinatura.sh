@@ -161,6 +161,17 @@ afirma "nao promete que esta primeira versao foi conferida" grep -qF 'não prova
 afirma "avisa que a conferencia e uma vez so" grep -qF 'Isto não vai se repetir' "$TMP/s.txt"
 afirma "oferece conferir antes de rodar" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
 afirma "destino nao e imposto (segue o fluxo de hoje)" test -z "$DEST"
+afirma "pede para conferir a quantidade de chaves" grep -qF 'também a quantidade de chaves' "$TMP/s.txt"
+afirma "mostra quantas chaves vao ficar guardadas" grep -qF '(1 chave(s);' "$TMP/s.txt"
+afirma "uma chave a mais conta como copia nao oficial" grep -qF 'ou uma chave a mais' "$TMP/s.txt"
+afirma "no terminal, interromper e com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
+nega "no terminal, nao fala em systemctl stop" grep -qF 'systemctl stop' "$TMP/s.txt"
+
+echo "adocao em --segundo-plano: o aviso diz como parar a unidade do systemd"
+DGCLAW_ATUALIZAR_LOG="/var/log/dgclaw/dgclaw-atualizar-20261210-120000.log" resolver "$CAND"
+afirma "diz para parar a unidade" grep -qF 'sudo systemctl stop dgclaw-atualizar-20261210-120000' "$TMP/s.txt"
+afirma "explica que Ctrl+C no log nao para" grep -qF 'Ctrl+C no acompanhamento do log não a para' "$TMP/s.txt"
+nega "nao manda interromper so com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
 
 echo "sem chave instalada e --exigir-assinatura: recusa e explica"
 ATU_EXIGIR_ASSINATURA=1

@@ -223,7 +223,7 @@ async function cenarioNovnc() {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-'));
   fs.mkdirSync(path.join(pasta, 'app', 'locale'), { recursive: true });
   fs.mkdirSync(path.join(pasta, 'core'));
-  fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
+  fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><head><!-- <script>comentado</script> --><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
   fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
   fs.writeFileSync(path.join(pasta, 'app', 'locale', 'pt_BR.json'), '{"a":"b"}');
   fs.writeFileSync(path.join(pasta, 'core', 'so-no-host.js'), '// so no host');
@@ -270,8 +270,9 @@ test('noVNC: vnc.html e estáticos saem do host, sem consultar o painel do agent
     assert.match(csp, /'strict-dynamic'/);
     assert.match(csp, /connect-src 'self'/);
     assert.ok(v.texto.includes('p/\'+s+\'/tela/websockify') && v.texto.includes('"ana"'));
-    assert.equal(v.texto.split('<script').length - 1, 3);
-    assert.equal(v.texto.split(`<script nonce="${nonce}"`).length - 1, 3);
+    assert.equal(v.texto.split('<script').length - 1, 4);
+    assert.equal(v.texto.split(`<script nonce="${nonce}"`).length - 1, 4);
+    assert.ok(v.texto.startsWith(`<html><head><script nonce="${nonce}">(function(){`), 'o destino é o primeiro filho do head real');
     const js = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
     assert.equal(js.status, 200);
     assert.match(js.headers['content-type'], /^text\/javascript/);
@@ -336,6 +337,34 @@ test('noVNC: sem o pacote instalado, vnc.html dá 503 com o motivo', async () =>
     assert.match(r.texto, /sudo dgclaw atualizar/);
     assert.match(r.texto, /sudo apt-get install -y novnc/);
     assert.ok(!r.texto.includes('install.sh'));
+  } finally { await s.fechar(); }
+});
+
+/** Primeiro <script> fora de comentário HTML, como o navegador o executaria. */
+function primeiroScriptAtivo(html) {
+  const semComentario = html.replace(/<!--[\s\S]*?-->/g, '');
+  return /<script[^>]*>([\s\S]*?)<\/script>/i.exec(semComentario)[1];
+}
+
+test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do comentário e roda primeiro', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'novnc-1.0.0-vnc.html'), path.join(s.pasta, 'vnc.html'));
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html?host=mal.com&path=p/bob/tela/websockify#host=mal2');
+    assert.equal(v.status, 200);
+    const primeiro = primeiroScriptAtivo(v.texto);
+    assert.ok(primeiro.includes("n.set('path','p/'+s+'/tela/websockify')") && primeiro.includes('"ana"'), 'o primeiro script ativo fixa o destino');
+    assert.ok(/<head>\s*<script nonce="[^"]+">\(function\(\)\{/.test(v.texto), 'injetado logo depois do <head> real');
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: vnc.html sem <head> fora de comentário dá 503', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.writeFileSync(path.join(s.pasta, 'vnc.html'), '<html><!-- <head> --><script src="app/ui.js"></script></html>');
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, /tag head/);
   } finally { await s.fechar(); }
 });
 

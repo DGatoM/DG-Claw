@@ -131,7 +131,15 @@ function servirNovnc(req, res, slug) {
         + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
         + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
         + `history.replaceState(null,'',l.pathname+'?'+n.toString());})();`;
-      html = html.replace(/<script(?=[\s>])/i, () => '<script>' + destino + '</script><script');
+      // Primeiro <head> fora de comentario HTML (no noVNC 1.0 do Ubuntu 22.04 o primeiro <script> esta comentado).
+      let fimHead = -1;
+      for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<head(?:\s[^>]*)?>/gi)) {
+        if (m[0].startsWith('<!--')) continue;
+        fimHead = m.index + m[0].length;
+        break;
+      }
+      if (fimHead < 0) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem a tag head). Reinstale o pacote: sudo apt-get install --reinstall novnc');
+      html = html.slice(0, fimHead) + '<script>' + destino + '</script>' + html.slice(fimHead);
       html = html.replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"');
       corpo = Buffer.from(html);
       cab['Cache-Control'] = 'private, no-store';
