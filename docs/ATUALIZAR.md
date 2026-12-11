@@ -161,14 +161,15 @@ Opções que você usa só quando preciso:
    1. **máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`): roda o comando abaixo, que confere que cada linha da chave gravada está no arquivo do site. Com "OK", segue o fluxo de sempre sem `--chave-assinatura`: o CLI confere a tag com a chave gravada, que continua sendo a que vale, e uma troca de chave legítima continua passando;
       ```bash
       ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-        curl -fsSL --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+        curl -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
         [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
+        [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
         grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
         { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
       ) && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
       ```
    2. **máquina protegida que perdeu a chave** (arquivo gravado ausente ou vazio, mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro ou o marcador `/etc/dgclaw/assinatura-ativada`): para, não é primeira adoção;
-   3. **primeira adoção de verdade** (nada disso existe): roda o bloco de conferência do [ASSINATURA.md](ASSINATURA.md), que confere o arquivo pelo hash fixo e grava em `$SIGNATARIOS`; com "OK", se `dgclaw atualizar --help` cita `--chave-assinatura`, acrescenta `--exigir-assinatura --chave-assinatura "$SIGNATARIOS"` a cada `dgclaw atualizar`; no CLI da v1.1.0, segue "Primeira atualização a partir da v1.1.0 publicada" do ASSINATURA.md;
+   3. **primeira adoção de verdade** (nada disso existe): roda o bloco de conferência do [ASSINATURA.md](ASSINATURA.md), que confere o arquivo pelo hash fixo e grava em `$SIGNATARIOS`; com "OK", se `dgclaw atualizar --help` cita `--chave-assinatura`, acrescenta `--exigir-assinatura --chave-assinatura "$SIGNATARIOS"` a cada `dgclaw atualizar`; se não cita e a versão instalada é `1.1.0`, segue "Primeira atualização a partir da v1.1.0 publicada" do ASSINATURA.md; qualquer outro CLI sem essa opção: para e diz ao dono a mensagem fixa, porque ele não usaria a chave conferida;
    4. o fluxo de sempre (simulação, parecer, ok do dono com `--ok-do-dono`, e `--segundo-plano` quando parte do chat) é o descrito no resto deste documento;
    5. se tudo bater, segue sem pedir ao dono que confira impressão digital. Com "PARE", falha de download, chave sumida numa máquina protegida ou o CLI recusando a tag, para, não instala e diz ao dono: "A assinatura não está batendo com a que está no site, verifique com o suporte antes de instalar." Nunca contorna, nem com `--sem-baixar`. Troca de chave por vazamento é caso do suporte.
 3. **Confere o disco**: precisa do tamanho do backup mais uns 6 GB para a imagem nova.
