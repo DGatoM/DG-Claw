@@ -3626,7 +3626,8 @@ $('btnMenu').onclick = () => { destravarAudio(); if (!window.DGMenuLado.alternaM
 $('btnFechaMenu').onclick = () => abreMenu(false);
 overlayMenu.onclick = () => abreMenu(false);
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && menu.classList.contains('abre') && !document.getElementById('tourCaixa')) {
+  if (ev.key === 'Escape' && !ev.defaultPrevented && menu.classList.contains('abre') && !document.getElementById('tourCaixa')) {
+    ev.preventDefault();
     abreMenu(false);
   }
 });
@@ -5421,7 +5422,9 @@ $('who').addEventListener('click', () => abreAcervo());
 $('who').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abreAcervo(); } });
 $('av').addEventListener('click', () => abreAcervo());
 $('acervoFechar').onclick = fechaAcervo;
-document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaAcervo(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && !acPainel.hidden) { e.preventDefault(); fechaAcervo(); }
+});
 acPainel.querySelector('nav').onclick = e => { const b = e.target.closest('[data-aba]'); if (b) { acLista.scrollTop = 0; abreAcervo(b.dataset.aba); } };
 acLista.addEventListener('scroll', () => {
   if (cacheMidias && acLista.scrollHeight - acLista.scrollTop - acLista.clientHeight < 250) cacheMidias.mais(acAba);

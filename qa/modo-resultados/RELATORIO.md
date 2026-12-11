@@ -17,6 +17,7 @@ Em 11/12/2026, o Chromium abriu o DG Claw Web do branch em um ambiente temporár
 | Abrir um aviso individual com o resumo na tela e voltar à conversa | Passou | Passou |
 | Tentar citar uma mensagem em quarentena, escolher “Enviar sem citação” e conferir o texto recebido | Passou | Passou |
 | Abrir um visual do dia anterior em tela cheia, usar Esc para voltar à lista e Esc para voltar à conversa | Passou | Passou |
+| Abrir o Acervo sobre a lista do dia anterior e fechar com Esc sem perder o dia | Passou | Passou |
 | Conferir a largura das telas e os erros de JavaScript durante o uso | Sem rolagem horizontal ou erro | Sem rolagem horizontal ou erro |
 
 O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o painel desse teste.
