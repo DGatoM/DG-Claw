@@ -229,7 +229,7 @@ assinatura_inicializar_instalacao() (
     chmod 755 "$temp" || return 1
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
     [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
-    info "Chave de assinatura gravada. Confira a impressão digital com a publicada em https://cpdf.ai/dgclaw/allowed_signers:"
+    info "Chave de assinatura gravada. Confira a impressão digital com a que o bloco da seção Onde conferir a chave (docs/ASSINATURA.md) mostra para o arquivo de https://cpdf.ai/dgclaw/allowed_signers:"
     _ass_impressoes "$ASS_ANCORA"
 )
 

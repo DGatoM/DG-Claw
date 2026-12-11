@@ -88,11 +88,10 @@ Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
 
 ### Primeira atualização a partir da v1.1.0 publicada
 
-O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão pode pedir
-ao Admin que confira a tag **antes de executar qualquer arquivo novo**. Para essa migração, o
-Admin precisa do arquivo público oficial `allowed_signers`, baixado de https://cpdf.ai/dgclaw/allowed_signers e conferido com o bloco da seção “Onde conferir a chave”, fora do clone que vai atualizar. Confira a impressão digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Se o clone pertence à pessoa que usou `sudo` para instalar, veja também a subseção “Clone pertencente ao usuário de sudo”. O procedimento abaixo se aplica a uma instalação sem mudanças
-locais no código. Se o clone instalado tiver personalizações, o Admin deve identificá-las no backup
-e combinar a preservação delas com o dono antes de avançar.
+O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão faz a migração uma vez, no terminal do servidor como root, com a aula ou o
+suporte, conferindo a tag **antes de executar qualquer arquivo novo**. O Admin não faz essa migração pelo chat. Ela precisa do arquivo público oficial `allowed_signers`, baixado de https://cpdf.ai/dgclaw/allowed_signers e conferido com o bloco da seção “Onde conferir a chave”, fora do clone que vai atualizar. Confira a impressão digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Se o clone pertence à pessoa que usou `sudo` para instalar, veja também a subseção “Clone pertencente ao usuário de sudo”. O procedimento abaixo se aplica a uma instalação sem mudanças
+locais no código. Se o clone instalado tiver personalizações, identifique-as no backup
+e combine a preservação delas com o suporte antes de avançar.
 
 No terminal administrativo do servidor, use o `SIGNATARIOS` do bloco de conferência (caminho absoluto desse arquivo
 de confiança). Use o arquivo de confiança em uma pasta privada de root e o clone já registrado na instalação, que deve estar sob controle exclusivo do administrador. O CLI da v1.1.0 confere esse caminho na restauração e na atualização.
@@ -164,8 +163,8 @@ test "$(git rev-parse HEAD)" = "$destino"
 dgclaw atualizar --repo "$clone" --sem-baixar --simular
 ```
 
-O Admin confere se a linha `DESTINO=` da simulação coincide com `$destino`, lê o relatório
-e apresenta o parecer ao dono. Depois de um parecer seguro e da confirmação do dono, no mesmo terminal:
+Confira se a linha `DESTINO=` da simulação coincide com `$destino` e leia o relatório. Só siga se ele
+for seguro. No mesmo terminal:
 
 ```bash
 test "$(git rev-parse HEAD)" = "$destino"
@@ -175,8 +174,6 @@ dgclaw atualizar --repo "$clone" --sem-baixar --parecer segura --commit "$destin
 # No terminal administrativo, aguarde o comando terminar.
 dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono
 ```
-
-Quando a atualização ocorrer pelo **chat do Admin**, use `dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono --segundo-plano` no lugar do último comando. O Admin acompanha a unidade e o log informados pelo comando até ler o resumo, confirmar a v1.2.0 instalada e conferir os agentes.
 
 Aqui a opção `--sem-baixar` mantém o commit que acabou de ser autenticado. O novo instalador grava a chave
 na área protegida. As próximas atualizações usam o fluxo normal pelo Admin.
