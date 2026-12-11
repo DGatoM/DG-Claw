@@ -865,12 +865,16 @@ instalar_novnc() {
             [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
         done
         # Manifesto do pacote: pega arquivo faltando ou alterado que o laço acima nao lista.
-        local linha apontados=""
+        local linha apontados="" saida_v="" rc_v=0
+        saida_v="$(dpkg -V novnc 2>/dev/null)" || rc_v=$?
         while IFS= read -r linha; do
             case "$linha" in
                 */usr/share/novnc/*) apontados="${apontados:+$apontados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
             esac
-        done < <(dpkg -V novnc 2>/dev/null || true)
+        done <<<"$saida_v"
+        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ]; then
+            aviso "nao deu para conferir o pacote noVNC (dpkg -V terminou com codigo $rc_v). A Tela do agente pode ficar indisponivel ate reinstalar: sudo apt-get install --reinstall novnc"
+        fi
         if [ -n "$apontados" ]; then faltando="${faltando:+$faltando, }(dpkg -V) $apontados"; fi
         if [ -z "$faltando" ]; then
             ok "noVNC ja instalado (Tela do agente)"

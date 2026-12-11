@@ -5,9 +5,10 @@ if [ "${1:-}" = -s ] && esta_na_lista instalados "${2:-}" "${DGCLAW_STUB_INSTALA
     printf 'Package: %s\nStatus: install ok installed\n' "$2"
     exit 0
 fi
-# DGCLAW_STUB_DPKG_V=<linha>: o que o dpkg -V imprime (por padrao, nada: pacote integro).
+# DGCLAW_STUB_DPKG_V=<linha>: o que o dpkg -V imprime (por padrao, nada: pacote integro);
+# DGCLAW_STUB_DPKG_V_RC=<n>: o codigo de saida dele (por padrao 0).
 if [ "${1:-}" = -V ]; then
     [ -z "${DGCLAW_STUB_DPKG_V:-}" ] || printf '%s\n' "$DGCLAW_STUB_DPKG_V"
-    exit 0
+    exit "${DGCLAW_STUB_DPKG_V_RC:-0}"
 fi
 exit 1

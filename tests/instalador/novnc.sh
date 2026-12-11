@@ -87,3 +87,14 @@ caso_novnc_com_falha_do_apt_avisa_e_segue() {
     afirma "o resto da instalacao seguiu (dgclaw.env)" test -f "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
 }
+
+caso_novnc_com_dpkg_v_falhando_sem_saida_avisa_e_nao_reinstala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_STUB_DPKG_V_RC=2")
+    criar_novnc_integro
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "o aviso diz que nao deu para conferir" tem "$SAIDA" "nao deu para conferir o pacote noVNC"
+    afirma "o aviso diz como reinstalar" tem "$SAIDA" "apt-get install --reinstall novnc"
+    nega "apt nao reinstala por isso" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    limpar_cenario
+}

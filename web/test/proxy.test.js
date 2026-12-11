@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { subirWeb } = require('./ajuda');
 
 const VALOR_PROXY = 'valor-do-proxy-so-para-teste-9876';
@@ -217,6 +218,21 @@ test('página e script executáveis do painel vêm do host; documento de um agen
   } finally { await s.fechar(); }
 });
 
+/** Grava o manifesto do pacote (md5 real de cada arquivo regular de `pasta`, com o prefixo usr/share/novnc/), 0644 em pasta 0755. */
+function gravarManifesto(pasta, destino) {
+  const linhas = [];
+  const andar = (dir, rel) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) andar(path.join(dir, e.name), rel + e.name + '/');
+      else if (e.isFile()) linhas.push(`${require('node:crypto').createHash('md5').update(fs.readFileSync(path.join(dir, e.name))).digest('hex')}  usr/share/novnc/${rel}${e.name}`);
+    }
+  };
+  if (fs.existsSync(pasta)) andar(pasta, '');
+  fs.rmSync(destino, { force: true });
+  fs.writeFileSync(destino, linhas.join('\n') + '\n');
+  fs.chmodSync(destino, 0o644);
+}
+
 /** Painel falso que conta os pedidos a /tela/novnc/ (o Web nunca deve consulta-lo) e devolve HTML do agente. */
 async function cenarioNovnc(extra) {
   const os = require('node:os');
@@ -239,6 +255,12 @@ async function cenarioNovnc(extra) {
   }
   // mkdtemp cria a pasta 0700; a raiz do noVNC real e 0755, e o servirNovnc exige travessia para outros.
   if (fs.existsSync(pasta)) fs.chmodSync(pasta, 0o755);
+  // O manifesto fica fora da raiz servida, numa pasta 0755 so dele.
+  const pastaManifesto = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-man-'));
+  fs.chmodSync(pastaManifesto, 0o755);
+  const manifesto = path.join(pastaManifesto, 'novnc.md5sums');
+  const fazerManifesto = () => gravarManifesto(pasta, manifesto);
+  fazerManifesto();
   const novncVistos = [];
   const painel = http.createServer((req, res) => {
     if (req.url.includes('/tela/novnc/')) novncVistos.push(req.method + ' ' + req.url);
@@ -251,13 +273,14 @@ async function cenarioNovnc(extra) {
   const t = await subirWeb({ agentes: [
     { slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a0' },
     { slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', porta_painel: porta, proxy_segredo_arquivo: arquivoProxy },
-  ], opcoesServidor: { novnc: { raiz: raizVia ? path.join(pastaBase, raizVia) : pasta, donoExtraUid: process.getuid() } } });
+  ], opcoesServidor: { novnc: { raiz: raizVia ? path.join(pastaBase, raizVia) : pasta, manifesto, donoExtraUid: process.getuid() } } });
   await t.login();
   return {
-    t, pasta, pastaBase, novncVistos,
+    t, pasta, pastaBase, novncVistos, manifesto, fazerManifesto,
     fechar: async () => {
       await t.fechar(); painel.closeAllConnections(); await new Promise((r) => painel.close(r));
       fs.rmSync(pastaBase, { recursive: true, force: true });
+      fs.rmSync(pastaManifesto, { recursive: true, force: true });
     },
   };
 }
@@ -406,6 +429,7 @@ test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do co
   const s = await cenarioNovnc();
   try {
     fs.copyFileSync(path.join(__dirname, 'fixtures', 'novnc-1.0.0-vnc.html'), path.join(s.pasta, 'vnc.html'));
+    s.fazerManifesto();
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html?host=mal.com&path=p/bob/tela/websockify#host=mal2');
     assert.equal(v.status, 200);
     const primeiro = primeiroScriptAtivo(v.texto);
@@ -423,6 +447,7 @@ test('noVNC: vnc.html sem <head> fora de comentário dá 503', async () => {
   const s = await cenarioNovnc();
   try {
     fs.writeFileSync(path.join(s.pasta, 'vnc.html'), '<html><!-- <head> --><script src="app/ui.js"></script></html>');
+    s.fazerManifesto();
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
     assert.match(v.texto, /tag head/);
@@ -433,6 +458,7 @@ test('noVNC: vnc.html sem script dá 503; POST segue para o painel; html do agen
   const s = await cenarioNovnc();
   try {
     fs.writeFileSync(path.join(s.pasta, 'vnc.html'), '<html>sem script</html>');
+    s.fazerManifesto();
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
     assert.match(v.texto, /nao e o esperado/);
@@ -480,6 +506,7 @@ test('noVNC: pasta do caminho sem travessia para outros dá 404, base sem traves
     fs.mkdirSync(path.join(s.pasta, 'fechada'));
     fs.writeFileSync(path.join(s.pasta, 'fechada', 'x.js'), '//x');
     fs.chmodSync(path.join(s.pasta, 'fechada', 'x.js'), 0o644);
+    s.fazerManifesto();
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/fechada/x.js')).status, 200);
     fs.chmodSync(path.join(s.pasta, 'fechada'), 0o700);
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/fechada/x.js')).status, 404);
@@ -507,6 +534,76 @@ test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 
   } finally { await s.fechar(); }
 });
 
+test('noVNC: arquivo alterado depois do manifesto dá 404 (503 no vnc.html)', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.writeFileSync(path.join(s.pasta, 'app', 'ui.js'), '// ui trocada');
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+    fs.appendFileSync(path.join(s.pasta, 'vnc.html'), '<script>x</script>');
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, /foi alterado desde a instalacao do pacote/);
+    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: arquivo que existe mas não está no manifesto dá 404, e vnc.html fora dele dá 503', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.mkdirSync(path.join(s.pasta, 'app', 'images'));
+    fs.writeFileSync(path.join(s.pasta, 'app', 'images', 'x.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/images/x.svg')).status, 404);
+    s.fazerManifesto();
+    const ok = await s.t.c.get('/p/ana/tela/novnc/app/images/x.svg');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers['content-security-policy'], "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+    const js = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
+    assert.equal(js.status, 200);
+    assert.equal(js.headers['content-security-policy'], undefined);
+    const linhas = fs.readFileSync(s.manifesto, 'utf8').split('\n').filter((l) => !l.endsWith('/vnc.html'));
+    fs.writeFileSync(s.manifesto, linhas.join('\n'));
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, /nao pertence ao pacote noVNC/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: manifesto ausente, inseguro, malformado ou link simbólico: vnc.html 503, demais 404', async () => {
+  const defeitos = {
+    ausente: (s) => fs.rmSync(s.manifesto),
+    'com escrita de grupo': (s) => fs.chmodSync(s.manifesto, 0o664),
+    malformado: (s) => fs.writeFileSync(s.manifesto, 'isto nao e um manifesto\n'),
+    'hash curto': (s) => fs.writeFileSync(s.manifesto, 'abc123  usr/share/novnc/app/ui.js\n'),
+    'link simbólico': (s) => { const real = s.manifesto + '.real'; fs.renameSync(s.manifesto, real); fs.symlinkSync(real, s.manifesto); },
+  };
+  for (const [nome, estraga] of Object.entries(defeitos)) {
+    const s = await cenarioNovnc();
+    try {
+      estraga(s);
+      const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+      assert.equal(v.status, 503, nome);
+      assert.match(v.texto, /registro do pacote noVNC/, nome);
+      assert.match(v.texto, /sudo apt-get install --reinstall novnc/, nome);
+      assert.ok(!v.texto.includes('DO-HOST'), nome);
+      assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404, nome);
+      assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/locale/pt_BR.json')).status, 404, nome);
+      assert.equal((await s.t.c.get('/p/ana/tela/novnc/defaults.json')).status, 200, nome);
+    } finally { await s.fechar(); }
+  }
+});
+
+test('noVNC: manifesto com ancestral gravável por outros dá 503', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.chmodSync(path.dirname(s.manifesto), 0o777);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 503);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+    fs.chmodSync(path.dirname(s.manifesto), 0o755);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+  } finally { await s.fechar(); }
+});
+
 /** Painel falso da Tela: aceita o upgrade de /tela/websockify, escreve os bytes dados e guarda o que recebeu. */
 async function cenarioTela(escreve, extensao) {
   const vistos = [];
@@ -515,7 +612,8 @@ async function cenarioTela(escreve, extensao) {
   painel.on('upgrade', (req, socket) => {
     abertos.push(socket);
     vistos.push(req.headers);
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' + (extensao ? 'Sec-WebSocket-Extensions: permessage-deflate\r\n' : '') + '\r\n');
+    const aceiteChave = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + aceiteChave + '\r\n' + (extensao ? 'Sec-WebSocket-Extensions: permessage-deflate\r\n' : '') + '\r\n');
     for (const q of escreve) socket.write(q);
     socket.on('error', () => socket.destroy());
   });
@@ -535,9 +633,11 @@ async function cenarioTela(escreve, extensao) {
       Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGVzdGVkZXRlc3RlMTIzNA==', 'Sec-WebSocket-Version': '13',
       'Sec-WebSocket-Extensions': 'permessage-deflate', Cookie: cookie, Origin: `http://127.0.0.1:${t.porta}` } });
     const partes = []; let status = null; let fechou = false;
-    const fim = () => resolve({ status, bytes: Buffer.concat(partes), fechou });
+    let aceite;
+    const fim = () => resolve({ status, aceite, bytes: Buffer.concat(partes), fechou });
     req.on('upgrade', (res, socket, head) => {
       status = res.statusCode;
+      aceite = res.headers['sec-websocket-accept'];
       if (head.length) partes.push(head);
       socket.on('data', (d) => partes.push(d));
       socket.on('close', () => { fechou = true; });
@@ -559,6 +659,8 @@ test('Tela: painel que oferece só a senha chega ao navegador e a conexão segue
   try {
     const r = await s.abrir();
     assert.equal(r.status, 101);
+    const derivado = crypto.createHash('sha1').update('dGVzdGVkZXRlc3RlMTIzNA==258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    assert.equal(r.aceite, derivado, 'o cliente recebeu o Sec-WebSocket-Accept derivado da chave que mandou');
     assert.deepEqual(r.bytes, Buffer.concat([quadroBin(V38), quadroBin([1, 2])]));
     assert.equal(s.vistos[0]['sec-websocket-extensions'], undefined, 'extensao do navegador nao chega ao painel');
   } finally { await s.fechar(); }

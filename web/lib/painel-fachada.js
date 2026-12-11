@@ -131,6 +131,38 @@ function servirNovnc(req, res, slug, opcoes) {
     if (!seguro(st)) return recusa(true);
     if (!ultimo && semTravessia(st)) return recusa(false);
   }
+  // Manifesto do pacote (md5 de cada arquivo instalado pelo dpkg), lido a cada pedido, sem cache: so serve o que
+  // o pacote instalou e que continua igual. Conferido como a raiz: nenhum link simbolico, dono e permissao seguros.
+  const caminhoManifesto = path.resolve(cfg.manifesto || '/var/lib/dpkg/info/novnc.md5sums');
+  const msgManifesto = `O registro do pacote noVNC no servidor (${caminhoManifesto}) esta ausente ou nao e confiavel. Reinstale o pacote: sudo apt-get install --reinstall novnc`;
+  const falhaPacote = (msg) => (ehVnc ? texto(503, msg) : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'));
+  const lerManifesto = () => {
+    let mfd;
+    try {
+      const mcomp = [];
+      for (let d = caminhoManifesto; ; d = path.dirname(d)) {
+        mcomp.unshift(d);
+        if (d === path.dirname(d)) break;
+      }
+      for (const d of mcomp) {
+        const st = fs.lstatSync(d);
+        if (st.isSymbolicLink()) return null;
+        if (d === caminhoManifesto ? !st.isFile() : (!st.isDirectory() || !ancestralSeguro(st))) return null;
+      }
+      const antesM = fs.lstatSync(caminhoManifesto);
+      mfd = fs.openSync(caminhoManifesto, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const st = fs.fstatSync(mfd);
+      if (st.dev !== antesM.dev || st.ino !== antesM.ino || !st.isFile() || !seguro(st)) return null;
+      const mapa = new Map();
+      for (const linha of fs.readFileSync(mfd, 'utf8').split('\n')) {
+        if (linha === '') continue;
+        const m = /^([0-9a-f]{32}) {2}(.+)$/.exec(linha);
+        if (!m) return null;
+        if (m[2].startsWith('usr/share/novnc/')) mapa.set(m[2].slice('usr/share/novnc/'.length), m[1]);
+      }
+      return mapa;
+    } catch { return null; } finally { if (mfd !== undefined) fs.closeSync(mfd); }
+  };
   let fd;
   try {
     const antes = fs.lstatSync(atual);
@@ -138,7 +170,16 @@ function servirNovnc(req, res, slug, opcoes) {
     const st = fs.fstatSync(fd);
     if (st.dev !== antes.dev || st.ino !== antes.ino || !st.isFile() || !seguro(st) || (st.mode & 0o004) === 0) return recusa(true);
     let corpo = fs.readFileSync(fd);
+    // Conferencia final: so o que o pacote instalou e esta igual ao registrado. O mesmo buffer conferido e o que sai.
+    const manifesto = lerManifesto();
+    if (!manifesto) return falhaPacote(msgManifesto);
+    const esperado = manifesto.get(resto);
+    if (esperado === undefined) return falhaPacote(`O ${resto} instalado nao pertence ao pacote noVNC. Reinstale o pacote: sudo apt-get install --reinstall novnc`);
+    if (crypto.createHash('md5').update(corpo).digest('hex') !== esperado) {
+      return falhaPacote(`O arquivo ${resto} do noVNC foi alterado desde a instalacao do pacote. Reinstale: sudo apt-get install --reinstall novnc`);
+    }
     const cab = { 'Content-Type': tipo, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
+    if (path.extname(resto) === '.svg') cab['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
     if (ehVnc) {
       let html = corpo.toString('utf8');
       if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script). Reinstale o pacote: sudo apt-get install --reinstall novnc');
