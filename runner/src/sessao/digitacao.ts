@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
-import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
+import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaCortadaNoTopo, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
 
 /**
  * Digita e ENVIA. Espera a fila de colagem drenar antes do Enter, que é o
@@ -135,9 +135,11 @@ function terminalTrocado(s: Sessao, envio: SemRecibo | null): false {
  *  (SILENCIO_DA_MASCARA_MS) e o CLI pode ter acabado de desenhar: logo depois de uma saída a tela pode estar incompleta. Se a
  *  caixa não aparece identificada, até 2 releituras, depois dessa folga, evitam recusar à toa (um diálogo de verdade continua
  *  sendo recusado, só 2 folgas depois). */
-async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false): Promise<string> {
+async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false, jaEscrito?: string): Promise<string> {
   // Antes do primeiro byte a caixa também precisa estar VAZIA (e a tela precisa ser posterior à última tecla do dono).
-  const pronta = (tela: string) => caixaIdentificada(tela) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
+  // Com texto já escrito, a caixa cortada no topo (mais alta que a tela) também conta como identificada.
+  const pronta = (tela: string) =>
+    (caixaIdentificada(tela) || (jaEscrito !== undefined && caixaCortadaNoTopo(tela, jaEscrito, false))) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
   let tela = await lerTelaSemSaidaNova(s, proc);
   for (let k = 0; k < 2 && s.proc === proc && !pronta(tela); k++) {
     await new Promise((r) => setTimeout(r, SILENCIO_DA_MASCARA_MS + 30));
@@ -278,10 +280,10 @@ async function digitar(
   // emulador, precisa mostrar a caixa de composição. Com um diálogo de permissão aberto (e o hook waiting_input ainda a
   // caminho) um caractere do texto poderia acionar o atalho de uma opção. null = pode escrever; senão, o motivo.
   let porRascunho = false;
-  const caixaLivre = async (primeira: boolean): Promise<string | null> => {
-    const tela = await lerTelaDaCaixa(s, proc, primeira);
+  const caixaLivre = async (primeira: boolean, jaEscrito?: string): Promise<string | null> => {
+    const tela = await lerTelaDaCaixa(s, proc, primeira, jaEscrito);
     if (s.proc !== proc) return "o terminal foi trocado antes de o texto ser escrito";
-    if (!caixaIdentificada(tela)) {
+    if (!caixaIdentificada(tela) && !(jaEscrito !== undefined && caixaCortadaNoTopo(tela, jaEscrito, false))) {
       return primeira
         ? "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador)"
         : "a tela mudou no meio da colagem e já não mostra com clareza a caixa de composição";
@@ -332,7 +334,7 @@ async function digitar(
     }
     // Antes de CADA pedaço: o agente passou a esperar uma resposta, alguém escreveu no terminal no meio da colagem, ou a tela
     // já não mostra a caixa de composição?
-    const motivo = motivoDeCaixaMudada(s, esperadas) ?? (await caixaLivre(i === 0)) ?? motivoDeCaixaMudada(s, esperadas) ?? (!envio && cancelado() ? (i === 0 ? "quem pediu desistiu da chamada" : MOTIVO_DESISTIU_NA_COLAGEM) : null);
+    const motivo = motivoDeCaixaMudada(s, esperadas) ?? (await caixaLivre(i === 0, i > 0 ? texto.slice(0, i) : undefined)) ?? motivoDeCaixaMudada(s, esperadas) ?? (!envio && cancelado() ? (i === 0 ? "quem pediu desistiu da chamada" : MOTIVO_DESISTIU_NA_COLAGEM) : null);
     if (motivo) {
       parou = { motivo, escreveu: i > 0 };
       break;
@@ -630,17 +632,18 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       if (tela === null) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
       const motivo = motivoDeCaixaMudada(s, entradasEsperadas);
       if (motivo) return parouComTextoNaCaixa(s, envio, motivo);
-      if (!caixaIdentificada(tela)) {
+      const caixaOk = (t: string) => caixaIdentificada(t) || caixaCortadaNoTopo(t, texto, true);
+      if (!caixaOk(tela)) {
         const seq = s.seq;
-        tela = await lerTelaDaCaixa(s, proc);
+        tela = await lerTelaDaCaixa(s, proc, false, texto);
         if (s.proc !== proc) return terminalTrocado(s, envio);
-        if (s.seq !== seq && !caixaIdentificada(tela)) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
+        if (s.seq !== seq && !caixaOk(tela)) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
         const motivo2 = motivoDeCaixaMudada(s, entradasEsperadas);
         if (motivo2) return parouComTextoNaCaixa(s, envio, motivo2);
       }
       // Um diálogo aberto (permissão, pergunta, aviso): o Enter o responderia. Aqui não se exige "mesmo texto": uma colagem
       // longa aparece resumida na caixa.
-      if (!caixaIdentificada(tela)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
+      if (!caixaOk(tela)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
       // Última conferência da desistência de quem pediu: depois de todos os awaits acima e sem nenhum entre ela e a escrita do Enter.
       if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
       escreveuEnter = true;

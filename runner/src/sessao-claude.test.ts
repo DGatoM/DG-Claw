@@ -4149,3 +4149,145 @@ test("correção F: no Codex um título com '? for shortcuts' na linha de status
   // Sem a dica real embaixo, só a linha de status com o título: continua sendo a linha de status, não um rodapé.
   assert.equal(caixaVaziaNaTela("› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Explicar ? for shortcuts\r\n"), true);
 });
+
+// --- Caixa de composição mais alta que a tela (mensagem de muitas linhas) ---
+
+const BORDA_LARGA = "─".repeat(120);
+const RODAPE_BYPASS = "  ⏵⏵ bypass permissions on (shift+tab to cycle)                                   ctrl+g to edit in Vim";
+const AVISO_DE_ATUALIZACAO = "  ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor";
+
+/** Texto inventado de 50 linhas curtas: algumas em branco, algumas com *negrito*. */
+function recadoDe50Linhas(): string {
+  const linhas: string[] = [];
+  for (let n = 1; n <= 50; n++) {
+    if (n % 11 === 0) linhas.push("");
+    linhas.push(n % 7 === 0 ? `*Item ${n}* conferir o pedido` : `linha ${n} do recado de teste`);
+  }
+  return linhas.join("\n");
+}
+
+/** A tela do Claude Code com o que já foi escrito: caixa normal enquanto cabe; quando passa de 34 linhas, a janela de 40 linhas
+ *  só mostra o fim do texto (sem borda de cima e sem `❯`), a borda de baixo e o rodapé. */
+function telaDaCaixaComTexto(escrito: string, comAviso = false): string {
+  const linhas = escrito.split("\n");
+  const rodape = `${BORDA_LARGA}\r\n${RODAPE_BYPASS}\r\n${comAviso ? AVISO_DE_ATUALIZACAO + "\r\n" : ""}`;
+  if (linhas.length <= 30) {
+    const corpo = linhas.map((l, i) => (i === 0 ? `│ ❯ ${l}` : `│   ${l}`)).join("\r\n");
+    return `\u001b[2J\u001b[H${BORDA_LARGA}\r\n${corpo}\r\n${rodape}`;
+  }
+  const visiveis = linhas.slice(-34).map((l) => `  ${l}`).join("\r\n");
+  return `\u001b[2J\u001b[H\r\n${visiveis}\r\n   \r\n${rodape}`;
+}
+
+/** Faz o `escrever` anotado simular o TUI: depois de cada pedaço cru a tela mostra a caixa com o acumulado; no "\r" chama `aoEnter`. */
+function simularCaixaEstourada(s: Parameters<typeof alimentarTela>[0], comAviso: boolean, aoEnter: (n: number) => void) {
+  const anota = (s as unknown as { escrever: (t: string) => void }).escrever;
+  let acumulado = "";
+  let enters = 0;
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anota(t);
+    if (t === "\r") {
+      enters += 1;
+      aoEnter(enters);
+      return;
+    }
+    acumulado += t;
+    s.guardarEEmitir(telaDaCaixaComTexto(acumulado, comAviso));
+  };
+}
+
+for (const comAviso of [false, true]) {
+  test(`caixa mais alta que a tela${comAviso ? " (com aviso de atualização no rodapé)" : ""}: mensagem de 50 linhas é digitada inteira, sem suspender, com um Enter`, async () => {
+    const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+    await alimentarTela(s, CAIXA_VAZIA);
+    const texto = recadoDe50Linhas();
+    simularCaixaEstourada(s, comAviso, () => setTimeout(() => (s.promptsAceitos += 1), 250));
+    assert.equal(await s.digitarEEnviar(texto), true);
+    assert.equal(s.digitacaoSuspensaEm, null, "a digitação não foi suspensa");
+    assert.equal(escritas.filter((e) => e !== "\r").join(""), texto, "o texto inteiro foi escrito, em pedaços");
+    assert.ok(escritas.length > 3, "em vários pedaços");
+    assert.equal(escritas.filter((e) => e === "\r").length, 1, "um Enter só");
+    restaurar();
+  });
+}
+
+test("caixa mais alta que a tela: o recibo só chega depois do 2º Enter e o runner repete o Enter com a caixa cortada", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  const texto = recadoDe50Linhas();
+  simularCaixaEstourada(s, false, (n) => {
+    if (n === 2) setTimeout(() => (s.promptsAceitos += 1), 250);
+  });
+  assert.equal(await s.digitarEEnviar(texto), true);
+  assert.equal(escritas.filter((e) => e === "\r").length, 2, "dois Enters");
+  assert.equal(s.digitacaoSuspensaEm, null);
+  restaurar();
+});
+
+test("caixa mais alta que a tela: a tela virar diálogo no meio da digitação para sem escrever mais nada e suspende", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  const texto = recadoDe50Linhas();
+  const anota = (s as unknown as { escrever: (t: string) => void }).escrever;
+  let acumulado = "";
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anota(t);
+    acumulado += t;
+    // O 4º pedaço faz o diálogo aparecer em cima da caixa estourada.
+    s.guardarEEmitir(escritas.length === 4 ? telaDaCaixaComTexto(acumulado) + DIALOGO_ABERTO : telaDaCaixaComTexto(acumulado));
+  };
+  assert.equal(await s.digitarEEnviar(texto), false);
+  assert.equal(escritas.length, 4, "nada além do pedaço que estava saindo");
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  restaurar();
+});
+
+test("caixa mais alta que a tela: tela que não é trecho do texto digitado para a digitação e suspende", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  const texto = recadoDe50Linhas();
+  const anota = (s as unknown as { escrever: (t: string) => void }).escrever;
+  let acumulado = "";
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anota(t);
+    acumulado += t;
+    // Depois do 4º pedaço a tela passa a mostrar outro texto qualquer, cortado do mesmo jeito.
+    s.guardarEEmitir(escritas.length >= 4 ? telaDaCaixaComTexto(recadoDe50Linhas().replaceAll("linha", "outra")) : telaDaCaixaComTexto(acumulado));
+  };
+  assert.equal(await s.digitarEEnviar(texto), false);
+  assert.equal(escritas.length, 4);
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  restaurar();
+});
+
+test("caixaCortadaNoTopo e estadoDaCaixa: só com a prova positiva de que a tela é o fim do texto digitado", async () => {
+  const { caixaCortadaNoTopo, estadoDaCaixa, caixaVaziaNaTela, caixaIdentificada } = await import("./sessao/telas.js");
+  const texto = recadoDe50Linhas();
+  const tela = telaDaCaixaComTexto(texto);
+  assert.equal(caixaIdentificada(tela), false, "sem marcador a leitura normal não acha a caixa");
+  assert.equal(caixaCortadaNoTopo(tela, texto, true), true);
+  assert.equal(caixaCortadaNoTopo(telaDaCaixaComTexto(texto, true), texto, true), true, "com o aviso de atualização");
+  assert.equal(estadoDaCaixa(tela, texto), "mesmo-texto");
+  assert.equal(caixaVaziaNaTela(tela), false, "uma caixa cortada nunca conta como vazia");
+  // Conteúdo que não é trecho do texto.
+  const outro = telaDaCaixaComTexto(texto.replaceAll("linha", "outra"));
+  assert.equal(caixaCortadaNoTopo(outro, texto, true), false);
+  assert.equal(estadoDaCaixa(outro, texto), "indeterminada");
+  // Marca de diálogo depois da borda.
+  assert.equal(caixaCortadaNoTopo(tela + DIALOGO_ABERTO, texto, true), false);
+  assert.equal(caixaCortadaNoTopo(tela + "Esc to cancel\r\n", texto, true), false);
+  // Duas bordas.
+  assert.equal(caixaCortadaNoTopo(tela.replace("\r\n   \r\n", `\r\n${BORDA_LARGA}\r\n`), texto, true), false);
+  // Sem rodapé da caixa.
+  assert.equal(caixaCortadaNoTopo(tela.replace(RODAPE_BYPASS, "  texto qualquer"), texto, true), false);
+  // Conteúdo curto demais.
+  const curta = `\u001b[2J\u001b[H\r\n  linha 49 do recado\r\n${BORDA_LARGA}\r\n${RODAPE_BYPASS}\r\n`;
+  assert.equal(caixaCortadaNoTopo(curta, texto, false), false);
+  // Marcador visível: quem decide é a leitura normal.
+  assert.equal(caixaCortadaNoTopo(telaDaCaixaComTexto("linha 1 do recado de teste"), "linha 1 do recado de teste", true), false);
+  // exigirFim: o texto tem mais coisa depois do que a tela mostra.
+  const maisTexto = `${texto}\nlinha 51 do recado de teste\nlinha 52 do recado de teste`;
+  assert.equal(caixaCortadaNoTopo(tela, maisTexto, true), false);
+  assert.equal(caixaCortadaNoTopo(tela, maisTexto, false), true, "no meio da digitação basta ser um trecho");
+  assert.equal(estadoDaCaixa(tela, maisTexto), "indeterminada");
+});

@@ -140,6 +140,11 @@ Caixa vazia: o texto saiu dela, então o runner só espera o recibo, sem Enter. 
 um paste colapsado (o TUI troca o texto longo por um marcador), o runner não consegue provar que é o mesmo texto
 e também não repete o Enter.
 
+Mensagem de muitas linhas no Claude Code: a caixa fica mais alta que a janela de 40 linhas do emulador e perde a borda de
+cima e o marcador `❯`. Depois do primeiro byte, o runner aceita essa caixa cortada só quando tudo o que a tela mostra acima
+da borda de baixo é um trecho contínuo do próprio texto digitado, com o rodapé da caixa embaixo e nenhum diálogo
+(`caixaCortadaNoTopo`, em `sessao/telas.ts`).
+
 Um item digitado sem recibo NUNCA é digitado de novo sozinho. Terminal que sai, terminal trocado no meio do
 envio, retomada que falha, sessão nova, troca de provedor ou de conta, runner reiniciado com item `digitado` no
 arquivo, outra escrita no terminal durante a repetição do Enter, caixa que mudou, vigia do Enter esgotada sem
