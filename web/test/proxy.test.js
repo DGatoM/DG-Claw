@@ -493,8 +493,23 @@ test('noVNC: agente que não existe dá 404 e não serve arquivo do host', async
 
 /** Primeiro <script> fora de comentário HTML, como o navegador o executaria. */
 function primeiroScriptAtivo(html) {
-  const semComentario = html.replace(/<!--[\s\S]*?-->/g, '');
-  return /<script[^>]*>([\s\S]*?)<\/script>/i.exec(semComentario)[1];
+  const baixo = html.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const comentario = baixo.indexOf('<!--', i);
+    const script = baixo.indexOf('<script', i);
+    assert.ok(script >= 0, 'nenhum <script> fora de comentário');
+    if (comentario >= 0 && comentario < script) {
+      const fimComentario = baixo.indexOf('-->', comentario + 4);
+      assert.ok(fimComentario >= 0, 'comentário HTML sem fim');
+      i = fimComentario + 3;
+      continue;
+    }
+    const inicio = baixo.indexOf('>', script) + 1;
+    const fim = baixo.indexOf('</script', inicio);
+    assert.ok(inicio > 0 && fim >= 0, '<script> sem fechamento');
+    return html.slice(inicio, fim);
+  }
 }
 
 test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do comentário e roda primeiro', async () => {
