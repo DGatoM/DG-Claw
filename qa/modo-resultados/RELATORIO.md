@@ -26,6 +26,14 @@ O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o pai
 
 Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. Entre os casos de regressão estão respostas “sim” simultâneas para perguntas diferentes, a confirmação de uma resposta cujo texto foi anonimizado e o bloqueio de um download arquivado após a troca de política ou instância. O runner passou no typecheck e no build.
 
+## Suíte completa
+
+O comando `bash tests/rodar.sh` terminou com código 0 nas 31 baterias, incluindo 174 casos do instalador e 1.971 testes Web. Foi executado em um namespace de montagem privado, que ocultou o runner já instalado na VPS para reproduzir o caso de instalação do zero. A suíte usou quatro CPUs e o painel de testes carregou suas dependências locais.
+
+O runner registrou 743 testes aprovados e um caso opcional que precisa de Bun. A bateria oficial de hooks foi repetida com Bun e seus 51 testes passaram, incluindo o caso opcional. O bloco de provedores do painel foi repetido com os dois valores fictícios usados pela CI e terminou com “TUDO CERTO”.
+
+Na primeira execução, o caso de CLI que esperava a ausência do runner encontrou a instalação da VPS e quatro cenários do runner ultrapassaram seus prazos. Todos passaram na execução completa isolada, com os testes originais. O lint terminou sem erros e com 24 avisos.
+
 ## Instalação como aluno
 
 **Pendente.** O teste local usou um runner simulado. A instalação do zero conforme a aula, o login de uma conta de teste separada e o uso dos motores reais na KVM 8 dependem da disponibilização dessa conta pelo responsável. A KVM 8 ficou intacta.
@@ -37,6 +45,6 @@ O roteiro `qa/roteiro-navegacao.mjs` parou em 1440 px ao esperar a classe `abre`
 
 ## Revisão de segurança e credenciais
 
-A busca no diff e nos commits desde `9e45bc87` cobriu chaves privadas, tokens, senhas, IPs privados, endereços de e-mail, telefones, nomes internos e arquivos de ambiente. As ocorrências de rede e e-mail foram classificadas no código de teste. O runner usa loopback. Um exemplo antigo de e-mail foi substituído pelo domínio reservado `example.org`. O histórico usa endereços de autoria privados do GitHub. Os prints mostram somente a conversa fictícia da oficina. Gitleaks e TruffleHog estavam indisponíveis nesta máquina.
+A busca no diff e nos commits desde `9e45bc87` cobriu chaves privadas, tokens, senhas, IPs privados, endereços de e-mail, telefones, nomes internos e arquivos de ambiente. As ocorrências de rede e e-mail foram classificadas no código de teste. O runner usa loopback. Um exemplo antigo de e-mail foi substituído pelo domínio reservado `example.org`. A autoria dos commits usa endereços noreply do GitHub. Os prints mostram somente a conversa fictícia da oficina. Gitleaks e TruffleHog estavam indisponíveis nesta máquina.
 
-As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado, nas citações da quarentena e na identificação dos avisos. O teste de regressão conferiu que uma nova instância com o mesmo nome começa sem acesso aos resultados da anterior.
+O parecer independente do Codex para o código em `fcdcafc5` foi **LIMPO**. As rodadas de revisão levaram a correções no isolamento entre agentes recriados, na consulta às permissões, na proteção de conteúdo anonimizado, nas citações da quarentena e na identificação dos avisos. O teste de regressão conferiu que uma nova instância com o mesmo nome começa sem acesso aos resultados da anterior.
