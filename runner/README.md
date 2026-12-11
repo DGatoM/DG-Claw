@@ -140,6 +140,8 @@ Caixa vazia: o texto saiu dela, então o runner só espera o recibo, sem Enter. 
 um paste colapsado (o TUI troca o texto longo por um marcador), o runner não consegue provar que é o mesmo texto
 e também não repete o Enter.
 
+O terminal tem 120x200 (colunas x linhas) para que a caixa de composição caiba inteira na janela que o runner lê, mesmo com uma mensagem de dezenas de linhas. Num terminal de 40 linhas, a borda de cima e o `❯` saíam da tela no meio da digitação.
+
 Um item digitado sem recibo NUNCA é digitado de novo sozinho. Terminal que sai, terminal trocado no meio do
 envio, retomada que falha, sessão nova, troca de provedor ou de conta, runner reiniciado com item `digitado` no
 arquivo, outra escrita no terminal durante a repetição do Enter, caixa que mudou, vigia do Enter esgotada sem

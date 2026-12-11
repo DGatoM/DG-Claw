@@ -2922,6 +2922,51 @@ test("rodada 4, item 1: colagem longa revalida a tela antes de CADA pedaço: di�
   restaurar();
 });
 
+/** O Claude Code redesenha a caixa inteira a cada pedaço: borda, `❯` + primeira linha, as demais com 2 espaços, borda, rodapé e aviso. */
+const caixaDeVariasLinhas = (texto: string) => {
+  const [primeira, ...resto] = texto.split("\n");
+  const borda = "─".repeat(120);
+  return (
+    "\u001b[2J\u001b[H" + borda + "\r\n❯ " + primeira + "\r\n" + resto.map((l) => `  ${l}\r\n`).join("") + borda + "\r\n" +
+    "  ⏵⏵ bypass permissions on (shift+tab to cycle)   ctrl+g to edit in Vim\r\n" +
+    "  ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\r\n"
+  );
+};
+
+test("mensagem de 50 linhas: a caixa cresce além de 40 linhas, segue identificada na janela do emulador e a digitação em pedaços termina com um Enter", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, CAIXA_VAZIA);
+  const linhas = Array.from({ length: 50 }, (_, i) => (i % 7 === 3 ? "" : i % 5 === 0 ? `*linha ${i + 1} do recado de teste*` : `linha ${i + 1} do recado de teste`));
+  const texto = linhas.join("\n");
+  assert.ok(texto.length > 256, "tem que cair no caminho da colagem em pedaços");
+  const anota = s.escrever;
+  let digitado = "";
+  (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
+    anota(t);
+    if (t === "\r") {
+      setTimeout(() => (s.promptsAceitos += 1), 250);
+      return;
+    }
+    digitado += t;
+    s.guardarEEmitir(caixaDeVariasLinhas(digitado));
+  };
+  assert.equal(await s.digitarEEnviar(texto), true);
+  assert.equal(s.digitacaoSuspensaEm, null, "a digitação não foi suspensa");
+  assert.equal(escritas.filter((e) => e === "\r").length, 1, "um Enter");
+  assert.equal(escritas.filter((e) => e !== "\r").join(""), texto, "o texto inteiro foi escrito");
+  restaurar();
+});
+
+test("o emulador sobe com LINHAS_DO_TERMINAL linhas e COLUNAS_DO_TERMINAL colunas", async () => {
+  const { s, restaurar } = await sessaoComEscritaAnotada();
+  const { LINHAS_DO_TERMINAL, COLUNAS_DO_TERMINAL } = await import("./sessao/constantes.js");
+  assert.equal(LINHAS_DO_TERMINAL, 200);
+  assert.equal(COLUNAS_DO_TERMINAL, 120);
+  assert.equal(s.emulador!.rows, LINHAS_DO_TERMINAL);
+  assert.equal(s.emulador!.cols, COLUNAS_DO_TERMINAL);
+  restaurar();
+});
+
 test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor caixa-com-rascunho e nada escrito; caixa vazia e terminal quieto => levanta a suspensão e segue", async () => {
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { ErroDeMotor } = await import("./provedores/motor.js");

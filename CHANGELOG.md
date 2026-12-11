@@ -13,6 +13,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o caminho exato que falhou e aponta a seção "Reparo do noVNC" de `docs/TELA-DO-AGENTE.md`, que traz o passo a passo para quem administra o servidor (a Tela não mostra comandos). O instalador olha o estado real do pacote: respeita um noVNC retido (hold) e não mexe numa instalação interrompida, só avisa e aponta a mesma seção. Se havia uma pasta `/usr/share/novnc` sem o pacote registrado, ele também só avisa e não instala por cima, para não sobrescrever o que é seu.
 
+### Corrigido
+
+**Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes é mais alto (200 linhas) e a caixa cabe inteira. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.

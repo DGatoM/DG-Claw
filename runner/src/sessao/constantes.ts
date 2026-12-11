@@ -1,4 +1,11 @@
 
+/** Tamanho do terminal (PTY e emulador). A leitura de tela só enxerga a janela visível, e a caixa de composição do
+ *  Claude Code cresce com o texto digitado: numa janela de 40 linhas, uma mensagem de dezenas de linhas empurrava a
+ *  borda de cima e o `❯` para fora da tela, a caixa deixava de ser identificada no meio da digitação e a digitação
+ *  automática ficava suspensa. 200 linhas cobrem mensagens de ~190 linhas curtas ou ~20 mil caracteres de texto
+ *  corrido; acima disso o comportamento é o de antes: a digitação para e fica suspensa, sem digitar por cima de nada. */
+export const COLUNAS_DO_TERMINAL = 120;
+export const LINHAS_DO_TERMINAL = 200;
 /** Quanto da tela guardamos para quem chegar depois (o painel pede o buffer ao abrir). */
 export const BUFFER_MAX = 200 * 1024;
 /** O Stop dispara no fim de TODO turno, inclusive intermediário. Só vira

@@ -2,7 +2,7 @@ import xtermHeadless from "@xterm/headless";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { MascaraDeFluxo } from "../mascara.js";
-import { BUFFER_MAX, EMULADOR_PENDENTE_PAUSA, EMULADOR_PENDENTE_RETOMA, QUIETO_DE_BOOT_MS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
+import { BUFFER_MAX, COLUNAS_DO_TERMINAL, EMULADOR_PENDENTE_PAUSA, EMULADOR_PENDENTE_RETOMA, LINHAS_DO_TERMINAL, QUIETO_DE_BOOT_MS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { cancelarQuietoDeBoot } from "./eventos.js";
 import { ehDialogoDeBypass, ehDialogoDeConfiancaDoClaude, pastaDoDialogoDeConfianca, semAnsi } from "./telas.js";
 
@@ -167,7 +167,7 @@ function perdeuOEmulador(s: Sessao, antigo: NonNullable<Sessao["emulador"]>, err
   } catch {
     // o emulador antigo já está inutilizável; o que importa é o novo
   }
-  s.emulador = new Terminal({ cols: 120, rows: 40, scrollback: 200, allowProposedApi: true });
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: LINHAS_DO_TERMINAL, scrollback: 200, allowProposedApi: true });
   s.emuladorPendente = 0;
   if (s.ptyPausadoPeloEmulador) retomarPty(s);
   s.emuladorNaoConfiavel = { desde: Date.now(), bytesNovos: 0 };
