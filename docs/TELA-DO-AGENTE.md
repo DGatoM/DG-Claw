@@ -15,6 +15,10 @@ Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo W
 `novnc` do próprio servidor, que o instalador coloca no lugar. Eles não vêm do container do agente: o
 painel nunca executa, na origem que recebe o cookie do dono, código que veio de dentro de um agente. Sem
 o pacote a Tela não abre e o Web responde com o motivo; a correção é `sudo apt-get install -y novnc`.
+O instalador não confere nem reinstala um noVNC que já está instalado, e não instala por cima de uma
+pasta `/usr/share/novnc` feita à mão (só avisa). Quem confere é o Web, a cada abertura da Tela: ele
+compara o `vnc.html` e os módulos que a página usa com o registro do pacote e, se algum estiver diferente,
+explica o motivo e o comando de reparo (`sudo apt-get install --reinstall novnc`, que repõe o pacote inteiro).
 
 ## Para que serve
 

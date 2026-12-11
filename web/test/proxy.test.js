@@ -243,9 +243,15 @@ async function cenarioNovnc(extra) {
   const pasta = raizRel ? path.join(pastaBase, raizRel) : pastaBase;
   if (!semArquivos) {
   fs.mkdirSync(path.join(pasta, 'app', 'locale'), { recursive: true });
-  fs.mkdirSync(path.join(pasta, 'core'));
+  fs.mkdirSync(path.join(pasta, 'core'), { recursive: true });
   fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><head><!-- <script>comentado</script> --><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
   fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
+  // Os modulos que o servirNovnc confere junto com o vnc.html (o ui.js ja foi criado acima).
+  for (const mod of ['app/webutil.js', 'app/localization.js', 'core/rfb.js', 'core/util/browser.js', 'core/util/events.js',
+    'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js']) {
+    fs.mkdirSync(path.dirname(path.join(pasta, mod)), { recursive: true });
+    fs.writeFileSync(path.join(pasta, mod), '// ' + mod);
+  }
   fs.writeFileSync(path.join(pasta, 'app', 'locale', 'pt_BR.json'), '{"a":"b"}');
   fs.writeFileSync(path.join(pasta, 'core', 'so-no-host.js'), '// so no host');
   fs.writeFileSync(path.join(pasta, 'outra.html'), '<html>OUTRA-DO-HOST</html>');
@@ -456,6 +462,39 @@ test('noVNC: arquivo do pacote acima do limite de tamanho dá 404 sem ser servid
   } finally { await s.fechar(); }
 });
 
+test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gravável por grupo dá 503 citando o módulo', async () => {
+  const s = await cenarioNovnc();
+  try {
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    fs.writeFileSync(path.join(s.pasta, 'app', 'ui.js'), '// ui alterado');
+    let r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /app\/ui\.js/);
+    assert.match(r.texto, /foi alterado/);
+    assert.match(r.texto, /sudo apt-get install --reinstall novnc/);
+    assert.match(r.texto, /guarde uma copia antes/);
+    assert.ok(!r.texto.includes('DO-HOST'));
+    s.fazerManifesto();
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    fs.rmSync(path.join(s.pasta, 'core', 'rfb.js'));
+    r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /core\/rfb\.js/);
+    fs.writeFileSync(path.join(s.pasta, 'core', 'rfb.js'), '// core/rfb.js');
+    s.fazerManifesto();
+    fs.chmodSync(path.join(s.pasta, 'core', 'util', 'events.js'), 0o664);
+    r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /core\/util\/events\.js/);
+    fs.chmodSync(path.join(s.pasta, 'core', 'util', 'events.js'), 0o644);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    // Pedido direto de um arquivo que nao e o vnc.html segue com o 404 generico.
+    fs.writeFileSync(path.join(s.pasta, 'app', 'webutil.js'), '// alterado');
+    const d = await s.t.c.get('/p/ana/tela/novnc/app/webutil.js');
+    assert.equal(d.status, 404);
+  } finally { await s.fechar(); }
+});
+
 test('noVNC: vnc.html sem <head> fora de comentário dá 503', async () => {
   const s = await cenarioNovnc();
   try {
@@ -543,6 +582,9 @@ test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 
     assert.equal(v.status, 503);
     assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
     fs.chmodSync(path.join(s.pasta, 'vnc.html'), 0o644);
+    // O ui.js sem leitura para outros tambem derruba o vnc.html (modulo obrigatorio).
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 503);
+    fs.chmodSync(path.join(s.pasta, 'app', 'ui.js'), 0o644);
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
   } finally { await s.fechar(); }
 });

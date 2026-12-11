@@ -11,7 +11,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar
 
-Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o pacote já estiver instalado, a atualização não mexe nele: caso falte algum arquivo ou ele tenha sido alterado, ela só avisa, e o reparo (`sudo apt-get install --reinstall novnc`) fica com você, porque repõe o pacote inteiro e pode sobrescrever personalização de outro serviço.
+Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o motivo e o comando quando você a abre, e reinstalar (`sudo apt-get install --reinstall novnc`) repõe o pacote inteiro: guarde uma cópia antes se você personalizou algum arquivo do noVNC para outro serviço. Se havia uma pasta `/usr/share/novnc` feita à mão, o instalador avisa e não instala por cima, para não sobrescrever o que é seu.
 
 ## [1.2.0] - 2026-12-10
 

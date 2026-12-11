@@ -855,41 +855,16 @@ instalar_ffmpeg() {
 # instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
 # codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
 # instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
+# O instalador nao confere nem reinstala um noVNC que ja existe: o Web confere os arquivos do pacote a cada
+# abertura da Tela e explica o problema ali. Uma pasta feita a mao nunca e sobrescrita pelo apt daqui.
 instalar_novnc() {
     if pacote_instalado novnc; then
-        # vnc.html, app/ui.js e os modulos que o ui.js importa (iguais no noVNC 1.0 do Ubuntu 22.04 e no 1.3 do 24.04).
-        local arq faltando="" achados=""
-        for arq in vnc.html app/ui.js app/webutil.js app/localization.js core/rfb.js core/util/browser.js \
-            core/util/events.js core/util/logging.js core/input/keyboard.js core/input/keysym.js core/input/keysymdef.js; do
-            [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
-        done
-        # Manifesto do pacote: pega arquivo faltando ou alterado que o laço acima nao lista.
-        # Com o pacote instalado nunca chama apt: o noVNC e do sistema e pode estar personalizado para outro servico.
-        local linha apontados="" alterados="" saida_v="" rc_v=0
-        saida_v="$(dpkg -V novnc 2>/dev/null)" || rc_v=$?
-        while IFS= read -r linha; do
-            case "$linha" in
-                missing*/usr/share/novnc/*) apontados="${apontados:+$apontados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
-                */usr/share/novnc/*) alterados="${alterados:+$alterados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
-            esac
-        done <<<"$saida_v"
-        if [ -n "$apontados" ]; then faltando="${faltando:+$faltando, }(dpkg -V) $apontados"; fi
-        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ] && [ -z "$alterados" ]; then
-            achados="nao deu para conferir o pacote noVNC (dpkg -V terminou com codigo $rc_v)"
-        fi
-        if [ -n "$alterados" ]; then
-            achados="${achados:+$achados; }arquivos do noVNC foram alterados neste servidor: $alterados"
-        fi
-        if [ -n "$faltando" ]; then
-            achados="${achados:+$achados; }faltando ou vazio: $faltando"
-        fi
-        if [ -z "$achados" ]; then
-            ok "noVNC ja instalado (Tela do agente)"
-            avisar_permissao_novnc
-            return 0
-        fi
-        aviso "noVNC ja instalado, mas: $achados. A Tela do agente nao abre ate o reparo. O reparo fica com quem administra o servidor, porque reinstalar repoe o pacote inteiro e pode sobrescrever personalizacao de outro servico: sudo apt-get install --reinstall novnc"
-        avisar_permissao_novnc
+        ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+        return 0
+    fi
+    # Pasta vazia (por exemplo, sobra de apt remove) conta como ausente; link simbolico ou pasta com conteudo, nao.
+    if [ -L "$R/usr/share/novnc" ] || { [ -e "$R/usr/share/novnc" ] && [ -n "$(ls -A "$R/usr/share/novnc" 2>/dev/null)" ]; }; then
+        aviso "existe um /usr/share/novnc que nao veio do pacote novnc, e o instalador nao instala por cima para nao sobrescrever. A Tela do agente usa o pacote. Se puder substituir essa pasta, guarde uma copia dela e rode: sudo apt-get install novnc"
         return 0
     fi
     local cmd="apt-get install -y novnc"
@@ -905,20 +880,8 @@ instalar_novnc() {
         aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
     else
         ok "noVNC instalado"
-        avisar_permissao_novnc
     fi
     return 0
-}
-
-# O Web recusa servir a Tela se algum arquivo do noVNC tem outro dono que nao root ou aceita escrita de
-# grupo/outros. So avisa: nao reinstala e nao falha. DGCLAW_NOVNC_DONO so vale nos testes (com DGCLAW_RAIZ).
-avisar_permissao_novnc() {
-    local dono=root total
-    [ -z "${DGCLAW_RAIZ:-}" ] || dono="${DGCLAW_NOVNC_DONO:-root}"
-    # Conta sem mostrar nomes: quem cria arquivo numa pasta gravavel escolhe o nome, e o aviso chega ao Admin.
-    total="$({ find "$R/usr/share/novnc" ! -type l \( ! -user "$dono" -o -perm -g+w -o -perm -o+w \) -printf '.' 2>/dev/null || true; } | wc -c)"
-    [ "$total" -gt 0 ] || return 0
-    aviso "o Web recusa arquivo do noVNC que nao seja de root ou que aceite escrita de grupo ou outros, e a Tela do agente nao abre ate corrigir. Ha $total entradas assim em /usr/share/novnc. Para ver quais: sudo find /usr/share/novnc ! -type l \\( ! -user root -o -perm -g+w -o -perm -o+w \\) -ls"
 }
 
 # --- 3. dominio -----------------------------------------------------------------
