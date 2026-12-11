@@ -546,7 +546,12 @@
           loc = novo.contentWindow.location;
           destino = destinoDoQuadro(loc.pathname, loc.search, slugDoCaminho(window.location.pathname));
         } catch { destino = 'repor'; }
-        if (destino === 'janela') window.location.href = loc.pathname + loc.search + loc.hash;
+        if (destino === 'janela') {
+          try {
+            const u = new URL(loc.href);
+            if (u.origin === window.location.origin && (u.protocol === 'https:' || u.protocol === 'http:')) window.location.href = u.href;
+          } catch { /* endereço inválido: não navega a janela; o quadro é reposto abaixo */ }
+        }
         if (destino !== 'manter') novo.src = url;
       });
     }

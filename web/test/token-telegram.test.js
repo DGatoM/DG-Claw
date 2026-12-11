@@ -143,6 +143,27 @@ test('token sozinho com tela:true: 400 TELA_TOKEN, sem gravar e sem chamar o run
   } finally { await s.fechar(); }
 });
 
+test('token com anexo e tela:true: 400 TELA_TOKEN e nada vai ao runner', async () => {
+  const s = await subir();
+  try {
+    const limite = '----teste1234';
+    const corpo = Buffer.concat([
+      Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="enviar"\r\n\r\n0\r\n`),
+      Buffer.from(`--${limite}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`),
+      Buffer.from([1, 2, 3]),
+      Buffer.from(`\r\n--${limite}--\r\n`),
+    ]);
+    const up = await s.cli.post('/api/v1/agents/ana/upload', { corpo, headers: { 'Content-Type': `multipart/form-data; boundary=${limite}` } });
+    assert.equal(up.status, 201, up.texto);
+    const r = await s.cli.post('/api/v1/agents/ana/send', { json: { text: TOKEN, anexos: [up.json.anexo.id], tela: true } });
+    assert.equal(r.status, 400, r.texto);
+    assert.equal(r.json.codigo, 'TELA_TOKEN');
+    assert.ok(!r.texto.includes(TOKEN));
+    assert.equal(s.g.chamadas.length, 0);
+    assert.equal(s.rAna.rec.inputs.length, 0);
+  } finally { await s.fechar(); }
+});
+
 test('Admin recusa: 400, sem gravar e sem chamar o runner', async () => {
   const s = await subir();
   try {

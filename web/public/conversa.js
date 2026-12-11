@@ -4207,6 +4207,13 @@ async function enviarTexto(texto, anexosMsg, opts) {
     estadoOcioso();
     return;
   }
+  if (NA_TELA && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
+    // token do BotFather não passa pela Tela: o servidor também recusa (TELA_TOKEN)
+    if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.');
+    mostraErro('Cole o token do Telegram na conversa principal do agente, fora da Tela.');
+    estadoOcioso();
+    return;
+  }
   mostraErro('');
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;

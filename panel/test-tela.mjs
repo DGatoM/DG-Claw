@@ -694,6 +694,20 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(!eh('tela-agente-ativo') && env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: sem iframe o brilho e o texto de ocupado somem`);
     env.doc.getElementById('tela-conversa-btn').disparar('click');
     ok(!!conv() && conv() !== ifc && conv().conectado, `${rotulo}: reabrir cria um iframe novo`);
+    {
+      // load do quadro com caminho iniciado por "//": a janela principal não pode ir para outro host
+      const q = conv();
+      const quadro = (pathname, href) => { q.contentWindow = { location: { pathname, search: '', hash: '', href } }; q.disparar('load'); };
+      env.janela.location.href = undefined;
+      quadro('//evil.example/login', 'http://painel.teste//evil.example/login');
+      ok(env.janela.location.href === 'http://painel.teste//evil.example/login', `${rotulo}: caminho com duas barras navega na mesma origem, nunca para outro host`);
+      env.janela.location.href = undefined;
+      quadro('/conectar', 'http://outro.teste/conectar');
+      ok(env.janela.location.href === undefined, `${rotulo}: quadro em outra origem não navega a janela principal`);
+      env.janela.location.href = undefined;
+      quadro('/conectar', 'http://painel.teste/conectar');
+      ok(env.janela.location.href === 'http://painel.teste/conectar', `${rotulo}: outra página da mesma origem abre na janela principal`);
+    }
     if (!larga) {
       env.doc.getElementById('tela-conversa-fechar').disparar('click');
       ok(!conv(), 'estreita: "Voltar para a Tela" fecha a gaveta e remove o iframe');

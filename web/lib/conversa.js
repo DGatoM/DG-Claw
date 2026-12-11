@@ -906,9 +906,9 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (ids.length > MAX_ANEXOS) return erro(413, `Vieram ${ids.length} anexos e o limite é ${MAX_ANEXOS} por mensagem. Mande o resto em outra.`);
     if (new Set(ids).size !== ids.length) return erro(400, 'Há ids repetidos em "anexos". Cada arquivo entra uma vez só.');
     if (!texto && !ids.length) return erro(400, 'Mande o texto em "text" (ou os ids dos arquivos em "anexos"). Recebi vazio.');
+    if (req.tela === true && tokenTelegram.ehToken(texto)) return erro(400, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.', { codigo: 'TELA_TOKEN' });
     // Token do BotFather colado sozinho: vai para o .env do agente e nunca para o runner.
     if (!ids.length && tokenTelegram.ehToken(texto)) {
-      if (req.tela === true) return erro(400, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.', { codigo: 'TELA_TOKEN' });
       if (ehColab) return erro(403, 'Guardar o token de um bot do Telegram muda a configuração do agente, e isso é só do dono do DG Claw. Peça a ele. Nada foi enviado.', { codigo: 'SO_DO_DONO' });
       const g = await tokenTelegram.guardar(agente, texto);
       if (g.erro) {

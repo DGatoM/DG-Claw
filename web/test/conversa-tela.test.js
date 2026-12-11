@@ -61,6 +61,7 @@ test('a página carrega o script e o CSS novos, e o conversa.js manda tela:true 
   assert.match(html, /href="\/conversa-tela\.css"/);
   assert.match(pub('conversa.js'), /if \(NA_TELA\) corpo\.tela = true/);
   assert.match(pub('conversa.js'), /async function pqEnvia\(perg, cancelar\) \{\n  if \(pq\.ocupado \|\| pq\.feito\) return;\n  if \(NA_TELA\) \{ mostraSempre\(fAviso, 'Responda a essa pergunta na conversa principal/, 'na Tela a pergunta não é enviada');
+  assert.match(pub('conversa.js'), /if \(NA_TELA && \/\^\[0-9\]\{6,12\}:\[A-Za-z0-9_-\]\{30,\}\$\/\.test\(texto\)\) \{\n[\s\S]*?estadoOcioso\(\);\n    return;\n  \}\n  mostraErro\(''\);\n  const pend = novoPendente\(texto\);/, 'na Tela o token não vira balão nem vai ao /send');
   const css = pub('conversa-tela.css');
   for (const alvo of ['#cabecalho', '#menuPonto', '#trocaBaixo']) assert.ok(css.includes('html.conversa-na-tela ' + alvo), alvo);
 });
