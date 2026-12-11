@@ -4,6 +4,8 @@
 // conferido com realpath a cada pedido (link simbólico para fora é recusado).
 
 const crypto = require('node:crypto');
+const { envioDeArquivoPermitido } = require('./thread');
+const { instanciaDe } = require('./instancia');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -163,6 +165,13 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     enviaPagina(req, res, status, paginaVisual(corpo, tema));
   }
 
+  function podeServir(entrada, slugPermitido) {
+    if (!entrada || (slugPermitido && entrada.slug !== slugPermitido)) return false;
+    if (!entrada.doAgente) return true;
+    const agente = registro.obter(entrada.slug);
+    return !!agente && entrada.instancia === instanciaDe(agente) && envioDeArquivoPermitido(agente, log);
+  }
+
   function raizesDe(slug) {
     const raizes = [];
     const ag = slug ? registro.obter(slug) : null;
@@ -224,7 +233,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       // Dentro das pastas permitidas (conferido só pelo texto do caminho): registra mesmo que o
       // arquivo ainda não exista; o realpath é conferido de novo a cada entrega.
       const lexico = raizesDe(slug).some((r) => dentro(path.resolve(r), abs));
-      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug });
+      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug, doAgente: o.doAgente, instancia: o.doAgente ? instanciaDe(registro.obter(slug)) : null });
       return {
         id, kind: k, nome, bytes, disponivel,
         url: lexico ? `/api/v1/media/${id}${versao}` : null,
@@ -240,7 +249,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       const tema = temaPedido === 'escuro' ? 'escuro' : 'claro';
       const e = reg.get(id);
       // slugPermitido (colaborador): mídia de outro agente responde igual a mídia que não existe, para não revelar o id
-      if (!e || (slugPermitido && e.slug !== slugPermitido)) {
+      if (!podeServir(e, slugPermitido)) {
         erroVisual(req, res, 404, 'Não conheço esta mídia. Ela pode ter sido registrada antes de o servidor reiniciar: recarregue a conversa para ela voltar.', tema);
         return;
       }
@@ -282,7 +291,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     /** Serve o arquivo. `modo` é 'arquivo' ou 'thumb'. */
     async servir(req, res, id, modo, baixar, slugPermitido) {
       const e = reg.get(id);
-      if (!e || (slugPermitido && e.slug !== slugPermitido)) {
+      if (!podeServir(e, slugPermitido)) {
         erroJson(res, 404, 'Não conheço esta mídia. Ela pode ter sido registrada antes de o servidor reiniciar: recarregue a conversa para ela voltar.');
         return;
       }

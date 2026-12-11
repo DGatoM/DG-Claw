@@ -1745,7 +1745,8 @@ function htmlCorpo(m, resumo = false) {
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
   if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
-  return htmlSelo(m) + cita + (resumo ? '' : htmlCitaResposta(m)) + midia + corpo + reac + meta;
+  const citacaoPendente = m.local?.respondeA ? '<div class="cita resp-cita"><b>Respondendo a</b>' + esc(m.local.respondeA.trecho) + '</div>' : '';
+  return htmlSelo(m) + citacaoPendente + cita + (resumo ? '' : htmlCitaResposta(m)) + midia + corpo + reac + meta;
 }
 
 /* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
@@ -1791,7 +1792,7 @@ function fechaResposta() {
 /* Entrega a referência a quem vai enviar e fecha a barra: a resposta vale para UM envio só. */
 function tomaResposta() {
   if (!respondendoA) return null;
-  const ref = { id: respondendoA.id, ep: respondendoA.ep };
+  const ref = { id: respondendoA.id, ep: respondendoA.ep, trecho: respondendoA.trecho };
   fechaResposta();
   return ref;
 }
@@ -4275,7 +4276,7 @@ async function mandaTexto(pend, semEsperar) {
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
-  if (pend.respondeA) corpo.responde_a = pend.respondeA;
+  if (pend.respondeA) corpo.responde_a = { id: pend.respondeA.id, ep: pend.respondeA.ep };
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
@@ -4301,7 +4302,7 @@ async function mandaTexto(pend, semEsperar) {
       // O agente espera a resposta de uma pergunta de escolha e a mensagem NÃO foi enviada: o texto volta ao campo
       // (antes de qualquer coisa que a pessoa já tenha digitado) e o erro diz o que fazer.
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
-      if (quando && !pend.anexos) {
+      if (quando && !pend.anexos && !pend.respondeA) {
         descartar(pend);
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
@@ -4314,7 +4315,7 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos && !pend.respondeA) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
@@ -5642,7 +5643,9 @@ async function abreDoResultado(id) {
   } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
 }
 resLista.addEventListener('click', ev => {
-  if (ev.target.closest('a,button,audio,video,iframe,summary')) return;   // link, botão e player funcionam como sempre
+  const midia = ev.target.closest('[data-mid]');
+  if (midia) { destravarAudio(); abreLightbox(midia.dataset.mid); return; }
+  if (ev.target.closest('a,audio,video,iframe,summary')) return;
   const r = ev.target.closest('[data-res]');
   if (r) abreDoResultado(r.dataset.res);
 });

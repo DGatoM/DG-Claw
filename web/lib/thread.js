@@ -164,6 +164,27 @@ function paraContainer(caminhoHost, agente) {
 }
 
 /**
+ * A política do dono para o envio de arquivo: `sem_enviar_arquivo` no restricoes.json do agente (pasta runner,
+ * ao lado da casa; ver docs/RESTRICOES-DO-AGENTE.md). Sem o arquivo, vale o de sempre. Arquivo que existe e não
+ * dá para ler ou entender NÃO libera: o anexo fica retido e o log diz o que fazer, porque soltar a trava em
+ * silêncio entregaria um arquivo que o dono proibiu.
+ */
+function envioDeArquivoPermitido(agente, log) {
+  if (!agente || !agente.home_host) return true;
+  const arq = path.join(path.dirname(String(agente.home_host).replace(/\/+$/, '')), 'runner', 'restricoes.json');
+  let cru;
+  try { cru = fs.readFileSync(arq, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return true;
+    if (log) log('erro', `Não consegui ler ${arq} (${e.code || e.message}); o anexo de ${agente.slug} foi retido por segurança. Confira a permissão do arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
+    return false;
+  }
+  try { return JSON.parse(cru).sem_enviar_arquivo !== true; } catch (e) {
+    if (log) log('erro', `${arq} não é um JSON válido (${e.message}); o anexo de ${agente.slug} foi retido por segurança. Corrija o arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
+    return false;
+  }
+}
+
+/**
  * A montagem das mensagens que a tela recebe (id, hora, mídia). Serve ao leitor do transcript
  * do Claude e ao do rollout do Codex: as duas fontes entregam a MESMA forma de mensagem.
  */
@@ -193,7 +214,7 @@ function criarMontagem({ tz, midia, log }) {
       return;
     }
     caminhos.forEach((c, i) => {
-      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome });
+      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome, doAgente: origin !== 'dono' });
       const kind = media ? media.kind : 'document';
       const t = i === 0 && text ? text : (ROTULO_EMOJI[kind] || '📄 arquivo');
       estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null }));
@@ -233,27 +254,6 @@ function criarMontagem({ tz, midia, log }) {
     empurra(estado, agente, { ep, origin: 'dono', text: corpo, caminhos, via: 'whatsapp', quem: ce.attrs.de || 'pessoa' });
   }
 
-  /**
-   * A política do dono para o envio de arquivo: `sem_enviar_arquivo` no restricoes.json do agente (pasta runner,
-   * ao lado da casa; ver docs/RESTRICOES-DO-AGENTE.md). Sem o arquivo, vale o de sempre. Arquivo que existe e não
-   * dá para ler ou entender NÃO libera: o anexo fica retido e o log diz o que fazer, porque soltar a trava em
-   * silêncio entregaria um arquivo que o dono proibiu.
-   */
-  function envioDeArquivoPermitido(agente) {
-    if (!agente || !agente.home_host) return true;
-    const arq = path.join(path.dirname(String(agente.home_host).replace(/\/+$/, '')), 'runner', 'restricoes.json');
-    let cru;
-    try { cru = fs.readFileSync(arq, 'utf8'); } catch (e) {
-      if (e.code === 'ENOENT') return true;
-      if (log) log('erro', `Não consegui ler ${arq} (${e.code || e.message}); o anexo de ${agente.slug} foi retido por segurança. Confira a permissão do arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
-      return false;
-    }
-    try { return JSON.parse(cru).sem_enviar_arquivo !== true; } catch (e) {
-      if (log) log('erro', `${arq} não é um JSON válido (${e.message}); o anexo de ${agente.slug} foi retido por segurança. Corrija o arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
-      return false;
-    }
-  }
-
   /** Saída pelo WhatsApp: whatsapp_reply {texto} ou whatsapp_send_file {caminho, legenda}. */
   function empurraAgenteWhatsapp(estado, agente, { ep, origin, arquivo, inp }) {
     if (!arquivo) {
@@ -264,7 +264,7 @@ function criarMontagem({ tz, midia, log }) {
     }
     const visto = String(inp.caminho || '').trim();
     if (!visto) return false;
-    if (!envioDeArquivoPermitido(agente)) return false;
+    if (!envioDeArquivoPermitido(agente, log)) return false;
     const host = paraHost(visto, agente);
     empurra(estado, agente, { ep, origin, text: String(inp.legenda || '').trim(), caminhos: [{ host, visto, nome: path.basename(host) }], via: 'whatsapp', quem: 'agente' });
     return true;
@@ -280,7 +280,7 @@ function criarMontagem({ tz, midia, log }) {
     }
     const visto = String(inp.path || '').trim();
     if (!visto) return false;
-    if (!envioDeArquivoPermitido(agente)) return false;
+    if (!envioDeArquivoPermitido(agente, log)) return false;
     const host = paraHost(visto, agente);
     empurra(estado, agente, { ep, origin, text: String(inp.caption || '').trim(), caminhos: [{ host, visto, nome: path.basename(host) }], via: 'plataforma', quem: 'agente' });
     return true;
@@ -767,4 +767,4 @@ function provaAutoriaSemCache(caminho, tamanho, toolUseId, chatEsperado) {
   return ultima.env.colaborador_id;
 }
 
-module.exports = { provaAutoria, parseCanalExterno, desescapa, criarLeitor, criarMontagem, lerIncremental, fmtHoraDia, parseDgchat, parseCanalTelegram, paraHost, paraContainer, textoDosBlocos, ROTULO_EMOJI };
+module.exports = { envioDeArquivoPermitido, provaAutoria, parseCanalExterno, desescapa, criarLeitor, criarMontagem, lerIncremental, fmtHoraDia, parseDgchat, parseCanalTelegram, paraHost, paraContainer, textoDosBlocos, ROTULO_EMOJI };

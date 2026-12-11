@@ -257,6 +257,11 @@ test('a quarentena impede responder citando a sessão isolada e permite o envio 
     const enviar = json => x.s.c.post('/api/v1/agents/ana/send', { json });
     const bloqueio = await enviar({ text: 'Entendi', responde_a: { id: aviso.id, ep: aviso.ep } });
     assert.equal(bloqueio.status, 409); assert.match(bloqueio.json.erro, /modo seguro/);
+    fs.writeFileSync(path.join(pasta, 'registro.json'), '{}');
+    assert.equal((await enviar({ text: 'Entendi', responde_a: { id: aviso.id, ep: aviso.ep } })).status, 409);
+    fs.unlinkSync(path.join(pasta, 'registro.json'));
+    fs.writeFileSync(path.join(x.dir, '.dgclaw', 'modo-seguro.json'), 'null');
+    assert.equal((await enviar({ text: 'Entendi', responde_a: { id: aviso.id, ep: aviso.ep } })).status, 409);
     assert.equal((await enviar({ text: 'Entendi' })).status, 200);
   } finally { await x.fechar(); }
 });
@@ -414,7 +419,7 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   assert.match(js, /function tomaResposta\(\) \{[\s\S]*?fechaResposta\(\);[\s\S]*?return ref;/);
   const campo = /function enviarDoCampo\(\) \{[\s\S]*?\n\}/.exec(js)[0];
   assert.ok(campo.indexOf('lcInterceptaLogin(t)') < campo.indexOf('tomaResposta()'));
-  assert.match(js, /if \(pend\.respondeA\) corpo\.responde_a = pend\.respondeA/);
+  assert.match(js, /if \(pend\.respondeA\) corpo\.responde_a = \{ id: pend\.respondeA\.id, ep: pend\.respondeA\.ep \}/);
   // o trecho citado e o autor entram sempre escapados
   assert.match(js, /<b>\$\{esc\(quem\)\}<\/b>\$\{esc\(r\.trecho\)\}<\/button>/);
   assert.ok(/\$\('respTrecho'\)\.textContent = trecho/.test(js), 'a barra usa textContent, não HTML');
@@ -423,4 +428,32 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   assert.ok(!/\.row\.alerta-(entrega|pedido)/.test(css), 'o estilo antigo foi substituído');
   // o alvo do botão de responder tem 32 px
   assert.match(css, /\.resp-btn\{float:right;width:32px;height:32px/);
+});
+
+test('a recuperação local exige o rollout da instância e preserva o reconhecimento dos avisos antigos', () => {
+  const { recuperar } = require('../bin/recuperar-alertas-legados');
+  const { criarLeitorRollout } = require('../lib/rollout');
+  const dir = pastaTemp('avisos-legados');
+  const agente = { slug: 'teste', home_host: dir, chat_id: 'chat', instancia: 'teste' };
+  try {
+    const pasta = path.join(dir, '.codex/sessions/2026/11/12');
+    fs.mkdirSync(pasta, { recursive: true });
+    const sid = '00000000-0000-4000-8000-000000000001';
+    const arquivo = path.join(pasta, 'rollout-data-' + sid + '.jsonl');
+    fs.writeFileSync(arquivo, JSON.stringify({ timestamp: '2026-11-12T13:00:00Z', type: 'response_item',
+      payload: { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '[ENTREGA] Material pronto' }] } }) + '\n');
+    const leitor = criarLeitorRollout({ tz: TZ, midia: {}, log() {} });
+    const pergunta = JSON.stringify({ timestamp: '2026-11-12T12:59:55Z', type: 'response_item',
+      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<dgchat from="Dono" chat="chat" msg="p">Como ficou?</dgchat>' }] } });
+    fs.writeFileSync(arquivo, pergunta + '\n' + fs.readFileSync(arquivo, 'utf8'));
+    const m = leitor.ler(arquivo, agente).eventos.find(msg => msg.marca === 'resultado');
+    const loja = path.join(dir, 'alertas/teste.json');
+    fs.mkdirSync(path.dirname(loja));
+    fs.writeFileSync(loja, JSON.stringify({ versao: 1, itens: [{ id: 'legado', conversa: 'chat', tipo: 'entrega', mensagem: m, vistoEm: 'ontem' }] }));
+    assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 1);
+    const atual = criarAlertas(loja, 'chat', 'i:teste');
+    assert.equal(atual.mensagem('legado').id, m.id);
+    assert.deepEqual(atual.listar(), []);
+    assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

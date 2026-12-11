@@ -180,8 +180,11 @@ def citacao_permitida(ws, evento):
         try:
             marca = registro(dg, "modo-seguro.json")
         except FileNotFoundError:
-            marca = {}
-        if marca and marca.get("ativo", True):
+            marca = None
+        else:
+            if not isinstance(marca, dict) or not marca or not isinstance(marca.get("ativo", True), bool):
+                return False
+        if marca is not None and marca.get("ativo", True):
             if not marca.get("sessaoAnterior"):
                 return False
             regras._sessao(marca["sessaoAnterior"], marca.get("cortarDepoisDe"))
@@ -195,7 +198,16 @@ def citacao_permitida(ws, evento):
                     if i >= 1024:
                         raise ValueError("muitos registros")
                     if entrada.name.endswith(".json"):
-                        _registro(regras, registro(quarentena, entrada.name))
+                        item = registro(quarentena, entrada.name)
+                        if not isinstance(item, dict):
+                            return False
+                        corte = isinstance(item.get("sessaoAnterior"), str) and item["sessaoAnterior"] and "cortarDepoisDe" in item
+                        mensagens = item.get("mensagens", [])
+                        if not isinstance(mensagens, list) or any(not isinstance(m, dict) or not isinstance(m.get("texto"), str) for m in mensagens):
+                            return False
+                        if not corte and not any(m["texto"].strip() for m in mensagens):
+                            return False
+                        _registro(regras, item)
     if regras.cortes and not evento.get("sessao"):
         return False
     return not regras.evento_bloqueado(evento.get("sessao"), evento["ts"], evento["texto"])

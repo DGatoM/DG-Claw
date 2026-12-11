@@ -329,7 +329,16 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       try {
         const { eventos, versao } = fonte.ler(a, agente);
         partes.push(eventos);
-        sessoes.push(eRollout && r.ok && r.estado.sessionId ? String(r.estado.sessionId) : path.basename(a, '.jsonl'));
+        const nome = path.basename(a, '.jsonl');
+        const sessaoAtual = r.ok && r.estado.sessionId;
+        // Durante uma troca de sessão o fallback pode abrir o rollout anterior.
+        // Uma fonte incerta fica sem sessão e a quarentena decide se pode citá-la.
+        let sessaoFonte = nome;
+        if (eRollout) {
+          const uuid = nome.match(/-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
+          sessaoFonte = uuid?.[1] || (sessaoAtual && nome.endsWith('-' + sessaoAtual) ? sessaoAtual : null);
+        }
+        sessoes.push(sessaoFonte);
         marcas.push(`${a}=${versao}`);
         esquece(`ler|${agente.slug}|${a}`);
       } catch (e) {

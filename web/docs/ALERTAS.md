@@ -52,9 +52,9 @@ colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
 
 O ícone de seta no balão abre a barra "Respondendo a:" acima do campo, e o próximo envio
 leva `responde_a: {id, ep}`. O servidor procura a mensagem pelo `ep` (tolerância de 1 ms;
-sempre com o mesmo `id`) e, se não achar, responde 404 e não envia
-nada. Depois monta a primeira linha do texto que vai ao agente, antes do filtro do
-Anonimizar, e o texto da pessoa vem na linha seguinte:
+sempre com o mesmo `id`). Se não achar a mensagem, responde 404. O servidor confere a
+quarentena e aplica o filtro Anonimizar ao conteúdo original antes de cortar o trecho.
+A fala nova passa pelas preferências de anonimização do usuário e vai na linha seguinte.
 
 ```text
 [respondendo a <id> (ep <ep>, DD/MM HH:MM, <autor>): "<trecho de até 200 caracteres>"]
@@ -72,6 +72,10 @@ interpretar a primeira linha. Uma resposta confirmada ganha
 à mensagem original. Funciona igual para Claude e Codex, porque é texto dentro do envelope
 e os dois leitores passam pela mesma montagem. A citação vale só para o envio pela
 conversa do painel (`/send`).
+
+Saídas de comando e avisos do sistema ficam fora das citações. Se o modo seguro
+impedir a citação, a pessoa pode usar **Enviar sem citação** no balão para enviar a
+mensagem nova. Esse envio depende de um novo toque.
 
 ## API
 
@@ -128,3 +132,18 @@ instruções dos agentes também ensinam a marcação.
 Validação: `node --test web/test/`, `node --check` nos arquivos JS e smoke por curl.
 O Web usa Node nativo, sem dependências ou bundler; seus fontes são o artefato de
 produção. A suíte geral é `bash tests/rodar.sh`.
+
+
+## Recuperar avisos da versão antiga do Codex
+
+O Web associa um aviso antigo à instância atual quando encontra a mensagem no histórico
+dela. Para recuperar avisos que só aparecem em uma sessão arquivada do Codex, o dono pode
+pedir ao Admin a recuperação local. É preciso ter o rollout original na casa dessa instância.
+
+O Admin identifica o slug e o arquivo de sessão, faz backup dos dados do Web e agenda uma
+pausa curta do painel. Com o serviço `dgclaw-web.service` parado, executa
+`node /opt/dgclaw/app/web/bin/recuperar-alertas-legados.js <slug> <caminho-do-rollout.jsonl>`.
+Se o Web usa caminhos ou fuso personalizados, o comando usa as mesmas variáveis
+`DGCLAW_AGENTES`, `DGCLAW_WEB_DATA` e `DGCLAW_WEB_TZ` do serviço. Depois o Admin religa
+o Web e confere os avisos com o dono. O utilitário informa quantos avisos recuperou.
+Ele confere o ID e a origem no histórico da instância e conserva o reconhecimento anterior.

@@ -16,7 +16,7 @@ const { criarAuth } = require('./lib/auth');
 const { criarMidia } = require('./lib/media');
 const { criarAvatar } = require('./lib/avatar');
 const { criarCompartilhados } = require('./lib/compartilhados');
-const { criarLeitor, paraContainer, paraHost } = require('./lib/thread');
+const { criarLeitor, paraContainer, paraHost, envioDeArquivoPermitido } = require('./lib/thread');
 const { criarLeitorRollout } = require('./lib/rollout');
 const { criarConversa, RX_CLIENTE_ID } = require('./lib/conversa');
 const { criarComandos } = require('./lib/comandos');
@@ -213,13 +213,33 @@ function criarServidor(opcoes) {
     const m = mensagem?.media;
     if (!m) return mensagem;
     const caminho = paraHost(m.path, agente);
-    const atual = path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === m.id
-      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind });
+    const permitido = mensagem.origin === 'dono' || envioDeArquivoPermitido(agente, log);
+    const atual = permitido && path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === m.id
+      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, doAgente: mensagem.origin !== 'dono' });
     return { ...mensagem, media: atual?.disponivel ? atual : { ...m, disponivel: false, url: null, thumb: null } };
   }
 
-  async function citacaoPermitida(agente, mensagem, sessao) {
+  const consultasCitacao = new Map();
+  let totalConsultas = 0;
+  function citacaoPermitida(agente, mensagem, sessao) {
     if (!agente.home_host) return false;
+    const instancia = identidadeAgente(agente);
+    const pendentes = consultasCitacao.get(instancia) || new Map();
+    const chave = JSON.stringify([sessao, mensagem.id]);
+    if (pendentes.has(chave)) return pendentes.get(chave);
+    if (pendentes.size >= 2 || totalConsultas >= 8) return null;
+    totalConsultas++;
+    consultasCitacao.set(instancia, pendentes);
+    const consulta = consultaQuarentena(agente, mensagem, sessao).finally(() => {
+      totalConsultas--;
+      pendentes.delete(chave);
+      if (!pendentes.size) consultasCitacao.delete(instancia);
+    });
+    pendentes.set(chave, consulta);
+    return consulta;
+  }
+
+  async function consultaQuarentena(agente, mensagem, sessao) {
     const script = path.join(__dirname, '..', 'scripts', '_lib', 'quarentena.py');
     return new Promise((resolve) => {
       const filho = execFile('/usr/bin/python3', ['-I', script, 'consultar-citacao', '--workspace', agente.home_host],
@@ -1392,7 +1412,9 @@ function criarServidor(opcoes) {
       }
       if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
       if (original.sistema || original.origin === 'comando') return H.erroJson(res, 400, 'Essa mensagem é um aviso ou a saída de um comando. Use “Enviar sem citação” para enviar seu texto.', { codigo: 'CITACAO_RECUSADA' });
-      if (!await citacaoPermitida(agente, original, fonte)) return H.erroJson(res, 409, 'O modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      const permitida = await citacaoPermitida(agente, original, fonte);
+      if (permitida === null) return H.erroJson(res, 429, 'O painel está conferindo outras citações. Tente enviar de novo em alguns segundos.');
+      if (!permitida) return H.erroJson(res, 409, 'O modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
       let dadosCitados = { text: original.text, nome: agente.nome };
       try {
         const filtra = anonimizar.filtroSaida(agente.slug);

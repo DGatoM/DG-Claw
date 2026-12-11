@@ -40,3 +40,24 @@ test('mídia: arquivo do dataDir fora das subpastas de mídia não é servido; s
     assert.equal(atalho.disponivel, false);
   } finally { fs.rmSync(dados, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('o download do agente volta a conferir a política depois de registrar o arquivo', async () => {
+  const dir = temp('politica-midia');
+  try {
+    const home = path.join(dir, 'casa');
+    const pasta = path.join(dir, 'runner');
+    fs.mkdirSync(home); fs.mkdirSync(pasta);
+    const agente = { slug: 'teste', home_host: home };
+    const midia = criarMidia({ dataDir: dir, log() {}, registro: { obter: () => agente } });
+    const arquivo = path.join(home, 'roteiro.pdf');
+    fs.writeFileSync(arquivo, 'documento de teste');
+    const m = midia.registrar(agente.slug, arquivo, { doAgente: true });
+    assert.ok(m.disponivel);
+    for (const regra of ['{"sem_enviar_arquivo":true}', 'ilegível']) {
+      fs.writeFileSync(path.join(pasta, 'restricoes.json'), regra);
+      const res = { writeHead(status) { this.status = status; }, end() {} };
+      await midia.servir({ method: 'GET' }, res, m.id, 'arquivo', false, agente.slug);
+      assert.equal(res.status, 404);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

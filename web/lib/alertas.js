@@ -102,6 +102,20 @@ function criarAlertas(arquivo, conversa, instancia = null) {
     }
     if (mudou) salvar(d);
   }
+  function recuperarLegados(mensagens, sessao) {
+    const d = ler();
+    const fontes = new Map(mensagens.filter(m => m.alerta).map(m => [m.id, m]));
+    let recuperados = 0;
+    for (const a of d.itens) {
+      if (a.instancia || a.conversa !== conversa) continue;
+      const m = fontes.get(a.mensagem.id);
+      if (!m || m.ep !== a.mensagem.ep || m.origin !== a.mensagem.origin || m.via !== a.mensagem.via) continue;
+      Object.assign(a, { instancia, fonte: sessao, mensagem: m, tipo: m.alerta });
+      recuperados++;
+    }
+    if (recuperados) salvar(d);
+    return recuperados;
+  }
   function listar() {
     return ler().itens.filter(a => pertence(a) && !a.vistoEm)
       .map(a => ({ id: a.id, mensagem_id: a.mensagem.id, tipo: a.tipo, ep: a.mensagem.ep }));
@@ -155,7 +169,7 @@ function criarAlertas(arquivo, conversa, instancia = null) {
     }
     salvar(d);
   }
-  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas, fonteDe: id => ler().itens.find(a => pertence(a) && a.mensagem.id === id)?.fonte };
+  return { observar, recuperarLegados, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas, fonteDe: id => ler().itens.find(a => pertence(a) && a.mensagem.id === id)?.fonte };
 }
 
 /** Acha a mensagem pelo ep (tolerância de 1 ms). Com mais de uma no mesmo instante, vale a de mesmo id; sem id igual, nenhuma. */
