@@ -11,6 +11,16 @@ do painel. O Admin não tem o item: ele não tem navegador. Ao entrar, se a senh
 definida, a aba abre direto no formulário "Defina a senha da tela" (de 6 a 8 caracteres) e, depois de
 gravar, a tela abre sozinha.
 
+Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo Web a partir do pacote
+`novnc` do próprio servidor, que o instalador coloca no lugar. Eles não vêm do container do agente: o
+painel nunca executa, na origem que recebe o cookie do dono, código que veio de dentro de um agente. Sem
+o pacote a Tela não abre e o Web responde com o caminho exato que falhou, sem dar comando nenhum, e aponta a
+seção [Reparo do noVNC](#reparo-do-novnc) deste documento. Quem confere é o Web, a cada abertura da Tela: ele
+compara o `vnc.html` e os módulos que a página usa com o registro do pacote. O instalador olha o estado
+real do pacote no dpkg: instalado (inclusive retido) fica como está, instalação interrompida e pasta
+`/usr/share/novnc` que já existe sem o pacote viram só um aviso apontando a mesma seção, e só um pacote
+ausente, com o caminho livre, é instalado.
+
 ## Para que serve
 
 - **O dono faz os logins dos sistemas.** Site com usuário, senha, 2FA ou captcha: o dono entra
@@ -132,6 +142,52 @@ agente está desligado. A API `GET <painel>/api/tela` devolve o mesmo em `proble
 | Servidor arm64 | `navegador-alternativo` (aviso, não é erro) | Nada a fazer: a Tela usa o Chromium. |
 
 Em todos os casos o log da unidade diz o resto: `podman exec dgclaw-<slug> journalctl -u dgclaw-tela-<parte> -n 30`.
+
+## Reparo do noVNC
+
+Para quem administra o servidor. O apt e o dpkg rodam como root, seguem link de pasta e executam os scripts
+do pacote guardados em `/var/lib/dpkg/info`, por isso o reparo só acontece depois de três conferências. Cada
+uma imprime uma linha `x` para cada problema e termina com `fim` e o código de saída do `find`. Ela só passa
+quando a saída inteira é a linha `fim 0`. Qualquer outra saída (uma linha `x`, ou outro número depois de
+`fim`) quer dizer problema ou conferência incompleta: **pare**, sem reparar nada. Nenhuma conferência mostra
+nome de arquivo, porque um nome pode ter sido escolhido por outra conta. Elas cobrem só o caminho do noVNC e
+os arquivos do pacote; scripts de outros pacotes e a configuração do apt ficam de fora, como em qualquer
+outro `apt-get` do servidor.
+
+1. Leia a mensagem da Tela. Ela diz o caminho exato que falhou e o motivo.
+2. Confira as pastas do caminho e os arquivos do pacote em `/var/lib/dpkg/info` (link, outro dono, escrita de
+   grupo ou outros):
+
+   ```
+   sudo find / /usr /usr/share /var /var/lib /var/lib/dpkg /var/lib/dpkg/info -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   ```
+
+3. Confira `/usr/share/novnc` e o que está dentro dela, onde o pacote é extraído. O `find` parte de
+   `/usr/share` e só entra no noVNC, então uma pasta ausente também dá `fim 0`, e um link (mesmo quebrado)
+   no lugar dela dá `x`. Os links de arquivo do próprio pacote (`vnc_auto.html` e, no Ubuntu 24.04,
+   `index.html`) não contam:
+
+   ```
+   d=/usr/share/novnc; sudo find /usr/share -mindepth 1 \( ! -path "$d" ! -path "$d/*" -prune \) -o \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   ```
+
+   Se o passo 2 ou o 3 não deu `fim 0` e você não sabe por quê, trate o servidor como possivelmente
+   comprometido: corrigir a permissão não basta, porque o que estava ali pode ter sido trocado, inclusive os
+   scripts do pacote. Se o `/usr/share/novnc` é personalizado ou de outro serviço, guarde-o fora dali você
+   mesmo e recomece do passo 2.
+4. Com as três conferências em `fim 0`, veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+
+   | Resultado | O que fazer |
+   | --- | --- |
+   | `install ok installed` | arquivo faltando ou alterado: `sudo apt-get install --reinstall novnc` |
+   | `hold ok installed` | instalado e retido: decida sobre a retenção antes de reinstalar |
+   | `unpacked`, `half-configured`, `triggers-awaited` ou `triggers-pending` no fim | configuração interrompida: `sudo dpkg --configure novnc` e depois reinstale |
+   | `half-installed` no fim | extração interrompida: `sudo apt-get install --reinstall novnc` |
+   | sem registro, `not-installed` ou `config-files` | ausente: `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`) |
+   | qualquer outro resultado | pare |
+
+5. Abra a Tela de novo.
 
 ## Variáveis do painel
 
