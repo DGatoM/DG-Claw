@@ -19,6 +19,8 @@ mensagem citada, e o seu balão mostra a citação com um toque que leva à orig
 enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` e listar o dia com `GET /api/v1/agents/<id>/resultados`
 (detalhes em `web/docs/ALERTAS.md`). Vale para o Claude e para o Codex.
 
+[Veja o passo a passo com imagens no celular](docs/modo-resultados/README.md).
+
 ### Como atualizar
 
 Nesta versão há uma regra nova de marcação nas instruções dos agentes (`[RESULTADO]` e `[PRECISA DE VOCÊ]` no lugar de
