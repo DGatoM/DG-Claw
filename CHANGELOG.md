@@ -9,8 +9,6 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente.
 
-**Aviso da assinatura mais claro.** O aviso que aparece na primeira atualização com assinatura (e na instalação nova) agora explica por que as versões são assinadas, mostra a impressão digital de cada chave e quantas são, diz para conferir a lista inteira no grupo oficial do DG Claw ou na aula oficial da CPDF (uma chave a mais também é sinal de cópia não oficial), ensina a interromper a atualização quando ela roda em segundo plano e avisa que essa conferência acontece uma vez só: as próximas atualizações são conferidas sozinhas.
-
 ### Como atualizar
 
 Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir.

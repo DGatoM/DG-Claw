@@ -155,24 +155,8 @@ igual "sai com 0 ($(tail -n 2 "$TMP/s.txt" | tr '\n' ' '))" "0" "$RC"
 afirma "modo adocao" grep -q '^STATUS=adocao' "$TMP/vars.txt"
 FP="$(ssh-keygen -lf "$KD.pub" | awk '{print $2}')"
 afirma "mostra a impressao digital da chave que passa a valer" grep -qF "$FP" "$TMP/s.txt"
-afirma "diz onde conferir (grupo ou aula oficial)" grep -qF 'grupo oficial do DG Claw (ou na aula oficial da CPDF)' "$TMP/s.txt"
-afirma "explica o motivo (so versoes oficiais)" grep -qF 'só instala versões oficiais' "$TMP/s.txt"
-afirma "nao promete que esta primeira versao foi conferida" grep -qF 'não prova que esta versão foi conferida' "$TMP/s.txt"
-afirma "avisa que a conferencia e uma vez so" grep -qF 'Isto não vai se repetir' "$TMP/s.txt"
-afirma "oferece conferir antes de rodar" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
+afirma "manda conferir fora do repositorio" grep -q 'fora do repositorio' "$TMP/s.txt"
 afirma "destino nao e imposto (segue o fluxo de hoje)" test -z "$DEST"
-afirma "instalador ja iniciado conta como incidente" grep -qF 'ou se você não tem certeza de que parou antes disso' "$TMP/s.txt"
-afirma "pede para conferir a quantidade de chaves" grep -qF 'também a quantidade de chaves' "$TMP/s.txt"
-afirma "mostra quantas chaves vao ficar guardadas" grep -qF '(1 chave(s);' "$TMP/s.txt"
-afirma "uma chave a mais conta como copia nao oficial" grep -qF 'ou uma chave a mais' "$TMP/s.txt"
-afirma "no terminal, interromper e com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
-nega "no terminal, nao fala em systemctl stop" grep -qF 'systemctl stop' "$TMP/s.txt"
-
-echo "adocao em --segundo-plano: o aviso diz como parar a unidade do systemd"
-DGCLAW_ATUALIZAR_LOG="/var/log/dgclaw/dgclaw-atualizar-20261210-120000.log" resolver "$CAND"
-afirma "diz para parar a unidade" grep -qF 'sudo systemctl stop dgclaw-atualizar-20261210-120000' "$TMP/s.txt"
-afirma "explica que Ctrl+C no log nao para" grep -qF 'Ctrl+C no acompanhamento do log não a para' "$TMP/s.txt"
-nega "nao manda interromper so com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
 
 echo "sem chave instalada e --exigir-assinatura: recusa e explica"
 ATU_EXIGIR_ASSINATURA=1
@@ -421,14 +405,5 @@ igual "selecionou a tag assinada pela chave externa" v2.0.0 "$ATU_ASSINATURA_TAG
 assinatura_persistir_antes
 afirma "a chave local corrompida foi recuperada" cmp "$ATU_CHAVE_EXTERNA" "$ASS_ANCORA"
 assinatura_limpar
-
-echo "instalação nova: o aviso diz o que é conferido e a exceção do --sem-baixar"
-INI="$TMP/inicializar"; mkdir -p "$INI/etc"; chmod 755 "$INI" "$INI/etc"; signers "$KD" >"$TMP/dist-signers"
-( DG_ETC="$INI/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
-  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
-  assinatura_inicializar_instalacao "$TMP/dist-signers" ) >"$TMP/ini.txt" 2>&1
-afirma "a garantia vale para o comando de atualizar" grep -qF 'o comando de atualizar (sudo dgclaw atualizar, ou pedir ao Admin)' "$TMP/ini.txt"
-afirma "avisa que --sem-baixar não confere assinatura" grep -qF -- '--sem-baixar: ela instala o que já está na pasta' "$TMP/ini.txt"
-afirma "mostra a impressão digital da chave" grep -qF "$(ssh-keygen -lf "$KD.pub" | awk '{print $2}')" "$TMP/ini.txt"
 
 fim
