@@ -145,33 +145,45 @@ Em todos os casos o log da unidade diz o resto: `podman exec dgclaw-<slug> journ
 
 ## Reparo do noVNC
 
-Para quem administra o servidor. Siga na ordem e não pule o passo 2: o apt roda como root, segue link de pasta
-e executa os scripts do pacote guardados em `/var/lib/dpkg/info`.
+Para quem administra o servidor. Siga na ordem e não pule as conferências: o apt e o dpkg rodam como root,
+seguem link de pasta e executam os scripts do pacote guardados em `/var/lib/dpkg/info`. As conferências
+mostram só contagens, nunca nomes de arquivo, porque um nome pode ter sido escolhido por outra conta.
 
 1. Leia a mensagem da Tela. Ela diz o caminho exato que falhou e o motivo.
-2. Confira cada pasta do caminho, de `/` até `/usr/share/novnc`, e também `/var/lib/dpkg` e
-   `/var/lib/dpkg/info`. Todas devem ser pastas comuns do root, sem link e sem escrita de grupo ou outros:
-   `namei -l /usr/share/novnc/vnc.html` e `namei -l /var/lib/dpkg/info/novnc.md5sums`. Se alguma estava
-   gravável por outra conta, corrigir a permissão não basta: o que estava ali pode ter sido trocado, inclusive
-   os scripts do pacote em `/var/lib/dpkg/info`. Trate o servidor como possivelmente comprometido e restaure
-   de uma fonte confiável antes de rodar qualquer apt.
-3. Veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+2. Confira o caminho e o registro do pacote. Os dois comandos abaixo têm que mostrar `0`: o primeiro conta as
+   pastas do caminho que são link, têm outro dono ou aceitam escrita de grupo ou outros; o segundo faz o mesmo
+   com os arquivos do pacote em `/var/lib/dpkg/info`. Se o `/usr/share/novnc` não existe, o primeiro avisa
+   isso e a contagem das outras pastas continua valendo.
 
-   | Resultado | Situação |
+   ```
+   sudo find / /usr /usr/share /usr/share/novnc /var /var/lib /var/lib/dpkg /var/lib/dpkg/info -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \) -printf . | wc -c
+   sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf . | wc -c
+   ```
+
+   Se alguma coisa falhou aqui, não repare o noVNC. Corrigir a permissão não basta, porque o que estava ali
+   pode ter sido trocado, inclusive os scripts do pacote. Trate o servidor como possivelmente comprometido e
+   restaure de uma fonte confiável antes de rodar qualquer apt ou dpkg.
+3. Confira o que está dentro de `/usr/share/novnc`, onde o pacote é extraído (pule se a pasta não existe). O
+   comando abaixo tem que mostrar `0`; os links de arquivo do próprio pacote (`vnc_auto.html` e, no Ubuntu
+   24.04, `index.html`) não entram na conta:
+
+   ```
+   d=/usr/share/novnc; sudo find "$d" \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf . | wc -c
+   ```
+
+   Se der mais que `0`, ou se o `/usr/share/novnc` é personalizado ou de outro serviço, não reinstale por
+   cima: mova a pasta inteira para fora, por exemplo `sudo mv /usr/share/novnc /root/novnc-guardado`, e siga
+   com o caminho livre.
+4. Veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+
+   | Resultado | O que fazer |
    | --- | --- |
-   | `install ok installed` | instalado |
-   | `hold ok installed` | instalado e retido: decida sobre a retenção antes de mexer |
-   | `unpacked`, `half-installed` ou `half-configured` no fim | instalação interrompida: `sudo dpkg --configure -a` e depois reinstale |
-   | sem registro, `not-installed` ou `config-files` | ausente |
+   | `install ok installed` | arquivo faltando ou alterado: `sudo apt-get install --reinstall novnc` |
+   | `hold ok installed` | instalado e retido: decida sobre a retenção antes de reinstalar |
+   | `unpacked`, `half-installed` ou `half-configured` no fim | instalação interrompida: `sudo dpkg --configure novnc` e depois reinstale |
+   | sem registro, `not-installed` ou `config-files` | ausente: `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`) |
 
-4. Confira também o que está dentro de `/usr/share/novnc`, onde o pacote vai ser extraído:
-   `sudo find /usr/share/novnc \( -type l -o ! -user root -o -perm /022 \) -print` só pode listar os links
-   de arquivo do próprio pacote, `vnc_auto.html` e, no Ubuntu 24.04, `index.html`. Se aparecer uma pasta que é
-   link, algo de outra conta ou com escrita de grupo ou outros, ou se o `/usr/share/novnc` é personalizado ou de
-   outro serviço, não reinstale por cima: mova a pasta inteira para fora, por exemplo
-   `sudo mv /usr/share/novnc /root/novnc-guardado`, e siga com o caminho livre.
-5. Só então: pacote ausente, `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`); pacote instalado
-   com arquivo faltando ou alterado, `sudo apt-get install --reinstall novnc`.
+5. Rode o comando da tabela só depois dos passos 2 e 3 darem certo.
 6. Abra a Tela de novo.
 
 ## Variáveis do painel
