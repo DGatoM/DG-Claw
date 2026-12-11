@@ -7,6 +7,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Tela do agente: senha em cima, tela cheia e conversa ao lado.** A aba Tela do painel agora começa pela senha: quem
+ainda não tem vê "Primeiro acesso? Crie a senha da Tela" logo no topo, e quem já tem vê uma linha curta com o botão
+"Alterar senha". A conferência de três itens virou uma linha de selos, e os problemas continuam aparecendo embaixo
+quando existem. Com a Tela aberta, o botão "Tela cheia" faz o navegador do agente ocupar a janela inteira, e a conversa
+com o mesmo agente fica numa coluna à direita (no celular, num painel que abre pelo botão Conversa, no canto de cima).
+Tudo o que você manda dessa conversa chega ao agente marcado como vindo da Tela (`tela="1"` no envelope, ou `tela: true`
+no `POST /api/v1/agents/<agente>/send`), e ele age direto na página que você está vendo. Enquanto o agente trabalha, as
+bordas da Tela ganham um brilho azul. A instrução nova do agente entra sozinha na atualização, como as outras do ambiente.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.

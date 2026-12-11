@@ -1,0 +1,13 @@
+/* Conversa dentro do painel, ao lado da Tela (conversa-tela.js põe html.conversa-na-tela): só a lista de mensagens,
+   o campo de digitar, anexos e microfone. Cabeçalho, menu e troca de agente ficam com o painel. */
+html.conversa-na-tela #cabecalho,
+html.conversa-na-tela #menuPonto,
+html.conversa-na-tela aside#menu,
+html.conversa-na-tela #overlayMenu,
+html.conversa-na-tela #mesaLado,
+html.conversa-na-tela #trocaBaixo{display:none !important}
+html.conversa-na-tela body{padding-left:0 !important}
+html.conversa-na-tela .faixa{left:8px !important}
+html.conversa-na-tela .tela-faixa{flex:0 0 auto;padding:6px 10px;font-size:12px;line-height:1.3;
+  color:var(--muted,#555);background:var(--header,#f4f4f4);border-bottom:1px solid var(--line,#ddd);
+  overflow-wrap:anywhere}

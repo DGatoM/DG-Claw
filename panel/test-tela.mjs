@@ -101,19 +101,41 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   // A aba abre no formulário da senha quando ainda não há senha.
   const { htmlDaAba } = janela.DGTela;
   const semSenha = htmlDaAba({ ok: true, instalada: true, senha_definida: false, vnc: false, cdp: true, problemas: [{ codigo: 'senha-nao-definida', nivel: 'erro', texto: 'A senha da tela ainda não foi definida.', como_resolver: 'Defina a senha no formulário.' }] });
-  ok(semSenha.primeiro === 'senha', 'sem senha: o formulário vem antes de tudo');
-  ok(/Defina a senha da tela/.test(semSenha.senha) && /tela-primeira-senha/.test(semSenha.senha) && /porque|protegida por uma senha própria/.test(semSenha.senha), 'sem senha: o título é "Defina a senha da tela" e vem a explicação do porquê');
+  ok(semSenha.primeiro === 'senha', 'a senha vem sempre primeiro');
+  ok(/Primeiro acesso\? Crie a senha da Tela/.test(semSenha.senha) && /tela-form-senha/.test(semSenha.senha) && !/tela-senha-alterar/.test(semSenha.senha), 'sem senha: cartão de destaque com o formulário já aberto');
+  ok(/Primeiro acesso\? Crie a senha da Tela/.test(semSenha.senha) && /tela-primeira-senha/.test(semSenha.senha) && /porque|protegida por uma senha própria/.test(semSenha.senha), 'sem senha: vem a explicação do porquê');
   ok(semSenha.abrir === '' && !/tela-abrir-btn/.test(semSenha.abrir), 'sem senha: não há botão "Abrir a tela" que levaria a uma conexão que falha');
   ok(/A senha da tela ainda não foi definida\./.test(semSenha.status) && /Defina a senha no formulário\./.test(semSenha.status), 'sem senha: a situação mostra o problema e o que fazer');
   const comSenha = htmlDaAba({ ok: true, instalada: true, senha_definida: true, vnc: true, cdp: true, problemas: [] });
-  ok(comSenha.primeiro === 'status' && /tela-abrir-btn/.test(comSenha.abrir) && /Trocar a senha da tela/.test(comSenha.senha) && !/tela-primeira-senha/.test(comSenha.senha), 'com senha: ordem de sempre, botão para abrir e "Trocar a senha da tela"');
+  ok(/tela-abrir-btn/.test(comSenha.abrir) && /tela-cheia-btn/.test(comSenha.abrir) && !/tela-primeira-senha/.test(comSenha.senha), 'com senha: botões de abrir e de tela cheia, sem o texto de primeiro acesso');
+  ok(/Senha da Tela definida\. Ao abrir a Tela, digite essa senha \(é diferente da senha do painel\)\./.test(comSenha.senha) && /Alterar senha/.test(comSenha.senha) && !/tela-form-senha/.test(comSenha.senha), 'com senha: cartão compacto e formulário oculto atrás de "Alterar senha"');
+  ok((comSenha.status.match(/class="tela-chip /g) || []).length === 3 && /Instalada: <b>sim/.test(comSenha.status) && /id="tela-status"/.test(comSenha.status), 'a situação são 3 selos curtos e mantém o id #tela-status');
+  ok(/Navegador: <b>não consegui ver/.test(htmlDaAba({ ok: true, instalada: true, senha_definida: true, vnc: true, cdp: null, problemas: [] }).status), 'valor nulo continua como "não consegui ver"');
   const semTela = htmlDaAba({ ok: true, instalada: false, senha_definida: false, vnc: false, cdp: false, problemas: [{ codigo: 'sem-navegador', nivel: 'erro', texto: 'Este agente foi criado com uma imagem sem a Tela.', como_resolver: 'Peça ao Admin.' }] });
   ok(/imagem sem a Tela/.test(semTela.status) && /Peça ao Admin\./.test(semTela.status), 'imagem sem a Tela: o problema aparece em linguagem de dono');
   const fonteTela = fonte;
   ok(/reconnect=1&reconnect_delay=2000/.test(fonteTela), 'o iframe reconecta sozinho depois que o x11vnc reinicia');
 
+  const { slugDoCaminho: slugDe, urlConversaLado: urlConv, mensagemDaConversa: msgConv } = janela.DGTela;
+  ok(slugDe('/p/ana/') === 'ana' && slugDe('/p/ana') === 'ana' && slugDe('/p/ana/index.html') === 'ana' && slugDe('/p/meu-agente-2/x/y') === 'meu-agente-2', 'slug: caminhos /p/<slug>/... válidos');
+  ok(slugDe('/p/ana%2D1/') === 'ana-1', 'slug: codificado é decodificado');
+  ok(slugDe('/p/ana//') === 'ana' && slugDe('/p//ana/') === null, 'slug: barra extra depois vale, segmento vazio não');
+  ok(['/p/Ana/', '/p/a.b/', '/p//', '/p/../x', '/p/./', '/p/%2e%2e/', '/p/-ana/', '/p/%E0%A4%A/', '/p/' + 'a'.repeat(64) + '/'].every((c) => slugDe(c) === null), 'slug: maiúscula, ponto, vazio, "..", hífen no começo, % quebrado e 64 caracteres são recusados');
+  ok(['/', '/agente/ana/painel/', '/x/p/ana/', '/pp/ana/', '', null, undefined].every((c) => slugDe(c) === null), 'slug: sem /p/ no começo devolve null');
+  ok(urlConv('ana') === '/a/ana?embutida=1&contexto=tela' && urlConv('Ana') === null && urlConv('a/b') === null && urlConv(null) === null, 'urlConversaLado: monta a URL e recusa slug inválido');
+  {
+    const w = {}; const o = 'https://painel.teste';
+    const boa = { origin: o, source: w, data: { tipo: 'dgclaw:tela-conversa', ocupado: true } };
+    ok(msgConv(boa, o, w).ocupado === true && msgConv({ ...boa, data: { tipo: 'dgclaw:tela-conversa', ocupado: false } }, o, w).ocupado === false, 'mensagem válida devolve { ocupado }');
+    ok(msgConv({ ...boa, origin: 'https://outro.teste' }, o, w) === null, 'mensagem: origem errada');
+    ok(msgConv({ ...boa, source: {} }, o, w) === null && msgConv(boa, o, null) === null && msgConv(boa, o, undefined) === null, 'mensagem: janela de origem errada ou ausente');
+    ok(msgConv({ ...boa, data: { tipo: 'outra', ocupado: true } }, o, w) === null && msgConv({ ...boa, data: { tipo: 'dgclaw:tela-conversa ', ocupado: true } }, o, w) === null, 'mensagem: tipo errado');
+    ok(['sim', 1, 0, null, undefined].every((v) => msgConv({ ...boa, data: { tipo: 'dgclaw:tela-conversa', ocupado: v } }, o, w) === null), 'mensagem: ocupado que não é booleano');
+    ok([null, undefined, 'texto', 5, [], [1]].every((d) => msgConv({ ...boa, data: d }, o, w) === null) && msgConv(null, o, w) === null, 'mensagem: data nula, não objeto ou evento ausente');
+  }
+
   const passos = passosDoTutorial();
-  ok(passos.length >= 4 && passos[0].alvo === null && passos.every((p) => p.titulo && p.corpo && p.porque), 'o tutorial: todo passo responde o que é, como funciona e por que está aqui');
+  ok(passos.length >= 6 && passos.some((p) => p.chave === 'cheia') && passos.some((p) => p.chave === 'conversa') && passos.find((p) => p.chave === 'cheia').alvo === null && passos[0].alvo === null && passos.every((p) => p.titulo && p.corpo && p.porque), 'o tutorial: todo passo responde o que é, como funciona e por que está aqui');
   ok(passos.some((p) => /nunca passa pela conversa/.test(p.corpo)), 'o tutorial diz o porquê da tela (a senha nunca passa pela conversa)');
   const html = fs.readFileSync(path.join(AQUI, 'public/index.html'), 'utf-8');
   ok(html.includes('data-tab="tela"') && html.includes('id="panel-tela"') && html.includes('js/tela.js') && html.includes('css/tela.css'), 'o menu, o painel, o script e o css estão no index.html');
@@ -401,7 +423,8 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
       this.doc = doc; this.tag = tag; this.pai = null; this.filhos = [];
       this.id = (/\bid="([^"]*)"/.exec(attrs) || [])[1] || '';
       this.ouvintes = {}; this.value = ''; this.hidden = /\bhidden\b/.test(attrs); this.disabled = false;
-      this.dataset = {}; this._html = '';
+      this.dataset = {}; this._html = ''; this.classes = new Set(/\bclass="([^"]*)"/.exec(attrs) ? /\bclass="([^"]*)"/.exec(attrs)[1].split(/\s+/) : []);
+      this.classList = { toggle: (n, on) => { if (on) this.classes.add(n); else this.classes.delete(n); }, contains: (n) => this.classes.has(n) };
     }
     get children() { return this.filhos; }
     get innerHTML() { return this._html; }
@@ -425,19 +448,20 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     }
     contains(n) { for (let x = n; x; x = x.pai) if (x === this) return true; return false; }
     addEventListener(ev, fn) { (this.ouvintes[ev] = this.ouvintes[ev] || []).push(fn); }
-    disparar(ev) { (this.ouvintes[ev] || []).forEach((fn) => fn({ preventDefault() {} })); }
+    disparar(ev, dados) { (this.ouvintes[ev] || []).forEach((fn) => fn({ preventDefault() {}, ...dados })); }
     descendentes() { return this.filhos.flatMap((f) => [f, ...f.descendentes()]); }
     querySelector(sel) { return sel === 'iframe' ? (this.descendentes().find((n) => n.tag === 'iframe') || null) : null; }
     get conectado() { let x = this; while (x.pai) x = x.pai; return x === this.doc.corpo; }
   }
-  function montarAmbiente(fonteTela, appJs) {
+  function montarAmbiente(fonteTela, appJs, opcoes = {}) {
     const doc = { readyState: 'complete', removidos: 0, appends: [], activeElement: null };
     doc.corpo = new No(doc, 'body');
     const raiz = new No(doc, 'div', 'id="tela-root"'); raiz.pai = doc.corpo; doc.corpo.filhos.push(raiz);
     doc.getElementById = (id) => doc.corpo.descendentes().find((n) => n.id === id) || null;
     doc.querySelector = (sel) => (sel === 'iframe' ? doc.corpo.querySelector('iframe') : null);
     doc.querySelectorAll = () => [];
-    doc.addEventListener = () => {};
+    const ouvidos = { doc: {}, janela: {} };
+    doc.addEventListener = (t, fn) => { ouvidos.doc[t] = fn; };
     const resp = { status: 200, corpo: { ok: true, instalada: true, senha_definida: true, vnc: true, cdp: true, problemas: [] } };
     const chamadas = [];
     const fetchFalso = async (url) => {
@@ -446,7 +470,10 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     };
     const sockets = [];
     class WebSocketFalso { constructor(url) { this.url = url; sockets.push(this); } close() {} }
-    const janela = { DGCLAW_BASE: '', location: { pathname: '/', protocol: 'http:', host: 'painel.teste' } };
+    const janela = { DGCLAW_BASE: '', location: { pathname: opcoes.pathname || '/', protocol: 'http:', host: 'painel.teste', origin: 'http://painel.teste' } };
+    janela.addEventListener = (t, fn) => { ouvidos.janela[t] = fn; };
+    if (opcoes.larga !== undefined) janela.matchMedia = () => ({ matches: opcoes.larga, addEventListener() {}, removeEventListener() {} });
+    doc.body = doc.corpo; doc.corpo.style = {};
     new Function('window', 'document', 'fetch', 'WebSocket', fonteTela)(janela, doc, fetchFalso, WebSocketFalso);
     // O refreshCurrentPanel REAL do app.js, com currentTab='tela' e um loadPanel que replica o caso 'tela'.
     const trecho = /async function refreshCurrentPanel\(\) \{[\s\S]*?\n\}\n/.exec(appJs);
@@ -458,7 +485,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
       if (tab === 'tela') await janela.DGTela.carregar();
     };
     const refresh = new Function('currentTab', 'tabLoaded', 'loadPanel', `${trecho[0]}\nreturn refreshCurrentPanel;`)('tela', tabLoaded, loadPanel);
-    return { doc, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
+    return { doc, janela, ouvidos, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
   }
   const fonte = fs.readFileSync(path.join(AQUI, 'public/js/tela.js'), 'utf-8');
   const appJs = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf-8');
@@ -510,6 +537,8 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   {
     const env = montarAmbiente(fonte, appJs);
     await env.carregar();
+    ok(!env.doc.getElementById('tela-form-senha') && !!env.doc.getElementById('tela-senha-alterar'), 'com senha definida, o formulário começa oculto');
+    env.doc.getElementById('tela-senha-alterar').disparar('click');
     const campo = env.doc.getElementById('tela-senha-nova');
     campo.value = 'abc123';
     await env.refresh();
@@ -524,6 +553,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
   for (const status of [401, 423, 403, 404, 'redirecionada', 'nula', 'incompleta']) {
     const env = montarAmbiente(fonte, appJs);
     await abrirPeloClique(env);
+    env.doc.getElementById('tela-senha-alterar').disparar('click');
     const campo = env.doc.getElementById('tela-senha-nova');
     campo.value = 'abc123';
     const corpos = { redirecionada: {}, nula: null, incompleta: { ok: true } };
@@ -542,7 +572,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     env.doc.getElementById('tela-senha-nova').value = 'abc123';
     env.resp.corpo = { ...env.resp.corpo, senha_definida: true, vnc: true };
     await env.refresh();
-    ok(/Trocar a senha da tela/.test(env.vaga('senha').innerHTML) && env.doc.getElementById('tela-senha-nova').value === '', 'senha definida em outro aparelho: o formulário vira o de troca, vazio');
+    ok(/Alterar senha/.test(env.vaga('senha').innerHTML) && !env.doc.getElementById('tela-senha-nova'), 'senha definida em outro aparelho: o cartão vira o compacto, sem o que foi digitado');
   }
 
   // O clique em "Abrir" durante uma atualização que volta travada não monta a tela.
@@ -616,6 +646,58 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     ok(env.sockets.length === 1, 'sem senha, o botão de abrir não pede outra conexão');
     env.doc.getElementById('tela-fechar-btn').disparar('click');
     ok(!env.doc.getElementById('tela-abrir-btn'), 'sem senha, fechar a tela tira o botão de abrir');
+  }
+
+  // Tela cheia e conversa ao lado: nada é movido, e o iframe da tela sobrevive a tudo.
+  for (const larga of [true, false]) {
+    const env = montarAmbiente(fonte, appJs, { pathname: '/p/ana/', larga });
+    await abrirPeloClique(env);
+    const iframe = env.doc.querySelector('iframe');
+    const janelaEl = env.doc.getElementById('tela-janela');
+    const eh = (c) => janelaEl.classList.contains(c);
+    const rotulo = larga ? 'larga' : 'estreita';
+    ok(!env.doc.getElementById('tela-cheia-btn').hidden && !eh('tela-cheia'), `${rotulo}: com a tela aberta o botão "Tela cheia" aparece`);
+    env.doc.appends.length = 0; env.doc.removidos = 0;
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    ok(eh('tela-cheia') && env.doc.corpo.style.overflow === 'hidden', `${rotulo}: tela cheia liga a classe e trava a rolagem`);
+    const conv = () => env.doc.getElementById('tela-conversa-iframe');
+    if (larga) ok(!!conv() && /^\/a\/ana\?embutida=1&contexto=tela$/.test(env.doc.getElementById('tela-conversa-corpo').innerHTML.match(/src="([^"]+)"/)[1].replace(/&amp;/g, '&')), 'larga: a conversa nasce já na coluna, com a URL do agente');
+    else {
+      ok(!conv() && !eh('conv-gaveta'), 'estreita: a conversa só nasce quando a gaveta abre');
+      env.doc.getElementById('tela-conversa-btn').disparar('click');
+      ok(!!conv() && eh('conv-gaveta'), 'estreita: o botão abre a gaveta e cria o iframe da conversa');
+    }
+    const ifc = conv();
+    ifc.contentWindow = {};
+    const msg = (ocupado, source = ifc.contentWindow, origin = 'http://painel.teste') => env.ouvidos.janela.message({ origin, source, data: { tipo: 'dgclaw:tela-conversa', ocupado } });
+    msg(true);
+    ok(eh('tela-agente-ativo') && !env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: ocupado liga o brilho e o texto da barra`);
+    msg(false);
+    ok(!eh('tela-agente-ativo') && env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: ocupado false desliga`);
+    msg(true, {}); msg(true, ifc.contentWindow, 'http://outro.teste');
+    ok(!eh('tela-agente-ativo'), `${rotulo}: mensagem de outra janela ou origem é ignorada`);
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(conv() === ifc && ifc.conectado, `${rotulo}: esconder a conversa não remove o iframe`);
+    await env.refresh();
+    ok(eh('tela-cheia') && env.doc.querySelector('iframe') === iframe && iframe.conectado && env.doc.appends.length === 0, `${rotulo}: a atualização periódica não derruba a tela cheia nem move nada`);
+    env.ouvidos.doc.keydown({ key: 'Enter' });
+    ok(eh('tela-cheia'), `${rotulo}: outra tecla não sai`);
+    env.ouvidos.doc.keydown({ key: 'Escape' });
+    ok(!eh('tela-cheia') && env.doc.corpo.style.overflow === '' && env.doc.querySelector('iframe') === iframe, `${rotulo}: Esc sai da tela cheia, destrava a rolagem e mantém a tela`);
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    env.doc.getElementById('tela-sair-cheia-btn').disparar('click');
+    ok(!eh('tela-cheia'), `${rotulo}: o botão X sai da tela cheia`);
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    env.doc.getElementById('tela-fechar-btn').disparar('click');
+    ok(!env.doc.querySelector('iframe') && !conv() && env.doc.corpo.style.overflow === '' && env.doc.getElementById('tela-cheia-btn').hidden, `${rotulo}: fechar a tela remove as duas telas e destrava a rolagem`);
+  }
+
+  // Painel aberto fora de /p/<slug>/: sem conversa ao lado.
+  {
+    const env = montarAmbiente(fonte, appJs, { pathname: '/', larga: true });
+    await abrirPeloClique(env);
+    env.doc.getElementById('tela-cheia-btn').disparar('click');
+    ok(env.doc.getElementById('tela-conversa-btn').hidden && !env.doc.getElementById('tela-barra-aviso').hidden && !env.doc.getElementById('tela-conversa-iframe'), 'sem /p/<slug>/: o botão Conversa some, a barra explica e nenhum iframe de conversa nasce');
   }
 
   // (d) abrindo (WebSocket sem onopen): a atualização não chama a API nem desmonta nada.

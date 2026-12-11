@@ -31,15 +31,16 @@ const MAX_SESSOES_NA_THREAD = 40;
  * O envelope de entrada. Mesmo formato do panel/lib/conversa.js (montarEnvelope):
  * o agente, o hook de cobrança e o extrator de thread dependem de ele ser exatamente este.
  * `voz: true` acrescenta voz="1" no fim dos atributos: a resposta vai ser OUVIDA (ver docs/CONVERSA.md).
- * Os leitores pegam from/chat/msg/ts por nome, então o atributo extra passa sem efeito.
+ * `tela: true` acrescenta tela="1" depois do voz: a mensagem veio da conversa ao lado da Tela do agente.
+ * Os leitores pegam from/chat/msg/ts por nome, então os atributos extras passam sem efeito.
  */
-function montarEnvelope({ from, chat, msg, ts, text, voz, colaboradorId }) {
+function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId }) {
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
   const corpo = String(text == null ? '' : text).replace(/<\/dgchat/gi, '<\\/dgchat').replace(/<dgchat/gi, '<\\dgchat');
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
-  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${colab}>${corpo}</dgchat>`;
+  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
 }
 
 /** Caracteres que o terminal entenderia como tecla: C0 (menos \n e \t, mas com \r e ESC), DEL e C1. */
@@ -625,12 +626,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
   /** Entrega o texto (já com marcadores de anexo) ao agente. Devolve { status, corpo }. */
-  async function entregar(agente, textoFinal, { cru, voz, from, colaboradorId }) {
+  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId }) {
     sequencia += 1;
     const msgId = cru ? null : `w${relogio().toString(36)}${sequencia}`;
     const payload = cru
       ? textoFinal
-      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, colaboradorId });
+      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId });
     const epEnviado = relogio() / 1000 - 2;
     // O runner responde 202 "enfileirado" sempre; quem sabe se vai esperar é o estado de AGORA (sem o cache de 2 s).
     const antes = await runner.estado(agente);
@@ -932,7 +933,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Colaborador não manda comando de barra: o texto dele, mesmo começando com "/", segue sempre dentro do
     // envelope com o `from` dele. Comando cru chegaria ao agente sem dizer quem mandou.
     if (ehColab) {
-      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id });
+      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator.from, colaboradorId: ator.colaborador_id });
     }
     const d = await comandos.decidir(agente, texto, { temAnexos: ids.length > 0 });
     if (d.erro) {
@@ -943,9 +944,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (d.tipo === 'comando') return entregaComando(agente, d, ator);
     const base = d.texto !== undefined ? d.texto : texto;
     // Só `voz: true` conta (a tela manda quando o modo de ouvir está ligado); outro valor é sem a tag.
+    // `tela: true` (a conversa embutida na Tela do painel) segue a mesma regra.
     // Anexo que passou pela anonimização (doc-<id>.anon.<ext>): o agente é avisado na própria mensagem.
     const nota = marcadores.some((m) => NOME_ANONIMIZADO.test(m)) ? [NOTA_ANONIMIZADO] : [];
-    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator && ator.from });
+    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from });
   }
 
   const omite = (o, chaves) => Object.fromEntries(Object.entries(o).filter(([k]) => !chaves.includes(k)));

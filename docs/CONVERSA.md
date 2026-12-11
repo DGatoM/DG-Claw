@@ -43,6 +43,22 @@ faladas, sem tabela, lista longa nem URL. Só o booleano `true` liga (qualquer o
 atributo) e comando de barra nunca leva a tag. Quem lê o envelope pega `from`, `chat`, `msg` e `ts`
 por nome, então o atributo extra passa sem efeito e a tela não o mostra.
 
+## Tela: a conversa ao lado do navegador do agente
+
+No painel do agente (`/p/<slug>/`, aba Tela, modo tela cheia) a conversa aparece numa coluna à direita,
+num quadro de mesma origem em `/a/<slug>?embutida=1&contexto=tela`. Só nessa combinação (dentro de um
+quadro, com os dois parâmetros) a conversa esconde o cabeçalho, o menu e a troca de agente, mostra a
+faixa "Conversa na Tela" e manda `tela: true` no corpo do `/send`. O envelope chega ao agente com
+`tela="1"` depois do `voz` e antes do `colaborador_id`:
+`<dgchat from chat msg ts voz="1" tela="1">texto</dgchat>`. O significado é que o dono está olhando a
+Tela do agente, e "aí" e "essa página" são a página visível nela. Só o booleano `true` liga (qualquer
+outro valor sai sem o atributo, sem erro) e comando de barra nunca leva a tag. Quem lê o envelope pega
+`from`, `chat`, `msg` e `ts` por nome, então o atributo extra passa sem efeito.
+
+O quadro avisa o painel se o agente está trabalhando com
+`window.parent.postMessage({ tipo: 'dgclaw:tela-conversa', ocupado: true|false }, location.origin)`,
+só quando o estado muda e uma vez ao carregar. Nenhum texto de mensagem vai nesse aviso.
+
 Para tocar, a tela pede `POST /api/v1/tts` com `parte`. O servidor limpa o texto (markdown, tabela,
 código e link não viram fala), fatia por parágrafo e frase (1º pedaço até 450 caracteres, os demais
 até 1200, no máximo 40 pedaços) e devolve o pedaço pedido com `X-TTS-Partes`, `X-TTS-Parte` e

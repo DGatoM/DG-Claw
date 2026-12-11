@@ -585,6 +585,39 @@ test('montarEnvelope: voz só com true', () => {
   assert.equal(montarEnvelope(base), '<dgchat from="pessoa" chat="c" msg="m" ts="t">x</dgchat>');
 });
 
+test('send: tela:true põe tela="1" depois do voz; sem tela (ou outro valor) não põe', async () => {
+  const s = await cenario();
+  try {
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'da tela', tela: true } });
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'tela e voz', tela: true, voz: true } });
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'string', tela: '1' } });
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'numero', tela: 1 } });
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'texto true', tela: 'true' } });
+    await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'objeto', tela: { a: 1 } } });
+    const [a, b, ...resto] = s.rAna.rec.inputs.map((i) => i.text);
+    assert.match(a, /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+" tela="1">da tela<\/dgchat>$/);
+    assert.match(b, /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+" voz="1" tela="1">tela e voz<\/dgchat>$/);
+    assert.equal(resto.length, 4);
+    for (const t of resto) assert.ok(!t.includes('tela='), t);
+  } finally { await s.fechar(); }
+});
+
+test('send: comando de barra não leva a tag de tela', async () => {
+  const s = await cenario();
+  try {
+    const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: '/compact', tela: true } });
+    assert.equal(r.status, 200, r.texto);
+    for (const i of s.rAna.rec.inputs) assert.ok(!i.text.includes('tela='), i.text);
+  } finally { await s.fechar(); }
+});
+
+test('montarEnvelope: tela só com true, depois do voz e antes do colaborador_id', () => {
+  const base = { from: 'pessoa', chat: 'c', msg: 'm', ts: 't', text: 'x' };
+  assert.equal(montarEnvelope({ ...base, tela: true }), '<dgchat from="pessoa" chat="c" msg="m" ts="t" tela="1">x</dgchat>');
+  assert.equal(montarEnvelope({ ...base, voz: true, tela: true, colaboradorId: 'k1' }), '<dgchat from="pessoa" chat="c" msg="m" ts="t" voz="1" tela="1" colaborador_id="k1">x</dgchat>');
+  for (const v of ['1', 1, 'true', {}, [], null, undefined, false]) assert.equal(montarEnvelope({ ...base, tela: v }), '<dgchat from="pessoa" chat="c" msg="m" ts="t">x</dgchat>');
+});
+
 test('upload: se o agente trocou uploads por um atalho, a rota recusa com motivo e nada é gravado fora da casa', async () => {
   const s = await cenario();
   const alvo = pastaTemp('alvo-upload');

@@ -85,7 +85,7 @@ async function boot() {
   try {
     const r = await fetch('/api/v1/agents', { cache: 'no-store' });
     if (r.status === 401) {
-      location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+      irParaLogin('/login?next=' + encodeURIComponent(location.pathname + location.search));
       return;
     }
     try { d = await r.json(); } catch (e) { d = null; }
@@ -214,6 +214,8 @@ const btnFim = $('btnFim'), fimNovas = $('fimNovas');
 
 const API = '/api/v1/agents/' + encodeURIComponent(AGENTE.id);
 const AQUI = location.pathname + location.search;
+/* Ida ao login: embutida na Tela, quem navega é a janela de cima. */
+function irParaLogin(url) { const t = window.DGConversaTela; if (t && t.ativo) t.navega(url); else location.href = url; }
 const EH_ADMIN = AGENTE.tipo === 'admin';
 /* Colaborador: só este agente. Tira da tela o que é do dono (o servidor também barra; aqui é para não sobrar botão que não leva a lugar nenhum). */
 const COLAB = !!(window.DGPapel && window.DGPapel.colaborador);
@@ -379,6 +381,7 @@ function pintaAtividade() {
   const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
   // sem o stream aberto a foto está velha: não acusa trabalho
   const mostra = !!est && est.estado !== 'ocioso' && streamAberto;
+  if (window.DGConversaTela) window.DGConversaTela.avisaOcupado(mostra);
   if (atividadeEl.hidden === mostra) {
     // a faixa entra e sai do fluxo e a área de mensagens muda de altura: o
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
@@ -1581,7 +1584,7 @@ async function api(url, opt) {
       throw new Error('o app não respondeu (' + (e.message || 'sem rede') + ')');
     }
     if (r.status === 401) {
-      location.href = '/login?next=' + encodeURIComponent(AQUI);
+      irParaLogin('/login?next=' + encodeURIComponent(AQUI));
       throw new Error('sessão expirada');
     }
     let d = null;
@@ -3154,7 +3157,7 @@ function subirAnexo(a) {
   };
   xhr.onload = () => {
     if (xhr.status === 401) {
-      location.href = '/login?next=' + encodeURIComponent(AQUI);
+      irParaLogin('/login?next=' + encodeURIComponent(AQUI));
       return;
     }
     let d = null;
@@ -4004,7 +4007,7 @@ async function transcreveAudio(item) {
     throw new Error('a rede caiu antes da resposta (' + (e.message || 'sem rede') + ')');
   }
   if (r.status === 401) {
-    location.href = '/login?next=' + encodeURIComponent(AQUI);
+    irParaLogin('/login?next=' + encodeURIComponent(AQUI));
     throw new Error('a sessão expirou');
   }
   let d = null;
@@ -4187,6 +4190,7 @@ async function mandaTexto(pend, semEsperar) {
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
+  if (window.DGConversaTela && window.DGConversaTela.ativo) corpo.tela = true;   // conversa ao lado da Tela do painel: o agente age na página que o dono está vendo
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
@@ -4696,7 +4700,7 @@ async function pegaPedacoVoz(texto, i, sinal) {
     body: JSON.stringify({ agent_id: AGENTE.id, text: texto, parte: i }),
   });
   if (r.status === 401) {
-    location.href = '/login?next=' + encodeURIComponent(AQUI);
+    irParaLogin('/login?next=' + encodeURIComponent(AQUI));
     throw new Error('sessão expirada');
   }
   if (!r.ok) {

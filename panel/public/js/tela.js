@@ -42,7 +42,43 @@
     };
   }
 
+  const SLUG_VALIDO = /^[a-z0-9][a-z0-9-]{0,62}$/;
+  const LARGURA_LARGA = '(min-width: 900px)';
+
+  /** O slug do agente, lido de "/p/<slug>/...". Qualquer outro caminho (ou slug inválido) devolve null. */
+  function slugDoCaminho(pathname) {
+    const m = /^\/p\/([^/]+)(?:\/|$)/.exec(String(pathname == null ? '' : pathname));
+    if (!m) return null;
+    let slug;
+    try { slug = decodeURIComponent(m[1]); } catch { return null; }
+    return SLUG_VALIDO.test(slug) ? slug : null;
+  }
+
+  /** A página da conversa do agente, no modo compacto que a Tela embute. */
+  function urlConversaLado(slug) {
+    if (typeof slug !== 'string' || !SLUG_VALIDO.test(slug)) return null;
+    return `/a/${encodeURIComponent(slug)}?embutida=1&contexto=tela`;
+  }
+
+  /**
+   * O que a conversa embutida avisou: { ocupado } ou null. Só vale mensagem da mesma origem,
+   * vinda da janela do iframe da conversa e com o formato combinado.
+   */
+  function mensagemDaConversa(ev, origem, janelaEsperada) {
+    if (!ev || !janelaEsperada || ev.origin !== origem || ev.source !== janelaEsperada) return null;
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+    if (d.tipo !== 'dgclaw:tela-conversa' || typeof d.ocupado !== 'boolean') return null;
+    return { ocupado: d.ocupado };
+  }
+
   // ─── Tutorial ─────────────────────────────────────────────────
+
+  // O botão "Tela cheia" só existe com a tela aberta; sem ele o passo é uma explicação solta.
+  function alvoTelaCheia() {
+    const b = typeof document.getElementById === 'function' ? document.getElementById('tela-cheia-btn') : null;
+    return b && !b.hidden ? '#tela-cheia-btn' : null;
+  }
 
   function passosDoTutorial() {
     return [
@@ -54,10 +90,17 @@
         porque: 'Entregar uma senha ao agente numa mensagem a deixa gravada na conversa. Fazendo o login você mesmo, na tela, o sistema só guarda o "estou logado" no navegador, e a senha fica com você.',
       },
       {
+        chave: 'senha',
+        alvo: '#tela-senha',
+        titulo: 'A senha da tela',
+        corpo: 'Fica no topo porque é a primeira coisa que você precisa. No primeiro acesso, o cartão "Primeiro acesso? Crie a senha da Tela" pede uma senha de 6 a 8 caracteres (o VNC, o programa que mostra a tela, só olha os 8 primeiros, e o painel recusa mais que isso em vez de cortar sem avisar). Depois que ela existe, o cartão encolhe e o botão "Alterar senha" mostra o formulário de troca. Trocar a senha desconecta quem estiver vendo a tela agora.',
+        porque: 'O navegador do agente fica logado nos seus sistemas, então abrir a tela é quase como sentar no seu computador. Duas senhas, a do painel e a da tela, protegem isso mesmo se uma delas vazar.',
+      },
+      {
         chave: 'status',
         alvo: '#tela-status',
         titulo: 'Está tudo pronto?',
-        corpo: 'Três verificações: a tela está instalada neste agente, a senha da tela já foi definida, e o navegador do agente está de pé. Cada linha diz sim ou não e, embaixo, uma caixa explica o que houve e o que fazer. O que o painel não conseguiu verificar aparece como "não consegui ver", e não como "não".',
+        corpo: 'Três selos numa linha: a tela está instalada neste agente, a senha da tela já foi definida, e o navegador do agente está de pé. O que o painel não conseguiu verificar aparece como "não consegui ver", e não como "não". Se algo estiver errado, uma caixa embaixo explica o que houve e o que fazer.',
         porque: 'Se a tela não abre, a causa quase sempre é uma destas três. Mostrar as três de uma vez poupa você de adivinhar qual faltou.',
       },
       {
@@ -68,11 +111,18 @@
         porque: 'A tela usa uma conexão contínua (WebSocket), e alguns endereços de acesso não a deixam passar. Testar antes evita uma tela preta sem explicação.',
       },
       {
-        chave: 'senha',
-        alvo: '#tela-senha',
-        titulo: 'A senha da tela',
-        corpo: 'É a segunda porta: além de entrar no painel, quem abre a tela precisa dessa senha. Tem de 6 a 8 caracteres, porque o VNC (o programa que mostra a tela) só olha os 8 primeiros; o painel recusa mais que isso em vez de cortar sem avisar. Trocar a senha desconecta quem estiver vendo a tela agora.',
-        porque: 'O navegador do agente fica logado nos seus sistemas, então abrir a tela é quase como sentar no seu computador. Duas senhas, a do painel e a da tela, protegem isso mesmo se uma delas vazar.',
+        chave: 'cheia',
+        alvo: alvoTelaCheia(),
+        titulo: 'Tela cheia',
+        corpo: 'Com a tela aberta, o botão "Tela cheia" faz o navegador do agente ocupar a janela inteira. A barra de cima tem o botão para sair (ou use a tecla Esc). Enquanto o agente trabalha, as bordas da tela brilham em azul e a barra avisa "O agente está trabalhando".',
+        porque: 'Serve para mostrar a um cliente o agente mexendo no navegador em tempo real, sem trocar de aba e com tudo bem grande.',
+      },
+      {
+        chave: 'conversa',
+        alvo: null,
+        titulo: 'Conversa ao lado',
+        corpo: 'Na tela cheia, a conversa com o agente fica numa coluna à direita (no celular, abre pelo botão de menu no canto de cima). Tudo que você manda dali chega ao agente marcado como vindo da Tela, então dá para dizer "preenche aí pra mim" e ele entende que é sobre o que está na tela. A coluna só aparece quando o painel é aberto pelo DG Claw.',
+        porque: 'Você vê o agente trabalhando e conversa com ele no mesmo lugar, sem sair da tela cheia.',
       },
     ];
   }
@@ -90,6 +140,12 @@
   let abrindo = false;
   let carregou = false;   // a aba já foi desenhada uma vez
   let esperandoVnc = false; // depois de gravar a primeira senha, espera o x11vnc subir para abrir a tela
+  let senhaAberta = false;  // o formulário de troca de senha está aberto (só vale com senha já definida)
+  let telaCheia = false;    // a tela ocupa a janela inteira
+  let conversaColuna = true;  // largura grande: a coluna da conversa está à mostra
+  let conversaGaveta = false; // largura pequena: a gaveta da conversa está aberta
+  let agenteOcupado = false;  // a conversa embutida avisou que o agente está trabalhando
+  let mediaLarga = null;      // matchMedia da largura, com o ouvinte que alterna coluna e gaveta
 
   function raiz() { return document.getElementById('tela-root'); }
 
@@ -130,11 +186,10 @@
       <div id="tela-corpo"></div>`;
   }
 
-  function linhaStatus(rotulo, valor, bom, detalhe) {
-    const selo = valor === null ? 'nd' : (bom ? 'sim' : 'nao');
-    const texto = valor === null ? 'não consegui ver' : (bom ? 'sim' : 'não');
-    return `<li class="tela-linha"><span class="tela-selo ${selo}">${texto}</span>
-        <span class="tela-rotulo"><b>${esc(rotulo)}</b>${detalhe ? `<span class="tela-detalhe">${esc(detalhe)}</span>` : ''}</span></li>`;
+  function seloStatus(rotulo, valor) {
+    const classe = valor === null ? 'nd' : (valor ? 'sim' : 'nao');
+    const texto = valor === null ? 'não consegui ver' : (valor ? 'sim' : 'não');
+    return `<li class="tela-chip ${classe}">${esc(rotulo)}: <b>${texto}</b></li>`;
   }
 
   // A tela só faz sentido com a senha definida: sem ela o x11vnc nem sobe, e o noVNC abriria
@@ -157,14 +212,14 @@
     if (!s || s.erro) {
       corpo = `<div class="app-erro"><strong>Não consegui ver o estado da tela.</strong><p>${esc(s ? s.erro : 'sem resposta')}</p></div>`;
     } else {
-      corpo = `<ul class="tela-lista">
-        ${linhaStatus('Tela instalada', s.instalada, s.instalada, s.instalada ? '' : 'o serviço da tela não respondeu neste agente')}
-        ${linhaStatus('Senha da tela definida', s.senha_definida, s.senha_definida, s.senha_definida ? '' : 'defina uma abaixo para poder abrir a tela')}
-        ${linhaStatus('Navegador do agente respondendo', s.cdp, s.cdp, s.cdp ? '' : 'o agente ainda não consegue usar o navegador')}
+      corpo = `<ul class="tela-chips">
+        ${seloStatus('Instalada', s.instalada)}
+        ${seloStatus('Senha', s.senha_definida)}
+        ${seloStatus('Navegador', s.cdp)}
       </ul>
       ${blocoProblemas(s)}`;
     }
-    return `<div class="cartao" id="tela-status">
+    return `<div class="cartao tela-situacao" id="tela-status">
         <div class="section-title">Situação
           <button type="button" class="app-ajuda-secao" data-tutorial="status"
                   aria-label="O que a situação mostra" title="O que a situação mostra">?</button>
@@ -177,7 +232,7 @@
     const pronto = s.instalada && s.senha_definida;
     let motivo = '';
     if (!s.instalada) motivo = 'A tela não está instalada neste agente.';
-    else if (!s.senha_definida) motivo = 'Defina a senha da tela primeiro (formulário abaixo).';
+    else if (!s.senha_definida) motivo = 'Defina a senha da tela primeiro (cartão no topo).';
     return `<div class="cartao" id="tela-abrir">
         <div class="section-title">Abrir a tela
           <button type="button" class="app-ajuda-secao" data-tutorial="abrir"
@@ -186,6 +241,8 @@
         <div class="tela-botoes">
           <button type="button" class="btn-principal" id="tela-abrir-btn" ${pronto && !abrindo ? '' : 'disabled'}
                   title="${esc(motivo || 'Testa a ligação e abre o navegador do agente aqui embaixo.')}">Abrir a tela</button>
+          <button type="button" class="btn-leve" id="tela-cheia-btn" hidden
+                  title="Abre a tela do agente ocupando a janela inteira, com a conversa ao lado.">Tela cheia</button>
           <button type="button" class="btn-leve" id="tela-fechar-btn" hidden
                   title="Fecha a tela aqui. O navegador do agente continua ligado, com os seus logins.">Fechar a tela</button>
         </div>
@@ -195,31 +252,47 @@
       </div>`;
   }
 
-  function blocoSenha() {
-    const definida = !!(estado && estado.senha_definida);
-    const titulo = definida ? 'Trocar a senha da tela' : 'Defina a senha da tela';
-    const porque = definida ? '' : `<div class="tela-primeira" id="tela-primeira-senha"><p><b>Falta só isto para abrir a tela.</b>
-          A tela do navegador do agente é protegida por uma senha própria, além do login do painel, porque ali você fica logado nos seus sistemas.
-          Escolha uma agora (de 6 a 8 caracteres): depois de gravar, a tela abre sozinha.</p></div>`;
-    const aviso_ = aviso
-      ? `<div class="${aviso.tipo === 'ok' ? 'cofre-ok' : 'app-erro'} tela-aviso"><p>${esc(aviso.texto)}</p></div>` : '';
-    return `<div class="cartao" id="tela-senha">
-        <div class="section-title">${titulo}
-          <button type="button" class="app-ajuda-secao" data-tutorial="senha"
-                  aria-label="Sobre a senha da tela" title="Sobre a senha da tela">?</button>
-        </div>
-        ${porque}
-        <p class="tela-nota">Use de 6 a 8 caracteres, com letras sem acento, números e símbolos do teclado.
-          O VNC, o programa que mostra a tela, só usa 8 caracteres, então o painel não aceita mais que isso.
-          ${definida ? '<b>Trocar a senha desconecta quem estiver vendo a tela agora.</b>' : ''}</p>
-        ${aviso_}
-        <form id="tela-form-senha" autocomplete="off">
+  function formularioSenha(definida) {
+    return `<form id="tela-form-senha" autocomplete="off">
           <div class="tela-campo"><label for="tela-senha-nova">${definida ? 'Senha nova' : 'Senha da tela'}</label>
             <input type="password" id="tela-senha-nova" autocomplete="new-password" minlength="6" required spellcheck="false"></div>
           <div class="tela-campo"><label for="tela-senha-repetir">Repita a senha</label>
             <input type="password" id="tela-senha-repetir" autocomplete="new-password" minlength="6" required spellcheck="false"></div>
           <button type="submit" class="btn-principal" id="tela-senha-enviar">${definida ? 'Trocar a senha' : 'Definir a senha'}</button>
-        </form>
+        </form>`;
+  }
+
+  // Sem senha: cartão de destaque com o formulário sempre à mostra. Com senha: uma linha e um
+  // botão que abre o formulário de troca (que também abre sozinho se houver erro para mostrar).
+  function blocoSenha() {
+    const definida = !!(estado && estado.senha_definida);
+    const aviso_ = aviso
+      ? `<div class="${aviso.tipo === 'ok' ? 'cofre-ok' : 'app-erro'} tela-aviso"><p>${esc(aviso.texto)}</p></div>` : '';
+    const ajuda = `<button type="button" class="app-ajuda-secao" data-tutorial="senha"
+                  aria-label="Sobre a senha da tela" title="Sobre a senha da tela">?</button>`;
+    const regras = `<p class="tela-nota">Use de 6 a 8 caracteres, com letras sem acento, números e símbolos do teclado.
+          O VNC, o programa que mostra a tela, só usa 8 caracteres, então o painel não aceita mais que isso.
+          ${definida ? '<b>Trocar a senha desconecta quem estiver vendo a tela agora.</b>' : ''}</p>`;
+    if (!definida) {
+      return `<div class="cartao tela-destaque" id="tela-senha">
+        <div class="section-title">Primeiro acesso? Crie a senha da Tela ${ajuda}</div>
+        <div class="tela-primeira" id="tela-primeira-senha"><p><b>Falta só isto para abrir a tela.</b>
+          A tela do navegador do agente é protegida por uma senha própria, além do login do painel, porque ali você fica logado nos seus sistemas.
+          Escolha uma agora (de 6 a 8 caracteres): depois de gravar, a tela abre sozinha.</p></div>
+        ${regras}
+        ${aviso_}
+        ${formularioSenha(false)}
+      </div>`;
+    }
+    const aberto = senhaAberta || !!(aviso && aviso.tipo === 'erro');
+    return `<div class="cartao tela-senha-compacta" id="tela-senha">
+        <div class="tela-senha-linha">
+          <p>Senha da Tela definida. Ao abrir a Tela, digite essa senha (é diferente da senha do painel).</p>
+          <button type="button" class="btn-leve" id="tela-senha-alterar" aria-expanded="${aberto}">${aberto ? 'Cancelar' : 'Alterar senha'}</button>
+          ${ajuda}
+        </div>
+        ${aviso_}
+        ${aberto ? `${regras}${formularioSenha(true)}` : ''}
       </div>`;
   }
 
@@ -231,27 +304,20 @@
       || ['tela-senha-nova', 'tela-senha-repetir'].some((id) => { const c = document.getElementById(id); return !!(c && c.value); });
   }
 
-  // Três vagas fixas. A de "Abrir" só é redesenhada quando não há tela aberta: mover um iframe
-  // no documento o recarrega, e isso desconectaria quem está usando a tela.
+  // Três vagas fixas, sempre nesta ordem: senha, situação, abrir. A de "Abrir" só é redesenhada
+  // quando não há tela aberta: mover ou refazer um iframe no documento o recarrega, e isso
+  // desconectaria quem está usando a tela.
   // `preservarSenha`: na atualização periódica o formulário fica como está enquanto a pessoa o usa.
   function desenhar(preservarSenha) {
     const corpo = document.getElementById('tela-corpo');
     if (!corpo) return;
     if (!document.getElementById('tela-vaga-status')) {
-      corpo.innerHTML = '<div id="tela-vaga-status"></div><div id="tela-vaga-abrir"></div><div id="tela-vaga-senha"></div>';
+      corpo.innerHTML = '<div id="tela-vaga-senha"></div><div id="tela-vaga-status"></div><div id="tela-vaga-abrir"></div>';
     }
     document.getElementById('tela-vaga-status').innerHTML = blocoStatus();
     if (!preservarSenha || !senhaEmUso()) document.getElementById('tela-vaga-senha').innerHTML = blocoSenha();
     const vagaAbrir = document.getElementById('tela-vaga-abrir');
-    const telaAberta = !!vagaAbrir.querySelector('iframe');
-    if (!telaAberta) vagaAbrir.innerHTML = blocoAbrir();
-    // Sem senha, o formulário vem antes de tudo; com senha, a ordem de sempre (situação, abrir, senha).
-    const ordem = precisaDefinirSenha(estado) ? ['senha', 'status', 'abrir'] : ['status', 'abrir', 'senha'];
-    const pai = document.getElementById('tela-corpo');
-    // Com a tela aberta a ordem não muda: mover o iframe no documento o recarregaria.
-    if (!telaAberta && [...pai.children].map((c) => c.id).join() !== ordem.map((v) => `tela-vaga-${v}`).join()) {
-      ordem.forEach((v) => pai.appendChild(document.getElementById(`tela-vaga-${v}`)));
-    }
+    if (!vagaAbrir.querySelector('iframe')) vagaAbrir.innerHTML = blocoAbrir();
     ligarCorpo();
   }
 
@@ -263,6 +329,13 @@
     });
     uma(document.getElementById('tela-abrir-btn'), 'click', abrirTela);
     uma(document.getElementById('tela-fechar-btn'), 'click', fecharTela);
+    uma(document.getElementById('tela-cheia-btn'), 'click', entrarTelaCheia);
+    uma(document.getElementById('tela-senha-alterar'), 'click', () => {
+      const aberto = senhaAberta || !!(aviso && aviso.tipo === 'erro');
+      senhaAberta = !aberto;
+      aviso = null;
+      desenhar(false);
+    });
     const form = document.getElementById('tela-form-senha');
     uma(form, 'submit', enviarSenha);
   }
@@ -329,25 +402,147 @@
     sonda.onclose = falhouConexao;
   }
 
+  // Tudo o que a tela cheia precisa (barra, coluna e gaveta da conversa) nasce aqui, junto com o
+  // iframe da tela, numa única montagem. Depois disso nada é movido nem refeito dentro de
+  // #tela-janela: só classes mudam, e o iframe da conversa entra num contêiner próprio.
   function montarJanela(url) {
     mostrarResultado('');
     const janela = document.getElementById('tela-janela');
     if (!janela) return;
-    janela.innerHTML = `<iframe class="tela-iframe" src="${esc(url)}" title="Tela do navegador do agente" allow="clipboard-read; clipboard-write"></iframe>`;
-    const fechar = document.getElementById('tela-fechar-btn');
-    if (fechar) fechar.hidden = false;
+    janela.innerHTML = `<div class="tela-barra" id="tela-barra">
+        <span class="tela-barra-titulo">Tela do agente</span>
+        <span class="tela-barra-ocupado" id="tela-barra-ocupado" hidden>O agente está trabalhando</span>
+        <span class="tela-barra-aviso" id="tela-barra-aviso" hidden>A conversa ao lado só aparece quando o painel é aberto pelo DG Claw.</span>
+        <span class="tela-barra-espaco"></span>
+        <button type="button" class="tela-barra-btn" id="tela-conversa-btn" hidden aria-label="Conversa com o agente" aria-expanded="false"><span aria-hidden="true">&#9776;</span> Conversa</button>
+        <button type="button" class="tela-barra-btn" id="tela-sair-cheia-btn" aria-label="Sair da tela cheia" title="Sair da tela cheia (Esc)"><span aria-hidden="true">&#10005;</span></button>
+      </div>
+      <div class="tela-palco">
+        <div class="tela-area"><iframe class="tela-iframe" src="${esc(url)}" title="Tela do navegador do agente" allow="clipboard-read; clipboard-write"></iframe></div>
+        <div class="tela-conversa-fundo" id="tela-conversa-fundo"></div>
+        <aside class="tela-conversa" id="tela-conversa" aria-label="Conversa com o agente">
+          <button type="button" class="tela-barra-btn tela-conversa-fechar" id="tela-conversa-fechar" aria-label="Fechar a conversa e voltar para a Tela"><span aria-hidden="true">&#8250;</span> Voltar para a Tela</button>
+          <div class="tela-conversa-corpo" id="tela-conversa-corpo"></div>
+        </aside>
+      </div>`;
+    const dentro = (id) => document.getElementById(id);
+    const ligar = (id, fn) => { const el = dentro(id); if (el) el.addEventListener('click', fn); };
+    ligar('tela-sair-cheia-btn', sairTelaCheia);
+    ligar('tela-conversa-btn', alternarConversa);
+    ligar('tela-conversa-fechar', () => { conversaGaveta = false; aplicarModo(); });
+    ligar('tela-conversa-fundo', () => { conversaGaveta = false; aplicarModo(); });
+    if (window.matchMedia) {
+      mediaLarga = window.matchMedia(LARGURA_LARGA);
+      if (mediaLarga.addEventListener) mediaLarga.addEventListener('change', aoMudarLargura);
+    }
+    for (const id of ['tela-fechar-btn', 'tela-cheia-btn']) {
+      const b = document.getElementById(id);
+      if (b) b.hidden = false;
+    }
     const botao = document.getElementById('tela-abrir-btn');
     if (botao) botao.disabled = false;
   }
 
   function fecharTela() {
+    sairTelaCheia();
+    if (mediaLarga && mediaLarga.removeEventListener) mediaLarga.removeEventListener('change', aoMudarLargura);
+    mediaLarga = null;
     const janela = document.getElementById('tela-janela');
     if (janela) janela.innerHTML = '';
-    const fechar = document.getElementById('tela-fechar-btn');
-    if (fechar) fechar.hidden = true;
+    for (const id of ['tela-fechar-btn', 'tela-cheia-btn']) {
+      const b = document.getElementById(id);
+      if (b) b.hidden = true;
+    }
     mostrarResultado('');
     desenhar(true); // o botão acompanha o estado atual (a vaga fica parada com a tela aberta)
   }
+
+  // ─── Tela cheia e conversa ao lado ────────────────────────────
+
+  function ehLarga() { return !!(window.matchMedia && window.matchMedia(LARGURA_LARGA).matches); }
+
+  function alternarClasse(el, nome, ligada) {
+    if (el && el.classList) el.classList.toggle(nome, !!ligada);
+  }
+
+  function mostrar(id, visivel) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !visivel;
+  }
+
+  // Põe na tela o que as variáveis dizem. Só classes e atributos mudam: nada é movido.
+  function aplicarModo() {
+    const janela = document.getElementById('tela-janela');
+    if (!janela) return;
+    alternarClasse(janela, 'tela-cheia', telaCheia);
+    alternarClasse(janela, 'conv-recolhida', !conversaColuna);
+    alternarClasse(janela, 'conv-gaveta', conversaGaveta);
+    alternarClasse(janela, 'tela-agente-ativo', telaCheia && agenteOcupado);
+    const slug = slugDoCaminho(window.location.pathname);
+    mostrar('tela-conversa-btn', slug !== null);
+    mostrar('tela-barra-aviso', slug === null);
+    mostrar('tela-barra-ocupado', telaCheia && agenteOcupado);
+    const btn = document.getElementById('tela-conversa-btn');
+    if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(conversaVisivel()));
+    if (document.body && document.body.style) document.body.style.overflow = telaCheia ? 'hidden' : '';
+  }
+
+  function conversaVisivel() { return ehLarga() ? conversaColuna : conversaGaveta; }
+
+  // O iframe da conversa nasce na primeira vez que ela aparece e fica vivo até a tela fechar.
+  function garantirConversa() {
+    if (!telaCheia || !conversaVisivel()) return;
+    const url = urlConversaLado(slugDoCaminho(window.location.pathname));
+    const corpo = document.getElementById('tela-conversa-corpo');
+    if (!url || !corpo || document.getElementById('tela-conversa-iframe')) return;
+    corpo.innerHTML = `<iframe class="tela-conversa-iframe" id="tela-conversa-iframe" src="${esc(url)}" title="Conversa com o agente"></iframe>`;
+  }
+
+  function entrarTelaCheia() {
+    if (!document.getElementById('tela-barra')) return;
+    telaCheia = true;
+    conversaColuna = true;
+    conversaGaveta = false;
+    aplicarModo();
+    garantirConversa();
+  }
+
+  function sairTelaCheia() {
+    if (!telaCheia) return;
+    telaCheia = false;
+    conversaGaveta = false;
+    agenteOcupado = false;
+    aplicarModo();
+  }
+
+  function alternarConversa() {
+    if (ehLarga()) conversaColuna = !conversaColuna;
+    else conversaGaveta = !conversaGaveta;
+    aplicarModo();
+    garantirConversa();
+  }
+
+  function aoMudarLargura() {
+    conversaGaveta = false;
+    aplicarModo();
+    garantirConversa();
+  }
+
+  function aoApertarTecla(ev) {
+    if (telaCheia && ev && ev.key === 'Escape') sairTelaCheia();
+  }
+
+  function aoReceberMensagem(ev) {
+    if (!telaCheia) return;
+    const ifr = document.getElementById('tela-conversa-iframe');
+    const m = mensagemDaConversa(ev, window.location.origin, ifr ? ifr.contentWindow : null);
+    if (!m) return;
+    agenteOcupado = m.ocupado;
+    aplicarModo();
+  }
+
+  if (typeof document.addEventListener === 'function') document.addEventListener('keydown', aoApertarTecla);
+  if (typeof window.addEventListener === 'function') window.addEventListener('message', aoReceberMensagem);
 
   // ─── Senha ────────────────────────────────────────────────────
 
@@ -380,6 +575,7 @@
       desenhar();
       return;
     }
+    senhaAberta = false;
     const primeira = precisaDefinirSenha(estado);
     aviso = primeira
       ? { tipo: 'ok', texto: 'Senha da tela gravada. Ligando a tela...' }
@@ -488,9 +684,8 @@
     const anterior = estado;
     estado = s;
     try {
-      const semSenha = precisaDefinirSenha(s);
       return {
-        primeiro: semSenha ? 'senha' : 'status',
+        primeiro: 'senha',
         status: blocoStatus(),
         senha: blocoSenha(),
         abrir: blocoAbrir(),
@@ -500,5 +695,5 @@
     }
   }
 
-  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba };
+  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba, slugDoCaminho, urlConversaLado, mensagemDaConversa };
 })();

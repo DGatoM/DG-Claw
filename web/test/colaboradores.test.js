@@ -228,6 +228,16 @@ test('WebSocket: colaborador abre só o do agente dele; o de outro agente e o de
   } finally { await s.fechar(); }
 });
 
+test('colaborador com tela:true leva tela="1" antes do colaborador_id; o comando de barra dele continua texto comum', async () => {
+  const s = await cenario();
+  try {
+    const { c, id } = await colaboradorAtivo(s);
+    const r = await c.post('/api/v1/agents/ana/send', { json: { text: 'preenche aí', tela: true } });
+    assert.equal(r.status, 200, r.texto);
+    assert.match(s.rAna.rec.inputs[0].text, new RegExp(`^<dgchat from="colaborador: Maria \\(maria@x\\.com\\)" chat="c_ana" msg="[^"]+" ts="[^"]+" tela="1" colaborador_id="${id}">preenche aí</dgchat>$`));
+  } finally { await s.fechar(); }
+});
+
 test('mensagem do colaborador chega ao agente marcada como colaborador; a do dono continua "pessoa"', async () => {
   const s = await cenario();
   try {

@@ -59,6 +59,30 @@ with sync_playwright() as p:
     # sem browser.close(): isso derrubaria o Chrome do dono
 ```
 
+### Pedido vindo da Tela (tela="1")
+
+Quando o envelope da mensagem traz `tela="1"`, o dono está olhando a Tela com a conversa ao lado, e
+"preenche aí", "clica nesse botão" ou "o que tem nessa página?" falam da página que ele está vendo.
+Eu uso ESSA página: não abro outra, não troco de endereço sem necessidade e não crio contexto novo.
+
+```python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
+    contexto = browser.contexts[0]
+    paginas = contexto.pages
+    # a aba que ele vê é a visível; na dúvida, a primeira da lista (a mesma que o /json lista como ativa)
+    visiveis = [pg for pg in paginas if pg.evaluate('document.visibilityState') == 'visible']
+    pagina = (visiveis or paginas)[0]
+    pagina.get_by_label('Nome').fill('Maria da Silva')
+    # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
+```
+
+Se não houver nenhuma página aberta, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
+terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o que fiz. Login, senha, 2FA e
+captcha seguem com o dono, pelo teclado dele (seção 1).
+
 ## 3. O que eu não faço
 
 - Não fecho o Chrome (`browser.close()`, `pkill chrome`, `systemctl stop dgclaw-tela-chrome`).
