@@ -8,6 +8,7 @@
  *   GET /api/tela             status: { ok, instalada, senha_definida, vnc, cdp, navegador, url_externa, caminho_websockify,
  *                                       problemas: [{ codigo, nivel, texto, como_resolver }] }
  *   PUT /api/tela/senha       { senha } grava o rfbauth (só humano: chave de API recebe 403)
+ *   GET /api/tela/aba-visivel { ok, aba:{ alvo, carga } | null, motivo? } a aba que o dono está vendo (só o dono; ver lib/tela-aba.js)
  *   GET /tela/novnc/*         os arquivos do noVNC, buscados por HTTP em DGCLAW_TELA_NOVNC
  *   WS  /tela/websockify      o WebSocket do noVNC, repassado em bytes crus (server.on('upgrade'))
  *
@@ -35,6 +36,7 @@ const http = require('http');
 const net = require('net');
 const rateLimit = require('express-rate-limit');
 const { validarSenha, gravarRfbauth } = require('./tela-senha');
+const { criarSondaAba } = require('./tela-aba');
 
 const PADRAO_NOVNC = '127.0.0.1:6080';
 const PADRAO_SENHA = '/home/agente/.dgclaw/tela/vnc.senha';
@@ -219,6 +221,28 @@ function registrar(router, o) {
     } catch (err) {
       log(`[painel] Tela: GET /api/tela quebrou: ${err.stack || err.message}`);
       res.status(500).json({ error: `Não consegui montar o status da tela: ${err.message}`, howToFix: 'Veja o registro do painel e tente de novo.' });
+    }
+  });
+
+  // A aba que o dono vê agora, para o Web prender o pedido da conversa ao lado a ela. Só o dono: o colaborador
+  // não usa a Tela. Nunca devolve URL nem título.
+  const sondarAba = o.sondaAba || criarSondaAba({ cdp, log });
+  router.get('/api/tela/aba-visivel', async (req, res) => {
+    if (req.get('x-dgclaw-papel') === 'colaborador') {
+      return res.status(403).json({ ok: false, error: 'A Tela e as abas dela são só do dono do DG Claw.', howToFix: 'Peça ao dono.' });
+    }
+    try {
+      const r = await sondarAba();
+      if (!r.ok) {
+        return res.status(r.status || 502).json({
+          ok: false, motivo: r.motivo, error: `Não consegui ver a aba da Tela: ${r.motivo}.`,
+          howToFix: 'Confira se o navegador do agente está de pé na aba Tela. Enquanto isso o pedido segue sem vínculo com a aba.',
+        });
+      }
+      return res.json(r.aba ? { ok: true, aba: r.aba } : { ok: true, aba: null, motivo: r.motivo });
+    } catch (err) {
+      log(`[painel] Tela: GET /api/tela/aba-visivel quebrou: ${err.stack || err.message}`);
+      return res.status(500).json({ ok: false, motivo: 'erro interno ao consultar o navegador', error: `Não consegui ver a aba da Tela: ${err.message}`, howToFix: 'Veja o registro do painel e tente de novo.' });
     }
   });
 

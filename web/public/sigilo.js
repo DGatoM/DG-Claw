@@ -465,9 +465,10 @@
       }
     }
 
-    function liga(sim) {
+    // deOutraJanela: a mudança veio do evento 'storage' (outra janela já gravou), então não grava de novo.
+    function liga(sim, deOutraJanela) {
       ligado = sim;
-      try { win.localStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado no aparelho:', e.message); }
+      if (!deOutraJanela) try { win.localStorage.setItem(CHAVE, sim ? '1' : '0'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado no aparelho:', e.message); }
       corpo.classList.toggle('sigilo', sim);
       reveladosId.clear();
       pintaBotao(); pintaAviso();
@@ -515,6 +516,12 @@
       btn.innerHTML = '<svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-eye"/></svg> <span class="lbl">mostrando</span>';
       if (tools) tools.insertBefore(btn, doc.getElementById('btnVoz') || (doc.getElementById('btnLembretes') || {}).nextSibling || tools.firstChild); else (doc.getElementById('cabecalho') || corpo).appendChild(btn);
       btn.addEventListener('click', () => liga(!ligado));
+      // o estado fica no aparelho: ligar ou desligar numa janela (a conversa da Tela, por exemplo) vale nas outras abertas
+      if (win.addEventListener) win.addEventListener('storage', (ev) => {
+        if (!ev || ev.key !== CHAVE) return;
+        const novo = ev.newValue === '1';
+        if (novo !== ligado) liga(novo, true);
+      });
       criaAviso();
       wrap.addEventListener('click', aoClicar, true);
       corpo.addEventListener('click', (ev) => { if (ev.target && ev.target.closest && ev.target.closest('[data-sigx]')) aoClicar(ev); }, true);

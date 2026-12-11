@@ -446,6 +446,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
       if (f.pai) f.pai.filhos = f.pai.filhos.filter((x) => x !== f);
       f.pai = this; this.filhos.push(f); return f;
     }
+    remove() { if (this.pai) { this.pai.filhos = this.pai.filhos.filter((x) => x !== this); this.doc.removidos++; this.pai = null; } }
     contains(n) { for (let x = n; x; x = x.pai) if (x === this) return true; return false; }
     addEventListener(ev, fn) { (this.ouvintes[ev] = this.ouvintes[ev] || []).push(fn); }
     disparar(ev, dados) { (this.ouvintes[ev] || []).forEach((fn) => fn({ preventDefault() {}, ...dados })); }
@@ -474,7 +475,11 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     janela.addEventListener = (t, fn) => { ouvidos.janela[t] = fn; };
     if (opcoes.larga !== undefined) janela.matchMedia = () => ({ matches: opcoes.larga, addEventListener() {}, removeEventListener() {} });
     doc.body = doc.corpo; doc.corpo.style = {};
-    new Function('window', 'document', 'fetch', 'WebSocket', fonteTela)(janela, doc, fetchFalso, WebSocketFalso);
+    // A seção Tela do painel (no index.html ela existe desde o começo) e o vigia dela.
+    const secao = new No(doc, 'section', 'id="panel-tela" class="panel active"'); secao.pai = doc.corpo; doc.corpo.filhos.push(secao);
+    const vigias = [];
+    class MutationObserverFalso { constructor(fn) { this.fn = fn; vigias.push(this); } observe() {} }
+    new Function('window', 'document', 'fetch', 'WebSocket', 'MutationObserver', fonteTela)(janela, doc, fetchFalso, WebSocketFalso, MutationObserverFalso);
     // O refreshCurrentPanel REAL do app.js, com currentTab='tela' e um loadPanel que replica o caso 'tela'.
     const trecho = /async function refreshCurrentPanel\(\) \{[\s\S]*?\n\}\n/.exec(appJs);
     if (!trecho) throw new Error('não achei refreshCurrentPanel no app.js');
@@ -485,7 +490,7 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
       if (tab === 'tela') await janela.DGTela.carregar();
     };
     const refresh = new Function('currentTab', 'tabLoaded', 'loadPanel', `${trecho[0]}\nreturn refreshCurrentPanel;`)('tela', tabLoaded, loadPanel);
-    return { doc, janela, ouvidos, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
+    return { doc, janela, ouvidos, secao, vigias, resp, chamadas, sockets, refresh, carregar: () => loadPanel('tela'), vaga: (v) => doc.getElementById(`tela-vaga-${v}`) };
   }
   const fonte = fs.readFileSync(path.join(AQUI, 'public/js/tela.js'), 'utf-8');
   const appJs = fs.readFileSync(path.join(AQUI, 'public/js/app.js'), 'utf-8');
@@ -666,38 +671,66 @@ console.log('\nAtualização automática não derruba a tela (issue #108)');
     if (larga) ok(!!conv() && !eh('conv-recolhida') && /^\/a\/ana\?embutida=1&contexto=tela$/.test(env.doc.getElementById('tela-conversa-corpo').innerHTML.match(/src="([^"]+)"/)[1].replace(/&amp;/g, '&')), 'larga: o botão Conversa abre a coluna, com a URL do agente');
     else ok(!!conv() && eh('conv-gaveta'), 'estreita: o botão abre a gaveta e cria o iframe da conversa');
     const ifc = conv();
-    const enviadas = [];
-    ifc.contentWindow = { postMessage: (dado, origem) => enviadas.push({ dado, origem }) };
-    const ultimaVisivel = () => (enviadas.length ? enviadas[enviadas.length - 1].dado.visivel : undefined);
     const msg = (ocupado, source = ifc.contentWindow, origin = 'http://painel.teste') => env.ouvidos.janela.message({ origin, source, data: { tipo: 'dgclaw:tela-conversa', ocupado } });
+    ifc.contentWindow = {};
     msg(true);
     ok(eh('tela-agente-ativo') && !env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: ocupado liga o brilho e o texto da barra`);
     msg(false);
     ok(!eh('tela-agente-ativo') && env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: ocupado false desliga`);
     msg(true, {}); msg(true, ifc.contentWindow, 'http://outro.teste');
     ok(!eh('tela-agente-ativo'), `${rotulo}: mensagem de outra janela ou origem é ignorada`);
-    env.doc.getElementById('tela-conversa-btn').disparar('click');
-    ok(conv() === ifc && ifc.conectado, `${rotulo}: esconder a conversa não remove o iframe`);
-    ok(ultimaVisivel() === false && enviadas.every((e) => e.dado.tipo === 'dgclaw:tela-visivel' && e.origem === 'http://painel.teste'), `${rotulo}: esconder a conversa avisa o iframe (visivel:false, na origem do painel)`);
-    env.doc.getElementById('tela-conversa-btn').disparar('click');
-    ok(ultimaVisivel() === true, `${rotulo}: mostrar de novo avisa visivel:true`);
-    const total = enviadas.length;
-    env.doc.getElementById('tela-conversa-btn').disparar('click'); env.doc.getElementById('tela-conversa-btn').disparar('click');
-    ok(enviadas.length === total + 2, `${rotulo}: cada mudança manda uma mensagem`);
+    ok(!/tela-visivel/.test(fonte), `${rotulo}: o aviso dgclaw:tela-visivel não existe mais`);
+    // recolher a coluna ou fechar a gaveta: o iframe sai do documento
     msg(true);
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(!conv() && !ifc.conectado && ifc.src === 'about:blank', `${rotulo}: esconder a conversa remove o iframe (src em branco antes)`);
+    ok(!eh('tela-agente-ativo') && env.doc.getElementById('tela-barra-ocupado').hidden, `${rotulo}: sem iframe o brilho e o texto de ocupado somem`);
+    env.doc.getElementById('tela-conversa-btn').disparar('click');
+    ok(!!conv() && conv() !== ifc && conv().conectado, `${rotulo}: reabrir cria um iframe novo`);
+    if (!larga) {
+      env.doc.getElementById('tela-conversa-fechar').disparar('click');
+      ok(!conv(), 'estreita: "Voltar para a Tela" fecha a gaveta e remove o iframe');
+      env.doc.getElementById('tela-conversa-btn').disparar('click');
+      env.doc.getElementById('tela-conversa-fundo').disparar('click');
+      ok(!conv(), 'estreita: clicar no fundo fecha a gaveta e remove o iframe');
+      env.doc.getElementById('tela-conversa-btn').disparar('click');
+      ok(!!conv(), 'estreita: a gaveta reabre com iframe');
+    }
+    const ifc2 = conv();
+    ifc2.contentWindow = {};
+    env.ouvidos.janela.message({ origin: 'http://painel.teste', source: ifc2.contentWindow, data: { tipo: 'dgclaw:tela-conversa', ocupado: true } });
     await env.refresh();
-    ok(eh('tela-cheia') && env.doc.querySelector('iframe') === iframe && iframe.conectado && env.doc.appends.length === 0, `${rotulo}: a atualização periódica não derruba a tela cheia nem move nada`);
+    ok(eh('tela-cheia') && env.doc.querySelector('iframe') === iframe && iframe.conectado && conv() === ifc2 && ifc2.conectado, `${rotulo}: a atualização periódica não derruba a tela cheia nem a conversa à vista`);
     env.ouvidos.doc.keydown({ key: 'Enter' });
     ok(eh('tela-cheia'), `${rotulo}: outra tecla não sai`);
     env.ouvidos.doc.keydown({ key: 'Escape' });
     ok(!eh('tela-cheia') && env.doc.corpo.style.overflow === '' && env.doc.querySelector('iframe') === iframe, `${rotulo}: Esc sai da tela cheia, destrava a rolagem e mantém a tela`);
-    ok(ultimaVisivel() === false, `${rotulo}: sair da tela cheia avisa o iframe que a conversa ficou escondida`);
+    ok(!conv() && !ifc2.conectado, `${rotulo}: sair da tela cheia remove o iframe da conversa`);
     ok(!eh('tela-agente-ativo'), `${rotulo}: fora da tela cheia o brilho não aparece`);
-    msg(false); msg(true);
     env.doc.getElementById('tela-cheia-btn').disparar('click');
-    ok(eh('tela-agente-ativo') && ultimaVisivel() === false && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: o último estado ocupado sobrevive a sair e voltar da tela cheia, e a conversa volta recolhida avisando visivel:false`);
+    ok(!conv() && !eh('tela-agente-ativo') && eh('conv-recolhida') && !eh('conv-gaveta'), `${rotulo}: ao voltar à tela cheia o estado ocupado antigo não vale, e a conversa volta recolhida e sem iframe`);
     env.doc.getElementById('tela-sair-cheia-btn').disparar('click');
     ok(!eh('tela-cheia'), `${rotulo}: o botão X sai da tela cheia`);
+
+    // trocar de seção do painel por #aba= sai da tela cheia e remove a conversa
+    const abrirConversa = () => {
+      env.doc.getElementById('tela-cheia-btn').disparar('click');
+      env.doc.getElementById('tela-conversa-btn').disparar('click');
+    };
+    abrirConversa();
+    ok(eh('tela-cheia') && !!conv(), `${rotulo}: tela cheia e conversa abertas de novo`);
+    env.janela.location.hash = '#aba=tela';
+    env.ouvidos.janela.hashchange();
+    ok(eh('tela-cheia') && !!conv(), `${rotulo}: #aba=tela não mexe em nada`);
+    env.janela.location.hash = '#aba=status';
+    env.ouvidos.janela.hashchange();
+    ok(!eh('tela-cheia') && !conv() && env.doc.corpo.style.overflow === '', `${rotulo}: trocar para outra seção por #aba= sai da tela cheia e remove o iframe`);
+    abrirConversa();
+    // trocar de seção sem hash (clique no menu): a seção perde a classe active e o vigia avisa
+    env.secao.classes.delete('active');
+    env.vigias.forEach((v) => v.fn());
+    ok(!eh('tela-cheia') && !conv(), `${rotulo}: a seção Tela deixar de estar ativa sai da tela cheia e remove o iframe`);
+    env.secao.classes.add('active');
     env.doc.getElementById('tela-cheia-btn').disparar('click');
     env.doc.getElementById('tela-fechar-btn').disparar('click');
     ok(!env.doc.querySelector('iframe') && !conv() && env.doc.corpo.style.overflow === '' && env.doc.getElementById('tela-cheia-btn').hidden, `${rotulo}: fechar a tela remove as duas telas e destrava a rolagem`);

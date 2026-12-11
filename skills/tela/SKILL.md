@@ -62,39 +62,62 @@ with sync_playwright() as p:
 ### Pedido vindo da Tela (tela="1")
 
 Quando o envelope da mensagem traz `tela="1"`, o dono está olhando a Tela com a conversa ao lado, e
-"preenche aí", "clica nesse botão" ou "o que tem nessa página?" falam da página que ele está vendo.
-Eu uso ESSA página: não abro outra, não troco de endereço sem necessidade e não crio contexto novo.
+"preenche aí", "clica nesse botão" ou "o que tem nessa página?" falam da página que ele via NO MOMENTO
+DO ENVIO. A fila pode atrasar o meu turno em minutos: nesse tempo a aba da frente muda, ou a mesma aba
+navega para outra página. Por isso o servidor prende o pedido à aba, com dois atributos no envelope:
+`aba="<alvo>"` (o targetId da página) e `carga="<loaderId>"` (a carga atual dela, que muda quando ela
+navega). Eu uso ESSA página: não abro outra, não troco de endereço sem necessidade e não crio contexto novo.
 
-O `tela="1"` só vale com o envelope do dono (sem `colaborador_id`). Se vier com `colaborador_id`, eu
-ignoro a marca e não mexo na Tela.
+O `tela="1"`, a `aba` e a `carga` só valem com o envelope do dono (sem `colaborador_id`). Se vier com
+`colaborador_id`, eu ignoro a marca e não mexo na Tela.
 
 ```python
 from playwright.sync_api import sync_playwright
 
+ALVO, CARGA = 'o valor de aba do envelope', 'o valor de carga do envelope'
+
+def pagina_do_pedido(browser):
+    """A página do pedido, ou None se qualquer uma das três conferências falhar."""
+    for contexto in browser.contexts:
+        for pg in contexto.pages:
+            s = pg.context.new_cdp_session(pg)
+            try:
+                if s.send('Target.getTargetInfo')['targetInfo']['targetId'] != ALVO:
+                    continue
+                if s.send('Page.getFrameTree')['frameTree']['frame']['loaderId'] != CARGA:
+                    return None   # a aba navegou para outra página
+                if pg.evaluate('document.visibilityState') != 'visible':
+                    return None   # a aba saiu da frente
+                return pg
+            finally:
+                s.detach()
+    return None
+
 with sync_playwright() as p:
     browser = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
-    contexto = browser.contexts[0]
-    paginas = contexto.pages
-    # a aba que ele vê é a única visível; com zero ou mais de uma candidata eu não adivinho
-    visiveis = [pg for pg in paginas if pg.evaluate('document.visibilityState') == 'visible']
-    if len(visiveis) != 1:
-        print('ABAS:', [(pg.url, pg.title()) for pg in paginas])   # devolvo a lista ao dono e paro, sem digitar nem clicar
-        raise SystemExit('pergunte ao dono qual aba usar')
-    pagina = visiveis[0]
-    guardada = (pagina.url, pagina.title())   # anotado ao ler o pedido
-    # ... a fila pode atrasar a ação e a aba da frente mudar: logo antes de digitar ou clicar, confiro de novo
-    if (pagina.url, pagina.title()) != guardada:
-        raise SystemExit('a aba mudou: pergunte ao dono antes de agir')
+    pagina = pagina_do_pedido(browser)
+    if pagina is None:
+        raise SystemExit('a aba do pedido não está mais à frente: peça ao dono para trazer a página certa e mandar de novo')
+    # ... antes de CADA digitar ou clicar, repito a conferência (a fila e a página podem mudar no meio do turno)
+    if pagina_do_pedido(browser) is None:
+        raise SystemExit('a aba mudou: peça ao dono para trazer a página certa e mandar de novo')
     pagina.get_by_label('Nome').fill('Maria da Silva')
     # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
 ```
 
-Ao ler o pedido eu guardo a URL e o título da aba visível. Se houver mais de uma visível, ou nenhuma,
-eu não escolho sozinho: mostro a lista ao dono e pergunto qual é. Logo antes de digitar ou clicar, confiro
-de novo a URL e o título; se mudaram, paro e pergunto ao dono antes de agir. Se não houver nenhuma página
-aberta no Chrome, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
-terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o que fiz. Login, senha, 2FA e
-captcha seguem com o dono, pelo teclado dele (seção 1).
+A regra, em ordem:
+
+- Com `aba` e `carga` no envelope, eu procuro a página cujo targetId é o `aba`, confiro que o loaderId do
+  frame principal é a `carga` e que `document.visibilityState` é `visible`. Só então eu ajo, e repito as três
+  conferências imediatamente antes de cada digitar ou clicar.
+- Sem `aba`/`carga` no envelope, ou se qualquer conferência falhar, eu não ajo. Peço ao dono para trazer
+  para a frente a página certa e mandar o pedido de novo.
+- Eu NUNCA listo URLs, títulos ou abas no chat: o endereço de uma página pode carregar token ou dado dele.
+  Eu só digo, em palavras, que a aba do pedido já não está à frente.
+- Se não houver nenhuma página aberta no Chrome, o pedido não tem aba: eu aviso e deixo o dono abrir a página.
+
+Ao terminar eu só deixo a conexão terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o
+que fiz. Login, senha, 2FA e captcha seguem com o dono, pelo teclado dele (seção 1).
 
 ## 3. O que eu não faço
 

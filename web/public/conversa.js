@@ -3620,17 +3620,14 @@ let epLidoEnviado = 0, lidoTimer = null;
 /* Só conta como lida a conversa que a pessoa está vendo no fim: rolar lá em cima relendo o passado
    não pode marcar como lidas as respostas novas que ainda estão abaixo. */
 const pertoDoFim = () => distanciaDoFim() < 160;
-/* Embutida na Tela, o painel avisa quando a conversa está escondida (coluna recolhida, gaveta fechada):
-   escondida, ela não conta como "vista" nem como "lida". */
-function conversaVisivelNaTela() { const t = window.DGConversaTela; return !(t && t.ativo) || t.visivel(); }
 function agendaLido() {
-  if (document.visibilityState !== 'visible' || !conversaVisivelNaTela() || !msgs.length || !pertoDoFim()) return;
+  if (document.visibilityState !== 'visible' || !msgs.length || !pertoDoFim()) return;
   const ep = maiorEp();
   if (!(ep > epLidoEnviado)) return;
   clearTimeout(lidoTimer);
   lidoTimer = setTimeout(() => {
     lidoTimer = null;
-    if (document.visibilityState !== 'visible' || !conversaVisivelNaTela() || !pertoDoFim()) return;
+    if (document.visibilityState !== 'visible' || !pertoDoFim()) return;
     const alvo = maiorEp();
     if (!(alvo > epLidoEnviado)) return;
     api(API + '/lido', { method: 'POST', body: { ep: alvo }, timeoutMs: 15000 })
@@ -3642,7 +3639,7 @@ function agendaLido() {
    a marca na hora). Uma vez por carregamento da página, quando ela está visível. */
 let abriuAvisado = false;
 function avisaAbriu() {
-  if (abriuAvisado || document.visibilityState !== 'visible' || !conversaVisivelNaTela()) return;
+  if (abriuAvisado || document.visibilityState !== 'visible') return;
   abriuAvisado = true;
   api(API + '/lido', { method: 'POST', body: { abriu: true }, timeoutMs: 15000 })
     .catch(e => { abriuAvisado = false; console.warn('não consegui avisar o servidor que abri a conversa (a marca de não lida pode continuar):', e.message); });
@@ -3650,7 +3647,7 @@ function avisaAbriu() {
 /* "Estou vendo": a cada 20 s com a aba visível. O servidor deixa de mandar aviso no celular de uma conversa
    que a pessoa está olhando agora. */
 function avisaVendo() {
-  if (document.visibilityState !== 'visible' || !conversaVisivelNaTela()) return;
+  if (document.visibilityState !== 'visible') return;
   api(API + '/vendo', { method: 'POST', body: {}, timeoutMs: 10000 })
     .catch(e => console.warn('não consegui avisar que estou vendo esta conversa (o celular pode avisar à toa):', e.message));
 }
@@ -3802,7 +3799,6 @@ let gravacao = null;       // { stream, rec, pedacos, mime, inicio, parado }
 let pedindoMic = false;    // getUserMedia em voo: o segundo toque espera
 let transcrevendo = false;
 let timerGravando = null;
-let descartaPedidoMic = false;   // a conversa foi escondida com a permissão do microfone pendente
 
 function tempoGravando() {
   const t0 = gravacao && gravacao.inicio;
@@ -3877,14 +3873,6 @@ async function comecaGravar() {
     pedindoMic = false;
     if (!stream) filaRetoma();    // o microfone não abriu: a leitura volta
   }
-  if (descartaPedidoMic || !conversaVisivelNaTela()) {
-    // a conversa ficou escondida enquanto a permissão estava pendente: não começa a gravar
-    descartaPedidoMic = false;
-    soltaMicrofone({ stream: stream });
-    filaRetoma();
-    estadoOcioso();
-    return;
-  }
   const g = { stream: stream, rec: null, pedacos: [], mime: mime, inicio: 0, parado: false,
               erro: null, blob: null, aoParar: null };
   let r;
@@ -3947,13 +3935,6 @@ async function comecaGravar() {
     filaRetoma();
   }
 }
-
-/* Chamado pelo conversa-tela.js quando o painel esconde a conversa: nada de microfone aberto sem ninguém
-   olhando. A gravação em curso é descartada (nada é enviado) e o pedido de permissão pendente não começa. */
-window.DGConversaTelaAoEsconder = () => {
-  if (pedindoMic) descartaPedidoMic = true;
-  if (gravando || gravacao) cancelaGravacao();
-};
 
 /* Termina a gravação e devolve o blob (ou null se não sobrou nada). */
 function paraGravacao() {
@@ -4271,6 +4252,7 @@ async function mandaTexto(pend, semEsperar) {
   if (d && d.fila && d.fila.motivo) { pend.fila = d.fila.motivo; pend.msgId = d.fila.msg || pend.msgId || null; pend.filaEm = atvAgoraMs(); }
   const ficou = entregue(pend, d);
   avisaEntrega(pend, true);
+  if (window.DGConversaTela) window.DGConversaTela.sincronizaRascunho();   // entregue: o rascunho da Tela some
   if (!ficou) return true;
   // comando que não responde com fala (/compact, /context...): não fica no "esperando a resposta"
   const semResposta = !!(d && d.comando && d.comando.espera_resposta === false);

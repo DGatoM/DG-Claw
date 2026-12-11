@@ -285,7 +285,7 @@ test('tela: só marca como lido perto do fim e reavalia ao rolar; o poll só rod
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   assert.match(js, /const pertoDoFim = \(\) => distanciaDoFim\(\) < 160;/);
   assert.match(js, /!msgs\.length \|\| !pertoDoFim\(\)\) return;/);
-  assert.match(js, /document\.visibilityState !== 'visible' \|\| !conversaVisivelNaTela\(\) \|\| !pertoDoFim\(\)\) return;/);
+  assert.match(js, /document\.visibilityState !== 'visible' \|\| !pertoDoFim\(\)\) return;/);
   assert.match(js, /chat\.addEventListener\('scroll', agendaLido/);
   // o poll agora traz também o estado dos agentes: 10 s com a aba visível, 60 s escondida
   assert.match(js, /if \(document\.visibilityState !== 'visible' && agora - ultimoEstados < 60000\) return;/);

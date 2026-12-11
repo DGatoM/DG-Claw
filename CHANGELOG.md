@@ -14,7 +14,9 @@ quando existem. Com a Tela aberta, o botão "Tela cheia" faz o navegador do agen
 com o mesmo agente abre pelo botão Conversa, no topo, numa coluna à direita (no celular, num painel por cima da Tela). Ela
 começa recolhida, para não aparecer quando você mostra a Tela a alguém, e o botão do olho (modo sigilo) continua nela.
 Tudo o que você manda dessa conversa chega ao agente marcado como vindo da Tela (`tela="1"` no envelope, ou `tela: true`
-no `POST /api/v1/agents/<agente>/send`), e ele age direto na página que você está vendo. Enquanto o agente trabalha, as
+no `POST /api/v1/agents/<agente>/send`), e ele age direto na página que você está vendo. O pedido fica preso à
+página que estava na frente quando você mandou: se ela mudar antes de o agente chegar nele, o agente não mexe em nada e
+pede para você trazer a página certa para a frente. Enquanto o agente trabalha, as
 bordas da Tela ganham um brilho azul. A instrução nova do agente entra sozinha na atualização, como as outras do ambiente.
 
 ## [1.2.0] - 2026-12-10

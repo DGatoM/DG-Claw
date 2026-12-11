@@ -76,3 +76,13 @@ test('mudar os trechos invalida o que já foi calculado', () => {
   m.registra('fale com o Pedro', ['Pedro']);
   assert.equal(m.aplica('fale com o Pedro'), 'fale com o P****');
 });
+
+test('o estado do modo escondido vem do localStorage e uma mudança feita em outra janela é aplicada pelo evento storage', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
+  assert.match(js, /win\.localStorage\.getItem\(CHAVE\)/);
+  assert.match(js, /win\.addEventListener\('storage'/);
+  assert.match(js, /ev\.key !== CHAVE/);
+  assert.match(js, /liga\(novo, true\)/);
+  assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
+});

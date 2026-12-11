@@ -145,7 +145,7 @@
   let conversaColuna = false; // largura grande: a coluna da conversa está à mostra (começa recolhida a cada tela cheia)
   let conversaGaveta = false; // largura pequena: a gaveta da conversa está aberta
   let agenteOcupado = false;  // a conversa embutida avisou que o agente está trabalhando (vale enquanto o iframe existir)
-  let conversaAvisadaVisivel = null; // o último "visível" mandado ao iframe da conversa (null: nada ainda)
+  let vigiaPainel = null;     // MutationObserver da seção Tela do painel (sair dela desliga a tela cheia)
   let mediaLarga = null;      // matchMedia da largura, com o ouvinte que alterna coluna e gaveta
 
   function raiz() { return document.getElementById('tela-root'); }
@@ -405,7 +405,8 @@
 
   // Tudo o que a tela cheia precisa (barra, coluna e gaveta da conversa) nasce aqui, junto com o
   // iframe da tela, numa única montagem. Depois disso nada é movido nem refeito dentro de
-  // #tela-janela: só classes mudam, e o iframe da conversa entra num contêiner próprio.
+  // #tela-janela: só classes mudam, e o iframe da conversa é criado e removido dentro do contêiner
+  // próprio dele, conforme a conversa esteja à vista ou não.
   function montarJanela(url) {
     mostrarResultado('');
     const janela = document.getElementById('tela-janela');
@@ -436,6 +437,7 @@
       mediaLarga = window.matchMedia(LARGURA_LARGA);
       if (mediaLarga.addEventListener) mediaLarga.addEventListener('change', aoMudarLargura);
     }
+    vigiarSecaoDoPainel();
     for (const id of ['tela-fechar-btn', 'tela-cheia-btn']) {
       const b = document.getElementById(id);
       if (b) b.hidden = false;
@@ -447,7 +449,6 @@
   function fecharTela() {
     sairTelaCheia();
     agenteOcupado = false;       // o iframe da conversa some junto: o último estado deixa de valer
-    conversaAvisadaVisivel = null;
     if (mediaLarga && mediaLarga.removeEventListener) mediaLarga.removeEventListener('change', aoMudarLargura);
     mediaLarga = null;
     const janela = document.getElementById('tela-janela');
@@ -477,6 +478,7 @@
   function aplicarModo() {
     const janela = document.getElementById('tela-janela');
     if (!janela) return;
+    sincronizarConversa();
     alternarClasse(janela, 'tela-cheia', telaCheia);
     alternarClasse(janela, 'conv-recolhida', !conversaColuna);
     alternarClasse(janela, 'conv-gaveta', conversaGaveta);
@@ -488,35 +490,59 @@
     const btn = document.getElementById('tela-conversa-btn');
     if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(conversaVisivel()));
     if (document.body && document.body.style) document.body.style.overflow = telaCheia ? 'hidden' : '';
-    avisarVisibilidadeDaConversa();
-  }
-
-  // Conversa escondida (coluna recolhida, gaveta fechada, fora da tela cheia): o iframe precisa saber, para
-  // soltar o microfone e parar de dizer que alguém está olhando. Só manda quando o estado muda.
-  function avisarVisibilidadeDaConversa() {
-    const ifr = document.getElementById('tela-conversa-iframe');
-    if (!ifr || !ifr.contentWindow) return;
-    const visivel = telaCheia && conversaVisivel();
-    if (conversaAvisadaVisivel === visivel) return;
-    if (typeof ifr.contentWindow.postMessage !== 'function') return;
-    try {
-      ifr.contentWindow.postMessage({ tipo: 'dgclaw:tela-visivel', visivel }, window.location.origin);
-      conversaAvisadaVisivel = visivel;
-    } catch (e) {
-      console.warn('Tela: não consegui avisar a conversa se ela está visível (o microfone pode continuar aberto):', e.message);
-    }
   }
 
   function conversaVisivel() { return ehLarga() ? conversaColuna : conversaGaveta; }
 
-  // O iframe da conversa nasce na primeira vez que ela aparece e fica vivo até a tela fechar.
-  function garantirConversa() {
-    if (!telaCheia || !conversaVisivel()) return;
-    const url = urlConversaLado(slugDoCaminho(window.location.pathname));
+  // A conversa só existe enquanto está à vista (tela cheia, coluna ou gaveta aberta, seção Tela ativa).
+  // Fora disso o iframe é removido do documento (com src em branco antes, para o navegador descarregar de
+  // verdade): sem quadro escondido não há microfone aberto, áudio tocando nem "estou vendo" sem ninguém
+  // olhando. O rascunho do campo fica guardado pelo próprio quadro (conversa-tela.js).
+  function sincronizarConversa() {
     const corpo = document.getElementById('tela-conversa-corpo');
-    if (!url || !corpo || document.getElementById('tela-conversa-iframe')) return;
+    if (!corpo) return;
+    const ifr = document.getElementById('tela-conversa-iframe');
+    const aVista = telaCheia && conversaVisivel() && secaoTelaAtiva();
+    if (!aVista) {
+      if (ifr) {
+        ifr.src = 'about:blank';
+        if (typeof ifr.remove === 'function') ifr.remove();
+        else corpo.innerHTML = '';
+      }
+      agenteOcupado = false;     // o aviso do quadro que sumiu não vale mais
+      return;
+    }
+    if (ifr) return;
+    const url = urlConversaLado(slugDoCaminho(window.location.pathname));
+    if (!url) return;
     corpo.innerHTML = `<iframe class="tela-conversa-iframe" id="tela-conversa-iframe" src="${esc(url)}" title="Conversa com o agente"></iframe>`;
-    conversaAvisadaVisivel = true; // o quadro nasce considerando-se visível
+  }
+
+  // A seção Tela do painel está à vista? Sem o elemento da seção (testes, painel fora do padrão) vale como sim.
+  function secaoTelaAtiva() {
+    const secao = document.getElementById('panel-tela');
+    return !secao || !secao.classList || secao.classList.contains('active');
+  }
+
+  // Trocar de seção do painel (clique no menu ou #aba=...) tira a tela cheia e, com ela, a conversa.
+  function aoSairDaSecao() {
+    if (telaCheia && !secaoTelaAtiva()) sairTelaCheia();
+  }
+
+  function aoMudarHash() {
+    const m = /^#aba=([^&]*)/.exec(window.location.hash || '');
+    if (!m) return;
+    let aba = m[1];
+    try { aba = decodeURIComponent(aba); } catch (e) { /* hash malformado: vale como veio */ }
+    if (aba !== 'tela' && telaCheia) sairTelaCheia();
+  }
+
+  function vigiarSecaoDoPainel() {
+    if (vigiaPainel || typeof MutationObserver !== 'function') return;
+    const secao = document.getElementById('panel-tela');
+    if (!secao) return;
+    vigiaPainel = new MutationObserver(aoSairDaSecao);
+    vigiaPainel.observe(secao, { attributes: true, attributeFilter: ['class'] });
   }
 
   function entrarTelaCheia() {
@@ -525,7 +551,6 @@
     conversaColuna = false;
     conversaGaveta = false;
     aplicarModo();
-    garantirConversa();
   }
 
   function sairTelaCheia() {
@@ -539,13 +564,11 @@
     if (ehLarga()) conversaColuna = !conversaColuna;
     else conversaGaveta = !conversaGaveta;
     aplicarModo();
-    garantirConversa();
   }
 
   function aoMudarLargura() {
     conversaGaveta = false;
     aplicarModo();
-    garantirConversa();
   }
 
   function aoApertarTecla(ev) {
@@ -561,7 +584,10 @@
   }
 
   if (typeof document.addEventListener === 'function') document.addEventListener('keydown', aoApertarTecla);
-  if (typeof window.addEventListener === 'function') window.addEventListener('message', aoReceberMensagem);
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('message', aoReceberMensagem);
+    window.addEventListener('hashchange', aoMudarHash);
+  }
 
   // ─── Senha ────────────────────────────────────────────────────
 
