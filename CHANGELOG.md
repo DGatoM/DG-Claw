@@ -11,7 +11,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar (assinatura)
 
-Para quem usa o arquivo de chaves oficial, nada muda: `sudo dgclaw atualizar` segue como sempre. Se a atualização disser que o arquivo de chaves está fora do formato oficial, peça o arquivo `allowed_signers` no grupo oficial do DG Claw e rode `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>`, porque o arquivo guardado no servidor precisa ter exatamente o formato publicado.
+Para quem usa o arquivo de chaves oficial, nada muda: `sudo dgclaw atualizar` segue como sempre. Se a atualização disser que a chave guardada no servidor está fora do formato oficial, é porque esse arquivo foi editado à mão em algum momento (por exemplo, com um comentário). Peça o arquivo `allowed_signers` oficial no grupo oficial do DG Claw, confira as impressões digitais com as que foram divulgadas ali, troque o arquivo guardado com `sudo install -m 644 -o root -g root <arquivo> /etc/dgclaw/assinatura/allowed_signers` e rode `sudo dgclaw atualizar` de novo. A troca mantém os marcadores de proteção ligados, então nenhuma versão sem assinatura entra nesse meio tempo.
 
 ## [1.2.0] - 2026-12-10
 

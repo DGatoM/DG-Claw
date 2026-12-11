@@ -519,34 +519,124 @@ afirma "diz que nao instalou nada" grep -qF 'nao instalei nada' "$TMP/s.txt"
 afirma "diz o que fazer" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
 nega "nao definiu modo" grep -q '^STATUS=' "$TMP/vars.txt"
 
-echo "adocao: chave de HEAD diferente da mostrada nao grava a ancora"
+# prep_adocao <com|sem>: instalacao sem chave; o clone avanca para a versao nova (com ou sem o arquivo de chaves).
+prep_adocao() {
+    monta sem-chave
+    novo_commit v2
+    if [ "$1" = com ]; then
+        mkdir -p "$TRAB/seguranca/assinatura"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
+        git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "traz a chave"
+    fi
+    publicar
+    git -C "$CLONE" fetch -q; git -C "$CLONE" merge -q --ff-only origin/main
+}
+# no clone: troca a chave do HEAD (outra) ou remove o arquivo ou poe o arquivo
+clone_chave() {
+    mkdir -p "$CLONE/seguranca/assinatura"
+    case "$1" in
+        atacante) signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers" ;;
+        dono) signers "$KD" >"$CLONE/seguranca/assinatura/allowed_signers" ;;
+        remove) rm -f "$CLONE/seguranca/assinatura/allowed_signers" ;;
+    esac
+    git -C "$CLONE" add -A; git -C "$CLONE" commit -q -m "mexe na chave"
+}
+conferir() { # roda resolver + (mexida opcional) + conferir; saida em s.txt, codigo em RC
+    local mexe="$1"; RC=0
+    ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+      [ -z "$mexe" ] || clone_chave "$mexe"
+      ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
+}
+
+echo "assinatura_conferir_adocao: so deixa o instalador rodar com a chave que foi mostrada"
+prep_adocao com; conferir ""
+igual "chave igual a mostrada: passa" "0" "$RC"
+prep_adocao com; conferir atacante
+nega "chave diferente: falha" test "$RC" -eq 0
+afirma "diz que o instalador nao rodou" grep -qF 'Nao rodei o instalador' "$TMP/s.txt"
+afirma "diz o que fazer" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
+afirma "diz que os dados estao no backup" grep -qF 'backup' "$TMP/s.txt"
+prep_adocao sem; conferir dono
+nega "candidato sem chave e HEAD com chave: falha" test "$RC" -eq 0
+afirma "explica que a chave nao foi mostrada" grep -qF 'nao foi mostrada antes' "$TMP/s.txt"
+prep_adocao com; conferir remove
+nega "candidato com chave e HEAD sem chave: falha" test "$RC" -eq 0
+prep_adocao sem; conferir ""
+igual "ambos sem chave: passa" "0" "$RC"
+prep_adocao com; RC=0
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+  signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"   # muda so a pasta, sem commit
+  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
+nega "pasta com chave diferente do commit: falha" test "$RC" -eq 0
+afirma "explica que a pasta difere da chave mostrada" grep -qF 'na pasta do DG Claw' "$TMP/s.txt"
+prep_adocao sem; RC=0
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+  mkdir -p "$CLONE/seguranca/assinatura"; signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"
+  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
+nega "commit sem chave e pasta com chave: falha" test "$RC" -eq 0
+prep_adocao com
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1; clone_chave atacante; ENSAIO=0; ATU_MODO=voltar; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
+igual "ATU_MODO=voltar nao confere" "0" "$?"
+
+echo "adocao: arquivo de chaves do candidato existe mas esta vazio: falha antes de instalar"
 monta sem-chave
-novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
-git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "traz a chave"; publicar
-git -C "$CLONE" fetch -q; git -C "$CLONE" merge -q --ff-only origin/main
+novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; : >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "chave vazia"; publicar
+CAND_VAZIO="$(git -C "$TRAB" rev-parse HEAD)"; git -C "$CLONE" fetch -q
+resolver "$CAND_VAZIO"
+nega "sai com erro" test "$RC" -eq 0
+afirma "diz que nao instalou nada" grep -qF 'nao instalei nada' "$TMP/s.txt"
+
+echo "gravar_estado na adocao: sem chave mostrada antes, nao grava ancora"
+prep_adocao sem
 (
     assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
-    signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"
-    git -C "$CLONE" commit -q -am "outra chave"
-    # o install.sh da versao nova ja teria gravado a chave dela (assinatura_inicializar_instalacao)
-    mkdir -p "$ASS_DIR"; signers "$KA" >"$ASS_ANCORA"
+    clone_chave dono
     ENSAIO=0
     assinatura_gravar_estado
 ) >"$TMP/s.txt" 2>&1
-nega "a chave diferente nao fica valendo" test -e "$ASS_ANCORA"
-afirma "a chave diferente fica de lado" test -e "$ASS_ANCORA.suspeita"
-afirma "marca a protecao como ligada (a proxima pede o arquivo oficial)" test -e "$ASS_ATIVADA"
-afirma "avisa que a chave e diferente da mostrada" grep -qF 'diferente da que foi mostrada' "$TMP/s.txt"
-afirma "manda pedir o arquivo oficial" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
-( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" ) >"$TMP/s.txt" 2>&1
-igual "a proxima atualizacao para sem o arquivo oficial" "1" "$?"
-rm -rf "$ASS_DIR"
+nega "nao gravou a ancora" test -e "$ASS_ANCORA"
+prep_adocao com
+(
+    assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+    clone_chave atacante
+    ENSAIO=0
+    assinatura_gravar_estado
+) >"$TMP/s.txt" 2>&1
+nega "chave diferente da mostrada: nao grava a ancora" test -e "$ASS_ANCORA"
+afirma "avisa que nao gravou" grep -qF 'nao gravei a chave de assinatura' "$TMP/s.txt"
+prep_adocao com
 (
     assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
     ENSAIO=0
     assinatura_gravar_estado
 ) >"$TMP/s.txt" 2>&1
-afirma "chave igual a mostrada: grava a versao canonica" cmp "$ASS_ANCORA" <(signers "$KA")
+afirma "chave igual a mostrada: grava a versao canonica" cmp "$ASS_ANCORA" <(signers "$KD")
+
+echo "NUL no arquivo de chaves: recusa e nao toca na saida"
+printf 'rel\0eases namespaces="git" %s\n' "$CD" >"$TMP/cand"
+printf 'intacta\n' >"$TMP/saida-nul"
+nega "arquivo com NUL e recusado" _ass_canonico "$TMP/cand" "$TMP/saida-nul"
+igual "a saida nao foi alterada" "intacta" "$(cat "$TMP/saida-nul")"
+rm -f "$TMP/saida-nul"
+nega "com saida inexistente, nao cria" _ass_canonico "$TMP/cand" "$TMP/saida-nul"
+nega "e nao cria o arquivo de saida" test -e "$TMP/saida-nul"
+
+echo "impressoes: a contagem e igual ao numero de chaves"
+printf 'releases namespaces="git" %s\nreleases namespaces="git" %s\n' "$CD" "$CA" >"$TMP/cand"
+_ass_canonico "$TMP/cand" "$TMP/saida-can"
+igual "ASS_CANON_IMPRESSOES tem 2 linhas" "2" "$(printf '%s\n' "$ASS_CANON_IMPRESSOES" | grep -c .)"
+_ass_impressoes "$TMP/cand" >"$TMP/imps.txt"
+igual "_ass_impressoes imprime 2" "2" "$(grep -c '^SHA256:' "$TMP/imps.txt")"
+
+echo "migracao: ancora ja gravada fora do formato oficial explica como trocar"
+INI4="$TMP/inicializar4"; mkdir -p "$INI4/etc/assinatura"; chmod 755 "$INI4" "$INI4/etc" "$INI4/etc/assinatura"
+printf '# comentario\nreleases namespaces="git" %s\n' "$CD" >"$INI4/etc/assinatura/allowed_signers"; chmod 644 "$INI4/etc/assinatura/allowed_signers"
+RC=0
+( DG_ETC="$INI4/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
+  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
+  assinatura_inicializar_instalacao "$TMP/dist-ok" ) >"$TMP/ini4.txt" 2>&1 || RC=$?
+nega "inicializar falha" test "$RC" -eq 0
+afirma "a mensagem ensina o install -m 644" grep -qF 'install -m 644' "$TMP/ini4.txt"
 
 echo "aviso por modo: --simular e --parecer (ENSAIO=1) nao mandam interromper"
 monta sem-chave
