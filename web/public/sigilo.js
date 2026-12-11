@@ -395,7 +395,13 @@
             });
             let d = null;
             try { d = await r.json(); } catch (e) { d = null; }
-            if (r.status === 401) { win.location.href = '/login?next=' + encodeURIComponent(win.location.pathname); return; }
+            if (r.status === 401) {
+              // igual ao irParaLogin da conversa: na Tela o login abre na janela principal, e a volta guarda a URL inteira
+              const url = '/login?next=' + encodeURIComponent(win.location.pathname + win.location.search);
+              const tela = win.DGConversaTela;
+              if (tela && tela.ativo) tela.navega(url); else win.location.href = url;
+              return;
+            }
             if (!r.ok || !d || d.ok === false) throw new Error((d && d.erro) || ('o servidor respondeu ' + r.status));
             parte.forEach((t, n) => motor.registra(t, Array.isArray(d.trechos) && Array.isArray(d.trechos[n]) ? d.trechos[n] : null));
             (d.avisos || []).forEach((a) => avisos.push(a));
@@ -525,12 +531,12 @@
       if (win.addEventListener) win.addEventListener('storage', (ev) => {
         if (!ev || ev.key !== CHAVE) return;
         if (ev.storageArea !== win.localStorage) return;
-        // decide pelo valor relido, não pelo do evento: só o que está de fato gravado no aparelho vale
-        let atual = null;
-        try { atual = win.localStorage.getItem(CHAVE); } catch (_) { return; }
         // só a ativação atravessa janelas: desligar ('0'), remoção ou valor estranho não revelam nada.
-        // Revelar é sempre ação local do dono, na janela em que ele está.
-        if (atual !== '1') return;
+        // Revelar é sempre ação local do dono, na janela em que ele está. Vale o valor do evento OU o relido:
+        // um ligar seguido de desligar entregues juntos ainda ligam aqui.
+        let atual = null;
+        try { atual = win.localStorage.getItem(CHAVE); } catch (_) { atual = null; }
+        if (ev.newValue !== '1' && atual !== '1') return;
         if (!ligado) liga(true, true);
       });
       criaAviso();

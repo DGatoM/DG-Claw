@@ -99,7 +99,9 @@ with sync_playwright() as p:
 ```
 
 Se o alvo for ambíguo (o dono não disse qual trecho, ou o seletor pega mais de um elemento), eu peço a ele que
-indique o trecho em vez de ler a página toda. Não imprimo o `body` inteiro: a página pode ter dados que o dono não pediu.
+indique o trecho em vez de ler a página toda. Não imprimo o `body` inteiro: a página pode ter dados que o dono não
+pediu. Se o trecho aparece mascarado na Tela (asteriscos, pontos, borrado), respondo que o valor está oculto e não
+revelo o que estiver por trás da máscara, mesmo que o texto lido traga o valor.
 
 ## 3. O que eu não faço
 
