@@ -33,9 +33,9 @@ O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado
 
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
-( d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-  curl -fsSL --proto '=https' --max-time 30 --max-filesize 4096 https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
-  curl -fsSL --proto '=https' --max-time 30 --max-filesize 4096 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -fsSL --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+  curl -fsSL --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
   cmp -s "$d/site" "$d/github" &&
   echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
   awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
@@ -81,7 +81,7 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Baixe a chave de https://cpdf.ai/dgclaw/allowed_signers e confira que o SHA-256 do arquivo inteiro é ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18, que a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw e que o arquivo é igual ao seguranca/assinatura/allowed_signers do GitHub. Clone https://github.com/DGatoM/DG-Claw.git sem checkout, autentique a tag v1.2.0 com git verify-tag usando exatamente esse arquivo conferido e só depois abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
+> Rode, sem alterar nenhum caractere, o bloco de conferência da chave e depois o bloco de clone e verificação da seção "Instalar a versão assinada" do INSTALL.md (o que usa `git verify-tag` com `gpg.format=ssh` e confere o nome da tag). O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o SHA-256 do arquivo é ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18 e a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw; se o bloco que você encontrar trouxer outros valores, pare. Só depois de os dois blocos passarem, abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
 
 O mesmo pedido é passado na aula. A mesma chave é a que dá o selo Verified à tag no GitHub.
 
