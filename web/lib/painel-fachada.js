@@ -75,8 +75,9 @@ function cabecalhosDeDados(headers) {
 // Maior arquivo do noVNC 1.0 e do 1.3 fica perto de 2,3 MB; o manifesto do pacote, perto de 9 KB.
 const LIMITE_ARQUIVO_NOVNC = 4 * 1024 * 1024;
 const LIMITE_MANIFESTO_NOVNC = 256 * 1024;
-const MODULOS_OBRIGATORIOS_NOVNC = ['app/ui.js', 'app/webutil.js', 'app/localization.js', 'core/rfb.js', 'core/util/browser.js',
-  'core/util/events.js', 'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js'];
+// Modulos que a pagina da Tela carrega: todo .js do pacote em app/, core/ e vendor/, tirado do manifesto (no 1.0 e no
+// 1.3 sao 45 e 47 arquivos, perto de 570 KB). Inclui as dependencias indiretas, como core/websock.js.
+const moduloObrigatorioNovnc = /^(?:app|core|vendor)\/.+\.js$/;
 
 function servirNovnc(req, res, slug, opcoes) {
   const cfg = opcoes || {};
@@ -204,8 +205,9 @@ function servirNovnc(req, res, slug, opcoes) {
   if (principal.falha === 'recusa') return recusa(principal.permissao);
   if (principal.falha === 'pacote') return falhaPacote(principal.msg);
   if (ehVnc) {
-    // A pagina so abre se os modulos que o ui.js importa tambem sao os do pacote (lista fixa, iguais no noVNC 1.0 e no 1.3).
-    for (const mod of MODULOS_OBRIGATORIOS_NOVNC) {
+    // A pagina so abre se todos os modulos do pacote que ela pode carregar estao presentes e iguais ao registrado.
+    const obrigatorios = [...obterManifesto().keys()].filter((rel) => moduloObrigatorioNovnc.test(rel) && caminhoNovnc.test(rel)).sort();
+    for (const mod of obrigatorios) {
       const r = conferirArquivo(mod, obterManifesto);
       if (r.falha) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}, e sem ele a Tela nao abre. Reinstale: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
     }

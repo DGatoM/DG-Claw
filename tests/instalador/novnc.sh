@@ -53,12 +53,12 @@ caso_novnc_link_simbolico_sem_pacote_nao_instala_por_cima() {
     limpar_cenario
 }
 
-caso_novnc_pasta_vazia_sem_pacote_conta_como_ausente() {
+caso_novnc_pasta_vazia_sem_pacote_tambem_nao_instala() {
     novo_cenario
     mkdir -p "$RAIZ/usr/share/novnc"
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt instala o novnc" grep -qE '^apt-get install -y .*novnc' "$STUB_LOG"
-    nega "nao mostra o aviso de pasta manual" tem "$SAIDA" "nao veio do pacote novnc"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "mostra o aviso" tem "$SAIDA" "nao veio do pacote novnc"
     limpar_cenario
 }
 

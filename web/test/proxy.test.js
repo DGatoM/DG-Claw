@@ -248,7 +248,7 @@ async function cenarioNovnc(extra) {
   fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
   // Os modulos que o servirNovnc confere junto com o vnc.html (o ui.js ja foi criado acima).
   for (const mod of ['app/webutil.js', 'app/localization.js', 'core/rfb.js', 'core/util/browser.js', 'core/util/events.js',
-    'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js']) {
+    'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js', 'core/websock.js']) {
     fs.mkdirSync(path.dirname(path.join(pasta, mod)), { recursive: true });
     fs.writeFileSync(path.join(pasta, mod), '// ' + mod);
   }
@@ -487,6 +487,13 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     assert.equal(r.status, 503);
     assert.match(r.texto, /core\/util\/events\.js/);
     fs.chmodSync(path.join(s.pasta, 'core', 'util', 'events.js'), 0o644);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    // Dependencia indireta (core/rfb.js importa core/websock.js): sai do manifesto, nao de lista fixa.
+    fs.rmSync(path.join(s.pasta, 'core', 'websock.js'));
+    r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /core\/websock\.js/);
+    fs.writeFileSync(path.join(s.pasta, 'core', 'websock.js'), '// core/websock.js');
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
     // Pedido direto de um arquivo que nao e o vnc.html segue com o 404 generico.
     fs.writeFileSync(path.join(s.pasta, 'app', 'webutil.js'), '// alterado');

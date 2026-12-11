@@ -862,9 +862,10 @@ instalar_novnc() {
         ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
         return 0
     fi
-    # Pasta vazia (por exemplo, sobra de apt remove) conta como ausente; link simbolico ou pasta com conteudo, nao.
-    if [ -L "$R/usr/share/novnc" ] || { [ -e "$R/usr/share/novnc" ] && [ -n "$(ls -A "$R/usr/share/novnc" 2>/dev/null)" ]; }; then
-        aviso "existe um /usr/share/novnc que nao veio do pacote novnc, e o instalador nao instala por cima para nao sobrescrever. A Tela do agente usa o pacote. Se puder substituir essa pasta, guarde uma copia dela e rode: sudo apt-get install novnc"
+    # Qualquer coisa ja existente no caminho (pasta, mesmo vazia, arquivo ou link) bloqueia o apt daqui: o apt roda
+    # como root, e uma pasta que outra conta controla poderia ser trocada durante a extracao do pacote.
+    if [ -L "$R/usr/share/novnc" ] || [ -e "$R/usr/share/novnc" ]; then
+        aviso "existe um /usr/share/novnc que nao veio do pacote novnc, e o instalador nao instala por cima. A Tela do agente usa o pacote. Se essa pasta estiver vazia ou puder ser substituida, guarde uma copia dela, remova-a e rode: sudo apt-get install novnc"
         return 0
     fi
     local cmd="apt-get install -y novnc"
