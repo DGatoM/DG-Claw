@@ -222,7 +222,8 @@ async function cenarioNovnc(extra) {
   const os = require('node:os');
   const pastaBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-'));
   // raizRel: onde fica a raiz do noVNC dentro da pasta de teste; semArquivos: nao cria nada nela.
-  const { raizRel, semArquivos } = extra || {};
+  // raizVia: caminho (relativo a pasta de teste) que o servidor recebe como raiz no lugar da pasta real.
+  const { raizRel, semArquivos, raizVia } = extra || {};
   const pasta = raizRel ? path.join(pastaBase, raizRel) : pastaBase;
   if (!semArquivos) {
   fs.mkdirSync(path.join(pasta, 'app', 'locale'), { recursive: true });
@@ -250,7 +251,7 @@ async function cenarioNovnc(extra) {
   const t = await subirWeb({ agentes: [
     { slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a0' },
     { slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', porta_painel: porta, proxy_segredo_arquivo: arquivoProxy },
-  ], opcoesServidor: { novnc: { raiz: pasta, donoExtraUid: process.getuid() } } });
+  ], opcoesServidor: { novnc: { raiz: raizVia ? path.join(pastaBase, raizVia) : pasta, donoExtraUid: process.getuid() } } });
   await t.login();
   return {
     t, pasta, pastaBase, novncVistos,
@@ -355,6 +356,32 @@ test('noVNC: ancestral da raiz gravavel por outros e sem sticky bit dá 503', as
     const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
     assert.ok(!r.texto.includes('DO-HOST'));
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: raiz que é link simbólico, ou com link no meio do caminho, é recusada; a pasta real funciona', async () => {
+  const casos = [
+    { raizRel: 'real/novnc', raizVia: 'lnk', ligar: (b) => fs.symlinkSync(path.join(b, 'real', 'novnc'), path.join(b, 'lnk')) },
+    { raizRel: 'real/novnc', raizVia: 'lnk/novnc', ligar: (b) => fs.symlinkSync(path.join(b, 'real'), path.join(b, 'lnk')) },
+  ];
+  for (const c of casos) {
+    const s = await cenarioNovnc({ raizRel: c.raizRel, raizVia: c.raizVia });
+    try {
+      fs.chmodSync(path.join(s.pastaBase, 'real'), 0o755);
+      c.ligar(s.pastaBase);
+      const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+      assert.equal(v.status, 503, c.raizVia);
+      assert.ok(!v.texto.includes('DO-HOST'));
+      const u = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
+      assert.equal(u.status, 404, c.raizVia);
+      assert.ok(!u.texto.includes('ui do host'));
+    } finally { await s.fechar(); }
+  }
+  const s = await cenarioNovnc({ raizRel: 'real/novnc', raizVia: 'real/novnc' });
+  try {
+    fs.chmodSync(path.join(s.pastaBase, 'real'), 0o755);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 200);
   } finally { await s.fechar(); }
 });
 

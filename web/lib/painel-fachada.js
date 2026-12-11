@@ -97,21 +97,24 @@ function servirNovnc(req, res, slug, opcoes) {
   // Ancestral: mesma regra, ou pasta do root com sticky bit (como /tmp), onde ninguem troca o que e dos outros.
   const ancestralSeguro = (st) => seguro(st) || (st.uid === 0 && (st.mode & 0o1000) !== 0);
   const msgPermissao = (raiz) => `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc`;
-  let raiz;
-  try { raiz = fs.realpathSync(cfg.raiz || '/usr/share/novnc'); } catch {
-    return ehVnc
-      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
-      : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
-  }
+  // Nenhum componente do caminho configurado pode ser link simbolico: o caminho e conferido como foi escrito,
+  // sem resolver nada antes. Pasta ausente em qualquer ponto = noVNC nao instalado.
+  const raiz = path.resolve(cfg.raiz || '/usr/share/novnc');
   const recusa = (permissao) => (ehVnc && permissao ? texto(503, msgPermissao(raiz)) : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'));
-  // A raiz e todos os ancestrais dela, ate '/', precisam ser confiaveis.
-  try {
-    for (let d = raiz; ; d = path.dirname(d)) {
-      const st = fs.statSync(d);
-      if (!st.isDirectory() || !(d === raiz ? seguro(st) : ancestralSeguro(st))) return recusa(true);
-      if (d === path.dirname(d)) break;
-    }
-  } catch { return recusa(true); }
+  const naoInstalado = () => (ehVnc
+    ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
+    : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.'));
+  // Do '/' ate a raiz: cada componente tem que existir, ser pasta e nao ser link; a raiz e os ancestrais, confiaveis.
+  const componentes = [];
+  for (let d = raiz; ; d = path.dirname(d)) {
+    componentes.unshift(d);
+    if (d === path.dirname(d)) break;
+  }
+  for (const d of componentes) {
+    let st;
+    try { st = fs.lstatSync(d); } catch (e) { return e && e.code === 'ENOENT' ? naoInstalado() : recusa(true); }
+    if (st.isSymbolicLink() || !st.isDirectory() || !(d === raiz ? seguro(st) : ancestralSeguro(st))) return recusa(true);
+  }
   // Percorre o caminho pedido um componente por vez, sem seguir link simbolico.
   // Cada pasta do caminho publico (a base inclusive) precisa de travessia para outros: o navegador e servido pelo
   // painel, mas o pacote do noVNC tem que continuar legivel por qualquer conta, como o apt instala.

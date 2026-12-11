@@ -69,6 +69,16 @@ caso_novnc_sem_um_modulo_do_ui_reinstala() {
     limpar_cenario
 }
 
+caso_novnc_com_dpkg_v_apontando_arquivo_reinstala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_STUB_DPKG_V=missing     /usr/share/novnc/core/websock.js")
+    criar_novnc_integro
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "apt reinstalou o novnc" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    afirma "o aviso diz qual arquivo o dpkg apontou" tem "$SAIDA" "core/websock.js"
+    limpar_cenario
+}
+
 caso_novnc_com_falha_do_apt_avisa_e_segue() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_APT_FALHA=novnc")

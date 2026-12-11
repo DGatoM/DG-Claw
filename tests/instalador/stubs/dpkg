@@ -5,4 +5,9 @@ if [ "${1:-}" = -s ] && esta_na_lista instalados "${2:-}" "${DGCLAW_STUB_INSTALA
     printf 'Package: %s\nStatus: install ok installed\n' "$2"
     exit 0
 fi
+# DGCLAW_STUB_DPKG_V=<linha>: o que o dpkg -V imprime (por padrao, nada: pacote integro).
+if [ "${1:-}" = -V ]; then
+    [ -z "${DGCLAW_STUB_DPKG_V:-}" ] || printf '%s\n' "$DGCLAW_STUB_DPKG_V"
+    exit 0
+fi
 exit 1

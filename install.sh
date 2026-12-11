@@ -864,11 +864,19 @@ instalar_novnc() {
             core/util/events.js core/util/logging.js core/input/keyboard.js core/input/keysym.js core/input/keysymdef.js; do
             [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
         done
+        # Manifesto do pacote: pega arquivo faltando ou alterado que o laço acima nao lista.
+        local linha apontados=""
+        while IFS= read -r linha; do
+            case "$linha" in
+                */usr/share/novnc/*) apontados="${apontados:+$apontados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
+            esac
+        done < <(dpkg -V novnc 2>/dev/null || true)
+        if [ -n "$apontados" ]; then faltando="${faltando:+$faltando, }(dpkg -V) $apontados"; fi
         if [ -z "$faltando" ]; then
             ok "noVNC ja instalado (Tela do agente)"
             return 0
         fi
-        info "noVNC instalado, mas falta ou esta vazio: $faltando; reinstalando o pacote"
+        info "noVNC instalado, mas falta, esta vazio ou foi alterado: $faltando; reinstalando o pacote"
         reinstalar=1
     fi
     local extra=() cmd="apt-get install -y novnc"
