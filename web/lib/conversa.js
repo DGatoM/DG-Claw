@@ -9,6 +9,7 @@ const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { aplicarMarcas } = require('./alertas');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
 const TTL_RUNNER_MS = 2000;
@@ -124,6 +125,7 @@ const NOTA_ANONIMIZADO = '[documento anonimizado: os dados pessoais foram trocad
 function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado }) {
   const comandos = comandosInjetado || criarComandos({ runner, log, agora });
   const alertasVersao = new Map();
+  const marcasAplicadas = new Map(); // slug -> { base, chave, saida }: a thread com as marcas retroativas por cima
   const juntadas = new Map();       // slug -> { chave, partes, msgs, versao }: a thread juntada da última leitura
   const tokenTelegram = criaInterceptor({ gravaToken });
   const relogio = agora || (() => Date.now());
@@ -348,7 +350,28 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
-    const { msgs, versao } = juntada;
+    const { versao } = juntada;
+    let msgs = juntada.msgs;
+    if (alertas) {
+      // A marcação retroativa (PATCH .../marca) vale por cima do prefixo e vem ANTES de observar os alertas:
+      // quem desmarcou uma mensagem não pode ter o alerta dela recriado. A lista só é refeita quando a base
+      // ou o arquivo das marcas mudam, para os consumidores seguirem comparando por identidade.
+      try {
+        const marcas = alertas(agente).marcas();
+        const guardada = marcasAplicadas.get(agente.slug);
+        if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
+        else {
+          const saida = aplicarMarcas(agente.chat_id, msgs, marcas);
+          marcasAplicadas.set(agente.slug, { base: msgs, chave: marcas.chave, saida });
+          msgs = saida;
+        }
+        esquece(`marcas|${agente.slug}`);
+      } catch (e) {
+        const motivo = `Não consegui aplicar as marcas de resultado: ${e.message}`;
+        avisos.push(motivo);
+        avisaUmaVez(`marcas|${agente.slug}`, 'erro', `Thread de ${agente.nome}: ${motivo}`);
+      }
+    }
     const assinatura = `${arquivo}|${versao}`;
     const observado = alertasVersao.get(agente.slug);
     if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
