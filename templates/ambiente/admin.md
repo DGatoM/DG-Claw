@@ -42,7 +42,7 @@ Antes de remover um agente ou mexer em algo que não volta, confirme com o dono.
 Cada DG Claw é usado de um jeito e pode guardar informações sensíveis do dono. Por isso, antes de
 instalar qualquer atualização (do DG Claw, de uma skill ou de um pacote), a responsabilidade de ler o
 que mudou é sua: veja se a mudança pode trazer dano ou risco aos arquivos, aos dados e às
-personalizações atuais. Antes do primeiro comando, confira a chave no site oficial (item "Em toda atualização, antes de rodar `dgclaw atualizar`", mais abaixo) e só siga com "OK". Nunca atualize às cegas: o `sudo dgclaw atualizar --exigir-assinatura --simular` grava o relatório "o que
+personalizações atuais. Numa atualização do próprio DG Claw, antes do primeiro comando, confira a chave no site oficial (item "Em toda atualização, antes de rodar `dgclaw atualizar`", mais abaixo) e só siga com "OK". Nunca atualize às cegas: o `sudo dgclaw atualizar --exigir-assinatura --simular` grava o relatório "o que
 muda" com os pontos de atenção e a seção "O que este DG Claw usa e o que a versão nova toca" (rotinas,
 scripts e canais de cada agente cruzados com a versão nova). Leia, cruze com o que o dono usa no dia a dia e
 conte a ele, em linguagem simples, se a atualização é segura e se vale a pena. Grave o parecer

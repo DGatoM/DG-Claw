@@ -78,11 +78,16 @@ chave oficial de https://cpdf.ai/dgclaw/allowed_signers antes de executar o novo
 serve para conferir qual chave ficou gravada. Use o procedimento da v1.1.0 abaixo ou, nos CLIs que
 já oferecem a opção, entregue o arquivo público ao comando de atualização.
 
-Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento baixa o arquivo `allowed_signers` de https://cpdf.ai/dgclaw/allowed_signers com o bloco de conferência acima, rodado como root (`sudo -i`), para o arquivo ficar em `/root/dgclaw-allowed_signers`, fora do alcance de outra conta, e roda no mesmo terminal:
+Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento baixa o arquivo `allowed_signers` de https://cpdf.ai/dgclaw/allowed_signers com o bloco de conferência acima, rodado como root (`sudo -i`), para o arquivo ficar em `/root/dgclaw-allowed_signers`, fora do alcance de outra conta, e roda no mesmo terminal as três chamadas, sempre com as duas opções (sem elas o comando volta ao modo sem conferência):
 
 ```bash
-sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS"
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --simular
+# leia o relatório e anote o commit da linha DESTINO=
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --parecer segura --commit <commit do DESTINO> --motivo "Tag SSH e relatório conferidos"
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --ok-do-dono
 ```
+
+Se uma mensagem do comando sugerir outra chamada, acrescente nela as mesmas duas opções.
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
 
