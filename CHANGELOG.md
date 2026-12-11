@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente.
+**Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente. O servidor também confere o começo de cada conexão da Tela e só deixa passar o login pela senha da Tela: se o agente pedir outro tipo de login (por exemplo, usuário e senha), a conexão é fechada e o motivo fica no log do Web.
 
 ### Como atualizar
 

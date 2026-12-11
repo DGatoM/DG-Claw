@@ -280,7 +280,12 @@ test('noVNC: vnc.html e estáticos saem do host, sem consultar o painel do agent
     assert.match(js.headers['content-type'], /^text\/javascript/);
     assert.equal(js.texto, '// ui do host');
     const json = await s.t.c.get('/p/ana/tela/novnc/app/locale/pt_BR.json');
-    assert.equal(json.status, 404, 'json fora de defaults e mandatory nao sai');
+    assert.equal(json.status, 200, 'traducao do noVNC sai');
+    assert.match(json.headers['content-type'], /^application\/json/);
+    assert.equal(json.texto, '{"a":"b"}');
+    for (const outro of ['app/outro.json', 'package.json', 'app/locale/../x.json', 'app/locale/sub/x.json']) {
+      assert.equal((await s.t.c.get('/p/ana/tela/novnc/' + outro)).status, 404, outro);
+    }
     const head = await s.t.c.pedir('HEAD', '/p/ana/tela/novnc/app/ui.js');
     assert.equal(head.status, 200);
     assert.equal(head.texto, '');
@@ -454,128 +459,96 @@ test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 
   } finally { await s.fechar(); }
 });
 
-/** Roda o script injetado em vnc.html num vm com um WebSocket falso e devolve o que o noVNC (onmessage) recebeu. */
-async function rodarInspetor(s) {
-  const vm = require('node:vm');
-  const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
-  const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(v.texto)[1];
-  const sockets = [];
-  const criados = [];
-  class WS {
-    constructor(url) { this.url = url; this.ouvintes = []; this.fechado = 0; this.onmessage = null; sockets.push(this); }
-    addEventListener(t, f) { if (t === 'message') this.ouvintes.push(f); }
-    close() { this.fechado++; }
-    // dispara como o navegador: ouvintes na ordem, depois onmessage, salvo stopImmediatePropagation
-    receber(dados) {
-      let parou = false;
-      const ev = { data: dados, stopImmediatePropagation() { parou = true; } };
-      for (const f of this.ouvintes) { if (parou) break; f(ev); }
-      if (!parou && this.onmessage) this.onmessage(ev);
-    }
-  }
-  WS.CONNECTING = 0; WS.OPEN = 1; WS.CLOSING = 2; WS.CLOSED = 3;
-  const janela = { WebSocket: WS, stop() {} };
-  const doc = {
-    readyState: 'complete', body: { appendChild: (e) => criados.push(e) }, documentElement: {},
-    createElement: () => ({ style: {}, setAttribute() {} }), getElementById: () => null, addEventListener() {},
-  };
-  const ctx = {
-    window: janela, location: { protocol: 'http:', host: 'x', hostname: 'x', port: '80', search: '', pathname: '/p/ana/tela/novnc/vnc.html' },
-    history: { replaceState() {} }, document: doc, Storage: function Storage() {}, URLSearchParams,
-    Object, Uint8Array, String, ArrayBuffer,
-  };
-  ctx.Storage.prototype.getItem = () => null; ctx.Storage.prototype.setItem = () => {}; ctx.Storage.prototype.removeItem = () => {};
-  ctx.window.Object = Object;
-  vm.runInNewContext(script, ctx);
-  const F = ctx.window.WebSocket;
-  const novo = () => {
-    const w = new F();
-    const chegou = [];
-    w.onmessage = (e) => chegou.push(e.data);
-    return { w, chegou };
-  };
-  return { novo, criados, sockets };
+/** Painel falso da Tela: aceita o upgrade de /tela/websockify, escreve os bytes dados e guarda o que recebeu. */
+async function cenarioTela(escreve, extensao) {
+  const vistos = [];
+  const painel = http.createServer((req, res) => { res.writeHead(404); res.end(); });
+  const abertos = [];
+  painel.on('upgrade', (req, socket) => {
+    abertos.push(socket);
+    vistos.push(req.headers);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' + (extensao ? 'Sec-WebSocket-Extensions: permessage-deflate\r\n' : '') + '\r\n');
+    for (const q of escreve) socket.write(q);
+    socket.on('error', () => socket.destroy());
+  });
+  const porta = await new Promise((r) => painel.listen(0, '127.0.0.1', () => r(painel.address().port)));
+  const dirTmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dgclaw-tela-'));
+  const arquivoProxy = path.join(dirTmp, 'proxy.txt');
+  fs.writeFileSync(arquivoProxy, `${VALOR_PROXY}\n`);
+  const t = await subirWeb({ agentes: [
+    { slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a0' },
+    { slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', porta_painel: porta, proxy_segredo_arquivo: arquivoProxy },
+  ] });
+  await t.login();
+  const cookie = Object.entries(t.c.jar).map(([k, v]) => `${k}=${v}`).join('; ');
+  // Abre o WebSocket e junta tudo o que chega depois do 101 ate a conexao fechar (ou 700 ms).
+  const abrir = () => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: t.porta, path: '/p/ana/tela/websockify', headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'dGVzdGVkZXRlc3RlMTIzNA==', 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Extensions': 'permessage-deflate', Cookie: cookie, Origin: `http://127.0.0.1:${t.porta}` } });
+    const partes = []; let status = null; let fechou = false;
+    const fim = () => resolve({ status, bytes: Buffer.concat(partes), fechou });
+    req.on('upgrade', (res, socket, head) => {
+      status = res.statusCode;
+      if (head.length) partes.push(head);
+      socket.on('data', (d) => partes.push(d));
+      socket.on('close', () => { fechou = true; });
+      socket.on('error', () => {});
+      setTimeout(() => { const jaFechou = fechou || socket.destroyed || socket.readableEnded; socket.destroy(); fechou = jaFechou; fim(); }, 500);
+    });
+    req.on('response', (res) => { status = res.statusCode; res.resume(); fim(); });
+    req.on('error', () => fim());
+    req.end();
+  });
+  return { abrir, vistos, fechar: async () => { for (const x of abertos) x.destroy(); painel.closeAllConnections(); await t.fechar(); await new Promise((r) => painel.close(r)); fs.rmSync(dirTmp, { recursive: true, force: true }); } };
 }
 
-const buf = (...bytes) => new Uint8Array(bytes).buffer;
-const versao = (v) => Uint8Array.from(Buffer.from(v)).buffer;
-const juntar = (...partes) => Uint8Array.from(partes.flatMap((p) => [...new Uint8Array(p)])).buffer;
+const quadroBin = (payload) => { const p = Buffer.from(payload); return Buffer.concat([Buffer.from([0x82, p.length]), p]); };
+const V38 = 'RFB 003.008\n';
 
-test('noVNC: inspetor do RFB aceita só tipo 1 e 2 e recusa o resto', async () => {
-  const s = await cenarioNovnc();
+test('Tela: painel que oferece só a senha chega ao navegador e a conexão segue', async () => {
+  const s = await cenarioTela([quadroBin(V38), quadroBin([1, 2])]);
   try {
-    const { novo, criados } = await rodarInspetor(s);
-    const v38 = () => versao('RFB 003.008\n');
-    const v33 = () => versao('RFB 003.003\n');
-    const u32 = (n) => buf(0, 0, 0, n);
+    const r = await s.abrir();
+    assert.equal(r.status, 101);
+    assert.deepEqual(r.bytes, Buffer.concat([quadroBin(V38), quadroBin([1, 2])]));
+    assert.equal(s.vistos[0]['sec-websocket-extensions'], undefined, 'extensao do navegador nao chega ao painel');
+  } finally { await s.fechar(); }
+});
 
-    // 3.8 oferecendo [2] e [1]: segue; e as mensagens seguintes passam
-    for (const lista of [[2], [1], [1, 2]]) {
-      const a = novo();
-      a.w.receber(juntar(v38(), buf(lista.length, ...lista)));
-      assert.equal(a.chegou.length, 1, 'lista ' + lista);
-      a.w.receber(buf(9, 9, 9));
-      assert.equal(a.chegou.length, 2);
-      assert.equal(a.w.fechado, 0);
-    }
-    // [2,19] e [19]: recusa
-    for (const lista of [[2, 19], [19]]) {
-      const a = novo();
-      a.w.receber(juntar(v38(), buf(lista.length, ...lista)));
-      assert.equal(a.chegou.length, 0, 'lista ' + lista);
-      assert.equal(a.w.fechado, 1);
-      a.w.receber(buf(1, 2, 3));
-      assert.equal(a.chegou.length, 0, 'depois de recusar tudo e bloqueado');
-    }
-    assert.equal(criados.length, 2, 'um aviso por recusa');
-    // falha do servidor (n=0) passa
-    const f = novo();
-    f.w.receber(juntar(v38(), buf(0, 0, 0, 0, 3, 65, 66, 67)));
-    assert.equal(f.chegou.length, 1);
-    assert.equal(f.w.fechado, 0);
+test('Tela: bytes depois do handshake passam direto', async () => {
+  const s = await cenarioTela([quadroBin(V38), Buffer.concat([quadroBin([1, 2]), quadroBin('depois')])]);
+  try {
+    const r = await s.abrir();
+    assert.ok(r.bytes.includes(Buffer.from('depois')));
+  } finally { await s.fechar(); }
+});
 
-    // versao 3.3: tipo 2 e 1 passam, 0 passa, 16 recusa
-    for (const t of [2, 1, 0]) {
-      const a = novo();
-      a.w.receber(juntar(v33(), u32(t)));
-      assert.equal(a.chegou.length, 1, 'tipo 3.3 ' + t);
-    }
-    const r33 = novo();
-    r33.w.receber(juntar(v33(), u32(16)));
-    assert.equal(r33.chegou.length, 0);
-    assert.equal(r33.w.fechado, 1);
+test('Tela: lista com tipo que não é a senha não chega ao navegador e a conexão fecha', async () => {
+  for (const lista of [[[1, 1]], [[2, 19]], [[1, 19]]]) {
+    const s = await cenarioTela([quadroBin(V38), quadroBin(lista[0])]);
+    try {
+      const r = await s.abrir();
+      assert.ok(!r.bytes.includes(quadroBin(lista[0])), 'a lista nao chegou');
+      assert.equal(r.fechou, true);
+    } finally { await s.fechar(); }
+  }
+});
 
-    // versao numa mensagem, lista noutra
-    const d1 = novo();
-    d1.w.receber(v38());
-    assert.equal(d1.chegou.length, 1, 'sem bytes para decidir a mensagem segue');
-    d1.w.receber(buf(1, 2));
-    assert.equal(d1.chegou.length, 2);
-    assert.equal(d1.w.fechado, 0);
-    const d2 = novo();
-    d2.w.receber(v38());
-    d2.w.receber(buf(1, 19));
-    assert.equal(d2.chegou.length, 1, 'a mensagem que decide a recusa nao chega');
-    assert.equal(d2.w.fechado, 1);
+test('Tela: versão 3.3 é recusada', async () => {
+  const s = await cenarioTela([quadroBin('RFB 003.003\n'), quadroBin([0, 0, 0, 2])]);
+  try {
+    const r = await s.abrir();
+    assert.equal(r.bytes.length, 0);
+    assert.equal(r.fechou, true);
+  } finally { await s.fechar(); }
+});
 
-    // lista partida no meio
-    const m1 = novo();
-    m1.w.receber(juntar(v38(), buf(2, 2)));
-    assert.equal(m1.chegou.length, 1);
-    m1.w.receber(buf(1));
-    assert.equal(m1.chegou.length, 2);
-    assert.equal(m1.w.fechado, 0);
-    const m2 = novo();
-    m2.w.receber(juntar(v38(), buf(2, 2)));
-    m2.w.receber(buf(19));
-    assert.equal(m2.chegou.length, 1);
-    assert.equal(m2.w.fechado, 1);
-
-    // dado que nao e ArrayBuffer: recusa
-    const t = novo();
-    t.w.receber('texto');
-    assert.equal(t.chegou.length, 0);
-    assert.equal(t.w.fechado, 1);
-    assert.ok(criados.length >= 5);
+test('Tela: resposta 101 com Sec-WebSocket-Extensions fecha a conexão', async () => {
+  const s = await cenarioTela([quadroBin(V38), quadroBin([1, 2])], true);
+  try {
+    const r = await s.abrir();
+    assert.equal(r.bytes.length, 0);
+    assert.equal(r.status, null, 'o navegador nao recebeu nem o 101');
   } finally { await s.fechar(); }
 });

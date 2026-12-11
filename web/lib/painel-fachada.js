@@ -18,9 +18,6 @@ const mimesNovnc = new Map(Object.entries({
   '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg', '.oga': 'audio/ogg',
 }));
-// Aviso mostrado quando a Tela do agente oferece um tipo de login que o DG Claw nao usa (acentos como escapes \u para o script injetado).
-const avisoRfb = JSON.stringify('A Tela recusou a conexão: o agente pediu um tipo de login que o DG Claw não usa (só a senha da Tela é aceita). Reinicie a Tela do agente pelo painel; se o aviso voltar, peça ao Admin para conferir o container do agente.')
-  .replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 const caminhoNovnc = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
 // Somente o código instalado no host pode executar na origem que recebe o cookie do dono.
@@ -91,7 +88,9 @@ function servirNovnc(req, res, slug, opcoes) {
     return res.end(req.method === 'HEAD' ? undefined : '{}');
   }
   const ehVnc = resto === 'vnc.html';
-  const tipo = ehVnc ? 'text/html; charset=utf-8' : mimesNovnc.get(path.extname(resto));
+  // Traducoes: so app/locale/<nome>.json, o unico .json do pacote que o noVNC pede.
+  const ehLocale = /^app\/locale\/[A-Za-z0-9_-]+\.json$/.test(resto);
+  const tipo = ehVnc ? 'text/html; charset=utf-8' : ehLocale ? 'application/json' : mimesNovnc.get(path.extname(resto));
   if (!tipo) return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
   const donoAceito = (st) => st.uid === 0 || (cfg.donoExtraUid !== undefined && st.uid === cfg.donoExtraUid);
   const seguro = (st) => donoAceito(st) && (st.mode & 0o022) === 0;
@@ -143,21 +142,7 @@ function servirNovnc(req, res, slug, opcoes) {
         + `try{`
         // Toda conexao (inclusive reconexao) vai para este agente. F devolve um WebSocket nativo (o noVNC 1.3 confere send
         // no prototipo imediato; uma subclasse quebraria a sessao).
-        // Inspetor do handshake RFB: so aceita o login por senha (tipo 2) ou sem login (1); o addEventListener roda antes do onmessage do noVNC.
-        + `var M=${avisoRfb},I=function(w){var b=new Uint8Array(0),d=0,bad=0;`
-        + `var D=function(){if(b.length<12)return 0;var v=String.fromCharCode.apply(null,b.subarray(0,12)),i,n,k;`
-        + `if(v==='RFB 003.003\\n'){if(b.length<16)return 0;k=((b[12]*256+b[13])*256+b[14])*256+b[15];return(k===0||k===1||k===2)?1:-1;}`
-        + `if(b.length<13)return 0;n=b[12];if(n===0)return 1;if(b.length<13+n)return 0;`
-        + `for(i=0;i<n;i++){if(b[13+i]!==1&&b[13+i]!==2)return -1;}return 1;};`
-        + `var X=function(e){bad=1;e.stopImmediatePropagation();try{w.close();}catch(_){}`
-        + `var a=document.createElement('div');a.setAttribute('role','alert');`
-        + `a.style.cssText='position:fixed;left:0;right:0;top:0;z-index:2147483647;padding:12px 16px;background:#b00020;color:#fff;font:16px sans-serif';`
-        + `a.textContent=M;(document.body||document.documentElement).appendChild(a);};`
-        + `w.addEventListener('message',function(e){if(bad){e.stopImmediatePropagation();return;}if(d)return;`
-        + `var x=e.data;if(Object.prototype.toString.call(x)!=='[object ArrayBuffer]'){X(e);return;}`
-        + `var y=new Uint8Array(x),z=new Uint8Array(b.length+y.length);z.set(b,0);z.set(y,b.length);b=z;`
-        + `var r=D();if(r===1)d=1;else if(r<0)X(e);});};`
-        + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=function(_,p){var w=p===undefined?new W(u):new W(u,p);I(w);return w;};`
+        + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=function(_,p){return p===undefined?new W(u):new W(u,p);};`
         + `F.prototype=W.prototype;['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(k){F[k]=W[k];});`
         + `Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false});`
         + `if(window.WebSocket!==F)throw new Error('trava');`
