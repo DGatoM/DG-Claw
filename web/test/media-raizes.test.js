@@ -55,6 +55,9 @@ test('o link arquivado confere política e instância a cada leitura, sem substi
     const recebida = midia.registrar(agente.slug, arquivo);
     assert.notEqual(recebida.id, arquivada.id);
     assert.ok(midia.obter(arquivada.id));
+    const cab = { writeHead(status, headers) { this.headers = headers; }, end() {} };
+    await midia.servir({ method: 'HEAD', headers: {} }, cab, arquivada.id, 'arquivo', false, agente.slug);
+    assert.equal(cab.headers['Cache-Control'], 'private, no-store');
     for (const regra of ['{"versao":1,"sem_enviar_arquivo":true}', '{"versao":1,"sem_enviar_arquivo":"true"}', 'ilegível']) {
       fs.writeFileSync(path.join(pasta, 'restricoes.json'), regra);
       midia.registrar(agente.slug, arquivo);

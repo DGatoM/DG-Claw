@@ -461,3 +461,17 @@ test('a recuperação local exige o rollout da instância e preserva o reconheci
 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('um envio citado e anonimizado confirma só o balão provisório da mesma resposta', () => {
+  const { trocarValoresConhecidos } = require('../lib/anonimizar');
+  const fonte = pub('conversa.js');
+  const funcao = fonte.slice(fonte.indexOf('function limpaPendentes()'), fonte.indexOf('/* Recebe o evento "msgs"'));
+  const original = 'A oficina é da Pessoa Exemplo.';
+  const texto = trocarValoresConhecidos(original, [{ tipo: 'PESSOA', valor: 'Pessoa Exemplo', marcador: '[PESSOA_1]' }]).texto;
+  assert.notEqual(texto, original);
+  const pend = { cid: 'envio-teste-1', respondeA: { id: 'pergunta' }, estado: 'falhou', texto: original, epLocal: 10 };
+  const ctx = { pendentes: [pend, { ...pend, cid: 'envio-teste-2' }], msgs: [{ id: 'retorno', text: texto, ep: 11, envio_id: pend.cid, responde_a: { id: 'pergunta' } }], ehDono: () => true, soltaPrevias() {} };
+  require('node:vm').runInNewContext(funcao + '\nlimpaPendentes();', ctx);
+  assert.equal(ctx.pendentes.length, 1);
+  assert.equal(ctx.pendentes[0].cid, 'envio-teste-2');
+});

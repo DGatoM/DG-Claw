@@ -327,8 +327,9 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
         try {
           if (!fs.existsSync(thumb)) await geraMiniatura(real, thumb);
           const buf = await fs.promises.readFile(thumb);
+          if (e.instanciaArquivo && !entradaPermitida(id, slugPermitido)) return erroJson(res, 404, 'Esta mídia não está mais disponível.');
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length,
-            'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+            'Cache-Control': e.instanciaArquivo ? 'private, no-store' : 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
           return res.end(req.method === 'HEAD' ? undefined : buf);
         } catch (err) {
           log('erro', `Miniatura ${id}: ${err.code || err.message}. Confira ffmpeg e permissões da pasta miniaturas.`);
@@ -339,7 +340,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       const cab = {
         'Content-Type': e.mime,
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': e.instanciaArquivo ? 'private, no-store' : 'private, max-age=3600',
         'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': `${baixar ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(e.nome)}`,
       };

@@ -1691,6 +1691,9 @@ function htmlCorpo(m, resumo = false) {
   let midia = '';
   if (m.local && m.local.anexos) {
     midia = htmlAnexosLocal(m.local.anexos);
+  } else if (resumo && m.media?.disponivel && ehVisual(m.media)) {
+    midias[m.media.id] = m.media;
+    midia = `<button type="button" data-res-visual="${esc(m.media.id)}">Abrir visual: ${esc(m.media.nome)}</button>`;
   } else if (m.media) {
     midia = htmlMidia(m);
   } else if (m.kind && m.kind !== 'text' && ROTULO_MIDIA[m.kind]) {
@@ -2582,12 +2585,14 @@ function limpaPendentes() {
   pendentes = pendentes.filter(p => {
     if (p.recusaConfirmada || (p.estado !== 'enviada' && p.estado !== 'falhou')) return true;
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
-    const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
-      m.ep >= piso && (!m.envio_id || m.envio_id === p.cid) &&
-      (!p.respondeA || (m.envio_id === p.cid && m.responde_a?.id === p.respondeA.id)) &&
-      ((p.path && m.media && m.media.path === p.path) ||
-       (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
-       (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
+    const achou = msgs.find(m => {
+      if (!ehDono(m) || consumidas.has(m.id)) return false;
+      if (p.respondeA) return m.envio_id === p.cid && m.responde_a?.id === p.respondeA.id;
+      if (m.ep < piso || (m.envio_id && m.envio_id !== p.cid)) return false;
+      return (p.path && m.media?.path === p.path) ||
+        (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
+        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto));
+    });
     if (!achou) return true;
     consumidas.add(achou.id);
     soltaPrevias(p);
@@ -5646,6 +5651,8 @@ async function abreDoResultado(id) {
   } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
 }
 resLista.addEventListener('click', ev => {
+  const visual = ev.target.closest('[data-res-visual]');
+  if (visual) { abreTelaVisual(midias[visual.dataset.resVisual]); return; }
   const midia = ev.target.closest('[data-mid]');
   if (midia) { destravarAudio(); abreLightbox(midia.dataset.mid); return; }
   if (ev.target.closest('a,audio,video,iframe,summary')) return;
