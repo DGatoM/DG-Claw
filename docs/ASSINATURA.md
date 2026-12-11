@@ -94,7 +94,7 @@ sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --pa
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --ok-do-dono
 ```
 
-Se uma mensagem do comando sugerir outra chamada, acrescente nela as mesmas duas opções.
+Se alguma chamada falhar, não rode outra chamada sugerida pela mensagem (e nunca `--sem-baixar` neste procedimento): corrija a causa e recomece pela simulação, ou procure o suporte.
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
 
