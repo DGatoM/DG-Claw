@@ -59,7 +59,7 @@ SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
   echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
   awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
   install -m 600 -T "$d/site" "$SIGNATARIOS.novo" && mv -fT "$SIGNATARIOS.novo" "$SIGNATARIOS"
-) 2>/dev/null && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; echo "PARE: a chave não confere, não instale"; false; }
+) 2>/dev/null && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; unset SIGNATARIOS; echo "PARE: a chave não confere, não instale"; false; }
 ```
 
 Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash SHA-256 `ba64b905...`) e a impressão digital for a oficial. O bloco confere o arquivo inteiro pelo hash e mostra a impressão digital. Com "PARE" ele termina com código de saída diferente de zero e não deixa o arquivo gravado.

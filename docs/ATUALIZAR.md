@@ -53,7 +53,8 @@ system prune --volumes`, `podman rm` de container sem passar por `dgclaw agente 
    terminar."
 2. Veja se há conversa em andamento com algum agente que não pode cair agora (`dgclaw agente listar`).
    Se o dono disser que sim, combine outro horário.
-3. Simule primeiro. Não muda nada e mostra tudo o que seria feito:
+3. Confira a chave no site oficial com o comando do item 2b de "O que o comando faz, na ordem" e só siga com "OK".
+   Depois simule. Não muda nada e mostra tudo o que seria feito:
 
    ```bash
    sudo dgclaw atualizar --exigir-assinatura --simular
