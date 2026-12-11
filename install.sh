@@ -856,17 +856,15 @@ instalar_ffmpeg() {
 # codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
 # instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
 instalar_novnc() {
-    local reinstalar=0
     if pacote_instalado novnc; then
         # vnc.html, app/ui.js e os modulos que o ui.js importa (iguais no noVNC 1.0 do Ubuntu 22.04 e no 1.3 do 24.04).
-        local arq faltando=""
+        local arq faltando="" achados=""
         for arq in vnc.html app/ui.js app/webutil.js app/localization.js core/rfb.js core/util/browser.js \
             core/util/events.js core/util/logging.js core/input/keyboard.js core/input/keysym.js core/input/keysymdef.js; do
             [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
         done
         # Manifesto do pacote: pega arquivo faltando ou alterado que o laço acima nao lista.
-        # So "missing" reinstala: o noVNC e pacote do sistema e pode estar personalizado para outro servico,
-        # e atualizar o DG Claw nao sobrescreve isso sozinho.
+        # Com o pacote instalado nunca chama apt: o noVNC e do sistema e pode estar personalizado para outro servico.
         local linha apontados="" alterados="" saida_v="" rc_v=0
         saida_v="$(dpkg -V novnc 2>/dev/null)" || rc_v=$?
         while IFS= read -r linha; do
@@ -875,31 +873,26 @@ instalar_novnc() {
                 */usr/share/novnc/*) alterados="${alterados:+$alterados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
             esac
         done <<<"$saida_v"
-        if [ -n "$alterados" ]; then
-            aviso "arquivos do noVNC foram alterados neste servidor: $alterados. A Tela do agente nao usa arquivo alterado. Se a alteracao nao foi feita de proposito para outro servico, o reparo e: sudo apt-get install --reinstall novnc"
-        fi
-        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ] && [ -z "$alterados" ]; then
-            aviso "nao deu para conferir o pacote noVNC (dpkg -V terminou com codigo $rc_v). A Tela do agente pode ficar indisponivel ate reinstalar: sudo apt-get install --reinstall novnc"
-        fi
         if [ -n "$apontados" ]; then faltando="${faltando:+$faltando, }(dpkg -V) $apontados"; fi
-        if [ -z "$faltando" ]; then
+        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ] && [ -z "$alterados" ]; then
+            achados="nao deu para conferir o pacote noVNC (dpkg -V terminou com codigo $rc_v)"
+        fi
+        if [ -n "$alterados" ]; then
+            achados="${achados:+$achados; }arquivos do noVNC foram alterados neste servidor: $alterados"
+        fi
+        if [ -n "$faltando" ]; then
+            achados="${achados:+$achados; }faltando ou vazio: $faltando"
+        fi
+        if [ -z "$achados" ]; then
             ok "noVNC ja instalado (Tela do agente)"
             avisar_permissao_novnc
             return 0
         fi
-        # Com arquivo alterado, a reinstalacao repora tambem a personalizacao: o reparo fica com quem administra o servidor.
-        if [ -n "$alterados" ]; then
-            aviso "faltam arquivos do noVNC ($faltando), mas nao reinstalei o pacote porque ha arquivos alterados que a reinstalacao sobrescreveria. A Tela do agente nao abre ate o reparo: sudo apt-get install --reinstall novnc"
-            return 0
-        fi
-        info "noVNC instalado, mas falta ou esta vazio: $faltando; reinstalando o pacote"
-        reinstalar=1
+        aviso "noVNC ja instalado, mas: $achados. A Tela do agente nao abre ate o reparo. O reparo fica com quem administra o servidor, porque reinstalar repoe o pacote inteiro e pode sobrescrever personalizacao de outro servico: sudo apt-get install --reinstall novnc"
+        avisar_permissao_novnc
+        return 0
     fi
-    local extra=() cmd="apt-get install -y novnc"
-    if [ "$reinstalar" = 1 ]; then
-        extra=(--reinstall)
-        cmd="apt-get install -y --reinstall novnc"
-    fi
+    local cmd="apt-get install -y novnc"
     if [ "$ENSAIO" = 1 ]; then
         printf '   [ensaio] %s\n' "$cmd"
         return 0
@@ -907,7 +900,7 @@ instalar_novnc() {
     info "instalando o noVNC (Tela do agente no painel)"
     local rc=0
     printf '\n$ %s\n' "$cmd" >>"$LOG_INSTALAR"
-    env DEBIAN_FRONTEND=noninteractive apt-get install -y "${extra[@]}" --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
     else

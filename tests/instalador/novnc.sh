@@ -29,53 +29,70 @@ caso_novnc_ja_instalado_nao_reinstala() {
     limpar_cenario
 }
 
-caso_novnc_instalado_mas_incompleto_reinstala() {
+caso_novnc_instalado_mas_incompleto_avisa_sem_reinstalar() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt reinstalou o novnc" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    afirma "o aviso cita o vnc.html" tem "$SAIDA" "vnc.html"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     limpar_cenario
 }
 
-caso_novnc_com_arquivos_vazios_reinstala() {
+caso_novnc_com_arquivos_vazios_avisa_sem_reinstalar() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     criar_novnc_integro
     : >"$RAIZ/usr/share/novnc/vnc.html"
     : >"$RAIZ/usr/share/novnc/app/ui.js"
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt reinstalou o novnc com os dois arquivos vazios" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     limpar_cenario
 }
 
-caso_novnc_com_um_arquivo_vazio_reinstala() {
+caso_novnc_com_um_arquivo_vazio_avisa_sem_reinstalar() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     criar_novnc_integro
     : >"$RAIZ/usr/share/novnc/app/ui.js"
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt reinstalou o novnc com o ui.js vazio" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     limpar_cenario
 }
 
-caso_novnc_sem_um_modulo_do_ui_reinstala() {
+caso_novnc_sem_um_modulo_do_ui_avisa_sem_reinstalar() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     criar_novnc_integro
     rm "$RAIZ/usr/share/novnc/core/rfb.js"
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt reinstalou o novnc sem o core/rfb.js" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     afirma "o aviso diz qual arquivo faltou" tem "$SAIDA" "core/rfb.js"
     limpar_cenario
 }
 
-caso_novnc_com_dpkg_v_apontando_arquivo_reinstala() {
+caso_novnc_com_dpkg_v_apontando_arquivo_avisa_sem_reinstalar() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_STUB_DPKG_V=missing     /usr/share/novnc/core/websock.js")
     criar_novnc_integro
     afirma "a instalacao termina com sucesso" instalacao_basica
-    afirma "apt reinstalou o novnc" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     afirma "o aviso diz qual arquivo o dpkg apontou" tem "$SAIDA" "core/websock.js"
+    limpar_cenario
+}
+
+caso_novnc_dpkg_v_codigo_2_e_sem_rfb_avisa_sem_reinstalar() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_STUB_DPKG_V_RC=2")
+    criar_novnc_integro
+    rm "$RAIZ/usr/share/novnc/core/rfb.js"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao e chamado para o novnc" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
+    afirma "o aviso cita core/rfb.js" tem "$SAIDA" "core/rfb.js"
     limpar_cenario
 }
 
@@ -132,7 +149,7 @@ missing     /usr/share/novnc/core/websock.js")
     printf '<html>personalizado</html>\n' > "$RAIZ/usr/share/novnc/vnc.html"
     afirma "a instalacao termina com sucesso" instalacao_basica
     nega "apt nao reinstala com arquivo alterado" grep -qE '^apt-get install .*--reinstall' "$STUB_LOG"
-    afirma "o aviso diz que o reparo e manual" tem "$SAIDA" "nao reinstalei o pacote"
+    afirma "o aviso diz o comando de reparo" tem "$SAIDA" "sudo apt-get install --reinstall novnc"
     afirma "o vnc.html personalizado sobreviveu" grep -q "personalizado" "$RAIZ/usr/share/novnc/vnc.html"
     limpar_cenario
 }
