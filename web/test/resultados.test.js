@@ -410,7 +410,7 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   assert.match(js, /const mostraPilha = bolinhasTarefas && alertasPilha\.childElementCount > 0;\s*alertasPilha\.hidden = !mostraPilha;\s*\$\('alertasAjuda'\)\.hidden = !mostraPilha;/);
   assert.match(js, /addEventListener\('dgclaw:bolinhas'/);
   // Esc e a própria bolinha saem do modo; a rolagem de antes volta
-  assert.match(js, /e\.key === 'Escape' && resEstado\.ativo/);
+  assert.match(js, /e\.key === 'Escape' && !e\.defaultPrevented && resEstado\.ativo/);
   assert.match(js, /btnResultados\.onclick = \(\) => \(resEstado\.ativo \? saiResultados\(\) : entraResultados\(\)\)/);
   assert.match(js, /chat\.scrollTop = resEstado\.topo; ultimoTopoChat = chat\.scrollTop; grudadoNoFim = resEstado\.grudado/);
   // tocar numa mensagem sai do modo, pula até ela e marca o alerta como visto
@@ -474,4 +474,17 @@ test('um envio citado e anonimizado confirma só o balão provisório da mesma r
   require('node:vm').runInNewContext(funcao + '\nlimpaPendentes();', ctx);
   assert.equal(ctx.pendentes.length, 1);
   assert.equal(ctx.pendentes[0].cid, 'envio-teste-2');
+});
+
+test('respostas de mesmo texto e horário a mensagens diferentes têm IDs distintos', () => {
+  const { criarMontagem } = require('../lib/thread');
+  const montagem = criarMontagem({ tz: TZ, midia: {}, log() {} });
+  const agente = { slug: 'teste', chat_id: 'chat' };
+  const estado = { eventos: [] };
+  for (const id of ['0000000000000001', '0000000000000002']) {
+    const original = { id, ep: 100, hhmm: '10:00', dia: '11/12/2026', text: 'Autoriza?', origin: 'agente' };
+    montagem.empurraDono(estado, agente, { attrs: { from: 'pessoa', msg: 'msg-' + id, resposta: id }, interno: linhaDe(original, { nome: 'Agente' }) + '\nsim' }, 101);
+  }
+  assert.deepEqual(estado.eventos.map(m => m.text), ['sim', 'sim']);
+  assert.notEqual(estado.eventos[0].id, estado.eventos[1].id);
 });

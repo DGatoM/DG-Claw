@@ -2559,7 +2559,7 @@ window.addEventListener('popstate', () => {
   }
 });
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && visTelaAberta() && !visorAberto()) fechaTelaVisual();
+  if (ev.key === 'Escape' && visTelaAberta() && !visorAberto()) { ev.preventDefault(); fechaTelaVisual(); }
 });
 
 wrap.addEventListener('click', ev => {
@@ -3078,7 +3078,7 @@ lightbox.addEventListener('click', ev => {
   if (ev.target === lightbox || ev.target === lbCorpo) fechaLightbox();
 });
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && visorAberto()) fechaLightbox();
+  if (ev.key === 'Escape' && visorAberto()) { ev.preventDefault(); fechaLightbox(); }
 });
 
 /* Link pra um arquivo do próprio app (o agente escreveu a URL na mensagem):
@@ -5641,7 +5641,7 @@ function saiResultados() {
 btnResultados.onclick = () => (resEstado.ativo ? saiResultados() : entraResultados());
 resAnterior.onclick = () => { if (resEstado.anterior) carregaResultados(resEstado.anterior, false); };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && resEstado.ativo && acPainel.hidden) saiResultados();
+  if (e.key === 'Escape' && !e.defaultPrevented && resEstado.ativo && acPainel.hidden) saiResultados();
 });
 async function abreDoResultado(id) {
   saiResultados();

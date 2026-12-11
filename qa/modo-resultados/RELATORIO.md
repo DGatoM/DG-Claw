@@ -16,9 +16,14 @@ Em 11/12/2026, o Chromium abriu o DG Claw Web do branch em um ambiente temporár
 | Desligar os avisos nas configurações e recarregar, com a prancheta disponível | Passou | Passou |
 | Abrir um aviso individual com o resumo na tela e voltar à conversa | Passou | Passou |
 | Tentar citar uma mensagem em quarentena, escolher “Enviar sem citação” e conferir o texto recebido | Passou | Passou |
+| Abrir um visual do dia anterior em tela cheia, usar Esc para voltar à lista e Esc para voltar à conversa | Passou | Passou |
 | Conferir a largura das telas e os erros de JavaScript durante o uso | Sem rolagem horizontal ou erro | Sem rolagem horizontal ou erro |
 
 O [guia ilustrado dos alunos](../../docs/modo-resultados/README.md) mostra o painel desse teste.
+
+## Testes automatizados do recurso
+
+Os 66 testes de resultados, alertas, conversa, transcript, mídia e cache passaram. Entre os casos de regressão estão respostas “sim” simultâneas para perguntas diferentes, a confirmação de uma resposta cujo texto foi anonimizado e o bloqueio de um download arquivado após a troca de política ou instância. O runner passou no typecheck e no build.
 
 ## Instalação como aluno
 
