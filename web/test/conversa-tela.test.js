@@ -142,3 +142,10 @@ test('conversa.js: o bloqueio e o prazo de 60 s valem no caminho comum (enviarTe
 test('conversa.html: o script do emissor leva sufixo de versão, para o service worker não servir a cópia antiga', () => {
   assert.match(pub('conversa.html'), /<script src="\/conversa\.js\?v=tela1"><\/script>/);
 });
+
+test('conversa.js: sem sinal, sem login ou login vencido não acendem o "trabalhando" nem o brilho da Tela', () => {
+  const js = pub('conversa.js');
+  assert.match(js, /const trabalhando = mostra && est\.estado !== 'sem_sinal' && est\.alerta !== 'sem_login' && est\.alerta !== 'login_expirado';/);
+  assert.match(js, /window\.DGConversaTela\.avisaOcupado\(trabalhando\)/);
+  assert.ok(!/avisaOcupado\(mostra\)/.test(js));
+});

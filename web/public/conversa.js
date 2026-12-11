@@ -382,7 +382,9 @@ function pintaAtividade() {
   const est = foto && foto.agentes ? foto.agentes[AGENTE.id] : null;
   // sem o stream aberto a foto está velha: não acusa trabalho
   const mostra = !!est && est.estado !== 'ocioso' && streamAberto;
-  if (window.DGConversaTela) window.DGConversaTela.avisaOcupado(mostra);
+  // sem sinal, sem login ou login vencido não é trabalho: o brilho azul da Tela fica apagado
+  const trabalhando = mostra && est.estado !== 'sem_sinal' && est.alerta !== 'sem_login' && est.alerta !== 'login_expirado';
+  if (window.DGConversaTela) window.DGConversaTela.avisaOcupado(trabalhando);
   if (atividadeEl.hidden === mostra) {
     // a faixa entra e sai do fluxo e a área de mensagens muda de altura: o
     // observador de rolagem (acima) mantém quem estava no fim no fim e quem lia lá em cima parado
