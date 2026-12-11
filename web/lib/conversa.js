@@ -933,7 +933,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Colaborador não manda comando de barra: o texto dele, mesmo começando com "/", segue sempre dentro do
     // envelope com o `from` dele. Comando cru chegaria ao agente sem dizer quem mandou.
     if (ehColab) {
-      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator.from, colaboradorId: ator.colaborador_id });
+      // A marca da Tela faz o agente agir no navegador logado do dono; o colaborador não tem acesso a ela.
+      if (req.tela === true) {
+        return erro(403, 'A conversa ao lado da Tela é só do dono do DG Claw: a Tela usa os logins dele. Mande a mensagem pela conversa normal. Nada foi enviado.', { codigo: 'TELA_SO_DO_DONO' });
+      }
+      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id });
     }
     const d = await comandos.decidir(agente, texto, { temAnexos: ids.length > 0 });
     if (d.erro) {

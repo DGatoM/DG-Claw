@@ -144,7 +144,8 @@
   let telaCheia = false;    // a tela ocupa a janela inteira
   let conversaColuna = true;  // largura grande: a coluna da conversa está à mostra
   let conversaGaveta = false; // largura pequena: a gaveta da conversa está aberta
-  let agenteOcupado = false;  // a conversa embutida avisou que o agente está trabalhando
+  let agenteOcupado = false;  // a conversa embutida avisou que o agente está trabalhando (vale enquanto o iframe existir)
+  let conversaAvisadaVisivel = null; // o último "visível" mandado ao iframe da conversa (null: nada ainda)
   let mediaLarga = null;      // matchMedia da largura, com o ouvinte que alterna coluna e gaveta
 
   function raiz() { return document.getElementById('tela-root'); }
@@ -445,6 +446,8 @@
 
   function fecharTela() {
     sairTelaCheia();
+    agenteOcupado = false;       // o iframe da conversa some junto: o último estado deixa de valer
+    conversaAvisadaVisivel = null;
     if (mediaLarga && mediaLarga.removeEventListener) mediaLarga.removeEventListener('change', aoMudarLargura);
     mediaLarga = null;
     const janela = document.getElementById('tela-janela');
@@ -485,6 +488,23 @@
     const btn = document.getElementById('tela-conversa-btn');
     if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(conversaVisivel()));
     if (document.body && document.body.style) document.body.style.overflow = telaCheia ? 'hidden' : '';
+    avisarVisibilidadeDaConversa();
+  }
+
+  // Conversa escondida (coluna recolhida, gaveta fechada, fora da tela cheia): o iframe precisa saber, para
+  // soltar o microfone e parar de dizer que alguém está olhando. Só manda quando o estado muda.
+  function avisarVisibilidadeDaConversa() {
+    const ifr = document.getElementById('tela-conversa-iframe');
+    if (!ifr || !ifr.contentWindow) return;
+    const visivel = telaCheia && conversaVisivel();
+    if (conversaAvisadaVisivel === visivel) return;
+    if (typeof ifr.contentWindow.postMessage !== 'function') return;
+    try {
+      ifr.contentWindow.postMessage({ tipo: 'dgclaw:tela-visivel', visivel }, window.location.origin);
+      conversaAvisadaVisivel = visivel;
+    } catch (e) {
+      console.warn('Tela: não consegui avisar a conversa se ela está visível (o microfone pode continuar aberto):', e.message);
+    }
   }
 
   function conversaVisivel() { return ehLarga() ? conversaColuna : conversaGaveta; }
@@ -496,6 +516,7 @@
     const corpo = document.getElementById('tela-conversa-corpo');
     if (!url || !corpo || document.getElementById('tela-conversa-iframe')) return;
     corpo.innerHTML = `<iframe class="tela-conversa-iframe" id="tela-conversa-iframe" src="${esc(url)}" title="Conversa com o agente"></iframe>`;
+    conversaAvisadaVisivel = true; // o quadro nasce considerando-se visível
   }
 
   function entrarTelaCheia() {
@@ -511,7 +532,6 @@
     if (!telaCheia) return;
     telaCheia = false;
     conversaGaveta = false;
-    agenteOcupado = false;
     aplicarModo();
   }
 
@@ -533,7 +553,6 @@
   }
 
   function aoReceberMensagem(ev) {
-    if (!telaCheia) return;
     const ifr = document.getElementById('tela-conversa-iframe');
     const m = mensagemDaConversa(ev, window.location.origin, ifr ? ifr.contentWindow : null);
     if (!m) return;

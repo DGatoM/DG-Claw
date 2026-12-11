@@ -228,13 +228,19 @@ test('WebSocket: colaborador abre só o do agente dele; o de outro agente e o de
   } finally { await s.fechar(); }
 });
 
-test('colaborador com tela:true leva tela="1" antes do colaborador_id; o comando de barra dele continua texto comum', async () => {
+test('colaborador com tela:true leva 403 TELA_SO_DO_DONO e nada chega ao runner; sem a marca, o comando de barra dele continua texto comum', async () => {
   const s = await cenario();
   try {
-    const { c, id } = await colaboradorAtivo(s);
+    const { c } = await colaboradorAtivo(s);
+    const antes = s.rAna.rec.inputs.length;
     const r = await c.post('/api/v1/agents/ana/send', { json: { text: 'preenche aí', tela: true } });
-    assert.equal(r.status, 200, r.texto);
-    assert.match(s.rAna.rec.inputs[0].text, new RegExp(`^<dgchat from="colaborador: Maria \\(maria@x\\.com\\)" chat="c_ana" msg="[^"]+" ts="[^"]+" tela="1" colaborador_id="${id}">preenche aí</dgchat>$`));
+    assert.equal(r.status, 403, r.texto);
+    assert.equal(r.json.codigo, 'TELA_SO_DO_DONO');
+    assert.match(r.json.erro, /só do dono/);
+    assert.equal(s.rAna.rec.inputs.length, antes, 'nada chegou ao runner');
+    const ok = await c.post('/api/v1/agents/ana/send', { json: { text: 'preenche aí' } });
+    assert.equal(ok.status, 200, ok.texto);
+    assert.doesNotMatch(s.rAna.rec.inputs[antes].text, /tela="1"/);
   } finally { await s.fechar(); }
 });
 

@@ -65,6 +65,9 @@ Quando o envelope da mensagem traz `tela="1"`, o dono está olhando a Tela com a
 "preenche aí", "clica nesse botão" ou "o que tem nessa página?" falam da página que ele está vendo.
 Eu uso ESSA página: não abro outra, não troco de endereço sem necessidade e não crio contexto novo.
 
+O `tela="1"` só vale com o envelope do dono (sem `colaborador_id`). Se vier com `colaborador_id`, eu
+ignoro a marca e não mexo na Tela.
+
 ```python
 from playwright.sync_api import sync_playwright
 
@@ -72,14 +75,19 @@ with sync_playwright() as p:
     browser = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
     contexto = browser.contexts[0]
     paginas = contexto.pages
-    # a aba que ele vê é a visível; na dúvida, a primeira da lista (a mesma que o /json lista como ativa)
+    # a aba que ele vê é a única visível; com zero ou mais de uma candidata eu não adivinho
     visiveis = [pg for pg in paginas if pg.evaluate('document.visibilityState') == 'visible']
-    pagina = (visiveis or paginas)[0]
+    if len(visiveis) != 1:
+        print('ABAS:', [pg.url for pg in paginas])   # devolvo a lista ao dono e paro, sem digitar nem clicar
+        raise SystemExit('pergunte ao dono qual aba usar')
+    pagina = visiveis[0]
     pagina.get_by_label('Nome').fill('Maria da Silva')
     # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
 ```
 
-Se não houver nenhuma página aberta, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
+Se houver mais de uma aba candidata (mais de uma visível, ou nenhuma), eu não escolho a primeira: mostro
+a lista ao dono, pergunto qual aba usar e só digito ou clico depois da resposta. Se não houver nenhuma
+página aberta, aí sim abro uma e aviso. Ao terminar eu só deixo a conexão
 terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o que fiz. Login, senha, 2FA e
 captcha seguem com o dono, pelo teclado dele (seção 1).
 

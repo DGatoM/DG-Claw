@@ -13,6 +13,7 @@
   else raiz.DGConversaTela = m;
 })(this, function (raiz) {
   const TIPO_MENSAGEM = 'dgclaw:tela-conversa';
+  const TIPO_VISIVEL = 'dgclaw:tela-visivel';
   /* Telas do app que não cabem num quadro estreito: quem clica nelas navega a janela de cima. */
   const TELAS_DO_APP = /^\/(?:a|p|mesa|lembretes|anonimizar|login|sair|empresa|admin)(?:[/?#]|$)|^\/$/;
 
@@ -25,6 +26,15 @@
   /* Só manda quando o estado muda. `ultimo` é o que já foi mandado (null: nada ainda). */
   function deveAvisar(ultimo, atual) {
     return typeof atual === 'boolean' && ultimo !== atual;
+  }
+
+  /* O que o painel manda ao quadro: {tipo:'dgclaw:tela-visivel', visivel:<bool>}, só da janela de cima e da
+     mesma origem. Devolve o booleano, ou null para qualquer outra coisa. */
+  function visibilidadeDaMensagem(ev, origem, janelaDeCima) {
+    if (!ev || ev.origin !== origem || ev.source !== janelaDeCima) return null;
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.tipo !== TIPO_VISIVEL || typeof d.visivel !== 'boolean') return null;
+    return d.visivel;
   }
 
   function urlLoginDeCima(pathname, search) {
@@ -51,6 +61,7 @@
   catch (e) { console.warn('conversa-tela: não consegui saber se a conversa está dentro de um quadro (sigo como tela inteira):', e.message); }
   const ativo = !!raiz.location && ehModoTela(raiz.location.search, dentro);
 
+  let visivel = true;
   let ultimoOcupado = null;
   function avisaOcupado(ocupado) {
     if (!ativo || !deveAvisar(ultimoOcupado, ocupado)) return;
@@ -92,8 +103,18 @@
       navega(destino);
     });
 
+    raiz.window.addEventListener('message', ev => {
+      const v = visibilidadeDaMensagem(ev, raiz.location.origin, raiz.window.parent);
+      if (v === null || v === visivel) return;
+      visivel = v;
+      if (!v && typeof raiz.DGConversaTelaAoEsconder === 'function') {
+        try { raiz.DGConversaTelaAoEsconder(); }
+        catch (e) { console.warn('conversa-tela: não consegui parar o microfone ao esconder a conversa:', e.message); }
+      }
+    });
+
     avisaOcupado(false);
   }
 
-  return { ehModoTela, deveAvisar, urlLoginDeCima, destinoDeCima, avisaOcupado, navega, ativo, TIPO_MENSAGEM };
+  return { ehModoTela, deveAvisar, visibilidadeDaMensagem, visivel: () => visivel, urlLoginDeCima, destinoDeCima, avisaOcupado, navega, ativo, TIPO_MENSAGEM, TIPO_VISIVEL };
 });
