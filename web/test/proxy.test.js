@@ -248,7 +248,8 @@ async function cenarioNovnc(extra) {
   fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
   // Os modulos que o servirNovnc confere junto com o vnc.html (o ui.js ja foi criado acima).
   for (const mod of ['app/webutil.js', 'app/localization.js', 'core/rfb.js', 'core/util/browser.js', 'core/util/events.js',
-    'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js', 'core/websock.js']) {
+    'core/util/logging.js', 'core/input/keyboard.js', 'core/input/keysym.js', 'core/input/keysymdef.js', 'core/websock.js',
+    'vendor/pako/lib/zlib/inflate.js', 'vendor/sinon.js']) {
     fs.mkdirSync(path.dirname(path.join(pasta, mod)), { recursive: true });
     fs.writeFileSync(path.join(pasta, mod), '// ' + mod);
   }
@@ -362,6 +363,8 @@ test('noVNC: pasta ou arquivo gravável por grupo ou outros é recusado', async 
     fs.chmodSync(s.pasta, 0o777);
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
+    // Caminho inseguro: primeiro deixar a pasta do root, so depois reinstalar (o apt segue link de pasta).
+    assert.match(v.texto, /Nao reinstale o pacote com a pasta nesse estado/);
     assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
     assert.ok(!v.texto.includes('DO-HOST'));
   } finally { await s.fechar(); }
@@ -494,6 +497,21 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     assert.equal(r.status, 503);
     assert.match(r.texto, /core\/websock\.js/);
     fs.writeFileSync(path.join(s.pasta, 'core', 'websock.js'), '// core/websock.js');
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    // vendor/pako e importado pelo core/ e entra na conferencia; vendor/sinon.js (biblioteca de teste) nao.
+    fs.writeFileSync(path.join(s.pasta, 'vendor', 'sinon.js'), '// personalizado');
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+    fs.rmSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
+    r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /vendor\/pako\/lib\/zlib\/inflate\.js/);
+    // Modulo trocado por link simbolico e caminho inseguro: a mensagem nao manda reinstalar direto.
+    fs.symlinkSync(path.join(s.pasta, 'segredo.js'), path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
+    r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /Nao reinstale o pacote com a pasta nesse estado/);
+    fs.rmSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
+    fs.writeFileSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'), '// vendor/pako/lib/zlib/inflate.js');
     assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
     // Pedido direto de um arquivo que nao e o vnc.html segue com o 404 generico.
     fs.writeFileSync(path.join(s.pasta, 'app', 'webutil.js'), '// alterado');

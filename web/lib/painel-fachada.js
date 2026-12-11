@@ -75,9 +75,10 @@ function cabecalhosDeDados(headers) {
 // Maior arquivo do noVNC 1.0 e do 1.3 fica perto de 2,3 MB; o manifesto do pacote, perto de 9 KB.
 const LIMITE_ARQUIVO_NOVNC = 4 * 1024 * 1024;
 const LIMITE_MANIFESTO_NOVNC = 256 * 1024;
-// Modulos que a pagina da Tela carrega: todo .js do pacote em app/, core/ e vendor/, tirado do manifesto (no 1.0 e no
-// 1.3 sao 45 e 47 arquivos, perto de 570 KB). Inclui as dependencias indiretas, como core/websock.js.
-const moduloObrigatorioNovnc = /^(?:app|core|vendor)\/.+\.js$/;
+// Modulos que a pagina da Tela carrega: todo .js do pacote em app/, core/ e vendor/pako/ (o unico vendor importado
+// por core/), tirado do manifesto. Inclui dependencias indiretas, como core/websock.js, e deixa de fora o que a
+// pagina nao usa (vendor/sinon.js, o carregador antigo de modulos).
+const moduloObrigatorioNovnc = /^(?:app|core|vendor\/pako)\/.+\.js$/;
 
 function servirNovnc(req, res, slug, opcoes) {
   const cfg = opcoes || {};
@@ -104,7 +105,8 @@ function servirNovnc(req, res, slug, opcoes) {
   // Ancestral: mesma regra, ou pasta do root com sticky bit (como /tmp), onde ninguem troca o que e dos outros.
   const ancestralSeguro = (st) => seguro(st) || (st.uid === 0 && (st.mode & 0o1000) !== 0);
   const AVISO_REINSTALAR = ' Reinstalar repoe o pacote inteiro: se voce personalizou algum arquivo do noVNC para outro servico, guarde uma copia antes.';
-  const msgPermissao = (raiz) => `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`;
+  // Caminho inseguro nao leva a reinstalar direto: o apt segue link de pasta e poderia gravar fora do noVNC.
+  const msgPermissao = (raiz) => `Algum caminho do noVNC em ${raiz} nao e so do administrador do servidor (e um link, tem outro dono ou aceita escrita de grupo ou outros), e por seguranca a Tela nao abre. Nao reinstale o pacote com a pasta nesse estado, porque o apt pode gravar fora dela seguindo um link. Quem administra o servidor precisa primeiro deixar ${raiz} como pasta comum do root, sem links e sem escrita de grupo ou outros, e depois rodar: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`;
   // Nenhum componente do caminho configurado pode ser link simbolico: o caminho e conferido como foi escrito,
   // sem resolver nada antes. Pasta ausente em qualquer ponto = noVNC nao instalado.
   const raiz = path.resolve(cfg.raiz || '/usr/share/novnc');
@@ -160,7 +162,8 @@ function servirNovnc(req, res, slug, opcoes) {
   // ou { falha: 'recusa' | 'pacote', permissao, motivo, msg }. `motivo` cita so o nome da lista fixa, nunca conteudo do disco.
   const semTravessia = (st) => (st.mode & 0o001) === 0;
   const conferirArquivo = (rel, obterManifesto) => {
-    const recusar = (permissao, motivo) => ({ falha: 'recusa', permissao, motivo });
+    // inseguro: link, tipo errado ou permissao; nesses casos a mensagem nao manda reinstalar direto.
+    const recusar = (permissao, motivo, inseguro) => ({ falha: 'recusa', permissao, motivo, inseguro: Boolean(permissao || inseguro) });
     const pacote = (motivo, msg) => ({ falha: 'pacote', motivo, msg });
     const partes = rel.split('/');
     let atual = raiz;
@@ -169,7 +172,7 @@ function servirNovnc(req, res, slug, opcoes) {
       let st;
       try { st = fs.lstatSync(atual); } catch { return recusar(false, 'esta ausente'); }
       const ultimo = i === partes.length - 1;
-      if (st.isSymbolicLink() || (ultimo ? !st.isFile() : !st.isDirectory())) return recusar(false, 'nao e um arquivo comum do pacote');
+      if (st.isSymbolicLink() || (ultimo ? !st.isFile() : !st.isDirectory())) return recusar(false, 'nao e um arquivo comum do pacote', true);
       if (!seguro(st)) return recusar(true, 'nao tem dono e permissoes seguras');
       if (!ultimo && semTravessia(st)) return recusar(false, 'esta numa pasta sem acesso');
     }
@@ -202,13 +205,14 @@ function servirNovnc(req, res, slug, opcoes) {
   };
   try { if (semTravessia(fs.statSync(raiz))) return recusa(true); } catch { return recusa(true); }
   const principal = conferirArquivo(resto, obterManifesto);
-  if (principal.falha === 'recusa') return recusa(principal.permissao);
+  if (principal.falha === 'recusa') return recusa(principal.inseguro);
   if (principal.falha === 'pacote') return falhaPacote(principal.msg);
   if (ehVnc) {
     // A pagina so abre se todos os modulos do pacote que ela pode carregar estao presentes e iguais ao registrado.
     const obrigatorios = [...obterManifesto().keys()].filter((rel) => moduloObrigatorioNovnc.test(rel) && caminhoNovnc.test(rel)).sort();
     for (const mod of obrigatorios) {
       const r = conferirArquivo(mod, obterManifesto);
+      if (r.falha && r.inseguro) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}. ${msgPermissao(raiz)}`);
       if (r.falha) return texto(503, `O arquivo ${mod} do noVNC ${r.motivo}, e sem ele a Tela nao abre. Reinstale: sudo apt-get install --reinstall novnc.${AVISO_REINSTALAR}`);
     }
   }
