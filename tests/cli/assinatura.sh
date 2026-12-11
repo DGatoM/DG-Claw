@@ -161,6 +161,7 @@ afirma "nao promete que esta primeira versao foi conferida" grep -qF 'não prova
 afirma "avisa que a conferencia e uma vez so" grep -qF 'Isto não vai se repetir' "$TMP/s.txt"
 afirma "oferece conferir antes de rodar" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
 afirma "destino nao e imposto (segue o fluxo de hoje)" test -z "$DEST"
+afirma "instalador ja iniciado conta como incidente" grep -qF 'ou se você não tem certeza de que parou antes disso' "$TMP/s.txt"
 afirma "pede para conferir a quantidade de chaves" grep -qF 'também a quantidade de chaves' "$TMP/s.txt"
 afirma "mostra quantas chaves vao ficar guardadas" grep -qF '(1 chave(s);' "$TMP/s.txt"
 afirma "uma chave a mais conta como copia nao oficial" grep -qF 'ou uma chave a mais' "$TMP/s.txt"

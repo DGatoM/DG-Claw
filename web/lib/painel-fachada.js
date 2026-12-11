@@ -132,7 +132,9 @@ function servirNovnc(req, res, slug) {
         + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
         + `history.replaceState(null,'',l.pathname+'?'+n.toString());`
         // Toda conexao (inclusive reconexao) vai para este agente, mesmo que query, hash ou localStorage digam outra coisa.
-        + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=class extends W{constructor(_,p){super(u,p);}};`
+        // F devolve um WebSocket nativo (o noVNC 1.3 confere send no prototipo imediato; subclasse quebraria a sessao).
+        + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=function(_,p){return p===undefined?new W(u):new W(u,p);};`
+        + `F.prototype=W.prototype;['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(k){F[k]=W[k];});`
         + `Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false});`
         // Configuracoes do noVNC separadas por agente: a mesma origem serve todos, e o localStorage e compartilhado entre abas.
         + `var P=Storage.prototype,g=P.getItem,t=P.setItem,r=P.removeItem,x='dgclaw-tela:'+s+':';`
