@@ -82,8 +82,15 @@ Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse
 
 ```bash
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --simular
-# leia o relatório e anote o commit da linha DESTINO=
-sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --parecer segura --commit <commit do DESTINO> --motivo "Tag SSH e relatório conferidos"
+```
+
+Leia o relatório. Se ele for seguro, copie o commit da linha `DESTINO=` para a variável `destino` e só então rode
+o bloco abaixo, que só aplica se o parecer novo for gravado:
+
+```bash
+destino=COLE_AQUI_O_COMMIT_DA_LINHA_DESTINO
+[[ "$destino" =~ ^[0-9a-f]{40}$ ]] &&
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --parecer segura --commit "$destino" --motivo "Tag SSH e relatório conferidos" &&
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --ok-do-dono
 ```
 
