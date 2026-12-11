@@ -231,9 +231,12 @@ function servirNovnc(req, res, slug, opcoes) {
   if (principal.falha === 'pacote') return falhaPacote(principal.msg);
   if (ehVnc) {
     // A pagina so abre se todos os modulos do pacote que ela pode carregar estao presentes e iguais ao registrado.
+    // O app/ui.js e o modulo que o vnc.html carrega direto (1.0 e 1.3): um registro sem ele esta incompleto.
+    if (!obterManifesto().mapa.has('app/ui.js')) return texto(503, `O registro do pacote noVNC no servidor (${caminhoManifesto}) nao lista o app/ui.js, e sem ele a Tela nao abre.${SUFIXO}`);
     const obrigatorios = [...obterManifesto().mapa.keys()].filter((rel) => moduloObrigatorioNovnc.test(rel) && caminhoNovnc.test(rel)).sort();
     for (const mod of obrigatorios) {
       const r = conferirArquivo(mod, obterManifesto);
+      if (r.falha && r.inseguro && r.caminho) return inseguro(r.caminho, r.frase);
       if (r.falha) return texto(503, `O arquivo ${path.join(raiz, mod)} do noVNC ${r.motivo}, e sem ele a Tela nao abre.${SUFIXO}`);
     }
   }

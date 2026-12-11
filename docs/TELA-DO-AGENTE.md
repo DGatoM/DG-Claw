@@ -164,7 +164,12 @@ e executa os scripts do pacote guardados em `/var/lib/dpkg/info`.
    | `unpacked`, `half-installed` ou `half-configured` no fim | instalação interrompida: `sudo dpkg --configure -a` e depois reinstale |
    | sem registro, `not-installed` ou `config-files` | ausente |
 
-4. Se existe um `/usr/share/novnc` personalizado ou de outro serviço, guarde uma cópia antes.
+4. Confira também o que está dentro de `/usr/share/novnc`, onde o pacote vai ser extraído:
+   `sudo find /usr/share/novnc \( -type l -o ! -user root -o -perm /022 \) -print` só pode listar os links
+   de arquivo do próprio pacote, `vnc_auto.html` e, no Ubuntu 24.04, `index.html`. Se aparecer uma pasta que é
+   link, algo de outra conta ou com escrita de grupo ou outros, ou se o `/usr/share/novnc` é personalizado ou de
+   outro serviço, não reinstale por cima: mova a pasta inteira para fora, por exemplo
+   `sudo mv /usr/share/novnc /root/novnc-guardado`, e siga com o caminho livre.
 5. Só então: pacote ausente, `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`); pacote instalado
    com arquivo faltando ou alterado, `sudo apt-get install --reinstall novnc`.
 6. Abra a Tela de novo.

@@ -571,7 +571,7 @@ test('noVNC: vnc.html íntegro mas módulo obrigatório alterado, faltando ou gr
     fs.symlinkSync(path.join(s.pasta, 'segredo.js'), path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
-    assert.match(r.texto, /vendor\/pako\/lib\/zlib\/inflate\.js do noVNC nao e um arquivo comum/);
+    assert.match(r.texto, /vendor\/pako\/lib\/zlib\/inflate\.js do noVNC e um link simbolico/);
     conferirReparo(r.texto);
     fs.rmSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'));
     fs.writeFileSync(path.join(s.pasta, 'vendor', 'pako', 'lib', 'zlib', 'inflate.js'), '// vendor/pako/lib/zlib/inflate.js');
@@ -709,6 +709,32 @@ test('noVNC: arquivo que existe mas não está no manifesto dá 404, e vnc.html 
     const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(v.status, 503);
     assert.match(v.texto, /nao pertence ao pacote noVNC/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: manifesto sem o app/ui.js dá 503 no vnc.html citando o registro', async () => {
+  const s = await cenarioNovnc();
+  try {
+    const linhas = fs.readFileSync(s.manifesto, 'utf8').split('\n').filter((l) => !l.endsWith('/app/ui.js'));
+    fs.writeFileSync(s.manifesto, linhas.join('\n'));
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.ok(v.texto.includes(s.manifesto), v.texto);
+    assert.match(v.texto, /nao lista o app\/ui\.js/);
+    conferirReparo(v.texto, 'sem ui.js');
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: pasta de módulo trocada por link cita a pasta, não o arquivo de dentro', async () => {
+  const s = await cenarioNovnc();
+  try {
+    const real = path.join(s.pasta, 'core-real');
+    fs.renameSync(path.join(s.pasta, 'core'), real);
+    fs.symlinkSync(real, path.join(s.pasta, 'core'));
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.ok(v.texto.includes(`O caminho ${path.join(s.pasta, 'core')} do noVNC e um link simbolico`), v.texto);
+    conferirReparo(v.texto, 'core link');
   } finally { await s.fechar(); }
 });
 
