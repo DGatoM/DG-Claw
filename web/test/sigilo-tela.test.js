@@ -92,10 +92,11 @@ test('o estado do modo escondido vem do localStorage e só a ativação feita em
   assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
 });
 
-test('o boot prefere o sessionStorage da aba e a ativação vinda de outra janela grava só nele', () => {
+test('na abertura, um 1 na aba ou no aparelho liga e fica gravado na aba; a ativação vinda de outra janela grava só na aba', () => {
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
-  assert.match(js, /const daAba = win\.sessionStorage\.getItem\(CHAVE\);/);
-  assert.match(js, /daAba === '0' \|\| daAba === '1' \? daAba === '1' : win\.localStorage\.getItem\(CHAVE\) === '1'/, 'sessionStorage vence; sem valor, vale o localStorage');
+  assert.match(js, /ligado = win\.sessionStorage\.getItem\(CHAVE\) === '1';/);
+  assert.match(js, /ligado = ligado \|\| win\.localStorage\.getItem\(CHAVE\) === '1';/, 'um 1 em qualquer dos dois liga; um 0 antigo da aba não vence');
+  assert.match(js, /if \(ligado\) try \{ win\.sessionStorage\.setItem\(CHAVE, '1'\);/, 'a proteção da abertura fica gravada na aba');
   assert.match(js, /win\.sessionStorage\.setItem\(CHAVE, sim \? '1' : '0'\); \} catch[^\n]*\n\s+if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'grava a aba sempre e o aparelho só quando a mudança é local');
 });

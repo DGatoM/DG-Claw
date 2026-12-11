@@ -197,11 +197,11 @@
     const motor = criarMotor();
     const corpo = doc.body;
     let ligado = false;
-    // a aba manda: o sessionStorage (por aba, compartilhado pelos iframes dela) vence o localStorage, que outra aba pode ter mudado
-    try {
-      const daAba = win.sessionStorage.getItem(CHAVE);
-      ligado = daAba === '0' || daAba === '1' ? daAba === '1' : win.localStorage.getItem(CHAVE) === '1';
-    } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
+    // na abertura, um '1' em qualquer dos dois liga (o da aba, compartilhado pelos iframes dela, ou o do aparelho);
+    // e a proteção fica gravada na aba antes de o histórico aparecer. Revelar é sempre ação local do dono.
+    try { ligado = win.sessionStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado da aba:', e.message); }
+    try { ligado = ligado || win.localStorage.getItem(CHAVE) === '1'; } catch (e) { console.warn('modo escondido: não consegui ler o estado guardado:', e.message); }
+    if (ligado) try { win.sessionStorage.setItem(CHAVE, '1'); } catch (e) { console.warn('modo escondido: não consegui guardar o estado na aba:', e.message); }
 
     const raizes = [wrap, doc.getElementById('acervoLista'), doc.getElementById('permCartao'), doc.getElementById('perguntaCartao'), doc.getElementById('lbNome')].filter(Boolean);
     const origem = new WeakMap();      // nó de texto -> original
