@@ -34,10 +34,14 @@ Para instalar, baixe a chave pública de assinatura de https://cpdf.ai/dgclaw/al
 digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw` com este bloco:
 
 ```bash
-SIGNATARIOS="$HOME/dgclaw-allowed_signers"
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$SIGNATARIOS"
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | cmp - "$SIGNATARIOS" && echo "cpdf.ai e GitHub trazem a mesma chave"
-awk '{print $3" "$4}' "$SIGNATARIOS" | ssh-keygen -lf -
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+d=$(mktemp -d) &&
+curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+cmp -s "$d/site" "$d/github" &&
+awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
+install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
+rm -rf "$d"
 ```
 
 O [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada) usa essa chave para

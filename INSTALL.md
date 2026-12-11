@@ -30,14 +30,18 @@ A chave pública oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impr
 `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Rode este bloco para baixar e conferir (ele define `SIGNATARIOS`):
 
 ```bash
-SIGNATARIOS="$HOME/dgclaw-allowed_signers"
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$SIGNATARIOS"
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | cmp - "$SIGNATARIOS" && echo "cpdf.ai e GitHub trazem a mesma chave"
-awk '{print $3" "$4}' "$SIGNATARIOS" | ssh-keygen -lf -
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+d=$(mktemp -d) &&
+curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+cmp -s "$d/site" "$d/github" &&
+awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
+install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
+rm -rf "$d"
 ```
 
-A última linha deve mostrar `256 SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw no comment (ED25519)`. Se o `cmp` acusar diferença ou a
-impressão digital for outra, pare e avise quem mantém o DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais e a impressão digital for a oficial.
+Com "PARE", não siga: procure o suporte do DG Claw. Comece no terminal fora do projeto. O assistente só abre os arquivos do projeto depois de autenticar a tag.
 O arquivo contém a linha de signatário da distribuição. A conferência vem antes da primeira execução
 do instalador. Faça a instalação em um diretório privado do administrador.
 
@@ -74,7 +78,9 @@ pelo painel"**. A senha nunca aparece no terminal.
 
 Se você prefere pedir ao Claude Code, escreva no terminal da VPS:
 
-> Baixe a chave de https://cpdf.ai/dgclaw/allowed_signers e confira a impressão digital SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw com o bloco de conferência do INSTALL.md. Autentique a tag oficial v1.2.0 antes de abrir o projeto ou executar o instalador. Depois leia o INSTALL.md do commit assinado e faça a instalação.
+> Baixe a chave de https://cpdf.ai/dgclaw/allowed_signers e confira que a impressão digital é SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw e que o arquivo é igual ao seguranca/assinatura/allowed_signers do GitHub. Clone https://github.com/DGatoM/DG-Claw.git sem checkout, autentique a tag v1.2.0 com git verify-tag usando essa chave e só depois abra os arquivos do projeto e faça a instalação pelo INSTALL.md do commit assinado.
+
+O mesmo pedido é passado na aula. A impressão digital também aparece no arquivo do cpdf.ai e no selo Verified da tag no GitHub.
 
 Com o projeto já aberto, basta **"instala"**. O Claude roda o comando acima sem senha nenhuma e mostra
 os dois links no fim. Ele não pergunta a senha no chat nem a passa por stdin.

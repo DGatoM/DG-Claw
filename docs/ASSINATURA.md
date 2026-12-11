@@ -51,14 +51,18 @@ A fonte oficial da chave pública fora do GitHub é https://cpdf.ai/dgclaw/allow
 `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Para baixar o arquivo e conferir, rode:
 
 ```bash
-SIGNATARIOS="$HOME/dgclaw-allowed_signers"
-curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$SIGNATARIOS"
-curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | cmp - "$SIGNATARIOS" && echo "cpdf.ai e GitHub trazem a mesma chave"
-awk '{print $3" "$4}' "$SIGNATARIOS" | ssh-keygen -lf -
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+d=$(mktemp -d) &&
+curl -fsSL --proto '=https' https://cpdf.ai/dgclaw/allowed_signers -o "$d/site" &&
+curl -fsSL --proto '=https' https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers -o "$d/github" &&
+cmp -s "$d/site" "$d/github" &&
+awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - | grep -qF 'SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw' &&
+install -m 600 "$d/site" "$SIGNATARIOS" && echo "OK: chave conferida no cpdf.ai e no GitHub" || echo "PARE: a chave não confere, não instale"
+rm -rf "$d"
 ```
 
-A última linha deve mostrar `256 SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw no comment (ED25519)`. Se o `cmp` acusar diferença ou a
-impressão digital for outra, pare e avise quem mantém o DG Claw. A segunda fonte existe porque o
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais e a impressão digital for a oficial.
+Com "PARE", não siga: procure o suporte do DG Claw. A segunda fonte existe porque o
 cpdf.ai fica em outra infraestrutura: quem alterasse o arquivo no GitHub precisaria alterar também o
 site para enganar a conferência. Os blocos abaixo usam o `$SIGNATARIOS` definido aqui.
 
