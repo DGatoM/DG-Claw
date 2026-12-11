@@ -27,7 +27,7 @@ function valorSeguro(v) {
   return /^[\x20-\x7e]*$/.test(s) ? s : encodeURIComponent(s);
 }
 
-function criarProxy({ config, registro, log, cofreRotas }) {
+function criarProxy({ config, registro, log, cofreRotas, novnc }) {
   const cacheSegredo = new Map(); // caminho -> { mtimeMs, valor }
   const socketsAbertos = new Set(); // conexões WebSocket, para fechar junto com o servidor
   const deColaborador = new Set(); // { colaborador_id (ausente no dono), valeAinda() (opcional), sessaoHash, socket, psocket }
@@ -157,7 +157,16 @@ function criarProxy({ config, registro, log, cofreRotas }) {
 
   function encaminhar(req, res, slug, usuario, corpoLido, aoTerminar, quem, corpoJaConferido) {
     // A Tela (noVNC) e servida pelo Web com os arquivos do servidor, sem consultar o container do agente.
-    if (['GET', 'HEAD'].includes(req.method) && new URL(req.url, 'http://local').pathname.startsWith('/p/' + slug + '/tela/novnc/')) return servirNovnc(req, res, slug);
+    if (['GET', 'HEAD'].includes(req.method) && new URL(req.url, 'http://local').pathname.startsWith('/p/' + slug + '/tela/novnc/')) {
+      // So serve a Tela de agente que existe e tem painel.
+      const dn = destino(slug);
+      if (dn.status) {
+        if (/\btext\/html\b/.test(String(req.headers.accept || ''))) paginaErro(res, dn.status, 'Painel indisponível', dn.motivo);
+        else erroJson(res, dn.status, dn.motivo);
+        return;
+      }
+      return servirNovnc(req, res, slug, novnc);
+    }
     // Corpo lido por outro caminho (cofre, legado): a sessão é conferida de novo antes de abrir a conexão.
     if (!corpoJaConferido && corpoLido && quem && quem.colaborador_id && typeof quem.valeAinda === 'function' && !quem.valeAinda()) return recusaSessaoVelha(res, slug, quem);
     const d = destino(slug);

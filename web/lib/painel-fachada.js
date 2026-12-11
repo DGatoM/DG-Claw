@@ -72,7 +72,8 @@ function cabecalhosDeDados(headers) {
 }
 
 // Responde /p/<slug>/tela/novnc/* sempre aqui, sem consultar o container. Quem chega já passou pela sessão do Web.
-function servirNovnc(req, res, slug) {
+function servirNovnc(req, res, slug, opcoes) {
+  const cfg = opcoes || {};
   const base = '/p/' + slug + '/tela/novnc/';
   let resto;
   try { resto = new URL(req.url, 'http://local').pathname.slice(base.length); } catch { resto = ''; }
@@ -84,23 +85,24 @@ function servirNovnc(req, res, slug) {
   const ehVnc = resto === 'vnc.html';
   const tipo = ehVnc ? 'text/html; charset=utf-8' : mimesNovnc.get(path.extname(resto));
   if (!tipo) return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
-  const emTeste = !!process.env.DGCLAW_NOVNC_DIR;
-  const donoAceito = (st) => st.uid === 0 || (emTeste && typeof process.getuid === 'function' && st.uid === process.getuid());
+  const donoAceito = (st) => st.uid === 0 || (cfg.donoExtraUid !== undefined && st.uid === cfg.donoExtraUid);
   const seguro = (st) => donoAceito(st) && (st.mode & 0o022) === 0;
+  // Ancestral: mesma regra, ou pasta do root com sticky bit (como /tmp), onde ninguem troca o que e dos outros.
+  const ancestralSeguro = (st) => seguro(st) || (st.uid === 0 && (st.mode & 0o1000) !== 0);
   const msgPermissao = (raiz) => `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc`;
   let raiz;
-  try { raiz = fs.realpathSync(emTeste ? process.env.DGCLAW_NOVNC_DIR : '/usr/share/novnc'); } catch {
+  try { raiz = fs.realpathSync(cfg.raiz || '/usr/share/novnc'); } catch {
     return ehVnc
       ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
       : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
   }
   const recusa = (permissao) => (ehVnc && permissao ? texto(503, msgPermissao(raiz)) : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'));
-  // A raiz e, em producao, todos os ancestrais dela precisam ser confiaveis.
+  // A raiz e todos os ancestrais dela, ate '/', precisam ser confiaveis.
   try {
     for (let d = raiz; ; d = path.dirname(d)) {
       const st = fs.statSync(d);
-      if (!st.isDirectory() || !seguro(st)) return recusa(true);
-      if (emTeste || d === path.dirname(d)) break;
+      if (!st.isDirectory() || !(d === raiz ? seguro(st) : ancestralSeguro(st))) return recusa(true);
+      if (d === path.dirname(d)) break;
     }
   } catch { return recusa(true); }
   // Percorre o caminho pedido um componente por vez, sem seguir link simbolico.

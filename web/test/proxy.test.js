@@ -218,9 +218,13 @@ test('página e script executáveis do painel vêm do host; documento de um agen
 });
 
 /** Painel falso que conta os pedidos a /tela/novnc/ (o Web nunca deve consulta-lo) e devolve HTML do agente. */
-async function cenarioNovnc() {
+async function cenarioNovnc(extra) {
   const os = require('node:os');
-  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-'));
+  const pastaBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-'));
+  // raizRel: onde fica a raiz do noVNC dentro da pasta de teste; semArquivos: nao cria nada nela.
+  const { raizRel, semArquivos } = extra || {};
+  const pasta = raizRel ? path.join(pastaBase, raizRel) : pastaBase;
+  if (!semArquivos) {
   fs.mkdirSync(path.join(pasta, 'app', 'locale'), { recursive: true });
   fs.mkdirSync(path.join(pasta, 'core'));
   fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><head><!-- <script>comentado</script> --><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
@@ -231,8 +235,7 @@ async function cenarioNovnc() {
   fs.writeFileSync(path.join(pasta, 'segredo.js'), 'segredo');
   fs.symlinkSync(path.join(pasta, 'segredo.js'), path.join(pasta, 'app', 'link.js'));
   fs.symlinkSync(path.join(pasta, 'app'), path.join(pasta, 'linkdir'));
-  const anterior = process.env.DGCLAW_NOVNC_DIR;
-  process.env.DGCLAW_NOVNC_DIR = pasta;
+  }
   const novncVistos = [];
   const painel = http.createServer((req, res) => {
     if (req.url.includes('/tela/novnc/')) novncVistos.push(req.method + ' ' + req.url);
@@ -240,19 +243,18 @@ async function cenarioNovnc() {
     res.end('DO-AGENTE');
   });
   const porta = await new Promise((r) => painel.listen(0, '127.0.0.1', () => r(painel.address().port)));
-  const arquivoProxy = path.join(pasta, 'proxy.txt');
+  const arquivoProxy = path.join(pastaBase, 'proxy.txt');
   fs.writeFileSync(arquivoProxy, `${VALOR_PROXY}\n`);
   const t = await subirWeb({ agentes: [
     { slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a0' },
     { slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', porta_painel: porta, proxy_segredo_arquivo: arquivoProxy },
-  ] });
+  ], opcoesServidor: { novnc: { raiz: pasta, donoExtraUid: process.getuid() } } });
   await t.login();
   return {
-    t, pasta, novncVistos,
+    t, pasta, pastaBase, novncVistos,
     fechar: async () => {
       await t.fechar(); painel.closeAllConnections(); await new Promise((r) => painel.close(r));
-      if (anterior === undefined) delete process.env.DGCLAW_NOVNC_DIR; else process.env.DGCLAW_NOVNC_DIR = anterior;
-      fs.rmSync(pasta, { recursive: true, force: true });
+      fs.rmSync(pastaBase, { recursive: true, force: true });
     },
   };
 }
@@ -329,14 +331,34 @@ test('noVNC: pasta ou arquivo gravável por grupo ou outros é recusado', async 
 });
 
 test('noVNC: sem o pacote instalado, vnc.html dá 503 com o motivo', async () => {
-  const s = await cenarioNovnc();
+  const s = await cenarioNovnc({ raizRel: 'nao-existe', semArquivos: true });
   try {
-    process.env.DGCLAW_NOVNC_DIR = path.join(s.pasta, 'nao-existe');
     const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
     assert.match(r.texto, /sudo dgclaw atualizar/);
     assert.match(r.texto, /sudo apt-get install -y novnc/);
     assert.ok(!r.texto.includes('install.sh'));
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: ancestral da raiz gravavel por outros e sem sticky bit dá 503', async () => {
+  const s = await cenarioNovnc({ raizRel: 'inseguro/novnc' });
+  try {
+    fs.chmodSync(path.join(s.pastaBase, 'inseguro'), 0o777);
+    const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.ok(!r.texto.includes('DO-HOST'));
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: agente que não existe dá 404 e não serve arquivo do host', async () => {
+  const s = await cenarioNovnc();
+  try {
+    for (const u of ['/p/naoexiste/tela/novnc/vnc.html', '/p/naoexiste/tela/novnc/app/ui.js']) {
+      const r = await s.t.c.get(u);
+      assert.equal(r.status, 404);
+      assert.ok(!r.texto.includes('DO-HOST'));
+    }
   } finally { await s.fechar(); }
 });
 

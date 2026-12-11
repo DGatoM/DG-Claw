@@ -856,20 +856,29 @@ instalar_ffmpeg() {
 # codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
 # instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
 instalar_novnc() {
+    local reinstalar=0
     if pacote_instalado novnc; then
-        ok "noVNC ja instalado (Tela do agente)"
-        return 0
+        if [ -f "$R/usr/share/novnc/vnc.html" ] && [ -f "$R/usr/share/novnc/app/ui.js" ]; then
+            ok "noVNC ja instalado (Tela do agente)"
+            return 0
+        fi
+        reinstalar=1
+    fi
+    local extra=() cmd="apt-get install -y novnc"
+    if [ "$reinstalar" = 1 ]; then
+        extra=(--reinstall)
+        cmd="apt-get install -y --reinstall novnc"
     fi
     if [ "$ENSAIO" = 1 ]; then
-        printf '   [ensaio] apt-get install -y novnc\n'
+        printf '   [ensaio] %s\n' "$cmd"
         return 0
     fi
     info "instalando o noVNC (Tela do agente no painel)"
     local rc=0
-    printf '\n$ apt-get install -y novnc\n' >>"$LOG_INSTALAR"
-    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    printf '\n$ %s\n' "$cmd" >>"$LOG_INSTALAR"
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y "${extra[@]}" --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
-        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: apt-get install -y novnc"
+        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
     else
         ok "noVNC instalado"
     fi
