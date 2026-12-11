@@ -53,11 +53,22 @@ test('o download do agente volta a conferir a política depois de registrar o ar
     fs.writeFileSync(arquivo, 'documento de teste');
     const m = midia.registrar(agente.slug, arquivo, { doAgente: true });
     assert.ok(m.disponivel);
-    for (const regra of ['{"sem_enviar_arquivo":true}', 'ilegível']) {
+    for (const regra of ['{"versao":1,"sem_enviar_arquivo":true}', '{"versao":1,"sem_enviar_arquivo":"true"}', 'ilegível']) {
       fs.writeFileSync(path.join(pasta, 'restricoes.json'), regra);
+      midia.registrar(agente.slug, arquivo, { doAgente: false });
+      assert.equal(midia.obter(m.id), null);
       const res = { writeHead(status) { this.status = status; }, end() {} };
       await midia.servir({ method: 'GET' }, res, m.id, 'arquivo', false, agente.slug);
       assert.equal(res.status, 404);
     }
+    fs.writeFileSync(path.join(pasta, 'restricoes.json'), '{"versao":1,"sem_enviar_arquivo":true}');
+    const proprio = path.join(home, 'material-enviado.pdf');
+    fs.writeFileSync(proprio, 'material da pessoa');
+    const upload = midia.registrar(agente.slug, proprio, { uploadDoServidor: true });
+    const nova = criarMidia({ dataDir: dir, log() {}, registro: { obter: () => agente } });
+    nova.registrar(agente.slug, proprio, { doAgente: false });
+    assert.ok(nova.obter(upload.id));
+    fs.writeFileSync(proprio, 'material alterado pelo agente');
+    assert.equal(nova.obter(upload.id), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -178,7 +178,13 @@ function envioDeArquivoPermitido(agente, log) {
     if (log) log('erro', `Não consegui ler ${arq} (${e.code || e.message}); o anexo de ${agente.slug} foi retido por segurança. Confira a permissão do arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
     return false;
   }
-  try { return JSON.parse(cru).sem_enviar_arquivo !== true; } catch (e) {
+  try {
+    const regra = JSON.parse(cru);
+    if (regra?.versao !== 1 || ['sem_bash', 'sem_enviar_arquivo'].some(k => regra[k] !== undefined && typeof regra[k] !== 'boolean')) throw new Error('versão ou tipo inválido');
+    const pastas = regra.escrita_so_em;
+    if (pastas != null && (!Array.isArray(pastas) || !pastas.length || pastas.some(p => typeof p !== 'string' || !p || /^[./]/.test(p) || /(^|\/)\.{1,2}(\/|$)|[\u0000-\u001f\u007f]/.test(p)))) throw new Error('lista de pastas inválida');
+    return regra.sem_enviar_arquivo !== true;
+  } catch (e) {
     if (log) log('erro', `${arq} não é um JSON válido (${e.message}); o anexo de ${agente.slug} foi retido por segurança. Corrija o arquivo ou refaça com: dgclaw agente restricoes ${agente.slug} --sem-bash sim|nao --sem-enviar-arquivo sim|nao`);
     return false;
   }
@@ -196,28 +202,29 @@ function criarMontagem({ tz, midia, log }) {
     return estado.ultimoEp;
   }
 
-  function monta(estado, agente, { ep, origin, text, kind, media, via, quem, respondeA }) {
+  function monta(estado, agente, { ep, origin, text, kind, media, via, quem, respondeA, envioId }) {
     const { hhmm, dia } = fmtHoraDia(ep, tz);
     const caminho = media && media.id ? media.id : '';
     return marcar({
       id: crypto.createHash('sha1').update(`${ep}|${text}|${caminho}|${via}`).digest('hex').slice(0, 16),
       ep, hhmm, dia, origin, text, kind, media: media || null,
       fmt: 'text', editada: false, reacoes: [], cita: null, via, quem, marca: null,
+      ...(envioId ? { envio_id: envioId } : {}),
       ...(respondeA ? { responde_a: respondeA } : {}),
     });
   }
 
   /** Cria 1..N mensagens a partir de texto + lista de caminhos de mídia (host). */
-  function empurra(estado, agente, { ep, origin, text, caminhos, via, quem, respondeA }) {
+  function empurra(estado, agente, { ep, origin, text, caminhos, via, quem, respondeA, envioId }) {
     if (!caminhos.length) {
-      if (text) estado.eventos.push(monta(estado, agente, { ep, origin, text, kind: 'text', media: null, via, quem, respondeA }));
+      if (text) estado.eventos.push(monta(estado, agente, { ep, origin, text, kind: 'text', media: null, via, quem, respondeA, envioId }));
       return;
     }
     caminhos.forEach((c, i) => {
       const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome, doAgente: origin !== 'dono' });
       const kind = media ? media.kind : 'document';
       const t = i === 0 && text ? text : (ROTULO_EMOJI[kind] || '📄 arquivo');
-      estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null }));
+      estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null, envioId }));
     });
   }
 
@@ -239,7 +246,7 @@ function criarMontagem({ tz, midia, log }) {
     const citacao = dg.attrs.resposta ? extraiRespondeA(corpo) : null;
     const respondeA = citacao?.responde_a && citacao.responde_a.id === dg.attrs.resposta ? citacao.responde_a : null;
     const texto = respondeA ? citacao.texto : corpo;
-    empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA });
+    empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA, envioId: dg.attrs.envio });
   }
 
   /** A fala do dono pelo WhatsApp: as marcas "[imagem salvo em ...]" viram anexo, o resto é o texto. */

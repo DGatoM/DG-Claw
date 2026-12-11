@@ -134,15 +134,15 @@ O Web usa Node nativo, sem dependências ou bundler; seus fontes são o artefato
 produção. A suíte geral é `bash tests/rodar.sh`.
 
 
-## Recuperar avisos da versão antiga do Codex
+## Recuperar avisos da versão antiga
 
 O Web associa um aviso antigo à instância atual quando encontra a mensagem no histórico
-dela. Para recuperar avisos que só aparecem em uma sessão arquivada do Codex, o dono pode
-pedir ao Admin a recuperação local. É preciso ter o rollout original na casa dessa instância.
+dela. Para recuperar avisos de uma sessão arquivada, o dono pode pedir ao Admin a
+recuperação local com o arquivo original do Claude ou do Codex na pasta de sessões dessa instância.
 
 O Admin identifica o slug e o arquivo de sessão, faz backup dos dados do Web e agenda uma
 pausa curta do painel. Com o serviço `dgclaw-web.service` parado, executa
-`node /opt/dgclaw/app/web/bin/recuperar-alertas-legados.js <slug> <caminho-do-rollout.jsonl>`.
+`node /opt/dgclaw/app/web/bin/recuperar-alertas-legados.js <slug> <caminho-da-sessao.jsonl>`.
 Se o Web usa caminhos ou fuso personalizados, o comando usa as mesmas variáveis
 `DGCLAW_AGENTES`, `DGCLAW_WEB_DATA` e `DGCLAW_WEB_TZ` do serviço. Depois o Admin religa
 o Web e confere os avisos com o dono. O utilitário informa quantos avisos recuperou.

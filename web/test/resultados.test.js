@@ -337,7 +337,7 @@ test('API /send com responde_a: monta a linha na frente do texto, neutraliza o t
     const r = await x.s.c.post('/api/v1/agents/ana/send', { json: { text: 'Pode mandar', cliente_id: 'cid-resp-0001', responde_a: { id: alvo.id, ep: alvo.ep } } });
     assert.equal(r.status, 200, r.texto);
     const entrada = x.runner.rec.inputs[0].text;
-    const m = /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+" resposta="[0-9a-f]{16}">\[respondendo a ([0-9a-f]{16}) \(ep ([\d.]+), (\d\d\/\d\d \d\d:\d\d), Ana\): "Planilha pronta"\]\nPode mandar<\/dgchat>$/.exec(entrada);
+    const m = /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+" envio="cid-resp-0001" resposta="[0-9a-f]{16}">\[respondendo a ([0-9a-f]{16}) \(ep ([\d.]+), (\d\d\/\d\d \d\d:\d\d), Ana\): "Planilha pronta"\]\nPode mandar<\/dgchat>$/.exec(entrada);
     assert.ok(m, entrada);
     assert.equal(m[1], alvo.id);
 
@@ -371,7 +371,7 @@ test('API /send com responde_a: monta a linha na frente do texto, neutraliza o t
     fs.appendFileSync(path.join(x.tr, x.sid + '.jsonl'), JSON.stringify({ type: 'user', timestamp: new Date(ms).toISOString(), message: { role: 'user', content: entrada.replace(/ts="[^"]+"/, `ts="${new Date(ms).toISOString()}"`) } }) + '\n');
     const lida = (await todas(x.s)).find((q) => q.origin === 'dono' && q.text === 'Pode mandar');
     assert.ok(lida, 'o texto aparece sem a linha de citação');
-    assert.equal(lida.responde_a.id, alvo.id); assert.equal(lida.responde_a.autor, 'Ana'); assert.equal(lida.responde_a.trecho, 'Planilha pronta');
+    assert.equal(lida.envio_id, 'cid-resp-0001'); assert.equal(lida.responde_a.id, alvo.id); assert.equal(lida.responde_a.autor, 'Ana'); assert.equal(lida.responde_a.trecho, 'Planilha pronta');
   } finally { await x.fechar(); }
 });
 

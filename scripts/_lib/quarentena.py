@@ -150,6 +150,9 @@ def citacao_permitida(ws, evento):
     """O Web lê a casa por descritores. Arquivo ilegível ou regra incompleta impede a citação."""
     from contextlib import ExitStack
     import stat
+    def sessao_valida(valor):
+        return isinstance(valor, str) and bool(valor) and valor.strip() == valor
+
     regras = Regras()
     total = 0
     diretorio = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -185,7 +188,7 @@ def citacao_permitida(ws, evento):
             if not isinstance(marca, dict) or not marca or not isinstance(marca.get("ativo", True), bool):
                 return False
         if marca is not None and marca.get("ativo", True):
-            if not marca.get("sessaoAnterior"):
+            if not sessao_valida(marca.get("sessaoAnterior")):
                 return False
             regras._sessao(marca["sessaoAnterior"], marca.get("cortarDepoisDe"))
         try:
@@ -201,7 +204,9 @@ def citacao_permitida(ws, evento):
                         item = registro(quarentena, entrada.name)
                         if not isinstance(item, dict):
                             return False
-                        corte = isinstance(item.get("sessaoAnterior"), str) and item["sessaoAnterior"] and "cortarDepoisDe" in item
+                        corte = sessao_valida(item.get("sessaoAnterior")) and "cortarDepoisDe" in item
+                        if "cortarDepoisDe" in item and not corte:
+                            return False
                         mensagens = item.get("mensagens", [])
                         if not isinstance(mensagens, list) or any(not isinstance(m, dict) or not isinstance(m.get("texto"), str) for m in mensagens):
                             return False

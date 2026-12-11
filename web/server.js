@@ -1555,7 +1555,7 @@ function criarServidor(opcoes) {
         }
       }
       const visto = paraContainer(destino, agente);
-      const media = midia.registrar(agente.slug, destino, { visto, nome: path.basename(destino) });
+      const media = midia.registrar(agente.slug, destino, { visto, nome: path.basename(destino), uploadDoServidor: true });
       const marcador = `[anexo: ${visto}]`;
       const tamanho = anon.id ? fs.statSync(destino).size : arq.dados.length;
       const anexo = { id: media.id, kind: media.kind, nome: anon.id ? path.basename(destino) : arq.nome, bytes: tamanho, path: visto, url: media.url };

@@ -6,7 +6,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { criarRegistro } = require('../lib/registro');
 const { criarAlertas } = require('../lib/alertas');
-const { criarLeitorRollout, acharRollout } = require('../lib/rollout');
+const { criarLeitor } = require('../lib/thread');
+const { criarLeitorRollout, acharRollout, confinar } = require('../lib/rollout');
 const { instanciaDe } = require('../lib/instancia');
 const { idDe, kindDe } = require('../lib/media');
 
@@ -18,24 +19,42 @@ function recuperar({ arquivo, agente, dataDir, tz }) {
     const fixo = '/proc/self/fd/' + fd;
     const real = fs.realpathSync(fixo);
     const st = fs.fstatSync(fd);
-    const sessao = path.basename(real).match(/^rollout-.+-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.jsonl$/i);
-    const encontrado = sessao && acharRollout(agente, sessao[1]).arquivo;
-    if (!encontrado || fs.realpathSync(encontrado) !== real || !st.isFile() || st.nlink !== 1) throw new Error('Use o rollout original de uma sessão na casa desta instância.');
+    if (!st.isFile() || st.nlink !== 1) throw new Error('O histórico precisa ser um arquivo comum.');
+    const nome = path.basename(real);
+    const rollout = nome.match(/^rollout-.+-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.jsonl$/i);
+    let sessao;
+    if (rollout) {
+      sessao = rollout[1];
+      const pasta = path.resolve(path.dirname(real), '../../..');
+      if (path.basename(pasta) !== 'sessions') throw new Error('O rollout precisa estar na pasta de sessões do Codex.');
+      const encontrado = acharRollout(agente, sessao, path.dirname(pasta)).arquivo;
+      if (!encontrado || fs.realpathSync(encontrado) !== real) throw new Error('O rollout precisa pertencer à instância atual.');
+    } else {
+      if (!agente.transcripts_dir || !/^[\w-]+\.jsonl$/.test(nome) || confinar(real, agente.transcripts_dir, 'o histórico do Claude').erro) throw new Error('Use o transcript original na pasta de sessões do Claude desta instância.');
+      const rel = path.relative(fs.realpathSync(agente.transcripts_dir), real);
+      if (rel.split(path.sep).length > 2) throw new Error('Use uma sessão principal do agente.');
+      sessao = path.basename(nome, '.jsonl');
+    }
     const midia = { registrar(slug, caminho, opcoes) {
       const abs = path.resolve(caminho);
       return { id: idDe(abs), kind: kindDe(abs), nome: opcoes.nome, path: opcoes.visto, disponivel: false, url: null, thumb: null };
     } };
-    const leitor = criarLeitorRollout({ tz, midia, log() {} });
+    const leitor = (rollout ? criarLeitorRollout : criarLeitor)({ tz, midia, canalTelegram: process.env.DGCLAW_CHANNEL_SOURCE || 'plugin:telegram', log() {} });
     const { eventos } = leitor.ler(fixo, agente);
-    const loja = criarAlertas(path.join(dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, instancia);
-    return loja.recuperarLegados(eventos, sessao[1]);
+    const arquivoAlertas = path.join(dataDir, 'alertas', agente.slug + '.json');
+    if (!fs.existsSync(arquivoAlertas)) return 0;
+    const trava = fs.openSync(arquivoAlertas + '.lock', fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      execFileSync('/usr/bin/flock', ['-x', '-w', '10', '3'], { stdio: ['ignore', 'ignore', 'ignore', trava] });
+      return criarAlertas(arquivoAlertas, agente.chat_id, instancia).recuperarLegados(eventos, sessao);
+    } finally { fs.closeSync(trava); }
   } finally { fs.closeSync(fd); }
 }
 
 if (require.main === module) {
   try {
     const [slug, arquivo] = process.argv.slice(2);
-    if (!slug || !arquivo) throw new Error('Uso: node recuperar-alertas-legados.js <agente> <rollout.jsonl>');
+    if (!slug || !arquivo) throw new Error('Uso: node recuperar-alertas-legados.js <agente> <historico.jsonl>');
     const estado = execFileSync('/usr/bin/systemctl', ['show', 'dgclaw-web.service', '-p', 'ActiveState', '--value'], { encoding: 'utf8' }).trim();
     if (estado !== 'inactive') throw new Error('Pare o dgclaw-web.service antes de recuperar os avisos.');
     const registro = criarRegistro({ caminho: process.env.DGCLAW_AGENTES || '/etc/dgclaw/agentes.json', log() {} });

@@ -23,8 +23,8 @@ enviada com `PATCH /api/v1/agents/<id>/messages/<id da mensagem>/marca` e listar
 
 ### Como atualizar
 
-Se faltar um aviso de uma sessão antiga do Codex depois da atualização, peça ao Admin para
-[recuperar o aviso pelo histórico original](web/docs/ALERTAS.md#recuperar-avisos-da-versão-antiga-do-codex).
+Se faltar um aviso de uma sessão antiga depois da atualização, peça ao Admin para
+[recuperar o aviso pelo histórico original](web/docs/ALERTAS.md#recuperar-avisos-da-versão-antiga).
 Essa conferência protege suas conversas quando o nome de um agente é usado de novo.
 
 Nesta versão há uma regra nova de marcação nas instruções dos agentes (`[RESULTADO]` e `[PRECISA DE VOCÊ]` no lugar de

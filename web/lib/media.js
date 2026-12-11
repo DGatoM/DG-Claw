@@ -6,6 +6,7 @@
 const crypto = require('node:crypto');
 const { envioDeArquivoPermitido } = require('./thread');
 const { instanciaDe } = require('./instancia');
+const { gravaArquivoSeguro } = require('./grava-seguro');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -165,11 +166,20 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     enviaPagina(req, res, status, paginaVisual(corpo, tema));
   }
 
+  const recibos = path.join(dataDir, 'recibos-uploads');
+  function assinaturaUpload(entrada) {
+    const st = fs.statSync(entrada.path, { bigint: true });
+    return JSON.stringify([entrada.instancia, entrada.slug, st.dev.toString(), st.ino.toString(), st.ctimeNs.toString()]);
+  }
   function podeServir(entrada, slugPermitido) {
     if (!entrada || (slugPermitido && entrada.slug !== slugPermitido)) return false;
-    if (!entrada.doAgente) return true;
+    if (!entrada.daConversa) return true;
     const agente = registro.obter(entrada.slug);
-    return !!agente && entrada.instancia === instanciaDe(agente) && envioDeArquivoPermitido(agente, log);
+    if (!agente || !entrada.instancia || entrada.instancia !== instanciaDe(agente)) return false;
+    if (envioDeArquivoPermitido(agente, log)) return true;
+    // Só o upload recebido pelo Web deixa este recibo, fora da casa do agente.
+    try { return fs.readFileSync(path.join(recibos, idDe(entrada.path)), 'utf8') === assinaturaUpload(entrada); }
+    catch { return false; }
   }
 
   function raizesDe(slug) {
@@ -233,7 +243,17 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       // Dentro das pastas permitidas (conferido só pelo texto do caminho): registra mesmo que o
       // arquivo ainda não exista; o realpath é conferido de novo a cada entrega.
       const lexico = raizesDe(slug).some((r) => dentro(path.resolve(r), abs));
-      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug, doAgente: o.doAgente, instancia: o.doAgente ? instanciaDe(registro.obter(slug)) : null });
+      if (lexico) {
+        const anterior = reg.get(id);
+        const daConversa = o.uploadDoServidor || o.doAgente !== undefined || anterior?.daConversa;
+        const entrada = { path: abs, kind: k, mime: mimeDe(abs), nome, slug, daConversa, instancia: daConversa ? instanciaDe(registro.obter(slug)) : null };
+        if (o.uploadDoServidor && disponivel) {
+          fs.mkdirSync(recibos, { recursive: true, mode: 0o700 });
+          gravaArquivoSeguro(path.join(recibos, id), assinaturaUpload(entrada), { raiz: recibos, modo: 0o600 });
+        }
+        reg.set(id, entrada);
+        if (disponivel && !podeServir(entrada)) disponivel = false;
+      }
       return {
         id, kind: k, nome, bytes, disponivel,
         url: lexico ? `/api/v1/media/${id}${versao}` : null,
@@ -242,7 +262,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       };
     },
 
-    obter(id) { return reg.get(id) || null; },
+    obter(id) { const entrada = reg.get(id); return podeServir(entrada) ? entrada : null; },
 
     /** GET|HEAD /api/v1/media/<id>/visual?tema=claro|escuro (ver docs/VISUAIS.md). */
     servirVisual(req, res, id, temaPedido, slugPermitido) {

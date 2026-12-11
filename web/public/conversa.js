@@ -2580,10 +2580,11 @@ function limpaPendentes() {
   if (!pendentes.length) return;
   const consumidas = new Set();
   pendentes = pendentes.filter(p => {
-    if (p.estado !== 'enviada' && p.estado !== 'falhou') return true;
+    if (p.recusaConfirmada || (p.estado !== 'enviada' && p.estado !== 'falhou')) return true;
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
     const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
-      m.ep >= piso &&
+      m.ep >= piso && (!m.envio_id || m.envio_id === p.cid) &&
+      (!p.respondeA || (m.envio_id === p.cid && m.responde_a?.id === p.respondeA.id)) &&
       ((p.path && m.media && m.media.path === p.path) ||
        (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
@@ -4196,6 +4197,7 @@ function novoPendente(texto) {
 /* Cada envio ganha um número: é assim que uma resposta atrasada sabe se ainda
    é a tentativa corrente. tentouEm mede os 90 s do segundo plano. */
 function comecaTentativa(p) {
+  p.recusaConfirmada = false;
   p.tentativa += 1;
   p.estado = 'enviando';
   p.erro = null;
@@ -4282,6 +4284,7 @@ async function mandaTexto(pend, semEsperar) {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
+    if (pend.tentativa === tentativa && ['CITACAO_RECUSADA', 'PERGUNTA_PENDENTE', 'LOGIN_EXPIRADO'].includes(e.codigo)) pend.recusaConfirmada = true;
     if (e.codigo === 'CITACAO_RECUSADA' && pend.tentativa === tentativa) {
       pend.citacaoRecusada = true;
       delete pend.respondeA;
