@@ -22,7 +22,7 @@ const { extrai: extraiRespondeA } = require('./responde-a');
 const { descreveUso, descrevePerguntas } = require('./trilha');
 
 const DGCHAT_ABRE = /<dgchat\b[^>]*>/;
-const DGCHAT_ATTR = /\b(from|chat|msg|ts)="([^"]*)"/g;
+const DGCHAT_ATTR = /\b(from|chat|msg|ts|resposta)="([^"]*)"/g;
 const DGCHAT_FECHA = '</dgchat>';
 const TOOL_TEXTO = '__dgchat__reply';
 const TOOL_ARQUIVO = '__dgchat__send_file';
@@ -215,7 +215,9 @@ function criarMontagem({ tz, midia, log }) {
       return '';
     }).replace(/\n{3,}/g, '\n\n').trim();
     // A linha "[respondendo a ...]" que o Web põe no começo da mensagem vira o campo responde_a.
-    const { texto, responde_a: respondeA } = extraiRespondeA(corpo);
+    const citacao = dg.attrs.resposta ? extraiRespondeA(corpo) : null;
+    const respondeA = citacao?.responde_a && citacao.responde_a.id === dg.attrs.resposta ? citacao.responde_a : null;
+    const texto = respondeA ? citacao.texto : corpo;
     empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA });
   }
 

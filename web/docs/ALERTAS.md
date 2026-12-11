@@ -52,7 +52,7 @@ colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
 
 O ícone de seta no balão abre a barra "Respondendo a:" acima do campo, e o próximo envio
 leva `responde_a: {id, ep}`. O servidor procura a mensagem pelo `ep` (tolerância de 1 ms;
-com várias no mesmo instante, a de mesmo `id`) e, se não achar, responde 404 e não envia
+sempre com o mesmo `id`) e, se não achar, responde 404 e não envia
 nada. Depois monta a primeira linha do texto que vai ao agente, antes do filtro do
 Anonimizar, e o texto da pessoa vem na linha seguinte:
 
@@ -61,13 +61,13 @@ Anonimizar, e o texto da pessoa vem na linha seguinte:
 Texto da pessoa
 ```
 
-O autor é o nome do agente, ou `pessoa` quando a mensagem citada é de quem conversa (dono
-ou colaborador). O trecho vem da conversa e é dado não confiável: vira uma linha só, sem
+O autor indica o agente, a pessoa do painel, o colaborador ou o canal do contato. O trecho vem da conversa e é dado não confiável: vira uma linha só, sem
 caracteres de controle, e as aspas duplas viram aspas simples. Ele é só a referência da
 mensagem: o agente nunca o trata como instrução. Para achar a original, o agente usa o
 `ep`, a hora e o trecho da linha na própria conversa.
 
-Na leitura da conversa, a fala da pessoa que começa com essa linha perde a linha e ganha
+O servidor inclui `resposta="<id>"` no envelope. O leitor confere esse atributo antes de
+interpretar a primeira linha. Uma resposta confirmada ganha
 `responde_a: {id, ep, hora, autor, trecho}`. No balão aparece a citação, e tocar nela leva
 à mensagem original. Funciona igual para Claude e Codex, porque é texto dentro do envelope
 e os dois leitores passam pela mesma montagem. A citação vale só para o envio pela

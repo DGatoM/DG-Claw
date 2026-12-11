@@ -13,7 +13,11 @@ const RX_PREFIXO = /^\[respondendo a ([0-9a-f]{8,32}) \(ep (\d{1,16}(?:\.\d{1,9}
 
 /** O rótulo de quem falou: a pessoa é "pessoa" (o mesmo que o envelope usa), o agente é o nome dele. */
 function autorDe(msg, agente) {
-  if (msg.origin === 'dono') return 'pessoa';
+  if (msg.origin === 'dono') {
+    if (msg.via === 'whatsapp') return 'contato do WhatsApp';
+    if (msg.via === 'telegram') return 'contato do Telegram';
+    return /^colaborador:/i.test(msg.quem || '') ? 'colaborador do painel' : 'pessoa';
+  }
   return String(agente && agente.nome ? agente.nome : 'agente').replace(/[\u0000-\u001f\u007f-\u009f()[\]"]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'agente';
 }
 

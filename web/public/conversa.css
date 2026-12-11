@@ -582,7 +582,7 @@ body.sigilo #respBarra .resp-txt::after{content:" Mensagem protegida"}
 .resp-btn:hover,.resp-btn:focus-visible{opacity:1}
 .resp-btn .ds-ico{width:16px;height:16px}
 @media(pointer:coarse){.resp-btn{opacity:.7}}
-.resp-cita{cursor:pointer}
+.resp-cita{display:block;font:inherit;color:inherit;text-align:start;cursor:pointer}
 #respBarra{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:6px 6px 6px 12px;border-left:3px solid var(--accent);border-radius:8px;background:var(--header);color:var(--txt);font-size:13px;min-width:0}
 #respBarra[hidden]{display:none}
 #respBarra .resp-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

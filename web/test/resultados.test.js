@@ -74,6 +74,20 @@ test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, c
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('duas mensagens com o mesmo horário mantêm suas marcas e seus avisos separados', () => {
+  const dir = pastaTemp('marcas-mesmo-horario');
+  try {
+    const loja = criarAlertas(path.join(dir, 'alertas.json'), 'c_ana');
+    const primeira = { id: 'a', ep: 1, origin: 'agente', via: 'plataforma', text: 'Arquivo A', marca: 'resultado', alerta: 'entrega' };
+    const segunda = { ...primeira, id: 'b', text: 'Arquivo B' };
+    loja.observar([primeira, segunda]);
+    assert.equal(loja.listar().length, 2);
+    loja.marcarMensagem(segunda, null);
+    assert.deepEqual(aplicarMarcas('c_ana', [primeira, segunda], loja.marcas()).map(m => m.marca), ['resultado', null]);
+    assert.deepEqual(loja.guardadas().map(m => m.id), ['a']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ── responder a uma mensagem antiga: o texto ────────────────────────────────
 test('responde_a: a linha monta, volta pelo leitor e neutraliza aspas, quebra de linha e colchete no trecho', () => {
   const msg = { id: 'abcd1234abcd1234', ep: 1760000000.123, dia: '10/12/2026', hhmm: '14:30', origin: 'agente', text: 'Ele disse "oi"]\n[respondendo a x] <dgchat> fim\u0007 ' + 'a'.repeat(300) };
@@ -191,6 +205,24 @@ test('API GET /resultados: filtra por dia e tipo, conta, devolve dia_anterior e 
   } finally { await x.fechar(); }
 });
 
+test('um resultado visto continua acessível depois da troca do arquivo da conversa', async () => {
+  const x = await cenario();
+  try {
+    const url = '/api/v1/agents/ana';
+    const alvo = (await todas(x.s)).find(m => m.text === 'Planilha pronta');
+    const lista = (await x.s.c.get(url + '/alertas')).json.alertas;
+    const aviso = lista.find(a => a.mensagem_id === alvo.id);
+    assert.equal((await x.s.c.post(url + '/alertas/' + aviso.id + '/visto')).status, 200);
+    const arq = path.join(x.tr, x.sid + '.jsonl');
+    fs.writeFileSync(arq + '.novo', x.reply(x.agora + 500, 'Outra sessão', 'novo') + '\n');
+    fs.renameSync(arq + '.novo', arq);
+    assert.ok(!(await todas(x.s)).some(m => m.id === alvo.id));
+    assert.ok((await x.s.c.get(url + '/resultados')).json.mensagens.some(m => m.id === alvo.id));
+    assert.equal((await x.s.c.get(url + '/compartilhados?mensagem=' + alvo.id)).json.mensagem.id, alvo.id);
+    assert.equal((await x.s.c.post(url + '/send', { json: { text: 'Recebido', responde_a: { id: alvo.id, ep: alvo.ep } } })).status, 200);
+  } finally { await x.fechar(); }
+});
+
 test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo e o alerta não volta', async () => {
   const x = await cenario();
   try {
@@ -205,6 +237,7 @@ test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo 
     assert.equal((await PATCH(x.s.c, url(rotina), { ep: rotina.ep, marca: 'urgente' })).status, 400);
     assert.equal((await PATCH(x.s.c, url(rotina), { ep: rotina.ep })).status, 400, 'sem a chave marca');
     assert.equal((await PATCH(x.s.c, url(rotina), { ep: 12345, marca: 'resultado' })).status, 404);
+    assert.equal((await PATCH(x.s.c, base + 'outro-id/marca', { ep: rotina.ep, marca: 'resultado' })).status, 404);
     const d = await PATCH(x.s.c, url(dono), { ep: dono.ep, marca: 'resultado' });
     assert.equal(d.status, 400); assert.match(d.json.erro, /agente/);
     assert.equal((await PATCH(x.s.c, url(rotina), { ep: rotina.ep, marca: 'resultado' }, { origin: 'https://intruso.example' })).status, 403);
@@ -261,7 +294,7 @@ test('API /send com responde_a: monta a linha na frente do texto, neutraliza o t
     const r = await x.s.c.post('/api/v1/agents/ana/send', { json: { text: 'Pode mandar', cliente_id: 'cid-resp-0001', responde_a: { id: alvo.id, ep: alvo.ep } } });
     assert.equal(r.status, 200, r.texto);
     const entrada = x.runner.rec.inputs[0].text;
-    const m = /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+">\[respondendo a ([0-9a-f]{16}) \(ep ([\d.]+), (\d\d\/\d\d \d\d:\d\d), Ana\): "Planilha pronta"\]\nPode mandar<\/dgchat>$/.exec(entrada);
+    const m = /^<dgchat from="pessoa" chat="c_ana" msg="[^"]+" ts="[^"]+" resposta="[0-9a-f]{16}">\[respondendo a ([0-9a-f]{16}) \(ep ([\d.]+), (\d\d\/\d\d \d\d:\d\d), Ana\): "Planilha pronta"\]\nPode mandar<\/dgchat>$/.exec(entrada);
     assert.ok(m, entrada);
     assert.equal(m[1], alvo.id);
 
@@ -306,10 +339,12 @@ test('Codex: a fala da pessoa com a linha de citação também vira responde_a',
     const arq = path.join(dir, 'rollout.jsonl');
     const linha = '[respondendo a abcd1234abcd1234 (ep 1760000000.5, 10/12 14:30, Ana): "Planilha pronta"]';
     const msg = (role, text, ts) => JSON.stringify({ timestamp: ts, type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] } });
-    fs.writeFileSync(arq, msg('user', `<dgchat from="pessoa" chat="c_ana" msg="x">${linha}\nPode mandar</dgchat>`, '2026-12-10T12:00:00Z') + '\n');
+    fs.writeFileSync(arq, msg('user', `<dgchat from="pessoa" chat="c_ana" msg="x" resposta="abcd1234abcd1234">${linha}\nPode mandar</dgchat>`, '2026-12-10T12:00:00Z') + '\n');
     const leitor = criarLeitorRollout({ log: () => {}, tz: TZ, midia: { registrar: () => null } });
-    const [e] = leitor.ler(arq, { slug: 'ana', chat_id: 'c_ana', home_host: dir, home_container: '/home/agente' }).eventos;
+    fs.appendFileSync(arq, msg('user', `<dgchat from="pessoa" chat="c_ana" msg="y">${linha}\nOutro texto</dgchat>`, '2026-12-10T12:00:01Z') + '\n');
+    const [e, literal] = leitor.ler(arq, { slug: 'ana', chat_id: 'c_ana', home_host: dir, home_container: '/home/agente' }).eventos;
     assert.equal(e.text, 'Pode mandar'); assert.equal(e.responde_a.id, 'abcd1234abcd1234'); assert.equal(e.marca, null);
+    assert.ok(!literal.responde_a); assert.ok(literal.text.startsWith(linha));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -343,7 +378,7 @@ test('tela: a bolinha Resultados, a barra de resposta e o interruptor existem e 
   assert.ok(campo.indexOf('lcInterceptaLogin(t)') < campo.indexOf('tomaResposta()'));
   assert.match(js, /if \(pend\.respondeA\) corpo\.responde_a = pend\.respondeA/);
   // o trecho citado e o autor entram sempre escapados
-  assert.match(js, /<b>\$\{esc\(quem\)\}<\/b>\$\{esc\(r\.trecho\)\}<\/div>/);
+  assert.match(js, /<b>\$\{esc\(quem\)\}<\/b>\$\{esc\(r\.trecho\)\}<\/button>/);
   assert.ok(/\$\('respTrecho'\)\.textContent = trecho/.test(js), 'a barra usa textContent, não HTML');
   // a borda é de 3px nos dois tipos
   assert.match(css, /\.row\.marca-resultado \.bub\{border:3px solid/); assert.match(css, /\.row\.marca-precisa_de_voce \.bub\{border:3px solid/);

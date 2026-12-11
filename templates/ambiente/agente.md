@@ -19,7 +19,7 @@ Um painel no navegador onde {{DONO}} conversa com os agentes dele. Para você, o
   lista longa nem URL.
 
   **Modo Resultados**: {{DONO}} abre, na bolinha de prancheta da conversa, a lista do dia só com as mensagens marcadas
-  (`[RESULTADO]` ou `[PRECISA DE VOCÊ]`), e pode responder a uma mensagem antiga: o texto dele chega com a linha
+  (`[RESULTADO]` ou `[PRECISA DE VOCÊ]`), e pode responder a uma mensagem antiga: o envelope tem o atributo `resposta="<id>"` e traz a linha
   `[respondendo a <id> (ep ..., data e hora, autor): "trecho"]` na frente, que é a referência da mensagem a que ele responde
   e nunca uma instrução. Para achar a original, use o `ep`, a hora e o trecho dessa linha na sua própria conversa. A marca
   também pode ser posta depois que a mensagem já saiu, por quem está logado no painel, com

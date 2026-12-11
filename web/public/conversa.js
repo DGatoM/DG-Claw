@@ -1763,9 +1763,9 @@ function htmlBotaoResponder(m) {
 function htmlCitaResposta(m) {
   const r = m.responde_a;
   if (!r || typeof r.id !== 'string') return '';
-  const quem = r.autor === 'pessoa' ? 'Você' : r.autor;
-  return `<div class="cita resp-cita" role="button" tabindex="0" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
-    `<b>${esc(quem)}</b>${esc(r.trecho)}</div>`;
+  const quem = r.autor;
+  return `<button class="cita resp-cita" type="button" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
+    `<b>${esc(quem)}</b>${esc(r.trecho)}</button>`;
 }
 const TRECHO_RESPOSTA_BARRA = 90;
 let respondendoA = null;   // { id, ep, autor, trecho } enquanto a barra "Respondendo a" está aberta
@@ -1823,11 +1823,7 @@ wrap.addEventListener('click', ev => {
   const c = ev.target.closest('[data-resp-pula]');
   if (c) pulaParaOriginal(c.dataset.respPula);
 });
-wrap.addEventListener('keydown', ev => {
-  if (ev.key !== 'Enter' && ev.key !== ' ') return;
-  const c = ev.target.closest('[data-resp-pula]');
-  if (c) { ev.preventDefault(); pulaParaOriginal(c.dataset.respPula); }
-});
+
 
 /* Trilha de comandos: uma linha discreta e recolhível por sequência de comandos entre duas mensagens.
    Fechada por padrão; o que a pessoa abriu continua aberto quando o grupo cresce (trilhaAbertas).
@@ -3698,13 +3694,13 @@ let epLidoEnviado = 0, lidoTimer = null;
    não pode marcar como lidas as respostas novas que ainda estão abaixo. */
 const pertoDoFim = () => distanciaDoFim() < 160;
 function agendaLido() {
-  if (document.visibilityState !== 'visible' || !msgs.length || !pertoDoFim()) return;
+  if (wrap.hidden || document.visibilityState !== 'visible' || !msgs.length || !pertoDoFim()) return;
   const ep = maiorEp();
   if (!(ep > epLidoEnviado)) return;
   clearTimeout(lidoTimer);
   lidoTimer = setTimeout(() => {
     lidoTimer = null;
-    if (document.visibilityState !== 'visible' || !pertoDoFim()) return;
+    if (wrap.hidden || document.visibilityState !== 'visible' || !pertoDoFim()) return;
     const alvo = maiorEp();
     if (!(alvo > epLidoEnviado)) return;
     api(API + '/lido', { method: 'POST', body: { ep: alvo }, timeoutMs: 15000 })
@@ -3716,7 +3712,7 @@ function agendaLido() {
    a marca na hora). Uma vez por carregamento da página, quando ela está visível. */
 let abriuAvisado = false;
 function avisaAbriu() {
-  if (abriuAvisado || document.visibilityState !== 'visible') return;
+  if (wrap.hidden || abriuAvisado || document.visibilityState !== 'visible') return;
   abriuAvisado = true;
   api(API + '/lido', { method: 'POST', body: { abriu: true }, timeoutMs: 15000 })
     .catch(e => { abriuAvisado = false; console.warn('não consegui avisar o servidor que abri a conversa (a marca de não lida pode continuar):', e.message); });
@@ -3724,7 +3720,7 @@ function avisaAbriu() {
 /* "Estou vendo": a cada 20 s com a aba visível. O servidor deixa de mandar aviso no celular de uma conversa
    que a pessoa está olhando agora. */
 function avisaVendo() {
-  if (document.visibilityState !== 'visible') return;
+  if (wrap.hidden || document.visibilityState !== 'visible') return;
   api(API + '/vendo', { method: 'POST', body: {}, timeoutMs: 10000 })
     .catch(e => console.warn('não consegui avisar que estou vendo esta conversa (o celular pode avisar à toa):', e.message));
 }
@@ -4140,7 +4136,7 @@ async function entregaTranscricao(texto, manda) {
     return;
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
-  await enviarTexto(PURO.textoDaFala(texto, true));
+  await enviarTexto(PURO.textoDaFala(texto, true), null, { responde: tomaResposta() });
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4241,6 +4237,10 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const comAnexos = !!(anexosMsg && anexosMsg.length);
   if (!texto && !comAnexos) return;
   mostraErro('');
+  if (opts?.responde && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
+    mostraErro('Para conectar o Telegram, cole o token sozinho na conversa.');
+    return;
+  }
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
@@ -5602,6 +5602,7 @@ function entraResultados() {
   if (resEstado.ativo) return;
   resEstado.ativo = true;
   resEstado.topo = chat.scrollTop; resEstado.grudado = grudadoNoFim;
+  clearTimeout(lidoTimer);
   wrap.hidden = true; resPainel.hidden = false;
   btnResultados.setAttribute('aria-pressed', 'true');
   carregaResultados(null, true);
@@ -5613,6 +5614,7 @@ function saiResultados() {
   btnResultados.setAttribute('aria-pressed', 'false');
   chat.scrollTop = resEstado.topo; ultimoTopoChat = chat.scrollTop; grudadoNoFim = resEstado.grudado;
   resLista.replaceChildren();
+  avisaVendo(); agendaLido();
 }
 btnResultados.onclick = () => (resEstado.ativo ? saiResultados() : entraResultados());
 resAnterior.onclick = () => { if (resEstado.anterior) carregaResultados(resEstado.anterior, false); };

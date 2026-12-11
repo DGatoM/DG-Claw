@@ -14,8 +14,10 @@ function marcaDoRotulo(rotulo) {
 }
 
 /** Chave estável de uma mensagem marcada: serve de id do alerta e da sobreposição (marcação retroativa). */
-function chaveDaMensagem(conversa, m) {
-  return crypto.createHash('sha256').update(JSON.stringify([conversa, m.ep, m.origin, m.via])).digest('hex').slice(0, 24);
+function chaveDaMensagem(conversa, m, comId = false) {
+  const partes = [conversa, m.ep, m.origin, m.via];
+  if (comId) partes.push(m.id);
+  return crypto.createHash('sha256').update(JSON.stringify(partes)).digest('hex').slice(0, 24);
 }
 
 function marcar(m) {
@@ -38,7 +40,7 @@ function aplicarMarcas(conversa, msgs, marcas) {
   let mudou = false;
   const saida = msgs.map((m) => {
     if (!aceitaMarca(m)) return m;
-    const ov = marcas.itens.get(chaveDaMensagem(conversa, m));
+    const ov = marcas.itens.get(chaveDaMensagem(conversa, m, true));
     if (!ov || (ov.marca || null) === (m.marca || null)) return m;
     mudou = true;
     const nova = { ...m, marca: ov.marca };
@@ -77,13 +79,19 @@ function criarAlertas(arquivo, conversa) {
     if (!marcadas.length) return;
     const d = ler();
     let mudou = false;
-    const porId = new Map(d.itens.filter(a => a.conversa === conversa).map(a => [a.id, a]));
+    const destaConversa = d.itens.filter(a => a.conversa === conversa);
+    const porAlerta = new Map(destaConversa.map(a => [a.id, a]));
+    const porMensagem = new Map(destaConversa.map(a => [a.mensagem.id, a]));
+    const idsAtuais = new Set(mensagens.map(m => m.id));
     for (const m of marcadas) {
-      const id = chaveDaMensagem(conversa, m);
-      const antigo = porId.get(id);
+      // Preserva links e reconhecimentos antigos. Duas mensagens no mesmo instante recebem alertas distintos.
+      const legado = chaveDaMensagem(conversa, m);
+      const anterior = porAlerta.get(legado);
+      const antigo = porMensagem.get(m.id) || (anterior && !idsAtuais.has(anterior.mensagem.id) ? anterior : null);
+      const id = antigo?.id || (anterior ? chaveDaMensagem(conversa, m, true) : legado);
       if (!antigo) {
         const item = { id, conversa, tipo: m.alerta, mensagem: m, vistoEm: null };
-        d.itens.push(item); porId.set(id, item); mudou = true;
+        d.itens.push(item); porAlerta.set(id, item); porMensagem.set(m.id, item); mudou = true;
       } else if (JSON.stringify(antigo.mensagem) !== JSON.stringify(m)) {
         antigo.mensagem = m; antigo.tipo = m.alerta; mudou = true;
       }
@@ -93,6 +101,11 @@ function criarAlertas(arquivo, conversa) {
   function listar() {
     return ler().itens.filter(a => a.conversa === conversa && !a.vistoEm)
       .map(a => ({ id: a.id, mensagem_id: a.mensagem.id, tipo: a.tipo, ep: a.mensagem.ep }));
+  }
+  function guardadas() {
+    return ler().itens.filter(a => a.conversa === conversa).map(a => ({
+      ...a.mensagem, marca: a.tipo === 'entrega' ? 'resultado' : 'precisa_de_voce', alerta: a.tipo,
+    }));
   }
   function mensagem(id) {
     return ler().itens.find(a => a.conversa === conversa && a.id === id)?.mensagem || null;
@@ -124,27 +137,26 @@ function criarAlertas(arquivo, conversa) {
   }
   /** Uma única troca de arquivo publica a marca e o aviso correspondente. */
   function marcarMensagem(m, marca) {
-    const id = chaveDaMensagem(conversa, m);
+    const id = chaveDaMensagem(conversa, m, true);
     const d = ler();
     const anterior = d.marcas && d.marcas[id];
     if (anterior && anterior.marca === marca) return;
     d.marcas = { ...d.marcas, [id]: { marca } };
     d.revisaoMarcas = (d.revisaoMarcas || 0) + 1;
-    d.itens = d.itens.filter(a => a.conversa !== conversa || a.id !== id);
+    const alertaAnterior = d.itens.find(a => a.conversa === conversa && a.mensagem.id === m.id);
+    d.itens = d.itens.filter(a => a !== alertaAnterior);
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      d.itens.push({ id, conversa, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null });
+      d.itens.push({ id: alertaAnterior?.id || id, conversa, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null });
     }
     salvar(d);
   }
-  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem };
+  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas };
 }
 
 /** Acha a mensagem pelo ep (tolerância de 1 ms). Com mais de uma no mesmo instante, vale a de mesmo id; sem id igual, nenhuma. */
 function achaMensagem(msgs, ep, id) {
-  const candidatas = msgs.filter((x) => Math.abs(x.ep - ep) < 0.001);
-  if (candidatas.length === 1) return candidatas[0];
-  return candidatas.find((x) => x.id === id) || null;
+  return msgs.find(x => x.id === id && Math.abs(x.ep - ep) < 0.001) || null;
 }
 
 module.exports = { achaMensagem, marcar, criarAlertas, aplicarMarcas, aceitaMarca, chaveDaMensagem, MARCAS };

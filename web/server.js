@@ -930,9 +930,10 @@ function criarServidor(opcoes) {
         try {
           if (url.searchParams.has('mensagem')) {
             const t = await conversa.thread(agente), id = url.searchParams.get('mensagem');
-            const origem = t.msgs.find(x => x.id === id);
+            const origem = t.msgs.find(x => x.id === id) || alertas(agente).guardadas().find(x => x.id === id);
             if (!origem) return H.erroJson(res, 404, 'A mensagem não está nesta sessão. Atualize a lista.');
-            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: t.msgs.filter(x => x.ep >= origem.ep) });
+            const msgs = t.msgs.filter(x => x.ep >= origem.ep && x.id !== id);
+            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: [origem, ...msgs] });
           }
           return H.enviaJson(res, 200, await compartilhados(agente, url.searchParams));
         }
@@ -1113,13 +1114,15 @@ function criarServidor(opcoes) {
       if (ruim !== undefined) return H.erroJson(res, 400, `O tipo "${ruim.slice(0, 40)}" não existe. Use ${MARCAS.join(' e/ou ')}, separados por vírgula.`);
     }
     const t = await conversa.thread(agente);
-    const doDia = t.msgs.filter((x) => x.dia === diaBr(dia));
+    const historico = new Map(alertas(agente).guardadas().map(x => [x.id, x]));
+    for (const x of t.msgs) historico.set(x.id, x);
+    const doDia = Array.from(historico.values()).filter(x => x.dia === diaBr(dia));
     const marcadas = doDia.filter((x) => x.marca);
     const contagem = { resultado: 0, precisa_de_voce: 0 };
     for (const x of marcadas) contagem[x.marca] += 1;
     // O dia anterior que tem conversa, e que esta rota ainda aceita.
     let anterior = null;
-    for (const x of t.msgs) {
+    for (const x of historico.values()) {
       const iso = diaIsoDe(x.dia);
       if (iso && iso < dia && (!anterior || iso > anterior)) anterior = iso;
     }
@@ -1137,12 +1140,12 @@ function criarServidor(opcoes) {
     if (!('marca' in corpo) || (corpo.marca !== null && !MARCAS.includes(corpo.marca))) return H.erroJson(res, 400, `O campo "marca" precisa ser "resultado", "precisa_de_voce" ou null (tira a marca). Recebi: ${JSON.stringify(corpo.marca === undefined ? null : corpo.marca).slice(0, 40)}.`);
     try {
       const t = await conversa.thread(agente);
-      const alvo = achaMensagem(t.msgs, corpo.ep, id);
+      const alvo = achaMensagem(t.msgs, corpo.ep, id) || achaMensagem(alertas(agente).guardadas(), corpo.ep, id);
       if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
       if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
       if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
       alertas(agente).marcarMensagem(alvo, corpo.marca);
-      const nova = (await conversa.thread(agente)).msgs.find((x) => x.id === alvo.id) || alvo;
+      const nova = { ...alvo, marca: corpo.marca, alerta: corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido' };
       return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
     } catch (e) {
       log('erro', `Marca de ${agente.slug}: PATCH falhou: ${e.message}. Confira a pasta de dados do Web.`);
@@ -1318,7 +1321,8 @@ function criarServidor(opcoes) {
     if (cid != null && cid !== '' && !(typeof cid === 'string' && RX_CLIENTE_ID.test(cid))) {
       return H.erroJson(res, 400, `O "cliente_id" veio como ${JSON.stringify(String(cid).slice(0, 80))}, que não vale: use de 8 a 64 caracteres entre letras, números, "-" e "_". Nada foi enviado.`);
     }
-    // Responder a uma mensagem antiga: a linha de citação entra ANTES do filtro do Anonimizar, que vale para ela também.
+    // O filtro recebe a mensagem original inteira antes do corte da citação.
+    let respostaId, linhaResposta;
     if (corpo.responde_a != null) {
       const r = corpo.responde_a;
       if (typeof r !== 'object' || Array.isArray(r) || typeof r.id !== 'string' || !r.id || typeof r.ep !== 'number' || !Number.isFinite(r.ep)) {
@@ -1330,12 +1334,22 @@ function criarServidor(opcoes) {
         return H.erroJson(res, 400, 'Mande o texto da resposta em "text" (ou os ids dos arquivos em "anexos"). Só a citação não vai. Nada foi enviado.');
       }
       let original;
-      try { original = achaMensagem((await conversa.thread(agente)).msgs, r.ep, r.id); } catch (e) {
+      try { original = achaMensagem((await conversa.thread(agente)).msgs, r.ep, r.id) || achaMensagem(alertas(agente).guardadas(), r.ep, r.id); } catch (e) {
         log('erro', `Responder a mensagem em ${agente.slug}: não consegui ler a conversa (${e.message}).`);
         return H.erroJson(res, 503, 'Não consegui ler a mensagem original. Atualize a conversa e tente novamente.');
       }
       if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
-      corpo.text = linhaRespondeA(original, agente) + (texto ? '\n' + texto : '');
+      let dadosCitados = { text: original.text, nome: agente.nome };
+      try {
+        const filtra = anonimizar.filtroSaida(agente.slug);
+        if (filtra) dadosCitados = filtra(dadosCitados);
+      } catch (e) {
+        log('erro', 'Não consegui aplicar o filtro à mensagem citada de ' + agente.slug);
+        return H.erroJson(res, 503, 'Não consegui proteger os dados na citação. Nada foi enviado.');
+      }
+      respostaId = original.id;
+      linhaResposta = linhaRespondeA({ ...original, text: dadosCitados.text }, { nome: dadosCitados.nome });
+      corpo.text = texto;
       delete corpo.responde_a;
     }
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com
@@ -1345,7 +1359,7 @@ function criarServidor(opcoes) {
       if (typeof corpo.text === 'string' && corpo.text.trim()) {
         const temAnexos = Array.isArray(corpo.anexos) && corpo.anexos.length > 0;
         const d = await comandos.decidir(agente, corpo.text, { temAnexos });
-        const chegaAoAgente = !d.erro && (d.tipo === 'texto' || /^\S+\s+\S/.test(corpo.text.trim()));
+        const chegaAoAgente = respostaId || (!d.erro && (d.tipo === 'texto' || /^\S+\s+\S/.test(corpo.text.trim())));
         if (chegaAoAgente) {
           const comAnexoAnonimizado = temAnexos && corpo.anexos.some((id) => {
             const e = typeof id === 'string' ? midia.obter(id) : null;
@@ -1360,10 +1374,11 @@ function criarServidor(opcoes) {
       log('erro', `Anonimizar: mensagem para ${agente.slug} recusada (${e.codigo || e.message}).`);
       return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, e.codigo ? { codigo: e.codigo } : undefined);
     }
+    if (linhaResposta) corpo.text = linhaResposta + (corpo.text ? '\n' + corpo.text : '');
     // capturado ANTES das esperas do envio: uma entrega marcada durante a espera não é respondida por esta mensagem
     if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
     const entreguesAntes = pedidos.entreguesDe(agente.slug);
-    const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
+    const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao), respostaId), identidadeDe(sessao));
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não
