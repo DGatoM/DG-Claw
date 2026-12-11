@@ -77,7 +77,7 @@ chave oficial de https://cpdf.ai/dgclaw/allowed_signers antes de executar o novo
 serve para conferir qual chave ficou gravada. Use o procedimento da v1.1.0 abaixo ou, nos CLIs que
 já oferecem a opção, entregue o arquivo público ao comando de atualização.
 
-Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento baixa o arquivo `allowed_signers` de https://cpdf.ai/dgclaw/allowed_signers com o bloco de conferência acima e roda:
+Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento baixa o arquivo `allowed_signers` de https://cpdf.ai/dgclaw/allowed_signers com o bloco de conferência acima, rodado como root (`sudo -i`), para o arquivo ficar em `/root/dgclaw-allowed_signers`, fora do alcance de outra conta, e roda no mesmo terminal:
 
 ```bash
 sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS"
