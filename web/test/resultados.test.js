@@ -47,7 +47,7 @@ test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, c
     assert.equal(aplicarMarcas('c_ana', msgs, loja.marcas()), msgs, 'sem sobreposição devolve a mesma lista');
 
     loja.marcarMensagem(base, 'precisa_de_voce');
-    assert.equal(fs.statSync(arq.replace(/\.json$/, '.marcas.json')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
     let vista = aplicarMarcas('c_ana', msgs, loja.marcas());
     assert.equal(vista[0].marca, 'precisa_de_voce'); assert.equal(vista[0].alerta, 'pedido');
     assert.equal(loja.listar().length, 1, 'marcar cria o alerta não visto');
@@ -62,9 +62,14 @@ test('marcas retroativas: a sobreposição vence o prefixo, null tira a marca, c
     loja.observar(vista);
     assert.equal(loja.listar().length, 1, 'e a leitura seguinte não o recria');
 
+    const aviso = loja.listar()[0];
+    loja.reconhecer(aviso.id);
+    loja.marcarMensagem(base, 'precisa_de_voce');
+    assert.equal(loja.listar().length, 0, 'repetir o PATCH preserva o reconhecimento');
+
     const outra = criarAlertas(arq, 'c_ana');   // outra loja (outro processo) enxerga o mesmo arquivo
     assert.equal(aplicarMarcas('c_ana', msgs, outra.marcas())[0].marca, 'precisa_de_voce');
-    fs.writeFileSync(arq.replace(/\.json$/, '.marcas.json'), 'quebrado');
+    fs.writeFileSync(arq, 'quebrado');
     assert.throws(() => loja.marcas(), /Preserve o arquivo/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -80,8 +85,10 @@ test('responde_a: a linha monta, volta pelo leitor e neutraliza aspas, quebra de
   assert.equal(volta.texto, 'Texto da pessoa');
   assert.equal(volta.responde_a.id, 'abcd1234abcd1234'); assert.equal(volta.responde_a.ep, 1760000000.123);
   assert.equal(volta.responde_a.hora, '10/12 14:30'); assert.equal(volta.responde_a.autor, 'Ana teste');
-  assert.ok(Array.from(volta.responde_a.trecho).length <= 201);
+  assert.ok(Array.from(volta.responde_a.trecho).length <= 200);
   assert.match(volta.responde_a.trecho, /^Ele disse 'oi'\] \[respondendo a x\]/);
+  const longa = linhaDe({ ...msg, text: '📚'.repeat(205) }, { nome: 'Ana' });
+  assert.equal(Array.from(extrai(longa).responde_a.trecho).length, 200);
   const dono = linhaDe({ ...msg, origin: 'dono' }, { nome: 'Ana' });
   assert.match(dono, /, pessoa\): /);
   assert.equal(extrai('Texto sem citação').responde_a, null);
@@ -94,20 +101,20 @@ test('preferências das bolinhas: padrão ligado, gravação parcial, campo ruim
   const logs = [];
   try {
     const p = criarPrefsBolinhas({ arquivo: arq, log: (n, m) => logs.push(m) });
-    assert.deepEqual(p.de('dono'), { bolinhas_tarefas: true, bolinhas_midias: true });
-    assert.deepEqual(p.grava('dono', { bolinhas_tarefas: false }), { bolinhas_tarefas: false, bolinhas_midias: true });
-    assert.throws(() => p.grava('dono', { outra: true }), (e) => e.status === 400 && /bolinhas_tarefas, bolinhas_midias/.test(e.message));
-    assert.throws(() => p.grava('dono', { bolinhas_midias: 'sim' }), (e) => e.status === 400);
+    assert.deepEqual(p.de('dono'), { bolinhas_tarefas: true });
+    assert.deepEqual(p.grava('dono', { bolinhas_tarefas: false }), { bolinhas_tarefas: false });
+    assert.throws(() => p.grava('dono', { outra: true }), (e) => e.status === 400 && /bolinhas_tarefas/.test(e.message));
+    assert.throws(() => p.grava('dono', { bolinhas_tarefas: 'sim' }), (e) => e.status === 400);
     assert.throws(() => p.grava('dono', [1]), (e) => e.status === 400);
     assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
     // uma linha de outra pessoa, escrita à mão, sobrevive a uma gravação nova
-    const j = JSON.parse(fs.readFileSync(arq, 'utf8')); j.usuarios['maria@x.com'] = { bolinhas_midias: false };
+    const j = JSON.parse(fs.readFileSync(arq, 'utf8')); j.usuarios['colaborador@example.org'] = { bolinhas_tarefas: false, outra_opcao: 7 };
     fs.writeFileSync(arq, JSON.stringify(j));
     const novo = criarPrefsBolinhas({ arquivo: arq, log: () => {} });
-    novo.grava('dono', { bolinhas_midias: false });
+    novo.grava('dono', { bolinhas_tarefas: true });
     const depois = JSON.parse(fs.readFileSync(arq, 'utf8'));
-    assert.deepEqual(depois.usuarios['maria@x.com'], { bolinhas_midias: false });
-    assert.deepEqual(novo.de('maria@x.com'), { bolinhas_tarefas: true, bolinhas_midias: false });
+    assert.deepEqual(depois.usuarios['colaborador@example.org'], { bolinhas_tarefas: false, outra_opcao: 7 });
+    assert.deepEqual(novo.de('colaborador@example.org'), { bolinhas_tarefas: false });
     fs.writeFileSync(arq, '{"usuarios": 3}');
     const quebrado = criarPrefsBolinhas({ arquivo: arq, log: () => {} });
     assert.throws(() => quebrado.de('dono'), (e) => e.status === 503 && /ilegível/.test(e.message));
@@ -222,7 +229,7 @@ test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo 
 
     const troca = await PATCH(x.s.c, url(rotina), { ep: rotina.ep + 0.0004, marca: 'precisa_de_voce' });
     assert.equal(troca.json.mensagem.alerta, 'pedido', 'o ep aceita a tolerância de 1 ms');
-    assert.equal(fs.statSync(path.join(x.s.dados, 'alertas', 'ana.marcas.json')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.join(x.s.dados, 'alertas', 'ana.json')).mode & 0o777, 0o600);
     assert.equal((await PATCH(x.s.c, base + rotina.id + '/marca', { ep: rotina.ep, marca: 'resultado' }, {})).status, 200);
     assert.equal((await x.s.c.get(base + rotina.id + '/marca')).status, 405);
   } finally { await x.fechar(); }
@@ -232,14 +239,14 @@ test('API preferências das bolinhas: padrão, parcial, 400 e 403 sem Origin', a
   const x = await cenario();
   try {
     const url = '/api/v1/preferencias/bolinhas';
-    assert.deepEqual((await x.s.c.get(url)).json.preferencias, { bolinhas_tarefas: true, bolinhas_midias: true });
+    assert.deepEqual((await x.s.c.get(url)).json.preferencias, { bolinhas_tarefas: true });
     const g = await x.s.c.post(url, { json: { bolinhas_tarefas: false } });
     assert.equal(g.status, 200, g.texto);
-    assert.deepEqual(g.json.preferencias, { bolinhas_tarefas: false, bolinhas_midias: true });
-    assert.deepEqual((await x.s.c.get(url)).json.preferencias, { bolinhas_tarefas: false, bolinhas_midias: true });
+    assert.deepEqual(g.json.preferencias, { bolinhas_tarefas: false });
+    assert.deepEqual((await x.s.c.get(url)).json.preferencias, { bolinhas_tarefas: false });
     const ruim = await x.s.c.post(url, { json: { fantasma: true } });
     assert.equal(ruim.status, 400); assert.match(ruim.json.erro, /bolinhas_tarefas/);
-    assert.equal((await x.s.c.post(url, { json: { bolinhas_midias: 1 } })).status, 400);
+    assert.equal((await x.s.c.post(url, { json: { bolinhas_tarefas: 1 } })).status, 400);
     assert.equal((await x.s.c.post(url, { json: { bolinhas_tarefas: true }, origin: 'https://intruso.example' })).status, 403);
     assert.equal((await require('./ajuda').cliente(x.s.porta).get(url)).status, 401);
     assert.equal((await x.s.c.pedir('DELETE', url)).status, 405);
@@ -277,6 +284,9 @@ test('API /send com responde_a: monta a linha na frente do texto, neutraliza o t
       assert.equal(f.status, status, JSON.stringify(corpo));
     }
     assert.equal(x.runner.rec.inputs.length, 2, 'o que foi recusado não chegou ao agente');
+    const protegido = await x.s.c.post('/api/v1/agents/ana/send', { json: { text: '123456:' + 'x'.repeat(35), responde_a: { id: alvo.id, ep: alvo.ep } } });
+    assert.equal(protegido.status, 400);
+    assert.equal(x.runner.rec.inputs.length, 2);
     const vazio = await x.s.c.post('/api/v1/agents/ana/send', { json: { text: '  ', cliente_id: 'cid-resp-0004', responde_a: { id: alvo.id, ep: alvo.ep } } });
     assert.equal(vazio.status, 400);
 

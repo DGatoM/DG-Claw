@@ -30,6 +30,7 @@ const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
 const { criarAlertas, achaMensagem, aceitaMarca, MARCAS } = require('./lib/alertas');
+const { ehToken: ehTokenTelegram } = require('./lib/token-telegram');
 const { linhaDe: linhaRespondeA } = require('./lib/responde-a');
 const { criarPrefsBolinhas } = require('./lib/prefs-bolinhas');
 const { criarFoco } = require('./lib/foco');
@@ -777,9 +778,10 @@ function criarServidor(opcoes) {
       if (m === 'GET') {
         try { return H.enviaJson(res, 200, { ok: true, preferencias: prefsBolinhas.de(sessao.usuario) }); } catch (e) { return H.erroJson(res, e.status || 500, e.message); }
       }
-      if (m !== 'POST') return H.erroJson(res, 405, 'Use GET para ler e POST com {"bolinhas_tarefas": true, "bolinhas_midias": false} para mudar.');
+      if (m !== 'POST') return H.erroJson(res, 405, 'Use GET para ler e POST com {"bolinhas_tarefas": true} para mudar.');
       let corpo;
       try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+      if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
       try { return H.enviaJson(res, 200, { ok: true, preferencias: prefsBolinhas.grava(sessao.usuario, corpo) }); } catch (e) {
         return H.erroJson(res, e.status || 500, e.status ? e.message : `Não consegui guardar a preferência (${e.message}).`);
       }
@@ -910,7 +912,7 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(mr[1]));
       if (!agente) return undefined;
       if (m !== 'PATCH') return H.erroJson(res, 405, 'Use PATCH com {"ep": <número da mensagem>, "marca": "resultado" | "precisa_de_voce" | null}.');
-      return marcarMensagem(req, res, agente, mr[2]);
+      return marcarMensagem(req, res, agente, mr[2], sessao);
     }
 
     let mm = /^\/api\/v1\/agents\/([^/]+)(?:\/([a-z-]+))?$/.exec(p);
@@ -1126,7 +1128,7 @@ function criarServidor(opcoes) {
   }
 
   /** PATCH /messages/<id>/marca: marca (ou desmarca) uma mensagem do agente depois que ela já está na conversa. */
-  async function marcarMensagem(req, res, agente, id) {
+  async function marcarMensagem(req, res, agente, id, sessao) {
     let corpo;
     try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
     const exemplo = 'Mande {"ep": <o ep da mensagem>, "marca": "resultado" | "precisa_de_voce" | null}.';
@@ -1138,12 +1140,13 @@ function criarServidor(opcoes) {
       const alvo = achaMensagem(t.msgs, corpo.ep, id);
       if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
       if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
+      if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
       alertas(agente).marcarMensagem(alvo, corpo.marca);
       const nova = (await conversa.thread(agente)).msgs.find((x) => x.id === alvo.id) || alvo;
       return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
     } catch (e) {
       log('erro', `Marca de ${agente.slug}: PATCH falhou: ${e.message}. Confira a pasta de dados do Web.`);
-      return H.erroJson(res, 503, `Não consegui guardar a marca. Tente novamente: ${e.message}`);
+      return H.erroJson(res, 503, 'Não consegui guardar a marca. Tente novamente ou peça ao Admin para conferir a pasta de dados.');
     }
   }
 
@@ -1322,13 +1325,14 @@ function criarServidor(opcoes) {
         return H.erroJson(res, 400, 'O campo "responde_a" precisa ser {"id": "<id da mensagem>", "ep": <ep da mensagem>}, como vem em /messages. Nada foi enviado.');
       }
       const texto = typeof corpo.text === 'string' ? corpo.text.trim() : '';
+      if (ehTokenTelegram(texto)) return H.erroJson(res, 400, 'Feche a citação e cole o token do Telegram sozinho para guardá-lo com segurança.');
       if (!texto && !(Array.isArray(corpo.anexos) && corpo.anexos.length)) {
         return H.erroJson(res, 400, 'Mande o texto da resposta em "text" (ou os ids dos arquivos em "anexos"). Só a citação não vai. Nada foi enviado.');
       }
       let original;
       try { original = achaMensagem((await conversa.thread(agente)).msgs, r.ep, r.id); } catch (e) {
         log('erro', `Responder a mensagem em ${agente.slug}: não consegui ler a conversa (${e.message}).`);
-        return H.erroJson(res, 503, `Não consegui ler a conversa para achar a mensagem que você responde (${e.message}). Nada foi enviado.`);
+        return H.erroJson(res, 503, 'Não consegui ler a mensagem original. Atualize a conversa e tente novamente.');
       }
       if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
       corpo.text = linhaRespondeA(original, agente) + (texto ? '\n' + texto : '');
@@ -1357,6 +1361,7 @@ function criarServidor(opcoes) {
       return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, e.codigo ? { codigo: e.codigo } : undefined);
     }
     // capturado ANTES das esperas do envio: uma entrega marcada durante a espera não é respondida por esta mensagem
+    if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
     const entreguesAntes = pedidos.entreguesDe(agente.slug);
     const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) {

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { gravaArquivoSeguro } = require('./grava-seguro');
 
 // Marcas que o agente põe no começo do texto. Os dois nomes antigos (ENTREGA e PEDIDO) continuam valendo.
 const MARCAS = ['resultado', 'precisa_de_voce'];
@@ -18,7 +19,7 @@ function chaveDaMensagem(conversa, m) {
 }
 
 function marcar(m) {
-  if (m.origin === 'dono' || m.origin === 'comando') return m;
+  if (!aceitaMarca(m)) return m;
   const tag = PREFIXO_MARCA.exec(m.text || '');
   if (!tag) return m;
   const marca = marcaDoRotulo(tag[1]);
@@ -40,8 +41,10 @@ function aplicarMarcas(conversa, msgs, marcas) {
     const ov = marcas.itens.get(chaveDaMensagem(conversa, m));
     if (!ov || (ov.marca || null) === (m.marca || null)) return m;
     mudou = true;
-    const { alerta, ...resto } = m;
-    return ov.marca ? { ...resto, marca: ov.marca, alerta: ALERTA_DA_MARCA[ov.marca] } : { ...resto, marca: null };
+    const nova = { ...m, marca: ov.marca };
+    if (ov.marca) nova.alerta = ALERTA_DA_MARCA[ov.marca];
+    else delete nova.alerta;
+    return nova;
   });
   return mudou ? saida : msgs;
 }
@@ -61,11 +64,10 @@ function criarAlertas(arquivo, conversa) {
     }
   }
   function salvar(d) {
-    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-    const tmp = arquivo + '.' + process.pid + '.tmp';
+    const pasta = path.dirname(arquivo);
     try {
-      fs.writeFileSync(tmp, JSON.stringify(d), { mode: 0o600 });
-      fs.renameSync(tmp, arquivo);
+      fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
+      gravaArquivoSeguro(arquivo, JSON.stringify(d), { raiz: pasta, modo: 0o600 });
     } catch (e) {
       throw new Error(`Não consegui guardar os alertas em ${arquivo}: ${e.message}. Confira espaço e permissões e tente novamente.`);
     }
@@ -102,54 +104,39 @@ function criarAlertas(arquivo, conversa) {
     return true;
   }
   // ── sobreposição das marcas (PATCH .../marca) ─────────────────────────────
-  const arquivoMarcas = arquivo.replace(/\.json$/, '') + '.marcas.json';
-  function lerMarcas() {
+  function marcas() {
     let st;
-    try { st = fs.statSync(arquivoMarcas); } catch (e) {
-      if (e.code === 'ENOENT') return { chave: 'ausente', itens: new Map() };
-      throw new Error(`Não consegui ler as marcas em ${arquivoMarcas}: ${e.message}. Confira as permissões da pasta.`);
+    try { st = fs.statSync(arquivo); } catch (e) {
+      if (e.code === 'ENOENT') return { chave: 0, itens: new Map() };
+      throw e;
     }
-    const chave = `${st.ino}|${st.size}|${st.mtimeMs}`;
-    const guardado = cacheMarcas.get(arquivoMarcas);
-    if (guardado && guardado.chave === chave) return guardado;
-    let itens;
-    try {
-      const d = JSON.parse(fs.readFileSync(arquivoMarcas, 'utf8'));
-      if (d.versao !== 1 || !d.itens || typeof d.itens !== 'object' || Array.isArray(d.itens)) throw new Error('formato inválido');
-      itens = new Map(Object.entries(d.itens).filter(([, v]) => v && (v.marca === null || MARCAS.includes(v.marca))));
-    } catch (e) {
-      throw new Error(`Não consegui ler as marcas em ${arquivoMarcas}: ${e.message}. Preserve o arquivo e confira o backup.`);
+    const stat = `${st.ino}|${st.size}|${st.mtimeMs}`;
+    const anterior = cacheMarcas.get(arquivo);
+    if (anterior && anterior.stat === stat) return anterior;
+    const d = ler();
+    const itens = new Map(Object.entries(d.marcas || {}));
+    if ([...itens.values()].some(v => !v || (v.marca !== null && !MARCAS.includes(v.marca)))) {
+      throw new Error('O arquivo de alertas contém uma marca inválida. Preserve o arquivo e confira o backup.');
     }
-    const lido = { chave, itens };
-    cacheMarcas.set(arquivoMarcas, lido);
+    const lido = { stat, chave: d.revisaoMarcas || 0, itens };
+    cacheMarcas.set(arquivo, lido);
     return lido;
   }
-  function salvarMarcas(itens) {
-    fs.mkdirSync(path.dirname(arquivoMarcas), { recursive: true });
-    const tmp = arquivoMarcas + '.' + process.pid + '.tmp';
-    try {
-      fs.writeFileSync(tmp, JSON.stringify({ versao: 1, itens: Object.fromEntries(itens) }), { mode: 0o600 });
-      fs.renameSync(tmp, arquivoMarcas);
-    } catch (e) {
-      throw new Error(`Não consegui guardar as marcas em ${arquivoMarcas}: ${e.message}. Confira espaço e permissões e tente novamente.`);
-    }
-  }
-  /** Grava a marca (ou `null`, que tira inclusive a do prefixo) de uma mensagem e acerta o alerta dela. */
+  /** Uma única troca de arquivo publica a marca e o aviso correspondente. */
   function marcarMensagem(m, marca) {
-    const itens = new Map(lerMarcas().itens);
-    itens.set(chaveDaMensagem(conversa, m), { ep: m.ep, marca });
-    salvarMarcas(itens);
-    // Mesmo que a marca mude de tipo, o alerta vira novo e não visto; desmarcar apaga o item inteiro.
-    const d = ler(), id = chaveDaMensagem(conversa, m);
-    const antes = d.itens.length;
-    d.itens = d.itens.filter((a) => !(a.conversa === conversa && a.id === id));
+    const id = chaveDaMensagem(conversa, m);
+    const d = ler();
+    const anterior = d.marcas && d.marcas[id];
+    if (anterior && anterior.marca === marca) return;
+    d.marcas = { ...d.marcas, [id]: { marca } };
+    d.revisaoMarcas = (d.revisaoMarcas || 0) + 1;
+    d.itens = d.itens.filter(a => a.conversa !== conversa || a.id !== id);
     if (marca) {
-      const final = aplicarMarcas(conversa, [m], { itens })[0];
-      d.itens.push({ id, conversa, tipo: final.alerta, mensagem: final, vistoEm: null });
-      salvar(d);
-    } else if (d.itens.length !== antes) salvar(d);
+      const tipo = ALERTA_DA_MARCA[marca];
+      d.itens.push({ id, conversa, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null });
+    }
+    salvar(d);
   }
-  function marcas() { return lerMarcas(); }
   return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem };
 }
 

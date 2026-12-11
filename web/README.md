@@ -97,7 +97,7 @@ API (todas com sessão; erros sempre `{ok:false, erro:"motivo em português"}`):
 | `GET`/`POST /api/v1/push/preferencias` | `{precisa_de_voce, terminou}` (padrão ligado): quais avisos dos agentes chegam ao aparelho. Ver `docs/AVISOS-NO-APARELHO.md`. |
 | `PATCH /api/v1/agents/:id/messages/:msg/marca` | `{ep, marca}` com `marca` em `resultado`, `precisa_de_voce` ou `null`: marca (ou tira a marca de) uma mensagem do agente depois de ela já estar na conversa. Docs em `docs/ALERTAS.md`. |
 | `GET /api/v1/agents/:id/resultados?dia&tipos` | As mensagens marcadas de um dia (padrão hoje, até 60 dias atrás): `{ok, dia, mensagens, contagem, dia_anterior}`. |
-| `GET`/`POST /api/v1/preferencias/bolinhas` | `{bolinhas_tarefas, bolinhas_midias}` (padrão ligado), por usuário. |
+| `GET`/`POST /api/v1/preferencias/bolinhas` | `{bolinhas_tarefas}` (padrão ligado), por usuário. |
 | `POST /api/v1/agents/:id/send` | `{text, anexos?, cliente_id?, voz?, responde_a?}`; `responde_a: {id, ep}` cita uma mensagem antiga (ver `docs/ALERTAS.md`); idempotente por `cliente_id`. `voz: true` (só o booleano) põe `voz="1"` no envelope: a resposta vai ser ouvida e o agente responde curto, falado, sem tabela nem URL. Ver `docs/CONVERSA.md`. |
 | `POST /api/v1/agents/:id/upload` | Multipart (`file`, `enviar`, `legenda`, `cliente_id`). |
 | `GET`/`POST`/`DELETE /api/v1/agents/:id/login`, `POST .../login/codigo`, `POST .../login/oi` | Login assistido do Claude/Codex pela conversa (repasse ao runner) e o primeiro oi. Docs em `GET /api/v1/login/docs.md` (fonte: `docs/LOGIN-NA-CONVERSA.md`). |

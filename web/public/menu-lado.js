@@ -556,6 +556,9 @@
     return d.preferencias;
   }
   async function carregaBolinhas() {
+    const botao = $('mlBolinhas');
+    if (!botao) return;
+    botao.disabled = true;
     try {
       const p = await pedePrefBolinhas();
       pintaBolinhas(p.bolinhas_tarefas !== false);
@@ -564,7 +567,7 @@
     } catch (e) {
       console.warn('menu-lado: não consegui ler as preferências das bolinhas:', e.message);
       erroBolinhas('Não consegui ler a sua escolha sobre as bolinhas (' + e.message + '). Elas ficam ligadas até isso voltar.');
-    }
+    } finally { botao.disabled = false; }
   }
   async function aoAlternarBolinhas() {
     const b = $('mlBolinhas');

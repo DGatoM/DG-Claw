@@ -9,7 +9,7 @@
 // (thread.js) faz o caminho de volta e devolve `responde_a` à tela. Claude e Codex passam pelo mesmo leitor.
 
 const MAX_TRECHO = 200;
-const RX_PREFIXO = /^\[respondendo a ([0-9a-f]{8,32}) \(ep (\d{1,16}(?:\.\d{1,9})?), (\d{2}\/\d{2} \d{2}:\d{2}), ([^()[\]"\n]{1,60})\): "([^"\n]{0,260})"\](?:\n|$)/;
+const RX_PREFIXO = /^\[respondendo a ([0-9a-f]{8,32}) \(ep (\d{1,16}(?:\.\d{1,9})?), (\d{2}\/\d{2} \d{2}:\d{2}), ([^()[\]"\n]{1,60})\): "([^"\n]{0,200})"\](?:\n|$)/u;
 
 /** O rótulo de quem falou: a pessoa é "pessoa" (o mesmo que o envelope usa), o agente é o nome dele. */
 function autorDe(msg, agente) {
@@ -25,7 +25,7 @@ function trechoDe(texto) {
     .replace(/\s+/g, ' ')
     .trim();
   const letras = Array.from(limpo);
-  return letras.length > MAX_TRECHO ? letras.slice(0, MAX_TRECHO).join('').trimEnd() + '…' : limpo;
+  return letras.length > MAX_TRECHO ? letras.slice(0, MAX_TRECHO - 1).join('').trimEnd() + '…' : limpo;
 }
 
 /** A linha de citação (sem a quebra de linha final) para a mensagem `msg` da thread. */

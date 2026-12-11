@@ -38,15 +38,15 @@ com o número de avisos que ainda não foram vistos. Tocar nela troca a conversa
 de resultados do dia (`GET /resultados`): só as mensagens marcadas, a faixa "Resultados de
 hoje, N resultados, M precisam de você" e o botão "Dia anterior". Tocar numa mensagem sai
 do modo, leva até ela na conversa e retira o aviso dela. Tocar na bolinha de novo ou
-apertar Esc volta exatamente para onde a conversa estava.
+apertar Esc volta exatamente para onde a conversa estava. Com o modo escondido ligado,
+a lista mostra apenas o tipo e a hora. Toque no resultado para ler a mensagem com o filtro
+de privacidade da conversa.
 
 ## Bolinhas por usuário
 
 No menu, em Configurações, o interruptor "Bolinhas de tarefas finalizadas" esconde a pilha
 de avisos (a bolinha Resultados continua). A escolha é de cada usuário (o dono e cada
 colaborador têm a sua) e fica no servidor, então vale em todos os aparelhos.
-`bolinhas_midias` já existe na API, reservada para os atalhos de mídia e de link anterior,
-que o DG Claw ainda não tem: hoje ela é guardada e não esconde nada.
 
 ## Responder a uma mensagem antiga
 
@@ -100,8 +100,8 @@ rotas. O acesso continua restrito ao registro de agentes desta instalação.
   `{ok, dia, mensagens, contagem:{resultado, precisa_de_voce}, dia_anterior, avisos}`. A
   `contagem` é do dia inteiro, mesmo com `tipos`. `dia_anterior` é o último dia anterior
   com conversa que esta rota ainda aceita, ou `null`.
-- `GET` e `POST /api/v1/preferencias/bolinhas`: `{bolinhas_tarefas, bolinhas_midias}`,
-  padrão `true`. O `POST` aceita só esses campos, booleanos, e grava só os enviados. Campo
+- `GET` e `POST /api/v1/preferencias/bolinhas`: `{bolinhas_tarefas}`,
+  padrão `true`. O `POST` aceita esse campo booleano. Campo
   desconhecido ou valor que não é booleano: 400 dizendo quais existem. A caixa dos agentes
   recebe 403.
 
@@ -113,9 +113,8 @@ em até 10 segundos enquanto a página está aberta. Falha na fonte aparece em
 ## Estado e distribuição
 
 O estado fica em `<DGCLAW_WEB_DATA>/alertas/<slug>.json`, escrito por substituição
-atômica com modo 0600, e as marcas retroativas em `<DGCLAW_WEB_DATA>/alertas/<slug>.marcas.json`
-(mesmo cuidado). As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
-Preserve os três em backups e atualizações. Arquivo inválido gera
+atômica com modo 0600. A mesma gravação atualiza a marca retroativa e seu aviso. As preferências das bolinhas ficam em `<DGCLAW_WEB_DATA>/preferencias/bolinhas.json`.
+Preserve os dois arquivos em backups e atualizações. Arquivo inválido gera
 erro explícito; nunca é silenciosamente substituído por uma lista vazia.
 O transcript continua como fonte da conversa. Somente as mensagens marcadas têm
 uma cópia da origem no estado do alerta, para que o toque ainda funcione após a

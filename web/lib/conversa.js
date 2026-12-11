@@ -350,7 +350,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
-    const { versao } = juntada;
+    let { versao } = juntada;
     let msgs = juntada.msgs;
     if (alertas) {
       // A marcação retroativa (PATCH .../marca) vale por cima do prefixo e vem ANTES de observar os alertas:
@@ -358,6 +358,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       // ou o arquivo das marcas mudam, para os consumidores seguirem comparando por identidade.
       try {
         const marcas = alertas(agente).marcas();
+        if (marcas.chave) versao = hash32(versao + '|' + marcas.chave) + 1;
         const guardada = marcasAplicadas.get(agente.slug);
         if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
         else {

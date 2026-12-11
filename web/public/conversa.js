@@ -1756,7 +1756,7 @@ const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_v
 
 /* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
 function htmlBotaoResponder(m) {
-  if (m.pendente || !m.id || typeof m.ep !== 'number' || ehVisual(m.media)) return '';
+  if (m.pendente || !m.id || typeof m.ep !== 'number') return '';
   return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Responder a esta mensagem" title="Responder a esta mensagem">${dsIcone('reply')}</button>`;
 }
 /* A citação do balão de quem respondeu. O trecho é texto da conversa: entra só escapado. */
@@ -1800,7 +1800,7 @@ $('respX').onclick = () => { fechaResposta(); entrada.focus(); };
 /* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
 async function irParaMensagem(id) {
   const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
-  const porId = new Map([...(d.msgs || []), ...msgs].map(x => [x.id, x]));
+  const porId = new Map([...msgs, ...(d.msgs || [])].map(x => [x.id, x]));
   msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
   render({ semRolar: true });
   const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
@@ -5551,17 +5551,11 @@ consultaAlertas(); setInterval(consultaAlertas, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) consultaAlertas(); });
 window.addEventListener('resize', posicionaAlertas);
 
-/* Preferência das bolinhas: o menu (menu-lado.js) avisa quando a pessoa muda; a primeira leitura é daqui.
-   Falha ao ler: mostra a causa e mantém as bolinhas ligadas, que é o padrão. */
+/* Preferência das bolinhas: o menu avisa na primeira leitura e quando a pessoa muda a escolha. */
 window.addEventListener('dgclaw:bolinhas', ev => {
   bolinhasTarefas = !(ev.detail && ev.detail.bolinhas_tarefas === false);
   desenhaAlertas();
 });
-api('/api/v1/preferencias/bolinhas').then(d => {
-  bolinhasTarefas = !(d.preferencias && d.preferencias.bolinhas_tarefas === false);
-  desenhaAlertas();
-}).catch(e => mostraErro('Não consegui ler a sua escolha sobre as bolinhas (' + e.message + '). Elas ficam ligadas.'));
-
 /* ── Modo Resultados ─────────────────────────────────────────────────────────
    A lista de mensagens marcadas do dia (GET /resultados) ocupa o lugar da conversa. Tocar na bolinha de novo, o
    Esc ou tocar numa mensagem sai do modo; a conversa volta com a rolagem de antes. */
@@ -5575,7 +5569,7 @@ function diaPorExtenso(iso) {
 function htmlResultado(m) {
   const marca = marcaDe(m);
   return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
-    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span>${htmlCorpo(m)}</div></div>`;
+    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span><div class="res-conteudo">${htmlCorpo(m)}</div><span class="res-sigilo" hidden>Mensagem protegida · ${esc(m.hhmm)}</span></div></div>`;
 }
 function pintaResultados(d, hoje) {
   const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
