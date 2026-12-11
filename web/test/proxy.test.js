@@ -280,7 +280,7 @@ test('noVNC: vnc.html e estáticos saem do host, sem consultar o painel do agent
     assert.match(js.headers['content-type'], /^text\/javascript/);
     assert.equal(js.texto, '// ui do host');
     const json = await s.t.c.get('/p/ana/tela/novnc/app/locale/pt_BR.json');
-    assert.match(json.headers['content-type'], /^application\/json/);
+    assert.equal(json.status, 404, 'json fora de defaults e mandatory nao sai');
     const head = await s.t.c.pedir('HEAD', '/p/ana/tela/novnc/app/ui.js');
     assert.equal(head.status, 200);
     assert.equal(head.texto, '');
@@ -412,5 +412,170 @@ test('noVNC: vnc.html sem script dá 503; POST segue para o painel; html do agen
     }
     const idx = await s.t.c.get('/p/ana/index.html');
     assert.match(idx.texto, /<script nonce=/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: defaults.json e mandatory.json saem {} gerados pelo host, outro .json dá 404', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.writeFileSync(path.join(s.pasta, 'mandatory.json'), '{"password":"senha-falsa-do-host"}');
+    fs.writeFileSync(path.join(s.pasta, 'defaults.json'), '{"host":"mal.com"}');
+    fs.writeFileSync(path.join(s.pasta, 'package.json'), '{"name":"novnc"}');
+    for (const n of ['defaults.json', 'mandatory.json']) {
+      const r = await s.t.c.get('/p/ana/tela/novnc/' + n);
+      assert.equal(r.status, 200, n);
+      assert.match(r.headers['content-type'], /^application\/json/);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      assert.equal(r.headers['cache-control'], 'private, no-cache');
+      assert.equal(r.texto, '{}');
+      assert.ok(!r.texto.includes('senha-falsa'));
+      const h = await s.t.c.pedir('HEAD', '/p/ana/tela/novnc/' + n);
+      assert.equal(h.status, 200);
+      assert.equal(h.texto, '');
+    }
+    const p = await s.t.c.get('/p/ana/tela/novnc/package.json');
+    assert.equal(p.status, 404);
+    assert.match(p.texto, /nao encontrado ou nao permitido/);
+    assert.deepEqual(s.novncVistos, []);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: arquivo sem leitura para outros dá 404 e vnc.html sem leitura dá 503', async () => {
+  const s = await cenarioNovnc();
+  try {
+    fs.chmodSync(path.join(s.pasta, 'app', 'ui.js'), 0o600);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/app/ui.js')).status, 404);
+    fs.chmodSync(path.join(s.pasta, 'vnc.html'), 0o600);
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+    fs.chmodSync(path.join(s.pasta, 'vnc.html'), 0o644);
+    assert.equal((await s.t.c.get('/p/ana/tela/novnc/vnc.html')).status, 200);
+  } finally { await s.fechar(); }
+});
+
+/** Roda o script injetado em vnc.html num vm com um WebSocket falso e devolve o que o noVNC (onmessage) recebeu. */
+async function rodarInspetor(s) {
+  const vm = require('node:vm');
+  const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+  const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(v.texto)[1];
+  const sockets = [];
+  const criados = [];
+  class WS {
+    constructor(url) { this.url = url; this.ouvintes = []; this.fechado = 0; this.onmessage = null; sockets.push(this); }
+    addEventListener(t, f) { if (t === 'message') this.ouvintes.push(f); }
+    close() { this.fechado++; }
+    // dispara como o navegador: ouvintes na ordem, depois onmessage, salvo stopImmediatePropagation
+    receber(dados) {
+      let parou = false;
+      const ev = { data: dados, stopImmediatePropagation() { parou = true; } };
+      for (const f of this.ouvintes) { if (parou) break; f(ev); }
+      if (!parou && this.onmessage) this.onmessage(ev);
+    }
+  }
+  WS.CONNECTING = 0; WS.OPEN = 1; WS.CLOSING = 2; WS.CLOSED = 3;
+  const janela = { WebSocket: WS, stop() {} };
+  const doc = {
+    readyState: 'complete', body: { appendChild: (e) => criados.push(e) }, documentElement: {},
+    createElement: () => ({ style: {}, setAttribute() {} }), getElementById: () => null, addEventListener() {},
+  };
+  const ctx = {
+    window: janela, location: { protocol: 'http:', host: 'x', hostname: 'x', port: '80', search: '', pathname: '/p/ana/tela/novnc/vnc.html' },
+    history: { replaceState() {} }, document: doc, Storage: function Storage() {}, URLSearchParams,
+    Object, Uint8Array, String, ArrayBuffer,
+  };
+  ctx.Storage.prototype.getItem = () => null; ctx.Storage.prototype.setItem = () => {}; ctx.Storage.prototype.removeItem = () => {};
+  ctx.window.Object = Object;
+  vm.runInNewContext(script, ctx);
+  const F = ctx.window.WebSocket;
+  const novo = () => {
+    const w = new F();
+    const chegou = [];
+    w.onmessage = (e) => chegou.push(e.data);
+    return { w, chegou };
+  };
+  return { novo, criados, sockets };
+}
+
+const buf = (...bytes) => new Uint8Array(bytes).buffer;
+const versao = (v) => Uint8Array.from(Buffer.from(v)).buffer;
+const juntar = (...partes) => Uint8Array.from(partes.flatMap((p) => [...new Uint8Array(p)])).buffer;
+
+test('noVNC: inspetor do RFB aceita só tipo 1 e 2 e recusa o resto', async () => {
+  const s = await cenarioNovnc();
+  try {
+    const { novo, criados } = await rodarInspetor(s);
+    const v38 = () => versao('RFB 003.008\n');
+    const v33 = () => versao('RFB 003.003\n');
+    const u32 = (n) => buf(0, 0, 0, n);
+
+    // 3.8 oferecendo [2] e [1]: segue; e as mensagens seguintes passam
+    for (const lista of [[2], [1], [1, 2]]) {
+      const a = novo();
+      a.w.receber(juntar(v38(), buf(lista.length, ...lista)));
+      assert.equal(a.chegou.length, 1, 'lista ' + lista);
+      a.w.receber(buf(9, 9, 9));
+      assert.equal(a.chegou.length, 2);
+      assert.equal(a.w.fechado, 0);
+    }
+    // [2,19] e [19]: recusa
+    for (const lista of [[2, 19], [19]]) {
+      const a = novo();
+      a.w.receber(juntar(v38(), buf(lista.length, ...lista)));
+      assert.equal(a.chegou.length, 0, 'lista ' + lista);
+      assert.equal(a.w.fechado, 1);
+      a.w.receber(buf(1, 2, 3));
+      assert.equal(a.chegou.length, 0, 'depois de recusar tudo e bloqueado');
+    }
+    assert.equal(criados.length, 2, 'um aviso por recusa');
+    // falha do servidor (n=0) passa
+    const f = novo();
+    f.w.receber(juntar(v38(), buf(0, 0, 0, 0, 3, 65, 66, 67)));
+    assert.equal(f.chegou.length, 1);
+    assert.equal(f.w.fechado, 0);
+
+    // versao 3.3: tipo 2 e 1 passam, 0 passa, 16 recusa
+    for (const t of [2, 1, 0]) {
+      const a = novo();
+      a.w.receber(juntar(v33(), u32(t)));
+      assert.equal(a.chegou.length, 1, 'tipo 3.3 ' + t);
+    }
+    const r33 = novo();
+    r33.w.receber(juntar(v33(), u32(16)));
+    assert.equal(r33.chegou.length, 0);
+    assert.equal(r33.w.fechado, 1);
+
+    // versao numa mensagem, lista noutra
+    const d1 = novo();
+    d1.w.receber(v38());
+    assert.equal(d1.chegou.length, 1, 'sem bytes para decidir a mensagem segue');
+    d1.w.receber(buf(1, 2));
+    assert.equal(d1.chegou.length, 2);
+    assert.equal(d1.w.fechado, 0);
+    const d2 = novo();
+    d2.w.receber(v38());
+    d2.w.receber(buf(1, 19));
+    assert.equal(d2.chegou.length, 1, 'a mensagem que decide a recusa nao chega');
+    assert.equal(d2.w.fechado, 1);
+
+    // lista partida no meio
+    const m1 = novo();
+    m1.w.receber(juntar(v38(), buf(2, 2)));
+    assert.equal(m1.chegou.length, 1);
+    m1.w.receber(buf(1));
+    assert.equal(m1.chegou.length, 2);
+    assert.equal(m1.w.fechado, 0);
+    const m2 = novo();
+    m2.w.receber(juntar(v38(), buf(2, 2)));
+    m2.w.receber(buf(19));
+    assert.equal(m2.chegou.length, 1);
+    assert.equal(m2.w.fechado, 1);
+
+    // dado que nao e ArrayBuffer: recusa
+    const t = novo();
+    t.w.receber('texto');
+    assert.equal(t.chegou.length, 0);
+    assert.equal(t.w.fechado, 1);
+    assert.ok(criados.length >= 5);
   } finally { await s.fechar(); }
 });

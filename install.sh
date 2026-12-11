@@ -858,7 +858,7 @@ instalar_ffmpeg() {
 instalar_novnc() {
     local reinstalar=0
     if pacote_instalado novnc; then
-        if [ -f "$R/usr/share/novnc/vnc.html" ] && [ -f "$R/usr/share/novnc/app/ui.js" ]; then
+        if [ -s "$R/usr/share/novnc/vnc.html" ] && [ -s "$R/usr/share/novnc/app/ui.js" ]; then
             ok "noVNC ja instalado (Tela do agente)"
             return 0
         fi

@@ -13,8 +13,8 @@ caso_novnc_ja_instalado_nao_reinstala() {
     novo_cenario
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     mkdir -p "$RAIZ/usr/share/novnc/app"
-    : >"$RAIZ/usr/share/novnc/vnc.html"
-    : >"$RAIZ/usr/share/novnc/app/ui.js"
+    echo '<html></html>' >"$RAIZ/usr/share/novnc/vnc.html"
+    echo '// ui' >"$RAIZ/usr/share/novnc/app/ui.js"
     afirma "a instalacao termina com sucesso" instalacao_basica
     nega "apt nao deve instalar o novnc de novo" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
     afirma "diz que o novnc ja estava" tem "$SAIDA" "noVNC ja instalado"
@@ -26,6 +26,28 @@ caso_novnc_instalado_mas_incompleto_reinstala() {
     EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
     afirma "a instalacao termina com sucesso" instalacao_basica
     afirma "apt reinstalou o novnc" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    limpar_cenario
+}
+
+caso_novnc_com_arquivos_vazios_reinstala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
+    mkdir -p "$RAIZ/usr/share/novnc/app"
+    : >"$RAIZ/usr/share/novnc/vnc.html"
+    : >"$RAIZ/usr/share/novnc/app/ui.js"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "apt reinstalou o novnc com os dois arquivos vazios" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
+    limpar_cenario
+}
+
+caso_novnc_com_um_arquivo_vazio_reinstala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc")
+    mkdir -p "$RAIZ/usr/share/novnc/app"
+    echo '<html></html>' >"$RAIZ/usr/share/novnc/vnc.html"
+    : >"$RAIZ/usr/share/novnc/app/ui.js"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "apt reinstalou o novnc com o ui.js vazio" grep -qE '^apt-get install .*--reinstall .*novnc' "$STUB_LOG"
     limpar_cenario
 }
 
