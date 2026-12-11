@@ -577,6 +577,40 @@ prep_adocao com
 ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1; clone_chave atacante; ENSAIO=0; ATU_MODO=voltar; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
 igual "ATU_MODO=voltar nao confere" "0" "$?"
 
+echo "conferir_adocao: grava a ancora com a chave mostrada ANTES do instalador"
+prep_adocao com; conferir ""
+igual "conferencia passa" "0" "$RC"
+afirma "a ancora e a chave mostrada, byte a byte" cmp "$ASS_ANCORA" <(signers "$KD")
+afirma "o marcador ativada foi gravado" test -e "$ASS_ATIVADA"
+clone_chave atacante
+( ENSAIO=0; assinatura_inicializar_instalacao "$CLONE/seguranca/assinatura/allowed_signers" ) >"$TMP/s.txt" 2>&1
+afirma "o instalador com a fonte trocada mantem a ancora gravada" cmp "$ASS_ANCORA" <(signers "$KD")
+rm -f "$ASS_MARCO_EXTERNO"   # o instalador cria este marcador fora de $ASS_DIR; os proximos casos partem do zero
+
+echo "conferir_adocao: arquivo da pasta ausente falha, HEAD intacto"
+prep_adocao com
+rm -f "$CLONE/seguranca/assinatura/allowed_signers"
+conferir ""
+nega "falha" test "$RC" -eq 0
+afirma "diz que esta ausente ou diferente" grep -qF 'ausente ou e diferente' "$TMP/s.txt"
+nega "nao gravou a ancora" test -e "$ASS_ANCORA"
+
+echo "orientacao final: falha de confianca nao sugere --sem-baixar"
+eval "$(sed -n '/^_atualizar_ao_sair() {/,/^}/p' "$REPO/lib/atualizar.sh")"
+BK="$TMP/backup-fake"; mkdir -p "$BK"; : >"$BK/MANIFESTO.txt"
+( ATU_BACKUP="$BK"; ATU_ETAPA=teste; ATU_FALHA_CONFIANCA=1; (exit 3); _atualizar_ao_sair ) >"$TMP/s.txt" 2>&1
+nega "confianca: nao sugere --sem-baixar para tentar de novo" grep -qF 'Para tentar de novo' "$TMP/s.txt"
+afirma "confianca: manda pedir o arquivo de chaves" grep -qF -- '--chave-assinatura' "$TMP/s.txt"
+afirma "confianca: mantem a linha do --voltar" grep -qF -- '--voltar' "$TMP/s.txt"
+( ATU_BACKUP="$BK"; ATU_ETAPA=teste; ATU_FALHA_CONFIANCA=0; (exit 3); _atualizar_ao_sair ) >"$TMP/s.txt" 2>&1
+afirma "sem falha de confianca: mantem a linha antiga" grep -qF 'Para tentar de novo (rodar de novo e seguro): sudo dgclaw atualizar --sem-baixar' "$TMP/s.txt"
+
+echo "gravar_estado: falha ao criar temporario nao e silenciosa"
+monta com-chave
+( ATU_ASSINATURA=ativa; ENSAIO=0; _git() { echo abc123; }; mktemp() { return 1; }; assinatura_gravar_estado ) >"$TMP/s.txt" 2>&1
+nega "falha em vez de seguir" test "$?" -eq 0
+afirma "explica que nao gravou a chave" grep -qF 'nao consegui gravar a chave de assinatura' "$TMP/s.txt"
+
 echo "adocao: arquivo de chaves do candidato existe mas esta vazio: falha antes de instalar"
 monta sem-chave
 novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; : >"$TRAB/seguranca/assinatura/allowed_signers"

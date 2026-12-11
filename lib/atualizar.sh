@@ -49,7 +49,11 @@ _atualizar_ao_sair() {
         printf '\nA atualizacao parou em: %s.\n' "${ATU_ETAPA:-inicio}"
         if [ -n "$ATU_BACKUP" ] && [ -f "$ATU_BACKUP/MANIFESTO.txt" ]; then
             printf 'Seus dados estao salvos no backup %s (nada foi apagado).\n' "$ATU_BACKUP"
-            printf 'Para tentar de novo (rodar de novo e seguro): sudo dgclaw atualizar --sem-baixar\n'
+            if [ "${ATU_FALHA_CONFIANCA:-0}" = 1 ]; then
+                printf 'A versao baixada nao passou na conferencia da assinatura. Nao use --sem-baixar para contornar: peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>.\n'
+            else
+                printf 'Para tentar de novo (rodar de novo e seguro): sudo dgclaw atualizar --sem-baixar\n'
+            fi
             printf 'Para voltar ao que era antes: sudo dgclaw atualizar --voltar %s\n' "$ATU_BACKUP"
         else
             printf 'Nada foi mudado ainda: o backup nem chegou a ser feito.\n'

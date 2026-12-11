@@ -3,7 +3,7 @@
 #
 # Carregado com `source` pelo bin/dgclaw (junto com lib/atualizar.sh), nunca executado. Usa as
 # funcoes de lib/comum.sh e de lib/atualizar.sh (falha, ok, info, aviso, _git).
-# shellcheck disable=SC2154
+# shellcheck disable=SC2154,SC2034
 #
 # O problema: o `dgclaw atualizar` baixa o codigo do GitHub e roda o install.sh dele como root. Quem
 # controlasse o repositorio (ou o clone) executaria codigo como root em todo servidor. A defesa e a
@@ -44,6 +44,7 @@ ATU_ASSINATURA_CHAVE=""    # arquivo temporario com o allowed_signers que serve 
 ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
+ATU_FALHA_CONFIANCA=0      # 1 = a atualizacao parou numa conferencia de confianca (muda a orientacao final de lib/atualizar.sh)
 ASS_ADOCAO_CANONICO=""     # as chaves (versao canonica) que o aviso de adocao mostrou: so elas podem virar ancora
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
@@ -81,7 +82,7 @@ _ass_canonico() {
     chave="$(mktemp)" || { rm -f "$tmp"; return 1; }
     while IFS= read -r linha || [ -n "$linha" ]; do
         if [[ ! "$linha" =~ $fmt ]]; then rm -f "$tmp" "$chave"; return 1; fi
-        printf '%s\n' "${linha#releases namespaces=\"git\" }" >"$chave"
+        printf '%s\n' "${linha#releases namespaces=\"git\" }" >"$chave" || { rm -f "$tmp" "$chave"; return 1; }
         info="$(ssh-keygen -lf "$chave" 2>/dev/null)" || { rm -f "$tmp" "$chave"; return 1; }
         case "$info" in *"(ED25519)") ;; *) rm -f "$tmp" "$chave"; return 1 ;; esac
         fp="$(printf '%s\n' "$info" | awk '{print $2}')"
@@ -90,7 +91,7 @@ _ass_canonico() {
         imps="${imps}${fp}"$'\n'
         n=$((n + 1))
         [ "$n" -le 16 ] || { rm -f "$tmp" "$chave"; return 1; }
-        printf '%s\n' "$linha" >>"$tmp"
+        printf '%s\n' "$linha" >>"$tmp" || { rm -f "$tmp" "$chave"; return 1; }
     done <"$arq"
     rm -f "$chave"
     [ "$n" -ge 1 ] || { rm -f "$tmp"; return 1; }
@@ -295,10 +296,10 @@ assinatura_persistir_antes() {
 # instalada (a impressao digital foi mostrada antes).
 assinatura_gravar_estado() {
     [ "$ENSAIO" != 1 ] || return 0
-    local fonte="" commit tmp can
+    local fonte="" commit tmp can=""
     commit="$(_git rev-parse HEAD 2>/dev/null)" || return 0
-    tmp="$(mktemp)" || { aviso "nao consegui gravar o estado da assinatura (arquivo temporario)."; return 0; }
-    can="$(mktemp)" || { rm -f "$tmp"; aviso "nao consegui gravar o estado da assinatura (arquivo temporario)."; return 0; }
+    tmp="$(mktemp)" || falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo: sudo dgclaw atualizar --sem-baixar"
     case "$ATU_ASSINATURA" in
         ativa)
             commit="${ASS_DESTINO:-$commit}"
@@ -306,6 +307,8 @@ assinatura_gravar_estado() {
             elif [ -n "$ATU_CHAVE_EXTERNA" ] && [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"
             elif [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"; fi ;;
         adocao)
+            can="$(mktemp)" || { rm -f "$tmp"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo: sudo dgclaw atualizar --sem-baixar"; }
             if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_canonico "$tmp" "$can" \
                 && [ -n "$ASS_ADOCAO_CANONICO" ] && [ "$(cat "$can")" = "$ASS_ADOCAO_CANONICO" ]; then
                 fonte="$can"
@@ -380,7 +383,8 @@ assinatura_aviso_sem_baixar() {
 # aviso de adocao mostrou. Sem isso o instalador da versao nova (que roda como root) poderia trazer outra chave.
 assinatura_conferir_adocao() {
     [ "$ATU_ASSINATURA" = adocao ] && [ "$ENSAIO" != 1 ] && [ "${ATU_MODO:-}" != voltar ] || return 0
-    local tmp can motivo="" existe=0
+    ATU_FALHA_CONFIANCA=1
+    local tmp can motivo="" existe=0 wt="$ATU_REPO/$ASS_ARQ_REL"
     if _git cat-file -e "HEAD:$ASS_ARQ_REL" 2>/dev/null; then existe=1; fi
     if [ "$existe" = 0 ]; then
         [ -z "$ASS_ADOCAO_CANONICO" ] || motivo="a chave que foi mostrada antes sumiu desta versao"
@@ -396,19 +400,34 @@ assinatura_conferir_adocao() {
         fi
         rm -f "$tmp" "$can"
     fi
-    # O install.sh grava a chave a partir do arquivo da pasta (nao do commit): ele tambem tem que ser o mostrado.
-    local wt="$ATU_REPO/$ASS_ARQ_REL"
-    if [ -z "$motivo" ] && { [ -e "$wt" ] || [ -L "$wt" ]; }; then
-        can="$(mktemp)" || falha "nao consegui criar um arquivo temporario para conferir a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. O instalador nao rodou."
-        if [ -L "$wt" ] || [ ! -f "$wt" ] || [ -z "$ASS_ADOCAO_CANONICO" ] || ! _ass_canonico "$wt" "$can" \
-            || [ "$(cat "$can")" != "$ASS_ADOCAO_CANONICO" ]; then
-            motivo="o arquivo de chaves na pasta do DG Claw ($wt) e diferente da chave que foi mostrada antes"
+    # O install.sh grava a chave a partir do arquivo da pasta (nao do commit): ele tambem tem que existir e ser o mostrado.
+    if [ -z "$motivo" ]; then
+        if [ -n "$ASS_ADOCAO_CANONICO" ]; then
+            can="$(mktemp)" || falha "nao consegui criar um arquivo temporario para conferir a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. O instalador nao rodou."
+            if [ -L "$wt" ] || [ ! -f "$wt" ] || ! _ass_canonico "$wt" "$can" || [ "$(cat "$can")" != "$ASS_ADOCAO_CANONICO" ]; then
+                motivo="o arquivo de chaves na pasta do DG Claw ($wt) esta ausente ou e diferente da chave que foi mostrada antes"
+            fi
+            rm -f "$can"
+        elif [ -e "$wt" ] || [ -L "$wt" ]; then
+            motivo="o arquivo de chaves na pasta do DG Claw ($wt) existe, mas nenhuma chave foi mostrada antes"
         fi
-        rm -f "$can"
     fi
-    [ -z "$motivo" ] && return 0
-    falha "$motivo. Nao rodei o instalador, porque ele roda como root." \
-          "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Seus dados estao no backup."
+    if [ -n "$motivo" ]; then
+        falha "$motivo. Nao rodei o instalador, porque ele roda como root." \
+              "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Seus dados estao no backup."
+    fi
+    # Grava a chave mostrada ANTES do instalador: o install.sh encontra a ancora e a preserva, e uma interrupcao
+    # depois daqui deixa valendo a chave que o dono viu.
+    if [ -n "$ASS_ADOCAO_CANONICO" ]; then
+        _ass_area_protegida
+        tmp="$(mktemp)" || falha "nao consegui guardar a chave antes de instalar (arquivo temporario); o instalador nao rodou." "confira o espaco em disco e a permissao de /tmp e rode de novo. Seus dados estao no backup."
+        if ! { printf '%s\n' "$ASS_ADOCAO_CANONICO" >"$tmp" && _ass_persistir "$tmp" ""; }; then
+            rm -f "$tmp"
+            falha "nao consegui guardar a chave antes de instalar; o instalador nao rodou." "confira a permissao e o espaco de $DG_ETC e rode de novo. Seus dados estao no backup."
+        fi
+        rm -f "$tmp"
+    fi
+    ATU_FALHA_CONFIANCA=0
 }
 
 # assinatura_resolver <commit que seria instalado sem assinatura>
@@ -481,6 +500,7 @@ assinatura_resolver() {
 # assinatura_reconferir: logo antes de baixar, a tag aceita continua apontando para o mesmo commit e continua valida.
 assinatura_reconferir() {
     [ "$ATU_ASSINATURA" = ativa ] && [ -n "$ATU_ASSINATURA_TAG" ] || return 0
+    ATU_FALHA_CONFIANCA=1
     if [ -z "$ATU_ASSINATURA_CHAVE" ] || [ ! -s "$ATU_ASSINATURA_CHAVE" ]; then
         falha "perdi o arquivo de chaves que serve de ancora (o arquivo temporario sumiu)." "rode de novo: sudo dgclaw atualizar. Nada foi mudado alem do backup."
     fi
@@ -490,6 +510,7 @@ assinatura_reconferir() {
         falha "a tag $ATU_ASSINATURA_TAG mudou (ou deixou de ser valida) entre a conferencia e o download. Nao instalei nada." \
               "isso nao deveria acontecer. Avise quem mantem o DG Claw e rode de novo depois. O backup ja foi feito; nada mais foi mudado."
     fi
+    ATU_FALHA_CONFIANCA=0
 }
 
 # assinatura_exigir_head: antes de rodar o install.sh como root, o que esta no clone e exatamente a versao
@@ -499,6 +520,7 @@ assinatura_reconferir() {
 assinatura_exigir_head() {
     [ "$ATU_ASSINATURA" = ativa ] && [ -n "$ASS_DESTINO" ] || return 0
     [ "$ENSAIO" != 1 ] || return 0
+    ATU_FALHA_CONFIANCA=1
     local head base idx rc=0
     head="$(_git rev-parse HEAD)"
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
@@ -522,4 +544,5 @@ assinatura_exigir_head() {
     [ "$rc" = 0 ] \
         || falha "ha arquivo do clone ($ATU_REPO) diferente do commit ${base:0:10} (ou o clone esconde alteracoes com skip-worktree). Nao rodei o instalador, porque ele roda como root." \
                  "veja: cd $ATU_REPO && git ls-files -v | grep -v '^H' ; e: git status. Deixe o clone igual ao commit (git checkout -- . e git update-index --no-skip-worktree --no-assume-unchanged <arquivo>) ou, se a mudanca e sua, guarde-a na branch das personalizacoes. Seus dados estao no backup."
+    ATU_FALHA_CONFIANCA=0
 }
