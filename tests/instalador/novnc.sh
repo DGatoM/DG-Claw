@@ -98,3 +98,25 @@ caso_novnc_com_dpkg_v_falhando_sem_saida_avisa_e_nao_reinstala() {
     nega "apt nao reinstala por isso" grep -qE '^apt-get install .*novnc' "$STUB_LOG"
     limpar_cenario
 }
+
+caso_novnc_com_arquivo_alterado_avisa_e_nao_reinstala() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_NOVNC_DONO=$(id -un)" "DGCLAW_STUB_DPKG_V=??5??????   /usr/share/novnc/vnc.html")
+    criar_novnc_integro
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    nega "apt nao reinstala por arquivo alterado" grep -qE '^apt-get install .*--reinstall' "$STUB_LOG"
+    afirma "o aviso cita o vnc.html" tem "$SAIDA" "/usr/share/novnc/vnc.html"
+    afirma "o aviso diz que foi alterado" tem "$SAIDA" "foram alterados"
+    limpar_cenario
+}
+
+caso_novnc_com_escrita_de_grupo_avisa_permissao() {
+    novo_cenario
+    EXTRA_ENV+=("DGCLAW_STUB_INSTALADOS=novnc" "DGCLAW_NOVNC_DONO=$(id -un)")
+    criar_novnc_integro
+    chmod g+w "$RAIZ/usr/share/novnc/app/ui.js"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "o aviso cita o app/ui.js" tem "$SAIDA" "app/ui.js"
+    afirma "o aviso diz o conserto" tem "$SAIDA" "chmod go-w"
+    limpar_cenario
+}

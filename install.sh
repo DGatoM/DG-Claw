@@ -865,22 +865,29 @@ instalar_novnc() {
             [ -s "$R/usr/share/novnc/$arq" ] || faltando="${faltando:+$faltando, }$arq"
         done
         # Manifesto do pacote: pega arquivo faltando ou alterado que o laço acima nao lista.
-        local linha apontados="" saida_v="" rc_v=0
+        # So "missing" reinstala: o noVNC e pacote do sistema e pode estar personalizado para outro servico,
+        # e atualizar o DG Claw nao sobrescreve isso sozinho.
+        local linha apontados="" alterados="" saida_v="" rc_v=0
         saida_v="$(dpkg -V novnc 2>/dev/null)" || rc_v=$?
         while IFS= read -r linha; do
             case "$linha" in
-                */usr/share/novnc/*) apontados="${apontados:+$apontados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
+                missing*/usr/share/novnc/*) apontados="${apontados:+$apontados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
+                */usr/share/novnc/*) alterados="${alterados:+$alterados, }/usr/share/novnc/${linha#*/usr/share/novnc/}" ;;
             esac
         done <<<"$saida_v"
-        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ]; then
+        if [ -n "$alterados" ]; then
+            aviso "arquivos do noVNC foram alterados neste servidor: $alterados. A Tela do agente nao usa arquivo alterado. Se a alteracao nao foi feita de proposito para outro servico, o reparo e: sudo apt-get install --reinstall novnc"
+        fi
+        if [ "$rc_v" -ne 0 ] && [ -z "$apontados" ] && [ -z "$alterados" ]; then
             aviso "nao deu para conferir o pacote noVNC (dpkg -V terminou com codigo $rc_v). A Tela do agente pode ficar indisponivel ate reinstalar: sudo apt-get install --reinstall novnc"
         fi
         if [ -n "$apontados" ]; then faltando="${faltando:+$faltando, }(dpkg -V) $apontados"; fi
         if [ -z "$faltando" ]; then
             ok "noVNC ja instalado (Tela do agente)"
+            avisar_permissao_novnc
             return 0
         fi
-        info "noVNC instalado, mas falta, esta vazio ou foi alterado: $faltando; reinstalando o pacote"
+        info "noVNC instalado, mas falta ou esta vazio: $faltando; reinstalando o pacote"
         reinstalar=1
     fi
     local extra=() cmd="apt-get install -y novnc"
@@ -900,8 +907,23 @@ instalar_novnc() {
         aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
     else
         ok "noVNC instalado"
+        avisar_permissao_novnc
     fi
     return 0
+}
+
+# O Web recusa servir a Tela se algum arquivo do noVNC tem outro dono que nao root ou aceita escrita de
+# grupo/outros. So avisa: nao reinstala e nao falha. DGCLAW_NOVNC_DONO so vale nos testes (com DGCLAW_RAIZ).
+avisar_permissao_novnc() {
+    local achados="" total=0 c dono=root
+    [ -z "${DGCLAW_RAIZ:-}" ] || dono="${DGCLAW_NOVNC_DONO:-root}"
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        total=$((total + 1))
+        [ "$total" -le 5 ] && achados="${achados:+$achados, }${c#"$R"}"
+    done < <(find "$R/usr/share/novnc" ! -type l \( ! -user "$dono" -o -perm -g+w -o -perm -o+w \) -print 2>/dev/null)
+    [ "$total" -gt 0 ] || return 0
+    aviso "o Web recusa arquivo do noVNC que nao seja de root ou que aceite escrita de grupo ou outros, e a Tela do agente nao abre ate corrigir. Encontrei $total: $achados. Para cada caminho rode: sudo chown root:root <caminho> e sudo chmod go-w <caminho> (ou reinstale o pacote: sudo apt-get install --reinstall novnc)"
 }
 
 # --- 3. dominio -----------------------------------------------------------------
