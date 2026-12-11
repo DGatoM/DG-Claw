@@ -225,6 +225,8 @@ async function cenarioNovnc(statusDoPainel) {
   fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
   fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
   fs.writeFileSync(path.join(pasta, 'app', 'locale', 'pt_BR.json'), '{"a":"b"}');
+  fs.mkdirSync(path.join(pasta, 'core'));
+  fs.writeFileSync(path.join(pasta, 'core', 'so-no-host.js'), '// so no host');
   fs.writeFileSync(path.join(pasta, 'outra.html'), '<html>OUTRA-DO-HOST</html>');
   fs.writeFileSync(path.join(pasta, 'segredo.js'), 'segredo');
   fs.mkdirSync(path.join(pasta, 'fora'));
@@ -232,6 +234,7 @@ async function cenarioNovnc(statusDoPainel) {
   const anterior = process.env.DGCLAW_NOVNC_DIR;
   process.env.DGCLAW_NOVNC_DIR = pasta;
   const painel = http.createServer((req, res) => {
+    if (statusDoPainel === 200 && req.url.includes('/core/so-no-host.js')) { res.writeHead(404); res.end('nao tem'); return; }
     if (statusDoPainel !== 200) { res.writeHead(statusDoPainel, statusDoPainel === 302 ? { Location: '/p/ana/login' } : {}); res.end('RESPOSTA-DO-PAINEL'); return; }
     res.writeHead(200, { 'Content-Type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' });
     res.end('DO-AGENTE');
@@ -264,6 +267,7 @@ test('noVNC: vnc.html e estáticos saem do host, com nonce e sem download', asyn
     assert.ok(v.texto.includes('DO-HOST') && !v.texto.includes('DO-AGENTE'));
     const nonce = /script-src 'nonce-([^']+)'/.exec(v.headers['content-security-policy'])[1];
     assert.match(v.headers['content-security-policy'], /'strict-dynamic'/);
+    assert.match(v.headers['content-security-policy'], /connect-src 'self'/);
     assert.equal(v.texto.split(`<script nonce="${nonce}"`).length - 1, 2);
     const js = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
     assert.equal(js.status, 200);
@@ -315,7 +319,34 @@ test('noVNC: sem o pacote instalado, vnc.html dá 503 com o motivo', async () =>
     process.env.DGCLAW_NOVNC_DIR = path.join(s.pasta, 'nao-existe');
     const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
     assert.equal(r.status, 503);
+    assert.match(r.texto, /sudo dgclaw atualizar/);
     assert.match(r.texto, /sudo apt-get install -y novnc/);
+    assert.ok(!r.texto.includes('install.sh'));
     assert.match(r.headers['content-type'], /^text\/plain/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: painel que responde 404 (autorizado, container sem o arquivo) recebe o arquivo do host', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    const r = await s.t.c.get('/p/ana/tela/novnc/core/so-no-host.js');
+    assert.equal(r.status, 200);
+    assert.match(r.headers['content-type'], /^text\/javascript/);
+    assert.equal(r.texto, '// so no host');
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: pasta ou arquivo gravável por grupo ou outros é recusado', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    fs.chmodSync(path.join(s.pasta, 'app', 'ui.js'), 0o666);
+    const a = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
+    assert.equal(a.status, 404);
+    fs.chmodSync(path.join(s.pasta, 'app', 'ui.js'), 0o644);
+    fs.chmodSync(s.pasta, 0o777);
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(v.status, 503);
+    assert.match(v.texto, /sudo apt-get install --reinstall novnc/);
+    assert.ok(!v.texto.includes('DO-HOST'));
   } finally { await s.fechar(); }
 });

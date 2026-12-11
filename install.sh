@@ -856,7 +856,7 @@ instalar_ffmpeg() {
 # codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
 # instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
 instalar_novnc() {
-    if pacote_instalado novnc || [ -f "$R/usr/share/novnc/vnc.html" ]; then
+    if pacote_instalado novnc; then
         ok "noVNC ja instalado (Tela do agente)"
         return 0
     fi

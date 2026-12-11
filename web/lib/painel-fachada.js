@@ -37,10 +37,31 @@ function servirNovnc(req, res, resto, pres) {
   let raiz;
   try { raiz = fs.realpathSync(pasta); } catch {
     return ehVnc
-      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Rode o instalador de novo (sudo ./install.sh) ou: sudo apt-get install -y novnc')
+      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Peça ao Admin para atualizar o DG Claw (sudo dgclaw atualizar) ou instale só o pacote: sudo apt-get install -y novnc')
       : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
   }
   const arq = path.join(raiz, resto);
+  const donoAceito = (st) => st.uid === 0 || (process.env.DGCLAW_NOVNC_DIR && typeof process.getuid === 'function' && st.uid === process.getuid());
+  const confiavel = (alvo) => { const st = fs.statSync(alvo); return donoAceito(st) && (st.mode & 0o022) === 0; };
+  let confia = true;
+  try {
+    // Em producao confere a raiz e todos os ancestrais ate /. Com a variavel de teste confere so a raiz (o /tmp e gravavel por todos).
+    for (let d = raiz; ; d = path.dirname(d)) {
+      if (!confiavel(d)) { confia = false; break; }
+      if (process.env.DGCLAW_NOVNC_DIR || d === path.dirname(d)) break;
+    }
+    // O arquivo e cada subpasta entre ele e a raiz (ex.: core/) tambem precisam ser so do administrador.
+    if (confia && fs.existsSync(arq) && arq.startsWith(raiz + path.sep)) {
+      for (let d = arq; d !== raiz; d = path.dirname(d)) {
+        if (!confiavel(d)) { confia = false; break; }
+      }
+    }
+  } catch { confia = false; }
+  if (!confia) {
+    return ehVnc
+      ? texto(503, `A pasta do noVNC (${raiz}) nao e so do administrador do servidor, e por seguranca a Tela nao usa arquivos que outra conta pode alterar. Reinstale o pacote: sudo apt-get install --reinstall novnc`)
+      : texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.');
+  }
   try {
     if (!tipo || !arq.startsWith(raiz + path.sep) || fs.realpathSync(arq) !== arq || !fs.statSync(arq).isFile()) throw new Error();
     const bytes = fs.readFileSync(arq);
@@ -50,7 +71,7 @@ function servirNovnc(req, res, resto, pres) {
       const nonce = crypto.randomBytes(24).toString('base64');
       corpo = Buffer.from(bytes.toString('utf8').replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"'));
       cab['Cache-Control'] = 'private, no-store';
-      cab['Content-Security-Policy'] = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
+      cab['Content-Security-Policy'] = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; connect-src 'self'`;
     }
     cab['Content-Length'] = corpo.length;
     res.writeHead(200, cab);
@@ -61,9 +82,12 @@ function servirNovnc(req, res, resto, pres) {
 
 // Somente o código instalado no host pode executar na origem que recebe o cookie do dono.
 function servirFachada(req, res, slug, pres) {
-  if (!['GET', 'HEAD'].includes(req.method) || pres.statusCode !== 200) return false;
+  if (!['GET', 'HEAD'].includes(req.method)) return false;
   const base = '/p/' + slug;
   const nome = new URL(req.url, 'http://local').pathname.slice(base.length);
+  // No noVNC, 200 e 404 do painel significam "autorizado" (o 404 e so o container sem aquele arquivo).
+  if (nome.startsWith('/tela/novnc/') && [200, 404].includes(pres.statusCode)) return servirNovnc(req, res, nome.slice('/tela/novnc/'.length), pres);
+  if (pres.statusCode !== 200) return false;
   if ((nome === '/' || nome === '/index.html' || nome === '/login.html') && /^text\/html\b/i.test(pres.headers['content-type'] || '')) {
     pres.destroy();
     let tela = telas.get(slug);
@@ -84,7 +108,6 @@ function servirFachada(req, res, slug, pres) {
     res.end(req.method === 'HEAD' ? undefined : pagina);
     return true;
   }
-  if (nome.startsWith('/tela/novnc/')) return servirNovnc(req, res, nome.slice('/tela/novnc/'.length), pres);
   if (!/^\/(?:css|js|assets)\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(nome)) return false;
   const arq = path.join(publicos, nome);
   const tipo = mimes.get(path.extname(nome));

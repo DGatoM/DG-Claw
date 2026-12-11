@@ -13,7 +13,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar
 
-Rode o instalador de novo (`sudo ./install.sh`) ou peça ao Admin para atualizar. O instalador coloca o noVNC no servidor, e sem ele a Tela não abre.
+Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir.
 
 ## [1.2.0] - 2026-12-10
 
