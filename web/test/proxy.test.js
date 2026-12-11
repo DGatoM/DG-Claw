@@ -355,6 +355,8 @@ test('noVNC: no vnc.html do Ubuntu 22.04 (noVNC 1.0.0) o destino fica fora do co
     const primeiro = primeiroScriptAtivo(v.texto);
     assert.ok(primeiro.includes("n.set('path','p/'+s+'/tela/websockify')") && primeiro.includes('"ana"'), 'o primeiro script ativo fixa o destino');
     assert.ok(/<head>\s*<script nonce="[^"]+">\(function\(\)\{/.test(v.texto), 'injetado logo depois do <head> real');
+    assert.ok(primeiro.includes("Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false})"), 'toda conexão (e reconexão) vai para o agente da rota');
+    assert.ok(primeiro.includes("'dgclaw-tela:'+s+':'"), 'configurações do noVNC separadas por agente');
   } finally { await s.fechar(); }
 });
 

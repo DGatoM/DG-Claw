@@ -126,11 +126,18 @@ function servirNovnc(req, res, slug) {
       let html = corpo.toString('utf8');
       if (!/<script(?=[\s>])/i.test(html)) return texto(503, 'O vnc.html instalado no servidor nao e o esperado (nao tem nenhum script). Reinstale o pacote: sudo apt-get install --reinstall novnc');
       const nonce = crypto.randomBytes(24).toString('base64');
-      // Fixa o destino do WebSocket antes do ui.js: hash, query e localStorage nao escolhem outro servidor.
+      // Fixa o destino do WebSocket antes do ui.js: hash, query e localStorage nao escolhem outro servidor nem outro agente.
       const destino = `(function(){var l=location,s=${JSON.stringify(slug).replace(/</g, '\\u003c')},o=new URLSearchParams(l.search),n=new URLSearchParams(),h=l.protocol==='https:';`
         + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
         + `n.set('host',l.hostname);n.set('port',l.port||(h?'443':'80'));n.set('encrypt',h?'1':'0');n.set('path','p/'+s+'/tela/websockify');`
-        + `history.replaceState(null,'',l.pathname+'?'+n.toString());})();`;
+        + `history.replaceState(null,'',l.pathname+'?'+n.toString());`
+        // Toda conexao (inclusive reconexao) vai para este agente, mesmo que query, hash ou localStorage digam outra coisa.
+        + `var u=(h?'wss://':'ws://')+l.host+'/p/'+s+'/tela/websockify',W=window.WebSocket,F=class extends W{constructor(_,p){super(u,p);}};`
+        + `Object.defineProperty(window,'WebSocket',{value:F,writable:false,configurable:false});`
+        // Configuracoes do noVNC separadas por agente: a mesma origem serve todos, e o localStorage e compartilhado entre abas.
+        + `var P=Storage.prototype,g=P.getItem,t=P.setItem,r=P.removeItem,x='dgclaw-tela:'+s+':';`
+        + `[['getItem',function(k){return g.call(this,x+k);}],['setItem',function(k,v){return t.call(this,x+k,v);}],['removeItem',function(k){return r.call(this,x+k);}]]`
+        + `.forEach(function(e){Object.defineProperty(P,e[0],{value:e[1],writable:false,configurable:false});});})();`;
       // Primeiro <head> fora de comentario HTML (no noVNC 1.0 do Ubuntu 22.04 o primeiro <script> esta comentado).
       let fimHead = -1;
       for (const m of html.matchAll(/<!--[\s\S]*?(?:-->|$)|<head(?:\s[^>]*)?>/gi)) {
