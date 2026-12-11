@@ -163,7 +163,8 @@ Opções que você usa só quando preciso:
       ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
         curl -fsSL --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
         [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
-        ! grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers | grep -vxFf "$d/site"
+        grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
+        { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
       ) && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
       ```
    2. **máquina protegida que perdeu a chave** (arquivo gravado ausente ou vazio, mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro ou o marcador `/etc/dgclaw/assinatura-ativada`): para, não é primeira adoção;

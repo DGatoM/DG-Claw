@@ -314,7 +314,8 @@ pedir. Detalhes: `/opt/dgclaw/app/docs/AVISO-DE-ATUALIZACAO.md`.
      ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
        curl -fsSL --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
        [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
-       ! grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers | grep -vxFf "$d/site"
+       grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
+       { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
      ) && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
      ```
   2. **Máquina protegida que perdeu a chave**: `/etc/dgclaw/assinatura/allowed_signers` não existe (ou está vazio), mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro (`ativada`, `instalado` ou outro) ou o marcador `/etc/dgclaw/assinatura-ativada`. Pare: não é primeira adoção. Diga ao dono a mensagem fixa abaixo.

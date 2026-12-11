@@ -108,13 +108,13 @@ _ass_ancora() {
         if [ ! -s "$ATU_CHAVE_EXTERNA" ]; then
             rm -f "$tmp"
             falha "o arquivo de chaves '$ATU_CHAVE_EXTERNA' (--chave-assinatura) nao existe ou esta vazio." \
-                  "peca a quem mantem o DG Claw o arquivo allowed_signers (baixe de https://cpdf.ai/dgclaw/allowed_signers) e passe o caminho certo. Nada foi mudado."
+                  "peca a quem mantem o DG Claw o arquivo allowed_signers (conferido pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave) e passe o caminho certo. Nada foi mudado."
         fi
         cp "$ATU_CHAVE_EXTERNA" "$tmp"
         if ! _ass_chaves_validas "$tmp"; then
             rm -f "$tmp"
             falha "o arquivo de chaves '$ATU_CHAVE_EXTERNA' nao tem nenhuma chave valida (ou tem uma linha cert-authority, que nao e aceita)." \
-                  "peca a quem mantem o DG Claw o allowed_signers certo (baixe de https://cpdf.ai/dgclaw/allowed_signers; veja docs/ASSINATURA.md). Nada foi mudado."
+                  "peca a quem mantem o DG Claw o allowed_signers certo (conferido pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave). Nada foi mudado."
         fi
         ATU_ASSINATURA_CHAVE="$tmp"
         ASS_ORIGEM="o arquivo que voce entregou ($ATU_CHAVE_EXTERNA)"
@@ -125,7 +125,7 @@ _ass_ancora() {
         if ! _ass_chaves_validas "$tmp"; then
             rm -f "$tmp"
             falha "a chave de assinatura gravada em $ASS_ANCORA esta ilegivel ou invalida." \
-                  "nao instalei nada. Entregue o arquivo de fora (baixe de https://cpdf.ai/dgclaw/allowed_signers): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers> (veja docs/ASSINATURA.md)."
+                  "nao instalei nada. Entregue o arquivo de fora (conferido pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers> (veja docs/ASSINATURA.md)."
         fi
         ATU_ASSINATURA_CHAVE="$tmp"
         ASS_ORIGEM="a chave gravada nesta maquina ($ASS_ANCORA)"
@@ -135,7 +135,7 @@ _ass_ancora() {
     ATU_ASSINATURA_CHAVE=""
     if _ass_ja_ativada; then
         falha "esta maquina ja confere a assinatura das versoes (marcador $ASS_ATIVADA), mas a chave gravada ($ASS_ANCORA) sumiu ou esta vazia. Voltar ao modo sem conferencia nao e permitido." \
-              "nao instalei nada. Se foi voce quem apagou, entregue o arquivo de fora (baixe de https://cpdf.ai/dgclaw/allowed_signers): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers>. Se nao foi, trate como incidente e avise quem mantem o DG Claw."
+              "nao instalei nada. Se foi voce quem apagou, entregue o arquivo de fora (conferido pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers>. Se nao foi, trate como incidente e avise quem mantem o DG Claw."
     fi
     return 0
 }
@@ -210,13 +210,13 @@ assinatura_inicializar_instalacao() (
     _ass_area_protegida
     command -v ssh-keygen >/dev/null || falha "falta ssh-keygen para conferir a chave pública." "instale o pacote openssh-client e repita."
     if [ -e "$ASS_ANCORA" ]; then
-        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança (baixe de https://cpdf.ai/dgclaw/allowed_signers)."
+        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança (conferida pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave)."
         [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA") || return 1
         [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO")
         return
     fi
     if _ass_ja_ativada; then
-        falha "a chave da instalação já protegida está ausente." "recupere a chave por um canal de confiança (baixe de https://cpdf.ai/dgclaw/allowed_signers) antes de continuar."
+        falha "a chave da instalação já protegida está ausente." "recupere a chave por um canal de confiança (conferida pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave) antes de continuar."
     fi
     if [ ! -f "$fonte" ] || [ -L "$fonte" ]; then
         falha "falta a chave pública da distribuição." "confira a origem e a integridade do pacote."
@@ -285,7 +285,7 @@ _ass_aviso_adocao() {
     local para="$1" tmp imp
     if [ "$ATU_EXIGIR_ASSINATURA" = 1 ]; then
         falha "esta instalacao ainda nao tem a chave de assinatura das versoes, e voce pediu --exigir-assinatura, entao nao baixei nada." \
-              "peca a quem mantem o DG Claw o arquivo allowed_signers (baixe de https://cpdf.ai/dgclaw/allowed_signers, que NAO e o repositorio) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Veja docs/ASSINATURA.md. Nada foi mudado."
+              "peca a quem mantem o DG Claw o arquivo allowed_signers (baixado de https://cpdf.ai/dgclaw/allowed_signers e conferido pelo bloco de docs/ASSINATURA.md, secao Onde conferir a chave) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Veja docs/ASSINATURA.md. Nada foi mudado."
     fi
     if [ -n "$para" ] && tmp="$(mktemp)" && _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         imp="$(_ass_impressoes "$tmp")"
