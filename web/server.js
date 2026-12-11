@@ -215,7 +215,7 @@ function criarServidor(opcoes) {
     const caminho = paraHost(m.path, agente);
     const permitido = mensagem.origin === 'dono' || envioDeArquivoPermitido(agente, log);
     const atual = permitido && path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === m.id
-      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, doAgente: mensagem.origin !== 'dono' });
+      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, arquivada: true });
     return { ...mensagem, media: atual?.disponivel ? atual : { ...m, disponivel: false, url: null, thumb: null } };
   }
 
@@ -1555,7 +1555,7 @@ function criarServidor(opcoes) {
         }
       }
       const visto = paraContainer(destino, agente);
-      const media = midia.registrar(agente.slug, destino, { visto, nome: path.basename(destino), uploadDoServidor: true });
+      const media = midia.registrar(agente.slug, destino, { visto, nome: path.basename(destino) });
       const marcador = `[anexo: ${visto}]`;
       const tamanho = anon.id ? fs.statSync(destino).size : arq.dados.length;
       const anexo = { id: media.id, kind: media.kind, nome: anon.id ? path.basename(destino) : arq.nome, bytes: tamanho, path: visto, url: media.url };

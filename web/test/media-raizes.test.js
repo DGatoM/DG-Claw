@@ -41,34 +41,31 @@ test('mídia: arquivo do dataDir fora das subpastas de mídia não é servido; s
   } finally { fs.rmSync(dados, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('o download do agente volta a conferir a política depois de registrar o arquivo', async () => {
+test('o link arquivado confere política e instância a cada leitura, sem substituir a mídia recebida', async () => {
   const dir = temp('politica-midia');
   try {
     const home = path.join(dir, 'casa');
     const pasta = path.join(dir, 'runner');
     fs.mkdirSync(home); fs.mkdirSync(pasta);
-    const agente = { slug: 'teste', home_host: home };
+    const agente = { slug: 'teste', home_host: home, instancia: 'primeira' };
     const midia = criarMidia({ dataDir: dir, log() {}, registro: { obter: () => agente } });
     const arquivo = path.join(home, 'roteiro.pdf');
     fs.writeFileSync(arquivo, 'documento de teste');
-    const m = midia.registrar(agente.slug, arquivo, { doAgente: true });
-    assert.ok(m.disponivel);
+    const arquivada = midia.registrar(agente.slug, arquivo, { arquivada: true });
+    const recebida = midia.registrar(agente.slug, arquivo);
+    assert.notEqual(recebida.id, arquivada.id);
+    assert.ok(midia.obter(arquivada.id));
     for (const regra of ['{"versao":1,"sem_enviar_arquivo":true}', '{"versao":1,"sem_enviar_arquivo":"true"}', 'ilegível']) {
       fs.writeFileSync(path.join(pasta, 'restricoes.json'), regra);
-      midia.registrar(agente.slug, arquivo, { doAgente: false });
-      assert.equal(midia.obter(m.id), null);
+      midia.registrar(agente.slug, arquivo);
+      assert.equal(midia.obter(arquivada.id), null);
+      assert.ok(midia.obter(recebida.id));
       const res = { writeHead(status) { this.status = status; }, end() {} };
-      await midia.servir({ method: 'GET' }, res, m.id, 'arquivo', false, agente.slug);
+      await midia.servir({ method: 'GET' }, res, arquivada.id, 'arquivo', false, agente.slug);
       assert.equal(res.status, 404);
     }
-    fs.writeFileSync(path.join(pasta, 'restricoes.json'), '{"versao":1,"sem_enviar_arquivo":true}');
-    const proprio = path.join(home, 'material-enviado.pdf');
-    fs.writeFileSync(proprio, 'material da pessoa');
-    const upload = midia.registrar(agente.slug, proprio, { uploadDoServidor: true });
-    const nova = criarMidia({ dataDir: dir, log() {}, registro: { obter: () => agente } });
-    nova.registrar(agente.slug, proprio, { doAgente: false });
-    assert.ok(nova.obter(upload.id));
-    fs.writeFileSync(proprio, 'material alterado pelo agente');
-    assert.equal(nova.obter(upload.id), null);
+    fs.unlinkSync(path.join(pasta, 'restricoes.json'));
+    agente.instancia = 'segunda';
+    assert.equal(midia.obter(arquivada.id), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

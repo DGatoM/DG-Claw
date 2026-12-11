@@ -22,7 +22,7 @@ const { extrai: extraiRespondeA } = require('./responde-a');
 const { descreveUso, descrevePerguntas } = require('./trilha');
 
 const DGCHAT_ABRE = /<dgchat\b[^>]*>/;
-const DGCHAT_ATTR = /\b(from|chat|msg|ts|resposta)="([^"]*)"/g;
+const DGCHAT_ATTR = /\b(from|chat|msg|ts|resposta|envio)="([^"]*)"/g;
 const DGCHAT_FECHA = '</dgchat>';
 const TOOL_TEXTO = '__dgchat__reply';
 const TOOL_ARQUIVO = '__dgchat__send_file';
@@ -221,7 +221,7 @@ function criarMontagem({ tz, midia, log }) {
       return;
     }
     caminhos.forEach((c, i) => {
-      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome, doAgente: origin !== 'dono' });
+      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome });
       const kind = media ? media.kind : 'document';
       const t = i === 0 && text ? text : (ROTULO_EMOJI[kind] || '📄 arquivo');
       estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null, envioId }));
@@ -246,7 +246,7 @@ function criarMontagem({ tz, midia, log }) {
     const citacao = dg.attrs.resposta ? extraiRespondeA(corpo) : null;
     const respondeA = citacao?.responde_a && citacao.responde_a.id === dg.attrs.resposta ? citacao.responde_a : null;
     const texto = respondeA ? citacao.texto : corpo;
-    empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA, envioId: dg.attrs.envio });
+    empurra(estado, agente, { ep, origin: 'dono', text: texto, caminhos, via: 'plataforma', quem: dg.attrs.from || 'pessoa', respondeA, envioId: /^[A-Za-z0-9_-]{8,64}$/.test(dg.attrs.envio || '') ? dg.attrs.envio : null });
   }
 
   /** A fala do dono pelo WhatsApp: as marcas "[imagem salvo em ...]" viram anexo, o resto é o texto. */

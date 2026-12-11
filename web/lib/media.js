@@ -6,7 +6,6 @@
 const crypto = require('node:crypto');
 const { envioDeArquivoPermitido } = require('./thread');
 const { instanciaDe } = require('./instancia');
-const { gravaArquivoSeguro } = require('./grava-seguro');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -166,20 +165,14 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     enviaPagina(req, res, status, paginaVisual(corpo, tema));
   }
 
-  const recibos = path.join(dataDir, 'recibos-uploads');
-  function assinaturaUpload(entrada) {
-    const st = fs.statSync(entrada.path, { bigint: true });
-    return JSON.stringify([entrada.instancia, entrada.slug, st.dev.toString(), st.ino.toString(), st.ctimeNs.toString()]);
-  }
-  function podeServir(entrada, slugPermitido) {
-    if (!entrada || (slugPermitido && entrada.slug !== slugPermitido)) return false;
-    if (!entrada.daConversa) return true;
-    const agente = registro.obter(entrada.slug);
-    if (!agente || !entrada.instancia || entrada.instancia !== instanciaDe(agente)) return false;
-    if (envioDeArquivoPermitido(agente, log)) return true;
-    // Só o upload recebido pelo Web deixa este recibo, fora da casa do agente.
-    try { return fs.readFileSync(path.join(recibos, idDe(entrada.path)), 'utf8') === assinaturaUpload(entrada); }
-    catch { return false; }
+  // O histórico de Resultados usa URLs próprias. Um upload ou evento posterior do chat
+  // pode registrar o mesmo caminho sem substituir a autorização desse link arquivado.
+  function entradaPermitida(id, slugPermitido) {
+    const e = reg.get(id);
+    if (!e || (slugPermitido && e.slug !== slugPermitido)) return null;
+    if (!e.instanciaArquivo) return e;
+    const agente = registro.obter(e.slug);
+    return agente && instanciaDe(agente) === e.instanciaArquivo && envioDeArquivoPermitido(agente, log) ? e : null;
   }
 
   function raizesDe(slug) {
@@ -228,7 +221,9 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       if (!caminho) return null;
       const o = opcoes || {};
       const abs = path.resolve(caminho);
-      const id = idDe(abs);
+      const instanciaArquivo = o.arquivada ? instanciaDe(registro.obter(slug)) : null;
+      if (o.arquivada && !instanciaArquivo) return null;
+      const id = o.arquivada ? idDe(JSON.stringify(['resultados', slug, instanciaArquivo, abs])) : idDe(abs);
       const k = o.kind && o.kind !== 'document' ? o.kind : kindDe(abs);
       const nome = o.nome || path.basename(abs);
       const real = caminhoPermitido(slug, abs);
@@ -243,17 +238,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       // Dentro das pastas permitidas (conferido só pelo texto do caminho): registra mesmo que o
       // arquivo ainda não exista; o realpath é conferido de novo a cada entrega.
       const lexico = raizesDe(slug).some((r) => dentro(path.resolve(r), abs));
-      if (lexico) {
-        const anterior = reg.get(id);
-        const daConversa = o.uploadDoServidor || o.doAgente !== undefined || anterior?.daConversa;
-        const entrada = { path: abs, kind: k, mime: mimeDe(abs), nome, slug, daConversa, instancia: daConversa ? instanciaDe(registro.obter(slug)) : null };
-        if (o.uploadDoServidor && disponivel) {
-          fs.mkdirSync(recibos, { recursive: true, mode: 0o700 });
-          gravaArquivoSeguro(path.join(recibos, id), assinaturaUpload(entrada), { raiz: recibos, modo: 0o600 });
-        }
-        reg.set(id, entrada);
-        if (disponivel && !podeServir(entrada)) disponivel = false;
-      }
+      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug, instanciaArquivo });
       return {
         id, kind: k, nome, bytes, disponivel,
         url: lexico ? `/api/v1/media/${id}${versao}` : null,
@@ -262,14 +247,14 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       };
     },
 
-    obter(id) { const entrada = reg.get(id); return podeServir(entrada) ? entrada : null; },
+    obter(id) { return entradaPermitida(id); },
 
     /** GET|HEAD /api/v1/media/<id>/visual?tema=claro|escuro (ver docs/VISUAIS.md). */
     servirVisual(req, res, id, temaPedido, slugPermitido) {
       const tema = temaPedido === 'escuro' ? 'escuro' : 'claro';
-      const e = reg.get(id);
+      const e = entradaPermitida(id, slugPermitido);
       // slugPermitido (colaborador): mídia de outro agente responde igual a mídia que não existe, para não revelar o id
-      if (!podeServir(e, slugPermitido)) {
+      if (!e) {
         erroVisual(req, res, 404, 'Não conheço esta mídia. Ela pode ter sido registrada antes de o servidor reiniciar: recarregue a conversa para ela voltar.', tema);
         return;
       }
@@ -310,8 +295,8 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
 
     /** Serve o arquivo. `modo` é 'arquivo' ou 'thumb'. */
     async servir(req, res, id, modo, baixar, slugPermitido) {
-      const e = reg.get(id);
-      if (!podeServir(e, slugPermitido)) {
+      const e = entradaPermitida(id, slugPermitido);
+      if (!e) {
         erroJson(res, 404, 'Não conheço esta mídia. Ela pode ter sido registrada antes de o servidor reiniciar: recarregue a conversa para ela voltar.');
         return;
       }

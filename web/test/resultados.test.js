@@ -455,5 +455,9 @@ test('a recuperação local exige o rollout da instância e preserva o reconheci
     assert.equal(atual.mensagem('legado').id, m.id);
     assert.deepEqual(atual.listar(), []);
     assert.equal(recuperar({ arquivo, agente, dataDir: dir, tz: TZ }), 0);
+    const atalho = path.join(dir, 'atalho');
+    fs.symlinkSync(pasta, atalho);
+    assert.throws(() => recuperar({ arquivo: path.join(atalho, path.basename(arquivo)), agente, dataDir: dir, tz: TZ }));
+
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

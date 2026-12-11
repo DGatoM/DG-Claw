@@ -11,10 +11,32 @@ const { criarLeitorRollout, acharRollout, confinar } = require('../lib/rollout')
 const { instanciaDe } = require('../lib/instancia');
 const { idDe, kindDe } = require('../lib/media');
 
+function abrirHistorico(agente, arquivo) {
+  const alvo = path.resolve(arquivo);
+  const raizes = [agente.home_host];
+  if (agente.tipo === 'admin') raizes.push(agente.transcripts_dir, agente.codex_home_host);
+  const dentro = raizes.filter(Boolean).some(raiz => {
+    const rel = path.relative(raiz, alvo);
+    return rel && !rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel);
+  });
+  if (!dentro) throw new Error('O histórico precisa estar em uma raiz registrada desta instância.');
+  const dir = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
+  let pai = fs.openSync('/', dir);
+  try {
+    const partes = alvo.split(path.sep).filter(Boolean);
+    for (const parte of partes.slice(0, -1)) {
+      const proximo = fs.openSync('/proc/self/fd/' + pai + '/' + parte, dir);
+      fs.closeSync(pai);
+      pai = proximo;
+    }
+    return fs.openSync('/proc/self/fd/' + pai + '/' + partes.at(-1), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } finally { fs.closeSync(pai); }
+}
+
 function recuperar({ arquivo, agente, dataDir, tz }) {
   const instancia = instanciaDe(agente);
   if (!instancia) throw new Error('A instância do agente precisa estar identificada no registro.');
-  const fd = fs.openSync(arquivo, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  const fd = abrirHistorico(agente, arquivo);
   try {
     const fixo = '/proc/self/fd/' + fd;
     const real = fs.realpathSync(fixo);
