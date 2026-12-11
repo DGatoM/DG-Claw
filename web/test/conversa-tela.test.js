@@ -55,7 +55,7 @@ test('só links de telas do app, da mesma origem, navegam a janela de cima', () 
 
 test('a página carrega o script e o CSS novos, e o conversa.js manda tela:true só no modo ativo', () => {
   const html = pub('conversa.html');
-  assert.ok(html.indexOf('/conversa-tela.js') < html.indexOf('/conversa.js"'), 'o módulo carrega antes do conversa.js');
+  assert.ok(html.indexOf('/conversa-tela.js') < html.indexOf('/conversa.js?v='), 'o módulo carrega antes do conversa.js');
   assert.match(html, /href="\/conversa-tela\.css"/);
   assert.match(pub('conversa.js'), /if \(NA_TELA\) corpo\.tela = true/);
   const css = pub('conversa-tela.css');
@@ -98,22 +98,36 @@ test('o CSS embutido esconde o cabeçalho, mas deixa o botão do olho (modo sigi
   assert.match(escondidos, /#cabecalho > :not\(\.ferr\)/, 'o resto do cabeçalho some, menos o grupo que guarda #tools');
 });
 
-test('conversa.js: tela:true vem da URL, e sem o módulo o envio é bloqueado com aviso', () => {
+test('conversa.js: tela:true vem da URL, e sem o módulo o envio é bloqueado com aviso que não se silencia', () => {
   const js = pub('conversa.js');
   assert.match(js, /NA_TELA = window\.self !== window\.top && \(q => q\.get\('embutida'\) === '1' && q\.get\('contexto'\) === 'tela'\)\(new URLSearchParams\(location\.search\)\)/);
   assert.ok(!/DGConversaTela\.ativo\) corpo\.tela/.test(js), 'tela:true não depende mais do módulo');
-  assert.match(js, /if \(!NA_TELA \|\| window\.DGConversaTela\) return false;\s*mostraAviso\('A conversa da Tela não carregou por completo\. Recarregue a página\.'\);\s*return true;/);
-  assert.match(js, /function enviarDoCampo\(\) \{\s*if \(bloqueioDaTela\(\)\) return;/);
+  assert.match(js, /if \(!window\.DGConversaTela\) \{\s*mostraSempre\(fAviso, 'A conversa da Tela não carregou por completo\. Recarregue a página\.'\);\s*return true;/);
+  assert.match(js, /mostraSempre\(fAviso, 'O envio demorou\. Confira a página na Tela e envie de novo\.'\);\s*return true;/);
+  assert.ok(!/mostraAviso\('(O envio demorou|A conversa da Tela não carregou)/.test(js), 'os dois avisos não passam pelo histórico de dispensados');
 });
 
-test('conversa.js: na Tela, despacho depois de 60 s do Enter não sai e mantém o texto no campo', () => {
+test('conversa.js: o bloqueio e o prazo de 60 s valem no caminho comum (enviarTexto), com o gesto do dono como referência', () => {
   const js = pub('conversa.js');
   assert.match(js, /LIMITE_ENVIO_TELA_MS = 60000/);
-  assert.match(js, /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/);
+  assert.match(js, /Date\.now\(\) - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS/);
+  // gestos: Enter e seta passam por enviarDoCampo; o enviar da gravação e o parar passam por paraEEnvia
+  const campo = /function enviarDoCampo\(\) \{([\s\S]*?)\n\}/.exec(js);
+  assert.ok(campo && /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/.test(campo[1]), 'enviarDoCampo registra o gesto');
+  assert.ok(!/bloqueioDaTela/.test(campo[1]), 'a checagem não fica mais só no campo');
+  const voz = /async function paraEEnvia\(direto\) \{([\s\S]*?)\n\}/.exec(js);
+  assert.ok(voz && /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/.test(voz[1]), 'paraEEnvia registra o gesto');
+  // caminho comum: antes de criar o pendente (e do POST /send), e o texto volta para o campo
+  const env = /async function enviarTexto\(texto, anexosMsg, opts\) \{([\s\S]*?)\n\}/.exec(js);
+  assert.ok(env, 'achou enviarTexto');
+  assert.ok(env[1].indexOf('bloqueioDaTela()') > 0 && env[1].indexOf('bloqueioDaTela()') < env[1].indexOf('novoPendente(texto)'));
+  assert.match(env[1], /entrada\.value = entrada\.value\.trim\(\) \? entrada\.value\.trim\(\) \+ ' ' \+ texto : texto;/);
+  // anexos: o bloqueio vem antes de limpar o campo e os cartões
   const m = /function despachaAnexos\(\) \{([\s\S]*?)\n  const lista =/.exec(js);
-  assert.ok(m, 'achou despachaAnexos');
-  const trecho = m[1];
-  assert.match(trecho, /Date\.now\(\) - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS/);
-  assert.match(trecho, /mostraAviso\('O envio demorou\. Confira a página na Tela e envie de novo\.'\);\s*return;/);
-  assert.ok(!/entrada\.value = ''/.test(trecho), 'o campo não é limpo antes do bloqueio');
+  assert.ok(m && /if \(bloqueioDaTela\(\)\)/.test(m[1]), 'despachaAnexos checa antes de despachar');
+  assert.ok(!/entrada\.value = ''/.test(m[1]), 'o campo não é limpo antes do bloqueio');
+});
+
+test('conversa.html: o script do emissor leva sufixo de versão, para o service worker não servir a cópia antiga', () => {
+  assert.match(pub('conversa.html'), /<script src="\/conversa\.js\?v=tela1"><\/script>/);
 });

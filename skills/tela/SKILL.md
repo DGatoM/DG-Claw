@@ -62,65 +62,37 @@ with sync_playwright() as p:
 ### Pedido vindo da Tela (tela="1")
 
 Quando o envelope da mensagem traz `tela="1"`, o dono está vendo a Tela com a conversa ao lado, e
-"preenche aí", "clica nesse botão" ou "o que tem nessa página?" falam da página que está à frente. Eu
-trabalho nessa aba, sem abrir outra e sem criar contexto novo.
+"o que tem nessa página?" ou "preenche aí" falam da página que está à frente. Com essa marca eu só leio
+e navego, na aba que ele está vendo, sem abrir outra e sem criar contexto novo.
 
 O `tela="1"` só vale com o envelope do dono (sem `colaborador_id`). Se vier com `colaborador_id`, eu
 ignoro a marca e não mexo na Tela.
 
-A regra, em ordem:
+A regra:
 
-- Ler a página, rolar e navegar para ver eu faço direto.
-- Antes de qualquer ação que grava, envia, salva, compra ou apaga (digitar num formulário, clicar em
-  Salvar, Enviar ou Excluir), eu escrevo em uma frase o que vou fazer e em qual página, descrita pelo
-  assunto que o dono vê, e espero ele confirmar. Exemplo: "vou preencher Nome e Telefone na ficha de
-  cadastro que está aberta, posso?". Sem URL, sem título copiado e sem dado sensível.
-- Com a confirmação, eu ajo logo, na mesma aba. Se a página mudou desde a minha frase (outra URL, outro
-  registro na tela), não ajo e pergunto de novo. Confiro a URL e o registro mostrado (o título principal
-  ou um código visível). Se não der para saber qual registro é, a escrita fica com o dono: digo o que
-  preencher e ele faz. Com mais de um formulário ou ficha na página, a escrita também fica com o dono.
-- Se o pedido com `tela="1"` esperou na fila (o `ts` do envelope tem mais de 1 minuto em relação à hora
-  de agora), antes até de ler a página eu confirmo com o dono, em uma frase e pelo assunto (sem URL),
-  qual página ele quer, porque ele pode ter mudado de página enquanto esperava.
-- Uso timeout curto nas ações (`timeout=2000` em `fill` e `click`) e não espero um campo aparecer em
-  outra página: se não achar, paro e conto.
+- Ler a página, rolar, navegar e responder sobre o que está na tela eu faço direto.
+- Eu NUNCA digito em formulário nem clico em salvar, enviar, comprar, confirmar ou apagar a partir
+  desse pedido. Quando o dono pede "preenche aí", eu digo o que escrever em cada campo (ou entrego o
+  texto pronto para colar) e ele preenche.
+- Se o pedido esperou na fila (o `ts` do envelope tem mais de 1 minuto em relação à hora de agora),
+  antes até de ler a página eu confirmo com o dono, em uma frase e pelo assunto (sem URL), qual página
+  ele quer, porque ele pode ter mudado de página enquanto esperava.
 - Com nenhuma aba visível, ou com mais de uma, eu não escolho: peço ao dono para trazer a página certa
   para a frente. Eu NUNCA listo URLs, títulos ou abas no chat: o endereço pode carregar token ou dado dele.
+- Login, senha, 2FA e captcha seguem com o dono, pelo teclado dele (seção 1). Não fecho a aba que ele
+  está vendo.
 
 ```python
 from playwright.sync_api import sync_playwright
 
-def abas_visiveis(browser):
-    return [pg for ctx in browser.contexts for pg in ctx.pages
-            if pg.evaluate('document.visibilityState') == 'visible']
-
 with sync_playwright() as p:
     browser = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
-    visiveis = abas_visiveis(browser)
+    visiveis = [pg for ctx in browser.contexts for pg in ctx.pages
+                if pg.evaluate('document.visibilityState') == 'visible']
     if len(visiveis) != 1:
         raise SystemExit('não há uma única aba à frente: peça ao dono para trazer a página certa')
-    pagina = visiveis[0]
-    url_da_frase = pagina.url   # só para mim: não vai para o chat
-    # só escrevo quando a página tem UM único formulário e UM único título principal (h1), guardado no turno da frase
-    if pagina.locator('form').count() != 1 or pagina.locator('h1').count() != 1:
-        raise SystemExit('há mais de um formulário ou título na página: diga ao dono o que preencher e deixe com ele')
-    id_da_frase = pagina.locator('h1').inner_text(timeout=2000).strip()
-    if not id_da_frase:
-        raise SystemExit('não sei qual registro é este: diga ao dono o que preencher e deixe com ele')
-    # ... escrevo a frase, o dono confirma, e na vez seguinte:
-    if (pagina.url != url_da_frase or pagina.locator('form').count() != 1 or pagina.locator('h1').count() != 1
-            or pagina.locator('h1').inner_text(timeout=2000).strip() != id_da_frase):
-        raise SystemExit('a página ou o registro mudou desde a minha frase: pergunte de novo')
-    form = pagina.locator('form')
-    form.get_by_label('Nome').fill('Maria da Silva', timeout=2000)
-    # sem pagina.close() e sem browser.close(): a aba e o Chrome são do dono
+    print(visiveis[0].inner_text('body'))   # só leitura; sem fill, sem click, sem fechar a aba
 ```
-
-Na prática a frase e a confirmação são turnos diferentes: na vez seguinte eu abro a conexão de novo,
-acho a única aba visível e confiro que ela é a mesma página da frase antes de agir.
-
-Ao terminar eu só deixo a conexão terminar com o bloco `with`, sem fechar nada, e respondo curto dizendo o
-que fiz. Login, senha, 2FA e captcha seguem com o dono, pelo teclado dele (seção 1).
 
 ## 3. O que eu não faço
 

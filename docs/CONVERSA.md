@@ -52,8 +52,10 @@ faixa "Conversa na Tela" e manda `tela: true` no corpo do `/send`. O envelope ch
 `tela="1"` depois do `voz` e antes do `colaborador_id`:
 `<dgchat from chat msg ts voz="1" tela="1">texto</dgchat>`. O significado é que o dono está olhando a
 Tela do agente, e "aí" e "essa página" são a página visível nela. Só o booleano `true` liga (qualquer
-outro valor sai sem o atributo, sem erro) e comando de barra nunca leva a tag. Quem lê o envelope pega
-`from`, `chat`, `msg` e `ts` por nome, então o atributo extra passa sem efeito.
+outro valor sai sem o atributo, sem erro). Com `tela: true`, um comando de barra que iria cru ao motor recebe
+400 `TELA_COMANDO_CRU`, e a skill convertida em envelope (Codex) conserva `tela="1"`. Quem lê o envelope pega
+`from`, `chat`, `msg` e `ts` por nome, então o atributo extra passa sem efeito. Com a marca, o agente só lê,
+rola e navega na página visível e responde sobre ela; preencher campos e salvar ficam com o dono.
 
 O quadro avisa o painel se o agente está trabalhando com
 `window.parent.postMessage({ tipo: 'dgclaw:tela-conversa', ocupado: true|false }, location.origin)`,

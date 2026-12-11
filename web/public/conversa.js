@@ -253,7 +253,7 @@ const API_ANON = '/api/v1/anonimizar/' + encodeURIComponent(AGENTE.id);
     })
     .catch(e => console.warn('anonimizar: não consegui ler a configuração (' + e.message + ').'));
 })();
-if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { enviarTexto(texto, null, { aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
+if (window.DGOnboarding) window.DGOnboarding.iniciar({ agente: AGENTE, enviar: texto => new Promise((resolve, reject) => { if (NA_TELA) enviouNaTelaEm = Date.now(); enviarTexto(texto, null, { aoEntregar: (ok, motivo) => ok ? resolve() : reject(new Error(motivo || 'O Admin não recebeu a mensagem.')) }); }), refazer: () => render({ semRolar: true }) });
 if (window.DGBarra && !COLAB) window.DGBarra.liga(entrada, { url: API + '/comandos' });   // lista de comandos ao digitar /
 let novasAbaixo = 0, setaVisivel = false;   // a seta pro fim e o contador dela
 /* mp3 de 0,08s em silêncio: é o que destrava o áudio no iOS dentro do gesto. */
@@ -1338,10 +1338,19 @@ const mostraSempre = (el, t) => faixa(el, t);
 const NA_TELA = window.self !== window.top && (q => q.get('embutida') === '1' && q.get('contexto') === 'tela')(new URLSearchParams(location.search));
 const LIMITE_ENVIO_TELA_MS = 60000;
 let enviouNaTelaEm = 0;
+/* Vale para todo envio da conversa ao lado da Tela (campo, anexos, voz). O instante de referência é o do gesto
+   do dono (Enter, seta, enviar a gravação): o dono pode ter mudado de página enquanto o envio esperava. */
 function bloqueioDaTela() {
-  if (!NA_TELA || window.DGConversaTela) return false;
-  mostraAviso('A conversa da Tela não carregou por completo. Recarregue a página.');
-  return true;
+  if (!NA_TELA) return false;
+  if (!window.DGConversaTela) {
+    mostraSempre(fAviso, 'A conversa da Tela não carregou por completo. Recarregue a página.');
+    return true;
+  }
+  if (Date.now() - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS) {
+    mostraSempre(fAviso, 'O envio demorou. Confira a página na Tela e envie de novo.');
+    return true;
+  }
+  return false;
 }
 const mostraAviso = t => {
   if (t && PURO.avisoDescansando(avisosFechados(), t, Date.now())) return;
@@ -2313,6 +2322,7 @@ function enviaPergunta(lim, b) {
     if (ok) enviaAoVisual(alvo, { tipo: 'pergunta-ok', id });
     else recusaPergunta(alvo, id, 'envio', 'Não consegui mandar: ' + motivo);
   };
+  if (NA_TELA) enviouNaTelaEm = Date.now(); // a pergunta do visual nasce de um clique do dono agora
   enviarTexto('[do visual ' + tituloDoEnvio(est) + '] ' + texto, null, { aoEntregar })
     .catch(e => console.warn('visual ' + est.md.id + ': o envio da pergunta falhou:', e));
   if (est.cheia) fechaTelaVisual();
@@ -3262,10 +3272,9 @@ function enviarComAnexos() {
    locais das prévias passam pro balão (ele é que as libera depois). */
 function despachaAnexos() {
   enviarQuandoSubir = false;
-  if (NA_TELA && Date.now() - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS) {
-    // o dono pode ter mudado de página enquanto o anexo subia: o texto e os anexos ficam, e ele envia de novo
+  if (bloqueioDaTela()) {
+    // o texto e os anexos ficam no campo, e o dono envia de novo
     estadoOcioso();
-    mostraAviso('O envio demorou. Confira a página na Tela e envie de novo.');
     return;
   }
   const lista = anexos.map(a => ({ id: a.id, kind: a.kind, nome: a.nome, path: a.path,
@@ -3981,6 +3990,7 @@ function paraGravacao() {
 async function paraEEnvia(direto) {
   micAbrindo = false;
   if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
+  if (NA_TELA) enviouNaTelaEm = Date.now();
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4179,6 +4189,16 @@ async function enviarTexto(texto, anexosMsg, opts) {
   texto = (texto || '').trim();
   const comAnexos = !!(anexosMsg && anexosMsg.length);
   if (!texto && !comAnexos) return;
+  if (bloqueioDaTela()) {
+    // o texto (inclusive a transcrição da voz) volta para o campo, para o dono revisar
+    if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'O envio foi bloqueado na conversa da Tela.');
+    else if (texto) {
+      entrada.value = entrada.value.trim() ? entrada.value.trim() + ' ' + texto : texto;
+      ajustaCampo();
+    }
+    estadoOcioso();
+    return;
+  }
   mostraErro('');
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
@@ -4926,7 +4946,6 @@ wrap.addEventListener('click', async ev => {
 
 /* ── Modo texto e toggles ─────────────────────────────────────────────────── */
 function enviarDoCampo() {
-  if (bloqueioDaTela()) return;
   if (NA_TELA) enviouNaTelaEm = Date.now();
   if (anexos.length) {
     // a legenda é o texto do campo: despachaAnexos lê e limpa o campo sozinho
