@@ -158,10 +158,10 @@ Opções que você usa só quando preciso:
    avisa o nome do stash. Nunca faz `reset --hard` nem `clean`.
 2b. **Confere a assinatura** (junto com o relatório "O que muda", antes do backup, quando a instalação tem a chave): só instala a tag `vX.Y.Z` assinada pela
    chave do projeto. Em **toda** atualização o Admin antes confere a chave no site oficial (https://cpdf.ai/dgclaw/allowed_signers):
-   1. **máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`): roda o comando abaixo, que confere que cada linha da chave gravada está no arquivo do site. Com "OK", segue o fluxo de sempre sem `--chave-assinatura`: o CLI confere a tag com a chave gravada, que continua sendo a que vale, e uma troca de chave legítima continua passando;
+   1. **máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`): roda o comando abaixo, que confere que cada linha da chave gravada está no arquivo do site. Com "OK", segue o fluxo de sempre sem `--chave-assinatura` e com `--exigir-assinatura` em cada chamada (se o CLI não reconhecer a opção, para com a mensagem fixa): o CLI confere a tag com a chave gravada, que continua sendo a que vale, e uma troca de chave legítima continua passando;
       ```bash
       ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-        curl -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+        curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
         [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
         [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
         grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&

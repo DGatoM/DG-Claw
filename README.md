@@ -38,12 +38,12 @@ O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado
 ```bash
 SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
 ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-  curl -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
-  curl -fsS --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
+  curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+  curl -q -fsS --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
   cmp -s "$d/site" "$d/github" &&
   echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
   awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
-  install -m 600 "$d/site" "$SIGNATARIOS.novo" && mv -f "$SIGNATARIOS.novo" "$SIGNATARIOS"
+  install -m 600 -T "$d/site" "$SIGNATARIOS.novo" && mv -fT "$SIGNATARIOS.novo" "$SIGNATARIOS"
 ) && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; echo "PARE: a chave não confere, não instale"; false; }
 ```
 

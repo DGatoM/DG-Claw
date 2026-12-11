@@ -309,10 +309,10 @@ pedir. Detalhes: `/opt/dgclaw/app/docs/AVISO-DE-ATUALIZACAO.md`.
 
 - `dgclaw atualizar` só instala versão (tag `vX.Y.Z`) assinada pela chave do projeto (a chave que vale fica em `/etc/dgclaw/assinatura`, fora do clone; nunca apague nem edite esse arquivo). Se ele recusar por falta de assinatura, **não contorne** (nem com `--sem-baixar`, nem baixando na mão): conte ao dono o que a mensagem disse e espere a versão assinada.
 - **Em toda atualização, antes de rodar `dgclaw atualizar`, confira a chave no site oficial** (https://cpdf.ai/dgclaw/allowed_signers):
-  1. **Máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`, o caso normal): rode o comando abaixo, sem alterar. Ele baixa o arquivo do site e confere que cada linha da chave gravada na máquina está nele. Com "OK", siga o fluxo de sempre do `dgclaw atualizar` **sem** `--chave-assinatura`: o CLI confere a tag com a chave gravada, que continua sendo a que vale. O site nunca substitui a chave gravada, e uma troca de chave legítima (que acrescenta uma chave nova ao site) continua passando.
+  1. **Máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`, o caso normal): rode o comando abaixo, sem alterar. Ele baixa o arquivo do site e confere que cada linha da chave gravada na máquina está nele. Com "OK", siga o fluxo de sempre do `dgclaw atualizar` **sem** `--chave-assinatura` e **com** `--exigir-assinatura` em cada chamada (simulação, parecer e aplicação; se o CLI não reconhecer a opção, pare com a mensagem fixa): o CLI confere a tag com a chave gravada, que continua sendo a que vale. O site nunca substitui a chave gravada, e uma troca de chave legítima (que acrescenta uma chave nova ao site) continua passando.
      ```bash
      ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
-       curl -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+       curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
        [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
        [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
        grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
