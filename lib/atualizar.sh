@@ -594,7 +594,7 @@ atualizar_main() {
             --chave-assinatura) [ $# -ge 2 ] || falha "a opcao --chave-assinatura precisa do caminho do arquivo allowed_signers." "exemplo: sudo dgclaw atualizar --chave-assinatura /root/allowed_signers (veja docs/ASSINATURA.md)"; export ATU_CHAVE_EXTERNA="$2"; shift ;;
             --chave-assinatura=*) export ATU_CHAVE_EXTERNA="${a#*=}" ;;
             --voltar) [ $# -ge 2 ] || falha "a opcao --voltar precisa da pasta do backup." "exemplo: sudo dgclaw atualizar --voltar /var/backups/dgclaw/20261018-093000"; voltar="$2"; ATU_MODO=voltar; shift ;;
-            --voltar=*) voltar="${a#*=}"; ATU_MODO=voltar ;;
+            --voltar=*) voltar="${a#*=}"; [ -n "$voltar" ] || falha "a opcao --voltar precisa da pasta do backup." "exemplo: sudo dgclaw atualizar --voltar /var/backups/dgclaw/20261018-093000"; ATU_MODO=voltar ;;
             *) falha "a opcao '$a' nao existe em 'atualizar'." "veja as opcoes com: dgclaw --ajuda" ;;
         esac
         shift

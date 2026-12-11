@@ -44,6 +44,7 @@ ATU_ASSINATURA_CHAVE=""    # arquivo temporario com o allowed_signers que serve 
 ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
+ASS_ADOCAO_HEAD=""         # o commit conferido antes do instalador na adocao
 ASS_ADOCAO_CANONICO=""     # as chaves (versao canonica) que o aviso de adocao mostrou: so elas podem virar ancora
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
@@ -299,7 +300,7 @@ assinatura_gravar_estado() {
     local fonte="" commit tmp can=""
     commit="$(_git rev-parse HEAD 2>/dev/null)" || return 0
     tmp="$(mktemp)" || falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
-                 "confira o espaco em disco e a permissao de /tmp e rode de novo: sudo dgclaw atualizar"
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"
     case "$ATU_ASSINATURA" in
         ativa)
             commit="${ASS_DESTINO:-$commit}"
@@ -308,7 +309,13 @@ assinatura_gravar_estado() {
             elif [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"; fi ;;
         adocao)
             can="$(mktemp)" || { rm -f "$tmp"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
-                 "confira o espaco em disco e a permissao de /tmp e rode de novo: sudo dgclaw atualizar"; }
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"; }
+            # So o commit conferido antes do instalador pode virar "instalado"; se o clone andou, nao grava.
+            if [ -n "$ASS_ADOCAO_HEAD" ] && [ "$commit" != "$ASS_ADOCAO_HEAD" ]; then
+                rm -f "$tmp" "$can"
+                falha "o clone mudou de commit durante a instalacao (${ASS_ADOCAO_HEAD:0:10} conferido, ${commit:0:10} agora), entao nao registrei esta versao como instalada." \
+                      "trate como incidente: peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>."
+            fi
             if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_canonico "$tmp" "$can" \
                 && [ -n "$ASS_ADOCAO_CANONICO" ] && [ "$(cat "$can")" = "$ASS_ADOCAO_CANONICO" ]; then
                 fonte="$can"
@@ -320,7 +327,7 @@ assinatura_gravar_estado() {
     if [ -n "$fonte" ]; then
         _ass_persistir "$fonte" "$commit" \
             || { rm -f "$tmp" "$can"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR; sem ela a proxima atualizacao nao seria conferida." \
-                 "confira a permissao e o espaco de $DG_ETC e rode de novo: sudo dgclaw atualizar"; }
+                 "confira a permissao e o espaco de $DG_ETC e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"; }
     fi
     rm -f "$tmp" "$can"
     return 0
@@ -441,10 +448,12 @@ assinatura_conferir_adocao() {
     fi
     # Grava a chave mostrada ANTES do instalador: o install.sh encontra a ancora e a preserva, e uma interrupcao
     # depois daqui deixa valendo a chave que o dono viu.
+    ASS_ADOCAO_HEAD="$(_git rev-parse HEAD)"
     if [ -n "$ASS_ADOCAO_CANONICO" ]; then
         _ass_area_protegida
         tmp="$(mktemp)" || falha "nao consegui guardar a chave antes de instalar (arquivo temporario); o instalador nao rodou." "confira o espaco em disco e a permissao de /tmp e rode de novo. Seus dados estao no backup."
-        if ! { printf '%s\n' "$ASS_ADOCAO_CANONICO" >"$tmp" && _ass_persistir "$tmp" ""; }; then
+        if ! { printf '%s\n' "$ASS_ADOCAO_CANONICO" >"$tmp" && _ass_persistir "$tmp" "" \
+            && { [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : >"$ASS_MARCO_EXTERNO"); }; }; then
             rm -f "$tmp"
             falha "nao consegui guardar a chave antes de instalar; o instalador nao rodou." "confira a permissao e o espaco de $DG_ETC e rode de novo. Seus dados estao no backup."
         fi
@@ -457,9 +466,9 @@ assinatura_conferir_adocao() {
 # instalado quando ele ja foi autenticado) e ATU_ASSINATURA_TAG. Falha, explicando, se houver versao nova sem
 # assinatura valida ou se o que esta no clone nunca foi autenticado.
 assinatura_resolver() {
-    local candidato="${1:-}" atual tags t commit recusadas="" achou=0 tag_atual=""
+    local candidato="${1:-}" atual tags t commit recusadas="" achou=0
     ASS_DESTINO=""; ATU_ASSINATURA_TAG=""; ATU_ASSINATURA=""
-    ASS_ORIGEM=""; ASS_ADOCAO_CANONICO=""
+    ASS_ORIGEM=""; ASS_ADOCAO_CANONICO=""; ASS_ADOCAO_HEAD=""
     _ass_ancora
     if [ -z "$ATU_ASSINATURA_CHAVE" ]; then
         ATU_ASSINATURA=adocao
@@ -492,8 +501,7 @@ assinatura_resolver() {
             if [ "$commit" != "$atual" ] && ! _ass_git merge-base --is-ancestor "$commit" "$atual" 2>/dev/null; then recusadas="$recusadas $t(assinatura invalida, de outra chave ou de outro formato)"; fi
             continue
         fi
-        if [ "$commit" = "$atual" ]; then tag_atual="$t"; break; fi
-        if _ass_git merge-base --is-ancestor "$commit" "$atual" 2>/dev/null; then break; fi
+        if [ "$commit" = "$atual" ] || _ass_git merge-base --is-ancestor "$commit" "$atual" 2>/dev/null; then break; fi
         if ! _ass_commit_chaves "$commit"; then
             falha "a versao assinada $t nao traz um arquivo de chaves valido ($ASS_ARQ_REL ausente, vazio ou ilegivel); instalar deixaria o DG Claw sem conferir assinatura nas proximas vezes." \
                   "nao instalei. Avise quem mantem o DG Claw: uma versao assinada nao pode remover a chave. Nada foi mudado."
@@ -516,8 +524,6 @@ assinatura_resolver() {
                   "se voce mesmo mudou o clone, volte para a versao oficial (cd $ATU_REPO && git fetch --tags && git checkout <tag vX.Y.Z assinada>); se nao foi voce, trate como incidente. Espere uma versao assinada (docs/ASSINATURA.md). Seus dados nao foram tocados."
         fi
         ASS_DESTINO="$atual"
-        # Se o clone ja esta numa tag assinada, ela segue valendo para gravar a chave dela (repetir conclui uma rotacao interrompida).
-        ATU_ASSINATURA_TAG="$tag_atual"
         ok "nenhuma versao assinada mais nova que a instalada"
     fi
 }

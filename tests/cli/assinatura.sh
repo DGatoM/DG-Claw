@@ -48,7 +48,7 @@ monta() {
     git clone -q "$TMP/o.git" "$CLONE"
     ATU_REPO="$CLONE"; ATU_EXIGIR_ASSINATURA=0; ATU_CHAVE_EXTERNA=""; ATU_ASSINATURA=""; PERS_ATIVO=0
     # O estado da maquina: com-chave = a protecao ja esta ligada (chave gravada fora do clone, commit instalado = v1).
-    rm -rf "$ASS_DIR"
+    rm -rf "$ASS_DIR"; rm -f "$ASS_MARCO_EXTERNO"
     if [ "$1" = com-chave ]; then
         mkdir -p "$ASS_DIR"; signers "$KD" >"$ASS_ANCORA"; date +%F >"$ASS_ATIVADA"
         git -C "$CLONE" rev-parse HEAD >"$ASS_INSTALADO"
@@ -634,19 +634,32 @@ nega "com chave divergente, atualizar_aplicar falha" test "$?" -eq 0
 nega "o instalador nao foi chamado" test -e "$TMP/instalador-rodou"
 nega "e nao houve rollback (ATU_INSTALL_FALHOU nao foi marcado)" grep -q 'INSTALL_FALHOU=1' "$TMP/s.txt"
 
-echo "repetir conclui a rotacao: clone ja na tag assinada regrava as chaves dela"
+echo "repetir sem versao nova nao reautoriza chave tirada de fora"
 monta com-chave
-echo v2 >"$TRAB/arquivo.txt"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
-git -C "$TRAB" commit -q -am "so a chave dono"; assinar "$KD" v1.1.0; publicar
+echo v2 >"$TRAB/arquivo.txt"; { signers "$KD"; signers "$KA"; } >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "duas chaves"; assinar "$KD" v1.1.0; publicar
 git -C "$CLONE" fetch -q; git -C "$CLONE" merge -q --ff-only origin/main
-{ signers "$KD"; signers "$KA"; } >"$ASS_ANCORA"
+signers "$KD" >"$ASS_ANCORA"   # o dono tirou a chave KA entregando o arquivo oficial de fora
 (
     assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
     ENSAIO=0
     assinatura_reconferir && assinatura_exigir_head && assinatura_gravar_estado
 ) >"$TMP/s.txt" 2>&1
 igual "reconferir, exigir_head e gravar passam" "0" "$?"
-afirma "a ancora ficou so com a chave do dono" cmp "$ASS_ANCORA" <(signers "$KD")
+afirma "a ancora continua so com a chave do dono" cmp "$ASS_ANCORA" <(signers "$KD")
+
+echo "adocao: so o commit conferido antes do instalador vira instalado"
+prep_adocao com
+( ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"; assinatura_resolver "$ATU_DESTINO" >/dev/null 2>&1
+  ENSAIO=0; assinatura_conferir_adocao >/dev/null 2>&1 || exit 9
+  echo mais >"$CLONE/arquivo.txt"; git -C "$CLONE" commit -q -am "andou durante a instalacao"
+  assinatura_gravar_estado ) >"$TMP/s.txt" 2>&1
+RC=$?
+nega "commit que andou: falha" test "$RC" -eq 0
+nega "commit que andou: nao foi gravado como instalado" test -e "$ASS_INSTALADO"
+afirma "explica que o clone mudou" grep -qF 'mudou de commit durante a instalacao' "$TMP/s.txt"
+afirma "a adocao criou o marcador externo antes do instalador" test -e "$ASS_MARCO_EXTERNO"
+rm -f "$ASS_MARCO_EXTERNO"
 
 echo "adocao com personalizacoes: o aviso diz que elas ficam sob responsabilidade do dono"
 prep_adocao com
