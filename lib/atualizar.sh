@@ -49,11 +49,7 @@ _atualizar_ao_sair() {
         printf '\nA atualizacao parou em: %s.\n' "${ATU_ETAPA:-inicio}"
         if [ -n "$ATU_BACKUP" ] && [ -f "$ATU_BACKUP/MANIFESTO.txt" ]; then
             printf 'Seus dados estao salvos no backup %s (nada foi apagado).\n' "$ATU_BACKUP"
-            if [ "${ATU_FALHA_CONFIANCA:-0}" = 1 ]; then
-                printf 'A versao baixada nao passou na conferencia da assinatura. Nao use --sem-baixar para contornar: peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>.\n'
-            else
-                printf 'Para tentar de novo (rodar de novo e seguro): sudo dgclaw atualizar --sem-baixar\n'
-            fi
+            printf 'Para tentar de novo (a assinatura e conferida de novo): sudo dgclaw atualizar\n'
             printf 'Para voltar ao que era antes: sudo dgclaw atualizar --voltar %s\n' "$ATU_BACKUP"
         else
             printf 'Nada foi mudado ainda: o backup nem chegou a ser feito.\n'
@@ -234,7 +230,7 @@ atualizar_rodar_install() {
     rc="${PIPESTATUS[0]}"
     set -e
     [ "$rc" -eq 0 ] || falha "o instalador ($ATU_REPO/install.sh) terminou com codigo $rc." \
-        "leia as linhas acima, que mostram a causa. Seus dados estao no backup; rodar de novo e seguro: sudo dgclaw atualizar --sem-baixar"
+        "leia as linhas acima, que mostram a causa. Seus dados estao no backup; rodar de novo e seguro: sudo dgclaw atualizar"
     # Instalou: so agora a chave e o commit conferidos passam a valer como estado desta maquina (fora do clone).
     assinatura_gravar_estado
 }
@@ -246,6 +242,9 @@ atualizar_aplicar() {
     if [ "$ENSAIO" = 1 ]; then extra=(--ensaio); fi
     ATU_ETAPA="rodando o instalador"
     passo "Rodando o instalador do clone (configuracao e codigo)"
+    # Conferencias de confianca no processo pai: uma recusa encerra a atualizacao sem rollback e sem rodar instalador.
+    assinatura_exigir_head
+    assinatura_conferir_adocao
     if [ "$ATU_VOLTAR_SOZINHO" = 1 ]; then
         # Num subshell o `falha` do instalador so encerra o subshell: quem decide o que fazer e o chamador.
         ( atualizar_rodar_install ) || { ATU_INSTALL_FALHOU=1; return 0; }
@@ -792,10 +791,10 @@ atualizar_baixar() {
     local antes depois novos ramo alvo
     ramo="$(_git rev-parse --abbrev-ref HEAD)"
     [ "$ramo" != HEAD ] || falha "o clone $ATU_REPO esta com a cabeca solta (sem branch), e nao ha de onde puxar a versao nova." \
-        "volte para a branch principal: cd $ATU_REPO && git switch main (ou rode com --sem-baixar se atualizou os arquivos a mao). O backup ja foi feito."
+        "volte para a branch principal: cd $ATU_REPO && git switch main. O backup ja foi feito."
     _git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 \
         || falha "a branch '$ramo' do clone nao acompanha nenhuma branch remota." \
-                 "diga qual: cd $ATU_REPO && git branch --set-upstream-to=origin/$ramo $ramo (ou use --sem-baixar). O backup ja foi feito; nada mais foi mudado."
+                 "diga qual: cd $ATU_REPO && git branch --set-upstream-to=origin/$ramo $ramo. O backup ja foi feito; nada mais foi mudado."
     antes="$(_git rev-parse HEAD)"
     _git fetch >/dev/null 2>&1 \
         || falha "o 'git fetch' falhou em $ATU_REPO (sem internet, ou o GitHub nao respondeu)." \

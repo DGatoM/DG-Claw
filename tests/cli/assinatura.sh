@@ -543,7 +543,8 @@ clone_chave() {
 conferir() { # roda resolver + (mexida opcional) + conferir; saida em s.txt, codigo em RC
     local mexe="$1"; RC=0
     ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
-      [ -z "$mexe" ] || clone_chave "$mexe"
+      ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"
+      [ -z "$mexe" ] || { clone_chave "$mexe"; ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"; }
       ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
 }
 
@@ -565,13 +566,13 @@ igual "ambos sem chave: passa" "0" "$RC"
 prep_adocao com; RC=0
 ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
   signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"   # muda so a pasta, sem commit
-  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
+  ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"; ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
 nega "pasta com chave diferente do commit: falha" test "$RC" -eq 0
-afirma "explica que a pasta difere da chave mostrada" grep -qF 'na pasta do DG Claw' "$TMP/s.txt"
+afirma "explica que a pasta difere da chave mostrada" grep -qE 'na pasta do DG Claw|diferente do commit' "$TMP/s.txt"
 prep_adocao sem; RC=0
 ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
   mkdir -p "$CLONE/seguranca/assinatura"; signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"
-  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
+  ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"; ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1 || RC=$?
 nega "commit sem chave e pasta com chave: falha" test "$RC" -eq 0
 prep_adocao com
 ( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1; clone_chave atacante; ENSAIO=0; ATU_MODO=voltar; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
@@ -592,18 +593,78 @@ prep_adocao com
 rm -f "$CLONE/seguranca/assinatura/allowed_signers"
 conferir ""
 nega "falha" test "$RC" -eq 0
-afirma "diz que esta ausente ou diferente" grep -qF 'ausente ou e diferente' "$TMP/s.txt"
+afirma "diz que esta ausente ou diferente" grep -qE 'ausente ou e diferente|diferente do commit' "$TMP/s.txt"
 nega "nao gravou a ancora" test -e "$ASS_ANCORA"
 
-echo "orientacao final: falha de confianca nao sugere --sem-baixar"
+echo "conferir_adocao: o clone tem que estar no commit mostrado e a pasta igual a ele"
+prep_adocao com
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+  ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"
+  echo extra >"$CLONE/extra.txt"; git -C "$CLONE" add extra.txt; git -C "$CLONE" commit -q -m "um commit a frente"
+  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
+nega "HEAD um commit a frente do destino, mesma chave: falha" test "$?" -eq 0
+afirma "diz que nao e o commit mostrado" grep -qF 'nao no commit que foi mostrado' "$TMP/s.txt"
+prep_adocao com
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+  ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"
+  echo alterado >"$CLONE/arquivo.txt"
+  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
+nega "arquivo rastreado alterado sem commit: falha" test "$?" -eq 0
+afirma "diz que ha arquivo diferente do commit" grep -qF 'diferente do commit' "$TMP/s.txt"
+prep_adocao com; conferir ""
+igual "tudo igual: passa" "0" "$RC"
+prep_adocao com
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+  ATU_DESTINO="0000000000000000000000000000000000000001"; PERS_ATIVO=1
+  ENSAIO=0; assinatura_conferir_adocao ) >"$TMP/s.txt" 2>&1
+nega "personalizacoes: commit mostrado fora do historico falha" test "$?" -eq 0
+
+echo "atualizar_aplicar: a recusa vem antes do instalador e sem rollback"
+eval "$(sed -n '/^atualizar_aplicar() {/,/^}/p' "$REPO/lib/atualizar.sh")"
+prep_adocao com
+rm -f "$TMP/instalador-rodou"
+(
+    passo() { :; }; carregar_env_dgclaw() { :; }; atualizar_rodar_install() { : >"$TMP/instalador-rodou"; }
+    assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+    clone_chave atacante; ATU_DESTINO="$(git -C "$CLONE" rev-parse HEAD)"
+    ENSAIO=0; ATU_VOLTAR_SOZINHO=1; ATU_INSTALL_FALHOU=0
+    atualizar_aplicar
+) >"$TMP/s.txt" 2>&1
+nega "com chave divergente, atualizar_aplicar falha" test "$?" -eq 0
+nega "o instalador nao foi chamado" test -e "$TMP/instalador-rodou"
+nega "e nao houve rollback (ATU_INSTALL_FALHOU nao foi marcado)" grep -q 'INSTALL_FALHOU=1' "$TMP/s.txt"
+
+echo "repetir conclui a rotacao: clone ja na tag assinada regrava as chaves dela"
+monta com-chave
+echo v2 >"$TRAB/arquivo.txt"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" commit -q -am "so a chave dono"; assinar "$KD" v1.1.0; publicar
+git -C "$CLONE" fetch -q; git -C "$CLONE" merge -q --ff-only origin/main
+{ signers "$KD"; signers "$KA"; } >"$ASS_ANCORA"
+(
+    assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+    ENSAIO=0
+    assinatura_reconferir && assinatura_exigir_head && assinatura_gravar_estado
+) >"$TMP/s.txt" 2>&1
+igual "reconferir, exigir_head e gravar passam" "0" "$?"
+afirma "a ancora ficou so com a chave do dono" cmp "$ASS_ANCORA" <(signers "$KD")
+
+echo "adocao com personalizacoes: o aviso diz que elas ficam sob responsabilidade do dono"
+prep_adocao com
+PERS_ATIVO=1; ENSAIO=0; resolver "$(git -C "$CLONE" rev-parse HEAD)"
+afirma "terminal: tem a linha das personalizacoes" grep -qF 'Você tem personalizações locais (dgclaw personalizar)' "$TMP/s.txt"
+ENSAIO=1; resolver "$(git -C "$CLONE" rev-parse HEAD)"
+afirma "ensaio: tem a linha das personalizacoes" grep -qF 'Você tem personalizações locais (dgclaw personalizar)' "$TMP/s.txt"
+PERS_ATIVO=0; resolver "$(git -C "$CLONE" rev-parse HEAD)"
+nega "sem personalizacoes: nao tem a linha" grep -qF 'Você tem personalizações locais' "$TMP/s.txt"
+ENSAIO=0
+
+echo "orientacao final: nunca sugere --sem-baixar para tentar de novo"
 eval "$(sed -n '/^_atualizar_ao_sair() {/,/^}/p' "$REPO/lib/atualizar.sh")"
 BK="$TMP/backup-fake"; mkdir -p "$BK"; : >"$BK/MANIFESTO.txt"
-( ATU_BACKUP="$BK"; ATU_ETAPA=teste; ATU_FALHA_CONFIANCA=1; (exit 3); _atualizar_ao_sair ) >"$TMP/s.txt" 2>&1
-nega "confianca: nao sugere --sem-baixar para tentar de novo" grep -qF 'Para tentar de novo' "$TMP/s.txt"
-afirma "confianca: manda pedir o arquivo de chaves" grep -qF -- '--chave-assinatura' "$TMP/s.txt"
-afirma "confianca: mantem a linha do --voltar" grep -qF -- '--voltar' "$TMP/s.txt"
-( ATU_BACKUP="$BK"; ATU_ETAPA=teste; ATU_FALHA_CONFIANCA=0; (exit 3); _atualizar_ao_sair ) >"$TMP/s.txt" 2>&1
-afirma "sem falha de confianca: mantem a linha antiga" grep -qF 'Para tentar de novo (rodar de novo e seguro): sudo dgclaw atualizar --sem-baixar' "$TMP/s.txt"
+( ATU_BACKUP="$BK"; ATU_ETAPA=teste; (exit 3); _atualizar_ao_sair ) >"$TMP/s.txt" 2>&1
+nega "a orientacao nunca sugere --sem-baixar" grep -qF -- '--sem-baixar' "$TMP/s.txt"
+afirma "manda rodar sudo dgclaw atualizar de novo" grep -qF 'sudo dgclaw atualizar' "$TMP/s.txt"
+afirma "mantem a linha do --voltar" grep -qF -- '--voltar' "$TMP/s.txt"
 
 echo "gravar_estado: falha ao criar temporario nao e silenciosa"
 monta com-chave
