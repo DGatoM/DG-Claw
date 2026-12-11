@@ -223,6 +223,44 @@ test('um resultado visto continua acessível depois da troca do arquivo da conve
   } finally { await x.fechar(); }
 });
 
+test('recriar o agente não transfere resultados, alertas vistos ou marcas da instância anterior', () => {
+  const dir = pastaTemp('resultado-instancia');
+  try {
+    const arquivo = path.join(dir, 'avisos.json');
+    const antigo = criarAlertas(arquivo, 'conversa', 'instancia1');
+    const novo = criarAlertas(arquivo, 'conversa', 'instancia2');
+    const m = { id: 'primeira', ep: 100, origin: 'agente', via: 'plataforma', text: 'Relatório anterior', marca: 'resultado', alerta: 'entrega' };
+    antigo.marcarMensagem(m, 'resultado');
+    const id = antigo.listar()[0].id;
+    antigo.reconhecer(id);
+    assert.deepEqual(novo.guardadas(), []);
+    assert.equal(novo.mensagem(id), null);
+    assert.equal(novo.marcas().itens.size, 0);
+    const seguinte = { ...m, id: 'segunda', text: 'Outro relatório' };
+    novo.observar([seguinte]);
+    assert.equal(novo.listar().length, 1);
+    assert.equal(antigo.mensagem(id).text, m.text);
+    novo.reconhecer(novo.listar()[0].id);
+    novo.observar([{ ...seguinte, id: 'terceira' }]);
+    assert.equal(novo.listar().length, 1);
+    assert.equal(novo.guardadas().length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a quarentena impede responder citando a sessão isolada e permite o envio da mensagem nova', async () => {
+  const x = await cenario();
+  try {
+    const aviso = (await todas(x.s)).find(m => m.text === 'Planilha pronta');
+    const pasta = path.join(x.dir, '.dgclaw', 'quarentena');
+    fs.mkdirSync(pasta, { recursive: true });
+    fs.writeFileSync(path.join(pasta, 'registro.json'), JSON.stringify({ sessaoAnterior: x.sid, cortarDepoisDe: null }));
+    const enviar = json => x.s.c.post('/api/v1/agents/ana/send', { json });
+    const bloqueio = await enviar({ text: 'Entendi', responde_a: { id: aviso.id, ep: aviso.ep } });
+    assert.equal(bloqueio.status, 409); assert.match(bloqueio.json.erro, /modo seguro/);
+    assert.equal((await enviar({ text: 'Entendi' })).status, 200);
+  } finally { await x.fechar(); }
+});
+
 test('API PATCH /marca: erros, marcar cria alerta, null tira a marca do prefixo e o alerta não volta', async () => {
   const x = await cenario();
   try {

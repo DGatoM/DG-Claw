@@ -118,6 +118,15 @@ def _ler_json(p):
         return None
 
 
+def _registro(r, q):
+    # A regra de sessao so vale com o corte gravado (reinicio.py grava desde
+    # 05/10/2026). Sem a chave, nao da para saber onde comeca o veneno.
+    if "cortarDepoisDe" in q:
+        r._sessao(q.get("sessaoAnterior"), q.get("cortarDepoisDe"))
+    for m in q.get("mensagens") or []:
+        r._texto((m or {}).get("texto"))
+
+
 def carregar(ws=None):
     ws = Path(ws or os.environ.get("DGCLAW_WORKSPACE") or os.getcwd())
     dg = ws / ".dgclaw"
@@ -128,18 +137,68 @@ def carregar(ws=None):
             q = _ler_json(p)
             if not isinstance(q, dict):
                 continue
-            # A regra de sessao so vale com o corte gravado (reinicio.py grava desde
-            # 05/10/2026). Sem a chave, nao da para saber onde comeca o veneno.
-            if "cortarDepoisDe" in q:
-                r._sessao(q.get("sessaoAnterior"), q.get("cortarDepoisDe"))
-            for m in q.get("mensagens") or []:
-                r._texto((m or {}).get("texto"))
+            _registro(r, q)
     marca_p = dg / "modo-seguro.json"
     if marca_p.exists():
         m = _ler_json(marca_p)
         if isinstance(m, dict) and m.get("ativo", True):
             r._sessao(m.get("sessaoAnterior"), m.get("cortarDepoisDe"))
     return r
+
+
+def citacao_permitida(ws, evento):
+    """O Web lê a casa por descritores. Arquivo ilegível ou regra incompleta impede a citação."""
+    from contextlib import ExitStack
+    import stat
+    regras = Regras()
+    total = 0
+    diretorio = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+    def registro(pasta, nome):
+        nonlocal total
+        fd = os.open(nome, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=pasta)
+        with os.fdopen(fd, "rb") as arq:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise ValueError("registro inválido")
+            dados = arq.read(min(2**20, 8 * 2**20 - total) + 1)
+            total += len(dados)
+            if len(dados) > 2**20 or total > 8 * 2**20:
+                raise ValueError("registros excedem o limite de leitura")
+            return json.loads(dados)
+
+    with ExitStack() as pilha:
+        def pasta(nome, pai=None):
+            fd = os.open(nome, diretorio, dir_fd=pai)
+            pilha.callback(os.close, fd)
+            return fd
+        casa = pasta(ws)
+        try:
+            dg = pasta(".dgclaw", casa)
+        except FileNotFoundError:
+            return True
+        try:
+            marca = registro(dg, "modo-seguro.json")
+        except FileNotFoundError:
+            marca = {}
+        if marca and marca.get("ativo", True):
+            if not marca.get("sessaoAnterior"):
+                return False
+            regras._sessao(marca["sessaoAnterior"], marca.get("cortarDepoisDe"))
+        try:
+            quarentena = pasta("quarentena", dg)
+        except FileNotFoundError:
+            quarentena = None
+        if quarentena is not None:
+            with os.scandir(quarentena) as entradas:
+                for i, entrada in enumerate(entradas):
+                    if i >= 1024:
+                        raise ValueError("muitos registros")
+                    if entrada.name.endswith(".json"):
+                        _registro(regras, registro(quarentena, entrada.name))
+    if regras.cortes and not evento.get("sessao"):
+        return False
+    return not regras.evento_bloqueado(evento.get("sessao"), evento["ts"], evento["texto"])
 
 
 def filtrar_linhas(texto, regras):
@@ -156,9 +215,12 @@ def filtrar_linhas(texto, regras):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="Regra da quarentena do modo de seguranca do DG Claw.")
-    ap.add_argument("acao", choices=["filtrar-linhas", "status"])
+    ap.add_argument("acao", choices=["filtrar-linhas", "status", "consultar-citacao"])
     ap.add_argument("--workspace", default=None)
     a = ap.parse_args(argv)
+    if a.acao == "consultar-citacao":
+        print("sim" if citacao_permitida(a.workspace, json.load(sys.stdin)) else "nao")
+        return 0
     regras = carregar(a.workspace)
     if a.acao == "status":
         print(json.dumps({"sessoes": len(regras.cortes), "janelas": len(regras.janelas),

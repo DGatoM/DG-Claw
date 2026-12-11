@@ -40,7 +40,7 @@ function aplicarMarcas(conversa, msgs, marcas) {
   let mudou = false;
   const saida = msgs.map((m) => {
     if (!aceitaMarca(m)) return m;
-    const ov = marcas.itens.get(chaveDaMensagem(conversa, m, true));
+    const ov = marcas.itens.get(chaveDaMensagem(marcas.escopo, m, true));
     if (!ov || (ov.marca || null) === (m.marca || null)) return m;
     mudou = true;
     const nova = { ...m, marca: ov.marca };
@@ -54,7 +54,9 @@ function aplicarMarcas(conversa, msgs, marcas) {
 // Cache da sobreposição por arquivo, validado pelo stat: a thread é lida várias vezes por segundo.
 const cacheMarcas = new Map();
 
-function criarAlertas(arquivo, conversa) {
+function criarAlertas(arquivo, conversa, instancia = null) {
+  const escopo = JSON.stringify([instancia, conversa]);
+  const pertence = a => a.conversa === conversa && (a.instancia || null) === instancia;
   function ler() {
     try {
       const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
@@ -74,44 +76,46 @@ function criarAlertas(arquivo, conversa) {
       throw new Error(`Não consegui guardar os alertas em ${arquivo}: ${e.message}. Confira espaço e permissões e tente novamente.`);
     }
   }
-  function observar(mensagens) {
+  function observar(mensagens, fontes = new Map()) {
     const marcadas = mensagens.filter(m => m.alerta);
     if (!marcadas.length) return;
     const d = ler();
     let mudou = false;
-    const destaConversa = d.itens.filter(a => a.conversa === conversa);
-    const porAlerta = new Map(destaConversa.map(a => [a.id, a]));
-    const porMensagem = new Map(destaConversa.map(a => [a.mensagem.id, a]));
-    const idsAtuais = new Set(mensagens.map(m => m.id));
+    const conhecidos = new Map(d.itens.filter(pertence).map(a => [a.mensagem.id, a]));
+    const legados = new Map(d.itens.filter(a => !a.instancia && a.conversa === conversa).map(a => [a.mensagem.id, a]));
     for (const m of marcadas) {
-      // Preserva links e reconhecimentos antigos. Duas mensagens no mesmo instante recebem alertas distintos.
-      const legado = chaveDaMensagem(conversa, m);
-      const anterior = porAlerta.get(legado);
-      const antigo = porMensagem.get(m.id) || (anterior && !idsAtuais.has(anterior.mensagem.id) ? anterior : null);
-      const id = antigo?.id || (anterior ? chaveDaMensagem(conversa, m, true) : legado);
+      const fonte = fontes.get(m.id) || null;
+      let antigo = conhecidos.get(m.id) || legados.get(m.id);
+      if (!antigo && m.editada && fonte) {
+        const anteriores = d.itens.filter(a => pertence(a) && a.fonte === fonte && a.mensagem.ep === m.ep
+          && a.mensagem.via === m.via && a.mensagem.origin === m.origin);
+        if (anteriores.length === 1 && !mensagens.some(x => x.id === anteriores[0].mensagem.id)) antigo = anteriores[0];
+      }
       if (!antigo) {
-        const item = { id, conversa, tipo: m.alerta, mensagem: m, vistoEm: null };
-        d.itens.push(item); porAlerta.set(id, item); porMensagem.set(m.id, item); mudou = true;
-      } else if (JSON.stringify(antigo.mensagem) !== JSON.stringify(m)) {
-        antigo.mensagem = m; antigo.tipo = m.alerta; mudou = true;
+        d.itens.push({ id: chaveDaMensagem(escopo, m, true), conversa, instancia, fonte, tipo: m.alerta, mensagem: m, vistoEm: null });
+        mudou = true;
+      } else if (!pertence(antigo) || antigo.fonte !== fonte || JSON.stringify(antigo.mensagem) !== JSON.stringify(m)) {
+        // Só migra um alerta antigo depois de encontrar seu ID no transcript atual.
+        Object.assign(antigo, { instancia, fonte, mensagem: m, tipo: m.alerta });
+        mudou = true;
       }
     }
     if (mudou) salvar(d);
   }
   function listar() {
-    return ler().itens.filter(a => a.conversa === conversa && !a.vistoEm)
+    return ler().itens.filter(a => pertence(a) && !a.vistoEm)
       .map(a => ({ id: a.id, mensagem_id: a.mensagem.id, tipo: a.tipo, ep: a.mensagem.ep }));
   }
   function guardadas() {
-    return ler().itens.filter(a => a.conversa === conversa).map(a => ({
+    return ler().itens.filter(pertence).map(a => ({
       ...a.mensagem, marca: a.tipo === 'entrega' ? 'resultado' : 'precisa_de_voce', alerta: a.tipo,
     }));
   }
   function mensagem(id) {
-    return ler().itens.find(a => a.conversa === conversa && a.id === id)?.mensagem || null;
+    return ler().itens.find(a => pertence(a) && a.id === id)?.mensagem || null;
   }
   function reconhecer(id) {
-    const d = ler(), a = d.itens.find(a => a.conversa === conversa && a.id === id);
+    const d = ler(), a = d.itens.find(a => pertence(a) && a.id === id);
     if (!a) return false;
     if (!a.vistoEm) { a.vistoEm = new Date().toISOString(); salvar(d); }
     return true;
@@ -125,33 +129,33 @@ function criarAlertas(arquivo, conversa) {
     }
     const stat = `${st.ino}|${st.size}|${st.mtimeMs}`;
     const anterior = cacheMarcas.get(arquivo);
-    if (anterior && anterior.stat === stat) return anterior;
+    if (anterior && anterior.stat === stat && anterior.escopo === escopo) return anterior;
     const d = ler();
-    const itens = new Map(Object.entries(d.marcas || {}));
+    const itens = new Map(Object.entries(d.marcas || {}).filter(([, v]) => v?.escopo === escopo));
     if ([...itens.values()].some(v => !v || (v.marca !== null && !MARCAS.includes(v.marca)))) {
       throw new Error('O arquivo de alertas contém uma marca inválida. Preserve o arquivo e confira o backup.');
     }
-    const lido = { stat, chave: d.revisaoMarcas || 0, itens };
+    const lido = { stat, escopo, chave: JSON.stringify([escopo, d.revisaoMarcas || 0]), itens };
     cacheMarcas.set(arquivo, lido);
     return lido;
   }
   /** Uma única troca de arquivo publica a marca e o aviso correspondente. */
-  function marcarMensagem(m, marca) {
-    const id = chaveDaMensagem(conversa, m, true);
+  function marcarMensagem(m, marca, fonte = null) {
+    const id = chaveDaMensagem(escopo, m, true);
     const d = ler();
     const anterior = d.marcas && d.marcas[id];
-    if (anterior && anterior.marca === marca) return;
-    d.marcas = { ...d.marcas, [id]: { marca } };
+    if (anterior?.escopo === escopo && anterior.marca === marca) return;
+    d.marcas = { ...d.marcas, [id]: { marca, escopo } };
     d.revisaoMarcas = (d.revisaoMarcas || 0) + 1;
-    const alertaAnterior = d.itens.find(a => a.conversa === conversa && a.mensagem.id === m.id);
+    const alertaAnterior = d.itens.find(a => pertence(a) && a.mensagem.id === m.id);
     d.itens = d.itens.filter(a => a !== alertaAnterior);
     if (marca) {
       const tipo = ALERTA_DA_MARCA[marca];
-      d.itens.push({ id: alertaAnterior?.id || id, conversa, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null });
+      d.itens.push({ id: alertaAnterior?.id || id, conversa, instancia, fonte: fonte || alertaAnterior?.fonte || null, tipo, mensagem: { ...m, marca, alerta: tipo }, vistoEm: null });
     }
     salvar(d);
   }
-  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas };
+  return { observar, listar, mensagem, reconhecer, marcas, marcarMensagem, guardadas, fonteDe: id => ler().itens.find(a => pertence(a) && a.mensagem.id === id)?.fonte };
 }
 
 /** Acha a mensagem pelo ep (tolerância de 1 ms). Com mais de uma no mesmo instante, vale a de mesmo id; sem id igual, nenhuma. */

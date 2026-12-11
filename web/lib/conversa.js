@@ -253,6 +253,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   /** { msgs, versao, avisos } da thread do agente. Nunca lança: problema vira aviso. */
   async function thread(agente) {
     const avisos = [];
+    const loja = alertas && alertas(agente);
     const r = await estado(agente);
     let arquivo = null;
     if (r.ok && r.estado.sessionId) {
@@ -323,11 +324,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Claude: a conversa é a de todas as sessões do agente. Codex: só o rollout da sessão (ver nota no relatório da mudança).
     const arquivos = eRollout ? [arquivo] : sessoesDoClaude(agente, arquivo, avisos);
     const fonte = eRollout && leitorRollout ? leitorRollout : leitor;
-    const partes = []; const marcas = [];
+    const partes = []; const marcas = []; const sessoes = [];
     for (const a of arquivos) {
       try {
         const { eventos, versao } = fonte.ler(a, agente);
         partes.push(eventos);
+        sessoes.push(eRollout && r.ok && r.estado.sessionId ? String(r.estado.sessionId) : path.basename(a, '.jsonl'));
         marcas.push(`${a}=${versao}`);
         esquece(`ler|${agente.slug}|${a}`);
       } catch (e) {
@@ -348,7 +350,11 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         if (vistos.has(m.id)) continue;
         vistos.add(m.id); msgs.push(m);
       }
-      juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
+      const fontes = new Map();
+      partes.forEach((eventos, i) => {
+        for (const m of eventos) if (!fontes.has(m.id)) fontes.set(m.id, sessoes[i]);
+      });
+      juntada = { chave: chaveVersao, partes, msgs, fontes, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
     let { versao } = juntada;
@@ -358,7 +364,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       // quem desmarcou uma mensagem não pode ter o alerta dela recriado. A lista só é refeita quando a base
       // ou o arquivo das marcas mudam, para os consumidores seguirem comparando por identidade.
       try {
-        const marcas = alertas(agente).marcas();
+        const marcas = loja.marcas();
         if (marcas.chave) versao = hash32(versao + '|' + marcas.chave) + 1;
         const guardada = marcasAplicadas.get(agente.slug);
         if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
@@ -377,10 +383,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const assinatura = `${arquivo}|${versao}`;
     const observado = alertasVersao.get(agente.slug);
     if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      alertas(agente).observar(msgs);
+      loja.observar(msgs, juntada.fontes);
       alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
     }
-    return { msgs, versao, avisos, arquivo };
+    return { msgs, versao, avisos, arquivo, fontes: juntada.fontes };
   }
 
   /** O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. */

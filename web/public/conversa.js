@@ -1644,7 +1644,7 @@ function metaPendente(p) {
     const ocupado = p.conferindo ? ' disabled' : '';
     return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
            `title="${esc(p.erro || 'motivo desconhecido')}">não foi enviada</span> ` +
-           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>reenviar</button> ` +
+           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>${p.citacaoRecusada ? 'Enviar sem citação' : 'reenviar'}</button> ` +
            `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
   }
   if (p.estado === 'fila') {
@@ -1687,7 +1687,7 @@ function separaDoCofre(txt) {
   return r ? { texto: r[1] } : null;
 }
 
-function htmlCorpo(m) {
+function htmlCorpo(m, resumo = false) {
   let midia = '';
   if (m.local && m.local.anexos) {
     midia = htmlAnexosLocal(m.local.anexos);
@@ -1724,7 +1724,7 @@ function htmlCorpo(m) {
   if (htmlLeg && !ehDono(m) && window.DGOnboarding && window.DGOnboarding.marcadorParaBotao) htmlLeg = window.DGOnboarding.marcadorParaBotao(htmlLeg);
   // Anonimizar: texto revertido (só na memória desta aba) e os botões de dados reais, só para o dono e só nas mensagens do agente
   let anonBotoes = '';
-  if (anonLigado && ehAgente(m) && !m.pendente) {
+  if (!resumo && anonLigado && ehAgente(m) && !m.pendente) {
     if (m.id && leg && /\[[A-Z]+_\d+\]/.test(leg)) {
       const ver = anonVistos.has(String(m.id));
       if (ver) htmlLeg = textoPuroEmParagrafos(anonVistos.get(String(m.id)));
@@ -1740,12 +1740,12 @@ function htmlCorpo(m) {
   const reac = (m.reacoes && m.reacoes.length)
     ? `<span class="reac">${m.reacoes.map(esc).join(' ')}</span>` : '';
   // fone: ouvir esta fala de novo (só aparece com o modo de ouvir ligado, pelo CSS)
-  const fone = ehAgente(m) && !m.pendente && m.id && leg && !ehVisual(m.media)
+  const fone = !resumo && ehAgente(m) && !m.pendente && m.id && leg && !ehVisual(m.media)
     ? `<button class="fone" type="button" data-fone="${esc(m.id)}" aria-label="Ouvir de novo" title="Ouvir de novo">${dsIcone('headphones')}</button> ` : '';
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
   if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
-  return htmlSelo(m) + cita + htmlCitaResposta(m) + midia + corpo + reac + meta;
+  return htmlSelo(m) + cita + (resumo ? '' : htmlCitaResposta(m)) + midia + corpo + reac + meta;
 }
 
 /* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
@@ -1756,7 +1756,7 @@ const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_v
 
 /* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
 function htmlBotaoResponder(m) {
-  if (m.pendente || !m.id || typeof m.ep !== 'number') return '';
+  if (m.pendente || m.sistema || m.origin === 'comando' || !m.id || typeof m.ep !== 'number') return '';
   return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Responder a esta mensagem" title="Responder a esta mensagem">${dsIcone('reply')}</button>`;
 }
 /* A citação do balão de quem respondeu. O trecho é texto da conversa: entra só escapado. */
@@ -1804,7 +1804,7 @@ async function irParaMensagem(id) {
   msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
   render({ semRolar: true });
   const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-  if (!el) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+  if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
   rolagem.mostra(el, { block: 'center' });
   el.classList.add('alerta-destaque');
   setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
@@ -3198,6 +3198,7 @@ function kindLocal(file) {
 const MAX_ANEXOS = 10;          // teto de arquivos por mensagem
 const SUBIDAS_JUNTAS = 2;       // em paralelo, sem afogar o 4G do iPhone
 let seqAnexo = 0;
+let respostaDosAnexos;
 let enviarQuandoSubir = false;  // Enter apertado com anexo ainda subindo
 
 /* Sobe um anexo (ou tenta de novo). Resposta de tentativa velha, ou de anexo
@@ -3314,6 +3315,8 @@ function enviarComAnexos() {
       '. Toque em "tentar de novo" no cartão, ou tire no X, e envie de novo.');
     return;
   }
+  if (enviarQuandoSubir) return;
+  if (respostaDosAnexos === undefined) respostaDosAnexos = tomaResposta();
   if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(); return; }
   enviarQuandoSubir = true;
   mostraErro('');
@@ -3334,7 +3337,8 @@ function despachaAnexos() {
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
-  enviarTexto(t, lista, { responde: tomaResposta() });
+  enviarTexto(t, lista, { responde: respostaDosAnexos });
+  respostaDosAnexos = undefined;
 }
 
 btnAnexo.onclick = () => {
@@ -3497,6 +3501,7 @@ function tiraAnexo(a) {
   pintaAnexos();
   tocaSubidas();
   if (!anexos.length) {
+    respostaDosAnexos = undefined;
     if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
     mostraErro('');
   } else if (enviarQuandoSubir && anexos.every(x => x.estado === 'pronto')) {
@@ -4038,6 +4043,8 @@ function paraGravacao() {
 async function paraEEnvia(direto) {
   micAbrindo = false;
   if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
+  const manda = direto || continua;
+  const responde = manda ? tomaResposta() : null;
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4048,7 +4055,7 @@ async function paraEEnvia(direto) {
     estadoOcioso();
     return;
   }
-  const item = { blob: blob, manda: direto || continua, clienteId: novoClienteId() };
+  const item = { blob, manda, responde, clienteId: novoClienteId() };
   await transcreveEEntrega(item);
 }
 
@@ -4113,10 +4120,10 @@ async function transcreveEEntrega(item) {
     btnMic.disabled = false;
     pintaMic();
   }
-  await entregaTranscricao(texto, item.manda);
+  await entregaTranscricao(texto, item.manda, item.responde);
 }
 
-async function entregaTranscricao(texto, manda) {
+async function entregaTranscricao(texto, manda, responde) {
   if (!texto) {
     mostraErro('A transcrição voltou vazia: não ouvi fala nenhuma nesse áudio. ' +
                'Fale mais perto do microfone.');
@@ -4136,7 +4143,7 @@ async function entregaTranscricao(texto, manda) {
     return;
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
-  await enviarTexto(PURO.textoDaFala(texto, true), null, { responde: tomaResposta() });
+  await enviarTexto(PURO.textoDaFala(texto, true), null, { responde });
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4274,6 +4281,10 @@ async function mandaTexto(pend, semEsperar) {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
+    if (e.codigo === 'CITACAO_RECUSADA' && pend.tentativa === tentativa) {
+      pend.citacaoRecusada = true;
+      delete pend.respondeA;
+    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -5417,7 +5428,7 @@ acLista.onclick = async e => {
     const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
     msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-    if (!el) throw new Error('A mensagem não apareceu. Atualize a conversa.');
+    if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' }); el.classList.add('alerta-destaque');
     setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
   } catch (err) { mostraErro(err.message); }
@@ -5456,7 +5467,7 @@ async function pulaParaMensagemDoLink() {
     msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
     render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-    if (!el) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+    if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' });
     el.classList.add('alerta-destaque');
     setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
@@ -5497,9 +5508,11 @@ function desenhaAlertas() {
     b.title = (a.tipo === 'entrega' ? 'Resultado pronto' : 'Precisa de você') + ': ir até a mensagem e retirar o aviso';
     b.setAttribute('aria-label', b.title);
     b.onclick = async () => {
+      saiResultados();
       alertasRevisao++; alertasEmCurso.add(a.id); desenhaAlertas();
       try {
         const d = await api(API + '/alertas/' + encodeURIComponent(a.id) + '/mensagem');
+        if (resEstado.ativo) return;
         // Mescla também o que chegou pelo SSE enquanto a origem era carregada.
         const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
         porId.set(d.mensagem.id, d.mensagem);
@@ -5507,7 +5520,7 @@ function desenhaAlertas() {
         maisAntigas = !!d.mais_antigas;
         render({ semRolar: true });
         const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-        if (!el) throw new Error('A mensagem não foi encontrada na tela. Tente novamente.');
+        if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não foi encontrada na tela. Tente novamente.');
         el.classList.add('alerta-destaque');
         rolagem.mostra(el, { block: 'center' });
         setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
@@ -5569,7 +5582,7 @@ function diaPorExtenso(iso) {
 function htmlResultado(m) {
   const marca = marcaDe(m);
   return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
-    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span><div class="res-conteudo">${htmlCorpo(m)}</div><span class="res-sigilo" hidden>Mensagem protegida · ${esc(m.hhmm)}</span></div></div>`;
+    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span><div class="res-conteudo">${htmlCorpo(m, true)}</div><span class="res-sigilo" hidden>Mensagem protegida · ${esc(m.hhmm)}</span></div></div>`;
 }
 function pintaResultados(d, hoje) {
   const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
