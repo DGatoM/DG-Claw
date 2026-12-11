@@ -126,6 +126,10 @@ console.log('\nO caminho do websockify calculado da URL da página (js/tela.js)'
   const urlValida = janela.DGTela.urlDaConversaValida;
   ok(urlValida('/a/ana', '?embutida=1&contexto=tela', 'ana') && urlValida('/a/ana/', '?contexto=tela&embutida=1', 'ana'), 'urlDaConversaValida: aceita /a/<slug> com os dois parâmetros');
   ok(!urlValida('/a/ana', '', 'ana') && !urlValida('/a/ana', '?embutida=1', 'ana') && !urlValida('/conectar', '?embutida=1&contexto=tela', 'ana') && !urlValida('/a/ana/x', '?embutida=1&contexto=tela', 'ana') && !urlValida('/a/bia', '?embutida=1&contexto=tela', 'ana'), 'urlDaConversaValida: recusa sem parâmetros, outra página ou outro agente');
+  const destino = janela.DGTela.destinoDoQuadro;
+  ok(destino('/a/ana', '?embutida=1&contexto=tela', 'ana') === 'manter' && destino('/login', '', 'ana') === 'manter' && destino('/cadeado', '?next=x', 'ana') === 'manter', 'destinoDoQuadro: conversa válida, login e cadeado ficam');
+  ok(destino('/a/ana', '', 'ana') === 'repor' && destino('/a/ana/', '?x=1', 'ana') === 'repor', 'destinoDoQuadro: a conversa sem os parâmetros é reposta');
+  ok(destino('/a/admin', '?texto=x', 'ana') === 'janela' && destino('/conectar', '', 'ana') === 'janela', 'destinoDoQuadro: outra página abre na janela principal');
   {
     const w = {}; const o = 'https://painel.teste';
     const boa = { origin: o, source: w, data: { tipo: 'dgclaw:tela-conversa', ocupado: true } };

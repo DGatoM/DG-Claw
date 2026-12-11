@@ -70,6 +70,19 @@
   }
 
   /**
+   * O que fazer quando o quadro da conversa carrega uma página: 'manter' (conversa válida, login ou cadeado,
+   * cuja volta já guarda o next), 'repor' (a conversa sem os parâmetros da Tela) ou 'janela' (qualquer outra
+   * página da mesma origem, que abre na janela principal).
+   */
+  function destinoDoQuadro(pathname, search, slug) {
+    if (urlDaConversaValida(pathname, search, slug)) return 'manter';
+    const caminho = String(pathname == null ? '' : pathname);
+    if (caminho === '/login' || caminho === '/cadeado') return 'manter';
+    if (typeof slug === 'string' && SLUG_VALIDO.test(slug) && caminho.replace(/\/$/, '') === `/a/${encodeURIComponent(slug)}`) return 'repor';
+    return 'janela';
+  }
+
+  /**
    * O que a conversa embutida avisou: { ocupado } ou null. Só vale mensagem da mesma origem,
    * vinda da janela do iframe da conversa e com o formato combinado.
    */
@@ -528,13 +541,13 @@
     const novo = document.getElementById('tela-conversa-iframe');
     if (novo && typeof novo.addEventListener === 'function') {
       novo.addEventListener('load', () => {
-        let valida = false;
+        let destino = 'repor'; let loc = null;
         try {
-          const loc = novo.contentWindow.location;
-          // o login no quadro não é reposto (senão vira laço com a sessão vencida); a volta dele guarda os parâmetros da Tela
-          valida = loc.pathname === '/login' || urlDaConversaValida(loc.pathname, loc.search, slugDoCaminho(window.location.pathname));
-        } catch { valida = false; }
-        if (!valida) novo.src = url;
+          loc = novo.contentWindow.location;
+          destino = destinoDoQuadro(loc.pathname, loc.search, slugDoCaminho(window.location.pathname));
+        } catch { destino = 'repor'; }
+        if (destino === 'janela') window.location.href = loc.pathname + loc.search + loc.hash;
+        if (destino !== 'manter') novo.src = url;
       });
     }
   }
@@ -771,5 +784,5 @@
     }
   }
 
-  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba, slugDoCaminho, urlConversaLado, urlDaConversaValida, mensagemDaConversa };
+  window.DGTela = { carregar, abrirTutorial, passosDoTutorial, contaDosCaminhos, htmlDaAba, slugDoCaminho, urlConversaLado, urlDaConversaValida, destinoDoQuadro, mensagemDaConversa };
 })();

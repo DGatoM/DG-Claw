@@ -130,6 +130,19 @@ test('token com texto junto não é interceptado: segue o envio normal', async (
   } finally { await s.fechar(); }
 });
 
+test('token sozinho com tela:true: 400 TELA_TOKEN, sem gravar e sem chamar o runner', async () => {
+  const s = await subir();
+  try {
+    const r = await s.cli.post('/api/v1/agents/ana/send', { json: { text: TOKEN, tela: true } });
+    assert.equal(r.status, 400, r.texto);
+    assert.equal(r.json.codigo, 'TELA_TOKEN');
+    assert.match(r.json.erro, /conversa principal do agente, fora da Tela/);
+    assert.ok(!r.texto.includes(TOKEN));
+    assert.equal(s.g.chamadas.length, 0);
+    assert.equal(s.rAna.rec.inputs.length, 0);
+  } finally { await s.fechar(); }
+});
+
 test('Admin recusa: 400, sem gravar e sem chamar o runner', async () => {
   const s = await subir();
   try {

@@ -1010,6 +1010,7 @@ function pcDesenha(pedido, abrindo) {
 
 async function pcDecide(decisao) {
   if (pc.ocupado || pc.decidido) return;
+  if (NA_TELA) { mostraSempre(fAviso, 'Responda a esse pedido de permissão na conversa principal do agente, fora da Tela.'); return; }
   pc.ocupado = true; pc.erro = '';
   pcSincroniza();
   try {
