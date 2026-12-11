@@ -145,46 +145,48 @@ Em todos os casos o log da unidade diz o resto: `podman exec dgclaw-<slug> journ
 
 ## Reparo do noVNC
 
-Para quem administra o servidor. Siga na ordem e não pule as conferências: o apt e o dpkg rodam como root,
-seguem link de pasta e executam os scripts do pacote guardados em `/var/lib/dpkg/info`. As conferências
-mostram só contagens, nunca nomes de arquivo, porque um nome pode ter sido escolhido por outra conta.
+Para quem administra o servidor. O apt e o dpkg rodam como root, seguem link de pasta e executam os scripts
+do pacote guardados em `/var/lib/dpkg/info`, por isso o reparo só acontece depois de três conferências. Cada
+uma imprime uma linha `x` para cada problema e termina com `fim` e o código de saída do `find`. Ela só passa
+quando a saída inteira é a linha `fim 0`. Qualquer outra saída (uma linha `x`, ou outro número depois de
+`fim`) quer dizer problema ou conferência incompleta: **pare**, sem reparar nada. Nenhuma conferência mostra
+nome de arquivo, porque um nome pode ter sido escolhido por outra conta. Elas cobrem só o caminho do noVNC e
+os arquivos do pacote; scripts de outros pacotes e a configuração do apt ficam de fora, como em qualquer
+outro `apt-get` do servidor.
 
 1. Leia a mensagem da Tela. Ela diz o caminho exato que falhou e o motivo.
-2. Confira o caminho e o registro do pacote. Os dois comandos abaixo têm que mostrar `0`: o primeiro conta as
-   pastas do caminho que são link, têm outro dono ou aceitam escrita de grupo ou outros; o segundo faz o mesmo
-   com os arquivos do pacote em `/var/lib/dpkg/info`. Se o `/usr/share/novnc` não existe, o primeiro avisa
-   isso e a contagem das outras pastas continua valendo.
+2. Confira as pastas do caminho e os arquivos do pacote em `/var/lib/dpkg/info` (link, outro dono, escrita de
+   grupo ou outros):
 
    ```
-   sudo find / /usr /usr/share /usr/share/novnc /var /var/lib /var/lib/dpkg /var/lib/dpkg/info -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \) -printf . | wc -c
-   sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf . | wc -c
+   sudo find / /usr /usr/share /var /var/lib /var/lib/dpkg /var/lib/dpkg/info -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
    ```
 
-   Se alguma coisa falhou aqui, não repare o noVNC. Corrigir a permissão não basta, porque o que estava ali
-   pode ter sido trocado, inclusive os scripts do pacote. Trate o servidor como possivelmente comprometido e
-   restaure de uma fonte confiável antes de rodar qualquer apt ou dpkg.
-3. Confira o que está dentro de `/usr/share/novnc`, onde o pacote é extraído (pule se a pasta não existe). O
-   comando abaixo tem que mostrar `0`; os links de arquivo do próprio pacote (`vnc_auto.html` e, no Ubuntu
-   24.04, `index.html`) não entram na conta:
+3. Confira `/usr/share/novnc` e o que está dentro dela, onde o pacote é extraído. Se ela não existe (nem
+   como link), a conferência já dá `fim 0`. Os links de arquivo do próprio pacote (`vnc_auto.html` e, no
+   Ubuntu 24.04, `index.html`) não contam:
 
    ```
-   d=/usr/share/novnc; sudo find "$d" \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf . | wc -c
+   d=/usr/share/novnc; if sudo test -L "$d" -o -e "$d"; then sudo find "$d" \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf 'x\n' 2>/dev/null; echo "fim $?"; else echo "fim 0"; fi
    ```
 
-   Se der mais que `0`, ou se o `/usr/share/novnc` é personalizado ou de outro serviço, não reinstale por
-   cima: mova a pasta inteira para fora, por exemplo `sudo mv /usr/share/novnc /root/novnc-guardado`, e siga
-   com o caminho livre.
-4. Veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+   Se o passo 2 ou o 3 não deu `fim 0` e você não sabe por quê, trate o servidor como possivelmente
+   comprometido: corrigir a permissão não basta, porque o que estava ali pode ter sido trocado, inclusive os
+   scripts do pacote. Se o `/usr/share/novnc` é personalizado ou de outro serviço, guarde-o fora dali você
+   mesmo e recomece do passo 2.
+4. Com as três conferências em `fim 0`, veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
 
    | Resultado | O que fazer |
    | --- | --- |
    | `install ok installed` | arquivo faltando ou alterado: `sudo apt-get install --reinstall novnc` |
    | `hold ok installed` | instalado e retido: decida sobre a retenção antes de reinstalar |
-   | `unpacked`, `half-installed` ou `half-configured` no fim | instalação interrompida: `sudo dpkg --configure novnc` e depois reinstale |
+   | `unpacked`, `half-configured`, `triggers-awaited` ou `triggers-pending` no fim | configuração interrompida: `sudo dpkg --configure novnc` e depois reinstale |
+   | `half-installed` no fim | extração interrompida: `sudo apt-get install --reinstall novnc` |
    | sem registro, `not-installed` ou `config-files` | ausente: `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`) |
+   | qualquer outro resultado | pare |
 
-5. Rode o comando da tabela só depois dos passos 2 e 3 darem certo.
-6. Abra a Tela de novo.
+5. Abra a Tela de novo.
 
 ## Variáveis do painel
 
