@@ -40,7 +40,7 @@ Com o modo de ouvir (🔊) ligado, a tela manda `voz: true` no corpo do `/send` 
 agente com `voz="1"` no fim dos atributos: `<dgchat from chat msg ts voz="1">texto</dgchat>`. O
 significado é que a resposta vai ser OUVIDA, então o agente responde curto, em frases simples e
 faladas, sem tabela, lista longa nem URL. Só o booleano `true` liga (qualquer outro valor sai sem o
-atributo) e comando de barra nunca leva a tag. Quem lê o envelope pega `from`, `chat`, `msg` e `ts`
+atributo) e comando de barra nunca leva a tag: com `tela: true`, um comando que iria cru ao motor recebe 400 `TELA_COMANDO_CRU`, e a skill convertida em envelope (Codex) conserva `tela="1"`. Quem lê o envelope pega `from`, `chat`, `msg` e `ts`
 por nome, então o atributo extra passa sem efeito e a tela não o mostra.
 
 ## Tela: a conversa ao lado do navegador do agente

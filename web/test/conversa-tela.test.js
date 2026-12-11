@@ -57,7 +57,7 @@ test('a página carrega o script e o CSS novos, e o conversa.js manda tela:true 
   const html = pub('conversa.html');
   assert.ok(html.indexOf('/conversa-tela.js') < html.indexOf('/conversa.js"'), 'o módulo carrega antes do conversa.js');
   assert.match(html, /href="\/conversa-tela\.css"/);
-  assert.match(pub('conversa.js'), /DGConversaTela\.ativo\) corpo\.tela = true/);
+  assert.match(pub('conversa.js'), /if \(NA_TELA\) corpo\.tela = true/);
   const css = pub('conversa-tela.css');
   for (const alvo of ['#cabecalho', '#menuPonto', '#trocaBaixo']) assert.ok(css.includes('html.conversa-na-tela ' + alvo), alvo);
 });
@@ -96,4 +96,24 @@ test('o CSS embutido esconde o cabeçalho, mas deixa o botão do olho (modo sigi
   assert.ok(!/#cabecalho\s*(,|$)/.test(escondidos.replace(/\s+/g, ' ').trim().replace(/#cabecalho > :not\(\.ferr\)/g, '')), '#cabecalho inteiro não pode ser escondido');
   assert.match(escondidos, /#tools > :not\(#btnSigilo\)/, 'só os outros botões de #tools somem');
   assert.match(escondidos, /#cabecalho > :not\(\.ferr\)/, 'o resto do cabeçalho some, menos o grupo que guarda #tools');
+});
+
+test('conversa.js: tela:true vem da URL, e sem o módulo o envio é bloqueado com aviso', () => {
+  const js = pub('conversa.js');
+  assert.match(js, /NA_TELA = window\.self !== window\.top && \(q => q\.get\('embutida'\) === '1' && q\.get\('contexto'\) === 'tela'\)\(new URLSearchParams\(location\.search\)\)/);
+  assert.ok(!/DGConversaTela\.ativo\) corpo\.tela/.test(js), 'tela:true não depende mais do módulo');
+  assert.match(js, /if \(!NA_TELA \|\| window\.DGConversaTela\) return false;\s*mostraAviso\('A conversa da Tela não carregou por completo\. Recarregue a página\.'\);\s*return true;/);
+  assert.match(js, /function enviarDoCampo\(\) \{\s*if \(bloqueioDaTela\(\)\) return;/);
+});
+
+test('conversa.js: na Tela, despacho depois de 60 s do Enter não sai e mantém o texto no campo', () => {
+  const js = pub('conversa.js');
+  assert.match(js, /LIMITE_ENVIO_TELA_MS = 60000/);
+  assert.match(js, /if \(NA_TELA\) enviouNaTelaEm = Date\.now\(\);/);
+  const m = /function despachaAnexos\(\) \{([\s\S]*?)\n  const lista =/.exec(js);
+  assert.ok(m, 'achou despachaAnexos');
+  const trecho = m[1];
+  assert.match(trecho, /Date\.now\(\) - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS/);
+  assert.match(trecho, /mostraAviso\('O envio demorou\. Confira a página na Tela e envie de novo\.'\);\s*return;/);
+  assert.ok(!/entrada\.value = ''/.test(trecho), 'o campo não é limpo antes do bloqueio');
 });

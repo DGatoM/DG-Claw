@@ -1333,6 +1333,16 @@ function fechaFaixaAviso() {
 }
 /* Resultado de uma ação do dono (ex.: Parar): sempre aparece, sem passar pelo histórico de avisos dispensados. */
 const mostraSempre = (el, t) => faixa(el, t);
+/* Conversa ao lado da Tela: decidido pela própria URL, não pelo módulo conversa-tela.js. Se a URL é de Tela e o
+   módulo não carregou, o envio é bloqueado em vez de sair como conversa normal (sem tela="1" no envelope). */
+const NA_TELA = window.self !== window.top && (q => q.get('embutida') === '1' && q.get('contexto') === 'tela')(new URLSearchParams(location.search));
+const LIMITE_ENVIO_TELA_MS = 60000;
+let enviouNaTelaEm = 0;
+function bloqueioDaTela() {
+  if (!NA_TELA || window.DGConversaTela) return false;
+  mostraAviso('A conversa da Tela não carregou por completo. Recarregue a página.');
+  return true;
+}
 const mostraAviso = t => {
   if (t && PURO.avisoDescansando(avisosFechados(), t, Date.now())) return;
   faixa(fAviso, t);
@@ -3252,6 +3262,12 @@ function enviarComAnexos() {
    locais das prévias passam pro balão (ele é que as libera depois). */
 function despachaAnexos() {
   enviarQuandoSubir = false;
+  if (NA_TELA && Date.now() - enviouNaTelaEm > LIMITE_ENVIO_TELA_MS) {
+    // o dono pode ter mudado de página enquanto o anexo subia: o texto e os anexos ficam, e ele envia de novo
+    estadoOcioso();
+    mostraAviso('O envio demorou. Confira a página na Tela e envie de novo.');
+    return;
+  }
   const lista = anexos.map(a => ({ id: a.id, kind: a.kind, nome: a.nome, path: a.path,
                                    bytes: a.bytes, previa: a.semPrevia ? null : a.url }));
   for (const a of anexos) if (a.semPrevia && a.url) URL.revokeObjectURL(a.url);
@@ -4191,7 +4207,7 @@ async function mandaTexto(pend, semEsperar) {
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
-  if (window.DGConversaTela && window.DGConversaTela.ativo) corpo.tela = true;   // conversa ao lado da Tela do painel: o agente age na página que o dono está vendo
+  if (NA_TELA) corpo.tela = true;   // conversa ao lado da Tela do painel (decidido pela URL): o agente age na página que o dono está vendo
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
@@ -4910,6 +4926,8 @@ wrap.addEventListener('click', async ev => {
 
 /* ── Modo texto e toggles ─────────────────────────────────────────────────── */
 function enviarDoCampo() {
+  if (bloqueioDaTela()) return;
+  if (NA_TELA) enviouNaTelaEm = Date.now();
   if (anexos.length) {
     // a legenda é o texto do campo: despachaAnexos lê e limpa o campo sozinho
     enviarComAnexos();
