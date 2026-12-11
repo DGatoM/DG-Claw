@@ -7,6 +7,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto.
+
+**Aviso da assinatura mais claro.** O aviso que aparece na primeira atualização com assinatura (e na instalação nova) agora explica por que as versões são assinadas, mostra a impressão digital da chave, diz para conferi-la no grupo oficial do DG Claw ou na aula oficial da CPDF e avisa que essa conferência acontece uma vez só: as próximas atualizações são conferidas sozinhas.
+
+### Como atualizar
+
+Rode o instalador de novo (`sudo ./install.sh`) ou peça ao Admin para atualizar. O instalador coloca o noVNC no servidor, e sem ele a Tela não abre.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.

@@ -216,3 +216,106 @@ test('página e script executáveis do painel vêm do host; documento de um agen
     assert.match(arquivo.headers['content-security-policy'], /sandbox/);
   } finally { await s.fechar(); }
 });
+
+/** Painel que responde ao /tela/novnc/* com o status pedido e HTML do agente (que nunca pode chegar ao navegador). */
+async function cenarioNovnc(statusDoPainel) {
+  const os = require('node:os');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'dgclaw-novnc-'));
+  fs.mkdirSync(path.join(pasta, 'app', 'locale'), { recursive: true });
+  fs.writeFileSync(path.join(pasta, 'vnc.html'), '<html><script src="app/error-handler.js"></script><script type="module" src="app/ui.js"></script>DO-HOST</html>');
+  fs.writeFileSync(path.join(pasta, 'app', 'ui.js'), '// ui do host');
+  fs.writeFileSync(path.join(pasta, 'app', 'locale', 'pt_BR.json'), '{"a":"b"}');
+  fs.writeFileSync(path.join(pasta, 'outra.html'), '<html>OUTRA-DO-HOST</html>');
+  fs.writeFileSync(path.join(pasta, 'segredo.js'), 'segredo');
+  fs.mkdirSync(path.join(pasta, 'fora'));
+  fs.symlinkSync(path.join(pasta, 'segredo.js'), path.join(pasta, 'app', 'link.js'));
+  const anterior = process.env.DGCLAW_NOVNC_DIR;
+  process.env.DGCLAW_NOVNC_DIR = pasta;
+  const painel = http.createServer((req, res) => {
+    if (statusDoPainel !== 200) { res.writeHead(statusDoPainel, statusDoPainel === 302 ? { Location: '/p/ana/login' } : {}); res.end('RESPOSTA-DO-PAINEL'); return; }
+    res.writeHead(200, { 'Content-Type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' });
+    res.end('DO-AGENTE');
+  });
+  const porta = await new Promise((r) => painel.listen(0, '127.0.0.1', () => r(painel.address().port)));
+  const arquivoProxy = path.join(pasta, 'proxy.txt');
+  fs.writeFileSync(arquivoProxy, `${VALOR_PROXY}\n`);
+  const t = await subirWeb({ agentes: [
+    { slug: 'admin', nome: 'Admin', tipo: 'admin', runner: 'http://127.0.0.1:1', agente_id: 'a0' },
+    { slug: 'ana', nome: 'Ana', runner: 'http://127.0.0.1:1', agente_id: 'a1', porta_painel: porta, proxy_segredo_arquivo: arquivoProxy },
+  ] });
+  await t.login();
+  return {
+    t, pasta,
+    fechar: async () => {
+      await t.fechar(); painel.closeAllConnections(); await new Promise((r) => painel.close(r));
+      if (anterior === undefined) delete process.env.DGCLAW_NOVNC_DIR; else process.env.DGCLAW_NOVNC_DIR = anterior;
+      fs.rmSync(pasta, { recursive: true, force: true });
+    },
+  };
+}
+
+test('noVNC: vnc.html e estáticos saem do host, com nonce e sem download', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    const v = await s.t.c.get('/p/ana/tela/novnc/vnc.html?autoconnect=1');
+    assert.equal(v.status, 200);
+    assert.match(v.headers['content-type'], /^text\/html/);
+    assert.ok(!v.headers['content-disposition']);
+    assert.ok(v.texto.includes('DO-HOST') && !v.texto.includes('DO-AGENTE'));
+    const nonce = /script-src 'nonce-([^']+)'/.exec(v.headers['content-security-policy'])[1];
+    assert.match(v.headers['content-security-policy'], /'strict-dynamic'/);
+    assert.equal(v.texto.split(`<script nonce="${nonce}"`).length - 1, 2);
+    const js = await s.t.c.get('/p/ana/tela/novnc/app/ui.js');
+    assert.equal(js.status, 200);
+    assert.match(js.headers['content-type'], /^text\/javascript/);
+    assert.equal(js.texto, '// ui do host');
+    const json = await s.t.c.get('/p/ana/tela/novnc/app/locale/pt_BR.json');
+    assert.match(json.headers['content-type'], /^application\/json/);
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: outro html, caminhos com .. e link simbólico não saem executáveis', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    for (const c of ['/p/ana/tela/novnc/outra.html', '/p/ana/tela/novnc/../outra.html', '/p/ana/tela/novnc/%2e%2e/outra.html',
+      '/p/ana/tela/novnc/app/%2e%2e/outra.html', '/p/ana/tela/novnc//outra.html', '/p/ana/tela/novnc/app/link.js']) {
+      const r = await s.t.c.get(c);
+      assert.ok(!/^text\/html/.test(r.headers['content-type'] || ''), c);
+      assert.ok(!r.texto.includes('OUTRA-DO-HOST') && !r.texto.includes('segredo'), c);
+      assert.ok(r.status === 404 || /attachment/.test(r.headers['content-disposition'] || ''), c + ' status ' + r.status);
+    }
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: painel que responde 302 ou 502 não libera o arquivo do host', async () => {
+  for (const status of [302, 502]) {
+    const s = await cenarioNovnc(status);
+    try {
+      const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+      assert.equal(r.status, status);
+      assert.ok(!r.texto.includes('DO-HOST'));
+    } finally { await s.fechar(); }
+  }
+});
+
+test('noVNC: html arbitrário do agente em outros caminhos continua como anexo', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    for (const c of ['/p/ana/arquivo.html', '/p/ana/tela/qualquer.html']) {
+      const r = await s.t.c.get(c);
+      assert.equal(r.headers['content-type'], 'application/octet-stream', c);
+      assert.match(r.headers['content-disposition'], /attachment/, c);
+    }
+  } finally { await s.fechar(); }
+});
+
+test('noVNC: sem o pacote instalado, vnc.html dá 503 com o motivo', async () => {
+  const s = await cenarioNovnc(200);
+  try {
+    process.env.DGCLAW_NOVNC_DIR = path.join(s.pasta, 'nao-existe');
+    const r = await s.t.c.get('/p/ana/tela/novnc/vnc.html');
+    assert.equal(r.status, 503);
+    assert.match(r.texto, /sudo apt-get install -y novnc/);
+    assert.match(r.headers['content-type'], /^text\/plain/);
+  } finally { await s.fechar(); }
+});

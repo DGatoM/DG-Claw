@@ -12,6 +12,52 @@ const mimes = new Map(Object.entries({
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
 }));
 const telas = new Map();
+// Arquivos estáticos do noVNC: vêm do pacote `novnc` do servidor, nunca do container do agente.
+const mimesNovnc = new Map(Object.entries({
+  '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg', '.oga': 'audio/ogg',
+}));
+const caminhoNovnc = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+
+// Serve a Tela (noVNC) a partir dos arquivos do servidor. O 200 do painel do agente é a autorização:
+// sem login ele responde 302 e sem Tela responde 502, e esses casos seguem pelo caminho normal.
+function servirNovnc(req, res, resto, pres) {
+  if (!caminhoNovnc.test(resto)) return false;
+  const ext = path.extname(resto);
+  const ehVnc = resto === 'vnc.html';
+  const tipo = ehVnc ? 'text/html; charset=utf-8' : mimesNovnc.get(ext);
+  pres.destroy();
+  const texto = (status, msg) => {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(msg);
+    return true;
+  };
+  const pasta = process.env.DGCLAW_NOVNC_DIR || '/usr/share/novnc';
+  let raiz;
+  try { raiz = fs.realpathSync(pasta); } catch {
+    return ehVnc
+      ? texto(503, 'A Tela precisa do noVNC instalado no servidor. Rode o instalador de novo (sudo ./install.sh) ou: sudo apt-get install -y novnc')
+      : texto(404, 'Arquivo do noVNC nao encontrado: o noVNC nao esta instalado no servidor.');
+  }
+  const arq = path.join(raiz, resto);
+  try {
+    if (!tipo || !arq.startsWith(raiz + path.sep) || fs.realpathSync(arq) !== arq || !fs.statSync(arq).isFile()) throw new Error();
+    const bytes = fs.readFileSync(arq);
+    const cab = { 'Content-Type': tipo, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
+    let corpo = bytes;
+    if (ehVnc) {
+      const nonce = crypto.randomBytes(24).toString('base64');
+      corpo = Buffer.from(bytes.toString('utf8').replace(/<script(?=[\s>])/gi, '<script nonce="' + nonce + '"'));
+      cab['Cache-Control'] = 'private, no-store';
+      cab['Content-Security-Policy'] = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
+    }
+    cab['Content-Length'] = corpo.length;
+    res.writeHead(200, cab);
+    res.end(req.method === 'HEAD' ? undefined : corpo);
+  } catch { return texto(404, 'Arquivo do noVNC nao encontrado ou nao permitido.'); }
+  return true;
+}
 
 // Somente o código instalado no host pode executar na origem que recebe o cookie do dono.
 function servirFachada(req, res, slug, pres) {
@@ -38,6 +84,7 @@ function servirFachada(req, res, slug, pres) {
     res.end(req.method === 'HEAD' ? undefined : pagina);
     return true;
   }
+  if (nome.startsWith('/tela/novnc/')) return servirNovnc(req, res, nome.slice('/tela/novnc/'.length), pres);
   if (!/^\/(?:css|js|assets)\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(nome)) return false;
   const arq = path.join(publicos, nome);
   const tipo = mimes.get(path.extname(nome));

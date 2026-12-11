@@ -229,8 +229,11 @@ assinatura_inicializar_instalacao() (
     chmod 755 "$temp" || return 1
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
     [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
-    info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
-    _ass_impressoes "$ASS_ANCORA"
+    info "Proteção das atualizações ligada. Desde a versão 1.2.0, toda versão do DG Claw sai assinada pela equipe da CPDF, e o seu servidor só instala uma atualização se a assinatura for a oficial. Assim ninguém consegue empurrar uma cópia alterada do programa para você."
+    printf '   Impressão digital da chave oficial (é a identidade da assinatura):\n'
+    _ass_impressoes "$ASS_ANCORA" | sed 's/^/     /'
+    printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, não precisa fazer mais nada. Se for diferente, pare por aqui e avise no grupo oficial antes de usar o DG Claw.\n'
+    printf '   Isto acontece uma vez só: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n'
 )
 
 # _ass_persistir <arquivo de chaves> [commit]: grava a ancora, o marcador "ativada" e (se vier) o commit instalado.
@@ -289,11 +292,13 @@ _ass_aviso_adocao() {
     fi
     if [ -n "$para" ] && tmp="$(mktemp)" && _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
         imp="$(_ass_impressoes "$tmp")"
-        aviso "esta e a atualizacao em que o DG Claw passa a conferir a assinatura das versoes. Como a sua instalacao ainda nao tem a chave, esta vez nao da para conferir: a chave vem junto com a versao nova."
-        printf '   Impressao digital da chave que passa a valer:\n' >&2
+        aviso "a partir da versão 1.2.0, toda atualização do DG Claw sai assinada pela equipe da CPDF. Isso garante que o seu servidor só instale versões oficiais, e não uma cópia alterada por outra pessoa."
+        printf '   Por que você está vendo isto: o seu servidor ainda não tem a chave da assinatura oficial. Ela chega junto com esta versão, então esta é a única vez em que a conferência depende de você.\n' >&2
+        printf '   Impressão digital da chave oficial (é a identidade da assinatura):\n' >&2
         printf '%s\n' "$imp" | sed 's/^/     /' >&2
-        printf '   Confira se ela e a mesma que o Danilo divulgou fora do repositorio (aula, site ou mensagem direta). Se for diferente, nao siga: interrompa agora (Ctrl+C) ou volte com sudo dgclaw atualizar --voltar <backup>.\n' >&2
-        printf '   Para nao depender disto, entregue o arquivo de chaves de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo> (veja docs/ASSINATURA.md).\n' >&2
+        printf '   O que fazer agora: compare essa impressão com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF. Se for igual, não precisa fazer nada: a atualização segue sozinha. Se for diferente, interrompa agora com Ctrl+C e avise no grupo oficial; se a atualização já tiver terminado, volte para a versão anterior com: sudo dgclaw atualizar --voltar <backup>.\n' >&2
+        printf '   Isto não vai se repetir: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n' >&2
+        printf '   Opcional, para quem quer conferir até esta primeira vez: peça o arquivo de chaves no grupo oficial e rode sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo> (veja docs/ASSINATURA.md).\n' >&2
         rm -f "$tmp"
     else
         [ -z "${tmp:-}" ] || rm -f "$tmp"

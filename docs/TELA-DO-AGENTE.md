@@ -11,6 +11,11 @@ do painel. O Admin não tem o item: ele não tem navegador. Ao entrar, se a senh
 definida, a aba abre direto no formulário "Defina a senha da tela" (de 6 a 8 caracteres) e, depois de
 gravar, a tela abre sozinha.
 
+Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo Web a partir do pacote
+`novnc` do próprio servidor, que o instalador coloca no lugar. Eles não vêm do container do agente: o
+painel nunca executa, na origem que recebe o cookie do dono, código que veio de dentro de um agente. Sem
+o pacote a Tela não abre e o Web responde com o motivo; a correção é `sudo apt-get install -y novnc`.
+
 ## Para que serve
 
 - **O dono faz os logins dos sistemas.** Site com usuário, senha, 2FA ou captcha: o dono entra

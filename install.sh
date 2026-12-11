@@ -852,6 +852,30 @@ instalar_ffmpeg() {
     return 0
 }
 
+# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
+# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
+# instalacao: se o apt falhar, avisa o que rodar e segue. Idempotente e sem reiniciar servico.
+instalar_novnc() {
+    if pacote_instalado novnc || [ -f "$R/usr/share/novnc/vnc.html" ]; then
+        ok "noVNC ja instalado (Tela do agente)"
+        return 0
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] apt-get install -y novnc\n'
+        return 0
+    fi
+    info "instalando o noVNC (Tela do agente no painel)"
+    local rc=0
+    printf '\n$ apt-get install -y novnc\n' >>"$LOG_INSTALAR"
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: apt-get install -y novnc"
+    else
+        ok "noVNC instalado"
+    fi
+    return 0
+}
+
 # --- 3. dominio -----------------------------------------------------------------
 escolher_dominio() {
     passo "Escolhendo o endereco do painel"
@@ -2621,6 +2645,7 @@ main() {
             falha "nao consegui reservar os IDs de isolamento do navegador." "confira a reserva containers nas tabelas de IDs subordinados da VPS."
     fi
     instalar_ffmpeg
+    instalar_novnc
     configurar_rede_containers
     escolher_dominio
     instalar_codigo
