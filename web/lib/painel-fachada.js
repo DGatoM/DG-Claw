@@ -160,7 +160,10 @@ function servirNovnc(req, res, slug, opcoes) {
         + `.forEach(function(e){Object.defineProperty(P,e[0],{value:e[1],writable:false,configurable:false});});`
         + `}catch(e){try{window.stop();}catch(_){}document.documentElement.textContent='A Tela n\\u00e3o abriu: este navegador n\\u00e3o deixou proteger a conex\\u00e3o com o agente. Atualize o navegador e abra a Tela de novo.';throw e;}`
         // Campo de senha da Tela: x11vnc so le 8 caracteres e o navegador nao deve guardar a senha como login.
-        + `try{var Q=function(){try{var i=document.getElementById('noVNC_password_input');if(i){i.maxLength=8;i.autocomplete='new-password';}}catch(e){}};`
+        // Host, porta, caminho e criptografia somem da tela: o destino e fixo, e trocar o caminho so faria o dono digitar a
+        // senha de outro agente para este (o noVNC reativa os campos ao desconectar, por isso a linha inteira fica escondida).
+        + `try{var Q=function(){try{var i=document.getElementById('noVNC_password_input');if(i){i.maxLength=8;i.autocomplete='new-password';}}catch(e){}`
+        + `['host','port','path','encrypt'].forEach(function(k){try{var c=document.getElementById('noVNC_setting_'+k),li=c&&c.closest('li');if(li)li.style.setProperty('display','none','important');}catch(e){}});};`
         + `if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',Q);else Q();}catch(e){}`
         + `try{var o=new URLSearchParams(l.search),n=new URLSearchParams();`
         + `['autoconnect','resize','reconnect','reconnect_delay'].forEach(function(k){if(o.has(k))n.set(k,o.get(k));});`
