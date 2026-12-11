@@ -7,6 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Tela do agente: senha em cima, tela cheia e conversa ao lado.** A aba Tela do painel agora começa pela senha: quem
+ainda não tem vê "Primeiro acesso? Crie a senha da Tela" logo no topo, e quem já tem vê uma linha curta com o botão
+"Alterar senha". A conferência de três itens virou uma linha de selos, e os problemas continuam aparecendo embaixo
+quando existem. Com a Tela aberta, o botão "Tela cheia" faz o navegador do agente ocupar a janela inteira, e a conversa
+com o mesmo agente abre pelo botão Conversa, no topo, numa coluna à direita (no celular, num painel por cima da Tela). Ela
+começa recolhida, para não aparecer quando você mostra a Tela a alguém, e o botão do olho (modo sigilo) continua nela.
+Tudo o que você manda dessa conversa chega ao agente marcado como vindo da Tela (`tela="1"` no envelope, ou `tela: true`
+no `POST /api/v1/agents/<agente>/send`), e ele lê e navega na página que você está vendo e responde sobre ela. Preencher e salvar ficam
+com você: ele diz o que escrever em cada campo. Enquanto o agente trabalha, as
+bordas da Tela ganham um brilho azul. A instrução nova do agente entra sozinha na atualização, como as outras do ambiente.
+
 **Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente. O servidor também confere o começo de cada conexão da Tela e só deixa passar o login pela senha da Tela: se o agente pedir outro tipo de login (por exemplo, usuário e senha), a conexão é fechada e o motivo fica no log do Web.
 
 ### Como atualizar

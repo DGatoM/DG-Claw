@@ -298,10 +298,11 @@ test('compactação: reconstrução do zero dá o mesmo resultado da leitura inc
 
 // ── rotas ──────────────────────────────────────────────────────────────────
 
-async function cenario(opRunner) {
+async function cenario(opRunner, provedor = 'claude') {
   const rAna = criarRunnerFalso(Object.assign({ agenteId: 'ana1', sessionId: 'sess-ana-00001' }, opRunner));
   const pAna = await rAna.ouvir();
-  const { agente, home } = montaAgente('claude');
+  const { agente, home, skills } = montaAgente(provedor);
+  escreveSkill(skills, 'tela', cabecalho('tela', 'Usa a Tela do dono'));
   const reg = Object.assign({}, agente, { runner: `http://127.0.0.1:${pAna}`, transcripts_dir: path.join(pastaTemp('tr'), 'projects') });
   const t = await subirWeb({ agentes: [reg] });
   await t.login();
@@ -322,6 +323,27 @@ test('rotas: /send com "/compact" chega cru; "oi" e "//compact" chegam no envelo
     assert.match(b, /^<dgchat from="pessoa" chat="c_ana"[^>]*>oi<\/dgchat>$/);
     assert.match(c, /^<dgchat [^>]*>\/compact<\/dgchat>$/);
   } finally { await s.fechar(); }
+});
+
+test('rotas: com tela:true o Claude recusa comando cru (TELA_COMANDO_CRU) e o Codex leva a skill no envelope com tela="1"', async () => {
+  const cl = await cenario();
+  try {
+    for (const text of ['/tela', '/tela preenche o nome', '/compact']) {
+      const r = await cl.t.c.post('/api/v1/agents/ana/send', { json: { text, tela: true } });
+      assert.equal(r.status, 400, text); assert.equal(r.json.codigo, 'TELA_COMANDO_CRU');
+      assert.equal(r.json.erro, 'Comandos com barra (/) não são enviados pela conversa da Tela; mande o pedido em texto ou use a conversa normal.');
+    }
+    assert.equal(cl.rAna.rec.inputs.length, 0, 'nada chegou ao runner');
+    const normal = await cl.t.c.post('/api/v1/agents/ana/send', { json: { text: '/tela' } });
+    assert.equal(normal.status, 200, 'sem tela:true o comando cru segue como antes');
+  } finally { await cl.fechar(); }
+  const cx = await cenario({}, 'codex');
+  try {
+    const r = await cx.t.c.post('/api/v1/agents/ana/send', { json: { text: '/tela preenche o nome', tela: true } });
+    assert.equal(r.status, 200); assert.equal(r.json.comando.entregue_como, 'envelope');
+    const [a] = cx.rAna.rec.inputs.map((i) => i.text);
+    assert.match(a, /^<dgchat [^>]* tela="1"[^>]*>Rode a skill "tela"[\s\S]*preenche o nome<\/dgchat>$/);
+  } finally { await cx.fechar(); }
 });
 
 test('rotas: /send de comando inexistente ou que não roda é recusado sem chegar no runner', async () => {

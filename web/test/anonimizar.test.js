@@ -273,6 +273,32 @@ test('texto digitado: só com a opção ligada, só valores já conhecidos, sem 
   } finally { await s.fechar(); }
 });
 
+test('Correção no envio pela Tela: token do Telegram é recusado sobre o texto original, mesmo que a tabela troque o prefixo numérico', async () => {
+  const s = await cenario();
+  try {
+    await liga(s, 'ana', { aplicar_no_que_digito: true });
+    // a tabela troca o número do bot; o filtro é substituído para o caso não depender de o motor falso detectar esse formato
+    s.t.web.anonimizar.trocarDigitado = (slug, texto) => ({ texto: texto.replace('123456789', '[TELEFONE_1]'), trocas: 1 });
+    const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
+    const n0 = s.rAna.rec.inputs.length;
+    const r = await s.c.post('/api/v1/agents/ana/send', { json: { text: token, tela: true, cliente_id: `dig-${String(++seq).padStart(8, '0')}` } });
+    assert.equal(r.status, 400, r.texto);
+    assert.equal(r.json.codigo, 'TELA_TOKEN');
+    assert.ok(!r.texto.includes(token));
+    assert.equal(s.rAna.rec.inputs.length, n0);
+    // com prefixo (como o envio de um visual interativo) também é recusado
+    const r2 = await s.c.post('/api/v1/agents/ana/send', { json: { text: `[do visual "Formulário"] ${token}`, tela: true, cliente_id: `dig-${String(++seq).padStart(8, '0')}` } });
+    assert.equal(r2.status, 400, r2.texto);
+    assert.equal(r2.json.codigo, 'TELA_TOKEN');
+    assert.equal(s.rAna.rec.inputs.length, n0);
+    // dentro de uma URL da API do Telegram (sem separador antes do número)
+    const r3 = await s.c.post('/api/v1/agents/ana/send', { json: { text: `por que falhou? https://api.telegram.org/bot${token}/getMe`, tela: true, cliente_id: `dig-${String(++seq).padStart(8, '0')}` } });
+    assert.equal(r3.status, 400, r3.texto);
+    assert.equal(r3.json.codigo, 'TELA_TOKEN');
+    assert.equal(s.rAna.rec.inputs.length, n0);
+  } finally { await s.fechar(); }
+});
+
 test('trocarValoresConhecidos: mais longo primeiro, palavra inteira, sem acento, dígitos com pontuação', () => {
   const tab = [
     { tipo: 'PESSOA', valor: 'Maria Souza', marcador: '[PESSOA_1]' },
