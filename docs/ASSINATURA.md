@@ -63,6 +63,12 @@ sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_si
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
 
+### Limites conhecidos da primeira adoção
+
+Na primeira adoção o servidor ainda não tem a chave oficial, então a versão que a traz não tem como ser conferida por ele, e o instalador dessa versão roda como administrador do servidor. O DG Claw mostra a chave antes de instalar, guarda exatamente essa chave mostrada e confere que o clone está no commit que foi mostrado. Isso garante que a chave guardada é a que você viu, e não autentica a versão em si. O commit dessa primeira versão fica registrado como instalado, ou seja, a confiança nela é a do primeiro uso.
+
+O caminho que evita esse momento é rodar `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>` com o arquivo de chaves obtido fora do repositório, pelo grupo oficial do DG Claw ou pela aula oficial da CPDF. Se a instalação falhar e voltar sozinha, a chave mostrada continua guardada, e a próxima atualização já confere as versões com ela.
+
 ### Primeira atualização a partir da v1.1.0 publicada
 
 O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão pode pedir

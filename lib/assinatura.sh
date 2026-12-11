@@ -3,7 +3,7 @@
 #
 # Carregado com `source` pelo bin/dgclaw (junto com lib/atualizar.sh), nunca executado. Usa as
 # funcoes de lib/comum.sh e de lib/atualizar.sh (falha, ok, info, aviso, _git).
-# shellcheck disable=SC2154
+# shellcheck disable=SC2154,SC2034
 #
 # O problema: o `dgclaw atualizar` baixa o codigo do GitHub e roda o install.sh dele como root. Quem
 # controlasse o repositorio (ou o clone) executaria codigo como root em todo servidor. A defesa e a
@@ -44,6 +44,8 @@ ATU_ASSINATURA_CHAVE=""    # arquivo temporario com o allowed_signers que serve 
 ATU_EXIGIR_ASSINATURA=0
 ATU_CHAVE_EXTERNA=""
 ASS_DESTINO=""             # o commit da tag assinada aceita (vazio = nao se aplica)
+ASS_ADOCAO_HEAD=""         # o commit conferido antes do instalador na adocao
+ASS_ADOCAO_CANONICO=""     # as chaves (versao canonica) que o aviso de adocao mostrou: so elas podem virar ancora
 
 # _ass_git <argumentos>: git no clone, neutralizado para verificar assinatura.
 _ass_git() {
@@ -60,39 +62,68 @@ assinatura_limpar() {
     ATU_ASSINATURA_CHAVE=""
 }
 
-# _ass_impressoes <arquivo allowed_signers>: uma linha por chave, com a impressao digital (SHA256:...).
-_ass_impressoes() {
-    local arq="$1" linha chave tmp
-    command -v ssh-keygen >/dev/null 2>&1 || { printf '(sem ssh-keygen para calcular a impressao digital)\n'; return 0; }
+# _ass_canonico <arquivo> <saida>: o UNICO leitor do allowed_signers. Aceita so o formato oficial, linha a linha:
+#   releases namespaces="git" ssh-ed25519 <base64>
+# (espaco simples, nada antes nem depois). Qualquer outra linha reprova o arquivo inteiro, porque o OpenSSH le
+# opcoes, aspas e tipos de chave de um jeito que um awk nao reproduz. Em caso de sucesso grava em <saida> a
+# versao regravada (uma linha por chave) e devolve 0; senao devolve 1 e nao toca em <saida>. Em caso de sucesso,
+# ASS_CANON_IMPRESSOES guarda as impressoes calculadas na validacao (uma por linha, na ordem).
+ASS_CANON_IMPRESSOES=""
+_ass_canonico() {
+    local LC_ALL=C
+    local arq="$1" saida="$2" linha tmp chave info fp n=0 vistas="" fmt imps=""
+    ASS_CANON_IMPRESSOES=""
+    fmt='^releases namespaces="git" ssh-ed25519 [A-Za-z0-9+/]+={0,2}$'
+    command -v ssh-keygen >/dev/null 2>&1 || return 1
+    [ -f "$arq" ] && [ -s "$arq" ] || return 1
+    # o bash descarta bytes NUL ao ler, entao uma linha com NUL passaria pelo formato; arquivo com NUL e recusado
+    tr -d '\000' <"$arq" | cmp -s - "$arq" || return 1
+    tmp="$(mktemp)" || return 1
+    chave="$(mktemp)" || { rm -f "$tmp"; return 1; }
     while IFS= read -r linha || [ -n "$linha" ]; do
-        case "$linha" in ''|'#'*) continue ;; esac
-        # a chave e o primeiro campo que comeca com um tipo ssh (ssh-ed25519, sk-ssh-..., ecdsa-...)
-        chave="$(printf '%s\n' "$linha" | awk '{for (i = 1; i < NF; i++) if ($i ~ /^(ssh-|sk-ssh-|ecdsa-sha2-)/) {print $i " " $(i + 1); exit}}')"
-        [ -n "$chave" ] || { printf '(linha que nao consegui ler como chave)\n'; continue; }
-        tmp="$(mktemp)" || continue
-        printf '%s\n' "$chave" >"$tmp"
-        ssh-keygen -lf "$tmp" 2>/dev/null | awk '{print $2}' || printf '(chave invalida)\n'
-        rm -f "$tmp"
+        if [[ ! "$linha" =~ $fmt ]]; then rm -f "$tmp" "$chave"; return 1; fi
+        printf '%s\n' "${linha#releases namespaces=\"git\" }" >"$chave" || { rm -f "$tmp" "$chave"; return 1; }
+        info="$(ssh-keygen -lf "$chave" 2>/dev/null)" || { rm -f "$tmp" "$chave"; return 1; }
+        case "$info" in *"(ED25519)") ;; *) rm -f "$tmp" "$chave"; return 1 ;; esac
+        fp="$(printf '%s\n' "$info" | awk '{print $2}')"
+        case " $vistas " in *" $fp "*) rm -f "$tmp" "$chave"; return 1 ;; esac
+        vistas="$vistas $fp"
+        imps="${imps}${fp}"$'\n'
+        n=$((n + 1))
+        [ "$n" -le 16 ] || { rm -f "$tmp" "$chave"; return 1; }
+        printf '%s\n' "$linha" >>"$tmp" || { rm -f "$tmp" "$chave"; return 1; }
     done <"$arq"
+    rm -f "$chave"
+    [ "$n" -ge 1 ] || { rm -f "$tmp"; return 1; }
+    local final
+    final="$(mktemp "$saida.XXXXXX")" || { rm -f "$tmp"; return 1; }
+    if cat "$tmp" >"$final" && mv -f "$final" "$saida"; then rm -f "$tmp"; ASS_CANON_IMPRESSOES="${imps%$'\n'}"; return 0; fi
+    rm -f "$tmp" "$final"
+    return 1
 }
 
-# _ass_chaves_validas <arquivo>: tem pelo menos uma chave que o ssh-keygen le, e nenhuma linha vira
-# autoridade certificadora (cert-authority aceitaria qualquer chave que ela assine).
+# _ass_impressoes <arquivo allowed_signers>: uma linha por chave da versao canonica, com a impressao digital (SHA256:...).
+_ass_impressoes() {
+    local can linhas
+    can="$(mktemp)" || return 1
+    if ! _ass_canonico "$1" "$can"; then
+        rm -f "$can"
+        printf '(arquivo de chaves fora do formato oficial)\n'
+        return 1
+    fi
+    linhas="$(grep -c . "$can")"
+    rm -f "$can"
+    [ "$(printf '%s\n' "$ASS_CANON_IMPRESSOES" | grep -c .)" = "$linhas" ] || { printf '(impressoes digitais nao conferem com o arquivo de chaves)\n'; return 1; }
+    printf '%s\n' "$ASS_CANON_IMPRESSOES"
+}
+
+# _ass_chaves_validas <arquivo>: o arquivo esta no formato oficial (ver _ass_canonico).
 _ass_chaves_validas() {
-    local arq="$1" linha chave tmp n=0
-    [ -s "$arq" ] || return 1
-    command -v ssh-keygen >/dev/null 2>&1 || return 1
-    while IFS= read -r linha || [ -n "$linha" ]; do
-        case "$linha" in ''|'#'*) continue ;; esac
-        case "$linha" in *cert-authority*) return 1 ;; esac
-        chave="$(printf '%s\n' "$linha" | awk '{for (i = 1; i < NF; i++) if ($i ~ /^(ssh-|sk-ssh-|ecdsa-sha2-)/) {print $i " " $(i + 1); exit}}')"
-        [ -n "$chave" ] || return 1
-        tmp="$(mktemp)" || return 1
-        printf '%s\n' "$chave" >"$tmp"
-        if ssh-keygen -lf "$tmp" >/dev/null 2>&1; then n=$((n + 1)); else rm -f "$tmp"; return 1; fi
-        rm -f "$tmp"
-    done <"$arq"
-    [ "$n" -ge 1 ]
+    local can rc=0
+    can="$(mktemp)" || return 1
+    _ass_canonico "$1" "$can" || rc=1
+    rm -f "$can"
+    return "$rc"
 }
 
 # _ass_ancora: monta o arquivo de chaves que serve de ancora. Origem, na ordem: o arquivo que a pessoa
@@ -110,10 +141,9 @@ _ass_ancora() {
             falha "o arquivo de chaves '$ATU_CHAVE_EXTERNA' (--chave-assinatura) nao existe ou esta vazio." \
                   "peca a quem mantem o DG Claw o arquivo allowed_signers e passe o caminho certo. Nada foi mudado."
         fi
-        cp "$ATU_CHAVE_EXTERNA" "$tmp"
-        if ! _ass_chaves_validas "$tmp"; then
+        if ! _ass_canonico "$ATU_CHAVE_EXTERNA" "$tmp"; then
             rm -f "$tmp"
-            falha "o arquivo de chaves '$ATU_CHAVE_EXTERNA' nao tem nenhuma chave valida (ou tem uma linha cert-authority, que nao e aceita)." \
+            falha "o arquivo de chaves '$ATU_CHAVE_EXTERNA' esta fora do formato oficial (so linhas 'releases namespaces=\"git\" ssh-ed25519 <chave>', sem comentario, sem cert-authority, ate 16 chaves distintas)." \
                   "peca a quem mantem o DG Claw o allowed_signers certo (veja docs/ASSINATURA.md). Nada foi mudado."
         fi
         ATU_ASSINATURA_CHAVE="$tmp"
@@ -121,11 +151,10 @@ _ass_ancora() {
         return 0
     fi
     if [ -s "$ASS_ANCORA" ]; then
-        cp "$ASS_ANCORA" "$tmp"
-        if ! _ass_chaves_validas "$tmp"; then
+        if ! _ass_canonico "$ASS_ANCORA" "$tmp"; then
             rm -f "$tmp"
             falha "a chave de assinatura gravada em $ASS_ANCORA esta ilegivel ou invalida." \
-                  "nao instalei nada. Entregue o arquivo de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers> (veja docs/ASSINATURA.md)."
+                  "nao instalei nada. A chave guardada esta fora do formato oficial que esta versao exige. Confira o arquivo allowed_signers oficial pelo grupo oficial do DG Claw (ou pela aula oficial da CPDF) e troque-o com: sudo install -m 644 -o root -g root <arquivo> $ASS_ANCORA ; depois rode a atualizacao de novo. Ou entregue o arquivo de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers> (veja docs/ASSINATURA.md)."
         fi
         ATU_ASSINATURA_CHAVE="$tmp"
         ASS_ORIGEM="a chave gravada nesta maquina ($ASS_ANCORA)"
@@ -206,11 +235,12 @@ _ass_area_protegida() {
 # Guarda a chave dessa instalação sem declarar seu HEAD autenticado: isso exige tag válida.
 assinatura_inicializar_instalacao() (
     [ "$ENSAIO" != 1 ] || return 0
-    local fonte="$1" temp
+    local fonte="$1" temp imps
     _ass_area_protegida
     command -v ssh-keygen >/dev/null || falha "falta ssh-keygen para conferir a chave pública." "instale o pacote openssh-client e repita."
     if [ -e "$ASS_ANCORA" ]; then
-        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança."
+        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura guardada neste servidor ($ASS_ANCORA) está fora do formato oficial que esta versão exige." \
+            "confira o arquivo allowed_signers oficial pelo grupo oficial do DG Claw (ou pela aula oficial da CPDF), troque-o com: sudo install -m 644 -o root -g root <arquivo> $ASS_ANCORA e rode a atualização de novo."
         [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA") || return 1
         [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO")
         return
@@ -223,22 +253,31 @@ assinatura_inicializar_instalacao() (
     fi
     temp=$(mktemp -d "$DG_ETC/.assinatura.XXXXXXXX") || return 1
     trap 'rm -rf -- "$temp"' EXIT
-    install -m 644 -- "$fonte" "$temp/allowed_signers" || return 1
-    _ass_chaves_validas "$temp/allowed_signers" || falha "a distribuição trouxe uma chave pública inválida." "confira a origem e a integridade do pacote."
+    _ass_canonico "$fonte" "$temp/allowed_signers" || falha "a distribuição trouxe uma chave pública inválida ou fora do formato oficial." "confira a origem e a integridade do pacote."
+    chmod 644 "$temp/allowed_signers" || return 1
     (umask 022; date +%F > "$temp/ativada") || return 1
     chmod 755 "$temp" || return 1
     mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
     [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
-    info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
-    _ass_impressoes "$ASS_ANCORA"
+    info "Proteção das atualizações ligada. Desde a versão 1.2.0, toda versão do DG Claw sai assinada pela equipe da CPDF, e o comando de atualizar (sudo dgclaw atualizar, ou pedir ao Admin) só instala uma versão nova se a assinatura for a oficial. Assim ninguém consegue empurrar uma cópia alterada do programa para você. Duas exceções ficam fora dessa garantia: a opção --sem-baixar, que instala o que já está na pasta do DG Claw neste servidor sem conferir assinatura, e as personalizações locais (dgclaw personalizar), que entram por cima da versão oficial. Nos dois casos o que não veio da versão assinada fica sob responsabilidade do dono, então só use --sem-baixar se você mesmo preparou essa pasta."
+    imps="$(_ass_impressoes "$ASS_ANCORA")" || falha "nao consegui calcular as impressoes digitais da chave guardada." "confira o arquivo $ASS_ANCORA e a origem do pacote."
+    printf '   Impressões digitais das chaves guardadas (%s chave(s); cada uma é uma identidade de assinatura):\n' "$(printf '%s\n' "$imps" | grep -c .)"
+    printf '%s\n' "$imps" | sed 's/^/     /'
+    printf '   O que fazer agora: compare a lista acima com a que foi divulgada no grupo oficial do DG Claw ou na aula oficial da CPDF, conferindo todas as impressões e também a quantidade de chaves. Se for exatamente igual, as chaves guardadas são as oficiais, e as próximas atualizações só serão instaladas se vierem assinadas por elas. Se tiver uma impressão diferente ou uma chave a mais, esta cópia do DG Claw não é a oficial e já rodou como administrador do servidor: não use o DG Claw e peça ajuda no grupo oficial antes de continuar usando esta VPS.\n'
+    printf '   Isto acontece uma vez só: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n'
 )
 
 # _ass_persistir <arquivo de chaves> [commit]: grava a ancora, o marcador "ativada" e (se vier) o commit instalado.
 _ass_persistir() {
+    local can rc=0
+    can="$(mktemp)" || return 1
+    _ass_canonico "$1" "$can" || { rm -f "$can"; return 1; }
     ( umask 022; mkdir -p "$ASS_DIR" && chmod 755 "$ASS_DIR" \
-        && cp "$1" "$ASS_ANCORA.novo" && chmod 644 "$ASS_ANCORA.novo" && mv -f "$ASS_ANCORA.novo" "$ASS_ANCORA" \
+        && cp "$can" "$ASS_ANCORA.novo" && chmod 644 "$ASS_ANCORA.novo" && mv -f "$ASS_ANCORA.novo" "$ASS_ANCORA" \
         && date +%Y-%m-%d >"$ASS_ATIVADA" \
-        && { [ -z "${2:-}" ] || { printf '%s\n' "$2" >"$ASS_INSTALADO.novo" && mv -f "$ASS_INSTALADO.novo" "$ASS_INSTALADO"; }; } )
+        && { [ -z "${2:-}" ] || { printf '%s\n' "$2" >"$ASS_INSTALADO.novo" && mv -f "$ASS_INSTALADO.novo" "$ASS_INSTALADO"; }; } ) || rc=1
+    rm -f "$can"
+    return "$rc"
 }
 
 # assinatura_persistir_antes: com a chave entregue de fora (--chave-assinatura) e ainda sem ancora gravada, grava a ancora e
@@ -258,9 +297,10 @@ assinatura_persistir_antes() {
 # instalada (a impressao digital foi mostrada antes).
 assinatura_gravar_estado() {
     [ "$ENSAIO" != 1 ] || return 0
-    local fonte="" commit tmp
+    local fonte="" commit tmp can=""
     commit="$(_git rev-parse HEAD 2>/dev/null)" || return 0
-    tmp="$(mktemp)" || { aviso "nao consegui gravar o estado da assinatura (arquivo temporario)."; return 0; }
+    tmp="$(mktemp)" || falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"
     case "$ATU_ASSINATURA" in
         ativa)
             commit="${ASS_DESTINO:-$commit}"
@@ -268,36 +308,156 @@ assinatura_gravar_estado() {
             elif [ -n "$ATU_CHAVE_EXTERNA" ] && [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"
             elif [ -s "$ATU_ASSINATURA_CHAVE" ]; then fonte="$ATU_ASSINATURA_CHAVE"; fi ;;
         adocao)
-            if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_chaves_validas "$tmp"; then fonte="$tmp"; fi ;;
-        *) rm -f "$tmp"; return 0 ;;
+            can="$(mktemp)" || { rm -f "$tmp"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR (arquivo temporario); sem ela a proxima atualizacao nao seria conferida." \
+                 "confira o espaco em disco e a permissao de /tmp e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"; }
+            # So o commit conferido antes do instalador pode virar "instalado"; se o clone andou, nao grava.
+            if [ -n "$ASS_ADOCAO_HEAD" ] && [ "$commit" != "$ASS_ADOCAO_HEAD" ]; then
+                rm -f "$tmp" "$can"
+                falha "o clone mudou de commit durante a instalacao (${ASS_ADOCAO_HEAD:0:10} conferido, ${commit:0:10} agora), entao nao registrei esta versao como instalada." \
+                      "trate como incidente: peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>."
+            fi
+            if _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && _ass_canonico "$tmp" "$can" \
+                && [ -n "$ASS_ADOCAO_CANONICO" ] && [ "$(cat "$can")" = "$ASS_ADOCAO_CANONICO" ]; then
+                fonte="$can"
+            elif [ -n "$ASS_ADOCAO_CANONICO" ]; then
+                aviso "a chave de assinatura desta versao nao e a que foi mostrada antes da atualizacao, entao nao gravei a chave de assinatura nesta maquina."
+            fi ;;
+        *) rm -f "$tmp" "$can"; return 0 ;;
     esac
     if [ -n "$fonte" ]; then
         _ass_persistir "$fonte" "$commit" \
-            || { rm -f "$tmp"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR; sem ela a proxima atualizacao nao seria conferida." \
-                 "confira a permissao e o espaco de $DG_ETC e rode de novo: sudo dgclaw atualizar --sem-baixar"; }
+            || { rm -f "$tmp" "$can"; falha "instalei a versao, mas nao consegui gravar a chave de assinatura em $ASS_DIR; sem ela a proxima atualizacao nao seria conferida." \
+                 "confira a permissao e o espaco de $DG_ETC e rode de novo entregando o arquivo de chaves oficial (pedido no grupo oficial do DG Claw): sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>"; }
     fi
-    rm -f "$tmp"
+    rm -f "$tmp" "$can"
     return 0
 }
 
 # _ass_aviso_adocao <commit candidato>: nao ha chave instalada ainda; mostra o que passa a valer.
 _ass_aviso_adocao() {
-    local para="$1" tmp imp
+    local para="$1" tmp can imp
     if [ "$ATU_EXIGIR_ASSINATURA" = 1 ]; then
         falha "esta instalacao ainda nao tem a chave de assinatura das versoes, e voce pediu --exigir-assinatura, entao nao baixei nada." \
               "peca a quem mantem o DG Claw o arquivo allowed_signers (por um canal que NAO seja o repositorio) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Veja docs/ASSINATURA.md. Nada foi mudado."
     fi
-    if [ -n "$para" ] && tmp="$(mktemp)" && _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
-        imp="$(_ass_impressoes "$tmp")"
-        aviso "esta e a atualizacao em que o DG Claw passa a conferir a assinatura das versoes. Como a sua instalacao ainda nao tem a chave, esta vez nao da para conferir: a chave vem junto com a versao nova."
-        printf '   Impressao digital da chave que passa a valer:\n' >&2
-        printf '%s\n' "$imp" | sed 's/^/     /' >&2
-        printf '   Confira se ela e a mesma que o Danilo divulgou fora do repositorio (aula, site ou mensagem direta). Se for diferente, nao siga: interrompa agora (Ctrl+C) ou volte com sudo dgclaw atualizar --voltar <backup>.\n' >&2
-        printf '   Para nao depender disto, entregue o arquivo de chaves de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo> (veja docs/ASSINATURA.md).\n' >&2
-        rm -f "$tmp"
+    if [ -n "$para" ] && _git cat-file -e "$para:$ASS_ARQ_REL" 2>/dev/null; then
+        tmp="$(mktemp)" || falha "nao consegui criar um arquivo temporario para ler a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. Nada foi mudado."
+        if ! _git show "$para:$ASS_ARQ_REL" >"$tmp" 2>/dev/null || [ ! -s "$tmp" ]; then
+            rm -f "$tmp"
+            falha "nao consegui ler o arquivo de chaves desta versao (ele existe, mas esta vazio ou ilegivel), entao nao instalei nada." \
+                  "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Nada foi mudado."
+        fi
+        can="$(mktemp)" || { rm -f "$tmp"; falha "nao consegui criar um arquivo temporario para ler a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. Nada foi mudado."; }
+        if ! _ass_canonico "$tmp" "$can"; then
+            rm -f "$tmp" "$can"
+            falha "o arquivo de chaves desta versao nao esta no formato oficial (ou falta o ssh-keygen), entao nao instalei nada." \
+                  "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Nada foi mudado."
+        fi
+        ASS_ADOCAO_CANONICO="$(cat "$can")"
+        imp="$ASS_CANON_IMPRESSOES"
+        if [ "$(printf '%s\n' "$imp" | grep -c .)" != "$(grep -c . "$can")" ]; then
+            rm -f "$tmp" "$can"
+            falha "nao consegui calcular a impressao digital de todas as chaves desta versao, entao nao instalei nada." \
+                  "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Nada foi mudado."
+        fi
+        aviso "a partir da versão 1.2.0, toda atualização do DG Claw sai assinada pela equipe da CPDF. Assim o seu servidor só instala versões oficiais, e não uma cópia alterada por outra pessoa."
+        printf '   Por que você está vendo isto: o seu servidor ainda não tem a chave da assinatura oficial. Ela chega junto com esta versão, então esta versão em si não tem como ser conferida pelo próprio servidor. Da próxima atualização em diante a conferência é automática.\n' >&2
+        if [ "${PERS_ATIVO:-0}" = 1 ]; then
+            printf '   Você tem personalizações locais (dgclaw personalizar): o instalador desta versão roda com elas por cima, e elas ficam sob sua responsabilidade.\n' >&2
+        fi
+        if [ "$ENSAIO" = 1 ]; then
+            local quando="nesta simulação"
+            [ "${ATU_MODO:-}" != parecer ] || quando="neste parecer"
+            printf '   Impressões digitais das chaves candidatas (%s chave(s); cada uma é uma identidade de assinatura):\n' "$(printf '%s\n' "$imp" | grep -c .)" >&2
+            printf '%s\n' "$imp" | sed 's/^/     /' >&2
+            printf '   Nada foi gravado nem instalado %s. Já dá para comparar a lista acima com a divulgada no grupo oficial do DG Claw (ou na aula oficial da CPDF): todas as impressões e também a quantidade de chaves.\n' "$quando" >&2
+            printf '   Na atualização de verdade, o caminho mais seguro é pedir o arquivo de chaves no grupo oficial e rodar sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>, assim até esta versão é conferida antes de rodar (veja docs/ASSINATURA.md). Este aviso volta a aparecer na atualização de verdade.\n' >&2
+        else
+            # Em --segundo-plano a atualizacao e uma unidade do systemd: Ctrl+C no tail -f nao a interrompe.
+            local parar="com Ctrl+C"
+            if [ -n "${DGCLAW_ATUALIZAR_LOG:-}" ]; then
+                parar="com sudo systemctl stop $(basename "$DGCLAW_ATUALIZAR_LOG" .log) (ela roda em segundo plano, e Ctrl+C no acompanhamento do log não a para)"
+            fi
+            printf '   Impressões digitais das chaves que vão ficar guardadas (%s chave(s); cada uma é uma identidade de assinatura):\n' "$(printf '%s\n' "$imp" | grep -c .)" >&2
+            printf '%s\n' "$imp" | sed 's/^/     /' >&2
+            printf '   O que fazer agora: o caminho mais seguro é interromper agora %s, pedir o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rodar sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Assim até esta versão é conferida antes de rodar (veja docs/ASSINATURA.md).\n' "$parar" >&2
+            printf '   Se você seguir sem interromper, compare a lista acima com a divulgada no grupo oficial: todas as impressões e também a quantidade de chaves. Se a lista for exatamente igual, as chaves guardadas são as oficiais e as próximas atualizações serão conferidas com elas; isso não prova que esta versão foi conferida. Se tiver uma impressão diferente ou uma chave a mais, esta versão não é a oficial: interrompa já %s. Se o instalador dela já começou a rodar, ou se você não tem certeza de que parou antes disso, voltar o backup não basta, porque ele roda como administrador do servidor: trate como invasão e peça ajuda no grupo oficial antes de continuar usando esta VPS.\n' "$parar" >&2
+            printf '   Isto não vai se repetir: a chave fica guardada no servidor, e as próximas atualizações são conferidas sozinhas, sem pedir nada a você.\n' >&2
+        fi
+        rm -f "$tmp" "$can"
     else
-        [ -z "${tmp:-}" ] || rm -f "$tmp"
         info "esta versao ainda nao traz a chave de assinatura (seguranca/assinatura/allowed_signers), entao a atualizacao nao confere assinatura; ela passa a valer na versao que trouxer a chave."
+    fi
+}
+
+assinatura_aviso_sem_baixar() {
+    info "Com --sem-baixar nada é baixado, então a assinatura não é conferida: o instalador roda, como administrador do servidor, o código que já está na pasta do DG Claw ($ATU_REPO). A garantia da assinatura vale para a versão oficial, e o que estiver nessa pasta fica sob responsabilidade do dono. Se não foi você que preparou essa pasta, pare e rode sudo dgclaw atualizar sem essa opção."
+}
+
+# assinatura_conferir_adocao: antes de rodar o instalador, o arquivo de chaves do HEAD do clone e o mesmo que o
+# aviso de adocao mostrou. Sem isso o instalador da versao nova (que roda como root) poderia trazer outra chave.
+assinatura_conferir_adocao() {
+    [ "$ATU_ASSINATURA" = adocao ] && [ "$ENSAIO" != 1 ] && [ "${ATU_MODO:-}" != voltar ] || return 0
+    local tmp can motivo="" existe=0 wt="$ATU_REPO/$ASS_ARQ_REL"
+    if _git cat-file -e "HEAD:$ASS_ARQ_REL" 2>/dev/null; then existe=1; fi
+    if [ "$existe" = 0 ]; then
+        [ -z "$ASS_ADOCAO_CANONICO" ] || motivo="a chave que foi mostrada antes sumiu desta versao"
+    else
+        tmp="$(mktemp)" || falha "nao consegui criar um arquivo temporario para conferir a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. O instalador nao rodou."
+        can="$(mktemp)" || { rm -f "$tmp"; falha "nao consegui criar um arquivo temporario para conferir a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. O instalador nao rodou."; }
+        if ! _git show "HEAD:$ASS_ARQ_REL" >"$tmp" 2>/dev/null || ! _ass_canonico "$tmp" "$can"; then
+            motivo="o arquivo de chaves desta versao esta ilegivel ou fora do formato oficial"
+        elif [ -z "$ASS_ADOCAO_CANONICO" ]; then
+            motivo="esta versao traz uma chave que nao foi mostrada antes"
+        elif [ "$(cat "$can")" != "$ASS_ADOCAO_CANONICO" ]; then
+            motivo="a chave desta versao e diferente da que foi mostrada antes"
+        fi
+        rm -f "$tmp" "$can"
+    fi
+    # O clone tem que estar no commit que o relatorio mostrou (ou, com personalizacoes, no HEAD delas) e a pasta igual a ele.
+    if [ -z "$motivo" ]; then
+        local head
+        head="$(_git rev-parse HEAD 2>/dev/null)" || head=""
+        if [ "${PERS_ATIVO:-0}" = 1 ]; then
+            # As personalizacoes sao reaplicadas por cima da versao nova (o HEAD muda): o commit mostrado tem que estar no historico.
+            if [ -z "$head" ] || [ -z "${ATU_DESTINO:-}" ] || ! _ass_git merge-base --is-ancestor "$ATU_DESTINO" "$head" 2>/dev/null; then
+                motivo="o commit que foi mostrado (${ATU_DESTINO:0:10}) nao esta no historico do clone (${head:0:10})"
+            fi
+        elif [ -z "$head" ] || [ "$head" != "${ATU_DESTINO:-}" ]; then
+            motivo="o clone esta em ${head:0:10}, e nao no commit que foi mostrado (${ATU_DESTINO:0:10})"
+        fi
+        if [ -z "$motivo" ] && ! _ass_pasta_igual_ao_commit "$head"; then
+            motivo="ha arquivo do clone diferente do commit ${head:0:10} (ou o clone esconde alteracoes com skip-worktree)"
+        fi
+    fi
+    # O install.sh grava a chave a partir do arquivo da pasta (nao do commit): ele tambem tem que existir e ser o mostrado.
+    if [ -z "$motivo" ]; then
+        if [ -n "$ASS_ADOCAO_CANONICO" ]; then
+            can="$(mktemp)" || falha "nao consegui criar um arquivo temporario para conferir a chave de assinatura." "confira o espaco em disco e a permissao de /tmp. O instalador nao rodou."
+            if [ -L "$wt" ] || [ ! -f "$wt" ] || ! _ass_canonico "$wt" "$can" || [ "$(cat "$can")" != "$ASS_ADOCAO_CANONICO" ]; then
+                motivo="o arquivo de chaves na pasta do DG Claw ($wt) esta ausente ou e diferente da chave que foi mostrada antes"
+            fi
+            rm -f "$can"
+        elif [ -e "$wt" ] || [ -L "$wt" ]; then
+            motivo="o arquivo de chaves na pasta do DG Claw ($wt) existe, mas nenhuma chave foi mostrada antes"
+        fi
+    fi
+    if [ -n "$motivo" ]; then
+        falha "$motivo. Nao rodei o instalador, porque ele roda como root." \
+              "peca o arquivo de chaves no grupo oficial do DG Claw (ou na aula oficial da CPDF) e rode: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>. Seus dados estao no backup."
+    fi
+    # Grava a chave mostrada ANTES do instalador: o install.sh encontra a ancora e a preserva, e uma interrupcao
+    # depois daqui deixa valendo a chave que o dono viu.
+    ASS_ADOCAO_HEAD="$(_git rev-parse HEAD)"
+    if [ -n "$ASS_ADOCAO_CANONICO" ]; then
+        _ass_area_protegida
+        tmp="$(mktemp)" || falha "nao consegui guardar a chave antes de instalar (arquivo temporario); o instalador nao rodou." "confira o espaco em disco e a permissao de /tmp e rode de novo. Seus dados estao no backup."
+        if ! { printf '%s\n' "$ASS_ADOCAO_CANONICO" >"$tmp" && _ass_persistir "$tmp" "" \
+            && { [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : >"$ASS_MARCO_EXTERNO"); }; }; then
+            rm -f "$tmp"
+            falha "nao consegui guardar a chave antes de instalar; o instalador nao rodou." "confira a permissao e o espaco de $DG_ETC e rode de novo. Seus dados estao no backup."
+        fi
+        rm -f "$tmp"
     fi
 }
 
@@ -308,7 +468,7 @@ _ass_aviso_adocao() {
 assinatura_resolver() {
     local candidato="${1:-}" atual tags t commit recusadas="" achou=0
     ASS_DESTINO=""; ATU_ASSINATURA_TAG=""; ATU_ASSINATURA=""
-    ASS_ORIGEM=""
+    ASS_ORIGEM=""; ASS_ADOCAO_CANONICO=""; ASS_ADOCAO_HEAD=""
     _ass_ancora
     if [ -z "$ATU_ASSINATURA_CHAVE" ]; then
         ATU_ASSINATURA=adocao
@@ -316,6 +476,9 @@ assinatura_resolver() {
         return 0
     fi
     ATU_ASSINATURA=ativa
+    if [ "${PERS_ATIVO:-0}" = 1 ]; then
+        info "A assinatura confere a versão oficial. O instalador roda com as suas personalizações locais (dgclaw personalizar) por cima, e essas mudanças ficam sob responsabilidade do dono, porque ninguém da equipe as assinou."
+    fi
     command -v ssh-keygen >/dev/null 2>&1 \
         || falha "falta o ssh-keygen (pacote openssh-client), que confere a assinatura das versoes." \
                  "instale: sudo apt-get install -y openssh-client; depois rode de novo. Nada foi mudado."
@@ -383,10 +546,23 @@ assinatura_reconferir() {
 # assinada (com personalizacoes: a versao assinada esta no historico e o clone nao tem arquivo alterado), e
 # nenhum arquivo rastreado difere do commit, mesmo os marcados com skip-worktree ou assume-unchanged.
 # Na volta (rollback) nao se aplica: ela devolve o commit e o estado gravados no backup.
+# _ass_pasta_igual_ao_commit <commit>: nenhum arquivo rastreado da pasta difere do commit, mesmo os marcados com
+# skip-worktree ou assume-unchanged (o indice novo nao herda essas marcas).
+_ass_pasta_igual_ao_commit() {
+    local idx rc=0
+    idx="$(mktemp)" || return 1
+    rm -f "$idx"   # o git cria o indice novo no mesmo caminho, que acabou de ser criado por nos (nome nao previsivel)
+    GIT_INDEX_FILE="$idx" _ass_git read-tree "$1" >/dev/null 2>&1 \
+        && GIT_INDEX_FILE="$idx" _ass_git update-index -q --refresh >/dev/null 2>&1 \
+        && GIT_INDEX_FILE="$idx" _ass_git diff-files --quiet >/dev/null 2>&1 || rc=1
+    rm -f "$idx"
+    return "$rc"
+}
+
 assinatura_exigir_head() {
     [ "$ATU_ASSINATURA" = ativa ] && [ -n "$ASS_DESTINO" ] || return 0
-    [ "$ENSAIO" != 1 ] || return 0
-    local head base idx rc=0
+    [ "$ENSAIO" != 1 ] && [ "${ATU_MODO:-}" != voltar ] || return 0
+    local head base
     head="$(_git rev-parse HEAD)"
     if [ "${PERS_ATIVO:-0}" = 1 ]; then
         _ass_git merge-base --is-ancestor "$ASS_DESTINO" "$head" 2>/dev/null \
@@ -399,14 +575,7 @@ assinatura_exigir_head() {
                      "deixe o clone exatamente na versao assinada (cd $ATU_REPO && git merge --ff-only $ASS_DESTINO) ou rode: sudo dgclaw atualizar. Seus dados estao no backup."
         base="$ASS_DESTINO"
     fi
-    # Indice novo: nao herda skip-worktree nem assume-unchanged do indice do clone.
-    idx="$(mktemp)" || falha "nao consegui criar um arquivo temporario para conferir o clone." "confira o espaco em disco e a permissao de /tmp. Nada foi instalado."
-    rm -f "$idx"   # o git cria o indice novo no mesmo caminho, que acabou de ser criado por nos (nome nao previsivel)
-    GIT_INDEX_FILE="$idx" _ass_git read-tree "$base" >/dev/null 2>&1 \
-        && GIT_INDEX_FILE="$idx" _ass_git update-index -q --refresh >/dev/null 2>&1 \
-        && GIT_INDEX_FILE="$idx" _ass_git diff-files --quiet >/dev/null 2>&1 || rc=1
-    rm -f "$idx"
-    [ "$rc" = 0 ] \
+    _ass_pasta_igual_ao_commit "$base" \
         || falha "ha arquivo do clone ($ATU_REPO) diferente do commit ${base:0:10} (ou o clone esconde alteracoes com skip-worktree). Nao rodei o instalador, porque ele roda como root." \
                  "veja: cd $ATU_REPO && git ls-files -v | grep -v '^H' ; e: git status. Deixe o clone igual ao commit (git checkout -- . e git update-index --no-skip-worktree --no-assume-unchanged <arquivo>) ou, se a mudanca e sua, guarde-a na branch das personalizacoes. Seus dados estao no backup."
 }

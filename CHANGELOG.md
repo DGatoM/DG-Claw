@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Aviso mais claro da assinatura das atualizações e leitura mais rígida do arquivo de chaves.** O aviso da impressão digital, que aparece uma vez na primeira atualização com assinatura, confundiu quem atualizou para a 1.2.0. Agora ele diz o que está acontecendo, por que aparece, o que fazer e que não vai se repetir. O texto muda conforme o modo: na simulação e no parecer as chaves aparecem como candidatas e nada é gravado; na atualização em segundo plano o aviso ensina a parar a unidade com `sudo systemctl stop`. O aviso também deixa claro que a garantia da assinatura vale para a versão oficial: com `--sem-baixar` ou com personalizações locais (`dgclaw personalizar`), o código local roda sob responsabilidade do dono. O arquivo de chaves de assinatura (`allowed_signers`) passou a ser lido de forma mais rígida: só o formato oficial é aceito, e uma linha fora dele faz o arquivo inteiro ser recusado. A chave guardada no servidor, as impressões mostradas e a conferência usam a mesma leitura.
+
+### Como atualizar (assinatura)
+
+Para quem usa o arquivo de chaves oficial, nada muda: `sudo dgclaw atualizar` segue como sempre. Se a atualização disser que a chave guardada no servidor está fora do formato oficial, é porque esse arquivo foi editado à mão em algum momento (por exemplo, com um comentário). Peça o arquivo `allowed_signers` oficial no grupo oficial do DG Claw, confira as impressões digitais com as que foram divulgadas ali, troque o arquivo guardado com `sudo install -m 644 -o root -g root <arquivo> /etc/dgclaw/assinatura/allowed_signers` e rode `sudo dgclaw atualizar` de novo. A troca mantém os marcadores de proteção ligados, então nenhuma versão sem assinatura entra nesse meio tempo.
+
 ## [1.2.0] - 2026-12-10
 
 **Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.
