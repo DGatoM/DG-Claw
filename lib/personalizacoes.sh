@@ -639,7 +639,7 @@ atualizar_o_que_muda() {
     fi
     # Assinatura: com a chave instalada, o destino e a tag assinada mais nova, nao a ponta da branch.
     if [ "$ATU_SEM_BAIXAR" = 1 ]; then
-        info "--sem-baixar: nao conferi assinatura de nada, porque nao baixo nada; o instalador roda com o clone como esta."
+        assinatura_aviso_sem_baixar
     else
         assinatura_resolver "$para"
         if [ -n "$ASS_DESTINO" ]; then para="$ASS_DESTINO"; fi

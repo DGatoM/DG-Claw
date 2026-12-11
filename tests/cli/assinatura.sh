@@ -155,8 +155,24 @@ igual "sai com 0 ($(tail -n 2 "$TMP/s.txt" | tr '\n' ' '))" "0" "$RC"
 afirma "modo adocao" grep -q '^STATUS=adocao' "$TMP/vars.txt"
 FP="$(ssh-keygen -lf "$KD.pub" | awk '{print $2}')"
 afirma "mostra a impressao digital da chave que passa a valer" grep -qF "$FP" "$TMP/s.txt"
-afirma "manda conferir fora do repositorio" grep -q 'fora do repositorio' "$TMP/s.txt"
+afirma "diz onde conferir (grupo ou aula oficial)" grep -qF 'grupo oficial do DG Claw (ou na aula oficial da CPDF)' "$TMP/s.txt"
+afirma "explica o motivo (so versoes oficiais)" grep -qF 'só instala versões oficiais' "$TMP/s.txt"
+afirma "nao promete que esta primeira versao foi conferida" grep -qF 'não prova que esta versão foi conferida' "$TMP/s.txt"
+afirma "avisa que a conferencia e uma vez so" grep -qF 'Isto não vai se repetir' "$TMP/s.txt"
+afirma "oferece conferir antes de rodar" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
 afirma "destino nao e imposto (segue o fluxo de hoje)" test -z "$DEST"
+afirma "instalador ja iniciado conta como incidente" grep -qF 'ou se você não tem certeza de que parou antes disso' "$TMP/s.txt"
+afirma "pede para conferir a quantidade de chaves" grep -qF 'também a quantidade de chaves' "$TMP/s.txt"
+afirma "mostra quantas chaves vao ficar guardadas" grep -qF '(1 chave(s);' "$TMP/s.txt"
+afirma "uma chave a mais conta como copia nao oficial" grep -qF 'ou uma chave a mais' "$TMP/s.txt"
+afirma "no terminal, interromper e com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
+nega "no terminal, nao fala em systemctl stop" grep -qF 'systemctl stop' "$TMP/s.txt"
+
+echo "adocao em --segundo-plano: o aviso diz como parar a unidade do systemd"
+DGCLAW_ATUALIZAR_LOG="/var/log/dgclaw/dgclaw-atualizar-20261210-120000.log" resolver "$CAND"
+afirma "diz para parar a unidade" grep -qF 'sudo systemctl stop dgclaw-atualizar-20261210-120000' "$TMP/s.txt"
+afirma "explica que Ctrl+C no log nao para" grep -qF 'Ctrl+C no acompanhamento do log não a para' "$TMP/s.txt"
+nega "nao manda interromper so com Ctrl+C" grep -qF 'interromper agora com Ctrl+C' "$TMP/s.txt"
 
 echo "sem chave instalada e --exigir-assinatura: recusa e explica"
 ATU_EXIGIR_ASSINATURA=1
@@ -405,5 +421,159 @@ igual "selecionou a tag assinada pela chave externa" v2.0.0 "$ATU_ASSINATURA_TAG
 assinatura_persistir_antes
 afirma "a chave local corrompida foi recuperada" cmp "$ATU_CHAVE_EXTERNA" "$ASS_ANCORA"
 assinatura_limpar
+
+echo "instalação nova: o aviso diz o que é conferido e a exceção do --sem-baixar"
+INI="$TMP/inicializar"; mkdir -p "$INI/etc"; chmod 755 "$INI" "$INI/etc"; signers "$KD" >"$TMP/dist-signers"
+( DG_ETC="$INI/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
+  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
+  assinatura_inicializar_instalacao "$TMP/dist-signers" ) >"$TMP/ini.txt" 2>&1
+afirma "a garantia vale para o comando de atualizar" grep -qF 'o comando de atualizar (sudo dgclaw atualizar, ou pedir ao Admin)' "$TMP/ini.txt"
+afirma "avisa que --sem-baixar e as personalizações ficam fora da garantia" grep -qF 'a opção --sem-baixar, que instala o que já está na pasta' "$TMP/ini.txt"
+afirma "cita as personalizações locais" grep -qF 'personalizações locais (dgclaw personalizar)' "$TMP/ini.txt"
+afirma "mostra a impressão digital da chave" grep -qF "$(ssh-keygen -lf "$KD.pub" | awk '{print $2}')" "$TMP/ini.txt"
+
+echo "parser unico do allowed_signers: recusa tudo que foge do formato oficial"
+KE="$TMP/k-ecdsa"; ssh-keygen -q -t ecdsa -N '' -C ecdsa -f "$KE"
+CD="$(cut -d' ' -f1,2 "$KD.pub")"; CA="$(cut -d' ' -f1,2 "$KA.pub")"; CE="$(cut -d' ' -f1,2 "$KE.pub")"
+recusa_arq() {
+    local nome="$1"; shift
+    # shellcheck disable=SC2059 # o formato vem do chamador, de proposito (precisa de \r e \t)
+    printf "$@" >"$TMP/cand"
+    rm -f "$TMP/saida-can"
+    nega "$nome (_ass_canonico)" _ass_canonico "$TMP/cand" "$TMP/saida-can"
+    nega "$nome (nao deixa saida)" test -e "$TMP/saida-can"
+    nega "$nome (_ass_chaves_validas)" _ass_chaves_validas "$TMP/cand"
+}
+recusa_arq "cert-authority" 'releases namespaces="git" cert-authority %s\n' "$CD"
+recusa_arq "opcao extra" 'releases namespaces="git" valid-after="20260101" %s\n' "$CD"
+recusa_arq "aspas extras no namespaces" 'releases namespaces=""git"" %s\n' "$CD"
+recusa_arq "chave do dono dentro das aspas e a do atacante depois" 'releases namespaces="git %s" %s\n' "$CD" "$CA"
+recusa_arq "CRLF" 'releases namespaces="git" %s\r\n' "$CD"
+recusa_arq "tab no lugar de espaco" 'releases\tnamespaces="git" %s\n' "$CD"
+recusa_arq "espaco duplo" 'releases  namespaces="git" %s\n' "$CD"
+recusa_arq "chave duplicada" 'releases namespaces="git" %s\nreleases namespaces="git" %s\n' "$CD" "$CD"
+recusa_arq "arquivo vazio" ''
+recusa_arq "so comentario" '# so um comentario\n'
+recusa_arq "linha em branco no meio" 'releases namespaces="git" %s\n\nreleases namespaces="git" %s\n' "$CD" "$CA"
+recusa_arq "principal diferente" 'outro namespaces="git" %s\n' "$CD"
+recusa_arq "outro tipo de chave (ecdsa)" 'releases namespaces="git" %s\n' "$CE"
+recusa_arq "comentario no fim da linha" 'releases namespaces="git" %s dono\n' "$CD"
+recusa_arq "base64 que nao e chave" 'releases namespaces="git" ssh-ed25519 AAAAAAAA\n'
+MUITAS=""; for _i in $(seq 1 17); do ssh-keygen -q -t ed25519 -N '' -f "$TMP/m$_i"; MUITAS="${MUITAS}releases namespaces=\"git\" $(cut -d' ' -f1,2 "$TMP/m$_i.pub")\n"; done
+recusa_arq "mais de 16 chaves" "$MUITAS"
+printf 'releases namespaces="git" ssh-ed25519 AAAAAAAA\n' >"$TMP/cand"
+SAIDA="$(_ass_impressoes "$TMP/cand")"
+nega "arquivo recusado nao imprime nenhuma impressao" grep -q 'SHA256:' <<<"$SAIDA"
+afirma "arquivo recusado explica que esta fora do formato" grep -qF 'fora do formato oficial' <<<"$SAIDA"
+
+echo "parser unico: aceita o arquivo oficial do repositorio e duas chaves, sem newline final"
+afirma "arquivo oficial do repo" _ass_canonico "$REPO/seguranca/assinatura/allowed_signers" "$TMP/saida-can"
+afirma "arquivo oficial passa em _ass_chaves_validas" _ass_chaves_validas "$REPO/seguranca/assinatura/allowed_signers"
+afirma "a versao canonica do oficial e igual a ele" cmp "$REPO/seguranca/assinatura/allowed_signers" "$TMP/saida-can"
+printf 'releases namespaces="git" %s\nreleases namespaces="git" %s' "$CD" "$CA" >"$TMP/cand"
+afirma "duas chaves distintas, sem newline final" _ass_canonico "$TMP/cand" "$TMP/saida-can"
+igual "a versao canonica termina em newline e tem 2 linhas" "2" "$(wc -l <"$TMP/saida-can")"
+igual "impressoes: uma por chave" "2" "$(_ass_impressoes "$TMP/cand" | grep -c '^SHA256:')"
+
+echo "ancora gravada e a versao canonica, byte a byte"
+signers "$KD" >"$TMP/dist-ok"
+cp "$TMP/dist-ok" "$TMP/dist-ok-sem-nl"; printf '%s' "$(cat "$TMP/dist-ok")" >"$TMP/dist-ok-sem-nl"
+INI2="$TMP/inicializar2"; mkdir -p "$INI2/etc"; chmod 755 "$INI2" "$INI2/etc"
+( DG_ETC="$INI2/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
+  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
+  assinatura_inicializar_instalacao "$TMP/dist-ok-sem-nl" ) >/dev/null 2>&1
+afirma "inicializar grava a versao canonica" cmp "$TMP/dist-ok" "$INI2/etc/assinatura/allowed_signers"
+igual "inicializar mantem modo 644" "644" "$(stat -c %a "$INI2/etc/assinatura/allowed_signers")"
+INI3="$TMP/inicializar3"; mkdir -p "$INI3/etc"; chmod 755 "$INI3" "$INI3/etc"
+printf 'releases namespaces="git" %s dono\n' "$CD" >"$TMP/dist-ruim"
+( DG_ETC="$INI3/etc"; ASS_DIR="$DG_ETC/assinatura"; ASS_ANCORA="$ASS_DIR/allowed_signers"; ASS_ATIVADA="$ASS_DIR/ativada"
+  ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"; ASS_INSTALADO="$ASS_DIR/instalado"; ENSAIO=0
+  assinatura_inicializar_instalacao "$TMP/dist-ruim" ) >"$TMP/ini3.txt" 2>&1
+nega "inicializar recusa fonte fora do formato" test -e "$INI3/etc/assinatura/allowed_signers"
+afirma "e diz que esta fora do formato oficial" grep -qF 'fora do formato oficial' "$TMP/ini3.txt"
+monta com-chave
+rm -rf "$ASS_DIR"
+( ENSAIO=0; _ass_persistir "$TMP/dist-ok-sem-nl" "" )
+afirma "_ass_persistir grava a versao canonica" cmp "$TMP/dist-ok" "$ASS_ANCORA"
+rm -rf "$ASS_DIR"
+nega "_ass_persistir recusa arquivo fora do formato" _ass_persistir "$TMP/dist-ruim" ""
+nega "e nao grava ancora" test -e "$ASS_ANCORA"
+
+echo "--chave-assinatura fora do formato: recusa"
+monta com-chave
+novo_commit v2; assinar "$KD" v1.1.0; publicar
+ATU_CHAVE_EXTERNA="$TMP/dist-ruim"
+resolver
+nega "sai com erro" test "$RC" -eq 0
+afirma "explica o formato oficial" grep -qF 'fora do formato oficial' "$TMP/s.txt"
+ATU_CHAVE_EXTERNA=""
+
+echo "adocao com arquivo candidato fora do formato: falha sem instalar"
+monta sem-chave
+novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; printf 'releases namespaces="git" %s dono\n' "$CD" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "chave fora do formato"; publicar
+CAND_RUIM="$(git -C "$TRAB" rev-parse HEAD)"; git -C "$CLONE" fetch -q
+resolver "$CAND_RUIM"
+nega "sai com erro" test "$RC" -eq 0
+afirma "diz que nao instalou nada" grep -qF 'nao instalei nada' "$TMP/s.txt"
+afirma "diz o que fazer" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
+nega "nao definiu modo" grep -q '^STATUS=' "$TMP/vars.txt"
+
+echo "adocao: chave de HEAD diferente da mostrada nao grava a ancora"
+monta sem-chave
+novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "traz a chave"; publicar
+git -C "$CLONE" fetch -q; git -C "$CLONE" merge -q --ff-only origin/main
+(
+    assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+    signers "$KA" >"$CLONE/seguranca/assinatura/allowed_signers"
+    git -C "$CLONE" commit -q -am "outra chave"
+    # o install.sh da versao nova ja teria gravado a chave dela (assinatura_inicializar_instalacao)
+    mkdir -p "$ASS_DIR"; signers "$KA" >"$ASS_ANCORA"
+    ENSAIO=0
+    assinatura_gravar_estado
+) >"$TMP/s.txt" 2>&1
+nega "a chave diferente nao fica valendo" test -e "$ASS_ANCORA"
+afirma "a chave diferente fica de lado" test -e "$ASS_ANCORA.suspeita"
+afirma "marca a protecao como ligada (a proxima pede o arquivo oficial)" test -e "$ASS_ATIVADA"
+afirma "avisa que a chave e diferente da mostrada" grep -qF 'diferente da que foi mostrada' "$TMP/s.txt"
+afirma "manda pedir o arquivo oficial" grep -qF -- '--exigir-assinatura --chave-assinatura' "$TMP/s.txt"
+( assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" ) >"$TMP/s.txt" 2>&1
+igual "a proxima atualizacao para sem o arquivo oficial" "1" "$?"
+rm -rf "$ASS_DIR"
+(
+    assinatura_resolver "$(git -C "$CLONE" rev-parse HEAD)" >/dev/null 2>&1
+    ENSAIO=0
+    assinatura_gravar_estado
+) >"$TMP/s.txt" 2>&1
+afirma "chave igual a mostrada: grava a versao canonica" cmp "$ASS_ANCORA" <(signers "$KA")
+
+echo "aviso por modo: --simular e --parecer (ENSAIO=1) nao mandam interromper"
+monta sem-chave
+novo_commit v2; mkdir -p "$TRAB/seguranca/assinatura"; signers "$KD" >"$TRAB/seguranca/assinatura/allowed_signers"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m "traz a chave"; publicar
+CAND="$(git -C "$TRAB" rev-parse HEAD)"; git -C "$CLONE" fetch -q
+ENSAIO=1; ATU_MODO=atualizar; resolver "$CAND"
+igual "simular: sai com 0" "0" "$RC"
+afirma "simular: fala em chaves candidatas" grep -qF 'candidatas' "$TMP/s.txt"
+afirma "simular: diz que nada foi gravado nem instalado nesta simulacao" grep -qF 'Nada foi gravado nem instalado nesta simulação' "$TMP/s.txt"
+afirma "simular: diz que o aviso volta na atualizacao de verdade" grep -qF 'volta a aparecer na atualização de verdade' "$TMP/s.txt"
+nega "simular: nao manda interromper agora" grep -qF 'interromper agora' "$TMP/s.txt"
+ATU_MODO=parecer; resolver "$CAND"
+afirma "parecer: fala em chaves candidatas" grep -qF 'candidatas' "$TMP/s.txt"
+afirma "parecer: diz que nada foi gravado nem instalado neste parecer" grep -qF 'Nada foi gravado nem instalado neste parecer' "$TMP/s.txt"
+nega "parecer: nao manda interromper agora" grep -qF 'interromper agora' "$TMP/s.txt"
+ENSAIO=0; unset ATU_MODO
+
+echo "aviso do --sem-baixar e das personalizacoes"
+ATU_REPO="$CLONE" assinatura_aviso_sem_baixar >"$TMP/s.txt" 2>&1
+afirma "sem-baixar: fala em responsabilidade do dono" grep -qF 'sob responsabilidade do dono' "$TMP/s.txt"
+afirma "sem-baixar: fala na pasta do DG Claw" grep -qF 'pasta do DG Claw' "$TMP/s.txt"
+afirma "sem-baixar: diz o que fazer" grep -qF 'sudo dgclaw atualizar sem essa opção' "$TMP/s.txt"
+monta com-chave
+PERS_ATIVO=1; resolver
+afirma "personalizacoes: o info aparece" grep -qF 'ninguém da equipe as assinou' "$TMP/s.txt"
+PERS_ATIVO=0; resolver
+nega "sem personalizacoes: o info nao aparece" grep -qF 'ninguém da equipe as assinou' "$TMP/s.txt"
 
 fim
