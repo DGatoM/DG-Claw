@@ -262,24 +262,13 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que
  *  mudou poderia mandar um rascunho do dono ou confirmar um diálogo de permissão. */
-export function estadoDaCaixa(tela: string, texto: string, colado = false): EstadoDaCaixa {
+export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
   if (haDialogoAberto(tela)) return "indeterminada";
   const caixa = lerCaixa(tela);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
   if (caixa.conteudo === "") return "vazia";
-  if (caixa.conteudo === compacta(texto)) return "mesmo-texto";
-  return colado && ehMarcadorDaColagem(caixa.conteudo, texto) ? "mesmo-texto" : "indeterminada";
-}
-
-/** O conteúdo da caixa (já sem espaços, como `compacta` deixa) é o marcador com que o CLI resume a colagem deste texto? Claude Code:
- *  `[Pasted text #N +M lines]` com M = quebras de linha (CRLF conta uma; `+1 line` no singular), ou `[Pasted text #N]` quando o texto
- *  não tem quebra. N é um contador da sessão, então vale qualquer inteiro. Codex: `[Pasted Content N chars]` com N = caracteres
- *  (code points). Contagem que não bate não é este texto. */
-function ehMarcadorDaColagem(conteudo: string, texto: string): boolean {
-  const quebras = texto.split(/\r\n|\r|\n/).length - 1;
-  const contagem = quebras === 0 ? "" : `\\+${quebras}${quebras === 1 ? "line" : "lines"}`;
-  return new RegExp(`^\\[Pastedtext#\\d+${contagem}\\]$`).test(conteudo) || conteudo === `[PastedContent${[...texto].length}chars]`;
+  return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
 }
 
 /** A tela de agora mostra um diálogo (permissão, pergunta, aviso de modo)? Olha só o que é do diálogo: as telas de aviso

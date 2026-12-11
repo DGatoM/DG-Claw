@@ -1002,37 +1002,3 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.deepEqual(s.retidos.map((i) => i.texto), ["pedido-da-fila-que-espera"], "retido: o recibo pode ser do Enter do dono");
   assert.equal(s.enterManualPendente, null);
 });
-
-test("mensagem alta: no Codex também vai como uma colagem só, e o recibo pelo texto do turno confirma com o texto completo", async () => {
-  logarCodex(amb);
-  const { s } = await nova();
-  await s.subir("nova");
-  await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
-  const { aplicarEvento } = await import("./sessao/eventos.js");
-  const linhas: string[] = [];
-  for (let i = 1; i <= 50; i++) linhas.push(i % 7 === 0 ? "" : `linha ${i} do recado de teste`);
-  const texto = linhas.join("\n");
-  const priv = s as unknown as { guardarEEmitir(t: string): void; escrever(t: string): void };
-  const original = priv.escrever.bind(s);
-  const escritas: string[] = [];
-  priv.escrever = (t: string) => {
-    s.entradasManuais += 1;
-    escritas.push(t);
-    if (t.startsWith("\u001b[200~")) {
-      priv.guardarEEmitir(`\u001b[2J\u001b[H› [Pasted Content ${[...texto].length} chars]\r\n\r\n  GPT-6.2-Astra high · /tmp/casa\r\n  ? for shortcuts                                100% context left\r\n`);
-    } else if (t === "\r") {
-      setTimeout(() => {
-        aplicarEvento(s, { event: "UserPromptSubmit" });
-        aplicarEvento(s, { event: "TextoDoUsuario", texto });
-      }, 250);
-    }
-  };
-  try {
-    priv.guardarEEmitir("\u001b[2J\u001b[H› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa\r\n  ? for shortcuts                                100% context left\r\n");
-    assert.equal(await s.digitarEEnviar(texto), true);
-    assert.equal(s.digitacaoSuspensaEm, null);
-    assert.deepEqual(escritas, [`\u001b[200~${texto}\u001b[201~`, "\r"]);
-  } finally {
-    priv.escrever = original;
-  }
-});

@@ -104,13 +104,6 @@ function textoDoConteudo(conteudo: unknown): string {
   return partes.join("");
 }
 
-/** O Claude Code grava uma colagem grande embrulhada: `<pasted_content id="X">texto</pasted_content id="X">`. A fala que a pessoa (ou o
- *  runner) mandou é o texto de dentro. Só esse formato exato (o mesmo id na abertura e no fechamento); qualquer outra coisa fica como está. */
-function semEmbrulhoDeColagem(texto: string): string {
-  const m = /^<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">$/.exec(texto);
-  return m ? m[2].trim() : texto;
-}
-
 /** As últimas `quantas` mensagens de texto da sessão, mais antiga primeiro, com os segredos mascarados. */
 export function ultimasMensagens(
   sessionId: string,
@@ -149,9 +142,8 @@ export function ultimasMensagens(
     const msg = d.message as { role?: string; content?: unknown } | undefined;
     if (!msg?.role) continue;
     if (msg.role !== "user" && msg.role !== "assistant") continue;
-    let texto = textoDoConteudo(msg.content).trim();
+    const texto = textoDoConteudo(msg.content).trim();
     if (!texto) continue;
-    if (msg.role === "user") texto = semEmbrulhoDeColagem(texto);
     // O system-reminder e os comandos locais são ruído de mecanismo, não fala.
     if (texto.startsWith("<system-reminder>") || texto.startsWith("<command-name>")) continue;
     // O histórico também é tela: valor do cofre que o agente tenha escrito não sai daqui.

@@ -133,12 +133,6 @@ sessão para saber de quem é o Enter), e os envios de texto de um mesmo termina
 envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
 trocado, o runner para de escrever e retém o pedido.
 
-Texto alto (a altura estimada da caixa passa de 20 linhas, por exemplo uma mensagem de 50 linhas) não vai em pedaços:
-a caixa ficaria mais alta que a tela de 40 linhas e deixaria de ser reconhecida no meio da digitação. Ele vai como UMA
-colagem (`ESC[200~ ... ESC[201~`, sem nenhum outro ESC dentro). O Claude Code resume a colagem em
-`[Pasted text #N +M lines]` e o Codex em `[Pasted Content N chars]`; a rotina do Enter aceita esses marcadores como o
-mesmo texto, desde que a contagem bata.
-
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
 outro texto: nenhum Enter é escrito e o pedido fica retido como incerto, com a digitação do terminal suspensa.

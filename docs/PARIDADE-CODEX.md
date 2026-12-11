@@ -202,14 +202,6 @@ levar dias.
 7. **Gmail sem trava equivalente.** Um MCP próprio de Gmail só pode ser liberado com a lista de
    ferramentas restrita a leitura e rascunho; sem isso o agente poderia mandar e-mail sozinho.
 
-## Colagem de texto alto
-
-Mensagens com muitas linhas (altura estimada acima de 20 linhas da caixa) vão como uma colagem só, pelos dois motores. O
-Claude Code resume a colagem em `[Pasted text #N +M lines]` (M = quebras de linha). O Codex resume em `[Pasted Content N chars]`
-(N = caracteres) quando ela passa de uns 1000 caracteres; abaixo disso mostra o texto numa caixa que rola por dentro e não
-estoura a tela. O runner reconhece o marcador certo como o mesmo texto. O recibo do
-Claude é por contagem de prompts, e o do Codex compara o texto do turno (que traz o texto completo, sem embrulho).
-
 ## Como registrar uma exceção nova
 
 Quando um PR depender de algo que só o Claude Code tem e o equivalente no Codex não couber nele,
