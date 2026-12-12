@@ -1,6 +1,6 @@
 {
   "name": "dgclaw-panel",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Painel robusto parametrizado do plugin DG Claw",
   "main": "server.js",
   "scripts": {

@@ -43,3 +43,4 @@ b149c1e726043aa9f840b391ec6562f2872cce7e:web/test/logs-comando-oculto.test.js:cu
 d77a8df15f06c6d71dee458209830979fb998f9f:scripts/_lib/test_watchdog_erro_sistema.py:generic-api-key:348
 # Tela do agente (PR #216): nonce de exemplo do handshake WebSocket no teste do proxy, base64 de "testedeteste1234".
 a0287eb9ff7b6a2213c1c5295f56b68c4b372a09:web/test/proxy.test.js:generic-api-key:487
+55c86f49a2306a40a79c864c80c673935c900db1:web/test/proxy.test.js:generic-api-key:817
