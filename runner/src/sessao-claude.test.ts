@@ -1027,7 +1027,8 @@ test("recibo: esperarRecibo aceita PreCompact só quando é comando de barra; Pr
  *  nada é digitado de verdade e a tela precisa ser montada à mão). */
 async function enviarMock(s: InstanceType<typeof Sessao>, texto = "texto-do-teste-1", barra = false) {
   const { enviarComRecibo } = await import("./sessao/digitacao.js");
-  await alimentarTela(s, `\u001b[2J\u001b[H\u276f ${texto}\r\n? for shortcuts\r\n`);
+  const borda = "\u2500".repeat(120); // o Claude desenha a caixa entre duas bordas
+  await alimentarTela(s, `\u001b[2J\u001b[H${borda}\r\n\u276f ${texto}\r\n${borda}\r\n? for shortcuts\r\n`);
   return enviarComRecibo(s, { texto, comandoDeBarra: barra, envio: null, proc: s.proc! });
 }
 
@@ -4299,4 +4300,60 @@ test("rascunho só de desenho: o pedido seguinte da fila não é digitado em cim
   await assert.rejects(s.digitarEEnviar("pedido-em-cima-do-diagrama"), (e: unknown) => e instanceof ErroDeMotor);
   assert.deepEqual(escritas, [], "nada foi escrito por cima do rascunho");
   restaurar();
+});
+
+// --- Caixa antiga numa tela de 200 linhas (Claude) ---
+
+const BORDA_ANTIGA = "─".repeat(120);
+/** Caixa vazia do Claude com as duas bordas e o rodapé; `depois` é o que vem em seguida. */
+const caixaAntigaDoClaude = (depois: string) => `${BORDA_ANTIGA}\n❯ \n${BORDA_ANTIGA}\n  ? for shortcuts\n${depois}`;
+
+test("caixa antiga em 200 linhas: com o cursor 100 linhas abaixo da caixa vazia antiga o Claude não a identifica; com o cursor logo abaixo do rodapé sim", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa } = await import("./sessao/telas.js");
+  const tela = caixaAntigaDoClaude("\n".repeat(100));
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 104 }), false);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 104 }), false);
+  assert.equal(estadoDaCaixa(tela, "x", { provedor: "claude", linhaDoCursor: 104 }), "indeterminada");
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 4 }), true);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 4 }), true);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: null }), true, "sem cursor conhecido vale só a tela");
+  // Sem contexto o comportamento é o de antes: as linhas em branco do fim não contam.
+  assert.equal(caixaIdentificada(tela), true);
+  assert.equal(caixaVaziaNaTela(tela), true);
+  // Outro provedor ignora a linha do cursor.
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "codex", linhaDoCursor: 104 }), true);
+});
+
+test("caixa antiga em 200 linhas: no Claude um › vazio antigo e um '? for shortcuts' 40 linhas abaixo (sem moldura) não valem como caixa; no Codex continua como antes", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const tela = "› \n" + "\n".repeat(40) + "  ? for shortcuts\n";
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 42 }), false);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 42 }), false);
+  assert.equal(caixaIdentificada(tela, { provedor: "claude" }), false);
+  const doCodex = caixaIdentificada(tela, { provedor: "codex", linhaDoCursor: 42 });
+  assert.equal(doCodex, caixaIdentificada(tela), "Codex igual a hoje");
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "codex", linhaDoCursor: 42 }), caixaVaziaNaTela(tela));
+});
+
+test("caixa antiga em 200 linhas: sessão Claude com a caixa antiga e 100 quebras de linha depois não escreve nada para o pedido da fila", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, "\u001b[2J\u001b[H" + caixaAntigaDoClaude("").replace(/\n/g, "\r\n") + "\r\n".repeat(100));
+  assert.ok((s.contextoDaTela().linhaDoCursor ?? 0) > 60, "o cursor passou das linhas em branco");
+  const { item, entrada } = novoItem("pedido-depois-da-caixa-antiga");
+  s.semRecibo.push(entrada);
+  s.itemEmVoo = item;
+  assert.equal(await s.digitarEEnviar(item.texto, true, entrada), false, "o item da fila não foi digitado");
+  restaurar();
+  assert.deepEqual(escritas, [], "nada foi escrito");
+});
+
+test("caixa antiga em 200 linhas: sessão Claude com › vazio antigo e o rodapé 40 linhas abaixo não escreve nada para o pedido da fila", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, "\u001b[2J\u001b[H› \r\n" + "\r\n".repeat(40) + "  ? for shortcuts\r\n");
+  const { item, entrada } = novoItem("pedido-depois-do-marcador-antigo");
+  s.semRecibo.push(entrada);
+  s.itemEmVoo = item;
+  assert.equal(await s.digitarEEnviar(item.texto, true, entrada), false, "o item da fila não foi digitado");
+  restaurar();
+  assert.deepEqual(escritas, [], "nada foi escrito");
 });

@@ -46,7 +46,7 @@ import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
-import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
+import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
 import type { AgentState } from "./tipos.js";
@@ -475,6 +475,17 @@ export class Sessao extends EventEmitter {
       linhas.push(saida.replace(/\s+$/, ""));
     }
     return linhas.join("\n");
+  }
+
+  /** O contexto que a leitura da caixa precisa além do texto da tela: o provedor e a linha do cursor, relativa ao topo da janela
+   *  visível de `telaAtual()` (null sem emulador, ou se o cursor cair fora da janela). Leia logo depois da tela usada. */
+  contextoDaTela(): ContextoDaTela {
+    const t = this.emulador;
+    const provedor = this.motor.provedor;
+    if (!t || this.emuladorNaoConfiavel) return { provedor, linhaDoCursor: null };
+    const b = t.buffer.active;
+    const linha = b.baseY + b.cursorY - b.viewportY;
+    return { provedor, linhaDoCursor: linha >= 0 && linha <= t.rows - 1 ? linha : null };
   }
 
   /** O mesmo que `telaAtual()`, depois de o emulador processar tudo o que já recebeu (a escrita nele é assíncrona). Toda
