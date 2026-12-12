@@ -1,4 +1,18 @@
 
+/** Largura do terminal (PTY e emulador). A leitura de tela só enxerga a janela visível, e a caixa de composição do
+ *  Claude Code cresce com o texto digitado: numa janela de 40 linhas, uma mensagem de dezenas de linhas empurrava a
+ *  borda de cima e o `❯` para fora da tela, a caixa deixava de ser identificada no meio da digitação e a digitação
+ *  automática ficava suspensa. 200 linhas cobrem mensagens de ~190 linhas curtas ou ~20 mil caracteres de texto
+ *  corrido; acima disso o comportamento é o de antes: a digitação para e fica suspensa, sem digitar por cima de nada. */
+export const COLUNAS_DO_TERMINAL = 120;
+const LINHAS_DO_CLAUDE = 200;
+const LINHAS_PADRAO = 40;
+/** Altura do terminal (PTY e emulador) por motor. Só o Claude precisa dos 200: a caixa dele cresce com o texto. O editor do Codex
+ *  rola por dentro e não tem o bug, e com um terminal alto o Codex deixaria linhas vazias demais abaixo do menu e do rodapé.
+ *  PTY e emulador sempre usam esta função, para coincidirem. */
+export function linhasDoTerminal(provedor: string): number {
+  return provedor === "claude" ? LINHAS_DO_CLAUDE : LINHAS_PADRAO;
+}
 /** Quanto da tela guardamos para quem chegar depois (o painel pede o buffer ao abrir). */
 export const BUFFER_MAX = 200 * 1024;
 /** O Stop dispara no fim de TODO turno, inclusive intermediário. Só vira

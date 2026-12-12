@@ -214,7 +214,7 @@ export function talvezSoltarFila(s: Sessao): void {
       agendarReintento(s);
       return;
     }
-    if (!caixaVaziaNaTela(s.telaAtual())) {
+    if (!caixaVaziaNaTela(s.telaAtual(), s.contextoDaTela())) {
       if (!s.suspensaoLogada) {
         s.suspensaoLogada = true;
         log.aviso(
@@ -682,7 +682,7 @@ export function telaServeDeProva(s: Sessao): boolean {
 
 /** A tela prova que a caixa está vazia: o terminal redesenhou depois da última tecla do dono E a leitura mostra a caixa sem texto. */
 export function caixaVaziaComProva(s: Sessao, tela: string): boolean {
-  return telaServeDeProva(s) && caixaVaziaNaTela(tela);
+  return telaServeDeProva(s) && caixaVaziaNaTela(tela, s.contextoDaTela());
 }
 
 /** Texto do pedido ou do turno do rollout comparável: espaços repetidos viram um e as pontas são aparadas. */
