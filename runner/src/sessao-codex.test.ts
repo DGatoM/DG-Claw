@@ -301,11 +301,32 @@ test("tela de confiança: só conta se o menu for a última coisa desenhada", ()
   assert.equal(telaDeConfiancaDoCodex(menu + "\x1b[2J\x1b[H› \n"), false, "limpou a tela e redesenhou um prompt curto");
 });
 
-test("tela de confiança: menu no topo de um terminal alto (200 linhas, o resto vazio ou só espaços) continua valendo", () => {
+test("tela de confiança: menu seguido de 240 quebras de linha no fluxo bruto não vale (o menu saiu da janela de 40 linhas)", async () => {
   const menu = "Trust this folder?\n Codex can read, edit, and run files here.\n › 1. Trust and continue\n   2. Quit\n enter continue · esc quit\n";
-  const resto = Array.from({ length: 200 - 6 }, (_, i) => (i % 2 === 0 ? "" : "    ")).join("\n");
-  assert.equal(telaDeConfiancaDoCodex(menu + resto), true);
-  assert.equal(telaDeConfiancaDoCodex(menu + resto + "\n"), true);
+  assert.equal(telaDeConfiancaDoCodex(menu), true);
+  assert.equal(telaDeConfiancaDoCodex(menu + "\n".repeat(240)), false);
+  const { s } = await nova();
+  const escritos: string[] = [];
+  const priv = s as unknown as { proc: unknown; guardarEEmitir(t: string): void };
+  priv.proc = { write: (t: string) => void escritos.push(t) };
+  priv.guardarEEmitir(menu + "\n".repeat(240));
+  await s.vencerTelaDeConfianca();
+  assert.deepEqual(escritos, [], "nenhuma escrita no PTY");
+  priv.proc = null;
+});
+
+test("Codex: PTY e emulador sobem com a altura de linhasDoTerminal('codex'), e o Claude com a dele", async () => {
+  const { linhasDoTerminal, COLUNAS_DO_TERMINAL } = await import("./sessao/constantes.js");
+  assert.equal(linhasDoTerminal("codex"), 40);
+  assert.equal(linhasDoTerminal("claude"), 200);
+  assert.equal(linhasDoTerminal("qualquer-outro"), 40);
+  const { s } = await nova();
+  await s.subir("nova");
+  const priv = s as unknown as { proc: { rows: number; cols: number } | null; emulador: { rows: number; cols: number } | null };
+  assert.equal(priv.emulador!.rows, linhasDoTerminal("codex"));
+  assert.equal(priv.emulador!.cols, COLUNAS_DO_TERMINAL);
+  assert.equal(priv.proc!.rows, linhasDoTerminal("codex"));
+  assert.equal(priv.proc!.cols, COLUNAS_DO_TERMINAL);
 });
 
 // --- login expirado no Codex -----------------------------------------------------------------

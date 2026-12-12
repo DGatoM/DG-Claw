@@ -437,8 +437,9 @@ export class Sessao extends EventEmitter {
   /** As linhas VISÍVEIS do terminal agora (o que a pessoa vê), sem escapes, unidas por "\n". Vazio sem emulador.
    *
    *  Na linha da caixa de composição (a que começa com o marcador ❯ ou ›) o texto de ajuda do CLI, que é desenhado esmaecido
-   *  (atributo dim, ou cinza "bright black"), é omitido: ele é o placeholder ("Ask Codex to do anything"), não texto de
-   *  ninguém, e a caixa com ele continua vazia. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
+   *  (atributo dim, ou cinza "bright black"), é trocado por espaços (um por coluna ocupada, o caractere largo vira 2): ele é o
+   *  placeholder ("Ask Codex to do anything"), não texto de ninguém, e a caixa com ele continua vazia. Os espaços mantêm as
+   *  colunas seguintes no lugar, para a borda direita │ de uma caixa com moldura continuar sendo reconhecida como moldura. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
    *  continua contando como texto. */
   telaAtual(): string {
     const t = this.emulador;
@@ -456,7 +457,7 @@ export class Sessao extends EventEmitter {
         linhas.push(texto);
         continue;
       }
-      // Linha da caixa: reconstrói célula a célula, pulando o texto esmaecido que vem depois do marcador.
+      // Linha da caixa: reconstrói célula a célula, trocando por espaços o texto esmaecido que vem depois do marcador.
       let saida = "";
       let marcou = false;
       let cel = linha.getCell(0);
@@ -464,7 +465,10 @@ export class Sessao extends EventEmitter {
         cel = linha.getCell(x, cel) ?? cel;
         if (!cel || cel.getWidth() === 0) continue;
         const ch = cel.getChars() || " ";
-        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") continue;
+        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") {
+          saida += " ".repeat(cel.getWidth());
+          continue;
+        }
         saida += ch;
         if (!marcou && (ch === "❯" || ch === "›")) marcou = true;
       }

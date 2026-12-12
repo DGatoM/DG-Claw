@@ -99,11 +99,7 @@ export function pastaDoDialogoDeConfianca(tela: string): string | null {
  *  "2. Quit enter continue · esc quit"; depois de responder, vêm o rodapé e o prompt, bem mais longos.
  *  Errar para o lado do "tem menu" mandaria um "1" como turno a cada mensagem. */
 export function telaDeConfiancaDoCodex(tela: string): boolean {
-  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r?\n/);
-  // Com o terminal alto (120x200) o menu fica no topo e o resto da tela é linha vazia: sem tirar essas linhas do fim, o
-  // menu sairia da janela das últimas 40 e o runner não responderia à confiança de pasta.
-  while (linhas.length > 0 && linhas[linhas.length - 1].trim() === "") linhas.pop();
-  const fim = linhas.slice(-40).join("\n");
+  const fim = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r?\n/).slice(-40).join("\n");
   if (!/Trust this folder\?/.test(fim)) return false;
   const i = fim.lastIndexOf("Trust and continue");
   if (i < 0) return false;
@@ -167,10 +163,10 @@ const RE_MARCADOR_NO_INICIO = /^[\s│┃|]*[❯›]/;
 const RE_SO_MOLDURA = /^[\s│┃|╭╮╰╯┌┐└┘─━]*$/;
 const RE_TRACO_DE_MOLDURA = /[╭╮╰╯┌┐└┘─━]/g;
 const MOLDURA_MINIMA = 40;
-/** Quantas linhas não vazias podem existir DEPOIS da borda de baixo da caixa com moldura. O rodapé real do Claude tem até 3 linhas
- *  (modo ⏵⏵, aviso de auto-update, às vezes mais uma) e o do Codex com borda tem a linha de status e "⚠ N warnings"; 6 dá folga
- *  para uma linha quebrada em 120 colunas. Não é uma lista fechada de rodapés de propósito: um rodapé desconhecido viraria
- *  suspensão em produção. Mais que isso é saída comum abaixo de uma caixa antiga, e a caixa deixa de ser a última coisa da tela. */
+/** Distância física máxima (contando linhas em branco do meio) da borda de baixo da caixa com moldura até a última linha
+ *  ocupada da tela. O rodapé real tem até 3 linhas; 6 dá folga para uma linha quebrada e uma linha em branco. Resíduo aceito de
+ *  propósito: uma caixa antiga seguida de até 6 linhas de saída continua identificada, o que é bem menos que na main (com 40
+ *  linhas ela aceitava ~35). Lista fechada de rodapés foi recusada: um rodapé desconhecido viraria suspensão em produção. */
 const MAX_LINHAS_DEPOIS_DA_BORDA = 6;
 
 /** Uma linha só é a borda da caixa se tiver SÓ moldura e espaços e ao menos 40 caracteres de moldura (a borda real ocupa a
@@ -231,7 +227,11 @@ function lerCaixa(tela: string): { conteudo: string; bruto: string; marcaDeDialo
     // Mais de uma linha plausível de borda abaixo do marcador (um separador dentro do rascunho e a borda de verdade): não dá
     // para saber qual delas fecha a caixa, e o texto entre as duas pode ser do dono. Estado duvidoso, a suspensão se mantém.
     if (bordas > 1) return "duvidosa";
-    if (fim >= 0 && linhas.slice(fim + 1).filter((x) => x.trim() !== "").length > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+    if (fim >= 0) {
+      let ultima = linhas.length - 1;
+      while (ultima >= 0 && linhas[ultima].trim() === "") ultima--;
+      if (ultima - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+    }
   } else {
     // Sem moldura (Codex): o fim da tela é o bloco final feito de linhas de rodapé ou em branco, e antes dele, no Codex real, a linha
     // de status ("  <modelo> <esforço> · <pasta>"). A evidência positiva é esse bloco: a linha de status e/ou uma linha de atalhos.

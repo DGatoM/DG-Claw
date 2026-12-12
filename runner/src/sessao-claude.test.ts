@@ -2957,13 +2957,16 @@ test("mensagem de 50 linhas: a caixa cresce além de 40 linhas, segue identifica
   restaurar();
 });
 
-test("o emulador sobe com LINHAS_DO_TERMINAL linhas e COLUNAS_DO_TERMINAL colunas", async () => {
+test("PTY e emulador do Claude sobem com linhasDoTerminal('claude') linhas e COLUNAS_DO_TERMINAL colunas", async () => {
   const { s, restaurar } = await sessaoComEscritaAnotada();
-  const { LINHAS_DO_TERMINAL, COLUNAS_DO_TERMINAL } = await import("./sessao/constantes.js");
-  assert.equal(LINHAS_DO_TERMINAL, 200);
+  const { linhasDoTerminal, COLUNAS_DO_TERMINAL } = await import("./sessao/constantes.js");
+  assert.equal(linhasDoTerminal("claude"), 200);
   assert.equal(COLUNAS_DO_TERMINAL, 120);
-  assert.equal(s.emulador!.rows, LINHAS_DO_TERMINAL);
+  assert.equal(s.emulador!.rows, linhasDoTerminal("claude"));
   assert.equal(s.emulador!.cols, COLUNAS_DO_TERMINAL);
+  const proc = (s as unknown as { proc: { rows: number; cols: number } }).proc;
+  assert.equal(proc.rows, linhasDoTerminal("claude"));
+  assert.equal(proc.cols, COLUNAS_DO_TERMINAL);
   restaurar();
 });
 
@@ -3595,6 +3598,39 @@ test("rodada 5, item 7: o texto de ajuda esmaecido do Codex ('Ask Codex to do an
   await alimentarTela(s, "\u001b[2J\u001b[H› \u001b[2mAsk\u001b[0m rascunho-do-dono\r\n? for shortcuts\r\n");
   assert.equal(caixaVaziaNaTela(s.telaAtual()), false, "texto normal depois do esmaecido");
   restaurar();
+});
+
+test("ajuda esmaecida numa caixa com moldura dos dois lados: a borda direita fica na mesma coluna e a caixa é vazia (inclusive com caractere largo)", async () => {
+  const { s, restaurar } = await sessaoComEscritaAnotada();
+  const { caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const borda = (a: string, b: string) => a + "─".repeat(58) + b;
+  for (const ajuda of ["Ask Codex to do anything", "界界 ajuda 界"]) {
+    const miolo = `│ › \u001b[2m${ajuda}\u001b[0m`;
+    const preenchimento = " ".repeat(60 - 1 - (miolo.replace(/\u001b\[\d+m/g, "").length + [...ajuda].filter((c) => c === "界").length));
+    const tela = `\u001b[2J\u001b[H${borda("╭", "╮")}\r\n${miolo}${preenchimento}│\r\n${borda("╰", "╯")}\r\n? for shortcuts\r\n`;
+    await alimentarTela(s, tela);
+    const linhas = s.telaAtual().split("\n");
+    assert.equal(linhas[0].length, 60, "a borda de cima tem 60 colunas");
+    assert.equal([...linhas[1]].length, 60, `a linha da caixa continua com 60 colunas (${ajuda})`);
+    assert.equal(linhas[1].endsWith("│"), true, "a borda direita continua no fim");
+    assert.equal(caixaVaziaNaTela(s.telaAtual()), true, `caixa vazia com ajuda esmaecida (${ajuda})`);
+  }
+  restaurar();
+});
+
+test("caixa antiga: distância física da borda de baixo até a última linha ocupada decide a identificação", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const base = `╭${"─".repeat(42)}╮\r\n│ ❯ \r\n╰${"─".repeat(42)}╯\r\n`;
+  const saida = "\r\n".repeat(65) + "Trabalho concluído.\r\n";
+  assert.equal(caixaIdentificada(base + saida), false);
+  assert.equal(caixaVaziaNaTela(base + saida), false);
+  // Rodapé na linha 6 depois da borda (5 linhas em branco no meio) => identificada; na 7ª => não.
+  const aSeis = base + "\r\n".repeat(5) + "? for shortcuts\r\n";
+  const aSete = base + "\r\n".repeat(6) + "? for shortcuts\r\n";
+  assert.equal(caixaIdentificada(aSeis), true);
+  assert.equal(caixaIdentificada(aSete), false);
+  // Linhas em branco no fim da janela não contam.
+  assert.equal(caixaIdentificada(base + "? for shortcuts\r\n" + "\r\n".repeat(100)), true);
 });
 
 test("rodada 5, item 8: tela irreconhecível com o agente idle não vira laço de regravação: poucas tentativas e poucas gravações do arquivo da fila", async () => {
