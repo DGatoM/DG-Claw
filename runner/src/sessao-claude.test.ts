@@ -4394,6 +4394,21 @@ test("rodada 7, achado 2: cursor dezenas de linhas acima de uma caixa vazia resi
   assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
 });
 
+test("rodada 8: separador dezenas de linhas acima de um ❯ residual, com o cursor no intervalo vazio entre os dois: duvidosa", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa } = await import("./sessao/telas.js");
+  const linhas = [BORDA_LARGA, ...Array.from({ length: 40 }, () => ""), "❯ ", BORDA_LARGA, "  ? for shortcuts"];
+  const tela = linhas.join("\n") + "\n";
+  const ctx = { provedor: "claude", linhaDoCursor: 20 };
+  assert.equal(caixaIdentificada(tela, ctx), false);
+  assert.equal(caixaVaziaNaTela(tela, ctx), false);
+  assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
+  // A mesma tela sem o intervalo (borda colada no marcador) e o cursor na linha do ❯ é a caixa real.
+  const real = [BORDA_LARGA, "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\n") + "\n";
+  assert.equal(caixaVaziaNaTela(real, { provedor: "claude", linhaDoCursor: 1 }), true);
+  // Cursor na borda de cima (acima do ❯) também não vale.
+  assert.equal(caixaIdentificada(real, { provedor: "claude", linhaDoCursor: 0 }), false);
+});
+
 test("rodada 7: caixa real com o cursor na linha do ❯ é identificada e vazia; cursor nulo no Claude não identifica", async () => {
   const { caixaIdentificada, caixaVaziaNaTela } = await import("./sessao/telas.js");
   const tela = `${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`;
@@ -4432,6 +4447,12 @@ test("rodada 7, sessão: rascunho com separador recuado e ❯ literal, e caixa v
   s.semRecibo.push(b.entrada);
   s.itemEmVoo = b.item;
   assert.equal(await s.digitarEEnviar(b.item.texto, true, b.entrada), false, "achado 2: o item da fila não foi digitado");
+  // Rodada 8: separador no topo, 40 linhas em branco, ❯ residual com a borda de baixo, e o cursor no intervalo vazio (linha 20).
+  await alimentarTela(s, "\u001b[2J\u001b[H" + [BORDA_LARGA, ...Array.from({ length: 40 }, () => ""), "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\r\n") + "\u001b[21;1H");
+  const c = novoItem("pedido-com-o-cursor-no-intervalo");
+  s.semRecibo.push(c.entrada);
+  s.itemEmVoo = c.item;
+  assert.equal(await s.digitarEEnviar(c.item.texto, true, c.entrada), false, "rodada 8: o item da fila não foi digitado");
   restaurar();
   assert.deepEqual(escritas, [], "nada foi escrito, o rascunho fica como está");
 });

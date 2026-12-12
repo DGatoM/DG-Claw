@@ -246,12 +246,15 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
         // Geometria da caixa real do Claude (conferida no CLI em 120x200): o ❯ na coluna 0 e as duas bordas sem recuo e do
         // mesmo comprimento. Um separador recuado dentro de um rascunho, com um ❯ literal, não passa por borda.
         if (!linhas[l].startsWith("❯")) return "duvidosa";
+        // A borda de cima fica colada no marcador: um separador dezenas de linhas acima, com linhas em branco no meio, é resíduo
+        // de um redesenho parcial, não a borda desta caixa.
+        if (acima !== l - 1) return "duvidosa";
         if (linhas[acima].startsWith(" ") || linhas[fim].startsWith(" ")) return "duvidosa";
         if (linhas[acima].trimEnd().length !== linhas[fim].trimEnd().length) return "duvidosa";
-        // O cursor tem de estar DENTRO da caixa (entre as duas bordas). Cursor longe, acima ou abaixo, é redesenho parcial
-        // ou outro campo, e a caixa vista pode ser um resíduo.
+        // O cursor tem de estar na área de digitação (da linha do marcador até a última antes da borda de baixo). Cursor longe,
+        // acima ou abaixo, é redesenho parcial ou outro campo, e a caixa vista pode ser um resíduo.
         const cursor = contexto?.linhaDoCursor;
-        if (cursor === null || cursor === undefined || !(acima < cursor && cursor < fim)) return "duvidosa";
+        if (cursor === null || cursor === undefined || !(l <= cursor && cursor < fim)) return "duvidosa";
       }
     }
   } else {
