@@ -2760,17 +2760,21 @@ test("recibo de outro turno: depois de uma escrita manual o recibo NÃO confirma
 });
 
 test("recibo que chega depois de uma escrita de fora: enviarComRecibo não devolve true (entrega incerta) e suspende a digitação", async () => {
-  const { s, restaurar } = await sessaoComEscritaAnotada();
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { enviarComRecibo } = await import("./sessao/digitacao.js");
-  await alimentarTela(s, "\u001b[2J\u001b[H╭──────────────────────────────────────────╮\r\n│ ❯ texto-do-recibo-duvidoso\r\n╰──────────────────────────────────────────╯\r\n? for shortcuts\r\n");
-  setTimeout(() => {
+  await alimentarTela(s, caixaCom("texto-do-recibo-duvidoso"));
+  // A escrita de fora e o recibo só chegam depois que o Enter (\r) saiu de verdade.
+  const gatilho = (async () => {
+    await esperarAte(() => escritas.some((e) => e.includes("\r")), 5_000, "o Enter do envio");
     s.entradasManuais += 1; // alguém escreveu depois do nosso Enter
     s.promptsAceitos += 1; // e o recibo é da mensagem dele
-  }, 150);
+  })();
   const ok = await enviarComRecibo(s, { texto: "texto-do-recibo-duvidoso", comandoDeBarra: false, envio: null, proc: s.proc! });
+  await gatilho;
   restaurar();
   assert.equal(ok, false);
   assert.notEqual(s.digitacaoSuspensaEm, null);
+  assert.ok(escritas.some((e) => e.includes("\r")), "o Enter saiu");
 });
 
 test("vez na cadeia: item da fila só é digitado com o agente idle; fora disso nada é escrito e ele volta para a frente da fila", async () => {
@@ -4459,9 +4463,10 @@ test("rodada 7: geometria da caixa do Claude: ❯ recuado, borda recuada ou bord
   const { caixaIdentificada } = await import("./sessao/telas.js");
   const ctx = { provedor: "claude", linhaDoCursor: 1 };
   const curta = "─".repeat(100);
+  const recuada = "  " + "─".repeat(118); // mesma largura útil (120) que BORDA_LARGA: só o recuo a distingue
   assert.equal(caixaIdentificada(`${BORDA_LARGA}\n  ❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "marcador recuado");
-  assert.equal(caixaIdentificada(`  ${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "borda de cima recuada");
-  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n  ${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "borda de baixo recuada");
+  assert.equal(caixaIdentificada(`${recuada}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "borda de cima recuada");
+  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n${recuada}\n  ? for shortcuts\n`, ctx), false, "borda de baixo recuada");
   assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n${curta}\n  ? for shortcuts\n`, ctx), false, "larguras diferentes");
   assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), true, "controle: a caixa real");
 });
