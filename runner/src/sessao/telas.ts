@@ -164,8 +164,7 @@ const RE_SO_MOLDURA = /^[\s│┃|╭╮╰╯┌┐└┘─━]*$/;
 const RE_TRACO_DE_MOLDURA = /[╭╮╰╯┌┐└┘─━]/g;
 const MOLDURA_MINIMA = 40;
 /** Distância física máxima (contando linhas em branco do meio) da borda de baixo da caixa com moldura até a última linha
- *  ocupada da tela. No Claude (terminal de 200 linhas) a linha do cursor também conta como ocupada: o cursor já passou pelas
- *  quebras de linha em branco do fim, que a leitura da tela não vê. O rodapé real tem até 3 linhas; 6 dá folga para uma linha quebrada e uma linha em branco. Resíduo aceito de
+ *  ocupada da tela. O rodapé real tem até 3 linhas; 6 dá folga para uma linha quebrada e uma linha em branco. Resíduo aceito de
  *  propósito: uma caixa antiga seguida de até 6 linhas de saída continua identificada, o que é bem menos que na main (com 40
  *  linhas ela aceitava ~35). Lista fechada de rodapés foi recusada: um rodapé desconhecido viraria suspensão em produção. */
 const MAX_LINHAS_DEPOIS_DA_BORDA = 6;
@@ -194,7 +193,8 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *  Um menu com uma opção marcada ("❯ Yes", a pergunta acima e "No" abaixo) não tem nada disso e NÃO é caixa.
  *
  *  No Claude (contexto.provedor === "claude") o terminal é alto e a tela guarda caixas antigas: o Claude sempre desenha as duas
- *  bordas, então a caixa sem moldura é duvidosa, e a última linha ocupada considera também a linha do cursor.
+ *  bordas, então a caixa sem moldura é duvidosa; a geometria (❯ na coluna 0, bordas sem recuo e do mesmo comprimento) e o
+ *  cursor DENTRO da caixa (entre as duas bordas) são exigidos, senão a leitura é duvidosa.
  *
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
@@ -241,8 +241,18 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
     if (fim >= 0) {
       let ultima = linhas.length - 1;
       while (ultima >= 0 && linhas[ultima].trim() === "") ultima--;
-      const ultimaEfetiva = ehClaude ? Math.max(ultima, contexto?.linhaDoCursor ?? -1) : ultima;
-      if (ultimaEfetiva - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+      if (ultima - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+      if (ehClaude) {
+        // Geometria da caixa real do Claude (conferida no CLI em 120x200): o ❯ na coluna 0 e as duas bordas sem recuo e do
+        // mesmo comprimento. Um separador recuado dentro de um rascunho, com um ❯ literal, não passa por borda.
+        if (!linhas[l].startsWith("❯")) return "duvidosa";
+        if (linhas[acima].startsWith(" ") || linhas[fim].startsWith(" ")) return "duvidosa";
+        if (linhas[acima].trimEnd().length !== linhas[fim].trimEnd().length) return "duvidosa";
+        // O cursor tem de estar DENTRO da caixa (entre as duas bordas). Cursor longe, acima ou abaixo, é redesenho parcial
+        // ou outro campo, e a caixa vista pode ser um resíduo.
+        const cursor = contexto?.linhaDoCursor;
+        if (cursor === null || cursor === undefined || !(acima < cursor && cursor < fim)) return "duvidosa";
+      }
     }
   } else {
     // Sem moldura (Codex): o fim da tela é o bloco final feito de linhas de rodapé ou em branco, e antes dele, no Codex real, a linha

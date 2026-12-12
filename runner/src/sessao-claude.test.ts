@@ -1028,7 +1028,7 @@ test("recibo: esperarRecibo aceita PreCompact só quando é comando de barra; Pr
 async function enviarMock(s: InstanceType<typeof Sessao>, texto = "texto-do-teste-1", barra = false) {
   const { enviarComRecibo } = await import("./sessao/digitacao.js");
   const borda = "\u2500".repeat(120); // o Claude desenha a caixa entre duas bordas
-  await alimentarTela(s, `\u001b[2J\u001b[H${borda}\r\n\u276f ${texto}\r\n${borda}\r\n? for shortcuts\r\n`);
+  await alimentarTela(s, `\u001b[2J\u001b[H${borda}\r\n\u276f ${texto}\r\n${borda}\r\n? for shortcuts\r\n\u001b[3A\u001b[3G`); // com o cursor na linha do ❯, como o CLI real
   return enviarComRecibo(s, { texto, comandoDeBarra: barra, envio: null, proc: s.proc! });
 }
 
@@ -2701,7 +2701,7 @@ test("sem hooks: com texto ainda na caixa, o pedido comum é parado como caixa (
   s.spawnEm = 0;
   for (const [texto, barra] of [["pedido-sem-hooks-na-caixa", false], ["/clear", true]] as const) {
     s.digitacaoSuspensaEm = null;
-    await alimentarTela(s, `\u001b[2J\u001b[H╭──────────────────────────────────────────╮\r\n│ ❯ ${texto}\r\n╰──────────────────────────────────────────╯\r\n? for shortcuts\r\n`);
+    await alimentarTela(s, caixaCom(texto));
     const { item, entrada } = novoItem(texto);
     s.semRecibo.push(entrada);
     s.itemEmVoo = item;
@@ -2711,7 +2711,7 @@ test("sem hooks: com texto ainda na caixa, o pedido comum é parado como caixa (
     s.semRecibo.length = 0;
   }
   // Caixa vazia: a regra de hoje. Barra sem recibo próprio = consumido; pedido comum = sem-hooks, sem suspender.
-  await alimentarTela(s, "\u001b[2J\u001b[H╭──────────────────────────────────────────╮\r\n│ ❯ \r\n╰──────────────────────────────────────────╯\r\n? for shortcuts\r\n");
+  await alimentarTela(s, CAIXA_VAZIA);
   s.digitacaoSuspensaEm = null;
   assert.equal(await enviarComRecibo(s, { texto: "/clear", comandoDeBarra: true, envio: null, proc: s.proc! }), true);
   const { item, entrada } = novoItem("comum-caixa-vazia");
@@ -2855,8 +2855,14 @@ test("fila: se o arquivo não pode ser gravado o pedido é recusado (nao-gravado
 
 // --- Rodada 2 da revisão ---
 
-const CAIXA_VAZIA = "\u001b[2J\u001b[H╭──────────────────────────────────────────╮\r\n│ ❯ \r\n╰──────────────────────────────────────────╯\r\n? for shortcuts\r\n";
-const caixaCom = (t: string) => `\u001b[2J\u001b[H╭──────────────────────────────────────────╮\r\n│ ❯ ${t}\r\n╰──────────────────────────────────────────╯\r\n? for shortcuts\r\n`;
+/** A caixa do Claude de verdade (conferida no CLI em 120x200): as duas bordas de 120 traços na coluna 0, o ❯ na coluna 0 e o rodapé
+ *  de uma linha. `caixaSemCursor` deixa o cursor depois do rodapé (para anexar um diálogo embaixo); `caixaCom` o leva de volta para a
+ *  linha do ❯, dentro da caixa, como o CLI real faz. */
+const BORDA_REAL = "─".repeat(120);
+const caixaSemCursor = (t: string) => `\u001b[2J\u001b[H${BORDA_REAL}\r\n❯ ${t}\r\n${BORDA_REAL}\r\n? for shortcuts\r\n`;
+const CURSOR_NA_LINHA_DO_MARCADOR = "\u001b[3A\u001b[3G";
+const caixaCom = (t: string) => caixaSemCursor(t) + CURSOR_NA_LINHA_DO_MARCADOR;
+const CAIXA_VAZIA = caixaCom("");
 
 const DIALOGO_ABERTO = " Do you want to proceed?\r\n   1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
 
@@ -2866,7 +2872,7 @@ test("primeiro Enter: um diálogo que abre DEPOIS do texto e antes do Enter impe
   const anota = s.escrever;
   (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
     anota(t);
-    if (t === "pedido-com-dialogo-aberto") s.guardarEEmitir(caixaCom("pedido-com-dialogo-aberto") + DIALOGO_ABERTO);
+    if (t === "pedido-com-dialogo-aberto") s.guardarEEmitir(caixaSemCursor("pedido-com-dialogo-aberto") + DIALOGO_ABERTO);
   };
   assert.equal(await s.digitarEEnviar("pedido-com-dialogo-aberto"), false);
   assert.deepEqual(escritas, ["pedido-com-dialogo-aberto"], "o Enter não saiu");
@@ -2885,7 +2891,7 @@ test("primeiro Enter: um diálogo que abre DEPOIS do texto e antes do Enter impe
 test("rodada 4, item 1: com um diálogo na tela NADA é escrito (nem o texto): envio direto lança NAO_ENTROU, item da fila volta intacto; sem diálogo escreve", async () => {
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { ErroDeMotor } = await import("./provedores/motor.js");
-  await alimentarTela(s, caixaCom("") + DIALOGO_ABERTO);
+  await alimentarTela(s, caixaSemCursor("") + DIALOGO_ABERTO);
   await assert.rejects(s.digitarEEnviar("direto-com-dialogo"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:nao-entrou");
   assert.deepEqual(escritas, [], "nenhum byte");
   assert.equal(s.digitacaoSuspensaEm, null, "nada foi escrito, não há o que suspender");
@@ -2915,7 +2921,7 @@ test("rodada 4, item 1: colagem longa revalida a tela antes de CADA pedaço: di�
   const anota = s.escrever;
   (s as unknown as { escrever: (t: string) => void }).escrever = (t: string) => {
     anota(t);
-    if (escritas.length === 1) s.guardarEEmitir(caixaCom("z".repeat(40)) + DIALOGO_ABERTO);
+    if (escritas.length === 1) s.guardarEEmitir(caixaSemCursor("z".repeat(40)) + DIALOGO_ABERTO);
   };
   assert.equal(await s.digitarEEnviar("z".repeat(700)), false);
   assert.equal(escritas.length, 1, "só o primeiro pedaço saiu");
@@ -2930,7 +2936,8 @@ const caixaDeVariasLinhas = (texto: string) => {
   return (
     "\u001b[2J\u001b[H" + borda + "\r\n❯ " + primeira + "\r\n" + resto.map((l) => `  ${l}\r\n`).join("") + borda + "\r\n" +
     "  ⏵⏵ bypass permissions on (shift+tab to cycle)   ctrl+g to edit in Vim\r\n" +
-    "  ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\r\n"
+    "  ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\r\n" +
+    "\u001b[4A" // o cursor volta para a última linha do rascunho, dentro da caixa
   );
 };
 
@@ -3182,7 +3189,7 @@ test("tela ambígua (caixa e um menu de permissão com outro ❯): NADA é escri
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { ErroDeMotor } = await import("./provedores/motor.js");
   const { estadoDaCaixa, caixaIdentificada } = await import("./sessao/telas.js");
-  const tela = caixaCom("pedido-na-tela-ambigua") + " Allow this action?\r\n ❯ 1. Allow once\r\n ❯ 2. Deny\r\n";
+  const tela = caixaSemCursor("pedido-na-tela-ambigua") + " Allow this action?\r\n ❯ 1. Allow once\r\n ❯ 2. Deny\r\n";
   assert.equal(caixaIdentificada(tela), false);
   assert.equal(caixaIdentificada(caixaCom("pedido-normal")), true);
   void estadoDaCaixa;
@@ -4126,7 +4133,7 @@ test("rodada 9, item 7: resposta do agente que cita o aviso do Bypass e as duas 
   // O envio sai com a citação acima de um editor livre.
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   try {
-    await alimentarTela(s, "\u001b[2J\u001b[H" + citacao + editor);
+    await alimentarTela(s, "\u001b[2J\u001b[H" + citacao + caixaCom("").replace("\u001b[2J\u001b[H", "")); // o editor do Claude real, com o cursor na caixa
     s.ultimaSaidaEm = Date.now() - 5_000;
     setTimeout(() => (s.promptsAceitos += 1), 250);
     assert.equal(await s.digitarEEnviar("pedido-com-citacao-do-aviso"), true);
@@ -4314,9 +4321,10 @@ test("caixa antiga em 200 linhas: com o cursor 100 linhas abaixo da caixa vazia 
   assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 104 }), false);
   assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 104 }), false);
   assert.equal(estadoDaCaixa(tela, "x", { provedor: "claude", linhaDoCursor: 104 }), "indeterminada");
-  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 4 }), true);
-  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 4 }), true);
-  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: null }), true, "sem cursor conhecido vale só a tela");
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 1 }), true);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 1 }), true);
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 4 }), false, "cursor abaixo da borda de baixo não está na caixa");
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: null }), false, "Claude com cursor desconhecido: duvidosa");
   // Sem contexto o comportamento é o de antes: as linhas em branco do fim não contam.
   assert.equal(caixaIdentificada(tela), true);
   assert.equal(caixaVaziaNaTela(tela), true);
@@ -4356,4 +4364,74 @@ test("caixa antiga em 200 linhas: sessão Claude com › vazio antigo e o rodap�
   assert.equal(await s.digitarEEnviar(item.texto, true, entrada), false, "o item da fila não foi digitado");
   restaurar();
   assert.deepEqual(escritas, [], "nada foi escrito");
+});
+
+// --- Rodada 7: cursor dentro da caixa e geometria da caixa do Claude ---
+
+test("rodada 7, achado 1: separador recuado de 60 traços e ❯ literal dentro do rascunho, linhas em branco e a borda real: não é caixa vazia nem identificada", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa } = await import("./sessao/telas.js");
+  const recuo = "  " + "─".repeat(60);
+  const linhas = ["anotações do dono", recuo, "  ❯ literal", ...Array.from({ length: 50 }, () => ""), BORDA_LARGA, "  ? for shortcuts"];
+  // Só a borda real tem 120 traços; o separador de 60 com recuo é ele mesmo uma "borda" plausível para a leitura.
+  const tela = linhas.join("\n") + "\n";
+  const cursorNaUltimaDoRascunho = 2;
+  const ctx = { provedor: "claude", linhaDoCursor: cursorNaUltimaDoRascunho };
+  assert.equal(caixaVaziaNaTela(tela, ctx), false);
+  assert.equal(caixaIdentificada(tela, ctx), false);
+  assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
+  // Variante com o ❯ literal sozinho na linha: sem a geometria, a leitura daria caixa vazia.
+  const telaVazia = tela.replace("  ❯ literal", "  ❯ ");
+  assert.equal(caixaVaziaNaTela(telaVazia, ctx), false);
+  assert.equal(caixaIdentificada(telaVazia, ctx), false);
+});
+
+test("rodada 7, achado 2: cursor dezenas de linhas acima de uma caixa vazia residual: duvidosa, não identificada", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa } = await import("./sessao/telas.js");
+  const tela = ["Filtro: ", ...Array.from({ length: 60 }, () => ""), BORDA_LARGA, "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\n") + "\n";
+  const ctx = { provedor: "claude", linhaDoCursor: 0 };
+  assert.equal(caixaIdentificada(tela, ctx), false);
+  assert.equal(caixaVaziaNaTela(tela, ctx), false);
+  assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
+});
+
+test("rodada 7: caixa real com o cursor na linha do ❯ é identificada e vazia; cursor nulo no Claude não identifica", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela } = await import("./sessao/telas.js");
+  const tela = `${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`;
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 1 }), true);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: 1 }), true);
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: null }), false);
+  assert.equal(caixaVaziaNaTela(tela, { provedor: "claude", linhaDoCursor: null }), false);
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 0 }), false, "cursor na própria borda de cima não é dentro");
+  assert.equal(caixaIdentificada(tela, { provedor: "claude", linhaDoCursor: 2 }), false, "cursor na própria borda de baixo não é dentro");
+  assert.equal(caixaIdentificada(tela), true, "sem contexto vale a leitura de sempre");
+});
+
+test("rodada 7: geometria da caixa do Claude: ❯ recuado, borda recuada ou bordas de larguras diferentes são duvidosas", async () => {
+  const { caixaIdentificada } = await import("./sessao/telas.js");
+  const ctx = { provedor: "claude", linhaDoCursor: 1 };
+  const curta = "─".repeat(100);
+  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n  ❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "marcador recuado");
+  assert.equal(caixaIdentificada(`  ${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "borda de cima recuada");
+  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n  ${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), false, "borda de baixo recuada");
+  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n${curta}\n  ? for shortcuts\n`, ctx), false, "larguras diferentes");
+  assert.equal(caixaIdentificada(`${BORDA_LARGA}\n❯ \n${BORDA_LARGA}\n  ? for shortcuts\n`, ctx), true, "controle: a caixa real");
+});
+
+test("rodada 7, sessão: rascunho com separador recuado e ❯ literal, e caixa vazia residual com o cursor longe: nada é escrito", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  const recuo = "  " + "─".repeat(60);
+  // Achado 1: o cursor fica na última linha ocupada do rascunho (linha 2).
+  await alimentarTela(s, "\u001b[2J\u001b[H" + ["anotações do dono", recuo, "  ❯ literal", ...Array.from({ length: 50 }, () => ""), BORDA_LARGA, "  ? for shortcuts"].join("\r\n") + "\u001b[H\u001b[2B");
+  const a = novoItem("pedido-sobre-o-rascunho");
+  s.semRecibo.push(a.entrada);
+  s.itemEmVoo = a.item;
+  assert.equal(await s.digitarEEnviar(a.item.texto, true, a.entrada), false, "achado 1: o item da fila não foi digitado");
+  // Achado 2: "Filtro:" no topo com o cursor na linha 0 e a caixa vazia 60 linhas abaixo.
+  await alimentarTela(s, "\u001b[2J\u001b[HFiltro: " + "\r\n".repeat(61) + `${BORDA_LARGA}\r\n❯ \r\n${BORDA_LARGA}\r\n  ? for shortcuts\u001b[H`);
+  const b = novoItem("pedido-com-o-cursor-longe");
+  s.semRecibo.push(b.entrada);
+  s.itemEmVoo = b.item;
+  assert.equal(await s.digitarEEnviar(b.item.texto, true, b.entrada), false, "achado 2: o item da fila não foi digitado");
+  restaurar();
+  assert.deepEqual(escritas, [], "nada foi escrito, o rascunho fica como está");
 });

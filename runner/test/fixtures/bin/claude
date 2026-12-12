@@ -125,11 +125,14 @@ if (process.env.FAKE_DIALOGO_CONFIANCA) {
 
 // O Claude de verdade desenha a caixa entre duas bordas de traços (a largura do terminal); o runner só a reconhece assim.
 const BORDA = "\u2500".repeat(120);
+// O cursor do Claude de verdade fica na linha do marcador, dentro da caixa, depois de desenhar o rodapé. O rodapé do fake tem
+// uma linha: sobe 3 (rodapé, borda de baixo, ... até a linha do ❯) e vai para a coluna depois do "❯ ".
+const CURSOR_NA_CAIXA = "\u001b[3A\u001b[3G";
 process.stdout.write("fake claude pronto\r\n");
 // FAKE_PROMPT_PRONTO=1: desenha o rodapé do prompt pronto, como o Claude de verdade quando termina de subir.
 // Sem ele, a caixa de composição sai com o rodapé do modo bypass ("⏵⏵ bypass permissions on"), que não é o texto que o runner usa para
 // declarar o agente idle: o runner só escreve o texto com a caixa identificada na tela, e o CLI de verdade a mostra desde que sobe.
-process.stdout.write(process.env.FAKE_PROMPT_PRONTO ? BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n? for shortcuts\r\n" : BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)\r\n");
+process.stdout.write(process.env.FAKE_PROMPT_PRONTO ? BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n? for shortcuts\r\n" + CURSOR_NA_CAIXA : BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)\r\n" + CURSOR_NA_CAIXA);
 if (process.env.FAKE_IMPRIMIR) {
   // O texto sai em dois pedaços, com um intervalo no meio, como um segredo partido na saída do PTY.
   const t = process.env.FAKE_IMPRIMIR;
@@ -160,7 +163,7 @@ let linha = "";
 let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
 // Como o TUI de verdade, redesenha a caixa de composição a cada tecla: o runner olha a tela antes de repetir um Enter.
 function desenharCaixa() {
-  process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f " + linha + "\r\n" + BORDA + "\r\n? for shortcuts\r\n");
+  process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f " + linha + "\r\n" + BORDA + "\r\n? for shortcuts\r\n" + CURSOR_NA_CAIXA);
 }
 // FAKE_DIALOGO_APOS_ENTER=1: depois do primeiro Enter abre um diálogo de permissão por cima, sem apagar a caixa.
 let dialogoAposEnter = process.env.FAKE_DIALOGO_APOS_ENTER === "1";
@@ -172,7 +175,7 @@ process.stdin.on("data", (d) => {
     if (d.toString() !== "2") return registrar({ modo: "tecla-no-aviso", bytes: d.length });
     avisoAutoAberto = false;
     registrar({ modo: "aviso-auto-fechado" });
-    process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n? for shortcuts " + "\r\n");
+    process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n? for shortcuts " + "\r\n" + CURSOR_NA_CAIXA);
     return;
   }
   for (const ch of d.toString()) {
