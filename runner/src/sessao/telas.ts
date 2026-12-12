@@ -199,7 +199,7 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
  *  trata como estado indeterminado, que mantém a suspensão. */
-function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
+function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; linhaUnica: boolean; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
   const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
@@ -290,7 +290,7 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
   const depois = linhas.slice(fim).filter((_, i) => fim + i !== indiceDaLinhaDeStatus);
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
-  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), marcaDeDialogoDepois };
+  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois };
 }
 
 /** O conteúdo da caixa com SÓ os espaços removidos: os caracteres de desenho ficam. `compacta` apaga todo o bloco U+2500 a U+257F,
@@ -322,7 +322,8 @@ export function estadoDaCaixa(tela: string, texto: string, contexto?: ContextoDa
   const caixa = lerCaixa(tela, contexto);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
-  if (caixa.conteudo === "") return caixa.bruto === "" ? "vazia" : "indeterminada";
+  // No Claude, uma caixa em branco com várias linhas entre o ❯ e a borda pode ser um rascunho feito só de quebras de linha: só a de uma linha é vazia.
+  if (caixa.conteudo === "") return caixa.bruto === "" && (contexto?.provedor !== "claude" || caixa.linhaUnica) ? "vazia" : "indeterminada";
   return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
 }
 

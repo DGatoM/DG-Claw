@@ -4301,11 +4301,18 @@ test("moldura lateral: só o │ na coluna dos cantos da borda de cima é moldur
 });
 
 test("rascunho só de desenho: o pedido seguinte da fila não é digitado em cima dele", async () => {
+  const { caixaVaziaNaTela } = await import("./sessao/telas.js");
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
-  const { ErroDeMotor } = await import("./provedores/motor.js");
-  await alimentarTela(s, caixaLarga("╭──╮"));
-  await assert.rejects(s.digitarEEnviar("pedido-em-cima-do-diagrama"), (e: unknown) => e instanceof ErroDeMotor);
+  // Linha 0 é a borda de cima e a linha 1 é o ❯ (ESC[2;1H): o cursor dentro da caixa, para só a checagem do desenho decidir.
+  await alimentarTela(s, caixaLarga("╭──╮") + "\u001b[2;1H");
+  const { item, entrada } = novoItem("pedido-em-cima-do-diagrama");
+  s.semRecibo.push(entrada);
+  s.itemEmVoo = item;
+  assert.equal(await s.digitarEEnviar(item.texto, true, entrada), false, "o item da fila não foi digitado");
   assert.deepEqual(escritas, [], "nada foi escrito por cima do rascunho");
+  // Controle positivo: a mesma geometria com a caixa vazia é aceita.
+  await alimentarTela(s, caixaLarga("") + "\u001b[2;1H");
+  assert.equal(caixaVaziaNaTela(s.telaAtual(), s.contextoDaTela()), true);
   restaurar();
 });
 
@@ -4402,11 +4409,38 @@ test("rodada 8: separador dezenas de linhas acima de um ❯ residual, com o curs
   assert.equal(caixaIdentificada(tela, ctx), false);
   assert.equal(caixaVaziaNaTela(tela, ctx), false);
   assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
+  // Borda distante e o cursor NA LINHA do ❯ (linha 41): só a regra da borda colada rejeita.
+  const noMarcador = { provedor: "claude", linhaDoCursor: 41 };
+  assert.equal(caixaIdentificada(tela, noMarcador), false);
+  assert.equal(caixaVaziaNaTela(tela, noMarcador), false);
   // A mesma tela sem o intervalo (borda colada no marcador) e o cursor na linha do ❯ é a caixa real.
   const real = [BORDA_LARGA, "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\n") + "\n";
   assert.equal(caixaVaziaNaTela(real, { provedor: "claude", linhaDoCursor: 1 }), true);
   // Cursor na borda de cima (acima do ❯) também não vale.
   assert.equal(caixaIdentificada(real, { provedor: "claude", linhaDoCursor: 0 }), false);
+});
+
+test("rodada 9: rascunho só de quebras de linha (❯ e 60 linhas em branco) com o cursor na última: identificada, mas indeterminada, nunca vazia", async () => {
+  const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa } = await import("./sessao/telas.js");
+  const tela = [BORDA_LARGA, "❯ ", ...Array.from({ length: 60 }, () => ""), BORDA_LARGA, "  ? for shortcuts"].join("\n") + "\n";
+  const ctx = { provedor: "claude", linhaDoCursor: 61 };
+  assert.equal(caixaVaziaNaTela(tela, ctx), false);
+  assert.equal(estadoDaCaixa(tela, "x", ctx), "indeterminada");
+  assert.equal(caixaIdentificada(tela, ctx), true);
+  // Controle: a caixa de uma linha com o cursor no ❯ continua vazia.
+  const real = [BORDA_LARGA, "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\n") + "\n";
+  assert.equal(caixaVaziaNaTela(real, { provedor: "claude", linhaDoCursor: 1 }), true);
+});
+
+test("rodada 9, sessão: rascunho só de quebras de linha com o cursor na última: o item da fila não é digitado", async () => {
+  const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
+  await alimentarTela(s, "\u001b[2J\u001b[H" + [BORDA_LARGA, "❯ ", ...Array.from({ length: 60 }, () => ""), BORDA_LARGA, "  ? for shortcuts"].join("\r\n") + "\u001b[62;1H");
+  const { item, entrada } = novoItem("pedido-sobre-quebras-de-linha");
+  s.semRecibo.push(entrada);
+  s.itemEmVoo = item;
+  assert.equal(await s.digitarEEnviar(item.texto, true, entrada), false, "o item da fila não foi digitado");
+  restaurar();
+  assert.deepEqual(escritas, [], "nada foi escrito");
 });
 
 test("rodada 7: caixa real com o cursor na linha do ❯ é identificada e vazia; cursor nulo no Claude não identifica", async () => {
@@ -4453,6 +4487,12 @@ test("rodada 7, sessão: rascunho com separador recuado e ❯ literal, e caixa v
   s.semRecibo.push(c.entrada);
   s.itemEmVoo = c.item;
   assert.equal(await s.digitarEEnviar(c.item.texto, true, c.entrada), false, "rodada 8: o item da fila não foi digitado");
+  // Mesma tela com o cursor NA LINHA do ❯ (linha 41): só a regra da borda colada rejeita.
+  await alimentarTela(s, "\u001b[2J\u001b[H" + [BORDA_LARGA, ...Array.from({ length: 40 }, () => ""), "❯ ", BORDA_LARGA, "  ? for shortcuts"].join("\r\n") + "\u001b[42;1H");
+  const d = novoItem("pedido-com-o-cursor-no-marcador");
+  s.semRecibo.push(d.entrada);
+  s.itemEmVoo = d.item;
+  assert.equal(await s.digitarEEnviar(d.item.texto, true, d.entrada), false, "rodada 8: o item da fila não foi digitado com o cursor no ❯");
   restaurar();
   assert.deepEqual(escritas, [], "nada foi escrito, o rascunho fica como está");
 });
