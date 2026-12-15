@@ -527,6 +527,8 @@ _restaurar_empresa() (
     python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
     _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
     python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
+    # Os hardlinks do pacote tambem podem trazer autorizacoes de ligar no boot de outra epoca: limpa de novo, depois da ULTIMA publicacao.
+    boot_autorizacao_apagar_pasta || return 1
     local configurado
     configurado="$(_empresa_dados_configurados)"
     [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
@@ -734,6 +736,8 @@ restaurar_main() (
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
         _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
+        # Os hardlinks do pacote tambem podem trazer autorizacoes de ligar no boot de outra epoca: limpa de novo, depois da ULTIMA publicacao.
+        boot_autorizacao_apagar_pasta || return 1
     fi
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then

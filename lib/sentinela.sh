@@ -156,6 +156,11 @@ boot_autorizacao_gravar() {
         info "[ensaio] gravaria a autorizacao de ligar no boot $arq"
         return 0
     fi
+    # Sem as regras de firewall o agente subiu sem a cerca (o iniciar so avisa), e isso nao pode virar aprovacao para o boot.
+    if [ -z "${DGCLAW_FIREWALL_CMD:-}" ] && [ -z "$R" ] && [ ! -f "$APP_DIR/lib/firewall.sh" ]; then
+        _boot_aut_nao_gravou "$slug" "$APP_DIR/lib/firewall.sh nao existe nesta copia, entao nao da para provar que a cerca de rede foi aplicada (rode o instalador de novo para recoloca-lo)"
+        return 1
+    fi
     if [ -L "$base" ] || [ -L "$dir" ]; then
         _boot_aut_nao_gravou "$slug" "$dir esta atras de um link simbolico"
         return 1
@@ -205,6 +210,7 @@ boot_autorizacao_gravar() {
 boot_autorizacao_revogar() {
     local slug="$1" dir="$DG_LIB/sentinela/ligar-no-boot" arq rc=0
     arq="$dir/$slug"
+    BOOT_RESERVA_GRAVADA=0
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] revogaria a autorizacao de ligar no boot $arq"
         return 0
@@ -222,7 +228,14 @@ boot_autorizacao_revogar() {
         return 1
     fi
     if ! _boot_sync "$dir"; then
-        aviso "apaguei a autorizacao de ligar no boot do agente $slug, mas nao consegui gravar a pasta $dir no disco (sync falhou); uma queda de energia agora poderia trazer a autorizacao de volta. O que fazer: rode: sync $dir"
+        # So na memoria: a queda de energia traria a autorizacao de volta. A marca de reserva cobre esse caso.
+        BOOT_RESERVA_GRAVADA=0
+        if sentinela_marcar_bloqueado "$slug" "apaguei a autorizacao de ligar no boot, mas o sync da pasta falhou"; then
+            BOOT_RESERVA_GRAVADA=1
+            aviso "apaguei a autorizacao de ligar no boot do agente $slug, mas nao consegui gravar a pasta $dir no disco (sync falhou); uma queda de energia agora poderia trazer a autorizacao de volta. Gravei a marca de bloqueio de reserva (sentinela/bloqueados/$slug), que mantem o agente desligado no boot mesmo assim. O que fazer: rode: sync $dir e, quando quiser ligar o agente: sudo dgclaw agente iniciar $slug (o isolamento e testado de novo antes de liberar)"
+        else
+            aviso "apaguei a autorizacao de ligar no boot do agente $slug, mas nao consegui gravar a pasta $dir no disco (sync falhou), e tambem NAO consegui gravar a marca de bloqueio de reserva. Uma queda de energia agora poderia trazer a autorizacao de volta. O que fazer: rode: sync $dir e, depois de reiniciar o servidor, confira com: podman ps"
+        fi
         return 1
     fi
     return 0
@@ -230,9 +243,13 @@ boot_autorizacao_revogar() {
 
 _boot_aut_nao_revogou() {
     local slug="$1" motivo="$2"
-    sentinela_marcar_bloqueado "$slug" "nao consegui revogar a autorizacao de ligar no boot ($motivo)" \
-        || aviso "tambem nao consegui gravar a marca de bloqueio de reserva do agente $slug."
-    aviso "nao consegui revogar a autorizacao de ligar no boot do agente $slug: $motivo. A parada segue mesmo assim. Gravei a marca de bloqueio de reserva (sentinela/bloqueados/$slug), para o boot nao ligar o agente. O que fazer: apague o que esta em $DG_LIB/sentinela/ligar-no-boot/$slug e rode: sudo dgclaw agente iniciar $slug (o isolamento e testado de novo antes de liberar)"
+    BOOT_RESERVA_GRAVADA=0
+    if sentinela_marcar_bloqueado "$slug" "nao consegui revogar a autorizacao de ligar no boot ($motivo)"; then
+        BOOT_RESERVA_GRAVADA=1
+        aviso "nao consegui revogar a autorizacao de ligar no boot do agente $slug: $motivo. A parada segue mesmo assim. Gravei a marca de bloqueio de reserva (sentinela/bloqueados/$slug), para o boot nao ligar o agente. O que fazer: apague o que esta em $DG_LIB/sentinela/ligar-no-boot/$slug e rode: sudo dgclaw agente iniciar $slug (o isolamento e testado de novo antes de liberar)"
+    else
+        aviso "nao consegui revogar a autorizacao de ligar no boot do agente $slug: $motivo, e tambem NAO consegui gravar a marca de bloqueio de reserva. A parada segue mesmo assim, mas o agente PODE voltar sozinho no proximo boot. O que fazer: apague o que esta em $DG_LIB/sentinela/ligar-no-boot/$slug e, depois de reiniciar o servidor, confira com: podman ps"
+    fi
 }
 
 # boot_autorizacao_revogar_todas: revoga as autorizacoes de todos os agentes (usado antes de restaurar um backup). Devolve 1

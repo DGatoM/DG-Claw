@@ -539,6 +539,21 @@ roda cortar --codigo "$COD"
 confere "cortar com a carga do nft recusada: exit 1" "1" "$RC"
 [[ ! -e "$IND" ]] && ok "o rollback apagou o indicador" || nok "indicador ficou depois do rollback"
 
+echo "14d. indicador fixo que nao grava: o corte segue e as autorizacoes de ligar no boot saem"
+monta_ambiente; liga_tailscale
+AUTD="$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
+mkdir -p "$AUTD" "$IND"
+printf 'slug=ana\ncontainer_id=x\naprovado_em=1\n' >"$AUTD/ana"
+: >"$AUTD/.oculto"
+pega_codigo
+roda cortar --codigo "$COD"
+confere "o corte segue mesmo sem o indicador: exit 0" "0" "$RC"
+[[ -f "$RAIZ/var/lib/dgclaw/emergencia/cortado" ]] && ok "o marcador do corte foi gravado" || nok "marcador do corte ausente"
+[[ -z "$(ls -A "$AUTD")" ]] && ok "as autorizacoes de ligar no boot foram apagadas" || nok "autorizacoes ficaram: $(ls -A "$AUTD")"
+contem "avisa que os agentes nao voltam sozinhos" "$SAIDA" "NÃO voltam sozinhos"
+contem "e diz como ligar de novo" "$SAIDA" "sudo dgclaw agente iniciar"
+rmdir "$IND" 2>/dev/null
+
 echo
 echo "Passaram: $PASSOU  Falharam: $FALHOU"
 ((FALHOU == 0))

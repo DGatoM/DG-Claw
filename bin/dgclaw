@@ -1544,18 +1544,20 @@ existe_agente() {
 # container se falhar. Chamado dentro de restricoes_com_trava.
 _agente_iniciar_sob_trava() {
     local slug="$1" c="dgclaw-$1" t
-    conferir_instancia_empresa "$slug"
-    restricoes_antes_de_ligar "$slug"
-    podman_em_escopo "$slug" start "$c" >/dev/null
+    # Cada etapa propaga o erro na mao (`|| return $?`): quem chama pode estar sob `||` ou `if`, onde o set -e nao vale.
+    conferir_instancia_empresa "$slug" || return $?
+    restricoes_antes_de_ligar "$slug" || return $?
+    podman_em_escopo "$slug" start "$c" >/dev/null || return $?
     if [ "$ENSAIO" != 1 ]; then
         for ((t = 0; t < TEMPO_PARTIDA; t++)); do
-            explicar_saida_255 "$c"
+            explicar_saida_255 "$c" || return $?
             sleep 1
         done
-        explicar_saida_255 "$c"
+        explicar_saida_255 "$c" || return $?
     fi
-    rodar_firewall
-    restricoes_conferir_ao_iniciar "$slug"
+    rodar_firewall || return $?
+    restricoes_conferir_ao_iniciar "$slug" || return $?
+    restricoes_fechar_migracao "$slug" || return $?
 }
 
 # _agente_reiniciar_sob_trava <slug>: mesma ordem do iniciar, com o container ja ligado: so o runner reinicia.
@@ -1591,11 +1593,12 @@ parar_logins_empresa() {
 # cerca, conferencia de dentro e, com marca de bloqueio, o teste de isolamento. Falhar em qualquer etapa sai com erro.
 _agente_iniciar_completo() {
     local slug="$1" exige="$2"
-    # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro.
-    restricoes_com_trava "$slug" _agente_iniciar_sob_trava "$slug"
+    # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro. O `restricoes_com_trava` roda
+    # num subshell: sem o `|| return` o codigo dele se perderia sob `||`, e o agente seria autorizado depois de uma falha.
+    restricoes_com_trava "$slug" _agente_iniciar_sob_trava "$slug" || return $?
     if [ "$exige" = 1 ]; then
         info "agente $slug: tem marca de bloqueio por isolamento; testando o isolamento antes de liberar"
-        rodar_isolamento "$slug"
+        rodar_isolamento "$slug" || return $?
     fi
 }
 
@@ -1624,8 +1627,14 @@ agente_acao() {
                 exit "$rc"
             fi
             ok "agente $slug parado"
-            [ "$rev" = 0 ] || falha "o agente $slug foi parado, mas a autorizacao de ligar no boot dele nao pode ser apagada (leia o aviso acima)." \
-                "confira que ela sumiu: ls -l $DG_LIB/sentinela/ligar-no-boot/$slug . O agente esta com marca de bloqueio de reserva e nao volta sozinho."
+            if [ "$rev" = 1 ]; then
+                if [ "${BOOT_RESERVA_GRAVADA:-0}" = 1 ]; then
+                    falha "o agente $slug foi parado, mas a autorizacao de ligar no boot dele nao pode ser apagada por completo (leia o aviso acima)." \
+                        "confira que ela sumiu: ls -l $DG_LIB/sentinela/ligar-no-boot/$slug . O agente esta com marca de bloqueio de reserva e nao volta sozinho."
+                fi
+                falha "o agente $slug foi parado, mas a autorizacao de ligar no boot dele nao pode ser apagada por completo e a marca de bloqueio de reserva NAO foi gravada (leia o aviso acima)." \
+                    "apague a autorizacao: rm -f $DG_LIB/sentinela/ligar-no-boot/$slug . Se o servidor reiniciar antes disso, confira com: podman ps"
+            fi
             ) ;;
         iniciar) (
             # A trava de ciclo de vida do agente vale do inicio ao fim, incluindo o teste de isolamento e a gravacao da autorizacao.
@@ -1636,7 +1645,7 @@ agente_acao() {
             sentinela_desmarcar_parado "$slug"
             # Agente bloqueado por teste de isolamento reprovado: so e liberado se o teste passar agora. Sem a marca, o iniciar segue
             # como sempre, sem teste. O verificador tem de existir ANTES de ligar.
-            local exige=0 rc=0 tinha_e=0
+            local exige=0 rc=0 tinha_e=0 est absent ex
             if [ "$ENSAIO" != 1 ] && { [ -e "$DG_LIB/sentinela/bloqueados/$slug" ] || [ -L "$DG_LIB/sentinela/bloqueados/$slug" ]; }; then
                 exige=1
                 isolamento_exigir_verificador
@@ -1648,10 +1657,21 @@ agente_acao() {
             rc=$?
             if [ "$tinha_e" = 1 ]; then set -e; fi
             if [ "$rc" -ne 0 ]; then
-                if [ "$exige" = 1 ]; then
-                    aviso "agente $slug: como ele tem marca de bloqueio, parei o container porque uma etapa depois da partida falhou."
-                    _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+                # Falhou alguma etapa (cerca, conferencia de dentro, teste de isolamento): se o container ficou de pe, ele sobe
+                # contido, nunca ligado sem as conferencias. Antes da partida (container parado ou ausente) nao ha o que conter.
+                est="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || est=""
+                absent=0
+                if [ -z "$est" ]; then
+                    ex=0; podman container exists "$c" >/dev/null 2>&1 || ex=$?
+                    [ "$ex" -ne 1 ] || absent=1
                 fi
+                case "$est" in
+                    exited|stopped|created|configured) ;;
+                    *) if [ "$absent" = 0 ]; then
+                           aviso "agente $slug: uma etapa depois da partida falhou, entao parei o container para ele nao ficar ligado sem as conferencias."
+                           _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+                       fi ;;
+                esac
                 exit "$rc"
             fi
             boot_autorizacao_gravar "$slug" || true # a funcao ja avisou que ele nao volta sozinho; o agente continua ligado
@@ -2233,7 +2253,22 @@ agente_recriar() {
     criar_rede
     criar_container
     C_RECRIOU=1
-    rodar_firewall
+    local tinha_e=0 rep_rc=0 fw_rc=0
+    case "$-" in *e*) tinha_e=1 ;; esac
+    if [ "$bloq" = 1 ]; then
+        # Com marca de bloqueio, o container novo nao fica de pe se a cerca falhar: `set +e; ( set -e; ... )` para ler o codigo.
+        set +e
+        ( set -e; rodar_firewall )
+        fw_rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        if [ "$fw_rc" -ne 0 ]; then
+            aviso "agente $slug: a cerca de rede falhou depois de trocar o container e ele tem marca de bloqueio por isolamento, entao parei o container novo."
+            _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+            return "$fw_rc"
+        fi
+    else
+        rodar_firewall
+    fi
     C_RECRIANDO=""
     trap - EXIT
 
@@ -2241,13 +2276,15 @@ agente_recriar() {
     # esquerda de ||), e uma etapa que falhasse deixaria o reparo seguir e anunciar sucesso. Por isso o reparo roda num
     # subshell com o `set -e` ligado de novo, e o codigo de saida e capturado depois, sem `||`. O subshell e seguro: o
     # reparo so usa variaveis locais e escreve em arquivos e no podman, nada que este processo leia depois.
-    local rep_rc=0 tinha_e=0
-    case "$-" in *e*) tinha_e=1 ;; esac
     set +e
     ( set -e; agente_reparar "$slug" )
     rep_rc=$?
     if [ "$tinha_e" = 1 ]; then set -e; fi
     if [ "$rep_rc" -ne 0 ]; then
+        if [ "$bloq" = 1 ]; then
+            aviso "agente $slug: o reparo falhou e ele tem marca de bloqueio por isolamento, entao parei o container novo."
+            _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+        fi
         # Reparo incompleto: os timers ficam desligados, para nenhuma rotina disparar com a configuracao pela metade.
         aviso "o reparo do agente $slug nao terminou (codigo $rep_rc), entao as rotinas dele (timers dgclaw-$slug-self-*) ficaram DESLIGADAS ate a recriacao dar certo. Corrija o erro acima e rode: dgclaw agente reparar $slug. Para religar as rotinas guardadas em $unidades (a lista fica la, nao a apague): podman exec -i dgclaw-$slug tar -C /etc/systemd/system -xf - < $unidades; podman exec dgclaw-$slug systemctl daemon-reload; e para cada timer: podman exec dgclaw-$slug systemctl enable --now <nome>.timer"
         return "$rep_rc"
@@ -2953,10 +2990,12 @@ _boot_tem_bloqueio() {
     [ -e "$DG_LIB/sentinela/bloqueados/$1" ] || [ -L "$DG_LIB/sentinela/bloqueados/$1" ]
 }
 
-# _boot_pendencia <slug>: 0 e preenche BOOT_MARCA_MSG se ha pendencia de restricoes na casa do agente (na duvida, qualquer uma recusa).
+# _boot_pendencia <slug>: 0 e preenche BOOT_MARCA_MSG se ha pendencia de restricoes de SEGURANCA na casa do agente.
 _boot_pendencia() {
     local f
-    for f in restricoes-suporte.pendente restricoes.pendente restricoes-migracao.pendente restricoes-transacao.pendente; do
+    # restricoes-migracao.pendente (limpeza do gancho antigo) fica de fora: a configuracao administrada vale por cima dele, e o
+    # iniciar ja o fecha depois de ligar. Os outros tres dizem que a trava nao foi confirmada.
+    for f in restricoes-suporte.pendente restricoes.pendente restricoes-transacao.pendente; do
         if [ -e "$DG_CASAS/$1/runner/$f" ] || [ -L "$DG_CASAS/$1/runner/$f" ]; then
             BOOT_MARCA_MSG="ha uma pendencia de restricoes ($DG_CASAS/$1/runner/$f): as travas do agente nao foram conferidas por completo"
             return 0
@@ -3074,6 +3113,12 @@ _ligar_um_parado() {
         info "[ensaio] ligaria $slug com: dgclaw agente iniciar $slug (estava '$estado')"
         return 12
     fi
+    # O corte de emergencia pode ter sido marcado depois da checagem do lote inteiro (os agentes sao ligados um por vez): repete
+    # a recusa global aqui, sob a trava do agente, imediatamente antes de consumir a autorizacao e ligar.
+    if _boot_recusa_global; then
+        aviso "agente $slug: ficou desligado porque $BOOT_RECUSA_MSG O que fazer: $BOOT_RECUSA_FIX"
+        return 1
+    fi
     # A autorizacao e CONSUMIDA antes de ligar: se o servidor cair no meio, o agente fica desligado. O iniciar a regrava no fim,
     # se tudo passar.
     if ! boot_autorizacao_revogar "$slug"; then
@@ -3081,7 +3126,7 @@ _ligar_um_parado() {
         return 1
     fi
     # Com o set -e do subshell de quem chama, uma falha no meio do iniciar nunca chega ao `ok` de baixo.
-    agente_acao iniciar "$slug"
+    agente_acao iniciar "$slug" || return $?
     ok "agente $slug: estava '$estado', liguei"
 }
 
@@ -3145,6 +3190,7 @@ _agente_autorizar_sob_trava() {
     falha() { [ -s "$AUT_MOTIVO_ARQ" ] || printf '%s\n' "$1" >"$AUT_MOTIVO_ARQ"; exit 1; }
     rodar_firewall
     restricoes_conferir_ao_iniciar "$slug"
+    restricoes_fechar_migracao "$slug"
 }
 
 # _autorizar_um_ligado <slug>: codigos: 0 autorizou, 20 ja estava autorizado, 21 nao autorizou (nao e erro), 12 ensaio.

@@ -201,7 +201,7 @@ nega "pendencia: nao liga" liga_no_log ana
 nega "pendencia: a autorizacao saiu" test -e "$AUT/ana"
 afirma "pendencia: cita o arquivo" grep -q 'restricoes-suporte.pendente' "$TMP/o.txt"
 rm -f "$LIB/agentes/ana/runner/restricoes-suporte.pendente"
-for pend in restricoes.pendente restricoes-migracao.pendente restricoes-transacao.pendente; do
+for pend in restricoes.pendente restricoes-transacao.pendente; do
     prepara ana
     touch "$LIB/agentes/ana/runner/$pend"
     roda

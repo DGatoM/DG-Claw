@@ -120,7 +120,9 @@ caso_agentes_no_boot_unidade_habilitada_e_nao_iniciada() {
     afirma "o timer espera 5 min depois do boot" grep -Eq '^OnBootSec=5min$' "$t"
     afirma "e repete a cada 2 min" grep -Eq '^OnUnitActiveSec=2min$' "$t"
     afirma "o timer foi habilitado" tem "$STUB_LOG" "systemctl enable dgclaw-agentes-conferir.timer"
-    nega "o timer nao recebeu start" tem "$STUB_LOG" "systemctl start dgclaw-agentes-conferir.timer"
+    afirma "o timer de conferencia foi iniciado (a janela ate o primeiro reinicio ja e coberta)" tem "$STUB_LOG" "systemctl start dgclaw-agentes-conferir.timer"
+    afirma "o marcador de boot feito existe, para a conferencia valer desde ja" test -f "$RAIZ/run/dgclaw/boot-agentes.feito"
+    nega "a unidade dos agentes continua sem start (ela ligaria agentes)" tem "$STUB_LOG" "systemctl start dgclaw-agentes.service"
     afirma "a migracao dos agentes ligados foi chamada" tem "$SAIDA" "Autorizando os agentes que ja estao ligados"
     limpar_cenario
 }

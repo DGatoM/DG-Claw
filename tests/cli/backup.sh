@@ -167,6 +167,31 @@ dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o8.txt" 2>&1; rc=$?
 igual "com --mesmo-assim restaura" "0" "$rc"
 afirma "avisa da diferenca de versao" grep -q 'diferente da instalada' "$TMP/o8.txt"
 
+echo "restaurar: autorizacao trazida pelos hardlinks do pacote tambem e apagada"
+# O python3 de mentira roda o de verdade e, depois do passo `hardlinks`, recoloca uma autorizacao de outra epoca (o que um pacote
+# importado com hardlink faria). Ela tem de sumir antes de os agentes religarem.
+mkdir "$TMP/py-hardlink"
+cat >"$TMP/py-hardlink/python3" <<'STUB_PY'
+#!/usr/bin/env bash
+"$PY_REAL" "$@"; rc=$?
+for a in "$@"; do
+    if [ "$a" = hardlinks ] && [ "$rc" -eq 0 ]; then
+        mkdir -p "$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
+        printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\naprovado_em=1\n' >"$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot/ana"
+        : >"$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot/.veio-no-hardlink"
+    fi
+done
+exit "$rc"
+STUB_PY
+chmod +x "$TMP/py-hardlink/python3"
+sleep 1
+PY_REAL="$(command -v python3)" PATH="$TMP/py-hardlink:$PATH" dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o-hl.txt" 2>&1; rc=$?
+igual "restaurar com autorizacao vinda pelo hardlink: sai com 0" "0" "$rc"
+nega "a autorizacao que veio no hardlink sumiu antes de religar" test -e "$LIB/sentinela/ligar-no-boot/.veio-no-hardlink"
+afirma "a Ana, religada pelo iniciar, tem autorizacao propria (com o ID do container de agora)" grep -qx 'container_id=idfalso-dgclaw-ana' "$LIB/sentinela/ligar-no-boot/ana"
+igual "e a autorizacao e a de agora, nao a de aprovado_em=1" "0" "$(grep -c '^aprovado_em=1$' "$LIB/sentinela/ligar-no-boot/ana")"
+igual "nos dois fluxos (normal e empresa) a limpeza vem logo depois dos hardlinks" "2" "$(grep -A2 'restauracao-pendente.py" hardlinks' "$REPO/lib/backup.sh" | grep -c 'boot_autorizacao_apagar_pasta')"
+
 echo "agente criado depois do backup"
 jq '.agentes += [{"slug":"beto","tipo":"agente","runner":"x:4312"}]' "$ETC/agentes.json" >"$TMP/ag.json" && cp "$TMP/ag.json" "$ETC/agentes.json"
 sed -i 's/^DGCLAW_VERSAO=.*/DGCLAW_VERSAO=1.0.0/' "$ETC/dgclaw.env"

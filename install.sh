@@ -1554,6 +1554,19 @@ autorizar_agentes_ligados() {
     fi
 }
 
+# Ate o primeiro reinicio nao existe o marcador de "o boot ja passou" e o timer da conferencia so partiria no reinicio. Sem eles a
+# conferencia periodica nao revoga nada nessa janela. Marca agora e liga so o timer.
+iniciar_conferencia_agora() {
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] criaria $R/run/dgclaw/boot-agentes.feito e iniciaria dgclaw-agentes-conferir.timer"
+        return 0
+    fi
+    if ! { mkdir -p -- "$R/run/dgclaw" && : >"$R/run/dgclaw/boot-agentes.feito"; } 2>/dev/null; then
+        aviso "nao consegui criar $R/run/dgclaw/boot-agentes.feito. Ate o proximo reinicio do servidor a conferencia periodica das autorizacoes nao revoga nada. Para criar na mao: sudo mkdir -p /run/dgclaw && sudo touch /run/dgclaw/boot-agentes.feito"
+    fi
+    executar systemctl start dgclaw-agentes-conferir.timer
+}
+
 # --- 5b. folga de inotify ---------------------------------------------------------
 # Sem isto o Ubuntu 24.04 (max_user_instances=128) nao aguenta mais de uns 20 agentes e o
 # container sai com 255 sem log; ver lib/comum.sh. Nunca abaixa um valor que ja e maior.
@@ -2804,6 +2817,7 @@ main() {
     configurar_sentinela
     atualizar_identidades
     autorizar_agentes_ligados
+    iniciar_conferencia_agora
     configurar_anonimizar
     construir_imagem
     testar_fim

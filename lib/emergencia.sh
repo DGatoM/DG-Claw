@@ -253,6 +253,22 @@ apaga_indicador_fixo() {
   sync -- "$(dirname "$ARQ_INDICADOR")" 2>/dev/null || true # so grava a pasta no disco; o arquivo ja saiu
 }
 
+# Apaga TODAS as autorizacoes de ligar agentes no boot (sentinela/ligar-no-boot/*), sem seguir link. Devolve 1 se algo ficou.
+apaga_autorizacoes_boot() {
+  local base="$RAIZ/var/lib/dgclaw/sentinela" dir="$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
+  if [[ -L "$base" || -L "$dir" ]]; then
+    aviso "$base ou $dir e link simbolico; nao apaguei as autorizacoes de ligar agentes no boot."
+    return 1
+  fi
+  [[ -d "$dir" ]] || return 0
+  find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
+  if [[ -n "$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+    aviso "nao consegui apagar tudo em $dir. Apague na mao: rm -rf $dir/*"
+    return 1
+  fi
+  sync -- "$dir" 2>/dev/null || true # so grava a pasta no disco; as autorizacoes ja sairam
+}
+
 marcador_valor() { sed -n "s/^$1=//p" "$ESTADO_DIR/cortado" | head -n 1; }
 
 exige_root() {
@@ -739,8 +755,13 @@ cmd_cortar() {
   log "corte iniciado (isolar_saida=$ISOLAR, servicos: ${ATIVOS[*]:-nenhum}, prazo ${PRAZO_CONFIRMAR_MIN} min)"
 
   if ! grava_indicador_fixo; then
-    aviso "o corte vai ser feito mesmo assim, mas, sem o indicador fixo, se o servidor reiniciar com ESTADO_DIR alternativo os agentes podem subir sozinhos. Depois do reinício confira com: podman ps"
     log "AVISO: não consegui gravar o indicador fixo $ARQ_INDICADOR"
+    # Sem o indicador, o boot dos agentes pode nao saber do corte (ESTADO_DIR alternativo). Sem autorizacao, ele nao liga nada.
+    if apaga_autorizacoes_boot; then
+      aviso "o corte vai ser feito mesmo assim. Sem o indicador fixo, apaguei as autorizações de ligar agentes no boot: depois de um reinício os agentes NÃO voltam sozinhos até você rodar, para cada um, sudo dgclaw agente iniciar <nome>. Isso é de propósito: religar agentes depois de um corte desfaria a decisão de cortar."
+    else
+      aviso "o corte vai ser feito mesmo assim, mas não consegui gravar o indicador fixo nem apagar as autorizações de ligar agentes no boot: se o servidor reiniciar, os agentes podem subir sozinhos. Depois do reinício confira com: podman ps"
+    fi
   fi
   if ! executa "${PLANO[0]}"; then
     ((CORTADO)) || apaga_indicador_fixo || true # nada foi mudado: o indicador sai (ja avisou se nao conseguiu)
