@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# sync de mentira: registra os argumentos em $STUB_ESTADO/sync.log. estado/sync-falha faz todo sync falhar;
+# estado/sync-falha-arquivo faz falhar so o sync de arquivo comum (o de pasta passa).
+est="${STUB_ESTADO:-}"
+[ -n "$est" ] || exit 0
+echo "sync $*" >> "$est/sync.log"
+[ -f "$est/sync-falha" ] && exit 1
+if [ -f "$est/sync-falha-arquivo" ] && [ -f "${*: -1}" ]; then exit 1; fi
+exit 0

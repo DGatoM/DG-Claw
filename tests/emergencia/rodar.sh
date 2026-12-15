@@ -505,6 +505,40 @@ rm -f "$RAIZ/etc/dgclaw/dgclaw.env"
 roda simular
 contem "sem dgclaw.env usa a padrao" "$SAIDA" "ip saddr { 10.89.0.0/16 } accept"
 
+echo "14. indicador fixo do corte (o boot dos agentes nao conhece o ESTADO_DIR alternativo)"
+monta_ambiente; liga_tailscale
+sed -i 's|^ESTADO_DIR=.*|ESTADO_DIR=/var/lib/dgclaw/alternativo|' "$EMERGENCIA_CONF"
+IND="$RAIZ/var/lib/dgclaw/sentinela/emergencia-ativa"
+pega_codigo
+roda cortar --codigo "$COD"
+confere "cortar com ESTADO_DIR alternativo: exit 0" "0" "$RC"
+[[ -f "$RAIZ/var/lib/dgclaw/alternativo/cortado" ]] && ok "o marcador foi para o ESTADO_DIR alternativo" || nok "marcador fora do lugar"
+[[ ! -e "$RAIZ/var/lib/dgclaw/emergencia/cortado" ]] && ok "e nao existe no caminho padrao" || nok "marcador no padrao"
+[[ -f "$IND" ]] && ok "o indicador fixo existe, em caminho que nao depende do ESTADO_DIR" || nok "indicador fixo ausente"
+confere "o indicador e 600" "600" "$(stat -c %a "$IND")"
+grep -q '^desde=' "$IND" && ok "o indicador diz desde quando" || nok "indicador sem data"
+pega_codigo
+roda religar --codigo "$COD"
+confere "religar ok" "0" "$RC"
+[[ ! -e "$IND" ]] && ok "religar sem falhas apaga o indicador" || nok "indicador ficou depois do religar"
+echo "14b. religar com falha mantem o indicador"
+monta_ambiente; liga_tailscale
+pega_codigo
+roda cortar --codigo "$COD"
+touch "$FAKE/falha-caddy"
+pega_codigo
+roda religar --codigo "$COD"
+confere "religar com falha: exit 1" "1" "$RC"
+[[ -f "$IND" ]] && ok "o indicador fica quando algo nao voltou" || nok "indicador apagado com falha"
+contem "e diz como apagar" "$SAIDA" "rm -f $IND"
+echo "14c. corte que falha no meio (rollback) apaga o indicador"
+monta_ambiente; liga_tailscale
+touch "$FAKE/nft-falha-carga"
+pega_codigo
+roda cortar --codigo "$COD"
+confere "cortar com a carga do nft recusada: exit 1" "1" "$RC"
+[[ ! -e "$IND" ]] && ok "o rollback apagou o indicador" || nok "indicador ficou depois do rollback"
+
 echo
 echo "Passaram: $PASSOU  Falharam: $FALHOU"
 ((FALHOU == 0))

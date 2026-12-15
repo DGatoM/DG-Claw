@@ -362,6 +362,22 @@ trava_agente_pegar() {
     DG_TRAVA_AGENTE_COM="$slug"
 }
 
+# trava_agente_tentar <slug>: a mesma trava de trava_agente_pegar, mas sem esperar. Devolve 1 se outro comando a segura
+# (quem chama pula o agente: alguem esta mexendo nele). Quem ja segura a trava passa direto.
+trava_agente_tentar() {
+    local slug="$1" arq
+    [ "$ENSAIO" = 1 ] && return 0
+    [ "$DG_TRAVA_AGENTE_COM" = "$slug" ] && return 0
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha "o nome curto '$slug' nao serve para a trava do agente." "isso e um erro do DG Claw; abra uma issue."
+    arq="$DG_ETC/travas/agentes/$slug.lock"
+    { mkdir -p "$DG_ETC/travas" && chmod 700 "$DG_ETC/travas"; } || falha "nao consegui preparar a pasta das travas ($DG_ETC/travas)." "confira se voce e root e se $DG_ETC aceita gravar."
+    trava_arquivo_preparar "$arq"
+    exec 6>"$arq" || falha "nao consegui abrir a trava do agente $slug em $arq." \
+        "confira se voce e root e se a pasta $DG_ETC/travas/agentes existe e aceita gravar."
+    flock -x -n 6 || { exec 6>&-; return 1; }
+    DG_TRAVA_AGENTE_COM="$slug"
+}
+
 # definir_linha_env <arquivo> <CHAVE> <valor> [modo]
 # Poe CHAVE=valor num arquivo de configuracao (dgclaw.env, web.env...) sem reescrever o resto:
 # troca a linha no lugar se ela ja existe, acrescenta no fim se nao existe, e deixa TODAS as

@@ -434,6 +434,8 @@ _restricoes_confirmar_parado() {
 # ou erro de escrita nunca impedem a parada. Etapa: iniciar (padrao) ou aplicar. Quem chama termina com `falha`.
 _restricoes_parar_por_falha() {
     local slug="$1" casa="$DG_CASAS/$1" c="dgclaw-$1" etapa="${3:-iniciar}"
+    # A autorizacao de ligar no boot sai ANTES do stop: um agente parado por falha de restricao nunca volta sozinho.
+    boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; a contencao abaixo nao espera por isso
     ( executar timeout 60 podman stop "$c" >/dev/null ) || true
     if [ "$ENSAIO" != 1 ] && ! _restricoes_confirmar_parado "$c"; then
         ( timeout 30 podman kill "$c" >/dev/null 2>&1 ) || true

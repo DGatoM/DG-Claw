@@ -97,3 +97,30 @@ caso_sentinela_ensaio_so_descreve() {
     afirma "a raiz continua vazia" vazio "$RAIZ"
     limpar_cenario
 }
+
+caso_agentes_no_boot_unidade_habilitada_e_nao_iniciada() {
+    novo_cenario
+    afirma "a instalacao termina" instalacao_basica
+    local u="$RAIZ/etc/systemd/system/dgclaw-agentes.service"
+    afirma "a unidade dos agentes no boot existe" test -f "$u"
+    afirma "ExecStart liga os parados pelo comando instalado" tem "$u" "ExecStart=/usr/local/bin/dgclaw agente ligar-parados"
+    afirma "espera a cerca de rede (dgclaw-firewall.service)" grep -Eq '^After=.*dgclaw-firewall\.service' "$u"
+    afirma "sem a cerca de rede, nao liga agente (Requires=dgclaw-firewall.service)" grep -Eq '^Requires=dgclaw-firewall\.service$' "$u"
+    afirma "roda antes do podman-restart.service" grep -Eq '^Before=podman-restart\.service$' "$u"
+    afirma "entra no boot (multi-user.target)" tem "$u" "WantedBy=multi-user.target"
+    afirma "e oneshot" tem "$u" "Type=oneshot"
+    afirma "nao fica ativa depois de rodar (RemainAfterExit=no)" grep -Eq '^RemainAfterExit=no$' "$u"
+    afirma "a unidade foi habilitada" tem "$STUB_LOG" "systemctl enable dgclaw-agentes.service"
+    nega "a instalacao nao da start na unidade (ela ja liga os agentes)" tem "$STUB_LOG" "systemctl start dgclaw-agentes.service"
+    nega "nem restart" tem "$STUB_LOG" "systemctl restart dgclaw-agentes.service"
+    afirma "a pasta das autorizacoes de ligar no boot existe e e 700" test "$(stat -c %a "$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot")" = 700
+    local c="$RAIZ/etc/systemd/system/dgclaw-agentes-conferir.service" t="$RAIZ/etc/systemd/system/dgclaw-agentes-conferir.timer"
+    afirma "o servico de conferencia existe e roda conferir-autorizacoes" tem "$c" "ExecStart=/usr/local/bin/dgclaw agente conferir-autorizacoes"
+    afirma "o timer de conferencia existe" test -f "$t"
+    afirma "o timer espera 5 min depois do boot" grep -Eq '^OnBootSec=5min$' "$t"
+    afirma "e repete a cada 2 min" grep -Eq '^OnUnitActiveSec=2min$' "$t"
+    afirma "o timer foi habilitado" tem "$STUB_LOG" "systemctl enable dgclaw-agentes-conferir.timer"
+    nega "o timer nao recebeu start" tem "$STUB_LOG" "systemctl start dgclaw-agentes-conferir.timer"
+    afirma "a migracao dos agentes ligados foi chamada" tem "$SAIDA" "Autorizando os agentes que ja estao ligados"
+    limpar_cenario
+}

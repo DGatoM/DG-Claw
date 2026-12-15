@@ -211,12 +211,46 @@ carrega_conf() {
   ARQ_NFT="$ESTADO_DIR/emergencia.nft"
   ARQ_CODIGO="$RAIZ/var/lib/dgclaw/seguranca/emergencia-codigo"
   ARQ_WEB="$RAIZ/var/lib/dgclaw/web/seguranca/emergencia.json"
+  ARQ_INDICADOR="$RAIZ/var/lib/dgclaw/sentinela/emergencia-ativa"
 }
 
 garante_estado_dir() {
   umask 077
   mkdir -p "$ESTADO_DIR" || falhar "não consegui criar $ESTADO_DIR. Rode como root ou ajuste ESTADO_DIR."
   chmod 700 "$ESTADO_DIR" || falhar "não consegui aplicar chmod 700 em $ESTADO_DIR."
+}
+
+# Indicador do corte em caminho FIXO, que nao depende de EMERGENCIA_CONF nem de ESTADO_DIR. O `dgclaw agente ligar-parados`
+# (unidade dgclaw-agentes.service, no boot) roda sem o ambiente deste comando e so conhece o caminho padrao do marcador
+# `cortado`; sem este arquivo, um corte feito com ESTADO_DIR alternativo seria ignorado e os agentes subiriam no reinicio.
+# Gravado ANTES de efetivar o corte; apagado so quando o corte acaba (religar sem falhas, ou o rollback que o desfaz).
+grava_indicador_fixo() {
+  local dir tmp
+  dir="$(dirname "$ARQ_INDICADOR")"
+  if [[ -L "$dir" || -L "$ARQ_INDICADOR" ]]; then
+    erro "$dir ou $ARQ_INDICADOR e link simbolico; nao gravei o indicador fixo do corte."
+    return 1
+  fi
+  if ! { ( umask 077; mkdir -p -- "$dir" ) && chmod 700 -- "$dir"; }; then
+    erro "nao consegui preparar $dir para o indicador fixo do corte."
+    return 1
+  fi
+  tmp="$(umask 077; mktemp -- "$dir/.emergencia-ativa.XXXXXX")" || { erro "nao consegui criar um arquivo temporario em $dir para o indicador fixo do corte."; return 1; }
+  if ! { printf 'desde=%s\nquem=%s\nestado_dir=%s\n' "$(agora_iso)" "$QUEM" "$ESTADO_DIR" >"$tmp" && sync -- "$tmp" && mv -fT -- "$tmp" "$ARQ_INDICADOR" && sync -- "$dir"; }; then
+    rm -f -- "$tmp"
+    erro "nao consegui gravar $ARQ_INDICADOR (confira o espaco em disco e a permissao de $dir)."
+    return 1
+  fi
+}
+
+# Apaga o indicador fixo e confirma. Falhar aqui deixa o indicador (os agentes ficam desligados no boot): so avisa.
+apaga_indicador_fixo() {
+  rm -f -- "$ARQ_INDICADOR" 2>/dev/null
+  if [[ -e "$ARQ_INDICADOR" || -L "$ARQ_INDICADOR" ]]; then
+    aviso "nao consegui apagar $ARQ_INDICADOR. Enquanto ele existir, o DG Claw nao liga agentes no boot. Apague com: rm -f $ARQ_INDICADOR"
+    return 1
+  fi
+  sync -- "$(dirname "$ARQ_INDICADOR")" 2>/dev/null || true # so grava a pasta no disco; o arquivo ja saiu
 }
 
 marcador_valor() { sed -n "s/^$1=//p" "$ESTADO_DIR/cortado" | head -n 1; }
@@ -653,6 +687,7 @@ desfaz_corte_parcial() {
     return 0
   fi
   rm -f "$ESTADO_DIR/cortado" "$ESTADO_DIR/confirmado"
+  apaga_indicador_fixo || true # ja avisou; o rollback segue
   log "corte parcial desfeito: serviços religados e marcador apagado"
   erro "O corte NÃO foi feito: o que já tinha sido mudado foi desfeito (serviços religados, marcador apagado). Veja $ESTADO_DIR/emergencia.log, corrija a causa e rode '$PROG preparar' e '$PROG cortar' de novo."
 }
@@ -703,7 +738,12 @@ cmd_cortar() {
   fi
   log "corte iniciado (isolar_saida=$ISOLAR, servicos: ${ATIVOS[*]:-nenhum}, prazo ${PRAZO_CONFIRMAR_MIN} min)"
 
+  if ! grava_indicador_fixo; then
+    aviso "o corte vai ser feito mesmo assim, mas, sem o indicador fixo, se o servidor reiniciar com ESTADO_DIR alternativo os agentes podem subir sozinhos. Depois do reinício confira com: podman ps"
+    log "AVISO: não consegui gravar o indicador fixo $ARQ_INDICADOR"
+  fi
   if ! executa "${PLANO[0]}"; then
+    ((CORTADO)) || apaga_indicador_fixo || true # nada foi mudado: o indicador sai (ja avisou se nao conseguiu)
     falhar "não consegui agendar o religar automático (${PLANO[0]}). Por segurança o corte NÃO foi feito e nada foi mudado. Veja $ESTADO_DIR/emergencia.log. Se já existir um timer antigo, rode: systemctl stop $UNIDADE_TIMER.timer"
   fi
   {
@@ -865,9 +905,10 @@ cmd_religar() {
   grava_web
   if ((${#falhas[@]})); then
     log "religar terminou com falhas: ${falhas[*]}"
-    erro "o religar terminou, mas algo não voltou: ${falhas[*]}. O firewall já está restaurado. Histórico em $hist."
+    erro "o religar terminou, mas algo não voltou: ${falhas[*]}. O firewall já está restaurado. Histórico em $hist. O indicador fixo $ARQ_INDICADOR foi mantido: enquanto ele existir, o DG Claw não liga agentes no boot. Quando tudo estiver certo, apague com: rm -f $ARQ_INDICADOR"
     exit 1
   fi
+  apaga_indicador_fixo || true # ja avisou; o religar terminou bem
   log "religar concluído, tudo voltou"
   echo "Tudo voltou ao normal. Histórico em $hist."
 }
