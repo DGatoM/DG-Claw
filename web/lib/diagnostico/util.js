@@ -9,6 +9,18 @@ const RX_UNIT = /^dgclaw-[a-z0-9-]{1,60}\.(?:timer|service)$/;
 // Tudo o que vem do container, de arquivo da casa do agente ou de comando precisa passar por uma enumeração
 // fechada ou por um formato estrito antes de entrar em qualquer texto. Fora da lista vira null.
 const INESPERADO = 'o sistema devolveu um valor inesperado';
+// Os statusReason do runner para resposta de sistema do Claude (runner/src/transcript.ts, motivoDeErroDeSistema): conjunto
+// finito. Só o código `error` CONHECIDO aparece, e só a categoria quando o código é outro ou não veio.
+const CODIGOS_ERRO_SISTEMA = ['authentication_failed', 'rate_limit', 'server_error', 'oauth_org_not_allowed'];
+const CATEGORIAS_ERRO_SISTEMA = ['login', 'limite', 'sobrecarga', 'assinatura', 'erro_api'];
+const MOTIVOS_ERRO_DO_SISTEMA = [
+  ...['hook:StopFailure', 'hook:StopFailure com pergunta aberta'].flatMap((p) => [
+    ...CATEGORIAS_ERRO_SISTEMA.map((c) => `${p} (${c})`),
+    ...CODIGOS_ERRO_SISTEMA.flatMap((cod) => CATEGORIAS_ERRO_SISTEMA.map((c) => `${p} ${cod} (${c})`)),
+  ]),
+  ...CATEGORIAS_ERRO_SISTEMA.map((c) => `transcript:erro do sistema (${c})`),
+];
+
 const ENUMS = {
   load: ['loaded', 'not-found', 'error', 'masked', 'bad-setting', 'stub', 'merged'],
   ativo: ['active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'],
@@ -16,10 +28,10 @@ const ENUMS = {
   resultado: ['success', 'protocol', 'timeout', 'exit-code', 'signal', 'core-dump', 'watchdog', 'start-limit-hit', 'resources', 'oom-kill', 'exec-condition', 'condition', 'skipped', 'dependency', 'clean'],
   container: ['created', 'running', 'paused', 'exited', 'stopped', 'stopping', 'configured', 'initialized', 'removing', 'dead', 'unknown'],
   politica: ['no', 'always', 'on-failure', 'unless-stopped'],
-  tipoSaude: ['ok', 'recusa', 'login', 'limite', 'sobrecarga', 'contexto', 'sem_resposta', 'erro_api', 'sessao_caida', 'fila_parada', 'desconhecido'],
+  tipoSaude: ['ok', 'recusa', 'login', 'assinatura', 'limite', 'sobrecarga', 'contexto', 'sem_resposta', 'erro_api', 'sessao_caida', 'fila_parada', 'desconhecido'],
   estadoSaude: ['ativo', 'inativo', 'atencao', 'indeterminado'],
   statusRunner: ['spawning', 'working', 'waiting_input', 'idle', 'completed', 'errored', 'stopped', 'resumable'],
-  razaoRunner: ['runner:login-expirado', 'runner:sem-login', 'runner:sem-chave', 'runner:identidade-grande', 'runner:dialogo-bypass', 'runner:tela-de-confianca', 'runner:login-por-chave-falhou', 'hook:SessionStart', 'hook:PreCompact', 'hook:StopFailure rate_limit', 'transcript:turno encerrado sem o hook Stop'],
+  razaoRunner: ['runner:login-expirado', 'runner:sem-login', 'runner:sem-chave', 'runner:identidade-grande', 'runner:dialogo-bypass', 'runner:tela-de-confianca', 'runner:login-por-chave-falhou', 'hook:SessionStart', 'hook:PreCompact', 'hook:StopFailure rate_limit', ...MOTIVOS_ERRO_DO_SISTEMA, 'transcript:turno encerrado sem o hook Stop'],
   motivoConferencia: ['sem_credencial', 'tempo', 'sem_binario', 'ilegivel', 'metodo_diferente'],
   ponteWhatsapp: ['conectado', 'deslogado', 'erro', 'reconectando', 'aguardando_codigo', 'codigo_pronto', 'pareado', 'desligado'],
 };

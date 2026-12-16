@@ -44,6 +44,10 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente listar` | Lista os agentes e diz se estão de pé (`--json` para máquina) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente parar` | Para o agente. Pede o `slug` | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente iniciar` | Liga um agente parado | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente ligar-parados` | Liga no boot só os agentes que têm autorização de ligar sozinhos (gravada quando subiram aprovados), pelo mesmo caminho do `iniciar`. Quem você parou com `parar`, quem reprovou no isolamento e quem não tem autorização continua parado. É o que a unidade `dgclaw-agentes.service` roda no boot | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente autorizar-ligados` | Autoriza a ligar no boot os agentes que já estão ligados e passam na conferência, sem parar nenhum. A atualização roda sozinha | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conferir-autorizacoes` | Revoga a autorização de quem foi parado por fora da CLI. O timer `dgclaw-agentes-conferir.timer` roda a cada 2 minutos | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conter-interrompidos` | Contém os agentes cuja partida pelo boot foi interrompida pelo prazo da unidade (roda sozinho no `ExecStopPost` de `dgclaw-agentes.service`) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente reiniciar` | Desliga e liga de novo. Serve para um agente travado; não use para atualizar | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente reparar` | Regrava o `config.sh` e refaz a parte de dentro (runner, painel e rotinas) | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente recriar` | Troca o container pelo da imagem nova e mantém casa, cofre, portas e rotinas. `--forcar` recria mesmo com a imagem igual | [ATUALIZAR.md](../ATUALIZAR.md) |
@@ -127,6 +131,19 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw seguranca inventario` | O que a ronda sabe desta instalação (`--json`, `--refazer`) | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
 | `dgclaw seguranca pedido` | Executa um pedido do painel guardado em arquivo. É a unidade do systemd que chama; não é para uso manual | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
 | `dgclaw seguranca pedido-todos` | Executa a fila de pedidos do painel. Também é chamado pelo systemd | [RONDA-DE-SEGURANCA.md](../RONDA-DE-SEGURANCA.md) |
+
+### Sentinela do servidor
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw sentinela ajuda` | Mostra a ajuda da sentinela | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela estado` | O que a sentinela vê agora: disco, memória, agentes, serviços, reserva e canais de aviso (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela rodar` | Faz uma rodada agora (o timer faz isso a cada minuto) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela levantar` | Lista as 20 maiores pastas e diz quais a faxina cobre. Não apaga nada (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela faxinar` | Sem `--executar` só simula; com `--executar` roda o catálogo fechado de limpeza (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela reserva` | Mostra (`estado`), libera (`liberar`) ou recria (`recriar`) a reserva de disco | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela testar-avisos` | Manda um aviso de teste em cada canal configurado e diz qual chegou (`--json`) | [SENTINELA.md](../SENTINELA.md) |
+| `dgclaw sentinela configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (token e senhas sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [SENTINELA.md](../SENTINELA.md) |
 
 ### Botão de emergência
 
@@ -262,6 +279,7 @@ Servidas pelo DG Claw Web. Quem: Dono, salvo o que a coluna disser. Colab só pa
 | `/api/v1/integracoes` | Integrações com defeito: a faixa vermelha, `/lembrar` (adia 1 hora), `/silenciar` e `/reativar` (POST com agente e integração), `/automatico` (POST: o Admin chamado sozinho, desligado de fábrica) | Só o dono: colaborador e caixa recebem 403 | [INTEGRACOES.md](../../web/docs/INTEGRACOES.md) |
 | `/api/v1/seguranca` | Avisos de segurança do DG Claw: `/boletins`, e por id `/adiar` e `/dispensar` | Dono. Caixa recebe 403 | [SEGURANCA-BOLETINS.md](../../web/docs/SEGURANCA-BOLETINS.md) |
 | `/api/v1/seguranca/ronda` | Resultado da ronda e os pedidos de aplicar, agendar e desfazer (`/ronda/:id/aplicar`) | Dono | [RONDA-PAINEL.md](../../web/docs/RONDA-PAINEL.md) |
+| `/api/v1/sentinela` | Saúde do servidor lida da sentinela (disco, memória, agentes, avisos) e `/testar`, que manda um aviso de teste | Dono | [SENTINELA.md](../../web/docs/SENTINELA.md) |
 | `/api/v1/seguranca/emergencia` | Estado do botão de emergência e os pedidos `preparar`, `cortar` e `religar` | Dono | [RONDA-PAINEL.md](../../web/docs/RONDA-PAINEL.md) |
 | `/api/v1/chaves-api` | Chaves de API do suporte remoto: listar (GET), criar (POST, o token aparece uma vez só) e revogar (DELETE `?id=<código>`) | Dono. Caixa recebe 403 | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
 | `/api/v1/diagnostico` | Estado de saúde da máquina e de cada agente, só leitura (GET e HEAD); `/api/v1/diagnostico/docs.md` é público | Dono, ou chave de escopo `diagnostico` | [DIAGNOSTICO-REMOTO.md](../../web/docs/DIAGNOSTICO-REMOTO.md) |
@@ -426,3 +444,9 @@ Exigem o poder instalado; sem ele a aba aparece com cadeado e a rota responde 42
 
 Itens que o código tem e ainda não têm documento próprio estão em [pendencias.md](pendencias.md). As funções
 que ainda não chegaram à `main` estão em [em-desenvolvimento.md](em-desenvolvimento.md).
+
+### Donos e recursos da empresa
+
+No terminal do servidor, use `dgclaw dono listar` para consultar os donos. Com `dgclaw dono adicionar <email>`, a pessoa recebe uma identidade própria e a senha é digitada em um prompt oculto. Para encerrar o acesso e as sessões daquela pessoa, use `dgclaw dono revogar <usuario>`. É preciso manter pelo menos um dono ativo. O comando `dgclaw dono` usa `GET /api/v1/donos` e `POST /api/v1/donos` pelo socket Unix privado do servidor.
+
+No painel, abra **Recursos da empresa** pelo menu do Admin em `/empresa`. O endereço direto do arquivo `/empresa.html` retorna 404. O dono administra chaves, papéis, skills e versões na API `/api/v1/empresa`. O agente consulta os logins que recebeu pela sua própria caixa em `/api/v1/sessao-empresa`. O manual do recurso descreve também como concluir CAPTCHA e segundo fator pela Tela. [Cofre e biblioteca de skills](../../web/docs/EMPRESA.md)

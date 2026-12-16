@@ -14,6 +14,8 @@
     m.registra();
   }
 })(this, function (raiz) {
+  /* Vai para outra tela do app. Dentro do painel lateral da Conversa (mesa-embutida.js) navega a janela de cima. */
+  const vai = url => { if (raiz.DGMesaEmbutida) raiz.DGMesaEmbutida.navega(url); else raiz.location.href = url; };
   const INTERVALO_MS = 15000;
   const ESPIA_MS = 60000;
 
@@ -119,7 +121,7 @@
     try { return await r.json(); } catch (e) { console.warn('pedidos: resposta sem JSON (código ' + r.status + '):', e.message); return null; }
   }
 
-  const vaiParaLogin = () => { location.href = '/login?next=' + encodeURIComponent('/mesa'); };
+  const vaiParaLogin = () => { vai('/login?next=' + encodeURIComponent('/mesa')); };
 
   async function chama(metodo, url, corpo) {
     const h = { Accept: 'application/json' };
@@ -306,7 +308,7 @@
       render();
       return;
     }
-    location.href = link;
+    vai(link);
   }
 
   function aoClicar(ev) {

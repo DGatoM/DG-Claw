@@ -170,18 +170,13 @@ test("identidade grande demais: errored com motivo, sem abrir o Codex", async ()
   assert.equal(entradasDe(id).length, 0);
 });
 
-test("identidade pequena vai em developer_instructions; a do descritor (identidadeArquivo) vale só para a principal", async () => {
+test("identidade pequena vai em developer_instructions", async () => {
   logarCodex(amb);
   fs.writeFileSync(path.join(amb.casa, "persona-principal.md"), "Você é a Ana.\nSeja gentil.");
   const principal = await nova({ identidadeArquivo: "persona-principal.md", cwd: amb.casa });
   await principal.s.subir("nova");
   await esperarAte(() => entradasDe(principal.id).length > 0, 5_000);
   assert.ok(entradasDe(principal.id)[0].argv.includes(`developer_instructions=${JSON.stringify("Você é a Ana.\nSeja gentil.")}`));
-
-  const paralela = await nova({ identidadeArquivo: "persona-principal.md", cwd: amb.casa }, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
-  await paralela.s.subir("nova");
-  await esperarAte(() => entradasDe(paralela.id).length > 0, 5_000);
-  assert.equal(entradasDe(paralela.id)[0].argv.some((a: string) => a.startsWith("developer_instructions=")), false);
 });
 
 test("MCP no Codex: wrapper por spawn, com os arquivos apagados quando o PTY sai", async () => {

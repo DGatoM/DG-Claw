@@ -18,7 +18,8 @@ function ctxCodex(sobre: Record<string, unknown> = {}) {
     cwd: amb.casa,
     pastaDeHooks: hooks,
     env: { CODEX_HOME: amb.codexHome, HOME: amb.raiz },
-    config: { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions" },
+    // Sem a trava da conversa: estes testes conferem o config.toml e o hooks.json só com o que cada um planta.
+    config: { name: "x", cwd: amb.casa, initialPrompt: "", provider: "codex-cli", permissionMode: "bypassPermissions", travaConversa: false },
     ...sobre,
   } as never);
 }
