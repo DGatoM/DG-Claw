@@ -223,7 +223,7 @@ function criarMontagem({ tz, midia, log }) {
       return;
     }
     caminhos.forEach((c, i) => {
-      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome });
+      const media = midia.registrar(agente.slug, c.host, { visto: c.visto, nome: c.nome, doAgente: origin !== 'dono' });
       const kind = media ? media.kind : 'document';
       const t = i === 0 && text ? text : (ROTULO_EMOJI[kind] || '📄 arquivo');
       estado.eventos.push(monta(estado, agente, { ep: ep + i * 0.0001, origin, text: t, kind, media, via, quem, respondeA: i === 0 ? respondeA : null, envioId, msgDoEnvelope }));

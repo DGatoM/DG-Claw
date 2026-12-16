@@ -26,6 +26,8 @@ function trechoDe(texto) {
   const limpo = String(texto == null ? '' : texto)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/"/g, "'")
+    // Marcação como <system-reminder> não chega ao runner como tag: vira ‹…›, e o painel mostra a mesma citação que o agente recebe.
+    .replace(/</g, '\u2039').replace(/>/g, '\u203a')
     .replace(/\s+/g, ' ')
     .trim();
   const letras = Array.from(limpo);

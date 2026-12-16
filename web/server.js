@@ -203,7 +203,21 @@ function criarServidor(opcoes) {
     if (!instanciasTemporarias.has(agente)) instanciasTemporarias.set(agente, crypto.randomUUID());
     return instanciasTemporarias.get(agente);
   }
-  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, identidadeAgente(agente));
+  // Ao nascer o alerta, fixa o digest do arquivo compartilhado: o download do resultado só sai se o conteúdo ainda for este.
+  // Alerta que já existe sem digest (versão antiga) não ganha um agora: ficaria provado o arquivo de hoje, não o compartilhado.
+  const fixaDigest = agente => (m, anterior) => {
+    const med = m && m.media;
+    if (!med || !med.path) return m;
+    if (anterior) {
+      const sha = anterior.media && anterior.media.id === med.id ? anterior.media.sha256 : null;
+      return sha ? { ...m, media: { ...med, sha256: sha } } : m;
+    }
+    const caminho = paraHost(med.path, agente);
+    if (!path.isAbsolute(caminho) || midia.idDe(path.resolve(caminho)) !== med.id) return m;
+    const sha = midia.digestDe(agente.slug, caminho);
+    return sha ? { ...m, media: { ...med, sha256: sha } } : m;
+  };
+  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, identidadeAgente(agente), fixaDigest(agente));
 
   function acessoAtual(req, res, agente, instancia) {
     const acesso = req.dgRevalidar ? req.dgRevalidar() : true;
@@ -212,14 +226,18 @@ function criarServidor(opcoes) {
     return false;
   }
 
-  function recuperaMidia(agente, mensagem) {
+  // `sha256` vem do alerta arquivado (o digest de quando o resultado foi compartilhado). Sem ele, ou se o arquivo mudou ou a
+  // política do dono proíbe o envio, a mensagem fica e o download não: a mídia sai SEM id, url e thumb.
+  function recuperaMidia(agente, mensagem, sha256) {
     const m = mensagem?.media;
     if (!m) return mensagem;
+    const { id, url, thumb, sha256: guardado, ...semDownload } = m;
+    const digest = sha256 || guardado;
     const caminho = paraHost(m.path, agente);
     const permitido = mensagem.origin === 'dono' || envioDeArquivoPermitido(agente, log);
-    const atual = permitido && path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === m.id
-      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, arquivada: true });
-    return { ...mensagem, media: atual?.disponivel ? atual : { ...m, disponivel: false, url: null, thumb: null } };
+    const atual = permitido && digest && path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === id
+      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, arquivada: true, sha256: digest, doAgente: mensagem.origin !== 'dono' });
+    return { ...mensagem, media: atual?.disponivel ? atual : { ...semDownload, disponivel: false } };
   }
 
   const consultasCitacao = new Map();
@@ -1184,6 +1202,7 @@ function criarServidor(opcoes) {
     const historico = new Map(alertas(agente).guardadas().map(x => [x.id, x]));
     for (const x of t.msgs) historico.set(x.id, x);
     const doDia = Array.from(historico.values()).filter(x => x.dia === diaBr(dia));
+    const digests = new Map(alertas(agente).guardadas().map(x => [x.id, x.media && x.media.sha256]));
     const marcadas = doDia.filter((x) => x.marca);
     const contagem = { resultado: 0, precisa_de_voce: 0 };
     for (const x of marcadas) contagem[x.marca] += 1;
@@ -1194,7 +1213,7 @@ function criarServidor(opcoes) {
       if (iso && iso < dia && (!anterior || iso > anterior)) anterior = iso;
     }
     if (anterior && Math.round((diaMs(hoje) - diaMs(anterior)) / 86400000) > MAX_DIAS_RESULTADOS) anterior = null;
-    return H.enviaJson(res, 200, { ok: true, dia, mensagens: marcadas.filter((x) => tipos.includes(x.marca)).map(x => recuperaMidia(agente, x)).sort((a, b) => a.ep - b.ep), contagem, dia_anterior: anterior, avisos: avisosPara(sessao, t.avisos) });
+    return H.enviaJson(res, 200, { ok: true, dia, mensagens: marcadas.filter((x) => tipos.includes(x.marca)).map(x => recuperaMidia(agente, x, digests.get(x.id))).sort((a, b) => a.ep - b.ep), contagem, dia_anterior: anterior, avisos: avisosPara(sessao, t.avisos) });
   }
 
   /** PATCH /messages/<id>/marca: marca (ou desmarca) uma mensagem do agente depois que ela já está na conversa. */
@@ -1407,18 +1426,22 @@ function criarServidor(opcoes) {
       if (!texto && !(Array.isArray(corpo.anexos) && corpo.anexos.length)) {
         return H.erroJson(res, 400, 'Mande o texto da resposta em "text" (ou os ids dos arquivos em "anexos"). Só a citação não vai. Nada foi enviado.');
       }
-      let original, fonte;
+      let original, fonte, ambigua;
       try {
         const t = await conversa.thread(agente);
         if (!acessoAtual(req, res, agente, instancia)) return;
         original = achaMensagem(t.msgs, r.ep, r.id) || achaMensagem(alertas(agente).guardadas(), r.ep, r.id);
         fonte = t.fontes?.get(r.id) || alertas(agente).fonteDe(r.id);
+        ambigua = !!t.ambiguas?.has(r.id) || alertas(agente).ambiguaDe(r.id);
       } catch (e) {
         log('erro', `Responder a mensagem em ${agente.slug}: não consegui ler a conversa (${e.message}).`);
         return H.erroJson(res, 503, 'Não consegui ler a mensagem original. Atualize a conversa e tente novamente.');
       }
       if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
       if (original.sistema || original.origin === 'comando') return H.erroJson(res, 400, 'Essa mensagem é um aviso ou a saída de um comando. Use “Enviar sem citação” para enviar seu texto.', { codigo: 'CITACAO_RECUSADA' });
+      // O texto citado vai ao agente por fora da checagem de token da Tela: confere aqui, antes da anonimização e do corte, sem repetir o segredo.
+      if (RX_TOKEN_NO_TEXTO.test(original.text || '')) return H.erroJson(res, 400, 'A mensagem original contém o que parece ser um token do Telegram, então não posso citá-la. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      if (ambigua) return H.erroJson(res, 409, 'Essa mensagem aparece em mais de uma sessão da conversa e não consigo confirmar de qual ela veio, então o modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
       const permitida = await citacaoPermitida(agente, original, fonte);
       if (permitida === null) return H.erroJson(res, 429, 'O painel está conferindo outras citações. Tente enviar de novo em alguns segundos.');
       if (!permitida) return H.erroJson(res, 409, 'O modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });

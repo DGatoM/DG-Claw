@@ -362,10 +362,15 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         vistos.add(m.id); msgs.push(m);
       }
       const fontes = new Map();
+      // Mensagem presente em mais de uma sessão (histórico copiado): a origem é ambígua e a citação dela é recusada.
+      const ambiguas = new Set(); const primeira = new Map();
       partes.forEach((eventos, i) => {
-        for (const m of eventos) if (!fontes.has(m.id)) fontes.set(m.id, sessoes[i]);
+        for (const m of eventos) {
+          if (!primeira.has(m.id)) { primeira.set(m.id, i); fontes.set(m.id, sessoes[i]); }
+          else if (primeira.get(m.id) !== i) ambiguas.add(m.id);
+        }
       });
-      juntada = { chave: chaveVersao, partes, msgs, fontes, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
+      juntada = { chave: chaveVersao, partes, msgs, fontes, ambiguas, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
     let { versao } = juntada;
@@ -394,10 +399,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const assinatura = `${arquivo}|${versao}`;
     const observado = alertasVersao.get(agente.slug);
     if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      loja.observar(msgs, juntada.fontes);
+      loja.observar(msgs, juntada.fontes, juntada.ambiguas);
       alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
     }
-    return { msgs, versao, avisos, arquivo, fontes: juntada.fontes };
+    return { msgs, versao, avisos, arquivo, fontes: juntada.fontes, ambiguas: juntada.ambiguas };
   }
 
   /** O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. */

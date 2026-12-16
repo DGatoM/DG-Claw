@@ -108,6 +108,10 @@ function dentro(raiz, alvo) {
 /** Subpastas do dataDir que a rota de mídia pode servir. Nenhuma outra do dataDir sai por ela. */
 const SUBPASTAS_DE_MIDIA_DO_DATADIR = ['avatares', 'miniaturas'];
 
+/** Maior arquivo que o histórico de Resultados confere por digest (lido inteiro na memória para servir os mesmos bytes conferidos). */
+const LIMITE_ARQUIVADO = 64 * 1024 * 1024;
+const sha256De = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
 function criarMidia({ dataDir, log, registro, publicDir }) {
   const reg = new Map(); // id -> { path, kind, mime, nome, slug }
   const baseVisual = new Map(); // nome do arquivo -> { mtime, texto }
@@ -170,9 +174,11 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
   function entradaPermitida(id, slugPermitido) {
     const e = reg.get(id);
     if (!e || (slugPermitido && e.slug !== slugPermitido)) return null;
-    if (!e.instanciaArquivo) return e;
+    // Arquivo enviado pelo agente: a política do dono vale a cada pedido, também para ids registrados antes de ela mudar.
+    if (!e.instanciaArquivo && !e.doAgente) return e;
     const agente = registro.obter(e.slug);
-    return agente && instanciaDe(agente) === e.instanciaArquivo && envioDeArquivoPermitido(agente, log) ? e : null;
+    if (!agente || !envioDeArquivoPermitido(agente, log)) return null;
+    return !e.instanciaArquivo || instanciaDe(agente) === e.instanciaArquivo ? e : null;
   }
 
   function raizesDe(slug) {
@@ -222,7 +228,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       const o = opcoes || {};
       const abs = path.resolve(caminho);
       const instanciaArquivo = o.arquivada ? instanciaDe(registro.obter(slug)) : null;
-      if (o.arquivada && !instanciaArquivo) return null;
+      if (o.arquivada && (!instanciaArquivo || !o.sha256)) return null;
       const id = o.arquivada ? idDe(JSON.stringify(['resultados', slug, instanciaArquivo, abs])) : idDe(abs);
       const k = o.kind && o.kind !== 'document' ? o.kind : kindDe(abs);
       const nome = o.nome || path.basename(abs);
@@ -238,7 +244,8 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       // Dentro das pastas permitidas (conferido só pelo texto do caminho): registra mesmo que o
       // arquivo ainda não exista; o realpath é conferido de novo a cada entrega.
       const lexico = raizesDe(slug).some((r) => dentro(path.resolve(r), abs));
-      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug, instanciaArquivo });
+      // doAgente é permanente para o id: quem registrou o caminho como arquivo do agente não o libera registrando de novo.
+      if (lexico) reg.set(id, { path: abs, kind: k, mime: mimeDe(abs), nome, slug, instanciaArquivo, sha256: o.sha256 || null, doAgente: !!(o.doAgente || reg.get(id)?.doAgente) });
       return {
         id, kind: k, nome, bytes, disponivel,
         url: lexico ? `/api/v1/media/${id}${versao}` : null,
@@ -248,6 +255,24 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
     },
 
     obter(id) { return entradaPermitida(id); },
+
+    /** sha256 do conteúdo atual do arquivo (só dentro das raízes permitidas e até LIMITE_ARQUIVADO). Sem digest devolve null e o log diz o motivo. */
+    digestDe(slug, caminho) {
+      const real = caminhoPermitido(slug, path.resolve(caminho));
+      if (!real) return null;
+      try {
+        const st = fs.statSync(real);
+        if (!st.isFile()) return null;
+        if (st.size > LIMITE_ARQUIVADO) {
+          log('aviso', `Resultados: ${path.basename(real)} tem ${st.size} bytes, acima de ${LIMITE_ARQUIVADO / 1048576} MB; a mensagem fica no histórico, mas o download dele não será oferecido.`);
+          return null;
+        }
+        return sha256De(fs.readFileSync(real));
+      } catch (err) {
+        log('aviso', `Resultados: não consegui conferir o conteúdo de ${path.basename(real)} (${err.code || err.message}); o download dele não será oferecido.`);
+        return null;
+      }
+    },
 
     /** GET|HEAD /api/v1/media/<id>/visual?tema=claro|escuro (ver docs/VISUAIS.md). */
     servirVisual(req, res, id, temaPedido, slugPermitido) {
@@ -321,11 +346,34 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
         return;
       }
       if (!st.isFile()) { erroJson(res, 404, 'O caminho registrado não é um arquivo.'); return; }
+      // Resultado arquivado: lê uma vez, confere o digest guardado e serve exatamente esses bytes.
+      let conferido = null;
+      if (e.instanciaArquivo) {
+        if (!e.sha256 || st.size > LIMITE_ARQUIVADO) { erroJson(res, 404, 'Este arquivo não pode ser conferido e não está disponível para download.'); return; }
+        try { conferido = fs.readFileSync(real); } catch (err) {
+          erroJson(res, 404, `Não consegui abrir o arquivo para conferir (${err.code || err.message}).`);
+          return;
+        }
+        if (sha256De(conferido) !== e.sha256) {
+          log('aviso', `Mídia ${id} recusada: o conteúdo de ${e.nome} mudou depois de ser compartilhado no resultado.`);
+          erroJson(res, 410, 'O arquivo foi alterado depois de ser compartilhado, então a versão original não está mais disponível.');
+          return;
+        }
+      }
       if (modo === 'thumb') {
-        const versao = `${id}-${st.mtimeMs}-${st.size}`;
+        const versao = conferido ? `${id}-${e.sha256}` : `${id}-${st.mtimeMs}-${st.size}`;
         const thumb = path.join(dataDir, 'miniaturas', versao + '.jpg');
         try {
-          if (!fs.existsSync(thumb)) await geraMiniatura(real, thumb);
+          if (!fs.existsSync(thumb)) {
+            if (!conferido) await geraMiniatura(real, thumb);
+            else {
+              // A miniatura sai dos bytes conferidos, não do caminho (que pode ter mudado de novo).
+              const copia = thumb + '.src' + path.extname(e.path);
+              await fs.promises.mkdir(path.dirname(thumb), { recursive: true, mode: 0o700 });
+              await fs.promises.writeFile(copia, conferido, { mode: 0o600 });
+              try { await geraMiniatura(copia, thumb); } finally { try { fs.unlinkSync(copia); } catch (_) { /* já removida por outra chamada */ } }
+            }
+          }
           const buf = await fs.promises.readFile(thumb);
           if (e.instanciaArquivo && !entradaPermitida(id, slugPermitido)) return erroJson(res, 404, 'Esta mídia não está mais disponível.');
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length,
@@ -336,7 +384,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
           return erroJson(res, 503, 'Não consegui gerar a miniatura. Confira ffmpeg e a pasta de dados. O arquivo original só é baixado ao abrir.');
         }
       }
-      const total = st.size;
+      const total = conferido ? conferido.length : st.size;
       const cab = {
         'Content-Type': e.mime,
         'Accept-Ranges': 'bytes',
@@ -367,6 +415,7 @@ function criarMidia({ dataDir, log, registro, publicDir }) {
       cab['Content-Length'] = total === 0 ? 0 : fim - inicio + 1;
       res.writeHead(status, cab);
       if (req.method === 'HEAD' || total === 0) { res.end(); return; }
+      if (conferido) { res.end(conferido.subarray(inicio, fim + 1)); return; }
       const s = fs.createReadStream(real, { start: inicio, end: fim });
       s.on('error', (err) => { log('erro', `Falha lendo a mídia ${id} (${err.code || err.message}).`); res.destroy(); });
       res.on('close', () => s.destroy());
