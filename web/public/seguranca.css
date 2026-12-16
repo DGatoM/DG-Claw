@@ -30,6 +30,8 @@ body.rp *{box-sizing:border-box}
 .rp-grav-critical{background:#fdecea;color:#8c1d18}
 .rp-grav-high{background:#fff0dc;color:#8a4b00}
 .rp-tag-ok{background:#eaf6ee;color:#1f6a3d}
+.rp-tag-confirmar{background:#fff7d6;color:#6b4a00}
+.rp-confirmar{margin:0 0 8px;color:#6b4a00;font-size:14px;overflow-wrap:anywhere}
 .rp-texto{margin:0 0 8px;overflow-wrap:anywhere}
 .rp-aviso{margin:8px 0;color:#6b4a00;font-size:14px;overflow-wrap:anywhere}
 .rp-fraco,.rp-vazio{color:var(--rp-fraco);font-size:14px;margin:0}
