@@ -20,16 +20,27 @@ const $ = id => document.getElementById(id);
 
 /* Regras puras da conversa (conversa-puro.js). Se o arquivo não carregar, a tela segue de pé com
    versões mínimas que não separam nada: o render não pode quebrar por causa de um arquivo auxiliar. */
-const PURO = window.DGConversaPuro || (() => {
-  console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
-  return {
+const PURO = (() => {
+  const reserva = {
     avisoDescansando: () => false,
     registraFechamento: mapa => mapa || {},
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
+    opcoesGravador: mime => [mime ? { mimeType: mime } : null, null],
+    falhaTranscricao: ({ tipo, status, erro } = {}) => ({
+      msg: erro || (tipo === 'http' ? 'a API respondeu ' + status + ' sem explicar o motivo' : 'falha no envio do áudio (' + tipo + ')'),
+    }),
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
+  // a reserva vale função por função: um conversa-puro.js antigo no cache não derruba as funções novas
+  if (!window.DGConversaPuro) {
+    console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
+  } else {
+    const faltam = Object.keys(reserva).filter(k => !(k in window.DGConversaPuro));
+    if (faltam.length) console.warn('conversa-puro.js está sem: ' + faltam.join(', ') + '. Essas funções usaram a versão mínima de reserva (provável arquivo antigo no cache do navegador; recarregar a página resolve).');
+  }
+  return Object.assign({}, reserva, window.DGConversaPuro || {});
 })();
 
 /* ── Partida: quem é o agente desta página? ───────────────────────────────
@@ -2589,6 +2600,9 @@ let geracaoJanela = 0;
 
 const menorEp = () => msgs.reduce((m, x) => Math.min(m, x.ep), Infinity);
 
+/* Texto da faixa de erro posto pelo último carregar() que falhou (null se não há). */
+let erroDoCarregar = null;
+
 /* Devolve true se a página chegou e foi aplicada. */
 async function carregar(primeiraVez) {
   let ok = false;
@@ -2602,7 +2616,9 @@ async function carregar(primeiraVez) {
       }
     }
     if (!d) d = await api(API + '/messages?limit=' + PAGINA);
-    const novas = d.msgs || [];
+    // resposta sem a lista (corpo interrompido no meio) é falha: não aplica nem limpa a faixa de erro
+    if (!d || !Array.isArray(d.msgs)) throw new Error('a resposta do histórico chegou incompleta');
+    const novas = d.msgs;
     if (primeiraVez || !msgs.length) {
       geracaoJanela++;
       msgs = novas;
@@ -2627,8 +2643,19 @@ async function carregar(primeiraVez) {
       try { f([]); } catch (e) { console.warn('ouvinte de chegada falhou:', e); }
     }
     ok = true;
+    // a conexão voltou: tira a faixa de erro, mas só se ainda for a que o carregar() pôs
+    if (erroDoCarregar && (fErro.querySelector('.txt').textContent || '').indexOf(erroDoCarregar) === 0) mostraErro('');
+    erroDoCarregar = null;
   } catch (e) {
-    mostraErro('Não consegui carregar a conversa: ' + e.message);
+    const jaCarregou = carregouUmaVez;
+    if (fErro.querySelector('#audioTentar')) {
+      // a faixa é a do áudio pendente: sobrescrever apagaria o único caminho para reenviar
+      erroDoCarregar = null;
+      console.warn('Não consegui carregar a conversa (' + e.message + '); a faixa do áudio com "Tentar de novo" foi preservada.');
+    } else {
+      erroDoCarregar = 'Não consegui carregar a conversa: ' + e.message;
+      mostraErro(erroDoCarregar + (jaCarregou ? ' Tento de novo sozinho quando a conexão voltar.' : ''));
+    }
     if (!carregouUmaVez) { carregouUmaVez = true; render(); }
   }
   return ok;
@@ -3881,6 +3908,13 @@ async function comecaGravar() {
                'No iPhone use o Safari, ou escreva no campo de texto.');
     return;
   }
+  // a lista de opções sai antes de abrir o microfone: se der erro aqui, não sobra trilha aberta
+  let opcoes;
+  try { opcoes = PURO.opcoesGravador(mime); } catch (e) {
+    mostraErro('Não consegui preparar a gravação (' + e.message + ').');
+    setEstado('erro no microfone', true);
+    return;
+  }
   mostraErro('');
   setEstado('pedindo o microfone…');
   let stream;
@@ -3908,10 +3942,15 @@ async function comecaGravar() {
   }
   const g = { stream: stream, rec: null, pedacos: [], mime: mime, inicio: 0, parado: false,
               erro: null, blob: null, aoParar: null };
-  let r;
-  try {
-    r = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-  } catch (e) {
+  let r = null, erroGravador = null;
+  // 48 kbps (voz): o áudio sem limite chegava a 16 MB e o 4G do iPhone não terminava de subir.
+  // Se o navegador recusar a opção, tenta de novo sem ela, e só então cai no erro.
+  for (const op of opcoes) {
+    try { r = op ? new MediaRecorder(stream, op) : new MediaRecorder(stream); erroGravador = null; break; }
+    catch (e) { erroGravador = e; }
+  }
+  if (!r) {
+    const e = erroGravador || new Error('erro desconhecido');
     soltaMicrofone(g);
     mostraErro('Não consegui iniciar a gravação (' + e.message + ').');
     setEstado('erro no microfone', true);
@@ -4028,28 +4067,106 @@ btnMic.onclick = () => {
   if (gravando) paraEEnvia(false); else comecaGravar();
 };
 
+/* Vigias da transcrição: sem progresso de upload por 25 s o envio está parado (o Caddy corta
+   com 502 após 1 min sem bytes); depois do envio, o servidor tem 60 s com o Groq. */
+const TRANSCR_PARADO_MS = 25000;
+const TRANSCR_RESPOSTA_MS = 90000;
+
+/* Uma ida ao /transcribe por XHR (mostra o progresso do upload e tem prazo). Resolve com
+   { status, texto } quando o servidor respondeu, ou { falha: 'rede'|'parado'|'prazo' }. Sempre
+   leva `subiu` (o navegador terminou de enviar o áudio inteiro, por upload.onload ou por um
+   progresso com loaded >= total). Todos os ouvintes são registrados antes do open(), para nenhum
+   evento se perder. */
+function umaIdaTranscricao(item, fd) {
+  return new Promise(resolve => {
+    const xhr = new XMLHttpRequest();
+    let fim = false, subiu = false, vigia = null, statusErro = 0;
+    const acaba = r => {
+      if (fim) return;
+      // o erro HTTP já veio nos cabeçalhos: vale ele, não a queda do corpo (um 413 continua 413)
+      if (r.falha && statusErro) r = { status: statusErro, texto: '' };
+      fim = true;
+      clearTimeout(vigia);
+      resolve({ ...r, subiu });
+    };
+    const armaVigia = (ms, falha) => {
+      clearTimeout(vigia);
+      // acaba() antes do abort(): o onabort dispara na hora e marcaria 'rede' no lugar do motivo certo
+      vigia = setTimeout(() => { acaba({ falha }); try { xhr.abort(); } catch (e) { /* já encerrou */ } }, ms);
+    };
+    xhr.upload.onprogress = ev => {
+      if (fim || subiu) return;
+      if (ev.lengthComputable) {
+        if (ev.loaded >= ev.total) {
+          subiu = true;
+          micTxt.textContent = 'transcrevendo…';
+          armaVigia(TRANSCR_RESPOSTA_MS, 'prazo');
+          return;
+        }
+      }
+      armaVigia(TRANSCR_PARADO_MS, 'parado');
+      if (ev.lengthComputable) {
+        const pct = Math.min(99, Math.round(100 * ev.loaded / ev.total));
+        micTxt.textContent = 'enviando o áudio ' + pct + '%…';
+      }
+    };
+    xhr.upload.onload = () => {
+      subiu = true;
+      micTxt.textContent = 'transcrevendo…';
+      armaVigia(TRANSCR_RESPOSTA_MS, 'prazo');
+    };
+    // erro já nos cabeçalhos: guardado para o caso de o corpo não chegar inteiro depois.
+    // O 401 encerra na hora (a sessão expirou, o corpo não importa).
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState === 2 && xhr.status >= 300) statusErro = xhr.status;
+      if (xhr.readyState === 2 && xhr.status === 401) {
+        acaba({ status: 401, texto: '' });
+        try { xhr.abort(); } catch (e) { /* já encerrou */ }
+      }
+    };
+    xhr.onload = () => acaba({ status: xhr.status, texto: String(xhr.responseText || '') });
+    xhr.onerror = () => acaba({ falha: 'rede' });
+    xhr.onabort = () => acaba({ falha: 'rede' });
+    xhr.open('POST', '/api/v1/transcribe');
+    micTxt.textContent = 'enviando o áudio 0%…';
+    armaVigia(TRANSCR_PARADO_MS, 'parado');
+    xhr.send(fd);
+  });
+}
+
 /* Uma ida ao /transcribe: multipart com o áudio (`audio`) e o `cliente_id`.
-   Devolve o texto; erro leva a mensagem pronta pra tela. */
+   Devolve o texto; erro leva a mensagem pronta pra tela. O envio nunca se repete sozinho: toda
+   falha vai para o "Tentar de novo" manual, porque o servidor não deduplica por cliente_id e
+   repetir poderia transcrever o mesmo áudio duas vezes. A repetição fica com a pessoa. */
 async function transcreveAudio(item) {
   const fd = new FormData();
   fd.append('audio', item.blob, 'fala.' + extensaoDe(item.blob.type));
   fd.append('cliente_id', item.clienteId);
   fd.append('agent_id', AGENTE.id);
-  let r;
-  try {
-    r = await fetch('/api/v1/transcribe', { method: 'POST', body: fd });
-  } catch (e) {
-    throw new Error('a rede caiu antes da resposta (' + (e.message || 'sem rede') + ')');
-  }
-  if (r.status === 401) {
-    irParaLogin('/login?next=' + encodeURIComponent(AQUI));
-    throw new Error('a sessão expirou');
-  }
+  const r = await umaIdaTranscricao(item, fd);
   let d = null;
-  try { d = await r.json(); } catch (e) { d = null; }
-  if (r.ok && d && d.ok !== false) return (d.text || '').trim();
-  if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
-  throw new Error((d && d.erro) || ('a API respondeu ' + r.status + ' sem explicar o motivo'));
+  if (!r.falha) {
+    if (r.status === 401) {
+      irParaLogin('/login?next=' + encodeURIComponent(AQUI));
+      throw new Error('a sessão expirou');
+    }
+    try { d = JSON.parse(r.texto); } catch (e) {
+      console.warn('transcrição: a resposta veio em formato errado (status ' + r.status + ', não é JSON)');
+    }
+    if (r.status >= 200 && r.status < 300 && d && d.ok !== false) return (d.text || '').trim();
+    // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
+    if (r.status === 423 && d && d.travado === true) {
+      if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
+      const err = new Error('a tela travou por falta de uso. Ao destravar, a página recarrega e este áudio se perde: grave de novo depois de destravar');
+      err.travou = true;
+      throw err;
+    }
+    if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
+  }
+  const f = PURO.falhaTranscricao(r.falha
+    ? { tipo: r.falha, subiu: r.subiu }
+    : { tipo: 'http', status: r.status, erro: d && d.erro, subiu: r.subiu });
+  throw new Error(f.msg);
 }
 
 /* Transcreve e entrega o texto pelo caminho de sempre (campo ou envio direto). */
@@ -4065,8 +4182,13 @@ async function transcreveEEntrega(item) {
   try {
     texto = await transcreveAudio(item);
   } catch (e) {
-    erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
-                        '. O áudio ficou guardado nesta tela até você sair dela.', item);
+    if (e && e.travou) {
+      // sem "Tentar de novo": destravar recarrega a página e o áudio não sobrevive
+      mostraErro('Não consegui transcrever: ' + e.message + '.');
+    } else {
+      erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
+                          '. O áudio ficou guardado nesta tela até você sair dela.', item);
+    }
     setEstado('erro na transcrição', true);
     return;
   } finally {

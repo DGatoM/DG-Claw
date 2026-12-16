@@ -1,0 +1,463 @@
+{
+  "versao": 1,
+  "titulo": "Ficha de integração do DG Claw",
+  "aviso_senha": "Esta ficha nunca pede senha, token ou chave de acesso. Nunca escreva nenhum deles em campo algum. A equipe entra no servidor por chave pública, e as credenciais dos sistemas entram pela caixa do cofre do DG Claw.",
+  "secoes": [
+    {
+      "id": "empresa_e_contato",
+      "titulo": "1. Empresa e contato técnico",
+      "intro": "Os dados da empresa e a pessoa com quem a equipe fala durante a instalação.",
+      "campos": [
+        {
+          "id": "empresa_nome",
+          "rotulo": "Nome da empresa",
+          "tipo": "texto",
+          "obrigatorio": true,
+          "ajuda": "É o nome que aparece no seu cartão de visita, na fachada ou na nota fiscal."
+        },
+        {
+          "id": "empresa_site",
+          "rotulo": "Site da empresa",
+          "tipo": "url",
+          "obrigatorio": false,
+          "ajuda": "O endereço do site, se tiver (por exemplo exemplo.com.br). Pode deixar em branco."
+        },
+        {
+          "id": "contato_nome",
+          "rotulo": "Nome da pessoa de contato",
+          "tipo": "texto",
+          "obrigatorio": true,
+          "ajuda": "A pessoa que vai acompanhar a instalação e que a nossa equipe pode chamar quando precisar. Pode ser o dono ou alguém do TI."
+        },
+        {
+          "id": "contato_funcao",
+          "rotulo": "Função dessa pessoa",
+          "tipo": "texto",
+          "obrigatorio": true,
+          "ajuda": "Por exemplo: dono, gerente, responsável de TI, prestador de TI."
+        },
+        {
+          "id": "contato_email",
+          "rotulo": "E-mail do contato",
+          "tipo": "email",
+          "obrigatorio": true,
+          "ajuda": "O e-mail que essa pessoa lê todo dia. É por ele que combinamos o horário da reunião."
+        },
+        {
+          "id": "contato_telefone",
+          "rotulo": "Telefone ou WhatsApp do contato",
+          "tipo": "telefone",
+          "obrigatorio": true,
+          "ajuda": "Com DDD. Usamos só para avisar na hora da reunião, nunca para mandar propaganda."
+        },
+        {
+          "id": "contato_horario",
+          "rotulo": "Melhor horário para a reunião de instalação",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Dê duas ou três opções de dia e hora. A instalação leva cerca de uma hora."
+        }
+      ]
+    },
+    {
+      "id": "servidor",
+      "titulo": "2. Situação do servidor",
+      "intro": "O servidor é o computador na internet onde o DG Claw vai funcionar. Pode ser alugado (uma VPS) ou ser uma máquina da própria empresa.",
+      "campos": [
+        {
+          "id": "servidor_situacao",
+          "rotulo": "A empresa já tem um servidor para o DG Claw?",
+          "tipo": "selecao",
+          "obrigatorio": true,
+          "ajuda": "Responda 'tem' se alguém já contratou ou separou uma máquina para isso. Responda 'nao_tem' se ainda vai contratar. Se não sabe, pergunte ao responsável de TI ou a quem paga as contas de tecnologia da empresa.",
+          "opcoes": [
+            {
+              "valor": "nao_tem",
+              "rotulo": "Ainda não tem (vou contratar)"
+            },
+            {
+              "valor": "tem_alugado",
+              "rotulo": "Tem, alugado (VPS)"
+            },
+            {
+              "valor": "tem_proprio",
+              "rotulo": "Tem, máquina da própria empresa"
+            }
+          ]
+        },
+        {
+          "id": "servidor_provedor",
+          "rotulo": "Onde o servidor está",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "O nome da empresa que aluga o servidor (por exemplo Hostinger, Contabo, AWS) ou a palavra 'interno' se a máquina fica dentro da empresa. Aparece na fatura mensal da hospedagem.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_endereco",
+          "rotulo": "Endereço do servidor (IP ou nome)",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Na Hostinger: entre no painel, abra 'VPS', clique no servidor e procure 'Endereço IP' na tela principal. É uma sequência de quatro números separados por ponto, como 203.0.113.10. Em máquina interna, peça ao TI o IP ou o nome da máquina.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_sistema_operacional",
+          "rotulo": "Sistema operacional e versão",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Na Hostinger, o sistema aparece na tela do servidor, ao lado do nome. Quem tem acesso ao servidor pode digitar o comando lsb_release -a e copiar a linha 'Description'. O que precisamos é Ubuntu 24.04 ou 22.04.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_usuario_admin",
+          "rotulo": "Usuário com acesso de administrador (root ou sudo)",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "É o nome do usuário que consegue instalar programas no servidor. Na Hostinger costuma ser 'root'. Em máquina interna, peça ao TI. Importante: esse usuário precisa conseguir rodar comandos de administrador sem pedir aprovação de outra pessoa a cada comando.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_admin_sem_aprovacao",
+          "rotulo": "O administrador consegue rodar comandos sem depender de aprovação a cada um?",
+          "tipo": "sim_nao",
+          "obrigatorio": false,
+          "ajuda": "Pergunte ao TI: 'quem tem sudo roda comando direto, ou cada comando precisa da sua aprovação?'. Se precisar de aprovação, avise: a instalação fica bem mais lenta.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_ip_publico",
+          "rotulo": "O servidor tem IP público (acessível pela internet)?",
+          "tipo": "selecao",
+          "obrigatorio": false,
+          "ajuda": "Servidor alugado em VPS sempre tem. Máquina dentro da empresa, atrás do roteador, quase nunca tem. Se não souber, responda 'não sei': o TI confirma. Sem IP público usamos um túnel da Cloudflare.",
+          "opcoes": [
+            {
+              "valor": "sim",
+              "rotulo": "Sim"
+            },
+            {
+              "valor": "nao",
+              "rotulo": "Não (atrás de roteador ou firewall)"
+            },
+            {
+              "valor": "nao_sei",
+              "rotulo": "Não sei"
+            }
+          ],
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_memoria_disco",
+          "rotulo": "Memória e espaço livre em disco",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Na Hostinger, o plano mostra a memória (por exemplo 8 GB). Quem tem acesso ao servidor digita free -h (memória) e df -h / (disco). Precisamos de 2 GB de memória para cada agente e 15 GB livres.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_internet_saida",
+          "rotulo": "A saída para a internet (porta 443) está liberada?",
+          "tipo": "selecao",
+          "obrigatorio": false,
+          "ajuda": "Pergunte ao TI: 'o servidor consegue abrir github.com e falar com os serviços de IA?'. Se a empresa usa firewall que bloqueia sites, isso trava a instalação.",
+          "opcoes": [
+            {
+              "valor": "sim",
+              "rotulo": "Sim"
+            },
+            {
+              "valor": "nao",
+              "rotulo": "Não, há bloqueios"
+            },
+            {
+              "valor": "nao_sei",
+              "rotulo": "Não sei"
+            }
+          ],
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_ja_tem_programas",
+          "rotulo": "Já existem outros sites, nginx, docker, podman ou VPN neste servidor?",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Pergunte ao TI. Se for um servidor novo, só para o DG Claw, responda 'nenhum'. Se houver, liste quais, porque podem usar as mesmas portas que o painel.",
+          "mostrar_se": {
+            "campo": "servidor_situacao",
+            "diferente_de": "nao_tem"
+          }
+        },
+        {
+          "id": "servidor_acesso_chave",
+          "rotulo": "Como damos acesso à equipe?",
+          "tipo": "selecao",
+          "obrigatorio": true,
+          "ajuda": "A equipe entra no servidor por uma chave SSH pública, nunca por senha. Se o servidor ainda não existe, cole a chave da equipe NA CRIAÇÃO (a Hostinger não aplica a chave colada depois). Se já existe, o TI coloca a chave no usuário administrativo. Nunca escreva a senha do servidor neste formulário.",
+          "opcoes": [
+            {
+              "valor": "chave_na_criacao",
+              "rotulo": "Vou colar a chave da equipe na criação do servidor"
+            },
+            {
+              "valor": "ti_coloca_chave",
+              "rotulo": "O TI vai colocar a chave da equipe no servidor"
+            },
+            {
+              "valor": "preciso_ajuda",
+              "rotulo": "Preciso de ajuda para isso"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dominio",
+      "titulo": "3. Endereço do painel (domínio)",
+      "intro": "O endereço que vocês vão digitar no navegador para abrir o painel do DG Claw.",
+      "campos": [
+        {
+          "id": "dominio_desejado",
+          "rotulo": "Endereço desejado para o painel",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Por exemplo painel.exemplo.com.br, usando o domínio que a empresa já tem. Em branco, a equipe usa um endereço provisório gratuito. O domínio aparece na fatura do registro (Registro.br, GoDaddy, Hostinger) ou no site da empresa."
+        },
+        {
+          "id": "dominio_quem_gerencia",
+          "rotulo": "Quem gerencia o domínio",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "O nome da pessoa ou da empresa que consegue criar um apontamento de DNS (um 'registro A'). Costuma ser o TI, o prestador do site ou quem registrou o domínio. A equipe passa o dado exato do apontamento depois."
+        }
+      ]
+    },
+    {
+      "id": "pessoas",
+      "titulo": "4. Pessoas que vão usar",
+      "intro": "Cada pessoa recebe o próprio agente, com o próprio login. Preencha uma linha para cada uma.",
+      "campos": [
+        {
+          "id": "pessoas",
+          "rotulo": "Pessoas que vão usar o DG Claw",
+          "tipo": "grupo_repetivel",
+          "obrigatorio": true,
+          "ajuda": "Adicione uma linha por pessoa. Comece pelo dono ou pela pessoa que vai usar mais.",
+          "campos": [
+            {
+              "id": "pessoa_nome",
+              "rotulo": "Nome",
+              "tipo": "texto",
+              "obrigatorio": true,
+              "ajuda": "Nome como a pessoa é chamada no dia a dia."
+            },
+            {
+              "id": "pessoa_funcao",
+              "rotulo": "Função na empresa",
+              "tipo": "texto",
+              "obrigatorio": true,
+              "ajuda": "Por exemplo: atendimento, financeiro, comercial, direção."
+            },
+            {
+              "id": "pessoa_email",
+              "rotulo": "E-mail de login",
+              "tipo": "email",
+              "obrigatorio": true,
+              "ajuda": "O e-mail que a pessoa lê todo dia. Ele vira o login dela no painel, e o convite chega nele."
+            },
+            {
+              "id": "pessoa_plano_ia",
+              "rotulo": "Plano de IA que ela tem",
+              "tipo": "selecao",
+              "obrigatorio": true,
+              "ajuda": "O agente trabalha com a assinatura de IA da própria pessoa. Pergunte a ela se paga o Claude (claude.ai) ou o ChatGPT. Se paga os dois, escolha o que prefere usar. Quem não tem nenhum precisa contratar um antes da reunião.",
+              "opcoes": [
+                {
+                  "valor": "claude",
+                  "rotulo": "Claude (Pro ou Max)"
+                },
+                {
+                  "valor": "chatgpt",
+                  "rotulo": "ChatGPT (Plus, Pro ou Team)"
+                },
+                {
+                  "valor": "nenhum",
+                  "rotulo": "Ainda não tem"
+                }
+              ]
+            },
+            {
+              "id": "pessoa_quem_paga",
+              "rotulo": "Quem paga essa assinatura",
+              "tipo": "selecao",
+              "obrigatorio": true,
+              "ajuda": "Diga se a empresa paga ou se a própria pessoa paga. Isso decide em nome de quem a conta é aberta.",
+              "opcoes": [
+                {
+                  "valor": "empresa",
+                  "rotulo": "A empresa"
+                },
+                {
+                  "valor": "pessoa",
+                  "rotulo": "A própria pessoa"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "integracoes",
+      "titulo": "5. Integrações desejadas",
+      "intro": "Os sistemas que o agente deve usar. Marque os que se aplicam. Depois, cada um tem um guia curto de como o cliente nos libera o acesso.",
+      "campos": [
+        {
+          "id": "integracoes_desejadas",
+          "rotulo": "Quais sistemas o agente deve acessar",
+          "tipo": "multipla_escolha",
+          "obrigatorio": true,
+          "ajuda": "Marque todos os que a empresa usa no dia a dia e que o agente deveria enxergar ou operar. Na dúvida, marque: é melhor decidirmos juntos na reunião.",
+          "opcoes": [
+            {
+              "valor": "whatsapp",
+              "rotulo": "WhatsApp"
+            },
+            {
+              "valor": "google_workspace",
+              "rotulo": "Gmail e Google Workspace (e-mail, agenda, Drive)"
+            },
+            {
+              "valor": "meta",
+              "rotulo": "Instagram e Facebook"
+            },
+            {
+              "valor": "crm",
+              "rotulo": "CRM (cadastro e funil de clientes)"
+            },
+            {
+              "valor": "erp_financeiro",
+              "rotulo": "ERP ou sistema financeiro"
+            },
+            {
+              "valor": "banco_de_dados",
+              "rotulo": "Banco de dados"
+            },
+            {
+              "valor": "sistema_do_setor",
+              "rotulo": "Sistema próprio do setor"
+            },
+            {
+              "valor": "outro",
+              "rotulo": "Outro"
+            }
+          ]
+        },
+        {
+          "id": "integracoes_nomes",
+          "rotulo": "Nome do CRM, do ERP e do sistema do setor",
+          "tipo": "texto_longo",
+          "obrigatorio": false,
+          "ajuda": "Escreva o nome de cada programa, como aparece na tela de login ou na fatura (por exemplo Kommo, Omie). Se não sabe o nome, escreva para que serve ('o sistema onde lançamos as vendas')."
+        },
+        {
+          "id": "integracoes_administrador",
+          "rotulo": "Quem é administrador de cada sistema",
+          "tipo": "texto_longo",
+          "obrigatorio": false,
+          "ajuda": "Para gerar o acesso, alguém com perfil de administrador precisa entrar no sistema. Escreva o nome da pessoa ao lado de cada sistema. Em muitos sistemas, o perfil aparece em Configurações > Usuários."
+        },
+        {
+          "id": "integracoes_sistema_tem_api",
+          "rotulo": "O sistema do setor oferece integração (API)?",
+          "tipo": "selecao",
+          "obrigatorio": false,
+          "ajuda": "Pergunte ao fornecedor ou procure no site dele por 'API', 'integração' ou 'desenvolvedores'. Se não achar, responda 'não sei': nós ajudamos a perguntar ao fornecedor.",
+          "opcoes": [
+            {
+              "valor": "sim",
+              "rotulo": "Sim"
+            },
+            {
+              "valor": "nao",
+              "rotulo": "Não"
+            },
+            {
+              "valor": "nao_sei",
+              "rotulo": "Não sei"
+            }
+          ]
+        },
+        {
+          "id": "integracoes_whatsapp_pronto",
+          "rotulo": "O número de WhatsApp para o agente já está pronto?",
+          "tipo": "selecao",
+          "obrigatorio": false,
+          "ajuda": "Precisa ser um número próprio, com chip ativo, de preferência separado do número pessoal do dono, e o aparelho com o WhatsApp instalado precisa estar à mão no dia da reunião.",
+          "opcoes": [
+            {
+              "valor": "sim",
+              "rotulo": "Sim, número e aparelho prontos"
+            },
+            {
+              "valor": "nao",
+              "rotulo": "Ainda não"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "processos",
+      "titulo": "6. Processos que querem automatizar",
+      "intro": "O que a equipe faz repetidamente e gostaria de passar para o agente.",
+      "campos": [
+        {
+          "id": "processos_descricao",
+          "rotulo": "Descreva os processos",
+          "tipo": "texto_longo",
+          "obrigatorio": false,
+          "ajuda": "Uma lista simples, com uma linha por processo. Por exemplo: 'confirmar consultas do dia seguinte', 'cobrar clientes em atraso', 'responder dúvidas frequentes'. Não precisa explicar tudo agora: na reunião pedimos a gravação de tela do processo."
+        },
+        {
+          "id": "processos_volume",
+          "rotulo": "Quantas vezes por semana, e com quantas pessoas ou itens",
+          "tipo": "texto",
+          "obrigatorio": false,
+          "ajuda": "Uma estimativa serve. Por exemplo: 'todo dia, cerca de 30 clientes'. Esse número ajuda a decidir como testar com segurança."
+        },
+        {
+          "id": "processos_proibido",
+          "rotulo": "O que o agente nunca deve fazer sozinho",
+          "tipo": "texto_longo",
+          "obrigatorio": false,
+          "ajuda": "Coisas que precisam sempre de uma pessoa decidir. Por exemplo: apagar cadastro, mandar mensagem em massa, mexer em pagamento."
+        }
+      ]
+    }
+  ]
+}
