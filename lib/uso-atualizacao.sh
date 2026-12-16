@@ -88,7 +88,7 @@ _uso_comandos() {
                     for (j = 1; j <= m; j++) print a1[i] " " a2[j]
                 }
             }
-        }' | sort -u
+        }' | LC_ALL=C sort -u
 }
 
 # uso_calcular <de> <para>: preenche USO_TXT, USO_CRUZ e USO_LIM. <de> vazio = nao ha base para cruzar.
@@ -108,7 +108,7 @@ uso_calcular() {
             esac
         done >"$tmp/alterados" || true
         _uso_comandos "$de" >"$tmp/cmd-antes"; _uso_comandos "$para" >"$tmp/cmd-depois"
-        if [ -s "$tmp/cmd-antes" ]; then comm -23 "$tmp/cmd-antes" "$tmp/cmd-depois" >"$tmp/removidos"; fi
+        if [ -s "$tmp/cmd-antes" ]; then LC_ALL=C comm -23 "$tmp/cmd-antes" "$tmp/cmd-depois" >"$tmp/removidos"; fi
     fi
 
     # Skills distribuidas pelo DG Claw: as do repositorio na versao de destino (ou, sem ela, as do programa instalado).

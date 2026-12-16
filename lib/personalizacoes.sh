@@ -131,12 +131,12 @@ personalizacoes_conferir() {
     base="$(_git merge-base HEAD "$oficial" 2>/dev/null)" \
         || falha "nao achei o ponto em comum entre a branch '$ramo_pers' e '$oficial' em $ATU_REPO." \
                  "veja o historico: git -C $ATU_REPO log --oneline --graph --all -20. Nada foi mudado."
-    novo_arq="$(_git diff --name-only "$base" "$oficial" | sort -u)"
+    novo_arq="$(_git diff --name-only "$base" "$oficial" | LC_ALL=C sort -u)"
     pers_arq="$( { _git diff --name-only "$base" HEAD; \
         printf '%s\n' "$ativas" | cut -f2 | while IFS= read -r f; do
             if [ -n "$f" ] && _git cat-file -e "HEAD:$f" 2>/dev/null; then printf '%s\n' "$f"; fi
-        done; } | sort -u)"
-    cruzados="$(comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
+        done; } | LC_ALL=C sort -u)"
+    cruzados="$(LC_ALL=C comm -12 <(printf '%s\n' "$novo_arq" | grep . || true) <(printf '%s\n' "$pers_arq" | grep . || true))"
     n_novos="$(printf '%s\n' "$novo_arq" | grep -c . || true)"
     PERS_N_COMMITS="$(_git rev-list --count "$base..HEAD")"; export PERS_N_COMMITS
     PERS_N="$n_reg"; [ "$PERS_N" -gt 0 ] || PERS_N="$PERS_N_COMMITS"

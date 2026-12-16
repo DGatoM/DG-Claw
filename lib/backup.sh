@@ -170,9 +170,9 @@ atualizar_backup() {
     fi
     if [ "${#caminhos[@]}" -gt 0 ]; then
         if [ "$sem_homes" = 1 ]; then
-            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "--exclude=$(_rel "$DG_LIB")/agentes/*/home" "--exclude=$(_rel "$DG_LIB")/sentinela/ligar-no-boot" "${caminhos[@]}"
         else
-            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "${caminhos[@]}"
+            _tar_backup "$dest/dados.tar.gz" "--exclude=$(_rel "$dados_empresa")/.dgclaw-restaurar-*" "--exclude=$(_rel "$DG_LIB")/sentinela/ligar-no-boot" "${caminhos[@]}"
         fi
     fi
 
@@ -380,7 +380,10 @@ _restaurar_extrair_tudo() {
         if [ -f "$b/admin.tar.gz" ]; then _restaurar_extrair "$b/admin.tar.gz" "a pasta do Admin" "$antes" || return 1; fi
         if [ -f "$b/dados.tar.gz" ]; then _restaurar_extrair "$b/dados.tar.gz" "os dados em /var/lib/dgclaw" "$antes" || return 1; fi
         if [ -f "$b/extras.tar.gz" ]; then _restaurar_extrair "$b/extras.tar.gz" "os arquivos extras" "$antes" || return 1; fi
-    ) || { local rc=$?; _restaurar_desligar_youtube; return "$rc"; }
+    ) || { local rc=$?; boot_autorizacao_apagar_pasta || true; _restaurar_desligar_youtube; return "$rc"; }
+    # O dados.tar.gz pode trazer $DG_LIB inteiro, com autorizacoes de ligar no boot de outra epoca (as de agora foram revogadas
+    # antes de parar os agentes). Elas nao valem mais: os agentes religados no fim da restauracao gravam as suas.
+    boot_autorizacao_apagar_pasta || { _restaurar_desligar_youtube; return 1; }
     _restaurar_desligar_youtube
 }
 
@@ -490,6 +493,7 @@ _restaurar_empresa() (
         executar systemctl stop dgclaw-web.service || exit 1
         ligado=1
     fi
+    boot_autorizacao_revogar_todas || true # cada falha ja foi avisada e deixou a marca de bloqueio de reserva; a restauracao nao espera por isso
     for slug in $ligados; do agente_acao parar "$slug" || exit 1; parados+=("$slug"); done
     atualizar_backup "$antes" antes-de-restaurar 0 "$atual"
     _restaurar_destinos_anteriores registrar-destinos "$antes" "$antes" || falha "nao consegui registrar os destinos das concessoes." "confira as casas e os containers antes de restaurar."
@@ -523,6 +527,8 @@ _restaurar_empresa() (
     python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
     _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
     python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
+    # Os hardlinks do pacote tambem podem trazer autorizacoes de ligar no boot de outra epoca: limpa de novo, depois da ULTIMA publicacao.
+    boot_autorizacao_apagar_pasta || return 1
     local configurado
     configurado="$(_empresa_dados_configurados)"
     [ "$(_empresa_dados "$configurado")" = "$destino" ] || falha "a pasta efetiva do Web mudou durante a restauracao." "confira o ambiente do servico."
@@ -611,6 +617,7 @@ restaurar_main() (
             done
             if [ -f "$DG_AGENTES_JSON" ]; then jq -r '.agentes[] | select(.tipo == "agente") | .slug' "$DG_AGENTES_JSON" 2>/dev/null || true; fi
         } | sort -u)"
+        boot_autorizacao_revogar_todas || true # cada falha ja foi avisada e deixou a marca de bloqueio de reserva; a recuperacao nao espera por isso
         while IFS= read -r slug_ativo; do
             if [[ ! "$slug_ativo" =~ ^[a-z0-9][a-z0-9-]*$ || "$slug_ativo" = admin ]]; then continue; fi
             if [ "$(estado_container "$slug_ativo")" = running ]; then agente_acao parar "$slug_ativo" || return 1; fi
@@ -722,12 +729,15 @@ restaurar_main() (
     else
         _restaurar_guardar_servicos || return 1
         if [ "$web_ligado" = 1 ]; then executar systemctl stop dgclaw-web.service || return 1; fi
+        boot_autorizacao_revogar_todas || true # cada falha ja foi avisada e deixou a marca de bloqueio de reserva; a restauracao nao espera por isso
         for slug in $ligados; do agente_acao parar "$slug" || return 1; done
         atualizar_backup "$antes" antes-de-restaurar 0 "$dados_atuais"
         _restaurar_registro "$b" "$antes"
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" publicar "${R:-/}" "$antes" "$b" || return 1
         _restaurar_extrair_tudo "$b" "$antes" "$antes/adicoes-lista" || return 1
         python3 -I "$APP_DIR/scripts/restauracao-pendente.py" hardlinks "${R:-/}" "$antes" "$b" || return 1
+        # Os hardlinks do pacote tambem podem trazer autorizacoes de ligar no boot de outra epoca: limpa de novo, depois da ULTIMA publicacao.
+        boot_autorizacao_apagar_pasta || return 1
     fi
     ok "restaurado (a conversa do Admin nao e tocada, para nao voltar o chat em que voce esta)"
     if [ "$(_env_de "$b/MANIFESTO.txt" casas_dos_agentes_no_backup)" != sim ]; then
