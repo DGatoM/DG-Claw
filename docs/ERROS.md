@@ -22,6 +22,7 @@ tela do runner não entende).
 **Fora desta correção.** O convite "Teach auto mode about your environment?" do mesmo CLI aparece no meio da sessão e cai
 no caminho seguro que já existe: o runner não digita numa tela que não reconhece.
 
-**Regra.** Diálogo novo do CLI se desliga pelo settings da sessão sempre que der, em vez de o runner apertar teclas. Ao
+**Regra.** Convite de preferência visual do CLI (como a escolha do renderizador) se resolve pelo settings da sessão, em vez
+de o runner apertar teclas. Isso vale só para preferências: confirmações de confiança e de permissão continuam com o dono. Ao
 subir a versão fixada do CLI na imagem, abra uma sessão nova num agente recém-criado e confira se surgiu algum diálogo
 de primeira vez.
