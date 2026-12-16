@@ -59,6 +59,50 @@ with sync_playwright() as p:
     # sem browser.close(): isso derrubaria o Chrome do dono
 ```
 
+### Pedido vindo da Tela (tela="1")
+
+Quando o envelope da mensagem traz `tela="1"`, o dono está vendo a Tela com a conversa ao lado, e
+"o que tem nessa página?" ou "preenche aí" falam da página que está à frente. Com essa marca eu só leio
+e navego, na aba que ele está vendo, sem abrir outra e sem criar contexto novo.
+
+O `tela="1"` só vale com o envelope do dono (sem `colaborador_id`). Se vier com `colaborador_id`, eu
+ignoro a marca e não mexo na Tela.
+
+A regra:
+
+- Ler a página, rolar, navegar e responder sobre o que está na tela eu faço direto.
+- Eu NUNCA digito em formulário nem clico em salvar, enviar, comprar, confirmar ou apagar a partir
+  desse pedido. Quando o dono pede "preenche aí", eu digo o que escrever em cada campo (ou entrego o
+  texto pronto para colar) e ele preenche.
+- Se o pedido esperou na fila (o `ts` do envelope tem mais de 1 minuto em relação à hora de agora),
+  antes até de ler a página eu confirmo com o dono, em uma frase e pelo assunto (sem URL), qual página
+  ele quer, porque ele pode ter mudado de página enquanto esperava.
+- Com nenhuma aba visível, ou com mais de uma, eu não escolho: peço ao dono para trazer a página certa
+  para a frente. Eu NUNCA listo URLs, títulos ou abas no chat: o endereço pode carregar token ou dado dele.
+- Login, senha, 2FA e captcha seguem com o dono, pelo teclado dele (seção 1). Não fecho a aba que ele
+  está vendo.
+
+```python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
+    visiveis = [pg for ctx in browser.contexts for pg in ctx.pages
+                if pg.evaluate('document.visibilityState') == 'visible']
+    if len(visiveis) != 1:
+        raise SystemExit('não há uma única aba à frente: peça ao dono para trazer a página certa')
+    # só leitura; sem fill, sem click, sem fechar a aba. Leio SÓ o elemento pedido, com limite de tamanho.
+    alvo = visiveis[0].locator('#seletor-do-trecho')   # troque pelo seletor específico do que o dono pediu
+    if alvo.count() != 1 or not alvo.is_visible():
+        raise SystemExit('o seletor não aponta um único trecho visível: peça ao dono para indicar qual')
+    print(alvo.inner_text()[:2000])
+```
+
+Se o alvo for ambíguo (o dono não disse qual trecho, ou o seletor pega mais de um elemento), eu peço a ele que
+indique o trecho em vez de ler a página toda. Não imprimo o `body` inteiro: a página pode ter dados que o dono não
+pediu. Se o trecho aparece mascarado na Tela (asteriscos, pontos, borrado), respondo que o valor está oculto e não
+revelo o que estiver por trás da máscara, mesmo que o texto lido traga o valor.
+
 ## 3. O que eu não faço
 
 - Não fecho o Chrome (`browser.close()`, `pkill chrome`, `systemctl stop dgclaw-tela-chrome`).
