@@ -7,6 +7,37 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Sessão do agente mais leve: instruções enxutas, ferramentas desligadas por agente.** A sessão do
+agente voltava muito pesada da compactação, porque o que é carregado sempre (identidade, `CLAUDE.md`, `MEMORY.md` e
+working-memory) passava de 70 mil caracteres, com a mesma regra repetida em mais de um arquivo. As instruções de
+plataforma (`templates/ambiente/agente.md`), as do workspace (`CLAUDE.md` e `AGENTS.md`, geradas da mesma fonte) e o
+`AGENT.md` de um agente novo ficaram só com a regra e uma linha de índice por tema, e o passo a passo foi para
+`docs/AGENTE-REFERENCIA.md` (o agente lê a seção de que precisa com `cat`, porque arquivo aberto pela ferramenta Read
+volta inteiro depois de cada compactação e a saída do terminal não volta). Os pokes e as docs de consulta passam a ser
+lidos por `cat` pelo mesmo motivo. O agente também passa a saber que conectores do claude.ai, plugins sincronizados e
+algumas ferramentas nativas podem estar desligados nele, e que o Admin libera. Do lado do runner e do Admin: o comando
+`dgclaw agente sessao-leve <agente>` mostra as três listas que o agente tem no `runner.json` (`conectoresClaudeAi`,
+`pluginsSincronizados` e `ferramentasDesligadas`) e, com `--conectores`, `--plugins` e `--ferramentas`, grava exatamente
+as listas que o dono disser, mostrando antes e depois. O Admin não lê a casa do agente: quem decide as listas é o dono, conversando com o
+agente sobre o que ele usa. Uma opção repetida recusa a operação inteira, e a prévia (`--ensaio`) mostra como "antes" o valor que
+já está gravado. Um agente novo nasce com Gmail, Google Calendar
+e Google Drive, sem plugins sincronizados e com as ferramentas nativas grandes desligadas, e repetir `agente criar`
+mantém o que o dono já tinha nessas três listas. Além disso, o teto de compactação padrão passou a ser 150 mil tokens (`DGCLAW_COMPACT_THRESHOLD`), a compactação do Claude ganhou um
+resumo objetivo (o Codex segue com o resumo padrão dele) e o tamanho da working-memory tem um teto-meta configurável (`DGCLAW_WM_MAX_BYTES`; as seções protegidas são preservadas mesmo que o arquivo passe um pouco do valor).
+
+### Como atualizar (sessão do agente mais leve)
+
+Nesta versão a sessão dos seus agentes pode ficar bem mais leve, e a economia depende de uma escolha sua: quais
+conectores e ferramentas cada agente realmente usa. Depois de atualizar, converse com cada agente sobre o que ele usa de
+verdade e decida as três listas (conectores e plugins que ficam, ferramentas a desligar). Peça ao Admin que ajuste o
+agente a partir delas: ele parte do que o agente tem hoje, nunca religa o que você já desligou e confere cada nome, e depois
+reinicie o agente: se ele estiver ligado, espere a tarefa terminar e use `dgclaw agente reiniciar <slug>`; se estiver desligado e
+já tiver sido atualizado, use `dgclaw agente iniciar <slug>`. Um agente que estava parado quando você rodou `dgclaw atualizar`
+continua com o container antigo, e o programa que roda dentro dele ignora as três listas. Para esse, use `dgclaw agente iniciar <slug>`
+e depois `dgclaw agente recriar <slug>`, sem `--forcar`, porque assim o `recriar` confere antes se há algo que existe só dentro
+do container e que seria perdido. Se o agente já foi recriado, o `recriar` avisa que não há nada a fazer. Se o arquivo `.claude.json` do agente existir mas não puder ser lido (grande demais, JSON inválido ou lista de conectores em formato errado), a sessão sobe sem nenhum conector do claude.ai, nem os permitidos, e o aviso no log diz a causa; eles voltam quando o arquivo ficar legível e o agente reiniciar. Arquivo ausente ou sem a lista segue como antes. No acesso por chave de API, um `.claude.json` com JSON inválido continua impedindo o agente de ligar, como já acontecia. As três listas servem para deixar a sessão leve e não funcionam como barreira de segurança: um conector ou plugin que ainda não apareceu no histórico ou na leitura pode carregar. Quem precisa barrar de verdade desconecta ou revoga o conector na conta do claude.ai. A lista vazia de conectores só tira os conectores da sessão do runner, e uma rotina que abre outro processo (como a reflexão noturna) não passa por essas listas. As suas instruções personalizadas (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md` e
+`AGENT.md`) não são substituídas pela atualização.
+
 **Conversas que compactam sozinhas perto de 150 mil tokens.** A compactação automática do próprio Claude Code e do Codex
 agora vem ligada em toda sessão que o runner sobe: agentes, Admin e cards, nos dois motores. Antes, o Claude só compactava
 com a janela quase cheia (380 mil ou 980 mil tokens, conforme a versão) e o Codex em 90% da janela dele, e o Admin só
@@ -93,6 +124,21 @@ registro da conversa se a mensagem saiu. Se a sessão não reagiu, o log mostra 
 abrir a sessão e dar Enter nela, em vez de só "injetado". Ele não reenvia nem dá Enter sozinho de novo, para não
 mandar nada duas vezes. O modo tmux ganhou o mesmo cuidado. Não há passo manual: o `dgclaw atualizar` leva a
 correção.
+
+**Conversas que compactam sozinhas perto de 150 mil tokens.** A compactação automática do próprio Claude Code e do Codex
+agora vem ligada em toda sessão que o runner sobe: agentes, Admin e cards, nos dois motores. Antes, o Claude só compactava
+com a janela quase cheia (380 mil ou 980 mil tokens, conforme a versão) e o Codex em 90% da janela dele, e o Admin só
+tinha a nativa, também com a janela quase cheia. O CLI resume o que veio antes e segue; o histórico completo continua no
+disco. Quem quiser outro limite
+define `DGCLAW_AUTO_COMPACTACAO_TOKENS` (de 70000 a 1000000). Com `0` ou `off`, o DG Claw deixa de ajustar e o CLI volta ao padrão dele. O que você já tinha escolhido
+continua valendo: a janela do Claude (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` ou `autoCompactWindow` nos arquivos de
+configuração dele), a compactação desligada (`DISABLE_AUTO_COMPACT` ou `autoCompactEnabled: false`) e o `model_auto_compact_token_limit` do seu `config.toml` do Codex.
+
+### Como atualizar (compactação automática)
+
+O `dgclaw atualizar` padrão já traz a mudança. Cada agente e o Admin só passam a usá-la no próximo reinício da sessão: um
+agente que está em execução continua como estava até reiniciar. Um agente que estava parado durante a atualização conserva
+o container antigo: quando voltar a usá-lo, ligue o agente e rode `dgclaw agente recriar <agente>`.
 
 **Os agentes voltam sozinhos depois de reiniciar o servidor, e só os que foram aprovados.** Antes, ao reiniciar o servidor nenhum agente subia de novo e o painel mostrava erro 502 até alguém ligar cada um à mão. Agora a unidade `dgclaw-agentes.service` liga no boot, na ordem certa (depois da cerca de rede), os agentes que têm uma autorização de ligar no boot, pelo mesmo caminho do `dgclaw agente iniciar`, que reaplica as restrições antes de ligar. A autorização é gravada no fim de um `iniciar`, `criar` ou `recriar` que passou em tudo (cerca de rede, conferência de dentro e, quando exigido, o teste de isolamento) e apagada antes de qualquer parada: `dgclaw agente parar`, teste de isolamento reprovado, falha das restrições, `remover`, troca do container e restauração de backup. Por isso um agente que você parou, que reprovou no isolamento ou que nunca foi aprovado não volta sozinho, e na dúvida o agente fica desligado, com o motivo no registro e o comando para ligar. Com o corte de emergência marcado (inclusive quando o corte usa um `ESTADO_DIR` diferente) ou com uma restauração de backup interrompida nenhum agente sobe. Um agente parado por fora da CLI (`podman stop` direto, falta de memória) perde a autorização em até 2 minutos, pelo timer `dgclaw-agentes-conferir.timer`; o jeito certo de parar continua sendo `dgclaw agente parar`. Também existem os comandos novos `dgclaw agente ligar-parados` (o que a unidade roda no boot), `dgclaw agente autorizar-ligados` (usado pela atualização) e `dgclaw agente conferir-autorizacoes` (usado pelo timer).
 

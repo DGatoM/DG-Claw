@@ -350,6 +350,15 @@ test("Codex: chave entre aspas com escape conta como escolha do dono", () => {
   assert.equal(donoDefiniuLimite(arq, "teste"), true);
 });
 
+test("Codex: project_root_markers no config do dono faz o runner deixar o limite com o Codex", () => {
+  const arq = path.join(pastaTemporaria("markers-ac"), "config.toml");
+  fs.writeFileSync(arq, 'project_root_markers = [".hg", ".git"]\n');
+  assert.equal(donoDefiniuLimite(arq, "teste"), true);
+  const outro = path.join(pastaTemporaria("sem-markers-ac"), "config.toml");
+  fs.writeFileSync(outro, 'model = "gpt-5"\n');
+  assert.equal(donoDefiniuLimite(outro, "teste"), false, "controle: sem a chave o runner ajusta");
+});
+
 test("Claude: DISABLE_* no env dos settings vale pelo valor booleano", async () => {
   for (const [valor, ajusta] of [[false, true], [0, true], ["false", true], [true, false], [1, false], ["true", false]] as const) {
     const dir = pastaTemporaria("disable-ac");

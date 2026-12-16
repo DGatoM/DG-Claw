@@ -52,11 +52,11 @@ def resolve_state_file(workspace: Path, slug: str) -> Path:
 
 def resolve_threshold(cli_threshold) -> int:
     """Resolve o teto absoluto em tokens. Aceita fracao (<=1) do CONTEXT_LIMIT ou tokens (>1)."""
-    raw = cli_threshold if cli_threshold is not None else env("DGCLAW_COMPACT_THRESHOLD", "0.70")
+    raw = cli_threshold if cli_threshold is not None else env("DGCLAW_COMPACT_THRESHOLD", "0.75")
     try:
         val = float(raw)
     except (TypeError, ValueError):
-        val = 0.70
+        val = 0.75
     try:
         limit = int(float(env("DGCLAW_CONTEXT_LIMIT", "200000")))
     except (TypeError, ValueError):

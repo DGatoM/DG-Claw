@@ -1,0 +1,6 @@
+Ao resumir esta conversa, escreva um resumo objetivo e curto, em português, só com o que ainda importa daqui para frente:
+1. Os pedidos do dono que ainda estão abertos, com as palavras dele quando forem decisivas.
+2. As decisões já tomadas e o motivo, em uma linha cada.
+3. O trabalho em andamento: caminhos dos arquivos mexidos, o estado de cada um e o próximo passo concreto.
+4. Os itens que estão na fila.
+Não repita as instruções do agente, a memória nem a working-memory, porque elas voltam sozinhas depois da compactação. Não cole conteúdo de arquivo nem saída de comando: cite só o caminho ou uma frase com o resultado.

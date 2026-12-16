@@ -61,7 +61,7 @@ require_live_session() {
 # Faz: (1) checa a sessao viva (morta -> loga e retorna 2);
 #      (2) escreve o prompt num poke file UNICO em /tmp (sem clobber), com cabecalho de
 #          idempotencia (tag/slot/data + "se ja executou, nao repita");
-#      (3) injeta "leia <pokefile> e execute" via inject.py (fire-and-forget), sob lock por-slug.
+#      (3) injeta "rode cat <pokefile> ..." via inject.py (fire-and-forget), sob lock por-slug.
 inject_session() {
     local slug="$1" tag="$2"
     local today stamp slot pokefile
@@ -69,6 +69,11 @@ inject_session() {
     stamp="$(date +%Y%m%d-%H%M%S)"
     slot="$(date +%H:%M)"
     pokefile="/tmp/dgclaw-poke-${slug}-${tag}-${stamp}.txt"
+    # O recado vira um comando de terminal: so caminho simples, sem escapar nada.
+    if ! [[ "$pokefile" =~ ^[A-Za-z0-9_./-]+$ ]]; then
+        echo "[dgclaw-inject] NAO enviei o poke: o caminho do arquivo do poke tem caractere fora de letras, numeros, _ . / - (confira o slug e o tag; nem o caminho nem o tag sao impressos)" >&2
+        return 1
+    fi
 
     # Verificacao de poke (opt-in). key estavel por (tag,data) pra retries reusarem o mesmo poke.
     local verify_on=0 key=""
@@ -139,8 +144,10 @@ inject_session() {
     # agente responde no canal sobre uma rotina interna que ninguem pediu.
     local envelope="${DGCLAW_POKE_ENVELOPE:-auto}"
 
+    # Por que `cat` e nao "leia": arquivo aberto pela ferramenta Read volta inteiro depois de cada
+    # compactacao (a reflexao de 10 mil chars voltava toda manha); a saida do terminal nao volta.
     # O lock por-slug fica DENTRO do inject.py (acquire_lock); aqui so chamamos.
-    python3 "$_DGA_INJECT_PY" --slug "$slug" --envelope "$envelope" $idle_flag "leia ${pokefile} e execute"
+    python3 "$_DGA_INJECT_PY" --slug "$slug" --envelope "$envelope" $idle_flag "rode cat -- ${pokefile} no terminal e execute o que ele pede, e se nao tiver terminal abra o arquivo"
     local rc=$?
     if [ "$rc" = "75" ]; then
         # Sessao OCUPADA (turno do dono em voo) -> adia este poke. Remove o orfao pra nao
