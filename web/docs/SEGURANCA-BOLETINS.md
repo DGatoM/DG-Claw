@@ -46,6 +46,9 @@ Mais graves primeiro.
 - `severidade`: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` ou `desconhecida`.
 - `acao`: `atualizar-dgclaw` (a correção está na versão nova do DG Claw), `atualizar-sistema` (a
   correção está nos pacotes do servidor), `parar-servico` ou `aguardar` (a correção ainda não saiu).
+- `emergencia` (opcional): `true` marca o boletim como emergência real, o único caso em que o painel abre sozinho a janela
+  "Seu ambiente está em risco". Só vale o booleano `true`; qualquer outra coisa (texto, número, ausente) vira `false`.
+  Boletim comum fica no selo e na tela Segurança, sem abrir janela.
 - `publicado_em`: quando a **falha** foi publicada pela fonte oficial. `boletim_em`: quando o boletim foi preparado.
 - `mostrar_modal`: o servidor considera que o boletim ainda não foi adiado nem dispensado. Fica falso por 24
   horas depois de `adiar`, e para sempre depois de `dispensar`. O painel não abre mais uma janela por boletim:
