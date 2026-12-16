@@ -147,6 +147,8 @@ test('waha: validacao do construtor', () => {
   assert.throws(() => criarAdaptadorWaha({ apiKey: CHAVE }), /WAHA_BASE_URL/);
   assert.throws(() => criarAdaptadorWaha({ baseUrl: BASE }), /WAHA_API_KEY/);
   assert.throws(() => waha(null, { sessao: 'ruim/../x' }), /WAHA_SESSAO/);
+  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_BASE_URL: 'http://waha.exemplo.com' } }), (e) => e.codigo === 'CHAVE_INVALIDA' && /https:\/\//.test(e.message));
+  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_SESSAO: 'a b' } }), (e) => e.codigo === 'CHAVE_INVALIDA');
 });
 
 test('waha: barra final da base e normalizada', async () => {
@@ -162,6 +164,8 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
     { id: '120363000000000003@g.us', name: 'Amigos' },
     { JID: '5511900000000-1600000000@g.us', Name: 'Formato antigo' },
     { Name: 'Sem id reconhecivel' },
+    null,
+    'texto solto',
   ];
   const { fetchImpl, chamadas } = falso({ corpo: lista });
   const r = await waha(fetchImpl, { sessao: 'sess' }).listarGrupos();
@@ -170,7 +174,7 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
     { id: '120363000000000002-group', nome: 'Trabalho' },
     { id: '120363000000000003-group', nome: 'Amigos' },
   ]);
-  assert.equal(r.omitidos, 2);
+  assert.equal(r.omitidos, 4);
   assert.equal(r.truncado, false);
   assert.equal(chamadas.length, 1);
   assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0&exclude=participants&sortBy=id&sortOrder=asc`);

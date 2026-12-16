@@ -94,7 +94,9 @@ A resposta é uma linha JSON:
 | `FALHA_ENVIO` | o envio falhou e tudo ficou travado; não repita, avise o dono |
 | `PARADO` | travado; avise o dono e espere |
 | `CONFIG_INVALIDA` | o `envio.json` do dono tem valor errado; mostre o erro a ele |
-| `SEM_CHAVE` | faltam chaves da Z-API no cofre; peça ao dono pelo bloco `dgcofre` |
+| `SEM_CHAVE` | falta no cofre a chave que a mensagem cita (da Z-API ou do WAHA); peça ao dono pelo bloco `dgcofre` |
+| `CHAVE_INVALIDA` | uma chave do WAHA está no formato errado (endereço sem `https://` ou nome de sessão); avise o dono citando o campo da mensagem |
+| `PROVEDOR_AMBIGUO` / `PROVEDOR_INVALIDO` | o cofre não diz por qual serviço enviar; avise o dono, que define `WHATSAPP_PROVEDOR_ENVIO` |
 
 ## Configuração do dono
 

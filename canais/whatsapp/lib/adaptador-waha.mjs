@@ -49,17 +49,20 @@ async function lerJson(resp) {
   try { return JSON.parse(texto); } catch { return null; }
 }
 
+/** Chave guardada no formato errado (diferente de chave ausente): codigo CHAVE_INVALIDA. */
+const chaveInvalida = (m) => Object.assign(new Error(m), { codigo: 'CHAVE_INVALIDA' });
+
 export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, cfAccessClientSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
   const vazio = (v) => typeof v !== 'string' || !v.trim();
   for (const [nome, v] of [['WAHA_BASE_URL', baseUrl], ['WAHA_API_KEY', apiKey]]) {
     if (vazio(v)) throw new Error(`falta ${nome}; guarde as chaves do WAHA no cofre do agente (WAHA_BASE_URL e WAHA_API_KEY)`);
   }
   const sessaoNome = vazio(sessao) ? 'default' : sessao.trim();
-  if (!SESSAO_OK.test(sessaoNome)) throw new Error('WAHA_SESSAO invalida: use so letras, numeros, hifen e sublinhado (ate 64 caracteres)');
+  if (!SESSAO_OK.test(sessaoNome)) throw chaveInvalida('WAHA_SESSAO invalida: use so letras, numeros, hifen e sublinhado (ate 64 caracteres)');
   let url;
   try { url = new URL(baseUrl.trim()); } catch { url = null; }
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new Error('WAHA_BASE_URL invalida: o endereco precisa comecar com https://, sem usuario, senha, parametros ou ancora');
+    throw chaveInvalida('WAHA_BASE_URL invalida: o endereco precisa comecar com https://, sem usuario, senha, parametros ou ancora');
   }
   const base = `${url.origin}${url.pathname}`.replace(/\/+$/, '');
   const temId = !vazio(cfAccessClientId);
@@ -157,7 +160,7 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       let novos = 0;
       if (corpo.length > tamanhoPagina) truncado = true;
       for (const g of corpo.slice(0, tamanhoPagina)) {
-        if (!g || typeof g !== 'object') continue;
+        if (!g || typeof g !== 'object') { omitidos += 1; continue; }
         if (juntar(g, [g.id && g.id._serialized, g.id, g.JID].find((v) => typeof v === 'string' && v))) novos += 1;
       }
       if (corpo.length < tamanhoPagina) break;

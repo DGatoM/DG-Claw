@@ -36,6 +36,6 @@ export function criarAdaptadorEnvio({ env = {}, fetchImpl } = {}) {
     }
     return criarAdaptadorZapi({ instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, fetchImpl });
   } catch (e) {
-    throw erro('SEM_CHAVE', e && e.message ? e.message : String(e));
+    throw erro(e && e.codigo ? e.codigo : 'SEM_CHAVE', e && e.message ? e.message : String(e));
   }
 }
