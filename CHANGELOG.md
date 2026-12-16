@@ -7,6 +7,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no áudio e nos avisos de conexão da conversa no celular.** No iPhone em rede móvel, a conexão às vezes cai ou trava no meio, e a conversa mostrava "Load failed" na faixa de lembretes e na da conversa, com a transcrição parada em "transcrevendo…" por mais de um minuto. Agora o envio do áudio mostra o progresso, percebe quando a conexão parou e tenta de novo uma vez sozinho; o áudio é gravado num tamanho menor, que sobe mais rápido no 4G; a faixa de erro da conversa some quando a conexão volta; e a faixa de lembretes só avisa quando a falha se repete. A investigação está em `docs/ERROS.md`.
+
 ## [1.2.1] - 2026-12-12
 
 **Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente. O servidor também confere o começo de cada conexão da Tela e só deixa passar o login pela senha da Tela: se o agente pedir outro tipo de login (por exemplo, usuário e senha), a conexão é fechada e o motivo fica no log do Web.

@@ -85,3 +85,24 @@ test('página: cada estado dos avisos no aparelho tem frase e botões, inclusive
   assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00'), '20/10/2026 14:30');
   assert.equal(Tela.fmt(null), '-');
 });
+
+test('faixa: falha de rede no polling só aparece na 2ª seguida; HTTP aparece na hora; sucesso zera', () => {
+  const rede = { ok: false, rede: true, erro: 'x' };
+  const http = { ok: false, erro: 'O servidor respondeu 500' };
+  let d = Faixa.decideErroPolling(rede, 0);
+  assert.deepEqual(d, { mostra: false, falhasRede: 1 });
+  d = Faixa.decideErroPolling(rede, d.falhasRede);
+  assert.deepEqual(d, { mostra: true, falhasRede: 2 });
+  d = Faixa.decideErroPolling({ ok: true }, d.falhasRede);
+  assert.deepEqual(d, { mostra: false, falhasRede: 0 });
+  assert.equal(Faixa.decideErroPolling(rede, d.falhasRede).mostra, false, 'depois do sucesso volta a tolerar a 1ª');
+  assert.deepEqual(Faixa.decideErroPolling(http, 0), { mostra: true, falhasRede: 0 });
+  assert.deepEqual(Faixa.decideErroPolling(http, 1), { mostra: true, falhasRede: 0 });
+});
+
+test('faixa: chamar devolve rede:true no catch do fetch; o clique do usuário não usa o filtro', () => {
+  const src = pub('lembretes-faixa.js');
+  assert.match(src, /ok: false, rede: true/);
+  assert.match(src, /decideErroPolling\(r, falhasRede\)/);
+  assert.match(src, /mostraErro\(r\.erro\);\s*return;/, 'aoClicar mostra o erro na hora');
+});

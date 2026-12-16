@@ -146,5 +146,43 @@
     }
   }
 
-  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos };
+  /* Transcrição por XHR: decide o que fazer quando a ida ao /transcribe falha.
+     tipo: 'rede' (onerror), 'parado' (nada de upload por muito tempo), 'prazo' (upload feito e
+     o servidor não respondeu) ou 'http' (o servidor respondeu com `status`; `erro` é a frase dele,
+     se veio). `tentativa` conta a partir de 1: só a primeira falha pede nova tentativa, e só nas
+     falhas de conexão (rede, envio parado, 502, 503 e 504). */
+  function falhaTranscricao({ status, tipo, tentativa, erro } = {}) {
+    const msgs = {
+      rede: 'a rede caiu antes da resposta (sem conexão com o servidor)',
+      parado: 'a conexão parou no meio do envio do áudio (nenhum dado seguiu por 25 s)',
+      prazo: 'o servidor não respondeu em 90 s',
+    };
+    let msg;
+    let conexao;
+    if (tipo === 'http') {
+      // com a frase do servidor (ex.: 503 sem chave de microfone) não é queda de conexão: não repete
+      conexao = !erro && (status === 502 || status === 503 || status === 504);
+      if (erro) msg = erro;
+      else if (status === 502 || status === 504) msg = 'a conexão do celular parou no meio do envio do áudio (o servidor ficou 1 min sem receber nada)';
+      else msg = 'a API respondeu ' + status + ' sem explicar o motivo';
+    } else {
+      conexao = tipo === 'rede' || tipo === 'parado';
+      msg = msgs[tipo] || 'falha na transcrição (' + tipo + ')';
+    }
+    return { tentaDeNovo: conexao && (tentativa || 1) < 2, msg };
+  }
+
+  /* Opções do MediaRecorder: voz a 48 kbps basta para o Whisper e o upload no 4G cai várias vezes.
+     Devolve a lista de opções a tentar, da preferida para a de reserva (alguns navegadores
+     recusam audioBitsPerSecond; aí cai na que só leva o mimeType, e por fim nenhuma). */
+  const BITRATE_VOZ = 48000;
+  function opcoesGravador(mime) {
+    const lista = [];
+    if (mime) lista.push({ mimeType: mime, audioBitsPerSecond: BITRATE_VOZ }, { mimeType: mime });
+    else lista.push({ audioBitsPerSecond: BITRATE_VOZ });
+    lista.push(null);
+    return lista;
+  }
+
+  return { avaliaVolta, AVISO_DESCANSO_MS, MARCA_AUDIO, assinaturaAviso, avisoDescansando, registraFechamento, marcaAudio, textoDaFala, separaAudio, baixarNoPwaIos, falhaTranscricao, opcoesGravador, BITRATE_VOZ };
 });

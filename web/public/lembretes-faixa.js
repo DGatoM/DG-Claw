@@ -42,7 +42,20 @@
     porque: 'Para você não esquecer de algo que pediu para ser lembrado, mesmo que tenha deixado passar o primeiro aviso.',
   };
 
-  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR };
+  /* Falha de rede no polling (15 s) só aparece na tela a partir da 2ª seguida: a conexão do
+     celular cai e volta sozinha, e acusar erro na primeira vez era alarme falso. Erro de HTTP
+     (o servidor respondeu) e ação do usuário aparecem na hora. Sucesso zera o contador. */
+  const FALHAS_REDE_PARA_AVISAR = 2;
+  function decideErroPolling(r, falhasRede) {
+    if (r.ok) return { mostra: false, falhasRede: 0 };
+    if (r.rede) {
+      const n = falhasRede + 1;
+      return { mostra: n >= FALHAS_REDE_PARA_AVISAR, falhasRede: n };
+    }
+    return { mostra: true, falhasRede: 0 };
+  }
+
+  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -50,6 +63,7 @@
   let erroEl = null;
   let atual = [];
   let ocupado = false;
+  let falhasRede = 0;   // falhas de rede seguidas do polling
 
   function monta() {
     faixa = document.createElement('section');
@@ -96,7 +110,7 @@
         body: corpo === undefined ? undefined : JSON.stringify(corpo),
       });
     } catch (e) {
-      return { ok: false, erro: 'Não consegui falar com o servidor (' + e.message + '). Confira a conexão; tento de novo em instantes.' };
+      return { ok: false, rede: true, erro: 'Não consegui falar com o servidor (' + e.message + '). Confira a conexão; tento de novo em instantes.' };
     }
     let json = null;
     try { json = await r.json(); } catch (e) { console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message); }
@@ -109,7 +123,13 @@
     ocupado = true;
     try {
       const r = await chamar('GET', '/api/v1/lembretes');
-      if (!r.ok) { mostraErro('Não consegui ler os lembretes: ' + r.erro); return; }
+      const dec = decideErroPolling(r, falhasRede);
+      falhasRede = dec.falhasRede;
+      if (!r.ok) {
+        if (dec.mostra) mostraErro('Não consegui ler os lembretes: ' + r.erro);
+        else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
+        return;
+      }
       mostraErro('');
       atual = Array.isArray(r.json.insistindo) ? r.json.insistindo : [];
       pinta();
@@ -153,5 +173,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { rotuloAviso, linhaHtml, PASSO, ADIAR, atualiza };
+  return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, atualiza };
 });
