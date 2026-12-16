@@ -7,6 +7,35 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Documentação nova: playbook de implantação do DG Claw em um cliente.** Para a equipe que instala o DG Claw na empresa de
+outra pessoa, `docs/IMPLANTACAO.md` junta em sete etapas, na ordem certa, o caminho do servidor até as rotinas: infraestrutura,
+instalação, integrações, um agente por pessoa, integrações por função, automação dos processos e vigias. Junto vêm os requisitos
+do servidor, a ficha de integração que o cliente preenche (`docs/implantacao/FICHA-DE-INTEGRACAO.md` e
+`templates/implantacao/ficha.json`) e guias de integração para WhatsApp, Google Workspace, Meta e Instagram, Kommo, Omie, banco
+de dados e sistema sem API, em `docs/implantacao/integracoes/`. É só documentação: nada muda no servidor de quem já usa.
+
+**Correção no aviso de segurança: a janela "Seu ambiente está em risco" só abre sozinha em emergência real.** Quem abria o painel via
+essa janela por falhas que não existem no servidor. O caso típico era o `cross-spawn`, que só tem falha no Windows e vinha de um
+arquivo usado apenas nas verificações de código do DG Claw, que nunca é instalado no servidor. Agora a ronda de segurança confere,
+antes de classificar cada falha, se ela se aplica a este servidor: pacote usado só no desenvolvimento (do arquivo da raiz, que nunca é instalado) e falha que a equipe do DG Claw conferiu e
+marcou como não aplicável saem das listas de ação e vão para uma seção recolhida da tela Segurança, "Itens que não se
+aplicam a este servidor", cada um com o motivo. Quando o texto da falha cita só Windows ou macOS, ou quando não dá para confirmar
+a versão instalada, o item aparece com o selo "A confirmar" e a gravidade reduzida para Média (a gravidade da fonte continua citada no cartão). A janela abre sozinha apenas
+para falha crítica que consta como explorada por criminosos e se aplica ao servidor, ou para um aviso marcado como emergência
+pela equipe do DG Claw. Falha Alta, falha crítica sem exploração e aviso comum ficam no selo discreto do alto e na tela
+Segurança. O botão "Tirar do ar" dos cartões também só aparece nesses casos de emergência. Como a janela deixou de depender da
+idade da instalação, a carência de 72 horas e a rota `GET /api/v1/seguranca/instalacao` foram retiradas. Os pacotes
+`cross-spawn` 7.1.2 e `ws` 8.23.2 (canal do WhatsApp) e o `eslint` das verificações de código também foram atualizados.
+
+### Como atualizar (aviso de segurança)
+
+O `dgclaw atualizar` padrão traz tudo: o novo arquivo `seguranca/relevancia.json` (a lista da equipe com as falhas que não se
+aplicam) e as versões corrigidas dos pacotes. Depois dele, a ronda de segurança seguinte (ou
+`sudo systemctl start dgclaw-ronda.service`, se o seu servidor tiver essa unidade) reclassifica os achados, e os itens que não se
+aplicam saem da lista de ação e do aviso. Nada do que você configurou é alterado. Um agente com o canal de WhatsApp que estava
+parado durante a atualização ainda tem a imagem antiga, com o `ws` anterior: ligue o agente e rode `dgclaw agente recriar <agente>`
+antes de voltar a usá-lo.
+
 **Correção no áudio e nos avisos de conexão da conversa no celular.** No iPhone em rede móvel, a conexão às vezes cai ou trava no meio, e a conversa mostrava "Load failed" na faixa de lembretes e na da conversa, com a transcrição parada em "transcrevendo…" por mais de um minuto. Agora o envio do áudio mostra o progresso, percebe quando a conexão parou e mostra o botão "Tentar de novo" com o mesmo áudio (a repetição fica com você, para não transcrever o mesmo áudio duas vezes); o áudio é gravado num tamanho menor, que sobe mais rápido no 4G; a faixa de erro da conversa some quando a conexão volta; e a faixa de lembretes só avisa quando a falha se repete. A investigação está em `docs/ERROS.md`.
 
 **Comando `dgclaw implantacao verificar`: confere se a instalação está pronta.** Ele olha a versão e o aviso de atualização, se há uma janela de risco de segurança aberta, os serviços e, em cada agente, o container, o login do motor e uma prova de resposta: um card descartável pede a palavra PRONTO e espera até 180 segundos. Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer, e `--json` traz o mesmo resultado em formato estável. O card de prova usa o provedor, a forma de pagar e o modelo que o agente usa de verdade, e `--so-ler` só lê o que já existe, sem checar versão nem avisar o Admin. A prova só aprova quando a resposta do card é exatamente a palavra PRONTO, e o card só é aceito no formato de id que o runner gera. A segurança avalia a ronda e os boletins cada um por si (uma pendência confirmada vale mesmo com a outra fonte corrompida) e não dá "ok" para boletins de uma consulta que falhou ou está desligada. "Em dia" exige uma checagem de versão válida, de menos de 26 horas e do commit instalado agora. Com o Codex por chave de API a prova por card não roda (fica inconclusiva), para não deixar cópia da chave no card. A ronda só vale como limpa depois de uma rodada concluída. O corte de emergência vale só para a ronda, e a dispensa de boletim só vale com id e data no formato do painel. O Admin passa a usá-lo quando o dono pergunta se está tudo pronto.
@@ -77,6 +106,10 @@ Rode `sudo dgclaw atualizar` (ou peça ao Admin para atualizar). O instalador gr
 ### Como atualizar
 
 Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o caminho exato que falhou e aponta a seção "Reparo do noVNC" de `docs/TELA-DO-AGENTE.md`, que traz o passo a passo para quem administra o servidor (a Tela não mostra comandos). O instalador olha o estado real do pacote: respeita um noVNC retido (hold) e não mexe numa instalação interrompida, só avisa e aponta a mesma seção. Se havia uma pasta `/usr/share/novnc` sem o pacote registrado, ele também só avisa e não instala por cima, para não sobrescrever o que é seu.
+
+### Corrigido
+
+**Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.
 
 Nesta versão o Admin passa a conferir a chave de assinatura no site cpdf.ai antes de cada atualização. A regra chega sozinha com a atualização (`dgclaw atualizar`), nas instruções de sistema do Admin; não copie esse texto para as instruções que você personalizou, para não ficar uma segunda cópia que uma correção futura não alcança.
 
