@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="TemaDgClaw" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#2F9E5E</item>
+        <item name="android:colorButtonNormal">#2F9E5E</item>
+            <item name="android:statusBarColor">#0F141B</item>
+        <item name="android:navigationBarColor">#0F141B</item>
+        <item name="android:windowBackground">#0F141B</item>
+    </style>
+</resources>

@@ -7,6 +7,16 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**App Android oficial do DG Claw.** Há um app Android único para todo mundo (pacote `ai.cpdf.dgclaw`, publicado pela CPDF na
+Google Play). Você instala, digita o endereço do seu DG Claw na primeira vez e o painel abre em tela cheia, sem barra de
+endereço, com o ícone na tela inicial. Para trocar o endereço, segure o ícone e toque em "Trocar endereço". O painel passou a
+publicar sozinho, em `/.well-known/assetlinks.json`, o selo do app oficial, somado ao arquivo local `/etc/dgclaw/app-android/assetlinks.json`
+quando ele existe, e a responder em `/.well-known/dgclaw.json` apenas que ali há um DG Claw (sem versão nem dado nenhum), que é o que o app confere antes
+de guardar o endereço. Enquanto o app não estiver na Google Play, o painel ainda não publica nenhum selo por padrão. Quem não quiser isso neste servidor põe `DGCLAW_APP_OFICIAL=nao` no `web.env`. Quem prefere um app com
+o seu nome e as notificações do próprio app ainda pode gerar o seu APK com o Bubblewrap (opção avançada). Os avisos no app
+oficial chegam como notificações do Chrome para o seu site. O passo a passo, a publicação na Google Play e o backup da chave
+estão em `docs/APP-ANDROID.md`; o código do app está em `app-android/`.
+
 **Os agentes voltam sozinhos depois de reiniciar o servidor, e só os que foram aprovados.** Antes, ao reiniciar o servidor nenhum agente subia de novo e o painel mostrava erro 502 até alguém ligar cada um à mão. Agora a unidade `dgclaw-agentes.service` liga no boot, na ordem certa (depois da cerca de rede), os agentes que têm uma autorização de ligar no boot, pelo mesmo caminho do `dgclaw agente iniciar`, que reaplica as restrições antes de ligar. A autorização é gravada no fim de um `iniciar`, `criar` ou `recriar` que passou em tudo (cerca de rede, conferência de dentro e, quando exigido, o teste de isolamento) e apagada antes de qualquer parada: `dgclaw agente parar`, teste de isolamento reprovado, falha das restrições, `remover`, troca do container e restauração de backup. Por isso um agente que você parou, que reprovou no isolamento ou que nunca foi aprovado não volta sozinho, e na dúvida o agente fica desligado, com o motivo no registro e o comando para ligar. Com o corte de emergência marcado (inclusive quando o corte usa um `ESTADO_DIR` diferente) ou com uma restauração de backup interrompida nenhum agente sobe. Um agente parado por fora da CLI (`podman stop` direto, falta de memória) perde a autorização em até 2 minutos, pelo timer `dgclaw-agentes-conferir.timer`; o jeito certo de parar continua sendo `dgclaw agente parar`. Também existem os comandos novos `dgclaw agente ligar-parados` (o que a unidade roda no boot), `dgclaw agente autorizar-ligados` (usado pela atualização) e `dgclaw agente conferir-autorizacoes` (usado pelo timer).
 
 O `dgclaw agente remover` agora só trata como "o container não existe" o código 1 do Podman; com outro erro ele para antes de mover a casa ou apagar o registro. O teste de isolamento passou a ser obrigatório onde é exigido: sem o `scripts/teste-isolamento.sh` o `criar` não liga nada, e o `iniciar` ou `recriar` de um agente com marca de bloqueio confere que o teste existe antes de ligar.
