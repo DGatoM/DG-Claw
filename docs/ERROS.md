@@ -17,9 +17,7 @@ para sempre.
 
 **Correção.** O settings por sessão (`runner/src/sessao/configuracao.ts`) define `tui: "default"`. Com `tui` definido o
 CLI não abre o convite, e "default" mantém o renderizador clássico (o fullscreen usa tela alternativa, que o leitor de
-tela do runner não entende). Nos containers o auto-update do CLI fica desligado (`ENV DISABLE_AUTOUPDATER=1` no
-`container/Containerfile` e `Environment=DISABLE_AUTOUPDATER=1` em `container/units/dgclaw-runner.service`, porque o
-`ENV` da imagem não chega a um serviço do systemd), porque a versão é fixada na imagem e ele não tem como funcionar ali.
+tela do runner não entende).
 
 **Fora desta correção.** O convite "Teach auto mode about your environment?" do mesmo CLI aparece no meio da sessão e cai
 no caminho seguro que já existe: o runner não digita numa tela que não reconhece.

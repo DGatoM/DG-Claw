@@ -4150,11 +4150,10 @@ test("correção F: no Codex um título com '? for shortcuts' na linha de status
   assert.equal(caixaVaziaNaTela("› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Explicar ? for shortcuts\r\n"), true);
 });
 
-test("settings por spawn: tui default no Claude e sem DISABLE_AUTOUPDATER", async () => {
+test("settings por spawn: tui default no Claude", async () => {
   logarClaude(amb);
   const c = await nova({ permissionMode: "default" });
   await c.s.subir("nova");
   const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
   assert.equal(cfg.tui, "default");
-  assert.equal(cfg.env?.DISABLE_AUTOUPDATER, undefined);
 });
