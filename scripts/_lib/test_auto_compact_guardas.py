@@ -758,6 +758,28 @@ class RestartSoPublicaDepoisDeConferir(unittest.TestCase):
                                                          idle_ok=False, idle_eff=60)
             self._desistiu(rc, wm, aviso, reinicio, ordem, lg, "ela voltou a trabalhar")
 
+    def test_turno_que_comeca_durante_a_gravacao_da_wm_desiste_sem_reiniciar(self):
+        from auto_compact import modo_restart
+        with tempfile.TemporaryDirectory() as t:
+            ws, transcript, wm, amb = self._cenario(t, t + "/simples")
+            respostas = iter([True, False])  # ocioso na 1a conferencia, ocupado depois de gravar
+            ordem = []
+            with mock.patch.dict(os.environ, amb, clear=True), \
+                 mock.patch.object(modo_restart, "build_carryover_block", return_value="<!-- bloco montado -->"), \
+                 mock.patch.object(modo_restart, "resolve_channel_service", return_value="svc"), \
+                 mock.patch.object(modo_restart, "looks_idle", side_effect=lambda *a, **k: next(respostas)), \
+                 mock.patch.object(modo_restart, "background_tasks", return_value=[]), \
+                 mock.patch.object(modo_restart, "log") as lg, \
+                 mock.patch.object(modo_restart, "notify_owner") as aviso, \
+                 mock.patch.object(modo_restart, "restart_and_verify") as reinicio:
+                rc = modo_restart.do_restart_compact(ws, "teste", "bunker", 900_000, 300_000, ws / "estado.json", {},
+                                                     False, transcript=transcript, snap={}, idle_eff=60)
+            self.assertEqual(rc, 0)
+            self.assertIn("enquanto eu gravava a working-memory", _texto_do_log(lg))
+            aviso.assert_not_called()
+            reinicio.assert_not_called()
+            self.assertFalse((ws / "estado.json").exists())
+
     def test_logs_dir_com_espaco_e_acento_agora_publica_e_reinicia(self):
         with tempfile.TemporaryDirectory() as t:
             ws, transcript, wm, amb = self._cenario(t, t + "/pasta com espa\u00e7o")

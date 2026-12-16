@@ -340,14 +340,20 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     // fullscreen usa tela alternativa, que o leitor de tela do runner não entende.
     if (s.motor.provedor === "claude") settings.tui = "default";
     // `comLeve` junta os ajustes da sessão leve ao settings; sem ele sai o settings que a main gravava.
-    const finalizar = (comLeve: boolean): Record<string, unknown> => {
+    // `reduzido` é a segunda tentativa de gravação: mantém as ferramentas negadas e os bloqueios globais e
+    // troca as listas detalhadas (conectores bloqueados, plugins) por desligar TODOS os conectores.
+    const finalizar = (comLeve: boolean, reduzido = false): Record<string, unknown> => {
       const st: Record<string, unknown> = { ...settings };
       const denyFinal = [...deny];
       if (comLeve && leve) {
         for (const f of leve.deny) if (!denyFinal.includes(f)) denyFinal.push(f);
-        if (leve.deniedMcpServers) st.deniedMcpServers = leve.deniedMcpServers;
-        if (leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;
-        if (leve.enabledPlugins) st.enabledPlugins = leve.enabledPlugins;
+        if (reduzido) {
+          if (leve.deniedMcpServers || leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;
+        } else {
+          if (leve.deniedMcpServers) st.deniedMcpServers = leve.deniedMcpServers;
+          if (leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;
+          if (leve.enabledPlugins) st.enabledPlugins = leve.enabledPlugins;
+        }
         if (leve.syncClaudeAiPlugins === false) st.syncClaudeAiPlugins = false;
         if (leve.enableArtifact === false) st.enableArtifact = false;
       }
@@ -386,10 +392,11 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       // A gravação com a sessão leve falhou: tenta o settings básico (mesmo arquivo, sobrescrito inteiro) para não perder as permissões.
       log.aviso(
         s.a("sessao-leve"),
-        `não consegui gravar o settings com a sessão leve: ${err instanceof Error ? err.message : err}; gravo o settings sem ela, com as regras de permissão`,
+        `não consegui gravar o settings com a sessão leve: ${err instanceof Error ? err.message : err}; gravo o settings reduzido, com as regras de permissão, as ferramentas negadas e todos os conectores desligados`,
       );
-      fs.writeFileSync(arquivo, JSON.stringify(finalizar(false)), { encoding: "utf8", mode: 0o600 });
-      denyEscritas = deny.length;
+      const reduzido = finalizar(true, true);
+      fs.writeFileSync(arquivo, JSON.stringify(reduzido), { encoding: "utf8", mode: 0o600 });
+      denyEscritas = ((reduzido.permissions as { deny?: string[] } | undefined)?.deny ?? []).length;
     }
     log.info(s.a("hook"), `settings escrito (${allow.length} allow, ${ask.length} ask, ${denyEscritas} deny)`);
     return arquivo;

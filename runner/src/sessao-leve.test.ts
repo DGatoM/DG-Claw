@@ -380,9 +380,22 @@ test("se só a gravação com a sessão leve falha, o settings básico sai com a
     falha((c) => c.includes("deniedMcpServers"));
     const st = settingsCom(config);
     assert.equal(st.deniedMcpServers, undefined);
-    assert.deepEqual(st.permissions.deny, ["Bash(rm:*)"]);
+    assert.equal(st.disableClaudeAiConnectors, true, "a lista detalhada não coube: todos os conectores ficam desligados");
+    assert.deepEqual(st.permissions.deny, ["Bash(rm:*)", "Artifact"]);
     assert.equal(gravacoes.length, 1);
     assert.match(lerTexto(amb.logDoRunner), /não consegui gravar o settings com a sessão leve: disco cheio de mentira/);
+    // Regressão: --conectores "" (desliga todos) com a config completa grande demais: a segunda tentativa mantém o bloqueio.
+    (fs as any).writeFileSync = original;
+    let primeira = true;
+    falha(() => {
+      const f = primeira;
+      primeira = false;
+      return f;
+    });
+    const vazio = settingsCom({ conectoresClaudeAi: [], ferramentasDesligadas: ["Artifact"], denyTools: ["Bash(rm:*)"] });
+    assert.equal(vazio.disableClaudeAiConnectors, true);
+    assert.deepEqual(vazio.permissions.deny, ["Bash(rm:*)", "Artifact"]);
+    (fs as any).writeFileSync = original;
     falha(() => true);
     assert.equal(escreverSettingsCom(config), null);
   } finally {
