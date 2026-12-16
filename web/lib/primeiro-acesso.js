@@ -162,6 +162,18 @@ function criarPrimeiroAcesso({ config, auth, log, agora, revalidarProxy, travaEs
     if (trocandoDono) return erro(409, 'Já há uma troca de senha em andamento. Espere alguns segundos e tente de novo.');
     trocandoDono = true;
     try {
+      if (sessao.dono_id) {
+        const conta = auth.donos.obter(sessao.usuario);
+        const v = await auth.verificaSenha(sessao.usuario, atual, ip);
+        if (!v.ok || !conta || v.dono !== conta) return erro(v.limite ? 429 : 403, 'A senha atual não confere ou a conta mudou.');
+        const h = await auth.gerarHash(nova);
+        if (auth.sessaoDoPedido(req)?.dono_id !== conta.id) return erro(401, 'Sua sessão venceu. Entre novamente.');
+        const novaConta = auth.donos.trocar(conta, h);
+        if (revalidarProxy) revalidarProxy();
+        const s = auth.criaSessao(conta.email, req, null, novaConta);
+        log('info', conta.email + ' trocou a própria senha de dono.');
+        return { status: 200, corpo: { ok: true, destino: '/' }, cookies: s.cookies };
+      }
       if (config.hashPorFora) {
         log('aviso', `Troca de senha do dono recusada: o hash da senha vem do ambiente do serviço e não do ${webEnv}.`);
         return erro(409, `A senha deste painel é definida fora do web.env, no ambiente do serviço (por exemplo, uma linha Environment= na unidade do systemd). Trocar por aqui não valeria depois de reiniciar, então nada foi gravado. Faça a troca lá (ou tire essa definição e use o web.env) e reinicie o serviço.`);

@@ -53,10 +53,11 @@ system prune --volumes`, `podman rm` de container sem passar por `dgclaw agente 
    terminar."
 2. Veja se há conversa em andamento com algum agente que não pode cair agora (`dgclaw agente listar`).
    Se o dono disser que sim, combine outro horário.
-3. Simule primeiro. Não muda nada e mostra tudo o que seria feito:
+3. Confira a chave no site oficial com o comando do item 2b de "O que o comando faz, na ordem" e só siga com "OK".
+   Depois simule. Não muda nada e mostra tudo o que seria feito:
 
    ```bash
-   sudo dgclaw atualizar --simular
+   sudo dgclaw atualizar --exigir-assinatura --simular
    ```
 
    Se a simulação já parar com um erro (clone com alteração, clone não encontrado, disco curto), resolva
@@ -157,10 +158,21 @@ Opções que você usa só quando preciso:
    os arquivos. Com `--forcar-local` guarda tudo em `git stash push -u -m dgclaw-atualizar-<data>` e
    avisa o nome do stash. Nunca faz `reset --hard` nem `clean`.
 2b. **Confere a assinatura** (junto com o relatório "O que muda", antes do backup, quando a instalação tem a chave): só instala a tag `vX.Y.Z` assinada pela
-   chave do projeto. Se recusar, **não contorne e não use `--sem-baixar` para driblar**: conte ao dono o que a mensagem
-   disse e espere a versão assinada. Na primeira adoção (instalação sem a chave), mostre ao dono a impressão digital que
-   o comando imprime e peça que ele confira com a que o Danilo divulgou fora do repositório antes de seguir. Detalhes em
-   [ASSINATURA.md](ASSINATURA.md).
+   chave do projeto. Em **toda** atualização o Admin antes confere a chave no site oficial (https://cpdf.ai/dgclaw/allowed_signers):
+   1. **máquina já protegida** (existe `/etc/dgclaw/assinatura/allowed_signers`): roda o comando abaixo, que confere que cada linha da chave gravada está no arquivo do site. Com "OK", segue o fluxo de sempre sem `--chave-assinatura` e com `--exigir-assinatura` em cada chamada (se o CLI não reconhecer a opção, para com a mensagem fixa): o CLI confere a tag com a chave gravada, que continua sendo a que vale, e uma troca de chave legítima continua passando;
+      ```bash
+      ( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+        curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+        [ -s "$d/site" ] && [ "$(wc -c < "$d/site")" -le 4096 ] &&
+        [ -f /etc/dgclaw/assinatura/allowed_signers ] && [ ! -L /etc/dgclaw/assinatura/allowed_signers ] &&
+        grep -vE '^[[:space:]]*(#|$)' /etc/dgclaw/assinatura/allowed_signers > "$d/local" && [ -s "$d/local" ] &&
+        { grep -qvxFf "$d/site" "$d/local"; [ $? -eq 1 ]; }
+      ) 2>/dev/null && echo "OK: a chave gravada está no site" || { echo "PARE: a chave gravada não está no site"; false; }
+      ```
+   2. **máquina protegida que perdeu a chave** (arquivo gravado ausente ou vazio, mas existe a pasta `/etc/dgclaw/assinatura/` com qualquer arquivo dentro ou o marcador `/etc/dgclaw/assinatura-ativada`): para, não é primeira adoção;
+   3. **máquina sem chave nenhuma** (nada disso existe): não acontece da v1.2.0 em diante, porque o instalador grava a chave. O Admin para, não roda bloco de documento nenhum e não usa `--chave-assinatura` por conta própria; diz ao dono: "Esta instalação ainda não tem a chave de assinatura gravada. Fale com o suporte para fazer a primeira adoção antes de atualizar." A primeira adoção é feita no terminal pelo dono, com a aula ou o suporte, seguindo [ASSINATURA.md](ASSINATURA.md);
+   4. o fluxo de sempre (simulação, parecer, ok do dono com `--ok-do-dono`, e `--segundo-plano` quando parte do chat) é o descrito no resto deste documento;
+   5. se tudo bater, segue sem pedir ao dono que confira impressão digital. Com "PARE", falha de download, chave sumida numa máquina protegida ou o CLI recusando a tag, para, não instala e diz ao dono: "A assinatura não está batendo com a que está no site, verifique com o suporte antes de instalar." Nunca contorna, nem com `--sem-baixar`. Troca de chave por vazamento é caso do suporte.
 3. **Confere o disco**: precisa do tamanho do backup mais uns 6 GB para a imagem nova.
 4. **Backup datado** em `/var/backups/dgclaw/<AAAAMMDD-HHMMSS>/` (pasta 700, só root): `config.tar.gz`
    (`/etc/dgclaw`), `dados.tar.gz` (`/var/lib/dgclaw` inteiro), `admin.tar.gz` (`/opt/dgclaw/admin`),
@@ -260,7 +272,7 @@ grava o parecer `arriscada` e **não instala**.
 
 O `dgclaw atualizar` força esse passo:
 
-1. `sudo dgclaw atualizar --simular` busca a versão nova (só as referências do git, sem mudar arquivos) e
+1. `sudo dgclaw atualizar --exigir-assinatura --simular` busca a versão nova (só as referências do git, sem mudar arquivos) e
    grava o relatório `/var/log/dgclaw/dgclaw-atualizar-<data>.o-que-muda.txt`: os commits novos, o tamanho
    da mudança, os itens novos do CHANGELOG, os **pontos de atenção** (arquivos alterados em áreas
    sensíveis: instalador, firewall, caixa dos agentes, ganchos de segurança, credenciais, banco de dados,
@@ -288,17 +300,17 @@ O `dgclaw atualizar` força esse passo:
 4. Conte ao dono, em linguagem simples, se a atualização é segura e se vale a pena. Exemplo: "A versão
    nova traz o aviso de atualização no painel e muda o instalador para criar um timer. Nenhuma das suas
    rotinas usa o que mudou, e você ganha o aviso automático. Acho segura. Posso instalar?"
-5. **Grave o parecer**: `sudo dgclaw atualizar --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou
+5. **Grave o parecer**: `sudo dgclaw atualizar --exigir-assinatura --parecer segura --commit <commit do DESTINO> --motivo "<uma frase>"`, ou
    `--parecer arriscada --commit <commit do DESTINO> --motivo "<o alerta>"`. O `--commit` é obrigatório (40 caracteres) e tem de ser o da linha
    `DESTINO=` do último relatório gravado, o que você leu. Se o repositório andou desde então, o comando
    recusa e manda rodar o `--simular` de novo. O parecer também prende o HEAD da branch `personalizacoes` do clone (ou "nenhuma") e o modo de instalação, que o relatório grava ao lado do `DESTINO=`; se qualquer um mudar depois do parecer, o `--ok-do-dono` recusa e pede um parecer novo. O parecer vale só para essa versão; se saírem commits novos
    antes da instalação, refaça a análise e o parecer.
-6. Só com o ok do dono: `sudo dgclaw atualizar --ok-do-dono --segundo-plano`. Sem `--ok-do-dono`, e havendo
+6. Só com o ok do dono: `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. Sem `--ok-do-dono`, e havendo
    algo novo, o comando para antes do backup e não muda nada. Com `--ok-do-dono` mas sem parecer `segura`
    para aquela versão, também para antes do backup e diz o que fazer.
 7. **Parecer `arriscada` bloqueia a instalação.** Conte o alerta ao dono. Só se ele, depois de ouvir,
    pedir explicitamente para instalar mesmo assim, rode
-   `sudo dgclaw atualizar --ok-do-dono --apesar-do-alerta --segundo-plano`. Silêncio ou "tá bom" a uma
+   `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --apesar-do-alerta --segundo-plano`. Silêncio ou "tá bom" a uma
    pergunta sua não é esse pedido.
 
 Tudo fica registrado: o parecer, o bloqueio e o "apesar do alerta" entram em
@@ -340,8 +352,8 @@ git -C <clone> rebase origin/main                       # para em cada conflito
 Se o conflito ficar grande, `git -C <clone> rebase --abort` devolve tudo ao que era. Quase sempre vale
 aproveitar para refazer a personalização de um jeito que cruze menos (arquivo novo próprio, ou ponto de
 extensão), como sugere a arquitetura do `PERSONALIZAR.md`. Depois: atualize a entrada do registro
-(arquivos e commit), rode `sudo dgclaw atualizar --simular` (o cruzamento deve sumir, porque a branch já
-está por cima da versão nova) e então `sudo dgclaw atualizar --ok-do-dono --segundo-plano`. No fim, teste a
+(arquivos e commit), rode `sudo dgclaw atualizar --exigir-assinatura --simular` (o cruzamento deve sumir, porque a branch já
+está por cima da versão nova) e então `sudo dgclaw atualizar --exigir-assinatura --ok-do-dono --segundo-plano`. No fim, teste a
 personalização pelo "Como testar" e conte ao dono. Nunca `reset --hard`, nunca apagar a branch de cópia.
 
 ### Primeira atualização vinda de uma versão sem o registro
@@ -554,7 +566,7 @@ fazer.
 O que fazer:
 
 1. **Faça a análise antes de falar em instalar** (capítulo "Ler o que muda antes de instalar"): rode
-   `sudo dgclaw atualizar --simular`, leia o relatório, o diff dos pontos de atenção e a seção do que este
+   `sudo dgclaw atualizar --exigir-assinatura --simular`, leia o relatório, o diff dos pontos de atenção e a seção do que este
    DG Claw usa, e cruze com o que o dono faz no dia a dia.
 2. Conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se ela é segura e o que ele
    ganha, e pergunte se quer instalar agora. Grave o parecer (`--parecer segura` ou `--parecer arriscada`).
