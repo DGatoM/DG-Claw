@@ -8,7 +8,7 @@ usa o mesmo navegador, já logado, nas automações.
 **Como o dono chega nela.** Pelo item **Navegador** do menu de cada agente, na própria
 conversa (abre em outra aba o painel do agente já na aba Tela, pelo endereço `<painel>/#aba=tela`), ou pela aba Tela
 do painel. O Admin não tem o item: ele não tem navegador. Ao entrar, se a senha da Tela ainda não foi
-definida, a aba abre direto no formulário "Defina a senha da tela" (de 6 a 8 caracteres) e, depois de
+definida, a aba abre direto no formulário "Primeiro acesso? Crie a senha da Tela" (de 6 a 8 caracteres) e, depois de
 gravar, a tela abre sozinha.
 
 Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo Web a partir do pacote
@@ -254,8 +254,8 @@ Tela vem na imagem de todo agente. Um agente criado antes desta versão ganha a 
    primeiro agente**; nessa hora a imagem é construída com `COM_NAVEGADOR=1`, ou seja, com a Tela, antes de
    o agente ficar pronto, e o `dgclaw agente criar` gera e mostra a senha da Tela uma vez.
 2. `dgclaw agente recriar <slug>`: troca o container pelo da imagem atual sem tocar na casa.
-3. Defina a primeira senha da Tela. Pode ser pelo painel (a aba Tela abre direto em "Defina a senha da
-   tela" quando ainda não há senha) ou pelo terminal:
+3. Defina a primeira senha da Tela. Pode ser pelo painel (a aba Tela abre direto em "Primeiro acesso? Crie a senha da
+   Tela" quando ainda não há senha) ou pelo terminal:
    `printf '%s\n' "Senha8ch" | dgclaw agente tela-senha <slug>`. Enquanto não houver senha, o
    x11vnc não sobe.
 4. Dê mais memória, se precisar: `podman update --memory 3g dgclaw-<slug>`. O Chrome pesa, e o
@@ -268,3 +268,32 @@ rfbauth em `/home/agente/.plataforma/segredos/vnc.senha`. O painel aceita esse c
 `DGCLAW_TELA_SENHA_ARQUIVO`. As unidades de lá têm nomes sem o prefixo `dgclaw-` (`tela-vnc.service`
 e companhia). Quem migrar um agente da jaula para a imagem do DG Claw troca o caminho para
 `/home/agente/.dgclaw/tela/vnc.senha`.
+
+## Tela cheia e conversa ao lado
+
+Com a Tela aberta, o botão **Tela cheia** (ao lado de "Fechar a tela") faz o navegador do agente ocupar a
+janela inteira. É só uma classe CSS (`tela-cheia`) no contêiner `#tela-janela`: o iframe do noVNC nunca é
+movido nem recriado, porque isso o recarregaria e derrubaria a conexão. A barra de cima (44 px) tem o título,
+o botão **Conversa** e o X para sair; a tecla Esc também sai. A rolagem da página fica travada enquanto a tela
+cheia está ativa, e a atualização periódica da aba não a derruba. Fechar a tela sai da tela cheia.
+
+- **Camada.** O contêiner usa `position: fixed` com `z-index: 850`: acima do cabeçalho (9), dos modais (100) e
+  do painel de sessões (800), e abaixo do tutorial (900), para a visita guiada continuar funcionando.
+  Nenhum ancestral do painel tem `transform`, `filter` ou `contain` que quebre o `fixed`.
+- **Conversa ao lado.** É um iframe da página da conversa do mesmo agente,
+  `/a/<slug>?embutida=1&contexto=tela`, com o slug lido de `/p/<slug>/...` (`slugDoCaminho`). Painel aberto
+  por outra fachada, sem `/p/`, fica sem conversa lateral e a barra avisa. Com 900 px ou mais de largura
+  (`matchMedia`) a conversa é uma coluna à direita, de `clamp(320px, 30vw, 440px)`, que começa recolhida a cada
+  entrada em tela cheia (para não aparecer numa apresentação) e abre pelo botão Conversa. O botão do olho
+  (modo sigilo) continua disponível na conversa. Abaixo disso é uma gaveta que desliza da direita por cima da Tela, aberta
+  pelo mesmo botão (sem animação com `prefers-reduced-motion`). O iframe da conversa só existe enquanto está à
+  vista: nasce ao abrir e é removido do DOM ao recolher a coluna, fechar a gaveta, sair da tela cheia, fechar a
+  Tela, mudar a largura ou trocar de seção do painel (`sincronizarConversa`). Assim nenhum quadro escondido segue
+  gravando o microfone, tocando áudio ou avisando que o dono está lendo. Fechar a conversa perde o texto que ainda não foi enviado. O modo sigilo é lido de novo ao recriar e
+  acompanha a mudança feita em outra janela (evento `storage`). Também recolhe sozinha quando o documento do painel fica
+  oculto (outra aba do navegador) e quando a largura cruza os 900px.
+- **Agente trabalhando.** A conversa embutida avisa a janela de cima com
+  `postMessage({ tipo: 'dgclaw:tela-conversa', ocupado: <boolean> }, location.origin)`. O painel só aceita a
+  mensagem da mesma origem, vinda da janela do iframe da conversa, com esse formato exato
+  (`mensagemDaConversa`). Com `ocupado: true` as bordas da Tela brilham em azul e a barra mostra "O agente
+  está trabalhando".

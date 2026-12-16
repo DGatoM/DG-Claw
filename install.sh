@@ -1267,6 +1267,42 @@ instalar_registro_personalizacoes() {
     fi
 }
 
+# instalar_log_erros_admin: cria o $DG_ADMIN/ERROS.md (o log de erros do Admin) so se ele ainda nao
+# existe. O modelo vai para um temporario na mesma pasta, ja com o modo certo, e e publicado com `ln`,
+# que falha se o destino ja existe: se o Admin gravar a primeira entrada entre a checagem e a publicacao,
+# a entrada dele fica e o modelo e descartado. Nunca substitui o que ja esta la.
+instalar_log_erros_admin() {
+    local alvo="$DG_ADMIN/ERROS.md" tmp
+    if ! fonte_tem templates/ERROS.md.tmpl; then
+        aviso "templates/ERROS.md.tmpl nao existe neste repositorio; o Admin vai subir sem o log de erros. Rode ./install.sh de novo quando ele chegar."
+        return 0
+    fi
+    if [ -L "$alvo" ]; then
+        aviso "$alvo e um link simbolico, e o log de erros do Admin tem de ser um arquivo comum dele. Nao mexi nele; apague o link (rm $alvo) e rode o instalador de novo para criar o log."
+        return 0
+    fi
+    if [ -e "$alvo" ]; then
+        [ -f "$alvo" ] || aviso "$alvo existe mas nao e um arquivo comum, e o Admin nao vai usa-lo como log de erros. Nao mexi nele; se ele nao e seu, apague e rode o instalador de novo."
+        return 0
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] criaria %s a partir de templates/ERROS.md.tmpl (modo 644)\n' "$alvo"
+        return 0
+    fi
+    tmp="$(mktemp "$DG_ADMIN/.ERROS.md.XXXXXX")" \
+        || falha "nao consegui criar um temporario em $DG_ADMIN para o log de erros do Admin." "confira o espaco em disco e as permissoes de $DG_ADMIN; depois rode o instalador de novo."
+    if ! { cat "$SCRIPT_DIR/templates/ERROS.md.tmpl" >"$tmp" && chmod 644 "$tmp"; }; then
+        rm -f "$tmp"
+        falha "nao consegui preparar o log de erros do Admin em $tmp." "confira o espaco em disco em $DG_ADMIN; depois rode o instalador de novo."
+    fi
+    # ln -T falha se o destino ja existe (o Admin gravou antes): a entrada dele fica e o modelo e descartado.
+    ln -T "$tmp" "$alvo" 2>/dev/null || true
+    rm -f "$tmp"
+    if [ -L "$alvo" ] || [ ! -f "$alvo" ]; then
+        aviso "nao consegui criar o log de erros do Admin em $alvo. O Admin funciona sem ele; rode o instalador de novo para tentar outra vez."
+    fi
+}
+
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
@@ -1912,6 +1948,7 @@ configurar_admin() {
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
+    instalar_log_erros_admin
     local skill
     for skill in criar-agente trocar-dominio; do
         if fonte_tem "skills/$skill"; then
@@ -2567,6 +2604,67 @@ FIM
     info "sentinela do servidor instalada. Sem Telegram ou e-mail configurados, os alarmes so aparecem no painel: ligue os avisos com: sudo dgclaw sentinela configurar --perguntar (docs/SENTINELA.md)."
 }
 
+# --- 9d3. relatorio noturno de uso ------------------------------------------------------
+# configurar_relatorio_noturno: instala as unidades do RELATORIO NOTURNO (docs/RELATORIO-NOTURNO.md), que manda a quem da suporte
+# so NUMEROS do uso dos agentes (nunca trecho de conversa). Vem DESLIGADO: so `dgclaw relatorio-noturno ligar` o liga, e
+# `desligar` o desliga. Por isso aqui nao ha enable, start nem disable: atualizar nao religa nem desliga o que a pessoa escolheu.
+# O .conf so e criado se nao existir (quem configura e `dgclaw relatorio-noturno configurar`, linha a linha) e o horario que a
+# pessoa escolheu fica num ajuste a parte (timer.d/90-hora.conf), que este instalador nunca toca.
+configurar_relatorio_noturno() {
+    local p_app="${DG_APP#"$R"}"
+    if ! command -v python3 >/dev/null 2>&1; then
+        aviso "o python3 nao esta instalado, entao o relatorio noturno nao foi instalado. Rode: apt-get install -y python3; depois ./install.sh de novo."
+        return 0
+    fi
+    criar_pasta 700 "$DG_LIB/relatorio-noturno"
+    criar_pasta 750 "$DG_LOG"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.service" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (so numeros, sem conversa)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I $p_app/scripts/relatorio-noturno/relatorio.py rodar
+Nice=10
+MemoryMax=512M
+TimeoutStartSec=600
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-relatorio-noturno.timer" 644
+[Unit]
+Description=DG Claw relatorio noturno de uso (uma vez por noite)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=dgclaw-relatorio-noturno.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    if [ ! -e "$DG_ETC/relatorio-noturno.conf" ]; then
+        cat <<'FIM' | escrever_arquivo "$DG_ETC/relatorio-noturno.conf" 600
+# DG Claw: configuracao do relatorio noturno de uso (docs/RELATORIO-NOTURNO.md).
+# So para quem esta em plano de manutencao. Vem DESLIGADO: ligue com `sudo dgclaw relatorio-noturno ligar`.
+# Formato CHAVE=valor, lido linha a linha (nunca executado). Para mudar sem aparecer no historico do shell:
+#   sudo dgclaw relatorio-noturno configurar --perguntar
+# Este arquivo nunca e reescrito pelo instalador.
+#APELIDO_SERVIDOR=
+#DESTINO_URL=
+#DESTINO_TOKEN=
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHATS=
+#ANONIMIZAR_AGENTES=0
+#HORA=02:30
+FIM
+    fi
+    executar systemctl daemon-reload
+    info "relatorio noturno: as unidades foram instaladas e a sua escolha anterior (ligado ou desligado) foi preservada; numa instalacao nova ele comeca desligado. Para ligar: sudo dgclaw relatorio-noturno configurar --perguntar e depois sudo dgclaw relatorio-noturno ligar (docs/RELATORIO-NOTURNO.md)."
+}
+
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------
 # A unidade-modelo dgclaw-anonimizar-instalar@<nivel>.service roda lib/anonimizar-instalar.sh como root. So o Web a
 # dispara (systemctl start --no-block), e so com os dois niveis fixos "leitores" e "completo". Aqui so se grava a
@@ -2848,6 +2946,7 @@ main() {
     configurar_ronda_seguranca
     configurar_suporte_limpar
     configurar_sentinela
+    configurar_relatorio_noturno
     atualizar_identidades
     autorizar_agentes_ligados
     iniciar_conferencia_agora
