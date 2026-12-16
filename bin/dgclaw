@@ -106,6 +106,20 @@ Agentes
   dgclaw agente parar|iniciar|reiniciar <slug>
       Exemplo:  dgclaw agente reiniciar ana
 
+  dgclaw agente ligar-parados            liga no boot SO os agentes que tem autorizacao de ligar no boot (gravada quando
+      subiram aprovados), pelo mesmo caminho do `iniciar`. Quem voce parou com `parar`, quem reprovou no isolamento e quem
+      nao tem autorizacao continua parado. E o que a unidade dgclaw-agentes.service roda no boot.
+      Exemplo:  dgclaw agente ligar-parados
+
+  dgclaw agente autorizar-ligados        autoriza a ligar no boot os agentes que ja estao ligados e passam na conferencia
+      (usado pela atualizacao; nao para nenhum agente). Exemplo:  dgclaw agente autorizar-ligados
+
+  dgclaw agente conferir-autorizacoes    revoga a autorizacao de quem foi parado por fora da CLI (a cada 2 minutos, pelo timer
+      dgclaw-agentes-conferir.timer, depois do boot)
+
+  dgclaw agente conter-interrompidos     contem os agentes cuja partida pelo boot foi interrompida (roda sozinho no ExecStopPost da
+      unidade dgclaw-agentes.service)
+
   dgclaw agente reparar <slug>           regrava o config.sh e refaz a parte de dentro (runner, painel e rotinas)
       Exemplo:  dgclaw agente reparar ana
 
@@ -1241,29 +1255,181 @@ conferir_saida_internet() {
     rm -f "$C_CASA/.curl-erro"
 }
 
+# isolamento_comando: define ISOL_CMD com o comando do teste de isolamento. Devolve 0 (ha comando), 2 (raiz falsa dos testes:
+# o teste nao roda) ou 1 (o verificador nao existe nesta copia).
+isolamento_comando() {
+    ISOL_CMD=""
+    if [ -n "${DGCLAW_ISOLAMENTO_CMD:-}" ]; then ISOL_CMD="$DGCLAW_ISOLAMENTO_CMD"; return 0; fi
+    if [ -n "$R" ]; then return 2; fi
+    if [ -f "$APP_DIR/scripts/teste-isolamento.sh" ]; then ISOL_CMD="bash $APP_DIR/scripts/teste-isolamento.sh"; return 0; fi
+    return 1
+}
+
+# isolamento_exigir_verificador: chamado ANTES de ligar um agente que precisa do teste de isolamento (criar, e iniciar ou
+# recriar com marca de bloqueio). Sem o verificador o teste nao e aprovacao: nao liga nada.
+isolamento_exigir_verificador() {
+    local rc=0
+    [ "$ENSAIO" = 1 ] && return 0
+    isolamento_comando || rc=$?
+    [ "$rc" -ne 1 ] || falha "o teste de isolamento nao existe nesta copia ($APP_DIR/scripts/teste-isolamento.sh) e este agente precisa dele antes de ligar. Nao liguei nada." \
+        "rode o instalador de novo para recolocar o teste (sudo dgclaw atualizar) e repita o comando."
+}
+
+# Registro das partidas do boot em andamento: $R/run/dgclaw/partida/<slug> (tmpfs, some no reinicio). Existe do antes do start
+# ate o fim das conferencias (linhas slug=, container_id= e, depois da contencao, contido_em=); `agente conter-interrompidos` (ExecStopPost da unidade) contem o que ficou para tras.
+_partida_registrar() {
+    local dir="$R/run/dgclaw/partida"
+    if ! { ( umask 077; mkdir -p -- "$dir" ) && ( umask 077; printf 'slug=%s\ncontainer_id=%s\n' "$1" "$(_boot_container_id "$1")" >"$dir/$1" ); } 2>/dev/null; then
+        aviso "agente $1: nao liguei porque nao consegui gravar o registro de partida $dir/$1 (sem ele, uma partida interrompida pelo prazo da unidade deixaria o agente ligado sem as conferencias). O que fazer: confira a pasta /run/dgclaw e rode: sudo dgclaw agente iniciar $1"
+        return 1
+    fi
+}
+
+_partida_apagar() {
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] nao apago o registro de partida $R/run/dgclaw/partida/$1 (ele e o que permite conter a partida interrompida)"
+        return 0
+    fi
+    rm -f -- "$R/run/dgclaw/partida/$1" 2>/dev/null || aviso "nao consegui apagar o registro de partida $R/run/dgclaw/partida/$1. Apague com: rm -f $R/run/dgclaw/partida/$1"
+    return 0
+}
+
+# _partida_conter_um <slug> <esperar|tentar>: contem a partida interrompida de UM agente. Roda num subshell (a trava do agente
+# morre com ele). Pega a trava do agente (esperar: bloqueia ate 60s; tentar: nao espera) e so ENTAO le o registro: se ele ja
+# sumiu, o iniciar terminou e aprovou o agente, e nao se mexe em nada. Registro e contencao ficam na mesma secao critica.
+# Devolve 0 (contido, ou nada a fazer), 1 (nao consegui confirmar a contencao) ou 2 (trava ocupada em "tentar": fica para a
+# proxima rodada).
+_partida_conter_um() {
+    local slug="$1" modo="$2" arq="$R/run/dgclaw/partida/$1"
+    # shellcheck disable=SC2030,SC2031 # o prazo vale so para este subshell
+    DGCLAW_TRAVA_AGENTE_ESPERA="${DGCLAW_TRAVA_AGENTE_ESPERA:-60}"
+    if [ "$modo" = tentar ]; then
+        trava_agente_tentar "$slug" || return 2
+    else
+        trava_agente_pegar "$slug"
+    fi
+    if ! { [ -e "$arq" ] || [ -L "$arq" ]; }; then
+        info "agente $slug: o registro de partida ja foi apagado (o iniciar terminou enquanto eu esperava a trava); nao mexi no agente."
+        return 0
+    fi
+    # shellcheck disable=SC2317 # usada por _agente_conter e _boot_container_id
+    podman() { command podman "$@" 6>&-; }
+    local cid_reg cont_em cid_atual estado ex=0
+    cid_reg="$(sed -n 's/^container_id=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    cont_em="$(sed -n 's/^contido_em=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    [[ "$cont_em" =~ ^[0-9]+$ ]] || cont_em=""
+    # Cada consulta ao podman tem prazo (30 s): uma consulta presa num agente nao pode impedir a contencao dos outros. Prazo
+    # vencido = nao sei; o registro fica e a proxima rodada tenta de novo.
+    timeout 30 podman container exists "dgclaw-$slug" >/dev/null 2>&1 6>&- || ex=$?
+    if [ "$ex" -ne 0 ] && [ "$ex" -ne 1 ]; then
+        aviso "agente $slug: nao consegui saber se o container existe (podman container exists devolveu $ex; 124 e prazo de 30 s vencido). Mantive o registro de partida $arq; a proxima rodada tenta de novo. Se isso se repetir, confira o podman com: podman info"
+        return 1
+    fi
+    cid_atual="$(timeout 30 podman container inspect --format '{{.Id}}' "dgclaw-$slug" 2>/dev/null 6>&- | head -n 1 | tr -d '[:space:]')" || cid_atual=""
+    if [ "$ex" -eq 1 ] || { [ -n "$cid_reg" ] && [ -n "$cid_atual" ] && [ "$cid_atual" != "$cid_reg" ]; }; then
+        info "agente $slug: o registro de partida e de um container que ja nao existe (foi recriado ou removido); descartei o registro sem mexer no agente."
+        _partida_apagar "$slug"
+        return 0
+    fi
+    estado="$(timeout 30 podman inspect -f '{{.State.Status}}' "dgclaw-$slug" 2>/dev/null 6>&-)" || estado=""
+    if [ -n "$cont_em" ] && [ "$estado" != running ] && [ -n "$estado" ]; then
+        # Ja contido e parado: o registro NAO sai por tempo. Uma partida atrasada (o `podman start` de um escopo do systemd que
+        # sobreviveu a CLI) pode ligar este mesmo container a qualquer momento, e o timer precisa continuar vendo o registro para
+        # conte-la de novo. Ele so sai quando o container e trocado ou removido, ou quando um `dgclaw agente iniciar` aprova o
+        # agente. O registro fica em /run (tmpfs) e some no proximo reinicio.
+        return 0
+    fi
+    aviso "agente $slug: a partida pelo boot nao terminou (prazo da unidade ou queda da CLI); vou conter o agente: revogo a autorizacao e paro o container."
+    if ! _agente_conter "$slug"; then
+        aviso "agente $slug: nao consegui confirmar a contencao (leia as linhas acima); mantive o registro $arq. O que fazer: pare na mao: podman stop dgclaw-$slug e confira com: podman ps"
+        return 1
+    fi
+    [ "$ENSAIO" != 1 ] || return 0
+    if [ -z "$cont_em" ]; then
+        printf 'contido_em=%s\n' "$(_agora)" >>"$arq" || { aviso "contive o agente $slug, mas nao consegui gravar a hora da contencao em $arq. Apague o registro na mao: rm -f $arq"; return 1; }
+    fi
+}
+
+# _agora: epoch de agora. So nos testes (raiz falsa) a variavel DGCLAW_AGORA_TESTE manda no relogio.
+_agora() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_AGORA_TESTE:-}" ]; then printf '%s\n' "$DGCLAW_AGORA_TESTE"; else date +%s; fi
+}
+
+# agente_conter_interrompidos: para cada registro em /run/dgclaw/partida, revoga a autorizacao e contem o agente (para o container
+# e confere) e grava contido_em no registro; o registro so sai quando o container e trocado ou removido, ou quando um iniciar
+# aprova o agente. Roda no ExecStopPost da unidade dgclaw-agentes.service, que roda sempre (inclusive
+# depois do prazo estourar); quando tudo correu bem nao ha registros e nao faz nada.
+agente_conter_interrompidos() {
+    [ "$#" -eq 0 ] || falha "o 'agente conter-interrompidos' nao recebe argumentos (veio: $*)." "use: dgclaw agente conter-interrompidos"
+    local dir="$R/run/dgclaw/partida" arq slug rc erros=0 tinha_e=0
+    [ -d "$dir" ] || return 0
+    exigir_ferramentas podman
+    case "$-" in *e*) tinha_e=1 ;; esac
+    for arq in "$dir"/*; do
+        [ -e "$arq" ] || [ -L "$arq" ] || continue
+        slug="$(basename -- "$arq")"
+        if ! [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || [ "$slug" = admin ] || [ -L "$arq" ]; then
+            aviso "registro de partida invalido em $arq; nao mexi nele. Confira o que ha em $dir e apague na mao."
+            erros=$((erros + 1)); continue
+        fi
+        set +e
+        ( _partida_conter_um "$slug" esperar ) </dev/null
+        rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        [ "$rc" -eq 0 ] || erros=$((erros + 1))
+    done
+    [ "$erros" -eq 0 ] || exit 1
+}
+
+# _agente_conter <slug>: para o agente por seguranca, nesta ordem: revoga a autorizacao de ligar no boot, para o container e
+# confere que parou (stop e, se preciso, kill). Nao desiste na primeira falha; devolve 1 se algo nao deu certo.
+_agente_conter() {
+    local slug="$1" c="dgclaw-$1" rc=0
+    boot_autorizacao_revogar "$slug" || rc=1
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] pararia o container $c e conferiria que parou"
+        return "$rc"
+    fi
+    timeout 60 podman stop "$c" >/dev/null 2>&1 || aviso "o 'podman stop $c' devolveu erro; confiro o estado do container logo abaixo."
+    if ! _restricoes_confirmar_parado "$c"; then
+        ( timeout 30 podman kill "$c" >/dev/null 2>&1 ) || aviso "o 'podman kill $c' devolveu erro; confiro o estado do container logo abaixo."
+        if ! _restricoes_confirmar_parado "$c"; then
+            aviso "nao consegui confirmar que o container $c parou (estado: $RESTRICOES_ESTADO); ele pode estar LIGADO. O que fazer: pare na mao agora: podman stop $c (ou podman kill $c) e confira com: podman ps -a"
+            rc=1
+        fi
+    fi
+    return "$rc"
+}
+
+# _isolamento_reprovado <slug> <motivo>: o agente nao provou o isolamento. Ordem: revoga a autorizacao de ligar no boot, grava a
+# marca de bloqueado, para o container e confirma. Termina com `falha`.
+_isolamento_reprovado() {
+    local slug="$1" motivo="$2"
+    boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de reserva; a parada nao espera por isso
+    sentinela_marcar_bloqueado "$slug" "$motivo" \
+        || aviso "o agente $slug vai ser parado mesmo assim, mas, sem a marca de bloqueio gravada, so a falta da autorizacao de ligar no boot o mantem desligado depois de reiniciar o servidor. O que fazer: resolva o aviso acima sobre a marca; se o servidor reiniciar antes disso, confira com podman ps."
+    _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+    falha "$motivo, e o agente $slug foi parado." \
+          "leia as linhas acima para ver qual barreira cedeu. O agente fica marcado como bloqueado e nao volta sozinho nem no reinicio do servidor. Depois de corrigir, rode: sudo dgclaw agente iniciar $slug (o isolamento e testado de novo antes de liberar; se passar, a marca sai)"
+}
+
+# rodar_isolamento <slug>: o teste e obrigatorio onde e chamado. Verificador ausente ou teste reprovado param o agente.
 rodar_isolamento() {
-    local slug="$1" cmd
-    if [ -n "${DGCLAW_ISOLAMENTO_CMD:-}" ]; then
-        cmd="$DGCLAW_ISOLAMENTO_CMD"
-    elif [ -n "$R" ]; then
+    local slug="$1" rc=0 icmd=0
+    isolamento_comando || icmd=$?
+    if [ "$icmd" -eq 2 ]; then
         info "raiz falsa em uso (DGCLAW_RAIZ): teste de isolamento nao executado"
         return 0
-    elif [ -f "$APP_DIR/scripts/teste-isolamento.sh" ]; then
-        cmd="bash $APP_DIR/scripts/teste-isolamento.sh"
-    else
-        aviso "scripts/teste-isolamento.sh nao existe nesta copia: nao deu para provar que o agente esta isolado. Rode o instalador de novo para recolocar o teste."
-        return 0
     fi
-    if [ "$ENSAIO" = 1 ]; then info "[ensaio] rodaria o teste de isolamento: $cmd $slug"; return 0; fi
-    local rc=0
-    bash -c "$cmd \"\$1\"" _ "$slug" || rc=$?
+    if [ "$ENSAIO" = 1 ]; then info "[ensaio] rodaria o teste de isolamento: ${ISOL_CMD:-scripts/teste-isolamento.sh} $slug"; return 0; fi
+    if [ "$icmd" -eq 1 ]; then
+        _isolamento_reprovado "$slug" "o verificador scripts/teste-isolamento.sh nao existe nesta copia, entao nao deu para provar que o agente esta isolado"
+    fi
+    bash -c "$ISOL_CMD \"\$1\"" _ "$slug" || rc=$?
     if [ "$rc" -ne 0 ]; then
-        # Isolamento nao se negocia: um agente que nao passou fica parado.
-        podman stop "dgclaw-$slug" >/dev/null 2>&1 \
-            || aviso "nao consegui parar o container dgclaw-$slug depois da falha de isolamento; pare na mao: podman stop dgclaw-$slug"
-        falha "o teste de isolamento do agente $slug falhou (codigo $rc), e o agente foi parado." \
-              "leia as linhas acima para ver qual barreira cedeu; nao ligue este agente antes de corrigir. Depois: dgclaw agente iniciar $slug"
+        _isolamento_reprovado "$slug" "o teste de isolamento do agente $slug falhou (codigo $rc)"
     fi
+    sentinela_desmarcar_bloqueado "$slug"
     ok "teste de isolamento passou"
 }
 
@@ -1366,6 +1532,8 @@ agente_criar() {
 
     exigir_ferramentas jq podman ss curl
     C_ETAPA="validacao"
+    # O criar sempre testa o isolamento: sem o verificador nao se liga nada (nada foi reservado ainda).
+    isolamento_exigir_verificador
     trava_agente_pegar "$C_SLUG"
     # Trava compartilhada da faixa de rede: da leitura da configuracao (a faixa) ate a cerca publicada.
     # O instalador, que pode trocar a faixa, espera por ela (ver trava_faixa_pegar em lib/comum.sh).
@@ -1426,6 +1594,8 @@ agente_criar() {
     montar_segredos
     etapa "Preparando a senha da Tela"
     montar_tela_senha
+    # Agente novo (ou um criar repetido de um nome que ja existe) nao carrega autorizacao antiga: ela so e gravada no fim.
+    boot_autorizacao_revogar "$C_SLUG" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; o teste de isolamento abaixo a tira se passar
     etapa "Criando a rede e o container"
     criar_rede
     criar_container
@@ -1449,6 +1619,8 @@ agente_criar() {
     etapa "Registrando o agente"
     registrar_agente
     trap - EXIT
+    # Tudo passou (partida, cerca, conferencia de dentro e teste de isolamento): so agora o agente volta sozinho no boot.
+    boot_autorizacao_gravar "$C_SLUG" || true # a funcao ja avisou que ele nao volta sozinho; o agente continua ligado
 
     local base
     base="$(url_base_painel)"
@@ -1481,18 +1653,20 @@ existe_agente() {
 # container se falhar. Chamado dentro de restricoes_com_trava.
 _agente_iniciar_sob_trava() {
     local slug="$1" c="dgclaw-$1" t
-    conferir_instancia_empresa "$slug"
-    restricoes_antes_de_ligar "$slug"
-    podman_em_escopo "$slug" start "$c" >/dev/null
+    # Cada etapa propaga o erro na mao (`|| return $?`): quem chama pode estar sob `||` ou `if`, onde o set -e nao vale.
+    conferir_instancia_empresa "$slug" || return $?
+    restricoes_antes_de_ligar "$slug" || return $?
+    podman_em_escopo "$slug" start "$c" >/dev/null || return $?
     if [ "$ENSAIO" != 1 ]; then
         for ((t = 0; t < TEMPO_PARTIDA; t++)); do
-            explicar_saida_255 "$c"
+            explicar_saida_255 "$c" || return $?
             sleep 1
         done
-        explicar_saida_255 "$c"
+        explicar_saida_255 "$c" || return $?
     fi
-    rodar_firewall
-    restricoes_conferir_ao_iniciar "$slug"
+    rodar_firewall || return $?
+    restricoes_conferir_ao_iniciar "$slug" || return $?
+    restricoes_fechar_migracao "$slug" || return $?
 }
 
 # _agente_reiniciar_sob_trava <slug>: mesma ordem do iniciar, com o container ja ligado: so o runner reinicia.
@@ -1524,6 +1698,19 @@ parar_logins_empresa() {
     fi
 }
 
+# _agente_iniciar_completo <slug> <exige-teste 0|1>: a sequencia inteira do iniciar, sob a trava do agente: restricoes, partida,
+# cerca, conferencia de dentro e, com marca de bloqueio, o teste de isolamento. Falhar em qualquer etapa sai com erro.
+_agente_iniciar_completo() {
+    local slug="$1" exige="$2"
+    # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro. O `restricoes_com_trava` roda
+    # num subshell: sem o `|| return` o codigo dele se perderia sob `||`, e o agente seria autorizado depois de uma falha.
+    restricoes_com_trava "$slug" _agente_iniciar_sob_trava "$slug" || return $?
+    if [ "$exige" = 1 ]; then
+        info "agente $slug: tem marca de bloqueio por isolamento; testando o isolamento antes de liberar"
+        rodar_isolamento "$slug" || return $?
+    fi
+}
+
 agente_acao() {
     local acao="$1"; shift
     exigir_slug "${1:-}" "$acao"
@@ -1535,6 +1722,9 @@ agente_acao() {
         parar) (
             trava_agente_pegar "$slug"
             podman() { command podman "$@" 6>&-; }
+            # A autorizacao de ligar no boot sai ANTES de tudo: se o servidor cair no meio da parada, o agente nao volta.
+            local rev=0
+            boot_autorizacao_revogar "$slug" || rev=1
             parar_logins_empresa "$slug"
             # O marcador vai antes do stop: a sentinela nunca ve o container parado sem ele. Se o stop falha, o agente
             # continua ligado e o marcador sai.
@@ -1546,13 +1736,62 @@ agente_acao() {
                 exit "$rc"
             fi
             ok "agente $slug parado"
+            if [ "$rev" = 1 ]; then
+                if [ "${BOOT_RESERVA_GRAVADA:-0}" = 1 ]; then
+                    falha "o agente $slug foi parado, mas a autorizacao de ligar no boot dele nao pode ser apagada por completo (leia o aviso acima)." \
+                        "confira que ela sumiu: ls -l $DG_LIB/sentinela/ligar-no-boot/$slug . O agente esta com marca de bloqueio de reserva e nao volta sozinho."
+                fi
+                falha "o agente $slug foi parado, mas a autorizacao de ligar no boot dele nao pode ser apagada por completo e a marca de bloqueio de reserva NAO foi gravada (leia o aviso acima)." \
+                    "apague a autorizacao: rm -f $DG_LIB/sentinela/ligar-no-boot/$slug . Se o servidor reiniciar antes disso, confira com: podman ps"
+            fi
             ) ;;
-        iniciar)
+        iniciar) (
+            # A trava de ciclo de vida do agente vale do inicio ao fim, incluindo o teste de isolamento e a gravacao da autorizacao.
+            trava_agente_pegar "$slug"
+            podman() { command podman "$@" 6>&-; }
+            # Antes de qualquer coisa: a autorizacao antiga sai, e so volta no fim se tudo passar.
+            boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; o teste de isolamento abaixo a tira se passar
             sentinela_desmarcar_parado "$slug"
-            # Tudo sob a trava do agente, da regeneracao das restricoes ate o fim da conferencia de dentro.
-            restricoes_com_trava "$slug" _agente_iniciar_sob_trava "$slug"
+            # Agente bloqueado por teste de isolamento reprovado: so e liberado se o teste passar agora. Sem a marca, o iniciar segue
+            # como sempre, sem teste. O verificador tem de existir ANTES de ligar.
+            local exige=0 rc=0 tinha_e=0 est absent ex conteve=1
+            if [ "$ENSAIO" != 1 ] && { [ -e "$DG_LIB/sentinela/bloqueados/$slug" ] || [ -L "$DG_LIB/sentinela/bloqueados/$slug" ]; }; then
+                exige=1
+                isolamento_exigir_verificador
+            fi
+            # `set -e; ...` num subshell proprio: o `||` desligaria o set -e dentro da funcao inteira.
+            case "$-" in *e*) tinha_e=1 ;; esac
+            # Partida pelo boot: o registro em /run/dgclaw/partida vale do ANTES do start ate o fim das conferencias (ou da
+            # contencao). Se o systemd matar a CLI no meio (TimeoutStartSec), o ExecStopPost da unidade contem o que ficou ligado.
+            if [ "${BOOT_PARTIDA:-0}" = 1 ] && [ "$ENSAIO" != 1 ]; then _partida_registrar "$slug" || exit 1; fi
+            set +e
+            ( set -e; _agente_iniciar_completo "$slug" "$exige" )
+            rc=$?
+            if [ "$tinha_e" = 1 ]; then set -e; fi
+            if [ "$rc" -eq 0 ]; then _partida_apagar "$slug"; fi
+            if [ "$rc" -ne 0 ]; then
+                # Falhou alguma etapa (cerca, conferencia de dentro, teste de isolamento): se o container ficou de pe, ele sobe
+                # contido, nunca ligado sem as conferencias. Antes da partida (container parado ou ausente) nao ha o que conter.
+                est="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || est=""
+                absent=0
+                if [ -z "$est" ]; then
+                    ex=0; podman container exists "$c" >/dev/null 2>&1 || ex=$?
+                    [ "$ex" -ne 1 ] || absent=1
+                fi
+                case "$est" in
+                    exited|stopped|created|configured) ;;
+                    *) if [ "$absent" = 0 ]; then
+                           aviso "agente $slug: uma etapa depois da partida falhou, entao parei o container para ele nao ficar ligado sem as conferencias."
+                           if ! _agente_conter "$slug"; then conteve=0; fi # a funcao ja avisou o que nao deu certo
+                       fi ;;
+                esac
+                # O registro de partida so sai quando o agente nao ficou ligado; se a contencao falhou, ele fica para o ExecStopPost.
+                if [ "$conteve" = 1 ]; then _partida_apagar "$slug"; fi
+                exit "$rc"
+            fi
+            boot_autorizacao_gravar "$slug" || true # a funcao ja avisou que ele nao volta sozinho; o agente continua ligado
             ok "agente $slug iniciado"
-            ;;
+            ) ;;
         reiniciar)
             restricoes_com_trava "$slug" _agente_reiniciar_sob_trava "$slug"
             ok "runner do agente $slug reiniciado"
@@ -2113,6 +2352,15 @@ agente_recriar() {
     # Nunca reduz a memoria de um agente que ja existe (a sobrescrita do dono vence).
     limites_manter_atual "$slug"
 
+    # Com marca de bloqueio por isolamento, o container novo so e liberado se o teste passar no fim; o verificador tem de existir antes.
+    local bloq=0
+    if [ "$ENSAIO" != 1 ] && { [ -e "$DG_LIB/sentinela/bloqueados/$slug" ] || [ -L "$DG_LIB/sentinela/bloqueados/$slug" ]; }; then
+        bloq=1
+        isolamento_exigir_verificador
+    fi
+    # A autorizacao de ligar no boot sai ANTES de parar o container velho e so volta no fim, com o ID do container novo.
+    boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; o teste de isolamento no fim a tira se passar
+
     passo "Trocando o container do agente $slug pelo da imagem atual"
     C_RECRIANDO="$slug"; C_RECRIOU=0
     trap '_recriar_ao_sair' EXIT
@@ -2120,7 +2368,22 @@ agente_recriar() {
     criar_rede
     criar_container
     C_RECRIOU=1
-    rodar_firewall
+    local tinha_e=0 rep_rc=0 fw_rc=0
+    case "$-" in *e*) tinha_e=1 ;; esac
+    if [ "$bloq" = 1 ]; then
+        # Com marca de bloqueio, o container novo nao fica de pe se a cerca falhar: `set +e; ( set -e; ... )` para ler o codigo.
+        set +e
+        ( set -e; rodar_firewall )
+        fw_rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        if [ "$fw_rc" -ne 0 ]; then
+            aviso "agente $slug: a cerca de rede falhou depois de trocar o container e ele tem marca de bloqueio por isolamento, entao parei o container novo."
+            _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+            return "$fw_rc"
+        fi
+    else
+        rodar_firewall
+    fi
     C_RECRIANDO=""
     trap - EXIT
 
@@ -2128,18 +2391,27 @@ agente_recriar() {
     # esquerda de ||), e uma etapa que falhasse deixaria o reparo seguir e anunciar sucesso. Por isso o reparo roda num
     # subshell com o `set -e` ligado de novo, e o codigo de saida e capturado depois, sem `||`. O subshell e seguro: o
     # reparo so usa variaveis locais e escreve em arquivos e no podman, nada que este processo leia depois.
-    local rep_rc=0 tinha_e=0
-    case "$-" in *e*) tinha_e=1 ;; esac
     set +e
     ( set -e; agente_reparar "$slug" )
     rep_rc=$?
     if [ "$tinha_e" = 1 ]; then set -e; fi
     if [ "$rep_rc" -ne 0 ]; then
+        if [ "$bloq" = 1 ]; then
+            aviso "agente $slug: o reparo falhou e ele tem marca de bloqueio por isolamento, entao parei o container novo."
+            _agente_conter "$slug" || true # a funcao ja avisou o que nao deu certo
+        fi
         # Reparo incompleto: os timers ficam desligados, para nenhuma rotina disparar com a configuracao pela metade.
         aviso "o reparo do agente $slug nao terminou (codigo $rep_rc), entao as rotinas dele (timers dgclaw-$slug-self-*) ficaram DESLIGADAS ate a recriacao dar certo. Corrija o erro acima e rode: dgclaw agente reparar $slug. Para religar as rotinas guardadas em $unidades (a lista fica la, nao a apague): podman exec -i dgclaw-$slug tar -C /etc/systemd/system -xf - < $unidades; podman exec dgclaw-$slug systemctl daemon-reload; e para cada timer: podman exec dgclaw-$slug systemctl enable --now <nome>.timer"
         return "$rep_rc"
     fi
+    # Com marca de bloqueio, o isolamento e aprovado ANTES de devolver as rotinas: ate la o container novo esta contido por qualquer
+    # falha (a cerca, o reparo) e nenhum timer restaurado dispara. Depois da aprovacao ele esta liberado.
+    if [ "$bloq" = 1 ]; then
+        info "agente $slug: tem marca de bloqueio por isolamento; testando o isolamento antes de liberar"
+        rodar_isolamento "$slug"
+    fi
     devolver_unidades_self "$slug" "$unidades"
+    boot_autorizacao_gravar "$slug" || true # a funcao ja avisou que ele nao volta sozinho; o agente continua ligado
     ok "agente $slug recriado com a imagem atual (casa, cofre e portas intactos)"
 }
 
@@ -2333,19 +2605,32 @@ agente_remover() {
 
     trava_agente_pegar "$slug"
     podman() { command podman "$@" 6>&-; }
+    # So o codigo 1 de `podman container exists` quer dizer "nao existe"; 125 ou outro e erro do podman, e nada e mexido
+    # antes de saber a verdade (mover a casa e apagar o registro com o container ainda de pe deixaria um agente solto).
+    local existe_rc=0 rede_rc=0 rev=0
+    if [ "$ENSAIO" != 1 ]; then
+        podman container exists "$c" >/dev/null 2>&1 || existe_rc=$?
+        case "$existe_rc" in 0|1) ;; *) falha "nao consegui saber se o container $c existe (podman container exists devolveu codigo $existe_rc, que e erro e nao 'nao existe'). Nada foi mexido: casa, registro e marcas continuam como estavam."             "confira o podman (podman info) e rode de novo: dgclaw agente remover $slug" ;; esac
+    fi
+    # A autorizacao de ligar no boot sai ANTES de parar.
+    boot_autorizacao_revogar "$slug" || rev=1
     parar_logins_empresa "$slug"
     local destino
     destino="$DG_APOSENTADOS/$slug-$(date +%Y%m%d-%H%M%S)"
     sentinela_desmarcar_parado "$slug"
     passo "Removendo o agente $slug (a casa vai para $destino)"
-    if [ "$ENSAIO" = 1 ] || podman container exists "$c" >/dev/null 2>&1; then
+    if [ "$ENSAIO" = 1 ] || [ "$existe_rc" -eq 0 ]; then
         executar podman stop "$c" >/dev/null
         executar podman rm "$c" >/dev/null
         ok "container parado e removido (os dados estao na casa, que fica guardada)"
     else
         info "o container $c ja nao existia"
     fi
-    if [ "$ENSAIO" = 1 ] || podman network exists "dgclaw-$slug" >/dev/null 2>&1; then
+    if [ "$ENSAIO" != 1 ]; then
+        podman network exists "dgclaw-$slug" >/dev/null 2>&1 || rede_rc=$?
+        case "$rede_rc" in 0|1) ;; *) falha "nao consegui saber se a rede dgclaw-$slug existe (podman network exists devolveu codigo $rede_rc, que e erro e nao 'nao existe'). O container ja foi removido; a casa, o registro e as marcas continuam como estavam."             "confira o podman (podman info) e rode de novo: dgclaw agente remover $slug" ;; esac
+    fi
+    if [ "$ENSAIO" = 1 ] || [ "$rede_rc" -eq 0 ]; then
         executar podman network rm "dgclaw-$slug" >/dev/null
     fi
     criar_pasta 700 0:0 "$DG_APOSENTADOS"
@@ -2368,8 +2653,13 @@ agente_remover() {
     else
         agentes_remover "$slug"
         com_trava liberar_portas "$slug"
+        # So agora, com o container removido e o agente fora do agentes.json, a marca de bloqueio nao serve mais (menos a de
+        # reserva, gravada quando a autorizacao nao pode ser apagada: ela fica ate alguem conferir o arquivo).
+        if [ "$rev" = 0 ]; then sentinela_desmarcar_bloqueado "$slug"; fi
     fi
     ok "agente $slug removido do registro. A faixa de uid dele fica queimada de proposito: ninguem herda os arquivos dele."
+    [ "$rev" = 0 ] || falha "o agente $slug foi removido, mas a autorizacao de ligar no boot dele nao pode ser apagada (leia o aviso acima)." \
+        "apague na mao: rm -rf $DG_LIB/sentinela/ligar-no-boot/$slug (e a marca de reserva $DG_LIB/sentinela/bloqueados/$slug depois)."
 }
 
 # falha_uso "<o que falhou, com que entrada>" "<o que fazer>": igual ao `falha`, mas sai com 2
@@ -2716,12 +3006,554 @@ agente_prioridade() {
     info "ela passa a valer na proxima vez que o agente for recriado (por exemplo ao atualizar o DG Claw). Para valer ja: \`dgclaw agente recriar $slug --forcar\`. O --forcar pula a conferencia de arquivos que so existem dentro do container, entao copie para a casa do agente antes o que precisar guardar."
 }
 
+# _emergencia_estado_dirs: imprime as pastas onde o marcador `cortado` do corte de emergencia pode estar: o padrao
+# e, se $DG_ETC/emergencia.conf define ESTADO_DIR, esse valor tambem. Le o arquivo linha a linha sem executa-lo, como
+# o lib/emergencia.sh (carrega_conf). Sai com 1 se o arquivo existe mas nao da para ler ou o ESTADO_DIR e invalido.
+_emergencia_estado_dirs() {
+    local conf="${EMERGENCIA_CONF:-$DG_ETC/emergencia.conf}" linha valor="" n=0
+    printf '%s\n' "$DG_LIB/emergencia"
+    if [ -e "$conf" ] || [ -L "$conf" ]; then
+        [ -f "$conf" ] && [ -r "$conf" ] || return 1
+        while IFS= read -r linha || [ -n "$linha" ]; do
+            n=$((n + 1))
+            linha="${linha#"${linha%%[![:space:]]*}"}"
+            linha="${linha%"${linha##*[![:space:]]}"}"
+            [[ -z "$linha" || "$linha" == \#* ]] && continue
+            if [[ "$linha" =~ ^ESTADO_DIR=(.*)$ ]]; then
+                valor="${BASH_REMATCH[1]}"
+                if [[ "$valor" =~ ^\"(.*)\"$ || "$valor" =~ ^\'(.*)\'$ ]]; then valor="${BASH_REMATCH[1]}"; fi
+                [[ "$valor" =~ ^/[A-Za-z0-9._/-]*$ ]] || return 1
+                [ "$valor" = /var/lib/dgclaw/emergencia ] || printf '%s\n' "$R$valor"
+            fi
+        done <"$conf" || return 1
+    fi
+    return 0
+}
+
+# --- agentes no boot: LISTA BRANCA -----------------------------------------------------------------------------------
+# O podman nao tem daemon, entao o `--restart unless-stopped` do create nao religa nada depois de reiniciar o servidor. Ligar
+# tudo com `podman start` cru pularia a cerca e as restricoes que o `iniciar` reaplica. Por isso o boot (unidade
+# dgclaw-agentes.service, `agente ligar-parados`) liga SO o agente que tem uma autorizacao positiva gravada em
+# $DG_LIB/sentinela/ligar-no-boot/<slug> (lib/sentinela.sh), e cada um passa pelo mesmo caminho do `dgclaw agente iniciar`. A
+# autorizacao nasce no fim de um iniciar/criar/recriar que passou em tudo e e apagada ANTES de qualquer parada. Na duvida, o
+# agente fica desligado, e o motivo vai para o log.
+
+# _boot_listar_slugs: preenche BOOT_SLUGS (um por linha) com os agentes validos do agentes.json e conta em BOOT_REJEITADOS os
+# de nome invalido (cada um com aviso). Nenhum agente e tocado se o arquivo nao pode ser lido.
+_boot_listar_slugs() {
+    local json rejeitados rej
+    BOOT_SLUGS=""; BOOT_REJEITADOS=0
+    json="$(agentes_ler)" || falha "nao consegui ler a lista de agentes (agentes.json). Nenhum agente foi tocado." \
+        "confira o arquivo $DG_AGENTES_JSON e rode de novo: sudo dgclaw agente $1"
+    # `\z` e nao `$`: o `$` do jq aceitaria um slug com quebra de linha no fim.
+    # shellcheck disable=SC2016 # os $ sao do jq
+    BOOT_SLUGS="$(printf '%s' "$json" | jq -r '.agentes[] | select(.tipo == "agente") | .slug | select(type == "string" and test("^[a-z0-9][a-z0-9-]{1,30}\\z") and . != "admin")')" \
+        || falha "o agentes.json nao tem o formato esperado ($DG_AGENTES_JSON). Nenhum agente foi tocado." \
+            "confira o arquivo e rode de novo: sudo dgclaw agente $1"
+    # shellcheck disable=SC2016
+    rejeitados="$(printf '%s' "$json" | jq -r '[.agentes[] | select(.tipo == "agente")] | to_entries[] | select(.value.slug | (type == "string" and test("^[a-z0-9][a-z0-9-]{1,30}\\z") and . != "admin") | not) | "posicao \(.key + 1) da lista de agentes: nome \(.value.slug | tojson | .[0:60])"')" \
+        || falha "o agentes.json nao tem o formato esperado ($DG_AGENTES_JSON). Nenhum agente foi tocado." \
+            "confira o arquivo e rode de novo: sudo dgclaw agente $1"
+    if [ -n "$rejeitados" ]; then
+        while IFS= read -r rej; do
+            aviso "o agentes.json tem um agente com nome invalido ($(printf '%s' "$rej" | tr -cd '[:print:]')); nao mexi nesse. O que fazer: confira $DG_AGENTES_JSON (o nome tem de ter letras minusculas, numeros e hifens, de 2 a 31 caracteres)"
+            BOOT_REJEITADOS=$((BOOT_REJEITADOS + 1))
+        done <<<"$rejeitados"
+    fi
+}
+
+# _boot_recusa_global: devolve 0 e preenche BOOT_RECUSA_MSG e BOOT_RECUSA_FIX se ha um motivo para nao ligar nem autorizar NENHUM
+# agente; devolve 1 se nao ha. Motivos: corte de emergencia (indicador fixo ou marcador `cortado`, inclusive em ESTADO_DIR
+# alternativo) e restauracao de backup interrompida. Erro ao ler o ESTADO_DIR conta como motivo.
+_boot_recusa_global() {
+    local corte_dirs d reg ind="$DG_LIB/sentinela/emergencia-ativa"
+    BOOT_RECUSA_MSG=""; BOOT_RECUSA_FIX=""
+    if [ -e "$ind" ] || [ -L "$ind" ]; then
+        BOOT_RECUSA_MSG="o corte de emergencia esta marcado ($ind, gravado pelo corte antes de efetivar); nenhum agente foi ligado. Depois de um reinicio o corte de rede some e o servidor fica exposto: religar agentes agora desfaria a decisao de cortar."
+        BOOT_RECUSA_FIX="resolva o corte (sudo dgclaw emergencia preparar e depois cortar de novo ou religar; veja docs/EMERGENCIA.md) e entao rode: sudo dgclaw agente ligar-parados. Enquanto o corte estiver marcado isso se repete a cada reinicio."
+        return 0
+    fi
+    if ! corte_dirs="$(_emergencia_estado_dirs)"; then
+        BOOT_RECUSA_MSG="nao consegui ler o ESTADO_DIR de $DG_ETC/emergencia.conf, entao nao sei onde o marcador do corte de emergencia fica. Nenhum agente foi ligado, por seguranca."
+        BOOT_RECUSA_FIX="corrija a linha ESTADO_DIR do arquivo (caminho absoluto, sem espacos) ou apague a linha para usar o padrao, e rode: sudo dgclaw agente ligar-parados"
+        return 0
+    fi
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        if [ -e "$d/cortado" ] || [ -L "$d/cortado" ]; then
+            BOOT_RECUSA_MSG="o corte de emergencia esta marcado ($d/cortado); nenhum agente foi ligado. Depois de um reinicio o corte de rede some e o servidor fica exposto: religar agentes agora desfaria a decisao de cortar."
+            BOOT_RECUSA_FIX="resolva o corte (sudo dgclaw emergencia preparar e depois cortar de novo ou religar; veja docs/EMERGENCIA.md) e entao rode: sudo dgclaw agente ligar-parados. Enquanto o corte estiver marcado isso se repete a cada reinicio."
+            return 0
+        fi
+    done <<<"$corte_dirs"
+    # shellcheck disable=SC2031 # o DG_BACKUPS e normalizado so dentro do subshell do restaurar; aqui vale o valor original
+    for reg in "$DG_BACKUPS"/.restauracao-pendente-*; do
+        [ -e "$reg" ] || [ -L "$reg" ] || continue
+        # O registro nao e aberto aqui: so o caminho entra na mensagem.
+        BOOT_RECUSA_MSG="ha uma restauracao de backup interrompida (registro $reg); nenhum agente foi ligado, porque os dados deles podem estar pela metade."
+        BOOT_RECUSA_FIX="termine a restauracao com: sudo dgclaw restaurar <pasta do backup> (veja as pastas com: sudo dgclaw backup listar) e entao rode: sudo dgclaw agente ligar-parados"
+        return 0
+    done
+    return 1
+}
+
+# _boot_tabela_emergencia: 0 se a tabela nft do corte de emergencia esta carregada, 1 se a consulta rodou e confirmou que ela nao
+# existe, 2 se nao deu para consultar (sem nft ou erro). Em 0 e 2 preenche BOOT_RECUSA_MSG.
+_boot_tabela_emergencia() {
+    local saida rc=0
+    BOOT_RECUSA_MSG=""
+    if ! command -v nft >/dev/null 2>&1; then
+        BOOT_RECUSA_MSG="o comando nft nao foi encontrado no PATH, entao nao sei se ha um corte de emergencia ativo (a tabela dele vive no kernel mesmo sem o programa)."
+        return 2
+    fi
+    saida="$(timeout 15 nft list table inet dgclaw_emergencia 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        BOOT_RECUSA_MSG="a tabela nft dgclaw_emergencia esta carregada: ha um corte de emergencia ativo (talvez confirmado por uma versao antiga, sem indicador no disco)."
+        return 0
+    fi
+    case "$saida" in
+        *"No such file or directory"*) return 1 ;;
+    esac
+    BOOT_RECUSA_MSG="nao consegui consultar a tabela nft dgclaw_emergencia (o 'nft list table' saiu com $rc: $(printf '%s' "$saida" | head -c 200 | tr -cd '[:print:]')), entao nao sei se ha um corte de emergencia ativo."
+    return 2
+}
+
+# _boot_container_id <slug>: imprime o ID completo do container (vazio se o podman nao respondeu).
+_boot_container_id() {
+    podman container inspect --format '{{.Id}}' "dgclaw-$1" 2>/dev/null | head -n 1 | tr -d '[:space:]' || true # sem resposta = vazio, que quem chama trata como "nao sei"
+}
+
+# _boot_tem_bloqueio <slug>: 0 se existe marca de bloqueio por isolamento (qualquer coisa nesse caminho conta).
+_boot_tem_bloqueio() {
+    [ -e "$DG_LIB/sentinela/bloqueados/$1" ] || [ -L "$DG_LIB/sentinela/bloqueados/$1" ]
+}
+
+# _boot_pendencia <slug>: 0 e preenche BOOT_MARCA_MSG se ha pendencia de restricoes de SEGURANCA na casa do agente.
+_boot_pendencia() {
+    local f
+    # restricoes-migracao.pendente (limpeza do gancho antigo) fica de fora: a configuracao administrada vale por cima dele, e o
+    # iniciar ja o fecha depois de ligar. Os outros tres dizem que a trava nao foi confirmada.
+    for f in restricoes-suporte.pendente restricoes.pendente restricoes-transacao.pendente; do
+        if [ -e "$DG_CASAS/$1/runner/$f" ] || [ -L "$DG_CASAS/$1/runner/$f" ]; then
+            BOOT_MARCA_MSG="ha uma pendencia de restricoes ($DG_CASAS/$1/runner/$f): as travas do agente nao foram conferidas por completo"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# _boot_marca_parado <slug> <epoch de referencia>: 0 e preenche BOOT_MARCA_MSG se a marca de parado pelo dono recusa; 1 se nao ha
+# marca ou ela e COMPROVADAMENTE de uma execucao antiga (diferente do StartedAt de agora e anterior ao epoch de referencia).
+# Marca ilegivel, truncada, que nao e arquivo comum ou cuja data nao se converte recusa.
+_boot_marca_parado() {
+    local slug="$1" ref="$2" c="dgclaw-$1" arq="$DG_LIB/sentinela/parados/$1" marca ultimo ep
+    local fmt='^([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)? ([+-][0-9]{4})'
+    BOOT_MARCA_MSG=""; BOOT_MARCA_DUVIDA=1
+    [ -e "$arq" ] || [ -L "$arq" ] || return 1
+    if [ -L "$arq" ] || [ ! -f "$arq" ]; then
+        BOOT_MARCA_MSG="$arq existe mas nao e um arquivo comum (pode ser pasta, link ou arquivo especial), entao nao da para saber se a parada foi sua"
+        return 0
+    fi
+    marca="$(head -c 100 "$arq" 2>/dev/null | head -n 1 | tr -cd '[:print:]')" || marca=""
+    if [ -z "$marca" ]; then
+        BOOT_MARCA_MSG="parado por voce (dgclaw agente parar)"; BOOT_MARCA_DUVIDA=0
+        return 0
+    fi
+    ultimo="$(podman inspect -f '{{.State.StartedAt}}' "$c" 2>/dev/null | head -n 1 | tr -cd '[:print:]' | head -c 100)" || ultimo=""
+    if [ -z "$ultimo" ] || ! [[ "$ultimo" =~ $fmt ]]; then
+        BOOT_MARCA_MSG="nao consegui ler quando o container comecou a rodar (podman inspect falhou ou devolveu algo estranho), e sem isso nao sei se a parada foi sua"
+        return 0
+    fi
+    if ! [[ "$marca" =~ $fmt ]]; then
+        BOOT_MARCA_MSG="a marca de parado ($arq) esta com um conteudo que nao reconheco (arquivo truncado ou estragado), e sem ler a marca nao sei se a parada foi sua"
+        return 0
+    fi
+    if [ "$marca" = "$ultimo" ]; then
+        BOOT_MARCA_MSG="parado por voce (dgclaw agente parar)"; BOOT_MARCA_DUVIDA=0
+        return 0
+    fi
+    ep="$(date -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[4]}" +%s 2>/dev/null)" || ep=""
+    if ! [[ "$ep" =~ ^[0-9]+$ ]]; then
+        BOOT_MARCA_MSG="nao consegui converter a data da marca de parado ($arq), e sem ela nao sei se a parada foi sua"
+        return 0
+    fi
+    if [ "$ep" -ge "$ref" ]; then
+        BOOT_MARCA_MSG="a marca de parado ($arq) nao e anterior a aprovacao do agente, entao a parada pode ter sido depois dela"
+        return 0
+    fi
+    info "agente $slug: a marca de parado e de uma execucao antiga do container; nao conta"
+    return 1
+}
+
+# _ligar_um_parado <slug>: decide e liga UM agente, sob a trava de ciclo de vida dele (a mesma do `parar`, para um `parar`
+# simultaneo nao ser desfeito). Roda num subshell com `set -e` (ver agente_ligar_parados). Codigos: 0 ligou, 10 ja estava ligado,
+# 11 parado pelo dono, 12 ensaio, 13 sem autorizacao (nao e erro); qualquer outro e problema.
+_ligar_um_parado() {
+    local slug="$1" c="dgclaw-$1" estado link cid_atual rc=0 bloq=0 recusa=""
+    # Prazo menor que o padrao (900 s) para o boot nao ficar parado num agente so; o valor do ambiente vence.
+    # shellcheck disable=SC2031 # o prazo e do subshell de cada agente
+    DGCLAW_TRAVA_AGENTE_ESPERA="${DGCLAW_TRAVA_AGENTE_ESPERA:-120}"
+    trava_agente_pegar "$slug"
+    podman() { command podman "$@" 6>&-; }
+    if ! estado="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)"; then
+        aviso "agente $slug: o container $c nao existe, entao nao ha o que ligar. O que fazer: sudo dgclaw agente recriar $slug"
+        return 1
+    fi
+    if link="$(sentinela_link_suspeito "$slug")"; then
+        aviso "agente $slug: ficou desligado porque $link e um link simbolico, e as marcas e a autorizacao ficam nessas pastas (um link poderia apontar para outro lugar e esconder uma parada sua, um bloqueio ou uma autorizacao). Isso nao se resolve sozinho e vai se repetir a cada reinicio ate o link sair. O que fazer: confira com ls -l $link, apague o link e ligue com: sudo dgclaw agente iniciar $slug"
+        return 1
+    fi
+    if _boot_tem_bloqueio "$slug"; then bloq=1; fi
+    if [ "$estado" = running ] && [ "$bloq" = 1 ]; then
+        aviso "agente $slug: esta LIGADO, mas tem marca de bloqueio por isolamento ($(sentinela_motivo_bloqueio "$slug")). Nao mexi nele. O que fazer: pare com: sudo dgclaw agente parar $slug e corrija o motivo; o isolamento e testado de novo antes de liberar: sudo dgclaw agente iniciar $slug"
+        return 1
+    fi
+    boot_autorizacao_ler "$slug" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) if [ "$bloq" = 1 ]; then
+               info "agente $slug: continua desligado (tem marca de bloqueio por isolamento e nenhuma autorizacao de ligar no boot). Para liberar: sudo dgclaw agente iniciar $slug"
+           else
+               info "agente $slug: sem autorizacao de ligar no boot (nunca foi aprovado, foi parado ou a aprovacao foi revogada); estado '$estado'. Para ligar e autorizar: sudo dgclaw agente iniciar $slug"
+           fi
+           return 13 ;;
+        *) aviso "agente $slug: ficou desligado porque a autorizacao de ligar no boot nao serve: $BOOT_AUT_MOTIVO. Na duvida o agente fica desligado. O que fazer: confira com ls -l $DG_LIB/sentinela/ligar-no-boot/$slug e ligue com: sudo dgclaw agente iniciar $slug"
+           return 1 ;;
+    esac
+    cid_atual="$(_boot_container_id "$slug")"
+    if [ -z "$cid_atual" ] || [ "$cid_atual" != "$BOOT_AUT_CID" ]; then
+        aviso "agente $slug: ficou desligado porque a autorizacao e de outro container (ID da autorizacao: ${BOOT_AUT_CID:0:12}, ID de agora: ${cid_atual:0:12}); o container foi trocado depois da aprovacao. O que fazer: sudo dgclaw agente iniciar $slug"
+        return 1
+    fi
+    if [ "$estado" = running ]; then
+        info "agente $slug: ja estava ligado, nada a fazer"
+        return 10
+    fi
+    # Segunda recusa: as marcas negativas valem mesmo com autorizacao (e, ao recusar, a autorizacao sai).
+    if [ "$bloq" = 1 ]; then
+        recusa="o teste de isolamento falhou ($(sentinela_motivo_bloqueio "$slug")) e isso nao foi resolvido"
+    elif _boot_pendencia "$slug"; then
+        recusa="$BOOT_MARCA_MSG"
+    elif _boot_marca_parado "$slug" "$BOOT_AUT_EM"; then
+        boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; o agente nao liga de qualquer jeito
+        if [ "$BOOT_MARCA_DUVIDA" = 1 ]; then
+            aviso "agente $slug: ficou desligado porque $BOOT_MARCA_MSG. Na duvida o agente fica desligado, e isso se repete a cada reinicio ate ser resolvido. O que fazer: confira com ls -l $DG_LIB/sentinela/parados/$slug e, se a parada nao foi sua, rode: sudo dgclaw agente iniciar $slug"
+            return 1
+        fi
+        info "agente $slug: $BOOT_MARCA_MSG; continua parado. Para ligar: sudo dgclaw agente iniciar $slug"
+        return 11
+    fi
+    if [ -n "$recusa" ]; then
+        boot_autorizacao_revogar "$slug" || true # idem
+        aviso "agente $slug: ficou desligado porque $recusa. Ligar assim poria o servidor em risco, e isso se repete a cada reinicio ate ser resolvido. O que fazer: corrija o motivo e rode: sudo dgclaw agente iniciar $slug (o isolamento e as restricoes sao conferidos de novo antes de liberar)"
+        return 1
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] ligaria $slug com: dgclaw agente iniciar $slug (estava '$estado')"
+        return 12
+    fi
+    # Sem o aplicador de firewall nao ha como reaplicar a cerca para este agente: nao liga e NAO revoga a autorizacao (o problema
+    # e da instalacao, nao do agente; recolocado o arquivo, o proximo boot liga).
+    if _firewall_ausente; then
+        aviso "agente $slug: nao liguei porque $APP_DIR/lib/firewall.sh nao existe nesta copia e a cerca de rede nao pode ser reaplicada. A autorizacao dele foi mantida. O que fazer: rode o instalador de novo (sudo dgclaw atualizar) e depois: sudo dgclaw agente ligar-parados"
+        return 1
+    fi
+    # O corte de emergencia pode ter sido marcado depois da checagem do lote inteiro (os agentes sao ligados um por vez): repete
+    # a recusa global aqui, sob a trava do agente, imediatamente antes de consumir a autorizacao e ligar. Este e o limite do que o
+    # boot pode fazer: o corte de emergencia NAO para agentes que ja estao rodando (lib/emergencia.sh nao toca no podman), entao um
+    # agente que sobe com o corte ja aplicado fica igual aos que ja estavam ligados. A recusa existe porque, depois de um reboot, as
+    # regras de firewall do corte somem: ligar agentes nesse estado desfaria a decisao de cortar.
+    if _boot_recusa_global; then
+        aviso "agente $slug: ficou desligado porque $BOOT_RECUSA_MSG O que fazer: $BOOT_RECUSA_FIX"
+        return 1
+    fi
+    # A autorizacao e CONSUMIDA antes de ligar: se o servidor cair no meio, o agente fica desligado. O iniciar a regrava no fim,
+    # se tudo passar.
+    if ! boot_autorizacao_revogar "$slug"; then
+        aviso "agente $slug: nao liguei porque nao consegui consumir a autorizacao antes de ligar (leia o aviso acima)."
+        return 1
+    fi
+    # Com o set -e do subshell de quem chama, uma falha no meio do iniciar nunca chega ao `ok` de baixo.
+    BOOT_PARTIDA=1 agente_acao iniciar "$slug" || return $?
+    ok "agente $slug: estava '$estado', liguei"
+}
+
+agente_ligar_parados() {
+    [ "$#" -eq 0 ] || falha "o 'agente ligar-parados' nao recebe argumentos (veio: $*)." "use: dgclaw agente ligar-parados"
+    exigir_ferramentas jq podman
+    local slug rc tinha_e
+    local n_ligados=0 n_ja=0 n_parados=0 n_sem=0 n_falhas=0
+    if _boot_recusa_global; then falha "$BOOT_RECUSA_MSG" "$BOOT_RECUSA_FIX"; fi
+    _boot_listar_slugs ligar-parados
+    n_falhas="$BOOT_REJEITADOS"
+    if [ -z "$BOOT_SLUGS" ] && [ "$n_falhas" -eq 0 ]; then
+        info "nenhum agente criado ainda; nada para ligar."
+        _boot_marcar_feito
+        return 0
+    fi
+    # `if ( ... )` desligaria o `set -e` dentro do subshell e uma falha no meio do iniciar viraria sucesso; por isso
+    # `set +e; ( set -e; ... ); rc=$?`, o mesmo padrao do recriar.
+    tinha_e=0
+    case "$-" in *e*) tinha_e=1 ;; esac
+    while IFS= read -r slug; do
+        [ -n "$slug" ] || continue
+        # </dev/null: o laco le os slugs do stdin; um comando do iniciar que leia stdin engoliria os proximos.
+        set +e
+        ( set -e; _ligar_um_parado "$slug" ) </dev/null
+        rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        case "$rc" in
+            0) n_ligados=$((n_ligados + 1)) ;;
+            10) n_ja=$((n_ja + 1)) ;;
+            11) n_parados=$((n_parados + 1)) ;;
+            12) ;;
+            13) n_sem=$((n_sem + 1)) ;;
+            *) aviso "agente $slug: nao liguei (o motivo esta nas linhas acima). O que fazer: resolva o que ela diz e rode: sudo dgclaw agente iniciar $slug"
+               n_falhas=$((n_falhas + 1)) ;;
+        esac
+    done <<<"$BOOT_SLUGS"
+    _boot_marcar_feito
+    info "resumo: $n_ligados ligado(s) agora, $n_ja ja estava(m) ligado(s), $n_parados parado(s) por voce, $n_sem sem autorizacao de ligar no boot, $n_falhas com problema."
+    [ "$n_falhas" -eq 0 ] || exit 1
+}
+
+# _boot_marcar_feito: `/run/dgclaw/boot-agentes.feito` (tmpfs, some no reboot) avisa o `agente conferir-autorizacoes` de que o
+# boot ja passou; antes disso ele nao revoga nada.
+_boot_marcar_feito() {
+    local dir="$R/run/dgclaw"
+    [ "$ENSAIO" != 1 ] || return 0
+    if ! { mkdir -p -- "$dir" && : >"$dir/boot-agentes.feito"; } 2>/dev/null; then
+        aviso "nao consegui criar $dir/boot-agentes.feito. Sem ele o 'agente conferir-autorizacoes' nao revoga nada (os agentes que cairem por fora da CLI continuam autorizados). O que fazer: confira a pasta /run/dgclaw."
+    fi
+}
+
+# _agente_autorizar_sob_trava <slug>: a parte "depois do start" do iniciar (cerca e conferencia de dentro), SEM parar nada: a
+# migracao nao muda o que esta rodando. Roda dentro do subshell de restricoes_com_trava, entao as funcoes trocadas aqui morrem
+# com ele. O motivo da reprovacao vai para o arquivo $AUT_MOTIVO_ARQ.
+_agente_autorizar_sob_trava() {
+    local slug="$1"
+    # shellcheck disable=SC2317 # chamadas por restricoes_conferir_ao_iniciar e rodar_firewall
+    _restricoes_parar_por_falha() { printf '%s\n' "$2" >"$AUT_MOTIVO_ARQ"; return 0; }
+    # shellcheck disable=SC2317
+    falha() { [ -s "$AUT_MOTIVO_ARQ" ] || printf '%s\n' "$1" >"$AUT_MOTIVO_ARQ"; exit 1; }
+    # A pendencia e lida AQUI, sob a trava das restricoes: uma alteracao de politica que falhou entre a conferencia de fora e
+    # esta trava deixa restricoes.pendente, e a conferencia abaixo a apagaria sem o runner ter reiniciado de verdade.
+    if _boot_pendencia "$slug"; then printf '%s\n' "$BOOT_MARCA_MSG" >"$AUT_MOTIVO_ARQ"; exit 1; fi
+    rodar_firewall
+    restricoes_conferir_ao_iniciar "$slug"
+    restricoes_fechar_migracao "$slug"
+}
+
+# _autorizar_um_ligado <slug>: codigos: 0 autorizou, 20 ja estava autorizado, 21 nao autorizou (nao e erro), 12 ensaio.
+_autorizar_um_ligado() {
+    local slug="$1" c="dgclaw-$1" estado link cid rc=0
+    DGCLAW_TRAVA_AGENTE_ESPERA="${DGCLAW_TRAVA_AGENTE_ESPERA:-120}"
+    trava_agente_pegar "$slug"
+    podman() { command podman "$@" 6>&-; }
+    estado="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || estado=""
+    if [ "$estado" != running ]; then
+        info "agente $slug: nao esta ligado (estado: ${estado:-sem container}); nao autorizei. Para ligar e autorizar: sudo dgclaw agente iniciar $slug"
+        return 21
+    fi
+    if link="$(sentinela_link_suspeito "$slug")"; then
+        aviso "agente $slug: nao autorizei porque $link e um link simbolico. O que fazer: apague o link e rode: sudo dgclaw agente iniciar $slug"
+        return 21
+    fi
+    if _boot_tem_bloqueio "$slug"; then
+        aviso "agente $slug: nao autorizei porque ele tem marca de bloqueio por isolamento ($(sentinela_motivo_bloqueio "$slug")). Nao parei o agente. O que fazer: sudo dgclaw agente iniciar $slug (o isolamento e testado antes de liberar)"
+        return 21
+    fi
+    if _boot_marca_parado "$slug" "$(date +%s)"; then
+        aviso "agente $slug: nao autorizei porque $BOOT_MARCA_MSG. Nao parei o agente. O que fazer: se ele deve voltar sozinho, rode: sudo dgclaw agente iniciar $slug"
+        return 21
+    fi
+    cid="$(_boot_container_id "$slug")"
+    boot_autorizacao_ler "$slug" || rc=$?
+    if [ "$rc" -eq 0 ] && [ -n "$cid" ] && [ "$cid" = "$BOOT_AUT_CID" ]; then
+        info "agente $slug: ja estava autorizado"
+        return 20
+    fi
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] conferiria a cerca e as restricoes do agente $slug e gravaria a autorizacao"
+        return 12
+    fi
+    AUT_MOTIVO_ARQ="$(mktemp)" || { aviso "agente $slug: nao autorizei porque o mktemp falhou (confira o espaco em /tmp)."; return 21; }
+    rc=0
+    set +e
+    ( set -e; restricoes_com_trava "$slug" _agente_autorizar_sob_trava "$slug" ) >/dev/null 2>&1
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        aviso "agente $slug: a conferencia de dentro reprovou ($(head -c 300 "$AUT_MOTIVO_ARQ" | tr -cd '[:print:]')); nao autorizei. O agente NAO foi parado: a atualizacao nao muda o que esta rodando. O que fazer: sudo dgclaw agente iniciar $slug (refaz as conferencias e, se passarem, autoriza)"
+        rm -f -- "$AUT_MOTIVO_ARQ"
+        return 21
+    fi
+    rm -f -- "$AUT_MOTIVO_ARQ"
+    if ! boot_autorizacao_gravar "$slug"; then return 21; fi
+    ok "agente $slug: autorizado a ligar no boot"
+}
+
+# agente_autorizar_ligados: a migracao. Os agentes que existiam antes da lista branca nascem sem autorizacao; este comando
+# (chamado pelo instalador e pelo `dgclaw atualizar`) autoriza os que estao LIGADOS, sem marca de bloqueio, pendencia ou parada, e
+# cuja cerca e conferencia de dentro passam agora. Quem reprova ou duvida fica sem autorizacao, avisado, e NAO e parado.
+# Idempotente.
+agente_autorizar_ligados() {
+    [ "$#" -eq 0 ] || falha "o 'agente autorizar-ligados' nao recebe argumentos (veio: $*)." "use: dgclaw agente autorizar-ligados"
+    exigir_ferramentas jq podman
+    local slug rc tinha_e
+    local n_aut=0 n_ja=0 n_sem=0
+    if _boot_recusa_global; then
+        aviso "nao autorizei nenhum agente a ligar no boot: $BOOT_RECUSA_MSG O que fazer: $BOOT_RECUSA_FIX"
+        return 0
+    fi
+    # O corte confirmado por uma versao antiga, com ESTADO_DIR alternativo, nao deixa indicador fixo nem marcador nos caminhos
+    # conhecidos; a tabela nft carregada e o que sobra para denunciar o corte. Erro ao consultar tambem adia a migracao.
+    local nft_rc=0
+    _boot_tabela_emergencia || nft_rc=$?
+    if [ "$nft_rc" -ne 1 ]; then
+        aviso "nao autorizei nenhum agente a ligar no boot: $BOOT_RECUSA_MSG O que fazer: resolva o corte de emergencia (veja docs/EMERGENCIA.md) e rode: sudo dgclaw agente autorizar-ligados"
+        return 0
+    fi
+    _boot_listar_slugs autorizar-ligados
+    if [ -z "$BOOT_SLUGS" ]; then
+        info "nenhum agente para autorizar."
+        return 0
+    fi
+    tinha_e=0
+    case "$-" in *e*) tinha_e=1 ;; esac
+    while IFS= read -r slug; do
+        [ -n "$slug" ] || continue
+        set +e
+        ( set -e; _autorizar_um_ligado "$slug" ) </dev/null
+        rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        case "$rc" in
+            0) n_aut=$((n_aut + 1)) ;;
+            20) n_ja=$((n_ja + 1)) ;;
+            12) ;;
+            *) n_sem=$((n_sem + 1)) ;;
+        esac
+    done <<<"$BOOT_SLUGS"
+    info "resumo: $n_aut autorizado(s) agora, $n_ja ja autorizado(s), $n_sem sem autorizacao (o motivo de cada um esta nas linhas acima; eles nao voltam sozinhos depois de reiniciar o servidor ate rodar: sudo dgclaw agente iniciar <nome>)."
+}
+
+# _conferir_uma_autorizacao <slug>: revoga a autorizacao se o container nao existe, nao esta ligado ou trocou de ID.
+_conferir_uma_autorizacao() {
+    local slug="$1" c="dgclaw-$1" rc=0 estado cid motivo=""
+    if ! trava_agente_tentar "$slug"; then
+        info "agente $slug: alguem esta mexendo nele agora (a trava dele esta ocupada); confiro na proxima rodada"
+        return 0
+    fi
+    podman() { command podman "$@" 6>&-; }
+    # Sem o marcador do boot, so confere a autorizacao aprovada a partir do boot atual (ver agente_conferir_autorizacoes).
+    if [ "$CONF_FEITO" != 1 ]; then
+        boot_autorizacao_ler "$slug" || true
+        if ! [[ "$BOOT_AUT_EM" =~ ^[0-9]+$ ]] || [ "$BOOT_AUT_EM" -lt "$CONF_BTIME" ]; then return 0; fi
+    fi
+    podman container exists "$c" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) ;;
+        1) motivo="o container $c nao existe" ;;
+        *) aviso "agente $slug: nao consegui saber se o container existe (podman container exists devolveu $rc); nao mexi na autorizacao"
+           return 0 ;;
+    esac
+    if [ -z "$motivo" ]; then
+        estado="$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null)" || estado=""
+        if [ -z "$estado" ]; then
+            aviso "agente $slug: nao consegui ler o estado do container (podman inspect falhou); nao mexi na autorizacao"
+            return 0
+        fi
+        if [ "$estado" != running ]; then
+            motivo="o container esta '$estado' (parado por fora da CLI, queda ou OOM)"
+        else
+            rc=0
+            boot_autorizacao_ler "$slug" || rc=$?
+            if [ "$rc" -eq 2 ]; then
+                motivo="a autorizacao nao serve ($BOOT_AUT_MOTIVO)"
+            elif [ "$rc" -eq 0 ]; then
+                cid="$(_boot_container_id "$slug")"
+                if [ -n "$cid" ] && [ "$cid" != "$BOOT_AUT_CID" ]; then motivo="o container foi trocado (ID diferente do aprovado)"; fi
+            fi
+        fi
+    fi
+    [ -n "$motivo" ] || return 0
+    if [ -e "$DG_LIB/sentinela/ligar-no-boot/$slug" ] || [ -L "$DG_LIB/sentinela/ligar-no-boot/$slug" ]; then
+        info "agente $slug: revoguei a autorizacao de ligar no boot: $motivo. Para ligar e autorizar de novo: sudo dgclaw agente iniciar $slug"
+        boot_autorizacao_revogar "$slug"
+    fi
+}
+
+# agente_conferir_autorizacoes: roda a cada poucos minutos (dgclaw-agentes-conferir.timer). Se o boot ainda nao terminou
+# (`/run/dgclaw/boot-agentes.feito` nao existe) nao faz nada. O jeito certo de parar um agente e `dgclaw agente parar`: um
+# `podman stop` cru seguido de reinicio do servidor em menos de uma rodada ainda religa o agente.
+agente_conferir_autorizacoes() {
+    [ "$#" -eq 0 ] || falha "o 'agente conferir-autorizacoes' nao recebe argumentos (veio: $*)." "use: dgclaw agente conferir-autorizacoes"
+    local dir="$DG_LIB/sentinela/ligar-no-boot" nome rc tinha_e erros=0 pdir="$R/run/dgclaw/partida"
+    # Partidas interrompidas (registro em /run/dgclaw/partida): trava livre = quem estava ligando o agente morreu (ex.: o
+    # `ligar-parados` rodado na mao, que nao passa pela unidade e seu ExecStopPost); trava ocupada = ainda esta ligando.
+    if [ -d "$pdir" ]; then
+        exigir_ferramentas podman
+        tinha_e=0
+        case "$-" in *e*) tinha_e=1 ;; esac
+        for nome in "$pdir"/*; do
+            [ -e "$nome" ] || [ -L "$nome" ] || continue
+            nome="$(basename -- "$nome")"
+            if ! [[ "$nome" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || [ "$nome" = admin ] || [ -L "$pdir/$nome" ]; then
+                aviso "registro de partida invalido em $pdir/$nome; nao mexi nele. Confira o que ha em $pdir e apague na mao."
+                erros=$((erros + 1)); continue
+            fi
+            set +e
+            ( _partida_conter_um "$nome" tentar ) </dev/null
+            rc=$?
+            if [ "$tinha_e" = 1 ]; then set -e; fi
+            case "$rc" in
+                0) ;;
+                2) info "agente $nome: a partida dele ainda esta em andamento (a trava esta ocupada); confiro na proxima rodada" ;;
+                *) erros=$((erros + 1)) ;;
+            esac
+        done
+    fi
+    # Sem o aplicador de firewall o lote do boot recusa ligar e GUARDA as autorizacoes; revogar aqui por "container parado"
+    # desfaria isso. Repor o aplicador e rodar `ligar-parados` de novo decide.
+    if _firewall_ausente; then
+        aviso "conferir-autorizacoes: nao revoguei nenhuma autorizacao porque falta o aplicador de firewall (lib/firewall.sh). O que fazer: rode o instalador de novo (sudo dgclaw atualizar) e depois: sudo dgclaw agente ligar-parados"
+        [ "$erros" -eq 0 ] || exit 1
+        return 0
+    fi
+    CONF_FEITO=0; CONF_BTIME=""
+    [ -e "$R/run/dgclaw/boot-agentes.feito" ] && CONF_FEITO=1
+    # Sem o marcador (o lote terminou com recusa, ou ainda esta rodando), so vale revogar a autorizacao aprovada DEPOIS do boot
+    # atual: uma dessas nao e de nenhum lote do boot. As anteriores o lote ainda vai decidir.
+    CONF_BTIME="$(awk '$1 == "btime" {print $2; exit}' /proc/stat 2>/dev/null)" || CONF_BTIME=""
+    # So nos testes (raiz falsa): o horario do boot vem da variavel, para o teste nao depender do relogio da maquina.
+    if [ -n "$R" ] && [ -n "${DGCLAW_BTIME_TESTE:-}" ]; then CONF_BTIME="$DGCLAW_BTIME_TESTE"; fi
+    [[ "$CONF_BTIME" =~ ^[0-9]+$ ]] || CONF_BTIME=""
+    if [ "$CONF_FEITO" = 0 ] && [ -z "$CONF_BTIME" ]; then return 0; fi
+    [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+    exigir_ferramentas podman
+    tinha_e=0
+    case "$-" in *e*) tinha_e=1 ;; esac
+    while IFS= read -r nome; do
+        [[ "$nome" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || continue
+        set +e
+        ( set -e; _conferir_uma_autorizacao "$nome" ) </dev/null
+        rc=$?
+        if [ "$tinha_e" = 1 ]; then set -e; fi
+        if [ "$rc" -ne 0 ]; then erros=$((erros + 1)); fi
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    [ "$erros" -eq 0 ] || exit 1
+}
+
 agente_main() {
     local sub="${1:-}"; shift || true
     case "$sub" in
         criar) agente_criar "$@" ;;
         listar) agente_listar "$@" ;;
         parar|iniciar|reiniciar) agente_acao "$sub" "$@" ;;
+        ligar-parados) agente_ligar_parados "$@" ;;
+        autorizar-ligados) agente_autorizar_ligados "$@" ;;
+        conferir-autorizacoes) agente_conferir_autorizacoes "$@" ;;
+        conter-interrompidos) agente_conter_interrompidos "$@" ;;
         reparar) agente_reparar "$@" ;;
         recriar) agente_recriar "$@" ;;
         prioridade) agente_prioridade "$@" ;;
@@ -2732,8 +3564,8 @@ agente_main() {
         tela) agente_tela "$@" ;;
         youtube) agente_youtube "$@" ;;
         remover) agente_remover "$@" ;;
-        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
-        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        "") falha "faltou dizer o que fazer com os agentes." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
+        *) falha "'agente $sub' nao existe." "use: criar, listar, parar, iniciar, reiniciar, ligar-parados, autorizar-ligados, conferir-autorizacoes, conter-interrompidos, reparar, recriar, prioridade, restricoes, identidade, cofre, tela, tela-senha, youtube ou remover (veja dgclaw --ajuda)." ;;
     esac
 }
 
@@ -3241,7 +4073,7 @@ main() {
     case "$cmd" in
         agente)
             case "${1:-}" in
-                criar|remover|reparar|recriar|iniciar|parar|reiniciar) com_trava_de_restauracao -s agente_main "$@" ;;
+                criar|remover|reparar|recriar|iniciar|parar|reiniciar|ligar-parados|autorizar-ligados) com_trava_de_restauracao -s agente_main "$@" ;;
                 *) agente_main "$@" ;;
             esac ;;
         imagem) imagem_main "$@" ;;
