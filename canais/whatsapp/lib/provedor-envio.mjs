@@ -4,7 +4,7 @@ import { criarAdaptadorZapi } from './adaptador-zapi.mjs';
 import { criarAdaptadorWaha } from './adaptador-waha.mjs';
 
 const ZAPI = ['ZAPI_INSTANCE', 'ZAPI_TOKEN', 'ZAPI_CLIENT_TOKEN'];
-const WAHA = ['WAHA_BASE_URL', 'WAHA_API_KEY'];
+const WAHA = ['WAHA_BASE_URL', 'WAHA_API_KEY', 'WAHA_SESSAO', 'WAHA_CF_ACCESS_CLIENT_ID', 'WAHA_CF_ACCESS_CLIENT_SECRET'];
 
 const erro = (codigo, mensagem) => Object.assign(new Error(mensagem), { codigo });
 const tem = (env, nomes) => nomes.some((n) => typeof env[n] === 'string' && env[n].trim());

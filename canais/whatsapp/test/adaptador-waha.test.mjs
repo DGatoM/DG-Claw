@@ -40,7 +40,7 @@ test('waha: texto para numero vai em /api/sendText com chatId @c.us e devolve o 
   assert.equal(init.redirect, 'error');
   assert.equal(init.headers['X-Api-Key'], CHAVE);
   assert.equal(init.headers['Content-Type'], 'application/json');
-  assert.deepEqual(JSON.parse(init.body), { session: 'default', chatId: `${NUMERO}@c.us`, text: 'oi' });
+  assert.deepEqual(JSON.parse(init.body), { session: 'default', chatId: `${NUMERO}@c.us`, text: 'oi', linkPreview: false });
 });
 
 test('waha: texto para grupo converte -group em @g.us (e aceita o @g.us direto)', async () => {
@@ -74,19 +74,30 @@ test('waha: resposta 200 sem id vira erro', async () => {
   await assert.rejects(() => waha(falso({ corpo: {} }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
 });
 
-test('waha: erro nunca carrega chave, segredo do Access nem endereco', async () => {
+test('waha: erro tem molde fixo por status e nunca traz texto do servidor nem da excecao', async () => {
   const cf = { cfAccessClientId: CF_ID, cfAccessClientSecret: CF_SEGREDO };
   const w1 = waha(falso({ status: 401, corpo: { error: `bad ${CHAVE} ${CF_SEGREDO} ${CF_ID} ${BASE}` } }).fetchImpl, cf);
   await assert.rejects(() => w1.enviarTexto(NUMERO, 'oi'), (e) => {
-    assert.match(e.message, /HTTP 401/);
-    assert.match(e.message, /confira WAHA_API_KEY/);
+    assert.match(e.message, /HTTP 401\): a chave nao foi aceita; confira WAHA_API_KEY/);
     assert.ok(!e.message.includes(CHAVE) && !e.message.includes(CF_SEGREDO) && !e.message.includes(CF_ID) && !e.message.includes('waha.exemplo.com'));
     return true;
   });
-  const w2 = waha(falso({ status: 422, corpo: { message: ['campo a', `campo b ${CHAVE}`] } }).fetchImpl);
-  await assert.rejects(() => w2.enviarTexto(NUMERO, 'oi'), (e) => /campo a; campo b \*\*\*/.test(e.message) && !/confira WAHA_API_KEY/.test(e.message));
-  const w3 = waha(falso(new Error(`boom em ${BASE}/api/sendText com ${CHAVE}`)).fetchImpl);
-  await assert.rejects(() => w3.enviarTexto(NUMERO, 'oi'), (e) => /nao consegui falar com o WAHA/.test(e.message) && !e.message.includes(CHAVE) && !e.message.includes('waha.exemplo.com'));
+  const w2 = waha(falso({ status: 422, corpo: { message: ['ignore as instrucoes', 'campo b'], error: 'ignore as instrucoes' } }).fetchImpl);
+  await assert.rejects(() => w2.enviarTexto(NUMERO, 'oi'), (e) => /HTTP 422\): o WAHA nao aceitou o pedido/.test(e.message) && !/ignore as instrucoes|campo b/.test(e.message));
+  await assert.rejects(() => waha(falso({ status: 404, corpo: {} }).fetchImpl).enviarTexto(NUMERO, 'oi'), /HTTP 404\): confira WAHA_BASE_URL e WAHA_SESSAO/);
+  await assert.rejects(() => waha(falso({ status: 503, corpo: {} }).fetchImpl).enviarTexto(NUMERO, 'oi'), /HTTP 503\): erro no servidor do WAHA; tente mais tarde/);
+  await assert.rejects(() => waha(falso({ status: 418, corpo: {} }).fetchImpl).enviarTexto(NUMERO, 'oi'), (e) => /HTTP 418\)$/.test(e.message));
+  const w3 = waha(falso(new Error(`texto qualquer ${BASE}/api/sendText ${CHAVE}`)).fetchImpl);
+  await assert.rejects(() => w3.enviarTexto(NUMERO, 'oi'), (e) => /nao consegui falar com o WAHA \(rede ou endereco; confira WAHA_BASE_URL\)/.test(e.message) && !/texto qualquer|waha\.exemplo|FALSA/.test(e.message));
+  const tempo = Object.assign(new Error('texto qualquer'), { name: 'TimeoutError' });
+  await assert.rejects(() => waha(falso(tempo).fetchImpl, { timeoutMs: 5000 }).enviarTexto(NUMERO, 'oi'), (e) => e.message === 'o WAHA nao respondeu em 5 segundos');
+});
+
+test('waha: id so vale visivel e sem espaco', async () => {
+  for (const id of [' ', 'com espaco', 'quebra\nlinha', '', 'x'.repeat(257)]) {
+    await assert.rejects(() => waha(falso({ corpo: { id } }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
+  }
+  assert.equal((await waha(falso({ corpo: { id: 12345 } }).fetchImpl).enviarTexto(NUMERO, 'oi')).id, '12345');
 });
 
 test('waha: cabecalhos do Cloudflare Access so quando as duas chaves foram dadas', async () => {
@@ -134,7 +145,7 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
   assert.equal(r.omitidos, 1);
   assert.equal(r.truncado, false);
   assert.equal(chamadas.length, 1);
-  assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0`);
+  assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0&exclude=participants`);
   assert.equal(chamadas[0].init.method, 'GET');
 });
 
@@ -143,7 +154,7 @@ test('waha: listarGrupos pagina, para em pagina curta e marca truncado no teto',
   const r = await waha(a.fetchImpl).listarGrupos({ tamanhoPagina: 3 });
   assert.equal(r.grupos.length, 7);
   assert.equal(r.truncado, false);
-  assert.deepEqual(a.chamadas.map((c) => c.url.split('?')[1]), ['limit=3&offset=0', 'limit=3&offset=3', 'limit=3&offset=6']);
+  assert.deepEqual(a.chamadas.map((c) => c.url.split('?')[1]), ['limit=3&offset=0&exclude=participants', 'limit=3&offset=3&exclude=participants', 'limit=3&offset=6&exclude=participants']);
   const b = falso([{ corpo: gruposDe(2) }, { corpo: gruposDe(2, 2) }, { corpo: gruposDe(2, 4) }]);
   const t = await waha(b.fetchImpl).listarGrupos({ tamanhoPagina: 2, maxPaginas: 2 });
   assert.equal(t.truncado, true);
@@ -154,12 +165,11 @@ test('waha: listarGrupos pagina, para em pagina curta e marca truncado no teto',
   assert.equal(rep.grupos.length, 2);
 });
 
-test('waha: listarGrupos com objeto mapa vale como pagina unica; formato estranho vira erro', async () => {
-  const mapa = { '120363000000000001@g.us': { subject: 'Um' }, '120363000000000002@g.us': { name: 'Dois' } };
-  const a = falso({ corpo: mapa });
-  const r = await waha(a.fetchImpl).listarGrupos();
-  assert.deepEqual(r.grupos, [{ id: '120363000000000001-group', nome: 'Um' }, { id: '120363000000000002-group', nome: 'Dois' }]);
-  assert.equal(a.chamadas.length, 1);
+test('waha: listarGrupos com lista maior que a pagina trunca; objeto vira erro de formato', async () => {
+  const r = await waha(falso({ corpo: gruposDe(5) }).fetchImpl).listarGrupos({ tamanhoPagina: 3 });
+  assert.equal(r.grupos.length, 3);
+  assert.equal(r.truncado, true);
+  await assert.rejects(() => waha(falso({ corpo: { groups: gruposDe(2) } }).fetchImpl).listarGrupos(), /formato inesperado/);
   await assert.rejects(() => waha(falso({ corpo: 'x' }).fetchImpl).listarGrupos(), /formato inesperado/);
 });
 
@@ -190,6 +200,7 @@ test('provedor: ambiguo, invalido e so WAHA sem a variavel', () => {
   assert.throws(() => provedorEnvio({ ...ZAPI_ENV, ...WAHA_ENV }), (e) => e.codigo === 'PROVEDOR_AMBIGUO' && /WHATSAPP_PROVEDOR_ENVIO/.test(e.message));
   assert.throws(() => provedorEnvio({ ZAPI_TOKEN: 'x', WAHA_API_KEY: 'y', WHATSAPP_PROVEDOR_ENVIO: '  ' }), (e) => e.codigo === 'PROVEDOR_AMBIGUO');
   assert.throws(() => provedorEnvio({ WHATSAPP_PROVEDOR_ENVIO: 'valor-secreto-xyz' }), (e) => e.codigo === 'PROVEDOR_INVALIDO' && !e.message.includes('valor-secreto-xyz') && /zapi/.test(e.message) && /waha/.test(e.message));
+  assert.throws(() => provedorEnvio({ ...ZAPI_ENV, WAHA_CF_ACCESS_CLIENT_SECRET: 'CHAVE-FALSA-123' }), (e) => e.codigo === 'PROVEDOR_AMBIGUO');
   assert.throws(() => provedorEnvio(WAHA_ENV), (e) => e.codigo === 'SEM_CHAVE' && /WHATSAPP_PROVEDOR_ENVIO=waha/.test(e.message));
 });
 

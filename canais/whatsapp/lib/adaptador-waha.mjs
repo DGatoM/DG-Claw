@@ -12,6 +12,7 @@
 import { idDeGrupoValido, limparNome } from './grupos.mjs';
 
 const SESSAO_OK = /^[A-Za-z0-9_-]{1,64}$/;
+const ID_OK = /^[\x21-\x7e]{1,256}$/;
 const GRUPO_WAHA = /^(\d{10,30})@g\.us$/;
 
 export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, cfAccessClientSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
@@ -33,9 +34,6 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
     throw new Error(`falta ${temId ? 'WAHA_CF_ACCESS_CLIENT_SECRET' : 'WAHA_CF_ACCESS_CLIENT_ID'}; as duas chaves do Cloudflare Access andam juntas: guarde as duas no cofre do agente, ou nenhuma`);
   }
 
-  const segredos = [apiKey, cfAccessClientSecret, cfAccessClientId, base].filter((s) => typeof s === 'string' && s);
-  const limpar = (s) => segredos.reduce((t, x) => t.split(x).join('***'), String(s)).replace(/\s+/g, ' ').slice(0, 300);
-
   const cabecalhos = {
     'X-Api-Key': apiKey,
     'Content-Type': 'application/json',
@@ -54,18 +52,24 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
-      throw new Error(`nao consegui falar com o WAHA (${limpar(e && e.message ? e.message : e)})`);
+      // Nada do texto da excecao entra na mensagem: ele pode trazer endereco, chave ou texto de fora.
+      if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+        throw new Error(`o WAHA nao respondeu em ${Math.round(timeoutMs / 1000)} segundos`);
+      }
+      throw new Error('nao consegui falar com o WAHA (rede ou endereco; confira WAHA_BASE_URL)');
+    }
+    if (!resp.ok) {
+      // Mensagem de molde fixo por status: o texto que o servidor mandou nunca chega ao erro (ele vai para o PARADO e para o Admin).
+      const st = resp.status;
+      let dica = '';
+      if (st === 401 || st === 403) dica = ': a chave nao foi aceita; confira WAHA_API_KEY (e as chaves do Cloudflare Access, se o servidor estiver atras dele)';
+      else if (st === 404) dica = ': confira WAHA_BASE_URL e WAHA_SESSAO';
+      else if (st === 400 || st === 422) dica = ': o WAHA nao aceitou o pedido; confira se a sessao esta conectada e o destino existe';
+      else if (st >= 500) dica = ': erro no servidor do WAHA; tente mais tarde';
+      throw new Error(`o WAHA recusou ${oQue} (HTTP ${st})${dica}`);
     }
     let corpo = null;
     try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
-    if (!resp.ok) {
-      let m = corpo && !Array.isArray(corpo) ? (corpo.error || corpo.message) : null;
-      if (Array.isArray(m)) m = m.join('; ');
-      const motivo = m && typeof m !== 'object' ? limpar(m) : 'sem detalhe';
-      const dica = resp.status === 401 || resp.status === 403
-        ? '; confira WAHA_API_KEY (e as chaves do Cloudflare Access, se o servidor estiver atras dele)' : '';
-      throw new Error(`o WAHA recusou ${oQue} (HTTP ${resp.status}: ${motivo})${dica}`);
-    }
     return corpo;
   }
 
@@ -84,18 +88,18 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
   async function enviarTexto(destino, texto) {
     const d = destino && typeof destino === 'object' ? destino : { tipo: 'numero', valor: destino };
     const corpo = await chamar('/api/sendText', {
-      method: 'POST', body: JSON.stringify({ session: sessaoNome, chatId: chatId(d), text: texto }),
+      method: 'POST', body: JSON.stringify({ session: sessaoNome, chatId: chatId(d), text: texto, linkPreview: false }),
     }, 'o envio');
     const c = corpo && typeof corpo === 'object' ? corpo : {};
     const id = [c.id, c.id && c.id._serialized, c.id && c.id.id, c.key && c.key.id, c.ID, c._data && c._data.ID]
-      .find((v) => (typeof v === 'string' && v) || (typeof v === 'number'));
+      .find((v) => (typeof v === 'string' || typeof v === 'number') && ID_OK.test(String(v)));
     if (id === undefined) throw new Error('o WAHA respondeu sem id de mensagem; nao da para confirmar que saiu');
     return { id: String(id) };
   }
 
   /**
    * Lista os grupos da sessao (GET groups com limit e offset). Para ao receber pagina curta,
-   * pagina so de repetidos ou no teto de paginas. Resposta em formato de mapa vale como pagina unica.
+   * pagina so de repetidos ou no teto de paginas.
    * `omitidos` conta os grupos cujo ID nao vira o formato do DG Claw (digitos seguidos de -group).
    */
   async function listarGrupos({ tamanhoPagina = 50, maxPaginas = 20 } = {}) {
@@ -114,21 +118,16 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       return true;
     };
     for (let pagina = 0; pagina < maxPaginas; pagina++) {
-      const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}`, { method: 'GET' }, 'a lista de grupos');
-      if (corpo && typeof corpo === 'object' && !Array.isArray(corpo)) {
-        for (const [chave, g] of Object.entries(corpo)) {
-          if (!g || typeof g !== 'object') continue;
-          juntar(g, [g.id && g.id._serialized, g.id, g.JID, chave].find((v) => typeof v === 'string' && v.includes('@')));
-        }
-        break;
-      }
+      const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}&exclude=participants`, { method: 'GET' }, 'a lista de grupos');
       if (!Array.isArray(corpo)) throw new Error('o WAHA respondeu a lista de grupos num formato inesperado (esperava uma lista)');
       let novos = 0;
-      for (const g of corpo) {
+      if (corpo.length > tamanhoPagina) truncado = true;
+      for (const g of corpo.slice(0, tamanhoPagina)) {
         if (!g || typeof g !== 'object') continue;
         if (juntar(g, [g.id && g.id._serialized, g.id, g.JID].find((v) => typeof v === 'string' && v))) novos += 1;
       }
       if (corpo.length < tamanhoPagina) break;
+      if (truncado) break;
       if (novos === 0 || pagina === maxPaginas - 1) { truncado = true; break; }
     }
     return { grupos: [...vistos].map(([id, nome]) => ({ id, nome })), truncado, omitidos };
