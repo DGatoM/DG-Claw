@@ -2420,7 +2420,7 @@ def carregar_relevancia():
 def item_da_curadoria(a, curadoria):
     """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item por CVE ou por alias só vale
     para achado com uma CVE ou nenhuma, casando pelos ids e aliases do achado (o mapa dos pacotes só entra na contagem); entre os
-    itens dessa falha, emergência prevalece, depois "aplica". Um USN que junta várias CVEs só se cura pelo id do USN."""
+    itens dessa falha, "aplica" com emergência prevalece, depois "aplica". Um USN que junta várias CVEs só se cura pelo id do USN."""
     if not curadoria:
         return None
     proprios = equivalentes({a["id"]} | ({a["key"]} if not cve_de_texto(a["key"]) else set()))   # a `key` de um USN é uma das CVEs
@@ -2432,8 +2432,8 @@ def item_da_curadoria(a, curadoria):
         return None
     # o mapa dos pacotes só conta CVEs: ele junta entradas de outras faixas e edições, então não serve para casar com a curadoria
     itens = [curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria]
-    # entre itens da mesma falha (a CVE e um alias dela): emergência, depois 'aplica', depois a exclusão
-    return next((it for it in itens if it.get("emergencia") is True),
+    # entre itens da mesma falha (a CVE e um alias dela): 'aplica' com emergência, depois 'aplica', depois a exclusão
+    return next((it for it in itens if it["relevancia"] == "aplica" and it.get("emergencia") is True),
                 next((it for it in itens if it["relevancia"] == "aplica"), itens[0] if itens else None))
 
 

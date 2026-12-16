@@ -3184,6 +3184,12 @@ class Relevancia(Base):
         a["emergencia_curadoria"] = True
         self.assertTrue(ronda.janela_do_achado(a, "aplica", "aberto"))
 
+    def test_exclusao_marcada_como_emergencia_nao_vence_o_aplica_da_mesma_falha(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item("aplica"), "GHSA-AAAA-BBBB-CCCC": self.item(emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+
     def test_usn_curado_pelo_proprio_id_vale_inteiro_mesmo_com_varias_cves(self):
         ronda = self.modulo_ronda()
         a = self.achado_usn()
