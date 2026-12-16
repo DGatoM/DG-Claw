@@ -2,7 +2,8 @@
 //
 // Uso: node servidor-falso.mjs <cenario.json> <arquivo-da-porta> <log-de-requisicoes> <log-do-admin>
 // O cenário é relido a cada pedido, então o teste muda o comportamento sem reiniciar o servidor:
-//   compare: { status, headers, body (objeto ou texto), paginas: { "2": objeto }, atraso_ms }
+//   compare: { status, headers, body (objeto ou texto), paginas: { "2": objeto }, atraso_ms,
+//             por_base: { "<sha>": { status, body } } (resposta própria para o commit de partida <sha>...branch) }
 //   raw:     { "CHANGELOG.md": { status, body }, "VERSION": { status, body } }
 //   admin:   { status }
 import fs from 'node:fs';
@@ -26,7 +27,9 @@ const servidor = http.createServer((req, res) => {
     return;
   }
   if (url.pathname.startsWith('/repos/')) {
-    const cmp = c.compare || { status: 404, body: {} };
+    let cmp = c.compare || { status: 404, body: {} };
+    const partida = /\/compare\/([0-9a-f]{40})\.\.\./.exec(url.pathname);
+    if (partida && cmp.por_base && cmp.por_base[partida[1]]) cmp = cmp.por_base[partida[1]];
     const pagina = url.searchParams.get('page') || '1';
     const corpo = pagina !== '1' && cmp.paginas && cmp.paginas[pagina] ? cmp.paginas[pagina] : cmp.body;
     setTimeout(() => {

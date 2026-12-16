@@ -63,7 +63,7 @@ test('clique fora usa composedPath; ler e contínua nascem em #tools e o convers
   const tools = html.slice(html.indexOf('id="tools"'), html.indexOf('</header>'));
   assert.ok(tools.includes('id="btnLer"') && tools.includes('id="btnContinua"'));
   assert.ok(html.includes('<script src="/sigilo.js"></script>'));
-  assert.ok(html.indexOf('<script src="/conversa.js">') > html.indexOf('<script src="/sigilo.js">'), 'o conversa.js move depois do sigilo.js');
+  assert.ok(html.indexOf('<script src="/conversa.js?v=tela1">') > html.indexOf('<script src="/sigilo.js">'), 'o conversa.js move depois do sigilo.js');
   assert.match(js, /menuVoz\.append\(btnLer, btnContinua\)/);
 });
 

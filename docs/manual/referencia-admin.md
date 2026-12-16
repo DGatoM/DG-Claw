@@ -53,6 +53,7 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente recriar` | Troca o container pelo da imagem nova e mantém casa, cofre, portas e rotinas. `--forcar` recria mesmo com a imagem igual | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente prioridade` | Mostra ou muda a prioridade de memória do agente (`alta`, `normal` ou `baixa`). Vale na próxima recriação | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente identidade` | Regrava só o `identidade.md`; vale na próxima sessão | [PERSONALIZAR.md](../PERSONALIZAR.md) |
+| `dgclaw implantacao verificar` (e `dgclaw implantacao ajuda`) | Confere se a instalação está pronta: versão e aviso de atualização, janela de risco de segurança, serviços e, em cada agente, o container, o login do motor e uma prova de resposta (card descartável que pede a palavra PRONTO, até 180 s; só vale a resposta exatamente PRONTO). Cada item sai como OK, AVISO, FALHA ou INCONCLUSIVO, com a causa e o que fazer. Aceita `--json`, `--sem-prova`, `--agente <slug>` e `--so-ler` (só lê o que já existe: não roda a checagem de versão, não grava nada, não avisa o Admin e não faz a prova). Saída 0 (sem FALHA, mesmo com avisos ou inconclusivos), 1 (ao menos uma FALHA) ou 2 (erro de uso ou ferramenta ausente) | [FROTA.md](../FROTA.md) |
 | `dgclaw agente cofre` | Guarda, revoga, lista ou aplica chaves de API do agente (`guardar`, `revogar`, `listar`, `aplicar`). O valor vem sempre pelo STDIN | [COFRE-POR-API.md](../COFRE-POR-API.md) |
 | `dgclaw agente tela` | Confere a Tela do agente e diz, linha a linha, o que falta | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
 | `dgclaw agente tela-senha` | Troca a senha da Tela (6 a 8 caracteres ASCII, pelo STDIN) | [TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) |
@@ -144,6 +145,19 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw sentinela reserva` | Mostra (`estado`), libera (`liberar`) ou recria (`recriar`) a reserva de disco | [SENTINELA.md](../SENTINELA.md) |
 | `dgclaw sentinela testar-avisos` | Manda um aviso de teste em cada canal configurado e diz qual chegou (`--json`) | [SENTINELA.md](../SENTINELA.md) |
 | `dgclaw sentinela configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (token e senhas sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [SENTINELA.md](../SENTINELA.md) |
+
+### Relatório noturno de uso
+
+Só para servidores em plano de manutenção. Vem desligado. Manda a quem dá suporte só números e categorias de lista fechada, nunca um trecho de conversa.
+
+| Comando | Para que serve | Detalhe |
+| --- | --- | --- |
+| `dgclaw relatorio-noturno ajuda` | Mostra a ajuda do relatório noturno | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno configurar` | Com `--perguntar`, pergunta cada ajuste no terminal (tokens sem eco); sem ele, lê `CHAVE=valor` da entrada padrão. Segredo nunca vai em argumento | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno rodar` | Monta e envia o relatório agora; com `--ensaio` só mostra o que mandaria (`--json`) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno estado` | O que está configurado (sem mostrar segredo), se o envio toda noite está ligado e o resultado do último envio | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno ligar` | Liga o envio toda noite (exige destino configurado) | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
+| `dgclaw relatorio-noturno desligar` | Desliga o envio toda noite e mantém a configuração | [RELATORIO-NOTURNO.md](../RELATORIO-NOTURNO.md) |
 
 ### Botão de emergência
 
