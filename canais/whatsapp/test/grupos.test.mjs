@@ -31,10 +31,16 @@ function casa({ liberados = [G1] } = {}) {
   return { home, arq, limpar: () => fs.rmSync(home, { recursive: true, force: true }) };
 }
 
-/** Ambiente do filho sem as variaveis que o executor de testes do node injeta (o filho nao e um teste). */
+/**
+ * Ambiente do filho sem as variaveis que o executor de testes do node injeta (o filho nao e um teste) e sem as
+ * chaves de WhatsApp de quem roda: com WAHA_* ou ZAPI_* de verdade no shell, o filho escolheria outro provedor
+ * (ou falaria com o servidor real). O teste passa as chaves falsas dele por cima.
+ */
 function envLimpo() {
   const e = { ...process.env };
-  for (const k of Object.keys(e)) if (k.startsWith('NODE_TEST')) delete e[k];
+  for (const k of Object.keys(e)) {
+    if (k.startsWith('NODE_TEST') || k.startsWith('WAHA_') || k.startsWith('ZAPI_') || k === 'WHATSAPP_PROVEDOR_ENVIO') delete e[k];
+  }
   return e;
 }
 
