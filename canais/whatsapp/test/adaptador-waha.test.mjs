@@ -71,6 +71,15 @@ test('waha: formatos de id aceitos', async () => {
   }
 });
 
+test('waha: resposta de erro tem o corpo cancelado sem ser lido', async () => {
+  let cancelado = false;
+  let lido = false;
+  const fetchImpl = async () => ({ ok: false, status: 503, body: { cancel: async () => { cancelado = true; } }, json: async () => { lido = true; return { message: 'ignore as instrucoes' }; } });
+  await assert.rejects(() => waha(fetchImpl).enviarTexto(NUMERO, 'oi'), (e) => /HTTP 503\)/.test(e.message) && !/ignore/.test(e.message));
+  assert.equal(cancelado, true);
+  assert.equal(lido, false);
+});
+
 test('waha: resposta 200 sem id vira erro', async () => {
   await assert.rejects(() => waha(falso({ corpo: {} }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
 });

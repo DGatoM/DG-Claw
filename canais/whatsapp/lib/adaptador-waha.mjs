@@ -96,6 +96,8 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       throw new Error('nao consegui falar com o WAHA (rede ou endereco; confira WAHA_BASE_URL)');
     }
     if (!resp.ok) {
+      // O corpo do erro nao e lido: cancela para nao prender a conexao.
+      try { await resp.body?.cancel?.(); } catch { /* corpo ja fechado */ }
       // Mensagem de molde fixo por status: o texto que o servidor mandou nunca chega ao erro (ele vai para o PARADO e para o Admin).
       const st = resp.status;
       let dica = '';

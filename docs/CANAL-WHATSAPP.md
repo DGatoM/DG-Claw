@@ -378,9 +378,9 @@ As chaves ficam no cofre do agente:
   https://waha.devlike.pro/docs/how-to/security/), nunca a chave administrativa do servidor, porque ela abre as
   sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente. Na chave da sessão,
   deixe ligadas só as permissões `send` e `read` (envio e lista de grupos) e desligue `control`, `setting`, `app` e
-  `delete`, para que uma chave vazada não consiga encerrar nem reconfigurar a sessão. Mesmo assim, `read` deixa ler
-  as conversas e os contatos da sessão e `send` deixa mexer em grupos; se você quer limitar a chave ao envio e à lista
-  de grupos, publique o WAHA atrás de um proxy que só deixe passar `POST /api/sendText` e `GET /api/<sessão>/groups`;
+  `delete`, para que uma chave vazada não consiga encerrar nem reconfigurar a sessão. Mesmo assim, com `read` e
+  `send` a chave lê as conversas, os contatos e os grupos da sessão e manda mensagens por ela: guarde-a com o mesmo
+  cuidado da senha do número;
 - `WAHA_SESSAO`, opcional, com padrão `default`;
 - `WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`, opcionais e sempre juntas, para servidor atrás do
   Cloudflare Access.
