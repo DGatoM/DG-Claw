@@ -8,19 +8,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-16 - Revisão adversarial insiste: "trocar só WAHA_BASE_URL leva a chave para a nova origem" (PR #236)
-- **Sintoma:** o Codex apontou a mesma classe em várias rodadas seguidas do PR #236 (rodadas 2 a 10, subindo de média
-  para alta na 10): credencial segue a URL trocada no cofre. Trocar só `WAHA_BASE_URL` faz a próxima chamada mandar
-  `WAHA_API_KEY` e as chaves do Cloudflare Access ao endereço novo.
-- **Causa:** o revisor não enxerga a fronteira de confiança do cofre. `/api/cofre` é só do dono (403 para qualquer outro
-  chamador, inclusive o agente), toda escrita exige Origin do próprio painel (CSRF) e quem rouba a sessão do dono já fala
-  com o Admin root, que lê o `cofre.env`. Não existe quem troque a URL sem já poder ler ou trocar a chave.
-- **Decisão:** conselho dos anciões (Codex e Fable, 16/12/2026) escolheu recusar de vez e documentar a fronteira:
-  comentário no `fetch` de `canais/whatsapp/lib/adaptador-waha.mjs` e seção no PR. Trava só no adaptador criaria uma
-  regra que nenhum outro par `_URL` + chave do cofre segue. O aviso na tela do cofre ("a chave vai para o endereço novo")
-  fica como sugestão para PR próprio, valendo para todos os pares.
-- **Regra:** achado de revisão que volta na 3ª rodada depois de recusado vai para o conselho uma vez. Se a recusa se
-  mantiver, ela fica escrita no próprio código, no ponto apontado, para o revisor ler a fronteira junto com a linha.
+### 2026-12-16 - A chave do WAHA vai para a origem que estiver em WAHA_BASE_URL (PR #236)
+- **Sintoma:** trocar só `WAHA_BASE_URL` no cofre faz a próxima chamada mandar `WAHA_API_KEY` e, se houver, as duas
+  chaves do Cloudflare Access ao endereço novo. A revisão adversarial do PR #236 apontou isso nas rodadas 2 a 11.
+- **Causa:** o adaptador lê as variáveis do ambiente do agente e não liga a chave a uma origem. O ambiente vem do cofre
+  global (`/run/dgclaw/cofre/global.env`) e depois do cofre do agente (`cofre.env`), na ordem de
+  `container/units/dgclaw-runner.service`, então uma URL de um cofre pode se juntar com a chave do outro.
+- **Fato técnico da fronteira:** `/api/cofre` responde 403 a quem não é o dono, inclusive ao agente; toda escrita exige
+  a Origin do próprio painel; o GET do cofre não devolve valor. O adaptador exige `https://`, recusa usuário, senha,
+  parâmetros e âncora na URL e usa `redirect: 'error'`.
+- **Situação:** em aberto. Se vai ou não existir um vínculo entre chave e origem no cofre, valendo para todos os pares
+  `_URL` + chave, é uma decisão do mantenedor.
 
 ### 2026-12-16 - Erro 5xx no envio pelo WAHA dizia "tente mais tarde" (PR #236)
 - **Sintoma:** HTTP 502/504 no `POST /api/sendText` gravava no PARADO "erro no servidor do WAHA; tente mais tarde".

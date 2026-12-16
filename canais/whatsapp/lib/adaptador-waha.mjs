@@ -84,11 +84,10 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
   async function chamar(caminho, init, oQue, { envio = false } = {}) {
     let resp;
     try {
-      // Fronteira de confianca (decidida no PR #236, conselho de 16/12/2026): a chave e as credenciais do Cloudflare
-      // Access vao para a origem que esta em WAHA_BASE_URL, sem vinculo extra. Quem grava o cofre e so o dono
-      // (/api/cofre da 403 a qualquer outro chamador, inclusive o agente; escrita exige a Origin do painel), e o dono
-      // tambem le e troca a chave pelo Admin. Trocar so a URL nao da a ninguem uma chave que ele ja nao tenha.
-      // Uma trava de origem, se vier, pertence ao cofre e vale para todos os pares _URL + chave, nao so ao WAHA.
+      // Origem e credenciais vem do ambiente do agente (cofre global e depois cofre do agente, na ordem do runner):
+      // base sai de WAHA_BASE_URL; X-Api-Key de WAHA_API_KEY; CF-Access-* de WAHA_CF_ACCESS_CLIENT_ID/SECRET.
+      // Aqui so se confere https sem usuario, senha, parametros ou ancora, e redirecionamento e recusado.
+      // Nao ha vinculo entre a chave e a origem: as credenciais vao para a origem que estiver na URL.
       resp = await fetchImpl(`${base}${caminho}`, {
         ...init,
         headers: cabecalhos,
