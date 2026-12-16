@@ -261,3 +261,5 @@ A lista completa está em [o-que-nao-faz.md](o-que-nao-faz.md). Os pontos que ma
 ## Onde está cada coisa para o Admin
 
 As rotas e os comandos desta página estão em [referencia-admin.md](referencia-admin.md).
+
+Em **Recursos da empresa** (`/empresa`), o dono escolhe quais chaves, logins de navegador e skills cada agente ou papel recebe. A chave pessoal prevalece quando o nome coincide. As famílias de API são `/api/v1/empresa` e `/api/v1/sessao-empresa`. O [guia da empresa](../../web/docs/EMPRESA.md) descreve as telas, a renovação de sessão e o inventário por agente.

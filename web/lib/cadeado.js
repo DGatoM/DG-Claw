@@ -37,7 +37,7 @@ const JANELA_FALHAS_MS = 10 * 60 * 1000;
 const FALHAS_POR_SESSAO = 10;
 const FALHAS_POR_IP = 20;
 const RX_PASSKEY_ID = /^pk_[0-9a-f]{12}$/;
-const RX_TITULAR = /^(?:dono|colaborador:[A-Za-z0-9_-]{8,64})$/;
+const RX_TITULAR = /^(?:dono|(?:dono|colaborador):[A-Za-z0-9_-]{8,64})$/;
 const MSG_TRAVADO = 'A tela está travada por falta de uso. Destrave com o Face ID (ou entre de novo com a senha).';
 const TRANSPORTES = new Set(['internal', 'hybrid', 'usb', 'nfc', 'ble', 'smart-card']);
 
@@ -200,7 +200,7 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
   }
 
   // ── quem é quem ──────────────────────────────────────────────────────────
-  const titularDe = (sessao) => (!sessao || sessao.via ? null : (sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : 'dono'));
+  const titularDe = (sessao) => (!sessao || sessao.via ? null : (sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao.dono_id ? 'dono:' + sessao.dono_id : 'dono')));
   const lerCookie = (req, nome) => H.parseCookies(req.headers.cookie)[nome];
   function chaveSessao(req) {
     const t = lerCookie(req, NOME_COOKIE);
@@ -859,13 +859,13 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
 
   /** Sessão nova criada com senha nasce destravada, no aparelho que já tem cadeado. */
   /** Antes de a sessão nova ser gravada: se o aparelho já tem cookie válido, a marca entra na MESMA escrita que cria a sessão. */
-  function marcaParaSessaoNova({ req, colaborador }) {
-    const titular = colaborador ? `colaborador:${colaborador.id}` : 'dono';
+  function marcaParaSessaoNova({ req, colaborador, dono }) {
+    const titular = colaborador ? `colaborador:${colaborador.id}` : dono ? `dono:${dono.id}` : 'dono';
     const ap = aparelhoDe(req);
     return ap && aparelhoLigado(req, titular) ? { cadeado_exige: true, aparelho_hash: ap.hash } : null; // (campo do auth.js, não da passkey)
   }
-  function aoCriarSessao({ token, req, colaborador, expira }) {
-    const titular = colaborador ? `colaborador:${colaborador.id}` : 'dono';
+  function aoCriarSessao({ token, req, colaborador, dono, expira }) {
+    const titular = colaborador ? `colaborador:${colaborador.id}` : dono ? `dono:${dono.id}` : 'dono';
     salvaEstado(); // a sessão nova pode ter derrubado as mais antigas da mesma pessoa no auth: limpa os registros delas
     const ap = aparelhoDe(req);
     if (!ap || !aparelhoLigado(req, titular)) return;

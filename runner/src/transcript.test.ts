@@ -5,7 +5,7 @@ import path from "node:path";
 import { pastaTemporaria, prepararAmbiente } from "./apoio-teste.js";
 
 prepararAmbiente("transcript");
-const { loginExpiradoNoFimDoTranscript } = await import("./transcript.js");
+const { loginExpiradoNoFimDoTranscript, erroDeSistemaNoFimDoTranscript, categoriaDoErroDeSistema } = await import("./transcript.js");
 
 const config = pastaTemporaria("transcript-config");
 const ID = "11111111-2222-3333-4444-555555555555";
@@ -28,7 +28,7 @@ const sintetica = (ms: number) => ({
 });
 
 test("o erro sintético depois do último turno normal conta como login expirado, com a hora dele", () => {
-  gravar([pedido(T0), normal(T0 + 1000), pedido(T0 + 2000), sintetica(T0 + 3000), { type: "system", subtype: "turn_duration", timestamp: ts(T0 + 3500) }]);
+  gravar([pedido(T0), normal(T0 + 1000), pedido(T0 + 2000), sintetica(T0 + 3000), { type: "ai-title", timestamp: ts(T0 + 3500) }]);
   const r = loginExpiradoNoFimDoTranscript(ID, 0, config);
   assert.equal(r.expirado, true);
   assert.equal(r.quando, T0 + 3000);
@@ -54,7 +54,42 @@ test("mensagem sintética que não é de login (outro erro de API) não conta", 
 test("sem arquivo ou com linha truncada no fim: não afirma nada, e diz por quê", () => {
   assert.equal(loginExpiradoNoFimDoTranscript("nao-existe", 0, config).expirado, false);
   fs.writeFileSync(arquivo, JSON.stringify(pedido(T0)) + "\n" + JSON.stringify(sintetica(T0 + 1000)) + "\n{\"type\":\"assis");
-  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, true, "a linha cortada no fim é ignorada");
+  const r = loginExpiradoNoFimDoTranscript(ID, 0, config);
+  assert.equal(r.expirado, false, "linha final incompleta é sem prova: a próxima leitura decide");
+  assert.match(r.motivo, /incompleta/);
+});
+
+test("login expirado segue as regras do leitor novo: subagente ignorado, outro registro depois do erro é sem prova", () => {
+  gravar([pedido(T0), sintetica(T0 + 1000), { ...normal(T0 + 2000), isSidechain: true }]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, true, "resposta de subagente não encerra o erro");
+  gravar([pedido(T0), normal(T0 + 500), { ...sintetica(T0 + 1000), isSidechain: true }]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, false, "erro de subagente não é o desfecho");
+  gravar([pedido(T0), sintetica(T0 + 1000), { type: "system", subtype: "compact_boundary", timestamp: ts(T0 + 2000) }]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, false);
+  gravar([pedido(T0), sintetica(T0 + 1000), { type: "queue-operation", operation: "dequeue", timestamp: ts(T0 + 2000) }]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, false, "a fila puxou a próxima mensagem");
+});
+
+test("a contabilidade que o Claude Code grava depois do erro (cauda real) não esconde o erro", () => {
+  const t = (ms: number) => ts(T0 + ms);
+  gravar([
+    pedido(T0),
+    sintetica(T0 + 1000),
+    { type: "queue-operation", operation: "enqueue", timestamp: t(1100), content: "mensagem nova" },
+    { type: "system", subtype: "informational", timestamp: t(1200), content: "Automatic continue stopped" },
+    { type: "cost-state", timestamp: t(1300) },
+    { type: "file-history-snapshot", messageId: "x" },
+    { type: "last-prompt", lastPrompt: "oi" },
+    { type: "session-owner", timestamp: t(1400) },
+    { type: "attachment", timestamp: t(1500) },
+  ]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, true);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).categoria, "login");
+});
+
+test("server_error que fala em 'Failed to authenticate' não é login expirado", () => {
+  gravar([pedido(T0), { ...sintetica(T0 + 1000), error: "server_error", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "API Error: 500 Failed to authenticate with the upstream service" }] } }]);
+  assert.equal(loginExpiradoNoFimDoTranscript(ID, 0, config).expirado, false);
 });
 
 test("acharArquivoDaSessao: erro numa pasta de projeto não interrompe a busca; só é inconclusivo se não achar em nenhuma", async () => {
@@ -74,4 +109,133 @@ test("acharArquivoDaSessao: erro numa pasta de projeto não interrompe a busca; 
   const vazio = inspecionarArquivoDaSessao(id, cfg);
   assert.equal(vazio.estado, "inconclusivo");
   assert.match((vazio as { motivo: string }).motivo, /ELOOP|too many/i);
+});
+
+const sistema = (ms: number, error: string, texto: string, extra: Record<string, unknown> = {}) => ({
+  type: "assistant",
+  timestamp: ts(ms),
+  isApiErrorMessage: true,
+  error,
+  message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: texto }] },
+  ...extra,
+});
+const LIMITE = "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) · out of usage credits";
+const ASSINATURA = "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing";
+
+test("categoriaDoErroDeSistema: os casos reais, com as mesmas categorias do saude_sessao.py", () => {
+  const casos: Array<[string | null, string, string]> = [
+    ["authentication_failed", "Login expired · Please run /login", "login"],
+    ["rate_limit", LIMITE, "limite"],
+    ["rate_limit", "You've hit your 5-hour limit", "limite"],
+    [null, "You've hit your session limit", "limite"],
+    ["server_error", "API Error: 529 Overloaded. This is a server-side issue, usually temporary", "sobrecarga"],
+    ["server_error", "API Error: 500 Internal server error", "sobrecarga"],
+    ["server_error", "The response stopped arriving before it finished.", "sobrecarga"],
+    ["oauth_org_not_allowed", ASSINATURA, "assinatura"],
+    ["server_error", "API Error: 500 authentication backend unavailable", "sobrecarga"],
+    ["rate_limit", "Pay or renew; you've hit your limit", "limite"],
+    ["oauth_org_not_allowed", "Login expired", "assinatura"],
+    ["codigo_novo", "Your organization's payment is past due", "assinatura"],
+    [null, "see settings/billing", "limite"],
+    [null, ASSINATURA, "assinatura"],
+    [null, "prompt is too long: 250000 tokens > 200000 maximum", "erro_api"],
+    [null, "algo que ninguém classificou", "erro_api"],
+  ];
+  for (const [error, texto, categoria] of casos) assert.equal(categoriaDoErroDeSistema(error, texto), categoria, texto);
+});
+
+test("erroDeSistemaNoFimDoTranscript: o limite semanal no fim conta, com categoria, texto e hora", () => {
+  gravar([pedido(T0), normal(T0 + 1000), pedido(T0 + 2000), sistema(T0 + 3000, "rate_limit", LIMITE)]);
+  const r = erroDeSistemaNoFimDoTranscript(ID, T0, config);
+  assert.equal(r.erro, true);
+  assert.equal(r.categoria, "limite");
+  assert.equal(r.texto, LIMITE);
+  assert.equal(r.quando, T0 + 3000);
+});
+
+test("erroDeSistemaNoFimDoTranscript: assinatura pendente vira assinatura, não login", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "oauth_org_not_allowed", ASSINATURA)]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).categoria, "assinatura");
+});
+
+test("erroDeSistemaNoFimDoTranscript: 'No response requested.' (sintética sem isApiErrorMessage) não conta", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "", "No response requested.", { isApiErrorMessage: false })]);
+  const r = erroDeSistemaNoFimDoTranscript(ID, 0, config);
+  assert.equal(r.erro, false);
+  assert.equal(r.categoria, null);
+});
+
+test("erroDeSistemaNoFimDoTranscript: linha mais velha que o começo do turno não conta", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE)]);
+  const r = erroDeSistemaNoFimDoTranscript(ID, T0 + 5000, config);
+  assert.equal(r.erro, false);
+  assert.match(r.motivo, /anterior ao começo do turno/);
+});
+
+test("erroDeSistemaNoFimDoTranscript: se o agente falou depois do erro, o incidente acabou", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), pedido(T0 + 2000), normal(T0 + 3000)]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).erro, false);
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), pedido(T0 + 2000)]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).erro, false, "mensagem nova do usuário: o turno segue");
+});
+
+test("erroDeSistemaNoFimDoTranscript: sem arquivo não afirma nada", () => {
+  const r = erroDeSistemaNoFimDoTranscript("nao-existe", 0, config);
+  assert.equal(r.erro, false);
+  assert.equal(r.categoria, null);
+});
+
+test("erroDeSistemaNoFimDoTranscript: linha de subagente (isSidechain) depois do erro é ignorada", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), { ...normal(T0 + 2000), isSidechain: true }]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).categoria, "limite");
+  gravar([pedido(T0), normal(T0 + 500), { ...sistema(T0 + 1000, "rate_limit", LIMITE), isSidechain: true }]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).erro, false, "erro de subagente não é o desfecho do turno");
+});
+
+test("erroDeSistemaNoFimDoTranscript: contabilidade depois do erro é pulada; compact e fila puxando a próxima mensagem não", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), { type: "ai-title", timestamp: ts(T0 + 1500) }, { type: "last-prompt" }]);
+  assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).erro, true);
+  for (const outro of [
+    { type: "system", subtype: "compact_boundary", timestamp: ts(T0 + 2000) },
+    { type: "queue-operation", operation: "dequeue", timestamp: ts(T0 + 2000) },
+  ]) {
+    gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), outro]);
+    const r = erroDeSistemaNoFimDoTranscript(ID, 0, config);
+    assert.equal(r.erro, false, JSON.stringify(outro));
+    assert.match(r.motivo, /sem prova/);
+  }
+});
+
+test("erroDeSistemaNoFimDoTranscript: depois do erro, user (com ou sem isMeta), assistant e 'No response requested.' são sem prova", () => {
+  for (const outro of [
+    pedido(T0 + 2000),
+    { ...pedido(T0 + 2000), isMeta: true },
+    normal(T0 + 2000),
+    sistema(T0 + 2000, "", "No response requested.", { isApiErrorMessage: false }),
+  ]) {
+    gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), outro]);
+    assert.equal(erroDeSistemaNoFimDoTranscript(ID, 0, config).erro, false, JSON.stringify(outro));
+  }
+});
+
+test("erroDeSistemaNoFimDoTranscript: última linha incompleta (JSON cortado) é sem prova", () => {
+  fs.writeFileSync(arquivo, [pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE)].map((l) => JSON.stringify(l)).join("\n") + '\n{"type":"assistant","timest');
+  const r = erroDeSistemaNoFimDoTranscript(ID, 0, config);
+  assert.equal(r.erro, false);
+  assert.match(r.motivo, /incompleta/);
+});
+
+test("erroDeSistemaNoFimDoTranscript: devolve o código estruturado", () => {
+  gravar([pedido(T0), sistema(T0 + 1000, "server_error", "API Error: 529 Overloaded")]);
+  const r = erroDeSistemaNoFimDoTranscript(ID, 0, config);
+  assert.equal(r.codigo, "server_error");
+  assert.equal(r.categoria, "sobrecarga");
+});
+
+test("erroDeSistemaNoFimDoTranscript: um attachment grande gravado depois do erro não esconde a linha", () => {
+  const grande = { type: "attachment", timestamp: ts(T0 + 1500), attachment: { type: "file", content: "x".repeat(18000) } };
+  gravar([pedido(T0), sistema(T0 + 1000, "rate_limit", LIMITE), grande]);
+  const r = erroDeSistemaNoFimDoTranscript(ID, 0, config);
+  assert.equal(r.erro, true);
+  assert.equal(r.categoria, "limite");
 });
