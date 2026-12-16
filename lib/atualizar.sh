@@ -598,7 +598,7 @@ atualizar_main() {
 
     atualizar_validar_parecer_pedido "$simular_pedido" "$segundo_plano" "$voltar"
     [ "$ATU_MODO" != parecer ] || ENSAIO=1   # ler o que muda nao pode mudar nada; so o parecer em si e gravado
-    exigir_ferramentas git jq tar sha256sum podman curl rsync
+    exigir_ferramentas git jq tar sha256sum podman curl rsync node findmnt
     carregar_env_dgclaw
     if [ ! -f "$DG_ETC/dgclaw.env" ]; then
         falha "o DG Claw nao parece instalado aqui: falta $DG_ETC/dgclaw.env." "instale primeiro: sudo ./install.sh --usuario <nome>"
