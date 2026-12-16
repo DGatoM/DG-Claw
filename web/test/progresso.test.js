@@ -29,7 +29,7 @@ async function cenario(t, estado = async () => 'inactive') {
 
 test('percentual e etapa por fase, sem diminuir dentro do mesmo pedido', async t => {
   const { db, base, ver } = await cenario(t);
-  const esperado = { enviando: [2, 'Enviando'], solicitado: [5, 'O Admin está lendo'], login: [85, 'Falta conectar a assinatura'], testando: [92, 'primeiro oi'], pronto: [100, 'Pronto!'] };
+  const esperado = { enviando: [2, 'Enviando'], solicitado: [5, 'O Admin está lendo'], login: [85, 'Agente criado. Conecte sua conta'], testando: [92, 'primeiro oi'], pronto: [100, 'Pronto!'] };
   let anterior = 0;
   for (const [fase, [pct, texto]] of Object.entries(esperado)) {
     db.gravar({ ...base, fase, mensagem: '' });
@@ -37,7 +37,7 @@ test('percentual e etapa por fase, sem diminuir dentro do mesmo pedido', async t
     assert.equal(pr.pct, pct, fase); assert.match(pr.etapa, new RegExp(texto)); assert.equal(pr.erro, null);
     assert.ok(pr.pct >= anterior); anterior = pr.pct;
     // o próximo marco nunca fica atrás do atual; fora do pronto, fica à frente
-    assert.ok(pr.proximo >= pr.pct, fase); if (fase !== 'pronto') assert.ok(pr.proximo > pr.pct, fase);
+    assert.ok(pr.proximo >= pr.pct, fase); if (fase === 'login') assert.equal(pr.proximo, pr.pct, 'esperando a pessoa conectar: a barra não anda'); else if (fase !== 'pronto') assert.ok(pr.proximo > pr.pct, fase);
   }
   db.gravar({ ...base, fase: 'solicitado', mensagem: '' });
   assert.equal((await ver()).pct, 100);

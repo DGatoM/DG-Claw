@@ -44,6 +44,17 @@
     document.getElementById('campoSenha').focus();
   }
 
+  /* Versões antigas guardavam o último usuário no navegador: apaga a chave velha. */
+  try { localStorage.removeItem('dgclaw-ultimo-usuario'); sessionStorage.removeItem('dgclaw-usuario-pendente'); } catch (e) { /* sem armazenamento: nada a apagar */ }
+
+  /* Tremida curta no formulário quando o login não passa (respeita "reduzir movimento"). */
+  const tremer = () => {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const f = document.getElementById('form');
+    if (f.animate) f.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(0)' }], { duration: 300, easing: 'ease-in-out' });
+  };
+  if (q.has('erro')) tremer();
+
   /* Olho: mostra e esconde a senha. */
   const ver = document.getElementById('verSenha');
   const campo = document.getElementById('campoSenha');
@@ -60,7 +71,20 @@
   /* Envio: o botão mostra o carregando e fica desabilitado (a página volta pelo bfcache com o botão normal). */
   const form = document.getElementById('form');
   const entrar = document.getElementById('entrar');
-  form.addEventListener('submit', () => {
+  form.addEventListener('submit', (ev) => {
+    // Validação do produto, em português (o form tem novalidate: sem os balões do navegador).
+    const usuarioEl = document.getElementById('usuario');
+    const vazios = (usuarioEl.value.trim() ? 0 : 1) + (campo.value ? 0 : 1);
+    if (vazios) {
+      ev.preventDefault();
+      const caixa = document.getElementById('erro');
+      caixa.classList.remove('info');
+      caixa.textContent = vazios === 2 ? 'Preencha o usuário e a senha.' : (usuarioEl.value.trim() ? 'Digite a sua senha.' : 'Digite o seu usuário.');
+      caixa.hidden = false;
+      (usuarioEl.value.trim() ? campo : usuarioEl).focus();
+      tremer();
+      return;
+    }
     setTimeout(() => {
       entrar.disabled = true;
       entrar.innerHTML = window.dsCarregando({ rotulo: 'Entrando', tamanho: 'p' }) + '<span>Entrando…</span>';

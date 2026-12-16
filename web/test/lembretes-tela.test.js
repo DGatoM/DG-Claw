@@ -82,6 +82,18 @@ test('página: cada estado dos avisos no aparelho tem frase e botões, inclusive
   assert.equal(Tela.fraseAvisos('iphone-precisa-instalar').ativar, false);
   assert.match(Tela.fraseAvisos('negado').texto, /bloqueou/);
   assert.match(Tela.fraseAvisos('sem-suporte').texto, /não aceita avisos/);
-  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00'), '20/10/2026 14:30');
-  assert.equal(Tela.fmt(null), '-');
+  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00', 'America/Sao_Paulo'), '20/10/2026 14:30');
+  assert.equal(Tela.fmt('2026-10-20T14:30:00-03:00', 'UTC'), '20/10/2026 17:30');
+  assert.equal(Tela.fmt('2026-10-20T17:30:00+00:00', 'America/Sao_Paulo'), '20/10/2026 14:30');
+  for (const ruim of [null, undefined, '', 'amanhã', '2026-13-45T99:00:00Z']) assert.equal(Tela.fmt(ruim, 'UTC'), 'sem data');
+  assert.equal(Tela.textoFuso('UTC', 'America/Sao_Paulo').startsWith('As datas das próximas vezes aparecem no fuso deste aparelho (America/Sao_Paulo).'), true);
+  assert.match(Tela.textoFuso('UTC', 'America/Sao_Paulo'), /O servidor está em UTC/);
+  assert.doesNotMatch(Tela.textoFuso('America/Sao_Paulo', 'America/Sao_Paulo'), /servidor/);
+  assert.doesNotMatch(Tela.textoFuso('UTC', 'America/Sao_Paulo'), /tudo no do aparelho|Horários no fuso/);
+  // fusos diferentes: a regra vira "horário do servidor" e a próxima vez "no seu horário"; iguais, nada muda
+  assert.equal(Tela.textoRegra('todo dia às 09:00', 'UTC', 'America/Sao_Paulo'), 'todo dia às 09:00 (horário do servidor)');
+  assert.equal(Tela.textoProxima('2026-10-20T09:00:00+00:00', 'UTC', 'America/Sao_Paulo'), '20/10/2026 06:00 (no seu horário)');
+  assert.equal(Tela.textoRegra('todo dia às 09:00', 'UTC', 'UTC'), 'todo dia às 09:00');
+  assert.equal(Tela.textoProxima('2026-10-20T09:00:00+00:00', 'UTC', 'UTC'), '20/10/2026 09:00');
+  assert.equal(Tela.textoProxima(null, 'UTC', 'America/Sao_Paulo'), 'sem data');
 });

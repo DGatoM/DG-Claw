@@ -28,6 +28,15 @@
     return lista.filter(a => a.tipo === 'admin').concat(lista.filter(a => a.tipo !== 'admin'));
   }
 
+  /** Como `ordenar`, mas quem precisa de login (`falta` ou `expirou`) vem primeiro. `selos` anda na ordem de `agentes`. */
+  function ordenarPorLogin(agentes, selos) {
+    const lista = Array.isArray(agentes) ? agentes : [];
+    const ss = Array.isArray(selos) ? selos : [];
+    const precisa = a => { const i = lista.indexOf(a); const s = ss[i]; return !!s && (s.chave === 'falta' || s.chave === 'expirou'); };
+    const base = ordenar(lista);
+    return base.filter(precisa).concat(base.filter(a => !precisa(a)));
+  }
+
   /** O agente principal é o primeiro agente de trabalho da lista já ordenada; null se não houver. */
   function principal(agentes) {
     return ordenar(agentes).find(a => a.tipo !== 'admin') || null;
@@ -82,15 +91,31 @@
   const RX_CODIGO_RUIM = /c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired|n[ãa]o terminou/i;
   const RX_PRAZO = /n[ãa]o foi conclu[íi]do em \d+ minutos|foi cancelado|passou de \d+ min/i;
 
-  const FRASE_CODIGO_RUIM = 'O código não valeu. Ele vence em poucos minutos e só serve uma vez. Toque em Gerar novo link e cole o código novo logo em seguida.';
-  const FRASE_PRAZO = 'O prazo de 15 minutos acabou e o login foi cancelado. Toque em Gerar link de login e termine tudo sem demorar.';
+  const FRASE_CODIGO_RUIM = 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
+  const FRASE_PRAZO = 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.';
+  const FRASE_FALHA_VAZIA = 'O login terminou sem conectar a conta. Gere um link novo para tentar de novo.';
+  // O runner às vezes já começa a mensagem com "O login não deu certo": a tela não repete.
+  const RX_PREFIXO_FALHA = /^\s*o login n[ãa]o deu certo\s*[:.,;-]*\s*/i;
+
+  // Os três passos do login, iguais na página, no cartão do modal e na aba Status do painel.
+  const PASSOS_CODIGO = [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar.',
+  ];
+  // Login por código de dispositivo (Codex): a pessoa digita o código na página, não cola aqui.
+  const PASSOS_DISPOSITIVO = [
+    'Toque em Abrir a página de login e entre na sua conta.',
+    'Quando a página pedir, digite o código grande abaixo.',
+    'Volte para cá: esta tela confere sozinha e avisa quando o login terminar.',
+  ];
 
   /** Uma mensagem de falha do estado `falhou` (o runner descreve o que houve): código ruim, prazo ou o texto dele. */
   function traduzFalha(mensagem) {
-    const t = String(mensagem || '').trim();
+    const t = String(mensagem || '').replace(RX_PREFIXO_FALHA, '').trim();
     if (RX_PRAZO.test(t)) return FRASE_PRAZO;
     if (RX_CODIGO_RUIM.test(t)) return FRASE_CODIGO_RUIM;
-    return t || 'O login terminou sem conectar a conta. Toque em Gerar link de login para tentar de novo.';
+    return t || FRASE_FALHA_VAZIA;
   }
 
   const ACOES = {
@@ -122,6 +147,7 @@
       return { sessaoExpirada: false, texto: 'O agente não respondeu' + (msg ? ' (' + msg + ')' : '') + '. Tente de novo em instantes; se continuar, avise o dono do DG Claw.' };
     }
     if (status === 400) {
+      if (acao === 'codigo' && !msg) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
       return { sessaoExpirada: false, texto: msg || ('O painel recusou o pedido para ' + fazer + '. Confira o que foi digitado e tente de novo.') };
     }
     if (status === 409) {
@@ -137,6 +163,7 @@
     }
     if (acao === 'codigo' && RX_CODIGO_RUIM.test(msg)) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
     if (RX_PRAZO.test(msg)) return { sessaoExpirada: false, texto: FRASE_PRAZO };
+    if (acao === 'codigo' && !msg) return { sessaoExpirada: false, texto: FRASE_CODIGO_RUIM };
     return { sessaoExpirada: false, texto: 'Não consegui ' + fazer + ' (erro ' + status + (msg ? ': ' + msg : '') + '). Tente de novo e, se repetir, ' + (colaborador ? 'avise o dono do DG Claw.' : 'peça ajuda ao Admin.') };
   }
 
@@ -208,13 +235,13 @@
       case 'aguardando_codigo':
         return Object.assign(base, {
           fase: 'codigo', link: LC.linkSeguro(d.link), campoCodigo: true, cancelar: true, novoLink: true,
-          passos: ['Abra a página de login e entre com a sua conta do ' + prov + '.', 'No fim, a página mostra um código. Copie e cole aqui embaixo.'],
+          passos: PASSOS_CODIGO.slice(),
           aviso: 'Falta colar o código que a página mostrou',
         });
       case 'aguardando_navegador':
         return Object.assign(base, {
           fase: 'navegador', link: LC.linkSeguro(d.link), codigoDispositivo: d.codigoDispositivo ? String(d.codigoDispositivo) : null, cancelar: true, novoLink: true,
-          passos: ['Abra a página de login e entre com a sua conta.', 'Quando a página pedir, digite o código grande abaixo. Eu espero você terminar.'],
+          passos: PASSOS_DISPOSITIVO.slice(),
           aviso: 'Esperando você terminar o login na página',
         });
       case 'concluido':
@@ -318,5 +345,5 @@
     };
   }
 
-  return { deveAbrirModal, agentesNovosParaModal, modalCompleto, textosModal, provedoresDoAgente, escolhaDeIA, pronto, ROTULO_ADMIN, ROTULO_PRINCIPAL, ROTULO_TRABALHO, PAPEL_ADMIN, PAPEL_PRINCIPAL, PAPEL_TRABALHO, ordenar, principal, papel, selo, limpaCodigo, traduzFalha, traduzErro, visaoCartao, tudoConectado, emAndamento };
+  return { PASSOS_CODIGO, PASSOS_DISPOSITIVO, FRASE_CODIGO_RUIM, ordenarPorLogin, deveAbrirModal, agentesNovosParaModal, modalCompleto, textosModal, provedoresDoAgente, escolhaDeIA, pronto, ROTULO_ADMIN, ROTULO_PRINCIPAL, ROTULO_TRABALHO, PAPEL_ADMIN, PAPEL_PRINCIPAL, PAPEL_TRABALHO, ordenar, principal, papel, selo, limpaCodigo, traduzFalha, traduzErro, visaoCartao, tudoConectado, emAndamento };
 });

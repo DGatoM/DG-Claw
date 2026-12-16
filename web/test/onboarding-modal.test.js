@@ -16,10 +16,10 @@ test('textoPilula: antes do envio, criando, parou e pronto', () => {
   for (const tela of ['inicio', 'boas-vindas', 'formulario']) {
     assert.equal(O.textoPilula({ tela, fase: 'boas-vindas', nome: 'Sofia' }), 'Continuar a criação do agente');
   }
-  assert.equal(O.textoPilula({ tela: 'criando:x', fase: 'criando', nome: 'Sofia' }), 'Criando o Sofia… ver');
-  assert.equal(O.textoPilula({ tela: 'x', fase: 'login', nome: '' }), 'Criando seu agente… ver');
-  assert.equal(O.textoPilula({ tela: 'x', fase: 'testando', nome: 'Sofia', comErro: true }), 'A criação do Sofia parou. Ver');
-  assert.equal(O.textoPilula({ tela: 'x', fase: 'pronto', nome: 'Sofia' }), 'Sofia está pronto. Ver');
+  assert.equal(O.textoPilula({ tela: 'criando:x', fase: 'criando', nome: 'Sofia' }), 'Criando Sofia… ver');
+  assert.equal(O.textoPilula({ tela: 'x', fase: 'login', nome: '' }), 'Falta conectar a conta. Ver');
+  assert.equal(O.textoPilula({ tela: 'x', fase: 'testando', nome: 'Sofia', comErro: true }), 'A criação de Sofia parou. Ver');
+  assert.equal(O.textoPilula({ tela: 'x', fase: 'pronto', nome: 'Sofia' }), 'Sofia chegou. Ver');
   for (const fase of ['solicitado', 'enviando', 'criando', 'testando', 'login', 'erro', 'pronto'])
     for (const comErro of [true, false])
       assert.doesNotMatch(O.textoPilula({ tela: 'x', fase, nome: 'Ana', comErro }), /[—–]/);
@@ -81,4 +81,38 @@ test('conversa.js usa o marcador só fora do dono, e o service worker subiu de v
 
 test('a chegada do agente reabre o modal mesmo se a pessoa o minimizou (criação pela conversa)', () => {
   assert.match(lê('onboarding.js'), /if \(pronto\) minimizado = false;\n\s*abreModal\(\);/);
+});
+
+test('assistente de criação: nada digitado vai para o armazenamento do navegador e o envio não se repete', () => {
+  const js = lê('onboarding.js');
+  assert.doesNotMatch(js, /onboarding-rascunho|gravaRascunho|lerRascunho/);
+  assert.doesNotMatch(js, /sessionStorage\.setItem\('dgclaw:/);
+  assert.match(js, /function enviarUma/);
+  assert.doesNotMatch(js, /await enviar\('Quero criar/);           // todo envio passa por enviarUma
+  assert.match(js, /if \(d\.fase !== 'boas-vindas' && d\.fase !== 'inativo'\)/); // criação já existente: abre o acompanhamento
+  // o cliente_id da etapa nasce antes do primeiro envio e é reaproveitado nas tentativas
+  assert.match(js, /idsDeEnvio\.has\(frase\)/);
+  assert.match(js, /enviar\(frase, idsDeEnvio\.get\(frase\)\)/);
+});
+
+test('formulário do agente: novalidate, mensagens do produto, botão de foto e texto sem a "mesma assinatura"', () => {
+  const js = lê('onboarding.js');
+  assert.equal((js.match(/ novalidate>/g) || []).length, 2);
+  assert.doesNotMatch(js, / required[ >]/);
+  assert.match(js, /Digite o nome do agente/);
+  assert.match(js, /Escolher foto/);
+  assert.match(js, /Nenhuma foto escolhida/);
+  assert.match(js, /'Gerando…'/);
+  assert.match(js, /Cada agente entra uma vez na sua conta da IA \(pode ser a mesma do Admin\)\. Vou te guiar nisso logo depois de criar\./);
+  assert.doesNotMatch(js, /mesma assinatura do Admin/);
+  assert.doesNotMatch(js, /Criando o /);
+});
+
+test('fase de login: a barra para e o lugar do percentual diz o que fazer', () => {
+  const js = lê('onboarding.js');
+  assert.match(js, /Agente criado\. Conecte sua conta para conversar\./);
+  assert.match(js, /esperaAluno = d\.fase === 'login'/);
+  assert.match(js, /!esperaAluno;/);
+  assert.match(lê('onboarding.css'), /\.nas-prog\[data-espera="1"\] \.nas-pct/);
+  assert.match(lê('onboarding.css'), /\.nas-pilula\{bottom:auto;top:calc\(var\(--header-h/);
 });

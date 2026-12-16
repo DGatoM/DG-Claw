@@ -24,6 +24,13 @@
     return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
   }
 
+  /** A mensagem de falha sem repetir o título ("O login não deu certo: ...") e, se a tela passar `ctx.traduzFalha`, em linguagem simples. */
+  function textoDaFalha(mensagem, ctx) {
+    const bruta = String(mensagem == null ? '' : mensagem).trim().replace(/^O login não deu certo[:.]?\s*/i, '');
+    if (ctx && typeof ctx.traduzFalha === 'function') return ctx.traduzFalha(bruta);
+    return bruta || 'O login terminou sem conectar a conta.';
+  }
+
   /**
    * O que o cartão mostra. `d` é a resposta de GET .../login (estado, link, codigoDispositivo,
    * mensagem, provedor, conferido, precisa_login). `ctx.iniciado` diz se o login foi começado
@@ -49,7 +56,9 @@
       case 'aguardando_codigo':
         return Object.assign(base, {
           fase: 'codigo', link: linkSeguro(d.link), campoCodigo: true, cancelar: true,
-          passos: ['Abra a página de login e entre com a sua conta.', 'No fim, a página mostra um código. Cole ele aqui embaixo.'],
+          passos: ['Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+                   'Copie o código que aparece no fim.',
+                   'Cole o código aqui e toque em Enviar código.'],
           aviso: 'Falta colar o código que a página mostrou',
         });
       case 'aguardando_navegador':
@@ -63,7 +72,7 @@
       case 'falhou':
         return Object.assign(base, {
           fase: 'falhou', titulo: 'O login não deu certo',
-          texto: d.mensagem ? String(d.mensagem) : 'O login terminou sem conectar a conta.',
+          texto: textoDaFalha(d.mensagem, ctx),
           botao: 'Tentar de novo', fechar: true, aviso: 'O login falhou',
         });
       default: {

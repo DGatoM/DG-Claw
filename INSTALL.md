@@ -23,6 +23,27 @@ inicial prepara esse acesso. O primeiro agente, o áudio e os canais são config
   (o instalador oficial recusa rodar sob `sudo` sem essa variável) e faça o login com `sudo -i`, seguido
   de `claude`.
 
+## O caminho mais simples: VPS com o Claude Code já instalado
+
+Se a sua hospedagem oferece um template de VPS com o **Claude Code** (o Claude já vem instalado), esse é o
+caminho recomendado. Contrate a VPS com esse template e abra o terminal dela. Primeiro crie uma pasta nova e
+privada só para a instalação, entre nela e só então abra o Claude:
+
+```sh
+pasta=$(mktemp -d /root/instalar-dgclaw-XXXXXX) && cd -- "$pasta" && pwd && claude
+```
+
+A linha mostra o caminho da pasta criada agora. Na primeira vez que o Claude Code abre numa pasta, ele
+mostra a tela **"Quick safety check"**, em inglês, com a opção **"No, exit"** já marcada. Se a pasta
+mostrada nessa tela é exatamente a que acabou de aparecer na linha acima, use a seta do teclado para marcar
+**"Yes, I trust this folder"** e aperte Enter. Se for qualquer outra, escolha **"No, exit"** e rode a linha
+de novo.
+
+Entre na sua conta e peça: **"Instala o DG Claw seguindo a instalação assinada de
+https://github.com/DGatoM/DG-Claw/blob/main/INSTALL.md: confere a chave e a tag antes de abrir qualquer
+arquivo do projeto"**. O Claude faz o resto e mostra os links no fim. Se preferir instalar na mão, siga a
+instalação assinada abaixo.
+
 ## Instalar a versão assinada
 
 Na própria VPS, use o Git, o `curl` e o `ssh-keygen` do sistema (pacotes `git`, `curl` e `openssh-client`; confira com `command -v git curl ssh-keygen`, que precisa mostrar os três caminhos, porque o bloco abaixo esconde as mensagens de erro).
@@ -75,7 +96,7 @@ Depois de conferir a assinatura e confirmar que deseja instalar, no mesmo diret�
 sudo ./install.sh --usuario admin --com-imagem
 ```
 
-Troque `admin` pelo usuário que você quer para o painel. O instalador não pede senha. No fim ele mostra
+Esse `admin` é o nome que você vai digitar para entrar no painel, e pode ser outro: troque pelo que você quiser. O instalador não pede senha. No fim ele mostra
 o **link do painel**, o **usuário**, um **link de primeiro acesso** e a frase **"Daqui pra frente é
 pelo painel"**. A senha nunca aparece no terminal.
 
@@ -233,7 +254,9 @@ do fluxo e a origem dos estados estão em [web/docs/PRIMEIRO-AGENTE.md](web/docs
 
 - **Motor sem login no root:** entre no Claude Code ou Codex, conforme a escolha, no root da VPS e
   repita a instalação.
-- **Terminal não acha o `claude`:** a pasta `~/.local/bin` não está no PATH. Rode
+- **Terminal não acha o `claude`** (aparece "command not found" logo depois de instalar pelo instalador
+  oficial): feche o terminal e abra de novo, ou rode a linha de PATH que o próprio instalador mostrou. Se
+  continuar, a pasta `~/.local/bin` não está no PATH. Rode
   `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc` e tente de novo.
 - **Porta ocupada:** a mensagem identifica o conflito. Confira o serviço existente antes de pará-lo.
 - **HTTPS não abriu:** confira se o domínio aponta para a VPS e se 80/443 estão liberadas no provedor.
@@ -260,6 +283,11 @@ Para atualizar um DG Claw já instalado, peça ao Admin: **"atualiza o DG Claw"*
 `/var/backups/dgclaw/`, baixa a versão nova, reinstala, recria a máquina de cada agente e confere que
 chaves, senha, memória, conversas, cofres e rotinas continuam como estavam. `sudo dgclaw atualizar --simular`
 mostra tudo sem mudar nada, e `sudo dgclaw atualizar --voltar <pasta-do-backup>` desfaz.
+
+**Reinstalar do zero:** a conversa antiga do Admin fica guardada fora da pasta do DG Claw: o histórico do
+painel em `/var/lib/dgclaw/web/` e as transcrições do Admin em `/root/.claude/projects/-opt-dgclaw-admin`
+(no Codex, `/root/.codex/sessions`). Apagar a pasta clonada e instalar de novo não apaga essas conversas,
+e elas voltam numa instalação nova.
 
 A [arquitetura](docs/ARQUITETURA.md) descreve os componentes. O [README](README.md) lista os serviços,
 as pastas e o procedimento para desfazer a instalação.

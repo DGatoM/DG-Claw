@@ -113,8 +113,10 @@ if (navigator.standalone === true ||
   <section id="perguntaCartao" class="pc pq" role="alertdialog" aria-live="polite" aria-label="Pergunta de escolha do agente" tabindex="-1" hidden></section></div>
 
 <aside id="alertasMensagem" data-tour="alertas" aria-label="Entregas e pedidos não vistos" hidden>
-  <div id="alertasPilha"></div>
-  <button id="alertasAjuda" type="button" aria-label="Tutorial dos alertas" title="Como funcionam os alertas de entrega e pedido">?</button>
+  <div id="alertasPilha" hidden>
+    <button id="alertasAjuda" type="button" class="alerta-item" title="Como funcionam os alertas de entrega e pedido"><span>Como funcionam os avisos</span></button>
+  </div>
+  <button id="alertasBotao" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="alertasPilha" aria-label="Avisos para ver"></button>
 </aside>
 <button id="btnFim" class="seta-fim" aria-label="Ir para a mensagem mais nova"
         title="Ir para a mensagem mais nova" hidden><svg class="ds-ico" aria-hidden="true"><use href="/ds/icones.svg#i-arrow-down"/></svg><span

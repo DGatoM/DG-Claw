@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const H = require('./http');
+const F = require('./lembretes-fuso');
 
 const TIPOS = ['decisao', 'preferencia', 'entrega', 'aprendizado', 'referencia', 'pedido', 'resumo_do_dia'];
 const ROTULO_TIPO = {
@@ -43,36 +44,52 @@ const TIMEOUT_RUNNER_MS = 4000;
 const REDISTRIBUI_A_CADA_MS = 10 * 60 * 1000;
 
 const RX_LINK = /^https?:\/\/[^\s<>"']+$/;
-const RX_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
 const pad = (n) => String(n).padStart(2, '0');
 
-/** ms -> ISO com fuso -03:00 (Brasília, sem horário de verão), como o Python. */
+/* Fuso em que os horários dos avisos são escritos e lidos: o do painel (config.tz), definido em
+   criarAvisos. Antes disso (ou se o fuso do painel for inválido) vale Brasília. */
+let fuso = 'America/Sao_Paulo';
+
+/** ms -> ISO no fuso do painel, com o deslocamento certo dele (ex.: -03:00 em Brasília, +00:00 em UTC). */
 function iso(ms) {
   if (ms === null || ms === undefined) return null;
-  const d = new Date(ms - 3 * 3600 * 1000);
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}-03:00`;
+  return F.isoLocal(ms, fuso);
 }
 
-/** ms -> "05/10 15:59" em Brasília. */
+/** ms -> "05/10 15:59" no fuso do painel. */
 function curto(ms) {
-  const d = new Date(ms - 3 * 3600 * 1000);
-  return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  const p = F.partes(ms, fuso);
+  return `${pad(p.dia)}/${pad(p.mes)} ${pad(p.hora)}:${pad(p.min)}`;
 }
 
-/** "AAAA-MM-DD" (meia-noite de Brasília) ou ISO (sem fuso vale Brasília) -> ms; null se não der. */
+/** Lê a entrada INTEIRA: AAAA-MM-DD, ou AAAA-MM-DDTHH:MM[:SS[.mmm]] com fuso opcional (Z, +HH:MM ou +HHMM).
+    Confere o calendário (mês 1-12, dia que existe naquele mês) e o relógio (hora 0-23, minuto e segundo 0-59).
+    Sem fuso vale o do painel: usa direto a rotina de fuso, que trata hora repetida e hora que não existe
+    (horário de verão), e os milissegundos são somados depois. Devolve ms, ou null se a entrada não vale. */
+const RX_MOMENTO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function lerMomento(v) {
+  const m = RX_MOMENTO.exec(v);
+  if (!m) return null;
+  const [ano, mes, dia] = [+m[1], +m[2], +m[3]];
+  const hora = m[4] === undefined ? 0 : +m[4], min = m[5] === undefined ? 0 : +m[5], seg = m[6] === undefined ? 0 : +m[6];
+  if (mes < 1 || mes > 12 || dia < 1 || dia > new Date(Date.UTC(ano, mes, 0)).getUTCDate()) return null;
+  if (hora > 23 || min > 59 || seg > 59) return null;
+  const mil = m[7] ? +m[7].padEnd(3, '0').slice(0, 3) : 0;
+  if (m[8]) {
+    const desloc = m[8] === 'Z' ? 0 : (m[8][0] === '-' ? -1 : 1) * (+m[8].slice(1, 3) * 60 + +m[8].slice(-2));
+    if (m[8] !== 'Z' && (+m[8].slice(1, 3) > 23 || +m[8].slice(-2) > 59)) return null;
+    return Date.UTC(ano, mes - 1, dia, hora, min, seg, mil) - desloc * 60000;
+  }
+  return F.localParaEpoch(fuso, ano, mes, dia, hora, min) + seg * 1000 + mil;
+}
+
+/** "AAAA-MM-DD" (meia-noite no fuso do painel) ou ISO (sem fuso vale o do painel) -> ms; null se não der. */
 function leMomento(valor) {
   let v = String(valor || '').trim();
   if (!v) return null;
-  if (RX_DIA.test(v)) {
-    const ms = Date.parse(`${v}T00:00:00-03:00`);
-    return Number.isNaN(ms) ? null : ms;
-  }
   if (v.includes('T')) v = v.replace(' ', '+'); // o '+' do fuso chega como espaço na query
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
-  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(v)) v += '-03:00';
-  const ms = Date.parse(v);
-  return Number.isNaN(ms) ? null : ms;
+  return lerMomento(v);
 }
 
 const ehAtivo = (a) => !a.retirado_em && !a.substituido_por;
@@ -275,6 +292,7 @@ function criarAvisos(opcoes) {
   const log = o.log || H.logPadrao;
   const agora = o.agora || (() => Date.now());
   const env = o.env || process.env;
+  if (config.tz && !F.erroDoFuso(config.tz)) fuso = config.tz;
   const arquivo = path.join(config.dataDir, 'avisos.json');
   const quemChamouInjetado = o.quemChamou;
   const desligado = () => String(env.DGCLAW_WEB_AVISOS || '').trim().toLowerCase() === 'off';

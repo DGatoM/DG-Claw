@@ -27,10 +27,10 @@ test('visao: início usa o texto e o nome do provedor', () => {
   assert.equal(LC.visao({ estado: 'nenhum', provedor: 'codex' }, {}).titulo, 'Conectar o seu Codex');
 });
 
-test('visao: Claude aguardando código mostra link, 2 passos, campo e cancelar', () => {
+test('visao: Claude aguardando código mostra link, 3 passos, campo e cancelar', () => {
   const v = LC.visao({ estado: 'aguardando_codigo', provedor: 'claude', link: 'https://claude.ai/o' }, {});
   assert.equal(v.fase, 'codigo'); assert.equal(v.link, 'https://claude.ai/o'); assert.equal(v.campoCodigo, true);
-  assert.equal(v.passos.length, 2); assert.equal(v.cancelar, true); assert.equal(v.codigoDispositivo, null);
+  assert.equal(v.passos.length, 3); assert.equal(v.cancelar, true); assert.equal(v.codigoDispositivo, null);
 });
 
 test('visao: Codex aguardando navegador mostra link e código de dispositivo, sem campo', () => {
@@ -68,4 +68,25 @@ test('conversa.js: /login é interceptado antes do envio, e a página carrega o 
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.html'), 'utf8');
   assert.ok(html.indexOf('/login-cartao.js') > 0 && html.indexOf('/login-cartao.js') < html.indexOf('/conversa.js'));
   assert.match(html, /id="loginCartao"[^>]*role="region"/);
+});
+
+test('visao: os 3 passos do código são os mesmos da página Conectar, com o rótulo real do botão', () => {
+  const v = LC.visao({ estado: 'aguardando_codigo', link: 'https://claude.ai/x', provedor: 'claude' }, { iniciado: true });
+  assert.deepEqual(v.passos, [
+    'Toque em Abrir a página de login e entre na sua conta (Continuar com Google ou o seu e-mail).',
+    'Copie o código que aparece no fim.',
+    'Cole o código aqui e toque em Enviar código.',
+  ]);
+});
+
+test('visao: falha não repete o título e usa a tradução da tela quando ela existe', () => {
+  const m = 'O login não deu certo: O login não foi concluído em 15 minutos e foi cancelado';
+  const cru = LC.visao({ estado: 'falhou', mensagem: m }, { iniciado: true });
+  assert.equal(cru.titulo, 'O login não deu certo');
+  assert.equal(cru.texto, 'O login não foi concluído em 15 minutos e foi cancelado');
+  const recebidas = [];
+  const t = LC.visao({ estado: 'falhou', mensagem: m }, { iniciado: true, traduzFalha: (x) => { recebidas.push(x); return 'frase simples'; } });
+  assert.equal(t.texto, 'frase simples');
+  assert.deepEqual(recebidas, ['O login não foi concluído em 15 minutos e foi cancelado']);
+  assert.equal(LC.visao({ estado: 'falhou' }, { iniciado: true }).texto, 'O login terminou sem conectar a conta.');
 });

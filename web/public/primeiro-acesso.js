@@ -11,8 +11,14 @@
   try { history.replaceState(null, '', location.pathname); } catch (e) { /* sem problema */ }
 
   fetch('/api/login-estado', { cache: 'no-store' }).then((r) => r.json()).then((j) => {
-    if (j && j.usuario) document.getElementById('quem').textContent = 'Usuário: ' + j.usuario;
-    if (j && j.sem_senha === false) mostra('Este painel já tem senha. Se o link foi usado, entre pelo login normal. Se não foi você, rode no servidor: sudo dgclaw senha');
+    if (j && j.usuario) {
+      // textContent e nós de texto: o nome vem do servidor e nunca entra como HTML.
+      const quem = document.getElementById('quem');
+      const nome = document.createElement('strong');
+      nome.textContent = String(j.usuario);
+      quem.replaceChildren('Seu usuário do painel é ', nome, '. Anote: você vai usar para entrar.');
+    }
+    if (j && j.sem_senha === false) mostra('Este painel já tem senha. Se o link foi usado, entre pelo login normal. Se não foi você, rode no servidor: sudo dgclaw senha trocar');
   }).catch(() => { /* a tela continua valendo sem o nome do usuário */ });
 
   if (!token) {
@@ -21,11 +27,31 @@
     return;
   }
 
+  /* Olho: mostra e esconde cada senha (igual ao do login). */
+  form.querySelectorAll('.ver-senha').forEach((ver) => {
+    ver.addEventListener('click', () => {
+      const campo = document.getElementById(ver.dataset.alvo);
+      const mostrar = campo.type === 'password';
+      campo.type = mostrar ? 'text' : 'password';
+      ver.setAttribute('aria-pressed', mostrar ? 'true' : 'false');
+      const rot = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+      ver.setAttribute('aria-label', rot); ver.title = rot;
+      ver.querySelector('use').setAttribute('href', '/ds/icones.svg#' + (mostrar ? 'i-eye-off' : 'i-eye'));
+      campo.focus();
+    });
+  });
+
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     caixa.hidden = true;
     const senha = document.getElementById('senha').value;
     const confirmacao = document.getElementById('confirmacao').value;
+    // Validação do produto, em português (o form tem novalidate: sem os balões do navegador).
+    const problema = !senha ? ['Digite a senha que você quer usar.', 'senha']
+      : senha.length < 12 ? ['A senha precisa ter pelo menos 12 caracteres.', 'senha']
+      : !confirmacao ? ['Repita a senha no campo de baixo.', 'confirmacao']
+      : senha !== confirmacao ? ['As duas senhas são diferentes. Digite a mesma nas duas.', 'confirmacao'] : null;
+    if (problema) { mostra(problema[0]); document.getElementById(problema[1]).focus(); return; }
     botao.disabled = true;
     fetch('/api/primeiro-acesso', {
       method: 'POST',
@@ -39,4 +65,6 @@
       })
       .catch(() => { mostra('Não consegui falar com o servidor. Confira a conexão e tente de novo.'); botao.disabled = false; });
   });
+  // O botão nasce desligado: sem este script o formulário não envia a senha de nenhum jeito.
+  botao.disabled = false;
 })();

@@ -216,35 +216,54 @@
     if (timerLogin) { clearInterval(timerLogin); timerLogin = null; }
   }
 
+  // A mensagem de falha do runner já vem pronta, às vezes com "O login não deu certo" na frente. Aqui ela
+  // vira uma frase só, sem repetir isso (a página /conectar tem a mesma regra em conectar-puro.js).
+  const FRASE_CODIGO_RUIM = 'Esse código não foi aceito. Gere um link novo e cole o código que aparecer.';
+  function traduzFalhaLogin(mensagem) {
+    const t = String(mensagem || '').replace(/^\s*o login n[ãa]o deu certo\s*[:.,;-]*\s*/i, '').trim();
+    if (/n[ãa]o foi conclu[íi]do em \d+ minutos|foi cancelado|passou de \d+ min/i.test(t)) {
+      return 'O prazo de 15 minutos acabou e o login foi cancelado. Gere um link novo e termine em seguida.';
+    }
+    if (/c[óo]digo.{0,40}(inv[áa]lid|venc|expir|incorret|errad|n[ãa]o (?:aceit|confere|bate)|rejeit)|invalid.{0,20}(code|grant)|expired|n[ãa]o terminou/i.test(t)) return FRASE_CODIGO_RUIM;
+    return t || 'O login terminou sem conectar a conta. Gere um link novo para tentar de novo.';
+  }
+
+  // O miolo da caixa de login, sem os botões do rodapé (função pura, testada sem DOM).
+  function corpoLogin(l) {
+    const link = linkSeguro(l.link);
+    const linkHtml = link
+      ? `<a class="prov-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Abrir a página de login</a>`
+      : '';
+    if (l.estado === 'aguardando_link') {
+      return '<p>Preparando o link de login... isso leva alguns segundos.</p>';
+    }
+    if (l.estado === 'aguardando_codigo') {
+      return `<p><b>1.</b> Toque em ${linkHtml || '<b>Abrir a página de login</b>'} e entre na sua conta (Continuar com Google ou o seu e-mail).</p>`
+        + '<p><b>2.</b> Copie o código que aparece no fim.</p>'
+        + '<p><b>3.</b> Cole o código aqui e toque em <b>Enviar</b>.</p>'
+        + '<div class="prov-codigo-linha"><input type="password" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
+        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">&#128065;</button>'
+        + '<button type="button" class="prov-btn" id="prov-codigo-enviar" title="Entrega o código ao agente para ele terminar o login.">Enviar</button></div>';
+    }
+    if (l.estado === 'aguardando_navegador') {
+      return `<p><b>1.</b> Toque em ${linkHtml || '<b>Abrir a página de login</b>'} e entre na sua conta do ChatGPT.</p>`
+        + `<p><b>2.</b> Quando a página pedir, digite este código:</p><div class="prov-codigo-grande" aria-live="polite">${esc(l.codigoDispositivo || '...')}</div>`
+        + '<p><b>3.</b> Volte para cá: esta tela confere sozinha a cada 2 segundos e avisa quando o login terminar.</p>';
+    }
+    if (l.estado === 'falhou') {
+      return `<p class="prov-erro">${esc(traduzFalhaLogin(l.mensagem))}</p>`
+        + '<p>Clique em "Conectar minha conta" para tentar de novo.</p>';
+    }
+    return `<p>${esc(l.estado)}</p>`;
+  }
+
   function desenharLogin(l) {
     const box = $('prov-login');
     const chave = JSON.stringify([l.estado, l.link, l.codigoDispositivo, l.mensagem]);
     if (chave === ultimaChaveDoLogin && !box.hidden) return;
     ultimaChaveDoLogin = chave;
     box.hidden = false;
-    const link = linkSeguro(l.link);
-    const linkHtml = link
-      ? `<a class="prov-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Abrir a página de login</a>`
-      : '';
-    let corpo;
-    if (l.estado === 'aguardando_link') {
-      corpo = '<p>Preparando o link de login... isso leva alguns segundos.</p>';
-    } else if (l.estado === 'aguardando_codigo') {
-      corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta.</p>`
-        + '<p><b>2.</b> No fim, a página mostra um código. Cole ele aqui:</p>'
-        + '<div class="prov-codigo-linha"><input type="password" id="prov-codigo" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Código que apareceu depois do login" placeholder="cole aqui o código que apareceu">'
-        + '<button type="button" class="prov-btn leve prov-olho" id="prov-codigo-olho" aria-label="Mostrar código" aria-pressed="false" title="Mostrar ou ocultar o código. Fica oculto para não aparecer em tela compartilhada.">&#128065;</button>'
-        + '<button type="button" class="prov-btn" id="prov-codigo-enviar" title="Entrega o código ao agente para ele terminar o login.">Enviar</button></div>';
-    } else if (l.estado === 'aguardando_navegador') {
-      corpo = `<p><b>1.</b> ${linkHtml ? linkHtml + '.' : 'Abra o link de login que o agente gerou.'} Entre com a sua conta do ChatGPT.</p>`
-        + `<p><b>2.</b> Quando a página pedir, digite este código:</p><div class="prov-codigo-grande" aria-live="polite">${esc(l.codigoDispositivo || '...')}</div>`
-        + '<p class="prov-fraco">Esta tela confere sozinha a cada 2 segundos e avisa quando o login terminar.</p>';
-    } else if (l.estado === 'falhou') {
-      corpo = `<p class="prov-erro">O login não deu certo${l.mensagem ? ': ' + esc(l.mensagem) : '.'}</p>`
-        + '<p>Clique em "Conectar minha conta" para tentar de novo.</p>';
-    } else {
-      corpo = `<p>${esc(l.estado)}</p>`;
-    }
+    const corpo = corpoLogin(l);
     const cancelar = (l.estado === 'falhou') ? '' : '<button type="button" class="prov-btn leve" id="prov-login-cancelar" title="Desiste do login. Nada muda no agente.">Cancelar</button>';
     box.innerHTML = `${corpo}<div class="prov-login-pe">${cancelar}<button type="button" class="prov-btn leve" id="prov-login-fechar">Fechar</button></div>`;
     const env = $('prov-codigo-enviar');
@@ -272,7 +291,7 @@
         campo.value = '';
         ocultarCodigo();
         env.disabled = false;
-        if (!r.ok) mostrarErroLogin(r.corpo);
+        if (!r.ok) mostrarErroLogin(r.corpo, true);
         else conferirLogin();
       };
       env.addEventListener('click', enviar);
@@ -286,7 +305,7 @@
     $('prov-login-fechar').addEventListener('click', fecharLogin);
   }
 
-  function mostrarErroLogin(corpo) {
+  function mostrarErroLogin(corpo, codigoRecusado) {
     const box = $('prov-login');
     let e = box.querySelector('.prov-erro-envio');
     if (!e) {
@@ -294,7 +313,9 @@
       e.className = 'prov-erro prov-erro-envio';
       box.insertBefore(e, box.firstChild);
     }
-    e.textContent = `${(corpo && corpo.error) || 'Não consegui enviar o código.'} ${(corpo && corpo.howToFix) || ''}`.trim();
+    // Código recusado sem motivo do servidor: sempre uma frase dizendo o que fazer; o campo e o botão seguem à vista.
+    const padrao = codigoRecusado ? FRASE_CODIGO_RUIM : 'Não consegui enviar o código.';
+    e.textContent = `${(corpo && corpo.error) || padrao} ${(corpo && corpo.howToFix) || ''}`.trim();
   }
 
   function fecharLogin() {
@@ -524,5 +545,5 @@
   document.addEventListener('DOMContentLoaded', ligar);
   if (document.readyState !== 'loading') ligar();
 
-  window.DGProvedor = { carregar };
+  window.DGProvedor = { carregar, traduzFalhaLogin, corpoLogin };
 })();
