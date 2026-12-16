@@ -31,15 +31,16 @@ const MAX_SESSOES_NA_THREAD = 40;
  * O envelope de entrada. Mesmo formato do panel/lib/conversa.js (montarEnvelope):
  * o agente, o hook de cobrança e o extrator de thread dependem de ele ser exatamente este.
  * `voz: true` acrescenta voz="1" no fim dos atributos: a resposta vai ser OUVIDA (ver docs/CONVERSA.md).
- * Os leitores pegam from/chat/msg/ts por nome, então o atributo extra passa sem efeito.
+ * `tela: true` acrescenta tela="1" depois do voz: a mensagem veio da conversa ao lado da Tela do agente.
+ * Os leitores pegam from/chat/msg/ts por nome, então os atributos extras passam sem efeito.
  */
-function montarEnvelope({ from, chat, msg, ts, text, voz, colaboradorId }) {
+function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId }) {
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
   const corpo = String(text == null ? '' : text).replace(/<\/dgchat/gi, '<\\/dgchat').replace(/<dgchat/gi, '<\\dgchat');
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
-  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${colab}>${corpo}</dgchat>`;
+  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
 }
 
 /** Caracteres que o terminal entenderia como tecla: C0 (menos \n e \t, mas com \r e ESC), DEL e C1. */
@@ -625,12 +626,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
   /** Entrega o texto (já com marcadores de anexo) ao agente. Devolve { status, corpo }. */
-  async function entregar(agente, textoFinal, { cru, voz, from, colaboradorId }) {
+  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId }) {
     sequencia += 1;
     const msgId = cru ? null : `w${relogio().toString(36)}${sequencia}`;
     const payload = cru
       ? textoFinal
-      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, colaboradorId });
+      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId });
     const epEnviado = relogio() / 1000 - 2;
     // O runner responde 202 "enfileirado" sempre; quem sabe se vai esperar é o estado de AGORA (sem o cache de 2 s).
     const antes = await runner.estado(agente);
@@ -905,6 +906,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     if (ids.length > MAX_ANEXOS) return erro(413, `Vieram ${ids.length} anexos e o limite é ${MAX_ANEXOS} por mensagem. Mande o resto em outra.`);
     if (new Set(ids).size !== ids.length) return erro(400, 'Há ids repetidos em "anexos". Cada arquivo entra uma vez só.');
     if (!texto && !ids.length) return erro(400, 'Mande o texto em "text" (ou os ids dos arquivos em "anexos"). Recebi vazio.');
+    if (req.tela === true && tokenTelegram.ehToken(texto)) return erro(400, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.', { codigo: 'TELA_TOKEN' });
     // Token do BotFather colado sozinho: vai para o .env do agente e nunca para o runner.
     if (!ids.length && tokenTelegram.ehToken(texto)) {
       if (ehColab) return erro(403, 'Guardar o token de um bot do Telegram muda a configuração do agente, e isso é só do dono do DG Claw. Peça a ele. Nada foi enviado.', { codigo: 'SO_DO_DONO' });
@@ -932,6 +934,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Colaborador não manda comando de barra: o texto dele, mesmo começando com "/", segue sempre dentro do
     // envelope com o `from` dele. Comando cru chegaria ao agente sem dizer quem mandou.
     if (ehColab) {
+      // A marca da Tela faz o agente agir no navegador logado do dono; o colaborador não tem acesso a ela.
+      if (req.tela === true) {
+        return erro(403, 'A conversa ao lado da Tela é só do dono do DG Claw: a Tela usa os logins dele. Mande a mensagem pela conversa normal. Nada foi enviado.', { codigo: 'TELA_SO_DO_DONO' });
+      }
       return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id });
     }
     const d = await comandos.decidir(agente, texto, { temAnexos: ids.length > 0 });
@@ -940,19 +946,26 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       const { status, ...corpo } = d.erro;
       return erro(status, corpo.erro, { codigo: corpo.codigo, ...omite(corpo, ['erro', 'codigo']) });
     }
-    if (d.tipo === 'comando') return entregaComando(agente, d, ator);
+    if (d.tipo === 'comando') {
+      // Comando cru chega sem envelope e sem a marca da Tela: o agente não saberia que precisa pedir o ok do dono.
+      if (req.tela === true && d.entregue_como === 'cru') {
+        return erro(400, 'Comandos com barra (/) não são enviados pela conversa da Tela; mande o pedido em texto ou use a conversa normal.', { codigo: 'TELA_COMANDO_CRU' });
+      }
+      return entregaComando(agente, d, ator, { tela: req.tela === true });
+    }
     const base = d.texto !== undefined ? d.texto : texto;
     // Só `voz: true` conta (a tela manda quando o modo de ouvir está ligado); outro valor é sem a tag.
+    // `tela: true` (a conversa embutida na Tela do painel) segue a mesma regra.
     // Anexo que passou pela anonimização (doc-<id>.anon.<ext>): o agente é avisado na própria mensagem.
     const nota = marcadores.some((m) => NOME_ANONIMIZADO.test(m)) ? [NOTA_ANONIMIZADO] : [];
-    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator && ator.from });
+    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from });
   }
 
   const omite = (o, chaves) => Object.fromEntries(Object.entries(o).filter(([k]) => !chaves.includes(k)));
 
   /** Entrega uma decisão do tipo 'comando' e anexa o objeto `comando` ao corpo 200. */
-  async function entregaComando(agente, d, ator) {
-    const r = await entregar(agente, d.textoParaRunner, { cru: d.entregue_como === 'cru', from: ator && ator.from });
+  async function entregaComando(agente, d, ator, { tela } = {}) {
+    const r = await entregar(agente, d.textoParaRunner, { cru: d.entregue_como === 'cru', tela: tela === true, from: ator && ator.from });
     if (r.status >= 300) return r;
     const comando = Object.assign({}, d.comando, { entregue_como: d.entregue_como });
     return { status: r.status, corpo: Object.assign({}, r.corpo, { comando }) };

@@ -502,5 +502,59 @@ define "{compare: {status: 200, body: $(comparacao ahead 1 "$(sha 8)|Outra")}}"
 igual "sanidade: sem desligar, o recado sai" 1 "$(recados)"
 igual "primeira rodada saiu 0" 0 "$RC1"
 
+echo "personalizacoes: commit instalado so existe no servidor (branch personalizacoes), compara a base oficial gravada pelo instalador"
+# O verificador nao roda git: a base oficial e a contagem vem das linhas do dgclaw.env, que o instalador grava.
+TOPO="$(sha 7)"; BASE_OFICIAL="$(sha 6)"
+raiz_nova "DGCLAW_COMMIT=$TOPO" "DGCLAW_BASE_OFICIAL=$BASE_OFICIAL" "DGCLAW_PERSONALIZACOES_LOCAIS=2"
+jq -n --argjson cmp "$(comparacao ahead 1 "$NOVO|Mudanca oficial nova")" --arg base "$BASE_OFICIAL" \
+    '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}, raw: {"VERSION": {body: "1.1.0\n"}}}' >"$CENARIO"
+roda
+igual "sai 0" 0 "$RC"
+igual "a faixa aparece: disponivel" true "$(campo .disponivel)"
+igual "sem motivo de desligado" null "$(campo .motivo)"
+igual "o instalado continua sendo o commit local" "$TOPO" "$(campo .instalado.commit)"
+igual "a base oficial e a das linhas do env" "$BASE_OFICIAL" "$(campo .base_oficial.commit)"
+igual "o estado conta as personalizacoes locais" 2 "$(campo .personalizacoes_locais)"
+igual "versao publicada" "1.1.0" "$(campo .publicado.versao)"
+tem "pediu o compare do commit local e depois o da base" "compare/$TOPO...main" "$(cat "$REQ")"
+tem "e o da base oficial" "compare/$BASE_OFICIAL...main" "$(cat "$REQ")"
+RECADO="$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
+tem "o recado cita as personalizacoes" "2 personalizações locais" "$RECADO"
+tem "anota no log" "branch de personalizações (2 commit(s) locais)" "$(cat "$LOG")"
+
+echo "personalizacoes: a base ja e a ponta da main, entao esta em dia (e registra as locais)"
+jq -n --argjson cmp "$(comparacao identical 0)" --arg base "$BASE_OFICIAL" \
+    '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}}' >"$CENARIO"
+roda
+igual "sai 0" 0 "$RC"
+igual "sem faixa" false "$(campo .disponivel)"
+igual "sem motivo" null "$(campo .motivo)"
+igual "registra as personalizacoes" 2 "$(campo .personalizacoes_locais)"
+tem "stdout diz em dia" "em dia" "$OUT"
+
+echo "personalizacoes: linhas com formato errado sao ignoradas (o motivo de sempre)"
+for ruim in "DGCLAW_BASE_OFICIAL=nao-e-sha" "DGCLAW_BASE_OFICIAL=${BASE_OFICIAL:0:39}" "DGCLAW_BASE_OFICIAL=\$(id)"; do
+    raiz_nova "DGCLAW_COMMIT=$TOPO" "$ruim" "DGCLAW_PERSONALIZACOES_LOCAIS=2"
+    define '{compare: {status: 404, body: {message: "Not Found"}}}'
+    roda
+    igual "sai 0 com '$ruim'" 0 "$RC"
+    igual "motivo fora-do-github com '$ruim'" instalacao-fora-do-github "$(campo .motivo)"
+    igual "sem base oficial no estado com '$ruim'" null "$(campo .base_oficial)"
+done
+
+echo "personalizacoes: sem as linhas, o motivo de sempre; e a contagem invalida vira zero"
+raiz_nova "DGCLAW_COMMIT=$TOPO"
+define '{compare: {status: 404, body: {message: "Not Found"}}}'
+roda
+igual "sem linhas: fora-do-github" instalacao-fora-do-github "$(campo .motivo)"
+raiz_nova "DGCLAW_COMMIT=$TOPO" "DGCLAW_BASE_OFICIAL=$BASE_OFICIAL" "DGCLAW_PERSONALIZACOES_LOCAIS=abc"
+jq -n --argjson cmp "$(comparacao identical 0)" --arg base "$BASE_OFICIAL" \
+    '{compare: {status: 404, body: {}, por_base: {($base): {status: 200, body: $cmp}}}}' >"$CENARIO"
+roda
+igual "contagem invalida vira 0" 0 "$(campo .personalizacoes_locais)"
+
+echo "o verificador nao roda git nem le o clone"
+nao_tem "o script nao importa child_process" "child_process" "$(cat "$AQUI/../../scripts/checar-atualizacao.mjs")"
+
 printf '\naviso-atualizacao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"
 [ "$FALHAS" -eq 0 ]
