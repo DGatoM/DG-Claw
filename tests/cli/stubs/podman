@@ -50,6 +50,11 @@ case "${1:-}" in
         if [ "$2" = inspect ]; then cat "$est/imagem-id" 2>/dev/null || echo imagem-nova; exit 0; fi
         [ "$2" = exists ] && [ ! -f "$est/sem-imagem" ]; exit $? ;;
     container)
+        # `container inspect --format {{.Id}} <c>`: o ID do container (id-<nome> ou "idfalso-<nome>").
+        if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q '{{.Id}}'; then
+            nome="$(nome_do "${*: -1}")"; [ -f "$est/c-$nome" ] || exit 1
+            id_de "$nome"; exit 0
+        fi
         # `container inspect --format {{.ImageID}} <c>`: o id da imagem com que o container foi criado.
         if [ "$2" = inspect ]; then
             nome="${*: -1}"; [ -f "$est/c-$nome" ] || exit 1
@@ -85,17 +90,26 @@ case "${1:-}" in
         cat "$est/imagem-id" 2>/dev/null > "$est/img-$nome" || echo imagem-nova > "$est/img-$nome"
         echo "container-id" ;;
     start)
+        # start-falha-<container>: o `podman start` desse container falha (ex.: falta de recurso), como o de verdade.
+        if [ -f "$est/start-falha-$2" ]; then echo "Error: unable to start container $2: simulado" >&2; exit 125; fi
         # Guarda o que estava gravado na pasta do runner na hora da partida (a ordem: regenerar antes de ligar).
         for f in managed-settings.json runner.json; do
             d="${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${2#dgclaw-}/runner/$f"
             if [ -f "$d" ]; then cp "$d" "$est/no-start-$f"; else rm -f "$est/no-start-$f"; fi
         done
+        # partida-no-start-<slug>: o registro de partida do boot existia na hora do start (ele tem de vir ANTES).
+        if [ -e "${DGCLAW_RAIZ:?}/run/dgclaw/partida/${2#dgclaw-}" ]; then touch "$est/partida-no-start-${2#dgclaw-}"; fi
         echo running > "$est/c-$2"
+        # corta-ao-ligar: o corte de emergencia e marcado logo depois de este container ligar (um boot em andamento).
+        if [ -f "$est/corta-ao-ligar" ]; then mkdir -p "${DGCLAW_RAIZ:?}/var/lib/dgclaw/sentinela"; : > "${DGCLAW_RAIZ}/var/lib/dgclaw/sentinela/emergencia-ativa"; fi
         # Simula o container que cai na partida (falta de inotify): estado exited, codigo 255.
         if [ -f "$est/saida-255" ]; then echo exited > "$est/c-$2"; echo 255 > "$est/codigo-$2"; fi ;;
     stop)
         nome="${*: -1}"
         touch "$est/stop-feito"
+        # stop-ordem.log: uma linha por stop, dizendo se a autorizacao de ligar no boot ainda existia na hora (a revogacao vem ANTES).
+        if [ -e "${DGCLAW_RAIZ:?}/var/lib/dgclaw/sentinela/ligar-no-boot/${nome#dgclaw-}" ]; then echo "stop $nome com-autorizacao" >> "$est/stop-ordem.log"
+        else echo "stop $nome sem-autorizacao" >> "$est/stop-ordem.log"; fi
         # stop-erro: o stop devolve erro (o podman nao conseguiu parar).
         [ -f "$est/stop-erro" ] && exit 1
         [ -f "$est/c-$nome" ] || exit 0
@@ -205,7 +219,8 @@ case "${1:-}" in
             fi
         fi
         # `inspect -f {{.State.StartedAt}}`: inicio-<nome> (o teste troca o valor); sem ele, um valor fixo.
-        if printf '%s ' "$@" | grep -q 'State.StartedAt'; then cat "$est/inicio-$nome" 2>/dev/null || echo "2026-01-01 00:00:00 +0000 UTC"; exit 0; fi
+        # inicio-falha: a consulta do StartedAt falha (o podman nao responde).
+        if printf '%s ' "$@" | grep -q 'State.StartedAt'; then [ -f "$est/inicio-falha" ] && exit 125; cat "$est/inicio-$nome" 2>/dev/null || echo "2026-01-01 00:00:00 +0000 UTC"; exit 0; fi
         if printf '%s ' "$@" | grep -q 'HostConfig.Dns'; then cat "$est/dns-$nome" 2>/dev/null || echo "[]"; exit 0; fi
         if printf '%s ' "$@" | grep -q '{{.Image}}'; then cat "$est/img-$nome" 2>/dev/null || echo imagem-velha; exit 0; fi
         if printf '%s ' "$@" | grep -q ExitCode; then
