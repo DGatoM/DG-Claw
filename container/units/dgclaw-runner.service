@@ -30,6 +30,9 @@ Environment=RUNNER_TOKEN_FILE=/run/dgclaw/segredos/runner.token
 Environment=RUNNER_MAX_SESSOES_EXTRAS=8
 Environment=CLAUDE_CONFIG_DIR=/home/agente/.claude
 Environment=CODEX_HOME=/home/agente/.codex
+# O ENV DISABLE_AUTOUPDATER da imagem nao chega a servico do systemd (como o PATH acima). A versao do Claude Code e
+# fixada na imagem, e o runner repassa o proprio ambiente ao Claude de cada sessao.
+Environment=DISABLE_AUTOUPDATER=1
 # Se o kernel matar um filho por falta de memória (um render, um script de numpy), o systemd não derruba o
 # serviço inteiro: o padrão (stop) parava o runner e o painel ficava sem resposta. Com continue, morre só o filho.
 OOMPolicy=continue

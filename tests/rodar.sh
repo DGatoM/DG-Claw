@@ -10,6 +10,7 @@
 #   5b. bin             bin/test/*.test.sh (dgclaw-agente, dgclaw-card e dgclaw-pesado, com Telegram e runner falsos)
 #   6. runner           compila numa pasta temporaria e roda os *.test.js do dist
 #   7. cofre            scripts/test-cofre-nomes.sh e as duas linhas dele na unidade do runner
+#   7b. unidade-runner  a unidade do runner desliga o auto-update do Claude Code (o ENV da imagem nao chega ao servico)
 #   8. shellcheck       nos scripts do instalador, da CLI e dos testes
 #   9. whatsapp         canais/whatsapp/test (node --test): a ponte do WhatsApp com Baileys e runner falsos,
 #                       mais a conferencia do package-lock.json
@@ -115,6 +116,14 @@ testes_python() {
     return "$ruins"
 }
 
+testes_unidade_runner() {
+    # O ENV da imagem nao chega ao servico do systemd: sem esta linha o Claude dos cards tentaria se atualizar.
+    local u="$REPO/container/units/dgclaw-runner.service"
+    grep -q '^Environment=DISABLE_AUTOUPDATER=1$' "$u" \
+        || { echo "FALHOU: $u sem Environment=DISABLE_AUTOUPDATER=1"; return 1; }
+    echo "  ok     a unidade do runner desliga o auto-update do Claude Code"
+}
+
 testes_cofre() {
     bash "$REPO/scripts/test-cofre-nomes.sh" || return 1
     # Sem estas duas linhas na unidade, o runner do container nao le os nomes do cofre e
@@ -159,6 +168,7 @@ parte bin testes_bin
 parte monitor bash "$REPO/tests/monitor/rodar.sh"
 parte runner testes_runner
 parte cofre testes_cofre
+parte unidade-runner testes_unidade_runner
 parte shellcheck testes_shellcheck
 parte revisao bash "$REPO/tests/revisao-adversarial/rodar.sh"
 parte whatsapp node --test "$REPO/canais/whatsapp/test/"
