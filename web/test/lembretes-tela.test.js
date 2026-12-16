@@ -158,18 +158,63 @@ test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela 
   assert.match(atualiza, /resposta sem a lista insistindo/);
 });
 
-test('aoClicar: falha de rede no POST não reabilita os botões e reconfere a lista', () => {
+test('aoClicar: bloqueia a ocorrência antes do POST e o ramo incerto não reabilita os botões', () => {
   const f = pub('lembretes-faixa.js');
   const i = f.indexOf('async function aoClicar');
   const corpo = f.slice(i, f.indexOf('function inicia', i));
-  const rede = corpo.indexOf('if (!r.ok && r.rede)');
-  const http = corpo.indexOf('if (!r.ok) {');
-  assert.ok(rede > 0 && rede < http, 'o ramo de rede vem antes do erro HTTP');
-  const ramo = corpo.slice(rede, http);
+  assert.ok(corpo.indexOf('bloqueadas.set(id, Infinity)') > 0 && corpo.indexOf('bloqueadas.set(id, Infinity)') < corpo.indexOf("chamar('POST'"), 'bloqueia antes do POST');
+  const inc = corpo.indexOf('if (incerto(r))');
+  const resto = corpo.indexOf('bloqueadas.delete(id);', inc);
+  assert.ok(inc > 0 && resto > inc);
+  const ramo = corpo.slice(inc, resto);
+  assert.match(ramo, /bloqueadas\.set\(id, seqConsulta\)/);
   assert.match(ramo, /Não deu para confirmar se a ação foi registrada/);
   assert.match(ramo, /atualiza\(\)/);
   assert.doesNotMatch(ramo, /disabled = false/);
-  assert.match(corpo.slice(http, corpo.indexOf('mostraErro(\'\')')), /disabled = false/);
+  assert.match(corpo.slice(resto), /disabled = false/);
+  const ok = corpo.slice(corpo.indexOf('if (r.ok) {'), inc);
+  assert.match(ok, /bloqueadas\.set\(id, seqConsulta\)/, 'sucesso também só libera com consulta nova');
+  assert.doesNotMatch(ok, /bloqueadas\.delete/);
+  assert.doesNotMatch(f, /seqFalhaPost/);
+});
+
+test('incerto: rede e 502/503/504 são incertos; erros HTTP certos e sucesso não', () => {
+  assert.equal(Faixa.incerto({ ok: false, rede: true }), true);
+  for (const s of [502, 503, 504]) assert.equal(Faixa.incerto({ ok: false, status: s }), true);
+  for (const s of [400, 404, 409]) assert.equal(Faixa.incerto({ ok: false, status: s }), false);
+  assert.equal(Faixa.incerto({ ok: true }), false);
+});
+
+test('liberaBloqueios: libera só limite menor que a consulta; Infinity nunca sai', () => {
+  const m = new Map([['a', 3], ['b', Infinity]]);
+  assert.equal(Faixa.liberaBloqueios(m, 3), m);
+  assert.ok(m.has('a'));
+  Faixa.liberaBloqueios(m, 4);
+  assert.ok(!m.has('a'));
+  Faixa.liberaBloqueios(m, 1e9);
+  assert.ok(m.has('b'));
+});
+
+test('linhaHtml: com bloqueada todos os botões saem disabled; sem o parâmetro, nenhum', () => {
+  const item = { id: 'x1', agente: 'ag', texto: 't', teto: 12 };
+  const bloq = Faixa.linhaHtml(item, true);
+  const n = (bloq.match(/<button/g) || []).length;
+  assert.ok(n > 2);
+  assert.equal((bloq.match(/ disabled/g) || []).length, n);
+  const livre = Faixa.linhaHtml(item);
+  assert.equal((livre.match(/<button/g) || []).length, n);
+  assert.ok(!livre.includes('disabled'));
+  assert.equal(Faixa.linhaHtml(item, false), livre);
+});
+
+test('chamar: HTTP 502 devolve status 502', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} }, Response };
+  ctx.fetch = async () => new Response(null, { status: 502 });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(fonte.indexOf('async function chamar'), fonte.indexOf('async function atualiza')) + '\nthis.chamar = chamar;', ctx);
+  assert.equal((await ctx.chamar('POST', '/x', {})).status, 502);
 });
 
 test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a faixa', () => {
@@ -184,14 +229,11 @@ test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a f
   assert.match(sem, /mostraErro\(erroDoCarregar/);
 });
 
-test('atualiza: consulta que começou antes de uma ação sem confirmação não repinta a lista', () => {
+test('atualiza: libera os bloqueios no sucesso antes de repintar', () => {
   const f = pub('lembretes-faixa.js');
   const atualiza = f.slice(f.indexOf('async function atualiza'), f.indexOf('async function aoClicar'));
   assert.match(atualiza, /const minha = \+\+seqConsulta;/);
-  const guarda = atualiza.indexOf('if (minha <= seqFalhaPost)');
-  assert.ok(guarda > 0 && guarda < atualiza.indexOf('atual = r.json.insistindo'), 'a guarda vem antes de repintar');
-  const i = f.indexOf('if (!r.ok && r.rede)');
-  assert.ok(f.indexOf('seqFalhaPost = seqConsulta;', i) < f.indexOf('atualiza();', i), 'marca a falha antes de reconsultar');
+  assert.ok(atualiza.indexOf('liberaBloqueios(bloqueadas, minha)') < atualiza.indexOf('pinta()'));
 });
 
 test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de erro', () => {

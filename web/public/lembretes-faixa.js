@@ -22,15 +22,16 @@
     return 'aviso ' + (item.envio || 1) + ' de ' + item.teto;
   }
 
-  function linhaHtml(item) {
+  function linhaHtml(item, bloqueada) {
     const id = esc(item.id);
+    const dis = bloqueada ? ' disabled' : '';
     const menu = ADIAR.map(([min, nome]) =>
-      `<button type="button" class="lf-min" data-adiar="${id}" data-min="${min}">${nome}</button>`).join('');
+      `<button type="button" class="lf-min" data-adiar="${id}" data-min="${min}"${dis}>${nome}</button>`).join('');
     return `<li class="lf-item" data-oc="${id}">` +
       `<div class="lf-txt"><b>${esc(item.agente_nome || item.agente)}</b> ${esc(item.texto)} ` +
       `<small>${esc(rotuloAviso(item))}</small></div>` +
-      `<div class="lf-acoes"><button type="button" class="lf-feito" data-feito="${id}">Feito</button>` +
-      `<button type="button" class="lf-adiar" data-menu="${id}" aria-expanded="false">Adiar</button></div>` +
+      `<div class="lf-acoes"><button type="button" class="lf-feito" data-feito="${id}"${dis}>Feito</button>` +
+      `<button type="button" class="lf-adiar" data-menu="${id}" aria-expanded="false"${dis}>Adiar</button></div>` +
       `<div class="lf-menu" hidden>${menu}</div></li>`;
   }
 
@@ -60,7 +61,19 @@
     return { mostra: true, falhasRede: 0 };
   }
 
-  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida };
+  // resultado em que o servidor pode ter aplicado a ação sem a resposta chegar
+  function incerto(r) {
+    return !!(r && (r.rede || r.status === 502 || r.status === 503 || r.status === 504));
+  }
+  // libera as ocorrências cujo limite é anterior à consulta que acabou de dar certo (Infinity nunca sai)
+  function liberaBloqueios(bloqueadas, minha) {
+    for (const [id, limite] of Array.from(bloqueadas)) {
+      if (limite < minha) bloqueadas.delete(id);
+    }
+    return bloqueadas;
+  }
+
+  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida, incerto, liberaBloqueios };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -102,14 +115,15 @@
   }
 
   function pinta() {
-    lista.innerHTML = atual.map(linhaHtml).join('');
+    lista.innerHTML = atual.map(i => linhaHtml(i, bloqueadas.has(String(i.id)))).join('');
     faixa.hidden = !atual.length && erroEl.hidden;
   }
 
-  /* Numeração das consultas da lista: depois de uma ação sem confirmação, só uma consulta
-     iniciada depois dela pode repintar a faixa (os botões ficam desligados até lá). */
+  /* Ocorrência com ação enviada fica com os botões desligados (bloqueadas: id -> limite). Se o
+     resultado é certo ou incerto (rede, 502/503/504), só uma consulta iniciada depois da ação libera;
+     erro HTTP certo (ex.: 400, 404, 409) libera na hora. */
   let seqConsulta = 0;
-  let seqFalhaPost = 0;
+  const bloqueadas = new Map();
 
   async function chamar(metodo, caminho, corpo) {
     // prazo de 20 s cobrindo o fetch e a leitura do corpo: sem ele, uma consulta pendente deixava
@@ -132,11 +146,11 @@
       try { json = await r.json(); } catch (e) {
         console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
         // HTTP de erro com corpo fora de JSON (ex.: 502 do proxy): erro HTTP, não falha de rede
-        if (!r.ok && !venceu) return { ok: false, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
+        if (!r.ok && !venceu) return { ok: false, status: r.status, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
         // HTTP ok com o corpo interrompido ou fora de JSON: tratar como falha de rede, nunca como lista vazia
         return erroRede(venceu, e);
       }
-      if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
+      if (!r.ok) return { ok: false, status: r.status, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
       return { ok: true, json: json || {} };
     } finally {
       clearTimeout(timer);
@@ -168,11 +182,7 @@
         else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
         return;
       }
-      if (minha <= seqFalhaPost) {
-        // consulta que começou antes de uma ação sem confirmação: os dados podem ser de antes dela
-        console.warn('lembretes-faixa: lista ignorada (a consulta começou antes da ação sem confirmação); espero a próxima');
-        return;
-      }
+      liberaBloqueios(bloqueadas, minha);
       mostraErro('');
       atual = r.json.insistindo;
       pinta();
@@ -193,22 +203,28 @@
     if (b.dataset.feito) { caminho = '/api/v1/lembretes/ocorrencias/' + encodeURIComponent(b.dataset.feito) + '/feito'; corpo = { origem: 'tela' }; }
     else if (b.dataset.adiar) { caminho = '/api/v1/lembretes/ocorrencias/' + encodeURIComponent(b.dataset.adiar) + '/adiar'; corpo = { minutos: Number(b.dataset.min) }; }
     else return;
+    const id = String(b.dataset.feito || b.dataset.adiar);
+    bloqueadas.set(id, Infinity);
     li.querySelectorAll('button').forEach(x => { x.disabled = true; });
     const r = await chamar('POST', caminho, corpo);
-    if (!r.ok && r.rede) {
-      seqFalhaPost = seqConsulta;
-      // a resposta se perdeu: o servidor pode ter registrado a ação, então não reabilita os botões
-      mostraErro('Não deu para confirmar se a ação foi registrada. ' + r.erro + ' Conferindo a lista de novo.');
+    if (r.ok) {
+      // um GET antigo ainda em voo traria a ocorrência de antes da ação: só uma consulta nova libera
+      bloqueadas.set(id, seqConsulta);
+      mostraErro('');
       atualiza();
       return;
     }
-    if (!r.ok) {
-      li.querySelectorAll('button').forEach(x => { x.disabled = false; });
-      mostraErro(r.erro);
+    if (incerto(r)) {
+      // o servidor pode ter aplicado a ação: não reabilita; só uma consulta iniciada depois libera
+      bloqueadas.set(id, seqConsulta);
+      mostraErro('Não deu para confirmar se a ação foi registrada (' + (r.status ? 'HTTP ' + r.status : 'sem resposta do servidor') + '). Conferindo a lista de novo.');
+      atualiza();
       return;
     }
-    mostraErro('');
-    atualiza();
+    bloqueadas.delete(id);
+    li.querySelectorAll('button').forEach(x => { x.disabled = false; });
+    mostraErro(r.erro);
+    return;
   }
 
   function inicia() {
