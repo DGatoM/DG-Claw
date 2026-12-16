@@ -30,9 +30,25 @@ disponíveis e o Claude Code ou o Codex já logado no servidor. O instalador mos
 português e pode ser executado de novo sem estragar nada. Ao terminar, ele entrega o endereço do painel e
 um link de primeiro acesso (uso único, 30 minutos), onde você cadastra a senha no navegador.
 
-Para instalar, receba o arquivo público de assinatura e os comandos de verificação por um canal independente. Eles também constam no
-[roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada). Ele confere a
-tag e a chave antes de executar o instalador no servidor. Após a verificação,
+Para instalar, baixe a chave pública de assinatura de https://cpdf.ai/dgclaw/allowed_signers e confira a impressão
+digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw` com o bloco abaixo. Ele confere o arquivo inteiro pelo hash SHA-256 (`ba64b905...`) e mostra a impressão digital.
+
+O endereço oficial é https://cpdf.ai/dgclaw/allowed_signers, o mesmo informado na aula. Se o bloco que você tem em mãos apontar para outro endereço ou outra impressão digital, não rode e fale com o suporte.
+
+```bash
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+  curl -q -fsS --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 -T "$d/site" "$SIGNATARIOS.novo" && mv -fT "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) 2>/dev/null && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; unset SIGNATARIOS; echo "PARE: a chave não confere, não instale"; false; }
+```
+
+O [roteiro de instalação da versão assinada](INSTALL.md#instalar-a-versão-assinada) usa essa chave para
+conferir a tag antes de executar o instalador no servidor. Após a verificação,
 `sudo ./install.sh --ensaio` mostra as etapas previstas.
 
 ### Instalar numa VPS que já tem nginx (ou outro proxy)
