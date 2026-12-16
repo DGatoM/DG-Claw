@@ -44,7 +44,7 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, espelharFilaDetalhado, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
@@ -220,6 +220,8 @@ export class Sessao extends EventEmitter {
   /** Fim do último texto colado: os envios de texto de um mesmo terminal são serializados nesta cadeia
    *  (ver digitarEEnviar), para a fila e o POST /input não se intercalarem. */
   cadeiaDeEnvio: Promise<void> = Promise.resolve();
+  /** Quantos elos (envios de texto e destravares) estão na cadeia, esperando a vez ou rodando: o destravar não entra na espera, recusa. */
+  enviosNaCadeia = 0;
   /** Envios diretos esperando a vez na cadeia (pedidos e bytes somados): limitados por sessão (ver digitarEEnviar). */
   diretosEsperando = { pedidos: 0, bytes: 0 };
   /** true depois que o log disse que a suspensão da digitação continua (uma vez por suspensão). */
@@ -327,13 +329,6 @@ export class Sessao extends EventEmitter {
     this.pastaDeEstado = opcoes.pastaDeEstado ?? PASTA_DE_ESTADO;
     this.arquivoDaFila = caminhoDaFila(this.pastaDeEstado, descritor.id);
     this.filaQuandoIdle = carregarFila(this.arquivoDaFila, this.a("fila"));
-    recuperarDoDisco(this);
-    if (this.filaQuandoIdle.length) {
-      log.info(
-        this.a("fila"),
-        `${this.filaQuandoIdle.length} texto(s) voltaram do disco (${this.arquivoDaFila}) e saem quando a sessão ficar ociosa`,
-      );
-    }
     this.promptHooks = opcoes.promptHooks ?? descritor.config.promptHooks ?? [];
     this.identidade = opcoes.identidade ?? [];
     this.agentePaiId = opcoes.agentePaiId ?? null;
@@ -372,6 +367,13 @@ export class Sessao extends EventEmitter {
       statusReason: "runner:boot",
       worktree: null,
     };
+    recuperarDoDisco(this);
+    if (this.filaQuandoIdle.length) {
+      log.info(
+        this.a("fila"),
+        `${this.filaQuandoIdle.length} texto(s) voltaram do disco (${this.arquivoDaFila}) e saem quando a sessão ficar ociosa`,
+      );
+    }
   }
 
   // --- leitura ---------------------------------------------------------------
@@ -499,8 +501,14 @@ export class Sessao extends EventEmitter {
   /** true quando, desde o último redesenho do terminal, o dono escreveu algo que PODE ter mudado o texto da caixa (caractere,
    *  colagem, Backspace, Ctrl+U...). Só enquanto for false a regra do prazo (REDESENHO_DEPOIS_DA_TECLA_MS) vale. */
   escritaDeForaComEfeito = false;
-  /** Chamado por toda escrita que vem de fora do runner (tecla do terminal, entrada crua). */
-  registrarEscritaDeFora(texto: string): void {
+  /** Chamado por toda escrita que vem de fora do runner (tecla do terminal, entrada crua), ANTES de ela ir ao terminal. Devolve null
+   *  quando a tecla pode seguir, ou o motivo de ela NÃO poder: com um pedido retido como "não enviado", a tecla pode enviá-lo, e a perda
+   *  da marca precisa estar gravada no disco antes (senão o próximo boot o entregaria de novo). */
+  registrarEscritaDeFora(texto: string): string | null {
+    if (texto !== "" && (ehEnterDoDono(texto) || !ehEntradaSemEfeitoNoTexto(texto))) {
+      const motivo = this.tirarMarcaDeNaoEnviado();
+      if (motivo !== null) return motivo;
+    }
     if (texto !== "") {
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
       if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
@@ -516,6 +524,29 @@ export class Sessao extends EventEmitter {
       // aparecer vazia.
       suspenderPorRascunho(this);
     }
+    return null;
+  }
+
+  /** Escrita de fora com efeito no texto ou Enter: o que estiver na caixa já não é só o que o runner escreveu, então um pedido retido como
+   *  "não enviado" passa a ser um incerto comum (e deixa de voltar sozinho para a fila). Grava antes de devolver; se a gravação falha, as
+   *  marcas voltam e o motivo é devolvido (a tecla não deve ir ao terminal). */
+  private tirarMarcaDeNaoEnviado(): string | null {
+    const marcados = this.retidos.filter((it) => it.naoEnviado);
+    if (marcados.length === 0) return null;
+    for (const it of marcados) delete it.naoEnviado;
+    // Só segue com a gravação durável: "sem-fsync-da-pasta" também não prova que o disco perdeu a marca, e a tecla pode enviar o pedido.
+    if (espelharFilaDetalhado(this) !== "gravado") {
+      for (const it of marcados) it.naoEnviado = true;
+      const motivo = `não consegui gravar no disco que o pedido retido (${marcados.map((it) => it.id ?? "?").join(", ")}) pode ter sido enviado por esta tecla; a tecla não foi ao terminal`;
+      log.erro(this.a("entrada"), motivo, `conferir o espaço em disco e as permissões de ${this.arquivoDaFila} e repetir a tecla`);
+      return motivo;
+    }
+    log.aviso(
+      this.a("entrada"),
+      `alguém escreveu no terminal: ${marcados.length} pedido(s) retido(s) (${marcados.map((it) => it.id ?? "?").join(", ")}) deixam de valer como "não enviado" ` +
+        `e passam a incertos comuns, que não voltam sozinhos para a fila`,
+    );
+    return null;
   }
 
   /** Os valores do cofre que não podem aparecer na tela nem no histórico. */
