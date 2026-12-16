@@ -87,7 +87,7 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       // Origem e credenciais vem do ambiente do agente (cofre global e depois cofre do agente, na ordem do runner):
       // base sai de WAHA_BASE_URL; X-Api-Key de WAHA_API_KEY; CF-Access-* de WAHA_CF_ACCESS_CLIENT_ID/SECRET.
       // Aqui so se confere https sem usuario, senha, parametros ou ancora, e redirecionamento e recusado.
-      // Nao ha vinculo entre a chave e a origem: as credenciais vao para a origem que estiver na URL.
+      // Que URL e chave vieram do mesmo cofre e conferido antes, em provedor-envio.mjs; aqui as credenciais vao para a URL recebida.
       resp = await fetchImpl(`${base}${caminho}`, {
         ...init,
         headers: cabecalhos,

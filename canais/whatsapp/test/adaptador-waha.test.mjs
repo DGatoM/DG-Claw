@@ -14,6 +14,7 @@ const CHAVE = 'CHAVE-FALSA-123';
 const CF_ID = 'CF-ID-FALSO-456';
 const CF_SEGREDO = 'CF-SEGREDO-FALSO-789';
 const NUMERO = '5511900000000';
+const TODOS_GLOBAIS = () => 'global';
 const GRUPO = '120363000000000000-group';
 
 function falso(respostas) {
@@ -156,8 +157,8 @@ test('waha: validacao do construtor', () => {
   assert.throws(() => criarAdaptadorWaha({ apiKey: CHAVE }), /WAHA_BASE_URL/);
   assert.throws(() => criarAdaptadorWaha({ baseUrl: BASE }), /WAHA_API_KEY/);
   assert.throws(() => waha(null, { sessao: 'ruim/../x' }), /WAHA_SESSAO/);
-  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_BASE_URL: 'http://waha.exemplo.com' } }), (e) => e.codigo === 'CHAVE_INVALIDA' && /https:\/\//.test(e.message));
-  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_SESSAO: 'a b' } }), (e) => e.codigo === 'CHAVE_INVALIDA');
+  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_BASE_URL: 'http://waha.exemplo.com' }, origens: TODOS_GLOBAIS }), (e) => e.codigo === 'CHAVE_INVALIDA' && /https:\/\//.test(e.message));
+  assert.throws(() => criarAdaptadorEnvio({ env: { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_SESSAO: 'a b' }, origens: TODOS_GLOBAIS }), (e) => e.codigo === 'CHAVE_INVALIDA');
 });
 
 test('waha: barra final da base e normalizada', async () => {
@@ -253,7 +254,7 @@ test('provedor: sem a variavel e com chaves da Z-API usa a Z-API', async () => {
 test('provedor: waha usa o WAHA, inclusive com as chaves da Z-API no cofre', async () => {
   const { fetchImpl, chamadas } = falso({ corpo: { id: 'W1' } });
   const env = { ...ZAPI_ENV, ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_SESSAO: 'outra' };
-  const r = await criarAdaptadorEnvio({ env, fetchImpl }).enviarTexto(NUMERO, 'oi');
+  const r = await criarAdaptadorEnvio({ env, fetchImpl, origens: TODOS_GLOBAIS }).enviarTexto(NUMERO, 'oi');
   assert.equal(r.id, reciboWaha('W1'));
   assert.equal(chamadas[0].url, `${BASE}/api/sendText`);
   assert.equal(JSON.parse(chamadas[0].init.body).session, 'outra');
@@ -273,7 +274,7 @@ test('script do agente: envia pelo WAHA de ponta a ponta; config ambigua nao cha
   try {
     const { fetchImpl, chamadas } = falso({ corpo: { id: 'W-OK' } });
     const env = { ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha' };
-    let r = await executar(['enviar', '--para', `+${NUMERO}`, '--texto', 'oi, tudo bem por ai?'], { env, home, fetchImpl, dormir: async () => {} });
+    let r = await executar(['enviar', '--para', `+${NUMERO}`, '--texto', 'oi, tudo bem por ai?'], { env, home, fetchImpl, dormir: async () => {}, origens: TODOS_GLOBAIS });
     assert.equal(r.codigoSaida, 0);
     assert.equal(r.resposta.ok, true);
     assert.equal(r.resposta.id, reciboWaha('W-OK'));

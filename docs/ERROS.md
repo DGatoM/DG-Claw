@@ -8,17 +8,19 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-16 - A chave do WAHA vai para a origem que estiver em WAHA_BASE_URL (PR #236)
-- **Sintoma:** trocar só `WAHA_BASE_URL` no cofre faz a próxima chamada mandar `WAHA_API_KEY` e, se houver, as duas
-  chaves do Cloudflare Access ao endereço novo. A revisão adversarial do PR #236 apontou isso nas rodadas 2 a 11.
-- **Causa:** o adaptador lê as variáveis do ambiente do agente e não liga a chave a uma origem. O ambiente vem do cofre
-  global (`/run/dgclaw/cofre/global.env`) e depois do cofre do agente (`cofre.env`), na ordem de
-  `container/units/dgclaw-runner.service`, então uma URL de um cofre pode se juntar com a chave do outro.
-- **Fato técnico da fronteira:** `/api/cofre` responde 403 a quem não é o dono, inclusive ao agente; toda escrita exige
-  a Origin do próprio painel; o GET do cofre não devolve valor. O adaptador exige `https://`, recusa usuário, senha,
-  parâmetros e âncora na URL e usa `redirect: 'error'`.
-- **Situação:** em aberto. Se vai ou não existir um vínculo entre chave e origem no cofre, valendo para todos os pares
-  `_URL` + chave, é uma decisão do mantenedor.
+### 2026-12-16 - Endereço e chave do WAHA vindos de cofres diferentes (PR #236)
+- **Sintoma:** com `WAHA_API_KEY` num cofre e `WAHA_BASE_URL` no outro, a chave ia para um endereço que nunca foi
+  cadastrado junto com ela. A revisão adversarial do PR #236 apontou a troca da URL nas rodadas 2 a 11.
+- **Causa:** o ambiente do agente junta o cofre global (`/run/dgclaw/cofre/global.env`) e depois o do agente
+  (`cofre.env`), na ordem de `container/units/dgclaw-runner.service`, e o adaptador usava o par do jeito que chegava.
+- **Correção:** `canais/whatsapp/lib/provedor-envio.mjs` descobre a origem de cada nome pelos arquivos só de nomes que a
+  unidade gera como root (`/run/dgclaw-cofre-nomes`, os dois cofres; `/run/dgclaw-cofre-pessoais`, só o do agente).
+  `WAHA_BASE_URL`, `WAHA_API_KEY` e, se houver, as duas chaves do Cloudflare Access precisam vir do mesmo cofre. Se não
+  vierem, ou se a origem não for identificada, o WAHA não é criado (nenhuma chamada de rede) e o envio cai para a
+  Z-API com aviso no log; sem Z-API configurada, o erro é `WAHA_COFRES_MISTURADOS`. Os arquivos de nomes e o ambiente
+  são refeitos no mesmo reinício do agente que aplica o cofre.
+- **Regra:** credencial que vai para um endereço configurável precisa vir do mesmo cofre que o endereço. Caminho de
+  arquivo que decide segurança é fixo no código, nunca vem de variável de ambiente do agente.
 
 ### 2026-12-16 - Erro 5xx no envio pelo WAHA dizia "tente mais tarde" (PR #236)
 - **Sintoma:** HTTP 502/504 no `POST /api/sendText` gravava no PARADO "erro no servidor do WAHA; tente mais tarde".

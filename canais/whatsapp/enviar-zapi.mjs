@@ -48,7 +48,7 @@ async function lerStdin(entrada) {
 }
 
 /** Funcao testavel: devolve { codigoSaida, resposta }. */
-export async function executar(argv, { env = process.env, home = os.homedir(), stdin = process.stdin, uid = process.getuid?.(), fetchImpl, agora, dormir, aleatorio } = {}) {
+export async function executar(argv, { env = process.env, home = os.homedir(), stdin = process.stdin, uid = process.getuid?.(), fetchImpl, agora, dormir, aleatorio, origens } = {}) {
   const a = lerArgs(argv);
   if (a.erro) return { codigoSaida: 2, resposta: falha('USO_INVALIDO', `${a.erro}; uso: enviar --para <numero> --texto "..." | enviar --grupo <id> --texto-stdin < arquivo | grupos | status`) };
   // Grupos: a lista traz nomes escolhidos por terceiros e o envio usa a lista liberada pelo dono. O Admin
@@ -63,7 +63,7 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
   const dirBase = path.join(home, '.dgclaw', 'whatsapp');
   const arqGrupos = path.join(dirBase, 'grupos-liberados.json');
   // Consultar grupos so le: despachado antes de preparar o estado de envio, para nao criar a pasta.
-  if (a._[0] === 'grupos') return listarGrupos({ env, fetchImpl, arqGrupos });
+  if (a._[0] === 'grupos') return listarGrupos({ env, fetchImpl, arqGrupos, origens });
   const registrar = (m) => process.stderr.write(`whatsapp-zapi: ${String(m).replace(/[\r\n]+/g, ' ')}\n`);
   const envio = criarEnvioSeguro({
     dir: path.join(dirBase, 'envio'), arqConfig: path.join(dirBase, 'envio.json'), agora, dormir, aleatorio, registrar,
@@ -113,7 +113,7 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
   }
   let adaptador;
   try {
-    adaptador = criarAdaptadorEnvio({ env, fetchImpl });
+    adaptador = criarAdaptadorEnvio({ env, fetchImpl, origens });
   } catch (e) {
     return { codigoSaida: 1, resposta: falha(e.codigo || 'SEM_CHAVE', motivoErro(e)) };
   }
@@ -130,10 +130,10 @@ export function emitir(resposta, codigoSaida) {
   process.exitCode = codigoSaida;
 }
 
-async function listarGrupos({ env, fetchImpl, arqGrupos }) {
+async function listarGrupos({ env, fetchImpl, arqGrupos, origens }) {
   let adaptador;
   try {
-    adaptador = criarAdaptadorEnvio({ env, fetchImpl });
+    adaptador = criarAdaptadorEnvio({ env, fetchImpl, origens });
   } catch (e) {
     return { codigoSaida: 1, resposta: falha(e.codigo || 'SEM_CHAVE', motivoErro(e)) };
   }
