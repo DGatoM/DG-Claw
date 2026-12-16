@@ -7,7 +7,7 @@ const fs = require("fs");
 const cp = require("child_process");
 
 const argv = process.argv.slice(2);
-const VALORES_SEGUROS = ["CLAUDE_CONFIG_DIR", "TELEGRAM_STATE_DIR", "IS_SANDBOX", "BROWSER", "HOME", "DGCHAT_AGENT"];
+const VALORES_SEGUROS = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CONFIG_DIR", "TELEGRAM_STATE_DIR", "IS_SANDBOX", "BROWSER", "HOME", "DGCHAT_AGENT"];
 
 function registrar(extra) {
   if (!process.env.FAKE_LOG) return;
