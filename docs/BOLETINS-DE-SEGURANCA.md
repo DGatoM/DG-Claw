@@ -40,10 +40,12 @@ antes de aparecer na tela. A tela escapa todo texto.
 
 ## O que o dono vê
 
-- **Uma janela só, "Seu ambiente está em risco"**: "Encontramos N pontos de segurança que precisam da sua
+- **Uma janela só, "Seu ambiente está em risco"**, que **só abre sozinha em emergência real**: um boletim
+  marcado pela equipe com `"emergencia": true` (campo opcional; qualquer outro valor vale falso) ou uma falha da
+  ronda com `janela: true`. Boletim comum fica só no selo e na tela Segurança. A janela diz "Encontramos N pontos de segurança que precisam da sua
   atenção", com uma lista curta (no máximo 5, os mais graves primeiro, "e mais X" se passar) e dois botões:
   **Ver na Segurança** e **Agora não**. Ela não traz o detalhe de cada boletim. Fechar uma vez fecha tudo.
-- **Quando ela reaparece sozinha**: só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
+- **Quando ela reaparece sozinha** (sempre falando dos pontos de emergência): só se surgir um ponto novo, se a pior gravidade piorar, ou se passarem 24
   horas desde que o dono a fechou (no máximo uma vez por dia). A "assinatura" do que o dono já viu fica só no
   aparelho dele (`localStorage`). Na própria tela Segurança ela não abre sozinha.
 - **O selo "🛡 N pontos de segurança"** fica no alto das telas enquanto houver algum ponto em risco, e leva à

@@ -12,10 +12,11 @@ const pub = (n) => fs.readFileSync(path.join(__dirname, '../public', n), 'utf8')
 const AGORA = Date.parse('2026-10-31T12:00:00Z');
 const HORA = 3600 * 1000;
 const memoria = () => { const m = {}; return { getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, m }; };
-const bol = (extra) => Object.assign({ id: 'GHSA-1', severidade: 'HIGH', componente: 'Pillow', titulo: 'Falha no Pillow', pendente: true, dispensado: false }, extra || {});
-const achado = (extra) => Object.assign({ id: 'UBUNTU-CVE-1', aliases: [], nivel: 2, severidade: 'CRITICAL', nome_simples: 'Falha no kernel', estado: 'aberto' }, extra || {});
+// Por padrão os dois são emergência (a janela abre); os testes do selo sem janela desligam com { emergencia: false } e { janela: false }.
+const bol = (extra) => Object.assign({ id: 'GHSA-1', severidade: 'HIGH', componente: 'Pillow', titulo: 'Falha no Pillow', pendente: true, dispensado: false, emergencia: true }, extra || {});
+const achado = (extra) => Object.assign({ id: 'UBUNTU-CVE-1', aliases: [], nivel: 2, severidade: 'CRITICAL', nome_simples: 'Falha no kernel', estado: 'aberto', relevancia: 'aplica', janela: true }, extra || {});
 const ronda = (...a) => ({ niveis: { 1: [], 2: a, 3: [] } });
-const item = (id, severidade) => ({ tipo: 'boletim', id, nome: id, severidade });
+const item = (id, severidade) => ({ tipo: 'boletim', id, nome: id, severidade, janela: true });
 
 test('conta boletins não dispensados e achados nível 2 abertos; ignora dispensado, agendado, fora do ar e níveis 1 e 3', () => {
   const st = memoria();
@@ -143,7 +144,7 @@ function elemento() {
   return el;
 }
 
-function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), semRede = false, emergencia = null, storageBloqueado = false, emCarencia = false }) {
+function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), semRede = false, emergencia = null, storageBloqueado = false }) {
   const corpo = elemento();
   const teclas = [];
   const selos = [];
@@ -158,7 +159,6 @@ function montaPagina({ boletins, ronda: r, caminho = '/', storage = memoria(), s
     document: documento, localStorage: storage, location: { pathname: caminho, href: caminho },
     fetch: async (url) => {
       if (semRede) throw new Error('sem rede');
-      if (url.endsWith('/instalacao')) return resposta({ ok: true, em_carencia: emCarencia });
       if (url.endsWith('/boletins')) return resposta({ boletins });
       if (url.endsWith('/emergencia')) return emergencia ? emergencia() : resposta({ estado: { cortado: false } });
       return resposta(r);
@@ -279,10 +279,10 @@ test('DOM: navegador que bloqueia o localStorage ainda mostra o aviso', async ()
 });
 
 /* ── instalação nova e dependência do próprio DG Claw (decisão do dono do projeto, 04/12/2026) ─────────────────────────────── */
-const achadoApp = (extra) => achado(Object.assign({ id: 'GHSA-APP-1', nome_simples: 'Falha em cross-spawn', so_dgclaw: true, onde: ['DG Claw: package-lock.json'] }, extra || {}));
+const achadoApp = (extra) => achado(Object.assign({ id: 'GHSA-APP-1', nome_simples: 'Falha em cross-spawn', so_dgclaw: true, janela: false, onde: ['DG Claw: package-lock.json'] }, extra || {}));
 
 test('falha em dependência do próprio DG Claw conta no selo, mas não entra na lista da janela', () => {
-  const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-B', acao: 'atualizar-dgclaw' })], ronda: ronda(achadoApp(), achado()), storage: memoria(), agora: AGORA });
+  const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-B', acao: 'atualizar-dgclaw', emergencia: false })], ronda: ronda(achadoApp(), achado()), storage: memoria(), agora: AGORA });
   assert.equal(itens.length, 3);
   assert.deepEqual(itens.filter((i) => i.proprio).map((i) => i.id).sort(), ['GHSA-APP-1', 'GHSA-B']);
   assert.deepEqual(S.paraJanela(itens).map((i) => i.id), ['UBUNTU-CVE-1']);
@@ -292,24 +292,43 @@ test('falha em dependência do próprio DG Claw conta no selo, mas não entra na
   assert.equal(S.pontosEmRisco({ boletins: [], ronda: ronda(explorada), storage: memoria(), agora: AGORA })[0].proprio, false, 'falha explorada de verdade mantém todos os alertas');
 });
 
-test('carência: vem do servidor (em_carencia); sem resposta vale como instalação nova', () => {
-  assert.equal(S.emCarencia({ em_carencia: true }), true);
-  assert.equal(S.emCarencia({ em_carencia: false }), false);
-  assert.equal(S.emCarencia(null), true);
-  assert.equal(S.emCarencia({}), true);
+test('janela: só abre com achado janela true ou boletim emergencia true; o resto vira só selo', () => {
+  const st = memoria();
+  const itens = S.pontosEmRisco({
+    boletins: [bol({ id: 'GHSA-COMUM', emergencia: false }), bol({ id: 'GHSA-TEXTO', emergencia: 'true' }), bol({ id: 'GHSA-EMERG', emergencia: true })],
+    ronda: ronda(achado({ id: 'ALTA-1', severidade: 'HIGH', janela: false }), achado({ id: 'CRIT-SEM-KEV', janela: false }), achado({ id: 'KEV-1', janela: true }), achado({ id: 'TEXTO-1', janela: 'true' })),
+    storage: st, agora: AGORA,
+  });
+  assert.equal(itens.length, 7, 'o selo conta todos');
+  assert.deepEqual(S.paraJanela(itens).map((i) => i.id).sort(), ['GHSA-EMERG', 'KEV-1']);
 });
 
-test('DOM: instalação nova mostra o selo e não abre a janela; depois de 72 h a janela abre', async () => {
-  const nova = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), emCarencia: true });
-  await espera(nova.corpo);
-  assert.equal(janelas(nova.corpo).length, 0, 'nenhuma janela nas primeiras 72 h');
-  assert.equal(nova.selos.some((e) => e.id === 'seloSeguranca' && e.hidden === false), true, 'o selo discreto existe');
-  const velha = montaPagina({ boletins: [bol({ severidade: 'CRITICAL' })], ronda: ronda(), emCarencia: false });
-  await espera(velha.corpo);
-  assert.equal(janelas(velha.corpo).length, 1);
+test('janela: o mesmo problema como boletim comum e achado com janela true abre como emergência', () => {
+  const itens = S.pontosEmRisco({ boletins: [bol({ id: 'GHSA-1', emergencia: false })], ronda: ronda(achado({ id: 'CVE-9', aliases: ['GHSA-1'], janela: true })), storage: memoria(), agora: AGORA });
+  assert.deepEqual(S.paraJanela(itens).map((i) => i.id), ['GHSA-1']);
 });
 
-test('DOM: só dependência do próprio DG Claw, mesmo crítica e fora da carência, não abre a janela e mantém o selo', async () => {
+test('DOM: nível 2 alta sem janela mostra o selo e não abre a janela; com boletim comum idem', async () => {
+  const p = montaPagina({ boletins: [bol({ emergencia: false })], ronda: ronda(achado({ id: 'ALTA-1', severidade: 'HIGH', janela: false })) });
+  await espera(p.corpo);
+  assert.equal(janelas(p.corpo).length, 0, 'nenhuma janela');
+  const selo = p.selos.find((e) => e.id === 'seloSeguranca');
+  assert.ok(selo && selo.hidden === false, 'o selo existe');
+  assert.match(selo.innerHTML, /2 pontos de segurança/, 'o selo conta os dois');
+});
+
+test('DOM: instalação nova também recebe a janela de uma emergência real (sem carência, sem leitura de /instalacao)', async () => {
+  const pedidos = [];
+  const p = montaPagina({ boletins: [], ronda: ronda(achado({ janela: true })) });
+  p.ctx.fetch = ((orig) => async (url) => { pedidos.push(url); return orig(url); })(p.ctx.fetch);
+  await espera(p.corpo);
+  assert.equal(janelas(p.corpo).length, 1);
+  await p.ctx.DGSegurancaResumo.atualiza();
+  assert.ok(pedidos.length > 0 && !pedidos.some((u) => u.endsWith('/instalacao')), 'o painel não consulta mais /instalacao');
+  assert.equal(typeof S.emCarencia, 'undefined');
+});
+
+test('DOM: só dependência do próprio DG Claw, mesmo crítica e sem janela, não abre a janela e mantém o selo', async () => {
   const p = montaPagina({ boletins: [], ronda: ronda(achadoApp()) });
   await espera(p.corpo);
   assert.equal(janelas(p.corpo).length, 0);
@@ -322,6 +341,7 @@ test('tela Segurança: dependência do próprio DG Claw não oferece "Tirar do a
   const base = { id: 'X', nivel: 2, estado: 'aberto', severidade: 'CRITICAL', nome_simples: 'Falha em cross-spawn', componente: 'cross-spawn', so_dgclaw: true, onde: ['DG Claw: package-lock.json'], correcao: {} };
   assert.equal(R.ehDoProprioDgclaw(base), true);
   assert.doesNotMatch(SG.cardAcaoHtml(base, AGORA), /tirar-do-ar/);
-  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { so_dgclaw: false }), AGORA), /tirar-do-ar/);
-  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { explorada_ativamente: true }), AGORA), /tirar-do-ar/, 'explorada de verdade: o botão continua');
+  assert.doesNotMatch(SG.cardAcaoHtml(Object.assign({}, base, { so_dgclaw: false }), AGORA), /tirar-do-ar/, 'sem janela da ronda, não há o botão');
+  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { so_dgclaw: false, janela: true }), AGORA), /tirar-do-ar/);
+  assert.match(SG.cardAcaoHtml(Object.assign({}, base, { explorada_ativamente: true, janela: true }), AGORA), /tirar-do-ar/, 'explorada de verdade e com janela: o botão continua');
 });

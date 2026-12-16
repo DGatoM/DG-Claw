@@ -93,7 +93,17 @@
 
   function cabecaCard(a) {
     return '<h3>' + esc(a.nome_simples) + ' <span class="rp-tag rp-grav-' + esc(String(a.severidade).toLowerCase()) + '">' +
-      esc(R.gravidadeRotulo(a.severidade)) + '</span>' + rotuloAgendado(a) + '</h3>';
+      esc(R.gravidadeRotulo(a.severidade)) + '</span>' + rotuloAgendado(a) + rotuloAConfirmar(a) + '</h3>';
+  }
+
+  function rotuloAConfirmar(a) { return a.relevancia === 'a-confirmar' ? ' <span class="rp-tag rp-tag-confirmar">A confirmar</span>' : ''; }
+
+  /* Falha que a ronda não conseguiu confirmar para este servidor: a frase vem do molde fixo da ronda, e a gravidade que a fonte deu
+     (maior que a mostrada) é citada para ninguém achar que a falha foi minimizada às escondidas. */
+  function aConfirmarHtml(a) {
+    if (a.relevancia !== 'a-confirmar') return '';
+    const fonte = a.severidade_fonte ? ' A fonte classifica como ' + R.gravidadeRotulo(a.severidade_fonte) + '.' : '';
+    return '<p class="rp-confirmar">' + esc((a.relevancia_motivo || 'Não deu para confirmar se esta falha atinge este servidor.') + fonte) + '</p>';
   }
 
   function cardAplicadoHtml(a, agora) {
@@ -106,9 +116,10 @@
       '<p class="rp-msg" role="status" hidden></p></article>';
   }
 
-  /* Falha numa dependência do próprio DG Claw não é motivo para tirar o sistema do ar: o botão só vale para o resto. */
+  /* O botão só aparece na emergência real, que a ronda marca com `janela` (falha que se aplica a este servidor, crítica e explorada
+     ativamente, ou marcada pela equipe). Nos outros casos a orientação é falar com o Admin. */
   function botaoTirarDoAr(a) {
-    return R.ehDoProprioDgclaw(a) ? '' : '<button type="button" class="rp-btn rp-perigo" data-rp="tirar-do-ar">Tirar do ar</button>';
+    return a.janela !== true ? '' : '<button type="button" class="rp-btn rp-perigo" data-rp="tirar-do-ar">Tirar do ar</button>';
   }
 
   function cardAcaoHtml(a, agora) {
@@ -126,7 +137,8 @@
       const aviso = paliativo ? 'Esta é uma proteção provisória, enquanto a correção oficial não sai.' + (a.paliativo && a.paliativo.efeito ? ' ' + a.paliativo.efeito : '') + ' Não pede reinício e dá para desfazer depois.'
         : pode ? R.avisoReinicio(a) : (R.ehDoProprioDgclaw(a)
           ? 'A correção chega na próxima atualização do DG Claw. Nada pede para tirar o sistema do ar por causa disto.'
-          : 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.');
+          : a.janela === true ? 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.'
+            : 'A correção ainda não está pronta. A ronda confere a cada rodada e avisa quando ela sair. Em caso de dúvida, fale com o Admin.');
       corpo = '<p class="rp-aviso">' + esc(aviso) + '</p>' +
         '<div class="rp-acoes">' +
         '<button type="button" class="rp-btn rp-pri" data-rp="aplicar"' + (pode ? '' : ' disabled') + '>' + (paliativo ? 'Aplicar proteção provisória' : 'Aplicar correção') + '</button>' +
@@ -134,7 +146,7 @@
         '<div class="rp-agenda" hidden><label>Aplicar em<input type="datetime-local" class="rp-quando"></label>' +
         '<button type="button" class="rp-btn rp-pri" data-rp="agendar">Confirmar agendamento</button></div>';
     }
-    return '<article class="rp-card rp-n2" data-id="' + esc(a.id) + '">' + cabecaCard(a) + R.fatosHtml(a) + corpo +
+    return '<article class="rp-card rp-n2" data-id="' + esc(a.id) + '">' + cabecaCard(a) + aConfirmarHtml(a) + R.fatosHtml(a) + corpo +
       '<p class="rp-msg" role="status" hidden></p></article>';
   }
 
@@ -148,7 +160,7 @@
           ? '<button type="button" class="rp-btn rp-pri" data-rp="pedir-admin">Pedir ao Admin</button>'
           : '<button type="button" class="rp-btn rp-pri" data-rp="corrigir"' + (R.podeAplicar(a) ? '' : ' disabled') + '>Corrigir agora</button>') + '</div>';
     }
-    return '<article class="rp-card rp-n3" data-id="' + esc(a.id) + '">' + cabecaCard(a) + corpo + R.fatosHtml(a) +
+    return '<article class="rp-card rp-n3" data-id="' + esc(a.id) + '">' + cabecaCard(a) + aConfirmarHtml(a) + corpo + R.fatosHtml(a) +
       '<p class="rp-msg" role="status" hidden></p></article>';
   }
 
@@ -225,6 +237,15 @@
     if (!lista || !lista.length) return '<p class="rp-vazio">Nenhuma falha foi marcada como tratada até agora.</p>';
     return '<ul class="rp-tratadas">' + lista.map(t => '<li><b>' + esc(t.componente || t.id) + '</b>' +
       (t.id && t.componente ? ' <small>' + esc(t.id) + '</small>' : '') + (t.como ? ': ' + esc(t.como) : '') + '</li>').join('') + '</ul>';
+  }
+
+  function tituloNaoSeAplica(n) { return 'Itens que não se aplicam a este servidor (' + n + ')'; }
+
+  /* O texto do motivo é um molde fixo da ronda; ainda assim tudo é escapado. */
+  function naoSeAplicaHtml(lista) {
+    if (!lista || !lista.length) return '<p class="rp-vazio">A ronda não descartou nenhuma falha por não se aplicar a este servidor.</p>';
+    return '<ul class="rp-tratadas">' + lista.map(n => '<li><b>' + esc(n.componente || n.id) + '</b> <small>' + esc(n.id) + '</small>' +
+      (n.motivo ? ': ' + esc(n.motivo) : '') + '</li>').join('') + '</ul>';
   }
 
   function inventarioHtml(inv) {
@@ -329,7 +350,7 @@
     acao: [
       { alvo: '#secAcao', titulo: 'Ação necessária',
         oque: 'Falhas críticas que pedem uma decisão sua. Cada uma mostra o que é, onde afeta, o que faz e como corrigir.',
-        como: 'O nível é decidido pela ronda: crítico quando a falha é grave e atinge algo que está instalado e exposto aqui. Aplicar corrige agora e Agendar escolhe a hora (só para ações do catálogo aprovado). Quando a correção é uma atualização de pacote, o botão vira Pedir ao Admin, que abre a conversa com o pedido já escrito. Tirar do ar protege enquanto a correção não chega.',
+        como: 'O nível é decidido pela ronda: crítico quando a falha é grave e atinge algo que está instalado e exposto aqui. Aplicar corrige agora e Agendar escolhe a hora (só para ações do catálogo aprovado). Quando a correção é uma atualização de pacote, o botão vira Pedir ao Admin, que abre a conversa com o pedido já escrito. O botão Tirar do ar só aparece na emergência real: falha crítica, explorada por criminosos e que se aplica a este servidor. Nos outros casos, fale com o Admin.',
         porque: 'Falha crítica não pode esperar sem ninguém decidir. Por isso o aviso único de segurança continua lembrando (o selo no alto das telas e uma janela por dia) até você escolher.' },
     ],
     sempressa: [
@@ -356,6 +377,12 @@
         como: 'A cada rodada a ronda pergunta ao apt deste servidor se a versão corrigida já pode ser instalada. Se pode para todos os pacotes da falha, ela não constava no catálogo de falhas exploradas da CISA na última consulta válida, ela entra aqui, e o número da linha é a quantidade de falhas desse componente nessa situação. Quando o pacote é atualizado, a falha some sozinha.',
         porque: 'Com a atualização automática do Ubuntu ligada (o padrão), a correção entra sozinha e você não precisa decidir nada. Se ela não estiver ligada, o botão Pedir ao Admin abre a conversa com o pedido já escrito. O Admin também recebe um recado sobre elas e confere isso. Por isso elas não entram no aviso de risco nem no selo, e ficam recolhidas aqui, à vista.' },
     ],
+    naoseaplica: [
+      { alvo: '#secNaoSeAplica', titulo: 'Itens que não se aplicam a este servidor',
+        oque: 'Falhas que a fonte publicou como graves, mas que não atingem este servidor, cada uma com o motivo: só existe no Windows, o pacote é só de desenvolvimento ou a equipe conferiu.',
+        como: 'A cada rodada a ronda compara a falha com o que está instalado aqui (pacote, versão, se é só de desenvolvimento, a plataforma que o texto da falha cita). O que não se aplica sai das listas de ação, não entra no recado ao Admin e fica só nesta lista.',
+        porque: 'Para você ver que a falha foi examinada e por que ela foi descartada, em vez de sumir sem explicação. Se algo aqui parecer errado, peça ao Admin para conferir.' },
+    ],
     tratadas: [
       { alvo: '#secTratadas', titulo: 'Já tratadas',
         oque: 'As falhas de rondas anteriores que já foram resolvidas.',
@@ -373,11 +400,11 @@
   function passosPagina(doc) {
     const tem = sel => !doc || !!doc.querySelector(sel);
     const saude = raiz.DGSaudeServidor ? raiz.DGSaudeServidor.PASSOS : [];
-    return [].concat(saude, PASSOS.topo, PASSOS.autoadmin, PASSOS.boletins, PASSOS.aplicado, PASSOS.acao, PASSOS.sempressa, PASSOS.aguardando, PASSOS.atualizacoes, PASSOS.emergencia, PASSOS.tratadas, PASSOS.inventario).filter(p => tem(p.alvo));
+    return [].concat(saude, PASSOS.topo, PASSOS.autoadmin, PASSOS.boletins, PASSOS.aplicado, PASSOS.acao, PASSOS.sempressa, PASSOS.aguardando, PASSOS.atualizacoes, PASSOS.emergencia, PASSOS.tratadas, PASSOS.naoseaplica, PASSOS.inventario).filter(p => tem(p.alvo));
   }
 
   if (!raiz.document) {
-    return { cardBoletimHtml, listaBoletinsHtml, cardAplicadoHtml, cardAcaoHtml, cardSemPressaHtml, cardAguardandoHtml, listaAguardandoHtml, tituloAguardando, cardAtualizacaoHtml, listaAtualizacoesHtml, agrupaPorComponente, resumoGrupoAtualizacoes, tituloAtualizacoes, FRASE_ATUALIZACOES, VAZIO_ATUALIZACOES, listaNivelHtml, tratadasHtml, inventarioHtml, planoHtml, emergenciaHtml, fraseConfere, autoAdminEstadoTexto, autoAdminBotoes, AVISO_AUTO_ADMIN, passosPagina, PASSOS, VAZIO, VAZIO_BOLETINS, VAZIO_AGUARDANDO, FRASE_AGUARDANDO, TEXTO_EMERGENCIA };
+    return { cardBoletimHtml, listaBoletinsHtml, cardAplicadoHtml, cardAcaoHtml, cardSemPressaHtml, cardAguardandoHtml, listaAguardandoHtml, tituloAguardando, cardAtualizacaoHtml, listaAtualizacoesHtml, agrupaPorComponente, resumoGrupoAtualizacoes, tituloAtualizacoes, FRASE_ATUALIZACOES, VAZIO_ATUALIZACOES, listaNivelHtml, tratadasHtml, naoSeAplicaHtml, tituloNaoSeAplica, inventarioHtml, planoHtml, emergenciaHtml, fraseConfere, autoAdminEstadoTexto, autoAdminBotoes, AVISO_AUTO_ADMIN, passosPagina, PASSOS, VAZIO, VAZIO_BOLETINS, VAZIO_AGUARDANDO, FRASE_AGUARDANDO, TEXTO_EMERGENCIA };
   }
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
@@ -436,6 +463,9 @@
     $('tituloAtualizacoes').textContent = tituloAtualizacoes(fila.length);
     $('listaAtualizacoes').innerHTML = r ? listaAtualizacoesHtml(fila) : '<p class="rp-vazio">' + esc(est.erro ? 'Sem dados da ronda.' : 'Ainda sem ronda.') + '</p>';
     $('listaTratadas').innerHTML = tratadasHtml(r && r.ja_tratadas);
+    const nao = (r && r.nao_se_aplica) || [];
+    $('tituloNaoSeAplica').textContent = tituloNaoSeAplica(nao.length);
+    $('listaNaoSeAplica').innerHTML = r ? naoSeAplicaHtml(nao) : '<p class="rp-vazio">' + esc(est.erro ? 'Sem dados da ronda.' : 'Ainda sem ronda.') + '</p>';
     $('listaInventario').innerHTML = inventarioHtml(r && r.inventario);
   }
 
@@ -681,5 +711,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', inicia);
   else inicia();
 
-  return { cardAplicadoHtml, cardAcaoHtml, cardSemPressaHtml, cardAguardandoHtml, listaAguardandoHtml, tituloAguardando, cardAtualizacaoHtml, listaAtualizacoesHtml, agrupaPorComponente, resumoGrupoAtualizacoes, tituloAtualizacoes, FRASE_ATUALIZACOES, VAZIO_ATUALIZACOES, listaNivelHtml, tratadasHtml, inventarioHtml, planoHtml, emergenciaHtml, fraseConfere, autoAdminEstadoTexto, autoAdminBotoes, AVISO_AUTO_ADMIN, passosPagina, PASSOS, VAZIO, VAZIO_BOLETINS, VAZIO_AGUARDANDO, FRASE_AGUARDANDO, TEXTO_EMERGENCIA, tutorial, carrega };
+  return { cardAplicadoHtml, cardAcaoHtml, cardSemPressaHtml, cardAguardandoHtml, listaAguardandoHtml, tituloAguardando, cardAtualizacaoHtml, listaAtualizacoesHtml, agrupaPorComponente, resumoGrupoAtualizacoes, tituloAtualizacoes, FRASE_ATUALIZACOES, VAZIO_ATUALIZACOES, listaNivelHtml, tratadasHtml, naoSeAplicaHtml, tituloNaoSeAplica, inventarioHtml, planoHtml, emergenciaHtml, fraseConfere, autoAdminEstadoTexto, autoAdminBotoes, AVISO_AUTO_ADMIN, passosPagina, PASSOS, VAZIO, VAZIO_BOLETINS, VAZIO_AGUARDANDO, FRASE_AGUARDANDO, TEXTO_EMERGENCIA, tutorial, carrega };
 });

@@ -40,6 +40,23 @@ test('contrato: boletim válido passa, com campos desconhecidos ignorados', () =
   assert.equal(r.boletim.noticia_url, null);
 });
 
+test('contrato: emergencia só aceita o booleano true; o resto vale false', () => {
+  assert.equal(C.validaBoletim(bol({ emergencia: true })).boletim.emergencia, true);
+  assert.equal(C.validaBoletim(bol()).boletim.emergencia, false);
+  for (const v of [false, 'true', 'sim', 1, null, {}, []]) assert.equal(C.validaBoletim(bol({ emergencia: v })).boletim.emergencia, false, JSON.stringify(v));
+});
+
+test('API: emergencia do boletim sai na lista, e só true conta', async () => {
+  const w = await logado();
+  try {
+    gravaEstado(w, [bol({ id: 'GHSA-EMER-0001', emergencia: true }), bol({ id: 'GHSA-EMER-0002', emergencia: 'true' }), bol({ id: 'GHSA-EMER-0003' })]);
+    const r = await w.c.get('/api/v1/seguranca/boletins');
+    assert.equal(r.status, 200);
+    const por = Object.fromEntries(r.json.boletins.map((b) => [b.id, b.emergencia]));
+    assert.deepEqual(por, { 'GHSA-EMER-0001': true, 'GHSA-EMER-0002': false, 'GHSA-EMER-0003': false });
+  } finally { await w.fechar(); }
+});
+
 test('contrato: sem fonte_url é descartado, com motivo', () => {
   const r = C.validaBoletim(bol({ fonte_url: undefined }));
   assert.equal(r.boletim, undefined);
@@ -287,30 +304,5 @@ test('docs.md: documento para agente, em português, sem travessão', async () =
     assert.match(r.texto, /POST \/api\/v1\/seguranca\/boletins\/<id>\/adiar/);
     assert.match(r.texto, /POST \/api\/v1\/seguranca\/boletins\/<id>\/dispensar/);
     assert.doesNotMatch(r.texto, /[—–]/);
-  } finally { await w.fechar(); }
-});
-
-test('instalação: grava a data uma vez, a carência de 72 h usa o relógio do servidor e não depende dos boletins', async () => {
-  let agora = Date.parse('2026-10-31T12:00:00Z');
-  const w = await logado({ opcoesServidor: { agora: () => agora } });
-  try {
-    gravaEstado(w, '{ isto não é json');   // boletins corrompidos: a carência continua respondendo
-    const r = await w.c.get('/api/v1/seguranca/instalacao');
-    assert.equal(r.status, 200);
-    assert.equal(r.json.em_carencia, true);
-    const primeira = r.json.instalado_em;
-    assert.ok(!Number.isNaN(Date.parse(primeira)));
-    agora += 71 * 3600 * 1000;
-    assert.equal((await w.c.get('/api/v1/seguranca/instalacao')).json.em_carencia, true);
-    agora += 2 * 3600 * 1000;
-    const depois = await w.c.get('/api/v1/seguranca/instalacao');
-    assert.equal(depois.json.em_carencia, false);
-    assert.equal(depois.json.instalado_em, primeira, 'a data não muda');
-    // arquivo vazio (gravação interrompida): é regravado, sem erro 500
-    fs.writeFileSync(path.join(w.dados, 'atualizacao', 'instalado-em'), '');
-    const regravado = await w.c.get('/api/v1/seguranca/instalacao');
-    assert.equal(regravado.status, 200);
-    assert.ok(!Number.isNaN(Date.parse(regravado.json.instalado_em)));
-    assert.equal((await w.c.post('/api/v1/seguranca/instalacao', {})).status, 405);
   } finally { await w.fechar(); }
 });
