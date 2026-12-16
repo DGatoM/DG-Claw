@@ -2418,10 +2418,8 @@ def carregar_relevancia():
 
 
 def item_da_curadoria(a, curadoria):
-    """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item só por CVE (um USN junta várias)
-    só vale como exclusão se TODAS as CVEs do achado (ids, aliases e CVEs do mapa dos pacotes) tiverem item que não seja 'aplica':
-    qualquer item 'aplica' ou com emergência prevalece. Exclusão por alias que não é CVE não diz a qual CVE se refere: só vale
-    quando o achado tem uma CVE ou menos."""
+    """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item por CVE ou por alias só vale
+    para achado com uma CVE ou nenhuma: um USN que junta várias CVEs só se cura pelo id do USN."""
     if not curadoria:
         return None
     proprios = equivalentes({a["id"]} | ({a["key"]} if not cve_de_texto(a["key"]) else set()))   # a `key` de um USN é uma das CVEs
@@ -2429,18 +2427,9 @@ def item_da_curadoria(a, curadoria):
     if item:
         return item
     cves = cves_do_achado(a) | {c for c in (cve_de_texto(x) for x in a.get("cves_mapa") or []) if c}
-    por_cve = [next((curadoria[i] for i in sorted(equivalentes({c})) if i in curadoria), None) for c in sorted(cves)]
-    ids_cves = set().union(*(equivalentes({c}) for c in cves)) if cves else set()
-    por_alias = [curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria and i not in ids_cves]
-    itens = [it for it in por_cve if it] + por_alias
-    if not itens:
+    if len(cves) > 1:
         return None
-    vence = next((it for it in itens if it["relevancia"] == "aplica" or it.get("emergencia") is True), None)
-    if vence:
-        return vence
-    if len(cves) > 1 and any(it is None for it in por_cve):
-        return None
-    return itens[0]
+    return next((curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria), None)
 
 
 def plataforma_restrita(a):

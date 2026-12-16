@@ -3104,6 +3104,69 @@ class Relevancia(Base):
         self.assertEqual(sorted(n["id"] for n in doc["nao_se_aplica"]), ["GHSA-GHV9-86VM-4V8M", "GHSA-M6QR-M48X-3XHH", "GHSA-W3GC-668G-RF8F"])
         self.assertTrue(all(n["motivo_codigo"] == "so-windows" for n in doc["nao_se_aplica"]))
 
+    def modulo_ronda(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def achado_usn(self, **kw):
+        a = {"id": "USN-9000-1", "key": "CVE-2026-10001", "aliases": ["CVE-2026-10001", "CVE-2026-10002"],
+             "afetados": [{"eco": "Ubuntu:22.04:LTS", "pacote": "openssl"}], "severidade": "HIGH", "kev": False}
+        a.update(kw)
+        return a
+
+    def item(self, rel="nao-se-aplica", **kw):
+        return dict({"relevancia": rel, "motivo": "so-windows" if rel == "nao-se-aplica" else None}, **kw)
+
+    def test_usn_com_varias_cves_nao_e_curado_por_cve_uma_excluida_e_outra_a_confirmar(self):
+        ronda = self.modulo_ronda()
+        cur = {"CVE-2026-10001": self.item(), "CVE-2026-10002": self.item("a-confirmar", motivo="x")}
+        a = self.achado_usn()
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+        cur2 = {"CVE-2026-10001": self.item()}   # nem a exclusão de uma das CVEs sozinha vale
+        self.assertEqual(ronda.relevancia_do_achado(a, cur2), ("aplica", None))
+
+    def test_cve_so_do_mapa_excluida_nao_exclui_o_usn(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(aliases=["CVE-2026-10001"], cves_mapa=["CVE-2026-10002"])
+        cur = {"CVE-2026-10002": self.item()}
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur)[0], "aplica")
+
+    def test_usn_critico_com_kev_so_fecha_a_janela_pelo_id_do_usn(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="CRITICAL", kev=True)
+        por_cve = {"CVE-2026-10001": self.item()}   # a CVE do KEV excluída sozinha não vale para um USN com 2 CVEs
+        self.assertIsNone(ronda.item_da_curadoria(a, por_cve))
+        self.assertEqual(ronda.relevancia_do_achado(a, por_cve)[0], "aplica")
+        # para fechar a janela, a equipe cura pelo id do USN
+        por_usn = {"USN-9000-1": self.item()}
+        self.assertEqual(ronda.relevancia_do_achado(a, por_usn), ("nao-se-aplica", "so-windows"))
+
+    def test_mapa_com_mil_e_uma_cves_nao_e_excluido_pelas_mil_primeiras(self):
+        ronda = self.modulo_ronda()
+        mapa = [f"CVE-2026-{20000 + i}" for i in range(1001)]
+        a = self.achado_usn(aliases=["CVE-2026-10001"], cves_mapa=mapa)
+        cur = {c: self.item() for c in mapa[:1000]}
+        self.assertIsNone(ronda.item_da_curadoria(a, cur))
+        self.assertEqual(ronda.relevancia_do_achado(a, cur)[0], "aplica")
+
+    def test_achado_de_uma_cve_continua_curado_por_cve_ou_alias(self):
+        ronda = self.modulo_ronda()
+        ghsa = {"id": "GHSA-AAAA-BBBB-CCCC", "key": "CVE-2026-10003", "aliases": ["CVE-2026-10003"],
+                "afetados": [{"eco": "npm", "pacote": "express"}], "severidade": "HIGH", "kev": False}
+        self.assertEqual(ronda.relevancia_do_achado(ghsa, {"CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
+        self.assertEqual(ronda.relevancia_do_achado(ghsa, {"UBUNTU-CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
+
+    def test_usn_curado_pelo_proprio_id_vale_inteiro_mesmo_com_varias_cves(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn()
+        cur = {"USN-9000-1": self.item(), "CVE-2026-10002": self.item("aplica", emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("nao-se-aplica", "so-windows"))
+
     def test_critica_explorada_em_pacote_instalado_abre_a_janela(self):
         S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-77777"]]
         S["osv_vulns"]["UBUNTU-CVE-2026-77777"] = reg_ubuntu("UBUNTU-CVE-2026-77777", "CVE-2026-77777", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
@@ -3274,24 +3337,22 @@ class Relevancia(Base):
         self.ronda("executar", "--sem-avisar")
         self.assertFalse(self.achado(vid).get("explorada_ativamente"), "com a CISA respondendo e sem o CVE, deixa de ser explorada")
 
-    def test_usn_com_duas_cves_so_cai_se_a_curadoria_cobrir_todas(self):
+    def test_usn_com_duas_cves_nao_cai_por_curadoria_de_cve_nem_com_as_duas_cobertas(self):
         usn = "USN-9996-1"
         r = reg_ubuntu(usn, "CVE-2026-60001", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
         r["aliases"] = ["CVE-2026-60001", "CVE-2026-60002"]
         S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
         S["osv_vulns"][usn] = r
         S["kev"] = [{"cveID": "CVE-2026-60002", "dateAdded": "2026-10-20"}]
-        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
-                     {"versao": 1, "itens": [{"id": "CVE-2026-60001", "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
-        self.ronda("executar", "--sem-avisar")
-        a = self.achado(usn)
-        self.assertIsNotNone(a, "a segunda CVE não está coberta e está no KEV")
-        self.assertEqual(a["relevancia"], "aplica")
-        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
-        # com as duas cobertas, o USN cai
         self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
             {"id": "CVE-2026-60001", "relevancia": "nao-se-aplica", "motivo": "curadoria"},
             {"id": "CVE-2026-60002", "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado(usn)["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        # pelo id do USN a equipe cura o conjunto inteiro
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": usn, "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
         self.ronda("executar", "--sem-avisar")
         self.assertIsNone(self.achado(usn))
         self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], [usn])
