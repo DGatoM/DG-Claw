@@ -4083,6 +4083,11 @@ async function transcreveAudio(item) {
         console.warn('transcrição: a resposta veio em formato errado (status ' + r.status + ', não é JSON)');
       }
       if (r.status >= 200 && r.status < 300 && d && d.ok !== false) return (d.text || '').trim();
+      // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
+      if (r.status === 423 && d && d.travado === true) {
+        if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
+        throw new Error('a tela travou por falta de uso; destrave e toque em tentar de novo (o áudio ficou guardado)');
+      }
       if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
     }
     const f = PURO.falhaTranscricao(r.falha

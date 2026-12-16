@@ -253,3 +253,13 @@ test('reserva do PURO em conversa.js tem opcoesGravador e falhaTranscricao segur
   const comeca = src.slice(src.indexOf('async function comecaGravar'));
   assert.ok(comeca.indexOf('PURO.opcoesGravador') < comeca.indexOf('getUserMedia'));
 });
+
+test('conversa.js: a transcrição por XHR mostra o cadeado no 423 com travado:true', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const ini = fonte.indexOf('async function transcreveAudio');
+  assert.ok(ini > 0, 'transcreveAudio existe');
+  const corpo = fonte.slice(ini, fonte.indexOf('\n}\n', ini));
+  // o XHR não passa pelo fetch vigiado pelo trava.js, então a própria transcrição chama o cadeado
+  assert.match(corpo, /r\.status === 423 && d && d\.travado === true/);
+  assert.match(corpo, /DGTrava\.mostra\(/);
+});
