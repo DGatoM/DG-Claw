@@ -126,6 +126,10 @@ test('cofres: leitura real dos arquivos de nomes (pessoais vence, lista ausente 
     await criarAdaptadorEnvio({ env: WAHA_ENV, fetchImpl, arquivosNomes: { todos, pessoais } }).enviarTexto(NUMERO, 'oi');
     // Lista pessoal ausente (falha da geracao): tudo desconhecido, recusa sem rede, mesmo com as duas na lista combinada.
     assert.throws(() => criarAdaptadorEnvio({ env: WAHA_ENV, fetchImpl, arquivosNomes: { todos, pessoais: path.join(dir, 'nao-existe') } }), (e) => e.codigo === 'WAHA_COFRES_MISTURADOS' && /WAHA_BASE_URL: desconhecida, WAHA_API_KEY: desconhecida/.test(e.message));
+    // Lista pessoal acima de 256 KiB (WAHA_BASE_URL depois do teto): toda origem desconhecida, recusa sem rede.
+    const grande = path.join(dir, 'pessoais-grande');
+    fs.writeFileSync(grande, 'X_PREENCHE='.padEnd(256 * 1024, 'a') + '\nWAHA_BASE_URL=\n');
+    assert.throws(() => criarAdaptadorEnvio({ env: WAHA_ENV, fetchImpl, arquivosNomes: { todos, pessoais: grande } }), (e) => e.codigo === 'WAHA_COFRES_MISTURADOS' && /WAHA_BASE_URL: desconhecida, WAHA_API_KEY: desconhecida/.test(e.message));
     // Os dois ausentes: desconhecida, recusa.
     const ausente = { todos: path.join(dir, 'a'), pessoais: path.join(dir, 'b') };
     assert.throws(() => criarAdaptadorEnvio({ env: WAHA_ENV, fetchImpl, arquivosNomes: ausente }), (e) => e.codigo === 'WAHA_COFRES_MISTURADOS' && /desconhecida/.test(e.message));

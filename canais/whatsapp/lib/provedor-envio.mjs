@@ -36,8 +36,11 @@ function lerNomes(caminho) {
   let fd;
   try {
     fd = fs.openSync(caminho, 'r');
-    const buf = Buffer.alloc(TETO_ARQ_NOMES);
-    const n = fs.readSync(fd, buf, 0, TETO_ARQ_NOMES, 0);
+    // Le um byte alem do teto: arquivo maior que o teto nao e lista completa, e a origem fica desconhecida.
+    const buf = Buffer.alloc(TETO_ARQ_NOMES + 1);
+    let n = 0;
+    for (let lidos; n < buf.length && (lidos = fs.readSync(fd, buf, n, buf.length - n, n)) > 0;) n += lidos;
+    if (n > TETO_ARQ_NOMES) return null;
     for (const linha of buf.subarray(0, n).toString('utf8').split('\n')) {
       const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/.exec(linha);
       if (m) nomes.add(m[1]);
