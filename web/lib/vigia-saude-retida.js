@@ -33,7 +33,7 @@ const TIMEOUT_COMANDO_MS = 30000;
 const MAX_CONFIG_BYTES = 64 * 1024;
 const TOLERANCIA_FUTURO_MS = 5 * 60000; // relógio do container um pouco adiantado não invalida a conferência
 // Valores que o saude_sessao.py grava em "recomendacao"; qualquer outro é ignorado.
-const RECOMENDACOES = ['nada', 'esperar', 'reiniciar', 'modo_seguro', 'refazer_login'];
+const RECOMENDACOES = ['nada', 'esperar', 'reiniciar', 'modo_seguro', 'refazer_login', 'regularizar_assinatura'];
 const RX_MENCAO = /(?<![A-Za-z0-9_])DGCLAW_AVISOS_RETIDOS(?![A-Za-z0-9_])/;
 const RX_PASTA_LOGS = /(?<![A-Za-z0-9_])DGCLAW_LOGS?_DIR(?![A-Za-z0-9_])/;
 
@@ -282,6 +282,7 @@ function criarVigiaSaudeRetida({ registro, lerArquivo, push, relogio, log, inter
     if (tipo === 'recusa') return rec === 'modo_seguro' ? modoSeguro : 'esperar e observar por alguns minutos; se a recusa continuar, colocar o agente em modo de segurança (abra a conversa dele no painel e use o botão de modo de segurança, passo a passo em docs/SAUDE-E-MODO-SEGURO.md). Não reinicie do jeito comum';
     if (tipo === 'contexto') return modoSeguro;
     if (tipo === 'login' || rec === 'refazer_login') return 'refazer o login da conta de IA do agente em Conectar conta';
+    if (tipo === 'assinatura' || rec === 'regularizar_assinatura') return 'regularizar o pagamento da assinatura da conta de IA do agente (o aviso da conta diz onde pagar)';
     if (tipo === 'limite') return 'esperar o limite do plano renovar ou conferir o plano da conta do agente';
     if (rec === 'modo_seguro') return modoSeguro;
     if (rec === 'esperar') return `esperar alguns minutos, porque isso costuma passar sozinho; se não passar, ${reiniciar}`;

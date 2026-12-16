@@ -440,3 +440,9 @@ Exigem o poder instalado; sem ele a aba aparece com cadeado e a rota responde 42
 
 Itens que o código tem e ainda não têm documento próprio estão em [pendencias.md](pendencias.md). As funções
 que ainda não chegaram à `main` estão em [em-desenvolvimento.md](em-desenvolvimento.md).
+
+### Donos e recursos da empresa
+
+No terminal do servidor, use `dgclaw dono listar` para consultar os donos. Com `dgclaw dono adicionar <email>`, a pessoa recebe uma identidade própria e a senha é digitada em um prompt oculto. Para encerrar o acesso e as sessões daquela pessoa, use `dgclaw dono revogar <usuario>`. É preciso manter pelo menos um dono ativo. O comando `dgclaw dono` usa `GET /api/v1/donos` e `POST /api/v1/donos` pelo socket Unix privado do servidor.
+
+No painel, abra **Recursos da empresa** pelo menu do Admin em `/empresa`. O endereço direto do arquivo `/empresa.html` retorna 404. O dono administra chaves, papéis, skills e versões na API `/api/v1/empresa`. O agente consulta os logins que recebeu pela sua própria caixa em `/api/v1/sessao-empresa`. O manual do recurso descreve também como concluir CAPTCHA e segundo fator pela Tela. [Cofre e biblioteca de skills](../../web/docs/EMPRESA.md)
