@@ -16,11 +16,13 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** `canais/whatsapp/lib/provedor-envio.mjs` descobre a origem de cada nome pelos arquivos só de nomes que a
   unidade gera como root (`/run/dgclaw-cofre-nomes`, os dois cofres; `/run/dgclaw-cofre-pessoais`, só o do agente).
   `WAHA_BASE_URL`, `WAHA_API_KEY` e, se houver, as duas chaves do Cloudflare Access precisam vir do mesmo cofre. Se não
-  vierem, ou se a origem não for identificada, o WAHA não é criado (nenhuma chamada de rede) e o envio cai para a
-  Z-API com aviso no log; sem Z-API configurada, o erro é `WAHA_COFRES_MISTURADOS`. Os arquivos de nomes e o ambiente
-  são refeitos no mesmo reinício do agente que aplica o cofre.
+  vierem, ou se a origem não for identificada, o WAHA não é criado, nenhum outro provedor é tentado e o envio para com
+  `WAHA_COFRES_MISTURADOS` (nenhuma chamada de rede). Lista de nomes ausente conta como origem desconhecida: o
+  `cofre-nomes.sh` grava arquivo vazio quando o cofre não existe, então faltar o arquivo é falha da geração. Os
+  arquivos de nomes e o ambiente são refeitos no mesmo reinício do agente que aplica o cofre.
 - **Regra:** credencial que vai para um endereço configurável precisa vir do mesmo cofre que o endereço. Caminho de
-  arquivo que decide segurança é fixo no código, nunca vem de variável de ambiente do agente.
+  arquivo que decide segurança é fixo no código, nunca vem de variável de ambiente do agente. Conflito de configuração
+  para o envio; não troca o provedor que o dono escolheu.
 
 ### 2026-12-16 - Erro 5xx no envio pelo WAHA dizia "tente mais tarde" (PR #236)
 - **Sintoma:** HTTP 502/504 no `POST /api/sendText` gravava no PARADO "erro no servidor do WAHA; tente mais tarde".

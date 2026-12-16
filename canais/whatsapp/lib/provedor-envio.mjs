@@ -42,7 +42,10 @@ function lerNomes(caminho) {
       const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/.exec(linha);
       if (m) nomes.add(m[1]);
     }
-  } catch { /* ausente ou ilegivel: conjunto vazio, e as origens ficam "desconhecida" */ } finally {
+  } catch {
+    // Ausente ou ilegivel: null. O cofre-nomes.sh grava arquivo vazio quando o cofre nao existe, entao faltar o arquivo e falha da geracao.
+    return null;
+  } finally {
     if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nada a fazer */ }
   }
   return nomes;
@@ -52,11 +55,12 @@ function lerNomes(caminho) {
 function origensDosArquivos(arquivos = ARQ_NOMES) {
   const todos = lerNomes(arquivos.todos);
   const pessoais = lerNomes(arquivos.pessoais);
+  // Sem uma das listas nao da para separar global de agente: toda origem fica desconhecida.
+  if (todos === null || pessoais === null) return () => 'desconhecida';
   return (nome) => (pessoais.has(nome) ? 'agente' : todos.has(nome) ? 'global' : 'desconhecida');
 }
 
 const presente = (env, n) => typeof env[n] === 'string' && env[n].trim() !== '';
-const registrarPadrao = (m) => process.stderr.write(`whatsapp-zapi: ${String(m).replace(/[\r\n]+/g, ' ')}\n`);
 
 /** Endereco, chave (e o acesso do Cloudflare, se houver) do WAHA tem de vir do mesmo cofre. Devolve null se ok, ou o texto dos nomes e origens. */
 function conflitoDeCofres(env, origemDe) {
@@ -69,20 +73,17 @@ function conflitoDeCofres(env, origemDe) {
 }
 
 /**
- * `arquivosNomes` ({ todos, pessoais }) e `origens` (nome -> origem) existem para teste. `registrar` recebe o aviso de queda para a Z-API.
+ * `arquivosNomes` ({ todos, pessoais }) e `origens` (nome -> origem) existem para teste.
+ * Cofres misturados nunca trocam de provedor sozinhos: a escolha do dono vale, e o envio para com WAHA_COFRES_MISTURADOS.
  */
-export function criarAdaptadorEnvio({ env = {}, fetchImpl, origens, arquivosNomes, registrar = registrarPadrao } = {}) {
-  let provedor = provedorEnvio(env);
+export function criarAdaptadorEnvio({ env = {}, fetchImpl, origens, arquivosNomes } = {}) {
+  const provedor = provedorEnvio(env);
   if (provedor === 'waha') {
     // Os arquivos so sao lidos quando endereco e chave existem (sem eles, quem avisa e o adaptador).
     let lidas;
     const conflito = conflitoDeCofres(env, origens || ((n) => (lidas ||= origensDosArquivos(arquivosNomes))(n)));
     if (conflito) {
-      if (!ZAPI.every((n) => presente(env, n))) {
-        throw erro('WAHA_COFRES_MISTURADOS', `o endereco e a chave do WAHA estao em cofres diferentes (${conflito}), ou o cofre de origem nao foi identificado, e a Z-API nao esta configurada; nada foi enviado. Avise o dono: ele guarda o endereco e a chave do WAHA no mesmo cofre, ambos no global ou ambos no cofre do agente`);
-      }
-      registrar(`WAHA recusado, caiu para a Z-API: endereco e chave do WAHA precisam estar no mesmo cofre: ambos no global ou ambos no agente (${conflito})`);
-      provedor = 'zapi';
+      throw erro('WAHA_COFRES_MISTURADOS', `o WAHA nao foi usado porque o endereco e as chaves dele nao vieram do mesmo cofre (${conflito}); nada foi enviado e nenhum outro provedor foi tentado. "desconhecida" quer dizer que o nome nao esta em nenhum cofre do agente. Avise o dono: ele guarda WAHA_BASE_URL, WAHA_API_KEY e, se usar, as duas chaves do Cloudflare Access no mesmo cofre (todas no global ou todas no cofre do agente) e reinicia o agente`);
     }
   }
   try {
