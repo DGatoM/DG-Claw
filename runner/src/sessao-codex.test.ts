@@ -1003,7 +1003,7 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.equal(s.enterManualPendente, null);
 });
 
-test("Codex: o settings por spawn não leva tui nem DISABLE_AUTOUPDATER (são do Claude)", async () => {
+test("Codex: o settings por spawn não leva tui (é do Claude)", async () => {
   logarCodex(amb);
   const { s, id } = await nova();
   await s.subir("nova");
@@ -1011,5 +1011,14 @@ test("Codex: o settings por spawn não leva tui nem DISABLE_AUTOUPDATER (são do
   if (!fs.existsSync(arquivo)) return;
   const cfg = JSON.parse(fs.readFileSync(arquivo, "utf8"));
   assert.equal("tui" in cfg, false);
-  assert.equal(cfg.env?.DISABLE_AUTOUPDATER, undefined);
+});
+
+test("Codex: título na linha de status que cita o convite do fullscreen não vira diálogo", async () => {
+  const { caixaVaziaNaTela, caixaIdentificada, conviteDescartavelNaTela, haDialogoNaTela } = await import("./sessao/telas.js");
+  const tela = "› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Try the new fullscreen renderer? 1. Yes, try it 2. Not now Enter to confirm · Esc to cancel\r\n";
+  assert.notEqual(conviteDescartavelNaTela(tela), null, "o texto, sozinho, casaria com o convite do Claude");
+  assert.equal(haDialogoNaTela(tela, "codex"), false);
+  assert.equal(caixaVaziaNaTela(tela, "codex"), true);
+  assert.equal(caixaIdentificada(tela, "codex"), true);
+  assert.equal(haDialogoNaTela(tela, "claude"), true, "no motor Claude o mesmo texto continua valendo como convite");
 });

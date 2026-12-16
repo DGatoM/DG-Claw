@@ -239,6 +239,9 @@ export class Sessao extends EventEmitter {
   /** Nova tentativa da fila depois de uma tela que bloqueia a caixa (timer único) e se o bloqueio já foi logado. */
   reintentoDaFila: NodeJS.Timeout | null = null;
   bloqueioDaFilaLogado = false;
+  /** Convites do Claude (por id) a que já se respondeu "Not now" neste terminal: cada um recebe a tecla no máximo uma vez por
+   *  processo. Zera quando o processo muda. */
+  convitesRespondidos: { proc: Sessao["proc"]; ids: Set<string> } = { proc: null, ids: new Set() };
   /** A última representação da fila gravada com sucesso no disco (a mesma string que a gravação usa), ou null se não há
    *  gravação confiável. Serve para não regravar, com fsync, uma fila que não mudou. */
   ultimaFilaGravada: string | null = null;

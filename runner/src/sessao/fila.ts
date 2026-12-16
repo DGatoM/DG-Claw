@@ -53,7 +53,9 @@ export const MOTIVO_NAO_ENTROU = "runner:nao-entrou";
 /** Chamada direta que NÃO escreveu nada porque outro pedido automático ainda está sem recibo confirmado (a vigia dele segue ativa):
  *  escrever agora acrescentaria o texto ao que ficou na caixa, e um Enter mandaria os dois juntos. A rota responde 409. */
 export const MOTIVO_ENVIO_PENDENTE = "runner:envio-pendente";
-const MOTIVOS_DE_TELA_BLOQUEADA = ["runner:dialogo-auto-mode", "runner:tela-de-confianca", MOTIVO_RECUSA_DE_ENTRADA];
+/** O Claude Code parou num convite conhecido ("Not now") que não fechou depois da resposta: nada do texto foi digitado. */
+export const MOTIVO_CONVITE_NAO_FECHOU = "runner:convite-nao-fechou";
+const MOTIVOS_DE_TELA_BLOQUEADA = ["runner:dialogo-auto-mode", "runner:tela-de-confianca", MOTIVO_RECUSA_DE_ENTRADA, MOTIVO_CONVITE_NAO_FECHOU];
 
 /** O que aconteceu com o texto: entrou na fila (e no arquivo), era um /compact repetido, ou NÃO foi gravado no arquivo
  *  da fila e por isso foi tirado da fila em memória (quem pediu precisa saber, para reenviar). */
@@ -214,7 +216,7 @@ export function talvezSoltarFila(s: Sessao): void {
       agendarReintento(s);
       return;
     }
-    if (!caixaVaziaNaTela(s.telaAtual())) {
+    if (!caixaVaziaNaTela(s.telaAtual(), s.motor.provedor)) {
       if (!s.suspensaoLogada) {
         s.suspensaoLogada = true;
         log.aviso(
@@ -682,7 +684,7 @@ export function telaServeDeProva(s: Sessao): boolean {
 
 /** A tela prova que a caixa está vazia: o terminal redesenhou depois da última tecla do dono E a leitura mostra a caixa sem texto. */
 export function caixaVaziaComProva(s: Sessao, tela: string): boolean {
-  return telaServeDeProva(s) && caixaVaziaNaTela(tela);
+  return telaServeDeProva(s) && caixaVaziaNaTela(tela, s.motor.provedor);
 }
 
 /** Texto do pedido ou do turno do rollout comparável: espaços repetidos viram um e as pontas são aparadas. */

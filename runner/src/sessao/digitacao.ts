@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_CONVITE_NAO_FECHOU, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, conviteDescartavelNaTela, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -137,7 +137,7 @@ function terminalTrocado(s: Sessao, envio: SemRecibo | null): false {
  *  sendo recusado, só 2 folgas depois). */
 async function lerTelaDaCaixa(s: Sessao, proc: Sessao["proc"], paraPrimeiraEscrita = false): Promise<string> {
   // Antes do primeiro byte a caixa também precisa estar VAZIA (e a tela precisa ser posterior à última tecla do dono).
-  const pronta = (tela: string) => caixaIdentificada(tela) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
+  const pronta = (tela: string) => caixaIdentificada(tela, s.motor.provedor) && (!paraPrimeiraEscrita || caixaVaziaComProva(s, tela));
   let tela = await lerTelaSemSaidaNova(s, proc);
   for (let k = 0; k < 2 && s.proc === proc && !pronta(tela); k++) {
     await new Promise((r) => setTimeout(r, SILENCIO_DA_MASCARA_MS + 30));
@@ -283,14 +283,14 @@ async function digitar(
   const caixaLivre = async (primeira: boolean): Promise<string | null> => {
     const tela = await lerTelaDaCaixa(s, proc, primeira);
     if (s.proc !== proc) return "o terminal foi trocado antes de o texto ser escrito";
-    if (!caixaIdentificada(tela)) {
+    if (!caixaIdentificada(tela, s.motor.provedor)) {
       return primeira
         ? "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador)"
         : "a tela mudou no meio da colagem e já não mostra com clareza a caixa de composição";
     }
     // Antes do primeiro byte a caixa precisa estar VAZIA: com um rascunho (do dono, ou o que sobrou de um pedido sem recibo) o texto
     // novo seria acrescentado a ele e um Enter mandaria os dois juntos.
-    if (primeira && !caixaVaziaNaTela(tela)) {
+    if (primeira && !caixaVaziaNaTela(tela, s.motor.provedor)) {
       porRascunho = true;
       return "a caixa de entrada tem texto";
     }
@@ -439,17 +439,39 @@ function recusarSeEstiverNoAvisoDoAutoMode(s: Sessao, daFila: boolean): void {
 }
 
 /**
- * O Claude Code 2.1.296 abre convites com a opção "Not now" ("Try the new fullscreen renderer?", "Teach auto mode about your
- * environment?"). Com um deles aberto a colagem é engolida, e o foco padrão está em "Yes", então um Enter aceitaria o convite.
- * Antes de digitar, se a tela mostra um deles, escreve SÓ o dígito do "Not now" (nunca Enter, nunca "1") e espera o convite sumir.
- * Responde até 3 convites em sequência; se um não fechar, NÃO digita: erro claro.
+ * O Claude Code 2.1.296 abre dois convites com a opção "Not now" ("Try the new fullscreen renderer?" e "Teach auto mode about
+ * your environment?"). Com um deles aberto a colagem é engolida, e o foco padrão está em "Yes", então um Enter aceitaria o
+ * convite. Antes de digitar, se a tela mostra um deles (título e opções exatos, ver `conviteDescartavelNaTela`), escreve SÓ o
+ * dígito do "Not now" (nunca Enter, nunca "1") e espera o convite sumir ou dar lugar ao outro convite conhecido.
+ * No máximo 3 respostas no total; se o mesmo convite não fechar, NÃO digita e NÃO repete a tecla: erro claro.
  */
 export async function vencerConviteDescartavel(s: Sessao, daFila = false, procDoEnvio: Sessao["proc"] = s.proc, _envio: SemRecibo | null = null): Promise<void> {
   const area = s.a("entrada");
+  const bloquear = (motivo: string): never => {
+    const comoResolver = comoResolverTelaBloqueada(daFila);
+    if (!daFila) log.erro(area, motivo, comoResolver);
+    throw new ErroDeMotor(motivo, MOTIVO_CONVITE_NAO_FECHOU, comoResolver);
+  };
   for (let rodada = 0; rodada < 3; rodada++) {
     if (!s.proc || s.proc !== procDoEnvio) return;
     const convite = conviteDescartavelNaTela(s.telaInteira());
     if (!convite) return;
+    // Tela lida e estado conferidos no mesmo instante, sem nenhuma espera até a tecla: um dígito solto escolheria uma opção de um diálogo de verdade (permissão, pergunta).
+    const status = s.estado.status;
+    if (status === "working" || status === "waiting_input") {
+      bloquear(
+        `A tela do Claude Code parece mostrar um ${convite.nome}, mas o agente está ${status === "working" ? "trabalhando" : "esperando uma resposta (permissão ou pergunta)"}. ` +
+          "Não apertei nenhuma tecla e não digitei o texto para não responder o diálogo errado.",
+      );
+    }
+    if (s.convitesRespondidos.proc !== procDoEnvio) s.convitesRespondidos = { proc: procDoEnvio, ids: new Set() };
+    if (s.convitesRespondidos.ids.has(convite.id)) {
+      bloquear(
+        `O Claude Code continua num ${convite.nome}: já respondi "Not now" a ele neste terminal e ele não fechou. ` +
+          "Não apertei a tecla de novo e não digitei o texto. Feche o convite no terminal do agente (aba Sessões, botão Terminal).",
+      );
+    }
+    s.convitesRespondidos.ids.add(convite.id);
     log.aviso(area, `o Claude está num ${convite.nome}; respondendo "Not now" com a tecla ${convite.tecla} (sem Enter) antes de digitar o texto`);
     let novo = "";
     const ouvir = (t: string) => {
@@ -463,7 +485,9 @@ export async function vencerConviteDescartavel(s: Sessao, daFila = false, procDo
       while (Date.now() < limite) {
         await new Promise((r) => setTimeout(r, 100));
         if (s.proc !== procDoEnvio) return;
-        if (novo.length > 0 && !conviteDescartavelNaTela(novo) && !conviteDescartavelNaTela(s.telaInteira())) {
+        if (novo.length === 0) continue;
+        const naTela = conviteDescartavelNaTela(s.telaInteira());
+        if (!naTela || naTela.id !== convite.id) {
           fechou = true;
           break;
         }
@@ -472,19 +496,14 @@ export async function vencerConviteDescartavel(s: Sessao, daFila = false, procDo
       s.off("terminal", ouvir);
     }
     if (!fechou) {
-      const motivo =
+      bloquear(
         `O Claude Code está parado num ${convite.nome} e não saiu dele depois de eu apertar ${convite.tecla} ("Not now"). ` +
-        "Não digitei o texto para ele não ser engolido pelo convite.";
-      const comoResolver = comoResolverTelaBloqueada(daFila);
-      if (!daFila) log.erro(area, motivo, comoResolver);
-      throw new ErroDeMotor(motivo, "runner:convite-nao-fechou", comoResolver);
+          "Não digitei o texto para ele não ser engolido pelo convite.",
+      );
     }
   }
   if (s.proc === procDoEnvio && conviteDescartavelNaTela(s.telaInteira())) {
-    const motivo = "O Claude Code continua abrindo convites com \"Not now\" depois de 3 respostas seguidas. Não digitei o texto para ele não ser engolido.";
-    const comoResolver = comoResolverTelaBloqueada(daFila);
-    if (!daFila) log.erro(s.a("entrada"), motivo, comoResolver);
-    throw new ErroDeMotor(motivo, "runner:convite-nao-fechou", comoResolver);
+    bloquear("O Claude Code continua abrindo convites com \"Not now\" depois de 3 respostas seguidas. Não digitei o texto para ele não ser engolido.");
   }
 }
 
@@ -576,7 +595,7 @@ function decidirComTela(s: Sessao, tela: string, texto: string, entradasEsperada
   if (s.estado.status === "waiting_input") {
     return { acao: "parar", tipo: "caixa", motivo: "o agente está esperando uma resposta (permissão ou pergunta), e um Enter ali poderia respondê-la" };
   }
-  const caixa = estadoDaCaixa(tela, texto);
+  const caixa = estadoDaCaixa(tela, texto, s.motor.provedor);
   if (caixa === "mesmo-texto") return { acao: "enter" };
   if (caixa === "vazia") return { acao: "esperar" };
   return {
@@ -682,17 +701,17 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       if (tela === null) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
       const motivo = motivoDeCaixaMudada(s, entradasEsperadas);
       if (motivo) return parouComTextoNaCaixa(s, envio, motivo);
-      if (!caixaIdentificada(tela)) {
+      if (!caixaIdentificada(tela, s.motor.provedor)) {
         const seq = s.seq;
         tela = await lerTelaDaCaixa(s, proc);
         if (s.proc !== proc) return terminalTrocado(s, envio);
-        if (s.seq !== seq && !caixaIdentificada(tela)) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
+        if (s.seq !== seq && !caixaIdentificada(tela, s.motor.provedor)) return parouComTextoNaCaixa(s, envio, "a tela do terminal não parou de mudar antes do primeiro Enter, e não dá para saber o que há na caixa");
         const motivo2 = motivoDeCaixaMudada(s, entradasEsperadas);
         if (motivo2) return parouComTextoNaCaixa(s, envio, motivo2);
       }
       // Um diálogo aberto (permissão, pergunta, aviso): o Enter o responderia. Aqui não se exige "mesmo texto": uma colagem
       // longa aparece resumida na caixa.
-      if (!caixaIdentificada(tela)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
+      if (!caixaIdentificada(tela, s.motor.provedor)) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
       // Última conferência da desistência de quem pediu: depois de todos os awaits acima e sem nenhum entre ela e a escrita do Enter.
       if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
       escreveuEnter = true;
@@ -742,7 +761,7 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
     }
     // Sem nenhum hook há mais de 60 s não existe recibo possível: esperar mais não prova nada. As tentativas
     // acabam aqui e o pedido fica retido como incerto (nunca declarado entregue, nunca digitado de novo).
-    if (semHooksDeVerdade(s) && estadoDaCaixa(s.telaAtual(), texto) !== "mesmo-texto") {
+    if (semHooksDeVerdade(s) && estadoDaCaixa(s.telaAtual(), texto, s.motor.provedor) !== "mesmo-texto") {
       return semRecibosPossivel(s, envio, texto, comandoDeBarra && !compact);
     }
   }
@@ -764,7 +783,7 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
 function semRecibosPossivel(s: Sessao, envio: SemRecibo | null, texto: string, barraSemRecibo: boolean): boolean {
   // Com texto na caixa (ou uma tela que não se reconhece) nada prova que o comando foi consumido, e o texto pode
   // continuar lá: a digitação fica suspensa e o pedido retido, mesmo para comando de barra.
-  if (estadoDaCaixa(s.telaAtual(), texto) !== "vazia") {
+  if (estadoDaCaixa(s.telaAtual(), texto, s.motor.provedor) !== "vazia") {
     return parouComTextoNaCaixa(s, envio, "o agente não manda hooks (não há recibo possível) e a caixa de entrada não aparece vazia: o texto pode continuar nela");
   }
   if (barraSemRecibo) return true;

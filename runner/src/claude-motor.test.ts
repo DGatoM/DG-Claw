@@ -241,15 +241,15 @@ test("confiarNasPastas: JSON inválido não leva trecho do arquivo para o log ne
 });
 
 
-test("marcarConvitesComoVistos: contagem 3 e autoUpdates false, preserva o resto, não diminui e é idempotente", () => {
+test("marcarConvitesComoVistos: contagem 3, preserva o resto (inclusive autoUpdates), não diminui e é idempotente", () => {
   const dir = pastaTemporaria("convites");
   const arq = path.join(dir, ".claude.json");
-  fs.writeFileSync(arq, JSON.stringify({ minhaChave: "x", fullscreenUpsellSeenCount: 1 }));
+  fs.writeFileSync(arq, JSON.stringify({ minhaChave: "x", autoUpdates: true, fullscreenUpsellSeenCount: 1 }));
   marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
   const o = JSON.parse(fs.readFileSync(arq, "utf8"));
   assert.equal(o.minhaChave, "x");
   assert.equal(o.fullscreenUpsellSeenCount, 3);
-  assert.equal(o.autoUpdates, false);
+  assert.equal(o.autoUpdates, true, "a preferência de auto-update do host não é tocada");
   const antes = fs.statSync(arq).mtimeMs;
   const bytes = fs.readFileSync(arq);
   marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
@@ -257,7 +257,7 @@ test("marcarConvitesComoVistos: contagem 3 e autoUpdates false, preserva o resto
   assert.equal(fs.statSync(arq).mtimeMs, antes);
   assert.deepEqual(fs.readdirSync(dir), [".claude.json"], "nenhum temporário sobra");
 
-  fs.writeFileSync(arq, JSON.stringify({ fullscreenUpsellSeenCount: 7, autoUpdates: false }));
+  fs.writeFileSync(arq, JSON.stringify({ fullscreenUpsellSeenCount: 7 }));
   marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
   assert.equal(JSON.parse(fs.readFileSync(arq, "utf8")).fullscreenUpsellSeenCount, 7, "contagem maior continua");
 

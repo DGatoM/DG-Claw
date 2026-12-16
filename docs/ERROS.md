@@ -16,8 +16,9 @@ ou outro marcador)` ou, às vezes, `a tela mudou no meio da colagem`. O `dgclaw-
 novos não. Reproduzido no CLI real: com o convite aberto, uma colagem de 4 mil caracteres é engolida inteira, e o foco
 padrão está em "Yes, try it", então um Enter trocaria o renderizador para o modo de tela cheia.
 
-Fator secundário: a imagem instala o Claude Code como root (`npm install -g`), então o auto-update sempre falha para o
-usuário `agente` e mostra `Auto-update failed: no write permission to npm prefix`, redesenhando a tela no começo da sessão.
+Fator secundário: nos containers a imagem instala o Claude Code como root (`npm install -g`), então o auto-update sempre
+falha para o usuário `agente` e mostra `Auto-update failed: no write permission to npm prefix`, redesenhando a tela no
+começo da sessão. No servidor (o Claude do Admin) o auto-update funciona e fica como a pessoa configurou.
 
 **Como o runner lê a tela, e por que ele travou em vez de errar.** O runner conversa com o CLI por um terminal (PTY):
 ele digita o pedido como uma pessoa e confere o resultado lendo a tela. O buffer que ele lê é o fluxo bruto do terminal,
@@ -36,15 +37,22 @@ tela como duvidosa e, corretamente, não digitou. Só que ninguém respondia o c
 **Correção.**
 
 1. Prevenção a cada spawn do Claude (`runner/src/provedores/claude.ts`, `marcarConvitesComoVistos`): grava
-   `fullscreenUpsellSeenCount` com no mínimo 3 e `autoUpdates: false` no `.claude.json`, preservando as outras chaves.
+   `fullscreenUpsellSeenCount` com 3 no `.claude.json` quando a contagem ainda é menor, preservando as outras chaves.
+   Isso acontece uma vez na vida do agente, antes de o CLI subir, como já é feito com o aviso do auto mode e a confiança
+   nas pastas. A preferência `autoUpdates` do servidor não é tocada.
 2. Settings por sessão (`runner/src/sessao/configuracao.ts`): `tui: "default"`, que some com o convite e mantém o
-   renderizador clássico (o fullscreen usa a tela alternativa, que o leitor do runner não entende), e
-   `env.DISABLE_AUTOUPDATER = "1"`. A imagem também traz `ENV DISABLE_AUTOUPDATER=1`.
+   renderizador clássico (o fullscreen usa a tela alternativa, que o leitor do runner não entende). O auto-update fica
+   desligado só nos containers, por `ENV DISABLE_AUTOUPDATER=1` no `container/Containerfile`; o Claude do servidor
+   continua se atualizando.
 3. Rede de segurança (`runner/src/sessao/telas.ts`, `conviteDescartavelNaTela`, e `runner/src/sessao/digitacao.ts`,
-   `vencerConviteDescartavel`): se mesmo assim aparecer um convite com a opção "Not now" (o do fullscreen, o
-   `Teach auto mode about your environment?` ou outro do mesmo formato), o runner aperta só o número do "Not now", sem
-   Enter, espera o convite sumir e então digita. Se o convite não fechar, não digita e devolve o erro
-   `runner:convite-nao-fechou`, com o que fazer.
+   `vencerConviteDescartavel`): o runner reconhece só dois convites, `Try the new fullscreen renderer?` (`1. Yes, try
+   it`, `2. Not now`) e `Teach auto mode about your environment?` (`1. Yes`, `2. Not now`, `3. Don't show again`), com
+   título e opções exatos, nessa ordem, sem opção extra e com a dica de teclas no fim. Qualquer outra tela, mesmo com
+   "Not now", não recebe tecla. Vale só no motor Claude. Antes de apertar a tecla ele relê a tela e confere que o agente
+   não está trabalhando nem esperando permissão ou pergunta. Então aperta só o número do "Not now", sem Enter, e espera o
+   convite sumir ou dar lugar ao outro convite conhecido (isso conta como avanço; o limite é de 3 respostas). Se o mesmo
+   convite não fechar em 3 segundos, não digita, não repete a tecla e devolve o erro `runner:convite-nao-fechou`, com o
+   que fazer. Para a fila, esse erro é tela bloqueada: o pedido volta para a frente e não fica retido.
 
 Os testes usam a gravação real da tela do 2.1.296 (`runner/test/fixtures/claude-2.1.296-convite-fullscreen-*.raw`).
 

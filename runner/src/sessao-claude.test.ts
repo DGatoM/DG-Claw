@@ -4157,7 +4157,7 @@ const conviteRespondido = fs.readFileSync(path.join(FIXTURES, "claude-2.1.296-co
 
 test("conviteDescartavelNaTela: reconhece o convite aberto, ignora o respondido, a citação, a permissão e o prompt redesenhado", async () => {
   const { conviteDescartavelNaTela, estadoDaCaixa, caixaIdentificada } = await import("./sessao/telas.js");
-  assert.deepEqual(conviteDescartavelNaTela(conviteAberto), { nome: "convite do renderizador fullscreen", tecla: "2" });
+  assert.deepEqual(conviteDescartavelNaTela(conviteAberto), { id: "fullscreen", nome: "convite do renderizador fullscreen", tecla: "2" });
   assert.equal(conviteDescartavelNaTela(conviteRespondido), null, "a gravação depois do 2: a caixa voltou");
   assert.equal(conviteDescartavelNaTela(conviteAberto + "\r\n\u276f \r\n? for shortcuts"), null, "prompt redesenhado");
   assert.equal(conviteDescartavelNaTela(conviteAberto + "\u001b[2J\u001b[H\u276f"), null, "limpou a tela depois");
@@ -4165,13 +4165,23 @@ test("conviteDescartavelNaTela: reconhece o convite aberto, ignora o respondido,
   assert.equal(conviteDescartavelNaTela(citacao), null, "citação solta na conversa");
   const teach =
     "\u001b[2J\u001b[HTeach auto mode about your environment?\r\n\r\n\u276f 1. Yes\r\n  2. Not now\r\n  3. Don't show again\r\n\r\nEnter to confirm \u00b7 Esc to cancel";
-  assert.deepEqual(conviteDescartavelNaTela(teach), { nome: "convite para ensinar o ambiente ao auto mode", tecla: "2" });
+  assert.deepEqual(conviteDescartavelNaTela(teach), { id: "teach", nome: "convite para ensinar o ambiente ao auto mode", tecla: "2" });
+  assert.equal(conviteDescartavelNaTela(teach.replace("Don't", "Don\u2019t"))?.id, "teach", "apóstrofo tipográfico também");
+  // Só os dois convites, com título e opções exatos, na ordem e sem opção extra.
+  const dica = "\r\n\r\nEnter to confirm \u00b7 Esc to cancel";
+  assert.equal(conviteDescartavelNaTela("Try the new fullscreen renderer?\r\n\u276f 1. Yes, try it\r\n  2. Maybe later\r\n  3. Not now" + dica), null, "opção extra no meio");
+  assert.equal(conviteDescartavelNaTela("Try the new fullscreen renderer?\r\n\u276f 1. Not now\r\n  2. Yes, try it" + dica), null, "ordem trocada");
+  assert.equal(conviteDescartavelNaTela("Try the new fullscreen renderer?\r\n\u276f 1. Yes, try it\r\n  2. Not now" + dica + "\r\ncoisa a mais"), null, "texto depois da dica");
+  assert.equal(conviteDescartavelNaTela("Try the new fullscreen renderer?\r\n\u276f 1. Yes, try it\r\n  2. Not now"), null, "sem a dica de teclas");
+  assert.equal(conviteDescartavelNaTela("Deseja instalar o plugin?\r\n\u276f 1. Yes\r\n  2. Not now\r\n  3. Never" + dica), null, "convite desconhecido");
+  assert.equal(conviteDescartavelNaTela("Teach auto mode about your environment?\r\n\u276f 1. Yes\r\n  2. Not now" + dica), null, "falta a terceira opção do teach");
   assert.equal(conviteDescartavelNaTela("Do you want to proceed?\r\n\u276f 1. Yes\r\n  2. No\r\nEsc to cancel"), null, "permissão não tem Not now");
-  assert.equal(estadoDaCaixa(conviteAberto, "qualquer coisa"), "indeterminada");
-  assert.equal(caixaIdentificada(conviteAberto), false);
+  assert.equal(estadoDaCaixa(conviteAberto, "qualquer coisa", "claude"), "indeterminada");
+  assert.equal(caixaIdentificada(conviteAberto, "claude"), false);
+  assert.equal(caixaIdentificada(conviteAberto, "codex"), false, "a tela crua do convite nunca tem a caixa; o filtro por provedor está no teste do Codex");
 });
 
-test("settings por spawn: tui default e DISABLE_AUTOUPDATER só no Claude", async () => {
+test("settings por spawn: tui default no Claude e o auto-update do host intocado", async () => {
   logarClaude(amb);
   const lerSettings = (pasta: string, id: string) =>
     JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
@@ -4180,13 +4190,13 @@ test("settings por spawn: tui default e DISABLE_AUTOUPDATER só no Claude", asyn
     await c.s.subir("nova");
     const cfg = lerSettings(c.pasta, c.s.id);
     assert.equal(cfg.tui, "default", `modo ${modo}`);
-    assert.equal(cfg.env.DISABLE_AUTOUPDATER, "1", `modo ${modo}`);
+    assert.equal(cfg.env?.DISABLE_AUTOUPDATER, undefined, `modo ${modo}`);
   }
 });
 
 /** Sessão com o PTY trocado por um falso: o que o runner escreve vai para `escritas`, e `aoEscrever` simula o CLI. */
-async function comPtyFalso(aoEscrever: (t: string, s: InstanceType<typeof Sessao>) => void) {
-  const { s, hooks } = await nova({ permissionMode: "default" });
+async function comPtyFalso(aoEscrever: (t: string, s: InstanceType<typeof Sessao>) => void, opcoes: Record<string, unknown> = {}) {
+  const { s, hooks } = await nova({ permissionMode: "default" }, opcoes);
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 8_000, "o SessionStart virar idle");
   const escritas: string[] = [];
@@ -4233,4 +4243,62 @@ test("convite que não fecha: erro runner:convite-nao-fechou e nada do texto é 
     },
   );
   assert.deepEqual(escritas, ["2"], "só o dígito, e nenhum texto");
+});
+
+test("convite do fullscreen seguido do convite do teach: troca de convite conta como avanço e o texto sai no fim", async () => {
+  const teach =
+    "\u001b[2J\u001b[HTeach auto mode about your environment?\r\n\r\n\u276f 1. Yes\r\n  2. Not now\r\n  3. Don't show again\r\n\r\nEnter to confirm \u00b7 Esc to cancel";
+  const caixa = "\u001b[2J\u001b[H\u276f \r\n? for shortcuts";
+  let passo = 0;
+  const { s, escritas } = await comPtyFalso((t, sess) => {
+    if (t === "2") setTimeout(() => void alimentarTela(sess as never, passo++ === 0 ? teach : caixa), 20);
+    if (t === "\r" && passo >= 2) sess.receberHook({ agentId: sess.id, event: "UserPromptSubmit", nonce: sess.nonce ?? undefined });
+  });
+  await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+  await s.digitarEEnviar("pedido depois de dois convites");
+  assert.deepEqual(escritas.slice(0, 2), ["2", "2"], "uma tecla para cada convite");
+  assert.equal(escritas.filter((t) => t === "1").length, 0);
+  assert.equal(escritas.slice(2).filter((t) => t !== "\r").join(""), "pedido depois de dois convites");
+});
+
+test("convite com o agente trabalhando ou esperando resposta: nenhuma tecla, erro runner:convite-nao-fechou", async () => {
+  for (const status of ["working", "waiting_input"] as const) {
+    const { s, escritas } = await comPtyFalso(() => {});
+    await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+    s.estado.status = status;
+    await assert.rejects(
+      () => s.vencerConviteDescartavel(false),
+      (e: { statusReason?: string; message: string }) => e.statusReason === "runner:convite-nao-fechou" && /Não apertei nenhuma tecla/.test(e.message),
+      status,
+    );
+    assert.deepEqual(escritas, [], `${status}: nada escrito`);
+  }
+});
+
+test("fila + convite que não fecha: o pedido volta para a frente da fila e NÃO é retido", async () => {
+  logarClaude(amb);
+  const { s, escritas } = await comPtyFalso(() => {}, { reintentoTelaBloqueadaMs: 600_000 });
+  await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+  const pedido = "pedido do card que não pode se perder";
+  s.enfileirarQuandoOcioso(pedido);
+  await esperarAte(() => s.bloqueioDaFilaLogado, 15_000, "a fila reconhecer o bloqueio");
+  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), [pedido]);
+  assert.deepEqual(s.retidos, []);
+  assert.notEqual(s.estado.status, "errored");
+  assert.deepEqual(escritas, ["2"], "só o dígito do Not now, nenhum texto");
+  assert.match(lerTexto(amb.logDoRunner), /convite do renderizador fullscreen/);
+});
+
+test("convite que não fecha: o reintento no mesmo terminal não repete a tecla, e terminal novo volta a responder", async () => {
+  const { s, escritas } = await comPtyFalso(() => {});
+  await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+  const falhou = (e: { statusReason?: string }) => e.statusReason === "runner:convite-nao-fechou";
+  await assert.rejects(() => s.vencerConviteDescartavel(false), falhou);
+  assert.deepEqual(escritas, ["2"]);
+  await assert.rejects(() => s.vencerConviteDescartavel(false), (e: { statusReason?: string; message: string }) => falhou(e) && /já respondi/.test(e.message));
+  assert.deepEqual(escritas, ["2"], "o reintento não escreveu nada");
+  // Terminal novo (outro proc): o convite volta a ser respondido.
+  s.convitesRespondidos = { proc: null, ids: new Set() };
+  await assert.rejects(() => s.vencerConviteDescartavel(false), falhou);
+  assert.deepEqual(escritas, ["2", "2"]);
 });

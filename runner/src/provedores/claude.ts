@@ -169,18 +169,16 @@ export function pularAvisoDoAutoMode(env: Record<string, string>, area: string):
   }
 }
 
-/** Convites do Claude Code 2.1.296 que travam a caixa: o do renderizador fullscreen reaparece até `fullscreenUpsellSeenCount`
- *  chegar a 3, e o auto-update falha (a imagem instala o CLI como root) e suja a tela. Marca os dois no `.claude.json`
- *  em todo spawn. Nunca diminui uma contagem maior. Idempotente: não reescreve o arquivo se nada mudou. */
+/** O renderizador fullscreen do Claude Code 2.1.296 reaparece como convite até `fullscreenUpsellSeenCount` chegar a 3. Grava 3 no
+ *  `.claude.json` quando a contagem ainda é menor: acontece uma vez na vida do agente, antes do spawn, no mesmo molde de
+ *  `pularAvisoDoAutoMode` e `confiarNasPastas`. Nunca diminui uma contagem maior e não reescreve o arquivo se nada mudou. */
 export function marcarConvitesComoVistos(env: Record<string, string>, area: string): void {
   const arquivo = arquivoClaudeJson(env);
   try {
     const atual = lerClaudeJson(arquivo);
-    let mudou = false;
     const contagem = typeof atual.fullscreenUpsellSeenCount === "number" ? atual.fullscreenUpsellSeenCount : 0;
-    if (contagem < 3) { atual.fullscreenUpsellSeenCount = 3; mudou = true; }
-    if (atual.autoUpdates !== false) { atual.autoUpdates = false; mudou = true; }
-    if (!mudou) return;
+    if (contagem >= 3) return;
+    atual.fullscreenUpsellSeenCount = 3;
     gravarJsonAtomico(arquivo, atual);
     log.info(area, `convites do Claude marcados como vistos em ${arquivo}`);
   } catch (err) {
