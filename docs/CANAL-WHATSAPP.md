@@ -376,9 +376,10 @@ As chaves ficam no cofre do agente:
 - `WAHA_BASE_URL`, o endereço do servidor, que precisa começar com `https://`;
 - `WAHA_API_KEY`, que deve ser uma chave restrita à sessão do agente (o WAHA permite criar uma chave por sessão, veja
   https://waha.devlike.pro/docs/how-to/security/), nunca a chave administrativa do servidor, porque ela abre as
-  sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente. Mesmo restrita, quem
-  tem a chave controla o WhatsApp daquela sessão (manda e lê mensagens, mexe nos grupos): guarde-a com o mesmo cuidado
-  da senha do número;
+  sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente. Na chave da sessão,
+  ligue só `send` e `read` (envio e lista de grupos) e deixe `control`, `setting`, `app` e `delete` desligadas, nas
+  versões do WAHA que oferecem esses controles. Mesmo assim, quem tem a chave manda e lê mensagens e mexe nos grupos
+  daquela sessão: guarde-a com o mesmo cuidado da senha do número;
 - `WAHA_SESSAO`, opcional, com padrão `default`;
 - `WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`, opcionais e sempre juntas, para servidor atrás do
   Cloudflare Access.
