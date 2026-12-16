@@ -761,14 +761,21 @@ def dono_dpkg(caminho, cache):
 
 # ---------------------------------------------------------------- inventário: o app instalado
 
-def parse_lock(texto, onde):
+# Lockfiles (caminho relativo à pasta do app) que NÃO são instalados no servidor: a raiz só tem o eslint do desenvolvimento.
+# Os demais são instalados: o install.sh roda `npm ci` no runner (com devDependencies, para o tsc, como root) e no web; a imagem dos
+# agentes instala runner, panel e canais/whatsapp. Só dependência `dev` de lockfile desta lista vira "só desenvolvimento".
+LOCKFILES_SO_DESENVOLVIMENTO = ("package-lock.json",)
+
+
+def parse_lock(texto, onde, nao_instalado=False):
     dados = json.loads(texto)
     saida = []
     for caminho, info in (dados.get("packages") or {}).items():
         if not caminho or info.get("link") or not info.get("version"):
             continue
         nome = info.get("name") or caminho.rsplit("node_modules/", 1)[-1]
-        saida.append(componente("npm", nome, info["version"], onde, "app"))
+        # `dev: true` = pacote dev de um lockfile que não é instalado no servidor (LOCKFILES_SO_DESENVOLVIMENTO): não está no servidor
+        saida.append(componente("npm", nome, info["version"], onde, "app", {"dev": True} if nao_instalado and info.get("dev") is True else None))
     return saida
 
 
@@ -785,10 +792,11 @@ def inventario_app(cfg, avisos):
         dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "tests", "qa") and nivel < prof]
         if "package-lock.json" in arqs:
             arq = os.path.join(pasta, "package-lock.json")
-            onde = "DG Claw: " + (os.path.join(rel, "package-lock.json") if rel != "." else "package-lock.json")
+            rel_lock = os.path.join(rel, "package-lock.json") if rel != "." else "package-lock.json"
+            onde = "DG Claw: " + rel_lock
             try:
                 with open(arq, encoding="utf-8") as f:
-                    comps += parse_lock(f.read(), onde)
+                    comps += parse_lock(f.read(), onde, rel_lock in LOCKFILES_SO_DESENVOLVIMENTO)
             except (OSError, json.JSONDecodeError) as e:
                 avisos.append(f"O lockfile {ref(arq)} do DG Claw está ilegível ({erro_curto(e)}); os pacotes dele ficaram fora desta ronda.")
     cf = os.path.join(app, "container", "Containerfile")
@@ -813,6 +821,8 @@ def dedup(comps, maximo=5):
             saida[k] = dict(c, ondes=[c["onde"]])
         elif c["onde"] not in saida[k]["ondes"]:
             saida[k]["ondes"].append(c["onde"])
+        if saida[k].get("dev") and not c.get("dev"):
+            saida[k]["dev"] = False   # o mesmo pacote também aparece como dependência de produção
     out = []
     for c in saida.values():
         ondes = c.pop("ondes")
@@ -1538,10 +1548,15 @@ def reduz_registro_osv(d, eco, nomes):
     return out
 
 
+TETO_TEXTO_FONTE = 4000
+
+
 def novo_achado(vid, aliases, titulo, sev, fonte, comp, publicado, url, resumo="", sev_ubuntu=None, cvss=None):
     return {"key": chave_vuln(vid, aliases), "id": vid, "aliases": sorted(set(aliases or [])), "titulo": limpa(titulo or vid, 200),
             "severidade": sev, "sev_ubuntu": sev_ubuntu, "cvss": cvss, "fontes": [fonte], "componente": comp, "afetados": [],
-            "publicado": publicado, "url": url, "resumo": limpa(resumo, 600), "noticia_url": None, "kev": None}
+            "publicado": publicado, "url": url, "resumo": limpa(resumo, 600), "noticia_url": None, "kev": None,
+            # texto cru da fonte, só para a relevância (plataforma): nunca sai no contrato
+            "texto_fonte": f"{(titulo or '')[:300]}\n{(resumo or '')[:1500]}"}
 
 
 def mais_antiga(a, b):
@@ -1574,6 +1589,8 @@ def mesclar(destino, a):
     d["publicado"] = mais_antiga(d["publicado"], a["publicado"])
     d["url"] = d["url"] or a["url"]
     d["resumo"] = d["resumo"] or a["resumo"]
+    if a.get("texto_fonte") and a["texto_fonte"] not in (d.get("texto_fonte") or ""):
+        d["texto_fonte"] = ((d.get("texto_fonte") or "") + "\n" + a["texto_fonte"])[:TETO_TEXTO_FONTE]
     d["noticia_url"] = d.get("noticia_url") or a.get("noticia_url")
 
 
@@ -1614,8 +1631,9 @@ def agrupar(inv):
     for c in inv["componentes"]:
         if not c["eco"]:
             continue
-        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": []})
+        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": [], "dev": True})
         g["ondes"] += [x for x in c["onde"].split("; ") if x not in g["ondes"]]
+        g["dev"] = g["dev"] and bool(c.get("dev"))
         g["kernel"] = g["kernel"] or bool(c.get("kernel_em_execucao"))
         g["exposto"] = g["exposto"] or bool(c.get("exposto_rede"))
         g["portas"] = sorted(set(g["portas"]) | set(c.get("portas") or []))
@@ -1639,7 +1657,7 @@ def achado_de_registro(d, vid, eco, nome, ver, grupo, fonte="OSV.dev"):
                               "binarios": grupo["comp"].get("binarios", [])[:6], "binarios_apt": list(grupo["comp"].get("binarios", [])),
                               "kernel_em_execucao": grupo["kernel"],
                               "exposto_rede": grupo["exposto"], "portas": grupo["portas"],
-                              "servico": grupo["comp"].get("servico")})
+                              "servico": grupo["comp"].get("servico"), "dev": bool(grupo.get("dev"))})
     return a
 
 
@@ -2005,7 +2023,7 @@ def fonte_ghsa(cfg, inv, ctx):
                                 c["nome"], ad.get("published_at"), url_https(ad.get("html_url")) or f"https://github.com/advisories/{ghsa}",
                                 ad.get("description") or "")
                 a["afetados"].append({"onde": c["onde"], "pacote": c["nome"], "versao": c["versao"], "corrigida": vu.get("first_patched_version"),
-                                      "eco": c["eco"], "binarios": [], "servico": c.get("servico")})
+                                      "eco": c["eco"], "binarios": [], "servico": c.get("servico"), "dev": bool(c.get("dev"))})
                 mesclar(ctx["achados"], a)
     return f"{len(adv)} avisos publicados desde {desde}, {casados} casam com versão instalada ({gh.usados} pedidos gastos)"
 
@@ -2245,6 +2263,13 @@ def tem_correcao(a):
 
 TEXTO_KEV_SEM_CORRECAO = ("Esta falha está sendo explorada por criminosos, e não há correção instalável nem proteção provisória conhecida. "
                           "Considere o botão de emergência (Tirar do ar) ou fale com o Admin.")
+# o botão de emergência só é oferecido quando a janela abre (emergência real); nos demais casos a orientação é falar com o Admin
+TEXTO_KEV_SEM_CORRECAO_SEM_BOTAO = ("Esta falha está sendo explorada por criminosos, e não há correção instalável nem proteção provisória conhecida. "
+                                    "Fale com o Admin para decidir o que fazer.")
+
+
+def texto_kev_sem_correcao(janela):
+    return TEXTO_KEV_SEM_CORRECAO if janela else TEXTO_KEV_SEM_CORRECAO_SEM_BOTAO
 
 
 def ids_para_kev(a, reg):
@@ -2258,7 +2283,7 @@ def ids_para_kev(a, reg):
     return {x.upper() for x in equivalentes({i for i in ids if i})}
 
 
-def texto_promovido_por_kev(ultimo):
+def texto_promovido_por_kev(ultimo, janela=False):
     corr = ultimo.get("correcao") or {}
     if corr.get("paliativo"):
         return ("Esta falha está sendo explorada por criminosos e ainda não há correção oficial, só uma proteção provisória. "
@@ -2271,7 +2296,7 @@ def texto_promovido_por_kev(ultimo):
     if corr.get("disponivel"):
         # correção de outro tipo (atualizar o DG Claw, ação do catálogo): a orientação anterior continua valendo
         return "Esta falha está sendo explorada por criminosos e a correção já existe. " + limpa(ultimo.get("como_corrigir") or "", 300)
-    return TEXTO_KEV_SEM_CORRECAO
+    return texto_kev_sem_correcao(janela)
 
 
 TEXTO_ACAO_NO_CATALOGO = ("Apareceu uma ação no catálogo do DG Claw para esta falha. Peça ao Admin para rodar "
@@ -2284,6 +2309,9 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
     `aberto`, nível 2, explorado, e o recado sai de novo. Um achado em atualização do sistema que ganhou uma ação no catálogo
     (`catalogo`) desde a última rodada também volta a `aberto`, no mesmo nível, com o recado renovado."""
     ultimo = reg["ultimo"]
+    # contrato de rodada antiga (sem relevância nem janela): vale a janela fechada, que é o lado seguro
+    relevancia_antiga = ultimo.get("relevancia")
+    ultimo.setdefault("janela", False)
     aberto_sem_kev = ultimo.get("estado") == "aberto" and not ultimo.get("explorada_ativamente")
     if ultimo.get("estado") not in (ESTADO_ATUALIZACAO, "aguardando-fornecedor") and not aberto_sem_kev:
         return ultimo   # protegido-aguardando fica como está: o caminho normal da rodada também mantém a KEV com proteção ativa assim
@@ -2293,7 +2321,8 @@ def promove_se_kev(aid, reg, kev, t0, catalogo=()):
             reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
             return o
         return ultimo
-    o = dict(ultimo, estado="aberto", nivel=2, explorada_ativamente=True, como_corrigir=texto_promovido_por_kev(ultimo))
+    janela = bool(relevancia_antiga == "aplica" and (ultimo.get("severidade") == "CRITICAL" or ultimo.get("janela")))
+    o = dict(ultimo, estado="aberto", nivel=3 if relevancia_antiga == "a-confirmar" else 2, explorada_ativamente=True, janela=janela, como_corrigir=texto_promovido_por_kev(ultimo, janela))
     reg.update(avisado_em=None, estado_contrato="aberto", ultimo=o)
     return o
 
@@ -2311,6 +2340,145 @@ def critico(a):
     if so_ubuntu and a["severidade"] != "CRITICAL" and not tem_correcao(a) and not (a["kernel_em_execucao"] or a["exposto_rede"]):
         return False
     return True
+
+
+# ---------------------------------------------------------------- relevância: a falha se aplica a ESTE servidor?
+
+# Textos para a pessoa vêm só deste dicionário fechado, nunca de texto da fonte.
+MOTIVOS_RELEVANCIA = {
+    "so-windows": "Esta falha só existe no Windows. Este servidor é Linux.",
+    "so-macos": "Esta falha só existe no macOS ou em sistema de celular. Este servidor é Linux.",
+    "outra-plataforma": "Esta falha só existe em outro sistema que não é Linux. Este servidor é Linux.",
+    "so-desenvolvimento": "O pacote é usado só no desenvolvimento do DG Claw e não é instalado neste servidor.",
+    "sem-versao-confirmada": "Não deu para confirmar a versão instalada; a gravidade foi reduzida até confirmar.",
+    "plataforma-explorada": "O texto da falha a cita só em outro sistema (como o Windows), mas ela consta como explorada. "
+                            "A gravidade foi reduzida até a equipe do DG Claw confirmar.",
+    "plataforma-no-texto": "O texto da falha cita só o Windows ou o macOS, mas um texto sozinho não prova que ela não vale no Linux. "
+                           "A gravidade foi reduzida até a equipe do DG Claw confirmar.",
+    "curadoria": "A equipe do DG Claw conferiu esta falha e ela não se aplica a este servidor.",
+}
+RELEVANCIAS = ("aplica", "a-confirmar", "nao-se-aplica")
+RX_WINDOWS = re.compile(r"\b(?:on|for|in|under) (?:microsoft )?windows\b|\bwindows[- ]only\b|\bonly (?:affects?|on|for|in|applies to) (?:microsoft )?windows\b"
+                        r"|\bwindows (?:systems?|hosts?|platforms?|machines?|users?|environments?)\b|\bcmd\.exe\b|\bmicrosoft windows\b", re.I)
+RX_OUTRO_SO = re.compile(r"\b(?:on|for|in) (?:macos|mac os(?: x)?|ios|ipados|android)\b|\b(?:macos|ios|android)[- ]only\b"
+                         r"|\bonly (?:affects?|on|for|in|applies to) (?:macos|mac os(?: x)?|ios|ipados|android)\b", re.I)
+RX_LINUX = re.compile(r"\b(?:linux|unix|posix|bsd|ubuntu|debian)\b|\ball platforms\b|\bcross-platform\b", re.I)
+
+
+def relevancia_caminho():
+    app = P("opt/dgclaw/app/seguranca/relevancia.json")
+    if os.path.exists(app) or os.environ.get("DGCLAW_RAIZ"):
+        return app
+    return os.path.join(AQUI, "..", "relevancia.json")
+
+
+def erro_item_relevancia(it):
+    """Por que um item da curadoria não vale, ou None."""
+    if not isinstance(it, dict):
+        return "o item precisa ser um objeto"
+    if not isinstance(it.get("id"), str) or not RX_ID.match(it["id"]):
+        return "'id' precisa ser um id de falha (GHSA-..., CVE-... ou USN-...)"
+    if it.get("relevancia") not in RELEVANCIAS:
+        return f"'relevancia' precisa ser um de {list(RELEVANCIAS)}"
+    if "motivo" in it and (not isinstance(it["motivo"], str) or it["motivo"] not in MOTIVOS_RELEVANCIA):
+        return f"'motivo' precisa ser um texto, um de {sorted(MOTIVOS_RELEVANCIA)}; recebi {limpa(json.dumps(it['motivo']), 60)}"
+    if it["relevancia"] != "aplica" and "motivo" not in it:
+        return "falta o 'motivo' (um dos códigos conhecidos)"
+    if "emergencia" in it and not isinstance(it["emergencia"], bool):
+        return "'emergencia' precisa ser true ou false"
+    return None
+
+
+def carregar_relevancia():
+    """Curadoria da equipe (seguranca/relevancia.json): id (ou alias) -> item. Arquivo ausente ou ilegível vira aviso no log e curadoria
+    vazia: a relevância automática continua valendo. Item inválido é ignorado, com o aviso dizendo qual e por quê."""
+    caminho = relevancia_caminho()
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        log_linha(f"AVISO a curadoria de relevância '{caminho}' não existe; só a classificação automática vale. Rode sudo dgclaw atualizar para reinstalar os arquivos.")
+        return {}
+    except (OSError, ValueError) as e:   # ValueError cobre JSONDecodeError e UnicodeDecodeError (byte inválido em UTF-8)
+        log_linha(f"AVISO a curadoria de relevância '{caminho}' está ilegível ({erro_curto(e)}); segui sem a curadoria, só a classificação automática vale.")
+        return {}
+    if not isinstance(doc, dict) or doc.get("versao") != 1 or not isinstance(doc.get("itens"), list):
+        log_linha(f"AVISO a curadoria '{caminho}' precisa ser {{\"versao\": 1, \"itens\": [...]}}; recebi {limpa(json.dumps(doc), 100)}. Só a classificação automática vale.")
+        return {}
+    mapa = {}
+    for i, it in enumerate(doc["itens"]):
+        porque = erro_item_relevancia(it)
+        if porque:
+            nome = limpa(it.get("id"), 60) if isinstance(it, dict) else "?"
+            log_linha(f"AVISO curadoria de relevância: ignorei o item nº {i + 1} ({nome}) de '{caminho}': {porque}.")
+            continue
+        for ident in equivalentes([it["id"]]):
+            mapa.setdefault(ident, it)
+    return mapa
+
+
+def item_da_curadoria(a, curadoria):
+    """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item por CVE ou por alias só vale
+    para achado com uma CVE ou nenhuma, casando pelos ids e aliases do achado (o mapa dos pacotes só entra na contagem); entre os
+    itens dessa falha, "aplica" com emergência prevalece, depois "aplica". Um USN que junta várias CVEs só se cura pelo id do USN."""
+    if not curadoria:
+        return None
+    proprios = equivalentes({a["id"]} | ({a["key"]} if not cve_de_texto(a["key"]) else set()))   # a `key` de um USN é uma das CVEs
+    item = next((curadoria[i] for i in sorted(proprios) if i in curadoria), None)
+    if item:
+        return item
+    cves = cves_do_achado(a) | {c for c in (cve_de_texto(x) for x in a.get("cves_mapa") or []) if c}
+    if len(cves) > 1:
+        return None
+    # o mapa dos pacotes só conta CVEs: ele junta entradas de outras faixas e edições, então não serve para casar com a curadoria
+    itens = [curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria]
+    # entre itens da mesma falha (a CVE e um alias dela): 'aplica' com emergência, depois 'aplica', depois a exclusão
+    return next((it for it in itens if it["relevancia"] == "aplica" and it.get("emergencia") is True),
+                next((it for it in itens if it["relevancia"] == "aplica"), itens[0] if itens else None))
+
+
+def plataforma_restrita(a):
+    """'so-windows', 'so-macos' ou 'outra-plataforma' quando o texto cru da fonte restringe a falha a outro sistema e nunca cita
+    Linux/Unix; senão None. Só vale para pacote de linguagem (npm, PyPI): pacote do Ubuntu é, por definição, do Linux."""
+    ecos = {af.get("eco") for af in a["afetados"]}
+    if not ecos <= {"npm", "PyPI"}:
+        return None
+    texto = a.get("texto_fonte") or ""
+    if not texto or RX_LINUX.search(texto):
+        return None
+    win, outro = bool(RX_WINDOWS.search(texto)), bool(RX_OUTRO_SO.search(texto))
+    if win and outro:
+        return "outra-plataforma"
+    return "so-windows" if win else ("so-macos" if outro else None)
+
+
+def relevancia_do_achado(a, curadoria=None):
+    """(relevancia, motivo_codigo) de uma falha para ESTE servidor. relevancia: 'aplica', 'a-confirmar' ou 'nao-se-aplica'.
+    Ordem: curadoria da equipe, pacote só de desenvolvimento, plataforma (só a-confirmar), versão não confirmada."""
+    item = item_da_curadoria(a, curadoria)
+    if item:
+        return item["relevancia"], (None if item["relevancia"] == "aplica" else item["motivo"])
+    afs = a["afetados"]
+    if afs and all(af.get("dev") for af in afs):
+        return "nao-se-aplica", "so-desenvolvimento"
+    # texto da fonte é só indício: nunca descarta, só pede confirmação. Descarte por plataforma só vem da curadoria.
+    if plataforma_restrita(a):
+        return "a-confirmar", ("plataforma-explorada" if a.get("kev") else "plataforma-no-texto")
+    if not afs:
+        return "a-confirmar", "sem-versao-confirmada"
+    return "aplica", None
+
+
+def emergencia_da_curadoria(a, curadoria):
+    item = item_da_curadoria(a, curadoria)
+    return bool(item and item.get("emergencia") is True)
+
+
+def janela_do_achado(a, relevancia, estado):
+    """A janela do painel só abre sozinha em emergência real: falha que se aplica, em aberto, CRÍTICA e explorada ativamente (KEV),
+    ou marcada como emergência pela curadoria da equipe."""
+    return bool(relevancia == "aplica" and estado == "aberto"
+                and ((a["severidade"] == "CRITICAL" and a.get("kev")) or a.get("emergencia_curadoria")))
 
 
 # ---------------------------------------------------------------- o apt deste servidor tem a correção?
@@ -3030,7 +3198,7 @@ def texto_base_como_corrigir(a, corr, ac):
     return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
 
 
-def texto_como_corrigir(a, corr, ac, estado="aberto", pal=None):
+def texto_como_corrigir(a, corr, ac, estado="aberto", pal=None, janela=False):
     no_aviso = f" (O aviso cita a versão {corr['versao_no_aviso']}, que ainda não chegou ao apt deste servidor.)" if corr.get("versao_no_aviso") else ""
     if estado == ESTADO_ATUALIZACAO:
         return ("Já existe correção pelo canal normal de atualização do Ubuntu. Com a atualização automática ligada (o padrão do Ubuntu), "
@@ -3047,7 +3215,7 @@ def texto_como_corrigir(a, corr, ac, estado="aberto", pal=None):
         return (f"Existe uma proteção provisória enquanto a correção oficial não sai: {pal['descricao']}. {pal['efeito']} "
                 f"Aplique pelo botão do painel ou com: sudo dgclaw seguranca aplicar {a['id']}.{no_aviso}")
     if estado == "aberto" and not corr["disponivel"] and a.get("kev"):
-        return TEXTO_KEV_SEM_CORRECAO + no_aviso
+        return texto_kev_sem_correcao(janela) + no_aviso
     t = texto_base_como_corrigir(a, corr, ac)
     if pal and pal["verificado"] and estado == "aberto":
         if any(eh_kernel(af) for af in a["afetados"]):
@@ -3074,12 +3242,23 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
         o = limpa(af["onde"], 160)
         if o and o not in ondes:
             ondes.append(o)
+    # Calculado com TODOS os afetados, antes de encurtar a lista para exibição: só vale se nenhum for de fora do DG Claw.
+    so_dgclaw = bool(a["afetados"]) and all(str(af.get("onde") or "").startswith("DG Claw:") for af in a["afetados"])
+    # Só afrouxa, nunca aperta de volta: se a rodada anterior viu local de fora do DG Claw, ou falha explorada, o aviso inteiro continua.
+    ultimo = reg.get("ultimo") or {}
+    if ultimo.get("so_dgclaw") is False or ultimo.get("explorada_ativamente"):
+        so_dgclaw = False
     pub = parse_data(a["publicado"]) or (parse_data(a["kev"].get("dateAdded")) if a.get("kev") else None)
-    o = {"id": a["id"], "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
+    relevancia = a.get("relevancia") or "aplica"
+    janela = janela_do_achado(a, relevancia, estado)
+    o = {"id": a["id"], "so_dgclaw": so_dgclaw, "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
          "nome_simples": nome_simples(cfg, a), "componente": limpa(a["componente"], 80), "publicado_em": iso(pub) if pub else None,
          "fonte_url": a["fonte_oficial"], "noticia_url": url_https(a.get("noticia_url")), "onde": ondes[:5] or ["não casou com versão instalada"],
-         "o_que_faz": resumo_curto(a), "como_corrigir": texto_como_corrigir(a, corr, ac, estado, pal), "correcao": corr, "estado": estado,
-         "aplicado": aplicado, "primeira_vez_em": reg["primeira_vez_em"]}
+         "o_que_faz": resumo_curto(a), "como_corrigir": texto_como_corrigir(a, corr, ac, estado, pal, janela), "correcao": corr, "estado": estado,
+         "aplicado": aplicado, "primeira_vez_em": reg["primeira_vez_em"],
+         "relevancia": relevancia, "relevancia_motivo": MOTIVOS_RELEVANCIA.get(a.get("relevancia_motivo")), "janela": janela}
+    if a.get("severidade_fonte"):
+        o["severidade_fonte"] = a["severidade_fonte"]
     if a.get("kev"):
         o["explorada_ativamente"] = True
     if pal:
@@ -3233,7 +3412,7 @@ def texto_recado_vigia_economico(hora_esperada, hora_proxima):
 def esqueleto_ronda(t0, motivo=None):
     return {"versao": 1, "rodada_em": None, "proxima_em": iso(proxima_execucao(t0)), "parcial": True, "vigia_alerta": None, "fontes": [],
             "inventario": {"componentes": 0, "kernel": "", "portas_publicas": [], "servicos_externos": [], "reinventariado_em": None},
-            "achados": [], "ja_tratadas": []}
+            "achados": [], "ja_tratadas": [], "nao_se_aplica": []}
 
 
 def patch_ronda(t0, campos=None, remover=()):
@@ -3318,6 +3497,7 @@ def origem_sem_cobertura(reg, incompletos):
 
 
 TETO_PACOTES = 200
+LIMITE_NAO_SE_APLICA = 200
 
 
 def une_ids_osv_com_corte(antigos, novos, teto=1000):
@@ -3452,6 +3632,8 @@ def _rodada(cfg, sem_avisar):
         except ErroRonda as e:
             paliativos, pal_erro = [], str(e)
         boletim_ids = boletins_pendentes()
+        curadoria = carregar_relevancia()
+        nao_se_aplica = []
         ctx["apt"] = apt_candidatos(pacotes_para_apt(elegiveis, inv))
         pal_verificados = {}
         reg_all = est["achados"]
@@ -3474,13 +3656,49 @@ def _rodada(cfg, sem_avisar):
                 cve = next((c for c in sorted(ids_para_kev(a, reg_kev)) if c in ctx["kev"]), None)
                 if cve:
                     a["kev"] = {"cve": cve, "dateAdded": ctx["kev"][cve].get("dateAdded")}
+            elif not kev_confirmado and not a.get("kev") and reg_kev and isinstance(reg_kev.get("ultimo"), dict) \
+                    and reg_kev["ultimo"].get("explorada_ativamente") and reg_kev.get("estado") in ("aberto", "agendado"):
+                # a CISA não respondeu: a falha que já constava como explorada continua explorada até uma consulta válida
+                antes = reg_kev.get("kev_anterior") or {}
+                a["kev"] = {"cve": antes.get("cve"), "dateAdded": antes.get("dateAdded")}
+                log_linha(f"AVISO a consulta à CISA falhou nesta rodada; mantive {a['id']} como explorada ativamente, como na rodada anterior.")
             if reg and reg.get("estado") in ESTADOS_TRATADOS:
                 reg["visto_em"] = iso(t0)
                 continue
+            # relevância antes do nível: a gravidade da fonte só vale para o que existe neste servidor. Ação já agendada não é reclassificada.
+            if reg and reg.get("estado") == "agendado":
+                relevancia, rel_motivo = "aplica", None
+            else:
+                relevancia, rel_motivo = relevancia_do_achado(a, curadoria)
+            if (relevancia == "nao-se-aplica" and rodada_parcial and reg and reg.get("estado") in ("aberto", "agendado")
+                    and isinstance(reg.get("ultimo"), dict) and reg["ultimo"].get("relevancia", "aplica") == "aplica"
+                    and not item_da_curadoria(a, curadoria)):
+                # coleta incompleta: a origem que fazia o achado se aplicar pode só não ter sido lida. Fica como estava até uma coleta completa.
+                log_linha(f"AVISO coleta incompleta nesta rodada: mantive {a['id']} como estava (se aplica), porque agora só aparece em origem que não conta.")
+                resultado.append(promove_se_kev(a["id"], reg, ctx["kev"] if kev_confirmado else {}, t0, [] if cat_erro else catalogo))
+                reg["visto_em"] = iso(t0)
+                continue
+            if relevancia == "nao-se-aplica":
+                nao_se_aplica.append({"id": a["id"], "componente": limpa(a["componente"], 80), "severidade_fonte": a["severidade"],
+                                      "motivo": MOTIVOS_RELEVANCIA[rel_motivo], "motivo_codigo": rel_motivo})
+                if reg and reg.get("estado") == "aberto":
+                    del reg_all[a["id"]]   # a rodada anterior ainda o tinha como aberto: sai da lista e do registro
+                continue
+            a["relevancia"], a["relevancia_motivo"] = relevancia, rel_motivo
+            a["emergencia_curadoria"] = emergencia_da_curadoria(a, curadoria)
+            sev_fonte = a["severidade"]
+            if relevancia == "a-confirmar" and ORDEM_SEV[a["severidade"]] > ORDEM_SEV["MEDIUM"]:
+                a["severidade_fonte"], a["severidade"] = a["severidade"], "MEDIUM"
             ac, nota, nivel, estado, aplicado = None, None, 3, "aberto", None
-            if critico(a):
+            # emergência da curadoria (janela) vai para o nível 2 mesmo com gravidade menor: o resumo do painel só olha o nível 2
+            if relevancia == "aplica" and (critico(a) or a.get("emergencia_curadoria")):
                 ac = acao_do_catalogo(a, catalogo)
                 nivel = 2
+            elif relevancia == "a-confirmar":
+                # falha em dúvida não some por ser antiga ou sem correção: fica listada (nível 3, sem janela) até a equipe confirmar
+                if sev_fonte not in ("CRITICAL", "HIGH", "MEDIUM") and not a.get("kev"):   # explorada fica listada, qualquer que seja a gravidade da fonte
+                    omitidos_n3 += 1
+                    continue
             elif not (a["severidade"] in ("CRITICAL", "HIGH", "MEDIUM") and (tem_correcao(a) or a["novo_na_fonte"])):
                 omitidos_n3 += 1
                 continue
@@ -3558,9 +3776,15 @@ def _rodada(cfg, sem_avisar):
                 reg["avisado_em"] = None   # a correção chegou (ou a proteção caiu): ponto novo para o recado e para o aviso do painel
             reg["estado_contrato"] = estado
             o = contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal)
+            if coleta_parcial:
+                o["so_dgclaw"] = False   # leitura incompleta: não dá para afirmar que nenhum local de fora foi afetado
             if reg.get("auto_motivo") and nivel == 2 and estado == "aberto":
                 o["como_corrigir"] = limpa("A aplicação sozinha não deu certo: " + reg["auto_motivo"], 300) + " " + o["como_corrigir"]
             reg["ultimo"] = o
+            if a.get("kev"):
+                reg["kev_anterior"] = {"cve": a["kev"].get("cve"), "dateAdded": a["kev"].get("dateAdded")}
+            elif kev_confirmado:
+                reg.pop("kev_anterior", None)
             pacotes = {(af.get("eco"), af.get("pacote"), str(af.get("versao") or "")) for af in a["afetados"] if af.get("eco") and af.get("pacote")}
             cortou_pacotes = len(pacotes | set(faltando)) > TETO_PACOTES if coleta_parcial else len(pacotes) > TETO_PACOTES
             if coleta_parcial:
@@ -3616,8 +3840,10 @@ def _rodada(cfg, sem_avisar):
                 if reg.get("registro") and reg["estado"] in ESTADOS_TRATADOS:
                     item["registro"] = reg["registro"]
                 ja.append(item)
-        # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
-        resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
+        # contrato de rodada antiga reaproveitado (sem os campos de relevância): sai com o lado conservador, "aplica" e janela fechada
+        resultado = [o if o.get("relevancia") else dict(o, relevancia="aplica", relevancia_motivo=None, janela=False) for o in resultado]
+        # janela aberta (emergência) e explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
+        resultado.sort(key=lambda o: (not o.get("janela"), not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
         novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
@@ -3647,7 +3873,7 @@ def _rodada(cfg, sem_avisar):
                               "servicos_externos": [{k: s.get(k) for k in ("nome", "via", "pacote", "versao")} for s in inv.get("servicos_externos") or []],
                               "reinventariado_em": inv.get("reinventariado_em"), "acrescentados": inv.get("acrescentados", [])[-10:],
                               "cobertura_incompleta": [{"origem": i.get("origem"), "motivo": i.get("motivo")} for i in incompletos]},
-               "achados": resultado, "ja_tratadas": ja[:60]}
+               "achados": resultado, "ja_tratadas": ja[:60], "nao_se_aplica": nao_se_aplica[:LIMITE_NAO_SE_APLICA]}
         grava_ronda(doc)
         os.makedirs(c["rodadas"], mode=0o700, exist_ok=True)
         grava_json(os.path.join(c["rodadas"], t0.strftime("%Y%m%dT%H%M%SZ") + ".json"), doc, 0o600)
@@ -3689,7 +3915,7 @@ def _rodada(cfg, sem_avisar):
         ag = conta_aguardando(resultado)
         log_linha(f"{'ERRO' if motivo_falha else 'ok'} {'PARCIAL ' if parcial else ''}componentes={len(inv['componentes'])} fontes_ok={n_ok}/{len(ativas)} "
                   f"memoria_pico_mb={pico}{' economico' if modo_economico() else ''} "
-                  f"nivel1={n[1]} nivel2={n[2]} nivel3={n[3]} aguardando={ag['total']} protegidos={ag['protegidos']} novos={len(novos)} recado={'enviado' if entregue else ('nao' if entregue is not None else '-')}")
+                  f"nivel1={n[1]} nivel2={n[2]} nivel3={n[3]} nao_se_aplica={len(nao_se_aplica)} aguardando={ag['total']} protegidos={ag['protegidos']} novos={len(novos)} recado={'enviado' if entregue else ('nao' if entregue is not None else '-')}")
         imprime(f"Ronda concluída{' (PARCIAL)' if parcial else ''}. Achados: {n[1]} aplicado(s) sozinho (nível 1), {n[2]} pedem decisão (nível 2), "
               f"{n[3]} para corrigir sem pressa (nível 3); {len(ja)} já tratado(s)." + (f" {frase_aguardando(ag)}." if ag["total"] else ""))
         for nome, s in status.items():
@@ -4163,7 +4389,9 @@ def resumo(todos=False, como_json=False):
                        "o_que_faz": externo(a.get("o_que_faz"), 240), "como_corrigir": externo(a.get("como_corrigir"), 400),
                        "correcao": a.get("correcao"), "aplicado": a.get("aplicado"), "paliativo": a.get("paliativo")})
     dados = {"rodada_em": r["rodada_em"], "parcial": r["parcial"], "fontes_fora": [{"nome": limpa(f["nome"], 60), "motivo": externo(f.get("motivo"), 200)} for f in r["fontes"] if not f["ok"]],
-             "achados": limpos, "ja_tratadas": [{"id": j["id"], "componente": externo(j["componente"], 60), "como": externo(j["como"], 160)} for j in r.get("ja_tratadas") or []]}
+             "achados": limpos, "ja_tratadas": [{"id": j["id"], "componente": externo(j["componente"], 60), "como": externo(j["como"], 160)} for j in r.get("ja_tratadas") or []],
+             "nao_se_aplica": [{"id": n["id"], "componente": externo(n.get("componente"), 60), "motivo_codigo": n.get("motivo_codigo")}
+                               for n in r.get("nao_se_aplica") or [] if isinstance(n, dict) and RX_ID.match(str(n.get("id") or ""))]}
     if como_json:
         imprime_json(dados)
         return 0
@@ -4210,6 +4438,13 @@ def resumo(todos=False, como_json=False):
             imprime(f"  🔗 fonte: {a['fonte_url']}")
             if a["noticia_url"]:
                 imprime(f"  📰 notícia: {a['noticia_url']}")
+    if dados["nao_se_aplica"]:
+        imprime()
+        n_na = len(dados["nao_se_aplica"])
+        imprime(f"{n_na} {'item não se aplica' if n_na == 1 else 'itens não se aplicam'} a este servidor (a gravidade da fonte não vale aqui)." + ("" if todos else " Veja a lista com --todos."))
+        if todos:
+            for n in dados["nao_se_aplica"]:
+                imprime(f"  • {n['componente']} ({n['id']}): {MOTIVOS_RELEVANCIA.get(n['motivo_codigo'], 'não se aplica')}")
     if dados["ja_tratadas"]:
         imprime()
         imprime("== 🟢 JÁ TRATADAS NAS RONDAS ANTERIORES ==")

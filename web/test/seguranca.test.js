@@ -40,6 +40,23 @@ test('contrato: boletim válido passa, com campos desconhecidos ignorados', () =
   assert.equal(r.boletim.noticia_url, null);
 });
 
+test('contrato: emergencia só aceita o booleano true; o resto vale false', () => {
+  assert.equal(C.validaBoletim(bol({ emergencia: true })).boletim.emergencia, true);
+  assert.equal(C.validaBoletim(bol()).boletim.emergencia, false);
+  for (const v of [false, 'true', 'sim', 1, null, {}, []]) assert.equal(C.validaBoletim(bol({ emergencia: v })).boletim.emergencia, false, JSON.stringify(v));
+});
+
+test('API: emergencia do boletim sai na lista, e só true conta', async () => {
+  const w = await logado();
+  try {
+    gravaEstado(w, [bol({ id: 'GHSA-EMER-0001', emergencia: true }), bol({ id: 'GHSA-EMER-0002', emergencia: 'true' }), bol({ id: 'GHSA-EMER-0003' })]);
+    const r = await w.c.get('/api/v1/seguranca/boletins');
+    assert.equal(r.status, 200);
+    const por = Object.fromEntries(r.json.boletins.map((b) => [b.id, b.emergencia]));
+    assert.deepEqual(por, { 'GHSA-EMER-0001': true, 'GHSA-EMER-0002': false, 'GHSA-EMER-0003': false });
+  } finally { await w.fechar(); }
+});
+
 test('contrato: sem fonte_url é descartado, com motivo', () => {
   const r = C.validaBoletim(bol({ fonte_url: undefined }));
   assert.equal(r.boletim, undefined);

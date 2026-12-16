@@ -750,7 +750,7 @@ test("rodada 5, item 1: dois POST /input diretos; o primeiro fica sem recibo e c
   await req("POST", `/api/agents/${ID}/reiniciar`);
   await esperarAte(() => principal.estado.status === "idle", 8_000, "idle");
   principal.digitacaoSuspensaEm = null;
-  const caixa = (t: string) => "\u001b[2J\u001b[H╭" + "─".repeat(42) + "╮\r\n│ ❯ " + t + "\r\n╰" + "─".repeat(42) + "╯\r\n? for shortcuts\r\n";
+  const caixa = (t: string) => "\u001b[2J\u001b[H" + "─".repeat(120) + "\r\n❯ " + t + "\r\n" + "─".repeat(120) + "\r\n? for shortcuts\r\n\u001b[3A\u001b[3G"; // como o Claude real: o cursor na linha do ❯
   await alimentarTela(principal, caixa(""));
   const escritas: string[] = [];
   const original = principal.escrever.bind(principal);
