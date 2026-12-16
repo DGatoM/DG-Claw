@@ -16,7 +16,8 @@ globalThis.fetch = (url, init) => {
   if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]') {
     return Promise.reject(new Error(`teste tentou acessar a rede de verdade (${host}); use um fetchImpl falso`));
   }
-  return fetchReal(url, init);
+  // Sem seguir redirecionamento: um servidor local de teste nao leva o fetch para fora.
+  return fetchReal(url, { ...init, redirect: 'error' });
 };
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));

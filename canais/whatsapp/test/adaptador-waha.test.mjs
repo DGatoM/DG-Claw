@@ -213,6 +213,22 @@ test('waha: listarGrupos com sobreposicao entre paginas marca truncado', async (
   assert.equal(r.grupos.length, 4);
 });
 
+test('waha: grupo repetido numa pagina com grupos novos nao encerra a paginacao', async () => {
+  const a = falso([{ corpo: gruposDe(3) }, { corpo: gruposDe(3, 2) }, { corpo: gruposDe(1, 5) }]);
+  const r = await waha(a.fetchImpl).listarGrupos({ tamanhoPagina: 3 });
+  assert.equal(a.chamadas.length, 3);
+  assert.equal(r.grupos.length, 6);
+  assert.equal(r.truncado, true);
+});
+
+test('waha: pagina cheia so de repetidos encerra a paginacao', async () => {
+  const a = falso([{ corpo: gruposDe(3) }, { corpo: gruposDe(3) }, { corpo: gruposDe(1, 3) }]);
+  const r = await waha(a.fetchImpl).listarGrupos({ tamanhoPagina: 3 });
+  assert.equal(a.chamadas.length, 2);
+  assert.equal(r.grupos.length, 3);
+  assert.equal(r.truncado, true);
+});
+
 test('waha: listarGrupos com lista maior que a pagina trunca; objeto vira erro de formato', async () => {
   const r = await waha(falso({ corpo: gruposDe(5) }).fetchImpl).listarGrupos({ tamanhoPagina: 3 });
   assert.equal(r.grupos.length, 3);

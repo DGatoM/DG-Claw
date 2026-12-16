@@ -160,13 +160,15 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}&exclude=participants&sortBy=id&sortOrder=asc`, { method: 'GET' }, 'a lista de grupos');
       if (!Array.isArray(corpo)) throw new Error('o WAHA respondeu a lista de grupos num formato inesperado (esperava uma lista)');
       let novos = 0;
-      if (corpo.length > tamanhoPagina) truncado = true;
+      // Pagina maior que o pedido: o servidor ignorou o limite, o excesso fica de fora e a consulta para.
+      const excedeu = corpo.length > tamanhoPagina;
+      if (excedeu) truncado = true;
       for (const g of corpo.slice(0, tamanhoPagina)) {
         if (!g || typeof g !== 'object') { omitidos += 1; continue; }
         if (juntar(g, [g.id && g.id._serialized, g.id, g.JID].find((v) => typeof v === 'string' && v))) novos += 1;
       }
-      if (corpo.length < tamanhoPagina) break;
-      if (truncado) break;
+      // Grupo repetido entre paginas so marca o aviso (truncado); a consulta segue enquanto a pagina trouxer id novo.
+      if (corpo.length < tamanhoPagina || excedeu) break;
       if (novos === 0 || pagina === maxPaginas - 1) { truncado = true; break; }
     }
     return { grupos: [...vistos].map(([id, nome]) => ({ id, nome })), truncado, omitidos };
