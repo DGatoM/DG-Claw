@@ -116,3 +116,29 @@ test('faixa: chamar tem prazo de 20 s (AbortController) cobrindo fetch e leitura
   assert.match(chamar, /clearTimeout\(timer\)/);
   assert.match(src, /sem resposta em 20 s/);
 });
+
+test('faixa: chamar com HTTP ok e corpo interrompido devolve erro de rede, não lista vazia', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} } };
+  ctx.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new TypeError('x'); } });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.equal(r.rede, true);
+});
+
+test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela antes de zerar o contador', () => {
+  assert.equal(Faixa.listaValida({ ok: true, json: { insistindo: [] } }), true);
+  assert.equal(Faixa.listaValida({ ok: true, json: {} }), false);
+  assert.equal(Faixa.listaValida({ ok: true, json: { insistindo: null } }), false);
+  assert.equal(Faixa.listaValida({ ok: true }), false);
+  assert.equal(Faixa.listaValida({ ok: false, rede: true }), false);
+  const src = pub('lembretes-faixa.js');
+  const atualiza = src.slice(src.indexOf('async function atualiza'), src.indexOf('async function aoClicar'));
+  assert.ok(atualiza.indexOf('listaValida(r)') < atualiza.indexOf('decideErroPolling('), 'valida antes de decidir');
+  assert.match(atualiza, /resposta sem a lista insistindo/);
+});

@@ -20,9 +20,8 @@ const $ = id => document.getElementById(id);
 
 /* Regras puras da conversa (conversa-puro.js). Se o arquivo não carregar, a tela segue de pé com
    versões mínimas que não separam nada: o render não pode quebrar por causa de um arquivo auxiliar. */
-const PURO = window.DGConversaPuro || (() => {
-  console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
-  return {
+const PURO = (() => {
+  const reserva = {
     avisoDescansando: () => false,
     registraFechamento: mapa => mapa || {},
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
@@ -35,6 +34,14 @@ const PURO = window.DGConversaPuro || (() => {
     }),
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
+  // a reserva vale função por função: um conversa-puro.js antigo no cache não derruba as funções novas
+  if (!window.DGConversaPuro) {
+    console.warn('conversa-puro.js não carregou (a página não encontrou /conversa-puro.js). A conversa abre, mas o áudio transcrito aparece sem o ícone de microfone, os avisos fechados não descansam e o Reiniciar não confirma a volta do agente. Recarregue a página; se persistir, confira se o arquivo existe em web/public.');
+  } else {
+    const faltam = Object.keys(reserva).filter(k => !(k in window.DGConversaPuro));
+    if (faltam.length) console.warn('conversa-puro.js está sem: ' + faltam.join(', ') + '. Essas funções usaram a versão mínima de reserva (provável arquivo antigo no cache do navegador; recarregar a página resolve).');
+  }
+  return Object.assign({}, reserva, window.DGConversaPuro || {});
 })();
 
 /* ── Partida: quem é o agente desta página? ───────────────────────────────
@@ -4022,26 +4029,42 @@ const TRANSCR_RESPOSTA_MS = 90000;
 
 /* Uma ida ao /transcribe por XHR (mostra o progresso do upload e tem prazo). Resolve com
    { status, texto } quando o servidor respondeu, ou { falha: 'rede'|'parado'|'prazo' }. Sempre
-   leva `subiu`: true quando o navegador terminou de enviar o áudio inteiro (o servidor lê o corpo
-   todo antes de chamar o provedor; se não terminou, o provedor não foi chamado). */
+   leva `subiu` (o navegador terminou de enviar o áudio inteiro, por upload.onload ou por um
+   progresso com loaded >= total) e `incompleto` (true só quando houve ao menos um progresso
+   mensurável, o último ficou abaixo do total e `subiu` é falso). O `incompleto` é a prova de que
+   o servidor não recebeu o corpo todo e o provedor não foi chamado: só com ela o envio se repete
+   sozinho. Sem nenhum progresso, a entrega é incerta e vai para o "Tentar de novo" manual. Todos
+   os ouvintes são registrados antes do open(), para nenhum evento se perder. */
 function umaIdaTranscricao(item, fd) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
     let fim = false, subiu = false, vigia = null;
+    let viuProgresso = false, ultimoLoaded = 0, ultimoTotal = 0;
     const acaba = r => {
       if (fim) return;
       fim = true;
       clearTimeout(vigia);
-      resolve({ ...r, subiu });
+      const incompleto = viuProgresso && !subiu && ultimoLoaded < ultimoTotal;
+      resolve({ ...r, subiu, incompleto });
     };
     const armaVigia = (ms, falha) => {
       clearTimeout(vigia);
       // acaba() antes do abort(): o onabort dispara na hora e marcaria 'rede' no lugar do motivo certo
       vigia = setTimeout(() => { acaba({ falha }); try { xhr.abort(); } catch (e) { /* já encerrou */ } }, ms);
     };
-    xhr.open('POST', '/api/v1/transcribe');
     xhr.upload.onprogress = ev => {
       if (fim || subiu) return;
+      if (ev.lengthComputable) {
+        viuProgresso = true;
+        ultimoLoaded = ev.loaded;
+        ultimoTotal = ev.total;
+        if (ev.loaded >= ev.total) {
+          subiu = true;
+          micTxt.textContent = 'transcrevendo…';
+          armaVigia(TRANSCR_RESPOSTA_MS, 'prazo');
+          return;
+        }
+      }
       armaVigia(TRANSCR_PARADO_MS, 'parado');
       if (ev.lengthComputable) {
         const pct = Math.min(99, Math.round(100 * ev.loaded / ev.total));
@@ -4056,6 +4079,7 @@ function umaIdaTranscricao(item, fd) {
     xhr.onload = () => acaba({ status: xhr.status, texto: String(xhr.responseText || '') });
     xhr.onerror = () => acaba({ falha: 'rede' });
     xhr.onabort = () => acaba({ falha: 'rede' });
+    xhr.open('POST', '/api/v1/transcribe');
     micTxt.textContent = 'enviando o áudio 0%…';
     armaVigia(TRANSCR_PARADO_MS, 'parado');
     xhr.send(fd);
@@ -4064,8 +4088,10 @@ function umaIdaTranscricao(item, fd) {
 
 /* Uma ida ao /transcribe: multipart com o áudio (`audio`) e o `cliente_id`.
    Devolve o texto; erro leva a mensagem pronta pra tela. Falha de conexão (rede, envio
-   parado, 502/503/504) ganha UMA nova tentativa automática com o mesmo áudio, mas só se o envio
-   não terminou (assim o provedor de transcrição não é cobrado em dobro). */
+   parado, 502/503/504) ganha UMA nova tentativa automática com o mesmo áudio, mas só com prova de
+   envio incompleto (`incompleto`: houve progresso mensurável e ele parou abaixo do total). Sem
+   progresso algum a entrega é incerta (o servidor pode ter recebido tudo), e repetir cobraria o
+   provedor de transcrição em dobro: aí a falha vai para o "Tentar de novo" manual. */
 async function transcreveAudio(item) {
   const fd = new FormData();
   fd.append('audio', item.blob, 'fala.' + extensaoDe(item.blob.type));
@@ -4086,13 +4112,15 @@ async function transcreveAudio(item) {
       // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
       if (r.status === 423 && d && d.travado === true) {
         if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
-        throw new Error('a tela travou por falta de uso; destrave e toque em tentar de novo (o áudio ficou guardado)');
+        const err = new Error('a tela travou por falta de uso. Ao destravar, a página recarrega e este áudio se perde: grave de novo depois de destravar');
+        err.travou = true;
+        throw err;
       }
       if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
     }
     const f = PURO.falhaTranscricao(r.falha
-      ? { tipo: r.falha, tentativa, subiu: r.subiu }
-      : { tipo: 'http', status: r.status, tentativa, erro: d && d.erro, subiu: r.subiu });
+      ? { tipo: r.falha, tentativa, subiu: r.subiu, incompleto: r.incompleto }
+      : { tipo: 'http', status: r.status, tentativa, erro: d && d.erro, subiu: r.subiu, incompleto: r.incompleto });
     if (!f.tentaDeNovo) throw new Error(f.msg);
     console.warn('transcrição: ' + f.msg + '; reenviando o áudio');
     setEstado('reenviando o áudio…');
@@ -4113,8 +4141,13 @@ async function transcreveEEntrega(item) {
   try {
     texto = await transcreveAudio(item);
   } catch (e) {
-    erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
-                        '. O áudio ficou guardado nesta tela até você sair dela.', item);
+    if (e && e.travou) {
+      // sem "Tentar de novo": destravar recarrega a página e o áudio não sobrevive
+      mostraErro('Não consegui transcrever: ' + e.message + '.');
+    } else {
+      erroComTentarDeNovo('Não consegui transcrever: ' + e.message +
+                          '. O áudio ficou guardado nesta tela até você sair dela.', item);
+    }
     setEstado('erro na transcrição', true);
     return;
   } finally {

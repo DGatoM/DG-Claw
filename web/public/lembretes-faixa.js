@@ -46,6 +46,11 @@
      celular cai e volta sozinha, e acusar erro na primeira vez era alarme falso. Erro de HTTP
      (o servidor respondeu) e ação do usuário aparecem na hora. Sucesso zera o contador. */
   const FALHAS_REDE_PARA_AVISAR = 2;
+
+  // só uma resposta ok COM a lista "insistindo" é sucesso (zera o contador e repinta a faixa)
+  function listaValida(r) {
+    return !!(r && r.ok && r.json && Array.isArray(r.json.insistindo));
+  }
   function decideErroPolling(r, falhasRede) {
     if (r.ok) return { mostra: false, falhasRede: 0 };
     if (r.rede) {
@@ -55,7 +60,7 @@
     return { mostra: true, falhasRede: 0 };
   }
 
-  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling };
+  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -120,8 +125,9 @@
       }
       let json = null;
       try { json = await r.json(); } catch (e) {
-        if (venceu) return erroRede(true, e);
+        // HTTP ok com o corpo interrompido ou fora de JSON: tratar como falha de rede, nunca como lista vazia
         console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
+        return erroRede(venceu, e);
       }
       if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
       return { ok: true, json: json || {} };
@@ -140,15 +146,22 @@
     ocupado = true;
     try {
       const r = await chamar('GET', '/api/v1/lembretes');
-      const dec = decideErroPolling(r, falhasRede);
+      // ok sem a lista "insistindo" (corpo vazio ou de outro formato) conta como falha: não zera o contador
+      const valida = listaValida(r);
+      const dec = decideErroPolling(valida ? r : (r.ok ? { ok: false, rede: true } : r), falhasRede);
       falhasRede = dec.falhasRede;
+      if (r.ok && !valida) {
+        console.warn('lembretes-faixa: resposta sem a lista insistindo; mantendo a última lista na tela');
+        if (dec.mostra) mostraErro('Não consegui ler os lembretes: o servidor respondeu sem a lista.');
+        return;
+      }
       if (!r.ok) {
         if (dec.mostra) mostraErro('Não consegui ler os lembretes: ' + r.erro);
         else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
         return;
       }
       mostraErro('');
-      atual = Array.isArray(r.json.insistindo) ? r.json.insistindo : [];
+      atual = r.json.insistindo;
       pinta();
     } finally { ocupado = false; }
   }

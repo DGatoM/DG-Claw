@@ -150,10 +150,12 @@
      tipo: 'rede' (onerror), 'parado' (nada de upload por muito tempo), 'prazo' (upload feito e
      o servidor não respondeu) ou 'http' (o servidor respondeu com `status`; `erro` é a frase dele,
      se veio). `tentativa` conta a partir de 1: só a primeira falha pede nova tentativa, e só nas
-     falhas de conexão (rede, envio parado, 502, 503 e 504) com o envio ainda incompleto
-     (`subiu` falso): o servidor lê o áudio inteiro antes de chamar o provedor, então repetir
-     antes disso não gasta cota em dobro. Depois do envio completo nunca repete sozinho. */
-  function falhaTranscricao({ status, tipo, tentativa, erro, subiu } = {}) {
+     falhas de conexão (rede, envio parado, 502, 503 e 504) COM PROVA de envio incompleto
+     (`incompleto` verdadeiro e `subiu` falso): o servidor lê o áudio inteiro antes de chamar o
+     provedor, então repetir antes disso não gasta cota em dobro. Sem prova (nenhum progresso de
+     upload medido) a entrega é incerta e não repete sozinho; depois do envio completo também não.
+     `subiu` continua escolhendo a frase do 502/504. */
+  function falhaTranscricao({ status, tipo, tentativa, erro, subiu, incompleto } = {}) {
     const msgs = {
       rede: 'a rede caiu antes da resposta (sem conexão com o servidor)',
       parado: 'a conexão parou no meio do envio do áudio (nenhum dado seguiu por 25 s)',
@@ -175,7 +177,7 @@
       conexao = tipo === 'rede' || tipo === 'parado';
       msg = msgs[tipo] || 'falha na transcrição (' + tipo + ')';
     }
-    return { tentaDeNovo: conexao && !subiu && (tentativa || 1) < 2, msg };
+    return { tentaDeNovo: conexao && incompleto === true && !subiu && (tentativa || 1) < 2, msg };
   }
 
   /* Opções do MediaRecorder: voz a 48 kbps basta para o Whisper e o upload no 4G cai várias vezes.

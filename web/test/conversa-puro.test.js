@@ -63,7 +63,8 @@ test('conversa.html carrega o conversa-puro.js antes do conversa.js', () => {
 test('conversa.js não usa DGConversaPuro direto: tudo passa pelo PURO, que tem reserva se o arquivo não carregar', () => {
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   assert.ok(!/DGConversaPuro\./.test(fonte), 'achou DGConversaPuro. direto em conversa.js: use PURO.');
-  assert.match(fonte, /const PURO = window\.DGConversaPuro \|\|/);
+  assert.match(fonte, /const PURO = \(\(\) => \{\s+const reserva = \{/);
+  assert.match(fonte, /Object\.assign\(\{\}, reserva, window\.DGConversaPuro \|\| \{\}\)/);
   const reserva = fonte.slice(fonte.indexOf('const PURO ='), fonte.indexOf('})();', fonte.indexOf('const PURO =')));
   assert.match(reserva, /console\.warn\([^)]*conversa-puro\.js não carregou/);
   for (const nome of ['avisoDescansando', 'registraFechamento', 'separaAudio', 'textoDaFala', 'avaliaVolta', 'baixarNoPwaIos']) assert.ok(reserva.includes(nome + ':'), 'a reserva precisa ter ' + nome);
@@ -199,23 +200,33 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
 
-test('falhaTranscricao: falha de conexão com o envio incompleto ganha uma nova tentativa, só uma', () => {
+test('falhaTranscricao: repete uma vez, só com prova de envio incompleto (incompleto:true e subiu:false)', () => {
   for (const tipo of ['rede', 'parado']) {
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false }).tentaDeNovo, true, tipo);
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 2, subiu: false }).tentaDeNovo, false, tipo);
+    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false, incompleto: true }).tentaDeNovo, true, tipo);
+    assert.equal(P.falhaTranscricao({ tipo, tentativa: 2, subiu: false, incompleto: true }).tentaDeNovo, false, tipo);
   }
   for (const status of [502, 503, 504]) {
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: false }).tentaDeNovo, true, String(status));
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 2, subiu: false }).tentaDeNovo, false, String(status));
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: false, incompleto: true }).tentaDeNovo, true, String(status));
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 2, subiu: false, incompleto: true }).tentaDeNovo, false, String(status));
+  }
+});
+
+test('falhaTranscricao: sem prova (incompleto ausente ou falso) a entrega é incerta e não repete sozinha', () => {
+  for (const tipo of ['rede', 'parado']) {
+    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false }).tentaDeNovo, false, tipo + ' sem incompleto');
+    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false, incompleto: false }).tentaDeNovo, false, tipo + ' incompleto:false');
+  }
+  for (const status of [502, 503, 504]) {
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: false }).tentaDeNovo, false, String(status));
   }
 });
 
 test('falhaTranscricao: depois do envio completo (subiu) nunca repete sozinha', () => {
   for (const tipo of ['rede', 'parado', 'prazo']) {
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: true }).tentaDeNovo, false, tipo);
+    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: true, incompleto: true }).tentaDeNovo, false, tipo);
   }
   for (const status of [502, 503, 504]) {
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: true }).tentaDeNovo, false, String(status));
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: true, incompleto: true }).tentaDeNovo, false, String(status));
   }
 });
 
@@ -244,7 +255,7 @@ test('opcoesGravador: 48 kbps primeiro, depois só o mimeType, por fim nada', ()
 
 test('reserva do PURO em conversa.js tem opcoesGravador e falhaTranscricao seguras', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
-  const ini = src.indexOf('const PURO = window.DGConversaPuro');
+  const ini = src.indexOf('const PURO = (() => {');
   const reserva = src.slice(ini, src.indexOf('})();', ini));
   assert.match(reserva, /opcoesGravador:/);
   assert.match(reserva, /falhaTranscricao:/);
@@ -262,4 +273,15 @@ test('conversa.js: a transcrição por XHR mostra o cadeado no 423 com travado:t
   // o XHR não passa pelo fetch vigiado pelo trava.js, então a própria transcrição chama o cadeado
   assert.match(corpo, /r\.status === 423 && d && d\.travado === true/);
   assert.match(corpo, /DGTrava\.mostra\(/);
+});
+
+test('conversa.js: o 423 da transcrição não promete áudio guardado e avisa que a página recarrega', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const ini = fonte.indexOf('r.status === 423');
+  const trecho = fonte.slice(ini, fonte.indexOf('r.status === 413', ini));
+  assert.ok(!/ficou guardado/.test(trecho), 'a mensagem do 423 não pode dizer que o áudio ficou guardado');
+  assert.match(trecho, /recarrega/);
+  assert.match(trecho, /travou = true/);
+  const entrega = fonte.slice(fonte.indexOf('async function transcreveEEntrega'));
+  assert.match(entrega.slice(0, entrega.indexOf('finally')), /e && e\.travou/);
 });
