@@ -18,13 +18,15 @@ COFRE="${1:-/run/dgclaw/cofre/cofre.env}"
 SAIDA="${2:-/run/dgclaw-cofre-nomes}"
 
 nomes=""
-if [ -e "$COFRE" ]; then
-    if ! nomes="$(sed -E -n 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2=/p' "$COFRE")"; then
+for fonte in "${3:-}" "$COFRE"; do
+    [ -e "$fonte" ] || continue
+    if ! lote="$(sed -E -n 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2=/p' "$fonte")"; then
         echo "cofre-nomes: nao consegui ler $COFRE. Sem a lista, o runner trata as chaves do cofre como herdadas e tira OPENAI_API_KEY e afins do agente. Confira se o arquivo existe e se este passo roda como root (ExecStartPre=+)." >&2
-        nomes=""
+        lote=""
         falhou=1
     fi
-fi
+    nomes+="${lote}"$'\n'
+done
 
 dir="$(dirname "$SAIDA")"
 # O motivo do mktemp fica de fora porque a mensagem abaixo ja diz a pasta e o que conferir.
@@ -32,7 +34,7 @@ tmp="$(mktemp "$dir/.cofre-nomes.XXXXXX" 2>/dev/null)" || {
     echo "cofre-nomes: nao consegui criar um temporario em $dir para escrever $SAIDA. Confira se a pasta existe e se este passo roda como root." >&2
     exit 1
 }
-if ! { printf '%s\n' "$nomes" | sed '/^$/d' >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$SAIDA"; }; then
+if ! { printf '%s\n' "$nomes" | sed '/^$/d' | awk '!visto[$0]++' >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$SAIDA"; }; then
     rm -f "$tmp"
     echo "cofre-nomes: nao consegui gravar $SAIDA (temporario em $dir). Confira o espaco livre e a permissao da pasta, e se este passo roda como root (ExecStartPre=+)." >&2
     exit 1

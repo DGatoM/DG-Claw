@@ -35,11 +35,10 @@ FIM
 
 # colab_socket: o caminho do socket do Web. A pasta de dados e a do servico (DGCLAW_WEB_DATA do web.env, se houver).
 colab_socket() {
-    local dir=""
-    if [ -f "$DG_ETC/web.env" ]; then
-        dir="$(sed -n "s/^DGCLAW_WEB_DATA=//p;T;q" "$DG_ETC/web.env" | tr -d "'\"")"
-    fi
-    printf '%s/admin.sock' "${dir:-$DG_LIB/web}"
+    local configurado dir
+    configurado="$(_empresa_dados_configurados)" || return 1
+    dir="$(_empresa_dados "$configurado")" || return 1
+    printf '%s/admin.sock' "$dir"
 }
 
 # colab_chamar <METODO> <caminho> [corpo-json]: define COLAB_STATUS e COLAB_CORPO. Falha se o Web nao responde.
