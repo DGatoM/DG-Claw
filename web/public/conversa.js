@@ -4080,9 +4080,11 @@ const TRANSCR_RESPOSTA_MS = 90000;
 function umaIdaTranscricao(item, fd) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
-    let fim = false, subiu = false, vigia = null;
+    let fim = false, subiu = false, vigia = null, statusErro = 0;
     const acaba = r => {
       if (fim) return;
+      // o erro HTTP já veio nos cabeçalhos: vale ele, não a queda do corpo (um 413 continua 413)
+      if (r.falha && statusErro) r = { status: statusErro, texto: '' };
       fim = true;
       clearTimeout(vigia);
       resolve({ ...r, subiu });
@@ -4113,8 +4115,10 @@ function umaIdaTranscricao(item, fd) {
       micTxt.textContent = 'transcrevendo…';
       armaVigia(TRANSCR_RESPOSTA_MS, 'prazo');
     };
-    // 401 já nos cabeçalhos: a sessão expirou, mesmo que o corpo não chegue inteiro depois
+    // erro já nos cabeçalhos: guardado para o caso de o corpo não chegar inteiro depois.
+    // O 401 encerra na hora (a sessão expirou, o corpo não importa).
     xhr.onreadystatechange = () => {
+      if (xhr.readyState === 2 && xhr.status >= 300) statusErro = xhr.status;
       if (xhr.readyState === 2 && xhr.status === 401) {
         acaba({ status: 401, texto: '' });
         try { xhr.abort(); } catch (e) { /* já encerrou */ }

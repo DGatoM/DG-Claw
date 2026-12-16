@@ -112,6 +112,25 @@ test('401 já nos cabeçalhos, com o corpo caindo depois: sessão expirada pelo 
   assert.match(estado.login, /^\/login\?next=/);
 });
 
+test('413 já nos cabeçalhos e o corpo caindo depois: a mensagem é a do limite, não a de rede', async () => {
+  const { ctx, estado } = monta([xhr => setImmediate(() => {
+    xhr.readyState = 2; xhr.status = 413; xhr.onreadystatechange();
+    xhr.readyState = 4; xhr.status = 0; xhr.onerror();
+  })]);
+  await assert.rejects(ctx.transcreveAudio(item), /limite de tamanho \(413\)/);
+  assert.equal(estado.sends, 1);
+});
+
+test('413 já nos cabeçalhos e o prazo vencendo antes do corpo: continua sendo o limite de tamanho', async () => {
+  const { ctx, estado } = monta([xhr => setImmediate(() => {
+    xhr.upload.onload();
+    xhr.readyState = 2; xhr.status = 413; xhr.onreadystatechange();
+    dispara(estado);
+  })]);
+  await assert.rejects(ctx.transcreveAudio(item), /limite de tamanho \(413\)/);
+  assert.equal(estado.sends, 1);
+});
+
 test('o 401 da transcrição usa irParaLogin (a aba Tela não abre o login dentro do quadro)', () => {
   assert.doesNotMatch(trecho, /location\.href = '\/login/);
   assert.match(trecho, /irParaLogin\('\/login\?next='/);
