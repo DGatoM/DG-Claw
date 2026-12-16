@@ -184,6 +184,12 @@
     else return;
     li.querySelectorAll('button').forEach(x => { x.disabled = true; });
     const r = await chamar('POST', caminho, corpo);
+    if (!r.ok && r.rede) {
+      // a resposta se perdeu: o servidor pode ter registrado a ação, então não reabilita os botões
+      mostraErro('Não deu para confirmar se a ação foi registrada. ' + r.erro + ' Conferindo a lista de novo.');
+      atualiza();
+      return;
+    }
     if (!r.ok) {
       li.querySelectorAll('button').forEach(x => { x.disabled = false; });
       mostraErro(r.erro);

@@ -157,3 +157,29 @@ test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela 
   assert.ok(atualiza.indexOf('listaValida(r)') < atualiza.indexOf('decideErroPolling('), 'valida antes de decidir');
   assert.match(atualiza, /resposta sem a lista insistindo/);
 });
+
+test('aoClicar: falha de rede no POST não reabilita os botões e reconfere a lista', () => {
+  const f = pub('lembretes-faixa.js');
+  const i = f.indexOf('async function aoClicar');
+  const corpo = f.slice(i, f.indexOf('function inicia', i));
+  const rede = corpo.indexOf('if (!r.ok && r.rede)');
+  const http = corpo.indexOf('if (!r.ok) {');
+  assert.ok(rede > 0 && rede < http, 'o ramo de rede vem antes do erro HTTP');
+  const ramo = corpo.slice(rede, http);
+  assert.match(ramo, /Não deu para confirmar se a ação foi registrada/);
+  assert.match(ramo, /atualiza\(\)/);
+  assert.doesNotMatch(ramo, /disabled = false/);
+  assert.match(corpo.slice(http, corpo.indexOf('mostraErro(\'\')')), /disabled = false/);
+});
+
+test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a faixa', () => {
+  const c = pub('conversa.js');
+  const i = c.indexOf("if (fErro.querySelector('#audioTentar'))");
+  assert.ok(i > 0);
+  const bloco = c.slice(i, c.indexOf('if (!carregouUmaVez)', i));
+  const [com, sem] = bloco.split('} else {');
+  assert.doesNotMatch(com, /mostraErro\(/);
+  assert.match(com, /erroDoCarregar = null/);
+  assert.match(com, /console\.warn/);
+  assert.match(sem, /mostraErro\(erroDoCarregar/);
+});

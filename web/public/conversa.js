@@ -2618,8 +2618,14 @@ async function carregar(primeiraVez) {
     erroDoCarregar = null;
   } catch (e) {
     const jaCarregou = carregouUmaVez;
-    erroDoCarregar = 'Não consegui carregar a conversa: ' + e.message;
-    mostraErro(erroDoCarregar + (jaCarregou ? ' Tento de novo sozinho quando a conexão voltar.' : ''));
+    if (fErro.querySelector('#audioTentar')) {
+      // a faixa é a do áudio pendente: sobrescrever apagaria o único caminho para reenviar
+      erroDoCarregar = null;
+      console.warn('Não consegui carregar a conversa (' + e.message + '); a faixa do áudio com "Tentar de novo" foi preservada.');
+    } else {
+      erroDoCarregar = 'Não consegui carregar a conversa: ' + e.message;
+      mostraErro(erroDoCarregar + (jaCarregou ? ' Tento de novo sozinho quando a conexão voltar.' : ''));
+    }
     if (!carregouUmaVez) { carregouUmaVez = true; render(); }
   }
   return ok;
