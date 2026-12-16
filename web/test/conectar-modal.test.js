@@ -114,7 +114,7 @@ test('conversa.html: dialog do modal e scripts na ordem certa', () => {
   assert.match(html, /<dialog id="dlgModalLogin"[^>]*aria-labelledby="mlTit"/);
   assert.match(html, /<link rel="stylesheet" href="\/conectar-cartoes\.css">/);
   assert.match(html, /<link rel="stylesheet" href="\/modal-login\.css">/);
-  const ordem = ['/login-cartao.js', '/provedores.js', '/conectar-puro.js', '/conectar-cartoes.js', '/modal-login.js', '/conversa.js'].map((s) => html.indexOf('<script src="' + s + '">'));
+  const ordem = ['/login-cartao.js', '/provedores.js', '/conectar-puro.js', '/conectar-cartoes.js', '/modal-login.js', '/conversa.js?v=tela1'].map((s) => html.indexOf('<script src="' + s + '">'));
   assert.ok(ordem.every((i) => i > 0), 'falta algum script: ' + ordem);
   assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, 'ordem dos scripts');
   const sw = lePub('sw.js');
