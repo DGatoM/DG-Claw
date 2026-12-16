@@ -25,12 +25,13 @@ Ao bater num erro, procure o sintoma aqui antes de corrigir. Cada erro resolvido
   da conversa não sumia quando a conexão voltava, a faixa de lembretes acusava erro já na primeira
   falha do polling, e o áudio era gravado sem limite de bitrate (um áudio longo chegou a 16 MB).
 - **Correção.** No painel: a transcrição sobe por XHR com progresso, vigia de envio parado (25 s sem
-  progresso) e uma nova tentativa automática só enquanto o áudio não terminou de subir (o servidor
-  lê o corpo inteiro antes de chamar o provedor, então repetir ali não cobra a transcrição duas vezes); a gravação usa 48 kbps; a faixa da conversa some quando
+  progresso) e, em qualquer falha, o botão "Tentar de novo" com o mesmo áudio. Não há repetição
+  automática: o servidor não deduplica por `cliente_id`, e o navegador não tem como provar que o
+  provedor ainda não foi chamado, então repetir sozinho poderia transcrever o mesmo áudio duas vezes; a gravação usa 48 kbps; a faixa da conversa some quando
   um carregamento dá certo; a faixa de lembretes só acusa falha de rede a partir da segunda seguida.
   Não se mexe no `read_body_idle` do Caddy: subir o prazo só faria o envio morto esperar mais.
 - **Regra.** Toda chamada que o celular faz para o servidor tem prazo, e envio grande tem vigia de
-  progresso e nova tentativa. Faixa de erro de conexão some sozinha quando a conexão volta. Para
+  progresso e nova tentativa pela mão da pessoa quando repetir pode custar em dobro. Faixa de erro de conexão some sozinha quando a conexão volta. Para
   diagnosticar, o Caddy não guarda log de acesso: procure no `journalctl -u caddy` os `aborting` e os
   `i/o timeout` com a URI, o `User-Agent` e a `duration`, e cruze com as linhas `Auditoria` do
   `journalctl -u dgclaw-web`.

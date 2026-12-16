@@ -29,7 +29,6 @@ const PURO = (() => {
     avaliaVolta: () => ({ acao: 'indeterminado' }),
     opcoesGravador: mime => [mime ? { mimeType: mime } : null, null],
     falhaTranscricao: ({ tipo, status, erro } = {}) => ({
-      tentaDeNovo: false,
       msg: erro || (tipo === 'http' ? 'a API respondeu ' + status + ' sem explicar o motivo' : 'falha no envio do áudio (' + tipo + ')'),
     }),
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
@@ -4030,22 +4029,17 @@ const TRANSCR_RESPOSTA_MS = 90000;
 /* Uma ida ao /transcribe por XHR (mostra o progresso do upload e tem prazo). Resolve com
    { status, texto } quando o servidor respondeu, ou { falha: 'rede'|'parado'|'prazo' }. Sempre
    leva `subiu` (o navegador terminou de enviar o áudio inteiro, por upload.onload ou por um
-   progresso com loaded >= total) e `incompleto` (true só quando houve ao menos um progresso
-   mensurável, o último ficou abaixo do total e `subiu` é falso). O `incompleto` é a prova de que
-   o servidor não recebeu o corpo todo e o provedor não foi chamado: só com ela o envio se repete
-   sozinho. Sem nenhum progresso, a entrega é incerta e vai para o "Tentar de novo" manual. Todos
-   os ouvintes são registrados antes do open(), para nenhum evento se perder. */
+   progresso com loaded >= total). Todos os ouvintes são registrados antes do open(), para nenhum
+   evento se perder. */
 function umaIdaTranscricao(item, fd) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
     let fim = false, subiu = false, vigia = null;
-    let viuProgresso = false, ultimoLoaded = 0, ultimoTotal = 0;
     const acaba = r => {
       if (fim) return;
       fim = true;
       clearTimeout(vigia);
-      const incompleto = viuProgresso && !subiu && ultimoLoaded < ultimoTotal;
-      resolve({ ...r, subiu, incompleto });
+      resolve({ ...r, subiu });
     };
     const armaVigia = (ms, falha) => {
       clearTimeout(vigia);
@@ -4055,9 +4049,6 @@ function umaIdaTranscricao(item, fd) {
     xhr.upload.onprogress = ev => {
       if (fim || subiu) return;
       if (ev.lengthComputable) {
-        viuProgresso = true;
-        ultimoLoaded = ev.loaded;
-        ultimoTotal = ev.total;
         if (ev.loaded >= ev.total) {
           subiu = true;
           micTxt.textContent = 'transcrevendo…';
@@ -4087,45 +4078,38 @@ function umaIdaTranscricao(item, fd) {
 }
 
 /* Uma ida ao /transcribe: multipart com o áudio (`audio`) e o `cliente_id`.
-   Devolve o texto; erro leva a mensagem pronta pra tela. Falha de conexão (rede, envio
-   parado, 502/503/504) ganha UMA nova tentativa automática com o mesmo áudio, mas só com prova de
-   envio incompleto (`incompleto`: houve progresso mensurável e ele parou abaixo do total). Sem
-   progresso algum a entrega é incerta (o servidor pode ter recebido tudo), e repetir cobraria o
-   provedor de transcrição em dobro: aí a falha vai para o "Tentar de novo" manual. */
+   Devolve o texto; erro leva a mensagem pronta pra tela. O envio nunca se repete sozinho: toda
+   falha vai para o "Tentar de novo" manual, porque o servidor não deduplica por cliente_id e
+   repetir poderia transcrever o mesmo áudio duas vezes. A repetição fica com a pessoa. */
 async function transcreveAudio(item) {
   const fd = new FormData();
   fd.append('audio', item.blob, 'fala.' + extensaoDe(item.blob.type));
   fd.append('cliente_id', item.clienteId);
   fd.append('agent_id', AGENTE.id);
-  for (let tentativa = 1; ; tentativa++) {
-    const r = await umaIdaTranscricao(item, fd);
-    let d = null;
-    if (!r.falha) {
-      if (r.status === 401) {
-        location.href = '/login?next=' + encodeURIComponent(AQUI);
-        throw new Error('a sessão expirou');
-      }
-      try { d = JSON.parse(r.texto); } catch (e) {
-        console.warn('transcrição: a resposta veio em formato errado (status ' + r.status + ', não é JSON)');
-      }
-      if (r.status >= 200 && r.status < 300 && d && d.ok !== false) return (d.text || '').trim();
-      // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
-      if (r.status === 423 && d && d.travado === true) {
-        if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
-        const err = new Error('a tela travou por falta de uso. Ao destravar, a página recarrega e este áudio se perde: grave de novo depois de destravar');
-        err.travou = true;
-        throw err;
-      }
-      if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
+  const r = await umaIdaTranscricao(item, fd);
+  let d = null;
+  if (!r.falha) {
+    if (r.status === 401) {
+      location.href = '/login?next=' + encodeURIComponent(AQUI);
+      throw new Error('a sessão expirou');
     }
-    const f = PURO.falhaTranscricao(r.falha
-      ? { tipo: r.falha, tentativa, subiu: r.subiu, incompleto: r.incompleto }
-      : { tipo: 'http', status: r.status, tentativa, erro: d && d.erro, subiu: r.subiu, incompleto: r.incompleto });
-    if (!f.tentaDeNovo) throw new Error(f.msg);
-    console.warn('transcrição: ' + f.msg + '; reenviando o áudio');
-    setEstado('reenviando o áudio…');
-    micTxt.textContent = 'a conexão caiu; reenviando o áudio…';
+    try { d = JSON.parse(r.texto); } catch (e) {
+      console.warn('transcrição: a resposta veio em formato errado (status ' + r.status + ', não é JSON)');
+    }
+    if (r.status >= 200 && r.status < 300 && d && d.ok !== false) return (d.text || '').trim();
+    // o XHR não passa pelo fetch que o trava.js vigia: o 423 do cadeado cobre a tela por aqui
+    if (r.status === 423 && d && d.travado === true) {
+      if (window.DGTrava && typeof window.DGTrava.mostra === 'function') window.DGTrava.mostra('A tela travou por falta de uso.');
+      const err = new Error('a tela travou por falta de uso. Ao destravar, a página recarrega e este áudio se perde: grave de novo depois de destravar');
+      err.travou = true;
+      throw err;
+    }
+    if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
   }
+  const f = PURO.falhaTranscricao(r.falha
+    ? { tipo: r.falha, subiu: r.subiu }
+    : { tipo: 'http', status: r.status, erro: d && d.erro, subiu: r.subiu });
+  throw new Error(f.msg);
 }
 
 /* Transcreve e entrega o texto pelo caminho de sempre (campo ou envio direto). */

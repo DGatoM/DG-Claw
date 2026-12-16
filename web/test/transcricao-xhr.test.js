@@ -1,5 +1,5 @@
 'use strict';
-// Transcrição por XHR em conversa.js: só repete sozinha com prova de envio incompleto, e a reserva
+// Transcrição por XHR em conversa.js: nunca repete sozinha (toda falha vai para o "Tentar de novo" manual), e a reserva
 // do PURO vale função por função. Carrega trechos reais de conversa.js num vm.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -43,22 +43,22 @@ const responde200 = xhr => setImmediate(() => {
   xhr.status = 200; xhr.responseText = JSON.stringify({ ok: true, text: ' olá ' }); xhr.onload();
 });
 
-test('sem nenhum progresso medido, a falha é incerta: não reenvia sozinha (1 send)', async () => {
+test('sem nenhum progresso medido: 1 send e a transcrição rejeita', async () => {
   const { ctx, estado } = monta([() => setImmediate(() => dispara(estado)), responde200]);
   await assert.rejects(ctx.transcreveAudio(item), /parou no meio do envio/);
   assert.equal(estado.sends, 1);
 });
 
-test('progresso 10/100 e depois o vigia parado: prova de envio incompleto, reenvia e resolve (2 sends)', async () => {
+test('progresso 10/100 e depois o vigia parado: 1 send e rejeita (não reenvia sozinha)', async () => {
   const { ctx, estado } = monta([
     xhr => setImmediate(() => { xhr.upload.onprogress({ lengthComputable: true, loaded: 10, total: 100 }); dispara(estado); }),
     responde200,
   ]);
-  assert.equal(await ctx.transcreveAudio(item), 'olá');
-  assert.equal(estado.sends, 2);
+  await assert.rejects(ctx.transcreveAudio(item));
+  assert.equal(estado.sends, 1);
 });
 
-test('progresso 100/100 sem upload.onload e depois o vigia: já subiu, não reenvia (1 send)', async () => {
+test('progresso 100/100 sem upload.onload e depois o vigia: 1 send e rejeita', async () => {
   const { ctx, estado } = monta([
     xhr => setImmediate(() => { xhr.upload.onprogress({ lengthComputable: true, loaded: 100, total: 100 }); dispara(estado); }),
     responde200,
@@ -95,7 +95,7 @@ test('reserva do PURO: com o conversa-puro.js antigo da main, as funções novas
   vm.runInContext(codigo, ctx);
   const P = ctx.PURO;
   assert.equal(JSON.stringify(P.opcoesGravador('audio/mp4')), JSON.stringify([{ mimeType: 'audio/mp4' }, null])); // versão mínima
-  assert.equal(P.falhaTranscricao({ tipo: 'rede', tentativa: 1, subiu: false, incompleto: true }).tentaDeNovo, false);
+  assert.equal(Object.keys(P.falhaTranscricao({ tipo: 'rede', subiu: false })).join(), 'msg');
   assert.equal(P.avisoDescansando, window.DGConversaPuro.avisoDescansando, 'as antigas vêm da cópia');
   assert.equal(P.separaAudio, window.DGConversaPuro.separaAudio);
   assert.ok(avisos.some(m => /opcoesGravador/.test(m) && /falhaTranscricao/.test(m)), 'avisa quais caíram na reserva');

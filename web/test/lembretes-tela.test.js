@@ -131,6 +131,21 @@ test('faixa: chamar com HTTP ok e corpo interrompido devolve erro de rede, não 
   assert.equal(r.rede, true);
 });
 
+test('faixa: HTTP 502 com corpo fora de JSON é erro HTTP, não falha de rede', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, setTimeout, clearTimeout, console: { warn() {} }, Response };
+  ctx.fetch = async () => new Response(null, { status: 502 });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.ok(!r.rede, 'não é falha de rede');
+  assert.match(r.erro, /502/);
+});
+
 test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela antes de zerar o contador', () => {
   assert.equal(Faixa.listaValida({ ok: true, json: { insistindo: [] } }), true);
   assert.equal(Faixa.listaValida({ ok: true, json: {} }), false);

@@ -146,38 +146,28 @@
     }
   }
 
-  /* Transcrição por XHR: decide o que fazer quando a ida ao /transcribe falha.
+  /* Transcrição por XHR: monta a mensagem quando a ida ao /transcribe falha.
      tipo: 'rede' (onerror), 'parado' (nada de upload por muito tempo), 'prazo' (upload feito e
      o servidor não respondeu) ou 'http' (o servidor respondeu com `status`; `erro` é a frase dele,
-     se veio). `tentativa` conta a partir de 1: só a primeira falha pede nova tentativa, e só nas
-     falhas de conexão (rede, envio parado, 502, 503 e 504) COM PROVA de envio incompleto
-     (`incompleto` verdadeiro e `subiu` falso): o servidor lê o áudio inteiro antes de chamar o
-     provedor, então repetir antes disso não gasta cota em dobro. Sem prova (nenhum progresso de
-     upload medido) a entrega é incerta e não repete sozinho; depois do envio completo também não.
-     `subiu` continua escolhendo a frase do 502/504. */
-  function falhaTranscricao({ status, tipo, tentativa, erro, subiu, incompleto } = {}) {
+     se veio). Devolve só { msg }: o envio nunca se repete sozinho, a repetição fica com a pessoa
+     pelo "Tentar de novo", porque o servidor não deduplica por cliente_id. */
+  function falhaTranscricao({ status, tipo, erro } = {}) {
     const msgs = {
       rede: 'a rede caiu antes da resposta (sem conexão com o servidor)',
       parado: 'a conexão parou no meio do envio do áudio (nenhum dado seguiu por 25 s)',
       prazo: 'o servidor não respondeu em 90 s',
     };
     let msg;
-    let conexao;
     if (tipo === 'http') {
-      // com a frase do servidor (ex.: 503 sem chave de microfone) não é queda de conexão: não repete
-      conexao = !erro && (status === 502 || status === 503 || status === 504);
       if (erro) msg = erro;
       else if (status === 502 || status === 504) {
-        msg = subiu
-          ? 'o servidor não deu uma resposta válida a tempo (HTTP ' + status + ')'
-          : 'o envio do áudio não chegou inteiro ao servidor (HTTP ' + status + ')';
+        msg = 'o servidor respondeu HTTP ' + status + ' e não deu para confirmar se o áudio foi transcrito';
       }
       else msg = 'a API respondeu ' + status + ' sem explicar o motivo';
     } else {
-      conexao = tipo === 'rede' || tipo === 'parado';
       msg = msgs[tipo] || 'falha na transcrição (' + tipo + ')';
     }
-    return { tentaDeNovo: conexao && incompleto === true && !subiu && (tentativa || 1) < 2, msg };
+    return { msg };
   }
 
   /* Opções do MediaRecorder: voz a 48 kbps basta para o Whisper e o upload no 4G cai várias vezes.

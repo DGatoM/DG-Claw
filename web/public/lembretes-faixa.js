@@ -125,8 +125,10 @@
       }
       let json = null;
       try { json = await r.json(); } catch (e) {
-        // HTTP ok com o corpo interrompido ou fora de JSON: tratar como falha de rede, nunca como lista vazia
         console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
+        // HTTP de erro com corpo fora de JSON (ex.: 502 do proxy): erro HTTP, não falha de rede
+        if (!r.ok && !venceu) return { ok: false, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
+        // HTTP ok com o corpo interrompido ou fora de JSON: tratar como falha de rede, nunca como lista vazia
         return erroRede(venceu, e);
       }
       if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };

@@ -200,50 +200,25 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
 });
 
-test('falhaTranscricao: repete uma vez, só com prova de envio incompleto (incompleto:true e subiu:false)', () => {
-  for (const tipo of ['rede', 'parado']) {
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false, incompleto: true }).tentaDeNovo, true, tipo);
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 2, subiu: false, incompleto: true }).tentaDeNovo, false, tipo);
-  }
-  for (const status of [502, 503, 504]) {
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: false, incompleto: true }).tentaDeNovo, true, String(status));
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 2, subiu: false, incompleto: true }).tentaDeNovo, false, String(status));
-  }
+test('falhaTranscricao: devolve só a mensagem (nunca pede repetição automática)', () => {
+  for (const f of [
+    P.falhaTranscricao({ tipo: 'rede', subiu: false }),
+    P.falhaTranscricao({ tipo: 'http', status: 503, subiu: false }),
+  ]) assert.deepEqual(Object.keys(f), ['msg']);
 });
 
-test('falhaTranscricao: sem prova (incompleto ausente ou falso) a entrega é incerta e não repete sozinha', () => {
-  for (const tipo of ['rede', 'parado']) {
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false }).tentaDeNovo, false, tipo + ' sem incompleto');
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: false, incompleto: false }).tentaDeNovo, false, tipo + ' incompleto:false');
+test('falhaTranscricao: mensagens são legíveis e o 502/504 não afirma o que não se sabe', () => {
+  assert.match(P.falhaTranscricao({ tipo: 'prazo' }).msg, /não respondeu em 90 s/);
+  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 400, erro: 'áudio vazio' }).msg, 'áudio vazio');
+  for (const subiu of [true, false]) {
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status: 502, subiu }).msg,
+      'o servidor respondeu HTTP 502 e não deu para confirmar se o áudio foi transcrito');
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status: 504, subiu }).msg,
+      'o servidor respondeu HTTP 504 e não deu para confirmar se o áudio foi transcrito');
   }
-  for (const status of [502, 503, 504]) {
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: false }).tentaDeNovo, false, String(status));
-  }
-});
-
-test('falhaTranscricao: depois do envio completo (subiu) nunca repete sozinha', () => {
-  for (const tipo of ['rede', 'parado', 'prazo']) {
-    assert.equal(P.falhaTranscricao({ tipo, tentativa: 1, subiu: true, incompleto: true }).tentaDeNovo, false, tipo);
-  }
-  for (const status of [502, 503, 504]) {
-    assert.equal(P.falhaTranscricao({ tipo: 'http', status, tentativa: 1, subiu: true, incompleto: true }).tentaDeNovo, false, String(status));
-  }
-});
-
-test('falhaTranscricao: prazo e erro do servidor não repetem; mensagens são legíveis', () => {
-  assert.equal(P.falhaTranscricao({ tipo: 'prazo', tentativa: 1 }).tentaDeNovo, false);
-  assert.match(P.falhaTranscricao({ tipo: 'prazo', tentativa: 1 }).msg, /não respondeu em 90 s/);
-  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 500, tentativa: 1 }).tentaDeNovo, false);
-  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 400, tentativa: 1, erro: 'áudio vazio' }).msg, 'áudio vazio');
-  // 503 com a frase do servidor (sem chave de microfone) não é queda: não repete
-  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 503, tentativa: 1, erro: 'sem chave' }).tentaDeNovo, false);
-  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 502, tentativa: 1, subiu: false }).msg,
-    'o envio do áudio não chegou inteiro ao servidor (HTTP 502)');
-  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 504, tentativa: 1, subiu: true }).msg,
-    'o servidor não deu uma resposta válida a tempo (HTTP 504)');
-  assert.match(P.falhaTranscricao({ tipo: 'http', status: 500, tentativa: 1 }).msg, /500 sem explicar/);
-  assert.match(P.falhaTranscricao({ tipo: 'rede', tentativa: 2 }).msg, /a rede caiu antes da resposta/);
-  assert.match(P.falhaTranscricao({ tipo: 'parado', tentativa: 1 }).msg, /parou no meio do envio/);
+  assert.match(P.falhaTranscricao({ tipo: 'http', status: 500 }).msg, /500 sem explicar/);
+  assert.match(P.falhaTranscricao({ tipo: 'rede' }).msg, /a rede caiu antes da resposta/);
+  assert.match(P.falhaTranscricao({ tipo: 'parado' }).msg, /parou no meio do envio/);
 });
 
 test('opcoesGravador: 48 kbps primeiro, depois só o mimeType, por fim nada', () => {
@@ -259,7 +234,7 @@ test('reserva do PURO em conversa.js tem opcoesGravador e falhaTranscricao segur
   const reserva = src.slice(ini, src.indexOf('})();', ini));
   assert.match(reserva, /opcoesGravador:/);
   assert.match(reserva, /falhaTranscricao:/);
-  assert.match(reserva, /tentaDeNovo: false/, 'a reserva nunca repete o envio');
+  assert.doesNotMatch(reserva, /tentaDeNovo/, 'a reserva devolve só a mensagem');
   // a lista de opções sai antes de abrir o microfone
   const comeca = src.slice(src.indexOf('async function comecaGravar'));
   assert.ok(comeca.indexOf('PURO.opcoesGravador') < comeca.indexOf('getUserMedia'));
