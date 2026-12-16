@@ -10,15 +10,15 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 **Correção no aviso de segurança: a janela "Seu ambiente está em risco" só abre sozinha em emergência real.** Quem abria o painel via
 essa janela por falhas que não existem no servidor. O caso típico era o `cross-spawn`, que só tem falha no Windows e vinha de um
 arquivo usado apenas nas verificações de código do DG Claw, que nunca é instalado no servidor. Agora a ronda de segurança confere,
-antes de classificar cada falha, se ela se aplica a este servidor: pacote usado só no desenvolvimento e falha que o próprio texto
-da fonte restringe a Windows ou macOS saem das listas de ação e vão para uma seção recolhida da tela Segurança, "Itens que não se
-aplicam a este servidor", cada um com o motivo. Quando não dá para confirmar a versão instalada, o item aparece com o selo
-"A confirmar" e a gravidade reduzida para Média (a gravidade da fonte continua citada no cartão). A janela abre sozinha apenas
+antes de classificar cada falha, se ela se aplica a este servidor: pacote usado só no desenvolvimento (do arquivo da raiz, que nunca é instalado) e falha que a equipe do DG Claw conferiu e
+marcou como não aplicável saem das listas de ação e vão para uma seção recolhida da tela Segurança, "Itens que não se
+aplicam a este servidor", cada um com o motivo. Quando o texto da falha cita só Windows ou macOS, ou quando não dá para confirmar
+a versão instalada, o item aparece com o selo "A confirmar" e a gravidade reduzida para Média (a gravidade da fonte continua citada no cartão). A janela abre sozinha apenas
 para falha crítica que consta como explorada por criminosos e se aplica ao servidor, ou para um aviso marcado como emergência
 pela equipe do DG Claw. Falha Alta, falha crítica sem exploração e aviso comum ficam no selo discreto do alto e na tela
 Segurança. O botão "Tirar do ar" dos cartões também só aparece nesses casos de emergência. Como a janela deixou de depender da
 idade da instalação, a carência de 72 horas e a rota `GET /api/v1/seguranca/instalacao` foram retiradas. Os pacotes
-`cross-spawn` 7.1.2 e `ws` 8.23.1 (canal do WhatsApp) e o `eslint` das verificações de código também foram atualizados.
+`cross-spawn` 7.1.2 e `ws` 8.23.2 (canal do WhatsApp) e o `eslint` das verificações de código também foram atualizados.
 
 ### Como atualizar (aviso de segurança)
 

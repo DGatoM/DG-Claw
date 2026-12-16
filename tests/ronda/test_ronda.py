@@ -3047,23 +3047,32 @@ class Relevancia(Base):
         with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
             return json.load(f)
 
-    def test_falha_so_windows_em_lockfile_de_producao_nao_se_aplica(self):
+    def test_texto_so_windows_so_leva_a_a_confirmar_nunca_a_nao_se_aplica(self):
         self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
         self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="CRITICAL", resumo=self.WIN)
         r = self.ronda("executar", "--sem-avisar")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIsNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
-        doc = self.json_ronda()
-        item = next(n for n in doc["nao_se_aplica"] if n["id"] == "GHSA-AAAA-BBBB-CCCC")
-        self.assertEqual((item["componente"], item["severidade_fonte"], item["motivo_codigo"]), ("cross-spawn", "CRITICAL", "so-windows"))
-        self.assertEqual(item["motivo"], "Esta falha só existe no Windows. Este servidor é Linux.")
-        self.assertFalse(any(a.get("janela") for a in doc["achados"]))
-        self.assertEqual(S["recados"], [], "o que não se aplica não vai no recado ao Admin")
-        self.assertNotIn("GHSA-AAAA-BBBB-CCCC", self.estado_json()["achados"])
-        r = self.ronda("resumo")
-        self.assertIn("1 item não se aplica a este servidor", r.stdout)
-        r = self.ronda("resumo", "--todos")
-        self.assertIn("Esta falha só existe no Windows", r.stdout)
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "texto da fonte não descarta nada")
+        self.assertEqual((a["relevancia"], a["severidade"], a["severidade_fonte"], a["nivel"], a["janela"]), ("a-confirmar", "MEDIUM", "CRITICAL", 3, False))
+        self.assertIn("cita só o Windows ou o macOS", a["relevancia_motivo"])
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        self.assertFalse(any(x.get("janela") for x in self.json_ronda()["achados"]))
+
+    def test_frase_unaffected_on_windows_nao_vira_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH", resumo="The service is unaffected on Windows.")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        self.assertNotEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "nao-se-aplica")
+
+    def test_curadoria_explicita_ainda_descarta_por_plataforma(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "nao-se-aplica", "motivo": "so-windows"}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        item = next(n for n in self.json_ronda()["nao_se_aplica"] if n["id"] == "GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual(item["motivo_codigo"], "so-windows")
 
     def test_pacote_so_de_desenvolvimento_nao_se_aplica(self):
         self.lock_raiz({"cross-spawn": {"version": "7.0.3", "dev": True}})
@@ -3199,6 +3208,173 @@ class Relevancia(Base):
         self.assertTrue(a["explorada_ativamente"])
         self.assertIs(a["janela"], False)
         self.assertNotIn("Tirar do ar", a["como_corrigir"])
+
+
+    def test_dependencia_dev_de_lockfile_instalado_continua_aplicando(self):
+        # o install.sh roda `npm ci` no runner, com as devDependencies (tsc), como root
+        self.escreve(self.p("opt/dgclaw/app/runner/package-lock.json"),
+                     {"packages": {"": {"name": "runner"}, "node_modules/cross-spawn": {"version": "7.0.3", "dev": True}}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["relevancia"], a["nivel"]), ("aplica", 2))
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_dependencia_dev_do_lockfile_da_raiz_nao_se_aplica(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH")
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual([n["motivo_codigo"] for n in self.json_ronda()["nao_se_aplica"]], ["so-desenvolvimento"])
+
+    def test_coleta_parcial_nao_apaga_achado_que_antes_aplicava(self):
+        casa = self.p("var/lib/dgclaw/agentes/luna/home")
+        self.lock_raiz({"foo-mcp": {"version": "1.0.0", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "foo-mcp", "1.0.0", sev="HIGH")
+        self.escreve(os.path.join(casa, ".claude.json"), {"mcpServers": {"x": {"command": "npx", "args": ["-y", "foo-mcp@1.0.0"]}}})
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.achado("GHSA-AAAA-BBBB-CCCC")["relevancia"], "aplica")
+        self.escreve(os.path.join(casa, ".claude.json"), json.dumps({"mcpServers": ["invalido"]}))
+        self.escreve(os.path.join(casa, ".claude", "settings.json"), json.dumps({"enabledPlugins": [1], "mcpServers": ["invalido"]}))
+        self.escreve(os.path.join(casa, ".claude", "plugins", "installed_plugins.json"), json.dumps({"plugins": ["x"]}))
+        self.ronda("inventariar")
+        self.ronda("executar", "--sem-avisar")
+        doc = self.json_ronda()
+        self.assertTrue(doc["inventario"]["cobertura_incompleta"], doc["inventario"])
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "a leitura do MCP falhou: o achado anterior fica")
+        self.assertEqual(a["relevancia"], "aplica")
+        self.assertEqual(doc["nao_se_aplica"], [])
+
+    def test_coleta_completa_depois_confirma_o_descarte(self):
+        casa = self.p("var/lib/dgclaw/agentes/luna/home")
+        self.lock_raiz({"foo-mcp": {"version": "1.0.0", "dev": True}})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "foo-mcp", "1.0.0", sev="HIGH")
+        self.escreve(os.path.join(casa, ".claude.json"), {"mcpServers": {"x": {"command": "npx", "args": ["-y", "foo-mcp@1.0.0"]}}})
+        self.ronda("executar", "--sem-avisar")
+        os.unlink(os.path.join(casa, ".claude.json"))
+        self.ronda("inventariar")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
+        self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], ["GHSA-AAAA-BBBB-CCCC"])
+
+    def test_cisa_fora_do_ar_mantem_a_exploracao_e_a_janela_da_rodada_anterior(self):
+        vid = "UBUNTU-CVE-2026-77778"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-77778", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        S["kev"] = [{"cveID": "CVE-2026-77778", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertIs(self.achado(vid)["janela"], True)
+        S["fora"].add("kev")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertTrue(a["explorada_ativamente"])
+        self.assertIs(a["janela"], True)
+        S["fora"].discard("kev")
+        S["kev"] = [{"cveID": "CVE-2026-10001", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        self.assertFalse(self.achado(vid).get("explorada_ativamente"), "com a CISA respondendo e sem o CVE, deixa de ser explorada")
+
+    def test_usn_com_duas_cves_so_cai_se_a_curadoria_cobrir_todas(self):
+        usn = "USN-9996-1"
+        r = reg_ubuntu(usn, "CVE-2026-60001", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        r["aliases"] = ["CVE-2026-60001", "CVE-2026-60002"]
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
+        S["osv_vulns"][usn] = r
+        S["kev"] = [{"cveID": "CVE-2026-60002", "dateAdded": "2026-10-20"}]
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "CVE-2026-60001", "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(usn)
+        self.assertIsNotNone(a, "a segunda CVE não está coberta e está no KEV")
+        self.assertEqual(a["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+        # com as duas cobertas, o USN cai
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": "CVE-2026-60001", "relevancia": "nao-se-aplica", "motivo": "curadoria"},
+            {"id": "CVE-2026-60002", "relevancia": "nao-se-aplica", "motivo": "curadoria"}]})
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNone(self.achado(usn))
+        self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], [usn])
+
+    def test_emergencia_da_curadoria_com_gravidade_media_vai_para_o_nivel_2_com_janela(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="MEDIUM")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertEqual((a["nivel"], a["severidade"], a["janela"]), (2, "MEDIUM", True))
+        # o caminho até o painel: ronda.json -> resumo da janela
+        r = subprocess.run(["node", "-e", """
+            const R = require('%s/web/public/ronda-comum.js'); global.window = {RondaComum: R};
+            const S = require('%s/web/public/seguranca-resumo.js');
+            const doc = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+            const niveis = {}; for (const a of doc.achados) (niveis[String(a.nivel)] = niveis[String(a.nivel)] || []).push(a);
+            const itens = S.pontosEmRisco({ ronda: { niveis }, boletins: [], storage: null, agora: Date.now() });
+            console.log(JSON.stringify(itens.filter(i => i.janela === true).map(i => i.id)));
+        """ % (os.path.join(AQUI, "..", ".."), os.path.join(AQUI, "..", "..")), self.p("var/lib/dgclaw/web/seguranca/ronda.json")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["GHSA-AAAA-BBBB-CCCC"])
+
+    def test_a_confirmar_antigo_sem_correcao_continua_listado_sem_janela(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        r = self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="HIGH", resumo=self.WIN, publicado="2025-01-01T00:00:00Z")
+        r["affected"][0]["ranges"][0]["events"] = [{"introduced": "0"}]   # sem correção publicada
+        for rodada in range(2):
+            self.ronda("executar", "--sem-avisar")
+            a = self.achado("GHSA-AAAA-BBBB-CCCC")
+            self.assertIsNotNone(a, f"rodada {rodada + 1}: em dúvida não some")
+            self.assertEqual((a["relevancia"], a["severidade_fonte"], a["janela"], a["nivel"]), ("a-confirmar", "HIGH", False, 3))
+            self.assertTrue(a["relevancia_motivo"])
+
+    def test_item_da_curadoria_com_motivo_que_nao_e_texto_e_ignorado_sem_derrubar_a_rodada(self):
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": [
+            {"id": "GHSA-dddd-eeee-ffff", "relevancia": "nao-se-aplica", "motivo": ["so-windows"]},
+            {"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True}]})
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIs(self.achado("GHSA-AAAA-BBBB-CCCC")["janela"], True, "o item válido seguinte ainda vale")
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("ignorei o item nº 1 (GHSA-dddd-eeee-ffff)", log)
+        self.assertIn("'motivo' precisa ser um texto", log)
+
+    def test_contrato_antigo_sem_relevancia_sai_com_aplica_e_janela_fechada(self):
+        vid = "UBUNTU-CVE-2026-55554"
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[vid]]
+        S["osv_vulns"][vid] = reg_ubuntu(vid, "CVE-2026-55554", "openssl", "3.0.13-0ubuntu3.6", prio="high")
+        self.ronda("executar", "--sem-avisar")
+        est = self.estado_json()
+        for campo in ("relevancia", "relevancia_motivo", "janela"):
+            est["achados"][vid]["ultimo"].pop(campo, None)
+        self.escreve(self.p("var/lib/dgclaw/seguranca/estado.json"), est)
+        S["osv_paginas"].clear()
+        S["fora"].add("hn")
+        self.ronda("executar", "--sem-avisar")
+        for a in self.json_ronda()["achados"]:
+            self.assertIn("relevancia", a, a["id"])
+        a = self.achado(vid)
+        self.assertEqual((a["relevancia"], a["janela"]), ("aplica", False))
+
+    def test_ghsa_do_lockfile_fundido_com_pacote_do_sistema_sai_com_relevancia_aplica(self):
+        vid = "GHSA-G3HV-75WG-M249"
+        self.lock_raiz({"minimatch": {"version": "3.1.0", "dev": True}})
+        S["osv_paginas"]["npm|minimatch|3.1.0"] = [[vid]]
+        S["osv_paginas"][f"{ECO}|node-minimatch|3.1.0-1"] = [[vid]]
+        r = reg_npm(vid, "minimatch", "3.1.3", sev="MEDIUM")
+        r["aliases"] = ["UBUNTU-CVE-2026-118764"]
+        r["affected"].append({"package": {"ecosystem": ECO, "name": "node-minimatch"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.1.3-1"}]}]})
+        S["osv_vulns"][vid] = r
+        with open(os.path.join(self.stub, "dpkg.txt"), "a", encoding="utf-8") as f, open(os.path.join(self.stub, "apt_candidatos.txt"), "a", encoding="utf-8") as g:
+            f.write("node-minimatch\t3.1.0-1\tnode-minimatch\t3.1.0-1\n")
+            g.write("node-minimatch\t3.1.3-1\n")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado(vid)
+        self.assertIsNotNone(a, self.json_ronda()["nao_se_aplica"])
+        self.assertEqual(a["relevancia"], "aplica", "a origem do sistema está instalada")
+        for x in self.json_ronda()["achados"]:
+            self.assertIn("relevancia", x)
 
 
 class CLI(Base):

@@ -4,7 +4,7 @@ Base: main em b4f00f51 (versão 1.2.1, 12/12). 39 PRs abertos. Triagem só de le
 
 ## Resumo
 
-1. **Prontos para mergear agora (6):** #230, #229, #219 (CI verde, sem conflito, Codex registrado) e os Dependabot seguros #224, #225, #226. O #227 fica a uma rodada do Codex de estar pronto.
+1. **Prontos para mergear agora (3):** #230, #229, #219 (CI verde, sem conflito, Codex registrado). Os Dependabot #224, #225, #226 têm CI verde e mudança pequena, mas ainda dependem da revisão do Codex no commit exato e do ok do dono. O #227 fica a uma rodada do Codex de estar pronto.
 2. **Falta só atualizar com a main (conflito apenas no CHANGELOG, 17 PRs):** #218, #207, #205, #204, #198, #196, #195, #194, #192, #190, #186, #185, #179, #175, #220 e, com o Codex ainda pendente, #188 e #217. Resolver por união do CHANGELOG, sem force-push.
 3. **Travados por trabalho de verdade (11):** conflito em código (#197, #191, #189, #193, #152, #122, #107), CI vermelho (#221 cobertura, #210 painel, #217 shell, #193, #152), Codex pendente ou sem rodada no head (#232, #188, #175, #194, #124, #210, #191).
 4. **Obsoletos ou para decidir o fim (4):** #33 (Enterprise, marcado NÃO MERGEAR, 131 commits atrás), #107 (demonstração, rascunho, 76 atrás), #152 (OpenCode, 33 atrás, 3 rodadas sem sair limpa), #163 (contribuição externa de i18n, sem CI rodando). Nenhum foi superado por PR já mergeado; estão parados e defasados.
@@ -21,9 +21,9 @@ Idade em dias desde a abertura. "Segurança" = seção "Revisão de segurança e
 | 229 | Convite do renderizador fullscreen do Claude Code | 0 | verde | não | sim | limpo | **Pronto** |
 | 228 | ws 8.23.2 e cross-spawn (segurança de dependências) | 1 | cobertura cancelada | não | sim | não registrado | Falta rodar a cobertura de novo e Codex |
 | 227 | sort e comm com LC_ALL=C na conferência de personalizações | 1 | verde | não | sim | não registrado | Falta Codex |
-| 226 | Dependabot: actions (3 atualizações) | 2 | verde | não | n/a | n/a | **Pronto** (minor) |
-| 225 | Dependabot: runner (ws 8.23.2, @types/node) | 2 | verde | não | n/a | n/a | **Pronto** (patch) |
-| 224 | Dependabot: express-rate-limit 8.7.6 | 2 | verde | não | n/a | n/a | **Pronto** (patch) |
+| 226 | Dependabot: actions (3 atualizações) | 2 | verde | não | n/a | pendente | Pendente: Codex no commit exato e ok do dono (minor) |
+| 225 | Dependabot: runner (ws 8.23.2, @types/node) | 2 | verde | não | n/a | pendente | Pendente: Codex no commit exato e ok do dono (patch) |
+| 224 | Dependabot: express-rate-limit 8.7.6 | 2 | verde | não | n/a | pendente | Pendente: Codex no commit exato e ok do dono (patch) |
 | 223 | Dependabot: baileys 6.7.24 para 7.2.1 | 2 | verde | não | n/a | n/a | Cuidado (major) |
 | 221 | Caixa de composição do Claude mais alta que a tela | 5 | cobertura vermelha | não (1 atrás) | sim | limpo | Falta cobertura verde |
 | 220 | Modo Resultados na conversa | 5 | sem checks | CHANGELOG | sim | limpo | Falta atualizar com a main e rodar CI |

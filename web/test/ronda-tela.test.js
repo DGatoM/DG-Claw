@@ -124,7 +124,8 @@ test('seção "não se aplicam": título com contagem, lista com id, componente 
   const h = T.naoSeAplicaHtml([{ id: 'GHSA-GHV9-86VM-4V8M', componente: 'cross-spawn', motivo: 'Esta falha só existe no Windows. Este servidor é Linux.' },
     { id: '<img src=x>', componente: '<script>x</script>', motivo: '<b>x</b>' }]);
   assert.match(h, /cross-spawn<\/b> <small>GHSA-GHV9-86VM-4V8M<\/small>: Esta falha só existe no Windows/);
-  assert.ok(!/<img|<script|<b>x/.test(h));
+  const minusculo = h.toLowerCase();
+  assert.ok(!['<img', '<script', '<b>x'].some(t => minusculo.includes(t)));
   assert.match(T.naoSeAplicaHtml([]), /nenhuma falha/);
   const html = pub('seguranca.html');
   assert.match(html, /<details class="rp-sec rp-recolhe" id="secNaoSeAplica">/);

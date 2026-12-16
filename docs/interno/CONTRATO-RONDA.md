@@ -105,12 +105,14 @@ O motor precisa agendar `dgclaw emergencia estado` (timer de 10 min e depois de 
 
 Aditivo: `ronda.json` antigo continua válido; quem não conhece os campos trata o achado como `aplica` e `janela: false`.
 
-- `achados[].relevancia`: `aplica` | `a-confirmar`. `nao-se-aplica` nunca aparece em `achados`.
+- `achados[].relevancia`: `aplica` | `a-confirmar`; todo achado sai com ela (contrato de rodada antiga reaproveitado, sem o campo, sai `aplica` com `janela: false`). `nao-se-aplica` nunca aparece em `achados`.
 - `achados[].relevancia_motivo`: texto de molde fixo da ronda (ou `null` em `aplica`).
-- `achados[].severidade_fonte`: só quando a gravidade foi reduzida (`a-confirmar`); `severidade` fica no máximo `MEDIUM`.
-- `achados[].janela` (boolean): o painel só abre a janela sozinho com `true`, e só o botão Tirar do ar do cartão também.
+- `achados[].severidade_fonte`: só quando a gravidade foi reduzida (`a-confirmar`); `severidade` fica no máximo `MEDIUM`. O `a-confirmar` de gravidade Média ou maior na fonte fica sempre listado (nível 3, sem janela), mesmo sem correção ou já visto.
+- `achados[].janela` (boolean): o painel só abre a janela sozinho com `true`, e só o botão Tirar do ar do cartão também. Achado com `janela: true` por `emergencia` da curadoria vai para o nível 2, qualquer que seja a gravidade.
+- Texto da fonte que cita só Windows ou macOS leva no máximo a `a-confirmar` (`plataforma-no-texto`, ou `plataforma-explorada` se for KEV). `nao-se-aplica` por plataforma só vem da curadoria. Curadoria por CVE de um USN só vale se cobrir todas as CVEs dele.
+- Rodada com coleta parcial não descarta nem rebaixa o achado que antes era `aplica` (a origem pode só não ter sido lida); e, com a CISA fora do ar, o achado que já constava como explorado continua explorado (o registro guarda `kev_anterior`).
 - `nao_se_aplica`: até 200 itens `{"id", "componente", "severidade_fonte", "motivo", "motivo_codigo"}`. `motivo_codigo`:
-  `so-windows`, `so-macos`, `outra-plataforma`, `so-desenvolvimento`, `sem-versao-confirmada`, `plataforma-explorada`, `curadoria`.
+  `so-windows`, `so-macos`, `outra-plataforma`, `so-desenvolvimento`, `sem-versao-confirmada`, `plataforma-explorada`, `plataforma-no-texto`, `curadoria`.
 
 ## Sem correção instalável: estados novos e `paliativo` (opcionais, versão 1)
 
@@ -190,7 +192,7 @@ vale para o kernel em execução). A tela traz sempre o botão Pedir ao Admin no
 nesta rodada e nenhum id ligado a ele (id, key e aliases do achado, `ids_osv` do registro, id e aliases do `ultimo`) consta no catálogo;
 se algum constar, ele é KEV (aberto, nível 2, `explorada_ativamente`). Se a CISA não respondeu ok nesta rodada, o achado mantém a classificação
 anterior: o que já era `atualizacao-sistema` continua nela, sem novo recado, e qualquer outro caso (inclusive achado novo) fica `aberto`, como
-antes desta regra. Nada é guardado no registro sobre a marca KEV. Resposta da CISA com a lista vazia, com entrada de `cveID` fora do formato
+antes desta regra. O registro guarda só `kev_anterior` (CVE e data), usado para manter a marca KEV de um achado aberto enquanto a CISA estiver fora. Resposta da CISA com a lista vazia, com entrada de `cveID` fora do formato
 `CVE-AAAA-N` (ASCII, sem espaço nem quebra de linha) ou repetida, ou sem `count` (obrigatório) ou com `count` que não seja inteiro igual ao número de entradas válidas, conta como
 fonte fora. O achado reapresentado do estado anterior (qualquer caminho que reaproveita `ultimo`, com a CISA respondendo) que estava em segundo plano
 (`atualizacao-sistema` ou `aguardando-fornecedor`) e tem algum id no catálogo volta a `aberto`, nível 2, `explorada_ativamente`,

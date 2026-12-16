@@ -99,17 +99,19 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   para cada achado a ronda decide primeiro se ele se aplica aqui (`relevancia`), nesta ordem:
   1. **Curadoria da equipe** (`seguranca/relevancia.json`): lista versionada de ids com a relevância certa, o motivo (um código
      fechado) e, se for o caso, `emergencia: true`. Item inválido é ignorado e o log diz qual e por quê.
-  2. **Só de desenvolvimento**: se todos os pacotes afetados são marcados `dev` no `package-lock.json` (a imagem instala com
-     `--omit=dev`), o achado não se aplica (`so-desenvolvimento`).
-  3. **Plataforma**: se o texto da fonte restringe a falha a Windows, macOS ou celular e nunca cita Linux, ela não se aplica
-     (`so-windows`, `so-macos`, `outra-plataforma`). Só para pacotes npm e PyPI. Se a falha consta como explorada (KEV), o
-     texto sozinho não basta: ela vira `a-confirmar`.
+  2. **Só de desenvolvimento**: se todos os pacotes afetados são marcados `dev` no `package-lock.json` da raiz do repositório
+     (o único lockfile que nunca é instalado no servidor; o runner, por exemplo, instala as dependências de desenvolvimento
+     com `npm ci`), o achado não se aplica (`so-desenvolvimento`).
+  3. **Plataforma**: se o texto da fonte restringe a falha a Windows, macOS ou celular e nunca cita Linux, ela vira
+     `a-confirmar` (texto sozinho não prova nada). Só para pacotes npm e PyPI. Dizer que a falha não vale no Linux, por
+     plataforma, só a curadoria da equipe faz (`so-windows`, `so-macos`, `outra-plataforma`).
   4. **Sem versão confirmada**: achado sem nenhum pacote casado com a versão instalada é `a-confirmar`.
   5. Caso contrário, `aplica`.
 
   O que `nao-se-aplica` não entra nos níveis, não conta, não vai no recado ao Admin e fica em `nao_se_aplica` no
   `ronda.json` (id, componente, gravidade da fonte, motivo em texto fixo e `motivo_codigo`), numa seção recolhida da tela.
-  O que é `a-confirmar` tem a gravidade limitada a Média (a original fica em `severidade_fonte`) e nunca vira nível 2. Os
+  O que é `a-confirmar` tem a gravidade limitada a Média (a original fica em `severidade_fonte`), nunca vira nível 2 e continua
+  listado na tela enquanto estiver em aberto. Rodada com leitura incompleta não descarta o que antes se aplicava. Os
   textos para a pessoa vêm de moldes fixos no motor, nunca do texto da fonte. O achado ganha `relevancia`,
   `relevancia_motivo` e `janela`. `janela` é verdadeiro quando `relevancia` é `aplica`, o estado é `aberto` e a falha é
   crítica e explorada (KEV) ou a curadoria marcou `emergencia`; contrato de rodada antiga, sem esses campos, vale janela
