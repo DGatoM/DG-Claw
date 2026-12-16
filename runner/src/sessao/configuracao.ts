@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
+import { caminhoDaTravaConversa } from "../provedores/codex-hooks.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
@@ -41,7 +42,7 @@ export function montarAmbienteBase(s: Sessao, escolha: Escolha, catalogo: Catalo
 }
 
 /** Monta o contexto de um spawn: ambiente por modo, canal Telegram, identidade e hooks. */
-export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo): CtxMotor {
+export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo, identidadeMontada?: { arquivo: string | null; texto: string | null }): CtxMotor {
   const cfg = s.descritor.config;
   const amb = montarAmbienteBase(s, escolha, catalogo);
   // Só os NOMES vão para o log, nunca os valores.
@@ -88,7 +89,7 @@ export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo
 
   const nonce = randomBytes(32).toString("hex");
   s.nonce = nonce;
-  const identidade = montarIdentidade(s);
+  const identidade = identidadeMontada ?? montarIdentidade(s);
   const settings = s.motor.usaHooks ? escreverSettings(s, nonce) : null;
 
   return {
@@ -205,6 +206,30 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         );
       }
     }
+    // A trava da conversa (PreToolUse, só Claude): nega o comando em primeiro plano que deixaria a mensagem do dono
+    // na fila. A principal recebe todas as regras; card (paralela) recebe só as de autorreinício. É o arquivo
+    // compilado do runner (dist), na pasta do aplicativo que o agente não grava; só o log fica na pasta de estado.
+    // `travaConversa: false` no descritor a desliga.
+    const preToolUse = para("PreToolUse");
+    if (s.motor.provedor === "claude" && cfg.travaConversa !== false) {
+      const { escolha } = s.lerEscolha();
+      const principal = s.papel === "principal";
+      const trava = caminhoDaTravaConversa();
+      if (fs.existsSync(trava)) {
+        const arquivoLog = path.join(dir, "trava-conversa.log");
+        preToolUse.push({
+          matcher: principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor",
+          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
+        });
+      } else {
+        log.erro(
+          s.a("hook"),
+          `não achei ${trava}`,
+          `o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. ` +
+            `O runner instalado está incompleto: reconstruir com "npm run build" na pasta runner e reiniciar o agente`,
+        );
+      }
+    }
     for (const extra of cfg.stopHooks ?? []) {
       if (typeof extra === "string" && extra.trim()) {
         stop.push({ type: "command", command: extra.trim() });
@@ -235,7 +260,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       hooks: {
         SessionStart: para("SessionStart"),
         UserPromptSubmit: prompt,
-        PreToolUse: para("PreToolUse"),
+        PreToolUse: preToolUse,
         Notification: para("Notification", "permission_prompt"),
         // Só a ferramenta de pergunta: a resposta da pessoa é o que tira o agente de waiting_input.
         PostToolUse: para("PostToolUse", "AskUserQuestion"),
@@ -320,25 +345,43 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
   }
 }
 
+/** O card do Admin é a sessão paralela cujo agente pai é o Admin (id "admin"). */
+export function ehCardDoAdmin(s: Sessao): boolean {
+  return s.papel !== "principal" && s.agentePaiId === "admin";
+}
+
 /** Junta os arquivos de identidade da sessão num só, a cada spawn (o dono pode ter
  *  editado um deles entre uma subida e outra). Na principal entra o
  *  `config.identidadeArquivo`; na paralela, a lista `identidade` dela (a persona da
  *  principal não se herda). Arquivo que falta é registrado e os outros seguem: uma
- *  persona incompleta ainda é melhor que uma sessão que nem sobe. */
-export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null } {
+ *  persona incompleta ainda é melhor que uma sessão que nem sobe.
+ *  Exceção: o card do Admin (que roda no host como root) mantém a identidade do Admin, porque
+ *  é nela que ficam as regras de segurança do servidor; as dos agentes de trabalho não se herdam. */
+export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: string | null; problema?: string } {
+  const exigida = ehCardDoAdmin(s);
+  const comoResolver = "regravar o ambiente do Admin com sudo dgclaw atualizar (ou ./install.sh) e abrir o card de novo; nenhum processo foi aberto";
   const relativos = [
-    ...(s.papel === "principal" && s.descritor.config.identidadeArquivo?.trim()
+    ...(s.descritor.config.identidadeArquivo?.trim()
       ? [s.descritor.config.identidadeArquivo.trim()]
       : []),
     ...s.identidade,
   ];
+  if (exigida && !s.descritor.config.identidadeArquivo?.trim()) {
+    return { arquivo: null, texto: null, problema: `o descritor do Admin não tem o campo identidadeArquivo, então o card não tem as regras de segurança do Admin. O que fazer: ${comoResolver}.` };
+  }
   if (!relativos.length) return { arquivo: null, texto: null };
   const partes: string[] = [];
-  for (const rel of relativos) {
+  let leitura: string | null = null;
+  let obrigatorioVazio = false;
+  for (const [indice, rel] of relativos.entries()) {
     const caminho = path.resolve(s.descritor.config.cwd, rel);
     try {
-      partes.push(fs.readFileSync(caminho, "utf8").trim());
+      const lido = fs.readFileSync(caminho, "utf8").trim();
+      // O arquivo obrigatório (o primeiro, identidadeArquivo) é conferido à parte: a persona do card não pode mascarar um vazio.
+      if (exigida && indice === 0 && !lido.replace(/[\s-]/g, "")) obrigatorioVazio = true;
+      partes.push(lido);
     } catch (err) {
+      leitura ??= `não consegui ler o arquivo de identidade do Admin (${caminho}): ${err instanceof Error ? err.message : err}`;
       log.erro(
         s.a("spawn"),
         `não consegui ler o arquivo de identidade ${caminho}: ${err instanceof Error ? err.message : err}`,
@@ -346,8 +389,13 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
       );
     }
   }
+  // O card do Admin só abre com a identidade montada e gravada de verdade: o resultado desta montagem decide.
+  if (exigida && leitura) return { arquivo: null, texto: null, problema: `${leitura}. O que fazer: ${comoResolver}.` };
   if (!partes.length) return { arquivo: null, texto: null };
   const texto = partes.join("\n\n---\n\n");
+  if (exigida && (obrigatorioVazio || !texto.replace(/[\s-]/g, ""))) {
+    return { arquivo: null, texto: null, problema: `o arquivo de identidade do Admin está vazio. O que fazer: ${comoResolver}.` };
+  }
   try {
     const dir = pastaDeHooks(s);
     fs.mkdirSync(dir, { recursive: true });
@@ -360,6 +408,9 @@ export function montarIdentidade(s: Sessao): { arquivo: string | null; texto: st
       `não consegui gravar a identidade concatenada: ${err instanceof Error ? err.message : err}`,
       `conferir permissão de escrita em ${pastaDeHooks(s)}; a sessão sobe sem a identidade`,
     );
+    if (exigida) {
+      return { arquivo: null, texto: null, problema: `não consegui gravar a identidade do Admin em ${pastaDeHooks(s)}: ${err instanceof Error ? err.message : err}. O que fazer: conferir a permissão de escrita nessa pasta e abrir o card de novo; nenhum processo foi aberto.` };
+    }
     return { arquivo: null, texto: null };
   }
 }

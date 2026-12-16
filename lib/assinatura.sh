@@ -36,6 +36,7 @@ ASS_ARQ_REL="seguranca/assinatura/allowed_signers"
 ASS_DIR="$DG_ETC/assinatura"
 ASS_ANCORA="$ASS_DIR/allowed_signers"    # a chave que vale (fora do clone)
 ASS_ATIVADA="$ASS_DIR/ativada"           # existe = a protecao ja foi ligada: nao volta para a adocao
+ASS_MARCO_EXTERNO="$DG_ETC/assinatura-ativada"  # sobrevive à perda isolada da pasta de assinatura
 ASS_INSTALADO="$ASS_DIR/instalado"       # o commit instalado depois de conferido
 ATU_ASSINATURA=""          # ativa | adocao (vazio = nao conferido, ex.: --sem-baixar)
 ATU_ASSINATURA_TAG=""      # a tag assinada que foi aceita
@@ -97,6 +98,7 @@ _ass_chaves_validas() {
 # _ass_ancora: monta o arquivo de chaves que serve de ancora. Origem, na ordem: o arquivo que a pessoa
 # entregou (--chave-assinatura) e a ancora gravada em $ASS_ANCORA (fora do clone). Nunca o clone.
 _ass_ancora() {
+    _ass_area_protegida
     assinatura_limpar
     local tmp
     tmp="$(mktemp)" || falha "nao consegui criar um arquivo temporario para a chave de assinatura." \
@@ -131,7 +133,7 @@ _ass_ancora() {
     fi
     rm -f "$tmp"
     ATU_ASSINATURA_CHAVE=""
-    if [ -e "$ASS_ATIVADA" ]; then
+    if _ass_ja_ativada; then
         falha "esta maquina ja confere a assinatura das versoes (marcador $ASS_ATIVADA), mas a chave gravada ($ASS_ANCORA) sumiu ou esta vazia. Voltar ao modo sem conferencia nao e permitido." \
               "nao instalei nada. Se foi voce quem apagou, entregue o arquivo de fora: sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <allowed_signers>. Se nao foi, trate como incidente e avise quem mantem o DG Claw."
     fi
@@ -182,6 +184,55 @@ _ass_head_autenticado() {
     return 1
 }
 
+_ass_ja_ativada() {
+    [ -e "$ASS_ATIVADA" ] || [ -e "$ASS_INSTALADO" ] || [ -e "$ASS_MARCO_EXTERNO" ]
+}
+
+_ass_area_protegida() {
+    local arq
+    for arq in "$DG_ETC" "$ASS_DIR" "$ASS_ANCORA" "$ASS_ATIVADA" "$ASS_INSTALADO" "$ASS_MARCO_EXTERNO"; do
+        [ -e "$arq" ] || [ -L "$arq" ] || continue
+        if [ -L "$arq" ] || [ ! -O "$arq" ] || (( (8#$(stat -c %a -- "$arq") & 022) != 0 )); then
+            falha "o estado da assinatura tem dono, tipo ou permissões inseguros." "confira os caminhos em $DG_ETC antes de reinstalar."
+        fi
+        case "$arq" in
+            "$DG_ETC"|"$ASS_DIR") [ -d "$arq" ] || falha "a pasta de confiança não é um diretório." "confira $arq." ;;
+            *) [ -f "$arq" ] || falha "o estado da assinatura não é arquivo regular." "confira $arq." ;;
+        esac
+    done
+}
+
+# O install.sh já está em execução a partir de uma distribuição escolhida pelo dono.
+# Guarda a chave dessa instalação sem declarar seu HEAD autenticado: isso exige tag válida.
+assinatura_inicializar_instalacao() (
+    [ "$ENSAIO" != 1 ] || return 0
+    local fonte="$1" temp
+    _ass_area_protegida
+    command -v ssh-keygen >/dev/null || falha "falta ssh-keygen para conferir a chave pública." "instale o pacote openssh-client e repita."
+    if [ -e "$ASS_ANCORA" ]; then
+        _ass_chaves_validas "$ASS_ANCORA" || falha "a chave de assinatura instalada é inválida." "recupere a chave por um canal de confiança."
+        [ -e "$ASS_ATIVADA" ] || (umask 022; date +%F > "$ASS_ATIVADA") || return 1
+        [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO")
+        return
+    fi
+    if _ass_ja_ativada; then
+        falha "a chave da instalação já protegida está ausente." "recupere a chave por um canal de confiança antes de continuar."
+    fi
+    if [ ! -f "$fonte" ] || [ -L "$fonte" ]; then
+        falha "falta a chave pública da distribuição." "confira a origem e a integridade do pacote."
+    fi
+    temp=$(mktemp -d "$DG_ETC/.assinatura.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$temp"' EXIT
+    install -m 644 -- "$fonte" "$temp/allowed_signers" || return 1
+    _ass_chaves_validas "$temp/allowed_signers" || falha "a distribuição trouxe uma chave pública inválida." "confira a origem e a integridade do pacote."
+    (umask 022; date +%F > "$temp/ativada") || return 1
+    chmod 755 "$temp" || return 1
+    mv -T -- "$temp" "$ASS_DIR" || falha "não consegui inicializar a pasta de assinatura." "confira o estado existente e o espaço em $DG_ETC."
+    [ -e "$ASS_MARCO_EXTERNO" ] || (umask 022; set -C; : > "$ASS_MARCO_EXTERNO") || return 1
+    info "Chave de assinatura gravada. Confira a impressão digital por um canal independente:"
+    _ass_impressoes "$ASS_ANCORA"
+)
+
 # _ass_persistir <arquivo de chaves> [commit]: grava a ancora, o marcador "ativada" e (se vier) o commit instalado.
 _ass_persistir() {
     ( umask 022; mkdir -p "$ASS_DIR" && chmod 755 "$ASS_DIR" \
@@ -195,7 +246,8 @@ _ass_persistir() {
 assinatura_persistir_antes() {
     [ "$ATU_ASSINATURA" = ativa ] && [ "$ENSAIO" != 1 ] || return 0
     [ -n "$ATU_CHAVE_EXTERNA" ] && [ -s "$ATU_ASSINATURA_CHAVE" ] || return 0
-    if [ -s "$ASS_ANCORA" ] && [ -e "$ASS_ATIVADA" ]; then return 0; fi
+    _ass_area_protegida
+    if [ -e "$ASS_ATIVADA" ] && _ass_chaves_validas "$ASS_ANCORA"; then return 0; fi
     _ass_persistir "$ATU_ASSINATURA_CHAVE" "" \
         || falha "nao consegui gravar a chave de assinatura em $ASS_DIR antes de instalar; sem ela o DG Claw voltaria a atualizar sem conferir." \
                  "confira a permissao e o espaco de $DG_ETC e rode de novo. Nada foi instalado."

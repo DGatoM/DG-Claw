@@ -11,6 +11,7 @@ const amb = prepararAmbiente("sessao-claude");
 const { Sessao, nonceConfere } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { HOOK_TIMEOUT_S } = await import("./sessao/configuracao.js");
+const { caminhoDaTravaConversa } = await import("./provedores/codex-hooks.js");
 const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 
 const OAI = chaveFalsaOpenai();
@@ -512,6 +513,45 @@ test("AskUserQuestion: PreToolUse vira waiting_input/pergunta, a resposta (PostT
   hook("PostToolUse", { toolName: "AskUserQuestion" });
   assert.equal(s.estado.status, "working");
   assert.equal(s.estado.motivo, null);
+});
+
+async function gruposPreToolUse(config: Record<string, unknown>, opcoes: Record<string, unknown>) {
+  logarClaude(amb);
+  const { s, pasta, id } = await nova(config, opcoes);
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000);
+  const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
+  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number }[] }[], pasta };
+}
+
+test("trava da conversa: a principal recebe o PreToolUse completo, apontando para o dist do runner (não para a pasta de estado)", async () => {
+  const { grupos, pasta } = await gruposPreToolUse({}, {});
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
+  assert.ok(g, "falta o grupo da trava da conversa");
+  assert.equal(g.matcher, "Bash|Agent|Task|Monitor");
+  assert.equal(g.hooks[0].timeout, 5);
+  assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
+  assert.ok(g.hooks[0].command.includes("--provedor claude --auth assinatura"), "o hook sabe o provedor e a autenticação da sessão");
+  const script = g.hooks[0].command.match(/"([^"]*trava-conversa\.js)"/)![1];
+  assert.equal(script, caminhoDaTravaConversa());
+  assert.ok(fs.existsSync(script), "o arquivo compilado existe");
+  assert.equal(script.startsWith(pasta), false, "não é um arquivo da pasta de estado do agente");
+  assert.ok(g.hooks[0].command.includes(`--log "${path.join(pasta, "runner-hooks", "trava-conversa.log")}"`), "só o log fica na pasta de estado");
+  assert.equal(fs.existsSync(path.join(pasta, "runner-hooks", "trava-conversa.mjs")), false, "nada é gravado como texto na pasta de estado");
+  assert.ok(grupos.some((x) => x.hooks.some((h) => h.command.includes("runner-hook.mjs"))), "o hook do runner continua");
+});
+
+test("trava da conversa: card (sessão paralela) recebe só o modo de autorreinício, no matcher Bash", async () => {
+  const { grupos } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
+  assert.ok(g);
+  assert.equal(g.matcher, "Bash|Monitor");
+  assert.match(g.hooks[0].command, /--so-reinicio$/);
+});
+
+test("trava da conversa: travaConversa=false no descritor a desliga", async () => {
+  const { grupos } = await gruposPreToolUse({ travaConversa: false }, {});
+  assert.equal(grupos.some((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js"))), false);
 });
 
 test("permissão: Notification põe motivo permissao, e sair de waiting_input limpa o motivo", async () => {
@@ -1264,9 +1304,91 @@ test("StopFailure por outro motivo (rate_limit): sai de working para idle, sem l
   hook("UserPromptSubmit");
   hook("StopFailure", { error: "rate_limit", lastAssistantMessage: "Rate limit reached" });
   assert.equal(s.estado.status, "idle");
-  assert.equal(s.estado.statusReason, "hook:StopFailure rate_limit");
+  assert.equal(s.estado.statusReason, "hook:StopFailure rate_limit (limite)");
   assert.equal(s.recusaDeEntrada(), null);
   assert.ok(lerTexto(amb.logDoRunner).includes("o turno terminou com erro da API (rate_limit"));
+});
+
+test("StopFailure de assinatura pendente (oauth_org_not_allowed): idle com a categoria, e nunca login expirado", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", {
+    error: "oauth_org_not_allowed",
+    lastAssistantMessage: "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing",
+  });
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.estado.statusReason, "hook:StopFailure oauth_org_not_allowed (assinatura)");
+  assert.equal(s.recusaDeEntrada(), null, "assinatura pendente não é login expirado");
+});
+
+test("StopFailure server_error que fala em 'authentication': é sobrecarga e NÃO marca login expirado", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", { error: "server_error", lastAssistantMessage: "API Error: 500 Failed to authenticate with the upstream service" });
+  assert.equal(s.estado.status, "idle");
+  assert.equal(s.estado.statusReason, "hook:StopFailure server_error (sobrecarga)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("StopFailure com código desconhecido: o statusReason leva só a categoria", async () => {
+  const { s, hook } = await novaComRedeCurta(60_000);
+  hook("UserPromptSubmit");
+  hook("StopFailure", { error: "x".repeat(300) + " texto livre", lastAssistantMessage: "Rate limit reached" });
+  assert.equal(s.estado.statusReason, "hook:StopFailure (limite)");
+});
+
+const resposta_de_sistema = (error: string, texto: string) => ({
+  type: "assistant",
+  isApiErrorMessage: true,
+  error,
+  message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text: texto }] },
+});
+
+test("resposta de sistema (limite semanal) no fim do transcript, com o terminal mudo: vira idle, solta a fila e loga só a categoria", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  assert.equal(s.estado.status, "working");
+  transcript([
+    [{ type: "user", message: { role: "user", content: "oi" } }, 50],
+    [resposta_de_sistema("rate_limit", "You've hit your weekly limit · resets Dec 5, 1pm (America/Sao_Paulo) · out of usage credits"), 100],
+  ]);
+  const antes = lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length;
+  s.enfileirarQuandoOcioso("mensagem presa na fila");
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a resposta de sistema");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (limite)");
+  await esperarAte(() => lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").length > antes, 12_000, "a fila soltar o texto no CLI");
+  const log = lerTexto(amb.logDoRunner);
+  assert.ok(log.includes("resposta de sistema do Claude (limite"), "o aviso leva a categoria");
+  assert.ok(!log.includes("weekly limit"), "o texto do erro vem do servidor e não entra no log");
+});
+
+test("resposta de sistema (assinatura pendente) no fim do transcript, com o terminal mudo: idle, e não login expirado", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[resposta_de_sistema("oauth_org_not_allowed", "Your organization's payment is past due · Pay or renew at https://claude.ai/settings/billing"), 100]]);
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a assinatura pendente");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (assinatura)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("resposta de sistema server_error que fala em 'authentication' no terminal mudo: idle como sobrecarga, sem login expirado", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[resposta_de_sistema("server_error", "API Error: 500 authentication backend unavailable"), 100]]);
+  await esperarAte(() => s.estado.status === "idle", 5_000, "a rede de segurança reconhecer a resposta de sistema");
+  assert.equal(s.estado.statusReason, "transcript:erro do sistema (sobrecarga)");
+  assert.equal(s.recusaDeEntrada(), null);
+});
+
+test("'No response requested.' (sintética, mas sem isApiErrorMessage) e resposta de sistema antiga não derrubam o turno", async () => {
+  const { s, hook, transcript } = await novaComRedeCurta(600);
+  hook("UserPromptSubmit");
+  transcript([[{ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text: "No response requested." }] } }, 100]]);
+  await dormir(2_000);
+  assert.equal(s.estado.status, "working");
+  transcript([[resposta_de_sistema("rate_limit", "You've hit your weekly limit"), -60_000]]);
+  await dormir(2_000);
+  assert.equal(s.estado.status, "working", "a resposta de sistema é de antes do começo do turno");
 });
 
 test("login expirado: o erro sintético no fim do transcript, com o terminal mudo, tem o mesmo efeito", async () => {

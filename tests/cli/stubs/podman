@@ -20,11 +20,32 @@ nome_do() {
     echo "$1"
 }
 case "${1:-}" in
+    build)
+        shift
+        while [ "$#" -gt 1 ]; do
+            if [ "$1" = --iidfile ]; then
+                { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1 >"$2" || exit 1
+                break
+            fi
+            shift
+        done
+        echo "build simulado"
+        exit 0
+        ;;
+    ps)
+        if [[ "${*: -1}" == label=io.dgclaw.login=* ]]; then
+            slug="${*: -1}"; slug="${slug#label=io.dgclaw.login=}"
+            [ ! -f "$est/login-$slug" ] || cat "$est/login-$slug"
+        fi ;;
     image)
         # `image inspect -f {{.Id}}`: o id da imagem "atual" (muda quando o teste escreve estado/imagem-id).
         # Com .Labels: o label dgclaw.configuracao-administrada (presente por padrao; a flag sem-label o tira).
         if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q '\.Labels'; then
             [ -f "$est/sem-label" ] || echo 1; exit 0
+        fi
+        if [ "$2" = inspect ] && [[ "${!#}" == localhost/dgclaw-login:* ]]; then
+            { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1
+            exit 0
         fi
         if [ "$2" = inspect ]; then cat "$est/imagem-id" 2>/dev/null || echo imagem-nova; exit 0; fi
         [ "$2" = exists ] && [ ! -f "$est/sem-imagem" ]; exit $? ;;
@@ -75,6 +96,8 @@ case "${1:-}" in
     stop)
         nome="${*: -1}"
         touch "$est/stop-feito"
+        # stop-erro: o stop devolve erro (o podman nao conseguiu parar).
+        [ -f "$est/stop-erro" ] && exit 1
         [ -f "$est/c-$nome" ] || exit 0
         # stop-nao-para: o stop devolve 0, mas o container continua ligado (o caso do container que ignora o sinal).
         [ -f "$est/stop-nao-para" ] && exit 0
@@ -181,6 +204,8 @@ case "${1:-}" in
                 else echo $((resta - 1)) > "$est/stopping-resta-$nome"; fi
             fi
         fi
+        # `inspect -f {{.State.StartedAt}}`: inicio-<nome> (o teste troca o valor); sem ele, um valor fixo.
+        if printf '%s ' "$@" | grep -q 'State.StartedAt'; then cat "$est/inicio-$nome" 2>/dev/null || echo "2026-01-01 00:00:00 +0000 UTC"; exit 0; fi
         if printf '%s ' "$@" | grep -q 'HostConfig.Dns'; then cat "$est/dns-$nome" 2>/dev/null || echo "[]"; exit 0; fi
         if printf '%s ' "$@" | grep -q '{{.Image}}'; then cat "$est/img-$nome" 2>/dev/null || echo imagem-velha; exit 0; fi
         if printf '%s ' "$@" | grep -q ExitCode; then
@@ -372,6 +397,5 @@ case "${1:-}" in
             cat "$est/pacotes-imagem" 2>/dev/null || printf 'base-files\nbash\n'
         fi
         exit 0 ;;
-    build) echo "build simulado" ;;
 esac
 exit 0

@@ -656,7 +656,7 @@ baixar_chave() {
 
 instalar_pacotes() {
     passo "Instalando os pacotes"
-    local base=(curl ca-certificates gnupg) faltam=() p
+    local base=(curl ca-certificates gnupg openssh-client) faltam=() p
     local todos=(podman uidmap git jq ufw dnsutils rsync python3 build-essential)
     # Atras de um proxy existente quem manda no HTTPS e no firewall de entrada e a pessoa: nada de
     # Caddy nem de ufw instalados por nos (os demais pacotes sao os mesmos).
@@ -848,6 +848,85 @@ instalar_ffmpeg() {
         aviso "nao consegui instalar o ffmpeg (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so as miniaturas de video e foto ficam sem previa ate resolver. Rode: apt-get install -y ffmpeg"
     else
         ok "ffmpeg instalado"
+    fi
+    return 0
+}
+
+# novnc_estado: le o estado real do pacote novnc no dpkg e guarda em NOVNC_ESTADO uma palavra: ok, ausente, estranho ou erro.
+# (Sem subshell: o chamador le tambem NOVNC_STATUS e NOVNC_DESEJO.)
+# Em NOVNC_STATUS fica o Status literal, so com letras minusculas, espaco e hifen (o texto sai num aviso).
+# `ok` = instalado e configurado (desejo install ou hold). `ausente` = sem registro, removido ou so com
+# configuracao restante. `estranho` = qualquer estado intermediario (instalacao interrompida, a reinstalar).
+# `erro` = o dpkg-query falhou por outro motivo.
+novnc_estado() {
+    local saida rc=0 desejo marca estado
+    NOVNC_STATUS=""; NOVNC_DESEJO=""; NOVNC_ESTADO=""
+    # shellcheck disable=SC2016
+    saida="$(LC_ALL=C dpkg-query -W -f='${Status}' novnc 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$saida" in
+            *"no packages found"*) NOVNC_ESTADO=ausente ;;
+            *) NOVNC_ESTADO=erro ;;
+        esac
+        return 0
+    fi
+    read -r desejo marca estado <<<"$saida"
+    NOVNC_STATUS="$(printf '%s' "$saida" | tr -cd 'a-z -')"
+    if [ "$estado" = installed ] && [ "$marca" = ok ] && { [ "$desejo" = install ] || [ "$desejo" = hold ]; }; then
+        NOVNC_DESEJO="$desejo"
+        NOVNC_ESTADO=ok
+    elif [ "$estado" = not-installed ] || [ "$estado" = config-files ]; then
+        NOVNC_ESTADO=ausente
+    else
+        NOVNC_ESTADO=estranho
+    fi
+}
+
+# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
+# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
+# instalacao: tudo vira aviso. Idempotente e sem reiniciar servico.
+# O instalador olha o estado real do pacote no dpkg e so chama o apt quando o pacote esta ausente e nao ha nada
+# em /usr/share/novnc. Pacote retido (hold) fica como esta; instalacao interrompida e pasta que ja existe sao
+# orientadas pela secao "Reparo do noVNC" de docs/TELA-DO-AGENTE.md, nunca mexidas aqui.
+instalar_novnc() {
+    novnc_estado
+    case "$NOVNC_ESTADO" in
+        ok)
+            if [ "$NOVNC_DESEJO" = hold ]; then
+                ok "noVNC ja instalado e retido (hold), a retencao foi mantida (a Tela confere os arquivos do pacote ao ser aberta)"
+            else
+                ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+            fi
+            return 0
+            ;;
+        estranho)
+            aviso "o pacote noVNC esta num estado que o instalador nao mexe (Status: $NOVNC_STATUS). Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+            return 0
+            ;;
+        erro)
+            aviso "nao deu para consultar o estado do pacote noVNC no dpkg. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente pode ficar sem abrir."
+            return 0
+            ;;
+    esac
+    # Qualquer coisa ja existente no caminho (pasta, mesmo vazia, arquivo ou link) bloqueia o apt daqui: o apt roda
+    # como root, e uma pasta que outra conta controla poderia ser trocada durante a extracao do pacote.
+    if [ -L "$R/usr/share/novnc" ] || [ -e "$R/usr/share/novnc" ]; then
+        aviso "existe um /usr/share/novnc sem o pacote novnc registrado, e o instalador nao instala por cima. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+        return 0
+    fi
+    local cmd="apt-get install -y novnc"
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] %s\n' "$cmd"
+        return 0
+    fi
+    info "instalando o noVNC (Tela do agente no painel)"
+    local rc=0
+    printf '\n$ %s\n' "$cmd" >>"$LOG_INSTALAR"
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
+    else
+        ok "noVNC instalado"
     fi
     return 0
 }
@@ -1212,7 +1291,8 @@ instalar_codigo() {
     fi
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
-    criar_pasta 755 "$DG_ETC"
+    if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
@@ -1572,6 +1652,8 @@ EnvironmentFile=/etc/dgclaw/web.env
 ExecStart=/usr/bin/node /opt/dgclaw/app/web/server.js
 Restart=always
 RestartSec=3
+# O painel e por onde o dono entra: com a memoria no limite, o kernel tem de sacrificar outra coisa antes dele.
+OOMScoreAdjust=-500
 # Endurecimento: so o que e compativel com o que o Web grava e executa (podman exec, systemctl
 # is-active, ffmpeg, spawn com uid/gid do agente). Diretiva que ficou de fora leva a razao.
 # /etc fica so de leitura, menos /etc/dgclaw (o Web regrava o web.env no primeiro acesso).
@@ -1675,8 +1757,30 @@ configurar_admin() {
     # A secao "Onde voce esta e o que voce consegue fazer" do Admin vai num arquivo proprio, que o
     # runner injeta como system prompt (identidadeArquivo; Claude e Codex). Fica fora do CLAUDE.md
     # e do AGENTS.md de proposito: esses o dono pode personalizar, e este e regravado sempre.
+    # A regra numero 1 (templates/ambiente/topo-admin.md) vai no TOPO, antes do admin.md, num arquivo so.
     if fonte_tem templates/ambiente/admin.md; then
-        executar install -m 644 "$SCRIPT_DIR/templates/ambiente/admin.md" "$DG_ADMIN/.plataforma/ambiente.md"
+        # Arquivo vazio (ou so com espaco) publicaria um Admin sem as regras: recusa antes de mexer no ambiente.md atual.
+        local vazio_tpl
+        for vazio_tpl in templates/ambiente/admin.md templates/ambiente/topo-admin.md; do
+            if fonte_tem "$vazio_tpl" && ! grep -q '[^[:space:]]' "$SCRIPT_DIR/$vazio_tpl"; then
+                falha "$vazio_tpl esta vazio neste repositorio; sem ele o Admin subiria sem as regras de seguranca." "baixe o DG Claw de novo (git pull ou clone limpo) e rode ./install.sh outra vez; o ambiente.md atual do Admin nao foi mexido."
+            fi
+        done
+        if fonte_tem templates/ambiente/topo-admin.md; then
+            # Junta num temporario e so publica depois de ler as duas fontes inteiras: uma leitura que falhe no meio
+            # nunca deixa o Admin com a identidade pela metade.
+            local ambiente_tmp
+            ambiente_tmp="$(mktemp)"
+            if ! cat "$SCRIPT_DIR/templates/ambiente/topo-admin.md" "$SCRIPT_DIR/templates/ambiente/admin.md" >"$ambiente_tmp"; then
+                rm -f "$ambiente_tmp"
+                falha "nao consegui ler templates/ambiente/topo-admin.md e admin.md para montar o ambiente do Admin." "confira as permissoes desses dois arquivos no repositorio e rode ./install.sh de novo; o ambiente.md atual do Admin nao foi mexido."
+            fi
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$ambiente_tmp"
+            rm -f "$ambiente_tmp"
+        else
+            aviso "templates/ambiente/topo-admin.md nao existe neste repositorio; o Admin vai subir sem a regra numero 1 (responder primeiro e ficar livre). Rode ./install.sh de novo quando ele chegar."
+            escrever_arquivo "$DG_ADMIN/.plataforma/ambiente.md" 644 <"$SCRIPT_DIR/templates/ambiente/admin.md"
+        fi
     else
         aviso "templates/ambiente/admin.md nao existe neste repositorio; o Admin vai subir sem a secao 'Onde voce esta'. Rode ./install.sh de novo quando ele chegar."
     fi
@@ -2220,6 +2324,119 @@ FIM
     executar systemctl start --no-block dgclaw-ronda.service
 }
 
+# --- 9d2. sentinela do servidor ---------------------------------------------------------
+# configurar_sentinela: a SENTINELA DO SERVIDOR (docs/SENTINELA.md). Vigia disco, memoria, agentes e servicos a cada minuto
+# (dgclaw-sentinela.timer chama seguranca/sentinela/sentinela.py rodar, Python da biblioteca padrao, como root) e avisa o dono.
+# Tambem protege o que nao pode morrer quando a memoria acaba: o ssh e o caddy ganham um drop-in de OOMScoreAdjust (o do
+# dgclaw-web esta na propria unidade) e o journal ganha um teto. Regras de atualizacao: o /etc/dgclaw/sentinela.conf so e criado
+# se nao existir (quem configura e `dgclaw sentinela configurar`, linha a linha) e o teto do journal so entra se a pessoa
+# nao tiver definido o dela. Nada aqui reinicia ssh, caddy ou agente: o drop-in vale na proxima vez que subirem.
+unidade_existe() { command -v systemctl >/dev/null 2>&1 && systemctl cat "$1" >/dev/null 2>&1; }
+
+journal_tem_teto() {
+    local f
+    for f in "$R/etc/systemd/journald.conf" "$R"/etc/systemd/journald.conf.d/*.conf; do
+        [ -f "$f" ] || continue
+        grep -Eq '^[[:space:]]*SystemMaxUse=' "$f" && return 0
+    done
+    return 1
+}
+
+configurar_sentinela() {
+    local p_app="${DG_APP#"$R"}" ssh_unidade="" jd="$R/etc/systemd/journald.conf.d/90-dgclaw.conf"
+    if ! command -v python3 >/dev/null 2>&1; then
+        aviso "o python3 nao esta instalado, entao a sentinela do servidor nao foi instalada. Rode: apt-get install -y python3; depois ./install.sh de novo."
+        return 0
+    fi
+    criar_pasta 700 "$DG_LIB/sentinela"
+    criar_pasta 700 "$DG_LIB/reserva"
+    criar_pasta 700 "$DG_LIB/web"
+    criar_pasta 750 "$DG_LIB/web/sentinela"
+    criar_pasta 750 "$DG_LOG"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-sentinela.service" 644
+[Unit]
+Description=DG Claw sentinela do servidor (disco, memoria, agentes e servicos)
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I $p_app/seguranca/sentinela/sentinela.py rodar
+# A sentinela e quem avisa que o servidor esta morrendo: tem de ser a ultima a ser escolhida pelo OOM, nao pode passar de
+# 96 MB nem ficar na fila atras de quem esta sufocando a maquina. O timer roda a cada 60 s; passar de 55 s e erro.
+OOMScoreAdjust=-900
+MemoryMax=96M
+Nice=-5
+TimeoutStartSec=55
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-sentinela.timer" 644
+[Unit]
+Description=DG Claw sentinela do servidor (a cada minuto)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+Unit=dgclaw-sentinela.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    # O dono nao pode ficar trancado fora: ssh e caddy so morrem depois de tudo o mais (o painel tem -500 na propria unidade).
+    if unidade_existe ssh.service; then ssh_unidade=ssh
+    elif unidade_existe sshd.service; then ssh_unidade=sshd
+    fi
+    if [ -n "$ssh_unidade" ]; then
+        printf '[Service]\nOOMScoreAdjust=-900\n' | escrever_arquivo "$DG_UNITS/$ssh_unidade.service.d/90-dgclaw-oom.conf" 644
+    else
+        info "nao achei a unidade do ssh (ssh.service nem sshd.service); pulei a protecao contra falta de memoria dele."
+    fi
+    printf '[Service]\nOOMScoreAdjust=-500\n' | escrever_arquivo "$DG_UNITS/caddy.service.d/90-dgclaw-oom.conf" 644
+    # Teto do journal: so se a pessoa nao definiu o dela e o arquivo nosso ainda nao existe (nunca se reescreve configuracao alheia).
+    if [ ! -e "$jd" ] && ! journal_tem_teto; then
+        printf '[Journal]\nSystemMaxUse=1G\n' | escrever_arquivo "$jd" 644
+        if [ "$ENSAIO" != 1 ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl restart systemd-journald >/dev/null 2>&1 \
+                || aviso "nao consegui reiniciar o systemd-journald; o teto de 1 GB do journal vale a partir do proximo reinicio da maquina."
+        fi
+    fi
+    if [ ! -e "$DG_ETC/sentinela.conf" ]; then
+        cat <<'FIM' | escrever_arquivo "$DG_ETC/sentinela.conf" 600
+# DG Claw: configuracao da sentinela do servidor (docs/SENTINELA.md).
+# Formato CHAVE=valor, lido linha a linha (nunca executado). Para mudar sem aparecer no historico do shell:
+#   sudo dgclaw sentinela configurar --perguntar
+# As linhas abaixo mostram os padroes. Este arquivo nunca e reescrito pelo instalador.
+#NOME_SERVIDOR=
+#DISCO_AVISO=75
+#DISCO_SERIO=85
+#DISCO_CRITICO=92
+#DISCO_EXTREMO=97
+#RAM_AVISO=85
+#RAM_SERIO=92
+#RAM_CRITICO=96
+#RESERVA_GB=2
+#FAXINA_AUTOMATICA=1
+#ALIVIO_RAM_AUTOMATICO=1
+#REPETIR_AVISO_MIN=360
+#REPETIR_SERIO_MIN=60
+#REPETIR_CRITICO_MIN=10
+#AGENTE_CAIDO_RODADAS=2
+#TELEGRAM_TOKEN=
+#TELEGRAM_CHATS=
+#EMAIL_SMTP_HOST=
+#EMAIL_SMTP_PORTA=587
+#EMAIL_USUARIO=
+#EMAIL_SENHA=
+#EMAIL_DE=
+#EMAIL_PARA=
+#PULSO_URL=
+FIM
+    fi
+    ligar_unidade dgclaw-sentinela.timer
+    # Roda logo: depois de instalar ou atualizar, o painel nao pode esperar um minuto para ter o primeiro estado.
+    executar systemctl start --no-block dgclaw-sentinela.service
+    info "sentinela do servidor instalada. Sem Telegram ou e-mail configurados, os alarmes so aparecem no painel: ligue os avisos com: sudo dgclaw sentinela configurar --perguntar (docs/SENTINELA.md)."
+}
+
 # --- 9d. anonimizar documentos (detector opcional) --------------------------------
 # A unidade-modelo dgclaw-anonimizar-instalar@<nivel>.service roda lib/anonimizar-instalar.sh como root. So o Web a
 # dispara (systemctl start --no-block), e so com os dois niveis fixos "leitores" e "completo". Aqui so se grava a
@@ -2246,7 +2463,13 @@ FIM
 }
 
 # --- 10. imagem -----------------------------------------------------------------
-imagem_pronta() { podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1; }
+imagem_pronta() {
+    local id
+    [ -s "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO" ] || return 1
+    id="$(podman image inspect --format '{{.Id}}' "localhost/dgclaw-login:$VERSAO" 2>/dev/null)" || return 1
+    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
+        podman image exists "localhost/dgclaw-login:$VERSAO" >/dev/null 2>&1
+}
 
 construir_imagem() {
     passo "Preparando a criacao dos agentes pelo painel"
@@ -2254,6 +2477,7 @@ construir_imagem() {
         aviso "container/Containerfile ainda nao existe neste repositorio; a imagem nao foi construida. Rode ./install.sh de novo quando ele chegar."
         return 0
     fi
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
     # O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-imagem.service" 644
 [Unit]
@@ -2265,7 +2489,8 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
     if [ "$SEM_IMAGEM" = 1 ]; then
@@ -2450,6 +2675,8 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
+    # shellcheck source=lib/assinatura.sh
+    . "$SCRIPT_DIR/lib/assinatura.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args
@@ -2468,7 +2695,12 @@ main() {
     checar_cpu
     exigir_claude
     instalar_pacotes
+    if [ "$ENSAIO" != 1 ]; then
+        python3 -I "$SCRIPT_DIR/scripts/podman-subids.py" "$R/etc" ||
+            falha "nao consegui reservar os IDs de isolamento do navegador." "confira a reserva containers nas tabelas de IDs subordinados da VPS."
+    fi
     instalar_ffmpeg
+    instalar_novnc
     configurar_rede_containers
     escolher_dominio
     instalar_codigo
@@ -2484,6 +2716,7 @@ main() {
     configurar_boletins_seguranca
     configurar_ronda_seguranca
     configurar_suporte_limpar
+    configurar_sentinela
     atualizar_identidades
     configurar_anonimizar
     construir_imagem

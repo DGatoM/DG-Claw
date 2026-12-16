@@ -396,6 +396,7 @@ test('orientação fixa por par tipo/recomendação, coerente com o saude_sessao
     ['recusa', 'modo_seguro', MODO],
     ['contexto', 'modo_seguro', MODO],
     ['login', 'refazer_login', 'refazer o login da conta de IA do agente em Conectar conta'],
+    ['assinatura', 'regularizar_assinatura', 'regularizar o pagamento da assinatura da conta de IA do agente (o aviso da conta diz onde pagar)'],
     ['limite', 'esperar', 'esperar o limite do plano renovar ou conferir o plano da conta do agente'],
     ['erro_api', 'esperar', `esperar alguns minutos, porque isso costuma passar sozinho; se não passar, ${REIN}`],
     ['erro_api', 'reiniciar', REIN],
