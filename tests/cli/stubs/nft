@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# nft de mentira: so responde `nft list table inet dgclaw_emergencia`.
+# estado/nft-tabela = a tabela esta carregada (corte ativo); estado/nft-erro = o nft falha por outro motivo;
+# sem nenhum dos dois = a tabela nao existe (o nft de verdade diz "No such file or directory").
+est="${STUB_ESTADO:-}"
+echo "nft $*" >> "${STUB_LOG:-/dev/null}"
+if [ -n "$est" ] && [ -f "$est/nft-erro" ]; then echo "Error: Operation not permitted (simulado)" >&2; exit 1; fi
+if [ -n "$est" ] && [ -f "$est/nft-tabela" ]; then echo "table inet dgclaw_emergencia {"; echo "}"; exit 0; fi
+echo "Error: No such file or directory" >&2
+exit 1

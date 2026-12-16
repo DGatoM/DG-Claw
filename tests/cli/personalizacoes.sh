@@ -29,7 +29,9 @@ montar() {
         "$TRAB/templates/admin" "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
     printf 'DGCLAW_DOMINIO=teste.exemplo.org\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
     : >"$DGCLAW_STUB_LOG"; : >"$STUB_LOG"
-    cp "$REPO/install.sh" "$TRAB/install.sh"
+    # A origem fictícia começa como distribuição legada, anterior à primeira chave.
+    sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
+    cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
     cp -r "$REPO/lib" "$TRAB/lib"
     printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
     echo 'console.log("web v1")' >"$TRAB/web/server.js"
@@ -390,5 +392,10 @@ afirma "tambem diz que mudou" grep -q 'mudaram depois do parecer' "$TMP/l2.txt"
 parecer_segura
 dgclaw atualizar --ok-do-dono >"$TMP/l3.txt" 2>&1; rc=$?
 igual "com parecer novo e o mesmo modo, passa" "0" "$rc"
+
+# Ubuntu 26.04 traz o uutils coreutils: sem LC_ALL=C o `sort` ordena pelo locale e o `comm` compara byte a byte,
+# e o `comm` aborta a conferencia ("file 1 is not in sorted order"). Todo `comm` e o `sort` que o alimenta usam LC_ALL=C.
+sem_c="$(grep -nE '(^|[^A-Za-z_/])comm -[0-9]' "$REPO"/lib/*.sh "$REPO"/bin/dgclaw | grep -v 'LC_ALL=C comm' || true)"
+igual "todo comm de lib/ e bin/dgclaw compara com LC_ALL=C" "" "$sem_c"
 
 fim

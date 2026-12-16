@@ -155,11 +155,11 @@ export function ultimasMensagens(
 const CAUDA_DO_TRANSCRIPT = 16 * 1024;
 
 /** Os últimos ~16 KB do arquivo, começando numa linha inteira. Lança se não conseguir ler. */
-function lerCauda(arquivo: string): string {
+function lerCauda(arquivo: string, bytes: number = CAUDA_DO_TRANSCRIPT): string {
   const fd = fs.openSync(arquivo, "r");
   try {
     const { size } = fs.fstatSync(fd);
-    const inicio = Math.max(0, size - CAUDA_DO_TRANSCRIPT);
+    const inicio = Math.max(0, size - bytes);
     const buf = Buffer.alloc(size - inicio);
     fs.readSync(fd, buf, 0, buf.length, inicio);
     let cauda = buf.toString("utf8");
@@ -322,43 +322,136 @@ export function loginExpiradoNoFimDoTranscript(
   maisNovaQue: number,
   configDir?: string | null,
 ): { expirado: boolean; quando: number | null; motivo: string } {
+  // Mesmas regras do leitor de erro de sistema (sidechain ignorado, só metadados pulados, linha final incompleta sem
+  // prova), e só vale a categoria login com o código authentication_failed ou o texto do login vencido.
+  const r = erroDeSistemaNoFimDoTranscript(sessionId, 0, configDir);
+  if (!r.erro) return { expirado: false, quando: r.quando, motivo: r.motivo };
+  if (r.categoria !== "login" || !(r.codigo === "authentication_failed" || RX_LOGIN_EXPIRADO.test(r.texto))) {
+    return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
+  }
+  if (r.quando === null || r.quando <= maisNovaQue) {
+    return { expirado: false, quando: r.quando, motivo: "o erro de login é anterior à credencial atual" };
+  }
+  return { expirado: true, quando: r.quando, motivo: "a última mensagem é o erro sintético de login expirado" };
+}
+
+/** As categorias de resposta de sistema do Claude Code. Os mesmos nomes de scripts/_lib/saude_sessao.py. */
+export type CategoriaDeErroDeSistema = "login" | "limite" | "sobrecarga" | "assinatura" | "erro_api";
+
+// As mesmas regras de classificar_texto_erro (scripts/_lib/saude_sessao.py), na mesma ordem: mexeu aqui, mexa lá.
+const RX_CONTEXTO = /prompt is too long|context (window|length)|too many tokens|input length|exceeds? the (maximum|context)|maximum context/i;
+const RX_ASSINATURA = /payment is past due|pay or renew/i;
+const RX_LOGIN_AMPLO =
+  /\/login|login expired|not logged in|please log ?in|invalid api key|authentication|unauthori[sz]ed|\b401\b|oauth|organization membership|\b403\b|invalid x-api-key|credentials|could not be refreshed|failed to authenticate/i;
+const RX_LIMITE =
+  /usage limit|hit your limit|weekly limit|\d+-hour limit|session limit|limit reached|limit will reset|rate.?limit|out of (extra )?usage|credit balance|billing|quota|\b429\b|too many requests|resets? at/i;
+const RX_SOBRECARGA =
+  /overloaded|internal server error|server error|connection lost|mid-response|response stopped arriving|\b5(00|02|03|04|29)\b|timed? ?out|econnreset|socket hang up|service unavailable|bad gateway/i;
+
+/**
+ * Para uma resposta de sistema JÁ conhecida (linha sintética com isApiErrorMessage, ou o StopFailure), diz de que
+ * categoria é. O "prompt is too long" não tem categoria própria aqui: vira erro_api (é a ordem do Python que impede
+ * o "exceeds the maximum" de cair em limite).
+ */
+export function categoriaDoErroDeSistema(error: string | null | undefined, texto: string): CategoriaDeErroDeSistema {
+  // O código estruturado conhecido manda: um server_error que fale em "authentication" continua sendo sobrecarga.
+  const conhecida = typeof error === "string" ? CODIGOS_DE_ERRO_CONHECIDOS[error] : undefined;
+  if (conhecida) return conhecida;
+  const t = texto ?? "";
+  if (RX_CONTEXTO.test(t)) return "erro_api";
+  if (RX_ASSINATURA.test(t)) return "assinatura";
+  if (RX_LOGIN_AMPLO.test(t)) return "login";
+  if (RX_LIMITE.test(t)) return "limite";
+  if (RX_SOBRECARGA.test(t)) return "sobrecarga";
+  return "erro_api";
+}
+
+/** O `error` estruturado da linha sintética (e do hook StopFailure) que o runner conhece, e a categoria dele. */
+export const CODIGOS_DE_ERRO_CONHECIDOS: Record<string, CategoriaDeErroDeSistema> = Object.assign(Object.create(null), {
+  authentication_failed: "login",
+  rate_limit: "limite",
+  server_error: "sobrecarga",
+  oauth_org_not_allowed: "assinatura",
+});
+
+/** O motivo de status para um erro do sistema: só código CONHECIDO entra (texto livre do servidor nunca vira statusReason). */
+export function motivoDeErroDeSistema(prefixo: string, error: string | null | undefined, categoria: CategoriaDeErroDeSistema): string {
+  const codigo = typeof error === "string" && error in CODIGOS_DE_ERRO_CONHECIDOS ? `${error} ` : "";
+  return `${prefixo} ${codigo}(${categoria})`;
+}
+
+const TEXTO_DE_ERRO_MAX = 400;
+/** O erro de sistema lê uma cauda maior: um attachment grande gravado depois da linha sintética não pode escondê-la. */
+const CAUDA_DO_ERRO_DE_SISTEMA = 256 * 1024;
+
+/**
+ * O fim do transcript é uma resposta de SISTEMA do Claude Code (login vencido, limite, 5xx, assinatura pendente) em
+ * vez de uma resposta normal? Olha a ÚLTIMA linha de mensagem (user/assistant): só vale a sintética
+ * (`message.model "<synthetic>"` E `isApiErrorMessage true`) mais nova que `desdeMs`. "No response requested." é
+ * sintética mas tem isApiErrorMessage falso: não é erro. O texto volta cru (até ~400 caracteres): quem loga mascara.
+ */
+export function erroDeSistemaNoFimDoTranscript(
+  sessionId: string,
+  desdeMs: number,
+  configDir?: string | null,
+): { erro: boolean; categoria: CategoriaDeErroDeSistema | null; codigo: string | null; texto: string; quando: number | null; motivo: string } {
+  const nao = (motivo: string, quando: number | null = null) => ({ erro: false, categoria: null, codigo: null, texto: "", quando, motivo });
   const arquivo = acharArquivoDaSessao(sessionId, configDir);
-  if (!arquivo) return { expirado: false, quando: null, motivo: `transcript da sessão ${sessionId} não encontrado` };
+  if (!arquivo) return nao(`transcript da sessão ${sessionId} não encontrado`);
   let cauda: string;
   try {
-    cauda = lerCauda(arquivo);
+    cauda = lerCauda(arquivo, CAUDA_DO_ERRO_DE_SISTEMA);
   } catch (err) {
     log.aviso("conversa", `não consegui ler o fim de ${arquivo}: ${err instanceof Error ? err.message : err}`);
-    return { expirado: false, quando: null, motivo: "transcript ilegível" };
+    return nao("transcript ilegível");
   }
   const linhas = cauda.split("\n");
+  let primeira = true;
   for (let i = linhas.length - 1; i >= 0; i--) {
     if (!linhas[i].trim()) continue;
     let o: {
       type?: string;
       timestamp?: string;
+      isSidechain?: boolean;
       isApiErrorMessage?: boolean;
       error?: string;
       message?: { model?: string; content?: unknown };
     };
     try {
       const lido: unknown = JSON.parse(linhas[i]);
-      if (!lido || typeof lido !== "object" || Array.isArray(lido)) continue;
+      if (!lido || typeof lido !== "object" || Array.isArray(lido)) {
+        primeira = false;
+        continue;
+      }
       o = lido as typeof o;
     } catch {
+      // A última linha ainda sendo escrita: não dá para provar nada agora, a próxima leitura decide.
+      if (primeira) return nao("a última linha do transcript está incompleta");
       continue;
     }
-    if (o.type !== "assistant" && o.type !== "user") continue;
-    if (o.type === "user") return { expirado: false, quando: null, motivo: "a última mensagem é do usuário ou de uma ferramenta" };
-    const sintetica = o.message?.model === "<synthetic>" && o.isApiErrorMessage === true;
-    const texto = textoDoConteudo(o.message?.content);
-    if (!sintetica || !(o.error === "authentication_failed" || RX_LOGIN_EXPIRADO.test(texto))) {
-      return { expirado: false, quando: null, motivo: "a última mensagem não é o erro de login" };
+    primeira = false;
+    // Subagente (sidechain) tem conversa própria: o erro dele não é o desfecho do turno do agente.
+    if (o.isSidechain === true) continue;
+    if (o.type === "user") return nao("a última mensagem é do usuário ou de uma ferramenta");
+    if (o.type !== "assistant") {
+      // Depois da linha sintética o Claude Code grava contabilidade (cost-state, system/informational,
+      // queue-operation enqueue, file-history-snapshot, session-owner...), medido em 98 erros reais.
+      // Só provam que a conversa andou: a fronteira de compact e a fila puxando a próxima mensagem.
+      const r = o as { subtype?: string; operation?: string };
+      if ((o.type === "system" && r.subtype === "compact_boundary") || (o.type === "queue-operation" && r.operation === "dequeue")) {
+        return nao(`há um registro ${o.type}/${r.subtype ?? r.operation} depois do erro, sem prova do desfecho`);
+      }
+      continue;
+    }
+    if (!(o.message?.model === "<synthetic>" && o.isApiErrorMessage === true)) {
+      return nao("a última mensagem não é uma resposta de sistema");
     }
     const quando = o.timestamp ? Date.parse(o.timestamp) : NaN;
-    if (!Number.isFinite(quando)) return { expirado: false, quando: null, motivo: "o erro de login não tem timestamp válido" };
-    if (quando <= maisNovaQue) return { expirado: false, quando, motivo: "o erro de login é anterior à credencial atual" };
-    return { expirado: true, quando, motivo: "a última mensagem é o erro sintético de login expirado" };
+    if (!Number.isFinite(quando)) return nao("a resposta de sistema não tem timestamp válido");
+    if (quando <= desdeMs) return nao("a resposta de sistema é anterior ao começo do turno atual", quando);
+    const texto = textoDoConteudo(o.message?.content).replace(/\s+/g, " ").trim().slice(0, TEXTO_DE_ERRO_MAX);
+    const categoria = categoriaDoErroDeSistema(o.error, texto);
+    return { erro: true, categoria, codigo: typeof o.error === "string" ? o.error : null, texto, quando, motivo: `a última mensagem é a resposta de sistema (${categoria})` };
   }
-  return { expirado: false, quando: null, motivo: "nenhuma mensagem no fim do transcript" };
+  return nao("nenhuma mensagem no fim do transcript");
 }
