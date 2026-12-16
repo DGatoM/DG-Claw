@@ -1314,23 +1314,29 @@ _partida_conter_um() {
     fi
     # shellcheck disable=SC2317 # usada por _agente_conter e _boot_container_id
     podman() { command podman "$@" 6>&-; }
-    local cid_reg cont_em cid_atual estado ex=0 agora
+    local cid_reg cont_em cid_atual estado ex=0
     cid_reg="$(sed -n 's/^container_id=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
     cont_em="$(sed -n 's/^contido_em=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
     [[ "$cont_em" =~ ^[0-9]+$ ]] || cont_em=""
-    podman container exists "dgclaw-$slug" >/dev/null 2>&1 || ex=$?
-    cid_atual="$(_boot_container_id "$slug")"
-    if [ "$ex" -eq 1 ] || { [ "$ex" -eq 0 ] && [ -n "$cid_reg" ] && [ -n "$cid_atual" ] && [ "$cid_atual" != "$cid_reg" ]; }; then
+    # Cada consulta ao podman tem prazo (30 s): uma consulta presa num agente nao pode impedir a contencao dos outros. Prazo
+    # vencido = nao sei; o registro fica e a proxima rodada tenta de novo.
+    timeout 30 podman container exists "dgclaw-$slug" >/dev/null 2>&1 6>&- || ex=$?
+    if [ "$ex" -ne 0 ] && [ "$ex" -ne 1 ]; then
+        aviso "agente $slug: nao consegui saber se o container existe (podman container exists devolveu $ex; 124 e prazo de 30 s vencido). Mantive o registro de partida $arq; a proxima rodada tenta de novo. Se isso se repetir, confira o podman com: podman info"
+        return 1
+    fi
+    cid_atual="$(timeout 30 podman container inspect --format '{{.Id}}' "dgclaw-$slug" 2>/dev/null 6>&- | head -n 1 | tr -d '[:space:]')" || cid_atual=""
+    if [ "$ex" -eq 1 ] || { [ -n "$cid_reg" ] && [ -n "$cid_atual" ] && [ "$cid_atual" != "$cid_reg" ]; }; then
         info "agente $slug: o registro de partida e de um container que ja nao existe (foi recriado ou removido); descartei o registro sem mexer no agente."
         _partida_apagar "$slug"
         return 0
     fi
-    estado="$(podman inspect -f '{{.State.Status}}' "dgclaw-$slug" 2>/dev/null)" || estado=""
+    estado="$(timeout 30 podman inspect -f '{{.State.Status}}' "dgclaw-$slug" 2>/dev/null 6>&-)" || estado=""
     if [ -n "$cont_em" ] && [ "$estado" != running ] && [ -n "$estado" ]; then
-        # Ja contido e parado: o registro fica um tempo, porque uma partida atrasada (o `podman start` de um escopo do systemd que
-        # sobreviveu a CLI) ainda pode ligar o container depois da contencao.
-        agora="$(_agora)"
-        if [ $((agora - cont_em)) -gt 300 ]; then _partida_apagar "$slug"; fi
+        # Ja contido e parado: o registro NAO sai por tempo. Uma partida atrasada (o `podman start` de um escopo do systemd que
+        # sobreviveu a CLI) pode ligar este mesmo container a qualquer momento, e o timer precisa continuar vendo o registro para
+        # conte-la de novo. Ele so sai quando o container e trocado ou removido, ou quando um `dgclaw agente iniciar` aprova o
+        # agente. O registro fica em /run (tmpfs) e some no proximo reinicio.
         return 0
     fi
     aviso "agente $slug: a partida pelo boot nao terminou (prazo da unidade ou queda da CLI); vou conter o agente: revogo a autorizacao e paro o container."
@@ -1350,7 +1356,8 @@ _agora() {
 }
 
 # agente_conter_interrompidos: para cada registro em /run/dgclaw/partida, revoga a autorizacao e contem o agente (para o container
-# e confere) e grava contido_em no registro; quem apaga o registro e o timer, 300s depois. Roda no ExecStopPost da unidade dgclaw-agentes.service, que roda sempre (inclusive
+# e confere) e grava contido_em no registro; o registro so sai quando o container e trocado ou removido, ou quando um iniciar
+# aprova o agente. Roda no ExecStopPost da unidade dgclaw-agentes.service, que roda sempre (inclusive
 # depois do prazo estourar); quando tudo correu bem nao ha registros e nao faz nada.
 agente_conter_interrompidos() {
     [ "$#" -eq 0 ] || falha "o 'agente conter-interrompidos' nao recebe argumentos (veio: $*)." "use: dgclaw agente conter-interrompidos"

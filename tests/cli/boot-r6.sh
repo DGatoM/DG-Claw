@@ -42,7 +42,7 @@ igual "o agente foi contido" "exited" "$(estado_de ana)"
 nega "ficou sem autorizacao" test -e "$AUT/ana"
 afirma "o registro fica, com contido_em" grep -q "^contido_em=" "$PARTIDA/ana"
 DGCLAW_AGORA_TESTE=4000000000 timer
-nega "300s depois o timer apaga o registro" test -e "$PARTIDA/ana"
+afirma "300s depois o registro continua" test -e "$PARTIDA/ana"
 
 echo "3. registro de partida com a trava ocupada: o timer espera"
 echo running >"$STUB_ESTADO/c-dgclaw-ana"; aut_antiga
@@ -118,7 +118,7 @@ timer
 igual "ligou depois: a proxima passada para de novo" "exited" "$(estado_de ana)"
 afirma "o registro continua (menos de 300s)" test -e "$PARTIDA/ana"
 DGCLAW_AGORA_TESTE=4000000000 timer
-nega "parado e com mais de 300s: o registro sai" test -e "$PARTIDA/ana"
+afirma "parado e com mais de 300s: o registro continua (partida atrasada ainda seria contida)" test -e "$PARTIDA/ana"
 
 echo "10. registro de outro container: descartado sem parar o agente novo"
 printf 'slug=ana\ncontainer_id=id-antigo-que-nao-e-o-atual\n' >"$PARTIDA/ana"; echo running >"$STUB_ESTADO/c-dgclaw-ana"; aut_antiga
@@ -126,5 +126,15 @@ timer
 igual "o agente novo segue ligado" "running" "$(estado_de ana)"
 nega "o registro foi descartado" test -e "$PARTIDA/ana"
 afirma "a autorizacao ficou" test -f "$AUT/ana"
+
+echo "11. erro do podman ao conferir o registro: mantem o registro e nao derruba nada"
+mkdir -p "$PARTIDA"; printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\n' >"$PARTIDA/ana"
+touch "$STUB_ESTADO/exists-erro"
+timer
+rm -f "$STUB_ESTADO/exists-erro"
+afirma "o registro continua" test -e "$PARTIDA/ana"
+igual "o agente nao foi parado" "running" "$(estado_de ana)"
+afirma "explica o erro do podman" grep -q 'nao consegui saber se o container existe' "$TMP/o.txt"
+rm -f "$PARTIDA/ana"
 
 fim
