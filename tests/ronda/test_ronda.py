@@ -3168,10 +3168,18 @@ class Relevancia(Base):
         self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
         self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
 
-    def test_cve_unica_so_no_mapa_casa_com_a_curadoria(self):
+    def test_cve_unica_so_no_mapa_nao_casa_com_a_curadoria(self):
         ronda = self.modulo_ronda()
+        # o mapa junta entradas de outras faixas e edições: a CVE só dele não decide nada, nem exclusão nem emergência
         a = self.achado_usn(key="USN-9000-1", aliases=[], cves_mapa=["CVE-2026-10005"])
-        cur = {"CVE-2026-10005": self.item("aplica", emergencia=True)}
+        self.assertIsNone(ronda.item_da_curadoria(a, {"CVE-2026-10005": self.item()}))
+        self.assertIsNone(ronda.item_da_curadoria(a, {"CVE-2026-10005": self.item("aplica", emergencia=True)}))
+        self.assertEqual(ronda.relevancia_do_achado(a, {"CVE-2026-10005": self.item()}), ("aplica", None))
+
+    def test_emergencia_prevalece_sobre_aplica_simples_da_mesma_falha(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="MEDIUM", aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item("aplica"), "GHSA-AAAA-BBBB-CCCC": self.item("aplica", emergencia=True)}
         self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
         a["emergencia_curadoria"] = True
         self.assertTrue(ronda.janela_do_achado(a, "aplica", "aberto"))
