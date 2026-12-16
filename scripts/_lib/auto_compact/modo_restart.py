@@ -61,9 +61,12 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
         if conf is None:
             return 0
         bg, bg_todas = conf
-        snap = turn_snapshot(transcript)
+        snap = dict(turn_snapshot(transcript) or {})
         snap["killed_bg"] = bg_todas
         mid_task = (bool(snap.get("busy")) or bool(bg_todas)) and resume_poke_enabled()
+        if mid_task and not caminho_do_poke_entregavel(workspace, slug):
+            log(f"nao reiniciei agora: ha tarefa em andamento e {MOTIVO_CAMINHO}")
+            return 0
     if bg:
         log(f"nivel {nivel}: {len(bg)} tarefa(s) em segundo plano vao morrer ({_resumo_bg(bg)}); "
             "a lista vai no poke de retomada")
