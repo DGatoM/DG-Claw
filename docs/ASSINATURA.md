@@ -45,34 +45,68 @@ projeto.
 
 ## Primeira adoção (quem ainda não tem a chave)
 
+### Onde conferir a chave
+
+A fonte oficial da chave pública fora do GitHub é https://cpdf.ai/dgclaw/allowed_signers. A impressão digital esperada é
+`SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Para baixar o arquivo e conferir, rode:
+
+```bash
+SIGNATARIOS="$HOME/dgclaw-allowed_signers"; rm -f "$SIGNATARIOS"
+( set -o pipefail; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT &&
+  curl -q -fsS --proto '=https' --max-time 30 https://cpdf.ai/dgclaw/allowed_signers | head -c 4097 > "$d/site" &&
+  curl -q -fsS --proto '=https' --max-time 30 https://raw.githubusercontent.com/DGatoM/DG-Claw/main/seguranca/assinatura/allowed_signers | head -c 4097 > "$d/github" &&
+  cmp -s "$d/site" "$d/github" &&
+  echo "ba64b9054aa746f9213a5f750f8841a2226cc75713315adfb009c916d6890e18  $d/site" | sha256sum -c --quiet &&
+  awk '{print $3" "$4}' "$d/site" | ssh-keygen -lf - &&
+  install -m 600 -T "$d/site" "$SIGNATARIOS.novo" && mv -fT "$SIGNATARIOS.novo" "$SIGNATARIOS"
+) 2>/dev/null && echo "OK: chave conferida no cpdf.ai e no GitHub" || { rm -f "$SIGNATARIOS"; unset SIGNATARIOS; echo "PARE: a chave não confere, não instale"; false; }
+```
+
+Só aparece "OK" se os dois downloads funcionarem, os arquivos forem iguais, o arquivo for idêntico ao oficial (hash SHA-256 `ba64b905...`) e a impressão digital for a oficial. O bloco confere o arquivo inteiro pelo hash e mostra a impressão digital. Com "PARE" ele termina com código de saída diferente de zero e não deixa o arquivo gravado.
+Com "PARE", não siga: procure o suporte do DG Claw. A segunda fonte existe porque o
+cpdf.ai fica em outra infraestrutura: quem trocasse só o arquivo da chave no GitHub precisaria trocar também o
+site para enganar a conferência. Quem trocasse o bloco inteiro mudaria o endereço ou o hash, por isso confira o
+endereço e a impressão digital com os que a aula mostra. Os blocos abaixo usam o `$SIGNATARIOS` definido aqui.
+
 A v1.2.0 é a primeira versão assinada com a chave SSH Ed25519 oficial do DG Claw.
 A impressão digital dessa chave é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`.
 
 O instalador da v1.2.0 guarda a chave da distribuição em `/etc/dgclaw/assinatura/allowed_signers` antes de ativar os serviços. A primeira atualização já confere as tags com essa chave. Reinstalações preservam a chave estabelecida. O instalador mostra a impressão digital na primeira gravação.
 
-Para uma instalação anterior sem chave gravada, a primeira atualização deve autenticar a versão por um
-canal independente antes de executar o novo instalador. A impressão digital mostrada pelo instalador
+Para uma instalação anterior sem chave gravada, a primeira atualização deve autenticar a versão com a
+chave oficial de https://cpdf.ai/dgclaw/allowed_signers antes de executar o novo instalador. A impressão digital mostrada pelo instalador
 serve para conferir qual chave ficou gravada. Use o procedimento da v1.1.0 abaixo ou, nos CLIs que
 já oferecem a opção, entregue o arquivo público ao comando de atualização.
 
-Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento recebe o arquivo `allowed_signers` por um canal de confiança e roda:
+Quem já tem um CLI com suporte à conferência de assinatura e quer evitar esse momento baixa o arquivo `allowed_signers` de https://cpdf.ai/dgclaw/allowed_signers com o bloco de conferência acima, rodado como root (`sudo -i`), para o arquivo ficar em `/root/dgclaw-allowed_signers`, fora do alcance de outra conta, e roda no mesmo terminal as três chamadas, sempre com as duas opções (sem elas o comando volta ao modo sem conferência):
 
 ```bash
-sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --simular
 ```
+
+Leia o relatório. Se ele for seguro, copie o commit da linha `DESTINO=` para a variável `destino` e só então rode
+o bloco abaixo, que só aplica se o parecer novo for gravado:
+
+```bash
+destino=COLE_AQUI_O_COMMIT_DA_LINHA_DESTINO
+[[ "$destino" =~ ^[0-9a-f]{40}$ ]] &&
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --parecer segura --commit "$destino" --motivo "Tag SSH e relatório conferidos" &&
+sudo dgclaw atualizar --exigir-assinatura --chave-assinatura "$SIGNATARIOS" --ok-do-dono
+```
+
+Se alguma chamada falhar, não rode outra chamada sugerida pela mensagem (e nunca `--sem-baixar` neste procedimento): corrija a causa e recomece pela simulação, ou procure o suporte.
 
 Com `--exigir-assinatura` e sem chave, o comando recusa e não baixa nada.
 
 ### Primeira atualização a partir da v1.1.0 publicada
 
-O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão pode pedir
-ao Admin que confira a tag **antes de executar qualquer arquivo novo**. Para essa migração, o
-Admin precisa do arquivo público oficial `allowed_signers` e dos comandos de verificação vindos da aula ou de uma mensagem independente do clone que vai atualizar. Confira a impressão digital por esse canal. Se o clone pertence à pessoa que usou `sudo` para instalar, veja também a subseção “Clone pertencente ao usuário de sudo”. O procedimento abaixo se aplica a uma instalação sem mudanças
-locais no código. Se o clone instalado tiver personalizações, o Admin deve identificá-las no backup
-e combinar a preservação delas com o dono antes de avançar.
+O CLI da v1.1.0 ainda não reconhece `--exigir-assinatura`. Quem está nessa versão faz a migração uma vez, no terminal do servidor como root, com a aula ou o
+suporte, conferindo a tag **antes de executar qualquer arquivo novo**. O Admin não faz essa migração pelo chat. Ela precisa do arquivo público oficial `allowed_signers`, baixado de https://cpdf.ai/dgclaw/allowed_signers e conferido com o bloco da seção “Onde conferir a chave”, fora do clone que vai atualizar. Confira a impressão digital `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. Se o clone pertence à pessoa que usou `sudo` para instalar, veja também a subseção “Clone pertencente ao usuário de sudo”. O procedimento abaixo se aplica a uma instalação sem mudanças
+locais no código. Se o clone instalado tiver personalizações, identifique-as no backup
+e combine a preservação delas com o suporte antes de avançar.
 
-No terminal administrativo do servidor, defina `SIGNATARIOS` como o caminho absoluto desse arquivo
-de confiança. Use o arquivo de confiança em uma pasta privada de root e o clone já registrado na instalação, que deve estar sob controle exclusivo do administrador. O CLI da v1.1.0 confere esse caminho na restauração e na atualização.
+No terminal administrativo do servidor, use o `SIGNATARIOS` do bloco de conferência (caminho absoluto desse arquivo
+de confiança). Use o arquivo de confiança em uma pasta privada de root e o clone já registrado na instalação, que deve estar sob controle exclusivo do administrador. O CLI da v1.1.0 confere esse caminho na restauração e na atualização.
 
 ```bash
 set -euo pipefail
@@ -141,8 +175,8 @@ test "$(git rev-parse HEAD)" = "$destino"
 dgclaw atualizar --repo "$clone" --sem-baixar --simular
 ```
 
-O Admin confere se a linha `DESTINO=` da simulação coincide com `$destino`, lê o relatório
-e apresenta o parecer ao dono. Depois de um parecer seguro e da confirmação do dono, no mesmo terminal:
+Confira se a linha `DESTINO=` da simulação coincide com `$destino` e leia o relatório. Só siga se ele
+for seguro. No mesmo terminal:
 
 ```bash
 test "$(git rev-parse HEAD)" = "$destino"
@@ -152,8 +186,6 @@ dgclaw atualizar --repo "$clone" --sem-baixar --parecer segura --commit "$destin
 # No terminal administrativo, aguarde o comando terminar.
 dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono
 ```
-
-Quando a atualização ocorrer pelo **chat do Admin**, use `dgclaw atualizar --repo "$clone" --sem-baixar --ok-do-dono --segundo-plano` no lugar do último comando. O Admin acompanha a unidade e o log informados pelo comando até ler o resumo, confirmar a v1.2.0 instalada e conferir os agentes.
 
 Aqui a opção `--sem-baixar` mantém o commit que acabou de ser autenticado. O novo instalador grava a chave
 na área protegida. As próximas atualizações usam o fluxo normal pelo Admin.
@@ -165,7 +197,7 @@ o clone original no lugar. Peça à pessoa que confira, **na conta dela**, a bra
 personalizações. Se houver trabalho local a incorporar, resolva a migração dessas mudanças antes de prosseguir.
 
 No terminal de root, faça o backup nativo e guarde o caminho do clone original junto com o recibo.
-Adquira a chave e as instruções pelo canal independente. Os comandos abaixo preparam um clone privado
+Baixe a chave de https://cpdf.ai/dgclaw/allowed_signers e confira-a com o bloco da seção “Onde conferir a chave”, que define `$SIGNATARIOS`. Os comandos abaixo preparam um clone privado
 em uma pasta nova. A conferência usa apenas o Git do sistema e os dados gravados pelo DG Claw.
 
 ```bash
@@ -207,8 +239,9 @@ Os comandos rodam no computador de quem assina; a chave **privada** nunca sai de
 2. Criar o arquivo de chaves do repositório, com a parte pública:
    `mkdir -p seguranca/assinatura && printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 ~/.ssh/dgclaw_assinatura.pub)" > seguranca/assinatura/allowed_signers`
    e subir por PR como qualquer mudança.
-3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e divulgá-la **fora do repositório**
-   (aula, site, mensagem direta), para a primeira adoção poder ser conferida.
+3. Guardar a impressão digital (`ssh-keygen -lf ~/.ssh/dgclaw_assinatura.pub`) e publicá-la **fora do repositório**,
+   junto com o arquivo `allowed_signers`, em https://cpdf.ai/dgclaw/allowed_signers (repositório cpdf-platform, arquivo
+   `apps/web/public/dgclaw/allowed_signers`), para a primeira adoção poder ser conferida. A troca de chave também atualiza, nos blocos de conferência (README.md, INSTALL.md e este documento) e na mensagem de primeira adoção do `lib/assinatura.sh`, o hash SHA-256 do arquivo e a impressão digital escritos neles.
 4. Para cada versão, use o [roteiro de release](RELEASE.md). Ele assina a tag no commit de merge aprovado, confere a assinatura com o arquivo público de confiança e publica a versão. A configuração de assinatura vale apenas para o comando.
 5. Opcional: adicionar a chave pública em *Settings > SSH and GPG keys > New SSH key > Signing Key* no GitHub, para
    a tag aparecer como "Verified" na página de releases.
@@ -218,6 +251,6 @@ quem atualiza para ela cai na primeira adoção acima; as seguintes já são con
 
 ## Perda ou vazamento da chave privada
 
-Gere uma chave nova e publique uma versão que a acrescente ao `allowed_signers`, **assinada pela chave antiga**
-(se ela ainda for confiável). Se a chave antiga vazou, as instalações precisam receber o arquivo novo por fora
+Gere uma chave nova, publique-a também em https://cpdf.ai/dgclaw/allowed_signers (repositório cpdf-platform, arquivo `apps/web/public/dgclaw/allowed_signers`) no mesmo dia da versão, e publique uma versão que a acrescente ao `allowed_signers`, **assinada pela chave antiga**
+(se ela ainda for confiável). Se a chave antiga vazou, as instalações precisam receber o arquivo novo por fora do GitHub
 (`--chave-assinatura`), porque ninguém consegue distinguir a assinatura de quem a roubou.
