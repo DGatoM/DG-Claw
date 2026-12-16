@@ -72,8 +72,10 @@ for f in "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo"; do
 done
 igual "nenhum segredo no agentes.json, no argv do podman nem na casa" "0" "$vazou"
 antes="$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+instancia_anterior="$(jq -er '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 criar_agente ana --nome "Ana Silva"
 igual "segredos nao mudam numa segunda execucao" "$antes" "$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+igual "repetir o criar preserva a instancia das concessoes" "$instancia_anterior" "$(jq -r '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 igual "so um registro de ana depois de repetir" "1" "$(jq '[.agentes[] | select(.slug=="ana")] | length' "$AJ")"
 igual "so um podman create de ana depois de repetir" "1" "$(grep -c '^podman create .*--name dgclaw-ana ' "$STUB_LOG")"
 

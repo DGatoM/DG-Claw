@@ -1,0 +1,34 @@
+#!/usr/bin/python3 -I
+"""Lista somente nomes de integrações disponíveis para este agente."""
+import json
+from pathlib import Path
+import re
+import sys
+
+
+def inventario(raiz, pessoais):
+    arquivo = raiz / "integrado.json"
+    dados = json.loads(arquivo.read_text()) if arquivo.exists() else {}
+    nomes = []
+    if pessoais.exists():
+        nomes = sorted({linha[:-1] for linha in pessoais.read_text().splitlines()
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=", linha)})
+    globais = dados.get("globais", [])
+    esperadas = dados.get("pessoaisEsperadas", [])
+    logins = dados.get("logins", [])
+    pendentes = {login["id"] for login in logins if login["estado"] != "cadastrado"}
+    return {"chaves_globais": globais, "chaves_pessoais": nomes,
+            "pessoal_prevalece": sorted(set(globais) & set(nomes)),
+            "skills_recebidas": dados.get("skills", []), "logins": logins,
+            "faltam": sorted(set(dados.get("faltam", [])) | (set(esperadas) - set(nomes)) | pendentes)}
+
+
+if __name__ == "__main__":
+    try:
+        pessoais = Path("/run/dgclaw/config/cofre-nomes")
+        if not pessoais.exists():
+            pessoais = Path("/run/dgclaw-cofre-pessoais")
+        print(json.dumps(inventario(Path("/etc/dgclaw-runner"), pessoais),
+                         indent=2, ensure_ascii=False))
+    except (ValueError, KeyError, TypeError, OSError):
+        sys.exit("Não consegui ler o inventário. Peça ao Admin para aplicar as pendências da empresa.")
