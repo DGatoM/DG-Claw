@@ -328,6 +328,15 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     if (s.motor.provedor === "claude" && cfg.permissionMode === "auto") {
       settings.skipAutoPermissionPrompt = true;
     }
+    // 15/12/2026: o Claude Code 2.1.296 abre "Try the new fullscreen renderer?" em sessões novas, e esse convite engole a
+    // colagem (o foco padrão é "Yes, try it"). Definir `tui` some com o convite, e "default" mantém o renderizador clássico:
+    // o fullscreen usa tela alternativa, que o leitor de tela do runner não entende. DISABLE_AUTOUPDATER: a imagem instala o
+    // CLI como root, então o auto-update sempre falha para o usuário agente e o aviso suja a tela.
+    if (s.motor.provedor === "claude") {
+      settings.tui = "default";
+      const envAtual = settings.env && typeof settings.env === "object" ? (settings.env as Record<string, unknown>) : {};
+      settings.env = { ...envAtual, DISABLE_AUTOUPDATER: "1" };
+    }
     const arquivo = path.join(dir, `${s.descritor.id}.settings.json`);
     // Modo 600: o nonce está dentro do comando de cada hook.
     fs.writeFileSync(arquivo, JSON.stringify(settings), { encoding: "utf8", mode: 0o600 });

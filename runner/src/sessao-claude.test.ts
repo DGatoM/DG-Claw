@@ -4149,3 +4149,88 @@ test("correção F: no Codex um título com '? for shortcuts' na linha de status
   // Sem a dica real embaixo, só a linha de status com o título: continua sendo a linha de status, não um rodapé.
   assert.equal(caixaVaziaNaTela("› \r\n\r\n  GPT-6.2-Astra high · /tmp/casa · Explicar ? for shortcuts\r\n"), true);
 });
+
+// Convites com "Not now" (2.1.296): gravações reais do PTY, com o convite aberto e depois do "2".
+const FIXTURES = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "test", "fixtures");
+const conviteAberto = fs.readFileSync(path.join(FIXTURES, "claude-2.1.296-convite-fullscreen-aberto.raw"), "utf8");
+const conviteRespondido = fs.readFileSync(path.join(FIXTURES, "claude-2.1.296-convite-fullscreen-respondido.raw"), "utf8");
+
+test("conviteDescartavelNaTela: reconhece o convite aberto, ignora o respondido, a citação, a permissão e o prompt redesenhado", async () => {
+  const { conviteDescartavelNaTela, estadoDaCaixa, caixaIdentificada } = await import("./sessao/telas.js");
+  assert.deepEqual(conviteDescartavelNaTela(conviteAberto), { nome: "convite do renderizador fullscreen", tecla: "2" });
+  assert.equal(conviteDescartavelNaTela(conviteRespondido), null, "a gravação depois do 2: a caixa voltou");
+  assert.equal(conviteDescartavelNaTela(conviteAberto + "\r\n\u276f \r\n? for shortcuts"), null, "prompt redesenhado");
+  assert.equal(conviteDescartavelNaTela(conviteAberto + "\u001b[2J\u001b[H\u276f"), null, "limpou a tela depois");
+  const citacao = "Try the new fullscreen renderer?\r\n1. Yes, try it\r\n2. Not now\r\n\r\nEnter to confirm \u00b7 Esc to cancel\r\n" + "> me explica isso ".repeat(15) + "\r\n\u276f \r\n? for shortcuts";
+  assert.equal(conviteDescartavelNaTela(citacao), null, "citação solta na conversa");
+  const teach =
+    "\u001b[2J\u001b[HTeach auto mode about your environment?\r\n\r\n\u276f 1. Yes\r\n  2. Not now\r\n  3. Don't show again\r\n\r\nEnter to confirm \u00b7 Esc to cancel";
+  assert.deepEqual(conviteDescartavelNaTela(teach), { nome: "convite para ensinar o ambiente ao auto mode", tecla: "2" });
+  assert.equal(conviteDescartavelNaTela("Do you want to proceed?\r\n\u276f 1. Yes\r\n  2. No\r\nEsc to cancel"), null, "permissão não tem Not now");
+  assert.equal(estadoDaCaixa(conviteAberto, "qualquer coisa"), "indeterminada");
+  assert.equal(caixaIdentificada(conviteAberto), false);
+});
+
+test("settings por spawn: tui default e DISABLE_AUTOUPDATER só no Claude", async () => {
+  logarClaude(amb);
+  const lerSettings = (pasta: string, id: string) =>
+    JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
+  for (const modo of ["default", "auto", "bypassPermissions"]) {
+    const c = await nova({ permissionMode: modo });
+    await c.s.subir("nova");
+    const cfg = lerSettings(c.pasta, c.s.id);
+    assert.equal(cfg.tui, "default", `modo ${modo}`);
+    assert.equal(cfg.env.DISABLE_AUTOUPDATER, "1", `modo ${modo}`);
+  }
+});
+
+/** Sessão com o PTY trocado por um falso: o que o runner escreve vai para `escritas`, e `aoEscrever` simula o CLI. */
+async function comPtyFalso(aoEscrever: (t: string, s: InstanceType<typeof Sessao>) => void) {
+  const { s, hooks } = await nova({ permissionMode: "default" });
+  await s.subir("nova");
+  await esperarAte(() => s.estado.status === "idle", 8_000, "o SessionStart virar idle");
+  const escritas: string[] = [];
+  s.proc!.write = (t: string) => {
+    escritas.push(t);
+    aoEscrever(t, s);
+  };
+  void hooks;
+  return { s, escritas };
+}
+
+test("convite do fullscreen na tela: responde só '2' e depois cola o pedido longo inteiro", async () => {
+  const resto = conviteRespondido.slice(conviteAberto.length);
+  assert.ok(conviteRespondido.startsWith(conviteAberto) && resto.length > 0, "a gravação respondida continua a aberta");
+  let convite = true;
+  const { s, escritas } = await comPtyFalso((t, sess) => {
+    if (convite && t === "2") {
+      convite = false;
+      setTimeout(() => void alimentarTela(sess as never, resto), 20);
+    }
+    if (t === "\r" && !convite) sess.receberHook({ agentId: sess.id, event: "UserPromptSubmit", nonce: sess.nonce ?? undefined });
+  });
+  await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+  const pedido = "pedido longo ".repeat(320).trim();
+  assert.ok(pedido.length > 4_000);
+  await s.digitarEEnviar(pedido);
+  assert.equal(escritas[0], "2", "o primeiro byte é a tecla do Not now");
+  assert.equal(escritas.slice(0, escritas.indexOf("2") + 1).some((t) => t === "1" || t.includes("\r")), false);
+  assert.equal(escritas.filter((t) => t === "1").length, 0, "nunca se apertou 1");
+  assert.equal(escritas.slice(1).filter((t) => t !== "\r").join(""), pedido, "o texto inteiro chegou depois do convite");
+  assert.match(lerTexto(amb.logDoRunner), /convite do renderizador fullscreen.*Not now/s);
+});
+
+test("convite que não fecha: erro runner:convite-nao-fechou e nada do texto é digitado", async () => {
+  const { s, escritas } = await comPtyFalso(() => {});
+  await alimentarTela(s as never, "\u001b[2J\u001b[H" + conviteAberto);
+  await assert.rejects(
+    () => s.vencerConviteDescartavel(false),
+    (e: { statusReason?: string; comoResolver?: string; message: string }) => {
+      assert.equal(e.statusReason, "runner:convite-nao-fechou");
+      assert.match(e.comoResolver ?? "", /terminal do agente/);
+      assert.match(e.message, /convite do renderizador fullscreen/);
+      return true;
+    },
+  );
+  assert.deepEqual(escritas, ["2"], "só o dígito, e nenhum texto");
+});

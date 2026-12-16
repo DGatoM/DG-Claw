@@ -63,6 +63,41 @@ export function ehDialogoDeAutoMode(tela: string): boolean {
   return depois.length <= 80;
 }
 
+/** Convite com menu numerado que traz a opção "Not now" (2.1.296): "Try the new fullscreen renderer?" (o foco padrão é
+ *  "1. Yes, try it") e "Teach auto mode about your environment?". Com ele aberto a colagem é engolida e um Enter trocaria o
+ *  renderizador. Devolve a tecla do dígito do "Not now", que responde sem Enter, ou null.
+ *
+ *  Mesmo critério dos outros diálogos: só conta se for a ÚLTIMA coisa desenhada desde a limpeza de tela. Depois do "Not now"
+ *  cabem no máximo mais uma ou duas opções curtas e a dica de teclas; um ❯ ou "? for shortcuts" depois dele é o prompt
+ *  redesenhado, ou seja, o convite já foi respondido. Menus sem "Not now" (permissão: "Yes / No") nunca casam. */
+export function conviteDescartavelNaTela(tela: string): { nome: string; tecla: string } | null {
+  const t = semAnsi(desdeAUltimaLimpezaDeTela(tela)).replace(/\s+/g, "").toLowerCase();
+  let achou: RegExpExecArray | null = null;
+  for (const m of t.matchAll(/(\d)\.notnow/g)) achou = m;
+  if (!achou) return null;
+  const antes = t.slice(Math.max(0, achou.index - 800), achou.index);
+  const pergunta = antes.lastIndexOf("?");
+  if (pergunta < 0) return null;
+  const trecho = antes.slice(pergunta + 1);
+  if (!trecho.includes("1.")) return null;
+  let depois = t.slice(achou.index + achou[0].length);
+  if (depois.includes("❯") || depois.includes("?forshortcuts")) return null;
+  for (let i = 0; i < 2; i++) {
+    const r = depois.match(/^\d\.[^\d]{1,40}?(?=\d\.|entertoconfirm|esctocancel|$)/);
+    if (!r) break;
+    depois = depois.slice(r[0].length);
+  }
+  depois = depois.replace(/(entertoconfirm|esctocancel)/g, "").replace(/·/g, "");
+  if (depois.length > 120) return null;
+  const topo = antes.slice(Math.max(0, pergunta - 120), pergunta + 1) + trecho;
+  const nome = topo.includes("trythenewfullscreenrenderer?")
+    ? "convite do renderizador fullscreen"
+    : topo.includes("teachautomodeaboutyourenvironment?")
+      ? "convite para ensinar o ambiente ao auto mode"
+      : "convite com a opção Not now";
+  return { nome, tecla: achou[1] };
+}
+
 /** O diálogo de confiança de pasta do Claude Code ("Is this a directory you created or one you trust?" no
  *  2.1.326 em diante, "Do you trust the files in this folder?" nas versões antigas), que abre no boot para o
  *  cwd e para cada --add-dir ainda não marcado. Mesmo cuidado do auto mode: o buffer é o fluxo bruto do PTY,
@@ -136,7 +171,7 @@ const RE_MARCA_DE_DIALOGO = /esctocancel|doyouwant|\(y\/n\)|1\.yes|1\.no|yes,|no
 const RE_RODAPE_DA_CAIXA_VAZIA = /^(\?forshortcuts(\d+%contextleft)?|\(shift\+tabtocycle\)|[⏵⏸].*|⏎send.*)$/i;
 
 function haDialogoAberto(tela: string): boolean {
-  return ehDialogoDeAutoMode(tela) || ehDialogoDeConfiancaDoClaude(tela) || ehDialogoDeBypass(tela) || telaDeConfiancaDoCodex(tela);
+  return ehDialogoDeAutoMode(tela) || ehDialogoDeConfiancaDoClaude(tela) || ehDialogoDeBypass(tela) || telaDeConfiancaDoCodex(tela) || conviteDescartavelNaTela(tela) !== null;
 }
 
 /** A linha de status do Codex real: dois espaços, texto ("GPT-6.2-Astra high"), " · " e uma pasta absoluta ou ~, seguida

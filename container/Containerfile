@@ -203,6 +203,8 @@ ENV HOME=/home/agente
 ENV CLAUDE_CONFIG_DIR=/home/agente/.claude
 ENV CODEX_HOME=/home/agente/.codex
 ENV LANG=pt_BR.UTF-8
+# A imagem instala o Claude Code como root: o auto-update falharia para o usuário agente e sujaria a tela.
+ENV DISABLE_AUTOUPDATER=1
 
 # Conferência de build: se uma ferramenta prometida não ficou no PATH, a imagem não sai.
 RUN for c in node npm claude codex bun gh yt-dlp ffmpeg pdftotext jq rg sqlite3 python; do \

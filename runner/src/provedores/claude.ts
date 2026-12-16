@@ -169,6 +169,29 @@ export function pularAvisoDoAutoMode(env: Record<string, string>, area: string):
   }
 }
 
+/** Convites do Claude Code 2.1.296 que travam a caixa: o do renderizador fullscreen reaparece até `fullscreenUpsellSeenCount`
+ *  chegar a 3, e o auto-update falha (a imagem instala o CLI como root) e suja a tela. Marca os dois no `.claude.json`
+ *  em todo spawn. Nunca diminui uma contagem maior. Idempotente: não reescreve o arquivo se nada mudou. */
+export function marcarConvitesComoVistos(env: Record<string, string>, area: string): void {
+  const arquivo = arquivoClaudeJson(env);
+  try {
+    const atual = lerClaudeJson(arquivo);
+    let mudou = false;
+    const contagem = typeof atual.fullscreenUpsellSeenCount === "number" ? atual.fullscreenUpsellSeenCount : 0;
+    if (contagem < 3) { atual.fullscreenUpsellSeenCount = 3; mudou = true; }
+    if (atual.autoUpdates !== false) { atual.autoUpdates = false; mudou = true; }
+    if (!mudou) return;
+    gravarJsonAtomico(arquivo, atual);
+    log.info(area, `convites do Claude marcados como vistos em ${arquivo}`);
+  } catch (err) {
+    log.aviso(
+      area,
+      `não consegui marcar os convites do Claude como vistos em ${arquivo} (${err instanceof Error ? err.message : err}); ` +
+        `se o convite do renderizador fullscreen aparecer, o runner responde "Not now" sozinho antes de digitar`,
+    );
+  }
+}
+
 /**
  * Modo API: grava no `.claude.json` em uso que a chave do ambiente já foi aprovada.
  *
@@ -269,6 +292,7 @@ export const motorClaude: Motor = {
   async preparar(ctx) {
     confiarNasPastas(pastasParaConfiar(ctx.cwd, ctx.config.extraArgs ?? []), ctx.env, ctx.a("spawn"));
     pularPrimeiraExecucao(ctx.cwd, ctx.env, ctx.a("spawn"));
+    marcarConvitesComoVistos(ctx.env, ctx.a("spawn"));
     if (ctx.config.permissionMode === "auto") pularAvisoDoAutoMode(ctx.env, ctx.a("spawn"));
     if (ctx.escolha.auth === "api") {
       const chave = ctx.env[ctx.variavelDoModo ?? "ANTHROPIC_API_KEY"];

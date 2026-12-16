@@ -1002,3 +1002,14 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.deepEqual(s.retidos.map((i) => i.texto), ["pedido-da-fila-que-espera"], "retido: o recibo pode ser do Enter do dono");
   assert.equal(s.enterManualPendente, null);
 });
+
+test("Codex: o settings por spawn não leva tui nem DISABLE_AUTOUPDATER (são do Claude)", async () => {
+  logarCodex(amb);
+  const { s, id } = await nova();
+  await s.subir("nova");
+  const arquivo = path.join(amb.estado, id, "runner-hooks", `${id}.settings.json`);
+  if (!fs.existsSync(arquivo)) return;
+  const cfg = JSON.parse(fs.readFileSync(arquivo, "utf8"));
+  assert.equal("tui" in cfg, false);
+  assert.equal(cfg.env?.DISABLE_AUTOUPDATER, undefined);
+});

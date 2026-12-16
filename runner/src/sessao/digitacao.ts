@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
-import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
+import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, conviteDescartavelNaTela, telaDeConfiancaDoCodex } from "./telas.js";
 
 /**
  * Digita e ENVIA. Espera a fila de colagem drenar antes do Enter, que é o
@@ -269,6 +269,8 @@ async function digitar(
   s.marcarAtividade();
   if (s.motor.provedor === "codex") await s.vencerTelaDeConfianca(daFila, proc, envio);
   if (s.proc !== proc) return envio ? terminalTrocado(s, envio) : naoEntrou(s, null, "o terminal foi trocado antes de o texto começar a ser digitado", REENVIAR);
+  if (s.motor.provedor === "claude") await s.vencerConviteDescartavel(daFila, proc, envio);
+  if (s.proc !== proc) return envio ? terminalTrocado(s, envio) : naoEntrou(s, null, "o terminal foi trocado antes de o texto começar a ser digitado", REENVIAR);
   if (s.motor.provedor === "claude") recusarSeEstiverNoAvisoDoAutoMode(s, daFila);
   const pausa = s.motor.pausaAntesDoEnterMs;
   const ehComandoDeBarra = texto.trim().startsWith("/");
@@ -434,6 +436,56 @@ function recusarSeEstiverNoAvisoDoAutoMode(s: Sessao, daFila: boolean): void {
   // Pela fila quem loga é ela, uma vez por bloqueio: a tentativa se repete a cada poucos segundos.
   if (!daFila) log.erro(s.a("entrada"), motivo, comoResolver);
   throw new ErroDeMotor(motivo, "runner:dialogo-auto-mode", comoResolver);
+}
+
+/**
+ * O Claude Code 2.1.296 abre convites com a opção "Not now" ("Try the new fullscreen renderer?", "Teach auto mode about your
+ * environment?"). Com um deles aberto a colagem é engolida, e o foco padrão está em "Yes", então um Enter aceitaria o convite.
+ * Antes de digitar, se a tela mostra um deles, escreve SÓ o dígito do "Not now" (nunca Enter, nunca "1") e espera o convite sumir.
+ * Responde até 3 convites em sequência; se um não fechar, NÃO digita: erro claro.
+ */
+export async function vencerConviteDescartavel(s: Sessao, daFila = false, procDoEnvio: Sessao["proc"] = s.proc, _envio: SemRecibo | null = null): Promise<void> {
+  const area = s.a("entrada");
+  for (let rodada = 0; rodada < 3; rodada++) {
+    if (!s.proc || s.proc !== procDoEnvio) return;
+    const convite = conviteDescartavelNaTela(s.telaInteira());
+    if (!convite) return;
+    log.aviso(area, `o Claude está num ${convite.nome}; respondendo "Not now" com a tecla ${convite.tecla} (sem Enter) antes de digitar o texto`);
+    let novo = "";
+    const ouvir = (t: string) => {
+      novo += t;
+    };
+    s.on("terminal", ouvir);
+    let fechou = false;
+    try {
+      s.escrever(convite.tecla);
+      const limite = Date.now() + 3_000;
+      while (Date.now() < limite) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (s.proc !== procDoEnvio) return;
+        if (novo.length > 0 && !conviteDescartavelNaTela(novo) && !conviteDescartavelNaTela(s.telaInteira())) {
+          fechou = true;
+          break;
+        }
+      }
+    } finally {
+      s.off("terminal", ouvir);
+    }
+    if (!fechou) {
+      const motivo =
+        `O Claude Code está parado num ${convite.nome} e não saiu dele depois de eu apertar ${convite.tecla} ("Not now"). ` +
+        "Não digitei o texto para ele não ser engolido pelo convite.";
+      const comoResolver = comoResolverTelaBloqueada(daFila);
+      if (!daFila) log.erro(area, motivo, comoResolver);
+      throw new ErroDeMotor(motivo, "runner:convite-nao-fechou", comoResolver);
+    }
+  }
+  if (s.proc === procDoEnvio && conviteDescartavelNaTela(s.telaInteira())) {
+    const motivo = "O Claude Code continua abrindo convites com \"Not now\" depois de 3 respostas seguidas. Não digitei o texto para ele não ser engolido.";
+    const comoResolver = comoResolverTelaBloqueada(daFila);
+    if (!daFila) log.erro(s.a("entrada"), motivo, comoResolver);
+    throw new ErroDeMotor(motivo, "runner:convite-nao-fechou", comoResolver);
+  }
 }
 
 /**
