@@ -1689,6 +1689,10 @@ function metaPendente(p) {
     }
     return `<span class="meta" title="entregue">${dsIcone('check')} ${esc(p.hhmm)}</span>`;
   }
+  if (p.estado === 'falhou' && p.tokenIncerto) {   // token isolado e sem resposta do servidor: nada a reenviar
+    return `<span class="meta"><span style="color:#c0392b;font-weight:600">não sei se o token foi guardado</span> ` +
+           `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
+  }
   if (p.estado === 'falhou' && p.tokenGuardado) {   // o token está salvo: não há o que reenviar
     return `<span class="meta"><span style="color:#c0392b;font-weight:600">token guardado, agente não avisado</span> ` +
            `<button class="mini descartar" data-pend="${p.n}">descartar</button></span>`;
@@ -4156,6 +4160,15 @@ function novoClienteId() {
   return 'tela-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
 }
 
+/* Mesmo reconhecimento do servidor (web/lib/token-telegram.js): a mensagem inteira é um token do BotFather. */
+function ehTokenTelegram(texto) {
+  return typeof texto === 'string' && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto.trim());
+}
+function mascaraTokenTelegram(token) {
+  const t = token.trim();
+  return t.split(':')[0] + ':••••••' + t.slice(-4);
+}
+
 function novoPendente(texto) {
   const agora = new Date();
   return {
@@ -4258,6 +4271,13 @@ async function enviarTexto(texto, anexosMsg, opts) {
   if (!texto && !comAnexos) return;
   mostraErro('');
   const pend = novoPendente(texto);
+  if (!comAnexos && ehTokenTelegram(texto)) {
+    // Token isolado: o balão nasce só com a máscara. O texto cru fica em pend.cru só para o envio e some
+    // assim que o servidor responde (ou falha), sem nunca voltar ao balão, ao campo ou ao reenvio.
+    pend.cru = texto;
+    pend.texto = mascaraTokenTelegram(texto);
+    pend.casa = '[token do Telegram guardado com segurança, final ' + texto.trim().slice(-4) + ']';
+  }
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.cid) pend.cid = opts.cid;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
@@ -4282,14 +4302,29 @@ async function mandaTexto(pend, semEsperar) {
   let d;
   // com anexos o servidor pode mandar mais de uma mensagem (marcador não se corta)
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
-                            : { text: pend.texto };
+                            : { text: pend.cru || pend.texto };
   corpo.cliente_id = pend.cid;
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
-    if (e.dados && e.dados.token_guardado && e.dados.mascarado) {   // token guardado, aviso ao agente falhou: só a máscara fica
+    if (pend.cru && !(e.dados && e.dados.token_guardado && e.dados.mascarado)) {
+      // Token isolado e sem a confirmação do servidor (conexão caiu, erro, recusa): o cru não fica para reenviar.
+      pend.cru = null;
+      if (pendentes.includes(pend) && pend.tentativa === tentativa) {
+        pend.recusado = true;
+        pend.tokenIncerto = true;
+        const msg = e.codigo ? e.message
+          : 'Não sei se o token foi guardado: a conexão falhou antes da resposta do servidor. Descarte este balão e cole o token de novo';
+        marcaFalhou(pend, msg, '');
+        mostraErro(msg.replace(/[.\s]+$/, '') + '.');
+      }
+      avisaEntrega(pend, false, e.message);
+      return false;
+    }
+    if (e.dados && e.dados.token_guardado && e.dados.mascarado) {
+      pend.cru = null;   // token guardado, aviso ao agente falhou: só a máscara fica
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         pend.texto = e.dados.mascarado;   // o texto cru não fica no balão, no campo nem para reenviar
         pend.casa = e.dados.marca || null;
@@ -4358,6 +4393,7 @@ async function mandaTexto(pend, semEsperar) {
     btnEnviar.disabled = false;
   }
   // o /send respondeu: a mensagem foi entregue, falta só a cópia na thread
+  pend.cru = null;
   if (d && d.mascarado) {   // era um token: o balão passa a mostrar só a versão mascarada
     pend.texto = d.mascarado;
     pend.casa = d.marca || null;   // o que vai aparecer na thread, para o balão otimista sumir

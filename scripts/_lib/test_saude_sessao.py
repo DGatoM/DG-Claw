@@ -360,6 +360,29 @@ class TestDiagnostico(unittest.TestCase):
         self.assertEqual(interno.get("motor"), "codex")
         self.assertNotIn("login", interno, "o login do Claude nem foi sondado")
 
+    def test_provedor_json_vence_o_descritor_na_escolha_do_motor(self):
+        d = tempfile.mkdtemp(prefix="saude-prov-")
+        self.addCleanup(shutil.rmtree, d, True)
+        arq = Path(d, "provedor.json")
+        velho = dict(os.environ)
+        try:
+            os.environ["DGCLAW_PROVEDOR_JSON"] = str(arq)
+            # descritor diz codex, mas o agente foi trocado para o Claude: vale o provedor.json
+            arq.write_text('{"provedor": "claude", "auth": "assinatura", "modelo": ""}')
+            self.assertFalse(ss._motor_codex(None, "codex"))
+            # descritor diz claude, provedor.json diz codex: vale o provedor.json
+            arq.write_text('{"provedor": "codex"}')
+            self.assertTrue(ss._motor_codex(None, "claude"))
+            # sem arquivo (ou ilegivel): vale o descritor
+            arq.write_text("{ nao e json")
+            self.assertTrue(ss._motor_codex(None, "codex"))
+            arq.unlink()
+            self.assertTrue(ss._motor_codex(None, "codex"))
+            self.assertFalse(ss._motor_codex(None, "claude"))
+        finally:
+            os.environ.clear()
+            os.environ.update(velho)
+
     def test_runner_sem_login_vale_antes_do_diario_nos_dois_motores(self):
         # Agente recem-criado: sem transcricao nenhuma, o runner so diz statusReason runner:sem-login.
         for provedor in ("claude", "codex"):

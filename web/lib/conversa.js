@@ -49,6 +49,16 @@ const NOME_CONTROLE = { 13: 'retorno de carro (Enter)', 27: 'ESC', 127: 'DEL', 2
  * `rotulo` diz onde está o texto ("O texto", "A legenda", "O nome do arquivo"). O dono tem o \r normalizado
  * para \n (colagem de Windows); para o colaborador qualquer \r é recusado. Devolve { texto } ou { erro }.
  */
+/* Códigos de falha do runner que podem ir ao log. Qualquer outro valor (o runner é outro processo) vira um
+   rótulo fixo: texto de fora, com quebra de linha, não forja entradas no registro do serviço. */
+const CODIGOS_LOGAVEIS = new Set(['AGENTE_DE_OUTRO_RUNNER', 'COMANDO_MALFORMADO', 'COMPACTANDO', 'ESPERANDO_DECISAO',
+  'INCERTO', 'MUITO_RAPIDO', 'NAO_TRABALHANDO', 'NO_PTY', 'PERGUNTA_JA_MEXIDA', 'PERGUNTA_JA_RESPONDIDA',
+  'PERGUNTA_PENDENTE', 'RESPOSTA_EM_ANDAMENTO', 'RUNNER_ANTIGO', 'RUNNER_FORA', 'SEM_LOGIN']);
+function codigoConhecido(codigo) {
+  if (codigo == null || codigo === '') return 'sem código';
+  return typeof codigo === 'string' && CODIGOS_LOGAVEIS.has(codigo) ? codigo : 'código desconhecido';
+}
+
 function validaControle(valor, rotulo, { normalizarCR } = {}) {
   let t = String(valor == null ? '' : valor);
   if (normalizarCR) t = t.replace(/\r\n?/g, '\n');
@@ -921,7 +931,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (r.status >= 300) {
         // O token já está guardado, mas o aviso não chegou ao agente: devolve o status de erro da entrega (assim o
         // servidor não conta como resposta do dono) e o corpo diz que o token está salvo, sem nunca devolver o texto cru.
-        log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${(r.corpo && r.corpo.codigo) || 'sem código'}).`);
+        log('aviso', `Token do Telegram de ${agente.slug} guardado, mas o aviso ao agente não foi entregue (HTTP ${r.status}, ${codigoConhecido(r.corpo && r.corpo.codigo)}).`);
         return { status: r.status, corpo: Object.assign({}, r.corpo, { ok: false, token_guardado: true, mascarado: g.mascarado, marca: g.marca,
           erro: `O token do Telegram foi guardado. Não consegui avisar ${agente.nome} agora. Depois de conectar a conta da IA, escreva para ${agente.nome}: "o token do Telegram já está salvo".` }) };
       }
@@ -1007,4 +1017,4 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   };
 }
 
-module.exports = { criarConversa, montarEnvelope, validarRespostas, teclasDaResposta, RX_CLIENTE_ID };
+module.exports = { codigoConhecido, criarConversa, montarEnvelope, validarRespostas, teclasDaResposta, RX_CLIENTE_ID };

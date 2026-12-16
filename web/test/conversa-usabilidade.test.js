@@ -241,3 +241,20 @@ test('token do Telegram com o aviso ao agente falho: o balão fica só com a má
   assert.match(FONTE, /pend\.texto = e\.dados\.mascarado;/);
   assert.match(FONTE, /p\.estado === 'falhou' && p\.tokenGuardado/);
 });
+
+test('token isolado: o balão nasce mascarado e o texto cru não sobrevive à falha de conexão', () => {
+  const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw_x9';
+  const ctx = carrega(['ehTokenTelegram', 'mascaraTokenTelegram']);
+  assert.equal(ctx.ehTokenTelegram(TOKEN), true);
+  assert.equal(ctx.ehTokenTelegram('  ' + TOKEN + '\n'), true);
+  assert.equal(ctx.ehTokenTelegram('aqui ' + TOKEN), false);
+  assert.equal(ctx.mascaraTokenTelegram(TOKEN), '123456789:••••••' + TOKEN.slice(-4));
+  assert.doesNotMatch(ctx.mascaraTokenTelegram(TOKEN), /AAHdqTcv/);
+  // antes da primeira renderização o pendente já tem só a máscara; o cru vai em pend.cru
+  assert.match(FONTE, /pend\.cru = texto;\s*\n\s*pend\.texto = mascaraTokenTelegram\(texto\);/);
+  assert.match(FONTE, /text: pend\.cru \|\| pend\.texto/);
+  // falha sem confirmação do servidor: cru apagado, sem "reenviar", e o texto diz que o estado é desconhecido
+  assert.match(FONTE, /if \(pend\.cru && !\(e\.dados && e\.dados\.token_guardado && e\.dados\.mascarado\)\) \{\s*\n[^\n]*\n\s*pend\.cru = null;/);
+  assert.match(FONTE, /Não sei se o token foi guardado/);
+  assert.match(FONTE, /p\.estado === 'falhou' && p\.tokenIncerto/);
+});

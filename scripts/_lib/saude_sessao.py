@@ -722,12 +722,34 @@ def estado_do_login(config_dir=None, cache_s=300):
     return res
 
 
+def _provedor_json():
+    """O `provedor` gravado no provedor.json da sessao principal, ou None. O runner da prioridade a
+    esse arquivo sobre o descritor (config.provider); o diagnostico segue a mesma ordem. O arquivo fica
+    na pasta de estado do runner (DGCLAW_PROVEDOR_JSON, a pasta de RUNNER_STATE_FILE ou ~/.plataforma)."""
+    arq = os.environ.get("DGCLAW_PROVEDOR_JSON")
+    if not arq:
+        estado = os.environ.get("RUNNER_STATE_FILE")
+        pasta = Path(estado).parent if estado else Path.home() / ".plataforma"
+        arq = str(pasta / "provedor.json")
+    try:
+        d = json.loads(Path(arq).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        print(f"[saude] nao consegui ler {arq} ({e}); vale o descritor", file=sys.stderr)
+        return None
+    prov = d.get("provedor") if isinstance(d, dict) else None
+    return prov.strip().lower() if isinstance(prov, str) and prov.strip() else None
+
+
 def _motor_codex(caminho, provider):
     """True quando ha sinal de que o agente roda no Codex: o diario e um rollout do Codex
-    (rollout-*.jsonl) ou o card declara o provedor codex. Sem sinal, vale o padrao (Claude)."""
+    (rollout-*.jsonl) ou o provedor efetivo e codex (provedor.json primeiro, como no runner, e so
+    depois o descritor do card). Sem sinal, vale o padrao (Claude)."""
     if caminho and Path(str(caminho)).name.startswith("rollout-"):
         return True
-    return str(provider or "").strip().lower() in ("codex", "codex-cli")
+    efetivo = _provedor_json() or str(provider or "").strip().lower()
+    return efetivo in ("codex", "codex-cli")
 
 
 def diagnosticar(slug=None, jsonl=None, agora=None, checar_vida=True, vivo=None, checar_login=None):

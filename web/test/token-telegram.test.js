@@ -265,3 +265,13 @@ test('rota com gravador real: casa de agente comum recebe o .env e o runner só 
     assert.ok(!todosCorpos(s.rAna).includes(TOKEN));
   } finally { await s.fechar(); }
 });
+
+test('log do aviso falho: só código de lista fechada, o resto vira rótulo fixo (sem forjar linhas)', () => {
+  const { codigoConhecido } = require('../lib/conversa');
+  assert.equal(codigoConhecido('RUNNER_FORA'), 'RUNNER_FORA');
+  assert.equal(codigoConhecido(undefined), 'sem código');
+  assert.equal(codigoConhecido(''), 'sem código');
+  assert.equal(codigoConhecido('RUNNER_FORA\n[2026-12-16] [info] forjado'), 'código desconhecido');
+  assert.equal(codigoConhecido({ a: 1 }), 'código desconhecido');
+  assert.equal(codigoConhecido('OUTRO'), 'código desconhecido');
+});
