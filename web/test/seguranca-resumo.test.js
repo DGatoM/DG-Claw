@@ -335,6 +335,15 @@ test('DOM: só dependência do próprio DG Claw, mesmo crítica e sem janela, n�
   assert.equal(p.selos.some((e) => e.id === 'seloSeguranca' && e.hidden === false), true);
 });
 
+test('tela Segurança: janela aberta decide o texto do cartão, mesmo em achado só do DG Claw', () => {
+  const SG = require('../public/seguranca');
+  const a = { id: 'X', nivel: 2, estado: 'aberto', severidade: 'MEDIUM', nome_simples: 'Falha em cross-spawn', componente: 'cross-spawn', so_dgclaw: true, janela: true, onde: ['DG Claw: package-lock.json'], correcao: {} };
+  const html = SG.cardAcaoHtml(a, AGORA);
+  assert.match(html, /tirar-do-ar/);
+  assert.doesNotMatch(html, /Nada pede para tirar o sistema do ar/);
+  assert.match(html, /Tirar do ar&quot; é a proteção disponível/);
+});
+
 test('tela Segurança: dependência do próprio DG Claw não oferece "Tirar do ar"', () => {
   const SG = require('../public/seguranca');
   const R = require('../public/ronda-comum');

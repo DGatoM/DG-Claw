@@ -109,7 +109,7 @@ Aditivo: `ronda.json` antigo continua válido; quem não conhece os campos trata
 - `achados[].relevancia_motivo`: texto de molde fixo da ronda (ou `null` em `aplica`).
 - `achados[].severidade_fonte`: só quando a gravidade foi reduzida (`a-confirmar`); `severidade` fica no máximo `MEDIUM`. O `a-confirmar` de gravidade Média ou maior na fonte fica sempre listado (nível 3, sem janela), mesmo sem correção ou já visto.
 - `achados[].janela` (boolean): o painel só abre a janela sozinho com `true`, e só o botão Tirar do ar do cartão também. Achado com `janela: true` por `emergencia` da curadoria vai para o nível 2, qualquer que seja a gravidade.
-- Texto da fonte que cita só Windows ou macOS leva no máximo a `a-confirmar` (`plataforma-no-texto`, ou `plataforma-explorada` se for KEV). `nao-se-aplica` por plataforma só vem da curadoria. Curadoria por CVE de um USN só vale se cobrir todas as CVEs dele.
+- Texto da fonte que cita só Windows ou macOS leva no máximo a `a-confirmar` (`plataforma-no-texto`, ou `plataforma-explorada` se for KEV). `nao-se-aplica` por plataforma só vem da curadoria. Curadoria por CVE de um USN só exclui se cobrir todas as CVEs dele (ids, aliases e CVEs do mapa dos pacotes); item `aplica` ou com `emergencia` de qualquer CVE prevalece. A explorada (KEV) em `a-confirmar` fica listada no nível 3 mesmo com gravidade desconhecida.
 - Rodada com coleta parcial não descarta nem rebaixa o achado que antes era `aplica` (a origem pode só não ter sido lida); e, com a CISA fora do ar, o achado que já constava como explorado continua explorado (o registro guarda `kev_anterior`).
 - `nao_se_aplica`: até 200 itens `{"id", "componente", "severidade_fonte", "motivo", "motivo_codigo"}`. `motivo_codigo`:
   `so-windows`, `so-macos`, `outra-plataforma`, `so-desenvolvimento`, `sem-versao-confirmada`, `plataforma-explorada`, `plataforma-no-texto`, `curadoria`.
@@ -178,7 +178,7 @@ binário, sem corte da lista; só o kernel em execução (`kernel_em_execucao`) 
 `linux-headers-*` nem `linux-tools-*`; pacote que só começa com "linux" confere os próprios binários), sem ação do catálogo e sem `explorada_ativamente`. Fica fora do aviso único, do selo e da contagem
 por nível (que, como em `aguardando_correcao`, ganha um campo próprio em `dgclaw seguranca estado`: `atualizacoes_sistema: {"total"}`).
 Vale para os níveis 2 e 3; `nivel` e `severidade` ficam como o motor calculou, só para registro, e a tela não mostra gravidade nem cor de
-alerta. Na ordenação do `ronda.json`, a explorada (KEV) vem primeiro e o segundo plano (`aguardando` e este estado) vai para o fim, antes do corte de 80 achados; o recado sai da lista completa, antes do corte. Não é desfazível nem aplicável pelo painel (`409`), e não é
+alerta. Na ordenação do `ronda.json`, o achado com janela aberta vem antes de tudo, depois a explorada (KEV) e o segundo plano (`aguardando` e este estado) vai para o fim, antes do corte de 80 achados; o recado sai da lista completa, antes do corte. Não é desfazível nem aplicável pelo painel (`409`), e não é
 "tratado": segue reavaliado a cada rodada e some quando o pacote é atualizado.
 
 `como_corrigir` é único: "Já existe correção pelo canal normal de atualização do Ubuntu. Com a atualização automática ligada (o padrão do

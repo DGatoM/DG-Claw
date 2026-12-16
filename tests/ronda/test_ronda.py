@@ -3296,6 +3296,75 @@ class Relevancia(Base):
         self.assertIsNone(self.achado(usn))
         self.assertEqual([n["id"] for n in self.json_ronda()["nao_se_aplica"]], [usn])
 
+    def usn_curado(self, usn, aliases, itens, mapa=()):
+        r = reg_ubuntu(usn, "CVE-2026-61001", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        r["aliases"] = list(aliases)
+        if mapa:
+            r["affected"][0]["database_specific"] = {"cves_map": {"cves": [{"id": c, "severity": [{"type": "Ubuntu", "score": "high"}]} for c in mapa]}}
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]
+        S["osv_vulns"][usn] = r
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"), {"versao": 1, "itens": itens})
+        self.ronda("executar", "--sem-avisar")
+
+    def test_usn_com_segunda_cve_so_no_mapa_dos_pacotes_nao_cai_por_exclusao_da_primeira(self):
+        self.usn_curado("USN-9997-1", ["CVE-2026-61001"], [{"id": "CVE-2026-61001", "relevancia": "nao-se-aplica", "motivo": "curadoria"}], mapa=["CVE-2026-61002"])
+        self.assertEqual(self.achado("USN-9997-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_usn_com_varias_cves_nao_cai_por_exclusao_de_alias_ghsa(self):
+        self.usn_curado("USN-9998-1", ["CVE-2026-61001", "CVE-2026-61002", "GHSA-aaaa-bbbb-cccc"],
+                        [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "nao-se-aplica", "motivo": "curadoria"}])
+        self.assertEqual(self.achado("USN-9998-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_usn_com_cve_excluida_e_cve_que_aplica_prevalece_o_aplica_em_qualquer_ordem(self):
+        self.usn_curado("USN-9999-1", ["CVE-2026-61001", "CVE-2026-61002"],
+                        [{"id": "CVE-2026-61001", "relevancia": "nao-se-aplica", "motivo": "curadoria"},
+                         {"id": "CVE-2026-61002", "relevancia": "aplica"}])
+        self.assertEqual(self.achado("USN-9999-1")["relevancia"], "aplica")
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_curadoria_com_byte_invalido_em_utf8_nao_derruba_a_rodada(self):
+        caminho = self.p("opt/dgclaw/app/seguranca/relevancia.json")
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        with open(caminho, "wb") as f:
+            f.write(b'{"versao": 1, "itens": [\xff]}')
+        self.vuln_npm("GHSA-aaaa-bbbb-cccc", "express", "4.17.1", sev="HIGH")
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(self.achado("GHSA-AAAA-BBBB-CCCC"))
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("está ilegível", log)
+        self.assertIn("segui sem a curadoria", log)
+
+    def test_explorada_a_confirmar_com_gravidade_desconhecida_fica_listada_no_nivel_3_sem_janela(self):
+        self.lock_raiz({"cross-spawn": {"version": "7.0.3"}})
+        reg = self.vuln_npm("GHSA-aaaa-bbbb-cccc", "cross-spawn", "7.0.3", sev="UNKNOWN", resumo=self.WIN)
+        reg["aliases"] = ["CVE-2026-31338"]
+        S["kev"] = [{"cveID": "CVE-2026-31338", "dateAdded": "2026-10-20"}]
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("GHSA-AAAA-BBBB-CCCC")
+        self.assertIsNotNone(a, "explorada não some por a fonte não ter gravidade conhecida")
+        self.assertEqual((a["relevancia"], a["nivel"], a["janela"], a["explorada_ativamente"]), ("a-confirmar", 3, False, True))
+        self.assertEqual(self.json_ronda()["nao_se_aplica"], [])
+
+    def test_corte_de_80_achados_nunca_tira_o_unico_com_janela(self):
+        nomes = [f"pacote-{i:02d}" for i in range(81)]
+        self.lock_raiz({n: {"version": "1.0.0"} for n in nomes})
+        for i, n in enumerate(nomes[:80]):
+            letras = "abcdefghij"
+            self.vuln_npm(f"GHSA-aaaa-bbbb-{letras[i // 10]}{letras[i % 10]}aa", n, "1.0.0", sev="HIGH")
+        self.vuln_npm("GHSA-zzzz-zzzz-zzzz", nomes[80], "1.0.0", sev="MEDIUM")
+        self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                     {"versao": 1, "itens": [{"id": "GHSA-zzzz-zzzz-zzzz", "relevancia": "aplica", "emergencia": True}]})
+        self.ronda("executar", "--sem-avisar")
+        achados = self.json_ronda()["achados"]
+        self.assertEqual(len(achados), 80)
+        self.assertEqual(achados[0]["id"], "GHSA-ZZZZ-ZZZZ-ZZZZ")
+        self.assertIs(achados[0]["janela"], True)
+        self.assertEqual(self.json_ronda()["achados"][0]["nivel"], 2)
+
     def test_emergencia_da_curadoria_com_gravidade_media_vai_para_o_nivel_2_com_janela(self):
         self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
                      {"versao": 1, "itens": [{"id": "GHSA-aaaa-bbbb-cccc", "relevancia": "aplica", "emergencia": True}]})

@@ -135,9 +135,10 @@
     } else {
       const paliativo = !!(a.correcao && a.correcao.paliativo);
       const aviso = paliativo ? 'Esta é uma proteção provisória, enquanto a correção oficial não sai.' + (a.paliativo && a.paliativo.efeito ? ' ' + a.paliativo.efeito : '') + ' Não pede reinício e dá para desfazer depois.'
-        : pode ? R.avisoReinicio(a) : (R.ehDoProprioDgclaw(a)
-          ? 'A correção chega na próxima atualização do DG Claw. Nada pede para tirar o sistema do ar por causa disto.'
-          : a.janela === true ? 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.'
+        : pode ? R.avisoReinicio(a) : (a.janela === true
+          ? 'A correção ainda não está pronta. Enquanto isso, o botão "Tirar do ar" é a proteção disponível.'
+          : R.ehDoProprioDgclaw(a)
+            ? 'A correção chega na próxima atualização do DG Claw. Nada pede para tirar o sistema do ar por causa disto.'
             : 'A correção ainda não está pronta. A ronda confere a cada rodada e avisa quando ela sair. Em caso de dúvida, fale com o Admin.');
       corpo = '<p class="rp-aviso">' + esc(aviso) + '</p>' +
         '<div class="rp-acoes">' +

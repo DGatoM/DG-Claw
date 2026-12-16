@@ -2399,8 +2399,8 @@ def carregar_relevancia():
     except FileNotFoundError:
         log_linha(f"AVISO a curadoria de relevância '{caminho}' não existe; só a classificação automática vale. Rode sudo dgclaw atualizar para reinstalar os arquivos.")
         return {}
-    except (OSError, json.JSONDecodeError) as e:
-        log_linha(f"AVISO a curadoria de relevância '{caminho}' está ilegível ({erro_curto(e)}); só a classificação automática vale.")
+    except (OSError, ValueError) as e:   # ValueError cobre JSONDecodeError e UnicodeDecodeError (byte inválido em UTF-8)
+        log_linha(f"AVISO a curadoria de relevância '{caminho}' está ilegível ({erro_curto(e)}); segui sem a curadoria, só a classificação automática vale.")
         return {}
     if not isinstance(doc, dict) or doc.get("versao") != 1 or not isinstance(doc.get("itens"), list):
         log_linha(f"AVISO a curadoria '{caminho}' precisa ser {{\"versao\": 1, \"itens\": [...]}}; recebi {limpa(json.dumps(doc), 100)}. Só a classificação automática vale.")
@@ -2419,20 +2419,27 @@ def carregar_relevancia():
 
 def item_da_curadoria(a, curadoria):
     """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item só por CVE (um USN junta várias)
-    que NÃO é 'aplica' só vale se cobrir TODAS as CVEs do achado: uma CVE sem exclusão (por exemplo, explorada) mantém o achado de pé."""
+    só vale como exclusão se TODAS as CVEs do achado (ids, aliases e CVEs do mapa dos pacotes) tiverem item que não seja 'aplica':
+    qualquer item 'aplica' ou com emergência prevalece. Exclusão por alias que não é CVE não diz a qual CVE se refere: só vale
+    quando o achado tem uma CVE ou menos."""
     if not curadoria:
         return None
     proprios = equivalentes({a["id"]} | ({a["key"]} if not cve_de_texto(a["key"]) else set()))   # a `key` de um USN é uma das CVEs
     item = next((curadoria[i] for i in sorted(proprios) if i in curadoria), None)
     if item:
         return item
-    cves = cves_do_achado(a)
-    achados = [(c, next((curadoria[i] for i in sorted(equivalentes({c})) if i in curadoria), None)) for c in sorted(cves)]
-    itens = [it for _, it in achados if it]
+    cves = cves_do_achado(a) | {c for c in (cve_de_texto(x) for x in a.get("cves_mapa") or []) if c}
+    por_cve = [next((curadoria[i] for i in sorted(equivalentes({c})) if i in curadoria), None) for c in sorted(cves)]
+    ids_cves = set().union(*(equivalentes({c}) for c in cves)) if cves else set()
+    por_alias = [curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria and i not in ids_cves]
+    itens = [it for it in por_cve if it] + por_alias
     if not itens:
-        return next((curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria), None)
-    if len(cves) > 1 and any(it is None for _, it in achados):
-        return next((it for it in itens if it["relevancia"] == "aplica"), None)
+        return None
+    vence = next((it for it in itens if it["relevancia"] == "aplica" or it.get("emergencia") is True), None)
+    if vence:
+        return vence
+    if len(cves) > 1 and any(it is None for it in por_cve):
+        return None
     return itens[0]
 
 
@@ -3695,7 +3702,7 @@ def _rodada(cfg, sem_avisar):
                 nivel = 2
             elif relevancia == "a-confirmar":
                 # falha em dúvida não some por ser antiga ou sem correção: fica listada (nível 3, sem janela) até a equipe confirmar
-                if sev_fonte not in ("CRITICAL", "HIGH", "MEDIUM"):
+                if sev_fonte not in ("CRITICAL", "HIGH", "MEDIUM") and not a.get("kev"):   # explorada fica listada, qualquer que seja a gravidade da fonte
                     omitidos_n3 += 1
                     continue
             elif not (a["severidade"] in ("CRITICAL", "HIGH", "MEDIUM") and (tem_correcao(a) or a["novo_na_fonte"])):
@@ -3841,8 +3848,8 @@ def _rodada(cfg, sem_avisar):
                 ja.append(item)
         # contrato de rodada antiga reaproveitado (sem os campos de relevância): sai com o lado conservador, "aplica" e janela fechada
         resultado = [o if o.get("relevancia") else dict(o, relevancia="aplica", relevancia_motivo=None, janela=False) for o in resultado]
-        # explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
-        resultado.sort(key=lambda o: (not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
+        # janela aberta (emergência) e explorada (KEV) primeiro; o segundo plano (que não pede decisão ao dono) vai para o fim: no corte de 80, nunca empurram para fora um achado que pede ação
+        resultado.sort(key=lambda o: (not o.get("janela"), not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
         novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
