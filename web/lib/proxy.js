@@ -5,7 +5,8 @@
 // O segredo nunca vai para log nem para resposta.
 
 const fs = require('node:fs');
-const { servirFachada, cabecalhosDeDados } = require('./painel-fachada');
+const { servirFachada, cabecalhosDeDados, servirNovnc } = require('./painel-fachada');
+const { criarFiltroRfb } = require('./tela-rfb');
 const http = require('node:http');
 const { erroJson, paginaErro, ipDoPedido, esquemaDoPedido, hostDoPedido, lerCorpo } = require('./http');
 const { NOME_COOKIE } = require('./auth');
@@ -27,7 +28,7 @@ function valorSeguro(v) {
   return /^[\x20-\x7e]*$/.test(s) ? s : encodeURIComponent(s);
 }
 
-function criarProxy({ config, registro, log, cofreRotas }) {
+function criarProxy({ config, registro, log, cofreRotas, novnc }) {
   const cacheSegredo = new Map(); // caminho -> { mtimeMs, valor }
   const socketsAbertos = new Set(); // conexões WebSocket, para fechar junto com o servidor
   const deColaborador = new Set(); // { colaborador_id (ausente no dono), valeAinda() (opcional), sessaoHash, socket, psocket }
@@ -156,6 +157,17 @@ function criarProxy({ config, registro, log, cofreRotas }) {
   }
 
   function encaminhar(req, res, slug, usuario, corpoLido, aoTerminar, quem, corpoJaConferido) {
+    // A Tela (noVNC) e servida pelo Web com os arquivos do servidor, sem consultar o container do agente.
+    if (['GET', 'HEAD'].includes(req.method) && new URL(req.url, 'http://local').pathname.startsWith('/p/' + slug + '/tela/novnc/')) {
+      // So serve a Tela de agente que existe e tem painel.
+      const dn = destino(slug);
+      if (dn.status) {
+        if (/\btext\/html\b/.test(String(req.headers.accept || ''))) paginaErro(res, dn.status, 'Painel indisponível', dn.motivo);
+        else erroJson(res, dn.status, dn.motivo);
+        return;
+      }
+      return servirNovnc(req, res, slug, novnc);
+    }
     // Corpo lido por outro caminho (cofre, legado): a sessão é conferida de novo antes de abrir a conexão.
     if (!corpoJaConferido && corpoLido && quem && quem.colaborador_id && typeof quem.valeAinda === 'function' && !quem.valeAinda()) return recusaSessaoVelha(res, slug, quem);
     const d = destino(slug);
@@ -206,6 +218,29 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     else req.pipe(preq);
   }
 
+  /** Tela do agente: so deixa passar ao navegador o handshake RFB que oferece apenas a senha da Tela; depois liga direto. */
+  function filtrarTela(slug, psocket, socket, phead) {
+    const filtro = criarFiltroRfb();
+    let direto = false;
+    const entregar = (pedaco) => {
+      const r = filtro(pedaco);
+      if (r.fim !== null && r.fim !== 'ok') {
+        log('aviso', `Proxy /p/${slug}: a Tela do agente pediu um handshake RFB que o DG Claw nao aceita (${r.fim}); fechei a conexao.`);
+        socket.destroy(); psocket.destroy();
+        return;
+      }
+      if (r.liberar.length) socket.write(r.liberar);
+      if (r.fim === 'ok') {
+        direto = true;
+        psocket.off('data', aoReceber);
+        psocket.pipe(socket);
+      }
+    };
+    function aoReceber(pedaco) { if (!direto) entregar(pedaco); }
+    psocket.on('data', aoReceber);
+    if (phead && phead.length) entregar(phead);
+  }
+
   /** WebSocket/Upgrade: abre a mesma conexão no painel e liga os dois lados. */
   function upgrade(req, socket, head, slug, usuario, quem) {
     const d = destino(slug);
@@ -218,6 +253,11 @@ function criarProxy({ config, registro, log, cofreRotas }) {
     const h = cabecalhosParaPainel(req, usuario, segredo, agente, quem);
     h.connection = 'Upgrade';
     h.upgrade = req.headers.upgrade;
+    // Tela do agente: o RFB e conferido aqui no host, entao o WebSocket nao pode vir comprimido.
+    let caminho = '';
+    try { caminho = new URL(req.url, 'http://local').pathname; } catch { caminho = ''; }
+    const ehTela = caminho === '/p/' + slug + '/tela/websockify';
+    if (ehTela) delete h['sec-websocket-extensions'];
     const preq = http.request({ host: '127.0.0.1', port: agente.porta_painel, method: req.method, path: req.url, headers: h });
     preq.on('upgrade', (pres, psocket, phead) => {
       // A sessão pode ter sido encerrada ou travada enquanto o painel respondia: confere ANTES de qualquer byte chegar ao navegador.
@@ -230,6 +270,11 @@ function criarProxy({ config, registro, log, cofreRotas }) {
           return;
         }
       }
+      if (ehTela && pres.headers['sec-websocket-extensions'] !== undefined) {
+        log('aviso', `Proxy /p/${slug}: a Tela do agente respondeu com extensao de WebSocket (compressao) que o DG Claw nao pediu, e o RFB nao pode ser conferido assim; fechei a conexao.`);
+        socket.destroy(); psocket.destroy();
+        return;
+      }
       let cab = `HTTP/1.1 ${pres.statusCode} ${pres.statusMessage}\r\n`;
       // Set-Cookie do painel não passa para o navegador (mesma regra do HTTP comum).
       for (let i = 0; i < pres.rawHeaders.length; i += 2) {
@@ -237,7 +282,7 @@ function criarProxy({ config, registro, log, cofreRotas }) {
         cab += `${pres.rawHeaders[i]}: ${pres.rawHeaders[i + 1]}\r\n`;
       }
       socket.write(`${cab}\r\n`);
-      if (phead && phead.length) socket.write(phead);
+      if (!ehTela && phead && phead.length) socket.write(phead);
       if (head && head.length) psocket.write(head);
       socketsAbertos.add(socket); socketsAbertos.add(psocket);
       // WebSocket com conferência (colaborador, ou dono com cadeado ligado): guardado para fechar quando a sessão deixar de valer ou travar.
@@ -248,7 +293,9 @@ function criarProxy({ config, registro, log, cofreRotas }) {
       }
       socket.on('close', () => socketsAbertos.delete(socket));
       psocket.on('close', () => socketsAbertos.delete(psocket));
-      psocket.pipe(socket); socket.pipe(psocket);
+      if (ehTela) filtrarTela(slug, psocket, socket, phead);
+      else psocket.pipe(socket);
+      socket.pipe(psocket);
       psocket.on('error', () => socket.destroy());
       socket.on('error', () => psocket.destroy());
       socket.on('close', () => psocket.destroy());

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/_comum.sh"
+registrar "$@"
+# So o que o instalador usa: dpkg-query -W -f=<formato> <pacote>.
+# DGCLAW_STUB_NOVNC_STATUS=<Status literal>: o que o dpkg-query imprime para o novnc (ex.: "hold ok installed").
+# DGCLAW_STUB_DPKGQ_ERRO=1: falha por outro motivo, sem "no packages found".
+# Sem nada disso, o pacote conta como instalado se estiver em DGCLAW_STUB_INSTALADOS, e como sem registro se nao.
+pacote="${*: -1}"
+if [ -n "${DGCLAW_STUB_DPKGQ_ERRO:-}" ]; then
+    echo "dpkg-query: erro ao abrir o banco de dados" >&2
+    exit 2
+fi
+if [ "$pacote" = novnc ] && [ -n "${DGCLAW_STUB_NOVNC_STATUS:-}" ]; then
+    printf '%s' "$DGCLAW_STUB_NOVNC_STATUS"
+    exit 0
+fi
+if esta_na_lista instalados "$pacote" "${DGCLAW_STUB_INSTALADOS:-}"; then
+    printf 'install ok installed'
+    exit 0
+fi
+echo "dpkg-query: no packages found matching $pacote" >&2
+exit 1
