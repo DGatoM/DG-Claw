@@ -163,6 +163,15 @@ const RE_MARCADOR_NO_INICIO = /^[\s│┃|]*[❯›]/;
 const RE_SO_MOLDURA = /^[\s│┃|╭╮╰╯┌┐└┘─━]*$/;
 const RE_TRACO_DE_MOLDURA = /[╭╮╰╯┌┐└┘─━]/g;
 const MOLDURA_MINIMA = 40;
+/** Distância física máxima (contando linhas em branco do meio) da borda de baixo da caixa com moldura até a última linha
+ *  ocupada da tela. O rodapé real tem até 3 linhas; 6 dá folga para uma linha quebrada e uma linha em branco. Resíduo aceito de
+ *  propósito: uma caixa antiga seguida de até 6 linhas de saída continua identificada, o que é bem menos que na main (com 40
+ *  linhas ela aceitava ~35). Lista fechada de rodapés foi recusada: um rodapé desconhecido viraria suspensão em produção. */
+const MAX_LINHAS_DEPOIS_DA_BORDA = 6;
+
+/** O que a tela sozinha não diz: de qual motor ela é e onde o cursor está (linha relativa ao topo da janela visível, a mesma
+ *  numeração das linhas de `telaAtual()`). Sem contexto a leitura é a de sempre. */
+export type ContextoDaTela = { provedor?: string; linhaDoCursor?: number | null };
 
 /** Uma linha só é a borda da caixa se tiver SÓ moldura e espaços e ao menos 40 caracteres de moldura (a borda real ocupa a
  *  largura do terminal). Uma linha curta, ou que começa com ─ mas tem texto, é conteúdo do rascunho.
@@ -183,10 +192,14 @@ function ehLimiteDaCaixa(linha: string): boolean {
  *     trecho final de linhas com cara de rodapé; uma linha assim no meio do rascunho, com texto depois dela, é conteúdo.
  *  Um menu com uma opção marcada ("❯ Yes", a pergunta acima e "No" abaixo) não tem nada disso e NÃO é caixa.
  *
+ *  No Claude (contexto.provedor === "claude") o terminal é alto e a tela guarda caixas antigas: o Claude sempre desenha as duas
+ *  bordas, então a caixa sem moldura é duvidosa; a geometria (❯ na coluna 0, bordas sem recuo e do mesmo comprimento) e o
+ *  cursor DENTRO da caixa (entre as duas bordas) são exigidos, senão a leitura é duvidosa.
+ *
  *  Devolve null quando não há marcador, "ambigua" quando outro marcador divide a mesma caixa e "duvidosa" quando há
  *  marcador mas a estrutura não se confirma (borda de baixo sem a de cima, ou o contrário, ou nenhum rodapé): quem lê
  *  trata como estado indeterminado, que mantém a suspensão. */
-function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
+function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; bruto: string; linhaUnica: boolean; marcaDeDialogoDepois: boolean } | "ambigua" | "duvidosa" | null {
   const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
   let l = -1;
   for (let i = linhas.length - 1; i >= 0; i--) {
@@ -200,6 +213,9 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
   let acima = l - 1;
   while (acima >= 0 && linhas[acima].trim() === "") acima--;
   const bordaAcima = acima >= 0 && ehLimiteDaCaixa(linhas[acima]);
+  const ehClaude = contexto?.provedor === "claude";
+  // O Claude sempre desenha as duas bordas: o caminho sem moldura (feito para o Codex) num Claude é um marcador antigo no histórico.
+  if (ehClaude && !bordaAcima) return "duvidosa";
   // Outro marcador no começo de linha dentro da mesma caixa (sem limite entre eles). Com moldura só a borda encerra a busca:
   // uma linha em branco pode estar no meio de um rascunho de vários parágrafos, e um parágrafo que começa com ❯ ou › não
   // pode passar por "o marcador da caixa". Sem moldura (Codex) o editor ativo termina na primeira linha em branco acima do
@@ -222,6 +238,25 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
     // Mais de uma linha plausível de borda abaixo do marcador (um separador dentro do rascunho e a borda de verdade): não dá
     // para saber qual delas fecha a caixa, e o texto entre as duas pode ser do dono. Estado duvidoso, a suspensão se mantém.
     if (bordas > 1) return "duvidosa";
+    if (fim >= 0) {
+      let ultima = linhas.length - 1;
+      while (ultima >= 0 && linhas[ultima].trim() === "") ultima--;
+      if (ultima - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+      if (ehClaude) {
+        // Geometria da caixa real do Claude (conferida no CLI em 120x200): o ❯ na coluna 0 e as duas bordas sem recuo e do
+        // mesmo comprimento. Um separador recuado dentro de um rascunho, com um ❯ literal, não passa por borda.
+        if (!linhas[l].startsWith("❯")) return "duvidosa";
+        // A borda de cima fica colada no marcador: um separador dezenas de linhas acima, com linhas em branco no meio, é resíduo
+        // de um redesenho parcial, não a borda desta caixa.
+        if (acima !== l - 1) return "duvidosa";
+        if (linhas[acima].startsWith(" ") || linhas[fim].startsWith(" ")) return "duvidosa";
+        if (linhas[acima].trimEnd().length !== linhas[fim].trimEnd().length) return "duvidosa";
+        // O cursor tem de estar na área de digitação (da linha do marcador até a última antes da borda de baixo). Cursor longe,
+        // acima ou abaixo, é redesenho parcial ou outro campo, e a caixa vista pode ser um resíduo.
+        const cursor = contexto?.linhaDoCursor;
+        if (cursor === null || cursor === undefined || !(l <= cursor && cursor < fim)) return "duvidosa";
+      }
+    }
   } else {
     // Sem moldura (Codex): o fim da tela é o bloco final feito de linhas de rodapé ou em branco, e antes dele, no Codex real, a linha
     // de status ("  <modelo> <esforço> · <pasta>"). A evidência positiva é esse bloco: a linha de status e/ou uma linha de atalhos.
@@ -255,42 +290,63 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
   const depois = linhas.slice(fim).filter((_, i) => fim + i !== indiceDaLinhaDeStatus);
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
-  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), marcaDeDialogoDepois };
+  return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois };
+}
+
+/** O conteúdo da caixa com SÓ os espaços removidos: os caracteres de desenho ficam. `compacta` apaga todo o bloco U+2500 a U+257F,
+ *  e um rascunho feito só de desenho (um diagrama ─╭╮│) viraria "" e a caixa seria lida como vazia.
+ *  A moldura lateral (│ ou ┃) só sai quando a posição prova que é moldura: na mesma coluna do canto ╭ ou ╮ da borda de cima.
+ *  Fora dessa coluna (ou sem borda de cima, ou com caractere largo deslocando a linha) o │ conta como conteúdo: o lado do
+ *  erro é ler a caixa como ocupada, nunca como vazia. `linhasDaCaixa` começa na linha do marcador, ainda com ele. */
+function conteudoBruto(linhasDaCaixa: string[], bordaDeCima: string | null): string {
+  const esq = bordaDeCima === null ? -1 : bordaDeCima.search(/[╭┌┏]/);
+  const dirBorda = bordaDeCima === null ? "" : bordaDeCima.trimEnd();
+  const dir = /[╮┐┓]$/.test(dirBorda) ? dirBorda.length - 1 : -1;
+  const semMoldura = linhasDaCaixa.map((linha, n) => {
+    let x = linha;
+    const fimDaLinha = x.trimEnd().length - 1;
+    if (dir >= 0 && fimDaLinha === dir && /[│┃]/.test(x[dir])) x = x.slice(0, dir);
+    if (n === 0) return x.replace(RE_MARCADOR_NO_INICIO, "");
+    if (esq >= 0 && /[│┃]/.test(x[esq] ?? "") && x.slice(0, esq).trim() === "") x = x.slice(esq + 1);
+    return x;
+  });
+  return semMoldura.join("").replace(/\s+/g, "");
 }
 
 /** Olha o fim da tela e diz se a caixa de composição traz EXATAMENTE o texto digitado (o conteúdo inteiro, tolerante
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que
  *  mudou poderia mandar um rascunho do dono ou confirmar um diálogo de permissão. */
-export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
+export function estadoDaCaixa(tela: string, texto: string, contexto?: ContextoDaTela): EstadoDaCaixa {
   if (haDialogoAberto(tela)) return "indeterminada";
-  const caixa = lerCaixa(tela);
+  const caixa = lerCaixa(tela, contexto);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
-  if (caixa.conteudo === "") return "vazia";
+  // No Claude, uma caixa em branco com várias linhas entre o ❯ e a borda pode ser um rascunho feito só de quebras de linha: só a de uma linha é vazia.
+  if (caixa.conteudo === "") return caixa.bruto === "" && (contexto?.provedor !== "claude" || caixa.linhaUnica) ? "vazia" : "indeterminada";
   return caixa.conteudo === compacta(texto) ? "mesmo-texto" : "indeterminada";
 }
 
 /** A tela de agora mostra um diálogo (permissão, pergunta, aviso de modo)? Olha só o que é do diálogo: as telas de aviso
  *  conhecidas e as marcas de diálogo ABAIXO do marcador da caixa. O texto da própria caixa não conta (o pedido pode
  *  conter "yes," e continua sendo só um pedido). */
-export function haDialogoNaTela(tela: string): boolean {
+export function haDialogoNaTela(tela: string, contexto?: ContextoDaTela): boolean {
   if (haDialogoAberto(tela)) return true;
-  const caixa = lerCaixa(tela);
+  const caixa = lerCaixa(tela, contexto);
   return typeof caixa === "object" && caixa !== null && caixa.marcaDeDialogoDepois;
 }
 
 /** A leitura da tela identifica UMA caixa de composição, sem diálogo aberto nem marca de diálogo abaixo dela. Só com isso
  *  o primeiro Enter pode sair: com a tela ambígua (outro marcador, menu, nada reconhecível) ele poderia responder algo. */
-export function caixaIdentificada(tela: string): boolean {
+export function caixaIdentificada(tela: string, contexto?: ContextoDaTela): boolean {
   if (haDialogoAberto(tela)) return false;
-  const caixa = lerCaixa(tela);
+  const caixa = lerCaixa(tela, contexto);
   return typeof caixa === "object" && caixa !== null && !caixa.marcaDeDialogoDepois;
 }
 
 /** A tela mostra a caixa de composição sem nenhum texto (só o prompt e o rodapé)? */
-export function caixaVaziaNaTela(tela: string): boolean {
-  return estadoDaCaixa(tela, "\u0000") === "vazia";
+export function caixaVaziaNaTela(tela: string, contexto?: ContextoDaTela): boolean {
+  return estadoDaCaixa(tela, "\u0000", contexto) === "vazia";
 }
 
 /** A escrita que veio do dono (teclado do terminal ou entrada crua) é a tecla de ENVIAR (Enter)? Só vale o pedaço que é
