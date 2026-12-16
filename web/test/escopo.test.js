@@ -22,6 +22,8 @@ const LIBERADOS = [
   ['DELETE', '/api/v1/agents/ana/nao-lido'], ['POST', '/api/v1/agents/ana/vendo'], ['POST', '/api/v1/agents/ana/upload'],
   ['GET', '/api/v1/agents/ana/compartilhados'],
   ['GET', '/api/v1/agents/ana/alertas'], ['POST', '/api/v1/agents/ana/alertas/0123456789abcdef01234567/visto'],
+  ['GET', '/api/v1/agents/ana/resultados'], ['PATCH', '/api/v1/agents/ana/messages/0123456789abcdef/marca'],
+  ['GET', '/api/v1/preferencias/bolinhas'], ['POST', '/api/v1/preferencias/bolinhas'],
   ['GET', '/api/v1/agents/ana/alertas/0123456789abcdef01234567/mensagem'],
   // tudo sob o slug dele passa, inclusive o que ainda não existe
   ['GET', '/api/v1/agents/ana/rota-nova'], ['PUT', '/api/v1/agents/ana/algo/mais/fundo'], ['DELETE', '/api/v1/agents/ana/qualquer-coisa'],

@@ -9,6 +9,7 @@ const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { aplicarMarcas } = require('./alertas');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
 const TTL_RUNNER_MS = 2000;
@@ -34,13 +35,15 @@ const MAX_SESSOES_NA_THREAD = 40;
  * `tela: true` acrescenta tela="1" depois do voz: a mensagem veio da conversa ao lado da Tela do agente.
  * Os leitores pegam from/chat/msg/ts por nome, então os atributos extras passam sem efeito.
  */
-function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId }) {
+function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId, respostaId, envioId }) {
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
   const corpo = String(text == null ? '' : text).replace(/<\/dgchat/gi, '<\\/dgchat').replace(/<dgchat/gi, '<\\dgchat');
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
-  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
+  const envio = respostaId && envioId && RX_CLIENTE_ID.test(envioId) ? ` envio="${atributo(envioId)}"` : '';
+  const ref = respostaId ? ` resposta="${atributo(respostaId)}"` : '';
+  return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}${envio}${ref}>${corpo}</dgchat>`;
 }
 
 /** Caracteres que o terminal entenderia como tecla: C0 (menos \n e \t, mas com \r e ESC), DEL e C1. */
@@ -125,6 +128,7 @@ const NOTA_ANONIMIZADO = '[documento anonimizado: os dados pessoais foram trocad
 function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agora, gravaToken, alertas, comandos: comandosInjetado }) {
   const comandos = comandosInjetado || criarComandos({ runner, log, agora });
   const alertasVersao = new Map();
+  const marcasAplicadas = new Map(); // slug -> { base, chave, saida }: a thread com as marcas retroativas por cima
   const juntadas = new Map();       // slug -> { chave, partes, msgs, versao }: a thread juntada da última leitura
   const tokenTelegram = criaInterceptor({ gravaToken });
   const relogio = agora || (() => Date.now());
@@ -251,6 +255,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   /** { msgs, versao, avisos } da thread do agente. Nunca lança: problema vira aviso. */
   async function thread(agente) {
     const avisos = [];
+    const loja = alertas && alertas(agente);
     const r = await estado(agente);
     let arquivo = null;
     if (r.ok && r.estado.sessionId) {
@@ -321,11 +326,21 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Claude: a conversa é a de todas as sessões do agente. Codex: só o rollout da sessão (ver nota no relatório da mudança).
     const arquivos = eRollout ? [arquivo] : sessoesDoClaude(agente, arquivo, avisos);
     const fonte = eRollout && leitorRollout ? leitorRollout : leitor;
-    const partes = []; const marcas = [];
+    const partes = []; const marcas = []; const sessoes = [];
     for (const a of arquivos) {
       try {
         const { eventos, versao } = fonte.ler(a, agente);
         partes.push(eventos);
+        const nome = path.basename(a, '.jsonl');
+        const sessaoAtual = r.ok && r.estado.sessionId;
+        // Durante uma troca de sessão o fallback pode abrir o rollout anterior.
+        // Uma fonte incerta fica sem sessão e a quarentena decide se pode citá-la.
+        let sessaoFonte = nome;
+        if (eRollout) {
+          const uuid = nome.match(/-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
+          sessaoFonte = uuid?.[1] || (sessaoAtual && nome.endsWith('-' + sessaoAtual) ? sessaoAtual : null);
+        }
+        sessoes.push(sessaoFonte);
         marcas.push(`${a}=${versao}`);
         esquece(`ler|${agente.slug}|${a}`);
       } catch (e) {
@@ -346,17 +361,48 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         if (vistos.has(m.id)) continue;
         vistos.add(m.id); msgs.push(m);
       }
-      juntada = { chave: chaveVersao, partes, msgs, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
+      const fontes = new Map();
+      // Mensagem presente em mais de uma sessão (histórico copiado): a origem é ambígua e a citação dela é recusada.
+      const ambiguas = new Set(); const primeira = new Map();
+      partes.forEach((eventos, i) => {
+        for (const m of eventos) {
+          if (!primeira.has(m.id)) { primeira.set(m.id, i); fontes.set(m.id, sessoes[i]); }
+          else if (primeira.get(m.id) !== i) ambiguas.add(m.id);
+        }
+      });
+      juntada = { chave: chaveVersao, partes, msgs, fontes, ambiguas, versao: partes.length ? hash32(chaveVersao) + 1 : 0 };
       juntadas.set(agente.slug, juntada);
     }
-    const { msgs, versao } = juntada;
+    let { versao } = juntada;
+    let msgs = juntada.msgs;
+    if (alertas) {
+      // A marcação retroativa (PATCH .../marca) vale por cima do prefixo e vem ANTES de observar os alertas:
+      // quem desmarcou uma mensagem não pode ter o alerta dela recriado. A lista só é refeita quando a base
+      // ou o arquivo das marcas mudam, para os consumidores seguirem comparando por identidade.
+      try {
+        const marcas = loja.marcas();
+        if (marcas.chave) versao = hash32(versao + '|' + marcas.chave) + 1;
+        const guardada = marcasAplicadas.get(agente.slug);
+        if (guardada && guardada.base === msgs && guardada.chave === marcas.chave) msgs = guardada.saida;
+        else {
+          const saida = aplicarMarcas(agente.chat_id, msgs, marcas);
+          marcasAplicadas.set(agente.slug, { base: msgs, chave: marcas.chave, saida });
+          msgs = saida;
+        }
+        esquece(`marcas|${agente.slug}`);
+      } catch (e) {
+        const motivo = `Não consegui aplicar as marcas de resultado: ${e.message}`;
+        avisos.push(motivo);
+        avisaUmaVez(`marcas|${agente.slug}`, 'erro', `Thread de ${agente.nome}: ${motivo}`);
+      }
+    }
     const assinatura = `${arquivo}|${versao}`;
     const observado = alertasVersao.get(agente.slug);
     if (alertas && (!observado || observado.assinatura !== assinatura || observado.eventos !== msgs)) {
-      alertas(agente).observar(msgs);
+      loja.observar(msgs, juntada.fontes, juntada.ambiguas);
       alertasVersao.set(agente.slug, { assinatura, eventos: msgs });
     }
-    return { msgs, versao, avisos, arquivo };
+    return { msgs, versao, avisos, arquivo, fontes: juntada.fontes, ambiguas: juntada.ambiguas };
   }
 
   /** O comando/arquivo que o agente quer rodar e ainda não rodou (sem tool_result), ou null. */
@@ -626,12 +672,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   const erro = (status, motivo, extra) => ({ status, corpo: Object.assign({ ok: false, erro: motivo }, extra || {}) });
 
   /** Entrega o texto (já com marcadores de anexo) ao agente. Devolve { status, corpo }. */
-  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId }) {
+  async function entregar(agente, textoFinal, { cru, voz, tela, from, colaboradorId, respostaId, envioId }) {
     sequencia += 1;
     const msgId = cru ? null : `w${relogio().toString(36)}${sequencia}`;
     const payload = cru
       ? textoFinal
-      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId });
+      : montarEnvelope({ from: from || 'pessoa', chat: agente.chat_id, msg: msgId, ts: new Date(relogio()).toISOString(), text: textoFinal, voz, tela, colaboradorId, respostaId, envioId });
     const epEnviado = relogio() / 1000 - 2;
     // O runner responde 202 "enfileirado" sempre; quem sabe se vai esperar é o estado de AGORA (sem o cache de 2 s).
     const antes = await runner.estado(agente);
@@ -894,7 +940,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
   }
 
   /** `ator` (opcional) é quem fala: { from } para o envelope e { colaborador:true } para travar o que é do dono. */
-  async function enviar(agente, req, ator) {
+  async function enviar(agente, req, ator, respostaId) {
     const ehColab = !!(ator && ator.colaborador);
     const limpo = validaControle(typeof req.text === 'string' ? req.text.trim() : '', 'O texto', { normalizarCR: !ehColab });
     if (limpo.erro) return erro(400, limpo.erro, { codigo: 'CONTROLE_NO_TEXTO' });
@@ -938,7 +984,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       if (req.tela === true) {
         return erro(403, 'A conversa ao lado da Tela é só do dono do DG Claw: a Tela usa os logins dele. Mande a mensagem pela conversa normal. Nada foi enviado.', { codigo: 'TELA_SO_DO_DONO' });
       }
-      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id });
+      return entregar(agente, [texto, ...marcadores].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, from: ator.from, colaboradorId: ator.colaborador_id, respostaId, envioId: req.cliente_id });
     }
     const d = await comandos.decidir(agente, texto, { temAnexos: ids.length > 0 });
     if (d.erro) {
@@ -958,7 +1004,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // `tela: true` (a conversa embutida na Tela do painel) segue a mesma regra.
     // Anexo que passou pela anonimização (doc-<id>.anon.<ext>): o agente é avisado na própria mensagem.
     const nota = marcadores.some((m) => NOME_ANONIMIZADO.test(m)) ? [NOTA_ANONIMIZADO] : [];
-    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from });
+    return entregar(agente, [base, ...marcadores, ...nota].filter(Boolean).join('\n'), { cru: false, voz: req.voz === true, tela: req.tela === true, from: ator && ator.from, respostaId, envioId: req.cliente_id });
   }
 
   const omite = (o, chaves) => Object.fromEntries(Object.entries(o).filter(([k]) => !chaves.includes(k)));

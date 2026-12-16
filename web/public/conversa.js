@@ -1671,7 +1671,7 @@ function metaPendente(p) {
     const ocupado = p.conferindo ? ' disabled' : '';
     return `<span class="meta"><span style="color:#c0392b;font-weight:600" ` +
            `title="${esc(p.erro || 'motivo desconhecido')}">não foi enviada</span> ` +
-           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>reenviar</button> ` +
+           `<button class="mini reenviar" data-pend="${p.n}"${ocupado}>${p.citacaoRecusada ? 'Enviar sem citação' : 'reenviar'}</button> ` +
            `<button class="mini descartar" data-pend="${p.n}"${ocupado}>descartar</button></span>`;
   }
   if (p.estado === 'fila') {
@@ -1714,10 +1714,13 @@ function separaDoCofre(txt) {
   return r ? { texto: r[1] } : null;
 }
 
-function htmlCorpo(m) {
+function htmlCorpo(m, resumo = false) {
   let midia = '';
   if (m.local && m.local.anexos) {
     midia = htmlAnexosLocal(m.local.anexos);
+  } else if (resumo && m.media?.disponivel && ehVisual(m.media)) {
+    midias[m.media.id] = m.media;
+    midia = `<button type="button" data-res-visual="${esc(m.media.id)}">Abrir visual: ${esc(m.media.nome)}</button>`;
   } else if (m.media) {
     midia = htmlMidia(m);
   } else if (m.kind && m.kind !== 'text' && ROTULO_MIDIA[m.kind]) {
@@ -1751,7 +1754,7 @@ function htmlCorpo(m) {
   if (htmlLeg && !ehDono(m) && window.DGOnboarding && window.DGOnboarding.marcadorParaBotao) htmlLeg = window.DGOnboarding.marcadorParaBotao(htmlLeg);
   // Anonimizar: texto revertido (só na memória desta aba) e os botões de dados reais, só para o dono e só nas mensagens do agente
   let anonBotoes = '';
-  if (anonLigado && ehAgente(m) && !m.pendente) {
+  if (!resumo && anonLigado && ehAgente(m) && !m.pendente) {
     if (m.id && leg && /\[[A-Z]+_\d+\]/.test(leg)) {
       const ver = anonVistos.has(String(m.id));
       if (ver) htmlLeg = textoPuroEmParagrafos(anonVistos.get(String(m.id)));
@@ -1767,13 +1770,91 @@ function htmlCorpo(m) {
   const reac = (m.reacoes && m.reacoes.length)
     ? `<span class="reac">${m.reacoes.map(esc).join(' ')}</span>` : '';
   // fone: ouvir esta fala de novo (só aparece com o modo de ouvir ligado, pelo CSS)
-  const fone = ehAgente(m) && !m.pendente && m.id && leg && !ehVisual(m.media)
+  const fone = !resumo && ehAgente(m) && !m.pendente && m.id && leg && !ehVisual(m.media)
     ? `<button class="fone" type="button" data-fone="${esc(m.id)}" aria-label="Ouvir de novo" title="Ouvir de novo">${dsIcone('headphones')}</button> ` : '';
   let meta = m.pendente ? metaPendente(m.local)
     : `<span class="meta">${fone}${m.editada ? 'editada · ' : ''}${esc(m.hhmm)}</span>`;
   if (viaAudio) meta = meta.replace(/^<span class="meta"[^>]*>/, '$&<span title="Falado e transcrito automaticamente">' + dsIcone('mic') + '</span> · ');
-  return htmlSelo(m) + cita + midia + corpo + reac + meta;
+  const citacaoPendente = m.local?.respondeA ? '<div class="cita resp-cita"><b>Respondendo a</b>' + esc(m.local.respondeA.trecho) + '</div>' : '';
+  return htmlSelo(m) + citacaoPendente + cita + (resumo ? '' : htmlCitaResposta(m)) + midia + corpo + reac + meta;
 }
+
+/* ── Marca de resultado e resposta a uma mensagem antiga ─────────────────── */
+/* A marca vem do servidor (resultado ou precisa_de_voce). Mensagem guardada antes da atualização só traz
+   `alerta` (entrega ou pedido), e a tradução evita balão sem cor até a próxima leitura. */
+const MARCA_DO_ALERTA = { entrega: 'resultado', pedido: 'precisa_de_voce' };
+const marcaDe = m => (m && (m.marca === 'resultado' || m.marca === 'precisa_de_voce' ? m.marca : MARCA_DO_ALERTA[m && m.alerta])) || null;
+
+/* O ícone de responder fica no canto de cima do balão e o texto corre ao redor dele (float), então nunca o cobre. */
+function htmlBotaoResponder(m) {
+  if (m.pendente || m.sistema || m.origin === 'comando' || !m.id || typeof m.ep !== 'number') return '';
+  return `<button type="button" class="resp-btn" data-responder="${esc(m.id)}" aria-label="Responder a esta mensagem" title="Responder a esta mensagem">${dsIcone('reply')}</button>`;
+}
+/* A citação do balão de quem respondeu. O trecho é texto da conversa: entra só escapado. */
+function htmlCitaResposta(m) {
+  const r = m.responde_a;
+  if (!r || typeof r.id !== 'string') return '';
+  const quem = r.autor;
+  return `<button class="cita resp-cita" type="button" data-resp-pula="${esc(r.id)}" title="Ir para a mensagem original">` +
+    `<b>${esc(quem)}</b>${esc(r.trecho)}</button>`;
+}
+const TRECHO_RESPOSTA_BARRA = 90;
+let respondendoA = null;   // { id, ep, autor, trecho } enquanto a barra "Respondendo a" está aberta
+const respBarra = $('respBarra');
+function trechoCurto(texto) {
+  const t = String(texto || '').replace(/\s+/g, ' ').trim();
+  return t.length > TRECHO_RESPOSTA_BARRA ? t.slice(0, TRECHO_RESPOSTA_BARRA).trimEnd() + '…' : t;
+}
+function abreResposta(m) {
+  const leg = legendaUtil(m);
+  const texto = ehDono(m) ? PURO.separaAudio(leg).texto : leg;
+  const trecho = trechoCurto(texto) || (m.media ? rotuloTxt(m.media.kind) : 'mensagem sem texto');
+  respondendoA = { id: m.id, ep: m.ep, trecho };
+  $('respTrecho').textContent = trecho;
+  respBarra.hidden = false;
+  entrada.focus();
+}
+function fechaResposta() {
+  respondendoA = null;
+  respBarra.hidden = true;
+  $('respTrecho').textContent = '';
+}
+/* Entrega a referência a quem vai enviar e fecha a barra: a resposta vale para UM envio só. */
+function tomaResposta() {
+  if (!respondendoA) return null;
+  const ref = { id: respondendoA.id, ep: respondendoA.ep, trecho: respondendoA.trecho };
+  fechaResposta();
+  return ref;
+}
+$('respX').onclick = () => { fechaResposta(); entrada.focus(); };
+
+/* Vai até uma mensagem que pode estar fora da janela carregada: o servidor devolve ela e tudo o que veio depois. */
+async function irParaMensagem(id) {
+  const d = await api(API + '/compartilhados?mensagem=' + encodeURIComponent(id));
+  const porId = new Map([...msgs, ...(d.msgs || [])].map(x => [x.id, x]));
+  msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
+  render({ semRolar: true });
+  const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
+  if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+  rolagem.mostra(el, { block: 'center' });
+  el.classList.add('alerta-destaque');
+  setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
+}
+async function pulaParaOriginal(id) {
+  try { await irParaMensagem(id); }
+  catch (e) { mostraErro('Não consegui ir até a mensagem original: ' + e.message); }
+}
+wrap.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-responder]');
+  if (b) {
+    const m = msgs.find(x => x.id === b.dataset.responder);
+    if (m) abreResposta(m); else mostraErro('Não achei essa mensagem na tela. Atualize a conversa e tente de novo.');
+    return;
+  }
+  const c = ev.target.closest('[data-resp-pula]');
+  if (c) pulaParaOriginal(c.dataset.respPula);
+});
+
 
 /* Trilha de comandos: uma linha discreta e recolhível por sequência de comandos entre duas mensagens.
    Fechada por padrão; o que a pessoa abriu continua aberto quando o grupo cresce (trilhaAbertas).
@@ -1914,10 +1995,10 @@ function render(opt) {
     if (m.origin === 'comando') { itens.push([m.id, htmlResultadoComando(m)]); continue; }
     if (m.cartaoNasc) { itens.push([m.id, window.DGOnboarding.htmlCartao(m.cartaoNasc)]); anterior = null; continue; }
     const lado = ehDono(m) ? 'me' : 'her';
-    const troca = (anterior !== null && anterior !== lado ? ' gap' : '') +
-      (['entrega', 'pedido'].includes(m.alerta) ? ' alerta-' + m.alerta : '');
+    const marca = marcaDe(m);
+    const troca = (anterior !== null && anterior !== lado ? ' gap' : '') + (marca ? ' marca-' + marca : '');
     itens.push([m.id, `<div class="row ${lado}${ehVisual(m.media) ? ' vis' : ''}${troca}" data-msg="${esc(m.id)}">` +
-                      `<div class="bub">${htmlCorpo(m)}</div></div>`]);
+                      `<div class="bub">${htmlBotaoResponder(m)}${htmlCorpo(m)}</div></div>`]);
     anterior = lado;
   }
   if (!itens.length && carregouUmaVez) itens.push(['vazio', htmlVazio()]);
@@ -2506,7 +2587,7 @@ window.addEventListener('popstate', () => {
   }
 });
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && visTelaAberta() && !visorAberto()) fechaTelaVisual();
+  if (ev.key === 'Escape' && visTelaAberta() && !visorAberto()) { ev.preventDefault(); fechaTelaVisual(); }
 });
 
 wrap.addEventListener('click', ev => {
@@ -2530,13 +2611,16 @@ function limpaPendentes() {
   if (!pendentes.length) return;
   const consumidas = new Set();
   pendentes = pendentes.filter(p => {
-    if (p.estado !== 'enviada' && p.estado !== 'falhou') return true;
+    if (p.recusaConfirmada || (p.estado !== 'enviada' && p.estado !== 'falhou')) return true;
     const piso = (p.ep != null ? p.ep : p.epLocal) - 60;
-    const achou = msgs.find(m => ehDono(m) && !consumidas.has(m.id) &&
-      m.ep >= piso &&
-      ((p.path && m.media && m.media.path === p.path) ||
-       (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
-       (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto))));
+    const achou = msgs.find(m => {
+      if (!ehDono(m) || consumidas.has(m.id)) return false;
+      if (p.respondeA) return m.envio_id === p.cid && m.responde_a?.id === p.respondeA.id;
+      if (m.ep < piso || (m.envio_id && m.envio_id !== p.cid)) return false;
+      return (p.path && m.media?.path === p.path) ||
+        (p.anexos && m.media && p.anexos.some(a => a.path === m.media.path)) ||
+        (p.texto && normaliza(m.text) === normaliza(p.casa || p.texto));
+    });
     if (!achou) return true;
     consumidas.add(achou.id);
     soltaPrevias(p);
@@ -3022,7 +3106,7 @@ lightbox.addEventListener('click', ev => {
   if (ev.target === lightbox || ev.target === lbCorpo) fechaLightbox();
 });
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && visorAberto()) fechaLightbox();
+  if (ev.key === 'Escape' && visorAberto()) { ev.preventDefault(); fechaLightbox(); }
 });
 
 /* Link pra um arquivo do próprio app (o agente escreveu a URL na mensagem):
@@ -3149,6 +3233,7 @@ function kindLocal(file) {
 const MAX_ANEXOS = 10;          // teto de arquivos por mensagem
 const SUBIDAS_JUNTAS = 2;       // em paralelo, sem afogar o 4G do iPhone
 let seqAnexo = 0;
+let respostaDosAnexos;
 let enviarQuandoSubir = false;  // Enter apertado com anexo ainda subindo
 let gestoAnexosEm = 0;           // instante desse Enter: pertence aos anexos que esperam, não à janela
 
@@ -3266,6 +3351,8 @@ function enviarComAnexos(gestoEm) {
       '. Toque em "tentar de novo" no cartão, ou tire no X, e envie de novo.');
     return;
   }
+  if (enviarQuandoSubir) return;
+  if (respostaDosAnexos === undefined) respostaDosAnexos = tomaResposta();
   if (anexos.every(a => a.estado === 'pronto')) { despachaAnexos(gestoEm); return; }
   enviarQuandoSubir = true;
   gestoAnexosEm = gestoEm;
@@ -3294,7 +3381,8 @@ function despachaAnexos(gestoEm) {
   entrada.value = '';
   ajustaCampo();
   vozNoCampo = false;
-  enviarTexto(t, lista, { gestoEm });
+  enviarTexto(t, lista, { responde: respostaDosAnexos, gestoEm });
+  respostaDosAnexos = undefined;
 }
 
 btnAnexo.onclick = () => {
@@ -3457,6 +3545,7 @@ function tiraAnexo(a) {
   pintaAnexos();
   tocaSubidas();
   if (!anexos.length) {
+    respostaDosAnexos = undefined;
     if (enviarQuandoSubir) { enviarQuandoSubir = false; estadoOcioso(); }
     mostraErro('');
   } else if (enviarQuandoSubir && anexos.every(x => x.estado === 'pronto')) {
@@ -3574,7 +3663,8 @@ $('btnMenu').onclick = () => { destravarAudio(); if (!window.DGMenuLado.alternaM
 $('btnFechaMenu').onclick = () => abreMenu(false);
 overlayMenu.onclick = () => abreMenu(false);
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && menu.classList.contains('abre') && !document.getElementById('tourCaixa')) {
+  if (ev.key === 'Escape' && !ev.defaultPrevented && menu.classList.contains('abre') && !document.getElementById('tourCaixa')) {
+    ev.preventDefault();
     abreMenu(false);
   }
 });
@@ -3654,13 +3744,13 @@ let epLidoEnviado = 0, lidoTimer = null;
    não pode marcar como lidas as respostas novas que ainda estão abaixo. */
 const pertoDoFim = () => distanciaDoFim() < 160;
 function agendaLido() {
-  if (document.visibilityState !== 'visible' || !msgs.length || !pertoDoFim()) return;
+  if (wrap.hidden || document.visibilityState !== 'visible' || !msgs.length || !pertoDoFim()) return;
   const ep = maiorEp();
   if (!(ep > epLidoEnviado)) return;
   clearTimeout(lidoTimer);
   lidoTimer = setTimeout(() => {
     lidoTimer = null;
-    if (document.visibilityState !== 'visible' || !pertoDoFim()) return;
+    if (wrap.hidden || document.visibilityState !== 'visible' || !pertoDoFim()) return;
     const alvo = maiorEp();
     if (!(alvo > epLidoEnviado)) return;
     api(API + '/lido', { method: 'POST', body: { ep: alvo }, timeoutMs: 15000 })
@@ -3672,7 +3762,7 @@ function agendaLido() {
    a marca na hora). Uma vez por carregamento da página, quando ela está visível. */
 let abriuAvisado = false;
 function avisaAbriu() {
-  if (abriuAvisado || document.visibilityState !== 'visible') return;
+  if (wrap.hidden || abriuAvisado || document.visibilityState !== 'visible') return;
   abriuAvisado = true;
   api(API + '/lido', { method: 'POST', body: { abriu: true }, timeoutMs: 15000 })
     .catch(e => { abriuAvisado = false; console.warn('não consegui avisar o servidor que abri a conversa (a marca de não lida pode continuar):', e.message); });
@@ -3680,7 +3770,7 @@ function avisaAbriu() {
 /* "Estou vendo": a cada 20 s com a aba visível. O servidor deixa de mandar aviso no celular de uma conversa
    que a pessoa está olhando agora. */
 function avisaVendo() {
-  if (document.visibilityState !== 'visible') return;
+  if (wrap.hidden || document.visibilityState !== 'visible') return;
   api(API + '/vendo', { method: 'POST', body: {}, timeoutMs: 10000 })
     .catch(e => console.warn('não consegui avisar que estou vendo esta conversa (o celular pode avisar à toa):', e.message));
 }
@@ -3999,6 +4089,8 @@ async function paraEEnvia(direto) {
   micAbrindo = false;
   if (!gravando && !gravacao) return;   // dois toques no parar: o segundo não faz nada
   const gestoEm = Date.now();
+  const manda = direto || continua;
+  const responde = manda ? tomaResposta() : null;
   const blob = await paraGravacao();
   gravando = false;
   pintaMic();
@@ -4009,7 +4101,7 @@ async function paraEEnvia(direto) {
     estadoOcioso();
     return;
   }
-  const item = { blob: blob, manda: direto || continua, clienteId: novoClienteId(), gestoEm };
+  const item = { blob, manda, responde, clienteId: novoClienteId(), gestoEm };
   await transcreveEEntrega(item);
 }
 
@@ -4074,10 +4166,10 @@ async function transcreveEEntrega(item) {
     btnMic.disabled = false;
     pintaMic();
   }
-  await entregaTranscricao(texto, item.manda, item.gestoEm);
+  await entregaTranscricao(texto, item.manda, item.responde, item.gestoEm);
 }
 
-async function entregaTranscricao(texto, manda, gestoEm) {
+async function entregaTranscricao(texto, manda, responde, gestoEm) {
   if (!texto) {
     mostraErro('A transcrição voltou vazia: não ouvi fala nenhuma nesse áudio. ' +
                'Fale mais perto do microfone.');
@@ -4097,7 +4189,7 @@ async function entregaTranscricao(texto, manda, gestoEm) {
     return;
   }
   // envio direto sem revisão: o agente fica sabendo que pode haver erro de transcrição
-  await enviarTexto(PURO.textoDaFala(texto, true), null, { gestoEm });
+  await enviarTexto(PURO.textoDaFala(texto, true), null, { responde, gestoEm });
 }
 
 /* Botões dentro de uma faixa. A faixa() limpa os botões a cada texto novo,
@@ -4149,6 +4241,7 @@ function novoPendente(texto) {
 /* Cada envio ganha um número: é assim que uma resposta atrasada sabe se ainda
    é a tentativa corrente. tentouEm mede os 90 s do segundo plano. */
 function comecaTentativa(p) {
+  p.recusaConfirmada = false;
   p.tentativa += 1;
   p.estado = 'enviando';
   p.erro = null;
@@ -4207,6 +4300,10 @@ async function enviarTexto(texto, anexosMsg, opts) {
     estadoOcioso();
     return;
   }
+  if (opts?.responde && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
+    mostraErro('Para conectar o Telegram, cole o token sozinho na conversa.');
+    return;
+  }
   if (NA_TELA && /^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$/.test(texto)) {
     // token do BotFather não passa pela Tela: o servidor também recusa (TELA_TOKEN)
     if (opts && opts.aoEntregar) avisaEntrega({ aoEntregar: opts.aoEntregar }, false, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.');
@@ -4218,6 +4315,7 @@ async function enviarTexto(texto, anexosMsg, opts) {
   const pend = novoPendente(texto);
   if (comAnexos) pend.anexos = anexosMsg;
   if (opts && opts.aoEntregar) pend.aoEntregar = opts.aoEntregar;
+  if (opts && opts.responde) pend.respondeA = opts.responde;
   pendentes.push(pend);
   await mandaTexto(pend);
 }
@@ -4241,12 +4339,18 @@ async function mandaTexto(pend, semEsperar) {
   const corpo = pend.anexos ? { text: pend.texto, anexos: pend.anexos.map(a => a.id) }
                             : { text: pend.texto };
   corpo.cliente_id = pend.cid;
+  if (pend.respondeA) corpo.responde_a = { id: pend.respondeA.id, ep: pend.respondeA.ep };
   if (lerRespostas) corpo.voz = true;   // o agente sabe que a resposta vai ser ouvida e responde curto
   if (NA_TELA) corpo.tela = true;   // conversa ao lado da Tela do painel (decidido pela URL): o agente age na página que o dono está vendo
   try {
     d = await api(API + '/send', { method: 'POST', body: corpo,
                                    timeoutMs: pend.anexos ? 120000 : 75000 });
   } catch (e) {
+    if (pend.tentativa === tentativa && ['CITACAO_RECUSADA', 'PERGUNTA_PENDENTE', 'LOGIN_EXPIRADO'].includes(e.codigo)) pend.recusaConfirmada = true;
+    if (e.codigo === 'CITACAO_RECUSADA' && pend.tentativa === tentativa) {
+      pend.citacaoRecusada = true;
+      delete pend.respondeA;
+    }
     if (e.codigo && /^COMANDO_/.test(e.codigo)) {   // o servidor recusou o comando: sem "reenviar"
       let motivo = e.message;
       const sug = e.dados && e.dados.sugestoes;
@@ -4263,7 +4367,7 @@ async function mandaTexto(pend, semEsperar) {
       // O agente espera a resposta de uma pergunta de escolha e a mensagem NÃO foi enviada: o texto volta ao campo
       // (antes de qualquer coisa que a pessoa já tenha digitado) e o erro diz o que fazer.
       const quando = pendentes.includes(pend) && pend.tentativa === tentativa;
-      if (quando && !pend.anexos) {
+      if (quando && !pend.anexos && !pend.respondeA) {
         descartar(pend);
         const novo = entrada.value.trim();
         entrada.value = novo ? pend.texto + '\n' + entrada.value : pend.texto;
@@ -4276,7 +4380,7 @@ async function mandaTexto(pend, semEsperar) {
       avisaEntrega(pend, false, e.message);
       return false;
     }
-    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos) {
+    if (e.codigo === 'LOGIN_EXPIRADO' && !pend.anexos && !pend.respondeA) {
       // O texto não se perde: sai do balão de erro e volta ao campo (se a pessoa já não escreveu outra coisa).
       if (pendentes.includes(pend) && pend.tentativa === tentativa) {
         descartar(pend);
@@ -4973,7 +5077,7 @@ function enviarDoCampo() {
   ajustaCampo();
   vozNoCampo = false;
   if (lcInterceptaLogin(t)) return;   // /login abre o cartão e não vai ao agente
-  enviarTexto(t, null, { gestoEm });
+  enviarTexto(t, null, { responde: tomaResposta(), gestoEm });
 }
 btnEnviar.onclick = () => {
   destravarAudio();
@@ -5234,9 +5338,9 @@ function passosTutorial() {
   }
   if (!$('mlConfig').hidden) {
     passos.push({ alvo: '#mlConfig', antes: abreM, titulo: 'Configurações',
-      oque: 'Hoje tem um item: Instalar o app, que coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho.',
-      como: 'No Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. O item some sozinho quando o app já está instalado.',
-      porque: 'O app instalado abre sem a barra do navegador e fica a um toque, como qualquer outro aplicativo.' });
+      oque: 'Dois itens. Instalar o app coloca o ' + dsMarca.nome + ' como aplicativo na tela inicial do aparelho. "Bolinhas de tarefas finalizadas" é um interruptor que mostra ou esconde a pilha de resultados e pedidos da conversa.',
+      como: 'Para instalar, no Android e no computador, com Chrome ou Edge, o toque abre o pedido de instalação do navegador. No iPhone e no iPad, o item mostra o caminho: Compartilhar e depois Adicionar à Tela de Início. Esse item some sozinho quando o app já está instalado. O interruptor diz por escrito se está ligado ou desligado, vale só para você e fica guardado no servidor, então vale em todos os seus aparelhos. A bolinha Resultados continua à mostra mesmo com ele desligado.',
+      porque: 'O app instalado abre sem a barra do navegador e fica a um toque. Já o interruptor existe para quem prefere uma conversa sem pilha de avisos: os resultados continuam a um toque, na bolinha Resultados.' });
   }
   if ($('mlSessao') && !$('mlSessao').hidden) {
     passos.push({ alvo: '#mlSessao', antes: abreM, titulo: 'Reiniciar a sessão',
@@ -5290,6 +5394,8 @@ function passosTutorial() {
     porque: 'O agente e o modelo na nuvem trabalham sem receber os dados pessoais dos seus clientes, e você continua lendo tudo completo.' });
   if (window.DGSigilo) passos.push(window.DGSigilo.passoTour());
   passos.push(passoAlertas());
+  passos.push(passoResultados());
+  passos.push(passoResponder());
   if (window.DGFoco && !COLAB) passos.push(window.DGFoco.passoTutorial());
   passos.push(passoAcervo());
   if (window.DGSegurancaResumo) passos.push(window.DGSegurancaResumo.passoSelo());
@@ -5373,7 +5479,9 @@ $('who').addEventListener('click', () => abreAcervo());
 $('who').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abreAcervo(); } });
 $('av').addEventListener('click', () => abreAcervo());
 $('acervoFechar').onclick = fechaAcervo;
-document.addEventListener('keydown', e => { if (e.key === 'Escape') fechaAcervo(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && !acPainel.hidden) { e.preventDefault(); fechaAcervo(); }
+});
 acPainel.querySelector('nav').onclick = e => { const b = e.target.closest('[data-aba]'); if (b) { acLista.scrollTop = 0; abreAcervo(b.dataset.aba); } };
 acLista.addEventListener('scroll', () => {
   if (cacheMidias && acLista.scrollHeight - acLista.scrollTop - acLista.clientHeight < 250) cacheMidias.mais(acAba);
@@ -5389,7 +5497,7 @@ acLista.onclick = async e => {
     const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
     msgs = [...porId.values()].sort((a, b) => a.ep - b.ep); fechaAcervo(); render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-    if (!el) throw new Error('A mensagem não apareceu. Atualize a conversa.');
+    if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' }); el.classList.add('alerta-destaque');
     setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
   } catch (err) { mostraErro(err.message); }
@@ -5428,7 +5536,7 @@ async function pulaParaMensagemDoLink() {
     msgs = [...porId.values()].sort((a, b) => a.ep - b.ep);
     render({ semRolar: true });
     const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-    if (!el) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
+    if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não apareceu na tela. Atualize a conversa.');
     rolagem.mostra(el, { block: 'center' });
     el.classList.add('alerta-destaque');
     setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
@@ -5441,11 +5549,24 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(e => console.warn('sw:', e.message));
 }
 /* Alertas de mensagem. O servidor guarda o reconhecimento entre aparelhos. */
-const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem');
+const alertasPilha = $('alertasPilha'), alertasCaixa = $('alertasMensagem'), btnResultados = $('btnResultados');
 let alertasLista = [], alertasLendo = false, alertasRevisao = 0;
 const alertasEmCurso = new Set();
+/* A escolha "Bolinhas de tarefas finalizadas" (menu, Configurações) é por usuário e vive no servidor. Ligada até provar o contrário. */
+let bolinhasTarefas = true;
 function posicionaAlertas() {
   alertasCaixa.style.bottom = Math.round(fundoLivre() + 74) + 'px';
+}
+/* Marca o alerta de uma mensagem como visto (em todos os aparelhos). Sem alerta aberto para ela, não faz nada. */
+async function vistoDaMensagem(msgId) {
+  const a = alertasLista.find(x => x.mensagem_id === msgId);
+  if (!a) return;
+  alertasRevisao++;
+  try {
+    await api(API + '/alertas/' + encodeURIComponent(a.id) + '/visto', { method: 'POST', body: {} });
+    alertasLista = alertasLista.filter(x => x.id !== a.id);
+  } catch (e) { mostraErro('O alerta foi mantido: ' + e.message); }
+  finally { alertasRevisao++; desenhaAlertas(); }
 }
 function desenhaAlertas() {
   alertasPilha.replaceChildren();
@@ -5453,12 +5574,14 @@ function desenhaAlertas() {
     if (alertasEmCurso.has(a.id)) continue;
     const b = document.createElement('button');
     b.type = 'button'; b.innerHTML = a.tipo === 'entrega' ? dsIcone('check-circle') : dsIcone('alert');
-    b.title = (a.tipo === 'entrega' ? 'Entrega pronta' : 'Pedido esperando sua decisão') + ': ir até a mensagem e retirar o aviso';
+    b.title = (a.tipo === 'entrega' ? 'Resultado pronto' : 'Precisa de você') + ': ir até a mensagem e retirar o aviso';
     b.setAttribute('aria-label', b.title);
     b.onclick = async () => {
+      saiResultados();
       alertasRevisao++; alertasEmCurso.add(a.id); desenhaAlertas();
       try {
         const d = await api(API + '/alertas/' + encodeURIComponent(a.id) + '/mensagem');
+        if (resEstado.ativo) return;
         // Mescla também o que chegou pelo SSE enquanto a origem era carregada.
         const porId = new Map([...(d.msgs || []), ...msgs].map(m => [m.id, m]));
         porId.set(d.mensagem.id, d.mensagem);
@@ -5466,7 +5589,7 @@ function desenhaAlertas() {
         maisAntigas = !!d.mais_antigas;
         render({ semRolar: true });
         const el = wrap.querySelector('[data-msg="' + CSS.escape(d.mensagem.id) + '"]');
-        if (!el) throw new Error('A mensagem não foi encontrada na tela. Tente novamente.');
+        if (!el || !el.getClientRects().length || document.hidden) throw new Error('A mensagem não foi encontrada na tela. Tente novamente.');
         el.classList.add('alerta-destaque');
         rolagem.mostra(el, { block: 'center' });
         setTimeout(() => el.classList.remove('alerta-destaque'), 3000);
@@ -5477,13 +5600,21 @@ function desenhaAlertas() {
     };
     alertasPilha.append(b);
   }
-  alertasCaixa.hidden = !alertasPilha.childElementCount;
+  // A pilha e o "?" dela somem com a preferência desligada ou sem alertas; a bolinha Resultados fica sempre.
+  const mostraPilha = bolinhasTarefas && alertasPilha.childElementCount > 0;
+  alertasPilha.hidden = !mostraPilha;
+  $('alertasAjuda').hidden = !mostraPilha;
+  const n = alertasLista.length;
+  const contador = $('resultadosN');
+  contador.hidden = n === 0;
+  contador.textContent = n > 99 ? '99+' : String(n);
+  btnResultados.setAttribute('aria-label', 'Resultados do dia' + (n ? ': ' + n + (n === 1 ? ' aviso não visto' : ' avisos não vistos') : ''));
   posicionaAlertas();
 }
 function passoAlertas() {
-  return { alvo: '[data-tour="alertas"]', titulo: 'Entregas e pedidos',
-    oque: 'Um ícone de visto indica que uma entrega importante ficou pronta. Um ícone de alerta indica que o agente espera uma decisão sua.',
-    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A cor do balão permanece. Retirar um pedido não significa autorizá-lo: responda na conversa.',
+  return { alvo: '[data-tour="alertas"]', titulo: 'Resultados e pedidos',
+    oque: 'Um ícone de visto indica que um resultado importante ficou pronto. Um ícone de alerta indica que o agente precisa de você: parou esperando uma decisão, uma aprovação ou um dado.',
+    como: 'Cada ícone corresponde a uma mensagem marcada pelo agente. Toque para ir até ela e retirar o aviso em todos os aparelhos. A borda colorida do balão permanece. Retirar um aviso de "precisa de você" não significa autorizá-lo: responda na conversa. Se essa pilha atrapalhar, desligue "Bolinhas de tarefas finalizadas" nas Configurações do menu.',
     porque: 'A pilha lembra o que merece atenção, mesmo depois de fechar o app. Você limpa um aviso por vez, sem uma tela de gestão.' };
 }
 $('alertasAjuda').onclick = () => window.DGTour.inicia({ passos: [passoAlertas()] });
@@ -5501,6 +5632,110 @@ async function consultaAlertas() {
 consultaAlertas(); setInterval(consultaAlertas, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) consultaAlertas(); });
 window.addEventListener('resize', posicionaAlertas);
+
+/* Preferência das bolinhas: o menu avisa na primeira leitura e quando a pessoa muda a escolha. */
+window.addEventListener('dgclaw:bolinhas', ev => {
+  bolinhasTarefas = !(ev.detail && ev.detail.bolinhas_tarefas === false);
+  desenhaAlertas();
+});
+/* ── Modo Resultados ─────────────────────────────────────────────────────────
+   A lista de mensagens marcadas do dia (GET /resultados) ocupa o lugar da conversa. Tocar na bolinha de novo, o
+   Esc ou tocar numa mensagem sai do modo; a conversa volta com a rolagem de antes. */
+const resPainel = $('resultadosPainel'), resLista = $('resLista'), resFaixa = $('resFaixa'), resAnterior = $('resDiaAnt');
+const resEstado = { ativo: false, dia: null, anterior: null, topo: 0, grudado: true, lendo: 0 };
+const ROTULO_MARCA = { resultado: 'Resultado', precisa_de_voce: 'Precisa de você' };
+function diaPorExtenso(iso) {
+  const g = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return g ? g[3] + '/' + g[2] + '/' + g[1] : '';
+}
+function htmlResultado(m) {
+  const marca = marcaDe(m);
+  return `<div class="row her marca-${marca}" data-res="${esc(m.id)}" role="button" tabindex="0">` +
+    `<div class="bub"><span class="res-rotulo">${esc(ROTULO_MARCA[marca] || '')}</span><div class="res-conteudo">${htmlCorpo(m, true)}</div><span class="res-sigilo" hidden>Mensagem protegida · ${esc(m.hhmm)}</span></div></div>`;
+}
+function pintaResultados(d, hoje) {
+  const c = d.contagem || { resultado: 0, precisa_de_voce: 0 };
+  const titulo = hoje ? 'Resultados de hoje' : 'Resultados de ' + diaPorExtenso(d.dia);
+  const nR = c.resultado, nP = c.precisa_de_voce;
+  resFaixa.textContent = titulo + ' · ' + nR + (nR === 1 ? ' resultado' : ' resultados') + ' · ' + nP + (nP === 1 ? ' precisa de você' : ' precisam de você');
+  resAnterior.hidden = !d.dia_anterior;
+  resAnterior.dataset.dia = d.dia_anterior || '';
+  resLista.innerHTML = d.mensagens.length ? d.mensagens.map(htmlResultado).join('')
+    : '<p class="res-vazio">Nenhuma mensagem marcada neste dia.</p>';
+  resLista.scrollTop = 0;
+  chat.scrollTop = 0;
+}
+async function carregaResultados(dia, hoje) {
+  const volta = ++resEstado.lendo;
+  resFaixa.textContent = 'Carregando os resultados…';
+  try {
+    const d = await api(API + '/resultados' + (dia ? '?dia=' + encodeURIComponent(dia) : ''));
+    if (volta !== resEstado.lendo || !resEstado.ativo) return;
+    resEstado.dia = d.dia; resEstado.anterior = d.dia_anterior || null;
+    pintaResultados(d, hoje);
+  } catch (e) {
+    if (volta !== resEstado.lendo || !resEstado.ativo) return;
+    resFaixa.textContent = 'Não consegui carregar os resultados: ' + e.message;
+    resLista.replaceChildren();
+    mostraErro('Não consegui carregar os resultados: ' + e.message);
+  }
+}
+function entraResultados() {
+  if (resEstado.ativo) return;
+  resEstado.ativo = true;
+  resEstado.topo = chat.scrollTop; resEstado.grudado = grudadoNoFim;
+  clearTimeout(lidoTimer);
+  wrap.hidden = true; resPainel.hidden = false;
+  btnResultados.setAttribute('aria-pressed', 'true');
+  carregaResultados(null, true);
+}
+function saiResultados() {
+  if (!resEstado.ativo) return;
+  resEstado.ativo = false; resEstado.lendo++;
+  resPainel.hidden = true; wrap.hidden = false;
+  btnResultados.setAttribute('aria-pressed', 'false');
+  chat.scrollTop = resEstado.topo; ultimoTopoChat = chat.scrollTop; grudadoNoFim = resEstado.grudado;
+  resLista.replaceChildren();
+  avisaVendo(); agendaLido();
+}
+btnResultados.onclick = () => (resEstado.ativo ? saiResultados() : entraResultados());
+resAnterior.onclick = () => { if (resEstado.anterior) carregaResultados(resEstado.anterior, false); };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !e.defaultPrevented && resEstado.ativo && acPainel.hidden) saiResultados();
+});
+async function abreDoResultado(id) {
+  saiResultados();
+  try {
+    await irParaMensagem(id);
+    await vistoDaMensagem(id);
+  } catch (e) { mostraErro('Não consegui ir até a mensagem: ' + e.message); }
+}
+resLista.addEventListener('click', ev => {
+  const visual = ev.target.closest('[data-res-visual]');
+  if (visual) { abreTelaVisual(midias[visual.dataset.resVisual]); return; }
+  const midia = ev.target.closest('[data-mid]');
+  if (midia) { destravarAudio(); abreLightbox(midia.dataset.mid); return; }
+  if (ev.target.closest('a,audio,video,iframe,summary')) return;
+  const r = ev.target.closest('[data-res]');
+  if (r) abreDoResultado(r.dataset.res);
+});
+resLista.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const r = ev.target.closest('[data-res]');
+  if (r && ev.target === r) { ev.preventDefault(); abreDoResultado(r.dataset.res); }
+});
+function passoResultados() {
+  return { alvo: '#btnResultados', titulo: 'A bolinha Resultados',
+    oque: 'A bolinha com o ícone de prancheta abre a lista de resultados do dia: só as mensagens que o agente marcou como resultado pronto ou como "precisa de você". O número é de avisos que você ainda não viu.',
+    como: 'Toque nela e a lista substitui a conversa, com a faixa "Resultados de hoje" contando quantas mensagens são de cada tipo. "Dia anterior" volta um dia de cada vez, até 60 dias. Toque numa mensagem para ir até ela na conversa e tirar o aviso dela. Toque na bolinha de novo ou aperte Esc para voltar exatamente de onde estava.',
+    porque: 'No fim do dia você confere o que ficou pronto e o que ficou esperando você sem rolar a conversa inteira.' };
+}
+function passoResponder() {
+  return { alvo: '.resp-btn', titulo: 'Responder a uma mensagem',
+    oque: 'O ícone de seta no canto de cima de cada balão. Ele responde a uma mensagem específica, mesmo que ela seja antiga.',
+    como: 'Toque nele e aparece, acima do campo de texto, "Respondendo a:" com o começo da mensagem. Escreva e envie: o agente recebe a sua resposta junto com a mensagem citada. A barra fecha sozinha depois de um envio, ou no X. No balão que você mandou, a citação aparece em cima e um toque nela leva à mensagem original.',
+    porque: 'Quando o assunto já passou e a conversa andou, o agente sabe a que você se refere sem você copiar o texto.' };
+}
 
 /* ── Reiniciar sessão do agente ─────────────────────────────────────────────
    O item #gmReiniciar mora no menu (casca.js) e nasce escondido: só a Conversa o mostra.

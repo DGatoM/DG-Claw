@@ -148,10 +148,12 @@ Mais em [../MODO-ESCONDIDO.md](../MODO-ESCONDIDO.md).
 **Limites.** Até 50 itens por lista, de até 300 caracteres. Cada agente tem a sua lista. No celular a lista vira uma faixa recolhida no topo da conversa.
 **Se der erro.** Se a gravação de uma marca falhar, o item volta ao estado anterior e a tela diz o motivo. Mais em [../../web/docs/MODO-FOCO.md](../../web/docs/MODO-FOCO.md).
 
-## Alertas de entrega e de pedido
+## Resultados e pedidos
 
-**O que é.** O agente começa a resposta com `[ENTREGA]` quando algo importante ficou pronto, ou com `[PEDIDO]` quando parou esperando uma decisão. A tela colore o balão e põe um ícone (✅ ou ⚠️) na pilha à direita. Tocar no ícone leva à mensagem e o retira.
-**Limites.** Reconhecer um pedido não o autoriza: a resposta é dada na conversa. Não há expiração nem tela de gestão. Vale para os dois motores e para as respostas por DG Chat, Telegram e WhatsApp.
+**O que é.** O agente começa a resposta com `[RESULTADO]` quando algo importante ficou pronto, ou com `[PRECISA DE VOCÊ]` quando parou esperando uma decisão, uma aprovação ou um dado. As marcas antigas `[ENTREGA]` e `[PEDIDO]` continuam valendo. A tela desenha uma borda de 3 px no balão (verde para resultado, amarelo escuro para "precisa de você") e põe um ícone (✅ ou ⚠️) na pilha à direita. Tocar no ícone leva à mensagem e o retira. Se a pilha atrapalhar, o interruptor "Bolinhas de tarefas finalizadas", nas Configurações do menu, a esconde só para você.
+**Modo Resultados.** A bolinha com ícone de prancheta, no mesmo grupo, abre a lista do dia com só as mensagens marcadas, a contagem de cada tipo e o botão "Dia anterior" (até 60 dias). Tocar numa mensagem leva até ela na conversa. Tocar na bolinha de novo, ou apertar Esc, volta para onde você estava.
+**Responder a uma mensagem antiga.** O ícone de seta no canto de cada balão mostra "Respondendo a:" acima do campo de texto. O agente recebe a sua resposta junto com a mensagem citada. A citação vale para um envio só e aparece no seu balão, com um toque que leva à original.
+**Limites.** Reconhecer um pedido não o autoriza: a resposta é dada na conversa. Não há expiração nem tela de gestão. Vale para os dois motores e para as respostas por DG Chat, Telegram e WhatsApp. Responder a uma mensagem funciona só pela conversa do painel.
 Mais em [../../web/docs/ALERTAS.md](../../web/docs/ALERTAS.md).
 
 ## Uso da assinatura

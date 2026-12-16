@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const http = require('node:http');
+const { execFile } = require('node:child_process');
 
 const H = require('./lib/http');
 const { carregaConfig } = require('./lib/config');
@@ -15,7 +16,7 @@ const { criarAuth } = require('./lib/auth');
 const { criarMidia } = require('./lib/media');
 const { criarAvatar } = require('./lib/avatar');
 const { criarCompartilhados } = require('./lib/compartilhados');
-const { criarLeitor, paraContainer } = require('./lib/thread');
+const { criarLeitor, paraContainer, paraHost, envioDeArquivoPermitido } = require('./lib/thread');
 const { criarLeitorRollout } = require('./lib/rollout');
 const { criarConversa, RX_CLIENTE_ID } = require('./lib/conversa');
 // Token do BotFather em qualquer posição do texto, inclusive colado em outra palavra (ex.: URL da API, "bot<token>").
@@ -32,7 +33,10 @@ const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
 const { criarCofreRotas } = require('./lib/cofre-rotas');
-const { criarAlertas } = require('./lib/alertas');
+const { criarAlertas, achaMensagem, aceitaMarca, MARCAS } = require('./lib/alertas');
+const { ehToken: ehTokenTelegram } = require('./lib/token-telegram');
+const { linhaDe: linhaRespondeA } = require('./lib/responde-a');
+const { criarPrefsBolinhas } = require('./lib/prefs-bolinhas');
 const { criarFoco } = require('./lib/foco');
 const { criarVoz } = require('./lib/voz');
 const { criarSigilo } = require('./lib/sigilo');
@@ -191,7 +195,81 @@ function criarServidor(opcoes) {
   const midia = criarMidia({ dataDir: config.dataDir, log, registro, publicDir: config.publicDir });
   const leitor = criarLeitor({ log, tz: config.tz, canalTelegram: config.canalTelegram, midia });
   const leitorRollout = criarLeitorRollout({ log, tz: config.tz, midia });
-  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id);
+  const instanciasTemporarias = new WeakMap();
+  function identidadeAgente(agente) {
+    if (!agente) return null;
+    const id = instanciaDe(agente);
+    if (id) return id;
+    if (!instanciasTemporarias.has(agente)) instanciasTemporarias.set(agente, crypto.randomUUID());
+    return instanciasTemporarias.get(agente);
+  }
+  // Ao nascer o alerta, fixa o digest do arquivo compartilhado: o download do resultado só sai se o conteúdo ainda for este.
+  // Alerta que já existe sem digest (versão antiga) não ganha um agora: ficaria provado o arquivo de hoje, não o compartilhado.
+  const fixaDigest = agente => (m, anterior) => {
+    const med = m && m.media;
+    if (!med || !med.path) return m;
+    if (anterior) {
+      const sha = anterior.media && anterior.media.id === med.id ? anterior.media.sha256 : null;
+      return sha ? { ...m, media: { ...med, sha256: sha } } : m;
+    }
+    const caminho = paraHost(med.path, agente);
+    if (!path.isAbsolute(caminho) || midia.idDe(path.resolve(caminho)) !== med.id) return m;
+    const sha = midia.digestDe(agente.slug, caminho);
+    return sha ? { ...m, media: { ...med, sha256: sha } } : m;
+  };
+  const alertas = agente => criarAlertas(path.join(config.dataDir, 'alertas', agente.slug + '.json'), agente.chat_id, identidadeAgente(agente), fixaDigest(agente));
+
+  function acessoAtual(req, res, agente, instancia) {
+    const acesso = req.dgRevalidar ? req.dgRevalidar() : true;
+    if (acesso === true && identidadeAgente(registro.obter(agente.slug)) === instancia) return true;
+    H.erroJson(res, acesso?.status || 401, acesso?.mensagem || 'O acesso à conversa mudou. Abra o painel novamente.');
+    return false;
+  }
+
+  // `sha256` vem do alerta arquivado (o digest de quando o resultado foi compartilhado). Sem ele, ou se o arquivo mudou ou a
+  // política do dono proíbe o envio, a mensagem fica e o download não: a mídia sai SEM id, url e thumb.
+  function recuperaMidia(agente, mensagem, sha256) {
+    const m = mensagem?.media;
+    if (!m) return mensagem;
+    const { id, url, thumb, sha256: guardado, ...semDownload } = m;
+    const digest = sha256 || guardado;
+    const caminho = paraHost(m.path, agente);
+    const permitido = mensagem.origin === 'dono' || envioDeArquivoPermitido(agente, log);
+    const atual = permitido && digest && path.isAbsolute(caminho) && midia.idDe(path.resolve(caminho)) === id
+      && midia.registrar(agente.slug, caminho, { visto: m.path, nome: m.nome, kind: m.kind, arquivada: true, sha256: digest, doAgente: mensagem.origin !== 'dono' });
+    return { ...mensagem, media: atual?.disponivel ? atual : { ...semDownload, disponivel: false } };
+  }
+
+  const consultasCitacao = new Map();
+  let totalConsultas = 0;
+  function citacaoPermitida(agente, mensagem, sessao) {
+    if (!agente.home_host) return false;
+    const instancia = identidadeAgente(agente);
+    const pendentes = consultasCitacao.get(instancia) || new Map();
+    const chave = JSON.stringify([sessao, mensagem.id]);
+    if (pendentes.has(chave)) return pendentes.get(chave);
+    if (pendentes.size >= 2 || totalConsultas >= 8) return null;
+    totalConsultas++;
+    consultasCitacao.set(instancia, pendentes);
+    const consulta = consultaQuarentena(agente, mensagem, sessao).finally(() => {
+      totalConsultas--;
+      pendentes.delete(chave);
+      if (!pendentes.size) consultasCitacao.delete(instancia);
+    });
+    pendentes.set(chave, consulta);
+    return consulta;
+  }
+
+  async function consultaQuarentena(agente, mensagem, sessao) {
+    const script = path.join(__dirname, '..', 'scripts', '_lib', 'quarentena.py');
+    return new Promise((resolve) => {
+      const filho = execFile('/usr/bin/python3', ['-I', script, 'consultar-citacao', '--workspace', agente.home_host],
+        { timeout: 3000, killSignal: 'SIGKILL', maxBuffer: 8192, env: {} },
+        (erro, stdout) => resolve(!erro && stdout.trim() === 'sim'));
+      filho.stdin.on('error', () => resolve(false));
+      filho.stdin.end(JSON.stringify({ sessao, ts: new Date(mensagem.ep * 1000).toISOString(), texto: mensagem.text || '' }));
+    });
+  }
   const comandos = criarComandos({ runner, log, agora: opcoes.agora });
   const conversa = criarConversa({ comandos, alertas, config, runner, leitor, leitorRollout, midia, log, agora: opcoes.agora, gravaToken: opcoes.gravaToken });
   const compartilhados = criarCompartilhados(conversa);
@@ -242,6 +320,7 @@ function criarServidor(opcoes) {
   caixa.permitir('/api/v1/manual');
   // Aviso de versão nova: só o dono, pelo painel. De propósito NÃO entra em caixa.permitir (agente em container não usa).
   const estados = criarEstados({ conversa, naoLidas, registro, log });
+  const prefsBolinhas = criarPrefsBolinhas({ arquivo: path.join(config.dataDir, 'preferencias', 'bolinhas.json'), log });
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
   const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs });
@@ -772,6 +851,20 @@ function criarServidor(opcoes) {
       }
     }
 
+    if (p === '/api/v1/preferencias/bolinhas') {
+      if (sessao.via === 'caixa') return H.erroJson(res, 403, 'As preferências das bolinhas são de cada pessoa, pelo painel. Um agente de trabalho não as muda.');
+      if (m === 'GET') {
+        try { return H.enviaJson(res, 200, { ok: true, preferencias: prefsBolinhas.de(sessao.usuario) }); } catch (e) { return H.erroJson(res, e.status || 500, e.message); }
+      }
+      if (m !== 'POST') return H.erroJson(res, 405, 'Use GET para ler e POST com {"bolinhas_tarefas": true} para mudar.');
+      let corpo;
+      try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+      if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+      try { return H.enviaJson(res, 200, { ok: true, preferencias: prefsBolinhas.grava(sessao.usuario, corpo) }); } catch (e) {
+        return H.erroJson(res, e.status || 500, e.status ? e.message : `Não consegui guardar a preferência (${e.message}).`);
+      }
+    }
+
     if (p === '/api/v1/compartilhados/docs.md' && m === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'MIDIAS-CACHE.md')));
@@ -799,9 +892,11 @@ function criarServidor(opcoes) {
       const agente = agenteOuErro(res, decodeURIComponent(ar[1]));
       if (!agente) return;
       try {
+        const instancia = identidadeAgente(agente);
         const loja = alertas(agente);
         if (!ar[2] && m === 'GET') {
           const t = await conversa.thread(agente);
+          if (!acessoAtual(req, res, agente, instancia)) return;
           return H.enviaJson(res, 200, { ok: true, alertas: loja.listar(), avisos: avisosPara(sessao, t.avisos) });
         }
         if (ar[3] === 'visto' && m === 'POST') {
@@ -810,7 +905,8 @@ function criarServidor(opcoes) {
         }
         if (ar[3] === 'mensagem' && m === 'GET') {
           const t = await conversa.thread(agente);
-          const mensagem = loja.mensagem(ar[2]);
+          if (!acessoAtual(req, res, agente, instancia)) return;
+          const mensagem = recuperaMidia(agente, loja.mensagem(ar[2]));
           if (!mensagem) return H.erroJson(res, 404, 'Esse alerta não existe nesta conversa. Atualize a página.');
           // Carrega a origem e a sequência até o fim, sem lacuna na rolagem.
           const atuais = t.msgs.filter(x => x.ep >= mensagem.ep);
@@ -891,6 +987,15 @@ function criarServidor(opcoes) {
       return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'PARAR.md'), 'utf8'));
     }
 
+    const mr = /^\/api\/v1\/agents\/([^/]+)\/messages\/([A-Za-z0-9_-]{1,64})\/marca$/.exec(p);
+    if (mr) {
+      if (falhaDoRegistro(req, res, true)) return undefined;
+      const agente = agenteOuErro(res, decodeURIComponent(mr[1]));
+      if (!agente) return undefined;
+      if (m !== 'PATCH') return H.erroJson(res, 405, 'Use PATCH com {"ep": <número da mensagem>, "marca": "resultado" | "precisa_de_voce" | null}.');
+      return marcarMensagem(req, res, agente, mr[2], sessao);
+    }
+
     let mm = /^\/api\/v1\/agents\/([^/]+)(?:\/([a-z-]+))?$/.exec(p);
     if (mm) {
       if (falhaDoRegistro(req, res, true)) return undefined;
@@ -905,16 +1010,20 @@ function criarServidor(opcoes) {
       if (acao === 'compartilhados' && m === 'GET') {
         try {
           if (url.searchParams.has('mensagem')) {
+            const instancia = identidadeAgente(agente);
             const t = await conversa.thread(agente), id = url.searchParams.get('mensagem');
-            const origem = t.msgs.find(x => x.id === id);
+            if (!acessoAtual(req, res, agente, instancia)) return;
+            const origem = t.msgs.find(x => x.id === id) || recuperaMidia(agente, alertas(agente).guardadas().find(x => x.id === id));
             if (!origem) return H.erroJson(res, 404, 'A mensagem não está nesta sessão. Atualize a lista.');
-            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: t.msgs.filter(x => x.ep >= origem.ep) });
+            const msgs = t.msgs.filter(x => x.ep >= origem.ep && x.id !== id);
+            return H.enviaJson(res, 200, { ok: true, mensagem: origem, msgs: [origem, ...msgs] });
           }
           return H.enviaJson(res, 200, await compartilhados(agente, url.searchParams));
         }
         catch (e) { log('aviso', `Acervo de ${agente.slug}: ${e.message}`); return H.erroJson(res, 400, e.message); }
       }
       if (acao === 'messages' && m === 'GET') return mensagens(req, res, url, agente, sessao);
+      if (acao === 'resultados' && m === 'GET') return resultados(req, res, url, agente, sessao);
       if (acao === 'stream' && m === 'GET') return stream(req, res, url, agente, sessao);
       if (acao === 'wait' && m === 'GET') return esperar(req, res, url, agente, sessao);
       if (acao === 'send' && m === 'POST') return enviar(req, res, agente, sessao);
@@ -987,7 +1096,7 @@ function criarServidor(opcoes) {
       if (acao === 'upload' && m === 'POST') return upload(req, res, agente, sessao);
       if (acao === 'comandos' && m === 'GET') return H.enviaJson(res, 200, Object.assign({ ok: true, agente: agente.slug }, await comandos.catalogo(agente)));
       if (acao === 'comando' && m === 'POST') return comandoPost(req, res, agente, sessao);
-      return H.erroJson(res, ['messages', 'stream', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
+      return H.erroJson(res, ['messages', 'resultados', 'stream', 'wait', 'send', 'upload', 'permissao', 'pergunta', 'reiniciar', 'parar', 'lido', 'nao-lido', 'vendo', 'comandos', 'comando', ''].includes(acao) ? 405 : 404, `Não existe ${m} ${p}.`);
     }
 
     mm = /^\/api\/v1\/media\/([0-9a-f]{16})\/visual$/.exec(p);
@@ -1061,6 +1170,75 @@ function criarServidor(opcoes) {
     const base = before == null ? todas : todas.filter((x) => x.ep < before);
     const msgs = base.slice(Math.max(0, base.length - limite));
     return H.enviaJson(res, 200, { ok: true, msgs, avisos: avisosPara(sessao, t.avisos), mais_antigas: base.length > limite, before, limit: limite });
+  }
+
+  const DIA_ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const MAX_DIAS_RESULTADOS = 60;
+  const diaMs = (iso) => { const g = DIA_ISO.exec(iso); return g ? Date.UTC(+g[1], +g[2] - 1, +g[3]) : NaN; };
+  const diaIsoDe = (dia) => { const g = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dia || ''); return g ? `${g[3]}-${g[2]}-${g[1]}` : null; };
+  const diaBr = (iso) => iso.split('-').reverse().join('/');
+
+  /** GET /resultados: as mensagens marcadas de um dia (no fuso do Web), em ordem, no formato da rota de mensagens. */
+  async function resultados(req, res, url, agente, sessao) {
+    const q = url.searchParams;
+    const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: config.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(opcoes.agora ? +opcoes.agora() : Date.now()));
+    const dia = q.get('dia') || hoje;
+    const ms = diaMs(dia);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== dia) {
+      return H.erroJson(res, 400, `O parâmetro "dia" precisa ser uma data no formato AAAA-MM-DD (ex.: ${hoje}). Recebi: ${dia.slice(0, 40)}.`);
+    }
+    const atras = Math.round((diaMs(hoje) - ms) / 86400000);
+    if (atras > MAX_DIAS_RESULTADOS) return H.erroJson(res, 400, `Só consigo mostrar os resultados dos últimos ${MAX_DIAS_RESULTADOS} dias. O dia ${dia} está ${atras} dias para trás.`);
+    if (atras < 0) return H.erroJson(res, 400, `O dia ${dia} ainda não chegou (hoje é ${hoje}).`);
+    let tipos = MARCAS;
+    if (q.get('tipos') != null && q.get('tipos') !== '') {
+      tipos = q.get('tipos').split(',').map((x) => x.trim());
+      const ruim = tipos.find((x) => !MARCAS.includes(x));
+      if (ruim !== undefined) return H.erroJson(res, 400, `O tipo "${ruim.slice(0, 40)}" não existe. Use ${MARCAS.join(' e/ou ')}, separados por vírgula.`);
+    }
+    const instancia = identidadeAgente(agente);
+    const t = await conversa.thread(agente);
+    if (!acessoAtual(req, res, agente, instancia)) return;
+    const historico = new Map(alertas(agente).guardadas().map(x => [x.id, x]));
+    for (const x of t.msgs) historico.set(x.id, x);
+    const doDia = Array.from(historico.values()).filter(x => x.dia === diaBr(dia));
+    const digests = new Map(alertas(agente).guardadas().map(x => [x.id, x.media && x.media.sha256]));
+    const marcadas = doDia.filter((x) => x.marca);
+    const contagem = { resultado: 0, precisa_de_voce: 0 };
+    for (const x of marcadas) contagem[x.marca] += 1;
+    // O dia anterior que tem conversa, e que esta rota ainda aceita.
+    let anterior = null;
+    for (const x of historico.values()) {
+      const iso = diaIsoDe(x.dia);
+      if (iso && iso < dia && (!anterior || iso > anterior)) anterior = iso;
+    }
+    if (anterior && Math.round((diaMs(hoje) - diaMs(anterior)) / 86400000) > MAX_DIAS_RESULTADOS) anterior = null;
+    return H.enviaJson(res, 200, { ok: true, dia, mensagens: marcadas.filter((x) => tipos.includes(x.marca)).map(x => recuperaMidia(agente, x, digests.get(x.id))).sort((a, b) => a.ep - b.ep), contagem, dia_anterior: anterior, avisos: avisosPara(sessao, t.avisos) });
+  }
+
+  /** PATCH /messages/<id>/marca: marca (ou desmarca) uma mensagem do agente depois que ela já está na conversa. */
+  async function marcarMensagem(req, res, agente, id, sessao) {
+    const instancia = identidadeAgente(agente);
+    let corpo;
+    try { corpo = await H.lerJson(req, 1024); } catch (e) { return H.erroJson(res, e.status || 400, e.message); }
+    const exemplo = 'Mande {"ep": <o ep da mensagem>, "marca": "resultado" | "precisa_de_voce" | null}.';
+    if (!corpo || typeof corpo !== 'object' || Array.isArray(corpo)) return H.erroJson(res, 400, exemplo);
+    if (typeof corpo.ep !== 'number' || !Number.isFinite(corpo.ep)) return H.erroJson(res, 400, `O campo "ep" é obrigatório e precisa ser um número (o ep da mensagem, como vem em /messages). Recebi: ${JSON.stringify(corpo.ep === undefined ? null : corpo.ep).slice(0, 40)}.`);
+    if (!('marca' in corpo) || (corpo.marca !== null && !MARCAS.includes(corpo.marca))) return H.erroJson(res, 400, `O campo "marca" precisa ser "resultado", "precisa_de_voce" ou null (tira a marca). Recebi: ${JSON.stringify(corpo.marca === undefined ? null : corpo.marca).slice(0, 40)}.`);
+    try {
+      const t = await conversa.thread(agente);
+      if (!acessoAtual(req, res, agente, instancia)) return;
+      const alvo = achaMensagem(t.msgs, corpo.ep, id) || achaMensagem(alertas(agente).guardadas(), corpo.ep, id);
+      if (!alvo) return H.erroJson(res, 404, `Não achei uma mensagem com ep ${corpo.ep} e id ${id.slice(0, 40)} nesta conversa. Confira os dois valores em GET /api/v1/agents/${agente.slug}/messages.`);
+      if (!aceitaMarca(alvo)) return H.erroJson(res, 400, alvo.origin === 'dono' ? 'Só mensagem do agente leva marca. Essa é de uma pessoa.' : 'Essa mensagem é saída de comando ou aviso do sistema e não leva marca.');
+      if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
+      alertas(agente).marcarMensagem(alvo, corpo.marca, t.fontes?.get(id));
+      const nova = { ...alvo, marca: corpo.marca, alerta: corpo.marca === null ? null : corpo.marca === 'resultado' ? 'entrega' : 'pedido' };
+      return H.enviaJson(res, 200, { ok: true, mensagem: { id: nova.id, ep: nova.ep, marca: nova.marca || null, alerta: nova.alerta || null } });
+    } catch (e) {
+      log('erro', `Marca de ${agente.slug}: PATCH falhou: ${e.message}. Confira a pasta de dados do Web.`);
+      return H.erroJson(res, 503, 'Não consegui guardar a marca. Tente novamente ou peça ao Admin para conferir a pasta de dados.');
+    }
   }
 
   async function esperar(req, res, url, agente, sessao) {
@@ -1225,6 +1403,7 @@ function criarServidor(opcoes) {
   }
 
   async function enviar(req, res, agente, sessao) {
+    const instancia = identidadeAgente(agente);
     const corpo = await lerEnvio(req, res);
     if (!corpo) return undefined;
     const cid = corpo.cliente_id;
@@ -1235,6 +1414,50 @@ function criarServidor(opcoes) {
     if (corpo.tela === true && typeof corpo.text === 'string' && RX_TOKEN_NO_TEXTO.test(corpo.text)) {
       return H.erroJson(res, 400, 'Cole o token do Telegram na conversa principal do agente, fora da Tela.', { codigo: 'TELA_TOKEN' });
     }
+    // O filtro recebe a mensagem original inteira antes do corte da citação.
+    let respostaId, linhaResposta;
+    if (corpo.responde_a != null) {
+      const r = corpo.responde_a;
+      if (typeof r !== 'object' || Array.isArray(r) || typeof r.id !== 'string' || !r.id || typeof r.ep !== 'number' || !Number.isFinite(r.ep)) {
+        return H.erroJson(res, 400, 'O campo "responde_a" precisa ser {"id": "<id da mensagem>", "ep": <ep da mensagem>}, como vem em /messages. Nada foi enviado.');
+      }
+      const texto = typeof corpo.text === 'string' ? corpo.text.trim() : '';
+      if (ehTokenTelegram(texto)) return H.erroJson(res, 400, 'Feche a citação e cole o token do Telegram sozinho para guardá-lo com segurança.');
+      if (!texto && !(Array.isArray(corpo.anexos) && corpo.anexos.length)) {
+        return H.erroJson(res, 400, 'Mande o texto da resposta em "text" (ou os ids dos arquivos em "anexos"). Só a citação não vai. Nada foi enviado.');
+      }
+      let original, fonte, ambigua;
+      try {
+        const t = await conversa.thread(agente);
+        if (!acessoAtual(req, res, agente, instancia)) return;
+        original = achaMensagem(t.msgs, r.ep, r.id) || achaMensagem(alertas(agente).guardadas(), r.ep, r.id);
+        fonte = t.fontes?.get(r.id) || alertas(agente).fonteDe(r.id);
+        ambigua = !!t.ambiguas?.has(r.id) || alertas(agente).ambiguaDe(r.id);
+      } catch (e) {
+        log('erro', `Responder a mensagem em ${agente.slug}: não consegui ler a conversa (${e.message}).`);
+        return H.erroJson(res, 503, 'Não consegui ler a mensagem original. Atualize a conversa e tente novamente.');
+      }
+      if (!original) return H.erroJson(res, 404, `Não achei a mensagem que você quer responder (ep ${r.ep}, id ${r.id.slice(0, 40)}). Atualize a conversa e tente de novo. Nada foi enviado.`);
+      if (original.sistema || original.origin === 'comando') return H.erroJson(res, 400, 'Essa mensagem é um aviso ou a saída de um comando. Use “Enviar sem citação” para enviar seu texto.', { codigo: 'CITACAO_RECUSADA' });
+      // O texto citado vai ao agente por fora da checagem de token da Tela: confere aqui, antes da anonimização e do corte, sem repetir o segredo.
+      if (RX_TOKEN_NO_TEXTO.test(original.text || '')) return H.erroJson(res, 400, 'A mensagem original contém o que parece ser um token do Telegram, então não posso citá-la. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      if (ambigua) return H.erroJson(res, 409, 'Essa mensagem aparece em mais de uma sessão da conversa e não consigo confirmar de qual ela veio, então o modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      const permitida = await citacaoPermitida(agente, original, fonte);
+      if (permitida === null) return H.erroJson(res, 429, 'O painel está conferindo outras citações. Tente enviar de novo em alguns segundos.');
+      if (!permitida) return H.erroJson(res, 409, 'O modo seguro impediu a citação. Use “Enviar sem citação” para enviar apenas sua mensagem.', { codigo: 'CITACAO_RECUSADA' });
+      let dadosCitados = { text: original.text, nome: agente.nome };
+      try {
+        const filtra = anonimizar.filtroSaida(agente.slug);
+        if (filtra) dadosCitados = filtra(dadosCitados);
+      } catch (e) {
+        log('erro', 'Não consegui aplicar o filtro à mensagem citada de ' + agente.slug);
+        return H.erroJson(res, 503, 'Não consegui proteger os dados na citação. Nada foi enviado.');
+      }
+      respostaId = original.id;
+      linhaResposta = linhaRespondeA({ ...original, text: dadosCitados.text }, { nome: dadosCitados.nome });
+      corpo.text = texto;
+      delete corpo.responde_a;
+    }
     // Anonimizar: TODO texto que chega ao agente passa pelo filtro, inclusive "//" (vira texto), comando de barra com
     // argumentos e legenda de anexo. Só fica de fora o comando que o Web executa e que não leva texto ao agente.
     // Config ilegível NÃO desliga o filtro em silêncio: a mensagem é recusada com 503.
@@ -1242,7 +1465,7 @@ function criarServidor(opcoes) {
       if (typeof corpo.text === 'string' && corpo.text.trim()) {
         const temAnexos = Array.isArray(corpo.anexos) && corpo.anexos.length > 0;
         const d = await comandos.decidir(agente, corpo.text, { temAnexos });
-        const chegaAoAgente = !d.erro && (d.tipo === 'texto' || /^\S+\s+\S/.test(corpo.text.trim()));
+        const chegaAoAgente = respostaId || (!d.erro && (d.tipo === 'texto' || /^\S+\s+\S/.test(corpo.text.trim())));
         if (chegaAoAgente) {
           const comAnexoAnonimizado = temAnexos && corpo.anexos.some((id) => {
             const e = typeof id === 'string' ? midia.obter(id) : null;
@@ -1257,9 +1480,12 @@ function criarServidor(opcoes) {
       log('erro', `Anonimizar: mensagem para ${agente.slug} recusada (${e.codigo || e.message}).`);
       return H.erroJson(res, e.status || 500, e.status ? e.message : `Não enviei a mensagem porque não consegui trocar os dados pessoais dela: ${e.message}`, e.codigo ? { codigo: e.codigo } : undefined);
     }
+    if (linhaResposta && !acessoAtual(req, res, agente, instancia)) return;
+    if (linhaResposta) corpo.text = linhaResposta + (corpo.text ? '\n' + corpo.text : '');
     // capturado ANTES das esperas do envio: uma entrega marcada durante a espera não é respondida por esta mensagem
+    if (!sessaoAindaVale(req, sessao)) return recusaSessaoVelha(res, sessao);
     const entreguesAntes = pedidos.entreguesDe(agente.slug);
-    const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao)), identidadeDe(sessao));
+    const r = await conversa.umaVez(agente, 'send', cid || null, () => conversa.enviar(agente, corpo, atorDa(sessao), respostaId), identidadeDe(sessao));
     if (r.status < 300 && !(r.corpo && r.corpo.repetido)) {
       marcaAutor(agente.slug, sessao, r);
       // só o dono fecha os itens entregues respondendo; colaborador não

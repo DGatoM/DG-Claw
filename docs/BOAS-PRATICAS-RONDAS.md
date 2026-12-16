@@ -34,7 +34,7 @@ Checkpoint é o marcador de "li até aqui", como o marcador de página de um liv
 | Recado da rotina (`--poke`) | Entra na sessão viva do agente na hora marcada | Sessão ocupada: o recado espera ela ficar livre. Sessão desligada: a execução falha |
 | Aba Operações | Mostra cada execução em quadradinhos coloridos | Verde quer dizer que o recado foi entregue. Só o registro da própria ronda diz se ela terminou |
 | Modo monitor | Vigia cards sem usar modelo | Serve para cards. Ver [MODO-MONITOR.md](MODO-MONITOR.md) |
-| Alertas | Resposta começando com `[PEDIDO]` ou `[ENTREGA]` | É assim que a ronda chama o dono. Ver `web/docs/ALERTAS.md` |
+| Alertas | Resposta começando com `[PRECISA DE VOCÊ]` ou `[RESULTADO]` | É assim que a ronda chama o dono. Ver `web/docs/ALERTAS.md` |
 | Lembretes e Mesa | Avisam até o dono confirmar e registram a tarefa | Bons para o que ficou esperando decisão |
 | Cofre | Guarda as chaves dos serviços | Chave nunca entra no recado da rotina nem nos arquivos da ronda |
 
@@ -191,7 +191,7 @@ alerta.
 - Script que falhou sai com código de erro. Sair com zero faz a rotina aparecer como saudável.
 - Termine cada rodada com uma linha no log da ronda (quantos itens, o que fez, o que falhou). Como
   o verde da aba Operações só prova a entrega do recado, é essa linha que prova que a ronda terminou.
-- Falha que se repete vira alerta para o dono, com `[PEDIDO]` no início da resposta.
+- Falha que se repete vira alerta para o dono, com `[PRECISA DE VOCÊ]` no início da resposta.
 
 ### 8. Ação em massa com ritmo e limite
 
