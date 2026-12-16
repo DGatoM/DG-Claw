@@ -395,6 +395,17 @@ test("se só a gravação com a sessão leve falha, o settings básico sai com a
     const vazio = settingsCom({ conectoresClaudeAi: [], ferramentasDesligadas: ["Artifact"], denyTools: ["Bash(rm:*)"] });
     assert.equal(vazio.disableClaudeAiConnectors, true);
     assert.deepEqual(vazio.permissions.deny, ["Bash(rm:*)", "Artifact"]);
+    // Lista parcial de plugins com a primeira gravação falhando: nenhum plugin sincronizado carrega.
+    (fs as any).writeFileSync = original;
+    primeira = true;
+    falha(() => {
+      const f = primeira;
+      primeira = false;
+      return f;
+    });
+    const plugins = settingsCom({ pluginsSincronizados: ["design"] });
+    assert.equal(plugins.enabledPlugins, undefined);
+    assert.equal(plugins.syncClaudeAiPlugins, false);
     (fs as any).writeFileSync = original;
     falha(() => true);
     assert.equal(escreverSettingsCom(config), null);

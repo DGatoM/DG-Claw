@@ -349,6 +349,8 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         for (const f of leve.deny) if (!denyFinal.includes(f)) denyFinal.push(f);
         if (reduzido) {
           if (leve.deniedMcpServers || leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;
+          // Sem a lista detalhada de plugins, nenhum plugin sincronizado carrega nesta sessão.
+          if (leve.enabledPlugins) st.syncClaudeAiPlugins = false;
         } else {
           if (leve.deniedMcpServers) st.deniedMcpServers = leve.deniedMcpServers;
           if (leve.disableClaudeAiConnectors) st.disableClaudeAiConnectors = true;

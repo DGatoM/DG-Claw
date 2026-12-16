@@ -26,26 +26,18 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
     # ver. Por isso ele so e montado aqui, em memoria; a working-memory.md so e escrita depois da
     # reconferencia e da guarda do poke (25/09/2026), e toda desistencia a deixa intacta.
     bloco = build_carryover_block(channel, ctx, threshold)
-    def conferir(msg_idle: str, msg_bg: str):
-        """Devolve (bg, bg_todas) se o restart segue valendo, ou None se a sessao voltou a trabalhar."""
-        todas = background_tasks(transcript)
-        seguras = [t for t in todas if t["segura"]]
-        if idle_eff > 0 and not looks_idle(transcript, idle_eff):
-            log(msg_idle)
-            return None
-        if seguras and nivel == "normal":
-            log(msg_bg.format(_resumo_bg(seguras)))
-            return None
-        return seguras, todas
-
     bg, bg_todas = [], []
     if transcript:
         snap = turn_snapshot(transcript)
-        conf = conferir("ela voltou a trabalhar enquanto eu preparava o restart - desisto deste ciclo",
-                        "surgiu tarefa em segundo plano enquanto eu preparava o restart ({}) - desisto deste ciclo")
-        if conf is None:
+        bg_todas = background_tasks(transcript)
+        bg = [t for t in bg_todas if t["segura"]]
+        if idle_eff > 0 and not looks_idle(transcript, idle_eff):
+            log("ela voltou a trabalhar enquanto eu preparava o restart - desisto deste ciclo")
             return 0
-        bg, bg_todas = conf
+        if bg and nivel == "normal":
+            log(f"surgiu tarefa em segundo plano enquanto eu preparava o restart "
+                f"({_resumo_bg(bg)}) - desisto deste ciclo")
+            return 0
     snap = dict(snap or {})
     snap["killed_bg"] = bg_todas
     mid_task = (bool(snap.get("busy")) or bool(bg_todas)) and resume_poke_enabled()
@@ -53,20 +45,6 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
         log(f"nao reiniciei agora: ha tarefa em andamento e {MOTIVO_CAMINHO}")
         return 0
     write_carryover(workspace, channel, ctx, threshold, dry_run=dry_run, block=bloco)
-    if transcript and not dry_run:
-        # A gravacao da working-memory.md vem depois da ultima conferencia: um turno que comecou durante
-        # ela nao pode ser derrubado sem o recado de retomada. Confere de novo antes de autorizar o restart.
-        conf = conferir("um turno comecou enquanto eu gravava a working-memory - desisto deste ciclo",
-                        "surgiu tarefa em segundo plano enquanto eu gravava a working-memory ({}) - desisto deste ciclo")
-        if conf is None:
-            return 0
-        bg, bg_todas = conf
-        snap = dict(turn_snapshot(transcript) or {})
-        snap["killed_bg"] = bg_todas
-        mid_task = (bool(snap.get("busy")) or bool(bg_todas)) and resume_poke_enabled()
-        if mid_task and not caminho_do_poke_entregavel(workspace, slug):
-            log(f"nao reiniciei agora: ha tarefa em andamento e {MOTIVO_CAMINHO}")
-            return 0
     if bg:
         log(f"nivel {nivel}: {len(bg)} tarefa(s) em segundo plano vao morrer ({_resumo_bg(bg)}); "
             "a lista vai no poke de retomada")
