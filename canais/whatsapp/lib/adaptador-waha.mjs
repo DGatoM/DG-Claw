@@ -1,0 +1,138 @@
+// Adaptador do WAHA (https://waha.devlike.pro), engine GOWS: manda UM texto por chamada e lista os grupos.
+// Mesma interface do adaptador da Z-API (enviarTexto e listarGrupos, mesmos formatos de retorno).
+// Quem decide se pode mandar, e quando, e o envio-seguro.mjs; aqui so se fala com o WAHA.
+//
+// Formatos conferidos no fonte do WAHA (repo devlikeapro/waha, branch core):
+//  - src/core/engines/gows/session.gows.core.ts, messageResponse(): sendText devolve { id, _data },
+//    onde id e o texto montado por buildMessageId (o GOWS nao devolve objeto).
+//  - GET /api/{sessao}/groups aceita limit e offset (PaginationParams). No GOWS o corpo e uma lista
+//    dos objetos crus do GOWS, com JID e Name (getGroups, ordenacao por 'JID' e 'Name').
+//
+// Credenciais (nunca no log, nunca no erro): apiKey e, se houver, as duas chaves do Cloudflare Access.
+import { idDeGrupoValido, limparNome } from './grupos.mjs';
+
+const SESSAO_OK = /^[A-Za-z0-9_-]{1,64}$/;
+const GRUPO_WAHA = /^(\d{10,30})@g\.us$/;
+
+export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, cfAccessClientSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
+  const vazio = (v) => typeof v !== 'string' || !v.trim();
+  for (const [nome, v] of [['WAHA_BASE_URL', baseUrl], ['WAHA_API_KEY', apiKey]]) {
+    if (vazio(v)) throw new Error(`falta ${nome}; guarde as chaves do WAHA no cofre do agente (WAHA_BASE_URL e WAHA_API_KEY)`);
+  }
+  const sessaoNome = vazio(sessao) ? 'default' : sessao.trim();
+  if (!SESSAO_OK.test(sessaoNome)) throw new Error('WAHA_SESSAO invalida: use so letras, numeros, hifen e sublinhado (ate 64 caracteres)');
+  let url;
+  try { url = new URL(baseUrl.trim()); } catch { url = null; }
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('WAHA_BASE_URL invalida: o endereco precisa comecar com https://, sem usuario, senha, parametros ou ancora');
+  }
+  const base = `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  const temId = !vazio(cfAccessClientId);
+  const temSegredo = !vazio(cfAccessClientSecret);
+  if (temId !== temSegredo) {
+    throw new Error(`falta ${temId ? 'WAHA_CF_ACCESS_CLIENT_SECRET' : 'WAHA_CF_ACCESS_CLIENT_ID'}; as duas chaves do Cloudflare Access andam juntas: guarde as duas no cofre do agente, ou nenhuma`);
+  }
+
+  const segredos = [apiKey, cfAccessClientSecret, cfAccessClientId, base].filter((s) => typeof s === 'string' && s);
+  const limpar = (s) => segredos.reduce((t, x) => t.split(x).join('***'), String(s)).replace(/\s+/g, ' ').slice(0, 300);
+
+  const cabecalhos = {
+    'X-Api-Key': apiKey,
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    ...(temId ? { 'CF-Access-Client-Id': cfAccessClientId, 'CF-Access-Client-Secret': cfAccessClientSecret } : {}),
+  };
+
+  /** Chama o WAHA e devolve o corpo JSON; erro sai em portugues e sem credencial. */
+  async function chamar(caminho, init, oQue) {
+    let resp;
+    try {
+      resp = await fetchImpl(`${base}${caminho}`, {
+        ...init,
+        headers: cabecalhos,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      throw new Error(`nao consegui falar com o WAHA (${limpar(e && e.message ? e.message : e)})`);
+    }
+    let corpo = null;
+    try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
+    if (!resp.ok) {
+      let m = corpo && !Array.isArray(corpo) ? (corpo.error || corpo.message) : null;
+      if (Array.isArray(m)) m = m.join('; ');
+      const motivo = m && typeof m !== 'object' ? limpar(m) : 'sem detalhe';
+      const dica = resp.status === 401 || resp.status === 403
+        ? '; confira WAHA_API_KEY (e as chaves do Cloudflare Access, se o servidor estiver atras dele)' : '';
+      throw new Error(`o WAHA recusou ${oQue} (HTTP ${resp.status}: ${motivo})${dica}`);
+    }
+    return corpo;
+  }
+
+  function chatId(d) {
+    if (d.tipo === 'grupo') {
+      const v = String(d.valor);
+      const m = GRUPO_WAHA.exec(v);
+      if (m) return `${m[1]}@g.us`;
+      if (idDeGrupoValido(v)) return `${v.slice(0, -'-group'.length)}@g.us`;
+      throw new Error('o grupo nao esta no formato esperado (digitos seguidos de -group)');
+    }
+    return `${String(d.valor).replace(/\D/g, '')}@c.us`;
+  }
+
+  /** `destino`: um numero (texto; so os digitos vao) ou { tipo: 'numero' | 'grupo', valor }. */
+  async function enviarTexto(destino, texto) {
+    const d = destino && typeof destino === 'object' ? destino : { tipo: 'numero', valor: destino };
+    const corpo = await chamar('/api/sendText', {
+      method: 'POST', body: JSON.stringify({ session: sessaoNome, chatId: chatId(d), text: texto }),
+    }, 'o envio');
+    const c = corpo && typeof corpo === 'object' ? corpo : {};
+    const id = [c.id, c.id && c.id._serialized, c.id && c.id.id, c.key && c.key.id, c.ID, c._data && c._data.ID]
+      .find((v) => (typeof v === 'string' && v) || (typeof v === 'number'));
+    if (id === undefined) throw new Error('o WAHA respondeu sem id de mensagem; nao da para confirmar que saiu');
+    return { id: String(id) };
+  }
+
+  /**
+   * Lista os grupos da sessao (GET groups com limit e offset). Para ao receber pagina curta,
+   * pagina so de repetidos ou no teto de paginas. Resposta em formato de mapa vale como pagina unica.
+   * `omitidos` conta os grupos cujo ID nao vira o formato do DG Claw (digitos seguidos de -group).
+   */
+  async function listarGrupos({ tamanhoPagina = 50, maxPaginas = 20 } = {}) {
+    const vistos = new Map();
+    const crus = new Set();
+    let omitidos = 0;
+    let truncado = false;
+    const juntar = (g, idCru) => {
+      const bruto = typeof idCru === 'string' ? idCru : null;
+      if (bruto === null || crus.has(bruto)) return false;
+      crus.add(bruto);
+      const m = GRUPO_WAHA.exec(bruto);
+      const id = m ? `${m[1]}-group` : null;
+      if (!idDeGrupoValido(id)) { omitidos += 1; return true; }
+      vistos.set(id, limparNome(g.name ?? g.subject ?? g.Name));
+      return true;
+    };
+    for (let pagina = 0; pagina < maxPaginas; pagina++) {
+      const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}`, { method: 'GET' }, 'a lista de grupos');
+      if (corpo && typeof corpo === 'object' && !Array.isArray(corpo)) {
+        for (const [chave, g] of Object.entries(corpo)) {
+          if (!g || typeof g !== 'object') continue;
+          juntar(g, [g.id && g.id._serialized, g.id, g.JID, chave].find((v) => typeof v === 'string' && v.includes('@')));
+        }
+        break;
+      }
+      if (!Array.isArray(corpo)) throw new Error('o WAHA respondeu a lista de grupos num formato inesperado (esperava uma lista)');
+      let novos = 0;
+      for (const g of corpo) {
+        if (!g || typeof g !== 'object') continue;
+        if (juntar(g, [g.id && g.id._serialized, g.id, g.JID].find((v) => typeof v === 'string' && v))) novos += 1;
+      }
+      if (corpo.length < tamanhoPagina) break;
+      if (novos === 0 || pagina === maxPaginas - 1) { truncado = true; break; }
+    }
+    return { grupos: [...vistos].map(([id, nome]) => ({ id, nome })), truncado, omitidos };
+  }
+
+  return { enviarTexto, listarGrupos };
+}

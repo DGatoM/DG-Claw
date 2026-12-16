@@ -44,6 +44,8 @@ for (const [nome, porque] of [
   ['CLAUDE_CONFIG_DIR', 'reservado: derrubou dois agentes em 28/08'],
   ['MINHA_COISA', 'não parece nome de credencial'],
   ['CLOUDSDK_SPANNER_INSTANCE', 'só ZAPI_INSTANCE é liberado, não o sufixo _INSTANCE (mudaria o alvo do gcloud)'],
+  ['X_WAHA_SESSAO', 'só WAHA_SESSAO exato é liberado, não um nome que termina nele'],
+  ['WHATSAPP_PROVEDOR_ENVIO_X', 'só o nome exato é liberado'],
   ['1CHAVE_API_KEY', 'fora do formato: começa com número'],
   ['CHAVE-API-KEY', 'fora do formato: hífen'],
   ['../ESCAPE', 'fora do formato'],
@@ -61,6 +63,7 @@ for (const nome of [
   'OPENAI_API_KEY', 'HOTMART_CLIENT_ID', 'KIWIFY_ACCOUNT_ID', 'META_APP_ID',
   'DATABASE_URL', 'TWILIO_ACCOUNT_SID', 'TELNYX_SIP_USERNAME', 'AWS_ACCESS_KEY_ID',
   'ZAPI_INSTANCE', 'MEU_SERVICO_ESQUISITO',
+  'WAHA_BASE_URL', 'WAHA_API_KEY', 'WAHA_CF_ACCESS_CLIENT_ID', 'WAHA_CF_ACCESS_CLIENT_SECRET',
 ]) {
   const r = cofre.guardar({ envName: nome, valor: `chave-de-teste-${nome.toLowerCase()}`, provedor: 'outro' });
   ok(r.ok === true, `${nome} aceito${r.erro ? ` (recusou: ${r.erro})` : ''}`);
@@ -71,6 +74,17 @@ for (const nome of [
 {
   const r = cofre.guardar({ envName: 'x_api_key', valor: 'chave-de-teste-minuscula', provedor: 'outro' });
   ok(r.ok === true && r.envName === 'X_API_KEY', 'x_api_key entra normalizado como X_API_KEY');
+}
+
+console.log('\nWAHA: provedor e sessão (valores curtos e legítimos)');
+for (const [nome, valor] of [['WHATSAPP_PROVEDOR_ENVIO', 'waha'], ['WHATSAPP_PROVEDOR_ENVIO', 'zapi'], ['WAHA_SESSAO', 'default'], ['WAHA_SESSAO', 'minha_sessao-2']]) {
+  const r = cofre.guardar({ envName: nome, valor, provedor: 'outro' });
+  ok(r.ok === true, `${nome}=${valor} aceito${r.erro ? ` (recusou: ${r.erro})` : ''}`);
+}
+for (const [nome, valor] of [['WHATSAPP_PROVEDOR_ENVIO', 'outro-provedor'], ['WHATSAPP_PROVEDOR_ENVIO', 'WAHA'], ['WAHA_SESSAO', 'sessao com espaco!']]) {
+  const r = cofre.guardar({ envName: nome, valor, provedor: 'outro' });
+  ok(!!r.erro && r.status === 400, `${nome} com valor inválido recusado`);
+  ok(!(r.erro + (r.howToFix || '')).includes(valor), `a recusa de ${nome} não repete o valor`);
 }
 
 console.log('\nValores que precisam ser RECUSADOS');

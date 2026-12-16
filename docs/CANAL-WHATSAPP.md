@@ -363,6 +363,28 @@ node /opt/dgclaw/app/canais/whatsapp/enviar-zapi.mjs status
 Para texto com aspas ou várias linhas, use `--texto-stdin` e passe o texto pela entrada. A saída é sempre uma
 linha JSON. Código de saída 0 enviou, 1 recusou ou falhou, 2 uso errado.
 
+### Enviar pelo WAHA (opcional)
+
+O [WAHA](https://waha.devlike.pro) (engine GOWS) é um servidor de WhatsApp que você mesmo mantém. Ele pode fazer o
+papel da Z-API só no **envio**: a entrada das mensagens continua pelo Baileys, como antes. O adaptador
+(`canais/whatsapp/lib/adaptador-waha.mjs`) chama `POST /api/sendText` e `GET /api/{sessão}/groups`, e o provedor é
+escolhido em um ponto só (`canais/whatsapp/lib/provedor-envio.mjs`).
+
+As chaves ficam no cofre do agente:
+
+- `WHATSAPP_PROVEDOR_ENVIO=waha` (os valores aceitos são `zapi` e `waha`);
+- `WAHA_BASE_URL`, o endereço do servidor, que precisa começar com `https://`;
+- `WAHA_API_KEY`;
+- `WAHA_SESSAO`, opcional, com padrão `default`;
+- `WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`, opcionais e sempre juntas, para servidor atrás do
+  Cloudflare Access.
+
+Sem `WHATSAPP_PROVEDOR_ENVIO`, tudo segue pela Z-API, como sempre. Se o cofre tiver chaves da Z-API e do WAHA e a
+variável não estiver definida, o envio é recusado (`PROVEDOR_AMBIGUO`) e o agente avisa o dono, que escolhe o
+provedor. Um valor que não seja `zapi` nem `waha` também é recusado (`PROVEDOR_INVALIDO`). As travas contra
+banimento são as mesmas, o comando continua sendo `enviar-zapi.mjs` e o formato do ID de grupo também
+(`<dígitos>-group`, convertido para `@g.us` na chamada). Nenhuma chave aparece no log nem nas mensagens de erro.
+
 ### Grupo pela Z-API
 
 `enviar --grupo <id>` manda um texto para um grupo. O ID tem dígitos seguidos de `-group` (por exemplo

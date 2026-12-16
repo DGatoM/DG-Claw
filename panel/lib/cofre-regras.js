@@ -50,6 +50,10 @@ const NOME_PERMITIDO = [
   // ID da instância da Z-API (conexão de WhatsApp). Nome exato, nunca o sufixo `_INSTANCE`: o sufixo
   // liberaria variáveis que mudam o alvo de ferramentas, como `CLOUDSDK_SPANNER_INSTANCE` no gcloud.
   /^ZAPI_INSTANCE$/,
+  // Nome da sessão do WAHA (conexão de WhatsApp). Nome exato, pelo mesmo motivo do ZAPI_INSTANCE.
+  /^WAHA_SESSAO$/,
+  // Escolha do provedor de envio de WhatsApp (zapi ou waha). Nome exato; o valor é conferido em `validarChave`.
+  /^WHATSAPP_PROVEDOR_ENVIO$/,
 ];
 
 /**
@@ -246,6 +250,21 @@ function validarChave(pedido, extras) {
   if (!valor) {
     return recusa('Faltou a chave. Nada foi alterado no cofre.', 400,
       'Cole a chave que você gerou no painel do serviço.');
+  }
+  // Valores curtos e legítimos: `waha` tem 4 letras e o nome padrão de sessão, `default`, tem 7 (a regra geral pede 8).
+  if (nome === 'WHATSAPP_PROVEDOR_ENVIO') {
+    if (valor !== 'zapi' && valor !== 'waha') {
+      return recusa('O provedor de envio de WhatsApp só aceita o valor zapi ou o valor waha, em minúsculas.', 400,
+        'Digite exatamente zapi ou waha, sem espaço e sem aspas.');
+    }
+    return { nome, valor, provedor };
+  }
+  if (nome === 'WAHA_SESSAO') {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(valor)) {
+      return recusa('O nome da sessão do WAHA só pode ter letras, números, hífen e sublinhado, até 64 caracteres.', 400,
+        'Use o nome que aparece na lista de sessões do painel do WAHA (o padrão dele é default).');
+    }
+    return { nome, valor, provedor };
   }
   if (!VALOR_OK.test(valor)) {
     // A recusa NÃO REPETE O VALOR, nem um pedaço dele. Ver regra 5.
