@@ -7,6 +7,8 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Dá para enviar WhatsApp pelo WAHA, além da Z-API.** O envio de mensagens (texto para uma pessoa ou para um grupo liberado) agora pode sair por um servidor WAHA seu, que você escolhe com a chave `WHATSAPP_PROVEDOR_ENVIO=waha` no cofre do agente, junto com `WAHA_BASE_URL` (o endereço, que precisa começar com `https://`) e `WAHA_API_KEY`. `WAHA_SESSAO` é opcional (o padrão é `default`), e as duas chaves do Cloudflare Access (`WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`) só valem quando as duas estão guardadas. O comando continua sendo o `enviar-zapi.mjs`, com as mesmas travas contra banimento, e a entrada das mensagens continua pela ponte. Quem usa a Z-API não precisa fazer nada: sem a chave `WHATSAPP_PROVEDOR_ENVIO` tudo segue pela Z-API. Se o cofre tiver chaves dos dois serviços e a `WHATSAPP_PROVEDOR_ENVIO` não estiver definida, o envio é recusado com um aviso para você escolher.
+
 **Rotina que ficava parada na caixa de entrada.** No modo padrão de injeção (tiocsti), uma rotina com texto longo às
 vezes era digitada na sessão do agente, mas o Enter se perdia e ela só era enviada quando a rotina seguinte chegava,
 mesmo com o log dizendo "injetado". O injetor agora espera mais antes do Enter quando o texto é longo e confere no
@@ -28,6 +30,8 @@ A migração (`agente autorizar-ligados`) não autoriza ninguém se a tabela `dg
 Duas correções da revisão seguinte. Sem o programa `nft` no PATH a migração agora adia (antes ela tratava isso como "sem corte"). E a contenção de uma partida interrompida não apaga mais o registro na hora: ela grava a hora da contenção, e o registro continua até o container ser trocado ou até um `dgclaw agente iniciar` aprovar o agente, para o timer parar de novo o agente se uma partida atrasada o ligar. O registro também guarda o ID do container, e o timer o descarta sem mexer no agente quando o container foi recriado.
 
 ### Como atualizar
+
+Se você envia WhatsApp pela Z-API e o cofre do agente já guarda alguma destas chaves de outra integração: `WAHA_BASE_URL`, `WAHA_API_KEY`, `WAHA_SESSAO`, `WAHA_CF_ACCESS_CLIENT_ID` ou `WAHA_CF_ACCESS_CLIENT_SECRET`, faça nesta ordem: atualize o DG Claw, guarde `WHATSAPP_PROVEDOR_ENVIO` com o valor `zapi` na aba Cofre desse agente e clique em "aplicar e reiniciar o agente" (antes da atualização o cofre ainda não aceita esse nome, e sem reiniciar o agente continua com as chaves antigas). Sem isso, a partir desta versão os envios dele param com o aviso de provedor ambíguo, porque o DG Claw não sabe por qual dos dois serviços mandar. Quem não tem nenhuma delas no cofre não precisa fazer nada.
 
 Rode `sudo dgclaw atualizar` (ou peça ao Admin para atualizar). O instalador grava e habilita a unidade e o timer sozinho, sem reiniciar nada, e autoriza a voltar no boot os agentes que já estão ligados e passam na conferência, sem parar nenhum. Um agente que estiver ligado mas não passar na conferência (por exemplo com restrição pendente) fica sem autorização e o instalador diz qual e o que fazer: rode `sudo dgclaw agente iniciar <nome>`, que refaz as conferências e autoriza. Os agentes que você parou continuam parados. Para conferir depois de um reinício do servidor, rode `journalctl -u dgclaw-agentes -b` (o `systemctl status` mostra a unidade inativa depois de terminar, e isso é o normal): cada agente aparece ali com o que foi feito.
 

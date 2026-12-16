@@ -29,7 +29,7 @@ em `/opt/dgclaw/app/docs/CANAL-WHATSAPP.md`.
 **Pela ponte do DG Claw (número secundário pareado):** use a tool `whatsapp_reply` (texto) ou
 `whatsapp_send_file` (arquivo), como descrito na skill `canais`. As travas já estão nelas.
 
-**Pela Z-API:** as chaves `ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_CLIENT_TOKEN` ficam no cofre (peça ao dono
+**Pela Z-API (ou pelo WAHA):** se o dono usa o WAHA, o cofre traz `WHATSAPP_PROVEDOR_ENVIO=waha` com `WAHA_BASE_URL` e `WAHA_API_KEY` no lugar das chaves da Z-API, e o comando abaixo é o mesmo. Para a Z-API, as chaves `ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_CLIENT_TOKEN` ficam no cofre (peça ao dono
 com o bloco `dgcofre`; nunca peça a chave no chat). Depois:
 
 ```bash
@@ -94,7 +94,9 @@ A resposta é uma linha JSON:
 | `FALHA_ENVIO` | o envio falhou e tudo ficou travado; não repita, avise o dono |
 | `PARADO` | travado; avise o dono e espere |
 | `CONFIG_INVALIDA` | o `envio.json` do dono tem valor errado; mostre o erro a ele |
-| `SEM_CHAVE` | faltam chaves da Z-API no cofre; peça ao dono pelo bloco `dgcofre` |
+| `SEM_CHAVE` | falta no cofre a chave que a mensagem cita (da Z-API ou do WAHA); peça ao dono pelo bloco `dgcofre` |
+| `CHAVE_INVALIDA` | uma chave do WAHA está no formato errado (endereço sem `https://` ou nome de sessão); avise o dono citando o campo da mensagem |
+| `PROVEDOR_AMBIGUO` / `PROVEDOR_INVALIDO` | o cofre não diz por qual serviço enviar; avise o dono, que define `WHATSAPP_PROVEDOR_ENVIO` |
 
 ## Configuração do dono
 

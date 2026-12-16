@@ -363,6 +363,33 @@ node /opt/dgclaw/app/canais/whatsapp/enviar-zapi.mjs status
 Para texto com aspas ou várias linhas, use `--texto-stdin` e passe o texto pela entrada. A saída é sempre uma
 linha JSON. Código de saída 0 enviou, 1 recusou ou falhou, 2 uso errado.
 
+### Enviar pelo WAHA (opcional)
+
+O [WAHA](https://waha.devlike.pro) (engine GOWS) é um servidor de WhatsApp que você mesmo mantém. Ele pode fazer o
+papel da Z-API só no **envio**: a entrada das mensagens continua pelo Baileys, como antes. O adaptador
+(`canais/whatsapp/lib/adaptador-waha.mjs`) chama `POST /api/sendText` e `GET /api/{sessão}/groups`, e o provedor é
+escolhido em um ponto só (`canais/whatsapp/lib/provedor-envio.mjs`).
+
+As chaves ficam no cofre do agente:
+
+- `WHATSAPP_PROVEDOR_ENVIO=waha` (os valores aceitos são `zapi` e `waha`);
+- `WAHA_BASE_URL`, o endereço do servidor, que precisa começar com `https://`;
+- `WAHA_API_KEY`, que deve ser uma chave restrita à sessão do agente (o WAHA permite criar uma chave por sessão, veja
+  https://waha.devlike.pro/docs/how-to/security/), nunca a chave administrativa do servidor, porque ela abre as
+  sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente. Na chave da sessão,
+  ligue só `send` e `read` (envio e lista de grupos) e deixe `control`, `setting`, `app` e `delete` desligadas, nas
+  versões do WAHA que oferecem esses controles. Mesmo assim, quem tem a chave manda e lê mensagens e mexe nos grupos
+  daquela sessão: guarde-a com o mesmo cuidado da senha do número;
+- `WAHA_SESSAO`, opcional, com padrão `default`;
+- `WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`, opcionais e sempre juntas, para servidor atrás do
+  Cloudflare Access.
+
+Sem `WHATSAPP_PROVEDOR_ENVIO`, tudo segue pela Z-API, como sempre. Se o cofre tiver chaves da Z-API e do WAHA e a
+variável não estiver definida, o envio é recusado (`PROVEDOR_AMBIGUO`) e o agente avisa o dono, que escolhe o
+provedor. Um valor que não seja `zapi` nem `waha` também é recusado (`PROVEDOR_INVALIDO`). As travas contra
+banimento são as mesmas, o comando continua sendo `enviar-zapi.mjs` e o formato do ID de grupo também
+(`<dígitos>-group`, convertido para `@g.us` na chamada). A prévia de link vai desligada nas mensagens. Nenhuma chave aparece no log, e o texto que o servidor responde nunca entra nas mensagens de erro (elas seguem um molde fixo por status). O `id` que o comando devolve é um recibo local (`waha-` seguido de um resumo do id do WAHA), e o texto do id remoto não chega ao agente.
+
 ### Grupo pela Z-API
 
 `enviar --grupo <id>` manda um texto para um grupo. O ID tem dígitos seguidos de `-group` (por exemplo

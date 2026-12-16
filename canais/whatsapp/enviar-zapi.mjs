@@ -11,13 +11,14 @@
 //        (para grupo, "grupo":"<id>" no lugar de "para")
 //        ou {"ok":false,"codigo":"...","erro":"motivo em portugues, com o que fazer"}.
 // Codigo de saida 0 quando enviou, 1 quando recusou ou falhou, 2 quando o comando foi mal usado.
-// Chaves no ambiente: ZAPI_INSTANCE, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN (vem do cofre do agente).
+// Chaves no ambiente (vem do cofre do agente): ZAPI_INSTANCE, ZAPI_TOKEN, ZAPI_CLIENT_TOKEN; ou, com
+// WHATSAPP_PROVEDOR_ENVIO=waha, as do WAHA (WAHA_BASE_URL, WAHA_API_KEY, opcionais WAHA_SESSAO e WAHA_CF_ACCESS_*).
 // Estado e config ficam em ~/.dgclaw/whatsapp/envio/ e ~/.dgclaw/whatsapp/envio.json, os mesmos da ponte:
 // ponte e Z-API contam como UM so remetente (mesmo ritmo, mesmo teto, mesma trava).
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { criarAdaptadorZapi } from './lib/adaptador-zapi.mjs';
+import { criarAdaptadorEnvio } from './lib/provedor-envio.mjs';
 import { criarEnvioSeguro } from './lib/envio-seguro.mjs';
 import { LIMITE_TEXTO } from './lib/limites.mjs';
 import { idDeGrupoValido, lerGruposLiberados, motivoGrupoInvalido } from './lib/grupos.mjs';
@@ -112,9 +113,9 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
   }
   let adaptador;
   try {
-    adaptador = criarAdaptadorZapi({ instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, fetchImpl });
+    adaptador = criarAdaptadorEnvio({ env, fetchImpl });
   } catch (e) {
-    return { codigoSaida: 1, resposta: falha('SEM_CHAVE', motivoErro(e)) };
+    return { codigoSaida: 1, resposta: falha(e.codigo || 'SEM_CHAVE', motivoErro(e)) };
   }
   const r = ehGrupo
     ? await envio.enviar({ para: `grupo:${a.grupo}`, texto, conferir: grupoLiberado, executar: () => adaptador.enviarTexto({ tipo: 'grupo', valor: a.grupo }, texto) })
@@ -132,9 +133,9 @@ export function emitir(resposta, codigoSaida) {
 async function listarGrupos({ env, fetchImpl, arqGrupos }) {
   let adaptador;
   try {
-    adaptador = criarAdaptadorZapi({ instancia: env.ZAPI_INSTANCE, token: env.ZAPI_TOKEN, clientToken: env.ZAPI_CLIENT_TOKEN, fetchImpl });
+    adaptador = criarAdaptadorEnvio({ env, fetchImpl });
   } catch (e) {
-    return { codigoSaida: 1, resposta: falha('SEM_CHAVE', motivoErro(e)) };
+    return { codigoSaida: 1, resposta: falha(e.codigo || 'SEM_CHAVE', motivoErro(e)) };
   }
   let lista;
   try {
