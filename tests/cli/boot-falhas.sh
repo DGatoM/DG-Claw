@@ -27,7 +27,7 @@ criar_agente ana --nome "Ana"
 criar_agente beto --nome "Beto"
 
 echo "1. parada so na memoria: o rm deu certo e o sync da pasta falhou"
-touch "$STUB_ESTADO/sync-falha-pasta"
+touch "$STUB_ESTADO/sync-falha-aut"
 dgclaw agente parar ana >"$TMP/o.txt" 2>&1; rc=$?
 nega "parar sai com codigo diferente de 0" test "$rc" -eq 0
 nega "a autorizacao saiu" test -e "$AUT/ana"
@@ -36,17 +36,17 @@ afirma "a mensagem diz que gravou a marca" grep -q 'Gravei a marca de bloqueio d
 igual "o container parou" "exited" "$(estado_de ana)"
 reinicia; roda
 nega "o boot nao liga o agente da parada so na memoria" liga_no_log ana
-rm -f "$BLOQ/ana" "$STUB_ESTADO/sync-falha-pasta"
+rm -f "$BLOQ/ana" "$STUB_ESTADO/sync-falha-aut"
 dgclaw agente iniciar ana >/dev/null 2>&1
 echo "   sem conseguir gravar a marca de reserva, a mensagem nao afirma que ela existe"
 rm -rf "$BLOQ"; : >"$BLOQ"
-touch "$STUB_ESTADO/sync-falha-pasta"
+touch "$STUB_ESTADO/sync-falha-aut"
 dgclaw agente parar ana >"$TMP/o.txt" 2>&1; rc=$?
 nega "parar sai com codigo diferente de 0" test "$rc" -eq 0
 nega "nao diz que gravou a marca" grep -q 'Gravei a marca de bloqueio de reserva' "$TMP/o.txt"
 nega "a falha final nao afirma que ha marca de reserva" grep -q 'O agente esta com marca de bloqueio de reserva' "$TMP/o.txt"
 afirma "manda conferir com podman ps depois de reiniciar" grep -q 'podman ps' "$TMP/o.txt"
-rm -f "$STUB_ESTADO/sync-falha-pasta"
+rm -f "$STUB_ESTADO/sync-falha-aut"
 rm -f "$BLOQ"; mkdir -p "$BLOQ"; chmod 700 "$BLOQ"
 dgclaw agente iniciar ana >/dev/null 2>&1
 echo "   o rm que falha, sem conseguir gravar a marca de reserva"

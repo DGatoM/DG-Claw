@@ -55,7 +55,7 @@ case "$1" in
   start) echo "systemctl $*" >>"$FAKE/chamadas.log"; touch "$FAKE/ativo-$2" ;;
   daemon-reload|enable|disable) echo "systemctl $*" >>"$FAKE/unidades.log" ;;
 esac'
-  fake systemd-run 'echo "systemd-run $*" >>"$FAKE/chamadas.log"; touch "$FAKE/timer-ativo"'
+  fake systemd-run '[[ -f "$FAKE/falha-agendar" ]] && exit 1; echo "systemd-run $*" >>"$FAKE/chamadas.log"; touch "$FAKE/timer-ativo"'
   fake tailscale '
 if [[ -f "$FAKE/ts-logado" ]]; then echo "100.64.0.1 vps danilo linux -"; else echo "Logged out."; exit 1; fi'
   fake ip '
@@ -74,6 +74,7 @@ case "$1 $2" in
           cp "$2" "$FAKE/nft-carregado.txt"; touch "$FAKE/nft-tabela"; exit 0 ;;
 esac
 echo "nft: chamada inesperada $*" >&2; exit 1'
+  fake sync '[[ -f "$FAKE/sync-falha" ]] && exit 1; [[ -f "$FAKE/sync-falha-ind" && "${*: -1}" == *emergencia-ativa* ]] && exit 1; exit 0'
   fake logger 'exit 0'
   fake curl 'echo "curl $*" >>"$FAKE/chamadas.log"; [[ "$*" != *falha* ]]'
 }
@@ -542,17 +543,35 @@ confere "cortar com a carga do nft recusada: exit 1" "1" "$RC"
 echo "14d. indicador fixo que nao grava: o corte segue e as autorizacoes de ligar no boot saem"
 monta_ambiente; liga_tailscale
 AUTD="$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
-mkdir -p "$AUTD" "$IND"
+mkdir -p "$AUTD"
 printf 'slug=ana\ncontainer_id=x\naprovado_em=1\n' >"$AUTD/ana"
 : >"$AUTD/.oculto"
 pega_codigo
+touch "$FAKE/sync-falha-ind"
 roda cortar --codigo "$COD"
 confere "o corte segue mesmo sem o indicador: exit 0" "0" "$RC"
 [[ -f "$RAIZ/var/lib/dgclaw/emergencia/cortado" ]] && ok "o marcador do corte foi gravado" || nok "marcador do corte ausente"
 [[ -z "$(ls -A "$AUTD")" ]] && ok "as autorizacoes de ligar no boot foram apagadas" || nok "autorizacoes ficaram: $(ls -A "$AUTD")"
 contem "avisa que os agentes nao voltam sozinhos" "$SAIDA" "NÃO voltam sozinhos"
 contem "e diz como ligar de novo" "$SAIDA" "sudo dgclaw agente iniciar"
-rmdir "$IND" 2>/dev/null
+echo "14e. sem indicador e o sync da limpeza tambem falha: o aviso diz que a partida automatica continua possivel"
+monta_ambiente; liga_tailscale
+mkdir -p "$AUTD"; printf 'slug=ana\ncontainer_id=x\naprovado_em=1\n' >"$AUTD/ana"
+pega_codigo
+touch "$FAKE/sync-falha"
+roda cortar --codigo "$COD"
+confere "o corte segue: exit 0" "0" "$RC"
+contem "diz que a partida automatica continua possivel" "$SAIDA" "partida automática dos agentes continua possível"
+contem "manda conferir podman ps depois do reboot" "$SAIDA" "podman ps"
+echo "14f. indicador de outro corte: a tentativa que falha no agendamento nao o apaga nem o sobrescreve"
+monta_ambiente; liga_tailscale
+mkdir -p "$(dirname "$IND")"; printf 'desde=outro\nquem=outro\n' >"$IND"
+pega_codigo
+touch "$FAKE/falha-agendar"
+roda cortar --codigo "$COD"
+confere "cortar com o agendamento falhando: exit 1" "1" "$RC"
+[[ -f "$IND" ]] && ok "o indicador do outro corte continua" || nok "indicador apagado"
+grep -qx 'quem=outro' "$IND" && ok "e com o conteudo original" || nok "indicador sobrescrito"
 
 echo
 echo "Passaram: $PASSOU  Falharam: $FALHOU"

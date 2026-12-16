@@ -242,7 +242,7 @@ dgclaw agente iniciar ana >/dev/null 2>&1
 dgclaw agente iniciar dora >/dev/null 2>&1
 echo exited >"$STUB_ESTADO/c-dgclaw-ana"
 rm -f "$FEITO"
-dgclaw agente conferir-autorizacoes >"$TMP/o.txt" 2>&1
+DGCLAW_BTIME_TESTE="$(( $(date +%s) + 100000 ))" dgclaw agente conferir-autorizacoes >"$TMP/o.txt" 2>&1
 igual "sem o marcador do boot: sai com 0" "0" "$?"
 afirma "sem o marcador do boot: nao revoga nada" test -f "$AUT/ana"
 mkdir -p "$(dirname "$FEITO")"; : >"$FEITO"

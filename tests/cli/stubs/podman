@@ -97,6 +97,8 @@ case "${1:-}" in
             d="${DGCLAW_RAIZ:?}/var/lib/dgclaw/agentes/${2#dgclaw-}/runner/$f"
             if [ -f "$d" ]; then cp "$d" "$est/no-start-$f"; else rm -f "$est/no-start-$f"; fi
         done
+        # partida-no-start-<slug>: o registro de partida do boot existia na hora do start (ele tem de vir ANTES).
+        if [ -e "${DGCLAW_RAIZ:?}/run/dgclaw/partida/${2#dgclaw-}" ]; then touch "$est/partida-no-start-${2#dgclaw-}"; fi
         echo running > "$est/c-$2"
         # corta-ao-ligar: o corte de emergencia e marcado logo depois de este container ligar (um boot em andamento).
         if [ -f "$est/corta-ao-ligar" ]; then mkdir -p "${DGCLAW_RAIZ:?}/var/lib/dgclaw/sentinela"; : > "${DGCLAW_RAIZ}/var/lib/dgclaw/sentinela/emergencia-ativa"; fi

@@ -253,20 +253,39 @@ apaga_indicador_fixo() {
   sync -- "$(dirname "$ARQ_INDICADOR")" 2>/dev/null || true # so grava a pasta no disco; o arquivo ja saiu
 }
 
-# Apaga TODAS as autorizacoes de ligar agentes no boot (sentinela/ligar-no-boot/*), sem seguir link. Devolve 1 se algo ficou.
+# Apaga TODAS as autorizacoes de ligar agentes no boot (sentinela/ligar-no-boot/*), sem seguir link, e confere cada passo: a
+# enumeracao, o rm e o sync. Devolve 1 (com aviso) se a retirada nao esta garantida no disco; quem chama diz o que isso significa.
 apaga_autorizacoes_boot() {
-  local base="$RAIZ/var/lib/dgclaw/sentinela" dir="$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
+  local base="$RAIZ/var/lib/dgclaw/sentinela" dir="$RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot" sobrou
   if [[ -L "$base" || -L "$dir" ]]; then
     aviso "$base ou $dir e link simbolico; nao apaguei as autorizacoes de ligar agentes no boot."
     return 1
   fi
   [[ -d "$dir" ]] || return 0
-  find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
-  if [[ -n "$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+  if ! find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
+    aviso "o find/rm em $dir falhou: nao sei se as autorizacoes de ligar agentes no boot sairam. Apague na mao: rm -rf $dir/*"
+    return 1
+  fi
+  if ! sobrou="$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)"; then
+    aviso "nao consegui conferir o que sobrou em $dir depois de apagar as autorizacoes de ligar agentes no boot."
+    return 1
+  fi
+  if [[ -n "$sobrou" ]]; then
     aviso "nao consegui apagar tudo em $dir. Apague na mao: rm -rf $dir/*"
     return 1
   fi
-  sync -- "$dir" 2>/dev/null || true # so grava a pasta no disco; as autorizacoes ja sairam
+  if ! sync -- "$dir" 2>/dev/null; then
+    aviso "apaguei as autorizacoes em $dir, mas o sync da pasta falhou: uma queda de energia agora poderia traze-las de volta. Rode: sync $dir"
+    return 1
+  fi
+}
+
+# O indicador fixo so e apagado no rollback de uma tentativa que o CRIOU. Se ja existia (de outro corte, por exemplo com
+# ESTADO_DIR alternativo), a tentativa nao o sobrescreve nem o apaga.
+IND_CRIADO=0
+apaga_indicador_se_criei() {
+  ((IND_CRIADO)) || return 0
+  apaga_indicador_fixo
 }
 
 marcador_valor() { sed -n "s/^$1=//p" "$ESTADO_DIR/cortado" | head -n 1; }
@@ -703,7 +722,7 @@ desfaz_corte_parcial() {
     return 0
   fi
   rm -f "$ESTADO_DIR/cortado" "$ESTADO_DIR/confirmado"
-  apaga_indicador_fixo || true # ja avisou; o rollback segue
+  apaga_indicador_se_criei || true # ja avisou; o rollback segue
   log "corte parcial desfeito: serviços religados e marcador apagado"
   erro "O corte NÃO foi feito: o que já tinha sido mudado foi desfeito (serviços religados, marcador apagado). Veja $ESTADO_DIR/emergencia.log, corrija a causa e rode '$PROG preparar' e '$PROG cortar' de novo."
 }
@@ -754,17 +773,25 @@ cmd_cortar() {
   fi
   log "corte iniciado (isolar_saida=$ISOLAR, servicos: ${ATIVOS[*]:-nenhum}, prazo ${PRAZO_CONFIRMAR_MIN} min)"
 
-  if ! grava_indicador_fixo; then
+  local ind_ok=1
+  if [[ -e "$ARQ_INDICADOR" || -L "$ARQ_INDICADOR" ]]; then
+    log "o indicador fixo $ARQ_INDICADOR ja existia (outro corte); mantido como esta"
+  elif grava_indicador_fixo; then
+    IND_CRIADO=1
+  else
+    ind_ok=0
+  fi
+  if ((! ind_ok)); then
     log "AVISO: não consegui gravar o indicador fixo $ARQ_INDICADOR"
     # Sem o indicador, o boot dos agentes pode nao saber do corte (ESTADO_DIR alternativo). Sem autorizacao, ele nao liga nada.
     if apaga_autorizacoes_boot; then
       aviso "o corte vai ser feito mesmo assim. Sem o indicador fixo, apaguei as autorizações de ligar agentes no boot: depois de um reinício os agentes NÃO voltam sozinhos até você rodar, para cada um, sudo dgclaw agente iniciar <nome>. Isso é de propósito: religar agentes depois de um corte desfaria a decisão de cortar."
     else
-      aviso "o corte vai ser feito mesmo assim, mas não consegui gravar o indicador fixo nem apagar as autorizações de ligar agentes no boot: se o servidor reiniciar, os agentes podem subir sozinhos. Depois do reinício confira com: podman ps"
+      aviso "o corte vai ser feito mesmo assim, mas não consegui gravar o indicador fixo nem garantir que as autorizações de ligar agentes no boot foram apagadas: a partida automática dos agentes continua possível se o servidor reiniciar. Depois do reinício confira com: podman ps (e pare o que não devia estar ligado)."
     fi
   fi
   if ! executa "${PLANO[0]}"; then
-    ((CORTADO)) || apaga_indicador_fixo || true # nada foi mudado: o indicador sai (ja avisou se nao conseguiu)
+    apaga_indicador_se_criei || true # nada foi mudado: o indicador desta tentativa sai (ja avisou se nao conseguiu)
     falhar "não consegui agendar o religar automático (${PLANO[0]}). Por segurança o corte NÃO foi feito e nada foi mudado. Veja $ESTADO_DIR/emergencia.log. Se já existir um timer antigo, rode: systemctl stop $UNIDADE_TIMER.timer"
   fi
   {

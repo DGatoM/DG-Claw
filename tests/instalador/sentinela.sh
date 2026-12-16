@@ -109,6 +109,8 @@ caso_agentes_no_boot_unidade_habilitada_e_nao_iniciada() {
     afirma "roda antes do podman-restart.service" grep -Eq '^Before=podman-restart\.service$' "$u"
     afirma "entra no boot (multi-user.target)" tem "$u" "WantedBy=multi-user.target"
     afirma "e oneshot" tem "$u" "Type=oneshot"
+    afirma "o ExecStopPost contem a partida interrompida" tem "$u" "ExecStopPost=/usr/local/bin/dgclaw agente conter-interrompidos"
+    afirma "o prazo de partida continua 15 min" tem "$u" "TimeoutStartSec=15min"
     afirma "nao fica ativa depois de rodar (RemainAfterExit=no)" grep -Eq '^RemainAfterExit=no$' "$u"
     afirma "a unidade foi habilitada" tem "$STUB_LOG" "systemctl enable dgclaw-agentes.service"
     nega "a instalacao nao da start na unidade (ela ja liga os agentes)" tem "$STUB_LOG" "systemctl start dgclaw-agentes.service"

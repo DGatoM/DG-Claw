@@ -471,4 +471,13 @@ dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
 
 
+echo "restaurar: a retirada das autorizacoes precisa chegar ao disco"
+touch "$STUB_ESTADO/sync-falha-sentinela"
+sleep 1
+dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o-sync.txt" 2>&1; rc=$?
+rm -f "$STUB_ESTADO/sync-falha-sentinela"
+nega "sync da pasta mae falhando: a restauracao nao conclui (sai com codigo diferente de 0)" test "$rc" -eq 0
+afirma "explica o sync" grep -q 'nao consegui gravar a pasta .*sentinela no disco' "$TMP/o-sync.txt"
+afirma "a pendencia da restauracao fica registrada" bash -c "ls '$BACKUPS'/.restauracao-pendente-* >/dev/null 2>&1"
+
 fim

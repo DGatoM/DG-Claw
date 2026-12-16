@@ -51,6 +51,8 @@ sentinela_marcar_parado() {
     rm -f -- "$dir/$slug" 2>/dev/null
     if ! ( umask 077; set -o noclobber; printf '%s\n' "$iniciado" >"$dir/$slug" ) 2>/dev/null; then
         aviso "nao consegui gravar o marcador $dir/$slug. A sentinela pode avisar que o agente $slug caiu, mas ele foi parado por voce."
+    elif ! _boot_sync "$dir/$slug" || ! _boot_sync "$dir"; then
+        aviso "gravei o marcador $dir/$slug, mas o sync dele falhou: uma queda de energia agora poderia leva-lo embora, e o agente parado por voce poderia voltar sozinho no boot. Rode: sync $dir"
     fi
     return 0
 }
@@ -80,6 +82,8 @@ sentinela_marcar_bloqueado() {
         aviso "nao gravei a marca de bloqueio do agente $slug: $dir esta atras de um link simbolico."
         return 1
     fi
+    local dir_nova=0
+    [ -d "$dir" ] || dir_nova=1
     if ! ( umask 077; mkdir -p -- "$dir" ) 2>/dev/null || ! chmod 700 -- "$dir" 2>/dev/null; then
         aviso "nao consegui preparar a pasta $dir para a marca de bloqueio do agente $slug."
         return 1
@@ -91,9 +95,16 @@ sentinela_marcar_bloqueado() {
     if [ -z "$tmp" ] \
         || ! printf '%s\n%s\n' "$(printf '%s' "$motivo" | tr -d '\n\r')" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" >"$tmp" 2>/dev/null \
         || ! chmod 600 -- "$tmp" 2>/dev/null \
+        || ! _boot_sync "$tmp" \
         || ! mv -fT -- "$tmp" "$dir/$slug" 2>/dev/null; then
         [ -z "$tmp" ] || rm -f -- "$tmp" 2>/dev/null
         aviso "nao consegui gravar a marca de bloqueio $dir/$slug (confira o espaco em disco e a permissao da pasta)."
+        return 1
+    fi
+    # So conta como gravada se chegou ao disco: a pasta, e a mae quando acabou de ser criada. Uma queda de energia logo depois
+    # nao pode levar embora a marca que cobre a revogacao.
+    if ! _boot_sync "$dir" || { [ "$dir_nova" = 1 ] && ! _boot_sync "$DG_LIB/sentinela"; }; then
+        aviso "gravei a marca de bloqueio $dir/$slug, mas o sync da pasta falhou: uma queda de energia agora poderia leva-la embora, entao nao conto com ela."
         return 1
     fi
     return 0
@@ -142,6 +153,13 @@ _boot_sync() {
     sync -- "$1" 2>/dev/null
 }
 
+# _firewall_ausente: 0 quando nao ha como aplicar a cerca de rede (raiz real, sem comando de teste e sem lib/firewall.sh). Na raiz
+# falsa dos testes so vale com DGCLAW_TESTE_SEM_FIREWALL=1.
+_firewall_ausente() {
+    if [ -n "$R" ]; then [ "${DGCLAW_TESTE_SEM_FIREWALL:-}" = 1 ]; return; fi
+    [ -z "${DGCLAW_FIREWALL_CMD:-}" ] && [ ! -f "$APP_DIR/lib/firewall.sh" ]
+}
+
 # _boot_aut_nao_gravou <slug> <motivo>
 _boot_aut_nao_gravou() {
     aviso "nao consegui gravar a autorizacao de ligar no boot do agente $1: $2. O agente esta LIGADO agora, mas NAO vai voltar sozinho depois de reiniciar o servidor (na duvida ele fica desligado). O que fazer: resolva o motivo acima e rode: sudo dgclaw agente iniciar $1"
@@ -157,7 +175,7 @@ boot_autorizacao_gravar() {
         return 0
     fi
     # Sem as regras de firewall o agente subiu sem a cerca (o iniciar so avisa), e isso nao pode virar aprovacao para o boot.
-    if [ -z "${DGCLAW_FIREWALL_CMD:-}" ] && [ -z "$R" ] && [ ! -f "$APP_DIR/lib/firewall.sh" ]; then
+    if _firewall_ausente; then
         _boot_aut_nao_gravou "$slug" "$APP_DIR/lib/firewall.sh nao existe nesta copia, entao nao da para provar que a cerca de rede foi aplicada (rode o instalador de novo para recoloca-lo)"
         return 1
     fi
@@ -278,6 +296,11 @@ boot_autorizacao_apagar_pasta() {
     fi
     # A pasta se recria sozinha na primeira gravacao; falhar aqui nao muda nada.
     { ( umask 077; mkdir -p -- "$dir" ) && chmod 700 -- "$dir"; } 2>/dev/null || true
+    # A retirada precisa chegar ao disco antes de a restauracao concluir: sem isso uma queda traria a pasta velha de volta.
+    if ! _boot_sync "$DG_LIB/sentinela"; then
+        aviso "apaguei $dir, mas nao consegui gravar a pasta $DG_LIB/sentinela no disco (sync falhou): uma queda de energia agora poderia trazer as autorizacoes velhas de volta. O que fazer: rode: sync $DG_LIB/sentinela e repita a restauracao."
+        return 1
+    fi
     return 0
 }
 

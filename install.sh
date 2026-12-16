@@ -1501,6 +1501,9 @@ Type=oneshot
 RemainAfterExit=no
 Environment=LC_ALL=C.UTF-8
 ExecStart=${DG_BIN#"$R"}/dgclaw agente ligar-parados
+# Roda sempre, inclusive quando o TimeoutStartSec mata a CLI no meio de uma partida: contem o agente que ficou ligado sem as
+# conferencias (o container roda em escopo proprio e sobrevive a CLI). Com tudo certo nao ha registros e nao faz nada.
+ExecStopPost=${DG_BIN#"$R"}/dgclaw agente conter-interrompidos
 TimeoutStartSec=15min
 
 [Install]
