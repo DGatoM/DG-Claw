@@ -3161,6 +3161,21 @@ class Relevancia(Base):
         self.assertEqual(ronda.relevancia_do_achado(ghsa, {"CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
         self.assertEqual(ronda.relevancia_do_achado(ghsa, {"UBUNTU-CVE-2026-10003": self.item()}), ("nao-se-aplica", "so-windows"))
 
+    def test_achado_de_uma_cve_com_alias_em_emergencia_nao_e_excluido_pela_cve(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(severidade="CRITICAL", aliases=["CVE-2026-10001", "GHSA-AAAA-BBBB-CCCC"])
+        cur = {"CVE-2026-10001": self.item(), "GHSA-AAAA-BBBB-CCCC": self.item("aplica", emergencia=True)}
+        self.assertEqual(ronda.relevancia_do_achado(a, cur), ("aplica", None))
+        self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
+
+    def test_cve_unica_so_no_mapa_casa_com_a_curadoria(self):
+        ronda = self.modulo_ronda()
+        a = self.achado_usn(key="USN-9000-1", aliases=[], cves_mapa=["CVE-2026-10005"])
+        cur = {"CVE-2026-10005": self.item("aplica", emergencia=True)}
+        self.assertTrue(ronda.emergencia_da_curadoria(a, cur))
+        a["emergencia_curadoria"] = True
+        self.assertTrue(ronda.janela_do_achado(a, "aplica", "aberto"))
+
     def test_usn_curado_pelo_proprio_id_vale_inteiro_mesmo_com_varias_cves(self):
         ronda = self.modulo_ronda()
         a = self.achado_usn()

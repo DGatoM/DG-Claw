@@ -2419,7 +2419,8 @@ def carregar_relevancia():
 
 def item_da_curadoria(a, curadoria):
     """O item da curadoria que vale para o achado. Item pelo id do próprio achado vale inteiro. Item por CVE ou por alias só vale
-    para achado com uma CVE ou nenhuma: um USN que junta várias CVEs só se cura pelo id do USN."""
+    para achado com uma CVE ou nenhuma (também a que só aparece no mapa dos pacotes), e entre os itens dessa falha "aplica" ou
+    emergência prevalece; um USN que junta várias CVEs só se cura pelo id do USN."""
     if not curadoria:
         return None
     proprios = equivalentes({a["id"]} | ({a["key"]} if not cve_de_texto(a["key"]) else set()))   # a `key` de um USN é uma das CVEs
@@ -2429,7 +2430,9 @@ def item_da_curadoria(a, curadoria):
     cves = cves_do_achado(a) | {c for c in (cve_de_texto(x) for x in a.get("cves_mapa") or []) if c}
     if len(cves) > 1:
         return None
-    return next((curadoria[i] for i in sorted(equivalentes(ids_do_achado(a))) if i in curadoria), None)
+    itens = [curadoria[i] for i in sorted(equivalentes(ids_do_achado(a) | cves)) if i in curadoria]
+    # entre itens da mesma falha (a CVE e um alias dela), 'aplica' ou emergência prevalece sobre a exclusão
+    return next((it for it in itens if it["relevancia"] == "aplica" or it.get("emergencia") is True), itens[0] if itens else None)
 
 
 def plataforma_restrita(a):
