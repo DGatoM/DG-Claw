@@ -12,8 +12,38 @@
 import { idDeGrupoValido, limparNome } from './grupos.mjs';
 
 const SESSAO_OK = /^[A-Za-z0-9_-]{1,64}$/;
-const ID_OK = /^[\x21-\x7e]{1,256}$/;
+// O GOWS monta o id como algo do tipo true_5511900000000@c.us_3EB0ABCDEF; sem barra, colchete, parentese nem espaco.
+const ID_OK = /^[A-Za-z0-9@._:-]{1,256}$/;
+const LIMITE_CORPO = 2 * 1024 * 1024;
+const ERRO_CORPO_GRANDE = 'o WAHA respondeu mais de 2 MB; nada foi lido';
 const GRUPO_WAHA = /^(\d{10,30})@g\.us$/;
+
+/** Le o corpo com teto de bytes (so chamado com resposta ok); corpo que nao e JSON vira null. */
+async function lerJson(resp) {
+  let texto;
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const leitor = resp.body.getReader();
+    const partes = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > LIMITE_CORPO) {
+        await leitor.cancel().catch(() => {});
+        throw new Error(ERRO_CORPO_GRANDE);
+      }
+      partes.push(value);
+    }
+    texto = new TextDecoder().decode(Buffer.concat(partes));
+  } else if (typeof resp.text === 'function') {
+    texto = await resp.text();
+    if (Buffer.byteLength(texto) > LIMITE_CORPO) throw new Error(ERRO_CORPO_GRANDE);
+  } else {
+    try { return await resp.json(); } catch { return null; }
+  }
+  try { return JSON.parse(texto); } catch { return null; }
+}
 
 export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, cfAccessClientSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
   const vazio = (v) => typeof v !== 'string' || !v.trim();
@@ -68,9 +98,7 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       else if (st >= 500) dica = ': erro no servidor do WAHA; tente mais tarde';
       throw new Error(`o WAHA recusou ${oQue} (HTTP ${st})${dica}`);
     }
-    let corpo = null;
-    try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
-    return corpo;
+    return lerJson(resp);
   }
 
   function chatId(d) {
@@ -109,7 +137,8 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
     let truncado = false;
     const juntar = (g, idCru) => {
       const bruto = typeof idCru === 'string' ? idCru : null;
-      if (bruto === null || crus.has(bruto)) return false;
+      if (bruto === null) return false;
+      if (crus.has(bruto)) { truncado = true; return false; }
       crus.add(bruto);
       const m = GRUPO_WAHA.exec(bruto);
       const id = m ? `${m[1]}-group` : null;
@@ -118,7 +147,7 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       return true;
     };
     for (let pagina = 0; pagina < maxPaginas; pagina++) {
-      const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}&exclude=participants`, { method: 'GET' }, 'a lista de grupos');
+      const corpo = await chamar(`/api/${encodeURIComponent(sessaoNome)}/groups?limit=${tamanhoPagina}&offset=${pagina * tamanhoPagina}&exclude=participants&sortBy=id&sortOrder=asc`, { method: 'GET' }, 'a lista de grupos');
       if (!Array.isArray(corpo)) throw new Error('o WAHA respondeu a lista de grupos num formato inesperado (esperava uma lista)');
       let novos = 0;
       if (corpo.length > tamanhoPagina) truncado = true;

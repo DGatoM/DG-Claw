@@ -93,6 +93,32 @@ test('waha: erro tem molde fixo por status e nunca traz texto do servidor nem da
   await assert.rejects(() => waha(falso(tempo).fetchImpl, { timeoutMs: 5000 }).enviarTexto(NUMERO, 'oi'), (e) => e.message === 'o WAHA nao respondeu em 5 segundos');
 });
 
+test('waha: id com cara de link ou markdown vira erro; o id do GOWS passa', async () => {
+  for (const id of ['https://x.exemplo/a', '[a](b)']) {
+    await assert.rejects(() => waha(falso({ corpo: { id } }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
+  }
+  const r = await waha(falso({ corpo: { id: 'true_5511900000000@c.us_3EB0ABCDEF' } }).fetchImpl).enviarTexto(NUMERO, 'oi');
+  assert.equal(r.id, 'true_5511900000000@c.us_3EB0ABCDEF');
+});
+
+test('waha: corpo acima de 2 MB e cancelado com erro; corpo pequeno passa', async () => {
+  const corpoEm = (pedacos) => {
+    const fila = [...pedacos];
+    let cancelado = false;
+    return {
+      get cancelado() { return cancelado; },
+      body: { getReader: () => ({ read: async () => (fila.length ? { done: false, value: fila.shift() } : { done: true }), cancel: async () => { cancelado = true; } }) },
+    };
+  };
+  const grande = corpoEm([new Uint8Array(1024 * 1024), new Uint8Array(1024 * 1024), new Uint8Array(10)]);
+  const fGrande = async () => ({ ok: true, status: 200, body: grande.body });
+  await assert.rejects(() => waha(fGrande).enviarTexto(NUMERO, 'oi'), /mais de 2 MB; nada foi lido/);
+  assert.equal(grande.cancelado, true);
+  const pequeno = corpoEm([new TextEncoder().encode('{"id":"P1"}')]);
+  const r = await waha(async () => ({ ok: true, status: 200, body: pequeno.body })).enviarTexto(NUMERO, 'oi');
+  assert.equal(r.id, 'P1');
+});
+
 test('waha: id so vale visivel e sem espaco', async () => {
   for (const id of [' ', 'com espaco', 'quebra\nlinha', '', 'x'.repeat(257)]) {
     await assert.rejects(() => waha(falso({ corpo: { id } }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
@@ -145,7 +171,7 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
   assert.equal(r.omitidos, 1);
   assert.equal(r.truncado, false);
   assert.equal(chamadas.length, 1);
-  assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0&exclude=participants`);
+  assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0&exclude=participants&sortBy=id&sortOrder=asc`);
   assert.equal(chamadas[0].init.method, 'GET');
 });
 
@@ -154,7 +180,7 @@ test('waha: listarGrupos pagina, para em pagina curta e marca truncado no teto',
   const r = await waha(a.fetchImpl).listarGrupos({ tamanhoPagina: 3 });
   assert.equal(r.grupos.length, 7);
   assert.equal(r.truncado, false);
-  assert.deepEqual(a.chamadas.map((c) => c.url.split('?')[1]), ['limit=3&offset=0&exclude=participants', 'limit=3&offset=3&exclude=participants', 'limit=3&offset=6&exclude=participants']);
+  assert.deepEqual(a.chamadas.map((c) => c.url.split('?')[1]), ['limit=3&offset=0&exclude=participants&sortBy=id&sortOrder=asc', 'limit=3&offset=3&exclude=participants&sortBy=id&sortOrder=asc', 'limit=3&offset=6&exclude=participants&sortBy=id&sortOrder=asc']);
   const b = falso([{ corpo: gruposDe(2) }, { corpo: gruposDe(2, 2) }, { corpo: gruposDe(2, 4) }]);
   const t = await waha(b.fetchImpl).listarGrupos({ tamanhoPagina: 2, maxPaginas: 2 });
   assert.equal(t.truncado, true);
@@ -163,6 +189,13 @@ test('waha: listarGrupos pagina, para em pagina curta e marca truncado no teto',
   const rep = await waha(c.fetchImpl).listarGrupos({ tamanhoPagina: 2 });
   assert.equal(rep.truncado, true);
   assert.equal(rep.grupos.length, 2);
+});
+
+test('waha: listarGrupos com sobreposicao entre paginas marca truncado', async () => {
+  const a = falso([{ corpo: gruposDe(3) }, { corpo: gruposDe(2, 2) }]);
+  const r = await waha(a.fetchImpl).listarGrupos({ tamanhoPagina: 3 });
+  assert.equal(r.truncado, true);
+  assert.equal(r.grupos.length, 4);
 });
 
 test('waha: listarGrupos com lista maior que a pagina trunca; objeto vira erro de formato', async () => {
