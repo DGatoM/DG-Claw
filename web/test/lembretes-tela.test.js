@@ -107,12 +107,13 @@ test('faixa: chamar devolve rede:true no catch do fetch; o clique do usuário n�
   assert.match(src, /mostraErro\(r\.erro\);\s*return;/, 'aoClicar mostra o erro na hora');
 });
 
-test('faixa: chamar tem prazo de 20 s (AbortController) cobrindo fetch e leitura do corpo', () => {
+test('faixa: chamar tem prazo de 20 s (AbortController) só na consulta GET, cobrindo fetch e leitura do corpo', () => {
   const src = pub('lembretes-faixa.js');
   const chamar = src.slice(src.indexOf('async function chamar'), src.indexOf('async function atualiza'));
   assert.match(chamar, /new AbortController\(\)/);
   assert.match(chamar, /20000/);
-  assert.match(chamar, /signal: ctl\.signal/);
+  assert.match(chamar, /metodo === 'GET' \? setTimeout/);
+  assert.match(chamar, /signal: metodo === 'GET' \? ctl\.signal : undefined/);
   assert.match(chamar, /clearTimeout\(timer\)/);
   assert.match(src, /sem resposta em 20 s/);
 });
@@ -158,55 +159,6 @@ test('faixa: listaValida só aceita ok com o array insistindo; atualiza usa ela 
   assert.match(atualiza, /resposta sem a lista insistindo/);
 });
 
-test('aoClicar: bloqueia a ocorrência antes do POST e o ramo incerto não reabilita os botões', () => {
-  const f = pub('lembretes-faixa.js');
-  const i = f.indexOf('async function aoClicar');
-  const corpo = f.slice(i, f.indexOf('function inicia', i));
-  assert.ok(corpo.indexOf('bloqueadas.set(id, Infinity)') > 0 && corpo.indexOf('bloqueadas.set(id, Infinity)') < corpo.indexOf("chamar('POST'"), 'bloqueia antes do POST');
-  const inc = corpo.indexOf('if (incerto(r))');
-  const resto = corpo.indexOf('bloqueadas.delete(id);', inc);
-  assert.ok(inc > 0 && resto > inc);
-  const ramo = corpo.slice(inc, resto);
-  assert.match(ramo, /bloqueadas\.set\(id, seqConsulta\)/);
-  assert.match(ramo, /Não deu para confirmar se a ação foi registrada/);
-  assert.match(ramo, /atualiza\(\)/);
-  assert.doesNotMatch(ramo, /disabled = false/);
-  assert.match(corpo.slice(resto), /disabled = false/);
-  const ok = corpo.slice(corpo.indexOf('if (r.ok) {'), inc);
-  assert.match(ok, /bloqueadas\.set\(id, seqConsulta\)/, 'sucesso também só libera com consulta nova');
-  assert.doesNotMatch(ok, /bloqueadas\.delete/);
-  assert.doesNotMatch(f, /seqFalhaPost/);
-});
-
-test('incerto: rede e 502/503/504 são incertos; erros HTTP certos e sucesso não', () => {
-  assert.equal(Faixa.incerto({ ok: false, rede: true }), true);
-  for (const s of [502, 503, 504]) assert.equal(Faixa.incerto({ ok: false, status: s }), true);
-  for (const s of [400, 404, 409]) assert.equal(Faixa.incerto({ ok: false, status: s }), false);
-  assert.equal(Faixa.incerto({ ok: true }), false);
-});
-
-test('liberaBloqueios: libera só limite menor que a consulta; Infinity nunca sai', () => {
-  const m = new Map([['a', 3], ['b', Infinity]]);
-  assert.equal(Faixa.liberaBloqueios(m, 3), m);
-  assert.ok(m.has('a'));
-  Faixa.liberaBloqueios(m, 4);
-  assert.ok(!m.has('a'));
-  Faixa.liberaBloqueios(m, 1e9);
-  assert.ok(m.has('b'));
-});
-
-test('linhaHtml: com bloqueada todos os botões saem disabled; sem o parâmetro, nenhum', () => {
-  const item = { id: 'x1', agente: 'ag', texto: 't', teto: 12 };
-  const bloq = Faixa.linhaHtml(item, true);
-  const n = (bloq.match(/<button/g) || []).length;
-  assert.ok(n > 2);
-  assert.equal((bloq.match(/ disabled/g) || []).length, n);
-  const livre = Faixa.linhaHtml(item);
-  assert.equal((livre.match(/<button/g) || []).length, n);
-  assert.ok(!livre.includes('disabled'));
-  assert.equal(Faixa.linhaHtml(item, false), livre);
-});
-
 test('chamar: HTTP 502 devolve status 502', async () => {
   const fonte = pub('lembretes-faixa.js');
   const vm = require('node:vm');
@@ -229,13 +181,6 @@ test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a f
   assert.match(sem, /mostraErro\(erroDoCarregar/);
 });
 
-test('atualiza: libera os bloqueios no sucesso antes de repintar', () => {
-  const f = pub('lembretes-faixa.js');
-  const atualiza = f.slice(f.indexOf('async function atualiza'), f.indexOf('async function aoClicar'));
-  assert.match(atualiza, /const minha = \+\+seqConsulta;/);
-  assert.ok(atualiza.indexOf('liberaBloqueios(bloqueadas, minha)') < atualiza.indexOf('pinta()'));
-});
-
 test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de erro', () => {
   const c = pub('conversa.js');
   const i = c.indexOf('async function carregar(');
@@ -243,4 +188,29 @@ test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de err
   const val = corpo.indexOf('!Array.isArray(d.msgs)) throw');
   assert.ok(val > 0 && val < corpo.indexOf("mostraErro('')"), 'valida antes de aplicar e limpar a faixa');
   assert.doesNotMatch(corpo, /d\.msgs \|\| \[\]/);
+});
+
+test('faixa: POST de Feito/Adiar com 2xx e corpo interrompido conta como feito, sem prazo de abortar', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, clearTimeout, console: { warn() {} } };
+  let agendou = 0, sinal = 'nao-chamado';
+  ctx.setTimeout = (f, ms) => { agendou++; return setTimeout(f, ms); };
+  ctx.fetch = async (url, init) => { sinal = init.signal; return { ok: true, status: 200, json: async () => { throw new TypeError('x'); } }; };
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('POST', '/api/v1/lembretes/ocorrencias/1/adiar', { minutos: 15 });
+  assert.equal(r.ok, true);
+  assert.equal(agendou, 0, 'POST não arma o prazo de 20 s');
+  assert.equal(sinal, undefined, 'POST vai sem AbortSignal');
+});
+
+test('aoClicar continua igual ao de antes: qualquer erro reabilita os botões e mostra o motivo', () => {
+  const f = pub('lembretes-faixa.js');
+  const i = f.indexOf('async function aoClicar');
+  const corpo = f.slice(i, f.indexOf('function inicia', i));
+  assert.match(corpo, /if \(!r\.ok\) \{\s*li\.querySelectorAll\('button'\)\.forEach\(x => \{ x\.disabled = false; \}\);\s*mostraErro\(r\.erro\);/);
+  assert.doesNotMatch(f, /bloqueadas|seqFalhaPost/);
 });

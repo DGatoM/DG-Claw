@@ -22,16 +22,15 @@
     return 'aviso ' + (item.envio || 1) + ' de ' + item.teto;
   }
 
-  function linhaHtml(item, bloqueada) {
+  function linhaHtml(item) {
     const id = esc(item.id);
-    const dis = bloqueada ? ' disabled' : '';
     const menu = ADIAR.map(([min, nome]) =>
-      `<button type="button" class="lf-min" data-adiar="${id}" data-min="${min}"${dis}>${nome}</button>`).join('');
+      `<button type="button" class="lf-min" data-adiar="${id}" data-min="${min}">${nome}</button>`).join('');
     return `<li class="lf-item" data-oc="${id}">` +
       `<div class="lf-txt"><b>${esc(item.agente_nome || item.agente)}</b> ${esc(item.texto)} ` +
       `<small>${esc(rotuloAviso(item))}</small></div>` +
-      `<div class="lf-acoes"><button type="button" class="lf-feito" data-feito="${id}"${dis}>Feito</button>` +
-      `<button type="button" class="lf-adiar" data-menu="${id}" aria-expanded="false"${dis}>Adiar</button></div>` +
+      `<div class="lf-acoes"><button type="button" class="lf-feito" data-feito="${id}">Feito</button>` +
+      `<button type="button" class="lf-adiar" data-menu="${id}" aria-expanded="false">Adiar</button></div>` +
       `<div class="lf-menu" hidden>${menu}</div></li>`;
   }
 
@@ -61,19 +60,7 @@
     return { mostra: true, falhasRede: 0 };
   }
 
-  // resultado em que o servidor pode ter aplicado a ação sem a resposta chegar
-  function incerto(r) {
-    return !!(r && (r.rede || r.status === 502 || r.status === 503 || r.status === 504));
-  }
-  // libera as ocorrências cujo limite é anterior à consulta que acabou de dar certo (Infinity nunca sai)
-  function liberaBloqueios(bloqueadas, minha) {
-    for (const [id, limite] of Array.from(bloqueadas)) {
-      if (limite < minha) bloqueadas.delete(id);
-    }
-    return bloqueadas;
-  }
-
-  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida, incerto, liberaBloqueios };
+  if (!raiz.document) return { rotuloAviso, linhaHtml, PASSO, ADIAR, decideErroPolling, listaValida };
 
   /* ── Parte com DOM ─────────────────────────────────────────────────────── */
   let faixa = null;
@@ -115,27 +102,22 @@
   }
 
   function pinta() {
-    lista.innerHTML = atual.map(i => linhaHtml(i, bloqueadas.has(String(i.id)))).join('');
+    lista.innerHTML = atual.map(linhaHtml).join('');
     faixa.hidden = !atual.length && erroEl.hidden;
   }
 
-  /* Ocorrência com ação enviada fica com os botões desligados (bloqueadas: id -> limite). Se o
-     resultado é certo ou incerto (rede, 502/503/504), só uma consulta iniciada depois da ação libera;
-     erro HTTP certo (ex.: 400, 404, 409) libera na hora. */
-  let seqConsulta = 0;
-  const bloqueadas = new Map();
-
   async function chamar(metodo, caminho, corpo) {
-    // prazo de 20 s cobrindo o fetch e a leitura do corpo: sem ele, uma consulta pendente deixava
-    // `ocupado` ligado e o polling parava em silêncio
+    // prazo de 20 s na consulta (GET), cobrindo o fetch e a leitura do corpo: sem ele, uma consulta
+    // pendente deixava `ocupado` ligado e o polling parava em silêncio. Feito e Adiar (POST) não têm
+    // prazo, como antes: abortar uma ação que o servidor ainda está aplicando poderia duplicá-la.
     const ctl = new AbortController();
     let venceu = false;
-    const timer = setTimeout(() => { venceu = true; ctl.abort(); }, 20000);
+    const timer = metodo === 'GET' ? setTimeout(() => { venceu = true; ctl.abort(); }, 20000) : null;
     try {
       let r;
       try {
         r = await fetch(caminho, {
-          method: metodo, credentials: 'same-origin', cache: 'no-store', signal: ctl.signal,
+          method: metodo, credentials: 'same-origin', cache: 'no-store', signal: metodo === 'GET' ? ctl.signal : undefined,
           headers: corpo === undefined ? {} : { 'Content-Type': 'application/json' },
           body: corpo === undefined ? undefined : JSON.stringify(corpo),
         });
@@ -147,7 +129,9 @@
         console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
         // HTTP de erro com corpo fora de JSON (ex.: 502 do proxy): erro HTTP, não falha de rede
         if (!r.ok && !venceu) return { ok: false, status: r.status, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
-        // HTTP ok com o corpo interrompido ou fora de JSON: tratar como falha de rede, nunca como lista vazia
+        // POST com 2xx: a ação foi aplicada, mesmo que o corpo não tenha chegado (como antes)
+        if (r.ok && metodo !== 'GET') return { ok: true, json: {} };
+        // GET com o corpo interrompido ou fora de JSON: falha de rede, nunca lista vazia
         return erroRede(venceu, e);
       }
       if (!r.ok) return { ok: false, status: r.status, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
@@ -165,7 +149,6 @@
   async function atualiza() {
     if (ocupado) return;
     ocupado = true;
-    const minha = ++seqConsulta;
     try {
       const r = await chamar('GET', '/api/v1/lembretes');
       // ok sem a lista "insistindo" (corpo vazio ou de outro formato) conta como falha: não zera o contador
@@ -182,7 +165,6 @@
         else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
         return;
       }
-      liberaBloqueios(bloqueadas, minha);
       mostraErro('');
       atual = r.json.insistindo;
       pinta();
@@ -203,28 +185,15 @@
     if (b.dataset.feito) { caminho = '/api/v1/lembretes/ocorrencias/' + encodeURIComponent(b.dataset.feito) + '/feito'; corpo = { origem: 'tela' }; }
     else if (b.dataset.adiar) { caminho = '/api/v1/lembretes/ocorrencias/' + encodeURIComponent(b.dataset.adiar) + '/adiar'; corpo = { minutos: Number(b.dataset.min) }; }
     else return;
-    const id = String(b.dataset.feito || b.dataset.adiar);
-    bloqueadas.set(id, Infinity);
     li.querySelectorAll('button').forEach(x => { x.disabled = true; });
     const r = await chamar('POST', caminho, corpo);
-    if (r.ok) {
-      // um GET antigo ainda em voo traria a ocorrência de antes da ação: só uma consulta nova libera
-      bloqueadas.set(id, seqConsulta);
-      mostraErro('');
-      atualiza();
+    if (!r.ok) {
+      li.querySelectorAll('button').forEach(x => { x.disabled = false; });
+      mostraErro(r.erro);
       return;
     }
-    if (incerto(r)) {
-      // o servidor pode ter aplicado a ação: não reabilita; só uma consulta iniciada depois libera
-      bloqueadas.set(id, seqConsulta);
-      mostraErro('Não deu para confirmar se a ação foi registrada (' + (r.status ? 'HTTP ' + r.status : 'sem resposta do servidor') + '). Conferindo a lista de novo.');
-      atualiza();
-      return;
-    }
-    bloqueadas.delete(id);
-    li.querySelectorAll('button').forEach(x => { x.disabled = false; });
-    mostraErro(r.erro);
-    return;
+    mostraErro('');
+    atualiza();
   }
 
   function inicia() {
