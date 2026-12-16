@@ -9,6 +9,7 @@
 //    dos objetos crus do GOWS, com JID e Name (getGroups, ordenacao por 'JID' e 'Name').
 //
 // Credenciais (nunca no log, nunca no erro): apiKey e, se houver, as duas chaves do Cloudflare Access.
+import { createHash } from 'node:crypto';
 import { idDeGrupoValido, limparNome } from './grupos.mjs';
 
 const SESSAO_OK = /^[A-Za-z0-9_-]{1,64}$/;
@@ -17,6 +18,9 @@ const ID_OK = /^[A-Za-z0-9@._:-]{1,256}$/;
 const LIMITE_CORPO = 2 * 1024 * 1024;
 const ERRO_CORPO_GRANDE = 'o WAHA respondeu mais de 2 MB; nada foi lido';
 const GRUPO_WAHA = /^(\d{10,30})@g\.us$/;
+
+/** Recibo local do envio: waha- seguido de 24 hex do SHA-256 do id remoto. */
+export const reciboWaha = (id) => `waha-${createHash('sha256').update(String(id)).digest('hex').slice(0, 24)}`;
 
 /** Le o corpo com teto de bytes (so chamado com resposta ok); corpo que nao e JSON vira null. */
 async function lerJson(resp) {
@@ -119,10 +123,11 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       method: 'POST', body: JSON.stringify({ session: sessaoNome, chatId: chatId(d), text: texto, linkPreview: false }),
     }, 'o envio');
     const c = corpo && typeof corpo === 'object' ? corpo : {};
-    const id = [c.id, c.id && c.id._serialized, c.id && c.id.id, c.key && c.key.id, c.ID, c._data && c._data.ID]
-      .find((v) => (typeof v === 'string' || typeof v === 'number') && ID_OK.test(String(v)));
+    // So os campos do contrato: id em texto (GOWS) ou id._serialized (WEBJS/NOWEB).
+    const id = [c.id, c.id && c.id._serialized].find((v) => typeof v === 'string' && ID_OK.test(v));
     if (id === undefined) throw new Error('o WAHA respondeu sem id de mensagem; nao da para confirmar que saiu');
-    return { id: String(id) };
+    // O id remoto nunca volta ao agente: devolve um recibo local opaco, derivado dele (o mesmo id gera o mesmo recibo).
+    return { id: reciboWaha(id) };
   }
 
   /**
@@ -137,7 +142,7 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
     let truncado = false;
     const juntar = (g, idCru) => {
       const bruto = typeof idCru === 'string' ? idCru : null;
-      if (bruto === null) return false;
+      if (bruto === null) { omitidos += 1; return false; }
       if (crus.has(bruto)) { truncado = true; return false; }
       crus.add(bruto);
       const m = GRUPO_WAHA.exec(bruto);

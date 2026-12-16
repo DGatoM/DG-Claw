@@ -376,7 +376,9 @@ As chaves ficam no cofre do agente:
 - `WAHA_BASE_URL`, o endereço do servidor, que precisa começar com `https://`;
 - `WAHA_API_KEY`, que deve ser uma chave restrita à sessão do agente (o WAHA permite criar uma chave por sessão, veja
   https://waha.devlike.pro/docs/how-to/security/), nunca a chave administrativa do servidor, porque ela abre as
-  sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente;
+  sessões dos outros agentes; sem chave por sessão, use uma instância do WAHA só para o agente. Na chave da sessão,
+  deixe ligadas só as permissões `send` e `read` (envio e lista de grupos) e desligue `control`, `setting`, `app` e
+  `delete`, para que uma chave vazada não consiga encerrar nem reconfigurar a sessão;
 - `WAHA_SESSAO`, opcional, com padrão `default`;
 - `WAHA_CF_ACCESS_CLIENT_ID` e `WAHA_CF_ACCESS_CLIENT_SECRET`, opcionais e sempre juntas, para servidor atrás do
   Cloudflare Access.
@@ -385,7 +387,7 @@ Sem `WHATSAPP_PROVEDOR_ENVIO`, tudo segue pela Z-API, como sempre. Se o cofre ti
 variável não estiver definida, o envio é recusado (`PROVEDOR_AMBIGUO`) e o agente avisa o dono, que escolhe o
 provedor. Um valor que não seja `zapi` nem `waha` também é recusado (`PROVEDOR_INVALIDO`). As travas contra
 banimento são as mesmas, o comando continua sendo `enviar-zapi.mjs` e o formato do ID de grupo também
-(`<dígitos>-group`, convertido para `@g.us` na chamada). A prévia de link vai desligada nas mensagens. Nenhuma chave aparece no log, e o texto que o servidor responde nunca entra nas mensagens de erro (elas seguem um molde fixo por status).
+(`<dígitos>-group`, convertido para `@g.us` na chamada). A prévia de link vai desligada nas mensagens. Nenhuma chave aparece no log, e o texto que o servidor responde nunca entra nas mensagens de erro (elas seguem um molde fixo por status). O `id` que o comando devolve é um recibo local (`waha-` seguido de um resumo do id do WAHA), e o texto do id remoto não chega ao agente.
 
 ### Grupo pela Z-API
 

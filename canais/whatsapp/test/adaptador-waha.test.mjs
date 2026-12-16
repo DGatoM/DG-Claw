@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { criarAdaptadorWaha } from '../lib/adaptador-waha.mjs';
+import { criarAdaptadorWaha, reciboWaha } from '../lib/adaptador-waha.mjs';
 import { criarAdaptadorEnvio, provedorEnvio } from '../lib/provedor-envio.mjs';
 import { executar } from '../enviar-zapi.mjs';
 
@@ -33,7 +33,8 @@ const gruposDe = (n, inicio = 0) => Array.from({ length: n }, (_, i) => ({ JID: 
 test('waha: texto para numero vai em /api/sendText com chatId @c.us e devolve o id', async () => {
   const { fetchImpl, chamadas } = falso({ corpo: { id: 'true_5511900000000@c.us_ABC' } });
   const r = await waha(fetchImpl).enviarTexto(`+${NUMERO}`, 'oi');
-  assert.deepEqual(r, { id: 'true_5511900000000@c.us_ABC' });
+  assert.deepEqual(r, { id: reciboWaha('true_5511900000000@c.us_ABC') });
+  assert.match(r.id, /^waha-[0-9a-f]{24}$/);
   const { url, init } = chamadas[0];
   assert.equal(url, `${BASE}/api/sendText`);
   assert.equal(init.method, 'POST');
@@ -60,13 +61,13 @@ test('waha: formatos de id aceitos', async () => {
   for (const [corpo, esperado] of [
     [{ id: 'S1' }, 'S1'],
     [{ id: { _serialized: 'S2' } }, 'S2'],
-    [{ id: { id: 'S3' } }, 'S3'],
-    [{ key: { id: 'S4' } }, 'S4'],
-    [{ ID: 'S5' }, 'S5'],
-    [{ _data: { ID: 'S6' } }, 'S6'],
   ]) {
     const r = await waha(falso({ corpo }).fetchImpl).enviarTexto(NUMERO, 'oi');
-    assert.equal(r.id, esperado);
+    assert.equal(r.id, reciboWaha(esperado));
+  }
+  // Campos fora do contrato nao confirmam envio.
+  for (const corpo of [{ id: { id: 'S3' } }, { key: { id: 'S4' } }, { ID: 'S5' }, { _data: { ID: 'S6' } }, { id: 12345 }]) {
+    await assert.rejects(() => waha(falso({ corpo }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
   }
 });
 
@@ -98,7 +99,8 @@ test('waha: id com cara de link ou markdown vira erro; o id do GOWS passa', asyn
     await assert.rejects(() => waha(falso({ corpo: { id } }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
   }
   const r = await waha(falso({ corpo: { id: 'true_5511900000000@c.us_3EB0ABCDEF' } }).fetchImpl).enviarTexto(NUMERO, 'oi');
-  assert.equal(r.id, 'true_5511900000000@c.us_3EB0ABCDEF');
+  assert.equal(r.id, reciboWaha('true_5511900000000@c.us_3EB0ABCDEF'));
+  assert.ok(!r.id.includes('5511900000000'));
 });
 
 test('waha: corpo acima de 2 MB e cancelado com erro; corpo pequeno passa', async () => {
@@ -116,14 +118,13 @@ test('waha: corpo acima de 2 MB e cancelado com erro; corpo pequeno passa', asyn
   assert.equal(grande.cancelado, true);
   const pequeno = corpoEm([new TextEncoder().encode('{"id":"P1"}')]);
   const r = await waha(async () => ({ ok: true, status: 200, body: pequeno.body })).enviarTexto(NUMERO, 'oi');
-  assert.equal(r.id, 'P1');
+  assert.equal(r.id, reciboWaha('P1'));
 });
 
 test('waha: id so vale visivel e sem espaco', async () => {
   for (const id of [' ', 'com espaco', 'quebra\nlinha', '', 'x'.repeat(257)]) {
     await assert.rejects(() => waha(falso({ corpo: { id } }).fetchImpl).enviarTexto(NUMERO, 'oi'), /sem id de mensagem/);
   }
-  assert.equal((await waha(falso({ corpo: { id: 12345 } }).fetchImpl).enviarTexto(NUMERO, 'oi')).id, '12345');
 });
 
 test('waha: cabecalhos do Cloudflare Access so quando as duas chaves foram dadas', async () => {
@@ -160,6 +161,7 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
     { id: { _serialized: '120363000000000002@g.us' }, subject: 'Trabalho' },
     { id: '120363000000000003@g.us', name: 'Amigos' },
     { JID: '5511900000000-1600000000@g.us', Name: 'Formato antigo' },
+    { Name: 'Sem id reconhecivel' },
   ];
   const { fetchImpl, chamadas } = falso({ corpo: lista });
   const r = await waha(fetchImpl, { sessao: 'sess' }).listarGrupos();
@@ -168,7 +170,7 @@ test('waha: listarGrupos converte @g.us, conta omitidos e usa limit/offset', asy
     { id: '120363000000000002-group', nome: 'Trabalho' },
     { id: '120363000000000003-group', nome: 'Amigos' },
   ]);
-  assert.equal(r.omitidos, 1);
+  assert.equal(r.omitidos, 2);
   assert.equal(r.truncado, false);
   assert.equal(chamadas.length, 1);
   assert.equal(chamadas[0].url, `${BASE}/api/sess/groups?limit=50&offset=0&exclude=participants&sortBy=id&sortOrder=asc`);
@@ -223,7 +225,7 @@ test('provedor: waha usa o WAHA, inclusive com as chaves da Z-API no cofre', asy
   const { fetchImpl, chamadas } = falso({ corpo: { id: 'W1' } });
   const env = { ...ZAPI_ENV, ...WAHA_ENV, WHATSAPP_PROVEDOR_ENVIO: 'waha', WAHA_SESSAO: 'outra' };
   const r = await criarAdaptadorEnvio({ env, fetchImpl }).enviarTexto(NUMERO, 'oi');
-  assert.equal(r.id, 'W1');
+  assert.equal(r.id, reciboWaha('W1'));
   assert.equal(chamadas[0].url, `${BASE}/api/sendText`);
   assert.equal(JSON.parse(chamadas[0].init.body).session, 'outra');
   assert.throws(() => criarAdaptadorEnvio({ env: { WHATSAPP_PROVEDOR_ENVIO: 'waha' } }), (e) => e.codigo === 'SEM_CHAVE' && /WAHA_BASE_URL/.test(e.message));
@@ -245,7 +247,7 @@ test('script do agente: envia pelo WAHA de ponta a ponta; config ambigua nao cha
     let r = await executar(['enviar', '--para', `+${NUMERO}`, '--texto', 'oi, tudo bem por ai?'], { env, home, fetchImpl, dormir: async () => {} });
     assert.equal(r.codigoSaida, 0);
     assert.equal(r.resposta.ok, true);
-    assert.equal(r.resposta.id, 'W-OK');
+    assert.equal(r.resposta.id, reciboWaha('W-OK'));
     assert.equal(chamadas.length, 1);
     assert.equal(chamadas[0].url, `${BASE}/api/sendText`);
 
