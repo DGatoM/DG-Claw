@@ -2588,7 +2588,9 @@ async function carregar(primeiraVez) {
       }
     }
     if (!d) d = await api(API + '/messages?limit=' + PAGINA);
-    const novas = d.msgs || [];
+    // resposta sem a lista (corpo interrompido no meio) é falha: não aplica nem limpa a faixa de erro
+    if (!d || !Array.isArray(d.msgs)) throw new Error('a resposta do histórico chegou incompleta');
+    const novas = d.msgs;
     if (primeiraVez || !msgs.length) {
       geracaoJanela++;
       msgs = novas;

@@ -106,6 +106,11 @@
     faixa.hidden = !atual.length && erroEl.hidden;
   }
 
+  /* Numeração das consultas da lista: depois de uma ação sem confirmação, só uma consulta
+     iniciada depois dela pode repintar a faixa (os botões ficam desligados até lá). */
+  let seqConsulta = 0;
+  let seqFalhaPost = 0;
+
   async function chamar(metodo, caminho, corpo) {
     // prazo de 20 s cobrindo o fetch e a leitura do corpo: sem ele, uma consulta pendente deixava
     // `ocupado` ligado e o polling parava em silêncio
@@ -146,6 +151,7 @@
   async function atualiza() {
     if (ocupado) return;
     ocupado = true;
+    const minha = ++seqConsulta;
     try {
       const r = await chamar('GET', '/api/v1/lembretes');
       // ok sem a lista "insistindo" (corpo vazio ou de outro formato) conta como falha: não zera o contador
@@ -160,6 +166,11 @@
       if (!r.ok) {
         if (dec.mostra) mostraErro('Não consegui ler os lembretes: ' + r.erro);
         else console.warn('lembretes-faixa: falha de rede na leitura dos lembretes (1ª seguida, não aviso ainda):', r.erro);
+        return;
+      }
+      if (minha <= seqFalhaPost) {
+        // consulta que começou antes de uma ação sem confirmação: os dados podem ser de antes dela
+        console.warn('lembretes-faixa: lista ignorada (a consulta começou antes da ação sem confirmação); espero a próxima');
         return;
       }
       mostraErro('');
@@ -185,6 +196,7 @@
     li.querySelectorAll('button').forEach(x => { x.disabled = true; });
     const r = await chamar('POST', caminho, corpo);
     if (!r.ok && r.rede) {
+      seqFalhaPost = seqConsulta;
       // a resposta se perdeu: o servidor pode ter registrado a ação, então não reabilita os botões
       mostraErro('Não deu para confirmar se a ação foi registrada. ' + r.erro + ' Conferindo a lista de novo.');
       atualiza();

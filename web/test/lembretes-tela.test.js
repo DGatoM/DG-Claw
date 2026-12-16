@@ -183,3 +183,22 @@ test('carregar(): com #audioTentar na faixa de erro a falha não sobrescreve a f
   assert.match(com, /console\.warn/);
   assert.match(sem, /mostraErro\(erroDoCarregar/);
 });
+
+test('atualiza: consulta que começou antes de uma ação sem confirmação não repinta a lista', () => {
+  const f = pub('lembretes-faixa.js');
+  const atualiza = f.slice(f.indexOf('async function atualiza'), f.indexOf('async function aoClicar'));
+  assert.match(atualiza, /const minha = \+\+seqConsulta;/);
+  const guarda = atualiza.indexOf('if (minha <= seqFalhaPost)');
+  assert.ok(guarda > 0 && guarda < atualiza.indexOf('atual = r.json.insistindo'), 'a guarda vem antes de repintar');
+  const i = f.indexOf('if (!r.ok && r.rede)');
+  assert.ok(f.indexOf('seqFalhaPost = seqConsulta;', i) < f.indexOf('atualiza();', i), 'marca a falha antes de reconsultar');
+});
+
+test('carregar(): resposta sem a lista msgs é falha e não limpa a faixa de erro', () => {
+  const c = pub('conversa.js');
+  const i = c.indexOf('async function carregar(');
+  const corpo = c.slice(i, c.indexOf('async function carregaAntigas', i));
+  const val = corpo.indexOf('!Array.isArray(d.msgs)) throw');
+  assert.ok(val > 0 && val < corpo.indexOf("mostraErro('')"), 'valida antes de aplicar e limpar a faixa');
+  assert.doesNotMatch(corpo, /d\.msgs \|\| \[\]/);
+});
