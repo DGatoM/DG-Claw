@@ -8,8 +8,18 @@ usa o mesmo navegador, já logado, nas automações.
 **Como o dono chega nela.** Pelo item **Navegador** do menu de cada agente, na própria
 conversa (abre em outra aba o painel do agente já na aba Tela, pelo endereço `<painel>/#aba=tela`), ou pela aba Tela
 do painel. O Admin não tem o item: ele não tem navegador. Ao entrar, se a senha da Tela ainda não foi
-definida, a aba abre direto no formulário "Defina a senha da tela" (de 6 a 8 caracteres) e, depois de
+definida, a aba abre direto no formulário "Primeiro acesso? Crie a senha da Tela" (de 6 a 8 caracteres) e, depois de
 gravar, a tela abre sozinha.
+
+Os arquivos da tela do noVNC (`vnc.html`, scripts, estilos) são servidos pelo Web a partir do pacote
+`novnc` do próprio servidor, que o instalador coloca no lugar. Eles não vêm do container do agente: o
+painel nunca executa, na origem que recebe o cookie do dono, código que veio de dentro de um agente. Sem
+o pacote a Tela não abre e o Web responde com o caminho exato que falhou, sem dar comando nenhum, e aponta a
+seção [Reparo do noVNC](#reparo-do-novnc) deste documento. Quem confere é o Web, a cada abertura da Tela: ele
+compara o `vnc.html` e os módulos que a página usa com o registro do pacote. O instalador olha o estado
+real do pacote no dpkg: instalado (inclusive retido) fica como está, instalação interrompida e pasta
+`/usr/share/novnc` que já existe sem o pacote viram só um aviso apontando a mesma seção, e só um pacote
+ausente, com o caminho livre, é instalado.
 
 ## Para que serve
 
@@ -133,6 +143,52 @@ agente está desligado. A API `GET <painel>/api/tela` devolve o mesmo em `proble
 
 Em todos os casos o log da unidade diz o resto: `podman exec dgclaw-<slug> journalctl -u dgclaw-tela-<parte> -n 30`.
 
+## Reparo do noVNC
+
+Para quem administra o servidor. O apt e o dpkg rodam como root, seguem link de pasta e executam os scripts
+do pacote guardados em `/var/lib/dpkg/info`, por isso o reparo só acontece depois de três conferências. Cada
+uma imprime uma linha `x` para cada problema e termina com `fim` e o código de saída do `find`. Ela só passa
+quando a saída inteira é a linha `fim 0`. Qualquer outra saída (uma linha `x`, ou outro número depois de
+`fim`) quer dizer problema ou conferência incompleta: **pare**, sem reparar nada. Nenhuma conferência mostra
+nome de arquivo, porque um nome pode ter sido escolhido por outra conta. Elas cobrem só o caminho do noVNC e
+os arquivos do pacote; scripts de outros pacotes e a configuração do apt ficam de fora, como em qualquer
+outro `apt-get` do servidor.
+
+1. Leia a mensagem da Tela. Ela diz o caminho exato que falhou e o motivo.
+2. Confira as pastas do caminho e os arquivos do pacote em `/var/lib/dpkg/info` (link, outro dono, escrita de
+   grupo ou outros):
+
+   ```
+   sudo find / /usr /usr/share /var /var/lib /var/lib/dpkg /var/lib/dpkg/info -maxdepth 0 \( -type l -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   sudo find /var/lib/dpkg/info -maxdepth 1 -name 'novnc.*' \( ! -type f -o ! -user root -o -perm /022 \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   ```
+
+3. Confira `/usr/share/novnc` e o que está dentro dela, onde o pacote é extraído. O `find` parte de
+   `/usr/share` e só entra no noVNC, então uma pasta ausente também dá `fim 0`, e um link (mesmo quebrado)
+   no lugar dela dá `x`. Os links de arquivo do próprio pacote (`vnc_auto.html` e, no Ubuntu 24.04,
+   `index.html`) não contam:
+
+   ```
+   d=/usr/share/novnc; sudo find /usr/share -mindepth 1 \( ! -path "$d" ! -path "$d/*" -prune \) -o \( \( -type l \( ! -user root -o \( ! -path "$d/vnc_auto.html" ! -path "$d/index.html" \) \) \) -o \( ! -type l \( ! -user root -o -perm /022 \) \) \) -printf 'x\n' 2>/dev/null; echo "fim $?"
+   ```
+
+   Se o passo 2 ou o 3 não deu `fim 0` e você não sabe por quê, trate o servidor como possivelmente
+   comprometido: corrigir a permissão não basta, porque o que estava ali pode ter sido trocado, inclusive os
+   scripts do pacote. Se o `/usr/share/novnc` é personalizado ou de outro serviço, guarde-o fora dali você
+   mesmo e recomece do passo 2.
+4. Com as três conferências em `fim 0`, veja o estado do pacote: `dpkg-query -W -f='${Status}\n' novnc`.
+
+   | Resultado | O que fazer |
+   | --- | --- |
+   | `install ok installed` | arquivo faltando ou alterado: `sudo apt-get install --reinstall novnc` |
+   | `hold ok installed` | instalado e retido: decida sobre a retenção antes de reinstalar |
+   | `unpacked`, `half-configured`, `triggers-awaited` ou `triggers-pending` no fim | configuração interrompida: `sudo dpkg --configure novnc` e depois reinstale |
+   | `half-installed` no fim | extração interrompida: `sudo apt-get install --reinstall novnc` |
+   | sem registro, `not-installed` ou `config-files` | ausente: `sudo apt-get install -y novnc` (ou `sudo dgclaw atualizar`) |
+   | qualquer outro resultado | pare |
+
+5. Abra a Tela de novo.
+
 ## Variáveis do painel
 
 O painel que roda dentro do agente lê estas variáveis (no `painel.env`). Os valores entre parênteses
@@ -198,8 +254,8 @@ Tela vem na imagem de todo agente. Um agente criado antes desta versão ganha a 
    primeiro agente**; nessa hora a imagem é construída com `COM_NAVEGADOR=1`, ou seja, com a Tela, antes de
    o agente ficar pronto, e o `dgclaw agente criar` gera e mostra a senha da Tela uma vez.
 2. `dgclaw agente recriar <slug>`: troca o container pelo da imagem atual sem tocar na casa.
-3. Defina a primeira senha da Tela. Pode ser pelo painel (a aba Tela abre direto em "Defina a senha da
-   tela" quando ainda não há senha) ou pelo terminal:
+3. Defina a primeira senha da Tela. Pode ser pelo painel (a aba Tela abre direto em "Primeiro acesso? Crie a senha da
+   Tela" quando ainda não há senha) ou pelo terminal:
    `printf '%s\n' "Senha8ch" | dgclaw agente tela-senha <slug>`. Enquanto não houver senha, o
    x11vnc não sobe.
 4. Dê mais memória, se precisar: `podman update --memory 3g dgclaw-<slug>`. O Chrome pesa, e o
@@ -212,3 +268,32 @@ rfbauth em `/home/agente/.plataforma/segredos/vnc.senha`. O painel aceita esse c
 `DGCLAW_TELA_SENHA_ARQUIVO`. As unidades de lá têm nomes sem o prefixo `dgclaw-` (`tela-vnc.service`
 e companhia). Quem migrar um agente da jaula para a imagem do DG Claw troca o caminho para
 `/home/agente/.dgclaw/tela/vnc.senha`.
+
+## Tela cheia e conversa ao lado
+
+Com a Tela aberta, o botão **Tela cheia** (ao lado de "Fechar a tela") faz o navegador do agente ocupar a
+janela inteira. É só uma classe CSS (`tela-cheia`) no contêiner `#tela-janela`: o iframe do noVNC nunca é
+movido nem recriado, porque isso o recarregaria e derrubaria a conexão. A barra de cima (44 px) tem o título,
+o botão **Conversa** e o X para sair; a tecla Esc também sai. A rolagem da página fica travada enquanto a tela
+cheia está ativa, e a atualização periódica da aba não a derruba. Fechar a tela sai da tela cheia.
+
+- **Camada.** O contêiner usa `position: fixed` com `z-index: 850`: acima do cabeçalho (9), dos modais (100) e
+  do painel de sessões (800), e abaixo do tutorial (900), para a visita guiada continuar funcionando.
+  Nenhum ancestral do painel tem `transform`, `filter` ou `contain` que quebre o `fixed`.
+- **Conversa ao lado.** É um iframe da página da conversa do mesmo agente,
+  `/a/<slug>?embutida=1&contexto=tela`, com o slug lido de `/p/<slug>/...` (`slugDoCaminho`). Painel aberto
+  por outra fachada, sem `/p/`, fica sem conversa lateral e a barra avisa. Com 900 px ou mais de largura
+  (`matchMedia`) a conversa é uma coluna à direita, de `clamp(320px, 30vw, 440px)`, que começa recolhida a cada
+  entrada em tela cheia (para não aparecer numa apresentação) e abre pelo botão Conversa. O botão do olho
+  (modo sigilo) continua disponível na conversa. Abaixo disso é uma gaveta que desliza da direita por cima da Tela, aberta
+  pelo mesmo botão (sem animação com `prefers-reduced-motion`). O iframe da conversa só existe enquanto está à
+  vista: nasce ao abrir e é removido do DOM ao recolher a coluna, fechar a gaveta, sair da tela cheia, fechar a
+  Tela, mudar a largura ou trocar de seção do painel (`sincronizarConversa`). Assim nenhum quadro escondido segue
+  gravando o microfone, tocando áudio ou avisando que o dono está lendo. Fechar a conversa perde o texto que ainda não foi enviado. O modo sigilo é lido de novo ao recriar e
+  acompanha a mudança feita em outra janela (evento `storage`). Também recolhe sozinha quando o documento do painel fica
+  oculto (outra aba do navegador) e quando a largura cruza os 900px.
+- **Agente trabalhando.** A conversa embutida avisa a janela de cima com
+  `postMessage({ tipo: 'dgclaw:tela-conversa', ocupado: <boolean> }, location.origin)`. O painel só aceita a
+  mensagem da mesma origem, vinda da janela do iframe da conversa, com esse formato exato
+  (`mensagemDaConversa`). Com `ocupado: true` as bordas da Tela brilham em azul e a barra mostra "O agente
+  está trabalhando".

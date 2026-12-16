@@ -434,6 +434,8 @@ _restricoes_confirmar_parado() {
 # ou erro de escrita nunca impedem a parada. Etapa: iniciar (padrao) ou aplicar. Quem chama termina com `falha`.
 _restricoes_parar_por_falha() {
     local slug="$1" casa="$DG_CASAS/$1" c="dgclaw-$1" etapa="${3:-iniciar}"
+    # A autorizacao de ligar no boot sai ANTES do stop: um agente parado por falha de restricao nunca volta sozinho.
+    boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; a contencao abaixo nao espera por isso
     ( executar timeout 60 podman stop "$c" >/dev/null ) || true
     if [ "$ENSAIO" != 1 ] && ! _restricoes_confirmar_parado "$c"; then
         ( timeout 30 podman kill "$c" >/dev/null 2>&1 ) || true
@@ -485,6 +487,27 @@ restricoes_conferir_ao_iniciar() {
         _restricoes_suporte_falhou "$slug"
     fi
     rm -f -- "$casa/runner/restricoes-suporte.pendente"
+}
+
+# restricoes_fechar_migracao <slug>: com o container LIGADO, termina a limpeza do gancho antigo de escrita no settings.json da
+# casa (restricoes-migracao.pendente). O aplicar, com o agente parado, so deixa o marcador; quem liga o agente fecha o assunto
+# aqui. Nao e fatal: a configuracao administrada vale por cima do gancho antigo, entao o agente nao fica menos protegido se a
+# limpeza falhar, e o marcador fica para a proxima vez. Sempre devolve 0.
+restricoes_fechar_migracao() {
+    local slug="$1" c="dgclaw-$1" pend="$DG_CASAS/$1/runner/restricoes-migracao.pendente" saida rc=0
+    [ "$ENSAIO" = 1 ] && return 0
+    if [ ! -e "$pend" ] && [ ! -L "$pend" ]; then return 0; fi
+    [ "$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null || true)" = running ] || return 0
+    saida="$(timeout 30 podman exec --user agente "$c" node -e "$GANCHO_MIGRACAO_JS" /home/agente/.claude/settings.json "$GANCHO_ESCRITA_MARCA" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui tirar o gancho antigo do settings.json de dentro da caixa do agente $slug ($([ "$rc" = 124 ] && echo 'passou de 30 segundos' || echo "codigo $rc: ${saida:-sem mensagem}")). Isso nao afrouxa nada: a configuracao administrada vale por cima, e o agente continua ligado. Para tentar de novo: dgclaw agente reparar $slug"
+        return 0
+    fi
+    rm -f -- "$pend" || aviso "tirei o gancho antigo do agente $slug, mas nao consegui apagar o marcador $pend. Apague com: rm -f $pend"
+    if [ "$saida" = removido ]; then
+        ok "gancho de escrita antigo tirado do settings.json do agente $slug (agora ele vive na configuracao administrada)"
+    fi
+    return 0
 }
 
 # _restricoes_imagem_com_suporte <slug>: confere, SEM ligar o container, que a imagem com que ele foi criado carrega

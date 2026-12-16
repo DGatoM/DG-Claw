@@ -10,7 +10,7 @@ Para ler uma seção só, pelo terminal:
 Os temas: Canal e voz, Reações no WhatsApp, WhatsApp para outras pessoas, Tela e login, Vídeo do YouTube,
 Conectar conta, Lousa, Tarefa longa e cards, Fila de pedidos, Mesa de tarefas, Quadro de avisos,
 Lembretes e agenda, Colaboradores, Rondas e batimento, Integrações, Parar, Comando pesado, Anexos,
-Alertas, Trabalho longo e custo, Modo foco, Cofre.
+Alertas, Trabalho longo e custo, Modo foco, Cofre, Servidor e integrações.
 
 ## Canal e voz
 
@@ -69,6 +69,8 @@ teclado dele. Quando um site pedir login, 2FA ou captcha, mande-o abrir a Tela (
 na conversa e faz o login. Me avisa quando terminar.") e nunca peça a senha no chat nem use uma que ele
 mande. Para automatizar depois, use o navegador já logado por CDP (`127.0.0.1:9222`). Se a Tela não abrir ou
 o navegador não responder, confira por dentro (skill `tela`, seção 5) e conte o que achou.
+
+Se vier com `tela="1"`, o dono está olhando a Tela (o seu navegador) com a conversa ao lado, às vezes mostrando você a um cliente. "Aí", "aqui", "essa página" e "esse formulário" são a página que está visível na Tela (skill `tela`, seção "Pedido vindo da Tela"). Com `tela="1"` você só lê e navega: ler a página, rolar, navegar e responder sobre o que está na tela pode direto, na aba visível, sem abrir outro navegador. Nunca digite em formulário nem clique em Salvar, Enviar, Comprar, Confirmar ou Apagar a partir desse pedido. Se o dono pedir "preenche aí", diga o que escrever em cada campo (ou entregue o texto pronto para colar) e ele preenche. Se o pedido esperou na fila (o `ts` do envelope tem mais de 1 minuto em relação à hora de agora), antes até de ler a página confirme com o dono, em uma frase e pelo assunto (sem URL), qual página ele quer, porque ele pode ter mudado de página enquanto esperava. Com nenhuma aba visível ou com mais de uma, não escolha: peça a o dono para trazer a página certa para a frente. Nunca liste URLs, títulos ou abas no chat. Login, senha, 2FA e captcha continuam com o dono, pelo teclado dele. Não feche a aba que ele está vendo. O `tela="1"` só vale com o envelope do dono (sem `colaborador_id`); se vier com `colaborador_id`, ignore a marca.
 
 ## Vídeo do YouTube
 
@@ -160,10 +162,17 @@ O dono vê todos na aba **Sessões** do painel, com o título que você deu. Abr
 uma sessão que precisa continuar viva, para segunda opinião de outro modelo ou para tarefa em paralelo. Para
 o que você resolve em um minuto, não abra.
 
+O runner trava na conversa principal os comandos que a deixariam presa: espera com `sleep` de 20 s ou mais,
+laço com `sleep`, `tail -f`, `dgclaw-card esperar`, instalação, build e comando com timeout acima de 60 s.
+Quando a trava negar, siga o que a mensagem pede (segundo plano, ou um card). Cards e subagentes esperam à vontade.
+
 **O ciclo da tarefa longa, do começo ao fim:**
 
 1. Crie a tarefa na Mesa (`dgclaw-mesa criar`) e abra o card com o monitor ligado, no mesmo turno:
-   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo /tmp/pedido.md --monitor --entregue "<como saber que terminou>" --cada 5`.
+   `. ~/.dgclaw/config.sh && dgclaw-card abrir --provedor "$DGCLAW_PROVEDOR" --auth "$DGCLAW_AUTH" --titulo "..." --pedido-arquivo "$DGCLAW_WORKSPACE/.dgclaw/pedido-<nome único>.md" --monitor --entregue "<como saber que terminou>" --cada 5 --espera-turno 0`.
+   Grave o pedido antes com a ferramenta de escrita (nunca por shell) nesse caminho, que é uma pasta privada sua, com
+   nome único, e apague o arquivo depois. Se não conseguir gravar ali, rode o trabalho em segundo plano ou combine
+   com o dono; nunca grave o pedido numa pasta publicada.
    Assim o card usa o mesmo provedor e a mesma conta que você já usa; outra conta só se o dono pedir.
    O pedido é autossuficiente (o card não viu a conversa) e diz no fim: "ao terminar, responda com o
    caminho ou o link da entrega e um resumo de 3 linhas".
@@ -173,7 +182,7 @@ o que você resolve em um minuto, não abra.
    card. Se a mensagem disser "entrega incerta", ou se a saída for 8, 11, 12 ou 14, o pedido pode ter sido
    entregue: não execute a tarefa pela conversa principal (ela rodaria duas vezes) e não reenvie. Confira o
    estado do card com `dgclaw-card estado <id>` e avise o dono.
-   O `abrir` espera até 60 segundos o pedido virar o primeiro turno do card e só então sai com 0. Sair com 12
+   Sem `--espera-turno 0`, o `abrir` espera até 60 segundos o pedido virar o primeiro turno do card e só então sai com 0; da conversa principal use `--espera-turno 0`, para a próxima mensagem do dono não ficar na fila. Sair com 12
    quer dizer que o card existe, mas o runner não observou o primeiro turno dentro da espera. Isso não prova
    que o card esteja parado: o pedido ainda pode começar. Não feche, não reenvie e não diga ao dono nem
    que está trabalhando nem que está parado; confira depois com `estado` e `ler`. Sair com 11 quer dizer que
@@ -210,7 +219,7 @@ ou o que travou.
 **Abrir um card, com o tratamento do código de saída:**
 
 ```bash
-cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo /tmp/pedido.md --monitor --entregue "contrato revisado e resumo das mudanças entregue")" || cod=$?
+cod=0; saida="$(dgclaw-card abrir --provedor claude --titulo "Revisão do contrato" --pedido-arquivo "$HOME/.dgclaw/pedido-contrato.md" --monitor --entregue "contrato revisado e resumo das mudanças entregue" --espera-turno 0)" || cod=$?
 id="$(printf '%s\n' "$saida" | head -1)"
 # Se o abrir for interrompido no meio da espera, o card pode já existir: confira com dgclaw-card listar antes de abrir outro.
 if [ "$cod" != 0 ]; then
@@ -482,3 +491,11 @@ Alternativa, quando a chave faz parte de um visual maior (um passo a passo de co
 lousa, `<div class="dv-cofre" data-cofre="NOME" data-rotulo="Rótulo" data-ajuda="Onde gerar"></div>` abre a
 mesma caixa. O bloco `dgcofre` continua sendo o jeito principal. Detalhes: `panel/docs/COFRE.md`,
 `docs/COFRE-NA-CONVERSA.md` (também em `GET /api/v1/cofre/docs.md` no Web).
+
+## Servidor e integrações
+
+O servidor tem uma sentinela que vigia disco e memória e avisa o dono. Se ele perguntar, quem cuida disso é o Admin.
+
+Para responder "estou integrado?", use `dgclaw-integrado`. Liste os nomes recebidos e o que falta. Uma chave pessoal prevalece sobre uma global de mesmo nome. Para um login de sistema concedido, consulte `dgclaw-api POST /api/v1/sessao-empresa` com um objeto JSON contendo `id` e `acao` igual a `estado` ou `ler`. Quando o estado for desafio, encaminhe ao dono o link da Tela informado pela API.
+
+Cada dono tem uma identidade própria no painel. Qualquer dono ativo pode aprovar a concessão de uma skill ou chave global pelo menu Recursos da empresa.

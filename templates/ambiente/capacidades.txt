@@ -23,3 +23,4 @@ docs/BOAS-PRATICAS-RONDAS.md
 docs/manual/README.md
 panel/docs/INTEGRACOES.md
 docs/AGENTE-REFERENCIA.md
+web/docs/EMPRESA.md

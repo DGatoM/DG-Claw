@@ -100,3 +100,13 @@ A [arquitetura](docs/ARQUITETURA.md) descreve o funcionamento e os limites entre
   o Admin faz bem em desconfiar dele. O teste `tests/changelog` reprova essas frases.
   *Por quê:* a maioria das pessoas não roda `git pull`; elas pedem ao Admin para atualizar, e até
   19/10/2026 não havia lugar para avisar de um passo que o comando não faz sozinho (Danilo, 19/10/2026).
+
+- **Todo aviso ao usuário se explica sozinho, em português simples.** Todo aviso, erro ou pedido de
+  ação que o DG Claw mostra para a pessoa (instalador, CLI `dgclaw`, painel, Admin) responde quatro
+  coisas: o que está acontecendo; por que (o motivo de verdade, por exemplo segurança); o que ela
+  precisa fazer agora (ou que não precisa fazer nada); e se isso vai se repetir. Nada de mensagem
+  técnica seca, sigla sem explicação ou "confira por um canal independente" sem dizer qual canal.
+  Quem lê é alguém que não é programador, muitas vezes sozinho diante do terminal ou do painel.
+  *Por quê:* em 10/12/2026 o aviso da impressão digital da assinatura na 1.2.0 confundiu os alunos
+  no grupo: dizia para conferir a chave, mas não dizia por que, onde conferir, nem que era uma vez só
+  (Danilo, 10/12/2026).

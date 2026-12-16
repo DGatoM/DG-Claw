@@ -53,11 +53,23 @@ aviso() { printf '   %saviso%s  %s\n' "$_C_AV" "$_C_0" "$1" >&2; }
 # falha "<o que falhou, com que entrada>" "<o que fazer>"
 # Sai com 1. As duas metades sao obrigatorias: um erro sem o "o que fazer" deixa
 # a pessoa (ou o Claude dela) sem saida, e a saida vira adivinhar.
-falha() {
+falha() { falha_codigo 1 "$@"; }
+
+# falha_codigo <codigo> "<o que falhou>" "<o que fazer>": a mesma mensagem da falha, mas sai com um codigo proprio.
+# Quem chama o comando por programa (a frota) separa pelo codigo as paradas esperadas dos erros. Os codigos do
+# `dgclaw atualizar` estao em ATU_SAIDA_FALTA_OK, ATU_SAIDA_CONFLITO e ATU_SAIDA_NAO_ENSAIADO (documentados em docs/ATUALIZAR.md).
+falha_codigo() {
+    local codigo="$1"; shift
     printf '\n%sNao deu certo:%s %s\n' "$_C_ER" "$_C_0" "$1" >&2
     printf 'O que fazer: %s\n' "${2:-veja a mensagem acima.}" >&2
-    exit 1
+    exit "$codigo"
 }
+# shellcheck disable=SC2034 # usados em lib/atualizar.sh e lib/personalizacoes.sh
+ATU_SAIDA_FALTA_OK=20     # falta o parecer sobre a versao de destino ou o ok do dono (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_CONFLITO=21     # uma personalizacao cruza com a versao nova (parou antes do backup)
+# shellcheck disable=SC2034 # idem
+ATU_SAIDA_NAO_ENSAIADO=22 # so na simulacao: nao deu para ensaiar a reaplicacao das personalizacoes, entao nao se sabe se cruzam
 
 # podman_em_escopo <slug> <argumentos do podman...>
 # Roda o podman (create/start de container de agente) num escopo systemd proprio. Sem isso o
@@ -365,6 +377,22 @@ trava_agente_pegar() {
         "confira se voce e root e se a pasta $DG_ETC/travas/agentes existe e aceita gravar."
     flock -x -w "$espera" 6 || falha "outro 'dgclaw agente reparar' ou 'dgclaw agente recriar' do agente $slug esta segurando $arq ha mais de ${espera}s: os dois nao rodam ao mesmo tempo no mesmo agente." \
         "espere o outro comando terminar e rode de novo. Se nada estiver rodando, veja quem segura com: fuser -v $arq"
+    DG_TRAVA_AGENTE_COM="$slug"
+}
+
+# trava_agente_tentar <slug>: a mesma trava de trava_agente_pegar, mas sem esperar. Devolve 1 se outro comando a segura
+# (quem chama pula o agente: alguem esta mexendo nele). Quem ja segura a trava passa direto.
+trava_agente_tentar() {
+    local slug="$1" arq
+    [ "$ENSAIO" = 1 ] && return 0
+    [ "$DG_TRAVA_AGENTE_COM" = "$slug" ] && return 0
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha "o nome curto '$slug' nao serve para a trava do agente." "isso e um erro do DG Claw; abra uma issue."
+    arq="$DG_ETC/travas/agentes/$slug.lock"
+    { mkdir -p "$DG_ETC/travas" && chmod 700 "$DG_ETC/travas"; } || falha "nao consegui preparar a pasta das travas ($DG_ETC/travas)." "confira se voce e root e se $DG_ETC aceita gravar."
+    trava_arquivo_preparar "$arq"
+    exec 6>"$arq" || falha "nao consegui abrir a trava do agente $slug em $arq." \
+        "confira se voce e root e se a pasta $DG_ETC/travas/agentes existe e aceita gravar."
+    flock -x -n 6 || { exec 6>&-; return 1; }
     DG_TRAVA_AGENTE_COM="$slug"
 }
 

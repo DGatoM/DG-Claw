@@ -72,8 +72,10 @@ for f in "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo"; do
 done
 igual "nenhum segredo no agentes.json, no argv do podman nem na casa" "0" "$vazou"
 antes="$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+instancia_anterior="$(jq -er '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 criar_agente ana --nome "Ana Silva"
 igual "segredos nao mudam numa segunda execucao" "$antes" "$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+igual "repetir o criar preserva a instancia das concessoes" "$instancia_anterior" "$(jq -r '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 igual "so um registro de ana depois de repetir" "1" "$(jq '[.agentes[] | select(.slug=="ana")] | length' "$AJ")"
 igual "so um podman create de ana depois de repetir" "1" "$(grep -c '^podman create .*--name dgclaw-ana ' "$STUB_LOG")"
 
@@ -137,6 +139,9 @@ afirma "AGENT.md chama o dono pelo nome" grep -q "Marta" "$H/AGENT.md"
 nega "nenhum campo {{...}} cru na identidade" grep -rq '{{' "$H/AGENT.md" "$H/CLAUDE.md" "$H/AGENTS.md" "$H/MEMORY.md" "$H/.plataforma/identidade.md"
 afirma "identidade.md leva a regra do canal com o chat c_ana" grep -q 'chat="c_ana"' "$H/.plataforma/identidade.md"
 nega "identidade.md nao diz que a conversa e pelo Telegram" grep -qiE "conversa (com .* )?pelo telegram|lista de permissao do telegram" "$H/.plataforma/identidade.md"
+nega "o root nao cria ERROS.md na casa do agente (quem cria e o proprio agente)" test -e "$H/ERROS.md"
+dgclaw agente identidade ana >/dev/null 2>&1
+nega "agente identidade tambem nao cria ERROS.md na casa dele" test -e "$H/ERROS.md"
 afirma "config.sh tem o slug" grep -q "DGCLAW_SLUG='ana'" "$H/.dgclaw/config.sh"
 afirma "config.sh aponta o plugin para /opt/dgclaw/app" grep -q "DGCLAW_PLUGIN_ROOT='/opt/dgclaw/app'" "$H/.dgclaw/config.sh"
 afirma "config.sh manda o inject.py para o runner do container" grep -q "DGCLAW_INJECT_MODE='bunker'" "$H/.dgclaw/config.sh"
