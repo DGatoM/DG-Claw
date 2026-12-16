@@ -63,53 +63,6 @@ export function ehDialogoDeAutoMode(tela: string): boolean {
   return depois.length <= 80;
 }
 
-export type ConviteConhecido = { id: "fullscreen" | "teach"; nome: string; tecla: string };
-
-/** Os convites conhecidos, no texto normalizado (sem espaços, minúsculo). `opcoes` casa o que vem depois do título: um texto
- *  curto de apoio, as opções coladas e na ordem (sem opção extra no meio; o ❯ é o cursor de foco do menu e pode estar antes de
- *  qualquer uma) e só a dica de teclas no fim. */
-const CONVITES: { id: ConviteConhecido["id"]; nome: string; tecla: string; titulo: string; opcoes: RegExp }[] = [
-  {
-    id: "fullscreen",
-    nome: "convite do renderizador fullscreen",
-    tecla: "2",
-    titulo: "trythenewfullscreenrenderer?",
-    opcoes: /^.{0,800}?❯?1\.yes,tryit❯?2\.notnow((?:entertoconfirm|esctocancel|·)+)$/,
-  },
-  {
-    id: "teach",
-    nome: "convite para ensinar o ambiente ao auto mode",
-    tecla: "2",
-    titulo: "teachautomodeaboutyourenvironment?",
-    opcoes: /^.{0,800}?❯?1\.yes❯?2\.notnow❯?3\.don['\u2019]tshowagain((?:entertoconfirm|esctocancel|·)+)$/,
-  },
-];
-
-/** Os dois convites do Claude Code 2.1.296 que têm a opção "Not now" e engolem a colagem: "Try the new fullscreen renderer?"
- *  (o foco padrão é "1. Yes, try it") e "Teach auto mode about your environment?". Só estes dois, com título e opções exatos,
- *  na ordem e sem opção extra. Qualquer outra tela com "Not now" devolve null (sem tecla). Devolve a tecla do "Not now",
- *  que responde sem Enter.
- *
- *  Mesmo critério dos outros diálogos: só conta se for a ÚLTIMA coisa desenhada desde a limpeza de tela. Depois das opções só
- *  cabe a dica de teclas ("Enter to confirm", "Esc to cancel"): um ❯ de prompt ou "? for shortcuts" depois delas é o prompt
- *  redesenhado, ou seja, o convite já foi respondido. Menus sem "Not now" (permissão: "Yes / No") nunca casam. */
-export function conviteDescartavelNaTela(tela: string): ConviteConhecido | null {
-  // Depois do menu o CLI costuma perguntar ao terminal (`ESC[>0q`, `ESC]7501;?`, `ESC[?2026$p`): isso não é texto.
-  const t = desdeAUltimaLimpezaDeTela(tela)
-    .replace(new RegExp(`${ESC}\\][^\\u0007${ESC}]*(?:\\u0007|${ESC}\\\\)?`, "g"), "")
-    .replace(new RegExp(`${ESC}\\[[0-9;?<>=$ ]*[a-zA-Z]`, "g"), "")
-    .replace(new RegExp(`${ESC}[()][A-Za-z0-9]`, "g"), "")
-    .replace(/\s+/g, "")
-    .toLowerCase();
-  for (const c of CONVITES) {
-    const ini = t.lastIndexOf(c.titulo);
-    if (ini < 0) continue;
-    const m = t.slice(ini + c.titulo.length).match(c.opcoes);
-    if (m && /entertoconfirm|esctocancel/.test(m[1])) return { id: c.id, nome: c.nome, tecla: c.tecla };
-  }
-  return null;
-}
-
 /** O diálogo de confiança de pasta do Claude Code ("Is this a directory you created or one you trust?" no
  *  2.1.326 em diante, "Do you trust the files in this folder?" nas versões antigas), que abre no boot para o
  *  cwd e para cada --add-dir ainda não marcado. Mesmo cuidado do auto mode: o buffer é o fluxo bruto do PTY,
@@ -182,10 +135,8 @@ const RE_MARCA_DE_DIALOGO = /esctocancel|doyouwant|\(y\/n\)|1\.yes|1\.no|yes,|no
  *  "plan mode on" sozinho também não conta: o Claude sempre desenha o ícone, e sem ele a linha pode ser texto do dono. */
 const RE_RODAPE_DA_CAIXA_VAZIA = /^(\?forshortcuts(\d+%contextleft)?|\(shift\+tabtocycle\)|[⏵⏸].*|⏎send.*)$/i;
 
-/** `provedor`: o convite do Claude só vale no motor Claude. Sem o provedor (ou no Codex), a linha de status/título livre do
- *  Codex que cite o convite não pode virar diálogo. */
-function haDialogoAberto(tela: string, provedor?: "claude" | "codex"): boolean {
-  return ehDialogoDeAutoMode(tela) || ehDialogoDeConfiancaDoClaude(tela) || ehDialogoDeBypass(tela) || telaDeConfiancaDoCodex(tela) || (provedor === "claude" && conviteDescartavelNaTela(tela) !== null);
+function haDialogoAberto(tela: string): boolean {
+  return ehDialogoDeAutoMode(tela) || ehDialogoDeConfiancaDoClaude(tela) || ehDialogoDeBypass(tela) || telaDeConfiancaDoCodex(tela);
 }
 
 /** A linha de status do Codex real: dois espaços, texto ("GPT-6.2-Astra high"), " · " e uma pasta absoluta ou ~, seguida
@@ -311,8 +262,8 @@ function lerCaixa(tela: string): { conteudo: string; marcaDeDialogoDepois: boole
  *  a quebra de linha e moldura), se está vazia, ou se não dá para saber (diálogo, menu, texto de outra pessoa, limites
  *  da caixa ambíguos, tela que não é a caixa). Só "mesmo-texto" autoriza repetir o Enter: um Enter numa caixa que
  *  mudou poderia mandar um rascunho do dono ou confirmar um diálogo de permissão. */
-export function estadoDaCaixa(tela: string, texto: string, provedor?: "claude" | "codex"): EstadoDaCaixa {
-  if (haDialogoAberto(tela, provedor)) return "indeterminada";
+export function estadoDaCaixa(tela: string, texto: string): EstadoDaCaixa {
+  if (haDialogoAberto(tela)) return "indeterminada";
   const caixa = lerCaixa(tela);
   if (caixa === null || caixa === "ambigua" || caixa === "duvidosa") return "indeterminada";
   if (caixa.marcaDeDialogoDepois) return "indeterminada";
@@ -323,23 +274,23 @@ export function estadoDaCaixa(tela: string, texto: string, provedor?: "claude" |
 /** A tela de agora mostra um diálogo (permissão, pergunta, aviso de modo)? Olha só o que é do diálogo: as telas de aviso
  *  conhecidas e as marcas de diálogo ABAIXO do marcador da caixa. O texto da própria caixa não conta (o pedido pode
  *  conter "yes," e continua sendo só um pedido). */
-export function haDialogoNaTela(tela: string, provedor?: "claude" | "codex"): boolean {
-  if (haDialogoAberto(tela, provedor)) return true;
+export function haDialogoNaTela(tela: string): boolean {
+  if (haDialogoAberto(tela)) return true;
   const caixa = lerCaixa(tela);
   return typeof caixa === "object" && caixa !== null && caixa.marcaDeDialogoDepois;
 }
 
 /** A leitura da tela identifica UMA caixa de composição, sem diálogo aberto nem marca de diálogo abaixo dela. Só com isso
  *  o primeiro Enter pode sair: com a tela ambígua (outro marcador, menu, nada reconhecível) ele poderia responder algo. */
-export function caixaIdentificada(tela: string, provedor?: "claude" | "codex"): boolean {
-  if (haDialogoAberto(tela, provedor)) return false;
+export function caixaIdentificada(tela: string): boolean {
+  if (haDialogoAberto(tela)) return false;
   const caixa = lerCaixa(tela);
   return typeof caixa === "object" && caixa !== null && !caixa.marcaDeDialogoDepois;
 }
 
 /** A tela mostra a caixa de composição sem nenhum texto (só o prompt e o rodapé)? */
-export function caixaVaziaNaTela(tela: string, provedor?: "claude" | "codex"): boolean {
-  return estadoDaCaixa(tela, "\u0000", provedor) === "vazia";
+export function caixaVaziaNaTela(tela: string): boolean {
+  return estadoDaCaixa(tela, "\u0000") === "vazia";
 }
 
 /** A escrita que veio do dono (teclado do terminal ou entrada crua) é a tecla de ENVIAR (Enter)? Só vale o pedaço que é

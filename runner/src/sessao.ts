@@ -41,7 +41,7 @@ import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
   BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
 } from "./sessao/constantes.js";
-import { digitarEEnviar, vencerConviteDescartavel, vencerTelaDeConfianca } from "./sessao/digitacao.js";
+import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
@@ -239,9 +239,6 @@ export class Sessao extends EventEmitter {
   /** Nova tentativa da fila depois de uma tela que bloqueia a caixa (timer único) e se o bloqueio já foi logado. */
   reintentoDaFila: NodeJS.Timeout | null = null;
   bloqueioDaFilaLogado = false;
-  /** Convites do Claude (por id) a que já se respondeu "Not now" neste terminal: cada um recebe a tecla no máximo uma vez por
-   *  processo. Zera quando o processo muda. */
-  convitesRespondidos: { proc: Sessao["proc"]; ids: Set<string> } = { proc: null, ids: new Set() };
   /** A última representação da fila gravada com sucesso no disco (a mesma string que a gravação usa), ou null se não há
    *  gravação confiável. Serve para não regravar, com fsync, uma fila que não mudou. */
   ultimaFilaGravada: string | null = null;
@@ -979,11 +976,6 @@ export class Sessao extends EventEmitter {
   /** Responde à tela de confiança de pasta do Codex (ver sessao/digitacao.ts). */
   vencerTelaDeConfianca(daFila = false, proc: Sessao["proc"] = this.proc, envio: SemRecibo | null = null): Promise<void> {
     return vencerTelaDeConfianca(this, daFila, proc, envio);
-  }
-
-  /** Responde "Not now" aos convites do Claude Code antes de digitar (ver sessao/digitacao.ts). */
-  vencerConviteDescartavel(daFila = false, proc: Sessao["proc"] = this.proc, envio: SemRecibo | null = null): Promise<void> {
-    return vencerConviteDescartavel(this, daFila, proc, envio);
   }
 
   /** Guarda um texto para digitar quando o agente ficar ocioso (ver sessao/fila.ts). */

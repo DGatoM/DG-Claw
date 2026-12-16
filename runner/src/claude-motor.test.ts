@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chaveFalsa, ctxDeTeste, pastaTemporaria } from "./apoio-teste.js";
 import { log } from "./logger.js";
-import { arquivoClaudeJson, confiarNaPasta, confiarNasPastas, pastasParaConfiar, dicaDeLogin, marcarConvitesComoVistos, motorClaude, preAprovarChaveDeApi, pularAvisoDoAutoMode, pularPrimeiraExecucao } from "./provedores/claude.js";
+import { arquivoClaudeJson, confiarNaPasta, confiarNasPastas, pastasParaConfiar, dicaDeLogin, motorClaude, preAprovarChaveDeApi, pularAvisoDoAutoMode, pularPrimeiraExecucao } from "./provedores/claude.js";
 
 test("pré-aprovação: grava os ÚLTIMOS 20 caracteres, é idempotente e preserva o resto do JSON", () => {
   const dir = pastaTemporaria("claudejson");
@@ -240,28 +240,3 @@ test("confiarNasPastas: JSON inválido não leva trecho do arquivo para o log ne
   assert.equal(fs.readFileSync(arq, "utf8"), quebrado);
 });
 
-
-test("marcarConvitesComoVistos: contagem 3, preserva o resto (inclusive autoUpdates), não diminui e é idempotente", () => {
-  const dir = pastaTemporaria("convites");
-  const arq = path.join(dir, ".claude.json");
-  fs.writeFileSync(arq, JSON.stringify({ minhaChave: "x", autoUpdates: true, fullscreenUpsellSeenCount: 1 }));
-  marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
-  const o = JSON.parse(fs.readFileSync(arq, "utf8"));
-  assert.equal(o.minhaChave, "x");
-  assert.equal(o.fullscreenUpsellSeenCount, 3);
-  assert.equal(o.autoUpdates, true, "a preferência de auto-update do host não é tocada");
-  const antes = fs.statSync(arq).mtimeMs;
-  const bytes = fs.readFileSync(arq);
-  marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
-  assert.deepEqual(fs.readFileSync(arq), bytes, "a segunda vez não reescreve");
-  assert.equal(fs.statSync(arq).mtimeMs, antes);
-  assert.deepEqual(fs.readdirSync(dir), [".claude.json"], "nenhum temporário sobra");
-
-  fs.writeFileSync(arq, JSON.stringify({ fullscreenUpsellSeenCount: 7 }));
-  marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: dir }, "spawn");
-  assert.equal(JSON.parse(fs.readFileSync(arq, "utf8")).fullscreenUpsellSeenCount, 7, "contagem maior continua");
-
-  const novo = pastaTemporaria("convites2");
-  marcarConvitesComoVistos({ CLAUDE_CONFIG_DIR: novo }, "spawn");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(novo, ".claude.json"), "utf8")).fullscreenUpsellSeenCount, 3);
-});
