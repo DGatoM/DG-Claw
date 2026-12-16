@@ -128,7 +128,7 @@
       try { json = await r.json(); } catch (e) {
         console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
         // HTTP de erro com corpo fora de JSON (ex.: 502 do proxy): erro HTTP, não falha de rede
-        if (!r.ok && !venceu) return { ok: false, status: r.status, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
+        if (!r.ok) return { ok: false, status: r.status, erro: 'O servidor respondeu ' + r.status + ' em ' + caminho + '.' };
         // POST com 2xx: a ação foi aplicada, mesmo que o corpo não tenha chegado (como antes)
         if (r.ok && metodo !== 'GET') return { ok: true, json: {} };
         // GET com o corpo interrompido ou fora de JSON: falha de rede, nunca lista vazia

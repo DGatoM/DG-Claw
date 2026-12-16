@@ -30,7 +30,7 @@ function monta(roteiro) {
   const ctx = {
     PURO: puroReal, AGENTE: { id: 'a' }, micTxt: { textContent: '' }, setEstado() {},
     extensaoDe: () => 'webm', FormData: class { append() {} }, AQUI: '/', location: {},
-    console: { warn() {} }, clearTimeout() {}, XMLHttpRequest: XHR,
+    console: { warn() {} }, clearTimeout() {}, XMLHttpRequest: XHR, irParaLogin: url => { estado.login = url; },
     setTimeout: (fn) => { estado.vigias.push(fn); return estado.vigias.length; },
   };
   vm.createContext(ctx);
@@ -100,4 +100,19 @@ test('reserva do PURO: com o conversa-puro.js antigo da main, as funções novas
   assert.equal(P.separaAudio, window.DGConversaPuro.separaAudio);
   assert.ok(avisos.some(m => /opcoesGravador/.test(m) && /falhaTranscricao/.test(m)), 'avisa quais caíram na reserva');
   assert.ok(!avisos.some(m => /não carregou/.test(m)));
+});
+
+test('401 já nos cabeçalhos, com o corpo caindo depois: sessão expirada pelo irParaLogin, não falha de rede', async () => {
+  const { ctx, estado } = monta([xhr => setImmediate(() => {
+    xhr.readyState = 2; xhr.status = 401; xhr.onreadystatechange();
+    if (xhr.onerror) xhr.onerror();
+  })]);
+  await assert.rejects(ctx.transcreveAudio(item), /sessão expirou/);
+  assert.equal(estado.sends, 1);
+  assert.match(estado.login, /^\/login\?next=/);
+});
+
+test('o 401 da transcrição usa irParaLogin (a aba Tela não abre o login dentro do quadro)', () => {
+  assert.doesNotMatch(trecho, /location\.href = '\/login/);
+  assert.match(trecho, /irParaLogin\('\/login\?next='/);
 });

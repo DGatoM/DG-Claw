@@ -76,3 +76,33 @@ test('mudar os trechos invalida o que já foi calculado', () => {
   m.registra('fale com o Pedro', ['Pedro']);
   assert.equal(m.aplica('fale com o Pedro'), 'fale com o P****');
 });
+
+test('o estado do modo escondido vem do localStorage e só a ativação feita em outra janela é aplicada pelo evento storage', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
+  assert.match(js, /win\.localStorage\.getItem\(CHAVE\)/);
+  assert.match(js, /win\.addEventListener\('storage'/);
+  assert.match(js, /ev\.key !== CHAVE/);
+  assert.match(js, /ev\.storageArea !== win\.localStorage\) return;/, 'só o evento do localStorage vale');
+  assert.match(js, /atual = win\.localStorage\.getItem\(CHAVE\)/, 'também relê o valor gravado');
+  assert.match(js, /if \(ev\.newValue !== '1' && atual !== '1'\) return;/, 'liga se o evento ou o valor relido for 1; desligar, remoção ou valor estranho não revelam nada');
+  assert.match(js, /if \(!ligado\) liga\(true, true\);/);
+  assert.ok(!/liga\(novo, true\)/.test(js), 'desligar não atravessa janelas');
+  assert.match(js, /if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'quem recebe o evento não grava de novo');
+});
+
+test('na abertura, um 1 na aba ou no aparelho liga e fica gravado na aba; a ativação vinda de outra janela grava só na aba', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
+  assert.match(js, /ligado = win\.sessionStorage\.getItem\(CHAVE\) === '1';/);
+  assert.match(js, /ligado = ligado \|\| win\.localStorage\.getItem\(CHAVE\) === '1';/, 'um 1 em qualquer dos dois liga; um 0 antigo da aba não vence');
+  assert.match(js, /if \(ligado\) try \{ win\.sessionStorage\.setItem\(CHAVE, '1'\);/, 'a proteção da abertura fica gravada na aba');
+  assert.match(js, /win\.sessionStorage\.setItem\(CHAVE, sim \? '1' : '0'\); \} catch[^\n]*\n\s+if \(!deOutraJanela\) try \{ win\.localStorage\.setItem/, 'grava a aba sempre e o aparelho só quando a mudança é local');
+});
+
+test('sigilo.js: sessão vencida na conversa da Tela abre o login na janela principal e volta para a URL inteira', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'sigilo.js'), 'utf8');
+  assert.match(js, /'\/login\?next=' \+ encodeURIComponent\(win\.location\.pathname \+ win\.location\.search\)/);
+  assert.match(js, /if \(tela && tela\.ativo\) tela\.navega\(url\); else win\.location\.href = url;/);
+});

@@ -214,3 +214,21 @@ test('aoClicar continua igual ao de antes: qualquer erro reabilita os botões e 
   assert.match(corpo, /if \(!r\.ok\) \{\s*li\.querySelectorAll\('button'\)\.forEach\(x => \{ x\.disabled = false; \}\);\s*mostraErro\(r\.erro\);/);
   assert.doesNotMatch(f, /bloqueadas|seqFalhaPost/);
 });
+
+test('faixa: GET com 403 nos cabeçalhos e corpo parado até o prazo vencer mantém o status (aviso na 1ª)', async () => {
+  const fonte = pub('lembretes-faixa.js');
+  const ini = fonte.indexOf('async function chamar');
+  const fim = fonte.indexOf('async function atualiza');
+  const vm = require('node:vm');
+  const ctx = { AbortController, clearTimeout, console: { warn() {} } };
+  ctx.setTimeout = f => { f(); return 1; };
+  ctx.fetch = async () => ({ ok: false, status: 403, json: async () => { throw new Error('This operation was aborted'); } });
+  vm.createContext(ctx);
+  vm.runInContext(fonte.slice(ini, fim) + '\nthis.chamar = chamar;', ctx);
+  const r = await ctx.chamar('GET', '/api/v1/lembretes');
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 403);
+  assert.notEqual(r.rede, true);
+  const L = require('../public/lembretes-faixa.js');
+  assert.equal(L.decideErroPolling(r, 0).mostra, true);
+});
