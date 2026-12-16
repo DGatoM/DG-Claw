@@ -362,16 +362,27 @@ workspace. Para usar a Omni, guarde no cofre do agente `ZAPI_PROVEDOR` com o val
 `ZAPI_TOKEN` e `ZAPI_OMNI_SECRET` (a Chave de API fica no painel da Omni, em Administração > Segurança >
 Credenciais da API). `ZAPI_CLIENT_TOKEN` não é exigido nem enviado. Sem `ZAPI_PROVEDOR` e sem `ZAPI_OMNI_SECRET`
 o agente continua na Z-API clássica, exatamente como antes; um valor que não seja `classica` nem `omni` é recusado
-com o código `PROVEDOR_INVALIDO`.
+com o código `PROVEDOR_INVALIDO` (a mensagem cita só o nome da variável, nunca o valor guardado).
+
+**Requisito: um workspace Omni exclusivo para cada agente.** A Chave de API da Omni vale para o workspace inteiro,
+não só para um canal. Se dois agentes dividissem o mesmo workspace, cada um poderia enviar pelo canal do outro, fora
+das permissões de grupo e das travas deste módulo. Crie um workspace para cada agente e guarde a chave dele só no
+cofre desse agente.
+
+**Escolha explícita quando houver as duas contas.** Se o cofre tiver ao mesmo tempo as credenciais clássicas
+(`ZAPI_INSTANCE`, `ZAPI_TOKEN`, `ZAPI_CLIENT_TOKEN`) e `ZAPI_OMNI_SECRET`, sem `ZAPI_PROVEDOR`, o comando recusa com
+o código `PROVEDOR_AMBIGUO` antes de qualquer chamada de rede. Defina `ZAPI_PROVEDOR` com `omni` ou `classica` no cofre.
 
 Instalações que já usavam a Omni por personalização local continuam funcionando depois de atualizar: sem
-`ZAPI_PROVEDOR`, a presença de `ZAPI_OMNI_SECRET` escolhe a Omni, e os nomes `ZAPI_OMNI_CHANNEL_ID` e
+`ZAPI_PROVEDOR` e sem `ZAPI_CLIENT_TOKEN`, a presença de `ZAPI_OMNI_SECRET` escolhe a Omni, e os nomes `ZAPI_OMNI_CHANNEL_ID` e
 `ZAPI_OMNI_CHANNEL_TOKEN` valem no lugar de `ZAPI_INSTANCE` e `ZAPI_TOKEN`.
 
 - O envio usa o mesmo caminho (`/instances/{instância}/token/{token}/send-text`), pela base
   `zapi.omni.z-api.io`, com o cabeçalho `Authorization: Bearer <ZAPI_OMNI_SECRET>`. A lista de grupos também.
 - `enviar-zapi.mjs status` passa a incluir o campo `conexao` (conectado ou não, e o celular), lido da rota de status
-  da Omni. Se essa consulta falhar, o status das travas continua saindo e `conexao` traz o motivo.
+  da Omni. Se essa consulta falhar, o status das travas continua saindo e `conexao` traz um motivo fixo escrito pelo
+  módulo (por exemplo "HTTP 401: credencial recusada" ou "sem resposta"); texto que o provedor devolve nunca entra
+  nessa saída, porque o Admin a lê.
 - Na Omni, resposta 200 quer dizer "aceito", não "entregue".
 - Erros traduzidos: canal desconectado ("WhatsApp desconectado, reconecte pelo painel da Omni"), recurso que o
   WhatsApp Web da Omni não tem ("recurso não existe no WhatsApp Web da Omni") e assinatura do canal pendente

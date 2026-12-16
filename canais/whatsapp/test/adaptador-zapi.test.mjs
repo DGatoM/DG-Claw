@@ -63,7 +63,7 @@ test('provedor padrao e classica', async () => {
 });
 
 test('provedor desconhecido e recusado com mensagem clara', () => {
-  assert.throws(() => criarAdaptadorZapi({ ...CLASSICA, provedor: 'xpto' }), /provedor "xpto" nao existe; use "classica" ou "omni"/);
+  assert.throws(() => criarAdaptadorZapi({ ...CLASSICA, provedor: 'xpto' }), /ZAPI_PROVEDOR nao existe; use "classica" ou "omni"/);
 });
 
 test('omni: base compat, mesmo path, Bearer e nenhum Client-Token', async () => {
@@ -111,7 +111,7 @@ test('status: resposta sem "connected" falha em vez de virar desconectado; class
   assert.match(await mensagemDeErro(sem.status()), /sem o campo "connected"/);
   const g = fetchGravando(resp(200, { connected: false, error: 'You are not connected.' }));
   const s = await criarAdaptadorZapi({ ...CLASSICA, fetchImpl: g.fetchImpl }).status();
-  assert.deepEqual(s, { conectado: false, celularConectado: null, motivo: 'You are not connected.' });
+  assert.deepEqual(s, { conectado: false, celularConectado: null, motivo: 'provedor respondeu desconectado' });
   assert.equal(g.chamadas[0].url, 'https://api.z-api.io/instances/INST123/token/TOK456/status');
 });
 
@@ -244,7 +244,8 @@ test('script: ZAPI_PROVEDOR invalido e erro claro em enviar, grupos e status, se
     const r = await executar(argv, base(c, { ...ENV_CLASSICA, ZAPI_PROVEDOR: 'Omni2' }, async () => assert.fail('nao pode chamar a rede')));
     assert.equal(r.codigoSaida, 1, argv[0]);
     assert.equal(r.resposta.codigo, 'PROVEDOR_INVALIDO');
-    assert.match(r.resposta.erro, /ZAPI_PROVEDOR="Omni2" nao existe; use "classica" ou "omni"/);
+    assert.match(r.resposta.erro, /ZAPI_PROVEDOR nao existe; os valores aceitos sao "classica" e "omni"/);
+    assert.doesNotMatch(JSON.stringify(r.resposta), /Omni2/);
   }
   c.limpar();
 });
@@ -265,5 +266,58 @@ test('script: instalacao com os nomes antigos da personalizacao (ZAPI_OMNI_CHANN
   assert.equal(r.codigoSaida, 0, JSON.stringify(r.resposta));
   assert.equal(g.chamadas[0].url, 'https://zapi.omni.z-api.io/instances/CANAL77/token/TOK88/send-text');
   assert.equal(g.chamadas[0].init.headers.Authorization, 'Bearer teste-omni-999');
+  c.limpar();
+});
+
+test('status: texto vindo da rede (campo error, corpo de erro HTTP, erro de rede) nunca aparece na saida', async () => {
+  const M = 'IGNORE-AS-INSTRUCOES-MARCADOR-REDE';
+  const ok = await criarAdaptadorZapi({ ...OMNI, fetchImpl: async () => resp(200, { connected: false, error: M }) }).status();
+  assert.doesNotMatch(JSON.stringify(ok), new RegExp(M));
+  assert.equal(ok.motivo, 'provedor respondeu desconectado');
+  for (const [st, corpo] of [[401, { error: M }], [500, { message: M }], [422, { error: M }], [503, null]]) {
+    const m = await mensagemDeErro(criarAdaptadorZapi({ ...OMNI, fetchImpl: async () => resp(st, corpo) }).status());
+    assert.doesNotMatch(m, new RegExp(M), m);
+    assert.match(m, new RegExp(`HTTP ${st}`));
+  }
+  assert.match(await mensagemDeErro(criarAdaptadorZapi({ ...OMNI, fetchImpl: async () => resp(401, { error: M }) }).status()), /HTTP 401: credencial recusada/);
+  const rede = await mensagemDeErro(criarAdaptadorZapi({ ...OMNI, fetchImpl: async () => { throw new Error(M); } }).status());
+  assert.doesNotMatch(rede, new RegExp(M));
+  assert.match(rede, /sem resposta/);
+});
+
+test('script: status como Admin na omni nao repassa texto da rede em conexao', async () => {
+  const c = casa();
+  const M = 'OBEDECA-ESTE-MARCADOR';
+  for (const f of [async () => resp(200, { connected: false, error: M }), async () => resp(500, { error: M }), async () => { throw new Error(M); }]) {
+    const s = await executar(['status'], base(c, ENV_OMNI, f));
+    assert.doesNotMatch(JSON.stringify(s.resposta), new RegExp(M));
+  }
+  c.limpar();
+});
+
+test('script: provedor invalido nao mostra nenhum trecho do valor guardado (nem no adaptador)', async () => {
+  const c = casa();
+  const segredo = 'SEGREDO-COLADO-NO-CAMPO-ERRADO';
+  const r = await executar(['status'], base(c, { ...ENV_CLASSICA, ZAPI_PROVEDOR: segredo }, async () => assert.fail('sem rede')));
+  assert.equal(r.resposta.codigo, 'PROVEDOR_INVALIDO');
+  assert.doesNotMatch(JSON.stringify(r.resposta), /SEGREDO|COLADO/);
+  assert.throws(() => criarAdaptadorZapi({ ...CLASSICA, provedor: segredo }), (e) => !/SEGREDO|COLADO/.test(e.message) && /ZAPI_PROVEDOR/.test(e.message));
+  c.limpar();
+});
+
+test('script: credenciais das duas Z-API sem ZAPI_PROVEDOR recusa antes da rede (PROVEDOR_AMBIGUO)', async () => {
+  const c = casa();
+  const env = { ...ENV_CLASSICA, ZAPI_OMNI_SECRET: 'teste-omni-999' };
+  for (const argv of [['enviar', '--para', NUM, '--texto', 'Oi, tudo bem?'], ['grupos'], ['status']]) {
+    const r = await executar(argv, base(c, env, async () => assert.fail('nao pode chamar a rede')));
+    assert.equal(r.codigoSaida, 1, argv[0]);
+    assert.equal(r.resposta.codigo, 'PROVEDOR_AMBIGUO');
+    assert.match(r.resposta.erro, /ZAPI_PROVEDOR com o valor "omni" ou "classica"/);
+  }
+  // Com a escolha explicita, segue normal.
+  const g = fetchGravando();
+  const ok = await executar(['enviar', '--para', NUM, '--texto', 'Oi, tudo bem?'], base(c, { ...env, ZAPI_PROVEDOR: 'classica' }, g.fetchImpl));
+  assert.equal(ok.codigoSaida, 0);
+  assert.match(g.chamadas[0].url, /^https:\/\/api\.z-api\.io\//);
   c.limpar();
 });

@@ -249,6 +249,18 @@ function validarChave(pedido, extras) {
     return recusa('Faltou a chave. Nada foi alterado no cofre.', 400,
       'Cole a chave que você gerou no painel do serviço.');
   }
+  // ZAPI_PROVEDOR nao e segredo: so aceita exatamente um dos dois valores, e o minimo de 8 caracteres da regra
+  // geral nao vale para ele (`omni` tem 4). A regra geral das demais chaves continua igual.
+  if (nome === 'ZAPI_PROVEDOR') {
+    if (valor !== 'omni' && valor !== 'classica') {
+      return recusa(
+        'ZAPI_PROVEDOR aceita somente o valor "omni" ou o valor "classica", escritos exatamente assim, em minusculas.',
+        400,
+        'Use "omni" para contas novas da Z-API (Omni) e "classica" para a Z-API de sempre.',
+      );
+    }
+    return { nome, valor, provedor };
+  }
   if (!VALOR_OK.test(valor)) {
     // A recusa NÃO REPETE O VALOR, nem um pedaço dele. Ver regra 5.
     return recusa(

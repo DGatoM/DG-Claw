@@ -9,14 +9,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **WhatsApp pela Z-API Omni.** Contas novas da Z-API caem na Z-API Omni; nela o Client-Token não existe e no lugar entra
 a Chave de API do workspace. O envio por `enviar-zapi.mjs` agora entende os dois provedores. Quem já usa a Z-API clássica
-não precisa fazer nada: sem a chave `ZAPI_PROVEDOR` tudo continua como estava, com as mesmas travas contra banimento.
-O comando `status` ganhou o campo `conexao` na Omni. Detalhes em `docs/CANAL-WHATSAPP.md`.
+não precisa fazer nada: sem a chave `ZAPI_PROVEDOR` (e sem `ZAPI_OMNI_SECRET`) tudo continua como estava, com as mesmas
+travas contra banimento. O comando `status` ganhou o campo `conexao` na Omni, só com motivos fixos escritos pelo módulo. Detalhes em `docs/CANAL-WHATSAPP.md`.
 
 ### Como atualizar (Z-API Omni)
 
 Só quem tem conta nova da Z-API (Omni) precisa agir: guarde no cofre do agente `ZAPI_PROVEDOR` com o valor `omni`,
 `ZAPI_INSTANCE`, `ZAPI_TOKEN` e `ZAPI_OMNI_SECRET` (a Chave de API do painel da Omni, em Administração > Segurança >
-Credenciais da API), sem `ZAPI_CLIENT_TOKEN`. Quem usa a conta clássica deixa tudo como está.
+Credenciais da API), sem `ZAPI_CLIENT_TOKEN`. A Chave de API da Omni vale para o workspace inteiro, então cada agente
+precisa de um workspace Omni só dele; dois agentes no mesmo workspace poderiam enviar pelo canal um do outro. Quem
+guarda as credenciais das duas contas (clássica e Omni) no mesmo agente precisa definir `ZAPI_PROVEDOR` com `omni` ou
+`classica`: sem isso o envio é recusado em vez de escolher uma delas por conta própria. Quem usa a conta clássica
+deixa tudo como está.
 
 **Os agentes voltam sozinhos depois de reiniciar o servidor, e só os que foram aprovados.** Antes, ao reiniciar o servidor nenhum agente subia de novo e o painel mostrava erro 502 até alguém ligar cada um à mão. Agora a unidade `dgclaw-agentes.service` liga no boot, na ordem certa (depois da cerca de rede), os agentes que têm uma autorização de ligar no boot, pelo mesmo caminho do `dgclaw agente iniciar`, que reaplica as restrições antes de ligar. A autorização é gravada no fim de um `iniciar`, `criar` ou `recriar` que passou em tudo (cerca de rede, conferência de dentro e, quando exigido, o teste de isolamento) e apagada antes de qualquer parada: `dgclaw agente parar`, teste de isolamento reprovado, falha das restrições, `remover`, troca do container e restauração de backup. Por isso um agente que você parou, que reprovou no isolamento ou que nunca foi aprovado não volta sozinho, e na dúvida o agente fica desligado, com o motivo no registro e o comando para ligar. Com o corte de emergência marcado (inclusive quando o corte usa um `ESTADO_DIR` diferente) ou com uma restauração de backup interrompida nenhum agente sobe. Um agente parado por fora da CLI (`podman stop` direto, falta de memória) perde a autorização em até 2 minutos, pelo timer `dgclaw-agentes-conferir.timer`; o jeito certo de parar continua sendo `dgclaw agente parar`. Também existem os comandos novos `dgclaw agente ligar-parados` (o que a unidade roda no boot), `dgclaw agente autorizar-ligados` (usado pela atualização) e `dgclaw agente conferir-autorizacoes` (usado pelo timer).
 

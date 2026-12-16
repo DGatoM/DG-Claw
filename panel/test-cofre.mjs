@@ -60,10 +60,23 @@ console.log('\nNomes que precisam ser ACEITOS');
 for (const nome of [
   'OPENAI_API_KEY', 'HOTMART_CLIENT_ID', 'KIWIFY_ACCOUNT_ID', 'META_APP_ID',
   'DATABASE_URL', 'TWILIO_ACCOUNT_SID', 'TELNYX_SIP_USERNAME', 'AWS_ACCESS_KEY_ID',
-  'ZAPI_INSTANCE', 'ZAPI_PROVEDOR', 'ZAPI_OMNI_SECRET', 'MEU_SERVICO_ESQUISITO',
+  'ZAPI_INSTANCE', 'ZAPI_OMNI_SECRET', 'MEU_SERVICO_ESQUISITO',
 ]) {
   const r = cofre.guardar({ envName: nome, valor: `chave-de-teste-${nome.toLowerCase()}`, provedor: 'outro' });
   ok(r.ok === true, `${nome} aceito${r.erro ? ` (recusou: ${r.erro})` : ''}`);
+}
+// ZAPI_PROVEDOR: regra própria, aceita exatamente `omni` e `classica` (o mínimo de 8 caracteres não vale para ele).
+for (const v of ['omni', 'classica']) {
+  const r = cofre.guardar({ envName: 'ZAPI_PROVEDOR', valor: v, provedor: 'outro' });
+  ok(r.ok === true, `ZAPI_PROVEDOR=${v} aceito${r.erro ? ` (recusou: ${r.erro})` : ''}`);
+}
+for (const v of ['OMNI', 'omnix9', 'valor-de-teste-qualquer']) {
+  const r = cofre.guardar({ envName: 'ZAPI_PROVEDOR', valor: v, provedor: 'outro' });
+  ok(!!r.erro && !JSON.stringify(r).includes(v), `ZAPI_PROVEDOR=${v} recusado sem repetir o valor`);
+}
+{
+  const r = cofre.guardar({ envName: 'OUTRA_API_KEY', valor: 'omni', provedor: 'outro' });
+  ok(!!r.erro, 'a regra geral de 8 caracteres continua valendo para as outras chaves');
 }
 // Minúscula é digitação, não intenção: o nome é normalizado para maiúsculas
 // ANTES de passar pelas listas, então `x_api_key` vira `X_API_KEY` e `node_options`

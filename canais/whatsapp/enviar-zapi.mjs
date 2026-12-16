@@ -26,7 +26,8 @@ import { motivoNumeroInvalido, normalizar } from './lib/numeros.mjs';
 import { falha, motivoErro } from './lib/util.mjs';
 
 /**
- * Qual provedor vale: ZAPI_PROVEDOR quando preenchido; sem ele, a presenca de ZAPI_OMNI_SECRET indica a Omni
+ * Qual provedor vale: ZAPI_PROVEDOR quando preenchido; sem ele, a presenca de ZAPI_OMNI_SECRET (sem as credenciais
+ * classicas completas; com as duas, a execucao recusa antes de tocar na rede) indica a Omni
  * (assim continuam funcionando as instalacoes que ja usavam a Omni por personalizacao local, sem ZAPI_PROVEDOR);
  * sem nenhum dos dois, a classica.
  */
@@ -34,6 +35,16 @@ export function provedorDoAmbiente(env) {
   const pedido = (env.ZAPI_PROVEDOR || '').trim();
   if (pedido) return pedido;
   return (env.ZAPI_OMNI_SECRET || '').trim() ? 'omni' : 'classica';
+}
+
+/**
+ * Configuracao ambigua: credenciais das duas Z-API completas e ZAPI_PROVEDOR sem valor. Trocar de provedor em
+ * silencio mandaria o envio para o host errado, entao a escolha tem que ser explicita.
+ */
+export function provedorAmbiguo(env) {
+  if ((env.ZAPI_PROVEDOR || '').trim()) return false;
+  const tem = (v) => typeof v === 'string' && v.trim() !== '';
+  return tem(env.ZAPI_OMNI_SECRET) && tem(env.ZAPI_INSTANCE) && tem(env.ZAPI_TOKEN) && tem(env.ZAPI_CLIENT_TOKEN);
 }
 
 /**
@@ -83,7 +94,10 @@ export async function executar(argv, { env = process.env, home = os.homedir(), s
   // Um provedor que nao existe e erro de configuracao: recusa clara antes de qualquer outra coisa, sem tocar na rede.
   const provedorPedido = (env.ZAPI_PROVEDOR || '').trim();
   if (['enviar', 'grupos', 'status'].includes(a._[0]) && provedorPedido && !PROVEDORES.includes(provedorPedido)) {
-    return { codigoSaida: 1, resposta: falha('PROVEDOR_INVALIDO', `ZAPI_PROVEDOR="${provedorPedido.slice(0, 30)}" nao existe; use "classica" ou "omni" (ou apague a variavel para usar a classica). Avise o dono, que corrige no cofre do agente`) };
+    return { codigoSaida: 1, resposta: falha('PROVEDOR_INVALIDO', 'o valor guardado em ZAPI_PROVEDOR nao existe; os valores aceitos sao "classica" e "omni". Avise o dono, que corrige no cofre do agente') };
+  }
+  if (['enviar', 'grupos', 'status'].includes(a._[0]) && provedorAmbiguo(env)) {
+    return { codigoSaida: 1, resposta: falha('PROVEDOR_AMBIGUO', 'o cofre tem as credenciais da Z-API classica (ZAPI_CLIENT_TOKEN) e da Omni (ZAPI_OMNI_SECRET) ao mesmo tempo, e ZAPI_PROVEDOR nao esta definido; nada foi enviado. Avise o dono: ele define ZAPI_PROVEDOR com o valor "omni" ou "classica" no cofre do agente') };
   }
   // Grupos: a lista traz nomes escolhidos por terceiros e o envio usa a lista liberada pelo dono. O Admin
   // nao faz nenhum dos dois (mesmo criterio de bin/dgclaw-agente), e a recusa vem antes de criar estado ou tocar na rede.

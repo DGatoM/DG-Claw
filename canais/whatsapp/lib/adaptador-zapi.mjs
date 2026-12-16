@@ -24,7 +24,7 @@ const ONDE_ACHAR_OMNI = 'a Chave de API fica no painel da Omni, em Administracao
 
 export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, clientToken, omniSecret, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
   if (!PROVEDORES.includes(provedor)) {
-    throw new Error(`provedor "${String(provedor).slice(0, 30)}" nao existe; use "classica" ou "omni" (variavel ZAPI_PROVEDOR)`);
+    throw new Error('o valor de ZAPI_PROVEDOR nao existe; use "classica" ou "omni"');
   }
   const omni = provedor === 'omni';
   const exigidas = omni
@@ -62,15 +62,22 @@ export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, cl
   }
 
   /** Chama a Z-API (ou a Omni) e devolve o corpo JSON; erro sai em portugues e sem credencial. */
-  async function chamarUrl(url, init, oQue) {
+  // `textoFixo`: o erro so leva texto escrito aqui (nunca texto vindo da rede). Usado no status, que o Admin root le.
+  async function chamarUrl(url, init, oQue, textoFixo = false) {
     let resp;
     try {
       resp = await fetchImpl(url, { ...init, headers: cabecalhos, signal: AbortSignal.timeout(timeoutMs) });
     } catch (e) {
-      throw new Error(`nao consegui falar com ${nomeApi} (${limpar(e && e.message ? e.message : e)})`);
+      throw new Error(textoFixo
+        ? `nao consegui falar com ${nomeApi} (sem resposta)`
+        : `nao consegui falar com ${nomeApi} (${limpar(e && e.message ? e.message : e)})`);
     }
     let corpo = null;
     try { corpo = await resp.json(); } catch { /* corpo nao e JSON */ }
+    if (!resp.ok && textoFixo) {
+      const fixo = resp.status === 401 || resp.status === 403 ? 'credencial recusada' : null;
+      throw new Error(`${nomeApi} recusou ${oQue} (HTTP ${Number(resp.status) || 0}${fixo ? `: ${fixo}` : ''})`);
+    }
     if (!resp.ok) {
       // `error` pode vir como objeto (ex.: NEED_SIGN_ZAPI da Omni); so os campos de texto entram no motivo.
       const textos = corpo && !Array.isArray(corpo) && typeof corpo === 'object'
@@ -136,14 +143,15 @@ export function criarAdaptadorZapi({ provedor = 'classica', instancia, token, cl
     const url = omni
       ? `${BASE_OMNI_NATIVA}/v1/channels/${encodeURIComponent(instancia)}/zapi/status`
       : `${raiz}/status`;
-    const corpo = await chamarUrl(url, { method: 'GET' }, 'a consulta de status');
+    const corpo = await chamarUrl(url, { method: 'GET' }, 'a consulta de status', true);
     if (!corpo || typeof corpo !== 'object' || typeof corpo.connected !== 'boolean') {
       throw new Error(`${nomeApi} respondeu o status sem o campo "connected"; nao da para saber se o numero esta conectado`);
     }
     return {
       conectado: corpo.connected,
       celularConectado: typeof corpo.smartphoneConnected === 'boolean' ? corpo.smartphoneConnected : null,
-      motivo: typeof corpo.error === 'string' && corpo.error ? limpar(corpo.error) : null,
+      // So texto local: o que o provedor escreve em `error` nao sai daqui (o Admin root le esta saida).
+      motivo: corpo.connected ? null : 'provedor respondeu desconectado',
     };
   }
 
