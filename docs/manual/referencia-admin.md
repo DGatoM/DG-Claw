@@ -44,6 +44,10 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 | `dgclaw agente listar` | Lista os agentes e diz se estão de pé (`--json` para máquina) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente parar` | Para o agente. Pede o `slug` | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente iniciar` | Liga um agente parado | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente ligar-parados` | Liga no boot só os agentes que têm autorização de ligar sozinhos (gravada quando subiram aprovados), pelo mesmo caminho do `iniciar`. Quem você parou com `parar`, quem reprovou no isolamento e quem não tem autorização continua parado. É o que a unidade `dgclaw-agentes.service` roda no boot | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente autorizar-ligados` | Autoriza a ligar no boot os agentes que já estão ligados e passam na conferência, sem parar nenhum. A atualização roda sozinha | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conferir-autorizacoes` | Revoga a autorização de quem foi parado por fora da CLI. O timer `dgclaw-agentes-conferir.timer` roda a cada 2 minutos | [ARQUITETURA.md](../ARQUITETURA.md) |
+| `dgclaw agente conter-interrompidos` | Contém os agentes cuja partida pelo boot foi interrompida pelo prazo da unidade (roda sozinho no `ExecStopPost` de `dgclaw-agentes.service`) | [ARQUITETURA.md](../ARQUITETURA.md) |
 | `dgclaw agente reiniciar` | Desliga e liga de novo. Serve para um agente travado; não use para atualizar | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente reparar` | Regrava o `config.sh` e refaz a parte de dentro (runner, painel e rotinas) | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw agente recriar` | Troca o container pelo da imagem nova e mantém casa, cofre, portas e rotinas. `--forcar` recria mesmo com a imagem igual | [ATUALIZAR.md](../ATUALIZAR.md) |

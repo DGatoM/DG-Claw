@@ -1470,6 +1470,106 @@ FIM
     executar systemctl restart dgclaw-firewall.service
 }
 
+# --- 6b. agentes no boot ----------------------------------------------------------
+# O podman nao tem daemon: o `--restart unless-stopped` dos containers nao religa nada depois de reiniciar o servidor,
+# e os agentes ficavam desligados (painel com 502). A unidade dgclaw-agentes.service roda `dgclaw agente ligar-parados`
+# uma vez por boot, depois da cerca de rede, e liga SO o agente que tem uma autorizacao positiva gravada
+# ($DG_LIB/sentinela/ligar-no-boot/<slug>, gravada quando ele subiu aprovado), pelo mesmo caminho do `dgclaw agente iniciar`
+# (que reaplica a cerca e as restricoes). Quem a pessoa parou, quem reprovou no isolamento e quem nao tem autorizacao continua
+# parado. O timer dgclaw-agentes-conferir revoga a autorizacao de quem foi parado por fora da CLI. So habilita: nao inicia
+# agora, porque a instalacao ja liga os agentes e rodar de novo no meio dela seria ruido.
+configurar_agentes_no_boot() {
+    passo "Ligando os agentes sozinhos quando o servidor reiniciar"
+    criar_pasta 700 "$DG_LIB/sentinela"
+    criar_pasta 700 "$DG_LIB/sentinela/ligar-no-boot"
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-agentes.service" 644
+[Unit]
+Description=DG Claw: liga no boot os agentes autorizados a ligar sozinhos
+Wants=network-online.target
+After=network-online.target podman.socket dgclaw-firewall.service
+# Sem a cerca de rede de pe, nenhum agente e ligado (se a firewall falhar no boot esta unidade falha junto).
+Requires=dgclaw-firewall.service
+# O podman 5.8 passou a ligar no boot, pelo podman-restart.service, os containers com restart unless-stopped, e isso seria
+# um \`podman start\` cru, sem a cerca nem as restricoes. Rodando antes, os agentes ja sobem pelo caminho protegido.
+Before=podman-restart.service
+
+[Service]
+Type=oneshot
+# RemainAfterExit=no de proposito: com Requires=dgclaw-firewall.service, uma unidade que ficasse ativa seria reiniciada
+# quando o instalador reinicia a cerca de rede, e o lote de agentes rodaria no meio da instalacao. Oneshot que volta a
+# inativo nao e reiniciado por isso.
+RemainAfterExit=no
+Environment=LC_ALL=C.UTF-8
+ExecStart=${DG_BIN#"$R"}/dgclaw agente ligar-parados
+# Roda sempre, inclusive quando o TimeoutStartSec mata a CLI no meio de uma partida: contem o agente que ficou ligado sem as
+# conferencias (o container roda em escopo proprio e sobrevive a CLI). Com tudo certo nao ha registros e nao faz nada.
+ExecStopPost=${DG_BIN#"$R"}/dgclaw agente conter-interrompidos
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
+FIM
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-agentes-conferir.service" 644
+[Unit]
+Description=DG Claw: revoga a autorizacao de ligar no boot de agente parado por fora da CLI
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C.UTF-8
+ExecStart=${DG_BIN#"$R"}/dgclaw agente conferir-autorizacoes
+FIM
+    cat <<'FIM' | escrever_arquivo "$DG_UNITS/dgclaw-agentes-conferir.timer" 644
+[Unit]
+Description=DG Claw: confere as autorizacoes de ligar no boot (a cada 2 minutos, depois do boot)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=2min
+Unit=dgclaw-agentes-conferir.service
+
+[Install]
+WantedBy=timers.target
+FIM
+    executar systemctl daemon-reload
+    executar systemctl enable dgclaw-agentes.service
+    executar systemctl enable dgclaw-agentes-conferir.timer
+    ok "unidade dgclaw-agentes.service e timer dgclaw-agentes-conferir.timer habilitados (confira depois de um reinicio com: journalctl -u dgclaw-agentes -b)"
+}
+
+# --- 9a. autorizacao dos agentes que ja estao ligados ------------------------------
+# Os agentes criados antes da lista branca nascem sem autorizacao de ligar no boot. `dgclaw agente autorizar-ligados` autoriza
+# so os que estao ligados e passam na cerca e na conferencia de dentro agora; o que reprova fica sem autorizacao e avisado, e
+# nenhum agente e parado (atualizar nao muda o que esta rodando). Idempotente.
+autorizar_agentes_ligados() {
+    passo "Autorizando os agentes que ja estao ligados a voltar sozinhos no boot"
+    local cli="$DG_APP/bin/dgclaw" rc=0
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] rodaria 'dgclaw agente autorizar-ligados'"
+        return 0
+    fi
+    if ! tem_jq || [ ! -s "$DG_AGENTES_JSON" ] || [ ! -x "$cli" ]; then
+        info "nenhum agente para autorizar ainda"
+        return 0
+    fi
+    "$cli" agente autorizar-ligados || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "o 'dgclaw agente autorizar-ligados' terminou com codigo $rc (leia as linhas acima). Os agentes que ficaram sem autorizacao nao voltam sozinhos depois de reiniciar o servidor. Para tentar de novo: sudo dgclaw agente autorizar-ligados"
+    fi
+}
+
+# Ate o primeiro reinicio nao existe o marcador de "o boot ja passou" e o timer da conferencia so partiria no reinicio. Sem eles a
+# conferencia periodica nao revoga nada nessa janela. Marca agora e liga so o timer.
+iniciar_conferencia_agora() {
+    if [ "$ENSAIO" = 1 ]; then
+        info "[ensaio] criaria $R/run/dgclaw/boot-agentes.feito e iniciaria dgclaw-agentes-conferir.timer"
+        return 0
+    fi
+    if ! { mkdir -p -- "$R/run/dgclaw" && : >"$R/run/dgclaw/boot-agentes.feito"; } 2>/dev/null; then
+        aviso "nao consegui criar $R/run/dgclaw/boot-agentes.feito. Ate o proximo reinicio do servidor a conferencia periodica das autorizacoes nao revoga nada. Para criar na mao: sudo mkdir -p /run/dgclaw && sudo touch /run/dgclaw/boot-agentes.feito"
+    fi
+    executar systemctl start dgclaw-agentes-conferir.timer
+}
+
 # --- 5b. folga de inotify ---------------------------------------------------------
 # Sem isto o Ubuntu 24.04 (max_user_instances=128) nao aguenta mais de uns 20 agentes e o
 # container sai com 255 sem log; ver lib/comum.sh. Nunca abaixa um valor que ja e maior.
@@ -2768,6 +2868,7 @@ main() {
     configurar_caddy
     configurar_firewall
     trava_faixa_soltar
+    configurar_agentes_no_boot
     configurar_inotify
     configurar_senha
     configurar_web
@@ -2780,6 +2881,8 @@ main() {
     configurar_sentinela
     configurar_relatorio_noturno
     atualizar_identidades
+    autorizar_agentes_ligados
+    iniciar_conferencia_agora
     configurar_anonimizar
     construir_imagem
     testar_fim

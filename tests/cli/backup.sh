@@ -24,6 +24,10 @@ printf '# Memoria\nA Marta gosta de cafe.\n' >"$LIB/agentes/ana/home/MEMORY.md"
 printf 'OPENAI_API_KEY=sk-ana\n' >"$LIB/agentes/ana/cofre/cofre.env"
 : >"$RAIZ/etc/systemd/system/dgclaw-admin.service"
 echo running >"$STUB_ESTADO/c-dgclaw-ana"
+# Autorizacao de ligar no boot que existe na hora do backup: ela NAO entra no pacote (uma restauracao nao pode trazer de volta
+# a autorizacao de outra epoca).
+mkdir -p "$LIB/sentinela/ligar-no-boot"
+printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\naprovado_em=1\n' >"$LIB/sentinela/ligar-no-boot/ana"
 
 echo "backup --simular"
 dgclaw backup --simular >"$TMP/o1.txt" 2>&1; rc=$?
@@ -122,6 +126,10 @@ nega "restauração comum recusa manifesto truncado" test "$?" = 0
 afirma "a restauração comum explica a divergência" grep -q 'arquivos do backup divergem do manifesto' "$TMP/comum-sem-hashes.log"
 
 echo "restaurar"
+printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\naprovado_em=1\n' >"$LIB/sentinela/ligar-no-boot/ana"
+: >"$LIB/sentinela/ligar-no-boot/.lixo-de-outra-epoca"
+rm -f "$STUB_ESTADO/stop-ordem.log"
+nega "o pacote de dados nao guarda as autorizacoes de ligar no boot" bash -c "tar -tzf '$B1/dados.tar.gz' | grep -q 'ligar-no-boot'"
 printf 'novo conteudo da memoria\n' >"$LIB/agentes/ana/home/MEMORY.md"
 sleep 1
 mkdir -p "$LIB/agentes/ana/config" && printf 'sim\n' >"$LIB/agentes/ana/config/youtube-conta-dedicada"
@@ -145,6 +153,9 @@ afirma "esse backup guardou as casas dos agentes" bash -c "tar -xzOf '$(dirname 
 igual "tres backups agora (nenhum foi apagado)" "3" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 afirma "parou a Ana antes de restaurar" grep -q '^podman stop .*dgclaw-ana' "$STUB_LOG"
 afirma "religou a Ana depois" grep -q '^podman start dgclaw-ana' "$STUB_LOG"
+afirma "a autorizacao da Ana saiu ANTES do stop (revogada antes de parar)" grep -qx 'stop dgclaw-ana sem-autorizacao' "$STUB_ESTADO/stop-ordem.log"
+nega "a pasta das autorizacoes foi apagada depois da extracao (lixo de outra epoca sumiu)" test -e "$LIB/sentinela/ligar-no-boot/.lixo-de-outra-epoca"
+afirma "a Ana, religada pelo iniciar, tem autorizacao de novo" test -f "$LIB/sentinela/ligar-no-boot/ana"
 afirma "agendou o reinicio do Admin desacoplado" grep -q '^systemd-run --on-active=20 --unit=dgclaw-admin-restart-' "$STUB_LOG"
 nega "nunca reiniciou o Admin direto" grep -q '^systemctl restart dgclaw-admin' "$STUB_LOG"
 afirma "diz como desfazer" grep -q 'Para desfazer: sudo dgclaw restaurar ' "$TMP/o7.txt"
@@ -155,6 +166,31 @@ sleep 1
 dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o8.txt" 2>&1; rc=$?
 igual "com --mesmo-assim restaura" "0" "$rc"
 afirma "avisa da diferenca de versao" grep -q 'diferente da instalada' "$TMP/o8.txt"
+
+echo "restaurar: autorizacao trazida pelos hardlinks do pacote tambem e apagada"
+# O python3 de mentira roda o de verdade e, depois do passo `hardlinks`, recoloca uma autorizacao de outra epoca (o que um pacote
+# importado com hardlink faria). Ela tem de sumir antes de os agentes religarem.
+mkdir "$TMP/py-hardlink"
+cat >"$TMP/py-hardlink/python3" <<'STUB_PY'
+#!/usr/bin/env bash
+"$PY_REAL" "$@"; rc=$?
+for a in "$@"; do
+    if [ "$a" = hardlinks ] && [ "$rc" -eq 0 ]; then
+        mkdir -p "$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot"
+        printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\naprovado_em=1\n' >"$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot/ana"
+        : >"$DGCLAW_RAIZ/var/lib/dgclaw/sentinela/ligar-no-boot/.veio-no-hardlink"
+    fi
+done
+exit "$rc"
+STUB_PY
+chmod +x "$TMP/py-hardlink/python3"
+sleep 1
+PY_REAL="$(command -v python3)" PATH="$TMP/py-hardlink:$PATH" dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o-hl.txt" 2>&1; rc=$?
+igual "restaurar com autorizacao vinda pelo hardlink: sai com 0" "0" "$rc"
+nega "a autorizacao que veio no hardlink sumiu antes de religar" test -e "$LIB/sentinela/ligar-no-boot/.veio-no-hardlink"
+afirma "a Ana, religada pelo iniciar, tem autorizacao propria (com o ID do container de agora)" grep -qx 'container_id=idfalso-dgclaw-ana' "$LIB/sentinela/ligar-no-boot/ana"
+igual "e a autorizacao e a de agora, nao a de aprovado_em=1" "0" "$(grep -c '^aprovado_em=1$' "$LIB/sentinela/ligar-no-boot/ana")"
+igual "nos dois fluxos (normal e empresa) a limpeza vem logo depois dos hardlinks" "2" "$(grep -A2 'restauracao-pendente.py" hardlinks' "$REPO/lib/backup.sh" | grep -c 'boot_autorizacao_apagar_pasta')"
 
 echo "agente criado depois do backup"
 jq '.agentes += [{"slug":"beto","tipo":"agente","runner":"x:4312"}]' "$ETC/agentes.json" >"$TMP/ag.json" && cp "$TMP/ag.json" "$ETC/agentes.json"
@@ -434,5 +470,14 @@ sem_catalogo="$(find "$BACKUPS" -maxdepth 1 -type d -name '*manual*' -printf '%T
 dgclaw restaurar "$sem_catalogo" >"$TMP/restaura-sem-catalogo.txt" 2>&1
 igual "restaura com pasta de perfis vazia antes do primeiro catálogo" 0 "$?"
 
+
+echo "restaurar: a retirada das autorizacoes precisa chegar ao disco"
+touch "$STUB_ESTADO/sync-falha-sentinela"
+sleep 1
+dgclaw restaurar "$B1" --mesmo-assim >"$TMP/o-sync.txt" 2>&1; rc=$?
+rm -f "$STUB_ESTADO/sync-falha-sentinela"
+nega "sync da pasta mae falhando: a restauracao nao conclui (sai com codigo diferente de 0)" test "$rc" -eq 0
+afirma "explica o sync" grep -q 'nao consegui gravar a pasta .*sentinela no disco' "$TMP/o-sync.txt"
+afirma "a pendencia da restauracao fica registrada" bash -c "ls '$BACKUPS'/.restauracao-pendente-* >/dev/null 2>&1"
 
 fim
