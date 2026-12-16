@@ -48,6 +48,8 @@ afirma "reiniciar reinicia so o runner por dentro" grep -q '^podman exec dgclaw-
 nega "agente desconhecido recusado" dgclaw agente parar fantasma
 
 echo "remover"
+auxiliar="$(printf '%064d' 1)"
+printf '%s\n' "$auxiliar" > "$STUB_ESTADO/login-ana"
 cp "$ETC/runner/ana.token" "$TMP/token-ana"
 dgclaw agente parar ana >/dev/null 2>&1
 dgclaw agente remover ana --sim >/dev/null 2>&1
@@ -60,6 +62,7 @@ afirma "o token do host foi para dentro da pasta aposentada" test -f "$apos/segr
 igual "o conteudo nao foi apagado (token intacto)" "$(cat "$TMP/token-ana")" "$(cat "$apos/segredos-do-host/ana.token")"
 nega "token do host nao fica mais em /etc/dgclaw/runner" test -e "$ETC/runner/ana.token"
 afirma "podman stop e rm do container" bash -c "grep -q '^podman stop dgclaw-ana' '$STUB_LOG' && grep -q '^podman rm dgclaw-ana' '$STUB_LOG'"
+afirma "remove o navegador do agente antes de retirar a rede" grep -q "^podman rm --force --ignore $auxiliar" "$STUB_LOG"
 afirma "podman network rm" grep -q '^podman network rm dgclaw-ana' "$STUB_LOG"
 igual "saiu do agentes.json" "0" "$(jq '[.agentes[] | select(.slug=="ana")] | length' "$ETC/agentes.json")"
 igual "beto continua no agentes.json" "1" "$(jq '[.agentes[] | select(.slug=="beto")] | length' "$ETC/agentes.json")"
@@ -92,6 +95,7 @@ dgclaw imagem construir >/dev/null 2>&1
 afirma "construir inicia a unidade em segundo plano" grep -q '^systemctl start --no-block dgclaw-imagem.service' "$STUB_LOG"
 dgclaw imagem construir --agora >/dev/null 2>&1
 afirma "construir --agora: podman build sem o proxy do host" grep -q '^podman build --http-proxy=false ' "$STUB_LOG"
+afirma "o identificador gerado fica fora do diretório de configuração preservado" grep -Fq -- "--iidfile $DGCLAW_RAIZ/var/lib/dgclaw-imagens/login-imagem-" "$STUB_LOG"
 
 echo "primeiro-acesso"
 printf 'DGCLAW_PANEL_USER=maria\nDGCLAW_PANEL_PASSWORD_HASH=\n' >"$ETC/web.env.pa"
