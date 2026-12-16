@@ -8,6 +8,29 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-16 - Revisão adversarial insiste: "trocar só WAHA_BASE_URL leva a chave para a nova origem" (PR #236)
+- **Sintoma:** o Codex apontou a mesma classe em várias rodadas seguidas do PR #236 (rodadas 2 a 10, subindo de média
+  para alta na 10): credencial segue a URL trocada no cofre. Trocar só `WAHA_BASE_URL` faz a próxima chamada mandar
+  `WAHA_API_KEY` e as chaves do Cloudflare Access ao endereço novo.
+- **Causa:** o revisor não enxerga a fronteira de confiança do cofre. `/api/cofre` é só do dono (403 para qualquer outro
+  chamador, inclusive o agente), toda escrita exige Origin do próprio painel (CSRF) e quem rouba a sessão do dono já fala
+  com o Admin root, que lê o `cofre.env`. Não existe quem troque a URL sem já poder ler ou trocar a chave.
+- **Decisão:** conselho dos anciões (Codex e Fable, 16/12/2026) escolheu recusar de vez e documentar a fronteira:
+  comentário no `fetch` de `canais/whatsapp/lib/adaptador-waha.mjs` e seção no PR. Trava só no adaptador criaria uma
+  regra que nenhum outro par `_URL` + chave do cofre segue. O aviso na tela do cofre ("a chave vai para o endereço novo")
+  fica como sugestão para PR próprio, valendo para todos os pares.
+- **Regra:** achado de revisão que volta na 3ª rodada depois de recusado vai para o conselho uma vez. Se a recusa se
+  mantiver, ela fica escrita no próprio código, no ponto apontado, para o revisor ler a fronteira junto com a linha.
+
+### 2026-12-16 - Erro 5xx no envio pelo WAHA dizia "tente mais tarde" (PR #236)
+- **Sintoma:** HTTP 502/504 no `POST /api/sendText` gravava no PARADO "erro no servidor do WAHA; tente mais tarde".
+- **Causa:** o adaptador usava a mesma dica para consulta e envio. Num envio, 5xx de proxy, tempo esgotado ou resposta
+  ilegível podem chegar depois de a mensagem já ter saído; a dica levava o dono a liberar e repetir uma mensagem entregue.
+- **Correção:** no envio esses casos dizem "a entrega ficou incerta: confira a conversa no celular antes de liberar os
+  envios"; "tente mais tarde" ficou só na consulta de grupos. A trava e o PENDENTE do `envio-seguro.mjs` não mudaram.
+- **Regra:** em operação que não é idempotente (envio), erro sem resposta clara é entrega incerta, nunca retentável.
+  Só recusa explícita (4xx) diz que nada saiu.
+
 ### 2026-12-07 - Rotina injetada fica parada na caixa de entrada sem enviar
 - **Sintoma:** o journal do timer da rotina diz `[dgclaw-inject] injetado em /dev/pts/N (pid P)`,
   mas o turno não começa. O texto fica escrito na caixa do Claude Code e só é enviado quando a

@@ -17,6 +17,8 @@ const SESSAO_OK = /^[A-Za-z0-9_-]{1,64}$/;
 const ID_OK = /^[A-Za-z0-9@._:-]{1,256}$/;
 const LIMITE_CORPO = 2 * 1024 * 1024;
 const ERRO_CORPO_GRANDE = 'o WAHA respondeu mais de 2 MB; nada foi lido';
+// Sufixo dos erros de envio em que a mensagem pode ja ter saido (o dono confere no celular antes de repetir).
+const INCERTA = 'a entrega ficou incerta: confira a conversa no celular antes de liberar os envios';
 const GRUPO_WAHA = /^(\d{10,30})@g\.us$/;
 
 /** Recibo local do envio: waha- seguido de 24 hex do SHA-256 do id remoto. */
@@ -79,9 +81,14 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
   };
 
   /** Chama o WAHA e devolve o corpo JSON; erro sai em portugues e sem credencial. */
-  async function chamar(caminho, init, oQue) {
+  async function chamar(caminho, init, oQue, { envio = false } = {}) {
     let resp;
     try {
+      // Fronteira de confianca (decidida no PR #236, conselho de 16/12/2026): a chave e as credenciais do Cloudflare
+      // Access vao para a origem que esta em WAHA_BASE_URL, sem vinculo extra. Quem grava o cofre e so o dono
+      // (/api/cofre da 403 a qualquer outro chamador, inclusive o agente; escrita exige a Origin do painel), e o dono
+      // tambem le e troca a chave pelo Admin. Trocar so a URL nao da a ninguem uma chave que ele ja nao tenha.
+      // Uma trava de origem, se vier, pertence ao cofre e vale para todos os pares _URL + chave, nao so ao WAHA.
       resp = await fetchImpl(`${base}${caminho}`, {
         ...init,
         headers: cabecalhos,
@@ -91,15 +98,17 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
     } catch (e) {
       // Nada do texto da excecao entra na mensagem: ele pode trazer endereco, chave ou texto de fora.
       if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
-        throw new Error(`o WAHA nao respondeu em ${Math.round(timeoutMs / 1000)} segundos`);
+        throw new Error(`o WAHA nao respondeu em ${Math.round(timeoutMs / 1000)} segundos${envio ? `; ${INCERTA}` : ''}`);
       }
-      throw new Error('nao consegui falar com o WAHA (rede ou endereco; confira WAHA_BASE_URL)');
+      throw new Error(`nao consegui falar com o WAHA (rede ou endereco; confira WAHA_BASE_URL)${envio ? `; ${INCERTA}` : ''}`);
     }
     if (!resp.ok) {
       // O corpo do erro nao e lido: cancela para nao prender a conexao.
       try { await resp.body?.cancel?.(); } catch { /* corpo ja fechado */ }
       // Mensagem de molde fixo por status: o texto que o servidor mandou nunca chega ao erro (ele vai para o PARADO e para o Admin).
       const st = resp.status;
+      // No envio, 5xx pode vir depois de o WAHA ja ter entregue (ex.: 502/504 de proxy): entrega incerta, sem sugerir repetir.
+      if (envio && st >= 500) throw new Error(`o WAHA respondeu erro ao envio (HTTP ${st}); ${INCERTA}`);
       let dica = '';
       if (st === 401 || st === 403) dica = ': a chave nao foi aceita; confira WAHA_API_KEY (e as chaves do Cloudflare Access, se o servidor estiver atras dele)';
       else if (st === 404) dica = ': confira WAHA_BASE_URL e WAHA_SESSAO';
@@ -107,7 +116,11 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
       else if (st >= 500) dica = ': erro no servidor do WAHA; tente mais tarde';
       throw new Error(`o WAHA recusou ${oQue} (HTTP ${st})${dica}`);
     }
-    return lerJson(resp);
+    if (!envio) return lerJson(resp);
+    try { return await lerJson(resp); } catch (e) {
+      // Corpo grande ou conexao caida no meio da leitura: o pedido ja foi aceito, entao a entrega e incerta.
+      throw new Error(`${e && e.message === ERRO_CORPO_GRANDE ? ERRO_CORPO_GRANDE : 'a resposta do WAHA ao envio nao pode ser lida'}; ${INCERTA}`);
+    }
   }
 
   function chatId(d) {
@@ -126,11 +139,11 @@ export function criarAdaptadorWaha({ baseUrl, apiKey, sessao, cfAccessClientId, 
     const d = destino && typeof destino === 'object' ? destino : { tipo: 'numero', valor: destino };
     const corpo = await chamar('/api/sendText', {
       method: 'POST', body: JSON.stringify({ session: sessaoNome, chatId: chatId(d), text: texto, linkPreview: false }),
-    }, 'o envio');
+    }, 'o envio', { envio: true });
     const c = corpo && typeof corpo === 'object' ? corpo : {};
     // So os campos do contrato: id em texto (GOWS) ou id._serialized (WEBJS/NOWEB).
     const id = [c.id, c.id && c.id._serialized].find((v) => typeof v === 'string' && ID_OK.test(v));
-    if (id === undefined) throw new Error('o WAHA respondeu sem id de mensagem; nao da para confirmar que saiu');
+    if (id === undefined) throw new Error(`o WAHA respondeu sem id de mensagem; nao da para confirmar que saiu; ${INCERTA}`);
     // O id remoto nunca volta ao agente: devolve um recibo local opaco, derivado dele (o mesmo id gera o mesmo recibo).
     return { id: reciboWaha(id) };
   }
