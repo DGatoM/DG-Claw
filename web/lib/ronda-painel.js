@@ -34,6 +34,8 @@ const RX_PROIBIDO = new RegExp(`[${INVISIVEIS}]`);
 const RX_PROIBIDO_G = new RegExp(`[${INVISIVEIS}]`, 'g');
 const SEVERIDADES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'desconhecida'];
 const PESO = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, desconhecida: 4 };
+const RELEVANCIAS = ['aplica', 'a-confirmar', 'nao-se-aplica'];
+const MOTIVOS_RELEVANCIA = ['so-windows', 'so-macos', 'outra-plataforma', 'so-desenvolvimento', 'sem-versao-confirmada', 'plataforma-explorada', 'curadoria'];
 const TIPOS_CORRECAO = ['acao-catalogo', 'atualizar-dgclaw', 'apt', 'nenhuma'];
 const ESTADOS = ['aberto', 'aplicado-sozinho', 'aplicado-pelo-dono', 'mitigado', 'agendado', 'protegido-aguardando', 'aguardando-fornecedor', 'atualizacao-sistema'];
 // Estados em que a falha está sem correção instalável: informativos, não pedem decisão. O painel só deixa desfazer o que já foi aplicado.
@@ -108,6 +110,9 @@ function validaAchado(a) {
     };
   }
   const aliases = lista(a.aliases, 10).map(idAchado).filter(Boolean);
+  // Contrato de rodada antiga não tem relevância nem janela: vale "aplica" e janela fechada (o lado seguro).
+  const relevancia = RELEVANCIAS.includes(a.relevancia) && a.relevancia !== 'nao-se-aplica' ? a.relevancia : 'aplica';
+  const estado = ESTADOS.includes(a.estado) ? a.estado : 'aberto';
   const achado = {
     id, aliases, nivel,
     severidade: SEVERIDADES.includes(a.severidade) ? a.severidade : 'desconhecida',
@@ -120,13 +125,31 @@ function validaAchado(a) {
     o_que_faz: txt(a.o_que_faz, 500),
     como_corrigir: txt(a.como_corrigir, 700),
     correcao,
-    estado: ESTADOS.includes(a.estado) ? a.estado : 'aberto',
+    estado,
     aplicado,
     primeira_vez_em: data(a.primeira_vez_em),
+    relevancia,
+    relevancia_motivo: relevancia === 'aplica' ? null : txt(a.relevancia_motivo, 240),
+    janela: a.janela === true && relevancia === 'aplica' && estado === 'aberto',
   };
+  if (SEVERIDADES.includes(a.severidade_fonte) && a.severidade_fonte !== achado.severidade) achado.severidade_fonte = a.severidade_fonte;
   if (a.explorada_ativamente === true) achado.explorada_ativamente = true;
+  if (a.so_dgclaw === true) achado.so_dgclaw = true;
   if (paliativo) achado.paliativo = paliativo;
   return { achado };
+}
+
+/** Lista "não se aplica a este servidor": só id, componente, gravidade da fonte e o texto do molde (a tela escapa). */
+function validaNaoSeAplica(n) {
+  const id = idAchado(n && n.id);
+  if (!id) return null;
+  return {
+    id,
+    componente: txt(n.componente, 80),
+    severidade_fonte: SEVERIDADES.includes(n.severidade_fonte) ? n.severidade_fonte : 'desconhecida',
+    motivo: txt(n.motivo, 240),
+    motivo_codigo: MOTIVOS_RELEVANCIA.includes(n.motivo_codigo) ? n.motivo_codigo : null,
+  };
 }
 
 function validaInventario(inv) {
@@ -178,6 +201,7 @@ function validaRonda(j, descarte) {
       sem_novidades: achados.length === 0,
       ja_tratadas: lista(j.ja_tratadas, 200).filter((t) => t && typeof t === 'object')
         .map((t) => ({ id: txt(t.id, 80), componente: txt(t.componente, 80), como: txt(t.como, 200) })).filter((t) => t.id || t.componente),
+      nao_se_aplica: lista(j.nao_se_aplica, 200).map(validaNaoSeAplica).filter(Boolean),
       vigia_alerta: validaVigia(j.vigia_alerta),
     },
   };
