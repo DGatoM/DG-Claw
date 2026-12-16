@@ -102,20 +102,37 @@
   }
 
   async function chamar(metodo, caminho, corpo) {
-    let r;
+    // prazo de 20 s cobrindo o fetch e a leitura do corpo: sem ele, uma consulta pendente deixava
+    // `ocupado` ligado e o polling parava em silêncio
+    const ctl = new AbortController();
+    let venceu = false;
+    const timer = setTimeout(() => { venceu = true; ctl.abort(); }, 20000);
     try {
-      r = await fetch(caminho, {
-        method: metodo, credentials: 'same-origin', cache: 'no-store',
-        headers: corpo === undefined ? {} : { 'Content-Type': 'application/json' },
-        body: corpo === undefined ? undefined : JSON.stringify(corpo),
-      });
-    } catch (e) {
-      return { ok: false, rede: true, erro: 'Não consegui falar com o servidor (' + e.message + '). Confira a conexão; tento de novo em instantes.' };
+      let r;
+      try {
+        r = await fetch(caminho, {
+          method: metodo, credentials: 'same-origin', cache: 'no-store', signal: ctl.signal,
+          headers: corpo === undefined ? {} : { 'Content-Type': 'application/json' },
+          body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        });
+      } catch (e) {
+        return erroRede(venceu, e);
+      }
+      let json = null;
+      try { json = await r.json(); } catch (e) {
+        if (venceu) return erroRede(true, e);
+        console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message);
+      }
+      if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
+      return { ok: true, json: json || {} };
+    } finally {
+      clearTimeout(timer);
     }
-    let json = null;
-    try { json = await r.json(); } catch (e) { console.warn('lembretes-faixa: a resposta de ' + caminho + ' não veio em JSON:', e.message); }
-    if (!r.ok) return { ok: false, erro: (json && json.erro) || ('O servidor respondeu ' + r.status + ' em ' + caminho + '.') };
-    return { ok: true, json: json || {} };
+  }
+
+  function erroRede(venceu, e) {
+    const causa = venceu ? 'sem resposta em 20 s' : e.message;
+    return { ok: false, rede: true, erro: 'Não consegui falar com o servidor (' + causa + '). Confira a conexão; tento de novo em instantes.' };
   }
 
   async function atualiza() {

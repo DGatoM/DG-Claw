@@ -1,9 +1,9 @@
-# Erros conhecidos
+# Erros conhecidos do DG Claw
 
-Registro curto dos erros já investigados no DG Claw: o sintoma exato, a causa confirmada, a correção
-e a regra que evita repetir. Ao bater num erro, procure o sintoma aqui antes de corrigir.
+Registro curto de erros resolvidos: o sintoma exato, a causa confirmada, a correção e a regra que evita repetir.
+Ao bater num erro, procure o sintoma aqui antes de corrigir. Cada erro resolvido vira uma entrada.
 
-## 2026-12-16 - "Load failed" na conversa e transcrição parada no iPhone em 4G
+## 16/12/2026 - "Load failed" na conversa e transcrição parada no iPhone em 4G
 
 - **Sintoma.** No iPhone (Safari ou app da tela de início), em rede móvel, durante ou logo depois de
   gravar um áudio aparecem juntas as faixas "Não consegui ler os lembretes: Não consegui falar com o
@@ -25,7 +25,8 @@ e a regra que evita repetir. Ao bater num erro, procure o sintoma aqui antes de 
   da conversa não sumia quando a conexão voltava, a faixa de lembretes acusava erro já na primeira
   falha do polling, e o áudio era gravado sem limite de bitrate (um áudio longo chegou a 16 MB).
 - **Correção.** No painel: a transcrição sobe por XHR com progresso, vigia de envio parado (25 s sem
-  progresso) e uma nova tentativa automática; a gravação usa 48 kbps; a faixa da conversa some quando
+  progresso) e uma nova tentativa automática só enquanto o áudio não terminou de subir (o servidor
+  lê o corpo inteiro antes de chamar o provedor, então repetir ali não cobra a transcrição duas vezes); a gravação usa 48 kbps; a faixa da conversa some quando
   um carregamento dá certo; a faixa de lembretes só acusa falha de rede a partir da segunda seguida.
   Não se mexe no `read_body_idle` do Caddy: subir o prazo só faria o envio morto esperar mais.
 - **Regra.** Toda chamada que o celular faz para o servidor tem prazo, e envio grande tem vigia de
@@ -33,11 +34,6 @@ e a regra que evita repetir. Ao bater num erro, procure o sintoma aqui antes de 
   diagnosticar, o Caddy não guarda log de acesso: procure no `journalctl -u caddy` os `aborting` e os
   `i/o timeout` com a URI, o `User-Agent` e a `duration`, e cruze com as linhas `Auditoria` do
   `journalctl -u dgclaw-web`.
-
-# Erros conhecidos do DG Claw
-
-Registro curto de erros resolvidos: o sintoma exato, a causa confirmada, a correção e a regra que evita repetir.
-Ao bater num erro, procure o sintoma aqui antes de corrigir. Cada erro resolvido vira uma entrada.
 
 ## 15/12/2026 - Card de agente novo não arranca: convite do renderizador fullscreen do Claude Code
 

@@ -28,6 +28,11 @@ const PURO = window.DGConversaPuro || (() => {
     separaAudio: texto => ({ audio: false, texto: String(texto == null ? '' : texto) }),
     textoDaFala: texto => String(texto),
     avaliaVolta: () => ({ acao: 'indeterminado' }),
+    opcoesGravador: mime => [mime ? { mimeType: mime } : null, null],
+    falhaTranscricao: ({ tipo, status, erro } = {}) => ({
+      tentaDeNovo: false,
+      msg: erro || (tipo === 'http' ? 'a API respondeu ' + status + ' sem explicar o motivo' : 'falha no envio do áudio (' + tipo + ')'),
+    }),
     baixarNoPwaIos: async url => { window.open(url + (url.includes('?') ? '&' : '?') + 'baixar=1', '_blank', 'noopener'); return { via: 'aba' }; },
   };
 })();
@@ -3852,6 +3857,13 @@ async function comecaGravar() {
                'No iPhone use o Safari, ou escreva no campo de texto.');
     return;
   }
+  // a lista de opções sai antes de abrir o microfone: se der erro aqui, não sobra trilha aberta
+  let opcoes;
+  try { opcoes = PURO.opcoesGravador(mime); } catch (e) {
+    mostraErro('Não consegui preparar a gravação (' + e.message + ').');
+    setEstado('erro no microfone', true);
+    return;
+  }
   mostraErro('');
   setEstado('pedindo o microfone…');
   let stream;
@@ -3882,7 +3894,7 @@ async function comecaGravar() {
   let r = null, erroGravador = null;
   // 48 kbps (voz): o áudio sem limite chegava a 16 MB e o 4G do iPhone não terminava de subir.
   // Se o navegador recusar a opção, tenta de novo sem ela, e só então cai no erro.
-  for (const op of PURO.opcoesGravador(mime)) {
+  for (const op of opcoes) {
     try { r = op ? new MediaRecorder(stream, op) : new MediaRecorder(stream); erroGravador = null; break; }
     catch (e) { erroGravador = e; }
   }
@@ -4009,7 +4021,9 @@ const TRANSCR_PARADO_MS = 25000;
 const TRANSCR_RESPOSTA_MS = 90000;
 
 /* Uma ida ao /transcribe por XHR (mostra o progresso do upload e tem prazo). Resolve com
-   { status, texto } quando o servidor respondeu, ou { falha: 'rede'|'parado'|'prazo' }. */
+   { status, texto } quando o servidor respondeu, ou { falha: 'rede'|'parado'|'prazo' }. Sempre
+   leva `subiu`: true quando o navegador terminou de enviar o áudio inteiro (o servidor lê o corpo
+   todo antes de chamar o provedor; se não terminou, o provedor não foi chamado). */
 function umaIdaTranscricao(item, fd) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
@@ -4018,7 +4032,7 @@ function umaIdaTranscricao(item, fd) {
       if (fim) return;
       fim = true;
       clearTimeout(vigia);
-      resolve(r);
+      resolve({ ...r, subiu });
     };
     const armaVigia = (ms, falha) => {
       clearTimeout(vigia);
@@ -4050,7 +4064,8 @@ function umaIdaTranscricao(item, fd) {
 
 /* Uma ida ao /transcribe: multipart com o áudio (`audio`) e o `cliente_id`.
    Devolve o texto; erro leva a mensagem pronta pra tela. Falha de conexão (rede, envio
-   parado, 502/503/504) ganha UMA nova tentativa automática com o mesmo áudio. */
+   parado, 502/503/504) ganha UMA nova tentativa automática com o mesmo áudio, mas só se o envio
+   não terminou (assim o provedor de transcrição não é cobrado em dobro). */
 async function transcreveAudio(item) {
   const fd = new FormData();
   fd.append('audio', item.blob, 'fala.' + extensaoDe(item.blob.type));
@@ -4065,14 +4080,14 @@ async function transcreveAudio(item) {
         throw new Error('a sessão expirou');
       }
       try { d = JSON.parse(r.texto); } catch (e) {
-        console.warn('transcrição: resposta não é JSON (status ' + r.status + '):', r.texto.slice(0, 200));
+        console.warn('transcrição: a resposta veio em formato errado (status ' + r.status + ', não é JSON)');
       }
       if (r.status >= 200 && r.status < 300 && d && d.ok !== false) return (d.text || '').trim();
       if (r.status === 413) throw new Error('o áudio passou do limite de tamanho (413)');
     }
     const f = PURO.falhaTranscricao(r.falha
-      ? { tipo: r.falha, tentativa }
-      : { tipo: 'http', status: r.status, tentativa, erro: d && d.erro });
+      ? { tipo: r.falha, tentativa, subiu: r.subiu }
+      : { tipo: 'http', status: r.status, tentativa, erro: d && d.erro, subiu: r.subiu });
     if (!f.tentaDeNovo) throw new Error(f.msg);
     console.warn('transcrição: ' + f.msg + '; reenviando o áudio');
     setEstado('reenviando o áudio…');

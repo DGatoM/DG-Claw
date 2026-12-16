@@ -106,3 +106,13 @@ test('faixa: chamar devolve rede:true no catch do fetch; o clique do usuÃ¡rio nÃ
   assert.match(src, /decideErroPolling\(r, falhasRede\)/);
   assert.match(src, /mostraErro\(r\.erro\);\s*return;/, 'aoClicar mostra o erro na hora');
 });
+
+test('faixa: chamar tem prazo de 20 s (AbortController) cobrindo fetch e leitura do corpo', () => {
+  const src = pub('lembretes-faixa.js');
+  const chamar = src.slice(src.indexOf('async function chamar'), src.indexOf('async function atualiza'));
+  assert.match(chamar, /new AbortController\(\)/);
+  assert.match(chamar, /20000/);
+  assert.match(chamar, /signal: ctl\.signal/);
+  assert.match(chamar, /clearTimeout\(timer\)/);
+  assert.match(src, /sem resposta em 20 s/);
+});
