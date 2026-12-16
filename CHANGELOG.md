@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Documentação nova: playbook de implantação do DG Claw em um cliente.** Para a equipe que instala o DG Claw na empresa de
+outra pessoa, `docs/IMPLANTACAO.md` junta em sete etapas, na ordem certa, o caminho do servidor até as rotinas: infraestrutura,
+instalação, integrações, um agente por pessoa, integrações por função, automação dos processos e vigias. Junto vêm os requisitos
+do servidor, a ficha de integração que o cliente preenche (`docs/implantacao/FICHA-DE-INTEGRACAO.md` e
+`templates/implantacao/ficha.json`) e guias de integração para WhatsApp, Google Workspace, Meta e Instagram, Kommo, Omie, banco
+de dados e sistema sem API, em `docs/implantacao/integracoes/`. É só documentação: nada muda no servidor de quem já usa.
+
 **Correção no aviso de segurança: a janela "Seu ambiente está em risco" só abre sozinha em emergência real.** Quem abria o painel via
 essa janela por falhas que não existem no servidor. O caso típico era o `cross-spawn`, que só tem falha no Windows e vinha de um
 arquivo usado apenas nas verificações de código do DG Claw, que nunca é instalado no servidor. Agora a ronda de segurança confere,
