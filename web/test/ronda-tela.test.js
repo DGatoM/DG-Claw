@@ -78,23 +78,59 @@ test('escape: texto de fonte externa nunca vira HTML, em nenhum card, janela ou 
 });
 
 test('nível 2: três botões, aviso de reinício e Agendar; sem correção pronta só resta Tirar do ar', () => {
-  const h = T.cardAcaoHtml(achado(), AGORA);
+  const h = T.cardAcaoHtml(achado({ janela: true }), AGORA);
   assert.match(h, /data-rp="aplicar"[^>]*>Aplicar correção/);
   assert.match(h, /data-rp="agendar-abre"[^>]*>Agendar/);
   assert.match(h, /data-rp="tirar-do-ar"[^>]*>Tirar do ar/);
   assert.match(h, /pode reiniciar um serviço/);
   assert.match(R.avisoReinicio(achado({ correcao: { tipo: 'apt', exige_reinicio: true, disponivel: true, executavel: false } })), /reinicia um serviço por alguns segundos/);
-  const apt = T.cardAcaoHtml(achado({ correcao: { tipo: 'apt', exige_reinicio: true, disponivel: true, executavel: false } }), AGORA);
+  const apt = T.cardAcaoHtml(achado({ janela: true, correcao: { tipo: 'apt', exige_reinicio: true, disponivel: true, executavel: false } }), AGORA);
   assert.match(apt, /data-rp="pedir-admin"[^>]*>Pedir ao Admin/);
   assert.ok(!/data-rp="aplicar"/.test(apt) && !/data-rp="agendar-abre"/.test(apt), 'sem ação do catálogo não há Aplicar nem Agendar');
   assert.match(apt, /data-rp="tirar-do-ar"/);
-  const sem = T.cardAcaoHtml(achado({ correcao: { tipo: 'nenhuma', disponivel: false } }), AGORA);
+  const sem = T.cardAcaoHtml(achado({ janela: true, correcao: { tipo: 'nenhuma', disponivel: false } }), AGORA);
   assert.match(sem, /data-rp="aplicar" disabled/);
   assert.match(sem, /ainda não está pronta/);
+  assert.match(sem, /Tirar do ar&quot; é a proteção disponível/);
   assert.ok(!/data-rp="tirar-do-ar" disabled/.test(sem));
   const feito = T.cardAcaoHtml(achado({ estado: 'aplicado-pelo-dono', aplicado: { em: '2026-10-31T10:00:00Z', antes: '1', depois: '0' } }), AGORA);
   assert.ok(!/data-rp="aplicar"/.test(feito));
   assert.match(feito, /Aplicado por você, hoje, 07h00\. Antes: 1\. Depois: 0\./);
+});
+
+test('"Tirar do ar" no cartão só com janela true; sem janela a orientação é falar com o Admin', () => {
+  for (const extra of [{}, { janela: false }, { janela: 'true' }]) {
+    const h = T.cardAcaoHtml(achado(Object.assign({ correcao: { tipo: 'nenhuma', disponivel: false } }, extra)), AGORA);
+    assert.ok(!/data-rp="tirar-do-ar"/.test(h) && !/Tirar do ar/.test(h), JSON.stringify(extra));
+    assert.match(h, /fale com o Admin/);
+  }
+  const apt = T.cardAcaoHtml(achado({ correcao: { tipo: 'apt', exige_reinicio: false, disponivel: true, executavel: false } }), AGORA);
+  assert.ok(!/data-rp="tirar-do-ar"/.test(apt) && /Pedir ao Admin/.test(apt));
+  assert.match(T.cardAcaoHtml(achado({ janela: true }), AGORA), /data-rp="tirar-do-ar"/);
+});
+
+test('cartão a confirmar: selo, frase do molde e a gravidade da fonte citada, tudo escapado', () => {
+  const a = achado({ nivel: 3, severidade: 'MEDIUM', severidade_fonte: 'HIGH', relevancia: 'a-confirmar', relevancia_motivo: 'Não deu para confirmar a versão <b>instalada</b>.', janela: false });
+  for (const h of [T.cardSemPressaHtml(a, AGORA), T.cardAcaoHtml(a, AGORA)]) {
+    assert.match(h, /rp-tag-confirmar">A confirmar</);
+    assert.match(h, /A fonte classifica como Alta\./);
+    assert.ok(!h.includes('<b>instalada'), 'texto do molde escapado');
+  }
+  assert.ok(!/A confirmar/.test(T.cardSemPressaHtml(achado({ nivel: 3, relevancia: 'aplica' }), AGORA)));
+});
+
+test('seção "não se aplicam": título com contagem, lista com id, componente e motivo escapados, e vazia tem frase', () => {
+  assert.equal(T.tituloNaoSeAplica(3), 'Itens que não se aplicam a este servidor (3)');
+  const h = T.naoSeAplicaHtml([{ id: 'GHSA-GHV9-86VM-4V8M', componente: 'cross-spawn', motivo: 'Esta falha só existe no Windows. Este servidor é Linux.' },
+    { id: '<img src=x>', componente: '<script>x</script>', motivo: '<b>x</b>' }]);
+  assert.match(h, /cross-spawn<\/b> <small>GHSA-GHV9-86VM-4V8M<\/small>: Esta falha só existe no Windows/);
+  const minusculo = h.toLowerCase();
+  assert.ok(!['<img', '<script', '<b>x'].some(t => minusculo.includes(t)));
+  assert.match(T.naoSeAplicaHtml([]), /nenhuma falha/);
+  const html = pub('seguranca.html');
+  assert.match(html, /<details class="rp-sec rp-recolhe" id="secNaoSeAplica">/);
+  assert.match(html, /data-secao="naoseaplica"/);
+  assert.ok(T.PASSOS.naoseaplica.length === 1);
 });
 
 test('nível 3: texto fixo e Corrigir agora; atualizar-dgclaw usa o pedido para o Admin', () => {
@@ -311,7 +347,7 @@ test('tutorial: cada passo responde o que é / como é calculado / por que está
     }
   }
   assert.equal(T.passosPagina(null).length, Object.values(T.PASSOS).reduce((n, l) => n + l.length, 0));
-  for (const secao of ['topo', 'acao', 'sempressa', 'atualizacoes', 'aplicado', 'emergencia', 'tratadas', 'inventario']) {
+  for (const secao of ['topo', 'acao', 'sempressa', 'atualizacoes', 'aplicado', 'emergencia', 'tratadas', 'naoseaplica', 'inventario']) {
     assert.ok(html.includes(`data-secao="${secao}"`), `falta o ? da seção ${secao}`);
     assert.ok(T.PASSOS[secao], secao);
   }

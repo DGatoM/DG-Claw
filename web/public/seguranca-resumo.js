@@ -12,10 +12,17 @@
      não conta (o dono já decidiu). Com o sistema fora do ar (GET /emergencia, cortado e consistente) nada conta.
    - se um achado da ronda é o mesmo problema de um boletim (mesmo id ou alias), conta uma vez só, como boletim.
 
-   Quando abre sozinha: fechar uma vez fecha tudo e grava no aparelho uma "assinatura" (ids vistos, pior gravidade, hora).
+   Quando abre sozinha: SÓ para emergência real (decisão do dono do produto, 16/12/2026). Um ponto vai para a janela se for
+   um achado da ronda com `janela === true` (a ronda calcula: falha que se aplica a este servidor, crítica e explorada
+   ativamente, ou marcada como emergência pela equipe) ou um boletim com `emergencia === true`. Todo o resto (falha alta,
+   crítica sem exploração, "a confirmar", boletim comum) fica no selo e na tela Segurança, sem interromper ninguém. Não há
+   carência por idade da instalação: ela esconderia uma emergência real numa instalação nova.
+   Fechar uma vez fecha tudo e grava no aparelho uma "assinatura" (ids vistos, pior gravidade, hora).
    Ela só reabre sozinha se aparecer um id novo, se a pior gravidade piorar, ou se passarem 24 h do último fechamento
    (no máximo uma vez por dia). Na própria tela /seguranca ela não abre sozinha e o selo some (a tela já é o detalhe).
    Enquanto houver pontos em risco, o selo discreto no alto leva à tela Segurança.
+   Falha em dependência do próprio DG Claw (o dono não corrige sozinho) é marcada como `proprio`: fica no selo e na tela
+   Segurança, e some com a atualização normal.
    Tudo que vem da API é escapado. Falha de rede ou 401 nunca derruba a tela. Testes: web/test/seguranca-resumo.test.js. */
 (function (raiz, fabrica) {
   const R = typeof module === 'object' && module.exports ? require('./ronda-comum') : raiz.DGRondaComum;
@@ -30,7 +37,7 @@
   const CHAVE_ASSINATURA = 'dgclaw:seguranca:resumo';
   const API_BOLETINS = R.API + '/boletins';
   const SEM_PESO = 9;
-
+  
   const peso = sev => (R.PESO[sev] != null ? R.PESO[sev] : SEM_PESO);
 
   /* ── regras puras ───────────────────────────────────────────────────────── */
@@ -44,7 +51,7 @@
     const boletimPorId = new Map();
     for (const b of Array.isArray(e.boletins) ? e.boletins : []) {
       if (!b || typeof b.id !== 'string' || b.dispensado) continue;
-      const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade };
+      const item = { tipo: 'boletim', id: b.id, nome: b.titulo || b.componente || b.id, severidade: b.severidade, proprio: b.acao === 'atualizar-dgclaw', janela: b.emergencia === true };
       boletimPorId.set(b.id, item);
       itens.push(item);
     }
@@ -55,12 +62,17 @@
       if (igual) {
         // Mesmo problema nas duas fontes: conta uma vez, com a gravidade maior (as fontes não precisam concordar).
         if (peso(a.severidade) < peso(igual.severidade)) igual.severidade = a.severidade;
+        if (!R.ehDoProprioDgclaw(a)) igual.proprio = false;
+        if (a.janela === true) igual.janela = true;
         continue;
       }
-      itens.push({ tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade });
+      itens.push({ tipo: 'ronda', id: a.id, nome: a.nome_simples || a.componente || a.id, severidade: a.severidade, proprio: R.ehDoProprioDgclaw(a), janela: a.janela === true });
     }
     return R.ordenaPorGravidade(itens);
   }
+
+  /* Só os marcados como emergência podem abrir a janela sozinha; o resto fica no selo e na tela Segurança. */
+  const paraJanela = itens => itens.filter(i => i.janela === true);
 
   const pior = itens => itens.reduce((p, i) => Math.min(p, peso(i.severidade)), SEM_PESO);
 
@@ -131,9 +143,9 @@
     const tem = sel => !doc || !!doc.querySelector(sel);
     return [
       { alvo: '#srTexto', titulo: 'O aviso único',
-        oque: 'Uma janela só que junta tudo o que está pedindo atenção na segurança do seu ambiente: avisos sobre ferramentas com falha e falhas críticas achadas pela ronda.',
-        como: 'O painel soma os avisos de segurança do ' + (typeof dsMarca !== 'undefined' ? dsMarca.nome : 'DG Claw') + ' que você ainda não dispensou com as falhas críticas abertas da ronda. Nada é enviado para fora: ele só lê o que o seu servidor já sabe.',
-        porque: 'Para você não precisar fechar uma janela por problema. É um aviso só, e o detalhe de cada um fica na tela Segurança.' },
+        oque: 'Uma janela só, que abre sozinha apenas em emergência real: falha crítica que está sendo explorada por criminosos e que se aplica ao seu servidor, ou um aviso que a equipe marcou como emergência.',
+        como: 'A ronda confere cada falha contra o que está instalado neste servidor e diz se ela é uma emergência. O painel só lê essa resposta, junto com os avisos do ' + (typeof dsMarca !== 'undefined' ? dsMarca.nome : 'DG Claw') + ' marcados como emergência. Nada é enviado para fora.',
+        porque: 'Para a janela não virar barulho: o que não é emergência fica no selo e na tela Segurança, onde você olha quando quiser.' },
       { alvo: '#srLista', titulo: 'Os pontos em risco',
         oque: 'Os nomes simples dos problemas e a gravidade de cada um, os mais graves primeiro (no máximo 5, o resto aparece como "e mais").',
         como: 'A gravidade vem do registro oficial de cada falha. Aqui você só vê o resumo; as provas, os links e os botões de ação estão na tela Segurança.',
@@ -158,6 +170,7 @@
   };
 
   const puras = {
+    paraJanela,
     pontosEmRisco, textoContagem, textoSelo, recorta, textoResto, assinaturaDe, lerAssinatura, gravaAssinatura, deveReabrir,
     itemHtml, modalHtml, passosDoModal, PASSO_SELO, passoSelo: () => PASSO_SELO, CHAVE_ASSINATURA, REABRE_MS, MAX_LISTA,
   };
@@ -229,16 +242,17 @@
   }
 
   function abre() {
-    if (fundo || !itens.length) return;
+    const lista = paraJanela(itens);
+    if (fundo || !lista.length) return;
     garanteCss();
-    naJanela = itens.slice();
+    naJanela = lista;
     fundo = document.createElement('div');
     fundo.id = 'srFundo';
     fundo.className = 'sr-fundo';
     fundo.setAttribute('role', 'alertdialog');
     fundo.setAttribute('aria-modal', 'true');
     fundo.setAttribute('aria-labelledby', 'srTitulo');
-    fundo.innerHTML = modalHtml(itens);
+    fundo.innerHTML = modalHtml(lista);
     fundo.addEventListener('click', aoClicar);
     document.body.appendChild(fundo);
     document.addEventListener('keydown', aoTeclar, true);
@@ -295,7 +309,8 @@
         storage: armazenamento(), agora,
       });
       pintaSelo();
-      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa') && deveReabrir(itens, lerAssinatura(armazenamento()), agora)) abre();
+      if (!fundo && !naTelaSeguranca() && !document.getElementById('tourCaixa')
+        && deveReabrir(paraJanela(itens), lerAssinatura(armazenamento()), agora)) abre();
     } catch (err) {
       console.warn('seguranca-resumo: falhou ao montar o aviso de segurança:', err);
     } finally { ocupado = false; }
