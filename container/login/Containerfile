@@ -1,0 +1,7 @@
+# Imagem privativa do intermediário. A base é a que acabou de ser construída
+# pelo instalador, independentemente da imagem escolhida para um agente.
+ARG BASE=localhost/dgclaw-login-base:instalada
+FROM ${BASE}
+USER agente
+ENTRYPOINT ["/opt/venv/bin/python", "-I", "/opt/dgclaw/app/scripts/login-empresa.py"]
+CMD []

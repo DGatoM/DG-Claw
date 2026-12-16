@@ -15,6 +15,30 @@ abrir a sessão e dar Enter nela, em vez de só "injetado". Ele não reenvia nem
 mandar nada duas vezes. O modo tmux ganhou o mesmo cuidado. Não há passo manual: o `dgclaw atualizar` leva a
 correção.
 
+**Correção no runner: cards de agentes novos não ficam mais parados num convite do Claude Code.** O Claude Code 2.1.296 abre, nas primeiras sessões de cada agente novo, o convite "Try the new fullscreen renderer?". Ele engolia a colagem, e o runner, sem reconhecer a caixa de mensagem, não digitava o pedido do card. Agora cada sessão já nasce com o renderizador definido nas configurações (`tui: "default"`), e com isso o Claude Code não abre o convite. O outro convite dessa versão, "Teach auto mode about your environment?", fica fora desta correção: ele aparece no meio da sessão, e o runner já não digita numa tela que não reconhece. A causa e a regra estão em `docs/ERROS.md`.
+
+## [1.2.1] - 2026-12-12
+
+**Correção na Tela do agente.** Na versão 1.2.0 a Tela não abria: o painel baixava um arquivo `vnc.html` em vez de mostrar o navegador do agente. Isso acontecia porque o painel, por segurança, trata como download qualquer página que venha de dentro de um agente. Agora o Web serve os arquivos do noVNC a partir do pacote `novnc` do servidor, e a proteção continua igual para o resto. A página funciona com o noVNC do Ubuntu 22.04 e do 24.04, e a Tela de um agente só conecta no próprio agente. O servidor também confere o começo de cada conexão da Tela e só deixa passar o login pela senha da Tela: se o agente pedir outro tipo de login (por exemplo, usuário e senha), a conexão é fechada e o motivo fica no log do Web.
+
+**Chave de assinatura conferida fora do GitHub.** A chave que assina as versões passa a ter fonte oficial em https://cpdf.ai/dgclaw/allowed_signers, com bloco de conferência no README, no INSTALL.md e no docs/ASSINATURA.md. O Admin passa a conferir a chave no cpdf.ai em toda atualização.
+
+### Como atualizar
+
+Peça ao Admin para atualizar o DG Claw (ou rode `sudo dgclaw atualizar`). A atualização instala no servidor o pacote `novnc`, que agora é de onde a Tela carrega a página do navegador do agente; sem ele a Tela mostra um aviso em vez de abrir. Se o noVNC já estava instalado, a atualização não mexe nele. Se algum arquivo dele estiver diferente do pacote, a Tela mostra o caminho exato que falhou e aponta a seção "Reparo do noVNC" de `docs/TELA-DO-AGENTE.md`, que traz o passo a passo para quem administra o servidor (a Tela não mostra comandos). O instalador olha o estado real do pacote: respeita um noVNC retido (hold) e não mexe numa instalação interrompida, só avisa e aponta a mesma seção. Se havia uma pasta `/usr/share/novnc` sem o pacote registrado, ele também só avisa e não instala por cima, para não sobrescrever o que é seu.
+
+Nesta versão o Admin passa a conferir a chave de assinatura no site cpdf.ai antes de cada atualização. A regra chega sozinha com a atualização (`dgclaw atualizar`), nas instruções de sistema do Admin; não copie esse texto para as instruções que você personalizou, para não ficar uma segunda cópia que uma correção futura não alcança.
+
+## [1.2.0] - 2026-12-10
+
+**Cofre global e biblioteca de skills.** O dono escolhe os recursos de cada agente ou papel no menu do Admin. As chaves pessoais continuam no cofre individual. A biblioteca distribui cada edição para os agentes que receberam a skill.
+
+### Como atualizar (recursos da empresa)
+
+Se o sistema envia a confirmação manual por formulário, o perfil de login precisa de `confirmarDesafio` com o endereço HTTPS exato. Esse endereço precisa ter a mesma origem do formulário de login. Para instalações com Podman executado pelo root, o instalador reserva um bloco livre de 65.536 IDs para `containers` nas duas tabelas da VPS, preservando as faixas existentes.
+
+A tela do cofre abre em `/empresa` no endereço do painel. Um segundo dono pode ser cadastrado com `dgclaw dono adicionar <email>` no terminal do servidor. Na atualização, a imagem dos agentes precisa incluir o novo runner, os auxiliares da biblioteca e a imagem privativa do login. Ao detectar um ambiente empresarial incompleto ou com integridade divergente, o Web reconstrói a projeção e reinicia o runner afetado. Depois, a tela **Recursos da empresa** permite conceder as primeiras permissões. Para usar login automático, a imagem precisa incluir o navegador. Cada sistema também precisa de um [perfil de login conferido pelo Admin](web/docs/EMPRESA.md). O inventário passa a aparecer nas instruções novas dos agentes. Quem personalizou as instruções pode acrescentar a orientação de consultar `dgclaw-integrado` preservando o restante do texto.
+
 **Conversa sempre livre, em todos os agentes e no Admin.** Enquanto um agente roda um comando em primeiro plano (uma
 espera com `sleep`, uma instalação, um build, uma atualização), a sua mensagem fica na fila até o comando acabar. A regra
 de mandar o trabalho longo para um card e o curto para um subagente já existia, mas era só um texto, e agentes reais
@@ -189,16 +213,11 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 ### Como atualizar (assinatura das versões)
 
-1. **A atualização em que a conferência passa a existir não tem como ser conferida.** A sua instalação ainda não tem a chave,
-   e ela chega junto com a versão nova. O comando mostra a impressão digital (`SHA256:...`) da chave que passa a valer.
-   Confira com a que o Danilo divulgou fora do repositório (aula, site ou mensagem direta); se for diferente, não siga e volte
-   com `sudo dgclaw atualizar --voltar <backup>`.
-2. **Para não depender nem desse momento**, peça o arquivo `allowed_signers` por um canal de confiança e rode
-   `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura <arquivo>`.
-3. **Depois disso, cada atualização é conferida sozinha.** Se aparecer "versão nova SEM assinatura válida", não contorne:
-   espere a versão assinada e avise quem mantém o DG Claw. Quem precisa instalar algo sem assinatura atualiza o clone à mão e
-   usa `--sem-baixar`, sabendo que nesse caso nada é conferido.
-4. **A atualização passa a instalar a versão (tag) assinada mais nova**, e não mais a ponta da `main`.
+Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
+
+1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
 (a ponte do DG Claw, a Z-API, a Evolution) tem risco de banimento do número, e em alguns casos até pela API

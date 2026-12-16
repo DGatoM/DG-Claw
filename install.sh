@@ -656,7 +656,7 @@ baixar_chave() {
 
 instalar_pacotes() {
     passo "Instalando os pacotes"
-    local base=(curl ca-certificates gnupg) faltam=() p
+    local base=(curl ca-certificates gnupg openssh-client) faltam=() p
     local todos=(podman uidmap git jq ufw dnsutils rsync python3 build-essential)
     # Atras de um proxy existente quem manda no HTTPS e no firewall de entrada e a pessoa: nada de
     # Caddy nem de ufw instalados por nos (os demais pacotes sao os mesmos).
@@ -848,6 +848,85 @@ instalar_ffmpeg() {
         aviso "nao consegui instalar o ffmpeg (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so as miniaturas de video e foto ficam sem previa ate resolver. Rode: apt-get install -y ffmpeg"
     else
         ok "ffmpeg instalado"
+    fi
+    return 0
+}
+
+# novnc_estado: le o estado real do pacote novnc no dpkg e guarda em NOVNC_ESTADO uma palavra: ok, ausente, estranho ou erro.
+# (Sem subshell: o chamador le tambem NOVNC_STATUS e NOVNC_DESEJO.)
+# Em NOVNC_STATUS fica o Status literal, so com letras minusculas, espaco e hifen (o texto sai num aviso).
+# `ok` = instalado e configurado (desejo install ou hold). `ausente` = sem registro, removido ou so com
+# configuracao restante. `estranho` = qualquer estado intermediario (instalacao interrompida, a reinstalar).
+# `erro` = o dpkg-query falhou por outro motivo.
+novnc_estado() {
+    local saida rc=0 desejo marca estado
+    NOVNC_STATUS=""; NOVNC_DESEJO=""; NOVNC_ESTADO=""
+    # shellcheck disable=SC2016
+    saida="$(LC_ALL=C dpkg-query -W -f='${Status}' novnc 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$saida" in
+            *"no packages found"*) NOVNC_ESTADO=ausente ;;
+            *) NOVNC_ESTADO=erro ;;
+        esac
+        return 0
+    fi
+    read -r desejo marca estado <<<"$saida"
+    NOVNC_STATUS="$(printf '%s' "$saida" | tr -cd 'a-z -')"
+    if [ "$estado" = installed ] && [ "$marca" = ok ] && { [ "$desejo" = install ] || [ "$desejo" = hold ]; }; then
+        NOVNC_DESEJO="$desejo"
+        NOVNC_ESTADO=ok
+    elif [ "$estado" = not-installed ] || [ "$estado" = config-files ]; then
+        NOVNC_ESTADO=ausente
+    else
+        NOVNC_ESTADO=estranho
+    fi
+}
+
+# instalar_novnc: a Tela do agente e servida pelo Web a partir dos arquivos do noVNC deste servidor, porque
+# codigo vindo do agente nao executa na origem do painel. Sem o pacote a Tela nao abre, mas nunca derruba a
+# instalacao: tudo vira aviso. Idempotente e sem reiniciar servico.
+# O instalador olha o estado real do pacote no dpkg e so chama o apt quando o pacote esta ausente e nao ha nada
+# em /usr/share/novnc. Pacote retido (hold) fica como esta; instalacao interrompida e pasta que ja existe sao
+# orientadas pela secao "Reparo do noVNC" de docs/TELA-DO-AGENTE.md, nunca mexidas aqui.
+instalar_novnc() {
+    novnc_estado
+    case "$NOVNC_ESTADO" in
+        ok)
+            if [ "$NOVNC_DESEJO" = hold ]; then
+                ok "noVNC ja instalado e retido (hold), a retencao foi mantida (a Tela confere os arquivos do pacote ao ser aberta)"
+            else
+                ok "noVNC ja instalado (a Tela confere os arquivos do pacote ao ser aberta)"
+            fi
+            return 0
+            ;;
+        estranho)
+            aviso "o pacote noVNC esta num estado que o instalador nao mexe (Status: $NOVNC_STATUS). Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+            return 0
+            ;;
+        erro)
+            aviso "nao deu para consultar o estado do pacote noVNC no dpkg. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente pode ficar sem abrir."
+            return 0
+            ;;
+    esac
+    # Qualquer coisa ja existente no caminho (pasta, mesmo vazia, arquivo ou link) bloqueia o apt daqui: o apt roda
+    # como root, e uma pasta que outra conta controla poderia ser trocada durante a extracao do pacote.
+    if [ -L "$R/usr/share/novnc" ] || [ -e "$R/usr/share/novnc" ]; then
+        aviso "existe um /usr/share/novnc sem o pacote novnc registrado, e o instalador nao instala por cima. Veja a secao Reparo do noVNC em docs/TELA-DO-AGENTE.md. O resto da instalacao segue; so a Tela do agente nao abre ate resolver."
+        return 0
+    fi
+    local cmd="apt-get install -y novnc"
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] %s\n' "$cmd"
+        return 0
+    fi
+    info "instalando o noVNC (Tela do agente no painel)"
+    local rc=0
+    printf '\n$ %s\n' "$cmd" >>"$LOG_INSTALAR"
+    env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends novnc </dev/null >>"$LOG_INSTALAR" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui instalar o noVNC (apt terminou com codigo $rc; detalhes em ${LOG_INSTALAR#"$R"}). O resto da instalacao segue; so a Tela do agente nao abre ate resolver. Rode: $cmd"
+    else
+        ok "noVNC instalado"
     fi
     return 0
 }
@@ -1212,7 +1291,8 @@ instalar_codigo() {
     fi
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
-    criar_pasta 755 "$DG_ETC"
+    if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
@@ -2383,7 +2463,13 @@ FIM
 }
 
 # --- 10. imagem -----------------------------------------------------------------
-imagem_pronta() { podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1; }
+imagem_pronta() {
+    local id
+    [ -s "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO" ] || return 1
+    id="$(podman image inspect --format '{{.Id}}' "localhost/dgclaw-login:$VERSAO" 2>/dev/null)" || return 1
+    [ -n "$id" ] && [ "${id#sha256:}" = "$(sed 's/^sha256://' "$R/var/lib/dgclaw-imagens/login-imagem-$VERSAO")" ] && podman image exists "localhost/dgclaw-agente:$VERSAO" >/dev/null 2>&1 &&
+        podman image exists "localhost/dgclaw-login:$VERSAO" >/dev/null 2>&1
+}
 
 construir_imagem() {
     passo "Preparando a criacao dos agentes pelo painel"
@@ -2391,6 +2477,7 @@ construir_imagem() {
         aviso "container/Containerfile ainda nao existe neste repositorio; a imagem nao foi construida. Rode ./install.sh de novo quando ele chegar."
         return 0
     fi
+    criar_pasta 700 "$R/var/lib/dgclaw-imagens"
     # O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-imagem.service" 644
 [Unit]
@@ -2402,7 +2489,8 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
     if [ "$SEM_IMAGEM" = 1 ]; then
@@ -2587,6 +2675,8 @@ main() {
     . "$SCRIPT_DIR/lib/comum.sh"
     # shellcheck source=lib/agentes.sh
     . "$SCRIPT_DIR/lib/agentes.sh"
+    # shellcheck source=lib/assinatura.sh
+    . "$SCRIPT_DIR/lib/assinatura.sh"
     ENSAIO="$ARG_ENSAIO"
     LOG_INSTALAR="$DG_LOG/instalar.log"
     validar_args
@@ -2605,7 +2695,12 @@ main() {
     checar_cpu
     exigir_claude
     instalar_pacotes
+    if [ "$ENSAIO" != 1 ]; then
+        python3 -I "$SCRIPT_DIR/scripts/podman-subids.py" "$R/etc" ||
+            falha "nao consegui reservar os IDs de isolamento do navegador." "confira a reserva containers nas tabelas de IDs subordinados da VPS."
+    fi
     instalar_ffmpeg
+    instalar_novnc
     configurar_rede_containers
     escolher_dominio
     instalar_codigo
