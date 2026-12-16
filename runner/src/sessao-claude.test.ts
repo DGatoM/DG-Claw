@@ -4501,3 +4501,11 @@ test("rodada 7, sessão: rascunho com separador recuado e ❯ literal, e caixa v
   restaurar();
   assert.deepEqual(escritas, [], "nada foi escrito, o rascunho fica como está");
 });
+
+test("settings por spawn: tui default no Claude", async () => {
+  logarClaude(amb);
+  const c = await nova({ permissionMode: "default" });
+  await c.s.subir("nova");
+  const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
+  assert.equal(cfg.tui, "default");
+});
