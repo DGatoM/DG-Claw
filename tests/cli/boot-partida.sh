@@ -33,7 +33,9 @@ igual "conter-interrompidos sai com 0" "0" "$rc"
 igual "o agente do registro foi contido" "exited" "$(estado_de ana)"
 nega "e ficou sem autorizacao" test -e "$AUT/ana"
 afirma "o stop veio depois da revogacao" grep -qx 'stop dgclaw-ana sem-autorizacao' "$ORDEM"
-nega "o registro foi apagado" test -e "$PARTIDA/ana"
+afirma "o registro fica, com a hora da contencao" grep -Eq "^contido_em=[0-9]+$" "$PARTIDA/ana"
+DGCLAW_AGORA_TESTE=4000000000 dgclaw agente conter-interrompidos >/dev/null 2>&1
+nega "300s depois o registro sai" test -e "$PARTIDA/ana"
 igual "o outro agente nao foi tocado" "running" "$(estado_de beto)"
 : >"$STUB_LOG"
 dgclaw agente conter-interrompidos >"$TMP/o.txt" 2>&1; rc=$?
@@ -47,7 +49,9 @@ nega "contencao que nao se confirma: sai com codigo diferente de 0" test "$rc" -
 afirma "o registro do que nao parou fica" test -e "$PARTIDA/beto"
 rm -f "$STUB_ESTADO/stop-nao-para" "$STUB_ESTADO/kill-nao-mata" "$PARTIDA/nome-que-nao-existe"
 dgclaw agente conter-interrompidos >/dev/null 2>&1
-nega "repetido sem o defeito: o registro sai" test -e "$PARTIDA/beto"
+afirma "repetido sem o defeito: contido, o registro espera" grep -q "^contido_em=" "$PARTIDA/beto"
+DGCLAW_AGORA_TESTE=4000000000 dgclaw agente conter-interrompidos >/dev/null 2>&1
+nega "e 300s depois o registro sai" test -e "$PARTIDA/beto"
 dgclaw agente iniciar ana >/dev/null 2>&1
 dgclaw agente iniciar beto >/dev/null 2>&1
 

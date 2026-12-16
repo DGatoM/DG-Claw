@@ -5,6 +5,7 @@ set -uo pipefail
 # shellcheck source=tests/cli/_comum.sh
 . "$(dirname "$0")/_comum.sh"
 preparar
+AQUI="$(cd "$(dirname "$0")" && pwd)"
 
 AUT="$LIB/sentinela/ligar-no-boot"
 PARTIDA="$DGCLAW_RAIZ/run/dgclaw/partida"
@@ -39,7 +40,9 @@ timer
 igual "sai com 0" "0" "$rc"
 igual "o agente foi contido" "exited" "$(estado_de ana)"
 nega "ficou sem autorizacao" test -e "$AUT/ana"
-nega "o registro saiu" test -e "$PARTIDA/ana"
+afirma "o registro fica, com contido_em" grep -q "^contido_em=" "$PARTIDA/ana"
+DGCLAW_AGORA_TESTE=4000000000 timer
+nega "300s depois o timer apaga o registro" test -e "$PARTIDA/ana"
 
 echo "3. registro de partida com a trava ocupada: o timer espera"
 echo running >"$STUB_ESTADO/c-dgclaw-ana"; aut_antiga
@@ -94,5 +97,34 @@ afirma "a autorizacao continua" test -f "$AUT/ana"
 afirma "avisa do firewall.sh" grep -q 'firewall.sh' "$TMP/o.txt"
 timer
 nega "com o aplicador de volta, o timer revoga como sempre" test -e "$AUT/ana"
+
+echo "8. sem o nft no PATH a migracao adia (nao confunde com tabela ausente)"
+rm -f "$AUT"/*; echo running >"$STUB_ESTADO/c-dgclaw-ana"
+mkdir -p "$TMP/semnft"
+for b in bash env cat sed awk head tr grep date mktemp rm mkdir mv dirname basename jq timeout flock sort find stat chmod touch sleep cut id sync wc tail readlink ls uname hostname ln cp tee xargs printf; do
+    w="$(command -v "$b" 2>/dev/null)" && ln -sf "$w" "$TMP/semnft/$b"
+done
+ln -sf "$AQUI/stubs/podman" "$TMP/semnft/podman"; ln -sf "$AQUI/stubs/sync" "$TMP/semnft/sync"
+PATH="$TMP/semnft" "$(command -v bash)" "$CLI" agente autorizar-ligados >"$TMP/o.txt" 2>&1
+nega "sem nft: nao autoriza" test -e "$AUT/ana"
+afirma "o aviso diz que o nft nao foi encontrado" grep -q 'nft nao foi encontrado' "$TMP/o.txt"
+
+echo "9. partida atrasada: o container liga depois da contencao"
+printf 'slug=ana\ncontainer_id=idfalso-dgclaw-ana\n' >"$PARTIDA/ana"; echo running >"$STUB_ESTADO/c-dgclaw-ana"; aut_antiga
+timer
+igual "contido na primeira passada" "exited" "$(estado_de ana)"
+echo running >"$STUB_ESTADO/c-dgclaw-ana"
+timer
+igual "ligou depois: a proxima passada para de novo" "exited" "$(estado_de ana)"
+afirma "o registro continua (menos de 300s)" test -e "$PARTIDA/ana"
+DGCLAW_AGORA_TESTE=4000000000 timer
+nega "parado e com mais de 300s: o registro sai" test -e "$PARTIDA/ana"
+
+echo "10. registro de outro container: descartado sem parar o agente novo"
+printf 'slug=ana\ncontainer_id=id-antigo-que-nao-e-o-atual\n' >"$PARTIDA/ana"; echo running >"$STUB_ESTADO/c-dgclaw-ana"; aut_antiga
+timer
+igual "o agente novo segue ligado" "running" "$(estado_de ana)"
+nega "o registro foi descartado" test -e "$PARTIDA/ana"
+afirma "a autorizacao ficou" test -f "$AUT/ana"
 
 fim

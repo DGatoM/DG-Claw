@@ -1276,10 +1276,10 @@ isolamento_exigir_verificador() {
 }
 
 # Registro das partidas do boot em andamento: $R/run/dgclaw/partida/<slug> (tmpfs, some no reinicio). Existe do antes do start
-# ate o fim das conferencias; `agente conter-interrompidos` (ExecStopPost da unidade) contem o que ficou para tras.
+# ate o fim das conferencias (linhas slug=, container_id= e, depois da contencao, contido_em=); `agente conter-interrompidos` (ExecStopPost da unidade) contem o que ficou para tras.
 _partida_registrar() {
     local dir="$R/run/dgclaw/partida"
-    if ! { ( umask 077; mkdir -p -- "$dir" ) && ( umask 077; printf '%s\n' "$1" >"$dir/$1" ); } 2>/dev/null; then
+    if ! { ( umask 077; mkdir -p -- "$dir" ) && ( umask 077; printf 'slug=%s\ncontainer_id=%s\n' "$1" "$(_boot_container_id "$1")" >"$dir/$1" ); } 2>/dev/null; then
         aviso "agente $1: nao liguei porque nao consegui gravar o registro de partida $dir/$1 (sem ele, uma partida interrompida pelo prazo da unidade deixaria o agente ligado sem as conferencias). O que fazer: confira a pasta /run/dgclaw e rode: sudo dgclaw agente iniciar $1"
         return 1
     fi
@@ -1312,19 +1312,45 @@ _partida_conter_um() {
         info "agente $slug: o registro de partida ja foi apagado (o iniciar terminou enquanto eu esperava a trava); nao mexi no agente."
         return 0
     fi
-    aviso "agente $slug: a partida pelo boot nao terminou (prazo da unidade ou queda da CLI); vou conter o agente: revogo a autorizacao e paro o container."
-    # shellcheck disable=SC2317 # usada por _agente_conter
+    # shellcheck disable=SC2317 # usada por _agente_conter e _boot_container_id
     podman() { command podman "$@" 6>&-; }
+    local cid_reg cont_em cid_atual estado ex=0 agora
+    cid_reg="$(sed -n 's/^container_id=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    cont_em="$(sed -n 's/^contido_em=//p' "$arq" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+    [[ "$cont_em" =~ ^[0-9]+$ ]] || cont_em=""
+    podman container exists "dgclaw-$slug" >/dev/null 2>&1 || ex=$?
+    cid_atual="$(_boot_container_id "$slug")"
+    if [ "$ex" -eq 1 ] || { [ "$ex" -eq 0 ] && [ -n "$cid_reg" ] && [ -n "$cid_atual" ] && [ "$cid_atual" != "$cid_reg" ]; }; then
+        info "agente $slug: o registro de partida e de um container que ja nao existe (foi recriado ou removido); descartei o registro sem mexer no agente."
+        _partida_apagar "$slug"
+        return 0
+    fi
+    estado="$(podman inspect -f '{{.State.Status}}' "dgclaw-$slug" 2>/dev/null)" || estado=""
+    if [ -n "$cont_em" ] && [ "$estado" != running ] && [ -n "$estado" ]; then
+        # Ja contido e parado: o registro fica um tempo, porque uma partida atrasada (o `podman start` de um escopo do systemd que
+        # sobreviveu a CLI) ainda pode ligar o container depois da contencao.
+        agora="$(_agora)"
+        if [ $((agora - cont_em)) -gt 300 ]; then _partida_apagar "$slug"; fi
+        return 0
+    fi
+    aviso "agente $slug: a partida pelo boot nao terminou (prazo da unidade ou queda da CLI); vou conter o agente: revogo a autorizacao e paro o container."
     if ! _agente_conter "$slug"; then
         aviso "agente $slug: nao consegui confirmar a contencao (leia as linhas acima); mantive o registro $arq. O que fazer: pare na mao: podman stop dgclaw-$slug e confira com: podman ps"
         return 1
     fi
-    if [ "$ENSAIO" = 1 ]; then _partida_apagar "$slug"; return 0; fi
-    rm -f -- "$arq" || { aviso "contive o agente $slug, mas nao consegui apagar $arq. Apague com: rm -f $arq"; return 1; }
+    [ "$ENSAIO" != 1 ] || return 0
+    if [ -z "$cont_em" ]; then
+        printf 'contido_em=%s\n' "$(_agora)" >>"$arq" || { aviso "contive o agente $slug, mas nao consegui gravar a hora da contencao em $arq. Apague o registro na mao: rm -f $arq"; return 1; }
+    fi
+}
+
+# _agora: epoch de agora. So nos testes (raiz falsa) a variavel DGCLAW_AGORA_TESTE manda no relogio.
+_agora() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_AGORA_TESTE:-}" ]; then printf '%s\n' "$DGCLAW_AGORA_TESTE"; else date +%s; fi
 }
 
 # agente_conter_interrompidos: para cada registro em /run/dgclaw/partida, revoga a autorizacao e contem o agente (para o container
-# e confere), e so entao apaga o registro. Roda no ExecStopPost da unidade dgclaw-agentes.service, que roda sempre (inclusive
+# e confere) e grava contido_em no registro; quem apaga o registro e o timer, 300s depois. Roda no ExecStopPost da unidade dgclaw-agentes.service, que roda sempre (inclusive
 # depois do prazo estourar); quando tudo correu bem nao ha registros e nao faz nada.
 agente_conter_interrompidos() {
     [ "$#" -eq 0 ] || falha "o 'agente conter-interrompidos' nao recebe argumentos (veio: $*)." "use: dgclaw agente conter-interrompidos"
@@ -3064,12 +3090,15 @@ _boot_recusa_global() {
     return 1
 }
 
-# _boot_tabela_emergencia: 0 se a tabela nft do corte de emergencia esta carregada, 1 se nao esta (ou nao ha nft), 2 se a
-# consulta falhou por outro motivo. Em 0 e 2 preenche BOOT_RECUSA_MSG.
+# _boot_tabela_emergencia: 0 se a tabela nft do corte de emergencia esta carregada, 1 se a consulta rodou e confirmou que ela nao
+# existe, 2 se nao deu para consultar (sem nft ou erro). Em 0 e 2 preenche BOOT_RECUSA_MSG.
 _boot_tabela_emergencia() {
     local saida rc=0
     BOOT_RECUSA_MSG=""
-    command -v nft >/dev/null 2>&1 || return 1
+    if ! command -v nft >/dev/null 2>&1; then
+        BOOT_RECUSA_MSG="o comando nft nao foi encontrado no PATH, entao nao sei se ha um corte de emergencia ativo (a tabela dele vive no kernel mesmo sem o programa)."
+        return 2
+    fi
     saida="$(timeout 15 nft list table inet dgclaw_emergencia 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ]; then
         BOOT_RECUSA_MSG="a tabela nft dgclaw_emergencia esta carregada: ha um corte de emergencia ativo (talvez confirmado por uma versao antiga, sem indicador no disco)."
