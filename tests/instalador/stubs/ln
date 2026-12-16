@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stub de ln: repassa para o ln de verdade. Com DGCLAW_STUB_LN_CORRIDA=<caminho>, quando o destino da
+# chamada e esse caminho, grava antes nele uma "entrada do Admin", simulando o Admin escrevendo entre a
+# checagem e a publicacao do instalador (instalar_log_erros_admin).
+if [ -n "${DGCLAW_STUB_LN_CORRIDA:-}" ] && [ "${!#}" = "$DGCLAW_STUB_LN_CORRIDA" ] && [ ! -e "$DGCLAW_STUB_LN_CORRIDA" ]; then
+    printf 'entrada do Admin na corrida\n' >"$DGCLAW_STUB_LN_CORRIDA"
+fi
+exec env PATH=/usr/bin:/bin ln "$@"
