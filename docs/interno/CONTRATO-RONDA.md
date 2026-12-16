@@ -101,6 +101,17 @@ O motor precisa agendar `dgclaw emergencia estado` (timer de 10 min e depois de 
 - Pedido: `por` só aceita `[A-Za-z0-9._@-]` (até 64); fora disso o pedido é recusado.
 - `ja_tratadas[].registro` (opcional): presente quando a ação foi aplicada pela ronda ou pelo dono; o pedido `desfazer` com o `id` dele continua valendo depois que o achado saiu da lista de `achados`.
 
+## Relevância e janela (opcionais, versão 1)
+
+Aditivo: `ronda.json` antigo continua válido; quem não conhece os campos trata o achado como `aplica` e `janela: false`.
+
+- `achados[].relevancia`: `aplica` | `a-confirmar`. `nao-se-aplica` nunca aparece em `achados`.
+- `achados[].relevancia_motivo`: texto de molde fixo da ronda (ou `null` em `aplica`).
+- `achados[].severidade_fonte`: só quando a gravidade foi reduzida (`a-confirmar`); `severidade` fica no máximo `MEDIUM`.
+- `achados[].janela` (boolean): o painel só abre a janela sozinho com `true`, e só o botão Tirar do ar do cartão também.
+- `nao_se_aplica`: até 200 itens `{"id", "componente", "severidade_fonte", "motivo", "motivo_codigo"}`. `motivo_codigo`:
+  `so-windows`, `so-macos`, `outra-plataforma`, `so-desenvolvimento`, `sem-versao-confirmada`, `plataforma-explorada`, `curadoria`.
+
 ## Sem correção instalável: estados novos e `paliativo` (opcionais, versão 1)
 
 Aditivo: `ronda.json` antigo continua válido, e quem não conhece os estados novos os trata como `aberto`.
