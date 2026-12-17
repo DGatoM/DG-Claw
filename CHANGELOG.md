@@ -15,8 +15,7 @@ curta com a origem de cada item (referência neutra, como "arquivo 03, mensagem 
 agente conferir por amostra. A seção "Trabalho longo e custo" do `docs/AGENTE-REFERENCIA.md` traz exemplos e o critério de quando
 subir do Haiku para o Sonnet: julgamento fino, texto final para um cliente ou erro achado na conferência. O índice
 das instruções de plataforma (`templates/ambiente/agente.md`) e o `AGENT.md` de agente novo já citam os três
-degraus. No Codex não há escolha entre Haiku e Sonnet, e a leitura em volume vai para um comando que filtra e
-imprime só o campo pedido (`docs/PARIDADE-CODEX.md`).
+degraus. No Codex não há escolha entre Haiku e Sonnet, e a divisão não se aplica (`docs/PARIDADE-CODEX.md`).
 
 ### Como atualizar
 
@@ -24,8 +23,7 @@ Os agentes que já existem recebem a regra nova pelas instruções de plataforma
 sozinho. O `AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a
 regra apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Leitura em
 volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para um subagente Haiku; texto e
-código pesados, para um subagente Sonnet. No Codex, que não tem esses modelos, a leitura em volume vai para um
-comando que filtra e imprime só o campo pedido."
+código pesados, para um subagente Sonnet. Isso vale no Claude; o Codex não tem esses modelos."
 
 ## [1.2.2] - 2026-12-16
 

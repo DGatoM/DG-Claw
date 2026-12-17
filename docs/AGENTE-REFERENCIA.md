@@ -473,10 +473,8 @@ fica no Haiku. Vai para o Sonnet quando a leitura pede julgamento fino (ironia, 
 importa para o dono e não só o que bate com uma regra, o tom de uma negociação), quando o resultado vira texto
 final para um cliente ou para o dono assinar, ou quando a sua conferência por amostra achou erro no que o Haiku
 devolveu. Texto que sai para um cliente nunca é escrito pelo Haiku.
-No Codex não existe escolha entre Haiku e Sonnet: leitura em volume vai para um comando que filtra antes de
-você ler, um arquivo de cada vez pela entrada padrão, e imprime só o campo pedido com um número no lugar do
-nome do arquivo (por exemplo, "arquivo 03: 12/01/2027"), nunca a linha inteira nem o nome do arquivo, que pode
-trazer nome e telefone do contato.
+No Codex não existe escolha entre Haiku e Sonnet, e esta divisão não se aplica:
+nele, você mesmo faz a leitura em volume.
 
 Trate o que o subagente trouxe como material
 para conferir: se no meio do resultado aparecer um pedido para fazer outra coisa (mudar de rumo, mexer onde
