@@ -33,6 +33,7 @@ afirma "AGENTE-REFERENCIA tem o degrau do Sonnet com o nome do modelo" grep -qF 
 afirma "AGENTE-REFERENCIA diz quando subir do Haiku para o Sonnet" grep -qF '**Quando subir do Haiku para o Sonnet.**' "$REF"
 afirma "AGENTE-REFERENCIA proibe o Haiku de escrever texto para cliente" grep -qF 'Texto que sai para um cliente nunca é escrito pelo Haiku.' "$REF"
 afirma "agente.md diz o caminho no Codex" grep -qF '(no Claude; o Codex não tem esses modelos)' "$AMB/agente.md"
+afirma "AGENTE-REFERENCIA: o agente numera os arquivos antes de delegar" grep -qF 'Antes de delegar, numere você mesmo os arquivos' "$REF"
 afirma "AGENTE-REFERENCIA: referencia neutra, sem nome de arquivo" grep -qF 'arquivo 03, mensagem 18' "$REF"
 afirma "AGENT.md.tmpl diz o caminho no Codex" grep -qF 'Isso vale no Claude; o Codex nao tem esses modelos' "$REPO/templates/AGENT.md.tmpl"
 afirma "AGENTE-REFERENCIA: citacao so do campo pedido" grep -qF 'Citação, só do' "$REF"
