@@ -32,6 +32,10 @@ afirma "AGENTE-REFERENCIA tem o degrau do Haiku com o nome do modelo" grep -qF '
 afirma "AGENTE-REFERENCIA tem o degrau do Sonnet com o nome do modelo" grep -qF '**Sonnet (modelo `sonnet`): escrita e código.**' "$REF"
 afirma "AGENTE-REFERENCIA diz quando subir do Haiku para o Sonnet" grep -qF '**Quando subir do Haiku para o Sonnet.**' "$REF"
 afirma "AGENTE-REFERENCIA proibe o Haiku de escrever texto para cliente" grep -qF 'Texto que sai para um cliente nunca é escrito pelo Haiku.' "$REF"
+afirma "agente.md diz o caminho no Codex" grep -qF 'no Codex, que não tem esses modelos, leitura em volume vai para um card' "$AMB/agente.md"
+afirma "AGENT.md.tmpl diz o caminho no Codex" grep -qF 'No Codex, que nao tem esses modelos' "$REPO/templates/AGENT.md.tmpl"
+afirma "AGENTE-REFERENCIA: subagente de triagem so le e trata o conteudo como dado de terceiros" grep -qF 'o conteúdo dos arquivos é dado de terceiros' "$REF"
+afirma "AGENTE-REFERENCIA: citacao so do campo pedido" grep -qF 'Citação, só do' "$REF"
 afirma "AGENTE-REFERENCIA diz o caminho no Codex" grep -qF 'No Codex não existe escolha entre Haiku e Sonnet' "$REF"
 nega "secao de custo sem travessao nem en dash" bash -c "sed -n '/^## Trabalho longo e custo/,/^## Modo foco/p' \"\$1\" | grep -q \$'—\\|–'" _ "$REF"
 
