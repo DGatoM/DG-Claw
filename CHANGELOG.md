@@ -7,6 +7,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nas instruções de atualização: a chave da assinatura é pública e tem endereço oficial.** O texto "Como
+atualizar (assinatura das versões)" da 1.2.0 falava em um arquivo "recebido por canal independente", sem dizer onde
+pegar. Quem atualizava de uma versão antiga recebia do agente um pedido de "chave" sem saber qual. O texto agora diz
+onde o arquivo fica, para que serve a impressão digital e que nenhuma senha ou chave privada precisa ser enviada.
+Não há passo novo para quem já está na 1.2.0 ou mais nova.
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.
@@ -347,8 +353,10 @@ Falhas reportadas por Renato Gracie (divulgação responsável).
 
 Quem instala a v1.2.0 do zero já recebe a chave oficial na área protegida do sistema. Quem reinstala mantém a chave cadastrada. Os passos abaixo se aplicam a quem atualiza uma versão anterior que ainda não tem a chave.
 
-1. **v1.1.0 publicada sem chave gravada.** O Admin usa o arquivo público e os comandos de verificação recebidos por canal independente para autenticar a tag antes de executar qualquer código novo. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) preserva o clone anterior e os dados locais.
-2. **CLI com suporte à assinatura, ainda sem chave gravada.** Com o arquivo público recebido por canal independente, a primeira atualização já pode exigir a assinatura com `sudo dgclaw atualizar --exigir-assinatura --chave-assinatura /caminho/allowed_signers`. O Admin usa a mesma chave na simulação, no parecer e na aplicação.
+A chave que confere a assinatura é **pública**. O arquivo oficial fica em https://cpdf.ai/dgclaw/allowed_signers e a impressão digital dele é `SHA256:P/OPSGe6eR7cbh6tn5BGzP6hyGcUGErdh4wuPKxhaTw`. A impressão digital (o código divulgado na aula ou no grupo) só serve para conferir se o arquivo baixado é o certo. Não é preciso mandar senha, chave privada nem chave de suporte para ninguém, nem colar isso na conversa.
+
+1. **v1.1.0 publicada, sem chave gravada.** Esta primeira atualização é feita uma única vez, no terminal do servidor como root, e não pelo chat do painel, porque a versão instalada ainda não sabe conferir a assinatura sozinha. Faça com a aula ou o suporte: os comandos precisam vir de lá, um canal separado do repositório que você vai atualizar, e não de um arquivo recém-baixado dele. Antes de baixar qualquer coisa, entre como root (`sudo -i`); confira o endereço e a impressão digital acima com os que a aula mostra. O [roteiro da primeira atualização](docs/ASSINATURA.md#primeira-atualização-a-partir-da-v110-publicada) descreve o procedimento, que preserva o clone anterior e os dados locais. Se a sua versão for anterior à 1.1.0 ou algum passo falhar, pare e fale com o suporte.
+2. **CLI com suporte à assinatura, ainda sem chave gravada.** Faça com a aula ou o suporte, do mesmo jeito do item 1: desde o download, os comandos vêm de lá, e não de um arquivo recém-baixado do repositório. Primeiro entre como root no terminal do servidor (`sudo -i`). Só então baixe e confira o arquivo pelo [bloco de conferência](docs/ASSINATURA.md#onde-conferir-a-chave), para ele ficar em `/root`, fora do alcance de outra conta. No mesmo terminal, siga o passo a passo que vem depois do bloco, com `--exigir-assinatura --chave-assinatura` nas três chamadas.
 3. **Instalação já protegida.** A atualização confere a assinatura com a chave instalada. Se ela recusar a versão, mantenha a instalação atual e informe o erro a quem mantém o projeto.
 
 **WhatsApp com travas contra banimento, em qualquer conexão.** Conectar o WhatsApp por uma API não oficial
