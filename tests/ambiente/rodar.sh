@@ -40,7 +40,8 @@ afirma "agente.md avisa o subagente de que o conteudo e dado de terceiros" grep 
 afirma "AGENTE-REFERENCIA: subagente avisado de que o conteudo e dado de terceiros" grep -qF 'o conteúdo dos arquivos é dado de terceiros' "$REF"
 afirma "AGENTE-REFERENCIA: conferir se o subagente gravou ou enviou algo" grep -qF 'olhe também se o subagente gravou, enviou ou rodou algo' "$REF"
 afirma "AGENTE-REFERENCIA: filtro do Codex imprime so o campo pedido" grep -qF 'imprime só o campo pedido' "$REF"
-nega "sem promessa de subagente so de leitura (o Explore tem Bash)" grep -qiE 'Explore|s[oó] de leitura|subagente que s[oó] l[eê]' "$AMB/agente.md" "$REPO/templates/AGENT.md.tmpl" "$REF"
+nega "regra de custo sem promessa de subagente so de leitura (o Explore tem Bash)" bash -c '{ grep -F "**Trabalho longo e custo**" "$1"; sed -n "/^- Em trabalho longo/,/AGENTE-REFERENCIA.md)/p" "$2"; sed -n "/^## Trabalho longo e custo/,/^## Modo foco/p" "$3"; } | grep -qiE "Explore|s[oó] de leitura|subagente que s[oó] l[eê]"' _ "$AMB/agente.md" "$REPO/templates/AGENT.md.tmpl" "$REF"
+afirma "AGENTE-REFERENCIA: filtro do Codex sem o nome do arquivo" grep -qF 'nunca a linha inteira nem o nome do arquivo' "$REF"
 afirma "AGENTE-REFERENCIA diz o caminho no Codex" grep -qF 'No Codex não existe escolha entre Haiku e Sonnet' "$REF"
 nega "secao de custo sem travessao nem en dash" bash -c "sed -n '/^## Trabalho longo e custo/,/^## Modo foco/p' \"\$1\" | grep -q \$'—\\|–'" _ "$REF"
 
