@@ -11,21 +11,21 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
 arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
 passa a ir para um subagente Haiku só de leitura, que trata o conteúdo como dado de terceiros e devolve uma lista
-curta com a origem de cada item (arquivo e número da mensagem, sem copiar dado pessoal que não foi pedido) para o
+curta com a origem de cada item (referência neutra, como "arquivo 03, mensagem 18", sem copiar dado pessoal que não foi pedido) para o
 agente conferir por amostra. A seção "Trabalho longo e custo" do `docs/AGENTE-REFERENCIA.md` traz exemplos e o critério de quando
 subir do Haiku para o Sonnet: julgamento fino, texto final para um cliente ou erro achado na conferência. O índice
 das instruções de plataforma (`templates/ambiente/agente.md`) e o `AGENT.md` de agente novo já citam os três
-degraus. No Codex não há escolha entre Haiku e Sonnet, e a leitura em volume vai para um card ou para um comando
-que filtra antes (`docs/PARIDADE-CODEX.md`).
+degraus. No Codex não há escolha entre Haiku e Sonnet, e a leitura em volume vai para um comando que só lê e filtra
+antes (`docs/PARIDADE-CODEX.md`).
 
 ### Como atualizar
 
 Os agentes que já existem recebem a regra nova pelas instruções de plataforma, que o `dgclaw atualizar` regrava
 sozinho. O `AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a
 regra apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Leitura em
-volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para um subagente Haiku; texto e
+volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para um subagente Haiku só de leitura; texto e
 código pesados, para um subagente Sonnet. No Codex, que não tem esses modelos, a leitura em volume vai para um
-card ou para um comando que filtra antes."
+comando que só lê e filtra antes."
 
 ## [1.2.2] - 2026-12-16
 
