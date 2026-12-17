@@ -370,9 +370,9 @@
       abreModal();
       ligarAjuda();
       const teste = host.querySelector('#nasTestar');
-      if (teste) teste.onclick = async () => { teste.disabled = true; try { await enviar('Já entrei com minha assinatura. Pode testar meu agente e concluir a criação pelo formulário.'); teste.textContent='Avisei o Admin. Aguarde o teste.'; } catch(e) { erro(e.message); teste.disabled=false; } };
+      if (teste) teste.onclick = async () => { teste.disabled = true; try { await enviar('Já entrei com minha assinatura. Pode testar meu agente e concluir a criação pelo formulário.'); teste.textContent='Avisei o Admin. Aguarde o teste.'; } catch(e) { erro(e.message); if (!pedeReenvio(teste, e)) teste.disabled=false; } };
       const reparar = host.querySelector('#nasReparar');
-      if (reparar) reparar.onclick = async () => { reparar.disabled=true; try { await enviar('Preciso de ajuda para continuar a criação do meu agente pelo formulário. Pode conferir o que aconteceu e retomar?'); reparar.textContent='Avisei o Admin'; } catch(e) {erro(e.message); reparar.disabled=false;} };
+      if (reparar) reparar.onclick = async () => { reparar.disabled=true; try { await enviar('Preciso de ajuda para continuar a criação do meu agente pelo formulário. Pode conferir o que aconteceu e retomar?'); reparar.textContent='Avisei o Admin'; } catch(e) {erro(e.message); if (!pedeReenvio(reparar, e)) reparar.disabled=false;} };
       // sem rolar aqui: esta tela é refeita a cada novidade do Admin, e puxar a página para o topo dela
       // a cada atualização fazia a conversa pular para cima. O fim é seguido por quem já estava no fim.
       if (pronto) {
@@ -381,6 +381,20 @@
         animando = d.id; finalDe = d; marcarVista(d.id);
         host.querySelector('.nas-badge').setAttribute('aria-label', 'Oi, eu sou '+d.nome+'. Clique aqui pra gente começar a conversar');
       }
+    }
+    // Entrega incerta (pode ter chegado ao Admin): o botão não volta a mandar outra mensagem. Passa a oferecer o reenvio da MESMA, que pede a
+    // confirmação de possível duplicação. Devolve true quando tratou o caso.
+    function pedeReenvio(botao, e) {
+      if (!e || !e.incerto || typeof e.reenviar !== 'function') return false;
+      botao.disabled = false;
+      botao.textContent = 'Pode ter chegado ao Admin. Reenviar';
+      botao.onclick = async () => {
+        botao.disabled = true;
+        let chegou = false;
+        try { chegou = await e.reenviar(); } catch (_) { chegou = false; }
+        if (chegou === true) botao.textContent = 'Avisei o Admin. Aguarde.'; else botao.disabled = false;
+      };
+      return true;
     }
     let timer = null, rodando = false, ultimaFase = '';
     // Mais rápido enquanto algo está sendo criado; devagar quando só espera a pessoa; para no pronto.

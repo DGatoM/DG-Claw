@@ -211,3 +211,11 @@ test('preferências de aviso: padrão ligado, POST parcial grava com modo 600 e 
     assert.equal((await s.t.c.post('/api/v1/push/preferencias', { json: { barulho: true } })).status, 400);
   } finally { await s.fechar(); }
 });
+
+test('rodada 3, item 10: a última mensagem que falhou (limite de uso) não vira ocioso nem terminou no selo', () => {
+  const ag = { slug: 'ana', nome: 'Ana', tipo: 'agente', provedor: 'claude' };
+  const b = estadoBase(ag, { ok: true, estado: { status: 'idle', statusReason: 'hook:StopFailure rate_limit', hookActive: true } });
+  assert.equal(b.estado, 'sem_sinal');
+  assert.equal(b.resumo, 'não respondeu a última mensagem');
+  assert.notEqual(b.nao_confirmado, true);
+});

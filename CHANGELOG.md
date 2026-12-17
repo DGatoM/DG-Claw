@@ -7,6 +7,14 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Melhoria na conversa: depois de enviar, o estado é sempre verdadeiro.** A faixa acima do campo de texto passa a dizer
+se a mensagem foi recebida, está na fila ou já está sendo respondida, e deixa de sumir entre o envio e o começo do
+trabalho. Quando a conexão com o painel cai, ela avisa em vez de mostrar um "pronto" velho. Quando a sessão do agente
+cai, congela, não abre ou fica suspensa, aparece um aviso em português com a causa e o botão **Reiniciar o agente**; se o
+limite da assinatura ou um erro do provedor impediu a resposta, o aviso diz que a última mensagem não foi respondida.
+O que o painel não consegue medir aparece como "ainda não confirmei", nunca como pronto. Vale para os agentes e para o
+Admin, no Claude e no Codex (no Codex, o limite de uso e a sobrecarga ainda não têm aviso próprio).
+
 **Correção no envio de mensagens longas em muitas linhas, e no pedido que ficava preso na caixa do agente.** Uma mensagem grande, com muitas linhas
 (passando de umas 40), ficava escrita na caixa do terminal do agente e nunca era enviada: a caixa cresce com as linhas, empurra a borda de cima
 para fora da tela, e o sistema deixava de reconhecê-la e parava no meio da colagem. Agora o terminal do agente fica mais alto enquanto a mensagem é colada (e volta ao

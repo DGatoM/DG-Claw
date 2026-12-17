@@ -36,8 +36,8 @@ async function cenario(opcoes) {
   const painel = falso(o.painelResposta ? () => o.painelResposta : undefined);
   const runner = falso((req) => {
     if (req.url === '/api/provedor' && req.method === 'POST') return o.runnerResposta || { status: 200, corpo: { ok: true, rotulo: 'Codex, pela chave de API' } };
-    if (req.url === '/api/agents/a2/input' && req.method === 'POST') return { status: 202, corpo: { ok: true } };
-    if (req.url === '/api/agents/a1/input' && req.method === 'POST') return o.inputResposta ? o.inputResposta() : { status: 202, corpo: { ok: true } };
+    if (req.url === '/api/agents/a2/input' && req.method === 'POST') return { status: 202, corpo: { success: true, data: { enfileirado: true } } };
+    if (req.url === '/api/agents/a1/input' && req.method === 'POST') return o.inputResposta ? o.inputResposta() : { status: 202, corpo: { success: true, data: { enfileirado: true } } };
     return { status: 404, corpo: { error: 'sem rota' } };
   });
   const pPainel = await painel.ouvir();
@@ -304,7 +304,7 @@ test('avisar: reinício que falhou acrescenta a frase ao aviso e a resposta segu
 
 test('avisar: entrega que falha é tentada de novo, cada falha vai ao log, e a desistência também', async () => {
   let n = 0;
-  const s = await cenario({ inputResposta: () => (++n < 3 ? { status: 503, corpo: { error: 'reiniciando' } } : { status: 202, corpo: { ok: true } }) });
+  const s = await cenario({ inputResposta: () => (++n < 3 ? { status: 503, corpo: { success: false, error: 'reiniciando', code: 'SEM_CAPACIDADE' } } : { status: 202, corpo: { success: true, data: { enfileirado: true } } }) });
   try {
     const r = await s.t.c.post('/p/ana/api/cofre', { json: { envName: 'OPENAI_API_KEY', valor: OUTRA, aplicar: true, avisar: true } });
     assert.equal(r.status, 200);
@@ -314,7 +314,7 @@ test('avisar: entrega que falha é tentada de novo, cada falha vai ao log, e a d
     assert.equal((log.match(/ainda não recebeu o aviso da chave/g) || []).length, 2);
     assert.ok(!log.includes(OUTRA));
   } finally { await s.fechar(); }
-  const d = await cenario({ inputResposta: () => ({ status: 503, corpo: { error: 'reiniciando' } }) });
+  const d = await cenario({ inputResposta: () => ({ status: 503, corpo: { success: false, error: 'reiniciando', code: 'SEM_CAPACIDADE' } }) });
   try {
     await d.t.c.post('/p/ana/api/cofre', { json: { envName: 'OPENAI_API_KEY', valor: OUTRA, aplicar: true, avisar: true } });
     await esperar(() => /desisti de avisar/.test(d.t.log.texto()));
@@ -322,6 +322,16 @@ test('avisar: entrega que falha é tentada de novo, cada falha vai ao log, e a d
     assert.equal(entregas(d).length, 5);
     assert.ok(!d.t.log.texto().includes(OUTRA));
   } finally { await d.fechar(); }
+});
+
+test('avisar: o aviso do cofre não repete uma entrega incerta (um só /input) e repete a recusa comprovada', async () => {
+  const s = await cenario({ inputResposta: () => ({ status: 200, corpo: { success: true, data: {} } }) });
+  try {
+    await s.t.c.post('/p/ana/api/cofre', { json: { envName: 'OPENAI_API_KEY', valor: OUTRA, aplicar: true, avisar: true } });
+    await esperar(() => /não sei se o agente recebeu o aviso/.test(s.t.log.texto()));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(entregas(s).length, 1);
+  } finally { await s.fechar(); }
 });
 
 // ── agente legado (sem cofre_arquivo): quem guarda é o painel; o aviso sai do Web ──

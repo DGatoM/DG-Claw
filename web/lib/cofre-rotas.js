@@ -117,6 +117,11 @@ function criarCofreRotas({ config, runner, cofre, voz, log, entregar, esperaAvis
         try {
           const r = await entregar(agente, texto, { cru: false });
           if (r && r.status === 200) return;
+          // Entrega incerta: o aviso pode já estar no agente, e repetir o mandaria de novo. Só a recusa comprovada se repete sozinha.
+          if (r && r.corpo && r.corpo.codigo === 'ENTREGA_INCERTA') {
+            log('aviso', `Cofre /p/${agente.slug}: não sei se o agente recebeu o aviso da chave (tentativa ${i}); não repeti para não duplicar. Confira a conversa.`);
+            return;
+          }
           ultimo = (r && r.corpo && r.corpo.erro) || `status ${r && r.status}`;
         } catch (e) { ultimo = (e && e.message) || 'erro inesperado'; }
         log('aviso', `Cofre /p/${agente.slug}: o agente ainda não recebeu o aviso da chave (tentativa ${i} de ${TENTATIVAS_AVISO}): ${limpar(ultimo)}`);
