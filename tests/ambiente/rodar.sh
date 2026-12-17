@@ -23,6 +23,18 @@ done
 # literal ao prompt dele.
 nega "admin.md sem campo {{...}} (o instalador nao renderiza)" grep -q '{{' "$AMB/admin.md"
 
+echo "ambiente: regra de custo escolhe o modelo pelo trabalho (Haiku, Sonnet, Opus)"
+REF="$REPO/docs/AGENTE-REFERENCIA.md"
+afirma "agente.md manda leitura em volume para subagente Haiku" grep -qF 'leitura em volume (muitos arquivos, triagem, extração) vai para subagente Haiku' "$AMB/agente.md"
+afirma "agente.md manda escrita e codigo para subagente Sonnet" grep -qF 'escrita e código para subagente Sonnet' "$AMB/agente.md"
+afirma "AGENT.md.tmpl de agente novo traz o degrau do Haiku" grep -qF 'vai para um subagente Haiku' "$REPO/templates/AGENT.md.tmpl"
+afirma "AGENTE-REFERENCIA tem o degrau do Haiku com o nome do modelo" grep -qF '**Haiku (modelo `haiku`): leitura braçal em volume.**' "$REF"
+afirma "AGENTE-REFERENCIA tem o degrau do Sonnet com o nome do modelo" grep -qF '**Sonnet (modelo `sonnet`): escrita e código.**' "$REF"
+afirma "AGENTE-REFERENCIA diz quando subir do Haiku para o Sonnet" grep -qF '**Quando subir do Haiku para o Sonnet.**' "$REF"
+afirma "AGENTE-REFERENCIA proibe o Haiku de escrever texto para cliente" grep -qF 'Texto que sai para um cliente nunca é escrito pelo Haiku.' "$REF"
+afirma "AGENTE-REFERENCIA diz o caminho no Codex" grep -qF 'No Codex não existe escolha entre Haiku e Sonnet' "$REF"
+nega "secao de custo sem travessao nem en dash" bash -c "sed -n '/^## Trabalho longo e custo/,/^## Modo foco/p' \"\$1\" | grep -q \$'—\\|–'" _ "$REF"
+
 echo "ambiente: topo-admin.md (a regra numero 1 do Admin)"
 afirma "topo-admin.md existe" test -s "$AMB/topo-admin.md"
 igual "topo-admin.md abre com a regra numero 1" "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$AMB/topo-admin.md")"

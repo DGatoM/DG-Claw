@@ -7,6 +7,24 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Regra de custo: leitura em volume vai para um subagente Haiku.** Até aqui a regra de custo do agente tinha dois
+degraus: o Opus decide e revisa, o Sonnet escreve texto e código. Faltava o degrau mais barato. Ler dezenas de
+arquivos (por exemplo, conversas de WhatsApp exportadas), fazer triagem, extrair dados ou classificar muitos itens
+passa a ir para um subagente Haiku, que devolve uma lista curta com a origem de cada item para o agente conferir
+por amostra. A seção "Trabalho longo e custo" do `docs/AGENTE-REFERENCIA.md` traz exemplos e o critério de quando
+subir do Haiku para o Sonnet: julgamento fino, texto final para um cliente ou erro achado na conferência. O índice
+das instruções de plataforma (`templates/ambiente/agente.md`) e o `AGENT.md` de agente novo já citam os três
+degraus. No Codex não há escolha entre Haiku e Sonnet, e a leitura em volume vai para um card ou para um comando
+que filtra antes (`docs/PARIDADE-CODEX.md`).
+
+### Como atualizar
+
+Os agentes que já existem recebem a regra nova pelas instruções de plataforma, que o `dgclaw atualizar` regrava
+sozinho. O `AGENT.md` de cada agente não é substituído, porque guarda o que você personalizou nele. Se quiser que a
+regra apareça também ali, acrescente esta linha na parte de como o agente age, sem apagar o resto: "Leitura em
+volume (dezenas de arquivos, triagem, extração, classificar muitos itens) vai para um subagente Haiku; texto e
+código pesados, para um subagente Sonnet."
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.
