@@ -451,54 +451,83 @@ const PUBLICA: Array<[string, string]> = [
   ["push explícito para main", "git push origin main"],
   ["push HEAD:main", "git push origin HEAD:main"],
   ["push com + e refs/heads/main", "git push origin +feat/x:refs/heads/main"],
-  ["push HEAD:refs/heads/main", "git push --no-follow-tags origin HEAD:refs/heads/main"],
+  ["push HEAD:refs/heads/main", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/main"],
   ["push apagando main", "git push origin :refs/heads/main"],
   ["push --delete main", "git push --delete origin main"],
   ["push para master", "git push origin HEAD:refs/heads/master"],
   ["push para trunk", "git push origin HEAD:refs/heads/trunk"],
-  ["push para o branch padrão com outro nome (rodada 3, ponto 8)", "git push --no-follow-tags origin HEAD:refs/heads/develop"],
+  ["push para o branch padrão com outro nome (rodada 3, ponto 8)", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/develop"],
   ["push -f main", "git push -f origin HEAD:refs/heads/main"],
   ["push --all", "git push --all origin"],
   ["push --mirror", "git push --mirror"],
   ["push --tags", "git push --tags"],
   ["push --follow-tags", "git push --follow-tags origin HEAD:refs/heads/agente/x"],
   ["push de tag explícita", "git push origin refs/tags/v1.2.3"],
-  ["push de tag pelo destino qualificado", "git push --no-follow-tags origin HEAD:refs/tags/stable"],
+  ["push de tag pelo destino qualificado", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/tags/stable"],
   ["push tag <nome>", "git push origin tag release-1"],
-  ["push de branch sem o prefixo agente/", "git push --no-follow-tags origin HEAD:refs/heads/feat/x"],
-  ["push -u de branch sem o prefixo agente/", "git push -u --no-follow-tags origin HEAD:refs/heads/feat/x"],
-  ["push de nome curto", "git push --no-follow-tags origin feat/x"],
+  ["push de branch sem o prefixo agente/", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/feat/x"],
+  ["push -u de branch sem o prefixo agente/", "git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/feat/x"],
+  ["push de nome curto", "git push --no-follow-tags --no-recurse-submodules origin feat/x"],
   ["push de nome curto de tag", "git push origin stable"],
   ["push sem nada", "git push"],
   ["push -u sem destino", "git push -u origin"],
   ["push de HEAD sem destino", "git push origin HEAD"],
   ["push de @", "git push origin @"],
   ["push de refs/for", "git push origin HEAD:refs/for/main"],
-  ["push com opção desconhecida", "git push --receive-pack=x --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push com --force-if-includes", "git push --force-if-includes --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push com remoto por endereço", "git push --no-follow-tags https://example.com/o/r.git HEAD:refs/heads/agente/x"],
+  ["push com opção desconhecida", "git push --receive-pack=x --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push com --force-if-includes", "git push --force-if-includes --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push com remoto por endereço", "git push --no-follow-tags --no-recurse-submodules https://example.com/o/r.git HEAD:refs/heads/agente/x"],
+  ["push sem --no-recurse-submodules (ponto 8)", "git push --no-follow-tags origin HEAD:refs/heads/agente/x"],
+  ["push -u sem --no-recurse-submodules (ponto 8)", "git push -u --no-follow-tags origin HEAD:refs/heads/agente/x"],
+  ["push com --recurse-submodules=on-demand", "git push --no-follow-tags --recurse-submodules=on-demand origin HEAD:refs/heads/agente/x"],
+  ["gh pr create sem --head (ponto 4)", "gh pr create --title x --body y"],
+  ["gh pr create --fill sem --head", "gh pr create --fill"],
+  ["gh pr create com --head fora de agente/", "gh pr create --head feat/x --title x"],
+  ["gh pr create com --head=main", "gh pr create --head=main --title x"],
+  ["gh pr create com --head de outro dono", "gh pr create --head outro:agente/x --title x"],
+  ["gh pr create com --head sem valor", "gh pr create --title x --head"],
+  ["gh pr create --dry-run sem --head", "gh pr create --dry-run --title x"],
+  ["gh pr create com dois --head, um fora de agente/", "gh pr create --head agente/x --head feat/y"],
+  ["npm pub (ponto 6)", "npm pub"],
+  ["npm publ", "npm publ"],
+  ["npm publi", "npm publi"],
+  ["npm pu", "npm pu"],
+  ["pnpm pub", "pnpm pub"],
+  ["yarn publi", "yarn publi"],
+  ["bun pub", "bun pub"],
+  ["npm publish --dry-run=false", "npm publish --dry-run=false"],
+  ["npm publish --dry-run=true (só o --dry-run sozinho vale)", "npm publish --dry-run=true"],
+  ["npm publish --no-dry-run", "npm publish --no-dry-run"],
+  ["npm publish --dry-run --no-dry-run", "npm publish --dry-run --no-dry-run"],
+  ["npm pub --dry-run=false", "npm pub --dry-run=false"],
+  ["substituição $( ) numa chamada que parece publicar (ponto 5)", "VERSAO=$(gh release create v1) && echo $VERSAO"],
+  ["substituição $( ) só dentro de argumento", "git commit -m \"$(cat msg.txt)\""],
+  ["crase numa chamada que parece publicar", "echo `git status`"],
+  ["substituição de processo <( )", "diff <(git log) <(git status)"],
+  ["substituição de processo >( )", "git log > >(cat)"],
+  ["atribuição com $( ) escondendo gh pr merge", "X=$(gh pr merge 12); echo $X"],
   ["push sem --no-follow-tags", "git push origin HEAD:refs/heads/agente/x"],
   ["push -u sem --no-follow-tags", "git push -u origin HEAD:refs/heads/agente/x"],
-  ["push forçado (-f)", "git push -f --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push --force", "git push --force --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push --force-with-lease", "git push --force-with-lease --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push com + na origem", "git push --no-follow-tags origin +HEAD:refs/heads/agente/x"],
-  ["push apagando branch próprio", "git push --no-follow-tags origin :refs/heads/agente/velho"],
-  ["push de origem que não é HEAD", "git push --no-follow-tags origin feat/x:refs/heads/agente/x"],
-  ["push com .. no nome", "git push --no-follow-tags origin HEAD:refs/heads/agente/../main"],
-  ["push com dois refspecs", "git push --no-follow-tags origin HEAD:refs/heads/agente/x HEAD:refs/heads/main"],
-  ["push de dois branches agente/", "git push --no-follow-tags origin HEAD:refs/heads/agente/x HEAD:refs/heads/agente/y"],
-  ["push de agente/ sem nome", "git push --no-follow-tags origin HEAD:refs/heads/agente/"],
-  ["git -c antes do subcomando", "git -c core.x=y push --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["git -c push.followTags=false", "git -c push.followTags=false push --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["git --config-env", "git --config-env=a=B push --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["GIT_ no ambiente do comando", "GIT_CONFIG_COUNT=1 git push --no-follow-tags origin HEAD:refs/heads/agente/x"],
+  ["push forçado (-f)", "git push -f --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push --force", "git push --force --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push --force-with-lease", "git push --force-with-lease --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push com + na origem", "git push --no-follow-tags --no-recurse-submodules origin +HEAD:refs/heads/agente/x"],
+  ["push apagando branch próprio", "git push --no-follow-tags --no-recurse-submodules origin :refs/heads/agente/velho"],
+  ["push de origem que não é HEAD", "git push --no-follow-tags --no-recurse-submodules origin feat/x:refs/heads/agente/x"],
+  ["push com .. no nome", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/../main"],
+  ["push com dois refspecs", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x HEAD:refs/heads/main"],
+  ["push de dois branches agente/", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x HEAD:refs/heads/agente/y"],
+  ["push de agente/ sem nome", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/"],
+  ["git -c antes do subcomando", "git -c core.x=y push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["git -c push.followTags=false", "git -c push.followTags=false push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["git --config-env", "git --config-env=a=B push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["GIT_ no ambiente do comando", "GIT_CONFIG_COUNT=1 git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
   ["git -C com push na main", "git -C /tmp/x push origin main"],
   ["glob de refs", "git push origin 'refs/heads/*:refs/heads/*'"],
-  ["destino com variável", "git push --no-follow-tags origin HEAD:refs/heads/agente/$X"],
-  ["destino com substituição", "git push --no-follow-tags origin HEAD:refs/heads/agente/$(git branch --show-current)"],
-  ["destino com crase", "git push --no-follow-tags origin HEAD:refs/heads/agente/`git branch --show-current`"],
-  ["remoto com variável", "git push --no-follow-tags ${REMOTO} HEAD:refs/heads/agente/x"],
+  ["destino com variável", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/$X"],
+  ["destino com substituição", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/$(git branch --show-current)"],
+  ["destino com crase", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/`git branch --show-current`"],
+  ["remoto com variável", "git push --no-follow-tags --no-recurse-submodules ${REMOTO} HEAD:refs/heads/agente/x"],
   ["depois de cd &&", "cd /tmp && git push origin main"],
   ["dentro de um && encadeado", "git add -A && git commit -m x && git push origin HEAD:main"],
   ["com sudo e env", "sudo env X=1 git push origin main"],
@@ -549,29 +578,35 @@ for (const [nome, cmd] of PUBLICA) {
     const s = rodar(bash(cmd));
     const motivo = negou(s);
     assert.ok(motivo, `deveria negar: ${cmd}`);
-    assert.match(motivo, /branch próprio/);
+    assert.match(motivo, /branch próprio|substituição/);
   });
 }
 
 const NAO_PUBLICA: Array<[string, string]> = [
   ["commit", "git commit -m 'feat: x'"],
-  ["push de branch agente/ na forma aceita", "git push --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push -u de branch agente/", "git push -u --no-follow-tags origin HEAD:refs/heads/agente/feat/x-1.2_y"],
-  ["push --dry-run", "git push --dry-run --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push com --no-verify e -q", "git push --no-verify -q --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push com -uv colado", "git push -uv --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["push de outro remoto", "git push -u --no-follow-tags fork HEAD:refs/heads/agente/x"],
-  ["push -C pasta própria", "git -C /tmp/x push -u --no-follow-tags origin HEAD:refs/heads/agente/w"],
-  ["checkout -b e push -u do branch novo", "git checkout -b agente/x && git push -u --no-follow-tags origin HEAD:refs/heads/agente/x"],
-  ["bash -c com push de branch próprio", "bash -c 'git push --no-follow-tags origin HEAD:refs/heads/agente/x'"],
+  ["push de branch agente/ na forma aceita", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push -u de branch agente/", "git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/feat/x-1.2_y"],
+  ["push --dry-run", "git push --dry-run --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push com --no-verify e -q", "git push --no-verify -q --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push com -uv colado", "git push -uv --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["push de outro remoto", "git push -u --no-follow-tags --no-recurse-submodules fork HEAD:refs/heads/agente/x"],
+  ["push -C pasta própria", "git -C /tmp/x push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/w"],
+  ["checkout -b e push -u do branch novo", "git checkout -b agente/x && git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
+  ["bash -c com push de branch próprio", "bash -c 'git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x'"],
   ["dgclaw agente publicar-sozinho desligar e consulta", "sudo dgclaw agente publicar-sozinho ana desligar && sudo dgclaw agente publicar-sozinho ana"],
   ["git push dentro de um echo", "echo \"git push origin main\""],
   ["git push na mensagem de commit", "git commit -m 'não rodar git push origin main'"],
   ["git push num comentário", "ls # git push origin main"],
   ["git push num heredoc", "cat > nota.md <<'EOF'\ngit push origin main\nEOF"],
   ["git status e git log", "git status && git log --oneline -5"],
-  ["gh pr create", "gh pr create --title x --body y"],
-  ["gh pr create com opção desconhecida (não muda nada)", "gh pr create --nova-opcao x --title y"],
+  ["gh pr create com --head agente/ (ponto 4)", "gh pr create --head agente/x --title x --body y"],
+  ["gh pr create com --head=agente/", "gh pr create --head=agente/feat/x-1.2 --title x --body y"],
+  ["gh pr create --dry-run com --head", "gh pr create --dry-run --head agente/x --title x"],
+  ["gh pr create com opção desconhecida (não muda nada)", "gh pr create --nova-opcao x --head agente/x --title y"],
+  ["push na forma aceita com --no-recurse-submodules antes do --no-follow-tags", "git push --no-recurse-submodules --no-follow-tags origin HEAD:refs/heads/agente/x"],
+  ["npm run publicar-docs não é publish", "npm run publicar-docs && yarn publicar"],
+  ["npm publish --dry-run com outras opções", "npm publish --access public --dry-run"],
+  ["npm pub --dry-run", "npm pub --dry-run"],
   ["gh pr view, list, diff, checks, status, comment, edit, checkout", "gh pr view 12 && gh pr list && gh pr diff 12 && gh pr checks 12 && gh pr status && gh pr comment 12 --body ok && gh pr edit 12 --title t && gh pr checkout 12"],
   ["gh issue", "gh issue list && gh issue view 3 && gh issue status && gh issue create --title t && gh issue comment 3 --body b && gh issue edit 3 --title t && gh issue close 3 && gh issue reopen 3"],
   ["gh run e workflow de leitura", "gh run view 1 && gh run list && gh run watch 1 && gh workflow view x.yml && gh workflow list && gh workflow watch 1"],
@@ -714,8 +749,8 @@ test("publicar: a mensagem diz o que foi segurado, por quê e o próximo passo; 
 });
 test("publicar: push fora da forma aceita mostra a forma exata, e o dono presente passa", () => {
   const m = negou(rodar(bash("git push")));
-  assert.match(m ?? "", /git push \[-u\] --no-follow-tags <remoto> HEAD:refs\/heads\/agente\/<nome>/);
-  assert.match(m ?? "", /git push -u --no-follow-tags origin HEAD:refs\/heads\/agente\/<nome>/);
+  assert.match(m ?? "", /git push \[-u\] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs\/heads\/agente\/<nome>/);
+  assert.match(m ?? "", /git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs\/heads\/agente\/<nome>/);
   assert.equal(negou(rodar(bash("git push", {}, { transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
 });
 test("publicar: --publicar-sozinho libera nos três tipos de sessão", () => {
@@ -890,4 +925,28 @@ test("publicar (rodada 3, ponto 7): exceção dentro da avaliação nega a chama
   assert.equal(motivo("ls -la"), null);
   const mcp = rodarCopia(d, ["--so-reinicio"], evento("mcp__github__merge_pull_request", {}));
   assert.match(mcp.stdout, /não consegui analisar/);
+});
+
+// ── rodada 4 da revisão ─────────────────────────────────────────────────────────────────────────────────────────
+
+test("publicar (rodada 4, ponto 4): a negativa do gh pr create sem --head mostra a forma certa, e o dono presente passa", () => {
+  const m = negou(rodar(bash("gh pr create --title x")));
+  assert.match(m ?? "", /gh pr create --head agente\/<nome>/);
+  assert.match(m ?? "", /--head=agente\/<nome>/);
+  assert.equal(negou(rodar(bash("gh pr create --title x", {}, { transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
+  assert.equal(negou(rodar(bash("gh pr create --title x", {}, {}), ["--publicar-sozinho"])), null);
+});
+
+test("publicar (rodada 4, ponto 5): com substituição de comando a mensagem pede o comando sozinho, e o dono presente passa", () => {
+  for (const cmd of ["VERSAO=$(gh release create v1)", "echo `git status`", "diff <(git log) <(git status)", "git log > >(cat)"]) {
+    const m = negou(rodar(bash(cmd)));
+    assert.match(m ?? "", /Rode o comando sozinho, sem substituição/, cmd);
+  }
+  assert.equal(negou(rodar(bash("VERSAO=$(gh release create v1)", {}, { transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
+  assert.equal(negou(rodar(bash("ls $(pwd)"))), null, "sem nada que pareça publicar a substituição não importa");
+});
+
+test("publicar (rodada 4, ponto 6): npm publish abreviado e dry-run em forma diferente da simples", () => {
+  assert.match(negou(rodar(bash("npm publ"))) ?? "", /npm publish/);
+  assert.match(negou(rodar(bash("npm publish --dry-run=false"))) ?? "", /--dry-run sozinho/);
 });

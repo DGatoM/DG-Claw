@@ -20,17 +20,18 @@ achava mais um. Por isso a trava faz o contrário: **só deixa passar sem o dono
 A única forma aceita:
 
 ```bash
-git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/agente/<nome>
+git push [-u] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs/heads/agente/<nome>
 ```
 
-Exemplo: `git push -u --no-follow-tags origin HEAD:refs/heads/agente/minha-mudanca`. O `<nome>` começa com letra ou número e usa
+Exemplo: `git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/minha-mudanca`. O `<nome>` começa com letra ou número e usa
 só letras, números, `.`, `_`, `/` e `-`, sem `..`. É um refspec só, com `HEAD` na origem. O prefixo fixo `agente/` nunca é o
 branch principal, qualquer que seja o nome dele no GitHub, e não atinge o branch de outra pessoa. Por isso a trava não lê o
 `.git` nem tenta descobrir o branch padrão do remoto.
 
 Força (`-f`, `--force`, `--force-with-lease`, `+origem`), exclusão (`:refs/heads/x`), tag, `--all`, `--mirror`, `--tags`,
 `-c` e `--config-env` do git e variáveis `GIT_*` no comando são negados. O `--no-follow-tags` é sempre exigido, porque a
-configuração do git (arquivo global, de sistema) pode ligar `push.followTags` e levar uma tag junto. As outras opções aceitas
+configuração do git (arquivo global, de sistema) pode ligar `push.followTags` e levar uma tag junto. O `--no-recurse-submodules`
+também, porque `push.recurseSubmodules=on-demand` no git enviaria junto os commits dos submódulos, para os remotos deles. As outras opções aceitas
 são `--set-upstream`, `-v`, `-q`, `--progress`, `--no-verify`, `--dry-run` e `-n`. O remoto é um nome (`origin`), nunca um
 endereço.
 
@@ -49,7 +50,10 @@ Passa sem o dono:
   outra opção (método, campo, entrada, opção curta colada como `-XDELETE` ou `-qfoo`) e o `graphql` são negados;
 - `--help` e `--version`, quando vêm sozinhos.
 
-Em `pr create` e nos outros comandos da lista, uma opção desconhecida não muda nada: o comando continua sendo o mesmo.
+O `gh pr create` sem o dono só passa com `--head <branch>` ou `--head=<branch>` e o branch começando por `agente/`: sem o
+`--head` o próprio `gh` pode oferecer e fazer um push do branch atual, que o gancho não examina. O branch já tem de estar
+enviado pelo `git push` da forma aceita. O `--dry-run` não muda isso. Nos outros comandos da lista, uma opção desconhecida não
+muda nada: o comando continua sendo o mesmo.
 `gh pr merge`, `gh release create|new|edit|upload|delete`, `gh workflow run`, `gh secret`, `gh repo create` e tudo o que não
 está acima esperam o dono.
 
@@ -63,9 +67,14 @@ quebraria rotina legítima de post.
 
 ### Pacotes e liberação
 
-`npm`, `pnpm`, `yarn` e `bun` com um argumento exatamente `publish` esperam o dono, a menos que seja `--dry-run` (inclui
-workspace, filtro e `yarn npm publish`). `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
+`npm`, `pnpm`, `yarn` e `bun` com um argumento `publish` esperam o dono, também na forma abreviada que o npm aceita (`pu`,
+`pub`, `publ`, `publi`, `publis`). Só passa como simulação com `--dry-run` sozinho: `--dry-run=false`, `--dry-run=true` e
+`--no-dry-run` esperam o dono (inclui workspace, filtro e `yarn npm publish`). `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
 dono: ligar é uma concessão de publicar sozinho (`desligar` e a consulta ficam livres, e o terminal do host não passa pelo gancho).
+
+Uma chamada que parece publicar (menciona `git`, `gh`, `npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) e tem `$(`, crase,
+`<(` ou `>(` em qualquer lugar espera o dono, porque a substituição esconde um comando que o analisador não vê. A mensagem pede
+para rodar o comando sozinho, sem substituição.
 
 Continua livre: commit, criar branch, `git push` na forma aceita, abrir e comentar pull request, rodar testes.
 

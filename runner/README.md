@@ -507,8 +507,8 @@ Quatro coisas que não podem ser trocadas por engano:
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
 - **A regra "publicar" da trava da conversa** (`runner/src/trava-publicar.ts` detecta, `runner/src/trava-dono.ts` lê o
   histórico; desenho em `docs/TRAVA-DE-PUBLICACAO.md`). Vale nas três sessões (principal, card e subagente) e aceita só a
-  forma conhecida: sem o dono passam apenas o `git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/agente/<nome>`, uma
-  lista curta de `gh` (`pr create|view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run` e `workflow`
+  forma conhecida: sem o dono passam apenas o `git push [-u] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs/heads/agente/<nome>`, uma
+  lista curta de `gh` (`pr create --head agente/<nome>`, `pr view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run` e `workflow`
   `view|list|watch`, `release view|list|download`, `repo view|list|clone`, `auth status`, `search` e `gh api` só de leitura) e as
   ferramentas MCP de leitura, pull request, branch e comentário (servidor com `github` ou `gitlab` no nome; nos outros
   servidores só `merge_pull_request`, `create_release`, `push_files`, `create_or_update_file` e `delete_file` esperam o dono).

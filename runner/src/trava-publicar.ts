@@ -57,16 +57,16 @@ function desembrulhar(texto: string): Comando | null {
 
 // ── git push ────────────────────────────────────────────────────────────────
 
-// A única forma aceita: git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/agente/<nome>.
+// A única forma aceita: git push [-u] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs/heads/agente/<nome>.
 // O prefixo fixo `agente/` nunca é o branch principal, seja qual for o nome dele, e não atinge o branch de outra pessoa.
-const OPCOES_PUSH = new Set(["-u", "--set-upstream", "-v", "--verbose", "-q", "--quiet", "--progress", "--no-verify", "--no-follow-tags", "--dry-run", "-n"]);
+const OPCOES_PUSH = new Set(["-u", "--set-upstream", "-v", "--verbose", "-q", "--quiet", "--progress", "--no-verify", "--no-follow-tags", "--no-recurse-submodules", "--dry-run", "-n"]);
 const OPCAO_CURTA = /^-[uvqn]+$/;
 const REFSPEC = /^HEAD:refs\/heads\/agente\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const GIT_GLOBAL_COM_VALOR = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]);
 
 const NEGA_PUSH: Publicacao = {
   regra: "publicar-git-push",
-  oQue: "um git push fora da única forma aceita sem o dono: git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/agente/<nome>, com um refspec só, sem força e sem exclusão",
+  oQue: "um git push fora da única forma aceita sem o dono: git push [-u] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs/heads/agente/<nome>, com um refspec só, sem força e sem exclusão",
 };
 
 function analisarPush(c: Comando): Publicacao | null {
@@ -84,15 +84,17 @@ function analisarPush(c: Comando): Publicacao | null {
   if (comConfig || c.atribuicoes.some((x) => x.startsWith("GIT_"))) return NEGA_PUSH;
 
   let semFollowTags = false;
+  let semSubmodulos = false;
   const posicionais: string[] = [];
   for (const bruto of a.slice(i + 1)) {
     const o = semNeutro(bruto);
     if (o.startsWith("-")) {
       if (o === "--no-follow-tags") semFollowTags = true;
+      if (o === "--no-recurse-submodules") semSubmodulos = true;
       if (!OPCOES_PUSH.has(o) && !OPCAO_CURTA.test(o)) return NEGA_PUSH;
     } else posicionais.push(o);
   }
-  if (!semFollowTags || posicionais.length !== 2) return NEGA_PUSH;
+  if (!semFollowTags || !semSubmodulos || posicionais.length !== 2) return NEGA_PUSH;
   const [remoto, refspec] = posicionais;
   if (!/^\w[\w.-]*$/.test(remoto) || !REFSPEC.test(refspec) || refspec.includes("..")) return NEGA_PUSH;
   return null;
@@ -138,12 +140,27 @@ function analisarApi(a: string[]): Publicacao | null {
   return null;
 }
 
+// `gh pr create` sem --head pode oferecer e fazer um push do branch atual, que o gancho não examina. Sem o dono só passa
+// com o branch dado (--head <branch> ou --head=<branch>), no prefixo agente/: com --head o gh não faz push nenhum.
+const BRANCH_DO_AGENTE = /^agente\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const PR_CREATE_NEGA = ghNega("gh pr create fora da forma aceita sem o dono: gh pr create --head agente/<nome> (ou --head=agente/<nome>), com o branch já enviado por git push, para o gh não fazer push por conta própria");
+
+function analisarPrCreate(a: string[]): Publicacao | null {
+  const heads: string[] = [];
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === "--head") { if (i + 1 >= a.length) return PR_CREATE_NEGA; heads.push(a[++i]); }
+    else if (a[i].startsWith("--head=")) heads.push(a[i].slice(7));
+  }
+  return heads.length && heads.every((h) => BRANCH_DO_AGENTE.test(h) && !h.includes("..")) ? null : PR_CREATE_NEGA;
+}
+
 function analisarGh(c: Comando): Publicacao | null {
   const a = c.args.map(semNeutro);
   if (!a.length) return null;
   // Ajuda e versão só valem quando nenhuma outra opção vem junto (uma opção pode ter "--help" como valor).
   if (a.some((t) => t === "--help" || t === "--version") && a.every((t) => t === "--help" || t === "--version" || !t.startsWith("-"))) return null;
   if (a[0] === "api") return analisarApi(a.slice(1));
+  if (a[0] === "pr" && a[1] === "create") return analisarPrCreate(a.slice(2));
   const livre = GH_LIVRE[a[0]];
   if (livre === "*" || (Array.isArray(livre) && a[1] !== undefined && livre.includes(a[1]))) return null;
   return ghNega(`gh ${a.slice(0, 2).join(" ")}, que não está entre os comandos do gh que passam sem o dono (pr create|view|list|diff|checks|status|comment|edit|checkout, issue, run e workflow view|list|watch, release view|list|download, repo view|list|clone, auth status, search, e gh api só de leitura)`);
@@ -151,10 +168,15 @@ function analisarGh(c: Comando): Publicacao | null {
 
 // ── npm, pnpm, yarn, bun ────────────────────────────────────────────────────
 
+// O npm (e os parecidos) resolve abreviação inequívoca do subcomando: pu, pub, publ, publi, publis e publish publicam.
+const SUBCOMANDO_PUBLISH = /^pu(?:b(?:l(?:i(?:s(?:h)?)?)?)?)?$/;
+
 function analisarPublish(c: Comando): Publicacao | null {
   if (!["npm", "pnpm", "yarn", "bun"].includes(c.nome)) return null;
-  if (!c.args.some((k) => semNeutro(k) === "publish") || c.args.some((k) => k === "--dry-run")) return null;
-  return { regra: "publicar-npm", oQue: `${c.nome} publish` };
+  if (!c.args.some((k) => SUBCOMANDO_PUBLISH.test(semNeutro(k)))) return null;
+  // Simulação só com --dry-run sozinho: --dry-run=false e --no-dry-run publicam de verdade.
+  const simula = c.args.includes("--dry-run") && !c.args.some((k) => k === "--no-dry-run" || k.startsWith("--dry-run="));
+  return simula ? null : { regra: "publicar-npm", oQue: `${c.nome} publish (também na forma abreviada), que só passa como simulação com --dry-run sozinho` };
 }
 
 // `dgclaw agente publicar-sozinho <agente> ligar` concede a um agente o direito de publicar sem o dono: só com ele presente.

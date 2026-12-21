@@ -16,7 +16,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Causa:** a trava listava o que é perigoso. Cada rodada consertava os casos achados e deixava de fora o seguinte, porque a
   lista do que publica é aberta (o git, o gh e os servidores MCP ganham comandos novos), e a leitura do `.git` para adivinhar
   o branch principal dependia de um arquivo que pode estar desatualizado.
-- **Correção:** inverter a regra. Só passa sem o dono a forma conhecida (`git push --no-follow-tags <remoto>
+- **Correção:** inverter a regra. Só passa sem o dono a forma conhecida (`git push --no-follow-tags --no-recurse-submodules <remoto>
   HEAD:refs/heads/agente/<nome>`, uma lista curta de `gh`, MCP de leitura e de abrir pull request); todo o resto espera o dono.
   A falha também fecha: exceção ao analisar, comando longo que parece publicar e gancho que não funciona (autoteste) negam.
 - **Regra:** trava por lista de proibidos nunca fecha. Aceite só a forma conhecida e negue o resto, e faça toda falha da

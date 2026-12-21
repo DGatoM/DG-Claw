@@ -9,12 +9,12 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
 pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) só deixa passar,
-sem você, o que ele reconhece, e o resto espera. Passa sem você: `git push [-u] --no-follow-tags <remoto>
+sem você, o que ele reconhece, e o resto espera. Passa sem você: `git push [-u] --no-follow-tags --no-recurse-submodules <remoto>
 HEAD:refs/heads/agente/<nome>` (um branch com o nome começando por `agente/`, que nunca é o principal), os comandos `gh` de
-ler, abrir e comentar pull request e issue (`pr create|view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run`,
+ler, abrir e comentar pull request e issue (`pr create --head agente/<nome>`, `pr view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run`,
 `workflow`, `release view|list|download`, `repo view|list|clone`, `auth status`, `search`), `gh api` só de leitura e as
 ferramentas MCP de ler, abrir pull request, criar branch e comentar. Espera por você: qualquer outro `git push`, `gh pr
-merge`, `gh pr ready`, `gh release`, `gh api` que escreve ou usa graphql, `npm publish` (e `pnpm`, `yarn`, `bun`), ligar o
+merge`, `gh pr ready`, `gh release`, `gh api` que escreve ou usa graphql, `npm publish` (e `pnpm`, `yarn`, `bun`, também abreviado, como `npm pub`), uma chamada que parece publicar e esconde um comando em `$(...)`, crase ou `<(...)`, ligar o
 `publicar-sozinho` de um agente por dentro de uma sessão de agente e as ferramentas do GitHub que gravam ou juntam. A
 reflexão, a consolidação e os crons de post e de comentários, que rodam fora da conversa, passam pelo mesmo gancho. O
 agente prepara tudo num branch `agente/<nome>` e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma

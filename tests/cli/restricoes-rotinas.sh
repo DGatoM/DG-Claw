@@ -177,7 +177,7 @@ printf 'ref: refs/heads/feat/x\n' >"$TMP/repo-gancho/.git/HEAD"
 CMD_GANCHO="$(grep -h '^{' "$TMP/g.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD_GANCHO" >"$TMP/h1.txt" 2>&1
 afirma "o gancho nega git push origin main na rotina" grep -q '"permissionDecision":"deny"' "$TMP/h1.txt"
-printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags origin HEAD:refs/heads/agente/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
+printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
 nega "o gancho deixa passar o push de branch proprio na forma aceita" grep -q deny "$TMP/h2.txt"
 printf '{"config":{"publicarSozinho":true}}\n' >"$ETC/runner.json"
 gancho >"$TMP/g.txt" 2>&1
