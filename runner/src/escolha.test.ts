@@ -125,75 +125,17 @@ test("o catálogo ilegível deixa só o padrão possível, com o motivo", () => 
   assert.equal(provedorDoVocabulario("codex-cli"), "codex");
 });
 
-// --- aviso de modelo não reconhecido: a escolha do motor fica como sempre foi, só o aviso é novo ---
-
-const semCache = () => pastaTemporaria("sem-cache");
 // Montada em pedaços para o gitleaks não ler o teste como uma chave de verdade.
 const CHAVE_FALSA = "sk-" + "teste-" + "x".repeat(24);
 
-test("Codex com modelo inválido: cai no Claude como antes e traz o aviso, com a frase sobre restrições", () => {
-  const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-9-inexistente" }, catalogo, codexHome: semCache() });
-  assert.deepEqual(r.escolha, { provedor: "claude", auth: "assinatura", modelo: "", origem: "padrao" });
-  assert.match(r.avisoDeModelo ?? "", /^Quando esta sessão abriu, o modelo configurado para ela não foi reconhecido, e ela abriu no Claude, com outra escolha\./);
-  assert.match(r.avisoDeModelo ?? "", /escolha para esta sessão um modelo da lista/);
-  assert.match(r.avisoDeModelo ?? "", /dgclaw agente restricoes/, "Codex pedido: a frase sai");
-  assert.doesNotMatch(r.avisoDeModelo ?? "", /gpt-9-inexistente/);
-});
-
-test("Claude com modelo inválido: cai no padrão e traz o aviso, sem a frase sobre restrições", () => {
-  const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "claude", model: "opus-9" }, catalogo, codexHome: semCache() });
-  assert.deepEqual(r.escolha, { provedor: "claude", auth: "assinatura", modelo: "", origem: "padrao" });
-  assert.match(r.avisoDeModelo ?? "", /ela abriu no Claude/);
-  assert.doesNotMatch(r.avisoDeModelo ?? "", /restricoes/, "só Claude: a frase não sai");
-});
-
-test("Claude pedido com modelo inválido e Codex herdado: a frase sobre restrições sai", () => {
-  const r = resolverEscolha({
-    arquivoProvedor: arquivoProvedor(),
-    sessao: { provider: "claude", model: "opus-9" },
-    config: { provider: "codex-cli" },
-    catalogo,
-    codexHome: semCache(),
-  });
-  assert.equal(r.escolha.provedor, "codex");
-  assert.match(r.avisoDeModelo ?? "", /ela abriu no Codex/);
-  assert.match(r.avisoDeModelo ?? "", /dgclaw agente restricoes/);
-});
-
-test("modelo válido no Codex e no Claude: escolha igual e nenhum aviso", () => {
-  const c = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-5.5" }, catalogo, codexHome: semCache() });
-  assert.deepEqual(c.escolha, { provedor: "codex", auth: "assinatura", modelo: "gpt-5.5", origem: "descritor" });
-  assert.equal(c.avisoDeModelo, undefined);
-  const k = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "claude", model: "sonnet" }, catalogo });
-  assert.deepEqual(k.escolha, { provedor: "claude", auth: "assinatura", modelo: "claude-sonnet-5-5", origem: "descritor" });
-  assert.equal(k.avisoDeModelo, undefined);
-});
-
-test("sessão só com modelo inválido e Codex herdado gera aviso com a frase das restrições; forma de pagar inválida não gera", () => {
-  const soModelo = resolverEscolha({ arquivoProvedor: arquivoProvedor(), sessao: { model: "qualquer" }, config: { provider: "codex-cli" }, catalogo });
-  assert.deepEqual(soModelo.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "descritor" });
-  assert.match(soModelo.avisoDeModelo ?? "", /ela abriu no Codex/);
-  assert.match(soModelo.avisoDeModelo ?? "", /elas não valem no Codex/);
-  const authRuim = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "token", model: "qualquer" }, catalogo, codexHome: semCache() });
-  assert.equal(authRuim.avisoDeModelo, undefined, "aqui o problema não é só o modelo");
-});
-
-test("o valor digitado do modelo não aparece no aviso nem nos problemas, nem com a forma de pagar também inválida", () => {
+test("o valor digitado do modelo não aparece nos problemas, nem com a forma de pagar também inválida", () => {
   for (const config of [
     { provider: "codex-cli", model: CHAVE_FALSA },
     { provider: "claude", auth: "assinatura", model: CHAVE_FALSA },
     { provider: "codex-cli", auth: "token", model: CHAVE_FALSA },
   ]) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome: semCache() });
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome: pastaTemporaria("sem-cache") });
+    assert.ok(r.problemas.length > 0, JSON.stringify(config));
     assert.equal(JSON.stringify(r.problemas).includes(CHAVE_FALSA), false, JSON.stringify(config));
-    assert.equal((r.avisoDeModelo ?? "").includes(CHAVE_FALSA), false);
   }
-});
-
-test("vale o aviso do primeiro nível em que o modelo falhou (o provedor pedido por ele decide a frase)", () => {
-  const arq = arquivoProvedor();
-  fs.writeFileSync(arq, JSON.stringify({ provedor: "claude", auth: "assinatura", modelo: "primeiro-ruim" }));
-  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "claude", model: "segundo-ruim" }, catalogo });
-  assert.match(r.avisoDeModelo ?? "", /ela abriu no Claude/);
-  assert.doesNotMatch(r.avisoDeModelo ?? "", /restricoes/);
 });

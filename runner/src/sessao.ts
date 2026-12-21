@@ -281,8 +281,6 @@ export class Sessao extends EventEmitter {
   /** O motor e a escolha do último spawn (ou a resolvida no construtor, antes do primeiro). */
   motor: Motor;
   escolhaVigente: EscolhaEfetiva;
-  /** O aviso de modelo não reconhecido calculado junto com `escolhaVigente`: vale enquanto a sessão durar, mesmo que o cadastro seja corrigido sem reiniciar. Fica só na memória (não vai ao estado nem ao runner-state.json). */
-  avisoDeModeloVigente: string | undefined;
   /** O contexto do último spawn: dele saem o ambiente e a checagem de login/chave. */
   ctxVivo: CtxMotor | null = null;
   modoDoUltimoSpawn: "retomar" | "nova" | null = null;
@@ -344,7 +342,6 @@ export class Sessao extends EventEmitter {
     this.uso = new MedidorDeUso(path.join(path.dirname(this.arquivoDeEstado), "uso.json"), Date.now, this.a("uso"));
     const inicial = this.lerEscolha();
     this.escolhaVigente = inicial.escolha;
-    this.avisoDeModeloVigente = inicial.avisoDeModelo;
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
     const agora = Date.now();

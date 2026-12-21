@@ -128,21 +128,6 @@ export interface SaidaDaEscolha {
   problemas: Problema[];
   /** O catálogo que valeu (o de emergência, se o arquivo não pôde ser lido). */
   catalogo: Catalogo;
-  /** Só o modelo do nível era inválido (o provedor e a forma de pagar valiam): o agente abriu com outra escolha e o dono precisa saber por quê. */
-  avisoDeModelo?: string;
-}
-
-/** Texto fixo: o valor digitado do modelo nunca entra (pode ser uma chave colada no lugar errado). */
-function montarAvisoDeModelo(pedido: NomeProvedor, valeu: NomeProvedor): string {
-  const nomeValeu = valeu === "codex" ? "Codex" : "Claude";
-  const partes = [
-    `Quando esta sessão abriu, o modelo configurado para ela não foi reconhecido, e ela abriu no ${nomeValeu}, com outra escolha.`,
-    "Para corrigir, escolha para esta sessão um modelo da lista ou o modelo padrão do provedor.",
-  ];
-  if (pedido === "codex" || valeu === "codex") {
-    partes.push("Se este agente tem restrições (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas não valem no Codex.");
-  }
-  return partes.join(" ");
 }
 
 export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
@@ -177,10 +162,6 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
   dele(ent.sessao, "a sessão no descritor (sessoes[].provider/model/auth)");
   dele(ent.config, "o config do descritor (config.provider/model/auth)");
 
-  let pedidoInvalido: NomeProvedor | undefined;
-  const com = (saida: SaidaDaEscolha): SaidaDaEscolha =>
-    pedidoInvalido ? { ...saida, avisoDeModelo: montarAvisoDeModelo(pedidoInvalido, saida.escolha.provedor) } : saida;
-
   for (const n of niveis) {
     const nome = n.provider ? provedorDoVocabulario(n.provider) : "claude";
     if (!nome) {
@@ -204,22 +185,14 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
     }
     try {
       const v = validar(cat, nome, n.auth ?? "assinatura", n.model ?? "", { codexHome: ent.codexHome });
-      return com({ escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat });
+      return { escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat };
     } catch (err) {
       if (!(err instanceof ErroCatalogo)) throw err;
-      if (!pedidoInvalido && n.model) {
-        try {
-          validar(cat, nome, n.auth ?? "assinatura", "", { codexHome: ent.codexHome });
-          pedidoInvalido = nome;
-        } catch {
-          // o provedor ou a forma de pagar também são inválidos: não é só o modelo
-        }
-      }
       problemas.push({
         motivo: `${n.nome} tem uma escolha inválida: ${err.message}`,
         comoResolver: "corrigir a escolha pelo painel (Provedor do agente); caindo para o próximo nível",
       });
     }
   }
-  return com({ escolha: padrao, problemas, catalogo: cat });
+  return { escolha: padrao, problemas, catalogo: cat };
 }

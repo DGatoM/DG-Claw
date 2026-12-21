@@ -193,7 +193,6 @@ module.exports = function registrarRotasDeProvedor(router, { CONFIG, cofre, serv
         auth: corpo.auth ?? null,
         modelo: corpo.modelo ?? '',
         rotulo: corpo.rotulo ?? null,
-        ...(typeof corpo.avisoDeModelo === 'string' && corpo.avisoDeModelo ? { avisoDeModelo: corpo.avisoDeModelo } : {}),
         conferido: corpo.conferido ?? null,
         login: corpo.login ?? { estado: 'nenhum' },
         chaves,

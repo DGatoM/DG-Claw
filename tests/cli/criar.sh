@@ -278,25 +278,4 @@ criar_agente dns2 --nome "Dns Dois"
 nega "DNS publico: o podman create nao leva --dns" grep -q '^podman create .*--dns' "$STUB_LOG"
 afirma "o create aconteceu" grep -q '^podman create ' "$STUB_LOG"
 
-echo "criar: --modelo fora da lista conhecida"
-preparar
-criar_agente mod1 --nome "Mod Um" --provedor codex --modelo modelo-que-nao-existe
-afirma "modelo fora da lista: avisa que nao esta na lista conhecida" grep -q "o modelo informado nao esta na lista conhecida do codex" "$TMP/saida.txt"
-afirma "modelo fora da lista no Codex: repete o aviso sobre restricoes" grep -q 'mantenha-o no Claude' "$TMP/saida.txt"
-afirma "modelo fora da lista: o agente foi criado mesmo assim" jq -e '.agentes[] | select(.slug=="mod1")' "$ETC/agentes.json"
-CHAVE_FALSA="sk-""teste-""$(printf 'x%.0s' $(seq 1 24))"
-criar_agente mod1b --nome "Mod Um B" --provedor codex --modelo "$CHAVE_FALSA"
-nega "o valor digitado do modelo nao aparece na saida do criar" grep -Fq -- "$CHAVE_FALSA" "$TMP/saida.txt"
-afirma "chave no --modelo: o aviso continua saindo" grep -q "o modelo informado nao esta na lista conhecida" "$TMP/saida.txt"
-criar_agente mod2 --nome "Mod Dois" --modelo OPUS
-nega "apelido do catalogo (sem diferenciar maiusculas): nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
-criar_agente mod2b --nome "Mod Dois B" --modelo ' opus '
-nega "espacos nas pontas do modelo: nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
-criar_agente mod3 --nome "Mod Tres" --provedor codex --modelo gpt-5.5
-nega "modelo da lista: nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
-criar_agente mod4 --nome "Mod Quatro"
-nega "sem --modelo: nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
-DGCLAW_CATALOGO="$TMP/nao-existe.json" criar_agente mod5 --nome "Mod Cinco" --modelo qualquer
-afirma "catalogo ausente: avisa que nao deu para conferir" grep -q 'nao deu para conferir o modelo informado' "$TMP/saida.txt"
-
 fim

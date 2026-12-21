@@ -149,10 +149,9 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   s.marcarAtividade();
   encerrarIncidenteDeLogin(s);
 
-  const { escolha, problemas, catalogo, avisoDeModelo } = s.lerEscolha();
+  const { escolha, problemas, catalogo } = s.lerEscolha();
   for (const p of problemas) log.erro(s.a("escolha"), p.motivo, p.comoResolver);
   s.escolhaVigente = escolha;
-  s.avisoDeModeloVigente = avisoDeModelo;
   s.motor = motorDe(escolha.provedor);
 
   // O id guardado só abre no CLI e na conta que o criaram. Sem `escolha` gravada (estado

@@ -7,19 +7,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Aviso quando o modelo de um agente não é reconhecido.** Um agente cadastrado com um modelo que não está na lista do
-provedor abre com outra escolha, em geral o Claude, sem dizer por quê. A escolha do motor continua como antes. A
-novidade é a explicação: o cartão "Modelo e autenticação" do painel do agente diz que o modelo não foi reconhecido e em
-qual provedor a sessão abriu, até o agente reiniciar. O comando `dgclaw agente criar --modelo` também avisa quando o
-modelo não está na lista conhecida, e cria o agente mesmo assim. O valor digitado como modelo não aparece nesses avisos
-e deixa de ir para o log quando não é reconhecido.
-
-### Como atualizar (modelo não reconhecido)
-
-Antes de escolher o Codex para um agente, confira se ele tem restrições (`dgclaw agente restricoes <nome>`) ou
-ferramentas negadas: elas não valem no Codex, e nesse caso o melhor é manter o agente no Claude. Para corrigir o modelo,
-escolha para o agente um modelo da lista ou o modelo padrão do provedor. Um agente que você deixou parado continua com a
-imagem antiga e só ganha o aviso depois que o Admin recriar esse agente.
+**O valor digitado como modelo não aparece mais em erros e logs.** Quando o modelo de um agente não está na lista do
+provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam
+o que foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só
+que o modelo informado não existe e mostra os modelos válidos. A escolha do motor continua como antes.
 
 ## [1.2.2] - 2026-12-16
 
