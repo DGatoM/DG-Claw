@@ -177,7 +177,7 @@ printf 'ref: refs/heads/feat/x\n' >"$TMP/repo-gancho/.git/HEAD"
 CMD_GANCHO="$(grep -h '^{' "$TMP/g.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD_GANCHO" >"$TMP/h1.txt" 2>&1
 afirma "o gancho nega git push origin main na rotina" grep -q '"permissionDecision":"deny"' "$TMP/h1.txt"
-printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags origin HEAD:refs/heads/feat/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
+printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags origin HEAD:refs/heads/agente/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
 nega "o gancho deixa passar o push de branch proprio na forma aceita" grep -q deny "$TMP/h2.txt"
 printf '{"config":{"publicarSozinho":true}}\n' >"$ETC/runner.json"
 gancho >"$TMP/g.txt" 2>&1
@@ -199,6 +199,34 @@ afirma "sem o trava-conversa.js: diz o que fazer" grep -q 'O que fazer' "$TMP/er
 if [ ! -f /opt/dgclaw/app/runner/dist/trava-conversa.js ]; then
     afirma "sem o trava-conversa.js: o log registra a recusa" grep -q 'RECUSADA' "$TMP/l2.log"
 fi
+# O autoteste do gancho: modulo faltando ou cortado, e gancho que nao nega, recusam a rotina (o motor nao e chamado).
+recusa_rotina() {
+    local dist="$1" log="$2"
+    env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$dist" \
+        bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$log'" 2>"$TMP/err-auto.txt"
+}
+if [ ! -f /opt/dgclaw/app/runner/dist/trava-conversa.js ]; then
+    SEM_DONO="$TMP/dist-sem-dono"; mkdir -p "$SEM_DONO"; cp -r "$DIST/." "$SEM_DONO/"; rm -f "$SEM_DONO/trava-dono.js"
+    nega "sem o trava-dono.js: a rotina nao roda" recusa_rotina "$SEM_DONO" "$TMP/l-auto1.log"
+    afirma "sem o trava-dono.js: diz que o autoteste falhou e o que fazer" grep -q 'autoteste da trava de publicacao falhou.*O que fazer' "$TMP/err-auto.txt"
+    SEM_PUB="$TMP/dist-sem-publicar"; mkdir -p "$SEM_PUB"; cp -r "$DIST/." "$SEM_PUB/"; rm -f "$SEM_PUB/trava-publicar.js"
+    nega "sem o trava-publicar.js: a rotina nao roda" recusa_rotina "$SEM_PUB" "$TMP/l-auto2.log"
+    CORTADO="$TMP/dist-cortado"; mkdir -p "$CORTADO"; cp -r "$DIST/." "$CORTADO/"; head -c 700 "$DIST/trava-publicar.js" >"$CORTADO/trava-publicar.js"
+    nega "trava-publicar.js cortado: a rotina nao roda" recusa_rotina "$CORTADO" "$TMP/l-auto3.log"
+    PRINC="$TMP/dist-principal-cortado"; mkdir -p "$PRINC"; cp -r "$DIST/." "$PRINC/"; head -c 900 "$DIST/trava-conversa.js" >"$PRINC/trava-conversa.js"
+    nega "trava-conversa.js cortado (sai 0 sem a marca de ok): a rotina nao roda" recusa_rotina "$PRINC" "$TMP/l-auto4.log"
+    afirma "a recusa fica no log da rotina" grep -q 'RECUSADA' "$TMP/l-auto4.log"
+fi
+FALSO_RUIM="$TMP/dist-falso-ruim"; mkdir -p "$FALSO_RUIM"; printf '%s\n' 'process.exit(1);' >"$FALSO_RUIM/trava-conversa.js"
+nega "gancho que falha no autoteste: a rotina nao roda" recusa_rotina "$FALSO_RUIM" "$TMP/l-auto5.log"
+# O gancho tem log proprio (sufixo .trava), para girar o arquivo sem mexer no log da rotina.
+gancho >"$TMP/g-log.txt" 2>&1
+printf '{"config":{}}\n' >"$ETC/runner.json"
+gancho >"$TMP/g-log.txt" 2>&1
+afirma "o gancho grava num log proprio ao lado do log da rotina" grep -q "'--log' '$TMP/l.log.trava'" "$TMP/g-log.txt"
+nega "o gancho nao grava no proprio log da rotina" grep -q "'--log' '$TMP/l.log'" "$TMP/g-log.txt"
+afirma "o matcher cobre toda ferramenta MCP" grep -q 'Bash|Monitor|mcp__\.\*' "$TMP/g-log.txt"
+
 # Caminho com espaco, aspas simples e cifrao vira literal no comando do gancho.
 ESTRANHO="$TMP/pasta com 'aspas' e \$cifrao"
 mkdir -p "$ESTRANHO"
