@@ -31,9 +31,6 @@ export interface SemRecibo {
   /** true depois que algum byte deste envio foi escrito no terminal (marcado imediatamente antes da primeira escrita).
    *  Sem ele, parar ou reiniciar o terminal devolve o pedido para a frente da fila em vez de retê-lo como incerto. */
   escreveuAlgo?: boolean;
-  /** O valor de `entradasManuais` logo depois da última escrita do TEXTO deste envio (não do Enter). Se for o mesmo quando o envio é
-   *  retido sem Enter, ninguém de fora escreveu no terminal depois do texto: o pedido nunca chegou ao CLI (ver ItemDaFila.naoEnviado). */
-  entradasAposEscrita?: number;
   /** true para o comando de barra (/compact, /clear): não tem o recibo do prompt (UserPromptSubmit). Fica em
    *  `Sessao.barraPendente`, no disco, até o recibo próprio (PreCompact) ou até ser retido como incerto. */
   barra?: boolean;
@@ -302,7 +299,7 @@ export function talvezSoltarFila(s: Sessao): void {
       if (entrada.parada) {
         // Só a caixa que mudou (rascunho, diálogo) suspende a digitação: terminal trocado ou sem hooks não deixam nada na caixa.
         if (entrada.parada.tipo === "caixa") suspenderPorRascunho(s);
-        reter(s, item, entrada.parada.motivo, entrada);
+        reter(s, item, entrada.parada.motivo);
         talvezSoltarFila(s);
         return;
       }
@@ -345,7 +342,7 @@ export function talvezSoltarFila(s: Sessao): void {
         "conferir se o pedido chegou ao agente; o texto fica guardado como incerto e, se não foi atendido, reenviar pela conversa",
       );
       // O texto pode ter sido digitado em parte: fica retido, nunca é digitado de novo sozinho.
-      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio", entrada);
+      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio");
     })
     .finally(() => {
       s.soltandoFila = false;
@@ -513,7 +510,7 @@ function registrarDescarteDeOutraConversa(s: Sessao, item: ItemDaFila, escrito: 
     `${escrito ? "parei" : "descartei"} o pedido ${item.id ?? "?"} (${item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa` +
       (escrito ? `; o texto já estava na caixa do terminal${comEnter ? ", com o Enter já dado" : ", sem Enter"}, e fica retido como incerto (não repeto o Enter nem o reenvio sozinho)` : "; nada foi escrito no terminal"),
     escrito
-      ? "abrir o terminal do agente (aba Sessões, botão Terminal) e apagar o texto da caixa (ou usar o Destravar do painel); o pedido não é reenviado sozinho"
+      ? "abrir o terminal do agente (aba Sessões, botão Terminal) e apagar o texto da caixa; o pedido não é reenviado sozinho"
       : "nada a fazer: o pedido era uma instrução para a conversa anterior (por exemplo, o recado de retomada) e não vale nesta",
   );
 }
@@ -531,7 +528,7 @@ export function descartarDeOutraConversa(s: Sessao, entrada: SemRecibo): void {
 }
 
 /** Texto já escrito, antes do primeiro Enter: a conversa mudou. O envio para (nenhum Enter é escrito) e o item fica retido como
- *  incerto, sem a marca `naoEnviado` (nunca volta sozinho). A caixa do terminal fica suspensa, como em qualquer texto parado nela. */
+ *  incerto, e nunca volta sozinho. A caixa do terminal fica suspensa, como em qualquer texto parado nela. */
 export function pararPorOutraConversa(s: Sessao, entrada: SemRecibo): false {
   entrada.outraConversa = true;
   entrada.interrompido = true;
@@ -569,18 +566,13 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
 
 /** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
  *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
-/** Provedor, conta e id da conversa de agora: com quem um pedido retido falaria se fosse entregue neste momento. */
+/** Provedor, conta e id da conversa de agora (formato de `soNaConversa`). */
 export function destinoDaSessao(s: Sessao, sessionId: string | null | undefined = s.estado.sessionId): string {
   const e = s.escolhaAtual();
   return `${e.provedor}|${e.auth}|${sessionId ?? ""}`;
 }
 
-/** Um texto com `\r` ou outro caractere de controle (fora `\n` e `\t`) pode ter acionado o envio por si só ao ser escrito no terminal:
- *  a falta do nosso Enter não prova que o CLI não o recebeu. */
-const TEM_CONTROLE = /[\u0000-\u0008\u000b-\u001f\u007f]/;
-export const textoSemControle = (texto: string): boolean => !TEM_CONTROLE.test(texto);
-
-export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: SemRecibo): void {
+export function reter(s: Sessao, item: ItemDaFila, motivo: string): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
   if (s.barraPendente?.item === item) s.barraPendente = null;
@@ -588,10 +580,6 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, entrada?: Sem
   const j = s.filaQuandoIdle.indexOf(item);
   if (j >= 0) s.filaQuandoIdle.splice(j, 1);
   item.incerto = true;
-  // Texto escrito, nenhum Enter nosso e nenhuma escrita de fora depois dele: o CLI não recebeu o pedido.
-  if (entrada && !entrada.enterEscrito && entrada.escreveuAlgo && !entrada.outraConversa && entrada.entradasAposEscrita === s.entradasManuais && textoSemControle(item.texto)) item.naoEnviado = true;
-  else delete item.naoEnviado;
-  item.destino = destinoDaSessao(s);
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
   descartarRetidosAlemDoLimite(s);
@@ -731,60 +719,26 @@ export function devolverSemRecibo(s: Sessao, motivo: string): void {
   const pendentes = s.semRecibo;
   s.semRecibo = [];
   for (const e of pendentes) {
-    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo, e);
+    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo);
   }
   // O comando de barra (em digitação ou à espera do recibo próprio) não está em semRecibo, mas também está marcado como digitado.
   const barra = s.barraPendente;
-  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`, barra);
+  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`);
   const emVoo = s.itemEmVoo;
   if (emVoo && emVoo.digitado && s.soltandoFila && !emVoo.incerto) reter(s, emVoo, `a digitação foi interrompida no meio (${motivo})`);
-}
-
-/** Terminal novo (a caixa dele está vazia): os pedidos retidos que nunca chegaram ao CLI (`naoEnviado`: o texto foi escrito, nenhum Enter
- *  foi dado e ninguém de fora escreveu depois) voltam para a FRENTE da fila, em ordem, limpos das marcas, e são entregues uma vez. Os
- *  incertos comuns continuam retidos e nunca vão sozinhos. */
-export function devolverNaoEnviadosParaAFila(s: Sessao): void {
-  const destino = destinoDaSessao(s);
-  const volta = (it: ItemDaFila) => it.naoEnviado === true && it.destino === destino && textoSemControle(it.texto);
-  const voltam = s.retidos.filter(volta);
-  if (voltam.length === 0) return;
-  s.retidos = s.retidos.filter((it) => !volta(it));
-  for (const it of voltam) limparMarcasDeRetido(it);
-  s.filaQuandoIdle.unshift(...voltam);
-  log.info(
-    s.a("entrada"),
-    `${voltam.length} pedido(s) retido(s) (${voltam.map((it) => it.id ?? "?").join(", ")}) tinham sido escritos no terminal antigo sem nenhum Enter, então o agente nunca os recebeu; ` +
-      `voltam para a frente da fila e saem uma vez no terminal novo`,
-  );
-  espelharFila(s);
-}
-
-/** O item deixa de ser retido: sem as marcas de digitado, incerto e não enviado, é um pedido comum da fila. */
-export function limparMarcasDeRetido(it: ItemDaFila): void {
-  delete it.digitado;
-  delete it.incerto;
-  delete it.naoEnviado;
-  delete it.destino;
 }
 
 /** O que o disco guardava no boot: os retidos (incertos) continuam retidos, e os digitados sem recibo (o runner
  *  parou antes do recibo, ou no meio de um comando de barra) também ficam retidos: nunca são digitados de novo. */
 export function recuperarDoDisco(s: Sessao): void {
   const fila: ItemDaFila[] = [];
-  const naoEnviados: ItemDaFila[] = [];
   let mudou = false;
   for (const it of s.filaQuandoIdle) {
     if (!it.id) {
       it.id = randomUUID().slice(0, 8);
       mudou = true;
     }
-    if (it.incerto && it.naoEnviado && it.destino === destinoDaSessao(s) && textoSemControle(it.texto)) {
-      // O runner reiniciou, então o terminal é novo: o pedido nunca chegou ao CLI e volta para a frente da fila.
-      limparMarcasDeRetido(it);
-      naoEnviados.push(it);
-      mudou = true;
-      log.info(s.a("fila"), `o pedido ${it.id} (${it.texto.length} caracteres) tinha sido escrito no terminal sem nenhum Enter antes do runner parar; o agente nunca o recebeu, então ele volta para a frente da fila`);
-    } else if (it.incerto) {
+    if (it.incerto) {
       s.retidos.push(it);
       log.aviso(
         s.a("fila"),
@@ -805,7 +759,7 @@ export function recuperarDoDisco(s: Sessao): void {
       fila.push(it);
     }
   }
-  s.filaQuandoIdle = [...naoEnviados, ...fila];
+  s.filaQuandoIdle = fila;
   const antes = s.retidos.length;
   descartarRetidosAlemDoLimite(s);
   if (mudou || s.retidos.length !== antes) espelharFila(s);

@@ -451,8 +451,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     return itens.some((i) => i?.id === id);
   };
 
-  /** Parada pedida: o recado de retomada não pode mais ser entregue, onde quer que esteja. Sai da fila; sai dos retidos quando
-   *  voltaria sozinho para a fila (`naoEnviado`: o terminal parado o deixava escrito sem Enter); e, se está sendo digitado ou
+  /** Parada pedida: o recado de retomada não pode mais ser entregue, onde quer que esteja. Sai da fila; e, se está sendo digitado ou
    *  espera recibo, é marcado como de uma conversa que não existe (`CONVERSA_CANCELADA`), o que interrompe as escritas que
    *  faltam. O arquivo da fila é regravado AQUI, antes de o chamador limpar o turno e de a sessão poder ser retomada. */
   const descartarRecadoNaoDigitado = (): void => {
@@ -461,15 +460,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     let mudou = false;
     const i = s.filaQuandoIdle.findIndex((x) => x.id === id && x !== s.itemEmVoo);
     if (i >= 0) { s.filaQuandoIdle.splice(i, 1); mudou = true; }
-    const j = s.retidos.findIndex((x) => x.id === id && x.naoEnviado);
-    if (j >= 0) { s.retidos.splice(j, 1); mudou = true; }
     const emVoo = [s.itemEmVoo, ...s.semRecibo.map((e) => e.item), s.barraPendente?.item].find((x) => x?.id === id);
     if (emVoo && emVoo.soNaConversa !== CONVERSA_CANCELADA) { emVoo.soNaConversa = CONVERSA_CANCELADA; mudou = true; }
     if (!mudou) return;
     if (!espelharFila(s)) {
-      // Sem a gravação o disco ainda tem o recado com `naoEnviado`: um boot o devolveria à fila. Os que estavam nos retidos
-      // ficam lá, mas sem a marca, e a próxima gravação bem-sucedida leva o cancelamento ao disco.
-      for (const x of s.retidos) if (x.id === id) delete x.naoEnviado;
       log.aviso(area, "cancelei o recado de retomada, mas não consegui gravar o arquivo da fila; ele pode voltar no próximo boot");
     }
   };

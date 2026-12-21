@@ -749,32 +749,6 @@ test("retomada: parada pedida com o recado ainda na fila (não digitado) tira o 
   encerrar(m);
 });
 
-test("retomada: parada pedida com o recado retido como naoEnviado tira o recado dos retidos e do disco antes de qualquer retomada", async () => {
-  const antes = recados().length;
-  const m = await subirClaude();
-  await trabalhar(m);
-  const soltar = segurarDigitacao(m);
-  matar(m, "SIGKILL");
-  await esperarAte(() => m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ficar na fila, sem ser digitado");
-  // O terminal parou com o recado já escrito na caixa: ele fica retido, com a marca que o devolveria à fila.
-  const i = m.s.filaQuandoIdle.findIndex(eRecado);
-  const [item] = m.s.filaQuandoIdle.splice(i, 1);
-  item.naoEnviado = true;
-  m.s.retidos.push(item);
-  m.s.parar("a pessoa mandou parar com o recado retido");
-  soltar();
-  assert.equal(m.s.retidos.some(eRecado), false, "saiu dos retidos");
-  assert.equal(m.s.pendentesDaFila().some(eRecado), false);
-  // Fila vazia apaga o arquivo; o que importa é que o recado não esteja nele.
-  const noDisco = fs.existsSync(m.s.arquivoDaFila) ? (JSON.parse(fs.readFileSync(m.s.arquivoDaFila, "utf8")).itens as Array<{ texto: string }>) : [];
-  assert.equal(noDisco.some(eRecado), false, "o cancelamento já está no disco");
-  await m.s.subir("retomar");
-  await esperarAte(() => m.s.estado.status === "idle", 8_000);
-  await dormir(7_500);
-  assert.equal(recados().length, antes, "o recado cancelado nunca chegou ao CLI");
-  encerrar(m);
-});
-
 test("retomada: parada pedida com o recado em voo marca o item como cancelado, para as escritas que faltam", async () => {
   const m = await subirClaude();
   await trabalhar(m);

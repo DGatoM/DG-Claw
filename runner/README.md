@@ -49,7 +49,6 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `GET /api/agents` | a lista (com um item só) |
 | `GET /api/agents/:id` | o estado, mais `codexHome` (só leitura): o CODEX_HOME do último spawn, para ler o rollout do disco; `null` no Claude e antes do primeiro spawn |
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
-| `POST /api/agents/:id/destravar` | corpo `{reenviar?: string[], aceitarDuplicar?: boolean}`. Esvazia a caixa do terminal (um Ctrl+C só, nunca com a caixa vazia, no máximo um a cada 5 s) e devolve para a frente da fila os pedidos retidos pedidos. Exige terminal vivo, agente ocioso, nenhum envio em curso e nenhum diálogo na tela; senão 409 com o motivo e o que fazer. Pedido retido com `chegou: "incerto"` só volta com `aceitarDuplicar: true`. Falhou: nada muda e tudo continua retido. Resposta `{destravado, reenfileirados}` |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
@@ -133,11 +132,6 @@ sessão para saber de quem é o Enter), e os envios de texto de um mesmo termina
 `POST /input` com `submit: true` não colam um texto no meio do outro. O terminal é capturado no começo do
 envio e conferido antes de cada escrita (colagem, tela de confiança, primeiro Enter e repetições): se foi
 trocado, o runner para de escrever e retém o pedido.
-
-Pedido retido que nunca chegou ao CLI: se o envio parou depois de escrever o texto e antes de qualquer Enter, e ninguém de fora escreveu no
-terminal desde então, o item fica `naoEnviado` (visto como `chegou: "nao"` em `retidosLista` do `GET /api/agents/:id`, junto de
-`digitacaoSuspensa`). Terminal novo (spawn, reinício do serviço) devolve esses itens à frente da fila, uma vez; os incertos comuns continuam
-retidos e nunca vão sozinhos. Qualquer escrita de fora com efeito no texto ou Enter tira a marca.
 
 O Enter só se repete se a tela mostrar que o MESMO texto (o final dele, sem contar quebras de linha e moldura)
 continua na caixa de composição. Diálogo (permissão, menu, confiança), tela que não se reconhece ou caixa com
@@ -528,7 +522,7 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   Os dois textos terminam com "Se este histórico não mostra trabalho interrompido, ignore este recado." O item leva o `sessionId`
   da conversa (`soNaConversa`, gravado no arquivo da fila) e a fila o confere antes da primeira escrita e antes do primeiro Enter:
   se a conversa viva mudou antes de qualquer escrita, o texto é descartado com erro no log (nunca é reenviado); se já estava
-  escrito e sem Enter, fica retido como incerto, sem Enter e sem a marca `naoEnviado` (nunca volta sozinho). Sem `sessionId` conhecido
+  escrito e sem Enter, fica retido como incerto, sem Enter, com a digitação suspensa como para qualquer texto parado na caixa (nunca volta sozinho). Sem `sessionId` conhecido
   vale como "mudou". Item sem o campo (qualquer outro pedido) segue como sempre.
   Só quem pode enfileirar é a fila quieta: sem nada na fila, em voo, sem recibo ou como comando de barra; retidos antigos de outros
   pedidos não bloqueiam (só o retido do próprio recado conta, pelo id).

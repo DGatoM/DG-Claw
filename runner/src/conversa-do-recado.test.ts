@@ -81,7 +81,7 @@ test("a conversa certa entrega uma vez; o item sem o campo continua sendo entreg
   assert.equal(promptsDe("sem-o-campo"), 1);
 });
 
-test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica retido como incerto, sem naoEnviado, e não volta sozinho", async () => {
+test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica retido como incerto, e não volta sozinho", async () => {
   const sid = await subirLimpo();
   const texto = "escrito-e-a-conversa-mudou";
   const original = s.escrever;
@@ -99,13 +99,11 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
   await dormir(1_000);
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
-  assert.equal(retido.naoEnviado, undefined, "nunca volta sozinho para a fila");
   assert.equal(retido.soNaConversa, destinoDaSessao(s, sid));
   assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
   assert.notEqual(s.digitacaoSuspensaEm, null, "a caixa tem o texto, então a digitação fica parada");
   const noDisco = filaEmDisco().find((i) => i.texto === texto);
   assert.equal(noDisco?.incerto, true);
-  assert.equal(noDisco?.naoEnviado, undefined);
   // Um terminal novo não o devolve à fila: ele continua retido.
   s.estado.sessionId = sid;
   (s.proc as { kill(): void }).kill();
@@ -141,7 +139,6 @@ test("a conversa muda no meio da colagem em pedaços: o resto não é escrito, n
   assert.equal(pedacos, 1, "só o primeiro pedaço foi escrito");
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
-  assert.equal(retido.naoEnviado, undefined);
   assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
   s.estado.sessionId = sid;
   s.retidos = [];
@@ -174,14 +171,13 @@ test("a conversa muda com o Enter engolido: a repetição do Enter não acontece
   assert.equal(enters, 1, "o Enter não foi repetido");
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
-  assert.equal(retido.naoEnviado, undefined);
   assert.equal(promptsDe(texto), 0);
   s.estado.sessionId = sid;
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
 });
 
-test("o destino do recado vale por provedor, conta e conversa; destino sem conversa conhecida não escreve; o vínculo sobrevive a reter e a destravar", async () => {
+test("o destino do recado vale por provedor, conta e conversa; destino sem conversa conhecida não escreve; o vínculo sobrevive a reter", async () => {
   const sid = await subirLimpo();
   const destino = destinoDaSessao(s, sid);
   assert.match(destino, /^[^|]+\|[^|]+\|.+$/, "formato provedor|conta|conversa");
@@ -204,14 +200,10 @@ test("o destino do recado vale por provedor, conta e conversa; destino sem conve
   s.estado.sessionId = null;
   assert.equal(conversaMudou(s, item), true, "sem conversa viva conhecida");
   s.estado.sessionId = sid;
-  // Reter e destravar não apagam o vínculo (limparMarcasDeRetido só limpa as marcas de retido).
-  const { reter, limparMarcasDeRetido } = await import("./sessao/fila.js");
+  // Reter não apaga o vínculo.
+  const { reter } = await import("./sessao/fila.js");
   reter(s, item, "teste do vínculo");
   assert.equal(item.soNaConversa, destino, "o vínculo sobrevive a reter");
-  assert.equal(item.destino, destino, "o destino do retido segue a regra dele");
-  limparMarcasDeRetido(item);
-  assert.equal(item.soNaConversa, destino, "o vínculo sobrevive a destravar");
-  assert.equal(item.destino, undefined);
   s.retidos = [];
   s.filaQuandoIdle = [];
 });

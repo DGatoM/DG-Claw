@@ -35,18 +35,6 @@ antigo não a mostrar depois da atualização, peça ao Admin para regravar a se
 `sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções
 dele, peça que junte a seção "Retomada automática" do modelo novo ao seu arquivo.
 
-**Correção no pedido que ficava preso na caixa do agente.** Quando um envio parava depois de o texto ser escrito e antes do Enter, o pedido
-ficava escrito na caixa do terminal e a conversa não mostrava o que havia acontecido. Agora o balão da conversa mostra "Não chegou ao agente" (ou
-"Não sei se chegou", quando não dá para provar), com o botão **Destravar e reenviar**, e um pedido que nunca chegou ao agente volta sozinho para a
-fila quando o agente é reiniciado. O botão apaga o que estiver escrito e não enviado no terminal do agente (e, no "Não sei se chegou", avisa que o
-agente pode repetir o pedido). Quem usa a API tem `POST /api/v1/agents/<id>/destravar`. Também deixou de aparecer "entregue" quando a mensagem
-apenas entrou na fila. Vale para o Claude e para o Codex.
-
-### Como atualizar (pedido preso na caixa)
-
-O `dgclaw atualizar` padrão já aplica tudo, sem passo manual. O botão **Destravar e reenviar** só funciona depois que o serviço do agente também é
-atualizado; com o serviço antigo, a tela avisa e indica o **Reiniciar**.
-
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.

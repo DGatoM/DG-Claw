@@ -85,11 +85,6 @@ export function digitarEEnviar(
     }
   });
   s.cadeiaDeEnvio = elo;
-  s.enviosNaCadeia += 1;
-  const saiuDaCadeia = () => {
-    s.enviosNaCadeia -= 1;
-  };
-  elo.then(saiuDaCadeia, saiuDaCadeia);
   if (sinal && direto) {
     const desistir = () => {
       if (suporte.comecou || suporte.texto === null) return;
@@ -330,7 +325,6 @@ async function digitar(
     if (envio) envio.escreveuAlgo = true;
     s.escrever(texto);
     esperadas = s.entradasManuais;
-    if (envio) envio.entradasAposEscrita = esperadas;
     await new Promise((r) => setTimeout(r, pausa));
     if (s.proc !== proc) return terminalTrocado(s, envio);
     // O cliente do envio direto desistiu durante a pausa: o Enter não é apertado, e o texto fica na caixa.
@@ -369,7 +363,6 @@ async function digitar(
     s.escrever(pedacoEm(texto, i));
     esperadas = s.entradasManuais;
     i += pedacoEm(texto, i).length;
-    if (envio) envio.entradasAposEscrita = esperadas;
     if (i >= texto.length) {
       // Uma folga depois do último pedaço: o TUI ainda está processando o burst quando o write retorna.
       await new Promise((r) => setTimeout(r, Math.max(120, pausa)));
