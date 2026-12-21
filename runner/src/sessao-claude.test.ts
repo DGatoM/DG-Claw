@@ -4570,3 +4570,30 @@ test("settings por spawn: tui default no Claude", async () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
   assert.equal(cfg.tui, "default");
 });
+
+test("trava de publicação: com o autoteste falhando, o card não abre e a conversa principal abre com o aviso (Claude)", async () => {
+  logarClaude(amb);
+  const { trocarAutotesteParaTeste } = await import("./trava-autoteste.js");
+  trocarAutotesteParaTeste(() => ({ ok: false, motivo: "motivo de teste da trava" }));
+  try {
+    const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+    await card.s.subir("nova");
+    assert.equal(card.s.estado.status, "errored");
+    assert.equal(card.s.estado.statusReason, "runner:trava-publicacao");
+    assert.match(card.s.estado.error ?? "", /motivo de teste da trava/);
+    assert.match(card.s.estado.error ?? "", /O que fazer: /);
+    assert.equal(entradasDe(card.id).length, 0, "o Claude do card não foi aberto");
+
+    const principal = await nova();
+    await principal.s.subir("nova");
+    await esperarAte(() => entradasDe(principal.id).length >= 1, 5_000, "a principal abrir mesmo assim");
+    assert.notEqual(principal.s.estado.status, "errored");
+    await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.modo === "prompt" && String(l.texto).includes("trava-publicacao")), 15_000, "o aviso chegar à conversa principal");
+  } finally {
+    trocarAutotesteParaTeste(null);
+  }
+  // Com o autoteste de verdade (o runner compilado desta árvore), o card abre.
+  const ok = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await ok.s.subir("nova");
+  await esperarAte(() => entradasDe(ok.id).length >= 1, 8_000, "o card abrir com a trava funcionando");
+});

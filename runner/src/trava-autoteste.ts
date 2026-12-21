@@ -8,7 +8,10 @@ export interface ResultadoDoAutoteste { ok: boolean; motivo: string }
 const PRAZO_MS = 30_000;
 let confirmado: Map<string, ResultadoDoAutoteste> = new Map();
 
+let doTeste: ((script: string) => ResultadoDoAutoteste) | null = null;
+
 export function autotesteDaTrava(script: string): ResultadoDoAutoteste {
+  if (doTeste) return doTeste(script);
   const antes = confirmado.get(script);
   if (antes) return antes;
   const r = spawnSync(process.execPath, [script, "--autoteste"], { encoding: "utf8", timeout: PRAZO_MS });
@@ -24,6 +27,11 @@ export function autotesteDaTrava(script: string): ResultadoDoAutoteste {
   }
   confirmado.set(script, resultado);
   return resultado;
+}
+
+/** Só para os testes: troca o autoteste por uma função própria (null devolve o de verdade). */
+export function trocarAutotesteParaTeste(f: ((script: string) => ResultadoDoAutoteste) | null): void {
+  doTeste = f;
 }
 
 /** Só para os testes: esquece o que já foi conferido. */

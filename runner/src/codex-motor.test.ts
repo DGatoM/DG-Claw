@@ -523,3 +523,15 @@ test("vigia do rollout: acento e emoji cortados na fronteira do bloco chegam ín
     }
   }
 });
+
+test("trava de publicação: se o gancho não pôde ser gravado na configuração do Codex, o preparo diz por quê (ctx.travaNaoInstalada)", async () => {
+  const bom = ctxCodex();
+  await motorCodex.preparar(bom);
+  assert.equal(bom.travaNaoInstalada, undefined, "com tudo gravado não há aviso");
+
+  const casa = pastaTemporaria("codex-sem-gravar");
+  fs.mkdirSync(path.join(casa, "config.toml"), { recursive: true }); // um config.toml que é uma pasta: não dá para ler nem gravar
+  const ruim = ctxCodex({ env: { CODEX_HOME: casa, HOME: amb.raiz } });
+  await motorCodex.preparar(ruim);
+  assert.match(ruim.travaNaoInstalada ?? "", /o gancho da trava não foi gravado na configuração do Codex \(.+\)/);
+});
