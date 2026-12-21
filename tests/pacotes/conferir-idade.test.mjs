@@ -752,7 +752,7 @@ test("C: requisito sem hash reprova (o arquivo travado precisa do hash de cada p
 test("C: pip install sem --require-hashes, --no-deps ou --only-binary reprova", () => {
   for (const faltando of ["--require-hashes", "--no-deps", "--only-binary=:all:"]) {
     const cfSem = cf().replace(` ${faltando}`, "");
-    quebra({ containerDepois: cfSem }, new RegExp(`o pip install precisa de ${faltando.replace(/[-.=:]/g, "\\$&")}`));
+    quebra({ containerDepois: cfSem }, new RegExp(`o pip install precisa de ${faltando.replace(/[\\\-.=:]/g, "\\$&")}`));
   }
 });
 
