@@ -720,7 +720,16 @@ def imagens_em_uso(ref, avisos):
                           f"Rode 'sudo dgclaw imagem construir --agora'.")
         else:
             achadas.append((atual, True))
-        slugs = {str(a.get("slug")) for a in (le_json(caminhos()["agentes"], {}).get("agentes") or []) if isinstance(a, dict) and a.get("slug")}
+        slugs = set()
+        try:
+            with open(caminhos()["agentes"], encoding="utf-8") as f:
+                reg = json.load(f)
+            slugs = {str(a.get("slug")) for a in (reg.get("agentes") or []) if isinstance(a, dict) and a.get("slug")}
+        except FileNotFoundError:
+            pass  # sem agentes cadastrados ainda
+        except (OSError, ValueError, AttributeError) as e:
+            # lista de agentes ilegível não é "nenhum agente": as imagens que eles usam ficariam fora da ronda sem ninguém saber
+            avisos.append(f"Não consegui ler a lista de agentes ({limpa(e, 120)}): não sei quais imagens os agentes em execução usam. Confira {caminhos()['agentes']}.")
         r = cmd(["podman", "ps", "--format", "{{.Names}}\t{{.ImageID}}"], timeout=30)
         if r.returncode != 0:
             avisos.append(f"'podman ps' falhou ({limpa(r.stderr, 120)}): não sei quais imagens os agentes em execução usam. Rode 'podman ps' para ver o motivo.")
@@ -3433,6 +3442,34 @@ def limita_urgentes(lista):
 PERMANENCIA_URGENTE_DIAS = 30
 
 
+def le_urgentes_antigos(caminho):
+    """(itens, problema, aproveitavel). Arquivo ausente: ([], None, True). Arquivo que existe mas não dá para ler, não é um único
+    documento JSON no formato 1 ou tem item inválido NÃO é "lista vazia": `problema` diz o que houve. `aproveitavel` é True quando o
+    documento é legível e dá para reconstruir a lista com os itens válidos; False quando nem isso (o arquivo fica como está)."""
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            texto = f.read()
+    except FileNotFoundError:
+        return [], None, True
+    except OSError as e:
+        return [], f"não consegui ler {caminho} ({erro_curto(e)})", False
+    try:
+        d = json.loads(texto)
+    except ValueError as e:
+        return [], f"{caminho} não é um único documento JSON ({erro_curto(e)})", False
+    if not (isinstance(d, dict) and d.get("formato") == 1 and isinstance(d.get("urgentes"), list)):
+        return [], f"{caminho} não está no formato 1 com a lista 'urgentes'", False
+    bons, ruins = [], 0
+    for x in d["urgentes"]:
+        if (isinstance(x, dict) and isinstance(x.get("pacote"), str) and isinstance(x.get("versao_minima"), str)
+                and RX_VALIDACAO["pacote"].match(x["pacote"]) and RX_VALIDACAO["versao"].match(x["versao_minima"])
+                and x.get("gravidade") in GRAVIDADE_URGENTE):
+            bons.append(x)
+        else:
+            ruins += 1
+    return bons, (f"{ruins} item(ns) de {caminho} fora do formato" if ruins else None), True
+
+
 def grava_urgentes_imagem(achados, inv, t0=None):
     """Grava imagem-urgentes.json (0600, atômico): {"formato":1,"gerado_em","urgentes":[...]}. Cada item tem `visto_em` (a data em
     que a ronda o viu vulnerável pela última vez). Um item já registrado permanece por PERMANENCIA_URGENTE_DIAS dias, em qualquer
@@ -3454,20 +3491,31 @@ def grava_urgentes_imagem(achados, inv, t0=None):
 
     for x in urgentes_da_imagem(achados):
         junta(dict(x, visto_em=hoje))
-    antes = le_json(caminho, {})
-    antes = antes.get("urgentes") if isinstance(antes, dict) else None
+    antes, problema, aproveitavel = le_urgentes_antigos(caminho)
+    if problema:
+        # Arquivo ilegível ou inválido nunca vira "histórico vazio": guarda uma cópia com outro nome, aproveita o que ainda vale e
+        # avisa (a rodada fica parcial). Se nem isso dá, o arquivo ruim fica onde está e a construção da imagem segue parada.
+        try:
+            copia = f"{caminho}.invalido-{t0.strftime('%Y%m%dT%H%M%SZ')}"
+            if os.path.exists(caminho) and not os.path.exists(copia):
+                shutil.copy2(caminho, copia)
+        except OSError as e:
+            problema += f"; não consegui guardar a cópia ({erro_curto(e)})"
+        if not aproveitavel:
+            raise ErroRonda(f"{problema}. Deixei o arquivo como está, e o `dgclaw imagem construir` continua parado enquanto ele estiver assim. "
+                            f"Para recomeçar a lista de propósito (até a ronda achar de novo, a imagem pode trazer um pacote vulnerável que a lista protegia): "
+                            f"sudo mv {caminho} {caminho}.descartado && sudo dgclaw seguranca rodar")
     da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
-    for x in antes if isinstance(antes, list) else []:
-        if not (isinstance(x, dict) and isinstance(x.get("pacote"), str) and isinstance(x.get("versao_minima"), str)
-                and RX_VALIDACAO["pacote"].match(x["pacote"]) and RX_VALIDACAO["versao"].match(x["versao_minima"])
-                and x.get("gravidade") in GRAVIDADE_URGENTE):
-            continue
+    for x in antes:
         visto = parse_data(x.get("visto_em")) or t0  # arquivo de antes do campo: conta a partir de agora
         if (t0 - visto).days >= PERMANENCIA_URGENTE_DIAS or (da_imagem and x["pacote"] not in da_imagem):
             continue
         junta(dict(x, visto_em=iso(visto)))
     lista = limita_urgentes(list(por_pacote.values()))
     grava_json(caminho, {"formato": 1, "gerado_em": hoje, "urgentes": lista}, 0o600)
+    if problema:
+        raise ErroRonda(f"{problema}. Guardei uma cópia (imagem-urgentes.json.invalido-*) e regravei a lista com o que achei agora somado aos itens ainda válidos do arquivo ruim ({len(lista)} no total). "
+                        f"Confira a lista e rode de novo: sudo dgclaw imagem construir --agora")
     return len(lista)
 
 
@@ -4214,7 +4262,7 @@ def _rodada(cfg, sem_avisar):
         try:
             grava_urgentes_imagem(elegiveis, inv, t0)
         except ErroRonda as e:
-            fontes.append({"nome": "Urgentes da imagem dos agentes", "ok": False, "motivo": limpa(e, 300)})
+            fontes.append({"nome": "Urgentes da imagem dos agentes", "ok": False, "motivo": limpa(e, 700)})
         parcial = any(not f["ok"] for f in fontes)
         pico = round(pico_mb())
         doc = {"versao": 1, "rodada_em": iso(t0), "proxima_em": iso(proxima_execucao(t0)), "parcial": parcial, "vigia_alerta": None, "fontes": fontes,

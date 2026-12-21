@@ -3862,6 +3862,49 @@ class ImagemDosAgentes(Base):
         self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"), "o achado continua aberto e visível")
         self.assertEqual(self.urgentes()["urgentes"], [])
 
+    # ---- arquivo de urgentes ilegível não é "lista vazia"
+
+    def arq_urgentes(self):
+        return self.p("var/lib/dgclaw/seguranca/imagem-urgentes.json")
+
+    def copias_invalidas(self):
+        pasta = os.path.dirname(self.arq_urgentes())
+        return [x for x in os.listdir(pasta) if x.startswith("imagem-urgentes.json.invalido-")]
+
+    def motivo_urgentes(self):
+        return next((f["motivo"] for f in self.json_ronda()["fontes"] if f["nome"] == "Urgentes da imagem dos agentes"), None)
+
+    def test_arquivo_de_urgentes_ilegivel_nao_e_apagado_nem_vira_lista_vazia(self):
+        for conteudo in ("", "   \n", "isto nao e json", '{"formato":1,"urgentes":[]}{"formato":1,"urgentes":[]}', '{"formato":2}'):
+            for velho in self.copias_invalidas() if os.path.isdir(os.path.dirname(self.arq_urgentes())) else []:
+                os.unlink(os.path.join(os.path.dirname(self.arq_urgentes()), velho))
+            self.escreve(self.arq_urgentes(), conteudo)
+            r = self.ronda("executar", "--sem-avisar")   # a imagem está corrigida: a rodada não redescobre nada
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(self.arq_urgentes(), encoding="utf-8") as f:
+                self.assertEqual(f.read(), conteudo, f"o arquivo ruim fica como está e não é trocado por lista vazia: {conteudo!r}")
+            self.assertTrue(self.json_ronda()["parcial"])
+            self.assertIn("sudo mv", self.motivo_urgentes())
+            self.assertIn("dgclaw seguranca rodar", self.motivo_urgentes())
+            self.assertEqual(len(self.copias_invalidas()), 1, "uma cópia com outro nome")
+
+    def test_arquivo_de_urgentes_com_item_ruim_e_reconstruido_com_o_que_ainda_vale(self):
+        bom = {"pacote": "openssl", "versao_minima": "3.0.13-0ubuntu3.6", "aviso": "CVE-2026-1", "fonte": "https://ubuntu.com/security/CVE-2026-1",
+               "gravidade": "alta", "visto_em": AGORA}
+        self.escreve(self.arq_urgentes(), {"formato": 1, "gerado_em": AGORA, "urgentes": [bom, {"pacote": "x; id", "versao_minima": "1"}, "lixo"]})
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x["pacote"] for x in self.urgentes()["urgentes"]], ["openssl"], "o item válido sobrevive")
+        self.assertTrue(self.json_ronda()["parcial"])
+        self.assertIn("fora do formato", self.motivo_urgentes())
+        self.assertEqual(len(self.copias_invalidas()), 1)
+
+    def test_lista_de_agentes_ilegivel_nao_e_nenhum_agente(self):
+        self.escreve(self.p("etc/dgclaw/agentes.json"), "{quebrado")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIn("lista de agentes", json.dumps(self.json_ronda(), ensure_ascii=False))
+        self.assertTrue(self.json_ronda()["parcial"])
+
     def test_rodada_parcial_nao_apaga_urgente_anterior(self):
         self.vuln_imagem()
         self.ronda("executar", "--sem-avisar")
