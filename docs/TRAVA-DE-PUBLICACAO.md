@@ -152,6 +152,18 @@ mensagem copiada do histórico) passam por ela. A barreira que não depende do a
 exigindo pull request com aprovação, e dê ao agente um token sem permissão de administrador nem de publicar. Essa proteção não cobre
 a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um token sem permissão de publicar.
 
+A conversa principal abre mesmo com a trava falhando, para o dono conseguir consertar pelo chat. Enquanto o conserto não vem, a
+trava fica desligada nela, e o aviso da plataforma pede ao agente que não publique nada sem a resposta do dono. Os cards, que
+não abrem, e as rotinas, que recusam rodar, ficam de fora.
+
+Com o dono presente, tudo o que ele pede no turno vale, inclusive ligar o `publicar-sozinho` de um agente. Por isso o Admin não
+lê conteúdo de fora (e-mail, página, mensagem de terceiro): uma instrução escondida ali poderia levar o Admin a pedir uma
+publicação que o dono nunca quis.
+
+O prefixo `agente/` não impede dois agentes de usarem o mesmo nome de branch, nem um repositório que tenha `agente/...` como
+branch padrão. Quem fecha isso é a proteção de branch no GitHub: exigir pull request com aprovação no branch padrão e nos
+branches `agente/*` que não devem receber push direto.
+
 O histórico em que a trava confere quem abriu o turno fica numa pasta em que o próprio agente escreve. Por isso ela segura
 descuido e rotina, e não um agente decidido a enganá-la. O `bash -c "..."` com argumento literal é reanalisado (um nível
 só). Rotinas que não passam por `restricoes-rotina.sh` e outros programas que abram o Claude ou o Codex fora do runner ficam
