@@ -212,19 +212,107 @@ export function lerAvisoOsv(bruto, pedido) {
   return { id: r.id, ids, retirado: Boolean(r.withdrawn), citaPacote: afetados.length > 0, intervalos, nota, rotulo };
 }
 
-/** Entrada do índice do nodejs/security-wg vista como o aviso do OSV. */
+// Faixas do índice do nodejs/security-wg ("vulnerable" e "patched"): "22.x", "22.23.x", "22", "22.23.4", "^22.23.4",
+// ">=20.0.0 <20.5.1", "<= 4", ">= 22.23.4", separadas por "||". Cada cláusula é um conjunto de comparadores (todos valem).
+// Faixa que não consigo ler levanta erro: sem ler, a urgência é recusada e a espera de 7 dias continua.
+const cmpTriplas = (x, y) => cmpListas(x, y);
+
+function comparadorNode(ficha) {
+  const caret = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(ficha);
+  if (caret) {
+    const [M, m, p] = caret.slice(1).map(Number);
+    const teto = M > 0 ? [M + 1, 0, 0] : m > 0 ? [0, m + 1, 0] : [0, 0, p + 1];
+    return { piso: [M, m, p], vale: (v) => cmpTriplas(v, [M, m, p]) >= 0 && cmpTriplas(v, teto) < 0 };
+  }
+  const g = /^(>=|<=|>|<|=)?(\d+)(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/.exec(ficha);
+  if (!g) throw new Error("faixa de versões do aviso do Node que não sei ler");
+  const op = g[1] ?? "=";
+  const dados = [g[2], g[3], g[4]];
+  const prefixo = [];
+  for (const d of dados) { if (d === undefined || /^[xX*]$/.test(d)) break; prefixo.push(Number(d)); }
+  const baixo = [...prefixo, 0, 0, 0].slice(0, 3);
+  const alto = [...prefixo, 0, 0, 0].slice(0, 3);
+  alto[prefixo.length - 1] += 1;   // prefixo nunca é vazio: a faixa começa por um número
+  const exato = prefixo.length === 3;
+  const tabela = {
+    "=": { vale: (v) => cmpTriplas(v, baixo) >= 0 && cmpTriplas(v, alto) < 0, piso: baixo },
+    ">=": { vale: (v) => cmpTriplas(v, baixo) >= 0, piso: baixo },
+    ">": { vale: (v) => cmpTriplas(v, exato ? baixo : alto) > (exato ? 0 : -1), piso: exato ? null : alto },
+    "<": { vale: (v) => cmpTriplas(v, baixo) < 0, piso: null },
+    "<=": { vale: (v) => cmpTriplas(v, alto) < 0, piso: null },
+  };
+  return tabela[op];
+}
+
+/** Lê "a || b || c" em cláusulas {vale(v), piso} (piso = menor versão que a cláusula aceita; null se não tem piso próprio). */
+function faixasNode(texto) {
+  if (typeof texto !== "string" || !texto.trim()) throw new Error("o aviso do Node não traz a faixa de versões");
+  return texto.split("||").map((c) => {
+    const fichas = c.replace(/(>=|<=|>|<|=|\^)\s+/g, "$1").trim().split(/\s+/).filter(Boolean);
+    if (fichas.length === 0) throw new Error("o aviso do Node traz uma faixa de versões vazia");
+    const comps = fichas.map(comparadorNode);
+    return { vale: (v) => comps.every((x) => x.vale(v)), piso: comps.map((x) => x.piso).filter(Boolean).sort(cmpTriplas).at(-1) ?? null };
+  });
+}
+
+const triplaDe = (versao) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(versao).replace(/^v/, ""));
+  if (!m) throw new Error(`a versão '${String(versao).slice(0, 40)}' do Node não é major.minor.patch`);
+  return m.slice(1).map(Number);
+};
+
+/** Entrada do índice do nodejs/security-wg: `vulnerable` e `patched` do índice oficial viram funções de versão. */
 export function lerAvisoNode(bruto) {
   const r = bruto && typeof bruto === "object" ? bruto : {};
   const ids = Array.isArray(r.cve) ? r.cve.filter((x) => typeof x === "string") : [];
-  const corrigidas = String(r.patched ?? "")
-    .split("||")
-    .map((p) => /^\s*[\^~]?(\d+\.\d+\.\d+)\s*$/.exec(p)?.[1])
-    .filter(Boolean);
+  let faixas = null;
+  let erroFaixas = null;
+  try {
+    faixas = { vulneravel: faixasNode(r.vulnerable), corrigida: faixasNode(r.patched) };
+  } catch (e) {
+    erroFaixas = e.message;
+  }
   return {
-    id: ids[0], ids, retirado: false, citaPacote: corrigidas.length > 0,
-    intervalos: corrigidas.map((c) => ({ introduzida: `${c.split(".")[0]}.0.0`, corrigida: c })),
+    id: ids[0], ids, retirado: false, citaPacote: faixas !== null, intervalos: [], node: faixas, erroFaixas,
     nota: null, rotulo: typeof r.severity === "string" ? r.severity.toUpperCase() : null,
   };
+}
+
+/**
+ * Regra do Node: a versão da base precisa estar em `vulnerable`, a proposta em `patched`, e a proposta tem de ser a MENOR versão de
+ * `patched` acima da instalada na mesma linha (mesmo major). Devolve { ok, motivo } e, se ok, a versão corrigida.
+ */
+function validarFaixaNode(pedido, id, aviso) {
+  if (!aviso.node) return { ok: false, motivo: `o aviso ${id} não traz uma faixa de versões que eu consiga ler (${aviso.erroFaixas})` };
+  const { vulneravel, corrigida } = aviso.node;
+  const proposta = triplaDe(pedido.versao);
+  if (!corrigida.some((f) => f.vale(proposta))) {
+    return { ok: false, motivo: `a versão ${pedido.versao} não está entre as corrigidas (patched) do aviso ${id}` };
+  }
+  if (pedido.anteriores.length === 0) return { ok: true, versao: pedido.versao };
+  let alguma = false;
+  for (const ant of pedido.anteriores) {
+    const base = triplaDe(ant);
+    if (!vulneravel.some((f) => f.vale(base))) continue;
+    alguma = true;
+    // menor versão corrigida acima da base, na mesma linha: o piso de cada faixa de `patched` que alcança a linha, subido ao piso da linha
+    const candidatas = corrigida
+      .map((f) => {
+        if (f.piso === null) return null;
+        const doMesmoMajor = f.piso[0] === base[0];
+        if (f.piso[0] > base[0]) return null;
+        const piso = doMesmoMajor ? f.piso : [base[0], 0, 0];
+        return f.vale([piso[0], piso[1], piso[2]]) ? piso : null;
+      })
+      .filter((c) => c && cmpTriplas(c, base) > 0)
+      .sort(cmpTriplas);
+    if (candidatas.length === 0) continue;
+    if (cmpTriplas(candidatas[0], proposta) === 0) return { ok: true, versao: pedido.versao };
+    return { ok: false, motivo: `pede ${pedido.versao}, mas a menor versão que corrige ${id} a partir de ${ant} é ${candidatas[0].join(".")}` };
+  }
+  return alguma
+    ? { ok: false, motivo: `o aviso ${id} não tem versão corrigida acima de ${pedido.anteriores.join(", ")} na mesma linha do Node` }
+    : { ok: false, motivo: `a versão ${pedido.anteriores.join(", ")} que estava na base não está entre as vulneráveis (vulnerable) do aviso ${id}, então ele não justifica a troca` };
 }
 
 /** Confere uma entrada urgente contra o aviso já lido. Devolve { ok, motivo, detalhe }. */
@@ -233,6 +321,14 @@ function validarUrgencia(pedido, id, aviso, kev) {
     return { ok: false, motivo: `a fonte oficial devolveu um registro que não é ${id}` };
   }
   if (aviso.retirado) return { ok: false, motivo: `o aviso ${id} foi retirado na fonte oficial` };
+  if (pedido.eco === "node") {
+    const r = validarFaixaNode(pedido, id, aviso);
+    if (!r.ok) return r;
+    const rotulo = ["HIGH", "CRITICAL"].includes(aviso.rotulo) || (aviso.nota !== null && aviso.nota >= 7);
+    const naKevNode = aviso.ids.some((x) => /^CVE-/i.test(x) && kev?.has(x.toUpperCase()));
+    if (!rotulo && !naKevNode) return { ok: false, motivo: `o aviso ${id} tem gravidade ${aviso.rotulo ?? "sem gravidade"}: precisa ser alta ou crítica, ou estar na lista KEV da CISA` };
+    return { ok: true, detalhe: `${id}, corrige em ${r.versao}, gravidade ${aviso.rotulo ?? "KEV"}${naKevNode ? ", na lista KEV" : ""}` };
+  }
   if (!aviso.citaPacote || aviso.intervalos.length === 0) {
     return { ok: false, motivo: `o aviso ${id} não cita ${pedido.pacote} (${pedido.eco}) com versão corrigida` };
   }

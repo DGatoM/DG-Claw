@@ -238,7 +238,7 @@ test("pino do Containerfile trocado e conferido (npm, node, gh e Python)", async
 
 test("Node: urgente confere a linha corrigida no indice do security-wg", async () => {
   const dados = { containerAntes: cf({ pinos: { NODE_VERSAO: "22.23.4" } }), containerDepois: cf({ pinos: { NODE_VERSAO: "22.23.5" } }) };
-  const aviso = { cve: ["CVE-2026-5555"], severity: "high", patched: "^22.23.5 || ^24.22.1" };
+  const aviso = { cve: ["CVE-2026-5555"], severity: "high", vulnerable: "22.x || 24.x", patched: "^22.23.5 || ^24.22.1" };
   const urg = [{ ecossistema: "node", pacote: "node", versao: "22.23.5", aviso: "CVE-2026-5555" }];
   const datas = { "node@22.23.5": ha(1) };
   let r = await roda({ dados, urgentes: urg, f: fontes({ datas, avisos: { "CVE-2026-5555": aviso } }) });
@@ -668,4 +668,65 @@ test("B: o modo de linha de comando le o commit atual (HEAD), nao o disco", () =
     const r = spawnSync("node", [SCRIPT, "--base", "HEAD~1"], { encoding: "utf8", cwd: dir });
     assert.equal(r.status, 0, r.stderr);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// F: o aviso do Node usa `vulnerable` e `patched` do indice oficial
+// ---------------------------------------------------------------------------
+
+// [rotulo, base, proposta, vulnerable, patched, esperado, trecho do motivo]
+const CASOS_NODE = [
+  ["base e proposta dentro das faixas, menor da linha", "22.23.4", "22.23.5", "22.x || 24.x", "^22.23.5 || ^24.22.1", "urgente"],
+  ["base fora de vulnerable (outra linha)", "22.23.4", "22.23.5", "24.x || 26.x", "^22.23.5 || ^24.22.1", "reprovada", /não está entre as vulneráveis/],
+  ["regressao no meio da serie: base anterior a ela nao precisa da correcao", "22.20.0", "22.23.5", ">=22.23.0 <22.23.5", "^22.23.5", "reprovada", /não está entre as vulneráveis/],
+  ["regressao no meio da serie: base dentro da faixa recebe a dispensa", "22.23.1", "22.23.5", ">=22.23.0 <22.23.5", "^22.23.5", "urgente"],
+  ["linha 22.23.x: base fora da faixa", "22.22.9", "22.23.5", "22.23.x", "^22.23.5", "reprovada", /não está entre as vulneráveis/],
+  ["linha 22.23.x: base dentro", "22.23.0", "22.23.5", "22.23.x", "^22.23.5", "urgente"],
+  ["proposta mais nova que a menor corrigida da linha", "22.23.4", "22.23.9", "22.x", "^22.23.5", "reprovada", /menor versão que corrige.*22\.23\.5/],
+  ["proposta fora de patched", "22.23.4", "22.23.5", "22.x", "^22.23.6", "reprovada", /não está entre as corrigidas/],
+  ["patched em forma de >=: a menor e o piso", "22.23.4", "22.23.5", "22.x", ">= 22.23.5", "urgente"],
+  ["patched em forma de >=: versao acima do piso nao e a menor", "22.23.4", "22.24.0", "22.x", ">= 22.23.5", "reprovada", /menor versão que corrige/],
+  ["patched exato", "22.23.4", "22.23.5", "22.23.x", "22.23.5", "urgente"],
+  ["corrigida so em outra linha: nao serve para a minha", "22.23.4", "24.22.1", "22.x || 24.x", "^22.23.5 || ^24.22.1", "reprovada", /menor versão que corrige/],
+  ["vulnerable com limite superior parcial (<= 22)", "22.23.4", "22.23.5", "<= 22", "^22.23.5", "urgente"],
+  ["vulnerable ausente", "22.23.4", "22.23.5", undefined, "^22.23.5", "reprovada", /faixa de versões/],
+  ["vulnerable que nao sei ler", "22.23.4", "22.23.5", "talvez", "^22.23.5", "reprovada", /faixa de versões/],
+  ["patched que nao sei ler", "22.23.4", "22.23.5", "22.x", "banana", "reprovada", /faixa de versões/],
+  ["vulnerable do tipo errado (lista)", "22.23.4", "22.23.5", ["22.x"], "^22.23.5", "reprovada", /faixa de versões/],
+];
+
+for (const [rotulo, base, proposta, vulnerable, patched, esperado, trecho] of CASOS_NODE) {
+  test(`F (Node): ${rotulo}`, async () => {
+    const dados = { containerAntes: cf({ pinos: { NODE_VERSAO: base } }), containerDepois: cf({ pinos: { NODE_VERSAO: proposta } }) };
+    const aviso = { cve: ["CVE-2026-5555"], severity: "high", patched, ...(vulnerable === undefined ? {} : { vulnerable }) };
+    const urg = [{ ecossistema: "node", pacote: "node", versao: proposta, aviso: "CVE-2026-5555" }];
+    const r = await roda({ dados, urgentes: urg, f: fontes({ datas: { [`node@${proposta}`]: ha(1) }, avisos: { "CVE-2026-5555": aviso } }) });
+    assert.equal(estado(r, "node").estado, esperado, estado(r, "node").motivo);
+    if (trecho) assert.match(estado(r, "node").motivo, trecho);
+  });
+}
+
+test("F: falha ao consultar o aviso ou a data nunca dispensa a espera (npm, PyPI e Node)", async () => {
+  for (const [eco, antes, depois, pacote] of [["npm", { foo: "1.2.0" }, { foo: "1.2.4" }, "foo"]]) {
+    const r = await roda({ dados: { antes, depois }, urgentes: [{ ecossistema: eco, pacote, versao: "1.2.4", aviso: GHSA }], f: fontes({ datas: { "foo@1.2.4": ha(1) }, caiu: ["aviso"] }) });
+    assert.equal(estado(r, pacote).estado, "reprovada");
+  }
+  const dados = { containerAntes: cf({ pinos: { NODE_VERSAO: "22.23.4" } }), containerDepois: cf({ pinos: { NODE_VERSAO: "22.23.5" } }) };
+  const urg = [{ ecossistema: "node", pacote: "node", versao: "22.23.5", aviso: "CVE-2026-5555" }];
+  let r = await roda({ dados, urgentes: urg, f: fontes({ datas: { "node@22.23.5": ha(1) }, caiu: ["aviso"] }) });
+  assert.equal(estado(r, "node").estado, "reprovada");
+  r = await roda({ dados, urgentes: urg, f: fontes({ caiu: ["data"] }) });
+  assert.equal(estado(r, "node").estado, "reprovada");
+});
+
+test("F: PyPI e npm tambem exigem a MENOR versao que corrige a partir da base", async () => {
+  const req2 = (v) => req(["requests", v], ["numpy", "2.5.4"]);
+  const dados = (v) => ({ reqAntes: req2("2.30.0"), reqDepois: req2(v) });
+  const aviso = osv({ pacote: "requests", eco: "PyPI", fixed: "2.32.0", introduced: "2.0.0" });
+  const urg = (v) => [{ ecossistema: "PyPI", pacote: "requests", versao: v, aviso: GHSA }];
+  let r = await roda({ dados: dados("2.32.0"), urgentes: urg("2.32.0"), f: fontes({ datas: { "requests@2.32.0": ha(1) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "requests").estado, "urgente");
+  r = await roda({ dados: dados("2.34.2"), urgentes: urg("2.34.2"), f: fontes({ datas: { "requests@2.34.2": ha(1) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "requests").estado, "reprovada");
+  assert.match(estado(r, "requests").motivo, /menor versão que corrige/);
 });
