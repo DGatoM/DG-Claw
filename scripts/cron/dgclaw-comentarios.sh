@@ -54,6 +54,8 @@ fi
 # motor recebe as ferramentas negadas. Recusa = exit 1, antes do scrape e sem chamar o claude.
 # shellcheck disable=SC1091
 . "$PLUGIN/scripts/_lib/restricoes-rotina.sh"
+# O --settings desta rotina vai em RESTRICAO_SETTINGS_BASE: a conferencia junta o gancho da trava de publicacao a ele.
+RESTRICAO_SETTINGS_BASE='{"autoMemoryEnabled": false}'
 restricoes_conferir_rotina "comentarios ${SLUG} ${HORA}" "$LOG" || exit 1
 
 echo "[$(date '+%F %T')] Iniciando comentarios ${SLUG} (${HORA}, model=$COMMENTS_MODEL)" >> "$LOG"
@@ -202,7 +204,6 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
     NEGAR_LEITURA+=("Read(//${CFG_ABS#/}/**)" "Edit(//${CFG_ABS#/}/**)")
 fi
 "$CLAUDE_BIN" --print \
-    --settings '{"autoMemoryEnabled": false}' \
     --no-session-persistence \
     --permission-mode dontAsk \
     --setting-sources "" \

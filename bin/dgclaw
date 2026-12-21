@@ -2620,11 +2620,11 @@ agente_publicar_sozinho() {
     [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]] || falha_uso "faltou o nome curto (slug) do agente, ou ele nao e valido (o valor nao e mostrado)" "exemplo: dgclaw agente publicar-sozinho ana ligar"
     [ "$1" != admin ] || falha "o Admin nao pode ser liberado para publicar sozinho: ele roda como root e so age com o dono presente." "libere um agente de trabalho: dgclaw agente publicar-sozinho <slug> ligar"
     exigir_slug "$1" publicar-sozinho
-    local slug="$1" py="$APP_DIR/scripts/_lib/publicar_sozinho.py" acao=()
+    local slug="$1" py="$APP_DIR/scripts/_lib/publicar_sozinho.py" pedido=()
     shift
     case "${1:-}" in
         "") ;;
-        ligar|desligar) acao=(--acao "$1"); shift ;;
+        ligar|desligar) pedido=(--acao "$1"); shift ;;
         *) falha_uso "depois do agente use ligar ou desligar (o valor nao e mostrado)" "use: dgclaw agente publicar-sozinho <slug> [ligar|desligar]" ;;
     esac
     [ $# -eq 0 ] || falha_uso "sobrou argumento depois de ligar ou desligar (o valor nao e mostrado)" "use: dgclaw agente publicar-sozinho <slug> [ligar|desligar]"
@@ -2633,7 +2633,7 @@ agente_publicar_sozinho() {
         "veja os agentes que existem com: dgclaw agente listar"
     [ -f "$py" ] || falha "nao achei $py." "atualize o DG Claw (esse arquivo vem junto) e rode de novo."
     local ensaio=(); [ "$ENSAIO" != 1 ] || ensaio=(--ensaio)
-    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${acao[@]+"${acao[@]}"} ${ensaio[@]+"${ensaio[@]}"}
+    python3 -I "$py" --casa "$DG_CASAS/$slug" --slug "$slug" ${pedido[@]+"${pedido[@]}"} ${ensaio[@]+"${ensaio[@]}"}
 }
 
 # estado_container <slug>: running, exited... ou ausente.
