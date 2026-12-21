@@ -51,6 +51,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "runner.json 444" modo_e "$a/admin/.plataforma/runner.json" 444
     afirma "runner.json do admin" jq -e '.id == "admin" and .config.provider == "local-cli" and .config.cwd == "/opt/dgclaw/admin" and .config.identidadeArquivo == "/opt/dgclaw/admin/.plataforma/ambiente.md" and .config.envExtra.CODEX_HOME == "/root/.codex"' "$a/admin/.plataforma/runner.json"
     afirma "dgchat.mcp.json do admin" jq -e '.mcpServers.dgchat.command == "node" and .mcpServers.dgchat.args[0] == "/opt/dgclaw/app/scripts/dgchat-mcp/server.mjs"' "$a/admin/.plataforma/dgchat.mcp.json"
+    afirma "instalador reserva IDs de usuário para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subuid"
+    afirma "instalador reserva IDs de grupo para o navegador" grep -qx 'containers:100000:65536' "$RAIZ/etc/subgid"
     afirma "codigo copiado" test -f "$a/app/install.sh"
     nega "tests nao vai para o app" test -e "$a/app/tests"
     nega ".git nao vai para o app" test -e "$a/app/.git"
@@ -73,6 +75,8 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     afirma "Web so e ligado depois do Admin (registro ja existe)" bash -c \
         "a=\$(grep -nE 'systemctl (start|restart) dgclaw-admin.service' '$STUB_LOG' | head -1 | cut -d: -f1); w=\$(grep -nE 'systemctl (start|restart) dgclaw-web.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$w\" ] && [ \"\$w\" -gt \"\$a\" ]"
     afirma "unidade da imagem com navegador (render de vídeo das skills)" tem "$u/dgclaw-imagem.service" "COM_NAVEGADOR=1"
+    afirma "guarda o identificador da imagem privativa da versao" tem "$u/dgclaw-imagem.service" "/var/lib/dgclaw-imagens/login-imagem-1.0.0-teste --pull=never"
+    afirma "unidade constroi tambem o intermediario privativo da versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-login:1.0.0-teste"
     afirma "unidade da imagem com a versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-agente:1.0.0-teste"
     afirma "unidade-modelo do detector de nomes existe" test -f "$u/dgclaw-anonimizar-instalar@.service"
     afirma "unidade do detector roda o script com o nivel (%i)" tem "$u/dgclaw-anonimizar-instalar@.service" "ExecStart=/bin/bash /opt/dgclaw/app/lib/anonimizar-instalar.sh %i"
@@ -104,6 +108,57 @@ caso_admin_claude_pula_o_aviso_do_bypass() {
     afirma "instala com claude" instalacao_basica
     local st="$RAIZ/root/.claude/settings.json"
     afirma "settings do HOME do Admin nasce so com a chave" jq -e '. == {skipDangerousModePermissionPrompt: true}' "$st"
+    limpar_cenario
+}
+
+caso_admin_erros_md_nasce_e_nao_e_sobrescrito() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    afirma "ERROS.md do Admin nasce com o cabecalho" grep -q '^# Log de erros' "$erros"
+    printf 'linha alheia do Admin\n' >>"$erros"
+    afirma "segunda execucao do instalador" instalacao_basica
+    afirma "a linha alheia do ERROS.md sobreviveu" grep -qx 'linha alheia do Admin' "$erros"
+    limpar_cenario
+}
+
+caso_admin_erros_md_link_e_preservado_com_aviso() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"
+    ln -s "$RAIZ/projeto-alheio/docs/ERROS.md" "$erros"
+    afirma "reinstala com o link no lugar" instalacao_basica
+    afirma "o link continua la, intocado" test -L "$erros"
+    nega "o destino do link nao foi criado" test -e "$RAIZ/projeto-alheio/docs/ERROS.md"
+    afirma "o instalador avisa do link" tem "$SAIDA" "e um link simbolico"
+    limpar_cenario
+}
+
+caso_admin_erros_md_pasta_no_lugar_e_avisada() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    afirma "instala" instalacao_basica
+    rm -f "$erros"; mkdir "$erros"
+    afirma "reinstala com uma pasta no lugar" instalacao_basica
+    afirma "a pasta continua la" test -d "$erros"
+    afirma "o instalador avisa que nao e arquivo comum" tem "$SAIDA" "nao e um arquivo comum"
+    limpar_cenario
+}
+
+caso_admin_erros_md_corrida_preserva_a_entrada_do_admin() {
+    novo_cenario
+    local erros="$RAIZ/opt/dgclaw/admin/ERROS.md"
+    cp "$REPO/templates/ERROS.md.tmpl" "$FALSO/templates/ERROS.md.tmpl"
+    EXTRA_ENV=("DGCLAW_STUB_LN_CORRIDA=$erros")
+    afirma "instala com o Admin gravando no meio" instalacao_basica
+    EXTRA_ENV=()
+    afirma "a entrada do Admin ficou" grep -qx 'entrada do Admin na corrida' "$erros"
+    nega "o modelo nao substituiu a entrada" grep -q '^# Log de erros' "$erros"
+    nega "nenhum temporario sobrou" compgen -G "$RAIZ/opt/dgclaw/admin/.ERROS.md.*"
     limpar_cenario
 }
 
@@ -174,6 +229,56 @@ caso_sem_opcao_os_dois_logados_escolhe_claude() {
     afirma "instala sem --provedor" instalar "$PAINEL_PW" --usuario maria
     afirma "runner.json usa local-cli" jq -e '.config.provider == "local-cli"' "$RAIZ/opt/dgclaw/admin/.plataforma/runner.json"
     limpar_cenario
+}
+
+caso_admin_ambiente_comeca_pela_regra_numero_1_e_segue_com_o_admin_md() {
+    novo_cenario
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "primeira linha do ambiente.md do Admin" igual "# REGRA NÚMERO 1: responder primeiro e ficar livre para conversar" "$(head -1 "$amb")"
+    afirma "traz o admin.md depois da regra" tem "$amb" "## Onde você está e o que você consegue fazer"
+    afirma "a regra manda reiniciar so com --segundo-plano" tem "$amb" "sudo dgclaw atualizar <opções> --segundo-plano"
+    afirma "a regra vem antes do admin.md" igual "1" "$(awk '/^# REGRA NÚMERO 1/{a=NR} /^## Onde você está e o que você consegue fazer/{b=NR} END{print (a>0 && b>a) ? 1 : 0}' "$amb")"
+    nega "o ambiente.md montado inteiro nao tem pedido em /tmp/pedido (caminho publico e previsivel)" grep -q "/tmp/pedido" "$amb"
+    # A atualizacao regrava o arquivo sem duplicar a regra.
+    afirma "segunda rodada" instalar "" --usuario maria --provedor claude
+    afirma "a regra aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^# REGRA NÚMERO 1' "$amb")"
+    afirma "o admin.md aparece uma vez so depois de atualizar" igual "1" "$(grep -c '^## Onde você está e o que você consegue fazer' "$amb")"
+}
+
+caso_admin_ambiente_nao_e_publicado_pela_metade_se_a_leitura_falha() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    cp "$amb" "$TMP/ambiente-antes.md"
+    # admin.md vira uma pasta: existe, mas a leitura falha (vale ate para root, que ignora permissao de arquivo)
+    rm -f "$FALSO/templates/ambiente/admin.md" && mkdir "$FALSO/templates/ambiente/admin.md"
+    nega "a leitura que falha para a instalacao" instalar "" --usuario maria --provedor claude
+    afirma "o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+}
+
+caso_admin_com_admin_md_ou_topo_vazio_recusa_sem_mexer_no_ambiente() {
+    novo_cenario
+    afirma "primeira rodada" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md" tpl
+    cp "$amb" "$TMP/ambiente-antes.md"
+    for tpl in admin.md topo-admin.md; do
+        cp "$FALSO/templates/ambiente/$tpl" "$TMP/$tpl.bak"
+        printf '  \n\t\n' >"$FALSO/templates/ambiente/$tpl"
+        nega "$tpl vazio para a instalacao" instalar "" --usuario maria --provedor claude
+        afirma "$tpl vazio: a mensagem diz qual arquivo" tem "$SAIDA" "$tpl esta vazio"
+        afirma "$tpl vazio: o ambiente.md do Admin ficou como estava" cmp -s "$amb" "$TMP/ambiente-antes.md"
+        cp "$TMP/$tpl.bak" "$FALSO/templates/ambiente/$tpl"
+    done
+}
+
+caso_admin_sem_topo_admin_sobe_so_com_o_admin_md_e_avisa() {
+    novo_cenario
+    rm -f "$FALSO/templates/ambiente/topo-admin.md"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    local amb="$RAIZ/opt/dgclaw/admin/.plataforma/ambiente.md"
+    afirma "avisa que falta o topo-admin.md" tem "$SAIDA" "topo-admin.md nao existe"
+    afirma "o ambiente.md comeca pelo admin.md" igual "## Onde você está e o que você consegue fazer" "$(head -1 "$amb")"
 }
 
 caso_rodar_duas_vezes_nao_duplica() {
@@ -1812,4 +1917,46 @@ caso_trava_do_web_env_abandonada_e_removida() {
     afirma "usuario novo gravado" tem "$w" "DGCLAW_PANEL_USER=joao"
     nega "a trava abandonada saiu" test -e "$RAIZ/etc/dgclaw/.web.env.trava"
     limpar_cenario
+}
+
+caso_assinatura_primeira_atualizacao() {
+    novo_cenario
+    local estado="$RAIZ/etc/dgclaw/assinatura" fonte="$FALSO/seguranca/assinatura/allowed_signers"
+    local resultado="$TMP/atualizacao" cli="$REPO/bin/dgclaw"
+    export GIT_AUTHOR_NAME=teste GIT_AUTHOR_EMAIL=teste@localhost GIT_COMMITTER_NAME=teste GIT_COMMITTER_EMAIL=teste@localhost
+    git init -q -b main "$FALSO" || { afirma "preparação Git da instalação" false; return 1; }
+    ssh-keygen -q -t ed25519 -N '' -f "$TMP/assinante" || { afirma "preparação Git da instalação" false; return 1; }
+    printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$TMP/assinante.pub")" > "$fonte"
+    git -C "$FALSO" add . || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" commit -qm inicial || { afirma "preparação Git da instalação" false; return 1; }
+    git clone -q --bare "$FALSO" "$TMP/oficial.git" || { afirma "preparação Git da instalação" false; return 1; }
+    git -C "$FALSO" remote add origin "$TMP/oficial.git"
+    git -C "$FALSO" fetch -q origin && git -C "$FALSO" branch -qu origin/main
+    afirma "instalação nova termina" instalacao_basica
+    afirma "instalador grava chave da distribuição" cmp "$fonte" "$estado/allowed_signers"
+    afirma "instalador ativa verificação" test -s "$estado/ativada"
+    nega "instalação direta não autentica o HEAD" test -e "$estado/instalado"
+    afirma "chave pública protegida de escrita" modo_e "$estado/allowed_signers" 644
+    git clone -q "$TMP/oficial.git" "$TMP/publicador"
+    git -C "$TMP/publicador" commit -q --allow-empty -m proxima
+    git -C "$TMP/publicador" tag -a v2.0.0 -m candidata
+    git -C "$TMP/publicador" push -q origin main --tags || { afirma "preparação Git da instalação" false; return 1; }
+    if env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular >"$resultado" 2>&1; then
+        afirma "primeira atualização recusa a candidata sem assinatura" false
+    fi
+    afirma "causa da recusa é a assinatura" tem "$resultado" "SEM assinatura valida"
+    git -C "$TMP/publicador" -c gpg.format=ssh -c user.signingkey="$TMP/assinante" tag -s v2.0.1 -m assinada
+    git -C "$TMP/publicador" push -q origin refs/tags/v2.0.1 || { afirma "preparação Git da instalação" false; return 1; }
+    afirma "a candidata assinada passa na simulação" env "${ENV_BASE[@]}" DGCLAW_ATUALIZAR_LIVRE_MIN_MB=1 "$cli" atualizar --simular
+    # Reinstalar com outra distribuição não pode trocar a âncora já estabelecida.
+    cp "$estado/allowed_signers" "$TMP/chave-estabelecida"
+    cp "$REPO/seguranca/assinatura/allowed_signers" "$fonte"
+    afirma "reinstalação preserva a instalação" instalacao_basica
+    afirma "a chave anterior continua valendo" cmp "$TMP/chave-estabelecida" "$estado/allowed_signers"
+    rm "$estado/allowed_signers"
+    nega "perda de chave após ativação exige recuperação externa" instalacao_basica
+    nega "não reconstitui chave perdida do clone" test -e "$estado/allowed_signers"
+    mv "$estado" "$TMP/estado-anterior"
+    nega "perda da pasta inteira após a troca de chave exige recuperação externa" instalacao_basica
+    nega "conserva a recusa mesmo sem a pasta" test -e "$estado/allowed_signers"
 }

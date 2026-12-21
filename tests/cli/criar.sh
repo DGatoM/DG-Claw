@@ -72,8 +72,10 @@ for f in "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo"; do
 done
 igual "nenhum segredo no agentes.json, no argv do podman nem na casa" "0" "$vazou"
 antes="$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+instancia_anterior="$(jq -er '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 criar_agente ana --nome "Ana Silva"
 igual "segredos nao mudam numa segunda execucao" "$antes" "$(cat "$ETC/runner/ana.token" "$ETC/proxy/ana.segredo" | md5sum)"
+igual "repetir o criar preserva a instancia das concessoes" "$instancia_anterior" "$(jq -r '.agentes[] | select(.slug=="ana") | .instancia' "$AJ")"
 igual "so um registro de ana depois de repetir" "1" "$(jq '[.agentes[] | select(.slug=="ana")] | length' "$AJ")"
 igual "so um podman create de ana depois de repetir" "1" "$(grep -c '^podman create .*--name dgclaw-ana ' "$STUB_LOG")"
 
@@ -137,6 +139,9 @@ afirma "AGENT.md chama o dono pelo nome" grep -q "Marta" "$H/AGENT.md"
 nega "nenhum campo {{...}} cru na identidade" grep -rq '{{' "$H/AGENT.md" "$H/CLAUDE.md" "$H/AGENTS.md" "$H/MEMORY.md" "$H/.plataforma/identidade.md"
 afirma "identidade.md leva a regra do canal com o chat c_ana" grep -q 'chat="c_ana"' "$H/.plataforma/identidade.md"
 nega "identidade.md nao diz que a conversa e pelo Telegram" grep -qiE "conversa (com .* )?pelo telegram|lista de permissao do telegram" "$H/.plataforma/identidade.md"
+nega "o root nao cria ERROS.md na casa do agente (quem cria e o proprio agente)" test -e "$H/ERROS.md"
+dgclaw agente identidade ana >/dev/null 2>&1
+nega "agente identidade tambem nao cria ERROS.md na casa dele" test -e "$H/ERROS.md"
 afirma "config.sh tem o slug" grep -q "DGCLAW_SLUG='ana'" "$H/.dgclaw/config.sh"
 afirma "config.sh aponta o plugin para /opt/dgclaw/app" grep -q "DGCLAW_PLUGIN_ROOT='/opt/dgclaw/app'" "$H/.dgclaw/config.sh"
 afirma "config.sh manda o inject.py para o runner do container" grep -q "DGCLAW_INJECT_MODE='bunker'" "$H/.dgclaw/config.sh"
@@ -213,6 +218,29 @@ nega "criar de novo com .dgclaw em link nao sai com 0" test "$?" = 0
 afirma "explica o link e o que fazer" grep -q "nao gravo como root fora da casa" "$TMP/saida.txt"
 igual "nada foi gravado fora da casa" "" "$(ls -A "$TMP/fora-bia")"
 rm "$HB/.dgclaw" && mv "$TMP/dgclaw-bia-guardada" "$HB/.dgclaw"
+# runner.json trocado por link: a orientacao manda restaurar e religar, nunca rodar criar de novo.
+criar_agente cida --nome "Cida"
+RJC="$LIB/agentes/cida/runner/runner.json"
+mv "$RJC" "$TMP/runner-cida-guardado.json" && ln -s "$TMP/runner-cida-guardado.json" "$RJC"
+criar_agente cida --nome "Cida"
+nega "criar de novo com runner.json em link nao sai com 0" test "$?" = 0
+afirma "manda restaurar e religar com agente iniciar" grep -q "dgclaw agente iniciar cida" "$TMP/saida.txt"
+nega "nao sugere criar de novo" grep -qE "Para continuar de onde parou|rode de novo" "$TMP/saida.txt"
+rm "$RJC" && mv "$TMP/runner-cida-guardado.json" "$RJC"
+# runner.json existente com JSON invalido: mesma orientacao (saida 78, sem a dica generica de repetir o criar).
+printf '{quebrado' >"$RJC"
+criar_agente cida --nome "Cida"; rc=$?
+igual "runner.json invalido num agente existente: o criar sai com 78" "78" "$rc"
+afirma "orienta religar com agente iniciar" grep -q "dgclaw agente iniciar cida" "$TMP/saida.txt"
+nega "nao manda rodar criar de novo" grep -qE "Para continuar de onde parou|e rode de novo: dgclaw agente criar" "$TMP/saida.txt"
+# JSON que o jq aceita e o runner (JSON.parse) recusa: mesmo tratamento, arquivo intacto byte a byte.
+for ruim in '01' 'NaN'; do
+    printf '{"config":{},"x": %s}' "$ruim" >"$RJC"; cp "$RJC" "$TMP/rj-ruim.json"
+    criar_agente cida --nome "Cida"; rc=$?
+    igual "runner.json com \"x\": $ruim: o criar sai com 78" "78" "$rc"
+    afirma "runner.json com $ruim fica identico byte a byte" cmp -s "$RJC" "$TMP/rj-ruim.json"
+done
+printf '{"config":{}}' >"$RJC"
 # Arquivo trocado por link: o chown dele daria ao agente a posse do alvo.
 printf 'alvo do servidor\n' >"$TMP/alvo-bia"
 rm -f "$HB/.dgclaw/logs/permissoes.log"

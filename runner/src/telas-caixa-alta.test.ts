@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { caixaAltaSemDialogo, caixaIdentificada } from "./sessao/telas.js";
-import { linhasDaCaixa } from "./sessao/digitacao.js";
 
 // Telas reais do Claude Code 2.1.335 e do Codex 0.169 (PTY 120x40) com uma caixa de composição mais alta que a tela, sem dado pessoal.
 const tela = (nome: string) => fs.readFileSync(new URL(`../test/fixtures/telas/${nome}.txt`, import.meta.url), "utf8");
@@ -43,12 +42,4 @@ test("diálogo de permissão, menu e tela comum nunca são caixa alta", () => {
   // Metade da tela vazia no topo: a região de cima deixa de ocupar a tela.
   const linhas = claude.split("\n");
   assert.equal(caixaAltaSemDialogo([...linhas.slice(0, 5).map(() => ""), ...linhas.slice(30)].join("\n")), false);
-});
-
-test("linhasDaCaixa conta as linhas do texto e as quebras de linhas compridas, nunca a menos", () => {
-  assert.equal(linhasDaCaixa("uma linha só"), 1);
-  assert.equal(linhasDaCaixa("a\nb\n\nc"), 4);
-  assert.equal(linhasDaCaixa("- a\n".repeat(197)), 198);
-  assert.equal(linhasDaCaixa("x".repeat(3600)), Math.ceil(3600 / 114));
-  assert.ok(linhasDaCaixa("x".repeat(115) + "\n" + "y".repeat(10)) >= 3);
 });

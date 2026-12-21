@@ -8,8 +8,8 @@ import { type CtxMotor, ErroDeMotor, redigirArgs } from "../provedores/motor.js"
 import { motorDe } from "../provedores/motores.js";
 import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
-import { montarCtx } from "./configuracao.js";
-import { COLUNAS_DO_TERMINAL, LINHAS_DO_TERMINAL, RESUME_MORREU_CEDO_MS } from "./constantes.js";
+import { montarCtx, montarIdentidade } from "./configuracao.js";
+import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
@@ -188,7 +188,17 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
     }
   }
 
-  const ctx = montarCtx(s, escolha, catalogo);
+  // O card do Admin não abre sem as regras de segurança do Admin (vale nos dois motores).
+  // A decisão usa o resultado da própria montagem (leitura e gravação), a mesma que o motor vai receber.
+  const identidade = montarIdentidade(s);
+  if (identidade.problema) {
+    s.mudar({ status: "errored", error: identidade.problema, statusReason: "runner:identidade-admin" });
+    log.erro(s.a("spawn"), `card do Admin não abriu: ${identidade.problema}`, "ver o que fazer na própria mensagem");
+    s.modoDoUltimoSpawn = modo;
+    return modo;
+  }
+
+  const ctx = montarCtx(s, escolha, catalogo, identidade);
   s.ctxVivo = ctx;
 
   // SEM LOGIN, O PTY SOBE ASSIM MESMO, E ISSO É DELIBERADO.
@@ -326,7 +336,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
     esteProc = pty.spawn(binario, args, {
       name: "xterm-256color",
       cols: COLUNAS_DO_TERMINAL,
-      rows: LINHAS_DO_TERMINAL,
+      rows: linhasDoTerminal(s.motor.provedor),
       cwd,
       env: ctx.env,
     });
@@ -350,7 +360,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.bufferBytes = 0;
   // Um emulador por spawn, do mesmo tamanho do PTY: a tela do terminal novo começa limpa, e o anterior é descartado.
   s.emulador?.dispose();
-  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: LINHAS_DO_TERMINAL, scrollback: 200, allowProposedApi: true });
+  s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
   s.emuladorNaoConfiavel = null;
   s.emuladorPendente = 0;
   s.ptyPausadoPeloEmulador = false;

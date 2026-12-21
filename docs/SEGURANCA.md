@@ -78,7 +78,7 @@ sem tela.
 ## Cofre de cada agente
 
 - Cada agente tem o próprio cofre. Uma chave guardada num agente vale só para ele.
-  Compartilhar com outro agente é guardar de novo no outro, por decisão de quem administra.
+  O dono também pode conceder uma chave do cofre global a agentes ou papéis. A pessoal prevalece em conflito de nome. Veja [Recursos da empresa](../web/docs/EMPRESA.md).
 - A tela e a API mostram quem guardou, quando e os 4 últimos caracteres. Nunca o valor.
 - O valor chega ao agente por um arquivo de ambiente montado só leitura dentro do container.
   O agente precisa do valor para usar a chave, então um agente com `sudo` dentro do container (é o
@@ -182,6 +182,14 @@ Rodar o agente na assinatura de quem usa é permitido. Os riscos estão em
 `docs/RISCO-DE-BLOQUEIO-DE-CONTA.md`, com as fontes oficiais. Em resumo: cada pessoa usa a
 própria conta, o DG Claw nunca copia o arquivo de login de um lugar para outro, e agente que
 atende outra pessoa usa a credencial dela.
+
+## O que sai do servidor com o relatório noturno ligado
+
+O relatório noturno (`dgclaw relatorio-noturno`, desligado por padrão, [RELATORIO-NOTURNO.md](RELATORIO-NOTURNO.md)) só envia
+números de uso, nomes de agente (ou `agente-N`, se anonimizado) e categorias de lista fechada, ao endereço https que a pessoa
+configurou. Nenhum trecho de conversa, nome de arquivo, comando, endereço, e-mail, telefone nem CPF. O token do destino fica
+em `/etc/dgclaw/relatorio-noturno.conf` (modo 600) e vai só no cabeçalho `Authorization`. O envio não segue redirecionamento
+(o token não pode ir para outro endereço), e o relatório recusa enviar enquanto `ANONIMIZAR_AGENTES` estiver com valor inválido.
 
 ## Segredos fora do lugar
 

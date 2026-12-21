@@ -46,7 +46,7 @@ import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
 import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, espelharFilaDetalhado, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila, observarEscritaDeFora } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
-import { ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
+import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
 import type { AgentState } from "./tipos.js";
@@ -66,6 +66,8 @@ export interface IdentidadeDaSessao {
 }
 
 export interface OpcoesDaSessao {
+  /** O id do agente a que esta sessão paralela pertence (o card do Admin tem "admin"). */
+  agentePaiId?: string;
   /** Onde esta sessão guarda sessionId e status. Padrão: STATE_FILE (a principal). */
   arquivoDeEstado?: string;
   /** A pasta onde o runner GRAVA (runner-hooks/, provedor.json da principal). Padrão: PASTA_DE_ESTADO. */
@@ -305,6 +307,7 @@ export class Sessao extends EventEmitter {
   readonly arquivoDeEstado: string;
   readonly promptHooks: string[];
   readonly identidade: string[];
+  readonly agentePaiId: string | null;
   readonly escolhaDescrita: CamposDeEscolha | undefined;
   readonly idsEmUso: () => ReadonlySet<string>;
   /** O último uso da assinatura medido nesta sessão (ver uso.ts). */
@@ -335,6 +338,7 @@ export class Sessao extends EventEmitter {
     this.filaQuandoIdle = carregarFila(this.arquivoDaFila, this.a("fila"));
     this.promptHooks = opcoes.promptHooks ?? descritor.config.promptHooks ?? [];
     this.identidade = opcoes.identidade ?? [];
+    this.agentePaiId = opcoes.agentePaiId ?? null;
     this.escolhaDescrita = opcoes.escolhaDescrita;
     this.idsEmUso = opcoes.idsEmUso ?? (() => new Set());
     this.uso = new MedidorDeUso(path.join(path.dirname(this.arquivoDeEstado), "uso.json"), Date.now, this.a("uso"));
@@ -443,8 +447,9 @@ export class Sessao extends EventEmitter {
   /** As linhas VISÍVEIS do terminal agora (o que a pessoa vê), sem escapes, unidas por "\n". Vazio sem emulador.
    *
    *  Na linha da caixa de composição (a que começa com o marcador ❯ ou ›) o texto de ajuda do CLI, que é desenhado esmaecido
-   *  (atributo dim, ou cinza "bright black"), é omitido: ele é o placeholder ("Ask Codex to do anything"), não texto de
-   *  ninguém, e a caixa com ele continua vazia. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
+   *  (atributo dim, ou cinza "bright black"), é trocado por espaços (um por coluna ocupada, o caractere largo vira 2): ele é o
+   *  placeholder ("Ask Codex to do anything"), não texto de ninguém, e a caixa com ele continua vazia. Os espaços mantêm as
+   *  colunas seguintes no lugar, para a borda direita │ de uma caixa com moldura continuar sendo reconhecida como moldura. Texto digitado pelo dono, mesmo com as mesmas palavras, usa a cor normal e
    *  continua contando como texto. */
   telaAtual(): string {
     const t = this.emulador;
@@ -462,7 +467,7 @@ export class Sessao extends EventEmitter {
         linhas.push(texto);
         continue;
       }
-      // Linha da caixa: reconstrói célula a célula, pulando o texto esmaecido que vem depois do marcador.
+      // Linha da caixa: reconstrói célula a célula, trocando por espaços o texto esmaecido que vem depois do marcador.
       let saida = "";
       let marcou = false;
       let cel = linha.getCell(0);
@@ -470,13 +475,27 @@ export class Sessao extends EventEmitter {
         cel = linha.getCell(x, cel) ?? cel;
         if (!cel || cel.getWidth() === 0) continue;
         const ch = cel.getChars() || " ";
-        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") continue;
+        if (marcou && (cel.isDim() !== 0 || (cel.isFgPalette() && cel.getFgColor() === 8)) && ch.trim() !== "") {
+          saida += " ".repeat(cel.getWidth());
+          continue;
+        }
         saida += ch;
         if (!marcou && (ch === "❯" || ch === "›")) marcou = true;
       }
       linhas.push(saida.replace(/\s+$/, ""));
     }
     return linhas.join("\n");
+  }
+
+  /** O contexto que a leitura da caixa precisa além do texto da tela: o provedor e a linha do cursor, relativa ao topo da janela
+   *  visível de `telaAtual()` (null sem emulador, ou se o cursor cair fora da janela). Leia logo depois da tela usada. */
+  contextoDaTela(): ContextoDaTela {
+    const t = this.emulador;
+    const provedor = this.motor.provedor;
+    if (!t || this.emuladorNaoConfiavel) return { provedor, linhaDoCursor: null };
+    const b = t.buffer.active;
+    const linha = b.baseY + b.cursorY - b.viewportY;
+    return { provedor, linhaDoCursor: linha >= 0 && linha <= t.rows - 1 ? linha : null };
   }
 
   /** O mesmo que `telaAtual()`, depois de o emulador processar tudo o que já recebeu (a escrita nele é assíncrona). Toda

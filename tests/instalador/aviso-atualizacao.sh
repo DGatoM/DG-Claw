@@ -18,6 +18,8 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
                  "ReadWritePaths=/var/lib/dgclaw/web/atualizacao /var/log/dgclaw"; do
         afirma "endurecimento: $linha" tem "$s" "$linha"
     done
+    nega "a unidade nao enxerga o clone nem pasta nenhuma do root" grep -q '^BindReadOnlyPaths=' "$s"
+    nega "nada de /root em leitura" tem "$s" "ProtectHome=read-only"
     afirma "unidade do timer existe" test -f "$u/dgclaw-checar-atualizacao.timer"
     for linha in OnBootSec=15min OnUnitActiveSec=6h RandomizedDelaySec=30min Persistent=true; do
         afirma "timer: $linha" tem "$u/dgclaw-checar-atualizacao.timer" "$linha"
@@ -26,6 +28,44 @@ caso_aviso_instala_unidade_endurecida_e_liga_o_timer() {
     afirma "confere logo depois de instalar" tem "$STUB_LOG" "systemctl start --no-block dgclaw-checar-atualizacao.service"
     afirma "pasta do estado 700" modo_e "$RAIZ/var/lib/dgclaw/web/atualizacao" 700
     nega "o instalador nao cria a linha DGCLAW_AVISO_ATUALIZACAO (padrao = ligado)" grep -q '^DGCLAW_AVISO_ATUALIZACAO=' "$RAIZ/etc/dgclaw/dgclaw.env"
+    limpar_cenario
+}
+
+caso_aviso_clone_na_branch_personalizacoes_grava_a_base_oficial_e_preserva_linhas_alheias() {
+    novo_cenario
+    rm -rf "$FALSO/.git"
+    local g=(git -C "$FALSO" -c user.name=t -c user.email=t@t) base topo
+    "${g[@]}" init -q -b main
+    "${g[@]}" add -A; "${g[@]}" commit -q -m oficial
+    base="$("${g[@]}" rev-parse HEAD)"
+    "${g[@]}" update-ref refs/remotes/origin/main "$base"
+    "${g[@]}" switch -q -c personalizacoes
+    printf 'a\n' >"$FALSO/minha-a.txt"; "${g[@]}" add minha-a.txt; "${g[@]}" commit -q -m pers-1
+    printf 'b\n' >"$FALSO/minha-b.txt"; "${g[@]}" add minha-b.txt; "${g[@]}" commit -q -m pers-2
+    topo="$("${g[@]}" rev-parse HEAD)"
+    mkdir -p "$RAIZ/etc/dgclaw"
+    printf 'LINHA_DA_MARTA=oi\nDGCLAW_VERSAO=0.9\n' >"$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "a instalacao termina" instalacao_basica
+    local env="$RAIZ/etc/dgclaw/dgclaw.env"
+    afirma "grava o commit instalado" grep -qx "DGCLAW_COMMIT=$topo" "$env"
+    afirma "grava a base oficial (merge-base com a origin/main)" grep -qx "DGCLAW_BASE_OFICIAL=$base" "$env"
+    afirma "grava quantas personalizacoes ha por cima" grep -qx 'DGCLAW_PERSONALIZACOES_LOCAIS=2' "$env"
+    afirma "a linha alheia sobreviveu" grep -qx 'LINHA_DA_MARTA=oi' "$env"
+    igual "cada linha nova aparece uma vez so" 1 "$(grep -c '^DGCLAW_BASE_OFICIAL=' "$env")"
+    # Fora da branch de personalizacoes as duas linhas que ja existiam voltam a ficar vazias.
+    "${g[@]}" switch -q main
+    afirma "reinstala na main" instalacao_basica
+    afirma "a base oficial foi zerada" grep -qx 'DGCLAW_BASE_OFICIAL=' "$env"
+    afirma "as personalizacoes foram zeradas" grep -qx 'DGCLAW_PERSONALIZACOES_LOCAIS=0' "$env"
+    afirma "a linha alheia continua la" grep -qx 'LINHA_DA_MARTA=oi' "$env"
+    limpar_cenario
+}
+
+caso_aviso_clone_na_main_nao_cria_as_linhas_da_base_oficial() {
+    novo_cenario
+    afirma "a instalacao termina" instalacao_basica
+    nega "sem branch de personalizacoes nao cria DGCLAW_BASE_OFICIAL" grep -q '^DGCLAW_BASE_OFICIAL=' "$RAIZ/etc/dgclaw/dgclaw.env"
+    nega "nem DGCLAW_PERSONALIZACOES_LOCAIS" grep -q '^DGCLAW_PERSONALIZACOES_LOCAIS=' "$RAIZ/etc/dgclaw/dgclaw.env"
     limpar_cenario
 }
 

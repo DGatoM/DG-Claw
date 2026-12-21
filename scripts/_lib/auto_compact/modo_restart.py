@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .ambiente import env, log, resolve_channel_service
-from .carryover import restart_and_verify, write_carryover
+from .carryover import build_carryover_block, restart_and_verify, write_carryover
 from .estado import notify_owner, save_state
-from .poke import resume_poke_enabled, send_resume_poke, write_resume_poke
+from .poke import caminho_do_poke_entregavel, MOTIVO_CAMINHO, resume_poke_enabled, send_resume_poke, write_resume_poke
 from .tarefas import _resumo_bg, background_tasks, turn_snapshot
 from .transcript import looks_idle
 
@@ -22,10 +22,10 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
     svc = resolve_channel_service(slug)
     name = env("DGCLAW_NAME") or slug
     log(f"{ctx // 1000}k > teto -> carry-over + restart-com-verificacao ({svc})")
-    # Carry-over ANTES do aviso e seguido de reconferencia (25/09/2026). Montar o bloco
-    # leva ate ~18s, e num agente pessoal era nessa janela que ela acordava sem ninguem ver. O bloco
-    # e idempotente, entao escrever e depois desistir nao suja nada.
-    write_carryover(workspace, channel, ctx, threshold, dry_run=dry_run)
+    # Montar o bloco leva ate ~18s, e num agente pessoal era nessa janela que ela acordava sem ninguem
+    # ver. Por isso ele so e montado aqui, em memoria; a working-memory.md so e escrita depois da
+    # reconferencia e da guarda do poke (25/09/2026), e toda desistencia a deixa intacta.
+    bloco = build_carryover_block(channel, ctx, threshold)
     bg, bg_todas = [], []
     if transcript:
         snap = turn_snapshot(transcript)
@@ -41,6 +41,10 @@ def do_restart_compact(workspace: Path, slug: str, channel: str, ctx: int, thres
     snap = dict(snap or {})
     snap["killed_bg"] = bg_todas
     mid_task = (bool(snap.get("busy")) or bool(bg_todas)) and resume_poke_enabled()
+    if mid_task and not caminho_do_poke_entregavel(workspace, slug):
+        log(f"nao reiniciei agora: ha tarefa em andamento e {MOTIVO_CAMINHO}")
+        return 0
+    write_carryover(workspace, channel, ctx, threshold, dry_run=dry_run, block=bloco)
     if bg:
         log(f"nivel {nivel}: {len(bg)} tarefa(s) em segundo plano vao morrer ({_resumo_bg(bg)}); "
             "a lista vai no poke de retomada")

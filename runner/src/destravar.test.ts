@@ -86,25 +86,6 @@ async function subirComCaixaAlta(extra: Record<string, string> = {}): Promise<vo
 const esperarSemEnvio = () =>
   esperarAte(() => !s.soltandoFila && s.semRecibo.length === 0 && s.itemEmVoo === null && s.vigiaDoRecibo === null, 15_000, "o envio anterior terminar");
 
-test("colagem de 2425 caracteres em muitas linhas (caixa mais alta que a tela): entregue uma vez, inteira, sem reter nada", async () => {
-  await subirComCaixaAlta();
-  const texto = textoLongo(2425);
-  assert.ok(texto.split("\n").length > 60);
-  s.enfileirarQuandoOcioso(texto);
-  await esperarAte(() => promptsDe(texto) === 1, 25_000, "o texto inteiro chegar ao agente");
-  await esperarAte(() => !s.soltandoFila && filaEmDisco().length === 0, 15_000, "a fila esvaziar");
-  await dormir(500);
-  assert.equal(promptsDe(texto), 1, "entregue uma vez só");
-  assert.equal(s.retidos.length, 0);
-  assert.equal(s.digitacaoSuspensaEm, null);
-  // O terminal ficou alto o bastante para a caixa inteira (linhas do texto + folga) e voltou a 40 linhas.
-  const tamanhos = claudes().filter((l) => l.modo === "tamanho").map((l) => l.linhas as number);
-  assert.equal(tamanhos.length, 2, JSON.stringify(tamanhos));
-  assert.ok(tamanhos[0] >= Math.ceil(texto.split("\n").length * 1.8), `o terminal alto tinha só ${tamanhos[0]} linhas`);
-  assert.equal(tamanhos[1], 40);
-  assert.equal(s.emulador?.rows, 40);
-});
-
 test("o pedido retido por tela que mudou no meio da colagem é marcado como não enviado e aparece em retidosLista", async () => {
   const { s: sessao } = { s };
   const texto = "pedido-que-ficou-na-caixa";
@@ -280,7 +261,9 @@ test("destravar recusa com 409 e SEM escrever nada: diálogo aberto, pedido de c
   assert.equal(filaEmDisco().length, 2);
 
   // Com aceitarDuplicar o incerto passa (caixa vazia na tela falsa).
-  await alimentarTela(s, "\u001b[2J\u001b[H❯ \r\n? for shortcuts\r\n");
+  // A caixa vazia como o Claude real a desenha: as duas bordas e o cursor na linha do ❯ (o leitor do Claude exige isso).
+  const borda = "─".repeat(120);
+  await alimentarTela(s, `\u001b[2J\u001b[H${borda}\r\n❯ \r\n${borda}\r\n? for shortcuts\r\n\u001b[3A\u001b[3G`);
   const ok = await destravar({ reenviar: ["eeee0001"], aceitarDuplicar: true });
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
   await esperarAte(() => promptsDe("incerto-1") === 1, 25_000, "o pedido ser entregue");

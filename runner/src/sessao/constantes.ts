@@ -1,4 +1,18 @@
 
+/** Largura do terminal (PTY e emulador). A leitura de tela só enxerga a janela visível, e a caixa de composição do
+ *  Claude Code cresce com o texto digitado: numa janela de 40 linhas, uma mensagem de dezenas de linhas empurrava a
+ *  borda de cima e o `❯` para fora da tela, a caixa deixava de ser identificada no meio da digitação e a digitação
+ *  automática ficava suspensa. 200 linhas cobrem mensagens de ~190 linhas curtas ou ~20 mil caracteres de texto
+ *  corrido; acima disso o comportamento é o de antes: a digitação para e fica suspensa, sem digitar por cima de nada. */
+export const COLUNAS_DO_TERMINAL = 120;
+const LINHAS_DO_CLAUDE = 200;
+const LINHAS_PADRAO = 40;
+/** Altura do terminal (PTY e emulador) por motor. Só o Claude precisa dos 200: a caixa dele cresce com o texto. O editor do Codex
+ *  rola por dentro e não tem o bug, e com um terminal alto o Codex deixaria linhas vazias demais abaixo do menu e do rodapé.
+ *  PTY e emulador sempre usam esta função, para coincidirem. */
+export function linhasDoTerminal(provedor: string): number {
+  return provedor === "claude" ? LINHAS_DO_CLAUDE : LINHAS_PADRAO;
+}
 /** Quanto da tela guardamos para quem chegar depois (o painel pede o buffer ao abrir). */
 export const BUFFER_MAX = 200 * 1024;
 /** O Stop dispara no fim de TODO turno, inclusive intermediário. Só vira
@@ -23,27 +37,7 @@ export const VIGIA_LOGIN_EXPIRADO_MS = 30_000;
 export const PAUSA_TECLA_PERGUNTA_MS = 350;
 /** Colagem: pedaços de 128 a cada 25ms, e o Enter só depois de drenar. */
 export const PEDACO = 128;
-
-/** O tamanho do terminal dos agentes. */
-export const COLUNAS_DO_TERMINAL = 120;
-export const LINHAS_DO_TERMINAL = 40;
-/** Colagem com muitas linhas: a caixa de composição cresce com elas e, passando do que cabe, o CLI esconde parte do texto (o Claude tira a borda
- *  de cima e o marcador e colapsa a colagem em "[Pasted text #1 +N lines]"; o Codex mostra só uma janela do fim, com altura de uns 65% da tela).
- *  Por isso, enquanto um texto assim é colado, o terminal fica mais alto (as linhas do texto vezes este fator, mais a folga, até o teto) e
- *  volta ao normal depois. */
-export const FATOR_DE_ALTURA_DA_COLAGEM = 1.8;
-export const FOLGA_DE_LINHAS_DA_COLAGEM = 20;
-/** Até quantas linhas a caixa cabe no terminal normal (40 linhas): o Codex mostra cerca de 12 linhas de texto nele. Passando disso o terminal é aumentado. */
-export const LINHAS_QUE_CABEM_NO_TERMINAL = 10;
-export const MAX_LINHAS_DO_TERMINAL = 1000;
-export const REDESENHO_APOS_REDIMENSIONAR_MS = 300;
 export const INTERVALO_MS = 25;
-/** Teto da espera, depois de cada pedaço da colagem, para o CLI desenhar a tela em resposta antes do pedaço seguinte. */
-export const ESPERA_DO_DESENHO_MAX_MS = 250;
-/** Quanto tempo, no meio de uma colagem, a leitura da caixa insiste antes de achar que a tela já não mostra a caixa de composição. */
-export const PACIENCIA_NA_COLAGEM_MS = 1_500;
-/** Teto da espera, depois do último pedaço de uma colagem grande, para a caixa mostrar o texto inteiro antes do Enter. */
-export const ESPERA_DA_CAIXA_COM_O_TEXTO_MS = 30_000;
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;

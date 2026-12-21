@@ -434,6 +434,8 @@ _restricoes_confirmar_parado() {
 # ou erro de escrita nunca impedem a parada. Etapa: iniciar (padrao) ou aplicar. Quem chama termina com `falha`.
 _restricoes_parar_por_falha() {
     local slug="$1" casa="$DG_CASAS/$1" c="dgclaw-$1" etapa="${3:-iniciar}"
+    # A autorizacao de ligar no boot sai ANTES do stop: um agente parado por falha de restricao nunca volta sozinho.
+    boot_autorizacao_revogar "$slug" || true # a funcao ja avisou e gravou a marca de bloqueio de reserva; a contencao abaixo nao espera por isso
     ( executar timeout 60 podman stop "$c" >/dev/null ) || true
     if [ "$ENSAIO" != 1 ] && ! _restricoes_confirmar_parado "$c"; then
         ( timeout 30 podman kill "$c" >/dev/null 2>&1 ) || true
@@ -485,6 +487,27 @@ restricoes_conferir_ao_iniciar() {
         _restricoes_suporte_falhou "$slug"
     fi
     rm -f -- "$casa/runner/restricoes-suporte.pendente"
+}
+
+# restricoes_fechar_migracao <slug>: com o container LIGADO, termina a limpeza do gancho antigo de escrita no settings.json da
+# casa (restricoes-migracao.pendente). O aplicar, com o agente parado, so deixa o marcador; quem liga o agente fecha o assunto
+# aqui. Nao e fatal: a configuracao administrada vale por cima do gancho antigo, entao o agente nao fica menos protegido se a
+# limpeza falhar, e o marcador fica para a proxima vez. Sempre devolve 0.
+restricoes_fechar_migracao() {
+    local slug="$1" c="dgclaw-$1" pend="$DG_CASAS/$1/runner/restricoes-migracao.pendente" saida rc=0
+    [ "$ENSAIO" = 1 ] && return 0
+    if [ ! -e "$pend" ] && [ ! -L "$pend" ]; then return 0; fi
+    [ "$(podman inspect -f '{{.State.Status}}' "$c" 2>/dev/null || true)" = running ] || return 0
+    saida="$(timeout 30 podman exec --user agente "$c" node -e "$GANCHO_MIGRACAO_JS" /home/agente/.claude/settings.json "$GANCHO_ESCRITA_MARCA" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        aviso "nao consegui tirar o gancho antigo do settings.json de dentro da caixa do agente $slug ($([ "$rc" = 124 ] && echo 'passou de 30 segundos' || echo "codigo $rc: ${saida:-sem mensagem}")). Isso nao afrouxa nada: a configuracao administrada vale por cima, e o agente continua ligado. Para tentar de novo: dgclaw agente reparar $slug"
+        return 0
+    fi
+    rm -f -- "$pend" || aviso "tirei o gancho antigo do agente $slug, mas nao consegui apagar o marcador $pend. Apague com: rm -f $pend"
+    if [ "$saida" = removido ]; then
+        ok "gancho de escrita antigo tirado do settings.json do agente $slug (agora ele vive na configuracao administrada)"
+    fi
+    return 0
 }
 
 # _restricoes_imagem_com_suporte <slug>: confere, SEM ligar o container, que a imagem com que ele foi criado carrega
@@ -561,6 +584,30 @@ _aplicar_restricoes_sem_trava() {
 
     # --- monta o runner.json novo (na memoria) ---
     if [ "$runner_novo" = 0 ] && [ -f "$rj" ]; then base="$(cat "$rj")"; fi
+    # Repetir `agente criar` num descritor que ja existe nao devolve os padroes da sessao leve: as tres chaves
+    # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
+    # sob a mesma trava em que o descritor e publicado.
+    if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
+        # exit 78: o `agente criar` reconhece este caso e nao sugere "rode de novo" (criar recria o descritor com o padrao).
+        ( falha "o runner.json $rj do agente $slug e um link ou nao e um arquivo comum; nao sei quais listas da sessao leve voce tinha e nao gravei nada." \
+            "pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue o agente com o descritor restaurado (dgclaw agente iniciar $slug); nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78
+    fi
+    if [ "$runner_novo" = 1 ] && [ -f "$rj" ] && [ -n "$base" ]; then
+        # O jq aceita o que o runner (JSON.parse) recusa (numero 01, NaN): valida antes com JSON estrito.
+        python3 -I -c 'import json, sys
+def recusa(c): raise ValueError(c)
+json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/dev/null 2>&1 \
+            || { ( falha "o runner.json $rj do agente $slug nao e JSON estrito valido (o runner recusaria, por exemplo, numero com zero a esquerda ou NaN); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj; pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
+        # shellcheck disable=SC2016 # os $ sao variaveis do jq
+        base="$(jq -c --slurpfile atual "$rj" '
+            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
+            | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
+               else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
+            | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \
+            || { ( falha "o runner.json $rj do agente $slug nao e um unico JSON valido com \"config\" (vazio, null ou mais de um documento); nao sei quais listas da sessao leve voce tinha e nao apliquei os padroes por cima." \
+                "confira so o formato (sem mostrar valores) com: jq -s length $rj (deve dar 1) e jq -r '.config | type' $rj (deve dar object); pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
+    fi
     if [ -z "$base" ]; then
         if [ "$deny_json" != '[]' ]; then
             falha "nao achei $rj, entao nao consigo aplicar as restricoes do agente $slug." \
@@ -569,7 +616,7 @@ _aplicar_restricoes_sem_trava() {
     else
         if ! printf '%s' "$base" | jq -e '(.config | type) == "object"' >/dev/null 2>&1; then
             falha "o runner.json $rj do agente $slug nao e um JSON valido com \"config\"; nao apliquei as restricoes." \
-                "confira com: jq . $rj (corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\")."
+                "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj (deve dar object); corrija o JSON ou, se nao tiver nada seu, apague o arquivo e rode: dgclaw agente criar $slug --nome \"...\"."
         fi
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         novo_rj="$(printf '%s' "$base" | jq --argjson querem "$deny_json" '
@@ -585,7 +632,7 @@ _aplicar_restricoes_sem_trava() {
                else . end)
             | if ($add | length) + ($tirar | length) > 0 then .restricoesAplicadas = {deny: $add, allow_removidas: $tirar}
               else del(.restricoesAplicadas) end')" \
-            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq . $rj) e rode de novo."
+            || falha "o jq nao conseguiu aplicar as restricoes em $rj." "confira se o arquivo e um JSON valido (jq -r '.config | type' $rj, deve dar object) e rode de novo."
     fi
 
     # --- monta a configuracao administrada (na memoria) ---
@@ -658,7 +705,7 @@ _aplicar_restricoes_sem_trava() {
     fi
     if [ -n "$novo_rj" ] && [ "$(jq -c . "$rj" 2>/dev/null || true)" != "$(printf '%s' "$novo_rj" | jq -c .)" ]; then
         falha "reli $rj depois de gravar e o conteudo nao e o esperado; nao vou dizer que as restricoes do agente $slug foram aplicadas." \
-            "veja o arquivo (jq . $rj) e rode de novo: dgclaw agente reparar $slug"
+            "veja so o formato (jq -r '.config | type' $rj) e rode de novo: dgclaw agente reparar $slug"
     fi
     # Os arquivos aplicados batem com o restricoes.json: a transacao terminou (inclusive quando nada mudou).
     rm -f -- "$casa/runner/restricoes-transacao.pendente"

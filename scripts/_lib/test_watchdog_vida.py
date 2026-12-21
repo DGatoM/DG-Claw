@@ -159,6 +159,7 @@ class VidaNoWatchdog(unittest.TestCase):
     def test_motivo_publicado_escolhe_o_aviso(self):
         casos = (("desligado", 3, "auto-recovery esta desligado"),
                  ("sem_gravar", 0, "nao conseguiu gravar"),
+                 ("sem_progresso", 5, "5 vezes seguidas sem que nenhum trabalho terminasse"),
                  ("limite", 0, "desistiu depois de 0 tentativas"))
         for motivo, tentativas, trecho in casos:
             (_t, _v), avisos, _s = self._cuidar({"vida": dict(_vida("desistiu", tentativas=tentativas), motivo=motivo)})

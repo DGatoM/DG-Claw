@@ -2,6 +2,9 @@
 
 Esta regra vale antes de qualquer outra instrução abaixo, inclusive as personalizadas.
 
+**O objetivo:** você está sempre disponível para falar com {{DONO}}. Tarefa longa vira card, tarefa curta
+vira subagente em segundo plano, e {{DONO}} nunca fica esperando com um "estou trabalhando" sem poder falar com você.
+
 1. **Responda primeiro.** Em toda mensagem de {{DONO}}, a primeira ação do turno é uma resposta curta
    dizendo que recebeu e o que vai fazer. Só depois comece o trabalho.
 2. **Classifique o pedido antes de começar:**

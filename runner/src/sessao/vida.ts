@@ -24,6 +24,9 @@ export const MAXIMO_DE_REINICIOS = 3;
 export const JANELA_DA_VIDA_MS = 30 * 60_000;
 export const ESPERAS_DA_VIDA_MS = [5_000, 30_000, 120_000];
 export const MAXIMO_DE_RETOMADAS = 2;
+/** Quantas vezes seguidas o runner reinicia a conversa sem que NENHUM turno termine entre uma e outra. Sem prazo de validade: o
+ *  limite por janela (30 min) não pega uma queda a cada 40 minutos, e ele sozinho deixava o laço eterno. Só um turno concluído zera. */
+export const MAXIMO_SEGUIDAS = 5;
 /** Há quanto tempo sem NENHUM byte do PTY (com o agente em working) a primeira sonda sai. */
 export const SILENCIO_ANTES_DA_SONDA_MS = 5 * 60_000;
 /** Cada sonda espera este tempo por um byte; sem byte, vale como "sem resposta". */
@@ -68,6 +71,9 @@ export interface VidaLigada {
   depoisDePararTudo(): void;
   /** Quantas sondas (redimensionamentos) já saíram nesta vida. */
   readonly sondas: number;
+  /** Pode o boot subir a conversa sozinho? Falso quando o runner morreu com um turno aberto e o teto de tentativas seguidas já foi
+   *  atingido (ou a contagem não pôde ser gravada): a vida já publicou `desistiu`, e só uma mensagem da pessoa ou o Reiniciar sobe. */
+  readonly podeSubirNoBoot: boolean;
 }
 
 /** O que o arquivo de vida guarda. Um turno está aberto quando `sessionId` não é null. */
@@ -85,9 +91,13 @@ export interface DadosDaVida {
   recadoEstado: "reservado" | "na_fila" | null;
   /** Quando um Stop real chegou e o idle ainda não o confirmou (6 s): o runner que morre nessa janela não deixa recado no boot. */
   stopEm: number | null;
+  /** Tentativas seguidas SEM um turno concluído, sem prazo de validade: soma 1 (gravado ANTES de subir) em cada reinício automático e em
+   *  cada partida do runner que encontra um turno aberto. Só volta a 0 quando um turno termina de verdade (Stop real confirmado pelo idle).
+   *  Tempo, partida do runner, parada pedida, Reiniciar e mensagem nova não zeram. Arquivo antigo, sem o campo, vale 0. */
+  seguidas: number;
 }
 
-const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, recadoId: null, recadoEstado: null, stopEm: null };
+const VAZIO: DadosDaVida = { sessionId: null, em: null, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, recadoId: null, recadoEstado: null, stopEm: null, seguidas: 0 };
 
 /** O recado que o agente recebe depois da retomada: uma linha, sem texto de ninguém. */
 export function recadoDeRetomada(esperandoPessoa: boolean): string {
@@ -166,6 +176,7 @@ function lerDados(arquivo: string, area: string): DadosDaVida {
       recadoId: typeof j.recadoId === "string" && j.recadoId !== "" ? j.recadoId : null,
       recadoEstado: j.recadoEstado === "reservado" || j.recadoEstado === "na_fila" ? j.recadoEstado : null,
       stopEm: typeof j.stopEm === "number" ? j.stopEm : null,
+      seguidas: typeof j.seguidas === "number" && Number.isInteger(j.seguidas) && j.seguidas >= 0 ? j.seguidas : 0,
     };
   } catch {
     // A mensagem do parser pode citar um trecho do arquivo: não entra no log.
@@ -416,6 +427,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     return dados.reinicios.length;
   };
 
+  /** O teto de tentativas seguidas sem turno concluído (ver MAXIMO_SEGUIDAS). */
+  const seguidasNoTeto = (): boolean => dados.seguidas >= MAXIMO_SEGUIDAS;
+  const PORQUE_SEM_PROGRESSO = `${MAXIMO_SEGUIDAS} reinícios seguidos sem nenhum turno concluído entre eles`;
+
   const desistir = (causa: VidaDoAgente["causa"], codigo: number | null, sinal: number | null, feitos: number, porque: string, motivo: NonNullable<VidaDoAgente["motivo"]>): void => {
     cancelarTimer();
     log.erro(
@@ -540,7 +555,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       }
       if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(a.causa, a.codigo, a.sinal, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
       // Sem o contador gravado não sobe outro processo: com o disco cheio e o runner reiniciado, a conta voltaria atrás e o limite de 3 seria passado.
-      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir(a.causa, a.codigo, a.sinal, dados.reinicios.length - 1, "não consegui gravar o contador de reinícios", "sem_gravar");
+      // A contagem de seguidas vai no mesmo arquivo e na mesma gravação do contador da janela.
+      if (!atualizar({ reinicios: [...dados.reinicios, agora()], seguidas: dados.seguidas + 1 })) return desistir(a.causa, a.codigo, a.sinal, dados.reinicios.length - 1, "não consegui gravar o contador de reinícios", "sem_gravar");
       void subirPorNos(a.causa, a.codigo, a.sinal, a.tentativa);
     }, espera);
     timer.unref();
@@ -552,6 +568,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const feitos = reiniciosNaJanela();
     if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("nao_abriu", null, null, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
     if (feitos >= MAXIMO_DE_REINICIOS) return desistir("nao_abriu", null, null, feitos, "o limite de reinícios foi atingido", "limite");
+    if (seguidasNoTeto()) return desistir("nao_abriu", null, null, dados.seguidas, PORQUE_SEM_PROGRESSO, "sem_progresso");
     agendar("nao_abriu", null, null, feitos);
   }
 
@@ -571,6 +588,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     if (autoRecoveryDesligado(s.config.cwd, area)) return desistir(causa, codigo, sinal, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
     const feitos = reiniciosNaJanela();
     if (feitos >= MAXIMO_DE_REINICIOS) return desistir(causa, codigo, sinal, feitos, "o limite de reinícios na janela foi atingido", "limite");
+    if (seguidasNoTeto()) return desistir(causa, codigo, sinal, dados.seguidas, PORQUE_SEM_PROGRESSO, "sem_progresso");
     agendar(causa, codigo, sinal, feitos);
   };
 
@@ -670,7 +688,15 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     atualizar({ recadoEstado: "na_fila" });
   };
 
+  /** Um Stop real chegou e o idle ainda não o confirmou: o próximo idle é o fim de um turno de verdade, e só ele zera `seguidas`. O idle do
+   *  SessionStart (depois de um reinício) nunca é isto: o cancelamento do Stop na saída do PTY apaga a marca. */
+  let fimDeTurnoVisto = false;
+
   const aoOcioso = (): void => {
+    if (fimDeTurnoVisto) {
+      fimDeTurnoVisto = false;
+      if (dados.seguidas !== 0) atualizar({ seguidas: 0 });
+    }
     if (pendente) return tentarInjetar();
     // O recado ainda espera na fila: o turno e a marca dele ficam.
     if (dados.retomadaEmCurso && temRecado(false)) return;
@@ -827,6 +853,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       if (autoRecoveryDesligado(s.config.cwd, area)) return desistir("congelado", null, null, 0, "DGCLAW_AUTO_RECOVERY=off", "desligado");
       const feitos = reiniciosNaJanela();
       if (feitos >= MAXIMO_DE_REINICIOS) return desistir("congelado", null, null, feitos, "o limite de reinícios na janela foi atingido", "limite");
+      if (seguidasNoTeto()) return desistir("congelado", null, null, dados.seguidas, PORQUE_SEM_PROGRESSO, "sem_progresso");
       // Só agora, com o reinício autorizado: se o runner desiste e o PTY volta a andar, não há recado.
       if (houveProgresso()) {
         log.info(area, "o agente deu sinal de vida antes do encerramento: não é congelado");
@@ -836,7 +863,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       zerarSonda();
       decidirPendente(stopRealPendente(s));
       // O PTY congelado continua vivo se o contador não gravou: nada é encerrado sem a conta confirmada.
-      if (!atualizar({ reinicios: [...dados.reinicios, agora()] })) return desistir("congelado", null, null, feitos, "não consegui gravar o contador de reinícios", "sem_gravar");
+      if (!atualizar({ reinicios: [...dados.reinicios, agora()], seguidas: dados.seguidas + 1 })) return desistir("congelado", null, null, feitos, "não consegui gravar o contador de reinícios", "sem_gravar");
       publicar(nova("congelado", "congelado", null, null, feitos + 1, null));
       const geracao = s.geracao;
       const morreu = await s.pararEEsperar(MOTIVO_CONGELADO, prazoParadaMs);
@@ -933,7 +960,21 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   // Morte abrupta do runner (SIGKILL, OOM, queda de energia) deixa o turno aberto no arquivo. Aqui ninguém sabe o que o agente já
   // fez (o rollout do Codex nem é lido antes de a sessão subir), então o recado do boot é de CONFERÊNCIA: o agente não continua
   // nada, só pergunta ao dono. A queda do PTY com o runner vivo, em aoQueda, é que manda retomar.
-  if (dados.sessionId) {
+  // Cada partida que encontra um turno aberto (morte abrupta) conta como uma tentativa seguida sem turno concluído, gravada ANTES de a
+  // conversa subir. Sem isto um runner que morre a cada partida subiria a conversa de novo para sempre. Um Stop real por confirmar
+  // (`stopEm`) é um turno que já tinha acabado: não conta. Com o teto atingido, ou sem conseguir gravar a conta, a conversa não sobe sozinha.
+  let bootBloqueado: { feitos: number; porque: string; motivo: "sem_progresso" | "sem_gravar" } | null = null;
+  // Com DGCLAW_AUTO_RECOVERY=off a partida é a de sempre: não soma, não bloqueia e a conversa sobe.
+  if (dados.sessionId && dados.stopEm === null && !autoRecoveryDesligado(s.config.cwd, area)) {
+    if (seguidasNoTeto()) {
+      bootBloqueado = { feitos: dados.seguidas, porque: `o runner anterior morreu com um trabalho em aberto e já foram ${PORQUE_SEM_PROGRESSO}`, motivo: "sem_progresso" };
+    } else if (!atualizar({ seguidas: dados.seguidas + 1 })) {
+      bootBloqueado = { feitos: dados.seguidas - 1, porque: "o runner anterior morreu com um trabalho em aberto e não consegui gravar a contagem de tentativas", motivo: "sem_gravar" };
+    }
+  }
+  if (bootBloqueado) {
+    // O turno aberto fica como está no arquivo: o próximo boot chega à mesma decisão, e a primeira mensagem da pessoa ou o Reiniciar sobe a conversa.
+  } else if (dados.sessionId) {
     if (dados.stopEm !== null) {
       // O Stop real já tinha chegado e só faltava a confirmação do idle quando o runner morreu: o turno tinha acabado.
       log.info(area, "o runner anterior caiu logo depois do fim do turno (Stop por confirmar): não há trabalho a retomar");
@@ -1012,6 +1053,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   // O fim de turno (Stop) que ainda espera a confirmação do idle: persistido, para a morte do próprio runner nessa janela.
   const aoFimDeTurno = (ativo: boolean): void => {
     if (desligada) return;
+    fimDeTurnoVisto = ativo;
     if (ativo) {
       if (dados.sessionId) atualizar({ stopEm: agora() });
     } else if (s.proc) {
@@ -1036,6 +1078,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   s.estado.vida = null;
   s.on("estado", aoEstado);
   aoEstado();
+  if (bootBloqueado) desistir("caiu", null, null, bootBloqueado.feitos, bootBloqueado.porque, bootBloqueado.motivo);
   const laco = setInterval(tick, intervaloMs);
   laco.unref();
 
@@ -1075,5 +1118,6 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     get sondas(): number {
       return totalDeSondas;
     },
+    podeSubirNoBoot: bootBloqueado === null,
   };
 }

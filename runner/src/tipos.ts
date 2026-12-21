@@ -231,6 +231,11 @@ export interface AgentConfig {
    */
   stopHooks?: string[];
   /**
+   * A trava da conversa (hook PreToolUse que nega comando em primeiro plano que prende a conversa com o dono:
+   * sleep longo, atualização, instalação, build). Só a sessão principal a recebe. Padrão ligado; `false` desliga.
+   */
+  travaConversa?: boolean;
+  /**
    * A pasta do PROJETO a que este card pertence, quando ela não é o `cwd`.
    *
    * Existe por causa do card do gestor (Fase 1.6a). O board agrupa por pasta, e o
@@ -355,8 +360,9 @@ export interface VidaDoAgente {
   /** epoch ms do reinício agendado; só em `esperando`. */
   proximaEm: number | null;
   /** Só em `desistiu`: por que o runner desistiu (`desligado`: DGCLAW_AUTO_RECOVERY=off; `limite`: tentativas esgotadas;
-   *  `sem_gravar`: não conseguiu gravar o contador de reinícios). Ausente em runner antigo. */
-  motivo?: "desligado" | "limite" | "sem_gravar";
+   *  `sem_gravar`: não conseguiu gravar o contador de reinícios; `sem_progresso`: 5 reinícios seguidos sem nenhum turno concluído entre
+   *  eles, mesmo espaçados). Ausente em runner antigo. */
+  motivo?: "desligado" | "limite" | "sem_gravar" | "sem_progresso";
   /** epoch ms de quando esta situação foi publicada. */
   em: number;
 }

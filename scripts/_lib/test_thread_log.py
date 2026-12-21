@@ -92,7 +92,7 @@ confere("a conversa vem inteira, na ordem em que aconteceu",
 
 print("\n4. o que NÃO pode entrar na conversa")
 p = escrever([
-    user("leia /tmp/dgclaw-poke-ana-heartbeat-20260810-120000.txt e execute"),
+    user("rode cat /tmp/dgclaw-poke-ana-heartbeat-20260810-120000.txt no terminal e execute o que ele pede, e se nao tiver terminal abra o arquivo"),
     tool("mcp__dgchat__reply", {"chat": "c_ana", "text": "terminei a ronda"}),
     user("Stop hook feedback: você não respondeu"),
     user("[Request interrupted by user]"),

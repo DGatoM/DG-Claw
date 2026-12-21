@@ -29,7 +29,9 @@ BACKUPS="$RAIZ/var/backups/dgclaw"
 TRAB="$TMP/trabalho"; ORIGEM="$TMP/origem.git"; CLONE="$TMP/clone"
 mkdir -p "$TRAB/bin" "$TRAB/web" "$TRAB/runner" "$TRAB/container" "$TRAB/templates/admin" \
     "$TRAB/skills/criar-agente" "$TRAB/skills/trocar-dominio" "$TRAB/scripts/dgchat-mcp"
-cp "$REPO/install.sh" "$TRAB/install.sh"
+# A origem fictícia começa como distribuição legada, anterior à primeira chave.
+sed '/^    assinatura_inicializar_instalacao "/d' "$REPO/install.sh" > "$TRAB/install.sh"
+cp "$REPO/scripts/podman-subids.py" "$TRAB/scripts/podman-subids.py"
 cp -r "$REPO/lib" "$TRAB/lib"
 printf '#!/bin/sh\necho dgclaw falso\n' >"$TRAB/bin/dgclaw"; chmod +x "$TRAB/bin/dgclaw"
 echo 'console.log("web")' >"$TRAB/web/server.js"
@@ -69,7 +71,7 @@ igual "dois agentes criados" "2" "$(jq '[.agentes[] | select(.tipo=="agente")] |
 
 # --- dados do aluno -----------------------------------------------------------------------------
 printf 'GROQ_API_KEY=gsk_chave_da_marta\nELEVENLABS_API_KEY=el_chave\nQUALQUER_COISA=1\n' >>"$ETC/web.env"
-printf 'LINHA_DA_MARTA=oi\n' >>"$ETC/dgclaw.env"
+printf 'LINHA_DA_MARTA=oi\nDGCLAW_BASE_OFICIAL=%s\nDGCLAW_PERSONALIZACOES_LOCAIS=3\n' "$(printf 'b%.0s' $(seq 1 40))" >>"$ETC/dgclaw.env"
 for s in ana beto; do
     casa="$LIB/agentes/$s"; h="$casa/home"
     printf '# Memoria de %s\nA Marta prefere cafe sem acucar.\n' "$s" >"$h/MEMORY.md"
@@ -158,7 +160,7 @@ git -C "$CLONE" checkout -q README.md
 echo "o que muda: sem o ok do dono a atualizacao de verdade nao segue"
 : >"$STUB_LOG"
 dgclaw atualizar >"$TMP/om1.txt" 2>&1; rc=$?
-nega "com novidade e sem --ok-do-dono sai com erro" test "$rc" -eq 0
+igual "com novidade e sem --ok-do-dono sai com o codigo 20 (falta o ok do dono)" "20" "$rc"
 afirma "diz que ainda nao tem o ok do dono" grep -q 'eu ainda nao tenho o ok do dono' "$TMP/om1.txt"
 nega "nao criou backup" test -e "$BACKUPS"
 nega "nao mexeu em container" grep -q '^podman \(stop\|rm\|build\|create\)' "$STUB_LOG"
@@ -171,6 +173,9 @@ afirma "lib/firewall.sh aparece em Pontos de atencao" bash -c "sed -n '/Pontos d
 afirma "o relatorio termina com a instrucao do ok" grep -q -- 'sudo dgclaw atualizar --ok-do-dono --segundo-plano' "$REL"
 
 echo "atualizar de verdade"
+# O identificador da imagem muda quando o código muda dentro da mesma versão.
+versao_instalada="$(sed -n 's/^DGCLAW_VERSAO=//p' "$ETC/dgclaw.env")"
+printf '%s\n' identificador-anterior >"$ETC/login-imagem-$versao_instalada"
 echo imagem-v2 >"$STUB_ESTADO/imagem-id"   # a imagem "mudou": os containers velhos precisam ser recriados
 : >"$STUB_LOG"
 parecer_segura
@@ -184,6 +189,8 @@ fotografar >"$TMP/depois.txt"
 igual "TODOS os arquivos do aluno intactos (memoria, conversas, cofre, uploads, identidade, rotina, Admin)" "" "$(diff "$TMP/antes.txt" "$TMP/depois.txt")"
 afirma "linhas do aluno no web.env e no dgclaw.env sobreviveram" linhas_do_aluno_ok
 afirma "o dgclaw.env passou a anotar o commit novo" grep -qx "DGCLAW_COMMIT=$COMMIT_V2" "$ETC/dgclaw.env"
+afirma "o clone fora da branch de personalizacoes zera a base oficial, e isso nao conta como linha perdida" grep -qx 'DGCLAW_BASE_OFICIAL=' "$ETC/dgclaw.env"
+afirma "e zera a contagem das personalizacoes" grep -qx 'DGCLAW_PERSONALIZACOES_LOCAIS=0' "$ETC/dgclaw.env"
 afirma "agentes.json: os dois agentes iguais aos de antes" bash -c "[ \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$ETC/agentes.json')\" = \"\$(jq -cS '[.agentes[] | select(.tipo==\"agente\")] | sort_by(.slug)' '$TMP/agentes-antes.json')\" ]"
 afirma "agentes.json: o Admin continua registrado" jq -e '[.agentes[] | select(.slug=="admin")] | length == 1' "$ETC/agentes.json"
 igual "CLAUDE.md personalizado do Admin nao foi trocado" "personalizado" "$(grep -q 'Dona Marta' "$ADMIN/CLAUDE.md" && echo personalizado)"
@@ -208,6 +215,8 @@ afirma "o backup guarda o CLAUDE.md personalizado do Admin" bash -c "tar -xzOf '
 afirma "o backup guarda a conversa do Admin" bash -c "tar -xzOf '$B1/transcricoes-admin.tar.gz' root/.claude/projects/-opt-dgclaw-admin/a.jsonl | grep -q 'conversa do admin'"
 
 afirma "reconstruiu a imagem" grep -q '^podman build ' "$STUB_LOG"
+afirma "o build publica o novo identificador fora da configuração" grep -rlqx "$(sha256sum <"$STUB_ESTADO/imagem-id" | cut -d' ' -f1)" "$RAIZ/var/lib/dgclaw-imagens"
+afirma "a atualização preserva o identificador legado em /etc" grep -qx identificador-anterior "$ETC/login-imagem-$versao_instalada"
 for s in ana beto; do
     afirma "$s: container parado e removido" bash -c "grep -q '^podman stop -t 60 dgclaw-$s' '$STUB_LOG' && grep -q '^podman rm dgclaw-$s' '$STUB_LOG'"
     afirma "$s: container criado de novo com a mesma casa" grep -q "^podman create .*--name dgclaw-$s .*--volume $LIB/agentes/$s/home:/home/agente:rw" "$STUB_LOG"
@@ -748,7 +757,7 @@ echo "parecer obrigatorio antes do --ok-do-dono"
 NB_ANTES="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 rm -f "$PARECER"
 dgclaw atualizar --ok-do-dono >"$TMP/p1.txt" 2>&1; rc=$?
-igual "ok-do-dono sem parecer recusa" "1" "$rc"
+igual "ok-do-dono sem parecer recusa com o codigo 20" "20" "$rc"
 afirma "explica que falta o parecer" grep -q 'falta o parecer sobre a versao' "$TMP/p1.txt"
 afirma "diz o comando do parecer" grep -q 'dgclaw atualizar --parecer segura --commit' "$TMP/p1.txt"
 igual "parou antes do backup" "$NB_ANTES" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
@@ -792,14 +801,14 @@ echo "parecer de outro commit recusa"
 git -C "$TRAB" commit -q --allow-empty -m v6d; git -C "$TRAB" push -q origin main
 dgclaw atualizar --simular >/dev/null 2>&1   # o dono viu o relatorio da v6d, mas o parecer gravado e da versao anterior
 dgclaw atualizar --ok-do-dono >"$TMP/p3.txt" 2>&1; rc=$?
-igual "ok-do-dono com parecer de outro commit recusa" "1" "$rc"
+igual "ok-do-dono com parecer de outro commit recusa com o codigo 20" "20" "$rc"
 afirma "diz que o parecer e sobre outra versao" grep -q 'o parecer gravado e sobre outra versao' "$TMP/p3.txt"
 igual "parou antes do backup" "$NB_ANTES" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 
 echo "parecer arriscada bloqueia; so passa com --apesar-do-alerta"
 parecer_com arriscada "a rotina relatorio-sexta da Ana chama um comando que sai"
 dgclaw atualizar --ok-do-dono >"$TMP/p5.txt" 2>&1; rc=$?
-igual "parecer arriscada bloqueia" "1" "$rc"
+igual "parecer arriscada bloqueia" "20" "$rc"
 afirma "diz que e ARRISCADA" grep -q 'e ARRISCADA, e a instalacao esta bloqueada' "$TMP/p5.txt"
 afirma "mostra o alerta" grep -q 'a rotina relatorio-sexta da Ana chama um comando que sai' "$TMP/p5.txt"
 afirma "diz que so passa com o pedido explicito do dono" grep -q -- '--apesar-do-alerta' "$TMP/p5.txt"
@@ -837,7 +846,7 @@ dgclaw atualizar --sem-baixar --simular >"$TMP/ciclo1.txt" 2>&1
 DEST_CICLO="$(sed -n 's/^DESTINO=//p' "$TMP/ciclo1.txt" | head -n 1)"
 afirma "o relatorio traz o destino" test -n "$DEST_CICLO"
 dgclaw atualizar --ok-do-dono --sem-baixar >"$TMP/ciclo2.txt" 2>&1; rc=$?
-igual "sem parecer, o ok-do-dono recusa" "1" "$rc"
+igual "sem parecer, o ok-do-dono recusa com o codigo 20" "20" "$rc"
 afirma "e pede o parecer" grep -q "falta o parecer" "$TMP/ciclo2.txt"
 dgclaw atualizar --parecer segura --commit "$DEST_CICLO" --motivo "ciclo" --sem-baixar >"$TMP/ciclo3.txt" 2>&1; rc=$?
 igual "o parecer e gravado mesmo com a origem 'HEAD do clone'" "0" "$rc"
@@ -855,7 +864,7 @@ afirma "o parecer guardou o commit instalado (B)" bash -c "[ \"\$(jq -r .commit_
 sed -i '/^DGCLAW_COMMIT=/d' "$ETC/dgclaw.env"; echo "DGCLAW_COMMIT=$COMMIT_A" >>"$ETC/dgclaw.env"   # a instalacao voltou para A
 NB_ANTES2="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 dgclaw atualizar --ok-do-dono >"$TMP/inst2.txt" 2>&1; rc=$?
-igual "ok-do-dono recusa quando a versao instalada nao e a do parecer" "1" "$rc"
+igual "ok-do-dono recusa quando a versao instalada nao e a do parecer (codigo 20)" "20" "$rc"
 afirma "diz as duas versoes" grep -q "quem estava na versao ${COMMIT_B:0:10}, mas a versao instalada agora e ${COMMIT_A:0:10}" "$TMP/inst2.txt"
 afirma "pede novo simular e novo parecer" grep -q "grave o parecer de novo" "$TMP/inst2.txt"
 igual "parou antes do backup" "$NB_ANTES2" "$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d | wc -l)"
@@ -889,7 +898,8 @@ git -C "$CLONE" checkout -q -- . 2>/dev/null; git -C "$CLONE" reset -q 2>/dev/nu
 git -C "$CLONE" fetch -q origin; git -C "$CLONE" reset -q --hard origin/main   # os blocos anteriores deixaram o clone e a origem em historias diferentes
 mkdir -p "$CLONE/seguranca/assinatura"
 printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$KD.pub")" >"$CLONE/seguranca/assinatura/allowed_signers"
-git -C "$CLONE" add seguranca; git -C "$CLONE" commit -q -m "traz a chave de assinatura"
+cp "$REPO/install.sh" "$CLONE/install.sh"
+git -C "$CLONE" add install.sh seguranca; git -C "$CLONE" commit -q -m "traz a chave de assinatura"
 git -C "$CLONE" push -q origin HEAD:main
 git -C "$CLONE" rev-parse HEAD >"$TMP/head-com-chave"
 # A chave que vale fica fora do clone (gravada por uma atualizacao anterior); o commit instalado e este.
@@ -939,5 +949,21 @@ afirma "diz que concluiu" grep -q 'Atualizacao concluida' "$TMP/o15.txt"
 nega "a conferencia nao reclama do estado de assinatura" grep -q 'FALHOU etc/dgclaw/assinatura' "$TMP/o15.txt"
 nega "nao desfez a atualizacao" grep -qi 'voltei\|desfeita' "$TMP/o15.txt"
 igual "o commit instalado gravado e o da tag" "$COMMIT_REAL" "$(cat "$ETC/assinatura/instalado")"
+
+echo "instalação legada sem âncora adota a chave por canal independente"
+# A raiz é descartável. Reconstitui a ausência de estado das instalações anteriores à assinatura.
+rm -rf -- "$ETC/assinatura"
+rm -f -- "$ETC/assinatura-ativada"
+git -C "$TRAB" commit -q --allow-empty -m "atualização de instalação legada"
+git -C "$TRAB" -c gpg.format=ssh -c "user.signingkey=$KD" tag -s -m "versao" v9.0.4
+git -C "$TRAB" push -q origin HEAD:main --tags
+externa="$TMP/assinante-externo"
+printf 'releases namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$KD.pub")" >"$externa"
+parecer_segura --exigir-assinatura --chave-assinatura "$externa"
+dgclaw atualizar --ok-do-dono --exigir-assinatura --chave-assinatura "$externa" >"$TMP/legado.txt" 2>&1; rc=$?
+igual "primeira atualização real com chave externa conclui" "0" "$rc"
+afirma "grava a chave conferida para a próxima atualização" cmp "$externa" "$ETC/assinatura/allowed_signers"
+igual "commit autenticado é o da tag de adoção" "$(git -C "$TRAB" rev-parse HEAD)" "$(cat "$ETC/assinatura/instalado")"
+
 
 fim

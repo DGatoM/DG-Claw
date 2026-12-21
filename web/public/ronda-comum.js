@@ -197,6 +197,13 @@
     return (ronda.niveis['2'] || []).filter(a => a.estado === 'aberto' && !estaDecidido(storage, a.id, agora));
   }
 
+  /* Falha numa dependência do PRÓPRIO DG Claw (lockfile ou imagem dos agentes): quem corrige é a atualização normal do
+     DG Claw, não o dono sozinho. Por isso não vira janela de alarme nem pede para tirar do ar. A ronda decide (so_dgclaw,
+     calculado com todos os locais afetados). Falha explorada de verdade nunca entra aqui: essa continua com todos os alertas. */
+  function ehDoProprioDgclaw(a) {
+    return !!a && a.so_dgclaw === true && a.explorada_ativamente !== true;
+  }
+
   /* ── boletins de segurança (GET /boletins), mostrados na tela Segurança ─────────────────────────────────────── */
   function ordenaPorGravidade(lista) {
     const peso = x => (PESO[x.severidade] != null ? PESO[x.severidade] : 9);
@@ -305,7 +312,7 @@
     API, FUSO, PESO, SONDA_CADA_MS, SONDA_MAX_MS, FRASE_SEM_NOVIDADE, TEXTO_NIVEL3, GRAVIDADE,
     esc, ehHttps, dataBr, horaBr, quando, resumoTopo, textoParcial, textoVigia, gravidadeRotulo, linkHtml, fatosHtml,
     ehAtualizarDgclaw, textoDoPedidoAtualizar, textoDoPedidoAoAdmin, avisoReinicio, podeAplicar, podePedirAoAdmin, estadoRotulo, textoAplicado, agendaParaIso,
-    marcaDecidido, estaDecidido, criticasEmAberto, aguardaCorrecao, ehAtualizacaoSistema, podePedirAtualizacao, segundoPlano,
+    marcaDecidido, estaDecidido, criticasEmAberto, ehDoProprioDgclaw, aguardaCorrecao, ehAtualizacaoSistema, podePedirAtualizacao, segundoPlano,
     ordenaPorGravidade, abertura, temCorrecaoParaAplicar, textoBoletim, textoDoPedidoBoletim, fatosBoletimHtml,
     chama, sondar, pedirEEsperar, urlAchado, PEDIDO_ROTULO,
   };

@@ -232,3 +232,40 @@ test("recuperação do disco: o campo sobrevive ao boot e, com a conversa difere
   assert.deepEqual(s2.filaQuandoIdle.map((i) => [i.texto, i.soNaConversa]), [["do-disco-com-campo", "conversa-antiga-1111"], ["do-disco-sem-campo", undefined]]);
   s2.parar("fim do teste");
 });
+
+// O ponto que o PR #189 deixou aberto: o recado já em digitação (o item já saiu da fila e a caixa está sendo lida) tem de conferir a
+// conversa de novo logo antes da primeira escrita, e não só quando entra na fila. A conferência fica em `antesDoPrimeiroByte`, sem
+// nenhum await entre ela e `escrever`.
+for (const [rotulo, texto] of [["texto curto", "recado-em-digitacao-curto"], ["colagem em pedaços", "recado-em-digitacao-longo-" + "x".repeat(400)]] as const) {
+  test(`a conversa muda DEPOIS de o recado começar a ser digitado e ANTES da primeira escrita (${rotulo}): nada é escrito, nada fica retido, nada é reenviado`, async () => {
+    const sid = await subirLimpo();
+    const original = s.contextoDaTela;
+    const escritas: string[] = [];
+    const escreverOriginal = s.escrever;
+    let leituras = 0;
+    // `contextoDaTela` é lido durante a conferência da caixa, que acontece depois de o item sair da fila e antes de qualquer byte.
+    s.contextoDaTela = function (this: typeof s) {
+      leituras += 1;
+      if (leituras === 1) this.estado.sessionId = "conversa-nova-2222";
+      return original.call(this);
+    };
+    s.escrever = function (this: typeof s, t: string): void {
+      if (texto.includes(t) && t.length > 0) escritas.push(t);
+      escreverOriginal.call(this, t);
+    };
+    try {
+      enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, sid));
+      await esperarAte(() => leituras > 0, 10_000, "a leitura da caixa começar");
+      await esperarAte(() => s.filaQuandoIdle.length === 0 && s.itemEmVoo === null && filaEmDisco().length === 0, 15_000, "o item sair da fila e do disco");
+      await dormir(1_000);
+    } finally {
+      s.contextoDaTela = original;
+      s.escrever = escreverOriginal;
+      s.estado.sessionId = sid;
+    }
+    assert.deepEqual(escritas, [], "nenhum byte do recado chegou ao terminal");
+    assert.equal(promptsDe(texto), 0);
+    assert.equal(s.retidos.length, 0, "nada foi escrito, então nada ficou retido como incerto");
+    assert.equal(s.digitacaoSuspensaEm, null);
+  });
+}

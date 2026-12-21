@@ -69,7 +69,15 @@ async function main(): Promise<void> {
   // painel: enquanto ele sobe, o runner responde e diz `spawning`.
   // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
   // elas, para não gastar RAM do container com conversa que ninguém está usando.
-  await gerente.principal.subir("retomar");
+  if (vida.podeSubirNoBoot) {
+    await gerente.principal.subir("retomar");
+  } else {
+    log.erro(
+      "boot",
+      "não subi a conversa do agente sozinho: o runner anterior morreu com um trabalho em aberto e o limite de tentativas seguidas já foi atingido (ou a contagem não pôde ser gravada)",
+      "mande uma mensagem ao agente ou use o botão Reiniciar do painel para subir a conversa; o motivo está em estado.vida no GET /api/agents/<id>",
+    );
+  }
 
   process.on("uncaughtException", (err) => {
     log.erro(

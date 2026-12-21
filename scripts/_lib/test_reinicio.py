@@ -436,11 +436,12 @@ class TestWatchdog(Base):
         ]))
         r, avisos = self.rodar_watchdog()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("sem login", avisos)
+        self.assertIn("Erro do sistema", avisos)
+        self.assertIn("Login expired", avisos)
         self.assertFalse(any(c[0] in ("POST", "DELETE") and c[1] != f"/api/agents/{CARD}/input"
                              for c in self.painel.chamadas), self.painel.chamadas)
         r, avisos2 = self.rodar_watchdog()
-        self.assertEqual(avisos2.count("sem login"), 1, "1 aviso por incidente")
+        self.assertEqual(avisos2.count("Erro do sistema"), 1, "1 aviso por incidente")
 
     def test_aviso_que_nao_chega_e_falha(self):
         tr = self.painel.pasta() / f"{SID_VELHA}.jsonl"

@@ -52,7 +52,7 @@ test('conversa.js: só o envio direto marca o áudio, o caminho do campo não', 
   const ramoCampo = corpo.slice(corpo.indexOf('if (!manda) {'), corpo.indexOf('await enviarTexto('));
   assert.ok(ramoCampo.includes('entrada.value'), 'achou o ramo do campo');
   assert.ok(!/textoDaFala|marcaAudio/.test(ramoCampo), 'o ramo do campo não marca');
-  assert.match(corpo, /enviarTexto\(PURO\.textoDaFala\(texto, true\)\)/);
+  assert.match(corpo, /enviarTexto\(PURO\.textoDaFala\(texto, true\), null, \{ gestoEm \}\)/);
 });
 
 test('conversa.html carrega o conversa-puro.js antes do conversa.js', () => {
@@ -63,7 +63,8 @@ test('conversa.html carrega o conversa-puro.js antes do conversa.js', () => {
 test('conversa.js não usa DGConversaPuro direto: tudo passa pelo PURO, que tem reserva se o arquivo não carregar', () => {
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
   assert.ok(!/DGConversaPuro\./.test(fonte), 'achou DGConversaPuro. direto em conversa.js: use PURO.');
-  assert.match(fonte, /const PURO = window\.DGConversaPuro \|\|/);
+  assert.match(fonte, /const PURO = \(\(\) => \{\s+const reserva = \{/);
+  assert.match(fonte, /Object\.assign\(\{\}, reserva, window\.DGConversaPuro \|\| \{\}\)/);
   const reserva = fonte.slice(fonte.indexOf('const PURO ='), fonte.indexOf('})();', fonte.indexOf('const PURO =')));
   assert.match(reserva, /console\.warn\([^)]*conversa-puro\.js não carregou/);
   for (const nome of ['avisoDescansando', 'registraFechamento', 'separaAudio', 'textoDaFala', 'avaliaVolta', 'baixarNoPwaIos']) assert.ok(reserva.includes(nome + ':'), 'a reserva precisa ter ' + nome);
@@ -197,4 +198,65 @@ test('baixar no PWA do iPhone: sem Content-Length, conta os bytes lidos e desist
   assert.equal(lidas, 2, 'parou assim que passou de 40 MiB');
   assert.equal((await P.baixarNoPwaIos('/v', 'v.txt', deps)).via, 'aba');
   assert.deepEqual(chamadas.abriu, ['/v?baixar=1']);
+});
+
+test('falhaTranscricao: devolve só a mensagem (nunca pede repetição automática)', () => {
+  for (const f of [
+    P.falhaTranscricao({ tipo: 'rede', subiu: false }),
+    P.falhaTranscricao({ tipo: 'http', status: 503, subiu: false }),
+  ]) assert.deepEqual(Object.keys(f), ['msg']);
+});
+
+test('falhaTranscricao: mensagens são legíveis e o 502/504 não afirma o que não se sabe', () => {
+  assert.match(P.falhaTranscricao({ tipo: 'prazo' }).msg, /não respondeu em 90 s/);
+  assert.equal(P.falhaTranscricao({ tipo: 'http', status: 400, erro: 'áudio vazio' }).msg, 'áudio vazio');
+  for (const subiu of [true, false]) {
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status: 502, subiu }).msg,
+      'o servidor respondeu HTTP 502 e não deu para confirmar se o áudio foi transcrito');
+    assert.equal(P.falhaTranscricao({ tipo: 'http', status: 504, subiu }).msg,
+      'o servidor respondeu HTTP 504 e não deu para confirmar se o áudio foi transcrito');
+  }
+  assert.match(P.falhaTranscricao({ tipo: 'http', status: 500 }).msg, /500 sem explicar/);
+  assert.match(P.falhaTranscricao({ tipo: 'rede' }).msg, /a rede caiu antes da resposta/);
+  assert.match(P.falhaTranscricao({ tipo: 'parado' }).msg, /parou no meio do envio/);
+});
+
+test('opcoesGravador: 48 kbps primeiro, depois só o mimeType, por fim nada', () => {
+  assert.equal(P.BITRATE_VOZ, 48000);
+  assert.deepEqual(P.opcoesGravador('audio/mp4'),
+    [{ mimeType: 'audio/mp4', audioBitsPerSecond: 48000 }, { mimeType: 'audio/mp4' }, null]);
+  assert.deepEqual(P.opcoesGravador(''), [{ audioBitsPerSecond: 48000 }, null]);
+});
+
+test('reserva do PURO em conversa.js tem opcoesGravador e falhaTranscricao seguras', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const ini = src.indexOf('const PURO = (() => {');
+  const reserva = src.slice(ini, src.indexOf('})();', ini));
+  assert.match(reserva, /opcoesGravador:/);
+  assert.match(reserva, /falhaTranscricao:/);
+  assert.doesNotMatch(reserva, /tentaDeNovo/, 'a reserva devolve só a mensagem');
+  // a lista de opções sai antes de abrir o microfone
+  const comeca = src.slice(src.indexOf('async function comecaGravar'));
+  assert.ok(comeca.indexOf('PURO.opcoesGravador') < comeca.indexOf('getUserMedia'));
+});
+
+test('conversa.js: a transcrição por XHR mostra o cadeado no 423 com travado:true', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const ini = fonte.indexOf('async function transcreveAudio');
+  assert.ok(ini > 0, 'transcreveAudio existe');
+  const corpo = fonte.slice(ini, fonte.indexOf('\n}\n', ini));
+  // o XHR não passa pelo fetch vigiado pelo trava.js, então a própria transcrição chama o cadeado
+  assert.match(corpo, /r\.status === 423 && d && d\.travado === true/);
+  assert.match(corpo, /DGTrava\.mostra\(/);
+});
+
+test('conversa.js: o 423 da transcrição não promete áudio guardado e avisa que a página recarrega', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const ini = fonte.indexOf('r.status === 423');
+  const trecho = fonte.slice(ini, fonte.indexOf('r.status === 413', ini));
+  assert.ok(!/ficou guardado/.test(trecho), 'a mensagem do 423 não pode dizer que o áudio ficou guardado');
+  assert.match(trecho, /recarrega/);
+  assert.match(trecho, /travou = true/);
+  const entrega = fonte.slice(fonte.indexOf('async function transcreveEEntrega'));
+  assert.match(entrega.slice(0, entrega.indexOf('finally')), /e && e\.travou/);
 });
