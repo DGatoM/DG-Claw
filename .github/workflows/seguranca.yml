@@ -108,8 +108,17 @@ jobs:
       - name: Construir a imagem dos agentes
         run: |
           set -euo pipefail
-          podman build --ignorefile container/ignore \
+          # A mesma data de corte do `dgclaw imagem construir`: a segunda-feira mais recente com 7 dias completos.
+          dia="$(date -u -d '7 days ago' +%F)"
+          corte="$(date -u -d "$dia -$(( $(date -u -d "$dia" +%u) - 1 )) days" +%Y%m%dT000000Z)"
+          podman build --ignorefile container/ignore --build-arg PACOTES_CORTE="$corte" \
             -t localhost/dgclaw-agente:ci -f container/Containerfile .
+          test "$(podman image inspect -f '{{index .Labels "dgclaw.pacotes-corte"}}' localhost/dgclaw-agente:ci)" = "$corte"
+          # Dentro da imagem: as versoes fixadas, a espera do npm ligada e o corte do apt fora do caminho do agente.
+          podman run --rm --network=none --entrypoint sh localhost/dgclaw-agente:ci -ec '
+            node --version; gh --version | head -n 1; dpkg-query -W openssl
+            test "$(npm config get min-release-age)" = 7
+            test ! -e /etc/apt/apt.conf.d/50dgclaw-corte'
           podman save --format docker-archive -o "$RUNNER_TEMP/dgclaw-agente.tar" localhost/dgclaw-agente:ci
       - name: Varrer a imagem (falha só em CRITICAL com correção)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
