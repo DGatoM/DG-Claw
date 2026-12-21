@@ -3827,8 +3827,11 @@ imagem_inventario_gravar() {
     esac
     criar_pasta 700 0:0 "$dir"
     # As listas vao ao jq por arquivo (--rawfile): como argumento, uma lista com mais de 128 KiB nao cabe na linha de comando.
-    tmp="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_dpkg="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_pip="$(mktemp "$dir/.gravando.XXXXXX")" \
-        || { aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."; return 0; }
+    if ! { tmp="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_dpkg="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_pip="$(mktemp "$dir/.gravando.XXXXXX")"; }; then
+        aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."
+        rm -f "${tmp:-}" "${tmp_dpkg:-}" "${tmp_pip:-}"
+        return 0
+    fi
     if printf '%s\n' "$dpk" >"$tmp_dpkg" && printf '%s' "$pip" >"$tmp_pip" \
        && jq -n --arg eco "$eco" --rawfile dpkg "$tmp_dpkg" --rawfile pip "$tmp_pip" --argjson semVenv "$sem_venv" \
             '{formato: 1, eco: $eco, dpkg: $dpkg, pip: $pip} + (if $semVenv then {semVenv: true} else {} end)' >"$tmp" \
