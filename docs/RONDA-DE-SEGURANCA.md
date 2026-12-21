@@ -308,15 +308,32 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 ## Urgentes da imagem dos agentes
 
 A cada rodada a ronda grava `/var/lib/dgclaw/seguranca/imagem-urgentes.json` (modo 0600, gravação atômica):
-`{"formato":1,"gerado_em":"...","urgentes":[{"pacote","versao_minima","aviso","fonte","gravidade"}]}`.
+`{"formato":1,"gerado_em":"...","urgentes":[{"pacote","versao_minima","aviso","fonte","gravidade","visto_em"}]}`.
 Entra só pacote do Ubuntu **da imagem atual** que tenha aviso oficial com a versão corrigida e gravidade alta,
 crítica (prioridade do Ubuntu) ou exploração conhecida (CISA KEV; a gravidade vira `explorada`). `pacote` é o nome do
 binário e `versao_minima` é a versão corrigida do aviso, que é a versão da **fonte** (a `source:Version` do `dpkg`):
 quem compara deve usar a versão da fonte do pacote instalado, não a do binário. A lista tem no máximo 100 itens (ficam os
-mais graves) e, em rodada parcial, o que já estava só continua se o pacote ainda existe na imagem atual. O texto do próprio pacote nunca conta. Quem lê o arquivo é o
-`dgclaw imagem construir`, que instala a menor versão que corrige, fora da espera de 7 dias
-([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Rodada parcial não apaga o que já estava no arquivo. O Node.js
-não entra nele: a versão dele é fixada no `Containerfile`, e a orientação é atualizar o DG Claw.
+mais graves). O texto do próprio pacote nunca conta.
+
+**Quanto tempo um item fica.** Cada item tem `visto_em`, a data em que a ronda o viu vulnerável pela última vez. Um item
+já registrado **permanece por 30 dias** desde essa data, em qualquer rodada, completa ou parcial, enquanto o pacote
+existir na imagem atual (se a imagem atual não pôde ser lida, o item fica). Isso importa porque, depois que uma
+reconstrução corrige o pacote, a ronda deixa de achá-lo vulnerável; sem a permanência, a lista esvaziaria e uma segunda
+reconstrução na mesma semana, ainda com o mesmo corte de data, instalaria de novo a versão vulnerável. Manter um item já
+corrigido não custa nada: o passo da imagem não faz nada com pacote que já está corrigido. Os 30 dias cobrem com folga o
+atraso do corte semanal. Para o mesmo pacote vale a maior `versao_minima`. Um arquivo de antes do campo `visto_em` conta a
+partir da primeira rodada depois da atualização.
+
+**Servidor e imagem têm lista própria de binários.** Quando o servidor e a imagem têm a mesma fonte na mesma versão (por
+exemplo o `openssl`), cada um guarda os binários que realmente tem: o servidor pode ter só `libssl3t64` e a imagem
+também o `openssl`. O agrupamento por fonte serve só para consultar o aviso. Os avisos do Ubuntu (USN) também levam a origem
+(servidor ou imagem), então um pacote que só a imagem tem não vai para o `apt` do servidor.
+
+Quem lê o arquivo é o `dgclaw imagem construir`, que instala a menor versão que corrige, fora da espera de 7 dias
+([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Se o arquivo existe mas não dá para ler, tem formato errado ou
+um item inválido, a construção **para** quando já existe uma imagem dos agentes (a imagem atual continua em uso; rode
+`sudo dgclaw seguranca rodar` para regravar o arquivo); sem nenhuma imagem ainda, avisa e constrói sem urgentes. O
+Node.js não entra nele: a versão dele é fixada no `Containerfile`, e a orientação é atualizar o DG Claw.
 
 ## Arquivos
 
