@@ -27,7 +27,12 @@ entre eles (mesmo espaçados, por exemplo uma queda a cada 40 minutos, ou o serv
 runner desiste e o vigia avisa você. O botão Reiniciar ou uma mensagem sua pelo chat sobem o agente normalmente (a mensagem fica na fila e sai quando ele ficar pronto), e o primeiro
 trabalho concluído libera o reinício automático de novo. O recado que só pergunta se deve continuar não conta como trabalho concluído. Se o
 vigia achar que a conversa precisa ir para o modo de segurança, ele não espera o runner; e, se o runner ficar mais de 10 minutos esperando ou
-reiniciando, o vigia volta a agir. Vale para os dois motores, Claude e Codex.
+reiniciando, o vigia volta a agir. Antes de gravar qualquer coisa do modo de segurança, o vigia pede ao runner uma pausa: o runner confere
+que a sessão não mudou desde o diagnóstico, para o terminal e não deixa nada reabri-lo (a retomada automática, uma mensagem sua ou uma
+rotina) por até 4 minutos. Se a sessão já tinha mudado, nada é parado nem gravado e o vigia olha de novo no ciclo seguinte. As mensagens
+que chegam durante a pausa ficam na fila e saem na conversa nova. O botão Parar encerra a pausa sem reabrir a sessão, e, se o vigia
+morrer no meio, o prazo devolve a sessão sozinho. Um diagnóstico que envelheceu antes do pedido de reinício também não conta como
+reinício feito nem gera alerta. Vale para os dois motores, Claude e Codex.
 
 ### Como atualizar (retomada automática)
 

@@ -247,13 +247,15 @@ def service_is_enabled(service: str) -> bool:
 
 
 def do_restart(service: str, revisao=None):
-    """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo).
+    """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo, sem_efeito): sem_efeito quando o runner recusou a revisao
+    velha (ou o destino nao foi confirmado) e nada foi parado.
     Mundo bunker: por HTTP, pelo _lib/reinicio.py (parar + /resume); nada de systemctl,
     que na jaula nem tem permissao. Fora dele: systemctl, com sudo -n se nao for root."""
     if inject.resolve_mode() == "bunker":
         r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog", revisao=revisao)
-        return bool(r.get("ok")), r.get("motivo") or ""
-    return reinicio._systemctl("restart", service)
+        return bool(r.get("ok")), r.get("motivo") or "", bool(r.get("semEfeito"))
+    ok, erro = reinicio._systemctl("restart", service)
+    return ok, erro, False
 
 
 # ─── heuristica de turno travado (sem tmux capture-pane) ──────────────────────
@@ -338,7 +340,11 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             save_state(state_path, state)
         return f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei"
 
-    ok, erro = do_restart(service, card_diag.get("revisao") if isinstance(card_diag, dict) else None)
+    ok, erro, sem_efeito = do_restart(service, card_diag.get("revisao") if isinstance(card_diag, dict) else None)
+    if sem_efeito:
+        # O runner recusou por o estado ter mudado (ou o destino nao foi confirmado): nenhum terminal foi parado, entao nao conta na
+        # cota de reinicios, nao gera alerta e a rodada termina. O proximo ciclo olha de novo.
+        return f"nao reiniciei ({reason}): {erro}"
     state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
@@ -942,9 +948,10 @@ def cuidar_da_saude(diag, ctx):
                                          ctx["max_restarts"], ctx["window_min"], card_diag=ctx.get("card"))
         r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog",
                                       revisao=(ctx.get("card") or {}).get("revisao"))
-        if r.get("revisaoMudou"):
-            # O runner recusou por o estado ter mudado desde o diagnostico: nada foi parado, nao conta como tentativa nem avisa.
-            return True, f"{tipo}: a sessao mudou desde o diagnostico, o runner recusou o modo de seguranca; olho de novo na proxima rodada"
+        if r.get("semEfeito"):
+            # O runner recusou a pausa (estado mudado desde o diagnostico) ou o destino nao foi confirmado: nada foi parado nem gravado,
+            # nao conta como tentativa nem avisa.
+            return True, f"{tipo}: {r.get('motivo')}; olho de novo na proxima rodada"
         state["seguro_incidente"] = incidente
         state["seguro_em"] = now.isoformat()
         state.setdefault("restarts", []).append(now.isoformat())

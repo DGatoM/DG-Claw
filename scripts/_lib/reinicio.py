@@ -23,8 +23,11 @@ ONDE CADA REINICIO ACONTECE (os tres mundos que o _lib/inject.py conhece)
               e o Bunker usa DELETE /api/agents/:id. ⚠️ NO BUNKER O /remove APAGA O CARD.
               Por isso o runner e IDENTIFICADO antes (GET /api/saude responde com
               `agente.id`, que o Bunker nao tem) e, na duvida, o caminho e o do Bunker.
-      seguro  POST /revive (nos dois: sessao nova, a anterior guardada em
-              previousSessionId).
+      seguro  runner com revisao do diagnostico: POST /pausar (o runner confere a revisao,
+              para o terminal e segura qualquer reabertura), grava a marca e so entao
+              POST /revive (sessao nova, a anterior guardada em previousSessionId, e fim
+              da pausa). Pausa recusada: nada foi gravado. Sem revisao (pedido do dono):
+              direto o /revive.
       NUNCA systemctl aqui: reiniciar a unidade do runner sobe `claude --resume`, e o
       veneno volta junto. E o watchdog da jaula roda como usuario comum, sem permissao
       de systemctl (119 "restart FALHOU" num agente ate 01/10/2026).
@@ -231,12 +234,14 @@ def reiniciar_normal(motivo="", origem="manual", revisao=None):
         card = m["card"]
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
+        if isinstance(revisao, str) and revisao and not m["runner"]:
+            # O diagnostico leva a revisao do runner. Sem confirmar o destino, o caminho do Bunker (DELETE) apagaria um card: encerra.
+            return _sem_efeito("normal", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
         if m["runner"] and isinstance(revisao, str) and revisao:
             # Reinicio de um diagnostico: o runner confere a revisao e recusa (409, REVISAO_DIFERENTE) sem parar nada se o estado ja mudou.
             st, corpo = inject._bunker_pedir(f"/api/agents/{cid}/reiniciar", {"revisao": revisao})
             if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
-                return falha("normal", "a sessão já é outra desde o diagnóstico (o runner recusou parar o terminal novo)",
-                             "Nada foi parado. O próximo ciclo do vigia olha de novo.")
+                return _sem_efeito("normal", "a sessão já é outra desde o diagnóstico (o runner recusou parar o terminal novo)")
             if st not in (200, 202):
                 return falha("normal", f"o runner recusou reiniciar ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
                              "Tente de novo em alguns segundos.")
@@ -300,6 +305,14 @@ def _pedir_metodo(metodo, rota):
         return st, json.loads(bruto)
     except ValueError:
         return st, None
+
+
+def _sem_efeito(acao, motivo):
+    """A tentativa terminou sem parar nem gravar nada (revisao velha, destino nao confirmado, pausa recusada): o vigia nao conta
+    reinicio nem avisa o dono, e olha de novo na proxima rodada."""
+    r = falha(acao, motivo, "Nada foi parado nem gravado. O próximo ciclo do vigia olha de novo.")
+    r["semEfeito"] = True
+    return r
 
 
 def falha(acao, motivo, como=None):
@@ -448,110 +461,6 @@ def reiniciar_seguro(motivo="", origem="manual", dry_run=False, revisao=None):
         fh.close()
 
 
-def hist_novo(dg: Path):
-    """O arquivo de historico que esta tentativa criou ao substituir uma marca anterior (o mais recente), ou None."""
-    d = dg / "modo-seguro" / "historico"
-    achados = sorted(d.glob("*-substituida.json")) if d.is_dir() else []
-    return achados[-1] if achados else None
-
-
-def _lugares_da_tentativa(ws: Path, dg: Path):
-    return [marca_path(), dg / "chat-tail.md", ws / "working-memory.md", ws / "persona" / "working-memory.md"]
-
-
-_ILEGIVEL = "ilegivel"
-
-
-def _ler_estado(p: Path):
-    """bytes (conteudo), None (ausente) ou _ILEGIVEL (existe, mas nao deu para ler). Ilegivel nunca vira 'ausente'."""
-    try:
-        if not p.exists():
-            return None
-        return p.read_bytes()
-    except OSError:
-        return _ILEGIVEL
-
-
-def _escrever_bytes(p: Path, dados: bytes):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_bytes(dados)
-    tmp.replace(p)
-
-
-def _fotografar(ws: Path, dg: Path):
-    """Estado de antes dos arquivos que o modo seguro reescreve: bytes, None (ausente) ou _ILEGIVEL."""
-    return {"antes": {p: _ler_estado(p) for p in _lugares_da_tentativa(ws, dg)}, "deixou": {}, "historico_novo": None,
-            "guarda": None, "quarentena": None, "historico_antes": hist_novo(dg)}
-
-
-def _registrar_o_que_deixou(snap):
-    """Depois de a tentativa terminar de escrever (marca final e working memory) e antes do /revive: os bytes que ela deixou em cada
-    arquivo. Sem isto nao ha como saber, no desfazer, o que o agente vivo acrescentou depois."""
-    snap["deixou"] = {p: _ler_estado(p) for p in snap["antes"]}
-
-
-def _desfazer(snap) -> dict:
-    """Desfaz o que a tentativa gravou, arquivo por arquivo, sem apagar o que mais alguem escreveu depois (o agente esta vivo quando o
-    runner recusa). Devolve {resumo, marca_ok, tudo_ok, nao_restaurados}."""
-    feitos, nao = [], []
-    voltou = {}
-    for p, antes in snap["antes"].items():
-        deixou, atual = snap["deixou"].get(p), _ler_estado(p)
-        if antes == _ILEGIVEL or deixou == _ILEGIVEL or atual == _ILEGIVEL:
-            voltou[p] = False
-            nao.append(f"{p.name} (nao deu para ler)")
-            continue
-        try:
-            if deixou == antes:
-                voltou[p] = True  # a tentativa nao mudou este arquivo: nada a desfazer
-            elif atual == deixou:
-                if antes is None:
-                    p.unlink()
-                    feitos.append(f"removi {p.name}")
-                else:
-                    _escrever_bytes(p, antes)
-                    feitos.append(f"restaurei {p.name}")
-                voltou[p] = True
-            elif p.name == "chat-tail.md" and antes is not None and deixou is not None and atual is not None and atual.startswith(deixou):
-                # O agente acrescentou linhas depois: o fio antigo volta e o que ele acrescentou fica.
-                _escrever_bytes(p, antes + atual[len(deixou):])
-                feitos.append(f"restaurei {p.name} e mantive as linhas novas")
-                voltou[p] = True
-            else:
-                voltou[p] = False
-                nao.append(f"{p.name} (mudou depois da tentativa)")
-        except OSError as e:
-            voltou[p] = False
-            nao.append(f"{p.name} ({e})")
-    marca_ok = voltou.get(marca_path(), False)
-    tudo_ok = all(voltou.values())
-    # A quarentena desta tentativa sai sempre (quarentena.py le todos os *.json da pasta). O historico so se a marca anterior voltou.
-    for c, condicao in ((snap["quarentena"], True), (snap["historico_novo"] if "historico_novo" in snap else None, marca_ok)):
-        if c is None or not condicao:
-            continue
-        try:
-            if c.exists():
-                c.unlink()
-                feitos.append(f"apaguei {c.name}")
-        except OSError as e:
-            nao.append(f"{c.name} ({e})")
-    g = snap["guarda"]
-    if g is not None:
-        if tudo_ok and g.is_dir():
-            try:
-                shutil.rmtree(g)
-                feitos.append(f"apaguei a guarda {g.name}")
-            except OSError as e:
-                nao.append(f"guarda {g} ({e})")
-        elif not tudo_ok:
-            feitos.append(f"mantive a guarda {g} (tem o chat-tail e o carry-over originais)")
-    resumo = "; ".join(feitos) or "nada a desfazer"
-    if nao:
-        resumo += f"; NAO restaurei: {', '.join(nao)}"
-    return {"resumo": resumo, "marca_ok": marca_ok, "tudo_ok": tudo_ok, "nao_restaurados": nao}
-
-
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
@@ -581,8 +490,19 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
                 "frase": "Simulação: nada foi alterado."}
 
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
-    # Estado de antes desta tentativa: se o runner recusar a revisao (409/400), o vigia desfaz exatamente o que gravou aqui.
-    snap = _fotografar(ws, dg)
+
+    # 0. PAUSA. Com a revisao do diagnostico, o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
+    # reabertura (retomada, mensagem do dono, rotina). Recusada ou sem resposta, NADA foi gravado e nada ha a desfazer: o proximo ciclo
+    # olha de novo, e o prazo da pausa devolve a sessao se ela chegou a comecar. So depois disso se grava quarentena, fio, marca e memoria.
+    revisao_do_revive = revisao
+    if m["modo"] == "bunker" and isinstance(revisao, str) and revisao:
+        if not m.get("runner"):
+            return _sem_efeito("seguro", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
+        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": revisao}, timeout=30)
+        if st != 200 or not isinstance(((corpo or {}).get("data") or {}).get("revisao"), str):
+            detalhe = (corpo or {}).get("code") or (corpo or {}).get("error") or "sem resposta"
+            return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi parado nem gravado")
+        revisao_do_revive = corpo["data"]["revisao"]
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
     quarentena = None
@@ -633,36 +553,19 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
         hist.mkdir(parents=True, exist_ok=True)
         shutil.move(str(marca_path()), str(hist / f"{s}-substituida.json"))
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
-    snap["guarda"] = guarda
-    novo_hist = hist_novo(dg)
-    snap["historico_novo"] = novo_hist if novo_hist != snap["historico_antes"] else None
-    snap["quarentena"] = (ws / quarentena["arquivo"]) if quarentena else None
 
     # 3b. a working memory. "Agora" e "Ultimas conversas" sao montadas do transcript, e a
     # WM e lida no boot (o CLAUDE.md a importa): sem refazer, a mensagem que travou
     # voltaria por ela. Refeitas agora, com a marca ja gravada, a quarentena as filtra.
     marca["wmRefeita"] = _refazer_wm()
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
-    _registrar_o_que_deixou(snap)
 
     # 4. sessao NOVA.
     if m["modo"] == "bunker":
-        # Com a revisao do diagnostico, o runner confere o estado imediatamente antes de abrir a sessao nova (409 se ja mudou).
-        pedido = {"revisao": revisao} if m["runner"] and isinstance(revisao, str) and revisao else {}
+        # Com a pausa, o /revive leva a revisao dela e encerra a pausa. O Parar do dono, um reinicio ou o prazo durante a gravacao a
+        # invalidam (409): a marca ja esta gravada, e isso e dito ao dono (marcaGravada), em vez de desfeito com o agente vivo.
+        pedido = {"revisao": revisao_do_revive} if m["runner"] and isinstance(revisao_do_revive, str) and revisao_do_revive else {}
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
-        if st in (400, 409) and (corpo or {}).get("code") in ("REVISAO_DIFERENTE", "REVISAO_INVALIDA", "CORPO_ILEGIVEL"):
-            # O runner recusou ANTES de tocar na sessao: nada foi parado, entao o diagnostico velho nao pode isolar a conversa no proximo
-            # reinicio. Desfaz o que esta tentativa gravou (marca, quarentena, fio e working memory) e olha de novo na proxima rodada.
-            # Erro de rede ou tempo esgotado NAO cai aqui: o runner pode ter agido, e a marca fica.
-            d = _desfazer(snap)
-            log(f"modo de segurança: o runner recusou ({st} {(corpo or {}).get('code')}); {d['resumo']}")
-            como = ("Nada foi parado e a marca desta tentativa foi desfeita. O próximo ciclo do vigia olha de novo." if d["marca_ok"] else
-                    "Nada foi parado, mas a marca desta tentativa não pôde ser desfeita e continua gravada: no próximo reinício a conversa "
-                    "volta sem o fio. Confira o log do reinício.")
-            r = falha("seguro", "a sessão já mudou desde o diagnóstico (o runner recusou abrir a sessão nova)", como)
-            r["revisaoMudou"] = True
-            r["marcaGravada"] = not d["marca_ok"]
-            return r
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
     else:

@@ -246,7 +246,7 @@ class VidaNoWatchdog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                  mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "idle", "vida": None}), \
-                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "", False)) as dr, \
                  mock.patch.object(wd, "notify_owner", return_value=True):
                 st = {}
                 wd.attempt_restart("x", "travada", st, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60)
@@ -269,7 +269,7 @@ class VidaNoWatchdog(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                      mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
-                     mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                     mock.patch.object(wd, "do_restart", return_value=(True, "", False)) as dr, \
                      mock.patch.object(wd, "notify_owner", return_value=True):
                     wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
                                        exigir_morta=True)
@@ -292,7 +292,7 @@ class VidaNoWatchdog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                  mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "errored", "vida": None}), \
-                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "", False)) as dr, \
                  mock.patch.object(wd, "notify_owner", return_value=True):
                 wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
                                    exigir_morta=True)
@@ -318,7 +318,7 @@ class VidaNoWatchdog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                  mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
-                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "", False)) as dr, \
                  mock.patch.object(wd, "notify_owner", return_value=True):
                 wd.attempt_restart("x", "estava MORTA", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60,
                                    exigir_morta=True, card_diag=diag)
@@ -329,7 +329,7 @@ class VidaNoWatchdog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                  mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
-                 mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
+                 mock.patch.object(wd, "do_restart", return_value=(True, "", False)) as dr, \
                  mock.patch.object(wd, "notify_owner", return_value=True):
                 wd.attempt_restart("x", "travada", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60, card_diag=diag)
                 dr.assert_called_once_with("x", "aaaaaaaa:123")
@@ -342,7 +342,34 @@ class VidaNoWatchdog(unittest.TestCase):
              mock.patch.object(wd.inject, "_bunker_pedir", return_value=(409, {"success": False, "code": "REVISAO_DIFERENTE"})) as bp:
             r = wd.reinicio.reiniciar_normal("t", origem="watchdog", revisao="aaaaaaaa:123")
             self.assertFalse(r["ok"])
+            self.assertTrue(r.get("semEfeito"))
             bp.assert_called_once_with("/api/agents/ag/reiniciar", {"revisao": "aaaaaaaa:123"})
+
+    def test_recusa_de_revisao_no_reinicio_normal_nao_conta_na_cota_nem_avisa_o_dono(self):
+        diag = {"status": "errored", "vida": None, "revisao": "aaaaaaaa:123"}
+        with tempfile.TemporaryDirectory() as d:
+            state, caminho = {}, Path(d) / "s.json"
+            with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+                 mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
+                 mock.patch.object(wd, "do_restart", return_value=(False, "a sessao ja e outra", True)), \
+                 mock.patch.object(wd, "notify_owner", side_effect=AssertionError("nao avisa")):
+                for _ in range(5):  # mais que o teto de 3: a recusa nao consome a cota
+                    v = wd.attempt_restart("x", "travada", state, caminho, datetime.now(timezone.utc), 3, 60, card_diag=diag)
+                    self.assertIn("nao reiniciei", v)
+            self.assertEqual(state.get("restarts", []), [])
+            self.assertFalse(state.get("storm_notified"))
+            self.assertEqual(wd.FALHAS, [])
+
+    def test_reinicio_normal_com_revisao_e_destino_nao_confirmado_nao_para_nem_apaga_nada(self):
+        mundo = {"modo": "bunker", "pode": True, "runner": False, "card": {"status": "idle"}}
+        with mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
+             mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
+             mock.patch.object(wd.inject, "_bunker_vivo", return_value=True), \
+             mock.patch.object(wd.reinicio, "_pedir_metodo", side_effect=AssertionError("DELETE apagaria um card")), \
+             mock.patch.object(wd.inject, "_bunker_pedir", side_effect=AssertionError("nao devia pedir nada")):
+            r = wd.reinicio.reiniciar_normal("t", origem="watchdog", revisao="aaaaaaaa:123")
+        self.assertFalse(r["ok"])
+        self.assertTrue(r.get("semEfeito"))
 
     def test_diagnostico_de_modo_seguro_vence_a_vida_do_runner(self):
         for sit in ("esperando", "reiniciando", "congelado", "desistiu"):
@@ -374,143 +401,112 @@ class VidaNoWatchdog(unittest.TestCase):
             state = {}
             ctx = {"state": state, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc), "slug": "x", "service": "x",
                    "auto_recovery": "on", "max_restarts": 3, "window_min": 60, "alive": False, "card": card}
-            with mock.patch.object(wd.reinicio, "reiniciar_seguro", return_value={"ok": False, "revisaoMudou": True}) as rs:
+            with mock.patch.object(wd.reinicio, "reiniciar_seguro", return_value={"ok": False, "semEfeito": True, "motivo": "o runner nao pausou"}) as rs:
                 tratado, verdict = wd.cuidar_da_saude(diag, ctx)
             self.assertTrue(tratado)
             rs.assert_called_once()
             self.assertEqual(rs.call_args.kwargs["revisao"], "aaaaaaaa:5")
             self.assertNotIn("seguro_incidente", state)
 
-    def _modo_seguro_com_resposta(self, resposta, durante=None, marca_antes='{"ativo": false, "antiga": true}', tail_antes=b"fio antigo\n",
-                                  wm_antes=b"memoria antiga\n", ler_falha=None):
-        """Roda reiniciar_seguro numa pasta falsa e o /revive respondendo `resposta`. `durante(ws)` escreve enquanto o /revive espera (o agente
-        vivo). `ler_falha` e o nome de um arquivo cuja leitura levanta OSError (so a fotografia e o desfazer leem)."""
+    def _modo_seguro(self, pedir, mundo_runner=True, revisao="aaaaaaaa:5", tail_antes=b"fio antigo\n", wm_antes=b"memoria antiga\n"):
+        """Roda reiniciar_seguro numa pasta falsa. `pedir(rota, corpo, estado)` responde a cada chamada ao runner; `estado` e a copia da
+        arvore de arquivos do agente no momento da chamada (para provar o que ja estava gravado)."""
         import os
         with tempfile.TemporaryDirectory() as d:
             ws = Path(d) / "ag"
             (ws / ".dgclaw").mkdir(parents=True)
-            marca = ws / ".dgclaw" / "modo-seguro.json"
-            if marca_antes is not None:
-                marca.write_text(marca_antes)
             tail = ws / ".dgclaw" / "chat-tail.md"
             tail.write_bytes(tail_antes)
             wm = ws / "working-memory.md"
             wm.write_bytes(wm_antes)
-            mundo = {"modo": "bunker", "pode": True, "runner": True, "card": {"status": "resumable", "sessionId": "s1"}, "servico": "x"}
+            mundo = {"modo": "bunker", "pode": True, "runner": mundo_runner, "card": {"status": "resumable", "sessionId": "s1"}, "servico": "x"}
             pub = {"tipo": "recusa", "sessionId": "s1", "trecho": "texto que travou", "desde": "d"}
+            chamadas = []
+
+            def arvore():
+                return {str(p.relative_to(ws)): p.read_bytes() for p in sorted(ws.rglob("*")) if p.is_file() and p.name != "modo-seguro.lock" and "logs" not in p.parts}
 
             def refaz():
                 wm.write_bytes(wm.read_bytes().rstrip(b"\n") + b"\nlinha refeita\n")
                 return {"ok": True}
 
-            def pedir(rota, corpo=None, timeout=30):
-                if durante:
-                    durante(ws)
-                return resposta
+            def falso(rota, corpo=None, timeout=30):
+                estado = arvore()
+                chamadas.append((rota, corpo, estado))
+                return pedir(rota, corpo, estado)
 
-            real = wd.reinicio._ler_estado
-
-            def ler(p):
-                if ler_falha and p.name == ler_falha:
-                    return wd.reinicio._ILEGIVEL
-                return real(p)
-
+            antes = arvore()
             with mock.patch.dict(os.environ, {"DGCLAW_WORKSPACE": str(ws)}), \
                  mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
                  mock.patch.object(wd.reinicio.saude_sessao, "diagnosticar", return_value=(pub, {"transcript": None})), \
                  mock.patch.object(wd.reinicio, "separar_fio", return_value=([], [])), \
                  mock.patch.object(wd.reinicio, "_refazer_wm", side_effect=refaz), \
-                 mock.patch.object(wd.reinicio, "_ler_estado", side_effect=ler), \
                  mock.patch.object(wd.reinicio, "pulso_write"), \
+                 mock.patch.object(wd.reinicio, "esperar_de_pe", return_value=(False, None, "teste: nao espero a sessao subir")), \
                  mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
-                 mock.patch.object(wd.inject, "_bunker_pedir", side_effect=pedir) as bp:
-                r = wd.reinicio._reiniciar_seguro(ws, ws / ".dgclaw", "motivo", "watchdog", False, "aaaaaaaa:5")
-            raiz = ws / ".dgclaw" / "modo-seguro"
-            guardas = sorted(p.name for p in raiz.iterdir()) if raiz.exists() else []
-            conteudo_guardas = {g: sorted(p.name for p in (raiz / g).iterdir()) for g in guardas if (raiz / g).is_dir()}
-            arquivos = sorted(p.name for p in (ws / ".dgclaw").rglob("*") if p.is_file())
-            return {"r": r, "marca": marca.read_bytes() if marca.exists() else None, "tail": tail.read_bytes(), "wm": wm.read_bytes(),
-                    "arquivos": arquivos, "guardas": guardas, "conteudo_guardas": conteudo_guardas, "bp": bp, "ws": ws}
+                 mock.patch.object(wd.inject, "_bunker_pedir", side_effect=falso):
+                try:
+                    r, morreu = wd.reinicio._reiniciar_seguro(ws, ws / ".dgclaw", "motivo", "watchdog", False, revisao), None
+                except KeyboardInterrupt as e:  # o vigia morreu no meio: o que ja foi gravado fica como esta
+                    r, morreu = None, e
+            return {"morreu": morreu, "r": r, "chamadas": chamadas, "antes": antes, "depois": arvore(), "ws": ws}
 
-    RECUSA = (409, {"success": False, "code": "REVISAO_DIFERENTE"})
+    PAUSA_OK = (200, {"success": True, "data": {"pausada": True, "revisao": "aaaaaaaa:9"}})
 
-    def test_modo_seguro_recusado_pelo_runner_desfaz_o_que_a_tentativa_gravou(self):
-        for resposta in (self.RECUSA, (400, {"success": False, "code": "REVISAO_INVALIDA"})):
-            x = self._modo_seguro_com_resposta(resposta)
-            self.assertTrue(x["r"].get("revisaoMudou"))
+    def test_modo_seguro_pausa_antes_de_gravar_e_o_revive_leva_a_revisao_da_pausa(self):
+        def pedir(rota, corpo, estado):
+            if rota.endswith("/pausar"):
+                self.assertEqual(corpo, {"revisao": "aaaaaaaa:5"})
+                return self.PAUSA_OK
+            return 200, {"success": True}
+        x = self._modo_seguro(pedir)
+        self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar", "/api/agents/ag/revive"])
+        pausar, revive = x["chamadas"]
+        self.assertEqual(pausar[2], x["antes"], "na hora do /pausar nada tinha sido gravado")
+        self.assertEqual(revive[1], {"revisao": "aaaaaaaa:9"}, "o /revive leva a revisao devolvida pela pausa")
+        self.assertIn(".dgclaw/modo-seguro.json", revive[2], "a marca ja esta gravada quando o /revive sai")
+        self.assertIn(b"linha refeita", revive[2]["working-memory.md"])
+
+    def test_pausa_recusada_ou_sem_resposta_nao_grava_nada_e_nao_pede_o_revive(self):
+        for resposta in ((409, {"success": False, "code": "REVISAO_DIFERENTE"}), (400, {"success": False, "code": "REVISAO_INVALIDA"}),
+                         (409, {"success": False, "code": "JA_EM_PAUSA"}), (404, None), (0, None), (500, {"success": False})):
+            x = self._modo_seguro(lambda rota, corpo, estado, r=resposta: r)
+            self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar"], resposta)
+            self.assertEqual(x["depois"], x["antes"], f"{resposta}: a arvore inteira do agente e a mesma")
+            self.assertTrue(x["r"].get("semEfeito"), resposta)
+            self.assertFalse(x["r"]["ok"])
             self.assertFalse(x["r"].get("marcaGravada"))
-            self.assertEqual(x["marca"], b'{"ativo": false, "antiga": true}', "a marca que ja existia volta como era")
-            self.assertEqual(x["tail"], b"fio antigo\n")
-            self.assertEqual(x["wm"], b"memoria antiga\n")
-            self.assertEqual([a for a in x["arquivos"] if a.endswith(".json") and a != "modo-seguro.json"], [], "sem quarentena nem historico sobrando")
-            self.assertEqual(x["guardas"], ["historico"] if "historico" in x["guardas"] else [], "a guarda da tentativa saiu")
-            self.assertEqual(x["bp"].call_args.args[1], {"revisao": "aaaaaaaa:5"})
 
-    def test_modo_seguro_com_erro_de_rede_ou_tempo_esgotado_nao_desfaz(self):
-        for resposta in ((0, None), (500, {"success": False})):
-            x = self._modo_seguro_com_resposta(resposta)
-            self.assertFalse(x["r"].get("revisaoMudou"))
-            self.assertTrue(x["r"].get("marcaGravada"))
-            self.assertIn(b'"ativo": true', x["marca"], "o runner pode ter agido: a marca fica")
-            self.assertIn(b"linha refeita", x["wm"])
+    def test_diagnostico_com_revisao_e_destino_nao_confirmado_encerra_sem_mandar_pedido_vazio(self):
+        x = self._modo_seguro(lambda *a: self.fail("nao devia falar com o runner"), mundo_runner=False)
+        self.assertEqual(x["chamadas"], [])
+        self.assertEqual(x["depois"], x["antes"])
+        self.assertTrue(x["r"].get("semEfeito"))
+        # Sem revisao (pedido manual do dono) o caminho de sempre segue: /revive direto, sem pausa.
+        x = self._modo_seguro(lambda *a: (200, {"success": True}), mundo_runner=False, revisao=None)
+        self.assertEqual([(c[0], c[1]) for c in x["chamadas"]], [("/api/agents/ag/revive", {})])
 
-    def test_linha_nova_no_chat_tail_durante_o_revive_e_preservada_junto_com_o_fio_antigo(self):
-        def durante(ws):
-            with (ws / ".dgclaw" / "chat-tail.md").open("ab") as f:
-                f.write(b"linha do agente vivo\n")
-        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante)
-        self.assertEqual(x["tail"], b"fio antigo\nlinha do agente vivo\n")
-        self.assertFalse(x["r"].get("marcaGravada"))
-
-    def test_working_memory_editada_no_meio_fica_e_a_guarda_continua_com_o_carry_over(self):
-        ini, fim = wd.reinicio.CARRYOVER_START, wd.reinicio.CARRYOVER_END
-        wm = f"topo\n{ini}fio da conversa{fim}\nresto\n".encode()
-
-        def durante(ws):
-            with (ws / "working-memory.md").open("ab") as f:
-                f.write(b"edicao do agente\n")
-        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante, wm_antes=wm)
-        self.assertIn(b"edicao do agente", x["wm"], "a edicao do agente fica")
-        self.assertNotIn(b"fio da conversa", x["wm"], "a working memory nao foi restaurada")
-        guarda = [g for g in x["guardas"] if g != "historico"]
-        self.assertEqual(len(guarda), 1, "a guarda fica")
-        self.assertIn("carry-over.md", x["conteudo_guardas"][guarda[0]])
-        self.assertEqual([a for a in x["arquivos"] if a.startswith("2026") and a.endswith(".json")], [], "a quarentena sai sempre")
-
-    def test_carry_over_real_volta_para_a_working_memory_no_caso_normal(self):
-        ini, fim = wd.reinicio.CARRYOVER_START, wd.reinicio.CARRYOVER_END
-        wm = f"topo\n{ini}fio da conversa{fim}\nresto\n".encode()
-        x = self._modo_seguro_com_resposta(self.RECUSA, wm_antes=wm)
-        self.assertEqual(x["wm"], wm)
-        self.assertEqual([g for g in x["guardas"] if g != "historico"], [], "a guarda saiu porque tudo voltou")
-
-    def test_arquivo_ilegivel_antes_nunca_e_tocado(self):
-        # A leitura do chat-tail.md levanta OSError (simulada: aqui rodamos como root). O arquivo existe, so nao deu para ler: nunca vira
-        # "ausente" e o desfazer nao o toca; a guarda (com o original) fica e o log diz qual arquivo nao voltou.
-        x = self._modo_seguro_com_resposta(self.RECUSA, ler_falha="chat-tail.md")
-        self.assertIn("chat-tail.md", x["arquivos"], "o arquivo nao foi apagado")
-        guarda = [g for g in x["guardas"] if g != "historico"]
-        self.assertEqual(len(guarda), 1, "a guarda fica porque um arquivo nao voltou")
-        self.assertIn("chat-tail.md", x["conteudo_guardas"][guarda[0]])
-        self.assertFalse(x["r"].get("marcaGravada"), "a marca voltou")
-
-    def test_byte_que_nao_e_utf8_volta_identico(self):
-        sujo = b"fio \xff\xfe antigo\n"
-        x = self._modo_seguro_com_resposta(self.RECUSA, tail_antes=sujo, marca_antes=None)
-        self.assertEqual(x["tail"], sujo)
-
-    def test_marca_ausente_antes_fica_ausente_depois(self):
-        x = self._modo_seguro_com_resposta(self.RECUSA, marca_antes=None)
-        self.assertIsNone(x["marca"])
-        self.assertFalse(x["r"].get("marcaGravada"))
-
-    def test_marca_mexida_depois_nao_e_tocada_e_marca_gravada_diz_a_verdade(self):
-        def durante(ws):
-            (ws / ".dgclaw" / "modo-seguro.json").write_text('{"ativo": true, "outra": 1}')
-        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante)
-        self.assertEqual(x["marca"], b'{"ativo": true, "outra": 1}')
+    def test_revive_recusado_depois_da_pausa_deixa_a_marca_e_avisa_que_ela_ficou(self):
+        # O Parar do dono (ou o prazo) invalidou a revisao da pausa durante a gravacao: o runner recusa o /revive.
+        def pedir(rota, corpo, estado):
+            return self.PAUSA_OK if rota.endswith("/pausar") else (409, {"success": False, "code": "REVISAO_DIFERENTE", "error": "mudou"})
+        x = self._modo_seguro(pedir)
+        self.assertFalse(x["r"]["ok"])
         self.assertTrue(x["r"].get("marcaGravada"))
-        self.assertIn("continua gravada", x["r"]["comoResolver"] if "comoResolver" in x["r"] else str(x["r"]))
+        self.assertFalse(x["r"].get("semEfeito"))
+        self.assertIn(b'"ativo": true', x["depois"][".dgclaw/modo-seguro.json"], "nada e desfeito com o agente vivo")
+        self.assertIn(b"linha refeita", x["depois"]["working-memory.md"])
+
+    def test_vigia_que_morre_depois_de_gravar_a_marca_deixa_tudo_como_esta(self):
+        # A morte do vigia entre a marca e o /revive: o runner devolve a sessao no prazo, e a marca faz ela nascer em modo seguro.
+        def pedir(rota, corpo, estado):
+            if rota.endswith("/pausar"):
+                return self.PAUSA_OK
+            raise KeyboardInterrupt()
+        x = self._modo_seguro(pedir)
+        self.assertIsInstance(x["morreu"], KeyboardInterrupt)
+        self.assertIn(b'"ativo": true', x["depois"][".dgclaw/modo-seguro.json"])
+        self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar", "/api/agents/ag/revive"])
 
 
 if __name__ == "__main__":
