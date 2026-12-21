@@ -238,19 +238,24 @@ test("modelo não reconhecido: o valor digitado não vai ao log, ao estado nem a
   const semChave = (o: unknown) => assert.equal(JSON.stringify(o).includes(CHAVE), false);
   try {
     logarClaude(amb);
-    for (const escolha of [
-      { provedor: "codex", auth: "assinatura", modelo: CHAVE },
-      { provedor: "codex", auth: "token", modelo: CHAVE },
-    ]) {
+    // Lido sem engolir erro: log ausente ou ilegível derruba o teste em vez de passar vazio.
+    const lerLog = () => fs.readFileSync(amb.logDoRunner, "utf8");
+    for (const [escolha, diagnostico] of [
+      [{ provedor: "codex", auth: "assinatura", modelo: CHAVE }, "O modelo informado não existe para Codex"],
+      [{ provedor: "codex", auth: "token", modelo: CHAVE }, "Forma de pagar 'token' não existe para Codex"],
+    ] as const) {
+      const antes = lerLog().length;
       fs.writeFileSync(arq, JSON.stringify(escolha));
-      await req("POST", `/api/agents/${ID}/reiniciar`);
+      const r = await req("POST", `/api/agents/${ID}/reiniciar`);
+      assert.equal(r.status, 202, "o reinício foi aceito");
+      await esperarAte(() => lerLog().slice(antes).includes(diagnostico), 8_000, `diagnóstico no log: ${diagnostico}`);
       await esperarAte(() => principal.estado.status === "idle", 8_000, "idle");
       const g = await req("GET", "/api/provedor");
       assert.equal(g.corpo.provedor, "claude", "cai no nível seguinte, como antes");
       semChave(g.corpo);
       semChave(principal.estado);
+      assert.equal(lerLog().slice(antes).includes(CHAVE), false, "o valor digitado não vai para o log do runner");
     }
-    assert.equal(lerTexto(amb.logDoRunner).includes(CHAVE), false, "o valor digitado não vai para o log do runner");
   } finally {
     fs.rmSync(arq, { force: true });
   }

@@ -12,6 +12,13 @@ provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o model
 o que foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só
 que o modelo informado não existe e mostra os modelos válidos. A escolha do motor continua como antes.
 
+### Como atualizar (modelo fora de erros e logs)
+
+O `dgclaw atualizar` recria os agentes que estão ligados. Um agente que você deixou parado continua com a imagem antiga
+e ainda pode gravar no log o que estiver no campo de modelo. Quando for voltar a usar esse agente, peça ao Admin que o
+recrie com a imagem atual antes de iniciá-lo. O Admin confere antes se há algo instalado só dentro do container, para
+nada se perder na troca.
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.
