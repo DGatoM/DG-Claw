@@ -3780,13 +3780,20 @@ imagem_urgentes_ler() {
 # construcao nunca escrevem no mesmo arquivo. Falha na coleta avisa e NAO desfaz a imagem: a ronda tenta o podman como antes e,
 # se tambem falhar, a rodada fica parcial.
 imagem_inventario_gravar() {
-    local ref="$DGCLAW_IMAGEM" id osr dpk dir="$DG_LIB/seguranca/imagens" tmp id_os versao ano mes eco
-    id="$(podman image inspect -f '{{.Id}}' "$ref" 2>/dev/null | cut -c1-12)" || id=""
-    if ! [[ "$id" =~ ^[0-9a-f]{12}$ ]]; then
-        aviso "nao consegui o id da imagem $ref, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+    local iidfile="$1" completo="" id osr dpk dir="$DG_LIB/seguranca/imagens" tmp id_os versao ano mes eco
+    # O id completo vem do arquivo que o proprio build escreveu (--iidfile), lido uma vez: uma tag (latest) pode andar para outra
+    # imagem se uma construcao manual se sobrepuser, e o inventario seria de uma imagem e a chave de outra. Arquivo ausente, vazio,
+    # com mais de uma linha ou fora do formato (64 caracteres hexadecimais, com ou sem "sha256:") e "ruim": nao guarda nada.
+    if [ -f "$iidfile" ] && [ ! -L "$iidfile" ] && [ "$(wc -l <"$iidfile" 2>/dev/null)" -le 1 ]; then
+        completo="$(head -c 200 "$iidfile" 2>/dev/null | tr -d '\n')" || completo=""
+        completo="${completo#sha256:}"
+    fi
+    if ! [[ "$completo" =~ ^[0-9a-f]{64}$ ]]; then
+        aviso "nao consegui o id completo da imagem no arquivo $iidfile (vazio, ausente ou fora do formato), entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
-    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint cat "$ref" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
+    id="${completo:0:12}"
+    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint cat "$completo" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
         aviso "nao consegui ler o os-release da imagem $id, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
@@ -3799,7 +3806,7 @@ imagem_inventario_gravar() {
     ano="${BASH_REMATCH[1]}"; mes="${BASH_REMATCH[2]}"
     if [ "$mes" = 04 ] && [ $(( 10#$ano % 2 )) -eq 0 ]; then eco="Ubuntu:$versao:LTS"; else eco="Ubuntu:$versao"; fi
     # shellcheck disable=SC2016 # o formato do dpkg-query (${Package}...) vai literal para dentro da imagem
-    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint dpkg-query "$ref" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
+    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint dpkg-query "$completo" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
         aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
@@ -3856,20 +3863,22 @@ imagem_construir() {
             fi
             passo "Construindo a imagem (log em $log)"
             [ -z "$urgentes" ] || info "pacotes urgentes apontados pela ronda: $urgentes"
-            local rc=0
+            local rc=0 iid="$R/var/lib/dgclaw-imagens/agente-imagem-iid"
+            criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
+            rm -f "$iid"   # o podman cria o arquivo; um arquivo que ja existia nao e o id desta construcao
             # Mesmo motivo do --http-proxy=false do create: um proxy local do host nao existe
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
             # Chamado pela unidade dgclaw-imagem.service, a saida ja vai para o proprio log: o tee repetiria cada linha.
             local gravar=(tee -a "$log")
             if [ "$log" -ef /proc/self/fd/1 ]; then gravar=(cat); fi
-            podman build --http-proxy=false --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_SEMANA=$semana" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
+            podman build --http-proxy=false --iidfile "$iid" --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_SEMANA=$semana" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
-            criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)
             [ -z "${DGCLAW_VERSAO:-}" ] || tags_login+=(-t "localhost/dgclaw-login:$DGCLAW_VERSAO")
             podman build --iidfile "$R/var/lib/dgclaw-imagens/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
-            imagem_inventario_gravar
+            imagem_inventario_gravar "$iid"
+            rm -f "$iid"
             ok "imagem pronta"
             ;;
         *) falha "opcao desconhecida: $1" "use: dgclaw imagem construir [--agora]" ;;

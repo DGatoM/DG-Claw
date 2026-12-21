@@ -24,6 +24,10 @@ case "${1:-}" in
         shift
         while [ "$#" -gt 1 ]; do
             if [ "$1" = --iidfile ]; then
+                # iid-conteudo: o teste dita o que o build escreve no arquivo (vazio, lixo, duas linhas, com prefixo sha256:).
+                if [ -f "$est/iid-conteudo" ] && [[ "$2" == */agente-imagem-iid ]]; then cat "$est/iid-conteudo" >"$2"; break; fi
+                # id de 64 hexadecimais em imagem-id: o build escreve esse mesmo id (o que o inspect devolve).
+                if [ -f "$est/imagem-id" ] && grep -qE '^[0-9a-f]{64}$' "$est/imagem-id"; then cat "$est/imagem-id" >"$2"; break; fi
                 { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1 >"$2" || exit 1
                 break
             fi

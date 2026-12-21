@@ -10,7 +10,7 @@ CF="$REPO/container/Containerfile"
 URG="$LIB/seguranca/imagem-urgentes.json"
 epoch() { date -u -d "$1" +%s; }
 construir() { dgclaw imagem construir --agora >"$TMP/o.txt" 2>&1; }
-ultimo_build() { grep '^podman build --http-proxy' "$STUB_LOG" | grep -v 'iidfile' | tail -n 1; }
+ultimo_build() { grep '^podman build --http-proxy' "$STUB_LOG" | grep -- '--build-arg PACOTES_CORTE=' | tail -n 1; }
 export DGCLAW_ARQUITETURA=amd64
 
 echo "corte: segunda-feira 00:00 UTC mais recente com 7 dias completos"
@@ -162,6 +162,32 @@ construir; rc=$?
 igual "imagem que nao e Ubuntu: termina com 0" "0" "$rc"
 afirma "imagem que nao e Ubuntu: avisa" grep -q "nao e um Ubuntu reconhecido" "$TMP/o.txt"
 rm -f "$STUB_ESTADO/os-release-imagem" "$STUB_ESTADO/imagem-id"
+
+echo "inventario da imagem: o id completo vem do --iidfile, uma vez so (a tag pode andar durante a construcao)"
+IID_A="aaaaaaaaaaaa1111111111111111111111111111111111111111111111111111"
+IID_B="bbbbbbbbbbbb2222222222222222222222222222222222222222222222222222"
+printf '%s\n' "$IID_B" >"$STUB_ESTADO/imagem-id"       # o que a tag aponta agora (outra construcao a moveu)
+printf '%s\n' "$IID_A" >"$STUB_ESTADO/iid-conteudo"    # o que ESTA construcao gerou
+rm -f "$LIB/seguranca/imagens/"*.json; : >"$STUB_LOG"
+construir; rc=$?
+igual "tag que andou: termina com 0" "0" "$rc"
+afirma "tag que andou: o arquivo leva o id da construcao (aaaaaaaaaaaa), nao o da tag" test -f "$LIB/seguranca/imagens/aaaaaaaaaaaa.json"
+nega "tag que andou: nenhum arquivo com o id da tag (bbbbbbbbbbbb)" test -e "$LIB/seguranca/imagens/bbbbbbbbbbbb.json"
+afirma "as duas leituras (os-release e dpkg-query) usam o id completo, nunca a tag" bash -c "grep -c -- '$IID_A' '$STUB_LOG' | grep -qx 2 && ! grep 'entrypoint' '$STUB_LOG' | grep -q 'dgclaw-agente'"
+rm -f "$LIB/seguranca/imagens/"*.json
+printf 'sha256:%s\n' "$IID_A" >"$STUB_ESTADO/iid-conteudo"
+construir; rc=$?
+afirma "id com prefixo sha256: e aceito" test -f "$LIB/seguranca/imagens/aaaaaaaaaaaa.json"
+# "ruim" nunca vira id: arquivo vazio, lixo, duas linhas e id curto avisam e nao gravam nada
+for ruim in "" "isto nao e um id" "$IID_A"$'\n'"$IID_B" "${IID_A:0:40}"; do
+    rm -f "$LIB/seguranca/imagens/"*.json
+    printf '%s' "$ruim" >"$STUB_ESTADO/iid-conteudo"
+    construir; rc=$?
+    igual "id ruim ($(printf '%s' "$ruim" | head -c 12 | tr '\n' '|')): termina com 0 (a imagem nao e desfeita)" "0" "$rc"
+    afirma "id ruim: avisa o que fazer" grep -q "nao consegui o id completo da imagem" "$TMP/o.txt"
+    nega "id ruim: nao grava inventario" bash -c "ls '$LIB/seguranca/imagens/'*.json >/dev/null 2>&1"
+done
+rm -f "$STUB_ESTADO/iid-conteudo" "$STUB_ESTADO/imagem-id" "$LIB/seguranca/imagens/"*.json
 
 echo "ensaio mostra os build-arg"
 dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
