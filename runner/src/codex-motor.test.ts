@@ -9,7 +9,7 @@ const amb = prepararAmbiente("codex-motor");
 const { apagarSnapshotsAntigos, argsDeAprovacao, codexHomeDe, motorCodex, registrarChaveNoCodex, shaDaChave } = await import("./provedores/codex.js");
 const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
-const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
+const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout, lerMetaDoRollout } = await import("./provedores/codex-rollout.js");
 
 function ctxCodex(sobre: Record<string, unknown> = {}) {
   const hooks = pastaTemporaria("hooks");
@@ -522,4 +522,33 @@ test("vigia do rollout: acento e emoji cortados na fronteira do bloco chegam ín
       parar();
     }
   }
+});
+
+test("vigia do rollout: voltar a um rollout com linha pela metade não perde o evento", async () => {
+  const home = pastaTemporaria("vigia-parcial");
+  const ev = (tipo: string) => JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg", payload: { type: tipo } });
+  const a = escreverRollout(home, "eeeeeeee-0000-4000-8000-000000000001", "/c", []);
+  const b = escreverRollout(home, "eeeeeeee-0000-4000-8000-000000000002", "/c", []);
+  let atual = a;
+  const recebidos: string[] = [];
+  const parar = vigiarRollout({ resolverArquivo: () => atual, desdeMs: Date.now() - 5_000, intervaloMs: 30, lerDesdeOInicio: () => true, aoEvento: (e) => recebidos.push(e.evento) });
+  try {
+    const linha = ev("task_started") + "\n";
+    fs.appendFileSync(a, linha.slice(0, 25));
+    await new Promise((r) => setTimeout(r, 300));
+    atual = b;
+    await new Promise((r) => setTimeout(r, 300));
+    fs.appendFileSync(a, linha.slice(25));
+    atual = a;
+    await esperarAte(() => recebidos.length > 0, 3_000, "o evento da linha que estava pela metade");
+    assert.deepEqual(recebidos, ["UserPromptSubmit"]);
+  } finally {
+    parar();
+  }
+});
+
+test("cabeçalho do rollout: um FIFO no lugar do arquivo não bloqueia o runner", () => {
+  const fifo = path.join(pastaTemporaria("fifo"), "rollout.jsonl");
+  execFileSync("mkfifo", [fifo]);
+  assert.equal(lerMetaDoRollout(fifo), null);
 });

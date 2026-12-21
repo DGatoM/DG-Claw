@@ -1,6 +1,9 @@
 import pty from "node-pty";
 import type { Sessao } from "../sessao.js";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { gravarEstado, lerEstado } from "../config-runner.js";
 import { log } from "../logger.js";
 import { MascaraDeFluxo } from "../mascara.js";
@@ -41,60 +44,135 @@ export function subir(s: Sessao, modo: "retomar" | "nova"): Promise<"retomar" | 
   const entrar = (): Promise<"retomar" | "nova"> => enfileirarSubida(s, modo, geracaoNoPedido);
   // Um revive em curso decide qual conversa vale: quem chega no meio dele (resume, login, auto-restart)
   // espera ele terminar, senão o resume passava na frente e subia a conversa ORIGINAL.
-  if (s.reviveEmCurso) return s.reviveEmCurso.then(entrar, entrar);
-  return entrar();
+  return contarSubida(s, s.reviveEmCurso ? s.reviveEmCurso.then(entrar, entrar) : entrar());
 }
 
-/** A pausa do vigia: o terminal está parado e nada o reabre até o /revive, o /reiniciar, o Parar ou o prazo. Só em memória: se o runner
- *  reiniciar, o boot normal cuida da sessão. */
+/** Conta a subida desde o pedido, antes de qualquer espera: o Parar sem terminal sabe que há o que cancelar. */
+function contarSubida<T>(s: Sessao, op: Promise<T>): Promise<T> {
+  s.subidasPendentes++;
+  return op.finally(() => {
+    s.subidasPendentes--;
+  });
+}
+
+/** O boot do serviço: retoma a conversa, a não ser que o dono tenha mandado parar durante o modo seguro. */
+export async function subirNoBoot(s: Sessao): Promise<void> {
+  if (s.quarentena?.naoReabrir && s.quarentena.sessionId === s.estado.sessionId) {
+    log.info(s.a("pty"), "não abro a conversa no boot: o dono apertou Parar durante o modo seguro. A próxima mensagem dele abre uma conversa nova");
+    return;
+  }
+  await s.subir("retomar");
+}
+
+/** A pausa do modo seguro: o terminal está parado e nada o reabre enquanto o vigia segura a trava dele (ou até o /revive).
+ *  `revisao` é a que o /pausar devolveu; null enquanto a contenção não terminou e na pausa que o próprio runner abriu. */
 export interface Pausa {
-  desde: number;
-  ate: number;
-  timer: NodeJS.Timeout;
+  revisao: string | null;
+  timer: NodeJS.Timeout | null;
 }
 
-/** A working memory do vigia leva até 120 s: o prazo cobre isso e a gravação da marca. `RUNNER_PAUSA_PRAZO_MS` só existe para os testes. */
-export const PRAZO_DA_PAUSA_MS = 4 * 60_000;
-const prazoDaPausa = (): number => {
-  const teste = Number(process.env.RUNNER_PAUSA_PRAZO_MS);
-  return Number.isInteger(teste) && teste > 0 ? teste : PRAZO_DA_PAUSA_MS;
-};
+/** De quanto em quanto tempo a pausa confere se o vigia ainda segura a trava. */
+export const SONDA_DA_TRAVA_MS = 5_000;
+const PRAZO_DA_SONDA_MS = 3_000;
+
+/** O vigia segura um flock exclusivo nesta trava enquanto grava o modo seguro, e o kernel a solta se ele morrer.
+ *  Na dúvida responde "presa": abrir o terminal com a gravação pela metade é o que não pode. */
+function travaDoVigia(s: Sessao): Promise<"livre" | "presa"> {
+  const trava = path.join(s.descritor.config.cwd, ".dgclaw", "modo-seguro.lock");
+  const duvida = (motivo: string): "presa" => {
+    log.erro(s.a("pty"), `não consegui conferir a trava do modo seguro (${trava}): ${motivo}; trato como presa`, "conferir se o comando flock existe neste serviço e se ele lê o arquivo");
+    return "presa";
+  };
+  try {
+    fs.statSync(trava);
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    return Promise.resolve(e.code === "ENOENT" ? "livre" : duvida(e.message));
+  }
+  return new Promise((resolve) => {
+    execFile("flock", ["-n", "-s", trava, "true"], { timeout: PRAZO_DA_SONDA_MS }, (err) => {
+      if (!err) resolve("livre");
+      else resolve((err.code as unknown) === 1 ? "presa" : duvida(err.message));
+    });
+  });
+}
 
 function recusarPorPausa(s: Sessao, modo: "retomar" | "nova"): "retomar" | "nova" {
-  log.info(s.a("pty"), `pedido de subir (${modo}) adiado: a sessão está em pausa a pedido do vigia até o /revive, o /reiniciar, o Parar ou o prazo`);
+  log.info(s.a("pty"), `pedido de subir (${modo}) adiado: a sessão está em pausa do modo seguro até o vigia terminar de gravar`);
   return modo;
 }
 
-/** Entra em pausa e para o terminal, tudo na parte síncrona (nenhum await entre a conferência da revisão, feita por quem chama, e a pausa).
- *  A parada invalida qualquer subida em preparo e cancela a retomada agendada. Devolve true quando o terminal morreu de verdade. */
-export function pausar(s: Sessao, prazoMs = prazoDaPausa()): Promise<boolean> {
-  const timer = setTimeout(() => vencerPausa(s), prazoMs);
-  timer.unref();
-  const desde = Date.now();
-  s.pausa = { desde, ate: desde + prazoMs, timer };
-  log.info(s.a("pty"), `pausa a pedido do vigia: o terminal para e nada o reabre por até ${Math.round(prazoMs / 1000)} s`);
-  if (s.proc) return pararEEsperar(s, "pausa a pedido do vigia");
-  s.parar("pausa a pedido do vigia");
-  return Promise.resolve(true);
+function entrarEmPausa(s: Sessao): Pausa {
+  const p: Pausa = { revisao: null, timer: null };
+  s.pausa = p;
+  log.info(s.a("pty"), "pausa do modo seguro: nada reabre o terminal enquanto o vigia segurar a trava dele");
+  return p;
+}
+
+/** Vigia a trava enquanto a pausa vale. Livre sem /revive (o vigia morreu ou desistiu): a pausa acaba e a sessão volta. */
+function sondarTrava(s: Sessao, p: Pausa): void {
+  const olhar = async (): Promise<void> => {
+    const trava = await travaDoVigia(s);
+    if (s.pausa !== p) return;
+    if (trava === "presa") {
+      sondarTrava(s, p);
+      return;
+    }
+    encerrarPausa(s, "o vigia soltou a trava sem o /revive");
+    if (!s.quarentena?.naoReabrir) await s.subir("retomar");
+  };
+  p.timer = setTimeout(() => {
+    olhar().catch((err: unknown) =>
+      log.erro(s.a("pty"), `não consegui devolver a sessão depois da pausa: ${err instanceof Error ? err.message : String(err)}`, "usar o botão Reiniciar do painel; a conversa continua no disco"),
+    );
+  }, s.intervaloDaSondaMs);
+  p.timer.unref();
+}
+
+export type ResultadoDaPausa = "pausada" | "cancelada" | "nao-morreu" | "sem-trava";
+
+/** Entra em pausa, põe a conversa atual em quarentena e para o terminal, tudo na parte síncrona (nenhum await entre a conferência
+ *  da revisão, feita por quem chama, e a pausa). Só responde "pausada" com a contenção confirmada e o vigia segurando a trava.
+ *  Nas falhas a pausa acaba e a quarentena fica. */
+export function pausar(s: Sessao): Promise<ResultadoDaPausa> {
+  const p = entrarEmPausa(s);
+  const jaParado = s.quarentena?.naoReabrir && s.quarentena.sessionId === s.estado.sessionId;
+  s.guardarQuarentena({ sessionId: s.estado.sessionId, ...(jaParado ? { naoReabrir: true as const } : {}) });
+  let parada: Promise<boolean> = Promise.resolve(true);
+  if (s.proc) parada = pararEEsperar(s, "pausa a pedido do vigia");
+  else s.parar("pausa a pedido do vigia");
+  return conferirPausa(s, p, parada);
+}
+
+async function conferirPausa(s: Sessao, p: Pausa, parada: Promise<boolean>): Promise<ResultadoDaPausa> {
+  let morreu = await parada;
+  while (s.saidaPendente || s.varreduras.size > 0) {
+    await Promise.all([s.saidaPendente, ...s.varreduras]);
+  }
+  if ((await conterProcessosLargados(s, "pausa a pedido do vigia")).length > 0) morreu = false;
+  const trava = morreu ? await travaDoVigia(s) : "presa";
+  if (s.pausa !== p) return "cancelada";
+  if (!morreu) {
+    encerrarPausa(s, "o terminal não morreu");
+    return "nao-morreu";
+  }
+  if (trava === "livre") {
+    encerrarPausa(s, "ninguém segura a trava do vigia");
+    return "sem-trava";
+  }
+  p.revisao = s.revisao;
+  sondarTrava(s, p);
+  return "pausada";
 }
 
 /** Encerra a pausa sem abrir a sessão. Devolve true se havia uma. */
 export function encerrarPausa(s: Sessao, motivo: string): boolean {
   const p = s.pausa;
   if (!p) return false;
-  clearTimeout(p.timer);
+  if (p.timer) clearTimeout(p.timer);
   s.pausa = null;
-  log.info(s.a("pty"), `a pausa a pedido do vigia acabou (${motivo})`);
+  log.info(s.a("pty"), `a pausa do modo seguro acabou (${motivo})`);
   return true;
-}
-
-/** Prazo vencido: a sessão volta pelo caminho normal de retomada (a marca do modo seguro, se já gravada, faz a conversa nascer em modo seguro). */
-function vencerPausa(s: Sessao): void {
-  if (!encerrarPausa(s, "o prazo venceu")) return;
-  log.aviso(s.a("pty"), "a pausa venceu sem o /revive: devolvo a sessão pelo caminho normal de retomada");
-  s.subir("retomar").catch((err: unknown) =>
-    log.erro(s.a("pty"), `não consegui devolver a sessão depois da pausa: ${err instanceof Error ? err.message : String(err)}`, "usar o botão Reiniciar do painel; a conversa continua no disco"),
-  );
 }
 
 /** Fila reservada ANTES de qualquer await: duas chamadas que esperavam a mesma faxina passavam juntas
@@ -117,7 +195,7 @@ export function reviver(s: Sessao): Promise<void> {
   if (s.reviveEmCurso) return s.reviveEmCurso;
   encerrarPausa(s, "revive");
   s.geracao++;
-  const op = (async () => {
+  const op = contarSubida(s, (async () => {
     // O parar() roda na parte síncrona de pararEEsperar: a marca lida logo depois já o inclui,
     // e qualquer parada posterior (a do remove) a torna velha. Pedidos de subir anteriores ao revive ficam velhos também.
     const parada = pararEEsperar(s, "revive");
@@ -125,7 +203,7 @@ export function reviver(s: Sessao): Promise<void> {
     await parada;
     // Direto na fila, sem passar pela espera do revive: esperar por si mesmo seria um deadlock.
     await enfileirarSubida(s, "nova", marca);
-  })().finally(() => {
+  })()).finally(() => {
     if (s.reviveEmCurso === op) s.reviveEmCurso = null;
   });
   s.reviveEmCurso = op;
@@ -201,6 +279,25 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   if (s.proc) {
     log.info(s.a("pty"), `pedido de subir ignorado: já existe PTY vivo (pid ${s.proc.pid})`);
     return s.modoDoUltimoSpawn ?? modo;
+  }
+  // Conversa em quarentena nunca é retomada: com o vigia ainda gravando, espera em pausa; com a trava livre, sobe uma nova.
+  if (modo === "retomar" && s.quarentena) {
+    if (s.quarentena.sessionId !== s.estado.sessionId) {
+      s.guardarQuarentena(null);
+    } else {
+      const trava = await travaDoVigia(s);
+      if (s.geracao !== geracaoNoPedido) {
+        log.info(s.a("pty"), `pedido de subir (${modo}) cancelado: chegou uma parada ou um revive durante a conferência da trava do modo seguro`);
+        return modo;
+      }
+      if (s.pausa) return recusarPorPausa(s, modo);
+      if (trava === "presa") {
+        sondarTrava(s, entrarEmPausa(s));
+        return recusarPorPausa(s, modo);
+      }
+      log.info(s.a("pty"), `a sessão ${s.quarentena.sessionId ?? "(sem id)"} está em quarentena pelo modo seguro: subo uma conversa nova`);
+      modo = "nova";
+    }
   }
   s.marcarAtividade();
   encerrarIncidenteDeLogin(s);
@@ -688,7 +785,7 @@ export async function recusarPorRestricaoComContencao(s: Sessao, mensagem: strin
   let morreu = await pararEEsperar(s, "conta incompatível com as restrições", 3_000);
   // pararEEsperar() devolve true na hora quando s.proc já é nulo, mas um PTY largado antes (saída pendente) ou um
   // grupo que sobrou podem continuar vivos: só vale a recusa com todos confirmadamente mortos.
-  const vivos = await conterProcessosLargados(s);
+  const vivos = await conterProcessosLargados(s, "recusa por restrição da conta");
   if (vivos.length > 0) {
     morreu = false;
     pid = vivos[0];
@@ -733,7 +830,7 @@ export function suspender(s: Sessao, motivo: string): boolean {
 /** Garante a morte dos processos que parar() largou (saída pendente) e do grupo que sobrou de uma parada anterior:
  *  espera a saída pendente por até 3 s, manda SIGKILL no grupo (ou no pid) de quem ainda vive e confirma a morte
  *  por até 2 s. Devolve os pids que continuam vivos (e deixa `grupoQueSobrou` apontando para o primeiro). Nunca lança. */
-async function conterProcessosLargados(s: Sessao): Promise<number[]> {
+async function conterProcessosLargados(s: Sessao, motivo: string): Promise<number[]> {
   const pids = new Set<number>(s.pidsPendentes);
   if (s.grupoQueSobrou !== null) pids.add(s.grupoQueSobrou);
   if (s.saidaPendente) {
@@ -763,7 +860,7 @@ async function conterProcessosLargados(s: Sessao): Promise<number[]> {
         forcou = `tentei o SIGKILL e não consegui (${err instanceof Error ? err.message : err})`;
       }
     }
-    log.aviso(s.a("pty"), `o processo largado (pid ${pid}) ainda estava vivo na recusa por restrição da conta; ${forcou}`);
+    log.aviso(s.a("pty"), `o processo largado (pid ${pid}) ainda estava vivo na ${motivo}; ${forcou}`);
     const limite = Date.now() + 2_000;
     while (Date.now() < limite && grupoVivo(pid)) await new Promise((r) => setTimeout(r, 50));
     if (grupoVivo(pid)) {
@@ -771,7 +868,7 @@ async function conterProcessosLargados(s: Sessao): Promise<number[]> {
       s.grupoQueSobrou = pid;
       log.erro(
         s.a("pty"),
-        `o processo largado (pid ${pid}) continuou vivo mesmo depois do SIGKILL na recusa por restrição da conta`,
+        `o processo largado (pid ${pid}) continuou vivo mesmo depois do SIGKILL na ${motivo}`,
         `conferir com "ps -o pid,pgid,stat,cmd -g ${pid}" e encerrar à mão`,
       );
     } else if (s.grupoQueSobrou === pid) {

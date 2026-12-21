@@ -201,6 +201,13 @@ export interface EstadoPersistido {
    *  CLI e a conta que o criaram, então uma mudança de provedor ou de auth no boot
    *  abre conversa nova (ver Sessao.subir). */
   escolha?: { provedor: string; auth: string; modelo: string } | null;
+  quarentena?: Quarentena | null;
+}
+
+/** A conversa que o modo seguro isolou. `naoReabrir`: o dono apertou Parar, e nem o fim da pausa nem o boot abrem a sessão. */
+export interface Quarentena {
+  sessionId: string | null;
+  naoReabrir?: true;
 }
 
 function exigir(nome: string): string {

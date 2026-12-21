@@ -544,6 +544,9 @@ export class GerenteDeSessoes {
   pararTodas(motivo: string): void {
     if (this.laco) clearInterval(this.laco);
     this.laco = null;
-    for (const s of this.todas()) s.parar(motivo);
+    for (const s of this.todas()) {
+      s.encerrarPausa(motivo);
+      s.parar(motivo);
+    }
   }
 }

@@ -38,6 +38,9 @@ de escolha, a conversa já tem os botões próprios desses cartões.
 resposta é 409 `NAO_TRABALHANDO` e nada é enviado. O sucesso só vale com HTTP 200, `success: true` e `data.enviado: true`; qualquer
 outra resposta 2xx é tratada como entrega incerta (504).
 
+Sem terminal aberto, mas com a volta do agente em preparo (ele ainda abrindo, ou parado pelo modo de segurança), o Parar
+cancela essa volta. Nenhum Esc é escrito, e a resposta é 200 com `cancelado: true` e `trabalhando: false`, sem `enviado_em`.
+
 ### Erros
 
 Todo erro vem como `{"ok": false, "erro": "<motivo em português>", "codigo": "<código curto>"}`.

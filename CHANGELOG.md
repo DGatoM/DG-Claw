@@ -29,9 +29,10 @@ trabalho concluído libera o reinício automático de novo. O recado que só per
 vigia achar que a conversa precisa ir para o modo de segurança, ele não espera o runner; e, se o runner ficar mais de 10 minutos esperando ou
 reiniciando, o vigia volta a agir. Antes de gravar qualquer coisa do modo de segurança, o vigia pede ao runner uma pausa: o runner confere
 que a sessão não mudou desde o diagnóstico, para o terminal e não deixa nada reabri-lo (a retomada automática, uma mensagem sua ou uma
-rotina) por até 4 minutos. Se a sessão já tinha mudado, nada é parado nem gravado e o vigia olha de novo no ciclo seguinte. As mensagens
-que chegam durante a pausa ficam na fila e saem na conversa nova. O botão Parar encerra a pausa sem reabrir a sessão, e, se o vigia
-morrer no meio, o prazo devolve a sessão sozinho. Um diagnóstico que envelheceu antes do pedido de reinício também não conta como
+rotina) enquanto o vigia estiver gravando. A conversa que travou nunca mais é retomada. Se a sessão já tinha mudado, nada é parado nem
+gravado e o vigia olha de novo no ciclo seguinte. As mensagens que chegam durante a pausa ficam na fila e saem na conversa nova. Se o
+vigia morrer no meio, o agente volta sozinho numa conversa nova. Se você apertar Parar nessa hora, ele só volta quando você mandar uma
+mensagem. Um diagnóstico que envelheceu antes do pedido de reinício também não conta como
 reinício feito nem gera alerta. Vale para os dois motores, Claude e Codex.
 
 ### Como atualizar (retomada automática)

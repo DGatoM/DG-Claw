@@ -66,6 +66,22 @@ test('parar: 2xx que não confirma o envio (204 vazio, success:false, sem enviad
   try { assert.equal((await para(s)).status, 504); } finally { await s.fechar(); }
 });
 
+test('parar: sem terminal, o runner confirma que cancelou a volta => 200 com cancelado; texto fora da lista => 504', async () => {
+  for (const cancelou of ['a pausa do vigia', 'a subida em preparo']) {
+    const s = await cenario({ falhaInterromper: { status: 200, corpo: { success: true, data: { enviado: false, cancelou } } } });
+    try {
+      const r = await para(s);
+      assert.equal(r.status, 200, r.texto);
+      assert.equal(r.json.ok, true);
+      assert.equal(r.json.cancelado, true);
+      assert.equal(r.json.trabalhando, false);
+      assert.match(r.json.mensagem, /não tinha terminal aberto\. Cancelei a volta dele/);
+    } finally { await s.fechar(); }
+  }
+  const s = await cenario({ falhaInterromper: { status: 200, corpo: { success: true, data: { enviado: false, cancelou: 'outra coisa' } } } });
+  try { assert.equal((await para(s)).status, 504); } finally { await s.fechar(); }
+});
+
 test('parar: runner fora do ar => 503 dizendo que nada foi enviado', async () => {
   const s = await cenario({});
   try {

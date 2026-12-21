@@ -461,6 +461,25 @@ def reiniciar_seguro(motivo="", origem="manual", dry_run=False, revisao=None):
         fh.close()
 
 
+def _pausa_recusada(st, corpo, sessao_do_diagnostico):
+    """None quando o runner pausou. Senao o resultado do reinicio: sem efeito (nada mudou) ou falha que o dono precisa saber.
+    Em nenhum dos casos se grava arquivo."""
+    if st == 200 and isinstance(((corpo or {}).get("data") or {}).get("revisao"), str):
+        return None
+    codigo = (corpo or {}).get("code")
+    detalhe = codigo or (corpo or {}).get("error") or "sem resposta"
+    if codigo in ("TERMINAL_NAO_MORREU", "SEM_TRAVA_DO_VIGIA"):
+        return falha("seguro", f"o runner não conseguiu pausar a sessão ({detalhe}); nada foi gravado",
+                     "Confira o processo do agente no servidor.")
+    if st in (0, 200) or st >= 500:
+        # Nao sei se o runner parou o terminal: so fica sem efeito se a MESMA conversa continua de pe (em pausa nao ha terminal).
+        card = inject._bunker_estado()
+        if not (card and inject._bunker_vivo(card) and card.get("sessionId") == sessao_do_diagnostico):
+            return falha("seguro", f"não sei se o runner pausou a sessão ({st}: {detalhe}) e não confirmei que ela continua de pé; "
+                                   "nada foi gravado", "Confira o agente no painel.")
+    return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi gravado")
+
+
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
@@ -492,16 +511,15 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
 
     # 0. PAUSA. Com a revisao do diagnostico, o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
-    # reabertura (retomada, mensagem do dono, rotina). Recusada ou sem resposta, NADA foi gravado e nada ha a desfazer: o proximo ciclo
-    # olha de novo, e o prazo da pausa devolve a sessao se ela chegou a comecar. So depois disso se grava quarentena, fio, marca e memoria.
+    # reabertura enquanto este processo segura a trava do modo seguro. So depois disso se grava quarentena, fio, marca e memoria.
     revisao_do_revive = revisao
     if m["modo"] == "bunker" and isinstance(revisao, str) and revisao:
         if not m.get("runner"):
             return _sem_efeito("seguro", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": revisao}, timeout=30)
-        if st != 200 or not isinstance(((corpo or {}).get("data") or {}).get("revisao"), str):
-            detalhe = (corpo or {}).get("code") or (corpo or {}).get("error") or "sem resposta"
-            return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi parado nem gravado")
+        recusa = _pausa_recusada(st, corpo, sessao_anterior)
+        if recusa:
+            return recusa
         revisao_do_revive = corpo["data"]["revisao"]
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
@@ -562,10 +580,29 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
 
     # 4. sessao NOVA.
     if m["modo"] == "bunker":
-        # Com a pausa, o /revive leva a revisao dela e encerra a pausa. O Parar do dono, um reinicio ou o prazo durante a gravacao a
-        # invalidam (409): a marca ja esta gravada, e isso e dito ao dono (marcaGravada), em vez de desfeito com o agente vivo.
+        # Com a pausa, o /revive leva a revisao dela e encerra a pausa. Recusado (409), a marca ja esta gravada, e isso e dito
+        # ao dono (marcaGravada), em vez de desfeito com o agente vivo.
         pedido = {"revisao": revisao_do_revive} if m["runner"] and isinstance(revisao_do_revive, str) and revisao_do_revive else {}
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
+        codigo = (corpo or {}).get("code") if st == 409 else None
+        if codigo in ("CANCELADO_PELO_DONO", "MODO_SEGURO_EM_ANDAMENTO"):
+            # Nao e falha, e nao ha sessao para receber recado agora: o dono apertou Parar durante a gravacao, ou o runner
+            # reiniciou no meio dela e ele mesmo abre a conversa nova quando a trava soltar.
+            cancelado = codigo == "CANCELADO_PELO_DONO"
+            porque = ("cancelado pelo dono" if cancelado
+                      else "o runner reiniciou no meio e abre a conversa nova quando a trava soltar")
+            marca["reinicio"] = {"ok": not cancelado, "em": iso(), "motivo": porque}
+            marca["recado"] = {"entregue": False, "confirmado": False, "em": iso(), "motivo": porque}
+            escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
+            pulso_write("modo-seguro", "ok", f"{origem}: {porque}")
+            log(f"modo de segurança: {porque}; a marca fica gravada e o recado não é enviado")
+            if cancelado:
+                extra = {"cancelado": True,
+                         "frase": "Você apertou Parar: o modo de segurança ficou marcado e ele só volta quando você mandar uma mensagem."}
+            else:
+                extra = {"recadoEntregue": False, "recadoConfirmado": False, "motivo": porque,
+                         "frase": "Ele volta em modo de segurança em instantes, mas o recado não foi entregue. Mande uma mensagem simples para ele."}
+            return {"ok": True, "acao": "seguro", "marcaGravada": True, "mundo": plano["mundo"], **extra}
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
     else:

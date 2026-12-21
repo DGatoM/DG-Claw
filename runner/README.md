@@ -51,7 +51,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
-| `POST /api/agents/:id/pausar` | só a principal, com a `revisao` do card: para o terminal e segura qualquer reabertura até o `/revive`, o `/reiniciar`, o Parar ou o prazo de 4 minutos |
+| `POST /api/agents/:id/pausar` | só a principal, com a `revisao` do card e a trava do vigia presa: para o terminal, põe a conversa em quarentena e segura qualquer reabertura enquanto o vigia grava o modo seguro |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
 | `GET /api/agents/:id/conversation` | as últimas mensagens |
 | `POST /api/agent-hook` | o hook de status, chamado pelo próprio agente |
@@ -557,12 +557,22 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   certo, corpo truncado ou JSON inválido dá 400, tudo antes de tocar no terminal. O corpo é lido e conferido antes da conferência de
   capacidade da sessão paralela, e a vaga fica reservada até a subida terminar. Corpo vazio é o reinício manual do dono e segue como
   sempre (no `/pausar` a revisão é obrigatória).
-- **Pausa (`POST /pausar`).** É o primeiro passo do modo seguro pelo vigia. Com a revisão certa, o runner entra em pausa, para o
-  terminal e só responde 200 com ele morto (a resposta traz a `revisao` nova, que o `/revive` seguinte precisa mandar). Na pausa nada
-  abre o terminal: nem a retomada automática (cancelada), nem uma subida em preparo, nem a mensagem do dono, nem a rotina. As mensagens
-  entram na fila e saem na conversa nova. Só o `/revive`, o `/reiniciar`, o Parar e o prazo de 4 minutos encerram a pausa. O Parar
-  durante a pausa, ou durante o preparo de uma subida, responde 200 com `cancelou` e o terminal não abre depois. Vencido o prazo, o
-  runner abre a sessão pelo caminho normal de retomada. A pausa só existe na memória: se o runner reiniciar, o boot normal cuida.
+- **Pausa e quarentena (`POST /pausar`).** É o primeiro passo do modo seguro pelo vigia. Com a revisão certa, o runner grava no arquivo
+  de estado `quarentena: {sessionId}`, para o terminal e só responde 200 com a contenção confirmada (saídas, varreduras e processos
+  largados) e com a trava do vigia (`<casa>/.dgclaw/modo-seguro.lock`, flock exclusivo) presa. A resposta traz a `revisao` que o
+  `/revive` seguinte precisa mandar. Falhas: 409 `TERMINAL_NAO_MORREU` ou `SEM_TRAVA_DO_VIGIA`; a pausa acaba e a quarentena fica.
+- **Quanto a pausa dura.** Enquanto o vigia segura a trava (não há prazo). O runner confere a trava a cada 5 s (`flock -n -s`); solta
+  sem `/revive`, ele abre a sessão. Na pausa nada abre o terminal: mensagens e rotinas entram na fila; `/reiniciar`, `/resume` e o
+  `/revive` sem a revisão da pausa respondem 409 `MODO_SEGURO_EM_ANDAMENTO`; `/remove` encerra a pausa. Se o runner reiniciar no
+  meio da gravação, o vigia recebe esse 409 no `/revive`, não trata como falha e avisa que o recado não foi entregue.
+- **Quarentena.** A conversa em quarentena nunca é retomada: qualquer pedido de retomar (boot, mensagem, `/resume`, `/reiniciar`)
+  abre uma conversa nova, ou entra em pausa se o vigia ainda segura a trava. Ela sai do estado na mesma gravação que registra a conversa
+  nova.
+- **Parar na pausa.** Responde 200 com `cancelou` e marca `naoReabrir`: o `/revive` do vigia recebe 409 `CANCELADO_PELO_DONO`, e nem
+  o fim da pausa nem o boot abrem a sessão. Se o runner reiniciou e a pausa sumiu, o `/revive` com `revisao` recebe o mesmo 409 (sem
+  `revisao` é o pedido manual do dono, que abre). Enquanto isso o card leva `paradoPeloDono: true` e o vigia só observa. A próxima
+  mensagem do dono abre a conversa nova. O Parar durante o preparo de uma subida
+  também responde com `cancelou`, e o terminal não abre depois.
 - **Mensagem do dono depois da desistência.** Com a vida em `desistiu` e a principal sem terminal, a mensagem do dono pelo chat
   (`POST /input` com `injectWhenIdle` e o envelope `<dgchat ...>` sem `colaborador_id`) entra na fila e sobe a conversa
   (`acordando: true` na resposta); ela sai quando a sessão ficar ociosa. Rotina, `<plataforma>`, canal externo e colaborador só

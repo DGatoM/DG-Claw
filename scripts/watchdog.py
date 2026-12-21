@@ -946,8 +946,12 @@ def cuidar_da_saude(diag, ctx):
         if len(recents) >= ctx["max_restarts"]:
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
                                          ctx["max_restarts"], ctx["window_min"], card_diag=ctx.get("card"))
-        r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog",
-                                      revisao=(ctx.get("card") or {}).get("revisao"))
+        # A revisao vem do card que o diagnostico usou. Runner que informa revisao sem ela no diagnostico: a rodada automatica
+        # e descartada (so o pedido manual do dono segue sem revisao).
+        revisao = (ctx.get("interno") or {}).get("revisao")
+        if not revisao and (ctx.get("card") or {}).get("revisao"):
+            return True, f"{tipo}: o diagnostico veio sem a revisao do estado; olho de novo na proxima rodada"
+        r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog", revisao=revisao)
         if r.get("semEfeito"):
             # O runner recusou a pausa (estado mudado desde o diagnostico) ou o destino nao foi confirmado: nada foi parado nem gravado,
             # nao conta como tentativa nem avisa.
@@ -956,6 +960,8 @@ def cuidar_da_saude(diag, ctx):
         state["seguro_em"] = now.isoformat()
         state.setdefault("restarts", []).append(now.isoformat())
         save_state(state_path, state)
+        if r.get("cancelado"):
+            return True, f"{tipo}: o dono apertou Parar durante o modo de seguranca; nao avisei"
         if not r.get("ok"):
             FALHAS.append(f"modo de seguranca automatico FALHOU: {r.get('motivo')}")
             notify_owner(f"🚨 {nome} travou ({diag.get('frase')}) e o reinicio automatico em modo de "
@@ -1112,6 +1118,12 @@ def rodada() -> str:
     if cauda_completa:
         limpar_incidente_resolvido(diag, ctx)
     if bunker:
+        if isinstance(card, dict) and card.get("paradoPeloDono") is True:
+            # O diagnostico da conversa parada continua pedindo modo seguro: agir por ele reabriria contra a vontade do dono.
+            verdict = "o dono apertou Parar durante o modo de seguranca, so observei"
+            gravar_saude(logs_dir, diag, verdict, now)
+            log(f"sessao '{name}' -> {verdict}")
+            return verdict
         pede_seguro = _pede_modo_seguro(diag)
         tratado_vida, verdict_vida = cuidar_da_vida(card, ctx, pede_seguro)
         if tratado_vida:

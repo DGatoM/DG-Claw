@@ -26,7 +26,7 @@ import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { type ConfigDoRunner, PASTA_DE_ESTADO, STATE_FILE, gravarEstado, lerEstado } from "./config-runner.js";
+import { type ConfigDoRunner, type Quarentena, PASTA_DE_ESTADO, STATE_FILE, gravarEstado, lerEstado } from "./config-runner.js";
 import { type ItemDaFila, caminhoDaFila, carregarFila } from "./fila-ocioso.js";
 import { log } from "./logger.js";
 import { MascaraDeFluxo, segredosConhecidos } from "./mascara.js";
@@ -36,7 +36,7 @@ import { codexHomeDe } from "./provedores/codex.js";
 import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEscolha, gravarProvedorJson, resolverEscolha } from "./provedores/escolha.js";
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
-import { encerrarPausa, type Pausa, pausar, parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
+import { encerrarPausa, type Pausa, pausar, type ResultadoDaPausa, SONDA_DA_TRAVA_MS, subirNoBoot, parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
@@ -299,8 +299,13 @@ export class Sessao extends EventEmitter {
   mudouODiagnostico(): void {
     this.mudancasDeEstado++;
   }
-  /** Não nulo enquanto o vigia mantém a sessão pausada (só em memória): nada abre o terminal, e só o /revive, o /reiniciar, o Parar e o prazo encerram. */
+  /** Não nulo enquanto o vigia mantém a sessão pausada (ver sessao/ciclo.ts): nada abre o terminal. */
   pausa: Pausa | null = null;
+  /** A conversa que o modo seguro isolou (só a principal): nunca é retomada. Persistida no arquivo de estado. */
+  quarentena: Quarentena | null = null;
+  /** Subidas pedidas e ainda não terminadas, contadas antes da primeira espera: o Parar sem terminal as cancela. */
+  subidasPendentes = 0;
+  intervaloDaSondaMs = SONDA_DA_TRAVA_MS;
   /** Uma vaga de sessão acordada reservada por quem está subindo esta paralela (entra na conta de `idsAcordadas` antes de o terminal existir). */
   vagaReservada = false;
   /** Do instante em que parar() larga o PTY até o onExit dele chegar e o grupo ser varrido (ou o prazo vencer). */
@@ -376,6 +381,7 @@ export class Sessao extends EventEmitter {
     this.escolhaVigente = inicial.escolha;
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
+    if (this.papel === "principal") this.quarentena = salvo.quarentena ?? null;
     const agora = Date.now();
     this.estado = {
       id: descritor.id,
@@ -831,11 +837,16 @@ export class Sessao extends EventEmitter {
     | { ok: true; enviadoEm: string; statusAntes: string; provedor: string; cancelou?: string }
     | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (!this.proc) {
-      // Sem terminal, mas com uma subida em preparo (o CLI ainda não abriu) ou com a pausa do vigia: o Parar cancela a retomada, e o CLI não abre depois.
-      const retomada = this.pausa !== null ? "a pausa do vigia" : this.estado.status === "spawning" ? "a subida em preparo" : null;
+      // Na pausa do modo seguro o Parar não a encerra (o vigia ainda grava): marca que nada reabre a conversa sozinho.
+      if (this.pausa !== null) {
+        this.guardarQuarentena({ sessionId: this.quarentena ? this.quarentena.sessionId : this.estado.sessionId, naoReabrir: true });
+        log.info(this.a("entrada"), "Parar durante a pausa do modo seguro: a sessão não reabre sozinha");
+        return { ok: true, cancelou: "a pausa do vigia", enviadoEm: new Date().toISOString(), statusAntes: this.estado.status, provedor: this.motor.provedor };
+      }
+      // Sem terminal, mas com uma subida pedida (o CLI ainda não abriu): o Parar a cancela, e o CLI não abre depois.
+      const retomada = this.estado.status === "spawning" || this.subidasPendentes > 0 ? "a subida em preparo" : null;
       if (retomada) {
         const statusAntes = this.estado.status;
-        this.encerrarPausa("Parar");
         this.geracao++;
         if (this.estado.status === "spawning") this.mudar({ status: this.estado.sessionId ? "resumable" : "stopped", statusReason: "runner:subida-cancelada" });
         log.info(this.a("entrada"), `Parar sem terminal: cancelei ${retomada}`);
@@ -978,6 +989,11 @@ export class Sessao extends EventEmitter {
     // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
+    // A quarentena sai na MESMA gravação que registra a conversa nova, nunca antes.
+    const saiDaQuarentena =
+      this.quarentena !== null &&
+      (campos.statusReason === "runner:sessao-nova" || ("sessionId" in campos && campos.sessionId !== this.quarentena.sessionId));
+    if (saiDaQuarentena) this.quarentena = null;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
@@ -985,6 +1001,7 @@ export class Sessao extends EventEmitter {
           sessionId: this.estado.sessionId,
           previousSessionId: this.estado.previousSessionId ?? null,
           status: this.estado.status,
+          ...(saiDaQuarentena ? { quarentena: null } : {}),
         },
         this.arquivoDeEstado,
       );
@@ -1010,8 +1027,17 @@ export class Sessao extends EventEmitter {
   }
 
   /** Pausa a sessão a pedido do vigia: para o terminal e segura qualquer subida até a pausa acabar (ver sessao/ciclo.ts). */
-  pausar(): Promise<boolean> {
+  pausar(): Promise<ResultadoDaPausa> {
     return pausar(this);
+  }
+
+  guardarQuarentena(q: Quarentena | null): void {
+    this.quarentena = q;
+    gravarEstado({ quarentena: q }, this.arquivoDeEstado);
+  }
+
+  subirNoBoot(): Promise<void> {
+    return subirNoBoot(this);
   }
 
   /** Encerra a pausa sem abrir a sessão; devolve true se havia uma. */

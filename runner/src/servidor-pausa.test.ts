@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { dormir, esperarAte, lerLinhasJson, logarClaude, logarCodex, portaLivre, prepararAmbiente, chaveFalsaOpenai } from "./apoio-teste.js";
+import { dormir, esperarAte, lerLinhasJson, logarClaude, logarCodex, portaLivre, prepararAmbiente, chaveFalsaOpenai, gravarTranscriptDoClaude } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("pausa", {});
 fs.writeFileSync(path.join(amb.raiz, "cofre.env"), `OPENAI_API_KEY='${chaveFalsaOpenai()}'\n`);
@@ -12,8 +13,6 @@ process.env.DGCLAW_COFRE_ARQUIVO = path.join(amb.raiz, "cofre.env");
 const TOKEN = "teste-" + "b".repeat(40);
 fs.writeFileSync(path.join(amb.raiz, "runner.token"), TOKEN + "\n", { mode: 0o600 });
 process.env.RUNNER_TOKEN_FILE = path.join(amb.raiz, "runner.token");
-// Prazo curto da pausa só para os testes que esperam o prazo vencer.
-process.env.RUNNER_PAUSA_PRAZO_MS = "6000";
 logarClaude(amb);
 logarCodex(amb);
 
@@ -25,18 +24,53 @@ const { ligarVida } = await import("./sessao/vida.js");
 
 const porta = await portaLivre();
 const descritor = lerDescritor();
-const gerente = new GerenteDeSessoes(descritor, porta);
-const servidor: http.Server = criarServidor(gerente);
-await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
-const principal = gerente.principal;
-// A vida liga a retomada automática: com ela o teste vê a retomada agendada que a pausa precisa cancelar.
-const vida = ligarVida(principal, { esperasMs: [1_500, 1_500, 1_500], arquivo: path.join(amb.raiz, "vida-teste.json") });
-test.after(() => {
+/** Uma partida do runner sobre o mesmo arquivo de estado; `reiniciarRunner` chama de novo, como um serviço que reiniciou. */
+async function partir() {
+  const gerente = new GerenteDeSessoes(descritor, porta);
+  const servidor: http.Server = criarServidor(gerente);
+  await new Promise<void>((ok) => servidor.listen(porta, "127.0.0.1", ok));
+  const principal = gerente.principal;
+  principal.intervaloDaSondaMs = 300;
+  // A vida liga a retomada automática: com ela o teste vê a retomada agendada que a pausa precisa cancelar.
+  const vida = ligarVida(principal, { esperasMs: [1_500, 1_500, 1_500], arquivo: path.join(amb.raiz, "vida-teste.json") });
+  return { gerente, servidor, principal, vida };
+}
+let { gerente, servidor, principal, vida } = await partir();
+function derrubarRunner(): void {
   vida.desligar();
-  principal.encerrarPausa("fim dos testes");
-  gerente.pararTodas("fim dos testes");
+  gerente.pararTodas("fim desta partida");
   servidor.closeAllConnections?.();
   servidor.close();
+}
+async function reiniciarRunner(): Promise<void> {
+  derrubarRunner();
+  await dormir(500);
+  ({ gerente, servidor, principal, vida } = await partir());
+}
+
+const TRAVA = path.join(amb.casa, ".dgclaw", "modo-seguro.lock");
+let donoDaTrava: ChildProcess | null = null;
+/** O "vigia": um processo de teste segurando o flock exclusivo, como o reinicio.py durante a gravação. */
+async function prenderTrava(): Promise<void> {
+  fs.mkdirSync(path.dirname(TRAVA), { recursive: true });
+  const p = spawn("flock", ["-x", TRAVA, "sh", "-c", "echo presa; exec cat"], { stdio: ["pipe", "pipe", "inherit"] });
+  await new Promise<void>((ok, falha) => {
+    p.stdout!.once("data", () => ok());
+    p.once("error", falha);
+  });
+  donoDaTrava = p;
+}
+async function soltarTrava(): Promise<void> {
+  const p = donoDaTrava;
+  if (!p) return;
+  donoDaTrava = null;
+  const fim = new Promise<void>((ok) => p.once("exit", () => ok()));
+  p.stdin!.end();
+  await fim;
+}
+test.after(async () => {
+  await soltarTrava();
+  derrubarRunner();
 });
 
 const ID = descritor.id;
@@ -79,7 +113,9 @@ function arvore(raiz: string): Record<string, string> {
 }
 
 async function pronta(provedor: "claude" | "codex"): Promise<void> {
+  await soltarTrava();
   principal.encerrarPausa("preparo do teste");
+  principal.guardarQuarentena(null);
   principal.estado.vida = null;
   const atual = await req("GET", "/api/provedor");
   if (atual.corpo.provedor !== provedor) {
@@ -91,6 +127,46 @@ async function pronta(provedor: "claude" | "codex"): Promise<void> {
   await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 10_000, `o ${provedor} ocioso`);
   principal.filaQuandoIdle = [];
 }
+
+/** O argv do último CLI aberto: é nele que aparece o id retomado. */
+const ultimoArgv = (): string => (ptys().at(-1)?.argv ?? []).join(" ");
+
+/** Uma conversa retomada de verdade: histórico no disco, id no estado e o CLI aberto com ele. */
+async function comConversa(provedor: "claude" | "codex"): Promise<string> {
+  await pronta(provedor);
+  const id = crypto.randomUUID();
+  if (provedor === "claude") gravarTranscriptDoClaude(id);
+  else {
+    const dia = new Date().toISOString().slice(0, 10).split("-");
+    const pasta = path.join(amb.codexHome, "sessions", ...dia);
+    fs.mkdirSync(pasta, { recursive: true });
+    fs.writeFileSync(path.join(pasta, `rollout-${dia.join("-")}T00-00-00-${id}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id, cwd: amb.casa } }) + "\n");
+  }
+  principal.parar("preparo do teste");
+  principal.mudar({ sessionId: id });
+  const feitos = ptys().length;
+  await principal.subir("retomar");
+  await esperarAte(() => ptys().length > feitos && principal.estado.status === "idle", 10_000, "a conversa retomada");
+  assert.ok(ultimoArgv().includes(id), `o CLI abriu a conversa: ${ultimoArgv()}`);
+  return id;
+}
+
+async function pausarComVigia(): Promise<{ revisao: string }> {
+  await prenderTrava();
+  const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+  assert.equal(p.status, 200, JSON.stringify(p.corpo));
+  return { revisao: p.corpo.data.revisao };
+}
+
+async function abriuConversaNova(antiga: string, feitos: number): Promise<void> {
+  await esperarAte(() => ptys().length > feitos && principal.proc !== null, 12_000, "a conversa nova");
+  assert.equal(ptys().length, feitos + 1);
+  assert.ok(!ultimoArgv().includes(antiga), `a conversa isolada não volta: ${ultimoArgv()}`);
+  assert.equal(principal.quarentena, null);
+  assert.notEqual(principal.estado.sessionId, antiga);
+}
+
+const quarentenaNoDisco = () => JSON.parse(fs.readFileSync(path.join(amb.estado, "runner-state.json"), "utf8")).quarentena;
 
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: a revisão muda com a troca real de conversa e com o turno novo mesmo com o status igual`, async () => {
@@ -141,80 +217,173 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.deepEqual({ casa: arvore(amb.casa), estado: arvore(amb.estado) }, antes, "a árvore inteira do agente é a mesma");
   });
 
-  test(`${provedor}: em pausa, a mensagem do dono e a retomada agendada não abrem a sessão, e o /revive abre e entrega a mensagem`, async () => {
-    await pronta(provedor);
+  test(`${provedor}: em pausa nada abre a sessão, /reiniciar e /resume recusam, e o /revive abre uma conversa nova`, async () => {
+    const antiga = await comConversa(provedor);
     // A principal cai e a vida agenda a retomada automática (1,5 s).
-    const pid = principal.proc!.pid;
-    process.kill(pid, "SIGKILL");
+    process.kill(principal.proc!.pid, "SIGKILL");
     await esperarAte(() => principal.estado.vida?.situacao === "esperando", 5_000, "a retomada agendada");
     const feitos = ptys().length;
     const aceitosAntes = principal.promptsAceitos;
-    const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
-    assert.equal(p.status, 200, JSON.stringify(p.corpo));
-    assert.equal(p.corpo.data.pausada, true);
-    assert.equal(p.corpo.data.revisao, principal.revisao);
+    const { revisao } = await pausarComVigia();
     assert.equal(principal.proc, null);
-    // A desistência publicada faria a mensagem do dono acordar a principal: em pausa ela só entra na fila.
+    assert.equal(quarentenaNoDisco().sessionId, antiga);
     principal.estado.vida = { situacao: "desistiu", causa: "caiu", codigo: 3, sinal: null, tentativas: 5, maximo: 3, proximaEm: null, motivo: "sem_progresso", em: Date.now() };
     const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("voltou?"), injectWhenIdle: true });
     assert.equal(dono.status, 202, JSON.stringify(dono.corpo));
     assert.equal(dono.corpo.data.acordando, undefined, "não acordou a sessão");
-    const rotina = await req("POST", `/api/agents/${ID}/input`, { text: '<plataforma recado="rotina">confira a agenda</plataforma>', injectWhenIdle: true });
-    assert.equal(rotina.status, 202);
-    // Qualquer outro caminho que peça para subir (login, rotina, acordar) também espera o fim da pausa.
     await principal.subir("retomar");
-    assert.equal(principal.proc, null, "o pedido direto de subir não abre a sessão em pausa");
-    // Passa do tempo da retomada agendada (1,5 s) e fica abaixo do prazo da pausa (6 s).
-    await dormir(2_600);
+    for (const rota of ["reiniciar", "resume", "revive"]) {
+      const r = await req("POST", `/api/agents/${ID}/${rota}`);
+      assert.equal(r.status, 409, rota);
+      assert.equal(r.corpo.code, "MODO_SEGURO_EM_ANDAMENTO", rota);
+    }
+    // Várias sondas e o tempo da retomada agendada passam com a trava presa.
+    await dormir(2_200);
     assert.equal(principal.proc, null, "nada abriu a sessão durante a pausa");
     assert.equal(ptys().length, feitos, "nenhum CLI novo");
-    assert.equal(principal.tamanhoDaFila(), 2, "as duas mensagens esperam na fila");
-    // O /revive encerra a pausa e abre a conversa nova; a fila sai quando ela fica ociosa.
-    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao: p.corpo.data.revisao });
+    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
     assert.equal(rv.status, 200, JSON.stringify(rv.corpo));
     assert.equal(principal.pausa, null);
-    await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 10_000, "a conversa nova ociosa");
-    // A mensagem do dono foi entregue na conversa nova: saiu da fila de espera (a segunda fica atrás dela, como sempre) e o CLI aceitou um turno. O recibo do envio no Codex falso é lento e não importa aqui.
-    await esperarAte(() => principal.filaQuandoIdle.length < 2 && principal.promptsAceitos > aceitosAntes, 40_000, "a mensagem do dono ser entregue");
-    assert.equal(ptys().length, feitos + 1);
+    await abriuConversaNova(antiga, feitos);
+    await esperarAte(() => principal.promptsAceitos > aceitosAntes, 40_000, "a mensagem do dono ser entregue");
   });
 
-  test(`${provedor}: o vigia que gravou a marca e morreu: o prazo vencido devolve a sessão sozinho`, async () => {
-    await pronta(provedor);
-    const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
-    assert.equal(p.status, 200, JSON.stringify(p.corpo));
-    const pid = principal.pausa ? principal.proc?.pid : undefined;
-    assert.equal(pid, undefined);
-    await dormir(1_000);
-    assert.equal(principal.proc, null, "ainda em pausa");
-    // Ninguém chama o /revive: o prazo (6 s no teste) devolve a sessão pelo caminho normal de retomada.
-    await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 12_000, "o prazo devolver a sessão");
+  test(`${provedor}: o vigia morre depois do /pausar: a trava solta abre uma conversa nova, e a queda dela não volta à antiga`, async () => {
+    const antiga = await comConversa(provedor);
+    const { revisao } = await pausarComVigia();
+    const feitos = ptys().length;
+    await soltarTrava();
+    await abriuConversaNova(antiga, feitos);
     assert.equal(principal.pausa, null);
-    // O /revive que chegasse depois do prazo, com a revisão da pausa, já não vale.
-    const tarde = await req("POST", `/api/agents/${ID}/revive`, { revisao: p.corpo.data.revisao });
+    const tarde = await req("POST", `/api/agents/${ID}/revive`, { revisao });
     assert.equal(tarde.status, 409);
     assert.equal(tarde.corpo.code, "REVISAO_DIFERENTE");
+    // O CLI cai logo depois do spawn: a retomada automática não volta à conversa isolada.
+    process.kill(principal.proc!.pid, "SIGKILL");
+    await esperarAte(() => principal.proc === null, 5_000, "a queda");
+    await esperarAte(() => ptys().length === feitos + 2, 12_000, "a retomada automática");
+    assert.ok(!ultimoArgv().includes(antiga), ultimoArgv());
   });
 
-  test(`${provedor}: Parar durante a pausa encerra a pausa sem abrir a sessão, e o /revive seguinte é recusado`, async () => {
-    await pronta(provedor);
-    const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
-    assert.equal(p.status, 200, JSON.stringify(p.corpo));
+  test(`${provedor}: runner reiniciado com o vigia ainda gravando não abre nada até a trava soltar, e depois abre conversa nova`, async () => {
+    const antiga = await comConversa(provedor);
+    await pausarComVigia();
+    const feitos = ptys().length;
+    await reiniciarRunner();
+    await principal.subirNoBoot();
+    await dormir(1_200);
+    assert.equal(principal.proc, null);
+    assert.equal(ptys().length, feitos, "nenhum spawn com a trava presa");
+    assert.notEqual(principal.pausa, null);
+    await soltarTrava();
+    await abriuConversaNova(antiga, feitos);
+  });
+
+  test(`${provedor}: Parar durante a pausa: o /revive é cancelado, o boot não abre, e a mensagem do dono abre conversa nova`, async () => {
+    const antiga = await comConversa(provedor);
+    const { revisao } = await pausarComVigia();
     const feitos = ptys().length;
     const parar = await req("POST", `/api/agents/${ID}/interromper`);
     assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
     assert.equal(parar.corpo.data.cancelou, "a pausa do vigia");
+    assert.notEqual(principal.pausa, null, "o Parar não encerra a pausa");
+    const parado = async () => (await req("GET", `/api/agents/${ID}`)).corpo.data.paradoPeloDono;
+    assert.equal(await parado(), true, "logo depois do Parar");
+    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
+    assert.equal(rv.status, 409);
+    assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
     assert.equal(principal.pausa, null);
-    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao: p.corpo.data.revisao });
-    assert.equal(rv.status, 409, "o Parar mudou a revisão: o /revive do vigia não vale");
-    // O prazo da pausa já não existe: depois dele nada abre.
-    await dormir(6_800);
+    await soltarTrava();
+    await reiniciarRunner();
+    await principal.subirNoBoot();
+    await dormir(1_200);
+    assert.equal(principal.proc, null);
+    assert.equal(ptys().length, feitos, "nenhum spawn depois do Parar");
+    assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
+    assert.equal(await parado(), true, "logo depois do boot");
+    // Um novo /pausar da mesma conversa não apaga o Parar.
+    const outra = await pausarComVigia();
+    assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
+    assert.equal((await req("POST", `/api/agents/${ID}/revive`, { revisao: outra.revisao })).corpo.code, "CANCELADO_PELO_DONO");
+    await soltarTrava();
+    const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+    assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
+    assert.equal(await parado(), false, "a mensagem do dono desfaz o Parar");
+    await abriuConversaNova(antiga, feitos);
+    assert.equal(await parado(), false, "a conversa nova nasceu");
+  });
+
+  test(`${provedor}: Parar na pausa e runner reiniciado antes do /revive: o /revive do vigia é cancelado, e o pedido manual abre`, async () => {
+    const antiga = await comConversa(provedor);
+    const { revisao } = await pausarComVigia();
+    const feitos = ptys().length;
+    assert.equal((await req("POST", `/api/agents/${ID}/interromper`)).status, 200);
+    await reiniciarRunner();
+    await principal.subirNoBoot();
+    assert.equal(principal.pausa, null);
+    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
+    assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
+    assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
+    assert.equal(ptys().length, feitos, "nada abriu");
+    await soltarTrava();
+    const manual = await req("POST", `/api/agents/${ID}/revive`);
+    assert.equal(manual.status, 200, JSON.stringify(manual.corpo));
+    await abriuConversaNova(antiga, feitos);
+    assert.equal(manual.corpo.data.paradoPeloDono, false);
+  });
+
+  test(`${provedor}: /pausar sem a trava do vigia ou sem contenção recusa, a quarentena fica e o /reiniciar abre conversa nova`, async () => {
+    let antiga = await comConversa(provedor);
+    const semTrava = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+    assert.equal(semTrava.status, 409);
+    assert.equal(semTrava.corpo.code, "SEM_TRAVA_DO_VIGIA");
+    assert.equal(principal.pausa, null);
+    assert.equal(quarentenaNoDisco().sessionId, antiga);
+    let feitos = ptys().length;
+    assert.equal((await req("POST", `/api/agents/${ID}/reiniciar`)).status, 202);
+    await abriuConversaNova(antiga, feitos);
+
+    // Um processo do agente que não morre (os sinais para o grupo dele são engolidos aqui no teste).
+    antiga = await comConversa(provedor);
+    await prenderTrava();
+    const teimoso = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    const matar = process.kill.bind(process);
+    process.kill = ((pid: number, sinal?: string | number) => (Math.abs(pid) === teimoso.pid && sinal !== 0 ? true : matar(pid, sinal))) as typeof process.kill;
+    try {
+      principal.grupoQueSobrou = teimoso.pid!;
+      const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+      assert.equal(p.status, 409, JSON.stringify(p.corpo));
+      assert.equal(p.corpo.code, "TERMINAL_NAO_MORREU");
+      assert.equal(principal.pausa, null);
+      assert.equal(quarentenaNoDisco().sessionId, antiga);
+    } finally {
+      process.kill = matar as typeof process.kill;
+      teimoso.kill("SIGKILL");
+    }
+    await soltarTrava();
+    await esperarAte(() => !pidVivo(teimoso.pid!), 5_000, "o processo teimoso sair");
+    feitos = ptys().length;
+    assert.equal((await req("POST", `/api/agents/${ID}/reiniciar`)).status, 202);
+    await abriuConversaNova(antiga, feitos);
+  });
+
+  test(`${provedor}: Parar com a subida ainda esperando a faxina, antes de spawning, cancela e o CLI não abre`, async () => {
+    await pronta(provedor);
+    principal.parar("teste");
+    await esperarAte(() => principal.proc === null && principal.saidaPendente === null && principal.varreduras.size === 0, 8_000, "o terminal sair");
+    const feitos = ptys().length;
+    let liberar: () => void = () => {};
+    const faxina = new Promise<void>((r) => { liberar = r; }).then(() => { principal.varreduras.delete(faxina); });
+    principal.varreduras.add(faxina);
+    const subida = principal.subir("retomar");
+    assert.notEqual(principal.estado.status, "spawning");
+    const parar = await req("POST", `/api/agents/${ID}/interromper`);
+    assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
+    assert.equal(parar.corpo.data.cancelou, "a subida em preparo");
+    liberar();
+    await subida;
     assert.equal(principal.proc, null);
     assert.equal(ptys().length, feitos);
-    // Sem pausa e sem preparo, o Parar sem terminal volta a ser o NO_PTY de sempre.
-    const de_novo = await req("POST", `/api/agents/${ID}/interromper`);
-    assert.equal(de_novo.status, 409);
-    assert.equal(de_novo.corpo.code, "NO_PTY");
   });
 
   test(`${provedor}: Parar durante o preparo da subida cancela a retomada e o CLI não abre depois`, async () => {

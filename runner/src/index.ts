@@ -70,7 +70,7 @@ async function main(): Promise<void> {
   // Só a principal sobe no boot. As paralelas acordam quando alguém escreve para
   // elas, para não gastar RAM do container com conversa que ninguém está usando.
   if (vida.podeSubirNoBoot) {
-    await gerente.principal.subir("retomar");
+    await gerente.principal.subirNoBoot();
   } else {
     log.erro(
       "boot",

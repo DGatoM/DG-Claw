@@ -8,6 +8,16 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - A conversa isolada pelo modo seguro volta, ou o terminal abre com a gravação pela metade
+- **Sintoma:** o vigia morre depois de parar o terminal e o agente retoma a conversa que travou; `/reiniciar`, um reinício do runner
+  ou um Parar no meio da gravação reabrem a sessão cedo demais.
+- **Causa:** a transição do modo seguro é dividida entre o vigia e o runner, e a pausa do runner ficava só em memória, com um prazo e
+  várias saídas.
+- **Correção:** o runner grava a quarentena da conversa no estado (ela nunca é retomada) e a pausa dura enquanto o vigia segura o
+  flock `.dgclaw/modo-seguro.lock`. Testes em `runner/src/servidor-pausa.test.ts`.
+- **Regra:** quem garante que uma conversa não volta é o estado persistido de quem abre o terminal. A duração de uma espera por outro
+  processo se mede pela trava dele, e não por prazo.
+
 ### 2026-12-21 - Reinício automático que nunca atinge o teto (queda espaçada, ou o runner morrendo a cada partida)
 - **Sintoma:** um agente que cai a cada 40 minutos, ou cujo runner morre logo depois de subir a conversa, reinicia para sempre. O
   teto de 3 reinícios nunca dispara e o dono só descobre pelo cansaço do agente. É o defeito visto no Hermes, onde o contador era

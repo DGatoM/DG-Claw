@@ -152,8 +152,10 @@ painel e ao `scripts/modo-seguro.sh`. Passo a passo:
 
 0. **Pausa.** Com o diagnóstico do vigia, o código pede primeiro ao runner uma pausa
    (`POST /api/agents/<slug>/pausar`, com a revisão do estado que o vigia leu). O runner confere a
-   revisão, para o terminal e não deixa nada reabri-lo por até 4 minutos. Se a sessão já mudou,
-   o pedido é recusado e nada é gravado: o próximo ciclo do vigia olha de novo.
+   revisão, para o terminal e não deixa nada reabri-lo enquanto o código segura a trava
+   `.dgclaw/modo-seguro.lock`. A conversa atual fica em quarentena e nunca mais é retomada. Se a
+   sessão já mudou, o pedido é recusado e nada é gravado: o próximo ciclo do vigia olha de novo. Se
+   o runner não conseguiu parar o terminal, ou não se sabe o que ele fez, o dono é avisado.
 1. **Quarentena.** A mensagem do dono que abriu o turno que travou vai para
    `.dgclaw/quarentena/<data>.json`. Ela fica guardada, nunca é reenviada ao agente, e o painel
    mostra ao dono qual foi (para ele reescrever, se ainda quiser).
@@ -165,8 +167,11 @@ painel e ao `scripts/modo-seguro.sh`. Passo a passo:
    (que descarta qualquer recado de retomada nascido antes da marca).
 4. **Sessão nova.** O código pede ao runner do agente `POST /api/agents/<slug>/revive`
    (`runner/src/servidor.ts`): a pausa acaba, a sessão atual é encerrada e sobe uma nova, e a
-   anterior fica guardada em `previousSessionId`. Se o vigia morrer antes do pedido, o prazo da
-   pausa devolve a sessão, e a marca faz a conversa nascer em modo de segurança.
+   anterior fica guardada em `previousSessionId`. Se o vigia morrer antes do pedido, o runner vê a
+   trava solta e abre uma conversa nova. Se o runner reiniciar durante a gravação, ele também abre
+   a conversa nova quando a trava soltar, e o dono é avisado de que o recado não foi entregue. Se o
+   dono apertar Parar durante a gravação, nada abre sozinho, o vigia só observa e o recado não é
+   enviado; a próxima mensagem dele abre a conversa nova.
 5. **O recado.** Quando a sessão nova fica ociosa, o agente recebe um recado curto: foi
    reiniciado em modo de segurança por tal motivo, a conversa anterior ficou guardada mas não foi
    carregada, ele deve ler a working-memory, **não** retomar o último assunto sozinho, **não**

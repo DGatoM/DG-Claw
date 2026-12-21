@@ -62,6 +62,8 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
   return null;
 }
 
+const ABRIR_SEM_BLOQUEAR = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+
 /**
  * Lê a primeira linha (session_meta) de um rollout. Ela carrega o `base_instructions`
  * inteiro (dezenas de KB) e pode não caber na janela de leitura; nesse caso o
@@ -70,8 +72,10 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
 export function lerMetaDoRollout(arquivo: string): { id: string | null; cwd: string | null; criadoEm: number | null } | null {
   let cabeca = "";
   try {
-    const fd = fs.openSync(arquivo, "r");
+    const fd = fs.openSync(arquivo, ABRIR_SEM_BLOQUEAR);
     try {
+      // Um FIFO no lugar do rollout travaria o laço inteiro do runner.
+      if (!fs.fstatSync(fd).isFile()) return null;
       const buf = Buffer.alloc(256 * 1024);
       const lidos = fs.readSync(fd, buf, 0, buf.length, 0);
       cabeca = buf.subarray(0, lidos).toString("utf8");
@@ -291,6 +295,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
   let ocupado = false;
   let arquivo: string | null = null;
   let deslocamento = 0;
+  // Logo depois da última quebra de linha consumida: é daqui que se volta a um rollout, sem perder a linha que estava pela metade.
+  let confirmado = 0;
   // Posição já consumida de cada rollout que este vigia deixou para trás.
   const consumido = new Map<string, number>();
   let resto = "";
@@ -304,14 +310,16 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
     try {
       const proximo = op.resolverArquivo();
       if (!proximo) return;
-      fd = await fs.promises.open(proximo, "r");
+      fd = await fs.promises.open(proximo, ABRIR_SEM_BLOQUEAR);
       const st = await fd.stat();
+      if (!st.isFile()) throw new Error(`${proximo} não é um arquivo regular`);
       if (proximo !== arquivo || st.size < deslocamento) {
         // Voltar a um rollout já lido (A, B, A) continua da posição consumida, sem reprocessar os eventos da primeira passagem.
-        if (arquivo !== null && proximo !== arquivo) consumido.set(arquivo, deslocamento);
+        if (arquivo !== null && proximo !== arquivo) consumido.set(arquivo, confirmado);
         const guardado = proximo !== arquivo ? consumido.get(proximo) : undefined;
         arquivo = proximo;
         deslocamento = guardado !== undefined && guardado <= st.size ? guardado : op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        confirmado = deslocamento;
         resto = "";
         decodificador = new StringDecoder("utf8");
       }
@@ -320,6 +328,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
       const buf = Buffer.alloc(Math.min(fim - deslocamento, blocoBytes));
       const { bytesRead } = await fd.read(buf, 0, buf.length, deslocamento);
       if (bytesRead === 0) break;
+      const quebra = buf.subarray(0, bytesRead).lastIndexOf(0x0a);
+      if (quebra >= 0) confirmado = deslocamento + quebra + 1;
       deslocamento += bytesRead;
       const linhas = (resto + decodificador.write(buf.subarray(0, bytesRead))).split("\n");
       resto = linhas.pop() ?? "";

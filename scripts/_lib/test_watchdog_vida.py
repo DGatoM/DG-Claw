@@ -7,6 +7,7 @@ Nada aqui toca agente de verdade: o card e simulado e o aviso ao dono e um regis
 Rodar:  python3 scripts/_lib/test_watchdog_vida.py
 """
 import importlib.util
+import json
 import sys
 import tempfile
 import time
@@ -400,7 +401,8 @@ class VidaNoWatchdog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state = {}
             ctx = {"state": state, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc), "slug": "x", "service": "x",
-                   "auto_recovery": "on", "max_restarts": 3, "window_min": 60, "alive": False, "card": card}
+                   "auto_recovery": "on", "max_restarts": 3, "window_min": 60, "alive": False, "card": card,
+                   "interno": {"revisao": "aaaaaaaa:5"}}
             with mock.patch.object(wd.reinicio, "reiniciar_seguro", return_value={"ok": False, "semEfeito": True, "motivo": "o runner nao pausou"}) as rs:
                 tratado, verdict = wd.cuidar_da_saude(diag, ctx)
             self.assertTrue(tratado)
@@ -469,13 +471,74 @@ class VidaNoWatchdog(unittest.TestCase):
 
     def test_pausa_recusada_ou_sem_resposta_nao_grava_nada_e_nao_pede_o_revive(self):
         for resposta in ((409, {"success": False, "code": "REVISAO_DIFERENTE"}), (400, {"success": False, "code": "REVISAO_INVALIDA"}),
-                         (409, {"success": False, "code": "JA_EM_PAUSA"}), (404, None), (0, None), (500, {"success": False})):
+                         (409, {"success": False, "code": "JA_EM_PAUSA"}), (409, {"success": False, "code": "PAUSA_CANCELADA"}), (404, None)):
             x = self._modo_seguro(lambda rota, corpo, estado, r=resposta: r)
             self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar"], resposta)
             self.assertEqual(x["depois"], x["antes"], f"{resposta}: a arvore inteira do agente e a mesma")
             self.assertTrue(x["r"].get("semEfeito"), resposta)
             self.assertFalse(x["r"]["ok"])
             self.assertFalse(x["r"].get("marcaGravada"))
+
+    def test_pausa_que_falhou_ou_sem_resposta_conhecida_avisa_sem_gravar_nada(self):
+        de_pe = {"status": "idle", "sessionId": "s1"}
+        casos = [((409, {"code": "TERMINAL_NAO_MORREU"}), de_pe, False), ((409, {"code": "SEM_TRAVA_DO_VIGIA"}), de_pe, False)]
+        for resposta in ((0, None), (500, {"success": False}), (200, {"success": True})):
+            casos += [(resposta, de_pe, True), (resposta, {"status": "idle", "sessionId": "s2"}, False),
+                      (resposta, {"status": "resumable", "sessionId": "s1"}, False), (resposta, None, False)]
+        for resposta, card, sem_efeito in casos:
+            with mock.patch.object(wd.inject, "_bunker_estado", return_value=card) as ler:
+                x = self._modo_seguro(lambda rota, corpo, estado, r=resposta: r)
+            self.assertEqual(x["depois"], x["antes"], (resposta, card))
+            self.assertFalse(x["r"]["ok"])
+            self.assertEqual(bool(x["r"].get("semEfeito")), sem_efeito, (resposta, card))
+            self.assertEqual(ler.call_count, 0 if resposta[0] == 409 else 1)
+
+    def test_parar_do_dono_no_revive_nao_e_falha_e_nao_manda_recado(self):
+        def pedir(rota, corpo, estado):
+            return self.PAUSA_OK if rota.endswith("/pausar") else (409, {"success": False, "code": "CANCELADO_PELO_DONO"})
+        x = self._modo_seguro(pedir)
+        self.assertTrue(x["r"]["ok"])
+        self.assertTrue(x["r"]["cancelado"])
+        self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar", "/api/agents/ag/revive"])
+        marca = json.loads(x["depois"][".dgclaw/modo-seguro.json"])
+        self.assertFalse(marca["recado"]["entregue"])
+        self.assertEqual(marca["reinicio"]["motivo"], "cancelado pelo dono")
+
+    def test_runner_reiniciado_no_meio_da_gravacao_nao_e_falha_e_o_recado_fica_por_entregar(self):
+        def pedir(rota, corpo, estado):
+            return self.PAUSA_OK if rota.endswith("/pausar") else (409, {"success": False, "code": "MODO_SEGURO_EM_ANDAMENTO"})
+        x = self._modo_seguro(pedir)
+        self.assertTrue(x["r"]["ok"])
+        self.assertTrue(x["r"]["marcaGravada"])
+        self.assertFalse(x["r"]["recadoEntregue"])
+        self.assertFalse(x["r"].get("cancelado"))
+        self.assertIn("recado não foi entregue", x["r"]["frase"])
+        marca = json.loads(x["depois"][".dgclaw/modo-seguro.json"])
+        self.assertTrue(marca["reinicio"]["ok"])
+        self.assertFalse(marca["recado"]["entregue"])
+        self.assertEqual(marca["recado"]["motivo"], marca["reinicio"]["motivo"])
+
+    def test_rodada_com_parado_pelo_dono_so_observa(self):
+        diag = {"tipo": "recusa", "estado": "inativo", "sessionId": "s1", "desde": "d", "frase": "recusa", "recomendacao": "modo_seguro"}
+        veredito, gravou = self._rodada({"status": "resumable", "vida": None, "paradoPeloDono": True}, diag)
+        self.assertEqual(veredito, "o dono apertou Parar durante o modo de seguranca, so observei")
+        self.assertTrue(gravou)
+
+    def test_vigia_usa_a_revisao_do_card_do_diagnostico_e_nao_avisa_no_cancelamento(self):
+        diag = {"tipo": "recusa", "estado": "inativo", "sessionId": "s1", "desde": "d", "frase": "recusa", "recomendacao": "modo_seguro"}
+        for card, interno, resultado, chamou in (
+                (None, {"revisao": "aaaaaaaa:7"}, {"ok": True, "cancelado": True}, True),
+                ({"revisao": "aaaaaaaa:5"}, {}, None, False)):
+            with tempfile.TemporaryDirectory() as d:
+                ctx = {"state": {}, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc), "slug": "x", "service": "x",
+                       "auto_recovery": "on", "max_restarts": 3, "window_min": 60, "alive": False, "card": card, "interno": interno}
+                with mock.patch.object(wd.reinicio, "reiniciar_seguro", return_value=resultado) as rs, \
+                     mock.patch.object(wd, "notify_owner", side_effect=AssertionError("nao avisa")):
+                    tratado, _verdict = wd.cuidar_da_saude(diag, ctx)
+            self.assertTrue(tratado)
+            self.assertEqual(rs.called, chamou)
+            if chamou:
+                self.assertEqual(rs.call_args.kwargs["revisao"], "aaaaaaaa:7")
 
     def test_diagnostico_com_revisao_e_destino_nao_confirmado_encerra_sem_mandar_pedido_vazio(self):
         x = self._modo_seguro(lambda *a: self.fail("nao devia falar com o runner"), mundo_runner=False)
@@ -487,7 +550,7 @@ class VidaNoWatchdog(unittest.TestCase):
         self.assertEqual([(c[0], c[1]) for c in x["chamadas"]], [("/api/agents/ag/revive", {})])
 
     def test_revive_recusado_depois_da_pausa_deixa_a_marca_e_avisa_que_ela_ficou(self):
-        # O Parar do dono (ou o prazo) invalidou a revisao da pausa durante a gravacao: o runner recusa o /revive.
+        # A revisao da pausa deixou de valer durante a gravacao (o runner reiniciou): o runner recusa o /revive.
         def pedir(rota, corpo, estado):
             return self.PAUSA_OK if rota.endswith("/pausar") else (409, {"success": False, "code": "REVISAO_DIFERENTE", "error": "mudou"})
         x = self._modo_seguro(pedir)
@@ -498,7 +561,7 @@ class VidaNoWatchdog(unittest.TestCase):
         self.assertIn(b"linha refeita", x["depois"]["working-memory.md"])
 
     def test_vigia_que_morre_depois_de_gravar_a_marca_deixa_tudo_como_esta(self):
-        # A morte do vigia entre a marca e o /revive: o runner devolve a sessao no prazo, e a marca faz ela nascer em modo seguro.
+        # A morte do vigia entre a marca e o /revive: o runner ve a trava solta e abre uma conversa nova.
         def pedir(rota, corpo, estado):
             if rota.endswith("/pausar"):
                 return self.PAUSA_OK

@@ -13,6 +13,7 @@
 // não com um 500 genérico.
 import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import type { Pausa } from "./sessao/ciclo.js";
 import type { Sessao } from "./sessao.js";
 import type { GerenteDeSessoes, Recusa } from "./sessoes.js";
 import { ultimasMensagens } from "./transcript.js";
@@ -25,7 +26,6 @@ import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
 import { ErroDeMotor } from "./provedores/motor.js";
-import type { Pausa } from "./sessao/ciclo.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA } from "./sessao/fila.js";
@@ -47,13 +47,32 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
  *  parar o terminal. Corpo vazio é o reinício manual do dono e segue. Corpo ilegível, truncado, JSON inválido ou `revisao` que não é um
  *  texto no formato `<id>:<contador>` recusa com 400, e uma revisão que já não é a de agora recusa com 409, as duas ANTES de tocar no
  *  terminal. Devolve true quando pode seguir; senão a resposta já foi enviada. */
-async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao, obrigatoria = false): Promise<boolean> {
+function respostaModoSeguro(res: http.ServerResponse, sessao: Sessao): void {
+  json(res, { success: false, error: `O modo seguro de ${sessao.id} está em andamento: o terminal fica parado até o vigia terminar de gravar.`, howToFix: "esperar até 2 minutos e tentar de novo", code: "MODO_SEGURO_EM_ANDAMENTO" }, 409);
+}
+
+async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao, obrigatoria = false, revive = false): Promise<boolean> {
   let corpo: Record<string, unknown>;
   try {
     corpo = await lerCorpo(req);
   } catch (err) {
     json(res, { success: false, error: `Não consegui ler o corpo do pedido (${err instanceof Error ? err.message : String(err)}); nada foi parado.`, howToFix: "mandar um JSON válido, ou nenhum corpo para o reinício manual", code: "CORPO_ILEGIVEL" }, 400);
     return false;
+  }
+  // Depois do Parar no modo seguro, o /revive do vigia não abre nada, nem se o runner reiniciou e a pausa sumiu. Sem pausa e sem
+  // "revisao" é o pedido manual do dono, que segue.
+  if (revive && sessao.quarentena?.naoReabrir && (sessao.pausa || (!sessao.temPtyVivo() && "revisao" in corpo))) {
+    sessao.encerrarPausa("o dono mandou parar");
+    json(res, { success: false, error: `O dono apertou Parar durante o modo seguro de ${sessao.id}: não abri nada.`, howToFix: "a próxima mensagem do dono abre uma conversa nova", code: "CANCELADO_PELO_DONO" }, 409);
+    return false;
+  }
+  // Em pausa do modo seguro, o /revive só vale com a revisão que o /pausar devolveu.
+  if (revive && sessao.pausa) {
+    if (sessao.pausa.revisao === null || corpo.revisao !== sessao.pausa.revisao) {
+      respostaModoSeguro(res, sessao);
+      return false;
+    }
+    return true;
   }
   if (!("revisao" in corpo)) {
     if (!obrigatoria) return true;
@@ -95,7 +114,9 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   // `turnosAceitosSessao` conta só desde o sessionId atual (zera quando a conversa troca) e vem com o id a que se refere.
   const turnos = { turnosAceitos: s.promptsAceitos, turnosAceitosSessao: s.turnosDaSessao, turnosAceitosSessionId: s.estado.sessionId ?? null,
     // A revisão do estado a que este card se refere: o vigia a compara entre o diagnóstico e a releitura e a manda no pedido de reinício.
-    revisao: s.revisao };
+    revisao: s.revisao,
+    // O dono apertou Parar no modo seguro e nada abriu depois: o vigia só observa.
+    paradoPeloDono: !s.temPtyVivo() && s.quarentena?.naoReabrir === true && s.quarentena.sessionId === s.estado.sessionId };
   if (!comMeta && s.papel === "principal") return { ...s.estado, codexHome: s.codexHome(), ...turnos, ...extra };
   return {
     ...s.estado,
@@ -470,6 +491,8 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           }
 
           if (quandoOcioso) {
+            // O dono voltou a escrever depois do Parar no modo seguro: a conversa nova pode abrir.
+            if (sessao.quarentena?.naoReabrir && mensagemDoDono(texto)) sessao.guardarQuarentena({ sessionId: sessao.quarentena.sessionId });
             // false = /compact repetido: já havia um na fila, sendo digitado ou em andamento. Esse /compact pendente
             // atende o pedido (quem chamou queria a sessão compactada, e o recibo dele vem do mesmo compact_boundary),
             // então a resposta é a mesma do enfileirado, só com `deduplicado` para quem quiser saber.
@@ -481,9 +504,9 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
             // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
             // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.
-            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && sessao.estado.vida?.situacao === "desistiu" && mensagemDoDono(texto);
+            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && (sessao.estado.vida?.situacao === "desistiu" || sessao.quarentena !== null) && mensagemDoDono(texto);
             if (acordaPrincipal) {
-              log.info(sessao.a("entrada"), "mensagem do dono com a retomada automática desistida: subo a conversa (a mensagem sai quando ela ficar ociosa)");
+              log.info(sessao.a("entrada"), "mensagem do dono com a principal parada: subo a conversa (a mensagem sai quando ela ficar ociosa)");
               sessao.subir("retomar").catch((err: unknown) =>
                 log.erro(sessao.a("entrada"), `não consegui subir a conversa por causa da mensagem do dono: ${err instanceof Error ? err.message : String(err)}`, "usar o botão Reiniciar do painel; a mensagem continua na fila"),
               );
@@ -638,7 +661,11 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           } else {
-            await sessao.subir("retomar");
+            if (!sessao.pausa) await sessao.subir("retomar");
+            if (sessao.pausa) {
+              respostaModoSeguro(res, sessao);
+              return;
+            }
           }
           json(res, { success: true, data: visao(sessao, false) });
           return;
@@ -651,6 +678,10 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // O corpo é lido e conferido ANTES da capacidade, e da conferência até o início da subida não há await: a vaga que a
           // conferência viu livre ainda está livre quando a subida começa. A reserva cobre os awaits de dentro da subida.
           if (!(await conferirRevisao(req, res, sessao))) return;
+          if (sessao.pausa) {
+            respostaModoSeguro(res, sessao);
+            return;
+          }
           const reservou = sessao.papel === "paralela" && !sessao.temPtyVivo();
           if (reservou) {
             const recusa = gerente.verificarCapacidade(sessao);
@@ -661,10 +692,10 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             sessao.vagaReservada = true;
           }
           try {
-            sessao.encerrarPausa("reinício pedido por API");
             sessao.parar("reinicio pedido por API");
             const modo = await sessao.subir("retomar");
-            json(res, { ok: true, sessao: sessao.id, modo }, 202);
+            if (sessao.pausa) respostaModoSeguro(res, sessao);
+            else json(res, { ok: true, sessao: sessao.id, modo }, 202);
           } finally {
             if (reservou) sessao.vagaReservada = false;
           }
@@ -672,30 +703,27 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
         }
 
         if (acao === "/pausar" && metodo === "POST") {
-          // O vigia pede a pausa ANTES de gravar qualquer coisa do modo seguro: com a revisão certa o terminal para e nada o reabre
-          // (retomada, mensagem do dono, rotina) até o /revive, o /reiniciar, o Parar ou o prazo. Recusada, nada foi parado nem gravado.
+          // O vigia pede a pausa ANTES de gravar qualquer coisa do modo seguro, já com a trava dele na mão: o terminal para e nada o
+          // reabre enquanto ele a segurar. Recusada, nada foi gravado.
           if (sessao.papel !== "principal") {
             json(res, { success: false, error: `A sessão ${sessao.id} é uma paralela: só a principal do agente pode ser pausada.`, howToFix: "pausar só a sessão principal", code: "PAUSA_SO_PRINCIPAL" }, 409);
             return;
           }
           if (!(await conferirRevisao(req, res, sessao, true))) return;
           if (sessao.pausa) {
-            json(res, { success: false, error: `A sessão ${sessao.id} já está em pausa.`, howToFix: "esperar o /revive, o /reiniciar, o Parar ou o prazo da pausa atual", code: "JA_EM_PAUSA" }, 409);
+            json(res, { success: false, error: `A sessão ${sessao.id} já está em pausa.`, howToFix: "esperar o modo seguro em andamento terminar", code: "JA_EM_PAUSA" }, 409);
             return;
           }
-          const morreu = await sessao.pausar();
-          // O `await` acima deixa o Parar, o reinício e o prazo passarem: o TypeScript não enxerga isso na conferência de antes.
-          const pausa = sessao.pausa as Pausa | null;
-          if (!pausa) {
-            json(res, { success: false, error: `A pausa de ${sessao.id} acabou antes de o terminal parar de vez (Parar, reinício ou prazo): nada foi gravado.`, howToFix: "ler o estado do agente de novo e decidir se ainda precisa pausar", code: "PAUSA_CANCELADA" }, 409);
-            return;
-          }
-          if (!morreu) {
-            sessao.encerrarPausa("o terminal não morreu");
+          const resultado = await sessao.pausar();
+          if (resultado === "cancelada") {
+            json(res, { success: false, error: `A pausa de ${sessao.id} foi encerrada antes de o terminal parar de vez: nada foi gravado.`, howToFix: "ler o estado do agente de novo e decidir se ainda precisa pausar", code: "PAUSA_CANCELADA" }, 409);
+          } else if (resultado === "nao-morreu") {
             json(res, { success: false, error: `O terminal de ${sessao.id} não morreu a tempo: a pausa foi desfeita e nada foi gravado.`, howToFix: "conferir o processo do agente no servidor e tentar de novo", code: "TERMINAL_NAO_MORREU" }, 409);
-            return;
+          } else if (resultado === "sem-trava") {
+            json(res, { success: false, error: `Ninguém segura a trava do modo seguro de ${sessao.id}: a pausa foi desfeita.`, howToFix: "pedir o modo seguro pelo scripts/modo-seguro.sh, que segura a trava enquanto grava", code: "SEM_TRAVA_DO_VIGIA" }, 409);
+          } else {
+            json(res, { success: true, data: { pausada: true, revisao: (sessao.pausa as Pausa | null)?.revisao } });
           }
-          json(res, { success: true, data: { pausada: true, revisao: sessao.revisao, ate: new Date(pausa.ate).toISOString() } });
           return;
         }
 
@@ -722,7 +750,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // Sessão NOVA, guardando a anterior. O painel chama isto quando a
           // conversa não volta; perder o histórico aqui seria perder o trabalho
           // do cliente sem aviso. Mesma ordem do /reiniciar: corpo e revisão primeiro, capacidade depois, sem await até o início.
-          if (!(await conferirRevisao(req, res, sessao))) return;
+          if (!(await conferirRevisao(req, res, sessao, false, true))) return;
           const reservou = sessao.papel === "paralela" && !sessao.temPtyVivo();
           if (reservou) {
             const recusa = gerente.verificarCapacidade(sessao);
@@ -746,6 +774,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // Para o PTY e responde. NÃO apaga casa, descritor nem conversa: apagar
           // o trabalho de um cliente por uma chamada de API é exatamente o tipo
           // de coisa que precisa de uma mão humana e de um caminho separado.
+          sessao.encerrarPausa("remove pedido por API");
           sessao.parar("remove pedido por API");
           json(res, {
             success: true,
