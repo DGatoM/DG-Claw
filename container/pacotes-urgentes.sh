@@ -5,8 +5,9 @@
 #   PACOTES_URGENTES="pacote=versaoMinima pacote2=versaoMinima2" pacotes-urgentes.sh
 #
 # versaoMinima e a versao do pacote FONTE (campo source:Version): alguns binarios tem versao propria.
-# Roda sem o corte de data, do arquivo atual. Candidata que nao existe ou nao resolve vira aviso e a
-# construcao segue; a ronda continua apontando o pacote. Item fora do formato derruba a construcao,
+# Roda sem o corte de data, do arquivo atual. Candidata que nao existe no arquivo do Ubuntu vira aviso e a
+# construcao segue; a ronda continua apontando o pacote. Ja o apt-get install que falha, ou o pacote que
+# continua abaixo da minima depois dele, derruba a construcao. Item fora do formato tambem derruba,
 # porque o valor vem de fora.
 set -eu
 set -f
@@ -78,7 +79,13 @@ for item in $lista; do
     fi
     echo "urgente: $nome $fonte_atual -> $escolhida (menor versao com fonte >= $minima)"
     if ! apt-get install -y --no-install-recommends --only-upgrade "$nome=$escolhida"; then
-        echo "AVISO: urgente: nao consegui instalar $nome=$escolhida; a imagem fica como estava e a ronda continua apontando" >&2
+        echo "ERRO: urgente: o apt-get install de $nome=$escolhida falhou. A construcao para para nao entregar uma imagem com o pacote vulneravel. Veja a mensagem do apt acima (espelho fora do ar ou dpkg com problema) e construa de novo: dgclaw imagem construir --agora" >&2
+        exit 1
+    fi
+    final="$(dpkg-query -W -f '${source:Version}' "$nome" 2>/dev/null || true)"
+    if [ -z "$final" ] || ! dpkg --compare-versions "$final" ge "$minima"; then
+        echo "ERRO: urgente: depois da instalacao $nome esta na fonte '${final:-desconhecida}', abaixo da minima $minima. A construcao para para nao entregar uma imagem com o pacote vulneravel. Construa de novo: dgclaw imagem construir --agora" >&2
+        exit 1
     fi
 done
 

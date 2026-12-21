@@ -152,6 +152,13 @@ U="$TMP/urg"; mkdir -p "$U"
 # libfoo1t64: binario 2:1.5-1 da fonte foo 1.5-1 (a versao do binario difere da fonte).
 cat >"$U/dpkg-query" <<'SH'
 #!/bin/sh
+# Depois de um apt-get install de mentira, o pacote mostra a versao instalada (arquivo em $APT_ESTADO).
+for ult; do :; done
+if [ -e "$APT_ESTADO/$ult" ]; then
+    b="$(cut -f1 "$APT_ESTADO/$ult")"; f="$(cut -f2 "$APT_ESTADO/$ult")"
+    case "$*" in *'\t'*) printf '%s\t%s\n' "$b" "$f" ;; *) printf '%s' "$f" ;; esac
+    exit 0
+fi
 case "$*" in
     *libfoo1t64) printf '2:1.2-1\t1.2-1\n' ;;
     *openssl) printf '3.0.13-0ubuntu3.4\t3.0.13-0ubuntu3.4\n' ;;
@@ -183,9 +190,21 @@ SH
 cat >"$U/apt-get" <<'SH'
 #!/bin/sh
 echo "apt-get $*" >>"$APT_LOG"
+for ult; do :; done
+case "$*" in
+    *install*)
+        [ -z "${APT_FALHA:-}" ] || { echo "E: falha de mentira" >&2; exit 100; }
+        # grava a versao instalada: a do binario e a da fonte (campo Source do apt-cache show)
+        if [ -z "${APT_NAO_ATUALIZA:-}" ]; then
+            nome="${ult%%=*}"; ver="${ult#*=}"
+            fonte="$(apt-cache show "$ult" | sed -n 's/^Source: [^ ]* (\(.*\))$/\1/p' | head -n 1)"
+            printf '%s\t%s\n' "$ver" "${fonte:-$ver}" >"$APT_ESTADO/$nome"
+        fi ;;
+esac
 SH
 chmod 755 "$U"/*
-urgentes_sh() { env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
+mkdir -p "$TMP/apt-estado"
+urgentes_sh() { rm -f "$TMP/apt-estado"/*; env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" APT_ESTADO="$TMP/apt-estado" APT_FALHA="${APT_FALHA:-}" APT_NAO_ATUALIZA="${APT_NAO_ATUALIZA:-}" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
 : >"$TMP/apt.log"
 urgentes_sh "libfoo1t64=1.5-1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "binario com versao diferente da fonte: termina com 0" "0" "$rc"
@@ -206,6 +225,14 @@ afirma "sem candidata: o proximo item ainda e instalado" grep -q -- '--only-upgr
 : >"$TMP/apt.log"
 urgentes_sh "naoinstalado=1.0" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que a imagem nao tem: segue" "0" "$rc"
+: >"$TMP/apt.log"
+APT_FALHA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6 curl=8.5.0-2ubuntu10.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "apt-get install que falha derruba a construcao" "1" "$rc"
+afirma "install que falha: o erro diz o que fazer" grep -q "construa de novo" "$TMP/err"
+: >"$TMP/apt.log"
+APT_NAO_ATUALIZA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "pacote que continua abaixo da minima depois do install derruba a construcao" "1" "$rc"
+afirma "abaixo da minima: o erro cita a minima" grep -q "abaixo da minima 3.0.13-0ubuntu3.6" "$TMP/err"
 for ruim in 'a;b=1' 'openssl=1.0;id' 'openssl' 'Openssl=1.0' 'openssl=1.0$(id)' 'openssl=*' '*=1.0'; do
     : >"$TMP/apt.log"
     urgentes_sh "$ruim" >/dev/null 2>"$TMP/err"; rc=$?
