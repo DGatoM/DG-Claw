@@ -536,7 +536,7 @@ test("trava da conversa: a principal recebe o PreToolUse completo, apontando par
   const { grupos, pasta } = await gruposPreToolUse({}, {});
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g, "falta o grupo da trava da conversa");
-  assert.equal(g.matcher, "Bash|Agent|Task|Monitor|mcp__.*(?:merge_pull_request|create_release)");
+  assert.equal(g.matcher, "Bash|Agent|Task|Monitor|mcp__.*");
   assert.equal(g.hooks[0].timeout, 5);
   assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
   assert.ok(g.hooks[0].command.includes("'--provedor' 'claude' '--auth' 'assinatura'"), "o hook sabe o provedor e a autenticação da sessão");
@@ -553,7 +553,7 @@ test("trava da conversa: card (sessão paralela) recebe só o modo de autorrein�
   const { grupos } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g);
-  assert.equal(g.matcher, "Bash|Monitor|mcp__.*(?:merge_pull_request|create_release)");
+  assert.equal(g.matcher, "Bash|Monitor|mcp__.*");
   assert.match(g.hooks[0].command, /'--so-reinicio'$/);
 });
 
@@ -562,7 +562,7 @@ test("trava da conversa: travaConversa=false desliga só as regras de duração,
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g, "o gancho continua instalado");
   assert.match(g.hooks[0].command, /'--so-publicar'/);
-  assert.equal(g.matcher, "Bash|Monitor|mcp__.*(?:merge_pull_request|create_release)");
+  assert.equal(g.matcher, "Bash|Monitor|mcp__.*");
   const com = await gruposPreToolUse({}, {});
   assert.equal(com.grupos.some((x) => x.hooks.some((h) => h.command.includes("--so-publicar"))), false, "ligada: sem --so-publicar");
 });

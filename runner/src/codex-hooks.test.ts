@@ -985,7 +985,7 @@ test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz 
   const hooks = hooksDoAgente({ raiz: null, workspace: "/tmp/ws", temWorkspace: false, temBun: false, travaConversa: { node: "/usr/bin/node", script: "/x/trava-conversa.js", log: "/x/trava-conversa.log" } });
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].evento, "PreToolUse");
-  assert.equal(hooks[0].matcher, "Bash|mcp__.*(?:merge_pull_request|create_release)");
+  assert.equal(hooks[0].matcher, "Bash|mcp__.*");
   assert.match(hooks[0].command, /--motor codex --log '\/x\/trava-conversa\.log'$/);
   assert.ok(pareceDoDgclaw(hooks[0].command), "leva a marca do DG Claw (é regravado a cada spawn)");
   assert.equal(hooksDoAgente({ raiz: null, workspace: "/tmp/ws", temWorkspace: false, temBun: false }).length, 0, "sem o script, não há hook");
