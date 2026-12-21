@@ -85,6 +85,7 @@ function criarRunnerFalso(opcoes) {
     }
     if (rota === '/api/provedor' && req.method === 'GET') {
       rec.provedorPedidos += 1;
+      if (o.falhaProvedor) return json(o.falhaProvedor.status, o.falhaProvedor.corpo);
       if (!o.provedor) return json(404, { success: false, error: 'rota inexistente' });
       // ?fresco=1: o runner novo refaz a conferência sem cache e responde `fresco:true` (o antigo ignora o pedido).
       const fresco = /[?&]fresco=1(&|$)/.test(req.url);

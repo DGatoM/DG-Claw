@@ -19,6 +19,10 @@ e ainda pode gravar no log o que estiver no campo de modelo. Quando for voltar a
 recrie com a imagem atual antes de iniciá-lo. O Admin confere antes se há algo instalado só dentro do container, para
 nada se perder na troca.
 
+Se você já colou uma chave no campo de modelo de algum agente, considere essa chave exposta, porque ela pode estar em
+logs antigos ou em cópias que você mandou para alguém. Revogue a chave no site do provedor, cadastre a nova no cofre e
+deixe no campo de modelo um modelo da lista (ou vazio, para usar o padrão).
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.

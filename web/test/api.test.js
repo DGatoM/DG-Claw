@@ -82,6 +82,17 @@ test('rotulo_provedor: sem a rota (404) cai na reserva "provedor, modelo" e loga
   } finally { await s.fechar(); }
 });
 
+test('rotulo_provedor: runner com HTTP 500 cai na reserva e o log não copia o texto do erro', async () => {
+  const MARCA = 'sk-' + 'marca-' + 'z'.repeat(20);
+  const s = await cenario({ ana: { falhaProvedor: { status: 500, corpo: { success: false, error: `modelo ${MARCA}`, howToFix: `troque ${MARCA}` } } } });
+  try {
+    const a = (await s.t.c.get('/api/v1/agents')).json.agentes.find((x) => x.id === 'ana');
+    assert.equal(a.rotulo_provedor, 'claude, sonnet');
+    assert.match(s.t.log.texto(), /Rótulo do provedor de Ana: o runner respondeu \/api\/provedor com HTTP 500\./);
+    assert.equal(s.t.log.texto().includes(MARCA), false, 'o texto do erro do runner não vai para o log');
+  } finally { await s.fechar(); }
+});
+
 test('rotulo_provedor: runner lento (acima de 1,5 s) não trava a lista e usa a reserva', async () => {
   const s = await cenario({ ana: { provedor: { rotulo: 'Lento' }, atrasoProvedorMs: 2500 } });
   try {
