@@ -32,10 +32,9 @@ O inventário é guardado em `/var/lib/dgclaw/seguranca/inventario.json`:
   é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes. Um agente parado precisa ser iniciado
   antes (`dgclaw agente iniciar <slug>`), porque o `recriar` deixa um container parado como está.
 
-- **Os pacotes Python da imagem**: a ronda lê `container/requisitos-pip.txt` do DG Claw, o arquivo travado que a imagem instala
-  (diretas e transitivas, cada uma com a versão exata). Se o arquivo não existe ou está ruim (UTF-8 inválido, linha fora do formato
-  `nome==versão`, vazio, pasta no lugar do arquivo), a rodada fica **parcial** e o aviso diz a linha, sem copiar o texto dela: não ler
-  não quer dizer "a imagem não tem pacotes Python".
+- **Os pacotes Python da imagem**: lidos do `/opt/venv` de cada imagem em uso (`pip list`), junto com os do Ubuntu. Uma imagem
+  sem `/opt/venv` é guardada com a marca `semVenv`. Se a leitura falhar ou vier incompleta, a rodada fica **parcial**: não ler não
+  quer dizer "a imagem não tem pacotes Python". Como a versão deles é fixada pelo DG Claw, a orientação é atualizar o DG Claw.
 
 A parte pessoal do inventário (o app e os serviços conectados) é refeita a cada 3 dias e sempre que o DG Claw
 é atualizado. Quando algo novo entra, fica registrado: "acrescentado à ronda em 31/10/2026: Notion via MCP do

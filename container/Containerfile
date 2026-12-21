@@ -141,14 +141,24 @@ RUN arq="$(dpkg --print-architecture)" \
 # Telegram roda nele; fica em /usr/bin, portanto no PATH do agente e das unidades.
 # O plugin em si NÃO vai na imagem: a casa /home/agente é montada do host e esconderia
 # a instalação, então quem a faz é o "dgclaw agente criar".
-# As dependencias indiretas respeitam 7 dias (npm 11, --min-release-age); os pacotes de versao exata e os
-# binarios por plataforma deles (@anthropic-ai/*, @openai/*, bun, @oven/*) ficam fora da regra, porque a idade
-# deles ja e conferida no repositorio. Depois a mesma regra vira configuracao GLOBAL do npm da imagem: vale
+# As dependencias indiretas respeitam 7 dias (npm 11, --min-release-age). Ficam fora da regra so os pacotes de
+# versao exata e os binarios de Linux deles, um nome por vez, porque a idade deles e conferida no repositorio
+# (a conferencia recusa curinga e nome que ela nao conferiu). Os binarios do Codex sao versoes do proprio
+# @openai/codex. Depois a mesma regra vira configuracao GLOBAL do npm da imagem: vale
 # para o usuario agente, e quem precisar de correcao de seguranca usa --min-release-age=0 naquele comando.
 RUN npm install -g "npm@${NPM_VERSAO}" \
     && npm install -g --min-release-age=7 \
-         --min-release-age-exclude='@anthropic-ai/*' --min-release-age-exclude='@openai/*' \
-         --min-release-age-exclude=bun --min-release-age-exclude='@oven/*' \
+         --min-release-age-exclude=@anthropic-ai/claude-code \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-x64 \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-arm64 \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-x64-musl \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-arm64-musl \
+         --min-release-age-exclude=@openai/codex \
+         --min-release-age-exclude=bun \
+         --min-release-age-exclude=@oven/bun-linux-x64 \
+         --min-release-age-exclude=@oven/bun-linux-aarch64 \
+         --min-release-age-exclude=@oven/bun-linux-x64-musl \
+         --min-release-age-exclude=@oven/bun-linux-aarch64-musl \
          "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSAO}" "@openai/codex@${CODEX_VERSAO}" "bun@${BUN_VERSAO}" \
     && npm config set min-release-age 7 --location=global \
     && npm cache clean --force

@@ -773,15 +773,29 @@ def valida_cache_imagens(d):
     return None if isinstance(d, dict) and isinstance(d.get("imagens"), dict) else "não é um objeto com o mapa 'imagens'"
 
 
-def valida_inventario_gravado(d):
-    if not (isinstance(d, dict) and d.get("formato") == 1 and isinstance(d.get("eco"), str) and d["eco"].startswith("Ubuntu")
-            and isinstance(d.get("dpkg"), str) and d["dpkg"].strip()):
-        return "fora do formato (formato 1, com 'eco' do Ubuntu e a lista 'dpkg' em texto)"
+RX_LINHA_PIP = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)$")
+
+
+def problema_inventario(d):
+    """A única validação do inventário de uma imagem (leitura direta, gravado pela construção e cache imagens.json). Devolve o motivo, ou None.
+    'dpkg' precisa de pelo menos uma linha e nenhuma malformada; 'pip' vazio só vale com 'semVenv': true (imagem sem /opt/venv)."""
+    if not (isinstance(d, dict) and isinstance(d.get("eco"), str) and d["eco"].startswith("Ubuntu")):
+        return "sem 'eco' do Ubuntu"
+    linhas = [l.split("\t") for l in d["dpkg"].splitlines() if l] if isinstance(d.get("dpkg"), str) else []
+    if not linhas or not all(len(p) == 4 and p[0] and p[1] for p in linhas):
+        return "a lista 'dpkg' está vazia ou tem linha malformada"
+    if not isinstance(d.get("pip"), str):
+        return "sem a lista 'pip'"
+    pip = d["pip"].splitlines()
+    if not all(RX_LINHA_PIP.match(l) for l in pip) or (not pip and d.get("semVenv") is not True):
+        return "a lista 'pip' está vazia sem 'semVenv' ou tem linha que não é nome==versão"
     return None
 
 
-def entrada_valida_do_cache(d):
-    return isinstance(d, dict) and isinstance(d.get("dpkg"), str) and isinstance(d.get("eco"), str) and bool(d["eco"])
+def valida_inventario_gravado(d):
+    if not isinstance(d, dict) or d.get("formato") != 1:
+        return "fora do formato 1"
+    return problema_inventario(d)
 
 
 def imagens_em_uso(ref, avisos):
@@ -819,7 +833,7 @@ def imagens_em_uso(ref, avisos):
 
 
 def ler_imagem(img):
-    """Pacotes e Ubuntu de UMA imagem, por container descartável sem rede. Devolve {"eco", "dpkg"} ou levanta ErroRonda."""
+    """Pacotes e Ubuntu de UMA imagem, por container descartável sem rede. Devolve {"eco", "dpkg", "pip"[, "semVenv"]} ou levanta ErroRonda."""
     base = ["podman", "run", "--rm", "--pull=never", "--network=none", "--entrypoint"]
     r = cmd(base + ["cat", img, "/etc/os-release"], timeout=PRAZO_IMAGEM_S)
     if r.returncode != 0:
@@ -828,20 +842,34 @@ def ler_imagem(img):
     if not eco:
         raise ErroRonda(f"a imagem {img} não é Ubuntu; as fontes do Ubuntu não valem para ela e os pacotes dela ficaram fora da ronda.")
     r = cmd(base + ["dpkg-query", img, "-W", "-f", FORMATO_DPKG], timeout=PRAZO_IMAGEM_S)
-    if r.returncode != 0 or not r.stdout.strip():
+    if r.returncode != 0:
         raise ErroRonda(f"o dpkg-query na imagem {img} falhou: {limpa(r.stderr, 160)}.")
-    return {"eco": eco, "dpkg": r.stdout}
+    lido = {"eco": eco, "dpkg": r.stdout, "pip": ""}
+    r = cmd(base + ["test", img, "-d", "/opt/venv"], timeout=PRAZO_IMAGEM_S)
+    if r.returncode == 1:
+        lido["semVenv"] = True
+    elif r.returncode != 0:
+        raise ErroRonda(f"não consegui conferir o /opt/venv da imagem {img}: {limpa(r.stderr, 160)}.")
+    else:
+        r = cmd(base + ["/opt/venv/bin/python", img, "-I", "-m", "pip", "--disable-pip-version-check", "list", "--format=freeze"], timeout=PRAZO_IMAGEM_S)
+        if r.returncode != 0:
+            raise ErroRonda(f"o pip list na imagem {img} falhou: {limpa(r.stderr, 160)}.")
+        lido["pip"] = r.stdout
+    problema = problema_inventario(lido)
+    if problema:
+        raise ErroRonda(f"a leitura da imagem {img} veio incompleta: {problema}.")
+    return lido
 
 
 def le_inventario_gravado(img):
-    """Inventário que o `dgclaw imagem construir` guardou para o id da imagem (seguranca/imagens/<id>.json, {"eco","dpkg"}).
+    """Inventário que o `dgclaw imagem construir` guardou para o id da imagem (seguranca/imagens/<id>.json, {"eco","dpkg","pip"}).
     Devolve (inventário ou None, problema ou None). A unidade da ronda não consegue criar o container descartável de uma imagem que não
     está no cache do podman (ProtectSystem=strict); a construção, que roda sem esse limite, deixa a leitura pronta. É um cache: arquivo
     ausente dá (None, None); arquivo ruim dá (None, motivo) e quem chama relê a imagem direto e só avisa se a releitura também falhar."""
     caminho = os.path.join(caminhos()["seg"], "imagens", f"{img}.json")
     est, d, motivo = le_estado(caminho, valida_inventario_gravado)
     if est == "ok":
-        return {"eco": d["eco"], "dpkg": d["dpkg"]}, None
+        return {k: d[k] for k in ("eco", "dpkg", "pip", "semVenv") if k in d}, None
     return None, (motivo if est == "ruim" else None)
 
 
@@ -862,7 +890,7 @@ def inventario_imagens(avisos, incompletos):
     novo, comps = {}, []
     for img, atual in ids:
         lido = cache.get(img)
-        if not entrada_valida_do_cache(lido):
+        if problema_inventario(lido):
             lido, problema = le_inventario_gravado(img)
             if lido is None:
                 try:
@@ -878,6 +906,9 @@ def inventario_imagens(avisos, incompletos):
         vistos, _ = agrupa_dpkg(lido["dpkg"])
         for (src, ver), binarios in vistos.items():
             comps.append(componente(lido["eco"], src, ver, PREFIXO_IMAGEM + src, "imagem", {"binarios": binarios, "imagem_atual": atual}))
+        for linha in lido["pip"].splitlines():
+            nome, ver = RX_LINHA_PIP.match(linha).groups()
+            comps.append(componente("PyPI", nome_pip(nome), ver, PREFIXO_IMAGEM + nome_pip(nome), "imagem", {"imagem_atual": atual}))
     if novo != cache or est == "ruim":
         try:
             grava_json(cache_imagens_caminho(), {"formato": 1, "imagens": novo}, 0o600)
@@ -987,47 +1018,6 @@ def parse_lock(texto, onde, nao_instalado=False):
     return saida
 
 
-RX_REQUISITO_PIP = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)((?:\s+--hash=sha256:[0-9a-f]{64})*)$")
-
-
-def le_requisitos_pip(caminho):
-    """O arquivo travado dos pacotes Python da imagem (container/requisitos-pip.txt, o que o pip instala com --require-hashes): uma linha
-    `nome==versão` com hashes, que pode continuar na seguinte com barra invertida. ("ausente"|"ok"|"ruim", [(nome, versão)], motivo).
-    O motivo do ruim diz a linha, nunca o texto dela."""
-    estado, texto, motivo = le_texto_estado(caminho)
-    if estado != "ok":
-        return estado, [], motivo
-    linhas, pacotes = texto.splitlines(), []
-    i = 0
-    while i < len(linhas):
-        inicio, linha = i + 1, linhas[i].strip()
-        while linha.endswith("\\") and i + 1 < len(linhas):
-            i += 1
-            linha = linha[:-1].rstrip() + " " + linhas[i].strip()
-        i += 1
-        if not linha or linha.startswith("#"):
-            continue
-        m = RX_REQUISITO_PIP.match(linha)
-        if not m:
-            return "ruim", [], f"a linha {inicio} não está no formato nome==versão"
-        pacotes.append((m.group(1), m.group(2)))
-    if not pacotes:
-        return "ruim", [], "o arquivo não tem nenhum pacote"
-    return "ok", pacotes, None
-
-
-def pacotes_python_da_imagem(caminho, avisos):
-    """Os pacotes Python da imagem dos agentes, lidos do arquivo travado. Ausente ou ruim não é "zero pacotes": vira aviso (rodada parcial)."""
-    estado, pacotes, motivo = le_requisitos_pip(caminho)
-    if estado == "ausente":
-        avisos.append("Não achei container/requisitos-pip.txt do DG Claw: os pacotes Python da imagem dos agentes ficaram fora desta ronda. "
-                      "Rode sudo dgclaw atualizar para reinstalar os arquivos.")
-    elif estado == "ruim":
-        avisos.append(f"container/requisitos-pip.txt do DG Claw está ruim ({limpa(motivo, 160)}): os pacotes Python da imagem dos agentes ficaram fora desta ronda. "
-                      "Rode sudo dgclaw atualizar para reinstalar os arquivos.")
-    return [componente("PyPI", nome_pip(n), v, "DG Claw: imagem dos agentes (requisitos-pip.txt)", "app") for n, v in pacotes]
-
-
 def inventario_app(cfg, avisos):
     app = caminhos()["app"]
     comps = []
@@ -1055,7 +1045,6 @@ def inventario_app(cfg, avisos):
     except (OSError, ValueError):
         avisos.append(f"Não consegui ler o Containerfile em {ref(cf)}: a imagem dos agentes ficou fora da ronda.")
         texto = ""
-    comps += pacotes_python_da_imagem(os.path.join(app, "container", "requisitos-pip.txt"), avisos)
     for m in re.finditer(r"^FROM\s+\S*?(ubuntu):(\S+)", texto, re.M):
         comps.append(componente(None, "imagem-base-ubuntu", m.group(2), "DG Claw: imagem base dos agentes (Containerfile)", "app"))
     return dedup(comps)
@@ -2284,7 +2273,8 @@ def fonte_ghsa(cfg, inv, ctx):
                                 c["nome"], ad.get("published_at"), url_https(ad.get("html_url")) or f"https://github.com/advisories/{ghsa}",
                                 ad.get("description") or "")
                 a["afetados"].append({"onde": c["onde"], "pacote": c["nome"], "versao": c["versao"], "corrigida": vu.get("first_patched_version"),
-                                      "eco": c["eco"], "binarios": [], "servico": c.get("servico"), "dev": bool(c.get("dev"))})
+                                      "eco": c["eco"], "binarios": [], "servico": c.get("servico"), "dev": bool(c.get("dev")),
+                                      "imagem": c["origem"] == "imagem", "imagem_atual": bool(c.get("imagem_atual"))})
                 mesclar(ctx["achados"], a)
     return f"{len(adv)} avisos publicados desde {desde}, {casados} casam com versão instalada ({gh.usados} pedidos gastos)"
 
@@ -3723,8 +3713,9 @@ def texto_base_como_corrigir(a, corr, ac):
     if so_imagem(a):
         if not corr["disponivel"]:
             return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
-        if all(af.get("eco") == "Node.js" for af in a["afetados"]):
-            return (f"O Node.js da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
+        if all(af.get("eco") in ("Node.js", "PyPI") for af in a["afetados"]):
+            o_que = "O Node.js" if a["afetados"][0]["eco"] == "Node.js" else "Este pacote Python"
+            return (f"{o_que} da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
                     f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
         return f"A falha está num pacote da imagem dos agentes{cd}. {PASSOS_IMAGEM[0].upper()}{PASSOS_IMAGEM[1:]}"
     if t == "acao-catalogo":
@@ -3797,10 +3788,14 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
     pub = parse_data(a["publicado"]) or (parse_data(a["kev"].get("dateAdded")) if a.get("kev") else None)
     relevancia = a.get("relevancia") or "aplica"
     janela = janela_do_achado(a, relevancia, estado)
+    como = texto_como_corrigir(a, corr, ac, estado, pal, janela)
+    if aplicado and estado == "aberto" and corr["tipo"] == "acao-catalogo":
+        como = (f"Já há uma ação aplicada neste servidor para esta falha. Para aplicar de novo ou trocar, desfaça antes (botão Desfazer ou "
+                f"sudo dgclaw seguranca desfazer {aplicado['registro']}).") + (f" A falha também está na imagem dos agentes: {PASSOS_IMAGEM}" if na_imagem(a) else "")
     o = {"id": a["id"], "so_dgclaw": so_dgclaw, "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
          "nome_simples": nome_simples(cfg, a), "componente": limpa(a["componente"], 80), "publicado_em": iso(pub) if pub else None,
          "fonte_url": a["fonte_oficial"], "noticia_url": url_https(a.get("noticia_url")), "onde": ondes[:5] or ["não casou com versão instalada"],
-         "o_que_faz": resumo_curto(a), "como_corrigir": texto_como_corrigir(a, corr, ac, estado, pal, janela), "correcao": corr, "estado": estado,
+         "o_que_faz": resumo_curto(a), "como_corrigir": como, "correcao": corr, "estado": estado,
          "aplicado": aplicado, "na_imagem": na_imagem(a), "primeira_vez_em": reg["primeira_vez_em"],
          "relevancia": relevancia, "relevancia_motivo": MOTIVOS_RELEVANCIA.get(a.get("relevancia_motivo")), "janela": janela}
     if a.get("severidade_fonte"):
@@ -4230,7 +4225,7 @@ def _rodada(cfg, sem_avisar):
             if relevancia == "nao-se-aplica":
                 nao_se_aplica.append({"id": a["id"], "componente": limpa(a["componente"], 80), "severidade_fonte": a["severidade"],
                                       "motivo": MOTIVOS_RELEVANCIA[rel_motivo], "motivo_codigo": rel_motivo})
-                if reg and reg.get("estado") == "aberto":
+                if reg and reg.get("estado") == "aberto" and not reg.get("aplicado"):
                     del reg_all[a["id"]]   # a rodada anterior ainda o tinha como aberto: sai da lista e do registro
                 continue
             a["relevancia"], a["relevancia_motivo"] = relevancia, rel_motivo
@@ -4255,7 +4250,7 @@ def _rodada(cfg, sem_avisar):
                 reg = reg_all[a["id"]] = {"primeira_vez_em": iso(t0), "avisado_em": None, "estado": "aberto"}
             elif reg.get("estado") == "corrigido":
                 reg.update(estado="aberto", avisado_em=None, primeira_vez_em=iso(t0))
-                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados", "acao_no_servidor_em"):
+                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados") + (() if reg.get("aplicado") else ("acao_no_servidor_em",)):
                     reg.pop(velho, None)   # a reincidência recomeça: fica aberta até uma consulta válida da CISA
             reg["visto_em"] = iso(t0)
             reg["componente"] = limpa(a["componente"], 80)
@@ -4326,9 +4321,7 @@ def _rodada(cfg, sem_avisar):
                     estado = ESTADO_ATUALIZACAO
             if not (pal and pal["verificado"]):
                 reg.pop("paliativo_aplicado", None)   # alguém voltou a configuração: o que a ronda aplicou deixou de valer
-            elif aplicado is None and reg.get("paliativo_aplicado") and isinstance(reg.get("aplicado"), dict):
-                aplicado = reg["aplicado"]
-            if aplicado is None and reg.get("acao_no_servidor_em") and isinstance(reg.get("aplicado"), dict):
+            if aplicado is None and isinstance(reg.get("aplicado"), dict):   # só sai com o desfazer completo
                 aplicado = reg["aplicado"]
             if estado == "aberto" and reg.get("estado_contrato") in ESTADOS_SEGUNDO_PLANO:
                 reg["avisado_em"] = None   # a correção chegou (ou a proteção caiu): ponto novo para o recado e para o aviso do painel
@@ -4679,6 +4672,22 @@ def acao_do_achado(ach, catalogo):
     return ac
 
 
+def registro_ativo(ach, rg):
+    """O registro da ação aplicada e ainda não desfeita de um achado (do contrato `ach` ou do estado `rg`), ou None. Não olha se o achado está aberto."""
+    for origem in (ach, rg):
+        aplicado = (origem or {}).get("aplicado")
+        if isinstance(aplicado, dict) and aplicado.get("registro"):
+            return aplicado["registro"]
+    rg = rg or {}
+    return rg.get("registro") if rg.get("estado") in ESTADOS_TRATADOS else None
+
+
+def recusa_se_ativa(aid, ach):
+    registro = registro_ativo(ach, ler_estado()["achados"].get(aid))
+    if registro:
+        raise ErroRonda(f"O achado {aid} já tem uma ação aplicada no servidor. Para voltar atrás (e poder aplicar de novo): sudo dgclaw seguranca desfazer {registro}.")
+
+
 def marcar_aplicado(aid, reg, estado, paliativo=False, manter_aberto=False):
     """Paliativo não é tratamento: o contrato mostra 'protegido-aguardando', mas o registro do estado segue 'aberto', porque a
     próxima rodada precisa reavaliar (a correção pode chegar ao apt, a proteção pode ser desfeita). Achado que também está na imagem
@@ -4704,6 +4713,8 @@ def marcar_aplicado(aid, reg, estado, paliativo=False, manter_aberto=False):
         rg.pop("agendado_para", None)
     else:
         rg.update(estado=estado, tratado_em=iso(t0))
+    if isinstance(rg.get("ultimo"), dict):   # o contrato guardado é reapresentado em rodada incompleta: leva a ação ativa junto
+        rg["ultimo"].update(estado="protegido-aguardando" if paliativo else "aberto" if manter_aberto else estado, aplicado=aplicado_do_registro(reg))
     rg["avisado_em"] = rg.get("avisado_em") or iso(t0)
     grava_estado(est)
 
@@ -4712,6 +4723,7 @@ def aplicar_por_id(cfg, aid, por):
     """Quem chama já segura a trava."""
     aid = str(aid).upper()
     ach = achado_do_contrato(aid)
+    recusa_se_ativa(aid, ach)
     if ach.get("estado") in ESTADOS_TRATADOS + ("protegido-aguardando",):
         raise ErroRonda(f"O achado {aid} já foi tratado ({ach['estado']}). Para voltar atrás: sudo dgclaw seguranca desfazer <registro>.")
     ac = acao_do_achado(ach, carregar_catalogo())
@@ -4735,6 +4747,7 @@ def aplicar_por_id(cfg, aid, por):
 def agendar_por_id(cfg, aid, quando, por):
     aid = str(aid).upper()
     ach = achado_do_contrato(aid)
+    recusa_se_ativa(aid, ach)
     ac = acao_do_achado(ach, carregar_catalogo())
     d = parse_data(quando)
     t0 = agora()
@@ -4782,11 +4795,13 @@ def desfazer_core(registro):
     grava_json(arq, reg, 0o600)
     est = ler_estado()
     rg = est["achados"].get(reg.get("achado"))
-    if rg and rg.get("registro") == nome:
+    if rg and nome in (rg.get("registro"), (rg.get("aplicado") or {}).get("registro")):
         rg.update(estado="aberto", avisado_em=None, auto_falhou_em=iso(agora()), auto_motivo="desfeito pelo dono")
-        rg.pop("tratado_em", None)
-        if rg.pop("paliativo_aplicado", None):
-            rg.pop("aplicado", None)
+        for chave in ("tratado_em", "aplicado", "paliativo_aplicado", "acao_no_servidor_em"):
+            rg.pop(chave, None)
+        if isinstance(rg.get("ultimo"), dict):
+            rg["ultimo"].update(estado="aberto", aplicado=None)
+            rg["estado_contrato"] = "aberto"
         grava_estado(est)
     rj = le_json(caminhos()["ronda"], None)
     if isinstance(rj, dict):
@@ -4859,15 +4874,9 @@ def desfazer_do_achado(aid):
     aid = aid.upper()
     r = le_json(caminhos()["ronda"], None)
     ach = next((x for x in (r or {}).get("achados") or [] if isinstance(x, dict) and str(x.get("id", "")).upper() == aid), None) if isinstance(r, dict) else None
-    if ach:
-        estado, registro = ach.get("estado"), (ach.get("aplicado") or {}).get("registro")
-    else:
-        rg = ler_estado()["achados"].get(aid) or {}
-        estado, registro = rg.get("estado"), rg.get("registro")
-        if rg.get("paliativo_aplicado"):
-            estado = "protegido-aguardando"
-    if estado not in ESTADOS_TRATADOS + ("protegido-aguardando",) or not registro:
-        raise ErroRonda(f"O achado {aid} não tem uma ação aplicada para desfazer (estado: {limpa(estado, 30)}).")
+    registro = registro_ativo(ach, ler_estado()["achados"].get(aid))
+    if not registro:
+        raise ErroRonda(f"O achado {aid} não tem uma ação aplicada para desfazer.")
     return desfazer_core(registro)
 
 

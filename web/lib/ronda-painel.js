@@ -38,9 +38,6 @@ const RELEVANCIAS = ['aplica', 'a-confirmar', 'nao-se-aplica'];
 const MOTIVOS_RELEVANCIA = ['so-windows', 'so-macos', 'outra-plataforma', 'so-desenvolvimento', 'sem-versao-confirmada', 'plataforma-explorada', 'curadoria'];
 const TIPOS_CORRECAO = ['acao-catalogo', 'atualizar-dgclaw', 'apt', 'nenhuma'];
 const ESTADOS = ['aberto', 'aplicado-sozinho', 'aplicado-pelo-dono', 'mitigado', 'agendado', 'protegido-aguardando', 'aguardando-fornecedor', 'atualizacao-sistema'];
-// Estados em que a falha está sem correção instalável: informativos, não pedem decisão. O painel só deixa desfazer o que já foi aplicado.
-// `atualizacao-sistema`: pacote do sistema com correção que entra pelo apt. Segundo plano, nunca desfazível.
-const ESTADOS_DESFAZIVEIS = ['aplicado-sozinho', 'protegido-aguardando'];
 
 const idAchado = (v) => (typeof v === 'string' && RX_ID_ACHADO.test(v) ? v.toUpperCase() : null);
 
@@ -353,11 +350,16 @@ function criarRondaPainel(opcoes) {
     id = a.id;
     let corpo = {};
     if (tipo === 'agendar') corpo = await H.lerJson(req, 4 * 1024);
+    // Ação ativa (aplicada e não desfeita) é independente de o achado continuar aberto.
+    const ativa = !!(a.aplicado && a.aplicado.desfazer);
     if (tipo === 'desfazer') {
-      if (!ESTADOS_DESFAZIVEIS.includes(a.estado) || !a.aplicado || !a.aplicado.desfazer) {
-        return H.erroJson(res, 409, `O achado ${id} não tem como ser desfeito: só dá para desfazer o que a ronda aplicou sozinha (ou a proteção provisória aplicada) e deixou o caminho de volta registrado.`);
+      if (!ativa) {
+        return H.erroJson(res, 409, `O achado ${id} não tem como ser desfeito: não há ação aplicada com o caminho de volta registrado.`);
       }
     } else {
+      if (ativa) {
+        return H.erroJson(res, 409, `O achado ${id} já tem uma ação aplicada no servidor. Para aplicar de novo, desfaça antes (botão Desfazer).`);
+      }
       if (a.estado === 'atualizacao-sistema') {
         return H.erroJson(res, 409, `A correção do achado ${id} já existe e entra pela atualização do sistema (automática), então o painel não tem nada a aplicar nem a agendar. Se quiser adiantar, peça ao Admin.`);
       }

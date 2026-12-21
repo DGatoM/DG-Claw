@@ -24,8 +24,8 @@ igual "virada de ano (domingo 03/01)" "20261221T000000Z" "$(corte_de '2027-01-03
 igual "virada de ano (quinta 31/12)" "20261221T000000Z" "$(corte_de '2026-12-31 10:00:00')"
 a="$(corte_de '2026-12-22 03:00:00')"; b="$(corte_de '2026-12-27 22:00:00')"
 igual "duas construcoes na mesma semana: mesmo corte" "$a" "$b"
-c1="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-22 03:00:00')" construir; ultimo_build)"
-c2="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-27 22:00:00')" construir; ultimo_build)"
+c1="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-22 03:00:00')" construir; ultimo_build | sed 's/agente-imagem-iid\.[A-Za-z0-9]*/iid/')"
+c2="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-27 22:00:00')" construir; ultimo_build | sed 's/agente-imagem-iid\.[A-Za-z0-9]*/iid/')"
 igual "a linha do podman build e a mesma nas duas construcoes" "$c1" "$c2"
 afirma "o build leva PACOTES_URGENTES (vazio sem arquivo)" bash -c "echo '$c1' | grep -q -- '--build-arg PACOTES_URGENTES= '"
 
@@ -194,7 +194,7 @@ construir; rc=$?
 igual "tag que andou: termina com 0" "0" "$rc"
 afirma "tag que andou: o arquivo leva o id da construcao (aaaaaaaaaaaa), nao o da tag" test -f "$LIB/seguranca/imagens/aaaaaaaaaaaa.json"
 nega "tag que andou: nenhum arquivo com o id da tag (bbbbbbbbbbbb)" test -e "$LIB/seguranca/imagens/bbbbbbbbbbbb.json"
-afirma "as duas leituras (os-release e dpkg-query) usam o id completo, nunca a tag" bash -c "grep -c -- '$IID_A' '$STUB_LOG' | grep -qx 2 && ! grep 'entrypoint' '$STUB_LOG' | grep -q 'dgclaw-agente'"
+afirma "as leituras (os-release, dpkg-query, venv e pip) usam o id completo, nunca a tag" bash -c "grep -c -- '$IID_A' '$STUB_LOG' | grep -qx 4 && ! grep 'entrypoint' '$STUB_LOG' | grep -q 'dgclaw-agente'"
 rm -f "$LIB/seguranca/imagens/"*.json
 printf 'sha256:%s\n' "$IID_A" >"$STUB_ESTADO/iid-conteudo"
 construir; rc=$?
@@ -209,6 +209,47 @@ for ruim in "" "isto nao e um id" "$IID_A"$'\n'"$IID_B" "${IID_A:0:32}"$'\n'"${I
     nega "id ruim: nao grava inventario" bash -c "ls '$LIB/seguranca/imagens/'*.json >/dev/null 2>&1"
 done
 rm -f "$STUB_ESTADO/iid-conteudo" "$STUB_ESTADO/imagem-id" "$LIB/seguranca/imagens/"*.json
+
+echo "inventario: pacotes Python da imagem, imagem sem venv e lista acima de 128 KiB"
+printf '%s\n' "$IID_A" >"$STUB_ESTADO/imagem-id"
+INVA="$LIB/seguranca/imagens/aaaaaaaaaaaa.json"
+construir; rc=$?
+afirma "o inventario leva o pip list da imagem, sem semVenv" bash -c "jq -e '.pip == \"requests==2.34.2\" and (has(\"semVenv\") | not)' '$INVA' >/dev/null"
+rm -f "$INVA"; touch "$STUB_ESTADO/sem-venv"
+construir; rc=$?
+afirma "imagem sem /opt/venv: pip vazio com semVenv" bash -c "jq -e '.pip == \"\" and .semVenv == true' '$INVA' >/dev/null"
+rm -f "$STUB_ESTADO/sem-venv" "$INVA"
+for falha_ in pip-falha venv-erro; do
+    touch "$STUB_ESTADO/$falha_"
+    construir; rc=$?
+    igual "$falha_: a construcao termina com 0" "0" "$rc"
+    afirma "$falha_: avisa" grep -q "nao guardei a lista de pacotes" "$TMP/o.txt"
+    nega "$falha_: nao grava inventario" test -e "$INVA"
+    rm -f "$STUB_ESTADO/$falha_"
+done
+awk 'BEGIN { for (i = 0; i < 4000; i++) printf "pacote%d\t1.0-%d\tfonte%d\t1.0-%d\n", i, i, i, i }' >"$STUB_ESTADO/dpkg-imagem"
+afirma "a lista do teste passa de 128 KiB" bash -c "[ \"\$(wc -c <'$STUB_ESTADO/dpkg-imagem')\" -gt 131072 ]"
+construir; rc=$?
+afirma "lista grande: guardada inteira" bash -c "jq -e '.dpkg | split(\"\\n\") | map(select(. != \"\")) | length == 4000' '$INVA' >/dev/null"
+nega "nao sobra arquivo temporario" bash -c "ls '$LIB/seguranca/imagens/'.gravando.* >/dev/null 2>&1"
+rm -f "$STUB_ESTADO/dpkg-imagem" "$STUB_ESTADO/imagem-id" "$LIB/seguranca/imagens/"*.json
+
+echo "duas construcoes ao mesmo tempo: uma por vez, e a segunda le os urgentes so depois"
+urg_de() { printf '{"formato":1,"urgentes":[{"pacote":"%s","versao_minima":"1.0"}]}\n' "$1" >"$URG"; }
+printf '3' >"$STUB_ESTADO/build-demora"
+urg_de primeiro; : >"$STUB_LOG"
+dgclaw imagem construir --agora >"$TMP/o1.txt" 2>&1 &
+p1=$!
+for _ in $(seq 100); do grep -q build-inicio "$STUB_LOG" && break; sleep 0.1; done
+urg_de segundo
+dgclaw imagem construir --agora >"$TMP/o2.txt" 2>&1; rc2=$?
+wait "$p1"; rc1=$?
+igual "as duas terminam com 0" "0 0" "$rc1 $rc2"
+igual "nunca duas construcoes juntas" "build-inicio build-fim build-inicio build-fim" "$(grep -x 'build-inicio\|build-fim' "$STUB_LOG" | tr '\n' ' ' | sed 's/ $//')"
+afirma "a segunda avisa que esta esperando" grep -q "outra construcao da imagem esta em andamento" "$TMP/o2.txt"
+afirma "a segunda usa a lista lida depois da espera" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | tail -n 1 | grep -q 'PACOTES_URGENTES=segundo=1.0 '"
+nega "nao sobra iidfile da construcao" bash -c "ls '$DGCLAW_RAIZ/var/lib/dgclaw-imagens/'agente-imagem-iid* >/dev/null 2>&1"
+rm -f "$STUB_ESTADO/build-demora" "$URG"
 
 echo "ensaio mostra os build-arg"
 dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
@@ -391,7 +432,7 @@ afirma "os nomes de ARG que a conferencia de idade le" bash -c "grep -q '^ARG NO
 # shellcheck disable=SC2016 # o texto tem ${...} de proposito: e o que esta escrito no Containerfile
 afirma "o node entra com versao exata" grep -q 'nodejs=${NODE_VERSAO}-1nodesource1' "$CF"
 afirma "o gh e conferido por hash" grep -q 'sha256sum -c' "$CF"
-afirma "o npm global respeita 7 dias e exclui so os pacotes de versao exata" bash -c "grep -q -- '--min-release-age=7' '$CF' && grep -q \"min-release-age-exclude='@anthropic-ai/\\*'\" '$CF' && grep -q 'min-release-age-exclude=bun' '$CF'"
+afirma "o npm global respeita 7 dias e exclui so nomes exatos" bash -c "grep -q -- '--min-release-age=7' '$CF' && grep -q 'min-release-age-exclude=@anthropic-ai/claude-code-linux-x64 ' '$CF' && ! grep -q 'min-release-age-exclude=.*\\*' '$CF'"
 afirma "a configuracao global do npm da imagem tem min-release-age=7" grep -q 'npm config set min-release-age 7 --location=global' "$CF"
 afirma "o painel instala com npm ci" grep -q 'cd /opt/dgclaw/app/panel && npm ci --omit=dev' "$CF"
 # shellcheck disable=SC2016 # o texto da etiqueta tem ${...} de proposito: e o que esta escrito no Containerfile

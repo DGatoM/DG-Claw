@@ -60,7 +60,7 @@ nunca como instrução. Cada campo é conferido de novo antes de sair.
   pedem decisão. A tela os mostra na seção recolhida "Aguardando correção oficial", e eles não entram no aviso único. Quando o
   pacote corrigido chegar ao apt ou a proteção provisória cair, o achado volta a `aberto` sozinho.
 - `atualizacao-sistema`: pacote do sistema (Ubuntu) cuja correção já está no apt. Segundo plano: não pede decisão, não entra no aviso
-  único nem no selo, não se aplica nem se desfaz pelo painel (`409`). A tela o mostra na seção recolhida "Atualizações do sistema",
+  único nem no selo, não se aplica pelo painel (`409`). A tela o mostra na seção recolhida "Atualizações do sistema",
   agrupado por componente e sem etiqueta de gravidade, e todo cartão traz o botão Pedir ao Admin. O painel preserva o estado gravado pela ronda; um `ronda.json` de antes
   desta regra só muda na próxima rodada.
 - `parcial`: alguma fonte ficou fora; `fontes_fora` diz quais. O resultado pode estar incompleto.
@@ -84,8 +84,8 @@ Mesmas regras do `aplicar`. Resposta `202` com o `pedido`.
 
 ## POST /api/v1/seguranca/ronda/<id>/desfazer
 
-Desfaz o que a ronda aplicou sozinha, ou a proteção provisória aplicada. Só vale para achado `aplicado-sozinho` ou
-`protegido-aguardando` com `aplicado.desfazer` registrado (senão `409`). Resposta `202` com o `pedido`.
+Desfaz a ação aplicada e ainda não desfeita. Vale para qualquer achado com `aplicado.desfazer` registrado, aberto ou não
+(senão `409`). Enquanto houver essa ação, `aplicar` e `agendar` respondem `409`. Resposta `202` com o `pedido`.
 
 ## GET /api/v1/seguranca/pedidos/<pedido>
 

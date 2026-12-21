@@ -5,6 +5,7 @@
 #   ps.txt           saída de "podman ps" (nome<TAB>id)
 #   <id>.osrelease   conteúdo do /etc/os-release da imagem <id>
 #   <id>.dpkg        saída do dpkg-query da imagem <id> (pacote, versão, fonte, versão da fonte)
+#   <id>.pip         saída do "pip list --format=freeze" do venv da imagem (sem o arquivo, a imagem não tem /opt/venv)
 D="$STUB_DIR/podman"
 echo "podman $*" >>"$STUB_DIR/chamadas.log"
 [ -e "$D/falha" ] && { echo "Error: podman quebrado de propósito" >&2; exit 125; }
@@ -20,6 +21,8 @@ case "$1" in
         case "$prog" in
             cat) [ -f "$D/$id.osrelease" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.osrelease" ;;
             dpkg-query) [ -f "$D/$id.dpkg" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.dpkg" ;;
+            test) [ -f "$D/$id.pip" ]; exit $? ;;
+            /opt/venv/bin/python) cat "$D/$id.pip"; exit 0 ;;
             *) exit 1 ;;
         esac
         exit 0 ;;

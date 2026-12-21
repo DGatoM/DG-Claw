@@ -319,9 +319,8 @@ class Inventario(Base):
         self.assertEqual(inv["kernel"], "6.8.0-147-generic")
         self.assertEqual(inv["portas_publicas"], [{"porta": 443, "processo": "caddy", "pacote": "caddy"}])
         nomes = {c["nome"] for c in inv["componentes"]}
-        self.assertTrue({"express", "pillow", "openssl"} <= nomes)
-        self.assertTrue({"requests", "urllib3"} <= nomes, "as transitivas do arquivo travado tambem entram")
-        self.assertEqual({c["nome"] for c in inv["componentes"] if c["eco"] == "PyPI"}, {"pillow", "requests", "urllib3"})
+        self.assertTrue({"express", "openssl"} <= nomes)
+        self.assertEqual({c["nome"] for c in inv["componentes"] if c["eco"] == "PyPI"}, set(), "Python vem da imagem, não do arquivo do servidor")
 
     def test_caminho_e_nome_hostis_de_agente_nunca_saem_crus_em_nenhuma_saida(self):
         casa = lambda *x: self.p("var/lib/dgclaw/agentes/luna/home", *x)
@@ -3657,7 +3656,7 @@ class ImagemDosAgentes(Base):
     def test_cada_id_de_imagem_e_lido_uma_vez(self):
         self.ronda("executar", "--sem-avisar")
         primeira = self.log_chamadas().count("podman run")
-        self.assertEqual(primeira, 2, "um id: um run para o os-release e um para o dpkg-query")
+        self.assertEqual(primeira, 3, "um id: os-release, dpkg-query e a conferência do /opt/venv (esta imagem não tem)")
         self.ronda("executar", "--sem-avisar")
         self.assertEqual(self.log_chamadas().count("podman run"), primeira, "o conteúdo de um id não muda: segunda rodada usa o guardado")
         self.assertTrue(os.path.exists(self.p("var/lib/dgclaw/seguranca/imagens.json")))
@@ -3938,7 +3937,7 @@ class ImagemDosAgentes(Base):
     def test_inventario_guardado_na_construcao_e_lido_sem_chamar_o_podman_run(self):
         self.vuln_imagem()
         os.unlink(os.path.join(self.stub, "podman", self.ATUAL + ".dpkg"))   # o podman run NÃO consegue ler esta imagem
-        self.guarda_inventario(self.ATUAL, {"formato": 1, "eco": ECO, "dpkg": "".join("\t".join(x) + "\n" for x in self.ssl)})
+        self.guarda_inventario(self.ATUAL, {"formato": 1, "eco": ECO, "dpkg": "".join("\t".join(x) + "\n" for x in self.ssl), "pip": "", "semVenv": True})
         r = self.ronda("executar", "--sem-avisar")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"))
@@ -4198,37 +4197,55 @@ class EstadoRuim(ImagemDosAgentes):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(self.json_ronda()["parcial"], self.json_ronda().get("fontes"))
 
-    # ---- a ronda le os pacotes Python do arquivo travado da imagem
+    # ---- a ronda le os pacotes Python do venv de cada imagem
 
-    def avisos_da_ronda(self):
-        return json.dumps(self.json_ronda(), ensure_ascii=False)
-
-    def test_requisitos_pip_ausente_ou_ruim_deixa_a_rodada_parcial_e_nao_vira_zero_pacotes(self):
-        arq = self.p("opt/dgclaw/app/container/requisitos-pip.txt")
-        for nome, conteudo in (("ausente", None), ("UTF-8 invalido", b"Pillow==1.0 \xff\n"), ("linha que nao e nome==versao", b"Pillow>=1\n"),
-                               ("zero byte", b""), ("diretorio", "DIR")):
-            with self.subTest(nome):
-                if os.path.isdir(arq):
-                    os.rmdir(arq)
-                elif os.path.lexists(arq):
-                    os.unlink(arq)
-                if conteudo is not None:
-                    self.ruim(arq, conteudo)
-                r = self.ronda("executar", "--sem-avisar")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertTrue(self.json_ronda()["parcial"])
-                self.assertIn("requisitos-pip.txt", self.avisos_da_ronda())
-
-    def test_pacote_python_da_imagem_vulneravel_e_apontado(self):
-        S["osv_paginas"]["PyPI|requests|2.34.2"] = [["GHSA-aaaa-bbbb-cccc"]]
-        S["osv_vulns"]["GHSA-aaaa-bbbb-cccc"] = {
-            "id": "GHSA-aaaa-bbbb-cccc", "aliases": ["CVE-2026-71000"], "summary": "Falha de teste", "details": "x", "published": "2026-10-28T00:00:00Z",
+    def vuln_python(self, versao="2.34.2", vid="GHSA-aaaa-bbbb-cccc"):
+        S["osv_paginas"][f"PyPI|requests|{versao}"] = [[vid]]
+        S["osv_vulns"][vid] = {
+            "id": vid, "aliases": ["CVE-2026-71000"], "summary": "Falha de teste", "details": "x", "published": "2026-10-28T00:00:00Z",
             "database_specific": {"severity": "HIGH"},
             "affected": [{"package": {"ecosystem": "PyPI", "name": "requests"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.35.0"}]}]}]}
-        self.ronda("executar", "--sem-avisar")
+
+    def test_servidor_sem_o_pacote_e_dois_agentes_em_imagens_de_versoes_diferentes(self):
+        self.monta_imagem(self.ANTIGA, self.ssl, atual=False)
+        self.podman(self.ATUAL + ".pip", "requests==2.35.0\n")
+        self.podman(self.ANTIGA + ".pip", "requests==2.34.2\n")
+        self.podman("ps.txt", f"dgclaw-luna\t{self.ANTIGA}\n")
+        self.vuln_python()
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
         a = self.achado("GHSA-aaaa-bbbb-cccc")
-        self.assertIsNotNone(a, "o requests da imagem vem do arquivo travado e entra na ronda")
-        self.assertIn("imagem dos agentes (requisitos-pip.txt)", json.dumps(a["onde"], ensure_ascii=False))
+        self.assertIsNotNone(a, "a imagem antiga ainda tem o pacote vulnerável, mesmo com o arquivo do servidor e a imagem atual sem ele")
+        self.assertEqual(a["onde"], ["imagem dos agentes: pacote requests"])
+        self.assertIn("atualize com dgclaw atualizar", a["como_corrigir"])
+        self.assertEqual(a["correcao"]["tipo"], "nenhuma")
+
+    def test_cache_sem_pip_e_dpkg_malformado_sao_relidos_e_nunca_valem_como_completos(self):
+        self.vuln_imagem()
+        linhas = "".join("\t".join(x) + "\n" for x in self.ssl)
+        for nome, entrada in (("sem pip", {"eco": ECO, "dpkg": linhas}), ("dpkg vazio", {"eco": ECO, "dpkg": "", "pip": "", "semVenv": True}),
+                              ("linha malformada", {"eco": ECO, "dpkg": linhas + "lixo\n", "pip": "", "semVenv": True}),
+                              ("pip vazio sem a marca", {"eco": ECO, "dpkg": linhas, "pip": ""})):
+            with self.subTest(nome):
+                self.escreve(self.p("var/lib/dgclaw/seguranca/imagens.json"), {"formato": 1, "imagens": {self.ATUAL: entrada}})
+                antes = self.log_chamadas().count("podman run")
+                self.ronda("executar", "--sem-avisar")
+                self.assertGreater(self.log_chamadas().count("podman run"), antes, "a entrada inválida é relida")
+                self.assertFalse(self.json_ronda()["parcial"], self.json_ronda().get("fontes"))
+
+    def test_aviso_do_github_so_na_imagem_nunca_escolhe_acao_no_servidor(self):
+        self.podman(self.ATUAL + ".pip", "requests==2.34.2\n")
+        S["advisories"] = [{"ghsa_id": "GHSA-dddd-eeee-ffff", "cve_id": "CVE-2026-72000", "summary": "Falha de teste", "severity": "critical",
+                      "published_at": "2026-10-30T00:00:00Z", "html_url": "https://github.com/advisories/GHSA-dddd-eeee-ffff", "description": "x",
+                      "vulnerabilities": [{"package": {"ecosystem": "pip", "name": "requests"}, "vulnerable_version_range": "< 2.35.0", "first_patched_version": "2.35.0"}]}]
+        self.acao_sysctl_para("CVE-2026-72000")
+        r = self.ronda("executar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        a = self.achado("GHSA-dddd-eeee-ffff")
+        self.assertIsNotNone(a, self.json_ronda().get("fontes"))
+        self.assertEqual(self.sysctl_valor(), "1")
+        self.assertEqual(a["correcao"]["tipo"], "nenhuma")
+        self.assertEqual(self.registros_de_acao(), [])
 
     # ---- D: correcao no servidor so para achado que afeta o servidor
 
@@ -4275,6 +4292,20 @@ class EstadoRuim(ImagemDosAgentes):
         a = self.achado("UBUNTU-CVE-2026-70001")
         self.assertEqual(a["estado"], "aberto")
         self.assertIn("imagem", json.dumps(a["onde"], ensure_ascii=False))
+        # acao ativa: aplicar de novo e recusado (nao grava como anterior o valor ja alterado) e desfazer vale com o achado aberto
+        r = self.ronda("aplicar", "UBUNTU-CVE-2026-70001")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("sudo dgclaw seguranca desfazer", r.stderr)
+        self.assertEqual(len(self.registros_de_acao()), 1)
+        arq = self.p("var/lib/dgclaw/web/seguranca/pedidos", "44444444-aaaa-bbbb.json")
+        self.escreve(arq, {"tipo": "desfazer", "id": "UBUNTU-CVE-2026-70001", "quando": None, "codigo": None, "pedido_em": AGORA, "por": "marta"})
+        r = self.ronda("pedido", arq)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sysctl_valor(), "1")
+        self.assertIsNone(self.achado("UBUNTU-CVE-2026-70001")["aplicado"])
+        self.ronda("executar")
+        self.assertEqual(self.sysctl_valor(), "1", "desfeito pelo dono: a via automatica nao reaplica")
+        self.assertIsNone(self.achado("UBUNTU-CVE-2026-70001")["aplicado"])
 
 
 # EstadoRuim herda so a bancada (setUp e ajudantes) de ImagemDosAgentes: os testes herdados ja rodam na classe de origem.

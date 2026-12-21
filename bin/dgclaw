@@ -3777,13 +3777,14 @@ imagem_urgentes_ler() {
 }
 
 # imagem_inventario_gravar: logo depois de construir, le o os-release e os pacotes (dpkg-query) da imagem pronta e grava
-# $DG_LIB/seguranca/imagens/<id da imagem, 12 caracteres>.json, no formato que a ronda ja guarda ({"eco","dpkg"}). A ronda
+# $DG_LIB/seguranca/imagens/<id da imagem, 12 caracteres>.json, no formato que a ronda ja guarda ({"eco","dpkg","pip"}, com "semVenv" quando a
+# imagem nao tem /opt/venv). A ronda
 # periodica roda numa unidade com ProtectSystem=strict, onde o podman nao consegue criar o container descartavel de uma imagem que
 # ainda nao esta no cache dele; aqui (unidade da construcao, sem esse limite) a leitura funciona. Um arquivo por id: a ronda e a
 # construcao nunca escrevem no mesmo arquivo. Falha na coleta avisa e NAO desfaz a imagem: a ronda tenta o podman como antes e,
 # se tambem falhar, a rodada fica parcial.
 imagem_inventario_gravar() {
-    local iidfile="$1" completo="" id osr dpk dir="$DG_LIB/seguranca/imagens" tmp id_os versao ano mes eco
+    local iidfile="$1" completo="" id osr dpk pip="" sem_venv=false rc=0 dir="$DG_LIB/seguranca/imagens" tmp tmp_dpkg tmp_pip id_os versao ano mes eco
     # O id completo vem do arquivo que o proprio build escreveu (--iidfile), lido uma vez: uma tag (latest) pode andar para outra
     # imagem se uma construcao manual se sobrepuser, e o inventario seria de uma imagem e a chave de outra. Arquivo ausente, vazio,
     # com mais de uma linha ou fora do formato (64 caracteres hexadecimais, com ou sem "sha256:") e "ruim": nao guarda nada.
@@ -3814,16 +3815,31 @@ imagem_inventario_gravar() {
         aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
+    timeout 120 podman run --rm --pull=never --network=none --entrypoint test "$completo" -d /opt/venv >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) if ! pip="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint /opt/venv/bin/python "$completo" -I -m pip --disable-pip-version-check list --format=freeze 2>/dev/null)" || [ -z "$pip" ]; then
+               aviso "o pip list na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+               return 0
+           fi ;;
+        1) sem_venv=true ;;
+        *) aviso "nao consegui conferir o /opt/venv da imagem $id (codigo $rc), entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+           return 0 ;;
+    esac
     criar_pasta 700 0:0 "$dir"
-    tmp="$(mktemp "$dir/.gravando.XXXXXX")" || { aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."; return 0; }
-    if jq -n --arg eco "$eco" --arg dpkg "$dpk" '{formato: 1, eco: $eco, dpkg: $dpkg}' >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$dir/$id.json"; then
+    # As listas vao ao jq por arquivo (--rawfile): como argumento, uma lista com mais de 128 KiB nao cabe na linha de comando.
+    tmp="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_dpkg="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_pip="$(mktemp "$dir/.gravando.XXXXXX")" \
+        || { aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."; return 0; }
+    if printf '%s\n' "$dpk" >"$tmp_dpkg" && printf '%s' "$pip" >"$tmp_pip" \
+       && jq -n --arg eco "$eco" --rawfile dpkg "$tmp_dpkg" --rawfile pip "$tmp_pip" --argjson semVenv "$sem_venv" \
+            '{formato: 1, eco: $eco, dpkg: $dpkg, pip: $pip} + (if $semVenv then {semVenv: true} else {} end)' >"$tmp" \
+       && chmod 600 "$tmp" && mv -f "$tmp" "$dir/$id.json"; then
         info "lista de pacotes da imagem $id guardada para a ronda de seguranca ($dir/$id.json)"
         # guarda so os 5 inventarios mais recentes (um por imagem construida)
         find "$dir" -maxdepth 1 -name '[0-9a-f]*.json' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | while IFS= read -r velho; do rm -f -- "$velho"; done
     else
-        rm -f "$tmp"
         aviso "nao consegui gravar $dir/$id.json; a ronda tenta ler a imagem sozinha."
     fi
+    rm -f "$tmp" "$tmp_dpkg" "$tmp_pip"
     return 0
 }
 
@@ -3859,6 +3875,20 @@ imagem_construir() {
             else
                 aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
             fi
+            # Uma construcao por vez, da leitura dos urgentes a gravacao do inventario: duas juntas podiam publicar as tags
+            # fora de ordem e trazer de volta um pacote ja corrigido. Instalacao, atualizacao e a unidade passam por aqui.
+            local trava_construir
+            if [ "$ENSAIO" != 1 ]; then
+                exigir_ferramentas flock
+                criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
+                exec {trava_construir}>>"$R/var/lib/dgclaw-imagens/construir.lock" \
+                    || falha "nao consegui abrir a trava da construcao da imagem em $R/var/lib/dgclaw-imagens." "confira se voce e root e repita: dgclaw imagem construir --agora"
+                if ! flock -n "$trava_construir"; then
+                    aviso "outra construcao da imagem esta em andamento; espero ela terminar para comecar esta."
+                    flock -w 3600 "$trava_construir" \
+                        || falha "a outra construcao da imagem nao terminou em 1 hora; nao construi." "veja $log e, quando ela terminar: dgclaw imagem construir --agora"
+                fi
+            fi
             imagem_urgentes_ler
             urgentes="$IMAGEM_URGENTES"
             if [ "$ENSAIO" = 1 ]; then
@@ -3867,9 +3897,9 @@ imagem_construir() {
             fi
             passo "Construindo a imagem (log em $log)"
             [ -z "$urgentes" ] || info "pacotes urgentes apontados pela ronda: $urgentes"
-            local rc=0 iid="$R/var/lib/dgclaw-imagens/agente-imagem-iid"
-            criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
-            rm -f "$iid"   # o podman cria o arquivo; um arquivo que ja existia nao e o id desta construcao
+            local rc=0 iid
+            iid="$(mktemp "$R/var/lib/dgclaw-imagens/agente-imagem-iid.XXXXXX")" \
+                || falha "nao consegui criar um arquivo em $R/var/lib/dgclaw-imagens." "confira o espaco em disco e repita: dgclaw imagem construir --agora"
             # Mesmo motivo do --http-proxy=false do create: um proxy local do host nao existe
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
             # Chamado pela unidade dgclaw-imagem.service, a saida ja vai para o proprio log: o tee repetiria cada linha.
@@ -3883,6 +3913,7 @@ imagem_construir() {
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
             imagem_inventario_gravar "$iid"
             rm -f "$iid"
+            exec {trava_construir}>&-
             ok "imagem pronta"
             ;;
         *) falha "opcao desconhecida: $1" "use: dgclaw imagem construir [--agora]" ;;

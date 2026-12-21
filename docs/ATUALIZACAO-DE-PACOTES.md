@@ -12,6 +12,10 @@ Este documento diz como o DG Claw decide quando um pacote novo (npm, sistema da 
 A espera existe por causa dos ataques à cadeia de fornecimento: um pacote legítimo é invadido, sai uma versão com código
 malicioso, e em geral ela é descoberta e retirada em poucos dias.
 
+No Python, a espera vale para cada arquivo travado: a data é a do arquivo mais recente entre os hashes listados. Hash
+acrescentado numa versão que já estava na base tem a data do arquivo dele conferida, e hash que o PyPI não conhece sempre
+reprova. O GitHub CLI também tem via urgente, com o aviso oficial do pacote Go `github.com/cli/cli/v2`.
+
 Uma versão só vale como **urgente** quando as quatro condições são verdadeiras:
 
 1. existe um aviso em **fonte oficial**: CVE, GHSA ou a lista KEV da CISA (falhas em exploração);
@@ -46,7 +50,18 @@ A correção põe a **data de corte** dentro do comando: data nova, camada nova.
 | Node, GitHub CLI, Claude Code, Codex, Bun, npm | versão exata no Containerfile; a conferência do repositório recusa versão com menos de 7 dias | a mesma conferência aceita com aviso oficial |
 | Imagem base (`ubuntu:24.04`) | fixada por digest; o Dependabot propõe o novo depois de 7 dias | os pacotes dela seguem a via urgente do `apt` |
 | Dependências npm do projeto | `package-lock.json` e `npm ci`; Dependabot com `cooldown` de 7 dias | o `cooldown` não vale para atualização de segurança do Dependabot |
-| `npm install` feito pelo agente dentro da máquina dele | `min-release-age=7` na configuração global do npm | `--min-release-age=0` naquele comando, com aviso oficial conferido |
+| `npm install` feito pelo agente dentro da máquina dele | `min-release-age=7` na configuração global do npm | versão exata, na menor versão que corrige, com `--min-release-age-exclude=<pacote>`, só com aviso oficial de gravidade alta ou crítica ou na KEV |
+
+**Isenções do npm na imagem.** O `Containerfile` tira da espera do npm só nomes exatos: o pacote de versão fixa e os
+binários de Linux dele. A conferência lê as `optionalDependencies` desses pacotes e confere a idade de cada binário (a
+dispensa só é herdada quando o pacote principal é urgente com aviso). Curinga, ou nome que não seja um pino nem um binário
+dele, reprova.
+
+**De onde a ronda lê cada pacote.** O que está na imagem dos agentes é lido da própria imagem, por ID: os pacotes do Ubuntu
+(`dpkg`) e os pacotes Python do `/opt/venv` (`pip list`). Um achado só da imagem nunca dispara ação no servidor.
+
+**Uma construção por vez.** `dgclaw imagem construir --agora` segura uma trava da leitura dos urgentes até a gravação do
+inventário; quem chega depois espera.
 
 **A conferência roda com o verificador da revisão base.** No PR, o job "idade dos pacotes" executa o
 `scripts/conferir-idade-pacotes.mjs` como ele está na base do PR (o commit já aprovado), e lê os arquivos do PR
@@ -64,8 +79,7 @@ com variável (`ARG`) reprovam. Os pacotes Python ficam num arquivo só, `contai
 transitivas, cada linha com `nome==versão` e o `--hash=sha256` de cada arquivo publicado (as wheels de amd64 e de arm64 entram). Ele é gerado de
 `container/requisitos-pip.in` (as diretas), com o comando que está no cabeçalho do arquivo. O `Containerfile` só pode instalar com
 `pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/<arquivo>` (e depois roda `pip check`): pacote direto no comando,
-linha sem versão fixa ou sem hash, arquivo ausente ou uma das três opções faltando reprovam. A ronda de segurança lê o mesmo arquivo
-para saber quais pacotes Python a imagem tem. Cada linha tem a idade conferida, e uma transitiva nova **não herda** a dispensa da
+linha sem versão fixa ou sem hash, arquivo ausente ou uma das três opções faltando reprovam. Cada linha tem a idade conferida, e uma transitiva nova **não herda** a dispensa da
 direta que a trouxe: ou tem 7 dias, ou tem aviso oficial próprio. Se a versão resolvida for recente, o arquivo é gerado com a anterior compatível
 (`--exclude-newer`). Se uma transitiva não tiver wheel para uma das arquiteturas, a geração para, sem afrouxar o `--only-binary`. Um
 `npm-shrinkwrap.json` em qualquer projeto também reprova, porque o npm o prefere ao `package-lock.json` e instalaria uma
@@ -98,6 +112,7 @@ e construir de novo na mesma semana aproveita o que já está pronto.
 
 ## Limites
 
+- **Pacotes npm globais da imagem** (Claude Code, Codex, Bun, npm): a ronda não os lê da imagem.
 - **Google Chrome:** o repositório do Google só oferece a versão atual, então ele entra sem espera.
 - **ARM (arm64):** o snapshot do Ubuntu não atende essa arquitetura. Os pacotes do Ubuntu entram sem espera. A camada do
   `apt` é refeita toda semana mesmo assim: a construção leva `PACOTES_SEMANA` (a mesma segunda-feira do corte) no comando

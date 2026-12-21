@@ -773,3 +773,75 @@ test("C: transitiva nova nao herda a dispensa da direta: ou tem 7 dias, ou tem a
   r = await roda({ dados: { reqAntes: antes, reqDepois: depois }, urgentes: proprio, f: fontes({ datas, avisos: { [GHSA]: aviso, "GHSA-wxyz-wxyz-wxyz": avisoIdna } }) });
   assert.equal(estado(r, "idna").estado, "urgente");
 });
+
+// ---------------------------------------------------------------------------
+// Hash novo em versão antiga, GitHub CLI e isenções do npm
+// ---------------------------------------------------------------------------
+
+const travadoCom = (v, ...hs) => `requests==${v} ${hs.map(H).join(" ")}\n`;
+
+test("hash acrescentado numa versão igual vira pedido só com o hash novo; a data é a do arquivo", async () => {
+  const dados = { reqAntes: travadoCom("2.34.2", "a"), reqDepois: travadoCom("2.34.2", "a", "c") };
+  const f = fontes();
+  let vistos = null;
+  f.publicadoEm = async (p) => { vistos = p.hashes; return ha(1); };
+  let r = await roda({ dados, f });
+  assert.equal(estado(r, "requests").estado, "segurada");
+  assert.deepEqual(vistos, ["c".repeat(64)]);
+  // com aviso oficial que cita a versão como a corrigida, a idade é dispensada também para o arquivo
+  const aviso = osv({ pacote: "requests", eco: "PyPI", fixed: "2.34.2", introduced: "2.0.0" });
+  r = await roda({ dados, urgentes: [{ ecossistema: "PyPI", pacote: "requests", versao: "2.34.2", aviso: GHSA }], f: fontes({ datas: { "requests@2.34.2": ha(1) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "requests").estado, "urgente", estado(r, "requests").motivo);
+});
+
+test("PyPI: a data vale pelos arquivos travados, e hash que o PyPI não tem sempre reprova", async () => {
+  const original = globalThis.fetch;
+  const arquivo = (c, dias) => ({ digests: { sha256: c.repeat(64) }, upload_time_iso_8601: ha(dias).toISOString() });
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, url: String(url), body: [Buffer.from(JSON.stringify({ urls: [arquivo("a", 40), arquivo("b", 30), arquivo("c", 1)] }))] });
+  try {
+    const f = fontesReais({});
+    const p = { eco: "PyPI", pacote: "requests", versao: "2.34.2" };
+    assert.equal((await f.publicadoEm({ ...p, hashes: ["a".repeat(64), "b".repeat(64)] })).toISOString(), ha(30).toISOString());
+    await assert.rejects(f.publicadoEm({ ...p, hashes: ["d".repeat(64)] }), /não tem, em requests 2.34.2, um arquivo com o hash/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("GitHub CLI urgente: aviso do módulo Go github.com/cli/cli/v2, na menor versão que corrige", async () => {
+  const dados = (v) => ({ containerAntes: cf(), containerDepois: cf({ pinos: { GH_VERSAO: v } }) });
+  const aviso = osv({ eco: "Go", pacote: "github.com/cli/cli/v2", fixed: "2.107.1", introduced: "0" });
+  const urg = (v) => [{ ecossistema: "gh", pacote: "cli/cli", versao: v, aviso: GHSA }];
+  let r = await roda({ dados: dados("2.107.1"), urgentes: urg("2.107.1"), f: fontes({ datas: { "cli/cli@2.107.1": ha(1) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "cli/cli").estado, "urgente", estado(r, "cli/cli").motivo);
+  r = await roda({ dados: dados("2.108.0"), urgentes: urg("2.108.0"), f: fontes({ datas: { "cli/cli@2.108.0": ha(1) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "cli/cli").estado, "reprovada");
+});
+
+const comIsencoes = (nomes, pinos = {}) => cf({ pinos, extra: `RUN npm install -g ${nomes.map((n) => `--min-release-age-exclude=${n}`).join(" ")} x\n` });
+function fontesBin({ datas = {}, avisos = {}, opcionais = {} }) {
+  return { ...fontes({ datas, avisos }), async opcionais({ pacote }) { return opcionais[pacote] ?? {}; } };
+}
+
+test("binário por plataforma do pino isento tem a idade conferida e só herda a dispensa do principal urgente", async () => {
+  const dados = { containerAntes: comIsencoes(["bun", "@oven/bun-linux-x64"]), containerDepois: comIsencoes(["bun", "@oven/bun-linux-x64"], { BUN_VERSAO: "1.4.6" }) };
+  const opcionais = { bun: { "@oven/bun-linux-x64": "1.4.6" } };
+  const datas = { "bun@1.4.6": ha(10), "@oven/bun-linux-x64@1.4.6": ha(1) };
+  let r = await roda({ dados, f: fontesBin({ datas, opcionais }) });
+  assert.equal(estado(r, "@oven/bun-linux-x64").estado, "segurada");
+  const urg = [{ ecossistema: "npm", pacote: "bun", versao: "1.4.6", aviso: GHSA }];
+  r = await roda({ dados, urgentes: urg, f: fontesBin({ datas: { ...datas, "bun@1.4.6": ha(1) }, opcionais, avisos: { [GHSA]: osv({ pacote: "bun", fixed: "1.4.6" }) } }) });
+  assert.equal(estado(r, "bun").estado, "urgente", estado(r, "bun").motivo);
+  assert.equal(estado(r, "@oven/bun-linux-x64").estado, "urgente");
+});
+
+test("alias npm: (binários do Codex) é conferido como versão do próprio pacote", async () => {
+  const dados = { containerAntes: cf(), containerDepois: comIsencoes(["@openai/codex"]) };
+  const r = await roda({ dados, f: fontesBin({ datas: { "@openai/codex@0.167.1-linux-x64": ha(9) }, opcionais: { "@openai/codex": { "@openai/codex-linux-x64": "npm:@openai/codex@0.167.1-linux-x64" } } }) });
+  assert.deepEqual(r.map((x) => `${x.pedido.pacote}@${x.pedido.versao} ${x.estado}`), ["@openai/codex@0.167.1 reprovada", "@openai/codex@0.167.1-linux-x64 ok"]);
+});
+
+test("isenção com curinga ou de nome que não foi conferido reprova", async () => {
+  quebra({ containerDepois: comIsencoes(["'@oven/*'"]) }, /sem curinga/);
+  const r = await roda({ dados: { containerAntes: cf(), containerDepois: comIsencoes(["bun", "left-pad"]) }, f: fontesBin({ datas: { "bun@1.4.5": ha(30) } }) });
+  assert.equal(estado(r, "left-pad").estado, "reprovada");
+  assert.match(estado(r, "left-pad").motivo, /não foi conferido/);
+});

@@ -7,7 +7,7 @@
 // versionados e os pinos do container/Containerfile (Claude Code, Codex, Bun, npm, Node, GitHub CLI e
 // pacotes Python). Versão publicada há 7 dias ou mais passa. Versão mais nova só passa como urgente:
 // precisa de entrada em seguranca/pacotes-urgentes.json E de um aviso oficial (CVE ou GHSA, lido na
-// hora no OSV.dev ou, para o Node, no nodejs/security-wg) que cite o pacote, traga a versão
+// hora no OSV.dev ou, para o Node, no nodejs/security-wg; o do GitHub CLI é o do pacote Go github.com/cli/cli/v2) que cite o pacote, traga a versão
 // corrigida, seja de gravidade alta ou crítica (ou esteja na lista KEV da CISA) e peça a MENOR
 // versão que corrige. Texto do próprio pacote nunca é lido: quem invade um pacote escreve o texto dele.
 //
@@ -36,7 +36,9 @@ const RE_VERSAO = /^[0-9][0-9A-Za-z.+!_-]{0,63}$/;
 const RE_AVISO = /^(CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/;
 const RE_REF = /^[A-Za-z0-9._/~^@-]{1,200}$/;
 
-const ECOSSISTEMAS_URGENTES = ["npm", "PyPI", "node"];
+const ECOSSISTEMAS_URGENTES = ["npm", "PyPI", "node", "gh"];
+// O aviso do GitHub CLI é publicado para o módulo Go dele.
+const PACOTE_DO_AVISO = { gh: { eco: "Go", pacote: "github.com/cli/cli/v2" } };
 
 // Pinos do Containerfile: ARG -> onde a data de publicação é consultada.
 const PINOS_ARG = {
@@ -404,7 +406,7 @@ export function decidir({ pedido, agora, publicadoEm, erroData = null, urgente =
   if (!aviso || aviso.erro || !aviso.bruto) {
     return { estado: "reprovada", libera, motivo: `${quando}; urgência pedida (${urgente.aviso}), mas ${aviso?.erro ?? `a fonte oficial não tem o aviso ${urgente.aviso}`}` };
   }
-  const leitura = pedido.eco === "node" ? lerAvisoNode(aviso.bruto) : lerAvisoOsv(aviso.bruto, pedido);
+  const leitura = pedido.eco === "node" ? lerAvisoNode(aviso.bruto) : lerAvisoOsv(aviso.bruto, PACOTE_DO_AVISO[pedido.eco] ?? pedido);
   const gravidadeBasta = ["HIGH", "CRITICAL"].includes(leitura.rotulo) || (leitura.nota !== null && leitura.nota >= 7);
   if (!gravidadeBasta && !kev && erroKev) {
     return { estado: "reprovada", libera, motivo: `${quando}; urgência pedida (${urgente.aviso}), mas a lista KEV não respondeu: ${erroKev}` };
@@ -542,7 +544,7 @@ export function pinosDeRequisitos(texto, nome, { exigirHash = false } = {}) {
     const m = RE_REQUISITO.exec(linha);
     if (!m) problemas.push(`${nome}, linha ${inicio}: não está no formato nome==versão`);
     else if (exigirHash && !/--hash=sha256:/.test(m[3])) problemas.push(`${nome}, linha ${inicio}: falta o --hash=sha256 (o arquivo travado precisa do hash de cada pacote)`);
-    else pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: `Python (${nome})`, hashes: (m[3].match(/--hash=sha256:[0-9a-f]{64}/g) ?? []).length });
+    else pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: `Python (${nome})`, hashes: [...m[3].matchAll(/--hash=sha256:([0-9a-f]{64})/g)].map((h) => h[1]) });
   }
   if (pinos.length === 0 && problemas.length === 0) problemas.push(`${nome} está vazio`);
   return { pinos, problemas };
@@ -607,6 +609,15 @@ export function pinosDoContainerfile(texto) {
   }
   if (requisitos.size === 0) problemas.push("não achei nenhum pip install -r com arquivo de requisitos em container/");
 
+  // Isenção da espera do npm: um nome exato por vez. Quem confere se o nome é um pino ou um binário dele é `conferir`.
+  const isentos = [];
+  for (const m of junto.matchAll(/min-release-age-exclude(=?)("[^"]*"|'[^']*'|[^\s;&|]*)/g)) {
+    const nome = m[2].replace(/^["']|["']$/g, "");
+    if (m[1] !== "=" || !RE_NPM.test(nome)) {
+      problemas.push(`linha ${origem[m.index] ?? "?"}: a isenção min-release-age-exclude tem de ser =<nome exato do pacote>, sem curinga`);
+    } else isentos.push(nome);
+  }
+
   // FROM: tudo que não é um estágio já declarado precisa de digest
   const digests = [];
   const declarados = new Set();
@@ -629,7 +640,7 @@ export function pinosDoContainerfile(texto) {
   if (new Set(digests.map((d) => `${d.nome}:${d.tag}@${d.digest}`)).size > 1) {
     problemas.push("os FROM da imagem base usam digests (ou tags) diferentes entre si; todos os estágios têm de usar o mesmo");
   }
-  return { pinos, digests, requisitos: [...requisitos], problemas };
+  return { pinos, digests, requisitos: [...requisitos], isentos: [...new Set(isentos)].sort(), problemas };
 }
 
 /**
@@ -650,9 +661,11 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
   const sha = resolve(base, `não achei a base '${base}' neste repositório. No CI use fetch-depth: 0; local, rode 'git fetch origin'.`);
   const shaPr = resolve(commit, `não achei o commit '${commit}' do PR neste repositório.`);
   const novos = new Map();
-  const registra = (eco, pacote, versao, anteriores, onde, problema = null) => {
+  const registra = (eco, pacote, versao, anteriores, onde, problema = null, extra = {}) => {
     const chave = `${eco}\0${pacote}\0${versao}`;
     const e = novos.get(chave) ?? { eco, pacote, versao, anteriores: [], onde: new Set(), problemas: new Set() };
+    const hashes = extra.hashes ? [...new Set([...(e.hashes ?? []), ...extra.hashes])] : null;
+    Object.assign(e, extra, hashes ? { hashes } : {});
     if (problema) e.problemas.add(problema);
     for (const a of anteriores) if (!e.anteriores.includes(a)) e.anteriores.push(a);
     e.onde.add(onde);
@@ -694,7 +707,7 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
   if (textoCf !== null) {
     const depois = pinosDoContainerfile(textoCf);
     const baseTexto = lerDoCommit(raiz, sha, cf);
-    const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [], requisitos: [] };
+    const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [], requisitos: [], isentos: [] };
     const python = [];
     const pythonAntes = [];
     for (const nome of depois.requisitos) {
@@ -711,11 +724,23 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
       throw new Error(`${cf}: ${depois.problemas.join("; ")}. A conferência de idade não consegue ver todos os pinos, então não aprova. Restaure os pinos ou ajuste scripts/conferir-idade-pacotes.mjs se o formato mudou de propósito.`);
     }
     // requisitos que a base ainda tinha dentro do próprio Containerfile (formato antigo) não contam como pino anterior: o pacote é conferido como novo
+    const mudouIsencao = JSON.stringify(depois.isentos) !== JSON.stringify(antes.isentos);
     for (const p of [...depois.pinos, ...python]) {
       const base = [...antes.pinos, ...pythonAntes];
       const mesmos = base.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
-      if (mesmos.some((a) => a.versao === p.versao)) continue;
-      registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), `${cf} (${p.rotulo})`);
+      const onde = `${cf} (${p.rotulo})`;
+      const iguais = mesmos.filter((a) => a.versao === p.versao);
+      // Pino npm fora da espera: os binários por plataforma dele são conferidos junto (e de novo se a lista de isenções mudar).
+      const isento = p.eco === "npm" && depois.isentos.includes(p.pacote);
+      if (iguais.length === 0) {
+        registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), onde, null, { ...(p.hashes ? { hashes: p.hashes } : {}), ...(isento ? { isentos: depois.isentos } : {}) });
+      } else if (p.eco === "PyPI") {
+        // Mesma versão com hash que a base não tinha: o PyPI aceita arquivo novo em versão antiga. Sem versão de base: o aviso tem de citar esta.
+        const novosHashes = p.hashes.filter((h) => !iguais.some((a) => a.hashes.includes(h)));
+        if (novosHashes.length > 0) registra(p.eco, p.pacote, p.versao, [], onde, null, { hashes: novosHashes });
+      } else if (isento && mudouIsencao) {
+        registra(p.eco, p.pacote, p.versao, [], onde, null, { isentos: depois.isentos });
+      }
     }
     const novo = depois.digests[0];
     const digestsBase = antes.digests.filter((d) => d.nome === novo.nome && d.tag === novo.tag).map((d) => d.digest);
@@ -828,14 +853,26 @@ export function fontesReais(env = process.env) {
   const kev = memoriza(() => baixarJson("lista KEV da CISA", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"));
   const token = env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {};
   return {
-    async publicadoEm({ eco, pacote, versao }) {
+    /** optionalDependencies (os binários por plataforma) de uma versão npm, lidas do registro. */
+    async opcionais({ pacote, versao }) {
+      const manifesto = (await npm(pacote))?.versions?.[versao];
+      if (!manifesto) throw new Error(`o registro do npm não tem o manifesto de ${pacote}@${versao}`);
+      return manifesto.optionalDependencies ?? {};
+    },
+    async publicadoEm({ eco, pacote, versao, hashes }) {
       let texto = null;
       if (eco === "npm") {
         texto = (await npm(pacote))?.time?.[versao] ?? null;
       } else if (eco === "PyPI") {
         const j = await baixarJson("PyPI", `https://pypi.org/pypi/${encodeURIComponent(pacote)}/${encodeURIComponent(versao)}/json`);
-        // A mais NOVA: um arquivo (wheel) pode ser acrescentado depois a uma versão antiga.
-        const datas = (j?.urls ?? []).map((u) => u.upload_time_iso_8601).filter(Boolean).sort();
+        // A mais NOVA entre os arquivos travados: uma wheel pode ser acrescentada depois a uma versão antiga.
+        const arquivos = j?.urls ?? [];
+        const travados = (hashes ?? []).map((h) => {
+          const a = arquivos.find((u) => u.digests?.sha256 === h);
+          if (!a?.upload_time_iso_8601) throw new Error(`o PyPI não tem, em ${pacote} ${versao}, um arquivo com o hash sha256:${h.slice(0, 12)}...; regere o arquivo travado`);
+          return a;
+        });
+        const datas = (hashes ? travados : arquivos).map((u) => u.upload_time_iso_8601).filter(Boolean).sort();
         texto = datas.at(-1) ?? null;
       } else if (eco === "node") {
         const item = ((await indiceNode("x")) ?? []).find((v) => v.version === `v${versao}`);
@@ -899,7 +936,7 @@ function nomeValido(p) {
 export async function conferir(pedidos, { fontes, agora = new Date(), urgentes = [] }) {
   let kevCarregado;
   const carregaKev = () => (kevCarregado ??= fontes.kev().then((s) => ({ kev: s, erroKev: null }), (e) => ({ kev: null, erroKev: e.message })));
-  return emParalelo(pedidos, SIMULTANEOS, async (pedido) => {
+  const um = async (pedido) => {
     if (pedido.problemas?.length) return { pedido, estado: "reprovada", motivo: pedido.problemas.join("; ") };
     const invalido = nomeValido(pedido);
     if (invalido) return { pedido, estado: "reprovada", motivo: `${invalido}; não dá para consultar a data com segurança` };
@@ -924,7 +961,42 @@ export async function conferir(pedidos, { fontes, agora = new Date(), urgentes =
       ({ kev, erroKev } = await carregaKev());
     }
     return { pedido, ...decidir({ pedido, agora, publicadoEm, erroData, urgente, aviso, kev, erroKev }) };
-  });
+  };
+  const resultados = await emParalelo(pedidos, SIMULTANEOS, um);
+
+  // Binários por plataforma dos pinos isentos: cada um tem a idade conferida e só herda a dispensa de um pino principal urgente.
+  const comIsencao = resultados.filter((r) => r.pedido.isentos);
+  if (comIsencao.length === 0) return resultados;
+  const isentos = [...new Set(comIsencao.flatMap((r) => r.pedido.isentos))];
+  const conferidos = new Set(comIsencao.map((r) => r.pedido.pacote));
+  const filhos = [];
+  let falhou = false;
+  for (const principal of comIsencao) {
+    const { pacote, versao, onde } = principal.pedido;
+    let opcionais;
+    try {
+      opcionais = await fontes.opcionais(principal.pedido);
+    } catch (e) {
+      falhou = true;
+      filhos.push({ pedido: { ...principal.pedido, pacote: `${pacote} (binários)` }, estado: "reprovada", motivo: `não consegui listar os binários por plataforma de ${pacote}@${versao}: ${e.message}` });
+      continue;
+    }
+    for (const [nome, spec] of Object.entries(opcionais)) {
+      const alias = /^npm:((?:@[^@/]+\/)?[^@]+)@(.+)$/.exec(String(spec));
+      const filho = { eco: "npm", pacote: alias?.[1] ?? nome, versao: alias?.[2] ?? String(spec), anteriores: [], onde: [...onde, `binário de ${pacote}`], problemas: [] };
+      conferidos.add(filho.pacote);
+      const r = await um(filho);
+      if (r.estado === "segurada" && principal.estado === "urgente") {
+        filhos.push({ pedido: filho, estado: "urgente", motivo: `${r.motivo}; acompanha ${pacote} ${versao}, urgente com aviso oficial` });
+      } else filhos.push(r);
+    }
+  }
+  for (const nome of falhou ? [] : isentos) {
+    if (conferidos.has(nome)) continue;
+    filhos.push({ pedido: { eco: "npm", pacote: nome, versao: "-", anteriores: [], onde: ["container/Containerfile (min-release-age-exclude)"] }, estado: "reprovada",
+      motivo: "está isento da espera, mas não é um pino do Containerfile nem um binário por plataforma dele, então não foi conferido; tire a isenção" });
+  }
+  return [...resultados, ...filhos];
 }
 
 const ROTULOS = { ok: "ok       ", segurada: "SEGURADA ", urgente: "URGENTE  ", reprovada: "REPROVADA" };
