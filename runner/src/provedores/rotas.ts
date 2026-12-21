@@ -109,7 +109,7 @@ export async function tratarRotasDeProvedor(
   if (rota === "/api/provedor" && metodo === "GET") {
     const s = achar(res, gerente, doQuery);
     if (!s) return true;
-    const { escolha, catalogo } = s.lerEscolha();
+    const { escolha, catalogo, avisoDeModelo } = s.lerEscolha();
     const amb = s.ambienteDaEscolha(escolha, catalogo);
     const home = amb.codexHome ?? undefined;
     // ?fresco=1: sem o cache de 60 s, para quem vai decidir algo a partir do resultado (o Web, antes de deixar um colaborador
@@ -146,6 +146,7 @@ export async function tratarRotasDeProvedor(
       modelo: escolha.modelo,
       rotulo: rotuloSeguro(catalogo, escolha.provedor, escolha.auth, escolha.modelo, home),
       origem: escolha.origem,
+      ...(avisoDeModelo ? { avisoDeModelo } : {}),
       disponiveis: provedoresDisponiveis(catalogo, amb.env.PATH ?? process.env.PATH),
       conferido,
       ...(fresco ? { fresco: true } : {}),

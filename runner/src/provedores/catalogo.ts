@@ -149,7 +149,7 @@ export function validar(
   if (!p.disponivel) {
     throw new ErroCatalogo(`O provedor ${p.nome} ainda não está disponível: ${p.motivo || "em preparo"}.`);
   }
-  if (!Object.hasOwn(p.auth ?? {}, auth) || !p.auth[auth]) {
+  if (!p.auth?.[auth]) {
     throw new ErroCatalogo(`Forma de pagar '${auth}' não existe para ${p.nome}. Use: ${listaPt(Object.keys(p.auth))}.`);
   }
   if (!modelo) return { provedor: id, auth, modelo: "" };

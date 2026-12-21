@@ -177,9 +177,7 @@ a partir da pasta do runner).
 (não passa `--model`/`-m`).
 
 **Precedência da escolha** (a primeira válida vence; uma inválida é registrada com o que veio,
-de onde, e o que fazer, e cai para a seguinte, sem derrubar a principal; quando o nível diz o
-provedor e só o modelo é inválido, valem o provedor e a forma de pagar daquele nível, com o modelo padrão;
-no Codex com restrições ativas, o nível cai para o seguinte):
+de onde, e o que fazer, e cai para a seguinte, sem derrubar a principal):
 
 1. `provedor.json` da sessão (`<pasta de estado>/provedor.json`; paralela em
    `sessoes/<id>/provedor.json`), escrito só pelo runner;
@@ -227,7 +225,7 @@ Erro sempre `{success:false, error, howToFix, code}`.
 
 | Rota | Para quê |
 |---|---|
-| `GET /api/provedor` | escolha efetiva, rótulo, origem, `conferido` (comando do próprio CLI, cache de 60 s, nunca espera mais de 3 s), `login` e, na principal, `canais` |
+| `GET /api/provedor` | escolha efetiva, rótulo, origem, `conferido` (comando do próprio CLI, cache de 60 s, nunca espera mais de 3 s), `login`, `avisoDeModelo` (só quando o modelo pedido não foi reconhecido e o agente abriu com outra escolha) e, na principal, `canais` |
 | `POST /api/provedor` | `{provedor, auth, modelo, reiniciar=true}`: valida pelo catálogo, grava o `provedor.json` e reinicia (conversa nova). Recusa com 400 qualquer corpo com chave ou segredo: a chave vai pelo Cofre do painel |
 | `POST /api/provedor/login` | inicia o login assistido (só `assinatura`) num PTY à parte |
 | `GET /api/provedor/login` | `{estado, link?, codigoDispositivo?, mensagem?}` |

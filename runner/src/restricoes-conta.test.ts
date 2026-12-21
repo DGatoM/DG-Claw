@@ -23,14 +23,14 @@ const COM_TRAVA = '{"versao":1,"sem_bash":true,"sem_enviar_arquivo":false,"escri
 let n = 0;
 const abertas: Array<{ parar(m: string): void }> = [];
 const servidores: Array<{ fechar(): void }> = [];
-async function nova(config: Record<string, unknown> = {}) {
+async function nova() {
   n += 1;
   const id = `rc-${n}`;
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });
   const ref: { s?: InstanceType<typeof Sessao> } = {};
   const hooks = await abrirServidorDeHooks(() => ref.s);
-  const cfg = { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions", ...config };
+  const cfg = { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" };
   const s = new Sessao({ id, slug: id, config: cfg as never }, hooks.porta, { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta } as never);
   ref.s = s;
   abertas.push(s);
@@ -227,15 +227,4 @@ test("classificação da conta: a mesma regra da CLI", () => {
   assert.equal(c('{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'), "sem");
   assert.equal(c("[]"), "duvida");
   assert.equal(c(""), "duvida");
-});
-
-test("agente do Codex com modelo fora da lista: a sessão lê o restricoes.json ao resolver a escolha", async () => {
-  const s = await nova({ provider: "codex-cli", model: "modelo-que-nao-existe" });
-  assert.equal(s.lerEscolha().escolha.provedor, "codex");
-  for (const conteudo of [COM_TRAVA, "{isto não é json"]) {
-    restringir(conteudo);
-    assert.equal(s.lerEscolha().escolha.provedor, "claude");
-  }
-  restringir(null);
-  assert.equal(s.lerEscolha().escolha.provedor, "codex");
 });

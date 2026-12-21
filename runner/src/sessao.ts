@@ -36,7 +36,7 @@ import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEs
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
 import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
-import { conferirContaComRestricoes, lerRestricoes } from "./restricoes-conta.js";
+import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
   BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
@@ -568,7 +568,6 @@ export class Sessao extends EventEmitter {
       sessao: this.escolhaDescrita,
       config: { provider: cfg.provider, model: cfg.model, auth: cfg.auth },
       codexHome: this.codexHomeParaModelos(),
-      restricaoAtiva: () => lerRestricoes().ativa,
     });
   }
 
@@ -639,7 +638,14 @@ export class Sessao extends EventEmitter {
   /** Só a falta de login ou de chave (a checagem do motor), sem o login expirado, que tem ciclo próprio. */
   recusaDoMotor(): Recusa | null {
     const motor = this.ctxVivo ? this.motor : motorDe(this.lerEscolha().escolha.provedor);
-    return motor.motivoSemLogin(this.ctxVivo ?? ctxLeve(this));
+    return this.comAvisoDeModelo(motor.motivoSemLogin(this.ctxVivo ?? ctxLeve(this)));
+  }
+
+  /** Quando o modelo pedido não foi reconhecido, a recusa começa pelo aviso (separado por uma linha em branco). Sem recusa, não relê a escolha. */
+  comAvisoDeModelo(recusa: Recusa | null): Recusa | null {
+    if (!recusa) return null;
+    const aviso = this.lerEscolha().avisoDeModelo;
+    return aviso ? { ...recusa, mensagem: `${aviso}\n\n${recusa.mensagem}` } : recusa;
   }
 
   /** O mesmo motivo como texto (login ou chave), para quem só quer a mensagem. */

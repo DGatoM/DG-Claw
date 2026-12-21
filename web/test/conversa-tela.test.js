@@ -151,3 +151,9 @@ test('conversa.js: sem sinal, sem login ou login vencido não acendem o "trabalh
   assert.match(js, /window\.DGConversaTela\.avisaOcupado\(trabalhando\)/);
   assert.ok(!/avisaOcupado\(mostra\)/.test(js));
 });
+
+test('conversa.js: o cartão de login mostra o aviso de modelo (antes da linha em branco do motivo) só no alerta sem_login', () => {
+  const js = pub('conversa.js');
+  assert.match(js, /estAviso\.alerta === 'sem_login' && typeof estAviso\.motivo === 'string' \? estAviso\.motivo\.indexOf\('\\n\\n'\) : -1/);
+  assert.match(js, /if \(corte > 0\) corpo\.push\(lcEl_\('p', 'lc-texto', estAviso\.motivo\.slice\(0, corte\)\)\);/);
+});

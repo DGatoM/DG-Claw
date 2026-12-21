@@ -7,20 +7,20 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção no runner: agente do Codex com modelo fora da lista pedia o login do Claude.** Quando o modelo gravado no
-cadastro do agente não estava na lista do Codex, o runner descartava a escolha inteira e subia no padrão, que é o Claude.
-O agente aparecia como Codex no cadastro, mas a conversa mostrava "Conectar o seu Claude" e recusava as mensagens. Agora
-o runner mantém o provedor e a forma de pagar escolhidos, usa o modelo padrão deles e registra o motivo no log. Vale para
-o Claude e para o Codex. Um agente do Codex com restrições ativas segue como antes nesse caso, e o log diz como corrigir o modelo.
+**Aviso quando o modelo de um agente não é reconhecido.** Um agente cadastrado com um modelo que não está na lista do
+provedor abre com outra escolha, em geral o Claude, e a conversa pedia "Conectar o seu Claude" sem dizer por quê. A
+escolha do motor continua como antes. A novidade é a explicação: o aviso diz qual modelo foi pedido, que ele não foi
+reconhecido e como corrigir. Ele aparece no cartão "Modelo e autenticação" da aba Status, na conversa (acima do cartão
+de login) e no erro ao enviar uma mensagem sem login. O comando `dgclaw agente criar --modelo` também avisa quando o
+modelo não está na lista conhecida, e cria o agente mesmo assim.
 
-### Como atualizar (modelo fora da lista)
+### Como atualizar (modelo não reconhecido)
 
-O runner novo chega aos agentes quando a imagem deles é reconstruída, o que a atualização normal já faz: peça ao Admin
-"atualiza o DG Claw". Um agente que você deixou parado continua com a imagem antiga: quando quiser usá-lo de novo, peça
-ao Admin para recriar esse agente com a imagem nova antes de ligar. Antes de atualizar, dá para resolver pelo painel do
-agente: em Status, no cartão "Modelo e autenticação", clique em Trocar, escolha o provedor e a forma de pagar que o
-agente já deveria usar (por exemplo, Codex na assinatura ou Codex na API), deixe o modelo em "Padrão do provedor" e
-confirme.
+Antes de escolher o Codex para um agente, confira se ele tem restrições (`dgclaw agente restricoes <nome>`) ou
+ferramentas negadas: elas não valem no Codex, e nesse caso o melhor é manter o agente no Claude. Para corrigir o modelo,
+abra o painel do agente, aba Status, cartão "Modelo e autenticação", clique em Trocar e escolha o provedor e um modelo
+da lista, ou "Padrão do provedor". Um agente que você deixou parado continua com a imagem antiga e só ganha o aviso
+depois que o Admin recriar esse agente.
 
 ## [1.2.2] - 2026-12-16
 

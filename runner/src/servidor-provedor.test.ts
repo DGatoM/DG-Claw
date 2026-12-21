@@ -232,6 +232,33 @@ test("login assistido pelas rotas: link, código, concluído, e a sessão presa 
   assert.equal(lerTexto(amb.logDoRunner).includes("abc123-xyz"), false);
 });
 
+test("modelo não reconhecido: GET /api/provedor traz o aviso e o envio 409 sem login do Claude começa por ele", async () => {
+  const arq = (principal as unknown as { arquivoDoProvedor(): string }).arquivoDoProvedor();
+  const limpo = await req("GET", "/api/provedor");
+  assert.equal("avisoDeModelo" in limpo.corpo, false, "sem modelo inválido o campo não aparece");
+  try {
+    fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "modelo-que-nao-existe" }));
+    fs.rmSync(path.join(amb.claudeDir, ".credentials.json"), { force: true });
+    const g = await req("GET", "/api/provedor");
+    assert.equal(g.corpo.provedor, "claude", "a escolha do motor não muda: cai no nível seguinte, como antes");
+    assert.match(g.corpo.avisoDeModelo, /modelo-que-nao-existe/);
+    assert.match(g.corpo.avisoDeModelo, /Modelo e autenticação/);
+    assert.match(g.corpo.avisoDeModelo, /dgclaw agente restricoes/);
+
+    await req("POST", `/api/agents/${ID}/reiniciar`);
+    await esperarAte(() => principal.estado.statusReason === "runner:sem-login", 6_000, "errored sem-login");
+    assert.ok(principal.estado.error?.startsWith(g.corpo.avisoDeModelo), "o estado errored começa pelo aviso");
+    const bloqueada = await req("POST", `/api/agents/${ID}/input`, { text: "oi" });
+    assert.equal(bloqueada.status, 409);
+    assert.equal(bloqueada.corpo.code, "SEM_LOGIN");
+    assert.ok(bloqueada.corpo.error.startsWith(g.corpo.avisoDeModelo));
+    assert.ok(bloqueada.corpo.error.length > g.corpo.avisoDeModelo.length, "a mensagem original vem depois do aviso");
+  } finally {
+    fs.rmSync(arq, { force: true });
+    logarClaude(amb);
+  }
+});
+
 test("login expirado: o turno é recusado com 409 LOGIN_EXPIRADO, a tecla passa, e o login assistido retoma a MESMA sessão", async () => {
   logarClaude(amb);
   await req("POST", `/api/agents/${ID}/reiniciar`);

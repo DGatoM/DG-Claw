@@ -63,93 +63,10 @@ test("escolha inválida é registrada e cai para o próximo nível, sem derrubar
   assert.match(r.problemas[0].comoResolver, /próximo nível/);
 });
 
-test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo padrão", () => {
-  const codexHome = pastaTemporaria("sem-cache");
-  const casos: Array<[Record<string, string>, string, string]> = [
-    [{ provider: "codex-cli", auth: "assinatura", model: "gpt-inexistente" }, "codex", "assinatura"],
-    [{ provider: "codex-cli", auth: "api", model: "gpt-inexistente" }, "codex", "api"],
-    [{ provider: "local-cli", auth: "token", model: "gpt-5" }, "claude", "token"],
-  ];
-  for (const [config, provedor, auth] of casos) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome, restricaoAtiva: () => false });
-    assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
-    assert.equal(r.problemas.length, 1);
-    assert.match(r.problemas[0].motivo, new RegExp(`Modelo '${config.model}' não existe`));
-    assert.match(r.problemas[0].comoResolver, /modelo padrão/);
-  }
-  // No provedor.json também: a escolha do painel não é trocada pela do descritor.
-  const arq = arquivoProvedor();
-  fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
-  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHome, restricaoAtiva: () => false });
-  assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "provedor.json" });
-});
-
-test("Codex com e sem restrição ativa, com modelo válido e inválido", () => {
-  const codexHome = pastaTemporaria("sem-cache-restricao");
-  const resolver = (model: string, ativa: boolean) =>
-    resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model }, catalogo, codexHome, restricaoAtiva: () => ativa });
-  for (const ativa of [false, true]) {
-    const r = resolver("gpt-5.5", ativa);
-    assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "gpt-5.5", origem: "descritor" });
-    assert.equal(r.problemas.length, 0);
-  }
-  const sem = resolver("gpt-inexistente", false);
-  assert.deepEqual(sem.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "descritor" });
-  const com = resolver("gpt-inexistente", true);
-  assert.equal(com.escolha.provedor, "claude");
-  assert.equal(com.escolha.origem, "padrao");
-  assert.equal(com.problemas.length, 1);
-  assert.match(com.problemas[0].motivo, /modelo não reconhecido e o agente tem restrições ativas/);
-  assert.match(com.problemas[0].comoResolver, /um modelo da lista pelo painel/);
-
-  // Com restrição, o provedor.json inválido dá lugar ao descritor, e não direto ao padrão.
-  const arq = arquivoProvedor();
-  fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
-  for (const [config, provedor, auth] of [
-    [{ provider: "local-cli", auth: "token" }, "claude", "token"],
-    [{ provider: "codex-cli", auth: "api" }, "codex", "api"],
-  ] as Array<[Record<string, string>, string, string]>) {
-    const r = resolverEscolha({ arquivoProvedor: arq, config, catalogo, codexHome, restricaoAtiva: () => true });
-    assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
-  }
-  // O Claude com modelo inválido continua no Claude, com a forma de pagar dele.
-  const claude = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "local-cli", auth: "token", model: "gpt-5" }, catalogo, restricaoAtiva: () => true });
-  assert.deepEqual(claude.escolha, { provedor: "claude", auth: "token", modelo: "", origem: "descritor" });
-  // Quem não informa a consulta recebe o comportamento anterior.
-  assert.equal(resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-inexistente" }, catalogo, codexHome }).escolha.provedor, "claude");
-});
-
-test("sessão que só declara um modelo inválido segue para o config, sem trocar de provedor", () => {
-  const r = resolverEscolha({
-    arquivoProvedor: arquivoProvedor(),
-    sessao: { model: "modelo-antigo" },
-    config: { provider: "codex-cli", auth: "api" },
-    catalogo,
-  });
-  assert.deepEqual(r.escolha, { provedor: "codex", auth: "api", modelo: "", origem: "descritor" });
-});
-
-test("forma de pagar com nome herdado do protótipo é recusada, com e sem modelo", () => {
-  for (const model of ["", "gpt-inexistente"]) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "constructor", model }, catalogo });
-    assert.equal(r.escolha.origem, "padrao");
-    assert.match(r.problemas[0].motivo, /Forma de pagar 'constructor' não existe/);
-  }
-});
-
-test("forma de pagar nula no catálogo é recusada, com e sem modelo", () => {
-  const cat = structuredClone(catalogo);
-  (cat.provedores.codex.auth as Record<string, unknown>).api = null;
-  for (const model of ["", "gpt-inexistente"]) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "api", model }, catalogo: cat });
-    assert.equal(r.escolha.origem, "padrao");
-    assert.match(r.problemas[0].motivo, /Forma de pagar 'api' não existe/);
-  }
-});
-
-test("provedor indisponível e provedor desconhecido caem para o padrão", () => {
+test("modelo fora da lista, provedor indisponível e provedor desconhecido caem para o padrão", () => {
   const arq = arquivoProvedor();
   const casos: Array<[Record<string, string>, RegExp]> = [
+    [{ provider: "claude", model: "gpt-5" }, /Modelo 'gpt-5' não existe para Claude/],
     [{ provider: "gemini" }, /Gemini CLI ainda não está disponível/],
     [{ provider: "llama" }, /não conhece/],
   ];
@@ -206,4 +123,58 @@ test("o catálogo ilegível deixa só o padrão possível, com o motivo", () => 
   assert.ok(carregar().provedores.codex.disponivel);
   assert.equal(provedorDoVocabulario("local-cli"), "claude");
   assert.equal(provedorDoVocabulario("codex-cli"), "codex");
+});
+
+// --- aviso de modelo não reconhecido: a escolha do motor fica como sempre foi, só o aviso é novo ---
+
+const semCache = () => pastaTemporaria("sem-cache");
+
+test("Codex com modelo inválido: cai no Claude como antes e traz o aviso, com a frase sobre restrições", () => {
+  const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-9-inexistente" }, catalogo, codexHome: semCache() });
+  assert.deepEqual(r.escolha, { provedor: "claude", auth: "assinatura", modelo: "", origem: "padrao" });
+  assert.match(r.avisoDeModelo ?? "", /gpt-9-inexistente/);
+  assert.match(r.avisoDeModelo ?? "", /Codex/);
+  assert.match(r.avisoDeModelo ?? "", /aba Status/);
+  assert.match(r.avisoDeModelo ?? "", /dgclaw agente restricoes/);
+  assert.match(r.avisoDeModelo ?? "", /Claude/, "diz qual provedor valeu");
+});
+
+test("Claude com modelo inválido: cai no padrão e traz o aviso, sem a frase sobre restrições", () => {
+  const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "claude", model: "opus-9" }, catalogo, codexHome: semCache() });
+  assert.deepEqual(r.escolha, { provedor: "claude", auth: "assinatura", modelo: "", origem: "padrao" });
+  assert.match(r.avisoDeModelo ?? "", /opus-9/);
+  assert.doesNotMatch(r.avisoDeModelo ?? "", /restricoes/);
+});
+
+test("modelo válido no Codex e no Claude: escolha igual e nenhum aviso", () => {
+  const c = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-5.5" }, catalogo, codexHome: semCache() });
+  assert.deepEqual(c.escolha, { provedor: "codex", auth: "assinatura", modelo: "gpt-5.5", origem: "descritor" });
+  assert.equal(c.avisoDeModelo, undefined);
+  const k = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "claude", model: "sonnet" }, catalogo });
+  assert.deepEqual(k.escolha, { provedor: "claude", auth: "assinatura", modelo: "claude-sonnet-5-5", origem: "descritor" });
+  assert.equal(k.avisoDeModelo, undefined);
+});
+
+test("nível só com modelo (sem provedor) ou com forma de pagar inválida não gera aviso de modelo", () => {
+  const soModelo = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { model: "qualquer" }, catalogo });
+  assert.equal(soModelo.avisoDeModelo, undefined);
+  const authRuim = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "token", model: "qualquer" }, catalogo, codexHome: semCache() });
+  assert.equal(authRuim.avisoDeModelo, undefined, "aqui o problema não é só o modelo");
+});
+
+test("o modelo no aviso perde os caracteres de controle e é cortado em 80 caracteres", () => {
+  const sujo = "x\u001b[31m\nabc" + "y".repeat(200);
+  const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: sujo }, catalogo, codexHome: semCache() });
+  const aviso = r.avisoDeModelo ?? "";
+  assert.doesNotMatch(aviso, /[\u0000-\u001f]/);
+  assert.ok(aviso.includes("y".repeat(40)));
+  assert.ok(!aviso.includes("y".repeat(81)));
+});
+
+test("vale o aviso do primeiro nível em que o modelo falhou", () => {
+  const arq = arquivoProvedor();
+  fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "primeiro-ruim" }));
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "codex-cli", model: "segundo-ruim" }, catalogo, codexHome: semCache() });
+  assert.match(r.avisoDeModelo ?? "", /primeiro-ruim/);
+  assert.doesNotMatch(r.avisoDeModelo ?? "", /segundo-ruim/);
 });

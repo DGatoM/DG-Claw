@@ -82,7 +82,7 @@ Agentes
       Cria um agente novo: uma maquina propria, com painel e conversa. Opcoes:
         --provedor claude|codex          (padrao: claude)
         --auth assinatura|api            (padrao: assinatura)
-        --modelo <modelo>                (padrao: o da conta)
+        --modelo <modelo>                (padrao: o da conta; fora da lista conhecida o criar avisa e segue)
         --papel "<o que ele faz>"        --jeito "<como ele fala>"
         --dono "<como ele chama voce>"   --canal chat|telegram|whatsapp (padrao: chat)
         --avatar <emoji ou letra>        --cor "#3b82f6"
@@ -1516,6 +1516,26 @@ _criar_ao_sair() {
     } >&2
 }
 
+# Aviso (nunca erro) quando o --modelo do criar nao esta na lista do catalogo: o runner nao reconhece o modelo e
+# abre o agente com outra escolha de provedor. Catalogo ausente ou ilegivel: avisa que nao conferiu e segue.
+modelo_avisar_se_desconhecido() {
+    local provedor="$1" modelo="$2" cat conhecidos achado
+    [ -n "$modelo" ] || return 0
+    cat="${DGCLAW_CATALOGO:-$APP_DIR/providers/catalogo.json}"
+    if ! conhecidos="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id' "$cat" 2>/dev/null)" || [ ! -r "$cat" ]; then
+        aviso "nao deu para conferir o modelo '$modelo' (nao consegui ler $cat); a criacao segue."
+        return 0
+    fi
+    achado="$(jq -r --arg p "$provedor" --arg m "$modelo" \
+        '[.provedores[$p].modelos[]? | select((.id | ascii_downcase) == ($m | ascii_downcase) or ((.apelidos // []) | map(ascii_downcase) | index($m | ascii_downcase)))] | length' "$cat" 2>/dev/null)" || achado=""
+    [ "$achado" = 0 ] || return 0
+    aviso "o modelo '$modelo' nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois: painel do agente, aba Status, cartao Modelo e autenticacao, Trocar."
+    if [ "$provedor" = codex ]; then
+        aviso "se este agente tem restricoes (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas nao valem no Codex."
+    fi
+    return 0
+}
+
 agente_criar() {
     [ $# -ge 1 ] || falha "faltou o nome curto (slug) do agente." 'exemplo: dgclaw agente criar ana --nome "Ana"'
     C_SLUG="$1"; shift
@@ -1554,6 +1574,7 @@ agente_criar() {
     case "$C_AUTH" in assinatura|api) ;; *) falha "autenticacao '$C_AUTH' nao existe." "use --auth assinatura ou --auth api." ;; esac
     case "$canal" in chat|telegram|whatsapp) ;; *) falha "canal '$canal' nao existe." "use --canal chat, telegram ou whatsapp." ;; esac
     C_CANAL="$canal"
+    modelo_avisar_se_desconhecido "$C_PROVEDOR" "$C_MODELO"
     if [ -n "$C_PRIORIDADE" ]; then
         case "$C_PRIORIDADE" in alta|normal|baixa) ;; *) falha "a prioridade '$C_PRIORIDADE' nao existe." "use --prioridade alta, normal ou baixa." ;; esac
     fi

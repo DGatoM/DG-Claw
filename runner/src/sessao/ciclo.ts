@@ -223,7 +223,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   // A FALTA DE CHAVE é outro caso: nos modos `api` e `token` não há tela de login
   // para mostrar, e subir o CLI sem a chave o faria cair na assinatura sem ninguém
   // pedir. Aí o PTY NÃO sobe: a sessão fica `errored` com o motivo.
-  const recusa = s.motor.motivoSemLogin(ctx);
+  const recusa = s.comAvisoDeModelo(s.motor.motivoSemLogin(ctx));
   if (recusa?.tipo === "chave") {
     // O erro do estado é o que o painel mostra: precisa dizer também o que fazer.
     s.mudar({ status: "errored", error: `${recusa.mensagem} O que fazer: ${recusa.comoResolver}.`, statusReason: "runner:sem-chave" });

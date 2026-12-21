@@ -7,9 +7,7 @@
 //   4. o padrão: Claude, na assinatura, modelo padrão.
 //
 // Escolha inválida NUNCA derruba a sessão: é registrada pelo chamador (o que veio,
-// de onde, o que fazer). Se o nível diz o provedor e só o MODELO é inválido, valem o provedor e a forma
-// de pagar escolhidos, com o modelo padrão deles: trocar de provedor pediria o login de outra conta.
-// Nos outros casos a resolução cai para o nível seguinte. Quem manda no
+// de onde, o que fazer) e a resolução cai para o nível seguinte. Quem manda no
 // agente do cliente não pode ficar fora do ar por causa de um modelo que saiu da
 // lista do Codex na semana passada.
 import fs from "node:fs";
@@ -121,8 +119,6 @@ export interface EntradaDaEscolha {
   /** Os campos do `config` do descritor (nível 3). */
   config?: CamposDeEscolha;
   codexHome?: string;
-  /** O agente tem restrições do dono? Só é consultada quando o modelo pedido para o Codex é inválido; sem ela, vale como se houvesse. */
-  restricaoAtiva?: () => boolean;
   /** Catálogo já carregado (os testes injetam); senão é lido do disco. */
   catalogo?: Catalogo;
 }
@@ -132,16 +128,28 @@ export interface SaidaDaEscolha {
   problemas: Problema[];
   /** O catálogo que valeu (o de emergência, se o arquivo não pôde ser lido). */
   catalogo: Catalogo;
+  /** Só o modelo do nível era inválido (o provedor e a forma de pagar valiam): o agente abriu com outra escolha e o dono precisa saber por quê. */
+  avisoDeModelo?: string;
 }
 
-/** O provedor e a forma de pagar valem sem o modelo? `null` quando o problema não é só o modelo. */
-function validarSemModelo(cat: Catalogo, nome: NomeProvedor, auth: string): { auth: string } | null {
-  try {
-    return validar(cat, nome, auth, "");
-  } catch (err) {
-    if (err instanceof ErroCatalogo) return null;
-    throw err;
+const LIMITE_MODELO_NO_AVISO = 80;
+
+function modeloParaTexto(modelo: string): string {
+  // eslint-disable-next-line no-control-regex
+  const limpo = modelo.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+  return limpo.length > LIMITE_MODELO_NO_AVISO ? `${limpo.slice(0, LIMITE_MODELO_NO_AVISO)}...` : limpo;
+}
+
+function montarAvisoDeModelo(pedido: { modelo: string; provedor: NomeProvedor; nomeDoProvedor: string }, valeu: NomeProvedor): string {
+  const nomeValeu = valeu === "codex" ? "Codex" : "Claude";
+  const partes = [
+    `O modelo '${modeloParaTexto(pedido.modelo)}' pedido para o ${pedido.nomeDoProvedor} não foi reconhecido, por isso este agente abriu com outra escolha (${nomeValeu}).`,
+    "Para corrigir: no painel do agente, aba Status, cartão \"Modelo e autenticação\", clicar em Trocar, escolher o provedor e um modelo da lista ou \"Padrão do provedor\".",
+  ];
+  if (pedido.provedor === "codex") {
+    partes.push("Se este agente tem restrições (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas não valem no Codex.");
   }
+  return partes.join(" ");
 }
 
 export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
@@ -176,6 +184,10 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
   dele(ent.sessao, "a sessão no descritor (sessoes[].provider/model/auth)");
   dele(ent.config, "o config do descritor (config.provider/model/auth)");
 
+  let pedidoInvalido: { modelo: string; provedor: NomeProvedor; nomeDoProvedor: string } | undefined;
+  const com = (saida: SaidaDaEscolha): SaidaDaEscolha =>
+    pedidoInvalido ? { ...saida, avisoDeModelo: montarAvisoDeModelo(pedidoInvalido, saida.escolha.provedor) } : saida;
+
   for (const n of niveis) {
     const nome = n.provider ? provedorDoVocabulario(n.provider) : "claude";
     if (!nome) {
@@ -199,25 +211,16 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
     }
     try {
       const v = validar(cat, nome, n.auth ?? "assinatura", n.model ?? "", { codexHome: ent.codexHome });
-      return { escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat };
+      return com({ escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat });
     } catch (err) {
       if (!(err instanceof ErroCatalogo)) throw err;
-      // Só o nível que diz o provedor o mantém: um nível que só traz o modelo não escolheu provedor nenhum.
-      const semModelo = n.provider && n.model ? validarSemModelo(cat, nome, n.auth ?? "assinatura") : null;
-      if (semModelo && nome === "codex" && (ent.restricaoAtiva?.() ?? true)) {
-        // Com restrições ativas este nível é descartado e vale o seguinte, como antes da regra do modelo padrão.
-        problemas.push({
-          motivo: `${n.nome} tem um modelo não reconhecido e o agente tem restrições ativas: ${err.message}`,
-          comoResolver: "escolher o provedor e um modelo da lista pelo painel (Status, Modelo e autenticação); caindo para o próximo nível",
-        });
-        continue;
-      }
-      if (semModelo) {
-        problemas.push({
-          motivo: `${n.nome} tem um modelo inválido: ${err.message}`,
-          comoResolver: `escolher um modelo da lista pelo painel (Status, Modelo e autenticação); até lá vale o modelo padrão do ${cat.provedores[nome].nome}`,
-        });
-        return { escolha: { provedor: nome, auth: semModelo.auth, modelo: "", origem: n.origem }, problemas, catalogo: cat };
+      if (!pedidoInvalido && n.provider && n.model) {
+        try {
+          validar(cat, nome, n.auth ?? "assinatura", "", { codexHome: ent.codexHome });
+          pedidoInvalido = { modelo: n.model, provedor: nome, nomeDoProvedor: cat.provedores[nome]?.nome ?? nome };
+        } catch {
+          // o provedor ou a forma de pagar também são inválidos: não é só o modelo
+        }
       }
       problemas.push({
         motivo: `${n.nome} tem uma escolha inválida: ${err.message}`,
@@ -225,5 +228,5 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       });
     }
   }
-  return { escolha: padrao, problemas, catalogo: cat };
+  return com({ escolha: padrao, problemas, catalogo: cat });
 }

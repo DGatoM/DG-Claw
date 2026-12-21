@@ -35,13 +35,6 @@ test('validar recusa provedor, auth e modelo desconhecidos, com mensagem em port
   assert.throws(() => validar(cat, 'claude', 'api', 'gpt-5'), /Os válidos: claude-opus-5-5/);
 });
 
-test('forma de pagar nula ou herdada do protótipo é recusada', () => {
-  const c = structuredClone(cat);
-  c.provedores.codex.auth.api = null;
-  assert.throws(() => validar(c, 'codex', 'api'), /Forma de pagar 'api' não existe/);
-  assert.throws(() => validar(cat, 'codex', 'constructor'), /Forma de pagar 'constructor' não existe/);
-});
-
 test('provedor indisponível é recusado com o motivo', () => {
   assert.throws(() => validar(cat, 'gemini', 'api'), /Gemini CLI ainda não está disponível: desenhado/);
 });

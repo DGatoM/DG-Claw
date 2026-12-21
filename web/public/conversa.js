@@ -537,6 +537,11 @@ function lcDesenha() {
   topo.append(tit);
   lcEl.setAttribute('aria-label', v.titulo);
   const corpo = [topo];
+  // Quando o modelo pedido não foi reconhecido, o runner põe o aviso antes do motivo, separado por uma linha em branco.
+  // O colaborador recebe um motivo fixo (sem linha em branco), então nunca vê o aviso.
+  const estAviso = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
+  const corte = estAviso && estAviso.alerta === 'sem_login' && typeof estAviso.motivo === 'string' ? estAviso.motivo.indexOf('\n\n') : -1;
+  if (corte > 0) corpo.push(lcEl_('p', 'lc-texto', estAviso.motivo.slice(0, corte)));
   if (v.texto) corpo.push(lcEl_('p', 'lc-texto', v.texto));
   if (v.passos && v.passos.length) {
     const ol = lcEl_('ol', 'lc-passos');

@@ -134,14 +134,19 @@
     conf.textContent = div ? (d.conferido && d.conferido.em ? `${hora}: ${div.texto}` : div.texto) : hora;
 
     const av = $('prov-aviso');
+    // O modelo pedido não foi reconhecido e o agente abriu com outra escolha: o runner explica, o painel só mostra.
+    const avisoModelo = d.avisoDeModelo ? `<div class="prov-aviso-curto">${esc(d.avisoDeModelo)}</div>` : '';
     if (div && div.curto) {
       // Aviso de uma ou duas linhas: no celular o botão de conectar tem que ficar na primeira tela.
       av.hidden = false;
-      av.innerHTML = '<div class="prov-aviso-curto">Seu agente ainda não está ligado a uma inteligência artificial. Toque no botão abaixo e conecte sua conta.</div>'
+      av.innerHTML = avisoModelo + '<div class="prov-aviso-curto">Seu agente ainda não está ligado a uma inteligência artificial. Toque no botão abaixo e conecte sua conta.</div>'
         + `<details class="prov-entenda"><summary>Entenda</summary><p>${esc(div.fazer)}${div.detalhe ? ` <span class="prov-detalhe">(${esc(div.detalhe)})</span>` : ''}</p></details>`;
     } else if (div) {
       av.hidden = false;
-      av.innerHTML = `${esc(div.fazer)}${div.detalhe ? ` <span class="prov-detalhe">(${esc(div.detalhe)})</span>` : ''}`;
+      av.innerHTML = avisoModelo + `${esc(div.fazer)}${div.detalhe ? ` <span class="prov-detalhe">(${esc(div.detalhe)})</span>` : ''}`;
+    } else if (avisoModelo) {
+      av.hidden = false;
+      av.innerHTML = avisoModelo;
     } else {
       av.hidden = true;
       av.textContent = '';
