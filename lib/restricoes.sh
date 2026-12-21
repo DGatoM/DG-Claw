@@ -731,12 +731,12 @@ json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/d
     [ "$grav_ms" = 0 ] || [ "$novo_ms" = '{}' ] || ok "configuracao administrada do agente $slug gravada (gancho de escrita: $([ "$ativo" = true ] && { [ "$pastas" != null ] && echo "ligado, grava so nas pastas" || echo "ligado, protege so a configuracao"; } || echo desligado); ferramentas negadas: $(printf '%s' "$deny_json" | jq -r 'if length == 0 then "nenhuma" else join(", ") end'))"
     [ "$grav_rj" = 0 ] || ok "runner.json do agente $slug ajustado (Bash: $([ "$sem_bash" = true ] && echo travado || echo liberado), envio de arquivo: $([ "$sem_env" = true ] && echo travado || echo liberado))"
 
-    # --- Codex: as restricoes nao valem la, entao o runner nao abre a sessao em Codex enquanto houver restricao ativa ---
+    # --- Codex: o runner ignora allow/deny e os ganchos do Claude Code ---
     if [ "$sem_bash" = true ] || [ "$sem_env" = true ] || [ "$pastas" != null ]; then
         codex_em="$(_restricoes_sessoes_em_codex "$casa" "$c" "$rodando")"
         if [ -n "$codex_em" ]; then
-            aviso "o agente $slug tem sessoes em Codex ou com o provedor em duvida ($codex_em), e as restricoes nao valem no Codex: a sessao em Codex NAO ABRE enquanto houver restricao ativa. O arquivo $rs fica guardado. Saidas: voltar o provedor dessa sessao para o Claude pelo painel (Status, Modelo e autenticacao), ou desligar as restricoes (dgclaw agente restricoes $slug --sem-bash nao --sem-enviar-arquivo nao --escrita-livre)."
-            _restricoes_log "$slug" "aviso: sessoes em Codex ou em duvida ($codex_em), restricoes gravadas; a sessao em Codex nao abre enquanto houver restricao ativa (sem_bash=$sem_bash sem_enviar_arquivo=$sem_env escrita_so_em=$pastas)"
+            aviso "o agente $slug tem sessoes em Codex ou com o provedor em duvida ($codex_em), e no Codex estas travas ainda NAO valem (o runner ignora as regras de ferramentas e os ganchos do Claude Code). O arquivo $rs fica guardado e passa a valer na sessao que voltar para o Claude."
+            _restricoes_log "$slug" "aviso: sessoes em Codex ou em duvida ($codex_em), restricoes gravadas mas nao aplicadas pelo runner (sem_bash=$sem_bash sem_enviar_arquivo=$sem_env escrita_so_em=$pastas)"
         fi
     fi
     # Agente sem restricoes.json nao ganha arquivo novo na casa dele: o log so existe para quem tem trava.
@@ -1037,7 +1037,7 @@ restricoes_mostrar() {
             printf '  Conferencia:           o agente esta parado; a imagem sera conferida quando ele ligar (dgclaw agente iniciar %s).\n' "$slug"
         fi
         if [ -n "$codex_em" ]; then
-            printf '  Codex:                 %s. As restricoes nao valem no Codex: a sessao em Codex NAO ABRE enquanto houver restricao ativa. Saidas: voltar para o Claude pelo painel, ou desligar as restricoes.\n' "$codex_em"
+            printf '  Codex:                 %s. No Codex estas travas nao valem (o runner ignora as regras de ferramentas e os ganchos do Claude Code); passam a valer na sessao que voltar para o Claude.\n' "$codex_em"
         fi
     fi
     return 0

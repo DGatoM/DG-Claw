@@ -62,21 +62,6 @@ export function codexHomeDe(p: { auth: string; env: Record<string, string>; cwd:
   return p.env.CODEX_HOME?.trim() || path.join(p.env.HOME?.trim() || os.homedir(), ".codex");
 }
 
-/**
- * A pasta de onde sai a lista de modelos do Codex para uma forma de pagar, a mesma que o spawn usa (mesmo
- * ambiente: processo mais envExtra; mesma regra de `codexHomeDe`). Gravar, ler e rotular a escolha precisam
- * concordar nela: na API cada sessão tem a sua pasta, e o cache de modelos de uma não vale para a outra.
- * Nunca lança: forma de pagar desconhecida cai na pasta da assinatura, e o catálogo recusa depois.
- */
-export function codexHomeParaModelos(auth: string, p: { envExtra?: unknown; cwd: string; id: string }): string {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (typeof v === "string") env[k] = v;
-  if (p.envExtra && typeof p.envExtra === "object" && !Array.isArray(p.envExtra)) {
-    for (const [k, v] of Object.entries(p.envExtra as Record<string, unknown>)) if (typeof v === "string") env[k] = v;
-  }
-  return codexHomeDe({ auth, env, cwd: p.cwd, id: p.id });
-}
-
 export function shaDaChave(chave: string): string {
   return createHash("sha256").update(chave).digest("hex");
 }

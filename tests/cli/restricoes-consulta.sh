@@ -106,7 +106,7 @@ printf '{"provedor":"codex"}\n' >"$EST/provedor.json"
 antes="$(fotografia)"
 dgclaw agente restricoes ana >"$TMP/c5.txt" 2>&1; igual "sai com 0" "0" "$?"
 afirma "mostra a sessao em Codex" grep -q 'Codex:.*principal: Codex' "$TMP/c5.txt"
-afirma "e que a sessao em Codex nao abre" grep -q 'NAO ABRE enquanto houver restricao' "$TMP/c5.txt"
+afirma "e que as travas nao valem la" grep -q 'No Codex estas travas nao valem' "$TMP/c5.txt"
 igual "nao gravou nada" "$antes" "$(fotografia)"
 rm -f "$EST/provedor.json"
 

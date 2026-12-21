@@ -146,7 +146,7 @@ Agentes
         --escrita-so-em pasta1,pasta2     ele so grava arquivos nessas pastas da casa dele
         --escrita-livre                   solta de novo a gravacao em qualquer pasta
       Com o Bash ligado, a trava de pastas nao barra comandos de terminal: combine com --sem-bash sim.
-      No Codex estas travas nao valem: a sessao em Codex NAO ABRE enquanto houver restricao ativa (o comando avisa). Mais: docs/RESTRICOES-DO-AGENTE.md.
+      No Codex estas travas ainda nao valem (o comando avisa). Mais: docs/RESTRICOES-DO-AGENTE.md.
       Saida: 0 deu certo, 1 recusa (o motivo vem escrito).
       Exemplo:  dgclaw agente restricoes ana --sem-bash sim --escrita-so-em relatorios,rascunhos
 

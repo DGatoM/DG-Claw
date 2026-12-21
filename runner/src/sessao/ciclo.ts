@@ -6,7 +6,7 @@ import { log } from "../logger.js";
 import { MascaraDeFluxo } from "../mascara.js";
 import { type CtxMotor, ErroDeMotor, redigirArgs } from "../provedores/motor.js";
 import { motorDe } from "../provedores/motores.js";
-import { conferirCodexComRestricoes, conferirContaComRestricoes } from "../restricoes-conta.js";
+import { conferirContaComRestricoes } from "../restricoes-conta.js";
 import xtermHeadless from "@xterm/headless";
 import { montarCtx, montarIdentidade } from "./configuracao.js";
 import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./constantes.js";
@@ -184,16 +184,6 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
     // A conferência é um await: uma parada ou um revive que chegaram nela cancelam a subida.
     if (s.geracao !== geracaoNoPedido) {
       log.info(s.a("pty"), `pedido de subir (${modo}) cancelado: chegou uma parada ou um revive durante a conferência da conta`);
-      return modo;
-    }
-  }
-
-  // As restrições do dono só existem no Claude: com restrição ativa o Codex não abre (falha fechada).
-  if (escolha.provedor === "codex") {
-    const conf = conferirCodexComRestricoes();
-    if (!conf.ok) {
-      recusarPorRestricao(s, conf.mensagem, conf.comoResolver);
-      s.modoDoUltimoSpawn = modo;
       return modo;
     }
   }

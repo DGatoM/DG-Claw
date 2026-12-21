@@ -43,7 +43,7 @@ código, e uma consulta é informação). O que ela acrescenta ao configurado:
   no meio do comando), ela aparece como `NAO VALE`, com o comando que resolve, e nunca como `TRAVADO`. Arquivo ausente,
   link ou inválido, com restrição ligada, também conta. O marcador `restricoes-transacao.pendente` é gravado antes do
   `restricoes.json` e retirado quando os arquivos aplicados conferem com ele.
-- `Codex:` as sessões em Codex, ou com o provedor em dúvida, e o aviso de que lá a sessão não abre enquanto houver restrição ativa.
+- `Codex:` as sessões em Codex, ou com o provedor em dúvida, e o aviso de que lá as travas não valem.
 
 Travar (as opções que você não escrever ficam como estavam):
 
@@ -229,17 +229,15 @@ rodando o que estiver nos arquivos que elas apontam.
 
 ## Codex
 
-As restrições só existem no Claude: o Codex ignora as regras de ferramentas e os ganchos do Claude Code. Para não deixar um
-agente achar que está travado sem estar, o runner não abre a sessão do Codex enquanto houver restrição ativa (ou um
-`restricoes.json` que não dá para ler): a sessão fica `errored`, com o motivo `runner:restricao-conta` (código `RESTRICAO_CONTA`
-no envio de mensagens), e a tela mostra o que fazer. As duas saídas são trocar o provedor dessa sessão para o Claude pelo painel
-(Status, Modelo e autenticação) ou desligar as restrições (`dgclaw agente restricoes <nome> --sem-bash nao --sem-enviar-arquivo nao
---escrita-livre`). Agente no Codex sem restrição ativa continua igual. O comando grava o arquivo, avisa em destaque e escreve uma
-linha em `/var/lib/dgclaw/agentes/<nome>/restricoes.log`; a consulta mostra a linha `Codex:` com as sessões afetadas.
+Os agentes que rodam no Codex ainda não obedecem a estas travas: o runner do Codex ignora as regras de
+ferramentas e os ganchos do Claude Code, e registra um aviso disso. O comando grava o arquivo, avisa em
+destaque e escreve uma linha em `/var/lib/dgclaw/agentes/<nome>/restricoes.log`. Se o agente trocar para o
+Claude, a restrição já guardada passa a valer no próximo `agente reparar`. Para um agente no Codex que
+precisa de trava hoje, não use o Codex nele.
 
 Texto para a página de paridade: "Restrições do dono (`dgclaw agente restricoes`): no Claude, `sem_bash` e
 `sem_enviar_arquivo` viram `denyTools` e `escrita_so_em` vira um gancho PreToolUse. No Codex o runner
-ignora `allowTools`/`denyTools` e os ganchos, então a sessão do Codex não abre com restrição ativa (falha fechada). Exceção
+ignora `allowTools`/`denyTools` e os ganchos, então nenhuma das três vale; o comando avisa e registra. Exceção
 de paridade aberta até o Codex ter regras de ferramenta equivalentes."
 
 ## Contas de organização com política remota
@@ -298,8 +296,8 @@ conectar a conta), e o login pelo painel acontece depois. Por isso o runner (`ru
 --json`) logo depois de cada login concluído e antes de abrir ou retomar cada sessão do Claude. Conta de organização, política remota ou
 classificação incerta: a sessão não abre (`errored`, motivo `runner:restricao-conta`, código `RESTRICAO_CONTA` no envio de mensagens),
 a mensagem diz o que fazer e o log do runner registra. `restricoes.json` que existe e não dá para ler ou entender conta como
-restrição ativa. Sem restrições ativas nada muda. Depois do login com uma conta que serve, a sessão abre sozinha. No Codex a sessão não abre com restrição ativa
-(veja a seção Codex).
+restrição ativa. Sem restrições ativas nada muda. Depois do login com uma conta que serve, a sessão abre sozinha. O Codex fica fora
+(as travas não valem nele).
 
 **As rotinas autônomas fora do runner fazem a mesma conferência.** A reflexão noturna em modo `headless`
 (`scripts/reflection.sh`), os crons de publicação e de comentários (`scripts/cron/dgclaw-post.sh`,

@@ -4,11 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { abrirServidorDeHooks, esperarAte, lerLinhasJson, lerTexto, logarClaude, logarCodex, prepararAmbiente } from "./apoio-teste.js";
+import { abrirServidorDeHooks, esperarAte, lerTexto, logarClaude, prepararAmbiente } from "./apoio-teste.js";
 
 const amb = prepararAmbiente("restricoes-conta");
 const { Sessao } = await import("./sessao.js");
-const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { lerRestricoes, classificarSaidaDaConta } = await import("./restricoes-conta.js");
 
 const ARQ_RESTRICOES = path.join(path.dirname(amb.descritor), "restricoes.json");
@@ -24,15 +23,14 @@ const COM_TRAVA = '{"versao":1,"sem_bash":true,"sem_enviar_arquivo":false,"escri
 let n = 0;
 const abertas: Array<{ parar(m: string): void }> = [];
 const servidores: Array<{ fechar(): void }> = [];
-async function nova(escolha?: { provedor: string; auth: string; modelo: string }, config: Record<string, unknown> = {}) {
+async function nova() {
   n += 1;
   const id = `rc-${n}`;
   const pasta = path.join(amb.estado, id);
   fs.mkdirSync(pasta, { recursive: true });
-  if (escolha) gravarProvedorJson(path.join(pasta, "provedor.json"), escolha as never);
   const ref: { s?: InstanceType<typeof Sessao> } = {};
   const hooks = await abrirServidorDeHooks(() => ref.s);
-  const cfg = { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions", ...config };
+  const cfg = { name: id, cwd: amb.casa, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" };
   const s = new Sessao({ id, slug: id, config: cfg as never }, hooks.porta, { arquivoDeEstado: path.join(pasta, "runner-state.json"), pastaDeEstado: pasta } as never);
   ref.s = s;
   abertas.push(s);
@@ -229,69 +227,4 @@ test("classificação da conta: a mesma regra da CLI", () => {
   assert.equal(c('{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'), "sem");
   assert.equal(c("[]"), "duvida");
   assert.equal(c(""), "duvida");
-});
-
-// --- Codex: as restrições não valem nele, então com restrição ativa a sessão não abre -----------------------
-
-const CODEX = { provedor: "codex", auth: "assinatura", modelo: "" };
-const entradasDoCodex = (id: string) =>
-  lerLinhasJson(amb.logDosClis).filter((l) => l.bin === "codex" && l.modo === "interativo" && l.argv.some((a: string) => a.includes(`"--agent","${id}"`)));
-
-test("Codex com restrição ativa NÃO abre: errored, runner:restricao-conta, sem PTY, com o motivo e as duas saídas", async () => {
-  logarCodex(amb);
-  restringir(COM_TRAVA);
-  const s = await nova(CODEX);
-  await s.subir("nova");
-  assert.equal(s.estado.status, "errored");
-  assert.equal(s.estado.statusReason, "runner:restricao-conta");
-  assert.equal(s.temPtyVivo(), false);
-  assert.match(s.estado.error ?? "", /restrições do dono \(.*\) e o Codex não consegue aplicá-las/);
-  assert.match(s.estado.error ?? "", /trocar o provedor desta sessão para o Claude pelo painel/);
-  assert.match(s.estado.error ?? "", /dgclaw agente restricoes <nome-do-agente> --sem-bash nao/);
-  assert.equal(entradasDoCodex(s.id).length, 0, "o Codex nem foi executado");
-  const r = s.recusaDeEntrada();
-  assert.equal(r?.tipo, "restricao");
-  assert.match(r?.comoResolver ?? "", /Claude pelo painel/);
-  assert.doesNotMatch(r?.comoResolver ?? "", /conta pessoal \(Pro ou Max\)/, "a saída do Codex não fala de conta do Claude");
-  await s.subir("retomar");
-  assert.equal(s.estado.statusReason, "runner:restricao-conta", "retomar também não abre");
-});
-
-test("Codex com restricoes.json ilegível NÃO abre (falha fechada)", async () => {
-  logarCodex(amb);
-  restringir("{isto não é json");
-  const s = await nova(CODEX);
-  await s.subir("nova");
-  assert.equal(s.estado.statusReason, "runner:restricao-conta");
-  assert.match(s.estado.error ?? "", /Não consegui conferir as restrições do agente/);
-  assert.equal(s.temPtyVivo(), false);
-});
-
-test("Codex SEM restrição abre normalmente (também com tudo desligado no arquivo)", async () => {
-  logarCodex(amb);
-  for (const conteudo of [null, '{"versao":1,"sem_bash":false,"sem_enviar_arquivo":false,"escrita_so_em":null}']) {
-    restringir(conteudo);
-    const s = await nova(CODEX);
-    await s.subir("nova");
-    await esperarAte(() => s.estado.status === "idle", 8_000, "o Codex abrir sem restrições");
-    assert.equal(s.recusaDeEntrada(), null);
-    assert.equal(entradasDoCodex(s.id).length, 1);
-  }
-});
-
-test("agente do Codex com modelo fora da lista: com restrição não abre, sem restrição abre no Codex (o provedor se mantém)", async () => {
-  logarCodex(amb);
-  const config = { provider: "codex-cli", model: "modelo-que-nao-existe" };
-  restringir(COM_TRAVA);
-  const com = await nova(undefined, config);
-  await com.subir("nova");
-  assert.equal(com.estado.statusReason, "runner:restricao-conta");
-  assert.equal(com.escolhaAtual().provedor, "codex", "o modelo inválido não joga o agente para o Claude");
-  assert.equal(entradasDoCodex(com.id).length, 0);
-  restringir(null);
-  const sem = await nova(undefined, config);
-  await sem.subir("nova");
-  await esperarAte(() => sem.estado.status === "idle", 8_000, "o Codex abrir sem restrições");
-  assert.equal(sem.escolhaAtual().provedor, "codex");
-  assert.equal(entradasDoCodex(sem.id).length, 1);
 });

@@ -13,24 +13,6 @@ O agente aparecia como Codex no cadastro, mas a conversa mostrava "Conectar o se
 o runner mantém o provedor e a forma de pagar escolhidos, usa o modelo padrão deles e registra o motivo no log. Vale para
 o Claude e para o Codex.
 
-**Correção nas restrições do dono: o Codex não abre sessão com restrição ativa.** As restrições de `dgclaw agente restricoes`
-(sem Bash, sem enviar arquivo, escrita só em certas pastas) só valem no Claude, e um agente no Codex continuava aberto, sem
-trava nenhuma, embora o dono achasse que ela estava ligada. Agora, com restrição ativa (ou com o `restricoes.json` ilegível),
-a sessão do Codex não abre: a conversa mostra o motivo e o que fazer, que é voltar o provedor para o Claude pelo painel ou
-desligar as restrições. Agente no Codex sem restrição continua igual. O mesmo aviso aparece ao tentar enviar uma mensagem, e a
-tela da conversa passa a mostrar o motivo da recusa em vez de um texto genérico sobre o status do runner.
-
-**Correção na lista de modelos do Codex na API.** O modelo escolhido era conferido na pasta de modelos da própria sessão ao
-gravar, mas ao ler a escolha o runner olhava a pasta geral, então um modelo aceito na gravação podia ser descartado depois.
-Agora gravar, ler, mostrar o nome do modelo e criar um card usam a mesma pasta, a mesma que o Codex usa ao abrir.
-
-### Como atualizar (agente no Codex com restrições)
-
-Se você ligou restrições num agente que usa o Codex, elas não valiam lá. Depois desta atualização esse agente deixa de
-abrir até você escolher uma das duas saídas: trocar o provedor dele para o Claude pelo painel (Status, cartão "Modelo e
-autenticação") ou desligar as restrições. Antes de atualizar, dá para conferir com `dgclaw agente restricoes <nome>`: se a
-linha "Codex:" aparecer, esse agente está nessa situação. Quem usa o Codex sem restrições não precisa fazer nada.
-
 ### Como atualizar (modelo fora da lista)
 
 O runner novo chega aos agentes quando a imagem deles é reconstruída, o que a atualização normal já faz: peça ao Admin

@@ -256,10 +256,10 @@ afirma "a trava fica na pasta do agente, fora da casa" test -e "$LIB/agentes/ana
 nega "e nao dentro da casa" test -e "$LIB/agentes/ana/home/.restricoes.lock"
 dgclaw agente restricoes ana --sem-bash nao --sem-enviar-arquivo nao --escrita-livre >/dev/null 2>&1
 
-echo "Codex: avisa e registra que a sessao em Codex nao abre enquanto houver restricao"
+echo "Codex: avisa e registra que a trava ainda nao vale"
 dgclaw agente restricoes beto --sem-bash sim >"$TMP/o9.txt" 2>&1
 igual "no Codex o comando grava e sai com 0" "0" "$?"
-afirma "avisa que a sessao em Codex NAO ABRE" grep -q 'NAO ABRE' "$TMP/o9.txt"
+afirma "avisa que no Codex as travas ainda nao valem" grep -q 'NAO valem' "$TMP/o9.txt"
 afirma "registra em log" grep -q 'sessoes em Codex' "$LIB/agentes/beto/restricoes.log"
 afirma "o arquivo ficou guardado" jq -e '.sem_bash == true' "$(R_DIR beto)/restricoes.json"
 
@@ -411,11 +411,11 @@ EST="$LIB/agentes/ana/home/.plataforma"; mkdir -p "$EST/sessoes/p1"
 jq -e '.config.provider == "local-cli"' "$RJ" >/dev/null || mal "o runner.json de ana devia dizer local-cli"
 dgclaw agente restricoes ana --sem-bash nao --sem-enviar-arquivo nao --escrita-livre >/dev/null 2>&1
 dgclaw agente restricoes ana --sem-bash sim >"$TMP/o19.txt" 2>&1
-nega "so Claude em todas as sessoes: nenhum aviso de Codex" grep -q 'NAO ABRE' "$TMP/o19.txt"
+nega "so Claude em todas as sessoes: nenhum aviso de Codex" grep -q 'NAO valem' "$TMP/o19.txt"
 printf '{"provedor":"codex","auth":"assinatura","modelo":""}\n' >"$EST/provedor.json"
 dgclaw agente restricoes ana --sem-bash nao >/dev/null 2>&1
 dgclaw agente restricoes ana --sem-bash sim >"$TMP/o19.txt" 2>&1
-afirma "provedor.json da principal diz codex (runner.json diz local-cli): avisa" grep -q 'NAO ABRE' "$TMP/o19.txt"
+afirma "provedor.json da principal diz codex (runner.json diz local-cli): avisa" grep -q 'NAO valem' "$TMP/o19.txt"
 afirma "e diz qual sessao e a principal" grep -q 'principal' "$TMP/o19.txt"
 afirma "registra no log do agente" grep -q 'principal' "$LIB/agentes/ana/restricoes.log"
 rm -f "$EST/provedor.json"

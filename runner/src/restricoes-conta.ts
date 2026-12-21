@@ -1,7 +1,5 @@
 // Restrições do dono e conta de IA: o runner recusa abrir sessão do Claude quando há restrição ativa e a
-// conta conectada pode trazer política administrada remota. No Codex a recusa é sempre: as restrições só
-// existem no Claude (política administrada e ganchos dele), então uma sessão do Codex com restrição ativa
-// não abre (falha fechada), com o motivo e as duas saídas na tela.
+// conta conectada pode trazer política administrada remota.
 //
 // Por quê: as travas do dono (sem Bash, sem enviar arquivo, escrita só em certas pastas) ficam na política
 // administrada local do Claude Code. Uma conta Team/Enterprise do claude.ai recebe política remota que
@@ -145,43 +143,20 @@ const COMO_RESOLVER =
   "conectar ao agente uma conta pessoal (Pro ou Max) ou uma chave de API no lugar da conta da organização, pelo painel; " +
   "ou desligar as restrições: dgclaw agente restricoes <nome-do-agente> --sem-bash nao --sem-enviar-arquivo nao --escrita-livre";
 
-/** O que o dono faz quando o Codex não abre por causa das restrições (também usado na recusa de envio). */
-export const COMO_RESOLVER_CODEX =
-  "trocar o provedor desta sessão para o Claude pelo painel (Status, Modelo e autenticação); " +
-  "ou desligar as restrições: dgclaw agente restricoes <nome-do-agente> --sem-bash nao --sem-enviar-arquivo nao --escrita-livre";
-
-function recusaPorArquivoIlegivel(erro: string): ResultadoDaConferencia {
-  return {
-    ok: false,
-    mensagem: `Não consegui conferir as restrições do agente: ${erro}. Por segurança a sessão não abriu.`,
-    comoResolver: "o dono do servidor confere o arquivo com: jq . /var/lib/dgclaw/agentes/<nome-do-agente>/runner/restricoes.json , ou refaz as restrições com: dgclaw agente restricoes <nome-do-agente>",
-  };
-}
-
 /**
- * Conferência do runner para o Codex: as restrições não valem nele, então com restrição ativa (ou
- * restricoes.json ilegível) a sessão não abre. Sem restrição, nada muda.
- */
-export function conferirCodexComRestricoes(): ResultadoDaConferencia {
-  const lida = lerRestricoes();
-  if (!lida.ativa) return { ok: true };
-  if (lida.erro) return recusaPorArquivoIlegivel(lida.erro);
-  return {
-    ok: false,
-    mensagem:
-      "Este agente tem restrições do dono (sem Bash, sem enviar arquivo ou escrita só em certas pastas) e o Codex não consegue aplicá-las. Por segurança a sessão não abriu.",
-    comoResolver: COMO_RESOLVER_CODEX,
-  };
-}
-
-/**
- * Conferência do runner para o Claude. Sem restrição ativa, não muda nada. Com restrição (ou restricoes.json
- * ilegível), a conta precisa ser classificada como "sem" e não pode haver política remota.
+ * Conferência do runner. Sem restrição ativa, não muda nada. Com restrição (ou restricoes.json ilegível), a
+ * conta precisa ser classificada como "sem" e não pode haver política remota.
  */
 export async function conferirContaComRestricoes(env: Record<string, string>, cwd?: string): Promise<ResultadoDaConferencia> {
   const lida = lerRestricoes();
   if (!lida.ativa) return { ok: true };
-  if (lida.erro) return recusaPorArquivoIlegivel(lida.erro);
+  if (lida.erro) {
+    return {
+      ok: false,
+      mensagem: `Não consegui conferir as restrições do agente: ${lida.erro}. Por segurança a sessão não abriu.`,
+      comoResolver: "o dono do servidor confere o arquivo com: jq . /var/lib/dgclaw/agentes/<nome-do-agente>/runner/restricoes.json , ou refaz as restrições com: dgclaw agente restricoes <nome-do-agente>",
+    };
+  }
   const pasta = env.CLAUDE_CONFIG_DIR?.trim() || path.join(env.HOME?.trim() || process.env.HOME || "/home/agente", ".claude");
   const remota = classificarPoliticaRemota(path.join(pasta, "remote-settings.json"));
   if (remota !== "sem") {

@@ -25,7 +25,6 @@ import {
 import { carregar, validar, ErroCatalogo } from "./provedores/catalogo.js";
 import { gravarJsonAtomico } from "./provedores/arquivos.js";
 import { gravarProvedorJson, provedorDoVocabulario } from "./provedores/escolha.js";
-import { codexHomeParaModelos } from "./provedores/codex.js";
 import { calcularCapacidade, descreverMemoria, type Capacidade } from "./capacidade.js";
 import { Sessao } from "./sessao.js";
 import { log } from "./logger.js";
@@ -320,13 +319,7 @@ export class GerenteDeSessoes {
         nomeProvedor,
         texto(p.auth) ?? "assinatura",
         typeof p.modelo === "string" ? p.modelo.trim() : "",
-        // A pasta de modelos da sessão que vai nascer (na API é uma por id), a mesma que o spawn dela usará.
-        {
-          codexHome:
-            nomeProvedor === "codex"
-              ? codexHomeParaModelos(texto(p.auth) ?? "assinatura", { envExtra: d.config.envExtra, cwd: d.config.cwd, id })
-              : undefined,
-        },
+        { codexHome: this.descritor.config.envExtra?.CODEX_HOME?.trim() || process.env.CODEX_HOME?.trim() || undefined },
       );
     } catch (err) {
       if (err instanceof ErroCatalogo) {
