@@ -16,6 +16,7 @@ caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "manage
 caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao, telaDeConfiancaDoCodex } = await import("./sessao.js");
+const { STOP_CONFIRM_MS } = await import("./sessao/constantes.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { acharRolloutPorId } = await import("./provedores/codex-rollout.js");
 
@@ -740,7 +741,7 @@ test("rodada 6, item 0: Codex de vários turnos pela fixture (histórico e títu
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("primeiro pedido do teste"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /› primeiro pedido do teste/, "o pedido anterior está no histórico acima da caixa");
@@ -758,7 +759,7 @@ test("rodada 7, item 6: título da sessão com \"Do you want coffee?\" na linha 
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 6_000, "a tela quieta virar idle");
   assert.equal(await s.digitarEEnviar("Do you want coffee?"), true);
-  await esperarAte(() => s.estado.status === "idle", 6_000, "o primeiro turno terminar");
+  await esperarAte(() => s.estado.status === "idle", STOP_CONFIRM_MS + 6_000, "o primeiro turno terminar");
   await dormir(700);
   const tela = await s.telaAtualSincronizada();
   assert.match(tela, /GPT-6\.2-Astra high · \/tmp\/fake-codex · Do you want coffee\?/, "a linha de status ganhou o título com a frase");
