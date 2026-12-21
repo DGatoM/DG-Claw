@@ -25,6 +25,7 @@ import path from "node:path";
 import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import { type ConfigDoRunner, PASTA_DE_ESTADO, STATE_FILE, gravarEstado, lerEstado } from "./config-runner.js";
 import { type ItemDaFila, caminhoDaFila, carregarFila } from "./fila-ocioso.js";
 import { log } from "./logger.js";
@@ -105,6 +106,9 @@ export interface OpcoesDaSessao {
 
 const JA_MEXIDA =
   "A pergunta já recebeu teclas pelo terminal desde que abriu; a resposta pelo chat poderia cair na etapa errada. Termine pelo terminal, na aba Sessões.";
+
+/** Sorteado na partida do runner (ver `Sessao.revisao`). */
+const ID_DA_PARTIDA = randomUUID().slice(0, 8);
 
 export class Sessao extends EventEmitter {
   proc: pty.IPty | null = null;
@@ -282,6 +286,19 @@ export class Sessao extends EventEmitter {
   reviveEmCurso: Promise<void> | null = null;
   /** Sobe a cada parar() e a cada reviver(). Todo subir() guarda o valor na entrada e desiste se ele mudou enquanto esperava. */
   geracao = 0;
+  /** Mudanças de estado que invalidam um diagnóstico (novo terminal, troca de status e de turno). Soma-se a `geracao`, que já sobe
+   *  em toda parada pedida: a soma só cresce, então a `revisao` nunca repete um valor dentro de uma partida. */
+  private mudancasDeEstado = 0;
+  /** Revisão do estado, `<id sorteado na partida do runner>:<contador>`. Quem diagnostica (o vigia) a lê no card e a devolve no pedido
+   *  de reinício ou de modo seguro; o runner a confere logo antes de agir. O id da partida impede que um pedido atrasado, de antes de
+   *  o runner reiniciar, coincida com o contador novo. */
+  get revisao(): string {
+    return `${ID_DA_PARTIDA}:${this.geracao + this.mudancasDeEstado}`;
+  }
+  /** O terminal ou o turno mudou: a revisão avança. */
+  mudouODiagnostico(): void {
+    this.mudancasDeEstado++;
+  }
   /** Do instante em que parar() larga o PTY até o onExit dele chegar e o grupo ser varrido (ou o prazo vencer). */
   saidaPendente: Promise<void> | null = null;
   /** Pids dos PTYs largados por parar() cuja saída e varredura ainda não terminaram; a contenção por restrição os usa para saber quem matar. */
@@ -939,6 +956,7 @@ export class Sessao extends EventEmitter {
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
+    if (campos.status && campos.status !== this.estado.status) this.mudancasDeEstado++;
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
     // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.

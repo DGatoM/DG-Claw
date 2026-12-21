@@ -9,6 +9,7 @@ Rodar:  python3 scripts/_lib/test_watchdog_vida.py
 import importlib.util
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,13 +25,14 @@ wd = importlib.util.module_from_spec(wspec)
 wspec.loader.exec_module(wd)
 
 
-def _vida(situacao, causa="caiu", tentativas=3, em=1000):
+def _vida(situacao, causa="caiu", tentativas=3, em=None):
+    em = int(time.time() * 1000) if em is None else em
     return {"situacao": situacao, "causa": causa, "codigo": None, "sinal": 9, "tentativas": tentativas,
             "maximo": 3, "proximaEm": None, "em": em}
 
 
 class VidaNoWatchdog(unittest.TestCase):
-    def _cuidar(self, card, state=None, avisa=True):
+    def _cuidar(self, card, state=None, avisa=True, pede_seguro=False):
         with tempfile.TemporaryDirectory() as d:
             ctx = {"state": {} if state is None else state, "state_path": Path(d) / ".watchdog-state.json",
                    "now": datetime.now(timezone.utc)}
@@ -38,7 +40,7 @@ class VidaNoWatchdog(unittest.TestCase):
             with mock.patch.object(wd, "do_restart", side_effect=AssertionError("nunca deve reiniciar")), \
                  mock.patch.object(wd, "attempt_restart", side_effect=AssertionError("nunca deve reiniciar")), \
                  mock.patch.object(wd, "notify_owner", side_effect=lambda m: avisos.append(m) or avisa):
-                r = wd.cuidar_da_vida(card, ctx)
+                r = wd.cuidar_da_vida(card, ctx, pede_seguro)
             return r, avisos, ctx["state"]
 
     def test_esperando_reiniciando_e_congelado_nao_reiniciam_nem_avisam(self):
@@ -50,7 +52,7 @@ class VidaNoWatchdog(unittest.TestCase):
 
     def test_desistiu_avisa_uma_vez_por_incidente_sem_reiniciar(self):
         state = {}
-        card = {"status": "resumable", "vida": _vida("desistiu")}
+        card = {"status": "resumable", "vida": _vida("desistiu", em=1000)}
         (tratado, verdict), avisos, state = self._cuidar(card, state)
         self.assertTrue(tratado)
         self.assertIn("avisei o dono", verdict)
@@ -133,7 +135,6 @@ class VidaNoWatchdog(unittest.TestCase):
     def test_rodada_completa_sessao_parada_com_runner_novo_nao_reinicia_nem_por_diagnostico_de_saude(self):
         # resumable + vida null (parada pedida), com um diagnostico que antes levava a reiniciar.
         for diag in ({"estado": "inativo", "tipo": "contexto_cheio", "frase": "x"},
-                     {"estado": "inativo", "tipo": "recusa", "frase": "x"},
                      {"estado": "ativo", "tipo": "normal", "frase": "ok"}):
             veredito, gravou = self._rodada({"status": "resumable", "vida": None}, diag)
             self.assertIn("runner cuida", veredito)
@@ -176,7 +177,7 @@ class VidaNoWatchdog(unittest.TestCase):
             chamadas.append(1)
             return None if len(chamadas) == 1 else card
 
-        diag = {"estado": "inativo", "tipo": "recusa", "frase": "x"}
+        diag = {"estado": "inativo", "tipo": "contexto_cheio", "frase": "x"}
         with tempfile.TemporaryDirectory() as d:
             logs = Path(d) / "logs"
             proibido = AssertionError("nenhum reinicio pode acontecer")
@@ -216,9 +217,6 @@ class VidaNoWatchdog(unittest.TestCase):
                      mock.patch.object(wd.inject, "_bunker_estado", return_value=card), \
                      mock.patch.object(wd.reinicio, "reiniciar_seguro", side_effect=AssertionError("reinicio")), \
                      mock.patch.object(wd, "attempt_restart", side_effect=AssertionError("reinicio")):
-                    tratado, verdict = wd.cuidar_da_saude(diag, ctx)
-                    self.assertTrue(tratado)
-                    self.assertIn("passou a cuidar", verdict)
                     tratado, verdict = wd.cuidar_da_saude({"estado": "inativo", "tipo": "sem_resposta", "frase": "x"}, ctx)
                     self.assertIn("passou a cuidar", verdict)
 
@@ -239,10 +237,10 @@ class VidaNoWatchdog(unittest.TestCase):
                      mock.patch.object(wd.reinicio, "reiniciar_seguro", side_effect=AssertionError("reinicio")):
                     self.assertIn("nao reiniciei", wd.attempt_restart("x", "travada", ctx["state"], ctx["state_path"],
                                                                       ctx["now"], 3, 60))
-                    for diag in (diag_sr, diag_veneno):
-                        tratado, verdict = wd.cuidar_da_saude(diag, ctx)
-                        self.assertTrue(tratado)
-                        self.assertIn("nao reiniciei", verdict)
+                    # O diagnostico de modo seguro (diag_veneno) NAO entra aqui: ele vence a vida do runner.
+                    tratado, verdict = wd.cuidar_da_saude(diag_sr, ctx)
+                    self.assertTrue(tratado)
+                    self.assertIn("nao reiniciei", verdict)
 
     def test_reinicio_segue_quando_a_sessao_esta_viva_e_sem_vida(self):
         with tempfile.TemporaryDirectory() as d:
@@ -302,9 +300,9 @@ class VidaNoWatchdog(unittest.TestCase):
 
     def test_diagnostico_sobre_card_que_mudou_nao_reinicia(self):
         """Diagnostico feito sobre um card errored; a releitura ja mostra idle com vida null (o runner terminou a recuperacao):
-        o diagnostico nao vale mais e nada e reiniciado. Mesmo status e outro spawnEm tambem invalida; mesmo card segue."""
-        diag = {"status": "errored", "vida": None, "spawnEm": 10}
-        casos = ({"status": "idle", "vida": None, "spawnEm": 10}, {"status": "errored", "vida": None, "spawnEm": 11})
+        o diagnostico nao vale mais e nada e reiniciado. Mesmo status e outra revisao tambem invalida; mesmo card segue."""
+        diag = {"status": "errored", "vida": None, "revisao": "aaaaaaaa:10"}
+        casos = ({"status": "idle", "vida": None, "revisao": "aaaaaaaa:10"}, {"status": "errored", "vida": None, "revisao": "aaaaaaaa:11"})
         for novo in casos:
             for exigir in (False, True):
                 with tempfile.TemporaryDirectory() as d:
@@ -326,25 +324,62 @@ class VidaNoWatchdog(unittest.TestCase):
                                    exigir_morta=True, card_diag=diag)
                 dr.assert_called_once()
 
-    def test_pedido_de_reinicio_leva_o_spawn_do_diagnostico_e_o_runner_pode_recusar(self):
-        diag = {"status": "errored", "vida": None, "spawnEm": 123}
+    def test_pedido_de_reinicio_leva_a_revisao_do_diagnostico_e_o_runner_pode_recusar(self):
+        diag = {"status": "errored", "vida": None, "revisao": "aaaaaaaa:123"}
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
                  mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(diag)), \
                  mock.patch.object(wd, "do_restart", return_value=(True, "")) as dr, \
                  mock.patch.object(wd, "notify_owner", return_value=True):
                 wd.attempt_restart("x", "travada", {}, Path(d) / "s.json", datetime.now(timezone.utc), 3, 60, card_diag=diag)
-                dr.assert_called_once_with("x", 123)
-        # Do lado do reinicio: com spawn o pedido vai a /reiniciar com o campo, e o 409 do runner vira falha sem parar nada.
+                dr.assert_called_once_with("x", "aaaaaaaa:123")
+        # Do lado do reinicio: com a revisao o pedido vai a /reiniciar com o campo, e o 409 do runner vira falha sem parar nada.
         mundo = {"modo": "bunker", "pode": True, "runner": True, "card": {"status": "idle"}}
         with mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
              mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
              mock.patch.object(wd.inject, "_bunker_vivo", return_value=True), \
              mock.patch.object(wd.reinicio, "_pedir_metodo", side_effect=AssertionError("nao deve parar")), \
-             mock.patch.object(wd.inject, "_bunker_pedir", return_value=(409, {"success": False, "code": "SPAWN_DIFERENTE"})) as bp:
-            r = wd.reinicio.reiniciar_normal("t", origem="watchdog", spawn_em=123)
+             mock.patch.object(wd.inject, "_bunker_pedir", return_value=(409, {"success": False, "code": "REVISAO_DIFERENTE"})) as bp:
+            r = wd.reinicio.reiniciar_normal("t", origem="watchdog", revisao="aaaaaaaa:123")
             self.assertFalse(r["ok"])
-            bp.assert_called_once_with("/api/agents/ag/reiniciar", {"spawnEm": 123})
+            bp.assert_called_once_with("/api/agents/ag/reiniciar", {"revisao": "aaaaaaaa:123"})
+
+    def test_diagnostico_de_modo_seguro_vence_a_vida_do_runner(self):
+        for sit in ("esperando", "reiniciando", "congelado", "desistiu"):
+            (tratado, _), avisos, _ = self._cuidar({"status": "resumable", "vida": _vida(sit)}, pede_seguro=True)
+            self.assertFalse(tratado, sit)
+            self.assertEqual(avisos, [], sit)
+        self.assertTrue(wd._pede_modo_seguro({"tipo": "sessao_caida", "recomendacao": "modo_seguro"}))
+        self.assertTrue(wd._pede_modo_seguro({"tipo": "recusa", "estado": "inativo"}))
+        self.assertFalse(wd._pede_modo_seguro({"tipo": "sessao_caida", "recomendacao": "reiniciar"}))
+        # Sem a primeira consulta atravessar o ramo da sessao parada: com runner novo e modo seguro, o caminho segue para a saude.
+        card = {"status": "resumable", "vida": _vida("esperando")}
+        self.assertTrue(wd._runner_cuida_da_vida(card))
+
+    def test_runner_esperando_ou_reiniciando_ha_mais_de_10_minutos_o_vigia_assume(self):
+        velha = int(time.time() * 1000) - 11 * 60 * 1000
+        for sit in ("esperando", "reiniciando", "congelado"):
+            card = {"status": "resumable", "vida": _vida(sit, em=velha)}
+            (tratado, _), avisos, _ = self._cuidar(card)
+            self.assertFalse(tratado, sit)
+            self.assertFalse(wd._vida_em_andamento(card), sit)
+            self.assertFalse(wd._runner_cuida_da_vida(card), sit)
+        recente = {"status": "resumable", "vida": _vida("esperando", em=int(time.time() * 1000) - 9 * 60 * 1000)}
+        self.assertTrue(wd._vida_em_andamento(recente))
+
+    def test_modo_seguro_pelo_vigia_leva_a_revisao_e_nao_conta_quando_o_runner_recusa(self):
+        diag = {"tipo": "sessao_caida", "estado": "inativo", "recomendacao": "modo_seguro", "frase": "x", "sessionId": "s", "desde": "d"}
+        card = {"status": "resumable", "vida": _vida("esperando"), "revisao": "aaaaaaaa:5"}
+        with tempfile.TemporaryDirectory() as d:
+            state = {}
+            ctx = {"state": state, "state_path": Path(d) / "s.json", "now": datetime.now(timezone.utc), "slug": "x", "service": "x",
+                   "auto_recovery": "on", "max_restarts": 3, "window_min": 60, "alive": False, "card": card}
+            with mock.patch.object(wd.reinicio, "reiniciar_seguro", return_value={"ok": False, "revisaoMudou": True}) as rs:
+                tratado, verdict = wd.cuidar_da_saude(diag, ctx)
+            self.assertTrue(tratado)
+            rs.assert_called_once()
+            self.assertEqual(rs.call_args.kwargs["revisao"], "aaaaaaaa:5")
+            self.assertNotIn("seguro_incidente", state)
 
 
 if __name__ == "__main__":

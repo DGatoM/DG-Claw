@@ -42,6 +42,31 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
   });
 }
 
+/** Reinício e modo seguro pedidos por diagnóstico levam a `revisao` que o vigia leu no card; o runner a confere imediatamente antes de
+ *  parar o terminal. Corpo vazio é o reinício manual do dono e segue. Corpo ilegível, truncado, JSON inválido ou `revisao` que não é um
+ *  texto no formato `<id>:<contador>` recusa com 400, e uma revisão que já não é a de agora recusa com 409, as duas ANTES de tocar no
+ *  terminal. Devolve true quando pode seguir; senão a resposta já foi enviada. */
+async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao): Promise<boolean> {
+  let corpo: Record<string, unknown>;
+  try {
+    corpo = await lerCorpo(req);
+  } catch (err) {
+    json(res, { success: false, error: `Não consegui ler o corpo do pedido (${err instanceof Error ? err.message : String(err)}); nada foi parado.`, howToFix: "mandar um JSON válido, ou nenhum corpo para o reinício manual", code: "CORPO_ILEGIVEL" }, 400);
+    return false;
+  }
+  if (!("revisao" in corpo)) return true;
+  const pedida = corpo.revisao;
+  if (typeof pedida !== "string" || !/^[0-9a-f]{8}:[0-9]{1,15}$/.test(pedida)) {
+    json(res, { success: false, error: '"revisao" precisa ser o texto lido no card (formato "<id>:<número>"); nada foi parado.', howToFix: "ler o campo revisao em GET /api/agents/:id e mandá-lo sem alterar", code: "REVISAO_INVALIDA" }, 400);
+    return false;
+  }
+  if (pedida !== sessao.revisao) {
+    json(res, { success: false, error: `O estado de ${sessao.id} já não é o que foi diagnosticado (revisão ${pedida}, agora ${sessao.revisao}): a sessão mudou desde o diagnóstico, então não mexi nela.`, howToFix: "reler o estado do agente (GET /api/agents/:id) e decidir de novo; agir só se o problema continuar", code: "REVISAO_DIFERENTE" }, 409);
+    return false;
+  }
+  return true;
+}
+
 function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   const fila = naFila(s);
   const extra = { naFila: fila, naFilaTotal: s.tamanhoDaFila(),
@@ -56,8 +81,8 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   // (o recibo do Enter). Zero com a sessão ociosa quer dizer que nenhum pedido virou turno ainda.
   // `turnosAceitosSessao` conta só desde o sessionId atual (zera quando a conversa troca) e vem com o id a que se refere.
   const turnos = { turnosAceitos: s.promptsAceitos, turnosAceitosSessao: s.turnosDaSessao, turnosAceitosSessionId: s.estado.sessionId ?? null,
-    // Identifica o terminal (o spawn) a que este card se refere: o watchdog o compara entre o diagnóstico e a releitura e o manda no pedido de reinício.
-    spawnEm: s.spawnEm };
+    // A revisão do estado a que este card se refere: o vigia a compara entre o diagnóstico e a releitura e a manda no pedido de reinício.
+    revisao: s.revisao };
   if (!comMeta && s.papel === "principal") return { ...s.estado, codexHome: s.codexHome(), ...turnos, ...extra };
   return {
     ...s.estado,
@@ -603,23 +628,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           }
-          // Campo opcional: quem pede o reinício por causa de um diagnóstico manda o spawn que diagnosticou. Se o terminal já é outro
-          // (a sessão se recuperou no meio), nada é parado.
-          const corpoReinicio = await lerCorpo(req).catch(() => ({}));
-          const spawnPedido = (corpoReinicio as { spawnEm?: unknown }).spawnEm;
-          if (typeof spawnPedido === "number" && spawnPedido !== sessao.spawnEm) {
-            json(
-              res,
-              {
-                success: false,
-                error: `O terminal de ${sessao.id} já não é o que foi diagnosticado (spawn ${spawnPedido}, agora ${sessao.spawnEm}): a sessão mudou desde o diagnóstico, então não reiniciei.`,
-                howToFix: "reler o estado do agente (GET /api/agents/:id) e decidir de novo; reiniciar só se o problema continuar",
-                code: "SPAWN_DIFERENTE",
-              },
-              409,
-            );
-            return;
-          }
+          if (!(await conferirRevisao(req, res, sessao))) return;
           sessao.parar("reinicio pedido por API");
           const modo = await sessao.subir("retomar");
           json(res, { ok: true, sessao: sessao.id, modo }, 202);
@@ -656,6 +665,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               return;
             }
           }
+          if (!(await conferirRevisao(req, res, sessao))) return;
           // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
           await sessao.reviver();
           json(res, { success: true, data: visao(sessao, false) });

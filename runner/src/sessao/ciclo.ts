@@ -366,6 +366,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   s.ptyPausadoPeloEmulador = false;
   s.caudaDaTela = "";
   s.spawnEm = Date.now();
+  s.mudouODiagnostico();
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o
   // recibo dependem disso).
   s.hooksVivos = false;

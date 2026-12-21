@@ -222,7 +222,7 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual", spawn_em=None):
+def reiniciar_normal(motivo="", origem="manual", revisao=None):
     m = mundo()
     if not m["pode"]:
         return falha("normal", m["motivo"], m.get("comoResolver"))
@@ -231,10 +231,10 @@ def reiniciar_normal(motivo="", origem="manual", spawn_em=None):
         card = m["card"]
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
-        if m["runner"] and isinstance(spawn_em, (int, float)) and not isinstance(spawn_em, bool):
-            # Reinicio de um diagnostico: o runner confere o spawn e recusa (409, SPAWN_DIFERENTE) sem parar nada se o terminal ja mudou.
-            st, corpo = inject._bunker_pedir(f"/api/agents/{cid}/reiniciar", {"spawnEm": spawn_em})
-            if st == 409 and (corpo or {}).get("code") == "SPAWN_DIFERENTE":
+        if m["runner"] and isinstance(revisao, str) and revisao:
+            # Reinicio de um diagnostico: o runner confere a revisao e recusa (409, REVISAO_DIFERENTE) sem parar nada se o estado ja mudou.
+            st, corpo = inject._bunker_pedir(f"/api/agents/{cid}/reiniciar", {"revisao": revisao})
+            if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
                 return falha("normal", "a sessão já é outra desde o diagnóstico (o runner recusou parar o terminal novo)",
                              "Nada foi parado. O próximo ciclo do vigia olha de novo.")
             if st not in (200, 202):
@@ -429,7 +429,7 @@ def checar():
     return out
 
 
-def reiniciar_seguro(motivo="", origem="manual", dry_run=False):
+def reiniciar_seguro(motivo="", origem="manual", dry_run=False, revisao=None):
     ws = workspace()
     dg = dgclaw_dir()
     dg.mkdir(parents=True, exist_ok=True)
@@ -442,13 +442,13 @@ def reiniciar_seguro(motivo="", origem="manual", dry_run=False):
         return falha("seguro", "já existe um reinício em modo de segurança em andamento",
                      "Espere ele terminar (leva até dois minutos).")
     try:
-        return _reiniciar_seguro(ws, dg, motivo, origem, dry_run)
+        return _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao)
     finally:
         fcntl.flock(fh, fcntl.LOCK_UN)
         fh.close()
 
 
-def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
+def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
         return falha("seguro", m["motivo"], m.get("comoResolver"))
@@ -536,7 +536,16 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
 
     # 4. sessao NOVA.
     if m["modo"] == "bunker":
-        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", {}, timeout=60)
+        # Com a revisao do diagnostico, o runner confere o estado imediatamente antes de abrir a sessao nova (409 se ja mudou).
+        pedido = {"revisao": revisao} if m["runner"] and isinstance(revisao, str) and revisao else {}
+        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
+        if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
+            # O runner recusou: a sessao mudou desde o diagnostico e nada foi parado. A marca do modo de seguranca ja esta gravada.
+            r = falha("seguro", "a sessão já mudou desde o diagnóstico (o runner recusou abrir a sessão nova)",
+                      "Nada foi parado. O próximo ciclo do vigia olha de novo.")
+            r["revisaoMudou"] = True
+            r["marcaGravada"] = True
+            return r
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
     else:
