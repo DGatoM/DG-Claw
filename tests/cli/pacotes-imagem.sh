@@ -95,6 +95,7 @@ item_ruim() {
 }
 item_ruim "nome com ponto e virgula" '{"formato":1,"urgentes":[{"pacote":"x; rm -rf /","versao_minima":"1.0"}]}' "fora do formato"
 item_ruim "versao com opcao extra" '{"formato":1,"urgentes":[{"pacote":"git","versao_minima":"1.0 --build-arg X=1"}]}' "fora do formato"
+# shellcheck disable=SC2016 # o $(id) entre aspas simples e de proposito: o teste confere que ele nao e executado
 item_ruim "versao com substituicao" '{"formato":1,"urgentes":[{"pacote":"vim","versao_minima":"$(id)"}]}' "fora do formato"
 item_ruim "nome com quebra de linha" '{"formato":1,"urgentes":[{"pacote":"nano\nOUTRA","versao_minima":"1.0"}]}' "fora do formato"
 item_ruim "versao que nao e texto" '{"formato":1,"urgentes":[{"pacote":"jq","versao_minima":7}]}' "fora do formato"
@@ -137,6 +138,7 @@ if [ "$1" = update ] && [ -e "$DGCLAW_APT_CONF" ] && [ -z "${APT_SEM_LISTA:-}" ]
 fi
 exit 0
 SH
+# shellcheck disable=SC2016 # o ${ARQ:-amd64} e do dpkg de mentira que o printf grava, nao deste script
 printf '#!/bin/sh\necho "${ARQ:-amd64}"\n' >"$F/dpkg"
 chmod 755 "$F"/*
 corte_sh() { env -i PATH="$F:/usr/bin:/bin" ARQ="${ARQ:-}" APT_SEM_LISTA="${APT_SEM_LISTA:-}" APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "$CORTE"; }
@@ -261,6 +263,7 @@ afirma "install que falha: o erro diz o que fazer" grep -q "construa de novo" "$
 APT_NAO_ATUALIZA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que continua abaixo da minima depois do install derruba a construcao" "1" "$rc"
 afirma "abaixo da minima: o erro cita a minima" grep -q "abaixo da minima 3.0.13-0ubuntu3.6" "$TMP/err"
+# shellcheck disable=SC2016 # o $(id) entre aspas simples e de proposito: tem de chegar ao script sem ser executado
 for ruim in 'a;b=1' 'openssl=1.0;id' 'openssl' 'Openssl=1.0' 'openssl=1.0$(id)' 'openssl=*' '*=1.0'; do
     : >"$TMP/apt.log"
     urgentes_sh "$ruim" >/dev/null 2>"$TMP/err"; rc=$?
@@ -278,11 +281,13 @@ afirma "a ronda ainda le 24.04 da linha FROM" bash -c "grep -E '^FROM .*(ubuntu)
 afirma "PACOTES_CORTE nos dois estagios" bash -c "[ \"\$(grep -c '^ARG PACOTES_CORTE=\"\"' '$CF')\" = 2 ]"
 afirma "PACOTES_SEMANA nos dois estagios, passada ao apt-corte.sh nos dois" bash -c "[ \"\$(grep -c '^ARG PACOTES_SEMANA=\"\"' '$CF')\" = 2 ] && [ \"\$(grep -c 'apt-corte.sh \"\$PACOTES_CORTE\" \"\$PACOTES_SEMANA\"' '$CF')\" = 2 ]"
 afirma "os nomes de ARG que a conferencia de idade le" bash -c "grep -q '^ARG NODE_VERSAO=' '$CF' && grep -q '^ARG GH_VERSAO=' '$CF' && grep -q '^ARG NPM_VERSAO=' '$CF'"
+# shellcheck disable=SC2016 # o texto tem ${...} de proposito: e o que esta escrito no Containerfile
 afirma "o node entra com versao exata" grep -q 'nodejs=${NODE_VERSAO}-1nodesource1' "$CF"
 afirma "o gh e conferido por hash" grep -q 'sha256sum -c' "$CF"
 afirma "o npm global respeita 7 dias e exclui so os pacotes de versao exata" bash -c "grep -q -- '--min-release-age=7' '$CF' && grep -q \"min-release-age-exclude='@anthropic-ai/\\*'\" '$CF' && grep -q 'min-release-age-exclude=bun' '$CF'"
 afirma "a configuracao global do npm da imagem tem min-release-age=7" grep -q 'npm config set min-release-age 7 --location=global' "$CF"
 afirma "o painel instala com npm ci" grep -q 'cd /opt/dgclaw/app/panel && npm ci --omit=dev' "$CF"
+# shellcheck disable=SC2016 # o texto da etiqueta tem ${...} de proposito: e o que esta escrito no Containerfile
 afirma "a etiqueta dgclaw.pacotes-corte" grep -q '^LABEL dgclaw.pacotes-corte="${PACOTES_CORTE}"' "$CF"
 afirma "o corte sai da imagem depois do ultimo uso do apt" bash -c "
   corte=\$(grep -n 'rm -f /etc/apt/apt.conf.d/50dgclaw-corte' '$CF' | head -1 | cut -d: -f1)
