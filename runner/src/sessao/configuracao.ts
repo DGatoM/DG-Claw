@@ -210,9 +210,10 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     // A trava da conversa (PreToolUse, só Claude): nega o comando em primeiro plano que deixaria a mensagem do dono
     // na fila. A principal recebe todas as regras; card (paralela) recebe só as de autorreinício. É o arquivo
     // compilado do runner (dist), na pasta do aplicativo que o agente não grava; só o log fica na pasta de estado.
-    // `travaConversa: false` no descritor a desliga.
+    // `travaConversa: false` no descritor desliga só as regras de duração (--so-publicar): a regra de publicar fica.
     const preToolUse = para("PreToolUse");
-    if (s.motor.provedor === "claude" && cfg.travaConversa !== false) {
+    if (s.motor.provedor === "claude") {
+      const soPublicar = cfg.travaConversa === false;
       const { escolha } = s.lerEscolha();
       const principal = s.papel === "principal";
       const trava = caminhoDaTravaConversa();
@@ -220,8 +221,8 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
           // As ferramentas MCP que juntam pull request ou criam release passam pela regra "publicar".
-          matcher: (principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor") + "|" + MATCHER_MCP_PUBLICAR,
-          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}${cfg.publicarSozinho === true ? " --publicar-sozinho" : ""}`, timeout: 5 } as HookCmd],
+          matcher: (principal && !soPublicar ? "Bash|Agent|Task|Monitor" : "Bash|Monitor") + "|" + MATCHER_MCP_PUBLICAR,
+          hooks: [{ type: "command", command: [process.execPath, trava, "--log", arquivoLog, "--provedor", escolha.provedor, "--auth", escolha.auth, ...(principal ? [] : ["--so-reinicio"]), ...(soPublicar ? ["--so-publicar"] : []), ...(cfg.publicarSozinho === true ? ["--publicar-sozinho"] : [])].map(citarParaShell).join(" "), timeout: 5 } as HookCmd],
         });
       } else {
         log.erro(

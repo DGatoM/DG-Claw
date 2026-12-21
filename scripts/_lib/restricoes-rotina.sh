@@ -19,16 +19,17 @@
 # chamar, e passa a NÃO usar --settings (o gancho vai junto no mesmo JSON).
 # Regra de manutenção: mexeu na conferência do runner, mexa aqui junto.
 
+# Falha fechada: sem o node, sem o trava-conversa.js compilado ou sem conseguir montar o JSON, devolve 1 e a rotina não roda.
 restricoes_gancho_publicar() {
-    local log="${1:-/dev/stderr}" aqui dist trava agente json
+    local log="${1:-/dev/stderr}" rotulo="${2:-rotina}" aqui dist trava agente json
     aqui="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     dist="${DGCLAW_RUNNER_DIST:-$aqui/../../runner/dist}"
     trava="$dist/trava-conversa.js"
     [ -f "$trava" ] || trava="/opt/dgclaw/app/runner/dist/trava-conversa.js"
     agente="${RUNNER_AGENT_FILE:-/etc/dgclaw-runner/runner.json}"
     if ! command -v node >/dev/null 2>&1 || [ ! -f "$trava" ]; then
-        echo "[$(date '+%F %T')] aviso: nao achei o node ou $trava; esta rotina roda SEM a trava de publicacao. O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)." >> "$log"
-        return 0
+        _restricoes_rotina_recusa_gancho "$rotulo" "$log" "Nao achei o node ou $trava, e sem a trava de publicacao a rotina poderia publicar sem o dono. O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."
+        return 1
     fi
     # shellcheck disable=SC2016  # o programa do node vai entre aspas simples de proposito
     json="$(node -e '
@@ -36,21 +37,27 @@ const fs = require("fs");
 const [trava, log, agente, base] = process.argv.slice(1);
 let libera = false;
 try { libera = JSON.parse(fs.readFileSync(agente, "utf8")).config?.publicarSozinho === true; } catch { /* sem liberacao */ }
+const q = (x) => "\x27" + String(x).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
 const s = JSON.parse(base);
-const cmd = `"${process.execPath}" "${trava}" --log "${log}" --so-reinicio` + (libera ? " --publicar-sozinho" : "");
+const cmd = [process.execPath, trava, "--log", log, "--so-reinicio"].concat(libera ? ["--publicar-sozinho"] : []).map(q).join(" ");
 (s.hooks ??= {}).PreToolUse = [{ matcher: "Bash|Monitor|mcp__.*(?:merge_pull_request|create_release)", hooks: [{ type: "command", command: cmd, timeout: 5 }] }];
 process.stdout.write(JSON.stringify(s));
 ' "$trava" "$log" "$agente" "${RESTRICAO_SETTINGS_BASE:-{\}}" 2>&1)" || {
-        echo "[$(date '+%F %T')] aviso: nao montei o gancho da trava de publicacao ($json); esta rotina roda SEM ela." >> "$log"
-        return 0
+        _restricoes_rotina_recusa_gancho "$rotulo" "$log" "Nao consegui montar o gancho da trava de publicacao ($json). O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."
+        return 1
     }
     RESTRICAO_DENY_ARGS+=(--settings "$json")
+}
+
+_restricoes_rotina_recusa_gancho() {
+    echo "[$(date '+%F %T')] $1: RECUSADA, o motor NAO foi chamado. $3" >> "$2"
+    echo "$1: recusada. $3" >&2
 }
 
 restricoes_conferir_rotina() {
     local rotulo="${1:-rotina}" log="${2:-/dev/stderr}"
     RESTRICAO_DENY_ARGS=()
-    restricoes_gancho_publicar "$log"
+    restricoes_gancho_publicar "$log" "$rotulo" || return 1
     local arq="${RUNNER_RESTRICOES_FILE:-/etc/dgclaw-runner/restricoes.json}"
     # -e e -L: link quebrado ou arquivo ilegível também contam como "existe" (falha fechada).
     if [ ! -e "$arq" ] && [ ! -L "$arq" ]; then

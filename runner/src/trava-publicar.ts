@@ -1,7 +1,7 @@
 // Detecção de "publicar" para a trava da conversa (ver docs/TRAVA-DE-PUBLICACAO.md). Módulo sem efeito colateral na
 // importação: recebe os comandos já separados por `comandosDe` (aspas tiradas, espaço de dentro de aspas virado
-// NEUTRO) e diz se algum deles publica. Não executa nenhum processo: o padrão do remoto e o push.followTags são
-// lidos dos arquivos do .git, e só quando o comando é mesmo um push.
+// NEUTRO) e diz se algum deles publica. Não executa nenhum processo: o padrão do remoto é
+// lido do arquivo do .git, e só quando o comando é mesmo um push.
 //
 // Não é um parser de shell. Um script que faz o envio por dentro, `bash -c "git push ..."` e a API do GitHub por
 // outro caminho passam: a trava existe para o descuido, e a barreira que não depende do agente é a proteção do
@@ -121,35 +121,19 @@ const protegidosDe = (r: Repo | null, remoto: string): Set<string> => {
   return s;
 };
 
-// `push.followTags` ligado no .git/config ou no ~/.gitconfig: o push levaria tags junto, a não ser com --no-follow-tags.
-function followTagsLigado(r: Repo | null): boolean {
-  const arquivos = [process.env.HOME ? path.join(process.env.HOME, ".gitconfig") : "", r ? path.join(r.comum, "config") : ""].filter(Boolean);
-  for (const f of arquivos) {
-    let secao = "";
-    for (const bruta of (lerTexto(f) ?? "").split("\n")) {
-      const l = bruta.trim();
-      const s = /^\[\s*([^\s\]"]+)/.exec(l);
-      if (s) { secao = s[1].toLowerCase(); continue; }
-      const kv = /^followtags\s*(?:=\s*(.*))?$/i.exec(l);
-      if (secao === "push" && kv && !/^(?:false|no|off|0)\b/i.test((kv[1] ?? "true").trim())) return true;
-    }
-  }
-  return false;
-}
-
 // ── git push ────────────────────────────────────────────────────────────────
 
 const GIT_GLOBAL_COM_VALOR = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"]);
 const REGRA_PUSH = "publicar-git-push";
 // Opções que não mudam o destino nem o que é enviado. Toda outra opção nega.
-const OPCOES_PUSH = new Set(["-u", "--set-upstream", "-v", "--verbose", "-q", "--quiet", "--progress", "-f", "--force", "--no-verify", "--no-follow-tags", "--dry-run", "-n"]);
-const OPCAO_CURTA = /^-[ufvqn]+$/;
-const FORCE_LEASE = /^--force-with-lease(?:=[\w./:@^~-]*)?$/;
-const REFSPEC = /^\+?([\w./@^~-]*):refs\/heads\/([\w./-]+)$/;
+// Força e exclusão não entram: a forma aceita só cria ou avança um branch.
+const OPCOES_PUSH = new Set(["-u", "--set-upstream", "-v", "--verbose", "-q", "--quiet", "--progress", "--no-verify", "--no-follow-tags", "--dry-run", "-n"]);
+const OPCAO_CURTA = /^-[uvqn]+$/;
+const REFSPEC = /^([\w./@^~-]+):refs\/heads\/([\w./-]+)$/;
 
 const NEGA_PUSH: Publicacao = {
   regra: REGRA_PUSH,
-  oQue: "um git push fora da única forma aceita sem o dono: git push <remoto> <origem>:refs/heads/<seu-branch>, com um branch que não seja main, master, trunk nem o padrão do remoto",
+  oQue: "um git push fora da única forma aceita sem o dono: git push --no-follow-tags <remoto> HEAD:refs/heads/<seu-branch> (com -u se quiser), com um branch que não seja main, master, trunk nem o padrão do remoto, sem força e sem exclusão",
 };
 
 // Opções globais do git antes do subcomando (-C, --git-dir, GIT_DIR=): `i` é o índice do subcomando em c.args.
@@ -187,14 +171,16 @@ function analisarPush(c: Comando, cwdEntrada: string | null): Publicacao | null 
     const o = semNeutro(bruto);
     if (o.startsWith("-")) {
       if (o === "--no-follow-tags") semFollowTags = true;
-      if (!OPCOES_PUSH.has(o) && !OPCAO_CURTA.test(o) && !FORCE_LEASE.test(o)) return NEGA_PUSH;
+      if (!OPCOES_PUSH.has(o) && !OPCAO_CURTA.test(o)) return NEGA_PUSH;
     } else posicionais.push(o);
   }
   const [remoto, ...refspecs] = posicionais;
   if (!remoto || !/^\w[\w.-]*$/.test(remoto) || !refspecs.length) return NEGA_PUSH;
 
+  // Sem saber a pasta ou o repositório não dá para conferir o padrão do remoto: nega.
+  if (!semFollowTags) return NEGA_PUSH;
   const repo = cwd === null && !gitDirExplicito ? null : resolverGitDir(cwd ?? "/", gitDirExplicito);
-  if (!semFollowTags && followTagsLigado(repo)) return NEGA_PUSH;
+  if (!repo) return NEGA_PUSH;
   const protegidos = protegidosDe(repo, remoto);
   for (const r of refspecs) {
     const m = REFSPEC.exec(r);
@@ -207,7 +193,7 @@ function analisarPush(c: Comando, cwdEntrada: string | null): Publicacao | null 
 
 const GH_COM_VALOR = new Set(["-R", "--repo", "-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"]);
 
-function analisarGh(c: Comando, cwd: string | null): Publicacao | null {
+function analisarGh(c: Comando): Publicacao | null {
   const pos: string[] = [];
   const campos: string[] = [];
   let metodo = "";
@@ -233,8 +219,8 @@ function analisarGh(c: Comando, cwd: string | null): Publicacao | null {
   if (grupo === "release" && ["create", "edit", "upload", "delete", "delete-asset"].includes(sub ?? "")) return { regra: "publicar-gh-release", oQue: `gh release ${sub}` };
   if (grupo !== "api" || !sub) return null;
 
-  if (/^\/?graphql$/.test(semNeutro(sub)) && /\b(?:mergePullRequest|enablePullRequestAutoMerge|createRelease|updateRef|createCommitOnBranch)\b/.test(semNeutro(a.join(" ")))) {
-    return { regra: "publicar-gh-api", oQue: "gh api graphql com uma mutação que publica (merge, release ou alteração de ref)" };
+  if (/^\/?graphql$/.test(semNeutro(sub)) && /\bmutation\b/i.test(semNeutro(a.join(" ")))) {
+    return { regra: "publicar-gh-api", oQue: "gh api graphql com uma mutação (mutation), que pode publicar" };
   }
   // A consulta vem de arquivo ou da entrada padrão: não dá para saber se publica.
   if (/^\/?graphql$/.test(semNeutro(sub)) && (temInput || campos.some((x) => /^[^=]+=@/.test(x)))) {
@@ -248,20 +234,7 @@ function analisarGh(c: Comando, cwd: string | null): Publicacao | null {
   if (/^pulls\/[^/]+\/merge$/.test(p)) return api("gh api que junta um pull request");
   if (p === "merges") return api("gh api que faz merge de branches (/merges)");
   if (/^releases(\/|$)/.test(p)) return api("gh api que mexe numa release");
-  const repo = cwd === null ? null : resolverGitDir(cwd, null);
-  const protegidos = protegidosDe(repo, "origin");
-  const ref = (nome: string): Publicacao | null => {
-    if (nome.startsWith("tags/") || nome.startsWith("refs/tags/")) return api("gh api que cria ou altera uma tag");
-    const b = nome.replace(/^refs\//, "").replace(/^heads\//, "");
-    return protegidos.has(b.toLowerCase()) ? api(`gh api que altera o branch principal (${b})`) : null;
-  };
-  if (p === "git/refs") {
-    const f = campos.map((x) => /^ref=(.*)$/.exec(x)).find(Boolean);
-    if (!f) return api("gh api em /git/refs sem o campo ref visível, que pode mexer no branch principal ou numa tag");
-    return ref(f[1].replace(/^refs\/(?=heads\/|tags\/)/, ""));
-  }
-  const m = /^git\/refs\/(.+)$/.exec(p);
-  if (m) return ref(m[1]);
+  if (/^git\/refs(\/|$)/.test(p)) return api("gh api que escreve em refs (branch ou tag)");
   return null;
 }
 
@@ -269,22 +242,21 @@ function analisarGh(c: Comando, cwd: string | null): Publicacao | null {
 
 function analisarPublish(c: Comando): Publicacao | null {
   if (!["npm", "pnpm", "yarn", "bun"].includes(c.nome)) return null;
-  let pendente = false;
-  let achou = false;
-  for (const k of c.args) {
-    if (k.startsWith("-")) { pendente = !k.includes("="); continue; }
-    if (k === "publish") { achou = true; break; }
-    if (pendente) { pendente = false; continue; }
-    if (c.nome === "yarn" && k === "npm") continue;
-    break;
-  }
-  if (!achou || c.args.some((k) => k === "--dry-run")) return null;
+  if (!c.args.some((k) => semNeutro(k) === "publish") || c.args.some((k) => k === "--dry-run")) return null;
   return { regra: "publicar-npm", oQue: `${c.nome} publish` };
+}
+
+// `dgclaw agente publicar-sozinho <agente> ligar` concede a um agente o direito de publicar sem o dono: só com ele presente.
+// `desligar` e a consulta ficam livres. No terminal do host (fora de uma sessão de agente) o gancho não existe.
+function analisarLiberacao(c: Comando): Publicacao | null {
+  if (c.nome !== "dgclaw") return null;
+  const a = c.args.map(semNeutro);
+  return a.includes("publicar-sozinho") && a.includes("ligar") ? { regra: "publicar-liberar", oQue: "dgclaw agente publicar-sozinho ... ligar, que libera um agente a publicar sozinho" } : null;
 }
 
 // ── entrada ─────────────────────────────────────────────────────────────────
 
-const PARECE_PUBLICAR = /git|gh|npm|pnpm|yarn|bun/;
+const PARECE_PUBLICAR = /git|gh|npm|pnpm|yarn|bun|publicar-sozinho/;
 
 /**
  * O primeiro comando da chamada que publica, ou null. `cwd` é a pasta do evento; um `cd` antes vale para os seguintes.
@@ -317,7 +289,7 @@ function varrer(comandos: string[], cwdInicial: string | null, nivel: number, se
       }
       continue;
     }
-    const r = c.nome === "git" ? analisarPush(c, cwd) : c.nome === "gh" ? analisarGh(c, cwd) : analisarPublish(c);
+    const r = c.nome === "git" ? analisarPush(c, cwd) : c.nome === "gh" ? analisarGh(c) : analisarPublish(c) ?? analisarLiberacao(c);
     if (r) return r;
   }
   return null;

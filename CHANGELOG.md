@@ -9,9 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
 pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) segura essas
-ações: todo `git push` que não tenha a forma `git push <remoto> <origem>:refs/heads/<branch>` com um branch que não seja
-`main`, `master`, `trunk` nem o padrão do repositório, `gh pr merge`, `gh release`, `gh api` que mexe em merge, release ou
-ref, `npm publish` (e `pnpm`, `yarn`, `bun`) e as ferramentas do GitHub que juntam pull request ou criam release. A
+ações: todo `git push` que não tenha a forma `git push --no-follow-tags <remoto> HEAD:refs/heads/<branch>` (com `-u` se quiser) com
+um branch que não seja `main`, `master`, `trunk` nem o padrão do repositório, e sem força nem exclusão, `gh pr merge`,
+`gh release`, `gh api` que mexe em merge, release, ref ou faz uma `mutation`, `npm publish` (e `pnpm`, `yarn`, `bun`,
+inclusive por workspace ou filtro), ligar o `publicar-sozinho` de um agente por dentro de uma sessão de agente e as ferramentas do GitHub que juntam pull request ou criam release. A
 reflexão, a consolidação e os crons de post e de comentários, que rodam fora da conversa, passam pelo mesmo gancho. O
 agente prepara tudo num branch próprio e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
 mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, colaborador, card e subagente não contam

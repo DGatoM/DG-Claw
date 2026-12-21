@@ -118,8 +118,8 @@ de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectore
 **Publicar espera o dono.** Rotina, card e subagente não publicam sozinhos: todo `git push` fora da forma abaixo,
 `gh pr merge`, `gh release` e `npm publish` são negados antes de rodar, a menos que o turno tenha começado com uma mensagem
 de {{DONO}} no chat da conversa principal (ou que ele tenha liberado você). Prepare tudo num branch próprio
-com a única forma de push aceita sem ele, `git push origin HEAD:refs/heads/<seu-branch>` (o branch não pode ser `main`, `master`
-nem `trunk`, e o destino sempre escrito por inteiro), abra o pull request e peça a aprovação a {{DONO}}: no card, devolva o link à
+com a única forma de push aceita sem ele, `git push --no-follow-tags origin HEAD:refs/heads/<seu-branch>` (com `-u` se quiser; o
+branch não pode ser `main`, `master` nem `trunk`, o destino é sempre escrito por inteiro, e força e exclusão ficam com {{DONO}}), abra o pull request e peça a aprovação a {{DONO}}: no card, devolva o link à
 conversa principal, e na principal pergunte a ele no chat. A resposta dele abre um turno em que a publicação é permitida.
 Se ele quiser que uma rotina sua publique sozinha, peça ao Admin: `dgclaw agente publicar-sozinho <seu-nome> ligar`.
 Detalhes em `docs/TRAVA-DE-PUBLICACAO.md`.

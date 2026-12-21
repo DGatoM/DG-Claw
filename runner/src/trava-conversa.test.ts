@@ -470,7 +470,6 @@ const emMain = repo("em-main", "main");
 const padraoOutro = repo("padrao-outro", "feat/z", "", "trunk");
 const padraoDevelop = repo("padrao-develop", "feat/d", "", "develop");
 const semPadrao = repo("sem-padrao", "feat/s", "", null);
-const comFollowTags = repo("follow-tags", "feat/f", "[push]\n\tfollowTags = true\n");
 const wtPrincipal = repo("wt-principal", "main");
 const wtProprio = worktreeDe(wtPrincipal, "wt-proprio", "feat/w");
 
@@ -503,7 +502,25 @@ const PUBLICA: Array<[string, string, string?]> = [
   ["push com opção desconhecida", "git push --receive-pack=x origin HEAD:refs/heads/feat/x"],
   ["push com --force-if-includes", "git push --force-if-includes origin HEAD:refs/heads/feat/x"],
   ["push com remoto por endereço", "git push https://example.com/o/r.git HEAD:refs/heads/feat/x"],
-  ["push com push.followTags ligado no .git/config", "git push origin HEAD:refs/heads/feat/f", comFollowTags],
+  ["push sem --no-follow-tags", "git push origin HEAD:refs/heads/feat/x", simples],
+  ["push -u sem --no-follow-tags", "git push -u origin HEAD:refs/heads/feat/x", simples],
+  ["push forçado (-f)", "git push -f --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push --force", "git push --force --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push --force-with-lease", "git push --force-with-lease --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push com + na origem", "git push --no-follow-tags origin +HEAD:refs/heads/feat/x", simples],
+  ["push apagando branch próprio", "git push --no-follow-tags origin :refs/heads/feat/velho", simples],
+  ["push depois de cd para variável (pasta desconhecida)", "cd $PASTA && git push --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push fora de um repositório", "git push --no-follow-tags origin HEAD:refs/heads/feat/x", "/tmp"],
+  ["gh api cria ref de branch próprio", "gh api repos/o/r/git/refs -f ref=refs/heads/feat/x -f sha=abc"],
+  ["gh api apaga ref de branch próprio", "gh api -X DELETE repos/o/r/git/refs/heads/feat/x"],
+  ["gh api graphql createRef", "gh api graphql -f query='mutation { createRef(input:{}) { ref { id } } }'"],
+  ["gh api graphql updateRefs", "gh api graphql -f query='mutation { updateRefs(input:{}) { clientMutationId } }'"],
+  ["gh api graphql qualquer mutation", "gh api graphql -f query='mutation { addStar(input:{}) { clientMutationId } }'"],
+  ["yarn workspace publish", "yarn workspace pacote npm publish"],
+  ["yarn workspaces foreach publish", "yarn workspaces foreach --all npm publish"],
+  ["pnpm --filter publish", "pnpm --filter pacote publish"],
+  ["npm -w publish", "npm -w pacote publish"],
+  ["dgclaw agente publicar-sozinho ligar", "sudo dgclaw agente publicar-sozinho ana ligar"],
   ["git -C antes do subcomando", "git -C /tmp/x push origin main"],
   ["git -c antes do subcomando", "git -c core.x=y push origin HEAD:refs/heads/feat/x"],
   ["git -c push.followTags=false", "git -c push.followTags=false push origin HEAD:refs/heads/feat/x"],
@@ -540,21 +557,17 @@ for (const [nome, cmd, cwd] of PUBLICA) {
 
 const NAO_PUBLICA: Array<[string, string, string?]> = [
   ["commit", "git commit -m 'feat: x'"],
-  ["push de branch próprio na forma aceita", "git push origin HEAD:refs/heads/feat/x"],
-  ["push -u de branch próprio", "git push -u origin HEAD:refs/heads/feat/x"],
-  ["push com --force-with-lease", "git push --force-with-lease origin HEAD:refs/heads/feat/x"],
-  ["push com --force-with-lease=ref:sha", "git push --force-with-lease=feat/x:abc123 origin HEAD:refs/heads/feat/x"],
-  ["push -f de branch próprio", "git push -f origin HEAD:refs/heads/feat/x"],
-  ["push com + na origem", "git push origin +HEAD:refs/heads/feat/x"],
-  ["push apagando branch próprio", "git push origin :refs/heads/feat/velho"],
-  ["push de dois branches próprios", "git push origin HEAD:refs/heads/feat/x feat/y:refs/heads/feat/y"],
-  ["push --dry-run", "git push --dry-run origin HEAD:refs/heads/feat/x"],
-  ["push com --no-verify e -q", "git push --no-verify -q origin HEAD:refs/heads/feat/x"],
-  ["push com --no-follow-tags com followTags ligado", "git push --no-follow-tags origin HEAD:refs/heads/feat/f", comFollowTags],
-  ["push em repositório com padrão diferente, branch próprio", "git push origin HEAD:refs/heads/feat/z", padraoOutro],
-  ["push em branch cujo nome só começa com main", "git push origin HEAD:refs/heads/main-novo"],
-  ["push -C worktree próprio", `git -C ${wtProprio} push -u origin HEAD:refs/heads/feat/w`],
-  ["checkout -b e push -u do branch novo", "git checkout -b feat/x && git push -u origin HEAD:refs/heads/feat/x", emMain],
+  ["push de branch próprio na forma aceita", "git push --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push -u de branch próprio", "git push -u --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push de dois branches próprios", "git push --no-follow-tags origin HEAD:refs/heads/feat/x feat/y:refs/heads/feat/y", simples],
+  ["push --dry-run", "git push --dry-run --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push com --no-verify e -q", "git push --no-verify -q --no-follow-tags origin HEAD:refs/heads/feat/x", simples],
+  ["push em repositório com padrão diferente, branch próprio", "git push --no-follow-tags origin HEAD:refs/heads/feat/z", padraoOutro],
+  ["push em branch cujo nome só começa com main", "git push --no-follow-tags origin HEAD:refs/heads/main-novo", simples],
+  ["push -C worktree próprio", `git -C ${wtProprio} push -u --no-follow-tags origin HEAD:refs/heads/feat/w`, simples],
+  ["checkout -b e push -u do branch novo", "git checkout -b feat/x && git push -u --no-follow-tags origin HEAD:refs/heads/feat/x", emMain],
+  ["bash -c com push de branch próprio", "bash -c 'git push --no-follow-tags origin HEAD:refs/heads/feat/x'", simples],
+  ["dgclaw agente publicar-sozinho desligar e consulta", "sudo dgclaw agente publicar-sozinho ana desligar && sudo dgclaw agente publicar-sozinho ana"],
   ["git push dentro de um echo", "echo \"git push origin main\""],
   ["git push na mensagem de commit", "git commit -m 'não rodar git push origin main'"],
   ["git push num comentário", "ls # git push origin main"],
@@ -567,11 +580,10 @@ const NAO_PUBLICA: Array<[string, string, string?]> = [
   ["gh api GET de merge", "gh api repos/o/r/pulls/12/merge"],
   ["gh api GET explícito com -f", "gh api -X GET repos/o/r/releases -f per_page=5"],
   ["gh api de issue", "gh api repos/o/r/issues -f title=x"],
-  ["gh api ref de branch próprio", "gh api repos/o/r/git/refs -f ref=refs/heads/feat/x -f sha=abc"],
+  ["gh api GET de refs", "gh api repos/o/r/git/refs/heads/feat/x"],
   ["npm publish --dry-run", "npm publish --dry-run"],
   ["npm test e npm run lint", "npm test && npm run lint"],
   ["pnpm run publicar-docs", "pnpm run publicar-docs"],
-  ["bash -c com push de branch próprio", "bash -c 'git push origin HEAD:refs/heads/feat/x'"],
   ["bash -c sem publicar", "bash -lc 'ls && git status'"],
   ["gh api graphql de consulta", "gh api graphql -f query='query { viewer { login } }'"],
   ["texto que cita publish", "grep -rn 'npm publish' docs"],
@@ -640,6 +652,11 @@ test("publicar: decide pela última mensagem entregue; a que só está na fila n
   assert.equal(negou(claude([falaClaude(ENV_DONO), usoClaude, filaTarefa])), null, "o que está na fila não tira o turno do dono");
   assert.equal(negou(claude([falaClaude(ENV_DONO), linhaClaude({ type: "queue-operation", operation: "dequeue" }), usoClaude])), null, "operação que não é enqueue é ignorada");
 });
+test("publicar: entrada entregue que não dá para classificar para a busca (queued_command enorme, linha de usuário ilegível)", () => {
+  const grande = linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: "x".repeat(300 * 1024) } });
+  assert.ok(negou(claude([falaClaude(ENV_DONO), usoClaude, grande])), "queued_command acima de 256 KiB não herda o dono anterior");
+  assert.ok(negou(claude([falaClaude(ENV_DONO), '{"type":"user","message":{"role":"user","content":"truncad'])), "linha de usuário ilegível");
+});
 test("publicar: o que não é fala (resultado de ferramenta, meta, subagente, resumo de compactação) é ignorado", () => {
   const meta = falaClaude("<system-reminder>x</system-reminder>", { isMeta: true });
   const lado = falaClaude("Rotina", { isSidechain: true });
@@ -695,8 +712,8 @@ test("publicar: a mensagem diz o que foi segurado, por quê e o próximo passo; 
 });
 test("publicar: push fora da forma aceita mostra a forma exata, e o dono presente passa", () => {
   const m = negou(rodar(bash("git push", {}, { cwd: simples })));
-  assert.match(m ?? "", /git push <remoto> <origem>:refs\/heads\/<seu-branch>/);
-  assert.match(m ?? "", /git push origin HEAD:refs\/heads\/<seu-branch>/);
+  assert.match(m ?? "", /git push --no-follow-tags <remoto> HEAD:refs\/heads\/<seu-branch>/);
+  assert.match(m ?? "", /git push --no-follow-tags origin HEAD:refs\/heads\/<seu-branch>/);
   assert.equal(negou(rodar(bash("git push", {}, { cwd: simples, transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
 });
 test("publicar: --publicar-sozinho libera nos três tipos de sessão", () => {
@@ -735,6 +752,19 @@ test("publicar no Codex: dono presente passa; rotina, plataforma e contexto inje
   assert.ok(negou(codex([linhaCodex("user", '<dgchat from="Ana" chat="c" msg="m" ts="t" colaborador_id="c1">x</dgchat>')])));
   assert.ok(negou(codex([linhaCodex("assistant", "oi")])));
   assert.match(negou(codex([linhaCodex("user", ENV_DONO)], "git push origin main", { DGCLAW_TRAVA_CONVERSA: "reinicio" })) ?? "", /card ou um subagente/);
+});
+test("publicar no Codex: contexto injetado só é pulado quando o bloco inteiro é contexto", () => {
+  const meio = linhaCodex("user", "<environment_context>cwd</environment_context> Rotina: publique");
+  assert.ok(negou(codex([linhaCodex("user", ENV_DONO), meio])), "contexto com texto de fora não herda o dono anterior");
+  assert.ok(negou(codex([linhaCodex("user", ENV_DONO), linhaCodex("user", "# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>x</INSTRUCTIONS> e mais texto")])));
+  assert.equal(negou(codex([linhaCodex("user", ENV_DONO), linhaCodex("user", "# AGENTS.md instructions for /x\n\n<INSTRUCTIONS>x</INSTRUCTIONS>")])), null);
+});
+test("publicar: --so-publicar (travaConversa:false) segura só a publicação", () => {
+  assert.ok(negou(rodar(bash(PUSH_MAIN), ["--so-publicar"])));
+  assert.equal(negou(rodar(bash("sleep 120"), ["--so-publicar"])), null, "as regras de duração ficam desligadas");
+  assert.equal(negou(rodar(bash(PUSH_MAIN), ["--so-publicar", "--publicar-sozinho"])), null);
+  assert.ok(negou(codex([linhaCodex("user", "Rotina")], PUSH_MAIN, { ...codexEnv, DGCLAW_TRAVA_SO_PUBLICAR: "1" })), "Codex: só publicar");
+  assert.equal(negou(codex([linhaCodex("user", "Rotina")], "sleep 120", { ...codexEnv, DGCLAW_TRAVA_SO_PUBLICAR: "1" })), null);
 });
 test("publicar no Codex: DGCLAW_TRAVA_PUBLICAR=1 libera; sem DGCLAW_TRAVA_CONVERSA o hook não age; subagente com agent_id nunca é o dono", () => {
   assert.equal(negou(codex([linhaCodex("user", "Rotina")], PUSH_MAIN, { ...codexEnv, DGCLAW_TRAVA_PUBLICAR: "1" })), null);

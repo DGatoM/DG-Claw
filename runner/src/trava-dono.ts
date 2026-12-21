@@ -12,7 +12,12 @@ const TETO_LEITURA = 8 * 1024 * 1024;
 const BLOCO = 512 * 1024;
 const LINHA_GRANDE = 256 * 1024;
 const CABECA = 4096;
-const CONTEXTO_CODEX = ["<environment_context>", "<user_instructions>", "# AGENTS.md"];
+// Contexto que o Codex injeta como mensagem de usuário. Só é pulado quando o bloco inteiro é isso (abre e fecha, sem texto de fora).
+const CONTEXTO_CODEX: Array<{ abre: string; fecha: string }> = [
+  { abre: "<environment_context>", fecha: "</environment_context>" },
+  { abre: "<user_instructions>", fecha: "</user_instructions>" },
+  { abre: "# AGENTS.md", fecha: "</INSTRUCTIONS>" },
+];
 
 function textoDe(c: unknown): string {
   if (typeof c === "string") return c;
@@ -37,7 +42,8 @@ function linhaDoClaude(linha: string): Origem | null {
   if (!/"type"\s*:\s*"(?:user|attachment)"/.test(linha)) return null;
   if (/"type"\s*:\s*"tool_result"/.test(linha) && !/"type"\s*:\s*"text"/.test(linha)) return null;
   let o: Record<string, unknown>;
-  try { o = JSON.parse(linha); } catch { return null; }
+  // Uma linha de usuário ou anexo que não lê como JSON é uma entrada que não sei classificar: não continuo para trás.
+  try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   if (!o || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) return null;
   // Mensagem na fila ainda não foi entregue ao agente: só conta a que chegou (mensagem ou anexo queued_command).
   if (o.type === "queue-operation") return null;
@@ -54,17 +60,24 @@ function linhaDoClaude(linha: string): Origem | null {
 function linhaDoCodex(linha: string): Origem | null {
   if (!/"role"\s*:\s*"user"/.test(linha) || !/"type"\s*:\s*"response_item"/.test(linha)) return null;
   let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown } };
-  try { o = JSON.parse(linha); } catch { return null; }
+  try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   const p = o?.payload;
   if (!p || o.type !== "response_item" || p.type !== "message" || p.role !== "user") return null;
-  const txt = textoDe(p.content).trim();
-  if (!txt || CONTEXTO_CODEX.some((x) => txt.startsWith(x))) return null;
-  return classificarTexto(txt);
+  const blocos = typeof p.content === "string" ? [p.content] : Array.isArray(p.content) ? p.content.map((b) => (b && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")) : [];
+  const uteis: string[] = [];
+  for (const b of blocos.map((x) => x.trim()).filter(Boolean)) {
+    const ctx = CONTEXTO_CODEX.find((c) => b.startsWith(c.abre));
+    if (!ctx) { uteis.push(b); continue; }
+    // Começa como contexto mas tem texto depois do fecho (ou não fecha): não é só contexto, e não sei classificar.
+    if (!b.endsWith(ctx.fecha)) return "indeterminado";
+  }
+  return uteis.length ? classificarTexto(uteis[0]) : null;
 }
 
 // Linha grande demais para ler inteira: se parece uma mensagem de usuário (e não resultado de ferramenta), é uma
 // mensagem que não sei classificar, então vale "outro".
 function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
+  if (!codex && /"queued_command"/.test(cabeca)) return "indeterminado";
   if (codex) return /"role"\s*:\s*"user"/.test(cabeca) && /"type"\s*:\s*"message"/.test(cabeca) ? "outro" : null;
   return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isMeta"\s*:\s*true/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
 }

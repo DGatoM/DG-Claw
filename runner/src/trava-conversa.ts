@@ -48,6 +48,10 @@ if (codex) {
   else if (v !== "1") process.exit(0);
 }
 
+// `travaConversa: false` no descritor desliga só as regras de duração: a regra de publicar continua. No Claude vem por argumento;
+// no Codex, pela variável que o runner põe no ambiente de cada sessão.
+const soPublicar = codex ? process.env.DGCLAW_TRAVA_SO_PUBLICAR === "1" : process.argv.includes("--so-publicar");
+
 // O agente está liberado para publicar sozinho (`publicarSozinho` no runner.json, gravado só pelo Admin). No Claude vem
 // por argumento; no Codex, pela variável que o runner põe no ambiente de cada sessão (e apaga antes, para o agente não
 // a herdar de fora).
@@ -337,8 +341,8 @@ function avaliarPublicar(ev: Evento): Negativa | null {
     motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
   }
   const proximo = principal
-    ? "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
-    : "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
+    ? "Deixe tudo pronto num branch próprio (git push --no-follow-tags origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
+    : "Deixe tudo pronto num branch próprio (git push --no-follow-tags origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
   return {
     regra: pub.regra,
     extra: "origem=" + (principal ? "principal-sem-dono" : ev.agent_id ? "subagente" : "card"),
@@ -347,7 +351,7 @@ function avaliarPublicar(ev: Evento): Negativa | null {
 }
 
 function decidir(ev: Evento): Negativa | null {
-  return decidirConversa(ev) ?? avaliarPublicar(ev);
+  return (soPublicar ? null : decidirConversa(ev)) ?? avaliarPublicar(ev);
 }
 
 function decidirConversa(ev: Evento): Negativa | null {

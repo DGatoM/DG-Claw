@@ -8,24 +8,28 @@ espera o dono.
 - todo `git push` que não tenha a forma aceita descrita abaixo (isso cobre o branch principal, tag e envio de tudo);
 - juntar um pull request (`gh pr merge`, ou a mesma chamada por `gh api`);
 - criar, editar, apagar ou anexar arquivo a uma release (`gh release`, ou por `gh api`);
-- `npm publish` (e `pnpm`, `yarn`, `bun`).
+- `npm`, `pnpm`, `yarn` ou `bun` com um argumento exatamente `publish` (inclui workspace, filtro e `yarn npm publish`), a menos que seja `--dry-run`;
+- `gh api` que escreve em `git/refs`, em `merges`, no merge de um pull request ou em releases, e `gh api graphql` com a palavra
+  `mutation` (ou com a consulta em arquivo ou na entrada padrão);
+- `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente (ligar é uma concessão de publicar sozinho; `desligar` e a
+  consulta ficam livres, e o terminal do host não passa pelo gancho).
 
 Continua livre: commit, criar branch, `git push` na forma aceita, abrir e comentar pull request, rodar testes.
 
 ## A única forma de `git push` aceita sem o dono
 
 ```bash
-git push [opção] <remoto> <origem>:refs/heads/<seu-branch> [<origem>:refs/heads/<outro-branch> ...]
+git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/<seu-branch>
 ```
 
-Exemplo: `git push -u origin HEAD:refs/heads/feat/minha-mudanca`. Vale também apagar um branch próprio
-(`:refs/heads/feat/velho`) e o `+origem:refs/heads/...` que força o envio. As opções aceitas são `-u`, `--set-upstream`, `-v`, `-q`,
-`--progress`, `-f`, `--force`, `--force-with-lease`, `--no-verify`, `--no-follow-tags`, `--dry-run` e `-n`. O remoto é um nome
+Exemplo: `git push -u --no-follow-tags origin HEAD:refs/heads/feat/minha-mudanca`. A forma só cria ou avança um branch: força
+(`-f`, `--force`, `--force-with-lease`, `+origem`) e exclusão (`:refs/heads/x`) são negadas sem o dono. O `--no-follow-tags` é sempre
+exigido, porque a configuração efetiva do git (arquivo global, de sistema, `includeIf`) pode ligar `push.followTags` e levar uma tag
+junto. As outras opções aceitas são `--set-upstream`, `-v`, `-q`, `--progress`, `--no-verify`, `--dry-run` e `-n`. O remoto é um nome
 (`origin`), nunca um endereço, e o branch é escrito por inteiro e não pode ser `main`, `master`, `trunk` nem o padrão do
 remoto (lido de `refs/remotes/<remoto>/HEAD` quando esse arquivo existe). Todo o resto é negado, com uma mensagem que mostra
-essa forma: destino ausente (`git push`, `git push origin HEAD`), nome curto de branch, variável, `-c` de configuração e
-qualquer opção que não esteja na lista. Se o `.git/config` do repositório ou o `~/.gitconfig` ligarem `push.followTags`,
-o comando precisa de `--no-follow-tags`.
+essa forma: destino ausente (`git push`, `git push origin HEAD`), nome curto de branch, variável, `-c` de configuração, pasta ou
+repositório que a trava não consegue identificar (por exemplo, depois de um `cd` para uma variável) e qualquer opção fora da lista.
 
 ## Quando o dono está presente
 
@@ -70,7 +74,8 @@ A liberação fica num arquivo do servidor que o agente só lê. O Admin não po
 
 ## Limites
 
-`travaConversa: false` no descritor do agente tira o gancho inteiro, e a regra de publicar junto. O Admin tem a trava sempre ligada.
+`travaConversa: false` no descritor do agente desliga só as regras de duração (comando longo em primeiro plano): a regra de publicar
+continua nos dois motores. O Admin tem a trava sempre ligada.
 
 A trava existe para o descuido. Um programa que faça o envio por dentro (um script que chama `git push`), uma chamada
 direta à API do GitHub ou um comando montado para enganar passam por ela. A barreira que não depende do agente é a do
@@ -83,5 +88,6 @@ Quando o repositório não tem `refs/remotes/<remoto>/HEAD`, o padrão do remoto
 (`main`, `master`, `trunk`): um remoto cujo branch padrão tem outro nome precisa ser protegido no GitHub. O texto que chega ao
 agente pelo `scripts/_lib/inject.py` com o envelope `<dgchat ...>` é o caminho que o próprio painel usa para entregar a mensagem do
 dono, então o gancho não consegue distinguir uma rotina que reenvie uma mensagem copiada do histórico; quem fecha esse caminho
-é a proteção do branch no GitHub. Rotinas que não passam por `restricoes-rotina.sh` e outros programas que abram o Claude ou o
+é a proteção do branch no GitHub. Essa proteção não cobre a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um
+token sem permissão de publicar. Rotinas que não passam por `restricoes-rotina.sh` e outros programas que abram o Claude ou o
 Codex fora do runner ficam sem o gancho.

@@ -10,6 +10,10 @@ REPO="$(cd "$AQUI/../.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# A rotina recusa rodar sem a trava de publicacao compilada (restricoes-rotina.sh): um runner/dist falso basta aqui.
+mkdir -p "$TMP/dist-falso" && : >"$TMP/dist-falso/trava-conversa.js"
+export DGCLAW_RUNNER_DIST="$TMP/dist-falso"
+
 PASSOU=0
 FALHOU=0
 ok() { PASSOU=$((PASSOU + 1)); printf '  ok     %s\n' "$1"; }

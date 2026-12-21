@@ -981,7 +981,7 @@ test("session-context.sh: no Codex a memória é reinjetada mesmo com o CLAUDE.m
   assert.equal(rodar("claude").includes("TOKEN-ABC-123"), false, "Claude: o @ do CLAUDE.md já a carrega, então não duplica");
 });
 
-test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz o modo de cada sessão (o card recebe o modo reinicio; travaConversa:false tira o hook)", async () => {
+test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz o modo de cada sessão (o card recebe o modo reinicio; travaConversa:false deixa só a regra de publicar)", async () => {
   const hooks = hooksDoAgente({ raiz: null, workspace: "/tmp/ws", temWorkspace: false, temBun: false, travaConversa: { node: "/usr/bin/node", script: "/x/trava-conversa.js", log: "/x/trava-conversa.log" } });
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].evento, "PreToolUse");
@@ -993,7 +993,7 @@ test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz 
   const variacoes: Array<[string, Partial<{ papel: "principal" | "paralela"; config: Record<string, unknown> }>, string | undefined]> = [
     ["principal", {}, "1"],
     ["card", { papel: "paralela" }, "reinicio"],
-    ["desligada", { config: { travaConversa: false } }, undefined],
+    ["so-publicar", { config: { travaConversa: false } }, "1"],
   ];
   for (const [rotulo, v, esperado] of variacoes) {
     const c = cenario("trava-" + rotulo);
@@ -1012,10 +1012,7 @@ test("trava da conversa: PreToolUse no shell, com confiança, e a variável diz 
     assert.equal(ctx.env.DGCLAW_TRAVA_PROVEDOR, esperado ? "codex" : undefined, rotulo);
     assert.equal(ctx.env.DGCLAW_TRAVA_AUTH, esperado ? "assinatura" : undefined, rotulo);
     const arqHooks = path.join(c.home, "hooks.json");
-    if (rotulo === "desligada") {
-      assert.equal(fs.existsSync(arqHooks) && lerTexto(arqHooks).includes("trava-conversa.js"), false, "travaConversa:false: o hook não entra");
-      continue;
-    }
+    assert.equal(ctx.env.DGCLAW_TRAVA_SO_PUBLICAR, rotulo === "so-publicar" ? "1" : undefined, `${rotulo}: travaConversa:false vira só a regra de publicar`);
     const hj = JSON.parse(lerTexto(arqHooks));
     assert.equal(hj.hooks.PreToolUse.length, 1, `${rotulo}: o hook está no hooks.json do agente (vale para todas as sessões)`);
     assert.match(lerTexto(path.join(c.home, "config.toml")), /pre_tool_use:0:0/, `${rotulo}: com confiança`);

@@ -257,6 +257,7 @@ export const motorCodex: Motor = {
     delete ctx.env.DGCLAW_TRAVA_PROVEDOR;
     delete ctx.env.DGCLAW_TRAVA_AUTH;
     delete ctx.env.DGCLAW_TRAVA_PUBLICAR;
+    delete ctx.env.DGCLAW_TRAVA_SO_PUBLICAR;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -273,9 +274,10 @@ export const motorCodex: Motor = {
     apagarSnapshotsAntigos(home, ctx.a("spawn"));
     // A trava da conversa: o hook (no hooks.json do agente) vale para todas as sessões. O script é o compilado do
     // runner (dist), que o agente não grava; o modo de cada sessão vai na variável DGCLAW_TRAVA_CONVERSA ("1" na
-    // principal, "reinicio" no card). `travaConversa: false` no descritor tira o hook.
+    // principal, "reinicio" no card). `travaConversa: false` no descritor desliga só as regras de duração
+    // (DGCLAW_TRAVA_SO_PUBLICAR): a regra de publicar continua.
     let travaConversa: { node: string; script: string; log: string } | undefined;
-    if (ctx.config.travaConversa !== false) {
+    {
       const script = caminhoDaTravaConversa();
       if (fs.existsSync(script)) {
         travaConversa = { node: process.execPath, script, log: path.join(ctx.pastaDeHooks, "trava-conversa.log") };
@@ -312,6 +314,7 @@ export const motorCodex: Motor = {
       ctx.env.DGCLAW_TRAVA_PROVEDOR = ctx.escolha.provedor;
       ctx.env.DGCLAW_TRAVA_AUTH = ctx.escolha.auth;
       if (ctx.config.publicarSozinho === true) ctx.env.DGCLAW_TRAVA_PUBLICAR = "1";
+      if (ctx.config.travaConversa === false) ctx.env.DGCLAW_TRAVA_SO_PUBLICAR = "1";
     }
 
     const mcp = ctx.config.mcpConfig?.trim();

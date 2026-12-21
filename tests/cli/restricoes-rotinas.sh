@@ -186,6 +186,28 @@ printf 'nao e json\n' >"$ETC/runner.json"
 gancho >"$TMP/g.txt" 2>&1
 nega "runner.json ilegivel: nada de liberacao" grep -q -- '--publicar-sozinho' "$TMP/g.txt"
 
+echo "trava de publicacao: falha fechada e caminhos citados"
+rm -f "$TMP/restricoes.json"
+printf '{"config":{}}\n' >"$ETC/runner.json"
+RC=0
+env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$TMP/sem-runner-nenhum" \
+    bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l2.log'" 2>"$TMP/err2.txt" || RC=$?
+nega "sem o trava-conversa.js compilado: a rotina nao roda" test "$RC" -eq 0
+afirma "sem o trava-conversa.js: diz o que fazer" grep -q 'O que fazer' "$TMP/err2.txt"
+if [ ! -f /opt/dgclaw/app/runner/dist/trava-conversa.js ]; then
+    afirma "sem o trava-conversa.js: o log registra a recusa" grep -q 'RECUSADA' "$TMP/l2.log"
+fi
+# Caminho com espaco, aspas simples e cifrao vira literal no comando do gancho.
+ESTRANHO="$TMP/pasta com 'aspas' e \$cifrao"
+mkdir -p "$ESTRANHO"
+cp "$DIST/trava-conversa.js" "$ESTRANHO/trava-conversa.js" 2>/dev/null || : >"$ESTRANHO/trava-conversa.js"
+env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$ESTRANHO" \
+    bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l3.log'; printf '%s\n' \"\${RESTRICAO_DENY_ARGS[@]}\"" >"$TMP/g3.txt" 2>&1
+CMD3="$(grep -h '^{' "$TMP/g3.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
+afirma "o comando do gancho nao tem aspas duplas" test "${CMD3#*\"}" = "$CMD3"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD3" >"$TMP/h3.txt" 2>&1
+afirma "com caminho estranho o gancho roda e nega o push na main" grep -q '"permissionDecision":"deny"' "$TMP/h3.txt"
+
 echo
 echo "Restricoes das rotinas autonomas: $PASSOU ok, $FALHOU falha(s)."
 [ "$FALHOU" -eq 0 ]
