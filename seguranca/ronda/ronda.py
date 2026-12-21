@@ -3518,18 +3518,18 @@ def grava_urgentes_imagem(achados, inv, t0=None):
         junta(dict(x, visto_em=hoje))
     antes, problema, aproveitavel = le_urgentes_antigos(caminho)
     if problema:
-        # Arquivo ilegível ou inválido nunca vira "histórico vazio": guarda uma cópia com outro nome, aproveita o que ainda vale e
-        # avisa (a rodada fica parcial). Se nem isso dá, o arquivo ruim fica onde está e a construção da imagem segue parada.
+        # Arquivo ilegível ou inválido nunca vira "histórico vazio": se dá para aproveitar itens, guarda uma cópia com outro nome,
+        # aproveita o que ainda vale e avisa (a rodada fica parcial). Se não dá, o arquivo fica onde está e a construção da imagem segue parada.
+        if not aproveitavel:
+            raise ErroRonda(f"{problema}. Deixei o arquivo como está, e o `dgclaw imagem construir` continua parado enquanto ele estiver assim. "
+                            f"Para recomeçar a lista de propósito (até a ronda achar de novo, a imagem pode trazer um pacote vulnerável que a lista protegia): "
+                            f"sudo mv {caminho} {caminho}.descartado && sudo dgclaw seguranca rodar")
         try:
             copia = f"{caminho}.invalido-{t0.strftime('%Y%m%dT%H%M%SZ')}"
             if os.path.exists(caminho) and not os.path.exists(copia):
                 shutil.copy2(caminho, copia)
         except OSError as e:
             problema += f"; não consegui guardar a cópia ({erro_curto(e)})"
-        if not aproveitavel:
-            raise ErroRonda(f"{problema}. Deixei o arquivo como está, e o `dgclaw imagem construir` continua parado enquanto ele estiver assim. "
-                            f"Para recomeçar a lista de propósito (até a ronda achar de novo, a imagem pode trazer um pacote vulnerável que a lista protegia): "
-                            f"sudo mv {caminho} {caminho}.descartado && sudo dgclaw seguranca rodar")
     da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
     for x in antes:
         visto = parse_data(x.get("visto_em")) or t0  # arquivo de antes do campo: conta a partir de agora

@@ -3886,8 +3886,6 @@ class ImagemDosAgentes(Base):
 
     def test_arquivo_de_urgentes_ilegivel_nao_e_apagado_nem_vira_lista_vazia(self):
         for conteudo in ("", "   \n", "isto nao e json", '{"formato":1,"urgentes":[]}{"formato":1,"urgentes":[]}', '{"formato":2}'):
-            for velho in self.copias_invalidas() if os.path.isdir(os.path.dirname(self.arq_urgentes())) else []:
-                os.unlink(os.path.join(os.path.dirname(self.arq_urgentes()), velho))
             self.escreve(self.arq_urgentes(), conteudo)
             r = self.ronda("executar", "--sem-avisar")   # a imagem está corrigida: a rodada não redescobre nada
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -3896,7 +3894,7 @@ class ImagemDosAgentes(Base):
             self.assertTrue(self.json_ronda()["parcial"])
             self.assertIn("sudo mv", self.motivo_urgentes())
             self.assertIn("dgclaw seguranca rodar", self.motivo_urgentes())
-            self.assertEqual(len(self.copias_invalidas()), 1, "uma cópia com outro nome")
+            self.assertEqual(self.copias_invalidas(), [], "o original fica no lugar: sem cópia nova a cada ronda")
 
     def test_arquivo_de_urgentes_com_item_ruim_e_reconstruido_com_o_que_ainda_vale(self):
         bom = {"pacote": "openssl", "versao_minima": "3.0.13-0ubuntu3.6", "aviso": "CVE-2026-1", "fonte": "https://ubuntu.com/security/CVE-2026-1",

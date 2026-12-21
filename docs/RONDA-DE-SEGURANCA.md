@@ -336,8 +336,8 @@ uma correção que só o Ubuntu Pro (ESM) publica não entra, porque travaria to
 **Arquivo ruim não é lista vazia.** Se o arquivo existe mas não é exatamente um documento JSON no formato 1 (zero bytes,
 ilegível, dois documentos, item inválido), a construção **para** quando já existe uma imagem dos agentes, e a imagem
 atual continua em uso; sem nenhuma imagem ainda, avisa e constrói sem urgentes. A ronda também não apaga o arquivo nem o
-troca por uma lista vazia: guarda uma cópia (`imagem-urgentes.json.invalido-AAAAMMDDTHHMMSSZ`), marca a rodada como
-**parcial** e avisa. Se o documento é legível, ela regrava a lista com o que achou agora somado aos itens ainda válidos. Se
+troca por uma lista vazia: marca a rodada como **parcial** e avisa. Se o documento é legível, ela guarda uma cópia
+(`imagem-urgentes.json.invalido-AAAAMMDDTHHMMSSZ`) e regrava a lista com o que achou agora somado aos itens ainda válidos. Se
 nem isso dá, o arquivo ruim fica onde está e a construção continua parada; para recomeçar a lista de propósito (o risco é
 a imagem trazer, até a ronda achar de novo, um pacote vulnerável que a lista protegia), rode
 `sudo mv /var/lib/dgclaw/seguranca/imagem-urgentes.json /var/lib/dgclaw/seguranca/imagem-urgentes.json.descartado` e

@@ -3762,7 +3762,7 @@ imagem_urgentes_ler() {
     if [ -n "$motivo" ]; then
         if imagem_existe "$DGCLAW_IMAGEM"; then
             falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
-                  "a imagem atual continua em uso. 1) Rode a ronda: sudo dgclaw seguranca rodar. Ela guarda uma copia do arquivo ruim (imagem-urgentes.json.invalido-AAAAMMDD...) e reconstroi a lista com o que achar agora somado aos itens ainda validos dele. 2) Se a ronda disser que nao conseguiu ler nenhum item, o arquivo continua parado de proposito; para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. 3) Depois: dgclaw imagem construir --agora"
+                  "a imagem atual continua em uso. 1) Rode a ronda: sudo dgclaw seguranca rodar. Se der para aproveitar itens do arquivo ruim, ela guarda uma copia dele (imagem-urgentes.json.invalido-AAAAMMDD...) e reconstroi a lista com o que achar agora somado a esses itens. 2) Se a ronda disser que nao conseguiu ler nenhum item, o arquivo continua parado de proposito; para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. 3) Depois: dgclaw imagem construir --agora"
         fi
         aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo; renove a imagem depois com: dgclaw imagem construir --agora"
         return 0
