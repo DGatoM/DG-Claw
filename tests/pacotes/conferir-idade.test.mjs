@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,16 +26,20 @@ const lockCom = (versoes, ajustes = {}) => JSON.stringify({
 // Containerfile completo (todos os pinos obrigatorios). `cf` troca so o que o teste quer mudar.
 const DIGEST = "a".repeat(64);
 const PINOS = { CLAUDE_CODE_VERSAO: "2.1.296", CODEX_VERSAO: "0.167.1", BUN_VERSAO: "1.4.5", NPM_VERSAO: "11.21.3", NODE_VERSAO: "22.24.0", GH_VERSAO: "2.107.0" };
-const REQ = "requests==2.34.2\nnumpy==2.5.4\n";
+const H = (c) => `--hash=sha256:${c.repeat(64)}`;
+const req = (...linhas) => linhas.map(([n, v]) => `${n}==${v} ${H("a")} ${H("b")}`).join("\n") + "\n";
+const REQ = req(["requests", "2.34.2"], ["numpy", "2.5.4"]);
 function cf({ pinos = {}, digest = DIGEST, digest2 = digest, sem = [], extra = "" } = {}) {
   const v = { ...PINOS, ...pinos };
   const args = Object.entries(v).filter(([k]) => !sem.includes(k)).map(([k, x]) => `ARG ${k}=${x}`).join("\n");
-  return `FROM docker.io/library/ubuntu:24.04@sha256:${digest} AS runner-build\n${args}\nFROM docker.io/library/ubuntu:24.04@sha256:${digest2} AS base\nRUN pip install --no-cache-dir -r /tmp/requisitos-pip.txt\n${extra}FROM base AS final\n`;
+  return `FROM docker.io/library/ubuntu:24.04@sha256:${digest} AS runner-build\n${args}\nFROM docker.io/library/ubuntu:24.04@sha256:${digest2} AS base\nRUN pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/requisitos-pip.txt\n${extra}FROM base AS final\n`;
 }
 
 function git(dir, ...args) {
   return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...args], { cwd: dir, encoding: "utf8" });
 }
+
+const commita = (dir) => { git(dir, "add", "-A"); git(dir, "commit", "-q", "--allow-empty", "-m", "ajuste"); };
 
 // Repositorio com um commit "base" e depois o working tree alterado.
 function repo({ antes, depois, containerAntes, containerDepois, ajustesDepois, reqAntes, reqDepois, extras = {} }) {
@@ -52,6 +56,9 @@ function repo({ antes, depois, containerAntes, containerDepois, ajustesDepois, r
   writeFileSync(join(dir, "container", "Containerfile"), containerDepois ?? containerAntes ?? cf());
   writeFileSync(join(dir, "container", "requisitos-pip.txt"), reqDepois ?? reqAntes ?? REQ);
   for (const [nome, texto] of Object.entries(extras)) { mkdirSync(dirname(join(dir, nome)), { recursive: true }); writeFileSync(join(dir, nome), texto); }
+  // A conferencia le a arvore do PR so por blobs do git: o "depois" precisa estar commitado (a base e o commit anterior, HEAD~1).
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "pr");
   return dir;
 }
 
@@ -78,7 +85,7 @@ const pedirUrgente = (versao = "1.2.4", aviso = GHSA, extra = {}) => [{ ecossist
 async function roda({ dados, urgentes = [], f }) {
   const dir = repo(dados);
   try {
-    const pedidos = coletarPedidos(dir, "HEAD");
+    const pedidos = coletarPedidos(dir, "HEAD~1");
     return await conferir(pedidos, { fontes: f, agora: AGORA, urgentes });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -161,6 +168,8 @@ test("registro de outra base (MAL-) nao vale como CVE/GHSA", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pacotes-urg-"));
   mkdirSync(join(dir, "seguranca"));
   writeFileSync(join(dir, "seguranca", "pacotes-urgentes.json"), JSON.stringify({ versao: 1, urgentes: pedirUrgente("1.2.4", "MAL-2026-1") }));
+  git(dir, "init", "-q");
+  commita(dir);
   try {
     assert.throws(() => lerUrgentes(dir), /CVE-AAAA-NNNN ou GHSA/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -200,12 +209,13 @@ test("fonte fora do ar reprova dizendo qual", async () => {
 test("versao que nao mudou nao e conferida; alias npm usa o nome real", async () => {
   const dir = repo({ antes: { foo: "1.2.0", bar: "2.0.0" }, depois: { foo: "1.2.0", bar: "2.0.0" } });
   try {
-    assert.equal(coletarPedidos(dir, "HEAD").length, 0);
+    assert.equal(coletarPedidos(dir, "HEAD~1").length, 0);
     const lock = JSON.parse(lockCom({ foo: "1.2.0" }));
     lock.packages["node_modules/apelido"] = { name: "real", version: "3.0.0" };
     lock.packages["node_modules/ligado"] = { link: true, resolved: "../x" };
     writeFileSync(join(dir, "panel", "package-lock.json"), JSON.stringify(lock));
-    const p = coletarPedidos(dir, "HEAD");
+    commita(dir);
+    const p = coletarPedidos(dir, "HEAD~1");
     assert.deepEqual(p.map((x) => `${x.pacote}@${x.versao}`), ["real@3.0.0"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -213,9 +223,9 @@ test("versao que nao mudou nao e conferida; alias npm usa o nome real", async ()
 test("pino do Containerfile trocado e conferido (npm, node, gh e Python)", async () => {
   const antes = cf({ pinos: { CLAUDE_CODE_VERSAO: "2.1.296", NODE_VERSAO: "22.23.4", GH_VERSAO: "2.80.0" } });
   const depois = cf({ pinos: { CLAUDE_CODE_VERSAO: "2.1.300", NODE_VERSAO: "22.23.5", GH_VERSAO: "2.81.0" } });
-  const dir = repo({ containerAntes: antes, containerDepois: depois, reqAntes: "requests==2.34.2\nnumpy==2.5.4\n", reqDepois: "requests==2.34.3\nnumpy==2.5.4\n" });
+  const dir = repo({ containerAntes: antes, containerDepois: depois, reqAntes: req(["requests", "2.34.2"], ["numpy", "2.5.4"]), reqDepois: req(["requests", "2.34.3"], ["numpy", "2.5.4"]) });
   try {
-    const p = coletarPedidos(dir, "HEAD");
+    const p = coletarPedidos(dir, "HEAD~1");
     assert.deepEqual(p.map((x) => `${x.eco}:${x.pacote}@${x.versao}`).sort(), [
       "PyPI:requests@2.34.3", "gh:cli/cli@2.81.0", "node:node@22.23.5", "npm:@anthropic-ai/claude-code@2.1.300",
     ]);
@@ -253,7 +263,7 @@ test("linha de comando: base ausente da erro, e sem mudanca sai 0", () => {
   assert.equal(r.status, 2);
   const dir = repo({ antes: { foo: "1.2.0" } });
   try {
-    r = spawnSync("node", [SCRIPT, "--base", "HEAD"], { encoding: "utf8", cwd: dir });
+    r = spawnSync("node", [SCRIPT, "--base", "HEAD~1"], { encoding: "utf8", cwd: dir });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Nenhuma versão nova/);
     r = spawnSync("node", [SCRIPT, "--base", "nao-existe"], { encoding: "utf8", cwd: dir });
@@ -293,7 +303,8 @@ async function comEmbutido({ pai, filho }) {
     lock.packages["node_modules/pai"] = { ...entradaOk("pai", "1.0.0"), ...pai };
     lock.packages["node_modules/pai/node_modules/filho"] = { version: "2.0.0", inBundle: true, ...filho };
     writeFileSync(join(dir, "panel", "package-lock.json"), JSON.stringify(lock));
-    const r = await conferir(coletarPedidos(dir, "HEAD"), { fontes: fontes({ datas: { "pai@1.0.0": ha(30), "filho@2.0.0": ha(30) } }), agora: AGORA });
+    commita(dir);
+    const r = await conferir(coletarPedidos(dir, "HEAD~1"), { fontes: fontes({ datas: { "pai@1.0.0": ha(30), "filho@2.0.0": ha(30) } }), agora: AGORA });
     return estado(r, "filho");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -331,7 +342,8 @@ test("lock: alias e pacote com escopo usam o nome real na URL oficial", async ()
     lock.packages["node_modules/@esc/pac"] = entradaOk("@esc/pac", "1.0.0");
     lock.packages["node_modules/falso"] = { name: "real", ...entradaOk("falso", "3.0.1") };
     writeFileSync(join(dir, "panel", "package-lock.json"), JSON.stringify(lock));
-    const r = await conferir(coletarPedidos(dir, "HEAD"), { fontes: fontes({ datas: { "real@3.0.0": ha(30), "@esc/pac@1.0.0": ha(30), "real@3.0.1": ha(30) } }), agora: AGORA });
+    commita(dir);
+    const r = await conferir(coletarPedidos(dir, "HEAD~1"), { fontes: fontes({ datas: { "real@3.0.0": ha(30), "@esc/pac@1.0.0": ha(30), "real@3.0.1": ha(30) } }), agora: AGORA });
     const por = Object.fromEntries(r.map((x) => [`${x.pedido.pacote}@${x.pedido.versao}`, x.estado]));
     assert.deepEqual(por, { "real@3.0.0": "ok", "@esc/pac@1.0.0": "ok", "real@3.0.1": "reprovada" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -387,7 +399,7 @@ test("ehPreLancamento: npm com sufixo, PyPI com a, b, rc ou dev", () => {
 });
 
 test("urgencia: PyPI 2.0rc1 contra aviso corrigido em 2.0 reprova (nao e igual)", async () => {
-  const dados = { reqAntes: "foo==1.9\nnumpy==2.5.4\n", reqDepois: "foo==2.0rc1\nnumpy==2.5.4\n" };
+  const dados = { reqAntes: req(["foo", "1.9"], ["numpy", "2.5.4"]), reqDepois: req(["foo", "2.0rc1"], ["numpy", "2.5.4"]) };
   const aviso = osv({ pacote: "foo", eco: "PyPI", fixed: "2.0", introduced: "0" });
   aviso.affected[0].ranges[0].type = "ECOSYSTEM";
   const urg = [{ ecossistema: "PyPI", pacote: "foo", versao: "2.0rc1", aviso: GHSA }];
@@ -424,20 +436,20 @@ test("urgencia: pre-lancamento com 7 dias ou mais passa pela via comum", async (
 
 const quebra = (dados, esperado) => {
   const dir = repo(dados);
-  try { assert.throws(() => coletarPedidos(dir, "HEAD"), esperado); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { assert.throws(() => coletarPedidos(dir, "HEAD~1"), esperado); } finally { rmSync(dir, { recursive: true, force: true }); }
 };
 
 test("pinos: pino obrigatorio que sumiu ou nao da para ler derruba a coleta com mensagem", () => {
   quebra({ containerDepois: cf({ sem: ["NODE_VERSAO"] }) }, /pino NODE_VERSAO não está/);
-  quebra({ containerDepois: cf({ pinos: { GH_VERSAO: "${OUTRA}" } }) }, /ARG GH_VERSAO tem o valor/);
+  quebra({ containerDepois: cf({ pinos: { GH_VERSAO: "${OUTRA}" } }) }, /ARG GH_VERSAO tem um valor/);
   quebra({ reqDepois: "" }, /está vazio/);
 });
 
 test("pinos: aspas simples e duplas nos ARG sao lidas; o Python vem do arquivo de requisitos", () => {
   const depois = cf().replace("ARG NODE_VERSAO=22.24.0", 'ARG NODE_VERSAO="22.24.1"').replace("ARG GH_VERSAO=2.107.0", "ARG GH_VERSAO='2.107.1'");
-  const dir = repo({ containerAntes: cf(), containerDepois: depois, reqAntes: "requests==2.34.2\n", reqDepois: "requests==2.34.3\nnumpy==2.5.4 --hash=sha256:" + "a".repeat(64) + "\n" });
+  const dir = repo({ containerAntes: cf(), containerDepois: depois, reqAntes: req(["requests", "2.34.2"]), reqDepois: req(["requests", "2.34.3"], ["numpy", "2.5.4"]) });
   try {
-    const p = coletarPedidos(dir, "HEAD").map((x) => `${x.eco}:${x.pacote}@${x.versao}`).sort();
+    const p = coletarPedidos(dir, "HEAD~1").map((x) => `${x.eco}:${x.pacote}@${x.versao}`).sort();
     assert.deepEqual(p, ["PyPI:numpy@2.5.4", "PyPI:requests@2.34.3", "gh:cli/cli@2.107.1", "node:node@22.24.1"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -445,7 +457,7 @@ test("pinos: aspas simples e duplas nos ARG sao lidas; o Python vem do arquivo d
 test("pinos: a base sem os pinos (PR que os introduz) nao quebra, e o do PR sempre e exigido", () => {
   const dir = repo({ containerAntes: "FROM ubuntu\n", containerDepois: cf() });
   try {
-    const p = coletarPedidos(dir, "HEAD");
+    const p = coletarPedidos(dir, "HEAD~1");
     assert.ok(p.some((x) => x.eco === "digest"));
     assert.ok(p.some((x) => x.pacote === "node"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -455,12 +467,12 @@ test("digest: troca do FROM vira pedido de verificacao; mesmo digest nao; FROM s
   const novo = "b".repeat(64);
   let dir = repo({ containerAntes: cf(), containerDepois: cf({ digest: novo }) });
   try {
-    const p = coletarPedidos(dir, "HEAD");
+    const p = coletarPedidos(dir, "HEAD~1");
     assert.deepEqual(p.map((x) => `${x.eco}:${x.pacote}@${x.versao}`), [`digest:ubuntu:24.04@${novo}`]);
     assert.deepEqual(p[0].anteriores, [DIGEST]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   dir = repo({ containerAntes: cf(), containerDepois: cf() });
-  try { assert.equal(coletarPedidos(dir, "HEAD").length, 0); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { assert.equal(coletarPedidos(dir, "HEAD~1").length, 0); } finally { rmSync(dir, { recursive: true, force: true }); }
   quebra({ containerDepois: cf({ digest2: "c".repeat(64) }) }, /digests \(ou tags\) diferentes/);
   quebra({ containerDepois: cf().replace(`@sha256:${DIGEST} AS runner-build`, " AS runner-build") }, /nem está fixado por digest/);
   quebra({ containerDepois: "ARG X=1\n" }, /pino CLAUDE_CODE_VERSAO não está/);
@@ -496,7 +508,7 @@ test("digest: um digest recente e segurado pela conferencia completa", async () 
   const dir = repo({ containerAntes: cf(), containerDepois: cf({ digest: novo }) });
   try {
     const f = { async publicadoEm(p) { return p.eco === "digest" ? ha(2) : null; }, async aviso() { return null; }, async kev() { return new Set(); } };
-    const r = await conferir(coletarPedidos(dir, "HEAD"), { fontes: f, agora: AGORA });
+    const r = await conferir(coletarPedidos(dir, "HEAD~1"), { fontes: f, agora: AGORA });
     assert.equal(r[0].estado, "segurada");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -511,7 +523,7 @@ test("linha de comando: o script copiado para outra pasta le o repositorio do di
   try {
     const copia = join(fora, "conferir-idade-pacotes.mjs");
     writeFileSync(copia, readFileSync(SCRIPT));
-    const r = spawnSync("node", [copia, "--base", "HEAD"], { encoding: "utf8", cwd: dir });
+    const r = spawnSync("node", [copia, "--base", "HEAD~1"], { encoding: "utf8", cwd: dir });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Nenhuma versão nova/);
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(fora, { recursive: true, force: true }); }
@@ -536,23 +548,23 @@ test("FROM: so estagio ja declarado dispensa o digest (caixa, --platform e ARG)"
   quebra({ containerDepois: dois("FROM final AS x\nFROM Base AS y2\nFROM ubuntu\n") }, /não é um estágio já declarado/);
   // referencia a um nome que so e declarado DEPOIS tambem reprova
   quebra({ containerDepois: dois("FROM depois AS a1\nFROM base AS depois\n") }, /não é um estágio já declarado/);
-  const bom = (cab) => { const d = repo({ containerAntes: cf(), containerDepois: dois(cab) }); try { return coletarPedidos(d, "HEAD").length; } finally { rmSync(d, { recursive: true, force: true }); } };
+  const bom = (cab) => { const d = repo({ containerAntes: cf(), containerDepois: dois(cab) }); try { return coletarPedidos(d, "HEAD~1").length; } finally { rmSync(d, { recursive: true, force: true }); } };
   assert.equal(bom("from BASE as final\n"), 0);
   assert.equal(bom(`FROM --platform=linux/amd64 docker.io/library/ubuntu:24.04@sha256:${DIGEST} AS final\n`), 0);
 });
 
 test("pip: requisitos vem de arquivo; pip install direto, requisito sem versao fixa ou arquivo ausente reprovam", () => {
-  quebra({ containerDepois: cf({ extra: "RUN pip install requests\n" }) }, /instala 'requests' direto/);
+  quebra({ containerDepois: cf({ extra: "RUN pip install requests\n" }) }, /instala um pacote direto/);
   quebra({ containerDepois: cf({ extra: "RUN /opt/venv/bin/pip3 install --upgrade 'foo==1.0'\n" }) }, /direto/);
-  quebra({ containerDepois: cf({ extra: "RUN pip install -r /outra/pasta/req.txt\n" }) }, /não é \/tmp/);
+  quebra({ containerDepois: cf({ extra: "RUN pip install -r /outra/pasta/req.txt\n" }) }, /usa um arquivo que não é \/tmp/);
   quebra({ containerDepois: cf({ extra: "RUN pip install --no-cache-dir\n" }) }, /não usa -r/);
   quebra({ containerDepois: cf({ extra: "RUN pip install -r /tmp/nao-existe.txt\n" }) }, /nao-existe\.txt, que não existe/);
-  quebra({ reqDepois: "requests==2.34.2\nnumpy\n" }, /numpy.*nome==versão/);
-  quebra({ reqDepois: "requests>=2.0\n" }, /nome==versão/);
-  quebra({ reqDepois: "requests==2.34.2\n-e git+https://exemplo.invalido/x.git\n" }, /nome==versão/);
+  quebra({ reqDepois: req(["requests", "2.34.2"]) + "numpy\n" }, /requisitos-pip\.txt, linha 2: não está no formato nome==versão/);
+  quebra({ reqDepois: "requests>=2.0\n" }, /linha 1: não está no formato nome==versão/);
+  quebra({ reqDepois: req(["requests", "2.34.2"]) + "-e git+https://exemplo.invalido/x.git\n" }, /linha 2: não está no formato/);
   // comentario que fala de pip install nao conta
   const dir = repo({ containerAntes: cf(), containerDepois: "# o agente usa \"pip install\" normal\n" + cf() });
-  try { assert.equal(coletarPedidos(dir, "HEAD").length, 0); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { assert.equal(coletarPedidos(dir, "HEAD~1").length, 0); } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("base: erro do git ao ler a base nao vira 'arquivo ausente'", () => {
@@ -561,6 +573,99 @@ test("base: erro do git ao ler a base nao vira 'arquivo ausente'", () => {
     // objeto da base corrompido: ls-tree acha o arquivo, mas o git nao consegue le-lo
     const hash = git(dir, "rev-parse", "HEAD:container/Containerfile").trim();
     rmSync(join(dir, ".git", "objects", hash.slice(0, 2), hash.slice(2)), { force: true });
-    assert.throws(() => coletarPedidos(dir, "HEAD"), /./);
+    assert.throws(() => coletarPedidos(dir, "HEAD~1"), /./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// Rodada 3: a arvore do PR so se le por blobs do git; o erro mostra caminho e linha, nunca o conteudo
+// ---------------------------------------------------------------------------
+
+const SEGREDO = "TOKEN-SECRETO-DO-RUNNER-123";
+
+function comLink(alvo, caminhoLink) {
+  const dir = repo({ antes: { foo: "1.2.0" } });
+  const fora = mkdtempSync(join(tmpdir(), "alvo-fora-"));
+  writeFileSync(join(fora, "conf"), `${SEGREDO}\nrequests==1.0\n`);
+  rmSync(join(dir, caminhoLink), { force: true });
+  symlinkSync(join(fora, "conf"), join(dir, caminhoLink));
+  commita(dir);
+  return { dir, fora };
+}
+
+for (const caminho of ["panel/package-lock.json", "container/requisitos-pip.txt", "container/Containerfile"]) {
+  test(`B: ${caminho} como link simbolico no PR reprova e nao vaza o conteudo do destino`, () => {
+    const { dir, fora } = comLink(SEGREDO, caminho);
+    try {
+      assert.throws(() => coletarPedidos(dir, "HEAD~1"), (e) => /link simbólico/.test(e.message) && e.message.includes(caminho) && !e.message.includes(SEGREDO));
+    } finally { rmSync(dir, { recursive: true, force: true }); rmSync(fora, { recursive: true, force: true }); }
+  });
+}
+
+test("B: pacotes-urgentes.json como link simbolico reprova sem vazar o destino", () => {
+  const dir = repo({ antes: {}, extras: { "seguranca/pacotes-urgentes.json": "{}" } });
+  const fora = mkdtempSync(join(tmpdir(), "alvo-fora-"));
+  writeFileSync(join(fora, "conf"), SEGREDO);
+  try {
+    rmSync(join(dir, "seguranca", "pacotes-urgentes.json"));
+    symlinkSync(join(fora, "conf"), join(dir, "seguranca", "pacotes-urgentes.json"));
+    commita(dir);
+    assert.throws(() => lerUrgentes(dir), (e) => /link simbólico/.test(e.message) && !e.message.includes(SEGREDO));
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(fora, { recursive: true, force: true }); }
+});
+
+test("B: submodulo (gitlink) no lugar de arquivo lido reprova", () => {
+  const dir = repo({ antes: { foo: "1.2.0" } });
+  try {
+    git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},panel/package-lock.json`);
+    git(dir, "commit", "-q", "-m", "submodulo");
+    assert.throws(() => coletarPedidos(dir, "HEAD~1"), /panel\/package-lock\.json é um submódulo/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B: erro de formato mostra o caminho e a linha, nunca o texto da linha", () => {
+  quebra({ reqDepois: req(["requests", "2.34.2"]) + `${SEGREDO}\n` }, (e) => /requisitos-pip\.txt, linha 2/.test(e.message) && !e.message.includes(SEGREDO));
+  quebra({ extras: { "panel/package-lock.json": `{${SEGREDO}` } }, (e) => /package-lock\.json não é um JSON válido/.test(e.message) && !e.message.includes(SEGREDO));
+  quebra({ extras: { "panel/package-lock.json": JSON.stringify({ lockfileVersion: SEGREDO, packages: {} }) } }, (e) => /lockfileVersion 2 ou 3/.test(e.message) && !e.message.includes(SEGREDO));
+  quebra({ containerDepois: cf({ extra: `RUN pip install ${SEGREDO}\n` }) }, (e) => /linha \d+: o pip install instala um pacote direto/.test(e.message) && !e.message.includes(SEGREDO));
+  quebra({ containerDepois: cf({ pinos: { GH_VERSAO: `${SEGREDO}$` } }) }, (e) => /linha \d+: o ARG GH_VERSAO/.test(e.message) && !e.message.includes(SEGREDO));
+  quebra({ containerDepois: cf().replace("FROM base AS final", `FROM ${SEGREDO} AS final`) }, (e) => /linha \d+: o FROM não é um estágio/.test(e.message) && !e.message.includes(SEGREDO));
+});
+
+test("B: so o commit do PR vale; mudanca solta no diretorio de trabalho nao entra", () => {
+  const dir = repo({ antes: { foo: "1.2.0" }, depois: { foo: "1.2.0" } });
+  try {
+    writeFileSync(join(dir, "panel", "package-lock.json"), lockCom({ foo: "9.9.9" }));
+    writeFileSync(join(dir, "panel", "outro-lock.json"), "x");
+    assert.equal(coletarPedidos(dir, "HEAD~1").length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B: link dentro de node_modules nao e lido nem derruba a conferencia", () => {
+  const dir = repo({ antes: { foo: "1.2.0" } });
+  try {
+    mkdirSync(join(dir, "panel", "node_modules", "x"), { recursive: true });
+    symlinkSync("/nao/existe", join(dir, "panel", "node_modules", "x", "package-lock.json"));
+    symlinkSync("/nao/existe", join(dir, "panel", "node_modules", "npm-shrinkwrap.json"));
+    git(dir, "add", "-f", "-A");
+    git(dir, "commit", "-q", "-m", "node_modules");
+    assert.equal(coletarPedidos(dir, "HEAD~2").length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B: blob acima do limite de tamanho reprova sem ler", () => {
+  const dir = repo({ antes: { foo: "1.2.0" } });
+  try {
+    writeFileSync(join(dir, "panel", "package-lock.json"), " ".repeat(17 * 1024 * 1024));
+    commita(dir);
+    assert.throws(() => coletarPedidos(dir, "HEAD~1"), /panel\/package-lock\.json tem mais de 16 MB/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B: o modo de linha de comando le o commit atual (HEAD), nao o disco", () => {
+  const dir = repo({ antes: { foo: "1.2.0" } });
+  try {
+    const r = spawnSync("node", [SCRIPT, "--base", "HEAD~1"], { encoding: "utf8", cwd: dir });
+    assert.equal(r.status, 0, r.stderr);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

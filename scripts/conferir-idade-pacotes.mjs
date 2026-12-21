@@ -15,11 +15,12 @@
 // do Containerfile (ARG de versão e digest da imagem base) têm de existir e ser legíveis no commit do PR;
 // o digest novo da base tem a idade medida pelo commit do docker-library/repo-info que o trouxe.
 //
+// A árvore do PR (o commit HEAD) é dado não confiável e só é lida por blobs do git (ls-tree e cat-file): link simbólico, submódulo e
+// arquivo grande demais nos caminhos lidos reprovam, e os erros mostram o caminho e a linha, nunca o conteúdo.
+//
 // Saída 0: tudo passou. Saída 1: algo foi segurado ou reprovado. Saída 2: uso errado ou arquivo ilegível.
 // Só biblioteca padrão do Node 22.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const DIAS_DE_ESPERA = 7;
@@ -331,21 +332,47 @@ function git(raiz, args) {
   return execFileSync("git", args, { cwd: raiz, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** Conteúdo do arquivo na base; null só quando o arquivo NÃO existe nela. Qualquer erro do git levanta (erro não é "ausente"). */
-function lerNaBase(raiz, sha, caminho) {
-  const existe = git(raiz, ["ls-tree", "--name-only", sha, "--", caminho]).trim() !== "";
-  return existe ? git(raiz, ["show", `${sha}:${caminho}`]) : null;
+// A árvore do PR é dado não confiável: só se lê por blobs do git (ls-tree e cat-file num commit), nunca pelo disco. Assim um
+// link simbólico no PR não leva a leitura para fora do repositório, e o erro mostra só o caminho e a linha, nunca o conteúdo.
+const LIMITE_BLOB = 16 * 1024 * 1024;
+
+/** Entradas da árvore do commit: Map caminho -> { modo, tipo, oid }. `caminhos` vazio lista tudo (recursivo). */
+function arvore(raiz, sha, caminhos = []) {
+  const saida = git(raiz, ["ls-tree", "-r", "-z", "--full-tree", sha, ...(caminhos.length ? ["--", ...caminhos] : [])]);
+  const mapa = new Map();
+  for (const item of saida.split("\0")) {
+    if (!item) continue;
+    const t = item.indexOf("\t");
+    const [modo, tipo, oid] = item.slice(0, t).split(" ");
+    mapa.set(item.slice(t + 1), { modo, tipo, oid });
+  }
+  return mapa;
 }
+
+/** Conteúdo (texto) do arquivo no commit; null só quando o caminho NÃO existe nele. Link simbólico, submódulo, tamanho acima do limite e qualquer erro do git levantam (erro não é "ausente"). */
+function lerDoCommit(raiz, sha, caminho, entrada = undefined) {
+  const e = entrada === undefined ? arvore(raiz, sha, [caminho]).get(caminho) : entrada;
+  if (!e) return null;
+  if (e.modo === "120000") throw new Error(`${caminho} é um link simbólico no commit; a conferência não segue links. Troque por um arquivo comum.`);
+  if (e.modo === "160000" || e.tipo === "commit") throw new Error(`${caminho} é um submódulo no commit; a conferência não lê submódulos. Troque por um arquivo comum.`);
+  if (e.tipo !== "blob" || (e.modo !== "100644" && e.modo !== "100755")) throw new Error(`${caminho} não é um arquivo comum no commit (modo ${e.modo}).`);
+  const tamanho = Number(git(raiz, ["cat-file", "-s", e.oid]).trim());
+  if (!Number.isFinite(tamanho) || tamanho > LIMITE_BLOB) throw new Error(`${caminho} tem mais de ${LIMITE_BLOB / 1024 / 1024} MB; a conferência não lê arquivo desse tamanho.`);
+  return git(raiz, ["cat-file", "blob", e.oid]);
+}
+
+/** Linha (a partir de 1) de um deslocamento no texto. */
+const linhaDe = (texto, indice) => texto.slice(0, indice).split("\n").length;
 
 function pacotesDoLock(texto, caminho) {
   let lock;
   try {
     lock = JSON.parse(texto);
-  } catch (e) {
-    throw new Error(`${caminho} não é um JSON válido (${e.message}). Regere com 'npm install --package-lock-only'.`);
+  } catch {
+    throw new Error(`${caminho} não é um JSON válido. Regere com 'npm install --package-lock-only'.`);
   }
-  if (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) {
-    throw new Error(`${caminho} usa lockfileVersion ${lock.lockfileVersion}; só 2 e 3 são conferidos. Regere com o npm 11.`);
+  if (!lock || typeof lock !== "object" || (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3)) {
+    throw new Error(`${caminho} não tem lockfileVersion 2 ou 3; só essas são conferidas. Regere com o npm 11.`);
   }
   const todos = lock.packages ?? {};
   // `inBundle` é uma declaração da própria entrada: só vale se um pacote pai do lock a embute (bundleDependencies).
@@ -402,16 +429,24 @@ export function problemaDoTarball(p) {
 const RE_FROM_DIGEST = /^docker\.io\/library\/([a-z0-9][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@sha256:([0-9a-f]{64})$/;
 const RE_REQUISITO = /^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)((?:\s+--hash=sha256:[0-9a-f]{64})*)$/;
 
-/** Linhas de um arquivo de requisitos do pip: cada uma precisa ser nome==versão (com hashes opcionais). */
-export function pinosDeRequisitos(texto, nome) {
+/**
+ * Linhas de um arquivo de requisitos do pip: cada uma precisa ser nome==versão. Com `exigirHash`, cada linha também precisa
+ * de pelo menos um --hash=sha256 (o arquivo travado da imagem, instalado com --require-hashes). Uma linha pode continuar na
+ * seguinte com barra invertida (o formato do pip-compile e do uv). Erro mostra o caminho e o número da linha, nunca o texto.
+ */
+export function pinosDeRequisitos(texto, nome, { exigirHash = false } = {}) {
   const pinos = [];
   const problemas = [];
-  for (const bruta of texto.split(/\r?\n/)) {
-    const linha = bruta.trim();
+  const linhas = texto.split(/\r?\n/);
+  for (let i = 0; i < linhas.length; i++) {
+    const inicio = i + 1;
+    let linha = linhas[i].trim();
+    while (linha.endsWith("\\") && i + 1 < linhas.length) linha = `${linha.slice(0, -1).trimEnd()} ${linhas[++i].trim()}`;
     if (!linha || linha.startsWith("#")) continue;
     const m = RE_REQUISITO.exec(linha);
-    if (m) pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: `Python (${nome})` });
-    else problemas.push(`${nome}: a linha '${linha.slice(0, 80)}' não está no formato nome==versão`);
+    if (!m) problemas.push(`${nome}, linha ${inicio}: não está no formato nome==versão`);
+    else if (exigirHash && !/--hash=sha256:/.test(m[3])) problemas.push(`${nome}, linha ${inicio}: falta o --hash=sha256 (o arquivo travado precisa do hash de cada pacote)`);
+    else pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: `Python (${nome})`, hashes: (m[3].match(/--hash=sha256:[0-9a-f]{64}/g) ?? []).length });
   }
   if (pinos.length === 0 && problemas.length === 0) problemas.push(`${nome} está vazio`);
   return { pinos, problemas };
@@ -433,7 +468,7 @@ export function pinosDoContainerfile(texto) {
     if (!alvo) continue;
     const valor = (m[2] ?? m[3] ?? m[4] ?? "").replace(/^v/, "");
     if (!valor || /[$`\\]/.test(valor)) {
-      problemas.push(`o ARG ${m[1]} tem o valor '${valor}', que não consigo ler como versão fixa`);
+      problemas.push(`linha ${linhaDe(texto, m.index)}: o ARG ${m[1]} tem um valor que não consigo ler como versão fixa`);
       continue;
     }
     vistos.add(m[1]);
@@ -443,10 +478,20 @@ export function pinosDoContainerfile(texto) {
     if (!vistos.has(arg)) problemas.push(`o pino ${arg} não está no Containerfile (ou não tem valor legível)`);
   }
 
-  // pip: só `-r /tmp/<arquivo>`
-  const semComentarios = texto.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n").replace(/\\\r?\n/g, " ");
+  // pip: só `-r /tmp/<arquivo>`, no modo de hashes, sem dependências e só wheel. As linhas continuadas com barra se juntam, e
+  // cada caractere guarda a linha de origem para o erro dizer a linha e não o texto.
+  const origem = [];
+  let junto = "";
+  texto.split(/\r?\n/).forEach((l, i) => {
+    if (/^\s*#/.test(l)) return;
+    const cont = /\\\s*$/.test(l);
+    const parte = cont ? l.replace(/\\\s*$/, " ") : `${l}\n`;
+    junto += parte;
+    for (let k = 0; k < parte.length; k++) origem.push(i + 1);
+  });
   const requisitos = new Set();
-  for (const m of semComentarios.matchAll(/(?<![\w-])pip3?\s+install\b([^&;|\n]*)/g)) {
+  for (const m of junto.matchAll(/(?<![\w-])pip3?\s+install\b([^&;|\n]*)/g)) {
+    const onde = `linha ${origem[m.index] ?? "?"}`;
     const fichas = m[1].trim().split(/\s+/).filter(Boolean);
     let achouR = false;
     for (let i = 0; i < fichas.length; i++) {
@@ -455,11 +500,14 @@ export function pinosDoContainerfile(texto) {
       if (f === "-r" || f === "--requirement") arq = fichas[++i] ?? "";
       else if (f.startsWith("--requirement=")) arq = f.slice("--requirement=".length);
       else if (f.startsWith("-")) continue;
-      else { problemas.push(`o pip install instala '${f.slice(0, 60)}' direto; use só -r /tmp/<arquivo de requisitos de container/>`); continue; }
+      else { problemas.push(`${onde}: o pip install instala um pacote direto; use só -r /tmp/<arquivo de requisitos de container/>`); continue; }
       const nome = /^\/tmp\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(arq)?.[1];
-      if (nome) { requisitos.add(nome); achouR = true; } else problemas.push(`o pip install usa o arquivo '${String(arq).slice(0, 60)}', que não é /tmp/<arquivo>`);
+      if (nome) { requisitos.add(nome); achouR = true; } else problemas.push(`${onde}: o pip install usa um arquivo que não é /tmp/<arquivo>`);
     }
-    if (!achouR) problemas.push("um pip install não usa -r com um arquivo de requisitos");
+    if (!achouR) problemas.push(`${onde}: um pip install não usa -r com um arquivo de requisitos`);
+    for (const exigida of ["--require-hashes", "--no-deps", "--only-binary=:all:"]) {
+      if (!fichas.includes(exigida)) problemas.push(`${onde}: o pip install precisa de ${exigida}`);
+    }
   }
   if (requisitos.size === 0) problemas.push("não achei nenhum pip install -r com arquivo de requisitos em container/");
 
@@ -471,12 +519,13 @@ export function pinosDoContainerfile(texto) {
     const sem = fichas.filter((f) => !f.startsWith("--"));
     const ref = sem[0] ?? "";
     const como = sem[1]?.toLowerCase() === "as" ? sem[2] : undefined;
-    if (ref.includes("$")) problemas.push(`o FROM '${ref.slice(0, 120)}' usa variável (ARG); a imagem base tem de aparecer inteira, com digest`);
+    const ondeFrom = `linha ${linhaDe(texto, m.index)}`;
+    if (ref.includes("$")) problemas.push(`${ondeFrom}: o FROM usa variável (ARG); a imagem base tem de aparecer inteira, com digest`);
     else if (declarados.has(ref.toLowerCase())) { /* estágio anterior */ }
     else {
       const d = RE_FROM_DIGEST.exec(ref);
       if (d) digests.push({ nome: d[1], tag: d[2], digest: d[3] });
-      else problemas.push(`o FROM '${ref.slice(0, 120)}' não é um estágio já declarado nem está fixado por digest (esperado docker.io/library/<nome>:<tag>@sha256:<64 hex>)`);
+      else problemas.push(`${ondeFrom}: o FROM não é um estágio já declarado nem está fixado por digest (esperado docker.io/library/<nome>:<tag>@sha256:<64 hex>)`);
     }
     if (como) declarados.add(como.toLowerCase());
   }
@@ -487,17 +536,23 @@ export function pinosDoContainerfile(texto) {
   return { pinos, digests, requisitos: [...requisitos], problemas };
 }
 
-/** Lista as versões que existem na árvore atual e não existiam na base. */
-export function coletarPedidos(raiz, base) {
+/**
+ * Lista as versões que existem na árvore do PR (o commit `commit`, lido só por blobs do git) e não existiam na base.
+ * Nada é lido do disco: o que está no diretório de trabalho e fora do commit não conta.
+ */
+export function coletarPedidos(raiz, base, commit = "HEAD") {
   if (!RE_REF.test(base) || base.startsWith("-")) {
     throw new Error(`a base '${base}' não parece uma referência do git. Use algo como origin/main ou um SHA.`);
   }
-  let sha;
-  try {
-    sha = git(raiz, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]).trim();
-  } catch {
-    throw new Error(`não achei a base '${base}' neste repositório. No CI use fetch-depth: 0; local, rode 'git fetch origin'.`);
-  }
+  const resolve = (ref, o) => {
+    try {
+      return git(raiz, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
+    } catch {
+      throw new Error(o);
+    }
+  };
+  const sha = resolve(base, `não achei a base '${base}' neste repositório. No CI use fetch-depth: 0; local, rode 'git fetch origin'.`);
+  const shaPr = resolve(commit, `não achei o commit '${commit}' do PR neste repositório.`);
   const novos = new Map();
   const registra = (eco, pacote, versao, anteriores, onde, problema = null) => {
     const chave = `${eco}\0${pacote}\0${versao}`;
@@ -508,17 +563,17 @@ export function coletarPedidos(raiz, base) {
     novos.set(chave, e);
   };
 
-  const shrink = git(raiz, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "npm-shrinkwrap.json", "*/npm-shrinkwrap.json"])
-    .split("\0").filter((f) => f && !f.split("/").includes("node_modules"));
+  // Só os locks e shrinkwraps fora de node_modules são lidos (o que está dentro de node_modules nunca é).
+  const todos = arvore(raiz, shaPr);
+  const fora = (c) => !c.split("/").includes("node_modules");
+  const shrink = [...todos.keys()].filter((c) => fora(c) && c.split("/").pop() === "npm-shrinkwrap.json");
   if (shrink.length > 0) {
     throw new Error(`${shrink.join(", ")}: o npm dá precedência ao npm-shrinkwrap.json sobre o package-lock.json, então ele instalaria uma árvore que esta conferência não vê. Apague o arquivo e use só o package-lock.json.`);
   }
-  const arquivos = git(raiz, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "package-lock.json", "*/package-lock.json"])
-    .split("\0").filter((f) => f && !f.split("/").includes("node_modules"));
+  const arquivos = [...todos.keys()].filter((c) => fora(c) && c.split("/").pop() === "package-lock.json").sort();
   for (const arq of arquivos) {
-    if (!existsSync(join(raiz, arq))) continue;
-    const agora = pacotesDoLock(readFileSync(join(raiz, arq), "utf8"), arq);
-    const antes = lerNaBase(raiz, sha, arq);
+    const agora = pacotesDoLock(lerDoCommit(raiz, shaPr, arq, todos.get(arq)), arq);
+    const antes = lerDoCommit(raiz, sha, arq);
     const jaTinha = new Map();
     for (const p of antes ? pacotesDoLock(antes, `${arq} (base)`) : []) {
       jaTinha.set(p.pacote, [...(jaTinha.get(p.pacote) ?? []), p]);
@@ -539,19 +594,21 @@ export function coletarPedidos(raiz, base) {
   }
 
   const cf = "container/Containerfile";
-  if (existsSync(join(raiz, cf))) {
-    const depois = pinosDoContainerfile(readFileSync(join(raiz, cf), "utf8"));
-    const baseTexto = lerNaBase(raiz, sha, cf);
+  const textoCf = lerDoCommit(raiz, shaPr, cf, todos.get(cf));
+  if (textoCf !== null) {
+    const depois = pinosDoContainerfile(textoCf);
+    const baseTexto = lerDoCommit(raiz, sha, cf);
     const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [], requisitos: [] };
     const python = [];
     const pythonAntes = [];
     for (const nome of depois.requisitos) {
       const caminho = `container/${nome}`;
-      if (!existsSync(join(raiz, caminho))) { depois.problemas.push(`o Containerfile usa ${caminho}, que não existe`); continue; }
-      const r = pinosDeRequisitos(readFileSync(join(raiz, caminho), "utf8"), caminho);
+      const conteudo = lerDoCommit(raiz, shaPr, caminho, todos.get(caminho));
+      if (conteudo === null) { depois.problemas.push(`o Containerfile usa ${caminho}, que não existe`); continue; }
+      const r = pinosDeRequisitos(conteudo, caminho, { exigirHash: true });
       python.push(...r.pinos);
       depois.problemas.push(...r.problemas);
-      const velho = lerNaBase(raiz, sha, caminho);
+      const velho = lerDoCommit(raiz, sha, caminho);
       if (velho) pythonAntes.push(...pinosDeRequisitos(velho, caminho).pinos);
     }
     if (depois.problemas.length > 0) {
@@ -570,27 +627,29 @@ export function coletarPedidos(raiz, base) {
       registra("digest", `${novo.nome}:${novo.tag}`, novo.digest, digestsBase, `${cf} (FROM)`);
     }
   } else {
-    throw new Error(`não achei ${cf}; a conferência dos pinos da imagem não tem o que ler.`);
+    throw new Error(`não achei ${cf} no commit do PR; a conferência dos pinos da imagem não tem o que ler.`);
   }
   return [...novos.values()].map((e) => ({ ...e, onde: [...e.onde], problemas: [...e.problemas] }));
 }
 
-export function lerUrgentes(raiz) {
-  const caminho = join(raiz, "seguranca", "pacotes-urgentes.json");
-  if (!existsSync(caminho)) return [];
+export function lerUrgentes(raiz, commit = "HEAD") {
+  const caminho = "seguranca/pacotes-urgentes.json";
+  const sha = git(raiz, ["rev-parse", "--verify", "--end-of-options", `${commit}^{commit}`]).trim();
+  const texto = lerDoCommit(raiz, sha, caminho);
+  if (texto === null) return [];
   let j;
   try {
-    j = JSON.parse(readFileSync(caminho, "utf8"));
-  } catch (e) {
-    throw new Error(`seguranca/pacotes-urgentes.json não é um JSON válido (${e.message}). Corrija o arquivo.`);
+    j = JSON.parse(texto);
+  } catch {
+    throw new Error(`${caminho} não é um JSON válido. Corrija o arquivo.`);
   }
   if (j?.versao !== 1 || !Array.isArray(j.urgentes)) {
-    throw new Error('seguranca/pacotes-urgentes.json precisa ser {"versao":1,"urgentes":[...]}.');
+    throw new Error(`${caminho} precisa ser {"versao":1,"urgentes":[...]}.`);
   }
   j.urgentes.forEach((u, i) => {
     const bom = u && ECOSSISTEMAS_URGENTES.includes(u.ecossistema) && typeof u.pacote === "string" && RE_VERSAO.test(String(u.versao)) && RE_AVISO.test(String(u.aviso));
     if (!bom) {
-      throw new Error(`seguranca/pacotes-urgentes.json, item ${i + 1}: use ecossistema (${ECOSSISTEMAS_URGENTES.join("|")}), pacote, versao e aviso no formato CVE-AAAA-NNNN ou GHSA-xxxx-xxxx-xxxx.`);
+      throw new Error(`${caminho}, item ${i + 1}: use ecossistema (${ECOSSISTEMAS_URGENTES.join("|")}), pacote, versao e aviso no formato CVE-AAAA-NNNN ou GHSA-xxxx-xxxx-xxxx.`);
     }
   });
   return j.urgentes;
