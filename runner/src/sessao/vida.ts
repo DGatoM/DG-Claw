@@ -1003,7 +1003,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const interromperOriginal = s.interromper;
   s.interromper = function (this: Sessao, ...args: Parameters<Sessao["interromper"]>) {
     const r = interromperOriginal.apply(this, args);
-    if (r.ok && !desligada) {
+    if (r.ok && r.cancelou && !desligada) {
+      // Parar sem terminal que cancelou uma subida em preparo ou a pausa do vigia: o mesmo que a parada sem terminal abaixo.
+      aoParadaPedida();
+    } else if (r.ok && !desligada) {
       pendente = null;
       descartarRecadoNaoDigitado();
       limparTurno();

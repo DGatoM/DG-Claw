@@ -178,6 +178,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       // por ele é o enviarComRecibo().
       s.promptsAceitos += 1;
       s.turnosDaSessao += 1;
+      // Um turno novo aceito invalida o diagnóstico mesmo com o status igual (working em cima de working).
+      s.mudouODiagnostico();
       s.compactadoSemTurno = false;
       // Codex: o turno guarda os textos do usuário gravados nele; o recibo só vale com o texto do pedido (ver reciboDoTexto).
       if (s.motor.reciboPorRollout) {

@@ -51,6 +51,7 @@ rotinas mudam uma linha do `config.sh` (`DGCLAW_BUNKER_URL`).
 | `POST /api/agents/:id/input` | digitar (`submit`, `injectWhenIdle`) |
 | `POST /api/agents/:id/resume` | acordar o terminal caído, MESMA conversa |
 | `POST /api/agents/:id/revive` | conversa nova, guardando a anterior |
+| `POST /api/agents/:id/pausar` | só a principal, com a `revisao` do card: para o terminal e segura qualquer reabertura até o `/revive`, o `/reiniciar`, o Parar ou o prazo de 4 minutos |
 | `DELETE /api/agents/:id/remove` | encerra o terminal (não apaga nada do disco) |
 | `GET /api/agents/:id/conversation` | as últimas mensagens |
 | `POST /api/agent-hook` | o hook de status, chamado pelo próprio agente |
@@ -549,10 +550,19 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   evento `PostToolUse`, com o mesmo `call_id` da pergunta) limpa a ferramenta; o resultado de outra ferramenta não. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
   transitório `stopPendenteNaSaida`) antes de o timer ser cancelado.
 - **Revisão do estado (`revisao`).** O card publica `revisao`, no formato `<id sorteado na partida do runner>:<contador>`. O contador
-  muda em todo spawn, em toda parada pedida (a mesma `geracao` do cancelamento) e em toda troca de status (começo e fim de turno).
-  O vigia manda a revisão que diagnosticou em `POST /reiniciar` e em `POST /revive` (o do modo seguro), e o runner a confere
-  imediatamente antes de parar o terminal: outra revisão dá 409 `REVISAO_DIFERENTE`; `revisao` que não é texto no formato certo, corpo
-  truncado ou JSON inválido dá 400, tudo antes de tocar no terminal. Corpo vazio é o reinício manual do dono e segue como sempre.
+  muda em todo spawn, em toda parada pedida (a mesma `geracao` do cancelamento), em toda troca de status (começo e fim de turno), em
+  toda troca de conversa dentro do mesmo terminal (um `/resume`, mesmo com o status igual) e em todo turno novo aceito (mesmo com o
+  status igual). O vigia manda a revisão que diagnosticou em `POST /reiniciar`, em `POST /pausar` e em `POST /revive`, e o runner a
+  confere imediatamente antes de parar o terminal: outra revisão dá 409 `REVISAO_DIFERENTE`; `revisao` que não é texto no formato
+  certo, corpo truncado ou JSON inválido dá 400, tudo antes de tocar no terminal. O corpo é lido e conferido antes da conferência de
+  capacidade da sessão paralela, e a vaga fica reservada até a subida terminar. Corpo vazio é o reinício manual do dono e segue como
+  sempre (no `/pausar` a revisão é obrigatória).
+- **Pausa (`POST /pausar`).** É o primeiro passo do modo seguro pelo vigia. Com a revisão certa, o runner entra em pausa, para o
+  terminal e só responde 200 com ele morto (a resposta traz a `revisao` nova, que o `/revive` seguinte precisa mandar). Na pausa nada
+  abre o terminal: nem a retomada automática (cancelada), nem uma subida em preparo, nem a mensagem do dono, nem a rotina. As mensagens
+  entram na fila e saem na conversa nova. Só o `/revive`, o `/reiniciar`, o Parar e o prazo de 4 minutos encerram a pausa. O Parar
+  durante a pausa, ou durante o preparo de uma subida, responde 200 com `cancelou` e o terminal não abre depois. Vencido o prazo, o
+  runner abre a sessão pelo caminho normal de retomada. A pausa só existe na memória: se o runner reiniciar, o boot normal cuida.
 - **Mensagem do dono depois da desistência.** Com a vida em `desistiu` e a principal sem terminal, a mensagem do dono pelo chat
   (`POST /input` com `injectWhenIdle` e o envelope `<dgchat ...>` sem `colaborador_id`) entra na fila e sobe a conversa
   (`acordando: true` na resposta); ela sai quando a sessão ficar ociosa. Rotina, `<plataforma>`, canal externo e colaborador só

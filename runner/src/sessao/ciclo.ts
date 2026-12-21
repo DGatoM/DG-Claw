@@ -34,6 +34,8 @@ import { pararVigiaDoStopPerdido, vigiarRolloutDoCodex, vigiarStopPerdido } from
  * pertence a outro CLI ou a outra conta e não abriria.
  */
 export function subir(s: Sessao, modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
+  // Em pausa nada abre o terminal (retomada, mensagem do dono, rotina, login): só o fim da pausa libera, e quem encerra a pausa já decide o que sobe.
+  if (s.pausa) return Promise.resolve(recusarPorPausa(s, modo));
   // `geracao` é lida já aqui, antes de qualquer espera: uma parada ou um revive DEPOIS deste pedido cancela a subida, mesmo que ela ainda esteja na fila.
   const geracaoNoPedido = s.geracao;
   const entrar = (): Promise<"retomar" | "nova"> => enfileirarSubida(s, modo, geracaoNoPedido);
@@ -41,6 +43,58 @@ export function subir(s: Sessao, modo: "retomar" | "nova"): Promise<"retomar" | 
   // espera ele terminar, senão o resume passava na frente e subia a conversa ORIGINAL.
   if (s.reviveEmCurso) return s.reviveEmCurso.then(entrar, entrar);
   return entrar();
+}
+
+/** A pausa do vigia: o terminal está parado e nada o reabre até o /revive, o /reiniciar, o Parar ou o prazo. Só em memória: se o runner
+ *  reiniciar, o boot normal cuida da sessão. */
+export interface Pausa {
+  desde: number;
+  ate: number;
+  timer: NodeJS.Timeout;
+}
+
+/** A working memory do vigia leva até 120 s: o prazo cobre isso e a gravação da marca. `RUNNER_PAUSA_PRAZO_MS` só existe para os testes. */
+export const PRAZO_DA_PAUSA_MS = 4 * 60_000;
+const prazoDaPausa = (): number => {
+  const teste = Number(process.env.RUNNER_PAUSA_PRAZO_MS);
+  return Number.isInteger(teste) && teste > 0 ? teste : PRAZO_DA_PAUSA_MS;
+};
+
+function recusarPorPausa(s: Sessao, modo: "retomar" | "nova"): "retomar" | "nova" {
+  log.info(s.a("pty"), `pedido de subir (${modo}) adiado: a sessão está em pausa a pedido do vigia até o /revive, o /reiniciar, o Parar ou o prazo`);
+  return modo;
+}
+
+/** Entra em pausa e para o terminal, tudo na parte síncrona (nenhum await entre a conferência da revisão, feita por quem chama, e a pausa).
+ *  A parada invalida qualquer subida em preparo e cancela a retomada agendada. Devolve true quando o terminal morreu de verdade. */
+export function pausar(s: Sessao, prazoMs = prazoDaPausa()): Promise<boolean> {
+  const timer = setTimeout(() => vencerPausa(s), prazoMs);
+  timer.unref();
+  const desde = Date.now();
+  s.pausa = { desde, ate: desde + prazoMs, timer };
+  log.info(s.a("pty"), `pausa a pedido do vigia: o terminal para e nada o reabre por até ${Math.round(prazoMs / 1000)} s`);
+  if (s.proc) return pararEEsperar(s, "pausa a pedido do vigia");
+  s.parar("pausa a pedido do vigia");
+  return Promise.resolve(true);
+}
+
+/** Encerra a pausa sem abrir a sessão. Devolve true se havia uma. */
+export function encerrarPausa(s: Sessao, motivo: string): boolean {
+  const p = s.pausa;
+  if (!p) return false;
+  clearTimeout(p.timer);
+  s.pausa = null;
+  log.info(s.a("pty"), `a pausa a pedido do vigia acabou (${motivo})`);
+  return true;
+}
+
+/** Prazo vencido: a sessão volta pelo caminho normal de retomada (a marca do modo seguro, se já gravada, faz a conversa nascer em modo seguro). */
+function vencerPausa(s: Sessao): void {
+  if (!encerrarPausa(s, "o prazo venceu")) return;
+  log.aviso(s.a("pty"), "a pausa venceu sem o /revive: devolvo a sessão pelo caminho normal de retomada");
+  s.subir("retomar").catch((err: unknown) =>
+    log.erro(s.a("pty"), `não consegui devolver a sessão depois da pausa: ${err instanceof Error ? err.message : String(err)}`, "usar o botão Reiniciar do painel; a conversa continua no disco"),
+  );
 }
 
 /** Fila reservada ANTES de qualquer await: duas chamadas que esperavam a mesma faxina passavam juntas
@@ -61,6 +115,7 @@ function enfileirarSubida(s: Sessao, modo: "retomar" | "nova", geracaoNoPedido: 
  */
 export function reviver(s: Sessao): Promise<void> {
   if (s.reviveEmCurso) return s.reviveEmCurso;
+  encerrarPausa(s, "revive");
   s.geracao++;
   const op = (async () => {
     // O parar() roda na parte síncrona de pararEEsperar: a marca lida logo depois já o inclui,
@@ -123,6 +178,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
     );
     return modo;
   }
+  if (s.pausa) return recusarPorPausa(s, modo);
   if (s.grupoQueSobrou !== null) {
     const pgid = s.grupoQueSobrou;
     if (grupoVivo(pgid)) {

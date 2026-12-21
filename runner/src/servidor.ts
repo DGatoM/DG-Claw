@@ -25,6 +25,7 @@ import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
 import { ErroDeMotor } from "./provedores/motor.js";
+import type { Pausa } from "./sessao/ciclo.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
 import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA } from "./sessao/fila.js";
@@ -46,7 +47,7 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
  *  parar o terminal. Corpo vazio é o reinício manual do dono e segue. Corpo ilegível, truncado, JSON inválido ou `revisao` que não é um
  *  texto no formato `<id>:<contador>` recusa com 400, e uma revisão que já não é a de agora recusa com 409, as duas ANTES de tocar no
  *  terminal. Devolve true quando pode seguir; senão a resposta já foi enviada. */
-async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao): Promise<boolean> {
+async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao, obrigatoria = false): Promise<boolean> {
   let corpo: Record<string, unknown>;
   try {
     corpo = await lerCorpo(req);
@@ -54,7 +55,11 @@ async function conferirRevisao(req: http.IncomingMessage, res: http.ServerRespon
     json(res, { success: false, error: `Não consegui ler o corpo do pedido (${err instanceof Error ? err.message : String(err)}); nada foi parado.`, howToFix: "mandar um JSON válido, ou nenhum corpo para o reinício manual", code: "CORPO_ILEGIVEL" }, 400);
     return false;
   }
-  if (!("revisao" in corpo)) return true;
+  if (!("revisao" in corpo)) {
+    if (!obrigatoria) return true;
+    json(res, { success: false, error: 'Este pedido só vale com a "revisao" lida no card; nada foi parado.', howToFix: "ler o campo revisao em GET /api/agents/:id e mandá-lo sem alterar", code: "REVISAO_INVALIDA" }, 400);
+    return false;
+  }
   const pedida = corpo.revisao;
   if (typeof pedida !== "string" || !/^[0-9a-f]{8}:[0-9]{1,15}$/.test(pedida)) {
     json(res, { success: false, error: '"revisao" precisa ser o texto lido no card (formato "<id>:<número>"); nada foi parado.', howToFix: "ler o campo revisao em GET /api/agents/:id e mandá-lo sem alterar", code: "REVISAO_INVALIDA" }, 400);
@@ -476,7 +481,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
             // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
             // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.
-            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && sessao.estado.vida?.situacao === "desistiu" && mensagemDoDono(texto);
+            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && sessao.estado.vida?.situacao === "desistiu" && mensagemDoDono(texto);
             if (acordaPrincipal) {
               log.info(sessao.a("entrada"), "mensagem do dono com a retomada automática desistida: subo a conversa (a mensagem sai quando ela ficar ociosa)");
               sessao.subir("retomar").catch((err: unknown) =>
@@ -592,6 +597,10 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             json(res, { success: false, error: r.erro, howToFix: r.comoResolver, code: r.code, ...(r.espereS !== undefined ? { espereS: r.espereS } : {}) }, r.status);
             return;
           }
+          if (r.cancelou) {
+            json(res, { success: true, data: { enviado: false, cancelou: r.cancelou, statusAntes: r.statusAntes, provedor: r.provedor }, aviso: `Não havia terminal vivo: o Parar cancelou ${r.cancelou}, e o terminal não abre depois.` });
+            return;
+          }
           json(res, { success: true, data: { enviado: true, enviadoEm: r.enviadoEm, statusAntes: r.statusAntes, provedor: r.provedor } });
           return;
         }
@@ -639,17 +648,54 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // A MESMA conversa, com argumentos e ambiente remontados (pega o canais.json novo, a
           // chave nova do cofre, o provedor.json). Se o provedor ou a forma de pagar mudou desde
           // o último spawn, Sessao.subir abre conversa nova sozinha e o `modo` diz isso.
-          if (sessao.papel === "paralela" && !sessao.temPtyVivo()) {
+          // O corpo é lido e conferido ANTES da capacidade, e da conferência até o início da subida não há await: a vaga que a
+          // conferência viu livre ainda está livre quando a subida começa. A reserva cobre os awaits de dentro da subida.
+          if (!(await conferirRevisao(req, res, sessao))) return;
+          const reservou = sessao.papel === "paralela" && !sessao.temPtyVivo();
+          if (reservou) {
             const recusa = gerente.verificarCapacidade(sessao);
             if (recusa) {
               respostaDeRecusa(res, recusa);
               return;
             }
+            sessao.vagaReservada = true;
           }
-          if (!(await conferirRevisao(req, res, sessao))) return;
-          sessao.parar("reinicio pedido por API");
-          const modo = await sessao.subir("retomar");
-          json(res, { ok: true, sessao: sessao.id, modo }, 202);
+          try {
+            sessao.encerrarPausa("reinício pedido por API");
+            sessao.parar("reinicio pedido por API");
+            const modo = await sessao.subir("retomar");
+            json(res, { ok: true, sessao: sessao.id, modo }, 202);
+          } finally {
+            if (reservou) sessao.vagaReservada = false;
+          }
+          return;
+        }
+
+        if (acao === "/pausar" && metodo === "POST") {
+          // O vigia pede a pausa ANTES de gravar qualquer coisa do modo seguro: com a revisão certa o terminal para e nada o reabre
+          // (retomada, mensagem do dono, rotina) até o /revive, o /reiniciar, o Parar ou o prazo. Recusada, nada foi parado nem gravado.
+          if (sessao.papel !== "principal") {
+            json(res, { success: false, error: `A sessão ${sessao.id} é uma paralela: só a principal do agente pode ser pausada.`, howToFix: "pausar só a sessão principal", code: "PAUSA_SO_PRINCIPAL" }, 409);
+            return;
+          }
+          if (!(await conferirRevisao(req, res, sessao, true))) return;
+          if (sessao.pausa) {
+            json(res, { success: false, error: `A sessão ${sessao.id} já está em pausa.`, howToFix: "esperar o /revive, o /reiniciar, o Parar ou o prazo da pausa atual", code: "JA_EM_PAUSA" }, 409);
+            return;
+          }
+          const morreu = await sessao.pausar();
+          // O `await` acima deixa o Parar, o reinício e o prazo passarem: o TypeScript não enxerga isso na conferência de antes.
+          const pausa = sessao.pausa as Pausa | null;
+          if (!pausa) {
+            json(res, { success: false, error: `A pausa de ${sessao.id} acabou antes de o terminal parar de vez (Parar, reinício ou prazo): nada foi gravado.`, howToFix: "ler o estado do agente de novo e decidir se ainda precisa pausar", code: "PAUSA_CANCELADA" }, 409);
+            return;
+          }
+          if (!morreu) {
+            sessao.encerrarPausa("o terminal não morreu");
+            json(res, { success: false, error: `O terminal de ${sessao.id} não morreu a tempo: a pausa foi desfeita e nada foi gravado.`, howToFix: "conferir o processo do agente no servidor e tentar de novo", code: "TERMINAL_NAO_MORREU" }, 409);
+            return;
+          }
+          json(res, { success: true, data: { pausada: true, revisao: sessao.revisao, ate: new Date(pausa.ate).toISOString() } });
           return;
         }
 
@@ -675,18 +721,24 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
         if (acao === "/revive" && metodo === "POST") {
           // Sessão NOVA, guardando a anterior. O painel chama isto quando a
           // conversa não volta; perder o histórico aqui seria perder o trabalho
-          // do cliente sem aviso.
-          if (sessao.papel === "paralela" && !sessao.temPtyVivo()) {
+          // do cliente sem aviso. Mesma ordem do /reiniciar: corpo e revisão primeiro, capacidade depois, sem await até o início.
+          if (!(await conferirRevisao(req, res, sessao))) return;
+          const reservou = sessao.papel === "paralela" && !sessao.temPtyVivo();
+          if (reservou) {
             const recusa = gerente.verificarCapacidade(sessao);
             if (recusa) {
               respostaDeRecusa(res, recusa);
               return;
             }
+            sessao.vagaReservada = true;
           }
-          if (!(await conferirRevisao(req, res, sessao))) return;
-          // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts.
-          await sessao.reviver();
-          json(res, { success: true, data: visao(sessao, false) });
+          try {
+            // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts, que também encerra a pausa.
+            await sessao.reviver();
+            json(res, { success: true, data: visao(sessao, false) });
+          } finally {
+            if (reservou) sessao.vagaReservada = false;
+          }
           return;
         }
 
@@ -733,7 +785,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             error: `O runner não tem a rota ${metodo} ${rota}.`,
             howToFix:
               "o runner implementa o que um agente entregue usa: GET /api/agents, GET /api/agents/:id, " +
-              "POST /input, POST /permissao, POST /interromper, POST /pergunta, POST /resume, POST /revive, POST /reiniciar, POST /suspend (só paralelas), DELETE /remove, " +
+              "POST /input, POST /permissao, POST /interromper, POST /pergunta, POST /resume, POST /revive, POST /reiniciar, POST /pausar (só a principal), POST /suspend (só paralelas), DELETE /remove, " +
               "GET /conversation, GET /api/capacidade, GET /api/saude, POST /api/agent-hook, " +
               "GET/POST /api/provedor (+ /login), POST /api/sessoes e DELETE /api/sessoes/<id>. " +
               "O resto (cofre, worktree, board, handoff) é do Bunker e não existe aqui",

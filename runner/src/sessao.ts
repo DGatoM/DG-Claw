@@ -36,7 +36,7 @@ import { codexHomeDe } from "./provedores/codex.js";
 import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEscolha, gravarProvedorJson, resolverEscolha } from "./provedores/escolha.js";
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
-import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
+import { encerrarPausa, type Pausa, pausar, parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
@@ -295,10 +295,14 @@ export class Sessao extends EventEmitter {
   get revisao(): string {
     return `${ID_DA_PARTIDA}:${this.geracao + this.mudancasDeEstado}`;
   }
-  /** O terminal ou o turno mudou: a revisão avança. */
+  /** O terminal, a conversa ou o turno mudou: a revisão avança. */
   mudouODiagnostico(): void {
     this.mudancasDeEstado++;
   }
+  /** Não nulo enquanto o vigia mantém a sessão pausada (só em memória): nada abre o terminal, e só o /revive, o /reiniciar, o Parar e o prazo encerram. */
+  pausa: Pausa | null = null;
+  /** Uma vaga de sessão acordada reservada por quem está subindo esta paralela (entra na conta de `idsAcordadas` antes de o terminal existir). */
+  vagaReservada = false;
   /** Do instante em que parar() larga o PTY até o onExit dele chegar e o grupo ser varrido (ou o prazo vencer). */
   saidaPendente: Promise<void> | null = null;
   /** Pids dos PTYs largados por parar() cuja saída e varredura ainda não terminaram; a contenção por restrição os usa para saber quem matar. */
@@ -824,9 +828,19 @@ export class Sessao extends EventEmitter {
    * o Esc da permissão negada. Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
    */
   interromper():
-    | { ok: true; enviadoEm: string; statusAntes: string; provedor: string }
+    | { ok: true; enviadoEm: string; statusAntes: string; provedor: string; cancelou?: string }
     | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (!this.proc) {
+      // Sem terminal, mas com uma subida em preparo (o CLI ainda não abriu) ou com a pausa do vigia: o Parar cancela a retomada, e o CLI não abre depois.
+      const retomada = this.pausa !== null ? "a pausa do vigia" : this.estado.status === "spawning" ? "a subida em preparo" : null;
+      if (retomada) {
+        const statusAntes = this.estado.status;
+        this.encerrarPausa("Parar");
+        this.geracao++;
+        if (this.estado.status === "spawning") this.mudar({ status: this.estado.sessionId ? "resumable" : "stopped", statusReason: "runner:subida-cancelada" });
+        log.info(this.a("entrada"), `Parar sem terminal: cancelei ${retomada}`);
+        return { ok: true, cancelou: retomada, enviadoEm: new Date().toISOString(), statusAntes, provedor: this.motor.provedor };
+      }
       return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora, então não há o que parar.`, comoResolver: "nada a fazer: o próximo envio de mensagem abre a sessão" };
     }
     if (this.respondendoPergunta) {
@@ -957,6 +971,8 @@ export class Sessao extends EventEmitter {
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
     if (campos.status && campos.status !== this.estado.status) this.mudancasDeEstado++;
+    // Toda troca de conversa invalida a revisão, mesmo com o terminal e o status iguais (um /resume dentro do mesmo terminal).
+    if ("sessionId" in campos && campos.sessionId !== this.estado.sessionId) this.mudancasDeEstado++;
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
     // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
@@ -991,6 +1007,16 @@ export class Sessao extends EventEmitter {
   /** Sobe o PTY (ver sessao/ciclo.ts). */
   subir(modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
     return subir(this, modo);
+  }
+
+  /** Pausa a sessão a pedido do vigia: para o terminal e segura qualquer subida até a pausa acabar (ver sessao/ciclo.ts). */
+  pausar(): Promise<boolean> {
+    return pausar(this);
+  }
+
+  /** Encerra a pausa sem abrir a sessão; devolve true se havia uma. */
+  encerrarPausa(motivo: string): boolean {
+    return encerrarPausa(this, motivo);
   }
 
   /** Sessão nova guardando a anterior, numa operação só (ver sessao/ciclo.ts). */
