@@ -3751,7 +3751,8 @@ class ImagemDosAgentes(Base):
         x = por[("curl", "8.5.0-2ubuntu10.7")]
         self.assertEqual(x["aviso"], "UBUNTU-CVE-2026-70003")
         self.assertEqual(x["fonte"], "https://ubuntu.com/security/CVE-2026-70003")
-        self.assertEqual(sorted(x), ["aviso", "fonte", "gravidade", "pacote", "versao_minima"])
+        self.assertEqual(sorted(x), ["aviso", "fonte", "gravidade", "pacote", "versao_minima", "visto_em"])
+        self.assertEqual(x["visto_em"], AGORA)
 
     def test_urgente_do_servidor_ou_de_imagem_em_uso_antiga_nao_entra(self):
         self.monta_imagem(self.ANTIGA, [("curl", "8.5.0-2ubuntu10.0", "curl", "8.5.0-2ubuntu10.0")], atual=False)
@@ -3762,6 +3763,94 @@ class ImagemDosAgentes(Base):
         self.ronda("executar", "--sem-avisar")
         self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70006"))
         self.assertEqual(self.urgentes()["urgentes"], [])
+
+    # ---- urgente que permanece depois de corrigido
+
+    def aviso_openssl_sumiu(self):
+        """A imagem foi reconstruída com a versão corrigida: o pacote continua na imagem, mas a ronda já não o acha vulnerável."""
+        S["osv_paginas"].clear()
+        self.monta_imagem(self.ATUAL, [("libssl3t64", "3.0.13-0ubuntu3.6", "openssl", "3.0.13-0ubuntu3.6"), ("openssl", "3.0.13-0ubuntu3.6", "openssl", "3.0.13-0ubuntu3.6")])
+        self.podman("atual", "eeeeeeeeeeee" + "0" * 52 + "\n")
+        self.monta_imagem("eeeeeeeeeeee", [("libssl3t64", "3.0.13-0ubuntu3.6", "openssl", "3.0.13-0ubuntu3.6"), ("openssl", "3.0.13-0ubuntu3.6", "openssl", "3.0.13-0ubuntu3.6")])
+
+    def test_urgente_ja_corrigido_permanece_por_30_dias_em_rodada_completa(self):
+        self.vuln_imagem()
+        self.ronda("executar", "--sem-avisar")
+        antes = {x["pacote"]: x for x in self.urgentes()["urgentes"]}
+        self.assertIn("openssl", antes)
+        self.aviso_openssl_sumiu()
+        self.agora = "2026-11-15T10:00:00Z"   # 15 dias depois
+        self.ronda("executar", "--sem-avisar")
+        self.assertFalse(self.json_ronda()["parcial"], self.json_ronda().get("fontes"))
+        depois = {x["pacote"]: x for x in self.urgentes()["urgentes"]}
+        self.assertEqual(depois["openssl"]["visto_em"], AGORA, "a data é a de quando a ronda o viu vulnerável")
+        self.assertEqual(depois["openssl"]["versao_minima"], antes["openssl"]["versao_minima"])
+        self.agora = "2026-12-05T10:00:00Z"   # 35 dias depois
+        self.ronda("executar", "--sem-avisar")
+        self.assertEqual(self.urgentes()["urgentes"], [], "passados 30 dias o item sai")
+
+    def test_urgente_sem_visto_em_conta_a_partir_de_agora(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/imagem-urgentes.json"), {"formato": 1, "gerado_em": "2026-10-01T00:00:00Z", "urgentes": [
+            {"pacote": "openssl", "versao_minima": "3.0.13-0ubuntu3.6", "aviso": "CVE-2026-1", "fonte": "https://ubuntu.com/security/CVE-2026-1", "gravidade": "alta"}]})
+        self.ronda("executar", "--sem-avisar")
+        x = self.urgentes()["urgentes"][0]
+        self.assertEqual((x["pacote"], x["visto_em"]), ("openssl", AGORA))
+
+    def test_para_o_mesmo_pacote_vence_a_maior_versao_minima(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/imagem-urgentes.json"), {"formato": 1, "gerado_em": "2026-10-30T00:00:00Z", "urgentes": [
+            {"pacote": "openssl", "versao_minima": "3.0.13-0ubuntu3.9", "aviso": "CVE-2026-1", "fonte": "https://ubuntu.com/security/CVE-2026-1", "gravidade": "alta",
+             "visto_em": "2026-10-30T00:00:00Z"}]})
+        self.vuln_imagem()   # corrigida em 3.6
+        self.ronda("executar", "--sem-avisar")
+        openssl = [x for x in self.urgentes()["urgentes"] if x["pacote"] == "openssl"]
+        self.assertEqual([x["versao_minima"] for x in openssl], ["3.0.13-0ubuntu3.9"])
+
+    # ---- binários por origem e avisos USN
+
+    def host_so_libssl(self, versao):
+        with open(os.path.join(self.stub, "dpkg.txt"), encoding="utf-8") as f:
+            linhas = [x for x in f.read().splitlines() if not x.startswith("openssl\t")]
+        linhas.append("\t".join(("libssl3t64", versao, "openssl", versao)))
+        self.escreve(os.path.join(self.stub, "dpkg.txt"), "\n".join(linhas) + "\n")
+
+    def test_host_e_imagem_com_a_mesma_fonte_nao_dividem_a_lista_de_binarios(self):
+        self.host_so_libssl("3.0.13-0ubuntu3.1")        # host: só libssl3t64
+        self.vuln_imagem()                               # imagem: libssl3t64 e openssl, mesma fonte e versão
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("openssl", {x["pacote"] for x in self.urgentes()["urgentes"]}, "o binário openssl só existe na imagem e não pode ficar de fora")
+
+    def usn_openssl(self, usn="USN-9996-1", cve="CVE-2026-70010"):
+        S["gh_commits"] = ["c" * 40]
+        S["gh_commit_files"]["c" * 40] = [f"osv/usn/{usn}.json"]
+        S["usn"][f"osv/usn/{usn}.json"] = {
+            "id": usn, "summary": "OpenSSL vulnerabilities", "details": "Falha no OpenSSL.", "published": "2026-10-28T00:00:00Z", "upstream": [cve],
+            "affected": [{"package": {"ecosystem": ECO, "name": "openssl"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.0.13-0ubuntu3.6"}]}],
+                          "ecosystem_specific": {"binaries": [{"binary_name": "openssl"}, {"binary_name": "libssl3t64"}]},
+                          "database_specific": {"cves_map": {"cves": [{"id": cve, "severity": [{"type": "Ubuntu", "score": "high"}]}]}}}]}
+
+    def test_aviso_usn_de_pacote_so_da_imagem_nao_vai_para_o_apt_do_servidor_e_entra_nos_urgentes(self):
+        self.host_so_libssl("3.0.13-0ubuntu3.9")        # o servidor já está corrigido; só a imagem (3.1) está vulnerável
+        self.escreve(os.path.join(self.stub, "apt_candidatos.txt"), "openssl\t3.0.13-0ubuntu3.4\t3.0.13-0ubuntu3.6\nlibssl3t64\t3.0.13-0ubuntu3.4\t3.0.13-0ubuntu3.6\n")
+        self.usn_openssl()
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        a = self.achado("USN-9996-1")
+        self.assertIsNotNone(a, r.stdout + r.stderr)
+        self.assertEqual(a["onde"], ["imagem dos agentes: pacote openssl"])
+        self.assertNotEqual(a["estado"], "atualizacao-sistema", "o apt do servidor não diz nada sobre a imagem")
+        self.assertEqual(a["correcao"]["tipo"], "nenhuma")
+        self.assertEqual({x["pacote"] for x in self.urgentes()["urgentes"]}, {"libssl3t64", "openssl"})
+
+    def test_usn_e_osv_do_mesmo_pacote_no_servidor_e_na_imagem_mantem_as_duas_origens(self):
+        self.host_so_libssl("3.0.13-0ubuntu3.1")
+        self.usn_openssl(cve="CVE-2026-70011")
+        self.vuln_imagem("UBUNTU-CVE-2026-70011", "CVE-2026-70011")
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("USN-9996-1")
+        self.assertIsNotNone(a)
+        self.assertEqual(sorted(a["onde"]), ["imagem dos agentes: pacote openssl", "sistema: pacote openssl"])
+        self.assertIn("openssl", {x["pacote"] for x in self.urgentes()["urgentes"]})
 
     def test_rodada_parcial_nao_apaga_urgente_anterior(self):
         self.vuln_imagem()
