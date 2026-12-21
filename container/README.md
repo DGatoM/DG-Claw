@@ -28,7 +28,11 @@ Nenhum compilador fica na imagem final: o `node-pty` do runner compila num está
 
 Claude Code 2.1.296, Codex CLI 0.167.1, Bun 1.4.5, npm 11.21.3 (todos por `ARG`, no topo do estágio `base`).
 Python: Pillow 12.3.0, requests 2.34.2, numpy 2.5.4, pyyaml 6.0.3, openpyxl 3.1.5, pymupdf 1.28.2,
-playwright 1.63.0, yt-dlp 2026.11.23 (yt-dlp-ejs 0.8.0), estes dois com hash fixo. Node 22 e o gh seguem o repositório oficial no dia do build.
+playwright 1.63.0, yt-dlp 2026.11.23 (yt-dlp-ejs 0.8.0), estes dois com hash fixo. Node 22.24.0 (NodeSource, pacote `nodejs=<versão>-1nodesource1`) e gh 2.107.0 (arquivo `.deb` da versão, com hash por arquitetura) também são exatos. O gh não vem do repositório apt porque ele só oferece a versão mais nova; ao subir `GH_VERSAO`, troque `GH_SHA256_AMD64` e `GH_SHA256_ARM64` (estão no `gh_<versão>_checksums.txt` da versão). A imagem base `ubuntu:24.04` é fixada pelo digest do índice multi-arquitetura, com mais de 7 dias.
+
+### Pacotes em duas vias
+
+`--build-arg PACOTES_CORTE=<AAAAMMDDTHHMMSSZ>` faz o apt ler o arquivo do Ubuntu como estava naquela data (`container/apt-corte.sh`; só amd64, sem o argumento ou em arm64 usa o arquivo atual e avisa). A configuração do corte sai da imagem depois do último uso do apt. `--build-arg PACOTES_URGENTES="pacote=versaoMinima ..."` roda `container/pacotes-urgentes.sh` depois disso, sem o corte: instala a menor versão que corrige (a versão mínima é a do pacote fonte). O `dgclaw imagem construir --agora` calcula os dois; a imagem recebe a etiqueta `dgclaw.pacotes-corte`. O npm global da imagem tem `min-release-age=7`; correção de segurança com aviso oficial usa `--min-release-age=0` naquele comando. Regra completa: [docs/ATUALIZACAO-DE-PACOTES.md](../docs/ATUALIZACAO-DE-PACOTES.md).
 
 ## Como construir
 

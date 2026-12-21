@@ -599,8 +599,15 @@ def ecossistema_os(avisos):
         avisos.append("Não achei o os-release (/etc/os-release): não sei qual Ubuntu é este, então os pacotes do sistema ficaram fora da ronda.")
         return None
     d = dict(m.groups() for m in re.finditer(r'^(\w+)="?([^"\n]*)"?$', txt, re.M))
-    if d.get("ID") != "ubuntu" or not re.match(r"^\d\d\.\d\d$", d.get("VERSION_ID", "")):
+    eco = eco_ubuntu(d)
+    if not eco:
         avisos.append(f"Este sistema não é Ubuntu (ID={limpa(d.get('ID'), 20)}); as fontes do Ubuntu não valem aqui e os pacotes do sistema ficaram fora da ronda.")
+    return eco
+
+
+def eco_ubuntu(d):
+    """Ecossistema do OSV ("Ubuntu:24.04:LTS") a partir das chaves do os-release; None se não for Ubuntu."""
+    if d.get("ID") != "ubuntu" or not re.match(r"^\d\d\.\d\d$", d.get("VERSION_ID", "")):
         return None
     v = d["VERSION_ID"]
     ano, mes = int(v[:2]), v[3:]
@@ -615,14 +622,13 @@ def base_kernel(uname):
     return m.group(1) if m else None
 
 
-def inventario_dpkg(eco, avisos, metas=None):
-    """`metas` (lista, opcional) recebe o nome dos metapacotes de kernel instalados (source linux-meta*): é neles que o
-    apt mostra a versão de kernel que ele instalaria, já que o ABI vai no nome dos binários linux-image/modules."""
-    r = cmd(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${source:Package}\t${source:Version}\n"], timeout=60)
-    if r.returncode != 0:
-        raise ErroRonda(f"dpkg-query falhou: {limpa(r.stderr, 160)}. Rode 'dpkg --audit' para ver o que está quebrado.")
+FORMATO_DPKG = "${Package}\t${Version}\t${source:Package}\t${source:Version}\n"
+
+
+def agrupa_dpkg(texto, metas=None):
+    """Saída do dpkg-query (FORMATO_DPKG) em ({(fonte, versão da fonte): [binários]}, {binário: (fonte, versão da fonte)})."""
     vistos, por_binario = {}, {}
-    for linha in r.stdout.splitlines():
+    for linha in texto.splitlines():
         p = linha.split("\t")
         if len(p) < 4:
             continue
@@ -632,6 +638,16 @@ def inventario_dpkg(eco, avisos, metas=None):
             metas.append(pkg)
         vistos.setdefault(chave, []).append(pkg)
         por_binario[pkg] = chave
+    return vistos, por_binario
+
+
+def inventario_dpkg(eco, avisos, metas=None):
+    """`metas` (lista, opcional) recebe o nome dos metapacotes de kernel instalados (source linux-meta*): é neles que o
+    apt mostra a versão de kernel que ele instalaria, já que o ABI vai no nome dos binários linux-image/modules."""
+    r = cmd(["dpkg-query", "-W", "-f", FORMATO_DPKG], timeout=60)
+    if r.returncode != 0:
+        raise ErroRonda(f"dpkg-query falhou: {limpa(r.stderr, 160)}. Rode 'dpkg --audit' para ver o que está quebrado.")
+    vistos, por_binario = agrupa_dpkg(r.stdout, metas)
     comps = [componente(eco, s, v, f"sistema: pacote {s}", "os", {"binarios": b}) for (s, v), b in vistos.items()]
     kernel = cmd(["uname", "-r"]).stdout.strip()
     try:
@@ -678,6 +694,93 @@ def marcar_kernel(comps, por_binario, uname, eco):
             c["onde"] = f"kernel {base_kernel(uname) or uname} em execução"
             return
     comps.append(componente(eco, src, ver, f"kernel {base_kernel(uname) or uname} em execução", "os", dict(marca, binarios=[pref + uname])))
+
+
+# ---------------------------------------------------------------- inventário: imagem dos agentes
+
+PREFIXO_IMAGEM = "imagem dos agentes: pacote "
+ORIGEM_IMAGEM = "imagem dos agentes"
+PRAZO_IMAGEM_S = 90
+RX_ID_IMAGEM = re.compile(r"^[0-9a-f]{12}$")
+
+
+def cache_imagens_caminho():
+    return caminhos()["seg"] + "/imagens.json"
+
+
+def imagens_em_uso(ref, avisos):
+    """Os ids (12 caracteres) das imagens que valem para a ronda: a atual (DGCLAW_IMAGEM) e as que os containers de
+    agente em execução usam de verdade, sem repetir. [(id, atual)]. Falha vira aviso e a ronda segue com o que achou."""
+    achadas = []
+    try:
+        r = cmd(["podman", "image", "inspect", "-f", "{{.Id}}", ref], timeout=30)
+        atual = r.stdout.strip()[:12]
+        if r.returncode != 0 or not RX_ID_IMAGEM.match(atual):
+            avisos.append(f"A imagem dos agentes ({limpa(ref, 80)}) não existe neste servidor ainda, então os pacotes dela ficaram fora da ronda. "
+                          f"Rode 'sudo dgclaw imagem construir --agora'.")
+        else:
+            achadas.append((atual, True))
+        slugs = {str(a.get("slug")) for a in (le_json(caminhos()["agentes"], {}).get("agentes") or []) if isinstance(a, dict) and a.get("slug")}
+        r = cmd(["podman", "ps", "--format", "{{.Names}}\t{{.ImageID}}"], timeout=30)
+        if r.returncode != 0:
+            avisos.append(f"'podman ps' falhou ({limpa(r.stderr, 120)}): não sei quais imagens os agentes em execução usam. Rode 'podman ps' para ver o motivo.")
+        for linha in r.stdout.splitlines():
+            nome, _, img = linha.partition("\t")
+            img = img.strip()[:12]
+            if nome.startswith("dgclaw-") and nome[len("dgclaw-"):] in slugs and RX_ID_IMAGEM.match(img) and all(img != x[0] for x in achadas):
+                achadas.append((img, False))
+    except ErroRonda as e:
+        avisos.append(f"Não consegui listar as imagens dos agentes: {limpa(e, 200)}")
+    return achadas
+
+
+def ler_imagem(img):
+    """Pacotes e Ubuntu de UMA imagem, por container descartável sem rede. Devolve {"eco", "dpkg"} ou levanta ErroRonda."""
+    base = ["podman", "run", "--rm", "--pull=never", "--network=none", "--entrypoint"]
+    r = cmd(base + ["cat", img, "/etc/os-release"], timeout=PRAZO_IMAGEM_S)
+    if r.returncode != 0:
+        raise ErroRonda(f"não consegui ler o os-release da imagem {img}: {limpa(r.stderr, 160)}.")
+    eco = eco_ubuntu(dict(m.groups() for m in re.finditer(r'^(\w+)="?([^"\n]*)"?$', r.stdout, re.M)))
+    if not eco:
+        raise ErroRonda(f"a imagem {img} não é Ubuntu; as fontes do Ubuntu não valem para ela e os pacotes dela ficaram fora da ronda.")
+    r = cmd(base + ["dpkg-query", img, "-W", "-f", FORMATO_DPKG], timeout=PRAZO_IMAGEM_S)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise ErroRonda(f"o dpkg-query na imagem {img} falhou: {limpa(r.stderr, 160)}.")
+    return {"eco": eco, "dpkg": r.stdout}
+
+
+def inventario_imagens(avisos, incompletos):
+    """Componentes dos pacotes das imagens dos agentes (origem "imagem"). Sem DGCLAW_IMAGEM configurada não há o que ler.
+    O conteúdo de um id de imagem não muda, então cada id é lido uma vez e guardado em imagens.json; ids que saíram de uso são
+    esquecidos. Qualquer falha vira aviso e cobertura incompleta (a rodada fica parcial), nunca lista vazia calada."""
+    ref = cfg_valor("DGCLAW_IMAGEM")
+    if not ref:
+        return []
+    antes = len(avisos)
+    ids = imagens_em_uso(ref, avisos)
+    guardado = le_json(cache_imagens_caminho(), {})
+    cache = guardado.get("imagens") if isinstance(guardado, dict) and isinstance(guardado.get("imagens"), dict) else {}
+    novo, comps = {}, []
+    for img, atual in ids:
+        lido = cache.get(img)
+        if not (isinstance(lido, dict) and isinstance(lido.get("dpkg"), str) and lido.get("eco")):
+            try:
+                lido = ler_imagem(img)
+            except ErroRonda as e:
+                avisos.append(f"Imagem dos agentes {img}: {limpa(e, 220)}")
+                continue
+        novo[img] = lido
+        vistos, _ = agrupa_dpkg(lido["dpkg"])
+        for (src, ver), binarios in vistos.items():
+            comps.append(componente(lido["eco"], src, ver, PREFIXO_IMAGEM + src, "imagem", {"binarios": binarios, "imagem_atual": atual}))
+    if novo != cache:
+        try:
+            grava_json(cache_imagens_caminho(), {"formato": 1, "imagens": novo}, 0o600)
+        except ErroRonda as e:
+            avisos.append(str(e))
+    if len(avisos) > antes:
+        incompletos.append({"origem": ORIGEM_IMAGEM, "motivo": limpa(avisos[antes], 300)})
+    return comps
 
 
 def ip_publico(endereco, redes_ignoradas):
@@ -1278,9 +1381,10 @@ def montar_inventario(cfg, t0, forcar=False):
         idade = (t0 - parse_data(velho["reinventariado_em"])).total_seconds() / 86400
     completo = (forcar or not isinstance(velho, dict) or velho.get("formato") != 1 or velho.get("app_versao") != ver
                 or idade is None or idade >= cfg.get("inventario_dias", 3)
-                or any(i.get("origem") != "sistema" for i in velho.get("cobertura_incompleta") or []))
+                or any(i.get("origem") not in ("sistema", ORIGEM_IMAGEM) for i in velho.get("cobertura_incompleta") or []))
     eco, vol, kernel, portas, metas = inventario_volatil(cfg, avisos)
     incompletos = [{"origem": "sistema", "motivo": limpa(avisos[0], 300)}] if avisos else []
+    vol = vol + inventario_imagens(avisos, incompletos)
     if completo:
         pessoal, svcs = inventario_pessoal(cfg, avisos, incompletos)
         acrescentados = []
@@ -1295,7 +1399,7 @@ def montar_inventario(cfg, t0, forcar=False):
                "acrescentados": acrescentados[-20:], "avisos": avisos, "cobertura_incompleta": incompletos,
                "metapacotes_kernel": metas}
     else:
-        pessoal = [x for x in velho["componentes"] if x.get("origem") != "os"]
+        pessoal = [x for x in velho["componentes"] if x.get("origem") not in ("os", "imagem")]
         inv = dict(velho, ecossistema=eco, kernel=kernel, componentes=vol + pessoal, portas_publicas=portas, avisos=avisos,
                    cobertura_incompleta=incompletos, metapacotes_kernel=metas)
     grava_json(c["inventario"], inv, 0o600)
@@ -1631,10 +1735,11 @@ def agrupar(inv):
     for c in inv["componentes"]:
         if not c["eco"]:
             continue
-        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": [], "dev": True})
+        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": [], "dev": True, "atual": False})
         g["ondes"] += [x for x in c["onde"].split("; ") if x not in g["ondes"]]
         g["dev"] = g["dev"] and bool(c.get("dev"))
         g["kernel"] = g["kernel"] or bool(c.get("kernel_em_execucao"))
+        g["atual"] = g["atual"] or bool(c.get("imagem_atual"))
         g["exposto"] = g["exposto"] or bool(c.get("exposto_rede"))
         g["portas"] = sorted(set(g["portas"]) | set(c.get("portas") or []))
     return grupos
@@ -1653,10 +1758,12 @@ def achado_de_registro(d, vid, eco, nome, ver, grupo, fonte="OSV.dev"):
     a["cves_mapa"] = sorted(do_mapa)
     corr = corrigida_para(d, eco, nome, ver)
     for onde in sorted(set(grupo["ondes"])):
+        da_imagem = onde.startswith(PREFIXO_IMAGEM)
         a["afetados"].append({"onde": onde, "pacote": nome, "versao": ver, "corrigida": corr, "eco": eco,
                               "binarios": grupo["comp"].get("binarios", [])[:6], "binarios_apt": list(grupo["comp"].get("binarios", [])),
-                              "kernel_em_execucao": grupo["kernel"],
-                              "exposto_rede": grupo["exposto"], "portas": grupo["portas"],
+                              "imagem": da_imagem, "imagem_atual": da_imagem and grupo["atual"],
+                              "kernel_em_execucao": grupo["kernel"] and not da_imagem,
+                              "exposto_rede": grupo["exposto"] and not da_imagem, "portas": [] if da_imagem else grupo["portas"],
                               "servico": grupo["comp"].get("servico"), "dev": bool(grupo.get("dev"))})
     return a
 
@@ -2246,8 +2353,131 @@ def refinar_datas(ctx, candidatos, limite=40):
             a["publicado"] = mais_antiga(a["publicado"], d.get("published"))
 
 
+# ---------------------------------------------------------------- Node.js: avisos oficiais do projeto
+
+NODE_FONTE = "Node.js (avisos oficiais)"
+NODE_INDICE_URL = "https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json"
+RX_NODESOURCE = re.compile(r"^(\d+)\.(\d+)\.(\d+)-(?:1nodesource|ns)")
+RX_CVE_NODE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
+MESES_NODE = {m: i for i, m in enumerate("january february march april may june july august september october november december".split(), 1)}
+
+
+def _parcial_node(txt):
+    """'22', '22.x', '22.23', '22.23.4' em lista de inteiros (o que vier depois de x ou * não conta)."""
+    m = re.fullmatch(r"v?(\d+)(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?", txt)
+    if not m:
+        raise ValueError(txt)
+    partes = []
+    for g in m.groups():
+        if g is None or g in ("x", "X", "*"):
+            break
+        partes.append(int(g))
+    return partes
+
+
+def _comparador_node(tok, v):
+    op = re.match(r"^(>=|<=|>|<|\^|~)?(.*)$", tok)
+    operador, resto = op.group(1) or "", op.group(2)
+    partes = _parcial_node(resto)
+    n = len(partes)
+    baixo = tuple(partes + [0] * (3 - n))
+    if n == 0:
+        if operador in ("^", "~", ""):
+            return True
+        raise ValueError(tok)
+    proximo = tuple(partes[:-1] + [partes[-1] + 1] + [0] * (3 - n))
+    if operador == "^":
+        topo = (partes[0] + 1, 0, 0) if partes[0] > 0 else ((0, partes[1] + 1, 0) if n > 1 and partes[1] > 0 else (0, 0, (partes[2] if n > 2 else 0) + 1))
+        return baixo <= v < topo
+    if operador == "~":
+        return baixo <= v < ((partes[0], partes[1] + 1, 0) if n > 1 else (partes[0] + 1, 0, 0))
+    if operador == ">=":
+        return v >= baixo
+    if operador == ">":
+        return v > baixo if n == 3 else v >= proximo
+    if operador == "<":
+        return v < baixo
+    if operador == "<=":
+        return v <= baixo if n == 3 else v < proximo
+    return v == baixo if n == 3 else baixo <= v < proximo
+
+
+def versao_casa_node(faixa, v):
+    """A versão (tupla de 3 inteiros) está na faixa do índice do Node.js ('^22.23.4 || ^24.22.1', '22.x', '>= 10.9.0')?
+    Levanta ValueError se a faixa tiver um formato que não conheço, para a fonte contar como parcial em vez de chutar."""
+    for alt in str(faixa or "").split("||"):
+        alt = re.sub(r"(>=|<=|>|<|\^|~)\s+", r"\1", alt.strip())
+        if alt and all(_comparador_node(tok, v) for tok in alt.split()):
+            return True
+    return False
+
+
+def corrigida_node(patched, major):
+    """Menor versão corrigida da MESMA série (major) que o índice cita; None se a série não tem correção."""
+    menor = None
+    for alt in str(patched or "").split("||"):
+        m = re.fullmatch(r"\^?(\d+)\.(\d+)\.(\d+)", alt.strip())
+        if m and int(m.group(1)) == major:
+            t = tuple(int(x) for x in m.groups())
+            menor = t if menor is None or t < menor else menor
+    return ".".join(str(x) for x in menor) if menor else None
+
+
+def publicado_node(entrada, t0):
+    if parse_data(entrada.get("publish_date")):
+        return entrada["publish_date"]
+    m = re.search(r"/([a-z]+)-(\d{4})-security-releases", str(entrada.get("ref") or ""))
+    if m and m.group(1) in MESES_NODE:
+        return f"{m.group(2)}-{MESES_NODE[m.group(1)]:02d}-01T00:00:00Z"
+    return iso(t0)
+
+
+def fonte_node(cfg, inv, ctx):
+    """Casa o Node.js da NodeSource (no servidor e na imagem dos agentes) com o índice oficial de vulnerabilidades do projeto
+    (nodejs/security-wg). O OSV não cobre esse pacote: a versão dele não é a do Ubuntu."""
+    alvos = []
+    for c in inv["componentes"]:
+        m = RX_NODESOURCE.match(c["versao"]) if c["nome"] == "nodejs" and c["origem"] in ("os", "imagem") else None
+        if m and (c["onde"], c["versao"]) not in [(x["onde"], x["versao"]) for x in alvos]:
+            alvos.append(dict(c, tupla=tuple(int(x) for x in m.groups())))
+    if not alvos:
+        raise FonteDesligada("nenhum Node.js da NodeSource no inventário")
+    url = os.environ.get("DGCLAW_RONDA_NODE_URL", NODE_INDICE_URL)
+    d = http_json(url, timeout=60)
+    if not isinstance(d, dict) or not d:
+        raise ErroRonda(f"O índice de vulnerabilidades do Node.js ({url.split('?')[0]}) veio vazio ou em outro formato; o formato pode ter mudado.")
+    casados, ilegiveis = 0, 0
+    for chave, e in d.items():
+        if not isinstance(e, dict):
+            continue
+        cves = [x for x in (e.get("cve") if isinstance(e.get("cve"), list) else []) if isinstance(x, str) and RX_CVE_NODE.match(x.upper())]
+        if not cves:
+            continue
+        cves = [x.upper() for x in cves]
+        try:
+            afetados = [c for c in alvos if versao_casa_node(e.get("vulnerable"), c["tupla"]) and not versao_casa_node(e.get("patched"), c["tupla"])]
+        except ValueError:
+            ilegiveis += 1
+            continue
+        if not afetados:
+            continue
+        casados += 1
+        a = novo_achado(cves[0], cves[1:], e.get("description") or (e.get("overview") or "").split("\n")[0], norm_sev(e.get("severity")) or "desconhecida",
+                        NODE_FONTE, "nodejs", publicado_node(e, ctx["agora"]), url_https(e.get("ref")) or f"https://nvd.nist.gov/vuln/detail/{cves[0]}",
+                        e.get("overview") or "")
+        for c in afetados:
+            a["afetados"].append({"onde": c["onde"], "pacote": "nodejs", "versao": c["versao"], "corrigida": corrigida_node(e.get("patched"), c["tupla"][0]),
+                                  "eco": "Node.js", "binarios": [], "binarios_apt": [], "imagem": c["origem"] == "imagem",
+                                  "imagem_atual": bool(c.get("imagem_atual")), "kernel_em_execucao": False, "exposto_rede": False, "portas": [],
+                                  "servico": None, "dev": False})
+        mesclar(ctx["achados"], a)
+    if ilegiveis:
+        ctx["parciais"][NODE_FONTE] = f"{ilegiveis} aviso(s) do índice com faixa de versão que não entendo ficaram sem conferir"
+    return f"{len(d)} avisos no índice oficial, {casados} casam com o Node.js instalado ({', '.join(sorted({c['versao'] for c in alvos}))})"
+
+
 FONTES = [("CISA KEV", fonte_kev), ("Hacker News", fonte_hn), ("X (Twitter)", fonte_x), ("OSV.dev", fonte_osv),
-          ("GitHub Advisories", fonte_ghsa), ("NVD", fonte_nvd), ("Ubuntu USN", fonte_usn)]
+          ("GitHub Advisories", fonte_ghsa), ("NVD", fonte_nvd), ("Ubuntu USN", fonte_usn), (NODE_FONTE, fonte_node)]
 
 
 # ---------------------------------------------------------------- níveis
@@ -2542,13 +2772,23 @@ def via_metapacote(af):
     return bool(af.get("kernel_em_execucao"))
 
 
+def afetados_servidor(a):
+    """Os afetados que são do servidor. O apt deste servidor não diz nada sobre a imagem dos agentes: tudo que pergunta
+    ao apt (candidato, 'já instalável', atualização do sistema) olha só estes."""
+    return [af for af in a["afetados"] if not af.get("imagem")]
+
+
+def so_imagem(a):
+    return bool(a["afetados"]) and all(af.get("imagem") for af in a["afetados"])
+
+
 def pacotes_para_apt(achados, inv):
     """Os nomes que valem a pena perguntar ao apt: metapacotes de kernel (achados de kernel) e binários (os outros)."""
     nomes = set()
     for a in achados:
         if not (ubuntu_do_achado(a) and tem_correcao(a)):
             continue
-        for af in a["afetados"]:
+        for af in afetados_servidor(a):
             if af.get("corrigida"):
                 nomes.update((inv.get("metapacotes_kernel") or []) if via_metapacote(af) else binarios_para_apt(af))
     return nomes
@@ -2558,7 +2798,7 @@ def apt_instalavel(a, cand, inv):
     """True: o apt deste servidor já oferece versão >= a corrigida. False: oferece, mas menor (a correção citada no aviso é de
     outra série de kernel, ou ainda não chegou ao espelho). None: não deu para saber (sem apt-cache, sem metapacote, sem candidato)."""
     veredito = []
-    for af in a["afetados"]:
+    for af in afetados_servidor(a):
         corrigida = af.get("corrigida")
         if not corrigida:
             continue
@@ -2616,9 +2856,10 @@ def apt_todos_instalaveis(a, cand, inv):
     """Confirmação positiva: TODOS os pacotes afetados têm correção e o apt deste servidor oferece versão >= a corrigida para cada
     um (no kernel basta um metapacote de imagem; nos demais, todos os binários, sem corte). Qualquer dúvida (sem candidato, sem
     metapacote de imagem, sem apt-cache) é False."""
-    if not a["afetados"] or not all(af.get("corrigida") for af in a["afetados"]):
+    afs = afetados_servidor(a)
+    if not afs or not all(af.get("corrigida") for af in afs):
         return False
-    for af in a["afetados"]:
+    for af in afs:
         corrigida = af["corrigida"]
         if via_metapacote(af):
             serie = (re.findall(r"\d+", inv.get("kernel") or "") + ["", ""])[:2]
@@ -3141,10 +3382,66 @@ def resumo_curto(a, limite=200):
     return limpa(m.group(1) if m else r, limite)
 
 
+# ---------------------------------------------------------------- urgentes da imagem dos agentes
+
+MAX_URGENTES_IMAGEM = 100
+GRAVIDADE_URGENTE = {"explorada": 3, "critica": 2, "alta": 1}
+
+
+def urgentes_da_imagem(achados):
+    """Pacotes do Ubuntu DA IMAGEM ATUAL com aviso oficial que cita a versão corrigida e gravidade alta, crítica ou KEV. É a lista que
+    o `dgclaw imagem construir` instala fora da espera de 7 dias. `pacote` é o nome do BINÁRIO, mas `versao_minima` é a versão da
+    FONTE que o aviso cita (a que o dpkg chama de source:Version): quem compara deve usar essa versão do pacote instalado, não a do
+    binário. O Node.js não entra: a versão dele é fixada no Containerfile."""
+    achou = {}
+    for a in achados:
+        if not (a.get("fonte_oficial") and (a.get("kev") or a["severidade"] in ("HIGH", "CRITICAL"))):
+            continue
+        for af in a["afetados"]:
+            minima = af.get("corrigida")
+            if not (af.get("imagem_atual") and (af.get("eco") or "").startswith("Ubuntu") and minima and RX_VALIDACAO["versao"].match(minima)):
+                continue
+            for b in af.get("binarios_apt") or []:
+                if RX_VALIDACAO["pacote"].match(b):
+                    achou[(b, minima)] = {"pacote": b, "versao_minima": minima, "aviso": limpa(a["id"], 60), "fonte": a["fonte_oficial"],
+                                          "gravidade": "explorada" if a.get("kev") else {"CRITICAL": "critica", "HIGH": "alta"}[a["severidade"]]}
+    return list(achou.values())
+
+
+def limita_urgentes(lista):
+    """Os MAX_URGENTES_IMAGEM mais graves, em ordem estável (pacote, versão)."""
+    lista = sorted(lista, key=lambda x: (-GRAVIDADE_URGENTE.get(x["gravidade"], 0), x["pacote"], x["versao_minima"]))
+    if len(lista) > MAX_URGENTES_IMAGEM:
+        log_linha(f"AVISO {len(lista)} pacotes urgentes na imagem; gravei só os {MAX_URGENTES_IMAGEM} mais graves. Renove a imagem e rode a ronda de novo.")
+        lista = lista[:MAX_URGENTES_IMAGEM]
+    return sorted(lista, key=lambda x: (x["pacote"], x["versao_minima"]))
+
+
+def grava_urgentes_imagem(achados, inv, parcial):
+    """Grava imagem-urgentes.json (0600, atômico): {"formato":1,"gerado_em","urgentes":[...]}. Rodada parcial não apaga urgente
+    anterior: junta o que já estava com o que achou agora, mas só guarda o antigo cujo pacote ainda existe na imagem atual (se a imagem
+    atual não pôde ser lida, não há como conferir e o antigo fica) e o teto vale depois da junção."""
+    caminho = caminhos()["seg"] + "/imagem-urgentes.json"
+    por_chave = {(x["pacote"], x["versao_minima"]): x for x in urgentes_da_imagem(achados)}
+    if parcial:
+        antes = le_json(caminho, {})
+        antes = antes.get("urgentes") if isinstance(antes, dict) else None
+        da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
+        for x in antes if isinstance(antes, list) else []:
+            if (isinstance(x, dict) and isinstance(x.get("pacote"), str) and isinstance(x.get("versao_minima"), str)
+                    and RX_VALIDACAO["pacote"].match(x["pacote"]) and RX_VALIDACAO["versao"].match(x["versao_minima"])
+                    and x.get("gravidade") in GRAVIDADE_URGENTE and (not da_imagem or x["pacote"] in da_imagem)):
+                por_chave.setdefault((x["pacote"], x["versao_minima"]), x)
+    lista = limita_urgentes(list(por_chave.values()))
+    grava_json(caminho, {"formato": 1, "gerado_em": iso(agora()), "urgentes": lista}, 0o600)
+    return len(lista)
+
+
 def e_atualizacao_de_sistema(a, ac, corr):
     """Falha só de pacotes Ubuntu (dpkg) cuja correção o apt deste servidor já oferece, sem ação do catálogo e sem exploração
     ativa (KEV). A correção chega pelo canal normal do sistema; não é caso de decisão do dono."""
-    return (not a.get("kev") and not ac and bool(a["afetados"]) and corr["tipo"] == "apt" and corr["disponivel"]
+    return (not a.get("kev") and not ac and bool(a["afetados"]) and not any(af.get("imagem") for af in a["afetados"])
+            and corr["tipo"] == "apt" and corr["disponivel"]
             and a.get("apt_instalavel") is True and a.get("apt_todos_instalaveis") is True
             and all((af.get("eco") or "").startswith("Ubuntu") for af in a["afetados"]))
 
@@ -3158,6 +3455,9 @@ def correcao_de(a, ac, boletim_ids):
     acoes = {boletim_ids[i] for i in ids if i in boletim_ids}
     if "atualizar-dgclaw" in acoes:
         return {"tipo": "atualizar-dgclaw", "disponivel": True, "executavel": False}
+    if so_imagem(a):
+        # a correção da imagem não passa pelo apt do servidor: quem a traz é uma imagem nova
+        return {"tipo": "nenhuma", "disponivel": tem_correcao(a), "executavel": False}
     # atualizar-sistema: a correção é do sistema operacional, não do DG Claw; segue pelo tipo apt (ou "peça ao Admin") e o painel não a executa.
     # aguardar e parar-servico não são correção: nada é marcado como disponível por causa deles.
     if ubuntu_do_achado(a) and tem_correcao(a):
@@ -3182,6 +3482,14 @@ def texto_base_como_corrigir(a, corr, ac):
     corrigidas = sorted({af["corrigida"] for af in a["afetados"] if af.get("corrigida")})
     cd = f" (versão corrigida: {limpa(corrigidas[0], 40)})" if corrigidas else ""
     t = corr["tipo"]
+    if so_imagem(a):
+        if not corr["disponivel"]:
+            return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
+        if all(af.get("eco") == "Node.js" for af in a["afetados"]):
+            return (f"O Node.js da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
+                    f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
+        return (f"A falha está num pacote da imagem dos agentes{cd}. Renove a imagem com: sudo dgclaw imagem construir --agora. "
+                f"Depois recrie os agentes para usarem a imagem nova (dgclaw agente recriar NOME, ou dgclaw atualizar, que faz as duas coisas).")
     if t == "acao-catalogo":
         extra = " Pede reinício depois." if corr.get("exige_reinicio") else ""
         return f"{limpa(ac['descricao'], 160)}. Aplique pelo botão do painel ou com: sudo dgclaw seguranca aplicar {a['id']}.{extra}"
@@ -3189,7 +3497,8 @@ def texto_base_como_corrigir(a, corr, ac):
         return "A correção já saiu numa versão nova do DG Claw. Atualize: clique em Instalar na faixa de nova versão do painel ou peça ao Admin."
     if t == "apt":
         return (f"Atualize o pacote do sistema{cd}: sudo apt-get update && sudo apt-get upgrade"
-                + ("; depois reinicie o servidor para o kernel novo valer." if corr.get("exige_reinicio") else "."))
+                + ("; depois reinicie o servidor para o kernel novo valer." if corr.get("exige_reinicio") else ".")
+                + (" A falha também está na imagem dos agentes: renove com sudo dgclaw imagem construir --agora." if any(af.get("imagem") for af in a["afetados"]) else ""))
     if a["afetados"] and all(str(af.get("onde", "")).startswith("DG Claw") for af in a["afetados"]):
         return ("A falha está num pacote do próprio DG Claw" + cd.replace("versão corrigida", "o pacote já tem correção na origem") +
                 ". A correção chega numa versão nova do DG Claw, e a equipe avisa quando ela sair. Enquanto isso, mantenha o DG Claw atualizado.")
@@ -3488,8 +3797,11 @@ def origem_sem_cobertura(reg, incompletos):
             if origem == "DG Claw (app)":
                 if o.startswith("DG Claw"):
                     return True
+            elif origem == ORIGEM_IMAGEM:
+                if o.startswith(PREFIXO_IMAGEM):
+                    return True
             elif origem == "sistema":
-                if not (o.startswith("DG Claw") or re.search(r" do (Admin|agente [a-z0-9-]+)\)", o)):
+                if not (o.startswith("DG Claw") or o.startswith(PREFIXO_IMAGEM) or re.search(r" do (Admin|agente [a-z0-9-]+)\)", o)):
                     return True
             elif f"do {origem})" in o:
                 return True
@@ -3864,6 +4176,10 @@ def _rodada(cfg, sem_avisar):
             fontes.append({"nome": "Catálogo de ações", "ok": False, "motivo": limpa(cat_erro, 300)})
         if pal_erro:
             fontes.append({"nome": "Catálogo de paliativos", "ok": False, "motivo": limpa(pal_erro, 300)})
+        try:
+            grava_urgentes_imagem(elegiveis, inv, any(not f["ok"] for f in fontes))
+        except ErroRonda as e:
+            fontes.append({"nome": "Urgentes da imagem dos agentes", "ok": False, "motivo": limpa(e, 300)})
         parcial = any(not f["ok"] for f in fontes)
         pico = round(pico_mb())
         doc = {"versao": 1, "rodada_em": iso(t0), "proxima_em": iso(proxima_execucao(t0)), "parcial": parcial, "vigia_alerta": None, "fontes": fontes,

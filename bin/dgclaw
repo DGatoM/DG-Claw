@@ -3640,7 +3640,7 @@ agente_main() {
 # pinta de vermelho todo comando que sai != 0). Falha de verdade (a construcao quebrou, podman
 # ausente) sai com 1. Quem precisa da imagem pronta para seguir usa --exigir-pronta.
 imagem_status() {
-    local exigir=0 ativo=""
+    local exigir=0 ativo="" corte=""
     case "${1:-}" in
         "") ;;
         --exigir-pronta) exigir=1 ;;
@@ -3650,6 +3650,12 @@ imagem_status() {
     carregar_env_dgclaw
     if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1 && podman image exists "localhost/dgclaw-login:${DGCLAW_VERSAO:-instalada}" >/dev/null 2>&1; then
         ok "imagem dos agentes pronta ($DGCLAW_IMAGEM)"
+        corte="$(podman image inspect -f '{{index .Labels "dgclaw.pacotes-corte"}}' "$DGCLAW_IMAGEM" 2>/dev/null || true)"
+        if [[ "$corte" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T000000Z$ ]]; then
+            info "pacotes do Ubuntu da imagem: como estavam em ${BASH_REMATCH[3]}/${BASH_REMATCH[2]}/${BASH_REMATCH[1]} (corte $corte)"
+        else
+            info "pacotes do Ubuntu da imagem: sem data de corte (imagem construida antes desta regra, ou sem o arquivo datado). Renove com: dgclaw imagem construir --agora"
+        fi
         return 0
     fi
     # `is-active` sai com codigo != 0 quando a unidade nao esta ativa; o texto basta.
@@ -3680,6 +3686,56 @@ imagem_status() {
     esac
 }
 
+# --- pacotes da imagem em duas vias (docs/ATUALIZACAO-DE-PACOTES.md) ---
+
+# imagem_agora: segundos desde 1970. DGCLAW_AGORA_EPOCH troca o relogio, mas so numa raiz falsa (testes).
+imagem_agora() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_AGORA_EPOCH:-}" ]; then printf '%s\n' "$DGCLAW_AGORA_EPOCH"; else date -u +%s; fi
+}
+
+# imagem_arquitetura: amd64, arm64... DGCLAW_ARQUITETURA troca o valor, mas so numa raiz falsa (testes).
+imagem_arquitetura() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_ARQUITETURA:-}" ]; then printf '%s\n' "$DGCLAW_ARQUITETURA"; return; fi
+    case "$(uname -m)" in x86_64) echo amd64 ;; aarch64) echo arm64 ;; *) uname -m ;; esac
+}
+
+# imagem_corte_calcular <epoch>: a segunda-feira 00:00 UTC mais recente que tem pelo menos 7 dias completos,
+# no formato AAAAMMDDTHHMMSSZ. Assim a imagem muda no maximo uma vez por semana e construir de novo na mesma
+# semana reaproveita as camadas.
+imagem_corte_calcular() {
+    local alvo dia dow
+    alvo=$(( $1 - 7 * 86400 ))
+    dia=$(( alvo - alvo % 86400 ))
+    dow="$(date -u -d "@$dia" +%u)"
+    date -u -d "@$(( dia - (dow - 1) * 86400 ))" +%Y%m%dT000000Z
+}
+
+# imagem_snapshot_responde <corte>: o arquivo datado do Ubuntu tem esse corte? Confere o InRelease da seguranca.
+imagem_snapshot_responde() {
+    timeout 40 curl -fsSL --max-time 30 -r 0-0 -o /dev/null "https://snapshot.ubuntu.com/ubuntu/$1/dists/noble-security/InRelease" >/dev/null 2>&1
+}
+
+# imagem_urgentes_ler: imprime "pacote=versao_minima", um por linha e em ordem estavel, dos urgentes que a ronda
+# de seguranca gravou. Arquivo ausente = nenhum. Ilegivel ou item fora do formato = aviso e o item e ignorado
+# (o valor vai para o build do podman e dali para um shell: so entra o que passa na validacao).
+imagem_urgentes_ler() {
+    local arq="$DG_LIB/seguranca/imagem-urgentes.json" item pacote versao
+    [ -e "$arq" ] || return 0
+    if ! jq -e '.formato == 1 and (.urgentes | type == "array")' "$arq" >/dev/null 2>&1; then
+        aviso "nao consegui ler $arq (esperava o formato 1 com a lista 'urgentes'); sigo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo."
+        return 0
+    fi
+    while IFS= read -r item; do
+        pacote="$(jq -r 'select((.pacote | type) == "string" and (.versao_minima | type) == "string") | .pacote' <<<"$item" 2>/dev/null || true)"
+        versao="$(jq -r 'select((.pacote | type) == "string" and (.versao_minima | type) == "string") | .versao_minima' <<<"$item" 2>/dev/null || true)"
+        if [[ "$pacote" =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] && [[ "$versao" =~ ^[0-9][A-Za-z0-9.+~:-]{0,99}$ ]]; then
+            printf '%s=%s\n' "$pacote" "$versao"
+        else
+            aviso "item de $arq fora do formato (pacote ou versao_minima invalidos); ignorei esse item."
+        fi
+    done < <(jq -c '.urgentes[]' "$arq" 2>/dev/null) | LC_ALL=C sort -u
+}
+
 imagem_construir() {
     exigir_ferramentas podman
     carregar_env_dgclaw
@@ -3693,15 +3749,37 @@ imagem_construir() {
             [ -f "$ctx/container/Containerfile" ] || falha "nao achei $ctx/container/Containerfile." "reinstale o DG Claw com o instalador."
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
             criar_pasta 750 0:0 "$DG_LOG"
+            exigir_ferramentas jq curl
+            local corte="" urgentes="" arq
+            arq="$(imagem_arquitetura)"
+            if [ "$arq" = amd64 ]; then
+                corte="$(imagem_corte_calcular "$(imagem_agora)")"
+                if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
+                    if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1; then
+                        falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
+                              "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
+                    fi
+                    aviso "o arquivo datado do Ubuntu ($corte) nao respondeu e ainda nao ha imagem dos agentes: construo com os pacotes atuais do Ubuntu, sem a espera de 7 dias. Renove a imagem depois com: dgclaw imagem construir --agora"
+                    corte=""
+                fi
+            else
+                aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
+            fi
+            urgentes="$(imagem_urgentes_ler | tr '\n' ' ')"
+            urgentes="${urgentes% }"
             if [ "$ENSAIO" = 1 ]; then
-                info "[ensaio] podman build --http-proxy=false ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
+                info "[ensaio] podman build --http-proxy=false --build-arg PACOTES_CORTE=$corte --build-arg PACOTES_URGENTES=$urgentes ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
                 return 0
             fi
             passo "Construindo a imagem (log em $log)"
+            [ -z "$urgentes" ] || info "pacotes urgentes apontados pela ronda: $urgentes"
             local rc=0
             # Mesmo motivo do --http-proxy=false do create: um proxy local do host nao existe
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
-            podman build --http-proxy=false "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | tee -a "$log" || rc=$?
+            # Chamado pela unidade dgclaw-imagem.service, a saida ja vai para o proprio log: o tee repetiria cada linha.
+            local gravar=(tee -a "$log")
+            if [ "$log" -ef /proc/self/fd/1 ]; then gravar=(cat); fi
+            podman build --http-proxy=false --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
             criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)

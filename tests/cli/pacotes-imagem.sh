@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# Pacotes da imagem dos agentes em duas vias (docs/ATUALIZACAO-DE-PACOTES.md): o corte de data que vai no
+# podman build, os urgentes lidos do arquivo da ronda, o snapshot fora do ar, o "imagem status", os scripts
+# de dentro da imagem (apt-corte.sh e pacotes-urgentes.sh, com apt de mentira) e o Containerfile.
+set -uo pipefail
+# shellcheck source=tests/cli/_comum.sh
+. "$(dirname "$0")/_comum.sh"
+preparar
+CF="$REPO/container/Containerfile"
+URG="$LIB/seguranca/imagem-urgentes.json"
+epoch() { date -u -d "$1" +%s; }
+construir() { dgclaw imagem construir --agora >"$TMP/o.txt" 2>&1; }
+ultimo_build() { grep '^podman build --http-proxy' "$STUB_LOG" | grep -v 'iidfile' | tail -n 1; }
+export DGCLAW_ARQUITETURA=amd64
+
+echo "corte: segunda-feira 00:00 UTC mais recente com 7 dias completos"
+corte_de() { DGCLAW_AGORA_EPOCH="$(epoch "$1")" construir; ultimo_build | grep -o 'PACOTES_CORTE=[0-9TZ]*' | cut -d= -f2; }
+igual "segunda 00:00 em ponto: exatamente 7 dias antes" "20261214T000000Z" "$(corte_de '2026-12-21 00:00:00')"
+igual "segunda um segundo antes: a segunda anterior" "20261207T000000Z" "$(corte_de '2026-12-20 23:59:59')"
+igual "domingo" "20261207T000000Z" "$(corte_de '2026-12-20 12:00:00')"
+igual "quarta" "20261214T000000Z" "$(corte_de '2026-12-23 08:00:00')"
+igual "virada de ano (segunda 04/01)" "20261228T000000Z" "$(corte_de '2027-01-04 00:00:00')"
+igual "virada de ano (domingo 03/01)" "20261221T000000Z" "$(corte_de '2027-01-03 23:00:00')"
+igual "virada de ano (quinta 31/12)" "20261221T000000Z" "$(corte_de '2026-12-31 10:00:00')"
+a="$(corte_de '2026-12-22 03:00:00')"; b="$(corte_de '2026-12-27 22:00:00')"
+igual "duas construcoes na mesma semana: mesmo corte" "$a" "$b"
+c1="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-22 03:00:00')" construir; ultimo_build)"
+c2="$(DGCLAW_AGORA_EPOCH="$(epoch '2026-12-27 22:00:00')" construir; ultimo_build)"
+igual "a linha do podman build e a mesma nas duas construcoes" "$c1" "$c2"
+afirma "o build leva PACOTES_URGENTES (vazio sem arquivo)" bash -c "echo '$c1' | grep -q -- '--build-arg PACOTES_URGENTES= '"
+
+echo "snapshot fora do ar"
+DGCLAW_AGORA_EPOCH="$(epoch "2026-12-22 03:00:00")"; export DGCLAW_AGORA_EPOCH
+touch "$STUB_ESTADO/snapshot-fora"
+: >"$STUB_LOG"
+construir; rc=$?
+igual "com imagem pronta: a construcao para com erro" "1" "$rc"
+afirma "o erro diz que a imagem atual continua em uso" grep -q "imagem atual continua em uso" "$TMP/o.txt"
+nega "com imagem pronta: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
+touch "$STUB_ESTADO/sem-imagem"
+: >"$STUB_LOG"
+construir; rc=$?
+igual "sem imagem nenhuma: constroi" "0" "$rc"
+afirma "sem imagem: avisa que constroi sem a espera" grep -q "sem a espera de 7 dias" "$TMP/o.txt"
+afirma "sem imagem: PACOTES_CORTE vazio" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_CORTE= '"
+rm -f "$STUB_ESTADO/snapshot-fora" "$STUB_ESTADO/sem-imagem"
+
+echo "fora do amd64: nao confere o snapshot"
+touch "$STUB_ESTADO/snapshot-fora"
+: >"$STUB_LOG"
+DGCLAW_ARQUITETURA=arm64 construir; rc=$?
+igual "arm64 com snapshot fora do ar: constroi" "0" "$rc"
+nega "arm64: nao consultou o snapshot" grep -q 'snapshot.ubuntu.com' "$STUB_LOG"
+afirma "arm64: avisa que entra sem a espera" grep -q "so atende amd64" "$TMP/o.txt"
+afirma "arm64: PACOTES_CORTE vazio" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_CORTE= '"
+rm -f "$STUB_ESTADO/snapshot-fora"
+
+echo "urgentes"
+mkdir -p "$LIB/seguranca"
+cat >"$URG" <<'JSON'
+{"formato":1,"gerado_em":"2026-12-21T12:00:00Z","urgentes":[
+ {"pacote":"openssl","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"libssl3t64","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"curl","versao_minima":"8.5.0-2ubuntu10.9","aviso":"CVE-2026-1","fonte":"ubuntu","gravidade":"critica"},
+ {"pacote":"x; rm -rf /","versao_minima":"1.0","aviso":"CVE-2026-2","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"git","versao_minima":"1.0 --build-arg X=1","aviso":"CVE-2026-3","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"vim","versao_minima":"$(id)","aviso":"CVE-2026-4","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"nano\nOUTRA","versao_minima":"1.0","aviso":"CVE-2026-5","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"jq","versao_minima":7,"aviso":"CVE-2026-6","fonte":"ubuntu","gravidade":"alta"},
+ {"versao_minima":"1.0"}
+]}
+JSON
+chmod 600 "$URG"
+: >"$STUB_LOG"
+construir; rc=$?
+igual "com urgentes validos e invalidos: constroi" "0" "$rc"
+ln_="$(ultimo_build)"
+afirma "os tres itens validos entram, em ordem estavel" bash -c "echo '$ln_' | grep -q -- '--build-arg PACOTES_URGENTES=curl=8.5.0-2ubuntu10.9 libssl3t64=3.0.13-0ubuntu3.9 openssl=3.0.13-0ubuntu3.9 '"
+nega "o nome com ponto e virgula nao chegou ao build" bash -c "grep -q 'rm -rf' '$STUB_LOG'"
+nega "a versao com opcao extra nao chegou ao build" bash -c "grep -q 'X=1' '$STUB_LOG'"
+nega "a versao com \$( nao chegou ao build" bash -c "grep -Fq '\$(id)' '$STUB_LOG'"
+afirma "o aviso diz qual arquivo tem item fora do formato" grep -q "fora do formato" "$TMP/o.txt"
+echo '{"formato":2,"urgentes":[]}' >"$URG"
+: >"$STUB_LOG"
+construir; rc=$?
+igual "formato desconhecido: constroi sem urgentes" "0" "$rc"
+afirma "formato desconhecido: avisa" grep -q "nao consegui ler" "$TMP/o.txt"
+afirma "formato desconhecido: nenhum urgente" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_URGENTES= '"
+echo 'isto nao e json' >"$URG"
+construir; rc=$?
+igual "arquivo ilegivel: constroi e avisa" "0" "$rc"
+afirma "arquivo ilegivel: avisa" grep -q "nao consegui ler" "$TMP/o.txt"
+rm -f "$URG"
+
+echo "ensaio mostra os build-arg"
+dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
+afirma "o ensaio mostra PACOTES_CORTE e PACOTES_URGENTES" bash -c "grep -q 'PACOTES_CORTE=[0-9]\{8\}T000000Z' '$TMP/o.txt' && grep -q 'PACOTES_URGENTES=' '$TMP/o.txt'"
+
+echo "imagem status mostra o corte"
+printf '20261214T000000Z' >"$STUB_ESTADO/corte-imagem"
+dgclaw imagem status >"$TMP/o.txt" 2>&1
+afirma "status mostra a data de corte" grep -q "14/12/2026" "$TMP/o.txt"
+: >"$STUB_ESTADO/corte-imagem"
+dgclaw imagem status >"$TMP/o.txt" 2>&1
+afirma "sem etiqueta: diz que nao ha data de corte" grep -q "sem data de corte" "$TMP/o.txt"
+
+echo "apt-corte.sh (apt de mentira)"
+F="$TMP/falsos"; mkdir -p "$F" "$TMP/aptconf" "$TMP/listas"
+cat >"$F/apt-get" <<'SH'
+#!/bin/sh
+echo "apt-get $*" >>"$APT_LOG"
+if [ "$1" = update ] && [ -e "$DGCLAW_APT_CONF" ] && [ -z "${APT_SEM_LISTA:-}" ]; then
+    c="$(sed -n 's/^APT::Snapshot "\(.*\)";$/\1/p' "$DGCLAW_APT_CONF")"
+    : >"$DGCLAW_APT_LISTAS/snapshot.ubuntu.com_ubuntu_${c}_dists_noble_InRelease"
+fi
+exit 0
+SH
+printf '#!/bin/sh\necho "${ARQ:-amd64}"\n' >"$F/dpkg"
+chmod 755 "$F"/*
+corte_sh() { env -i PATH="$F:/usr/bin:/bin" ARQ="${ARQ:-}" APT_SEM_LISTA="${APT_SEM_LISTA:-}" APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "$CORTE"; }
+CORTE=20261214T000000Z; : >"$TMP/apt.log"; rm -f "$TMP/aptconf"/*
+corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "amd64 com corte: termina com 0" "0" "$rc"
+igual "grava a configuracao do snapshot" 'APT::Snapshot "20261214T000000Z";' "$(cat "$TMP/aptconf/50dgclaw-corte")"
+igual "ordem: update, ca-certificates, update, upgrade" "update|install|update|upgrade" "$(sed 's/^apt-get //' "$TMP/apt.log" | awk '{printf "%s%s", (NR>1?"|":""), ($1=="-y"?"upgrade":$1)}')"
+afirma "ca-certificates vem antes da configuracao (arquivo atual)" bash -c "sed -n 2p '$TMP/apt.log' | grep -q 'ca-certificates'"
+afirma "o upgrade roda com -y" grep -q 'apt-get -y .*upgrade' "$TMP/apt.log"
+CORTE=20261214T000000Z; : >"$TMP/apt.log"; rm -f "$TMP/aptconf"/*
+ARQ=arm64 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "arm64: termina com 0" "0" "$rc"
+nega "arm64: nao grava a configuracao" test -e "$TMP/aptconf/50dgclaw-corte"
+afirma "arm64: avisa" grep -q "so atende amd64" "$TMP/err"
+afirma "arm64: o upgrade roda do mesmo jeito" grep -q 'upgrade' "$TMP/apt.log"
+CORTE=""; : >"$TMP/apt.log"; rm -f "$TMP/aptconf"/*
+corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "sem corte: termina com 0" "0" "$rc"
+nega "sem corte: nao grava a configuracao" test -e "$TMP/aptconf/50dgclaw-corte"
+afirma "sem corte: avisa" grep -q "sem PACOTES_CORTE" "$TMP/err"
+afirma "sem corte: o upgrade roda do mesmo jeito" grep -q 'upgrade' "$TMP/apt.log"
+CORTE='2026-12-14; rm -rf /'; : >"$TMP/apt.log"
+corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "corte fora do formato: falha" "1" "$rc"
+afirma "corte fora do formato: o erro diz o formato" grep -q "AAAAMMDDTHHMMSSZ" "$TMP/err"
+nega "corte fora do formato: nao chamou o apt" test -s "$TMP/apt.log"
+CORTE=20261214T000000Z; rm -f "$TMP/aptconf"/* "$TMP/listas"/*
+APT_SEM_LISTA=1 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "snapshot que o apt nao leu: falha" "1" "$rc"
+afirma "snapshot que o apt nao leu: o erro diz o que fazer" grep -q "nao leu o arquivo datado" "$TMP/err"
+
+echo "pacotes-urgentes.sh (apt e dpkg de mentira; a regra de versao e a do dpkg de verdade)"
+U="$TMP/urg"; mkdir -p "$U"
+# libfoo1t64: binario 2:1.5-1 da fonte foo 1.5-1 (a versao do binario difere da fonte).
+cat >"$U/dpkg-query" <<'SH'
+#!/bin/sh
+case "$*" in
+    *libfoo1t64) printf '2:1.2-1\t1.2-1\n' ;;
+    *openssl) printf '3.0.13-0ubuntu3.4\t3.0.13-0ubuntu3.4\n' ;;
+    *curl) printf '8.5.0-2ubuntu10.9\t8.5.0-2ubuntu10.9\n' ;;
+    *semcandidata) printf '1.0-1\t1.0-1\n' ;;
+    *) exit 1 ;;
+esac
+SH
+cat >"$U/apt-cache" <<'SH'
+#!/bin/sh
+case "$1" in
+madison)
+    case "$2" in
+        libfoo1t64) printf ' libfoo1t64 | 2:1.9-1 | http://x noble-updates/main amd64 Packages\n libfoo1t64 | 2:1.5-1 | http://x noble-security/main amd64 Packages\n libfoo1t64 | 2:1.2-1 | http://x noble/main amd64 Packages\n' ;;
+        openssl) printf ' openssl | 3.0.13-0ubuntu3.9 | x\n openssl | 3.0.13-0ubuntu3.6 | x\n openssl | 3.0.13-0ubuntu3.4 | x\n openssl | 3.0.13-0ubuntu3.5 | x\n' ;;
+        semcandidata) printf ' semcandidata | 1.0-2 | x\n' ;;
+    esac ;;
+show)
+    case "$2" in
+        libfoo1t64=2:1.5-1) printf 'Package: libfoo1t64\nVersion: 2:1.5-1\nSource: foo (1.5-1)\n' ;;
+        libfoo1t64=2:1.9-1) printf 'Package: libfoo1t64\nVersion: 2:1.9-1\nSource: foo (1.9-1)\n' ;;
+        libfoo1t64=2:1.2-1) printf 'Package: libfoo1t64\nVersion: 2:1.2-1\nSource: foo (1.2-1)\n' ;;
+        openssl=*) printf 'Package: openssl\nVersion: %s\n' "${2#*=}" ;;
+        semcandidata=*) printf 'Package: semcandidata\nVersion: %s\nSource: semcandidata (0.9-1)\n' "${2#*=}" ;;
+        *) exit 100 ;;
+    esac ;;
+esac
+SH
+cat >"$U/apt-get" <<'SH'
+#!/bin/sh
+echo "apt-get $*" >>"$APT_LOG"
+SH
+chmod 755 "$U"/*
+urgentes_sh() { env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
+: >"$TMP/apt.log"
+urgentes_sh "libfoo1t64=1.5-1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "binario com versao diferente da fonte: termina com 0" "0" "$rc"
+afirma "instala a menor versao binaria cuja FONTE chega a minima (2:1.5-1, nao a 2:1.9-1)" grep -q -- '--only-upgrade libfoo1t64=2:1.5-1$' "$TMP/apt.log"
+nega "nao instala a mais nova" grep -q '2:1.9-1' "$TMP/apt.log"
+: >"$TMP/apt.log"
+urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"
+afirma "sem Source: a fonte tem a versao do binario; instala a menor que atende (3.6, nao a 3.9)" grep -q -- '--only-upgrade openssl=3.0.13-0ubuntu3.6$' "$TMP/apt.log"
+: >"$TMP/apt.log"
+urgentes_sh "curl=8.5.0-2ubuntu10.9" >"$TMP/o.txt" 2>"$TMP/err"
+nega "pacote ja corrigido: nao instala nada" grep -q 'install' "$TMP/apt.log"
+afirma "pacote ja corrigido: diz que esta corrigido" grep -q "ja esta corrigido" "$TMP/o.txt"
+: >"$TMP/apt.log"
+urgentes_sh "semcandidata=1.1-1 openssl=3.0.13-0ubuntu3.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "sem candidata: a construcao segue (0)" "0" "$rc"
+afirma "sem candidata: aviso claro" grep -q "nenhuma versao de semcandidata" "$TMP/err"
+afirma "sem candidata: o proximo item ainda e instalado" grep -q -- '--only-upgrade openssl=3.0.13-0ubuntu3.9$' "$TMP/apt.log"
+: >"$TMP/apt.log"
+urgentes_sh "naoinstalado=1.0" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "pacote que a imagem nao tem: segue" "0" "$rc"
+for ruim in 'a;b=1' 'openssl=1.0;id' 'openssl' 'Openssl=1.0' 'openssl=1.0$(id)' 'openssl=*' '*=1.0'; do
+    : >"$TMP/apt.log"
+    urgentes_sh "$ruim" >/dev/null 2>"$TMP/err"; rc=$?
+    igual "item fora do formato derruba a construcao: $ruim" "1" "$rc"
+    nega "item fora do formato nao chama o apt: $ruim" test -s "$TMP/apt.log"
+done
+: >"$TMP/apt.log"
+urgentes_sh "" >/dev/null 2>&1; rc=$?
+igual "lista vazia: nao faz nada" "0" "$rc"
+nega "lista vazia: nao chama o apt" test -s "$TMP/apt.log"
+
+echo "Containerfile"
+afirma "a base e fixada por digest nos dois estagios" bash -c "[ \"\$(grep -c '^FROM docker.io/library/ubuntu:24.04@sha256:[0-9a-f]\{64\} AS ' '$CF')\" = 2 ]"
+afirma "a ronda ainda le 24.04 da linha FROM" bash -c "grep -E '^FROM .*(ubuntu):(\S+)' '$CF' | head -1 | grep -Eo 'ubuntu:[0-9.]+' | grep -qx 'ubuntu:24.04'"
+afirma "PACOTES_CORTE nos dois estagios" bash -c "[ \"\$(grep -c '^ARG PACOTES_CORTE=\"\"' '$CF')\" = 2 ]"
+afirma "os nomes de ARG que a conferencia de idade le" bash -c "grep -q '^ARG NODE_VERSAO=' '$CF' && grep -q '^ARG GH_VERSAO=' '$CF' && grep -q '^ARG NPM_VERSAO=' '$CF'"
+afirma "o node entra com versao exata" grep -q 'nodejs=${NODE_VERSAO}-1nodesource1' "$CF"
+afirma "o gh e conferido por hash" grep -q 'sha256sum -c' "$CF"
+afirma "o npm global respeita 7 dias e exclui so os pacotes de versao exata" bash -c "grep -q -- '--min-release-age=7' '$CF' && grep -q \"min-release-age-exclude='@anthropic-ai/\\*'\" '$CF' && grep -q 'min-release-age-exclude=bun' '$CF'"
+afirma "a configuracao global do npm da imagem tem min-release-age=7" grep -q 'npm config set min-release-age 7 --location=global' "$CF"
+afirma "o painel instala com npm ci" grep -q 'cd /opt/dgclaw/app/panel && npm ci --omit=dev' "$CF"
+afirma "a etiqueta dgclaw.pacotes-corte" grep -q '^LABEL dgclaw.pacotes-corte="${PACOTES_CORTE}"' "$CF"
+afirma "o corte sai da imagem depois do ultimo uso do apt" bash -c "
+  corte=\$(grep -n 'rm -f /etc/apt/apt.conf.d/50dgclaw-corte' '$CF' | head -1 | cut -d: -f1)
+  ultimo=\$(grep -n 'playwright install --with-deps\\|google-chrome-stable;' '$CF' | tail -1 | cut -d: -f1)
+  [ -n \"\$corte\" ] && [ \"\$corte\" -gt \"\$ultimo\" ]"
+afirma "os urgentes rodam depois de o corte sair" bash -c "
+  corte=\$(grep -n 'rm -f /etc/apt/apt.conf.d/50dgclaw-corte' '$CF' | head -1 | cut -d: -f1)
+  urg=\$(grep -n 'pacotes-urgentes.sh && rm' '$CF' | head -1 | cut -d: -f1)
+  [ \"\$urg\" -gt \"\$corte\" ]"
+afirma "o ARG dos urgentes e declarado so antes do passo deles" bash -c "[ \"\$(grep -c 'ARG PACOTES_URGENTES' '$CF')\" = 1 ]"
+afirma "os scripts da imagem sao executaveis e passam no sh -n" bash -c "sh -n '$REPO/container/apt-corte.sh' && sh -n '$REPO/container/pacotes-urgentes.sh'"
+
+fim

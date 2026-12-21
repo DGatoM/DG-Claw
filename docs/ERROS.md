@@ -8,6 +8,24 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - Imagem dos agentes fica com pacotes antigos depois de atualizar (Node 22.23.5 com a 22.24.0 disponível)
+- **Sintoma:** depois de `dgclaw atualizar`, a imagem dos agentes continuava com o Node, o `openssl` e os demais
+  pacotes do dia em que a primeira imagem foi construída. Em 21/12, um servidor de teste estava com o Node 22.23.5 e a
+  versão corrigida (22.24.0) já existia. A ronda de segurança não avisava.
+- **Causa (duas):** (1) o `podman build` reaproveita uma camada enquanto o texto do comando não muda, e o
+  `apt-get install` do Containerfile era sempre o mesmo texto, então o apt nunca rodava de novo; quem instalava do
+  zero recebia os pacotes do dia, quem atualizava ficava com os antigos. (2) `inventario_dpkg` da ronda lia só os
+  pacotes do servidor (`dpkg-query` local), nunca os da imagem. Também não havia espera de 7 dias em lugar nenhum:
+  nem no apt, nem no npm, nem no Dependabot.
+- **Correção:** a data de corte passou a fazer parte do comando (`ARG PACOTES_CORTE`, a segunda-feira com 7 dias
+  completos): data nova, camada nova, e o apt lê o arquivo do Ubuntu como estava naquela data
+  (`snapshot.ubuntu.com`). Node e gh têm versão exata no Containerfile, a base é fixada por digest e o npm global tem
+  `min-release-age=7`. A correção de segurança com aviso oficial entra pela via urgente (`PACOTES_URGENTES`, escrita
+  pela ronda). A ronda passou a ler também a imagem dos agentes. Desenho em `docs/ATUALIZACAO-DE-PACOTES.md`.
+- **Regra:** quem muda o que um pacote instala tem de mudar o texto do comando que o instala, senão o cache do
+  build esconde a mudança. Toda versão nova de pacote tem de ter 7 dias, ou aviso oficial de vulnerabilidade com a
+  versão corrigida. A ronda lê o que o agente de fato usa (a imagem), não só o servidor.
+
 ### 2026-12-07 - Rotina injetada fica parada na caixa de entrada sem enviar
 - **Sintoma:** o journal do timer da rotina diz `[dgclaw-inject] injetado em /dev/pts/N (pid P)`,
   mas o turno não começa. O texto fica escrito na caixa do Claude Code e só é enviado quando a

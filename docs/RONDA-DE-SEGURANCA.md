@@ -22,6 +22,15 @@ O inventário é guardado em `/var/lib/dgclaw/seguranca/inventario.json`:
   pacote e a versão aparecem na configuração, entram na consulta de falhas. O mapa de nomes fica em
   `seguranca/ronda/servicos.json`. Um serviço que o mapa não conhece entra com o nome que você deu a ele.
 
+- **A imagem dos agentes**: os pacotes da imagem atual (`DGCLAW_IMAGEM`) e os das imagens que os agentes em execução
+  usam de verdade (um agente pode ainda estar numa imagem mais antiga). Cada imagem é lida uma vez, por um container
+  descartável sem rede (`podman run --rm --pull=never --network=none --entrypoint dpkg-query`, que nunca baixa nada), e o resultado fica guardado por id
+  de imagem em `/var/lib/dgclaw/seguranca/imagens.json`, porque o conteúdo de um id nunca muda. Se o `podman` não
+  responde ou a leitura falha, a rodada fica **parcial** e o motivo aparece em "Inventário local"; nenhum achado da
+  imagem é dado como corrigido só porque a leitura falhou. Esses achados aparecem com o local "imagem dos agentes:
+  pacote X" e **não passam pelo `apt` do servidor**: o apt do servidor não diz nada sobre a imagem. A orientação deles
+  é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes.
+
 A parte pessoal do inventário (o app e os serviços conectados) é refeita a cada 3 dias e sempre que o DG Claw
 é atualizado. Quando algo novo entra, fica registrado: "acrescentado à ronda em 31/10/2026: Notion via MCP do
 agente luna". Os pacotes do servidor, o kernel e as portas são lidos de novo em toda rodada, porque uma
@@ -38,6 +47,7 @@ Primeiro as fontes oficiais:
 | CISA KEV | a lista das falhas que já estão sendo exploradas de verdade |
 | NVD | falhas recentes buscadas pelos nomes do **seu** inventário |
 | GitHub Advisories | avisos de pacotes npm e Python |
+| Node.js (avisos oficiais) | o índice `vuln/core/index.json` do projeto `nodejs/security-wg`, comparado com o Node.js da NodeSource no servidor e na imagem dos agentes (o OSV não cobre esse pacote). Só liga quando existe um Node.js da NodeSource no inventário |
 
 Depois, só como complemento, o **Hacker News**: as manchetes que trazem um número de falha (CVE ou GHSA) viram
 uma consulta ao OSV por aquele número e são cruzadas com a versão que você tem. Se a versão não é a vulnerável,
@@ -293,6 +303,19 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 - Se o OSV.dev (a fonte que confirma se a falha atinge você) ou mais da metade das fontes ficam fora, a rodada
   conta como falha: o vigia roda de novo e avisa se continuar assim.
 - Para ver o motivo: `sudo dgclaw seguranca estado`, ou o log em `/var/log/dgclaw/ronda.log`.
+
+## Urgentes da imagem dos agentes
+
+A cada rodada a ronda grava `/var/lib/dgclaw/seguranca/imagem-urgentes.json` (modo 0600, gravação atômica):
+`{"formato":1,"gerado_em":"...","urgentes":[{"pacote","versao_minima","aviso","fonte","gravidade"}]}`.
+Entra só pacote do Ubuntu **da imagem atual** que tenha aviso oficial com a versão corrigida e gravidade alta,
+crítica (prioridade do Ubuntu) ou exploração conhecida (CISA KEV; a gravidade vira `explorada`). `pacote` é o nome do
+binário e `versao_minima` é a versão corrigida do aviso, que é a versão da **fonte** (a `source:Version` do `dpkg`):
+quem compara deve usar a versão da fonte do pacote instalado, não a do binário. A lista tem no máximo 100 itens (ficam os
+mais graves) e, em rodada parcial, o que já estava só continua se o pacote ainda existe na imagem atual. O texto do próprio pacote nunca conta. Quem lê o arquivo é o
+`dgclaw imagem construir`, que instala a menor versão que corrige, fora da espera de 7 dias
+([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Rodada parcial não apaga o que já estava no arquivo. O Node.js
+não entra nele: a versão dele é fixada no `Containerfile`, e a orientação é atualizar o DG Claw.
 
 ## Arquivos
 

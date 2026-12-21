@@ -22,7 +22,7 @@ Antes, confira o CHANGELOG: a seção `## [Não lançado]` precisa descrever o q
 e falando com a pessoa dona do DG Claw (o `tests/changelog` confere). Se algo exige passo manual na
 atualização, a subseção `### Como atualizar` tem que estar lá.
 
-Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em cinco
+Numa branch `release/vX.Y.Z`, a partir da `main` atualizada e com a árvore limpa, troque o número em seis
 arquivos. Nos comandos, `X.Y.Z` é a versão nova. Cada edição usa um temporário criado ao lado do arquivo
 (nada de nome fixo em `/tmp`) e só troca o arquivo se o `jq` terminou bem:
 
@@ -31,17 +31,18 @@ printf '%s\n' "X.Y.Z" > VERSION
 t="$(mktemp runner/.versao.XXXXXX)" && jq --indent 2 --arg v "X.Y.Z" '.version = $v' runner/package.json >"$t" && mv "$t" runner/package.json
 t="$(mktemp panel/.versao.XXXXXX)" && jq --indent 2 --arg v "X.Y.Z" '.version = $v' panel/package.json >"$t" && mv "$t" panel/package.json
 t="$(mktemp runner/.versao.XXXXXX)" && jq --indent 2 --arg v "X.Y.Z" '.version = $v | .packages[""].version = $v' runner/package-lock.json >"$t" && mv "$t" runner/package-lock.json
+t="$(mktemp panel/.versao.XXXXXX)" && jq --indent 2 --arg v "X.Y.Z" '.version = $v | .packages[""].version = $v' panel/package-lock.json >"$t" && mv "$t" panel/package-lock.json
 ```
 
 No `CHANGELOG.md`, troque a linha `## [Não lançado]` por três linhas: `## [Não lançado]`, uma linha vazia e
 `## [X.Y.Z] - AAAA-MM-DD` (a data de hoje). O que estava em Não lançado passa a ser da versão nova, e Não
 lançado fica vazio.
 
-Depois confira, adicione só esses cinco arquivos, olhe o que entra e faça o commit:
+Depois confira, adicione só esses seis arquivos, olhe o que entra e faça o commit:
 
 ```bash
 bash tests/versao/rodar.sh
-git add VERSION CHANGELOG.md runner/package.json panel/package.json runner/package-lock.json
+git add VERSION CHANGELOG.md runner/package.json panel/package.json runner/package-lock.json panel/package-lock.json
 git diff --cached
 git commit -m "Versão X.Y.Z"
 ```
@@ -109,8 +110,8 @@ ser de outro clone), e a tag local é conferida contra ele antes do push.
 
 As notas saem do CHANGELOG da versão, em português técnico, sem frase de efeito.
 
-O teste `tests/versao` confere que `VERSION`, as versões dos `package.json` do runner e do painel, o lock do
-runner e o primeiro cabeçalho lançado do CHANGELOG dizem o mesmo número. O `package.json` da raiz (só o lint,
+O teste `tests/versao` confere que `VERSION`, as versões dos `package.json` do runner e do painel, os locks do
+runner e do painel e o primeiro cabeçalho lançado do CHANGELOG dizem o mesmo número. O `package.json` da raiz (só o lint,
 `0.0.0`) e o de `canais/whatsapp` (sem campo de versão) não seguem o número do produto.
 
 ## Assinatura da tag

@@ -41,6 +41,32 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ---------------------------------------------------------------------------
+  # Idade dos pacotes: versão nova de dependência npm ou pino do Containerfile só entra com 7 dias
+  # de publicada, ou como correção de vulnerabilidade com aviso oficial (docs/ATUALIZACAO-DE-PACOTES.md).
+  # Só em PR: compara com a base dele. O SHA da base chega por variável de ambiente, nunca colado
+  # no comando.
+  # ---------------------------------------------------------------------------
+  idade-dos-pacotes:
+    name: idade dos pacotes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Conferir a idade das versões novas
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/conferir-idade-pacotes.mjs --base "$BASE_SHA"
+
+  # ---------------------------------------------------------------------------
   # CodeQL: JavaScript/TypeScript (web, painel, runner, canais) e Python (scripts).
   # ---------------------------------------------------------------------------
   codeql:

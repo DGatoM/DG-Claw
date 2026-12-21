@@ -39,6 +39,10 @@ case "${1:-}" in
         fi ;;
     image)
         # `image inspect -f {{.Id}}`: o id da imagem "atual" (muda quando o teste escreve estado/imagem-id).
+        # O label dgclaw.pacotes-corte: o conteudo de estado/corte-imagem (vazio sem o arquivo).
+        if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q 'dgclaw.pacotes-corte'; then
+            cat "$est/corte-imagem" 2>/dev/null || true; exit 0
+        fi
         # Com .Labels: o label dgclaw.configuracao-administrada (presente por padrao; a flag sem-label o tira).
         if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q '\.Labels'; then
             [ -f "$est/sem-label" ] || echo 1; exit 0

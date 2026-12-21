@@ -174,6 +174,13 @@ estiver). Para reconstruir: `sudo dgclaw imagem construir` (em segundo plano) ou
 imagem não muda os containers que já existem; para um agente usar a imagem nova, `sudo dgclaw agente recriar <slug>`
 (mantém a casa, o cofre, as portas e as rotinas).
 
+Os pacotes do Ubuntu da imagem seguem uma regra de espera: uma versão nova do dia a dia só entra depois de 7 dias
+publicada (proteção contra pacote invadido), e uma correção de segurança com aviso oficial (CVE, GHSA ou lista KEV)
+entra na hora, na menor versão que corrige. O `sudo dgclaw imagem status` mostra a data de corte da imagem pronta. Se o
+servidor do arquivo datado do Ubuntu estiver fora do ar, a reconstrução para e a imagem atual continua em uso; tente
+de novo mais tarde. Os limites (Google Chrome, arm64, `apt install` feito pelo agente) estão em
+[ATUALIZACAO-DE-PACOTES.md](../ATUALIZACAO-DE-PACOTES.md).
+
 ## Conferir se tudo está de pé
 
 - `sudo dgclaw status` confere o que é essencial e sai com erro se algo caiu. As linhas `FALHOU` dizem o que
