@@ -411,6 +411,18 @@ case "${1:-}" in
             while IFS= read -r d; do echo "755 0 0"; done
             exit 0
         fi
+        # `run ... --entrypoint cat <imagem> /etc/os-release` e `--entrypoint dpkg-query ... source:Version`: o inventario que o
+        # `dgclaw imagem construir` guarda para a ronda (estado/os-release-imagem e estado/dpkg-imagem; falham com *-falha).
+        if printf '%s ' "$@" | grep -q 'entrypoint cat '; then
+            [ ! -f "$est/os-release-falha" ] || exit 1
+            cat "$est/os-release-imagem" 2>/dev/null || printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n'
+            exit 0
+        fi
+        if printf '%s ' "$@" | grep -q 'source:Version'; then
+            [ ! -f "$est/dpkg-falha" ] || exit 1
+            cat "$est/dpkg-imagem" 2>/dev/null || printf 'openssl\t3.0.13-0ubuntu3.1\topenssl\t3.0.13-0ubuntu3.1\n'
+            exit 0
+        fi
         # `run --rm --entrypoint dpkg-query <imagem> ...`: pacotes da imagem (estado/pacotes-imagem).
         if printf '%s ' "$@" | grep -q dpkg-query; then
             if [ -f "$est/pacotes-sem-dpkg" ]; then exit 1; fi

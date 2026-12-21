@@ -137,6 +137,32 @@ igual "arquivo ausente: constroi" "0" "$rc"
 afirma "arquivo ausente: lista vazia, sem aviso" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_URGENTES= ' && ! grep -q 'fora do formato\|nao consegui ler' '$TMP/o.txt'"
 rm -f "$URG"
 
+echo "inventario da imagem para a ronda (guardado na construcao, um arquivo por id)"
+INV="$LIB/seguranca/imagens/0123456789ab.json"
+printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' >"$STUB_ESTADO/imagem-id"
+rm -f "$INV"; : >"$STUB_LOG"
+construir; rc=$?
+igual "construcao com inventario: termina com 0" "0" "$rc"
+afirma "grava <id>.json com o ecossistema e os pacotes da imagem" bash -c "jq -e '.formato == 1 and .eco == \"Ubuntu:24.04:LTS\" and (.dpkg | test(\"openssl\"))' '$INV' >/dev/null"
+igual "o arquivo e 0600" "600" "$(stat -c %a "$INV")"
+afirma "a construcao leu a imagem sem rede e sem baixar nada" grep -q 'run --rm --pull=never --network=none --entrypoint' "$STUB_LOG"
+rm -f "$INV"; touch "$STUB_ESTADO/os-release-falha"
+construir; rc=$?
+igual "leitura do os-release que falha: a construcao termina com 0 (imagem nao e desfeita)" "0" "$rc"
+afirma "os-release que falha: avisa" grep -q "nao consegui ler o os-release" "$TMP/o.txt"
+nega "os-release que falha: nao grava arquivo" test -e "$INV"
+rm -f "$STUB_ESTADO/os-release-falha"; touch "$STUB_ESTADO/dpkg-falha"
+construir; rc=$?
+igual "dpkg-query que falha: termina com 0" "0" "$rc"
+afirma "dpkg-query que falha: avisa" grep -q "dpkg-query na imagem" "$TMP/o.txt"
+nega "dpkg-query que falha: nao grava arquivo" test -e "$INV"
+rm -f "$STUB_ESTADO/dpkg-falha"
+printf 'NAME="Outro"\nID=debian\nVERSION_ID="12"\n' >"$STUB_ESTADO/os-release-imagem"
+construir; rc=$?
+igual "imagem que nao e Ubuntu: termina com 0" "0" "$rc"
+afirma "imagem que nao e Ubuntu: avisa" grep -q "nao e um Ubuntu reconhecido" "$TMP/o.txt"
+rm -f "$STUB_ESTADO/os-release-imagem" "$STUB_ESTADO/imagem-id"
+
 echo "ensaio mostra os build-arg"
 dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
 afirma "o ensaio mostra PACOTES_CORTE e PACOTES_URGENTES" bash -c "grep -q 'PACOTES_CORTE=[0-9]\{8\}T000000Z' '$TMP/o.txt' && grep -q 'PACOTES_URGENTES=' '$TMP/o.txt'"

@@ -3915,6 +3915,53 @@ class ImagemDosAgentes(Base):
         self.assertIn("lista de agentes", json.dumps(self.json_ronda(), ensure_ascii=False))
         self.assertTrue(self.json_ronda()["parcial"])
 
+    # ---- inventário guardado pela construção (a unidade da ronda não consegue rodar o podman numa imagem fora do cache)
+
+    def guarda_inventario(self, img, conteudo):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/imagens", img + ".json"), conteudo)
+
+    def test_inventario_guardado_na_construcao_e_lido_sem_chamar_o_podman_run(self):
+        self.vuln_imagem()
+        os.unlink(os.path.join(self.stub, "podman", self.ATUAL + ".dpkg"))   # o podman run NÃO consegue ler esta imagem
+        self.guarda_inventario(self.ATUAL, {"formato": 1, "eco": ECO, "dpkg": "".join("\t".join(x) + "\n" for x in self.ssl)})
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"))
+        self.assertNotIn("podman run", self.log_chamadas())
+        self.assertFalse(self.json_ronda()["parcial"], self.json_ronda().get("fontes"))
+        self.assertIn("openssl", {x["pacote"] for x in self.urgentes()["urgentes"]})
+
+    def test_sem_inventario_guardado_e_sem_podman_a_rodada_fica_parcial(self):
+        os.unlink(os.path.join(self.stub, "podman", self.ATUAL + ".dpkg"))
+        self.ronda("executar", "--sem-avisar")
+        self.assertTrue(self.json_ronda()["parcial"])
+        self.assertIn("imagem dos agentes", json.dumps(self.json_ronda(), ensure_ascii=False))
+
+    def test_inventario_guardado_ilegivel_avisa_e_cai_no_podman(self):
+        self.vuln_imagem()
+        self.escreve(self.p("var/lib/dgclaw/seguranca/imagens", self.ATUAL + ".json"), "{quebrado")
+        self.ronda("executar", "--sem-avisar")
+        self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"), "o podman leu a imagem")
+        self.assertIn("ilegível", json.dumps(self.json_ronda(), ensure_ascii=False))
+
+    def test_orientacao_inclui_recriar_os_agentes_e_a_ordem_do_agente_parado(self):
+        self.vuln_imagem()
+        self.ronda("executar", "--sem-avisar")
+        t = self.achado("UBUNTU-CVE-2026-70001")["como_corrigir"]
+        for trecho in ("sudo dgclaw imagem construir --agora", "sudo dgclaw agente recriar NOME", "sudo dgclaw agente iniciar NOME", "continuam com o pacote vulnerável"):
+            self.assertIn(trecho, t)
+        self.assertLess(t.index("imagem construir"), t.index("agente recriar"))
+
+    def test_orientacao_de_falha_no_servidor_e_na_imagem_tambem_manda_recriar(self):
+        self.vuln_imagem()   # imagem: openssl 3.1
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-70001"]]   # servidor: openssl 3.4
+        self.ronda("executar", "--sem-avisar")
+        a = self.achado("UBUNTU-CVE-2026-70001")
+        self.assertEqual(sorted(a["onde"]), ["imagem dos agentes: pacote openssl", "sistema: pacote openssl"])
+        self.assertIn("apt-get", a["como_corrigir"])
+        self.assertIn("sudo dgclaw agente recriar NOME", a["como_corrigir"])
+        self.assertIn("sudo dgclaw agente iniciar NOME", a["como_corrigir"])
+
     def test_rodada_parcial_nao_apaga_urgente_anterior(self):
         self.vuln_imagem()
         self.ronda("executar", "--sem-avisar")

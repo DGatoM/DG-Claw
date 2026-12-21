@@ -758,6 +758,26 @@ def ler_imagem(img):
     return {"eco": eco, "dpkg": r.stdout}
 
 
+def le_inventario_gravado(img, avisos):
+    """Inventário que o `dgclaw imagem construir` guardou para o id da imagem (seguranca/imagens/<id>.json, {"eco","dpkg"}), ou None
+    se não há. A unidade da ronda não consegue criar o container descartável de uma imagem que não está no cache do podman
+    (ProtectSystem=strict); a construção, que roda sem esse limite, deixa a leitura pronta. Arquivo ausente: None, sem aviso.
+    Arquivo ruim: aviso e None (a ronda tenta o podman, e se falhar a rodada fica parcial)."""
+    caminho = os.path.join(caminhos()["seg"], "imagens", f"{img}.json")
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        avisos.append(f"O inventário guardado da imagem {img} está ilegível ({limpa(e, 120)}); tentei ler a imagem direto. Rode 'sudo dgclaw imagem construir --agora' para regravar.")
+        return None
+    if not (isinstance(d, dict) and d.get("formato") == 1 and isinstance(d.get("eco"), str) and d["eco"].startswith("Ubuntu") and isinstance(d.get("dpkg"), str) and d["dpkg"].strip()):
+        avisos.append(f"O inventário guardado da imagem {img} está fora do formato; tentei ler a imagem direto. Rode 'sudo dgclaw imagem construir --agora' para regravar.")
+        return None
+    return {"eco": d["eco"], "dpkg": d["dpkg"]}
+
+
 def inventario_imagens(avisos, incompletos):
     """Componentes dos pacotes das imagens dos agentes (origem "imagem"). Sem DGCLAW_IMAGEM configurada não há o que ler.
     O conteúdo de um id de imagem não muda, então cada id é lido uma vez e guardado em imagens.json; ids que saíram de uso são
@@ -773,11 +793,13 @@ def inventario_imagens(avisos, incompletos):
     for img, atual in ids:
         lido = cache.get(img)
         if not (isinstance(lido, dict) and isinstance(lido.get("dpkg"), str) and lido.get("eco")):
-            try:
-                lido = ler_imagem(img)
-            except ErroRonda as e:
-                avisos.append(f"Imagem dos agentes {img}: {limpa(e, 220)}")
-                continue
+            lido = le_inventario_gravado(img, avisos)
+            if lido is None:
+                try:
+                    lido = ler_imagem(img)
+                except ErroRonda as e:
+                    avisos.append(f"Imagem dos agentes {img}: {limpa(e, 220)}")
+                    continue
         novo[img] = lido
         vistos, _ = agrupa_dpkg(lido["dpkg"])
         for (src, ver), binarios in vistos.items():
@@ -3563,6 +3585,12 @@ def correcao_de(a, ac, boletim_ids):
     return {"tipo": "nenhuma", "disponivel": False if so_app else tem_correcao(a), "executavel": False}
 
 
+PASSOS_IMAGEM = ("renove a imagem com: sudo dgclaw imagem construir --agora. Depois recrie os agentes para usarem a imagem nova: "
+                 "sudo dgclaw agente recriar NOME para cada agente (ou sudo dgclaw atualizar, que faz as duas coisas); o recriar diz quando o "
+                 "container já usa a imagem atual. Um agente parado precisa primeiro ser iniciado (sudo dgclaw agente iniciar NOME) e só então "
+                 "recriado, porque o recriar deixa um container parado como está. Sem recriar, os agentes continuam com o pacote vulnerável.")
+
+
 def texto_base_como_corrigir(a, corr, ac):
     corrigidas = sorted({af["corrigida"] for af in a["afetados"] if af.get("corrigida")})
     cd = f" (versão corrigida: {limpa(corrigidas[0], 40)})" if corrigidas else ""
@@ -3573,9 +3601,7 @@ def texto_base_como_corrigir(a, corr, ac):
         if all(af.get("eco") == "Node.js" for af in a["afetados"]):
             return (f"O Node.js da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
                     f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
-        return (f"A falha está num pacote da imagem dos agentes{cd}. Renove a imagem com: sudo dgclaw imagem construir --agora. "
-                f"Depois recrie os agentes para usarem a imagem nova (dgclaw agente recriar NOME, ou dgclaw atualizar, que faz as duas coisas). "
-                f"Um agente parado precisa primeiro ser iniciado (dgclaw agente iniciar NOME) e só então recriado, porque o recriar deixa um container parado como está.")
+        return f"A falha está num pacote da imagem dos agentes{cd}. {PASSOS_IMAGEM[0].upper()}{PASSOS_IMAGEM[1:]}"
     if t == "acao-catalogo":
         extra = " Pede reinício depois." if corr.get("exige_reinicio") else ""
         return f"{limpa(ac['descricao'], 160)}. Aplique pelo botão do painel ou com: sudo dgclaw seguranca aplicar {a['id']}.{extra}"
@@ -3584,7 +3610,7 @@ def texto_base_como_corrigir(a, corr, ac):
     if t == "apt":
         return (f"Atualize o pacote do sistema{cd}: sudo apt-get update && sudo apt-get upgrade"
                 + ("; depois reinicie o servidor para o kernel novo valer." if corr.get("exige_reinicio") else ".")
-                + (" A falha também está na imagem dos agentes: renove com sudo dgclaw imagem construir --agora." if any(af.get("imagem") for af in a["afetados"]) else ""))
+                + (f" A falha também está na imagem dos agentes: depois do apt, {PASSOS_IMAGEM}" if any(af.get("imagem") for af in a["afetados"]) else ""))
     if a["afetados"] and all(str(af.get("onde", "")).startswith("DG Claw") for af in a["afetados"]):
         return ("A falha está num pacote do próprio DG Claw" + cd.replace("versão corrigida", "o pacote já tem correção na origem") +
                 ". A correção chega numa versão nova do DG Claw, e a equipe avisa quando ela sair. Enquanto isso, mantenha o DG Claw atualizado.")

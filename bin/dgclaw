@@ -3773,6 +3773,48 @@ imagem_urgentes_ler() {
     fi
 }
 
+# imagem_inventario_gravar: logo depois de construir, le o os-release e os pacotes (dpkg-query) da imagem pronta e grava
+# $DG_LIB/seguranca/imagens/<id da imagem, 12 caracteres>.json, no formato que a ronda ja guarda ({"eco","dpkg"}). A ronda
+# periodica roda numa unidade com ProtectSystem=strict, onde o podman nao consegue criar o container descartavel de uma imagem que
+# ainda nao esta no cache dele; aqui (unidade da construcao, sem esse limite) a leitura funciona. Um arquivo por id: a ronda e a
+# construcao nunca escrevem no mesmo arquivo. Falha na coleta avisa e NAO desfaz a imagem: a ronda tenta o podman como antes e,
+# se tambem falhar, a rodada fica parcial.
+imagem_inventario_gravar() {
+    local ref="$DGCLAW_IMAGEM" id osr dpk dir="$DG_LIB/seguranca/imagens" tmp id_os versao ano mes eco
+    id="$(podman image inspect -f '{{.Id}}' "$ref" 2>/dev/null | cut -c1-12)" || id=""
+    if ! [[ "$id" =~ ^[0-9a-f]{12}$ ]]; then
+        aviso "nao consegui o id da imagem $ref, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint cat "$ref" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
+        aviso "nao consegui ler o os-release da imagem $id, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    id_os="$(printf '%s\n' "$osr" | sed -n 's/^ID=//p' | head -n 1 | tr -d '"')"
+    versao="$(printf '%s\n' "$osr" | sed -n 's/^VERSION_ID=//p' | head -n 1 | tr -d '"')"
+    if [ "$id_os" != ubuntu ] || ! [[ "$versao" =~ ^([0-9]{2})\.([0-9]{2})$ ]]; then
+        aviso "a imagem $id nao e um Ubuntu reconhecido (ID=$id_os, VERSION_ID=$versao); nao guardei a lista de pacotes dela para a ronda."
+        return 0
+    fi
+    ano="${BASH_REMATCH[1]}"; mes="${BASH_REMATCH[2]}"
+    if [ "$mes" = 04 ] && [ $(( 10#$ano % 2 )) -eq 0 ]; then eco="Ubuntu:$versao:LTS"; else eco="Ubuntu:$versao"; fi
+    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint dpkg-query "$ref" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
+        aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    criar_pasta 700 0:0 "$dir"
+    tmp="$(mktemp "$dir/.gravando.XXXXXX")" || { aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."; return 0; }
+    if jq -n --arg eco "$eco" --arg dpkg "$dpk" '{formato: 1, eco: $eco, dpkg: $dpkg}' >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$dir/$id.json"; then
+        info "lista de pacotes da imagem $id guardada para a ronda de seguranca ($dir/$id.json)"
+        # guarda so os 5 inventarios mais recentes (um por imagem construida)
+        find "$dir" -maxdepth 1 -name '[0-9a-f]*.json' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | while IFS= read -r velho; do rm -f -- "$velho"; done
+    else
+        rm -f "$tmp"
+        aviso "nao consegui gravar $dir/$id.json; a ronda tenta ler a imagem sozinha."
+    fi
+    return 0
+}
+
 imagem_construir() {
     exigir_ferramentas podman
     carregar_env_dgclaw
@@ -3826,6 +3868,7 @@ imagem_construir() {
             [ -z "${DGCLAW_VERSAO:-}" ] || tags_login+=(-t "localhost/dgclaw-login:$DGCLAW_VERSAO")
             podman build --iidfile "$R/var/lib/dgclaw-imagens/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
+            imagem_inventario_gravar
             ok "imagem pronta"
             ;;
         *) falha "opcao desconhecida: $1" "use: dgclaw imagem construir [--agora]" ;;
