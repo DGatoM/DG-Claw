@@ -71,7 +71,7 @@ test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo p
     [{ provider: "local-cli", auth: "token", model: "gpt-5" }, "claude", "token"],
   ];
   for (const [config, provedor, auth] of casos) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome });
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome, restricaoAtiva: () => false });
     assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
     assert.equal(r.problemas.length, 1);
     assert.match(r.problemas[0].motivo, new RegExp(`Modelo '${config.model}' não existe`));
@@ -80,8 +80,43 @@ test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo p
   // No provedor.json também: a escolha do painel não é trocada pela do descritor.
   const arq = arquivoProvedor();
   fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
-  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHome });
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHome, restricaoAtiva: () => false });
   assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "provedor.json" });
+});
+
+test("Codex com e sem restrição ativa, com modelo válido e inválido", () => {
+  const codexHome = pastaTemporaria("sem-cache-restricao");
+  const resolver = (model: string, ativa: boolean) =>
+    resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model }, catalogo, codexHome, restricaoAtiva: () => ativa });
+  for (const ativa of [false, true]) {
+    const r = resolver("gpt-5.5", ativa);
+    assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "gpt-5.5", origem: "descritor" });
+    assert.equal(r.problemas.length, 0);
+  }
+  const sem = resolver("gpt-inexistente", false);
+  assert.deepEqual(sem.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "descritor" });
+  const com = resolver("gpt-inexistente", true);
+  assert.equal(com.escolha.provedor, "claude");
+  assert.equal(com.escolha.origem, "padrao");
+  assert.equal(com.problemas.length, 1);
+  assert.match(com.problemas[0].motivo, /modelo não reconhecido e o agente tem restrições ativas/);
+  assert.match(com.problemas[0].comoResolver, /um modelo da lista pelo painel/);
+
+  // Com restrição, o provedor.json inválido dá lugar ao descritor, e não direto ao padrão.
+  const arq = arquivoProvedor();
+  fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
+  for (const [config, provedor, auth] of [
+    [{ provider: "local-cli", auth: "token" }, "claude", "token"],
+    [{ provider: "codex-cli", auth: "api" }, "codex", "api"],
+  ] as Array<[Record<string, string>, string, string]>) {
+    const r = resolverEscolha({ arquivoProvedor: arq, config, catalogo, codexHome, restricaoAtiva: () => true });
+    assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
+  }
+  // O Claude com modelo inválido continua no Claude, com a forma de pagar dele.
+  const claude = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "local-cli", auth: "token", model: "gpt-5" }, catalogo, restricaoAtiva: () => true });
+  assert.deepEqual(claude.escolha, { provedor: "claude", auth: "token", modelo: "", origem: "descritor" });
+  // Quem não informa a consulta recebe o comportamento anterior.
+  assert.equal(resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", model: "gpt-inexistente" }, catalogo, codexHome }).escolha.provedor, "claude");
 });
 
 test("sessão que só declara um modelo inválido segue para o config, sem trocar de provedor", () => {

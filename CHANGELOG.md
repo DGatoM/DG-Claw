@@ -11,7 +11,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 cadastro do agente não estava na lista do Codex, o runner descartava a escolha inteira e subia no padrão, que é o Claude.
 O agente aparecia como Codex no cadastro, mas a conversa mostrava "Conectar o seu Claude" e recusava as mensagens. Agora
 o runner mantém o provedor e a forma de pagar escolhidos, usa o modelo padrão deles e registra o motivo no log. Vale para
-o Claude e para o Codex.
+o Claude e para o Codex. Um agente do Codex com restrições ativas segue como antes nesse caso, e o log diz como corrigir o modelo.
 
 ### Como atualizar (modelo fora da lista)
 

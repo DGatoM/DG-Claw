@@ -178,7 +178,8 @@ a partir da pasta do runner).
 
 **Precedência da escolha** (a primeira válida vence; uma inválida é registrada com o que veio,
 de onde, e o que fazer, e cai para a seguinte, sem derrubar a principal; quando o nível diz o
-provedor e só o modelo é inválido, valem o provedor e a forma de pagar daquele nível, com o modelo padrão):
+provedor e só o modelo é inválido, valem o provedor e a forma de pagar daquele nível, com o modelo padrão;
+no Codex com restrições ativas, o nível cai para o seguinte):
 
 1. `provedor.json` da sessão (`<pasta de estado>/provedor.json`; paralela em
    `sessoes/<id>/provedor.json`), escrito só pelo runner;

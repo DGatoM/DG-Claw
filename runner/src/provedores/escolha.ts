@@ -121,6 +121,8 @@ export interface EntradaDaEscolha {
   /** Os campos do `config` do descritor (nível 3). */
   config?: CamposDeEscolha;
   codexHome?: string;
+  /** O agente tem restrições do dono? Só é consultada quando o modelo pedido para o Codex é inválido; sem ela, vale como se houvesse. */
+  restricaoAtiva?: () => boolean;
   /** Catálogo já carregado (os testes injetam); senão é lido do disco. */
   catalogo?: Catalogo;
 }
@@ -202,6 +204,14 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       if (!(err instanceof ErroCatalogo)) throw err;
       // Só o nível que diz o provedor o mantém: um nível que só traz o modelo não escolheu provedor nenhum.
       const semModelo = n.provider && n.model ? validarSemModelo(cat, nome, n.auth ?? "assinatura") : null;
+      if (semModelo && nome === "codex" && (ent.restricaoAtiva?.() ?? true)) {
+        // Com restrições ativas este nível é descartado e vale o seguinte, como antes da regra do modelo padrão.
+        problemas.push({
+          motivo: `${n.nome} tem um modelo não reconhecido e o agente tem restrições ativas: ${err.message}`,
+          comoResolver: "escolher o provedor e um modelo da lista pelo painel (Status, Modelo e autenticação); caindo para o próximo nível",
+        });
+        continue;
+      }
       if (semModelo) {
         problemas.push({
           motivo: `${n.nome} tem um modelo inválido: ${err.message}`,

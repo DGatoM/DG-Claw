@@ -36,7 +36,7 @@ import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEs
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
 import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
-import { conferirContaComRestricoes } from "./restricoes-conta.js";
+import { conferirContaComRestricoes, lerRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
   BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
@@ -568,6 +568,7 @@ export class Sessao extends EventEmitter {
       sessao: this.escolhaDescrita,
       config: { provider: cfg.provider, model: cfg.model, auth: cfg.auth },
       codexHome: this.codexHomeParaModelos(),
+      restricaoAtiva: () => lerRestricoes().ativa,
     });
   }
 
