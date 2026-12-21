@@ -179,6 +179,10 @@ export class Sessao extends EventEmitter {
   /** Codex: o terminal (este `proc`) em que o dono deu /resume, /new ou parecido e o id da conversa nova ainda não chegou (só vem no
    *  notify do fim do turno). Enquanto for o terminal vivo, a conversa é desconhecida e nada com destino é digitado. */
   conversaIncertaNoTerminal: unknown = null;
+  /** O id da conversa que o CLI do terminal vivo CONFIRMOU ter aberto (id de um hook ou do notify; no Codex, o rollout do id pedido
+   *  conferido por dentro). Nasce nulo a cada terminal: o id que o runner pediu no --resume não vale como prova. O recado de retomada
+   *  só é comparado com este id. */
+  conversaAberta: string | null = null;
   /** O que o dono digitou na linha atual do terminal (só o necessário para reconhecer o comando de troca de conversa). */
   linhaDoDono = "";
   /** Desde o último Enter do dono chegou tecla de edição ou escape: a linha acima já não diz o que será submetido. */

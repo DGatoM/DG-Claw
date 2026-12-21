@@ -162,7 +162,11 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
       if (arquivo) return arquivo;
       if (conhecido) {
         arquivo = rolloutConhecido ?? (idDoArquivo ? rolloutEmQualquerDia(conhecido, home) : acharRolloutPorId(conhecido, home));
-        if (arquivo) idDoArquivo = conhecido;
+        if (arquivo) {
+          idDoArquivo = conhecido;
+          // O rollout do id pedido existe e o cabeçalho dele diz que é esse id: o Codex abriu essa conversa (um id que não abre sai com erro).
+          if (s.conversaAberta === null && lerMetaDoRollout(arquivo)?.id === conhecido) s.conversaAberta = conhecido;
+        }
       } else {
         const achado = descobrirRollout(ctx.cwd, desde, home, s.idsEmUso());
         if (achado) {
@@ -170,6 +174,7 @@ export function vigiarRolloutDoCodex(s: Sessao, esteProc: pty.IPty, ctx: CtxMoto
           idDoArquivo = achado.id;
           descobertoAgora = achado.arquivo;
           log.info(s.a("codex"), `id da sessão descoberto no rollout: ${achado.id}`);
+          s.conversaAberta = achado.id;
           s.mudar({ sessionId: achado.id });
           // A descoberta só localiza e vincula o arquivo. O recibo do primeiro Enter é o `task_started` que o vigia lê DEPOIS
           // de vincular (o arquivo é lido desde o começo): dar baixa aqui, antes de ler qualquer evento, deixaria uma sessão

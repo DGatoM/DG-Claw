@@ -86,7 +86,7 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     });
   }
 
-  if (payload.sessionId && !payload.subagentId) conversaConhecidaDeNovo(s);
+  if (payload.sessionId && !payload.subagentId) conversaConhecidaDeNovo(s, payload.sessionId);
 
   // Ferramenta de um subagente (em especial o que roda em segundo plano) não decide o estado da sessão principal.
   // O session_id é o mesmo, então sem este filtro cada PreToolUse dele cancelava o Stop já confirmado da

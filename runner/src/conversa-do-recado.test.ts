@@ -57,6 +57,12 @@ async function subirLimpo(): Promise<string> {
   return s.estado.sessionId as string;
 }
 
+/** O terminal mudou de conversa: o id do estado e o que o CLI confirmou andam juntos. */
+function trocarConversa(sessao: { estado: { sessionId?: string | null }; conversaAberta: string | null }, id: string | null): void {
+  sessao.estado.sessionId = id;
+  sessao.conversaAberta = id;
+}
+
 test("conversa diferente antes de qualquer escrita: o texto é descartado, nada chega ao terminal e não é retido nem reenviado", async () => {
   await subirLimpo();
   const texto = "recado-de-outra-conversa";
@@ -88,7 +94,7 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
   // Logo depois de o texto ser escrito, a conversa viva passa a ser outra (o que um /resume ou /clear faria durante a pausa do Enter).
   s.escrever = function (this: typeof s, t: string): void {
     original.call(this, t);
-    if (t === texto) this.estado.sessionId = "conversa-nova-0000";
+    if (t === texto) trocarConversa(this, "conversa-nova-0000");
   };
   try {
     enfileirarQuandoOcioso(s, texto, false, undefined, destinoDaSessao(s, sid));
@@ -105,7 +111,7 @@ test("a conversa muda entre a escrita do texto e o Enter: nenhum Enter, fica ret
   const noDisco = filaEmDisco().find((i) => i.texto === texto);
   assert.equal(noDisco?.incerto, true);
   // Um terminal novo não o devolve à fila: ele continua retido.
-  s.estado.sessionId = sid;
+  trocarConversa(s, sid);
   (s.proc as { kill(): void }).kill();
   await esperarAte(() => s.proc === null, 8_000, "o terminal sair");
   await s.subir("nova");
@@ -126,7 +132,7 @@ test("a conversa muda no meio da colagem em pedaços: o resto não é escrito, n
     original.call(this, t);
     if (texto.includes(t) && t.length > 0) {
       pedacos += 1;
-      if (pedacos === 1) this.estado.sessionId = "conversa-nova-1111";
+      if (pedacos === 1) trocarConversa(this, "conversa-nova-1111");
     }
   };
   try {
@@ -140,7 +146,7 @@ test("a conversa muda no meio da colagem em pedaços: o resto não é escrito, n
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
   assert.equal(promptsDe(texto), 0, "o Enter nunca foi dado");
-  s.estado.sessionId = sid;
+  trocarConversa(s, sid);
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
 });
@@ -155,7 +161,7 @@ test("a conversa muda com o Enter engolido: a repetição do Enter não acontece
     if (t === "\r") {
       enters += 1;
       if (enters === 1) {
-        this.estado.sessionId = "conversa-nova-2222";
+        trocarConversa(this, "conversa-nova-2222");
         return;
       }
     }
@@ -172,7 +178,7 @@ test("a conversa muda com o Enter engolido: a repetição do Enter não acontece
   const retido = s.retidos.find((i) => i.texto === texto)!;
   assert.equal(retido.incerto, true);
   assert.equal(promptsDe(texto), 0);
-  s.estado.sessionId = sid;
+  trocarConversa(s, sid);
   s.retidos = [];
   s.digitacaoSuspensaEm = null;
 });
@@ -193,13 +199,16 @@ test("o destino do recado vale por provedor, conta e conversa; destino sem conve
   } finally {
     s.escolhaAtual = original;
   }
-  s.estado.sessionId = "conversa-nova-3333";
+  trocarConversa(s, "conversa-nova-3333");
   assert.equal(conversaMudou(s, item), true, "outra conversa");
-  s.estado.sessionId = sid;
+  trocarConversa(s, sid);
   assert.equal(conversaMudou(s, { ...item, soNaConversa: destinoDaSessao(s, "") }), true, "destino do pedido sem conversa conhecida");
-  s.estado.sessionId = null;
+  trocarConversa(s, null);
   assert.equal(conversaMudou(s, item), true, "sem conversa viva conhecida");
   s.estado.sessionId = sid;
+  s.conversaAberta = null;
+  assert.equal(conversaMudou(s, item), true, "o id que o runner pediu não vale: o CLI ainda não confirmou qual conversa abriu");
+  trocarConversa(s, sid);
   // Reter não apaga o vínculo.
   const { reter } = await import("./sessao/fila.js");
   reter(s, item, "teste do vínculo");
@@ -238,7 +247,7 @@ for (const [rotulo, texto] of [["texto curto", "recado-em-digitacao-curto"], ["c
     // `contextoDaTela` é lido durante a conferência da caixa, que acontece depois de o item sair da fila e antes de qualquer byte.
     s.contextoDaTela = function (this: typeof s) {
       leituras += 1;
-      if (leituras === 1) this.estado.sessionId = "conversa-nova-2222";
+      if (leituras === 1) trocarConversa(this, "conversa-nova-2222");
       return original.call(this);
     };
     s.escrever = function (this: typeof s, t: string): void {
@@ -253,7 +262,7 @@ for (const [rotulo, texto] of [["texto curto", "recado-em-digitacao-curto"], ["c
     } finally {
       s.contextoDaTela = original;
       s.escrever = escreverOriginal;
-      s.estado.sessionId = sid;
+      trocarConversa(s, sid);
     }
     assert.deepEqual(escritas, [], "nenhum byte do recado chegou ao terminal");
     assert.equal(promptsDe(texto), 0);

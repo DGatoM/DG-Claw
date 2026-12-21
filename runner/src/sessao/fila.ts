@@ -465,8 +465,9 @@ export function conversaIncerta(s: Sessao): boolean {
 }
 
 /** Chega o id de uma conversa pelo notify do CLI: o runner volta a saber em qual conversa está (o vigia religa o rollout dela). */
-export function conversaConhecidaDeNovo(s: Sessao): void {
+export function conversaConhecidaDeNovo(s: Sessao, id: string): void {
   s.conversaIncertaNoTerminal = null;
+  s.conversaAberta = id;
 }
 
 /** Toda escrita do dono passa por aqui. No Codex, o /resume (ou /new, /fork, /clear) seguido de Enter muda a conversa sem que o runner
@@ -496,8 +497,9 @@ export function observarEscritaDeFora(s: Sessao, texto: string): void {
 export function conversaMudou(s: Sessao, item: ItemDaFila): boolean {
   if (item.soNaConversa === undefined) return false;
   if (conversaIncerta(s)) return true;
-  if (!s.estado.sessionId || item.soNaConversa.endsWith("|")) return true;
-  return destinoDaSessao(s) !== item.soNaConversa;
+  // O id comparado é o da conversa que o CLI confirmou, não o que o runner pediu ao abrir o terminal.
+  if (!s.conversaAberta || item.soNaConversa.endsWith("|")) return true;
+  return destinoDaSessao(s, s.conversaAberta) !== item.soNaConversa;
 }
 
 /** Valor de `soNaConversa` que a parada explícita grava num recado já em digitação: nenhuma conversa viva coincide com ele, então a
