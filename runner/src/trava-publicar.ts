@@ -21,6 +21,9 @@ export const PARECE_PUBLICAR = /git|gh|npm|pnpm|yarn|bun|publicar-sozinho/;
 
 // ── prefixos e tokens ───────────────────────────────────────────────────────
 
+/** O que fica no lugar de uma substituição de comando (ver `dividirSubstituicoes`). */
+const MARCADOR = "$()";
+
 interface Comando { nome: string; args: string[]; atribuicoes: string[] }
 
 const PALAVRAS_DE_PREFIXO = new Set(["exec", "nohup", "time", "command", "builtin", "!", "then", "do", "else", "elif", "if", "while", "until"]);
@@ -30,6 +33,7 @@ function desembrulhar(texto: string): Comando | null {
   const t = texto.split(/\s+/).filter(Boolean);
   const atribuicoes: string[] = [];
   while (t.length) {
+    if (t[0] === MARCADOR) { t.shift(); continue; } // uma substituição vazia no começo deixa o próximo token virar o comando
     t[0] = t[0].replace(/^(?:\$\(|[({`])+/, "");
     if (!t[0]) { t.shift(); continue; }
     const k = t[0];
@@ -53,6 +57,69 @@ function desembrulhar(texto: string): Comando | null {
   }
   if (!t.length) return null;
   return { nome: t[0].slice(t[0].lastIndexOf("/") + 1), args: t.slice(1), atribuicoes };
+}
+
+// ── substituição de comando ─────────────────────────────────────────────────
+
+interface Quadro { texto: string; aspa: string; parenteses: number; tipo: "raiz" | "parentese" | "crase" }
+
+const quadro = (tipo: Quadro["tipo"]): Quadro => ({ texto: "", aspa: "", parenteses: 0, tipo });
+
+// Um percurso só, com pilha: o hook tem 3 s e, passado o prazo, a chamada passa.
+// `corpo`: o texto é o corpo de um heredoc, onde `#`, `<(` e `>(` de fora de uma substituição são texto comum.
+function percorrer(t: string, corpo = false): string[] {
+  const pilha = [quadro("raiz")];
+  const fechados: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const q = pilha[pilha.length - 1];
+    const ch = t[i];
+    const literal = corpo && q.tipo === "raiz";
+    if (q.aspa === "'") {
+      q.texto += ch;
+      if (ch === "'") q.aspa = "";
+    } else if (ch === "\\") {
+      q.texto += t.slice(i, i + 2);
+      i++;
+    } else if (ch === "`" && q.tipo === "crase" && !q.aspa) {
+      fechados.push(pilha.pop()!.texto);
+    } else if (ch === "`" || (t[i + 1] === "(" && (ch === "$" || (!q.aspa && !literal && (ch === "<" || ch === ">"))))) {
+      q.texto += MARCADOR;
+      if (ch !== "`") i++;
+      pilha.push(quadro(ch === "`" ? "crase" : "parentese"));
+    } else if (q.aspa) {
+      q.texto += ch;
+      if (ch === q.aspa) q.aspa = "";
+    } else if (ch === "#" && !literal && (!q.texto || /\s/.test(t[i - 1]))) {
+      // Um apóstrofo dentro do comentário não pode abrir aspas. Dentro de crases, a crase encerra o comentário.
+      const emCrase = pilha.some((x) => x.tipo === "crase");
+      while (i + 1 < t.length && t[i + 1] !== "\n" && !(emCrase && t[i + 1] === "`")) i++;
+    } else if (ch === ")" && q.tipo === "parentese" && !q.parenteses) {
+      fechados.push(pilha.pop()!.texto);
+    } else {
+      if (ch === "'" || ch === '"') q.aspa = ch;
+      else if (ch === "(") q.parenteses++;
+      else if (ch === ")") q.parenteses--;
+      q.texto += ch;
+    }
+  }
+  const [raiz, ...abertos] = pilha;
+  return [raiz.texto, ...fechados, ...abertos.map((q) => q.texto)];
+}
+
+/**
+ * O texto de fora (cada substituição trocada por `$()`) seguido do conteúdo de cada `$( )`, crase, `<( )` e `>( )`,
+ * em qualquer profundidade. As aspas ficam: quem as tira é o separador de comandos.
+ */
+export function dividirSubstituicoes(texto: string): string[] {
+  const doCorpo: string[] = [];
+  // O corpo de heredoc não é comando. Com o delimitador sem aspas o shell roda as substituições dele; o resto da linha
+  // do cabeçalho fica, porque pode ter outro comando.
+  const semCorpo = texto.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g,
+    (_tudo, aspa: string, _fim: string, resto: string, corpo: string) => {
+      if (!aspa) for (const dentro of percorrer(corpo.replace(/['"]/g, ""), true).slice(1)) doCorpo.push(dentro);
+      return resto + "\n";
+    });
+  return [...percorrer(semCorpo), ...doCorpo];
 }
 
 // ── git push ────────────────────────────────────────────────────────────────
@@ -80,6 +147,7 @@ function analisarPush(c: Comando): Publicacao | null {
     if (GIT_GLOBAL_COM_VALOR.has(nome) && !a[i].includes("=")) i++;
     i++;
   }
+  if (a[i]?.includes(MARCADOR)) return NEGA_PUSH; // não dá para saber qual é o subcomando
   if (a[i] !== "push") return null;
   if (comConfig || c.atribuicoes.some((x) => x.startsWith("GIT_"))) return NEGA_PUSH;
 

@@ -72,9 +72,10 @@ quebraria rotina legítima de post.
 `--no-dry-run` esperam o dono (inclui workspace, filtro e `yarn npm publish`). `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
 dono: ligar é uma concessão de publicar sozinho (`desligar` e a consulta ficam livres, e o terminal do host não passa pelo gancho).
 
-Uma chamada que parece publicar (menciona `git`, `gh`, `npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) e tem `$(`, crase,
-`<(` ou `>(` em qualquer lugar espera o dono, porque a substituição esconde um comando que o analisador não vê. A mensagem pede
-para rodar o comando sozinho, sem substituição.
+O conteúdo de `$(...)`, crase, `<(...)` e `>(...)` é conferido como qualquer outro comando, em qualquer profundidade, assim como
+as substituições dentro de um heredoc sem aspas no delimitador. Assim `git commit -m "$(cat msg.txt)"` passa, e
+`X=$(gh release create v1)` espera o dono. Um `git push` ou um comando do `gh` cujo subcomando vem de uma substituição também
+espera o dono.
 
 Continua livre: commit, criar branch, `git push` na forma aceita, abrir e comentar pull request, rodar testes.
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { dividirSubstituicoes } from "./trava-publicar.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trava-conversa-"));
 // O hook é o arquivo compilado do runner (dist/trava-conversa.js), o mesmo que o settings e o hooks.json apontam.
@@ -500,12 +501,22 @@ const PUBLICA: Array<[string, string]> = [
   ["npm publish --no-dry-run", "npm publish --no-dry-run"],
   ["npm publish --dry-run --no-dry-run", "npm publish --dry-run --no-dry-run"],
   ["npm pub --dry-run=false", "npm pub --dry-run=false"],
-  ["substituição $( ) numa chamada que parece publicar (ponto 5)", "VERSAO=$(gh release create v1) && echo $VERSAO"],
-  ["substituição $( ) só dentro de argumento", "git commit -m \"$(cat msg.txt)\""],
-  ["crase numa chamada que parece publicar", "echo `git status`"],
-  ["substituição de processo <( )", "diff <(git log) <(git status)"],
-  ["substituição de processo >( )", "git log > >(cat)"],
+  ["atribuição com $( ) com gh release create dentro (ponto 5)", "VERSAO=$(gh release create v1) && echo $VERSAO"],
   ["atribuição com $( ) escondendo gh pr merge", "X=$(gh pr merge 12); echo $X"],
+  ["substituição vazia antes do comando", "$(true) git push origin main"],
+  ["heredoc sem aspas com título markdown", "cat <<EOF\n# $(gh release create v1)\nEOF"],
+  ["comentário dentro de crases", "echo `date # x` && gh release create v1"],
+  ["gh release create dentro da mensagem do commit", "git commit -m \"$(gh release create v1)\""],
+  ["substituição aninhada", "echo \"$(echo $(date) && gh release create v1)\""],
+  ["gh pr merge entre crases", "echo `gh pr merge 5`"],
+  ["npm publish em substituição de processo", "cat <(npm publish)"],
+  ["push na main com -C vindo de substituição", "git -C $(git rev-parse --show-toplevel) push origin main"],
+  ["subcomando do git vindo de substituição", "git $(echo push) origin main"],
+  ["subcomando do gh vindo de substituição", "gh $(echo release) create v1"],
+  ["bash -c com substituição", "bash -c 'X=$(gh release create v1)'"],
+  ["apóstrofo em comentário antes da substituição", "# don't\nX=$(gh release create v1)"],
+  ["substituição em heredoc sem aspas", "cat <<EOF\ndon't $(gh release create v1)\nEOF"],
+  ["heredoc que alimenta um gh release create", "cat <<EOF | gh release create v1 -F -\ntexto\nEOF"],
   ["push sem --no-follow-tags", "git push origin HEAD:refs/heads/agente/x"],
   ["push -u sem --no-follow-tags", "git push -u origin HEAD:refs/heads/agente/x"],
   ["push forçado (-f)", "git push -f --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
@@ -578,11 +589,12 @@ for (const [nome, cmd] of PUBLICA) {
     const s = rodar(bash(cmd));
     const motivo = negou(s);
     assert.ok(motivo, `deveria negar: ${cmd}`);
-    assert.match(motivo, /branch próprio|substituição/);
+    assert.match(motivo, /branch próprio/);
   });
 }
 
 const NAO_PUBLICA: Array<[string, string]> = [
+  ["texto >( ) no corpo de um heredoc", "git commit -F - <<EOF\nveja >(gh release create v1)\nEOF"],
   ["commit", "git commit -m 'feat: x'"],
   ["push de branch agente/ na forma aceita", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"],
   ["push -u de branch agente/", "git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/feat/x-1.2_y"],
@@ -624,6 +636,14 @@ const NAO_PUBLICA: Array<[string, string]> = [
   ["pnpm run publicar-docs", "pnpm run publicar-docs"],
   ["bash -c sem publicar", "bash -lc 'ls && git status'"],
   ["texto que cita publish", "grep -rn 'npm publish' docs"],
+  ["mensagem do commit lida de arquivo", "git commit -m \"$(cat msg.txt)\""],
+  ["commit com heredoc que cita publicação entre crases", "git commit -m \"$(cat <<'EOF'\nfix: don't run `gh release create` here\nEOF\n)\""],
+  ["crases com comando livre", "echo `git status`"],
+  ["substituição de processo <( ) com comandos livres", "diff <(git log) <(git status)"],
+  ["substituição de processo >( )", "git log > >(cat)"],
+  ["gh pr create com o corpo vindo de substituição", "gh pr create --head agente/x --body \"$(cat f)\""],
+  ["git -C com a pasta vinda de substituição", "git -C $(git rev-parse --show-toplevel) status"],
+  ["gh api de leitura dentro de substituição", "SHA=$(gh api repos/o/r/commits/main --jq '.a, .b')"],
 ];
 for (const [nome, cmd] of NAO_PUBLICA) {
   test(`publicar passa: ${nome}`, () => {
@@ -910,7 +930,7 @@ test("autoteste (rodada 3, ponto 4): o gancho inteiro passa; sem um módulo, ou 
 });
 test("autoteste: um gancho que não nega o que devia falha com o motivo", () => {
   const d = copiarGancho();
-  fs.writeFileSync(path.join(d, "trava-publicar.js"), 'export const NEUTRO = "\\u0001"; export const PARECE_PUBLICAR = /git/; export const acharPublicacao = () => null; export const analisarMcp = () => null;\n');
+  fs.writeFileSync(path.join(d, "trava-publicar.js"), 'export const NEUTRO = "\\u0001"; export const PARECE_PUBLICAR = /git/; export const dividirSubstituicoes = (t) => [t]; export const acharPublicacao = () => null; export const analisarMcp = () => null;\n');
   const r = rodarCopia(d, ["--autoteste"]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /O autoteste da trava de publicação falhou/);
@@ -919,7 +939,7 @@ test("autoteste: um gancho que não nega o que devia falha com o motivo", () => 
 });
 test("publicar (rodada 3, ponto 7): exceção dentro da avaliação nega a chamada que parece publicar, e deixa passar o resto", () => {
   const d = copiarGancho();
-  fs.writeFileSync(path.join(d, "trava-publicar.js"), 'export const NEUTRO = "\\u0001"; export const PARECE_PUBLICAR = /git/; export const acharPublicacao = () => { throw new Error("quebrou"); }; export const analisarMcp = () => { throw new Error("quebrou"); };\n');
+  fs.writeFileSync(path.join(d, "trava-publicar.js"), 'export const NEUTRO = "\\u0001"; export const PARECE_PUBLICAR = /git/; export const dividirSubstituicoes = (t) => [t]; export const acharPublicacao = () => { throw new Error("quebrou"); }; export const analisarMcp = () => { throw new Error("quebrou"); };\n');
   const motivo = (cmd: string) => { const r = rodarCopia(d, ["--so-reinicio"], bash(cmd)); return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string : null; };
   assert.match(motivo("git push origin main") ?? "", /não consegui analisar/);
   assert.equal(motivo("ls -la"), null);
@@ -937,13 +957,21 @@ test("publicar (rodada 4, ponto 4): a negativa do gh pr create sem --head mostra
   assert.equal(negou(rodar(bash("gh pr create --title x", {}, {}), ["--publicar-sozinho"])), null);
 });
 
-test("publicar (rodada 4, ponto 5): com substituição de comando a mensagem pede o comando sozinho, e o dono presente passa", () => {
-  for (const cmd of ["VERSAO=$(gh release create v1)", "echo `git status`", "diff <(git log) <(git status)", "git log > >(cat)"]) {
-    const m = negou(rodar(bash(cmd)));
-    assert.match(m ?? "", /Rode o comando sozinho, sem substituição/, cmd);
-  }
+test("publicar (rodada 4, ponto 5): o que está dentro da substituição é conferido, e o dono presente passa", () => {
+  assert.match(negou(rodar(bash("VERSAO=$(gh release create v1)"))) ?? "", /gh release create/);
   assert.equal(negou(rodar(bash("VERSAO=$(gh release create v1)", {}, { transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
   assert.equal(negou(rodar(bash("ls $(pwd)"))), null, "sem nada que pareça publicar a substituição não importa");
+});
+
+test("publicar: muitas substituições abertas são decididas dentro do prazo", () => {
+  for (const cmd of ["git " + "$(".repeat(4998), "git " + "`".repeat(9996), "git " + "$(`".repeat(3332), "git " + "$( #\n".repeat(1999), "git " + "<<A\n".repeat(2499)]) {
+    // Tempo de CPU da análise, e não de relógio: a partida do processo do gancho varia com a carga da máquina.
+    const antes = process.cpuUsage();
+    dividirSubstituicoes(cmd);
+    const gasto = process.cpuUsage(antes);
+    const ms = (gasto.user + gasto.system) / 1000;
+    assert.ok(ms < 1000, `gastou ${ms} ms de CPU: ${cmd.slice(0, 12)}`);
+  }
 });
 
 test("publicar (rodada 4, ponto 6): npm publish abreviado e dry-run em forma diferente da simples", () => {

@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { acharPublicacao, analisarMcp, PARECE_PUBLICAR, type Publicacao } from "./trava-publicar.js";
+import { acharPublicacao, analisarMcp, dividirSubstituicoes, PARECE_PUBLICAR, type Publicacao } from "./trava-publicar.js";
 import { origemDoTurno } from "./trava-dono.js";
 
 // `--autoteste`: confere que o gancho instalado funciona de verdade, antes de qualquer sessão confiar nele. Roda a
@@ -363,21 +363,18 @@ function avaliarPublicar(ev: Evento): Negativa | null {
   const bruto = typeof entrada.command === "string" ? entrada.command : "";
   const ehMcp = typeof nome === "string" && nome.startsWith("mcp__");
   const ehShell = nome === "Bash" || nome === "Monitor";
+  const separar = (t: string) => dividirSubstituicoes(t).flatMap(comandosDe);
   try {
     if (ehMcp) pub = analisarMcp(nome);
     else if (ehShell && PARECE_PUBLICAR.test(bruto)) {
       // Um comando que passa do limite não é analisado inteiro: se parece publicar, espera o dono em todos os modos.
       pub = bruto.length > LIMITE_COMANDO
         ? { regra: "publicar-comando-longo", oQue: `um comando com mais de ${LIMITE_COMANDO} caracteres que parece publicar e que não consigo conferir inteiro` }
-        : acharPublicacao(comandosDe(bruto.replace(/\\\r?\n/g, "")), comandosDe);
+        : acharPublicacao(separar(bruto.replace(/\\\r?\n/g, "")), separar);
     }
   } catch (err) {
     registrar("erro", "exceção ao analisar uma chamada que parece publicar: " + diagnostico(err) + ": a chamada espera o dono");
     if (ehMcp || (ehShell && PARECE_PUBLICAR.test(bruto))) pub = { regra: "publicar-erro", oQue: "uma chamada que parece publicar e que não consegui analisar" };
-  }
-  // Substituição de comando ($( ), crase, <( ), >( )) esconde um comando que o analisador não vê: sem o dono, nega.
-  if (!pub && ehShell && PARECE_PUBLICAR.test(bruto) && /\$\(|`|<\(|>\(/.test(bruto)) {
-    pub = { regra: "publicar-substituicao", oQue: "uma chamada que parece publicar e tem substituição de comando ($(...), crase, <(...) ou >(...)), que não consigo conferir" };
   }
   if (!pub || publicarSozinho) return null;
 
@@ -389,9 +386,7 @@ function avaliarPublicar(ev: Evento): Negativa | null {
   } else {
     motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
   }
-  const proximo = pub.regra === "publicar-substituicao"
-    ? "Rode o comando sozinho, sem substituição: escreva o valor direto no comando, ou calcule-o numa chamada antes e use o resultado. Sem $(...), crase, <(...) nem >(...), a chamada é conferida e passa se estiver na forma aceita."
-    : principal
+  const proximo = principal
     ? "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create --head agente/<nome>) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
     : "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create --head agente/<nome>) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
   return {
