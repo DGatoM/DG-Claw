@@ -514,6 +514,12 @@ const PUBLICA: Array<[string, string]> = [
   ["redirecionamento com o arquivo separado", "> /tmp/log git push origin main"],
   ["2>&1 antes do comando", "2>&1 git push origin main"],
   ["npm publish --dry-run false", "npm publish --dry-run false"],
+  ["redirecionamento entre o git e o push", "git 2>erros.log push origin main"],
+  ["redirecionamento separado entre o git e o push", "git 2> erros.log push origin main"],
+  ["redirecionamento no meio do gh", "gh >saida.txt pr merge 12"],
+  ["pnpm publish pelo corepack", "corepack pnpm publish"],
+  ["yarn publish pelo corepack com a versão", "corepack yarn@4.5.0 npm publish"],
+  ["gh pr create com -H depois do --head", "gh pr create --head agente/x -H main --title x"],
   ["substituição vazia antes do comando", "$(true) git push origin main"],
   ["heredoc sem aspas com título markdown", "cat <<EOF\n# $(gh release create v1)\nEOF"],
   ["comentário dentro de crases", "echo `date # x` && gh release create v1"],
@@ -644,6 +650,8 @@ const NAO_PUBLICA: Array<[string, string]> = [
   ["gh api com --jq, -q, --paginate, --cache, -R e --hostname", "gh api repos/o/r/pulls --paginate --jq '.[].number' --cache 1h && gh api -q .id -R o/r repos/o/r && gh api --hostname github.com --jq=.id user"],
   ["npm publish --dry-run", "npm publish --dry-run"],
   ["npm test e npm run lint", "npm test && npm run lint"],
+  ["corepack sem publicar", "corepack enable && corepack pnpm install"],
+  ["push na forma aceita com a saída num arquivo", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x > push.log 2>&1"],
   ["pnpm run publicar-docs", "pnpm run publicar-docs"],
   ["bash -c sem publicar", "bash -lc 'ls && git status'"],
   ["texto que cita publish", "grep -rn 'npm publish' docs"],
@@ -988,4 +996,12 @@ test("publicar: muitas substituições abertas são decididas dentro do prazo", 
 test("publicar (rodada 4, ponto 6): npm publish abreviado e dry-run em forma diferente da simples", () => {
   assert.match(negou(rodar(bash("npm publ"))) ?? "", /npm publish/);
   assert.match(negou(rodar(bash("npm publish --dry-run=false"))) ?? "", /--dry-run sozinho/);
+});
+
+test("publicar (rodada 7, ponto 1): mensagem do dono de outro turno não vale quando a deste ainda não foi gravada", () => {
+  const dono = falaClaude(ENV_DONO, { promptId: "turno-1" });
+  assert.match(negou(claude([dono], { prompt_id: "turno-2" })) ?? "", /Segurei esta chamada/);
+  assert.equal(negou(claude([dono], { prompt_id: "turno-1" })), null, "o mesmo turno passa");
+  assert.equal(negou(claude([dono])), null, "Claude Code antigo, sem prompt_id, segue como antes");
+  assert.equal(negou(claude([falaClaude(ENV_DONO)], { prompt_id: "turno-2" })), null, "histórico sem promptId segue como antes");
 });

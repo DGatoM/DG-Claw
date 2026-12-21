@@ -107,6 +107,10 @@ Na principal, ele lê no histórico da conversa a mensagem que abriu o turno atu
 entregue ao agente (mensagem de usuário ou anexo `queued_command`); uma mensagem que ainda está na fila não libera nem
 bloqueia nada. Se não der para saber quem abriu o turno, vale "sem o dono".
 
+O Claude Code grava o histórico com um pequeno atraso. Por isso a trava compara o turno da chamada (`prompt_id`) com o da mensagem
+encontrada: se forem diferentes, a mensagem deste turno ainda não chegou ao disco, e a chamada espera o dono. No Codex o histórico
+não traz esse número junto da mensagem, então lá vale só a última mensagem gravada.
+
 As falhas da própria trava negam, não passam: um comando acima de 10 mil caracteres que parece publicar (menciona `git`, `gh`,
 `npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) espera o dono em todos os modos, inclusive com `travaConversa: false`, e
 uma exceção dentro da análise de uma chamada que parece publicar também.

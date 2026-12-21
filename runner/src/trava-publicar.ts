@@ -27,6 +27,7 @@ const MARCADOR = "$()";
 interface Comando { nome: string; args: string[]; atribuicoes: string[] }
 
 const PALAVRAS_DE_PREFIXO = new Set(["exec", "nohup", "time", "command", "builtin", "!", "then", "do", "else", "elif", "if", "while", "until"]);
+const REDIRECIONAMENTO = /^\d*(?:>>?\|?|<)(.*)$/;
 const SUDO_COM_VALOR = new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"]);
 
 function desembrulhar(texto: string): Comando | null {
@@ -40,7 +41,7 @@ function desembrulhar(texto: string): Comando | null {
     if (PALAVRAS_DE_PREFIXO.has(k)) { t.shift(); continue; }
     // Redirecionamento antes do comando (`2>/dev/null git push`): sai ele e, quando vem separado, o arquivo. O `&` de `2>&1`
     // divide comandos, então sobra só o número.
-    const redir = /^\d*(?:>>?\|?|<)(.*)$/.exec(k);
+    const redir = REDIRECIONAMENTO.exec(k);
     if (redir) { t.shift(); if (!redir[1]) t.shift(); continue; }
     if (/^\d+$/.test(k)) { t.shift(); continue; }
     if (k === "sudo" || k === "doas" || k === "env" || k === "nice") {
@@ -61,7 +62,22 @@ function desembrulhar(texto: string): Comando | null {
     break;
   }
   if (!t.length) return null;
-  return { nome: t[0].slice(t[0].lastIndexOf("/") + 1), args: t.slice(1), atribuicoes };
+  const nome = t[0].slice(t[0].lastIndexOf("/") + 1);
+  const args = semRedirecionamentos(t.slice(1));
+  // `corepack pnpm publish` e `corepack pnpm@9.1.0 publish` rodam o pnpm: quem conta é ele.
+  if (nome === "corepack" && args.length) return { nome: args[0].split("@")[0], args: args.slice(1), atribuicoes };
+  return { nome, args, atribuicoes };
+}
+
+/** O shell tira o redirecionamento antes de rodar o comando, onde quer que ele esteja (`git 2>erros.log push`). */
+function semRedirecionamentos(tokens: string[]): string[] {
+  const saida: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const redir = REDIRECIONAMENTO.exec(tokens[i]);
+    if (!redir) saida.push(tokens[i]);
+    else if (!redir[1]) i++;
+  }
+  return saida;
 }
 
 // ── substituição de comando ─────────────────────────────────────────────────
@@ -223,6 +239,7 @@ function analisarPrCreate(a: string[]): Publicacao | null {
   for (let i = 0; i < a.length; i++) {
     if (a[i] === "--head") { if (i + 1 >= a.length) return PR_CREATE_NEGA; heads.push(a[++i]); }
     else if (a[i].startsWith("--head=")) heads.push(a[i].slice(7));
+    else if (/^-[A-Za-z]*H/.test(a[i])) return PR_CREATE_NEGA; // -H, a forma curta do --head: só a longa é conferida
   }
   return heads.length && heads.every((h) => BRANCH_DO_AGENTE.test(h) && !h.includes("..")) ? null : PR_CREATE_NEGA;
 }

@@ -60,7 +60,7 @@ export function classificarTexto(bruto: string): Origem {
   return /(?:^|\s)colaborador_id\s*=/.test(m[1]) ? "outro" : "dono";
 }
 
-function linhaDoClaude(linha: string): Origem | null {
+function linhaDoClaude(linha: string, promptId: string | null): Origem | null {
   if (!/"type"\s*:\s*"(?:user|attachment)"/.test(linha)) return null;
   if (/"type"\s*:\s*"tool_result"/.test(linha) && !/"type"\s*:\s*"text"/.test(linha)) return null;
   let o: Record<string, unknown>;
@@ -80,6 +80,8 @@ function linhaDoClaude(linha: string): Origem | null {
   // Mensagem de canal (Telegram, WhatsApp) também chega marcada isMeta:true. Só se pula o meta que não é um envelope
   // (conteúdo de skill e afins), que não começa com "<"; um envelope de canal ou de plataforma é "outro".
   if (o.isMeta === true) return txt.trimStart().startsWith("<") ? "outro" : null;
+  // O Claude grava o histórico com atraso: se a última mensagem gravada é de outro turno, a deste ainda não chegou ao disco.
+  if (promptId !== null && typeof o.promptId === "string" && o.promptId !== promptId) return "indeterminado";
   return classificarTexto(txt);
 }
 
@@ -110,7 +112,9 @@ function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
   return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
 }
 
-export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number): Origem {
+/** `promptId`: o turno da chamada, que o Claude manda no gancho (prompt_id) e grava em cada mensagem do histórico. */
+export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number, promptId: unknown = null): Origem {
+  const turno = typeof promptId === "string" && promptId ? promptId : null;
   if (typeof transcript !== "string" || !path.isAbsolute(transcript)) return "indeterminado";
   const limite = Date.now() + prazoMs;
   let fd = -1;
@@ -158,7 +162,7 @@ export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: numb
         if (Date.now() > limite) return "indeterminado";
         const r = b.length > LINHA_GRANDE
           ? cabecaGrande(b.toString("utf8", 0, CABECA), codex)
-          : (codex ? linhaDoCodex : linhaDoClaude)(b.toString("utf8"));
+          : codex ? linhaDoCodex(b.toString("utf8")) : linhaDoClaude(b.toString("utf8"), turno);
         if (r) return r;
       }
       if (noInicio) break;
