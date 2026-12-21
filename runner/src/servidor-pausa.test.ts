@@ -95,9 +95,13 @@ async function pronta(provedor: "claude" | "codex"): Promise<void> {
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: a revisão muda com a troca real de conversa e com o turno novo mesmo com o status igual`, async () => {
     await pronta(provedor);
+    // O agente já está trabalhando: a troca de conversa abaixo não muda o status (working continua working).
+    aplicarEvento(principal, { event: "UserPromptSubmit" });
+    assert.equal(principal.estado.status, "working");
     const r0 = principal.revisao;
     // Um /resume dentro do mesmo terminal: o evento traz outro session_id e o terminal e o status continuam iguais.
     aplicarEvento(principal, { event: "PreToolUse", toolName: "Bash", toolUseId: "t1", sessionId: "conversa-b" });
+    assert.equal(principal.estado.status, "working", "o status não mudou");
     assert.equal(principal.estado.sessionId, "conversa-b");
     const r1 = principal.revisao;
     assert.notEqual(r1, r0, "a troca de conversa invalida a revisão");
@@ -108,9 +112,10 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(atrasado.corpo.code, "REVISAO_DIFERENTE");
     assert.equal(principal.proc, proc);
     // Turno novo aceito com o status já em working: a revisão avança de novo.
+    const r2 = principal.revisao;
     aplicarEvento(principal, { event: "UserPromptSubmit" });
     assert.equal(principal.estado.status, "working");
-    const r2 = principal.revisao;
+    assert.notEqual(principal.revisao, r2, "o turno novo avança a revisão");
     aplicarEvento(principal, { event: "UserPromptSubmit" });
     assert.notEqual(principal.revisao, r2, "outro turno aceito, mesmo com working em cima de working");
     aplicarEvento(principal, { event: "Stop" });
@@ -156,6 +161,9 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(dono.corpo.data.acordando, undefined, "não acordou a sessão");
     const rotina = await req("POST", `/api/agents/${ID}/input`, { text: '<plataforma recado="rotina">confira a agenda</plataforma>', injectWhenIdle: true });
     assert.equal(rotina.status, 202);
+    // Qualquer outro caminho que peça para subir (login, rotina, acordar) também espera o fim da pausa.
+    await principal.subir("retomar");
+    assert.equal(principal.proc, null, "o pedido direto de subir não abre a sessão em pausa");
     // Passa do tempo da retomada agendada (1,5 s) e fica abaixo do prazo da pausa (6 s).
     await dormir(2_600);
     assert.equal(principal.proc, null, "nada abriu a sessão durante a pausa");
