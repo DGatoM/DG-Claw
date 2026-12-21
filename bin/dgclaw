@@ -1520,6 +1520,8 @@ _criar_ao_sair() {
 # abre o agente com outra escolha de provedor. Catalogo ausente ou ilegivel: avisa que nao conferiu e segue.
 modelo_avisar_se_desconhecido() {
     local provedor="$1" modelo="$2" cat conhecidos nomes nome
+    # Espacos nas pontas nao contam, como no runner.
+    modelo="${modelo#"${modelo%%[![:space:]]*}"}"; modelo="${modelo%"${modelo##*[![:space:]]}"}"
     [ -n "$modelo" ] || return 0
     cat="${DGCLAW_CATALOGO:-$APP_DIR/providers/catalogo.json}"
     if ! conhecidos="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id' "$cat" 2>/dev/null)" ||
@@ -1531,7 +1533,7 @@ modelo_avisar_se_desconhecido() {
     while IFS= read -r nome; do
         [ "${nome,,}" != "${modelo,,}" ] || return 0
     done <<<"$nomes"
-    aviso "o modelo informado nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois: painel do agente, aba Status, cartao Modelo e autenticacao, Trocar."
+    aviso "o modelo informado nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois, escolha para o agente um modelo da lista ou o modelo padrao do provedor."
     if [ "$provedor" = codex ]; then
         aviso "se este agente tem restricoes (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas nao valem no Codex."
     fi

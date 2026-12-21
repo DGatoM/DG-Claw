@@ -252,8 +252,8 @@ test("modelo não reconhecido: o aviso sai só no GET /api/provedor, vale até r
     assert.doesNotMatch(bloqueada.corpo.error, /não foi reconhecido/, "o aviso não vai no erro de envio");
     const g = await req("GET", "/api/provedor");
     assert.equal(g.corpo.provedor, "claude", "a escolha do motor não muda: cai no nível seguinte, como antes");
-    assert.match(g.corpo.avisoDeModelo, /^Quando esta sessão abriu, o modelo configurado não foi reconhecido\. Ela abriu no Claude, com outra escolha\./);
-    assert.match(g.corpo.avisoDeModelo, /Modelo e autenticação/);
+    assert.match(g.corpo.avisoDeModelo, /^Quando esta sessão abriu, o modelo configurado para ela não foi reconhecido, e ela abriu no Claude, com outra escolha\./);
+    assert.match(g.corpo.avisoDeModelo, /escolha para esta sessão um modelo da lista/);
     assert.match(g.corpo.avisoDeModelo, /dgclaw agente restricoes/, "Codex pedido: a frase sai");
     semChave(g.corpo);
 

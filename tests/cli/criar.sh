@@ -290,6 +290,8 @@ nega "o valor digitado do modelo nao aparece na saida do criar" grep -Fq -- "$CH
 afirma "chave no --modelo: o aviso continua saindo" grep -q "o modelo informado nao esta na lista conhecida" "$TMP/saida.txt"
 criar_agente mod2 --nome "Mod Dois" --modelo OPUS
 nega "apelido do catalogo (sem diferenciar maiusculas): nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
+criar_agente mod2b --nome "Mod Dois B" --modelo ' opus '
+nega "espacos nas pontas do modelo: nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
 criar_agente mod3 --nome "Mod Tres" --provedor codex --modelo gpt-5.5
 nega "modelo da lista: nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"
 criar_agente mod4 --nome "Mod Quatro"

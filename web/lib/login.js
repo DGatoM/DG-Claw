@@ -40,9 +40,9 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     const r = await runner.provedor(agente, 3000);
     if (r.ok) {
       const d = r.dados;
-      return { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null, avisoDeModelo: typeof d.avisoDeModelo === 'string' && d.avisoDeModelo ? d.avisoDeModelo : null };
+      return { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null };
     }
-    return { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null, avisoDeModelo: null };
+    return { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null };
   }
 
   /** As três consultas juntas (runner, provedor e estado). Quem decide o que mostrar é quem chama. */
@@ -68,22 +68,17 @@ function criarLogin({ runner, conversa, log, agora, oiPrazoMs, oiPassoMs, proved
     ]);
     const d = pr.ok ? pr.dados : null;
     const prov = pr.ok
-      ? { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null, avisoDeModelo: typeof d.avisoDeModelo === 'string' && d.avisoDeModelo ? d.avisoDeModelo : null }
-      : { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null, avisoDeModelo: null };
+      ? { provedor: nomeDoProvedor(d.provedor).toLowerCase(), auth: typeof d.auth === 'string' ? d.auth : null, conferido: d.conferido && typeof d.conferido === 'object' ? d.conferido : null }
+      : { provedor: nomeDoProvedor(agente.provedor).toLowerCase(), auth: null, conferido: null };
     return { lg, prov, est, fresco: !!(d && d.fresco === true) };
   }
 
-  /**
-   * O corpo de GET /login a partir do que consultar() trouxe (a consulta ao runner já deu certo).
-   * O aviso de modelo só entra quando quem chama confirmou que o pedido é do DONO (`paraODono === true`): o padrão é não incluir.
-   */
-  function corpoDaConsulta({ lg, prov, est }, paraODono) {
+  /** O corpo de GET /login a partir do que consultar() trouxe (a consulta ao runner já deu certo). */
+  function corpoDaConsulta({ lg, prov, est }) {
     const expirado = est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:login-expirado';
     const semLogin = expirado || (est.ok && est.estado.status === 'errored' && est.estado.statusReason === 'runner:sem-login');
     const precisa = semLogin || (prov.conferido != null && prov.conferido.ok === false);
-    const corpo = Object.assign({}, lg.corpo, { ok: true, provedor: prov.provedor, auth: prov.auth, conferido: prov.conferido, precisa_login: precisa, login_expirado: expirado });
-    if (paraODono === true && prov.avisoDeModelo) corpo.avisoDeModelo = prov.avisoDeModelo;
-    return corpo;
+    return Object.assign({}, lg.corpo, { ok: true, provedor: prov.provedor, auth: prov.auth, conferido: prov.conferido, precisa_login: precisa, login_expirado: expirado });
   }
 
   async function ver(agente) {

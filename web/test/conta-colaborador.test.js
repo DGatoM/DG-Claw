@@ -35,23 +35,6 @@ test('GET com conta: só { ok, conectado, precisa_login, provedor }, sem conferi
   });
 });
 
-test('aviso de modelo não reconhecido: o dono o recebe no GET do login e o colaborador nunca', async () => {
-  const AVISO = 'Quando esta sessão abriu, o modelo configurado não foi reconhecido. Ela abriu no Claude, com outra escolha.';
-  for (const base of [SEM_CONTA, COM_CONTA]) {
-    await comColab(Object.assign({}, base, { provedor: Object.assign({}, base.provedor, { avisoDeModelo: AVISO }) }), async (s, x) => {
-      const dono = await s.dono.get(LOGIN);
-      assert.equal(dono.status, 200);
-      assert.equal(dono.json.avisoDeModelo, AVISO, 'o dono vê o aviso');
-      const colab = await x.c.get(LOGIN);
-      assert.equal(colab.status, 200);
-      assert.ok(!/avisoDeModelo|não foi reconhecido/.test(colab.texto), `vazou para o colaborador: ${colab.texto}`);
-    });
-  }
-  await comColab(SEM_CONTA, async (s) => {
-    assert.equal('avisoDeModelo' in (await s.dono.get(LOGIN)).json, false, 'sem aviso no runner o campo não aparece');
-  });
-});
-
 test('agente com conta: o colaborador não consegue começar, mandar código, cancelar nem o oi; o runner não é tocado', async () => {
   await comColab(COM_CONTA, async (s, x) => {
     const posta = await x.c.post(LOGIN, { json: {} });

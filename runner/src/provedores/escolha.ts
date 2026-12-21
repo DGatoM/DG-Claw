@@ -136,8 +136,8 @@ export interface SaidaDaEscolha {
 function montarAvisoDeModelo(pedido: NomeProvedor, valeu: NomeProvedor): string {
   const nomeValeu = valeu === "codex" ? "Codex" : "Claude";
   const partes = [
-    `Quando esta sessão abriu, o modelo configurado não foi reconhecido. Ela abriu no ${nomeValeu}, com outra escolha.`,
-    'Para corrigir: no painel do agente, aba Status, cartão "Modelo e autenticação", Trocar, e escolher o provedor e um modelo da lista ou "Padrão do provedor".',
+    `Quando esta sessão abriu, o modelo configurado para ela não foi reconhecido, e ela abriu no ${nomeValeu}, com outra escolha.`,
+    "Para corrigir, escolha para esta sessão um modelo da lista ou o modelo padrão do provedor.",
   ];
   if (pedido === "codex" || valeu === "codex") {
     partes.push("Se este agente tem restrições (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas não valem no Codex.");

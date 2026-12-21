@@ -225,7 +225,7 @@ Erro sempre `{success:false, error, howToFix, code}`.
 
 | Rota | Para quê |
 |---|---|
-| `GET /api/provedor` | escolha efetiva, rótulo, origem, `conferido` (comando do próprio CLI, cache de 60 s, nunca espera mais de 3 s), `login`, `avisoDeModelo` (texto fixo, sem o valor digitado; só quando o modelo configurado não foi reconhecido na abertura da sessão, vale até reiniciar, e é o único canal do aviso: não vai ao estado nem ao erro de envio) e, na principal, `canais` |
+| `GET /api/provedor` | escolha efetiva, rótulo, origem, `conferido` (comando do próprio CLI, cache de 60 s, nunca espera mais de 3 s), `login`, `avisoDeModelo` (texto fixo, sem o valor digitado; só quando o modelo configurado não foi reconhecido na abertura da sessão, vale até reiniciar; aparece só no painel do dono) e, na principal, `canais` |
 | `POST /api/provedor` | `{provedor, auth, modelo, reiniciar=true}`: valida pelo catálogo, grava o `provedor.json` e reinicia (conversa nova). Recusa com 400 qualquer corpo com chave ou segredo: a chave vai pelo Cofre do painel |
 | `POST /api/provedor/login` | inicia o login assistido (só `assinatura`) num PTY à parte |
 | `GET /api/provedor/login` | `{estado, link?, codigoDispositivo?, mensagem?}` |
