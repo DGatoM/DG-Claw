@@ -1551,7 +1551,12 @@ def cves_do_achado(a):
 
 
 def corrigida_para(vuln, eco, nome, instalada):
-    """Menor versão corrigida que seja maior que a instalada, ou None. No Ubuntu só vale correção do MESMO release (a variante
+    return corrigida_para_origem(vuln, eco, nome, instalada)[0]
+
+
+def corrigida_para_origem(vuln, eco, nome, instalada):
+    """(corrigida, so_pro): `so_pro` é True quando a correção só existe na variante Pro (ESM) do Ubuntu, que o arquivo comum
+    do Ubuntu (o que a imagem usa) nunca terá. Menor versão corrigida que seja maior que a instalada, ou None. No Ubuntu só vale correção do MESMO release (a variante
     Pro dele só entra se não houver entrada comum): a correção de outro release aponta uma versão que o servidor nunca vai receber."""
     ubuntu = eco.startswith("Ubuntu")
     exato, pro = [], []
@@ -1580,12 +1585,12 @@ def corrigida_para(vuln, eco, nome, instalada):
                     destino.append(ev["fixed"])
     maiores = [c for c in (exato or pro) if cmp_versao(eco, c, instalada) > 0]
     if not maiores:
-        return None
+        return None, False
     menor = maiores[0]
     for c in maiores[1:]:
         if cmp_versao(eco, c, menor) < 0:
             menor = c
-    return menor
+    return menor, not exato
 
 
 def _so_prio_sev(d):
@@ -1758,14 +1763,14 @@ def achado_de_registro(d, vid, eco, nome, ver, grupo, fonte="OSV.dev"):
     do_mapa = {c for af in d.get("affected") or [] if (nome_pip((af.get("package") or {}).get("name", "")) if eco == "PyPI"
                else (af.get("package") or {}).get("name", "")) == alvo for c in cves_do_cves_map(af)}
     a["cves_mapa"] = sorted(do_mapa)
-    corr = corrigida_para(d, eco, nome, ver)
+    corr, so_pro = corrigida_para_origem(d, eco, nome, ver)
     for onde in sorted(set(grupo["ondes"])):
         da_imagem = onde.startswith(PREFIXO_IMAGEM)
         # host e imagem podem ter a mesma fonte e a mesma versão com binários diferentes: cada origem usa os seus
         bins = grupo.get("bin_por_onde", {}).get(onde) or grupo["comp"].get("binarios", [])
         a["afetados"].append({"onde": onde, "pacote": nome, "versao": ver, "corrigida": corr, "eco": eco,
                               "binarios": bins[:6], "binarios_apt": list(bins),
-                              "imagem": da_imagem, "imagem_atual": da_imagem and grupo["atual"],
+                              "imagem": da_imagem, "imagem_atual": da_imagem and grupo["atual"], "so_pro": so_pro,
                               "kernel_em_execucao": grupo["kernel"] and not da_imagem,
                               "exposto_rede": grupo["exposto"] and not da_imagem, "portas": [] if da_imagem else grupo["portas"],
                               "servico": grupo["comp"].get("servico"), "dev": bool(grupo.get("dev"))})
@@ -3407,6 +3412,8 @@ def urgentes_da_imagem(achados):
             minima = af.get("corrigida")
             if not (af.get("imagem_atual") and (af.get("eco") or "").startswith("Ubuntu") and minima and RX_VALIDACAO["versao"].match(minima)):
                 continue
+            if af.get("so_pro"):
+                continue  # correção só no Ubuntu Pro (ESM): o arquivo comum que a imagem usa nunca a terá, e a construção travaria para sempre
             for b in af.get("binarios_apt") or []:
                 if RX_VALIDACAO["pacote"].match(b):
                     achou[(b, minima)] = {"pacote": b, "versao_minima": minima, "aviso": limpa(a["id"], 60), "fonte": a["fonte_oficial"],

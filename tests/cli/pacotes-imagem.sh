@@ -206,6 +206,7 @@ cat >"$U/dpkg-query" <<'SH'
 #!/bin/sh
 # Depois de um apt-get install de mentira, o pacote mostra a versao instalada (arquivo em $APT_ESTADO).
 for ult; do :; done
+[ -z "${DPKG_ERRO:-}" ] || exit 2
 if [ -e "$APT_ESTADO/$ult" ]; then
     b="$(cut -f1 "$APT_ESTADO/$ult")"; f="$(cut -f2 "$APT_ESTADO/$ult")"
     case "$*" in *'\t'*) printf '%s\t%s\n' "$b" "$f" ;; *) printf '%s' "$f" ;; esac
@@ -223,12 +224,14 @@ cat >"$U/apt-cache" <<'SH'
 #!/bin/sh
 case "$1" in
 madison)
+    [ -z "${APT_MADISON_ERRO:-}" ] || exit 100
     case "$2" in
         libfoo1t64) printf ' libfoo1t64 | 2:1.9-1 | http://x noble-updates/main amd64 Packages\n libfoo1t64 | 2:1.5-1 | http://x noble-security/main amd64 Packages\n libfoo1t64 | 2:1.2-1 | http://x noble/main amd64 Packages\n' ;;
         openssl) printf ' openssl | 3.0.13-0ubuntu3.9 | x\n openssl | 3.0.13-0ubuntu3.6 | x\n openssl | 3.0.13-0ubuntu3.4 | x\n openssl | 3.0.13-0ubuntu3.5 | x\n' ;;
         semcandidata) printf ' semcandidata | 1.0-2 | x\n' ;;
     esac ;;
 show)
+    [ -z "${APT_SHOW_ERRO:-}" ] || exit 100
     case "$2" in
         libfoo1t64=2:1.5-1) printf 'Package: libfoo1t64\nVersion: 2:1.5-1\nSource: foo (1.5-1)\n' ;;
         libfoo1t64=2:1.9-1) printf 'Package: libfoo1t64\nVersion: 2:1.9-1\nSource: foo (1.9-1)\n' ;;
@@ -256,7 +259,7 @@ esac
 SH
 chmod 755 "$U"/*
 mkdir -p "$TMP/apt-estado"
-urgentes_sh() { rm -f "$TMP/apt-estado"/*; env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" APT_ESTADO="$TMP/apt-estado" APT_FALHA="${APT_FALHA:-}" APT_NAO_ATUALIZA="${APT_NAO_ATUALIZA:-}" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
+urgentes_sh() { rm -f "$TMP/apt-estado"/*; env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" APT_ESTADO="$TMP/apt-estado" APT_FALHA="${APT_FALHA:-}" APT_NAO_ATUALIZA="${APT_NAO_ATUALIZA:-}" APT_MADISON_ERRO="${APT_MADISON_ERRO:-}" APT_SHOW_ERRO="${APT_SHOW_ERRO:-}" DPKG_ERRO="${DPKG_ERRO:-}" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
 : >"$TMP/apt.log"
 urgentes_sh "libfoo1t64=1.5-1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "binario com versao diferente da fonte: termina com 0" "0" "$rc"
@@ -271,16 +274,25 @@ nega "pacote ja corrigido: nao instala nada" grep -q 'install' "$TMP/apt.log"
 afirma "pacote ja corrigido: diz que esta corrigido" grep -q "ja esta corrigido" "$TMP/o.txt"
 : >"$TMP/apt.log"
 urgentes_sh "semcandidata=1.1-1 openssl=3.0.13-0ubuntu3.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
-igual "sem candidata: a construcao segue (0)" "0" "$rc"
-afirma "sem candidata: aviso claro" grep -q "nenhuma versao de semcandidata" "$TMP/err"
-afirma "sem candidata: o proximo item ainda e instalado" grep -q -- '--only-upgrade openssl=3.0.13-0ubuntu3.9$' "$TMP/apt.log"
+igual "sem candidata para pacote instalado: a construcao falha (1)" "1" "$rc"
+afirma "sem candidata: o erro diz o pacote, que a imagem atual continua em uso e o que fazer" bash -c "grep -q 'nenhuma versao de semcandidata' '$TMP/err' && grep -q 'imagem atual continua em uso' '$TMP/err' && grep -q 'dgclaw imagem construir --agora' '$TMP/err'"
+: >"$TMP/apt.log"
+APT_MADISON_ERRO=1 urgentes_sh "openssl=3.0.13-0ubuntu3.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "apt-cache madison com erro: a construcao falha (nao e 'sem candidata')" "1" "$rc"
+afirma "madison com erro: o erro cita o madison" grep -q "madison openssl falhou" "$TMP/err"
+nega "madison com erro: nao instalou nada" grep -q 'install' "$TMP/apt.log"
+APT_SHOW_ERRO=1 urgentes_sh "openssl=3.0.13-0ubuntu3.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "apt-cache show com erro: a construcao falha" "1" "$rc"
+DPKG_ERRO=1 urgentes_sh "openssl=3.0.13-0ubuntu3.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "dpkg-query com erro (nao e 'nao instalado'): a construcao falha" "1" "$rc"
+afirma "dpkg-query com erro: o erro cita o codigo" grep -q "dpkg-query falhou (codigo 2)" "$TMP/err"
 : >"$TMP/apt.log"
 urgentes_sh "naoinstalado=1.0" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que a imagem nao tem: segue" "0" "$rc"
 : >"$TMP/apt.log"
 APT_FALHA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6 curl=8.5.0-2ubuntu10.9" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "apt-get install que falha derruba a construcao" "1" "$rc"
-afirma "install que falha: o erro diz o que fazer" grep -q "construa de novo" "$TMP/err"
+afirma "install que falha: o erro diz o que fazer" grep -q "dgclaw imagem construir --agora" "$TMP/err"
 : >"$TMP/apt.log"
 APT_NAO_ATUALIZA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que continua abaixo da minima depois do install derruba a construcao" "1" "$rc"
@@ -319,6 +331,7 @@ afirma "os urgentes rodam depois de o corte sair" bash -c "
   corte=\$(grep -n 'rm -f /etc/apt/apt.conf.d/50dgclaw-corte' '$CF' | head -1 | cut -d: -f1)
   urg=\$(grep -n 'pacotes-urgentes.sh && rm' '$CF' | head -1 | cut -d: -f1)
   [ \"\$urg\" -gt \"\$corte\" ]"
+afirma "o pip da imagem usa so arquivos de requisitos copiados de container/" bash -c "grep -q '^COPY container/requisitos-pip.txt container/requisitos-pip-ytdlp.txt /tmp/' '$CF' && [ \"\$(grep -c 'pip install' '$CF' | head -1)\" -ge 2 ] && ! grep -E \"^[^#]*pip install[^&]*'[A-Za-z]+==\" '$CF'"
 afirma "o ARG dos urgentes e declarado so antes do passo deles" bash -c "[ \"\$(grep -c 'ARG PACOTES_URGENTES' '$CF')\" = 1 ]"
 afirma "os scripts da imagem sao executaveis e passam no sh -n" bash -c "sh -n '$REPO/container/apt-corte.sh' && sh -n '$REPO/container/pacotes-urgentes.sh'"
 

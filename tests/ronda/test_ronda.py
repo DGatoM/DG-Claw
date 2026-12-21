@@ -3852,6 +3852,16 @@ class ImagemDosAgentes(Base):
         self.assertEqual(sorted(a["onde"]), ["imagem dos agentes: pacote openssl", "sistema: pacote openssl"])
         self.assertIn("openssl", {x["pacote"] for x in self.urgentes()["urgentes"]})
 
+    def test_correcao_so_do_ubuntu_pro_nao_entra_na_lista_de_urgentes(self):
+        # A imagem usa o arquivo comum do Ubuntu, que nunca terá a correção do Pro (ESM). Se ela entrasse na lista, o passo da
+        # imagem não acharia candidata e travaria toda construção para sempre.
+        self.vuln_imagem()
+        S["osv_vulns"]["UBUNTU-CVE-2026-70001"]["affected"][0]["package"]["ecosystem"] = ECO.replace("Ubuntu:", "Ubuntu:Pro:", 1)
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"), "o achado continua aberto e visível")
+        self.assertEqual(self.urgentes()["urgentes"], [])
+
     def test_rodada_parcial_nao_apaga_urgente_anterior(self):
         self.vuln_imagem()
         self.ronda("executar", "--sem-avisar")
