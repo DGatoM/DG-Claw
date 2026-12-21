@@ -7,8 +7,8 @@
 //   4. o padrão: Claude, na assinatura, modelo padrão.
 //
 // Escolha inválida NUNCA derruba a sessão: é registrada pelo chamador (o que veio,
-// de onde, o que fazer). Se só o MODELO é inválido, valem o provedor e a forma de pagar
-// escolhidos, com o modelo padrão deles: trocar de provedor pediria o login de outra conta.
+// de onde, o que fazer). Se o nível diz o provedor e só o MODELO é inválido, valem o provedor e a forma
+// de pagar escolhidos, com o modelo padrão deles: trocar de provedor pediria o login de outra conta.
 // Nos outros casos a resolução cai para o nível seguinte. Quem manda no
 // agente do cliente não pode ficar fora do ar por causa de um modelo que saiu da
 // lista do Codex na semana passada.
@@ -200,7 +200,8 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       return { escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat };
     } catch (err) {
       if (!(err instanceof ErroCatalogo)) throw err;
-      const semModelo = n.model ? validarSemModelo(cat, nome, n.auth ?? "assinatura") : null;
+      // Só o nível que diz o provedor o mantém: um nível que só traz o modelo não escolheu provedor nenhum.
+      const semModelo = n.provider && n.model ? validarSemModelo(cat, nome, n.auth ?? "assinatura") : null;
       if (semModelo) {
         problemas.push({
           motivo: `${n.nome} tem um modelo inválido: ${err.message}`,

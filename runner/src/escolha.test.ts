@@ -84,6 +84,24 @@ test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo p
   assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "provedor.json" });
 });
 
+test("sessão que só declara um modelo inválido segue para o config, sem trocar de provedor", () => {
+  const r = resolverEscolha({
+    arquivoProvedor: arquivoProvedor(),
+    sessao: { model: "modelo-antigo" },
+    config: { provider: "codex-cli", auth: "api" },
+    catalogo,
+  });
+  assert.deepEqual(r.escolha, { provedor: "codex", auth: "api", modelo: "", origem: "descritor" });
+});
+
+test("forma de pagar com nome herdado do protótipo é recusada, com e sem modelo", () => {
+  for (const model of ["", "gpt-inexistente"]) {
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "constructor", model }, catalogo });
+    assert.equal(r.escolha.origem, "padrao");
+    assert.match(r.problemas[0].motivo, model ? /inválida/ : /Forma de pagar 'constructor' não existe/);
+  }
+});
+
 test("provedor indisponível e provedor desconhecido caem para o padrão", () => {
   const arq = arquivoProvedor();
   const casos: Array<[Record<string, string>, RegExp]> = [

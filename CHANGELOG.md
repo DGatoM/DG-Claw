@@ -17,7 +17,8 @@ o Claude e para o Codex.
 
 O runner novo chega aos agentes quando a imagem deles é reconstruída, o que a atualização normal já faz: peça ao Admin
 "atualiza o DG Claw". Antes de atualizar, dá para resolver pelo painel do agente: em Status, no cartão "Modelo e
-autenticação", clique em Trocar, escolha Codex, na assinatura, com o modelo "Padrão do provedor", e confirme.
+autenticação", clique em Trocar, escolha o provedor e a forma de pagar que o agente já deveria usar (por exemplo, Codex na
+assinatura ou Codex na API), deixe o modelo em "Padrão do provedor" e confirme.
 
 ## [1.2.2] - 2026-12-16
 
