@@ -28,9 +28,9 @@ no branch principal todo dia), ela passa a ser segurada e avisa o motivo. Para e
 liberar aquele agente (`dgclaw agente publicar-sozinho <agente> ligar`) e reinicie o agente quando ele estiver ocioso.
 Quem não tem rotina assim não precisa fazer nada. A liberação não se perde ao atualizar, reparar ou recriar o agente.
 
-Um agente que estava parado quando você atualizou guarda o container antigo, que ainda não tem a proteção. Se você o iniciar
-assim, ele volta a publicar sem a trava. Antes de iniciar um agente parado, recrie o container dele
-(`sudo dgclaw agente recriar <agente>`) e só então inicie (`dgclaw agente iniciar <agente>`). A proteção passa a valer em
+Um agente que estava parado quando você atualizou guarda o container antigo, que ainda não tem a proteção. Se você só o
+iniciar, ele trabalha sem a trava. Quando for usar um agente parado, inicie (`sudo dgclaw agente iniciar <agente>`) e logo
+em seguida recrie (`sudo dgclaw agente recriar <agente>`): recriar um agente parado, sem iniciar antes, não muda nada. A proteção passa a valer em
 cada agente a partir da sessão que sobe depois de ele ter o container novo: nos agentes que estavam ligados, o
 `dgclaw atualizar` já recria o container, e a conversa que estava aberta só muda quando for reiniciada.
 
