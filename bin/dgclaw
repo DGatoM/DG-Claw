@@ -3798,6 +3798,7 @@ imagem_inventario_gravar() {
     fi
     ano="${BASH_REMATCH[1]}"; mes="${BASH_REMATCH[2]}"
     if [ "$mes" = 04 ] && [ $(( 10#$ano % 2 )) -eq 0 ]; then eco="Ubuntu:$versao:LTS"; else eco="Ubuntu:$versao"; fi
+    # shellcheck disable=SC2016 # o formato do dpkg-query (${Package}...) vai literal para dentro da imagem
     if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint dpkg-query "$ref" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
         aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
