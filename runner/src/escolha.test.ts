@@ -98,7 +98,17 @@ test("forma de pagar com nome herdado do protótipo é recusada, com e sem model
   for (const model of ["", "gpt-inexistente"]) {
     const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "constructor", model }, catalogo });
     assert.equal(r.escolha.origem, "padrao");
-    assert.match(r.problemas[0].motivo, model ? /inválida/ : /Forma de pagar 'constructor' não existe/);
+    assert.match(r.problemas[0].motivo, /Forma de pagar 'constructor' não existe/);
+  }
+});
+
+test("forma de pagar nula no catálogo é recusada, com e sem modelo", () => {
+  const cat = structuredClone(catalogo);
+  (cat.provedores.codex.auth as Record<string, unknown>).api = null;
+  for (const model of ["", "gpt-inexistente"]) {
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "api", model }, catalogo: cat });
+    assert.equal(r.escolha.origem, "padrao");
+    assert.match(r.problemas[0].motivo, /Forma de pagar 'api' não existe/);
   }
 });
 

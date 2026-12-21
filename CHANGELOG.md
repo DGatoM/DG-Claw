@@ -16,9 +16,11 @@ o Claude e para o Codex.
 ### Como atualizar (modelo fora da lista)
 
 O runner novo chega aos agentes quando a imagem deles é reconstruída, o que a atualização normal já faz: peça ao Admin
-"atualiza o DG Claw". Antes de atualizar, dá para resolver pelo painel do agente: em Status, no cartão "Modelo e
-autenticação", clique em Trocar, escolha o provedor e a forma de pagar que o agente já deveria usar (por exemplo, Codex na
-assinatura ou Codex na API), deixe o modelo em "Padrão do provedor" e confirme.
+"atualiza o DG Claw". Um agente que você deixou parado continua com a imagem antiga: quando quiser usá-lo de novo, peça
+ao Admin para recriar esse agente com a imagem nova antes de ligar. Antes de atualizar, dá para resolver pelo painel do
+agente: em Status, no cartão "Modelo e autenticação", clique em Trocar, escolha o provedor e a forma de pagar que o
+agente já deveria usar (por exemplo, Codex na assinatura ou Codex na API), deixe o modelo em "Padrão do provedor" e
+confirme.
 
 ## [1.2.2] - 2026-12-16
 
