@@ -66,7 +66,7 @@ test("escolha inválida é registrada e cai para o próximo nível, sem derrubar
 test("modelo fora da lista, provedor indisponível e provedor desconhecido caem para o padrão", () => {
   const arq = arquivoProvedor();
   const casos: Array<[Record<string, string>, RegExp]> = [
-    [{ provider: "claude", model: "gpt-5" }, /Modelo 'gpt-5' não existe para Claude/],
+    [{ provider: "claude", model: "gpt-5" }, /O modelo informado não existe para Claude/],
     [{ provider: "gemini" }, /Gemini CLI ainda não está disponível/],
     [{ provider: "llama" }, /não conhece/],
   ];
@@ -123,4 +123,19 @@ test("o catálogo ilegível deixa só o padrão possível, com o motivo", () => 
   assert.ok(carregar().provedores.codex.disponivel);
   assert.equal(provedorDoVocabulario("local-cli"), "claude");
   assert.equal(provedorDoVocabulario("codex-cli"), "codex");
+});
+
+// Montada em pedaços para o gitleaks não ler o teste como uma chave de verdade.
+const CHAVE_FALSA = "sk-" + "teste-" + "x".repeat(24);
+
+test("o valor digitado do modelo não aparece nos problemas, nem com a forma de pagar também inválida", () => {
+  for (const config of [
+    { provider: "codex-cli", model: CHAVE_FALSA },
+    { provider: "claude", auth: "assinatura", model: CHAVE_FALSA },
+    { provider: "codex-cli", auth: "token", model: CHAVE_FALSA },
+  ]) {
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome: pastaTemporaria("sem-cache") });
+    assert.ok(r.problemas.length > 0, JSON.stringify(config));
+    assert.equal(JSON.stringify(r.problemas).includes(CHAVE_FALSA), false, JSON.stringify(config));
+  }
 });

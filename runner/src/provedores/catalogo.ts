@@ -158,7 +158,7 @@ export function validar(
   const achado = lista.find((x) => x.id.toLowerCase() === m || (x.apelidos ?? []).some((a) => a.toLowerCase() === m));
   if (!achado) {
     const ids = lista.map((x) => x.id).join(", ") || "(nenhum)";
-    throw new ErroCatalogo(`Modelo '${modelo}' não existe para ${p.nome} ${p.auth[auth].nome}. Os válidos: ${ids}.`);
+    throw new ErroCatalogo(`O modelo informado não existe para ${p.nome} ${p.auth[auth].nome}. Os válidos: ${ids}.`);
   }
   return { provedor: id, auth, modelo: achado.id };
 }

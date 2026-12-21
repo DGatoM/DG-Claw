@@ -7,6 +7,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**O valor digitado como modelo deixa de ir para os erros e logs novos.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
+
+### Como atualizar (chave colada no campo de modelo)
+
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta: ela pode estar
+nos logs e backups antigos do servidor, em cópias que você mandou para alguém, e um agente que não foi recriado nesta
+atualização (por exemplo, porque estava parado) ainda grava esse valor no log quando liga. Revogue a chave no site do
+provedor, cadastre a nova no cofre e deixe no campo de modelo um modelo da lista (ou vazio, para usar o padrão).
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.

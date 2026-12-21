@@ -122,7 +122,7 @@ test("POST /api/provedor recusa chave e segredo com 400, sem repetir o valor", a
 test("POST /api/provedor valida pelo catálogo, em português", async () => {
   const casos: Array<[Record<string, unknown>, RegExp]> = [
     [{ provedor: "codex", auth: "token" }, /Forma de pagar 'token' não existe para Codex/],
-    [{ provedor: "claude", auth: "assinatura", modelo: "gpt-5" }, /Modelo 'gpt-5' não existe para Claude/],
+    [{ provedor: "claude", auth: "assinatura", modelo: "gpt-5" }, /O modelo informado não existe para Claude/],
     [{ provedor: "gemini", auth: "api" }, /Gemini CLI ainda não está disponível/],
     [{ provedor: "xyz" }, /Provedor 'xyz' não existe/],
   ];
@@ -230,6 +230,35 @@ test("login assistido pelas rotas: link, código, concluído, e a sessão presa 
   const conf = await req("GET", "/api/provedor");
   assert.equal(conf.corpo.conferido.ok, true, "o cache da conferência foi invalidado pelo login");
   assert.equal(lerTexto(amb.logDoRunner).includes("abc123-xyz"), false);
+});
+
+test("modelo não reconhecido: o valor digitado não vai ao log, ao estado nem ao GET /api/provedor", async () => {
+  const CHAVE = "sk-" + "teste-" + "x".repeat(24);
+  const arq = (principal as unknown as { arquivoDoProvedor(): string }).arquivoDoProvedor();
+  const semChave = (o: unknown) => assert.equal(JSON.stringify(o).includes(CHAVE), false);
+  try {
+    logarClaude(amb);
+    // Lido sem engolir erro: log ausente ou ilegível derruba o teste em vez de passar vazio.
+    const lerLog = () => fs.readFileSync(amb.logDoRunner, "utf8");
+    for (const [escolha, diagnostico] of [
+      [{ provedor: "codex", auth: "assinatura", modelo: CHAVE }, "O modelo informado não existe para Codex"],
+      [{ provedor: "codex", auth: "token", modelo: CHAVE }, "Forma de pagar 'token' não existe para Codex"],
+    ] as const) {
+      const antes = lerLog().length;
+      fs.writeFileSync(arq, JSON.stringify(escolha));
+      const r = await req("POST", `/api/agents/${ID}/reiniciar`);
+      assert.equal(r.status, 202, "o reinício foi aceito");
+      await esperarAte(() => lerLog().slice(antes).includes(diagnostico), 8_000, `diagnóstico no log: ${diagnostico}`);
+      await esperarAte(() => principal.estado.status === "idle", 8_000, "idle");
+      const g = await req("GET", "/api/provedor");
+      assert.equal(g.corpo.provedor, "claude", "cai no nível seguinte, como antes");
+      semChave(g.corpo);
+      semChave(principal.estado);
+      assert.equal(lerLog().slice(antes).includes(CHAVE), false, "o valor digitado não vai para o log do runner");
+    }
+  } finally {
+    fs.rmSync(arq, { force: true });
+  }
 });
 
 test("login expirado: o turno é recusado com 409 LOGIN_EXPIRADO, a tecla passa, e o login assistido retoma a MESMA sessão", async () => {

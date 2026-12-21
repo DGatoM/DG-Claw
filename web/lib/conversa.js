@@ -478,8 +478,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         esquece(`rotulo|${agente.slug}`);
       } else {
         valor = reservaDoRotulo(agente);
-        const motivo = r.ok ? 'a resposta não trouxe o campo "rotulo"' : r.erro;
-        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes ("${valor}").`);
+        // Texto livre do runner (error/howToFix) não entra no log: pode trazer o que foi digitado como modelo.
+        const motivo = r.ok ? 'a resposta não trouxe o campo "rotulo"'
+          : (r.status && r.status !== 404 ? `o runner respondeu /api/provedor com HTTP ${r.status}` : r.erro);
+        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes.`);
       }
       rotulos.set(agente.slug, { ts: relogio(), valor });
       return valor;
