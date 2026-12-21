@@ -730,3 +730,46 @@ test("F: PyPI e npm tambem exigem a MENOR versao que corrige a partir da base", 
   assert.equal(estado(r, "requests").estado, "reprovada");
   assert.match(estado(r, "requests").motivo, /menor versão que corrige/);
 });
+
+// ---------------------------------------------------------------------------
+// C: arquivo de requisitos travado (diretas e transitivas, hashes) e pip no modo estrito
+// ---------------------------------------------------------------------------
+
+test("C: linha com hashes em varias linhas continuadas com barra e lida (formato do pip-compile e do uv)", () => {
+  const travado = `# cabecalho\nrequests==2.34.3 \\\n    ${H("a")} \\\n    ${H("b")}\nidna==3.22 \\\n    ${H("c")}\n`;
+  const dir = repo({ reqAntes: req(["requests", "2.34.2"]), reqDepois: travado });
+  try {
+    const p = coletarPedidos(dir, "HEAD~1").map((x) => `${x.pacote}@${x.versao}`).sort();
+    assert.deepEqual(p, ["idna@3.22", "requests@2.34.3"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("C: requisito sem hash reprova (o arquivo travado precisa do hash de cada pacote)", () => {
+  quebra({ reqDepois: "requests==2.34.2\n" }, /linha 1: falta o --hash=sha256/);
+  quebra({ reqDepois: req(["requests", "2.34.2"]) + "idna==3.22\n" }, /linha 2: falta o --hash/);
+});
+
+test("C: pip install sem --require-hashes, --no-deps ou --only-binary reprova", () => {
+  for (const faltando of ["--require-hashes", "--no-deps", "--only-binary=:all:"]) {
+    const cfSem = cf().replace(` ${faltando}`, "");
+    quebra({ containerDepois: cfSem }, new RegExp(`o pip install precisa de ${faltando.replace(/[-.=:]/g, "\\$&")}`));
+  }
+});
+
+test("C: transitiva nova nao herda a dispensa da direta: ou tem 7 dias, ou tem aviso proprio", async () => {
+  const antes = req(["requests", "2.34.2"]);
+  const depois = req(["requests", "2.34.3"], ["idna", "3.22"]);
+  const urgentes = [{ ecossistema: "PyPI", pacote: "requests", versao: "2.34.3", aviso: GHSA }];
+  const aviso = osv({ pacote: "requests", eco: "PyPI", fixed: "2.34.3", introduced: "2.0.0" });
+  const datas = { "requests@2.34.3": ha(1), "idna@3.22": ha(2) };
+  let r = await roda({ dados: { reqAntes: antes, reqDepois: depois }, urgentes, f: fontes({ datas, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "requests").estado, "urgente");
+  assert.equal(estado(r, "idna").estado, "segurada", "a transitiva de 2 dias continua segurada");
+  // com 7 dias passa; com aviso proprio (entrada propria, aviso que cita o pacote dela) tambem
+  r = await roda({ dados: { reqAntes: antes, reqDepois: depois }, urgentes, f: fontes({ datas: { ...datas, "idna@3.22": ha(8) }, avisos: { [GHSA]: aviso } }) });
+  assert.equal(estado(r, "idna").estado, "ok");
+  const proprio = [...urgentes, { ecossistema: "PyPI", pacote: "idna", versao: "3.22", aviso: "GHSA-wxyz-wxyz-wxyz" }];
+  const avisoIdna = osv({ id: "GHSA-wxyz-wxyz-wxyz", pacote: "idna", eco: "PyPI", fixed: "3.22", introduced: "0" });
+  r = await roda({ dados: { reqAntes: antes, reqDepois: depois }, urgentes: proprio, f: fontes({ datas, avisos: { [GHSA]: aviso, "GHSA-wxyz-wxyz-wxyz": avisoIdna } }) });
+  assert.equal(estado(r, "idna").estado, "urgente");
+});

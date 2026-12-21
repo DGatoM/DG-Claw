@@ -3787,8 +3787,9 @@ imagem_inventario_gravar() {
     # O id completo vem do arquivo que o proprio build escreveu (--iidfile), lido uma vez: uma tag (latest) pode andar para outra
     # imagem se uma construcao manual se sobrepuser, e o inventario seria de uma imagem e a chave de outra. Arquivo ausente, vazio,
     # com mais de uma linha ou fora do formato (64 caracteres hexadecimais, com ou sem "sha256:") e "ruim": nao guarda nada.
-    if [ -f "$iidfile" ] && [ ! -L "$iidfile" ] && [ "$(wc -l <"$iidfile" 2>/dev/null)" -le 1 ]; then
-        completo="$(head -c 200 "$iidfile" 2>/dev/null | tr -d '\n')" || completo=""
+    if [ -f "$iidfile" ] && [ ! -L "$iidfile" ] && [ "$(wc -c <"$iidfile" 2>/dev/null || echo 999)" -le 100 ]; then
+        completo="$(<"$iidfile")" || completo=""
+        [[ "$completo" != *$'\n'* ]] || completo=""   # uma linha so: duas metades de id em duas linhas nao formam um id
         completo="${completo#sha256:}"
     fi
     if ! [[ "$completo" =~ ^[0-9a-f]{64}$ ]]; then

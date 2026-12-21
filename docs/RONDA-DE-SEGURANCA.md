@@ -32,6 +32,11 @@ O inventário é guardado em `/var/lib/dgclaw/seguranca/inventario.json`:
   é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes. Um agente parado precisa ser iniciado
   antes (`dgclaw agente iniciar <slug>`), porque o `recriar` deixa um container parado como está.
 
+- **Os pacotes Python da imagem**: a ronda lê `container/requisitos-pip.txt` do DG Claw, o arquivo travado que a imagem instala
+  (diretas e transitivas, cada uma com a versão exata). Se o arquivo não existe ou está ruim (UTF-8 inválido, linha fora do formato
+  `nome==versão`, vazio, pasta no lugar do arquivo), a rodada fica **parcial** e o aviso diz a linha, sem copiar o texto dela: não ler
+  não quer dizer "a imagem não tem pacotes Python".
+
 A parte pessoal do inventário (o app e os serviços conectados) é refeita a cada 3 dias e sempre que o DG Claw
 é atualizado. Quando algo novo entra, fica registrado: "acrescentado à ronda em 31/10/2026: Notion via MCP do
 agente luna". Os pacotes do servidor, o kernel e as portas são lidos de novo em toda rodada, porque uma
@@ -341,8 +346,21 @@ troca por uma lista vazia: marca a rodada como **parcial** e avisa. Se o documen
 nem isso dá, o arquivo ruim fica onde está e a construção continua parada; para recomeçar a lista de propósito (o risco é
 a imagem trazer, até a ronda achar de novo, um pacote vulnerável que a lista protegia), rode
 `sudo mv /var/lib/dgclaw/seguranca/imagem-urgentes.json /var/lib/dgclaw/seguranca/imagem-urgentes.json.descartado` e
-depois `sudo dgclaw seguranca rodar`. Uma lista de agentes (`agentes.json`) ilegível também deixa a rodada parcial, em vez
-de contar como "nenhum agente".
+depois `sudo dgclaw seguranca rodar`. Vale o mesmo para a lista de agentes (`agentes.json`): se ela está ruim (ilegível,
+sem a lista `agentes`, com agente sem `slug`), a rodada fica parcial, a cobertura das imagens em uso é dada como incompleta, e o
+arquivo não é alterado. Só a ausência dele quer dizer "nenhum agente ainda".
+
+**Os arquivos de estado têm três situações, e erro nunca vale como vazio.** Ausente (o arquivo não existe), válido e ruim
+(permissão negada, diretório ou link quebrado no lugar do arquivo, mais de 8 MiB, UTF-8 inválido, zero bytes, dois documentos,
+esquema ou tipo errado). Para o **histórico** (`imagem-urgentes.json`) e o **cadastro** (`agentes.json`), ruim nunca é apagado:
+a rodada fica parcial e o aviso diz o que fazer. Para o que é **cache** (`imagens.json` e o inventário guardado pela construção),
+ruim é lido de novo da imagem e regravado, e só se essa leitura também falhar a rodada fica parcial; um achado da imagem nunca é dado como
+corrigido com o inventário incompleto, e os componentes lidos continuam avaliados.
+
+**Ação do catálogo só para o que afeta o servidor.** Um achado que existe só na imagem dos agentes não dispara ação de catálogo (nem a
+aplicada pelo dono, nem a automática, como root): a correção dele é uma imagem nova. Um achado que afeta o servidor **e** a imagem
+dispara a ação, que cuida do servidor, mas ele continua **aberto** (com o que foi feito registrado em `aplicado`) enquanto a imagem não
+for corrigida, e a ação não se repete a cada rodada. O achado do contrato traz `na_imagem` para indicar isso.
 
 **Lista de pacotes da imagem.** A ronda periódica roda numa unidade que não consegue criar o container descartável de uma
 imagem que ainda não está no cache do podman. Por isso o `dgclaw imagem construir`, logo depois de construir, lê o

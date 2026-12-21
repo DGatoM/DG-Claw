@@ -3952,12 +3952,19 @@ class ImagemDosAgentes(Base):
         self.assertTrue(self.json_ronda()["parcial"])
         self.assertIn("imagem dos agentes", json.dumps(self.json_ronda(), ensure_ascii=False))
 
-    def test_inventario_guardado_ilegivel_avisa_e_cai_no_podman(self):
+    def test_inventario_guardado_ruim_cai_no_podman_e_so_avisa_se_a_leitura_tambem_falhar(self):
         self.vuln_imagem()
         self.escreve(self.p("var/lib/dgclaw/seguranca/imagens", self.ATUAL + ".json"), "{quebrado")
         self.ronda("executar", "--sem-avisar")
         self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70001"), "o podman leu a imagem")
-        self.assertIn("ilegível", json.dumps(self.json_ronda(), ensure_ascii=False))
+        self.assertFalse(self.json_ronda()["parcial"], "a releitura deu certo: o cache ruim nao deixa a rodada parcial")
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            self.assertIn("está ruim", f.read(), "mas o log registra o que estava errado")
+        os.unlink(os.path.join(self.stub, "podman", self.ATUAL + ".dpkg"))
+        os.unlink(self.p("var/lib/dgclaw/seguranca/imagens.json"))
+        self.ronda("executar", "--sem-avisar")
+        self.assertTrue(self.json_ronda()["parcial"])
+        self.assertIn("também está ruim", json.dumps(self.json_ronda(), ensure_ascii=False))
 
     def test_orientacao_inclui_recriar_os_agentes_e_a_ordem_do_agente_parado(self):
         self.vuln_imagem()
@@ -4268,6 +4275,11 @@ class EstadoRuim(ImagemDosAgentes):
         a = self.achado("UBUNTU-CVE-2026-70001")
         self.assertEqual(a["estado"], "aberto")
         self.assertIn("imagem", json.dumps(a["onde"], ensure_ascii=False))
+
+
+# EstadoRuim herda so a bancada (setUp e ajudantes) de ImagemDosAgentes: os testes herdados ja rodam na classe de origem.
+for _nome in [n for n in dir(ImagemDosAgentes) if n.startswith("test_") and n not in EstadoRuim.__dict__]:
+    setattr(EstadoRuim, _nome, None)
 
 
 if __name__ == "__main__":

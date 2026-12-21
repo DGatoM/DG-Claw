@@ -17,7 +17,10 @@ Uma versão só vale como **urgente** quando as quatro condições são verdadei
 1. existe um aviso em **fonte oficial**: CVE, GHSA ou a lista KEV da CISA (falhas em exploração);
 2. o aviso cita **aquele pacote** e a **versão corrigida**;
 3. a gravidade é **alta ou crítica**, ou a falha está na KEV;
-4. a versão pedida é a **menor que corrige**, e não a mais nova.
+4. a versão pedida é a **menor que corrige** a partir da versão que já estava na base, e não a mais nova. No Node, o aviso é o do índice
+   oficial (`nodejs/security-wg`): a versão da base precisa estar em `vulnerable`, a pedida em `patched`, e a pedida é a menor
+   de `patched` acima da base na mesma linha (mesmo major). Se o aviso não traz essas faixas, ou elas não se leem, a urgência
+   é recusada e a espera de 7 dias continua.
 
 **Pré-lançamento nunca passa pela via urgente.** Versão de teste (npm: sufixo depois de `-`, como `1.2.4-rc.1`; Python:
 `a`, `b`, `rc` ou `dev`, como `2.0rc1`) só entra pela via comum, depois dos 7 dias. Se a versão que o aviso diz que
@@ -47,7 +50,9 @@ A correção põe a **data de corte** dentro do comando: data nova, camada nova.
 
 **A conferência roda com o verificador da revisão base.** No PR, o job "idade dos pacotes" executa o
 `scripts/conferir-idade-pacotes.mjs` como ele está na base do PR (o commit já aprovado), e lê os arquivos do PR
-(`package-lock.json`, `Containerfile`, `seguranca/pacotes-urgentes.json`) só como dados. Assim, um PR não consegue
+(`package-lock.json`, `Containerfile`, os requisitos do pip, `seguranca/pacotes-urgentes.json`) só como dados, e só pelos blobs do
+commit do PR (`git ls-tree` e `git cat-file`), nunca pelo disco: link simbólico, submódulo ou arquivo acima de 16 MB nesses caminhos
+reprovam, os links dentro de `node_modules` não são lidos, e os erros mostram só o caminho e o número da linha, nunca o conteúdo. Assim, um PR não consegue
 enfraquecer o verificador e se aprovar com ele. Só no PR que introduz o verificador, quando a base ainda não o tem, o job
 usa o do próprio PR e avisa no log.
 
@@ -55,9 +60,14 @@ usa o do próprio PR e avisa no log.
 duplas ou sem aspas): os `ARG` de Claude Code, Codex, Bun, npm, Node e GitHub CLI e a imagem base por digest
 (`FROM ...ubuntu:24.04@sha256:...`), com o mesmo digest nos dois estágios. Só um `FROM` que cita um estágio **já declarado
 antes** por `AS` (sem diferenciar maiúsculas) dispensa o digest; outra imagem, `--platform` com imagem sem digest ou `FROM`
-com variável (`ARG`) reprovam. Os pacotes Python ficam em arquivos de `container/` (`requisitos-pip.txt` e
-`requisitos-pip-ytdlp.txt`, uma linha `nome==versão` cada, a segunda com hash), e o `Containerfile` só pode instalar com
-`pip install -r /tmp/<arquivo>`: pacote direto no comando, linha sem versão fixa ou arquivo ausente reprovam. Um
+com variável (`ARG`) reprovam. Os pacotes Python ficam num arquivo só, `container/requisitos-pip.txt`: as diretas e as
+transitivas, cada linha com `nome==versão` e o `--hash=sha256` de cada arquivo publicado (as wheels de amd64 e de arm64 entram). Ele é gerado de
+`container/requisitos-pip.in` (as diretas), com o comando que está no cabeçalho do arquivo. O `Containerfile` só pode instalar com
+`pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/<arquivo>` (e depois roda `pip check`): pacote direto no comando,
+linha sem versão fixa ou sem hash, arquivo ausente ou uma das três opções faltando reprovam. A ronda de segurança lê o mesmo arquivo
+para saber quais pacotes Python a imagem tem. Cada linha tem a idade conferida, e uma transitiva nova **não herda** a dispensa da
+direta que a trouxe: ou tem 7 dias, ou tem aviso oficial próprio. Se a versão resolvida for recente, o arquivo é gerado com a anterior compatível
+(`--exclude-newer`). Se uma transitiva não tiver wheel para uma das arquiteturas, a geração para, sem afrouxar o `--only-binary`. Um
 `npm-shrinkwrap.json` em qualquer projeto também reprova, porque o npm o prefere ao `package-lock.json` e instalaria uma
 árvore que a conferência não vê. Se um pino sumir ou não puder
 ser lido, a conferência falha com a mensagem do que faltou, em vez de achar que nada mudou. Um digest novo da base
@@ -74,7 +84,7 @@ arquivo do Ubuntu também derruba a construção quando o pacote está instalado
 ignorado). Consulta ao apt ou ao `dpkg-query` com erro derruba do mesmo jeito: erro não conta como "sem candidata" nem como
 "não instalado". A camada que falha não entra no cache, e a imagem atual continua em uso. A ronda não lança na lista uma
 correção que só existe no Ubuntu Pro (ESM), porque o arquivo comum que a imagem usa nunca a teria. Se o arquivo de urgentes
-existe mas não é exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, item inválido), a
+existe mas não é um arquivo comum de até 1 MiB em UTF-8 com exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, UTF-8 inválido, diretório, link quebrado, item inválido), a
 construção também para quando já há imagem; só `"urgentes": []` é lista vazia. O mesmo vale para o `podman image exists`:
 só o código 1 quer dizer "não há imagem"; qualquer outro código é erro e para a construção.
 

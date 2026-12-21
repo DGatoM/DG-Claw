@@ -200,7 +200,7 @@ printf 'sha256:%s\n' "$IID_A" >"$STUB_ESTADO/iid-conteudo"
 construir; rc=$?
 afirma "id com prefixo sha256: e aceito" test -f "$LIB/seguranca/imagens/aaaaaaaaaaaa.json"
 # "ruim" nunca vira id: arquivo vazio, lixo, duas linhas e id curto avisam e nao gravam nada
-for ruim in "" "isto nao e um id" "$IID_A"$'\n'"$IID_B" "${IID_A:0:40}"; do
+for ruim in "" "isto nao e um id" "$IID_A"$'\n'"$IID_B" "${IID_A:0:32}"$'\n'"${IID_A:32}" "${IID_A:0:40}"; do
     rm -f "$LIB/seguranca/imagens/"*.json
     printf '%s' "$ruim" >"$STUB_ESTADO/iid-conteudo"
     construir; rc=$?
