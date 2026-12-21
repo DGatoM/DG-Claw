@@ -1,0 +1,12 @@
+# Pacotes Python do venv da imagem dos agentes: as diretas, com versao exata. Quem as trava (com as transitivas e os hashes) e
+# container/requisitos-pip.txt. Para subir uma versao, mude a linha aqui, gere o .txt de novo (comando no cabecalho dele) e rode
+# node scripts/conferir-idade-pacotes.mjs --base origin/main (versao nova espera 7 dias, salvo correcao com aviso oficial).
+Pillow==13.0.0
+requests==2.34.2
+numpy==2.5.4
+pyyaml==6.0.3
+openpyxl==3.1.5
+pymupdf==1.28.2
+playwright==1.63.0
+yt-dlp==2026.11.23
+yt-dlp-ejs==0.8.0

@@ -107,6 +107,27 @@ item_ruim "dois documentos" '{"formato":1,"urgentes":[]}{"formato":1,"urgentes":
 item_ruim "so espaco" '   ' "nao consegui ler"
 item_ruim "sem a chave urgentes" '{"formato":1}' "nao consegui ler"
 item_ruim "lista que nao e lista" '{"formato":1,"urgentes":{}}' "nao consegui ler"
+# ruim por causa da leitura, nao do formato: UTF-8 invalido, diretorio, link quebrado, tamanho acima do limite
+item_ruim "UTF-8 invalido" $'{"formato":1,"urgentes":[],"x":"\xff\xfe"}' "nao consegui ler"
+item_ruim "lista no lugar de objeto" '[]' "nao consegui ler"
+item_ruim "campo urgentes com tipo errado" '{"formato":1,"urgentes":"x"}' "nao consegui ler"
+ruim_especial() {
+    local rotulo="$1"
+    : >"$STUB_LOG"
+    construir; rc=$?
+    igual "$rotulo: com imagem pronta a construcao para" "1" "$rc"
+    afirma "$rotulo: o erro diz que nao conseguiu ler" grep -q "nao consegui ler" "$TMP/o.txt"
+    nega "$rotulo: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
+}
+rm -f "$URG"; mkdir "$URG"
+ruim_especial "diretorio no lugar do arquivo"
+rmdir "$URG"
+ln -s "$TMP/nao-existe" "$URG"
+ruim_especial "link quebrado"
+rm -f "$URG"
+head -c 1048577 /dev/zero | tr '\0' ' ' >"$URG"
+ruim_especial "arquivo acima de 1 MiB"
+rm -f "$URG"
 : >"$STUB_LOG"
 : >"$URG"
 : >"$STUB_LOG"
@@ -383,7 +404,7 @@ afirma "os urgentes rodam depois de o corte sair" bash -c "
   corte=\$(grep -n 'rm -f /etc/apt/apt.conf.d/50dgclaw-corte' '$CF' | head -1 | cut -d: -f1)
   urg=\$(grep -n 'pacotes-urgentes.sh && rm' '$CF' | head -1 | cut -d: -f1)
   [ \"\$urg\" -gt \"\$corte\" ]"
-afirma "o pip da imagem usa so arquivos de requisitos copiados de container/" bash -c "grep -q '^COPY container/requisitos-pip.txt container/requisitos-pip-ytdlp.txt /tmp/' '$CF' && [ \"\$(grep -c 'pip install' '$CF' | head -1)\" -ge 2 ] && ! grep -E \"^[^#]*pip install[^&]*'[A-Za-z]+==\" '$CF'"
+afirma "o pip da imagem usa so o arquivo travado de container/, com hashes, sem dependencias e so wheel, e depois confere" bash -c "grep -q '^COPY container/requisitos-pip.txt /tmp/' '$CF' && grep -q 'pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/requisitos-pip.txt' '$CF' && grep -q '/opt/venv/bin/pip check' '$CF' && [ \"\$(grep -c '^[^#]*pip install' '$CF')\" = 1 ] && ! grep -E \"^[^#]*pip install[^&]*'[A-Za-z]+==\" '$CF' && [ ! -e '$REPO/container/requisitos-pip-ytdlp.txt' ]"
 afirma "o ARG dos urgentes e declarado so antes do passo deles" bash -c "[ \"\$(grep -c 'ARG PACOTES_URGENTES' '$CF')\" = 1 ]"
 afirma "os scripts da imagem sao executaveis e passam no sh -n" bash -c "sh -n '$REPO/container/apt-corte.sh' && sh -n '$REPO/container/pacotes-urgentes.sh'"
 

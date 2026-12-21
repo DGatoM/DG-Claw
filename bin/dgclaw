@@ -3741,11 +3741,14 @@ imagem_urgentes_ler() {
     IMAGEM_URGENTES=""
     [ -e "$arq" ] || [ -L "$arq" ] || return 0
     # Exatamente UM documento JSON: arquivo vazio, so espaco ou dois documentos nao servem (jq sem entrada sai com 0 e nao valida nada).
-    if ! linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
+    # Ausente, valido e ruim sao tres estados: so arquivo comum (nao diretorio nem link quebrado), de ate 1 MiB, em UTF-8 de verdade
+    # (o jq troca byte invalido por um caractere de substituicao e segue) e com o formato certo e valido. O resto e ruim.
+    if ! { [ -f "$arq" ] && [ "$(stat -L -c %s "$arq" 2>/dev/null || echo 9999999)" -le 1048576 ] && iconv -f UTF-8 -t UTF-8 <"$arq" >/dev/null 2>&1 \
+           && linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
                             if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
                               .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string") then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
-                            else error("formato") end end' "$arq" 2>/dev/null)"; then
-        motivo="nao consegui ler $arq (esperava um unico documento JSON no formato 1, com a lista 'urgentes', mesmo que vazia)"
+                            else error("formato") end end' "$arq" 2>/dev/null)"; }; then
+        motivo="nao consegui ler $arq (esperava um arquivo comum de ate 1 MiB, em UTF-8, com um unico documento JSON no formato 1 e a lista 'urgentes', mesmo que vazia)"
     else
         while IFS= read -r linha; do
             [ -n "$linha" ] || continue
@@ -3836,7 +3839,7 @@ imagem_construir() {
             [ -f "$ctx/container/Containerfile" ] || falha "nao achei $ctx/container/Containerfile." "reinstale o DG Claw com o instalador."
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
             criar_pasta 750 0:0 "$DG_LOG"
-            exigir_ferramentas jq curl
+            exigir_ferramentas jq curl iconv
             local corte="" semana="" urgentes="" arq
             arq="$(imagem_arquitetura)"
             # A semana vai sempre ao build, mesmo sem snapshot (arm64, ou snapshot fora do ar na primeira instalacao):

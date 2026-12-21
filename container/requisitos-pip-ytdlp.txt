@@ -1,4 +1,0 @@
-# yt-dlp e yt-dlp-ejs: versao e hash fixos (pip --require-hashes, sem dependencias, so wheel), porque o yt-dlp roda com a
-# sessao do agente.
-yt-dlp==2026.11.23 --hash=sha256:e9188e0c559905f7ee05acc1ba0b6fb3f310e7565bf6dea5f62b5300e0775e35
-yt-dlp-ejs==0.8.0 --hash=sha256:79300e5fca7f937a1eeede11f0456862c1b41107ce1d726871e0207424f4bdb4

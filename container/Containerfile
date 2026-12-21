@@ -167,17 +167,19 @@ LABEL dgclaw.configuracao-administrada="1"
 # venv Python padrão. Existe para contornar o bloqueio PEP 668 do Ubuntu sem
 # --break-system-packages: o agente instala o que precisar com "pip install" normal.
 # playwright entra só como pacote; o navegador é do perfil COM_NAVEGADOR=1.
-# yt-dlp vem do pip porque é o jeito que recebe atualização (o do apt envelhece). Ele e o yt-dlp-ejs vão num passo próprio,
-# com versão e hash fixos (--require-hashes, sem dependências, só wheel), porque o yt-dlp roda com a sessão do agente. O yt-dlp-ejs resolve o desafio de JavaScript do YouTube (rodando no node da imagem); sem ele o download
-# falha mesmo com cookies. O link em /usr/local/bin deixa o comando achável por serviço que não herda o
-# PATH da imagem (unidade systemd do runner).
-# Os requisitos ficam em arquivos de container/ (nome==versão em cada linha), lidos pela conferência de idade do
-# repositório: o Containerfile só pode usar `pip install -r` com eles.
-COPY container/requisitos-pip.txt container/requisitos-pip-ytdlp.txt /tmp/
+# yt-dlp vem do pip porque e o jeito que recebe atualizacao (o do apt envelhece); ele roda com a sessao do agente. O yt-dlp-ejs
+# resolve o desafio de JavaScript do YouTube (rodando no node da imagem); sem ele o download falha mesmo com cookies. O link em
+# /usr/local/bin deixa o comando achavel por servico que nao herda o PATH da imagem (unidade systemd do runner).
+# Todos os pacotes Python (diretos e transitivos) estao travados em container/requisitos-pip.txt, com versao exata e hash de cada
+# arquivo (gerado de container/requisitos-pip.in; o comando esta no cabecalho do arquivo). O pip so instala o que esta nele:
+# --require-hashes recusa arquivo com hash diferente ou pacote sem hash, --no-deps impede que ele resolva dependencia sozinho e
+# --only-binary=:all: recusa compilar codigo baixado. O `pip check` falha a construcao se faltar uma dependencia. A conferencia de
+# idade do repositorio le este mesmo arquivo: o Containerfile so pode usar `pip install -r` com ele.
+COPY container/requisitos-pip.txt /tmp/
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requisitos-pip.txt \
-    && /opt/venv/bin/pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/requisitos-pip-ytdlp.txt \
-    && rm -f /tmp/requisitos-pip.txt /tmp/requisitos-pip-ytdlp.txt \
+    && /opt/venv/bin/pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/requisitos-pip.txt \
+    && /opt/venv/bin/pip check \
+    && rm -f /tmp/requisitos-pip.txt \
     && ln -s /opt/venv/bin/yt-dlp /usr/local/bin/yt-dlp
 # Configuração do sistema do yt-dlp (root:root 0644): só diz qual runtime de JavaScript usar. Cookies não entram
 # aqui; o agente os pede na própria chamada, e só para o YouTube.
