@@ -7,6 +7,18 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no runner: agente do Codex com modelo fora da lista pedia o login do Claude.** Quando o modelo gravado no
+cadastro do agente não estava na lista do Codex, o runner descartava a escolha inteira e subia no padrão, que é o Claude.
+O agente aparecia como Codex no cadastro, mas a conversa mostrava "Conectar o seu Claude" e recusava as mensagens. Agora
+o runner mantém o provedor e a forma de pagar escolhidos, usa o modelo padrão deles e registra o motivo no log. Vale para
+o Claude e para o Codex.
+
+### Como atualizar (modelo fora da lista)
+
+O runner novo chega aos agentes quando a imagem deles é reconstruída, o que a atualização normal já faz: peça ao Admin
+"atualiza o DG Claw". Antes de atualizar, dá para resolver pelo painel do agente: em Status, no cartão "Modelo e
+autenticação", clique em Trocar, escolha Codex, na assinatura, com o modelo "Padrão do provedor", e confirme.
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.

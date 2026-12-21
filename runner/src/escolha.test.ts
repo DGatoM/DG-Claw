@@ -63,10 +63,30 @@ test("escolha inválida é registrada e cai para o próximo nível, sem derrubar
   assert.match(r.problemas[0].comoResolver, /próximo nível/);
 });
 
-test("modelo fora da lista, provedor indisponível e provedor desconhecido caem para o padrão", () => {
+test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo padrão", () => {
+  const codexHome = pastaTemporaria("sem-cache");
+  const casos: Array<[Record<string, string>, string, string]> = [
+    [{ provider: "codex-cli", auth: "assinatura", model: "gpt-inexistente" }, "codex", "assinatura"],
+    [{ provider: "codex-cli", auth: "api", model: "gpt-inexistente" }, "codex", "api"],
+    [{ provider: "local-cli", auth: "token", model: "gpt-5" }, "claude", "token"],
+  ];
+  for (const [config, provedor, auth] of casos) {
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome });
+    assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
+    assert.equal(r.problemas.length, 1);
+    assert.match(r.problemas[0].motivo, new RegExp(`Modelo '${config.model}' não existe`));
+    assert.match(r.problemas[0].comoResolver, /modelo padrão/);
+  }
+  // No provedor.json também: a escolha do painel não é trocada pela do descritor.
+  const arq = arquivoProvedor();
+  fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHome });
+  assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "provedor.json" });
+});
+
+test("provedor indisponível e provedor desconhecido caem para o padrão", () => {
   const arq = arquivoProvedor();
   const casos: Array<[Record<string, string>, RegExp]> = [
-    [{ provider: "claude", model: "gpt-5" }, /Modelo 'gpt-5' não existe para Claude/],
     [{ provider: "gemini" }, /Gemini CLI ainda não está disponível/],
     [{ provider: "llama" }, /não conhece/],
   ];

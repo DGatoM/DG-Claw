@@ -177,7 +177,8 @@ a partir da pasta do runner).
 (não passa `--model`/`-m`).
 
 **Precedência da escolha** (a primeira válida vence; uma inválida é registrada com o que veio,
-de onde, e o que fazer, e cai para a seguinte, sem derrubar a principal):
+de onde, e o que fazer, e cai para a seguinte, sem derrubar a principal; quando só o modelo é
+inválido, valem o provedor e a forma de pagar daquele nível, com o modelo padrão):
 
 1. `provedor.json` da sessão (`<pasta de estado>/provedor.json`; paralela em
    `sessoes/<id>/provedor.json`), escrito só pelo runner;
