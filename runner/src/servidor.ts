@@ -67,6 +67,14 @@ async function conferirRevisao(req: http.IncomingMessage, res: http.ServerRespon
   return true;
 }
 
+/** A mensagem veio do chat do dono? O envelope do painel é `<dgchat ...>texto</dgchat>` e o do colaborador leva `colaborador_id`. Rotina,
+ *  `<plataforma>`, canal externo e qualquer outro formato não valem. Os atributos do envelope não têm `>` nem aspas soltas (o painel os
+ *  limpa), então o fim da abertura é o primeiro `>`. */
+function mensagemDoDono(texto: string): boolean {
+  const m = /^<dgchat\b([^>]*)>/.exec(texto.slice(0, 1_000));
+  return m !== null && texto.endsWith("</dgchat>") && !/\bcolaborador_id\s*=/.test(m[1]!);
+}
+
 function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   const fila = naFila(s);
   const extra = { naFila: fila, naFilaTotal: s.tamanhoDaFila(),
@@ -465,7 +473,17 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               respostaFilaNaoGravada(res);
               return;
             }
-            json(res, { success: true, data: { enfileirado: true, aguardando: "idle", ...(resultado === "deduplicado" ? { deduplicado: true } : {}) } }, 202);
+            // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
+            // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
+            // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.
+            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && sessao.estado.vida?.situacao === "desistiu" && mensagemDoDono(texto);
+            if (acordaPrincipal) {
+              log.info(sessao.a("entrada"), "mensagem do dono com a retomada automática desistida: subo a conversa (a mensagem sai quando ela ficar ociosa)");
+              sessao.subir("retomar").catch((err: unknown) =>
+                log.erro(sessao.a("entrada"), `não consegui subir a conversa por causa da mensagem do dono: ${err instanceof Error ? err.message : String(err)}`, "usar o botão Reiniciar do painel; a mensagem continua na fila"),
+              );
+            }
+            json(res, { success: true, data: { enfileirado: true, aguardando: "idle", ...(resultado === "deduplicado" ? { deduplicado: true } : {}), ...(acordaPrincipal ? { acordando: true } : {}) } }, 202);
             return;
           }
           if (!sessao.temPtyVivo()) {

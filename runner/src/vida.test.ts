@@ -1784,6 +1784,29 @@ test("seguidas: um turno concluído no meio zera a contagem (Codex, pelo turno d
   encerrar(m);
 });
 
+test("seguidas: o turno do recado de conferência (que só pergunta ao dono) não zera a contagem", async () => {
+  const antes = recados().length;
+  gravarTranscriptDoClaude(SID_BOOT);
+  logarClaude(amb);
+  const m = await montar("claude", {}, {
+    sessionId: SID_BOOT,
+    vidaJson: { sessionId: SID_BOOT, em: Date.now() - 1_000, esperandoPessoa: false, reinicios: [], retomadas: [], retomadaEmCurso: false, seguidas: 2 },
+  });
+  await m.s.subir("retomar");
+  await esperarAte(() => recados().length === antes + 1, 20_000, "o recado de conferência");
+  assert.equal(recados().at(-1), recadoDeConferencia());
+  assert.equal(seguidasNoArquivo(m), 3, "a partida com turno aberto somou 1");
+  // O turno do recado termina (Stop real confirmado pelo idle): o trabalho de verdade não foi concluído, então nada zera.
+  await esperarAte(() => m.s.estado.status === "working", 8_000, "o turno do recado abrir");
+  await esperarAte(() => m.s.estado.status === "idle", 20_000, "o turno do recado terminar");
+  await dormir(1_500);
+  assert.equal(seguidasNoArquivo(m), 3, "o turno de conferência não zera");
+  // Um trabalho de verdade depois dele zera.
+  await m.s.digitarEEnviar("trabalho curto");
+  await esperarAte(() => seguidasNoArquivo(m) === 0, 20_000, "o trabalho de verdade zerar a contagem");
+  encerrar(m);
+});
+
 test("seguidas: desligamento limpo (SIGTERM) entre as quedas não soma e não zera", async () => {
   const id = `vida-seguidas-sigterm-${Date.now()}`;
   const m = await subirClaude({}, { idFixo: id });

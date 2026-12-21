@@ -945,16 +945,88 @@ test("POST /input: cliente que desiste durante o despertar da paralela dormindo 
   }
 });
 
-test("POST /api/agents/<id>/reiniciar com spawnEm de outro terminal: 409 SPAWN_DIFERENTE, nada é parado; o card publica o spawnEm", async () => {
+test("reiniciar e revive com revisao: o card publica a revisao, a velha dá 409, a ilegível dá 400 e nada é parado antes da conferência", async () => {
   await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 8_000, "o agente ficar ocioso");
   const card = await req("GET", `/api/agents/${ID}`);
-  assert.equal(typeof card.corpo.data.spawnEm, "number");
-  assert.equal(card.corpo.data.spawnEm, principal.spawnEm);
+  assert.match(card.corpo.data.revisao, /^[0-9a-f]{8}:[0-9]+$/);
+  assert.equal(card.corpo.data.revisao, principal.revisao);
   const procAntes = principal.proc;
   const antes = ptys().length;
-  const r = await req("POST", `/api/agents/${ID}/reiniciar`, { spawnEm: principal.spawnEm - 1 });
-  assert.equal(r.status, 409);
-  assert.equal(r.corpo.code, "SPAWN_DIFERENTE");
-  assert.equal(principal.proc, procAntes, "o terminal não foi parado");
-  assert.equal(ptys().length, antes);
+  const intacto = () => {
+    assert.equal(principal.proc, procAntes, "o terminal não foi parado");
+    assert.equal(ptys().length, antes);
+  };
+  const cru = (rota: string, corpo: string) =>
+    fetch(`http://127.0.0.1:${porta}${rota}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: corpo }).then(async (r) => ({ status: r.status, corpo: await r.json() as any }));
+  for (const rota of [`/api/agents/${ID}/reiniciar`, `/api/agents/${ID}/revive`]) {
+    // Revisão de outra partida ou de outro momento: 409.
+    const velha = await req("POST", rota, { revisao: "00000000:0" });
+    assert.equal(velha.status, 409, rota);
+    assert.equal(velha.corpo.code, "REVISAO_DIFERENTE");
+    // Mudou o turno ou o terminal desde a leitura do card: a revisão lida deixa de valer.
+    principal.mudouODiagnostico();
+    const atrasada = await req("POST", rota, { revisao: card.corpo.data.revisao });
+    assert.equal(atrasada.status, 409, rota);
+    // Não é texto no formato certo: 400.
+    for (const ruim of [{ revisao: 5 }, { revisao: "abc" }, { revisao: null }, { revisao: ["x:1"] }, { revisao: "" }]) {
+      const r = await req("POST", rota, ruim);
+      assert.equal(r.status, 400, `${rota} ${JSON.stringify(ruim)}`);
+      assert.equal(r.corpo.code, "REVISAO_INVALIDA");
+    }
+    // Corpo truncado ou JSON inválido: 400, antes de tocar no terminal.
+    for (const quebrado of ['{"revisao": "0000', "{", "não é json"]) {
+      const r = await cru(rota, quebrado);
+      assert.equal(r.status, 400, `${rota} ${quebrado}`);
+      assert.equal(r.corpo.code, "CORPO_ILEGIVEL");
+    }
+    intacto();
+  }
+  // A revisão de agora vale: o pedido segue (aqui só conferimos o reinício, que sobe de novo o terminal).
+  const certa = await req("POST", `/api/agents/${ID}/reiniciar`, { revisao: principal.revisao });
+  assert.equal(certa.status, 202);
+  await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 10_000, "o agente voltar a ficar ocioso");
+});
+
+test("depois da desistência da retomada automática, só a mensagem do dono pelo chat (injectWhenIdle) sobe a principal; o resto só entra na fila", async () => {
+  await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 8_000, "o agente ficar ocioso");
+  const desistiu = { situacao: "desistiu", causa: "caiu", codigo: 3, sinal: null, tentativas: 5, maximo: 3, proximaEm: null, motivo: "sem_progresso", em: Date.now() } as const;
+  const derrubar = async () => {
+    principal.parar("teste: sessão sem terminal depois da desistência");
+    await esperarAte(() => principal.proc === null, 8_000, "o terminal sair");
+    principal.estado.vida = { ...desistiu };
+    principal.filaQuandoIdle = [];
+  };
+  const env = (extra: string, texto: string) => `<dgchat from="pessoa" chat="c1" msg="m-${Math.random().toString(16).slice(2, 8)}" ts="2026-12-21T12:00:00Z"${extra}>${texto}</dgchat>`;
+  const semDono: Array<[string, string]> = [
+    ["rotina", "<plataforma recado=\"rotina\">confira a agenda</plataforma>"],
+    ["texto solto", "mensagem sem envelope"],
+    ["colaborador", env(' colaborador_id="c_9"', "oi do colaborador")],
+    ["canal externo", "<canal origem=\"whatsapp\">oi</canal>"],
+  ];
+  for (const [nome, texto] of semDono) {
+    await derrubar();
+    const r = await req("POST", `/api/agents/${ID}/input`, { text: texto, injectWhenIdle: true });
+    assert.equal(r.status, 202, nome);
+    assert.equal(r.corpo.data.acordando, undefined, nome);
+    await dormir(400);
+    assert.equal(principal.proc, null, `${nome}: não pode subir a sessão`);
+    assert.equal(principal.tamanhoDaFila(), 1, `${nome}: a mensagem fica na fila`);
+  }
+  // Sem a desistência publicada, a mensagem do dono também só entra na fila (como na main).
+  await derrubar();
+  principal.estado.vida = null;
+  const comum = await req("POST", `/api/agents/${ID}/input`, { text: env("", "mensagem do dono sem desistência"), injectWhenIdle: true });
+  assert.equal(comum.status, 202);
+  assert.equal(comum.corpo.data.acordando, undefined);
+  await dormir(400);
+  assert.equal(principal.proc, null);
+  // Com a desistência e o envelope do dono: entra na fila E sobe a conversa, e sai quando ela ficar ociosa.
+  await derrubar();
+  const texto = env("", "voltou?");
+  const r = await req("POST", `/api/agents/${ID}/input`, { text: texto, injectWhenIdle: true });
+  assert.equal(r.status, 202);
+  assert.equal(r.corpo.data.acordando, true);
+  await esperarAte(() => principal.proc !== null && principal.estado.status === "idle", 10_000, "a principal subir e ficar ociosa");
+  await esperarAte(() => principal.tamanhoDaFila() === 0, 10_000, "a mensagem sair da fila quando a sessão ficou ociosa");
+  principal.filaQuandoIdle = [];
 });

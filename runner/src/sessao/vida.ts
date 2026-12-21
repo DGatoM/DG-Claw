@@ -352,6 +352,8 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
     const retomadas = dados.retomadas.filter((t) => t > corte);
     atualizar({ reinicios, retomadas });
   };
+  /** O tipo do recado que está na fila ou cujo turno está em curso (só na memória: o Stop que o confirma também só vive nela). */
+  let tipoDoRecado: "retomada" | "conferencia" | null = null;
   const limparTurno = (): void => {
     perguntas.clear();
     atualizar({
@@ -362,6 +364,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       stopEm: null,
       ...(temRecado(true) ? {} : { recadoId: null, recadoEstado: null }),
     });
+    if (!temRecado(true)) tipoDoRecado = null;
   };
 
   /** Retidos antigos (entrega incerta de outro pedido) não bloqueiam: só o do próprio recado, conferido por `temRecado`. */
@@ -679,6 +682,7 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       return;
     }
     log.info(area, `recado de retomada na fila${p.esperandoPessoa ? " (o agente esperava uma decisão da pessoa)" : ""}`);
+    tipoDoRecado = p.tipo;
     atualizar({ recadoEstado: "na_fila" });
   };
 
@@ -689,7 +693,9 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
   const aoOcioso = (): void => {
     if (fimDeTurnoVisto) {
       fimDeTurnoVisto = false;
-      if (dados.seguidas !== 0) atualizar({ seguidas: 0 });
+      // O turno do recado de conferência só pergunta ao dono se deve continuar: não é trabalho concluído, então não zera a contagem.
+      const turnoDaConferencia = tipoDoRecado === "conferencia" && dados.retomadaEmCurso;
+      if (dados.seguidas !== 0 && !turnoDaConferencia) atualizar({ seguidas: 0 });
     }
     if (pendente) return tentarInjetar();
     // O recado ainda espera na fila: o turno e a marca dele ficam.
