@@ -3715,6 +3715,20 @@ imagem_snapshot_responde() {
     timeout 40 curl -fsSL --max-time 30 -r 0-0 -o /dev/null "https://snapshot.ubuntu.com/ubuntu/$1/dists/noble-security/InRelease" >/dev/null 2>&1
 }
 
+# imagem_existe <referencia>: UMA decisao para "ja existe imagem?". 0 = existe, 1 = nao existe. Qualquer outro codigo do
+# `podman image exists` (125 e erro de acesso ao armazenamento, por exemplo) e erro, nao "nao existe": a construcao PARA, porque
+# tratar erro como primeira instalacao trocaria uma imagem corrigida por outra sem corte de data e sem os urgentes.
+imagem_existe() {
+    local rc=0
+    podman image exists "$1" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) falha "nao consegui saber se a imagem $1 existe (o podman devolveu o codigo $rc, que e erro e nao 'nao existe'); nao construi a imagem para nao trocar uma imagem que pode estar boa." \
+                 "a imagem atual continua em uso. Veja o motivo com: podman image exists $1; echo \$?   e tente de novo: dgclaw imagem construir --agora" ;;
+    esac
+}
+
 # imagem_urgentes_ler: grava em IMAGEM_URGENTES os urgentes que a ronda de seguranca registrou, no formato
 # "pacote=versao_minima" separados por espaco, em ordem estavel. Arquivo ausente = nenhum urgente. Arquivo que
 # existe mas nao da para ler, com formato errado ou com item invalido (o valor vai para o build do podman e dali
@@ -3725,11 +3739,13 @@ imagem_snapshot_responde() {
 imagem_urgentes_ler() {
     local arq="$DG_LIB/seguranca/imagem-urgentes.json" linhas="" linha pacote versao motivo="" ok=()
     IMAGEM_URGENTES=""
-    [ -e "$arq" ] || return 0
-    if ! linhas="$(jq -r 'if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
-                            .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string") then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
-                          else error("formato") end' "$arq" 2>/dev/null)"; then
-        motivo="nao consegui ler $arq (esperava o formato 1 com a lista 'urgentes')"
+    [ -e "$arq" ] || [ -L "$arq" ] || return 0
+    # Exatamente UM documento JSON: arquivo vazio, so espaco ou dois documentos nao servem (jq sem entrada sai com 0 e nao valida nada).
+    if ! linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
+                            if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
+                              .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string") then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
+                            else error("formato") end end' "$arq" 2>/dev/null)"; then
+        motivo="nao consegui ler $arq (esperava um unico documento JSON no formato 1, com a lista 'urgentes', mesmo que vazia)"
     else
         while IFS= read -r linha; do
             [ -n "$linha" ] || continue
@@ -3744,9 +3760,9 @@ imagem_urgentes_ler() {
         done <<<"$linhas"
     fi
     if [ -n "$motivo" ]; then
-        if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1; then
+        if imagem_existe "$DGCLAW_IMAGEM"; then
             falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
-                  "a imagem atual continua em uso. Rode a ronda de novo para regravar o arquivo (sudo dgclaw seguranca rodar) e tente: dgclaw imagem construir --agora"
+                  "a imagem atual continua em uso. 1) Rode a ronda: sudo dgclaw seguranca rodar. Ela guarda uma copia do arquivo ruim (imagem-urgentes.json.invalido-AAAAMMDD...) e reconstroi a lista com o que achar agora somado aos itens ainda validos dele. 2) Se a ronda disser que nao conseguiu ler nenhum item, o arquivo continua parado de proposito; para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. 3) Depois: dgclaw imagem construir --agora"
         fi
         aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo; renove a imagem depois com: dgclaw imagem construir --agora"
         return 0
@@ -3779,7 +3795,7 @@ imagem_construir() {
             if [ "$arq" = amd64 ]; then
                 corte="$semana"
                 if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
-                    if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1; then
+                    if imagem_existe "$DGCLAW_IMAGEM"; then
                         falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
                               "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
                     fi
