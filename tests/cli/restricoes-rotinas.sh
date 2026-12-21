@@ -182,6 +182,8 @@ nega "o gancho deixa passar o push de branch proprio na forma aceita" grep -q de
 printf '{"config":{"publicarSozinho":true}}\n' >"$ETC/runner.json"
 gancho >"$TMP/g.txt" 2>&1
 afirma "com publicarSozinho no runner.json: o gancho leva --publicar-sozinho" grep -q -- "'--so-reinicio' '--publicar-sozinho'" "$TMP/g.txt"
+gancho '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"gancho-da-rotina"}]}]}}' >"$TMP/g.txt" 2>&1
+afirma "a rotina que ja tem um gancho proprio fica com os dois" grep -q 'gancho-da-rotina.*trava-conversa.js' "$TMP/g.txt"
 gancho '{"autoMemoryEnabled": false}' >"$TMP/g.txt" 2>&1
 afirma "o --settings da rotina e mantido junto com o gancho" grep -q '"autoMemoryEnabled":false.*"hooks"' "$TMP/g.txt"
 printf 'nao e json\n' >"$ETC/runner.json"

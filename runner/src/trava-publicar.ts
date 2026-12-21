@@ -38,6 +38,11 @@ function desembrulhar(texto: string): Comando | null {
     if (!t[0]) { t.shift(); continue; }
     const k = t[0];
     if (PALAVRAS_DE_PREFIXO.has(k)) { t.shift(); continue; }
+    // Redirecionamento antes do comando (`2>/dev/null git push`): sai ele e, quando vem separado, o arquivo. O `&` de `2>&1`
+    // divide comandos, então sobra só o número.
+    const redir = /^\d*(?:>>?\|?|<)(.*)$/.exec(k);
+    if (redir) { t.shift(); if (!redir[1]) t.shift(); continue; }
+    if (/^\d+$/.test(k)) { t.shift(); continue; }
     if (k === "sudo" || k === "doas" || k === "env" || k === "nice") {
       t.shift();
       while (t.length && t[0].startsWith("-")) {
@@ -243,7 +248,8 @@ function analisarPublish(c: Comando): Publicacao | null {
   if (!["npm", "pnpm", "yarn", "bun"].includes(c.nome)) return null;
   if (!c.args.some((k) => SUBCOMANDO_PUBLISH.test(semNeutro(k)))) return null;
   // Simulação só com --dry-run sozinho: --dry-run=false e --no-dry-run publicam de verdade.
-  const simula = c.args.includes("--dry-run") && !c.args.some((k) => k === "--no-dry-run" || k.startsWith("--dry-run="));
+  // `--dry-run false`, com o valor separado, também publica: não vale como simulação.
+  const simula = c.args.includes("--dry-run") && !c.args.some((k, i) => k === "--dry-run" && c.args[i + 1] === "false") && !c.args.some((k) => k === "--no-dry-run" || k.startsWith("--dry-run="));
   return simula ? null : { regra: "publicar-npm", oQue: `${c.nome} publish (também na forma abreviada), que só passa como simulação com --dry-run sozinho` };
 }
 

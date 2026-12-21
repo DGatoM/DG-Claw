@@ -30,7 +30,8 @@ export function autotesteDaTrava(script: string): ResultadoDoAutoteste {
       motivo: `O autoteste da trava de publicação falhou em ${script} (${saida || `saiu com ${r.status ?? r.signal}`}). O runner instalado está incompleto ou desatualizado`,
     };
   }
-  confirmado.set(chave, resultado);
+  // Só o resultado bom fica guardado: uma falha pode ser só a máquina carregada, e a próxima sessão confere de novo.
+  if (resultado.ok) confirmado.set(chave, resultado);
   return resultado;
 }
 
