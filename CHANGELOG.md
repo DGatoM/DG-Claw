@@ -9,8 +9,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
 pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) segura essas
-ações: `git push` para o branch principal (`main`, `master` ou o padrão do repositório) ou de tag, `gh pr merge`,
-`gh release`, `npm publish` (e `pnpm`, `yarn`, `bun`) e as ferramentas do GitHub que juntam pull request ou criam release. O
+ações: todo `git push` que não tenha a forma `git push <remoto> <origem>:refs/heads/<branch>` com um branch que não seja
+`main`, `master`, `trunk` nem o padrão do repositório, `gh pr merge`, `gh release`, `gh api` que mexe em merge, release ou
+ref, `npm publish` (e `pnpm`, `yarn`, `bun`) e as ferramentas do GitHub que juntam pull request ou criam release. A
+reflexão, a consolidação e os crons de post e de comentários, que rodam fora da conversa, passam pelo mesmo gancho. O
 agente prepara tudo num branch próprio e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
 mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, colaborador, card e subagente não contam
 como você. Trabalho normal em branch próprio continua livre. O comando novo `dgclaw agente publicar-sozinho <agente>
@@ -25,6 +27,12 @@ request nem publicar release sem a sua aprovação. Se você tem uma rotina que 
 no branch principal todo dia), ela passa a ser segurada e avisa o motivo. Para ela voltar a publicar, peça ao Admin para
 liberar aquele agente (`dgclaw agente publicar-sozinho <agente> ligar`) e reinicie o agente quando ele estiver ocioso.
 Quem não tem rotina assim não precisa fazer nada. A liberação não se perde ao atualizar, reparar ou recriar o agente.
+
+Um agente que estava parado quando você atualizou guarda o container antigo, que ainda não tem a proteção. Se você o iniciar
+assim, ele volta a publicar sem a trava. Antes de iniciar um agente parado, recrie o container dele
+(`sudo dgclaw agente recriar <agente>`) e só então inicie (`dgclaw agente iniciar <agente>`). A proteção passa a valer em
+cada agente a partir da sessão que sobe depois de ele ter o container novo: nos agentes que estavam ligados, o
+`dgclaw atualizar` já recria o container, e a conversa que estava aberta só muda quando for reiniciada.
 
 ## [1.2.2] - 2026-12-16
 

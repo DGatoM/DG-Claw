@@ -296,8 +296,8 @@ grave a lista com o nome acrescentado e reinicie. As três listas servem para de
 
 ### Publicar sozinho (liberação por agente)
 
-Por padrão nenhum agente publica sem o dono: rotina, card e subagente preparam tudo, e o `git push` para o branch principal
-ou de tag, o `gh pr merge`, o `gh release` e o `npm publish` esperam uma mensagem do dono na conversa principal. Há rotina
+Por padrão nenhum agente publica sem o dono: rotina, card e subagente preparam tudo, e o `git push` fora da forma
+`git push <remoto> <origem>:refs/heads/<branch>` (com o branch diferente de `main`, `master` e `trunk`), o `gh pr merge`, o `gh release` e o `npm publish` esperam uma mensagem do dono na conversa principal. Há rotina
 legítima que publica sozinha, como um site que se atualiza todo dia. Só quando o dono pedir, rode
 `dgclaw agente publicar-sozinho <slug> ligar` (e `desligar` para voltar ao padrão; sem a palavra, o comando mostra o
 estado). A liberação vale para o agente inteiro, fica no `runner.json` que o agente só lê, sobrevive a atualizar, reparar e

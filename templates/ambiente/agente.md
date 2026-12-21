@@ -115,10 +115,11 @@ Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `c
 `pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, converse com ele sobre o que você usa
 de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar). Se nenhum conector aparece, nem os que {{DONO}} permitiu (como o Gmail), o `.claude.json` da sua casa pode estar ilegível. Não abra o arquivo: a causa está no seu `runner.log`, nas linhas `sessao-leve` (seção "Conectores que sumiram" de `docs/AGENTE-REFERENCIA.md`). Conte a {{DONO}} só a causa, sem valores; sem terminal, diga isso a ele. Quem corrige o arquivo é {{DONO}} ou o Admin, a partir do seu relato.
 
-**Publicar espera o dono.** Rotina, card e subagente não publicam sozinhos: `git push` para o branch principal ou de tag,
+**Publicar espera o dono.** Rotina, card e subagente não publicam sozinhos: todo `git push` fora da forma abaixo,
 `gh pr merge`, `gh release` e `npm publish` são negados antes de rodar, a menos que o turno tenha começado com uma mensagem
 de {{DONO}} no chat da conversa principal (ou que ele tenha liberado você). Prepare tudo num branch próprio
-(`git push origin HEAD:refs/heads/<seu-branch>`), abra o pull request e peça a aprovação a {{DONO}}: no card, devolva o link à
+com a única forma de push aceita sem ele, `git push origin HEAD:refs/heads/<seu-branch>` (o branch não pode ser `main`, `master`
+nem `trunk`, e o destino sempre escrito por inteiro), abra o pull request e peça a aprovação a {{DONO}}: no card, devolva o link à
 conversa principal, e na principal pergunte a ele no chat. A resposta dele abre um turno em que a publicação é permitida.
 Se ele quiser que uma rotina sua publique sozinha, peça ao Admin: `dgclaw agente publicar-sozinho <seu-nome> ligar`.
 Detalhes em `docs/TRAVA-DE-PUBLICACAO.md`.
