@@ -3715,25 +3715,46 @@ imagem_snapshot_responde() {
     timeout 40 curl -fsSL --max-time 30 -r 0-0 -o /dev/null "https://snapshot.ubuntu.com/ubuntu/$1/dists/noble-security/InRelease" >/dev/null 2>&1
 }
 
-# imagem_urgentes_ler: imprime "pacote=versao_minima", um por linha e em ordem estavel, dos urgentes que a ronda
-# de seguranca gravou. Arquivo ausente = nenhum. Ilegivel ou item fora do formato = aviso e o item e ignorado
-# (o valor vai para o build do podman e dali para um shell: so entra o que passa na validacao).
+# imagem_urgentes_ler: grava em IMAGEM_URGENTES os urgentes que a ronda de seguranca registrou, no formato
+# "pacote=versao_minima" separados por espaco, em ordem estavel. Arquivo ausente = nenhum urgente. Arquivo que
+# existe mas nao da para ler, com formato errado ou com item invalido (o valor vai para o build do podman e dali
+# para um shell: so entra o que passa na validacao): se ja existe imagem dos agentes, a construcao PARA e a imagem
+# atual continua em uso (seguir sem urgentes trocaria uma imagem corrigida por outra so com os pacotes do arquivo
+# datado); se nao existe nenhuma imagem, avisa e segue sem urgentes. O arquivo e lido uma vez so. Nao chame
+# dentro de $(...): a parada acontece aqui.
 imagem_urgentes_ler() {
-    local arq="$DG_LIB/seguranca/imagem-urgentes.json" item pacote versao
+    local arq="$DG_LIB/seguranca/imagem-urgentes.json" linhas="" linha pacote versao motivo="" ok=()
+    IMAGEM_URGENTES=""
     [ -e "$arq" ] || return 0
-    if ! jq -e '.formato == 1 and (.urgentes | type == "array")' "$arq" >/dev/null 2>&1; then
-        aviso "nao consegui ler $arq (esperava o formato 1 com a lista 'urgentes'); sigo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo."
+    if ! linhas="$(jq -r 'if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
+                            .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string") then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
+                          else error("formato") end' "$arq" 2>/dev/null)"; then
+        motivo="nao consegui ler $arq (esperava o formato 1 com a lista 'urgentes')"
+    else
+        while IFS= read -r linha; do
+            [ -n "$linha" ] || continue
+            pacote="${linha%%$'\t'*}"
+            versao="${linha#*$'\t'}"
+            if [ "$linha" != "#INVALIDO" ] && [[ "$pacote" =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] && [[ "$versao" =~ ^[0-9][A-Za-z0-9.+~:-]{0,99}$ ]]; then
+                ok+=("$pacote=$versao")
+            else
+                motivo="um item de $arq esta fora do formato (pacote ou versao_minima invalidos)"
+                break
+            fi
+        done <<<"$linhas"
+    fi
+    if [ -n "$motivo" ]; then
+        if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1; then
+            falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
+                  "a imagem atual continua em uso. Rode a ronda de novo para regravar o arquivo (sudo dgclaw seguranca rodar) e tente: dgclaw imagem construir --agora"
+        fi
+        aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo; renove a imagem depois com: dgclaw imagem construir --agora"
         return 0
     fi
-    while IFS= read -r item; do
-        pacote="$(jq -r 'select((.pacote | type) == "string" and (.versao_minima | type) == "string") | .pacote' <<<"$item" 2>/dev/null || true)"
-        versao="$(jq -r 'select((.pacote | type) == "string" and (.versao_minima | type) == "string") | .versao_minima' <<<"$item" 2>/dev/null || true)"
-        if [[ "$pacote" =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] && [[ "$versao" =~ ^[0-9][A-Za-z0-9.+~:-]{0,99}$ ]]; then
-            printf '%s=%s\n' "$pacote" "$versao"
-        else
-            aviso "item de $arq fora do formato (pacote ou versao_minima invalidos); ignorei esse item."
-        fi
-    done < <(jq -c '.urgentes[]' "$arq" 2>/dev/null) | LC_ALL=C sort -u
+    if [ "${#ok[@]}" -gt 0 ]; then
+        IMAGEM_URGENTES="$(printf '%s\n' "${ok[@]}" | LC_ALL=C sort -u | tr '\n' ' ')"
+        IMAGEM_URGENTES="${IMAGEM_URGENTES% }"
+    fi
 }
 
 imagem_construir() {
@@ -3750,10 +3771,13 @@ imagem_construir() {
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
             criar_pasta 750 0:0 "$DG_LOG"
             exigir_ferramentas jq curl
-            local corte="" urgentes="" arq
+            local corte="" semana="" urgentes="" arq
             arq="$(imagem_arquitetura)"
+            # A semana vai sempre ao build, mesmo sem snapshot (arm64, ou snapshot fora do ar na primeira instalacao):
+            # e ela que refaz a camada do apt a cada segunda-feira.
+            semana="$(imagem_corte_calcular "$(imagem_agora)")"
             if [ "$arq" = amd64 ]; then
-                corte="$(imagem_corte_calcular "$(imagem_agora)")"
+                corte="$semana"
                 if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
                     if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1; then
                         falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
@@ -3765,10 +3789,10 @@ imagem_construir() {
             else
                 aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
             fi
-            urgentes="$(imagem_urgentes_ler | tr '\n' ' ')"
-            urgentes="${urgentes% }"
+            imagem_urgentes_ler
+            urgentes="$IMAGEM_URGENTES"
             if [ "$ENSAIO" = 1 ]; then
-                info "[ensaio] podman build --http-proxy=false --build-arg PACOTES_CORTE=$corte --build-arg PACOTES_URGENTES=$urgentes ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
+                info "[ensaio] podman build --http-proxy=false --build-arg PACOTES_CORTE=$corte --build-arg PACOTES_SEMANA=$semana --build-arg PACOTES_URGENTES=$urgentes ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
                 return 0
             fi
             passo "Construindo a imagem (log em $log)"
@@ -3779,7 +3803,7 @@ imagem_construir() {
             # Chamado pela unidade dgclaw-imagem.service, a saida ja vai para o proprio log: o tee repetiria cada linha.
             local gravar=(tee -a "$log")
             if [ "$log" -ef /proc/self/fd/1 ]; then gravar=(cat); fi
-            podman build --http-proxy=false --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
+            podman build --http-proxy=false --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_SEMANA=$semana" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
             criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)

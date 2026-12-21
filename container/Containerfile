@@ -26,9 +26,10 @@ ARG NODE_MAJOR=22
 # Versao exata do Node, a mesma do estagio base (o node-pty compila contra ela). Sufixo -1nodesource1 do repositorio.
 ARG NODE_VERSAO=22.24.0
 ARG PACOTES_CORTE=""
+ARG PACOTES_SEMANA=""
 
 COPY container/apt-corte.sh /tmp/apt-corte.sh
-RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" && rm -f /tmp/apt-corte.sh
+RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-corte.sh
 
 # Node 22 pela NodeSource, com a chave conferida (nada de "curl | bash").
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -71,6 +72,8 @@ ARG GH_SHA256_ARM64=5bfb8243c06d2ae01f7370ebe8d04cac4ff76c46e9b0348e57489eb44151
 # Data de corte dos pacotes do Ubuntu (vazia = arquivo atual). Declarada aqui, antes do primeiro uso do apt:
 # trocar o valor refaz as camadas daqui para baixo.
 ARG PACOTES_CORTE=""
+# A segunda-feira da semana de construcao (a mesma do corte). Vale tambem onde nao ha snapshot (arm64): o valor novo refaz a camada do apt.
+ARG PACOTES_SEMANA=""
 
 LABEL org.opencontainers.image.title="DG Claw agente" \
       org.opencontainers.image.version="${DGCLAW_VERSAO}" \
@@ -82,7 +85,7 @@ ENV TZ=America/Sao_Paulo
 # Corte de data do apt e atualizacao do que a base trouxe (container/apt-corte.sh). Sai da imagem mais adiante,
 # depois do ultimo uso do apt, para o agente usar o apt normal.
 COPY container/apt-corte.sh /tmp/apt-corte.sh
-RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" && rm -f /tmp/apt-corte.sh
+RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-corte.sh
 
 # systemd + as ferramentas de uma máquina de trabalho. Lista decidida pela pesquisa
 # de uso dos agentes (ffmpeg para áudio e vídeo, poppler para PDF, fontes para

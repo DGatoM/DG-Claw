@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prepara o apt da imagem com a data de corte dos pacotes do Ubuntu (docs/ATUALIZACAO-DE-PACOTES.md).
 #
-#   apt-corte.sh <AAAAMMDDTHHMMSSZ | vazio>
+#   apt-corte.sh <AAAAMMDDTHHMMSSZ | vazio> [<AAAAMMDDTHHMMSSZ da semana | vazio>]
 #
 # Com o corte e em amd64, o apt passa a ler o arquivo do Ubuntu como estava naquela data
 # (snapshot.ubuntu.com), e nenhuma versao publicada depois dela entra. Sem corte, ou fora do amd64
@@ -9,13 +9,25 @@
 # imagem base trouxe (ela tambem envelhece). O corte so vale ate o fim das instalacoes: o Containerfile
 # apaga o arquivo de configuracao depois, para o agente usar o apt normal.
 #
+# O segundo argumento (a segunda-feira da semana de construcao) nao muda o que o script faz: ele existe para o
+# texto do RUN no Containerfile mudar toda semana e a camada do apt ser refeita mesmo onde nao ha snapshot (arm64).
+#
 # DGCLAW_APT_CONF e DGCLAW_APT_LISTAS existem so para os testes.
 set -eu
 
 CONF="${DGCLAW_APT_CONF:-/etc/apt/apt.conf.d/50dgclaw-corte}"
 LISTAS="${DGCLAW_APT_LISTAS:-/var/lib/apt/lists}"
 corte="${1:-}"
+semana="${2:-}"
 export DEBIAN_FRONTEND=noninteractive
+
+case "$semana" in
+    "" | [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+    *)
+        echo "ERRO: PACOTES_SEMANA='$semana' nao esta no formato AAAAMMDDTHHMMSSZ (exemplo: 20261214T000000Z). Corrija o --build-arg ou deixe vazio." >&2
+        exit 1
+        ;;
+esac
 
 if [ -n "$corte" ]; then
     case "$corte" in

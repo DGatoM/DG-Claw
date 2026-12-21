@@ -53,43 +53,65 @@ igual "arm64 com snapshot fora do ar: constroi" "0" "$rc"
 nega "arm64: nao consultou o snapshot" grep -q 'snapshot.ubuntu.com' "$STUB_LOG"
 afirma "arm64: avisa que entra sem a espera" grep -q "so atende amd64" "$TMP/o.txt"
 afirma "arm64: PACOTES_CORTE vazio" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_CORTE= '"
+afirma "arm64: PACOTES_SEMANA e a segunda-feira da semana" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_SEMANA=20261214T000000Z '"
+sem1="$(DGCLAW_ARQUITETURA=arm64 corte_de '2026-12-23 08:00:00' >/dev/null; ultimo_build | grep -o 'PACOTES_SEMANA=[0-9TZ]*')"
+sem2="$(DGCLAW_ARQUITETURA=arm64 corte_de '2026-12-30 08:00:00' >/dev/null; ultimo_build | grep -o 'PACOTES_SEMANA=[0-9TZ]*')"
+afirma "arm64: a semana muda de uma semana para a outra (refaz a camada do apt)" test "$sem1" != "$sem2" -a -n "$sem1" -a -n "$sem2"
 rm -f "$STUB_ESTADO/snapshot-fora"
 
 echo "urgentes"
 mkdir -p "$LIB/seguranca"
 cat >"$URG" <<'JSON'
 {"formato":1,"gerado_em":"2026-12-21T12:00:00Z","urgentes":[
- {"pacote":"openssl","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta"},
+ {"pacote":"openssl","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta","visto_em":"2026-12-21T12:00:00Z"},
  {"pacote":"libssl3t64","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta"},
- {"pacote":"curl","versao_minima":"8.5.0-2ubuntu10.9","aviso":"CVE-2026-1","fonte":"ubuntu","gravidade":"critica"},
- {"pacote":"x; rm -rf /","versao_minima":"1.0","aviso":"CVE-2026-2","fonte":"ubuntu","gravidade":"alta"},
- {"pacote":"git","versao_minima":"1.0 --build-arg X=1","aviso":"CVE-2026-3","fonte":"ubuntu","gravidade":"alta"},
- {"pacote":"vim","versao_minima":"$(id)","aviso":"CVE-2026-4","fonte":"ubuntu","gravidade":"alta"},
- {"pacote":"nano\nOUTRA","versao_minima":"1.0","aviso":"CVE-2026-5","fonte":"ubuntu","gravidade":"alta"},
- {"pacote":"jq","versao_minima":7,"aviso":"CVE-2026-6","fonte":"ubuntu","gravidade":"alta"},
- {"versao_minima":"1.0"}
+ {"pacote":"curl","versao_minima":"8.5.0-2ubuntu10.9","aviso":"CVE-2026-1","fonte":"ubuntu","gravidade":"critica"}
 ]}
 JSON
 chmod 600 "$URG"
 : >"$STUB_LOG"
 construir; rc=$?
-igual "com urgentes validos e invalidos: constroi" "0" "$rc"
+igual "com urgentes validos: constroi" "0" "$rc"
 ln_="$(ultimo_build)"
-afirma "os tres itens validos entram, em ordem estavel" bash -c "echo '$ln_' | grep -q -- '--build-arg PACOTES_URGENTES=curl=8.5.0-2ubuntu10.9 libssl3t64=3.0.13-0ubuntu3.9 openssl=3.0.13-0ubuntu3.9 '"
-nega "o nome com ponto e virgula nao chegou ao build" bash -c "grep -q 'rm -rf' '$STUB_LOG'"
-nega "a versao com opcao extra nao chegou ao build" bash -c "grep -q 'X=1' '$STUB_LOG'"
-nega "a versao com \$( nao chegou ao build" bash -c "grep -Fq '\$(id)' '$STUB_LOG'"
-afirma "o aviso diz qual arquivo tem item fora do formato" grep -q "fora do formato" "$TMP/o.txt"
-echo '{"formato":2,"urgentes":[]}' >"$URG"
+afirma "os tres itens entram, em ordem estavel" bash -c "echo '$ln_' | grep -q -- '--build-arg PACOTES_URGENTES=curl=8.5.0-2ubuntu10.9 libssl3t64=3.0.13-0ubuntu3.9 openssl=3.0.13-0ubuntu3.9 '"
+# Arquivo que existe mas nao serve: com imagem pronta a construcao PARA (seguir sem urgentes trocaria a imagem
+# corrigida por outra sem as correcoes); sem imagem nenhuma avisa e segue sem urgentes.
+item_ruim() {
+    local rotulo="$1" conteudo="$2" esperado="$3"
+    printf '%s\n' "$conteudo" >"$URG"
+    : >"$STUB_LOG"
+    construir; rc=$?
+    igual "$rotulo: com imagem pronta a construcao para" "1" "$rc"
+    afirma "$rotulo: o erro diz que a imagem atual continua e manda rodar a ronda" bash -c "grep -q 'imagem atual continua em uso' '$TMP/o.txt' && grep -q 'dgclaw seguranca rodar' '$TMP/o.txt'"
+    afirma "$rotulo: o erro diz o que estava errado" grep -q "$esperado" "$TMP/o.txt"
+    nega "$rotulo: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
+    touch "$STUB_ESTADO/sem-imagem"
+    : >"$STUB_LOG"
+    construir; rc=$?
+    igual "$rotulo: sem imagem nenhuma constroi" "0" "$rc"
+    afirma "$rotulo: sem imagem avisa" grep -q "construo sem pacotes urgentes" "$TMP/o.txt"
+    afirma "$rotulo: sem imagem a lista vai vazia" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_URGENTES= '"
+    rm -f "$STUB_ESTADO/sem-imagem"
+}
+item_ruim "nome com ponto e virgula" '{"formato":1,"urgentes":[{"pacote":"x; rm -rf /","versao_minima":"1.0"}]}' "fora do formato"
+item_ruim "versao com opcao extra" '{"formato":1,"urgentes":[{"pacote":"git","versao_minima":"1.0 --build-arg X=1"}]}' "fora do formato"
+item_ruim "versao com substituicao" '{"formato":1,"urgentes":[{"pacote":"vim","versao_minima":"$(id)"}]}' "fora do formato"
+item_ruim "nome com quebra de linha" '{"formato":1,"urgentes":[{"pacote":"nano\nOUTRA","versao_minima":"1.0"}]}' "fora do formato"
+item_ruim "versao que nao e texto" '{"formato":1,"urgentes":[{"pacote":"jq","versao_minima":7}]}' "fora do formato"
+item_ruim "item sem pacote" '{"formato":1,"urgentes":[{"versao_minima":"1.0"}]}' "fora do formato"
+item_ruim "um bom e um ruim" '{"formato":1,"urgentes":[{"pacote":"curl","versao_minima":"8.5"},"texto"]}' "fora do formato"
+item_ruim "formato desconhecido" '{"formato":2,"urgentes":[]}' "nao consegui ler"
+item_ruim "arquivo que nao e json" 'isto nao e json' "nao consegui ler"
+item_ruim "lista que nao e lista" '{"formato":1,"urgentes":{}}' "nao consegui ler"
+: >"$STUB_LOG"
+printf '{"formato":1,"urgentes":[]}\n' >"$URG"
+construir; rc=$?
+igual "lista vazia e valida: constroi" "0" "$rc"
+rm -f "$URG"
 : >"$STUB_LOG"
 construir; rc=$?
-igual "formato desconhecido: constroi sem urgentes" "0" "$rc"
-afirma "formato desconhecido: avisa" grep -q "nao consegui ler" "$TMP/o.txt"
-afirma "formato desconhecido: nenhum urgente" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_URGENTES= '"
-echo 'isto nao e json' >"$URG"
-construir; rc=$?
-igual "arquivo ilegivel: constroi e avisa" "0" "$rc"
-afirma "arquivo ilegivel: avisa" grep -q "nao consegui ler" "$TMP/o.txt"
+igual "arquivo ausente: constroi" "0" "$rc"
+afirma "arquivo ausente: lista vazia, sem aviso" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '--build-arg PACOTES_URGENTES= ' && ! grep -q 'fora do formato\|nao consegui ler' '$TMP/o.txt'"
 rm -f "$URG"
 
 echo "ensaio mostra os build-arg"
@@ -142,6 +164,12 @@ corte_sh >/dev/null 2>"$TMP/err"; rc=$?
 igual "corte fora do formato: falha" "1" "$rc"
 afirma "corte fora do formato: o erro diz o formato" grep -q "AAAAMMDDTHHMMSSZ" "$TMP/err"
 nega "corte fora do formato: nao chamou o apt" test -s "$TMP/apt.log"
+CORTE=20261214T000000Z; : >"$TMP/apt.log"
+env -i PATH="$F:/usr/bin:/bin" ARQ=arm64 APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "" "20261214T000000Z" >/dev/null 2>"$TMP/err"; rc=$?
+igual "segundo argumento (semana) valido, sem corte: termina com 0" "0" "$rc"
+env -i PATH="$F:/usr/bin:/bin" APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "" "amanha; id" >/dev/null 2>"$TMP/err"; rc=$?
+igual "semana fora do formato: falha" "1" "$rc"
+afirma "semana fora do formato: o erro diz o formato" grep -q "PACOTES_SEMANA" "$TMP/err"
 CORTE=20261214T000000Z; rm -f "$TMP/aptconf"/* "$TMP/listas"/*
 APT_SEM_LISTA=1 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
 igual "snapshot que o apt nao leu: falha" "1" "$rc"
@@ -248,6 +276,7 @@ echo "Containerfile"
 afirma "a base e fixada por digest nos dois estagios" bash -c "[ \"\$(grep -c '^FROM docker.io/library/ubuntu:24.04@sha256:[0-9a-f]\{64\} AS ' '$CF')\" = 2 ]"
 afirma "a ronda ainda le 24.04 da linha FROM" bash -c "grep -E '^FROM .*(ubuntu):(\S+)' '$CF' | head -1 | grep -Eo 'ubuntu:[0-9.]+' | grep -qx 'ubuntu:24.04'"
 afirma "PACOTES_CORTE nos dois estagios" bash -c "[ \"\$(grep -c '^ARG PACOTES_CORTE=\"\"' '$CF')\" = 2 ]"
+afirma "PACOTES_SEMANA nos dois estagios, passada ao apt-corte.sh nos dois" bash -c "[ \"\$(grep -c '^ARG PACOTES_SEMANA=\"\"' '$CF')\" = 2 ] && [ \"\$(grep -c 'apt-corte.sh \"\$PACOTES_CORTE\" \"\$PACOTES_SEMANA\"' '$CF')\" = 2 ]"
 afirma "os nomes de ARG que a conferencia de idade le" bash -c "grep -q '^ARG NODE_VERSAO=' '$CF' && grep -q '^ARG GH_VERSAO=' '$CF' && grep -q '^ARG NPM_VERSAO=' '$CF'"
 afirma "o node entra com versao exata" grep -q 'nodejs=${NODE_VERSAO}-1nodesource1' "$CF"
 afirma "o gh e conferido por hash" grep -q 'sha256sum -c' "$CF"
