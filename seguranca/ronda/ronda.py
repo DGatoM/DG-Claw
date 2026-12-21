@@ -1762,7 +1762,7 @@ def achado_de_registro(d, vid, eco, nome, ver, grupo, fonte="OSV.dev"):
     for onde in sorted(set(grupo["ondes"])):
         da_imagem = onde.startswith(PREFIXO_IMAGEM)
         # host e imagem podem ter a mesma fonte e a mesma versão com binários diferentes: cada origem usa os seus
-        bins = grupo["bin_por_onde"].get(onde) or grupo["comp"].get("binarios", [])
+        bins = grupo.get("bin_por_onde", {}).get(onde) or grupo["comp"].get("binarios", [])
         a["afetados"].append({"onde": onde, "pacote": nome, "versao": ver, "corrigida": corr, "eco": eco,
                               "binarios": bins[:6], "binarios_apt": list(bins),
                               "imagem": da_imagem, "imagem_atual": da_imagem and grupo["atual"],
