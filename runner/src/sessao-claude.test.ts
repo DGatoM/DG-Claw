@@ -4597,3 +4597,31 @@ test("trava de publicação: com o autoteste falhando, o card não abre e a conv
   await ok.s.subir("nova");
   await esperarAte(() => entradasDe(ok.id).length >= 1, 8_000, "o card abrir com a trava funcionando");
 });
+
+test("trava de publicação: sem conseguir gravar o settings do Claude a trava vale como não instalada, o card não abre e a principal abre com o aviso", async () => {
+  logarClaude(amb);
+  // Os testes rodam como root, que ignora a permissão de pasta: a falha de gravação do settings é simulada.
+  const original = fs.writeFileSync;
+  const interativos = () => lerLinhasJson(amb.logDosClis).filter((l) => l.bin === "claude" && l.modo === "interativo").length;
+  (fs as { writeFileSync: unknown }).writeFileSync = function (this: unknown, f: unknown, ...resto: unknown[]) {
+    if (String(f).endsWith(".settings.json")) throw Object.assign(new Error("EACCES: permission denied (simulado pelo teste)"), { code: "EACCES" });
+    return (original as (...a: unknown[]) => unknown).call(fs, f, ...resto);
+  };
+  try {
+    const antes = interativos();
+    const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+    await card.s.subir("nova");
+    assert.equal(card.s.estado.status, "errored");
+    assert.equal(card.s.estado.statusReason, "runner:trava-publicacao");
+    assert.match(card.s.estado.error ?? "", /settings/);
+    assert.equal(interativos(), antes, "o Claude do card não foi aberto");
+
+    const principal = await nova();
+    await principal.s.subir("nova");
+    assert.notEqual(principal.s.estado.status, "errored");
+    await esperarAte(() => interativos() > antes, 5_000, "a principal abrir mesmo assim");
+    await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.modo === "prompt" && String(l.texto).includes("trava-publicacao")), 15_000, "o aviso chegar à conversa principal");
+  } finally {
+    (fs as { writeFileSync: unknown }).writeFileSync = original;
+  }
+});

@@ -111,6 +111,8 @@ export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo
     settings,
     nonce,
     canalTelegram,
+    // Sem o settings gravado o Claude abre sem o gancho da trava de publicação (o motivo já foi para o log em escreverSettings).
+    ...(s.motor.usaHooks && settings === null ? { travaNaoInstalada: `o settings com o gancho da trava não foi gravado em ${pastaDeHooks(s)}` } : {}),
     novoId: null,
     extrasDoMotor: [],
     limpezas: [],
