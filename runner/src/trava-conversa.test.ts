@@ -519,6 +519,8 @@ const PUBLICA: Array<[string, string]> = [
   ["redirecionamento no meio do gh", "gh >saida.txt pr merge 12"],
   ["redirecionamento colado ao push", "git push>push.log origin main"],
   ["redirecionamento colado ao fim do push na main", "git push origin main>push.log 2>&1"],
+  ["push sem argumentos no fim de um subshell", "(cd repo && git push)"],
+  ["push no fim de um subshell com a saída num arquivo", "(cd repo && git push) > push.log"],
   ["pnpm publish pelo corepack", "corepack pnpm publish"],
   ["yarn publish pelo corepack com a versão", "corepack yarn@4.5.0 npm publish"],
   ["gh pr create com -H depois do --head", "gh pr create --head agente/x -H main --title x"],
@@ -720,12 +722,12 @@ test("publicar: recado da plataforma, rotina crua, Telegram e WhatsApp não são
     assert.ok(negou(claude([falaClaude(ENV_DONO), usoClaude, falaClaude(t)])), t.slice(0, 30));
   }
 });
-test("publicar: decide pela última mensagem entregue; a que só está na fila não conta, nem a favor nem contra", () => {
+test("publicar: decide por quem abriu o turno; a mensagem que só está na fila não conta, nem a favor nem contra", () => {
   const rotina = falaClaude("Rotina das 7h: publique o site");
   const filaDono = linhaClaude({ type: "queue-operation", operation: "enqueue", content: ENV_DONO });
   const anexoDono = linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: ENV_DONO } });
   assert.ok(negou(claude([rotina, usoClaude, resultadoClaude, filaDono])), "enfileirada, ainda não entregue: o turno continua o da rotina");
-  assert.equal(negou(claude([rotina, usoClaude, anexoDono, resultadoClaude])), null, "entregue como anexo");
+  assert.ok(negou(claude([rotina, usoClaude, anexoDono, resultadoClaude])), "entregue como anexo no meio da rotina: quem abriu o turno foi a rotina");
   const filaTarefa = linhaClaude({ type: "queue-operation", operation: "enqueue", content: "<task-notification>x</task-notification>" });
   assert.equal(negou(claude([falaClaude(ENV_DONO), usoClaude, filaTarefa])), null, "o que está na fila não tira o turno do dono");
   assert.equal(negou(claude([falaClaude(ENV_DONO), linhaClaude({ type: "queue-operation", operation: "dequeue" }), usoClaude])), null, "operação que não é enqueue é ignorada");
@@ -830,8 +832,9 @@ test("publicar: motivo de outras regras continua vindo antes (dgclaw atualizar)"
 // Codex: rollout, hook com a variável de modo e a liberação pelo ambiente.
 const linhaCodex = (role: string, texto: string) => JSON.stringify({ timestamp: "t", type: "response_item", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text: texto }] } });
 const codexEnv = { DGCLAW_TRAVA_CONVERSA: "1" };
+const inicioCodex = (turno = "t1") => JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: turno } });
 const codex = (linhas: string[], cmd = PUSH_MAIN, env: Record<string, string> = codexEnv, extra: Record<string, unknown> = {}) =>
-  rodar(bash(cmd, {}, { transcript_path: gravar(linhas, "rollout"), ...extra }), ["--motor", "codex"], env);
+  rodar(bash(cmd, {}, { transcript_path: gravar([inicioCodex(), ...linhas], "rollout"), ...extra }), ["--motor", "codex"], env);
 test("publicar no Codex: dono presente passa; rotina, plataforma e contexto injetado depois do dono não", () => {
   assert.equal(negou(codex([linhaCodex("user", "<environment_context>x</environment_context>"), linhaCodex("user", ENV_DONO), linhaCodex("assistant", "ok")])), null);
   assert.equal(negou(codex([linhaCodex("user", ENV_DONO), linhaCodex("user", "<environment_context>cwd mudou</environment_context>")])), null);
@@ -1007,17 +1010,24 @@ test("publicar (rodada 7, ponto 1): mensagem do dono de outro turno não vale qu
   assert.equal(negou(claude([dono])), null, "Claude Code antigo, sem prompt_id, segue como antes");
   assert.ok(negou(claude([falaClaude(ENV_DONO)], { prompt_id: "turno-2" })), "mensagem sem o turno não prova nada quando a chamada traz o dela");
 });
-test("publicar (rodada 8, ponto 1): a mensagem do dono entregue pela fila só vale no turno em que entrou", () => {
-  const fila = linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: ENV_DONO } });
-  const historico = [falaClaude("Rotina", { promptId: "turno-1" }), usoClaude, fila];
-  assert.equal(negou(claude(historico, { prompt_id: "turno-1" })), null, "o dono escreveu no meio deste turno");
-  assert.ok(negou(claude(historico, { prompt_id: "turno-2" })), "o turno seguinte ainda não foi gravado");
-  assert.ok(negou(claude([fila], { prompt_id: "turno-1" })), "sem nenhuma linha com o turno");
+test("publicar (rodada 9, ponto 1): quem decide é quem abriu o turno, e não quem escreveu no meio dele", () => {
+  const fila = (texto: string) => linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: texto } });
+  const rotina = falaClaude("Rotina", { promptId: "turno-1" });
+  const dono = falaClaude(ENV_DONO, { promptId: "turno-1" });
+  assert.ok(negou(claude([rotina, usoClaude, fila(ENV_DONO)], { prompt_id: "turno-1" })), "o dono escreveu no meio de uma rotina");
+  assert.equal(negou(claude([dono, usoClaude, fila(ENV_DONO)], { prompt_id: "turno-1" })), null, "o dono escreveu de novo no turno dele");
+  assert.ok(negou(claude([dono, usoClaude, fila("Rotina")], { prompt_id: "turno-1" })), "outra entrada no meio do turno do dono");
+  assert.ok(negou(claude([dono, usoClaude, fila(ENV_DONO)], { prompt_id: "turno-2" })), "o turno seguinte ainda não foi gravado");
+  const u = (t: string) => linhaCodex("user", t);
+  assert.ok(negou(codex([u("Rotina"), u(ENV_DONO)])), "Codex: o dono no meio de uma rotina");
+  assert.equal(negou(codex([u(ENV_DONO), u(ENV_DONO)])), null, "Codex: o dono de novo no turno dele");
 });
-test("publicar (rodada 8, ponto 2): no Codex, turno começado e ainda sem mensagem gravada não herda o dono", () => {
-  const inicio = JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "t2" } });
-  assert.equal(negou(codex([inicio, linhaCodex("user", ENV_DONO)])), null);
-  assert.ok(negou(codex([inicio, linhaCodex("user", ENV_DONO), inicio])));
+test("publicar (rodadas 8 e 9, ponto 2): no Codex só vale o marcador do turno da chamada", () => {
+  const dono = linhaCodex("user", ENV_DONO);
+  assert.equal(negou(codex([dono], PUSH_MAIN, codexEnv, { turn_id: "t1" })), null);
+  assert.ok(negou(codex([dono], PUSH_MAIN, codexEnv, { turn_id: "t2" })), "o começo do turno t2 ainda não foi gravado");
+  assert.ok(negou(codex([dono, inicioCodex("t2")], PUSH_MAIN, codexEnv, { turn_id: "t2" })), "o turno começou, a mensagem dele não chegou");
+  assert.ok(negou(rodar(bash(PUSH_MAIN, {}, { transcript_path: gravar([dono], "rollout") }), ["--motor", "codex"], codexEnv)), "sem marcador nenhum");
 });
 test("publicar (rodada 8, ponto 7): a recusa do gh api não repete o valor colado à opção", () => {
   const m = negou(rodar(bash("gh api repos/o/r -HAuthorization:valor-sentinela")));

@@ -1,7 +1,7 @@
 // Quem abriu o turno atual, para a regra "publicar" da trava da conversa (ver docs/TRAVA-DE-PUBLICACAO.md).
 // Lê o transcript do Claude (jsonl) ou o rollout do Codex só pela cauda, de trás para frente, com teto de bytes e de
-// tempo, sem seguir link simbólico nem abrir FIFO. Decide pela ÚLTIMA mensagem de pessoa ou plataforma que entrou na
-// conversa: só um envelope <dgchat ...> no começo do texto, sem colaborador_id, é o dono. Qualquer outra coisa (rotina,
+// tempo, sem seguir link simbólico nem abrir FIFO. Só vale o turno que o dono abriu e em que ninguém mais
+// escreveu: só um envelope <dgchat ...> no começo do texto, sem colaborador_id, é o dono. Qualquer outra coisa (rotina,
 // <plataforma>, canal externo, Telegram, texto cru, colaborador) não é. Sem conseguir decidir: não é o dono.
 import fs from "node:fs";
 import path from "node:path";
@@ -60,8 +60,8 @@ export function classificarTexto(bruto: string): Origem {
   return /(?:^|\s)colaborador_id\s*=/.test(m[1]) ? "outro" : "dono";
 }
 
-/** `id`: o turno da chamada (null no Claude Code que não o manda). `donoNaFila`: já achei uma mensagem do dono entregue no meio de um turno. */
-interface Turno { id: string | null; donoNaFila: boolean }
+/** `id`: o turno da chamada (null se o motor não o manda). `dono`: no Codex, a mensagem mais antiga vista até aqui é do dono. */
+interface Turno { id: string | null; dono: boolean }
 
 function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   if (!/"type"\s*:\s*"(?:user|attachment)"/.test(linha)) return null;
@@ -70,17 +70,14 @@ function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   // Uma linha de usuário ou anexo que não lê como JSON é uma entrada que não sei classificar: não continuo para trás.
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   if (!o || o.isSidechain === true || o.isCompactSummary === true) return null;
-  // O anexo da fila não traz o turno: quem diz de qual ele é são as linhas de usuário antes dele (resultado de ferramenta também serve).
-  if (turno.donoNaFila) return typeof o.promptId === "string" ? (o.promptId === turno.id ? "dono" : "indeterminado") : null;
   // Mensagem na fila ainda não foi entregue ao agente: só conta a que chegou (mensagem ou anexo queued_command).
   if (o.type === "queue-operation") return null;
   if (o.type === "attachment") {
     const a = o.attachment as { type?: unknown; prompt?: unknown } | undefined;
     if (!a || a.type !== "queued_command") return null;
+    // Uma pergunta do dono no meio de uma rotina não autoriza a rotina: quem decide é a mensagem que abriu o turno, mais atrás.
     const r = classificarTexto(textoDe(a.prompt));
-    if (r !== "dono" || turno.id === null) return r;
-    turno.donoNaFila = true;
-    return null;
+    return r === "dono" ? null : r;
   }
   const c = (o.message as { content?: unknown } | undefined)?.content;
   if (Array.isArray(c) && c.length && c.every((b) => b && (b as { type?: unknown }).type === "tool_result")) return null;
@@ -94,16 +91,17 @@ function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   return classificarTexto(txt);
 }
 
-function linhaDoCodex(linha: string): Origem | null {
+function linhaDoCodex(linha: string, turno: Turno): Origem | null {
   // Uma linha que cita response_item e não lê como JSON é uma entrada do histórico que não sei classificar (gravação
   // cortada, por exemplo): não continuo para trás, antes de qualquer filtro por role.
-  // O Codex marca o começo do turno antes de gravar a mensagem que o abriu: chegar ao marcador sem ter visto mensagem nenhuma quer
-  // dizer que a deste turno ainda não foi gravada, e a anterior é de outro.
-  if (/"type"\s*:\s*"event_msg"/.test(linha) && /"type"\s*:\s*"task_started"/.test(linha)) return "indeterminado";
-  if (!linha.includes("response_item")) return null;
-  let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown } };
+  const inicio = /"type"\s*:\s*"event_msg"/.test(linha) && /"type"\s*:\s*"task_started"/.test(linha);
+  if (!inicio && !linha.includes("response_item")) return null;
+  let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown; turn_id?: unknown } };
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   const p = o?.payload;
+  // O Codex marca o começo de cada turno, e é no marcador que se decide: tem de ser o do turno da chamada, com a primeira mensagem
+  // depois dele vinda do dono. Marcador de outro turno, ou sem mensagem: a deste turno ainda não foi gravada.
+  if (inicio && p?.type === "task_started") return turno.dono && (turno.id === null || p.turn_id === turno.id) ? "dono" : "indeterminado";
   if (!p || o.type !== "response_item" || p.type !== "message" || p.role !== "user") return null;
   const blocos = typeof p.content === "string" ? [p.content] : Array.isArray(p.content) ? p.content.map((b) => (b && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")) : [];
   const uteis: string[] = [];
@@ -113,7 +111,11 @@ function linhaDoCodex(linha: string): Origem | null {
     // Começa como contexto mas tem texto depois do fecho (ou não fecha): não é só contexto, e não sei classificar.
     if (!b.endsWith(ctx.fecha)) return "indeterminado";
   }
-  return uteis.length ? classificarTexto(uteis[0]) : null;
+  if (!uteis.length) return null;
+  const r = classificarTexto(uteis[0]);
+  if (r !== "dono") return r;
+  turno.dono = true;
+  return null;
 }
 
 // Linha grande demais para ler inteira: se parece uma mensagem de usuário (e não resultado de ferramenta), é uma
@@ -124,9 +126,9 @@ function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
   return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
 }
 
-/** `promptId`: o turno da chamada, que o Claude manda no gancho (prompt_id) e grava em cada mensagem do histórico. */
-export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number, promptId: unknown = null): Origem {
-  const turno: Turno = { id: typeof promptId === "string" && promptId ? promptId : null, donoNaFila: false };
+/** `idDoTurno`: o turno da chamada, que o motor manda no gancho (`prompt_id` no Claude, `turn_id` no Codex) e grava no histórico. */
+export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number, idDoTurno: unknown = null): Origem {
+  const turno: Turno = { id: typeof idDoTurno === "string" && idDoTurno ? idDoTurno : null, dono: false };
   if (typeof transcript !== "string" || !path.isAbsolute(transcript)) return "indeterminado";
   const limite = Date.now() + prazoMs;
   let fd = -1;
@@ -174,7 +176,7 @@ export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: numb
         if (Date.now() > limite) return "indeterminado";
         const r = b.length > LINHA_GRANDE
           ? cabecaGrande(b.toString("utf8", 0, CABECA), codex)
-          : codex ? linhaDoCodex(b.toString("utf8")) : linhaDoClaude(b.toString("utf8"), turno);
+          : codex ? linhaDoCodex(b.toString("utf8"), turno) : linhaDoClaude(b.toString("utf8"), turno);
         if (r) return r;
       }
       if (noInicio) break;

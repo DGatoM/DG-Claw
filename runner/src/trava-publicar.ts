@@ -64,18 +64,19 @@ function desembrulhar(texto: string): Comando | null {
   }
   if (!t.length) return null;
   const nome = t[0].slice(t[0].lastIndexOf("/") + 1);
-  const args = semRedirecionamentos(t.slice(1));
+  const args = argumentosDe(t.slice(1));
   // `corepack pnpm publish` e `corepack pnpm@9.1.0 publish` rodam o pnpm: quem conta é ele.
   if (nome === "corepack" && args.length) return { nome: args[0].split("@")[0], args: args.slice(1), atribuicoes };
   return { nome, args, atribuicoes };
 }
 
-/** O shell tira o redirecionamento antes de rodar o comando, onde quer que ele esteja (`git 2>erros.log push`). */
-function semRedirecionamentos(tokens: string[]): string[] {
+/** As palavras que o comando recebe de verdade. O shell tira o redirecionamento antes de rodar o comando, onde quer que ele esteja (`git 2>erros.log push`). */
+function argumentosDe(tokens: string[]): string[] {
   const saida: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const redir = REDIRECIONAMENTO.exec(tokens[i]);
-    if (!redir) saida.push(tokens[i]);
+    // Em `(cd repo && git push)` o parêntese que fecha o subshell vem colado à última palavra.
+    if (!redir) saida.push(tokens[i].endsWith(MARCADOR) || tokens[i].includes("(") ? tokens[i] : tokens[i].replace(/\)+$/, ""));
     else if (!redir[1]) i++;
   }
   return saida;

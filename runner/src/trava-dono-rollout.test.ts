@@ -11,11 +11,12 @@ test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const ENVELOPE = '<dgchat from="pessoa" chat="c_ana" msg="p1" ts="2026-12-21T09:00:00Z">pode publicar</dgchat>';
 const linha = (role: string, texto: string) => JSON.stringify({ timestamp: "t", type: "response_item", payload: { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text: texto }] } });
 const DONO = linha("user", ENVELOPE);
+const INICIO = JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "t1" } });
 let seq = 0;
 /** Grava o rollout com a quebra de linha depois de cada linha, e `fim` (que pode ficar sem quebra) por último. */
 function gravar(linhas: string[], fim = ""): string {
   const f = path.join(dir, `rollout-${++seq}.jsonl`);
-  fs.writeFileSync(f, linhas.map((l) => l + "\n").join("") + fim);
+  fs.writeFileSync(f, [INICIO, ...linhas].map((l) => l + "\n").join("") + fim);
   return f;
 }
 const origem = (f: string) => origemDoTurno(f, true, 1500);

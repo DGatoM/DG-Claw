@@ -88,7 +88,8 @@ que já vale para ação irreversível. Não contam:
 - card e subagente, mesmo abertos a pedido do dono;
 - WhatsApp, Telegram, colaborador convidado e texto que apenas imita a mensagem do dono.
 
-O gancho lê o histórico de trás para frente, e **a primeira mensagem de usuário que encontra decide**. Só se pulam o resultado
+O gancho lê o histórico de trás para frente, e **a primeira mensagem de usuário que encontra decide**. Só se pulam a mensagem do dono
+entregue no meio de um turno (quem decide é a que abriu o turno), o resultado
 de ferramenta, o resumo de compactação, a conversa de subagente, o texto que é só um `<system-reminder>` e a mensagem marcada
 `isMeta` cujo texto não começa com `<` (o conteúdo de uma skill carregada no turno, por exemplo). Uma mensagem de canal
 (`<channel ...>`, `<plataforma ...>`) marcada `isMeta` não é pulada: ela vale como "outro", e o turno deixa de ser do dono.
@@ -107,9 +108,10 @@ Na principal, ele lê no histórico da conversa a mensagem que abriu o turno atu
 entregue ao agente (mensagem de usuário ou anexo `queued_command`); uma mensagem que ainda está na fila não libera nem
 bloqueia nada. Se não der para saber quem abriu o turno, vale "sem o dono".
 
-O Claude Code grava o histórico com um pequeno atraso. Por isso a trava compara o turno da chamada (`prompt_id`) com o da mensagem
-encontrada: se forem diferentes, a mensagem deste turno ainda não chegou ao disco, e a chamada espera o dono. No Codex a trava
-usa o marcador de começo de turno: se ele já está no histórico e a mensagem que abriu o turno ainda não, a chamada também espera.
+Vale quem abriu o turno. Uma mensagem do dono que chega no meio de uma rotina não libera a rotina, e uma rotina ou aviso que chega no
+meio do turno do dono tira a liberação. O histórico é gravado com um pequeno atraso, por isso a trava compara o turno da chamada
+(`prompt_id` no Claude, `turn_id` no Codex) com o que está gravado: se forem diferentes, a mensagem deste turno ainda não chegou ao
+disco, e a chamada espera o dono.
 
 As falhas da própria trava negam, não passam: um comando acima de 10 mil caracteres que parece publicar (menciona `git`, `gh`,
 `npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) espera o dono em todos os modos, inclusive com `travaConversa: false`, e

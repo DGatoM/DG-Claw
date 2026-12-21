@@ -362,7 +362,7 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   return null;
 }
 
-interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown; cwd?: unknown; transcript_path?: unknown; prompt_id?: unknown }
+interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown; cwd?: unknown; transcript_path?: unknown; prompt_id?: unknown; turn_id?: unknown }
 
 // Prazo da leitura do histórico: o hook inteiro tem 3 s, e passado esse tempo a chamada passaria (falha aberta).
 const PRAZO_HISTORICO_MS = 1500;
@@ -394,7 +394,7 @@ function avaliarPublicar(ev: Evento): Negativa | null {
   const principal = !soReinicio && !ev.agent_id;
   let motivoDoTurno: string;
   if (principal) {
-    if (origemDoTurno(ev.transcript_path, codex, PRAZO_HISTORICO_MS, ev.prompt_id) === "dono") return null;
+    if (origemDoTurno(ev.transcript_path, codex, PRAZO_HISTORICO_MS, codex ? ev.turn_id : ev.prompt_id) === "dono") return null;
     motivoDoTurno = "o turno atual não começou com uma mensagem do dono no chat do DG Claw (pode ser rotina, aviso, WhatsApp, colaborador, ou não consegui conferir o histórico)";
   } else {
     motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
