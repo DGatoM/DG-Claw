@@ -459,43 +459,97 @@ def _lugares_da_tentativa(ws: Path, dg: Path):
     return [marca_path(), dg / "chat-tail.md", ws / "working-memory.md", ws / "persona" / "working-memory.md"]
 
 
+_ILEGIVEL = "ilegivel"
+
+
+def _ler_estado(p: Path):
+    """bytes (conteudo), None (ausente) ou _ILEGIVEL (existe, mas nao deu para ler). Ilegivel nunca vira 'ausente'."""
+    try:
+        if not p.exists():
+            return None
+        return p.read_bytes()
+    except OSError:
+        return _ILEGIVEL
+
+
+def _escrever_bytes(p: Path, dados: bytes):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_bytes(dados)
+    tmp.replace(p)
+
+
 def _fotografar(ws: Path, dg: Path):
-    """Conteudo de antes dos arquivos que o modo seguro reescreve (None = nao existia)."""
-    antes = {}
-    for p in _lugares_da_tentativa(ws, dg):
-        try:
-            antes[p] = p.read_bytes() if p.exists() else None
-        except OSError:
-            antes[p] = None
-    return {"antes": antes, "criados": [], "historico_antes": hist_novo(dg), "dg": dg}
+    """Estado de antes dos arquivos que o modo seguro reescreve: bytes, None (ausente) ou _ILEGIVEL."""
+    return {"antes": {p: _ler_estado(p) for p in _lugares_da_tentativa(ws, dg)}, "deixou": {}, "historico_novo": None,
+            "guarda": None, "quarentena": None, "historico_antes": hist_novo(dg)}
 
 
-def _desfazer(snap) -> str:
-    """Volta os arquivos ao que eram e apaga so o que a tentativa criou. Devolve um resumo para o log."""
-    feitos = []
-    for p, conteudo in snap["antes"].items():
+def _registrar_o_que_deixou(snap):
+    """Depois de a tentativa terminar de escrever (marca final e working memory) e antes do /revive: os bytes que ela deixou em cada
+    arquivo. Sem isto nao ha como saber, no desfazer, o que o agente vivo acrescentou depois."""
+    snap["deixou"] = {p: _ler_estado(p) for p in snap["antes"]}
+
+
+def _desfazer(snap) -> dict:
+    """Desfaz o que a tentativa gravou, arquivo por arquivo, sem apagar o que mais alguem escreveu depois (o agente esta vivo quando o
+    runner recusa). Devolve {resumo, marca_ok, tudo_ok, nao_restaurados}."""
+    feitos, nao = [], []
+    voltou = {}
+    for p, antes in snap["antes"].items():
+        deixou, atual = snap["deixou"].get(p), _ler_estado(p)
+        if antes == _ILEGIVEL or deixou == _ILEGIVEL or atual == _ILEGIVEL:
+            voltou[p] = False
+            nao.append(f"{p.name} (nao deu para ler)")
+            continue
         try:
-            if conteudo is None:
-                if p.exists():
+            if deixou == antes:
+                voltou[p] = True  # a tentativa nao mudou este arquivo: nada a desfazer
+            elif atual == deixou:
+                if antes is None:
                     p.unlink()
                     feitos.append(f"removi {p.name}")
-            elif not p.exists() or p.read_bytes() != conteudo:
-                escrever_atomico(p, conteudo.decode("utf-8", "replace"))
-                feitos.append(f"restaurei {p.name}")
+                else:
+                    _escrever_bytes(p, antes)
+                    feitos.append(f"restaurei {p.name}")
+                voltou[p] = True
+            elif p.name == "chat-tail.md" and antes is not None and deixou is not None and atual is not None and atual.startswith(deixou):
+                # O agente acrescentou linhas depois: o fio antigo volta e o que ele acrescentou fica.
+                _escrever_bytes(p, antes + atual[len(deixou):])
+                feitos.append(f"restaurei {p.name} e mantive as linhas novas")
+                voltou[p] = True
+            else:
+                voltou[p] = False
+                nao.append(f"{p.name} (mudou depois da tentativa)")
         except OSError as e:
-            feitos.append(f"NAO consegui restaurar {p.name} ({e})")
-    for c in snap["criados"]:
+            voltou[p] = False
+            nao.append(f"{p.name} ({e})")
+    marca_ok = voltou.get(marca_path(), False)
+    tudo_ok = all(voltou.values())
+    # A quarentena desta tentativa sai sempre (quarentena.py le todos os *.json da pasta). O historico so se a marca anterior voltou.
+    for c, condicao in ((snap["quarentena"], True), (snap["historico_novo"] if "historico_novo" in snap else None, marca_ok)):
+        if c is None or not condicao:
+            continue
         try:
-            if c == snap["historico_antes"]:
-                continue
-            if c.is_dir():
-                shutil.rmtree(c)
-            elif c.exists():
+            if c.exists():
                 c.unlink()
-            feitos.append(f"apaguei {c.name}")
+                feitos.append(f"apaguei {c.name}")
         except OSError as e:
-            feitos.append(f"NAO consegui apagar {c.name} ({e})")
-    return "; ".join(feitos) or "nada a desfazer"
+            nao.append(f"{c.name} ({e})")
+    g = snap["guarda"]
+    if g is not None:
+        if tudo_ok and g.is_dir():
+            try:
+                shutil.rmtree(g)
+                feitos.append(f"apaguei a guarda {g.name}")
+            except OSError as e:
+                nao.append(f"guarda {g} ({e})")
+        elif not tudo_ok:
+            feitos.append(f"mantive a guarda {g} (tem o chat-tail e o carry-over originais)")
+    resumo = "; ".join(feitos) or "nada a desfazer"
+    if nao:
+        resumo += f"; NAO restaurei: {', '.join(nao)}"
+    return {"resumo": resumo, "marca_ok": marca_ok, "tudo_ok": tudo_ok, "nao_restaurados": nao}
 
 
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
@@ -579,15 +633,17 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
         hist.mkdir(parents=True, exist_ok=True)
         shutil.move(str(marca_path()), str(hist / f"{s}-substituida.json"))
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
-    snap["criados"] = [d for d in (guarda, hist_novo(dg)) if d is not None]
-    if quarentena:
-        snap["criados"].append(ws / quarentena["arquivo"])
+    snap["guarda"] = guarda
+    novo_hist = hist_novo(dg)
+    snap["historico_novo"] = novo_hist if novo_hist != snap["historico_antes"] else None
+    snap["quarentena"] = (ws / quarentena["arquivo"]) if quarentena else None
 
     # 3b. a working memory. "Agora" e "Ultimas conversas" sao montadas do transcript, e a
     # WM e lida no boot (o CLAUDE.md a importa): sem refazer, a mensagem que travou
     # voltaria por ela. Refeitas agora, com a marca ja gravada, a quarentena as filtra.
     marca["wmRefeita"] = _refazer_wm()
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
+    _registrar_o_que_deixou(snap)
 
     # 4. sessao NOVA.
     if m["modo"] == "bunker":
@@ -598,12 +654,14 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
             # O runner recusou ANTES de tocar na sessao: nada foi parado, entao o diagnostico velho nao pode isolar a conversa no proximo
             # reinicio. Desfaz o que esta tentativa gravou (marca, quarentena, fio e working memory) e olha de novo na proxima rodada.
             # Erro de rede ou tempo esgotado NAO cai aqui: o runner pode ter agido, e a marca fica.
-            desfeito = _desfazer(snap)
-            log(f"modo de segurança: o runner recusou ({st} {(corpo or {}).get('code')}); desfiz o que esta tentativa gravou: {desfeito}")
-            r = falha("seguro", "a sessão já mudou desde o diagnóstico (o runner recusou abrir a sessão nova)",
-                      "Nada foi parado e a marca desta tentativa foi desfeita. O próximo ciclo do vigia olha de novo.")
+            d = _desfazer(snap)
+            log(f"modo de segurança: o runner recusou ({st} {(corpo or {}).get('code')}); {d['resumo']}")
+            como = ("Nada foi parado e a marca desta tentativa foi desfeita. O próximo ciclo do vigia olha de novo." if d["marca_ok"] else
+                    "Nada foi parado, mas a marca desta tentativa não pôde ser desfeita e continua gravada: no próximo reinício a conversa "
+                    "volta sem o fio. Confira o log do reinício.")
+            r = falha("seguro", "a sessão já mudou desde o diagnóstico (o runner recusou abrir a sessão nova)", como)
             r["revisaoMudou"] = True
-            r["marcaGravada"] = False
+            r["marcaGravada"] = not d["marca_ok"]
             return r
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"

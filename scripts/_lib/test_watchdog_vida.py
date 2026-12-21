@@ -381,53 +381,136 @@ class VidaNoWatchdog(unittest.TestCase):
             self.assertEqual(rs.call_args.kwargs["revisao"], "aaaaaaaa:5")
             self.assertNotIn("seguro_incidente", state)
 
-    def _modo_seguro_com_resposta(self, resposta):
-        """Roda reiniciar_seguro numa pasta falsa com uma marca antiga, um chat-tail e uma working memory, e o /revive respondendo `resposta`."""
+    def _modo_seguro_com_resposta(self, resposta, durante=None, marca_antes='{"ativo": false, "antiga": true}', tail_antes=b"fio antigo\n",
+                                  wm_antes=b"memoria antiga\n", ler_falha=None):
+        """Roda reiniciar_seguro numa pasta falsa e o /revive respondendo `resposta`. `durante(ws)` escreve enquanto o /revive espera (o agente
+        vivo). `ler_falha` e o nome de um arquivo cuja leitura levanta OSError (so a fotografia e o desfazer leem)."""
         import os
         with tempfile.TemporaryDirectory() as d:
             ws = Path(d) / "ag"
             (ws / ".dgclaw").mkdir(parents=True)
             marca = ws / ".dgclaw" / "modo-seguro.json"
-            marca.write_text('{"ativo": false, "antiga": true}')
+            if marca_antes is not None:
+                marca.write_text(marca_antes)
             tail = ws / ".dgclaw" / "chat-tail.md"
-            tail.write_text("fio antigo\n")
+            tail.write_bytes(tail_antes)
             wm = ws / "working-memory.md"
-            wm.write_text("memoria antiga\n")
+            wm.write_bytes(wm_antes)
             mundo = {"modo": "bunker", "pode": True, "runner": True, "card": {"status": "resumable", "sessionId": "s1"}, "servico": "x"}
             pub = {"tipo": "recusa", "sessionId": "s1", "trecho": "texto que travou", "desde": "d"}
 
             def refaz():
-                wm.write_text("memoria refeita\n")
+                wm.write_bytes(wm.read_bytes().rstrip(b"\n") + b"\nlinha refeita\n")
                 return {"ok": True}
+
+            def pedir(rota, corpo=None, timeout=30):
+                if durante:
+                    durante(ws)
+                return resposta
+
+            real = wd.reinicio._ler_estado
+
+            def ler(p):
+                if ler_falha and p.name == ler_falha:
+                    return wd.reinicio._ILEGIVEL
+                return real(p)
 
             with mock.patch.dict(os.environ, {"DGCLAW_WORKSPACE": str(ws)}), \
                  mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
                  mock.patch.object(wd.reinicio.saude_sessao, "diagnosticar", return_value=(pub, {"transcript": None})), \
                  mock.patch.object(wd.reinicio, "separar_fio", return_value=([], [])), \
                  mock.patch.object(wd.reinicio, "_refazer_wm", side_effect=refaz), \
+                 mock.patch.object(wd.reinicio, "_ler_estado", side_effect=ler), \
                  mock.patch.object(wd.reinicio, "pulso_write"), \
                  mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
-                 mock.patch.object(wd.inject, "_bunker_pedir", return_value=resposta) as bp:
+                 mock.patch.object(wd.inject, "_bunker_pedir", side_effect=pedir) as bp:
                 r = wd.reinicio._reiniciar_seguro(ws, ws / ".dgclaw", "motivo", "watchdog", False, "aaaaaaaa:5")
-            return r, marca.read_text(), tail.read_text(), wm.read_text(), sorted(p.name for p in (ws / ".dgclaw").rglob("*") if p.is_file()), bp
+            raiz = ws / ".dgclaw" / "modo-seguro"
+            guardas = sorted(p.name for p in raiz.iterdir()) if raiz.exists() else []
+            conteudo_guardas = {g: sorted(p.name for p in (raiz / g).iterdir()) for g in guardas if (raiz / g).is_dir()}
+            arquivos = sorted(p.name for p in (ws / ".dgclaw").rglob("*") if p.is_file())
+            return {"r": r, "marca": marca.read_bytes() if marca.exists() else None, "tail": tail.read_bytes(), "wm": wm.read_bytes(),
+                    "arquivos": arquivos, "guardas": guardas, "conteudo_guardas": conteudo_guardas, "bp": bp, "ws": ws}
+
+    RECUSA = (409, {"success": False, "code": "REVISAO_DIFERENTE"})
 
     def test_modo_seguro_recusado_pelo_runner_desfaz_o_que_a_tentativa_gravou(self):
-        for resposta in ((409, {"success": False, "code": "REVISAO_DIFERENTE"}), (400, {"success": False, "code": "REVISAO_INVALIDA"})):
-            r, marca, tail, wm, arquivos, bp = self._modo_seguro_com_resposta(resposta)
-            self.assertTrue(r.get("revisaoMudou"))
-            self.assertEqual(marca, '{"ativo": false, "antiga": true}', "a marca que ja existia volta como era")
-            self.assertEqual(tail, "fio antigo\n")
-            self.assertEqual(wm, "memoria antiga\n")
-            self.assertEqual([a for a in arquivos if a.endswith(".json") and a != "modo-seguro.json"], [], "sem quarentena nem historico sobrando")
-            self.assertEqual(bp.call_args.args[1], {"revisao": "aaaaaaaa:5"})
+        for resposta in (self.RECUSA, (400, {"success": False, "code": "REVISAO_INVALIDA"})):
+            x = self._modo_seguro_com_resposta(resposta)
+            self.assertTrue(x["r"].get("revisaoMudou"))
+            self.assertFalse(x["r"].get("marcaGravada"))
+            self.assertEqual(x["marca"], b'{"ativo": false, "antiga": true}', "a marca que ja existia volta como era")
+            self.assertEqual(x["tail"], b"fio antigo\n")
+            self.assertEqual(x["wm"], b"memoria antiga\n")
+            self.assertEqual([a for a in x["arquivos"] if a.endswith(".json") and a != "modo-seguro.json"], [], "sem quarentena nem historico sobrando")
+            self.assertEqual(x["guardas"], ["historico"] if "historico" in x["guardas"] else [], "a guarda da tentativa saiu")
+            self.assertEqual(x["bp"].call_args.args[1], {"revisao": "aaaaaaaa:5"})
 
     def test_modo_seguro_com_erro_de_rede_ou_tempo_esgotado_nao_desfaz(self):
         for resposta in ((0, None), (500, {"success": False})):
-            r, marca, tail, wm, arquivos, _ = self._modo_seguro_com_resposta(resposta)
-            self.assertFalse(r.get("revisaoMudou"))
-            self.assertTrue(r.get("marcaGravada"))
-            self.assertIn('"ativo": true', marca, "o runner pode ter agido: a marca fica")
-            self.assertEqual(wm, "memoria refeita\n")
+            x = self._modo_seguro_com_resposta(resposta)
+            self.assertFalse(x["r"].get("revisaoMudou"))
+            self.assertTrue(x["r"].get("marcaGravada"))
+            self.assertIn(b'"ativo": true', x["marca"], "o runner pode ter agido: a marca fica")
+            self.assertIn(b"linha refeita", x["wm"])
+
+    def test_linha_nova_no_chat_tail_durante_o_revive_e_preservada_junto_com_o_fio_antigo(self):
+        def durante(ws):
+            with (ws / ".dgclaw" / "chat-tail.md").open("ab") as f:
+                f.write(b"linha do agente vivo\n")
+        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante)
+        self.assertEqual(x["tail"], b"fio antigo\nlinha do agente vivo\n")
+        self.assertFalse(x["r"].get("marcaGravada"))
+
+    def test_working_memory_editada_no_meio_fica_e_a_guarda_continua_com_o_carry_over(self):
+        ini, fim = wd.reinicio.CARRYOVER_START, wd.reinicio.CARRYOVER_END
+        wm = f"topo\n{ini}fio da conversa{fim}\nresto\n".encode()
+
+        def durante(ws):
+            with (ws / "working-memory.md").open("ab") as f:
+                f.write(b"edicao do agente\n")
+        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante, wm_antes=wm)
+        self.assertIn(b"edicao do agente", x["wm"], "a edicao do agente fica")
+        self.assertNotIn(b"fio da conversa", x["wm"], "a working memory nao foi restaurada")
+        guarda = [g for g in x["guardas"] if g != "historico"]
+        self.assertEqual(len(guarda), 1, "a guarda fica")
+        self.assertIn("carry-over.md", x["conteudo_guardas"][guarda[0]])
+        self.assertEqual([a for a in x["arquivos"] if a.startswith("2026") and a.endswith(".json")], [], "a quarentena sai sempre")
+
+    def test_carry_over_real_volta_para_a_working_memory_no_caso_normal(self):
+        ini, fim = wd.reinicio.CARRYOVER_START, wd.reinicio.CARRYOVER_END
+        wm = f"topo\n{ini}fio da conversa{fim}\nresto\n".encode()
+        x = self._modo_seguro_com_resposta(self.RECUSA, wm_antes=wm)
+        self.assertEqual(x["wm"], wm)
+        self.assertEqual([g for g in x["guardas"] if g != "historico"], [], "a guarda saiu porque tudo voltou")
+
+    def test_arquivo_ilegivel_antes_nunca_e_tocado(self):
+        # A leitura do chat-tail.md levanta OSError (simulada: aqui rodamos como root). O arquivo existe, so nao deu para ler: nunca vira
+        # "ausente" e o desfazer nao o toca; a guarda (com o original) fica e o log diz qual arquivo nao voltou.
+        x = self._modo_seguro_com_resposta(self.RECUSA, ler_falha="chat-tail.md")
+        self.assertIn("chat-tail.md", x["arquivos"], "o arquivo nao foi apagado")
+        guarda = [g for g in x["guardas"] if g != "historico"]
+        self.assertEqual(len(guarda), 1, "a guarda fica porque um arquivo nao voltou")
+        self.assertIn("chat-tail.md", x["conteudo_guardas"][guarda[0]])
+        self.assertFalse(x["r"].get("marcaGravada"), "a marca voltou")
+
+    def test_byte_que_nao_e_utf8_volta_identico(self):
+        sujo = b"fio \xff\xfe antigo\n"
+        x = self._modo_seguro_com_resposta(self.RECUSA, tail_antes=sujo, marca_antes=None)
+        self.assertEqual(x["tail"], sujo)
+
+    def test_marca_ausente_antes_fica_ausente_depois(self):
+        x = self._modo_seguro_com_resposta(self.RECUSA, marca_antes=None)
+        self.assertIsNone(x["marca"])
+        self.assertFalse(x["r"].get("marcaGravada"))
+
+    def test_marca_mexida_depois_nao_e_tocada_e_marca_gravada_diz_a_verdade(self):
+        def durante(ws):
+            (ws / ".dgclaw" / "modo-seguro.json").write_text('{"ativo": true, "outra": 1}')
+        x = self._modo_seguro_com_resposta(self.RECUSA, durante=durante)
+        self.assertEqual(x["marca"], b'{"ativo": true, "outra": 1}')
+        self.assertTrue(x["r"].get("marcaGravada"))
+        self.assertIn("continua gravada", x["r"]["comoResolver"] if "comoResolver" in x["r"] else str(x["r"]))
 
 
 if __name__ == "__main__":
