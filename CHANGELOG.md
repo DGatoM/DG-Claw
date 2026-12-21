@@ -7,21 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**O valor digitado como modelo não aparece mais em erros e logs.** Quando o modelo de um agente não está na lista do
-provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam
-o que foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só
-que o modelo informado não existe e mostra os modelos válidos. A escolha do motor continua como antes.
+**O valor digitado como modelo deixa de ir para os erros e logs novos.** Quando o modelo de um agente não está na lista
+do provedor, a mensagem de erro, o log do runner, o log do painel ao trocar o modelo e o log da conversa mostravam o que
+foi digitado, e às vezes o que estava ali era uma chave colada no campo errado. Agora a mensagem diz só que o modelo
+informado não existe e mostra os modelos válidos. A escolha do motor continua como antes. Os logs já gravados não mudam.
 
-### Como atualizar (modelo fora de erros e logs)
+### Como atualizar (chave colada no campo de modelo)
 
-O `dgclaw atualizar` recria os agentes que estão ligados. Um agente que você deixou parado continua com a imagem antiga
-e ainda pode gravar no log o que estiver no campo de modelo. Quando for voltar a usar esse agente, peça ao Admin que o
-recrie com a imagem atual antes de iniciá-lo. O Admin confere antes se há algo instalado só dentro do container, para
-nada se perder na troca.
-
-Se você já colou uma chave no campo de modelo de algum agente, considere essa chave exposta, porque ela pode estar em
-logs antigos ou em cópias que você mandou para alguém. Revogue a chave no site do provedor, cadastre a nova no cofre e
-deixe no campo de modelo um modelo da lista (ou vazio, para usar o padrão).
+Só se aplica se você já colou uma chave no campo de modelo de algum agente. Considere essa chave exposta: ela pode estar
+nos logs e backups antigos do servidor, em cópias que você mandou para alguém, e um agente que não foi recriado nesta
+atualização (por exemplo, porque estava parado) ainda grava esse valor no log quando liga. Revogue a chave no site do
+provedor, cadastre a nova no cofre e deixe no campo de modelo um modelo da lista (ou vazio, para usar o padrão).
 
 ## [1.2.2] - 2026-12-16
 
