@@ -234,6 +234,7 @@ function analisarGh(c: Comando): Publicacao | null {
   if (/^pulls\/[^/]+\/merge$/.test(p)) return api("gh api que junta um pull request");
   if (p === "merges") return api("gh api que faz merge de branches (/merges)");
   if (/^releases(\/|$)/.test(p)) return api("gh api que mexe numa release");
+  if (/^contents(\/|$)/.test(p)) return api("gh api que grava um arquivo direto no repositório (/contents cria um commit)");
   if (/^git\/refs(\/|$)/.test(p)) return api("gh api que escreve em refs (branch ou tag)");
   return null;
 }

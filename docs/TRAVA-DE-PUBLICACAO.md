@@ -9,7 +9,7 @@ espera o dono.
 - juntar um pull request (`gh pr merge`, ou a mesma chamada por `gh api`);
 - criar, editar, apagar ou anexar arquivo a uma release (`gh release`, ou por `gh api`);
 - `npm`, `pnpm`, `yarn` ou `bun` com um argumento exatamente `publish` (inclui workspace, filtro e `yarn npm publish`), a menos que seja `--dry-run`;
-- `gh api` que escreve em `git/refs`, em `merges`, no merge de um pull request ou em releases, e `gh api graphql` com a palavra
+- `gh api` que escreve em `git/refs`, em `contents` (grava um arquivo com um commit), em `merges`, no merge de um pull request ou em releases, e `gh api graphql` com a palavra
   `mutation` (ou com a consulta em arquivo ou na entrada padrão);
 - `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente (ligar é uma concessão de publicar sozinho; `desligar` e a
   consulta ficam livres, e o terminal do host não passa pelo gancho).
