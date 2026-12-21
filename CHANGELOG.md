@@ -9,10 +9,11 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 **Aviso quando o modelo de um agente não é reconhecido.** Um agente cadastrado com um modelo que não está na lista do
 provedor abre com outra escolha, em geral o Claude, e a conversa pedia "Conectar o seu Claude" sem dizer por quê. A
-escolha do motor continua como antes. A novidade é a explicação: o aviso diz qual modelo foi pedido, que ele não foi
-reconhecido e como corrigir. Ele aparece no cartão "Modelo e autenticação" da aba Status, na conversa (acima do cartão
-de login) e no erro ao enviar uma mensagem sem login. O comando `dgclaw agente criar --modelo` também avisa quando o
-modelo não está na lista conhecida, e cria o agente mesmo assim.
+escolha do motor continua como antes. A novidade é a explicação: o aviso diz que o modelo não foi reconhecido, em qual
+provedor a sessão abriu e como corrigir. Só o dono o vê, no cartão "Modelo e autenticação" da aba Status e no cartão de
+login da conversa, até o agente reiniciar. O comando `dgclaw agente criar --modelo` também avisa quando o modelo não
+está na lista conhecida, e cria o agente mesmo assim. O valor digitado como modelo não aparece em nenhum desses avisos e
+deixa de ir para o log quando não é reconhecido.
 
 ### Como atualizar (modelo não reconhecido)
 

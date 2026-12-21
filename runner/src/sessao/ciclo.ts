@@ -149,9 +149,10 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   s.marcarAtividade();
   encerrarIncidenteDeLogin(s);
 
-  const { escolha, problemas, catalogo } = s.lerEscolha();
+  const { escolha, problemas, catalogo, avisoDeModelo } = s.lerEscolha();
   for (const p of problemas) log.erro(s.a("escolha"), p.motivo, p.comoResolver);
   s.escolhaVigente = escolha;
+  s.avisoDeModeloVigente = avisoDeModelo;
   s.motor = motorDe(escolha.provedor);
 
   // O id guardado só abre no CLI e na conta que o criaram. Sem `escolha` gravada (estado
@@ -223,7 +224,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   // A FALTA DE CHAVE é outro caso: nos modos `api` e `token` não há tela de login
   // para mostrar, e subir o CLI sem a chave o faria cair na assinatura sem ninguém
   // pedir. Aí o PTY NÃO sobe: a sessão fica `errored` com o motivo.
-  const recusa = s.comAvisoDeModelo(s.motor.motivoSemLogin(ctx));
+  const recusa = s.motor.motivoSemLogin(ctx);
   if (recusa?.tipo === "chave") {
     // O erro do estado é o que o painel mostra: precisa dizer também o que fazer.
     s.mudar({ status: "errored", error: `${recusa.mensagem} O que fazer: ${recusa.comoResolver}.`, statusReason: "runner:sem-chave" });

@@ -132,21 +132,14 @@ export interface SaidaDaEscolha {
   avisoDeModelo?: string;
 }
 
-const LIMITE_MODELO_NO_AVISO = 80;
-
-function modeloParaTexto(modelo: string): string {
-  // eslint-disable-next-line no-control-regex
-  const limpo = modelo.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
-  return limpo.length > LIMITE_MODELO_NO_AVISO ? `${limpo.slice(0, LIMITE_MODELO_NO_AVISO)}...` : limpo;
-}
-
-function montarAvisoDeModelo(pedido: { modelo: string; provedor: NomeProvedor; nomeDoProvedor: string }, valeu: NomeProvedor): string {
+/** Texto fixo: o valor digitado do modelo nunca entra (pode ser uma chave colada no lugar errado). */
+function montarAvisoDeModelo(pedido: NomeProvedor, valeu: NomeProvedor): string {
   const nomeValeu = valeu === "codex" ? "Codex" : "Claude";
   const partes = [
-    `O modelo '${modeloParaTexto(pedido.modelo)}' pedido para o ${pedido.nomeDoProvedor} não foi reconhecido, por isso este agente abriu com outra escolha (${nomeValeu}).`,
-    "Para corrigir: no painel do agente, aba Status, cartão \"Modelo e autenticação\", clicar em Trocar, escolher o provedor e um modelo da lista ou \"Padrão do provedor\".",
+    `Quando esta sessão abriu, o modelo configurado não foi reconhecido. Ela abriu no ${nomeValeu}, com outra escolha.`,
+    'Para corrigir: no painel do agente, aba Status, cartão "Modelo e autenticação", Trocar, e escolher o provedor e um modelo da lista ou "Padrão do provedor".',
   ];
-  if (pedido.provedor === "codex") {
+  if (pedido === "codex" || valeu === "codex") {
     partes.push("Se este agente tem restrições (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas não valem no Codex.");
   }
   return partes.join(" ");
@@ -184,7 +177,7 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
   dele(ent.sessao, "a sessão no descritor (sessoes[].provider/model/auth)");
   dele(ent.config, "o config do descritor (config.provider/model/auth)");
 
-  let pedidoInvalido: { modelo: string; provedor: NomeProvedor; nomeDoProvedor: string } | undefined;
+  let pedidoInvalido: NomeProvedor | undefined;
   const com = (saida: SaidaDaEscolha): SaidaDaEscolha =>
     pedidoInvalido ? { ...saida, avisoDeModelo: montarAvisoDeModelo(pedidoInvalido, saida.escolha.provedor) } : saida;
 
@@ -217,7 +210,7 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       if (!pedidoInvalido && n.provider && n.model) {
         try {
           validar(cat, nome, n.auth ?? "assinatura", "", { codexHome: ent.codexHome });
-          pedidoInvalido = { modelo: n.model, provedor: nome, nomeDoProvedor: cat.provedores[nome]?.nome ?? nome };
+          pedidoInvalido = nome;
         } catch {
           // o provedor ou a forma de pagar também são inválidos: não é só o modelo
         }

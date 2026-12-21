@@ -109,7 +109,8 @@ export async function tratarRotasDeProvedor(
   if (rota === "/api/provedor" && metodo === "GET") {
     const s = achar(res, gerente, doQuery);
     if (!s) return true;
-    const { escolha, catalogo, avisoDeModelo } = s.lerEscolha();
+    const { escolha, catalogo } = s.lerEscolha();
+    const avisoDeModelo = s.avisoDeModeloVigente;
     const amb = s.ambienteDaEscolha(escolha, catalogo);
     const home = amb.codexHome ?? undefined;
     // ?fresco=1: sem o cache de 60 s, para quem vai decidir algo a partir do resultado (o Web, antes de deixar um colaborador

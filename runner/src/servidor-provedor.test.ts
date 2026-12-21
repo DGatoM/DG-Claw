@@ -122,7 +122,7 @@ test("POST /api/provedor recusa chave e segredo com 400, sem repetir o valor", a
 test("POST /api/provedor valida pelo catálogo, em português", async () => {
   const casos: Array<[Record<string, unknown>, RegExp]> = [
     [{ provedor: "codex", auth: "token" }, /Forma de pagar 'token' não existe para Codex/],
-    [{ provedor: "claude", auth: "assinatura", modelo: "gpt-5" }, /Modelo 'gpt-5' não existe para Claude/],
+    [{ provedor: "claude", auth: "assinatura", modelo: "gpt-5" }, /O modelo informado não existe para Claude/],
     [{ provedor: "gemini", auth: "api" }, /Gemini CLI ainda não está disponível/],
     [{ provedor: "xyz" }, /Provedor 'xyz' não existe/],
   ];
@@ -232,27 +232,52 @@ test("login assistido pelas rotas: link, código, concluído, e a sessão presa 
   assert.equal(lerTexto(amb.logDoRunner).includes("abc123-xyz"), false);
 });
 
-test("modelo não reconhecido: GET /api/provedor traz o aviso e o envio 409 sem login do Claude começa por ele", async () => {
+test("modelo não reconhecido: o aviso sai só no GET /api/provedor, vale até reiniciar, e o valor digitado não vaza", async () => {
+  const CHAVE = "sk-" + "teste-" + "x".repeat(24);
   const arq = (principal as unknown as { arquivoDoProvedor(): string }).arquivoDoProvedor();
   const limpo = await req("GET", "/api/provedor");
   assert.equal("avisoDeModelo" in limpo.corpo, false, "sem modelo inválido o campo não aparece");
+  const semChave = (o: unknown) => assert.equal(JSON.stringify(o).includes(CHAVE), false);
   try {
-    fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "modelo-que-nao-existe" }));
+    // 1) sem login do Claude: o 409 e o estado não levam o aviso nem o valor
+    fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: CHAVE }));
     fs.rmSync(path.join(amb.claudeDir, ".credentials.json"), { force: true });
-    const g = await req("GET", "/api/provedor");
-    assert.equal(g.corpo.provedor, "claude", "a escolha do motor não muda: cai no nível seguinte, como antes");
-    assert.match(g.corpo.avisoDeModelo, /modelo-que-nao-existe/);
-    assert.match(g.corpo.avisoDeModelo, /Modelo e autenticação/);
-    assert.match(g.corpo.avisoDeModelo, /dgclaw agente restricoes/);
-
     await req("POST", `/api/agents/${ID}/reiniciar`);
     await esperarAte(() => principal.estado.statusReason === "runner:sem-login", 6_000, "errored sem-login");
-    assert.ok(principal.estado.error?.startsWith(g.corpo.avisoDeModelo), "o estado errored começa pelo aviso");
     const bloqueada = await req("POST", `/api/agents/${ID}/input`, { text: "oi" });
     assert.equal(bloqueada.status, 409);
     assert.equal(bloqueada.corpo.code, "SEM_LOGIN");
-    assert.ok(bloqueada.corpo.error.startsWith(g.corpo.avisoDeModelo));
-    assert.ok(bloqueada.corpo.error.length > g.corpo.avisoDeModelo.length, "a mensagem original vem depois do aviso");
+    semChave(bloqueada.corpo);
+    semChave(principal.estado);
+    assert.doesNotMatch(bloqueada.corpo.error, /não foi reconhecido/, "o aviso não vai no erro de envio");
+    const g = await req("GET", "/api/provedor");
+    assert.equal(g.corpo.provedor, "claude", "a escolha do motor não muda: cai no nível seguinte, como antes");
+    assert.match(g.corpo.avisoDeModelo, /^Quando esta sessão abriu, o modelo configurado não foi reconhecido\. Ela abriu no Claude, com outra escolha\./);
+    assert.match(g.corpo.avisoDeModelo, /Modelo e autenticação/);
+    assert.match(g.corpo.avisoDeModelo, /dgclaw agente restricoes/, "Codex pedido: a frase sai");
+    semChave(g.corpo);
+
+    // 2) forma de pagar também inválida: nada do valor no log
+    fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "token", modelo: CHAVE }));
+    await req("POST", `/api/agents/${ID}/reiniciar`);
+    await esperarAte(() => principal.estado.statusReason === "runner:sem-login", 6_000, "errored sem-login de novo");
+    semChave(await req("GET", "/api/provedor"));
+
+    // 3) vigência: corrigir sem reiniciar mantém o aviso, reiniciar o tira
+    logarClaude(amb);
+    fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: CHAVE }));
+    await req("POST", `/api/agents/${ID}/reiniciar`);
+    await esperarAte(() => principal.estado.status === "idle", 8_000, "idle");
+    assert.match((await req("GET", "/api/provedor")).corpo.avisoDeModelo, /não foi reconhecido/);
+    const sem = await req("POST", "/api/provedor", { provedor: "claude", auth: "assinatura", modelo: "", reiniciar: false });
+    assert.equal(sem.status, 200);
+    assert.match((await req("GET", "/api/provedor")).corpo.avisoDeModelo, /não foi reconhecido/, "sem reiniciar o aviso continua");
+    assert.equal("avisoDeModelo" in principal.estado, false, "o aviso não entra no estado");
+    await req("POST", "/api/provedor", { provedor: "claude", auth: "assinatura", modelo: "" });
+    await esperarAte(() => principal.estado.status === "idle", 8_000, "idle depois de reiniciar");
+    assert.equal("avisoDeModelo" in (await req("GET", "/api/provedor")).corpo, false, "reiniciar tira o aviso");
+    assert.equal(lerTexto(amb.logDoRunner).includes(CHAVE), false, "o valor digitado não vai para o log do runner");
+    assert.equal(fs.readFileSync(path.join(amb.estado, "runner-state.json"), "utf8").includes("não foi reconhecido"), false, "o aviso não vai ao runner-state.json");
   } finally {
     fs.rmSync(arq, { force: true });
     logarClaude(amb);

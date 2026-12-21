@@ -1523,13 +1523,13 @@ modelo_avisar_se_desconhecido() {
     [ -n "$modelo" ] || return 0
     cat="${DGCLAW_CATALOGO:-$APP_DIR/providers/catalogo.json}"
     if ! conhecidos="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id' "$cat" 2>/dev/null)" || [ ! -r "$cat" ]; then
-        aviso "nao deu para conferir o modelo '$modelo' (nao consegui ler $cat); a criacao segue."
+        aviso "nao deu para conferir o modelo informado (nao consegui ler $cat); a criacao segue."
         return 0
     fi
     achado="$(jq -r --arg p "$provedor" --arg m "$modelo" \
         '[.provedores[$p].modelos[]? | select((.id | ascii_downcase) == ($m | ascii_downcase) or ((.apelidos // []) | map(ascii_downcase) | index($m | ascii_downcase)))] | length' "$cat" 2>/dev/null)" || achado=""
     [ "$achado" = 0 ] || return 0
-    aviso "o modelo '$modelo' nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois: painel do agente, aba Status, cartao Modelo e autenticacao, Trocar."
+    aviso "o modelo informado nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois: painel do agente, aba Status, cartao Modelo e autenticacao, Trocar."
     if [ "$provedor" = codex ]; then
         aviso "se este agente tem restricoes (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas nao valem no Codex."
     fi

@@ -520,7 +520,8 @@ function lcDesenha() {
   const v = lc.carregando
     ? { fase: 'carregando', provedor: LC.nomeProvedor(lc.dados && lc.dados.provedor), titulo: 'Conferindo a conta…', texto: '', passos: [], aviso: 'Conferindo a conta' }
     : lcVisao();
-  const chave = JSON.stringify([v, lc.erro, lc.ocupado, lc.copiado]);
+  const avisoDeModelo = lc.dados && typeof lc.dados.avisoDeModelo === 'string' ? lc.dados.avisoDeModelo : '';
+  const chave = JSON.stringify([v, lc.erro, lc.ocupado, lc.copiado, avisoDeModelo]);
   if (chave === lc.chave && !lcEl.hidden) return;
   lc.chave = chave;
   const tinhaFoco = lcEl.contains(document.activeElement);
@@ -537,11 +538,7 @@ function lcDesenha() {
   topo.append(tit);
   lcEl.setAttribute('aria-label', v.titulo);
   const corpo = [topo];
-  // Quando o modelo pedido não foi reconhecido, o runner põe o aviso antes do motivo, separado por uma linha em branco.
-  // O colaborador recebe um motivo fixo (sem linha em branco), então nunca vê o aviso.
-  const estAviso = window.atividadeFoto && window.atividadeFoto.agentes ? window.atividadeFoto.agentes[AGENTE.id] : null;
-  const corte = estAviso && estAviso.alerta === 'sem_login' && typeof estAviso.motivo === 'string' ? estAviso.motivo.indexOf('\n\n') : -1;
-  if (corte > 0) corpo.push(lcEl_('p', 'lc-texto', estAviso.motivo.slice(0, corte)));
+  if (avisoDeModelo) corpo.push(lcEl_('p', 'lc-texto', avisoDeModelo));
   if (v.texto) corpo.push(lcEl_('p', 'lc-texto', v.texto));
   if (v.passos && v.passos.length) {
     const ol = lcEl_('ol', 'lc-passos');
@@ -693,6 +690,8 @@ async function lcComeca() {
   lc.ocupado = true; lc.erro = ''; lcDesenha();
   try {
     const d = await api(LOGIN_API, { method: 'POST', body: {}, timeoutMs: 20000 });
+    // a resposta do POST não traz o aviso de modelo (ele vem do GET): não o perde ao começar o login
+    if (lc.dados && lc.dados.avisoDeModelo && !d.avisoDeModelo) d.avisoDeModelo = lc.dados.avisoDeModelo;
     lc.dados = d; lc.iniciado = true; lc.carregando = false;
     lcAgenda();
   } catch (e) {
