@@ -331,12 +331,10 @@ function git(raiz, args) {
   return execFileSync("git", args, { cwd: raiz, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 }
 
+/** Conteúdo do arquivo na base; null só quando o arquivo NÃO existe nela. Qualquer erro do git levanta (erro não é "ausente"). */
 function lerNaBase(raiz, sha, caminho) {
-  try {
-    return git(raiz, ["show", `${sha}:${caminho}`]);
-  } catch {
-    return null; // arquivo não existia na base
-  }
+  const existe = git(raiz, ["ls-tree", "--name-only", sha, "--", caminho]).trim() !== "";
+  return existe ? git(raiz, ["show", `${sha}:${caminho}`]) : null;
 }
 
 function pacotesDoLock(texto, caminho) {
@@ -402,11 +400,29 @@ export function problemaDoTarball(p) {
 }
 
 const RE_FROM_DIGEST = /^docker\.io\/library\/([a-z0-9][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@sha256:([0-9a-f]{64})$/;
+const RE_REQUISITO = /^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)((?:\s+--hash=sha256:[0-9a-f]{64})*)$/;
+
+/** Linhas de um arquivo de requisitos do pip: cada uma precisa ser nome==versão (com hashes opcionais). */
+export function pinosDeRequisitos(texto, nome) {
+  const pinos = [];
+  const problemas = [];
+  for (const bruta of texto.split(/\r?\n/)) {
+    const linha = bruta.trim();
+    if (!linha || linha.startsWith("#")) continue;
+    const m = RE_REQUISITO.exec(linha);
+    if (m) pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: `Python (${nome})` });
+    else problemas.push(`${nome}: a linha '${linha.slice(0, 80)}' não está no formato nome==versão`);
+  }
+  if (pinos.length === 0 && problemas.length === 0) problemas.push(`${nome} está vazio`);
+  return { pinos, problemas };
+}
 
 /**
- * Pinos do Containerfile: versões dos ARG, pacotes Python (aspas simples ou duplas) e digest da imagem base.
- * Devolve também `problemas`: pino obrigatório que sumiu ou que não consigo ler. Quem confere o commit do PR
- * trata problema como erro; para a base, problema só quer dizer que o pino ainda não existia.
+ * Pinos do Containerfile: versões dos ARG, digest da imagem base (todo FROM que não é um estágio já declarado) e
+ * os arquivos de requisitos do pip. Todo `pip install` do Containerfile tem de ser `-r /tmp/<arquivo>`, sem pacote
+ * direto: assim cada pacote Python vem de uma linha nome==versão que este verificador lê.
+ * Devolve `problemas`: pino obrigatório que sumiu ou que não consigo ler. Para o commit do PR problema é erro; para a
+ * base só quer dizer que o pino ainda não existia.
  */
 export function pinosDoContainerfile(texto) {
   const pinos = [];
@@ -423,26 +439,52 @@ export function pinosDoContainerfile(texto) {
     vistos.add(m[1]);
     pinos.push({ ...alvo, versao: valor, rotulo: m[1] });
   }
-  for (const [arg] of Object.entries(PINOS_ARG)) {
+  for (const arg of Object.keys(PINOS_ARG)) {
     if (!vistos.has(arg)) problemas.push(`o pino ${arg} não está no Containerfile (ou não tem valor legível)`);
   }
-  const python = [...texto.matchAll(/(?<![A-Za-z0-9._-])([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)/g)];
-  for (const m of python) pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: "Python" });
-  if (python.length === 0) problemas.push("não achei nenhum pacote Python fixado (nome==versão, entre aspas simples ou duplas)");
 
+  // pip: só `-r /tmp/<arquivo>`
+  const semComentarios = texto.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n").replace(/\\\r?\n/g, " ");
+  const requisitos = new Set();
+  for (const m of semComentarios.matchAll(/(?<![\w-])pip3?\s+install\b([^&;|\n]*)/g)) {
+    const fichas = m[1].trim().split(/\s+/).filter(Boolean);
+    let achouR = false;
+    for (let i = 0; i < fichas.length; i++) {
+      const f = fichas[i];
+      let arq = null;
+      if (f === "-r" || f === "--requirement") arq = fichas[++i] ?? "";
+      else if (f.startsWith("--requirement=")) arq = f.slice("--requirement=".length);
+      else if (f.startsWith("-")) continue;
+      else { problemas.push(`o pip install instala '${f.slice(0, 60)}' direto; use só -r /tmp/<arquivo de requisitos de container/>`); continue; }
+      const nome = /^\/tmp\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(arq)?.[1];
+      if (nome) { requisitos.add(nome); achouR = true; } else problemas.push(`o pip install usa o arquivo '${String(arq).slice(0, 60)}', que não é /tmp/<arquivo>`);
+    }
+    if (!achouR) problemas.push("um pip install não usa -r com um arquivo de requisitos");
+  }
+  if (requisitos.size === 0) problemas.push("não achei nenhum pip install -r com arquivo de requisitos em container/");
+
+  // FROM: tudo que não é um estágio já declarado precisa de digest
   const digests = [];
-  for (const m of texto.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*$/gim)) {
-    const ref = m[1];
-    if (!ref.includes("/") && !ref.includes(":") && !ref.includes("@")) continue; // estágio anterior (FROM base AS final)
-    const d = RE_FROM_DIGEST.exec(ref);
-    if (d) digests.push({ nome: d[1], tag: d[2], digest: d[3] });
-    else problemas.push(`o FROM '${ref.slice(0, 120)}' não está fixado por digest (esperado docker.io/library/<nome>:<tag>@sha256:<64 hex>)`);
+  const declarados = new Set();
+  for (const m of texto.matchAll(/^FROM\s+(.+?)\s*$/gim)) {
+    const fichas = m[1].split(/\s+/);
+    const sem = fichas.filter((f) => !f.startsWith("--"));
+    const ref = sem[0] ?? "";
+    const como = sem[1]?.toLowerCase() === "as" ? sem[2] : undefined;
+    if (ref.includes("$")) problemas.push(`o FROM '${ref.slice(0, 120)}' usa variável (ARG); a imagem base tem de aparecer inteira, com digest`);
+    else if (declarados.has(ref.toLowerCase())) { /* estágio anterior */ }
+    else {
+      const d = RE_FROM_DIGEST.exec(ref);
+      if (d) digests.push({ nome: d[1], tag: d[2], digest: d[3] });
+      else problemas.push(`o FROM '${ref.slice(0, 120)}' não é um estágio já declarado nem está fixado por digest (esperado docker.io/library/<nome>:<tag>@sha256:<64 hex>)`);
+    }
+    if (como) declarados.add(como.toLowerCase());
   }
   if (digests.length === 0) problemas.push("não achei nenhum FROM da imagem base fixado por digest (sha256)");
   if (new Set(digests.map((d) => `${d.nome}:${d.tag}@${d.digest}`)).size > 1) {
     problemas.push("os FROM da imagem base usam digests (ou tags) diferentes entre si; todos os estágios têm de usar o mesmo");
   }
-  return { pinos, digests, problemas };
+  return { pinos, digests, requisitos: [...requisitos], problemas };
 }
 
 /** Lista as versões que existem na árvore atual e não existiam na base. */
@@ -466,6 +508,11 @@ export function coletarPedidos(raiz, base) {
     novos.set(chave, e);
   };
 
+  const shrink = git(raiz, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "npm-shrinkwrap.json", "*/npm-shrinkwrap.json"])
+    .split("\0").filter((f) => f && !f.split("/").includes("node_modules"));
+  if (shrink.length > 0) {
+    throw new Error(`${shrink.join(", ")}: o npm dá precedência ao npm-shrinkwrap.json sobre o package-lock.json, então ele instalaria uma árvore que esta conferência não vê. Apague o arquivo e use só o package-lock.json.`);
+  }
   const arquivos = git(raiz, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "package-lock.json", "*/package-lock.json"])
     .split("\0").filter((f) => f && !f.split("/").includes("node_modules"));
   for (const arq of arquivos) {
@@ -494,13 +541,26 @@ export function coletarPedidos(raiz, base) {
   const cf = "container/Containerfile";
   if (existsSync(join(raiz, cf))) {
     const depois = pinosDoContainerfile(readFileSync(join(raiz, cf), "utf8"));
-    if (depois.problemas.length > 0) {
-      throw new Error(`${cf}: ${depois.problemas.join("; ")}. A conferência de idade não consegue ver todos os pinos, então não aprova. Restaure os pinos ou ajuste ${"scripts/conferir-idade-pacotes.mjs"} se o formato mudou de propósito.`);
-    }
     const baseTexto = lerNaBase(raiz, sha, cf);
-    const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [] };
-    for (const p of depois.pinos) {
-      const mesmos = antes.pinos.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
+    const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [], requisitos: [] };
+    const python = [];
+    const pythonAntes = [];
+    for (const nome of depois.requisitos) {
+      const caminho = `container/${nome}`;
+      if (!existsSync(join(raiz, caminho))) { depois.problemas.push(`o Containerfile usa ${caminho}, que não existe`); continue; }
+      const r = pinosDeRequisitos(readFileSync(join(raiz, caminho), "utf8"), caminho);
+      python.push(...r.pinos);
+      depois.problemas.push(...r.problemas);
+      const velho = lerNaBase(raiz, sha, caminho);
+      if (velho) pythonAntes.push(...pinosDeRequisitos(velho, caminho).pinos);
+    }
+    if (depois.problemas.length > 0) {
+      throw new Error(`${cf}: ${depois.problemas.join("; ")}. A conferência de idade não consegue ver todos os pinos, então não aprova. Restaure os pinos ou ajuste scripts/conferir-idade-pacotes.mjs se o formato mudou de propósito.`);
+    }
+    // requisitos que a base ainda tinha dentro do próprio Containerfile (formato antigo) não contam como pino anterior: o pacote é conferido como novo
+    for (const p of [...depois.pinos, ...python]) {
+      const base = [...antes.pinos, ...pythonAntes];
+      const mesmos = base.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
       if (mesmos.some((a) => a.versao === p.versao)) continue;
       registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), `${cf} (${p.rotulo})`);
     }
