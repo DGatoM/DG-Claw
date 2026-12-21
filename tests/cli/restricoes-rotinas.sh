@@ -169,17 +169,19 @@ gancho() {
 }
 gancho >"$TMP/g.txt" 2>&1
 afirma "sem restricao: vai um --settings" grep -qx -- '--settings' "$TMP/g.txt"
-afirma "sem restricao: o gancho e o da trava, no modo sem dono" grep -q 'trava-conversa.js.* --so-reinicio' "$TMP/g.txt"
+afirma "sem restricao: o gancho e o da trava, no modo sem dono" grep -q "trava-conversa.js' '--log' '.*' '--so-reinicio'" "$TMP/g.txt"
 nega "sem restricao e sem liberacao: nao leva --publicar-sozinho" grep -q -- '--publicar-sozinho' "$TMP/g.txt"
+mkdir -p "$TMP/repo-gancho/.git/refs/remotes/origin"
+printf 'ref: refs/heads/feat/x\n' >"$TMP/repo-gancho/.git/HEAD"
 # O gancho de verdade, rodando como o Claude o chamaria: push na main negado, push de branch proprio passa.
 CMD_GANCHO="$(grep -h '^{' "$TMP/g.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD_GANCHO" >"$TMP/h1.txt" 2>&1
 afirma "o gancho nega git push origin main na rotina" grep -q '"permissionDecision":"deny"' "$TMP/h1.txt"
-printf '{"tool_name":"Bash","tool_input":{"command":"git push origin HEAD:refs/heads/feat/x"},"cwd":"%s"}' "$TMP" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
+printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags origin HEAD:refs/heads/feat/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
 nega "o gancho deixa passar o push de branch proprio na forma aceita" grep -q deny "$TMP/h2.txt"
 printf '{"config":{"publicarSozinho":true}}\n' >"$ETC/runner.json"
 gancho >"$TMP/g.txt" 2>&1
-afirma "com publicarSozinho no runner.json: o gancho leva --publicar-sozinho" grep -q -- '--so-reinicio --publicar-sozinho' "$TMP/g.txt"
+afirma "com publicarSozinho no runner.json: o gancho leva --publicar-sozinho" grep -q -- "'--so-reinicio' '--publicar-sozinho'" "$TMP/g.txt"
 gancho '{"autoMemoryEnabled": false}' >"$TMP/g.txt" 2>&1
 afirma "o --settings da rotina e mantido junto com o gancho" grep -q '"autoMemoryEnabled":false.*"hooks"' "$TMP/g.txt"
 printf 'nao e json\n' >"$ETC/runner.json"
@@ -200,7 +202,7 @@ fi
 # Caminho com espaco, aspas simples e cifrao vira literal no comando do gancho.
 ESTRANHO="$TMP/pasta com 'aspas' e \$cifrao"
 mkdir -p "$ESTRANHO"
-cp "$DIST/trava-conversa.js" "$ESTRANHO/trava-conversa.js" 2>/dev/null || : >"$ESTRANHO/trava-conversa.js"
+cp -r "$DIST/." "$ESTRANHO/"
 env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$ESTRANHO" \
     bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l3.log'; printf '%s\n' \"\${RESTRICAO_DENY_ARGS[@]}\"" >"$TMP/g3.txt" 2>&1
 CMD3="$(grep -h '^{' "$TMP/g3.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
