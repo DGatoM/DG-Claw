@@ -286,7 +286,7 @@ afirma "modelo fora da lista no Codex: repete o aviso sobre restricoes" grep -q 
 afirma "modelo fora da lista: o agente foi criado mesmo assim" jq -e '.agentes[] | select(.slug=="mod1")' "$ETC/agentes.json"
 CHAVE_FALSA="sk-""teste-""$(printf 'x%.0s' $(seq 1 24))"
 criar_agente mod1b --nome "Mod Um B" --provedor codex --modelo "$CHAVE_FALSA"
-afirma "o valor digitado do modelo nao aparece na saida do criar" bash -c '! grep -q -- "$0" "$1"' "$CHAVE_FALSA" "$TMP/saida.txt"
+nega "o valor digitado do modelo nao aparece na saida do criar" grep -Fq -- "$CHAVE_FALSA" "$TMP/saida.txt"
 afirma "chave no --modelo: o aviso continua saindo" grep -q "o modelo informado nao esta na lista conhecida" "$TMP/saida.txt"
 criar_agente mod2 --nome "Mod Dois" --modelo OPUS
 nega "apelido do catalogo (sem diferenciar maiusculas): nao avisa" grep -q 'lista conhecida' "$TMP/saida.txt"

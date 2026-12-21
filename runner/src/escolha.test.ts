@@ -169,9 +169,11 @@ test("modelo válido no Codex e no Claude: escolha igual e nenhum aviso", () => 
   assert.equal(k.avisoDeModelo, undefined);
 });
 
-test("nível só com modelo (sem provedor) ou com forma de pagar inválida não gera aviso de modelo", () => {
-  const soModelo = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { model: "qualquer" }, catalogo });
-  assert.equal(soModelo.avisoDeModelo, undefined);
+test("sessão só com modelo inválido e Codex herdado gera aviso com a frase das restrições; forma de pagar inválida não gera", () => {
+  const soModelo = resolverEscolha({ arquivoProvedor: arquivoProvedor(), sessao: { model: "qualquer" }, config: { provider: "codex-cli" }, catalogo });
+  assert.deepEqual(soModelo.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "descritor" });
+  assert.match(soModelo.avisoDeModelo ?? "", /Ela abriu no Codex/);
+  assert.match(soModelo.avisoDeModelo ?? "", /elas não valem no Codex/);
   const authRuim = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config: { provider: "codex-cli", auth: "token", model: "qualquer" }, catalogo, codexHome: semCache() });
   assert.equal(authRuim.avisoDeModelo, undefined, "aqui o problema não é só o modelo");
 });

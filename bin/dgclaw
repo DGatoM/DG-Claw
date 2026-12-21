@@ -1519,16 +1519,18 @@ _criar_ao_sair() {
 # Aviso (nunca erro) quando o --modelo do criar nao esta na lista do catalogo: o runner nao reconhece o modelo e
 # abre o agente com outra escolha de provedor. Catalogo ausente ou ilegivel: avisa que nao conferiu e segue.
 modelo_avisar_se_desconhecido() {
-    local provedor="$1" modelo="$2" cat conhecidos achado
+    local provedor="$1" modelo="$2" cat conhecidos nomes nome
     [ -n "$modelo" ] || return 0
     cat="${DGCLAW_CATALOGO:-$APP_DIR/providers/catalogo.json}"
-    if ! conhecidos="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id' "$cat" 2>/dev/null)" || [ ! -r "$cat" ]; then
+    if ! conhecidos="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id' "$cat" 2>/dev/null)" ||
+        ! nomes="$(jq -r --arg p "$provedor" '.provedores[$p].modelos[]? | .id, (.apelidos // [])[]' "$cat" 2>/dev/null)"; then
         aviso "nao deu para conferir o modelo informado (nao consegui ler $cat); a criacao segue."
         return 0
     fi
-    achado="$(jq -r --arg p "$provedor" --arg m "$modelo" \
-        '[.provedores[$p].modelos[]? | select((.id | ascii_downcase) == ($m | ascii_downcase) or ((.apelidos // []) | map(ascii_downcase) | index($m | ascii_downcase)))] | length' "$cat" 2>/dev/null)" || achado=""
-    [ "$achado" = 0 ] || return 0
+    # A comparacao fica no Bash: o valor digitado nao vai para os argumentos de outro processo.
+    while IFS= read -r nome; do
+        [ "${nome,,}" != "${modelo,,}" ] || return 0
+    done <<<"$nomes"
     aviso "o modelo informado nao esta na lista conhecida do $provedor ($(printf '%s' "$conhecidos" | paste -sd, - | sed 's/,/, /g')). Se o agente nao o reconhecer, ele pode abrir em outro provedor. Para corrigir depois: painel do agente, aba Status, cartao Modelo e autenticacao, Trocar."
     if [ "$provedor" = codex ]; then
         aviso "se este agente tem restricoes (dgclaw agente restricoes) ou ferramentas negadas, mantenha-o no Claude: elas nao valem no Codex."

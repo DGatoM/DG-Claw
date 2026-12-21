@@ -90,6 +90,7 @@ test('rotulo_provedor: runner lento (acima de 1,5 s) não trava a lista e usa a 
     assert.ok(Date.now() - ini < 2300, `a lista demorou ${Date.now() - ini} ms`);
     assert.equal(a.rotulo_provedor, 'claude, sonnet');
     assert.match(s.t.log.texto(), /1,5 s|não respondeu/);
+    assert.doesNotMatch(s.t.log.texto(), /sonnet/, 'o modelo do cadastro não vai para o log');
   } finally { await s.fechar(); }
 });
 

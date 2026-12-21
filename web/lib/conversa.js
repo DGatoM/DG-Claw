@@ -479,7 +479,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else {
         valor = reservaDoRotulo(agente);
         const motivo = r.ok ? 'a resposta não trouxe o campo "rotulo"' : r.erro;
-        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes ("${valor}").`);
+        avisaUmaVez(`rotulo|${agente.slug}`, 'aviso', `Rótulo do provedor de ${agente.nome}: ${motivo}. Uso a reserva do registro de agentes.`);
       }
       rotulos.set(agente.slug, { ts: relogio(), valor });
       return valor;

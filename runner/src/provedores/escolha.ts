@@ -207,7 +207,7 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       return com({ escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat });
     } catch (err) {
       if (!(err instanceof ErroCatalogo)) throw err;
-      if (!pedidoInvalido && n.provider && n.model) {
+      if (!pedidoInvalido && n.model) {
         try {
           validar(cat, nome, n.auth ?? "assinatura", "", { codexHome: ent.codexHome });
           pedidoInvalido = nome;
