@@ -69,6 +69,30 @@ test('atividade: errored + runner:login-expirado vira alerta login_expirado (dis
   } finally { await s.fechar(); }
 });
 
+test('atividade: errored + runner:restricao-conta mostra o motivo do runner, sem alerta de login (Claude e Codex)', async () => {
+  for (const provedor of ['claude', 'codex']) {
+    const s = await cenario({ status: 'errored', statusReason: 'runner:restricao-conta', erroEstado: `O Codex não aplica as restrições (${provedor}). O que fazer: voltar para o Claude.` });
+    try {
+      const a = await s.t.web.conversa.atividade(s.t.web.registro.obter('ana'));
+      assert.equal(a.estado, 'sem_sinal'); assert.equal(a.alerta, null); assert.match(a.motivo, /O que fazer: voltar para o Claude/);
+    } finally { await s.fechar(); }
+  }
+  const s = await cenario({ status: 'errored', statusReason: 'runner:restricao-conta' });
+  try {
+    const a = await s.t.web.conversa.atividade(s.t.web.registro.obter('ana'));
+    assert.match(a.motivo, /restrições do dono/); assert.match(a.motivo, /dgclaw agente restricoes ana/);
+  } finally { await s.fechar(); }
+});
+
+test('enviar: o 409 RESTRICAO_CONTA do runner chega à tela com codigo e com a mensagem do runner', async () => {
+  const s = await cenario({ status: 'errored', statusReason: 'runner:restricao-conta',
+    falhaInput: { status: 409, corpo: { success: false, error: 'O Codex não aplica as restrições do dono.', howToFix: 'trocar para o Claude', code: 'RESTRICAO_CONTA' } } });
+  try {
+    const r = await s.t.c.post('/api/v1/agents/ana/send', { json: { text: 'oi, tudo bem?' } });
+    assert.equal(r.status, 409); assert.equal(J(r).codigo, 'RESTRICAO_CONTA'); assert.match(J(r).erro, /não aplica as restrições do dono/);
+  } finally { await s.fechar(); }
+});
+
 test('login: com o login expirado o GET diz precisa_login, para o cartão oferecer Conectar', async () => {
   const s = await cenario({ status: 'errored', statusReason: 'runner:login-expirado' });
   try {

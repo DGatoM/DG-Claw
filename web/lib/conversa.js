@@ -435,6 +435,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else if (e.status === 'errored' && e.statusReason === 'runner:sem-login') {
         // O motor não tem conta conectada: a tela oferece o cartão de login.
         est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: 'sem_login', motivo: e.error ? String(e.error) : `${agente.nome} não está logado no Claude/Codex.` };
+      } else if (e.status === 'errored' && e.statusReason === 'runner:restricao-conta') {
+        // As restrições do dono não podem ser aplicadas (conta de organização no Claude, ou Codex): a sessão não abriu de propósito.
+        est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null,
+                motivo: e.error ? String(e.error) : `A sessão de ${agente.nome} não abriu porque as restrições do dono não podem ser aplicadas. Veja: dgclaw agente restricoes ${agente.slug}` };
       } else {
         est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null, motivo: `O runner informa o status "${e.status}" para ${agente.nome}, então não sei se ele está trabalhando.` };
       }

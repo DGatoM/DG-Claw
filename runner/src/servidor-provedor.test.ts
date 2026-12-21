@@ -944,3 +944,42 @@ test("POST /input: cliente que desiste durante o despertar da paralela dormindo 
     (gerente as any).acordar = acordarOriginal;
   }
 });
+
+function gravarCacheDeModelos(home: string, slugs: string[]): void {
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(
+    path.join(home, "models_cache.json"),
+    JSON.stringify({ models: slugs.map((slug) => ({ slug, display_name: slug, visibility: "list", supported_in_api: true })) }),
+  );
+}
+
+test("pasta de modelos do Codex: o que a rota grava na API a leitura mantém, e o spawn leva o modelo ao -m; na assinatura vale a pasta geral", async () => {
+  const geral = amb.codexHome;
+  const daApi = path.join(descritor.config.cwd, ".plataforma", "codex-api", ID);
+  gravarCacheDeModelos(geral, ["gpt-so-no-geral"]);
+  gravarCacheDeModelos(daApi, ["gpt-so-na-api"]);
+  fs.writeFileSync(path.join(daApi, "auth.json"), JSON.stringify({ OPENAI_API_KEY: OAI }));
+  try {
+    // API: o modelo que só existe na pasta da API é aceito na gravação, continua na leitura e chega ao -m
+    const g = await req("POST", "/api/provedor", { provedor: "codex", auth: "api", modelo: "gpt-so-na-api", reiniciar: false });
+    assert.equal(g.status, 200, JSON.stringify(g.corpo));
+    assert.equal(principal.lerEscolha().escolha.modelo, "gpt-so-na-api");
+    assert.equal(principal.lerEscolha().problemas.length, 0);
+    assert.equal((await req("POST", "/api/provedor", { provedor: "codex", auth: "api", modelo: "gpt-so-no-geral", reiniciar: false })).status, 400);
+    await principal.pararEEsperar("teste da pasta de modelos");
+    await principal.subir("nova");
+    await esperarAte(() => ptys().some((l) => l.bin === "codex" && l.argv.includes("gpt-so-na-api")), 8_000, "o Codex abrir com o modelo da pasta da API");
+    const e = ptys().filter((l) => l.bin === "codex" && l.argv.includes("-m")).at(-1)!;
+    assert.equal(e.argv[e.argv.indexOf("-m") + 1], "gpt-so-na-api");
+
+    // assinatura: vale a pasta geral, e o modelo só da API é recusado
+    assert.equal((await req("POST", "/api/provedor", { provedor: "codex", auth: "assinatura", modelo: "gpt-so-na-api", reiniciar: false })).status, 400);
+    const a = await req("POST", "/api/provedor", { provedor: "codex", auth: "assinatura", modelo: "gpt-so-no-geral", reiniciar: false });
+    assert.equal(a.status, 200, JSON.stringify(a.corpo));
+    assert.equal(principal.lerEscolha().escolha.modelo, "gpt-so-no-geral");
+  } finally {
+    await req("POST", "/api/provedor", { provedor: "claude", auth: "assinatura", modelo: "", reiniciar: false });
+    fs.rmSync(path.join(geral, "models_cache.json"), { force: true });
+    fs.rmSync(path.join(daApi, "models_cache.json"), { force: true });
+  }
+});

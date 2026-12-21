@@ -55,7 +55,7 @@ test("escolha inválida é registrada e cai para o próximo nível, sem derrubar
   const arq = arquivoProvedor();
   // token só existe no Claude: o provedor.json pede token no Codex.
   fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "token", modelo: "" }));
-  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "codex-cli", model: "gpt-5.5" }, catalogo, codexHome: pastaTemporaria("sem-cache") });
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "codex-cli", model: "gpt-5.5" }, catalogo, codexHomePara: () => pastaTemporaria("sem-cache") });
   assert.equal(r.escolha.origem, "descritor");
   assert.equal(r.escolha.modelo, "gpt-5.5");
   assert.equal(r.problemas.length, 1);
@@ -71,7 +71,7 @@ test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo p
     [{ provider: "local-cli", auth: "token", model: "gpt-5" }, "claude", "token"],
   ];
   for (const [config, provedor, auth] of casos) {
-    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHome });
+    const r = resolverEscolha({ arquivoProvedor: arquivoProvedor(), config, catalogo, codexHomePara: () => codexHome });
     assert.deepEqual(r.escolha, { provedor, auth, modelo: "", origem: "descritor" });
     assert.equal(r.problemas.length, 1);
     assert.match(r.problemas[0].motivo, new RegExp(`Modelo '${config.model}' não existe`));
@@ -80,7 +80,7 @@ test("modelo fora da lista mantém o provedor e a forma de pagar, com o modelo p
   // No provedor.json também: a escolha do painel não é trocada pela do descritor.
   const arq = arquivoProvedor();
   fs.writeFileSync(arq, JSON.stringify({ provedor: "codex", auth: "assinatura", modelo: "gpt-inexistente" }));
-  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHome });
+  const r = resolverEscolha({ arquivoProvedor: arq, config: { provider: "local-cli" }, catalogo, codexHomePara: () => codexHome });
   assert.deepEqual(r.escolha, { provedor: "codex", auth: "assinatura", modelo: "", origem: "provedor.json" });
 });
 

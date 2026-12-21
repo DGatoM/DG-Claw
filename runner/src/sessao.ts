@@ -31,12 +31,12 @@ import { log } from "./logger.js";
 import { MascaraDeFluxo, segredosConhecidos } from "./mascara.js";
 import { type ResultadoDoAmbiente, nomesDoCofre } from "./provedores/ambiente.js";
 import type { Catalogo } from "./provedores/catalogo.js";
-import { codexHomeDe } from "./provedores/codex.js";
+import { codexHomeDe, codexHomeParaModelos as codexHomeParaModelosDe } from "./provedores/codex.js";
 import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEscolha, gravarProvedorJson, resolverEscolha } from "./provedores/escolha.js";
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
 import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
-import { conferirContaComRestricoes } from "./restricoes-conta.js";
+import { COMO_RESOLVER_CODEX, conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
   BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
@@ -555,9 +555,9 @@ export class Sessao extends EventEmitter {
     return path.join(path.dirname(this.arquivoDeEstado), "provedor.json");
   }
 
-  /** O CODEX_HOME usado pelo runner para listar modelos: o do envExtra, o do ambiente ou o padrão. */
-  codexHomeParaModelos(): string | undefined {
-    return this.descritor.config.envExtra?.CODEX_HOME?.trim() || process.env.CODEX_HOME?.trim() || undefined;
+  /** A pasta de modelos do Codex para uma forma de pagar: a mesma que o spawn usaria (ver `codexHomeParaModelos`). */
+  codexHomeParaModelos(auth: string): string {
+    return codexHomeParaModelosDe(auth, { envExtra: this.descritor.config.envExtra, cwd: this.descritor.config.cwd, id: this.id });
   }
 
   /** Resolve a escolha efetiva AGORA (lê provedor.json e o catálogo do disco). Não registra nada. */
@@ -567,7 +567,7 @@ export class Sessao extends EventEmitter {
       arquivoProvedor: this.arquivoDoProvedor(),
       sessao: this.escolhaDescrita,
       config: { provider: cfg.provider, model: cfg.model, auth: cfg.auth },
-      codexHome: this.codexHomeParaModelos(),
+      codexHomePara: (auth) => this.codexHomeParaModelos(auth),
     });
   }
 
@@ -629,7 +629,9 @@ export class Sessao extends EventEmitter {
       return {
         tipo: "restricao",
         mensagem: this.estado.error ?? `A conta de IA de ${this.slug} não serve com as restrições do dono.`,
-        comoResolver: "conectar uma conta pessoal (Pro ou Max) ou uma chave de API, ou desligar as restrições (dgclaw agente restricoes)",
+        comoResolver: this.motor.provedor === "codex"
+          ? COMO_RESOLVER_CODEX
+          : "conectar uma conta pessoal (Pro ou Max) ou uma chave de API, ou desligar as restrições (dgclaw agente restricoes)",
       };
     }
     return this.recusaDoMotor();

@@ -120,7 +120,8 @@ export interface EntradaDaEscolha {
   sessao?: CamposDeEscolha;
   /** Os campos do `config` do descritor (nível 3). */
   config?: CamposDeEscolha;
-  codexHome?: string;
+  /** A pasta de modelos do Codex para a forma de pagar de cada nível (na API é uma por sessão). */
+  codexHomePara?: (auth: string) => string | undefined;
   /** Catálogo já carregado (os testes injetam); senão é lido do disco. */
   catalogo?: Catalogo;
 }
@@ -196,7 +197,8 @@ export function resolverEscolha(ent: EntradaDaEscolha): SaidaDaEscolha {
       continue;
     }
     try {
-      const v = validar(cat, nome, n.auth ?? "assinatura", n.model ?? "", { codexHome: ent.codexHome });
+      const auth = n.auth ?? "assinatura";
+      const v = validar(cat, nome, auth, n.model ?? "", { codexHome: nome === "codex" ? ent.codexHomePara?.(auth) : undefined });
       return { escolha: { provedor: nome, auth: v.auth, modelo: v.modelo, origem: n.origem }, problemas, catalogo: cat };
     } catch (err) {
       if (!(err instanceof ErroCatalogo)) throw err;

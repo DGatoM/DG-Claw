@@ -144,7 +144,7 @@ export async function tratarRotasDeProvedor(
       provedor: escolha.provedor,
       auth: escolha.auth,
       modelo: escolha.modelo,
-      rotulo: rotuloSeguro(catalogo, escolha.provedor, escolha.auth, escolha.modelo, home),
+      rotulo: rotuloSeguro(catalogo, escolha.provedor, escolha.auth, escolha.modelo, s.codexHomeParaModelos(escolha.auth)),
       origem: escolha.origem,
       disponiveis: provedoresDisponiveis(catalogo, amb.env.PATH ?? process.env.PATH),
       conferido,
@@ -198,11 +198,8 @@ export async function tratarRotasDeProvedor(
     const nomeA = (auth ?? "assinatura").trim();
     let valida;
     try {
-      // Os modelos do Codex vêm do models_cache.json do CODEX_HOME DESTA sessão (que na API é outro).
-      const codexHome =
-        nomeP === "codex" && catalogo.provedores.codex?.auth[nomeA]
-          ? (s.ambienteDaEscolha({ provedor: "codex", auth: nomeA, modelo: "" }, catalogo).codexHome ?? undefined)
-          : undefined;
+      // Os modelos do Codex vêm do models_cache.json do CODEX_HOME DESTA sessão (que na API é outro), o mesmo que a leitura usa.
+      const codexHome = nomeP === "codex" ? s.codexHomeParaModelos(nomeA) : undefined;
       valida = validar(catalogo, nomeP, nomeA, (modelo ?? "").trim(), { codexHome });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -236,7 +233,7 @@ export async function tratarRotasDeProvedor(
       provedor: e.provedor,
       auth: e.auth,
       modelo: e.modelo,
-      rotulo: rotuloSeguro(lida.catalogo, e.provedor, e.auth, e.modelo, undefined),
+      rotulo: rotuloSeguro(lida.catalogo, e.provedor, e.auth, e.modelo, s.codexHomeParaModelos(e.auth)),
       reiniciou,
     });
     return true;
