@@ -172,7 +172,8 @@ A imagem é o "molde" de onde sai o container de cada agente. A atualização j�
 `sudo dgclaw imagem status` diz se ela está pronta, construindo ou falhou (com `--exigir-pronta` sai com erro se não
 estiver). Para reconstruir: `sudo dgclaw imagem construir` (em segundo plano) ou com `--agora`, na hora. Reconstruir a
 imagem não muda os containers que já existem; para um agente usar a imagem nova, `sudo dgclaw agente recriar <slug>`
-(mantém a casa, o cofre, as portas e as rotinas).
+(mantém a casa, o cofre, as portas e as rotinas). Um agente parado não é trocado pelo `recriar`: ligue-o antes com
+`sudo dgclaw agente iniciar <slug>`.
 
 Os pacotes do Ubuntu da imagem seguem uma regra de espera: uma versão nova do dia a dia só entra depois de 7 dias
 publicada (proteção contra pacote invadido), e uma correção de segurança com aviso oficial (CVE, GHSA ou lista KEV)

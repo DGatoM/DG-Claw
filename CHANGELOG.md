@@ -11,7 +11,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ### Como atualizar (pacotes da imagem dos agentes)
 
-Esta versão reconstrói a imagem com pacotes mais novos que os da sua imagem atual, e o `dgclaw atualizar` já faz isso sozinho. Os containers dos agentes só passam a usar a imagem nova quando são recriados (o `dgclaw atualizar` recria os que estão ligados): um agente parado continua com o container antigo até você rodar `dgclaw agente recriar <slug>`. Se o `dgclaw atualizar` parar avisando que o arquivo datado do Ubuntu não respondeu, a imagem que já funciona continua em uso e basta tentar de novo mais tarde. O GitHub CLI passa a vir de um arquivo fixo e não é mais atualizado pelo `apt` dentro do agente.
+Esta versão reconstrói a imagem com pacotes mais novos que os da sua imagem atual, e o `dgclaw atualizar` já faz isso sozinho. Os containers dos agentes só passam a usar a imagem nova quando são recriados (o `dgclaw atualizar` recria os que estão ligados): um agente parado continua com o container antigo, e o `dgclaw agente recriar <slug>` não troca um container parado (ele só avisa e deixa como está). Para um agente parado, rode `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>` quando for colocá-lo em uso; a alternativa é `dgclaw agente recriar <slug> --forcar`, que troca o container parado e apaga o que existir só dentro dele. Se o `dgclaw atualizar` parar avisando que o arquivo datado do Ubuntu não respondeu, a imagem que já funciona continua em uso e basta tentar de novo mais tarde. O GitHub CLI passa a vir de um arquivo fixo e não é mais atualizado pelo `apt` dentro do agente.
 
 ## [1.2.2] - 2026-12-16
 

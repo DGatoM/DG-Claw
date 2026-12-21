@@ -29,7 +29,8 @@ O inventário é guardado em `/var/lib/dgclaw/seguranca/inventario.json`:
   responde ou a leitura falha, a rodada fica **parcial** e o motivo aparece em "Inventário local"; nenhum achado da
   imagem é dado como corrigido só porque a leitura falhou. Esses achados aparecem com o local "imagem dos agentes:
   pacote X" e **não passam pelo `apt` do servidor**: o apt do servidor não diz nada sobre a imagem. A orientação deles
-  é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes.
+  é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes. Um agente parado precisa ser iniciado
+  antes (`dgclaw agente iniciar <slug>`), porque o `recriar` deixa um container parado como está.
 
 A parte pessoal do inventário (o app e os serviços conectados) é refeita a cada 3 dias e sempre que o DG Claw
 é atualizado. Quando algo novo entra, fica registrado: "acrescentado à ronda em 31/10/2026: Notion via MCP do

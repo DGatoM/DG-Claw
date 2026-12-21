@@ -1735,7 +1735,9 @@ def agrupar(inv):
     for c in inv["componentes"]:
         if not c["eco"]:
             continue
-        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": [], "dev": True, "atual": False})
+        g = grupos.setdefault((c["eco"], c["nome"], c["versao"]), {"comp": c, "ondes": [], "kernel": False, "exposto": False, "portas": [], "dev": True, "atual": False, "bin_por_onde": {}})
+        g["bin_por_onde"].setdefault(c["onde"], [])
+        g["bin_por_onde"][c["onde"]] += [b for b in c.get("binarios", []) if b not in g["bin_por_onde"][c["onde"]]]
         g["ondes"] += [x for x in c["onde"].split("; ") if x not in g["ondes"]]
         g["dev"] = g["dev"] and bool(c.get("dev"))
         g["kernel"] = g["kernel"] or bool(c.get("kernel_em_execucao"))
@@ -1759,8 +1761,10 @@ def achado_de_registro(d, vid, eco, nome, ver, grupo, fonte="OSV.dev"):
     corr = corrigida_para(d, eco, nome, ver)
     for onde in sorted(set(grupo["ondes"])):
         da_imagem = onde.startswith(PREFIXO_IMAGEM)
+        # host e imagem podem ter a mesma fonte e a mesma versão com binários diferentes: cada origem usa os seus
+        bins = grupo["bin_por_onde"].get(onde) or grupo["comp"].get("binarios", [])
         a["afetados"].append({"onde": onde, "pacote": nome, "versao": ver, "corrigida": corr, "eco": eco,
-                              "binarios": grupo["comp"].get("binarios", [])[:6], "binarios_apt": list(grupo["comp"].get("binarios", [])),
+                              "binarios": bins[:6], "binarios_apt": list(bins),
                               "imagem": da_imagem, "imagem_atual": da_imagem and grupo["atual"],
                               "kernel_em_execucao": grupo["kernel"] and not da_imagem,
                               "exposto_rede": grupo["exposto"] and not da_imagem, "portas": [] if da_imagem else grupo["portas"],
@@ -2265,6 +2269,7 @@ def casar_usn(n, eco, por_nome, ctx):
             a["afetados"].append({"onde": c["onde"], "pacote": c["nome"], "versao": c["versao"], "corrigida": fixed, "eco": eco,
                                   "binarios": c.get("binarios", [])[:6], "binarios_apt": list(c.get("binarios", [])),
                                   "kernel_em_execucao": bool(c.get("kernel_em_execucao")),
+                                  "imagem": c["onde"].startswith(PREFIXO_IMAGEM), "imagem_atual": bool(c.get("imagem_atual")),
                                   "exposto_rede": bool(c.get("exposto_rede")), "portas": c.get("portas") or []})
             mesclar(ctx["achados"], a)
     return conf
@@ -2290,7 +2295,8 @@ def fundir_usn(achados):
                 u["cvss"] = u.get("cvss") or o.get("cvss")
                 u["resumo"] = u["resumo"] or o["resumo"]
                 for af in o["afetados"]:
-                    if not any(x["pacote"] == af["pacote"] and x["versao"] == af["versao"] for x in u["afetados"]):
+                    if not any(x["pacote"] == af["pacote"] and x["versao"] == af["versao"] and bool(x.get("imagem")) == bool(af.get("imagem"))
+                           for x in u["afetados"]):
                         u["afetados"].append(af)
                 del achados[k]
 
@@ -3417,23 +3423,44 @@ def limita_urgentes(lista):
     return sorted(lista, key=lambda x: (x["pacote"], x["versao_minima"]))
 
 
-def grava_urgentes_imagem(achados, inv, parcial):
-    """Grava imagem-urgentes.json (0600, atômico): {"formato":1,"gerado_em","urgentes":[...]}. Rodada parcial não apaga urgente
-    anterior: junta o que já estava com o que achou agora, mas só guarda o antigo cujo pacote ainda existe na imagem atual (se a imagem
-    atual não pôde ser lida, não há como conferir e o antigo fica) e o teto vale depois da junção."""
+PERMANENCIA_URGENTE_DIAS = 30
+
+
+def grava_urgentes_imagem(achados, inv, t0=None):
+    """Grava imagem-urgentes.json (0600, atômico): {"formato":1,"gerado_em","urgentes":[...]}. Cada item tem `visto_em` (a data em
+    que a ronda o viu vulnerável pela última vez). Um item já registrado permanece por PERMANENCIA_URGENTE_DIAS dias, em qualquer
+    rodada, enquanto o pacote existir na imagem atual (se a imagem atual não pôde ser lida, não há como conferir e o item fica):
+    depois de a imagem ser reconstruída a ronda deixa de achar o pacote vulnerável, e a reconstrução seguinte, ainda com o mesmo
+    corte semanal, instalaria a versão vulnerável de novo. Manter um item já corrigido é inofensivo (o passo da imagem não faz nada
+    com pacote corrigido). Para o mesmo pacote vale a maior versão mínima. O teto vale depois da junção."""
+    t0 = t0 or agora()
+    hoje = iso(t0)
     caminho = caminhos()["seg"] + "/imagem-urgentes.json"
-    por_chave = {(x["pacote"], x["versao_minima"]): x for x in urgentes_da_imagem(achados)}
-    if parcial:
-        antes = le_json(caminho, {})
-        antes = antes.get("urgentes") if isinstance(antes, dict) else None
-        da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
-        for x in antes if isinstance(antes, list) else []:
-            if (isinstance(x, dict) and isinstance(x.get("pacote"), str) and isinstance(x.get("versao_minima"), str)
-                    and RX_VALIDACAO["pacote"].match(x["pacote"]) and RX_VALIDACAO["versao"].match(x["versao_minima"])
-                    and x.get("gravidade") in GRAVIDADE_URGENTE and (not da_imagem or x["pacote"] in da_imagem)):
-                por_chave.setdefault((x["pacote"], x["versao_minima"]), x)
-    lista = limita_urgentes(list(por_chave.values()))
-    grava_json(caminho, {"formato": 1, "gerado_em": iso(agora()), "urgentes": lista}, 0o600)
+    por_pacote = {}
+
+    def junta(x):
+        atual = por_pacote.get(x["pacote"])
+        if atual is None or cmp_dpkg(x["versao_minima"], atual["versao_minima"]) > 0:
+            por_pacote[x["pacote"]] = x
+        elif cmp_dpkg(x["versao_minima"], atual["versao_minima"]) == 0 and (parse_data(x["visto_em"]) or t0) > (parse_data(atual["visto_em"]) or t0):
+            por_pacote[x["pacote"]] = x
+
+    for x in urgentes_da_imagem(achados):
+        junta(dict(x, visto_em=hoje))
+    antes = le_json(caminho, {})
+    antes = antes.get("urgentes") if isinstance(antes, dict) else None
+    da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
+    for x in antes if isinstance(antes, list) else []:
+        if not (isinstance(x, dict) and isinstance(x.get("pacote"), str) and isinstance(x.get("versao_minima"), str)
+                and RX_VALIDACAO["pacote"].match(x["pacote"]) and RX_VALIDACAO["versao"].match(x["versao_minima"])
+                and x.get("gravidade") in GRAVIDADE_URGENTE):
+            continue
+        visto = parse_data(x.get("visto_em")) or t0  # arquivo de antes do campo: conta a partir de agora
+        if (t0 - visto).days >= PERMANENCIA_URGENTE_DIAS or (da_imagem and x["pacote"] not in da_imagem):
+            continue
+        junta(dict(x, visto_em=iso(visto)))
+    lista = limita_urgentes(list(por_pacote.values()))
+    grava_json(caminho, {"formato": 1, "gerado_em": hoje, "urgentes": lista}, 0o600)
     return len(lista)
 
 
@@ -3489,7 +3516,8 @@ def texto_base_como_corrigir(a, corr, ac):
             return (f"O Node.js da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
                     f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
         return (f"A falha está num pacote da imagem dos agentes{cd}. Renove a imagem com: sudo dgclaw imagem construir --agora. "
-                f"Depois recrie os agentes para usarem a imagem nova (dgclaw agente recriar NOME, ou dgclaw atualizar, que faz as duas coisas).")
+                f"Depois recrie os agentes para usarem a imagem nova (dgclaw agente recriar NOME, ou dgclaw atualizar, que faz as duas coisas). "
+                f"Um agente parado precisa primeiro ser iniciado (dgclaw agente iniciar NOME) e só então recriado, porque o recriar deixa um container parado como está.")
     if t == "acao-catalogo":
         extra = " Pede reinício depois." if corr.get("exige_reinicio") else ""
         return f"{limpa(ac['descricao'], 160)}. Aplique pelo botão do painel ou com: sudo dgclaw seguranca aplicar {a['id']}.{extra}"
@@ -4177,7 +4205,7 @@ def _rodada(cfg, sem_avisar):
         if pal_erro:
             fontes.append({"nome": "Catálogo de paliativos", "ok": False, "motivo": limpa(pal_erro, 300)})
         try:
-            grava_urgentes_imagem(elegiveis, inv, any(not f["ok"] for f in fontes))
+            grava_urgentes_imagem(elegiveis, inv, t0)
         except ErroRonda as e:
             fontes.append({"nome": "Urgentes da imagem dos agentes", "ok": False, "motivo": limpa(e, 300)})
         parcial = any(not f["ok"] for f in fontes)
