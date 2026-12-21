@@ -2186,9 +2186,10 @@ def fonte_nvd(cfg, inv, ctx):
 def fonte_usn(cfg, inv, ctx):
     """Lê os USN do repositório oficial canonical/ubuntu-security-notices (formato OSV): lista de commits pela API do GitHub
     (com ETag), arquivos de cada commit lidos uma vez só (cache permanente por sha), conteúdo pelo host raw (sem cota)."""
-    eco = inv.get("ecossistema")
-    if not eco:
-        raise FonteDesligada("este servidor não é Ubuntu reconhecido, então os avisos do Ubuntu não valem aqui")
+    # Cada USN vale para o ecossistema dele ("Ubuntu:24.04:LTS"): o servidor pode ser 22.04 e a imagem dos agentes 24.04.
+    ecos = {c["eco"] for c in inv["componentes"] if (c.get("eco") or "").startswith("Ubuntu")}
+    if not ecos:
+        raise FonteDesligada("nem este servidor nem a imagem dos agentes são Ubuntu reconhecido, então os avisos do Ubuntu não valem aqui")
     gh, repo = ctx["gh"], "canonical/ubuntu-security-notices"
     gcfg = cfg["github"]
     desde = (ctx["agora"] - dt.timedelta(days=cfg["janelas"]["usn_dias"])).strftime("%Y-%m-%dT00:00:00Z")
@@ -2222,18 +2223,18 @@ def fonte_usn(cfg, inv, ctx):
 
     def baixa(nome):
         return http_json(f"{gh.raw}/{repo}/{arquivos[nome]}/{nome}", timeout=40)
-    por_nome = {}
+    por_eco = {e: {} for e in ecos}
     for c in inv["componentes"]:
-        if c["eco"] == eco:
-            por_nome.setdefault(c["nome"], []).append(c)
+        if c["eco"] in por_eco:
+            por_eco[c["eco"]].setdefault(c["nome"], []).append(c)
             for b in c.get("binarios", []):
-                por_nome.setdefault(b, []).append(c)
+                por_eco[c["eco"]].setdefault(b, []).append(c)
     lidos, conf = 0, 0
 
     def consome(_nome, n):
         nonlocal lidos, conf
         lidos += 1
-        conf += casar_usn(n, eco, por_nome, ctx)
+        conf += casar_usn(n, por_eco, ctx)
     falhas, parou, nao_lidos = varre_em_janela(nomes, baixa, consome, trabalhadores(6))
     if nomes and not lidos and not parou:
         raise ErroRonda(f"Achei {len(nomes)} USN nos commits recentes de {repo}, mas nenhum baixou de {gh.raw}. Confira a rede do servidor.")
@@ -2247,7 +2248,7 @@ def fonte_usn(cfg, inv, ctx):
     return d
 
 
-def casar_usn(n, eco, por_nome, ctx):
+def casar_usn(n, por_eco, ctx):
     """Processa um USN (formato OSV) contra o inventário, mescla os achados em ctx e devolve quantos casaram."""
     conf = 0
     if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not RX_ID.match(n["id"]):
@@ -2255,7 +2256,9 @@ def casar_usn(n, eco, por_nome, ctx):
     cves = sorted({x for x in (cve_de_texto(u) for u in (n.get("upstream") or []) + (n.get("aliases") or [])) if x})
     for af in n.get("affected") or []:
         p = af.get("package") or {}
-        if p.get("ecosystem") != eco:
+        eco = p.get("ecosystem")
+        por_nome = por_eco.get(eco)
+        if por_nome is None:
             continue
         fixed = next((ev["fixed"] for rg in af.get("ranges") or [] for ev in rg.get("events") or [] if ev.get("fixed")), None)
         if not fixed:

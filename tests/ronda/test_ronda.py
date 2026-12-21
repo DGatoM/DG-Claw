@@ -3842,6 +3842,16 @@ class ImagemDosAgentes(Base):
         self.assertEqual(a["correcao"]["tipo"], "nenhuma")
         self.assertEqual({x["pacote"] for x in self.urgentes()["urgentes"]}, {"libssl3t64", "openssl"})
 
+    def test_usn_de_noble_vale_para_a_imagem_24_04_mesmo_com_servidor_22_04(self):
+        self.escreve(self.p("etc/os-release"), 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="22.04"\n')
+        self.usn_openssl()   # aviso do 24.04: o openssl do servidor (22.04) não é alvo dele, o da imagem é
+        r = self.ronda("executar", "--sem-avisar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        a = self.achado("USN-9996-1")
+        self.assertIsNotNone(a, "o aviso do 24.04 tem de casar com a imagem 24.04, não ser descartado por causa do host 22.04")
+        self.assertEqual(a["onde"], ["imagem dos agentes: pacote openssl"])
+        self.assertEqual({x["pacote"] for x in self.urgentes()["urgentes"]}, {"libssl3t64", "openssl"})
+
     def test_usn_e_osv_do_mesmo_pacote_no_servidor_e_na_imagem_mantem_as_duas_origens(self):
         self.host_so_libssl("3.0.13-0ubuntu3.1")
         self.usn_openssl(cve="CVE-2026-70011")
