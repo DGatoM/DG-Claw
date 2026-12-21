@@ -381,6 +381,54 @@ class VidaNoWatchdog(unittest.TestCase):
             self.assertEqual(rs.call_args.kwargs["revisao"], "aaaaaaaa:5")
             self.assertNotIn("seguro_incidente", state)
 
+    def _modo_seguro_com_resposta(self, resposta):
+        """Roda reiniciar_seguro numa pasta falsa com uma marca antiga, um chat-tail e uma working memory, e o /revive respondendo `resposta`."""
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            ws = Path(d) / "ag"
+            (ws / ".dgclaw").mkdir(parents=True)
+            marca = ws / ".dgclaw" / "modo-seguro.json"
+            marca.write_text('{"ativo": false, "antiga": true}')
+            tail = ws / ".dgclaw" / "chat-tail.md"
+            tail.write_text("fio antigo\n")
+            wm = ws / "working-memory.md"
+            wm.write_text("memoria antiga\n")
+            mundo = {"modo": "bunker", "pode": True, "runner": True, "card": {"status": "resumable", "sessionId": "s1"}, "servico": "x"}
+            pub = {"tipo": "recusa", "sessionId": "s1", "trecho": "texto que travou", "desde": "d"}
+
+            def refaz():
+                wm.write_text("memoria refeita\n")
+                return {"ok": True}
+
+            with mock.patch.dict(os.environ, {"DGCLAW_WORKSPACE": str(ws)}), \
+                 mock.patch.object(wd.reinicio, "mundo", return_value=mundo), \
+                 mock.patch.object(wd.reinicio.saude_sessao, "diagnosticar", return_value=(pub, {"transcript": None})), \
+                 mock.patch.object(wd.reinicio, "separar_fio", return_value=([], [])), \
+                 mock.patch.object(wd.reinicio, "_refazer_wm", side_effect=refaz), \
+                 mock.patch.object(wd.reinicio, "pulso_write"), \
+                 mock.patch.object(wd.inject, "_bunker_card", return_value="ag"), \
+                 mock.patch.object(wd.inject, "_bunker_pedir", return_value=resposta) as bp:
+                r = wd.reinicio._reiniciar_seguro(ws, ws / ".dgclaw", "motivo", "watchdog", False, "aaaaaaaa:5")
+            return r, marca.read_text(), tail.read_text(), wm.read_text(), sorted(p.name for p in (ws / ".dgclaw").rglob("*") if p.is_file()), bp
+
+    def test_modo_seguro_recusado_pelo_runner_desfaz_o_que_a_tentativa_gravou(self):
+        for resposta in ((409, {"success": False, "code": "REVISAO_DIFERENTE"}), (400, {"success": False, "code": "REVISAO_INVALIDA"})):
+            r, marca, tail, wm, arquivos, bp = self._modo_seguro_com_resposta(resposta)
+            self.assertTrue(r.get("revisaoMudou"))
+            self.assertEqual(marca, '{"ativo": false, "antiga": true}', "a marca que ja existia volta como era")
+            self.assertEqual(tail, "fio antigo\n")
+            self.assertEqual(wm, "memoria antiga\n")
+            self.assertEqual([a for a in arquivos if a.endswith(".json") and a != "modo-seguro.json"], [], "sem quarentena nem historico sobrando")
+            self.assertEqual(bp.call_args.args[1], {"revisao": "aaaaaaaa:5"})
+
+    def test_modo_seguro_com_erro_de_rede_ou_tempo_esgotado_nao_desfaz(self):
+        for resposta in ((0, None), (500, {"success": False})):
+            r, marca, tail, wm, arquivos, _ = self._modo_seguro_com_resposta(resposta)
+            self.assertFalse(r.get("revisaoMudou"))
+            self.assertTrue(r.get("marcaGravada"))
+            self.assertIn('"ativo": true', marca, "o runner pode ter agido: a marca fica")
+            self.assertEqual(wm, "memoria refeita\n")
+
 
 if __name__ == "__main__":
     unittest.main()

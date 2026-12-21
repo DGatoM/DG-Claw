@@ -448,6 +448,56 @@ def reiniciar_seguro(motivo="", origem="manual", dry_run=False, revisao=None):
         fh.close()
 
 
+def hist_novo(dg: Path):
+    """O arquivo de historico que esta tentativa criou ao substituir uma marca anterior (o mais recente), ou None."""
+    d = dg / "modo-seguro" / "historico"
+    achados = sorted(d.glob("*-substituida.json")) if d.is_dir() else []
+    return achados[-1] if achados else None
+
+
+def _lugares_da_tentativa(ws: Path, dg: Path):
+    return [marca_path(), dg / "chat-tail.md", ws / "working-memory.md", ws / "persona" / "working-memory.md"]
+
+
+def _fotografar(ws: Path, dg: Path):
+    """Conteudo de antes dos arquivos que o modo seguro reescreve (None = nao existia)."""
+    antes = {}
+    for p in _lugares_da_tentativa(ws, dg):
+        try:
+            antes[p] = p.read_bytes() if p.exists() else None
+        except OSError:
+            antes[p] = None
+    return {"antes": antes, "criados": [], "historico_antes": hist_novo(dg), "dg": dg}
+
+
+def _desfazer(snap) -> str:
+    """Volta os arquivos ao que eram e apaga so o que a tentativa criou. Devolve um resumo para o log."""
+    feitos = []
+    for p, conteudo in snap["antes"].items():
+        try:
+            if conteudo is None:
+                if p.exists():
+                    p.unlink()
+                    feitos.append(f"removi {p.name}")
+            elif not p.exists() or p.read_bytes() != conteudo:
+                escrever_atomico(p, conteudo.decode("utf-8", "replace"))
+                feitos.append(f"restaurei {p.name}")
+        except OSError as e:
+            feitos.append(f"NAO consegui restaurar {p.name} ({e})")
+    for c in snap["criados"]:
+        try:
+            if c == snap["historico_antes"]:
+                continue
+            if c.is_dir():
+                shutil.rmtree(c)
+            elif c.exists():
+                c.unlink()
+            feitos.append(f"apaguei {c.name}")
+        except OSError as e:
+            feitos.append(f"NAO consegui apagar {c.name} ({e})")
+    return "; ".join(feitos) or "nada a desfazer"
+
+
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
@@ -477,6 +527,8 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
                 "frase": "Simulação: nada foi alterado."}
 
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
+    # Estado de antes desta tentativa: se o runner recusar a revisao (409/400), o vigia desfaz exatamente o que gravou aqui.
+    snap = _fotografar(ws, dg)
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
     quarentena = None
@@ -527,6 +579,9 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
         hist.mkdir(parents=True, exist_ok=True)
         shutil.move(str(marca_path()), str(hist / f"{s}-substituida.json"))
     escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
+    snap["criados"] = [d for d in (guarda, hist_novo(dg)) if d is not None]
+    if quarentena:
+        snap["criados"].append(ws / quarentena["arquivo"])
 
     # 3b. a working memory. "Agora" e "Ultimas conversas" sao montadas do transcript, e a
     # WM e lida no boot (o CLAUDE.md a importa): sem refazer, a mensagem que travou
@@ -539,12 +594,16 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
         # Com a revisao do diagnostico, o runner confere o estado imediatamente antes de abrir a sessao nova (409 se ja mudou).
         pedido = {"revisao": revisao} if m["runner"] and isinstance(revisao, str) and revisao else {}
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
-        if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
-            # O runner recusou: a sessao mudou desde o diagnostico e nada foi parado. A marca do modo de seguranca ja esta gravada.
+        if st in (400, 409) and (corpo or {}).get("code") in ("REVISAO_DIFERENTE", "REVISAO_INVALIDA", "CORPO_ILEGIVEL"):
+            # O runner recusou ANTES de tocar na sessao: nada foi parado, entao o diagnostico velho nao pode isolar a conversa no proximo
+            # reinicio. Desfaz o que esta tentativa gravou (marca, quarentena, fio e working memory) e olha de novo na proxima rodada.
+            # Erro de rede ou tempo esgotado NAO cai aqui: o runner pode ter agido, e a marca fica.
+            desfeito = _desfazer(snap)
+            log(f"modo de segurança: o runner recusou ({st} {(corpo or {}).get('code')}); desfiz o que esta tentativa gravou: {desfeito}")
             r = falha("seguro", "a sessão já mudou desde o diagnóstico (o runner recusou abrir a sessão nova)",
-                      "Nada foi parado. O próximo ciclo do vigia olha de novo.")
+                      "Nada foi parado e a marca desta tentativa foi desfeita. O próximo ciclo do vigia olha de novo.")
             r["revisaoMudou"] = True
-            r["marcaGravada"] = True
+            r["marcaGravada"] = False
             return r
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
