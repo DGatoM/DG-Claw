@@ -31,7 +31,8 @@ const REDIRECIONAMENTO = /^\d*(?:>>?\|?|<)(.*)$/;
 const SUDO_COM_VALOR = new Set(["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R"]);
 
 function desembrulhar(texto: string): Comando | null {
-  const t = texto.split(/\s+/).filter(Boolean);
+  // `push>log` é `push > log` para o shell: o operador colado a uma palavra vira outro token.
+  const t = texto.replace(/([^\s<>\d])([<>])/g, "$1 $2").split(/\s+/).filter(Boolean);
   const atribuicoes: string[] = [];
   while (t.length) {
     if (t[0] === MARCADOR) { t.shift(); continue; } // uma substituição vazia no começo deixa o próximo token virar o comando
@@ -220,7 +221,7 @@ function analisarApi(a: string[]): Publicacao | null {
     if (t === "--paginate") continue;
     const igual = t.indexOf("=");
     const nome = t.startsWith("--") && igual > 0 ? t.slice(0, igual) : t;
-    if (!GH_API_COM_VALOR.has(nome)) return ghNega(`gh api com a opção ${nome}, que só passa sem o dono se for --jq, -q, --paginate, --cache, -R ou --hostname`);
+    if (!GH_API_COM_VALOR.has(nome)) return ghNega(`gh api com a opção ${nome.startsWith("--") ? nome : nome.slice(0, 2)}, que só passa sem o dono se for --jq, -q, --paginate, --cache, -R ou --hostname`);
     if (nome === t && ++i >= a.length) return ghNega(`gh api com a opção ${nome} sem valor`);
   }
   if (caminho === null) return ghNega("gh api sem um caminho para conferir");

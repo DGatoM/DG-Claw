@@ -517,6 +517,8 @@ const PUBLICA: Array<[string, string]> = [
   ["redirecionamento entre o git e o push", "git 2>erros.log push origin main"],
   ["redirecionamento separado entre o git e o push", "git 2> erros.log push origin main"],
   ["redirecionamento no meio do gh", "gh >saida.txt pr merge 12"],
+  ["redirecionamento colado ao push", "git push>push.log origin main"],
+  ["redirecionamento colado ao fim do push na main", "git push origin main>push.log 2>&1"],
   ["pnpm publish pelo corepack", "corepack pnpm publish"],
   ["yarn publish pelo corepack com a versão", "corepack yarn@4.5.0 npm publish"],
   ["gh pr create com -H depois do --head", "gh pr create --head agente/x -H main --title x"],
@@ -1003,5 +1005,22 @@ test("publicar (rodada 7, ponto 1): mensagem do dono de outro turno não vale qu
   assert.match(negou(claude([dono], { prompt_id: "turno-2" })) ?? "", /Segurei esta chamada/);
   assert.equal(negou(claude([dono], { prompt_id: "turno-1" })), null, "o mesmo turno passa");
   assert.equal(negou(claude([dono])), null, "Claude Code antigo, sem prompt_id, segue como antes");
-  assert.equal(negou(claude([falaClaude(ENV_DONO)], { prompt_id: "turno-2" })), null, "histórico sem promptId segue como antes");
+  assert.ok(negou(claude([falaClaude(ENV_DONO)], { prompt_id: "turno-2" })), "mensagem sem o turno não prova nada quando a chamada traz o dela");
+});
+test("publicar (rodada 8, ponto 1): a mensagem do dono entregue pela fila só vale no turno em que entrou", () => {
+  const fila = linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: ENV_DONO } });
+  const historico = [falaClaude("Rotina", { promptId: "turno-1" }), usoClaude, fila];
+  assert.equal(negou(claude(historico, { prompt_id: "turno-1" })), null, "o dono escreveu no meio deste turno");
+  assert.ok(negou(claude(historico, { prompt_id: "turno-2" })), "o turno seguinte ainda não foi gravado");
+  assert.ok(negou(claude([fila], { prompt_id: "turno-1" })), "sem nenhuma linha com o turno");
+});
+test("publicar (rodada 8, ponto 2): no Codex, turno começado e ainda sem mensagem gravada não herda o dono", () => {
+  const inicio = JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: "t2" } });
+  assert.equal(negou(codex([inicio, linhaCodex("user", ENV_DONO)])), null);
+  assert.ok(negou(codex([inicio, linhaCodex("user", ENV_DONO), inicio])));
+});
+test("publicar (rodada 8, ponto 7): a recusa do gh api não repete o valor colado à opção", () => {
+  const m = negou(rodar(bash("gh api repos/o/r -HAuthorization:valor-sentinela")));
+  assert.match(m ?? "", /opção -H,/);
+  assert.ok(!m?.includes("sentinela"));
 });

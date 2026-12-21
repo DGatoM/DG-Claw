@@ -60,18 +60,27 @@ export function classificarTexto(bruto: string): Origem {
   return /(?:^|\s)colaborador_id\s*=/.test(m[1]) ? "outro" : "dono";
 }
 
-function linhaDoClaude(linha: string, promptId: string | null): Origem | null {
+/** `id`: o turno da chamada (null no Claude Code que não o manda). `donoNaFila`: já achei uma mensagem do dono entregue no meio de um turno. */
+interface Turno { id: string | null; donoNaFila: boolean }
+
+function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   if (!/"type"\s*:\s*"(?:user|attachment)"/.test(linha)) return null;
   if (/"type"\s*:\s*"tool_result"/.test(linha) && !/"type"\s*:\s*"text"/.test(linha)) return null;
   let o: Record<string, unknown>;
   // Uma linha de usuário ou anexo que não lê como JSON é uma entrada que não sei classificar: não continuo para trás.
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   if (!o || o.isSidechain === true || o.isCompactSummary === true) return null;
+  // O anexo da fila não traz o turno: quem diz de qual ele é são as linhas de usuário antes dele (resultado de ferramenta também serve).
+  if (turno.donoNaFila) return typeof o.promptId === "string" ? (o.promptId === turno.id ? "dono" : "indeterminado") : null;
   // Mensagem na fila ainda não foi entregue ao agente: só conta a que chegou (mensagem ou anexo queued_command).
   if (o.type === "queue-operation") return null;
   if (o.type === "attachment") {
     const a = o.attachment as { type?: unknown; prompt?: unknown } | undefined;
-    return a && a.type === "queued_command" ? classificarTexto(textoDe(a.prompt)) : null;
+    if (!a || a.type !== "queued_command") return null;
+    const r = classificarTexto(textoDe(a.prompt));
+    if (r !== "dono" || turno.id === null) return r;
+    turno.donoNaFila = true;
+    return null;
   }
   const c = (o.message as { content?: unknown } | undefined)?.content;
   if (Array.isArray(c) && c.length && c.every((b) => b && (b as { type?: unknown }).type === "tool_result")) return null;
@@ -81,13 +90,16 @@ function linhaDoClaude(linha: string, promptId: string | null): Origem | null {
   // (conteúdo de skill e afins), que não começa com "<"; um envelope de canal ou de plataforma é "outro".
   if (o.isMeta === true) return txt.trimStart().startsWith("<") ? "outro" : null;
   // O Claude grava o histórico com atraso: se a última mensagem gravada é de outro turno, a deste ainda não chegou ao disco.
-  if (promptId !== null && typeof o.promptId === "string" && o.promptId !== promptId) return "indeterminado";
+  if (turno.id !== null && o.promptId !== turno.id) return "indeterminado";
   return classificarTexto(txt);
 }
 
 function linhaDoCodex(linha: string): Origem | null {
   // Uma linha que cita response_item e não lê como JSON é uma entrada do histórico que não sei classificar (gravação
   // cortada, por exemplo): não continuo para trás, antes de qualquer filtro por role.
+  // O Codex marca o começo do turno antes de gravar a mensagem que o abriu: chegar ao marcador sem ter visto mensagem nenhuma quer
+  // dizer que a deste turno ainda não foi gravada, e a anterior é de outro.
+  if (/"type"\s*:\s*"event_msg"/.test(linha) && /"type"\s*:\s*"task_started"/.test(linha)) return "indeterminado";
   if (!linha.includes("response_item")) return null;
   let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown } };
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
@@ -114,7 +126,7 @@ function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
 
 /** `promptId`: o turno da chamada, que o Claude manda no gancho (prompt_id) e grava em cada mensagem do histórico. */
 export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number, promptId: unknown = null): Origem {
-  const turno = typeof promptId === "string" && promptId ? promptId : null;
+  const turno: Turno = { id: typeof promptId === "string" && promptId ? promptId : null, donoNaFila: false };
   if (typeof transcript !== "string" || !path.isAbsolute(transcript)) return "indeterminado";
   const limite = Date.now() + prazoMs;
   let fd = -1;
