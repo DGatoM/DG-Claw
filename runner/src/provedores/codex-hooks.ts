@@ -24,8 +24,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
 
-/** Ferramentas MCP que a regra "publicar" da trava da conversa alcança (o gancho confere o nome inteiro). */
-export const MATCHER_MCP_PUBLICAR = "mcp__.*(?:merge_pull_request|create_release)";
+/** Toda ferramenta MCP passa pela regra "publicar" da trava da conversa (o gancho decide pelo nome do servidor e da ferramenta). */
+export const MATCHER_MCP_PUBLICAR = "mcp__.*";
 
 /** O trava-conversa.js compilado (dist/trava-conversa.js): fica na pasta do aplicativo, que o agente não grava. Serve aos dois motores. */
 export function caminhoDaTravaConversa(): string {

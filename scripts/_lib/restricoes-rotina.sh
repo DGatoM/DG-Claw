@@ -21,7 +21,7 @@
 
 # Falha fechada: sem o node, sem o trava-conversa.js compilado ou sem conseguir montar o JSON, devolve 1 e a rotina não roda.
 restricoes_gancho_publicar() {
-    local log="${1:-/dev/stderr}" rotulo="${2:-rotina}" aqui dist trava agente json
+    local log="${1:-/dev/stderr}" rotulo="${2:-rotina}" aqui dist trava agente json glog autoteste
     aqui="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     dist="${DGCLAW_RUNNER_DIST:-$aqui/../../runner/dist}"
     trava="$dist/trava-conversa.js"
@@ -31,6 +31,15 @@ restricoes_gancho_publicar() {
         _restricoes_rotina_recusa_gancho "$rotulo" "$log" "Nao achei o node ou $trava, e sem a trava de publicacao a rotina poderia publicar sem o dono. O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."
         return 1
     fi
+    # O gancho confere a si mesmo (4 chamadas de verdade, em processos novos): arquivo faltando ou cortado tambem falha.
+    # Um arquivo cortado dentro de um comentario sai com 0 sem fazer nada: vale a marca de ok que o autoteste imprime no fim.
+    if ! autoteste="$(timeout 30 node "$trava" --autoteste 2>&1)" || [[ "$autoteste" != *"trava de publica"*": ok"* ]]; then
+        _restricoes_rotina_recusa_gancho "$rotulo" "$log" "O autoteste da trava de publicacao falhou ($(printf '%s' "$autoteste" | tr '\n' ' ' | cut -c1-300)). O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."
+        return 1
+    fi
+    # O gancho tem log proprio (ao lado do da rotina): ele gira o arquivo quando passa de 256 KiB, e o log da rotina nao pode girar junto.
+    glog="$log.trava"
+    [ "$log" = "/dev/stderr" ] && glog=/dev/null
     # shellcheck disable=SC2016  # o programa do node vai entre aspas simples de proposito
     json="$(node -e '
 const fs = require("fs");
@@ -40,9 +49,9 @@ try { libera = JSON.parse(fs.readFileSync(agente, "utf8")).config?.publicarSozin
 const q = (x) => "\x27" + String(x).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
 const s = JSON.parse(base);
 const cmd = [process.execPath, trava, "--log", log, "--so-reinicio"].concat(libera ? ["--publicar-sozinho"] : []).map(q).join(" ");
-(s.hooks ??= {}).PreToolUse = [{ matcher: "Bash|Monitor|mcp__.*(?:merge_pull_request|create_release)", hooks: [{ type: "command", command: cmd, timeout: 5 }] }];
+(s.hooks ??= {}).PreToolUse = [{ matcher: "Bash|Monitor|mcp__.*", hooks: [{ type: "command", command: cmd, timeout: 5 }] }];
 process.stdout.write(JSON.stringify(s));
-' "$trava" "$log" "$agente" "${RESTRICAO_SETTINGS_BASE:-{\}}" 2>&1)" || {
+' "$trava" "$glog" "$agente" "${RESTRICAO_SETTINGS_BASE:-{\}}" 2>&1)" || {
         _restricoes_rotina_recusa_gancho "$rotulo" "$log" "Nao consegui montar o gancho da trava de publicacao ($json). O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."
         return 1
     }

@@ -228,7 +228,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
         log.erro(
           s.a("hook"),
           `não achei ${trava}`,
-          `o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. ` +
+          `a trava de publicação e a que nega comando em primeiro plano não ficam instaladas (a sessão só abre se for a principal, e com um aviso). ` +
             `O runner instalado está incompleto: reconstruir com "npm run build" na pasta runner e reiniciar o agente`,
         );
       }

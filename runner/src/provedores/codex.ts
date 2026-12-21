@@ -282,11 +282,8 @@ export const motorCodex: Motor = {
       if (fs.existsSync(script)) {
         travaConversa = { node: process.execPath, script, log: path.join(ctx.pastaDeHooks, "trava-conversa.log") };
       } else {
-        log.erro(
-          ctx.a("spawn"),
-          `não achei ${script}`,
-          "o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. O runner instalado está incompleto: reconstruir com npm run build na pasta runner e reiniciar o agente",
-        );
+        ctx.travaNaoInstalada = `não achei ${script}`;
+        log.erro(ctx.a("spawn"), `não achei ${script}`, "o runner instalado está incompleto: reconstruir com npm run build na pasta runner e reiniciar o agente");
       }
     }
     // Hooks nativos do Codex (recall, avisos, contexto de início, promptHooks), com confiança só neles.
@@ -308,6 +305,9 @@ export const motorCodex: Motor = {
     // ser gravado, a variável NÃO vai: sem ela o despachante sai calado e nenhum promptHook (nem um
     // velho, já revogado) roda nesta sessão. O motivo já foi para o log.
     if (hooks.promptHooksOk !== false) ctx.env.DGCLAW_SESSAO_ID = ctx.id;
+    if (travaConversa && !(hooks.instalados > 0)) {
+      ctx.travaNaoInstalada = `o gancho da trava não foi gravado na configuração do Codex (${hooks.motivo ?? "sem motivo registrado"})`;
+    }
     if (hooks.instalados > 0 && travaConversa) {
       ctx.env.DGCLAW_TRAVA_CONVERSA = ctx.papel === "principal" ? "1" : "reinicio";
       // O provedor e a autenticação desta sessão, para a orientação do hook abrir o card com os mesmos valores.

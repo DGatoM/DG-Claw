@@ -28,6 +28,11 @@ function textoDe(c: unknown): string {
   return (util[0] ?? blocos[0])?.text ?? "";
 }
 
+/** O texto é só lembrete interno (<system-reminder>), sem mais nada. */
+function soLembrete(bruto: string): boolean {
+  return /^\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+$/.test(bruto);
+}
+
 /** Só o começo do texto vale: o corpo da mensagem (que a pessoa digita) nunca é lido como envelope. */
 function classificarTexto(bruto: string): Origem {
   // O Claude Code embrulha uma colagem grande em <pasted_content id="..."> ... </pasted_content id="...">: o embrulho só vale
@@ -44,7 +49,7 @@ function linhaDoClaude(linha: string): Origem | null {
   let o: Record<string, unknown>;
   // Uma linha de usuário ou anexo que não lê como JSON é uma entrada que não sei classificar: não continuo para trás.
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
-  if (!o || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) return null;
+  if (!o || o.isSidechain === true || o.isCompactSummary === true) return null;
   // Mensagem na fila ainda não foi entregue ao agente: só conta a que chegou (mensagem ou anexo queued_command).
   if (o.type === "queue-operation") return null;
   if (o.type === "attachment") {
@@ -54,7 +59,11 @@ function linhaDoClaude(linha: string): Origem | null {
   const c = (o.message as { content?: unknown } | undefined)?.content;
   if (Array.isArray(c) && c.length && c.every((b) => b && (b as { type?: unknown }).type === "tool_result")) return null;
   const txt = textoDe(c);
-  return txt.trim() ? classificarTexto(txt) : null;
+  if (!txt.trim() || soLembrete(txt)) return null;
+  // Mensagem de canal (Telegram, WhatsApp) também chega marcada isMeta:true. Só se pula o meta que não é um envelope
+  // (conteúdo de skill e afins), que não começa com "<"; um envelope de canal ou de plataforma é "outro".
+  if (o.isMeta === true) return txt.trimStart().startsWith("<") ? "outro" : null;
+  return classificarTexto(txt);
 }
 
 function linhaDoCodex(linha: string): Origem | null {
@@ -79,7 +88,7 @@ function linhaDoCodex(linha: string): Origem | null {
 function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
   if (!codex && /"queued_command"/.test(cabeca)) return "indeterminado";
   if (codex) return /"role"\s*:\s*"user"/.test(cabeca) && /"type"\s*:\s*"message"/.test(cabeca) ? "outro" : null;
-  return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isMeta"\s*:\s*true/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
+  return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
 }
 
 export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number): Origem {

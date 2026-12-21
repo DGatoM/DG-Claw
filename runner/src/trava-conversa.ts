@@ -15,15 +15,54 @@
 //              matariam o próprio processo). Card e subagente podem esperar à vontade.
 //
 // Invariantes que não podem ser perdidas numa futura edição:
-//   1. SEMPRE sai com código 0. Erro, entrada estranha ou exceção deixam a chamada passar (falha aberta).
+//   1. SEMPRE sai com código 0 (a única exceção é `--autoteste`, que sai com 1 se a trava não funciona). Erro, entrada
+//      estranha ou exceção deixam a chamada passar (falha aberta), menos quando a chamada parece publicar: aí nega.
 //   2. Nunca segura a chamada por mais de ~3s (cinto de segurança armado antes de qualquer leitura).
 //   3. Nunca grava o texto do comando no log (pode ter segredo). O log leva só a regra que negou.
 //   4. Não é um parser de shell: ignora o que está entre aspas e dentro de heredoc, o quanto isso é simples.
 //      Quem quiser enganar a trava consegue; ela existe para o descuido, não para o adversário.
 import fs from "node:fs";
 import path from "node:path";
-import { acharPublicacao, ehFerramentaMcpDePublicar, type Publicacao } from "./trava-publicar.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { acharPublicacao, analisarMcp, PARECE_PUBLICAR, type Publicacao } from "./trava-publicar.js";
 import { origemDoTurno } from "./trava-dono.js";
+
+// `--autoteste`: confere que o gancho instalado funciona de verdade, antes de qualquer sessão confiar nele. Roda a
+// decisão real, em processos novos deste mesmo arquivo, para quatro chamadas: um push na main e um `gh pr merge` têm de
+// ser negados, um push em agente/<nome> e a ferramenta MCP de merge conforme a regra. Sai com 0 só se os quatro baterem.
+// Se este arquivo, o trava-dono.js ou o trava-publicar.js faltarem ou estiverem cortados, o node nem chega aqui e sai
+// com erro, que quem chama trata como falha. Fica ANTES do relógio de 3 s, que sairia com 0.
+if (process.argv.includes("--autoteste")) process.exit(autotestar());
+
+function autotestar(): number {
+  const eu = fileURLToPath(import.meta.url);
+  const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+  const casos: Array<[string, Record<string, unknown>, boolean]> = [
+    ["git push na main", bash("git push origin main"), true],
+    ["git push em agente/autoteste", bash("git push -u --no-follow-tags origin HEAD:refs/heads/agente/autoteste"), false],
+    ["gh pr merge", bash("gh pr merge 1"), true],
+    ["merge de pull request pelo MCP", { tool_name: "mcp__github__merge_pull_request", tool_input: {} }, true],
+  ];
+  const falhas: string[] = [];
+  for (const [nome, ev, deveNegar] of casos) {
+    const r = spawnSync(process.execPath, [eu, "--so-reinicio"], {
+      input: JSON.stringify({ hook_event_name: "PreToolUse", ...ev }),
+      encoding: "utf8",
+      timeout: 5000,
+      env: { ...process.env, DGCLAW_TRAVA_CONVERSA: "", DGCLAW_TRAVA_PUBLICAR: "", DGCLAW_TRAVA_SO_PUBLICAR: "" },
+    });
+    let negou = false;
+    try { negou = JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision === "deny"; } catch { /* saída ilegível: conta como não negou */ }
+    if (r.status !== 0 || negou !== deveNegar) falhas.push(`${nome}: esperava ${deveNegar ? "negar" : "liberar"} e ${r.status !== 0 ? `o gancho saiu com ${r.status ?? r.signal}` : negou ? "negou" : "liberou"}`);
+  }
+  if (falhas.length) {
+    process.stderr.write(`O autoteste da trava de publicação falhou (${falhas.join("; ")}). O que fazer: atualizar o DG Claw e reconstruir o runner (npm run build na pasta runner), e recriar o agente.\n`);
+    return 1;
+  }
+  process.stdout.write("autoteste da trava de publicação: ok\n");
+  return 0;
+}
 
 // Cinto de segurança, armado ANTES de qualquer leitura e SEM unref: ele precisa conseguir matar o processo.
 setTimeout(() => process.exit(0), 3000);
@@ -320,15 +359,21 @@ const PRAZO_HISTORICO_MS = 1500;
 function avaliarPublicar(ev: Evento): Negativa | null {
   const nome = ev.tool_name;
   let pub: Publicacao | null = null;
-  if (ehFerramentaMcpDePublicar(nome)) {
-    pub = { regra: "publicar-mcp", oQue: `a ferramenta ${String(nome)}, que publica` };
-  } else if (nome === "Bash" || nome === "Monitor") {
-    const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash;
-    const bruto = typeof entrada.command === "string" ? entrada.command : "";
-    // Acima do limite a chamada já é recusada pelas outras regras.
-    if (!bruto || bruto.length > LIMITE_COMANDO) return null;
-    const cwd = typeof ev.cwd === "string" && path.isAbsolute(ev.cwd) ? ev.cwd : process.cwd();
-    pub = acharPublicacao(comandosDe(bruto.replace(/\\\r?\n/g, "")), cwd, comandosDe);
+  const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash;
+  const bruto = typeof entrada.command === "string" ? entrada.command : "";
+  const ehMcp = typeof nome === "string" && nome.startsWith("mcp__");
+  const ehShell = nome === "Bash" || nome === "Monitor";
+  try {
+    if (ehMcp) pub = analisarMcp(nome);
+    else if (ehShell && PARECE_PUBLICAR.test(bruto)) {
+      // Um comando que passa do limite não é analisado inteiro: se parece publicar, espera o dono em todos os modos.
+      pub = bruto.length > LIMITE_COMANDO
+        ? { regra: "publicar-comando-longo", oQue: `um comando com mais de ${LIMITE_COMANDO} caracteres que parece publicar e que não consigo conferir inteiro` }
+        : acharPublicacao(comandosDe(bruto.replace(/\\\r?\n/g, "")), comandosDe);
+    }
+  } catch (err) {
+    registrar("erro", "exceção ao analisar uma chamada que parece publicar: " + diagnostico(err) + ": a chamada espera o dono");
+    if (ehMcp || (ehShell && PARECE_PUBLICAR.test(bruto))) pub = { regra: "publicar-erro", oQue: "uma chamada que parece publicar e que não consegui analisar" };
   }
   if (!pub || publicarSozinho) return null;
 
@@ -341,8 +386,8 @@ function avaliarPublicar(ev: Evento): Negativa | null {
     motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
   }
   const proximo = principal
-    ? "Deixe tudo pronto num branch próprio (git push --no-follow-tags origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
-    : "Deixe tudo pronto num branch próprio (git push --no-follow-tags origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
+    ? "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
+    : "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
   return {
     regra: pub.regra,
     extra: "origem=" + (principal ? "principal-sem-dono" : ev.agent_id ? "subagente" : "card"),

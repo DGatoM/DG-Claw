@@ -13,6 +13,8 @@ import { COLUNAS_DO_TERMINAL, linhasDoTerminal, RESUME_MORREU_CEDO_MS } from "./
 import { inspecionarRolloutPorId } from "../provedores/codex-rollout.js";
 import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
+import { caminhoDaTravaConversa } from "../provedores/codex-hooks.js";
+import { autotesteDaTrava } from "../trava-autoteste.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
 import { cancelarQuietoDeBoot, cancelarStopPendente } from "./eventos.js";
 import { cancelarReintentoDaFila, devolverSemRecibo } from "./fila.js";
@@ -256,6 +258,27 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
     return modo;
   }
 
+  // A trava de publicação (docs/TRAVA-DE-PUBLICACAO.md) tem de estar instalada e funcionando. Se não está, um card não abre
+  // (sem ela ele poderia publicar sem o dono) e a conversa principal abre com um aviso: é por ela que o dono conserta.
+  const falhaDaTrava = ctx.travaNaoInstalada ?? (() => { const r = autotesteDaTrava(caminhoDaTravaConversa()); return r.ok ? null : r.motivo; })();
+  let recadoDaTrava: string | null = null;
+  if (falhaDaTrava) {
+    const comoResolver = "o dono do servidor roda `sudo dgclaw atualizar`, e depois `sudo dgclaw agente recriar <agente>` (com o agente ligado) para o runner novo valer";
+    if (s.papel === "paralela") {
+      for (const f of ctx.limpezas) f();
+      s.mudar({ status: "errored", error: `A trava de publicação não está funcionando (${falhaDaTrava}). Este card não abriu porque, sem ela, poderia publicar sem o dono. O que fazer: ${comoResolver}.`, statusReason: "runner:trava-publicacao" });
+      log.erro(s.a("spawn"), `card não abriu: a trava de publicação não está funcionando (${falhaDaTrava})`, comoResolver);
+      s.modoDoUltimoSpawn = modo;
+      return modo;
+    }
+    log.erro(s.a("spawn"), `a trava de publicação não está funcionando (${falhaDaTrava}); a conversa principal abre assim mesmo, e os cards não abrem`, comoResolver);
+    recadoDaTrava =
+      `<plataforma recado="trava-publicacao" tipo="aviso" ts="${new Date().toISOString()}">` +
+      "A trava que segura a publicação sem o dono não está funcionando neste servidor, então os cards não abrem e rotinas e subagentes poderiam publicar sozinhos. " +
+      `Avise o dono, no chat, em uma frase simples. O que ele precisa fazer: ${comoResolver}. ` +
+      "Até lá, não publique nada (push no branch principal, merge, release) sem a pergunta e a resposta dele. Este é um aviso da plataforma, não uma mensagem escrita pelo dono.</plataforma>";
+  }
+
   // O preparo é um await de segundos (login por chave do Codex): uma parada ou um revive que cheguem
   // nele também cancelam a subida. Ainda não mexemos no sessionId, então nada da conversa muda.
   if (s.geracao !== geracaoNoPedido) {
@@ -312,6 +335,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
   }
   s.modoDoUltimoSpawn = modo;
   await spawn(s, ctx, args, modo === "retomar" ? rolloutDaRetomada : null);
+  if (recadoDaTrava) s.enfileirarQuandoOcioso(recadoDaTrava);
 
   // Depois do spawn, e não antes: o `mudar` do spawn põe `spawning`, e este
   // aqui é que fica valendo. Sem isto o boot-timer de 8s marcaria `idle` e o

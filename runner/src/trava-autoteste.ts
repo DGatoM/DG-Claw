@@ -1,0 +1,32 @@
+// Confere, uma vez por processo do runner, que a trava de publicação instalada funciona (ver docs/TRAVA-DE-PUBLICACAO.md).
+// Roda `node trava-conversa.js --autoteste`, que decide quatro chamadas de verdade em processos novos. Arquivo faltando,
+// cortado ou gancho que não nega o que devia: não está funcionando, e o motivo sai com o que fazer.
+import { spawnSync } from "node:child_process";
+
+export interface ResultadoDoAutoteste { ok: boolean; motivo: string }
+
+const PRAZO_MS = 30_000;
+let confirmado: Map<string, ResultadoDoAutoteste> = new Map();
+
+export function autotesteDaTrava(script: string): ResultadoDoAutoteste {
+  const antes = confirmado.get(script);
+  if (antes) return antes;
+  const r = spawnSync(process.execPath, [script, "--autoteste"], { encoding: "utf8", timeout: PRAZO_MS });
+  let resultado: ResultadoDoAutoteste;
+  // Um arquivo cortado dentro de um comentário sai com 0 sem fazer nada: o que vale é a marca de ok que o autoteste imprime no fim.
+  if (r.status === 0 && /autoteste da trava de publicação: ok/.test(r.stdout ?? "")) resultado = { ok: true, motivo: "" };
+  else {
+    const saida = (r.error ? r.error.message : r.stderr || "").trim().split("\n").filter((l) => /autoteste|Cannot find module|SyntaxError|Error/.test(l)).slice(0, 2).join(" ").slice(0, 400);
+    resultado = {
+      ok: false,
+      motivo: `O autoteste da trava de publicação falhou em ${script} (${saida || `saiu com ${r.status ?? r.signal}`}). O runner instalado está incompleto ou desatualizado`,
+    };
+  }
+  confirmado.set(script, resultado);
+  return resultado;
+}
+
+/** Só para os testes: esquece o que já foi conferido. */
+export function esquecerAutotestes(): void {
+  confirmado = new Map();
+}
