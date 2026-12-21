@@ -8,6 +8,18 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - Rotina ou card publicava na main sem o dono presente
+- **Sintoma:** uma rotina de madrugada ou um card sem o dono presente dava `git push` na main, `gh pr merge` e
+  `gh release create`, e a publicação chegava aos alunos sem ninguém ter aprovado.
+- **Causa:** a trava da conversa só olhava o que prende a conversa (sleep, build) e o que reinicia o Admin. Nada
+  distinguia "o dono pediu" de "uma rotina decidiu", e o gancho nem lia o histórico da conversa.
+- **Correção:** regra "publicar" no mesmo gancho (`trava-publicar.ts` detecta, `trava-dono.ts` lê só a cauda do
+  histórico). Só a sessão principal, num turno aberto por envelope `<dgchat>` sem `colaborador_id`, publica; o
+  agente liberado por `dgclaw agente publicar-sozinho` também. Desenho em `docs/TRAVA-DE-PUBLICACAO.md`.
+- **Regra:** a pergunta "o dono está presente" se responde pelo envelope que o servidor monta e pelo começo da mensagem,
+  nunca pelo corpo que a pessoa digita; sem conseguir decidir, vale "sem o dono". A trava segura descuido, e a proteção
+  do branch no GitHub é a barreira de verdade.
+
 ### 2026-12-07 - Rotina injetada fica parada na caixa de entrada sem enviar
 - **Sintoma:** o journal do timer da rotina diz `[dgclaw-inject] injetado em /dev/pts/N (pid P)`,
   mas o turno não começa. O texto fica escrito na caixa do Claude Code e só é enviado quando a

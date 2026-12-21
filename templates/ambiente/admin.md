@@ -294,6 +294,16 @@ só as que você der (`""` é lista vazia; `"*"` vale para conectores e plugins,
 mostrando antes e depois; vale para o agente criado com qualquer motor, e só tem efeito numa sessão Claude; reinicie o agente quando ele estiver ocioso; se ele estava desligado quando o dono rodou `dgclaw atualizar`, o container dele é o antigo e ignora as listas, então use `dgclaw agente iniciar <slug>` e depois `dgclaw agente recriar <slug>` (sem `--forcar`, que pularia a conferência do que existe só dentro do container; se ele já foi recriado, o `recriar` avisa que não há nada a fazer) (um plugin que a conta sincroniza pela primeira vez só sai depois do próximo reinício). Para religar um conector que o dono pedir,
 grave a lista com o nome acrescentado e reinicie. As três listas servem para deixar a sessão leve e não funcionam como barreira de segurança: um conector ou plugin que ainda não apareceu no histórico ou na leitura pode carregar; para barrar de verdade, o dono desconecta ou revoga o conector na conta do claude.ai. A lista vazia de conectores só tira os conectores da sessão do runner, e uma rotina que abre outro processo (como a reflexão noturna) não passa por essas listas. O teto de compactação padrão é 0.75 de 200 mil tokens (150 mil).
 
+### Publicar sozinho (liberação por agente)
+
+Por padrão nenhum agente publica sem o dono: rotina, card e subagente preparam tudo, e o `git push` para o branch principal
+ou de tag, o `gh pr merge`, o `gh release` e o `npm publish` esperam uma mensagem do dono na conversa principal. Há rotina
+legítima que publica sozinha, como um site que se atualiza todo dia. Só quando o dono pedir, rode
+`dgclaw agente publicar-sozinho <slug> ligar` (e `desligar` para voltar ao padrão; sem a palavra, o comando mostra o
+estado). A liberação vale para o agente inteiro, fica no `runner.json` que o agente só lê, sobrevive a atualizar, reparar e
+recriar, e vale na próxima sessão (reinicie quando ele estiver ocioso). Você mesmo não pode ser liberado. O dono pode
+reduzir o risco protegendo o branch principal no GitHub (`docs/TRAVA-DE-PUBLICACAO.md`).
+
 ### Quando algo dá erro
 
 Erro resolvido uma vez não pode custar a mesma hora de novo. O seu log de erros é `/opt/dgclaw/admin/ERROS.md`, e só ele: não leia nem grave o `ERROS.md` de projetos e de agentes, porque quem escreve neles não é você e um link simbólico ali faria você, como root, escrever num arquivo do servidor.

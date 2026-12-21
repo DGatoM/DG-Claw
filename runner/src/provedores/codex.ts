@@ -256,6 +256,7 @@ export const motorCodex: Motor = {
     delete ctx.env.DGCLAW_TRAVA_CONVERSA;
     delete ctx.env.DGCLAW_TRAVA_PROVEDOR;
     delete ctx.env.DGCLAW_TRAVA_AUTH;
+    delete ctx.env.DGCLAW_TRAVA_PUBLICAR;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -310,6 +311,7 @@ export const motorCodex: Motor = {
       // O provedor e a autenticação desta sessão, para a orientação do hook abrir o card com os mesmos valores.
       ctx.env.DGCLAW_TRAVA_PROVEDOR = ctx.escolha.provedor;
       ctx.env.DGCLAW_TRAVA_AUTH = ctx.escolha.auth;
+      if (ctx.config.publicarSozinho === true) ctx.env.DGCLAW_TRAVA_PUBLICAR = "1";
     }
 
     const mcp = ctx.config.mcpConfig?.trim();

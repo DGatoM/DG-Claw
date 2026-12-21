@@ -7,7 +7,7 @@ import { log } from "../logger.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
-import { caminhoDaTravaConversa, citarParaShell } from "../provedores/codex-hooks.js";
+import { MATCHER_MCP_PUBLICAR, caminhoDaTravaConversa, citarParaShell } from "../provedores/codex-hooks.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
@@ -219,8 +219,9 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       if (fs.existsSync(trava)) {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
-          matcher: principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor",
-          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
+          // As ferramentas MCP que juntam pull request ou criam release passam pela regra "publicar".
+          matcher: (principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor") + "|" + MATCHER_MCP_PUBLICAR,
+          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}${cfg.publicarSozinho === true ? " --publicar-sozinho" : ""}`, timeout: 5 } as HookCmd],
         });
       } else {
         log.erro(

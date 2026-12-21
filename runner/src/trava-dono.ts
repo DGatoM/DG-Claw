@@ -1,0 +1,126 @@
+// Quem abriu o turno atual, para a regra "publicar" da trava da conversa (ver docs/TRAVA-DE-PUBLICACAO.md).
+// Lê o transcript do Claude (jsonl) ou o rollout do Codex só pela cauda, de trás para frente, com teto de bytes e de
+// tempo, sem seguir link simbólico nem abrir FIFO. Decide pela ÚLTIMA mensagem de pessoa ou plataforma que entrou na
+// conversa: só um envelope <dgchat ...> no começo do texto, sem colaborador_id, é o dono. Qualquer outra coisa (rotina,
+// <plataforma>, canal externo, Telegram, texto cru, colaborador) não é. Sem conseguir decidir: não é o dono.
+import fs from "node:fs";
+import path from "node:path";
+
+export type Origem = "dono" | "outro" | "indeterminado";
+
+const TETO_LEITURA = 8 * 1024 * 1024;
+const BLOCO = 512 * 1024;
+const LINHA_GRANDE = 256 * 1024;
+const CABECA = 4096;
+const CONTEXTO_CODEX = ["<environment_context>", "<user_instructions>", "# AGENTS.md"];
+
+function textoDe(c: unknown): string {
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c)) return "";
+  const lembretes = /^\s*<system-reminder>/;
+  const blocos = c.filter((b): b is { text: string } => !!b && typeof (b as { text?: unknown }).text === "string");
+  const util = blocos.filter((b) => !lembretes.test(b.text));
+  return (util[0] ?? blocos[0])?.text ?? "";
+}
+
+/** Só o começo do texto vale: o corpo da mensagem (que a pessoa digita) nunca é lido como envelope. */
+function classificarTexto(bruto: string): Origem {
+  // O Claude Code embrulha uma colagem grande em <pasted_content id="..."> ... </pasted_content id="...">: o embrulho só vale
+  // no começo do texto, e o <dgchat tem de vir logo depois da tag de abertura.
+  const t = bruto.replace(/^\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/, "").trimStart().replace(/^<pasted_content\b[^>]*>\s*/, "");
+  const m = /^<dgchat\s([^>]*)>/.exec(t);
+  if (!m) return "outro";
+  return /(?:^|\s)colaborador_id\s*=/.test(m[1]) ? "outro" : "dono";
+}
+
+function linhaDoClaude(linha: string): Origem | null {
+  if (!/"type"\s*:\s*"(?:user|attachment|queue-operation)"/.test(linha)) return null;
+  if (/"type"\s*:\s*"tool_result"/.test(linha) && !/"type"\s*:\s*"text"/.test(linha)) return null;
+  let o: Record<string, unknown>;
+  try { o = JSON.parse(linha); } catch { return null; }
+  if (!o || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) return null;
+  if (o.type === "queue-operation") return o.operation === "enqueue" ? classificarTexto(textoDe(o.content)) : null;
+  if (o.type === "attachment") {
+    const a = o.attachment as { type?: unknown; prompt?: unknown } | undefined;
+    return a && a.type === "queued_command" ? classificarTexto(textoDe(a.prompt)) : null;
+  }
+  const c = (o.message as { content?: unknown } | undefined)?.content;
+  if (Array.isArray(c) && c.length && c.every((b) => b && (b as { type?: unknown }).type === "tool_result")) return null;
+  const txt = textoDe(c);
+  return txt.trim() ? classificarTexto(txt) : null;
+}
+
+function linhaDoCodex(linha: string): Origem | null {
+  if (!/"role"\s*:\s*"user"/.test(linha) || !/"type"\s*:\s*"response_item"/.test(linha)) return null;
+  let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown } };
+  try { o = JSON.parse(linha); } catch { return null; }
+  const p = o?.payload;
+  if (!p || o.type !== "response_item" || p.type !== "message" || p.role !== "user") return null;
+  const txt = textoDe(p.content).trim();
+  if (!txt || CONTEXTO_CODEX.some((x) => txt.startsWith(x))) return null;
+  return classificarTexto(txt);
+}
+
+// Linha grande demais para ler inteira: se parece uma mensagem de usuário (e não resultado de ferramenta), é uma
+// mensagem que não sei classificar, então vale "outro".
+function cabecaGrande(cabeca: string, codex: boolean): Origem | null {
+  if (codex) return /"role"\s*:\s*"user"/.test(cabeca) && /"type"\s*:\s*"message"/.test(cabeca) ? "outro" : null;
+  return /"type"\s*:\s*"user"/.test(cabeca) && !/"type"\s*:\s*"tool_result"/.test(cabeca) && !/"isMeta"\s*:\s*true/.test(cabeca) && !/"isSidechain"\s*:\s*true/.test(cabeca) ? "outro" : null;
+}
+
+export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: number): Origem {
+  if (typeof transcript !== "string" || !path.isAbsolute(transcript)) return "indeterminado";
+  const limite = Date.now() + prazoMs;
+  let fd = -1;
+  try {
+    const c = fs.constants;
+    fd = fs.openSync(transcript, c.O_RDONLY | c.O_NOFOLLOW | c.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return "indeterminado";
+    let pos = st.size;
+    const fim = Math.max(0, st.size - TETO_LEITURA);
+    let cauda: Buffer = Buffer.alloc(0);
+    while (pos > fim) {
+      if (Date.now() > limite) return "indeterminado";
+      const ini = Math.max(fim, pos - BLOCO);
+      const bloco = Buffer.alloc(pos - ini);
+      let lidos = 0;
+      while (lidos < bloco.length) {
+        const n = fs.readSync(fd, bloco, lidos, bloco.length - lidos, ini + lidos);
+        if (n <= 0) break;
+        lidos += n;
+      }
+      pos = ini;
+      const dados = Buffer.concat([bloco.subarray(0, lidos), cauda]);
+      // O primeiro pedaço pode ser só o fim de uma linha que começa antes: fica para o próximo bloco, a não ser que
+      // o arquivo comece aqui.
+      const primeiro = dados.indexOf(10);
+      const noInicio = ini === 0;
+      let de = 0;
+      if (!noInicio) {
+        if (primeiro < 0) { cauda = dados; continue; }
+        cauda = dados.subarray(0, primeiro);
+        de = primeiro + 1;
+      } else cauda = Buffer.alloc(0);
+      const ultimos: Buffer[] = [];
+      for (let nl = dados.indexOf(10, de); nl >= 0; nl = dados.indexOf(10, de)) { ultimos.push(dados.subarray(de, nl)); de = nl + 1; }
+      ultimos.push(dados.subarray(de));
+      for (let i = ultimos.length - 1; i >= 0; i--) {
+        const b = ultimos[i];
+        if (!b.length) continue;
+        if (Date.now() > limite) return "indeterminado";
+        const r = b.length > LINHA_GRANDE
+          ? cabecaGrande(b.toString("utf8", 0, CABECA), codex)
+          : (codex ? linhaDoCodex : linhaDoClaude)(b.toString("utf8"));
+        if (r) return r;
+      }
+      if (noInicio) break;
+    }
+    // Sobrou o começo da janela sem decidir: o arquivo é maior que o teto lido ou não tem nenhuma mensagem.
+    return "indeterminado";
+  } catch {
+    return "indeterminado";
+  } finally {
+    if (fd >= 0) { try { fs.closeSync(fd); } catch { /* já fechado */ } }
+  }
+}

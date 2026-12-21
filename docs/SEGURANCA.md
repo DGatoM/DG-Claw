@@ -176,6 +176,15 @@ aí a máscara não o reconhece.
   `dgclaw agente criar` grava a trava só na primeira vez; repetir o comando não desfaz uma
   liberação que o dono já deu.
 
+## Publicação sem o dono
+
+Rotina, card e subagente não publicam sozinhos. Um gancho que roda antes de cada comando (Claude e Codex) nega o `git push`
+para o branch principal ou de tag, o `gh pr merge`, o `gh release`, o `npm publish` e as ferramentas MCP que juntam pull
+request ou criam release, a menos que o turno tenha sido aberto por uma mensagem do dono no chat da conversa principal. O
+dono libera um agente com `dgclaw agente publicar-sozinho`. A trava segura o descuido, não um comando montado para
+enganá-la; a barreira que não depende do agente é a proteção do branch no GitHub. O desenho e os limites estão em
+[TRAVA-DE-PUBLICACAO.md](TRAVA-DE-PUBLICACAO.md).
+
 ## Conta da assinatura
 
 Rodar o agente na assinatura de quem usa é permitido. Os riscos estão em

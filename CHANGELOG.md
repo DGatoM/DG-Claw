@@ -7,6 +7,25 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
+pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) segura essas
+ações: `git push` para o branch principal (`main`, `master` ou o padrão do repositório) ou de tag, `gh pr merge`,
+`gh release`, `npm publish` (e `pnpm`, `yarn`, `bun`) e as ferramentas do GitHub que juntam pull request ou criam release. O
+agente prepara tudo num branch próprio e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
+mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, colaborador, card e subagente não contam
+como você. Trabalho normal em branch próprio continua livre. O comando novo `dgclaw agente publicar-sozinho <agente>
+ligar|desligar` libera um agente que precisa publicar sem você (por exemplo, um site que se atualiza todo dia). A trava
+segura o descuido, não um comando montado para enganá-la: proteja também o branch principal no GitHub exigindo pull request
+com aprovação. O desenho e os limites estão em `docs/TRAVA-DE-PUBLICACAO.md`.
+
+### Como atualizar (publicar espera o dono)
+
+Nesta versão os seus agentes deixam de publicar sozinhos, porque rotina e card sem você presente não devem juntar pull
+request nem publicar release sem a sua aprovação. Se você tem uma rotina que publica sozinha (por exemplo, uma que dá push
+no branch principal todo dia), ela passa a ser segurada e avisa o motivo. Para ela voltar a publicar, peça ao Admin para
+liberar aquele agente (`dgclaw agente publicar-sozinho <agente> ligar`) e reinicie o agente quando ele estiver ocioso.
+Quem não tem rotina assim não precisa fazer nada. A liberação não se perde ao atualizar, reparar ou recriar o agente.
+
 ## [1.2.2] - 2026-12-16
 
 **Mensagem longa com muitas linhas não suspende mais a digitação automática.** Uma mensagem com dezenas de linhas (por exemplo, um recado de WhatsApp com 50 linhas curtas) deixava a caixa de texto do agente mais alta que a janela do terminal, o runner deixava de enxergar a caixa, parava de digitar e a fila de mensagens travava. Agora o terminal dos agentes que usam o Claude é mais alto (200 linhas) e a caixa cabe inteira; no Codex nada muda, porque a caixa dele já rolava por dentro. A mudança vale para as sessões que subirem depois da atualização: um agente que já estava rodando continua com o terminal antigo até ser reiniciado. Com a janela maior, a leitura da tela ficou mais cuidadosa: uma caixa antiga seguida de muita saída não conta como a caixa atual, e um rascunho feito só de traços de desenho não é lido como caixa vazia.

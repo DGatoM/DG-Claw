@@ -170,6 +170,8 @@ def abrir_trava(casa):
 
 def validar_nao_pedidas(cfg, novas):
     """As listas presentes no descritor e nao pedidas valem as mesmas regras da CLI. Chave ausente passa; null e malformado."""
+    if not set(novas) & set(CHAVES):
+        return  # gravacao de outra chave (publicar_sozinho.py): as listas da sessao leve nao entram nesta conferencia
     for k in CHAVES:
         if k in novas or k not in cfg:
             continue

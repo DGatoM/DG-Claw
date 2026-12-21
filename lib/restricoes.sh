@@ -585,7 +585,7 @@ _aplicar_restricoes_sem_trava() {
     # --- monta o runner.json novo (na memoria) ---
     if [ "$runner_novo" = 0 ] && [ -f "$rj" ]; then base="$(cat "$rj")"; fi
     # Repetir `agente criar` num descritor que ja existe nao devolve os padroes da sessao leve: as tres chaves
-    # ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
+    # (e a liberacao publicarSozinho, que so o Admin grava) ficam como o dono deixou (inclusive lista vazia, ou ausentes num agente anterior a elas). A leitura e aqui,
     # sob a mesma trava em que o descritor e publicado.
     if [ "$runner_novo" = 1 ] && { [ -L "$rj" ] || { [ -e "$rj" ] && [ ! -f "$rj" ]; }; }; then
         # exit 78: o `agente criar` reconhece este caso e nao sugere "rode de novo" (criar recria o descritor com o padrao).
@@ -601,7 +601,7 @@ json.load(open(sys.argv[1], encoding="utf-8"), parse_constant=recusa)' "$rj" >/d
                 "confira so o formato (sem mostrar valores) com: jq -r '.config | type' $rj; pare o agente, restaure o descritor de uma copia confiavel, confira as restricoes efetivas e religue com: dgclaw agente iniciar $slug; nao rode dgclaw agente criar de novo (ele recria o descritor com o padrao e perde denyTools e permissionMode personalizados)" ) || exit 78; }
         # shellcheck disable=SC2016 # os $ sao variaveis do jq
         base="$(jq -c --slurpfile atual "$rj" '
-            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas"] as $ks
+            ["conectoresClaudeAi", "pluginsSincronizados", "ferramentasDesligadas", "publicarSozinho"] as $ks
             | (if ($atual | length) == 1 and ([$atual[0].config?] | .[0] | type) == "object" then $atual[0].config
                else error("o descritor existente nao tem exatamente um documento JSON com config objeto") end) as $velho
             | .config |= (delpaths($ks | map([.])) + ($velho | with_entries(select(.key | IN($ks[])))))' <<<"$base")" \

@@ -22,6 +22,8 @@
 //      Quem quiser enganar a trava consegue; ela existe para o descuido, não para o adversário.
 import fs from "node:fs";
 import path from "node:path";
+import { acharPublicacao, ehFerramentaMcpDePublicar, type Publicacao } from "./trava-publicar.js";
+import { origemDoTurno } from "./trava-dono.js";
 
 // Cinto de segurança, armado ANTES de qualquer leitura e SEM unref: ele precisa conseguir matar o processo.
 setTimeout(() => process.exit(0), 3000);
@@ -45,6 +47,11 @@ if (codex) {
   if (v === "reinicio") soReinicio = true;
   else if (v !== "1") process.exit(0);
 }
+
+// O agente está liberado para publicar sozinho (`publicarSozinho` no runner.json, gravado só pelo Admin). No Claude vem
+// por argumento; no Codex, pela variável que o runner põe no ambiente de cada sessão (e apaga antes, para o agente não
+// a herdar de fora).
+const publicarSozinho = codex ? process.env.DGCLAW_TRAVA_PUBLICAR === "1" : process.argv.includes("--publicar-sozinho");
 
 const TETO_LOG = 256 * 1024;
 
@@ -156,7 +163,7 @@ const CARD_BG = codex
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
 
 const LIMITE_COMANDO = 10000;
-type Negativa = { regra: string; motivo: string };
+type Negativa = { regra: string; motivo: string; extra?: string };
 interface EntradaBash { command?: unknown; timeout?: unknown }
 
 // Todo `dgclaw atualizar` da chamada é avaliado, um por um.
@@ -299,9 +306,52 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   return null;
 }
 
-interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown }
+interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown; cwd?: unknown; transcript_path?: unknown }
+
+// Prazo da leitura do histórico: o hook inteiro tem 3 s, e passado esse tempo a chamada passaria (falha aberta).
+const PRAZO_HISTORICO_MS = 1500;
+
+// A regra "publicar" (docs/TRAVA-DE-PUBLICACAO.md): vale nas três sessões (principal, card e subagente) e em toda
+// chamada que publica. Só a principal, num turno aberto por mensagem do dono no chat, pode publicar.
+function avaliarPublicar(ev: Evento): Negativa | null {
+  const nome = ev.tool_name;
+  let pub: Publicacao | null = null;
+  if (ehFerramentaMcpDePublicar(nome)) {
+    pub = { regra: "publicar-mcp", oQue: `a ferramenta ${String(nome)}, que publica` };
+  } else if (nome === "Bash" || nome === "Monitor") {
+    const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash;
+    const bruto = typeof entrada.command === "string" ? entrada.command : "";
+    // Acima do limite a chamada já é recusada pelas outras regras.
+    if (!bruto || bruto.length > LIMITE_COMANDO) return null;
+    const cwd = typeof ev.cwd === "string" && path.isAbsolute(ev.cwd) ? ev.cwd : process.cwd();
+    pub = acharPublicacao(comandosDe(bruto.replace(/\\\r?\n/g, "")), cwd, comandosDe);
+  }
+  if (!pub || publicarSozinho) return null;
+
+  const principal = !soReinicio && !ev.agent_id;
+  let motivoDoTurno: string;
+  if (principal) {
+    if (origemDoTurno(ev.transcript_path, codex, PRAZO_HISTORICO_MS) === "dono") return null;
+    motivoDoTurno = "o turno atual não começou com uma mensagem do dono no chat do DG Claw (pode ser rotina, aviso, WhatsApp, colaborador, ou não consegui conferir o histórico)";
+  } else {
+    motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
+  }
+  const proximo = principal
+    ? "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
+    : "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
+  const indefinido = pub.indefinido ? " Escreva o destino por inteiro, como git push origin HEAD:refs/heads/<seu-branch>, para eu conseguir conferir." : "";
+  return {
+    regra: pub.regra,
+    extra: "origem=" + (principal ? "principal-sem-dono" : ev.agent_id ? "subagente" : "card"),
+    motivo: `Segurei esta chamada: ${pub.oQue}. Publicar só com o dono presente, e ${motivoDoTurno}.${indefinido} ${proximo}`,
+  };
+}
 
 function decidir(ev: Evento): Negativa | null {
+  return decidirConversa(ev) ?? avaliarPublicar(ev);
+}
+
+function decidirConversa(ev: Evento): Negativa | null {
   const nome = ev.tool_name;
   const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash & { run_in_background?: unknown };
   // Chamada de subagente (tem agent_id): só as regras de autorreinício.
@@ -330,7 +380,7 @@ try {
         fs.writeSync(1, JSON.stringify({
           hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.motivo },
         }));
-        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name));
+        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name) + (r.extra ? " " + r.extra : ""));
       }
     }
   }

@@ -505,6 +505,22 @@ Quatro coisas que não podem ser trocadas por engano:
   o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. O card do Admin mantém a identidade do Admin (as regras de segurança do host), na frente da persona do próprio card; os cards dos agentes de trabalho não herdam a identidade da principal. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
   (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
+- **A regra "publicar" da trava da conversa** (`runner/src/trava-publicar.ts` detecta, `runner/src/trava-dono.ts` lê o
+  histórico; desenho em `docs/TRAVA-DE-PUBLICACAO.md`). Vale nas três sessões (principal, card e subagente) e nega, antes de
+  rodar, o `git push` para o branch principal (`main`, `master` ou o de `refs/remotes/<remoto>/HEAD`), de tag e de
+  `--all`/`--mirror`/`--tags`/`--follow-tags`, o `gh pr merge`, o `gh release create|edit|upload|delete`, o `gh api` de
+  escrita em merge, releases e refs do branch principal ou de tag, o `npm|pnpm|yarn|bun publish` e as ferramentas MCP
+  `*merge_pull_request` e `*create_release`. `--dry-run` passa. Um `git push` sem destino resolve o branch lendo o `.git`
+  (cwd do evento, `cd`, `-C`, worktree, `branch.<nome>.merge` e `push.default`), sem executar processo; sem conseguir, nega e
+  pede `git push origin HEAD:refs/heads/<branch>`. Só passa na sessão principal (sem `agent_id`) cujo turno atual abriu com
+  um envelope `<dgchat>` sem `colaborador_id`: o gancho lê só a cauda do transcript do Claude ou do rollout do Codex (teto
+  de 8 MB e 1,5 s, sem seguir link nem FIFO) e decide pela última mensagem de pessoa ou plataforma; sem conseguir decidir,
+  é "sem o dono". O hook também alcança as ferramentas MCP (matcher `...|mcp__.*(?:merge_pull_request|create_release)` nos
+  dois motores). `config.publicarSozinho: true`, gravado só por `dgclaw agente publicar-sozinho`, libera o agente (argumento
+  `--publicar-sozinho` no Claude; `DGCLAW_TRAVA_PUBLICAR=1` no ambiente do Codex, apagado antes de cada sessão). Com
+  `travaConversa: false` o gancho inteiro some, e a regra junto. O log leva só a regra, a ferramenta e a origem
+  (`principal-sem-dono`, `card` ou `subagente`), nunca o comando. Passam por ela, porque não é um parser de shell:
+  `xargs`, script que envia por dentro e a API chamada por outro programa. Reanalisados, um nível só: o argumento literal de `bash|sh -c`; um `git checkout|switch` antes do push na mesma chamada (muda o branch atual considerado; destino com `$`, substituição ou crase vira "indefinido"); e `gh api graphql` com as mutações `mergePullRequest`, `enablePullRequestAutoMerge`, `createRelease`, `updateRef` e `createCommitOnBranch` no texto.
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
   resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
   `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num
