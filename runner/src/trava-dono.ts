@@ -28,16 +28,33 @@ function textoDe(c: unknown): string {
   return (util[0] ?? blocos[0])?.text ?? "";
 }
 
+const LEMBRETE_ABRE = "<system-reminder>";
+const LEMBRETE_FECHA = "</system-reminder>";
+
+/** Tira os blocos <system-reminder>...</system-reminder> do começo do texto (com indexOf, sem regex que volta atrás). */
+function semLembretesDoComeco(bruto: string): { resto: string; blocos: number } {
+  let resto = bruto.trimStart();
+  let blocos = 0;
+  while (resto.startsWith(LEMBRETE_ABRE)) {
+    const fim = resto.indexOf(LEMBRETE_FECHA, LEMBRETE_ABRE.length);
+    if (fim < 0) break;
+    resto = resto.slice(fim + LEMBRETE_FECHA.length).trimStart();
+    blocos++;
+  }
+  return { resto, blocos };
+}
+
 /** O texto é só lembrete interno (<system-reminder>), sem mais nada. */
-function soLembrete(bruto: string): boolean {
-  return /^\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+$/.test(bruto);
+export function soLembrete(bruto: string): boolean {
+  const { resto, blocos } = semLembretesDoComeco(bruto);
+  return blocos > 0 && resto === "";
 }
 
 /** Só o começo do texto vale: o corpo da mensagem (que a pessoa digita) nunca é lido como envelope. */
-function classificarTexto(bruto: string): Origem {
+export function classificarTexto(bruto: string): Origem {
   // O Claude Code embrulha uma colagem grande em <pasted_content id="..."> ... </pasted_content id="...">: o embrulho só vale
   // no começo do texto, e o <dgchat tem de vir logo depois da tag de abertura.
-  const t = bruto.replace(/^\s*(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/, "").trimStart().replace(/^<pasted_content\b[^>]*>\s*/, "");
+  const t = semLembretesDoComeco(bruto).resto.replace(/^<pasted_content\b[^>]*>\s*/, "");
   const m = /^<dgchat\s([^>]*)>/.exec(t);
   if (!m) return "outro";
   return /(?:^|\s)colaborador_id\s*=/.test(m[1]) ? "outro" : "dono";
