@@ -84,7 +84,9 @@ function linhaDoClaude(linha: string): Origem | null {
 }
 
 function linhaDoCodex(linha: string): Origem | null {
-  if (!/"role"\s*:\s*"user"/.test(linha) || !/"type"\s*:\s*"response_item"/.test(linha)) return null;
+  // Uma linha que cita response_item e não lê como JSON é uma entrada do histórico que não sei classificar (gravação
+  // cortada, por exemplo): não continuo para trás, antes de qualquer filtro por role.
+  if (!linha.includes("response_item")) return null;
   let o: { type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown } };
   try { o = JSON.parse(linha); } catch { return "indeterminado"; }
   const p = o?.payload;
@@ -120,6 +122,7 @@ export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: numb
     let pos = st.size;
     const fim = Math.max(0, st.size - TETO_LEITURA);
     let cauda: Buffer = Buffer.alloc(0);
+    let primeiraLeitura = true;
     while (pos > fim) {
       if (Date.now() > limite) return "indeterminado";
       const ini = Math.max(fim, pos - BLOCO);
@@ -145,6 +148,10 @@ export function origemDoTurno(transcript: unknown, codex: boolean, prazoMs: numb
       const ultimos: Buffer[] = [];
       for (let nl = dados.indexOf(10, de); nl >= 0; nl = dados.indexOf(10, de)) { ultimos.push(dados.subarray(de, nl)); de = nl + 1; }
       ultimos.push(dados.subarray(de));
+      // A última linha do arquivo sem quebra de linha pode ser uma gravação ainda no meio (cortada antes do campo role,
+      // por exemplo). Se ela já mostra que é uma entrada do histórico do Codex, não sei classificar o turno.
+      if (codex && primeiraLeitura && ultimos[ultimos.length - 1].length && (ultimos[ultimos.length - 1].includes('"response_item"') || ultimos[ultimos.length - 1].includes('"role"'))) return "indeterminado";
+      primeiraLeitura = false;
       for (let i = ultimos.length - 1; i >= 0; i--) {
         const b = ultimos[i];
         if (!b.length) continue;
