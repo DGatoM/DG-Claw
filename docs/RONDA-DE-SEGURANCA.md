@@ -330,9 +330,26 @@ também o `openssl`. O agrupamento por fonte serve só para consultar o aviso. O
 (servidor ou imagem), então um pacote que só a imagem tem não vai para o `apt` do servidor.
 
 Quem lê o arquivo é o `dgclaw imagem construir`, que instala a menor versão que corrige, fora da espera de 7 dias
-([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Se o arquivo existe mas não dá para ler, tem formato errado ou
-um item inválido, a construção **para** quando já existe uma imagem dos agentes (a imagem atual continua em uso; rode
-`sudo dgclaw seguranca rodar` para regravar o arquivo); sem nenhuma imagem ainda, avisa e constrói sem urgentes. O
+([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Só entra na lista correção que existe no arquivo comum do Ubuntu:
+uma correção que só o Ubuntu Pro (ESM) publica não entra, porque travaria toda construção.
+
+**Arquivo ruim não é lista vazia.** Se o arquivo existe mas não é exatamente um documento JSON no formato 1 (zero bytes,
+ilegível, dois documentos, item inválido), a construção **para** quando já existe uma imagem dos agentes, e a imagem
+atual continua em uso; sem nenhuma imagem ainda, avisa e constrói sem urgentes. A ronda também não apaga o arquivo nem o
+troca por uma lista vazia: guarda uma cópia (`imagem-urgentes.json.invalido-AAAAMMDDTHHMMSSZ`), marca a rodada como
+**parcial** e avisa. Se o documento é legível, ela regrava a lista com o que achou agora somado aos itens ainda válidos. Se
+nem isso dá, o arquivo ruim fica onde está e a construção continua parada; para recomeçar a lista de propósito (o risco é
+a imagem trazer, até a ronda achar de novo, um pacote vulnerável que a lista protegia), rode
+`sudo mv /var/lib/dgclaw/seguranca/imagem-urgentes.json /var/lib/dgclaw/seguranca/imagem-urgentes.json.descartado` e
+depois `sudo dgclaw seguranca rodar`. Uma lista de agentes (`agentes.json`) ilegível também deixa a rodada parcial, em vez
+de contar como "nenhum agente".
+
+**Lista de pacotes da imagem.** A ronda periódica roda numa unidade que não consegue criar o container descartável de uma
+imagem que ainda não está no cache do podman. Por isso o `dgclaw imagem construir`, logo depois de construir, lê o
+`os-release` e os pacotes da imagem e guarda em `/var/lib/dgclaw/seguranca/imagens/<id>.json` (um arquivo por imagem, os 5
+mais recentes). A ronda usa esse arquivo; se ele não existe, tenta o podman como antes, e se falhar a rodada fica parcial.
+Falha na coleta durante a construção avisa e não desfaz a imagem. Os avisos do Ubuntu (USN) são cruzados com os pacotes do
+ecossistema de cada aviso, então um servidor 22.04 com imagem 24.04 recebe os avisos dos dois. O
 Node.js não entra nele: a versão dele é fixada no `Containerfile`, e a orientação é atualizar o DG Claw.
 
 ## Arquivos

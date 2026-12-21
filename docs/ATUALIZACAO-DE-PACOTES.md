@@ -40,7 +40,7 @@ A correção põe a **data de corte** dentro do comando: data nova, camada nova.
 | Parte | Via comum | Via urgente |
 | --- | --- | --- |
 | Pacotes do Ubuntu na imagem | `apt` lê o arquivo do Ubuntu como estava na data de corte (`snapshot.ubuntu.com`) | pacote e versão corrigida que a ronda apontou, instalados do arquivo atual |
-| Node, GitHub CLI, Claude Code, Codex, Bun, npm, pacotes Python | versão exata no Containerfile; a conferência do repositório recusa versão com menos de 7 dias | a mesma conferência aceita com aviso oficial |
+| Node, GitHub CLI, Claude Code, Codex, Bun, npm | versão exata no Containerfile; a conferência do repositório recusa versão com menos de 7 dias | a mesma conferência aceita com aviso oficial |
 | Imagem base (`ubuntu:24.04`) | fixada por digest; o Dependabot propõe o novo depois de 7 dias | os pacotes dela seguem a via urgente do `apt` |
 | Dependências npm do projeto | `package-lock.json` e `npm ci`; Dependabot com `cooldown` de 7 dias | o `cooldown` não vale para atualização de segurança do Dependabot |
 | `npm install` feito pelo agente dentro da máquina dele | `min-release-age=7` na configuração global do npm | `--min-release-age=0` naquele comando, com aviso oficial conferido |
@@ -52,8 +52,14 @@ enfraquecer o verificador e se aprovar com ele. Só no PR que introduz o verific
 usa o do próprio PR e avisa no log.
 
 **Todo pino obrigatório tem de estar legível.** No `Containerfile` do PR têm de existir e ser legíveis (aspas simples,
-duplas ou sem aspas): os `ARG` de Claude Code, Codex, Bun, npm, Node e GitHub CLI, os pacotes Python fixados e a imagem
-base por digest (`FROM ...ubuntu:24.04@sha256:...`), com o mesmo digest nos dois estágios. Se um pino sumir ou não puder
+duplas ou sem aspas): os `ARG` de Claude Code, Codex, Bun, npm, Node e GitHub CLI e a imagem base por digest
+(`FROM ...ubuntu:24.04@sha256:...`), com o mesmo digest nos dois estágios. Só um `FROM` que cita um estágio **já declarado
+antes** por `AS` (sem diferenciar maiúsculas) dispensa o digest; outra imagem, `--platform` com imagem sem digest ou `FROM`
+com variável (`ARG`) reprovam. Os pacotes Python ficam em arquivos de `container/` (`requisitos-pip.txt` e
+`requisitos-pip-ytdlp.txt`, uma linha `nome==versão` cada, a segunda com hash), e o `Containerfile` só pode instalar com
+`pip install -r /tmp/<arquivo>`: pacote direto no comando, linha sem versão fixa ou arquivo ausente reprovam. Um
+`npm-shrinkwrap.json` em qualquer projeto também reprova, porque o npm o prefere ao `package-lock.json` e instalaria uma
+árvore que a conferência não vê. Se um pino sumir ou não puder
 ser lido, a conferência falha com a mensagem do que faltou, em vez de achar que nada mudou. Um digest novo da base
 tem a idade medida pelo commit do `docker-library/repo-info` (arquivo `repos/ubuntu/remote/24.04.md`) que trouxe aquele
 digest: com menos de 7 dias, ou se o commit não for achado, fica segurado. Em `package-lock.json`, todo `resolved`
@@ -64,8 +70,18 @@ presente é conferido, inclusive o de pacote `inBundle`; a ausência só é acei
 achá-lo vulnerável. Por isso o item da lista de urgentes da ronda permanece por 30 dias
 ([RONDA-DE-SEGURANCA.md](RONDA-DE-SEGURANCA.md)). Se o `apt-get install` de uma correção falha, ou se depois dele o pacote
 continua abaixo da versão mínima, a construção **falha** e a imagem atual continua em uso; só a falta de candidata no
-arquivo do Ubuntu é aviso. Se o arquivo de urgentes existe mas está ilegível ou inválido, a construção também para
-(quando já há imagem), em vez de seguir sem as correções.
+arquivo do Ubuntu também derruba a construção quando o pacote está instalado (um pacote que não está instalado é
+ignorado). Consulta ao apt ou ao `dpkg-query` com erro derruba do mesmo jeito: erro não conta como "sem candidata" nem como
+"não instalado". A camada que falha não entra no cache, e a imagem atual continua em uso. A ronda não lança na lista uma
+correção que só existe no Ubuntu Pro (ESM), porque o arquivo comum que a imagem usa nunca a teria. Se o arquivo de urgentes
+existe mas não é exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, item inválido), a
+construção também para quando já há imagem; só `"urgentes": []` é lista vazia. O mesmo vale para o `podman image exists`:
+só o código 1 quer dizer "não há imagem"; qualquer outro código é erro e para a construção.
+
+**Limite desta conferência.** O job "idade dos pacotes" usa o verificador da base, mas o passo que o chama está no
+workflow do próprio PR, e um PR pode alterá-lo. Fechar isso depende de configuração do repositório no GitHub (um workflow
+obrigatório de referência protegida, como um ruleset, ou `CODEOWNERS` sobre `.github/` e `scripts/`), que é decisão do dono
+do projeto e não está feita por código. O projeto não usa `pull_request_target`.
 
 A data de corte é a segunda-feira mais recente com pelo menos 7 dias. Assim a imagem renova no máximo uma vez por semana
 e construir de novo na mesma semana aproveita o que já está pronto.
