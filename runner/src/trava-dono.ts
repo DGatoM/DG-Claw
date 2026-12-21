@@ -34,12 +34,13 @@ function classificarTexto(bruto: string): Origem {
 }
 
 function linhaDoClaude(linha: string): Origem | null {
-  if (!/"type"\s*:\s*"(?:user|attachment|queue-operation)"/.test(linha)) return null;
+  if (!/"type"\s*:\s*"(?:user|attachment)"/.test(linha)) return null;
   if (/"type"\s*:\s*"tool_result"/.test(linha) && !/"type"\s*:\s*"text"/.test(linha)) return null;
   let o: Record<string, unknown>;
   try { o = JSON.parse(linha); } catch { return null; }
   if (!o || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) return null;
-  if (o.type === "queue-operation") return o.operation === "enqueue" ? classificarTexto(textoDe(o.content)) : null;
+  // Mensagem na fila ainda não foi entregue ao agente: só conta a que chegou (mensagem ou anexo queued_command).
+  if (o.type === "queue-operation") return null;
   if (o.type === "attachment") {
     const a = o.attachment as { type?: unknown; prompt?: unknown } | undefined;
     return a && a.type === "queued_command" ? classificarTexto(textoDe(a.prompt)) : null;

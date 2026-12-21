@@ -339,11 +339,10 @@ function avaliarPublicar(ev: Evento): Negativa | null {
   const proximo = principal
     ? "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
     : "Deixe tudo pronto num branch próprio (git push origin HEAD:refs/heads/<seu-branch>), abra o pull request (gh pr create) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
-  const indefinido = pub.indefinido ? " Escreva o destino por inteiro, como git push origin HEAD:refs/heads/<seu-branch>, para eu conseguir conferir." : "";
   return {
     regra: pub.regra,
     extra: "origem=" + (principal ? "principal-sem-dono" : ev.agent_id ? "subagente" : "card"),
-    motivo: `Segurei esta chamada: ${pub.oQue}. Publicar só com o dono presente, e ${motivoDoTurno}.${indefinido} ${proximo}`,
+    motivo: `Segurei esta chamada: ${pub.oQue}. Publicar só com o dono presente, e ${motivoDoTurno}. ${proximo}`,
   };
 }
 

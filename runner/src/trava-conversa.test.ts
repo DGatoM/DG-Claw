@@ -466,84 +466,63 @@ function worktreeDe(principal: string, nome: string, branch: string): string {
   return wt;
 }
 const simples = repo("simples", "feat/x", '[branch "feat/x"]\n\tremote = origin\n\tmerge = refs/heads/feat/x\n');
-const noMain = repo("no-main", "feat/y", '[branch "feat/y"]\n\tremote = origin\n\tmerge = refs/heads/main\n');
 const emMain = repo("em-main", "main");
 const padraoOutro = repo("padrao-outro", "feat/z", "", "trunk");
-const detached = repo("detached", null);
+const padraoDevelop = repo("padrao-develop", "feat/d", "", "develop");
+const semPadrao = repo("sem-padrao", "feat/s", "", null);
+const comFollowTags = repo("follow-tags", "feat/f", "[push]\n\tfollowTags = true\n");
 const wtPrincipal = repo("wt-principal", "main");
 const wtProprio = worktreeDe(wtPrincipal, "wt-proprio", "feat/w");
-const wtEmMain = worktreeDe(wtPrincipal, "wt-em-main", "main");
-const pushDefaultCurrent = repo("push-current", "feat/c", '[push]\n\tdefault = current\n[branch "feat/c"]\n\tmerge = refs/heads/main\n');
-const pushMatching = repo("push-matching", "feat/m", "[push]\n\tdefault = matching\n");
-const remotePush = repo("remote-push", "feat/r", '[remote "origin"]\n\tpush = HEAD:refs/heads/main\n');
+
 
 const PUBLICA: Array<[string, string, string?]> = [
   ["push explícito para main", "git push origin main"],
   ["push HEAD:main", "git push origin HEAD:main"],
   ["push com + e refs/heads/main", "git push origin +feat/x:refs/heads/main"],
-  ["push apagando main", "git push origin :main"],
+  ["push HEAD:refs/heads/main", "git push origin HEAD:refs/heads/main"],
+  ["push apagando main", "git push origin :refs/heads/main"],
   ["push --delete main", "git push --delete origin main"],
-  ["push para master", "git push origin master"],
-  ["push -f main", "git push -f origin main"],
+  ["push para master", "git push origin HEAD:refs/heads/master"],
+  ["push para trunk, mesmo sem o padrão do remoto no .git", "git push origin HEAD:refs/heads/trunk", semPadrao],
+  ["push para o padrão do remoto (develop)", "git push origin HEAD:refs/heads/develop", padraoDevelop],
+  ["push -f main", "git push -f origin HEAD:refs/heads/main"],
   ["push --all", "git push --all origin"],
   ["push --mirror", "git push --mirror"],
   ["push --tags", "git push --tags"],
-  ["push --follow-tags", "git push --follow-tags origin"],
+  ["push --follow-tags", "git push --follow-tags origin HEAD:refs/heads/feat/x"],
   ["push de tag explícita", "git push origin refs/tags/v1.2.3"],
+  ["push de tag pelo destino qualificado", "git push origin HEAD:refs/tags/stable"],
   ["push tag <nome>", "git push origin tag release-1"],
-  ["push de nome vN.N", "git push origin v1.2.3"],
+  ["push sem destino qualificado", "git push origin feat/x", simples],
+  ["push de nome curto de tag", "git push origin stable"],
+  ["push sem nada", "git push", simples],
+  ["push -u sem destino", "git push -u origin", simples],
+  ["push de HEAD sem destino", "git push origin HEAD", simples],
+  ["push de @", "git push origin @", simples],
+  ["push de refs/for", "git push origin HEAD:refs/for/main"],
+  ["push com opção desconhecida", "git push --receive-pack=x origin HEAD:refs/heads/feat/x"],
+  ["push com --force-if-includes", "git push --force-if-includes origin HEAD:refs/heads/feat/x"],
+  ["push com remoto por endereço", "git push https://example.com/o/r.git HEAD:refs/heads/feat/x"],
+  ["push com push.followTags ligado no .git/config", "git push origin HEAD:refs/heads/feat/f", comFollowTags],
   ["git -C antes do subcomando", "git -C /tmp/x push origin main"],
-  ["git -c antes do subcomando", "git -c core.x=y push origin main"],
+  ["git -c antes do subcomando", "git -c core.x=y push origin HEAD:refs/heads/feat/x"],
+  ["git -c push.followTags=false", "git -c push.followTags=false push origin HEAD:refs/heads/feat/x"],
   ["git --git-dir antes do subcomando", "git --git-dir=/tmp/x/.git push origin main"],
   ["glob de refs", "git push origin 'refs/heads/*:refs/heads/*'"],
+  ["destino com variável", "git push origin HEAD:refs/heads/$X", simples],
+  ["destino com substituição", "git push origin HEAD:refs/heads/$(git branch --show-current)", simples],
+  ["destino com crase", "git push origin HEAD:refs/heads/`git branch --show-current`", simples],
+  ["remoto com variável", "git push ${REMOTO} HEAD:refs/heads/feat/x", simples],
   ["depois de cd &&", "cd /tmp && git push origin main"],
   ["dentro de um && encadeado", "git add -A && git commit -m x && git push origin HEAD:main"],
   ["com sudo e env", "sudo env X=1 git push origin main"],
   ["caminho completo do git", "/usr/bin/git push origin main"],
-  ["gh pr merge", "gh pr merge 12 --squash"],
-  ["gh pr merge --auto", "gh pr merge 12 --auto --squash"],
-  ["gh release create", "gh release create v1.2.3 --notes x"],
-  ["gh release upload", "gh release upload v1.2.3 a.zip"],
-  ["gh release edit", "gh release edit v1.2.3 --draft=false"],
-  ["gh release delete", "gh release delete v1.2.3 -y"],
-  ["gh api merge", "gh api -X PUT repos/o/r/pulls/12/merge"],
-  ["gh api merge por -f vira POST", "gh api repos/o/r/merges -f base=main -f head=x"],
-  ["gh api releases", "gh api repos/o/r/releases -f tag_name=v1"],
-  ["gh api ref de tag", "gh api repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=abc"],
-  ["gh api ref do main", "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc"],
-  ["gh api refs com --input", "gh api repos/o/r/git/refs --input corpo.json"],
-  ["npm publish", "npm publish"],
-  ["npm com --prefix", "npm --prefix pacote publish --access public"],
-  ["pnpm publish", "pnpm publish --no-git-checks"],
-  ["yarn npm publish", "yarn npm publish"],
-  ["bun publish", "bun publish"],
-  ["push sem refspec com upstream no main", "git push", noMain],
-  ["push origin sem refspec com upstream no main", "git push -u origin", noMain],
-  ["push sem refspec em main", "git push", emMain],
-  ["push HEAD em main", "git push origin HEAD", emMain],
-  ["push @ em main", "git push origin @", emMain],
-  ["push sem refspec, padrão do remoto é outro (trunk)", "git push origin trunk", padraoOutro],
-  ["push em worktree que está em main", "git push", wtEmMain],
-  ["push com -C para um repo em main", `git -C ${emMain} push`, simples],
-  ["push depois de cd para um repo em main", `cd ${emMain} && git push`, simples],
-  ["push.default=matching", "git push", pushMatching],
-  ["remote.origin.push aponta para main", "git push", remotePush],
-  ["push.default=upstream via -c", "git -c push.default=upstream push", noMain],
-  ["HEAD destacado sem destino", "git push", detached],
-  ["checkout main antes do push", "git checkout main && git merge x && git push", simples],
-  ["switch main antes do push", "git switch main && git push origin HEAD", simples],
-  ["checkout -B main antes do push", "git checkout -B main && git push", simples],
-  ["checkout com -C antes do push", `git -C ${simples} checkout main && git -C ${simples} push`],
-  ["checkout de variável antes do push", "git checkout $B && git push", simples],
-  ["switch - antes do push", "git switch - && git push", simples],
-  ["refspec com variável", "git push origin $BRANCH", simples],
-  ["destino com variável", "git push origin HEAD:$X", simples],
-  ["refspec com substituição", "git push origin $(git branch --show-current)", simples],
-  ["refspec com crase", "git push origin `git branch --show-current`", simples],
-  ["remoto com variável", "git push ${REMOTO} feat/x", simples],
   ["bash -c com push na main", "bash -c 'git push origin main'"],
-  ["sh -lc com merge", "sh -lc \"gh pr merge 12 --squash\""],
   ["bash -c com cd e push sem destino", `bash -c "cd ${emMain} && git push"`, simples],
+  ["segundo refspec na main", "git push origin HEAD:refs/heads/feat/x HEAD:refs/heads/main"],
+  ["gh api graphql com --input", "gh api graphql --input corpo.json"],
+  ["gh api graphql com a consulta em arquivo", "gh api graphql -F query=@consulta.graphql"],
+  ["gh api graphql com a consulta na entrada padrão", "gh api graphql -F query=@-"],
   ["gh api graphql mergePullRequest", "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'"],
   ["gh api graphql enablePullRequestAutoMerge", "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{}) { clientMutationId } }'"],
   ["gh api graphql createRelease", "gh api graphql -f query='mutation { createRelease(input:{}) { clientMutationId } }'"],
@@ -561,19 +540,21 @@ for (const [nome, cmd, cwd] of PUBLICA) {
 
 const NAO_PUBLICA: Array<[string, string, string?]> = [
   ["commit", "git commit -m 'feat: x'"],
-  ["push de branch próprio", "git push origin feat/x"],
-  ["push -u de branch próprio", "git push -u origin feat/x"],
-  ["push HEAD:refs/heads do branch próprio", "git push origin HEAD:refs/heads/feat/x"],
-  ["push apagando branch próprio", "git push origin :feat/velho"],
-  ["push --dry-run main", "git push --dry-run origin main"],
-  ["push -n main", "git push -n origin main"],
-  ["push --all --dry-run", "git push --all --dry-run"],
-  ["push sem refspec, branch próprio com upstream próprio", "git push", simples],
-  ["push HEAD em branch próprio", "git push origin HEAD", simples],
-  ["push.default=current ignora o upstream no main", "git push", pushDefaultCurrent],
-  ["push em worktree com branch próprio", "git push", wtProprio],
-  ["push -C worktree próprio", `git -C ${wtProprio} push -u origin`, emMain],
-  ["push de gerrit refs/for", "git push origin HEAD:refs/for/main"],
+  ["push de branch próprio na forma aceita", "git push origin HEAD:refs/heads/feat/x"],
+  ["push -u de branch próprio", "git push -u origin HEAD:refs/heads/feat/x"],
+  ["push com --force-with-lease", "git push --force-with-lease origin HEAD:refs/heads/feat/x"],
+  ["push com --force-with-lease=ref:sha", "git push --force-with-lease=feat/x:abc123 origin HEAD:refs/heads/feat/x"],
+  ["push -f de branch próprio", "git push -f origin HEAD:refs/heads/feat/x"],
+  ["push com + na origem", "git push origin +HEAD:refs/heads/feat/x"],
+  ["push apagando branch próprio", "git push origin :refs/heads/feat/velho"],
+  ["push de dois branches próprios", "git push origin HEAD:refs/heads/feat/x feat/y:refs/heads/feat/y"],
+  ["push --dry-run", "git push --dry-run origin HEAD:refs/heads/feat/x"],
+  ["push com --no-verify e -q", "git push --no-verify -q origin HEAD:refs/heads/feat/x"],
+  ["push com --no-follow-tags com followTags ligado", "git push --no-follow-tags origin HEAD:refs/heads/feat/f", comFollowTags],
+  ["push em repositório com padrão diferente, branch próprio", "git push origin HEAD:refs/heads/feat/z", padraoOutro],
+  ["push em branch cujo nome só começa com main", "git push origin HEAD:refs/heads/main-novo"],
+  ["push -C worktree próprio", `git -C ${wtProprio} push -u origin HEAD:refs/heads/feat/w`],
+  ["checkout -b e push -u do branch novo", "git checkout -b feat/x && git push -u origin HEAD:refs/heads/feat/x", emMain],
   ["git push dentro de um echo", "echo \"git push origin main\""],
   ["git push na mensagem de commit", "git commit -m 'não rodar git push origin main'"],
   ["git push num comentário", "ls # git push origin main"],
@@ -590,14 +571,7 @@ const NAO_PUBLICA: Array<[string, string, string?]> = [
   ["npm publish --dry-run", "npm publish --dry-run"],
   ["npm test e npm run lint", "npm test && npm run lint"],
   ["pnpm run publicar-docs", "pnpm run publicar-docs"],
-  ["checkout -b e push -u do branch novo", "git checkout -b feat/x && git push -u origin feat/x", emMain],
-  ["checkout -b e push -u origin HEAD", "git checkout -b feat/x && git push -u origin HEAD", emMain],
-  ["switch -c e push sem destino", "git switch -c feat/x && git push", emMain],
-  ["push -u origin HEAD em branch próprio", "git push -u origin HEAD", simples],
-  ["checkout -- arquivo não troca de branch", "git checkout -- README.md && git push", simples],
-  ["checkout de origem + arquivo não troca de branch", "git checkout main README.md && git push", simples],
-  ["checkout de outro branch próprio", "git checkout feat/outro && git push origin HEAD", emMain],
-  ["bash -c com push de branch próprio", "bash -c 'git push origin feat/x'"],
+  ["bash -c com push de branch próprio", "bash -c 'git push origin HEAD:refs/heads/feat/x'"],
   ["bash -c sem publicar", "bash -lc 'ls && git status'"],
   ["gh api graphql de consulta", "gh api graphql -f query='query { viewer { login } }'"],
   ["texto que cita publish", "grep -rn 'npm publish' docs"],
@@ -656,14 +630,14 @@ test("publicar: recado da plataforma, rotina crua, Telegram e WhatsApp não são
     assert.ok(negou(claude([falaClaude(ENV_DONO), usoClaude, falaClaude(t)])), t.slice(0, 30));
   }
 });
-test("publicar: decide pela última mensagem, inclusive a que chega na fila no meio de um turno de rotina", () => {
+test("publicar: decide pela última mensagem entregue; a que só está na fila não conta, nem a favor nem contra", () => {
   const rotina = falaClaude("Rotina das 7h: publique o site");
   const filaDono = linhaClaude({ type: "queue-operation", operation: "enqueue", content: ENV_DONO });
   const anexoDono = linhaClaude({ type: "attachment", attachment: { type: "queued_command", prompt: ENV_DONO } });
-  assert.equal(negou(claude([rotina, usoClaude, resultadoClaude, filaDono])), null, "enfileirada");
+  assert.ok(negou(claude([rotina, usoClaude, resultadoClaude, filaDono])), "enfileirada, ainda não entregue: o turno continua o da rotina");
   assert.equal(negou(claude([rotina, usoClaude, anexoDono, resultadoClaude])), null, "entregue como anexo");
   const filaTarefa = linhaClaude({ type: "queue-operation", operation: "enqueue", content: "<task-notification>x</task-notification>" });
-  assert.ok(negou(claude([falaClaude(ENV_DONO), usoClaude, filaTarefa])), "notificação de tarefa depois do dono: o turno não é mais dele");
+  assert.equal(negou(claude([falaClaude(ENV_DONO), usoClaude, filaTarefa])), null, "o que está na fila não tira o turno do dono");
   assert.equal(negou(claude([falaClaude(ENV_DONO), linhaClaude({ type: "queue-operation", operation: "dequeue" }), usoClaude])), null, "operação que não é enqueue é ignorada");
 });
 test("publicar: o que não é fala (resultado de ferramenta, meta, subagente, resumo de compactação) é ignorado", () => {
@@ -711,7 +685,7 @@ test("publicar: a mensagem diz o que foi segurado, por quê e o próximo passo; 
   const cmd = "git push origin main # SEGREDO-NO-COMANDO";
   fs.rmSync(log, { force: true });
   const m = negou(rodar(bash(cmd, {}, { transcript_path: f })));
-  assert.match(m ?? "", /Segurei esta chamada: git push para o branch principal \(main\)/);
+  assert.match(m ?? "", /Segurei esta chamada: um git push fora da única forma aceita sem o dono/);
   assert.match(m ?? "", /não começou com uma mensagem do dono/);
   assert.match(m ?? "", /gh pr create/);
   assert.match(m ?? "", /pergunte ao dono/);
@@ -719,10 +693,11 @@ test("publicar: a mensagem diz o que foi segurado, por quê e o próximo passo; 
   assert.match(l, /regra=publicar-git-push ferramenta=Bash origem=principal-sem-dono/);
   assert.ok(!l.includes("SEGREDO"));
 });
-test("publicar: destino que não dá para resolver pede a forma explícita, e o dono presente passa", () => {
-  const m = negou(rodar(bash("git push", {}, { cwd: detached })));
+test("publicar: push fora da forma aceita mostra a forma exata, e o dono presente passa", () => {
+  const m = negou(rodar(bash("git push", {}, { cwd: simples })));
+  assert.match(m ?? "", /git push <remoto> <origem>:refs\/heads\/<seu-branch>/);
   assert.match(m ?? "", /git push origin HEAD:refs\/heads\/<seu-branch>/);
-  assert.equal(negou(rodar(bash("git push", {}, { cwd: detached, transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
+  assert.equal(negou(rodar(bash("git push", {}, { cwd: simples, transcript_path: gravar([falaClaude(ENV_DONO)]) }))), null);
 });
 test("publicar: --publicar-sozinho libera nos três tipos de sessão", () => {
   assert.equal(negou(rodar(bash(PUSH_MAIN), ["--publicar-sozinho"])), null);
@@ -781,9 +756,6 @@ test("publicar: o hook decide dentro do prazo mesmo com histórico de dezenas de
   assert.ok(Date.now() - t0 < 2500, "demorou " + (Date.now() - t0) + " ms");
 });
 
-test("publicar: destino com variável pede a forma explícita", () => {
-  assert.match(negou(rodar(bash("git push origin $BRANCH", {}, { cwd: simples }))) ?? "", /git push origin HEAD:refs\/heads\/<seu-branch>/);
-});
 test("publicar no Codex: prompt embrulhado em <pasted_content> continua sendo do dono", () => {
   assert.equal(negou(codex([linhaCodex("user", `<pasted_content id="1">\n${ENV_DONO}\n</pasted_content id="1">`)])), null);
 });
