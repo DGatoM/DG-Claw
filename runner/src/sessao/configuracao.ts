@@ -1,3 +1,4 @@
+import { autotesteDaTrava } from "../trava-autoteste.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sessao } from "../sessao.js";
@@ -166,7 +167,7 @@ function statusLineDeOutroDono(s: Sessao): string | null {
   return s.descritor.config.statusLine ? "campo statusLine do descritor" : null;
 }
 
-type HookCmd = { type: string; command: string; timeout?: number };
+type HookCmd = { type: string; command: string; timeout?: number; onFailure?: "block" };
 /** Segundos que o Claude espera por um hook do runner antes de matá-lo (ver escreverSettings). */
 export const HOOK_TIMEOUT_S = 10;
 
@@ -212,7 +213,7 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     // A trava da conversa (PreToolUse, só Claude): nega o comando em primeiro plano que deixaria a mensagem do dono
     // na fila. A principal recebe todas as regras; card (paralela) recebe só as de autorreinício. É o arquivo
     // compilado do runner (dist), na pasta do aplicativo que o agente não grava; só o log fica na pasta de estado.
-    // `travaConversa: false` no descritor desliga só as regras de duração (--so-publicar): a regra de publicar fica.
+    // `travaConversa: false` no descritor desliga as regras da conversa, de duração e de autorreinício (--so-publicar): a regra de publicar fica.
     const preToolUse = para("PreToolUse");
     if (s.motor.provedor === "claude") {
       const soPublicar = cfg.travaConversa === false;
@@ -222,9 +223,11 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
       if (fs.existsSync(trava)) {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
+          // onFailure (Claude Code 2.1.295 ou mais novo): gancho que não sobe ou estoura o prazo bloqueia a chamada, em vez de deixá-la passar.
+          // Só com o autoteste em ordem: com a trava quebrada, a principal precisa do terminal para o dono consertar.
           // As ferramentas MCP que juntam pull request ou criam release passam pela regra "publicar".
           matcher: (principal && !soPublicar ? "Bash|Agent|Task|Monitor" : "Bash|Monitor") + "|" + MATCHER_MCP_PUBLICAR,
-          hooks: [{ type: "command", command: [process.execPath, trava, "--log", arquivoLog, "--provedor", escolha.provedor, "--auth", escolha.auth, ...(principal ? [] : ["--so-reinicio"]), ...(soPublicar ? ["--so-publicar"] : []), ...(cfg.publicarSozinho === true ? ["--publicar-sozinho"] : [])].map(citarParaShell).join(" "), timeout: 5 } as HookCmd],
+          hooks: [{ type: "command", command: [process.execPath, trava, "--log", arquivoLog, "--provedor", escolha.provedor, "--auth", escolha.auth, ...(principal ? [] : ["--so-reinicio"]), ...(soPublicar ? ["--so-publicar"] : []), ...(cfg.publicarSozinho === true ? ["--publicar-sozinho"] : [])].map(citarParaShell).join(" "), timeout: 10, ...(autotesteDaTrava(trava).ok ? { onFailure: "block" } : {}) } as HookCmd],
         });
       } else {
         log.erro(

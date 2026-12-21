@@ -65,7 +65,20 @@ function autotestar(): number {
 }
 
 // Cinto de segurança, armado ANTES de qualquer leitura e SEM unref: ele precisa conseguir matar o processo.
-setTimeout(() => process.exit(0), 3000);
+let recebido = "";
+let decidido = false;
+setTimeout(() => { negarSemAnalise(); process.exit(0); }, 3000);
+
+// O gancho não conseguiu decidir (prazo, entrada cortada ou erro). Se o que chegou parece publicar, a chamada espera; o resto passa,
+// para uma falha aqui nunca parar o trabalho comum do agente.
+function negarSemAnalise(): void {
+  if (decidido || publicarSozinho || !(PARECE_PUBLICAR.test(recebido) || recebido.includes("mcp__"))) return;
+  decidido = true;
+  fs.writeSync(1, JSON.stringify({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Segurei esta chamada: ela parece publicar e a trava de publicação não conseguiu analisá-la agora. Tente de novo; se repetir, conte ao dono." },
+  }));
+  registrar("negou", "regra=publicar-erro sem análise");
+}
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(name);
@@ -133,7 +146,7 @@ function lerStdin(tetoMs: number): Promise<string> {
     const t = setTimeout(fim, tetoMs);
     try {
       process.stdin.setEncoding("utf8");
-      process.stdin.on("data", (c) => { dados += c; });
+      process.stdin.on("data", (c) => { dados += c; recebido = dados; });
       process.stdin.on("end", () => { clearTimeout(t); fim(); });
       process.stdin.on("error", () => { clearTimeout(t); fim(); });
     } catch { clearTimeout(t); fim(); }
@@ -418,12 +431,13 @@ function decidirConversa(ev: Evento): Negativa | null {
 }
 
 try {
-  const stdin = await lerStdin(1000);
+  const stdin = await lerStdin(2500);
   if (stdin.trim()) {
     let ev: Evento | null = null;
-    try { ev = JSON.parse(stdin) as Evento; } catch { registrar("erro", "stdin não é JSON: a chamada passou sem conferência"); }
+    try { ev = JSON.parse(stdin) as Evento; } catch { registrar("erro", "stdin não é JSON: só passa se não parecer publicar"); negarSemAnalise(); }
     if (ev && typeof ev === "object") {
       const r = decidir(ev);
+      decidido = true;
       if (r) {
         // A negativa sai ANTES do log: uma falha ou demora do diagnóstico nunca pode atrasar a decisão.
         fs.writeSync(1, JSON.stringify({
@@ -434,6 +448,7 @@ try {
     }
   }
 } catch (err) {
-  registrar("erro", "exceção inesperada: " + diagnostico(err) + ": a chamada passou sem conferência");
+  registrar("erro", "exceção inesperada: " + diagnostico(err) + ": só passa se não parecer publicar");
+  negarSemAnalise();
 }
 process.exit(0);

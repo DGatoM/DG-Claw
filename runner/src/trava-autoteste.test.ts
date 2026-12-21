@@ -22,6 +22,15 @@ test("o gancho compilado passa no autoteste, e o resultado fica guardado", () =>
   assert.equal(autotesteDaTrava(path.join(dist, "trava-conversa.js")), r);
 });
 
+test("arquivo que some ou muda depois de um autoteste bom é conferido de novo", () => {
+  esquecerAutotestes();
+  const d = copia();
+  const script = path.join(d, "trava-conversa.js");
+  assert.equal(autotesteDaTrava(script).ok, true);
+  fs.rmSync(path.join(d, "trava-publicar.js"));
+  assert.equal(autotesteDaTrava(script).ok, false);
+});
+
 test("módulo faltando, módulo cortado, arquivo principal cortado num comentário e arquivo inexistente: falham, com o que fazer", () => {
   esquecerAutotestes();
   for (const [nome, estragar] of [

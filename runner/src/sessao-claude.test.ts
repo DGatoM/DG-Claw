@@ -529,7 +529,7 @@ async function gruposPreToolUse(config: Record<string, unknown>, opcoes: Record<
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
-  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number }[] }[], pasta };
+  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number; onFailure?: string }[] }[], pasta };
 }
 
 test("trava da conversa: a principal recebe o PreToolUse completo, apontando para o dist do runner (não para a pasta de estado)", async () => {
@@ -537,7 +537,8 @@ test("trava da conversa: a principal recebe o PreToolUse completo, apontando par
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g, "falta o grupo da trava da conversa");
   assert.equal(g.matcher, "Bash|Agent|Task|Monitor|mcp__.*");
-  assert.equal(g.hooks[0].timeout, 5);
+  assert.equal(g.hooks[0].timeout, 10);
+  assert.equal(g.hooks[0].onFailure, "block");
   assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
   assert.ok(g.hooks[0].command.includes("'--provedor' 'claude' '--auth' 'assinatura'"), "o hook sabe o provedor e a autenticação da sessão");
   const script = g.hooks[0].command.match(/'([^']*trava-conversa\.js)'/)![1];

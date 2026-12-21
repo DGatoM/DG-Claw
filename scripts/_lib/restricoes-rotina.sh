@@ -49,7 +49,7 @@ try { libera = JSON.parse(fs.readFileSync(agente, "utf8")).config?.publicarSozin
 const q = (x) => "\x27" + String(x).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
 const s = JSON.parse(base);
 const cmd = [process.execPath, trava, "--log", log, "--so-reinicio"].concat(libera ? ["--publicar-sozinho"] : []).map(q).join(" ");
-(s.hooks ??= {}).PreToolUse = [{ matcher: "Bash|Monitor|mcp__.*", hooks: [{ type: "command", command: cmd, timeout: 5 }] }];
+(s.hooks ??= {}).PreToolUse = [{ matcher: "Bash|Monitor|mcp__.*", hooks: [{ type: "command", command: cmd, timeout: 10, onFailure: "block" }] }];
 process.stdout.write(JSON.stringify(s));
 ' "$trava" "$glog" "$agente" "${RESTRICAO_SETTINGS_BASE:-{\}}" 2>&1)" || {
         _restricoes_rotina_recusa_gancho "$rotulo" "$log" "Nao consegui montar o gancho da trava de publicacao ($json). O que fazer: atualizar o DG Claw e recriar o agente (dgclaw atualizar)."

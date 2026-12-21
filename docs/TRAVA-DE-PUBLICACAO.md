@@ -143,7 +143,7 @@ A liberação fica num arquivo do servidor que o agente só lê. O Admin não po
 
 ## Limites
 
-`travaConversa: false` no descritor do agente desliga só as regras de duração (comando longo em primeiro plano): a regra de publicar
+`travaConversa: false` no descritor do agente desliga as regras da conversa (comando longo em primeiro plano e autorreinício): a regra de publicar
 continua nos dois motores. O Admin tem a trava sempre ligada.
 
 A trava segura o descuido. Um programa que faça o envio por dentro (um script que chama `git push`), `xargs`, uma chamada
@@ -152,6 +152,9 @@ com o envelope `<dgchat ...>` é o caminho que o próprio painel usa, então o g
 mensagem copiada do histórico) passam por ela. A barreira que não depende do agente é a do GitHub: proteja o branch principal
 exigindo pull request com aprovação, e dê ao agente um token sem permissão de administrador nem de publicar. Essa proteção não cobre
 a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um token sem permissão de publicar.
+
+No Claude, um gancho que não sobe ou estoura o prazo (10 s) bloqueia a chamada, e a mensagem de erro diz qual gancho falhou. O Codex
+não tem essa opção: lá a chamada segue quando o próprio gancho não roda.
 
 A conversa principal abre mesmo com a trava falhando, para o dono conseguir consertar pelo chat. Enquanto o conserto não vem, a
 trava fica desligada nela, e o aviso da plataforma pede ao agente que não publique nada sem a resposta do dono. Os cards, que

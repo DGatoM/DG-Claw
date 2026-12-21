@@ -161,6 +161,13 @@ test("outras ferramentas passam", () => {
   assert.equal(negou(rodar(evento("mcp__dgchat__reply", { texto: "sleep 90" }))), null);
 });
 
+test("entrada cortada (rodada 5, ponto 2): o que parece publicar espera, o resto passa", () => {
+  assert.match(negou(rodar(bash("git push origin main").slice(0, -5))) ?? "", /não conseguiu analisá-la/);
+  assert.match(negou(rodar(evento("mcp__github__merge_pull_request", {}).slice(0, -2))) ?? "", /não conseguiu analisá-la/);
+  assert.equal(negou(rodar(bash("ls -la").slice(0, -5))), null);
+  assert.equal(negou(rodar(bash("git push origin main").slice(0, -5), ["--publicar-sozinho"])), null);
+});
+
 test("falha aberta: stdin vazio, lixo, JSON sem campos, comando que não é texto", () => {
   assert.equal(negou(rodar("")), null);
   assert.equal(negou(rodar("não é json {{{")), null);
