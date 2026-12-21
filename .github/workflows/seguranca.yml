@@ -43,8 +43,11 @@ jobs:
   # ---------------------------------------------------------------------------
   # Idade dos pacotes: versão nova de dependência npm ou pino do Containerfile só entra com 7 dias
   # de publicada, ou como correção de vulnerabilidade com aviso oficial (docs/ATUALIZACAO-DE-PACOTES.md).
-  # Só em PR: compara com a base dele. O SHA da base chega por variável de ambiente, nunca colado
-  # no comando.
+  # Só em PR: compara com a base dele. O verificador que decide é o da REVISÃO BASE (a que já foi
+  # aprovada e mesclada), não o do PR: um PR que mexe numa dependência e enfraquece o verificador não
+  # pode aprovar a si mesmo. Os arquivos do PR (package-lock.json, Containerfile, pacotes-urgentes.json)
+  # são lidos só como dados. O SHA da base chega por variável de ambiente, nunca colado no comando.
+  # Se a base ainda não tem o verificador (o PR que o introduz), usa o do PR e avisa no log.
   # ---------------------------------------------------------------------------
   idade-dos-pacotes:
     name: idade dos pacotes
@@ -64,7 +67,17 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/conferir-idade-pacotes.mjs --base "$BASE_SHA"
+        run: |
+          set -euo pipefail
+          pasta="$(mktemp -d "$RUNNER_TEMP/verificador.XXXXXX")"
+          if git cat-file -e "$BASE_SHA:scripts/conferir-idade-pacotes.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/conferir-idade-pacotes.mjs" > "$pasta/conferir-idade-pacotes.mjs"
+          else
+            echo "::warning::A revisão base não tem scripts/conferir-idade-pacotes.mjs: usando o verificador do próprio PR (só acontece no PR que o introduz)."
+            cp scripts/conferir-idade-pacotes.mjs "$pasta/conferir-idade-pacotes.mjs"
+          fi
+          # Roda de fora da pasta do repositório; o git do diretório atual (o checkout do PR) diz onde estão os dados.
+          node "$pasta/conferir-idade-pacotes.mjs" --base "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
   # CodeQL: JavaScript/TypeScript (web, painel, runner, canais) e Python (scripts).

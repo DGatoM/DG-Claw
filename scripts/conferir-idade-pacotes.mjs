@@ -11,6 +11,10 @@
 // corrigida, seja de gravidade alta ou crítica (ou esteja na lista KEV da CISA) e peça a MENOR
 // versão que corrige. Texto do próprio pacote nunca é lido: quem invade um pacote escreve o texto dele.
 //
+// Pré-lançamento (npm: sufixo "-"; PyPI: a, b, rc, dev) nunca passa pela via urgente. Os pinos obrigatórios
+// do Containerfile (ARG de versão e digest da imagem base) têm de existir e ser legíveis no commit do PR;
+// o digest novo da base tem a idade medida pelo commit do docker-library/repo-info que o trouxe.
+//
 // Saída 0: tudo passou. Saída 1: algo foi segurado ou reprovado. Saída 2: uso errado ou arquivo ilegível.
 // Só biblioteca padrão do Node 22.
 import { execFileSync } from "node:child_process";
@@ -47,23 +51,100 @@ const PINOS_ARG = {
 // Versões e CVSS
 // ---------------------------------------------------------------------------
 
-/** Compara versões estilo semver ou PEP 440 simples. Pré-lançamento (após "-") vale menos que a final. */
-export function compararVersoes(a, b) {
-  const partir = (v) => {
-    const [principal, ...resto] = String(v).replace(/^v/, "").split(/(?=-)/);
-    return { nums: principal.split("+")[0].split(".").map((p) => parseInt(p, 10) || 0), pre: resto.join("") };
+const RE_SEMVER = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const RE_PEP440 = new RegExp(
+  "^v?(?:(\\d+)!)?(\\d+(?:\\.\\d+)*)" +
+    "(?:[-_.]?(a|b|c|rc|alpha|beta|pre|preview)[-_.]?(\\d*))?" +
+    "(?:-(\\d+)|[-_.]?(post|rev|r)[-_.]?(\\d*))?" +
+    "(?:[-_.]?dev[-_.]?(\\d*))?" +
+    "(?:\\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$",
+  "i",
+);
+const RANK_PRE = { a: 0, alpha: 0, b: 1, beta: 1, c: 2, rc: 2, pre: 2, preview: 2 };
+
+function lerSemver(v) {
+  const m = RE_SEMVER.exec(String(v).trim());
+  if (!m) throw new Error(`a versão '${v}' não é uma versão SemVer que eu saiba comparar`);
+  return { nums: [m[1], m[2], m[3]].map((x) => parseInt(x ?? "0", 10)), pre: m[4] ?? "" };
+}
+
+function lerPep440(v) {
+  const m = RE_PEP440.exec(String(v).trim());
+  if (!m) throw new Error(`a versão '${v}' não é uma versão PEP 440 que eu saiba comparar`);
+  const num = (x) => (x === undefined || x === "" ? 0 : parseInt(x, 10));
+  const temPost = m[5] !== undefined || m[6] !== undefined;
+  return {
+    epoca: num(m[1]),
+    nums: m[2].split(".").map((x) => parseInt(x, 10)),
+    pre: m[3] !== undefined ? [RANK_PRE[m[3].toLowerCase()], num(m[4])] : null,
+    post: temPost ? num(m[5] ?? m[7]) : null,
+    dev: m[8] !== undefined ? num(m[8]) : null,
   };
-  const x = partir(a);
-  const y = partir(b);
-  const n = Math.max(x.nums.length, y.nums.length);
+}
+
+/** Pré-lançamento: npm e demais (SemVer) com sufixo "-"; PyPI (PEP 440) com a, b, rc ou dev. Se não consigo ler, conta como pré-lançamento. */
+export function ehPreLancamento(eco, versao) {
+  try {
+    if (eco === "PyPI") {
+      const v = lerPep440(versao);
+      return v.pre !== null || v.dev !== null;
+    }
+    return lerSemver(versao).pre !== "";
+  } catch {
+    return true;
+  }
+}
+
+function cmpListas(x, y) {
+  const n = Math.max(x.length, y.length);
   for (let i = 0; i < n; i++) {
-    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
     if (d !== 0) return d < 0 ? -1 : 1;
   }
-  if (x.pre === y.pre) return 0;
-  if (!x.pre) return 1;
-  if (!y.pre) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  return 0;
+}
+
+function cmpPreSemver(x, y) {
+  if (x === y) return 0;
+  if (x === "") return 1;
+  if (y === "") return -1;
+  const px = x.split(".");
+  const py = y.split(".");
+  for (let i = 0; i < Math.max(px.length, py.length); i++) {
+    if (px[i] === undefined) return -1;
+    if (py[i] === undefined) return 1;
+    const nx = /^\d+$/.test(px[i]);
+    const ny = /^\d+$/.test(py[i]);
+    if (nx && ny) {
+      const d = parseInt(px[i], 10) - parseInt(py[i], 10);
+      if (d !== 0) return d < 0 ? -1 : 1;
+    } else if (nx !== ny) {
+      return nx ? -1 : 1;
+    } else if (px[i] !== py[i]) {
+      return px[i] < py[i] ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** Compara versões: PEP 440 para "PyPI", SemVer para o resto. Levanta erro se não conseguir ler uma das duas. */
+export function compararVersoes(a, b, eco = "npm") {
+  if (eco === "PyPI") {
+    const x = lerPep440(a);
+    const y = lerPep440(b);
+    if (x.epoca !== y.epoca) return x.epoca < y.epoca ? -1 : 1;
+    const r = cmpListas(x.nums, y.nums);
+    if (r !== 0) return r;
+    // Chave de ordenação da PEP 440: dev sem pré nem post vem antes de tudo; sem pré, depois de qualquer pré.
+    const chavePre = (v) => (v.pre === null && v.post === null && v.dev !== null ? [-Infinity, 0] : v.pre ?? [Infinity, 0]);
+    for (const [kx, ky] of [[chavePre(x), chavePre(y)], [[x.post ?? -Infinity], [y.post ?? -Infinity]], [[x.dev ?? Infinity], [y.dev ?? Infinity]]]) {
+      for (let i = 0; i < kx.length; i++) if (kx[i] !== ky[i]) return kx[i] < ky[i] ? -1 : 1;
+    }
+    return 0;
+  }
+  const x = lerSemver(a);
+  const y = lerSemver(b);
+  return cmpListas(x.nums, y.nums) || cmpPreSemver(x.pre, y.pre);
 }
 
 function arredondaCima(x) {
@@ -160,21 +241,27 @@ function validarUrgencia(pedido, id, aviso, kev) {
     const dado = aviso.rotulo ?? (aviso.nota !== null ? `CVSS ${aviso.nota}` : "sem gravidade");
     return { ok: false, motivo: `o aviso ${id} tem gravidade ${dado}: precisa ser alta ou crítica, ou estar na lista KEV da CISA` };
   }
-  const corrigida = (c) => compararVersoes(c, pedido.versao) === 0;
+  const corrigida = (c) => compararVersoes(c, pedido.versao, pedido.eco) === 0;
   let fixaEsperada;
   if (pedido.anteriores.length > 0) {
     const faixas = pedido.anteriores.map((ant) => aviso.intervalos.find(
-      (i) => compararVersoes(i.introduzida, ant) <= 0 && compararVersoes(ant, i.corrigida) < 0));
+      (i) => compararVersoes(i.introduzida, ant, pedido.eco) <= 0 && compararVersoes(ant, i.corrigida, pedido.eco) < 0));
     if (faixas.every((f) => !f)) {
       return { ok: false, motivo: `a versão ${pedido.anteriores.join(", ")} que estava na base não é afetada pelo aviso ${id}, então ele não justifica a troca` };
     }
     const alvos = faixas.filter(Boolean).map((f) => f.corrigida);
+    if (alvos.every((c) => ehPreLancamento(pedido.eco, c))) {
+      return { ok: false, motivo: `a versão que corrige ${id} (${alvos.join(" ou ")}) é um pré-lançamento, que nunca passa pela via urgente` };
+    }
     if (!alvos.some(corrigida)) {
       return { ok: false, motivo: `pede ${pedido.versao}, mas a menor versão que corrige ${id} a partir da base é ${alvos.join(" ou ")}` };
     }
     fixaEsperada = pedido.versao;
   } else {
     const todas = aviso.intervalos.map((i) => i.corrigida);
+    if (todas.every((c) => ehPreLancamento(pedido.eco, c))) {
+      return { ok: false, motivo: `a versão que corrige ${id} (${todas.join(" ou ")}) é um pré-lançamento, que nunca passa pela via urgente` };
+    }
     if (!todas.some(corrigida)) {
       return { ok: false, motivo: `${pedido.versao} não é uma versão corrigida pelo aviso ${id} (corrigidas: ${todas.join(", ")})` };
     }
@@ -203,6 +290,9 @@ function validarUrgencia(pedido, id, aviso, kev) {
  */
 export function decidir({ pedido, agora, publicadoEm, erroData = null, urgente = null, aviso = null, kev = null, erroKev = null }) {
   if (!publicadoEm || Number.isNaN(publicadoEm.getTime())) {
+    if (pedido.eco === "digest") {
+      return { estado: "segurada", motivo: erroData ?? "não achei a data em que este digest da imagem base foi publicado; segurado até conseguir conferir" };
+    }
     return { estado: "reprovada", motivo: erroData ?? "a fonte não informou a data de publicação desta versão; confira à mão antes de aceitar" };
   }
   const idade = agora.getTime() - publicadoEm.getTime();
@@ -211,6 +301,9 @@ export function decidir({ pedido, agora, publicadoEm, erroData = null, urgente =
   const libera = new Date(publicadoEm.getTime() + DIAS_DE_ESPERA * DIA_MS);
   const quando = `publicada há ${dias} dias, libera em ${libera.toISOString().slice(0, 16).replace("T", " ")} UTC`;
   if (!urgente) return { estado: "segurada", motivo: quando, libera };
+  if (ehPreLancamento(pedido.eco, pedido.versao)) {
+    return { estado: "reprovada", libera, motivo: `${quando}; urgência recusada: ${pedido.versao} é um pré-lançamento (versão de teste), que nunca passa pela via urgente. Espere os 7 dias ou use a versão final` };
+  }
   if (!aviso || aviso.erro || !aviso.bruto) {
     return { estado: "reprovada", libera, motivo: `${quando}; urgência pedida (${urgente.aviso}), mas ${aviso?.erro ?? `a fonte oficial não tem o aviso ${urgente.aviso}`}` };
   }
@@ -219,7 +312,12 @@ export function decidir({ pedido, agora, publicadoEm, erroData = null, urgente =
   if (!gravidadeBasta && !kev && erroKev) {
     return { estado: "reprovada", libera, motivo: `${quando}; urgência pedida (${urgente.aviso}), mas a lista KEV não respondeu: ${erroKev}` };
   }
-  const r = validarUrgencia(pedido, urgente.aviso, leitura, kev);
+  let r;
+  try {
+    r = validarUrgencia(pedido, urgente.aviso, leitura, kev);
+  } catch (e) {
+    r = { ok: false, motivo: e.message };
+  }
   return r.ok
     ? { estado: "urgente", motivo: `${quando}; urgente: ${r.detalhe}`, libera }
     : { estado: "reprovada", libera, motivo: `${quando}; urgência recusada: ${r.motivo}` };
@@ -251,13 +349,24 @@ function pacotesDoLock(texto, caminho) {
   if (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) {
     throw new Error(`${caminho} usa lockfileVersion ${lock.lockfileVersion}; só 2 e 3 são conferidos. Regere com o npm 11.`);
   }
+  const todos = lock.packages ?? {};
+  // `inBundle` é uma declaração da própria entrada: só vale se um pacote pai do lock a embute (bundleDependencies).
+  const paiEmbute = (chave, nome) => {
+    const i = chave.lastIndexOf("/node_modules/");
+    const pai = i < 0 ? null : todos[chave.slice(0, i)];
+    if (!pai || typeof pai !== "object") return false;
+    const lista = [pai.bundleDependencies, pai.bundledDependencies].flatMap((l) => (Array.isArray(l) ? l : []));
+    const tudo = pai.bundleDependencies === true || pai.bundledDependencies === true;
+    return lista.includes(nome) || (tudo && Object.keys(pai.dependencies ?? {}).includes(nome));
+  };
   const saida = [];
-  for (const [chave, e] of Object.entries(lock.packages ?? {})) {
+  for (const [chave, e] of Object.entries(todos)) {
     if (chave === "" || e.link || typeof e.version !== "string") continue;
-    const nome = e.name ?? chave.slice(chave.lastIndexOf("node_modules/") + "node_modules/".length);
+    const pasta = chave.slice(chave.lastIndexOf("node_modules/") + "node_modules/".length);
+    const nome = e.name ?? pasta;
     saida.push({
       pacote: nome, versao: e.version, resolved: e.resolved ?? null, integrity: e.integrity ?? null,
-      embutido: e.inBundle === true,
+      embutido: e.inBundle === true, paiEmbute: e.inBundle === true && paiEmbute(chave, pasta),
     });
   }
   return saida;
@@ -268,13 +377,18 @@ const RE_INTEGRIDADE = /(^|\s)sha512-[A-Za-z0-9+/]+={0,2}(\s|$)/;
 /**
  * O npm instala o que está em `resolved`, não o que o nome e a versão do lock dizem. Por isso a data
  * só vale se o tarball vier do registro oficial, com o nome e a versão conferidos, e com sha512.
- * Entrada `inBundle` não tem `resolved` por desenho do npm: o conteúdo vem dentro do tarball do pacote
- * que a embute, e esse tarball tem a própria entrada, conferida por este mesmo teste.
+ * Todo `resolved` presente é conferido, inclusive o de entrada `inBundle`. A ausência de `resolved`
+ * só é aceita quando a entrada diz `inBundle` E um pacote pai do lock a declara em bundleDependencies:
+ * o conteúdo dela vem dentro do tarball do pai, que tem a própria entrada, conferida por este mesmo teste.
  * Devolve o motivo do problema, ou null se a entrada está certa.
  */
 export function problemaDoTarball(p) {
-  if (p.embutido) return null;
-  if (!p.resolved) return "a entrada do lock não tem `resolved`, então não dá para saber de onde o npm baixa o pacote";
+  if (!p.resolved) {
+    if (p.embutido && p.paiEmbute) return null;
+    return p.embutido
+      ? "a entrada diz `inBundle`, mas nenhum pacote pai do lock a declara em `bundleDependencies`, e ela não tem `resolved`: não dá para saber de onde vem"
+      : "a entrada do lock não tem `resolved`, então não dá para saber de onde o npm baixa o pacote";
+  }
   const barra = p.pacote.lastIndexOf("/");
   const sem = barra >= 0 ? p.pacote.slice(barra + 1) : p.pacote;
   const esperado = `https://registry.npmjs.org/${p.pacote}/-/${sem}-${p.versao}.tgz`;
@@ -287,16 +401,48 @@ export function problemaDoTarball(p) {
   return null;
 }
 
-function pinosDoContainerfile(texto) {
+const RE_FROM_DIGEST = /^docker\.io\/library\/([a-z0-9][a-z0-9-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@sha256:([0-9a-f]{64})$/;
+
+/**
+ * Pinos do Containerfile: versões dos ARG, pacotes Python (aspas simples ou duplas) e digest da imagem base.
+ * Devolve também `problemas`: pino obrigatório que sumiu ou que não consigo ler. Quem confere o commit do PR
+ * trata problema como erro; para a base, problema só quer dizer que o pino ainda não existia.
+ */
+export function pinosDoContainerfile(texto) {
   const pinos = [];
-  for (const m of texto.matchAll(/^ARG ([A-Z_]+)=(\S+)$/gm)) {
+  const problemas = [];
+  const vistos = new Set();
+  for (const m of texto.matchAll(/^ARG ([A-Z_]+)=(?:"([^"\n]*)"|'([^'\n]*)'|(\S*))[ \t]*$/gm)) {
     const alvo = PINOS_ARG[m[1]];
-    if (alvo && !m[2].includes("$")) pinos.push({ ...alvo, versao: m[2].replace(/^v/, ""), rotulo: m[1] });
+    if (!alvo) continue;
+    const valor = (m[2] ?? m[3] ?? m[4] ?? "").replace(/^v/, "");
+    if (!valor || /[$`\\]/.test(valor)) {
+      problemas.push(`o ARG ${m[1]} tem o valor '${valor}', que não consigo ler como versão fixa`);
+      continue;
+    }
+    vistos.add(m[1]);
+    pinos.push({ ...alvo, versao: valor, rotulo: m[1] });
   }
-  for (const m of texto.matchAll(/'([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)/g)) {
-    pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: "Python" });
+  for (const [arg] of Object.entries(PINOS_ARG)) {
+    if (!vistos.has(arg)) problemas.push(`o pino ${arg} não está no Containerfile (ou não tem valor legível)`);
   }
-  return pinos;
+  const python = [...texto.matchAll(/(?<![A-Za-z0-9._-])([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.!+_-]*)/g)];
+  for (const m of python) pinos.push({ eco: "PyPI", pacote: m[1], versao: m[2], rotulo: "Python" });
+  if (python.length === 0) problemas.push("não achei nenhum pacote Python fixado (nome==versão, entre aspas simples ou duplas)");
+
+  const digests = [];
+  for (const m of texto.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*$/gim)) {
+    const ref = m[1];
+    if (!ref.includes("/") && !ref.includes(":") && !ref.includes("@")) continue; // estágio anterior (FROM base AS final)
+    const d = RE_FROM_DIGEST.exec(ref);
+    if (d) digests.push({ nome: d[1], tag: d[2], digest: d[3] });
+    else problemas.push(`o FROM '${ref.slice(0, 120)}' não está fixado por digest (esperado docker.io/library/<nome>:<tag>@sha256:<64 hex>)`);
+  }
+  if (digests.length === 0) problemas.push("não achei nenhum FROM da imagem base fixado por digest (sha256)");
+  if (new Set(digests.map((d) => `${d.nome}:${d.tag}@${d.digest}`)).size > 1) {
+    problemas.push("os FROM da imagem base usam digests (ou tags) diferentes entre si; todos os estágios têm de usar o mesmo");
+  }
+  return { pinos, digests, problemas };
 }
 
 /** Lista as versões que existem na árvore atual e não existiam na base. */
@@ -347,13 +493,24 @@ export function coletarPedidos(raiz, base) {
 
   const cf = "container/Containerfile";
   if (existsSync(join(raiz, cf))) {
-    const antes = lerNaBase(raiz, sha, cf);
-    const pinosAntes = antes ? pinosDoContainerfile(antes) : [];
-    for (const p of pinosDoContainerfile(readFileSync(join(raiz, cf), "utf8"))) {
-      const mesmos = pinosAntes.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
+    const depois = pinosDoContainerfile(readFileSync(join(raiz, cf), "utf8"));
+    if (depois.problemas.length > 0) {
+      throw new Error(`${cf}: ${depois.problemas.join("; ")}. A conferência de idade não consegue ver todos os pinos, então não aprova. Restaure os pinos ou ajuste ${"scripts/conferir-idade-pacotes.mjs"} se o formato mudou de propósito.`);
+    }
+    const baseTexto = lerNaBase(raiz, sha, cf);
+    const antes = baseTexto ? pinosDoContainerfile(baseTexto) : { pinos: [], digests: [] };
+    for (const p of depois.pinos) {
+      const mesmos = antes.pinos.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
       if (mesmos.some((a) => a.versao === p.versao)) continue;
       registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), `${cf} (${p.rotulo})`);
     }
+    const novo = depois.digests[0];
+    const digestsBase = antes.digests.filter((d) => d.nome === novo.nome && d.tag === novo.tag).map((d) => d.digest);
+    if (!digestsBase.includes(novo.digest)) {
+      registra("digest", `${novo.nome}:${novo.tag}`, novo.digest, digestsBase, `${cf} (FROM)`);
+    }
+  } else {
+    throw new Error(`não achei ${cf}; a conferência dos pinos da imagem não tem o que ler.`);
   }
   return [...novos.values()].map((e) => ({ ...e, onde: [...e.onde], problemas: [...e.problemas] }));
 }
@@ -383,12 +540,12 @@ export function lerUrgentes(raiz) {
 // Fontes reais (rede)
 // ---------------------------------------------------------------------------
 
-async function baixarJson(fonte, url, cabecalhos = {}) {
+async function baixarCorpo(fonte, url, cabecalhos = {}, aceita = "application/json") {
   let ultimo = "";
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
       const r = await fetch(url, {
-        headers: { "user-agent": AGENTE, accept: "application/json", ...cabecalhos },
+        headers: { "user-agent": AGENTE, accept: aceita, ...cabecalhos },
         signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
       });
       if (r.status === 404) return null;
@@ -401,12 +558,44 @@ async function baixarJson(fonte, url, cabecalhos = {}) {
         if (total > LIMITE_RESPOSTA) throw new Error(`resposta maior que ${LIMITE_RESPOSTA / 1024 / 1024} MB`);
         partes.push(pedaco);
       }
-      return JSON.parse(Buffer.concat(partes).toString("utf8"));
+      return Buffer.concat(partes).toString("utf8");
     } catch (e) {
       ultimo = e.cause?.code ? `${e.message} (${e.cause.code})` : e.message;
     }
   }
   throw new Error(`${fonte} não respondeu (${ultimo}). Tente de novo; se persistir, confira a data à mão.`);
+}
+
+async function baixarJson(fonte, url, cabecalhos = {}) {
+  const corpo = await baixarCorpo(fonte, url, cabecalhos);
+  return corpo === null ? null : JSON.parse(corpo);
+}
+
+const baixarTexto = (fonte, url) => baixarCorpo(fonte, url, {}, "text/plain");
+
+const MAX_COMMITS_DIGEST = 60;
+
+/**
+ * Data em que um digest da imagem base chegou ao docker-library/repo-info: o commit mais antigo da corrida
+ * ininterrupta de commits do arquivo repos/<imagem>/remote/<tag>.md que mostram esse digest. Se a corrida
+ * vai até o fim da janela examinada, vale a data do commit mais antigo examinado (o digest tem pelo menos
+ * essa idade). Levanta erro se não achar o digest em nenhum commit da janela.
+ */
+export async function dataDoDigest({ pacote, versao }, { listarCommits, lerArquivo }) {
+  const [nome, tag] = pacote.split(":");
+  const commits = (await listarCommits(`repos/${nome}/remote/${tag}.md`)).slice(0, MAX_COMMITS_DIGEST);
+  let achado = null;
+  for (const c of commits) {
+    if (!/^[0-9a-f]{40}$/.test(c?.sha ?? "")) continue;
+    const texto = await lerArquivo(c.sha, `repos/${nome}/remote/${tag}.md`);
+    if (texto?.includes(`sha256:${versao}`)) achado = c;
+    else if (achado) break;
+  }
+  const data = achado?.commit?.committer?.date ?? achado?.commit?.author?.date;
+  if (!data) {
+    throw new Error(`não achei, nos ${commits.length} commits mais recentes de docker-library/repo-info (repos/${nome}/remote/${tag}.md), o commit que trouxe o digest sha256:${versao.slice(0, 12)}...; sem a data da publicação ele fica segurado`);
+  }
+  return new Date(data);
 }
 
 function memoriza(fn) {
@@ -437,6 +626,12 @@ export function fontesReais(env = process.env) {
         const item = ((await indiceNode("x")) ?? []).find((v) => v.version === `v${versao}`);
         // O índice só traz o dia: conta do fim dele, para nunca liberar antes da hora.
         return item?.date ? new Date(Date.parse(`${item.date}T00:00:00Z`) + DIA_MS) : null;
+      } else if (eco === "digest") {
+        return dataDoDigest({ pacote, versao }, {
+          listarCommits: async (caminho) => baixarJson("GitHub (docker-library/repo-info)",
+            `https://api.github.com/repos/docker-library/repo-info/commits?path=${encodeURIComponent(caminho)}&per_page=100`, token) ?? [],
+          lerArquivo: (sha, caminho) => baixarTexto("GitHub (docker-library/repo-info)", `https://raw.githubusercontent.com/docker-library/repo-info/${sha}/${caminho}`),
+        });
       } else if (eco === "gh") {
         texto = (await baixarJson("GitHub (cli/cli)", `https://api.github.com/repos/cli/cli/releases/tags/${encodeURIComponent(`v${versao}`)}`, token))?.published_at ?? null;
       }
@@ -474,6 +669,11 @@ async function emParalelo(itens, limite, fn) {
 }
 
 function nomeValido(p) {
+  if (p.eco === "digest") {
+    if (!/^[0-9a-f]{64}$/.test(p.versao)) return `o digest '${p.versao.slice(0, 80)}' não é um sha256 de 64 caracteres hexadecimais`;
+    if (!/^[a-z0-9][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.pacote)) return `o nome da imagem '${p.pacote.slice(0, 80)}' tem formato estranho`;
+    return null;
+  }
   if (!RE_VERSAO.test(p.versao)) return `a versão '${p.versao}' tem formato estranho`;
   if (p.eco === "npm" && !RE_NPM.test(p.pacote)) return `o nome '${p.pacote}' não é um nome de pacote npm válido`;
   if (p.eco === "PyPI" && !RE_PYPI.test(p.pacote)) return `o nome '${p.pacote}' não é um nome de pacote Python válido`;
