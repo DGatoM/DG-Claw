@@ -509,7 +509,7 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   não abriu) e em cada partida do runner que encontra um turno aberto (morte abrupta; um turno que só esperava a confirmação do Stop,
   `stopEm`, não conta). `MAXIMO_SEGUIDAS = 5`: com 5 na conta, a queda seguinte desiste com o motivo `sem_progresso`, sem reiniciar, e o vigia
   avisa o dono uma vez. Volta a 0 por um único motivo: um turno terminou de verdade, ou seja, o Stop real foi confirmado pelo idle
-  (`fimDeTurno`, igual no Claude e no Codex). Tempo, partida do runner, parada pedida, Reiniciar e mensagem nova NÃO zeram: depois do
+  (`fimDeTurno`, igual no Claude e no Codex). O turno do recado de conferência (o que só pergunta ao dono se deve continuar) não conta. Tempo, partida do runner, parada pedida, Reiniciar e mensagem nova NÃO zeram: depois do
   teto, o Reiniciar da pessoa (ou uma mensagem) sobe a sessão normalmente, e o primeiro turno concluído libera o automático de novo. O
   `reinicios: []` de `aoParadaPedida` e `aoSpawningDeFora` zera só a janela: uma rotina que acorda a sessão caída não zera `seguidas`,
   então não abre caminho para um laço sem fim. Na partida do runner com o teto atingido e turno aberto, `ligarVida` devolve
@@ -548,6 +548,15 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   ferramentas como a última vista, a sessão não é sondada; a resposta da pergunta do Codex (`function_call_output` no rollout,
   evento `PostToolUse`, com o mesmo `call_id` da pergunta) limpa a ferramenta; o resultado de outra ferramenta não. O Stop por confirmar na hora da queda é capturado em `aoSair` (ciclo.ts, campo
   transitório `stopPendenteNaSaida`) antes de o timer ser cancelado.
+- **Revisão do estado (`revisao`).** O card publica `revisao`, no formato `<id sorteado na partida do runner>:<contador>`. O contador
+  muda em todo spawn, em toda parada pedida (a mesma `geracao` do cancelamento) e em toda troca de status (começo e fim de turno).
+  O vigia manda a revisão que diagnosticou em `POST /reiniciar` e em `POST /revive` (o do modo seguro), e o runner a confere
+  imediatamente antes de parar o terminal: outra revisão dá 409 `REVISAO_DIFERENTE`; `revisao` que não é texto no formato certo, corpo
+  truncado ou JSON inválido dá 400, tudo antes de tocar no terminal. Corpo vazio é o reinício manual do dono e segue como sempre.
+- **Mensagem do dono depois da desistência.** Com a vida em `desistiu` e a principal sem terminal, a mensagem do dono pelo chat
+  (`POST /input` com `injectWhenIdle` e o envelope `<dgchat ...>` sem `colaborador_id`) entra na fila e sobe a conversa
+  (`acordando: true` na resposta); ela sai quando a sessão ficar ociosa. Rotina, `<plataforma>`, canal externo e colaborador só
+  entram na fila. A mensagem não zera `seguidas`: se a sessão cair de novo sem concluir um turno, a vida desiste na hora.
 - **Diálogo de bypass recusado.** O CLI que sai com código depois de `runner:dialogo-bypass` é tratado como parada pedida (o
   motivo anterior é capturado em `aoSair`), para não reabrir o diálogo. **Troca de conta:** `pararEEsperar` sem PTY também invalida
   a geração, para uma subida em curso não criar um PTY com a escolha antiga.
@@ -585,8 +594,10 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   com aviso no log. O `source "<caminho>"` do config de base aceita comentário depois do caminho; um `source` ou `.` com `$`
   (que só o shell avalia) é inconclusivo e vale `off`, com aviso. O `config.sh` que o instalador gera (`source` literal da base e
   `${DGCLAW_AUTO_RECOVERY:-on}`) continua ligado, e há teste com esse texto.
-- **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada; com `desistiu` não
-  reinicia e avisa o dono uma vez por incidente. Com um runner que publica a chave `vida` (mesmo `null`), o vigia nunca reinicia o
+- **Vigia (`scripts/watchdog.py`).** Com `vida` em `esperando`, `reiniciando` ou `congelado` não reinicia na rodada, mas só por 10
+  minutos contados do `em` da vida publicada: depois disso o runner pode estar travado, e o vigia volta a agir. Com `desistiu` não
+  reinicia e avisa o dono uma vez por incidente. O diagnóstico que pede o modo seguro (quarentena da conversa) vence tudo isso: o vigia
+  não espera o runner, e o `/revive` do modo seguro cancela a retomada pendente dele (a geração do terminal muda), uma vez por incidente. Com um runner que publica a chave `vida` (mesmo `null`), o vigia nunca reinicia o
   serviço por "sem terminal vivo", inclusive na releitura do card antes de agir: quem cuida é o runner, e uma sessão parada a pedido fica parada. Com runner antigo (sem a chave)
   o comportamento anterior continua. O `saude.json` é gravado também nesses retornos. `alive` e `vida` saem do mesmo card (se a
   primeira consulta falhou, relê uma vez e usa o mesmo nos dois), e antes de qualquer reinício decidido pelo diagnóstico de saúde

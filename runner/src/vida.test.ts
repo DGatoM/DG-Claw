@@ -1042,6 +1042,7 @@ test("retomada: o recado entra na fila com o sessionId da conversa e, se a conve
   assert.equal(noDisco.soNaConversa, destinoDaSessao(m.s, sid));
   // A conversa viva muda antes de a fila digitar: nada é escrito e o recado some (sem ficar retido).
   m.s.estado.sessionId = "conversa-trocada-0000";
+  m.s.conversaAberta = "conversa-trocada-0000";
   soltar();
   await esperarAte(() => !m.s.pendentesDaFila().some(eRecado), 10_000, "o recado ser descartado");
   await dormir(1_500);

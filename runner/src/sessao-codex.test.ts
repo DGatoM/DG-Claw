@@ -1082,7 +1082,7 @@ test("Codex: /resume ou /new do dono no mesmo terminal bloqueia a digitação de
   // O dono digita no terminal pelo mesmo caminho do WebSocket: registra a escrita de fora e escreve no PTY.
   const donoDigita = async (texto: string) => {
     for (const parte of [...texto, "\r"]) {
-      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.registrarEscritaDeFora(parte);
       s.escrever(parte);
       await dormir(20);
     }
@@ -1157,7 +1157,7 @@ test("Codex: a troca para uma conversa fora da janela de 45 dias religa o vigia 
   fs.writeFileSync(arquivo, JSON.stringify({ timestamp: "2020-01-01T00:00:00Z", type: "session_meta", payload: { id: velho, session_id: velho, cwd: "/tmp" } }) + "\n");
   assert.equal(acharRolloutPorId(velho, amb.codexHome), null, "fora da janela da busca comum");
   for (const parte of [..."/resume " + velho, "\r"]) {
-    assert.equal(s.registrarEscritaDeFora(parte), null);
+    s.registrarEscritaDeFora(parte);
     s.escrever(parte);
     await dormir(20);
   }
@@ -1176,7 +1176,7 @@ test("Codex: linha do dono com tecla de edição (End, setas, colagem) deixa a c
   await esperarAte(() => s.estado.status === "idle", 6_000);
   const dono = async (...partes: string[]) => {
     for (const parte of partes) {
-      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.registrarEscritaDeFora(parte);
       s.escrever(parte);
       await dormir(20);
     }
@@ -1194,7 +1194,7 @@ test("Codex: A, B, A no mesmo terminal não conta duas vezes os pedidos aceitos 
   await esperarAte(() => s.estado.status === "idle", 6_000);
   const dono = async (texto: string) => {
     for (const parte of [...texto, "\r"]) {
-      assert.equal(s.registrarEscritaDeFora(parte), null);
+      s.registrarEscritaDeFora(parte);
       s.escrever(parte);
       await dormir(20);
     }

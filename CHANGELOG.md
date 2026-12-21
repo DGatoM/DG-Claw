@@ -24,8 +24,10 @@ na fila normal, sem furar suas mensagens, e não volta a ser deixado se a própr
 mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/config.sh` do agente): o runner passa a só mostrar
 "desistiu" na situação do agente. Há também um teto que não expira: depois de 5 reinícios seguidos sem que nenhum trabalho termine
 entre eles (mesmo espaçados, por exemplo uma queda a cada 40 minutos, ou o serviço morrendo a cada partida com um trabalho aberto), o
-runner desiste e o vigia avisa você. O botão Reiniciar ou uma mensagem sua sobem o agente normalmente, e o primeiro trabalho
-concluído libera o reinício automático de novo. Vale para os dois motores, Claude e Codex.
+runner desiste e o vigia avisa você. O botão Reiniciar ou uma mensagem sua pelo chat sobem o agente normalmente (a mensagem fica na fila e sai quando ele ficar pronto), e o primeiro
+trabalho concluído libera o reinício automático de novo. O recado que só pergunta se deve continuar não conta como trabalho concluído. Se o
+vigia achar que a conversa precisa ir para o modo de segurança, ele não espera o runner; e, se o runner ficar mais de 10 minutos esperando ou
+reiniciando, o vigia volta a agir. Vale para os dois motores, Claude e Codex.
 
 ### Como atualizar (retomada automática)
 

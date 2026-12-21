@@ -56,8 +56,9 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
   5) VIDA DO RUNNER (a sessao principal que cai ou congela): o proprio runner reinicia sozinho, com
      limite e espera crescente (runner/src/sessao/vida.ts) e publica `vida` no card. Com situacao
      esperando/reiniciando/congelado este vigia NAO reinicia nesta rodada (dois reinicios em cima do mesmo
-     PTY derrubariam a retomada). Com `desistiu` tambem nao reinicia, e avisa o dono UMA vez por incidente
-     (campo proprio do state: vida_desistiu_avisada). So no mundo bunker.
+     PTY derrubariam a retomada), mas so por 10 minutos desde o `em` da vida: depois disso o runner pode estar travado e o
+     vigia volta a agir. Com `desistiu` tambem nao reinicia, e avisa o dono UMA vez por incidente (campo proprio do state:
+     vida_desistiu_avisada). O diagnostico que pede o modo seguro vence tudo isso. So no mundo bunker.
 
   ONDE O RESTART ACONTECE: no mundo bunker (card do Bunker ou runner proprio, que e o caso
   da jaula) o restart e por HTTP (_lib/reinicio.py: parar + /resume), e nao systemctl. O
