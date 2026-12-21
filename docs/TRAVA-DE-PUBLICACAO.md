@@ -3,33 +3,71 @@
 Um agente pode trabalhar sozinho: uma rotina de madrugada, um card, um subagente. Ele prepara tudo, e a **publicação**
 espera o dono.
 
-## O que conta como publicar
+## Contra o que a trava protege
 
-- todo `git push` que não tenha a forma aceita descrita abaixo (isso cobre o branch principal, tag e envio de tudo);
-- juntar um pull request (`gh pr merge`, ou a mesma chamada por `gh api`);
-- criar, editar, apagar ou anexar arquivo a uma release (`gh release`, ou por `gh api`);
-- `npm`, `pnpm`, `yarn` ou `bun` com um argumento exatamente `publish` (inclui workspace, filtro e `yarn npm publish`), a menos que seja `--dry-run`;
-- `gh api` que escreve em `git/refs`, em `contents` (grava um arquivo com um commit), em `merges`, no merge de um pull request ou em releases, e `gh api graphql` com a palavra
-  `mutation` (ou com a consulta em arquivo ou na entrada padrão);
-- `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente (ligar é uma concessão de publicar sozinho; `desligar` e a
-  consulta ficam livres, e o terminal do host não passa pelo gancho).
+A trava segura o **descuido** de um agente, de um card ou de uma rotina: o comando que alguém digitou sem pensar que
+publicava. Contornar de propósito (um script que chama `git push` por dentro, `xargs`, `curl` na API do GitHub, uma
+mensagem forjada que imita a do dono pelo `scripts/_lib/inject.py`) fica para a proteção do branch no GitHub e para o token
+sem permissão de publicar, que não dependem do agente. A trava é a primeira barreira, e o GitHub é a de verdade.
 
-Continua livre: commit, criar branch, `git push` na forma aceita, abrir e comentar pull request, rodar testes.
+## A regra: só passa a forma conhecida
 
-## A única forma de `git push` aceita sem o dono
+Uma lista do que é perigoso nunca fecha: o git, o `gh` e os servidores MCP ganham comandos novos, e cada rodada de revisão
+achava mais um. Por isso a trava faz o contrário: **só deixa passar sem o dono o que ela reconhece**. Todo o resto espera o dono.
+
+### `git push`
+
+A única forma aceita:
 
 ```bash
-git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/<seu-branch>
+git push [-u] --no-follow-tags <remoto> HEAD:refs/heads/agente/<nome>
 ```
 
-Exemplo: `git push -u --no-follow-tags origin HEAD:refs/heads/feat/minha-mudanca`. A forma só cria ou avança um branch: força
-(`-f`, `--force`, `--force-with-lease`, `+origem`) e exclusão (`:refs/heads/x`) são negadas sem o dono. O `--no-follow-tags` é sempre
-exigido, porque a configuração efetiva do git (arquivo global, de sistema, `includeIf`) pode ligar `push.followTags` e levar uma tag
-junto. As outras opções aceitas são `--set-upstream`, `-v`, `-q`, `--progress`, `--no-verify`, `--dry-run` e `-n`. O remoto é um nome
-(`origin`), nunca um endereço, e o branch é escrito por inteiro e não pode ser `main`, `master`, `trunk` nem o padrão do
-remoto (lido de `refs/remotes/<remoto>/HEAD` quando esse arquivo existe). Todo o resto é negado, com uma mensagem que mostra
-essa forma: destino ausente (`git push`, `git push origin HEAD`), nome curto de branch, variável, `-c` de configuração, pasta ou
-repositório que a trava não consegue identificar (por exemplo, depois de um `cd` para uma variável) e qualquer opção fora da lista.
+Exemplo: `git push -u --no-follow-tags origin HEAD:refs/heads/agente/minha-mudanca`. O `<nome>` começa com letra ou número e usa
+só letras, números, `.`, `_`, `/` e `-`, sem `..`. É um refspec só, com `HEAD` na origem. O prefixo fixo `agente/` nunca é o
+branch principal, qualquer que seja o nome dele no GitHub, e não atinge o branch de outra pessoa. Por isso a trava não lê o
+`.git` nem tenta descobrir o branch padrão do remoto.
+
+Força (`-f`, `--force`, `--force-with-lease`, `+origem`), exclusão (`:refs/heads/x`), tag, `--all`, `--mirror`, `--tags`,
+`-c` e `--config-env` do git e variáveis `GIT_*` no comando são negados. O `--no-follow-tags` é sempre exigido, porque a
+configuração do git (arquivo global, de sistema) pode ligar `push.followTags` e levar uma tag junto. As outras opções aceitas
+são `--set-upstream`, `-v`, `-q`, `--progress`, `--no-verify`, `--dry-run` e `-n`. O remoto é um nome (`origin`), nunca um
+endereço.
+
+**Mudou:** um push para um branch com outro nome (`feat/x`, por exemplo) passa a esperar o dono. Use o prefixo `agente/`.
+
+### `gh`
+
+Passa sem o dono:
+
+- `gh pr` `create`, `view`, `list`, `diff`, `checks`, `status`, `comment`, `edit` e `checkout` (`pr ready` não passa: com o
+  auto-merge ligado ele junta o pull request);
+- `gh issue` `list`, `view`, `status`, `create`, `comment`, `edit`, `close` e `reopen`;
+- `gh run` e `gh workflow` com `view`, `list` e `watch`;
+- `gh release` com `view`, `list` e `download`; `gh repo` com `view`, `list` e `clone`; `gh auth status`; `gh search`;
+- `gh api` só de leitura: um caminho REST e as opções `--jq`, `-q`, `--paginate`, `--cache`, `-R` e `--hostname`. Qualquer
+  outra opção (método, campo, entrada, opção curta colada como `-XDELETE` ou `-qfoo`) e o `graphql` são negados;
+- `--help` e `--version`, quando vêm sozinhos.
+
+Em `pr create` e nos outros comandos da lista, uma opção desconhecida não muda nada: o comando continua sendo o mesmo.
+`gh pr merge`, `gh release create|new|edit|upload|delete`, `gh workflow run`, `gh secret`, `gh repo create` e tudo o que não
+está acima esperam o dono.
+
+### Ferramentas MCP
+
+O gancho olha toda ferramenta MCP (`mcp__.*`). Num servidor cujo nome tem `github` ou `gitlab`, passam só as ferramentas
+`get_*`, `list_*`, `search_*`, `*_read`, `create_pull_request`, `create_merge_request`, `create_branch`, `add_issue_comment` e
+`create_issue`. Nos outros servidores, só esperam o dono as terminadas em `merge_pull_request`, `merge_merge_request`,
+`create_release`, `push_files`, `create_or_update_file` e `delete_file`. Não se amplia isso para "deploy" ou "publish":
+quebraria rotina legítima de post.
+
+### Pacotes e liberação
+
+`npm`, `pnpm`, `yarn` e `bun` com um argumento exatamente `publish` esperam o dono, a menos que seja `--dry-run` (inclui
+workspace, filtro e `yarn npm publish`). `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
+dono: ligar é uma concessão de publicar sozinho (`desligar` e a consulta ficam livres, e o terminal do host não passa pelo gancho).
+
+Continua livre: commit, criar branch, `git push` na forma aceita, abrir e comentar pull request, rodar testes.
 
 ## Quando o dono está presente
 
@@ -40,26 +78,47 @@ que já vale para ação irreversível. Não contam:
 - card e subagente, mesmo abertos a pedido do dono;
 - WhatsApp, Telegram, colaborador convidado e texto que apenas imita a mensagem do dono.
 
+O gancho lê o histórico de trás para frente, e **a primeira mensagem de usuário que encontra decide**. Só se pulam o resultado
+de ferramenta, o resumo de compactação, a conversa de subagente, o texto que é só um `<system-reminder>` e a mensagem marcada
+`isMeta` cujo texto não começa com `<` (o conteúdo de uma skill carregada no turno, por exemplo). Uma mensagem de canal
+(`<channel ...>`, `<plataforma ...>`) marcada `isMeta` não é pulada: ela vale como "outro", e o turno deixa de ser do dono.
+
 ## O que acontece quando a trava age
 
-A chamada é negada antes de rodar, com o motivo e o próximo passo: enviar para um branch próprio, abrir o pull request e
-pedir a aprovação. O card entrega o link à conversa principal, ela pergunta ao dono, e a resposta dele abre um turno em
+A chamada é negada antes de rodar, com o motivo e o próximo passo: enviar para um branch `agente/<nome>`, abrir o pull
+request e pedir a aprovação. O card entrega o link à conversa principal, ela pergunta ao dono, e a resposta dele abre um turno em
 que a publicação é permitida.
 
 ## Como funciona
 
 A regra fica na trava que já existe (`runner/src/trava-conversa.ts`), um gancho que roda antes de cada ferramenta no
 Claude e no Codex, numa pasta que o agente não grava. O gancho já sabe se a sessão é a principal, um card ou um subagente.
-Na principal, ele lê no histórico da conversa a mensagem que abriu o turno atual.
+Na principal, ele lê no histórico da conversa a mensagem que abriu o turno atual. Só conta como mensagem do dono a que foi
+entregue ao agente (mensagem de usuário ou anexo `queued_command`); uma mensagem que ainda está na fila não libera nem
+bloqueia nada. Se não der para saber quem abriu o turno, vale "sem o dono".
 
-A trava não tenta adivinhar o que o git faria (`push.default`, upstream, branch atual, nome que parece tag): ela só reconhece a
-forma acima. Só conta como mensagem do dono a que foi entregue ao agente (mensagem de usuário ou anexo `queued_command`); uma
-mensagem que ainda está na fila não libera nem bloqueia nada. Se não der para saber quem abriu o turno, vale "sem o dono".
+As falhas da própria trava negam, não passam: um comando acima de 10 mil caracteres que parece publicar (menciona `git`, `gh`,
+`npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) espera o dono em todos os modos, inclusive com `travaConversa: false`, e
+uma exceção dentro da análise de uma chamada que parece publicar também.
 
-As rotinas que abrem o Claude fora do runner (reflexão, consolidação, crons de post e de comentários) carregam o mesmo gancho,
-no modo sem dono, por `scripts/_lib/restricoes-rotina.sh`. A liberação `publicarSozinho` do `runner.json` vale nelas também.
-`gh api graphql` com a consulta em arquivo (`--input`, `query=@arquivo`) ou na entrada padrão é negado sem o dono, porque não dá
-para saber o que ele faz.
+### Autoteste: a trava só vale se funciona
+
+`node dist/trava-conversa.js --autoteste` faz o gancho decidir quatro chamadas de verdade, cada uma num processo novo: um push
+na `main` e um `gh pr merge` têm de ser negados, um push em `agente/autoteste` tem de passar, e o merge de pull request por
+uma ferramenta MCP tem de ser negado. Só sai com 0 e a mensagem `autoteste da trava de publicação: ok` se os quatro baterem. Se o
+arquivo principal, o `trava-dono.js` ou o `trava-publicar.js` faltarem ou estiverem cortados, o node falha antes disso. Ele roda
+em três lugares:
+
+- **na construção da imagem** (`container/Containerfile`): a imagem não é construída se o autoteste falhar;
+- **antes de cada rotina** (`scripts/_lib/restricoes-rotina.sh`, que a reflexão, a consolidação e os crons de post e de
+  comentários usam): a rotina recusa e o motor não é chamado;
+- **no runner, uma vez por processo**: se falha, ou se no Codex o gancho não foi gravado no `config.toml`, **os cards não
+  abrem** (o estado fica `errored`, com `runner:trava-publicacao` e o que fazer) e a **conversa principal abre**, porque é por
+  ela que o dono conserta, com um recado da plataforma pedindo que ele rode `sudo dgclaw atualizar` e `sudo dgclaw agente recriar <agente>`.
+
+As rotinas que abrem o Claude fora do runner carregam o mesmo gancho, no modo sem dono, e cada uma grava o log do gancho
+num arquivo próprio ao lado do log da rotina (com o sufixo `.trava`), para o gancho girar o arquivo sem mexer no log da rotina.
+O log nunca leva o texto do comando. A liberação `publicarSozinho` do `runner.json` vale nelas também.
 
 ## Quem precisa publicar sozinho
 
@@ -77,17 +136,15 @@ A liberação fica num arquivo do servidor que o agente só lê. O Admin não po
 `travaConversa: false` no descritor do agente desliga só as regras de duração (comando longo em primeiro plano): a regra de publicar
 continua nos dois motores. O Admin tem a trava sempre ligada.
 
-A trava existe para o descuido. Um programa que faça o envio por dentro (um script que chama `git push`), uma chamada
-direta à API do GitHub ou um comando montado para enganar passam por ela. A barreira que não depende do agente é a do
-GitHub: proteja o branch principal exigindo pull request com aprovação, e dê ao agente um token sem permissão de
-administrador.
+A trava segura o descuido. Um programa que faça o envio por dentro (um script que chama `git push`), `xargs`, uma chamada
+direta à API do GitHub por `curl` e uma mensagem do dono forjada (o texto que chega ao agente pelo `scripts/_lib/inject.py`
+com o envelope `<dgchat ...>` é o caminho que o próprio painel usa, então o gancho não distingue uma rotina que reenvie uma
+mensagem copiada do histórico) passam por ela. A barreira que não depende do agente é a do GitHub: proteja o branch principal
+exigindo pull request com aprovação, e dê ao agente um token sem permissão de administrador nem de publicar. Essa proteção não cobre
+a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um token sem permissão de publicar.
 
-O histórico em que a trava confere quem abriu o turno fica numa pasta em que o próprio agente escreve. Por isso ela segura descuido e rotina, e não um agente decidido a enganá-la. O `bash -c "..."` com argumento literal é reanalisado (um nível só); `xargs`, scripts e a API do GitHub chamada por outro programa continuam fora do alcance.
-
-Quando o repositório não tem `refs/remotes/<remoto>/HEAD`, o padrão do remoto não é conhecido e vale só a lista fixa
-(`main`, `master`, `trunk`): um remoto cujo branch padrão tem outro nome precisa ser protegido no GitHub. O texto que chega ao
-agente pelo `scripts/_lib/inject.py` com o envelope `<dgchat ...>` é o caminho que o próprio painel usa para entregar a mensagem do
-dono, então o gancho não consegue distinguir uma rotina que reenvie uma mensagem copiada do histórico; quem fecha esse caminho
-é a proteção do branch no GitHub. Essa proteção não cobre a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um
-token sem permissão de publicar. Rotinas que não passam por `restricoes-rotina.sh` e outros programas que abram o Claude ou o
-Codex fora do runner ficam sem o gancho.
+O histórico em que a trava confere quem abriu o turno fica numa pasta em que o próprio agente escreve. Por isso ela segura
+descuido e rotina, e não um agente decidido a enganá-la. O `bash -c "..."` com argumento literal é reanalisado (um nível
+só). Rotinas que não passam por `restricoes-rotina.sh` e outros programas que abram o Claude ou o Codex fora do runner ficam
+sem o gancho. A ferramenta MCP de um servidor que não tem `github` nem `gitlab` no nome só é segurada se terminar em um dos
+sufixos acima.

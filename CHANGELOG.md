@@ -8,32 +8,43 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 ## [Não lançado]
 
 **Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
-pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) segura essas
-ações: todo `git push` que não tenha a forma `git push --no-follow-tags <remoto> HEAD:refs/heads/<branch>` (com `-u` se quiser) com
-um branch que não seja `main`, `master`, `trunk` nem o padrão do repositório, e sem força nem exclusão, `gh pr merge`,
-`gh release`, `gh api` que mexe em merge, release, ref ou faz uma `mutation`, `npm publish` (e `pnpm`, `yarn`, `bun`,
-inclusive por workspace ou filtro), ligar o `publicar-sozinho` de um agente por dentro de uma sessão de agente e as ferramentas do GitHub que juntam pull request ou criam release. A
+pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) só deixa passar,
+sem você, o que ele reconhece, e o resto espera. Passa sem você: `git push [-u] --no-follow-tags <remoto>
+HEAD:refs/heads/agente/<nome>` (um branch com o nome começando por `agente/`, que nunca é o principal), os comandos `gh` de
+ler, abrir e comentar pull request e issue (`pr create|view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run`,
+`workflow`, `release view|list|download`, `repo view|list|clone`, `auth status`, `search`), `gh api` só de leitura e as
+ferramentas MCP de ler, abrir pull request, criar branch e comentar. Espera por você: qualquer outro `git push`, `gh pr
+merge`, `gh pr ready`, `gh release`, `gh api` que escreve ou usa graphql, `npm publish` (e `pnpm`, `yarn`, `bun`), ligar o
+`publicar-sozinho` de um agente por dentro de uma sessão de agente e as ferramentas do GitHub que gravam ou juntam. A
 reflexão, a consolidação e os crons de post e de comentários, que rodam fora da conversa, passam pelo mesmo gancho. O
-agente prepara tudo num branch próprio e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
-mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, colaborador, card e subagente não contam
-como você. Trabalho normal em branch próprio continua livre. O comando novo `dgclaw agente publicar-sozinho <agente>
+agente prepara tudo num branch `agente/<nome>` e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
+mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, Telegram, colaborador, card e subagente não contam
+como você. O comando novo `dgclaw agente publicar-sozinho <agente>
 ligar|desligar` libera um agente que precisa publicar sem você (por exemplo, um site que se atualiza todo dia). A trava
 segura o descuido, não um comando montado para enganá-la: proteja também o branch principal no GitHub exigindo pull request
-com aprovação. O desenho e os limites estão em `docs/TRAVA-DE-PUBLICACAO.md`.
+com aprovação. O gancho também confere a si mesmo: se ele não estiver funcionando, a imagem do agente não é construída,
+a rotina recusa rodar e os cards não abrem (a conversa principal abre e avisa você). O desenho e os limites estão em
+`docs/TRAVA-DE-PUBLICACAO.md`.
 
 ### Como atualizar (publicar espera o dono)
 
 Nesta versão os seus agentes deixam de publicar sozinhos, porque rotina e card sem você presente não devem juntar pull
-request nem publicar release sem a sua aprovação. Se você tem uma rotina que publica sozinha (por exemplo, uma que dá push
-no branch principal todo dia), ela passa a ser segurada e avisa o motivo. Para ela voltar a publicar, peça ao Admin para
-liberar aquele agente (`dgclaw agente publicar-sozinho <agente> ligar`) e reinicie o agente quando ele estiver ocioso.
-Quem não tem rotina assim não precisa fazer nada. A liberação não se perde ao atualizar, reparar ou recriar o agente.
+request nem publicar release sem a sua aprovação. **Atenção ao nome do branch:** um agente que dava push num branch com outro
+nome (por exemplo `feat/minha-mudanca`) passa a esperar você, porque só o prefixo `agente/` passa sozinho. Se você tem uma
+rotina que publica sozinha (por exemplo, uma que dá push no branch principal todo dia), ela passa a ser segurada e avisa o
+motivo. Para ela voltar a publicar, peça ao Admin para liberar aquele agente (`dgclaw agente publicar-sozinho <agente>
+ligar`) e reinicie o agente quando ele estiver ocioso. Quem não tem rotina assim não precisa fazer nada. A liberação não se
+perde ao atualizar, reparar ou recriar o agente.
 
 Um agente que estava parado quando você atualizou guarda o container antigo, que ainda não tem a proteção. Se você só o
 iniciar, ele trabalha sem a trava. Quando for usar um agente parado, inicie (`sudo dgclaw agente iniciar <agente>`) e logo
 em seguida recrie (`sudo dgclaw agente recriar <agente>`): recriar um agente parado, sem iniciar antes, não muda nada. A proteção passa a valer em
 cada agente a partir da sessão que sobe depois de ele ter o container novo: nos agentes que estavam ligados, o
 `dgclaw atualizar` já recria o container, e a conversa que estava aberta só muda quando for reiniciada.
+
+Se depois de atualizar um card não abrir e disser que a trava de publicação não está funcionando, o runner instalado está
+incompleto. Rode `sudo dgclaw atualizar` de novo e depois `sudo dgclaw agente recriar <agente>`. Enquanto isso a conversa
+principal continua abrindo, e ela avisa você no chat.
 
 ## [1.2.2] - 2026-12-16
 

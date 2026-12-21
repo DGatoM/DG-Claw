@@ -8,6 +8,21 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - Trava de publicação por lista de proibidos nunca fecha (três rodadas de revisão bloqueadas)
+- **Sintoma:** a revisão adversarial do PR da trava de publicação bloqueou três rodadas seguidas, sempre achando uma forma
+  nova de publicar que a trava não conhecia (`gh release new`, `-XDELETE` colado, `--disable-auto=false`, `gh api` de
+  escrita, MCP `push_files`, branch principal com outro nome) ou um caminho de falha aberta (módulo compilado faltando,
+  comando acima de 10 mil caracteres, `travaConversa: false`, mensagem do Telegram marcada `isMeta` herdando o dono).
+- **Causa:** a trava listava o que é perigoso. Cada rodada consertava os casos achados e deixava de fora o seguinte, porque a
+  lista do que publica é aberta (o git, o gh e os servidores MCP ganham comandos novos), e a leitura do `.git` para adivinhar
+  o branch principal dependia de um arquivo que pode estar desatualizado.
+- **Correção:** inverter a regra. Só passa sem o dono a forma conhecida (`git push --no-follow-tags <remoto>
+  HEAD:refs/heads/agente/<nome>`, uma lista curta de `gh`, MCP de leitura e de abrir pull request); todo o resto espera o dono.
+  A falha também fecha: exceção ao analisar, comando longo que parece publicar e gancho que não funciona (autoteste) negam.
+- **Regra:** trava por lista de proibidos nunca fecha. Aceite só a forma conhecida e negue o resto, e faça toda falha da
+  própria trava (arquivo faltando, exceção, limite de tamanho) negar em vez de passar. Se a mesma classe de achado voltar pela
+  terceira rodada, pare de corrigir caso a caso e revise o plano.
+
 ### 2026-12-21 - Rotina ou card publicava na main sem o dono presente
 - **Sintoma:** uma rotina de madrugada ou um card sem o dono presente dava `git push` na main, `gh pr merge` e
   `gh release create`, e a publicação chegava aos alunos sem ninguém ter aprovado.

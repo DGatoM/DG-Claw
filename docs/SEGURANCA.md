@@ -178,9 +178,10 @@ aí a máscara não o reconhece.
 
 ## Publicação sem o dono
 
-Rotina, card e subagente não publicam sozinhos. Um gancho que roda antes de cada comando (Claude e Codex) nega o `git push`
-para o branch principal ou de tag, o `gh pr merge`, o `gh release`, o `npm publish` e as ferramentas MCP que juntam pull
-request ou criam release, a menos que o turno tenha sido aberto por uma mensagem do dono no chat da conversa principal. O
+Rotina, card e subagente não publicam sozinhos. Um gancho que roda antes de cada comando (Claude e Codex) só deixa passar
+a forma conhecida: o `git push` para um branch `agente/<nome>`, uma lista curta de comandos `gh` e as ferramentas MCP de leitura,
+pull request e comentário. Todo o resto (push no branch principal ou em outro nome, `gh pr merge`, `gh release`, `npm publish`,
+ferramentas MCP que gravam ou juntam) espera o dono: um turno aberto por uma mensagem dele no chat da conversa principal. O
 dono libera um agente com `dgclaw agente publicar-sozinho`. A trava segura o descuido, não um comando montado para
 enganá-la; a barreira que não depende do agente é a proteção do branch no GitHub. O desenho e os limites estão em
 [TRAVA-DE-PUBLICACAO.md](TRAVA-DE-PUBLICACAO.md).
