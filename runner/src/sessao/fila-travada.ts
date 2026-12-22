@@ -74,10 +74,7 @@ function haComandoEmSegundoPlano(s: Sessao): boolean {
     }
     const raiz = pais.get(s.proc.pid);
     if (!raiz) return true;
-    // O encerramento sinaliza o grupo inteiro, e um processo cujo pai já saiu continua no grupo sem descender do CLI.
     const descende = (pid: number): boolean => {
-      if (pid === s.proc!.pid) return false;
-      if (pais.get(pid)?.grupo === s.proc!.pid) return true;
       for (let p = pais.get(pid), n = 0; p && n < 64; p = pais.get(p.pai), n += 1) if (p.pai === s.proc!.pid) return true;
       return false;
     };
@@ -88,7 +85,10 @@ function haComandoEmSegundoPlano(s: Sessao): boolean {
         return false; // terminou agora
       }
     };
-    return [...pais].some(([pid, p]) => descende(pid) && ((p.inicio - raiz.inicio) / TIQUES_POR_SEGUNDO > SUBIDA_DO_CLI_S || ehComando(pid)));
+    // O encerramento sinaliza o grupo inteiro. Os servidores MCP são filhos do CLI: quem está no grupo sem descender dele é um
+    // comando cujo shell já saiu, com qualquer idade.
+    const orfaoNoGrupo = (pid: number, grupo: number): boolean => pid !== s.proc!.pid && grupo === s.proc!.pid && !descende(pid);
+    return [...pais].some(([pid, p]) => orfaoNoGrupo(pid, p.grupo) || (descende(pid) && ((p.inicio - raiz.inicio) / TIQUES_POR_SEGUNDO > SUBIDA_DO_CLI_S || ehComando(pid))));
   } catch (err) {
     log.aviso(s.a("fila"), `não consegui ver se há comando em segundo plano (${err instanceof Error ? err.message : err}); não libero o reinício`);
     return true;

@@ -29,7 +29,7 @@ const { cabecalhoDoRunner, caminhoDoToken } = require('./runner-token');
 const TETO_MENSAGENS = 400;
 
 const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
-const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}/?${INVISIVEIS}${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
+const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
 // (Havia aqui um CACHE_MS de 1,5 s. Saiu em 01/10/2026: o cache da conversa vale
 // pela assinatura do arquivo, sem prazo. Ver o comentário dentro de mensagens().)
 

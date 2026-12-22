@@ -781,6 +781,7 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
   const reterEste = (motivo: string, suspender: boolean) => {
     // A suspensão é do TERMINAL: vale também para um envio direto (sem item de fila para reter). O texto dele pode continuar na
     // caixa, e acabar() solta a fila logo depois: sem ela, o próximo pedido seria digitado por cima dele.
+    if (suspender && !envio) s.escritaDeForaEm = Date.now(); // ver pararComCaixaSuja
     if (suspender && (!envio || envio.aguardando)) suspenderPorRascunho(s);
     if (!envio?.aguardando) return;
     reter(s, envio.item, motivo);

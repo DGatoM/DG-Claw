@@ -187,4 +187,7 @@ test('envelope: caractere invisível no meio do delimitador não fecha nem forja
   assert.equal(semInvisiveis.match(/<\/dgchat/g).length, 1);
   assert.equal(semInvisiveis.match(/<dgchat/g).length, 1);
   assert.ok(envelope.endsWith('e < b</dgchat>'));
+  const inicio = Date.now();
+  montarEnvelope({ from: 'Ana', chat: 'c', msg: 'm', ts: 't', text: '<' + Z.repeat(200000) });
+  assert.ok(Date.now() - inicio < 1000, 'custo linear com muitos invisíveis');
 });

@@ -479,9 +479,19 @@ test("comando em segundo plano: um processo nascido bem depois do CLI segura o r
     await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o comando segurar o reinício");
     // Nascido junto com o CLI: um servidor MCP não segura, um comando do agente segura.
     campos[19] = linha.slice(linha.lastIndexOf(")") + 2).split(" ")[19];
+    campos[1] = String(pid);
     texto = `999 (node) ${campos.join(" ")}`;
     linhaDeComando = "node\0/srv/mcp/servidor.js\0";
     await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "o servidor MCP não segurar");
+    // Mesma idade, mas o shell que o lançou já saiu: é um comando, qualquer que seja o nome.
+    campos[1] = "1";
+    texto = `999 (rsync) ${campos.join(" ")}`;
+    linhaDeComando = "rsync\0-a\0origem\0destino\0";
+    await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o órfão do grupo segurar");
+    campos[1] = String(pid);
+    texto = `999 (bash) ${campos.join(" ")}`;
+    linhaDeComando = "node\0/srv/mcp/servidor.js\0";
+    await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar sem o órfão");
     linhaDeComando = "/bin/bash\0-c\0source /casa/.claude/shell-snapshots/snapshot-bash-1.sh && backup\0";
     await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o comando do primeiro minuto segurar");
   } finally {
