@@ -25,15 +25,10 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   agentes, falta de memória nem de disco.
 - **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela. O #253
   acrescenta o aviso e a recuperação de uma fila parada.
-- **Como destravar uma instalação antiga, nesta ordem** (pelo terminal do servidor, porque o Admin não recebe o pedido):
-  1. Pare o `dgclaw-admin` e confirme que ele parou (`systemctl is-active dgclaw-admin` responde `inactive`).
-  2. Mova `fila-ocioso/admin.json` (na pasta `.plataforma` do Admin) para uma pasta que só o root lê. Faça isso antes de atualizar:
-     a atualização reinicia o Admin no fim, e no reinício o runner entrega em sequência todos os pedidos pendentes, inclusive
-     os repetidos e os de dias atrás ("cria o agente", "aplique a correção").
-  3. Ligue o `dgclaw-admin` e atualize pelo roteiro da versão instalada ([ATUALIZAR.md](ATUALIZAR.md) e [ASSINATURA.md](ASSINATURA.md)).
-  4. Leia a reserva com o dono e peça de novo só o que ainda vale. Item marcado como `incerto` ou `digitado` pode já ter sido
-     executado (o runner não o reenvia sozinho): confira a conversa e o resultado da ação antes de repetir. Num arquivo com
-     `"versao": 1` essas marcas não existem, e a mesma conferência vale para o primeiro item da lista.
+- **Numa instalação que já está travada, quem destrava é o suporte.** O Admin não recebe o pedido de atualização, e a saída da 1.1.0 tem
+  um roteiro próprio, com conferência da assinatura (seção "Primeira atualização a partir da v1.1.0 publicada" da versão atual do
+  [ASSINATURA.md](https://github.com/DGatoM/DG-Claw/blob/main/docs/ASSINATURA.md)). A fila guarda pedidos de dias atrás, alguns repetidos,
+  e o Admin os recebe quando reinicia: o que ainda vale se combina com o dono antes disso.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
