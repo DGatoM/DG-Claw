@@ -26,11 +26,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
   A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
   acrescenta o aviso e a recuperação de uma fila parada.
-- **Numa instalação que já está travada, quem destrava é o suporte.** O Admin não recebe o pedido de atualização, e a saída da 1.1.0 tem
-  um roteiro próprio, com conferência da assinatura (seção "Primeira atualização a partir da v1.1.0 publicada" da versão atual do
-  [ASSINATURA.md](https://github.com/DGatoM/DG-Claw/blob/main/docs/ASSINATURA.md)). A fila guarda pedidos de dias atrás, alguns repetidos.
-  No reinício o Admin recebe os pendentes, e os de entrega incerta ficam retidos: antes disso, combine com o dono o que ainda vale, e confira
-  a conversa e o resultado da ação antes de reenviar um incerto.
+- **Numa instalação que já está travada, quem destrava é o suporte**, porque o Admin não recebe o pedido de atualização. A fila guarda
+  pedidos antigos e repetidos: ela é conferida com o dono antes de qualquer reinício.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
