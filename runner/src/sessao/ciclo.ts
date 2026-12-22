@@ -77,7 +77,7 @@ const PRAZO_DA_SONDA_MS = 3_000;
 
 /** O vigia segura um flock exclusivo nesta trava enquanto grava o modo seguro, e o kernel a solta se ele morrer.
  *  Na dúvida responde "presa": abrir o terminal com a gravação pela metade é o que não pode. */
-function travaDoVigia(s: Sessao): Promise<"livre" | "presa"> {
+export function travaDoVigia(s: Sessao): Promise<"livre" | "presa"> {
   const trava = path.join(s.descritor.config.cwd, ".dgclaw", "modo-seguro.lock");
   const duvida = (motivo: string): "presa" => {
     log.erro(s.a("pty"), `não consegui conferir a trava do modo seguro (${trava}): ${motivo}; trato como presa`, "conferir se o comando flock existe neste serviço e se ele lê o arquivo");
@@ -129,15 +129,20 @@ function sondarTrava(s: Sessao, p: Pausa): void {
   p.timer.unref();
 }
 
-export type ResultadoDaPausa = "pausada" | "cancelada" | "nao-morreu" | "sem-trava";
+export type ResultadoDaPausa = "pausada" | "cancelada" | "nao-morreu" | "sem-trava" | "nao-gravou";
 
 /** Entra em pausa, põe a conversa atual em quarentena e para o terminal, tudo na parte síncrona (nenhum await entre a conferência
  *  da revisão, feita por quem chama, e a pausa). Só responde "pausada" com a contenção confirmada e o vigia segurando a trava.
- *  Nas falhas a pausa acaba e a quarentena fica. */
+ *  Nas falhas a pausa acaba e a quarentena fica, a não ser que ela não tenha sido gravada: aí nada muda e o terminal segue. */
 export function pausar(s: Sessao): Promise<ResultadoDaPausa> {
   const p = entrarEmPausa(s);
-  const jaParado = s.quarentena?.naoReabrir && s.quarentena.sessionId === s.estado.sessionId;
-  s.guardarQuarentena({ sessionId: s.estado.sessionId, ...(jaParado ? { naoReabrir: true as const } : {}) });
+  const anterior = s.quarentena;
+  const jaParado = anterior?.naoReabrir && anterior.sessionId === s.estado.sessionId;
+  if (!s.guardarQuarentena({ sessionId: s.estado.sessionId, ...(jaParado ? { naoReabrir: true as const } : {}) })) {
+    s.quarentena = anterior;
+    encerrarPausa(s, "não consegui gravar a quarentena");
+    return Promise.resolve("nao-gravou");
+  }
   let parada: Promise<boolean> = Promise.resolve(true);
   if (s.proc) parada = pararEEsperar(s, "pausa a pedido do vigia");
   else s.parar("pausa a pedido do vigia");

@@ -13,7 +13,7 @@
 // não com um 500 genérico.
 import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Pausa } from "./sessao/ciclo.js";
+import { type Pausa, travaDoVigia } from "./sessao/ciclo.js";
 import type { Sessao } from "./sessao.js";
 import type { GerenteDeSessoes, Recusa } from "./sessoes.js";
 import { ultimasMensagens } from "./transcript.js";
@@ -43,14 +43,30 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
   });
 }
 
-/** Reinício e modo seguro pedidos por diagnóstico levam a `revisao` que o vigia leu no card; o runner a confere imediatamente antes de
- *  parar o terminal. Corpo vazio é o reinício manual do dono e segue. Corpo ilegível, truncado, JSON inválido ou `revisao` que não é um
- *  texto no formato `<id>:<contador>` recusa com 400, e uma revisão que já não é a de agora recusa com 409, as duas ANTES de tocar no
- *  terminal. Devolve true quando pode seguir; senão a resposta já foi enviada. */
+function respostaRevisaoDiferente(res: http.ServerResponse, sessao: Sessao, pedida: string): void {
+  json(res, { success: false, error: `O estado de ${sessao.id} já não é o que foi diagnosticado (revisão ${pedida}, agora ${sessao.revisao}): a sessão mudou desde o diagnóstico, então não mexi nela.`, howToFix: "reler o estado do agente (GET /api/agents/:id) e decidir de novo; agir só se o problema continuar", code: "REVISAO_DIFERENTE" }, 409);
+}
+
+function respostaJaEmPausa(res: http.ServerResponse, sessao: Sessao): void {
+  json(res, { success: false, error: `A sessão ${sessao.id} já está em pausa.`, howToFix: "esperar o modo seguro em andamento terminar", code: "JA_EM_PAUSA" }, 409);
+}
+
+function respostaSemTrava(res: http.ServerResponse, sessao: Sessao, efeito: string): void {
+  json(res, { success: false, error: `Ninguém segura a trava do modo seguro de ${sessao.id}: ${efeito}.`, howToFix: "pedir o modo seguro pelo scripts/modo-seguro.sh, que segura a trava enquanto grava", code: "SEM_TRAVA_DO_VIGIA" }, 409);
+}
+
+function respostaCancelada(res: http.ServerResponse, sessao: Sessao): void {
+  json(res, { success: false, error: `O dono apertou Parar durante o modo seguro de ${sessao.id}: não abri nada.`, howToFix: "a próxima mensagem do dono abre uma conversa nova", code: "CANCELADO_PELO_DONO" }, 409);
+}
+
 function respostaModoSeguro(res: http.ServerResponse, sessao: Sessao): void {
   json(res, { success: false, error: `O modo seguro de ${sessao.id} está em andamento: o terminal fica parado até o vigia terminar de gravar.`, howToFix: "esperar até 2 minutos e tentar de novo", code: "MODO_SEGURO_EM_ANDAMENTO" }, 409);
 }
 
+/** Reinício e modo seguro pedidos por diagnóstico levam a `revisao` que o vigia leu no card; o runner a confere imediatamente antes de
+ *  parar o terminal. Corpo vazio é o reinício manual do dono e segue. Corpo ilegível, truncado, JSON inválido ou `revisao` que não é um
+ *  texto no formato `<id>:<contador>` recusa com 400, e uma revisão que já não é a de agora recusa com 409, as duas ANTES de tocar no
+ *  terminal. Devolve true quando pode seguir; senão a resposta já foi enviada. */
 async function conferirRevisao(req: http.IncomingMessage, res: http.ServerResponse, sessao: Sessao, obrigatoria = false, revive = false): Promise<boolean> {
   let corpo: Record<string, unknown>;
   try {
@@ -63,7 +79,7 @@ async function conferirRevisao(req: http.IncomingMessage, res: http.ServerRespon
   // "revisao" é o pedido manual do dono, que segue.
   if (revive && sessao.quarentena?.naoReabrir && (sessao.pausa || (!sessao.temPtyVivo() && "revisao" in corpo))) {
     sessao.encerrarPausa("o dono mandou parar");
-    json(res, { success: false, error: `O dono apertou Parar durante o modo seguro de ${sessao.id}: não abri nada.`, howToFix: "a próxima mensagem do dono abre uma conversa nova", code: "CANCELADO_PELO_DONO" }, 409);
+    respostaCancelada(res, sessao);
     return false;
   }
   // Em pausa do modo seguro, o /revive só vale com a revisão que o /pausar devolveu.
@@ -85,7 +101,7 @@ async function conferirRevisao(req: http.IncomingMessage, res: http.ServerRespon
     return false;
   }
   if (pedida !== sessao.revisao) {
-    json(res, { success: false, error: `O estado de ${sessao.id} já não é o que foi diagnosticado (revisão ${pedida}, agora ${sessao.revisao}): a sessão mudou desde o diagnóstico, então não mexi nela.`, howToFix: "reler o estado do agente (GET /api/agents/:id) e decidir de novo; agir só se o problema continuar", code: "REVISAO_DIFERENTE" }, 409);
+    respostaRevisaoDiferente(res, sessao, pedida);
     return false;
   }
   return true;
@@ -504,7 +520,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
             // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
             // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.
-            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && (sessao.estado.vida?.situacao === "desistiu" || sessao.quarentena !== null) && mensagemDoDono(texto);
+            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && (sessao.estado.vida?.situacao === "desistiu" || sessao.quarentena !== null || sessao.retomadaCancelada) && mensagemDoDono(texto);
             if (acordaPrincipal) {
               log.info(sessao.a("entrada"), "mensagem do dono com a principal parada: subo a conversa (a mensagem sai quando ela ficar ociosa)");
               sessao.subir("retomar").catch((err: unknown) =>
@@ -710,8 +726,23 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             return;
           }
           if (!(await conferirRevisao(req, res, sessao, true))) return;
+          const conferida = sessao.revisao;
           if (sessao.pausa) {
-            json(res, { success: false, error: `A sessão ${sessao.id} já está em pausa.`, howToFix: "esperar o modo seguro em andamento terminar", code: "JA_EM_PAUSA" }, 409);
+            respostaJaEmPausa(res, sessao);
+            return;
+          }
+          // A trava é conferida antes de tocar na sessão: um pedido atrasado, com o vigia já fora, não derruba o trabalho.
+          if ((await travaDoVigia(sessao)) === "livre") {
+            respostaSemTrava(res, sessao, "não parei nem gravei nada");
+            return;
+          }
+          // A sessão pode ter mudado durante a conferência. Daqui até o começo de pausar() não há await.
+          if (sessao.revisao !== conferida) {
+            respostaRevisaoDiferente(res, sessao, conferida);
+            return;
+          }
+          if ((sessao.pausa as Pausa | null) !== null) {
+            respostaJaEmPausa(res, sessao);
             return;
           }
           const resultado = await sessao.pausar();
@@ -720,7 +751,9 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           } else if (resultado === "nao-morreu") {
             json(res, { success: false, error: `O terminal de ${sessao.id} não morreu a tempo: a pausa foi desfeita e nada foi gravado.`, howToFix: "conferir o processo do agente no servidor e tentar de novo", code: "TERMINAL_NAO_MORREU" }, 409);
           } else if (resultado === "sem-trava") {
-            json(res, { success: false, error: `Ninguém segura a trava do modo seguro de ${sessao.id}: a pausa foi desfeita.`, howToFix: "pedir o modo seguro pelo scripts/modo-seguro.sh, que segura a trava enquanto grava", code: "SEM_TRAVA_DO_VIGIA" }, 409);
+            respostaSemTrava(res, sessao, "a pausa foi desfeita");
+          } else if (resultado === "nao-gravou") {
+            json(res, { success: false, error: `Não consegui gravar a quarentena de ${sessao.id}: não parei o terminal.`, howToFix: "conferir o espaço em disco e a permissão da pasta de estado do agente e pedir de novo", code: "QUARENTENA_NAO_GRAVADA" }, 409);
           } else {
             json(res, { success: true, data: { pausada: true, revisao: (sessao.pausa as Pausa | null)?.revisao } });
           }
@@ -761,8 +794,14 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             sessao.vagaReservada = true;
           }
           try {
+            const jaParado = sessao.quarentena?.naoReabrir === true;
             // Uma operação só (espera o claude antigo morrer, sobe o novo): ver reviver() em sessao/ciclo.ts, que também encerra a pausa.
             await sessao.reviver();
+            // O Parar chegou com a subida deste pedido ainda em preparo: nada abriu, e o vigia precisa saber.
+            if (!jaParado && sessao.quarentena?.naoReabrir) {
+              respostaCancelada(res, sessao);
+              return;
+            }
             json(res, { success: true, data: visao(sessao, false) });
           } finally {
             if (reservou) sessao.vagaReservada = false;
@@ -774,7 +813,8 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           // Para o PTY e responde. NÃO apaga casa, descritor nem conversa: apagar
           // o trabalho de um cliente por uma chamada de API é exatamente o tipo
           // de coisa que precisa de uma mão humana e de um caminho separado.
-          sessao.encerrarPausa("remove pedido por API");
+          // Em pausa o vigia ainda grava: a pausa continua até ele terminar, e o /revive dele vem cancelado.
+          if (sessao.pausa) sessao.naoReabrirSozinha();
           sessao.parar("remove pedido por API");
           json(res, {
             success: true,

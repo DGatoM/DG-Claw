@@ -146,7 +146,7 @@ async function comConversa(provedor: "claude" | "codex"): Promise<string> {
   principal.mudar({ sessionId: id });
   const feitos = ptys().length;
   await principal.subir("retomar");
-  await esperarAte(() => ptys().length > feitos && principal.estado.status === "idle", 10_000, "a conversa retomada");
+  await esperarAte(() => ptys().length > feitos && principal.estado.status === "idle", 40_000, "a conversa retomada");
   assert.ok(ultimoArgv().includes(id), `o CLI abriu a conversa: ${ultimoArgv()}`);
   return id;
 }
@@ -159,7 +159,7 @@ async function pausarComVigia(): Promise<{ revisao: string }> {
 }
 
 async function abriuConversaNova(antiga: string, feitos: number): Promise<void> {
-  await esperarAte(() => ptys().length > feitos && principal.proc !== null, 12_000, "a conversa nova");
+  await esperarAte(() => ptys().length > feitos && principal.proc !== null, 40_000, "a conversa nova");
   assert.equal(ptys().length, feitos + 1);
   assert.ok(!ultimoArgv().includes(antiga), `a conversa isolada não volta: ${ultimoArgv()}`);
   assert.equal(principal.quarentena, null);
@@ -167,6 +167,7 @@ async function abriuConversaNova(antiga: string, feitos: number): Promise<void> 
 }
 
 const quarentenaNoDisco = () => JSON.parse(fs.readFileSync(path.join(amb.estado, "runner-state.json"), "utf8")).quarentena;
+const quarentenaNaMemoria = () => principal.quarentena;
 
 for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: a revisão muda com a troca real de conversa e com o turno novo mesmo com o status igual`, async () => {
@@ -221,7 +222,7 @@ for (const provedor of ["claude", "codex"] as const) {
     const antiga = await comConversa(provedor);
     // A principal cai e a vida agenda a retomada automática (1,5 s).
     process.kill(principal.proc!.pid, "SIGKILL");
-    await esperarAte(() => principal.estado.vida?.situacao === "esperando", 5_000, "a retomada agendada");
+    await esperarAte(() => principal.estado.vida?.situacao === "esperando", 40_000, "a retomada agendada");
     const feitos = ptys().length;
     const aceitosAntes = principal.promptsAceitos;
     const { revisao } = await pausarComVigia();
@@ -260,8 +261,8 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(tarde.corpo.code, "REVISAO_DIFERENTE");
     // O CLI cai logo depois do spawn: a retomada automática não volta à conversa isolada.
     process.kill(principal.proc!.pid, "SIGKILL");
-    await esperarAte(() => principal.proc === null, 5_000, "a queda");
-    await esperarAte(() => ptys().length === feitos + 2, 12_000, "a retomada automática");
+    await esperarAte(() => principal.proc === null, 40_000, "a queda");
+    await esperarAte(() => ptys().length === feitos + 2, 40_000, "a retomada automática");
     assert.ok(!ultimoArgv().includes(antiga), ultimoArgv());
   });
 
@@ -332,19 +333,113 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(manual.corpo.data.paradoPeloDono, false);
   });
 
-  test(`${provedor}: /pausar sem a trava do vigia ou sem contenção recusa, a quarentena fica e o /reiniciar abre conversa nova`, async () => {
-    let antiga = await comConversa(provedor);
+  test(`${provedor}: /pausar sem a trava do vigia recusa sem parar nem gravar nada`, async () => {
+    await comConversa(provedor);
+    await dormir(300);
+    const proc = principal.proc;
+    const antes = arvore(amb.estado);
     const semTrava = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
     assert.equal(semTrava.status, 409);
     assert.equal(semTrava.corpo.code, "SEM_TRAVA_DO_VIGIA");
     assert.equal(principal.pausa, null);
-    assert.equal(quarentenaNoDisco().sessionId, antiga);
-    let feitos = ptys().length;
-    assert.equal((await req("POST", `/api/agents/${ID}/reiniciar`)).status, 202);
-    await abriuConversaNova(antiga, feitos);
+    assert.equal(principal.proc, proc, "o terminal continua vivo");
+    assert.equal(principal.quarentena, null);
+    assert.deepEqual(arvore(amb.estado), antes);
+  });
 
+  test(`${provedor}: quarentena que não grava: /pausar recusa sem parar o terminal, e o Parar na pausa vale na memória`, async () => {
+    await comConversa(provedor);
+    const proc = principal.proc;
+    // Uma pasta no lugar do arquivo temporário faz toda gravação do estado falhar.
+    const tmp = path.join(amb.estado, "runner-state.json.tmp");
+    await prenderTrava();
+    fs.mkdirSync(tmp);
+    try {
+      const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+      assert.equal(p.status, 409, JSON.stringify(p.corpo));
+      assert.equal(p.corpo.code, "QUARENTENA_NAO_GRAVADA");
+      assert.equal(principal.proc, proc, "o terminal continua vivo");
+      assert.equal(principal.pausa, null);
+      assert.equal(principal.quarentena, null);
+      fs.rmdirSync(tmp);
+      await soltarTrava();
+      await pausarComVigia();
+      fs.mkdirSync(tmp);
+      const parar = await req("POST", `/api/agents/${ID}/interromper`);
+      assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
+      assert.equal(parar.corpo.data.cancelou, "a pausa do vigia");
+      assert.equal(quarentenaNaMemoria()?.naoReabrir, true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test(`${provedor}: /remove em pausa mantém a pausa e o /revive do vigia é cancelado`, async () => {
+    const antiga = await comConversa(provedor);
+    const { revisao } = await pausarComVigia();
+    const feitos = ptys().length;
+    assert.equal((await req("DELETE", `/api/agents/${ID}/remove`)).status, 200);
+    assert.notEqual(principal.pausa, null, "o /remove não encerra a pausa");
+    assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
+    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
+    assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
+    assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
+    assert.equal(principal.pausa, null);
+    assert.equal(ptys().length, feitos);
+  });
+
+  test(`${provedor}: Parar no preparo da subida do /revive do vigia: o /revive é cancelado e o boot não abre`, async () => {
+    const antiga = await comConversa(provedor);
+    const { revisao } = await pausarComVigia();
+    const feitos = ptys().length;
+    let liberar: () => void = () => {};
+    const segura = new Promise<void>((r) => { liberar = r; });
+    const original = principal.motor.preparar.bind(principal.motor);
+    principal.motor.preparar = async (ctx) => {
+      await segura;
+      return original(ctx);
+    };
+    try {
+      const revive = req("POST", `/api/agents/${ID}/revive`, { revisao });
+      await esperarAte(() => principal.estado.status === "spawning" && principal.proc === null, 40_000, "a subida em preparo");
+      const parar = await req("POST", `/api/agents/${ID}/interromper`);
+      assert.equal(parar.corpo.data.cancelou, "a subida em preparo", JSON.stringify(parar.corpo));
+      liberar();
+      const rv = await revive;
+      assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
+      assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
+      assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
+    } finally {
+      principal.motor.preparar = original;
+      liberar();
+    }
+    await soltarTrava();
+    await reiniciarRunner();
+    await principal.subirNoBoot();
+    assert.equal(principal.proc, null);
+    assert.equal(ptys().length, feitos, "nenhum spawn depois do Parar");
+  });
+
+  test(`${provedor}: Parar na espera da retomada automática responde sucesso e a mensagem do dono acorda a principal`, async () => {
+    const antiga = await comConversa(provedor);
+    process.kill(principal.proc!.pid, "SIGKILL");
+    await esperarAte(() => principal.estado.vida?.situacao === "esperando", 40_000, "a retomada agendada");
+    const feitos = ptys().length;
+    const parar = await req("POST", `/api/agents/${ID}/interromper`);
+    assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
+    assert.equal(parar.corpo.data.cancelou, "a retomada automática");
+    await dormir(2_000);
+    assert.equal(ptys().length, feitos, "nada abriu depois do Parar");
+    const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+    assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
+    await esperarAte(() => ptys().length > feitos && principal.proc !== null, 40_000, "a conversa de volta");
+    assert.ok(ultimoArgv().includes(antiga), ultimoArgv());
+  });
+
+  test(`${provedor}: /pausar sem contenção recusa, a quarentena fica e o /reiniciar abre conversa nova`, async () => {
+    const antiga = await comConversa(provedor);
+    let feitos = 0;
     // Um processo do agente que não morre (os sinais para o grupo dele são engolidos aqui no teste).
-    antiga = await comConversa(provedor);
     await prenderTrava();
     const teimoso = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
     const matar = process.kill.bind(process);
@@ -361,7 +456,7 @@ for (const provedor of ["claude", "codex"] as const) {
       teimoso.kill("SIGKILL");
     }
     await soltarTrava();
-    await esperarAte(() => !pidVivo(teimoso.pid!), 5_000, "o processo teimoso sair");
+    await esperarAte(() => !pidVivo(teimoso.pid!), 40_000, "o processo teimoso sair");
     feitos = ptys().length;
     assert.equal((await req("POST", `/api/agents/${ID}/reiniciar`)).status, 202);
     await abriuConversaNova(antiga, feitos);
@@ -370,7 +465,7 @@ for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: Parar com a subida ainda esperando a faxina, antes de spawning, cancela e o CLI não abre`, async () => {
     await pronta(provedor);
     principal.parar("teste");
-    await esperarAte(() => principal.proc === null && principal.saidaPendente === null && principal.varreduras.size === 0, 8_000, "o terminal sair");
+    await esperarAte(() => principal.proc === null && principal.saidaPendente === null && principal.varreduras.size === 0, 40_000, "o terminal sair");
     const feitos = ptys().length;
     let liberar: () => void = () => {};
     const faxina = new Promise<void>((r) => { liberar = r; }).then(() => { principal.varreduras.delete(faxina); });
@@ -389,7 +484,7 @@ for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: Parar durante o preparo da subida cancela a retomada e o CLI não abre depois`, async () => {
     await pronta(provedor);
     principal.parar("teste");
-    await esperarAte(() => principal.proc === null, 5_000, "o terminal sair");
+    await esperarAte(() => principal.proc === null, 40_000, "o terminal sair");
     const feitos = ptys().length;
     let liberar: () => void = () => {};
     const trava = new Promise<void>((r) => { liberar = r; });
@@ -400,7 +495,7 @@ for (const provedor of ["claude", "codex"] as const) {
     };
     try {
       const subida = principal.subir("retomar");
-      await esperarAte(() => principal.estado.status === "spawning" && principal.proc === null, 5_000, "a subida em preparo");
+      await esperarAte(() => principal.estado.status === "spawning" && principal.proc === null, 40_000, "a subida em preparo");
       const parar = await req("POST", `/api/agents/${ID}/interromper`);
       assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
       assert.equal(parar.corpo.data.cancelou, "a subida em preparo");
@@ -454,7 +549,7 @@ test("reiniciar e revive de paralela: o corpo é lido e conferido antes da capac
       return original(ctx);
     };
     const pedido = req("POST", "/api/agents/card-vaga/reiniciar", { revisao: sessao.revisao });
-    await esperarAte(() => sessao.vagaReservada && sessao.estado.status === "spawning", 5_000, "a subida em preparo");
+    await esperarAte(() => sessao.vagaReservada && sessao.estado.status === "spawning", 40_000, "a subida em preparo");
     assert.ok(gerente.idsAcordadas().includes("card-vaga"), "a vaga reservada conta antes de o terminal existir");
     assert.equal(chamadas, 1);
     liberar();

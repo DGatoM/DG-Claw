@@ -560,10 +560,13 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 - **Pausa e quarentena (`POST /pausar`).** É o primeiro passo do modo seguro pelo vigia. Com a revisão certa, o runner grava no arquivo
   de estado `quarentena: {sessionId}`, para o terminal e só responde 200 com a contenção confirmada (saídas, varreduras e processos
   largados) e com a trava do vigia (`<casa>/.dgclaw/modo-seguro.lock`, flock exclusivo) presa. A resposta traz a `revisao` que o
-  `/revive` seguinte precisa mandar. Falhas: 409 `TERMINAL_NAO_MORREU` ou `SEM_TRAVA_DO_VIGIA`; a pausa acaba e a quarentena fica.
+  `/revive` seguinte precisa mandar. A trava é conferida antes de tocar na sessão: solta, a resposta é 409 `SEM_TRAVA_DO_VIGIA` sem parar
+  nem gravar nada. Se a quarentena não puder ser gravada, o terminal segue e a resposta é 409 `QUARENTENA_NAO_GRAVADA`. Depois da pausa,
+  409 `TERMINAL_NAO_MORREU` ou `SEM_TRAVA_DO_VIGIA` encerram a pausa e a quarentena fica.
 - **Quanto a pausa dura.** Enquanto o vigia segura a trava (não há prazo). O runner confere a trava a cada 5 s (`flock -n -s`); solta
   sem `/revive`, ele abre a sessão. Na pausa nada abre o terminal: mensagens e rotinas entram na fila; `/reiniciar`, `/resume` e o
-  `/revive` sem a revisão da pausa respondem 409 `MODO_SEGURO_EM_ANDAMENTO`; `/remove` encerra a pausa. Se o runner reiniciar no
+  `/revive` sem a revisão da pausa respondem 409 `MODO_SEGURO_EM_ANDAMENTO`; `/remove` para o terminal,
+  marca `naoReabrir` e deixa a pausa até o vigia terminar (o `/revive` dele recebe 409 `CANCELADO_PELO_DONO`). Se o runner reiniciar no
   meio da gravação, o vigia recebe esse 409 no `/revive`, não trata como falha e avisa que o recado não foi entregue.
 - **Quarentena.** A conversa em quarentena nunca é retomada: qualquer pedido de retomar (boot, mensagem, `/resume`, `/reiniciar`)
   abre uma conversa nova, ou entra em pausa se o vigia ainda segura a trava. Ela sai do estado na mesma gravação que registra a conversa
@@ -572,7 +575,10 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   o fim da pausa nem o boot abrem a sessão. Se o runner reiniciou e a pausa sumiu, o `/revive` com `revisao` recebe o mesmo 409 (sem
   `revisao` é o pedido manual do dono, que abre). Enquanto isso o card leva `paradoPeloDono: true` e o vigia só observa. A próxima
   mensagem do dono abre a conversa nova. O Parar durante o preparo de uma subida
-  também responde com `cancelou`, e o terminal não abre depois.
+  também responde com `cancelou`, e o terminal não abre depois; com quarentena, marca `naoReabrir`, e o `/revive` cuja subida foi
+  cancelada recebe 409 `CANCELADO_PELO_DONO`.
+- **Parar na espera da retomada automática.** Responde 200 com `cancelou: "a retomada automática"`, e a próxima mensagem do dono
+  sobe a conversa. Vale em memória: se o runner reiniciar, o boot retoma sozinho.
 - **Mensagem do dono depois da desistência.** Com a vida em `desistiu` e a principal sem terminal, a mensagem do dono pelo chat
   (`POST /input` com `injectWhenIdle` e o envelope `<dgchat ...>` sem `colaborador_id`) entra na fila e sobe a conversa
   (`acordando: true` na resposta); ela sai quando a sessão ficar ociosa. Rotina, `<plataforma>`, canal externo e colaborador só

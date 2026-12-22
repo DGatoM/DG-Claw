@@ -39,7 +39,8 @@ resposta é 409 `NAO_TRABALHANDO` e nada é enviado. O sucesso só vale com HTTP
 outra resposta 2xx é tratada como entrega incerta (504).
 
 Sem terminal aberto, mas com a volta do agente em preparo (ele ainda abrindo, ou parado pelo modo de segurança), o Parar
-cancela essa volta. Nenhum Esc é escrito, e a resposta é 200 com `cancelado: true` e `trabalhando: false`, sem `enviado_em`.
+cancela essa volta. O mesmo vale na espera da retomada automática
+depois de uma queda: ele só volta quando o dono mandar uma mensagem. Nenhum Esc é escrito, e a resposta é 200 com `cancelado: true` e `trabalhando: false`, sem `enviado_em`.
 
 ### Erros
 

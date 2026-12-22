@@ -67,7 +67,7 @@ test('parar: 2xx que não confirma o envio (204 vazio, success:false, sem enviad
 });
 
 test('parar: sem terminal, o runner confirma que cancelou a volta => 200 com cancelado; texto fora da lista => 504', async () => {
-  for (const cancelou of ['a pausa do vigia', 'a subida em preparo']) {
+  for (const cancelou of ['a pausa do vigia', 'a subida em preparo', 'a retomada automática']) {
     const s = await cenario({ falhaInterromper: { status: 200, corpo: { success: true, data: { enviado: false, cancelou } } } });
     try {
       const r = await para(s);

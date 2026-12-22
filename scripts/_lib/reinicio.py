@@ -468,9 +468,10 @@ def _pausa_recusada(st, corpo, sessao_do_diagnostico):
         return None
     codigo = (corpo or {}).get("code")
     detalhe = codigo or (corpo or {}).get("error") or "sem resposta"
-    if codigo in ("TERMINAL_NAO_MORREU", "SEM_TRAVA_DO_VIGIA"):
+    if codigo in ("TERMINAL_NAO_MORREU", "SEM_TRAVA_DO_VIGIA", "QUARENTENA_NAO_GRAVADA"):
         return falha("seguro", f"o runner não conseguiu pausar a sessão ({detalhe}); nada foi gravado",
-                     "Confira o processo do agente no servidor.")
+                     "Confira o espaço em disco e a permissão da pasta do agente no servidor."
+                     if codigo == "QUARENTENA_NAO_GRAVADA" else "Confira o processo do agente no servidor.")
     if st in (0, 200) or st >= 500:
         # Nao sei se o runner parou o terminal: so fica sem efeito se a MESMA conversa continua de pe (em pausa nao ha terminal).
         card = inject._bunker_estado()
@@ -478,6 +479,30 @@ def _pausa_recusada(st, corpo, sessao_do_diagnostico):
             return falha("seguro", f"não sei se o runner pausou a sessão ({st}: {detalhe}) e não confirmei que ela continua de pé; "
                                    "nada foi gravado", "Confira o agente no painel.")
     return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi gravado")
+
+
+def _pausar_a_pedido(sessao_anterior):
+    """Pedido manual no runner: pausa com a revisao lida agora. Devolve (falha|None, revisao da pausa|None); as duas None quando
+    o runner e antigo, sem revisao no card. Quem pediu e uma pessoa, entao toda recusa vira falha, nunca "sem efeito"."""
+    for tentativa in (1, 2):
+        card = inject._bunker_estado()
+        if card is None:
+            return falha("seguro", "não consegui ler o estado do agente no runner; nada foi gravado",
+                         "Espere um minuto e tente o modo de segurança de novo."), None
+        if not card.get("revisao"):
+            return None, None
+        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": card["revisao"]}, timeout=30)
+        if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
+            if tentativa == 1:
+                continue
+            return falha("seguro", "o agente mudou de estado enquanto eu pedia a pausa, duas vezes seguidas; nada foi gravado",
+                         "Tente o modo de segurança de novo."), None
+        recusa = _pausa_recusada(st, corpo, sessao_anterior)
+        if not recusa:
+            return None, corpo["data"]["revisao"]
+        if recusa.get("semEfeito"):
+            recusa = falha("seguro", recusa["motivo"], "Tente o modo de segurança de novo em um minuto.")
+        return recusa, None
 
 
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
@@ -510,7 +535,7 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
 
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
 
-    # 0. PAUSA. Com a revisao do diagnostico, o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
+    # 0. PAUSA. Com a revisao (do diagnostico, ou lida agora no pedido manual), o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
     # reabertura enquanto este processo segura a trava do modo seguro. So depois disso se grava quarentena, fio, marca e memoria.
     revisao_do_revive = revisao
     if m["modo"] == "bunker" and isinstance(revisao, str) and revisao:
@@ -521,6 +546,10 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
         if recusa:
             return recusa
         revisao_do_revive = corpo["data"]["revisao"]
+    elif m["modo"] == "bunker" and m.get("runner"):
+        recusa, revisao_do_revive = _pausar_a_pedido(sessao_anterior)
+        if recusa:
+            return recusa
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
     quarentena = None

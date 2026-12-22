@@ -1599,21 +1599,24 @@ export DGCLAW_MESA_KEY="chave-de-teste"
   }
 });
 
-test("retomada: Parar durante a espera do reinício (sem PTY, NO_PTY) cancela o reinício e a retomada, e nada é injetado", async () => {
+test("retomada: Parar durante a espera do reinício (sem PTY) responde sucesso, cancela o reinício e a retomada, e nada é injetado", async () => {
   const antes = recados().length;
   const m = await subirClaude({ esperasMs: [1_500, 1_500, 1_500] });
   await trabalhar(m);
   matar(m, "SIGUSR2");
   await esperarAte(() => vida(m)?.situacao === "esperando", 5_000, "a vida entrar em esperando");
   const r = m.s.interromper();
-  assert.equal(r.ok, false);
-  assert.equal(!r.ok && r.code, "NO_PTY");
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(r.cancelou, "a retomada automática");
+  assert.equal(m.s.retomadaCancelada, true, "a próxima mensagem do dono pode acordar a principal");
   assert.equal(lerArquivo(m).sessionId, null, "o cancelamento já está gravado no vida.json antes de a rota responder");
   assert.equal(lerArquivo(m).retomadaEmCurso, false);
   await dormir(4_000);
   assert.equal(m.s.proc, null, "o temporizador do reinício não subiu o terminal");
   assert.equal(entradasDe(m).length, 1);
   assert.equal(recados().length, antes, "nenhum recado foi injetado");
+  await m.s.subir("retomar");
+  assert.equal(m.s.retomadaCancelada, false, "a subida desfaz a marca");
   encerrar(m);
 });
 

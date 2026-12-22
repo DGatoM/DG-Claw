@@ -37,6 +37,8 @@ class Painel:
         self.ws = Path(ws)
         self.status = "idle"
         self.sid = SID_VELHA
+        self.revisao = None  # runner antigo: o card nao leva revisao
+        self.pedidos = []
         self.chamadas = []
         self.digitado = []
         self.autorizacoes = []
@@ -47,7 +49,10 @@ class Painel:
         return p
 
     def estado(self):
-        return {"status": self.status, "sessionId": self.sid, "config": {"cwd": str(self.ws)}}
+        r = {"status": self.status, "sessionId": self.sid, "config": {"cwd": str(self.ws)}}
+        if self.revisao:
+            r["revisao"] = self.revisao
+        return r
 
 
 def fazer_handler(painel):
@@ -89,6 +94,10 @@ def fazer_handler(painel):
             n = int(self.headers.get("content-length") or 0)
             corpo = json.loads(self.rfile.read(n) or b"{}") if n else {}
             painel.chamadas.append(("POST", self.path))
+            painel.pedidos.append((self.path, corpo))
+            if self.path == f"/api/agents/{CARD}/pausar":
+                painel.status = "resumable"
+                return self.responder(200, {"success": True, "data": {"pausada": True, "revisao": "aaaaaaaa:9"}})
             if self.path == f"/api/agents/{CARD}/resume":
                 painel.status = "idle"
                 return self.responder(200, {"success": True, "data": painel.estado()})
@@ -247,6 +256,14 @@ class TestModoSeguroRunner(Base):
         rc, enc, _ = self.rodar("encerrar-modo-seguro")
         self.assertTrue(enc["ok"])
         self.assertFalse((self.ws / ".dgclaw" / "modo-seguro.json").exists())
+
+    def test_modo_seguro_manual_pausa_o_runner_antes_do_revive(self):
+        self.painel.revisao = "aaaaaaaa:5"
+        rc, out, err = self.rodar("seguro", "--origem", "manual")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual([p for p in self.painel.pedidos if p[0].endswith(("/pausar", "/revive"))],
+                         [(f"/api/agents/{CARD}/pausar", {"revisao": "aaaaaaaa:5"}), (f"/api/agents/{CARD}/revive", {"revisao": "aaaaaaaa:9"})])
 
     def test_dry_run_nao_mexe_em_nada(self):
         antes = (self.ws / ".dgclaw" / "chat-tail.md").read_text()

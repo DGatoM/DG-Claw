@@ -303,6 +303,8 @@ export class Sessao extends EventEmitter {
   pausa: Pausa | null = null;
   /** A conversa que o modo seguro isolou (só a principal): nunca é retomada. Persistida no arquivo de estado. */
   quarentena: Quarentena | null = null;
+  /** O dono apertou Parar na espera da retomada automática: a próxima mensagem dele acorda a principal. Só em memória: o boot retoma sozinho. */
+  retomadaCancelada = false;
   /** Subidas pedidas e ainda não terminadas, contadas antes da primeira espera: o Parar sem terminal as cancela. */
   subidasPendentes = 0;
   intervaloDaSondaMs = SONDA_DA_TRAVA_MS;
@@ -839,7 +841,7 @@ export class Sessao extends EventEmitter {
     if (!this.proc) {
       // Na pausa do modo seguro o Parar não a encerra (o vigia ainda grava): marca que nada reabre a conversa sozinho.
       if (this.pausa !== null) {
-        this.guardarQuarentena({ sessionId: this.quarentena ? this.quarentena.sessionId : this.estado.sessionId, naoReabrir: true });
+        this.naoReabrirSozinha();
         log.info(this.a("entrada"), "Parar durante a pausa do modo seguro: a sessão não reabre sozinha");
         return { ok: true, cancelou: "a pausa do vigia", enviadoEm: new Date().toISOString(), statusAntes: this.estado.status, provedor: this.motor.provedor };
       }
@@ -848,9 +850,17 @@ export class Sessao extends EventEmitter {
       if (retomada) {
         const statusAntes = this.estado.status;
         this.geracao++;
+        // A subida cancelada pode ser a que sairia da quarentena: sem a marca, o próximo boot abriria a sessão sem o dono pedir.
+        if (this.quarentena) this.naoReabrirSozinha();
         if (this.estado.status === "spawning") this.mudar({ status: this.estado.sessionId ? "resumable" : "stopped", statusReason: "runner:subida-cancelada" });
         log.info(this.a("entrada"), `Parar sem terminal: cancelei ${retomada}`);
         return { ok: true, cancelou: retomada, enviadoEm: new Date().toISOString(), statusAntes, provedor: this.motor.provedor };
+      }
+      // Espera da retomada automática: quem cancela o temporizador é a vida (ver sessao/vida.ts).
+      if (this.estado.vida?.situacao === "esperando") {
+        this.retomadaCancelada = true;
+        log.info(this.a("entrada"), "Parar durante a espera da retomada automática: a sessão só volta com a próxima mensagem do dono");
+        return { ok: true, cancelou: "a retomada automática", enviadoEm: new Date().toISOString(), statusAntes: this.estado.status, provedor: this.motor.provedor };
       }
       return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora, então não há o que parar.`, comoResolver: "nada a fazer: o próximo envio de mensagem abre a sessão" };
     }
@@ -977,6 +987,7 @@ export class Sessao extends EventEmitter {
   // --- estado ----------------------------------------------------------------
 
   mudar(campos: Partial<AgentState>): void {
+    if (campos.status === "spawning") this.retomadaCancelada = false;
     // O motivo só vale enquanto o status que o pediu vale: trocou de status sem dizer o motivo, ele cai.
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
@@ -1031,9 +1042,21 @@ export class Sessao extends EventEmitter {
     return pausar(this);
   }
 
-  guardarQuarentena(q: Quarentena | null): void {
+  guardarQuarentena(q: Quarentena | null): boolean {
     this.quarentena = q;
-    gravarEstado({ quarentena: q }, this.arquivoDeEstado);
+    return gravarEstado({ quarentena: q }, this.arquivoDeEstado);
+  }
+
+  /** Nada reabre a conversa sozinho: o dono apertou Parar, ou veio um /remove, com o modo seguro em andamento. */
+  naoReabrirSozinha(): void {
+    const sessionId = this.quarentena ? this.quarentena.sessionId : this.estado.sessionId;
+    if (!this.guardarQuarentena({ sessionId, naoReabrir: true })) {
+      log.erro(
+        this.a("entrada"),
+        "a parada vale só na memória deste runner: não consegui gravá-la, e um reinício do runner pode reabrir a conversa",
+        "conferir o espaço em disco e a permissão da pasta de estado do agente",
+      );
+    }
   }
 
   subirNoBoot(): Promise<void> {

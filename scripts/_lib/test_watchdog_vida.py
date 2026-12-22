@@ -481,7 +481,8 @@ class VidaNoWatchdog(unittest.TestCase):
 
     def test_pausa_que_falhou_ou_sem_resposta_conhecida_avisa_sem_gravar_nada(self):
         de_pe = {"status": "idle", "sessionId": "s1"}
-        casos = [((409, {"code": "TERMINAL_NAO_MORREU"}), de_pe, False), ((409, {"code": "SEM_TRAVA_DO_VIGIA"}), de_pe, False)]
+        casos = [((409, {"code": "TERMINAL_NAO_MORREU"}), de_pe, False), ((409, {"code": "SEM_TRAVA_DO_VIGIA"}), de_pe, False),
+                 ((409, {"code": "QUARENTENA_NAO_GRAVADA"}), de_pe, False)]
         for resposta in ((0, None), (500, {"success": False}), (200, {"success": True})):
             casos += [(resposta, de_pe, True), (resposta, {"status": "idle", "sessionId": "s2"}, False),
                       (resposta, {"status": "resumable", "sessionId": "s1"}, False), (resposta, None, False)]
@@ -492,6 +493,36 @@ class VidaNoWatchdog(unittest.TestCase):
             self.assertFalse(x["r"]["ok"])
             self.assertEqual(bool(x["r"].get("semEfeito")), sem_efeito, (resposta, card))
             self.assertEqual(ler.call_count, 0 if resposta[0] == 409 else 1)
+
+    def test_pedido_manual_no_runner_pausa_com_a_revisao_lida_na_hora(self):
+        with mock.patch.object(wd.inject, "_bunker_estado", return_value={"revisao": "aaaaaaaa:5"}):
+            x = self._modo_seguro(lambda rota, *a: self.PAUSA_OK if rota.endswith("/pausar") else (200, {"success": True}), revisao=None)
+        self.assertEqual([(c[0], c[1]) for c in x["chamadas"]],
+                         [("/api/agents/ag/pausar", {"revisao": "aaaaaaaa:5"}), ("/api/agents/ag/revive", {"revisao": "aaaaaaaa:9"})])
+        self.assertEqual(x["chamadas"][0][2], x["antes"], "na hora do /pausar nada tinha sido gravado")
+        # Runner antigo, sem revisao no card: segue como antes, sem pausa.
+        with mock.patch.object(wd.inject, "_bunker_estado", return_value={"status": "idle"}):
+            x = self._modo_seguro(lambda *a: (200, {"success": True}), revisao=None)
+        self.assertEqual([(c[0], c[1]) for c in x["chamadas"]], [("/api/agents/ag/revive", {})])
+
+    def test_pedido_manual_recusado_e_falha_clara_e_revisao_velha_tenta_duas_vezes(self):
+        velha = (409, {"success": False, "code": "REVISAO_DIFERENTE"})
+        with mock.patch.object(wd.inject, "_bunker_estado", side_effect=[{"revisao": "aaaaaaaa:5"}, {"revisao": "aaaaaaaa:6"}]):
+            respostas = iter([velha, self.PAUSA_OK, (200, {"success": True})])
+            x = self._modo_seguro(lambda *a: next(respostas), revisao=None)
+        self.assertEqual([c[1] for c in x["chamadas"]], [{"revisao": "aaaaaaaa:5"}, {"revisao": "aaaaaaaa:6"}, {"revisao": "aaaaaaaa:9"}])
+        for resposta, pedidos in ((velha, 2), ((409, {"success": False, "code": "JA_EM_PAUSA"}), 1)):
+            with mock.patch.object(wd.inject, "_bunker_estado", return_value={"revisao": "aaaaaaaa:5", "status": "idle"}):
+                x = self._modo_seguro(lambda *a, r=resposta: r, revisao=None)
+            self.assertEqual([c[0] for c in x["chamadas"]], ["/api/agents/ag/pausar"] * pedidos, resposta)
+            self.assertFalse(x["r"]["ok"])
+            self.assertFalse(x["r"].get("semEfeito"), resposta)
+            self.assertIn("de novo", x["r"]["comoResolver"])
+            self.assertEqual(x["depois"], x["antes"])
+        with mock.patch.object(wd.inject, "_bunker_estado", return_value=None):
+            x = self._modo_seguro(lambda *a: self.fail("nao devia falar com o runner"), revisao=None)
+        self.assertFalse(x["r"]["ok"])
+        self.assertEqual(x["depois"], x["antes"])
 
     def test_parar_do_dono_no_revive_nao_e_falha_e_nao_manda_recado(self):
         def pedir(rota, corpo, estado):

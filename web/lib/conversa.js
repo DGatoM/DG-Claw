@@ -883,7 +883,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     // Só vale como entregue um 200 com success:true e data.enviado:true; qualquer outro 2xx é entrega incerta.
     const d = c.data && typeof c.data === 'object' ? c.data : null;
     // Sem terminal, o runner confirma que cancelou o que ia abrir: nenhum Esc foi escrito. Lista fechada, como os codes acima.
-    if (r.status === 200 && c.success === true && d && d.enviado === false && ['a pausa do vigia', 'a subida em preparo'].includes(d.cancelou)) {
+    if (r.status === 200 && c.success === true && d && d.enviado === false && ['a pausa do vigia', 'a subida em preparo', 'a retomada automática'].includes(d.cancelou)) {
       log('info', `Parar ${agente.slug} (por ${quem}): o runner cancelou ${d.cancelou}; não havia terminal aberto.`);
       const mensagem = `${agente.nome} não tinha terminal aberto. Cancelei a volta dele: o terminal não abre sozinho agora.`;
       return { status: 200, corpo: { ok: true, agente: agente.slug, cancelado: true, trabalhando: false, mensagem } };

@@ -322,7 +322,8 @@ export function lerEstado(arquivo: string = STATE_FILE): EstadoPersistido {
   }
 }
 
-export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string = STATE_FILE): void {
+/** Devolve true se gravou. A falha vai para o log, e quem não pode seguir sem a gravação confere o retorno. */
+export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string = STATE_FILE): boolean {
   const atual = lerEstado(arquivo);
   const novo: EstadoPersistido = { ...atual, ...estado, atualizadoEm: Date.now() };
   try {
@@ -333,6 +334,7 @@ export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string 
     const tmp = `${arquivo}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(novo, null, 2) + "\n");
     fs.renameSync(tmp, arquivo);
+    return true;
   } catch (err) {
     log.erro(
       "estado",
@@ -340,5 +342,6 @@ export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string 
       `conferir permissão de escrita na pasta. Sem isso o agente perde o vínculo com a ` +
         `sessão no próximo restart e volta como conversa nova`,
     );
+    return false;
   }
 }
