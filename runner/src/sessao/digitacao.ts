@@ -1,9 +1,9 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, caixaVaziaEstavel, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, turnoDoCodexEhDoTexto } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
-import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, telaDeConfiancaDoCodex } from "./telas.js";
+import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, haDialogoNaTela, haMarcaDeDialogoNoFim, telaDeConfiancaDoCodex } from "./telas.js";
 
 /**
  * Digita e ENVIA. Espera a fila de colagem drenar antes do Enter, que é o
@@ -249,12 +249,14 @@ async function digitar(
   }
   // Digitação suspensa (rascunho do dono, diálogo): vale para a chamada direta e também para o item da fila que esperava a
   // vez na cadeia (o dono pode ter começado a escrever nesse meio tempo). Só segue se a tela de AGORA, já sincronizada e com
-  // o terminal quieto, mostrar a caixa vazia. Senão nada é escrito: o item da fila volta intacto para a frente da fila e
+  // a caixa estável, mostrar a caixa vazia. Senão nada é escrito: o item da fila volta intacto para a frente da fila e
   // quem chamou direto recebe o motivo.
   if (s.digitacaoSuspensaEm !== null) {
-    const tela = await s.telaAtualSincronizada();
+    const vazia = await caixaVaziaEstavel(s);
     if (s.proc !== proc) return envio ? naoEscreveu(s, envio, "o terminal foi trocado antes de começar a digitar") : naoEntrou(s, null, "o terminal foi trocado antes de começar a digitar", REENVIAR);
-    if (terminalQuietoParaLerTela(s) && caixaVaziaComProva(s, tela)) {
+    // Um retido que não saiu vem antes deste: o item volta para a fila, que devolve os dois na ordem.
+    if (vazia && envio && s.retidos.some((it) => it.naoEnviado)) return naoEscreveu(s, envio, "há um pedido mais antigo para sair antes");
+    if (vazia) {
       levantarSuspensao(s);
     } else {
       if (envio) return naoEscreveu(s, envio, "a digitação está suspensa e a caixa do terminal ainda tem texto, um diálogo ou acabou de escrever");
@@ -315,15 +317,18 @@ async function digitar(
     const recusaDoItem = antesDoPrimeiroByte();
     if (recusaDoItem) return naoEscreveu(s, envio, recusaDoItem);
     if (envio) envio.escreveuAlgo = true;
+    const seqAntesDoTexto = s.seq;
     s.escrever(texto);
     esperadas = s.entradasManuais;
+    if (envio) envio.entradasNaUltimaEscrita = esperadas;
     await new Promise((r) => setTimeout(r, pausa));
     if (s.proc !== proc) return terminalTrocado(s, envio);
     // O cliente do envio direto desistiu durante a pausa: o Enter não é apertado, e o texto fica na caixa.
     if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
-    return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
+    return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, seqAntesDoTexto, cancelado });
   }
   let i = 0;
+  let seqAntesDoTexto = s.seq;
   let parou: { motivo?: string; escreveu: boolean } | null = null;
   while (i < texto.length) {
     if (s.proc !== proc) {
@@ -349,8 +354,10 @@ async function digitar(
       }
     }
     if (envio) envio.escreveuAlgo = true;
+    if (i === 0) seqAntesDoTexto = s.seq;
     s.escrever(pedacoEm(texto, i));
     esperadas = s.entradasManuais;
+    if (envio) envio.entradasNaUltimaEscrita = esperadas;
     i += pedacoEm(texto, i).length;
     if (i >= texto.length) {
       // Uma folga depois do último pedaço: o TUI ainda está processando o burst quando o write retorna.
@@ -368,7 +375,7 @@ async function digitar(
   if (s.proc !== proc) return terminalTrocado(s, envio);
   // O cliente do envio direto desistiu enquanto os últimos pedaços eram colados: o Enter não é apertado, e o texto fica na caixa.
   if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_NA_COLAGEM);
-  return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
+  return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, seqAntesDoTexto, cancelado });
 }
 
 /** Por que a colagem longa de um envio direto parou depois de já ter escrito algo: quem pediu (a CLI, com timeout) desistiu. */
@@ -489,6 +496,8 @@ export interface ContextoDoEnvio {
   /** O valor de `entradasManuais` logo depois da última escrita do texto deste envio (antes da pausa da colagem).
    *  Se for outro quando o primeiro Enter vai ser escrito, alguém escreveu no terminal no meio. Falta = não confere. */
   entradasAposTexto?: number;
+  /** O `seq` do terminal logo antes do primeiro byte do texto: se não mudar, o CLI não desenhou nada (processo parado). */
+  seqAntesDoTexto?: number;
   /** Os contadores de `promptsAceitos` e `compactsIniciados` de antes do PRIMEIRO Enter do envio, passados à vigia em segundo plano
    *  para ela não redefinir a referência do recibo. Falta = a vigia usa os do item da fila, ou os de quando começa. */
   promptsAntes?: number;
@@ -506,16 +515,17 @@ function ehCompact(texto: string): boolean {
   return /^\/compact(\s|$)/.test(texto.trim());
 }
 
-type DecisaoDoEnter = { acao: "enter" } | { acao: "esperar" } | { acao: "parar"; tipo: "caixa"; motivo: string };
+type DecisaoDoEnter = { acao: "enter" } | { acao: "esperar" } | { acao: "reler" } | { acao: "parar"; tipo: "caixa"; motivo: string };
 /** `valida` é false quando a saída do terminal ou o estado do agente mudaram enquanto a tela era sincronizada: a decisão
  *  não vale para escrever nada (volta-se a decidir no próximo passo). */
 type DecisaoConferida = DecisaoDoEnter & { valida: boolean };
 
 /** Antes de repetir o Enter, três perguntas: alguém escreveu no terminal depois do último Enter? A tela mostra o
  *  MESMO texto na caixa de composição? Só com as duas respostas certas o Enter se repete. Caixa vazia: o texto
- *  saiu da caixa (o CLI provavelmente o aceitou e o recibo está atrasado), então só espera. Diálogo, menu, texto
- *  diferente ou tela que não se reconhece: não aperta nada, porque um Enter ali poderia aprovar uma permissão ou
- *  mandar um rascunho do dono. */
+ *  saiu da caixa (o CLI provavelmente o aceitou e o recibo está atrasado), então só espera. Diálogo, menu ou texto
+ *  diferente: para, porque um Enter ali poderia aprovar uma permissão ou mandar um rascunho do dono. Tela que não se
+ *  consegue ler (sem caixa identificada e sem diálogo): nenhuma tecla, relê no próximo passo, porque o Enter pode ter
+ *  sido aceito e o recibo só estar atrasado. */
 function decidirComTela(s: Sessao, tela: string, texto: string, entradasEsperadas: number): DecisaoDoEnter {
   if (s.entradasManuais !== entradasEsperadas) {
     return { acao: "parar", tipo: "caixa", motivo: "houve outra escrita no terminal depois do Enter anterior, e a caixa já não é a mesma" };
@@ -527,6 +537,8 @@ function decidirComTela(s: Sessao, tela: string, texto: string, entradasEsperada
   const caixa = estadoDaCaixa(tela, texto, s.contextoDaTela());
   if (caixa === "mesmo-texto") return { acao: "enter" };
   if (caixa === "vazia") return { acao: "esperar" };
+  const ctx = s.contextoDaTela();
+  if (!haDialogoNaTela(tela, ctx) && !caixaIdentificada(tela, ctx) && !haMarcaDeDialogoNoFim(tela)) return { acao: "reler" };
   return {
     acao: "parar",
     tipo: "caixa",
@@ -556,6 +568,13 @@ async function decidirEnter(s: Sessao, texto: string, entradasEsperadas: number)
   const tela = await s.telaAtualSincronizada();
   const d = decidirComTela(s, tela, texto, entradasEsperadas);
   return { ...d, valida: s.seq === seq && s.estado.status === status };
+}
+
+/** O terminal desenhou alguma coisa depois do texto? A tela de um processo parado continua mostrando a caixa de antes, com cara de boa. */
+async function esperarEco(s: Sessao, proc: Sessao["proc"], seqAntes: number): Promise<boolean> {
+  const limite = Date.now() + s.prazoDoEcoMs;
+  while (s.proc === proc && s.seq === seqAntes && s.estado.status === "idle" && Date.now() < limite) await new Promise((r) => setTimeout(r, 50));
+  return s.proc === proc && s.seq !== seqAntes;
 }
 
 /** O Enter, com recibo.
@@ -603,6 +622,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
         if (envio) {
           envio.interrompido = true;
           envio.parada = { tipo: "caixa", motivo: `a repetição do Enter parou: ${d.motivo}` };
+        } else {
+          s.escritaDeForaEm = Date.now(); // ver pararComCaixaSuja
         }
         return false;
       }
@@ -618,8 +639,15 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       // O primeiro Enter só sai se, depois da pausa da colagem, o agente não passou a esperar uma resposta e ninguém
       // escreveu no terminal: um Enter ali poderia responder um diálogo ou mandar um rascunho junto com o texto.
       // A tela vem sincronizada com o emulador; se a saída do terminal ainda estiver mudando, espera um pouco e tenta de novo.
+      if (envio && ctx.seqAntesDoTexto !== undefined && !(await esperarEco(s, proc, ctx.seqAntesDoTexto))) {
+        if (s.proc !== proc) return terminalTrocado(s, envio);
+        s.seqSemEco = ctx.seqAntesDoTexto;
+        return parouComTextoNaCaixa(s, envio, "o terminal do agente não reagiu ao texto digitado (o processo parece parado), e não escrevi o Enter");
+      }
       let tela: string | null = null;
-      for (let k = 0; k < 5 && tela === null; k++) {
+      // Os contadores do painel de subagentes mudam a tela o tempo todo: o prazo é folgado.
+      const limite = Date.now() + s.prazoTelaAntesDoEnterMs;
+      while (tela === null && Date.now() < limite) {
         const seq = s.seq;
         const status = s.estado.status;
         const lida = await s.telaAtualSincronizada();
@@ -686,7 +714,7 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
         : "";
       log.info(s.a("entrada"), `o Enter ${tentativa}/${RECIBO_ENTER_TENTATIVAS} não virou turno em ${espera}ms${fim}`);
     } else {
-      log.info(s.a("entrada"), `tentativa ${tentativa}/${RECIBO_ENTER_TENTATIVAS} sem recibo em ${espera}ms (o texto já saiu da caixa, não repeti o Enter)`);
+      log.info(s.a("entrada"), `tentativa ${tentativa}/${RECIBO_ENTER_TENTATIVAS} sem recibo em ${espera}ms (não repeti o Enter)`);
     }
     // Sem nenhum hook há mais de 60 s não existe recibo possível: esperar mais não prova nada. As tentativas
     // acabam aqui e o pedido fica retido como incerto (nunca declarado entregue, nunca digitado de novo).
@@ -772,6 +800,7 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
   const reterEste = (motivo: string, suspender: boolean) => {
     // A suspensão é do TERMINAL: vale também para um envio direto (sem item de fila para reter). O texto dele pode continuar na
     // caixa, e acabar() solta a fila logo depois: sem ela, o próximo pedido seria digitado por cima dele.
+    if (suspender && !envio) s.escritaDeForaEm = Date.now(); // ver pararComCaixaSuja
     if (suspender && (!envio || envio.aguardando)) suspenderPorRascunho(s);
     if (!envio?.aguardando) return;
     reter(s, envio.item, motivo);
@@ -821,7 +850,7 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
       } else {
         log.aviso(
           s.a("entrada"),
-          `o texto saiu da caixa de entrada, mas o agente não confirmou o pedido em ~${Math.round((Date.now() - inicio) / 1000)}s; não sei se ele foi recebido`,
+          `o texto saiu da caixa de entrada (ou a tela não se deixa ler), e o agente não confirmou o pedido em ~${Math.round((Date.now() - inicio) / 1000)}s; não sei se ele foi recebido`,
         );
       }
       // Sem recibo depois de todas as verificações: o pedido fica retido como incerto (não trava os próximos, e o

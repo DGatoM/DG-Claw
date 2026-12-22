@@ -42,6 +42,66 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   build esconde a mudança. Toda versão nova de pacote tem de ter 7 dias, ou aviso oficial de vulnerabilidade com a
   versão corrigida. A ronda lê o que o agente de fato usa (a imagem), não só o servidor.
 
+### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
+- **Sintoma:** as mensagens do dono ficam "na fila" por dezenas de minutos com o agente ocioso, e só andam
+  quando alguém reinicia. No log do runner aparece uma destas três linhas: "a caixa de composição não aparece
+  na tela", "a tela mudou no meio da colagem" ou "Enter dado e nada confirmou". Na tela do Claude Code, quando
+  dá para ver, a mensagem está escrita na caixa e o rodapé diz `Removed 1 invisible character · review and
+  press Enter to send`. A saúde e o watchdog registram "viva e saudável" o tempo todo.
+- **Como a entrega funciona:** o runner é o dono do terminal. Com o agente ocioso, ele digita a mensagem em
+  pedaços, confere a caixa num emulador de terminal, dá Enter e espera o recibo (o hook `UserPromptSubmit` no
+  Claude, `task_started` no Codex). Sem recibo, só repete o Enter se a caixa ainda mostrar o mesmo texto. Se
+  mostrar outra coisa, trata como rascunho do dono: guarda a mensagem e suspende a digitação até ver a caixa
+  vazia. A proteção está certa; o problema era o que a fazia disparar à toa e o que vinha depois dela.
+- **Causas confirmadas** (log de produção e reprodução no Claude Code 2.1.296):
+  1. **Lista de subagentes abaixo da caixa.** Com 5 ou mais subagentes em segundo plano, o Claude Code lista cada um
+     abaixo da caixa de texto, com a conversa principal ociosa. O leitor só aceitava 6 linhas abaixo da caixa e
+     concluía que ela não estava na tela. Nada era digitado enquanto os subagentes rodavam, embora a caixa
+     estivesse visível e aceitasse o Enter. É a origem do "a caixa de composição não aparece na tela".
+  2. **Só 250 ms de espera antes do primeiro Enter.** Se a tela ainda estivesse mudando (os contadores dessa mesma
+     lista mudam o tempo todo), o runner desistia com a mensagem já escrita na caixa. Como a suspensão só acaba com
+     a caixa vazia, a fila parava de vez.
+  3. **Tela ilegível tratada como texto de outra pessoa.** O Enter era aceito, a confirmação atrasava um ou dois
+     segundos e uma leitura inconclusiva da tela bastava para reter o pedido e suspender a fila. Parte dos pedidos
+     marcados como incertos tinha sido entregue.
+  4. **Caractere invisível no texto** (U+200B, U+2060, U+FEFF, U+00AD, U+FE0F solto e parecidos, comuns em texto
+     copiado). O primeiro Enter só tira o caractere, e o Claude Code pede outro Enter. O runner comparava a caixa, já
+     sem o caractere, com o texto original, achava que era outro texto e parava.
+  5. **Largura dos emojis.** O emulador usava a tabela do Unicode 6, e o Claude Code desenha emoji com duas colunas e
+     atualiza só o que mudou. Sobravam letras fantasmas na caixa lida (3 de 28 envios com emoji no texto).
+  6. **O filtro de segredos segurava o último comando de cada quadro.** O Claude Code termina o quadro com `ESC[11A`, que
+     devolve o cursor à caixa. O filtro retinha esse "A" como possível começo de `AKIA` até a tela ficar 50 ms quieta.
+     Com contadores mudando sem parar, o cursor do emulador ficava longe da caixa, e ela era recusada.
+  7. **A suspensão só acabava com o terminal mudo.** Depois de um rascunho, a fila esperava a caixa vazia e 500 ms sem
+     nenhuma saída. Com 8 subagentes, a maior pausa medida foi de 413 ms: a caixa estava vazia e a fila não voltava.
+  8. **Ninguém olhava a fila com o agente ocioso.** O watchdog ignorava o estado `idle`, de propósito, para não
+     confundir com espera normal. Uma fila suspensa tem exatamente esse estado.
+  9. **Processo do CLI parado.** A tela de um processo congelado continua mostrando a caixa vazia de antes. O runner digitava,
+     dava Enter às cegas e guardava uma mensagem atrás da outra como incerta, sem acusar trava nenhuma. Achado ao congelar o
+     processo (`SIGSTOP`) no teste final.
+  10. **O reinício não vencia um CLI parado.** `POST /reiniciar` só mandava `SIGHUP`. O processo não saía, e o agente terminava em
+     erro (`runner:antigo-vivo`).
+- **Descartado com teste:** `--name`, `/rename`, sugestão de texto, Esc duplo, o aviso "new task?" depois de 75 minutos
+  parado, a pergunta de cota depois de inatividade e emojis nas respostas anteriores.
+- **Correção:** cada causa no lugar dela. O leitor confia na geometria da caixa e no cursor dentro dela, e não na
+  quantidade de linhas abaixo; o primeiro Enter espera até 5 segundos a tela assentar; tela ilegível depois do Enter
+  não aperta nada e continua esperando a confirmação; sem nenhuma reação do terminal em 60 segundos o Enter não sai e o pedido
+  fica guardado; o reinício encerra à força o CLI que não sai em 5 segundos; a comparação ignora o que não se vê; um comando de
+  terminal não conta como começo de segredo; a suspensão acaba quando a caixa aparece vazia em todas as leituras de meio
+  segundo, mesmo com a tela mudando; e o emulador das sessões do
+  Claude mede os caracteres como o Claude Code (`runner/src/sessao/larguras.ts`). Para o que ainda não se conhece,
+  `runner/src/sessao/fila-travada.ts` percebe a fila parada com o agente ocioso, grava a tela em `telas-travadas/` (na
+  pasta de estado do runner: comece por ela), força o redesenho e publica `filaTravada` no card. Se não bastar, o
+  `watchdog.py` (ou o painel, no caso do Admin) reinicia só aquele agente, com teto de tentativas e só quando não há subagente
+  aberto nem texto escrito no terminal (sem essa prova, avisa o dono), e a fila guardada sai na ordem.
+- **Regra:** proteção que para a entrega precisa de alguém de fora medindo quanto tempo ela está parada.
+  "Ocioso com mensagem esperando" é falha, nunca saúde. Mensagem que já recebeu Enter sem recibo não é
+  reenviada sozinha, para não chegar duas vezes. Emulador e programa precisam medir a largura dos caracteres do
+  mesmo jeito. Não conseguir ler a tela não é prova de que há outro texto nela. Nenhuma
+  condição de entrega pode depender de silêncio do terminal, porque com subagentes ele não fica em silêncio.
+  Tela boa também não prova que o programa está vivo: só dá Enter quem viu o terminal reagir ao texto. Recuperação se
+  testa com o processo congelado de verdade, e não só com a tela estranha.
+
 ### 2026-12-07 - Rotina injetada fica parada na caixa de entrada sem enviar
 - **Sintoma:** o journal do timer da rotina diz `[dgclaw-inject] injetado em /dev/pts/N (pid P)`,
   mas o turno não começa. O texto fica escrito na caixa do Claude Code e só é enviado quando a

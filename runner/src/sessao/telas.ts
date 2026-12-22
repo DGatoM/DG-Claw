@@ -120,10 +120,11 @@ export function nonceConfere(esperado: string | null, recebido: unknown): boolea
 /** O que a tela mostra na caixa de composição, comparado com o texto que o runner digitou. */
 export type EstadoDaCaixa = "mesmo-texto" | "vazia" | "indeterminada";
 
-/** Tira espaço, quebra de linha e as linhas de moldura da caixa (U+2500 a U+257F): o TUI quebra o texto
- *  comprido e desenha a borda no meio dele, então a comparação ignora tudo isso. */
+/** Tira espaço, quebra de linha, as linhas de moldura da caixa (U+2500 a U+257F) e o que não se vê (formatação Unicode e
+ *  seletores de variação): o TUI quebra o texto comprido e desenha a borda no meio dele, e o Claude Code apaga os caracteres
+ *  invisíveis no primeiro Enter, então a comparação ignora tudo isso dos dois lados. */
 function compacta(t: string): string {
-  return t.replace(/[\s─-╿]/g, "");
+  return t.replace(/[\s─-╿\p{Cf}\uFE00-\uFE0F]/gu, "");
 }
 
 const RE_MARCA_DE_DIALOGO = /esctocancel|doyouwant|\(y\/n\)|1\.yes|1\.no|yes,|no,keep|no,exit|allowonce|alwaysallow|pressentertoconfirm|entercontinue|escskip|skipuntilnextversion|1\.updatenow/i;
@@ -168,6 +169,9 @@ const MOLDURA_MINIMA = 40;
  *  propósito: uma caixa antiga seguida de até 6 linhas de saída continua identificada, o que é bem menos que na main (com 40
  *  linhas ela aceitava ~35). Lista fechada de rodapés foi recusada: um rodapé desconhecido viraria suspensão em produção. */
 const MAX_LINHAS_DEPOIS_DA_BORDA = 6;
+/** O painel de subagentes em segundo plano do Claude, abaixo da caixa: "● main", "◯ <tipo>  <descrição>" e "↓ 3 more". A
+ *  descrição é texto livre, então essas linhas não contam como marca de diálogo. */
+const RE_LINHA_DO_PAINEL = /^\s+[●◯]\s|^\s*[↑↓]\s*\d+\s+more\s*$/;
 
 /** O que a tela sozinha não diz: de qual motor ela é e onde o cursor está (linha relativa ao topo da janela visível, a mesma
  *  numeração das linhas de `telaAtual()`). Sem contexto a leitura é a de sempre. */
@@ -239,9 +243,11 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
     // para saber qual delas fecha a caixa, e o texto entre as duas pode ser do dono. Estado duvidoso, a suspensão se mantém.
     if (bordas > 1) return "duvidosa";
     if (fim >= 0) {
+      // No Claude o limite não se aplica: a geometria e o cursor dentro da caixa (abaixo) já provam que ela é a de agora, e o
+      // painel de subagentes ocupa muitas linhas depois da borda.
       let ultima = linhas.length - 1;
       while (ultima >= 0 && linhas[ultima].trim() === "") ultima--;
-      if (ultima - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
+      if (!ehClaude && ultima - fim > MAX_LINHAS_DEPOIS_DA_BORDA) return "duvidosa";
       if (ehClaude) {
         // Geometria da caixa real do Claude (conferida no CLI em 120x200): o ❯ na coluna 0 e as duas bordas sem recuo e do
         // mesmo comprimento. Um separador recuado dentro de um rascunho, com um ❯ literal, não passa por borda.
@@ -287,7 +293,7 @@ function lerCaixa(tela: string, contexto?: ContextoDaTela): { conteudo: string; 
   // Marca de diálogo FORA da caixa (da borda de baixo, ou da linha de status, em diante) torna a tela duvidosa. O conteúdo
   // já delimitado da caixa não é procurado: o pedido pode conter "yes," ou "Do you want...?" e continua sendo só um pedido.
   // A linha de status do Codex (modelo, pasta e o TÍTULO da sessão, que é texto livre: "Do you want coffee?") não é diálogo.
-  const depois = linhas.slice(fim).filter((_, i) => fim + i !== indiceDaLinhaDeStatus);
+  const depois = linhas.slice(fim).filter((x, i) => fim + i !== indiceDaLinhaDeStatus && !(ehClaude && RE_LINHA_DO_PAINEL.test(x)));
   const marcaDeDialogoDepois = RE_MARCA_DE_DIALOGO.test(compacta(depois.join("\n")));
   const partes = [linhas[l].replace(RE_MARCADOR_NO_INICIO, ""), ...linhas.slice(l + 1, fim)];
   return { conteudo: compacta(partes.join("\n").replace(/[│┃]\s*$/gm, "")), bruto: conteudoBruto(linhas.slice(l, fim), bordaAcima ? linhas[acima] : null), linhaUnica: fim === l + 1, marcaDeDialogoDepois };
@@ -336,12 +342,28 @@ export function haDialogoNaTela(tela: string, contexto?: ContextoDaTela): boolea
   return typeof caixa === "object" && caixa !== null && caixa.marcaDeDialogoDepois;
 }
 
+/** Há marca de diálogo no fim da tela? Para quando a caixa não se deixa ler: um diálogo pode tê-la substituído. */
+export function haMarcaDeDialogoNoFim(tela: string): boolean {
+  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela))
+    .split(/\r\n|\r|\n/)
+    .filter((x) => x.trim() !== "" && !RE_LINHA_DO_PAINEL.test(x));
+  return RE_MARCA_DE_DIALOGO.test(compacta(linhas.slice(-12).join("\n")));
+}
+
 /** A leitura da tela identifica UMA caixa de composição, sem diálogo aberto nem marca de diálogo abaixo dela. Só com isso
  *  o primeiro Enter pode sair: com a tela ambígua (outro marcador, menu, nada reconhecível) ele poderia responder algo. */
 export function caixaIdentificada(tela: string, contexto?: ContextoDaTela): boolean {
   if (haDialogoAberto(tela)) return false;
   const caixa = lerCaixa(tela, contexto);
   return typeof caixa === "object" && caixa !== null && !caixa.marcaDeDialogoDepois;
+}
+
+/** O rodapé (o que vem depois da última borda da caixa) pede outro Enter: o aviso dos caracteres invisíveis removidos. */
+export function haAvisoDeEnterNoRodape(tela: string): boolean {
+  const linhas = semAnsi(desdeAUltimaLimpezaDeTela(tela)).split(/\r\n|\r|\n/);
+  let borda = -1;
+  for (let i = 0; i < linhas.length; i++) if (ehLimiteDaCaixa(linhas[i])) borda = i;
+  return borda >= 0 && /pressentertosend/i.test(linhas.slice(borda + 1).join("").replace(/\s+/g, ""));
 }
 
 /** A tela mostra a caixa de composição sem nenhum texto (só o prompt e o rodapé)? */

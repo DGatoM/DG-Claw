@@ -28,7 +28,7 @@ const ENUMS = {
   resultado: ['success', 'protocol', 'timeout', 'exit-code', 'signal', 'core-dump', 'watchdog', 'start-limit-hit', 'resources', 'oom-kill', 'exec-condition', 'condition', 'skipped', 'dependency', 'clean'],
   container: ['created', 'running', 'paused', 'exited', 'stopped', 'stopping', 'configured', 'initialized', 'removing', 'dead', 'unknown'],
   politica: ['no', 'always', 'on-failure', 'unless-stopped'],
-  tipoSaude: ['ok', 'recusa', 'login', 'assinatura', 'limite', 'sobrecarga', 'contexto', 'sem_resposta', 'erro_api', 'sessao_caida', 'fila_parada', 'desconhecido'],
+  tipoSaude: ['ok', 'recusa', 'login', 'assinatura', 'limite', 'sobrecarga', 'contexto', 'sem_resposta', 'erro_api', 'sessao_caida', 'fila_parada', 'fila_travada', 'desconhecido'],
   estadoSaude: ['ativo', 'inativo', 'atencao', 'indeterminado'],
   statusRunner: ['spawning', 'working', 'waiting_input', 'idle', 'completed', 'errored', 'stopped', 'resumable'],
   razaoRunner: ['runner:login-expirado', 'runner:sem-login', 'runner:sem-chave', 'runner:identidade-grande', 'runner:dialogo-bypass', 'runner:tela-de-confianca', 'runner:login-por-chave-falhou', 'hook:SessionStart', 'hook:PreCompact', 'hook:StopFailure rate_limit', ...MOTIVOS_ERRO_DO_SISTEMA, 'transcript:turno encerrado sem o hook Stop'],
