@@ -1306,11 +1306,7 @@ instalar_log_erros_admin() {
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
-    # A pasta do programa e trocada inteira, entao o clone nao pode estar nela: o .git se perderia.
-    if [[ "$(readlink -f "$SCRIPT_DIR")/" == "$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")/"* ]]; then
-        falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
-            "copie o repositorio para outro lugar e instale de la: cp -a $SCRIPT_DIR /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
-    fi
+    trava_programa_pegar
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
@@ -2933,6 +2929,7 @@ main() {
     if [ "$ENSAIO" = 1 ]; then printf 'ENSAIO: nada sera mudado neste servidor; so vou mostrar o que faria.\n'; fi
     if [ "$PROXY_EXISTENTE" = 1 ]; then info "modo proxy existente: o HTTPS fica com o seu nginx/tunel; DG Claw Web em 127.0.0.1:$PORTA_PAINEL."; fi
 
+    conferir_pasta_do_programa "$SCRIPT_DIR"
     ler_senha
     checar_maquina
     # A faixa de rede nao pode mudar de baixo de um `agente criar` em andamento: a trava vale da
@@ -2961,6 +2958,7 @@ main() {
     configurar_senha
     configurar_web
     configurar_admin
+    trava_programa_soltar
     ligar_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca

@@ -625,6 +625,8 @@ atualizar_main() {
     passo "Achando o clone do DG Claw e conferindo que esta limpo"
     atualizar_achar_repo "$repo_arg"
     atualizar_checar_clone
+    # Antes do backup e de restaurar qualquer coisa: o instalador da versao antiga nao faz esta conferencia.
+    conferir_pasta_do_programa "$ATU_REPO"
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi
     personalizacoes_conferir

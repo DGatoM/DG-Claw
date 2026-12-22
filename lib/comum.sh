@@ -281,6 +281,37 @@ _exigir_sem_montagem() {
     done </proc/self/mountinfo
 }
 
+# conferir_pasta_do_programa [clone]: a pasta do programa e trocada inteira a cada instalacao. Para antes de
+# qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
+# repositorio git, ou o proprio clone que esta sendo instalado.
+conferir_pasta_do_programa() {
+    local clone="${1:-}" app
+    app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
+    if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
+        falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
+            "copie o repositorio para outro lugar e instale de la: cp -a $clone /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
+    fi
+    if [ ! -L "$DG_APP" ] && [ -e "$DG_APP/.git" ]; then
+        falha "ha um repositorio git em ${DG_APP#"$R"}/.git, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
+            "guarde-o fora dali (mv ${DG_APP#"$R"}/.git /root/dgclaw-app.git) e rode de novo."
+    fi
+    _exigir_sem_montagem "$DG_APP"
+    _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
+}
+
+# trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin
+# configurado. Duas juntas apagariam a pasta em que a outra esta compilando.
+trava_programa_pegar() {
+    [ "$ENSAIO" != 1 ] || return 0
+    trava_arquivo_preparar "$DG_ETC/travas/programa.lock"
+    exec {TRAVA_PROGRAMA_FD}>>"$DG_ETC/travas/programa.lock"
+    flock -w 5 "$TRAVA_PROGRAMA_FD" || falha "outra instalacao do DG Claw esta em andamento neste servidor." "espere ela terminar (para ver: ps aux | grep install.sh) e rode de novo."
+}
+trava_programa_soltar() {
+    [ "$ENSAIO" != 1 ] || return 0
+    exec {TRAVA_PROGRAMA_FD}>&-
+}
+
 # publicar_codigo <origem> <destino> [opcoes extras do rsync...]
 # Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
 # anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
@@ -296,14 +327,12 @@ publicar_codigo() {
         printf '   [ensaio] montaria %s de novo a partir de %s (rsync %s)\n' "$destino" "$origem" "${args[*]} $*"
         return 0
     fi
-    # Uma publicacao por vez: duas instalacoes juntas apagariam a area de troca uma da outra.
-    local trava_fd troca_dir
-    exec {trava_fd}>"$DG_ETC/.publicar.lock"
-    flock -w 600 "$trava_fd" || falha "outra instalacao do DG Claw esta copiando o programa ha mais de 10 minutos." "espere ela terminar (ou veja o que travou com: ps aux | grep install.sh) e rode de novo."
-    _exigir_sem_montagem "$destino"
+    local troca_dir
     # Area so do instalador, ao lado do destino (mesmo disco). Nada fora dela e apagado pela limpeza.
     troca_dir="$(dirname "$destino")/.dgclaw-troca-$(basename "$destino")"
     nova="$troca_dir/nova"; velha="$troca_dir/velha"
+    _exigir_sem_montagem "$destino"
+    _exigir_sem_montagem "$troca_dir"
     # Rodada interrompida no meio da troca: o destino falta e a versao anterior esta guardada.
     if [ -e "$velha" ] && [ ! -e "$destino" ] && [ ! -L "$destino" ]; then executar mv -T "$velha" "$destino"; fi
     executar rm -rf "$troca_dir"
@@ -328,7 +357,6 @@ publicar_codigo() {
         nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
         fora+="${fora:+, }$nome"
     done <<<"$saida"
-    exec {trava_fd}>&-
     if [ -n "$fora" ]; then
         aviso "estes links simbolicos de $origem apontam para fora da pasta e nao foram copiados: $fora. Se voce precisa do arquivo, ponha uma copia dele no lugar do link e rode de novo."
     fi

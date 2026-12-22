@@ -130,11 +130,27 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     afirma "a saida avisa do link" tem "$SAIDA" "era um link para $TMP/disco/app"
     afirma "o alvo do link nao e mexido" igual "$(stat -c '%u:%g' "$TMP/disco/app/meu")" "12345:12345"
     # Clone na propria pasta do programa: trocar apagaria o .git, entao para antes de mexer.
+    mkdir "$opt/app/.git"; echo x >"$opt/app/.git/ramo"; : >"$STUB_LOG"
+    nega "repositorio git na pasta do programa para" instalacao_basica
+    afirma "e o .git fica" test -f "$opt/app/.git/ramo"
     rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
     nega "clone dentro da pasta do programa para" instalacao_basica
     afirma "e diz o que fazer" tem "$SAIDA" "copie o repositorio para outro lugar"
+    nega "e para antes de instalar pacotes" tem "$STUB_LOG" "apt-get"
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
+}
+
+caso_dono_app_uma_instalacao_por_vez() {
+    _sem_root && return 0
+    novo_cenario
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    afirma "a trava e so do root" modo_e "$RAIZ/etc/dgclaw/travas/programa.lock" 600
+    exec 7>>"$RAIZ/etc/dgclaw/travas/programa.lock"; flock -n 7
+    nega "com outra em andamento, para" instalacao_basica
+    afirma "e diz o motivo" tem "$SAIDA" "outra instalacao do DG Claw esta em andamento"
+    exec 7>&-
+    afirma "solta a trava, instala" instalacao_basica
 }
 
 caso_dono_app_habilidade_sem_origem_sai_do_admin() {
@@ -194,6 +210,11 @@ caso_dono_app_para_em_montagem() {
         # shellcheck disable=SC2016 # os $ sao do bash -c
         nega "para com pasta montada dentro do app" unshare -m bash -c 'exec >"$1" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
             "$SAIDA" "$TMP/cache" "$opt/app/runner/node_modules" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
+        mkdir -p "$opt/.dgclaw-troca-app/velha/x"
+        # shellcheck disable=SC2016 # idem
+        nega "para com pasta montada na area de troca" unshare -m bash -c 'exec >"$1.2" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
+            "$SAIDA" "$TMP/cache" "$opt/.dgclaw-troca-app/velha/x" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
+        afirma "e diz qual e, tambem ali" tem "$SAIDA.2" "montada em $opt/.dgclaw-troca-app/velha/x"
         afirma "e diz qual e a montagem" tem "$SAIDA" "montada em $opt/app/runner/node_modules"
         afirma "o que estava montado continua" test -f "$TMP/cache/meu"
     fi
