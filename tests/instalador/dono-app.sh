@@ -69,7 +69,7 @@ caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
         nega "nada sobra da instalacao anterior: $sobra" test -e "$app/$sobra"
     done
     afirma "o arquivo de fora com hard link mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/de-fora")" "12345:12345 664"
-    afirma "a pasta de trabalho da troca nao fica para tras" igual "$(find "$RAIZ/opt/dgclaw" -name '*.nova.*' -o -name '*.velha.*')" ""
+    afirma "a pasta de trabalho da troca nao fica para tras" igual "$(find "$RAIZ/opt/dgclaw" -name '.dgclaw-troca-*')" ""
     afirma "a linha alheia do web.env sobrevive" tem "$e/web.env" 'LINHA_ALHEIA_WEB=1'
     afirma "a linha alheia do dgclaw.env sobrevive" tem "$e/dgclaw.env" 'LINHA_ALHEIA_ENV=1'
 }
@@ -131,7 +131,12 @@ caso_dono_app_link_para_outro_disco_e_clone_no_proprio_app() {
     # Clone dentro da propria pasta do programa: o .git nao pode sumir.
     rm "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
+    mkdir "$TMP/fora"; echo x >"$TMP/fora/SKILL.md"
+    rm -r "$FALSO/skills/criar-agente" "$FALSO/skills/trocar-dominio"
+    ln -s "$TMP/fora" "$FALSO/skills/criar-agente"; ln -s nao-existe "$FALSO/skills/trocar-dominio"
     afirma "instala a partir da propria pasta do programa" instalacao_basica
+    nega "habilidade que e link para fora nao vai para o Admin" test -e "$opt/admin/.claude/skills/criar-agente"
+    nega "nem a de link pendente deixa a antiga" test -e "$opt/admin/.claude/skills/trocar-dominio"
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
     afirma "e tudo passa a ser do root" _so_root "$opt/app"
 }
@@ -146,7 +151,49 @@ caso_dono_app_copia_que_falha_mantem_a_instalada() {
     EXTRA_ENV=("PATH=$TMP/ruim:$AQUI/stubs:/usr/bin:/bin")
     nega "a copia que falha para a instalacao" instalacao_basica
     afirma "o programa instalado continua la" test -f "$RAIZ/opt/dgclaw/app/install.sh"
-    afirma "sem pasta de trabalho sobrando" igual "$(find "$RAIZ/opt/dgclaw" -name '*.nova.*' -o -name '*.velha.*')" ""
+    afirma "sem pasta de trabalho sobrando" igual "$(find "$RAIZ/opt/dgclaw" -name '.dgclaw-troca-*')" ""
+}
+
+caso_dono_app_troca_nao_apaga_o_que_e_da_pessoa() {
+    _sem_root && return 0
+    novo_cenario
+    local opt="$RAIZ/opt/dgclaw"
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    mkdir "$opt/app.velha.backup"; echo x >"$opt/app.velha.backup/meu"
+    # Interrompida no meio da troca: a anterior esta guardada e o destino falta.
+    mkdir -m 700 "$opt/.dgclaw-troca-app"; mv "$opt/app" "$opt/.dgclaw-troca-app/velha"
+    echo x >"$opt/.dgclaw-troca-app/velha/marca"
+    mkdir "$TMP/ruim"
+    printf '#!/bin/sh\ncase "$*" in *--safe-links*) exit 23;; esac\nexec /usr/bin/rsync "$@"\n' >"$TMP/ruim/rsync"; chmod +x "$TMP/ruim/rsync"
+    # shellcheck disable=SC2034 # usada por instalar(), em ajuda.sh
+    EXTRA_ENV=("PATH=$TMP/ruim:$AQUI/stubs:/usr/bin:/bin")
+    nega "a copia falha" instalacao_basica
+    afirma "a versao guardada voltou para o lugar" test -f "$opt/app/marca"
+    # shellcheck disable=SC2034 # idem
+    EXTRA_ENV=()
+    afirma "a rodada seguinte termina com sucesso" instalacao_basica
+    nega "e troca a anterior inteira" test -e "$opt/app/marca"
+    afirma "a copia da pessoa ao lado continua" test -f "$opt/app.velha.backup/meu"
+}
+
+caso_dono_app_para_em_montagem_e_em_pasta_de_outra_conta() {
+    _sem_root && return 0
+    novo_cenario
+    local opt="$RAIZ/opt/dgclaw"
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    # Montagem so visivel neste processo: um namespace proprio, desfeito no fim dele.
+    mkdir -p "$TMP/cache" "$opt/app/runner/node_modules"; echo x >"$TMP/cache/meu"
+    if unshare -m true 2>/dev/null; then
+        # shellcheck disable=SC2016 # os $ sao do bash -c
+        nega "para com pasta montada dentro do app" unshare -m bash -c 'exec >"$1" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
+            "$SAIDA" "$TMP/cache" "$opt/app/runner/node_modules" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
+        afirma "e diz qual e a montagem" tem "$SAIDA" "montada dentro de $opt/app: $opt/app/runner/node_modules"
+        afirma "o que estava montado continua" test -f "$TMP/cache/meu"
+    fi
+    mkdir -p "$TMP/disco/app"; chown 12345:12345 "$TMP/disco"
+    rm -r "$opt/app"; ln -s "$TMP/disco/app" "$opt/app"
+    nega "para quando outra conta pode trocar a pasta do programa" instalacao_basica
+    afirma "e diz qual pasta" tem "$SAIDA" "$TMP/disco pode ser alterada por outra conta"
 }
 
 caso_dono_app_ensaio_nao_muda_dono_nem_modo() {

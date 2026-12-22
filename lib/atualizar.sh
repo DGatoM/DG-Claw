@@ -249,6 +249,11 @@ atualizar_aplicar() {
     fi
     # O --voltar roda o install.sh de uma versao antiga, que copia o dono e o modo do clone.
     proteger_codigo "$DG_APP"
+    local skill
+    for skill in criar-agente trocar-dominio; do
+        skill="$DG_ADMIN/.claude/skills/$skill"
+        if [ -d "$skill" ] && [ ! -L "$skill" ]; then proteger_codigo "$skill"; fi
+    done
     carregar_env_dgclaw
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"

@@ -4410,6 +4410,8 @@ def le_rodada(codigo):
     if any(not isinstance(a, dict) or not isinstance(a.get("id"), str) or not RX_ID.fullmatch(a["id"])
            or type(a.get("nivel")) is not int or a["nivel"] not in (1, 2, 3) for a in r["achados"]):
         raise danificado
+    if any(not isinstance(f, dict) or not isinstance(f.get("ok"), bool) for f in r["fontes"]):
+        raise danificado
     ids = {a["id"] for a in r["achados"]}
     if avisados is not None and not (isinstance(avisados, list) and all(isinstance(i, str) and i in ids for i in avisados)):
         raise danificado

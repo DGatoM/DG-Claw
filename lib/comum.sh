@@ -267,6 +267,24 @@ dono() {
     chown -h "$quem" "$@"
 }
 
+# _exigir_caminho_do_root <pasta>: para se outra conta puder trocar a pasta ou alguma acima dela (dono
+# diferente de root, ou escrita de grupo/outros sem o sticky bit). So acontece quando /opt/dgclaw/app e um
+# link para um lugar assim: o programa do root nao pode ficar onde outra conta o substitui.
+_exigir_caminho_do_root() {
+    local p modo
+    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then return 0; fi
+    p="$(readlink -f "$1")" || falha "nao consegui resolver o caminho $1." "confira se a pasta existe; nada foi mudado."
+    while :; do
+        modo="$(stat -c %a "$p")"
+        if [ "$(stat -c %u "$p")" != 0 ] || { (( 8#$modo & 8#022 )) && ! (( 8#$modo & 8#1000 )); }; then
+            falha "a pasta $p pode ser alterada por outra conta alem do root, e o programa do DG Claw ficaria dentro dela. Nada foi mudado." \
+                "deixe a pasta so para o root (chown root:root $p && chmod go-w $p), ou aponte o link de /opt/dgclaw/app para outro lugar, e rode de novo."
+        fi
+        [ "$p" != / ] || break
+        p="$(dirname "$p")"
+    done
+}
+
 # publicar_codigo <origem> <destino> [opcoes extras do rsync...]
 # Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
 # anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
@@ -282,16 +300,25 @@ publicar_codigo() {
         printf '   [ensaio] montaria %s de novo a partir de %s (rsync %s)\n' "$destino" "$origem" "${args[*]} $*"
         return 0
     fi
-    # Sobra de uma rodada interrompida.
-    executar rm -rf "$destino".nova.?????? "$destino".velha.??????
-    nova="$(mktemp -d "$destino.nova.XXXXXX")" || falha "nao consegui criar a pasta nova ao lado de $destino." "veja o espaco (df -h) e a permissao da pasta; nada foi trocado."
-    velha="$destino.velha.${nova##*.}"
+    local pai troca_dir montagens
+    pai="$(dirname "$destino")"
+    _exigir_caminho_do_root "$pai"
+    montagens="$(awk -v d="$destino/" 'index($5 "/", d) == 1 {print $5}' /proc/self/mountinfo)"
+    [ -z "$montagens" ] || falha "ha um disco ou pasta montada dentro de $destino: $(printf '%s' "$montagens" | tr '\n' ' '). A troca da pasta apagaria o que ha nela, entao nada foi mudado." \
+        "desmonte (umount) o caminho acima, ou monte-o em outro lugar, e rode de novo."
+    # Area so do instalador, ao lado do destino (mesmo disco). Nada fora dela e apagado pela limpeza.
+    troca_dir="$pai/.dgclaw-troca-$(basename "$destino")"
+    nova="$troca_dir/nova"; velha="$troca_dir/velha"
+    # Rodada interrompida no meio da troca: o destino falta (ou foi recriado vazio) e a anterior esta guardada.
+    if [ -d "$velha" ] && [ ! -L "$destino" ] && { [ ! -e "$destino" ] || rmdir "$destino" 2>/dev/null; }; then executar mv -T "$velha" "$destino"; fi
+    executar rm -rf "$troca_dir"
+    executar install -d -m 700 "$troca_dir" "$nova"
     local saida rc=0 linha nome fora=""
     # name1 e o nivel em que o rsync conta os links que ignorou; -8 mantem os acentos dos nomes.
     saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem/" "$nova/" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "$saida" >&2
-        rm -rf "$nova"
+        rm -rf "$troca_dir"
         falha "a copia de $origem para $destino (rsync) terminou com codigo $rc. O que estava instalado nao foi trocado." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
     fi
     executar chmod 755 "$nova"
@@ -300,7 +327,7 @@ publicar_codigo() {
         if [ -e "$velha" ] || [ -L "$velha" ]; then mv -T "$velha" "$destino" || true; fi
         falha "nao consegui por a copia nova em $destino." "leia a linha acima, que mostra a causa; a pasta anterior voltou para o lugar. Depois rode de novo."
     fi
-    executar rm -rf "$velha"
+    executar rm -rf "$troca_dir"
     while IFS= read -r linha; do
         case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
         nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"

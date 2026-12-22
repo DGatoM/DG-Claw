@@ -1963,22 +1963,22 @@ configurar_admin() {
     fi
     instalar_log_erros_admin
     local skill
+    criar_pasta 755 "$DG_ADMIN/.claude"
+    criar_pasta 755 "$DG_ADMIN/.claude/skills"
+    # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
+    dono root:root "$DG_ADMIN/.claude" "$DG_ADMIN/.claude/skills"
+    local skill_real skills_app
+    # No ensaio em servidor limpo a pasta ainda nao existe, e o readlink sai com erro.
+    skills_app="$(readlink -f "$DG_APP" || true)/skills"
     for skill in criar-agente trocar-dominio; do
-        if fonte_tem "skills/$skill"; then
-            criar_pasta 755 "$DG_ADMIN/.claude"
-            criar_pasta 755 "$DG_ADMIN/.claude/skills"
-            # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
-            dono root:root "$DG_ADMIN/.claude" "$DG_ADMIN/.claude/skills"
-            # Sai do app, ja conferido e protegido, e nao do clone. A copia troca a pasta inteira (se for um link,
-            # troca o link, sem tocar no alvo).
-            if [ "$ENSAIO" = 1 ] || [ -d "$DG_APP/skills/$skill" ]; then
-                publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
-            else
-                executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
-                aviso "skills/$skill e um link para fora do repositorio e nao foi copiada; o Admin fica sem essa habilidade. Ponha a pasta de verdade no lugar do link e rode ./install.sh de novo."
-            fi
+        # Sai do app, ja conferido e protegido, e nao do clone, e so se for uma pasta de verdade dele. A copia
+        # troca a pasta inteira (se a do Admin for um link, troca o link, sem tocar no alvo).
+        skill_real="$(readlink -f "$DG_APP/skills/$skill")" || skill_real=""
+        if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
+            publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
         else
-            aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
+            executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
+            aviso "skills/$skill nao existe neste repositorio, ou e um link; o Admin fica sem essa habilidade. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi
     done
 
