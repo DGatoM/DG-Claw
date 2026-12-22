@@ -37,7 +37,9 @@ Relê o estado de todos os agentes e devolve o que está na faixa agora.
   não duplica nada (`<DGCLAW_WEB_DATA>/integracoes/incidentes.json`, modo 0600). Se esse arquivo
   existir mas estiver ilegível, o Web guarda uma cópia em `incidentes.json.corrompido` e deixa o
   pedido automático suspenso até o dono mexer no interruptor da tela Segurança.
-- O pedido ao Admin lista no máximo 9 incidentes, para caber no campo da conversa; o resto aparece
+- O pedido automático ("Chamar o Admin sozinho") é outro texto: uma linha de até 256 caracteres, com agente,
+  integração, categoria (quando cabe) e id do incidente. A orientação está em `docs/AVISOS-AO-ADMIN.md`.
+- O pedido ao Admin pelo botão lista no máximo 9 incidentes, para caber no campo da conversa; o resto aparece
   como "e mais N integrações com defeito" e continua na faixa.
 - `categoria`: `credencial_recusada` ("a chave de acesso foi recusada"), `sem_saldo` ("o saldo ou
   crédito acabou"), `fora_do_ar` ("o sistema está fora do ar"), `desconectado` ("a conexão caiu e

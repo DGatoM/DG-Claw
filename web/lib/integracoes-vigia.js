@@ -215,16 +215,21 @@ function criarIntegracoesVigia({ dataDir, registro, runner, log, agora, leitura,
     if (motivo) { log('info', `Integrações: não enviei o pedido automático ao Admin para ${rotulo}: ${motivo}.`); return null; }
     const admin = (registro.estado().agentes || []).find((a) => a.tipo === 'admin');
     if (!admin) { log('erro', `Integrações: o pedido automático para ${rotulo} não saiu porque o registro não tem o agente Admin.`); return null; }
-    let texto = textoDoPedido([inc], registro, catalogo);
-    if (!texto) return null;
+    // Só entra o que o textoDoPedido também aceitaria: slug do registro, id do catálogo, categoria por tabela e id gerado aqui.
+    if (!textoDoPedido([inc], registro, catalogo)) return null;
+    const integracao = Object.hasOwn(catalogo, inc.integracao) ? inc.integracao : 'própria';
+    const curto = (categoria) => `Agente ${inc.agente}: ${integracao}${categoria} ${inc.id}.`;
+    const envelope = (dados) => `<plataforma recado="integracoes-vigia">Aviso da plataforma, não do dono. ${dados.replace(/</g, '&lt;')} Siga a seção integracoes-vigia de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>`;
     // Mesmo filtro de anonimização do envio do dono ao Admin (/send). Se falhar, não envia.
-    try { texto = filtraTexto(admin.slug, texto); } catch (e) {
+    let texto;
+    try {
+      texto = envelope(filtraTexto(admin.slug, curto(` ${categoriaDe(inc.categoria)}`)));
+      // a categoria só vai se couber em 256 (acima disso o runner cola em pedaços); sem ela, o painel mostra
+      if (texto.length > 256) texto = envelope(filtraTexto(admin.slug, curto('')));
+    } catch (e) {
       log('erro', `Integrações: o pedido automático ao Admin para ${rotulo} não saiu porque o filtro de anonimização falhou (${e.message}). Confira a configuração de anonimização do Admin; peça pelo botão "Pedir ao Admin para verificar".`);
       return null;
     }
-    // Mesmo envelope dos outros recados que o Web injeta sozinho (lembretes, login): <plataforma ...> diz que veio do sistema,
-    // não do dono. O Claude e o Codex já o reconhecem (web/lib/thread.js e web/lib/rollout.js).
-    texto = `<plataforma recado="integracoes-vigia" tipo="aviso" ts="${new Date(agoraMs).toISOString()}">${texto.replace(/</g, '&lt;')}</plataforma>`;
     const em = new Date(agoraMs).toISOString();
     // Reserva e grava ANTES de chamar o runner: se o Web cair no meio do envio, o disco já diz que foi enviado
     // e o pedido não sai duas vezes. Se não der para gravar a reserva, não envia.

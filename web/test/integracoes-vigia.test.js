@@ -171,9 +171,10 @@ test('automático: desligado de fábrica não envia; ligado envia 1 por incident
     assert.equal(c.agente, 'admin');
     assert.equal(c.corpo.submit, true);
     assert.equal(c.corpo.injectWhenIdle, true);
-    assert.match(c.corpo.text, /^<plataforma recado="integracoes-vigia" tipo="aviso" ts="[^"]+">O DG Claw detectou uma integração com defeito\./);
-    assert.match(c.corpo.text, /<\/plataforma>$/);
-    assert.match(c.corpo.text, /Agente luna/);
+    assert.match(c.corpo.text, /^<plataforma recado="integracoes-vigia">Aviso da plataforma, não do dono\. /);
+    assert.match(c.corpo.text, /Siga a seção integracoes-vigia de \/opt\/dgclaw\/app\/docs\/AVISOS-AO-ADMIN\.md\.<\/plataforma>$/);
+    assert.ok(c.corpo.text.includes(`Agente luna: groq desconectado ${v.estado().incidentes[0].id}.`), c.corpo.text);
+    assert.ok(c.corpo.text.length <= 256);
     await v.reavaliar(T0 + 60000);
     assert.equal(t.runner.chamadas.length, 1, 'um por incidente');
   } finally { t.limpa(); }

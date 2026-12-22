@@ -15,6 +15,5 @@
     "pillow": "Pillow", "requests": "requests (Python)", "numpy": "NumPy", "playwright": "Playwright",
     "yt-dlp": "yt-dlp", "express": "Express", "@anthropic-ai/claude-code": "Claude Code"
   },
-  "servicos_saude": ["dgclaw-web.service", "dgclaw-admin.service"],
-  "max_ids_no_recado": 15
+  "servicos_saude": ["dgclaw-web.service", "dgclaw-admin.service"]
 }

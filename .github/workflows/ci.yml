@@ -345,6 +345,9 @@ jobs:
       - name: Batimento do agente (tests/heartbeat)
         run: bash tests/heartbeat/rodar.sh
 
+      - name: Avisos da plataforma ao Admin (tests/avisos-admin)
+        run: bash tests/avisos-admin/rodar.sh
+
   # ---------------------------------------------------------------------------
   # Documentação em dia: o inventário sai do código (scripts/docs-inventario.mjs) e o
   # manual (docs/manual) tem de citar cada item. Roda uma bancada com manual falso

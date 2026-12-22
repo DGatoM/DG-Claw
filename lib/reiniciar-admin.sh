@@ -58,7 +58,7 @@ if [ ! -r "$TOKEN_ARQ" ]; then
     exit 1
 fi
 
-texto="<plataforma recado=\"atualizacao-terminou\">A atualizacao do DG Claw terminou e voce acabou de reiniciar com o codigo novo. Este e um aviso da plataforma, nao uma mensagem escrita pelo dono. Leia o resumo em $RESUMO (o log completo esta em $LOG) e conte ao dono, pelo chat e em palavras simples, o resultado: a versao de antes e a nova, onde ficou o backup, como voltar atras, e quais agentes ficaram bem e quais ficaram com problema (e o que fazer com eles). Se algum agente ficou com problema, ofereca consertar agora.</plataforma>"
+texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono: $RESUMO. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
 corpo="$(jq -n --arg t "$texto" '{text: $t, submit: true}')"
 
 cfg="$(mktemp)"; chmod 600 "$cfg"

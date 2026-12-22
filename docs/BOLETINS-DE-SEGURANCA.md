@@ -61,9 +61,10 @@ antes de aparecer na tela. A tela escapa todo texto.
   ele só é adiado por 24 horas.
 - O **"?"** da janela, o da seção e o passo do selo na visita guiada explicam cada parte.
 
-O recado ao Admin tem **texto fixo**, com só o id e a gravidade do boletim (conferidos por regex e lista de
-valores). Nenhum texto escrito por terceiros chega ao Admin. Ele manda o Admin contar ao dono, recomendar a
-atualização e **nunca rodar `dgclaw atualizar` sem o sim explícito do dono**. Sai um recado por id.
+O recado ao Admin é uma linha curta de **texto fixo**, com só o id, a gravidade e a ação do boletim (conferidos
+por regex e lista de valores). Nenhum texto escrito por terceiros chega ao Admin. A orientação de cada ação está em
+[AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md): contar ao dono e **nunca rodar `dgclaw atualizar` sem o sim explícito do
+dono**. Sai um recado por id.
 
 ## Como desligar
 
