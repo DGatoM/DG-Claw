@@ -13,7 +13,7 @@ caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "manag
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
-const { avisoDeAtraso } = await import("./sessao/fila.js");
+const { avisoDeAtraso, suspenderPorRascunho } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 
 const SEGREDO = chaveFalsa("SEGREDODATELA123456");
@@ -158,7 +158,7 @@ test("escrita do dono no terminal tira a marca de não enviado, também no disco
   assert.equal(noDisco(s)[0].naoEnviado, undefined);
 });
 
-test("boot do runner: o retido com naoEnviado volta para a frente da fila, na ordem de entrada", async () => {
+test("boot do runner: naoEnviado lido do disco não vale; o pedido segue como incerto e não é reenviado", async () => {
   logarClaude(amb);
   const { s } = await nova("claude", (p, id) => {
     fs.mkdirSync(path.join(p, "fila-ocioso"), { recursive: true });
@@ -170,9 +170,51 @@ test("boot do runner: o retido com naoEnviado volta para a frente da fila, na or
     ];
     fs.writeFileSync(path.join(p, "fila-ocioso", `${id}.json`), JSON.stringify({ versao: 2, itens }));
   });
-  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), ["a", "b", "novo"]);
-  assert.deepEqual(s.filaQuandoIdle[1], { texto: "b", em: 20, id: "00000002", travadaDesde: 25 });
-  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto"]);
+  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), ["novo"]);
+  assert.deepEqual(s.retidos.map((i) => i.texto).sort(), ["a", "b", "incerto"]);
+  assert.ok(s.retidos.every((i) => i.naoEnviado === undefined));
+});
+
+test("rascunho na caixa depois de alguém escrever no terminal: não libera o reinício, nem horas depois", async () => {
+  const { s } = await ociosa();
+  s.registrarEscritaDeFora("rascunho");
+  s.guardarEEmitir(caixaCom("rascunho"));
+  s.escritaDeForaEm = Date.now() - 20_000;
+  s.spawnEm = Date.now() - 3 * 3_600_000;
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  s.escritaDeForaEm = Date.now() - 3_600_000;
+  await dormir(200);
+  assert.equal(s.filaTravada!.motivo, "caixa-com-texto");
+  assert.equal(s.filaTravada!.podeReiniciar, false);
+});
+
+test("Codex: rollout mexido há pouco (pode ser subagente) não libera o reinício; parado, libera", async () => {
+  const { s } = await ociosa("codex");
+  const dia = path.join(amb.codexHome, "sessions", "2026", "01", "01");
+  fs.mkdirSync(dia, { recursive: true });
+  const rollout = path.join(dia, "rollout-de-subagente.jsonl");
+  fs.writeFileSync(rollout, "{}\n");
+  s.guardarEEmitir(SEM_CAIXA);
+  s.enfileirarQuandoOcioso("pedido do codex");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  assert.equal(s.filaTravada!.podeReiniciar, false);
+  const velho = new Date(Date.now() - 3_600_000);
+  for (const f of fs.readdirSync(path.join(amb.codexHome, "sessions"), { recursive: true, encoding: "utf8" })) fs.utimesSync(path.join(amb.codexHome, "sessions", f), velho, velho);
+  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar o reinício");
+});
+
+test("telas-travadas trocada por um link: não grava nem muda a permissão do destino", async () => {
+  const fora = path.join(amb.raiz, "fora-do-estado");
+  fs.mkdirSync(fora, { mode: 0o755 });
+  fs.chmodSync(fora, 0o755);
+  const { s } = await ociosa("claude", (p) => fs.symlinkSync(fora, path.join(p, "telas-travadas")));
+  s.guardarEEmitir(SEM_CAIXA);
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  assert.equal(s.filaTravada!.captura, null);
+  assert.deepEqual(fs.readdirSync(fora), []);
+  assert.equal(fs.statSync(fora).mode & 0o777, 0o755);
 });
 
 test("agente trabalhando ou turno longo nunca publica fila travada", async () => {
@@ -304,4 +346,24 @@ test("tela ilegível e a caixa volta com o mesmo texto: o Enter se repete e o pe
   await esperarAte(() => s.pendentesDaFila().length === 0, 8_000, "a baixa");
   assert.equal(enters(id), 2);
   assert.equal(s.retidos.length, 0);
+});
+
+test("digitação suspensa e a tela mudando sem parar (contadores de subagentes): com texto na caixa nada sai; com ela vazia o pedido sai", async () => {
+  const { s, id } = await ociosa();
+  let texto = "rascunho";
+  let n = 0;
+  const contadores = setInterval(() => s.guardarEEmitir(caixaCom(texto, `  ${(n += 1)} tokens`)), 60);
+  try {
+    await dormir(200);
+    suspenderPorRascunho(s);
+    s.enfileirarQuandoOcioso("pedido com subagentes");
+    await dormir(1_500);
+    assert.equal(prompts(id).length, 0, "nada é digitado por cima do rascunho");
+    assert.notEqual(s.digitacaoSuspensaEm, null);
+    texto = "";
+    await esperarAte(() => s.digitacaoSuspensaEm === null, 5_000, "a suspensão acabar sem o terminal ficar mudo");
+  } finally {
+    clearInterval(contadores);
+  }
+  await esperarAte(() => prompts(id).length === 1, 8_000, "o pedido sair");
 });

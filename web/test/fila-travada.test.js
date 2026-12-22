@@ -74,7 +74,7 @@ function lerStream(porta, cookie) {
   });
 }
 
-function montar(tipo) {
+function montar(tipo, resposta = async () => ({ status: 202 })) {
   let agora = 1_800_000_000_000;
   const enviados = [];
   const reinicios = [];
@@ -87,7 +87,7 @@ function montar(tipo) {
     push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, falhas: [] }; } },
     prefs: criarPrefsAtencao({ arquivo: path.join(pastaTemp('prefs'), 'p.json'), log: () => {} }),
     relogio: () => agora, log: () => {},
-    reiniciar: async (a) => { reinicios.push(a.slug); return { status: 202 }; },
+    reiniciar: async (a) => { reinicios.push(a.slug); return resposta(); },
   });
   return {
     enviados, reinicios,
@@ -128,4 +128,13 @@ test('Admin: reinicia uma vez por travamento, só depois de 3 min e com podeRein
   assert.equal(t.reinicios.length, 3);
   await t.passa({ status: 'idle', filaTravada: travada(t.agora()) }, 60 * MIN);
   assert.equal(t.reinicios.length, 4);
+});
+
+test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro do teto; resultado incerto (504) não', async () => {
+  for (const [status, esperado] of [[503, 3], [504, 1]]) {
+    const t = montar('admin', async () => ({ status }));
+    const f = { status: 'idle', filaTravada: travada(t.agora()) };
+    for (let i = 0; i < 6; i++) await t.passa(f, 2 * MIN);
+    assert.equal(t.reinicios.length, esperado, String(status));
+  }
 });

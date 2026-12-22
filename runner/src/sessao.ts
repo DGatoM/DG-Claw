@@ -245,6 +245,8 @@ export class Sessao extends EventEmitter {
   reolharFila: NodeJS.Timeout | null = null;
   /** Nova tentativa da fila depois de uma tela que bloqueia a caixa (timer único) e se o bloqueio já foi logado. */
   reintentoDaFila: NodeJS.Timeout | null = null;
+  /** true enquanto se confere a caixa com a tela em movimento (ver caixaVaziaEstavel). */
+  provandoCaixaVazia = false;
   bloqueioDaFilaLogado = false;
   /** A última representação da fila gravada com sucesso no disco (a mesma string que a gravação usa), ou null se não há
    *  gravação confiável. Serve para não regravar, com fsync, uma fila que não mudou. */

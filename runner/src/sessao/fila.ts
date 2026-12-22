@@ -4,7 +4,7 @@ import { type ItemDaFila, type ResultadoDaGravacao, gravarFila } from "../fila-o
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { caixaVaziaNaTela } from "./telas.js";
-import { AVISO_DE_FILA_APOS_MS, JANELA_DE_PRONTIDAO_MS, REDESENHO_DEPOIS_DA_TECLA_MS, PRONTO_APOS_SPAWN_MS, QUIETO_ANTES_DE_DIGITAR_MS, QUIETO_PARA_LER_TELA_MS, ENTER_MANUAL_SEGURA_FILA_MS, MAX_RETIDOS } from "./constantes.js";
+import { AVISO_DE_FILA_APOS_MS, JANELA_DE_PRONTIDAO_MS, REDESENHO_DEPOIS_DA_TECLA_MS, PRONTO_APOS_SPAWN_MS, QUIETO_ANTES_DE_DIGITAR_MS, QUIETO_PARA_LER_TELA_MS, LEITURA_DA_TELA_VIVA_MS, ENTER_MANUAL_SEGURA_FILA_MS, MAX_RETIDOS } from "./constantes.js";
 
 /** Um texto que já foi digitado no terminal e ainda não tem recibo do CLI (UserPromptSubmit no Claude,
  *  task_started no Codex). Enquanto estiver aqui o pedido NÃO está entregue: se o terminal sair antes do
@@ -223,21 +223,17 @@ export function talvezSoltarFila(s: Sessao): void {
   // por cima. A suspensão só acaba quando, num idle, a tela mostra a caixa de composição vazia. Um recibo (hook)
   // sozinho não basta: ele pode ser de outro turno e a caixa continuar com texto.
   if (s.digitacaoSuspensaEm !== null) {
-    // A escrita no emulador é assíncrona: só se confia na leitura com o terminal quieto por um instante.
-    // Também espera o terminal redesenhar depois da última tecla do dono: a tela de antes dela mostraria a caixa vazia.
-    if (!terminalQuietoParaLerTela(s) || !telaServeDeProva(s)) {
+    // Espera o terminal redesenhar depois da última tecla do dono: a tela de antes dela mostraria a caixa vazia.
+    if (!telaServeDeProva(s)) {
       agendarReintento(s);
       return;
     }
+    if (!terminalQuietoParaLerTela(s)) {
+      provarCaixaVaziaComTelaViva(s);
+      return;
+    }
     if (!caixaVaziaNaTela(s.telaAtual(), s.contextoDaTela())) {
-      if (!s.suspensaoLogada) {
-        s.suspensaoLogada = true;
-        log.aviso(
-          s.a("entrada"),
-          "a digitação automática continua suspensa: a tela do terminal não mostra a caixa de composição vazia (pode haver texto ou um diálogo nela). " +
-            "Os pedidos continuam guardados na fila. O que fazer: abrir o terminal do agente (aba Sessões, botão Terminal), dar o Enter ou apagar o texto e responder o diálogo, se houver",
-        );
-      }
+      avisarSuspensao(s);
       // Olha de novo daqui a pouco: a pessoa pode limpar a caixa sem que nenhum evento chegue ao runner.
       agendarReintento(s);
       return;
@@ -525,7 +521,7 @@ export function retirarMarcaDeNaoEnviado(s: Sessao): void {
   if (mudou) espelharFila(s);
 }
 
-/** Um terminal novo subiu (ou o runner reiniciou): o que com certeza não saiu volta para a frente da fila, na ordem original. */
+/** Um terminal novo subiu: o que com certeza não saiu volta para a frente da fila, na ordem original. */
 export function devolverNaoEnviados(s: Sessao): void {
   const volta = s.retidos.filter((it) => it.naoEnviado).sort((a, b) => a.em - b.em);
   if (!volta.length) return;
@@ -568,6 +564,52 @@ export function suspenderPorRascunho(s: Sessao): void {
 export function terminalQuietoParaLerTela(s: Sessao): boolean {
   const quieto = s.ultimaSaidaEm ? Date.now() - s.ultimaSaidaEm : Infinity;
   return quieto >= QUIETO_PARA_LER_TELA_MS;
+}
+
+/** A tela do agente prova que a caixa está vazia? Com o terminal quieto basta uma leitura. Com a tela mudando (contadores de
+ *  subagentes redesenham a cada 200 a 350 ms e o silêncio nunca vem), a caixa precisa aparecer vazia em TODAS as leituras
+ *  sincronizadas ao longo do mesmo tempo, sem ninguém escrever no terminal nesse meio tempo. */
+export async function caixaVaziaEstavel(s: Sessao): Promise<boolean> {
+  const { proc, entradasManuais } = s;
+  const inicio = Date.now();
+  for (;;) {
+    const tela = await s.telaAtualSincronizada();
+    if (s.proc !== proc || s.entradasManuais !== entradasManuais || !caixaVaziaComProva(s, tela)) return false;
+    if (terminalQuietoParaLerTela(s) || Date.now() - inicio >= QUIETO_PARA_LER_TELA_MS) return true;
+    await new Promise((r) => setTimeout(r, LEITURA_DA_TELA_VIVA_MS));
+  }
+}
+
+function provarCaixaVaziaComTelaViva(s: Sessao): void {
+  if (s.provandoCaixaVazia) return;
+  s.provandoCaixaVazia = true;
+  const { proc, digitacaoSuspensaEm } = s;
+  caixaVaziaEstavel(s)
+    .catch((err) => {
+      log.erro(s.a("entrada"), `não consegui ler a caixa do terminal: ${err instanceof Error ? err.message : err}`, "nada a fazer: a fila olha de novo sozinha");
+      return false;
+    })
+    .then((vazia) => {
+      s.provandoCaixaVazia = false;
+      // O mundo pode ter mudado durante as leituras: outro terminal, um turno começando ou uma suspensão nova.
+      if (s.proc !== proc || s.estado.status !== "idle" || s.digitacaoSuspensaEm !== digitacaoSuspensaEm) return agendarReintento(s);
+      if (!vazia) {
+        avisarSuspensao(s);
+        return agendarReintento(s);
+      }
+      levantarSuspensao(s);
+      talvezSoltarFila(s);
+    });
+}
+
+function avisarSuspensao(s: Sessao): void {
+  if (s.suspensaoLogada) return;
+  s.suspensaoLogada = true;
+  log.aviso(
+    s.a("entrada"),
+    "a digitação automática continua suspensa: a tela do terminal não mostra a caixa de composição vazia (pode haver texto ou um diálogo nela). " +
+      "Os pedidos continuam guardados na fila. O que fazer: abrir o terminal do agente (aba Sessões, botão Terminal), dar o Enter ou apagar o texto e responder o diálogo, se houver",
+  );
 }
 
 /** A caixa apareceu vazia: a digitação automática volta a valer. */
@@ -710,7 +752,6 @@ export function recuperarDoDisco(s: Sessao): void {
   const antes = s.retidos.length;
   descartarRetidosAlemDoLimite(s);
   if (mudou || s.retidos.length !== antes) espelharFila(s);
-  devolverNaoEnviados(s);
 }
 
 /** Existe um envio automático (direto ou da fila) sem recibo confirmado que NÃO é `envio`? É o mesmo conjunto que segura a fila

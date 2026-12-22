@@ -28,7 +28,7 @@ def ms(minutos_atras):
     return int(time.time() * 1000 - minutos_atras * 60000)
 
 
-def card_travado(desde_min=5, antigo_min=88, total=2, pode=True, status="working", **extra):
+def card_travado(desde_min=5, antigo_min=88, total=2, pode=True, status="idle", **extra):
     antigo = ms(antigo_min)
     c = {"status": status, "naFilaTotal": total, "updatedAt": ms(0), "ultimoEventoEm": ms(0),
          "naFila": [{"msg": "m1", "em": antigo, "texto": SEGREDO}],
@@ -86,6 +86,10 @@ class TestDeteccao(Base):
         self.assertIsNotNone(wd.fila_travada(card_travado(desde_min=4), time.time() * 1000))
         os.environ["DGCLAW_FILA_TRAVADA_MIN"] = "10"
         self.assertIsNone(wd.fila_travada(card_travado(desde_min=4), time.time() * 1000))
+
+    def test_marca_antiga_com_turno_em_curso_nao_vale(self):
+        for st in ("working", "waiting_input", "spawning"):
+            self.assertIsNone(wd.fila_travada(card_travado(status=st), time.time() * 1000), st)
 
     def test_rede_independente_so_com_idle_e_tudo_parado(self):
         def card(**extra):

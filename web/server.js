@@ -244,7 +244,7 @@ function criarServidor(opcoes) {
   const estados = criarEstados({ conversa, naoLidas, registro, log });
   const prefsAtencao = criarPrefsAtencao({ arquivo: path.join(config.dataDir, 'push', 'preferencias.json'), log });
   const modalLoginPrefs = criarModalLoginPrefs({ arquivo: path.join(config.dataDir, 'modal-login.json'), log });
-  const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: conversa.reiniciar });
+  const vigiaAtencao = criarVigiaAtencao({ registro, estados, lerThread: conversa.threadCompartilhada, push: opcoes.push || push, prefs: prefsAtencao, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaIntervaloMs, reiniciar: (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off' ? null : conversa.reiniciar });
   // Avisa o dono quando um agente com avisos retidos (DGCLAW_AVISOS_RETIDOS=1) para de responder. Só lê a saúde; nada vai à conversa do agente.
   const vigiaSaudeRetida = criarVigiaSaudeRetida({ registro, lerArquivo: lerSeguro, push: opcoes.push || push, relogio: opcoes.agora, log, intervaloMs: opcoes.vigiaSaudeIntervaloMs, primeiraRodadaMs: opcoes.vigiaSaudePrimeiraMs, dataDir: config.dataDir, tz: config.tz, comando: config.equipeAvisoCmd, executor: opcoes.vigiaSaudeExecutor });
   // /api/v1/estados NÃO entra na caixa: ela só atende agentes de trabalho, e um agente não tem por que

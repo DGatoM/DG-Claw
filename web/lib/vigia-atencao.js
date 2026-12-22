@@ -66,6 +66,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     const t = base.filaTravada;
     if (!reiniciar || agente.tipo !== 'admin' || !t || !t.podeReiniciar || agora() - t.desde <= TRAVADA_ADMIN_MS) return;
     if (['permissao', 'pergunta', 'login'].includes(base.motivo) || mem.reiniciadoPor === t.desde) return;
+    if (mem.reinicios.length && agora() - mem.reinicios[mem.reinicios.length - 1] < ANTI_SPAM_MS) return;
     mem.reinicios = mem.reinicios.filter((ms) => agora() - ms < JANELA_REINICIOS_MS);
     if (mem.reinicios.length >= MAX_REINICIOS_ADMIN) {
       if (!mem.tetoLogado) log('erro', `Fila travada de ${agente.nome}: já reiniciei ${MAX_REINICIOS_ADMIN} vezes na última hora e não vou insistir. Confira o serviço do runner do Admin (dgclaw status).`);
@@ -77,7 +78,10 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     mem.reinicios.push(agora());
     log('aviso', `Fila travada de ${agente.nome}: ele parou de receber mensagens há mais de 3 min, então pedi o reinício (${mem.reinicios.length}/${MAX_REINICIOS_ADMIN} na última hora).`);
     // Sem esperar: o pedido pode levar 30 s e os outros agentes seguem sendo vigiados. O motivo da recusa o reiniciar() já registra.
-    Promise.resolve().then(() => reiniciar(agente)).catch((e) => log('erro', `Fila travada de ${agente.nome}: o pedido de reinício falhou (${e.message}).`));
+    // 503 quer dizer que o pedido nem saiu: a próxima rodada tenta de novo, dentro do teto e com um minuto de intervalo.
+    Promise.resolve().then(() => reiniciar(agente))
+      .then((r) => { if (r && r.status === 503) mem.reiniciadoPor = null; })
+      .catch((e) => log('erro', `Fila travada de ${agente.nome}: o pedido de reinício falhou (${e.message}).`));
   }
 
   async function enviar(agente, tipo, aviso, chave = tipo) {

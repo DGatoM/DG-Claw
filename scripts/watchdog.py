@@ -532,10 +532,13 @@ def fila_travada(card, now_ms: float):
     ems = _ems_da_fila(card)
     fila_em = min(ems) if ems else None
     desde = _epoch_ms(ft.get("desde"))
+    # So o agente ocioso esta travado: um turno que comecou depois da marca nao pode ser interrompido.
+    if card.get("status") != "idle":
+        return None
     travada = desde is not None and (now_ms - desde) / 60000.0 > env_int("DGCLAW_FILA_TRAVADA_MIN", 3)
     if not travada:
         atualizado = _epoch_ms(card.get("updatedAt"))
-        if card.get("status") != "idle" or fila_em is None or atualizado is None:
+        if fila_em is None or atualizado is None:
             return None
         atualizado = max(atualizado, _epoch_ms(card.get("ultimoEventoEm")) or 0)
         limite = env_int("DGCLAW_FILA_PARADA_MIN", 15)

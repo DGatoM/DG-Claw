@@ -57,7 +57,8 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
     // Pedidos retidos como entrega incerta (ficam no arquivo da fila e nunca são enviados sozinhos).
     retidosIncertos: s.retidos.length,
     // null quando a entrega automática anda (ver sessao/fila-travada.ts).
-    filaTravada: s.filaTravada,
+    // Só vale com o agente ocioso: a marca é revista a cada 10 s, e um turno pode ter começado nesse meio tempo.
+    filaTravada: s.estado.status === "idle" ? s.filaTravada : null,
     ultimoEventoEm: s.ultimoEventoEm };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu

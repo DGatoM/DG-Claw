@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, caixaVaziaEstavel, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, turnoDoCodexEhDoTexto } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, haDialogoNaTela, haMarcaDeDialogoNoFim, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -249,12 +249,12 @@ async function digitar(
   }
   // Digitação suspensa (rascunho do dono, diálogo): vale para a chamada direta e também para o item da fila que esperava a
   // vez na cadeia (o dono pode ter começado a escrever nesse meio tempo). Só segue se a tela de AGORA, já sincronizada e com
-  // o terminal quieto, mostrar a caixa vazia. Senão nada é escrito: o item da fila volta intacto para a frente da fila e
+  // a caixa estável, mostrar a caixa vazia. Senão nada é escrito: o item da fila volta intacto para a frente da fila e
   // quem chamou direto recebe o motivo.
   if (s.digitacaoSuspensaEm !== null) {
-    const tela = await s.telaAtualSincronizada();
+    const vazia = await caixaVaziaEstavel(s);
     if (s.proc !== proc) return envio ? naoEscreveu(s, envio, "o terminal foi trocado antes de começar a digitar") : naoEntrou(s, null, "o terminal foi trocado antes de começar a digitar", REENVIAR);
-    if (terminalQuietoParaLerTela(s) && caixaVaziaComProva(s, tela)) {
+    if (vazia) {
       levantarSuspensao(s);
     } else {
       if (envio) return naoEscreveu(s, envio, "a digitação está suspensa e a caixa do terminal ainda tem texto, um diálogo ou acabou de escrever");

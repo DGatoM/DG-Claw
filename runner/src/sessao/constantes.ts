@@ -63,6 +63,8 @@ export const JANELA_DE_PRONTIDAO_MS = 30_000;
 /** A escrita no emulador de tela é assíncrona: para levantar a suspensão por rascunho o terminal precisa estar quieto
  *  por este tempo, senão a leitura pegaria uma tela de alguns milissegundos atrás. */
 export const QUIETO_PARA_LER_TELA_MS = 500;
+/** Com a tela mudando sem parar, o intervalo entre as leituras que provam a caixa vazia (ver caixaVaziaEstavel). */
+export const LEITURA_DA_TELA_VIVA_MS = 80;
 /** A máscara de segredo retém o final do que pode ser começo de segredo. Passado este silêncio
  *  ela é descarregada, senão o fim da linha ficaria preso na tela. */
 export const SILENCIO_DA_MASCARA_MS = 50;

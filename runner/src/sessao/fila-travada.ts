@@ -12,7 +12,7 @@ import { COLUNAS_DO_TERMINAL, SUBAGENTE_SEM_SINAL_MAX_MS, linhasDoTerminal } fro
 import { espelharFila } from "./fila.js";
 import { caixaIdentificada, caixaVaziaNaTela, haAvisoDeEnterNoRodape, haDialogoNaTela } from "./telas.js";
 
-export type MotivoDaFilaTravada = "aviso-enter" | "sem-caixa" | "caixa-com-texto" | "dialogo" | "tela-ilegivel";
+export type MotivoDaFilaTravada = "aviso-enter" | "sem-caixa" | "caixa-vazia" | "caixa-com-texto" | "dialogo" | "tela-ilegivel";
 
 export interface FilaTravada {
   desde: number;
@@ -24,6 +24,7 @@ export interface FilaTravada {
 }
 
 const ESCRITA_DO_DONO_RECENTE_MS = 10 * 60_000;
+const ROLLOUT_RECENTE_MS = 5 * 60_000;
 const REDESENHO_VOLTA_MS = 200;
 const CAPTURAS_GUARDADAS = 10;
 
@@ -36,10 +37,30 @@ function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
   return itens.reduce((a, b) => (b.em < a.em ? b : a));
 }
 
-function podeReiniciar(s: Sessao): boolean {
+function podeReiniciar(s: Sessao, motivo: MotivoDaFilaTravada): boolean {
   const agora = Date.now();
+  // Alguém escreveu neste terminal e a caixa tem texto: pode ser um rascunho, e reiniciar o perderia.
+  if (motivo === "caixa-com-texto" && s.escritaDeForaEm >= s.spawnEm) return false;
+  if (s.motor.provedor === "codex" && codexTrabalhando(s, agora)) return false;
   if ([...s.subagentesAtivos.values()].some((sinal) => agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS)) return false;
   return s.escritaDeForaEm === 0 || agora - s.escritaDeForaEm >= ESCRITA_DO_DONO_RECENTE_MS;
+}
+
+/** O Codex não avisa quando um subagente começa ou termina, mas cada um grava o próprio rollout: algum mexido há pouco (ou a
+ *  pasta que não se deixa ler) quer dizer que pode haver trabalho em andamento. */
+function codexTrabalhando(s: Sessao, agora: number): boolean {
+  const casa = s.codexHome();
+  if (!casa) return true;
+  try {
+    const raiz = path.join(casa, "sessions");
+    return fs
+      .readdirSync(raiz, { recursive: true, encoding: "utf8" })
+      .some((f) => f.endsWith(".jsonl") && agora - fs.statSync(path.join(raiz, f)).mtimeMs < ROLLOUT_RECENTE_MS);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    log.aviso(s.a("fila"), `não consegui ver se há subagente do Codex trabalhando (${err instanceof Error ? err.message : err}); não libero o reinício`);
+    return true;
+  }
 }
 
 /** Tira a marca de fila travada, se houver, e avisa quem ouve o estado. */
@@ -112,9 +133,12 @@ function marcar(s: Sessao, itens: ItemDaFila[], desde: number): void {
 function motivoDaTela(s: Sessao, tela: string): MotivoDaFilaTravada {
   if (tela.trim() === "") return "tela-ilegivel";
   const ctx = s.contextoDaTela();
-  const comTexto = caixaIdentificada(tela, ctx) && !caixaVaziaNaTela(tela, ctx);
+  const vazia = caixaVaziaNaTela(tela, ctx);
+  const comTexto = caixaIdentificada(tela, ctx) && !vazia;
   if (comTexto && haAvisoDeEnterNoRodape(tela)) return "aviso-enter";
   if (haDialogoNaTela(tela, ctx)) return "dialogo";
+  // A caixa está livre e mesmo assim nada sai: a espera é do próprio runner, não da tela.
+  if (vazia) return "caixa-vazia";
   return comTexto ? "caixa-com-texto" : "sem-caixa";
 }
 
@@ -123,7 +147,7 @@ function publicar(s: Sessao, desde: number, tela: string): void {
   if (!itens.length) return;
   const motivo = motivoDaTela(s, tela);
   const captura = gravarCaptura(s, tela, motivo, itens.length);
-  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s), captura };
+  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, motivo), captura };
   s.mudar({});
   marcar(s, itens, desde);
   log.aviso(
@@ -136,7 +160,7 @@ function publicar(s: Sessao, desde: number, tela: string): void {
 function atualizar(s: Sessao, itens: ItemDaFila[]): void {
   const t = s.filaTravada!;
   marcar(s, itens, t.desde);
-  const novo = { ...t, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s) };
+  const novo = { ...t, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, t.motivo) };
   if (novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.podeReiniciar === t.podeReiniciar) return;
   s.filaTravada = novo;
   s.mudar({});
@@ -175,6 +199,8 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
   ].join("\n");
   try {
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
+    // Um link no lugar da pasta levaria a permissão, a gravação e a limpeza para outro lugar.
+    if (!fs.lstatSync(pasta).isDirectory()) throw new Error("telas-travadas não é uma pasta de verdade");
     fs.chmodSync(pasta, 0o700);
     const fd = fs.openSync(caminho, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try {
@@ -182,8 +208,8 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
     } finally {
       fs.closeSync(fd);
     }
-    const doId = new RegExp(`^${id.replace(/\./g, "\\.")}-\\d{8}-\\d{6}\\.txt$`);
-    const antigas = fs.readdirSync(pasta).filter((f) => doId.test(f)).sort().slice(0, -CAPTURAS_GUARDADAS);
+    const doId = (f: string) => f.startsWith(`${id}-`) && /^\d{8}-\d{6}\.txt$/.test(f.slice(id.length + 1));
+    const antigas = fs.readdirSync(pasta).filter(doId).sort().slice(0, -CAPTURAS_GUARDADAS);
     for (const f of antigas) fs.rmSync(path.join(pasta, f), { force: true });
     return caminho;
   } catch (err) {
