@@ -73,8 +73,11 @@ envelope, nunca pelo nome:
 - **Com `colaborador_id`, mesmo que o nome seja o do responsável pelo agente:** a pessoa não vê a Tela, então
   não a mande abrir. Diga que o login depende do dono do painel e entregue o recado pronto para ela
   encaminhar a ele.
-- **Telegram, WhatsApp ou rotina:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no
-  site pela Tela e deixe o mesmo recado pronto.
+- **Telegram ou WhatsApp:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no site pela
+  Tela e deixe o mesmo recado pronto.
+- **Rotina:** não há quem encaminhe. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
+  `dgclaw-mesa pedir <id> --motivo "entrar em <nome do serviço> pela Tela, para <tarefa>"`. Se a rotina ainda não
+  tem tarefa aberta, crie antes; se o pedido já está lá, não repita.
 
 Recado pronto: "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu
 da conversa, Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha
