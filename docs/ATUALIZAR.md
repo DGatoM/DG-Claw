@@ -74,7 +74,9 @@ regravar a identidade dos agentes. Esses passos ficam no `CHANGELOG.md`, numa su
 
 1. **Descubra o intervalo.** A versão instalada é o `DGCLAW_COMMIT` de `/etc/dgclaw/dgclaw.env`. A nova é
    a tag que a simulação feita com `--exigir-assinatura` conferiu: a linha `versao vX.Y.Z: assinatura valida`.
-   Se essa linha não aparecer, não há versão assinada mais nova, e não há passo oficial para ler. Não use o
+   Se essa linha não aparecer e a simulação disser `nada novo para instalar`, não há passo para ler. Se ela não
+   aparecer e a simulação mostrar mudanças a instalar, o clone já estava adiantado e os passos **não** podem ser
+   pulados: confira a tag dessa versão por `docs/ASSINATURA.md`, e só então leia os passos dela. Não use o
    `origin/main`, o `HEAD` do clone nem a linha `DESTINO=` para isto: eles podem ter texto que a assinatura
    não cobre, inclusive de personalizações locais.
 2. **Junte os passos.** Leia, no `CHANGELOG.md` dessa tag (`git -C <clone> show
