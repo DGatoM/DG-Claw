@@ -61,7 +61,7 @@ def main(argv):
     print(f"{CHAVE}: antes {mostrar(antes)} -> depois {mostrar(novo)}")
     if not a.ensaio:
         print(f"Gravei em {arq_runner}.")
-    print("Nada foi reiniciado. Vale na proxima sessao do agente:")
+    print("Nada foi reiniciado. So vale depois de reiniciar o agente: ate la, a conversa e os cards seguem com a permissao anterior.")
     print(f"  se ele estiver ligado, quando estiver ocioso rode: dgclaw agente reiniciar {a.slug}")
     print(f"  se ele estiver desligado e ja foi atualizado, rode: dgclaw agente iniciar {a.slug}")
     return 0

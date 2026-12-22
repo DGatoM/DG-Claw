@@ -38,7 +38,8 @@ function desembrulhar(texto: string): Comando | null {
     if (t[0] === MARCADOR) { t.shift(); continue; } // uma substituição vazia no começo deixa o próximo token virar o comando
     t[0] = t[0].replace(/^(?:\$\(|[({`])+/, "");
     if (!t[0]) { t.shift(); continue; }
-    const k = t[0];
+    // `/usr/bin/env git push` é o mesmo que `env git push`: o prefixo vale pelo nome do programa.
+    const k = /^\/[^=\s]*\/(?:sudo|doas|env|nice|nohup|time|timeout)$/.test(t[0]) ? t[0].slice(t[0].lastIndexOf("/") + 1) : t[0];
     if (PALAVRAS_DE_PREFIXO.has(k)) { t.shift(); continue; }
     // Redirecionamento antes do comando (`2>/dev/null git push`): sai ele e, quando vem separado, o arquivo. O `&` de `2>&1`
     // divide comandos, então sobra só o número.
@@ -258,6 +259,7 @@ function analisarGh(c: Comando): Publicacao | null {
   if (a.some((t) => t === "--help" || t === "--version") && a.every((t) => t === "--help" || t === "--version" || !t.startsWith("-"))) return null;
   if (a[0] === "api") return analisarApi(a.slice(1));
   if (a[0] === "pr" && a[1] === "create") return analisarPrCreate(a.slice(2));
+  if (a[0] === "auth" && a.some((t) => t.startsWith("--show-token") || /^-[A-Za-z]*t/.test(t))) return ghNega("gh auth status que mostra o token");
   const livre = GH_LIVRE[a[0]];
   if (livre === "*" || (Array.isArray(livre) && a[1] !== undefined && livre.includes(a[1]))) return null;
   return ghNega(`gh ${a.slice(0, 2).join(" ")}, que não está entre os comandos do gh que passam sem o dono (pr create|view|list|diff|checks|status|comment|edit|checkout, issue, run e workflow view|list|watch, release view|list|download, repo view|list|clone, auth status, search, e gh api só de leitura)`);
@@ -270,6 +272,9 @@ const SUBCOMANDO_PUBLISH = /^pu(?:b(?:l(?:i(?:s(?:h)?)?)?)?)?$/;
 
 function analisarPublish(c: Comando): Publicacao | null {
   if (!["npm", "pnpm", "yarn", "bun"].includes(c.nome)) return null;
+  // `npm dist-tag add pacote@versao latest` (ou `yarn npm tag add`, `yarn tag add`) muda a versão que todo mundo instala.
+  const s = c.args.map(semNeutro);
+  if (s.some((k, i) => /^(?:dist-tags?|tag)$/.test(k) && /^(?:add|set|rm|remove)$/.test(s[i + 1] ?? ""))) return { regra: "publicar-npm", oQue: `${c.nome} dist-tag, que muda a versão que as pessoas instalam` };
   if (!c.args.some((k) => SUBCOMANDO_PUBLISH.test(semNeutro(k)))) return null;
   // Simulação só com --dry-run sozinho: --dry-run=false e --no-dry-run publicam de verdade.
   // `--dry-run false`, com o valor separado, também publica: não vale como simulação.

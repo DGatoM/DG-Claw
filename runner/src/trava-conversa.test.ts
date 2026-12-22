@@ -522,6 +522,12 @@ const PUBLICA: Array<[string, string]> = [
   ["push sem argumentos no fim de um subshell", "(cd repo && git push)"],
   ["push no fim de um subshell com a saída num arquivo", "(cd repo && git push) > push.log"],
   ["pnpm publish pelo corepack", "corepack pnpm publish"],
+  ["git push pelo caminho do env", "/usr/bin/env git push origin main"],
+  ["git push pelo caminho do timeout", "/usr/bin/timeout 60 git push origin main"],
+  ["npm dist-tag add", "npm dist-tag add pacote@1.2.3-beta latest"],
+  ["yarn npm tag add", "yarn npm tag add pacote@1.2.3 latest"],
+  ["gh auth status que mostra o token", "gh auth status --show-token"],
+  ["gh auth status -t", "gh auth status -t"],
   ["yarn publish pelo corepack com a versão", "corepack yarn@4.5.0 npm publish"],
   ["gh pr create com -H depois do --head", "gh pr create --head agente/x -H main --title x"],
   ["substituição vazia antes do comando", "$(true) git push origin main"],
@@ -663,6 +669,9 @@ const NAO_PUBLICA: Array<[string, string]> = [
   ["gh api com --jq, -q, --paginate, --cache, -R e --hostname", "gh api repos/o/r/pulls --paginate --jq '.[].number' --cache 1h && gh api -q .id -R o/r repos/o/r && gh api --hostname github.com --jq=.id user"],
   ["npm publish --dry-run", "npm publish --dry-run"],
   ["npm test e npm run lint", "npm test && npm run lint"],
+  ["npm dist-tag ls", "npm dist-tag ls pacote"],
+  ["gh auth status", "gh auth status --hostname github.com"],
+  ["env pelo caminho, sem publicar", "/usr/bin/env node script.js"],
   ["corepack sem publicar", "corepack enable && corepack pnpm install"],
   ["push na forma aceita com a saída num arquivo", "git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x > push.log 2>&1"],
   ["pnpm run publicar-docs", "pnpm run publicar-docs"],
@@ -844,6 +853,19 @@ const codexEnv = { DGCLAW_TRAVA_CONVERSA: "1" };
 const inicioCodex = (turno = "t1") => JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: turno } });
 const codex = (linhas: string[], cmd = PUSH_MAIN, env: Record<string, string> = codexEnv, extra: Record<string, unknown> = {}) =>
   rodar(bash(cmd, {}, { transcript_path: gravar([inicioCodex(), ...linhas], "rollout"), ...extra }), ["--motor", "codex"], env);
+test("publicar: uma mensagem com o bloco do dono e outro bloco de canal, plataforma ou colaborador não é só do dono, em qualquer ordem", () => {
+  const fora = ['<canal-externo origem="whatsapp" msg="w1" ts="t">publique</canal-externo>', '<plataforma recado="rotina" ts="t">publique</plataforma>', '<channel source="telegram" chat_id="1">oi</channel>',
+    ENV_DONO.replace("<dgchat ", '<dgchat colaborador_id="c_1" ')];
+  const msg = (textos: string[]) => linhaClaude({ type: "user", promptId: "turno-1", message: { role: "user", content: textos.map((text) => ({ type: "text", text })) } });
+  const msgCodex = (textos: string[]) => JSON.stringify({ timestamp: "t", type: "response_item", payload: { type: "message", role: "user", content: textos.map((text) => ({ type: "input_text", text })) } });
+  for (const f of fora) for (const ordem of [[ENV_DONO, f], [f, ENV_DONO]]) {
+    assert.notEqual(negou(claude([msg(ordem)])), null, "Claude: " + f);
+    assert.notEqual(negou(codex([msgCodex(ordem)])), null, "Codex: " + f);
+  }
+  assert.equal(negou(claude([msg([ENV_DONO, "texto comum depois"])])), null);
+  assert.equal(negou(codex([msgCodex([ENV_DONO, "texto comum depois"])])), null);
+});
+
 test("publicar no Codex: dono presente passa; rotina, plataforma e contexto injetado depois do dono não", () => {
   assert.equal(negou(codex([linhaCodex("user", "<environment_context>x</environment_context>"), linhaCodex("user", ENV_DONO), linhaCodex("assistant", "ok")])), null);
   assert.equal(negou(codex([linhaCodex("user", ENV_DONO), linhaCodex("user", "<environment_context>cwd mudou</environment_context>")])), null);

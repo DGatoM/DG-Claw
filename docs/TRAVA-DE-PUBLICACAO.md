@@ -69,7 +69,7 @@ quebraria rotina legítima de post.
 
 `npm`, `pnpm`, `yarn` e `bun` com um argumento `publish` esperam o dono, também na forma abreviada que o npm aceita (`pu`,
 `pub`, `publ`, `publi`, `publis`). Só passa como simulação com `--dry-run` sozinho: `--dry-run=false`, `--dry-run=true` e
-`--no-dry-run` esperam o dono (inclui workspace, filtro e `yarn npm publish`). `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
+`--no-dry-run` esperam o dono (inclui workspace, filtro e `yarn npm publish`), e o `dist-tag` que põe, troca ou tira uma tag também. `dgclaw agente publicar-sozinho <agente> ligar` rodado por um agente também espera o
 dono: ligar é uma concessão de publicar sozinho (`desligar` e a consulta ficam livres, e o terminal do host não passa pelo gancho).
 
 O conteúdo de `$(...)`, crase, `<(...)` e `>(...)` é conferido como qualquer outro comando, em qualquer profundidade, assim como
@@ -167,7 +167,8 @@ Uma mensagem de canal entregue no meio do turno do dono tira a liberação quand
 existe um intervalo curto em que a trava ainda não a vê.
 
 No Claude, um gancho que não sobe ou estoura o prazo (10 s) bloqueia a chamada, e a mensagem de erro diz qual gancho falhou. O Codex
-não tem essa opção: lá a chamada segue quando o próprio gancho não roda.
+não tem essa opção: lá a chamada segue quando o próprio gancho não roda. O autoteste confere o programa do gancho, e não se o motor o
+chama: quem desliga os ganchos na configuração do próprio Claude ou Codex do agente desliga a trava junto.
 
 A conversa principal abre mesmo com a trava falhando, para o dono conseguir consertar pelo chat. Enquanto o conserto não vem, a
 trava fica desligada nela, e o aviso da plataforma pede ao agente que não publique nada sem a resposta do dono. Os cards, que

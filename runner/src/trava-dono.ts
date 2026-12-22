@@ -28,6 +28,9 @@ function textoDe(c: unknown): string {
   return (util[0] ?? blocos[0])?.text ?? "";
 }
 
+/** Outro bloco da mesma mensagem que traz um envelope de fora (canal, plataforma, colaborador): a mensagem não é só do dono. */
+const temEnvelopeDeFora = (blocos: string[]): boolean => blocos.some((b) => /^<(?:canal|channel|plataforma|dgchat)\b/.test(semLembretesDoComeco(b).resto) && classificarTexto(b) !== "dono");
+
 const LEMBRETE_ABRE = "<system-reminder>";
 const LEMBRETE_FECHA = "</system-reminder>";
 
@@ -89,6 +92,7 @@ function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   // O Claude grava o histórico com atraso: se a última mensagem gravada é de outro turno, a deste ainda não chegou ao disco.
   // Sem o turno na chamada não há como conferir isso, e também não é o dono.
   if (turno.id === null || o.promptId !== turno.id) return "indeterminado";
+  if (Array.isArray(c) && temEnvelopeDeFora(c.map((b) => String((b as { text?: unknown } | null)?.text ?? "")))) return "outro";
   return classificarTexto(txt);
 }
 
@@ -113,6 +117,7 @@ function linhaDoCodex(linha: string, turno: Turno): Origem | null {
     if (!b.endsWith(ctx.fecha)) return "indeterminado";
   }
   if (!uteis.length) return null;
+  if (temEnvelopeDeFora(uteis)) return "outro";
   const r = classificarTexto(uteis[0]);
   if (r !== "dono") return r;
   turno.dono = true;
