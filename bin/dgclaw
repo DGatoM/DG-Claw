@@ -3746,7 +3746,7 @@ imagem_urgentes_ler() {
     if ! { [ -f "$arq" ] && [ "$(stat -L -c %s "$arq" 2>/dev/null || echo 9999999)" -le 1048576 ] && iconv -f UTF-8 -t UTF-8 <"$arq" >/dev/null 2>&1 \
            && linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
                             if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
-                              .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string") then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
+                              .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string" and (.gravidade | IN("explorada", "critica", "alta"))) then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
                             else error("formato") end end' "$arq" 2>/dev/null)"; }; then
         motivo="nao consegui ler $arq (esperava um arquivo comum de ate 1 MiB, em UTF-8, com um unico documento JSON no formato 1 e a lista 'urgentes', mesmo que vazia)"
     else
@@ -3763,11 +3763,11 @@ imagem_urgentes_ler() {
         done <<<"$linhas"
     fi
     if [ -n "$motivo" ]; then
-        if imagem_existe "$DGCLAW_IMAGEM"; then
+        if imagem_existe "$DG_IMAGEM_PADRAO"; then
             falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
-                  "a imagem atual continua em uso. 1) Rode a ronda: sudo dgclaw seguranca rodar. Se der para aproveitar itens do arquivo ruim, ela guarda uma copia dele (imagem-urgentes.json.invalido-AAAAMMDD...) e reconstroi a lista com o que achar agora somado a esses itens. 2) Se a ronda disser que nao conseguiu ler nenhum item, o arquivo continua parado de proposito; para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. 3) Depois: dgclaw imagem construir --agora"
+                  "a imagem atual continua em uso. A ronda de seguranca nao regrava um arquivo nesse estado. Para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. Depois: dgclaw imagem construir --agora"
         fi
-        aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. A ronda de seguranca regrava esse arquivo; renove a imagem depois com: dgclaw imagem construir --agora"
+        aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. Para recomecar a lista: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar, e depois: dgclaw imagem construir --agora"
         return 0
     fi
     if [ "${#ok[@]}" -gt 0 ]; then
@@ -3855,30 +3855,17 @@ imagem_construir() {
             ok "construcao da imagem iniciada em segundo plano. Acompanhe com: dgclaw imagem status"
             ;;
         --agora)
-            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DGCLAW_IMAGEM" -t localhost/dgclaw-login-base:instalada)
+            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DG_IMAGEM_PADRAO" -t localhost/dgclaw-login-base:instalada)
             [ -f "$ctx/container/Containerfile" ] || falha "nao achei $ctx/container/Containerfile." "reinstale o DG Claw com o instalador."
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
+            # So publica em tag do DG Claw: uma imagem personalizada em DGCLAW_IMAGEM nunca e sobrescrita.
+            case "$DGCLAW_IMAGEM" in
+                "$DG_IMAGEM_PADRAO"|"localhost/dgclaw-agente:${DGCLAW_VERSAO:-}") ;;
+                localhost/dgclaw-agente:*) tags+=(-t "$DGCLAW_IMAGEM") ;;
+            esac
             criar_pasta 750 0:0 "$DG_LOG"
             exigir_ferramentas jq curl iconv
-            local corte="" semana="" urgentes="" arq
-            arq="$(imagem_arquitetura)"
-            # A semana vai sempre ao build, mesmo sem snapshot (arm64, ou snapshot fora do ar na primeira instalacao):
-            # e ela que refaz a camada do apt a cada segunda-feira.
-            semana="$(imagem_corte_calcular "$(imagem_agora)")"
-            if [ "$arq" = amd64 ]; then
-                corte="$semana"
-                if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
-                    if imagem_existe "$DGCLAW_IMAGEM"; then
-                        falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
-                              "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
-                    fi
-                    aviso "o arquivo datado do Ubuntu ($corte) nao respondeu e ainda nao ha imagem dos agentes: construo com os pacotes atuais do Ubuntu, sem a espera de 7 dias. Renove a imagem depois com: dgclaw imagem construir --agora"
-                    corte=""
-                fi
-            else
-                aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
-            fi
-            # Uma construcao por vez, da leitura dos urgentes a gravacao do inventario: duas juntas podiam publicar as tags
+            # Uma construcao por vez, do calculo do corte a gravacao do inventario: duas juntas podiam publicar as tags
             # fora de ordem e trazer de volta um pacote ja corrigido. Instalacao, atualizacao e a unidade passam por aqui.
             local trava_construir
             if [ "$ENSAIO" != 1 ]; then
@@ -3891,6 +3878,24 @@ imagem_construir() {
                     flock -w 3600 "$trava_construir" \
                         || falha "a outra construcao da imagem nao terminou em 1 hora; nao construi." "veja $log e, quando ela terminar: dgclaw imagem construir --agora"
                 fi
+            fi
+            local corte="" semana="" urgentes="" arq
+            arq="$(imagem_arquitetura)"
+            # A semana vai sempre ao build, mesmo sem snapshot (arm64, ou snapshot fora do ar na primeira instalacao):
+            # e ela que refaz a camada do apt a cada segunda-feira.
+            semana="$(imagem_corte_calcular "$(imagem_agora)")"
+            if [ "$arq" = amd64 ]; then
+                corte="$semana"
+                if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
+                    if imagem_existe "$DG_IMAGEM_PADRAO"; then
+                        falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
+                              "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
+                    fi
+                    aviso "o arquivo datado do Ubuntu ($corte) nao respondeu e ainda nao ha imagem dos agentes: construo com os pacotes atuais do Ubuntu, sem a espera de 7 dias. Renove a imagem depois com: dgclaw imagem construir --agora"
+                    corte=""
+                fi
+            else
+                aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
             fi
             imagem_urgentes_ler
             urgentes="$IMAGEM_URGENTES"

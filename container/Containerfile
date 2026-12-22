@@ -232,7 +232,8 @@ RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
 RUN rm -f /etc/apt/apt.conf.d/50dgclaw-corte
 
 # Via urgente: correcao de seguranca que a ronda apontou, instalada do arquivo atual (sem o corte), na MENOR
-# versao que corrige (container/pacotes-urgentes.sh). Declarada aqui para trocar a lista nao refazer o que veio antes.
+# versao que corrige (container/pacotes-urgentes.sh). O script le tambem o PACOTES_CORTE (ARG deste estagio, visivel
+# no RUN): com corte, ele simula a instalacao e para se vier junto pacote de fora da correcao. Declarada aqui para trocar a lista nao refazer o que veio antes.
 ARG PACOTES_URGENTES=""
 COPY container/pacotes-urgentes.sh /tmp/pacotes-urgentes.sh
 RUN sh /tmp/pacotes-urgentes.sh && rm -f /tmp/pacotes-urgentes.sh

@@ -13,8 +13,8 @@ A espera existe por causa dos ataques à cadeia de fornecimento: um pacote legí
 malicioso, e em geral ela é descoberta e retirada em poucos dias.
 
 No Python, a espera vale para cada arquivo travado: a data é a do arquivo mais recente entre os hashes listados. Hash
-acrescentado numa versão que já estava na base tem a data do arquivo dele conferida, e hash que o PyPI não conhece sempre
-reprova. O GitHub CLI também tem via urgente, com o aviso oficial do pacote Go `github.com/cli/cli/v2`.
+acrescentado numa versão que já estava na base espera os 7 dias do arquivo dele, sem via urgente (a correção já estava
+instalada), e hash que o PyPI não conhece sempre reprova. O GitHub CLI também tem via urgente, com o aviso oficial do pacote Go `github.com/cli/cli/v2`.
 
 Uma versão só vale como **urgente** quando as quatro condições são verdadeiras:
 
@@ -54,14 +54,25 @@ A correção põe a **data de corte** dentro do comando: data nova, camada nova.
 
 **Isenções do npm na imagem.** O `Containerfile` tira da espera do npm só nomes exatos: o pacote de versão fixa e os
 binários de Linux dele. A conferência lê as `optionalDependencies` desses pacotes e confere a idade de cada binário (a
-dispensa só é herdada quando o pacote principal é urgente com aviso). Curinga, ou nome que não seja um pino nem um binário
+dispensa só é herdada quando o pacote principal é urgente com aviso). A lista de isenções é conferida contra todos os pinos
+npm do `Containerfile` e os binários deles; a idade, só do que é novo. Curinga, ou nome que não seja um pino nem um binário
 dele, reprova.
 
 **De onde a ronda lê cada pacote.** O que está na imagem dos agentes é lido da própria imagem, por ID: os pacotes do Ubuntu
-(`dpkg`) e os pacotes Python do `/opt/venv` (`pip list`). Um achado só da imagem nunca dispara ação no servidor.
+(`dpkg`) e os pacotes Python do `/opt/venv` (`pip list`). Um achado só da imagem nunca dispara ação no servidor. Quando a
+falha está no servidor e na imagem, cada lado é decidido com os pacotes dele, o texto diz os dois passos e o achado continua
+aberto enquanto a imagem tiver o que corrigir. Uma ação já aplicada no servidor fica registrada e não se repete; corrigida a
+imagem, o achado volta a constar como tratado.
 
-**Uma construção por vez.** `dgclaw imagem construir --agora` segura uma trava da leitura dos urgentes até a gravação do
+**Uma construção por vez.** `dgclaw imagem construir --agora` segura uma trava do cálculo da data de corte até a gravação do
 inventário; quem chega depois espera.
+
+**Só as tags do DG Claw são publicadas** (`localhost/dgclaw-agente:<versão>`, `:latest` e a `DGCLAW_IMAGEM` quando é uma
+`localhost/dgclaw-agente:*`). Uma imagem personalizada em `DGCLAW_IMAGEM` nunca é sobrescrita.
+
+**A via urgente não traz outros pacotes junto.** Quando há data de corte, o `apt-get install` é simulado antes: passam o pacote
+pedido, os binários da mesma fonte na mesma versão e os que cumprem exatamente um item da lista de urgentes. Qualquer outro
+pacote, ou uma remoção, para a construção com o nome e a versão do que entraria, e a imagem atual continua em uso.
 
 **A conferência roda com o verificador da revisão base.** No PR, o job "idade dos pacotes" executa o
 `scripts/conferir-idade-pacotes.mjs` como ele está na base do PR (o commit já aprovado), e lê os arquivos do PR
@@ -86,9 +97,11 @@ direta que a trouxe: ou tem 7 dias, ou tem aviso oficial próprio. Se a versão 
 árvore que a conferência não vê. Se um pino sumir ou não puder
 ser lido, a conferência falha com a mensagem do que faltou, em vez de achar que nada mudou. Um digest novo da base
 tem a idade medida pelo commit do `docker-library/repo-info` (arquivo `repos/ubuntu/remote/24.04.md`) que trouxe aquele
-digest: com menos de 7 dias, ou se o commit não for achado, fica segurado. Em `package-lock.json`, todo `resolved`
+digest: com menos de 7 dias, ou se o commit não for achado, fica segurado. Só vale o digest do índice da tag, o que lista
+`linux/amd64` e `linux/arm64`; o de uma plataforma só não serve. Em `package-lock.json`, todo `resolved`
 presente é conferido, inclusive o de pacote `inBundle`; a ausência só é aceita quando um pacote pai do lock o declara em
-`bundleDependencies`.
+`bundleDependencies`. Em cada versão nova, o `integrity` e o `resolved` do lock têm de ser iguais ao `dist.integrity` e ao
+`dist.tarball` do registro oficial.
 
 **A urgência não se perde entre duas construções.** Depois que uma construção corrige um pacote, a ronda deixa de
 achá-lo vulnerável. Por isso o item da lista de urgentes da ronda permanece por 30 dias
@@ -98,8 +111,9 @@ arquivo do Ubuntu também derruba a construção quando o pacote está instalado
 ignorado). Consulta ao apt ou ao `dpkg-query` com erro derruba do mesmo jeito: erro não conta como "sem candidata" nem como
 "não instalado". A camada que falha não entra no cache, e a imagem atual continua em uso. A ronda não lança na lista uma
 correção que só existe no Ubuntu Pro (ESM), porque o arquivo comum que a imagem usa nunca a teria. Se o arquivo de urgentes
-existe mas não é um arquivo comum de até 1 MiB em UTF-8 com exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, UTF-8 inválido, diretório, link quebrado, item inválido), a
-construção também para quando já há imagem; só `"urgentes": []` é lista vazia. O mesmo vale para o `podman image exists`:
+existe mas não é um arquivo comum de até 1 MiB em UTF-8 com exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, UTF-8 inválido, diretório, link simbólico, item inválido), a
+construção também para quando já há imagem, e a ronda deixa o arquivo como está, com o comando para recomeçar a lista; só
+`"urgentes": []` é lista vazia. O mesmo vale para o `podman image exists`:
 só o código 1 quer dizer "não há imagem"; qualquer outro código é erro e para a construção.
 
 **Limite desta conferência.** O job "idade dos pacotes" usa o verificador da base, mas o passo que o chama está no

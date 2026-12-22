@@ -19,6 +19,7 @@ cortado e limpo antes de ir para a tela ou para o Admin.
 import argparse
 import concurrent.futures
 import datetime as dt
+import errno
 import fcntl
 import gc
 import ipaddress
@@ -248,20 +249,23 @@ LIMITE_ESTADO = 8 << 20   # 8 MiB: arquivo de estado maior que isso não é esta
 
 def le_texto_estado(caminho, limite=None):
     """Lê um arquivo de estado em bytes, com limite de tamanho, e decodifica UTF-8. Devolve ("ausente"|"ok"|"ruim", texto, motivo).
-    "Ausente" é só o arquivo que não existe (FileNotFoundError, sem link quebrado). Todo o resto que impede a leitura (permissão
-    negada, diretório, link quebrado, tamanho acima do limite, UTF-8 inválido) é "ruim" e diz o motivo, sem copiar o conteúdo."""
+    "Ausente" é só o arquivo que não existe. Todo o resto que impede a leitura (permissão negada, link simbólico, diretório, FIFO
+    ou outro arquivo que não é comum, tamanho acima do limite, UTF-8 inválido) é "ruim" e diz o motivo, sem copiar o conteúdo."""
     limite = LIMITE_ESTADO if limite is None else limite
     try:
-        os.lstat(caminho)
+        # O_NONBLOCK: um FIFO sem quem escreva não pode parar a ronda na abertura
+        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return "ausente", None, None
     except OSError as e:
-        return "ruim", None, f"não consegui acessar o arquivo ({erro_curto(e)})"
+        if e.errno == errno.ELOOP:
+            return "ruim", None, "é um link simbólico, e o estado precisa ser um arquivo comum"
+        return "ruim", None, f"não consegui ler o arquivo ({erro_curto(e)})"
     try:
-        with open(caminho, "rb") as f:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return "ruim", None, "não é um arquivo comum"
             bruto = f.read(limite + 1)
-    except FileNotFoundError:
-        return "ruim", None, "é um link que aponta para um arquivo que não existe"
     except OSError as e:
         return "ruim", None, f"não consegui ler o arquivo ({erro_curto(e)})"
     if len(bruto) > limite:
@@ -1857,14 +1861,18 @@ def fonte_oficial(a):
     return None
 
 
+def marca_derivados(a):
+    a["kernel_em_execucao"] = any(af.get("kernel_em_execucao") for af in a["afetados"])
+    a["exposto_rede"] = any(af.get("exposto_rede") for af in a["afetados"])
+
+
 def finalizar_achado(a, t0, cfg):
     pub = parse_data(a["publicado"])
     anos = [int(c.split("-")[1]) for c in cves_do_achado(a)]
     a["reindexada"] = bool(pub and anos and min(anos) < pub.year)
     a["novo_na_fonte"] = bool(pub and pub >= t0 - dt.timedelta(days=cfg["janelas"]["novo_dias"]) and not a["reindexada"])
     a["fonte_oficial"] = fonte_oficial(a)
-    a["kernel_em_execucao"] = any(af.get("kernel_em_execucao") for af in a["afetados"])
-    a["exposto_rede"] = any(af.get("exposto_rede") for af in a["afetados"])
+    marca_derivados(a)
     if a.get("kev") and not a["fonte_oficial"]:
         a["fonte_oficial"] = KEV_LINK
 
@@ -2922,23 +2930,25 @@ def via_metapacote(af):
 
 
 def afetados_servidor(a):
-    """Os afetados que são do servidor. O apt deste servidor não diz nada sobre a imagem dos agentes: tudo que pergunta
-    ao apt (candidato, 'já instalável', atualização do sistema) olha só estes."""
     return [af for af in a["afetados"] if not af.get("imagem")]
 
 
-def so_imagem(a):
-    return bool(a["afetados"]) and all(af.get("imagem") for af in a["afetados"])
+def separa_origens(a):
+    """A única separação entre servidor e imagem dos agentes. Devolve (no_servidor, na_img): o achado só com o que está no
+    servidor (é o que toda decisão sobre o servidor recebe: apt, catálogo, paliativo, texto do servidor) e os afetados da imagem.
+    Gravidade, KEV e relevância continuam sendo do achado inteiro."""
+    no_servidor = dict(a, afetados=afetados_servidor(a))
+    marca_derivados(no_servidor)
+    return no_servidor, [af for af in a["afetados"] if af.get("imagem")]
 
 
-def afeta_servidor(a):
-    """Só o que afeta o servidor pode ter ação do catálogo (aplicada pelo dono ou sozinha, como root, no servidor). Achado só da imagem
-    dos agentes nunca dispara ação no servidor: a correção dele é uma imagem nova."""
-    return any(not af.get("imagem") for af in a["afetados"])
+def origem_do_afetado(af):
+    return "imagem" if af.get("imagem") else "servidor"
 
 
-def na_imagem(a):
-    return any(af.get("imagem") for af in a["afetados"])
+def origem_do_pacote(p):
+    """Origem de um item de reg["pacotes"]. Registro de antes do 4º campo é do servidor: a imagem não era inventariada."""
+    return p[3] if len(p) > 3 else "servidor"
 
 
 def pacotes_para_apt(achados, inv):
@@ -2957,7 +2967,7 @@ def apt_instalavel(a, cand, inv):
     """True: o apt deste servidor já oferece versão >= a corrigida. False: oferece, mas menor (a correção citada no aviso é de
     outra série de kernel, ou ainda não chegou ao espelho). None: não deu para saber (sem apt-cache, sem metapacote, sem candidato)."""
     veredito = []
-    for af in afetados_servidor(a):
+    for af in a["afetados"]:
         corrigida = af.get("corrigida")
         if not corrigida:
             continue
@@ -3015,7 +3025,7 @@ def apt_todos_instalaveis(a, cand, inv):
     """Confirmação positiva: TODOS os pacotes afetados têm correção e o apt deste servidor oferece versão >= a corrigida para cada
     um (no kernel basta um metapacote de imagem; nos demais, todos os binários, sem corte). Qualquer dúvida (sem candidato, sem
     metapacote de imagem, sem apt-cache) é False."""
-    afs = afetados_servidor(a)
+    afs = a["afetados"]
     if not afs or not all(af.get("corrigida") for af in afs):
         return False
     for af in afs:
@@ -3190,9 +3200,7 @@ def ids_do_achado(a):
 
 def acao_do_catalogo(a, catalogo):
     """A ação que CORRIGE o achado. Ação com `paliativo: true` é proteção provisória, não correção: ela só entra por
-    paliativo_do_achado, nunca aqui (senão esconderia a correção oficial quando ela sair). Achado só da imagem não tem ação."""
-    if not afeta_servidor(a):
-        return None
+    paliativo_do_achado, nunca aqui (senão esconderia a correção oficial quando ela sair). Recebe a visão do servidor."""
     ids = ids_do_achado(a)
     for ac in catalogo:
         if ac.get("paliativo"):
@@ -3214,7 +3222,7 @@ def ha_acao_no_catalogo(a, reg, catalogo):
     ids = ids_para_kev(a, reg)
     pacotes = {af["pacote"] for af in a.get("afetados") or [] if af.get("pacote")}
     if isinstance(reg, dict):
-        pacotes |= {p[1] for p in reg.get("pacotes") or [] if isinstance(p, list) and len(p) >= 2}
+        pacotes |= {p[1] for p in reg.get("pacotes") or [] if isinstance(p, list) and len(p) >= 2 and origem_do_pacote(p) == "servidor"}
     for ac in catalogo:
         if ac.get("paliativo"):
             continue
@@ -3596,18 +3604,17 @@ def item_urgente_valido(x):
 
 
 def le_urgentes_antigos(caminho):
-    """(itens, problema, aproveitavel). Arquivo ausente: ([], None, True). Arquivo que existe mas não dá para ler (permissão, diretório,
-    UTF-8 inválido, tamanho), não é um único documento JSON no formato 1 ou tem item inválido NÃO é "lista vazia": `problema` diz o que
-    houve. `aproveitavel` é True quando o documento é legível e dá para reconstruir a lista com os itens válidos; False quando nem
-    isso (o arquivo fica como está)."""
+    """(itens, problema). Arquivo ausente: ([], None). Arquivo que existe mas não dá para ler, não é um único documento JSON no
+    formato 1 ou tem QUALQUER item inválido não é "lista vazia" nem lista parcial: `problema` diz o que houve."""
     est, d, motivo = le_estado(caminho, valida_urgentes)
     if est == "ausente":
-        return [], None, True
+        return [], None
     if est == "ruim":
-        return [], f"{caminho} está ruim ({motivo})", False
-    bons = [x for x in d["urgentes"] if item_urgente_valido(x)]
-    ruins = len(d["urgentes"]) - len(bons)
-    return bons, (f"{ruins} item(ns) de {caminho} fora do formato" if ruins else None), True
+        return [], f"{caminho} está ruim ({motivo})"
+    ruins = sum(1 for x in d["urgentes"] if not item_urgente_valido(x))
+    if ruins:
+        return [], f"{ruins} item(ns) de {caminho} fora do formato"
+    return d["urgentes"], None
 
 
 def grava_urgentes_imagem(achados, inv, t0=None):
@@ -3631,20 +3638,12 @@ def grava_urgentes_imagem(achados, inv, t0=None):
 
     for x in urgentes_da_imagem(achados):
         junta(dict(x, visto_em=hoje))
-    antes, problema, aproveitavel = le_urgentes_antigos(caminho)
+    antes, problema = le_urgentes_antigos(caminho)
     if problema:
-        # Arquivo ilegível ou inválido nunca vira "histórico vazio": se dá para aproveitar itens, guarda uma cópia com outro nome,
-        # aproveita o que ainda vale e avisa (a rodada fica parcial). Se não dá, o arquivo fica onde está e a construção da imagem segue parada.
-        if not aproveitavel:
-            raise ErroRonda(f"{problema}. Deixei o arquivo como está, e o `dgclaw imagem construir` continua parado enquanto ele estiver assim. "
-                            f"Para recomeçar a lista de propósito (até a ronda achar de novo, a imagem pode trazer um pacote vulnerável que a lista protegia): "
-                            f"sudo mv {caminho} {caminho}.descartado && sudo dgclaw seguranca rodar")
-        try:
-            copia = f"{caminho}.invalido-{t0.strftime('%Y%m%dT%H%M%SZ')}"
-            if os.path.exists(caminho) and not os.path.exists(copia):
-                shutil.copy2(caminho, copia)
-        except OSError as e:
-            problema += f"; não consegui guardar a cópia ({erro_curto(e)})"
+        # Arquivo ruim nunca é regravado: perder um item dele faria a construção reinstalar a versão vulnerável.
+        raise ErroRonda(f"{problema}. Deixei o arquivo como está, e o `dgclaw imagem construir` continua parado enquanto ele estiver assim. "
+                        f"Para recomeçar a lista de propósito (até a ronda achar de novo, a imagem pode trazer um pacote vulnerável que a lista protegia): "
+                        f"sudo mv {caminho} {caminho}.descartado && sudo dgclaw seguranca rodar")
     da_imagem = {b for c in inv["componentes"] if c.get("imagem_atual") for b in c.get("binarios") or []}
     for x in antes:
         visto = parse_data(x.get("visto_em")) or t0  # arquivo de antes do campo: conta a partir de agora
@@ -3653,19 +3652,28 @@ def grava_urgentes_imagem(achados, inv, t0=None):
         junta(dict(x, visto_em=iso(visto)))
     lista = limita_urgentes(list(por_pacote.values()))
     grava_json(caminho, {"formato": 1, "gerado_em": hoje, "urgentes": lista}, 0o600)
-    if problema:
-        raise ErroRonda(f"{problema}. Guardei uma cópia (imagem-urgentes.json.invalido-*) e regravei a lista com o que achei agora somado aos itens ainda válidos do arquivo ruim ({len(lista)} no total). "
-                        f"Confira a lista e rode de novo: sudo dgclaw imagem construir --agora")
     return len(lista)
 
 
 def e_atualizacao_de_sistema(a, ac, corr):
     """Falha só de pacotes Ubuntu (dpkg) cuja correção o apt deste servidor já oferece, sem ação do catálogo e sem exploração
     ativa (KEV). A correção chega pelo canal normal do sistema; não é caso de decisão do dono."""
-    return (not a.get("kev") and not ac and bool(a["afetados"]) and not any(af.get("imagem") for af in a["afetados"])
+    return (not a.get("kev") and not ac and bool(a["afetados"])
             and corr["tipo"] == "apt" and corr["disponivel"]
             and a.get("apt_instalavel") is True and a.get("apt_todos_instalaveis") is True
             and all((af.get("eco") or "").startswith("Ubuntu") for af in a["afetados"]))
+
+
+def acoes_dos_boletins(a, boletim_ids):
+    ids = {x.upper() for x in ({a["id"], a["key"]} | set(a.get("aliases") or []))}
+    return {boletim_ids[i] for i in ids if i in boletim_ids}
+
+
+def correcao_sem_servidor(a, na_img, boletim_ids):
+    """Nada do achado está no servidor: nenhuma decisão do servidor vale, e quem traz a correção é uma imagem nova."""
+    if "atualizar-dgclaw" in acoes_dos_boletins(a, boletim_ids):
+        return {"tipo": "atualizar-dgclaw", "disponivel": True, "executavel": False}
+    return {"tipo": "nenhuma", "disponivel": any(af.get("corrigida") for af in na_img), "executavel": False}
 
 
 def correcao_de(a, ac, boletim_ids):
@@ -3673,13 +3681,9 @@ def correcao_de(a, ac, boletim_ids):
     o que só vale para uma ação do catálogo (acao_do_achado recusa qualquer outra)."""
     if ac:
         return {"tipo": "acao-catalogo", "acao_id": ac["id"], "exige_reinicio": exige_reinicio_declarado(ac), "disponivel": True, "executavel": True}
-    ids = {x.upper() for x in ({a["id"], a["key"]} | set(a.get("aliases") or []))}
-    acoes = {boletim_ids[i] for i in ids if i in boletim_ids}
+    acoes = acoes_dos_boletins(a, boletim_ids)
     if "atualizar-dgclaw" in acoes:
         return {"tipo": "atualizar-dgclaw", "disponivel": True, "executavel": False}
-    if so_imagem(a):
-        # a correção da imagem não passa pelo apt do servidor: quem a traz é uma imagem nova
-        return {"tipo": "nenhuma", "disponivel": tem_correcao(a), "executavel": False}
     # atualizar-sistema: a correção é do sistema operacional, não do DG Claw; segue pelo tipo apt (ou "peça ao Admin") e o painel não a executa.
     # aguardar e parar-servico não são correção: nada é marcado como disponível por causa deles.
     if ubuntu_do_achado(a) and tem_correcao(a):
@@ -3706,18 +3710,23 @@ PASSOS_IMAGEM = ("renove a imagem com: sudo dgclaw imagem construir --agora. Dep
                  "recriado, porque o recriar deixa um container parado como está. Sem recriar, os agentes continuam com o pacote vulnerável.")
 
 
+def texto_imagem(na_img):
+    """O que fazer com a parte do achado que está na imagem dos agentes."""
+    corrigidas = sorted({af["corrigida"] for af in na_img if af.get("corrigida")})
+    if not corrigidas:
+        return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
+    cd = f" (versão corrigida: {limpa(corrigidas[0], 40)})"
+    if all(af.get("eco") in ("Node.js", "PyPI") for af in na_img):
+        o_que = "O Node.js" if na_img[0]["eco"] == "Node.js" else "Este pacote Python"
+        return (f"{o_que} da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
+                f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
+    return f"A falha está num pacote da imagem dos agentes{cd}. {PASSOS_IMAGEM[0].upper()}{PASSOS_IMAGEM[1:]}"
+
+
 def texto_base_como_corrigir(a, corr, ac):
     corrigidas = sorted({af["corrigida"] for af in a["afetados"] if af.get("corrigida")})
     cd = f" (versão corrigida: {limpa(corrigidas[0], 40)})" if corrigidas else ""
     t = corr["tipo"]
-    if so_imagem(a):
-        if not corr["disponivel"]:
-            return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
-        if all(af.get("eco") in ("Node.js", "PyPI") for af in a["afetados"]):
-            o_que = "O Node.js" if a["afetados"][0]["eco"] == "Node.js" else "Este pacote Python"
-            return (f"{o_que} da imagem dos agentes é uma versão fixada pelo DG Claw{cd}. A correção chega numa versão nova do DG Claw: "
-                    f"atualize com dgclaw atualizar quando ela sair e recrie os agentes.")
-        return f"A falha está num pacote da imagem dos agentes{cd}. {PASSOS_IMAGEM[0].upper()}{PASSOS_IMAGEM[1:]}"
     if t == "acao-catalogo":
         extra = " Pede reinício depois." if corr.get("exige_reinicio") else ""
         return f"{limpa(ac['descricao'], 160)}. Aplique pelo botão do painel ou com: sudo dgclaw seguranca aplicar {a['id']}.{extra}"
@@ -3725,8 +3734,7 @@ def texto_base_como_corrigir(a, corr, ac):
         return "A correção já saiu numa versão nova do DG Claw. Atualize: clique em Instalar na faixa de nova versão do painel ou peça ao Admin."
     if t == "apt":
         return (f"Atualize o pacote do sistema{cd}: sudo apt-get update && sudo apt-get upgrade"
-                + ("; depois reinicie o servidor para o kernel novo valer." if corr.get("exige_reinicio") else ".")
-                + (f" A falha também está na imagem dos agentes: depois do apt, {PASSOS_IMAGEM}" if any(af.get("imagem") for af in a["afetados"]) else ""))
+                + ("; depois reinicie o servidor para o kernel novo valer." if corr.get("exige_reinicio") else "."))
     if a["afetados"] and all(str(af.get("onde", "")).startswith("DG Claw") for af in a["afetados"]):
         return ("A falha está num pacote do próprio DG Claw" + cd.replace("versão corrigida", "o pacote já tem correção na origem") +
                 ". A correção chega numa versão nova do DG Claw, e a equipe avisa quando ela sair. Enquanto isso, mantenha o DG Claw atualizado.")
@@ -3735,7 +3743,18 @@ def texto_base_como_corrigir(a, corr, ac):
     return "Ainda não há correção publicada. A ronda continua de olho e avisa quando sair."
 
 
-def texto_como_corrigir(a, corr, ac, estado="aberto", pal=None, janela=False):
+def com_a_imagem(texto, na_img):
+    return f"{texto} Falta também a imagem dos agentes. {texto_imagem(na_img)}" if na_img else texto
+
+
+def texto_como_corrigir(no_servidor, na_img, corr, ac, estado="aberto", pal=None, janela=False):
+    """Recebe o achado já separado (separa_origens). Achado nos dois lugares diz os dois passos."""
+    if na_img and not no_servidor["afetados"] and estado == "aberto" and corr["disponivel"]:
+        return texto_imagem(na_img)
+    return com_a_imagem(texto_do_servidor(no_servidor, corr, ac, estado, pal, janela), na_img if no_servidor["afetados"] else [])
+
+
+def texto_do_servidor(a, corr, ac, estado="aberto", pal=None, janela=False):
     no_aviso = f" (O aviso cita a versão {corr['versao_no_aviso']}, que ainda não chegou ao apt deste servidor.)" if corr.get("versao_no_aviso") else ""
     if estado == ESTADO_ATUALIZACAO:
         return ("Já existe correção pelo canal normal de atualização do Ubuntu. Com a atualização automática ligada (o padrão do Ubuntu), "
@@ -3773,7 +3792,7 @@ def paliativo_do_contrato(pal):
     return {k: pal[k] for k in ("id", "descricao", "efeito", "verificado", "verificado_em", "acao_id")}
 
 
-def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
+def contrato_achado(cfg, a, no_servidor, na_img, imagem_exposta, nivel, estado, reg, ac, corr, aplicado, pal=None):
     ondes = []
     for af in a["afetados"]:
         o = limpa(af["onde"], 160)
@@ -3788,15 +3807,18 @@ def contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal=None):
     pub = parse_data(a["publicado"]) or (parse_data(a["kev"].get("dateAdded")) if a.get("kev") else None)
     relevancia = a.get("relevancia") or "aplica"
     janela = janela_do_achado(a, relevancia, estado)
-    como = texto_como_corrigir(a, corr, ac, estado, pal, janela)
+    como = texto_como_corrigir(no_servidor, na_img, corr, ac, estado, pal, janela)
+    if imagem_exposta and any(af.get("corrigida") for af in na_img) and not corr["disponivel"]:
+        corr = dict(corr, disponivel=True)   # o texto do servidor já saiu com a correção dele; a da imagem existe
     if aplicado and estado == "aberto" and corr["tipo"] == "acao-catalogo":
         como = (f"Já há uma ação aplicada neste servidor para esta falha. Para aplicar de novo ou trocar, desfaça antes (botão Desfazer ou "
-                f"sudo dgclaw seguranca desfazer {aplicado['registro']}).") + (f" A falha também está na imagem dos agentes: {PASSOS_IMAGEM}" if na_imagem(a) else "")
+                f"sudo dgclaw seguranca desfazer {aplicado['registro']}).")
+        como = com_a_imagem(como, na_img)
     o = {"id": a["id"], "so_dgclaw": so_dgclaw, "aliases": [x.upper() for x in a["aliases"] if RX_ID.match(x)][:10], "nivel": nivel, "severidade": a["severidade"],
          "nome_simples": nome_simples(cfg, a), "componente": limpa(a["componente"], 80), "publicado_em": iso(pub) if pub else None,
          "fonte_url": a["fonte_oficial"], "noticia_url": url_https(a.get("noticia_url")), "onde": ondes[:5] or ["não casou com versão instalada"],
          "o_que_faz": resumo_curto(a), "como_corrigir": como, "correcao": corr, "estado": estado,
-         "aplicado": aplicado, "na_imagem": na_imagem(a), "primeira_vez_em": reg["primeira_vez_em"],
+         "aplicado": aplicado, "na_imagem": imagem_exposta, "primeira_vez_em": reg["primeira_vez_em"],
          "relevancia": relevancia, "relevancia_motivo": MOTIVOS_RELEVANCIA.get(a.get("relevancia_motivo")), "janela": janela}
     if a.get("severidade_fonte"):
         o["severidade_fonte"] = a["severidade_fonte"]
@@ -3967,6 +3989,27 @@ def patch_ronda(t0, campos=None, remover=()):
         for k in remover:
             r.pop(k, None)
         grava_ronda(r)
+
+
+def abre_pela_imagem(reg, estado_tratado, tratado_em, em):
+    """A ação cuidou do servidor, mas a imagem dos agentes segue com o pacote: o achado fica aberto, a ação não se repete, e
+    `antes_da_imagem` guarda para onde ele volta quando a imagem for corrigida."""
+    reg.update(estado="aberto", acao_no_servidor_em=em, antes_da_imagem={"estado": estado_tratado, "tratado_em": tratado_em})
+    reg.pop("tratado_em", None)
+
+
+def reabre_tratado_pela_imagem(aid, reg, t0):
+    """Achado já tratado no servidor que agora também está na imagem: volta a aberto, com a ação preservada e um recado novo."""
+    if not isinstance(reg.get("aplicado"), dict) and reg.get("registro"):
+        arq = os.path.join(caminhos()["acoes"], os.path.basename(reg["registro"]))
+        feito = le_json(arq, None)
+        try:
+            reg["aplicado"] = aplicado_do_registro(feito)
+        except (KeyError, TypeError):
+            log_linha(f"AVISO não consegui ler o registro {arq} da ação de {aid}; para desfazer use: sudo dgclaw seguranca desfazer {reg['registro']}")
+    quando = reg.get("tratado_em") or iso(t0)
+    abre_pela_imagem(reg, reg["estado"], quando, quando)
+    reg["avisado_em"] = None
 
 
 def pode_sozinha(ac):
@@ -4206,7 +4249,22 @@ def _rodada(cfg, sem_avisar):
                 antes = reg_kev.get("kev_anterior") or {}
                 a["kev"] = {"cve": antes.get("cve"), "dateAdded": antes.get("dateAdded")}
                 log_linha(f"AVISO a consulta à CISA falhou nesta rodada; mantive {a['id']} como explorada ativamente, como na rodada anterior.")
-            if reg and reg.get("estado") in ESTADOS_TRATADOS:
+            # separa depois da KEV, que vale para o achado inteiro e as duas visões precisam ver
+            no_servidor, na_img = separa_origens(a)
+            # Rodada com alguma fonte ou inventário incompleto: se um pacote guardado na rodada anterior não voltou, o achado pode estar
+            # só parcialmente visível. A comparação é por (ecossistema, pacote, origem), sem a versão.
+            atuais = {(af.get("eco"), af.get("pacote"), origem_do_afetado(af)) for af in a["afetados"] if af.get("eco") and af.get("pacote")}
+            faltando = [(p[0], p[1], str(p[2]) if len(p) > 2 else "", origem_do_pacote(p)) for p in (reg or {}).get("pacotes") or []
+                        if isinstance(p, list) and len(p) >= 2 and (p[0], p[1], origem_do_pacote(p)) not in atuais]
+            # pacotes cortados no teto na rodada anterior: o que faltou pode nem estar em `faltando`
+            cortados = bool(reg and reg.get("estado") != "corrigido" and reg.get("pacotes_cortados"))   # reincidência recomeça
+            coleta_parcial = rodada_parcial and (bool(faltando) or cortados)
+            # a imagem corrigida devolve o achado ao estado tratado que ele teria sem ela, sem recado
+            if reg and reg.get("estado") == "aberto" and reg.get("antes_da_imagem") and reg.get("aplicado") and not na_img and not coleta_parcial:
+                volta = reg.pop("antes_da_imagem")
+                reg.update(estado=volta["estado"], tratado_em=volta["tratado_em"])
+                reg.pop("acao_no_servidor_em", None)
+            if reg and reg.get("estado") in ESTADOS_TRATADOS and not na_img:
                 reg["visto_em"] = iso(t0)
                 continue
             # relevância antes do nível: a gravidade da fonte só vale para o que existe neste servidor. Ação já agendada não é reclassificada.
@@ -4233,10 +4291,10 @@ def _rodada(cfg, sem_avisar):
             sev_fonte = a["severidade"]
             if relevancia == "a-confirmar" and ORDEM_SEV[a["severidade"]] > ORDEM_SEV["MEDIUM"]:
                 a["severidade_fonte"], a["severidade"] = a["severidade"], "MEDIUM"
-            ac, nota, nivel, estado, aplicado = None, None, 3, "aberto", None
+            ac, nivel, estado, aplicado = None, 3, "aberto", None
             # emergência da curadoria (janela) vai para o nível 2 mesmo com gravidade menor: o resumo do painel só olha o nível 2
             if relevancia == "aplica" and (critico(a) or a.get("emergencia_curadoria")):
-                ac = acao_do_catalogo(a, catalogo)
+                ac = acao_do_catalogo(no_servidor, catalogo) if no_servidor["afetados"] else None
                 nivel = 2
             elif relevancia == "a-confirmar":
                 # falha em dúvida não some por ser antiga ou sem correção: fica listada (nível 3, sem janela) até a equipe confirmar
@@ -4250,18 +4308,28 @@ def _rodada(cfg, sem_avisar):
                 reg = reg_all[a["id"]] = {"primeira_vez_em": iso(t0), "avisado_em": None, "estado": "aberto"}
             elif reg.get("estado") == "corrigido":
                 reg.update(estado="aberto", avisado_em=None, primeira_vez_em=iso(t0))
-                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados") + (() if reg.get("aplicado") else ("acao_no_servidor_em",)):
+                for velho in ("estado_contrato", "ultimo", "ids_osv", "ids_incompletos", "pacotes_cortados") + (() if reg.get("aplicado") else ("acao_no_servidor_em", "antes_da_imagem")):
                     reg.pop(velho, None)   # a reincidência recomeça: fica aberta até uma consulta válida da CISA
+            elif reg.get("estado") in ESTADOS_TRATADOS:
+                reabre_tratado_pela_imagem(a["id"], reg, t0)
             reg["visto_em"] = iso(t0)
             reg["componente"] = limpa(a["componente"], 80)
             if reg.get("estado") == "agendado":
                 estado = "agendado"
-            a["apt_instalavel"] = apt_instalavel(a, ctx["apt"], inv)
-            a["apt_todos_instalaveis"] = apt_todos_instalaveis(a, ctx["apt"], inv)
-            corr = correcao_de(a, ac, boletim_ids)
-            pal = paliativo_do_achado(a, paliativos, catalogo, pal_verificados, t0) if afeta_servidor(a) else None   # o que protege o servidor não protege a imagem
-            # Pacote do próprio DG Claw com correção na origem: quem entrega é a equipe do DG Claw (boletim), então segue como antes.
-            do_dgclaw = bool(a["afetados"]) and all(str(af.get("onde", "")).startswith("DG Claw") for af in a["afetados"]) and tem_correcao(a)
+            # imagem que não pôde ser lida nesta rodada conta como exposta, a não ser que o achado já estivesse em segundo plano
+            imagem_exposta = bool(na_img) or (coleta_parcial and any(p[3] == "imagem" for p in faltando)
+                                              and reg.get("estado_contrato") not in ESTADOS_SEGUNDO_PLANO)
+            imagem_pendente = imagem_exposta and (not na_img or any(af.get("corrigida") for af in na_img))
+            pal, do_dgclaw = None, False
+            if no_servidor["afetados"]:
+                no_servidor["apt_instalavel"] = apt_instalavel(no_servidor, ctx["apt"], inv)
+                no_servidor["apt_todos_instalaveis"] = apt_todos_instalaveis(no_servidor, ctx["apt"], inv)
+                corr = correcao_de(no_servidor, ac, boletim_ids)
+                pal = paliativo_do_achado(no_servidor, paliativos, catalogo, pal_verificados, t0)
+                # Pacote do próprio DG Claw com correção na origem: quem entrega é a equipe do DG Claw (boletim), então segue como antes.
+                do_dgclaw = all(str(af.get("onde", "")).startswith("DG Claw") for af in no_servidor["afetados"]) and tem_correcao(no_servidor)
+            else:
+                corr = correcao_sem_servidor(a, na_img, boletim_ids)
             sem_correcao = not corr["disponivel"] and not do_dgclaw
             pal_oferta = None   # a ação do paliativo que o dono pode aplicar (ou a ronda, sozinha)
             if pal and not pal["verificado"] and sem_correcao and pal["_acao"] and estado == "aberto":
@@ -4274,16 +4342,15 @@ def _rodada(cfg, sem_avisar):
                 if r:
                     aplicado = aplicado_do_registro(r)
                     reg.update(acao_id=ac["id"], como_tratado=limpa(ac["descricao"], 160), registro=r["registro"], tipo_acao=ac["tipo"], aplicado=aplicado)
-                    if na_imagem(a):
-                        # achado misto: a ação cuidou do servidor, mas a imagem dos agentes continua com o pacote. Fica aberto (a imagem nova é
-                        # a correção dela) e a ação não se repete a cada rodada.
-                        reg["acao_no_servidor_em"] = iso(t0)
+                    if imagem_exposta:
+                        abre_pela_imagem(reg, "aplicado-sozinho", iso(t0), iso(t0))
                     else:
                         nivel, estado = 1, "aplicado-sozinho"
                         reg.update(estado=estado, tratado_em=iso(t0))
                     aplicados_agora.append(a["id"])
                     log_linha(f"ACAO aplicada sozinha: {a['id']} com {ac['id']} (registro {r['registro']})")
-            elif pal_oferta and aplicar_sozinha_ligado() and pal["_pode_sozinho"] and not reg.get("auto_falhou_em"):
+            elif (pal_oferta and aplicar_sozinha_ligado() and pal["_pode_sozinho"] and not reg.get("auto_falhou_em")
+                  and not reg.get("acao_no_servidor_em")):
                 r = tenta_aplicar_sozinha(cfg, a, pal_oferta, reg, t0, sem_avisar)
                 if r:
                     # paliativo não é tratamento: o estado do registro segue "aberto" e o achado é reavaliado toda rodada
@@ -4291,21 +4358,16 @@ def _rodada(cfg, sem_avisar):
                     reg.update(acao_id=pal_oferta["id"], como_tratado=limpa(pal_oferta["descricao"], 160), registro=r["registro"],
                                tipo_acao=pal_oferta["tipo"], aplicado=aplicado, paliativo_aplicado={"em": iso(t0), "acao_id": pal_oferta["id"]})
                     pal.update(verificado=True, verificado_em=iso(t0))
-                    pal_oferta, corr = None, correcao_de(a, ac, boletim_ids)
+                    pal_oferta, corr = None, correcao_de(no_servidor, ac, boletim_ids)
                     log_linha(f"ACAO aplicada sozinha (paliativo): {a['id']} com {pal['acao_id']} (registro {r['registro']})")
-            if estado == "aberto" and sem_correcao:
+            # os estados que saem do destaque só valem se a parte da imagem também não tem o que corrigir
+            if estado == "aberto" and sem_correcao and not imagem_pendente:
                 if pal and pal["verificado"]:
                     estado = "protegido-aguardando"
                 elif not pal_oferta and not a.get("kev"):
                     estado = "aguardando-fornecedor"
             # Só rebaixa com a CISA respondendo nesta rodada. Sem ela, mantém o que já era (atualização do sistema continua, sem novo
             # recado) e qualquer outro caso fica aberto, como antes.
-            # Rodada com alguma fonte ou inventário incompleto: se um pacote guardado na rodada anterior não voltou, o achado pode estar só
-            # parcialmente visível, e não rebaixa. A comparação é por (ecossistema, pacote), sem a versão.
-            atuais = {(af.get("eco"), af.get("pacote")) for af in a["afetados"] if af.get("eco") and af.get("pacote")}
-            faltando = [tuple(p[:3]) for p in reg.get("pacotes") or [] if isinstance(p, list) and len(p) >= 2 and (p[0], p[1]) not in atuais]
-            # pacotes cortados no teto na rodada anterior: o que faltou pode nem estar em `faltando`
-            coleta_parcial = rodada_parcial and (bool(faltando) or bool(reg.get("pacotes_cortados")))
             # a lista de ids precisa estar pronta antes da decisão. Registro legado que bateu o teto antigo (60, sem a chave) ou
             # com a marca só é considerado completo quando a fonte trouxe os aliases nesta rodada.
             ids_atuais = {a["id"].upper(), str(a["key"]).upper()} | {str(x).upper() for x in a["aliases"]} \
@@ -4314,10 +4376,10 @@ def _rodada(cfg, sem_avisar):
             # a marca anterior só se apaga quando a fonte trouxe de novo TODOS os ids já guardados
             ids_incompletos = cortou or bool((reg.get("ids_incompletos") or ("ids_incompletos" not in reg and len(reg.get("ids_osv") or []) >= 60))
                                              and not {str(x).upper() for x in reg.get("ids_osv") or []} <= ids_atuais)
-            if (estado == "aberto" and not coleta_parcial and not cat_erro and not ids_incompletos
+            if (estado == "aberto" and not imagem_pendente and not coleta_parcial and not cat_erro and not ids_incompletos
                     and (kev_confirmado or reg.get("estado_contrato") == ESTADO_ATUALIZACAO)):
                 # `ac` só é procurado para achado crítico; qualquer ação do catálogo ligada ao achado, de qualquer severidade, veta
-                if ac is None and not ha_acao_no_catalogo(a, reg_kev, catalogo) and e_atualizacao_de_sistema(a, None, corr):
+                if ac is None and not ha_acao_no_catalogo(no_servidor, reg_kev, catalogo) and e_atualizacao_de_sistema(no_servidor, None, corr):
                     estado = ESTADO_ATUALIZACAO
             if not (pal and pal["verificado"]):
                 reg.pop("paliativo_aplicado", None)   # alguém voltou a configuração: o que a ronda aplicou deixou de valer
@@ -4326,7 +4388,7 @@ def _rodada(cfg, sem_avisar):
             if estado == "aberto" and reg.get("estado_contrato") in ESTADOS_SEGUNDO_PLANO:
                 reg["avisado_em"] = None   # a correção chegou (ou a proteção caiu): ponto novo para o recado e para o aviso do painel
             reg["estado_contrato"] = estado
-            o = contrato_achado(cfg, a, nivel, estado, reg, ac, corr, aplicado, pal)
+            o = contrato_achado(cfg, a, no_servidor, na_img, imagem_exposta, nivel, estado, reg, ac, corr, aplicado, pal)
             if coleta_parcial:
                 o["so_dgclaw"] = False   # leitura incompleta: não dá para afirmar que nenhum local de fora foi afetado
             if reg.get("auto_motivo") and nivel == 2 and estado == "aberto":
@@ -4336,7 +4398,8 @@ def _rodada(cfg, sem_avisar):
                 reg["kev_anterior"] = {"cve": a["kev"].get("cve"), "dateAdded": a["kev"].get("dateAdded")}
             elif kev_confirmado:
                 reg.pop("kev_anterior", None)
-            pacotes = {(af.get("eco"), af.get("pacote"), str(af.get("versao") or "")) for af in a["afetados"] if af.get("eco") and af.get("pacote")}
+            pacotes = {(af.get("eco"), af.get("pacote"), str(af.get("versao") or ""), origem_do_afetado(af))
+                       for af in a["afetados"] if af.get("eco") and af.get("pacote")}
             cortou_pacotes = len(pacotes | set(faltando)) > TETO_PACOTES if coleta_parcial else len(pacotes) > TETO_PACOTES
             if coleta_parcial:
                 # o que a leitura incompleta não trouxe continua guardado (com a versão antiga) e não pode ser o cortado pelo limite
@@ -4709,10 +4772,11 @@ def marcar_aplicado(aid, reg, estado, paliativo=False, manter_aberto=False):
         rg.update(estado="aberto", aplicado=aplicado_do_registro(reg), paliativo_aplicado={"em": iso(t0), "acao_id": reg["acao_id"]})
         rg.pop("agendado_para", None)
     elif manter_aberto:
-        rg.update(estado="aberto", aplicado=aplicado_do_registro(reg), acao_no_servidor_em=iso(t0))
+        rg["aplicado"] = aplicado_do_registro(reg)
+        abre_pela_imagem(rg, estado, iso(t0), iso(t0))
         rg.pop("agendado_para", None)
     else:
-        rg.update(estado=estado, tratado_em=iso(t0))
+        rg.update(estado=estado, tratado_em=iso(t0), aplicado=aplicado_do_registro(reg))
     if isinstance(rg.get("ultimo"), dict):   # o contrato guardado é reapresentado em rodada incompleta: leva a ação ativa junto
         rg["ultimo"].update(estado="protegido-aguardando" if paliativo else "aberto" if manter_aberto else estado, aplicado=aplicado_do_registro(reg))
     rg["avisado_em"] = rg.get("avisado_em") or iso(t0)
@@ -4797,7 +4861,7 @@ def desfazer_core(registro):
     rg = est["achados"].get(reg.get("achado"))
     if rg and nome in (rg.get("registro"), (rg.get("aplicado") or {}).get("registro")):
         rg.update(estado="aberto", avisado_em=None, auto_falhou_em=iso(agora()), auto_motivo="desfeito pelo dono")
-        for chave in ("tratado_em", "aplicado", "paliativo_aplicado", "acao_no_servidor_em"):
+        for chave in ("tratado_em", "aplicado", "paliativo_aplicado", "acao_no_servidor_em", "antes_da_imagem"):
             rg.pop(chave, None)
         if isinstance(rg.get("ultimo"), dict):
             rg["ultimo"].update(estado="aberto", aplicado=None)

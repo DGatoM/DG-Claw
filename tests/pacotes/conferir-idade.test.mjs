@@ -71,9 +71,13 @@ function osv({ id = GHSA, pacote = "foo", eco = "npm", fixed = "1.2.4", introduc
   };
 }
 
+// O que o registro oficial diz de cada versão: o mesmo que `entradaOk` grava no lock.
+const distOk = ({ pacote, versao }) => ({ integrity: INTEGRIDADE, tarball: entradaOk(pacote, versao).resolved });
+
 function fontes({ datas = {}, avisos = {}, kev = [], caiu = [] } = {}) {
   const cai = (nome) => { if (caiu.includes(nome)) throw new Error(`${nome} não respondeu (falso)`); };
   return {
+    async dist(p) { return distOk(p); },
     async publicadoEm(p) { cai("data"); return datas[`${p.pacote}@${p.versao}`] ?? null; },
     async aviso(_p, id) { cai("aviso"); return avisos[id] ?? null; },
     async kev() { cai("kev"); return new Set(kev); },
@@ -478,6 +482,20 @@ test("digest: troca do FROM vira pedido de verificacao; mesmo digest nao; FROM s
   quebra({ containerDepois: "ARG X=1\n" }, /pino CLAUDE_CODE_VERSAO não está/);
 });
 
+// Formato do repo-info: o índice da tag vem antes das seções "### " de cada plataforma.
+const indice = (d, plataformas = ["amd64", "arm64 variant v8"], porPlataforma = "f".repeat(64)) =>
+  `## \`ubuntu:24.04\`\n\n$ docker pull ubuntu@sha256:${d}\n\n-\tPlatforms: 2\n${plataformas.map((p) => `\t-\tlinux; ${p}\n`).join("")}\n### \`ubuntu:24.04\` - linux; amd64\n\n$ docker pull ubuntu@sha256:${porPlataforma}\n`;
+
+test("digest: o de uma plataforma só, ou índice sem arm64, não vale", async () => {
+  const sha = "1".padStart(40, "0");
+  const commits = [{ sha, commit: { committer: { date: ha(20).toISOString() } } }];
+  const com = (texto) => ({ listarCommits: async () => commits, lerArquivo: async () => texto });
+  const pedido = { pacote: "ubuntu:24.04", versao: DIGEST };
+  await assert.rejects(dataDoDigest(pedido, com(indice("d".repeat(64), undefined, DIGEST))), /uma plataforma só não serve/);
+  await assert.rejects(dataDoDigest(pedido, com(indice(DIGEST, ["amd64"]))), /não achei/);
+  assert.equal((await dataDoDigest(pedido, com(indice(DIGEST)))).getTime(), ha(20).getTime());
+});
+
 test("digest: a idade vem do commit do repo-info que trouxe o digest; sem achar, segura", async () => {
   const sha = (n) => String(n).padStart(40, "0");
   const commits = [
@@ -486,7 +504,7 @@ test("digest: a idade vem do commit do repo-info que trouxe o digest; sem achar,
     { sha: sha(3), commit: { committer: { date: ha(20).toISOString() } } },  // tem o digest: foi este que o trouxe
     { sha: sha(4), commit: { committer: { date: ha(40).toISOString() } } },  // digest antigo
   ];
-  const conteudos = { [sha(1)]: `sha256:${"d".repeat(64)}`, [sha(2)]: `sha256:${DIGEST}`, [sha(3)]: `sha256:${DIGEST}`, [sha(4)]: `sha256:${"e".repeat(64)}` };
+  const conteudos = { [sha(1)]: indice("d".repeat(64)), [sha(2)]: indice(DIGEST), [sha(3)]: indice(DIGEST), [sha(4)]: indice("e".repeat(64)) };
   const chamadas = [];
   const f = {
     listarCommits: async (caminho) => { chamadas.push(caminho); return commits; },
@@ -788,10 +806,13 @@ test("hash acrescentado numa versão igual vira pedido só com o hash novo; a da
   let r = await roda({ dados, f });
   assert.equal(estado(r, "requests").estado, "segurada");
   assert.deepEqual(vistos, ["c".repeat(64)]);
-  // com aviso oficial que cita a versão como a corrigida, a idade é dispensada também para o arquivo
+  // aviso oficial que cita a versão não dispensa o arquivo novo: a correção já estava instalada
   const aviso = osv({ pacote: "requests", eco: "PyPI", fixed: "2.34.2", introduced: "2.0.0" });
   r = await roda({ dados, urgentes: [{ ecossistema: "PyPI", pacote: "requests", versao: "2.34.2", aviso: GHSA }], f: fontes({ datas: { "requests@2.34.2": ha(1) }, avisos: { [GHSA]: aviso } }) });
-  assert.equal(estado(r, "requests").estado, "urgente", estado(r, "requests").motivo);
+  assert.equal(estado(r, "requests").estado, "segurada", estado(r, "requests").motivo);
+  assert.match(estado(r, "requests").motivo, /não passa pela via urgente/);
+  r = await roda({ dados, f: fontes({ datas: { "requests@2.34.2": ha(8) } }) });
+  assert.equal(estado(r, "requests").estado, "ok");
 });
 
 test("PyPI: a data vale pelos arquivos travados, e hash que o PyPI não tem sempre reprova", async () => {
@@ -844,4 +865,54 @@ test("isenção com curinga ou de nome que não foi conferido reprova", async ()
   const r = await roda({ dados: { containerAntes: cf(), containerDepois: comIsencoes(["bun", "left-pad"]) }, f: fontesBin({ datas: { "bun@1.4.5": ha(30) } }) });
   assert.equal(estado(r, "left-pad").estado, "reprovada");
   assert.match(estado(r, "left-pad").motivo, /não foi conferido/);
+});
+
+test("lock: integrity e resolved têm de ser os do registro oficial; registro sem o campo reprova", async () => {
+  const com = (dist) => ({ ...fontes({ datas: antigas }), dist });
+  for (const [dist, motivo] of [
+    [async (p) => ({ ...distOk(p), integrity: `sha512-${"B".repeat(86)}==` }), /`integrity` do lock é diferente/],
+    [async (p) => ({ ...distOk(p), tarball: "https://registry.npmjs.org/foo/-/outro.tgz" }), /`resolved` do lock é diferente/],
+    [async (p) => ({ tarball: distOk(p).tarball }), /não informa/],
+    [async () => null, /não informa/],
+    [async () => { throw new Error("registro fora"); }, /registro fora/],
+  ]) {
+    const r = await roda({ dados: subida, f: com(dist) });
+    assert.equal(estado(r).estado, "reprovada");
+    assert.match(estado(r).motivo, motivo);
+  }
+});
+
+test("lock: o manifesto do registro traz o dist usado na comparação", async () => {
+  const original = globalThis.fetch;
+  const corpo = { versions: { "1.2.4": { dist: { integrity: INTEGRIDADE, tarball: entradaOk("foo", "1.2.4").resolved } } } };
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, url: String(url), body: [Buffer.from(JSON.stringify(corpo))] });
+  try {
+    assert.deepEqual(await fontesReais({}).dist({ pacote: "foo", versao: "1.2.4" }), distOk({ pacote: "foo", versao: "1.2.4" }));
+  } finally { globalThis.fetch = original; }
+});
+
+// A lista de isenções de verdade, lida do Containerfile do repositório.
+const ISENTOS_REAIS = [...readFileSync(join(dirname(SCRIPT), "..", "container", "Containerfile"), "utf8").matchAll(/--min-release-age-exclude=(\S+)/g)].map((m) => m[1]);
+const bins = (nome, versao, sufixos) => Object.fromEntries(sufixos.map((s) => [`${nome}-${s}`, versao]));
+const OPCIONAIS_REAIS = {
+  "@anthropic-ai/claude-code": bins("@anthropic-ai/claude-code", PINOS.CLAUDE_CODE_VERSAO, ["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl"]),
+  "@openai/codex": Object.fromEntries(["x64", "arm64"].map((a) => [`@openai/codex-linux-${a}`, `npm:@openai/codex@0.168.0-linux-${a}`])),
+  bun: Object.fromEntries(["x64", "aarch64", "x64-musl", "aarch64-musl"].map((a) => [`@oven/bun-linux-${a}`, PINOS.BUN_VERSAO])),
+};
+
+test("isenções reais: trocar só o Codex não reprova as outras CLIs, e a idade é só do que é novo", async () => {
+  assert.ok(ISENTOS_REAIS.includes("bun"));
+  const dados = { containerAntes: comIsencoes(ISENTOS_REAIS), containerDepois: comIsencoes(ISENTOS_REAIS, { CODEX_VERSAO: "0.168.0" }) };
+  const datas = { "@openai/codex@0.168.0": ha(10), "@openai/codex@0.168.0-linux-x64": ha(10), "@openai/codex@0.168.0-linux-arm64": ha(10) };
+  const r = await roda({ dados, f: fontesBin({ datas, opcionais: OPCIONAIS_REAIS }) });
+  assert.deepEqual(r.filter((x) => x.estado !== "ok").map((x) => `${x.pedido.pacote}: ${x.motivo}`), []);
+  assert.equal(r.length, 3);
+});
+
+test("isenção nova de nome alheio reprova mesmo sem pino novo", async () => {
+  const dados = { containerAntes: comIsencoes(["bun"]), containerDepois: comIsencoes(["bun", "left-pad"]) };
+  const r = await roda({ dados, f: fontesBin({ datas: { "bun@1.4.5": ha(30) } }) });
+  assert.equal(estado(r, "left-pad").estado, "reprovada");
+  const so = await roda({ dados: { containerAntes: cf(), containerDepois: comIsencoes(["left-pad"]) }, f: fontesBin({}) });
+  assert.deepEqual(so.map((x) => `${x.pedido.pacote} ${x.estado}`), ["left-pad reprovada"]);
 });

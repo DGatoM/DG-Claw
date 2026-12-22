@@ -665,7 +665,8 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
     const chave = `${eco}\0${pacote}\0${versao}`;
     const e = novos.get(chave) ?? { eco, pacote, versao, anteriores: [], onde: new Set(), problemas: new Set() };
     const hashes = extra.hashes ? [...new Set([...(e.hashes ?? []), ...extra.hashes])] : null;
-    Object.assign(e, extra, hashes ? { hashes } : {});
+    const lock = extra.lock ? [...(e.lock ?? []), extra.lock] : null;
+    Object.assign(e, extra, hashes ? { hashes } : {}, lock ? { lock } : {});
     if (problema) e.problemas.add(problema);
     for (const a of anteriores) if (!e.anteriores.includes(a)) e.anteriores.push(a);
     e.onde.add(onde);
@@ -698,10 +699,12 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
         }
         continue;
       }
-      registra("npm", p.pacote, p.versao, versoesBase, arq, problemaDoTarball(p));
+      // entrada embutida (inBundle) sem `resolved` não baixa nada: não há o que comparar com o registro
+      registra("npm", p.pacote, p.versao, versoesBase, arq, problemaDoTarball(p), p.resolved ? { lock: { resolved: p.resolved, integrity: p.integrity } } : {});
     }
   }
 
+  let isencoes = null;
   const cf = "container/Containerfile";
   const textoCf = lerDoCommit(raiz, shaPr, cf, todos.get(cf));
   if (textoCf !== null) {
@@ -725,6 +728,7 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
     }
     // requisitos que a base ainda tinha dentro do próprio Containerfile (formato antigo) não contam como pino anterior: o pacote é conferido como novo
     const mudouIsencao = JSON.stringify(depois.isentos) !== JSON.stringify(antes.isentos);
+    let conferirIsencoes = mudouIsencao;
     for (const p of [...depois.pinos, ...python]) {
       const base = [...antes.pinos, ...pythonAntes];
       const mesmos = base.filter((a) => a.eco === p.eco && nomesIguais(p.eco, a.pacote, p.pacote));
@@ -733,14 +737,19 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
       // Pino npm fora da espera: os binários por plataforma dele são conferidos junto (e de novo se a lista de isenções mudar).
       const isento = p.eco === "npm" && depois.isentos.includes(p.pacote);
       if (iguais.length === 0) {
-        registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), onde, null, { ...(p.hashes ? { hashes: p.hashes } : {}), ...(isento ? { isentos: depois.isentos } : {}) });
+        const olhaBinarios = p.eco === "npm" && depois.isentos.length > 0;
+        conferirIsencoes ||= olhaBinarios;
+        registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), onde, null, { ...(p.hashes ? { hashes: p.hashes } : {}), ...(olhaBinarios ? { isentos: depois.isentos } : {}) });
       } else if (p.eco === "PyPI") {
         // Mesma versão com hash que a base não tinha: o PyPI aceita arquivo novo em versão antiga. Sem versão de base: o aviso tem de citar esta.
         const novosHashes = p.hashes.filter((h) => !iguais.some((a) => a.hashes.includes(h)));
-        if (novosHashes.length > 0) registra(p.eco, p.pacote, p.versao, [], onde, null, { hashes: novosHashes });
+        if (novosHashes.length > 0) registra(p.eco, p.pacote, p.versao, [], onde, null, { hashes: novosHashes, arquivoNovo: true });
       } else if (isento && mudouIsencao) {
         registra(p.eco, p.pacote, p.versao, [], onde, null, { isentos: depois.isentos });
       }
+    }
+    if (conferirIsencoes && depois.isentos.length > 0) {
+      isencoes = { nomes: depois.isentos, pinos: depois.pinos.filter((p) => p.eco === "npm").map(({ pacote, versao }) => ({ pacote, versao })) };
     }
     const novo = depois.digests[0];
     const digestsBase = antes.digests.filter((d) => d.nome === novo.nome && d.tag === novo.tag).map((d) => d.digest);
@@ -750,7 +759,10 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
   } else {
     throw new Error(`não achei ${cf} no commit do PR; a conferência dos pinos da imagem não tem o que ler.`);
   }
-  return [...novos.values()].map((e) => ({ ...e, onde: [...e.onde], problemas: [...e.problemas] }));
+  const pedidos = [...novos.values()].map((e) => ({ ...e, onde: [...e.onde], problemas: [...e.problemas] }));
+  // A lista de isenções vale para a imagem inteira: é conferida contra todos os pinos npm, não só contra os novos.
+  if (isencoes) pedidos.isencoes = isencoes;
+  return pedidos;
 }
 
 export function lerUrgentes(raiz, commit = "HEAD") {
@@ -815,6 +827,12 @@ const baixarTexto = (fonte, url) => baixarCorpo(fonte, url, {}, "text/plain");
 
 const MAX_COMMITS_DIGEST = 60;
 
+/** O digest é o do índice multi-arquitetura: está antes da primeira seção por plataforma ("### "), que lista amd64 e arm64. */
+function indiceTem(texto, versao) {
+  const indice = texto?.split(/^### /m)[0] ?? "";
+  return indice.includes(`sha256:${versao}`) && /^\s*-\s+linux; amd64\s*$/m.test(indice) && /^\s*-\s+linux; arm64( variant v8)?\s*$/m.test(indice);
+}
+
 /**
  * Data em que um digest da imagem base chegou ao docker-library/repo-info: o commit mais antigo da corrida
  * ininterrupta de commits do arquivo repos/<imagem>/remote/<tag>.md que mostram esse digest. Se a corrida
@@ -828,12 +846,12 @@ export async function dataDoDigest({ pacote, versao }, { listarCommits, lerArqui
   for (const c of commits) {
     if (!/^[0-9a-f]{40}$/.test(c?.sha ?? "")) continue;
     const texto = await lerArquivo(c.sha, `repos/${nome}/remote/${tag}.md`);
-    if (texto?.includes(`sha256:${versao}`)) achado = c;
+    if (indiceTem(texto, versao)) achado = c;
     else if (achado) break;
   }
   const data = achado?.commit?.committer?.date ?? achado?.commit?.author?.date;
   if (!data) {
-    throw new Error(`não achei, nos ${commits.length} commits mais recentes de docker-library/repo-info (repos/${nome}/remote/${tag}.md), o commit que trouxe o digest sha256:${versao.slice(0, 12)}...; sem a data da publicação ele fica segurado`);
+    throw new Error(`não achei, nos ${commits.length} commits mais recentes de docker-library/repo-info (repos/${nome}/remote/${tag}.md), o commit que trouxe o digest sha256:${versao.slice(0, 12)}... como índice da tag, com linux/amd64 e linux/arm64 (digest de uma plataforma só não serve); sem a data da publicação ele fica segurado`);
   }
   return new Date(data);
 }
@@ -853,6 +871,10 @@ export function fontesReais(env = process.env) {
   const kev = memoriza(() => baixarJson("lista KEV da CISA", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"));
   const token = env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {};
   return {
+    /** `dist` (integrity e tarball) do manifesto oficial de uma versão npm. */
+    async dist({ pacote, versao }) {
+      return (await npm(pacote))?.versions?.[versao]?.dist ?? null;
+    },
     /** optionalDependencies (os binários por plataforma) de uma versão npm, lidas do registro. */
     async opcionais({ pacote, versao }) {
       const manifesto = (await npm(pacote))?.versions?.[versao];
@@ -932,6 +954,22 @@ function nomeValido(p) {
   return null;
 }
 
+/** Por que o lock de uma versão npm nova não bate com o registro oficial, ou null. */
+async function problemaDoRegistro(pedido, fontes) {
+  let dist;
+  try {
+    dist = await fontes.dist(pedido);
+  } catch (e) {
+    return `não consegui comparar o lock com o registro do npm: ${e.message}`;
+  }
+  if (typeof dist?.integrity !== "string" || typeof dist?.tarball !== "string") {
+    return `o registro do npm não informa \`dist.integrity\` e \`dist.tarball\` de ${pedido.pacote}@${pedido.versao}, então não dá para conferir o lock`;
+  }
+  if (pedido.lock.some((l) => l.integrity !== dist.integrity)) return "o `integrity` do lock é diferente do `dist.integrity` do registro oficial; regere o lock com o npm 11";
+  if (pedido.lock.some((l) => l.resolved !== dist.tarball)) return "o `resolved` do lock é diferente do `dist.tarball` do registro oficial; regere o lock com o npm 11";
+  return null;
+}
+
 /** Confere todos os pedidos. Devolve [{pedido, estado, motivo}] na mesma ordem. */
 export async function conferir(pedidos, { fontes, agora = new Date(), urgentes = [] }) {
   let kevCarregado;
@@ -940,6 +978,10 @@ export async function conferir(pedidos, { fontes, agora = new Date(), urgentes =
     if (pedido.problemas?.length) return { pedido, estado: "reprovada", motivo: pedido.problemas.join("; ") };
     const invalido = nomeValido(pedido);
     if (invalido) return { pedido, estado: "reprovada", motivo: `${invalido}; não dá para consultar a data com segurança` };
+    if (pedido.lock) {
+      const problema = await problemaDoRegistro(pedido, fontes);
+      if (problema) return { pedido, estado: "reprovada", motivo: problema };
+    }
     let publicadoEm = null;
     let erroData = null;
     try {
@@ -947,7 +989,9 @@ export async function conferir(pedidos, { fontes, agora = new Date(), urgentes =
     } catch (e) {
       erroData = e.message;
     }
-    const urgente = urgentes.find((u) => u.ecossistema === pedido.eco && u.pacote === pedido.pacote && u.versao === pedido.versao) ?? null;
+    const pedida = urgentes.find((u) => u.ecossistema === pedido.eco && u.pacote === pedido.pacote && u.versao === pedido.versao) ?? null;
+    // Arquivo novo numa versão que a base já tinha nunca herda urgência: a correção já estava instalada.
+    const urgente = pedido.arquivoNovo ? null : pedida;
     let aviso = null;
     let kev = null;
     let erroKev = null;
@@ -960,41 +1004,55 @@ export async function conferir(pedidos, { fontes, agora = new Date(), urgentes =
       }
       ({ kev, erroKev } = await carregaKev());
     }
-    return { pedido, ...decidir({ pedido, agora, publicadoEm, erroData, urgente, aviso, kev, erroKev }) };
+    const r = decidir({ pedido, agora, publicadoEm, erroData, urgente, aviso, kev, erroKev });
+    if (pedida && !urgente && r.estado === "segurada") r.motivo += "; arquivo novo numa versão que a base já tinha não passa pela via urgente";
+    return { pedido, ...r };
   };
   const resultados = await emParalelo(pedidos, SIMULTANEOS, um);
 
-  // Binários por plataforma dos pinos isentos: cada um tem a idade conferida e só herda a dispensa de um pino principal urgente.
+  // Binários por plataforma dos pinos isentos: cada um novo tem a idade conferida e só herda a dispensa de um pino principal urgente.
   const comIsencao = resultados.filter((r) => r.pedido.isentos);
-  if (comIsencao.length === 0) return resultados;
-  const isentos = [...new Set(comIsencao.flatMap((r) => r.pedido.isentos))];
-  const conferidos = new Set(comIsencao.map((r) => r.pedido.pacote));
   const filhos = [];
-  let falhou = false;
+  const naoConferida = (pacote, versao, onde, motivo) => filhos.push({ pedido: { eco: "npm", pacote, versao, anteriores: [], onde }, estado: "reprovada", motivo });
+  const binarios = async ({ pacote, versao }) => Object.entries(await fontes.opcionais({ pacote, versao })).map(([nome, spec]) => {
+    const alias = /^npm:((?:@[^@/]+\/)?[^@]+)@(.+)$/.exec(String(spec));
+    return { pacote: alias?.[1] ?? nome, versao: alias?.[2] ?? String(spec) };
+  });
+  const semLista = (pacote, versao, onde, e) => naoConferida(`${pacote} (binários)`, versao, onde, `não consegui listar os binários por plataforma de ${pacote}@${versao}: ${e.message}`);
   for (const principal of comIsencao) {
-    const { pacote, versao, onde } = principal.pedido;
-    let opcionais;
+    const { pacote, versao, onde, isentos } = principal.pedido;
+    let lista;
     try {
-      opcionais = await fontes.opcionais(principal.pedido);
+      lista = await binarios(principal.pedido);
     } catch (e) {
-      falhou = true;
-      filhos.push({ pedido: { ...principal.pedido, pacote: `${pacote} (binários)` }, estado: "reprovada", motivo: `não consegui listar os binários por plataforma de ${pacote}@${versao}: ${e.message}` });
+      semLista(pacote, versao, onde, e);
       continue;
     }
-    for (const [nome, spec] of Object.entries(opcionais)) {
-      const alias = /^npm:((?:@[^@/]+\/)?[^@]+)@(.+)$/.exec(String(spec));
-      const filho = { eco: "npm", pacote: alias?.[1] ?? nome, versao: alias?.[2] ?? String(spec), anteriores: [], onde: [...onde, `binário de ${pacote}`], problemas: [] };
-      conferidos.add(filho.pacote);
+    for (const b of lista) {
+      if (!isentos.includes(pacote) && !isentos.includes(b.pacote)) continue;
+      const filho = { eco: "npm", ...b, anteriores: [], onde: [...onde, `binário de ${pacote}`], problemas: [] };
       const r = await um(filho);
       if (r.estado === "segurada" && principal.estado === "urgente") {
         filhos.push({ pedido: filho, estado: "urgente", motivo: `${r.motivo}; acompanha ${pacote} ${versao}, urgente com aviso oficial` });
       } else filhos.push(r);
     }
   }
-  for (const nome of falhou ? [] : isentos) {
-    if (conferidos.has(nome)) continue;
-    filhos.push({ pedido: { eco: "npm", pacote: nome, versao: "-", anteriores: [], onde: ["container/Containerfile (min-release-age-exclude)"] }, estado: "reprovada",
-      motivo: "está isento da espera, mas não é um pino do Containerfile nem um binário por plataforma dele, então não foi conferido; tire a isenção" });
+  if (pedidos.isencoes) {
+    const { nomes, pinos } = pedidos.isencoes;
+    const onde = ["container/Containerfile (min-release-age-exclude)"];
+    const conhecidos = new Set(pinos.map((p) => p.pacote));
+    let falhou = false;
+    for (const pino of pinos) {
+      try {
+        for (const b of await binarios(pino)) conhecidos.add(b.pacote);
+      } catch (e) {
+        falhou = true;
+        semLista(pino.pacote, pino.versao, onde, e);
+      }
+    }
+    for (const nome of falhou ? [] : nomes) {
+      if (!conhecidos.has(nome)) naoConferida(nome, "-", onde, "está isento da espera, mas não é um pino do Containerfile nem um binário por plataforma dele, então não foi conferido; tire a isenção");
+    }
   }
   return [...resultados, ...filhos];
 }
@@ -1026,7 +1084,7 @@ async function principal(argv) {
     console.error(`ERRO: ${e.message}`);
     return 2;
   }
-  if (pedidos.length === 0) {
+  if (pedidos.length === 0 && !pedidos.isencoes) {
     console.log(`Nenhuma versão nova de pacote em relação a ${base}.`);
     return 0;
   }

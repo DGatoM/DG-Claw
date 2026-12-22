@@ -99,6 +99,7 @@ item_ruim "versao com opcao extra" '{"formato":1,"urgentes":[{"pacote":"git","ve
 item_ruim "versao com substituicao" '{"formato":1,"urgentes":[{"pacote":"vim","versao_minima":"$(id)"}]}' "fora do formato"
 item_ruim "nome com quebra de linha" '{"formato":1,"urgentes":[{"pacote":"nano\nOUTRA","versao_minima":"1.0"}]}' "fora do formato"
 item_ruim "versao que nao e texto" '{"formato":1,"urgentes":[{"pacote":"jq","versao_minima":7}]}' "fora do formato"
+item_ruim "item sem gravidade valida" '{"formato":1,"urgentes":[{"pacote":"curl","versao_minima":"8.5","gravidade":7}]}' "fora do formato"
 item_ruim "item sem pacote" '{"formato":1,"urgentes":[{"versao_minima":"1.0"}]}' "fora do formato"
 item_ruim "um bom e um ruim" '{"formato":1,"urgentes":[{"pacote":"curl","versao_minima":"8.5"},"texto"]}' "fora do formato"
 item_ruim "formato desconhecido" '{"formato":2,"urgentes":[]}' "nao consegui ler"
@@ -235,7 +236,7 @@ nega "nao sobra arquivo temporario" bash -c "ls '$LIB/seguranca/imagens/'.gravan
 rm -f "$STUB_ESTADO/dpkg-imagem" "$STUB_ESTADO/imagem-id" "$LIB/seguranca/imagens/"*.json
 
 echo "duas construcoes ao mesmo tempo: uma por vez, e a segunda le os urgentes so depois"
-urg_de() { printf '{"formato":1,"urgentes":[{"pacote":"%s","versao_minima":"1.0"}]}\n' "$1" >"$URG"; }
+urg_de() { printf '{"formato":1,"urgentes":[{"pacote":"%s","versao_minima":"1.0","gravidade":"alta"}]}\n' "$1" >"$URG"; }
 printf '3' >"$STUB_ESTADO/build-demora"
 urg_de primeiro; : >"$STUB_LOG"
 dgclaw imagem construir --agora >"$TMP/o1.txt" 2>&1 &
@@ -250,6 +251,37 @@ afirma "a segunda avisa que esta esperando" grep -q "outra construcao da imagem 
 afirma "a segunda usa a lista lida depois da espera" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | tail -n 1 | grep -q 'PACOTES_URGENTES=segundo=1.0 '"
 nega "nao sobra iidfile da construcao" bash -c "ls '$DGCLAW_RAIZ/var/lib/dgclaw-imagens/'agente-imagem-iid* >/dev/null 2>&1"
 rm -f "$STUB_ESTADO/build-demora" "$URG"
+
+echo "duas construcoes com respostas diferentes do snapshot: a segunda decide so depois de pegar a trava"
+printf '3' >"$STUB_ESTADO/build-demora"
+touch "$STUB_ESTADO/sem-imagem"; : >"$STUB_LOG"
+dgclaw imagem construir --agora >"$TMP/o1.txt" 2>&1 &
+p1=$!
+for _ in $(seq 100); do grep -q build-inicio "$STUB_LOG" && break; sleep 0.1; done
+touch "$STUB_ESTADO/snapshot-fora"
+dgclaw imagem construir --agora >"$TMP/o2.txt" 2>&1 &
+p2=$!
+for _ in $(seq 100); do grep -q "outra construcao da imagem esta em andamento" "$TMP/o2.txt" && break; sleep 0.1; done
+rm -f "$STUB_ESTADO/sem-imagem"   # a primeira construcao publicou a imagem
+wait "$p1"; rc1=$?; wait "$p2"; rc2=$?
+igual "a primeira constroi e a segunda para" "0 1" "$rc1 $rc2"
+afirma "a segunda diz que a imagem atual continua em uso" grep -q "imagem atual continua em uso" "$TMP/o2.txt"
+nega "nenhuma construcao sem corte" grep -q -- '--build-arg PACOTES_CORTE= ' "$STUB_LOG"
+rm -f "$STUB_ESTADO/build-demora" "$STUB_ESTADO/snapshot-fora"
+
+echo "imagem personalizada em DGCLAW_IMAGEM nunca e sobrescrita"
+: >"$STUB_LOG"
+DGCLAW_IMAGEM=registro.exemplo.org/minha/imagem:1 construir; rc=$?
+igual "imagem personalizada: constroi" "0" "$rc"
+afirma "imagem personalizada: publica nas tags do DG Claw" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '-t localhost/dgclaw-agente:latest '"
+nega "imagem personalizada: nao vira tag do build" grep -q -- '-t registro.exemplo.org/minha/imagem:1' "$STUB_LOG"
+: >"$STUB_LOG"
+DGCLAW_IMAGEM=localhost/dgclaw-agente:meu construir
+afirma "tag administrada propria continua publicada" bash -c "grep '^podman build --http-proxy' '$STUB_LOG' | grep -q -- '-t localhost/dgclaw-agente:meu '"
+touch "$STUB_ESTADO/snapshot-fora"; : >"$STUB_LOG"
+DGCLAW_IMAGEM=registro.exemplo.org/minha/imagem:1 construir
+afirma "ja existe imagem? olha a tag do DG Claw, nao a personalizada" grep -q '^podman image exists localhost/dgclaw-agente:latest' "$STUB_LOG"
+rm -f "$STUB_ESTADO/snapshot-fora"
 
 echo "ensaio mostra os build-arg"
 dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
@@ -350,6 +382,9 @@ show)
         libfoo1t64=2:1.5-1) printf 'Package: libfoo1t64\nVersion: 2:1.5-1\nSource: foo (1.5-1)\n' ;;
         libfoo1t64=2:1.9-1) printf 'Package: libfoo1t64\nVersion: 2:1.9-1\nSource: foo (1.9-1)\n' ;;
         libfoo1t64=2:1.2-1) printf 'Package: libfoo1t64\nVersion: 2:1.2-1\nSource: foo (1.2-1)\n' ;;
+        libfoo-common=2:1.5-1) printf 'Package: libfoo-common\nVersion: 2:1.5-1\nSource: foo (1.5-1)\n' ;;
+        libfoo-common=2:1.9-1) printf 'Package: libfoo-common\nVersion: 2:1.9-1\nSource: foo (1.9-1)\n' ;;
+        libbar=3.0-1) printf 'Package: libbar\nVersion: 3.0-1\n' ;;
         openssl=*) printf 'Package: openssl\nVersion: %s\n' "${2#*=}" ;;
         semcandidata=*) printf 'Package: semcandidata\nVersion: %s\nSource: semcandidata (0.9-1)\n' "${2#*=}" ;;
         *) exit 100 ;;
@@ -361,19 +396,30 @@ cat >"$U/apt-get" <<'SH'
 echo "apt-get $*" >>"$APT_LOG"
 for ult; do :; done
 case "$*" in
+    *"install -s"*)
+        if [ -n "${APT_SIM:-}" ]; then printf '%s\n' "$APT_SIM"
+        else printf 'Inst %s [0] (%s Ubuntu:24.04/noble-security [amd64])\nConf %s\n' "${ult%%=*}" "${ult#*=}" "${ult%%=*}"; fi ;;
     *install*)
         [ -z "${APT_FALHA:-}" ] || { echo "E: falha de mentira" >&2; exit 100; }
         # grava a versao instalada: a do binario e a da fonte (campo Source do apt-cache show)
         if [ -z "${APT_NAO_ATUALIZA:-}" ]; then
-            nome="${ult%%=*}"; ver="${ult#*=}"
-            fonte="$(apt-cache show "$ult" | sed -n 's/^Source: [^ ]* (\(.*\))$/\1/p' | head -n 1)"
-            printf '%s\t%s\n' "$ver" "${fonte:-$ver}" >"$APT_ESTADO/$nome"
+            for alvo; do
+                case "$alvo" in *=*) ;; *) continue ;; esac
+                nome="${alvo%%=*}"; ver="${alvo#*=}"
+                fonte="$(apt-cache show "$alvo" | sed -n 's/^Source: [^ ]* (\(.*\))$/\1/p' | head -n 1)"
+                printf '%s\t%s\n' "$ver" "${fonte:-$ver}" >"$APT_ESTADO/$nome"
+            done
         fi ;;
 esac
 SH
+cat >"$U/dpkg" <<'SH'
+#!/bin/sh
+[ "$1" != --print-architecture ] || { echo "${ARQ:-amd64}"; exit 0; }
+exec /usr/bin/dpkg "$@"
+SH
 chmod 755 "$U"/*
 mkdir -p "$TMP/apt-estado"
-urgentes_sh() { rm -f "$TMP/apt-estado"/*; env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" APT_ESTADO="$TMP/apt-estado" APT_FALHA="${APT_FALHA:-}" APT_NAO_ATUALIZA="${APT_NAO_ATUALIZA:-}" APT_MADISON_ERRO="${APT_MADISON_ERRO:-}" APT_SHOW_ERRO="${APT_SHOW_ERRO:-}" DPKG_ERRO="${DPKG_ERRO:-}" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
+urgentes_sh() { rm -f "$TMP/apt-estado"/*; env -i PATH="$U:/usr/bin:/bin" APT_LOG="$TMP/apt.log" APT_ESTADO="$TMP/apt-estado" APT_FALHA="${APT_FALHA:-}" APT_NAO_ATUALIZA="${APT_NAO_ATUALIZA:-}" APT_MADISON_ERRO="${APT_MADISON_ERRO:-}" APT_SHOW_ERRO="${APT_SHOW_ERRO:-}" DPKG_ERRO="${DPKG_ERRO:-}" PACOTES_CORTE="${PACOTES_CORTE:-}" APT_SIM="${APT_SIM:-}" ARQ="${ARQ:-}" PACOTES_URGENTES="$1" sh "$REPO/container/pacotes-urgentes.sh"; }
 : >"$TMP/apt.log"
 urgentes_sh "libfoo1t64=1.5-1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "binario com versao diferente da fonte: termina com 0" "0" "$rc"
@@ -411,6 +457,48 @@ afirma "install que falha: o erro diz o que fazer" grep -q "dgclaw imagem constr
 APT_NAO_ATUALIZA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que continua abaixo da minima depois do install derruba a construcao" "1" "$rc"
 afirma "abaixo da minima: o erro cita a minima" grep -q "abaixo da minima 3.0.13-0ubuntu3.6" "$TMP/err"
+echo "pacotes-urgentes.sh com corte: a instalacao e simulada antes e o que vem de fora da correcao para a construcao"
+export PACOTES_CORTE=20261214T000000Z
+inst() { printf 'Inst %s [0] (%s Ubuntu:24.04/noble-security [amd64])' "$1" "$2"; }
+com_sim() {   # com_sim <lista de urgentes> <linhas da simulacao>
+    : >"$TMP/apt.log"
+    APT_SIM="$2" urgentes_sh "$1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+}
+instalou() { grep -v -- 'install -s' "$TMP/apt.log" | grep -q 'install'; }
+pedido="$(inst libfoo1t64 2:1.5-1)"
+com_sim "libfoo1t64=1.5-1" "$pedido"
+igual "so o pedido: instala" "0" "$rc"
+com_sim "libfoo1t64=1.5-1" "$pedido
+$(inst libfoo-common 2:1.5-1)"
+igual "binario da mesma fonte e versao: instala" "0" "$rc"
+afirma "todas as linhas aprovadas vao fixadas, sem --only-upgrade" grep -q '^apt-get install -y --no-install-recommends libfoo1t64=2:1.5-1 libfoo-common=2:1.5-1$' "$TMP/apt.log"
+com_sim "libfoo1t64=1.5-1" "$pedido
+$(inst libfoo-common 2:1.9-1)"
+igual "mesma fonte em outra versao: para" "1" "$rc"
+nega "mesma fonte em outra versao: nao instalou" instalou
+com_sim "libfoo1t64=1.5-1" "$pedido
+$(inst libbar 3.0-1)"
+igual "pacote de outra fonte: para" "1" "$rc"
+afirma "outra fonte: o erro diz o nome e a versao do que entraria" grep -q 'libbar=3.0-1' "$TMP/err"
+nega "outra fonte: nao instalou" instalou
+com_sim "libfoo1t64=1.5-1 libbar=3.0-1" "$pedido
+$(inst libbar 3.0-1)"
+afirma "outra fonte que cumpre exatamente um item da lista: aceito" grep -q '^apt-get install -y --no-install-recommends libfoo1t64=2:1.5-1 libbar=3.0-1$' "$TMP/apt.log"
+com_sim "libfoo1t64=1.5-1 libbar=2.0-1" "$pedido
+$(inst libbar 3.0-1)"
+igual "item da lista com versao acima da minima: nao cumpre exatamente, para" "1" "$rc"
+com_sim "libfoo1t64=1.5-1" "$pedido
+Remv libbar [2.0-1]"
+igual "remocao: para" "1" "$rc"
+afirma "remocao: o erro diz o que sairia" grep -q 'removeria pacotes: libbar' "$TMP/err"
+com_sim "libfoo1t64=1.5-1" "Inst linha-que-nao-entendo"
+igual "simulacao ilegivel: para" "1" "$rc"
+ARQ=arm64 com_sim "libfoo1t64=1.5-1" "$pedido
+$(inst libbar 3.0-1)"
+igual "fora do amd64 nao ha corte: segue como antes" "0" "$rc"
+nega "fora do amd64: nao simula" grep -q 'install -s' "$TMP/apt.log"
+unset PACOTES_CORTE
+
 # shellcheck disable=SC2016 # o $(id) entre aspas simples e de proposito: tem de chegar ao script sem ser executado
 for ruim in 'a;b=1' 'openssl=1.0;id' 'openssl' 'Openssl=1.0' 'openssl=1.0$(id)' 'openssl=*' '*=1.0'; do
     : >"$TMP/apt.log"

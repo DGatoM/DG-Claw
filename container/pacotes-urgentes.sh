@@ -11,6 +11,11 @@
 # entra no cache e a imagem atual continua em uso. Pacote que nao esta instalado e ignorado. Item fora do
 # formato tambem derruba, porque o valor vem de fora.
 #
+# Quando a imagem foi construida com o corte de data (PACOTES_CORTE, so em amd64), o apt-get install de uma
+# versao exata ainda pode puxar dependencia do arquivo atual, publicada hoje. Por isso a instalacao e
+# simulada antes: so passa o pacote pedido, os da mesma fonte e mesma versao de fonte e os que cumprem
+# exatamente um item da lista. Qualquer outro, ou uma remocao, derruba a construcao.
+#
 # Erro nunca vale como "vazio" ou "nao existe": dpkg-query e apt-cache so contam como "nao instalado" e
 # "sem candidata" quando respondem de verdade (codigo 1 do dpkg-query; lista vazia sem erro do apt-cache).
 set -eu
@@ -41,6 +46,51 @@ apt-get update
 parar() {
     echo "ERRO: urgente: $1. A construcao parou, a camada nao fica no cache e a imagem atual continua em uso. Tente de novo mais tarde (o arquivo do Ubuntu pode ainda nao ter publicado a correcao): dgclaw imagem construir --agora" >&2
     exit 1
+}
+
+corte=""
+if [ -n "${PACOTES_CORTE:-}" ]; then
+    arquitetura="$(dpkg --print-architecture)" || parar "o dpkg --print-architecture falhou"
+    [ "$arquitetura" != amd64 ] || corte=1
+fi
+
+# fonte_de <pacote=versao>: "fonte versao-da-fonte", pelo apt-cache show. Sem o campo Source, a fonte e o proprio
+# pacote na versao do binario; sem parenteses, a versao da fonte e a do binario.
+fonte_de() {
+    dados="$(apt-cache show "$1" 2>/dev/null)" || parar "o apt-cache show $1 falhou"
+    [ -n "$dados" ] || parar "'apt-cache show $1' veio vazio"
+    linha="$(printf '%s\n' "$dados" | sed -n 's/^Source: //p' | head -n 1)"
+    case "$linha" in
+        *" ("*")") f="${linha%% *}"; v="${linha#* (}"; v="${v%)}" ;;
+        "") f="${1%%=*}"; v="${1#*=}" ;;
+        *) f="$linha"; v="${1#*=}" ;;
+    esac
+    printf '%s %s\n' "$f" "$v"
+}
+
+# conferir_transacao <pacote> <versao>: simula a instalacao e deixa em $aprovados os "pacote=versao" que ela faria.
+conferir_transacao() {
+    simulacao="$(apt-get install -s -y --no-install-recommends --only-upgrade "$1=$2")" \
+        || parar "a simulacao (apt-get install -s) de $1=$2 falhou"
+    removidos="$(printf '%s\n' "$simulacao" | sed -n 's/^Remv //p' | tr '\n' ' ')"
+    [ -z "$removidos" ] || parar "instalar $1=$2 removeria pacotes: $removidos"
+    aprovados="$(printf '%s\n' "$simulacao" | sed -n 's/^Inst \([^ ]*\) [^(]*(\([^ )]*\) .*/\1=\2/p')"
+    total="$(printf '%s\n' "$simulacao" | grep -c '^Inst ' || true)"
+    lidos="$(printf '%s\n' "$aprovados" | grep -c '=' || true)"
+    if [ "$total" -eq 0 ] || [ "$total" != "$lidos" ]; then parar "nao entendi a simulacao de $1=$2 ($lidos de $total linhas Inst)"; fi
+    pedido="$(fonte_de "$1=$2")" || exit 1
+    fora=""
+    for inst in $aprovados; do
+        [ "$inst" != "$1=$2" ] || continue
+        origem="$(fonte_de "$inst")" || exit 1
+        [ "$origem" != "$pedido" ] || continue
+        cumpre=""
+        for outro in $lista; do
+            if [ "${outro%%=*}" = "${inst%%=*}" ] && dpkg --compare-versions "${origem#* }" eq "${outro#*=}"; then cumpre=1; fi
+        done
+        [ -n "$cumpre" ] || fora="$fora $inst"
+    done
+    [ -z "$fora" ] || parar "instalar $1=$2 traria junto pacote que nao e desta correcao nem esta na lista de urgentes, sem a espera de 7 dias:$fora"
 }
 
 for item in $lista; do
@@ -90,7 +140,16 @@ for item in $lista; do
         parar "nenhuma versao de $nome com fonte >= $minima esta disponivel no arquivo do Ubuntu; a imagem ficaria com $fonte_atual"
     fi
     echo "urgente: $nome $fonte_atual -> $escolhida (menor versao com fonte >= $minima)"
-    if ! apt-get install -y --no-install-recommends --only-upgrade "$nome=$escolhida"; then
+    so_atualiza="--only-upgrade"
+    alvos="$nome=$escolhida"
+    if [ -n "$corte" ]; then
+        conferir_transacao "$nome" "$escolhida"
+        # todas as linhas aprovadas vao fixadas; sem --only-upgrade, que pularia um binario novo da mesma fonte
+        so_atualiza=""
+        alvos="$aprovados"
+    fi
+    # shellcheck disable=SC2086 # listas sem curinga (set -f): cada palavra e um argumento
+    if ! apt-get install -y --no-install-recommends $so_atualiza $alvos; then
         parar "o apt-get install de $nome=$escolhida falhou (veja a mensagem do apt acima: espelho fora do ar ou dpkg com problema)"
     fi
     final="$(dpkg-query -W -f '${source:Version}' "$nome" 2>/dev/null || true)"
