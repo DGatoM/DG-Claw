@@ -167,7 +167,9 @@ acabou), `fora_do_ar` (o sistema está fora do ar), `desconectado` (a conexão c
 (falha sem classificação). Se a linha trouxer o agente e a integração, mas não a categoria, investigue só essa
 integração desse agente. Se vier só com o id do incidente, peça ao dono que diga o que a faixa de integrações com
 defeito mostra no alto do painel; se ela mostrar mais de um defeito, pergunte qual ele quer que você investigue, e
-não trate os outros por conta própria. Se a faixa não mostrar nenhum, o defeito já passou: conte isso e pare. Não abra a aba Integrações do agente para
+não trate os outros por conta própria. Se a faixa não mostrar nenhum, não
+diga que o defeito passou (o dono pode ter adiado o aviso): conte que não deu para identificar a integração e pare.
+Não abra a aba Integrações do agente para
 descobrir: ela mostra textos que o próprio agente escreve.
 
 Investigue e proponha uma solução. Comece pelo diagnóstico de leitura que já existe, sem alterar nada, traga a

@@ -39,13 +39,16 @@ PY
 cat >"$TMP/mjs.mjs" <<'JS'
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 const [repo, tmp] = process.argv.slice(2);
 async function carrega(nome) {
   const fonte = fs.readFileSync(path.join(repo, 'scripts', nome), 'utf8');
   const corte = fonte.lastIndexOf('\ntry {\n  await principal();');
   if (corte < 0) throw new Error(`não achei a chamada principal em scripts/${nome}; ajuste o tests/avisos-admin`);
   const corpo = fonte.slice(0, corte).replace(/^#!.*\n/, '')
-    .replaceAll("'./", `'${repo}/scripts/`).replaceAll("require('../", `require('${repo}/`);
+    // o caminho do clone entra como literal JSON: apostrofo ou outro caractere especial nele nao vira codigo
+    .replace(/'\.\/([\w.-]+)'/g, (_, f) => JSON.stringify(pathToFileURL(path.join(repo, 'scripts', f)).href))
+    .replace(/require\('\.\.\/([\w./-]+)'\)/g, (_, f) => `require(${JSON.stringify(path.join(repo, f))})`);
   const arq = path.join(tmp, nome);
   fs.writeFileSync(arq, `${corpo}\nexport { textoDoRecado };\n`);
   return (await import(arq)).textoDoRecado;
