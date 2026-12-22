@@ -34,6 +34,7 @@
 #  27. versao          tests/versao: as versoes (VERSION, package.json do runner e do painel, lock, CHANGELOG) dizem o mesmo numero
 #  28. sentinela       tests/sentinela: a sentinela do servidor (seguranca/sentinela/sentinela.py), com medicoes, Telegram, pulso, Admin e SMTP falsos, raiz falsa e sem root
 #  29. relatorio-noturno tests/relatorio-noturno: o relatorio noturno de uso (scripts/relatorio-noturno/relatorio.py), com casas falsas de agentes (Claude e Codex), destino HTTP local, raiz falsa e sem root
+#  30. pacotes         tests/pacotes: o scripts/conferir-idade-pacotes.mjs (espera de 7 dias, via urgente com aviso oficial), com fontes falsas e repositorio git temporario, sem rede
 #
 # Nada aqui encosta no sistema de verdade: nao cria container, rede nem unidade.
 #
@@ -136,7 +137,7 @@ testes_shellcheck() {
         cd "$REPO" || exit 1
         arquivos=(install.sh bin/dgclaw lib/*.sh tests/rodar.sh tests/cli/*.sh tests/cli/stubs/* tests/cli/stubs-entrega/* tests/cli/stubs-implantacao/* scripts/smoke-entrega.sh
                   tests/instalador/*.sh tests/novidades/*.sh tests/changelog/*.sh tests/monitor/*.sh tests/aviso-atualizacao/*.sh tests/boletins/*.sh tests/emergencia/*.sh tests/tela/*.sh tests/anonimizar/*.sh tests/docs-em-dia/*.sh tests/heartbeat/*.sh scripts/heartbeat.sh tests/reflexao/*.sh tests/comentarios/*.sh scripts/responder-comentario.sh scripts/cron/dgclaw-comentarios.sh tests/instrucoes/*.sh tests/anexo-seguro/*.sh scripts/_lib/anexo-seguro.sh tests/confianca/*.sh scripts/_lib/confiar-pastas.sh scripts/channel-watchdog.sh scripts/gerar-instrucoes.sh bin/dgclaw-tela-navegador bin/dgclaw-pesado bin/test/dgclaw-pesado.test.sh tests/ronda/rodar.sh tests/ronda/stubs/* tests/sentinela/rodar.sh tests/relatorio-noturno/rodar.sh tests/cli/relatorio-noturno.sh scripts/cofre-nomes.sh scripts/test-cofre-nomes.sh bin/dgclaw-integracao
-                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh tests/versao/*.sh)
+                  scripts/revisao-adversarial.sh tests/revisao-adversarial/*.sh tests/versao/*.sh tests/pacotes/*.sh)
         "$sc" -x "${arquivos[@]}"
     )
 }
@@ -183,6 +184,7 @@ parte confianca bash "$REPO/tests/confianca/rodar.sh"
 parte versao bash "$REPO/tests/versao/rodar.sh"
 parte sentinela bash "$REPO/tests/sentinela/rodar.sh"
 parte relatorio-noturno bash "$REPO/tests/relatorio-noturno/rodar.sh"
+parte pacotes bash "$REPO/tests/pacotes/rodar.sh"
 
 printf '\n'
 [ "${#PULADOS[@]}" -eq 0 ] || printf 'Pulado: %s\n' "${PULADOS[@]}"

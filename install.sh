@@ -2706,7 +2706,10 @@ construir_imagem() {
         return 0
     fi
     criar_pasta 700 "$R/var/lib/dgclaw-imagens"
-    # O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
+    # A construcao e UMA so, a do comando `dgclaw imagem construir --agora` (o mesmo caminho do `dgclaw atualizar`): ele calcula a
+    # data de corte dos pacotes, passa os urgentes da ronda e constroi tambem a imagem privativa do login. Calcular o corte aqui
+    # de novo faria a primeira instalacao e a atualizacao divergirem. O comando le a versao e a imagem do dgclaw.env, gravado
+    # acima. O comando fica numa linha so dentro do bash -c: o systemd nao faz redirecionamento sozinho.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-imagem.service" 644
 [Unit]
 Description=DG Claw: construir a imagem dos agentes
@@ -2717,8 +2720,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/dgclaw/app
 TimeoutStartSec=3600
-ExecStart=/bin/bash -c 'exec podman build --http-proxy=false --ignorefile /opt/dgclaw/app/container/ignore --build-arg COM_NAVEGADOR=1 -t localhost/dgclaw-agente:$VERSAO -t localhost/dgclaw-agente:latest -t localhost/dgclaw-login-base:instalada -f /opt/dgclaw/app/container/Containerfile /opt/dgclaw/app >>/var/log/dgclaw/imagem.log 2>&1'
-ExecStart=/bin/bash -c 'exec podman build --iidfile /var/lib/dgclaw-imagens/login-imagem-$VERSAO --pull=never --network=none --http-proxy=false -t localhost/dgclaw-login:instalada -t localhost/dgclaw-login:$VERSAO /opt/dgclaw/app/container/login >>/var/log/dgclaw/imagem.log 2>&1'
+ExecStart=/bin/bash -c 'exec /opt/dgclaw/app/bin/dgclaw imagem construir --agora >>/var/log/dgclaw/imagem.log 2>&1'
 FIM
     executar systemctl daemon-reload
     if [ "$SEM_IMAGEM" = 1 ]; then

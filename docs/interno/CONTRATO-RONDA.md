@@ -71,7 +71,7 @@ algum serviço."). `ronda.json` antigo, sem o campo, vale como `false`.
 Tipos de pedido novos, além de `aplicar`, `agendar`, `emergencia-cortar` e `emergencia-religar`:
 
 - `"emergencia-preparar"`: o root roda `dgclaw emergencia preparar --json` e grava a saída em `dados` do resultado.
-- `"desfazer"`: `id` é o do achado com `estado: "aplicado-sozinho"` ou `"protegido-aguardando"` e `aplicado.desfazer` preenchido.
+- `"desfazer"`: `id` é o do achado com ação aplicada e não desfeita (`aplicado.desfazer` preenchido), seja qual for o `estado`.
 
 `codigo` (já previsto) vale para `emergencia-cortar` e `emergencia-religar`; o executor roda
 `dgclaw emergencia cortar --codigo <codigo>` / `religar --codigo <codigo>` (a frase TIRAR-DO-AR / RELIGAR é conferida pelo Web, antes de gravar o pedido).
@@ -169,7 +169,8 @@ definitiva por `acao_do_catalogo`.
 
 `protegido-aguardando` e `aguardando-fornecedor` ficam fora do recado ao Admin (`novos`) e fora da contagem por nível de
 `dgclaw seguranca estado` (que mostra `aguardando_correcao: {"total", "protegidos"}` à parte). O pedido `desfazer` e a rota
-`POST /ronda/<id>/desfazer` aceitam `protegido-aguardando` com `aplicado.desfazer` preenchido.
+`POST /ronda/<id>/desfazer` valem para qualquer estado com `aplicado.desfazer` preenchido; `aplicar` e `agendar` são recusados enquanto
+houver ação aplicada.
 
 **Estado `atualizacao-sistema` (segundo plano).** Falha só de pacotes Ubuntu (dpkg, kernel e afins) cuja correção o apt deste servidor
 já oferece, **confirmado para todos os pacotes afetados** (`correcao.tipo == "apt"`, `disponivel`; candidato do apt >= corrigida em cada

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# podman de mentira, só o que a ronda usa para ler a imagem dos agentes. Estado em $STUB_DIR/podman:
+#   falha            existe = todo comando falha (podman quebrado)
+#   atual            id da imagem atual (sem o arquivo, "image inspect" diz que ela não existe)
+#   ps.txt           saída de "podman ps" (nome<TAB>id)
+#   <id>.osrelease   conteúdo do /etc/os-release da imagem <id>
+#   <id>.dpkg        saída do dpkg-query da imagem <id> (pacote, versão, fonte, versão da fonte)
+#   <id>.pip         saída do "pip list --format=freeze" do venv da imagem (sem o arquivo, a imagem não tem /opt/venv)
+D="$STUB_DIR/podman"
+echo "podman $*" >>"$STUB_DIR/chamadas.log"
+[ -e "$D/falha" ] && { echo "Error: podman quebrado de propósito" >&2; exit 125; }
+case "$1 $2" in
+    "image inspect") [ -f "$D/atual" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/atual"; exit 0 ;;
+esac
+case "$1" in
+    ps) [ -f "$D/ps.txt" ] && cat "$D/ps.txt"; exit 0 ;;
+    run)
+        # run --rm --pull=never --network=none <opções> --entrypoint <prog> <id> args...
+        [ "$3" = "--pull=never" ] || { echo "Error: a leitura da imagem precisa de --pull=never" >&2; exit 125; }
+        case " $* " in *" --http-proxy=false "*) ;; *) echo "Error: a leitura da imagem não pode receber o proxy do host" >&2; exit 125 ;; esac
+        while [ "$1" != "--entrypoint" ]; do shift; done
+        prog="$2"; id="$3"; shift 3
+        case "$prog" in
+            cat) [ -f "$D/$id.osrelease" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.osrelease" ;;
+            dpkg-query) [ -f "$D/$id.dpkg" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.dpkg" ;;
+            test) [ -f "$D/$id.pip" ]; exit $? ;;
+            /opt/venv/bin/python) cat "$D/$id.pip"; exit 0 ;;
+            *) exit 1 ;;
+        esac
+        exit 0 ;;
+esac
+exit 0

@@ -9,6 +9,11 @@ for ((i = 0; i < ${#args[@]}; i++)); do
         @-) cat >> "$STUB_LOG.curl-stdin" ;;
     esac
 done
+# O arquivo datado do Ubuntu (dgclaw imagem construir): "snapshot-fora" imita o servico fora do ar.
+case "$*" in *snapshot.ubuntu.com*)
+    [ -f "${STUB_ESTADO:?}/snapshot-fora" ] && exit 22
+    exit 0 ;;
+esac
 [ -f "${STUB_ESTADO:?}/curl-falha" ] && exit 22
 # GET no /api/saude do Admin (lib/reiniciar-admin.sh): a resposta da chamada de numero N vem de admin-saude-resposta.N (sem arquivo
 # numerado vale admin-saude-resposta; padrao: o Admin de pe e com o terminal vivo). O contador admin-saude-n e do teste.

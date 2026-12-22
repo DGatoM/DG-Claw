@@ -321,6 +321,16 @@ test('desfazer só vale para o que a ronda aplicou sozinha e deixou o caminho de
   } finally { await w.fechar(); }
 });
 
+test('achado aberto com ação ativa: o painel deixa desfazer e recusa aplicar de novo', async () => {
+  const w = await logado();
+  try {
+    const ap = { em: '2026-10-31T10:00:00Z', acao_id: 'sysctl-x', antes: '1', depois: '0', desfazer: 'sysctl -w x=1' };
+    gravaRonda(w, ronda([achado({ id: 'MISTO-1', aplicado: ap })]));
+    assert.equal((await w.c.post('/api/v1/seguranca/ronda/MISTO-1/aplicar', { json: {} })).status, 409);
+    assert.equal((await w.c.post('/api/v1/seguranca/ronda/MISTO-1/desfazer', { json: {} })).status, 202);
+  } finally { await w.fechar(); }
+});
+
 test('desfazer também vale para protegido-aguardando com o caminho de volta; aguardando-fornecedor não', async () => {
   const w = await logado();
   try {

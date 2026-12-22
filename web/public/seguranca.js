@@ -106,9 +106,12 @@
     return '<p class="rp-confirmar">' + esc((a.relevancia_motivo || 'Não deu para confirmar se esta falha atinge este servidor.') + fonte) + '</p>';
   }
 
+  function botaoDesfazer(a) {
+    return R.acaoAtiva(a) ? '<button type="button" class="rp-btn" data-rp="desfazer">Desfazer</button>' : '';
+  }
+
   function cardAplicadoHtml(a, agora) {
-    const desfaz = a.estado === 'aplicado-sozinho' && a.aplicado && a.aplicado.desfazer
-      ? '<button type="button" class="rp-btn" data-rp="desfazer">Desfazer</button>' : '';
+    const desfaz = botaoDesfazer(a);
     return '<article class="rp-card rp-n1" data-id="' + esc(a.id) + '">' + cabecaCard(a) +
       '<p class="rp-texto">' + esc(R.textoAplicado(a, agora)) + '</p>' +
       '<details class="rp-detalhe"><summary>Ver detalhes da falha</summary>' + R.fatosHtml(a) + '</details>' +
@@ -126,7 +129,10 @@
     const aberto = a.estado === 'aberto';
     const pode = R.podeAplicar(a);
     let corpo;
-    if (!aberto && a.estado !== 'agendado') {
+    if (R.acaoAtiva(a)) {
+      corpo = '<p class="rp-texto">' + esc(R.textoAplicado(a, agora)) + '</p>' +
+        '<div class="rp-acoes">' + botaoDesfazer(a) + botaoTirarDoAr(a) + '</div>';
+    } else if (!aberto && a.estado !== 'agendado') {
       corpo = '<p class="rp-texto">' + esc(R.textoAplicado(a, agora)) + '</p>';
     } else if (R.podePedirAoAdmin(a)) {
       corpo = '<p class="rp-aviso">' + esc(TEXTO_PEDIR_ADMIN) + '</p>' +
@@ -153,7 +159,9 @@
 
   function cardSemPressaHtml(a, agora) {
     let corpo;
-    if (a.estado !== 'aberto') {
+    if (R.acaoAtiva(a)) {
+      corpo = '<p class="rp-texto">' + esc(R.textoAplicado(a, agora)) + '</p><div class="rp-acoes">' + botaoDesfazer(a) + '</div>';
+    } else if (a.estado !== 'aberto') {
       corpo = '<p class="rp-texto">' + esc(R.textoAplicado(a, agora)) + '</p>';
     } else {
       corpo = '<p class="rp-texto">' + esc(R.TEXTO_NIVEL3) + '</p>' +
@@ -168,8 +176,7 @@
   /* Falha sem correção instalável: card neutro e informativo. Mostra a proteção provisória quando há, e o Desfazer dela. */
   function cardAguardandoHtml(a, agora) {
     const pal = a.paliativo && a.paliativo.verificado ? a.paliativo : null;
-    const desfaz = a.estado === 'protegido-aguardando' && a.aplicado && a.aplicado.desfazer
-      ? '<button type="button" class="rp-btn" data-rp="desfazer">Desfazer</button>' : '';
+    const desfaz = botaoDesfazer(a);
     return '<article class="rp-card rp-aguarda" data-id="' + esc(a.id) + '"><h3>' + esc(a.nome_simples) + ' <span class="rp-tag rp-grav-' +
       esc(String(a.severidade).toLowerCase()) + '">' + esc(R.gravidadeRotulo(a.severidade)) + '</span> <span class="rp-tag' +
       (pal ? ' rp-tag-ok' : '') + '">' + esc(R.estadoRotulo(a.estado)) + '</span></h3>' +
@@ -196,6 +203,7 @@
     return '<article class="rp-card rp-aguarda" data-id="' + esc(a.id) + '"><h3>' + esc(a.nome_simples) + ' <span class="rp-tag">' +
       esc(R.estadoRotulo(a.estado)) + '</span></h3>' +
       '<p class="rp-texto">' + esc(a.como_corrigir || FRASE_ATUALIZACOES) + '</p>' + pede +
+      (R.acaoAtiva(a) ? '<div class="rp-acoes">' + botaoDesfazer(a) + '</div>' : '') +
       '<details class="rp-detalhe"><summary>Ver detalhes da falha</summary>' + R.fatosHtml(a) + '</details>' +
       '<p class="rp-msg" role="status" hidden></p></article>';
   }

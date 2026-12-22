@@ -22,6 +22,20 @@ O inventário é guardado em `/var/lib/dgclaw/seguranca/inventario.json`:
   pacote e a versão aparecem na configuração, entram na consulta de falhas. O mapa de nomes fica em
   `seguranca/ronda/servicos.json`. Um serviço que o mapa não conhece entra com o nome que você deu a ele.
 
+- **A imagem dos agentes**: os pacotes da imagem atual (`DGCLAW_IMAGEM`) e os das imagens que os agentes em execução
+  usam de verdade (um agente pode ainda estar numa imagem mais antiga). Cada imagem é lida uma vez, por um container
+  descartável sem rede (`podman run --rm --pull=never --network=none --entrypoint dpkg-query`, que nunca baixa nada), e o resultado fica guardado por id
+  de imagem em `/var/lib/dgclaw/seguranca/imagens.json`, porque o conteúdo de um id nunca muda. Se o `podman` não
+  responde ou a leitura falha, a rodada fica **parcial** e o motivo aparece em "Inventário local"; nenhum achado da
+  imagem é dado como corrigido só porque a leitura falhou. Esses achados aparecem com o local "imagem dos agentes:
+  pacote X" e **não passam pelo `apt` do servidor**: o apt do servidor não diz nada sobre a imagem. A orientação deles
+  é sempre a mesma: renovar a imagem com `sudo dgclaw imagem construir --agora` e recriar os agentes. Um agente parado precisa ser iniciado
+  antes (`dgclaw agente iniciar <slug>`), porque o `recriar` deixa um container parado como está.
+
+- **Os pacotes Python da imagem**: lidos do `/opt/venv` de cada imagem em uso (`pip list`), junto com os do Ubuntu. Uma imagem
+  sem `/opt/venv` é guardada com a marca `semVenv`. Se a leitura falhar ou vier incompleta, a rodada fica **parcial**: não ler não
+  quer dizer "a imagem não tem pacotes Python". Como a versão deles é fixada pelo DG Claw, a orientação é atualizar o DG Claw.
+
 A parte pessoal do inventário (o app e os serviços conectados) é refeita a cada 3 dias e sempre que o DG Claw
 é atualizado. Quando algo novo entra, fica registrado: "acrescentado à ronda em 31/10/2026: Notion via MCP do
 agente luna". Os pacotes do servidor, o kernel e as portas são lidos de novo em toda rodada, porque uma
@@ -38,6 +52,7 @@ Primeiro as fontes oficiais:
 | CISA KEV | a lista das falhas que já estão sendo exploradas de verdade |
 | NVD | falhas recentes buscadas pelos nomes do **seu** inventário |
 | GitHub Advisories | avisos de pacotes npm e Python |
+| Node.js (avisos oficiais) | o índice `vuln/core/index.json` do projeto `nodejs/security-wg`, comparado com o Node.js da NodeSource no servidor e na imagem dos agentes (o OSV não cobre esse pacote). Só liga quando existe um Node.js da NodeSource no inventário |
 
 Depois, só como complemento, o **Hacker News**: as manchetes que trazem um número de falha (CVE ou GHSA) viram
 uma consulta ao OSV por aquele número e são cruzadas com a versão que você tem. Se a versão não é a vulnerável,
@@ -293,6 +308,66 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 - Se o OSV.dev (a fonte que confirma se a falha atinge você) ou mais da metade das fontes ficam fora, a rodada
   conta como falha: o vigia roda de novo e avisa se continuar assim.
 - Para ver o motivo: `sudo dgclaw seguranca estado`, ou o log em `/var/log/dgclaw/ronda.log`.
+
+## Urgentes da imagem dos agentes
+
+A cada rodada a ronda grava `/var/lib/dgclaw/seguranca/imagem-urgentes.json` (modo 0600, gravação atômica):
+`{"formato":1,"gerado_em":"...","urgentes":[{"pacote","versao_minima","aviso","fonte","gravidade","visto_em"}]}`.
+Entra só pacote do Ubuntu **da imagem atual** que tenha aviso oficial com a versão corrigida e gravidade alta,
+crítica (prioridade do Ubuntu) ou exploração conhecida (CISA KEV; a gravidade vira `explorada`). `pacote` é o nome do
+binário e `versao_minima` é a versão corrigida do aviso, que é a versão da **fonte** (a `source:Version` do `dpkg`):
+quem compara deve usar a versão da fonte do pacote instalado, não a do binário. A lista tem no máximo 100 itens (ficam os
+mais graves). O texto do próprio pacote nunca conta.
+
+**Quanto tempo um item fica.** Cada item tem `visto_em`, a data em que a ronda o viu vulnerável pela última vez. Um item
+já registrado **permanece por 30 dias** desde essa data, em qualquer rodada, completa ou parcial, enquanto o pacote
+existir na imagem atual (se a imagem atual não pôde ser lida, o item fica). Isso importa porque, depois que uma
+reconstrução corrige o pacote, a ronda deixa de achá-lo vulnerável; sem a permanência, a lista esvaziaria e uma segunda
+reconstrução na mesma semana, ainda com o mesmo corte de data, instalaria de novo a versão vulnerável. Manter um item já
+corrigido não custa nada: o passo da imagem não faz nada com pacote que já está corrigido. Os 30 dias cobrem com folga o
+atraso do corte semanal. Para o mesmo pacote vale a maior `versao_minima`. Um arquivo de antes do campo `visto_em` conta a
+partir da primeira rodada depois da atualização.
+
+**Servidor e imagem têm lista própria de binários.** Quando o servidor e a imagem têm a mesma fonte na mesma versão (por
+exemplo o `openssl`), cada um guarda os binários que realmente tem: o servidor pode ter só `libssl3t64` e a imagem
+também o `openssl`. O agrupamento por fonte serve só para consultar o aviso. Os avisos do Ubuntu (USN) também levam a origem
+(servidor ou imagem), então um pacote que só a imagem tem não vai para o `apt` do servidor.
+
+Quem lê o arquivo é o `dgclaw imagem construir`, que instala a menor versão que corrige, fora da espera de 7 dias
+([ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md)). Só entra na lista correção que existe no arquivo comum do Ubuntu:
+uma correção que só o Ubuntu Pro (ESM) publica não entra, porque travaria toda construção.
+
+**Arquivo ruim não é lista vazia.** Se o arquivo existe mas não é exatamente um documento JSON no formato 1 (zero bytes,
+ilegível, dois documentos, item inválido), a construção **para** quando já existe uma imagem dos agentes, e a imagem
+atual continua em uso; sem nenhuma imagem ainda, avisa e constrói sem urgentes. A ronda também não apaga o arquivo nem o
+troca por uma lista vazia: marca a rodada como **parcial** e avisa. Se o documento é legível, ela guarda uma cópia
+(`imagem-urgentes.json.invalido-AAAAMMDDTHHMMSSZ`) e regrava a lista com o que achou agora somado aos itens ainda válidos. Se
+nem isso dá, o arquivo ruim fica onde está e a construção continua parada; para recomeçar a lista de propósito (o risco é
+a imagem trazer, até a ronda achar de novo, um pacote vulnerável que a lista protegia), rode
+`sudo mv /var/lib/dgclaw/seguranca/imagem-urgentes.json /var/lib/dgclaw/seguranca/imagem-urgentes.json.descartado` e
+depois `sudo dgclaw seguranca rodar`. Vale o mesmo para a lista de agentes (`agentes.json`): se ela está ruim (ilegível,
+sem a lista `agentes`, com agente sem `slug`), a rodada fica parcial, a cobertura das imagens em uso é dada como incompleta, e o
+arquivo não é alterado. Só a ausência dele quer dizer "nenhum agente ainda".
+
+**Os arquivos de estado têm três situações, e erro nunca vale como vazio.** Ausente (o arquivo não existe), válido e ruim
+(permissão negada, diretório ou link quebrado no lugar do arquivo, mais de 8 MiB, UTF-8 inválido, zero bytes, dois documentos,
+esquema ou tipo errado). Para o **histórico** (`imagem-urgentes.json`) e o **cadastro** (`agentes.json`), ruim nunca é apagado:
+a rodada fica parcial e o aviso diz o que fazer. Para o que é **cache** (`imagens.json` e o inventário guardado pela construção),
+ruim é lido de novo da imagem e regravado, e só se essa leitura também falhar a rodada fica parcial; um achado da imagem nunca é dado como
+corrigido com o inventário incompleto, e os componentes lidos continuam avaliados.
+
+**Ação do catálogo só para o que afeta o servidor.** Um achado que existe só na imagem dos agentes não dispara ação de catálogo (nem a
+aplicada pelo dono, nem a automática, como root): a correção dele é uma imagem nova. Um achado que afeta o servidor **e** a imagem
+dispara a ação, que cuida do servidor, mas ele continua **aberto** (com o que foi feito registrado em `aplicado`) enquanto a imagem não
+for corrigida, e a ação não se repete a cada rodada. O achado do contrato traz `na_imagem` para indicar isso.
+
+**Lista de pacotes da imagem.** A ronda periódica roda numa unidade que não consegue criar o container descartável de uma
+imagem que ainda não está no cache do podman. Por isso o `dgclaw imagem construir`, logo depois de construir, lê o
+`os-release` e os pacotes da imagem e guarda em `/var/lib/dgclaw/seguranca/imagens/<id>.json` (um arquivo por imagem, os 5
+mais recentes). A ronda usa esse arquivo; se ele não existe, tenta o podman como antes, e se falhar a rodada fica parcial.
+Falha na coleta durante a construção avisa e não desfaz a imagem. Os avisos do Ubuntu (USN) são cruzados com os pacotes do
+ecossistema de cada aviso, então um servidor 22.04 com imagem 24.04 recebe os avisos dos dois. O
+Node.js não entra nele: a versão dele é fixada no `Containerfile`, e a orientação é atualizar o DG Claw.
 
 ## Arquivos
 

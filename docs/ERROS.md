@@ -8,6 +8,40 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - Arquivo de estado ilegível lido como vazio ou derrubando a rodada (3 rodadas de revisão do PR de pacotes)
+- **Sintoma:** a ronda de segurança dava como "nenhum agente" um `agentes.json` sem a lista `agentes`, caía inteira com um
+  `imagem-urgentes.json` em UTF-8 inválido (`UnicodeDecodeError` antes do tratamento de JSON) ou com `gravidade` do tipo
+  lista (`TypeError: unhashable`), e perdia os pacotes Python da imagem porque procurava `'nome==versão'` no `Containerfile`
+  e o arquivo passou a ser lido de outro lugar (zero pacotes, sem aviso).
+- **Causa:** cada leitor tratava só o erro que imaginou (`FileNotFoundError`, `JSONDecodeError`) e dava o resto como vazio ou
+  deixava a exceção subir. Três leituras diferentes davam três respostas diferentes para o mesmo arquivo ruim.
+- **Correção:** `le_estado(caminho, valida)` na ronda, uma leitura única com três resultados (ausente, ok, ruim). Ausente é só
+  `FileNotFoundError` (sem link quebrado); permissão, diretório, tamanho, UTF-8 inválido, mais de um documento e esquema errado
+  são ruins, e o motivo nunca copia o conteúdo. Histórico e cadastro ruins nunca são apagados (rodada parcial); cache ruim é
+  lido de novo e regravado. O dgclaw (arquivo de urgentes) e o verificador (blobs do git) seguem a mesma regra nos leitores novos.
+- **Regra:** ausente, válido e ruim são três estados, e erro nunca vale como vazio. Todo leitor novo de estado devolve os três e
+  tem um teste em tabela com os mesmos casos ruins (zero byte, só espaço, dois documentos, UTF-8 inválido, lista no lugar de
+  objeto, campo com tipo errado, campo ausente, diretório no lugar do arquivo). Quando uma fonte muda de lugar, o teste tem de
+  usar o formato real dela (o `Containerfile` fictício do teste da ronda não tinha o formato da imagem).
+
+### 2026-12-21 - Imagem dos agentes fica com pacotes antigos depois de atualizar (Node 22.23.5 com a 22.24.0 disponível)
+- **Sintoma:** depois de `dgclaw atualizar`, a imagem dos agentes continuava com o Node, o `openssl` e os demais
+  pacotes do dia em que a primeira imagem foi construída. Em 21/12, um servidor de teste estava com o Node 22.23.5 e a
+  versão corrigida (22.24.0) já existia. A ronda de segurança não avisava.
+- **Causa (duas):** (1) o `podman build` reaproveita uma camada enquanto o texto do comando não muda, e o
+  `apt-get install` do Containerfile era sempre o mesmo texto, então o apt nunca rodava de novo; quem instalava do
+  zero recebia os pacotes do dia, quem atualizava ficava com os antigos. (2) `inventario_dpkg` da ronda lia só os
+  pacotes do servidor (`dpkg-query` local), nunca os da imagem. Também não havia espera de 7 dias em lugar nenhum:
+  nem no apt, nem no npm, nem no Dependabot.
+- **Correção:** a data de corte passou a fazer parte do comando (`ARG PACOTES_CORTE`, a segunda-feira com 7 dias
+  completos): data nova, camada nova, e o apt lê o arquivo do Ubuntu como estava naquela data
+  (`snapshot.ubuntu.com`). Node e gh têm versão exata no Containerfile, a base é fixada por digest e o npm global tem
+  `min-release-age=7`. A correção de segurança com aviso oficial entra pela via urgente (`PACOTES_URGENTES`, escrita
+  pela ronda). A ronda passou a ler também a imagem dos agentes. Desenho em `docs/ATUALIZACAO-DE-PACOTES.md`.
+- **Regra:** quem muda o que um pacote instala tem de mudar o texto do comando que o instala, senão o cache do
+  build esconde a mudança. Toda versão nova de pacote tem de ter 7 dias, ou aviso oficial de vulnerabilidade com a
+  versão corrigida. A ronda lê o que o agente de fato usa (a imagem), não só o servidor.
+
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
 - **Sintoma:** as mensagens do dono ficam "na fila" por dezenas de minutos com o agente ocioso, e só andam
   quando alguém reinicia. No log do runner aparece uma destas três linhas: "a caixa de composição não aparece

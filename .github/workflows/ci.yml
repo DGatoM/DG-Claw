@@ -27,7 +27,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Painel (panel/): Express, sem lockfile no repositório, por isso `npm install`.
+  # Painel (panel/): Express, com package-lock.json no repositório, por isso `npm ci`.
   # ---------------------------------------------------------------------------
   panel:
     name: panel
@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Instalar dependências
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Rodar os testes do painel (panel/test-*.mjs)
         shell: bash
         env:
@@ -361,3 +361,20 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Manual em dia com o código (tests/docs-em-dia)
         run: bash tests/docs-em-dia/rodar.sh
+
+  # ---------------------------------------------------------------------------
+  # Conferência da idade dos pacotes (scripts/conferir-idade-pacotes.mjs): testes com fontes
+  # falsas, sem rede. A conferência de verdade roda no PR, no job "idade dos pacotes" do
+  # seguranca.yml.
+  # ---------------------------------------------------------------------------
+  pacotes:
+    name: pacotes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Espera de 7 dias e via urgente (tests/pacotes)
+        run: bash tests/pacotes/rodar.sh

@@ -3640,7 +3640,7 @@ agente_main() {
 # pinta de vermelho todo comando que sai != 0). Falha de verdade (a construcao quebrou, podman
 # ausente) sai com 1. Quem precisa da imagem pronta para seguir usa --exigir-pronta.
 imagem_status() {
-    local exigir=0 ativo=""
+    local exigir=0 ativo="" corte=""
     case "${1:-}" in
         "") ;;
         --exigir-pronta) exigir=1 ;;
@@ -3650,6 +3650,12 @@ imagem_status() {
     carregar_env_dgclaw
     if podman image exists "$DGCLAW_IMAGEM" >/dev/null 2>&1 && podman image exists "localhost/dgclaw-login:${DGCLAW_VERSAO:-instalada}" >/dev/null 2>&1; then
         ok "imagem dos agentes pronta ($DGCLAW_IMAGEM)"
+        corte="$(podman image inspect -f '{{index .Labels "dgclaw.pacotes-corte"}}' "$DGCLAW_IMAGEM" 2>/dev/null || true)"
+        if [[ "$corte" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T000000Z$ ]]; then
+            info "pacotes do Ubuntu da imagem: como estavam em ${BASH_REMATCH[3]}/${BASH_REMATCH[2]}/${BASH_REMATCH[1]} (corte $corte)"
+        else
+            info "pacotes do Ubuntu da imagem: sem data de corte (imagem construida antes desta regra, ou sem o arquivo datado). Renove com: dgclaw imagem construir --agora"
+        fi
         return 0
     fi
     # `is-active` sai com codigo != 0 quando a unidade nao esta ativa; o texto basta.
@@ -3680,6 +3686,188 @@ imagem_status() {
     esac
 }
 
+# --- pacotes da imagem em duas vias (docs/ATUALIZACAO-DE-PACOTES.md) ---
+
+# imagem_agora: segundos desde 1970. DGCLAW_AGORA_EPOCH troca o relogio, mas so numa raiz falsa (testes).
+imagem_agora() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_AGORA_EPOCH:-}" ]; then printf '%s\n' "$DGCLAW_AGORA_EPOCH"; else date -u +%s; fi
+}
+
+# imagem_arquitetura: amd64, arm64... DGCLAW_ARQUITETURA troca o valor, mas so numa raiz falsa (testes).
+imagem_arquitetura() {
+    if [ -n "$R" ] && [ -n "${DGCLAW_ARQUITETURA:-}" ]; then printf '%s\n' "$DGCLAW_ARQUITETURA"; return; fi
+    case "$(uname -m)" in x86_64) echo amd64 ;; aarch64) echo arm64 ;; *) uname -m ;; esac
+}
+
+# imagem_corte_calcular <epoch>: a segunda-feira 00:00 UTC mais recente que tem pelo menos 7 dias completos,
+# no formato AAAAMMDDTHHMMSSZ. Assim a imagem muda no maximo uma vez por semana e construir de novo na mesma
+# semana reaproveita as camadas.
+imagem_corte_calcular() {
+    local alvo dia dow
+    alvo=$(( $1 - 7 * 86400 ))
+    dia=$(( alvo - alvo % 86400 ))
+    dow="$(date -u -d "@$dia" +%u)"
+    date -u -d "@$(( dia - (dow - 1) * 86400 ))" +%Y%m%dT000000Z
+}
+
+# imagem_snapshot_responde <corte>: o arquivo datado do Ubuntu tem esse corte? Confere o InRelease da seguranca.
+imagem_snapshot_responde() {
+    timeout 40 curl -fsSL --max-time 30 -r 0-0 -o /dev/null "https://snapshot.ubuntu.com/ubuntu/$1/dists/noble-security/InRelease" >/dev/null 2>&1
+}
+
+# imagem_existe <referencia>: UMA decisao para "ja existe imagem?". 0 = existe, 1 = nao existe. Qualquer outro codigo do
+# `podman image exists` (125 e erro de acesso ao armazenamento, por exemplo) e erro, nao "nao existe": a construcao PARA, porque
+# tratar erro como primeira instalacao trocaria uma imagem corrigida por outra sem corte de data e sem os urgentes.
+imagem_existe() {
+    local rc=0
+    podman image exists "$1" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) falha "nao consegui saber se a imagem $1 existe (o podman devolveu o codigo $rc, que e erro e nao 'nao existe'); nao construi a imagem para nao trocar uma imagem que pode estar boa." \
+                 "a imagem atual continua em uso. Veja o motivo com: podman image exists $1; echo \$?   e tente de novo: dgclaw imagem construir --agora" ;;
+    esac
+}
+
+# imagem_agentes_existe <argumentos -t do build>: ja existe alguma imagem de agente entre as tags que a construcao vai
+# sobrescrever? A tag do login-base nao e imagem de agente.
+imagem_agentes_existe() {
+    local t
+    for t in "$@"; do
+        case "$t" in -t|localhost/dgclaw-login-base:*) continue ;; esac
+        if imagem_existe "$t"; then return 0; fi
+    done
+    return 1
+}
+
+# imagem_urgentes_ler <argumentos -t do build>: grava em IMAGEM_URGENTES os urgentes que a ronda de seguranca registrou, no formato
+# "pacote=versao_minima" separados por espaco, em ordem estavel. Arquivo ausente = nenhum urgente. Arquivo que
+# existe mas nao da para ler, com formato errado ou com item invalido (o valor vai para o build do podman e dali
+# para um shell: so entra o que passa na validacao): se ja existe imagem dos agentes, a construcao PARA e a imagem
+# atual continua em uso (seguir sem urgentes trocaria uma imagem corrigida por outra so com os pacotes do arquivo
+# datado); se nao existe nenhuma imagem, avisa e segue sem urgentes. O arquivo e aberto uma vez so (sem seguir
+# link simbolico) e tudo se valida sobre essa copia. Mais de 500 itens para a construcao. Nao chame dentro de
+# $(...): a parada acontece aqui.
+imagem_urgentes_ler() {
+    local arq="$DG_LIB/seguranca/imagem-urgentes.json" linhas="" linha pacote versao motivo="" ok=() copia
+    local teto=500   # o mesmo numero de MAX_URGENTES_IMAGEM em seguranca/ronda/ronda.py
+    IMAGEM_URGENTES=""
+    [ -e "$arq" ] || [ -L "$arq" ] || return 0
+    # Exatamente UM documento JSON: arquivo vazio, so espaco ou dois documentos nao servem (jq sem entrada sai com 0 e nao valida nada).
+    # Ausente, valido e ruim sao tres estados: so arquivo comum (nao diretorio nem link quebrado), de ate 1 MiB, em UTF-8 de verdade
+    # (o jq troca byte invalido por um caractere de substituicao e segue) e com o formato certo e valido. O resto e ruim.
+    copia="$(mktemp)" || falha "nao consegui criar o arquivo temporario para ler $arq; nao construi a imagem." "confira o espaco em /tmp e repita: dgclaw imagem construir --agora"
+    if ! { [ -f "$arq" ] && dd if="$arq" of="$copia" iflag=nofollow,nonblock,fullblock bs=1048577 count=1 2>/dev/null \
+           && [ "$(stat -c %s "$copia")" -le 1048576 ] && iconv -f UTF-8 -t UTF-8 <"$copia" >/dev/null 2>&1 \
+           && linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
+                            if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
+                              .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string" and (.gravidade | IN("explorada", "critica", "alta"))) then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
+                            else error("formato") end end' "$copia" 2>/dev/null)"; }; then
+        motivo="nao consegui ler $arq (esperava um arquivo comum de ate 1 MiB, em UTF-8, com um unico documento JSON no formato 1 e a lista 'urgentes', mesmo que vazia)"
+    else
+        while IFS= read -r linha; do
+            [ -n "$linha" ] || continue
+            pacote="${linha%%$'\t'*}"
+            versao="${linha#*$'\t'}"
+            if [ "$linha" != "#INVALIDO" ] && [[ "$pacote" =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] && [[ "$versao" =~ ^[0-9][A-Za-z0-9.+~:-]{0,99}$ ]]; then
+                ok+=("$pacote=$versao")
+            else
+                motivo="um item de $arq esta fora do formato (pacote ou versao_minima invalidos)"
+                break
+            fi
+        done <<<"$linhas"
+    fi
+    rm -f "$copia"
+    if [ -z "$motivo" ] && [ "${#ok[@]}" -gt "$teto" ]; then
+        falha "$arq tem ${#ok[@]} correcoes urgentes, mais que o teto de $teto; nao construi a imagem porque cortar a lista reinstalaria pacote vulneravel." \
+              "a imagem atual continua em uso. Para construir com os pacotes mais novos e recomecar a lista (risco: essa construcao sai sem as correcoes urgentes listadas) rode: sudo mv $arq $arq.descartado && sudo dgclaw imagem construir --agora && sudo dgclaw seguranca rodar"
+    fi
+    if [ -n "$motivo" ]; then
+        if imagem_agentes_existe "$@"; then
+            falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
+                  "a imagem atual continua em uso. A ronda de seguranca nao regrava um arquivo nesse estado. Para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. Depois: dgclaw imagem construir --agora"
+        fi
+        aviso "$motivo; como ainda nao ha imagem dos agentes, construo sem pacotes urgentes. Para recomecar a lista: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar, e depois: dgclaw imagem construir --agora"
+        return 0
+    fi
+    if [ "${#ok[@]}" -gt 0 ]; then
+        IMAGEM_URGENTES="$(printf '%s\n' "${ok[@]}" | LC_ALL=C sort -u | tr '\n' ' ')"
+        IMAGEM_URGENTES="${IMAGEM_URGENTES% }"
+    fi
+}
+
+# imagem_inventario_gravar: logo depois de construir, le o os-release e os pacotes (dpkg-query) da imagem pronta e grava
+# $DG_LIB/seguranca/imagens/<id da imagem, 12 caracteres>.json, no formato que a ronda ja guarda ({"eco","dpkg","pip"}, com "semVenv" quando a
+# imagem nao tem /opt/venv). A ronda
+# periodica roda numa unidade com ProtectSystem=strict, onde o podman nao consegue criar o container descartavel de uma imagem que
+# ainda nao esta no cache dele; aqui (unidade da construcao, sem esse limite) a leitura funciona. Um arquivo por id: a ronda e a
+# construcao nunca escrevem no mesmo arquivo. Falha na coleta avisa e NAO desfaz a imagem: a ronda tenta o podman como antes e,
+# se tambem falhar, a rodada fica parcial.
+imagem_inventario_gravar() {
+    # Ler a imagem nao precisa de privilegio nenhum, e o podman passaria o proxy do host (que pode levar uma senha) para dentro dela.
+    local so_leitura=(--http-proxy=false --user=65534:65534 --cap-drop=all --security-opt=no-new-privileges)
+    local iidfile="$1" completo="" id osr dpk pip="" sem_venv=false rc=0 dir="$DG_LIB/seguranca/imagens" tmp tmp_dpkg tmp_pip id_os versao ano mes eco
+    # O id completo vem do arquivo que o proprio build escreveu (--iidfile), lido uma vez: uma tag (latest) pode andar para outra
+    # imagem se uma construcao manual se sobrepuser, e o inventario seria de uma imagem e a chave de outra. Arquivo ausente, vazio,
+    # com mais de uma linha ou fora do formato (64 caracteres hexadecimais, com ou sem "sha256:") e "ruim": nao guarda nada.
+    if [ -f "$iidfile" ] && [ ! -L "$iidfile" ] && [ "$(wc -c <"$iidfile" 2>/dev/null || echo 999)" -le 100 ]; then
+        completo="$(<"$iidfile")" || completo=""
+        [[ "$completo" != *$'\n'* ]] || completo=""   # uma linha so: duas metades de id em duas linhas nao formam um id
+        completo="${completo#sha256:}"
+    fi
+    if ! [[ "$completo" =~ ^[0-9a-f]{64}$ ]]; then
+        aviso "nao consegui o id completo da imagem no arquivo $iidfile (vazio, ausente ou fora do formato), entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    id="${completo:0:12}"
+    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint cat "$completo" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
+        aviso "nao consegui ler o os-release da imagem $id, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    id_os="$(printf '%s\n' "$osr" | sed -n 's/^ID=//p' | head -n 1 | tr -d '"')"
+    versao="$(printf '%s\n' "$osr" | sed -n 's/^VERSION_ID=//p' | head -n 1 | tr -d '"')"
+    if [ "$id_os" != ubuntu ] || ! [[ "$versao" =~ ^([0-9]{2})\.([0-9]{2})$ ]]; then
+        aviso "a imagem $id nao e um Ubuntu reconhecido (ID=$id_os, VERSION_ID=$versao); nao guardei a lista de pacotes dela para a ronda."
+        return 0
+    fi
+    ano="${BASH_REMATCH[1]}"; mes="${BASH_REMATCH[2]}"
+    if [ "$mes" = 04 ] && [ $(( 10#$ano % 2 )) -eq 0 ]; then eco="Ubuntu:$versao:LTS"; else eco="Ubuntu:$versao"; fi
+    # shellcheck disable=SC2016 # o formato do dpkg-query (${Package}...) vai literal para dentro da imagem
+    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint dpkg-query "$completo" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
+        aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+        return 0
+    fi
+    timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint test "$completo" -d /opt/venv >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) if ! pip="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint /opt/venv/bin/python "$completo" -I -m pip --disable-pip-version-check list --format=freeze 2>/dev/null)" || [ -z "$pip" ]; then
+               aviso "o pip list na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+               return 0
+           fi ;;
+        1) sem_venv=true ;;
+        *) aviso "nao consegui conferir o /opt/venv da imagem $id (codigo $rc), entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
+           return 0 ;;
+    esac
+    criar_pasta 700 0:0 "$dir"
+    # As listas vao ao jq por arquivo (--rawfile): como argumento, uma lista com mais de 128 KiB nao cabe na linha de comando.
+    if ! { tmp="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_dpkg="$(mktemp "$dir/.gravando.XXXXXX")" && tmp_pip="$(mktemp "$dir/.gravando.XXXXXX")"; }; then
+        aviso "nao consegui criar um arquivo em $dir; a lista de pacotes da imagem $id nao foi guardada."
+        rm -f "${tmp:-}" "${tmp_dpkg:-}" "${tmp_pip:-}"
+        return 0
+    fi
+    if printf '%s\n' "$dpk" >"$tmp_dpkg" && printf '%s' "$pip" >"$tmp_pip" \
+       && jq -n --arg eco "$eco" --rawfile dpkg "$tmp_dpkg" --rawfile pip "$tmp_pip" --argjson semVenv "$sem_venv" \
+            '{formato: 1, eco: $eco, dpkg: $dpkg, pip: $pip} + (if $semVenv then {semVenv: true} else {} end)' >"$tmp" \
+       && chmod 600 "$tmp" && mv -f "$tmp" "$dir/$id.json"; then
+        info "lista de pacotes da imagem $id guardada para a ronda de seguranca ($dir/$id.json)"
+        # guarda so os 5 inventarios mais recentes (um por imagem construida)
+        find "$dir" -maxdepth 1 -name '[0-9a-f]*.json' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | while IFS= read -r velho; do rm -f -- "$velho"; done
+    else
+        aviso "nao consegui gravar $dir/$id.json; a ronda tenta ler a imagem sozinha."
+    fi
+    rm -f "$tmp" "$tmp_dpkg" "$tmp_pip"
+    return 0
+}
+
 imagem_construir() {
     exigir_ferramentas podman
     carregar_env_dgclaw
@@ -3689,25 +3877,73 @@ imagem_construir() {
             ok "construcao da imagem iniciada em segundo plano. Acompanhe com: dgclaw imagem status"
             ;;
         --agora)
-            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DGCLAW_IMAGEM" -t localhost/dgclaw-login-base:instalada)
+            local ctx="$APP_DIR" log="$DG_LOG/imagem.log" tags=(-t "$DG_IMAGEM_PADRAO" -t localhost/dgclaw-login-base:instalada)
             [ -f "$ctx/container/Containerfile" ] || falha "nao achei $ctx/container/Containerfile." "reinstale o DG Claw com o instalador."
             [ -n "${DGCLAW_VERSAO:-}" ] && tags+=(-t "localhost/dgclaw-agente:$DGCLAW_VERSAO")
+            # So publica em tag do DG Claw: uma imagem personalizada em DGCLAW_IMAGEM nunca e sobrescrita.
+            case "$DGCLAW_IMAGEM" in
+                "$DG_IMAGEM_PADRAO"|"localhost/dgclaw-agente:${DGCLAW_VERSAO:-}") ;;
+                localhost/dgclaw-agente:*) tags+=(-t "$DGCLAW_IMAGEM") ;;
+            esac
             criar_pasta 750 0:0 "$DG_LOG"
+            exigir_ferramentas jq curl iconv
+            # Uma construcao por vez, do calculo do corte a gravacao do inventario: duas juntas podiam publicar as tags
+            # fora de ordem e trazer de volta um pacote ja corrigido. Instalacao, atualizacao e a unidade passam por aqui.
+            local trava_construir
+            if [ "$ENSAIO" != 1 ]; then
+                exigir_ferramentas flock
+                criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
+                exec {trava_construir}>>"$R/var/lib/dgclaw-imagens/construir.lock" \
+                    || falha "nao consegui abrir a trava da construcao da imagem em $R/var/lib/dgclaw-imagens." "confira se voce e root e repita: dgclaw imagem construir --agora"
+                if ! flock -n "$trava_construir"; then
+                    aviso "outra construcao da imagem esta em andamento; espero ela terminar para comecar esta."
+                    flock -w 3600 "$trava_construir" \
+                        || falha "a outra construcao da imagem nao terminou em 1 hora; nao construi." "veja $log e, quando ela terminar: dgclaw imagem construir --agora"
+                fi
+            fi
+            local corte="" semana="" urgentes="" arq
+            arq="$(imagem_arquitetura)"
+            # A semana vai sempre ao build, mesmo sem snapshot (arm64, ou snapshot fora do ar na primeira instalacao):
+            # e ela que refaz a camada do apt a cada segunda-feira.
+            semana="$(imagem_corte_calcular "$(imagem_agora)")"
+            if [ "$arq" = amd64 ]; then
+                corte="$semana"
+                if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
+                    if imagem_agentes_existe "${tags[@]}"; then
+                        falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
+                              "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
+                    fi
+                    aviso "o arquivo datado do Ubuntu ($corte) nao respondeu e ainda nao ha imagem dos agentes: construo com os pacotes atuais do Ubuntu, sem a espera de 7 dias. Renove a imagem depois com: dgclaw imagem construir --agora"
+                    corte=""
+                fi
+            else
+                aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
+            fi
+            imagem_urgentes_ler "${tags[@]}"
+            urgentes="$IMAGEM_URGENTES"
             if [ "$ENSAIO" = 1 ]; then
-                info "[ensaio] podman build --http-proxy=false ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
+                info "[ensaio] podman build --http-proxy=false --build-arg PACOTES_CORTE=$corte --build-arg PACOTES_SEMANA=$semana --build-arg PACOTES_URGENTES=$urgentes ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"
                 return 0
             fi
             passo "Construindo a imagem (log em $log)"
-            local rc=0
+            [ -z "$urgentes" ] || info "pacotes urgentes apontados pela ronda: $urgentes"
+            local rc=0 iid
+            iid="$(mktemp "$R/var/lib/dgclaw-imagens/agente-imagem-iid.XXXXXX")" \
+                || falha "nao consegui criar um arquivo em $R/var/lib/dgclaw-imagens." "confira o espaco em disco e repita: dgclaw imagem construir --agora"
             # Mesmo motivo do --http-proxy=false do create: um proxy local do host nao existe
             # dentro do build, e o apt e o npm de la falhariam com "connection refused".
-            podman build --http-proxy=false "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | tee -a "$log" || rc=$?
+            # Chamado pela unidade dgclaw-imagem.service, a saida ja vai para o proprio log: o tee repetiria cada linha.
+            local gravar=(tee -a "$log")
+            if [ "$log" -ef /proc/self/fd/1 ]; then gravar=(cat); fi
+            podman build --http-proxy=false --iidfile "$iid" --build-arg "PACOTES_CORTE=$corte" --build-arg "PACOTES_SEMANA=$semana" --build-arg "PACOTES_URGENTES=$urgentes" "${tags[@]}" --ignorefile "$ctx/container/ignore" -f "$ctx/container/Containerfile" "$ctx" 2>&1 | "${gravar[@]}" || rc=$?
             [ "$rc" -eq 0 ] || falha "a construcao da imagem falhou (codigo $rc)." "leia o fim de $log; rodar de novo e seguro."
-            criar_pasta 700 0:0 "$R/var/lib/dgclaw-imagens"
             local tags_login=(-t localhost/dgclaw-login:instalada)
             [ -z "${DGCLAW_VERSAO:-}" ] || tags_login+=(-t "localhost/dgclaw-login:$DGCLAW_VERSAO")
             podman build --iidfile "$R/var/lib/dgclaw-imagens/login-imagem-${DGCLAW_VERSAO:-instalada}" --pull=never --network=none --http-proxy=false "${tags_login[@]}" "$ctx/container/login" >>"$log" 2>&1 \
                 || falha "a imagem privativa do login nao foi construida." "confira $log e repita dgclaw imagem construir."
+            imagem_inventario_gravar "$iid"
+            rm -f "$iid"
+            exec {trava_construir}>&-
             ok "imagem pronta"
             ;;
         *) falha "opcao desconhecida: $1" "use: dgclaw imagem construir [--agora]" ;;

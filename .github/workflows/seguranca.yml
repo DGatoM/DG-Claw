@@ -41,6 +41,45 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ---------------------------------------------------------------------------
+  # Idade dos pacotes: versão nova de dependência npm ou pino do Containerfile só entra com 7 dias
+  # de publicada, ou como correção de vulnerabilidade com aviso oficial (docs/ATUALIZACAO-DE-PACOTES.md).
+  # Só em PR: compara com a base dele. O verificador que decide é o da REVISÃO BASE (a que já foi
+  # aprovada e mesclada), não o do PR: um PR que mexe numa dependência e enfraquece o verificador não
+  # pode aprovar a si mesmo. Os arquivos do PR (package-lock.json, Containerfile, pacotes-urgentes.json)
+  # são lidos só como dados. O SHA da base chega por variável de ambiente, nunca colado no comando.
+  # Se a base ainda não tem o verificador (o PR que o introduz), usa o do PR e avisa no log.
+  # ---------------------------------------------------------------------------
+  idade-dos-pacotes:
+    name: idade dos pacotes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Conferir a idade das versões novas
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pasta="$(mktemp -d "$RUNNER_TEMP/verificador.XXXXXX")"
+          if git cat-file -e "$BASE_SHA:scripts/conferir-idade-pacotes.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/conferir-idade-pacotes.mjs" > "$pasta/conferir-idade-pacotes.mjs"
+          else
+            echo "::warning::A revisão base não tem scripts/conferir-idade-pacotes.mjs: usando o verificador do próprio PR (só acontece no PR que o introduz)."
+            cp scripts/conferir-idade-pacotes.mjs "$pasta/conferir-idade-pacotes.mjs"
+          fi
+          # Roda de fora da pasta do repositório; o git do diretório atual (o checkout do PR) diz onde estão os dados.
+          node "$pasta/conferir-idade-pacotes.mjs" --base "$BASE_SHA"
+
+  # ---------------------------------------------------------------------------
   # CodeQL: JavaScript/TypeScript (web, painel, runner, canais) e Python (scripts).
   # ---------------------------------------------------------------------------
   codeql:
@@ -82,8 +121,17 @@ jobs:
       - name: Construir a imagem dos agentes
         run: |
           set -euo pipefail
-          podman build --ignorefile container/ignore \
+          # A mesma data de corte do `dgclaw imagem construir`: a segunda-feira mais recente com 7 dias completos.
+          dia="$(date -u -d '7 days ago' +%F)"
+          corte="$(date -u -d "$dia -$(( $(date -u -d "$dia" +%u) - 1 )) days" +%Y%m%dT000000Z)"
+          podman build --ignorefile container/ignore --build-arg PACOTES_CORTE="$corte" \
             -t localhost/dgclaw-agente:ci -f container/Containerfile .
+          test "$(podman image inspect -f '{{index .Labels "dgclaw.pacotes-corte"}}' localhost/dgclaw-agente:ci)" = "$corte"
+          # Dentro da imagem: as versoes fixadas, a espera do npm ligada e o corte do apt fora do caminho do agente.
+          podman run --rm --network=none --entrypoint sh localhost/dgclaw-agente:ci -ec '
+            node --version; gh --version | head -n 1; dpkg-query -W openssl
+            test "$(npm config get min-release-age)" = 7
+            test ! -e /etc/apt/apt.conf.d/50dgclaw-corte'
           podman save --format docker-archive -o "$RUNNER_TEMP/dgclaw-agente.tar" localhost/dgclaw-agente:ci
       - name: Varrer a imagem (falha só em CRITICAL com correção)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

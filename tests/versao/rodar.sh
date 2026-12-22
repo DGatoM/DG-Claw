@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Consistencia das versoes do repositorio: VERSION, runner/package.json, panel/package.json,
-# runner/package-lock.json (.version e .packages[""].version) e o primeiro cabecalho "## [X.Y.Z]" lancado do
+# runner/package-lock.json e panel/package-lock.json (.version e .packages[""].version) e o primeiro cabecalho "## [X.Y.Z]" lancado do
 # CHANGELOG precisam dizer o mesmo numero. Roteiro da release: docs/RELEASE.md.
 # Uso: bash tests/versao/rodar.sh
 set -uo pipefail
@@ -15,7 +15,7 @@ mal() { TESTES=$((TESTES + 1)); FALHAS=$((FALHAS + 1)); printf '  FALHOU %s\n' "
 fim() { printf '\nversao: %s verificacoes, %s falharam\n' "$TESTES" "$FALHAS"; [ "$FALHAS" -eq 0 ]; }
 
 echo "nenhum caminho da versao e link simbolico"
-for rel in VERSION CHANGELOG.md runner panel runner/package.json panel/package.json runner/package-lock.json; do
+for rel in VERSION CHANGELOG.md runner panel runner/package.json panel/package.json runner/package-lock.json panel/package-lock.json; do
     if [ -L "$REPO/$rel" ]; then
         mal "$rel e link simbolico"
     else
@@ -45,12 +45,17 @@ LOCK_RAIZ="$(jq -r '.version // ""' "$REPO/runner/package-lock.json")" || { mal 
 valida runner/package-lock.json ".version" "$LOCK_RAIZ"
 LOCK_PACOTE="$(jq -r '.packages[""].version // ""' "$REPO/runner/package-lock.json")" || { mal "runner/package-lock.json: nao consegui ler o JSON"; fim; exit $?; }
 valida runner/package-lock.json '.packages[""].version' "$LOCK_PACOTE"
+PLOCK_RAIZ="$(jq -r '.version // ""' "$REPO/panel/package-lock.json")" || { mal "panel/package-lock.json: nao consegui ler o JSON"; fim; exit $?; }
+valida panel/package-lock.json ".version" "$PLOCK_RAIZ"
+PLOCK_PACOTE="$(jq -r '.packages[""].version // ""' "$REPO/panel/package-lock.json")" || { mal "panel/package-lock.json: nao consegui ler o JSON"; fim; exit $?; }
+valida panel/package-lock.json '.packages[""].version' "$PLOCK_PACOTE"
 CL="$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' "$REPO/CHANGELOG.md" | head -n 1)"
 valida CHANGELOG.md "primeiro cabecalho lancado" "$CL"
 
 echo "os valores batem"
 for par in "runner/package.json:$RUNNER" "panel/package.json:$PANEL" "runner/package-lock.json (.version):$LOCK_RAIZ" \
-           "runner/package-lock.json (.packages[\"\"].version):$LOCK_PACOTE" "CHANGELOG.md (primeiro cabecalho lancado):$CL"; do
+           "runner/package-lock.json (.packages[\"\"].version):$LOCK_PACOTE" \
+           "panel/package-lock.json (.version):$PLOCK_RAIZ" "panel/package-lock.json (.packages[\"\"].version):$PLOCK_PACOTE" "CHANGELOG.md (primeiro cabecalho lancado):$CL"; do
     if [ "${par##*:}" = "$V" ]; then ok "${par%:*} = VERSION ($V)"; else mal "${par%:*} = ${par##*:}, diferente de VERSION ($V)"; fi
 done
 

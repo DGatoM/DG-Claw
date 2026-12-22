@@ -7,25 +7,38 @@
 #     -f container/Containerfile .
 # Perfil pesado (Chromium + a Tela; Google Chrome em amd64, Chromium do Playwright nas outras
 # arquiteturas): acrescente --build-arg COM_NAVEGADOR=1.
+# Atualizacao de pacotes em duas vias (docs/ATUALIZACAO-DE-PACOTES.md): `dgclaw imagem construir` passa
+# --build-arg PACOTES_CORTE=<AAAAMMDDTHHMMSSZ> (os pacotes do Ubuntu entram como estavam nessa data, 7 dias
+# ou mais atras) e --build-arg PACOTES_URGENTES="pacote=versao ..." (correcao de seguranca que a ronda apontou).
+# A data de corte dentro do comando e o que faz a camada do apt ser refeita; sem ela o podman reaproveitava
+# a camada antiga e quem atualizava ficava com pacote velho.
 # Detalhes, tamanhos e montagens em container/README.md.
 
 # ---------------------------------------------------------------------------
 # Estágio 1: compila o runner. O node-pty é nativo e precisa de python3, make
 # e g++; eles ficam AQUI e não chegam à imagem final.
 # ---------------------------------------------------------------------------
-FROM docker.io/library/ubuntu:24.04 AS runner-build
+# A base e fixada pelo digest do indice multi-arquitetura (amd64 e arm64), publicado ha mais de 7 dias.
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runner-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG NODE_MAJOR=22
+# Versao exata do Node, a mesma do estagio base (o node-pty compila contra ela). Sufixo -1nodesource1 do repositorio.
+ARG NODE_VERSAO=22.24.0
+ARG PACOTES_CORTE=""
+ARG PACOTES_SEMANA=""
+
+COPY container/apt-corte.sh /tmp/apt-corte.sh
+RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-corte.sh
 
 # Node 22 pela NodeSource, com a chave conferida (nada de "curl | bash").
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg python3 make g++ \
     && curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
        | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
        > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update && apt-get install -y --no-install-recommends nodejs \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build/runner
@@ -37,7 +50,7 @@ RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force
 # Estágio 2 (base): tudo da máquina, sem o código do DG Claw. Dá para construir
 # só até aqui com --target base (útil para validar a imagem sem o runner).
 # ---------------------------------------------------------------------------
-FROM docker.io/library/ubuntu:24.04 AS base
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 
 ARG DGCLAW_VERSAO=dev
 ARG COM_NAVEGADOR=1
@@ -48,6 +61,19 @@ ARG CODEX_VERSAO=0.167.1
 ARG BUN_VERSAO=1.4.5
 # O npm que vem com o Node 22 (10.9) traz o cross-spawn 7.0.6, com a CVE-2026-137199. O 11 não usa esse pacote.
 ARG NPM_VERSAO=11.21.3
+# Node e GitHub CLI: versao exata, com pelo menos 7 dias de publicada (a conferencia do repositorio recusa menos).
+# O Node vem do apt da NodeSource com a versao exata. O gh vem do arquivo .deb da versao no GitHub, porque o
+# repositorio apt do gh so oferece a mais nova; o hash de cada arquitetura vem do gh_<versao>_checksums.txt da
+# mesma versao. Ao subir GH_VERSAO, troque os dois hashes.
+ARG NODE_VERSAO=22.24.0
+ARG GH_VERSAO=2.107.0
+ARG GH_SHA256_AMD64=eef63efde703127117947baa68b4b21d29b3959a839a5ff131bcbad5e1967ba2
+ARG GH_SHA256_ARM64=5bfb8243c06d2ae01f7370ebe8d04cac4ff76c46e9b0348e57489eb4415151c5
+# Data de corte dos pacotes do Ubuntu (vazia = arquivo atual). Declarada aqui, antes do primeiro uso do apt:
+# trocar o valor refaz as camadas daqui para baixo.
+ARG PACOTES_CORTE=""
+# A segunda-feira da semana de construcao (a mesma do corte). Vale tambem onde nao ha snapshot (arm64): o valor novo refaz a camada do apt.
+ARG PACOTES_SEMANA=""
 
 LABEL org.opencontainers.image.title="DG Claw agente" \
       org.opencontainers.image.version="${DGCLAW_VERSAO}" \
@@ -56,10 +82,15 @@ LABEL org.opencontainers.image.title="DG Claw agente" \
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=America/Sao_Paulo
 
+# Corte de data do apt e atualizacao do que a base trouxe (container/apt-corte.sh). Sai da imagem mais adiante,
+# depois do ultimo uso do apt, para o agente usar o apt normal.
+COPY container/apt-corte.sh /tmp/apt-corte.sh
+RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-corte.sh
+
 # systemd + as ferramentas de uma máquina de trabalho. Lista decidida pela pesquisa
 # de uso dos agentes (ffmpeg para áudio e vídeo, poppler para PDF, fontes para
 # imagem sem quadradinho, gawk/bc/xz para os scripts dos alunos). Nenhum compilador.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus dbus-user-session \
       cron sudo tzdata locales \
       ca-certificates gnupg curl wget git ripgrep jq unzip zip xz-utils \
@@ -85,27 +116,51 @@ RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
     && sed -i 's/^# *pt_BR.UTF-8/pt_BR.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen \
     && locale-gen
 
-# Node 22 (NodeSource) e GitHub CLI: repositórios oficiais, cada um com a sua chave
-# baixada por HTTPS e conferida pelo apt (signed-by). Nada de "curl | bash".
+# Node 22 (NodeSource, versao exata) e GitHub CLI (.deb da versao, com hash): cada um com a chave ou o hash
+# conferido. Nada de "curl | bash". NodeSource e GitHub nao tem arquivo datado: a espera de 7 dias deles esta
+# na versao fixada acima.
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
       | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
       > /etc/apt/sources.list.d/nodesource.list \
-    && curl --proto '=https' --tlsv1.2 -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
-    && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-      > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update && apt-get install -y --no-install-recommends nodejs gh \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
     && rm -rf /var/lib/apt/lists/*
+RUN arq="$(dpkg --print-architecture)" \
+    && case "$arq" in \
+         amd64) esperado="$GH_SHA256_AMD64" ;; \
+         arm64) esperado="$GH_SHA256_ARM64" ;; \
+         *) echo "ERRO: sem hash do GitHub CLI para a arquitetura $arq" >&2; exit 1 ;; \
+       esac \
+    && curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/gh.deb "https://github.com/cli/cli/releases/download/v${GH_VERSAO}/gh_${GH_VERSAO}_linux_${arq}.deb" \
+    && echo "$esperado  /tmp/gh.deb" | sha256sum -c - \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends /tmp/gh.deb \
+    && rm -f /tmp/gh.deb && rm -rf /var/lib/apt/lists/*
 
 # Claude Code e Codex CLI globais. A credencial não vem junto: cada agente faz o
 # próprio login e ela fica na casa dele. O Bun entra porque o plugin oficial do
 # Telegram roda nele; fica em /usr/bin, portanto no PATH do agente e das unidades.
 # O plugin em si NÃO vai na imagem: a casa /home/agente é montada do host e esconderia
 # a instalação, então quem a faz é o "dgclaw agente criar".
+# As dependencias indiretas respeitam 7 dias (npm 11, --min-release-age). Ficam fora da regra so os pacotes de
+# versao exata e os binarios de Linux deles, um nome por vez, porque a idade deles e conferida no repositorio
+# (a conferencia recusa curinga e nome que ela nao conferiu). Os binarios do Codex sao versoes do proprio
+# @openai/codex. Depois a mesma regra vira configuracao GLOBAL do npm da imagem: vale
+# para o usuario agente, e quem precisar de correcao de seguranca usa --min-release-age=0 naquele comando.
 RUN npm install -g "npm@${NPM_VERSAO}" \
-    && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSAO}" "@openai/codex@${CODEX_VERSAO}" "bun@${BUN_VERSAO}" \
+    && npm install -g --min-release-age=7 \
+         --min-release-age-exclude=@anthropic-ai/claude-code \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-x64 \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-arm64 \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-x64-musl \
+         --min-release-age-exclude=@anthropic-ai/claude-code-linux-arm64-musl \
+         --min-release-age-exclude=@openai/codex \
+         --min-release-age-exclude=bun \
+         --min-release-age-exclude=@oven/bun-linux-x64 \
+         --min-release-age-exclude=@oven/bun-linux-aarch64 \
+         --min-release-age-exclude=@oven/bun-linux-x64-musl \
+         --min-release-age-exclude=@oven/bun-linux-aarch64-musl \
+         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSAO}" "@openai/codex@${CODEX_VERSAO}" "bun@${BUN_VERSAO}" \
+    && npm config set min-release-age 7 --location=global \
     && npm cache clean --force
 
 # Configuração ADMINISTRADA do Claude Code (restrições do dono, docs/RESTRICOES-DO-AGENTE.md). O arquivo
@@ -122,20 +177,19 @@ LABEL dgclaw.configuracao-administrada="1"
 # venv Python padrão. Existe para contornar o bloqueio PEP 668 do Ubuntu sem
 # --break-system-packages: o agente instala o que precisar com "pip install" normal.
 # playwright entra só como pacote; o navegador é do perfil COM_NAVEGADOR=1.
-# yt-dlp vem do pip porque é o jeito que recebe atualização (o do apt envelhece). Ele e o yt-dlp-ejs vão num passo próprio,
-# com versão e hash fixos (--require-hashes, sem dependências, só wheel), porque o yt-dlp roda com a sessão do agente. O yt-dlp-ejs resolve o desafio de JavaScript do YouTube (rodando no node da imagem); sem ele o download
-# falha mesmo com cookies. O link em /usr/local/bin deixa o comando achável por serviço que não herda o
-# PATH da imagem (unidade systemd do runner).
+# yt-dlp vem do pip porque e o jeito que recebe atualizacao (o do apt envelhece); ele roda com a sessao do agente. O yt-dlp-ejs
+# resolve o desafio de JavaScript do YouTube (rodando no node da imagem); sem ele o download falha mesmo com cookies. O link em
+# /usr/local/bin deixa o comando achavel por servico que nao herda o PATH da imagem (unidade systemd do runner).
+# Todos os pacotes Python (diretos e transitivos) estao travados em container/requisitos-pip.txt, com versao exata e hash de cada
+# arquivo (gerado de container/requisitos-pip.in; o comando esta no cabecalho do arquivo). O pip so instala o que esta nele:
+# --require-hashes recusa arquivo com hash diferente ou pacote sem hash, --no-deps impede que ele resolva dependencia sozinho e
+# --only-binary=:all: recusa compilar codigo baixado. O `pip check` falha a construcao se faltar uma dependencia. A conferencia de
+# idade do repositorio le este mesmo arquivo: o Containerfile so pode usar `pip install -r` com ele.
+COPY container/requisitos-pip.txt /tmp/
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir \
-      'Pillow==13.0.0' 'requests==2.34.2' 'numpy==2.5.4' 'pyyaml==6.0.3' \
-      'openpyxl==3.1.5' 'pymupdf==1.28.2' 'playwright==1.63.0' \
-    && printf '%s\n' \
-      'yt-dlp==2026.11.23 --hash=sha256:e9188e0c559905f7ee05acc1ba0b6fb3f310e7565bf6dea5f62b5300e0775e35' \
-      'yt-dlp-ejs==0.8.0 --hash=sha256:79300e5fca7f937a1eeede11f0456862c1b41107ce1d726871e0207424f4bdb4' \
-      > /tmp/req-ytdlp.txt \
-    && /opt/venv/bin/pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/req-ytdlp.txt \
-    && rm -f /tmp/req-ytdlp.txt \
+    && /opt/venv/bin/pip install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /tmp/requisitos-pip.txt \
+    && /opt/venv/bin/pip check \
+    && rm -f /tmp/requisitos-pip.txt \
     && ln -s /opt/venv/bin/yt-dlp /usr/local/bin/yt-dlp
 # Configuração do sistema do yt-dlp (root:root 0644): só diz qual runtime de JavaScript usar. Cookies não entram
 # aqui; o agente os pede na própria chamada, e só para o YouTube.
@@ -157,7 +211,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 # Acrescenta de 500 a 600 MB (Chromium) mais uns 400 MB (Chrome e a Tela). O diretório do
 # Playwright fica legível para o usuário agente.
 RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
-      apt-get update \
+      apt-get update --error-on=any \
       && apt-get install -y --no-install-recommends \
            xvfb x11vnc fluxbox novnc websockify x11-utils x11-xkb-utils fonts-liberation fonts-noto-color-emoji \
       && python -m playwright install --with-deps chromium \
@@ -167,12 +221,22 @@ RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
              | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
            && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
              > /etc/apt/sources.list.d/google-chrome.list \
-           && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable; \
+           && apt-get update --error-on=any && apt-get install -y --no-install-recommends google-chrome-stable; \
          else \
            echo "AVISO: o Google Chrome estavel so tem pacote para amd64 (esta imagem e $(dpkg --print-architecture)); a Tela vai usar o Chromium do Playwright" >&2; \
          fi \
       && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# Fim do corte de data: a configuracao sai da imagem para o agente usar o apt normal.
+RUN rm -f /etc/apt/apt.conf.d/50dgclaw-corte
+
+# Via urgente: correcao de seguranca que a ronda apontou, instalada do arquivo atual (sem o corte), na MENOR
+# versao que corrige (container/pacotes-urgentes.sh). O script le tambem o PACOTES_CORTE (ARG deste estagio, visivel
+# no RUN): com corte, ele simula a instalacao e para se vier junto pacote de fora da correcao. Declarada aqui para trocar a lista nao refazer o que veio antes.
+ARG PACOTES_URGENTES=""
+COPY container/pacotes-urgentes.sh /tmp/pacotes-urgentes.sh
+RUN sh /tmp/pacotes-urgentes.sh && rm -f /tmp/pacotes-urgentes.sh
 
 # O agente não é root, mas TEM sudo: é a diferença entre "caixa" e "VPS". Ele instala o
 # que precisar dentro da própria máquina, e isso não vaza porque esse root, visto do
@@ -225,6 +289,9 @@ RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
          fi \
       && echo 'export DISPLAY=:1' >> /etc/profile.d/agente.sh; \
     fi
+
+# Data de corte dos pacotes do Ubuntu desta imagem (vazia = arquivo atual). `dgclaw imagem status` mostra.
+LABEL dgclaw.pacotes-corte="${PACOTES_CORTE}"
 
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -295,7 +362,7 @@ RUN ln -s /opt/dgclaw/app/bin/dgclaw-pesado /usr/local/bin/dgclaw-pesado
 RUN mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/agente
 
 # O painel é JavaScript puro (express e afins), sem parte nativa: instala aqui, sem compilador.
-RUN cd /opt/dgclaw/app/panel && npm install --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN cd /opt/dgclaw/app/panel && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # A ponte do WhatsApp (Baileys + pino): versões exatas e "integrity" no package-lock.json.
 # --ignore-scripts impede que qualquer script de instalação de dependência rode no build.

@@ -95,8 +95,8 @@ mudar nada. Quem: Root. Detalhe geral em [ATUALIZAR.md](../ATUALIZAR.md) e no `d
 
 | Comando | Para que serve | Detalhe |
 | --- | --- | --- |
-| `dgclaw imagem status` | Diz se a imagem dos agentes está pronta, construindo ou falhou (`--exigir-pronta` sai com erro se não estiver) | [ATUALIZAR.md](../ATUALIZAR.md) |
-| `dgclaw imagem construir` | Constrói a imagem em segundo plano, ou na hora com `--agora` | [ATUALIZAR.md](../ATUALIZAR.md) |
+| `dgclaw imagem status` | Diz se a imagem dos agentes está pronta, construindo ou falhou, e a data de corte dos pacotes do Ubuntu dela (`--exigir-pronta` sai com erro se não estiver) | [ATUALIZAR.md](../ATUALIZAR.md) |
+| `dgclaw imagem construir` | Constrói a imagem em segundo plano, ou na hora com `--agora`; usa pacotes do Ubuntu com 7 dias de espera e instala os urgentes que a ronda apontou | [ATUALIZAR.md](../ATUALIZAR.md) |
 | `dgclaw status` | Confere se tudo o que é essencial está de pé; sai com erro se algo caiu | [atualizar-e-backup.md](atualizar-e-backup.md) |
 | `dgclaw versao` | Mostra a versão e o commit instalados | [atualizar-e-backup.md](atualizar-e-backup.md) |
 

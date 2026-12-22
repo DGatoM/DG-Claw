@@ -74,10 +74,11 @@ caso_instalacao_cria_arquivos_com_os_modos_certos() {
     # O Web le o agentes.json ao subir: ligar antes de o Admin entrar no registro dava erro vermelho no primeiro boot.
     afirma "Web so e ligado depois do Admin (registro ja existe)" bash -c \
         "a=\$(grep -nE 'systemctl (start|restart) dgclaw-admin.service' '$STUB_LOG' | head -1 | cut -d: -f1); w=\$(grep -nE 'systemctl (start|restart) dgclaw-web.service' '$STUB_LOG' | head -1 | cut -d: -f1); [ -n \"\$a\" ] && [ -n \"\$w\" ] && [ \"\$w\" -gt \"\$a\" ]"
-    afirma "unidade da imagem com navegador (render de vídeo das skills)" tem "$u/dgclaw-imagem.service" "COM_NAVEGADOR=1"
-    afirma "guarda o identificador da imagem privativa da versao" tem "$u/dgclaw-imagem.service" "/var/lib/dgclaw-imagens/login-imagem-1.0.0-teste --pull=never"
-    afirma "unidade constroi tambem o intermediario privativo da versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-login:1.0.0-teste"
-    afirma "unidade da imagem com a versao" tem "$u/dgclaw-imagem.service" "localhost/dgclaw-agente:1.0.0-teste"
+    afirma "a unidade da imagem usa o caminho unico da CLI (o mesmo do atualizar)" tem "$u/dgclaw-imagem.service" "ExecStart=/bin/bash -c 'exec /opt/dgclaw/app/bin/dgclaw imagem construir --agora >>/var/log/dgclaw/imagem.log 2>&1'"
+    nega "a unidade nao chama o podman build por conta propria (o corte e calculado so na CLI)" tem "$u/dgclaw-imagem.service" "podman build"
+    nega "a unidade nao dispara a si mesma (sem --agora a CLI inicia a unidade)" grep -qE 'imagem construir *(>|.$)' "$u/dgclaw-imagem.service"
+    afirma "a unidade da imagem mantem o prazo de uma hora" tem "$u/dgclaw-imagem.service" "TimeoutStartSec=3600"
+    afirma "o dgclaw.env tem a versao e a imagem que a CLI le" grep -q '^DGCLAW_IMAGEM=localhost/dgclaw-agente:latest$' "$e/dgclaw.env"
     afirma "unidade-modelo do detector de nomes existe" test -f "$u/dgclaw-anonimizar-instalar@.service"
     afirma "unidade do detector roda o script com o nivel (%i)" tem "$u/dgclaw-anonimizar-instalar@.service" "ExecStart=/bin/bash /opt/dgclaw/app/lib/anonimizar-instalar.sh %i"
     afirma "unidade do detector e oneshot" tem "$u/dgclaw-anonimizar-instalar@.service" "Type=oneshot"
@@ -1959,4 +1960,30 @@ caso_assinatura_primeira_atualizacao() {
     mv "$estado" "$TMP/estado-anterior"
     nega "perda da pasta inteira após a troca de chave exige recuperação externa" instalacao_basica
     nega "conserva a recusa mesmo sem a pasta" test -e "$estado/allowed_signers"
+}
+
+# A primeira instalacao constroi pela unidade, que chama a CLI: o corte de data e os urgentes tem de chegar ao podman build.
+caso_primeira_instalacao_passa_o_corte_dos_pacotes() {
+    novo_cenario
+    afirma "a instalacao termina com sucesso" instalacao_basica --com-imagem
+    local a="$RAIZ/opt/dgclaw" u="$RAIZ/etc/systemd/system" cmd
+    # O repositorio falso traz um bin/dgclaw de mentira: troca pelo de verdade, so para esta conferencia.
+    cp "$REPO/bin/dgclaw" "$a/app/bin/dgclaw"
+    mkdir -p "$RAIZ/var/lib/dgclaw/seguranca"
+    printf '{"formato":1,"gerado_em":"2026-12-21T12:00:00Z","urgentes":[{"pacote":"openssl","versao_minima":"3.0.13-0ubuntu3.9","aviso":"USN-1","fonte":"ubuntu","gravidade":"alta"}]}\n' >"$RAIZ/var/lib/dgclaw/seguranca/imagem-urgentes.json"
+    cmd="$(sed -n "s|^ExecStart=/bin/bash -c '\(.*\)'\$|\1|p" "$u/dgclaw-imagem.service" | sed "s|/opt/dgclaw|$RAIZ/opt/dgclaw|g; s|/var/log/dgclaw|$RAIZ/var/log/dgclaw|g")"
+    : >"$STUB_LOG"
+    afirma "o comando da unidade termina com sucesso" env -i "${ENV_BASE[@]}" DGCLAW_AGORA_EPOCH=1798000000 DGCLAW_ARQUITETURA=amd64 bash -c "$cmd"
+    afirma "o podman build recebe o corte da semana" grep -q -- '--build-arg PACOTES_CORTE=[0-9]\{8\}T000000Z' "$STUB_LOG"
+    afirma "o podman build recebe o urgente apontado pela ronda" grep -q -- '--build-arg PACOTES_URGENTES=openssl=3.0.13-0ubuntu3.9 ' "$STUB_LOG"
+    afirma "mantem a etiqueta da versao instalada" grep -q 'podman build .* -t localhost/dgclaw-agente:1.0.0-teste ' "$STUB_LOG"
+    afirma "constroi tambem a imagem privativa do login com o identificador da versao" grep -q 'login-imagem-1.0.0-teste --pull=never' "$STUB_LOG"
+    nega "nao disparou a propria unidade (sem recursao)" grep -q 'systemctl start.*dgclaw-imagem' "$STUB_LOG"
+    afirma "o log da construcao foi criado" test -f "$RAIZ/var/log/dgclaw/imagem.log"
+    nega "cada linha do log aparece uma vez so" bash -c "sort '$RAIZ/var/log/dgclaw/imagem.log' | uniq -d | grep -q ."
+    # Sem o arquivo de urgentes da ronda (primeira instalacao de verdade): constroi, com a lista vazia.
+    rm -f "$RAIZ/var/lib/dgclaw/seguranca/imagem-urgentes.json"
+    : >"$STUB_LOG"
+    afirma "sem imagem-urgentes.json o comando termina com sucesso" env -i "${ENV_BASE[@]}" DGCLAW_AGORA_EPOCH=1798000000 DGCLAW_ARQUITETURA=amd64 bash -c "$cmd"
+    afirma "sem imagem-urgentes.json a lista vai vazia" grep -q -- '--build-arg PACOTES_URGENTES= ' "$STUB_LOG"
 }

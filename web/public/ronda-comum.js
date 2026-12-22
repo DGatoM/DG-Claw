@@ -129,7 +129,9 @@
   function avisoReinicio(a) { return a && a.correcao && a.correcao.exige_reinicio ? AVISO_REINICIO_CERTO : AVISO_REINICIO; }
 
   /* A correção pode ser pedida pelo painel? (o servidor confere de novo). */
-  function podeAplicar(a) { return !!(a && (a.estado === 'aberto' || a.estado === 'agendado') && a.correcao && a.correcao.disponivel && a.correcao.executavel); }
+  /* Há ação aplicada e não desfeita: o painel oferece Desfazer, esteja o achado aberto ou não. */
+  function acaoAtiva(a) { return !!(a && a.aplicado && a.aplicado.desfazer); }
+  function podeAplicar(a) { return !!(a && !acaoAtiva(a) && (a.estado === 'aberto' || a.estado === 'agendado') && a.correcao && a.correcao.disponivel && a.correcao.executavel); }
 
   /* Correção já publicada, mas que não é uma ação do catálogo: o painel não aplica nem agenda, o Admin analisa e faz. */
   function podePedirAoAdmin(a) { return !!(a && a.estado === 'aberto' && a.correcao && a.correcao.disponivel && !a.correcao.executavel); }
@@ -156,7 +158,7 @@
   /* "Aplicado sozinho em hoje, 13h02: <antes> para <depois>". */
   function textoAplicado(a, agora) {
     const ap = a.aplicado || {};
-    let s = estadoRotulo(a.estado) + (ap.em ? ', ' + quando(ap.em, agora) : '') + '.';
+    let s = (a.estado === 'aberto' || a.estado === 'agendado' ? 'Ação aplicada no servidor' : estadoRotulo(a.estado)) + (ap.em ? ', ' + quando(ap.em, agora) : '') + '.';
     if (ap.antes || ap.depois) s += ' Antes: ' + (ap.antes || 'não registrado') + '. Depois: ' + (ap.depois || 'não registrado') + '.';
     return s;
   }
@@ -311,7 +313,7 @@
   return {
     API, FUSO, PESO, SONDA_CADA_MS, SONDA_MAX_MS, FRASE_SEM_NOVIDADE, TEXTO_NIVEL3, GRAVIDADE,
     esc, ehHttps, dataBr, horaBr, quando, resumoTopo, textoParcial, textoVigia, gravidadeRotulo, linkHtml, fatosHtml,
-    ehAtualizarDgclaw, textoDoPedidoAtualizar, textoDoPedidoAoAdmin, avisoReinicio, podeAplicar, podePedirAoAdmin, estadoRotulo, textoAplicado, agendaParaIso,
+    ehAtualizarDgclaw, textoDoPedidoAtualizar, textoDoPedidoAoAdmin, avisoReinicio, acaoAtiva, podeAplicar, podePedirAoAdmin, estadoRotulo, textoAplicado, agendaParaIso,
     marcaDecidido, estaDecidido, criticasEmAberto, ehDoProprioDgclaw, aguardaCorrecao, ehAtualizacaoSistema, podePedirAtualizacao, segundoPlano,
     ordenaPorGravidade, abertura, temCorrecaoParaAplicar, textoBoletim, textoDoPedidoBoletim, fatosBoletimHtml,
     chama, sondar, pedirEEsperar, urlAchado, PEDIDO_ROTULO,

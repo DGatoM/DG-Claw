@@ -185,7 +185,14 @@ Opções que você usa só quando preciso:
 6. **Roda o `install.sh` do clone** sem nenhuma pergunta, reaproveitando usuário, domínio e provedor que já
    estão configurados. A senha atual do painel continua valendo. O instalador edita as configurações
    linha a linha e não troca um `CLAUDE.md` ou `AGENTS.md` do Admin que foi personalizado (ver adiante).
-7. **Reconstrói a imagem** dos agentes (`dgclaw imagem construir --agora`). É o passo mais longo.
+7. **Reconstrói a imagem** dos agentes (`dgclaw imagem construir --agora`). É o passo mais longo. O comando calcula a
+   data de corte dos pacotes do Ubuntu (a segunda-feira mais recente com 7 dias completos) e a passa ao build, junto
+   com os pacotes urgentes que a ronda de segurança apontou (`/var/lib/dgclaw/seguranca/imagem-urgentes.json`). Data
+   nova refaz a camada do apt, então a imagem renova no máximo uma vez por semana e construir de novo na mesma semana
+   reaproveita o que já está pronto. Se o arquivo datado do Ubuntu (`snapshot.ubuntu.com`) não responder e já
+   existir uma imagem pronta, o comando para com erro e a imagem atual continua em uso; sem imagem nenhuma, constrói
+   com os pacotes atuais e avisa. Em arm64 o arquivo datado não existe e os pacotes entram sem a espera. Regra
+   completa em [ATUALIZACAO-DE-PACOTES.md](ATUALIZACAO-DE-PACOTES.md).
 8. **Recria o container de cada agente** (`dgclaw agente recriar <slug>`): guarda as rotinas que o agente
    criou, para e remove **só o container**, cria de novo com a imagem nova e os **mesmos** volumes, portas e
    rede, devolve as rotinas e espera o agente responder. Casa, cofre e segredos não são tocados. Antes de

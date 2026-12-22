@@ -5,6 +5,12 @@
 # continuam vindo separadas, uma por PR, porque costumam quebrar coisa e merecem revisão própria; o
 # limite de PRs abertos por pasta segura o volume delas. As GitHub Actions vêm todas num PR só, major
 # inclusive, porque o próprio CI testa a mudança.
+#
+# Espera de 7 dias (docs/ATUALIZACAO-DE-PACOTES.md): toda entrada tem `cooldown` de 7 dias, então o
+# Dependabot só propõe versão publicada há uma semana ou mais, como proteção contra pacote invadido.
+# Segundo a documentação do GitHub, o `cooldown` vale só para as atualizações de versão (as deste
+# arquivo); as atualizações de SEGURANÇA, que o GitHub abre por conta própria quando há aviso, o
+# ignoram e chegam na hora. No `github-actions` e no `docker` só existe `default-days`.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,6 +18,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       actions:
@@ -19,14 +27,15 @@ updates:
     commit-message:
       prefix: "ci"
 
-  # Estas três pastas têm package.json. O runner e o canal do WhatsApp têm package-lock.json; o
-  # painel não tem lockfile no repositório (o CI usa npm install), então o Dependabot lê só o
-  # package.json dele. O web/ não tem dependências.
+  # Estas três pastas têm package.json e package-lock.json (o CI e o instalador usam npm ci). O web/
+  # não tem dependências.
   - package-ecosystem: npm
     directory: /runner
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       minor-e-patch:
@@ -38,6 +47,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       minor-e-patch:
@@ -49,6 +60,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       minor-e-patch:
@@ -60,3 +73,19 @@ updates:
         update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(panel)"
+
+  # Imagem base dos agentes (container/Containerfile). O Ubuntu fica na 24.04: o `ignore` impede
+  # proposta de outra versão do sistema, e só o digest da 24.04 muda.
+  - package-ecosystem: docker
+    directory: /container
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "deps(imagem)"

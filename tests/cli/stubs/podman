@@ -24,11 +24,19 @@ case "${1:-}" in
         shift
         while [ "$#" -gt 1 ]; do
             if [ "$1" = --iidfile ]; then
+                # iid-conteudo: o teste dita o que o build escreve no arquivo (vazio, lixo, duas linhas, com prefixo sha256:).
+                if [ -f "$est/iid-conteudo" ] && [[ "$2" == */agente-imagem-iid.* ]]; then cat "$est/iid-conteudo" >"$2"; break; fi
+                # id de 64 hexadecimais em imagem-id: o build escreve esse mesmo id (o que o inspect devolve).
+                if [ -f "$est/imagem-id" ] && grep -qE '^[0-9a-f]{64}$' "$est/imagem-id"; then cat "$est/imagem-id" >"$2"; break; fi
                 { if [ -f "$est/imagem-id" ]; then cat "$est/imagem-id"; else printf 'imagem-teste'; fi; } | sha256sum | cut -d' ' -f1 >"$2" || exit 1
                 break
             fi
             shift
         done
+        # build-demora: a construcao do agente dorme (segundos no arquivo) e marca inicio e fim no log, para o teste de duas juntas.
+        if [ -f "$est/build-demora" ] && printf '%s ' "$@" | grep -q PACOTES_CORTE; then
+            echo "build-inicio" >>"$STUB_LOG"; sleep "$(cat "$est/build-demora")"; echo "build-fim" >>"$STUB_LOG"
+        fi
         echo "build simulado"
         exit 0
         ;;
@@ -39,6 +47,10 @@ case "${1:-}" in
         fi ;;
     image)
         # `image inspect -f {{.Id}}`: o id da imagem "atual" (muda quando o teste escreve estado/imagem-id).
+        # O label dgclaw.pacotes-corte: o conteudo de estado/corte-imagem (vazio sem o arquivo).
+        if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q 'dgclaw.pacotes-corte'; then
+            cat "$est/corte-imagem" 2>/dev/null || true; exit 0
+        fi
         # Com .Labels: o label dgclaw.configuracao-administrada (presente por padrao; a flag sem-label o tira).
         if [ "$2" = inspect ] && printf '%s ' "$@" | grep -q '\.Labels'; then
             [ -f "$est/sem-label" ] || echo 1; exit 0
@@ -48,6 +60,9 @@ case "${1:-}" in
             exit 0
         fi
         if [ "$2" = inspect ]; then cat "$est/imagem-id" 2>/dev/null || echo imagem-nova; exit 0; fi
+        if [ "$2" = exists ] && [ -f "$est/imagem-exists-erro" ]; then exit 125; fi
+        # estado/imagens-existentes: quando existe, so as referencias listadas nele existem.
+        if [ "$2" = exists ] && [ -f "$est/imagens-existentes" ]; then grep -qxF -- "$3" "$est/imagens-existentes"; exit $?; fi
         [ "$2" = exists ] && [ ! -f "$est/sem-imagem" ]; exit $? ;;
     container)
         # `container inspect --format {{.Id}} <c>`: o ID do container (id-<nome> ou "idfalso-<nome>").
@@ -404,6 +419,28 @@ case "${1:-}" in
         fi
         if printf '%s ' "$@" | grep -q 'stat -c'; then
             while IFS= read -r d; do echo "755 0 0"; done
+            exit 0
+        fi
+        # `run ... --entrypoint cat <imagem> /etc/os-release` e `--entrypoint dpkg-query ... source:Version`: o inventario que o
+        # `dgclaw imagem construir` guarda para a ronda (estado/os-release-imagem e estado/dpkg-imagem; falham com *-falha).
+        if printf '%s ' "$@" | grep -q 'entrypoint cat '; then
+            [ ! -f "$est/os-release-falha" ] || exit 1
+            cat "$est/os-release-imagem" 2>/dev/null || printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n'
+            exit 0
+        fi
+        # `--entrypoint test <id> -d /opt/venv` (estado/sem-venv = nao tem; venv-erro = falha do podman) e o `pip list` do venv.
+        if printf '%s ' "$@" | grep -q 'entrypoint test '; then
+            [ ! -f "$est/venv-erro" ] || exit 125
+            [ ! -f "$est/sem-venv" ]; exit $?
+        fi
+        if printf '%s ' "$@" | grep -q 'pip --disable-pip-version-check list'; then
+            [ ! -f "$est/pip-falha" ] || exit 1
+            cat "$est/pip-imagem" 2>/dev/null || printf 'requests==2.34.2\n'
+            exit 0
+        fi
+        if printf '%s ' "$@" | grep -q 'source:Version'; then
+            [ ! -f "$est/dpkg-falha" ] || exit 1
+            cat "$est/dpkg-imagem" 2>/dev/null || printf 'openssl\t3.0.13-0ubuntu3.1\topenssl\t3.0.13-0ubuntu3.1\n'
             exit 0
         fi
         # `run --rm --entrypoint dpkg-query <imagem> ...`: pacotes da imagem (estado/pacotes-imagem).
