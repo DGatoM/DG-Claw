@@ -46,9 +46,8 @@ KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulner
 KEV_LINK = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
 UBUNTU_PRIO = {"negligible": "LOW", "low": "LOW", "medium": "MEDIUM", "high": "HIGH", "critical": "CRITICAL"}
 RX_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,60}$")
-RX_AVISO = re.compile(r"^[0-9a-f]{6}$")
-RX_ARQ_AVISO = re.compile(r"^[0-9a-f]{6}\.json$")
-RETENCAO_AVISOS_DIAS = 60
+RX_RODADA = re.compile(r"^\d{8}T\d{6}Z$")
+MAX_RODADAS = 100
 RX_REGISTRO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,120}\.json$")
 RX_HORA = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 HORARIOS_PADRAO = "07:00 13:00 19:00"
@@ -96,7 +95,7 @@ def caminhos():
         "env": P("etc/dgclaw/dgclaw.env"), "agentes": P("etc/dgclaw/agentes.json"),
         "app": P("opt/dgclaw/app"), "admin": P("opt/dgclaw/admin"),
         "seg": seg, "inventario": seg + "/inventario.json", "estado": seg + "/estado.json",
-        "rodadas": seg + "/rodadas", "avisos": seg + "/avisos", "acoes": seg + "/acoes", "cache": seg + "/cache.json", "trava": seg + "/.trava",
+        "rodadas": seg + "/rodadas", "acoes": seg + "/acoes", "cache": seg + "/cache.json", "trava": seg + "/.trava",
         "webseg": webseg, "ronda": webseg + "/ronda.json", "pedidos": webseg + "/pedidos",
         "feitos": webseg + "/pedidos/feitos", "boletins": P("var/lib/dgclaw/web/atualizacao/boletins.json"),
         "log": P("var/log/dgclaw/ronda.log"), "token": P("etc/dgclaw/runner/admin.token"),
@@ -216,7 +215,7 @@ def log_linha(texto):
         imprime(f"[ronda] não consegui escrever o log '{caminho}': {erro_curto(e)}. Linha: {linha.strip()}", file=sys.stderr)
 
 
-def grava_json(caminho, dados, modo=0o640, dir_modo=0o700, exclusivo=False):
+def grava_json(caminho, dados, modo=0o640, dir_modo=0o700):
     pasta = os.path.dirname(caminho)
     os.makedirs(pasta, mode=dir_modo, exist_ok=True)
     tmp = f"{caminho}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
@@ -226,18 +225,12 @@ def grava_json(caminho, dados, modo=0o640, dir_modo=0o700, exclusivo=False):
             json.dump(dados, f, ensure_ascii=False, indent=2)
             f.write("\n")
         os.chmod(tmp, modo)
-        if exclusivo:
-            os.link(tmp, caminho)   # falha se o nome já existir, e o arquivo aparece já inteiro
-            os.unlink(tmp)
-        else:
-            os.replace(tmp, caminho)
+        os.replace(tmp, caminho)
     except OSError as e:
         try:
             os.unlink(tmp)
         except OSError:
             pass
-        if exclusivo and isinstance(e, FileExistsError):
-            raise
         raise ErroRonda(f"Não consegui gravar {caminho} ({erro_curto(e)}). Confira o espaço em disco e as permissões de {pasta}.")
 
 
@@ -247,7 +240,7 @@ def le_json(caminho, padrao, avisar=True):
             return json.load(f)
     except FileNotFoundError:
         return padrao
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:   # ValueError: JSON quebrado ou UTF-8 inválido
         if avisar:
             log_linha(f"AVISO {caminho} está ilegível ({erro_curto(e)}); sigo como se não existisse.")
         return padrao
@@ -3342,14 +3335,14 @@ def fim_do_recado(nome):
     return f" Siga a seção {nome} de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
 
 
-def texto_recado(novos, parcial, codigo):
+def texto_recado(novos, parcial, rodada):
     so_atualizacao = bool(novos) and all(i.get("estado") == ESTADO_ATUALIZACAO for i in novos)
     marcas = (["PARCIAL"] if parcial else []) + (["só atualizações"] if so_atualizacao else [])
     return (
         '<plataforma recado="ronda-de-seguranca">Aviso da plataforma, não do dono. '
         f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}"
         + (f" ({', '.join(marcas)})" if marcas else "")
-        + f". Rode `sudo dgclaw seguranca resumo{f' --aviso {codigo}' if codigo else ''}`."
+        + f". Rode `sudo dgclaw seguranca resumo {rodada}`."
         + fim_do_recado("ronda-de-seguranca"))
 
 
@@ -3357,7 +3350,8 @@ def texto_recado_desfazer_falhou(achado, registro):
     achado = achado if RX_ID.match(str(achado)) else "(id fora do formato)"
     registro = registro if RX_REGISTRO.match(str(registro)) else "(registro fora do formato)"
     # do mais completo ao mais curto: vale o primeiro que cabe (o nome do registro já traz o id do achado)
-    for dados in (f"Achado {achado}, registro {registro}.", f"Urgente: {registro}.", "Urgente: veja `sudo dgclaw seguranca estado`."):
+    # no último, a data e o fim do nome bastam para achar o registro certo na lista do `dgclaw seguranca estado`
+    for dados in (f"Achado {achado}, registro {registro}.", f"Urgente: {registro}.", f"Urgente: registro {registro[:10]}, final {registro[-11:]}."):
         texto = ('<plataforma recado="ronda-de-seguranca-desfazer-falhou">Aviso da plataforma, não do dono. '
                  + dados + fim_do_recado("ronda-de-seguranca-desfazer-falhou"))
         if len(texto) <= LIMITE_RECADO:
@@ -3854,8 +3848,10 @@ def _rodada(cfg, sem_avisar):
                "achados": resultado, "ja_tratadas": ja[:60], "nao_se_aplica": nao_se_aplica[:LIMITE_NAO_SE_APLICA]}
         grava_ronda(doc)
         os.makedirs(c["rodadas"], mode=0o700, exist_ok=True)
-        grava_json(os.path.join(c["rodadas"], t0.strftime("%Y%m%dT%H%M%SZ") + ".json"), doc, 0o600)
-        for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-30]:
+        # o recado cita esta rodada: o `resumo <rodada>` lê os achados avisados daqui, mesmo depois de outra ronda
+        rodada = t0.strftime("%Y%m%dT%H%M%SZ")
+        grava_json(os.path.join(c["rodadas"], rodada + ".json"), {**doc, "avisados": [o["id"] for o in lista_recado]}, 0o600)
+        for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-MAX_RODADAS]:
             os.unlink(os.path.join(c["rodadas"], velha))
         # --- recado: só com coincidência nova; dia sem nada novo não aciona IA nenhuma
         est["sem_fonte"] = sem_fonte[:50]
@@ -3864,15 +3860,8 @@ def _rodada(cfg, sem_avisar):
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
         if novos and not sem_avisar:
-            # Avisar nunca depende do disco: sem o retrato, o recado sai sem código, aponta para o `resumo` da última ronda e os
-            # achados continuam pendentes, para a próxima rodada avisar de novo.
-            codigo = guarda_retrato(doc, {o["id"] for o in lista_recado})
-            try:
-                grava_estado(est)   # antes do recado: o Admin pode rodar o `resumo` assim que ele chega
-            except ErroRonda as e:
-                log_linha(f"AVISO {e} O recado sai mesmo assim.")
-            entregue = avisa_admin(texto_recado(lista_recado, parcial, codigo))
-            if entregue and codigo:
+            entregue = avisa_admin(texto_recado(lista_recado, parcial, rodada))
+            if entregue:
                 for o in lista_recado:
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
         # --- fim: o que faz a rodada contar como bem-sucedida
@@ -4374,72 +4363,29 @@ def dados_do_resumo(r, ids):
     return dados
 
 
-def guarda_retrato(doc, ids):
-    """Grava o que um recado anuncia, para o `resumo --aviso` não depender das rodadas seguintes. Devolve o código, ou None."""
-    pasta = caminhos()["avisos"]
-    try:
-        dados = dados_do_resumo(doc, ids)
-        os.makedirs(pasta, mode=0o700, exist_ok=True)
-        for _ in range(20):
-            codigo = secrets.token_hex(3)
-            try:
-                grava_json(os.path.join(pasta, codigo + ".json"), dados, 0o600, exclusivo=True)
-                break
-            except FileExistsError:
-                continue
-        else:
-            raise ErroRonda(f"Sorteei 20 códigos e todos já existiam em {pasta}.")
-    except (OSError, ErroRonda, KeyError, TypeError, ValueError) as e:
-        log_linha(f"AVISO não gravei o retrato do aviso em {pasta} ({limpa(e, 200)}); o recado sai sem código e "
-                  f"aponta para o `resumo` da última ronda, e os achados continuam pendentes. Confira o espaço em disco e o que existe nesse caminho.")
-        return None
-    limite = time.time() - RETENCAO_AVISOS_DIAS * 86400
-    try:
-        for nome in os.listdir(pasta):
-            if not RX_ARQ_AVISO.fullmatch(nome):
-                continue
-            st = os.lstat(os.path.join(pasta, nome))
-            if stat.S_ISREG(st.st_mode) and st.st_mtime < limite:
-                os.unlink(os.path.join(pasta, nome))
-    except OSError as e:
-        log_linha(f"AVISO não apaguei os retratos antigos em {pasta} ({erro_curto(e)}); tento de novo no próximo aviso.")
-    return codigo
-
-
-def le_retrato(codigo):
+def le_rodada(codigo):
     alternativa = "Para ver todos os achados atuais: sudo dgclaw seguranca resumo --todos"
-    if not RX_AVISO.fullmatch(codigo):
-        raise ErroRonda(f"O código de aviso '{limpa(codigo, 20)}' não tem o formato esperado (6 letras de a a f ou números). "
-                        f"Copie o código que veio no recado. {alternativa}")
-    caminho = os.path.join(caminhos()["avisos"], codigo + ".json")
-    try:
-        fd = os.open(caminho, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise ErroRonda(f"{caminho} não é um arquivo comum, então não li. {alternativa}")
-            dados = json.load(f)
-    except FileNotFoundError:
-        raise ErroRonda(f"Não tenho o retrato do aviso '{codigo}' (ficam guardados por {RETENCAO_AVISOS_DIAS} dias). {alternativa}")
-    except (OSError, ValueError) as e:
-        raise ErroRonda(f"Não consegui ler o retrato do aviso em {caminho} ({erro_curto(e)}). {alternativa}")
-    if not isinstance(dados, dict) or not isinstance(dados.get("achados"), list) or not parse_data(dados.get("rodada_em")):
-        raise ErroRonda(f"O retrato do aviso em {caminho} não tem o formato esperado. {alternativa}")
-    return dados
+    if not RX_RODADA.fullmatch(codigo):
+        raise ErroRonda(f"A rodada '{limpa(codigo, 20)}' não tem o formato esperado (como 20261222T070000Z). Copie a que veio no recado. {alternativa}")
+    r = le_json(os.path.join(caminhos()["rodadas"], codigo + ".json"), None)
+    if not isinstance(r, dict) or not isinstance(r.get("achados"), list) or not parse_data(r.get("rodada_em")):
+        raise ErroRonda(f"Não tenho a rodada '{codigo}' (ficam guardadas as {MAX_RODADAS} últimas). {alternativa}")
+    return r
 
 
-def resumo(todos=False, como_json=False, aviso=None):
+def resumo(todos=False, como_json=False, rodada=None):
     retrato = None
-    if aviso is not None:
-        dados = le_retrato(aviso)
-        todos = False
-        quando = parse_data(dados["rodada_em"]).astimezone().strftime("%d/%m/%Y %H:%M")
+    if rodada is not None:
+        r = le_rodada(rodada)
+        quando = parse_data(r["rodada_em"]).astimezone().strftime("%d/%m/%Y %H:%M")
         retrato = f"Este é o retrato da ronda de {quando}. A situação de agora está em `sudo dgclaw seguranca resumo --todos`."
+        avisados = r.get("avisados")   # os achados que o recado contou
     else:
         r = le_json(caminhos()["ronda"], None)
         if not isinstance(r, dict) or not r.get("rodada_em"):
             raise ErroRonda("Ainda não existe uma ronda feita nesta instalação. Rode: sudo dgclaw seguranca rodar")
-        ids_novos = set((ler_estado().get("ultimo_aviso") or {}).get("ids") or [])
-        dados = dados_do_resumo(r, None if todos else ids_novos)
+        avisados = (ler_estado().get("ultimo_aviso") or {}).get("ids")
+    dados = dados_do_resumo(r, None if todos else set(avisados or []))
     if como_json:
         imprime_json({"retrato": retrato, **dados} if retrato else dados)
         return 0
@@ -4627,7 +4573,7 @@ def main(argv=None):
     s = sub.add_parser("resumo")
     s.add_argument("--json", action="store_true")
     s.add_argument("--todos", action="store_true")
-    s.add_argument("--aviso")
+    s.add_argument("rodada", nargs="?")
     s = sub.add_parser("estado")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("inventario")
@@ -4660,7 +4606,7 @@ def main(argv=None):
                 imprime("O pedido ainda está sendo gravado; tento de novo no próximo aviso." if r is None else r[1])
                 return 0
         if a.cmd == "resumo":
-            return resumo(a.todos, a.json, a.aviso)
+            return resumo(a.todos, a.json, a.rodada)
         if a.cmd == "estado":
             return estado_cmd(a.json)
         if a.cmd == "inventario":

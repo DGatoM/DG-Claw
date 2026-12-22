@@ -269,7 +269,7 @@ O que se faz clicando no painel se faz também pela linha de comando, no servido
 ```text
 sudo dgclaw seguranca estado [--json]       última rodada, próxima, parcial?, quantos por nível
 sudo dgclaw seguranca resumo [--json] [--todos]   os achados novos (ou todos), já limpos
-sudo dgclaw seguranca resumo --aviso <codigo>     o retrato de um recado ao Admin (60 dias)
+sudo dgclaw seguranca resumo <rodada>       os achados de um recado ao Admin (as 100 últimas rodadas)
 sudo dgclaw seguranca rodar [--sem-avisar]  faz uma rodada agora
 sudo dgclaw seguranca aplicar <id>          aplica a ação do catálogo (só com o sim do dono)
 sudo dgclaw seguranca desfazer <registro>   volta atrás numa ação aplicada
@@ -307,6 +307,6 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 | `seguranca/relevancia.json` | a curadoria da equipe: falhas que não se aplicam a este servidor (ou que são emergência) |
 | `/var/lib/dgclaw/web/seguranca/ronda.json` | o resultado da última rodada (modo 640; o painel lê) |
 | `/var/lib/dgclaw/seguranca/inventario.json` | o inventário desta instalação (modo 600) |
-| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 30 rodadas |
+| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 100 rodadas |
 | `/var/lib/dgclaw/seguranca/acoes/` | um registro por ação aplicada, com o jeito de desfazer |
 | `/var/log/dgclaw/ronda.log` | o que a ronda fez |

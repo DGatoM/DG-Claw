@@ -15,7 +15,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão traz tudo. Só há um passo a mais se você personalizou as instruções do Admin: o seu arquivo é
 mantido, e a versão nova fica ao lado, em `/opt/dgclaw/admin/CLAUDE.md.novo` (ou `AGENTS.md.novo`). Nesse caso, peça ao Admin
-para juntar ao seu arquivo a linha que troca `dgclaw seguranca resumo` por `dgclaw seguranca resumo --aviso <codigo>`, sem
+para juntar ao seu arquivo a linha que troca `dgclaw seguranca resumo` por `dgclaw seguranca resumo <rodada>`, sem
 apagar o que você personalizou.
 
 ## [1.2.2] - 2026-12-16

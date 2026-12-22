@@ -6,7 +6,7 @@
 # shellcheck disable=SC2154
 #
 #   dgclaw seguranca rodar [--sem-avisar]   faz uma rodada agora
-#   dgclaw seguranca resumo [--json] [--todos] [--aviso <codigo>]   os achados novos, ja limpos (e o que o Admin le)
+#   dgclaw seguranca resumo [--json] [--todos] [<rodada>]   os achados novos, ja limpos (e o que o Admin le)
 #   dgclaw seguranca estado [--json]        ultima rodada, proxima, parcial?, quantos por nivel
 #   dgclaw seguranca aplicar <id>           aplica a acao do catalogo para o achado (com o sim do dono)
 #   dgclaw seguranca desfazer <registro>    volta atras numa acao aplicada
@@ -34,7 +34,7 @@ dgclaw seguranca: a ronda de seguranca desta instalacao.
 
   dgclaw seguranca estado [--json]          ultima rodada, proxima, se ficou parcial e quantos achados por nivel
   dgclaw seguranca resumo [--json] [--todos] os achados novos (ou todos), ja limpos para ler
-  dgclaw seguranca resumo --aviso <codigo>   os achados de um recado enviado ao Admin (o codigo vem no recado)
+  dgclaw seguranca resumo <rodada>          os achados de um recado enviado ao Admin (a rodada vem no recado)
   dgclaw seguranca rodar [--sem-avisar]     faz uma rodada agora (--sem-avisar nao manda recado ao Admin)
   dgclaw seguranca aplicar <id>             aplica a correcao do catalogo para o achado <id>; so com o sim do dono
   dgclaw seguranca desfazer <registro>      desfaz uma acao aplicada (o registro vem na saida do aplicar e do resumo)
