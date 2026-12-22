@@ -317,6 +317,7 @@ async function digitar(
     const recusaDoItem = antesDoPrimeiroByte();
     if (recusaDoItem) return naoEscreveu(s, envio, recusaDoItem);
     if (envio) envio.escreveuAlgo = true;
+    const seqAntesDoTexto = s.seq;
     s.escrever(texto);
     esperadas = s.entradasManuais;
     if (envio) envio.entradasNaUltimaEscrita = esperadas;
@@ -324,9 +325,10 @@ async function digitar(
     if (s.proc !== proc) return terminalTrocado(s, envio);
     // O cliente do envio direto desistiu durante a pausa: o Enter não é apertado, e o texto fica na caixa.
     if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
-    return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
+    return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, seqAntesDoTexto, cancelado });
   }
   let i = 0;
+  let seqAntesDoTexto = s.seq;
   let parou: { motivo?: string; escreveu: boolean } | null = null;
   while (i < texto.length) {
     if (s.proc !== proc) {
@@ -352,6 +354,7 @@ async function digitar(
       }
     }
     if (envio) envio.escreveuAlgo = true;
+    if (i === 0) seqAntesDoTexto = s.seq;
     s.escrever(pedacoEm(texto, i));
     esperadas = s.entradasManuais;
     if (envio) envio.entradasNaUltimaEscrita = esperadas;
@@ -372,7 +375,7 @@ async function digitar(
   if (s.proc !== proc) return terminalTrocado(s, envio);
   // O cliente do envio direto desistiu enquanto os últimos pedaços eram colados: o Enter não é apertado, e o texto fica na caixa.
   if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_NA_COLAGEM);
-  return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, cancelado });
+  return enviarComRecibo(s, { texto, comandoDeBarra: ehComandoDeBarra, envio, proc, entradasAposTexto: esperadas, seqAntesDoTexto, cancelado });
 }
 
 /** Por que a colagem longa de um envio direto parou depois de já ter escrito algo: quem pediu (a CLI, com timeout) desistiu. */
@@ -493,6 +496,8 @@ export interface ContextoDoEnvio {
   /** O valor de `entradasManuais` logo depois da última escrita do texto deste envio (antes da pausa da colagem).
    *  Se for outro quando o primeiro Enter vai ser escrito, alguém escreveu no terminal no meio. Falta = não confere. */
   entradasAposTexto?: number;
+  /** O `seq` do terminal logo antes do primeiro byte do texto: se não mudar, o CLI não desenhou nada (processo parado). */
+  seqAntesDoTexto?: number;
   /** Os contadores de `promptsAceitos` e `compactsIniciados` de antes do PRIMEIRO Enter do envio, passados à vigia em segundo plano
    *  para ela não redefinir a referência do recibo. Falta = a vigia usa os do item da fila, ou os de quando começa. */
   promptsAntes?: number;
@@ -565,6 +570,13 @@ async function decidirEnter(s: Sessao, texto: string, entradasEsperadas: number)
   return { ...d, valida: s.seq === seq && s.estado.status === status };
 }
 
+/** O terminal desenhou alguma coisa depois do texto? A tela de um processo parado continua mostrando a caixa de antes, com cara de boa. */
+async function esperarEco(s: Sessao, proc: Sessao["proc"], seqAntes: number): Promise<boolean> {
+  const limite = Date.now() + s.prazoDoEcoMs;
+  while (s.proc === proc && s.seq === seqAntes && s.estado.status === "idle" && Date.now() < limite) await new Promise((r) => setTimeout(r, 50));
+  return s.proc === proc && s.seq !== seqAntes;
+}
+
 /** O Enter, com recibo.
  *
  *  Por que não basta escrever "\r": o Enter que chega logo depois de um burst
@@ -610,6 +622,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
         if (envio) {
           envio.interrompido = true;
           envio.parada = { tipo: "caixa", motivo: `a repetição do Enter parou: ${d.motivo}` };
+        } else {
+          s.escritaDeForaEm = Date.now(); // ver pararComCaixaSuja
         }
         return false;
       }
@@ -625,6 +639,11 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       // O primeiro Enter só sai se, depois da pausa da colagem, o agente não passou a esperar uma resposta e ninguém
       // escreveu no terminal: um Enter ali poderia responder um diálogo ou mandar um rascunho junto com o texto.
       // A tela vem sincronizada com o emulador; se a saída do terminal ainda estiver mudando, espera um pouco e tenta de novo.
+      if (envio && ctx.seqAntesDoTexto !== undefined && !(await esperarEco(s, proc, ctx.seqAntesDoTexto))) {
+        if (s.proc !== proc) return terminalTrocado(s, envio);
+        s.seqSemEco = ctx.seqAntesDoTexto;
+        return parouComTextoNaCaixa(s, envio, "o terminal do agente não reagiu ao texto digitado (o processo parece parado), e não escrevi o Enter");
+      }
       let tela: string | null = null;
       // Os contadores do painel de subagentes mudam a tela o tempo todo: o prazo é folgado.
       const limite = Date.now() + s.prazoTelaAntesDoEnterMs;

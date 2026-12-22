@@ -737,6 +737,8 @@ function grupoVivo(pgid: number): boolean {
 
 /** Prazo máximo que subir() espera um PTY largado por parar() sair e ter o grupo varrido. */
 const PRAZO_SAIDA_PENDENTE_MS = 8_000;
+/** Um CLI parado não atende ao SIGHUP de parar(): passado este prazo sem sair, o grupo dele recebe SIGKILL. O mesmo prazo de pararEEsperar(). */
+const PRAZO_ATE_O_SIGKILL_MS = 5_000;
 
 /** A varredura de cada PTY, para o onExit dele esperar a DELE e não a que estiver em curso. */
 const varreduraDoPty = new WeakMap<object, Promise<void>>();
@@ -750,6 +752,15 @@ function registrarSaidaPendente(s: Sessao, antigo: Sessao["proc"]): void {
   s.pidsPendentes.add(pid);
   const pend = new Promise<void>((resolve) => {
     let saiu = false;
+    const forcar = setTimeout(() => {
+      if (saiu || !grupoVivo(pid)) return;
+      log.aviso(s.a("pty"), `o processo antigo (pid ${pid}) não saiu em ${PRAZO_ATE_O_SIGKILL_MS / 1000}s com o SIGHUP; mandei SIGKILL no grupo dele`);
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // o grupo pode ter acabado entre o teste e o kill; o prazo abaixo confere
+      }
+    }, PRAZO_ATE_O_SIGKILL_MS);
     const prazo = setTimeout(() => {
       // Saída já chegou: a varredura está em curso e é ela que resolve (o prazo não pode passar na frente).
       if (saiu) return;
@@ -759,6 +770,7 @@ function registrarSaidaPendente(s: Sessao, antigo: Sessao["proc"]): void {
     // O listener do spawn (que inicia a varredura) foi registrado antes deste, então já rodou.
     antigo.onExit(() => {
       saiu = true;
+      clearTimeout(forcar);
       void (async () => {
         await varreduraDoPty.get(antigo);
         clearTimeout(prazo);

@@ -39,7 +39,7 @@ import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, 
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
-  BOOT_TIMER_MS, FILA_TRAVADA_APOS_MS, PRAZO_TELA_ANTES_DO_ENTER_MS, VIGIA_FILA_TRAVADA_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
+  BOOT_TIMER_MS, FILA_TRAVADA_APOS_MS, PRAZO_DO_ECO_MS, PRAZO_TELA_ANTES_DO_ENTER_MS, VIGIA_FILA_TRAVADA_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
 } from "./sessao/constantes.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
@@ -89,6 +89,8 @@ export interface OpcoesDaSessao {
   filaTravadaAposMs?: number;
   /** Quanto se espera a tela parar de mudar antes do primeiro Enter (padrão 5 s). Testes usam valor curto. */
   prazoTelaAntesDoEnterMs?: number;
+  /** Quanto se espera o terminal reagir ao texto digitado antes de dá-lo como parado (padrão 60 s). Testes usam valor curto. */
+  prazoDoEcoMs?: number;
   /** Pausa entre as teclas da resposta de uma pergunta de escolha (ver responderPergunta). Testes usam valor curto. */
   pausaTeclaPerguntaMs?: number;
   /** Quando o boot-timer olha se o SessionStart chegou (padrão 8 s). Testes usam valor curto. */
@@ -261,6 +263,10 @@ export class Sessao extends EventEmitter {
   readonly vigiaFilaTravadaMs: number;
   readonly filaTravadaAposMs: number;
   readonly prazoTelaAntesDoEnterMs: number;
+  readonly prazoDoEcoMs: number;
+  /** O `seq` de quando um texto foi digitado e o terminal não reagiu. Enquanto `seq` for este, a tela é a de antes do texto e não prova
+   *  que a caixa está vazia. */
+  seqSemEco: number | null = null;
   /** Vigia do Enter sem recibo (ver vigiarReciboAtrasado): um timer por vez e os intervalos dela. */
   vigiaDoRecibo: NodeJS.Timeout | null = null;
   /** O envio (item da fila) que a vigia atual acompanha; null quando a vigia é de uma chamada direta ou não há vigia. */
@@ -338,6 +344,7 @@ export class Sessao extends EventEmitter {
     this.reintentoTelaBloqueadaMs = opcoes.reintentoTelaBloqueadaMs ?? 5_000;
     this.vigiaFilaTravadaMs = opcoes.vigiaFilaTravadaMs ?? VIGIA_FILA_TRAVADA_MS;
     this.filaTravadaAposMs = opcoes.filaTravadaAposMs ?? FILA_TRAVADA_APOS_MS;
+    this.prazoDoEcoMs = opcoes.prazoDoEcoMs ?? PRAZO_DO_ECO_MS;
     this.prazoTelaAntesDoEnterMs = opcoes.prazoTelaAntesDoEnterMs ?? PRAZO_TELA_ANTES_DO_ENTER_MS;
     this.reciboVigiaPassosMs = opcoes.reciboVigiaPassosMs ?? RECIBO_VIGIA_PASSOS_MS;
     this.bootTimerMs = opcoes.bootTimerMs ?? BOOT_TIMER_MS;

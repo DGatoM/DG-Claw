@@ -781,6 +781,8 @@ export function outroEnvioSemRecibo(s: Sessao, envio: SemRecibo | null): string 
 /** O terminal desenhou alguma coisa depois da última escrita do dono (ou o dono nunca escreveu, ou já passou o prazo em que
  *  uma tecla sem redesenho deixa de segurar)? Só então a tela de agora pode provar que a caixa está vazia. */
 export function telaServeDeProva(s: Sessao): boolean {
+  // Um texto foi digitado e o terminal ainda não desenhou nada: a tela é a de antes dele.
+  if (s.seq === s.seqSemEco) return false;
   if (s.escritaDeForaSeq === null) return true;
   if (s.seq > s.escritaDeForaSeq) return true;
   // Só teclas comprovadamente sem efeito no texto (setas, Home/End, PgUp/PgDn, Esc, teclas de função) deixam de segurar pelo

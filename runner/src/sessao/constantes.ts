@@ -43,6 +43,9 @@ export const INTERVALO_MS = 25;
 export const RECIBO_ENTER_TENTATIVAS = 3;
 /** Quanto esperar a tela parar de mudar antes do primeiro Enter, com o texto já na caixa. */
 export const PRAZO_TELA_ANTES_DO_ENTER_MS = 5_000;
+/** Quanto esperar o terminal desenhar alguma coisa depois de digitar um pedido da fila. Um CLI vivo desenha na hora; na máquina
+ *  sobrecarregada ele pode demorar. Sem nenhuma saída, o processo está parado e o Enter não é escrito. */
+export const PRAZO_DO_ECO_MS = 60_000;
 /** Depois das tentativas acima sem recibo, a vigia em segundo plano bate mais um Enter a cada um destes
  *  intervalos (5s, 10s, 20s e 40s depois do último: ~75s no total). Medido em produção: texto grande
  *  colado em pedaços às vezes demora mais que 3,6s para ser aceito. */

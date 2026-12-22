@@ -517,3 +517,46 @@ test("sessão paralela com um pedido que ainda vai sair não é suspensa por oci
   passar();
   assert.equal(suspensoes.length, 1);
 });
+
+for (const provedor of ["claude", "codex"] as const) {
+  test(`${provedor} com o processo parado: nenhum Enter às cegas, a fila é dada como travada e o terminal novo entrega tudo na ordem`, async () => {
+    const { s, id } = await ociosa(provedor, undefined, { prazoDoEcoMs: 400 });
+    if (provedor === "codex") {
+      s.enfileirarQuandoOcioso("aquecimento");
+      await esperarAte(() => prompts(id).length === 1 && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 15_000, "o primeiro turno");
+      await dormir(500);
+    }
+    const antes = prompts(id).length;
+    const escritas: string[] = [];
+    const proc = s.proc!;
+    const escrever = proc.write.bind(proc);
+    (proc as { write: unknown }).write = (t: string) => { escritas.push(t); escrever(t); };
+    process.kill(proc.pid, "SIGSTOP");
+    s.enfileirarQuandoOcioso("primeiro");
+    s.enfileirarQuandoOcioso("segundo");
+    await esperarAte(() => s.filaTravada !== null, 8_000, "a trava");
+    await dormir(1_000); // a caixa vazia da tela antiga não pode levantar a suspensão e digitar de novo
+    assert.deepEqual(escritas, ["primeiro"]);
+    assert.equal(s.filaTravada!.total, 2);
+    assert.ok(s.retidos.every((i) => i.naoEnviado));
+    if (provedor === "claude") assert.equal(s.filaTravada!.podeReiniciar, true);
+    s.parar("teste");
+    await s.subir("retomar");
+    await esperarAte(() => prompts(id).length === antes + 2, 40_000, "os dois saírem");
+    assert.deepEqual(prompts(id).slice(antes), ["primeiro", "segundo"]);
+    assert.equal(s.retidos.length, 0);
+  });
+}
+
+test("CLI lento: o terminal que reage dentro do prazo recebe o Enter uma vez só", async () => {
+  const { s, id } = await ociosa("claude", undefined, { prazoDoEcoMs: 10_000 });
+  const pid = s.proc!.pid;
+  process.kill(pid, "SIGSTOP");
+  s.enfileirarQuandoOcioso("devagar");
+  await dormir(1_500);
+  process.kill(pid, "SIGCONT");
+  await esperarAte(() => prompts(id).length === 1, 10_000, "o pedido sair");
+  await dormir(500);
+  assert.deepEqual(prompts(id), ["devagar"]);
+  assert.equal(s.retidos.length, 0);
+});

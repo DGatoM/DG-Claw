@@ -42,11 +42,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
      nenhuma saída. Com 8 subagentes, a maior pausa medida foi de 413 ms: a caixa estava vazia e a fila não voltava.
   8. **Ninguém olhava a fila com o agente ocioso.** O watchdog ignorava o estado `idle`, de propósito, para não
      confundir com espera normal. Uma fila suspensa tem exatamente esse estado.
+  9. **Processo do CLI parado.** A tela de um processo congelado continua mostrando a caixa vazia de antes. O runner digitava,
+     dava Enter às cegas e guardava uma mensagem atrás da outra como incerta, sem acusar trava nenhuma. Achado ao congelar o
+     processo (`SIGSTOP`) no teste final.
+  10. **O reinício não vencia um CLI parado.** `POST /reiniciar` só mandava `SIGHUP`. O processo não saía, e o agente terminava em
+     erro (`runner:antigo-vivo`).
 - **Descartado com teste:** `--name`, `/rename`, sugestão de texto, Esc duplo, o aviso "new task?" depois de 75 minutos
   parado, a pergunta de cota depois de inatividade e emojis nas respostas anteriores.
 - **Correção:** cada causa no lugar dela. O leitor confia na geometria da caixa e no cursor dentro dela, e não na
   quantidade de linhas abaixo; o primeiro Enter espera até 5 segundos a tela assentar; tela ilegível depois do Enter
-  não aperta nada e continua esperando a confirmação; a comparação ignora o que não se vê; um comando de
+  não aperta nada e continua esperando a confirmação; sem nenhuma reação do terminal em 60 segundos o Enter não sai e o pedido
+  fica guardado; o reinício encerra à força o CLI que não sai em 5 segundos; a comparação ignora o que não se vê; um comando de
   terminal não conta como começo de segredo; a suspensão acaba quando a caixa aparece vazia em todas as leituras de meio
   segundo, mesmo com a tela mudando; e o emulador das sessões do
   Claude mede os caracteres como o Claude Code (`runner/src/sessao/larguras.ts`). Para o que ainda não se conhece,
@@ -59,6 +65,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   reenviada sozinha, para não chegar duas vezes. Emulador e programa precisam medir a largura dos caracteres do
   mesmo jeito. Não conseguir ler a tela não é prova de que há outro texto nela. Nenhuma
   condição de entrega pode depender de silêncio do terminal, porque com subagentes ele não fica em silêncio.
+  Tela boa também não prova que o programa está vivo: só dá Enter quem viu o terminal reagir ao texto. Recuperação se
+  testa com o processo congelado de verdade, e não só com a tela estranha.
 
 ### 2026-12-07 - Rotina injetada fica parada na caixa de entrada sem enviar
 - **Sintoma:** o journal do timer da rotina diz `[dgclaw-inject] injetado em /dev/pts/N (pid P)`,
