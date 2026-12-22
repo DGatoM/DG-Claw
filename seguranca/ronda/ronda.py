@@ -3857,9 +3857,9 @@ def _rodada(cfg, sem_avisar):
         # O código nunca anda para trás, nem com o relógio atrasado: uma rodada não grava por cima de outra, e a ordem dos nomes é a
         # ordem de gravação, que a limpeza usa.
         rodada = t0.strftime("%Y%m%dT%H%M%SZ")
-        ultima = max((f[:-5] for f in os.listdir(c["rodadas"]) if f.endswith(".json") and RX_RODADA.fullmatch(f[:-5])), default="")
-        if rodada <= ultima:
-            rodada = (dt.datetime.strptime(ultima, "%Y%m%dT%H%M%SZ") + dt.timedelta(seconds=1)).strftime("%Y%m%dT%H%M%SZ")
+        ultima = max(filter(None, (data_da_rodada(f) for f in os.listdir(c["rodadas"]))), default=None)
+        if ultima and rodada <= ultima.strftime("%Y%m%dT%H%M%SZ"):
+            rodada = (ultima + dt.timedelta(seconds=1)).strftime("%Y%m%dT%H%M%SZ")
         grava_json(os.path.join(c["rodadas"], rodada + ".json"), {**doc, "avisados": [o["id"] for o in lista_recado]}, 0o600)
         for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-MAX_RODADAS]:
             os.unlink(os.path.join(c["rodadas"], velha))
@@ -4371,6 +4371,14 @@ def dados_do_resumo(r, ids):
              "nao_se_aplica": [{"id": n["id"], "componente": externo(n.get("componente"), 60), "motivo_codigo": n.get("motivo_codigo")}
                                for n in r.get("nao_se_aplica") or [] if isinstance(n, dict) and RX_ID.match(str(n.get("id") or ""))]}
     return dados
+
+
+def data_da_rodada(arquivo):
+    """A data do nome de um arquivo de rodadas/, ou None se o nome não for de uma rodada."""
+    try:
+        return dt.datetime.strptime(arquivo, "%Y%m%dT%H%M%SZ.json") if RX_RODADA.fullmatch(arquivo[:-5]) else None
+    except ValueError:
+        return None
 
 
 def le_rodada(codigo):

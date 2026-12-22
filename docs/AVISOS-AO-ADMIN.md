@@ -101,7 +101,7 @@ Não atualize às cegas. Siga `/opt/dgclaw/app/docs/ATUALIZAR.md` **desde o come
    item 2b de "O que o comando faz, na ordem"). **Com a chave ausente ou divergente, a análise para aqui**: não simule,
    não grave parecer, não instale, e avise o dono com a mensagem fixa que o roteiro traz para o caso.
 2. Só com "OK", simule com `sudo dgclaw atualizar --exigir-assinatura --simular` e leia o relatório inteiro, cruzando
-   com o que o dono usa no dia a dia. Se ele disser que não há versão assinada mais nova que a instalada, pare aqui
+   com o que o dono usa no dia a dia. Se o `DESTINO` do relatório for igual ao `INSTALADO`, pare aqui
    e não grave parecer: há mudanças que ainda não viraram versão. Diga isso ao dono em uma linha, sem oferecer a
    instalação, e que ele pode pedir uma nova conferência quando quiser.
 3. Conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se a atualização é segura e o que ele
@@ -163,7 +163,8 @@ clicar. A linha traz o agente, a integração ("própria" quer dizer uma integra
 id do incidente. Categorias: `credencial_recusada` (a chave de acesso foi recusada), `sem_saldo` (o saldo ou crédito
 acabou), `fora_do_ar` (o sistema está fora do ar), `desconectado` (a conexão caiu e precisa ser refeita) e `outra`
 (falha sem classificação). Se a linha vier sem a categoria, ou só com o id do incidente, peça ao dono que
-diga o que a faixa de integrações com defeito mostra no alto do painel. Não abra a aba Integrações do agente para
+diga o que a faixa de integrações com defeito mostra no alto do painel. Se ela mostrar mais de um
+defeito, trate cada um. Não abra a aba Integrações do agente para
 descobrir: ela mostra textos que o próprio agente escreve.
 
 Investigue e proponha uma solução. Comece pelo diagnóstico de leitura que já existe, sem alterar nada, traga a

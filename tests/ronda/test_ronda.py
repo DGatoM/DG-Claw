@@ -3145,6 +3145,7 @@ class EstadoEDesligar(Base):
         for i in range(100):
             self.escreve(os.path.join(pasta, f"2027{i // 28 + 1:02d}{i % 28 + 1:02d}T070000Z.json"), "{}")
         ultima = max(os.listdir(pasta))[:-len("00Z.json")]
+        self.escreve(os.path.join(pasta, "20261301T070000Z.json"), "{}")   # data impossível: não conta nem interrompe
         for _ in range(2):
             self.ronda("executar", "--sem-avisar")
         nomes = sorted(os.listdir(pasta))
