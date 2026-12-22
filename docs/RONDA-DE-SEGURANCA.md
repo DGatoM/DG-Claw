@@ -117,9 +117,9 @@ Para a ronda não aplicar nada sozinha mesmo quando o catálogo tiver ações, p
   crítica e explorada (KEV) ou a curadoria marcou `emergencia`; contrato de rodada antiga, sem esses campos, vale janela
   fechada. O `dgclaw seguranca resumo` mostra quantos itens não se aplicam (a lista, com `--todos`).
 - **No chat com o Admin**: só quando aparece uma coincidência **nova** (uma falha que a ronda ainda não tinha
-  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, de texto fixo, só com os
-  números das falhas e o nível. Ele lê `dgclaw seguranca resumo`, escreve o alerta para você e conversa sobre o
-  que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
+  mostrado, ou uma que ela corrigiu sozinha). O Admin recebe **um** recado por rodada, uma linha curta de texto fixo com
+  quantas são as falhas novas. Ele lê `dgclaw seguranca resumo` (que lista todas elas), segue a orientação de
+  [AVISOS-AO-ADMIN.md](AVISOS-AO-ADMIN.md), escreve o alerta para você e conversa sobre o que fazer. Dia sem nada novo: nenhuma IA é acionada, e o painel mostra a frase fixa "sem novidades".
 - **Quando a própria ronda falha**: um vigia confere de hora em hora se a última rodada agendada terminou. Se
   não terminou, ele roda de novo uma vez. Se falhar de novo, avisa o Admin e põe um alerta no painel.
 - **Corte de emergência que deixou de valer**: o corte não sobrevive a um reinício. Se o marcador de corte existe e a
@@ -269,6 +269,7 @@ O que se faz clicando no painel se faz também pela linha de comando, no servido
 ```text
 sudo dgclaw seguranca estado [--json]       última rodada, próxima, parcial?, quantos por nível
 sudo dgclaw seguranca resumo [--json] [--todos]   os achados novos (ou todos), já limpos
+sudo dgclaw seguranca resumo <rodada>       os achados de um recado ao Admin (as 100 últimas rodadas)
 sudo dgclaw seguranca rodar [--sem-avisar]  faz uma rodada agora
 sudo dgclaw seguranca aplicar <id>          aplica a ação do catálogo (só com o sim do dono)
 sudo dgclaw seguranca desfazer <registro>   volta atrás numa ação aplicada
@@ -306,6 +307,6 @@ recado, **qual** fonte ficou de fora e por quê. Ela nunca parece limpa quando n
 | `seguranca/relevancia.json` | a curadoria da equipe: falhas que não se aplicam a este servidor (ou que são emergência) |
 | `/var/lib/dgclaw/web/seguranca/ronda.json` | o resultado da última rodada (modo 640; o painel lê) |
 | `/var/lib/dgclaw/seguranca/inventario.json` | o inventário desta instalação (modo 600) |
-| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 30 rodadas |
+| `/var/lib/dgclaw/seguranca/rodadas/` | as últimas 100 rodadas |
 | `/var/lib/dgclaw/seguranca/acoes/` | um registro por ação aplicada, com o jeito de desfazer |
 | `/var/log/dgclaw/ronda.log` | o que a ronda fez |

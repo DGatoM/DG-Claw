@@ -8,6 +8,19 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
+- **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou
+  retido sem confirmação" e "a digitação automática dos próximos pedidos fica suspensa". As mensagens do dono só saem quando
+  alguém reinicia a sessão.
+- **Causa confirmada** (runner da 1.2.2 com o Claude Code 2.1.296 real): com três subagentes em segundo plano, um aviso de 568
+  caracteres parou no quarto pedaço da colagem. A caixa ocupava as linhas 75 a 79, e o emulador de tela via o cursor na linha 86,
+  porque o filtro de segredos segurava o comando que devolve o cursor à caixa enquanto o painel de subagentes era redesenhado. Sem
+  subagentes o mesmo aviso é entregue. São causas já descritas na entrada de 2026-12-21, com outro gatilho.
+- **Correção:** o runner foi corrigido no #253, que também percebe a fila parada, avisa o dono e reinicia o Admin. Os avisos
+  automáticos ao Admin passaram a ter no máximo 256 caracteres, tamanho que o runner escreve de uma vez, sem colagem em pedaços.
+- **Regra:** aviso automático ao Admin é uma linha curta que aponta para `docs/AVISOS-AO-ADMIN.md`. O `tests/avisos-admin` reprova
+  aviso com mais de 256 caracteres, emoji ou quebra de linha. O caso da colagem está em `runner/src/colagem-com-emoji.test.ts`.
+
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
 - **Sintoma:** as mensagens do dono ficam "na fila" por dezenas de minutos com o agente ocioso, e só andam
   quando alguém reinicia. No log do runner aparece uma destas três linhas: "a caixa de composição não aparece

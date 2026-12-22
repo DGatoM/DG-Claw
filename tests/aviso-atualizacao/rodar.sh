@@ -117,14 +117,19 @@ igual "o recado espera o Admin ficar ocioso (injectWhenIdle)" true "$(jq -r '.co
 igual "o corpo so tem text e injectWhenIdle" "injectWhenIdle,text" "$(jq -r '.corpo | fromjson | keys | join(",")' "$ADMINLOG")"
 tem "recado marcado como plataforma" '<plataforma recado="atualizacao-disponivel">' "$RECADO"
 nao_tem "recado nao traz o texto da novidade" "Voce agora e avisado" "$RECADO"
-tem "recado manda olhar a faixa do painel" "faixa do painel" "$RECADO"
-tem "recado manda nao ler o estado nem o CHANGELOG remoto" "Não leia o estado.json nem o CHANGELOG do GitHub" "$RECADO"
-tem "recado proibe atualizar sem o sim" "sem o sim explícito do dono" "$RECADO"
-tem "recado manda simular e analisar antes" "dgclaw atualizar --simular" "$RECADO"
-tem "recado manda gravar o parecer" "--parecer segura --commit" "$RECADO"
-tem "recado manda nao atualizar as cegas" "não atualize às cegas" "$RECADO"
+tem "recado aponta a secao do documento" "Siga a seção atualizacao-disponivel de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md." "$RECADO"
+SECAO="$(sed -n '/^## atualizacao-disponivel$/,/^## boletim-de-seguranca$/p' "$AQUI/../../docs/AVISOS-AO-ADMIN.md" | tr '\n' ' ' | tr -s ' ')"
+tem "secao manda olhar a faixa do painel" "faixa do painel" "$SECAO"
+# shellcheck disable=SC2016  # as crases fazem parte do texto procurado
+tem "secao manda nao ler o estado nem o CHANGELOG remoto" 'Não leia o `estado.json` nem o CHANGELOG do GitHub' "$SECAO"
+tem "secao proibe atualizar sem o sim" "sem o sim explícito do dono" "$SECAO"
+tem "secao manda seguir o roteiro desde o comeco" "ATUALIZAR.md\` **desde o começo**" "$SECAO"
+tem "secao manda conferir a chave e parar se ela faltar ou divergir" "Com a chave ausente ou divergente, a análise para aqui" "$SECAO"
+tem "secao simula exigindo a assinatura" "dgclaw atualizar --exigir-assinatura --simular" "$SECAO"
+tem "secao manda gravar o parecer exigindo a assinatura" "--exigir-assinatura --parecer segura --commit" "$SECAO"
+tem "secao manda nao atualizar as cegas" "Não atualize às cegas" "$SECAO"
 tem "recado cita as versoes" "v1-aaaaaaaaaaaa" "$RECADO"
-tem "versoes diferentes: o recado mostra so os numeros" "a instalada é v1-aaaaaaaaaaaa e a publicada é 1.1.0 (" "$RECADO"
+tem "versoes diferentes: o recado mostra so os numeros" "de v1-aaaaaaaaaaaa para 1.1.0, 2 mudanças." "$RECADO"
 tem "versoes diferentes: o terminal mostra so os numeros" "v1-aaaaaaaaaaaa -> 1.1.0 (2 mudanças" "$OUT"
 nao_tem "credencial fora do log" "$SEGREDO_DO_TESTE" "$(cat "$LOG")"
 nao_tem "credencial fora do estado" "$SEGREDO_DO_TESTE" "$(cat "$ESTADO")"
@@ -144,11 +149,21 @@ roda
 igual "sai 0" 0 "$RC"
 igual "disponivel" true "$(campo .disponivel)"
 RECADO="$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
-tem "recado: numero e commit dos dois lados" "a instalada é 1.0.0 (${INSTALADO}) e a publicada é 1.0.0 (${NOVO})" "$RECADO"
+# Dois rotulos de 40 caracteres nao cabem em 256: o recado diz so quantas mudancas ha e a secao manda conferir as versoes.
+tem "rotulos longos demais: o recado diz so as mudancas" "Versão nova do DG Claw, 1 mudança à frente." "$RECADO"
 tem "terminal: numero e commit dos dois lados" "1.0.0 (${INSTALADO}) -> 1.0.0 (${NOVO})" "$OUT"
 tem "o log traz a mesma linha" "1.0.0 (${INSTALADO}) -> 1.0.0 (${NOVO})" "$(cat "$LOG")"
 
 echo "versoes iguais e commits com o mesmo comeco de 7 caracteres: o rotulo ainda distingue"
+# com os commits diferentes ja no comeco (o caso real), o recado leva numero e commit dos dois lados
+raiz_nova 'DGCLAW_VERSAO=1.0.0'
+OUTRO="$(printf 'b%.0s' $(seq 1 40))"
+define "{compare: {status: 200, body: $(comparacao ahead 1 "$OUTRO|Mudanca sem subir a versao")},
+         raw: {\"VERSION\": {body: \"1.0.0
+\"}}}"
+roda
+tem "recado: numero e commit dos dois lados" "de 1.0.0 (${INSTALADO:0:7}) para 1.0.0 (bbbbbbb)" "$(jq -r '.corpo | fromjson | .text' "$ADMINLOG")"
+
 IGUAL_A="0000000$(printf 'a%.0s' $(seq 1 33))"
 IGUAL_B="0000000$(printf 'b%.0s' $(seq 1 33))"
 raiz_nova "DGCLAW_VERSAO=1.0.0" "DGCLAW_COMMIT=$IGUAL_A"
@@ -435,7 +450,8 @@ done
 nao_tem "nem 'evil'" "evil" "$(cat "$ADMINLOG")"
 nao_tem "nem o titulo do commit" "rm -rf" "$(cat "$ADMINLOG")"
 igual "o resumo segue no estado para o painel" true "$(jq '.novidades | length >= 1' "$ESTADO")"
-define_cl "$(comparacao ahead 1 "$NOVO|x")" "$TMP/cl.md"
+# commit publicado que difere ja no comeco (o caso real): o rotulo curto cabe no recado
+define_cl "$(comparacao ahead 1 "$OUTRO|x")" "$TMP/cl.md"
 printf 'DGCLAW_VERSAO=1.2.3\n' >>"$RAIZ/etc/dgclaw/dgclaw.env"
 rm -f "$AVISADO"; : >"$ADMINLOG"
 roda

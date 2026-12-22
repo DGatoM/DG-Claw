@@ -242,7 +242,12 @@ igual "reiniciar-admin.sh sai com 0" "0" "$rc"
 afirma "reinicia o servico do Admin" grep -q '^systemctl restart dgclaw-admin' "$STUB_LOG"
 afirma "espera o /api/saude do Admin" grep -q 'curl .*127.0.0.1:4300/api/saude' "$STUB_LOG"
 afirma "avisa o Admin por POST em /api/agents/admin/input" grep -q 'curl .*-X POST .*http://127.0.0.1:4300/api/agents/admin/input' "$STUB_LOG"
-afirma "o aviso cita o resumo e pede que conte ao dono" bash -c "grep -q 'resumo.txt' '$STUB_LOG.curl-stdin' && grep -q 'conte ao dono' '$STUB_LOG.curl-stdin' && grep -qF 'submit' '$STUB_LOG.curl-stdin'"
+# na raiz de teste o caminho e longo: o recado pode apontar para um arquivo proprio, que tem o caminho dentro
+aviso_cita_resumo() { # resumo, corpo enviado, arquivo citado (pode ser vazio)
+    { grep -qF -- "$1" "$2" || { [ -n "$3" ] && grep -qxF -- "$1" "$RAIZ$3"; }; } && grep -q 'conte ao dono' "$2" && grep -qF 'submit' "$2"
+}
+CITADO="$(grep -o '/var/lib/dgclaw/resumo-atualizacao-[A-Za-z0-9]*\.txt' "$STUB_LOG.curl-stdin" | head -n 1)"
+afirma "o aviso cita o resumo e pede que conte ao dono" aviso_cita_resumo "$RESUMO" "$STUB_LOG.curl-stdin" "$CITADO"
 afirma "o token vai no arquivo de configuracao do curl" grep -q "Authorization: Bearer $(cat "$ETC/runner/admin.token")" "$STUB_LOG.curl-config"
 nega "o token nunca aparece na linha de comando (STUB_LOG)" grep -q "$(cat "$ETC/runner/admin.token")" "$STUB_LOG"
 nega "o token nunca aparece no log do roteiro" grep -q "$(cat "$ETC/runner/admin.token")" "$TMP/reinicio.log"
@@ -564,6 +569,13 @@ parecer_segura --sem-baixar
 dgclaw atualizar --sem-baixar --ok-do-dono >"$TMP/o11.txt" 2>&1; rc=$?
 igual "sai com 0" "0" "$rc"
 afirma "avisa que usou o HEAD do clone" grep -q 'uso o HEAD do clone' "$TMP/o11.txt"
+
+echo "so o roteiro dos avisos ao Admin muda: entra nos pontos de atencao"
+mkdir -p "$TRAB/docs"; echo '# Avisos ao Admin' >"$TRAB/docs/AVISOS-AO-ADMIN.md"
+git -C "$TRAB" add -A; git -C "$TRAB" commit -q -m roteiro; git -C "$TRAB" push -q origin main
+dgclaw atualizar --simular >"$TMP/om-roteiro.txt" 2>&1; rc=$?
+igual "--simular termina com 0" "0" "$rc"
+afirma "o roteiro aparece em Pontos de atencao" bash -c "sed -n '/^Pontos de atencao:/,\$p' '$TMP/om-roteiro.txt' | grep -q 'docs/AVISOS-AO-ADMIN.md: o que o Admin'"
 
 echo "analise do uso: o relatorio cruza rotinas e scripts dos agentes com o que a versao nova muda"
 PARECER="$LIB/web/atualizacao/parecer.json"

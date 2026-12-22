@@ -102,9 +102,12 @@ igual "o corpo so tem text e injectWhenIdle" "injectWhenIdle,text" "$(jq -r '.co
 tem "recado marcado como plataforma" '<plataforma recado="boletim-de-seguranca">' "$RECADO"
 tem "recado traz o id" "GHSA-AAAA-1111" "$RECADO"
 tem "recado traz a gravidade" "crítica" "$RECADO"
-tem "recado manda olhar o painel" "painel" "$RECADO"
-# shellcheck disable=SC2016  # as crases fazem parte do texto procurado, nada a expandir
-tem "recado proibe atualizar sem o sim do dono" 'NUNCA rode `dgclaw atualizar` sem o sim explícito do dono' "$RECADO"
+tem "recado diz a acao" "ação atualizar-dgclaw" "$RECADO"
+tem "recado aponta a secao do documento" "Siga a seção boletim-de-seguranca de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md." "$RECADO"
+SECAO="$(sed -n '/^## boletim-de-seguranca$/,/^## atualizacao-terminou$/p' "$AQUI/../../docs/AVISOS-AO-ADMIN.md" | tr '\n' ' ' | tr -s ' ')"
+tem "secao manda olhar o painel" "painel" "$SECAO"
+# shellcheck disable=SC2016  # idem
+tem "secao proibe atualizar sem o sim do dono" '**Nunca** rode `dgclaw atualizar` sem o sim explícito do dono' "$SECAO"
 nao_tem "recado nao traz texto livre do boletim (detalhe)" "$TEXTO_LIVRE" "$RECADO"
 nao_tem "recado nao traz o componente" "Pillow" "$RECADO"
 nao_tem "recado nao traz o titulo" "Vulnerabilidade no Pillow" "$RECADO"

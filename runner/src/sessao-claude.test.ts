@@ -3797,6 +3797,7 @@ test("rodada 5, item 9: o recado de login só é limpo depois de enfileirado; co
   await esperarAte(() => s.recadoDeLogin === null, 3_000, "a nova tentativa entregar o recado");
   assert.equal(s.filaQuandoIdle.length, 1);
   assert.match(s.filaQuandoIdle[0].texto, /login-reconectado/);
+  assert.ok(s.filaQuandoIdle[0].texto.length <= 256, "acima de 256 o runner cola em pedaços");
   (s.estado as { status: string }).status = antes;
   cancelarReintentoDaFila(s);
 });
