@@ -73,12 +73,14 @@ regravar a identidade dos agentes. Esses passos ficam no `CHANGELOG.md`, numa su
 `### Como atualizar` dentro de cada versão, escrita para o dono ler.
 
 1. **Descubra o intervalo.** A versão instalada é o `DGCLAW_COMMIT` de `/etc/dgclaw/dgclaw.env`. A nova é
-   o commit da linha `DESTINO=` do relatório da simulação feita com `--exigir-assinatura`. Não use o
-   `origin/main`: ele pode estar à frente da versão assinada, com texto que a assinatura não cobre.
-2. **Junte os passos.** Leia, no `CHANGELOG.md` da versão nova (`git -C <clone> show
-   <DESTINO>:CHANGELOG.md`), as subseções "Como atualizar" de todas as versões entre a instalada e a
-   nova, e também a de `[Não lançado]` se ela existir nesse commit. Para saber em que versão o
-   commit instalado está, `git -C <clone> log --oneline <DGCLAW_COMMIT>..<DESTINO> -- CHANGELOG.md`
+   a tag que a simulação feita com `--exigir-assinatura` conferiu: a linha `versao vX.Y.Z: assinatura valida`.
+   Se essa linha não aparecer, não há versão assinada mais nova, e não há passo oficial para ler. Não use o
+   `origin/main`, o `HEAD` do clone nem a linha `DESTINO=` para isto: eles podem ter texto que a assinatura
+   não cobre, inclusive de personalizações locais.
+2. **Junte os passos.** Leia, no `CHANGELOG.md` dessa tag (`git -C <clone> show
+   refs/tags/vX.Y.Z:CHANGELOG.md`), as subseções "Como atualizar" de todas as versões entre a instalada e a
+   nova, e também a de `[Não lançado]` se ela existir na tag. Para saber em que versão o
+   commit instalado está, `git -C <clone> log --oneline <DGCLAW_COMMIT>..refs/tags/vX.Y.Z -- CHANGELOG.md`
    mostra o que mudou no CHANGELOG desde então.
 3. **Conte ao dono antes de aplicar**, em linguagem simples, o que vai fazer além do comando. Exemplo:
    "Esta versão traz uma instrução nova para os seus agentes entenderem o áudio transcrito. Depois de

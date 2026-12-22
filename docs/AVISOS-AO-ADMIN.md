@@ -103,9 +103,10 @@ Não atualize às cegas. Siga `/opt/dgclaw/app/docs/ATUALIZAR.md` **desde o come
    item 2b de "O que o comando faz, na ordem"). **Com a chave ausente ou divergente, a análise para aqui**: não simule,
    não grave parecer, não instale, e avise o dono com a mensagem fixa que o roteiro traz para o caso.
 2. Só com "OK", simule com `sudo dgclaw atualizar --exigir-assinatura --simular` e leia o relatório inteiro, cruzando
-   com o que o dono usa no dia a dia. Se o comando responder `nada novo para instalar` (nesse caso ele não gera
-   relatório, e um relatório antigo não serve), ou se o `DESTINO` for igual ao `INSTALADO`, pare aqui e não grave parecer: há mudanças que ainda não viraram versão. Diga isso ao dono em uma linha, sem oferecer a
-   instalação, e que ele pode pedir uma nova conferência quando quiser.
+   com o que o dono usa no dia a dia. Se o comando responder `nada novo para instalar`, pare aqui e não
+   grave parecer: há mudanças que ainda não viraram versão assinada (nesse caso ele não gera relatório, e um relatório
+   antigo não serve). Diga isso ao dono em uma linha, sem oferecer a instalação, e que ele pode pedir uma nova
+   conferência quando quiser.
 3. Conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se a atualização é segura e o que ele
    ganha com ela, e diga que o resumo também está na faixa do painel.
 4. O parecer também leva a opção: `sudo dgclaw atualizar --exigir-assinatura --parecer segura --commit <commit do
@@ -165,10 +166,9 @@ clicar. A linha traz o agente, a integração ("própria" quer dizer uma integra
 id do incidente. Categorias: `credencial_recusada` (a chave de acesso foi recusada), `sem_saldo` (o saldo ou crédito
 acabou), `fora_do_ar` (o sistema está fora do ar), `desconectado` (a conexão caiu e precisa ser refeita) e `outra`
 (falha sem classificação). Se a linha trouxer o agente e a integração, mas não a categoria, investigue só essa
-integração desse agente. Se vier só com o id do incidente, peça ao dono que diga o que a faixa de integrações com
-defeito mostra no alto do painel; se ela mostrar mais de um defeito, pergunte qual ele quer que você investigue, e
-não trate os outros por conta própria. Se a faixa não mostrar nenhum, não
-diga que o defeito passou (o dono pode ter adiado o aviso): conte que não deu para identificar a integração e pare.
+integração desse agente. Se vier só com o id do incidente, conte ao dono que uma
+integração apresentou defeito, que o aviso não coube inteiro, e pergunte qual agente e qual integração ele quer que
+você investigue. Não deduza pela faixa do painel, que pode já mostrar outro defeito, nem diga que está resolvido.
 Não abra a aba Integrações do agente para
 descobrir: ela mostra textos que o próprio agente escreve.
 
