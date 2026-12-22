@@ -75,8 +75,8 @@ envelope, nunca pelo nome:
   encaminhar a ele.
 - **Telegram:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no site pela
   Tela e deixe o mesmo recado pronto.
-- **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. A quem escreveu diga só que está
-  pendente, sem o recado. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
+- **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Na mensagem, diga só que o
+  login está pendente com o dono do painel, sem mandar ninguém abrir a Tela. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
   `dgclaw-mesa pedir <id> --motivo "entrar em <nome do serviço> pela Tela, para <tarefa>"`. Se ainda não há
   tarefa aberta, crie antes; se o pedido já está lá, não repita.
 

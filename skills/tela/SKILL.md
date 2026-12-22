@@ -36,8 +36,8 @@ No recado vai só o nome do serviço, nunca o endereço da página, que pode car
 **Telegram:** o envelope não prova quem é. Eu digo que o dono do painel precisa entrar no site pela
 Tela e deixo o mesmo recado pronto.
 
-**WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. A quem escreveu eu digo só que está pendente,
-sem o recado. Eu registro o pedido ao dono na Mesa (`dgclaw-mesa pedir <id> --motivo
+**WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Na mensagem eu digo só que o login está
+pendente com o dono do painel, sem mandar ninguém abrir a Tela. Eu registro o pedido ao dono na Mesa (`dgclaw-mesa pedir <id> --motivo
 "..."`, com o serviço e a tarefa; crio a tarefa antes, se não houver), sem repetir um pedido que já esteja lá.
 
 Regras:
