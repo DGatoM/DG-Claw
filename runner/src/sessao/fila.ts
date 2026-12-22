@@ -617,6 +617,8 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
 function comCertezaNaoSaiu(s: Sessao, envio: SemRecibo): boolean {
   return (
     envio.escreveuAlgo === true &&
+    // O recado era de outra conversa: não volta sozinho, mesmo sem Enter.
+    !envio.outraConversa &&
     !envio.enterEscrito &&
     envio.promptsAntes === s.promptsAceitos &&
     !(envio.textoEnviado ?? envio.item.texto).includes("\r") &&
