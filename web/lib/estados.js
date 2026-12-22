@@ -27,8 +27,21 @@ function resumoDaPermissao(ferramenta) {
   return f === 'Bash' ? 'pede permissão para rodar Bash' : `pede permissão para usar ${f}`;
 }
 
+/** O `filaTravada` do card do runner (o agente parou de receber mensagens), conferido, ou null. */
+function filaTravadaDoRunner(e) {
+  const f = e && e.filaTravada;
+  if (!f || typeof f !== 'object' || !Number.isFinite(f.desde) || f.desde <= 0 || f.desde > 8e15) return null;
+  return { desde: f.desde, podeReiniciar: f.podeReiniciar === true };
+}
+
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
 function estadoBase(agente, r) {
+  const base = estadoDoStatus(agente, r);
+  const travada = r && r.ok ? filaTravadaDoRunner(r.estado) : null;
+  return travada ? Object.assign(base, { filaTravada: travada }) : base;
+}
+
+function estadoDoStatus(agente, r) {
   if (!r || !r.ok) {
     const erro = (r && r.erro) || `Não consegui falar com o runner de ${agente.nome}.`;
     return { estado: 'sem_sinal', motivo: null, resumo: null, erro };
@@ -36,8 +49,9 @@ function estadoBase(agente, r) {
   const e = r.estado;
   switch (e.status) {
     case 'working':
-    case 'spawning':
       return { estado: 'trabalhando', motivo: null, resumo: null, erro: null };
+    case 'spawning':
+      return { estado: 'trabalhando', motivo: null, resumo: null, erro: null, iniciando: true };
     case 'waiting_input': {
       // Runner antigo não manda `motivo`: o único waiting_input que ele conhecia era o de permissão.
       // Codex nunca informa motivo nem pede permissão pelo Web: fica sem motivo, com frase genérica.
@@ -48,6 +62,9 @@ function estadoBase(agente, r) {
     }
     case 'idle':
     case 'completed':
+      if (e.status === 'idle' && filaTravadaDoRunner(e)) {
+        return { estado: 'precisa_de_voce', motivo: 'fila_travada', resumo: 'parou de receber mensagens', erro: null };
+      }
       return { estado: 'ocioso', motivo: null, resumo: null, erro: null };
     case 'errored':
       if (e.statusReason === 'runner:login-expirado' || e.motivo === 'login') {
@@ -105,4 +122,4 @@ function criarEstados({ conversa, naoLidas, registro, log }) {
   return { todos, doRunner };
 }
 
-module.exports = { criarEstados, estadoBase, resumoSeguro };
+module.exports = { criarEstados, estadoBase, filaTravadaDoRunner, resumoSeguro };

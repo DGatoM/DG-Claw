@@ -1,0 +1,131 @@
+'use strict';
+// Fila travada (`filaTravada` no card do runner, aqui simulado): estado, atividade, tela, avisos e o reinício do Admin.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const { pastaTemp } = require('./ajuda');
+const { cenario, colaboradorAtivo } = require('./colab-ajuda');
+const { estadoBase } = require('../lib/estados');
+const { criarVigiaAtencao } = require('../lib/vigia-atencao');
+const { criarPrefsAtencao } = require('../lib/prefs-atencao');
+const TR = require('../public/trilha-tela');
+
+const MIN = 60000;
+const AGENTE = { slug: 'ana', nome: 'Ana', provedor: 'claude' };
+const travada = (desdeMs, pode = true) => ({ desde: desdeMs, motivo: 'sem-caixa', maisAntigoEm: desdeMs, total: 1, podeReiniciar: pode, captura: null });
+const base = (estado) => estadoBase(AGENTE, { ok: true, estado });
+
+test('estado: ocioso com a fila travada precisa de você; valor malformado é ignorado', () => {
+  const b = base({ status: 'idle', filaTravada: travada(1000) });
+  assert.equal(b.estado, 'precisa_de_voce');
+  assert.equal(b.motivo, 'fila_travada');
+  assert.equal(b.resumo, 'parou de receber mensagens');
+  for (const ruim of [null, undefined, 1, 'x', {}, { desde: 'ontem' }, { desde: -1 }, { desde: 1e300 }]) {
+    assert.equal(base({ status: 'idle', filaTravada: ruim }).estado, 'ocioso', JSON.stringify(ruim));
+  }
+  assert.equal(base({ status: 'working', filaTravada: travada(1000) }).estado, 'trabalhando');
+});
+
+test('tela: tempo de espera com minutos depois de 1 h e texto da fila travada', () => {
+  assert.equal(TR.esperaFila(0, 88 * MIN), 'há 1 h 28 min');
+  assert.equal(TR.esperaFila(0, 120 * MIN), 'há 2 h');
+  assert.equal(TR.textoFila('resposta', false, 0, 88 * MIN, { podeReiniciar: true }),
+    'na fila há 1 h 28 min: o agente parou de receber mensagens e deve reiniciar sozinho em alguns minutos');
+  assert.match(TR.textoFila('resposta', false, 0, 88 * MIN, { podeReiniciar: false }), /espera o trabalho em andamento terminar$/);
+});
+
+test('atividade: o dono recebe o alerta fila_travada; o colaborador só o estado', async () => {
+  const filaTravada = travada(Date.now() - 88 * MIN - 1000);
+  const s = await cenario({ runnerAna: { status: 'idle', filaTravada } });
+  try {
+    const x = await colaboradorAtivo(s);
+    const dono = await lerStream(s.t.porta, cookieDe(s.dono));
+    assert.match(dono, /"alerta":"fila_travada"/);
+    assert.match(dono, /parou de receber mensagens há 1 h 28 min\. Ele deve reiniciar sozinho em alguns minutos; as mensagens que esperam estão guardadas e serão entregues na ordem\./);
+    assert.match(dono, /"travada_pode_reiniciar":true/);
+    assert.ok(dono.includes(`"travada_desde":"${new Date(filaTravada.desde).toISOString().replace(/\.\d+Z$/, 'Z')}"`));
+    const colab = await lerStream(s.t.porta, cookieDe(x.c));
+    assert.match(colab, /"alerta":"fila_travada"/);
+    assert.doesNotMatch(colab, /travada_desde|travada_pode_reiniciar|guardadas/);
+  } finally { await s.fechar(); }
+});
+
+test('atividade: com permissão pendente, o cartão da permissão vale sobre a fila travada', async () => {
+  const s = await cenario({ runnerAna: { status: 'waiting_input', filaTravada: travada(Date.now() - 10 * MIN) } });
+  try {
+    assert.match(await lerStream(s.t.porta, cookieDe(s.dono)), /"alerta":"permissao"/);
+  } finally { await s.fechar(); }
+});
+
+function cookieDe(c) {
+  return Object.entries(c.jar).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+function lerStream(porta, cookie) {
+  return new Promise((resolve) => {
+    let txt = '';
+    const req = http.get({ host: '127.0.0.1', port: porta, path: '/api/v1/agents/ana/stream', headers: { Cookie: cookie, Accept: 'text/event-stream' } }, (res) => {
+      res.setEncoding('utf8');
+      res.on('data', (d) => { txt += d; });
+      setTimeout(() => { req.destroy(); resolve(txt); }, 700);
+    });
+    req.on('error', () => undefined);
+  });
+}
+
+function montar(tipo) {
+  let agora = 1_800_000_000_000;
+  const enviados = [];
+  const reinicios = [];
+  let card = { status: 'idle' };
+  const agente = { slug: 'ana', nome: 'Ana', tipo };
+  const vigia = criarVigiaAtencao({
+    registro: { estado: () => ({ ok: true, agentes: [agente] }) },
+    estados: { doRunner: async () => base(card) },
+    lerThread: async () => ({ msgs: [] }),
+    push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, falhas: [] }; } },
+    prefs: criarPrefsAtencao({ arquivo: path.join(pastaTemp('prefs'), 'p.json'), log: () => {} }),
+    relogio: () => agora, log: () => {},
+    reiniciar: async (a) => { reinicios.push(a.slug); return { status: 202 }; },
+  });
+  return {
+    enviados, reinicios,
+    agora: () => agora,
+    async passa(novo, ms = 5 * MIN) { agora += ms; if (novo) card = novo; await vigia.tick(); await new Promise((r) => setImmediate(r)); },
+  };
+}
+
+test('avisos: entra em precisa de você e, ao voltar, manda um só "voltou a receber mensagens"', async () => {
+  const t = montar('agente');
+  await t.passa({ status: 'idle' });
+  const parada = travada(t.agora());
+  await t.passa({ status: 'idle', filaTravada: parada });
+  assert.equal(t.enviados.length, 1);
+  assert.equal(t.enviados[0].corpo, 'parou de receber mensagens');
+  await t.passa({ status: 'spawning' });
+  await t.passa({ status: 'working', filaTravada: parada });
+  await t.passa({ status: 'errored' });
+  assert.equal(t.enviados.length, 1, 'subindo, ainda travada ou sem sinal não é volta');
+  await t.passa({ status: 'idle' });
+  await t.passa();
+  assert.equal(t.enviados.length, 2);
+  assert.equal(t.enviados[1].titulo, 'Ana voltou a receber mensagens');
+  assert.equal(t.enviados[1].exigir_interacao, undefined);
+  assert.deepEqual(t.reinicios, [], 'agente comum nunca é reiniciado pelo painel');
+});
+
+test('Admin: reinicia uma vez por travamento, só depois de 3 min e com podeReiniciar, no máximo 3 por hora', async () => {
+  const t = montar('admin');
+  await t.passa({ status: 'idle', filaTravada: travada(t.agora() + 5 * MIN) }); // há 0 min
+  await t.passa({ status: 'idle', filaTravada: travada(t.agora(), false) });
+  assert.equal(t.reinicios.length, 0);
+  const primeira = { status: 'idle', filaTravada: travada(t.agora()) };
+  await t.passa(primeira);
+  await t.passa(primeira);
+  assert.equal(t.reinicios.length, 1);
+  for (let i = 0; i < 4; i++) await t.passa({ status: 'idle', filaTravada: travada(t.agora()) });
+  assert.equal(t.reinicios.length, 3);
+  await t.passa({ status: 'idle', filaTravada: travada(t.agora()) }, 60 * MIN);
+  assert.equal(t.reinicios.length, 4);
+});

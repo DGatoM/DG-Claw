@@ -1,0 +1,307 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  abrirServidorDeHooks, chaveFalsa, dormir, esperarAte, logarClaude, logarCodex, prepararAmbiente,
+} from "./apoio-teste.js";
+
+const amb = prepararAmbiente("fila-travada");
+const { caminhosDoSistema } = await import("./provedores/auto-compactacao.js");
+caminhosDoSistema.claudeManagedSettings = path.join(amb.raiz, "sistema", "managed-settings.json");
+caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "managed-settings.d");
+caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
+const { Sessao } = await import("./sessao.js");
+const { gravarProvedorJson } = await import("./provedores/escolha.js");
+const { avisoDeAtraso } = await import("./sessao/fila.js");
+const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
+
+const SEGREDO = chaveFalsa("SEGREDODATELA123456");
+fs.writeFileSync(path.join(amb.raiz, "cofre.env"), `OPENAI_API_KEY='${SEGREDO}'\n`);
+process.env.DGCLAW_COFRE_ARQUIVO = path.join(amb.raiz, "cofre.env");
+process.env.OPENAI_API_KEY = SEGREDO;
+process.env.FAKE_REGISTRA_TELA = "1";
+
+const BORDA = "─".repeat(120);
+const SEM_CAIXA = "\u001b[2J\u001b[Htela sem caixa\r\n";
+const caixaCom = (texto: string, rodape = "") => `\u001b[2J\u001b[H${BORDA}\r\n❯ ${texto}\r\n${BORDA}\r\n? for shortcuts${rodape}\r\n\u001b[3A\u001b[3G`;
+const RAPIDO = { vigiaFilaTravadaMs: 50, filaTravadaAposMs: 500, reintentoTelaBloqueadaMs: 200, reciboVigiaPassosMs: [100, 100] };
+
+let n = 0;
+const abertas: Array<{ parar(m: string): void }> = [];
+const servidores: Array<{ fechar(): void }> = [];
+test.after(() => {
+  for (const s of abertas) s.parar("fim do arquivo de testes");
+  for (const h of servidores) h.fechar();
+});
+
+async function nova(provedor: "claude" | "codex" = "claude", preparar?: (pasta: string, id: string) => void, opcoes: Record<string, unknown> = {}) {
+  n += 1;
+  const id = `trv-${n}`;
+  const pasta = path.join(amb.estado, id);
+  const cwd = path.join(amb.raiz, `casa-${n}`);
+  fs.mkdirSync(pasta, { recursive: true });
+  fs.mkdirSync(cwd, { recursive: true });
+  if (provedor === "codex") gravarProvedorJson(path.join(pasta, "provedor.json"), { provedor: "codex", auth: "assinatura", modelo: "" } as never);
+  preparar?.(pasta, id);
+  const ref: { s?: InstanceType<typeof Sessao> } = {};
+  const hooks = await abrirServidorDeHooks(() => ref.s);
+  const cfg = { name: id, cwd, initialPrompt: "", provider: "local-cli", permissionMode: "bypassPermissions" };
+  const s = new Sessao({ id, slug: id, config: cfg as never }, hooks.porta, {
+    arquivoDeEstado: path.join(pasta, "runner-state.json"),
+    pastaDeEstado: pasta,
+    ...RAPIDO,
+    ...opcoes,
+  } as never);
+  ref.s = s;
+  abertas.push(s);
+  servidores.push(hooks);
+  return { s, pasta, id };
+}
+
+// O CLI falso escreve no log enquanto o teste lê: uma última linha ainda pela metade fica para a próxima leitura.
+const doCli = (id: string) => {
+  const bruto = fs.existsSync(amb.logDosClis) ? fs.readFileSync(amb.logDosClis, "utf8") : "";
+  return bruto
+    .slice(0, bruto.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as Record<string, any>)
+    .filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`) || a.includes(`"--agent","${id}"`)));
+};
+const prompts = (id: string) => doCli(id).filter((l) => l.modo === "prompt").map((l) => l.texto);
+const noDisco = (s: InstanceType<typeof Sessao>) => JSON.parse(fs.readFileSync(s.arquivoDaFila, "utf8")).itens as Array<Record<string, unknown>>;
+
+async function ociosa(provedor: "claude" | "codex" = "claude", preparar?: (pasta: string, id: string) => void, opcoes: Record<string, unknown> = {}) {
+  if (provedor === "codex") logarCodex(amb);
+  else logarClaude(amb);
+  const r = await nova(provedor, preparar, opcoes);
+  await r.s.subir("nova");
+  await esperarAte(() => r.s.estado.status === "idle", 8_000, "a sessão ficar ociosa");
+  await dormir(300);
+  // Passada a janela de prontidão do spawn (a fila espera o TUI terminar de desenhar), para ela não contar como trava.
+  r.s.spawnEm -= 60_000;
+  return r;
+}
+
+test("tela sem caixa: captura 0600 com segredo mascarado, filaTravada publicado, redesenho e nenhuma tecla; a caixa volta e a fila sai na ordem", async () => {
+  const antigas = Array.from({ length: 12 }, (_, i) => `202001${String(i + 1).padStart(2, "0")}-000000`);
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s, id, pasta } = await ociosa("claude", (p, ident) => {
+    fs.mkdirSync(path.join(p, "telas-travadas"), { recursive: true });
+    for (const c of antigas) fs.writeFileSync(path.join(p, "telas-travadas", `${ident}-${c}.txt`), "velha");
+    fs.writeFileSync(path.join(p, "telas-travadas", `${ident}-outro-20200101-000000.txt`), "de outra sessão");
+  }).finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  let estados = 0;
+  s.on("estado", () => (estados += 1));
+  s.guardarEEmitir(`${SEM_CAIXA}chave ${SEGREDO}\r\n`);
+  s.enfileirarQuandoOcioso("primeiro");
+  s.enfileirarQuandoOcioso("segundo");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a fila ser dada como travada");
+  const t = s.filaTravada!;
+  assert.equal(t.motivo, "sem-caixa");
+  assert.equal(t.total, 2);
+  assert.equal(t.podeReiniciar, true);
+  assert.ok(t.maisAntigoEm <= Date.now() && t.desde <= Date.now());
+  assert.ok(estados > 0);
+  assert.equal(fs.statSync(t.captura!).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.dirname(t.captura!)).mode & 0o777, 0o700);
+  const captura = fs.readFileSync(t.captura!, "utf8");
+  assert.match(captura, /motivo: sem-caixa/);
+  assert.match(captura, /tela sem caixa/);
+  assert.equal(captura.includes(SEGREDO), false);
+  const arquivos = fs.readdirSync(path.join(pasta, "telas-travadas"));
+  assert.equal(arquivos.filter((f) => !f.includes("-outro-")).length, 10);
+  assert.ok(arquivos.includes(path.basename(t.captura!)));
+  assert.ok(arquivos.some((f) => f.includes("-outro-")));
+  await esperarAte(() => doCli(id).filter((l) => l.modo === "redimensionou").some((l) => l.colunas === 120), 5_000, "o redesenho");
+  assert.equal(s.entradasManuais, 0);
+  assert.equal(doCli(id).filter((l) => l.modo === "entrada").length, 0);
+  assert.ok(noDisco(s).every((i) => i.travadaDesde === t.desde));
+
+  s.subagentesAtivos.set("sub", Date.now());
+  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o subagente segurar o reinício");
+
+  s.guardarEEmitir(caixaCom(""));
+  await esperarAte(() => prompts(id).length === 2, 10_000, "a fila sair");
+  assert.deepEqual(prompts(id), ["primeiro", "segundo"]);
+  await esperarAte(() => s.filaTravada === null, 3_000, "a marca sair");
+});
+
+test("terminal novo: o que com certeza não saiu volta na frente e a fila sai na ordem; o incerto comum não", async () => {
+  process.env.FAKE_PERDE_CAIXA_AO_DIGITAR = "1";
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_PERDE_CAIXA_AO_DIGITAR);
+  s.retidos.push({ texto: "incerto comum", em: 1, id: "0000aaaa", incerto: true });
+  s.enfileirarQuandoOcioso("primeiro");
+  s.enfileirarQuandoOcioso("segundo");
+  s.enfileirarQuandoOcioso("terceiro");
+  await esperarAte(() => s.retidos.some((i) => i.naoEnviado), 6_000, "o primeiro ficar retido sem Enter");
+  assert.equal(noDisco(s).find((i) => i.texto === "primeiro")!.naoEnviado, true);
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  assert.equal(s.filaTravada!.total, 3);
+  s.parar("teste");
+  assert.equal(s.filaTravada, null);
+  await s.subir("retomar");
+  await esperarAte(() => prompts(id).length === 3, 40_000, "os três saírem");
+  assert.deepEqual(prompts(id), ["primeiro", "segundo", "terceiro"]);
+  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto comum"]);
+});
+
+test("escrita do dono no terminal tira a marca de não enviado, também no disco", async () => {
+  process.env.FAKE_PERDE_CAIXA_AO_DIGITAR = "1";
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_PERDE_CAIXA_AO_DIGITAR);
+  s.enfileirarQuandoOcioso("primeiro");
+  await esperarAte(() => s.retidos.some((i) => i.naoEnviado), 6_000, "o pedido ficar retido sem Enter");
+  s.registrarEscritaDeFora("x");
+  assert.equal(s.retidos[0].naoEnviado, undefined);
+  assert.equal(s.retidos[0].incerto, true);
+  assert.equal(noDisco(s)[0].naoEnviado, undefined);
+});
+
+test("boot do runner: o retido com naoEnviado volta para a frente da fila, na ordem de entrada", async () => {
+  logarClaude(amb);
+  const { s } = await nova("claude", (p, id) => {
+    fs.mkdirSync(path.join(p, "fila-ocioso"), { recursive: true });
+    const itens = [
+      { texto: "novo", em: 30, id: "00000003" },
+      { texto: "b", em: 20, id: "00000002", incerto: true, digitado: true, naoEnviado: true, travadaDesde: 25 },
+      { texto: "a", em: 10, id: "00000001", incerto: true, naoEnviado: true },
+      { texto: "incerto", em: 5, id: "00000004", incerto: true },
+    ];
+    fs.writeFileSync(path.join(p, "fila-ocioso", `${id}.json`), JSON.stringify({ versao: 2, itens }));
+  });
+  assert.deepEqual(s.filaQuandoIdle.map((i) => i.texto), ["a", "b", "novo"]);
+  assert.deepEqual(s.filaQuandoIdle[1], { texto: "b", em: 20, id: "00000002", travadaDesde: 25 });
+  assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto"]);
+});
+
+test("agente trabalhando ou turno longo nunca publica fila travada", async () => {
+  const { s } = await ociosa();
+  s.mudar({ status: "working" });
+  s.enfileirarQuandoOcioso("espera o turno");
+  await dormir(1_200);
+  assert.equal(s.filaTravada, null);
+});
+
+test("Codex: tela sem caixa também publica a trava e grava a captura", async () => {
+  const { s, id } = await ociosa("codex");
+  s.guardarEEmitir(SEM_CAIXA);
+  s.enfileirarQuandoOcioso("pedido do codex");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava no Codex");
+  assert.equal(s.filaTravada!.motivo, "sem-caixa");
+  assert.match(fs.readFileSync(s.filaTravada!.captura!, "utf8"), /motor: codex/);
+  assert.equal(doCli(id).filter((l) => l.modo === "prompt").length, 0);
+});
+
+test("comparação da caixa ignora o que não se vê; o aviso de Enter só vale no rodapé", () => {
+  const ctx = { provedor: "claude", linhaDoCursor: 1 };
+  const tela = (conteudo: string, rodape = "") => `${BORDA}\n❯ ${conteudo}\n${BORDA}\n? for shortcuts${rodape}`;
+  for (const invisivel of ["\u200b", "\u2060", "\ufeff", "\u00ad", "\ufe0f"]) {
+    assert.equal(estadoDaCaixa(tela("um pedido"), `um${invisivel} pedido`, ctx), "mesmo-texto", JSON.stringify(invisivel));
+    assert.equal(estadoDaCaixa(tela(`um${invisivel} pedido`), "um pedido", ctx), "mesmo-texto", JSON.stringify(invisivel));
+  }
+  assert.equal(estadoDaCaixa(tela("outro pedido"), "um pedido", ctx), "indeterminada");
+  assert.equal(haAvisoDeEnterNoRodape(tela("x", "  review and press Enter to send")), true);
+  assert.equal(haAvisoDeEnterNoRodape(tela("press Enter to send")), false);
+});
+
+test("aviso de atraso: duração em horas e texto próprio para a fila travada", () => {
+  const agora = new Date(2026, 0, 10, 15, 0, 0).getTime();
+  const item = { texto: '<dgchat msg="1">oi</dgchat>', em: agora - 88 * 60_000, esperou: true };
+  assert.match(avisoDeAtraso(item, agora), /esperou cerca de 1 h 28 min na fila, enquanto você respondia outras coisas\./);
+  const travado = avisoDeAtraso({ ...item, travadaDesde: agora - 30 * 60_000 }, agora);
+  assert.match(travado, /porque a entrega automática de mensagens ficou travada desde 14:30 \(cerca de 30 min\); você não estava ocupado nesse tempo\./);
+  assert.equal(travado.includes("respondia outras coisas"), false);
+});
+
+const PAINEL = (quantos: number, descricao = "Conferir parte") => [
+  "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents · ↓ to manage",
+  "  ● main",
+  ...Array.from({ length: Math.min(quantos, 5) }, (_, i) => `  ◯ general-purpose  ${descricao} ${i + 1}          12s · ↑ 72 tokens`),
+  ...(quantos > 5 ? [`  ↓ ${quantos - 5} more`] : []),
+];
+const comPainel = (conteudo: string, linhas: string[]) => [BORDA, `❯ ${conteudo}`, BORDA, ...linhas].join("\n");
+
+test("painel de subagentes abaixo da caixa: ela continua lida no Claude, com o cursor dentro", () => {
+  const ctx = { provedor: "claude", linhaDoCursor: 1 };
+  for (const n of [2, 5, 8]) {
+    for (const descricao of ["Conferir parte", "Yes, conferir"]) {
+      const vazia = comPainel("", PAINEL(n, descricao));
+      assert.equal(caixaVaziaNaTela(vazia, ctx), true, `${n} subagentes, ${descricao}`);
+      assert.equal(haDialogoNaTela(vazia, ctx), false);
+      assert.equal(estadoDaCaixa(comPainel("um pedido", PAINEL(n, descricao)), "um pedido", ctx), "mesmo-texto", `${n} subagentes com texto`);
+    }
+  }
+  const oito = comPainel("um pedido", PAINEL(8));
+  assert.equal(caixaIdentificada(oito, { provedor: "claude", linhaDoCursor: 9 }), false, "cursor fora da caixa");
+  assert.equal(caixaIdentificada(oito), false, "sem contexto o limite de linhas continua");
+  assert.equal(caixaIdentificada(oito, { provedor: "codex", linhaDoCursor: 1 }), false, "no Codex o limite continua");
+  assert.equal(haDialogoNaTela(comPainel("", [...PAINEL(5), " Do you want to proceed?", " 1. Yes", " Esc to cancel"]), ctx), true);
+  const focoNoPainel = comPainel("", ["  ⏵⏵ bypass permissions on", "  ● main", "  ❯ ◯ general-purpose  Conferir parte 1"]);
+  assert.equal(caixaVaziaNaTela(focoNoPainel, ctx), false);
+  assert.equal(caixaIdentificada(focoNoPainel, ctx), false);
+});
+
+test("saída contínua por 1 s depois da colagem: o Enter sai e o pedido é entregue uma vez", async () => {
+  const { s, id } = await ociosa();
+  // Depois do texto escrito, por 1 s toda leitura da tela vê chegar saída nova enquanto espera o emulador.
+  let fim = 0;
+  const escrever = s.escrever.bind(s);
+  s.escrever = (t: string) => {
+    escrever(t);
+    if (t !== "\r") fim = Date.now() + 1_000;
+  };
+  const ler = s.telaAtualSincronizada.bind(s);
+  s.telaAtualSincronizada = async () => {
+    const tela = await ler();
+    if (Date.now() < fim) s.seq += 1;
+    return tela;
+  };
+  s.enfileirarQuandoOcioso("pedido com a tela mudando");
+  await esperarAte(() => prompts(id).length === 1, 8_000, "o Enter sair");
+  await esperarAte(() => s.pendentesDaFila().length === 0, 8_000, "o recibo");
+  await dormir(500);
+  assert.equal(prompts(id).length, 1);
+  assert.equal(s.retidos.length, 0);
+});
+
+const enters = (id: string) => doCli(id).filter((l) => l.modo === "enter").length;
+const PASSOS = { reciboVigiaPassosMs: [400, 400, 400, 400] };
+
+async function comAmbiente(vars: Record<string, string>) {
+  Object.assign(process.env, vars);
+  try {
+    return await ociosa("claude", undefined, PASSOS);
+  } finally {
+    for (const v of Object.keys(vars)) delete process.env[v];
+  }
+}
+
+test("tela ilegível depois de um Enter aceito, com o recibo após 4 s: entregue uma vez, um Enter só, nada retido", async () => {
+  const { s, id } = await comAmbiente({ FAKE_ILEGIVEL_APOS_ENTER: "1", FAKE_ACEITA_APOS_MS: "4000" });
+  s.enfileirarQuandoOcioso("pedido de recibo atrasado");
+  await esperarAte(() => s.estado.status === "working", 12_000, "o recibo atrasado");
+  await esperarAte(() => s.pendentesDaFila().length === 0, 8_000, "a baixa");
+  assert.equal(enters(id), 1);
+  assert.equal(prompts(id).length, 1);
+  assert.equal(s.retidos.length, 0);
+  assert.equal(s.digitacaoSuspensaEm, null);
+});
+
+test("tela ilegível sem recibo até o fim: retido e suspenso, nenhuma tecla a mais", async () => {
+  const { s, id } = await comAmbiente({ FAKE_ILEGIVEL_APOS_ENTER: "1", FAKE_NAO_CONFIRMA: "1" });
+  s.enfileirarQuandoOcioso("pedido sem recibo");
+  await esperarAte(() => s.retidos.length === 1, 20_000, "o pedido ficar retido");
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  assert.equal(s.retidos[0].naoEnviado, undefined);
+  assert.equal(enters(id), 1);
+});
+
+test("tela ilegível e a caixa volta com o mesmo texto: o Enter se repete e o pedido é entregue", async () => {
+  const { s, id } = await comAmbiente({ FAKE_ILEGIVEL_POR_MS: "2000", FAKE_IGNORA_ENTER: "1" });
+  s.enfileirarQuandoOcioso("pedido que ficou na caixa");
+  await esperarAte(() => prompts(id).length === 1, 15_000, "o Enter repetido");
+  await esperarAte(() => s.pendentesDaFila().length === 0, 8_000, "a baixa");
+  assert.equal(enters(id), 2);
+  assert.equal(s.retidos.length, 0);
+});

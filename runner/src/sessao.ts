@@ -39,16 +39,17 @@ import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, 
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
-  BOOT_TIMER_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
+  BOOT_TIMER_MS, FILA_TRAVADA_APOS_MS, PRAZO_TELA_ANTES_DO_ENTER_MS, VIGIA_FILA_TRAVADA_MS, PAUSA_TECLA_PERGUNTA_MS, PRAZO_SEM_HOOKS_MS, QUIETO_PARA_OLHAR_TRANSCRIPT_MS, RECIBO_VIGIA_PASSOS_MS, TETO_BOOT_SEM_SINAL_MS, VIGIA_LOGIN_EXPIRADO_MS,
 } from "./sessao/constantes.js";
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
 import { guardarEEmitir } from "./sessao/terminal.js";
+import type { FilaTravada } from "./sessao/fila-travada.js";
 import type { AgentState } from "./tipos.js";
 
 /** Intervalo mínimo entre dois Esc no mesmo PTY (dois em menos de ~1 s abrem o menu de voltar). */
@@ -82,6 +83,12 @@ export interface OpcoesDaSessao {
   vigiaLoginExpiradoMs?: number;
   /** De quanto em quanto tempo a fila tenta de novo depois de uma tela que bloqueia a caixa. Testes usam valor curto. */
   reintentoTelaBloqueadaMs?: number;
+  /** De quanto em quanto tempo se olha se a fila travou (padrão 10 s) e há quanto tempo bloqueada ela é dada como travada
+   *  (padrão 45 s). Testes usam valores curtos. */
+  vigiaFilaTravadaMs?: number;
+  filaTravadaAposMs?: number;
+  /** Quanto se espera a tela parar de mudar antes do primeiro Enter (padrão 5 s). Testes usam valor curto. */
+  prazoTelaAntesDoEnterMs?: number;
   /** Pausa entre as teclas da resposta de uma pergunta de escolha (ver responderPergunta). Testes usam valor curto. */
   pausaTeclaPerguntaMs?: number;
   /** Quando o boot-timer olha se o SessionStart chegou (padrão 8 s). Testes usam valor curto. */
@@ -243,6 +250,11 @@ export class Sessao extends EventEmitter {
    *  gravação confiável. Serve para não regravar, com fsync, uma fila que não mudou. */
   ultimaFilaGravada: string | null = null;
   readonly reintentoTelaBloqueadaMs: number;
+  /** Não nulo enquanto a entrega automática está travada (ver sessao/fila-travada.ts). */
+  filaTravada: FilaTravada | null = null;
+  readonly vigiaFilaTravadaMs: number;
+  readonly filaTravadaAposMs: number;
+  readonly prazoTelaAntesDoEnterMs: number;
   /** Vigia do Enter sem recibo (ver vigiarReciboAtrasado): um timer por vez e os intervalos dela. */
   vigiaDoRecibo: NodeJS.Timeout | null = null;
   /** O envio (item da fila) que a vigia atual acompanha; null quando a vigia é de uma chamada direta ou não há vigia. */
@@ -318,6 +330,9 @@ export class Sessao extends EventEmitter {
     this.quietoParaOlharTranscriptMs = opcoes.quietoParaOlharTranscriptMs ?? QUIETO_PARA_OLHAR_TRANSCRIPT_MS;
     this.vigiaLoginExpiradoMs = opcoes.vigiaLoginExpiradoMs ?? VIGIA_LOGIN_EXPIRADO_MS;
     this.reintentoTelaBloqueadaMs = opcoes.reintentoTelaBloqueadaMs ?? 5_000;
+    this.vigiaFilaTravadaMs = opcoes.vigiaFilaTravadaMs ?? VIGIA_FILA_TRAVADA_MS;
+    this.filaTravadaAposMs = opcoes.filaTravadaAposMs ?? FILA_TRAVADA_APOS_MS;
+    this.prazoTelaAntesDoEnterMs = opcoes.prazoTelaAntesDoEnterMs ?? PRAZO_TELA_ANTES_DO_ENTER_MS;
     this.reciboVigiaPassosMs = opcoes.reciboVigiaPassosMs ?? RECIBO_VIGIA_PASSOS_MS;
     this.bootTimerMs = opcoes.bootTimerMs ?? BOOT_TIMER_MS;
     this.tetoBootSemSinalMs = opcoes.tetoBootSemSinalMs ?? TETO_BOOT_SEM_SINAL_MS;
@@ -517,6 +532,7 @@ export class Sessao extends EventEmitter {
   /** Chamado por toda escrita que vem de fora do runner (tecla do terminal, entrada crua). */
   registrarEscritaDeFora(texto: string): void {
     if (texto !== "") {
+      retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
       if (this.escritaDeForaSeq !== null && this.seq > this.escritaDeForaSeq) this.escritaDeForaComEfeito = false;
       if (!ehEntradaSemEfeitoNoTexto(texto)) this.escritaDeForaComEfeito = true;
@@ -726,6 +742,8 @@ export class Sessao extends EventEmitter {
       return;
     }
     this.marcarAtividade();
+    // Qualquer escrita (do runner ou de fora) pode ter enviado o que estava na caixa.
+    retirarMarcaDeNaoEnviado(this);
     // Todo Esc sozinho, venha de onde vier (Parar, negar permissão, cancelar pergunta), entra na trava de 3 s.
     if (texto === ESC) {
       this.ultimoEscEm = this.agora();

@@ -4558,3 +4558,24 @@ test("settings por spawn: tui default no Claude", async () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
   assert.equal(cfg.tui, "default");
 });
+
+test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o mesmo texto e o 2º Enter entrega", async () => {
+  logarClaude(amb);
+  process.env.FAKE_AVISO_INVISIVEL = "1";
+  try {
+    const { s, id } = await nova();
+    await s.subir("nova");
+    await esperarAte(() => s.estado.status === "idle", 8_000);
+    const texto = "pedido com\u200b um invisível";
+    s.enfileirarQuandoOcioso(texto);
+    const minhas = () => lerLinhasJson(amb.logDosClis).filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`)));
+    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 8_000, "o pedido ser enviado");
+    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 8_000, "o recibo dar baixa");
+    assert.equal(minhas().filter((l) => l.modo === "prompt").length, 1);
+    assert.equal(minhas().filter((l) => l.modo === "enter").length, 2);
+    assert.equal(s.retidos.length, 0);
+    assert.equal(s.digitacaoSuspensaEm, null);
+  } finally {
+    delete process.env.FAKE_AVISO_INVISIVEL;
+  }
+});

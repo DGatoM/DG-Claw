@@ -13,6 +13,7 @@
 // não com um 500 genérico.
 import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import type { ItemDaFila } from "./fila-ocioso.js";
 import type { Sessao } from "./sessao.js";
 import type { GerenteDeSessoes, Recusa } from "./sessoes.js";
 import { ultimasMensagens } from "./transcript.js";
@@ -35,8 +36,13 @@ import { acharRolloutPorId, mensagensDoRollout } from "./provedores/codex-rollou
  *  resposta de sempre continuar idêntica. */
 /** O que ainda espera na fila (lista vazia quando nada espera), sem o texto: quando entrou e o id da mensagem (atributo `msg` do envelope do painel,
  *  se houver). O painel usa isto para manter o aviso "na fila" até o agente ler de verdade, mesmo depois de recarregar. */
+function esperando(s: Sessao): ItemDaFila[] {
+  // O retido que com certeza não saiu ainda espera: volta para a fila no próximo terminal.
+  return [...s.retidos.filter((it) => it.naoEnviado), ...s.pendentesDaFila()];
+}
+
 function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
-  return s.pendentesDaFila().slice(0, 50).map((it) => {
+  return esperando(s).slice(0, 50).map((it) => {
     const m = /^<dgchat\b[^>]*?\bmsg="([^"]{1,80})"/.exec(it.texto.slice(0, 600));
     return { em: it.em, msg: m ? m[1]! : null };
   });
@@ -44,12 +50,14 @@ function naFila(s: Sessao): Array<{ em: number; msg: string | null }> {
 
 function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   const fila = naFila(s);
-  const extra = { naFila: fila, naFilaTotal: s.tamanhoDaFila(),
+  const extra = { naFila: fila, naFilaTotal: esperando(s).length,
     // Envio sem recibo confirmado (vigia, retido, barra ou item em voo); os retidos como incertos não contam aqui:
     // eles aparecem no campo `retidosIncertos`.
     reciboPendente: s.vigiaDoRecibo !== null || s.semRecibo.length > 0 || s.barraPendente !== null || s.itemEmVoo !== null,
     // Pedidos retidos como entrega incerta (ficam no arquivo da fila e nunca são enviados sozinhos).
     retidosIncertos: s.retidos.length,
+    // null quando a entrega automática anda (ver sessao/fila-travada.ts).
+    filaTravada: s.filaTravada,
     ultimoEventoEm: s.ultimoEventoEm };
   // `codexHome` é só leitura: o CODEX_HOME que o último spawn usou, para quem lê o rollout do disco.
   // `turnosAceitos` é só leitura: quantos pedidos o CLI já aceitou como turno desde que este runner subiu

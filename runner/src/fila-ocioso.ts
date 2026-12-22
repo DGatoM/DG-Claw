@@ -27,6 +27,11 @@ export interface ItemDaFila {
   /** O pedido pode ter sido recebido ou não e não deu para provar: fica guardado no arquivo, NÃO é enviado
    *  sozinho, nunca, e não bloqueia os próximos. */
   incerto?: boolean;
+  /** Retido que com certeza não saiu: o texto foi escrito na caixa e o Enter nunca, e nada mais foi escrito no terminal
+   *  desde então. Volta sozinho para a frente da fila quando um terminal novo sobe (ver devolverNaoEnviados). */
+  naoEnviado?: boolean;
+  /** Desde quando a entrega automática estava travada enquanto este pedido esperava (epoch ms). Vai no aviso de atraso. */
+  travadaDesde?: number;
 }
 
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */
@@ -74,6 +79,8 @@ export function carregarFila(caminho: string, area: string): ItemDaFila[] {
       // A versão 1 não conhecia `digitado` nem `incerto` (veja abaixo o tratamento do primeiro item).
       if (versao === 2 && it.digitado === true) item.digitado = true;
       if (versao === 2 && it.incerto === true) item.incerto = true;
+      if (versao === 2 && it.naoEnviado === true) item.naoEnviado = true;
+      if (versao === 2 && typeof it.travadaDesde === "number") item.travadaDesde = it.travadaDesde;
       itens.push(item);
     }
     // A base v1 gravava o item em voo na primeira posição, sem distingui-lo dos outros: ele pode já ter sido aceito

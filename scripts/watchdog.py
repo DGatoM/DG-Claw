@@ -53,6 +53,13 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      (campo proprio do state, nao o saude_avisado) e grava saude.json com so_observou. Vale com
      auto-recovery=off. So no Claude, com o transcript medido e mudo (Codex ou sem medicao nao avisa). So no mundo bunker.
 
+  5) FILA TRAVADA: o runner parou de entregar mensagens ao agente. Vale quando o card traz `filaTravada` ha mais de
+     DGCLAW_FILA_TRAVADA_MIN (3) min ou, sem depender do runner, quando o agente esta "idle" com a mensagem mais antiga
+     da fila e o card parados ha mais de DGCLAW_FILA_PARADA_MIN (15) min. Claude e Codex, so no mundo bunker. REINICIA
+     (mesmo cap) e avisa que as mensagens estao guardadas. Com auto-recovery=off so avisa; com `podeReiniciar` falso
+     espera a proxima rodada (um aviso por incidente nos dois casos). Grava saude.json com tipo `fila_travada` e, quando
+     a fila anda, avisa uma vez que o agente voltou. Incidente em state["fila_travada"].
+
   ONDE O RESTART ACONTECE: no mundo bunker (card do Bunker ou runner proprio, que e o caso
   da jaula) o restart e por HTTP (_lib/reinicio.py: parar + /resume), e nao systemctl. O
   watchdog da jaula roda como usuario comum e cada `systemctl restart` falhava (119 vezes
@@ -88,6 +95,7 @@ Env:
   DGCLAW_NAME           (opcional)  nome do agente nos avisos (default: o slug).
   DGCLAW_FILA_PARADA_MIN (opcional) minutos da mensagem mais antiga da fila E do card sem mudar de
                             estado para contar como fila parada (so runner). Default 15.
+  DGCLAW_FILA_TRAVADA_MIN (opcional) minutos de `filaTravada` no card do runner para reiniciar o agente. Default 3.
   DGCLAW_OWNER_TELEGRAM_ID / TELEGRAM_STATE_DIR  consumidos por notify-owner.sh.
 
 Cron sugerido: */5 * * * *  (timer systemd a cada ~5min).
@@ -309,16 +317,23 @@ def observe_only(service, reason, state, state_path) -> str:
 
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
-def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min) -> str:
+def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min,
+                    fim_do_aviso="Se voce mandou msg e nao respondeu, reenvia.", ao_avisar=None) -> str:
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
-    NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar."""
+    NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
+    `fim_do_aviso` fecha o aviso de reinicio; `ao_avisar(entregue)` recebe se o aviso chegou."""
+    def avisar(msg):
+        entregue = notify_owner(msg)
+        if ao_avisar:
+            ao_avisar(entregue)
+
     recents = recent_restarts(state, now, window_min)
     state["restarts"] = recents  # state ja podado
 
     if len(recents) >= max_restarts:
         # Cap estourado: NAO reinicia. Notifica o dono 1x por estouro (dedup por flag).
         if not state.get("storm_notified"):
-            notify_owner(
+            avisar(
                 f"🚨 Watchdog DG Claw: a sessao viva caiu/travou de novo, mas ja reiniciei "
                 f"{len(recents)}x na ultima ~{window_min}min (cap atingido). NAO vou ficar "
                 f"reiniciando em loop. Precisa de olho manual (servico: {service})."
@@ -333,14 +348,14 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
     save_state(state_path, state)
 
     if ok:
-        notify_owner(
+        avisar(
             f"🔧 Watchdog DG Claw: a sessao viva {reason} — reiniciei {service} "
             f"automaticamente ({len(state['restarts'])}/{max_restarts} na janela de {window_min}min). "
-            f"Se voce mandou msg e nao respondeu, reenvia."
+            f"{fim_do_aviso}"
         )
         return f"reiniciei ({reason}) — {len(state['restarts'])}/{max_restarts}"
     FALHAS.append(f"restart FALHOU ({reason}): {erro}")
-    notify_owner(
+    avisar(
         f"🚨 Watchdog DG Claw: a sessao viva {reason} e o reinicio automatico FALHOU "
         f"({erro[:160]}). Precisa de olho manual."
     )
@@ -478,6 +493,136 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
         save_state(state_path, state)
         return True, "fila parada, so observei e avisei o dono", diag
     return True, "fila parada, so observei (aviso NAO saiu, tento de novo na proxima rodada)", diag
+
+
+# ─── fila travada: o runner parou de entregar mensagens ───────────────────────
+
+_STATUS_FORA_DO_AR = ("spawning", "stopped", "errored", "completed", "resumable")
+
+
+def _epoch_ms(valor):
+    """Numero utilizavel como epoch em ms, ou None. A comparacao recusa NaN, infinito e inteiro gigante."""
+    ok = isinstance(valor, (int, float)) and not isinstance(valor, bool) and 0 < valor < 1e14
+    return valor if ok else None
+
+
+def _ems_da_fila(card) -> list:
+    fila = card.get("naFila")
+    if not isinstance(fila, list):
+        return []
+    return [em for em in (_epoch_ms(i.get("em")) for i in fila if isinstance(i, dict)) if em is not None]
+
+
+def _duracao(minutos) -> str:
+    h, m = divmod(max(0, int(minutos)), 60)
+    if not h:
+        return f"{m} min"
+    return f"{h} h {m} min" if m else f"{h} h"
+
+
+def fila_travada(card, now_ms: float):
+    """O card mostra mensagens que nao estao sendo entregues? Devolve {n, desde, mais_antigo_em, fila_em,
+    pode_reiniciar} (epoch ms) ou None. Dois sinais: o `filaTravada` do runner e, como rede independente dele,
+    o agente "idle" com a fila e o card parados. So o runner sabe se ha subagente trabalhando, entao sem um
+    `podeReiniciar` verdadeiro dele o watchdog avisa e nao reinicia."""
+    if not isinstance(card, dict):
+        return None
+    ft = card.get("filaTravada")
+    ft = ft if isinstance(ft, dict) else {}
+    ems = _ems_da_fila(card)
+    fila_em = min(ems) if ems else None
+    desde = _epoch_ms(ft.get("desde"))
+    travada = desde is not None and (now_ms - desde) / 60000.0 > env_int("DGCLAW_FILA_TRAVADA_MIN", 3)
+    if not travada:
+        atualizado = _epoch_ms(card.get("updatedAt"))
+        if card.get("status") != "idle" or fila_em is None or atualizado is None:
+            return None
+        atualizado = max(atualizado, _epoch_ms(card.get("ultimoEventoEm")) or 0)
+        limite = env_int("DGCLAW_FILA_PARADA_MIN", 15)
+        if (now_ms - fila_em) / 60000.0 <= limite or (now_ms - atualizado) / 60000.0 <= limite:
+            return None
+    antigos = [v for v in (_epoch_ms(ft.get("maisAntigoEm")), fila_em) if v is not None]
+    mais_antigo = min(antigos) if antigos else desde
+    n = next((v for v in (ft.get("total"), card.get("naFilaTotal"))
+              if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6), max(1, len(ems)))
+    return {"n": n, "desde": desde if travada else mais_antigo, "mais_antigo_em": mais_antigo,
+            "fila_em": fila_em, "pode_reiniciar": ft.get("podeReiniciar") is True}
+
+
+def _fila_andou(card, incidente) -> bool:
+    """A fila que esperava andou: vazia, ou com outro item na frente. Com `filaTravada` presente, nunca."""
+    if card.get("filaTravada") is not None:
+        return False
+    total = card.get("naFilaTotal")
+    if total == 0 and not isinstance(total, bool):
+        return True
+    ems = _ems_da_fila(card)
+    antes = incidente.get("fila_em")
+    return bool(ems) and antes is not None and min(ems) != antes
+
+
+def cuidar_da_fila_travada(card, diag, ctx):
+    """Fila travada: reinicia (dentro do cap) e, quando a fila anda, avisa que voltou. Nenhum aviso leva texto de
+    mensagem nem conteudo de tela. Devolve (tratado, veredito, diag_para_a_saude)."""
+    state, state_path, now = ctx["state"], ctx["state_path"], ctx["now"]
+    now_ms = time.time() * 1000
+    nome = env("DGCLAW_NAME") or ctx["slug"]
+    incidente = state.get("fila_travada")
+    incidente = incidente if isinstance(incidente, dict) else None
+    t = fila_travada(card, now_ms)
+
+    if not t:
+        vivo = ctx["alive"] and isinstance(card, dict) and card.get("status") not in _STATUS_FORA_DO_AR
+        if incidente is None or not vivo or not _fila_andou(card, incidente):
+            return False, "", diag
+        parado = (now_ms - (_epoch_ms(incidente.get("desde")) or now_ms)) / 60000.0
+        if not incidente.get("entregue") or notify_owner(
+                f"✅ {nome} voltou a receber as mensagens. Ficou parado por cerca de {_duracao(parado)}."):
+            state.pop("fila_travada", None)
+            save_state(state_path, state)
+        return False, "", diag
+
+    if incidente is None:
+        incidente = {"desde": t["desde"]}
+        state["fila_travada"] = incidente
+    incidente["fila_em"] = t["fila_em"]
+    save_state(state_path, state)
+
+    espera = _duracao((now_ms - t["mais_antigo_em"]) / 60000.0)
+    quantas = f"{t['n']} mensagem esperando" if t["n"] == 1 else f"{t['n']} mensagens esperando"
+    resumo = f"{quantas}, a mais antiga há {espera}"
+    diag = dict(diag, estado="inativo", tipo="fila_travada", recomendacao="reiniciar", trecho=None,
+                desde=datetime.fromtimestamp(t["desde"] / 1000.0, timezone.utc).isoformat(),
+                frase=f"O agente parou de receber mensagens: {resumo}.")
+
+    def avisado(entregue):
+        if entregue:
+            incidente["entregue"] = True
+            save_state(state_path, state)
+
+    def avisar_uma_vez(chave, porque):
+        if incidente.get(chave):
+            return "dono ja avisado"
+        if not notify_owner(f"⚠️ {nome} parou de receber mensagens: {resumo}. {porque} "
+                            f"As mensagens estão guardadas."):
+            return "aviso NAO saiu, tento de novo na proxima rodada"
+        incidente[chave] = True
+        avisado(True)
+        return "avisei o dono"
+
+    if ctx["auto_recovery"] == "off":
+        r = avisar_uma_vez("avisado_off", "O reinício automático está desligado, então não reiniciei: "
+                                          "use o botão Reiniciar do painel.")
+        return True, f"fila travada, auto-recovery=off, so observei ({r})", diag
+    if not t["pode_reiniciar"]:
+        r = avisar_uma_vez("avisado_espera", "Não reiniciei agora porque pode haver trabalho em andamento ou uso recente do "
+                                             "terminal. Confiro de novo na próxima rodada.")
+        return True, f"fila travada, reinicio adiado ({r})", diag
+    veredito = attempt_restart(
+        ctx["service"], f"parou de receber mensagens ({resumo})", state, state_path, now, ctx["max_restarts"],
+        ctx["window_min"], ao_avisar=avisado,
+        fim_do_aviso="As mensagens que esperavam estão guardadas e são entregues sozinhas, na ordem, sem reenviar.")
+    return True, f"fila travada: {veredito}", diag
 
 
 # ─── o aviso "Erro do sistema" ────────────────────────────────────────────────
@@ -874,6 +1019,18 @@ def _fila_parada_da_rodada(slug, diag, ctx, logs_dir, now):
     return verdict
 
 
+def _fila_travada_da_rodada(diag, ctx, logs_dir, now):
+    """Fila travada (so runner). Devolve o veredito (com saude.json e Pulso `saude` ja gravados) ou None."""
+    if inject.resolve_mode() != "bunker":
+        return None
+    tratado, verdict, diag_fila = cuidar_da_fila_travada(inject._bunker_estado(), diag, ctx)
+    if not tratado:
+        return None
+    gravar_saude(logs_dir, diag_fila, verdict, now)
+    pulso_write("saude", "erro", f"{diag_fila.get('estado')}/{diag_fila.get('tipo')}: {diag_fila.get('frase')}")
+    return verdict
+
+
 def rodada() -> str:
     ws = resolve_workspace()
     slug = resolve_slug(ws)
@@ -956,6 +1113,12 @@ def rodada() -> str:
         log(f"saude: {diag.get('estado')}/{diag.get('tipo')} -> {verdict}")
         login_confirmado = diag.get("tipo") == "login" and (ctx.get("interno") or {}).get("origemLogin")
         if ctx.get("erro_sem_prova") and not login_confirmado:  # login confirmado segue sendo o diagnostico
+            # Login, limite e assinatura: reiniciar nao resolve, entao a fila travada nao age sobre eles.
+            if alive and diag.get("tipo") in ("sobrecarga", "erro_api"):
+                v_travada = _fila_travada_da_rodada(diag, ctx, logs_dir, now)
+                if v_travada:
+                    log(f"sessao '{name}' com a FILA TRAVADA -> {v_travada}")
+                    return v_travada
             v_fila = _fila_parada_da_rodada(slug, diag, ctx, logs_dir, now)
             if v_fila:
                 log(f"sessao '{name}' com erro do sistema sem prova de desfecho e com a FILA PARADA -> {v_fila}")
@@ -976,6 +1139,12 @@ def rodada() -> str:
                                   state, state_path, now, max_restarts, window_min)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")
         return verdict
+
+    # Antes do rearme abaixo, para o aviso de cap estourado nao se repetir a cada rodada travada.
+    v_travada = _fila_travada_da_rodada(diag, ctx, logs_dir, now)
+    if v_travada:
+        log(f"sessao '{name}' VIVA mas com a FILA TRAVADA -> {v_travada}")
+        return v_travada
 
     # ── 2) TURNO TRAVADO (sessao viva, mas transcript parado apos um poke recente) ──
     # Sessao viva e saudavel -> rearma o aviso de storm E o de auto-recovery=off (normalizou).

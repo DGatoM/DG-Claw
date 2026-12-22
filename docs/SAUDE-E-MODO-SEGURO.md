@@ -134,6 +134,27 @@ Desde 07h10.
   deixar o painel mostrando "trabalhando". O hook `StopFailure` também leva a categoria no motivo.
 - **Só no Claude.** O Codex não grava essa linha; a exceção está em `docs/PARIDADE-CODEX.md`.
 
+## A fila travada
+
+O agente está ocioso, há mensagem esperando e o runner não consegue digitar (a caixa de texto do terminal não
+aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que acontece, em ordem:
+
+1. **O runner percebe.** Depois de cerca de 45 segundos seguidos assim, ele grava a tela do momento em
+   `telas-travadas/`, na pasta de estado do runner (só o dono do processo lê, chaves conhecidas mascaradas, as
+   10 mais novas por conversa), pede ao terminal para se redesenhar e publica `filaTravada` no card. Se a caixa
+   voltar, a fila anda e o caso acaba aqui.
+2. **O painel mostra.** A conversa diz há quanto tempo o agente parou de receber mensagens, e o dono recebe um
+   aviso no aparelho ao travar e ao voltar.
+3. **O agente reinicia sozinho.** Passados 3 minutos (`DGCLAW_FILA_TRAVADA_MIN`), o `scripts/watchdog.py`, que
+   roda a cada 5 minutos, reinicia só aquele agente, com o mesmo teto dos outros reinícios (3 por hora). O Admin
+   não tem watchdog, e quem o reinicia é o painel, com o mesmo teto. Nada reinicia com uma tarefa paralela
+   ativa, nem quando alguém digitou no terminal há pouco, nem com `DGCLAW_AUTO_RECOVERY=off` (aí só avisa).
+4. **A fila sai na ordem.** As mensagens que esperavam estão no disco e são entregues quando a conversa volta.
+   Uma mensagem que chegou a receber Enter, mas ficou sem confirmação, não é reenviada sozinha, para o agente não
+   receber duas vezes: ela continua no painel para o dono decidir.
+
+Vale para o Claude e para o Codex. O histórico da falha que deu origem a isto está em `docs/ERROS.md`.
+
 ## O que o dono faz
 
 - **Selo verde:** nada.

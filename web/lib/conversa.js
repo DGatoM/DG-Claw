@@ -9,6 +9,7 @@ const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { filaTravadaDoRunner } = require('./estados');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
 const TTL_RUNNER_MS = 2000;
@@ -26,6 +27,13 @@ const RX_CONTROLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // uma sessão nova (um .jsonl novo); agente antigo pode ter centenas e ler tudo travaria o servidor.
 // Vale os mais recentes por mtime; o da sessão atual sempre entra, mesmo que seja mais velho que o corte.
 const MAX_SESSOES_NA_THREAD = 40;
+
+/** "3 min", "1 h 28 min", "2 h". */
+function duracaoTravada(ms) {
+  const min = Math.max(1, Math.floor(ms / 60000));
+  if (min < 60) return `${min} min`;
+  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 60)} h`;
+}
 
 /**
  * O envelope de entrada. Mesmo formato do panel/lib/conversa.js (montarEnvelope):
@@ -438,6 +446,15 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
       } else {
         est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null, motivo: `O runner informa o status "${e.status}" para ${agente.nome}, então não sei se ele está trabalhando.` };
       }
+    }
+    // Fila travada vale sobre o resto, menos sobre o que só a pessoa resolve (permissão, pergunta e login).
+    const travada = r.ok && r.estado.status !== 'waiting_input' && est.alerta !== 'sem_login' && est.alerta !== 'login_expirado'
+      ? filaTravadaDoRunner(r.estado) : null;
+    if (travada) {
+      const oQue = travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos' : 'Há trabalho em andamento ou uso recente do terminal, então ele não reinicia agora';
+      est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: est.ultimo_sinal, alerta: 'fila_travada',
+              travada_desde: iso(travada.desde), travada_pode_reiniciar: travada.podeReiniciar,
+              motivo: `O agente parou de receber mensagens há ${duracaoTravada(agoraMs - travada.desde)}. ${oQue}; as mensagens que esperam estão guardadas e serão entregues na ordem.` };
     }
     const chave = `${est.estado}|${est.acao}|${est.alerta}`;
     const ant = atividadeAnterior.get(agente.slug);

@@ -16,7 +16,9 @@ function chaveAtividade(a) {
   // na_fila entra na chave: uma mensagem que entra ou sai da fila de um agente que segue na mesma operação
   // também precisa chegar aos outros aparelhos abertos.
   const fila = Array.isArray(a.na_fila) ? a.na_fila.map((x) => x.msg || x.em).join(',') : '';
-  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila].join('|');
+  // fila travada: o motivo diz há quanto tempo, então a tela recebe de novo quando o texto muda
+  const travada = a.alerta === 'fila_travada' ? `${a.travada_desde}|${a.motivo}` : '';
+  return [a.estado, a.acao, a.alerta, a.desde, a.detalhe, fila, travada].join('|');
 }
 
 /**
