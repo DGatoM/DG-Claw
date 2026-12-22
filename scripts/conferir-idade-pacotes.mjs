@@ -561,6 +561,14 @@ export function pinosDoContainerfile(texto) {
   const pinos = [];
   const problemas = [];
   const vistos = new Set();
+  // O .deb do GitHub CLI é travado por arquitetura e hash: cada um vai no pino como "arquitetura:sha256".
+  const hashesGh = [];
+  for (const arq of ["amd64", "arm64"]) {
+    const nome = `GH_SHA256_${arq.toUpperCase()}`;
+    const hash = new RegExp(`^ARG ${nome}=["']?([0-9a-f]{64})["']?[ \\t]*$`, "m").exec(texto)?.[1];
+    if (hash) hashesGh.push(`${arq}:${hash}`);
+    else problemas.push(`o ARG ${nome} não está no Containerfile (ou não é um sha256 legível)`);
+  }
   for (const m of texto.matchAll(/^ARG ([A-Z_]+)=(?:"([^"\n]*)"|'([^'\n]*)'|(\S*))[ \t]*$/gm)) {
     const alvo = PINOS_ARG[m[1]];
     if (!alvo) continue;
@@ -570,7 +578,7 @@ export function pinosDoContainerfile(texto) {
       continue;
     }
     vistos.add(m[1]);
-    pinos.push({ ...alvo, versao: valor, rotulo: m[1] });
+    pinos.push({ ...alvo, versao: valor, rotulo: m[1], ...(alvo.eco === "gh" ? { hashes: hashesGh } : {}) });
   }
   for (const arg of Object.keys(PINOS_ARG)) {
     if (!vistos.has(arg)) problemas.push(`o pino ${arg} não está no Containerfile (ou não tem valor legível)`);
@@ -740,9 +748,9 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
         const olhaBinarios = p.eco === "npm" && depois.isentos.length > 0;
         conferirIsencoes ||= olhaBinarios;
         registra(p.eco, p.pacote, p.versao, mesmos.map((a) => a.versao), onde, null, { ...(p.hashes ? { hashes: p.hashes } : {}), ...(olhaBinarios ? { isentos: depois.isentos } : {}) });
-      } else if (p.eco === "PyPI") {
-        // Mesma versão com hash que a base não tinha: o PyPI aceita arquivo novo em versão antiga. Sem versão de base: o aviso tem de citar esta.
-        const novosHashes = p.hashes.filter((h) => !iguais.some((a) => a.hashes.includes(h)));
+      } else if (p.hashes) {
+        // Mesma versão com hash que a base não tinha: o PyPI e o GitHub aceitam arquivo novo em versão antiga. Sem versão de base: o aviso tem de citar esta.
+        const novosHashes = p.hashes.filter((h) => !iguais.some((a) => a.hashes?.includes(h)));
         if (novosHashes.length > 0) registra(p.eco, p.pacote, p.versao, [], onde, null, { hashes: novosHashes, arquivoNovo: true });
       } else if (isento && mudouIsencao) {
         registra(p.eco, p.pacote, p.versao, [], onde, null, { isentos: depois.isentos });
@@ -907,7 +915,21 @@ export function fontesReais(env = process.env) {
           lerArquivo: (sha, caminho) => baixarTexto("GitHub (docker-library/repo-info)", `https://raw.githubusercontent.com/docker-library/repo-info/${sha}/${caminho}`),
         });
       } else if (eco === "gh") {
-        texto = (await baixarJson("GitHub (cli/cli)", `https://api.github.com/repos/cli/cli/releases/tags/${encodeURIComponent(`v${versao}`)}`, token))?.published_at ?? null;
+        const j = await baixarJson("GitHub (cli/cli)", `https://api.github.com/repos/cli/cli/releases/tags/${encodeURIComponent(`v${versao}`)}`, token);
+        if (!hashes?.length) throw new Error(`o GitHub CLI ${versao} está sem o hash do .deb no Containerfile; preencha GH_SHA256_AMD64 e GH_SHA256_ARM64`);
+        // Vale a data mais recente entre o arquivo e a release: um .deb pode ser trocado numa release antiga, ou esperar num rascunho.
+        const datas = hashes.map((h) => {
+          const [arq, sha256] = h.split(":");
+          const nome = `gh_${versao}_linux_${arq}.deb`;
+          const a = j?.assets?.find((x) => x.name === nome);
+          if (!a) throw new Error(`a release v${versao} do cli/cli não tem o arquivo ${nome}`);
+          if (!a.digest) throw new Error(`o GitHub não informa o digest de ${nome}, então não dá para conferir o hash do Containerfile`);
+          if (a.digest !== `sha256:${sha256}`) throw new Error(`o hash de ${nome} no Containerfile (sha256:${sha256.slice(0, 12)}...) não é o do arquivo oficial; use o hash do checksums.txt da release`);
+          const quando = [a.created_at, a.updated_at, j.published_at].map((d) => Date.parse(d));
+          if (!quando.every(Number.isFinite)) throw new Error(`o GitHub não informa a data de ${nome}`);
+          return Math.max(...quando);
+        });
+        return new Date(Math.max(...datas));
       }
       return texto ? new Date(texto) : null;
     },

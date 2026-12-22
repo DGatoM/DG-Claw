@@ -15,6 +15,9 @@ malicioso, e em geral ela é descoberta e retirada em poucos dias.
 No Python, a espera vale para cada arquivo travado: a data é a do arquivo mais recente entre os hashes listados. Hash
 acrescentado numa versão que já estava na base espera os 7 dias do arquivo dele, sem via urgente (a correção já estava
 instalada), e hash que o PyPI não conhece sempre reprova. O GitHub CLI também tem via urgente, com o aviso oficial do pacote Go `github.com/cli/cli/v2`.
+O `.deb` dele é travado por arquitetura e hash: cada hash novo (mesmo na mesma versão) tem de ser igual ao `digest` do
+arquivo oficial na release, a idade conta da data mais recente entre o arquivo e a release, e hash novo numa versão que já estava na
+base não tem via urgente. Sem `digest` no arquivo, reprova.
 
 Uma versão só vale como **urgente** quando as quatro condições são verdadeiras:
 
@@ -111,6 +114,7 @@ arquivo do Ubuntu também derruba a construção quando o pacote está instalado
 ignorado). Consulta ao apt ou ao `dpkg-query` com erro derruba do mesmo jeito: erro não conta como "sem candidata" nem como
 "não instalado". A camada que falha não entra no cache, e a imagem atual continua em uso. A ronda não lança na lista uma
 correção que só existe no Ubuntu Pro (ESM), porque o arquivo comum que a imagem usa nunca a teria. Se o arquivo de urgentes
+tiver mais de 500 correções, a construção para (a ronda grava a lista inteira, sem cortar nenhuma). Se o arquivo
 existe mas não é um arquivo comum de até 1 MiB em UTF-8 com exatamente um documento JSON no formato 1 (zero bytes, só espaço, dois documentos, UTF-8 inválido, diretório, link simbólico, item inválido), a
 construção também para quando já há imagem, e a ronda deixa o arquivo como está, com o comando para recomeçar a lista; só
 `"urgentes": []` é lista vazia. O mesmo vale para o `podman image exists`:
@@ -135,6 +139,7 @@ e construir de novo na mesma semana aproveita o que já está pronto.
   registro. Quando já existe uma imagem pronta, a construção para e a imagem que funciona continua em uso.
 - **`ca-certificates` e `openssl`** são instalados do arquivo atual antes do corte, porque o snapshot só atende por HTTPS.
 - **`apt install` feito pelo agente** dentro da máquina dele não espera.
+- **Imagem personalizada:** a lista urgente supõe a imagem personalizada na mesma versão do Ubuntu da imagem padrão.
 - **A espera reduz o risco, não o elimina:** um ataque que demore mais de 7 dias para ser descoberto passa.
 - **Renovar a imagem não troca a máquina dos agentes sozinho.** `dgclaw atualizar` faz as duas coisas; entre versões, a
   ronda avisa e o dono decide. O `dgclaw agente recriar` não troca um container **parado** (só avisa e deixa como está):

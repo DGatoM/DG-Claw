@@ -25,7 +25,7 @@ const lockCom = (versoes, ajustes = {}) => JSON.stringify({
 
 // Containerfile completo (todos os pinos obrigatorios). `cf` troca so o que o teste quer mudar.
 const DIGEST = "a".repeat(64);
-const PINOS = { CLAUDE_CODE_VERSAO: "2.1.296", CODEX_VERSAO: "0.167.1", BUN_VERSAO: "1.4.5", NPM_VERSAO: "11.21.3", NODE_VERSAO: "22.24.0", GH_VERSAO: "2.107.0" };
+const PINOS = { CLAUDE_CODE_VERSAO: "2.1.296", CODEX_VERSAO: "0.167.1", BUN_VERSAO: "1.4.5", NPM_VERSAO: "11.21.3", NODE_VERSAO: "22.24.0", GH_VERSAO: "2.107.0", GH_SHA256_AMD64: "1".repeat(64), GH_SHA256_ARM64: "2".repeat(64) };
 const H = (c) => `--hash=sha256:${c.repeat(64)}`;
 const req = (...linhas) => linhas.map(([n, v]) => `${n}==${v} ${H("a")} ${H("b")}`).join("\n") + "\n";
 const REQ = req(["requests", "2.34.2"], ["numpy", "2.5.4"]);
@@ -835,6 +835,35 @@ test("GitHub CLI urgente: aviso do módulo Go github.com/cli/cli/v2, na menor ve
   assert.equal(estado(r, "cli/cli").estado, "urgente", estado(r, "cli/cli").motivo);
   r = await roda({ dados: dados("2.108.0"), urgentes: urg("2.108.0"), f: fontes({ datas: { "cli/cli@2.108.0": ha(1) }, avisos: { [GHSA]: aviso } }) });
   assert.equal(estado(r, "cli/cli").estado, "reprovada");
+});
+
+test("hash novo do .deb do GitHub CLI abre conferência, mesmo na mesma versão, e não herda urgência", async () => {
+  const dados = { containerAntes: cf(), containerDepois: cf({ pinos: { GH_SHA256_AMD64: "3".repeat(64) } }) };
+  let visto = null;
+  const f = fontes({ avisos: { [GHSA]: osv({ eco: "Go", pacote: "github.com/cli/cli/v2", fixed: "2.107.0", introduced: "0" }) } });
+  f.publicadoEm = async (p) => { visto = p.hashes; return ha(1); };
+  const r = await roda({ dados, urgentes: [{ ecossistema: "gh", pacote: "cli/cli", versao: "2.107.0", aviso: GHSA }], f });
+  assert.deepEqual(visto, [`amd64:${"3".repeat(64)}`]);
+  assert.equal(estado(r, "cli/cli").estado, "segurada", estado(r, "cli/cli").motivo);
+  assert.match(estado(r, "cli/cli").motivo, /não passa pela via urgente/);
+});
+
+test("GitHub CLI: o hash tem de ser o digest do asset, e a idade é a do arquivo", async () => {
+  const original = globalThis.fetch;
+  const asset = (arq, c, criado, mudado = criado) => ({ name: `gh_2.107.0_linux_${arq}.deb`, ...(c ? { digest: `sha256:${c.repeat(64)}` } : {}), created_at: ha(criado).toISOString(), updated_at: ha(mudado).toISOString() });
+  let assets = [asset("amd64", "1", 40), asset("arm64", "2", 40, 2)];
+  let publicada = 39;
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, url: String(url), body: [Buffer.from(JSON.stringify({ published_at: ha(publicada).toISOString(), assets }))] });
+  try {
+    const f = fontesReais({});
+    const p = { eco: "gh", pacote: "cli/cli", versao: "2.107.0", hashes: [`amd64:${"1".repeat(64)}`, `arm64:${"2".repeat(64)}`] };
+    assert.equal((await f.publicadoEm(p)).toISOString(), ha(2).toISOString());
+    publicada = 1;
+    assert.equal((await f.publicadoEm(p)).toISOString(), ha(1).toISOString(), "rascunho publicado depois do envio dos arquivos");
+    await assert.rejects(f.publicadoEm({ ...p, hashes: [`amd64:${"2".repeat(64)}`] }), /não é o do arquivo oficial/);
+    assets = [asset("amd64", null, 40)];
+    await assert.rejects(f.publicadoEm({ ...p, hashes: [`amd64:${"1".repeat(64)}`] }), /não informa o digest/);
+  } finally { globalThis.fetch = original; }
 });
 
 const comIsencoes = (nomes, pinos = {}) => cf({ pinos, extra: `RUN npm install -g ${nomes.map((n) => `--min-release-age-exclude=${n}`).join(" ")} x\n` });

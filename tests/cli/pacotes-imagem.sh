@@ -120,6 +120,20 @@ ruim_especial() {
     afirma "$rotulo: o erro diz que nao conseguiu ler" grep -q "nao consegui ler" "$TMP/o.txt"
     nega "$rotulo: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
 }
+n_urgentes() { jq -nc --argjson n "$1" '{formato:1,urgentes:[range($n) | {pacote:"p\(.)",versao_minima:"1.0",gravidade:"alta"}]}' >"$URG"; }
+n_urgentes 500
+construir; rc=$?
+igual "500 urgentes (o teto): constroi" "0" "$rc"
+n_urgentes 501
+: >"$STUB_LOG"
+construir; rc=$?
+igual "501 urgentes: a construcao para" "1" "$rc"
+afirma "501 urgentes: o erro diz o teto" grep -q "mais que o teto de 500" "$TMP/o.txt"
+nega "501 urgentes: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
+rm -f "$URG"
+printf '{"formato":1,"urgentes":[]}\n' >"$TMP/lista-antiga.json"
+ln -s "$TMP/lista-antiga.json" "$URG"
+ruim_especial "link para arquivo valido"
 rm -f "$URG"; mkdir "$URG"
 ruim_especial "diretorio no lugar do arquivo"
 rmdir "$URG"

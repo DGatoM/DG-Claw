@@ -3734,20 +3734,24 @@ imagem_existe() {
 # existe mas nao da para ler, com formato errado ou com item invalido (o valor vai para o build do podman e dali
 # para um shell: so entra o que passa na validacao): se ja existe imagem dos agentes, a construcao PARA e a imagem
 # atual continua em uso (seguir sem urgentes trocaria uma imagem corrigida por outra so com os pacotes do arquivo
-# datado); se nao existe nenhuma imagem, avisa e segue sem urgentes. O arquivo e lido uma vez so. Nao chame
-# dentro de $(...): a parada acontece aqui.
+# datado); se nao existe nenhuma imagem, avisa e segue sem urgentes. O arquivo e aberto uma vez so (sem seguir
+# link simbolico) e tudo se valida sobre essa copia. Mais de 500 itens para a construcao. Nao chame dentro de
+# $(...): a parada acontece aqui.
 imagem_urgentes_ler() {
-    local arq="$DG_LIB/seguranca/imagem-urgentes.json" linhas="" linha pacote versao motivo="" ok=()
+    local arq="$DG_LIB/seguranca/imagem-urgentes.json" linhas="" linha pacote versao motivo="" ok=() copia
+    local teto=500   # o mesmo numero de MAX_URGENTES_IMAGEM em seguranca/ronda/ronda.py
     IMAGEM_URGENTES=""
     [ -e "$arq" ] || [ -L "$arq" ] || return 0
     # Exatamente UM documento JSON: arquivo vazio, so espaco ou dois documentos nao servem (jq sem entrada sai com 0 e nao valida nada).
     # Ausente, valido e ruim sao tres estados: so arquivo comum (nao diretorio nem link quebrado), de ate 1 MiB, em UTF-8 de verdade
     # (o jq troca byte invalido por um caractere de substituicao e segue) e com o formato certo e valido. O resto e ruim.
-    if ! { [ -f "$arq" ] && [ "$(stat -L -c %s "$arq" 2>/dev/null || echo 9999999)" -le 1048576 ] && iconv -f UTF-8 -t UTF-8 <"$arq" >/dev/null 2>&1 \
+    copia="$(mktemp)" || falha "nao consegui criar o arquivo temporario para ler $arq; nao construi a imagem." "confira o espaco em /tmp e repita: dgclaw imagem construir --agora"
+    if ! { [ -f "$arq" ] && dd if="$arq" of="$copia" iflag=nofollow,nonblock,fullblock bs=1048577 count=1 2>/dev/null \
+           && [ "$(stat -c %s "$copia")" -le 1048576 ] && iconv -f UTF-8 -t UTF-8 <"$copia" >/dev/null 2>&1 \
            && linhas="$(jq -rs 'if length != 1 then error("documentos") else .[0] |
                             if (type == "object" and .formato == 1 and (.urgentes | type) == "array") then
                               .urgentes[] | if (type == "object" and (.pacote | type) == "string" and (.versao_minima | type) == "string" and (.gravidade | IN("explorada", "critica", "alta"))) then [.pacote, .versao_minima] | @tsv else "#INVALIDO" end
-                            else error("formato") end end' "$arq" 2>/dev/null)"; }; then
+                            else error("formato") end end' "$copia" 2>/dev/null)"; }; then
         motivo="nao consegui ler $arq (esperava um arquivo comum de ate 1 MiB, em UTF-8, com um unico documento JSON no formato 1 e a lista 'urgentes', mesmo que vazia)"
     else
         while IFS= read -r linha; do
@@ -3761,6 +3765,11 @@ imagem_urgentes_ler() {
                 break
             fi
         done <<<"$linhas"
+    fi
+    rm -f "$copia"
+    if [ -z "$motivo" ] && [ "${#ok[@]}" -gt "$teto" ]; then
+        falha "$arq tem ${#ok[@]} correcoes urgentes, mais que o teto de $teto; nao construi a imagem porque cortar a lista reinstalaria pacote vulneravel." \
+              "a imagem atual continua em uso. Para construir com os pacotes mais novos e recomecar a lista (risco: essa construcao sai sem as correcoes urgentes listadas) rode: sudo mv $arq $arq.descartado && sudo dgclaw imagem construir --agora && sudo dgclaw seguranca rodar"
     fi
     if [ -n "$motivo" ]; then
         if imagem_existe "$DG_IMAGEM_PADRAO"; then

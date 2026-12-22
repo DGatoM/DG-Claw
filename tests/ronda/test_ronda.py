@@ -3830,6 +3830,27 @@ class ImagemDosAgentes(Base):
         openssl = [x for x in self.urgentes()["urgentes"] if x["pacote"] == "openssl"]
         self.assertEqual([x["versao_minima"] for x in openssl], ["3.0.13-0ubuntu3.9"])
 
+    def test_lista_de_urgentes_acima_do_teto_e_gravada_inteira(self):
+        m = modulo_ronda()
+        lista = [{"pacote": f"p{i:04d}", "versao_minima": "1.0", "gravidade": "alta"} for i in range(m.MAX_URGENTES_IMAGEM + 1)]
+        self.assertEqual(m.limita_urgentes(list(reversed(lista))), lista, "nenhum mínimo conhecido some; quem para é a construção")
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "bin", "dgclaw"), encoding="utf-8") as f:
+            self.assertIn(f"local teto={m.MAX_URGENTES_IMAGEM} ", f.read())
+
+    def test_piso_do_node_sai_dos_intervalos_e_o_desconhecido_e_dito(self):
+        m = modulo_ronda()
+        for patched, esperado in ((">=22.24.0", ("22.24.0", False)), (">= 22.24.0 <23.0.0 || ^24.22.1", ("22.24.0", False)),
+                                  (">22.23.5", ("22.23.6", False)), ("^22.24.0", ("22.24.0", False)), ("^24.22.1", (None, False)),
+                                  ("", (None, False)), ("<23.0.0", (None, True))):
+            with self.subTest(patched=patched):
+                self.assertEqual(m.corrigida_node(patched, 22), esperado)
+        S["node"] = {"1": self.node_entrada(patched="<22.0.0")}
+        self.imagem_com_node("22.23.5-1nodesource1")
+        self.ronda("executar", "--sem-avisar")
+        como = self.achado("CVE-2026-90001")["como_corrigir"]
+        self.assertIn("Não deu para determinar a versão corrigida", como)
+        self.assertNotIn("Ainda não há correção", como)
+
     # ---- binários por origem e avisos USN
 
     def host_so_libssl(self, versao):
@@ -4018,8 +4039,8 @@ class ImagemDosAgentes(Base):
         self.ronda("executar", "--sem-avisar")
         self.assertTrue(self.json_ronda()["parcial"])
         nomes = [x["pacote"] for x in self.urgentes()["urgentes"]]
-        self.assertEqual(len(nomes), 100, "o teto vale depois da junção")
-        self.assertIn("bash", nomes, "o mais grave fica quando o teto corta")
+        self.assertEqual(len(nomes), 151, "nenhum mínimo conhecido é cortado")
+        self.assertIn("bash", nomes)
         self.assertNotIn("velho", nomes, "pacote que não existe na imagem atual não é guardado")
 
     def test_rodada_completa_sem_o_aviso_esvazia_a_lista(self):
@@ -4384,7 +4405,33 @@ class ServidorEImagem(EstadoRuim):
                     self.assertNotIn(self.CORR_SRV, texto.split("Falta também")[-1])
                 catalogo = [{"id": "apt-openssl", "tipo": "apt-pacote", "pacote": "openssl", "versao": self.CORR_SRV, "casa": {"ids": [self.AID]}}]
                 no_servidor["aliases"] = []
-                self.assertIsNotNone(m.acao_do_catalogo(no_servidor, catalogo), "a versão corrigida da imagem não veta a ação do servidor")
+                if srv:
+                    self.assertIsNotNone(m.acao_do_catalogo(no_servidor, catalogo), "a versão corrigida da imagem não veta a ação do servidor")
+                else:
+                    self.assertIsNone(m.acao_do_catalogo(no_servidor, catalogo), "sem versão corrigida no servidor, a ação de pacote não passa")
+
+    def test_visao_do_servidor_nao_herda_o_componente_da_imagem_nem_a_acao_dele(self):
+        m = modulo_ronda()
+        srv, img = self.views(self.CORR_SRV, self.CORR_IMG)
+        srv["pacote"], img["pacote"] = "pacote-b", "openssl"
+        no_servidor, _ = m.separa_origens({"id": self.AID, "key": self.AID, "aliases": [], "componente": "openssl", "afetados": [srv, img]})
+        self.assertEqual(no_servidor["componente"], "pacote-b")
+        do_a = {"id": "apt-openssl", "tipo": "apt-pacote", "pacote": "openssl", "versao": self.CORR_SRV, "casa": {"pacotes": ["openssl"]}}
+        self.assertIsNone(m.acao_do_catalogo(no_servidor, [do_a]), "ação do pacote que só existe na imagem não toca no servidor")
+        do_b = dict(do_a, casa={"pacotes": ["pacote-b"]})
+        self.assertIs(m.acao_do_catalogo(no_servidor, [do_b]), do_b)
+        sem_versao = dict(no_servidor, afetados=[dict(srv, corrigida=None)])
+        self.assertIsNone(m.acao_do_catalogo(sem_versao, [do_b]), "sem versão corrigida do alvo não há como dizer que a ação corrige")
+
+    def test_cobertura_perdida_da_imagem_vale_pelos_pacotes_e_nao_pelos_cinco_locais(self):
+        m = modulo_ronda()
+        caiu = [{"origem": m.ORIGEM_IMAGEM}]
+        ultimo = {"onde": [f"sistema: pacote p{i}" for i in range(5)]}
+        host = ["e", "openssl", "1", "servidor"]
+        self.assertTrue(m.origem_sem_cobertura({"ultimo": ultimo, "pacotes": [host, ["e", "openssl", "1", "imagem"]]}, caiu))
+        self.assertTrue(m.origem_sem_cobertura({"ultimo": ultimo, "pacotes": [host], "pacotes_cortados": True}, caiu))
+        self.assertFalse(m.origem_sem_cobertura({"ultimo": ultimo, "pacotes": [host]}, caiu))
+        self.assertTrue(m.origem_sem_cobertura({"ultimo": {"onde": [m.PREFIXO_IMAGEM + "openssl"]}}, caiu), "registro sem pacotes: caminho antigo")
 
     def test_misto_sem_correcao_no_servidor_nao_sai_do_destaque_se_a_imagem_tem_correcao(self):
         self.cenario(None, self.CORR_IMG)
