@@ -23,8 +23,11 @@ ONDE CADA REINICIO ACONTECE (os tres mundos que o _lib/inject.py conhece)
               e o Bunker usa DELETE /api/agents/:id. ⚠️ NO BUNKER O /remove APAGA O CARD.
               Por isso o runner e IDENTIFICADO antes (GET /api/saude responde com
               `agente.id`, que o Bunker nao tem) e, na duvida, o caminho e o do Bunker.
-      seguro  POST /revive (nos dois: sessao nova, a anterior guardada em
-              previousSessionId).
+      seguro  runner com revisao do diagnostico: POST /pausar (o runner confere a revisao,
+              para o terminal e segura qualquer reabertura), grava a marca e so entao
+              POST /revive (sessao nova, a anterior guardada em previousSessionId, e fim
+              da pausa). Pausa recusada: nada foi gravado. Sem revisao (pedido do dono):
+              direto o /revive.
       NUNCA systemctl aqui: reiniciar a unidade do runner sobe `claude --resume`, e o
       veneno volta junto. E o watchdog da jaula roda como usuario comum, sem permissao
       de systemctl (119 "restart FALHOU" num agente ate 01/10/2026).
@@ -222,7 +225,7 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
+def reiniciar_normal(motivo="", origem="manual", revisao=None, se_fila_travada=None):
     """`se_fila_travada` (o `desde` da trava): o runner so reinicia se ela ainda for a de agora; senao vem `mudou`."""
     m = mundo()
     if not m["pode"]:
@@ -233,7 +236,24 @@ def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
         if se_fila_travada is not None:
-            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem)
+            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem, revisao)
+        if isinstance(revisao, str) and revisao and not m["runner"]:
+            # O diagnostico leva a revisao do runner. Sem confirmar o destino, o caminho do Bunker (DELETE) apagaria um card: encerra.
+            return _sem_efeito("normal", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
+        if m["runner"] and isinstance(revisao, str) and revisao:
+            # Reinicio de um diagnostico: o runner confere a revisao e recusa (409, REVISAO_DIFERENTE) sem parar nada se o estado ja mudou.
+            st, corpo = inject._bunker_pedir(f"/api/agents/{cid}/reiniciar", {"revisao": revisao})
+            if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
+                return _sem_efeito("normal", "a sessão já é outra desde o diagnóstico (o runner recusou parar o terminal novo)")
+            if st not in (200, 202):
+                return falha("normal", f"o runner recusou reiniciar ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
+                             "Tente de novo em alguns segundos.")
+            ok, _c, porque = esperar_de_pe(m)
+            pulso_write("reinicio", "ok" if ok else "erro", f"normal ({origem}): {porque or 'de pe'}")
+            return {"ok": True, "acao": "normal", "dePe": ok, "mundo": "runner",
+                    "frase": "Ele foi reiniciado e volta na mesma conversa." if ok else
+                             f"Pedi para ele voltar, mas ainda não confirmei que voltou: {porque}.",
+                    "motivo": None if ok else porque}
         if vivo:
             rota = f"/api/agents/{cid}/remove" if m["runner"] else f"/api/agents/{cid}"
             st, corpo = _pedir_metodo("DELETE", rota)
@@ -269,9 +289,11 @@ def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
             "motivo": None}
 
 
-def _reiniciar_se_travada(m, cid, vivo, desde, origem):
+def _reiniciar_se_travada(m, cid, vivo, desde, origem, revisao=None):
     """Um pedido so, conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode ter mandado parar."""
-    st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}") if vivo else (409, None))
+    # Com a revisao do diagnostico, um turno que comecou e acabou no meio do caminho tambem invalida o pedido.
+    dados = {"revisao": revisao} if isinstance(revisao, str) and revisao else {}
+    st, corpo = (inject._bunker_pedir(f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}", dados) if vivo else (409, None))
     if st == 409:
         log("reinicio desnecessario: a fila ja nao esta travada ou o terminal foi parado")
         return {"ok": False, "acao": "normal", "mudou": True, "motivo": "a fila ja nao esta travada",
@@ -304,6 +326,14 @@ def _pedir_metodo(metodo, rota):
         return st, json.loads(bruto)
     except ValueError:
         return st, None
+
+
+def _sem_efeito(acao, motivo):
+    """A tentativa terminou sem parar nem gravar nada (revisao velha, destino nao confirmado, pausa recusada): o vigia nao conta
+    reinicio nem avisa o dono, e olha de novo na proxima rodada."""
+    r = falha(acao, motivo, "Nada foi parado nem gravado. O próximo ciclo do vigia olha de novo.")
+    r["semEfeito"] = True
+    return r
 
 
 def falha(acao, motivo, como=None):
@@ -433,7 +463,7 @@ def checar():
     return out
 
 
-def reiniciar_seguro(motivo="", origem="manual", dry_run=False):
+def reiniciar_seguro(motivo="", origem="manual", dry_run=False, revisao=None):
     ws = workspace()
     dg = dgclaw_dir()
     dg.mkdir(parents=True, exist_ok=True)
@@ -446,16 +476,42 @@ def reiniciar_seguro(motivo="", origem="manual", dry_run=False):
         return falha("seguro", "já existe um reinício em modo de segurança em andamento",
                      "Espere ele terminar (leva até dois minutos).")
     try:
-        return _reiniciar_seguro(ws, dg, motivo, origem, dry_run)
+        return _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao)
     finally:
         fcntl.flock(fh, fcntl.LOCK_UN)
         fh.close()
 
 
-def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
+def _pausa_recusada(st, corpo, sessao_do_diagnostico):
+    """None quando o runner pausou. Senao o resultado do reinicio: sem efeito (nada mudou) ou falha que o dono precisa saber.
+    Em nenhum dos casos se grava arquivo."""
+    if st == 200 and isinstance(((corpo or {}).get("data") or {}).get("revisao"), str):
+        return None
+    codigo = (corpo or {}).get("code")
+    detalhe = codigo or (corpo or {}).get("error") or "sem resposta"
+    como = {"TERMINAL_NAO_MORREU": "Confira o processo do agente no servidor.",
+            "SEM_TRAVA_DO_VIGIA": "Confira o processo do agente no servidor.",
+            "QUARENTENA_NAO_GRAVADA": "Confira o espaço em disco e a permissão da pasta do agente no servidor.",
+            "TRAVA_NAO_CONFERIDA": "Confira no servidor se o comando flock existe e se o runner consegue ler .dgclaw/modo-seguro.lock."}
+    if codigo in como:
+        return falha("seguro", f"o runner não conseguiu pausar a sessão ({detalhe}); nada foi gravado", como[codigo])
+    if st in (0, 200) or st >= 500:
+        # Nao sei se o runner parou o terminal: so fica sem efeito se a MESMA conversa continua de pe (em pausa nao ha terminal).
+        card = inject._bunker_estado()
+        if not (card and inject._bunker_vivo(card) and card.get("sessionId") == sessao_do_diagnostico):
+            return falha("seguro", f"não sei se o runner pausou a sessão ({st}: {detalhe}) e não confirmei que ela continua de pé; "
+                                   "nada foi gravado", "Confira o agente no painel.")
+    return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi gravado")
+
+
+def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
         return falha("seguro", m["motivo"], m.get("comoResolver"))
+    # Pedido manual: a revisao e a do card lido em mundo(), ANTES de montar o plano. Se a conversa trocar depois, o /pausar recusa.
+    manual = not (isinstance(revisao, str) and revisao)
+    if manual and m["modo"] == "bunker":
+        revisao = (m.get("card") or {}).get("revisao")
 
     pub, interno = saude_sessao.diagnosticar(slug(), checar_login=False)
     transcript = interno.get("transcript")
@@ -481,6 +537,22 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
                 "frase": "Simulação: nada foi alterado."}
 
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
+
+    # 0. PAUSA. Com a revisao (do diagnostico, ou do card no pedido manual), o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
+    # reabertura enquanto este processo segura a trava do modo seguro. So depois disso se grava quarentena, fio, marca e memoria.
+    revisao_do_revive = None
+    if m["modo"] == "bunker" and isinstance(revisao, str) and revisao:
+        # So o runner publica revisao no card: no pedido manual ela basta, mesmo que a consulta a /api/saude tenha falhado.
+        if not manual and not m.get("runner"):
+            return _sem_efeito("seguro", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
+        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": revisao}, timeout=30)
+        recusa = _pausa_recusada(st, corpo, sessao_anterior)
+        if recusa:
+            if manual and recusa.get("semEfeito"):
+                # Quem pediu e uma pessoa: toda recusa e falha visivel.
+                return falha("seguro", recusa["motivo"], "Tente o modo de segurança de novo em um minuto.")
+            return recusa
+        revisao_do_revive = corpo["data"]["revisao"]
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
     quarentena = None
@@ -540,7 +612,29 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run):
 
     # 4. sessao NOVA.
     if m["modo"] == "bunker":
-        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", {}, timeout=60)
+        # Com a pausa, o /revive leva a revisao dela e encerra a pausa. Recusado (409), a marca ja esta gravada, e isso e dito
+        # ao dono (marcaGravada), em vez de desfeito com o agente vivo.
+        pedido = {"revisao": revisao_do_revive} if revisao_do_revive else {}
+        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
+        codigo = (corpo or {}).get("code") if st == 409 else None
+        if codigo in ("CANCELADO_PELO_DONO", "MODO_SEGURO_EM_ANDAMENTO"):
+            # Nao e falha, e nao ha sessao para receber recado agora: o dono apertou Parar durante a gravacao, ou o runner
+            # reiniciou no meio dela e ele mesmo abre a conversa nova quando a trava soltar.
+            cancelado = codigo == "CANCELADO_PELO_DONO"
+            porque = ("cancelado pelo dono" if cancelado
+                      else "o runner reiniciou no meio e abre a conversa nova quando a trava soltar")
+            marca["reinicio"] = {"ok": not cancelado, "em": iso(), "motivo": porque}
+            marca["recado"] = {"entregue": False, "confirmado": False, "em": iso(), "motivo": porque}
+            escrever_atomico(marca_path(), json.dumps(marca, ensure_ascii=False, indent=2))
+            pulso_write("modo-seguro", "ok", f"{origem}: {porque}")
+            log(f"modo de segurança: {porque}; a marca fica gravada e o recado não é enviado")
+            if cancelado:
+                extra = {"cancelado": True,
+                         "frase": "Você apertou Parar: o modo de segurança ficou marcado e ele só volta quando você mandar uma mensagem."}
+            else:
+                extra = {"recadoEntregue": False, "recadoConfirmado": False, "motivo": porque,
+                         "frase": "Ele volta em modo de segurança em instantes, mas o recado não foi entregue. Mande uma mensagem simples para ele."}
+            return {"ok": True, "acao": "seguro", "marcaGravada": True, "mundo": plano["mundo"], **extra}
         ok_r = st == 200 and (corpo or {}).get("success") is not False
         erro_r = "" if ok_r else f"o /revive respondeu {st}: {(corpo or {}).get('error') or 'sem detalhe'}"
     else:

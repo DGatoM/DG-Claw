@@ -62,6 +62,8 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
   return null;
 }
 
+const ABRIR_SEM_BLOQUEAR = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+
 /**
  * Lê a primeira linha (session_meta) de um rollout. Ela carrega o `base_instructions`
  * inteiro (dezenas de KB) e pode não caber na janela de leitura; nesse caso o
@@ -70,8 +72,10 @@ export function acharRolloutPorId(sessionId: string, codexHome: string, maxDias 
 export function lerMetaDoRollout(arquivo: string): { id: string | null; cwd: string | null; criadoEm: number | null } | null {
   let cabeca = "";
   try {
-    const fd = fs.openSync(arquivo, "r");
+    const fd = fs.openSync(arquivo, ABRIR_SEM_BLOQUEAR);
     try {
+      // Um FIFO no lugar do rollout travaria o laço inteiro do runner.
+      if (!fs.fstatSync(fd).isFile()) return null;
       const buf = Buffer.alloc(256 * 1024);
       const lidos = fs.readSync(fd, buf, 0, buf.length, 0);
       cabeca = buf.subarray(0, lidos).toString("utf8");
@@ -159,14 +163,21 @@ export function descobrirRollout(
 }
 
 /** Os eventos internos que a Sessao já entende (os mesmos que o hook do Claude traz). */
-export type EventoInterno = "UserPromptSubmit" | "PreToolUse" | "Stop" | "TextoDoUsuario" | "Compactado";
+export type EventoInterno = "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop" | "TextoDoUsuario" | "Compactado";
 
 export interface EventoDoRollout {
   evento: EventoInterno;
   em: number;
   ferramenta?: string;
+  /** O `call_id` da chamada (PreToolUse) ou do resultado (PostToolUse): liga a resposta à pergunta que ela encerra. */
+  callId?: string;
   /** Só em "TextoDoUsuario": o texto da mensagem do usuário gravada no turno (a que o Codex recebeu de verdade). */
   texto?: string;
+}
+
+function idDaChamada(payload: unknown): { callId?: string } {
+  const id = (payload as { call_id?: unknown } | null)?.call_id;
+  return typeof id === "string" && id !== "" ? { callId: id } : {};
 }
 
 /** Uma linha do rollout vira, ou não, um evento de status. `task_started` é o RECIBO do
@@ -194,8 +205,10 @@ export function eventoDoRollout(registro: unknown): EventoDoRollout | null {
     if (texto.trim() !== "") return { evento: "TextoDoUsuario", em, texto };
   }
   if (r.type === "response_item" && (tipo === "function_call" || tipo === "custom_tool_call")) {
-    return { evento: "PreToolUse", em, ferramenta: typeof r.payload?.name === "string" ? r.payload.name : undefined };
+    return { evento: "PreToolUse", em, ferramenta: typeof r.payload?.name === "string" ? r.payload.name : undefined, ...idDaChamada(r.payload) };
   }
+  // A resposta de uma ferramenta (inclusive a da pergunta `request_user_input`): prova que a espera acabou.
+  if (r.type === "response_item" && (tipo === "function_call_output" || tipo === "custom_tool_call_output")) return { evento: "PostToolUse", em, ...idDaChamada(r.payload) };
   return null;
 }
 
@@ -282,6 +295,10 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
   let ocupado = false;
   let arquivo: string | null = null;
   let deslocamento = 0;
+  // Logo depois da última quebra de linha consumida: é daqui que se volta a um rollout, sem perder a linha que estava pela metade.
+  let confirmado = 0;
+  // Posição já consumida de cada rollout que este vigia deixou para trás.
+  const consumido = new Map<string, number>();
   let resto = "";
   // Um caractere multibyte pode ficar cortado na fronteira de dois blocos: o decodificador guarda os bytes soltos para o bloco
   // seguinte. É um por arquivo e recomeça quando o arquivo troca ou é truncado.
@@ -293,11 +310,16 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
     try {
       const proximo = op.resolverArquivo();
       if (!proximo) return;
-      fd = await fs.promises.open(proximo, "r");
+      fd = await fs.promises.open(proximo, ABRIR_SEM_BLOQUEAR);
       const st = await fd.stat();
+      if (!st.isFile()) throw new Error(`${proximo} não é um arquivo regular`);
       if (proximo !== arquivo || st.size < deslocamento) {
+        // Voltar a um rollout já lido (A, B, A) continua da posição consumida, sem reprocessar os eventos da primeira passagem.
+        if (arquivo !== null && proximo !== arquivo) consumido.set(arquivo, confirmado);
+        const guardado = proximo !== arquivo ? consumido.get(proximo) : undefined;
         arquivo = proximo;
-        deslocamento = op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        deslocamento = guardado !== undefined && guardado <= st.size ? guardado : op.lerDesdeOInicio?.(proximo) ? 0 : Math.max(0, st.size - 1024 * 1024);
+        confirmado = deslocamento;
         resto = "";
         decodificador = new StringDecoder("utf8");
       }
@@ -306,6 +328,8 @@ export function vigiarRollout(op: OpcoesDoVigia, blocoBytes: number = BLOCO_DO_R
       const buf = Buffer.alloc(Math.min(fim - deslocamento, blocoBytes));
       const { bytesRead } = await fd.read(buf, 0, buf.length, deslocamento);
       if (bytesRead === 0) break;
+      const quebra = buf.subarray(0, bytesRead).lastIndexOf(0x0a);
+      if (quebra >= 0) confirmado = deslocamento + quebra + 1;
       deslocamento += bytesRead;
       const linhas = (resto + decodificador.write(buf.subarray(0, bytesRead))).split("\n");
       resto = linhas.pop() ?? "";

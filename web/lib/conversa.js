@@ -467,6 +467,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const desde = ant && ant.chave === chave ? ant.desde : iso(agoraMs);
     atividadeAnterior.set(agente.slug, { chave, desde });
     est.desde = est.estado === 'ocioso' ? null : desde;
+    // Volta automática que o dono ainda pode cancelar: sem terminal não há turno, mas o Parar vale.
+    if (r.ok && ((r.estado.vida && r.estado.vida.situacao === 'esperando') || (r.estado.emPausa === true && r.estado.paradoPeloDono !== true))) {
+      est.retomada_cancelavel = true;
+    }
     // Só quando o runner informa a fila (runner antigo não informa): a tela usa isto para manter o aviso "na fila".
     if (r.ok && Array.isArray(r.estado.naFila)) {
       const parcial = typeof r.estado.naFilaTotal === 'number' && r.estado.naFilaTotal > r.estado.naFila.length;
@@ -907,6 +911,12 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     }
     // Só vale como entregue um 200 com success:true e data.enviado:true; qualquer outro 2xx é entrega incerta.
     const d = c.data && typeof c.data === 'object' ? c.data : null;
+    // Sem terminal, o runner confirma que cancelou o que ia abrir: nenhum Esc foi escrito. Lista fechada, como os codes acima.
+    if (r.status === 200 && c.success === true && d && d.enviado === false && ['a pausa do vigia', 'a subida em preparo', 'a retomada automática'].includes(d.cancelou)) {
+      log('info', `Parar ${agente.slug} (por ${quem}): o runner cancelou ${d.cancelou}; não havia terminal aberto.`);
+      const mensagem = `${agente.nome} não tinha terminal aberto. Cancelei a volta dele: o terminal não abre sozinho agora.`;
+      return { status: 200, corpo: { ok: true, agente: agente.slug, cancelado: true, trabalhando: false, mensagem } };
+    }
     if (r.status !== 200 || c.success !== true || !d || d.enviado !== true) {
       return incerto(`o runner respondeu HTTP ${r.status} sem confirmar o envio`);
     }

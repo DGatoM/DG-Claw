@@ -115,6 +115,13 @@ Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `c
 `pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, converse com ele sobre o que você usa
 de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar). Se nenhum conector aparece, nem os que {{DONO}} permitiu (como o Gmail), o `.claude.json` da sua casa pode estar ilegível. Não abra o arquivo: a causa está no seu `runner.log`, nas linhas `sessao-leve` (seção "Conectores que sumiram" de `docs/AGENTE-REFERENCIA.md`). Conte a {{DONO}} só a causa, sem valores; sem terminal, diga isso a ele. Quem corrige o arquivo é {{DONO}} ou o Admin, a partir do seu relato.
 
+**Recado de retomada.** Se chegar um recado `<plataforma recado="retomada">`, a sessão caiu ou travou e a plataforma reiniciou você na
+mesma conversa; ele não foi escrito por {{DONO}}. Confira no histórico o que você fazia (se a pessoa escreveu depois, vale o mais novo)
+e, antes de repetir qualquer ação com efeito fora (mensagem, e-mail, pagamento, publicação, apagar, reiniciar serviço), confira se ela já
+aconteceu; na dúvida, pergunte. Se o trabalho terminou ou foi interrompido, não continue: só avise que voltou. Se esperava uma decisão de
+{{DONO}}, refaça a pergunta. Se o recado mandar apenas conferir, não continue nada: diga a {{DONO}}, no canal onde ele pediu o trabalho,
+que o serviço reiniciou no meio de um trabalho e pergunte se deve continuar. Sem trabalho interrompido no histórico, ignore o recado.
+
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
 `/opt/dgclaw/app/docs/AGENTE-REFERENCIA.md`.
 

@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentConfig, AgentStatus } from "./tipos.js";
 import { log } from "./logger.js";
+import { gravarDuravel } from "./fila-ocioso.js";
 
 /** O AgentConfig do shared não conhece `promptHooks` (comandos extras do evento
  *  UserPromptSubmit). Estendido aqui, e não no shared, para o runner continuar
@@ -201,6 +202,13 @@ export interface EstadoPersistido {
    *  CLI e a conta que o criaram, então uma mudança de provedor ou de auth no boot
    *  abre conversa nova (ver Sessao.subir). */
   escolha?: { provedor: string; auth: string; modelo: string } | null;
+  quarentena?: Quarentena | null;
+}
+
+/** A conversa que o modo seguro isolou. `naoReabrir`: o dono apertou Parar, e nem o fim da pausa nem o boot abrem a sessão. */
+export interface Quarentena {
+  sessionId: string | null;
+  naoReabrir?: true;
 }
 
 function exigir(nome: string): string {
@@ -315,7 +323,9 @@ export function lerEstado(arquivo: string = STATE_FILE): EstadoPersistido {
   }
 }
 
-export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string = STATE_FILE): void {
+/** Devolve true se gravou. A falha vai para o log, e quem não pode seguir sem a gravação confere o retorno. Com `duravel`, só devolve
+ *  true depois do fsync do arquivo e da pasta: é para o que precisa sobreviver a uma queda de energia (a quarentena). */
+export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string = STATE_FILE, duravel = false): boolean {
   const atual = lerEstado(arquivo);
   const novo: EstadoPersistido = { ...atual, ...estado, atualizadoEm: Date.now() };
   try {
@@ -323,9 +333,15 @@ export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string 
     // Grava por arquivo temporário + rename: um corte de energia no meio da
     // escrita deixaria um JSON pela metade, e o próximo boot perderia o
     // sessionId (que é a conversa inteira do cliente).
-    const tmp = `${arquivo}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(novo, null, 2) + "\n");
-    fs.renameSync(tmp, arquivo);
+    const texto = JSON.stringify(novo, null, 2) + "\n";
+    if (duravel) {
+      gravarDuravel(arquivo, texto, 0o666);
+    } else {
+      const tmp = `${arquivo}.tmp`;
+      fs.writeFileSync(tmp, texto);
+      fs.renameSync(tmp, arquivo);
+    }
+    return true;
   } catch (err) {
     log.erro(
       "estado",
@@ -333,5 +349,6 @@ export function gravarEstado(estado: Partial<EstadoPersistido>, arquivo: string 
       `conferir permissão de escrita na pasta. Sem isso o agente perde o vínculo com a ` +
         `sessão no próximo restart e volta como conversa nova`,
     );
+    return false;
   }
 }

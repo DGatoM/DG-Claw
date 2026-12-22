@@ -763,6 +763,8 @@ def _diagnosticar(slug, jsonl, agora, checar_vida, vivo, interno):
                     "Não consegui falar com a plataforma que hospeda o agente, então não sei como ele está.",
                     "Espere um minuto. Se continuar, avise quem cuida do sistema.", agora), interno
             interno["cardStatus"] = card.get("status")
+            # A revisao do card que este diagnostico usou: e com ela que o vigia pede a pausa.
+            interno["revisao"] = card.get("revisao")
             vivo = inject._bunker_vivo(card)
             if not vivo:
                 erro = " ".join(str(card.get(k) or "") for k in ("error", "statusReason"))

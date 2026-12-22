@@ -2,7 +2,8 @@
 
 ## O que é
 
-O botão **Parar** aparece na faixa "está trabalhando" da conversa e faz o mesmo que apertar **Esc** no terminal do
+O botão **Parar** aparece na faixa de atividade da conversa (quando o agente está trabalhando ou quando há uma volta
+automática a cancelar) e faz o mesmo que apertar **Esc** no terminal do
 agente: se ele estava no meio de um turno, o turno costuma parar em instantes (um comando que estava rodando pode continuar executando), a sessão continua aberta e a conversa não se
 perde. A próxima mensagem entra normalmente. Não pede confirmação.
 
@@ -37,6 +38,10 @@ de escolha, a conversa já tem os botões próprios desses cartões.
 `trabalhando` é sempre `true` no sucesso: o runner só manda o Esc quando o agente está no estado `working`. Fora disso a
 resposta é 409 `NAO_TRABALHANDO` e nada é enviado. O sucesso só vale com HTTP 200, `success: true` e `data.enviado: true`; qualquer
 outra resposta 2xx é tratada como entrega incerta (504).
+
+Sem terminal aberto, mas com a volta do agente em preparo (ele ainda abrindo, ou parado pelo modo de segurança), o Parar
+cancela essa volta. O mesmo vale na espera da retomada automática
+depois de uma queda: ele só volta quando o dono mandar uma mensagem. Nenhum Esc é escrito, e a resposta é 200 com `cancelado: true` e `trabalhando: false`, sem `enviado_em`.
 
 ### Erros
 

@@ -426,7 +426,9 @@ class TestRodadaCompleta(Base):
         from unittest import mock
         self.mock = mock
         self.diagnosticar_real = ss.diagnosticar
-        self.card = None
+        # No mundo bunker `alive` sai do card (o mesmo que a vida do runner usa): sem card a sessao conta como morta.
+        # O card padrao e o de uma sessao viva e sem o campo `vida` (runner antigo).
+        self.card = {"status": "idle"}
         self.regs = []
         self.agora_min = 10
         pat = [

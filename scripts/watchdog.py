@@ -53,7 +53,13 @@ Duas coberturas, ambas com o MESMO cap anti-storm:
      (campo proprio do state, nao o saude_avisado) e grava saude.json com so_observou. Vale com
      auto-recovery=off. So no Claude, com o transcript medido e mudo (Codex ou sem medicao nao avisa). So no mundo bunker.
 
-  5) FILA TRAVADA: o runner parou de entregar mensagens ao agente. Vale quando o card traz `filaTravada` ha mais de
+  5) VIDA DO RUNNER (a sessao principal que cai ou congela): o proprio runner reinicia sozinho, com
+     limite e espera crescente (runner/src/sessao/vida.ts) e publica `vida` no card. Com situacao
+     esperando/reiniciando/congelado este vigia NAO reinicia nesta rodada (dois reinicios em cima do mesmo
+     PTY derrubariam a retomada), mas so por 10 minutos desde o `em` da vida: depois disso o runner pode estar travado e o
+     vigia volta a agir. Com `desistiu` tambem nao reinicia, e avisa o dono UMA vez por incidente (campo proprio do state:
+     vida_desistiu_avisada). O diagnostico que pede o modo seguro vence tudo isso. So no mundo bunker.
+  6) FILA TRAVADA: o runner parou de entregar mensagens ao agente. Vale quando o card traz `filaTravada` ha mais de
      DGCLAW_FILA_TRAVADA_MIN (3) min ou, sem depender do runner, quando o agente esta "idle" com a mensagem mais antiga
      da fila e o card parados ha mais de DGCLAW_FILA_PARADA_MIN (15) min. Claude e Codex, so no mundo bunker. REINICIA
      (mesmo cap) e avisa que as mensagens estao guardadas. Com auto-recovery=off so avisa; com `podeReiniciar` falso
@@ -247,17 +253,19 @@ def service_is_enabled(service: str) -> bool:
     return r.returncode == 0 and r.stdout.strip() == "enabled"
 
 
-def do_restart(service: str, se_fila_travada=None):
-    """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo).
+def do_restart(service: str, revisao=None, se_fila_travada=None):
+    """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo, sem_efeito): sem_efeito quando o runner recusou a revisao
+    velha (ou o destino nao foi confirmado, ou a fila ja nao esta travada) e nada foi parado.
     Mundo bunker: por HTTP, pelo _lib/reinicio.py (parar + /resume); nada de systemctl,
     que na jaula nem tem permissao. Fora dele: systemctl, com sudo -n se nao for root."""
     if se_fila_travada is not None and inject.resolve_mode() != "bunker":
-        return None, "o agente ja nao esta no runner"  # sem o runner nao ha quem confira a trava
+        return False, "o agente ja nao esta no runner", True  # sem o runner nao ha quem confira a trava
     if inject.resolve_mode() == "bunker":
-        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog",
+        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog", revisao=revisao,
                                       se_fila_travada=se_fila_travada)
-        return (None if r.get("mudou") else bool(r.get("ok"))), r.get("motivo") or ""  # ok com motivo: sem confirmar a volta
-    return reinicio._systemctl("restart", service)
+        return bool(r.get("ok")), r.get("motivo") or "", bool(r.get("semEfeito") or r.get("mudou"))  # ok com motivo: sem confirmar a volta
+    ok, erro = reinicio._systemctl("restart", service)
+    return ok, erro, False
 
 
 # ─── heuristica de turno travado (sem tmux capture-pane) ──────────────────────
@@ -320,12 +328,17 @@ def observe_only(service, reason, state, state_path) -> str:
 
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
-def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min,
+def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min, exigir_morta=False, card_diag=None,
                     fim_do_aviso="Se voce mandou msg e nao respondeu, reenvia.", ao_avisar=None,
                     se_fila_travada=None) -> str:
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
     NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
+    Antes de tudo relê o card: se o runner assumiu a sessao (ou ela foi parada a pedido) desde a primeira consulta, nao reinicia.
     `fim_do_aviso` fecha o aviso de reinicio; `ao_avisar(entregue)` recebe se o aviso chegou."""
+    recusa = _releitura_final(exigir_morta, card_diag)
+    if recusa:
+        return recusa
+
     def avisar(msg):
         entregue = notify_owner(msg)
         if ao_avisar:
@@ -346,10 +359,14 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             save_state(state_path, state)
         return f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei"
 
-    ok, erro = do_restart(service, se_fila_travada) if se_fila_travada is not None else do_restart(service)
-    if ok is None:  # o runner conferiu na hora e nao parou nada: nao conta no cap nem vira aviso
+    revisao = card_diag.get("revisao") if isinstance(card_diag, dict) else None
+    ok, erro, sem_efeito = (do_restart(service, revisao) if se_fila_travada is None
+                            else do_restart(service, revisao, se_fila_travada))
+    if sem_efeito:
+        # O runner recusou por o estado ter mudado (ou o destino nao foi confirmado): nenhum terminal foi parado, entao nao conta na
+        # cota de reinicios, nao gera alerta e a rodada termina. O proximo ciclo olha de novo.
         save_state(state_path, state)
-        return f"NAO reiniciei: {erro}"
+        return f"NAO reiniciei: {erro}" if se_fila_travada is not None else f"nao reiniciei ({reason}): {erro}"
     state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
@@ -502,6 +519,104 @@ def cuidar_da_fila_parada(card, diag, ctx, transcript_epoch=None):
     return True, "fila parada, so observei (aviso NAO saiu, tento de novo na proxima rodada)", diag
 
 
+# Lista fechada: o card do runner e texto de fora, e a causa so entra no aviso por aqui.
+_VIDA_CAUSAS = {"caiu": "caiu", "congelado": "congelou", "nao_abriu": "nao abriu"}
+_VIDA_CUIDANDO = ("esperando", "reiniciando", "congelado")
+# Quanto tempo o vigia deixa o runner cuidar sozinho (a partir do `em` da vida publicada). Depois disso o runner pode estar travado
+# no meio da retomada, e o vigia volta a agir.
+_VIDA_PRAZO_MS = 10 * 60 * 1000
+
+
+def _pede_modo_seguro(diag):
+    """O diagnostico externo pede a quarentena da conversa (modo de seguranca)? Esse pedido vence a retomada do runner."""
+    if not isinstance(diag, dict):
+        return False
+    tipo = diag.get("tipo")
+    return (tipo in ("recusa", "contexto") and diag.get("estado") == "inativo") or \
+           (tipo == "sessao_caida" and diag.get("recomendacao") == "modo_seguro")
+
+
+def _vida_vencida(vida):
+    """O runner esta ha mais de 10 minutos na mesma situacao de cuidado (`em`)? Sem `em` valido, nao se sabe: vale como vencida."""
+    try:
+        return time.time() * 1000 - int(vida.get("em")) > _VIDA_PRAZO_MS
+    except (TypeError, ValueError):
+        return True
+
+
+def _runner_cuida_da_vida(card):
+    """True quando o runner e novo (publica o campo `vida`, a chave existe mesmo com null) E cuida da situacao: a vida esta
+    publicada (esperando, reiniciando, congelado, desistiu) ou a sessao esta parada/resumable (queda ou parada pedida, que o
+    runner respeita). Um `errored` com vida null (preparo-falhou e afins) o runner nao reinicia: ai vale o comportamento antigo."""
+    if not isinstance(card, dict) or "vida" not in card:
+        return False
+    vida = card.get("vida")
+    if isinstance(vida, dict) and vida.get("situacao") in _VIDA_CUIDANDO and _vida_vencida(vida):
+        return False
+    return vida is not None or card.get("status") in ("resumable", "stopped")
+
+
+def _vida_em_andamento(card):
+    vida = card.get("vida") if isinstance(card, dict) else None
+    return isinstance(vida, dict) and vida.get("situacao") in _VIDA_CUIDANDO and not _vida_vencida(vida)
+
+
+def cuidar_da_vida(card, ctx, pede_seguro=False):
+    """O runner cuida da propria sessao (queda, congelamento): devolve (tratado, veredito).
+
+    esperando/reiniciando/congelado: o runner esta reiniciando sozinho, nao reiniciamos nesta rodada.
+    desistiu: nao reiniciamos (o runner ja esgotou as tentativas, ou o auto-recovery esta desligado) e
+    avisamos o dono uma vez por incidente. O incidente e o `em` da vida publicada; o campo
+    vida_desistiu_avisada so e gravado se o aviso CHEGOU, e sai quando a vida deixa de ser `desistiu`."""
+    state, state_path = ctx["state"], ctx["state_path"]
+    vida = card.get("vida") if isinstance(card, dict) else None
+    situacao = vida.get("situacao") if isinstance(vida, dict) else None
+    if pede_seguro:
+        # O diagnostico que pede a quarentena vence: o runner nao retoma uma conversa que o diagnostico mandou isolar.
+        return False, ""
+    if situacao in _VIDA_CUIDANDO and _vida_vencida(vida):
+        # Mais de 10 minutos em esperando/reiniciando/congelado: o runner pode estar travado, o vigia volta a agir.
+        return False, ""
+    if situacao in _VIDA_CUIDANDO:
+        return True, f"o runner esta cuidando da sessao ({situacao}), nao reiniciei"
+    if situacao != "desistiu":
+        if card and state.pop("vida_desistiu_avisada", None) is not None:
+            save_state(state_path, state)
+        return False, ""
+    try:
+        incidente = int(vida.get("em") or 0)
+    except (TypeError, ValueError):
+        incidente = 0
+    if state.get("vida_desistiu_avisada") == incidente:
+        return True, "o runner desistiu de reiniciar a sessao, so observei (dono ja avisado)"
+    causa = _VIDA_CAUSAS.get(vida.get("causa"), "parou")
+    try:
+        tentativas = int(vida.get("tentativas") or 0)
+    except (TypeError, ValueError):
+        tentativas = 0
+    # O runner publica o motivo da desistencia (lista fechada). Runner antigo nao publica: ai vale a contagem de tentativas.
+    motivo = vida.get("motivo") if vida.get("motivo") in ("desligado", "limite", "sem_gravar", "sem_progresso") else None
+    if motivo is None:
+        motivo = "desligado" if tentativas == 0 else "limite"
+    if motivo == "desligado":
+        resumo = (f"a sessao do agente {causa} e o auto-recovery esta desligado "
+                  f"(DGCLAW_AUTO_RECOVERY=off), entao o runner nao reiniciou")
+    elif motivo == "sem_progresso":
+        resumo = (f"a sessao do agente {causa} e o runner ja reiniciou {tentativas} vezes seguidas sem que nenhum trabalho "
+                  f"terminasse entre uma e outra, entao parou de tentar sozinho")
+    elif motivo == "sem_gravar":
+        resumo = (f"a sessao do agente {causa} e o runner nao conseguiu gravar o proprio estado "
+                  f"(falta de espaco em disco ou de permissao na pasta de estado), entao nao reiniciou")
+    else:
+        resumo = f"a sessao do agente {causa} e o runner desistiu depois de {tentativas} tentativas de reiniciar"
+    if notify_owner(f"⚠️ Watchdog DG Claw: {resumo}. Nao reiniciei por conta propria. "
+                    f"Para voltar, use o botao Reiniciar do painel."):
+        state["vida_desistiu_avisada"] = incidente
+        save_state(state_path, state)
+        return True, "o runner desistiu de reiniciar a sessao, so observei e avisei o dono"
+    return True, "o runner desistiu de reiniciar a sessao, so observei (aviso NAO saiu, tento de novo na proxima rodada)"
+
+
 # ─── fila travada: o runner parou de entregar mensagens ───────────────────────
 
 _STATUS_FORA_DO_AR = ("spawning", "stopped", "errored", "completed", "resumable")
@@ -632,7 +747,7 @@ def cuidar_da_fila_travada(card, diag, ctx):
         ctx["service"], f"parou de receber mensagens ({resumo})", state, state_path, now, ctx["max_restarts"],
         ctx["window_min"], ao_avisar=avisado,
         fim_do_aviso="As mensagens que esperavam estão guardadas e são entregues sozinhas, na ordem, sem reenviar.",
-        se_fila_travada=t["desde"])
+        se_fila_travada=t["desde"], card_diag=card)
     if veredito.startswith("NAO reiniciei"):
         incidente["recusas"] = incidente.get("recusas", 0) + 1
         save_state(state_path, state)
@@ -859,6 +974,53 @@ def _avisar_uma_vez(state, state_path, chave, msg) -> str:
     return "aviso NAO saiu"
 
 
+# Campo do card que identifica a revisao do estado (terminal, parada e turno): o runner o publica como texto.
+_CARD_GERACAO = ("revisao",)
+
+
+def _card_mudou(diag, novo) -> bool:
+    """O card da releitura ainda mostra a mesma situacao do diagnostico? Mesmo status e, nos campos de geracao que o card tiver,
+    o mesmo valor. Sem card do diagnostico (ou da releitura), nao ha com o que comparar."""
+    if not isinstance(diag, dict) or not isinstance(novo, dict):
+        return False
+    if diag.get("status") != novo.get("status"):
+        return True
+    return any(k in diag and diag.get(k) != novo.get(k) for k in _CARD_GERACAO)
+
+
+def _releitura_final(exigir_morta=False, card_diag=None):
+    """UMA releitura do card logo antes de QUALQUER reinicio, avaliada por inteiro sobre o mesmo objeto: o runner pode ter passado a
+    cuidar da sessao, ter desistido de vez ou a sessao pode ter sido parada a pedido (resumable/stopped com vida null) desde a
+    primeira consulta da rodada. Com `exigir_morta` (reinicio por sessao MORTA) so reinicia se o card ainda a mostra morta: uma
+    sessao que ja voltou (working, idle...) com `vida` null nao e "assumida" pelo runner, mas tambem nao esta morta, e reiniciar o
+    servico pararia o terminal novo. Devolve o veredito de quem nao reinicia, ou None. So no mundo bunker; sem card (runner fora)
+    vale a decisao anterior."""
+    if inject.resolve_mode() != "bunker":
+        return None
+    novo = inject._bunker_estado()
+    if not isinstance(novo, dict):
+        return None
+    if _card_mudou(card_diag, novo):
+        return "nao reiniciei: o card mudou desde o diagnostico (outro estado ou outro terminal), entao o diagnostico nao vale mais"
+    if novo.get("revisao") and not (isinstance(card_diag, dict) and card_diag.get("revisao")):
+        # Sem a revisao o pedido sairia sem protecao e pararia o terminal que acabou de voltar. Runner antigo nao a publica e segue.
+        return "nao reiniciei: o diagnostico foi feito sem a revisao do estado; olho de novo na proxima rodada"
+    if _runner_cuida_da_vida(novo):
+        return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
+    if exigir_morta and inject._bunker_vivo(novo):
+        return "nao reiniciei: a ultima leitura do card mostra a sessao viva (ela se recuperou desde a primeira consulta)"
+    return None
+
+
+def _runner_assumiu_a_vida(card_diag=None):
+    """O runner passou a cuidar da sessao (ou ela foi parada a pedido), ou o card mudou desde o diagnostico, segundo uma leitura nova?
+    Usado pelos ramos que reiniciam fora de attempt_restart."""
+    if inject.resolve_mode() != "bunker":
+        return False
+    novo = inject._bunker_estado()
+    return isinstance(novo, dict) and (_card_mudou(card_diag, novo) or _runner_cuida_da_vida(novo))
+
+
 def _motivo_inconclusivo(diag, ctx, cauda_incompleta):
     """Por que a leitura desta rodada nao prova nada (ou None): a ultima linha do transcript estava incompleta, ou ha
     aviso de erro do sistema entregue esperando a volta e o diagnostico "ativo" nao traz a prova de recuperacao."""
@@ -924,8 +1086,7 @@ def cuidar_da_saude(diag, ctx):
     # lida). Ele fecha quando o diagnostico volta a ativo ou quando o tipo muda.
     incidente_erro = f"{tipo}:{diag.get('sessionId')}"
 
-    veneno = (tipo in ("recusa", "contexto") and estado == "inativo") or \
-             (tipo == "sessao_caida" and diag.get("recomendacao") == "modo_seguro")
+    veneno = _pede_modo_seguro(diag)
     if veneno:
         if ctx["auto_recovery"] == "off":
             _avisar_uma_vez(state, state_path, incidente,
@@ -950,12 +1111,23 @@ def cuidar_da_saude(diag, ctx):
         recents = recent_restarts(state, now, ctx["window_min"])
         if len(recents) >= ctx["max_restarts"]:
             return True, attempt_restart(ctx["service"], f"travou ({tipo})", state, state_path, now,
-                                         ctx["max_restarts"], ctx["window_min"])
-        r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog")
+                                         ctx["max_restarts"], ctx["window_min"], card_diag=ctx.get("card"))
+        # A revisao vem do card que o diagnostico usou. Runner que informa revisao sem ela no diagnostico: a rodada automatica
+        # e descartada (so o pedido manual do dono segue sem revisao).
+        revisao = (ctx.get("interno") or {}).get("revisao")
+        if not revisao and (ctx.get("card") or {}).get("revisao"):
+            return True, f"{tipo}: o diagnostico veio sem a revisao do estado; olho de novo na proxima rodada"
+        r = reinicio.reiniciar_seguro(f"{diag.get('frase')}", origem="watchdog", revisao=revisao)
+        if r.get("semEfeito"):
+            # O runner recusou a pausa (estado mudado desde o diagnostico) ou o destino nao foi confirmado: nada foi parado nem gravado,
+            # nao conta como tentativa nem avisa.
+            return True, f"{tipo}: {r.get('motivo')}; olho de novo na proxima rodada"
         state["seguro_incidente"] = incidente
         state["seguro_em"] = now.isoformat()
         state.setdefault("restarts", []).append(now.isoformat())
         save_state(state_path, state)
+        if r.get("cancelado"):
+            return True, f"{tipo}: o dono apertou Parar durante o modo de seguranca; nao avisei"
         if not r.get("ok"):
             FALHAS.append(f"modo de seguranca automatico FALHOU: {r.get('motivo')}")
             notify_owner(f"🚨 {nome} travou ({diag.get('frase')}) e o reinicio automatico em modo de "
@@ -996,9 +1168,12 @@ def cuidar_da_saude(diag, ctx):
     if tipo == "sem_resposta" and ctx["alive"]:
         if ctx["auto_recovery"] == "off":
             return True, observe_only(ctx["service"], "deixou mensagem do dono sem resposta", state, state_path)
+        if _runner_assumiu_a_vida(ctx.get("card")):
+            return True, "sem_resposta: o runner passou a cuidar da sessao desde a primeira consulta, nao reiniciei"
         return True, attempt_restart(ctx["service"], "deixou mensagem do dono sem resposta ha mais de "
                                      f"{env_int('DGCLAW_SAUDE_SEM_RESPOSTA_MIN', 10)} min",
-                                     state, state_path, now, ctx["max_restarts"], ctx["window_min"])
+                                     state, state_path, now, ctx["max_restarts"], ctx["window_min"],
+                                     card_diag=ctx.get("card"))
     return False, ""
 
 
@@ -1083,7 +1258,13 @@ def rodada() -> str:
         print(msg, flush=True)
 
     enabled = service_is_enabled(service)
-    alive = inject.is_session_alive(slug, name)
+    # No mundo bunker `alive` e `vida` saem do MESMO card: dois pedidos separados poderiam pegar a queda e a recuperacao.
+    bunker = inject.resolve_mode() == "bunker"
+    card = inject._bunker_estado() if bunker else None
+    if bunker and card is None:
+        # A primeira consulta falhou: relê UMA vez e usa o mesmo card para `alive` e para `vida`.
+        card = inject._bunker_estado()
+    alive = (inject._bunker_vivo(card) if card else False) if bunker else inject.is_session_alive(slug, name)
 
     # ── 0) A RESPOSTA: o ultimo turno foi normal? ──
     try:
@@ -1106,7 +1287,7 @@ def rodada() -> str:
 
     ctx = {"state": state, "state_path": state_path, "now": now, "slug": slug, "service": service,
            "auto_recovery": auto_recovery, "max_restarts": max_restarts, "window_min": window_min,
-           "alive": alive, "interno": interno_diag}
+           "alive": alive, "card": card, "interno": interno_diag}
     # Cauda incompleta (a ultima linha ainda esta sendo escrita): o desfecho nao e conhecido, entao nao ha "voltou"
     # nem incidente encerrado. Fica para a proxima leitura completa.
     cauda_completa = not (interno_diag or {}).get("caudaIncompleta")
@@ -1114,6 +1295,27 @@ def rodada() -> str:
         avisar_voltou(diag, ctx, env("DGCLAW_NAME") or slug)
     if cauda_completa:
         limpar_incidente_resolvido(diag, ctx)
+    if bunker:
+        if isinstance(card, dict) and card.get("paradoPeloDono") is True:
+            # O diagnostico da conversa parada continua pedindo modo seguro: agir por ele reabriria contra a vontade do dono.
+            verdict = "o dono apertou Parar durante o modo de seguranca, so observei"
+            gravar_saude(logs_dir, diag, verdict, now)
+            log(f"sessao '{name}' -> {verdict}")
+            return verdict
+        pede_seguro = _pede_modo_seguro(diag)
+        tratado_vida, verdict_vida = cuidar_da_vida(card, ctx, pede_seguro)
+        if tratado_vida:
+            # Grava antes de voltar: sem isto o saude.json fica velho e o painel mostra o vigia como parado.
+            gravar_saude(logs_dir, diag, verdict_vida, now)
+            log(f"vida do runner -> {verdict_vida}")
+            return verdict_vida
+        if not alive and not pede_seguro and _runner_cuida_da_vida(card):
+            # ANTES de qualquer ramo que reinicie (inclusive o da saude): runner novo com a sessao parada ou caida cuida da
+            # propria sessao, e uma parada pedida fica parada. Reiniciar o servico poderia derrubar um PTY recem-acordado.
+            verdict = "o runner cuida da propria sessao (vida publicada), so observei"
+            gravar_saude(logs_dir, diag, verdict, now)
+            log(f"sessao '{name}' sem terminal vivo, mas o runner publica a vida -> {verdict}")
+            return verdict
     tratado, verdict = cuidar_da_saude(diag, ctx)
     # Leitura inconclusiva: o saude.json e o Pulso dizem "indeterminado" (o vigia do host mantem o incidente aberto,
     # nao avisa e nao acusa vigia parado), em vez de um "ativo" sem prova.
@@ -1154,8 +1356,21 @@ def rodada() -> str:
             verdict = observe_only(service, "estava MORTA (canal fora do ar)", state, state_path)
             log(f"sessao '{name}' MORTA, {service} ENABLED, mas auto-recovery=off -> {verdict}")
             return verdict
+        if bunker:
+            # Releitura imediatamente antes de agir: o runner pode ter recuperado a sessao desde o primeiro card.
+            novo = inject._bunker_estado()
+            if isinstance(novo, dict) and (inject._bunker_vivo(novo) or _vida_em_andamento(novo)):
+                log(f"sessao '{name}' parecia MORTA, mas o runner ja a recuperou (ou esta recuperando) -> sem acao")
+                return "sem acao (o runner recuperou a sessao)"
+            if _runner_cuida_da_vida(novo):
+                # A primeira consulta pode ter falhado: se a releitura mostra um runner novo (chave `vida`, em qualquer
+                # situacao, inclusive desistiu ou parada a pedido), quem decide e o runner.
+                verdict = "o runner cuida da propria sessao (vida publicada), so observei"
+                gravar_saude(logs_dir, diag, verdict, now)
+                log(f"sessao '{name}' sem terminal vivo, mas a releitura mostra que o runner publica a vida -> {verdict}")
+                return verdict
         verdict = attempt_restart(service, "estava MORTA (canal fora do ar)",
-                                  state, state_path, now, max_restarts, window_min)
+                                  state, state_path, now, max_restarts, window_min, exigir_morta=True, card_diag=card)
         log(f"sessao '{name}' MORTA, {service} ENABLED -> {verdict}")
         return verdict
 
@@ -1216,7 +1431,7 @@ def rodada() -> str:
             verdict = observe_only(service, reason, state, state_path)
         else:
             verdict = attempt_restart(service, reason, state, state_path, now,
-                                      max_restarts, window_min)
+                                      max_restarts, window_min, card_diag=card)
         log(f"sessao '{name}' VIVA mas TRAVADA (transcript mudo desde poke ha "
             f"{int(poke_age_min)}min, carencia {poke_min_age_min}min) -> {verdict}")
         return verdict

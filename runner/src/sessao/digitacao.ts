@@ -1,7 +1,7 @@
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
-import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, caixaVaziaEstavel, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, turnoDoCodexEhDoTexto } from "./fila.js";
+import { MOTIVO_CAIXA_COM_RASCUNHO, MOTIVO_ENVIO_PENDENTE, MOTIVO_NAO_ENTROU, MOTIVO_RECUSA_DE_ENTRADA, type SemRecibo, caixaVaziaComProva, devolverNaoDigitado, levantarSuspensao, liberarBarra, marcarDigitadoAntesDeEscrever, outroEnvioSemRecibo, pararComCaixaSuja, pararPorOutraConversa, conversaMudou, conversaIncerta, RX_TROCA_DE_CONVERSA, descartarDeOutraConversa, pendenteEm, reciboDoTexto, reter, suspenderPorRascunho, talvezSoltarFila, telaServeDeProva, terminalQuietoParaLerTela, turnoDoCodexEhDoTexto, caixaVaziaEstavel } from "./fila.js";
 import { INTERVALO_MS, MAX_BYTES_DIRETOS_ESPERANDO, MAX_ENVIOS_DIRETOS_ESPERANDO, PEDACO, RECIBO_ENTER_TENTATIVAS, SILENCIO_DA_MASCARA_MS } from "./constantes.js";
 import { caixaVaziaNaTela, ehDialogoDeAutoMode, estadoDaCaixa, caixaIdentificada, haDialogoNaTela, haMarcaDeDialogoNoFim, telaDeConfiancaDoCodex } from "./telas.js";
 
@@ -306,15 +306,23 @@ async function digitar(
   const antesDoPrimeiroByte = (): string | null => {
     if (!envio) return null;
     if (s.estado.status !== "idle") return `o agente deixou de estar ocioso (${s.estado.status}) durante a leitura da tela; o pedido volta para a fila`;
+    if (conversaIncerta(s) && envio.item.soNaConversa !== undefined) return "a conversa do terminal é desconhecida (o dono trocou de conversa por dentro); o pedido volta para a fila";
+    // Última conferência de conversa, sem nenhum await entre ela e a escrita: um texto para outra conversa não chega ao terminal.
+    if (conversaMudou(s, envio.item)) {
+      descartarDeOutraConversa(s, envio);
+      return DESCARTADO;
+    }
     if (!marcarDigitadoAntesDeEscrever(s, envio)) return "não consegui gravar a marca de digitado no arquivo da fila";
     return null;
   };
+  const DESCARTADO = "descartado: conversa mudou";
   const recusarAntes = (motivo: string): false => (porRascunho ? caixaComTexto(s, envio, motivo) : naoEntrou(s, envio, motivo, REENVIAR));
   if (texto.length <= 256) {
     const antes = motivoDeCaixaMudada(s, esperadas) ?? (await caixaLivre(true)) ?? motivoDeCaixaMudada(s, esperadas) ?? (!envio && cancelado() ? "quem pediu desistiu da chamada" : null);
     if (antes) return recusarAntes(antes);
     if (s.proc !== proc) return naoEntrou(s, envio, "o terminal foi trocado antes de o texto ser escrito", REENVIAR);
     const recusaDoItem = antesDoPrimeiroByte();
+    if (recusaDoItem === DESCARTADO) return false;
     if (recusaDoItem) return naoEscreveu(s, envio, recusaDoItem);
     if (envio) envio.escreveuAlgo = true;
     const seqAntesDoTexto = s.seq;
@@ -346,8 +354,11 @@ async function digitar(
       parou = { escreveu: i > 0 };
       break;
     }
+    // Antes de CADA pedaço depois do primeiro: se a conversa mudou no meio da colagem, o resto não é escrito e o item fica retido.
+    if (i > 0 && envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
     if (i === 0) {
       const recusaDoItem = antesDoPrimeiroByte();
+      if (recusaDoItem === DESCARTADO) return false;
       if (recusaDoItem) {
         parou = { motivo: recusaDoItem, escreveu: false };
         break;
@@ -612,7 +623,10 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
     if (s.proc !== proc) return terminalTrocado(s, envio);
     let escreveuEnter = false;
     if (tentativa > 1) {
+      // Repetir o Enter numa conversa que já não é a do pedido o mandaria à conversa errada: as tentativas acabam aqui.
+      if (envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       const d = await decidirEnter(s, texto, entradasEsperadas);
+      if (s.proc === proc && envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       if (s.proc !== proc) return terminalTrocado(s, envio);
       if (d.acao === "parar") {
         log.aviso(
@@ -671,6 +685,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
       if (!caixaIdentificada(tela, s.contextoDaTela())) return parouComTextoNaCaixa(s, envio, "a tela não mostra com clareza a caixa de composição (pode haver um diálogo, um menu ou outro marcador), e um Enter ali poderia respondê-lo");
       // Última conferência da desistência de quem pediu: depois de todos os awaits acima e sem nenhum entre ela e a escrita do Enter.
       if (!envio && cancelado()) return parouComTextoNaCaixa(s, envio, MOTIVO_DESISTIU_ANTES_DO_ENTER);
+      // A conversa viva mudou entre escrever o texto e dar o Enter: o Enter mandaria a instrução à conversa errada.
+      if (envio && conversaMudou(s, envio.item)) return pararPorOutraConversa(s, envio);
       escreveuEnter = true;
     }
     if (escreveuEnter) {
@@ -682,6 +698,8 @@ export async function enviarComRecibo(s: Sessao, ctx: ContextoDoEnvio): Promise<
         envio.promptsAntes = s.promptsAceitos;
         envio.enterEscrito = true;
       }
+      // Comando de troca de conversa (/new, /resume...) digitado pela fila: o CLI muda de conversa neste Enter, antes de o id novo chegar.
+      if (s.motor.provedor === "codex" && RX_TROCA_DE_CONVERSA.test(texto)) s.conversaIncertaNoTerminal = s.proc;
       s.escrever("\r");
       entradasEsperadas = s.entradasManuais;
       if (envio) envio.entradasNoEnter = entradasEsperadas;
@@ -837,6 +855,18 @@ export function vigiarReciboAtrasado(s: Sessao, ctx: ContextoDoEnvio, total: num
     if (comandoDeBarra && !compact && d.acao === "esperar" && d.valida) {
       // Comando de barra sem recibo próprio e a caixa vazia: o comando foi consumido.
       if (envio?.barra) liberarBarra(s, envio);
+      return acabar();
+    }
+    // A vigia também só escreve na conversa do pedido: com a troca, ela para e o item fica retido como incerto.
+    if (envio && conversaMudou(s, envio.item)) {
+      envio.outraConversa = true;
+      envio.interrompido = true;
+      log.erro(
+        s.a("entrada"),
+        `parei de vigiar o pedido ${envio.item.id ?? "?"} (${envio.item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa; não repeti o Enter e o pedido fica retido como incerto`,
+        "abrir o terminal do agente (aba Sessões, botão Terminal) e limpar a caixa se o texto ainda estiver lá; o pedido não é reenviado sozinho",
+      );
+      reterEste("a conversa mudou antes do recibo", true);
       return acabar();
     }
     if (i >= passos.length) {

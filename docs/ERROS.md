@@ -8,6 +8,30 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-21 - A conversa isolada pelo modo seguro volta, ou o terminal abre com a gravação pela metade
+- **Sintoma:** o vigia morre depois de parar o terminal e o agente retoma a conversa que travou; `/reiniciar`, um reinício do runner
+  ou um Parar no meio da gravação reabrem a sessão cedo demais.
+- **Causa:** a transição do modo seguro é dividida entre o vigia e o runner, e a pausa do runner ficava só em memória, com um prazo e
+  várias saídas.
+- **Correção:** o runner grava a quarentena da conversa no estado (ela nunca é retomada) e a pausa dura enquanto o vigia segura o
+  flock `.dgclaw/modo-seguro.lock`. Testes em `runner/src/servidor-pausa.test.ts`.
+- **Regra:** quem garante que uma conversa não volta é o estado persistido de quem abre o terminal. A duração de uma espera por outro
+  processo se mede pela trava dele, e não por prazo.
+
+### 2026-12-21 - Reinício automático que nunca atinge o teto (queda espaçada, ou o runner morrendo a cada partida)
+- **Sintoma:** um agente que cai a cada 40 minutos, ou cujo runner morre logo depois de subir a conversa, reinicia para sempre. O
+  teto de 3 reinícios nunca dispara e o dono só descobre pelo cansaço do agente. É o defeito visto no Hermes, onde o contador era
+  apagado a cada partida.
+- **Causa:** a conta de reinícios (`reinicios`, `retomadas` em `vida.json`) só vale numa janela de 30 minutos, então quedas
+  espaçadas mais que isso nunca se somam. E a morte do próprio runner na partida não contava em lugar nenhum: cada boot com um
+  turno aberto subia a conversa de novo, sem limite (`index.ts` chamava `subir("retomar")` sempre).
+- **Correção:** campo novo `seguidas` em `vida.json`, sem prazo de validade: as tentativas seguidas SEM um turno concluído. Soma 1,
+  gravado antes de subir, em cada reinício automático e em cada partida com turno aberto. Com `MAXIMO_SEGUIDAS = 5` a vida desiste
+  com o motivo `sem_progresso` (e o boot não sobe a conversa: `podeSubirNoBoot`). Só um turno terminado de verdade (Stop real
+  confirmado pelo idle) zera. Tempo, partida, parada pedida, Reiniciar e mensagem não zeram. Os testes estão em
+  `runner/src/vida.test.ts` (`seguidas: ...`).
+- **Regra:** o contador de um limite de tentativas não pode ser apagado pelo tempo, pela partida nem pelo Reiniciar; o que zera é a prova de progresso. Quem acorda a sessão sem ser o runner (rotina, mensagem) zera só a janela.
+
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
 - **Sintoma:** as mensagens do dono ficam "na fila" por dezenas de minutos com o agente ocioso, e só andam
   quando alguém reinicia. No log do runner aparece uma destas três linhas: "a caixa de composição não aparece

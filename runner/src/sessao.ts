@@ -25,7 +25,8 @@ import path from "node:path";
 import pty from "node-pty";
 import type { Terminal as TerminalXterm } from "@xterm/headless";
 import { EventEmitter } from "node:events";
-import { type ConfigDoRunner, PASTA_DE_ESTADO, STATE_FILE, gravarEstado, lerEstado } from "./config-runner.js";
+import { randomUUID } from "node:crypto";
+import { type ConfigDoRunner, type Quarentena, PASTA_DE_ESTADO, STATE_FILE, gravarEstado, lerEstado } from "./config-runner.js";
 import { type ItemDaFila, caminhoDaFila, carregarFila } from "./fila-ocioso.js";
 import { log } from "./logger.js";
 import { MascaraDeFluxo, segredosConhecidos } from "./mascara.js";
@@ -35,7 +36,7 @@ import { codexHomeDe } from "./provedores/codex.js";
 import { type CamposDeEscolha, type Escolha, type EscolhaEfetiva, type SaidaDaEscolha, gravarProvedorJson, resolverEscolha } from "./provedores/escolha.js";
 import type { CtxMotor, Motor, Recusa } from "./provedores/motor.js";
 import { motorDe } from "./provedores/motores.js";
-import { parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
+import { encerrarPausa, type Pausa, pausar, type ResultadoDaPausa, SONDA_DA_TRAVA_MS, subirNoBoot, parar, pararEEsperar, recusarPorRestricaoComContencao, reviver, subir, suspender, trocarPorSessaoLimpa } from "./sessao/ciclo.js";
 import { conferirContaComRestricoes } from "./restricoes-conta.js";
 import { ctxLeve, montarAmbienteBase } from "./sessao/configuracao.js";
 import {
@@ -44,7 +45,7 @@ import {
 import { digitarEEnviar, vencerTelaDeConfianca } from "./sessao/digitacao.js";
 import { MedidorDeUso } from "./uso.js";
 import { type PayloadDeHook, receberHook } from "./sessao/eventos.js";
-import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, retirarMarcaDeNaoEnviado, suspenderPorRascunho, talvezSoltarFila } from "./sessao/fila.js";
+import { type ResultadoDoEnfileirar, type SemRecibo, enfileirarQuandoOcioso, itensNaoEntregues, recuperarDoDisco, suspenderPorRascunho, talvezSoltarFila, observarEscritaDeFora, retirarMarcaDeNaoEnviado } from "./sessao/fila.js";
 import { encerrarIncidenteDeLogin, entregarRecadoDeLogin, marcarLoginExpirado, retomarAposLoginExpirado } from "./sessao/login.js";
 import { type ContextoDaTela, ESC, ehEnterDoDono, ehEntradaSemEfeitoNoTexto } from "./sessao/telas.js";
 
@@ -114,6 +115,9 @@ export interface OpcoesDaSessao {
 
 const JA_MEXIDA =
   "A pergunta já recebeu teclas pelo terminal desde que abriu; a resposta pelo chat poderia cair na etapa errada. Termine pelo terminal, na aba Sessões.";
+
+/** Sorteado na partida do runner (ver `Sessao.revisao`). */
+const ID_DA_PARTIDA = randomUUID().slice(0, 8);
 
 export class Sessao extends EventEmitter {
   proc: pty.IPty | null = null;
@@ -185,6 +189,17 @@ export class Sessao extends EventEmitter {
    * Entradas e comparação com `entradasNaAbertura` provam que ninguém mexeu na pergunta pelo outro caminho.
    */
   entradasManuais = 0;
+  /** Codex: o terminal (este `proc`) em que o dono deu /resume, /new ou parecido e o id da conversa nova ainda não chegou (só vem no
+   *  notify do fim do turno). Enquanto for o terminal vivo, a conversa é desconhecida e nada com destino é digitado. */
+  conversaIncertaNoTerminal: unknown = null;
+  /** O id da conversa que o CLI do terminal vivo CONFIRMOU ter aberto (id de um hook ou do notify; no Codex, o rollout do id pedido
+   *  conferido por dentro). Nasce nulo a cada terminal: o id que o runner pediu no --resume não vale como prova. O recado de retomada
+   *  só é comparado com este id. */
+  conversaAberta: string | null = null;
+  /** O que o dono digitou na linha atual do terminal (só o necessário para reconhecer o comando de troca de conversa). */
+  linhaDoDono = "";
+  /** Desde o último Enter do dono chegou tecla de edição ou escape: a linha acima já não diz o que será submetido. */
+  linhaDoDonoSuja = false;
   /** O valor de `entradasManuais` quando a pergunta de escolha atual abriu (PreToolUse da AskUserQuestion). */
   entradasNaAbertura = 0;
   /** Quantas respostas de pergunta já começaram; deixa o WebSocket avisar uma vez por resposta, não por tecla. */
@@ -295,6 +310,30 @@ export class Sessao extends EventEmitter {
   reviveEmCurso: Promise<void> | null = null;
   /** Sobe a cada parar() e a cada reviver(). Todo subir() guarda o valor na entrada e desiste se ele mudou enquanto esperava. */
   geracao = 0;
+  /** Mudanças de estado que invalidam um diagnóstico (novo terminal, troca de status e de turno). Soma-se a `geracao`, que já sobe
+   *  em toda parada pedida: a soma só cresce, então a `revisao` nunca repete um valor dentro de uma partida. */
+  private mudancasDeEstado = 0;
+  /** Revisão do estado, `<id sorteado na partida do runner>:<contador>`. Quem diagnostica (o vigia) a lê no card e a devolve no pedido
+   *  de reinício ou de modo seguro; o runner a confere logo antes de agir. O id da partida impede que um pedido atrasado, de antes de
+   *  o runner reiniciar, coincida com o contador novo. */
+  get revisao(): string {
+    return `${ID_DA_PARTIDA}:${this.geracao + this.mudancasDeEstado}`;
+  }
+  /** O terminal, a conversa ou o turno mudou: a revisão avança. */
+  mudouODiagnostico(): void {
+    this.mudancasDeEstado++;
+  }
+  /** Não nulo enquanto o vigia mantém a sessão pausada (ver sessao/ciclo.ts): nada abre o terminal. */
+  pausa: Pausa | null = null;
+  /** A conversa que o modo seguro isolou (só a principal): nunca é retomada. Persistida no arquivo de estado. */
+  quarentena: Quarentena | null = null;
+  /** O dono apertou Parar na espera da retomada automática: a próxima mensagem dele acorda a principal. Só em memória: o boot retoma sozinho. */
+  retomadaCancelada = false;
+  /** Subidas pedidas e ainda não terminadas, contadas antes da primeira espera: o Parar sem terminal as cancela. */
+  subidasPendentes = 0;
+  intervaloDaSondaMs = SONDA_DA_TRAVA_MS;
+  /** Uma vaga de sessão acordada reservada por quem está subindo esta paralela (entra na conta de `idsAcordadas` antes de o terminal existir). */
+  vagaReservada = false;
   /** Do instante em que parar() larga o PTY até o onExit dele chegar e o grupo ser varrido (ou o prazo vencer). */
   saidaPendente: Promise<void> | null = null;
   /** Pids dos PTYs largados por parar() cuja saída e varredura ainda não terminaram; a contenção por restrição os usa para saber quem matar. */
@@ -372,6 +411,7 @@ export class Sessao extends EventEmitter {
     this.escolhaVigente = inicial.escolha;
     this.motor = motorDe(inicial.escolha.provedor);
     const salvo = lerEstado(this.arquivoDeEstado);
+    if (this.papel === "principal") this.quarentena = salvo.quarentena ?? null;
     const agora = Date.now();
     this.estado = {
       id: descritor.id,
@@ -549,6 +589,7 @@ export class Sessao extends EventEmitter {
   escritaDeForaComEfeito = false;
   /** Chamado por toda escrita que vem de fora do runner (tecla do terminal, entrada crua). */
   registrarEscritaDeFora(texto: string): void {
+    observarEscritaDeFora(this, texto);
     if (texto !== "") {
       retirarMarcaDeNaoEnviado(this);
       // Um redesenho depois da escrita anterior já provou o efeito dela: o que vale daqui em diante é só esta nova escrita.
@@ -831,9 +872,34 @@ export class Sessao extends EventEmitter {
    * o Esc da permissão negada. Nada do pedido HTTP chega ao PTY. Sessão sem PTY não é acordada.
    */
   interromper():
-    | { ok: true; enviadoEm: string; statusAntes: string; provedor: string }
+    | { ok: true; enviadoEm: string; statusAntes: string; provedor: string; cancelou?: string }
     | { ok: false; status: number; erro: string; comoResolver: string; code: string; espereS?: number } {
     if (!this.proc) {
+      // Na pausa do modo seguro o Parar não a encerra (o vigia ainda grava): marca que nada reabre a conversa sozinho.
+      if (this.pausa !== null) {
+        this.naoReabrirSozinha();
+        log.info(this.a("entrada"), "Parar durante a pausa do modo seguro: a sessão não reabre sozinha");
+        return { ok: true, cancelou: "a pausa do vigia", enviadoEm: new Date().toISOString(), statusAntes: this.estado.status, provedor: this.motor.provedor };
+      }
+      // Sem terminal, mas com uma subida pedida (o CLI ainda não abriu): o Parar a cancela, e o CLI não abre depois.
+      const retomada = this.estado.status === "spawning" || this.subidasPendentes > 0 ? "a subida em preparo" : null;
+      if (retomada) {
+        const statusAntes = this.estado.status;
+        this.geracao++;
+        // A subida cancelada pode ser a que sairia da quarentena: sem a marca, o próximo boot abriria a sessão sem o dono pedir.
+        if (this.quarentena) this.naoReabrirSozinha();
+        // Sem quarentena, é esta marca que deixa a próxima mensagem do dono subir a principal.
+        else this.retomadaCancelada = true;
+        if (this.estado.status === "spawning") this.mudar({ status: this.estado.sessionId ? "resumable" : "stopped", statusReason: "runner:subida-cancelada" });
+        log.info(this.a("entrada"), `Parar sem terminal: cancelei ${retomada}`);
+        return { ok: true, cancelou: retomada, enviadoEm: new Date().toISOString(), statusAntes, provedor: this.motor.provedor };
+      }
+      // Espera da retomada automática: quem cancela o temporizador é a vida (ver sessao/vida.ts).
+      if (this.estado.vida?.situacao === "esperando") {
+        this.retomadaCancelada = true;
+        log.info(this.a("entrada"), "Parar durante a espera da retomada automática: a sessão só volta com a próxima mensagem do dono");
+        return { ok: true, cancelou: "a retomada automática", enviadoEm: new Date().toISOString(), statusAntes: this.estado.status, provedor: this.motor.provedor };
+      }
       return { ok: false, status: 409, code: "NO_PTY", erro: `O agente ${this.slug} não tem terminal vivo agora, então não há o que parar.`, comoResolver: "nada a fazer: o próximo envio de mensagem abre a sessão" };
     }
     if (this.respondendoPergunta) {
@@ -959,15 +1025,24 @@ export class Sessao extends EventEmitter {
   // --- estado ----------------------------------------------------------------
 
   mudar(campos: Partial<AgentState>): void {
+    if (campos.status === "spawning") this.retomadaCancelada = false;
     // O motivo só vale enquanto o status que o pediu vale: trocou de status sem dizer o motivo, ele cai.
     if (campos.status && campos.status !== this.estado.status && !("motivo" in campos)) campos = { ...campos, motivo: null };
     if (campos.status && campos.status !== this.estado.status && !("pendenteId" in campos)) campos = { ...campos, pendenteId: null };
     // O Esc pendente é do turno: acaba quando ele termina (idle) e quando outro começa (working vindo de outro estado).
+    if (campos.status && campos.status !== this.estado.status) this.mudancasDeEstado++;
+    // Toda troca de conversa invalida a revisão, mesmo com o terminal e o status iguais (um /resume dentro do mesmo terminal).
+    if ("sessionId" in campos && campos.sessionId !== this.estado.sessionId) this.mudancasDeEstado++;
     if (campos.status === "idle" || (campos.status === "working" && this.estado.status !== "working")) this.ultimoEscReal = null;
     if (campos.status === "idle") this.compactando = null;
     // Troca de uma conversa para OUTRA (id antigo conhecido e diferente): o contador da sessão recomeça.
     // Descobrir o id pela primeira vez (null para um id) não zera: os turnos já são dessa conversa.
     if ("sessionId" in campos && this.estado.sessionId && campos.sessionId !== this.estado.sessionId) this.turnosDaSessao = 0;
+    // A quarentena sai na MESMA gravação que registra a conversa nova, nunca antes.
+    const saiDaQuarentena =
+      this.quarentena !== null &&
+      (campos.statusReason === "runner:sessao-nova" || ("sessionId" in campos && campos.sessionId !== this.quarentena.sessionId));
+    if (saiDaQuarentena) this.quarentena = null;
     Object.assign(this.estado, campos, { updatedAt: Date.now() });
     if ("sessionId" in campos || "previousSessionId" in campos || "status" in campos) {
       gravarEstado(
@@ -975,6 +1050,7 @@ export class Sessao extends EventEmitter {
           sessionId: this.estado.sessionId,
           previousSessionId: this.estado.previousSessionId ?? null,
           status: this.estado.status,
+          ...(saiDaQuarentena ? { quarentena: null } : {}),
         },
         this.arquivoDeEstado,
       );
@@ -997,6 +1073,37 @@ export class Sessao extends EventEmitter {
   /** Sobe o PTY (ver sessao/ciclo.ts). */
   subir(modo: "retomar" | "nova"): Promise<"retomar" | "nova"> {
     return subir(this, modo);
+  }
+
+  /** Pausa a sessão a pedido do vigia: para o terminal e segura qualquer subida até a pausa acabar (ver sessao/ciclo.ts). */
+  pausar(): Promise<ResultadoDaPausa> {
+    return pausar(this);
+  }
+
+  guardarQuarentena(q: Quarentena | null): boolean {
+    this.quarentena = q;
+    return gravarEstado({ quarentena: q }, this.arquivoDeEstado, true);
+  }
+
+  /** Nada reabre a conversa sozinho: o dono apertou Parar, ou veio um /remove, com o modo seguro em andamento. */
+  naoReabrirSozinha(): void {
+    const sessionId = this.quarentena ? this.quarentena.sessionId : this.estado.sessionId;
+    if (!this.guardarQuarentena({ sessionId, naoReabrir: true })) {
+      log.erro(
+        this.a("entrada"),
+        "a parada vale só na memória deste runner: não consegui gravá-la, e um reinício do runner pode reabrir a conversa",
+        "conferir o espaço em disco e a permissão da pasta de estado do agente",
+      );
+    }
+  }
+
+  subirNoBoot(): Promise<void> {
+    return subirNoBoot(this);
+  }
+
+  /** Encerra a pausa sem abrir a sessão; devolve true se havia uma. */
+  encerrarPausa(motivo: string): boolean {
+    return encerrarPausa(this, motivo);
   }
 
   /** Sessão nova guardando a anterior, numa operação só (ver sessao/ciclo.ts). */

@@ -43,6 +43,9 @@ export interface SemRecibo {
   /** true quando não deu para gravar a marca `digitado` no disco imediatamente antes da primeira escrita: nada foi escrito
    *  e o item voltou intacto para a frente da fila. */
   gravacaoFalhou?: boolean;
+  /** true quando o envio parou porque a conversa viva já não é a de `item.soNaConversa`: o texto, se foi escrito, fica retido e
+   *  nunca volta sozinho para a fila (nem num terminal novo). */
+  outraConversa?: boolean;
 }
 
 /** `runner:recusa-de-entrada`: o agente deixou de poder conversar (login, chave, restrição) enquanto o pedido esperava a vez;
@@ -65,7 +68,7 @@ export type ResultadoDoEnfileirar = "enfileirado" | "deduplicado" | "nao-gravado
 /** Guarda um texto para digitar assim que o agente ficar ocioso. É como uma
  *  rotina agendada (ou o cliente, numa sessão que estava dormindo) fala com ele
  *  sem atropelar o turno em andamento. A fila é FIFO: nenhum texto apaga outro. */
-export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false): ResultadoDoEnfileirar {
+export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel = false, idFixo?: string, soNaConversa?: string): ResultadoDoEnfileirar {
   s.marcarAtividade();
   // Um /compact atrás de outro /compact só empilha recusas ("Not enough messages to compact."): se já há um na fila,
   // um sendo digitado, ou o PTY de agora está compactando, o segundo não entra. Devolve false nesse caso, para a rota
@@ -93,7 +96,7 @@ export function enfileirarQuandoOcioso(s: Sessao, texto: string, esperouNoPainel
     s.semRecibo.length > 0 ||
     s.barraPendente !== null ||
     s.digitacaoSuspensaEm !== null;
-  const novo: ItemDaFila = { texto, em: Date.now(), id: randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}) };
+  const novo: ItemDaFila = { texto, em: Date.now(), id: idFixo ?? randomUUID().slice(0, 8), ...(esperou ? { esperou: true } : {}), ...(soNaConversa ? { soNaConversa } : {}) };
   s.filaQuandoIdle.push(novo);
   // "sem-fsync-da-pasta" vale como enfileirado: o arquivo tem o pedido, e quem pediu não deve reenviar (duplicaria).
   if (espelharFilaDetalhado(s) === "falhou") {
@@ -242,9 +245,25 @@ export function talvezSoltarFila(s: Sessao): void {
     }
     levantarSuspensao(s);
   }
+  // Recado com destino e conversa incerta espera, mas não segura os pedidos comuns atrás dele (o primeiro pedido da conversa nova
+  // é justamente o que faz o id novo chegar): o primeiro item sem destino passa à frente.
+  if (conversaIncerta(s) && s.filaQuandoIdle[0]?.soNaConversa !== undefined) {
+    const livre = s.filaQuandoIdle.findIndex((i) => i.soNaConversa === undefined);
+    if (livre > 0) s.filaQuandoIdle.unshift(...s.filaQuandoIdle.splice(livre, 1));
+  }
   const item = s.filaQuandoIdle[0];
   if (!item) {
     espelharFila(s);
+    return;
+  }
+  // Troca de conversa por dentro do terminal ainda sem id novo: o pedido com destino espera (nem digita nem descarta) até o id chegar.
+  if (item.soNaConversa !== undefined && conversaIncerta(s)) return;
+  // Texto de outra conversa (a viva mudou desde que ele entrou na fila): nada foi escrito, então é descartado aqui, antes de gastar uma leitura de tela.
+  if (conversaMudou(s, item)) {
+    s.filaQuandoIdle.shift();
+    registrarDescarteDeOutraConversa(s, item, false);
+    espelharFila(s);
+    talvezSoltarFila(s);
     return;
   }
   // Um item `digitado` nunca sai de novo sozinho (recuperarDoDisco já retém os do disco; isto é a rede de segurança).
@@ -450,6 +469,89 @@ export function devolverNaoDigitado(s: Sessao, entrada: SemRecibo): boolean {
   return true;
 }
 
+/** Comandos do Codex que trocam a conversa dentro do mesmo terminal. */
+export const RX_TROCA_DE_CONVERSA = /^\s*\/(resume|new|fork|clear)(\s|$)/i;
+
+/** A conversa do terminal vivo é desconhecida porque o dono trocou de conversa por dentro e o id novo ainda não chegou? */
+export function conversaIncerta(s: Sessao): boolean {
+  return s.conversaIncertaNoTerminal !== null && s.conversaIncertaNoTerminal === s.proc;
+}
+
+/** Chega o id de uma conversa pelo notify do CLI: o runner volta a saber em qual conversa está (o vigia religa o rollout dela). */
+export function conversaConhecidaDeNovo(s: Sessao, id: string): void {
+  s.conversaIncertaNoTerminal = null;
+  s.conversaAberta = id;
+}
+
+/** Toda escrita do dono passa por aqui. No Codex, o /resume (ou /new, /fork, /clear) seguido de Enter muda a conversa sem que o runner
+ *  saiba (o rollout aberto e o sessionId seguem os antigos até o notify do fim do próximo turno): a conversa passa a ser desconhecida e
+ *  nenhum recado com destino é digitado até o id novo chegar. Claude não precisa: o SessionStart avisa na hora. */
+export function observarEscritaDeFora(s: Sessao, texto: string): void {
+  if (s.motor.provedor !== "codex" || texto === "") return;
+  for (const ch of texto) {
+    if (ch === "\r" || ch === "\n") {
+      // Linha com tecla de edição ou escape (setas, End, Delete, Ctrl+..., colagem): o runner não sabe o que foi submetido.
+      if (s.linhaDoDonoSuja || RX_TROCA_DE_CONVERSA.test(s.linhaDoDono)) s.conversaIncertaNoTerminal = s.proc;
+      s.linhaDoDono = "";
+      s.linhaDoDonoSuja = false;
+    } else if (ch === "\u007f" || ch === "\b") {
+      s.linhaDoDono = s.linhaDoDono.slice(0, -1);
+    } else if (ch >= " ") {
+      s.linhaDoDono = (s.linhaDoDono + ch).slice(-200);
+    } else if (ch !== "\t") {
+      s.linhaDoDonoSuja = true;
+    }
+  }
+}
+
+/** O item é de um destino (`soNaConversa`, no formato de destinoDaSessao: provedor, conta e conversa) e o vivo já não é esse? Destino
+ *  desconhecido, de um lado ou do outro (sem id de conversa), também vale como "mudou": não se escreve um texto que só faz sentido
+ *  num destino específico sem poder confirmar que é ele. */
+export function conversaMudou(s: Sessao, item: ItemDaFila): boolean {
+  if (item.soNaConversa === undefined) return false;
+  if (conversaIncerta(s)) return true;
+  // O id comparado é o da conversa que o CLI confirmou, não o que o runner pediu ao abrir o terminal.
+  if (!s.conversaAberta || item.soNaConversa.endsWith("|")) return true;
+  return destinoDaSessao(s, s.conversaAberta) !== item.soNaConversa;
+}
+
+/** Valor de `soNaConversa` que a parada explícita grava num recado já em digitação: nenhuma conversa viva coincide com ele, então a
+ *  conferência antes de cada escrita restante o interrompe. */
+export const CONVERSA_CANCELADA = "cancelado-pela-parada";
+
+function registrarDescarteDeOutraConversa(s: Sessao, item: ItemDaFila, escrito: boolean, comEnter = false): void {
+  log.erro(
+    s.a("entrada"),
+    `${escrito ? "parei" : "descartei"} o pedido ${item.id ?? "?"} (${item.texto.length} caracteres): ele era para outra conversa e a sessão viva já não é essa` +
+      (escrito ? `; o texto já estava na caixa do terminal${comEnter ? ", com o Enter já dado" : ", sem Enter"}, e fica retido como incerto (não repeto o Enter nem o reenvio sozinho)` : "; nada foi escrito no terminal"),
+    escrito
+      ? "abrir o terminal do agente (aba Sessões, botão Terminal) e apagar o texto da caixa; o pedido não é reenviado sozinho"
+      : "nada a fazer: o pedido era uma instrução para a conversa anterior (por exemplo, o recado de retomada) e não vale nesta",
+  );
+}
+
+/** Antes do primeiro byte: a conversa viva não é a do item. Nada foi escrito; o item sai da fila e da memória (não volta para a frente
+ *  dela, ao contrário de devolverNaoDigitado) e o disco é regravado sem ele. */
+export function descartarDeOutraConversa(s: Sessao, entrada: SemRecibo): void {
+  const item = entrada.item;
+  retirarSemRecibo(s, entrada);
+  if (s.itemEmVoo === item) s.itemEmVoo = null;
+  const j = s.filaQuandoIdle.indexOf(item);
+  if (j >= 0) s.filaQuandoIdle.splice(j, 1);
+  registrarDescarteDeOutraConversa(s, item, false);
+  espelharFila(s);
+}
+
+/** Texto já escrito, antes do primeiro Enter: a conversa mudou. O envio para (nenhum Enter é escrito) e o item fica retido como
+ *  incerto, e nunca volta sozinho. A caixa do terminal fica suspensa, como em qualquer texto parado nela. */
+export function pararPorOutraConversa(s: Sessao, entrada: SemRecibo): false {
+  entrada.outraConversa = true;
+  entrada.interrompido = true;
+  registrarDescarteDeOutraConversa(s, entrada.item, true, entrada.enterEscrito);
+  entrada.parada = { tipo: "caixa", motivo: "a conversa mudou depois de o texto ser escrito: não escrevi mais nada nem repeti o Enter" };
+  return false;
+}
+
 /** O comando de barra teve o recibo próprio (ou o comando foi consumido e não tem recibo): sai do disco. */
 export function liberarBarra(s: Sessao, entrada: SemRecibo): void {
   if (s.barraPendente !== entrada) return;
@@ -475,6 +577,12 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
   somar(s.barraPendente?.item);
   for (const it of s.filaQuandoIdle) somar(it);
   return lista;
+}
+
+/** Provedor, conta e id da conversa de agora (formato de `soNaConversa`). */
+export function destinoDaSessao(s: Sessao, sessionId: string | null | undefined = s.estado.sessionId): string {
+  const e = s.escolhaAtual();
+  return `${e.provedor}|${e.auth}|${sessionId ?? ""}`;
 }
 
 /** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
@@ -509,6 +617,8 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
 function comCertezaNaoSaiu(s: Sessao, envio: SemRecibo): boolean {
   return (
     envio.escreveuAlgo === true &&
+    // O recado era de outra conversa: não volta sozinho, mesmo sem Enter.
+    !envio.outraConversa &&
     !envio.enterEscrito &&
     envio.promptsAntes === s.promptsAceitos &&
     !(envio.textoEnviado ?? envio.item.texto).includes("\r") &&

@@ -427,7 +427,7 @@ export class GerenteDeSessoes {
   // --- capacidade ----------------------------------------------------------
 
   idsAcordadas(): string[] {
-    return this.todas().filter((s) => s.temPtyVivo()).map((s) => s.id);
+    return this.todas().filter((s) => s.temPtyVivo() || s.vagaReservada).map((s) => s.id);
   }
 
   capacidade(): Capacidade & { idsAcordadas: string[] } {
@@ -546,6 +546,9 @@ export class GerenteDeSessoes {
   pararTodas(motivo: string): void {
     if (this.laco) clearInterval(this.laco);
     this.laco = null;
-    for (const s of this.todas()) s.parar(motivo);
+    for (const s of this.todas()) {
+      s.encerrarPausa(motivo);
+      s.parar(motivo);
+    }
   }
 }

@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.state = {}
-        self.resposta_do_restart = (True, "")
+        self.resposta_do_restart = (True, "", False)
         self.state_path = self.tmp / ".watchdog-state.json"
 
     def _notify(self, msg):
@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
             self.enviados.append(msg)
         return self.entrega_ok
 
-    def _restart(self, service, se_fila_travada=None):
+    def _restart(self, service, revisao=None, se_fila_travada=None):
         self.restarts.append(se_fila_travada)
         return self.resposta_do_restart
 
@@ -137,8 +137,20 @@ class TestAcao(Base):
         self.assertIn("1 h 28 min", diag["frase"])
         self.assertIsNone(diag["trecho"])
 
+    def test_card_com_revisao_reinicia_e_card_que_mudou_nao(self):
+        card = card_travado(revisao="aaaaaaaa:7", vida=None)
+        with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+             mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(card)):
+            self.rodar(card)
+        self.assertEqual(self.restarts, [card["filaTravada"]["desde"]])
+        with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"), \
+             mock.patch.object(wd.inject, "_bunker_estado", return_value=dict(card, revisao="aaaaaaaa:8")):
+            _, veredito, _ = self.rodar(card)
+        self.assertIn("nao reiniciei", veredito)
+        self.assertEqual(len(self.restarts), 1)
+
     def test_trava_que_ja_passou_na_hora_do_reinicio_nao_conta_nem_avisa(self):
-        self.resposta_do_restart = (None, "a fila ja nao esta travada")
+        self.resposta_do_restart = (False, "a fila ja nao esta travada", True)
         card = card_travado()
         _, veredito, _ = self.rodar(card)
         self.assertEqual(self.restarts, [card["filaTravada"]["desde"]])
@@ -149,7 +161,7 @@ class TestAcao(Base):
         self.assertEqual(len(self.enviados), 1, "recusa repetida avisa o dono uma vez")
 
     def test_reinicio_sem_confirmar_a_volta_diz_isso_no_aviso(self):
-        self.resposta_do_restart = (True, "o prazo acabou")
+        self.resposta_do_restart = (True, "o prazo acabou", False)
         self.rodar(card_travado())
         self.assertIn("Ainda nao confirmei que ele voltou", self.enviados[0])
 
@@ -258,8 +270,8 @@ class TestRodada(Base):
         self.assertEqual(len(self.restarts), 1)
 
     def test_fora_do_bunker_ou_sessao_morta_nao_age(self):
-        for kw in ({"modo": "tmux"}, {"vivo": False}):
-            _v, saude, _p = self.rodada(card_travado(), **kw)
+        for card, kw in ((card_travado(), {"modo": "tmux"}), (card_travado(status="stopped"), {"vivo": False})):
+            _v, saude, _p = self.rodada(card, **kw)
             self.assertEqual(saude["tipo"], "ok")
         self.assertEqual(self.restarts, [])
 

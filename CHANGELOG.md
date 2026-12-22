@@ -7,6 +7,42 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Novo: o agente volta sozinho depois de cair ou congelar.** Quando a sessão principal de um agente (ou do Admin, no Claude ou
+no Codex) cai de verdade, o runner reinicia sozinho, com limite e espera crescente (5 segundos, 30 segundos e 2 minutos, no
+máximo 3 vezes em 30 minutos), e retoma a mesma conversa. Depois de 3 tentativas ele desiste, avisa na situação do agente e
+espera você reiniciar. Uma saída limpa (você digitou `/exit`) e uma parada pedida (o botão Parar, o painel, o desligamento do
+serviço) nunca contam como queda. O congelamento é provado por uma sonda: com o agente trabalhando e 5 minutos sem nenhum byte
+na tela, o runner redimensiona o terminal por um instante, e um agente vivo sempre redesenha, mesmo no meio de uma ferramenta
+longa e muda. Só 4 sondas seguidas sem resposta contam como congelado. Pergunta aberta, permissão, login expirado, compactação
+e máquina parada nunca são tomados por travamento, e o tempo de trabalho sozinho nunca reinicia nada. Se o agente estava no meio
+de um trabalho, ele recebe um recado curto da plataforma pedindo que confira no histórico o que fazia, não repita nenhuma ação
+com efeito fora (mensagem, e-mail, pagamento, publicação) sem conferir antes, avise você em uma frase e continue. Se quem caiu
+foi o próprio serviço (runner), ninguém sabe o que o agente já fez: aí o recado só manda conferir, não repetir nem continuar nada,
+e perguntar a você, em uma frase, se deve continuar. Um recado de entrega incerta fica guardado e não é repetido. O recado entra
+na fila normal, sem furar suas mensagens, e não volta a ser deixado se a própria retomada for interrompida. O vigia
+(`watchdog.py`) não reinicia por cima do runner e avisa você uma vez quando o runner desiste. Quem preferir reiniciar sempre à
+mão desliga isso com `DGCLAW_AUTO_RECOVERY=off` (no ambiente ou em `.dgclaw/config.sh` do agente): o runner passa a só mostrar
+"desistiu" na situação do agente. Há também um teto que não expira: depois de 5 reinícios seguidos sem que nenhum trabalho termine
+entre eles (mesmo espaçados, por exemplo uma queda a cada 40 minutos, ou o serviço morrendo a cada partida com um trabalho aberto), o
+runner desiste e o vigia avisa você. O botão Reiniciar ou uma mensagem sua pelo chat sobem o agente normalmente (a mensagem fica na fila e sai quando ele ficar pronto), e o primeiro
+trabalho concluído libera o reinício automático de novo. O recado que só pergunta se deve continuar não conta como trabalho concluído. Se o
+vigia achar que a conversa precisa ir para o modo de segurança, ele não espera o runner; e, se o runner ficar mais de 10 minutos esperando ou
+reiniciando, o vigia volta a agir. Antes de gravar qualquer coisa do modo de segurança, o vigia pede ao runner uma pausa: o runner confere
+que a sessão não mudou desde o diagnóstico, para o terminal e não deixa nada reabri-lo (a retomada automática, uma mensagem sua ou uma
+rotina) enquanto o vigia estiver gravando. A conversa que travou nunca mais é retomada. Se a sessão já tinha mudado, nada é parado nem
+gravado e o vigia olha de novo no ciclo seguinte. As mensagens que chegam durante a pausa ficam na fila e saem na conversa nova. Se o
+vigia morrer no meio, o agente volta sozinho numa conversa nova. Se você apertar Parar nessa hora, ele só volta quando você mandar uma
+mensagem. Um diagnóstico que envelheceu antes do pedido de reinício também não conta como
+reinício feito nem gera alerta. Vale para os dois motores, Claude e Codex.
+
+### Como atualizar (retomada automática)
+
+O `dgclaw atualizar` padrão aplica a retomada, porque ela fica no runner. Nesta versão há uma instrução nova para o seu agente
+entender o recado de retomada. Ela precisa entrar nas instruções dele sem apagar o que você já personalizou: se algum agente
+antigo não a mostrar depois da atualização, peça ao Admin para regravar a seção de ambiente com
+`sudo dgclaw agente identidade <nome>`. O Admin também ganhou um parágrafo sobre o assunto: se você personalizou as instruções
+dele, peça que junte a seção "Retomada automática" do modelo novo ao seu arquivo.
+
 **Correção na fila de mensagens: o agente não fica mais parado sem receber o que você escreveu.** Quando o agente tinha vários ajudantes trabalhando em segundo plano, quando a confirmação de uma mensagem demorava, quando um texto começado no terminal era apagado quando o próprio programa do agente congelava ou quando o texto trazia alguns emojis ou caracteres invisíveis (comuns em texto copiado de site ou de WhatsApp), o programa que digita para o agente parava de confiar na tela. As mensagens ficavam na fila, às vezes até alguém reiniciar, enquanto o painel dizia que estava tudo bem. Essas causas foram corrigidas. Se a digitação travar por outro motivo, agora o painel mostra há quanto tempo o agente está sem receber mensagens, a tela do momento fica gravada para diagnóstico, o agente reinicia sozinho em alguns minutos e as mensagens que esperavam são entregues na ordem. Se houver uma tarefa paralela aberta ou alguém tiver escrito no terminal, ele não reinicia sozinho: você recebe o aviso e decide pelo botão Reiniciar sessão. Você recebe um aviso quando ele trava e outro quando volta. Uma mensagem que pode já ter sido entregue não é reenviada sozinha: ela fica na conversa para você decidir. Vale para agentes com Claude e com ChatGPT, e para o Admin. Detalhes em `docs/SAUDE-E-MODO-SEGURO.md`. O painel também passou a neutralizar marcas de envelope escritas com caracteres invisíveis no meio, para uma mensagem não se passar por outra.
 
 ## [1.2.2] - 2026-12-16
