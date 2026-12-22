@@ -163,6 +163,9 @@ mensagem copiada do histórico) passam por ela. A barreira que não depende do a
 exigindo pull request com aprovação, e dê ao agente um token sem permissão de administrador nem de publicar. Essa proteção não cobre
 a publicação de pacotes: o registro de pacotes (npm e parecidos) precisa de um token sem permissão de publicar.
 
+Uma mensagem de canal entregue no meio do turno do dono tira a liberação quando chega ao histórico. Entre a entrega e a gravação
+existe um intervalo curto em que a trava ainda não a vê.
+
 No Claude, um gancho que não sobe ou estoura o prazo (10 s) bloqueia a chamada, e a mensagem de erro diz qual gancho falhou. O Codex
 não tem essa opção: lá a chamada segue quando o próprio gancho não roda.
 

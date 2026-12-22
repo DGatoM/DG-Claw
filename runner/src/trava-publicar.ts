@@ -297,9 +297,12 @@ export function acharPublicacao(comandos: string[], separar: (texto: string) => 
   return varrer(comandos, 0, separar);
 }
 
+/** Num ramo de `case` (`a) git push`) ou numa função (`f() { git push; }`), o comando vem depois de um `)`. O `$()` do marcador não conta. */
+const comRamos = (texto: string) => [texto, ...texto.split(/(?<!\$\()\)\s+/).slice(1)];
+
 function varrer(comandos: string[], nivel: number, separar: (texto: string) => string[]): Publicacao | null {
   if (!comandos.some((x) => PARECE_PUBLICAR.test(x))) return null;
-  for (const texto of comandos) {
+  for (const texto of comandos.flatMap(comRamos)) {
     const c = desembrulhar(texto);
     if (!c) continue;
     if (SHELLS.has(c.nome) && nivel === 0) {
