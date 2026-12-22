@@ -960,6 +960,13 @@ test("DELETE /remove + POST /resume (o reinício do watchdog): a fila e o que n�
   assert.equal(antes.corpo.data.naFilaTotal, 3);
   assert.equal(antes.corpo.data.naFila[0].em, 1);
   assert.equal(antes.corpo.data.filaTravada, null);
+  // Reinício condicionado à trava: sem trava, nada para.
+  for (const [metodo, rota] of [["DELETE", "remove"], ["POST", "reiniciar"]]) {
+    const r = await req(metodo, `/api/agents/${ID}/${rota}?seFilaTravada=123`);
+    assert.equal(r.status, 409);
+    assert.equal(r.corpo.code, "FILA_NAO_TRAVADA");
+    assert.equal(principal.temPtyVivo(), true);
+  }
   assert.equal((await req("DELETE", `/api/agents/${ID}/remove`)).status, 200);
   assert.equal((await req("POST", `/api/agents/${ID}/resume`)).status, 200);
   const meus = () => lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").map((l) => l.texto as string).filter((t) => /^(nao-saiu|fila-um|fila-dois)/.test(t));

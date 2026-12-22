@@ -25,6 +25,7 @@ import { LoginAssistido } from "./provedores/login.js";
 import { tratarRotasDeProvedor } from "./provedores/rotas.js";
 import { MOTIVO_SEM_MEDICAO, deStatusline, paraResposta } from "./uso.js";
 import { ESC, nonceConfere } from "./sessao/telas.js";
+import { aindaTravada } from "./sessao/fila-travada.js";
 import { ErroDeMotor } from "./provedores/motor.js";
 import { ErroEnviosDemais, ErroTextoGrandeDemais } from "./sessao/digitacao.js";
 import { MAX_BYTES_DIRETOS_ESPERANDO } from "./sessao/constantes.js";
@@ -597,6 +598,16 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           }
           json(res, { success: true, data: visao(sessao, false) });
           return;
+        }
+
+        // Reinício automático: só vale se a trava que o vigia viu ainda for a de agora.
+        if ((acao === "/reiniciar" && metodo === "POST") || (acao === "/remove" && metodo === "DELETE")) {
+          const desde = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("seFilaTravada");
+          if (desde !== null && !(await aindaTravada(sessao, Number(desde)))) {
+            json(res, { success: false, error: `A fila da sessão ${sessao.id} já não está travada (ou há trabalho em andamento), então não reiniciei.`,
+              howToFix: "nada a fazer: consulte o card de novo se a fila voltar a parar", code: "FILA_NAO_TRAVADA" }, 409);
+            return;
+          }
         }
 
         if (acao === "/reiniciar" && metodo === "POST") {

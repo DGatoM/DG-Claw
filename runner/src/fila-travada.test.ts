@@ -13,6 +13,7 @@ caminhosDoSistema.claudeManagedSettingsD = path.join(amb.raiz, "sistema", "manag
 caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
+const { aindaTravada } = await import("./sessao/fila-travada.js");
 const { avisoDeAtraso, suspenderPorRascunho } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 
@@ -366,4 +367,52 @@ test("digitação suspensa e a tela mudando sem parar (contadores de subagentes)
     clearInterval(contadores);
   }
   await esperarAte(() => prompts(id).length === 1, 8_000, "o pedido sair");
+});
+
+test("a caixa volta vazia no mesmo terminal: o retido que não saiu sai primeiro, depois os outros", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  s.retidos.push({ texto: "primeiro", em: 1, id: "0000bbbb", incerto: true, naoEnviado: true });
+  suspenderPorRascunho(s);
+  s.guardarEEmitir(caixaCom("primeiro"));
+  s.enfileirarQuandoOcioso("segundo");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 5_000, "o redesenho");
+  assert.equal(prompts(id).length, 0);
+  s.guardarEEmitir(caixaCom(""));
+  await esperarAte(() => prompts(id).length === 2, 20_000, "os dois saírem");
+  assert.deepEqual(prompts(id), ["primeiro", "segundo"]);
+  assert.equal(s.retidos.length, 0);
+});
+
+test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem rascunho; o motivo acompanha a tela", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  s.guardarEEmitir(SEM_CAIXA);
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
+  const desde = s.filaTravada!.desde;
+  assert.equal(await aindaTravada(s, desde), true);
+  assert.equal(await aindaTravada(s, desde - 1), false);
+  assert.equal(await aindaTravada(s, NaN), false);
+  await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 5_000, "o redesenho");
+  // O dono escreve depois da primeira captura, e o rascunho fica lá.
+  s.registrarEscritaDeFora("rascunho");
+  s.guardarEEmitir(caixaCom("rascunho"));
+  s.escritaDeForaEm = Date.now() - 3_600_000;
+  s.spawnEm = Date.now() - 2 * 3_600_000;
+  await esperarAte(() => s.filaTravada?.motivo === "caixa-com-texto", 3_000, "o motivo acompanhar a tela");
+  assert.equal(s.filaTravada!.podeReiniciar, false);
+  assert.equal(await aindaTravada(s, desde), false);
+});
+
+test("captura: linha codificada (corpo de chave privada) não vai para o arquivo", async () => {
+  const { s } = await ociosa();
+  const corpo = "QUJDRA+/".repeat(8);
+  s.guardarEEmitir(`\u001b[2J\u001b[Htexto comum\r\n  ${corpo}\r\nfim\r\n`);
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => !!s.filaTravada?.captura, 6_000, "a captura");
+  const texto = fs.readFileSync(s.filaTravada!.captura!, "utf8");
+  assert.ok(!texto.includes(corpo));
+  assert.match(texto, /texto comum[\s\S]*\[linha codificada removida\][\s\S]*fim/);
 });

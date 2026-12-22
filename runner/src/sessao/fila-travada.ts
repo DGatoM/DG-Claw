@@ -24,7 +24,7 @@ export interface FilaTravada {
 }
 
 const ESCRITA_DO_DONO_RECENTE_MS = 10 * 60_000;
-const ROLLOUT_RECENTE_MS = 5 * 60_000;
+const ROLLOUT_RECENTE_MS = 30 * 60_000;
 const REDESENHO_VOLTA_MS = 200;
 const CAPTURAS_GUARDADAS = 10;
 
@@ -51,11 +51,21 @@ function podeReiniciar(s: Sessao, motivo: MotivoDaFilaTravada): boolean {
 function codexTrabalhando(s: Sessao, agora: number): boolean {
   const casa = s.codexHome();
   if (!casa) return true;
+  const mexido = (arquivo: string): number => {
+    try {
+      return fs.statSync(arquivo).mtimeMs;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw err;
+    }
+  };
   try {
     const raiz = path.join(casa, "sessions");
+    // A própria conversa está ociosa (o runner viu o fim do turno): só os rollouts dos outros dizem se há trabalho.
+    const daConversa = s.estado.sessionId ? `-${s.estado.sessionId}.jsonl` : null;
     return fs
       .readdirSync(raiz, { recursive: true, encoding: "utf8" })
-      .some((f) => f.endsWith(".jsonl") && agora - fs.statSync(path.join(raiz, f)).mtimeMs < ROLLOUT_RECENTE_MS);
+      .some((f) => f.endsWith(".jsonl") && !(daConversa && f.endsWith(daConversa)) && agora - mexido(path.join(raiz, f)) < ROLLOUT_RECENTE_MS);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
     log.aviso(s.a("fila"), `não consegui ver se há subagente do Codex trabalhando (${err instanceof Error ? err.message : err}); não libero o reinício`);
@@ -96,7 +106,11 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
     const frente = maisAntigo(itens);
     if (bloqueio && bloqueio.frente !== frente) soltar();
     bloqueio ??= { desde: Date.now(), frente };
-    if (s.filaTravada) return atualizar(s, itens);
+    if (s.filaTravada) {
+      const tela = await s.telaAtualSincronizada();
+      if (s.proc === esteProc && s.filaTravada) atualizar(s, itens, tela);
+      return;
+    }
     if (Date.now() - bloqueio.desde < s.filaTravadaAposMs) return;
     const desde = bloqueio.desde;
     const tela = await s.telaAtualSincronizada();
@@ -123,6 +137,13 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
   intervalo.unref();
   const parar = (): void => clearInterval(intervalo);
   return parar;
+}
+
+/** A trava que o vigia viu (`desde`) ainda é a de agora e o reinício segue liberado? Conferido na hora de parar o terminal:
+ *  entre a leitura do card e o pedido a fila pode ter andado e um turno pode ter começado. */
+export async function aindaTravada(s: Sessao, desde: number): Promise<boolean> {
+  const tela = await s.telaAtualSincronizada();
+  return s.estado.status === "idle" && !s.soltandoFila && s.semRecibo.length === 0 && s.filaTravada?.desde === desde && podeReiniciar(s, motivoDaTela(s, tela));
 }
 
 function marcar(s: Sessao, itens: ItemDaFila[], desde: number): void {
@@ -157,11 +178,13 @@ function publicar(s: Sessao, desde: number, tela: string): void {
   );
 }
 
-function atualizar(s: Sessao, itens: ItemDaFila[]): void {
+function atualizar(s: Sessao, itens: ItemDaFila[], tela: string): void {
   const t = s.filaTravada!;
   marcar(s, itens, t.desde);
-  const novo = { ...t, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, t.motivo) };
-  if (novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.podeReiniciar === t.podeReiniciar) return;
+  // A tela de agora, e não a da primeira captura: o dono pode ter começado um rascunho depois.
+  const motivo = motivoDaTela(s, tela);
+  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, motivo) };
+  if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.podeReiniciar === t.podeReiniciar) return;
   s.filaTravada = novo;
   s.mudar({});
 }
@@ -187,6 +210,8 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
   const d = (n: number) => String(n).padStart(2, "0");
   const carimbo = `${agora.getFullYear()}${d(agora.getMonth() + 1)}${d(agora.getDate())}-${d(agora.getHours())}${d(agora.getMinutes())}${d(agora.getSeconds())}`;
   const caminho = path.join(pasta, `${id}-${carimbo}.txt`);
+  // A máscara conhece formatos de chave; o corpo de uma chave privada é só base64, então as linhas assim saem inteiras.
+  const semBlocos = mascarar(tela, s.segredosParaMascara()).replace(/^[\s│❯●⎿]*[A-Za-z0-9+/=]{40,}\s*$/gm, "[linha codificada removida]");
   const ctx = s.contextoDaTela();
   const cabecalho = [
     `data: ${agora.toISOString()}`,
@@ -204,7 +229,7 @@ function gravarCaptura(s: Sessao, tela: string, motivo: MotivoDaFilaTravada, tot
     fs.chmodSync(pasta, 0o700);
     const fd = fs.openSync(caminho, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try {
-      fs.writeFileSync(fd, `${cabecalho}\n\n${mascarar(tela, s.segredosParaMascara())}\n`);
+      fs.writeFileSync(fd, `${cabecalho}\n\n${semBlocos}\n`);
     } finally {
       fs.closeSync(fd);
     }

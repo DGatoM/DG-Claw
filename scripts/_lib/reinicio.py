@@ -222,7 +222,8 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual"):
+def reiniciar_normal(motivo="", origem="manual", se_fila_travada=None):
+    """`se_fila_travada` (o `desde` da trava): o runner so para o terminal se ela ainda for a de agora; senao vem `mudou`."""
     m = mundo()
     if not m["pode"]:
         return falha("normal", m["motivo"], m.get("comoResolver"))
@@ -233,7 +234,13 @@ def reiniciar_normal(motivo="", origem="manual"):
         vivo = inject._bunker_vivo(card)
         if vivo:
             rota = f"/api/agents/{cid}/remove" if m["runner"] else f"/api/agents/{cid}"
+            if se_fila_travada is not None and m["runner"]:
+                rota += f"?seFilaTravada={int(se_fila_travada)}"
             st, corpo = _pedir_metodo("DELETE", rota)
+            if st == 409 and (corpo or {}).get("code") == "FILA_NAO_TRAVADA":
+                log("reinicio desnecessario: a fila ja nao esta travada")
+                return {"ok": False, "acao": "normal", "mudou": True, "motivo": "a fila ja nao esta travada",
+                        "frase": "Não reiniciei: a fila já não está travada.", "comoResolver": None}
             if st not in (200, 202):
                 return falha("normal", f"não consegui parar o terminal ({rota} respondeu {st}: "
                                        f"{(corpo or {}).get('error') or 'sem detalhe'})",

@@ -87,7 +87,7 @@ function montar(tipo, resposta = async () => ({ status: 202 })) {
     push: { enviar: async (a) => { enviados.push(a); return { inscricoes: 1, falhas: [] }; } },
     prefs: criarPrefsAtencao({ arquivo: path.join(pastaTemp('prefs'), 'p.json'), log: () => {} }),
     relogio: () => agora, log: () => {},
-    reiniciar: async (a) => { reinicios.push(a.slug); return resposta(); },
+    reiniciar: async (a, desde) => { reinicios.push(desde); return resposta(); },
   });
   return {
     enviados, reinicios,
@@ -137,4 +137,21 @@ test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro d
     for (let i = 0; i < 6; i++) await t.passa(f, 2 * MIN);
     assert.equal(t.reinicios.length, esperado, String(status));
   }
+});
+
+test('avisos: depois do reinício, a volta só é anunciada quando uma mensagem sai', async () => {
+  const t = montar('agente');
+  await t.passa({ status: 'idle', naFilaTotal: 0 });
+  await t.passa({ status: 'idle', naFilaTotal: 2, filaTravada: { ...travada(t.agora()), total: 2 } });
+  await t.passa({ status: 'idle', naFilaTotal: 2 });
+  assert.equal(t.enviados.length, 1, 'nada saiu ainda');
+  await t.passa({ status: 'working', naFilaTotal: 1 });
+  assert.equal(t.enviados.length, 2);
+});
+
+test('Admin: o pedido de reinício leva a trava que foi vista', async () => {
+  const t = montar('admin');
+  const f = travada(t.agora());
+  await t.passa({ status: 'idle', filaTravada: f });
+  assert.deepEqual(t.reinicios, [f.desde]);
 });

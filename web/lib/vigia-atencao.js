@@ -79,7 +79,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     log('aviso', `Fila travada de ${agente.nome}: ele parou de receber mensagens há mais de 3 min, então pedi o reinício (${mem.reinicios.length}/${MAX_REINICIOS_ADMIN} na última hora).`);
     // Sem esperar: o pedido pode levar 30 s e os outros agentes seguem sendo vigiados. O motivo da recusa o reiniciar() já registra.
     // 503 quer dizer que o pedido nem saiu: a próxima rodada tenta de novo, dentro do teto e com um minuto de intervalo.
-    Promise.resolve().then(() => reiniciar(agente))
+    Promise.resolve().then(() => reiniciar(agente, base.filaTravada.desde))
       .then((r) => { if (r && r.status === 503) mem.reiniciadoPor = null; })
       .catch((e) => log('erro', `Fila travada de ${agente.nome}: o pedido de reinício falhou (${e.message}).`));
   }
@@ -105,10 +105,12 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     if (!mem) { mem = { conhecido: null, trabalhouDesde: null, envio: {}, travado: false, reinicios: [], reiniciadoPor: null }; porAgente.set(agente.slug, mem); }
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
-    if (base.motivo === 'fila_travada') mem.travado = true;
+    if (base.motivo === 'fila_travada') { mem.travado = true; mem.esperavam = base.filaTravada.total; }
     else if (mem.travado) {
       // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
       if (base.iniciando || base.filaTravada) return;
+      // Reiniciou, mas nenhuma mensagem saiu ainda: a trava pode voltar.
+      if (base.naFila > 0 && !(base.naFila < mem.esperavam)) return;
       if (base.estado === 'ocioso' || base.estado === 'trabalhando') {
         mem.travado = false;
         mem.conhecido = base.estado;

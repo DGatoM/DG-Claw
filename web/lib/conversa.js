@@ -809,8 +809,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Reinicia a sessão do agente no runner: a MESMA conversa continua, só o processo é refeito.
    * Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function reiniciar(agente) {
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar`, null, 30000);
+  async function reiniciar(agente, seFilaTravada = null) {
+    // Pedido automático: o runner só reinicia se a trava vista ainda for a de agora (409 se não for).
+    const condicao = seFilaTravada === null ? '' : `?seFilaTravada=${encodeURIComponent(seFilaTravada)}`;
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar${condicao}`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);
       if (!r.antesDoEnvio) {

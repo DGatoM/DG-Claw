@@ -616,6 +616,8 @@ function avisarSuspensao(s: Sessao): void {
 export function levantarSuspensao(s: Sessao): void {
   s.digitacaoSuspensaEm = null;
   s.suspensaoLogada = false;
+  // O retido que com certeza não saiu (nenhum Enter, ninguém mais escreveu) sai antes dos outros: a próxima escrita apagaria a marca.
+  devolverNaoEnviados(s);
 }
 
 /** O envio parou com a caixa do terminal possivelmente suja (texto parcial ou inteiro, ou um rascunho de outra pessoa):

@@ -254,6 +254,8 @@ async function digitar(
   if (s.digitacaoSuspensaEm !== null) {
     const vazia = await caixaVaziaEstavel(s);
     if (s.proc !== proc) return envio ? naoEscreveu(s, envio, "o terminal foi trocado antes de começar a digitar") : naoEntrou(s, null, "o terminal foi trocado antes de começar a digitar", REENVIAR);
+    // Um retido que não saiu vem antes deste: o item volta para a fila, que devolve os dois na ordem.
+    if (vazia && envio && s.retidos.some((it) => it.naoEnviado)) return naoEscreveu(s, envio, "há um pedido mais antigo para sair antes");
     if (vazia) {
       levantarSuspensao(s);
     } else {

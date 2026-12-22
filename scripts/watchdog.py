@@ -247,13 +247,14 @@ def service_is_enabled(service: str) -> bool:
     return r.returncode == 0 and r.stdout.strip() == "enabled"
 
 
-def do_restart(service: str):
+def do_restart(service: str, se_fila_travada=None):
     """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo).
     Mundo bunker: por HTTP, pelo _lib/reinicio.py (parar + /resume); nada de systemctl,
     que na jaula nem tem permissao. Fora dele: systemctl, com sudo -n se nao for root."""
     if inject.resolve_mode() == "bunker":
-        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog")
-        return bool(r.get("ok")), r.get("motivo") or ""
+        r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog",
+                                      se_fila_travada=se_fila_travada)
+        return (None if r.get("mudou") else bool(r.get("ok"))), r.get("motivo") or ""
     return reinicio._systemctl("restart", service)
 
 
@@ -318,7 +319,8 @@ def observe_only(service, reason, state, state_path) -> str:
 # ─── acao de restart com cap ──────────────────────────────────────────────────
 
 def attempt_restart(service, reason, state, state_path, now, max_restarts, window_min,
-                    fim_do_aviso="Se voce mandou msg e nao respondeu, reenvia.", ao_avisar=None) -> str:
+                    fim_do_aviso="Se voce mandou msg e nao respondeu, reenvia.", ao_avisar=None,
+                    se_fila_travada=None) -> str:
     """Aplica o cap anti-storm e, se houver folga, reinicia. Retorna o veredito (string p/ log).
     NUNCA loopa: estourou o cap -> notifica 1x (dedup) e sai sem reiniciar.
     `fim_do_aviso` fecha o aviso de reinicio; `ao_avisar(entregue)` recebe se o aviso chegou."""
@@ -342,7 +344,10 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
             save_state(state_path, state)
         return f"cap atingido ({len(recents)}/{max_restarts} em {window_min}min) — NAO reiniciei"
 
-    ok, erro = do_restart(service)
+    ok, erro = do_restart(service, se_fila_travada) if se_fila_travada is not None else do_restart(service)
+    if ok is None:  # o runner conferiu na hora e nao parou nada: nao conta no cap nem vira aviso
+        save_state(state_path, state)
+        return f"NAO reiniciei: {erro}"
     state.setdefault("restarts", []).append(now.isoformat())
     state["storm_notified"] = False  # tem folga de novo -> rearma o aviso de storm
     save_state(state_path, state)
@@ -624,7 +629,8 @@ def cuidar_da_fila_travada(card, diag, ctx):
     veredito = attempt_restart(
         ctx["service"], f"parou de receber mensagens ({resumo})", state, state_path, now, ctx["max_restarts"],
         ctx["window_min"], ao_avisar=avisado,
-        fim_do_aviso="As mensagens que esperavam estão guardadas e são entregues sozinhas, na ordem, sem reenviar.")
+        fim_do_aviso="As mensagens que esperavam estão guardadas e são entregues sozinhas, na ordem, sem reenviar.",
+        se_fila_travada=t["desde"])
     return True, f"fila travada: {veredito}", diag
 
 

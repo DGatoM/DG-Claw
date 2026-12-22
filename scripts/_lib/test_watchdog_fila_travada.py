@@ -58,6 +58,7 @@ class Base(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.state = {}
+        self.resposta_do_restart = (True, "")
         self.state_path = self.tmp / ".watchdog-state.json"
 
     def _notify(self, msg):
@@ -65,9 +66,9 @@ class Base(unittest.TestCase):
             self.enviados.append(msg)
         return self.entrega_ok
 
-    def _restart(self, service):
-        self.restarts.append(service)
-        return True, ""
+    def _restart(self, service, se_fila_travada=None):
+        self.restarts.append(se_fila_travada)
+        return self.resposta_do_restart
 
     def ctx(self, **extra):
         c = {"state": self.state, "state_path": self.state_path, "now": datetime.now(timezone.utc),
@@ -135,6 +136,14 @@ class TestAcao(Base):
         self.assertEqual((diag["estado"], diag["tipo"], diag["recomendacao"]), ("inativo", "fila_travada", "reiniciar"))
         self.assertIn("1 h 28 min", diag["frase"])
         self.assertIsNone(diag["trecho"])
+
+    def test_trava_que_ja_passou_na_hora_do_reinicio_nao_conta_nem_avisa(self):
+        self.resposta_do_restart = (None, "a fila ja nao esta travada")
+        card = card_travado()
+        _, veredito, _ = self.rodar(card)
+        self.assertEqual(self.restarts, [card["filaTravada"]["desde"]])
+        self.assertIn("NAO reiniciei", veredito)
+        self.assertEqual((self.enviados, self.state.get("restarts")), ([], []))
 
     def test_respeita_o_cap_anti_storm(self):
         for _ in range(6):

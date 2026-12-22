@@ -31,14 +31,17 @@ function resumoDaPermissao(ferramenta) {
 function filaTravadaDoRunner(e) {
   const f = e && e.filaTravada;
   if (!f || typeof f !== 'object' || !Number.isFinite(f.desde) || f.desde <= 0 || f.desde > 8e15) return null;
-  return { desde: f.desde, podeReiniciar: f.podeReiniciar === true };
+  return { desde: f.desde, podeReiniciar: f.podeReiniciar === true, total: Number.isInteger(f.total) ? f.total : null };
 }
 
 /** Traduz a foto do runner (GET /api/agents/<id>) para o estado base. `r` é o retorno de conversa.estado(). */
 function estadoBase(agente, r) {
   const base = estadoDoStatus(agente, r);
   const travada = r && r.ok ? filaTravadaDoRunner(r.estado) : null;
-  return travada ? Object.assign(base, { filaTravada: travada }) : base;
+  if (travada) base.filaTravada = travada;
+  // Quantas mensagens esperam: o vigia só anuncia a volta depois de a fila andar.
+  if (r && r.ok && Number.isInteger(r.estado.naFilaTotal)) base.naFila = r.estado.naFilaTotal;
+  return base;
 }
 
 function estadoDoStatus(agente, r) {
