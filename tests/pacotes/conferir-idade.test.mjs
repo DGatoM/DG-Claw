@@ -650,6 +650,19 @@ test("B: erro de formato mostra o caminho e a linha, nunca o texto da linha", ()
   quebra({ containerDepois: cf().replace("FROM base AS final", `FROM ${SEGREDO} AS final`) }, (e) => /linha \d+: o FROM não é um estágio/.test(e.message) && !e.message.includes(SEGREDO));
 });
 
+test("lockfile sem `packages` reprova no PR, e na base so conta como sem versoes anteriores", () => {
+  const legado = { name: "x", version: "1.0.0", lockfileVersion: 2, requires: true, dependencies: { foo: { version: "1.0.0" } } };
+  for (const packages of [undefined, {}, [], { "node_modules/foo": entradaOk("foo", "1.0.0") }]) {
+    quebra({ extras: { "panel/package-lock.json": JSON.stringify({ ...legado, packages }) } }, (e) => /não tem a lista `packages`/.test(e.message));
+  }
+  const dir = repo({ antes: {}, extras: { "panel/package-lock.json": JSON.stringify(legado) } });
+  try {
+    writeFileSync(join(dir, "panel", "package-lock.json"), lockCom({ foo: "1.0.0" }));
+    commita(dir);
+    assert.deepEqual(coletarPedidos(dir, "HEAD~1").map((p) => [p.pacote, p.versao, p.anteriores]), [["foo", "1.0.0", []]]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("B: so o commit do PR vale; mudanca solta no diretorio de trabalho nao entra", () => {
   const dir = repo({ antes: { foo: "1.2.0" }, depois: { foo: "1.2.0" } });
   try {

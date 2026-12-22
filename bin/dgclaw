@@ -3729,7 +3729,18 @@ imagem_existe() {
     esac
 }
 
-# imagem_urgentes_ler: grava em IMAGEM_URGENTES os urgentes que a ronda de seguranca registrou, no formato
+# imagem_agentes_existe <argumentos -t do build>: ja existe alguma imagem de agente entre as tags que a construcao vai
+# sobrescrever? A tag do login-base nao e imagem de agente.
+imagem_agentes_existe() {
+    local t
+    for t in "$@"; do
+        case "$t" in -t|localhost/dgclaw-login-base:*) continue ;; esac
+        if imagem_existe "$t"; then return 0; fi
+    done
+    return 1
+}
+
+# imagem_urgentes_ler <argumentos -t do build>: grava em IMAGEM_URGENTES os urgentes que a ronda de seguranca registrou, no formato
 # "pacote=versao_minima" separados por espaco, em ordem estavel. Arquivo ausente = nenhum urgente. Arquivo que
 # existe mas nao da para ler, com formato errado ou com item invalido (o valor vai para o build do podman e dali
 # para um shell: so entra o que passa na validacao): se ja existe imagem dos agentes, a construcao PARA e a imagem
@@ -3772,7 +3783,7 @@ imagem_urgentes_ler() {
               "a imagem atual continua em uso. Para construir com os pacotes mais novos e recomecar a lista (risco: essa construcao sai sem as correcoes urgentes listadas) rode: sudo mv $arq $arq.descartado && sudo dgclaw imagem construir --agora && sudo dgclaw seguranca rodar"
     fi
     if [ -n "$motivo" ]; then
-        if imagem_existe "$DG_IMAGEM_PADRAO"; then
+        if imagem_agentes_existe "$@"; then
             falha "$motivo; nao construi a imagem para nao trocar a imagem corrigida por outra sem as correcoes urgentes." \
                   "a imagem atual continua em uso. A ronda de seguranca nao regrava um arquivo nesse estado. Para recomecar a lista do zero (risco: ate a ronda achar de novo, a imagem pode trazer pacote vulneravel que a lista protegia) rode: sudo mv $arq $arq.descartado && sudo dgclaw seguranca rodar. Depois: dgclaw imagem construir --agora"
         fi
@@ -3896,7 +3907,7 @@ imagem_construir() {
             if [ "$arq" = amd64 ]; then
                 corte="$semana"
                 if [ "$ENSAIO" != 1 ] && ! imagem_snapshot_responde "$corte"; then
-                    if imagem_existe "$DG_IMAGEM_PADRAO"; then
+                    if imagem_agentes_existe "${tags[@]}"; then
                         falha "o arquivo datado do Ubuntu ($corte, em snapshot.ubuntu.com) nao respondeu; nao construi a imagem para nao trazer pacote sem a espera de 7 dias." \
                               "a imagem atual continua em uso. Tente de novo mais tarde com: dgclaw imagem construir --agora"
                     fi
@@ -3906,7 +3917,7 @@ imagem_construir() {
             else
                 aviso "o arquivo datado do Ubuntu so atende amd64 (esta maquina e $arq): os pacotes do Ubuntu da imagem entram sem a espera de 7 dias."
             fi
-            imagem_urgentes_ler
+            imagem_urgentes_ler "${tags[@]}"
             urgentes="$IMAGEM_URGENTES"
             if [ "$ENSAIO" = 1 ]; then
                 info "[ensaio] podman build --http-proxy=false --build-arg PACOTES_CORTE=$corte --build-arg PACOTES_SEMANA=$semana --build-arg PACOTES_URGENTES=$urgentes ${tags[*]} --ignorefile $ctx/container/ignore -f $ctx/container/Containerfile $ctx (log em $log)"

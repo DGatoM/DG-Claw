@@ -32,13 +32,13 @@ COPY container/apt-corte.sh /tmp/apt-corte.sh
 RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-corte.sh
 
 # Node 22 pela NodeSource, com a chave conferida (nada de "curl | bash").
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg python3 make g++ \
     && curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
        | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
        > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build/runner
@@ -90,7 +90,7 @@ RUN sh /tmp/apt-corte.sh "$PACOTES_CORTE" "$PACOTES_SEMANA" && rm -f /tmp/apt-co
 # systemd + as ferramentas de uma máquina de trabalho. Lista decidida pela pesquisa
 # de uso dos agentes (ffmpeg para áudio e vídeo, poppler para PDF, fontes para
 # imagem sem quadradinho, gawk/bc/xz para os scripts dos alunos). Nenhum compilador.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus dbus-user-session \
       cron sudo tzdata locales \
       ca-certificates gnupg curl wget git ripgrep jq unzip zip xz-utils \
@@ -123,7 +123,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/node
       | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
       > /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends "nodejs=${NODE_VERSAO}-1nodesource1" \
     && rm -rf /var/lib/apt/lists/*
 RUN arq="$(dpkg --print-architecture)" \
     && case "$arq" in \
@@ -133,7 +133,7 @@ RUN arq="$(dpkg --print-architecture)" \
        esac \
     && curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/gh.deb "https://github.com/cli/cli/releases/download/v${GH_VERSAO}/gh_${GH_VERSAO}_linux_${arq}.deb" \
     && echo "$esperado  /tmp/gh.deb" | sha256sum -c - \
-    && apt-get update && apt-get install -y --no-install-recommends /tmp/gh.deb \
+    && apt-get update --error-on=any && apt-get install -y --no-install-recommends /tmp/gh.deb \
     && rm -f /tmp/gh.deb && rm -rf /var/lib/apt/lists/*
 
 # Claude Code e Codex CLI globais. A credencial não vem junto: cada agente faz o
@@ -211,7 +211,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 # Acrescenta de 500 a 600 MB (Chromium) mais uns 400 MB (Chrome e a Tela). O diretório do
 # Playwright fica legível para o usuário agente.
 RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
-      apt-get update \
+      apt-get update --error-on=any \
       && apt-get install -y --no-install-recommends \
            xvfb x11vnc fluxbox novnc websockify x11-utils x11-xkb-utils fonts-liberation fonts-noto-color-emoji \
       && python -m playwright install --with-deps chromium \
@@ -221,7 +221,7 @@ RUN if [ "$COM_NAVEGADOR" = "1" ]; then \
              | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
            && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
              > /etc/apt/sources.list.d/google-chrome.list \
-           && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable; \
+           && apt-get update --error-on=any && apt-get install -y --no-install-recommends google-chrome-stable; \
          else \
            echo "AVISO: o Google Chrome estavel so tem pacote para amd64 (esta imagem e $(dpkg --print-architecture)); a Tela vai usar o Chromium do Playwright" >&2; \
          fi \

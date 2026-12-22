@@ -462,17 +462,23 @@ function lerDoCommit(raiz, sha, caminho, entrada = undefined) {
 /** Linha (a partir de 1) de um deslocamento no texto. */
 const linhaDe = (texto, indice) => texto.slice(0, indice).split("\n").length;
 
-function pacotesDoLock(texto, caminho) {
+function pacotesDoLock(texto, caminho, { daBase = false } = {}) {
   let lock;
   try {
     lock = JSON.parse(texto);
   } catch {
     throw new Error(`${caminho} não é um JSON válido. Regere com 'npm install --package-lock-only'.`);
   }
+  // Na base, um lock antigo sem `packages` só quer dizer que não há versões anteriores para comparar.
+  if (daBase && lock && typeof lock === "object" && lock.packages === undefined) return [];
   if (!lock || typeof lock !== "object" || (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3)) {
     throw new Error(`${caminho} não tem lockfileVersion 2 ou 3; só essas são conferidas. Regere com o npm 11.`);
   }
-  const todos = lock.packages ?? {};
+  const todos = lock.packages;
+  // Sem `packages` o npm remonta a árvore pela seção antiga `dependencies`, que esta conferência não lê.
+  if (!todos || typeof todos !== "object" || Array.isArray(todos) || !Object.hasOwn(todos, "")) {
+    throw new Error(`${caminho} não tem a lista \`packages\` com a entrada raiz "", e sem ela o npm instala uma árvore que esta conferência não vê. Regere com 'npm install --package-lock-only' no npm 11.`);
+  }
   // `inBundle` é uma declaração da própria entrada: só vale se um pacote pai do lock a embute (bundleDependencies).
   const paiEmbute = (chave, nome) => {
     const i = chave.lastIndexOf("/node_modules/");
@@ -693,7 +699,7 @@ export function coletarPedidos(raiz, base, commit = "HEAD") {
     const agora = pacotesDoLock(lerDoCommit(raiz, shaPr, arq, todos.get(arq)), arq);
     const antes = lerDoCommit(raiz, sha, arq);
     const jaTinha = new Map();
-    for (const p of antes ? pacotesDoLock(antes, `${arq} (base)`) : []) {
+    for (const p of antes ? pacotesDoLock(antes, `${arq} (base)`, { daBase: true }) : []) {
       jaTinha.set(p.pacote, [...(jaTinha.get(p.pacote) ?? []), p]);
     }
     for (const p of agora) {

@@ -3738,9 +3738,18 @@ PASSOS_IMAGEM = ("renove a imagem com: sudo dgclaw imagem construir --agora. Dep
                  "recriado, porque o recriar deixa um container parado como está. Sem recriar, os agentes continuam com o pacote vulnerável.")
 
 
+def imagem_atual_corrigida(na_img):
+    """Nenhum afetado está na imagem atual. Com alguma imagem sem leitura nesta rodada, não dá para afirmar isso."""
+    return bool(na_img) and all(af.get("imagem_atual") is False and not af.get("imagem_incompleta") for af in na_img)
+
+
 def texto_imagem(na_img):
     """O que fazer com a parte do achado que está na imagem dos agentes."""
     corrigidas = sorted({af["corrigida"] for af in na_img if af.get("corrigida")})
+    if imagem_atual_corrigida(na_img):
+        cd = f" (versão corrigida: {limpa(corrigidas[0], 40)})" if corrigidas else ""
+        return (f"A imagem atual dos agentes já está corrigida{cd}. Recrie os agentes que ainda usam a imagem antiga: "
+                f"sudo dgclaw agente recriar NOME para cada um. Não precisa esperar versão nova do DG Claw nem reconstruir a imagem.")
     if not corrigidas:
         if any(af.get("piso_desconhecido") for af in na_img):
             return TEXTO_PISO_DESCONHECIDO
@@ -3780,7 +3789,7 @@ def com_a_imagem(texto, na_img):
 def texto_como_corrigir(no_servidor, na_img, corr, ac, estado="aberto", pal=None, janela=False):
     """Recebe o achado já separado (separa_origens). Achado nos dois lugares diz os dois passos."""
     sem_piso = any(af.get("piso_desconhecido") for af in na_img)
-    if na_img and not no_servidor["afetados"] and estado in ("aberto", "aguardando-fornecedor") and (corr["disponivel"] or sem_piso):
+    if na_img and not no_servidor["afetados"] and estado in ("aberto", "aguardando-fornecedor") and (corr["disponivel"] or sem_piso or imagem_atual_corrigida(na_img)):
         return texto_imagem(na_img)
     return com_a_imagem(texto_do_servidor(no_servidor, corr, ac, estado, pal, janela), na_img if no_servidor["afetados"] else [])
 
@@ -4291,6 +4300,8 @@ def _rodada(cfg, sem_avisar):
                 log_linha(f"AVISO a consulta à CISA falhou nesta rodada; mantive {a['id']} como explorada ativamente, como na rodada anterior.")
             # separa depois da KEV, que vale para o achado inteiro e as duas visões precisam ver
             no_servidor, na_img = separa_origens(a)
+            if any(i.get("origem") == ORIGEM_IMAGEM for i in incompletos):
+                na_img = [dict(af, imagem_incompleta=True) for af in na_img]
             # Rodada com alguma fonte ou inventário incompleto: se um pacote guardado na rodada anterior não voltou, o achado pode estar
             # só parcialmente visível. A comparação é por (ecossistema, pacote, origem), sem a versão.
             atuais = {(af.get("eco"), af.get("pacote"), origem_do_afetado(af)) for af in a["afetados"] if af.get("eco") and af.get("pacote")}
@@ -4519,7 +4530,8 @@ def _rodada(cfg, sem_avisar):
         if pal_erro:
             fontes.append({"nome": "Catálogo de paliativos", "ok": False, "motivo": limpa(pal_erro, 300)})
         try:
-            grava_urgentes_imagem(elegiveis, inv, t0)
+            descartados = {x["id"] for x in nao_se_aplica}   # o que não se aplica não libera instalação fora da espera
+            grava_urgentes_imagem([a for a in elegiveis if a["id"] not in descartados], inv, t0)
         except ErroRonda as e:
             fontes.append({"nome": "Urgentes da imagem dos agentes", "ok": False, "motivo": limpa(e, 700)})
         parcial = any(not f["ok"] for f in fontes)

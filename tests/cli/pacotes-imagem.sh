@@ -297,6 +297,25 @@ DGCLAW_IMAGEM=registro.exemplo.org/minha/imagem:1 construir
 afirma "ja existe imagem? olha a tag do DG Claw, nao a personalizada" grep -q '^podman image exists localhost/dgclaw-agente:latest' "$STUB_LOG"
 rm -f "$STUB_ESTADO/snapshot-fora"
 
+echo "primeira instalacao: nenhuma tag de agente que a construcao sobrescreve pode existir"
+so_existe() { printf '%s\n' "$@" >"$STUB_ESTADO/imagens-existentes"; }
+touch "$STUB_ESTADO/snapshot-fora"
+for t in localhost/dgclaw-agente:meu localhost/dgclaw-agente:9.9.9; do
+    so_existe "$t"; : >"$STUB_LOG"
+    DGCLAW_IMAGEM=localhost/dgclaw-agente:meu DGCLAW_VERSAO=9.9.9 construir; rc=$?
+    igual "so $t existe e snapshot fora: a construcao para" "1" "$rc"
+    nega "so $t existe: nao chamou o podman build" grep -q '^podman build --http-proxy' "$STUB_LOG"
+done
+rm -f "$STUB_ESTADO/snapshot-fora"
+printf 'isto nao e json\n' >"$URG"
+so_existe localhost/dgclaw-agente:meu; : >"$STUB_LOG"
+DGCLAW_IMAGEM=localhost/dgclaw-agente:meu construir; rc=$?
+igual "lista urgente ruim e so a tag configurada existe: a construcao para" "1" "$rc"
+so_existe localhost/dgclaw-login-base:instalada; : >"$STUB_LOG"
+construir; rc=$?
+igual "so o login-base existe: nao e imagem de agente, constroi sem urgentes" "0" "$rc"
+rm -f "$URG" "$STUB_ESTADO/imagens-existentes"
+
 echo "ensaio mostra os build-arg"
 dgclaw --ensaio imagem construir --agora >"$TMP/o.txt" 2>&1
 afirma "o ensaio mostra PACOTES_CORTE e PACOTES_URGENTES" bash -c "grep -q 'PACOTES_CORTE=[0-9]\{8\}T000000Z' '$TMP/o.txt' && grep -q 'PACOTES_URGENTES=' '$TMP/o.txt'"
@@ -317,16 +336,18 @@ echo "apt-get $*" >>"$APT_LOG"
 if [ "$1" = update ] && [ -e "$DGCLAW_APT_CONF" ] && [ -z "${APT_SEM_LISTA:-}" ]; then
     c="$(sed -n 's/^APT::Snapshot "\(.*\)";$/\1/p' "$DGCLAW_APT_CONF")"
     : >"$DGCLAW_APT_LISTAS/snapshot.ubuntu.com_ubuntu_${c}_dists_noble_InRelease"
+    [ -n "${APT_SEM_SEGURANCA:-}" ] || : >"$DGCLAW_APT_LISTAS/snapshot.ubuntu.com_ubuntu_${c}_dists_noble-security_main_binary-amd64_Packages.lz4"
 fi
 exit 0
 SH
 # shellcheck disable=SC2016 # o ${ARQ:-amd64} e do dpkg de mentira que o printf grava, nao deste script
 printf '#!/bin/sh\necho "${ARQ:-amd64}"\n' >"$F/dpkg"
 chmod 755 "$F"/*
-corte_sh() { env -i PATH="$F:/usr/bin:/bin" ARQ="${ARQ:-}" APT_SEM_LISTA="${APT_SEM_LISTA:-}" APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "$CORTE"; }
+corte_sh() { env -i PATH="$F:/usr/bin:/bin" ARQ="${ARQ:-}" APT_SEM_LISTA="${APT_SEM_LISTA:-}" APT_SEM_SEGURANCA="${APT_SEM_SEGURANCA:-}" APT_LOG="$TMP/apt.log" DGCLAW_APT_CONF="$TMP/aptconf/50dgclaw-corte" DGCLAW_APT_LISTAS="$TMP/listas" sh "$REPO/container/apt-corte.sh" "$CORTE"; }
 CORTE=20261214T000000Z; : >"$TMP/apt.log"; rm -f "$TMP/aptconf"/*
 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
 igual "amd64 com corte: termina com 0" "0" "$rc"
+igual "todo update falha com qualquer erro, mesmo transitorio" "2" "$(grep -cx 'apt-get update --error-on=any' "$TMP/apt.log")"
 igual "grava a configuracao do snapshot" 'APT::Snapshot "20261214T000000Z";' "$(cat "$TMP/aptconf/50dgclaw-corte")"
 igual "ordem: update, ca-certificates, update, upgrade" "update|install|update|upgrade" "$(sed 's/^apt-get //' "$TMP/apt.log" | awk '{printf "%s%s", (NR>1?"|":""), ($1=="-y"?"upgrade":$1)}')"
 afirma "ca-certificates vem antes da configuracao (arquivo atual)" bash -c "sed -n 2p '$TMP/apt.log' | grep -q 'ca-certificates'"
@@ -359,6 +380,12 @@ APT_SEM_LISTA=1 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
 igual "snapshot que o apt nao leu: falha" "1" "$rc"
 afirma "snapshot que o apt nao leu: o erro diz o que fazer" grep -q "nao leu o arquivo datado" "$TMP/err"
 
+CORTE=20261214T000000Z; rm -f "$TMP/aptconf"/* "$TMP/listas"/*
+APT_SEM_SEGURANCA=1 corte_sh >/dev/null 2>"$TMP/err"; rc=$?
+igual "snapshot sem o indice de noble-security: falha" "1" "$rc"
+afirma "sem noble-security: o erro diz o indice" grep -q "indice de seguranca (noble-security, amd64)" "$TMP/err"
+nega "todo apt-get update da imagem usa --error-on=any" bash -c "grep -hv '^ *#' '$CF' '$REPO/container/'*.sh | grep -E 'apt-get update( *(&&|\\|\$))'"
+
 echo "pacotes-urgentes.sh (apt e dpkg de mentira; a regra de versao e a do dpkg de verdade)"
 U="$TMP/urg"; mkdir -p "$U"
 # libfoo1t64: binario 2:1.5-1 da fonte foo 1.5-1 (a versao do binario difere da fonte).
@@ -376,7 +403,7 @@ case "$*" in
     *libfoo1t64) printf '2:1.2-1\t1.2-1\n' ;;
     *openssl) printf '3.0.13-0ubuntu3.4\t3.0.13-0ubuntu3.4\n' ;;
     *curl) printf '8.5.0-2ubuntu10.9\t8.5.0-2ubuntu10.9\n' ;;
-    *semcandidata) printf '1.0-1\t1.0-1\n' ;;
+    *semcandidata|*homonimo) printf '1.0-1\t1.0-1\n' ;;
     *) exit 1 ;;
 esac
 SH
@@ -386,9 +413,10 @@ case "$1" in
 madison)
     [ -z "${APT_MADISON_ERRO:-}" ] || exit 100
     case "$2" in
-        libfoo1t64) printf ' libfoo1t64 | 2:1.9-1 | http://x noble-updates/main amd64 Packages\n libfoo1t64 | 2:1.5-1 | http://x noble-security/main amd64 Packages\n libfoo1t64 | 2:1.2-1 | http://x noble/main amd64 Packages\n' ;;
-        openssl) printf ' openssl | 3.0.13-0ubuntu3.9 | x\n openssl | 3.0.13-0ubuntu3.6 | x\n openssl | 3.0.13-0ubuntu3.4 | x\n openssl | 3.0.13-0ubuntu3.5 | x\n' ;;
-        semcandidata) printf ' semcandidata | 1.0-2 | x\n' ;;
+        libfoo1t64) printf ' libfoo1t64 | 2:1.9-1 | http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages\n libfoo1t64 | 2:1.5-1 | http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages\n libfoo1t64 | 2:1.2-1 | http://ports.ubuntu.com/ubuntu-ports noble/main arm64 Packages\n' ;;
+        openssl) printf ' openssl | 3.0.13-0ubuntu3.9 | https://snapshot.ubuntu.com/ubuntu/1 x\n openssl | 3.0.13-0ubuntu3.6 | https://snapshot.ubuntu.com/ubuntu/1 x\n openssl | 3.0.13-0ubuntu3.4 | https://snapshot.ubuntu.com/ubuntu/1 x\n openssl | 3.0.13-0ubuntu3.5 | https://snapshot.ubuntu.com/ubuntu/1 x\n' ;;
+        semcandidata) printf ' semcandidata | 1.0-2 | http://archive.ubuntu.com/ubuntu x\n' ;;
+        homonimo) printf ' homonimo | 2.0-1 | https://deb.nodesource.com/node_22.x nodistro/main amd64 Packages\n homonimo | 2.0-2 | http://archive.ubuntu.com.exemplo.org/ubuntu x\n' ;;
     esac ;;
 show)
     [ -z "${APT_SHOW_ERRO:-}" ] || exit 100
@@ -471,6 +499,11 @@ afirma "install que falha: o erro diz o que fazer" grep -q "dgclaw imagem constr
 APT_NAO_ATUALIZA=1 urgentes_sh "openssl=3.0.13-0ubuntu3.6" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
 igual "pacote que continua abaixo da minima depois do install derruba a construcao" "1" "$rc"
 afirma "abaixo da minima: o erro cita a minima" grep -q "abaixo da minima 3.0.13-0ubuntu3.6" "$TMP/err"
+: >"$TMP/apt.log"
+urgentes_sh "homonimo=2.0-1" >"$TMP/o.txt" 2>"$TMP/err"; rc=$?
+igual "correcao so em repositorio que nao e do Ubuntu: a construcao falha" "1" "$rc"
+nega "repositorio alheio: nao instalou" grep -q 'install' "$TMP/apt.log"
+
 echo "pacotes-urgentes.sh com corte: a instalacao e simulada antes e o que vem de fora da correcao para a construcao"
 export PACOTES_CORTE=20261214T000000Z
 inst() { printf 'Inst %s [0] (%s Ubuntu:24.04/noble-security [amd64])' "$1" "$2"; }
@@ -505,6 +538,12 @@ com_sim "libfoo1t64=1.5-1" "$pedido
 Remv libbar [2.0-1]"
 igual "remocao: para" "1" "$rc"
 afirma "remocao: o erro diz o que sairia" grep -q 'removeria pacotes: libbar' "$TMP/err"
+com_sim "libfoo1t64=1.5-1" "Inst libfoo1t64 [0] (2:1.5-1 . nodistro:nodistro [amd64])"
+igual "origem que nao e do Ubuntu na simulacao: para" "1" "$rc"
+afirma "origem alheia: o erro diz o repositorio" grep -q "nao e do Ubuntu: libfoo1t64 (. nodistro:nodistro)" "$TMP/err"
+nega "origem alheia: nao instalou" instalou
+com_sim "libfoo1t64=1.5-1" "Inst libfoo1t64 [0] (2:1.5-1 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []"
+igual "duas origens do Ubuntu: instala" "0" "$rc"
 com_sim "libfoo1t64=1.5-1" "Inst linha-que-nao-entendo"
 igual "simulacao ilegivel: para" "1" "$rc"
 ARQ=arm64 com_sim "libfoo1t64=1.5-1" "$pedido

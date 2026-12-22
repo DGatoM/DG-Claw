@@ -131,6 +131,10 @@ e construir de novo na mesma semana aproveita o que já está pronto.
 ## Limites
 
 - **Pacotes npm globais da imagem** (Claude Code, Codex, Bun, npm): a ronda não os lê da imagem.
+- **Pacotes npm do painel que roda dentro da imagem:** a ronda os confere pelo lockfile da versão instalada, e um agente ainda
+  não recriado pode estar com os da imagem anterior.
+- **Node:** é instalado do repositório assinado da NodeSource, com a idade contada pela publicação da versão no `nodejs.org`.
+- **Container de agente fora do cadastro** não é inventariado.
 - **Google Chrome:** o repositório do Google só oferece a versão atual, então ele entra sem espera.
 - **ARM (arm64):** o snapshot do Ubuntu não atende essa arquitetura. Os pacotes do Ubuntu entram sem espera. A camada do
   `apt` é refeita toda semana mesmo assim: a construção leva `PACOTES_SEMANA` (a mesma segunda-feira do corte) no comando

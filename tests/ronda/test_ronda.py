@@ -3714,7 +3714,18 @@ class ImagemDosAgentes(Base):
         self.assertEqual(a["onde"], ["imagem dos agentes: pacote nodejs"])
         self.assertIn("22.24.0", a["como_corrigir"])
         self.assertIn("atualize com dgclaw atualizar", a["como_corrigir"])
+        self.assertNotIn("já está corrigida", a["como_corrigir"])
         self.assertIn("Node.js (avisos oficiais)", json.dumps(self.json_ronda()["fontes"], ensure_ascii=False))
+
+    def test_node_so_na_imagem_antiga_manda_recriar(self):
+        S["node"] = {"1": self.node_entrada()}
+        self.imagem_com_node("22.24.0-1nodesource1")
+        self.monta_imagem(self.ANTIGA, self.ssl + [("nodejs", "22.23.5-1nodesource1", "nodejs", "22.23.5-1nodesource1")], atual=False)
+        self.podman("ps.txt", f"dgclaw-luna\t{self.ANTIGA}\n")
+        self.ronda("executar", "--sem-avisar")
+        como = self.achado("CVE-2026-90001")["como_corrigir"]
+        self.assertIn("A imagem atual dos agentes já está corrigida", como)
+        self.assertNotIn("quando ela sair", como)
 
     def test_node_corrigido_nao_e_apontado(self):
         S["node"] = {"1": self.node_entrada()}
@@ -3788,6 +3799,28 @@ class ImagemDosAgentes(Base):
         self.ronda("executar", "--sem-avisar")
         self.assertIsNotNone(self.achado("UBUNTU-CVE-2026-70006"))
         self.assertEqual(self.urgentes()["urgentes"], [])
+
+    def test_urgente_nao_sai_de_achado_que_nao_se_aplica(self):
+        self.vuln_imagem()
+        # explorada (KEV): o "a-confirmar" rebaixa a gravidade para média, e é a KEV que o mantém urgente
+        S["kev"] = [{"cveID": "CVE-2026-70001", "dateAdded": "2026-10-20"}]
+        for relevancia, motivo, esperado in (("nao-se-aplica", "curadoria", set()), ("a-confirmar", "sem-versao-confirmada", {"openssl", "libssl3t64"})):
+            with self.subTest(relevancia):
+                self.escreve(self.p("opt/dgclaw/app/seguranca/relevancia.json"),
+                             {"versao": 1, "itens": [{"id": "UBUNTU-CVE-2026-70001", "relevancia": relevancia, "motivo": motivo}]})
+                self.ronda("executar", "--sem-avisar")
+                self.assertEqual({x["pacote"] for x in self.urgentes()["urgentes"]}, esperado)
+
+    def test_pacote_do_ubuntu_so_na_imagem_antiga_manda_recriar(self):
+        corrigido = "3.0.13-0ubuntu3.6"
+        self.monta_imagem(self.ATUAL, [("openssl", corrigido, "openssl", corrigido)])
+        self.monta_imagem(self.ANTIGA, self.ssl, atual=False)
+        self.podman("ps.txt", f"dgclaw-luna\t{self.ANTIGA}\n")
+        self.vuln_imagem()
+        self.ronda("executar", "--sem-avisar")
+        como = self.achado("UBUNTU-CVE-2026-70001")["como_corrigir"]
+        self.assertIn("A imagem atual dos agentes já está corrigida", como)
+        self.assertNotIn("imagem construir", como)
 
     # ---- urgente que permanece depois de corrigido
 
@@ -4261,7 +4294,10 @@ class EstadoRuim(ImagemDosAgentes):
         a = self.achado("GHSA-aaaa-bbbb-cccc")
         self.assertIsNotNone(a, "a imagem antiga ainda tem o pacote vulnerável, mesmo com o arquivo do servidor e a imagem atual sem ele")
         self.assertEqual(a["onde"], ["imagem dos agentes: pacote requests"])
-        self.assertIn("atualize com dgclaw atualizar", a["como_corrigir"])
+        # a imagem atual ja tem a versao corrigida: basta recriar o agente
+        self.assertIn("A imagem atual dos agentes já está corrigida", a["como_corrigir"])
+        self.assertIn("dgclaw agente recriar", a["como_corrigir"])
+        self.assertNotIn("quando ela sair", a["como_corrigir"])
         self.assertEqual(a["correcao"]["tipo"], "nenhuma")
 
     def test_cache_sem_pip_e_dpkg_malformado_sao_relidos_e_nunca_valem_como_completos(self):

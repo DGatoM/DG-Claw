@@ -61,6 +61,8 @@ case "${1:-}" in
         fi
         if [ "$2" = inspect ]; then cat "$est/imagem-id" 2>/dev/null || echo imagem-nova; exit 0; fi
         if [ "$2" = exists ] && [ -f "$est/imagem-exists-erro" ]; then exit 125; fi
+        # estado/imagens-existentes: quando existe, so as referencias listadas nele existem.
+        if [ "$2" = exists ] && [ -f "$est/imagens-existentes" ]; then grep -qxF -- "$3" "$est/imagens-existentes"; exit $?; fi
         [ "$2" = exists ] && [ ! -f "$est/sem-imagem" ]; exit $? ;;
     container)
         # `container inspect --format {{.Id}} <c>`: o ID do container (id-<nome> ou "idfalso-<nome>").

@@ -40,7 +40,7 @@ for item in $lista; do
     fi
 done
 
-apt-get update
+apt-get update --error-on=any
 
 # parar <mensagem>: erro que derruba a construcao, com o que aconteceu e o que fazer.
 parar() {
@@ -78,6 +78,9 @@ conferir_transacao() {
     total="$(printf '%s\n' "$simulacao" | grep -c '^Inst ' || true)"
     lidos="$(printf '%s\n' "$aprovados" | grep -c '=' || true)"
     if [ "$total" -eq 0 ] || [ "$total" != "$lidos" ]; then parar "nao entendi a simulacao de $1=$2 ($lidos de $total linhas Inst)"; fi
+    # "Inst nome [atual] (versao Origem:versao/suite, Origem2:... [arq])": toda origem tem de ser do Ubuntu
+    alheios="$(printf '%s\n' "$simulacao" | awk '/^Inst /{s=$0; sub(/^[^(]*\([^ ]* /,"",s); sub(/ *\[.*/,"",s); n=split(s,o,/, */); for(i=1;i<=n;i++) if(o[i] !~ /^Ubuntu:/){printf " %s (%s)", $2, s; break}}')"
+    [ -z "$alheios" ] || parar "instalar $1=$2 traria pacote de um repositorio que nao e do Ubuntu:$alheios"
     pedido="$(fonte_de "$1=$2")" || exit 1
     fora=""
     for inst in $aprovados; do
@@ -112,9 +115,10 @@ for item in $lista; do
         continue
     fi
 
-    # madison lista "pacote | versao | origem"; ordena da menor para a maior pela regra do dpkg.
+    # madison lista "pacote | versao | origem"; so vale a origem oficial do Ubuntu (a imagem tambem tem os repositorios da
+    # NodeSource e do Google). Ordena da menor para a maior pela regra do dpkg.
     madison="$(apt-cache madison "$nome" 2>/dev/null)" || parar "o apt-cache madison $nome falhou"
-    candidatas="$(printf '%s\n' "$madison" | awk -F'|' 'NF >= 2 {gsub(/ /,"",$2); print $2}' | awk '!v[$0]++')"
+    candidatas="$(printf '%s\n' "$madison" | awk -F'|' '$3 ~ /^ *https?:\/\/(archive|security|ports|snapshot)\.ubuntu\.com\// {gsub(/ /,"",$2); print $2}' | awk '!v[$0]++')"
     escolhida=""
     restante="$candidatas"
     while [ -n "$(printf %s "$restante" | tr -d ' \n')" ]; do

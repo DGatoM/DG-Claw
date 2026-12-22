@@ -47,18 +47,26 @@ else
 fi
 
 # ca-certificates primeiro, do arquivo atual: o snapshot so atende por HTTPS e a base nao traz certificados.
-apt-get update
+apt-get update --error-on=any
 apt-get install -y --no-install-recommends ca-certificates
 
 if [ -n "$corte" ]; then
     printf 'APT::Snapshot "%s";\n' "$corte" >"$CONF"
-    apt-get update
+    apt-get update --error-on=any
     achou=0
     for f in "$LISTAS"/snapshot.ubuntu.com_ubuntu_"${corte}"_*; do
         [ -e "$f" ] && achou=1 && break
     done
     if [ "$achou" = 0 ]; then
         echo "ERRO: o apt nao leu o arquivo datado $corte do Ubuntu (nenhuma lista de snapshot.ubuntu.com). Confira se https://snapshot.ubuntu.com responde e tente de novo, ou construa com PACOTES_CORTE vazio." >&2
+        exit 1
+    fi
+    achou=0
+    for f in "$LISTAS"/snapshot.ubuntu.com_ubuntu_"${corte}"_dists_noble-security_main_binary-"${arq}"_Packages*; do
+        [ -e "$f" ] && achou=1 && break
+    done
+    if [ "$achou" = 0 ]; then
+        echo "ERRO: o apt nao baixou o indice de seguranca (noble-security, $arq) do arquivo datado $corte do Ubuntu. Tente de novo mais tarde: dgclaw imagem construir --agora" >&2
         exit 1
     fi
 fi
