@@ -13,7 +13,10 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
 reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
-porque podem ter personalização sua, e a regra nova prevalece sobre a frase antiga que ainda estiver neles.
+porque podem ter personalização sua, e na conversa a regra nova prevalece sobre a
+frase antiga que ainda estiver neles. Os cards de tarefa longa de um agente que já existe leem só esses dois arquivos. Se você
+usa cards em sites com login, peça ao agente para trocar neles a seção "Logins de sistemas" pela do modelo novo, em
+`/opt/dgclaw/app/templates/`, mantendo o resto.
 
 ## [1.2.3] - 2026-12-22
 

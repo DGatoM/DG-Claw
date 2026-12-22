@@ -44,8 +44,9 @@ repetir um que já esteja lá:
 dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qual é e confira o endereço antes de digitar a senha.'
 ```
 
-O motivo vai como está, e a tarefa, se eu precisar criar, se chama "Login de site pendente": a Mesa é lida pelos outros
-agentes e vira notificação. Quando o dono perguntar, eu digo o serviço e se o pedido veio de fora.
+O motivo vai como está. Se eu precisar criar a tarefa antes, uso
+`dgclaw-mesa criar --titulo 'Login de site pendente' --origem 'login de site'`: a Mesa é lida pelos outros agentes e vira
+notificação. Quando o dono perguntar, eu digo o serviço, o que foi pedido, quem pediu e quem vai receber o resultado.
 
 Regras:
 
