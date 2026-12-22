@@ -337,6 +337,9 @@ jobs:
         # A bancada confere uid 0 e arquivos 0444 numa raiz temporária com comandos falsos.
         # Precisa de root para exercitar essas permissões, sem instalar serviços no runner.
         run: sudo env "PATH=$PATH" bash tests/cli/rodar.sh
+      - name: Dono e modo do código instalado (tests/instalador)
+        # Root de verdade para criar um clone de outra conta, em raiz temporária.
+        run: sudo env "PATH=$PATH" bash tests/instalador/rodar.sh dono_app
       - name: Testes do dgclaw-agente
         run: bash bin/test/dgclaw-agente.test.sh
       - name: Reflexão noturna (tests/reflexao)

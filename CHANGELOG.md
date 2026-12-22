@@ -7,6 +7,16 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no instalador: o programa instalado passa a ser sempre do root.** Se você clonou o DG Claw com uma conta comum e instalou com `sudo`, os arquivos em `/opt/dgclaw/app` e as habilidades do Admin ficavam com o dono e a permissão dessa conta. Agora a instalação e a atualização deixam esses arquivos como `root:root`, sem escrita para grupo e outros. Os arquivos que podiam ser executados ou lidos continuam assim.
+
+**`dgclaw seguranca resumo <rodada>` explica quando o arquivo da rodada está danificado.** Em vez de um erro técnico, o comando diz qual rodada tem o problema e sugere `sudo dgclaw seguranca resumo --todos`.
+
+### Como atualizar (dono dos arquivos do programa)
+
+O `dgclaw atualizar` padrão já acerta as instalações existentes, e nada do que você configurou muda. Só há um caso a
+conferir: se você criou, dentro da pasta do repositório, um link simbólico que aponta para fora dela, ele deixa de ser
+copiado e o instalador avisa qual é. Se precisar do arquivo, ponha uma cópia dele no lugar do link.
+
 ## [1.2.3] - 2026-12-22
 
 **Correção na fila de mensagens: o agente não fica mais parado sem receber o que você escreveu.** Quando o agente tinha vários ajudantes trabalhando em segundo plano, quando a confirmação de uma mensagem demorava, quando um texto começado no terminal era apagado, quando o próprio programa do agente congelava ou quando o texto trazia alguns emojis ou caracteres invisíveis (comuns em texto copiado de site ou de WhatsApp), o programa que digita para o agente parava de confiar na tela. As mensagens ficavam na fila, às vezes até alguém reiniciar, enquanto o painel dizia que estava tudo bem. Essas causas foram corrigidas. Se a digitação travar por outro motivo, agora o painel mostra há quanto tempo o agente está sem receber mensagens, a tela do momento fica gravada para diagnóstico, o agente reinicia sozinho em alguns minutos e as mensagens que esperavam são entregues na ordem. Se houver uma tarefa paralela aberta ou alguém tiver escrito no terminal, ele não reinicia sozinho: você recebe o aviso e decide pelo botão Reiniciar sessão. Você recebe um aviso quando ele trava e outro quando volta. Uma mensagem que pode já ter sido entregue não é reenviada sozinha: ela fica na conversa para você decidir. Vale para agentes com Claude e com ChatGPT, e para o Admin. Detalhes em `docs/SAUDE-E-MODO-SEGURO.md`. O painel também passou a neutralizar marcas de envelope escritas com caracteres invisíveis no meio, para uma mensagem não se passar por outra.

@@ -267,6 +267,49 @@ dono() {
     chown -h "$quem" "$@"
 }
 
+# copiar_codigo <origem> <destino> [opcoes extras do rsync...]
+# Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum, entao dono
+# e escrita nunca sao herdados dele: tudo chega root:root, sem escrita para grupo e outros e sem
+# setuid/setgid. Link que aponta para fora da pasta copiada fica de fora (--safe-links).
+copiar_codigo() {
+    local origem="$1" destino="$2"; shift 2
+    local args=(-a --delete '--chmod=go-w,ug-s' --chown=root:root --safe-links)
+    # Raiz de teste sem root: nao da para trocar o dono.
+    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a --delete '--chmod=go-w,ug-s' --safe-links); fi
+    if [ "$ENSAIO" = 1 ]; then
+        printf '   [ensaio] rsync %s\n' "${args[*]} $* $origem $destino"
+        return 0
+    fi
+    local saida rc=0 linha nome fora=""
+    # name1 e o nivel em que o rsync conta os links que ignorou; -8 mantem os acentos dos nomes.
+    saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem" "$destino" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$saida" >&2
+        falha "a copia de $origem para $destino (rsync) terminou com codigo $rc." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
+    fi
+    while IFS= read -r linha; do
+        case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
+        nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
+        fora+="${fora:+, }$nome"
+        # O --delete nao remove o link que uma copia anterior deixou no destino com o mesmo nome.
+        if [ -L "${destino%/}/$nome" ]; then executar rm -f "${destino%/}/$nome"; fi
+    done <<<"$saida"
+    if [ -n "$fora" ]; then
+        aviso "estes links simbolicos de $origem apontam para fora da pasta e nao foram copiados: $fora. Se voce precisa do arquivo, ponha uma copia dele no lugar do link e rode de novo."
+    fi
+}
+
+# proteger_codigo <pasta>
+# Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid: inclui o que
+# a copia nao toca (node_modules, sobras de tests/ e qa/) e o que o npm grava. O chown vem primeiro,
+# para o dono antigo nao mudar um modo ja acertado. Nenhum dos dois segue link para fora; o "/." faz
+# valer tambem quando a propria pasta e um link.
+proteger_codigo() {
+    local pasta="$1"
+    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta/."; fi
+    executar chmod -R go-w,ug-s "$pasta/."
+}
+
 # com_trava <comando...>
 # Serializa quem mexe no agentes.json e no registro.tsv: dois `agente criar` ao
 # mesmo tempo nao podem pegar a mesma faixa de uid nem a mesma porta.

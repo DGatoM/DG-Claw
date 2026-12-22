@@ -247,6 +247,8 @@ atualizar_aplicar() {
     else
         atualizar_rodar_install
     fi
+    # O --voltar roda o install.sh de uma versao antiga, que copia o dono e o modo do clone.
+    proteger_codigo "$DG_APP"
     carregar_env_dgclaw
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"

@@ -1,0 +1,99 @@
+# shellcheck shell=bash
+# Dono e modo do codigo instalado quando o clone e de uma conta comum (carregado com source por rodar.sh).
+# Precisa de root de verdade: sem ele nao ha como criar arquivo de outro dono nem conferir o chown.
+
+_sem_root() {
+    [ "$(id -u)" -eq 0 ] && return 1
+    printf '      pulado: precisa de root\n'
+}
+
+_clone_de_outra_conta() {
+    novo_cenario
+    chmod -R g+w "$FALSO"
+    chown -R 12345:12345 "$FALSO"
+}
+
+# Nada de dono diferente de root nem gravavel por grupo ou outros. Em link so o dono conta.
+_so_root() { # _so_root <find args: caminhos...>
+    [ -z "$(find "$@" \( ! -uid 0 -o ! -gid 0 -o \( ! -type l -perm /022 \) -o \( ! -type l -perm /6000 \) \) -print)" ]
+}
+
+_confere_instalado() {
+    local opt="$RAIZ/opt/dgclaw"
+    afirma "o app inteiro e root:root e sem escrita para grupo e outros" _so_root "$opt/app"
+    afirma "a pasta /opt/dgclaw e root:root 755" igual "$(stat -c '%u:%g %a' "$opt")" "0:0 755"
+    afirma "a pasta do app e root:root 755" igual "$(stat -c '%u:%g %a' "$opt/app")" "0:0 755"
+    afirma "as skills do Admin sao root:root" _so_root "$opt/admin/.claude"
+    afirma "o bin/dgclaw continua executavel" test -x "$opt/app/bin/dgclaw"
+    afirma "os arquivos continuam legiveis por outros" igual "$(find "$opt/app" -type f ! -perm -004 -print)" ""
+}
+
+caso_dono_app_instalacao_nova() {
+    _sem_root && return 0
+    _clone_de_outra_conta
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    _confere_instalado
+}
+
+caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
+    _sem_root && return 0
+    _clone_de_outra_conta
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    local app="$RAIZ/opt/dgclaw/app" e="$RAIZ/etc/dgclaw"
+    mkdir -p "$app/node_modules/antigo" "$app/tests"
+    echo x >"$app/node_modules/antigo/i.js"
+    echo x >"$app/tests/velho.sh"
+    chown -R 12345:12345 "$app" "$RAIZ/opt/dgclaw/admin/.claude"
+    chmod -R g+w,o+w "$app"
+    chmod u+s,g+s "$app/bin/dgclaw"
+    chown 12345:12345 "$RAIZ/opt/dgclaw"
+    echo 'LINHA_ALHEIA_WEB=1' >>"$e/web.env"
+    echo 'LINHA_ALHEIA_ENV=1' >>"$e/dgclaw.env"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    _confere_instalado
+    afirma "a linha alheia do web.env sobrevive" tem "$e/web.env" 'LINHA_ALHEIA_WEB=1'
+    afirma "a linha alheia do dgclaw.env sobrevive" tem "$e/dgclaw.env" 'LINHA_ALHEIA_ENV=1'
+}
+
+caso_dono_app_links_nao_saem_da_pasta() {
+    _sem_root && return 0
+    _clone_de_outra_conta
+    local app="$RAIZ/opt/dgclaw/app" fora="$TMP/fora"
+    mkdir -p "$fora/pasta"
+    echo segredo >"$fora/alvo"
+    echo x >"$fora/pasta/dentro"
+    chmod 666 "$fora/alvo" "$fora/pasta/dentro"
+    chown -R 12345:12345 "$fora"
+    ln -s server.js "$FALSO/web/interno.js"
+    ln -s "$fora/alvo" "$FALSO/web/externo.js"
+    chown -h 12345:12345 "$FALSO/web/interno.js" "$FALSO/web/externo.js"
+    afirma "a instalacao termina com sucesso" instalacao_basica
+    afirma "o link interno chega" test -L "$app/web/interno.js"
+    afirma "o link interno e de root" igual "$(stat -c '%u:%g' "$app/web/interno.js")" "0:0"
+    nega "o link para fora nao chega" test -L "$app/web/externo.js"
+    afirma "a saida avisa do link deixado de fora" tem "$SAIDA" "apontam para fora da pasta"
+    afirma "a saida diz qual link" tem "$SAIDA" "web/externo.js"
+    # Sobras de uma instalacao anterior: link no lugar de um que ficou de fora, e links dentro do node_modules.
+    ln -s "$fora/alvo" "$app/web/externo.js"
+    mkdir -p "$app/node_modules/antigo"
+    ln -s "$fora/alvo" "$app/node_modules/antigo/arquivo"
+    ln -s "$fora/pasta" "$app/node_modules/antigo/pasta"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    nega "o link antigo para fora sai do app" test -L "$app/web/externo.js"
+    afirma "o alvo de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/alvo")" "12345:12345 666"
+    afirma "o que esta na pasta de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/pasta/dentro")" "12345:12345 666"
+    _confere_instalado
+}
+
+caso_dono_app_ensaio_nao_muda_dono_nem_modo() {
+    _sem_root && return 0
+    _clone_de_outra_conta
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    chown -R 12345:12345 "$RAIZ/opt/dgclaw"
+    chmod -R g+w "$RAIZ/opt/dgclaw"
+    local antes depois
+    antes="$(find "$RAIZ/opt/dgclaw" -printf '%U:%G %m %p\n' | LC_ALL=C sort)"
+    afirma "o ensaio termina com sucesso" instalacao_basica --ensaio
+    depois="$(find "$RAIZ/opt/dgclaw" -printf '%U:%G %m %p\n' | LC_ALL=C sort)"
+    afirma "dono e modo ficam como estavam" igual "$antes" "$depois"
+}

@@ -1334,15 +1334,20 @@ instalar_codigo() {
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
     criar_pasta 755 "$DG_OPT"
     criar_pasta 755 "$DG_APP"
+    # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
+    dono root:root "$DG_OPT/."
     guardar_app_alterado
     # node_modules fica de fora nos dois sentidos: o rsync nao copia e, por estar excluido, tambem nao apaga o
     # que o npm instalou la dentro numa rodada anterior.
-    executar rsync -a --delete --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa "$SCRIPT_DIR/" "$DG_APP/"
+    copiar_codigo "$SCRIPT_DIR/" "$DG_APP/" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
     # O rsync --delete acima apaga qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
+    # Antes de qualquer npm ou node rodar la dentro.
+    proteger_codigo "$DG_APP"
+    executar chmod 755 "$DG_APP/."
 
     if fonte_tem bin/dgclaw; then
         criar_pasta 755 "$DG_BIN"
@@ -1795,6 +1800,7 @@ configurar_web() {
     fi
     if fonte_tem web/package.json; then
         npm_em "$DG_APP/web" ci --omit=dev
+        proteger_codigo "$DG_APP" # o npm grava ali
     fi
     # Heredoc SEM aspas so para a porta entrar; o resto do texto nao tem nenhum $.
     cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-web.service" 644
@@ -1902,6 +1908,7 @@ configurar_admin() {
     fi
     npm_em "$DG_APP/runner" ci
     npm_em "$DG_APP/runner" run build
+    proteger_codigo "$DG_APP" # o npm grava ali
 
     criar_pasta 700 "$DG_ADMIN"
     criar_pasta 700 "$DG_ADMIN/.plataforma"
@@ -1954,7 +1961,10 @@ configurar_admin() {
         if fonte_tem "skills/$skill"; then
             criar_pasta 755 "$DG_ADMIN/.claude"
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
-            executar rsync -a --delete "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
+            dono root:root "$DG_ADMIN/.claude/." "$DG_ADMIN/.claude/skills/."
+            copiar_codigo "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            proteger_codigo "$DG_ADMIN/.claude/skills/$skill"
         else
             aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
         fi
