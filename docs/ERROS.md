@@ -24,11 +24,15 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
   agentes, falta de memória nem de disco.
 - **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela. O #253
-  acrescenta o aviso e a recuperação de uma fila parada. Numa instalação travada, a atualização é feita pelo terminal do
-  servidor, porque o Admin não recebe o pedido.
-- **Antes de destravar, leia a fila** (`fila-ocioso/admin.json`, na pasta `.plataforma` do Admin). Ela sai inteira quando a sessão reinicia,
-  e pedidos repetidos ou de dias atrás ("cria o agente", "aplique a correção") seriam executados juntos. Com o
-  `dgclaw-admin` parado, mova o arquivo para uma pasta de reserva só do root e combine com o dono o que ainda vale.
+  acrescenta o aviso e a recuperação de uma fila parada.
+- **Como destravar uma instalação antiga, nesta ordem** (pelo terminal do servidor, porque o Admin não recebe o pedido):
+  1. Pare o `dgclaw-admin` e confirme que ele parou (`systemctl is-active dgclaw-admin` responde `inactive`).
+  2. Mova `fila-ocioso/admin.json` (na pasta `.plataforma` do Admin) para uma pasta que só o root lê. Faça isso antes de atualizar:
+     a atualização reinicia o Admin no fim, e no reinício o runner entrega em sequência todos os pedidos pendentes, inclusive
+     os repetidos e os de dias atrás ("cria o agente", "aplique a correção").
+  3. Ligue o `dgclaw-admin` e atualize pelo roteiro da versão instalada ([ATUALIZAR.md](ATUALIZAR.md) e [ASSINATURA.md](ASSINATURA.md)).
+  4. Leia a reserva com o dono e peça de novo só o que ainda vale. Item marcado como `incerto` ou `digitado` pode já ter sido
+     executado (o runner não o reenvia sozinho): confira a conversa e o resultado da ação antes de repetir.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
