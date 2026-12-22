@@ -836,9 +836,13 @@ def imagens_em_uso(ref, avisos):
     return achadas
 
 
+# A leitura não precisa de privilégio nenhum, e o Podman passaria para o container o proxy do host (que pode levar uma senha).
+PODMAN_SO_LEITURA = ("--http-proxy=false", "--user=65534:65534", "--cap-drop=all", "--security-opt=no-new-privileges")
+
+
 def ler_imagem(img):
     """Pacotes e Ubuntu de UMA imagem, por container descartável sem rede. Devolve {"eco", "dpkg", "pip"[, "semVenv"]} ou levanta ErroRonda."""
-    base = ["podman", "run", "--rm", "--pull=never", "--network=none", "--entrypoint"]
+    base = ["podman", "run", "--rm", "--pull=never", "--network=none", *PODMAN_SO_LEITURA, "--entrypoint"]
     r = cmd(base + ["cat", img, "/etc/os-release"], timeout=PRAZO_IMAGEM_S)
     if r.returncode != 0:
         raise ErroRonda(f"não consegui ler o os-release da imagem {img}: {limpa(r.stderr, 160)}.")
@@ -4511,7 +4515,8 @@ def _rodada(cfg, sem_avisar):
         resultado.sort(key=lambda o: (not o.get("janela"), not o.get("explorada_ativamente"), o["estado"] in ESTADOS_SEGUNDO_PLANO, o["nivel"], -ORDEM_SEV.get(o["severidade"], 0), o.get("publicado_em") or ""))
         # o recado sai da lista completa, antes do corte de exibição (o limite dele é o `max_ids_no_recado`)
         # as aplicações sozinhas vêm primeiro e são sempre nomeadas; o limite do recado vale para os demais
-        novos = [o for o in resultado if o["nivel"] == 1 and o["id"] in aplicados_agora]
+        # (o achado que segue aberto na imagem dos agentes continua no nível dele, e entra no recado desta mesma rodada)
+        novos = [o for o in resultado if o["id"] in aplicados_agora]
         novos += [o for o in resultado if o["nivel"] in (2, 3) and o["estado"] not in ESTADOS_AGUARDANDO and reg_all.get(o["id"], {}).get("avisado_em") is None
                   and o["id"] not in aplicados_agora]
         n_aplicados = sum(1 for o in novos if o["id"] in aplicados_agora)

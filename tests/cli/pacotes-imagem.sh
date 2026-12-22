@@ -181,7 +181,7 @@ construir; rc=$?
 igual "construcao com inventario: termina com 0" "0" "$rc"
 afirma "grava <id>.json com o ecossistema e os pacotes da imagem" bash -c "jq -e '.formato == 1 and .eco == \"Ubuntu:24.04:LTS\" and (.dpkg | test(\"openssl\"))' '$INV' >/dev/null"
 igual "o arquivo e 0600" "600" "$(stat -c %a "$INV")"
-afirma "a construcao leu a imagem sem rede e sem baixar nada" grep -q 'run --rm --pull=never --network=none --entrypoint' "$STUB_LOG"
+afirma "a construcao leu a imagem sem rede e sem baixar nada" grep -q 'run --rm --pull=never --network=none --http-proxy=false --user=65534:65534 --cap-drop=all --security-opt=no-new-privileges --entrypoint' "$STUB_LOG"
 rm -f "$INV"; touch "$STUB_ESTADO/os-release-falha"
 construir; rc=$?
 igual "leitura do os-release que falha: a construcao termina com 0 (imagem nao e desfeita)" "0" "$rc"

@@ -15,9 +15,11 @@ esac
 case "$1" in
     ps) [ -f "$D/ps.txt" ] && cat "$D/ps.txt"; exit 0 ;;
     run)
-        # run --rm --pull=never --network=none --entrypoint <prog> <id> args...
+        # run --rm --pull=never --network=none <opções> --entrypoint <prog> <id> args...
         [ "$3" = "--pull=never" ] || { echo "Error: a leitura da imagem precisa de --pull=never" >&2; exit 125; }
-        prog="$6"; id="$7"
+        case " $* " in *" --http-proxy=false "*) ;; *) echo "Error: a leitura da imagem não pode receber o proxy do host" >&2; exit 125 ;; esac
+        while [ "$1" != "--entrypoint" ]; do shift; done
+        prog="$2"; id="$3"; shift 3
         case "$prog" in
             cat) [ -f "$D/$id.osrelease" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.osrelease" ;;
             dpkg-query) [ -f "$D/$id.dpkg" ] || { echo "Error: no such image" >&2; exit 125; }; cat "$D/$id.dpkg" ;;

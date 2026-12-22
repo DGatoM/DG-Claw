@@ -3804,6 +3804,8 @@ imagem_urgentes_ler() {
 # construcao nunca escrevem no mesmo arquivo. Falha na coleta avisa e NAO desfaz a imagem: a ronda tenta o podman como antes e,
 # se tambem falhar, a rodada fica parcial.
 imagem_inventario_gravar() {
+    # Ler a imagem nao precisa de privilegio nenhum, e o podman passaria o proxy do host (que pode levar uma senha) para dentro dela.
+    local so_leitura=(--http-proxy=false --user=65534:65534 --cap-drop=all --security-opt=no-new-privileges)
     local iidfile="$1" completo="" id osr dpk pip="" sem_venv=false rc=0 dir="$DG_LIB/seguranca/imagens" tmp tmp_dpkg tmp_pip id_os versao ano mes eco
     # O id completo vem do arquivo que o proprio build escreveu (--iidfile), lido uma vez: uma tag (latest) pode andar para outra
     # imagem se uma construcao manual se sobrepuser, e o inventario seria de uma imagem e a chave de outra. Arquivo ausente, vazio,
@@ -3818,7 +3820,7 @@ imagem_inventario_gravar() {
         return 0
     fi
     id="${completo:0:12}"
-    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint cat "$completo" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
+    if ! osr="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint cat "$completo" /etc/os-release 2>/dev/null)" || [ -z "$osr" ]; then
         aviso "nao consegui ler o os-release da imagem $id, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
@@ -3831,13 +3833,13 @@ imagem_inventario_gravar() {
     ano="${BASH_REMATCH[1]}"; mes="${BASH_REMATCH[2]}"
     if [ "$mes" = 04 ] && [ $(( 10#$ano % 2 )) -eq 0 ]; then eco="Ubuntu:$versao:LTS"; else eco="Ubuntu:$versao"; fi
     # shellcheck disable=SC2016 # o formato do dpkg-query (${Package}...) vai literal para dentro da imagem
-    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint dpkg-query "$completo" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
+    if ! dpk="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint dpkg-query "$completo" -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' 2>/dev/null)" || [ -z "$dpk" ]; then
         aviso "o dpkg-query na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
         return 0
     fi
-    timeout 120 podman run --rm --pull=never --network=none --entrypoint test "$completo" -d /opt/venv >/dev/null 2>&1 || rc=$?
+    timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint test "$completo" -d /opt/venv >/dev/null 2>&1 || rc=$?
     case "$rc" in
-        0) if ! pip="$(timeout 120 podman run --rm --pull=never --network=none --entrypoint /opt/venv/bin/python "$completo" -I -m pip --disable-pip-version-check list --format=freeze 2>/dev/null)" || [ -z "$pip" ]; then
+        0) if ! pip="$(timeout 120 podman run --rm --pull=never --network=none "${so_leitura[@]}" --entrypoint /opt/venv/bin/python "$completo" -I -m pip --disable-pip-version-check list --format=freeze 2>/dev/null)" || [ -z "$pip" ]; then
                aviso "o pip list na imagem $id falhou, entao nao guardei a lista de pacotes dela para a ronda de seguranca (a ronda tenta ler sozinha)."
                return 0
            fi ;;

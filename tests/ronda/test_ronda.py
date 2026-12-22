@@ -4504,6 +4504,17 @@ class ServidorEImagem(EstadoRuim):
         r = self.ronda("aplicar", self.AID)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_aplicada_no_servidor_com_a_imagem_exposta_entra_no_recado_da_mesma_rodada(self):
+        self.cenario(self.CORR_IMG, None, prio="critical")
+        self.acao_sysctl_para("CVE-2026-70001")
+        S["recados"].clear()
+        self.ronda("executar")
+        self.assertEqual(self.reg()["estado"], "aberto")
+        self.assertEqual(len(self.registros_de_acao()), 1)
+        self.assertEqual(" ".join(r["text"] for r in S["recados"]).count(self.AID + " (nível"), 1)
+        self.ronda("executar")
+        self.assertEqual(" ".join(r["text"] for r in S["recados"]).count(self.AID + " (nível"), 1, "um recado só")
+
     def ciclo_tratado(self, pelo_dono):
         """Trata só no servidor, a imagem aparece, a imagem é corrigida."""
         self.cenario(self.CORR_IMG, None, imagem=False, prio="critical")
