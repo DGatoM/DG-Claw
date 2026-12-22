@@ -243,8 +243,11 @@ afirma "reinicia o servico do Admin" grep -q '^systemctl restart dgclaw-admin' "
 afirma "espera o /api/saude do Admin" grep -q 'curl .*127.0.0.1:4300/api/saude' "$STUB_LOG"
 afirma "avisa o Admin por POST em /api/agents/admin/input" grep -q 'curl .*-X POST .*http://127.0.0.1:4300/api/agents/admin/input' "$STUB_LOG"
 # na raiz de teste o caminho e longo: o recado pode apontar para um arquivo proprio, que tem o caminho dentro
+aviso_cita_resumo() { # resumo, corpo enviado, arquivo citado (pode ser vazio)
+    { grep -qF -- "$1" "$2" || { [ -n "$3" ] && grep -qxF -- "$1" "$RAIZ$3"; }; } && grep -q 'conte ao dono' "$2" && grep -qF 'submit' "$2"
+}
 CITADO="$(grep -o '/var/lib/dgclaw/resumo-atualizacao-[A-Za-z0-9]*\.txt' "$STUB_LOG.curl-stdin" | head -n 1)"
-afirma "o aviso cita o resumo e pede que conte ao dono" bash -c "{ grep -qF '$RESUMO' '$STUB_LOG.curl-stdin' || { [ -n '$CITADO' ] && grep -qxF '$RESUMO' '$RAIZ$CITADO'; }; } && grep -q 'conte ao dono' '$STUB_LOG.curl-stdin' && grep -qF 'submit' '$STUB_LOG.curl-stdin'"
+afirma "o aviso cita o resumo e pede que conte ao dono" aviso_cita_resumo "$RESUMO" "$STUB_LOG.curl-stdin" "$CITADO"
 afirma "o token vai no arquivo de configuracao do curl" grep -q "Authorization: Bearer $(cat "$ETC/runner/admin.token")" "$STUB_LOG.curl-config"
 nega "o token nunca aparece na linha de comando (STUB_LOG)" grep -q "$(cat "$ETC/runner/admin.token")" "$STUB_LOG"
 nega "o token nunca aparece no log do roteiro" grep -q "$(cat "$ETC/runner/admin.token")" "$TMP/reinicio.log"
