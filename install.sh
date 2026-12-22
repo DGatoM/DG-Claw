@@ -1306,6 +1306,11 @@ instalar_log_erros_admin() {
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
+    # A pasta do programa e trocada inteira, entao o clone nao pode estar nela: o .git se perderia.
+    if [[ "$(readlink -f "$SCRIPT_DIR")/" == "$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")/"* ]]; then
+        falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
+            "copie o repositorio para outro lugar e instale de la: cp -a $SCRIPT_DIR /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
+    fi
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
@@ -1333,22 +1338,15 @@ instalar_codigo() {
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.
     [ -d "$DG_ETC/marca" ] || criar_pasta 755 "$DG_ETC/marca"
     criar_pasta 755 "$DG_OPT"
-    criar_pasta 755 "$DG_APP"
     # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
     dono root:root "$DG_OPT/."
     guardar_app_alterado
     # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
-    # npm instala as dependencias de novo mais abaixo. Se a pasta for um link para outro disco, troca o alvo dele.
-    local app_real clone_real
-    app_real="$(readlink -f "$DG_APP" 2>/dev/null)" || app_real="$DG_APP"
-    clone_real="$(readlink -f "$SCRIPT_DIR")"
-    if [ "$clone_real" = "$app_real" ]; then
-        # O clone e a propria pasta do programa: trocar apagaria o .git dele. So acerta dono e modo.
-        proteger_codigo "$DG_APP"
-        executar chmod 755 "$DG_APP/."
-    else
-        publicar_codigo "$SCRIPT_DIR" "$app_real" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
+    # npm instala as dependencias de novo mais abaixo.
+    if [ -L "$DG_APP" ]; then
+        aviso "${DG_APP#"$R"} era um link para $(readlink "$DG_APP"). O programa passa a ficar em uma pasta de verdade; o que esta no endereco antigo nao foi mexido e pode ser apagado por voce."
     fi
+    publicar_codigo "$SCRIPT_DIR" "$DG_APP" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
 
     # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
@@ -1977,6 +1975,7 @@ configurar_admin() {
         if { [ "$ENSAIO" = 1 ] && fonte_tem "skills/$skill"; } || { [ -d "$DG_APP/skills/$skill" ] && [ "$skill_real" = "$skills_app/$skill" ]; }; then
             publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
         else
+            if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$DG_ADMIN/.claude/skills/$skill"; fi
             executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
             aviso "skills/$skill nao existe neste repositorio, ou e um link; o Admin fica sem essa habilidade. Ponha a pasta de verdade no lugar e rode ./install.sh de novo."
         fi

@@ -118,27 +118,34 @@ caso_dono_app_links_nao_saem_da_pasta() {
     _confere_instalado
 }
 
-caso_dono_app_link_para_outro_disco_e_clone_no_proprio_app() {
+caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     _sem_root && return 0
     _clone_de_outra_conta
     local opt="$RAIZ/opt/dgclaw"
-    mkdir -p "$TMP/disco/app" "$opt"
+    mkdir -p "$TMP/disco/app" "$opt"; echo x >"$TMP/disco/app/meu"; chown -R 12345:12345 "$TMP/disco"
     ln -s "$TMP/disco/app" "$opt/app"
-    afirma "instala com o app num link para outro disco" instalacao_basica
-    afirma "o link continua" test -L "$opt/app"
-    afirma "o programa esta no outro disco, do root" _so_root "$TMP/disco/app"
-    afirma "e completo" test -f "$TMP/disco/app/install.sh"
-    # Clone dentro da propria pasta do programa: o .git nao pode sumir.
-    rm "$opt/app"; cp -a "$FALSO" "$opt/app"
+    afirma "instala com o app sendo um link" instalacao_basica
+    nega "o link vira pasta" test -L "$opt/app"
+    _confere_instalado
+    afirma "a saida avisa do link" tem "$SAIDA" "era um link para $TMP/disco/app"
+    afirma "o alvo do link nao e mexido" igual "$(stat -c '%u:%g' "$TMP/disco/app/meu")" "12345:12345"
+    # Clone na propria pasta do programa: trocar apagaria o .git, entao para antes de mexer.
+    rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
-    mkdir "$TMP/fora"; echo x >"$TMP/fora/SKILL.md"
-    rm -r "$FALSO/skills/criar-agente" "$FALSO/skills/trocar-dominio"
-    ln -s "$TMP/fora" "$FALSO/skills/criar-agente"; ln -s nao-existe "$FALSO/skills/trocar-dominio"
-    afirma "instala a partir da propria pasta do programa" instalacao_basica
-    nega "habilidade que e link para fora nao vai para o Admin" test -e "$opt/admin/.claude/skills/criar-agente"
-    nega "nem a de link pendente deixa a antiga" test -e "$opt/admin/.claude/skills/trocar-dominio"
+    nega "clone dentro da pasta do programa para" instalacao_basica
+    afirma "e diz o que fazer" tem "$SAIDA" "copie o repositorio para outro lugar"
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
-    afirma "e tudo passa a ser do root" _so_root "$opt/app"
+}
+
+caso_dono_app_habilidade_sem_origem_sai_do_admin() {
+    _sem_root && return 0
+    novo_cenario
+    local s="$RAIZ/opt/dgclaw/admin/.claude/skills"
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    rm -r "$FALSO/skills/criar-agente"; ln -s nao-existe "$FALSO/skills/criar-agente"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    nega "a habilidade com link pendente na origem nao fica ativa" test -e "$s/criar-agente"
+    afirma "a outra continua" test -f "$s/trocar-dominio/SKILL.md"
 }
 
 caso_dono_app_copia_que_falha_mantem_a_instalada() {
@@ -176,7 +183,7 @@ caso_dono_app_troca_nao_apaga_o_que_e_da_pessoa() {
     afirma "a copia da pessoa ao lado continua" test -f "$opt/app.velha.backup/meu"
 }
 
-caso_dono_app_para_em_montagem_e_em_pasta_de_outra_conta() {
+caso_dono_app_para_em_montagem() {
     _sem_root && return 0
     novo_cenario
     local opt="$RAIZ/opt/dgclaw"
@@ -187,13 +194,9 @@ caso_dono_app_para_em_montagem_e_em_pasta_de_outra_conta() {
         # shellcheck disable=SC2016 # os $ sao do bash -c
         nega "para com pasta montada dentro do app" unshare -m bash -c 'exec >"$1" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
             "$SAIDA" "$TMP/cache" "$opt/app/runner/node_modules" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
-        afirma "e diz qual e a montagem" tem "$SAIDA" "montada dentro de $opt/app: $opt/app/runner/node_modules"
+        afirma "e diz qual e a montagem" tem "$SAIDA" "montada em $opt/app/runner/node_modules"
         afirma "o que estava montado continua" test -f "$TMP/cache/meu"
     fi
-    mkdir -p "$TMP/disco/app"; chown 12345:12345 "$TMP/disco"
-    rm -r "$opt/app"; ln -s "$TMP/disco/app" "$opt/app"
-    nega "para quando outra conta pode trocar a pasta do programa" instalacao_basica
-    afirma "e diz qual pasta" tem "$SAIDA" "$TMP/disco pode ser alterada por outra conta"
 }
 
 caso_dono_app_ensaio_nao_muda_dono_nem_modo() {

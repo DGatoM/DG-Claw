@@ -267,29 +267,25 @@ dono() {
     chown -h "$quem" "$@"
 }
 
-# _exigir_caminho_do_root <pasta>: para se outra conta puder trocar a pasta ou alguma acima dela (dono
-# diferente de root, ou escrita de grupo/outros sem o sticky bit). So acontece quando /opt/dgclaw/app e um
-# link para um lugar assim: o programa do root nao pode ficar onde outra conta o substitui.
-_exigir_caminho_do_root() {
-    local p modo
-    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then return 0; fi
-    p="$(readlink -f "$1")" || falha "nao consegui resolver o caminho $1." "confira se a pasta existe; nada foi mudado."
-    while :; do
-        modo="$(stat -c %a "$p")"
-        if [ "$(stat -c %u "$p")" != 0 ] || { (( 8#$modo & 8#022 )) && ! (( 8#$modo & 8#1000 )); }; then
-            falha "a pasta $p pode ser alterada por outra conta alem do root, e o programa do DG Claw ficaria dentro dela. Nada foi mudado." \
-                "deixe a pasta so para o root (chown root:root $p && chmod go-w $p), ou aponte o link de /opt/dgclaw/app para outro lugar, e rode de novo."
+# _exigir_sem_montagem <pasta>: para se houver um disco ou pasta montada nela ou dentro dela (inclui bind
+# mount). Apagar ou mudar o dono em lote alcancaria o que esta montado.
+_exigir_sem_montagem() {
+    local real campo ponto
+    real="$(readlink -f "$(dirname "$1")" || true)/$(basename "$1")"
+    while read -r _ _ _ _ campo _; do
+        printf -v ponto '%b' "$campo" # o kernel escreve espaco como \040
+        if [[ "$ponto/" == "$real/"* ]]; then
+            falha "ha um disco ou pasta montada em $ponto, dentro do que o instalador precisa trocar. Parei antes de mexer em $1." \
+                "desmonte (umount) o caminho acima, ou monte-o em outro lugar, e rode de novo."
         fi
-        [ "$p" != / ] || break
-        p="$(dirname "$p")"
-    done
+    done </proc/self/mountinfo
 }
 
 # publicar_codigo <origem> <destino> [opcoes extras do rsync...]
 # Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
 # anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
 # nova e vazia do root, root:root, sem escrita para grupo e outros e sem setuid/setgid, e so depois troca
-# de lugar com a antiga, que e apagada inteira (sem seguir link). Link que aponta para fora da origem fica
+# de lugar com a antiga, que e apagada inteira. Se o destino for um link, sai o link, e o alvo fica como esta. Link que aponta para fora da origem fica
 # de fora (--safe-links).
 publicar_codigo() {
     local origem="$1" destino="$2" nova velha; shift 2
@@ -300,17 +296,16 @@ publicar_codigo() {
         printf '   [ensaio] montaria %s de novo a partir de %s (rsync %s)\n' "$destino" "$origem" "${args[*]} $*"
         return 0
     fi
-    local pai troca_dir montagens
-    pai="$(dirname "$destino")"
-    _exigir_caminho_do_root "$pai"
-    montagens="$(awk -v d="$destino/" 'index($5 "/", d) == 1 {print $5}' /proc/self/mountinfo)"
-    [ -z "$montagens" ] || falha "ha um disco ou pasta montada dentro de $destino: $(printf '%s' "$montagens" | tr '\n' ' '). A troca da pasta apagaria o que ha nela, entao nada foi mudado." \
-        "desmonte (umount) o caminho acima, ou monte-o em outro lugar, e rode de novo."
+    # Uma publicacao por vez: duas instalacoes juntas apagariam a area de troca uma da outra.
+    local trava_fd troca_dir
+    exec {trava_fd}>"$DG_ETC/.publicar.lock"
+    flock -w 600 "$trava_fd" || falha "outra instalacao do DG Claw esta copiando o programa ha mais de 10 minutos." "espere ela terminar (ou veja o que travou com: ps aux | grep install.sh) e rode de novo."
+    _exigir_sem_montagem "$destino"
     # Area so do instalador, ao lado do destino (mesmo disco). Nada fora dela e apagado pela limpeza.
-    troca_dir="$pai/.dgclaw-troca-$(basename "$destino")"
+    troca_dir="$(dirname "$destino")/.dgclaw-troca-$(basename "$destino")"
     nova="$troca_dir/nova"; velha="$troca_dir/velha"
-    # Rodada interrompida no meio da troca: o destino falta (ou foi recriado vazio) e a anterior esta guardada.
-    if [ -d "$velha" ] && [ ! -L "$destino" ] && { [ ! -e "$destino" ] || rmdir "$destino" 2>/dev/null; }; then executar mv -T "$velha" "$destino"; fi
+    # Rodada interrompida no meio da troca: o destino falta e a versao anterior esta guardada.
+    if [ -e "$velha" ] && [ ! -e "$destino" ] && [ ! -L "$destino" ]; then executar mv -T "$velha" "$destino"; fi
     executar rm -rf "$troca_dir"
     executar install -d -m 700 "$troca_dir" "$nova"
     local saida rc=0 linha nome fora=""
@@ -333,6 +328,7 @@ publicar_codigo() {
         nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
         fora+="${fora:+, }$nome"
     done <<<"$saida"
+    exec {trava_fd}>&-
     if [ -n "$fora" ]; then
         aviso "estes links simbolicos de $origem apontam para fora da pasta e nao foram copiados: $fora. Se voce precisa do arquivo, ponha uma copia dele no lugar do link e rode de novo."
     fi
@@ -340,11 +336,12 @@ publicar_codigo() {
 
 # proteger_codigo <pasta>
 # Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid. Serve para o que o
-# npm grava depois da copia. Nao segue link para fora; o "/." faz valer quando a propria pasta e um link.
+# npm grava depois da copia. Nao segue link para fora.
 proteger_codigo() {
     local pasta="$1"
-    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta/."; fi
-    executar chmod -R go-w,ug-s "$pasta/."
+    if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$pasta"; fi
+    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta"; fi
+    executar chmod -R go-w,ug-s "$pasta"
 }
 
 # com_trava <comando...>
