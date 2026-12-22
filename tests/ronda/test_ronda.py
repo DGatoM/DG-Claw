@@ -1193,6 +1193,7 @@ class Recado(Base):
         casos = {"utf8 invalido": b'{"achados": "\xff"}', "json cortado": boa[:len(boa) // 2], "sem parcial": sem("parcial"),
                  "parcial com tipo errado": com(parcial="nao"), "achado sem campo": com(achados=[{"id": "UBUNTU-CVE-2026-98432"}]),
                  "id com tipo errado": com(achados=[{**doc["achados"][0], "id": []}]), "avisados com tipo errado": com(avisados=[1]),
+                 "id nulo": com(achados=[{**doc["achados"][0], "id": None}]), "avisado fora da lista": com(avisados=["USN-9999-1"]),
                  "nivel em texto": com(achados=[{**doc["achados"][0], "nivel": "2"}]), "nivel fora da faixa": com(achados=[{**doc["achados"][0], "nivel": 9}]),
                  "aplicado com tipo errado": com(achados=[{**doc["achados"][0], "aplicado": "sim"}])}
         for nome, conteudo in casos.items():

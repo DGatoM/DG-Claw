@@ -4406,14 +4406,15 @@ def le_rodada(codigo):
             or not parse_data(r.get("rodada_em")) or not isinstance(r.get("parcial"), bool)):
         raise danificado
     avisados = r.get("avisados")
-    if avisados is not None and not (isinstance(avisados, list) and all(isinstance(i, str) for i in avisados)):
+    # Achado com id ou nível inválido, ou avisado que não está na lista, sumiria do resumo sem aviso.
+    if any(not isinstance(a, dict) or not isinstance(a.get("id"), str) or not RX_ID.fullmatch(a["id"])
+           or type(a.get("nivel")) is not int or a["nivel"] not in (1, 2, 3) for a in r["achados"]):
         raise danificado
-    # Nível fora de 1, 2 e 3 não cairia em grupo nenhum: o achado sumiria do resumo sem aviso.
-    if any(not isinstance(a, dict) or type(a.get("nivel")) is not int or a["nivel"] not in (1, 2, 3) for a in r["achados"]):
+    ids = {a["id"] for a in r["achados"]}
+    if avisados is not None and not (isinstance(avisados, list) and all(isinstance(i, str) and i in ids for i in avisados)):
         raise danificado
     # Montagem de prova: campo ausente ou com tipo errado dentro dos itens aparece aqui, e não no meio do resumo.
     try:
-        dados_do_resumo(r, set())   # o id precisa servir para o filtro dos avisados
         with contextlib.redirect_stdout(io.StringIO()):
             imprime_resumo(dados_do_resumo(r, None), True)
     except (KeyError, TypeError, AttributeError, ValueError):

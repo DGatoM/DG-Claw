@@ -12,9 +12,11 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 - **Sintoma:** com o repositório clonado por uma conta comum e instalado com `sudo ./install.sh`, os arquivos de
   `/opt/dgclaw/app` e das habilidades do Admin ficavam com o dono e o grupo dessa conta, em vez de root.
 - **Causa:** o instalador copiava o código com `rsync -a`, que preserva dono, grupo e modo da origem.
-- **Correção:** `copiar_codigo` e `proteger_codigo` (`lib/comum.sh`) entregam o código como `root:root`, sem escrita para
-  grupo e outros, na instalação nova e na atualização. Link simbólico que aponta para fora da pasta não é copiado.
-- **Regra:** cópia feita como root define dono e modo de forma explícita, sem herdar os da origem. O
+- **Correção:** `publicar_codigo` (`lib/comum.sh`) monta a cópia numa pasta nova e vazia do root, sem escrita para grupo e
+  outros, e troca de lugar com a anterior, que é apagada inteira. `proteger_codigo` acerta o que o npm grava depois. Link
+  simbólico que aponta para fora da pasta não é copiado.
+- **Regra:** cópia feita como root define dono e modo de forma explícita e parte de uma pasta vazia, sem herdar nada da
+  origem nem da instalação anterior. Tratar cada sobra por nome deixa sempre outra de fora. O
   `tests/instalador/dono-app.sh` confere isso com um clone de outra conta.
 
 ### 2026-12-22 - `dgclaw seguranca resumo <rodada>` terminava em Traceback

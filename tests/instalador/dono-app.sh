@@ -49,16 +49,27 @@ caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
     touch -r "$FALSO/web/server.js" "$app/web/server.js"
     mkdir -p "$app/web/node_modules/velha"
     echo x >"$app/web/node_modules/velha/i.js"
+    # Sobras que a copia nao pode manter.
+    mkdir -p "$app/runner/dist/node_modules/x" "$app/web/public/qa"
+    echo x >"$app/runner/dist/node_modules/x/index.js"
+    echo x >"$app/web/public/qa/velha.html"
     chown -R 12345:12345 "$app" "$RAIZ/opt/dgclaw/admin/.claude"
     chmod -R g+w,o+w "$app"
     chmod u+s,g+s "$app/bin/dgclaw"
+    echo x >"$TMP/de-fora"; chown 12345:12345 "$TMP/de-fora"; chmod 664 "$TMP/de-fora"
+    ln "$TMP/de-fora" "$app/tests/hard"
     chown 12345:12345 "$RAIZ/opt/dgclaw"
     echo 'LINHA_ALHEIA_WEB=1' >>"$e/web.env"
     echo 'LINHA_ALHEIA_ENV=1' >>"$e/dgclaw.env"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     _confere_instalado
     afirma "o conteudo instalado e o do clone" cmp "$FALSO/web/server.js" "$app/web/server.js"
-    nega "dependencia que nao era do root nao e aproveitada" test -e "$app/web/node_modules/velha"
+    local sobra
+    for sobra in node_modules tests web/node_modules/velha runner/dist/node_modules web/public/qa; do
+        nega "nada sobra da instalacao anterior: $sobra" test -e "$app/$sobra"
+    done
+    afirma "o arquivo de fora com hard link mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/de-fora")" "12345:12345 664"
+    afirma "a pasta de trabalho da troca nao fica para tras" igual "$(find "$RAIZ/opt/dgclaw" -name '*.nova.*' -o -name '*.velha.*')" ""
     afirma "a linha alheia do web.env sobrevive" tem "$e/web.env" 'LINHA_ALHEIA_WEB=1'
     afirma "a linha alheia do dgclaw.env sobrevive" tem "$e/dgclaw.env" 'LINHA_ALHEIA_ENV=1'
 }
@@ -96,7 +107,8 @@ caso_dono_app_links_nao_saem_da_pasta() {
     afirma "a atualizacao termina com sucesso" instalacao_basica
     nega "o link de runner/node_modules sai" test -L "$app/runner/node_modules"
     nega "o link com separador no nome sai" test -L "$app/web/a\" -> \"b"
-    nega "habilidade que e link para fora nao chega ao Admin" test -e "$RAIZ/opt/dgclaw/admin/.claude/skills/trocar-dominio/dentro"
+    nega "habilidade que e link para fora nao fica no app" test -e "$app/skills/trocar-dominio"
+    nega "nem a antiga continua ativa no Admin" test -e "$RAIZ/opt/dgclaw/admin/.claude/skills/trocar-dominio"
     afirma "a habilidade volta a ser pasta" test -f "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente/SKILL.md"
     nega "a habilidade nao e mais link" test -L "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente"
     afirma "a pasta de fora continua com o conteudo dela" igual "$(ls -A "$fora/pasta")" "dentro"
@@ -104,6 +116,37 @@ caso_dono_app_links_nao_saem_da_pasta() {
     afirma "o alvo de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/alvo")" "12345:12345 666"
     afirma "o que esta na pasta de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/pasta/dentro")" "12345:12345 666"
     _confere_instalado
+}
+
+caso_dono_app_link_para_outro_disco_e_clone_no_proprio_app() {
+    _sem_root && return 0
+    _clone_de_outra_conta
+    local opt="$RAIZ/opt/dgclaw"
+    mkdir -p "$TMP/disco/app" "$opt"
+    ln -s "$TMP/disco/app" "$opt/app"
+    afirma "instala com o app num link para outro disco" instalacao_basica
+    afirma "o link continua" test -L "$opt/app"
+    afirma "o programa esta no outro disco, do root" _so_root "$TMP/disco/app"
+    afirma "e completo" test -f "$TMP/disco/app/install.sh"
+    # Clone dentro da propria pasta do programa: o .git nao pode sumir.
+    rm "$opt/app"; cp -a "$FALSO" "$opt/app"
+    FALSO="$opt/app"
+    afirma "instala a partir da propria pasta do programa" instalacao_basica
+    afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
+    afirma "e tudo passa a ser do root" _so_root "$opt/app"
+}
+
+caso_dono_app_copia_que_falha_mantem_a_instalada() {
+    _sem_root && return 0
+    novo_cenario
+    afirma "a primeira instalacao termina com sucesso" instalacao_basica
+    mkdir "$TMP/ruim"
+    printf '#!/bin/sh\ncase "$*" in *--safe-links*) echo falhou; exit 23;; esac\nexec /usr/bin/rsync "$@"\n' >"$TMP/ruim/rsync"; chmod +x "$TMP/ruim/rsync"
+    # shellcheck disable=SC2034 # usada por instalar(), em ajuda.sh
+    EXTRA_ENV=("PATH=$TMP/ruim:$AQUI/stubs:/usr/bin:/bin")
+    nega "a copia que falha para a instalacao" instalacao_basica
+    afirma "o programa instalado continua la" test -f "$RAIZ/opt/dgclaw/app/install.sh"
+    afirma "sem pasta de trabalho sobrando" igual "$(find "$RAIZ/opt/dgclaw" -name '*.nova.*' -o -name '*.velha.*')" ""
 }
 
 caso_dono_app_ensaio_nao_muda_dono_nem_modo() {

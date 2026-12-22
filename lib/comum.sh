@@ -267,30 +267,40 @@ dono() {
     chown -h "$quem" "$@"
 }
 
-# copiar_codigo <origem> <destino> [opcoes extras do rsync...]
-# Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum, entao dono
-# e escrita nunca sao herdados dele: tudo chega root:root, sem escrita para grupo e outros e sem
-# setuid/setgid. O conteudo e sempre regravado (-I): com o mesmo tamanho e a mesma data, o rsync manteria
-# o arquivo que ja estava no destino. Link que aponta para fora da pasta copiada fica de fora (--safe-links).
-copiar_codigo() {
-    local origem="$1" destino="$2"; shift 2
-    local args=(-a -I --delete '--chmod=go-w,ug-s' --chown=root:root --safe-links)
+# publicar_codigo <origem> <destino> [opcoes extras do rsync...]
+# Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
+# anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
+# nova e vazia do root, root:root, sem escrita para grupo e outros e sem setuid/setgid, e so depois troca
+# de lugar com a antiga, que e apagada inteira (sem seguir link). Link que aponta para fora da origem fica
+# de fora (--safe-links).
+publicar_codigo() {
+    local origem="$1" destino="$2" nova velha; shift 2
+    local args=(-a '--chmod=go-w,ug-s' --chown=root:root --safe-links)
     # Raiz de teste sem root: nao da para trocar o dono.
-    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a -I --delete '--chmod=go-w,ug-s' --safe-links); fi
+    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a '--chmod=go-w,ug-s' --safe-links); fi
     if [ "$ENSAIO" = 1 ]; then
-        printf '   [ensaio] rsync %s\n' "${args[*]} $* $origem $destino"
+        printf '   [ensaio] montaria %s de novo a partir de %s (rsync %s)\n' "$destino" "$origem" "${args[*]} $*"
         return 0
     fi
+    # Sobra de uma rodada interrompida.
+    executar rm -rf "$destino".nova.?????? "$destino".velha.??????
+    nova="$(mktemp -d "$destino.nova.XXXXXX")" || falha "nao consegui criar a pasta nova ao lado de $destino." "veja o espaco (df -h) e a permissao da pasta; nada foi trocado."
+    velha="$destino.velha.${nova##*.}"
     local saida rc=0 linha nome fora=""
-    # O rsync nao apaga um link antigo do destino quando ignora o de mesmo nome na origem. Entao os links do
-    # destino saem antes, e os que valem voltam na copia. So o link e apagado, nunca o alvo.
-    if [ -d "$destino" ]; then executar find -P "${destino%/}/." -type l -not -path '*/node_modules/*' -not -name node_modules -delete; fi
     # name1 e o nivel em que o rsync conta os links que ignorou; -8 mantem os acentos dos nomes.
-    saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem" "$destino" 2>&1)" || rc=$?
+    saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem/" "$nova/" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
         printf '%s\n' "$saida" >&2
-        falha "a copia de $origem para $destino (rsync) terminou com codigo $rc." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
+        rm -rf "$nova"
+        falha "a copia de $origem para $destino (rsync) terminou com codigo $rc. O que estava instalado nao foi trocado." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
     fi
+    executar chmod 755 "$nova"
+    if [ -e "$destino" ] || [ -L "$destino" ]; then executar mv -T "$destino" "$velha"; fi
+    if ! mv -T "$nova" "$destino"; then
+        if [ -e "$velha" ] || [ -L "$velha" ]; then mv -T "$velha" "$destino" || true; fi
+        falha "nao consegui por a copia nova em $destino." "leia a linha acima, que mostra a causa; a pasta anterior voltou para o lugar. Depois rode de novo."
+    fi
+    executar rm -rf "$velha"
     while IFS= read -r linha; do
         case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
         nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
@@ -302,10 +312,8 @@ copiar_codigo() {
 }
 
 # proteger_codigo <pasta>
-# Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid: inclui o que
-# a copia nao toca (node_modules, sobras de tests/ e qa/) e o que o npm grava. O chown vem primeiro,
-# para o dono antigo nao mudar um modo ja acertado. Nenhum dos dois segue link para fora; o "/." faz
-# valer tambem quando a propria pasta e um link.
+# Deixa a arvore inteira root:root, sem escrita para grupo e outros e sem setuid/setgid. Serve para o que o
+# npm grava depois da copia. Nao segue link para fora; o "/." faz valer quando a propria pasta e um link.
 proteger_codigo() {
     local pasta="$1"
     if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta/."; fi

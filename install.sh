@@ -1337,23 +1337,23 @@ instalar_codigo() {
     # So a pasta, sem recursao: ha outras coisas dentro dela. O "/." alcanca o destino se ela for um link.
     dono root:root "$DG_OPT/."
     guardar_app_alterado
-    # node_modules fica de fora nos dois sentidos: o rsync nao copia e, por estar excluido, tambem nao apaga o
-    # que o npm instalou la dentro numa rodada anterior.
-    copiar_codigo "$SCRIPT_DIR/" "$DG_APP/" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
+    # A pasta do programa e trocada inteira: nada da instalacao anterior sobra (node_modules, dist, tests), e o
+    # npm instala as dependencias de novo mais abaixo. Se a pasta for um link para outro disco, troca o alvo dele.
+    local app_real clone_real
+    app_real="$(readlink -f "$DG_APP" 2>/dev/null)" || app_real="$DG_APP"
+    clone_real="$(readlink -f "$SCRIPT_DIR")"
+    if [ "$clone_real" = "$app_real" ]; then
+        # O clone e a propria pasta do programa: trocar apagaria o .git dele. So acerta dono e modo.
+        proteger_codigo "$DG_APP"
+        executar chmod 755 "$DG_APP/."
+    else
+        publicar_codigo "$SCRIPT_DIR" "$app_real" --exclude=.git --exclude=node_modules --exclude=tests --exclude=qa
+    fi
 
-    # O rsync --delete acima apaga qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
+    # A troca acima leva embora qualquer VERSAO velha, entao ela e gravada depois. A imagem dos agentes
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
-    # Dependencias que nao sao do root, ou um link no lugar delas, nao se aproveitam: o npm ci baixa de novo.
-    # So a entrada node_modules e apagada; se for um link, o alvo fica como esta.
-    local deps
-    for deps in "$DG_APP/web/node_modules" "$DG_APP/runner/node_modules"; do
-        if [ -L "$deps" ] || { [ -e "$deps" ] && [ "$(stat -c %u "$deps")" != 0 ]; }; then executar rm -rf "$deps"; fi
-    done
-    # Antes de qualquer npm ou node rodar la dentro.
-    proteger_codigo "$DG_APP"
-    executar chmod 755 "$DG_APP/."
 
     if fonte_tem bin/dgclaw; then
         criar_pasta 755 "$DG_BIN"
@@ -1969,15 +1969,14 @@ configurar_admin() {
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
             # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
             dono root:root "$DG_ADMIN/.claude" "$DG_ADMIN/.claude/skills"
-            # Sai do app, ja conferido e protegido, e nao do clone.
-            if [ "$ENSAIO" != 1 ] && [ ! -d "$DG_APP/skills/$skill" ]; then
-                aviso "skills/$skill nao foi copiada para ${DG_APP#"$R"} (e um link para fora da pasta?); o Admin continua com a habilidade que ja tinha, se tinha."
-                continue
+            # Sai do app, ja conferido e protegido, e nao do clone. A copia troca a pasta inteira (se for um link,
+            # troca o link, sem tocar no alvo).
+            if [ "$ENSAIO" = 1 ] || [ -d "$DG_APP/skills/$skill" ]; then
+                publicar_codigo "$DG_APP/skills/$skill" "$DG_ADMIN/.claude/skills/$skill"
+            else
+                executar rm -rf "$DG_ADMIN/.claude/skills/$skill"
+                aviso "skills/$skill e um link para fora do repositorio e nao foi copiada; o Admin fica sem essa habilidade. Ponha a pasta de verdade no lugar do link e rode ./install.sh de novo."
             fi
-            # Um link no lugar da habilidade sai (so o link), para a copia nao escrever no alvo dele.
-            if [ -L "$DG_ADMIN/.claude/skills/$skill" ]; then executar rm -f "$DG_ADMIN/.claude/skills/$skill"; fi
-            copiar_codigo "$DG_APP/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
-            proteger_codigo "$DG_ADMIN/.claude/skills/$skill"
         else
             aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."
         fi
