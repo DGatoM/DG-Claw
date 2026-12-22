@@ -3854,7 +3854,10 @@ def _rodada(cfg, sem_avisar):
         grava_ronda(doc)
         os.makedirs(c["rodadas"], mode=0o700, exist_ok=True)
         # o recado cita esta rodada: o `resumo <rodada>` lê os achados avisados daqui, mesmo depois de outra ronda
-        rodada = t0.strftime("%Y%m%dT%H%M%SZ")
+        momento = t0
+        while os.path.exists(os.path.join(c["rodadas"], momento.strftime("%Y%m%dT%H%M%SZ") + ".json")):
+            momento += dt.timedelta(seconds=1)   # nunca por cima de uma rodada já citada num recado
+        rodada = momento.strftime("%Y%m%dT%H%M%SZ")
         grava_json(os.path.join(c["rodadas"], rodada + ".json"), {**doc, "avisados": [o["id"] for o in lista_recado]}, 0o600)
         for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-MAX_RODADAS]:
             os.unlink(os.path.join(c["rodadas"], velha))
@@ -4512,7 +4515,7 @@ def estado_cmd(como_json=False):
         imprime(f"⚠️ Não consegui ler a pasta {c['acoes']}: não sei se alguma volta atrás falhou. Confira o disco e as permissões.")
     for f in info["desfazer_falhou"] or []:
         if f.get("ilegivel"):
-            imprime(f"⚠️ Não consegui ler o registro de ação {f['registro']}: não sei se a volta atrás dele falhou. Confira {c['acoes']}/{f['registro']}.")
+            imprime(f"⚠️ Não consegui ler o registro de ação {f['registro']} (ref. {f['ref']}): não sei se a volta atrás dele falhou. Confira {c['acoes']}/{f['registro']}.")
             continue
         imprime(f"⚠️ DESFAZER FALHOU no achado {f['achado']}, registro {f['registro']} (ref. {f['ref']}). Com o ok do dono: sudo dgclaw seguranca desfazer {f['registro']}")
     if not info["ronda_ligada"]:

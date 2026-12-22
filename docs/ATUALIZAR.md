@@ -73,12 +73,12 @@ regravar a identidade dos agentes. Esses passos ficam no `CHANGELOG.md`, numa su
 `### Como atualizar` dentro de cada versão, escrita para o dono ler.
 
 1. **Descubra o intervalo.** A versão instalada é o `DGCLAW_COMMIT` de `/etc/dgclaw/dgclaw.env`. A nova é
-   o `origin/main` do clone depois de `git -C <clone> fetch origin` (o `fetch` não muda os arquivos do
-   clone, então não atrapalha o comando).
+   o commit da linha `DESTINO=` do relatório da simulação feita com `--exigir-assinatura`. Não use o
+   `origin/main`: ele pode estar à frente da versão assinada, com texto que a assinatura não cobre.
 2. **Junte os passos.** Leia, no `CHANGELOG.md` da versão nova (`git -C <clone> show
-   origin/main:CHANGELOG.md`), as subseções "Como atualizar" de todas as versões entre a instalada e a
-   nova, e também a de `[Não lançado]` se o dono estiver indo para o `main`. Para saber em que versão o
-   commit instalado está, `git -C <clone> log --oneline <DGCLAW_COMMIT>..origin/main -- CHANGELOG.md`
+   <DESTINO>:CHANGELOG.md`), as subseções "Como atualizar" de todas as versões entre a instalada e a
+   nova, e também a de `[Não lançado]` se ela existir nesse commit. Para saber em que versão o
+   commit instalado está, `git -C <clone> log --oneline <DGCLAW_COMMIT>..<DESTINO> -- CHANGELOG.md`
    mostra o que mudou no CHANGELOG desde então.
 3. **Conte ao dono antes de aplicar**, em linguagem simples, o que vai fazer além do comando. Exemplo:
    "Esta versão traz uma instrução nova para os seus agentes entenderem o áudio transcrito. Depois de

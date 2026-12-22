@@ -1205,7 +1205,7 @@ class Recado(Base):
         self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), '{"desfazer_falhou": {"em"')
         r = self.ronda("estado")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("Não consegui ler o registro de ação cortado.json", r.stdout)
+        self.assertIn("Não consegui ler o registro de ação cortado.json (ref. " + self.carrega_motor().ref_registro("cortado.json") + ")", r.stdout)
         self.assertEqual(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"], [{"registro": "cortado.json", "ref": self.carrega_motor().ref_registro("cortado.json"), "achado": "?", "ilegivel": True}])
         with open(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), "wb") as f:
             f.write(b"\xff\xfe{")
@@ -2367,10 +2367,17 @@ class Paliativos(Base):
         no_json = {a["id"] for a in self.json_ronda()["achados"]}
         self.assertTrue(set(avisados) <= no_json)
         self.assertEqual(len(self.estado_do_registro()["ultimo_aviso"]["ids"]), mx)
+        primeiro = S["recados"][0]["text"]
         S["recados"].clear()
         self.ronda("executar")
         avisados2 = [k for k, v in self.estado_do_registro()["achados"].items() if v.get("avisado_em")]
         self.assertEqual(len(avisados2), 81, "os pendentes entram no recado da rodada seguinte")
+        # as duas rodadas caem no mesmo segundo (relógio fixo): a segunda não troca o retrato que o primeiro recado cita
+        listados = []
+        for texto in (primeiro, S["recados"][0]["text"]):
+            rodada = texto.split("seguranca resumo ", 1)[1].split("`", 1)[0]
+            listados.append({a["id"] for a in json.loads(self.ronda("resumo", rodada, "--json").stdout)["achados"]})
+        self.assertEqual([len(x) for x in listados], [80, 1])
 
     def test_catalogo_kev_com_entrada_invalida_ou_contagem_errada_falha_a_fonte(self):
         self.prepara_kernel_com_correcao_no_apt("critical")
