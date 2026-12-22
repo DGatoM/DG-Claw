@@ -285,15 +285,16 @@ _exigir_sem_montagem() {
 # qualquer mudanca no servidor se houver nela algo que a troca levaria embora: um disco montado, um
 # repositorio git, ou o proprio clone que esta sendo instalado.
 conferir_pasta_do_programa() {
-    local clone="${1:-}" app
+    local clone="${1:-}" app git=""
     app="$(readlink -f "$DG_APP" || printf '%s' "$DG_APP")"
     if [ -n "$clone" ] && [[ "$(readlink -f "$clone")/" == "$app/"* ]]; then
         falha "o repositorio que voce esta instalando fica dentro de ${DG_APP#"$R"}, que e a pasta do programa instalado, e ela e trocada inteira a cada instalacao. Nada foi mudado." \
             "copie o repositorio para outro lugar e instale de la: cp -a $clone /root/DG-Claw && cd /root/DG-Claw && ./install.sh (com as mesmas opcoes)."
     fi
-    if [ ! -L "$DG_APP" ] && [ -e "$DG_APP/.git" ]; then
-        falha "ha um repositorio git em ${DG_APP#"$R"}/.git, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
-            "guarde-o fora dali (mv ${DG_APP#"$R"}/.git /root/dgclaw-app.git) e rode de novo."
+    if [ -d "$DG_APP" ] && [ ! -L "$DG_APP" ]; then git="$(find -P "$DG_APP" -xdev -name node_modules -prune -o -name .git -print -quit)"; fi
+    if [ -n "$git" ]; then
+        falha "ha um repositorio git em ${git#"$R"}, e a pasta do programa e trocada inteira a cada instalacao. Nada foi mudado." \
+            "guarde fora dali a pasta em que ele esta (por exemplo, com mv para dentro de /root) e rode de novo."
     fi
     _exigir_sem_montagem "$DG_APP"
     _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
@@ -312,6 +313,17 @@ trava_programa_soltar() {
     exec {TRAVA_PROGRAMA_FD}>&-
 }
 
+# _trocar_pastas <a> <b>: troca as duas de lugar de uma vez so (RENAME_EXCHANGE do kernel). Nao ha instante
+# em que uma delas falte, nem se o servidor desligar no meio.
+_trocar_pastas() {
+    python3 -I -c '
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) != 0:
+    sys.exit("troca de %s com %s: %s" % (sys.argv[1], sys.argv[2], os.strerror(ctypes.get_errno())))
+' "$1" "$2"
+}
+
 # publicar_codigo <origem> <destino> [opcoes extras do rsync...]
 # Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum e a instalacao
 # anterior pode ter ficado com o dono dela, entao nada dos dois e herdado: a copia e montada numa pasta
@@ -319,7 +331,7 @@ trava_programa_soltar() {
 # de lugar com a antiga, que e apagada inteira. Se o destino for um link, sai o link, e o alvo fica como esta. Link que aponta para fora da origem fica
 # de fora (--safe-links).
 publicar_codigo() {
-    local origem="$1" destino="$2" nova velha; shift 2
+    local origem="$1" destino="$2" nova; shift 2
     local args=(-a '--chmod=go-w,ug-s' --chown=root:root --safe-links)
     # Raiz de teste sem root: nao da para trocar o dono.
     if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a '--chmod=go-w,ug-s' --safe-links); fi
@@ -330,11 +342,9 @@ publicar_codigo() {
     local troca_dir
     # Area so do instalador, ao lado do destino (mesmo disco). Nada fora dela e apagado pela limpeza.
     troca_dir="$(dirname "$destino")/.dgclaw-troca-$(basename "$destino")"
-    nova="$troca_dir/nova"; velha="$troca_dir/velha"
+    nova="$troca_dir/nova"
     _exigir_sem_montagem "$destino"
     _exigir_sem_montagem "$troca_dir"
-    # Rodada interrompida no meio da troca: o destino falta e a versao anterior esta guardada.
-    if [ -e "$velha" ] && [ ! -e "$destino" ] && [ ! -L "$destino" ]; then executar mv -T "$velha" "$destino"; fi
     executar rm -rf "$troca_dir"
     executar install -d -m 700 "$troca_dir" "$nova"
     local saida rc=0 linha nome fora=""
@@ -346,11 +356,12 @@ publicar_codigo() {
         falha "a copia de $origem para $destino (rsync) terminou com codigo $rc. O que estava instalado nao foi trocado." "leia as linhas acima, que mostram a causa; depois rode de novo (rodar de novo e seguro)."
     fi
     executar chmod 755 "$nova"
-    if [ -e "$destino" ] || [ -L "$destino" ]; then executar mv -T "$destino" "$velha"; fi
-    if ! mv -T "$nova" "$destino"; then
-        if [ -e "$velha" ] || [ -L "$velha" ]; then mv -T "$velha" "$destino" || true; fi
-        falha "nao consegui por a copia nova em $destino." "leia a linha acima, que mostra a causa; a pasta anterior voltou para o lugar. Depois rode de novo."
+    if [ -e "$destino" ] || [ -L "$destino" ]; then
+        _trocar_pastas "$nova" "$destino" || falha "nao consegui por a copia nova em $destino; o que estava instalado continua la." "leia a linha acima, que mostra a causa; depois rode de novo."
+    else
+        executar mv -T "$nova" "$destino"
     fi
+    # Se houve troca, aqui dentro esta a pasta anterior.
     executar rm -rf "$troca_dir"
     while IFS= read -r linha; do
         case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
@@ -368,6 +379,9 @@ publicar_codigo() {
 proteger_codigo() {
     local pasta="$1"
     if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$pasta"; fi
+    # Arquivo com hard link vira copia propria: mudar o dono aqui mudaria tambem o outro nome dele, la fora.
+    # shellcheck disable=SC2016 # os $ sao do sh -c
+    executar find -P "$pasta" -type f -links +1 -exec sh -c 'for f; do cp -p -- "$f" "$f.dgclaw-copia" && mv -f -- "$f.dgclaw-copia" "$f" || exit 1; done' _ {} +
     if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta"; fi
     executar chmod -R go-w,ug-s "$pasta"
 }

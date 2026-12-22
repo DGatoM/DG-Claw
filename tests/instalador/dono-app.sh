@@ -132,6 +132,10 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     # Clone na propria pasta do programa: trocar apagaria o .git, entao para antes de mexer.
     mkdir "$opt/app/.git"; echo x >"$opt/app/.git/ramo"; : >"$STUB_LOG"
     nega "repositorio git na pasta do programa para" instalacao_basica
+    mkdir -p "$opt/app/qa/meu"; mv "$opt/app/.git" "$opt/app/qa/meu/.git"
+    nega "tambem mais fundo" instalacao_basica
+    afirma "e diz onde" tem "$SAIDA" "/opt/dgclaw/app/qa/meu/.git"
+    mv "$opt/app/qa/meu/.git" "$opt/app/.git"
     afirma "e o .git fica" test -f "$opt/app/.git/ramo"
     rm -r "$opt/app"; cp -a "$FALSO" "$opt/app"
     FALSO="$opt/app"
@@ -183,15 +187,14 @@ caso_dono_app_troca_nao_apaga_o_que_e_da_pessoa() {
     local opt="$RAIZ/opt/dgclaw"
     afirma "a primeira instalacao termina com sucesso" instalacao_basica
     mkdir "$opt/app.velha.backup"; echo x >"$opt/app.velha.backup/meu"
-    # Interrompida no meio da troca: a anterior esta guardada e o destino falta.
-    mkdir -m 700 "$opt/.dgclaw-troca-app"; mv "$opt/app" "$opt/.dgclaw-troca-app/velha"
-    echo x >"$opt/.dgclaw-troca-app/velha/marca"
+    # Sobra de uma rodada interrompida: sai, e so ela.
+    mkdir -p "$opt/.dgclaw-troca-app/nova"; echo x >"$opt/app/marca"
     mkdir "$TMP/ruim"
     printf '#!/bin/sh\ncase "$*" in *--safe-links*) exit 23;; esac\nexec /usr/bin/rsync "$@"\n' >"$TMP/ruim/rsync"; chmod +x "$TMP/ruim/rsync"
     # shellcheck disable=SC2034 # usada por instalar(), em ajuda.sh
     EXTRA_ENV=("PATH=$TMP/ruim:$AQUI/stubs:/usr/bin:/bin")
     nega "a copia falha" instalacao_basica
-    afirma "a versao guardada voltou para o lugar" test -f "$opt/app/marca"
+    afirma "o que estava instalado continua" test -f "$opt/app/marca"
     # shellcheck disable=SC2034 # idem
     EXTRA_ENV=()
     afirma "a rodada seguinte termina com sucesso" instalacao_basica
@@ -210,11 +213,11 @@ caso_dono_app_para_em_montagem() {
         # shellcheck disable=SC2016 # os $ sao do bash -c
         nega "para com pasta montada dentro do app" unshare -m bash -c 'exec >"$1" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
             "$SAIDA" "$TMP/cache" "$opt/app/runner/node_modules" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
-        mkdir -p "$opt/.dgclaw-troca-app/velha/x"
+        mkdir -p "$opt/.dgclaw-troca-app/nova/x"
         # shellcheck disable=SC2016 # idem
         nega "para com pasta montada na area de troca" unshare -m bash -c 'exec >"$1.2" 2>&1; mount --bind "$2" "$3" && shift 3 && exec env -i "$@"' _ \
-            "$SAIDA" "$TMP/cache" "$opt/.dgclaw-troca-app/velha/x" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
-        afirma "e diz qual e, tambem ali" tem "$SAIDA.2" "montada em $opt/.dgclaw-troca-app/velha/x"
+            "$SAIDA" "$TMP/cache" "$opt/.dgclaw-troca-app/nova/x" "${ENV_BASE[@]}" bash "$FALSO/install.sh" --usuario maria --provedor claude
+        afirma "e diz qual e, tambem ali" tem "$SAIDA.2" "montada em $opt/.dgclaw-troca-app/nova/x"
         afirma "e diz qual e a montagem" tem "$SAIDA" "montada em $opt/app/runner/node_modules"
         afirma "o que estava montado continua" test -f "$TMP/cache/meu"
     fi
@@ -231,4 +234,16 @@ caso_dono_app_ensaio_nao_muda_dono_nem_modo() {
     afirma "o ensaio termina com sucesso" instalacao_basica --ensaio
     depois="$(find "$RAIZ/opt/dgclaw" -printf '%U:%G %m %p\n' | LC_ALL=C sort)"
     afirma "dono e modo ficam como estavam" igual "$antes" "$depois"
+}
+
+caso_dono_app_proteger_nao_muda_o_outro_nome_de_um_hard_link() {
+    _sem_root && return 0
+    novo_cenario
+    mkdir "$TMP/app"; echo x >"$TMP/fora"; ln "$TMP/fora" "$TMP/app/dentro"
+    chown 12345:12345 "$TMP/fora"; chmod 664 "$TMP/fora"
+    # shellcheck disable=SC2016 # os $ sao do bash -c
+    afirma "protege" bash -c '. "$1/lib/comum.sh"; ENSAIO=0; proteger_codigo "$2"' _ "$REPO" "$TMP/app"
+    afirma "o de dentro e do root" _so_root "$TMP/app"
+    afirma "com o mesmo conteudo" cmp "$TMP/fora" "$TMP/app/dentro"
+    afirma "o de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/fora")" "12345:12345 664"
 }

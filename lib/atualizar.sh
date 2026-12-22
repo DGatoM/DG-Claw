@@ -247,13 +247,18 @@ atualizar_aplicar() {
     else
         atualizar_rodar_install
     fi
-    # O --voltar roda o install.sh de uma versao antiga, que copia o dono e o modo do clone.
-    proteger_codigo "$DG_APP"
-    local skill
-    for skill in criar-agente trocar-dominio; do
-        skill="$DG_ADMIN/.claude/skills/$skill"
-        if [ -d "$skill" ] && [ ! -L "$skill" ]; then proteger_codigo "$skill"; fi
-    done
+    # O --voltar pode ter rodado o install.sh de uma versao antiga, que copia o dono e o modo do clone. O atual
+    # ja entrega tudo certo.
+    if ! grep -q '^publicar_codigo()' "$ATU_REPO/lib/comum.sh"; then
+        local skill
+        trava_programa_pegar
+        proteger_codigo "$DG_APP"
+        for skill in criar-agente trocar-dominio; do
+            skill="$DG_ADMIN/.claude/skills/$skill"
+            if [ -d "$skill" ] && [ ! -L "$skill" ]; then proteger_codigo "$skill"; fi
+        done
+        trava_programa_soltar
+    fi
     carregar_env_dgclaw
 
     ATU_ETAPA="reconstruindo a imagem dos agentes"
