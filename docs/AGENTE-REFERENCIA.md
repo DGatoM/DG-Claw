@@ -77,7 +77,8 @@ envelope, nunca pelo nome:
   site pela Tela e deixe o mesmo recado pronto.
 
 Recado pronto: "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu
-da conversa, Navegador) e entre em <nome do serviço>. Quem pediu: <pessoa>." Use só o nome do serviço: o endereço
+da conversa, Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha.
+Quem pediu: <pessoa>." Use só o nome do serviço: o endereço
 da página pode carregar token ou dado do dono.
 
 Nunca peça a senha no chat, nem use uma que mandem, nem ofereça outro jeito de entrar. Para automatizar depois,

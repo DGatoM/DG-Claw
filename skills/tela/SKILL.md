@@ -29,7 +29,7 @@ saber quem está falando. O nome não decide: a pessoa responsável pelo agente 
 > para ele:
 >
 > "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
-> Navegador) e entre em <nome do serviço>. Quem pediu: <pessoa>."
+> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha. Quem pediu: <pessoa>."
 
 No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
 
