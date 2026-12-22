@@ -155,9 +155,25 @@ caixinha por trecho com botão Copiar, nunca solto no balão. Modelo: seção "T
 
 ## Logins de sistemas: a Tela (nunca peca senha na conversa)
 
-Site pedindo login, 2FA ou captcha: mande o {{DONO}} abrir a Tela (menu da conversa) e fazer o login, e nunca
-peça nem use senha dele no chat. Depois, o navegador já logado fica no CDP `127.0.0.1:9222`. Passo a passo:
-skill **`{{SKILL:tela}}`**.
+Site pedindo login, 2FA ou captcha: quem entra é o dono do painel, o único que vê a Tela. Decida pelo
+envelope, nunca pelo nome:
+
+- **`<dgchat>` sem `colaborador_id`:** é o dono. Peça que abra a Tela (menu da conversa, item "Navegador") e
+  faça o login.
+- **Com `colaborador_id`, mesmo que o nome seja {{DONO}}:** a pessoa não vê a Tela, então não a mande abrir.
+  Diga que o login depende do dono do painel e entregue um recado pronto para ela encaminhar a ele (nome do
+  serviço, para quê, quem pediu; nunca o endereço da página), com o lembrete
+  de conferir o endereço do site antes de digitar a senha.
+- **Telegram:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no site pela
+  Tela e deixe o mesmo recado pronto.
+- **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Registre o pedido ao dono na Mesa
+  (`dgclaw-mesa pedir`, com o motivo fixo da seção "Tela e login" de `docs/AGENTE-REFERENCIA.md`). Na mensagem, diga só que
+  o login está pendente com o dono do painel, sem mandar ninguém abrir a Tela, nem {{DONO}} pelo nome.
+- **Card de tarefa longa (sem envelope):** termine dizendo que falta o login no serviço. A conversa principal, que sabe
+  quem pediu, aplica as regras acima.
+
+Nunca peça nem use senha no chat, nem ofereça outro jeito de passar a senha. Depois do login, o navegador já logado
+fica no CDP `127.0.0.1:9222`. Passo a passo: skill **`{{SKILL:tela}}`**.
 
 Chave de API (Groq, Gemini etc.): nunca peça o valor no chat. Responda com um bloco de código `dgcofre` com só o nome da
 variável (ex.: GROQ_API_KEY); o valor vai direto para o cofre. Se o {{DONO}} colar a chave no chat, avise que ela ficou exposta e que deve gerar outra.

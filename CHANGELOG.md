@@ -7,6 +7,17 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção nas instruções dos agentes: login de site é pedido a quem vê a Tela.** Quando um site pedia login, o agente mandava a pessoa responsável por ele abrir a Tela, mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. A causa é que as instruções decidiam pelo nome informado na criação do agente, e o nome não diz o papel de quem está falando. Agora o agente decide pelo envelope da mensagem: ao dono do painel, pede que abra a Tela e faça o login; ao colaborador, diz que o login depende do dono e entrega um recado pronto para encaminhar; por Telegram, que não prova o papel, entrega o mesmo recado; por WhatsApp ou numa rotina, registra o pedido na Mesa. Vale para agentes com Claude e com ChatGPT.
+
+### Como atualizar (login de site)
+
+O `dgclaw atualizar` padrão traz a regra, que passa a valer na próxima sessão de cada agente. Se quiser que valha na hora,
+reinicie o agente quando ele estiver sem tarefa. O `CLAUDE.md` e o `AGENTS.md` de um agente que já existe não são trocados,
+porque podem ter personalização sua, e na conversa a regra nova prevalece sobre a
+frase antiga que ainda estiver neles. Os cards de tarefa longa de um agente que já existe leem só esses dois arquivos. Se você
+usa cards em sites com login, peça ao agente para trocar neles a seção "Logins de sistemas" pela do modelo novo, em
+`/opt/dgclaw/app/templates/`, mantendo o resto.
+
 ## [1.2.3] - 2026-12-22
 
 **Correção na fila de mensagens: o agente não fica mais parado sem receber o que você escreveu.** Quando o agente tinha vários ajudantes trabalhando em segundo plano, quando a confirmação de uma mensagem demorava, quando um texto começado no terminal era apagado, quando o próprio programa do agente congelava ou quando o texto trazia alguns emojis ou caracteres invisíveis (comuns em texto copiado de site ou de WhatsApp), o programa que digita para o agente parava de confiar na tela. As mensagens ficavam na fila, às vezes até alguém reiniciar, enquanto o painel dizia que estava tudo bem. Essas causas foram corrigidas. Se a digitação travar por outro motivo, agora o painel mostra há quanto tempo o agente está sem receber mensagens, a tela do momento fica gravada para diagnóstico, o agente reinicia sozinho em alguns minutos e as mensagens que esperavam são entregues na ordem. Se houver uma tarefa paralela aberta ou alguém tiver escrito no terminal, ele não reinicia sozinho: você recebe o aviso e decide pelo botão Reiniciar sessão. Você recebe um aviso quando ele trava e outro quando volta. Uma mensagem que pode já ter sido entregue não é reenviada sozinha: ela fica na conversa para você decidir. Vale para agentes com Claude e com ChatGPT, e para o Admin. Detalhes em `docs/SAUDE-E-MODO-SEGURO.md`. O painel também passou a neutralizar marcas de envelope escritas com caracteres invisíveis no meio, para uma mensagem não se passar por outra.

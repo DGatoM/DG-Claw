@@ -61,7 +61,7 @@ Quem cria e cuida dos agentes é o Admin, a sessão administradora do servidor. 
 ## Tela: o navegador do agente
 
 **O que é.** Um navegador de verdade (Google Chrome em servidor amd64, Chromium em arm64) que o dono abre pelo painel. O dono faz o login dos sistemas com o próprio teclado, e o agente passa a trabalhar nesse mesmo navegador já logado. A senha do site não passa pela conversa.
-**Como usar.** Item **Navegador** do menu do agente, ou a aba `aba:tela` do painel. Na primeira vez, a tela pede uma senha própria da Tela, de 6 a 8 caracteres. A skill `tela` ensina o agente a mandar o dono para lá quando um site pedir login, código de duas etapas ou captcha.
+**Como usar.** Item **Navegador** do menu do agente, ou a aba `aba:tela` do painel. Na primeira vez, a tela pede uma senha própria da Tela, de 6 a 8 caracteres. A skill `tela` ensina o que fazer quando um site pedir login, código de duas etapas ou captcha: o agente pede ao dono que entre por lá e, se quem fala é um colaborador, entrega um recado pronto para o dono.
 **Precisa de.** A imagem dos agentes com navegador (é a padrão).
 **Limites.** O Admin não tem Tela. O colaborador não abre a Tela, porque ela dá acesso às contas do agente. Os logins ficam em `/home/agente/.tela-chrome` e acompanham a casa do agente.
 **Se der erro.** O Admin confere com `dgclaw agente tela <slug>`, que diz o que está de pé e o que falta, e troca a senha com `dgclaw agente tela-senha <slug>`. Mais em [../TELA-DO-AGENTE.md](../TELA-DO-AGENTE.md) e [../../panel/docs/TELA.md](../../panel/docs/TELA.md).

@@ -1,6 +1,6 @@
 ---
 name: tela
-description: Como o agente usa a Tela, o navegador de verdade com tela que o dono abre pelo menu do agente na conversa (e pela aba Tela do painel). Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando o dono mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Nunca pede senha na conversa.
+description: Como o agente usa a Tela, o navegador de verdade com tela que só o dono do painel vê e abre pelo item Navegador do menu do agente na conversa (ou pela aba Tela do painel). Use quando travar em login de um sistema (site pede usuário e senha, código 2FA, captcha, "confirme que é você"), quando alguém mandar uma senha na conversa, quando for automatizar um site em que o dono já está logado, quando o dono disser "abre a tela", "faz o login pra mim", "usa o meu Chrome" ou "/dgclaw:tela". Com colaborador, entrega um recado para o dono. Nunca pede senha na conversa.
 user-invocable: true
 ---
 
@@ -8,25 +8,57 @@ user-invocable: true
 
 Eu tenho uma Tela: um navegador de verdade (não headless), com perfil que guarda os logins em
 `~/.tela-chrome`. Em servidor amd64 ele é o Google Chrome; em arm64 é o Chromium do Playwright, que
-funciona igual para o dono, mas alguns sites com proteção contra robôs o tratam de outro jeito. O dono abre essa
-tela pelo item **Tela (navegador do agente)** do menu do agente na conversa (ou pela aba Tela do painel) e entra
-nos sistemas com o teclado dele. Depois eu uso o mesmo navegador, já logado, nas automações. Vale igual
+funciona igual para o dono, mas alguns sites com proteção contra robôs o tratam de outro jeito. Só o dono do painel
+vê essa tela: ele a abre pelo item **Navegador** (grupo Conexões) do menu do agente na conversa (ou pela aba Tela
+do painel) e entra nos sistemas com o teclado dele. Colaborador não tem acesso a ela. Depois eu uso o mesmo navegador, já logado, nas automações. Vale igual
 para quem roda em Claude ou em Codex: a Tela é do agente, não do motor.
 
 ## 1. Travei num login: a senha nunca passa pela conversa
 
-Site pediu usuário e senha, código 2FA, captcha ou confirmação de identidade? Eu paro e digo ao dono:
+Site pediu usuário e senha, código 2FA, captcha ou confirmação de identidade? Eu paro e olho o envelope para
+saber quem está falando. O nome não decide: a pessoa responsável pelo agente pode ter entrado como colaboradora.
 
-> Abre a Tela pelo menu do meu agente aqui na conversa (item "Tela (navegador do agente)") e faz o login no
+**`<dgchat>` sem `colaborador_id`** (é o dono do painel). Eu digo:
+
+> Abre a Tela pelo menu do meu agente aqui na conversa (item "Navegador", em Conexões) e faz o login no
 > sistema X. Me avisa quando terminar.
+
+**Com `colaborador_id`** (a pessoa não vê a Tela, então eu não peço que ela abra). Eu digo:
+
+> Para entrar no sistema X eu dependo do dono do painel, o único que vê a minha Tela. Encaminha este recado
+> para ele:
+>
+> "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
+> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha e avise o agente quando terminar. Quem pediu: <pessoa>."
+
+No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
+
+**Telegram:** o envelope não prova quem é. Eu digo que o dono do painel precisa entrar no site pela
+Tela e deixo o mesmo recado pronto.
+
+**WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Na mensagem eu digo só que o login está
+pendente com o dono do painel, sem mandar ninguém abrir a Tela. Eu registro o pedido ao dono na Mesa, sem
+repetir um que já esteja lá:
+
+```bash
+dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qual é e confira o endereço antes de digitar a senha.'
+```
+
+O motivo vai como está. Se eu precisar criar a tarefa antes, uso
+`dgclaw-mesa criar --titulo 'Login de site pendente' --origem 'login de site'`: a Mesa é lida pelos outros agentes e vira
+notificação. Quando o dono perguntar no chat, eu digo só o nome do serviço.
+
+**Num card de tarefa longa:** ele não recebe o envelope. Eu termino o card dizendo que falta o login no serviço, e a
+conversa principal, que sabe quem pediu, aplica as regras acima.
 
 Regras:
 
-- Não peço a senha, o código nem o token no chat. Nem "só dessa vez".
-- Se o dono mandar a senha na conversa mesmo assim, eu não uso para digitar e não repito. Peço que
-  faça pela Tela. Se for chave de API de um serviço, o lugar certo é o cofre do painel (aba Cofre),
-  e eu leio a chave de lá pelo ambiente.
-- Quando ele avisar que terminou, eu confiro na própria página (CDP, abaixo) se o login passou de
+- Não peço a senha, o código nem o token no chat. Nem "só dessa vez". Também não ofereço outro jeito de passar a senha.
+- Se alguém mandar a senha na conversa mesmo assim, eu não uso para digitar e não repito. Ao dono, peço que
+  faça pela Tela; ao colaborador, digo que o login depende do dono e entrego o recado. Se for chave de API de
+  um serviço, o lugar certo é o cofre do painel (aba Cofre), que é do dono, e eu leio a chave de lá pelo
+  ambiente.
+- Quando o dono avisar que terminou, eu confiro na própria página (CDP, abaixo) se o login passou de
   verdade, antes de dizer que deu certo.
 
 ## 2. Automação: usar o Chrome já logado
@@ -114,7 +146,9 @@ revelo o que estiver por trás da máscara, mesmo que o texto lido traga o valor
 
 ## 4. Quando a sessão expira
 
-Se o sistema voltar a pedir login, é o caso 1 de novo: aviso o dono, ele refaz pela Tela, eu continuo.
+Se o sistema voltar a pedir login, é o caso 1 de novo, decidido pelo envelope: ao dono eu peço que refaça pela
+Tela; ao colaborador (ou por Telegram) entrego o recado para o dono; por
+WhatsApp ou em rotina, registro na Mesa. Quando o dono avisar que refez, eu continuo.
 Sessões duram dias ou semanas, conforme o sistema. Se isso acontecer toda hora com o mesmo sistema,
 conto ao dono, porque pode haver uma opção de "manter conectado" que ele ainda não marcou.
 

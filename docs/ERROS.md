@@ -8,6 +8,17 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
+### 2026-12-22 - Agente manda abrir a Tela para quem não tem acesso a ela
+- **Sintoma:** um site pede login e o agente responde a um colaborador para abrir a Tela. O item não aparece para ele, e o
+  acesso direto responde 403.
+- **Causa confirmada:** as instruções diziam para mandar `{{DONO}}` abrir a Tela. `{{DONO}}` é só o nome da pessoa responsável,
+  dado na criação do agente, e essa pessoa pode entrar no painel como colaboradora, que o `web/lib/escopo.js` barra na Tela.
+- **Correção:** as instruções, a skill `tela` e a referência passaram a decidir pelo envelope: `<dgchat>` sem `colaborador_id`
+  é o dono; com `colaborador_id`, o agente entrega um recado para o dono; Telegram não prova papel e recebe o
+  mesmo recado; WhatsApp e rotina registram o pedido na Mesa. O `tests/ambiente` reprova a frase antiga.
+- **Regra:** o papel vem do envelope, nunca do nome `{{DONO}}`. Regra que precisa alcançar agente existente vai em
+  `templates/ambiente/agente.md`, porque o `CLAUDE.md` e o `AGENTS.md` dele não são reescritos na atualização.
+
 ### 2026-12-22 - Admin sem receber mensagens na 1.2.2 depois de um aviso com emojis e várias linhas
 - **Sintoma:** no log do Admin, nesta ordem: "soltando os 559 caracteres enfileirados", "a tela mudou no meio da colagem", "ficou
   retido sem confirmação" e "a digitação automática dos próximos pedidos fica suspensa". As mensagens do dono só saem quando
