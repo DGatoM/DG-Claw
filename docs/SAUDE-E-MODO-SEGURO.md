@@ -205,6 +205,9 @@ dele: a regra só barra o que veio da conversa antiga.
 working-memory dele (na seção de hoje, por exemplo), ele vai ler isso de novo. Se travar outra
 vez, o próximo passo é a aba Socorro, ou quem cuida do servidor olhar a working-memory.
 
+No Codex, se o dono troca de conversa no terminal no mesmo instante em que chega o aviso atrasado
+da anterior, um recado automático pode cair na conversa nova.
+
 ## Para quem administra
 
 Os comandos rodam dentro do container do agente, como o usuário `agente`. O `modo-seguro.sh`

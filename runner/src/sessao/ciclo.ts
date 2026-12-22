@@ -140,7 +140,8 @@ export function pausar(s: Sessao): Promise<ResultadoDaPausa> {
   const anterior = s.quarentena;
   const jaParado = anterior?.naoReabrir && anterior.sessionId === s.estado.sessionId;
   if (!s.guardarQuarentena({ sessionId: s.estado.sessionId, ...(jaParado ? { naoReabrir: true as const } : {}) })) {
-    s.quarentena = anterior;
+    // Se só o fsync da pasta falhou, o arquivo novo já está no lugar: regrava o anterior.
+    s.guardarQuarentena(anterior);
     encerrarPausa(s, "não consegui gravar a quarentena");
     return Promise.resolve("nao-gravou");
   }

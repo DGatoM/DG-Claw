@@ -2,7 +2,8 @@
 
 ## O que é
 
-O botão **Parar** aparece na faixa "está trabalhando" da conversa e faz o mesmo que apertar **Esc** no terminal do
+O botão **Parar** aparece na faixa de atividade da conversa (quando o agente está trabalhando ou quando há uma volta
+automática a cancelar) e faz o mesmo que apertar **Esc** no terminal do
 agente: se ele estava no meio de um turno, o turno costuma parar em instantes (um comando que estava rodando pode continuar executando), a sessão continua aberta e a conversa não se
 perde. A próxima mensagem entra normalmente. Não pede confirmação.
 

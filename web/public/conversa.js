@@ -403,8 +403,8 @@ function pintaAtividade() {
   }
   if (!mostra) { atvBase = null; if (atvPararEl) atvPararEl.hidden = true; return; }
   const f = atvFrase(est);
-  // Parar só quando está trabalhando de verdade: com permissão ou pergunta abertas já há botões próprios
-  if (atvPararEl) atvPararEl.hidden = !(est.estado === 'trabalhando' && est.alerta !== 'permissao' && est.alerta !== 'pergunta');
+  // Parar quando está trabalhando de verdade (com permissão ou pergunta abertas já há botões próprios) ou quando há uma volta a cancelar
+  if (atvPararEl) atvPararEl.hidden = !(est.retomada_cancelavel || (est.estado === 'trabalhando' && est.alerta !== 'permissao' && est.alerta !== 'pergunta'));
   atividadeEl.className = f.classe;
   atividadeEl.title = f.titulo;
   if (Date.now() < atvDetalheAte) {
@@ -460,6 +460,12 @@ if (atividadeEl) {
       let esperaMs = 3000;
       try {
         const d = await api(API + '/parar', { method: 'POST', body: {}, timeoutMs: 15000 });
+        if (d && d.cancelado) {
+          // Some já, sem esperar o próximo evento de atividade.
+          const est = window.atividadeFoto && window.atividadeFoto.agentes[AGENTE.id];
+          if (est) delete est.retomada_cancelavel;
+          atvPararEl.hidden = true;
+        }
         if (d && d.ok === true) mostraSempre(fAviso, d.mensagem || ('Mandei um Esc para ' + AGENTE.nome + '.'));
         else mostraSempre(fErro, 'A resposta do Parar de ' + AGENTE.nome + ' veio incompleta. Olhe a conversa antes de apertar de novo: dois Esc seguidos podem travar a sessão.');
       } catch (e) {
@@ -5335,7 +5341,7 @@ function passosTutorial() {
       $('btnPararAgente').hidden = false;
     },
     depois: () => { demoAtividade = false; pintaAtividade(); },
-    oque: 'Um botão que aparece na faixa de atividade enquanto o agente está trabalhando.',
+    oque: 'Um botão que aparece na faixa de atividade enquanto o agente está trabalhando, ou quando ele vai voltar sozinho depois de uma falha.',
     como: 'Ao tocar, ele manda um Esc para a sessão do agente, igual ao teclado do terminal. Se o agente estava no meio de um turno, o turno costuma parar em instantes, mas um comando que estava rodando pode continuar executando. Espere 3 segundos entre um toque e outro.',
     porque: 'Para cortar um trabalho que foi pelo caminho errado sem reiniciar o agente e sem perder a conversa.' });
   passos.push({ alvo: '#btnMenu', antes: fechaM, titulo: 'O botão do menu',

@@ -325,6 +325,17 @@ class VidaNoWatchdog(unittest.TestCase):
                                    exigir_morta=True, card_diag=diag)
                 dr.assert_called_once()
 
+    def test_releitura_com_revisao_e_diagnostico_sem_ela_nao_reinicia(self):
+        com = {"status": "errored", "vida": None, "revisao": "aaaaaaaa:10"}
+        sem = {"status": "errored", "vida": None}
+        with mock.patch.object(wd.inject, "resolve_mode", return_value="bunker"):
+            for card_diag, novo, recusa in ((None, com, True), (sem, com, True), (com, com, False), (sem, sem, False), (None, sem, False)):
+                with mock.patch.object(wd.inject, "_bunker_estado", return_value=novo):
+                    r = wd._releitura_final(card_diag=card_diag)
+                self.assertEqual(r is not None, recusa, (card_diag, novo, r))
+                if recusa:
+                    self.assertIn("sem a revisao", r)
+
     def test_pedido_de_reinicio_leva_a_revisao_do_diagnostico_e_o_runner_pode_recusar(self):
         diag = {"status": "errored", "vida": None, "revisao": "aaaaaaaa:123"}
         with tempfile.TemporaryDirectory() as d:

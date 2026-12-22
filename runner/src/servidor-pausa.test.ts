@@ -397,10 +397,16 @@ for (const provedor of ["claude", "codex"] as const) {
   test(`${provedor}: quarentena que não grava: /pausar recusa sem parar o terminal, e o Parar na pausa vale na memória`, async () => {
     await comConversa(provedor);
     const proc = principal.proc;
-    // Uma pasta no lugar do arquivo temporário faz toda gravação do estado falhar.
-    const tmp = path.join(amb.estado, "runner-state.json.tmp");
+    // O rename para o arquivo de estado falhando faz toda gravação dele falhar.
+    const renomear = fs.renameSync;
+    const quebrar = (): void => {
+      fs.renameSync = (de, para) => {
+        if (String(para).endsWith("runner-state.json")) throw new Error("disco cheio de teste");
+        renomear(de, para);
+      };
+    };
     await prenderTrava();
-    fs.mkdirSync(tmp);
+    quebrar();
     try {
       const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
       assert.equal(p.status, 409, JSON.stringify(p.corpo));
@@ -408,17 +414,90 @@ for (const provedor of ["claude", "codex"] as const) {
       assert.equal(principal.proc, proc, "o terminal continua vivo");
       assert.equal(principal.pausa, null);
       assert.equal(principal.quarentena, null);
-      fs.rmdirSync(tmp);
+      fs.renameSync = renomear;
       await soltarTrava();
       await pausarComVigia();
-      fs.mkdirSync(tmp);
+      quebrar();
       const parar = await req("POST", `/api/agents/${ID}/interromper`);
       assert.equal(parar.status, 200, JSON.stringify(parar.corpo));
       assert.equal(parar.corpo.data.cancelou, "a pausa do vigia");
       assert.equal(quarentenaNaMemoria()?.naoReabrir, true);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.renameSync = renomear;
     }
+  });
+
+  test(`${provedor}: a quarentena só vale depois do fsync do arquivo e da pasta; sem o da pasta o /pausar recusa`, async () => {
+    await comConversa(provedor);
+    const proc = principal.proc;
+    const sincronizar = fs.fsyncSync;
+    const feitos: string[] = [];
+    let pastaQuebrada = true;
+    await prenderTrava();
+    fs.fsyncSync = (fd) => {
+      const tipo = fs.fstatSync(fd).isDirectory() ? "pasta" : "arquivo";
+      if (tipo === "pasta" && pastaQuebrada) throw new Error("fsync de teste");
+      feitos.push(tipo);
+      sincronizar(fd);
+    };
+    try {
+      const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+      assert.equal(p.status, 409, JSON.stringify(p.corpo));
+      assert.equal(p.corpo.code, "QUARENTENA_NAO_GRAVADA");
+      assert.equal(principal.proc, proc, "o terminal continua vivo");
+      assert.equal(principal.quarentena, null);
+      assert.equal(quarentenaNoDisco(), null);
+      pastaQuebrada = false;
+      feitos.length = 0;
+      await soltarTrava();
+      await pausarComVigia();
+      assert.deepEqual(feitos.slice(0, 2), ["arquivo", "pasta"]);
+    } finally {
+      fs.fsyncSync = sincronizar;
+    }
+  });
+
+  test(`${provedor}: depois da desistência, o Parar responde NO_PTY sem apagar o desistiu, e a mensagem do dono abre o terminal`, async () => {
+    const antiga = await comConversa(provedor);
+    principal.parar("preparo do teste");
+    await esperarAte(() => principal.proc === null && principal.saidaPendente === null && principal.varreduras.size === 0, 40_000, "o terminal sair");
+    principal.mudar({ vida: { situacao: "desistiu", causa: "caiu", codigo: null, sinal: null, tentativas: 3, maximo: 3, proximaEm: null, em: Date.now() } });
+    const feitos = ptys().length;
+    const parar = await req("POST", `/api/agents/${ID}/interromper`);
+    assert.equal(parar.status, 409, JSON.stringify(parar.corpo));
+    assert.equal(parar.corpo.code, "NO_PTY");
+    assert.equal(principal.estado.vida?.situacao, "desistiu");
+    const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+    assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
+    await esperarAte(() => ptys().length > feitos && principal.proc !== null, 40_000, "a conversa de volta");
+    assert.ok(ultimoArgv().includes(antiga), ultimoArgv());
+  });
+
+  test(`${provedor}: mensagem do dono que a fila não grava (507) não desfaz o Parar; o card mostra a pausa`, async () => {
+    const antiga = await comConversa(provedor);
+    const emPausa = async () => (await req("GET", `/api/agents/${ID}`)).corpo.data.emPausa;
+    assert.equal(await emPausa(), false);
+    await pausarComVigia();
+    assert.equal(await emPausa(), true);
+    assert.equal((await req("POST", `/api/agents/${ID}/interromper`)).status, 200);
+    await soltarTrava();
+    await esperarAte(() => principal.pausa === null, 40_000, "a pausa acabar com a trava solta");
+    const feitos = ptys().length;
+    // Uma pasta no lugar do temporário da fila faz a gravação dela falhar.
+    const tmp = `${principal.arquivoDaFila}.${process.pid}.tmp`;
+    fs.mkdirSync(tmp, { recursive: true });
+    try {
+      const falhou = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+      assert.equal(falhou.status, 507, JSON.stringify(falhou.corpo));
+      assert.equal(quarentenaNaMemoria()?.naoReabrir, true);
+      assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
+      assert.equal(ptys().length, feitos, "nada abriu");
+    } finally {
+      fs.rmdirSync(tmp);
+    }
+    const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+    assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
+    await abriuConversaNova(antiga, feitos);
   });
 
   test(`${provedor}: /remove em pausa mantém a pausa e o /revive do vigia é cancelado`, async () => {

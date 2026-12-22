@@ -7,7 +7,7 @@
 //
 // O conteúdo é mensagem de cliente: pasta 0700, arquivo 0600.
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { log } from "./logger.js";
 
@@ -116,6 +116,32 @@ export function escreverTudo(fd: number, dados: Buffer): void {
     const n = fs.writeSync(fd, dados, feito, dados.length - feito);
     if (n <= 0) throw new Error("o sistema não gravou nenhum byte do arquivo da fila (disco cheio?)");
     feito += n;
+  }
+}
+
+/** Gravação durável: temporário exclusivo, fsync dele, rename e fsync da pasta. Lança se qualquer etapa falhar. O nome aleatório
+ *  com O_EXCL e sem seguir link impede que um FIFO ou um link no lugar do temporário trave ou sobrescreva outro arquivo. */
+export function gravarDuravel(arquivo: string, texto: string, modo: number): void {
+  const tmp = `${arquivo}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, modo);
+    try {
+      // writeSync pode gravar menos bytes que o pedido (disco quase cheio, sinal): escreverTudo insiste até o fim, e o rename só vem depois.
+      escreverTudo(fd, Buffer.from(texto));
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, arquivo);
+    sincronizarPasta(path.dirname(arquivo));
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // O erro que importa é o da gravação, lançado abaixo; o temporário sobrando é só lixo.
+    }
+    throw err;
   }
 }
 

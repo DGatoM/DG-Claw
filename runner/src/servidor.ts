@@ -140,6 +140,8 @@ function visao(s: Sessao, comMeta: boolean): Record<string, unknown> {
   const turnos = { turnosAceitos: s.promptsAceitos, turnosAceitosSessao: s.turnosDaSessao, turnosAceitosSessionId: s.estado.sessionId ?? null,
     // A revisão do estado a que este card se refere: o vigia a compara entre o diagnóstico e a releitura e a manda no pedido de reinício.
     revisao: s.revisao,
+    // Pausa do modo seguro em andamento: o painel oferece o Parar.
+    emPausa: s.pausa !== null,
     // O dono apertou Parar no modo seguro e nada abriu depois: o vigia só observa.
     paradoPeloDono: !s.temPtyVivo() && s.quarentena?.naoReabrir === true && s.quarentena.sessionId === s.estado.sessionId };
   if (!comMeta && s.papel === "principal") return { ...s.estado, codexHome: s.codexHome(), ...turnos, ...extra };
@@ -516,8 +518,6 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           }
 
           if (quandoOcioso) {
-            // O dono voltou a escrever depois do Parar no modo seguro: a conversa nova pode abrir.
-            if (sessao.quarentena?.naoReabrir && mensagemDoDono(texto)) sessao.guardarQuarentena({ sessionId: sessao.quarentena.sessionId });
             // false = /compact repetido: já havia um na fila, sendo digitado ou em andamento. Esse /compact pendente
             // atende o pedido (quem chamou queria a sessão compactada, e o recibo dele vem do mesmo compact_boundary),
             // então a resposta é a mesma do enfileirado, só com `deduplicado` para quem quiser saber.
@@ -526,6 +526,8 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
               respostaFilaNaoGravada(res);
               return;
             }
+            // O dono voltou a escrever depois do Parar no modo seguro: a conversa nova pode abrir. Só com a mensagem já guardada.
+            if (sessao.quarentena?.naoReabrir && mensagemDoDono(texto)) sessao.guardarQuarentena({ sessionId: sessao.quarentena.sessionId });
             // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
             // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
             // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.

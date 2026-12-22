@@ -1046,7 +1046,7 @@ export class Sessao extends EventEmitter {
 
   guardarQuarentena(q: Quarentena | null): boolean {
     this.quarentena = q;
-    return gravarEstado({ quarentena: q }, this.arquivoDeEstado);
+    return gravarEstado({ quarentena: q }, this.arquivoDeEstado, true);
   }
 
   /** Nada reabre a conversa sozinho: o dono apertou Parar, ou veio um /remove, com o modo seguro em andamento. */

@@ -839,6 +839,9 @@ def _releitura_final(exigir_morta=False, card_diag=None):
         return None
     if _card_mudou(card_diag, novo):
         return "nao reiniciei: o card mudou desde o diagnostico (outro estado ou outro terminal), entao o diagnostico nao vale mais"
+    if novo.get("revisao") and not (isinstance(card_diag, dict) and card_diag.get("revisao")):
+        # Sem a revisao o pedido sairia sem protecao e pararia o terminal que acabou de voltar. Runner antigo nao a publica e segue.
+        return "nao reiniciei: o diagnostico foi feito sem a revisao do estado; olho de novo na proxima rodada"
     if _runner_cuida_da_vida(novo):
         return "nao reiniciei: o runner assumiu a sessao (vida publicada ou parada pedida) desde a primeira consulta"
     if exigir_morta and inject._bunker_vivo(novo):

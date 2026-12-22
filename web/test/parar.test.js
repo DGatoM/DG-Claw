@@ -335,3 +335,64 @@ test('parar: 409 COMPACTANDO do runner vira 409 com texto claro', async () => {
     assert.match(r.json.erro, /compactando a conversa/);
   } finally { await s.fechar(); }
 });
+
+test('parar: a atividade marca a volta que dá para cancelar (pausa e espera) e o stream avisa quando ela some', async () => {
+  const s = await cenario({ status: 'resumable' });
+  const ev = [];
+  const cookie = Object.entries(s.t.c.jar).map(([k, v]) => `${k}=${v}`).join('; ');
+  const req = require('node:http').get({ host: '127.0.0.1', port: s.t.porta, path: '/api/v1/agents/ana/stream', headers: { Cookie: cookie } }, (res) => {
+    let resto = '';
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      const blocos = (resto + d).split('\n\n');
+      resto = blocos.pop();
+      for (const b of blocos) {
+        const m = /^event: atividade\n(?:id: .*\n)?data: (.*)$/m.exec(b);
+        if (m) ev.push(JSON.parse(m[1]).agentes.ana);
+      }
+    });
+  });
+  req.on('error', () => {});
+  const espera = async (cond, oQue) => {
+    const fim = Date.now() + 40000;
+    while (!(ev.length && cond(ev.at(-1)))) {
+      assert.ok(Date.now() < fim, `não chegou: ${oQue}; último: ${JSON.stringify(ev.at(-1))}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  const casos = [
+    [{ emPausa: true }, true, 'pausa'],
+    [{ emPausa: true, paradoPeloDono: true }, false, 'pausa já cancelada'],
+    [{ emPausa: false, paradoPeloDono: false, vida: { situacao: 'esperando' } }, true, 'espera da retomada'],
+    [{ vida: { situacao: 'desistiu' } }, false, 'desistência'],
+  ];
+  try {
+    for (const [runner, marcada, nome] of casos) {
+      Object.assign(s.runner.opcoes, runner);
+      await espera((a) => (a.retomada_cancelavel === true) === marcada, nome);
+    }
+  } finally {
+    req.destroy();
+    await s.fechar();
+  }
+});
+
+test('parar: a tela mostra o botão na volta cancelável sem turno e o esconde depois de cancelar', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'conversa.js'), 'utf8');
+  const fonte = js.slice(js.indexOf('function pintaAtividade()'), js.indexOf('function integraAtividade('));
+  const no = () => ({ hidden: true, classList: { add() {}, remove() {} } });
+  const ctx = {
+    window: {}, AGENTE: { id: 'ana' }, atividadeEl: no(), atvPararEl: no(), atvNomeEl: no(), atvSepEl: no(), atvAcaoEl: no(),
+    demoAtividade: false, streamAberto: true, atvBase: null, atvDetalheAte: 0, atvFrase: () => ({ nome: 'Ana', acao: '', classe: '', titulo: '' }),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fonte, ctx);
+  const botao = (est) => { ctx.window.atividadeFoto = { agentes: { ana: est } }; ctx.pintaAtividade(); return !ctx.atvPararEl.hidden; };
+  assert.equal(botao({ estado: 'sem_sinal', retomada_cancelavel: true }), true);
+  assert.equal(botao({ estado: 'sem_sinal' }), false);
+  assert.equal(botao({ estado: 'trabalhando' }), true);
+  assert.match(js, /if \(d && d\.cancelado\) \{[^}]*delete est\.retomada_cancelavel;\s*atvPararEl\.hidden = true;/);
+});

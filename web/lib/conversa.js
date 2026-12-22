@@ -444,6 +444,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const desde = ant && ant.chave === chave ? ant.desde : iso(agoraMs);
     atividadeAnterior.set(agente.slug, { chave, desde });
     est.desde = est.estado === 'ocioso' ? null : desde;
+    // Volta automática que o dono ainda pode cancelar: sem terminal não há turno, mas o Parar vale.
+    if (r.ok && ((r.estado.vida && r.estado.vida.situacao === 'esperando') || (r.estado.emPausa === true && r.estado.paradoPeloDono !== true))) {
+      est.retomada_cancelavel = true;
+    }
     // Só quando o runner informa a fila (runner antigo não informa): a tela usa isto para manter o aviso "na fila".
     if (r.ok && Array.isArray(r.estado.naFila)) {
       const parcial = typeof r.estado.naFilaTotal === 'number' && r.estado.naFilaTotal > r.estado.naFila.length;

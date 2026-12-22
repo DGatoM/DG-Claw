@@ -580,6 +580,8 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
   cancelada recebe 409 `CANCELADO_PELO_DONO`; sem quarentena, a próxima mensagem do dono sobe a conversa.
 - **Parar na espera da retomada automática.** Responde 200 com `cancelou: "a retomada automática"`, e a próxima mensagem do dono
   sobe a conversa. Vale em memória: se o runner reiniciar, o boot retoma sozinho.
+- **Parar no painel sem terminal.** O card leva `emPausa: true` durante a pausa. Com ela (sem `paradoPeloDono`) ou com a vida em
+  `esperando`, o painel mostra o botão Parar.
 - **Mensagem do dono depois da desistência.** Com a vida em `desistiu` e a principal sem terminal, a mensagem do dono pelo chat
   (`POST /input` com `injectWhenIdle` e o envelope `<dgchat ...>` sem `colaborador_id`) entra na fila e sobe a conversa
   (`acordando: true` na resposta); ela sai quando a sessão ficar ociosa. Rotina, `<plataforma>`, canal externo e colaborador só

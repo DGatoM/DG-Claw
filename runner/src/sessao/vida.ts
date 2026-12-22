@@ -16,7 +16,7 @@ import path from "node:path";
 import type { Sessao } from "../sessao.js";
 import { log } from "../logger.js";
 import type { VidaDoAgente } from "../tipos.js";
-import { escreverTudo } from "../fila-ocioso.js";
+import { gravarDuravel } from "../fila-ocioso.js";
 import { stopRealPendente } from "./eventos.js";
 import { CONVERSA_CANCELADA, destinoDaSessao, enfileirarQuandoOcioso, espelharFila } from "./fila.js";
 
@@ -187,33 +187,10 @@ function lerDados(arquivo: string, area: string): DadosDaVida {
 
 /** Grava com fsync do arquivo e da pasta (queda de energia). Devolve false se não conseguiu: quem depende da gravação confere. */
 function gravarDados(arquivo: string, dados: DadosDaVida, area: string, logar = true): boolean {
-  // Temporário exclusivo (nome aleatório, O_EXCL, sem seguir link): um FIFO ou um link no lugar dele não trava nem
-  // sobrescreve outro arquivo.
-  const tmp = `${arquivo}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-    try {
-      // writeSync pode gravar menos bytes que o pedido (disco quase cheio, sinal): escreverTudo insiste até o fim, e o rename só vem depois.
-      escreverTudo(fd, Buffer.from(JSON.stringify(dados) + "\n"));
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(tmp, arquivo);
-    const pasta = fs.openSync(path.dirname(arquivo), fs.constants.O_RDONLY);
-    try {
-      fs.fsyncSync(pasta);
-    } finally {
-      fs.closeSync(pasta);
-    }
+    gravarDuravel(arquivo, JSON.stringify(dados) + "\n", 0o600);
     return true;
   } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Já falhou a gravação e isso vai ao log abaixo; o temporário sobrando é só lixo.
-    }
     if (logar) log.erro(
       area,
       `não consegui gravar ${arquivo}: ${err instanceof Error ? err.message : err}`,
@@ -1011,9 +988,10 @@ export function ligarVida(s: Sessao, opcoes: OpcoesDaVida = {}): VidaLigada {
       descartarRecadoNaoDigitado();
       limparTurno();
       avisarSeNaoDurou("o Parar");
-    } else if (!r.ok && r.code === "NO_PTY" && !desligada) {
+    } else if (!r.ok && r.code === "NO_PTY" && !desligada && vidaAtual()?.situacao !== "desistiu") {
       // Parar sem terminal vivo (a espera do reinício automático): a retomada pendente e o temporizador do reinício são cancelados e
-      // o cancelamento é gravado antes de a rota confirmar a parada.
+      // o cancelamento é gravado antes de a rota confirmar a parada. Depois da desistência não há o que cancelar, e o `desistiu`
+      // fica: é ele que deixa a próxima mensagem do dono acordar a principal.
       aoParadaPedida();
     }
     return r;
