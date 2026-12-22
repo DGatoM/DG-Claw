@@ -8,7 +8,7 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
 
 ---
 
-### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (até a 1.2.1)
+### 2026-12-22 - Admin não cria agente nem se atualiza: recado longo preso na caixa de texto (sessão iniciada até a 1.2.1)
 - **Sintoma:** o dono pede um agente ao Admin, a tela fica só atualizando e nada é criado. O Admin aparece ocioso, e cada
   mensagem nova só aumenta a fila. No log do runner, nesta ordem: `soltando os 2296 caracteres enfileirados`, `parei de
   escrever no terminal: a tela mudou no meio da colagem`, `a digitação automática continua suspensa` e, daí em diante, só
@@ -23,12 +23,14 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   o runner parou na metade da colagem e suspendeu a digitação até ver a caixa vazia. Como o resto do recado continuou escrito
   ali, a fila não voltou mais. A mesma tela com a primeira linha visível é aceita pelo mesmo código. Não era erro na criação de
   agentes, falta de memória nem de disco.
-- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela. O #253
+- **Correção:** já estava na 1.2.2 (#221): o terminal do Claude passou a ter 200 linhas, e a caixa inteira cabe na tela.
+  A altura é definida quando a sessão começa: um Admin que não reiniciou depois da atualização continua com 40 linhas. O #253
   acrescenta o aviso e a recuperação de uma fila parada.
 - **Numa instalação que já está travada, quem destrava é o suporte.** O Admin não recebe o pedido de atualização, e a saída da 1.1.0 tem
   um roteiro próprio, com conferência da assinatura (seção "Primeira atualização a partir da v1.1.0 publicada" da versão atual do
-  [ASSINATURA.md](https://github.com/DGatoM/DG-Claw/blob/main/docs/ASSINATURA.md)). A fila guarda pedidos de dias atrás, alguns repetidos,
-  e o Admin os recebe quando reinicia: o que ainda vale se combina com o dono antes disso.
+  [ASSINATURA.md](https://github.com/DGatoM/DG-Claw/blob/main/docs/ASSINATURA.md)). A fila guarda pedidos de dias atrás, alguns repetidos.
+  No reinício o Admin recebe os pendentes, e os de entrega incerta ficam retidos: antes disso, combine com o dono o que ainda vale, e confira
+  a conversa e o resultado da ação antes de reenviar um incerto.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
