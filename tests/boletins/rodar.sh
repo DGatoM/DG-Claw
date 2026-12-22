@@ -107,7 +107,7 @@ tem "recado aponta a secao do documento" "Siga a seção boletim-de-seguranca de
 SECAO="$(sed -n '/^## boletim-de-seguranca$/,/^## atualizacao-terminou$/p' "$AQUI/../../docs/AVISOS-AO-ADMIN.md" | tr '\n' ' ' | tr -s ' ')"
 tem "secao manda olhar o painel" "painel" "$SECAO"
 # shellcheck disable=SC2016  # idem
-tem "secao proibe atualizar sem o sim do dono" 'rode `dgclaw atualizar` sem o sim explícito do dono' "$SECAO"
+tem "secao proibe atualizar sem o sim do dono" '**Nunca** rode `dgclaw atualizar` sem o sim explícito do dono' "$SECAO"
 nao_tem "recado nao traz texto livre do boletim (detalhe)" "$TEXTO_LIVRE" "$RECADO"
 nao_tem "recado nao traz o componente" "Pillow" "$RECADO"
 nao_tem "recado nao traz o titulo" "Vulnerabilidade no Pillow" "$RECADO"
