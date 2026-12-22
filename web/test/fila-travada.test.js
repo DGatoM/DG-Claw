@@ -32,7 +32,7 @@ test('tela: tempo de espera com minutos depois de 1 h e texto da fila travada', 
   assert.equal(TR.esperaFila(0, 120 * MIN), 'há 2 h');
   assert.equal(TR.textoFila('resposta', false, 0, 88 * MIN, { podeReiniciar: true }),
     'na fila há 1 h 28 min: o agente parou de receber mensagens e deve reiniciar sozinho em alguns minutos');
-  assert.match(TR.textoFila('resposta', false, 0, 88 * MIN, { podeReiniciar: false }), /espera o trabalho em andamento terminar$/);
+  assert.match(TR.textoFila('resposta', false, 0, 88 * MIN, { podeReiniciar: false }), /não reinicia sozinho porque pode haver uma tarefa em andamento$/);
 });
 
 test('atividade: o dono recebe o alerta fila_travada; o colaborador só o estado', async () => {
@@ -131,7 +131,8 @@ test('Admin: reinicia uma vez por travamento, só depois de 3 min e com podeRein
 });
 
 test('Admin: pedido de reinício que nem saiu (503) é tentado de novo, dentro do teto; resultado incerto (504) não', async () => {
-  for (const [status, esperado] of [[503, 3], [504, 1]]) {
+  // 409: o runner conferiu e não parou nada, então a tentativa não conta no teto.
+  for (const [status, esperado] of [[503, 3], [504, 1], [409, 5]]) {
     const t = montar('admin', async () => ({ status }));
     const f = { status: 'idle', filaTravada: travada(t.agora()) };
     for (let i = 0; i < 6; i++) await t.passa(f, 2 * MIN);

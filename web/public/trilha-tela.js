@@ -46,7 +46,7 @@
     const espera = esperaFila(desdeMs, agoraMs);
     const quando = espera ? ' ' + espera : '';
     if (travada) return 'na fila' + quando + ': o agente parou de receber mensagens e ' +
-      (travada.podeReiniciar === false ? 'espera o trabalho em andamento terminar' : 'deve reiniciar sozinho em alguns minutos');
+      (travada.podeReiniciar === false ? 'não reinicia sozinho porque pode haver uma tarefa em andamento' : 'deve reiniciar sozinho em alguns minutos');
     if (motivo === 'pergunta') return 'na fila' + quando + ': o agente fez uma pergunta e espera a resposta dela';
     // se o agente passou a esperar permissão depois do envio, essa é a razão de verdade
     if (estaEsperandoPermissao || motivo === 'permissao') return 'na fila' + quando + ': o agente está esperando a sua permissão';

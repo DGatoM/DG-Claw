@@ -144,6 +144,9 @@ class TestAcao(Base):
         self.assertEqual(self.restarts, [card["filaTravada"]["desde"]])
         self.assertIn("NAO reiniciei", veredito)
         self.assertEqual((self.enviados, self.state.get("restarts")), ([], []))
+        self.rodar(card)
+        self.rodar(card)
+        self.assertEqual(len(self.enviados), 1, "recusa repetida avisa o dono uma vez")
 
     def test_respeita_o_cap_anti_storm(self):
         for _ in range(6):

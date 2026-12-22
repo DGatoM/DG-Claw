@@ -52,8 +52,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
   Claude mede os caracteres como o Claude Code (`runner/src/sessao/larguras.ts`). Para o que ainda não se conhece,
   `runner/src/sessao/fila-travada.ts` percebe a fila parada com o agente ocioso, grava a tela em `telas-travadas/` (na
   pasta de estado do runner: comece por ela), força o redesenho e publica `filaTravada` no card. Se não bastar, o
-  `watchdog.py` (ou o painel, no caso do Admin) reinicia só aquele agente, com teto de tentativas e nunca com subagente
-  ativo, e a fila guardada sai na ordem.
+  `watchdog.py` (ou o painel, no caso do Admin) reinicia só aquele agente, com teto de tentativas e só quando não há subagente
+  aberto nem texto escrito no terminal (sem essa prova, avisa o dono), e a fila guardada sai na ordem.
 - **Regra:** proteção que para a entrega precisa de alguém de fora medindo quanto tempo ela está parada.
   "Ocioso com mensagem esperando" é falha, nunca saúde. Mensagem que já recebeu Enter sem recibo não é
   reenviada sozinha, para não chegar duas vezes. Emulador e programa precisam medir a largura dos caracteres do

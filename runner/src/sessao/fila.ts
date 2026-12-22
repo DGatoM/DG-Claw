@@ -187,7 +187,9 @@ export function textoComAviso(item: { texto: string; em: number; esperou?: boole
  *  anterior terminar. Soltar a fila toda de uma vez empilharia vários prompts
  *  no mesmo turno. */
 export function talvezSoltarFila(s: Sessao): void {
-  if (!s.filaQuandoIdle.length || !s.proc || s.soltandoFila) return;
+  // O retido que com certeza não saiu também espera: volta para a fila quando a caixa aparecer vazia.
+  const retidoEspera = s.digitacaoSuspensaEm !== null && s.retidos.some((it) => it.naoEnviado);
+  if ((!s.filaQuandoIdle.length && !retidoEspera) || !s.proc || s.soltandoFila) return;
   const desdeSpawn = Date.now() - s.spawnEm;
   if (desdeSpawn < JANELA_DE_PRONTIDAO_MS) {
     const quieto = s.ultimaSaidaEm ? Date.now() - s.ultimaSaidaEm : Infinity;
@@ -505,7 +507,10 @@ function comCertezaNaoSaiu(s: Sessao, envio: SemRecibo): boolean {
   return (
     envio.escreveuAlgo === true &&
     !envio.enterEscrito &&
+    envio.promptsAntes === s.promptsAceitos &&
     !(envio.textoEnviado ?? envio.item.texto).includes("\r") &&
+    // Uma quebra final pode cair sozinha no último pedaço, e "\n" sozinho também é Enter.
+    !(envio.textoEnviado ?? envio.item.texto).endsWith("\n") &&
     envio.entradasNaUltimaEscrita === s.entradasManuais
   );
 }

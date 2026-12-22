@@ -14,7 +14,7 @@ caminhosDoSistema.codexConfig = path.join(amb.raiz, "sistema", "codex.toml");
 const { Sessao } = await import("./sessao.js");
 const { gravarProvedorJson } = await import("./provedores/escolha.js");
 const { aindaTravada } = await import("./sessao/fila-travada.js");
-const { avisoDeAtraso, suspenderPorRascunho } = await import("./sessao/fila.js");
+const { avisoDeAtraso, suspenderPorRascunho, talvezSoltarFila } = await import("./sessao/fila.js");
 const { caixaIdentificada, caixaVaziaNaTela, estadoDaCaixa, haAvisoDeEnterNoRodape, haDialogoNaTela } = await import("./sessao/telas.js");
 
 const SEGREDO = chaveFalsa("SEGREDODATELA123456");
@@ -190,19 +190,24 @@ test("rascunho na caixa depois de alguém escrever no terminal: não libera o re
   assert.equal(s.filaTravada!.podeReiniciar, false);
 });
 
-test("Codex: rollout mexido há pouco (pode ser subagente) não libera o reinício; parado, libera", async () => {
+test("Codex: só libera o reinício sem outro rollout mexido desde que o terminal subiu", async () => {
   const { s } = await ociosa("codex");
-  const dia = path.join(amb.codexHome, "sessions", "2026", "01", "01");
-  fs.mkdirSync(dia, { recursive: true });
-  const rollout = path.join(dia, "rollout-de-subagente.jsonl");
-  fs.writeFileSync(rollout, "{}\n");
+  s.enfileirarQuandoOcioso("um turno");
+  await esperarAte(() => !!s.estado.sessionId && s.estado.status === "idle" && s.pendentesDaFila().length === 0, 15_000, "o primeiro turno");
   s.guardarEEmitir(SEM_CAIXA);
   s.enfileirarQuandoOcioso("pedido do codex");
   await esperarAte(() => s.filaTravada !== null, 6_000, "a trava");
-  assert.equal(s.filaTravada!.podeReiniciar, false);
-  const velho = new Date(Date.now() - 3_600_000);
-  for (const f of fs.readdirSync(path.join(amb.codexHome, "sessions"), { recursive: true, encoding: "utf8" })) fs.utimesSync(path.join(amb.codexHome, "sessions", f), velho, velho);
+  const d = new Date();
+  const dia = path.join(amb.codexHome, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+  for (const f of fs.readdirSync(dia)) if (!f.endsWith(`-${s.estado.sessionId}.jsonl`)) fs.rmSync(path.join(dia, f));
   await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar o reinício");
+  // Silêncio não é prova: o rollout do subagente parado há uma hora, mas mexido depois da subida, ainda segura.
+  const rollout = path.join(dia, "rollout-de-subagente.jsonl");
+  fs.writeFileSync(rollout, "{}\n");
+  s.spawnEm = Date.now() - 2 * 3_600_000;
+  const antes = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(rollout, antes, antes);
+  await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o subagente segurar o reinício");
 });
 
 test("telas-travadas trocada por um link: não grava nem muda a permissão do destino", async () => {
@@ -395,6 +400,11 @@ test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem
   assert.equal(await aindaTravada(s, desde), true);
   assert.equal(await aindaTravada(s, desde - 1), false);
   assert.equal(await aindaTravada(s, NaN), false);
+  await esperarAte(() => !s.soltandoFila && s.filaQuandoIdle.length === 1, 3_000, "a tentativa terminar");
+  const frente = s.filaQuandoIdle[0];
+  frente.em += 1;
+  assert.equal(await aindaTravada(s, desde), false, "outro pedido na frente: a fila andou");
+  frente.em -= 1;
   await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 5_000, "o redesenho");
   // O dono escreve depois da primeira captura, e o rascunho fica lá.
   s.registrarEscritaDeFora("rascunho");
@@ -415,4 +425,44 @@ test("captura: linha codificada (corpo de chave privada) não vai para o arquivo
   const texto = fs.readFileSync(s.filaTravada!.captura!, "utf8");
   assert.ok(!texto.includes(corpo));
   assert.match(texto, /texto comum[\s\S]*\[linha codificada removida\][\s\S]*fim/);
+});
+
+test("um só pedido retido que não saiu: a caixa volta vazia e ele sai, sem outro pedido e sem reinício", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  s.retidos.push({ texto: "sozinho", em: 1, id: "0000cccc", incerto: true, naoEnviado: true });
+  s.guardarEEmitir(caixaCom("sozinho"));
+  await dormir(100);
+  suspenderPorRascunho(s);
+  talvezSoltarFila(s);
+  await dormir(700);
+  assert.equal(prompts(id).length, 0);
+  await esperarAte(() => doCli(id).some((l) => l.modo === "redimensionou" && l.colunas === 120), 6_000, "o redesenho");
+  s.guardarEEmitir(caixaCom(""));
+  await esperarAte(() => prompts(id).length === 1, 15_000, "o pedido sair");
+  assert.deepEqual(prompts(id), ["sozinho"]);
+});
+
+test("comando em segundo plano: um processo nascido bem depois do CLI segura o reinício até terminar", async () => {
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
+  s.guardarEEmitir(SEM_CAIXA);
+  s.enfileirarQuandoOcioso("um pedido");
+  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 6_000, "a trava com o reinício liberado");
+  const real = fs.readFileSync;
+  const pid = s.proc!.pid;
+  const linha = String(real(`/proc/${pid}/stat`));
+  const campos = linha.slice(linha.lastIndexOf(")") + 2).split(" ");
+  campos[1] = String(pid);
+  campos[19] = String(Number(campos[19]) + 300 * 100);
+  // O /proc mostra um filho (com espaço e parêntese no nome) que nasceu 5 minutos depois do CLI.
+  const falso = `999 (sh -c (x) y) ${campos.join(" ")}`;
+  const alvo = fs.readdirSync("/proc").find((n) => /^\d+$/.test(n) && Number(n) !== pid && Number(n) !== process.pid)!;
+  (fs as { readFileSync: unknown }).readFileSync = (a: string, ...r: unknown[]) => (a === `/proc/${alvo}/stat` ? falso : (real as (...x: unknown[]) => unknown)(a, ...r));
+  try {
+    await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o comando segurar o reinício");
+  } finally {
+    (fs as { readFileSync: unknown }).readFileSync = real;
+  }
+  await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar de novo");
 });

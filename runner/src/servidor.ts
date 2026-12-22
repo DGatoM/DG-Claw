@@ -601,7 +601,7 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
         }
 
         // Reinício automático: só vale se a trava que o vigia viu ainda for a de agora.
-        if ((acao === "/reiniciar" && metodo === "POST") || (acao === "/remove" && metodo === "DELETE")) {
+        if (acao === "/reiniciar" && metodo === "POST") {
           const desde = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("seFilaTravada");
           if (desde !== null && !(await aindaTravada(sessao, Number(desde)))) {
             json(res, { success: false, error: `A fila da sessão ${sessao.id} já não está travada (ou há trabalho em andamento), então não reiniciei.`,

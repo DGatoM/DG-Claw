@@ -147,8 +147,10 @@ aparece, tem outra coisa nela ou o programa pediu um Enter a mais). O que aconte
    aviso no aparelho ao travar e ao voltar.
 3. **O agente reinicia sozinho.** Passados 3 minutos (`DGCLAW_FILA_TRAVADA_MIN`), o `scripts/watchdog.py`, que
    roda a cada 5 minutos, reinicia só aquele agente, com o mesmo teto dos outros reinícios (3 por hora). O Admin
-   não tem watchdog, e quem o reinicia é o painel, com o mesmo teto. Nada reinicia com uma tarefa paralela
-   ativa, nem quando alguém digitou no terminal há pouco, nem com `DGCLAW_AUTO_RECOVERY=off` (aí só avisa). O runner confere
+   não tem watchdog, e quem o reinicia é o painel, com o mesmo teto. O reinício só
+   acontece com a prova de que não há nada a perder: nenhuma tarefa paralela aberta, nenhum comando em segundo plano e
+   ninguém escreveu no terminal desde que ele subiu. Sem essa prova, ou com `DGCLAW_AUTO_RECOVERY=off`, o dono recebe o aviso e decide pelo botão
+   Reiniciar sessão. O runner confere
    na hora se a trava ainda é a mesma e se nada começou: se a fila tiver andado, ele recusa e nada é reiniciado.
 4. **A fila sai na ordem.** As mensagens que esperavam estão no disco e são entregues quando a conversa volta.
    Uma mensagem que chegou a receber Enter, mas ficou sem confirmação, não é reenviada sozinha, para o agente não

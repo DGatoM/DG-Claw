@@ -251,6 +251,8 @@ def do_restart(service: str, se_fila_travada=None):
     """Restart NORMAL (a mesma conversa onde isso existe). Devolve (ok, motivo).
     Mundo bunker: por HTTP, pelo _lib/reinicio.py (parar + /resume); nada de systemctl,
     que na jaula nem tem permissao. Fora dele: systemctl, com sudo -n se nao for root."""
+    if se_fila_travada is not None and inject.resolve_mode() != "bunker":
+        return None, "o agente ja nao esta no runner"  # sem o runner nao ha quem confira a trava
     if inject.resolve_mode() == "bunker":
         r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog",
                                       se_fila_travada=se_fila_travada)
@@ -623,14 +625,21 @@ def cuidar_da_fila_travada(card, diag, ctx):
                                           "use o botão Reiniciar do painel.")
         return True, f"fila travada, auto-recovery=off, so observei ({r})", diag
     if not t["pode_reiniciar"]:
-        r = avisar_uma_vez("avisado_espera", "Não reiniciei agora porque pode haver trabalho em andamento ou uso recente do "
-                                             "terminal. Confiro de novo na próxima rodada.")
+        r = avisar_uma_vez("avisado_espera", "Não reiniciei sozinho porque pode haver uma tarefa em andamento ou um texto começado "
+                                             "no terminal. Se não houver, use o botão Reiniciar do painel.")
         return True, f"fila travada, reinicio adiado ({r})", diag
     veredito = attempt_restart(
         ctx["service"], f"parou de receber mensagens ({resumo})", state, state_path, now, ctx["max_restarts"],
         ctx["window_min"], ao_avisar=avisado,
         fim_do_aviso="As mensagens que esperavam estão guardadas e são entregues sozinhas, na ordem, sem reenviar.",
         se_fila_travada=t["desde"])
+    if veredito.startswith("NAO reiniciei"):
+        incidente["recusas"] = incidente.get("recusas", 0) + 1
+        save_state(state_path, state)
+        if incidente["recusas"] >= 2:
+            r = avisar_uma_vez("avisado_recusa", "Tentei reiniciar e não foi possível agora. Se continuar, use o botão "
+                                                 "Reiniciar do painel.")
+            veredito += f" ({r})"
     return True, f"fila travada: {veredito}", diag
 
 

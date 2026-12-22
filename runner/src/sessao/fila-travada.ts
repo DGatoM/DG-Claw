@@ -8,7 +8,7 @@ import type { Sessao } from "../sessao.js";
 import { type ItemDaFila, nomeSeguro } from "../fila-ocioso.js";
 import { log } from "../logger.js";
 import { mascarar } from "../mascara.js";
-import { COLUNAS_DO_TERMINAL, SUBAGENTE_SEM_SINAL_MAX_MS, linhasDoTerminal } from "./constantes.js";
+import { COLUNAS_DO_TERMINAL, linhasDoTerminal } from "./constantes.js";
 import { espelharFila } from "./fila.js";
 import { caixaIdentificada, caixaVaziaNaTela, haAvisoDeEnterNoRodape, haDialogoNaTela } from "./telas.js";
 
@@ -23,10 +23,13 @@ export interface FilaTravada {
   captura: string | null;
 }
 
-const ESCRITA_DO_DONO_RECENTE_MS = 10 * 60_000;
-const ROLLOUT_RECENTE_MS = 30 * 60_000;
+const MAX_DIAS_DE_ROLLOUT = 30;
+/** O campo 22 de /proc/<pid>/stat vem em tiques de 1/100 s no Linux. */
+const TIQUES_POR_SEGUNDO = 100;
+const SUBIDA_DO_CLI_S = 60;
 const REDESENHO_VOLTA_MS = 200;
 const CAPTURAS_GUARDADAS = 10;
+const TENTATIVA_DA_FILA_MS = 5_000;
 
 /** Os pedidos que esperam: a fila e os retidos que com certeza não saíram. */
 function queEsperam(s: Sessao): ItemDaFila[] {
@@ -37,37 +40,68 @@ function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
   return itens.reduce((a, b) => (b.em < a.em ? b : a));
 }
 
-function podeReiniciar(s: Sessao, motivo: MotivoDaFilaTravada): boolean {
-  const agora = Date.now();
-  // Alguém escreveu neste terminal e a caixa tem texto: pode ser um rascunho, e reiniciar o perderia.
-  if (motivo === "caixa-com-texto" && s.escritaDeForaEm >= s.spawnEm) return false;
-  if (s.motor.provedor === "codex" && codexTrabalhando(s, agora)) return false;
-  if ([...s.subagentesAtivos.values()].some((sinal) => agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS)) return false;
-  return s.escritaDeForaEm === 0 || agora - s.escritaDeForaEm >= ESCRITA_DO_DONO_RECENTE_MS;
+/** Reiniciar sozinho só com PROVA de que não há nada a perder: ninguém escreveu neste terminal desde que ele subiu (pode haver
+ *  um rascunho), nenhum subagente ficou aberto e nenhum comando roda em segundo plano. Silêncio não é prova. Sem ela o dono é avisado e decide pelo botão Reiniciar. */
+function podeReiniciar(s: Sessao): boolean {
+  if (s.escritaDeForaEm >= s.spawnEm || s.subagentesAtivos.size > 0) return false;
+  if (s.motor.provedor === "codex" && codexTeveOutraConversa(s)) return false;
+  return !haComandoEmSegundoPlano(s);
 }
 
-/** O Codex não avisa quando um subagente começa ou termina, mas cada um grava o próprio rollout: algum mexido há pouco (ou a
- *  pasta que não se deixa ler) quer dizer que pode haver trabalho em andamento. */
-function codexTrabalhando(s: Sessao, agora: number): boolean {
-  const casa = s.codexHome();
-  if (!casa) return true;
-  const mexido = (arquivo: string): number => {
-    try {
-      return fs.statSync(arquivo).mtimeMs;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-      throw err;
-    }
-  };
+/** Algum processo debaixo do CLI nasceu bem depois dele? Os servidores MCP sobem junto; o que veio depois pode ser um comando em
+ *  segundo plano, que o reinício mataria. */
+function haComandoEmSegundoPlano(s: Sessao): boolean {
+  if (!s.proc) return true;
   try {
-    const raiz = path.join(casa, "sessions");
-    // A própria conversa está ociosa (o runner viu o fim do turno): só os rollouts dos outros dizem se há trabalho.
-    const daConversa = s.estado.sessionId ? `-${s.estado.sessionId}.jsonl` : null;
-    return fs
-      .readdirSync(raiz, { recursive: true, encoding: "utf8" })
-      .some((f) => f.endsWith(".jsonl") && !(daConversa && f.endsWith(daConversa)) && agora - mexido(path.join(raiz, f)) < ROLLOUT_RECENTE_MS);
+    const pais = new Map<number, { pai: number; inicio: number }>();
+    for (const nome of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(nome)) continue;
+      let stat: string;
+      try {
+        stat = fs.readFileSync(`/proc/${nome}/stat`, "utf8");
+      } catch {
+        continue; // o processo terminou entre a listagem e a leitura
+      }
+      // O nome do processo fica entre parênteses e pode ter espaços: os campos contam a partir do último ")".
+      const campos = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (campos[0] !== "Z") pais.set(Number(nome), { pai: Number(campos[1]), inicio: Number(campos[19]) });
+    }
+    const raiz = pais.get(s.proc.pid);
+    if (!raiz) return true;
+    const descende = (pid: number): boolean => {
+      for (let p = pais.get(pid), n = 0; p && n < 64; p = pais.get(p.pai), n += 1) if (p.pai === s.proc!.pid) return true;
+      return false;
+    };
+    return [...pais].some(([pid, p]) => (p.inicio - raiz.inicio) / TIQUES_POR_SEGUNDO > SUBIDA_DO_CLI_S && descende(pid));
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    log.aviso(s.a("fila"), `não consegui ver se há comando em segundo plano (${err instanceof Error ? err.message : err}); não libero o reinício`);
+    return true;
+  }
+}
+
+/** O Codex não avisa quando um subagente começa ou termina, mas cada um grava o próprio rollout na pasta do dia em que nasceu.
+ *  Um rollout que não é o da conversa, mexido depois que este terminal subiu, quer dizer que pode haver trabalho em andamento.
+ *  Só olha as pastas dos dias de vida do terminal. */
+function codexTeveOutraConversa(s: Sessao): boolean {
+  const casa = s.codexHome();
+  const daConversa = s.estado.sessionId;
+  if (!casa || !daConversa) return true;
+  const DIA_MS = 24 * 3_600_000;
+  const dias = Math.ceil((Date.now() - s.spawnEm) / DIA_MS) + 1;
+  if (dias > MAX_DIAS_DE_ROLLOUT) return true;
+  try {
+    if (!fs.existsSync(path.join(casa, "sessions"))) return true;
+    for (let i = 0; i < dias; i += 1) {
+      const d = new Date(Date.now() - i * DIA_MS);
+      const pasta = path.join(casa, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+      if (!fs.existsSync(pasta)) continue;
+      for (const f of fs.readdirSync(pasta)) {
+        if (!f.endsWith(".jsonl") || f.endsWith(`-${daConversa}.jsonl`)) continue;
+        if (fs.statSync(path.join(pasta, f)).mtimeMs >= s.spawnEm) return true;
+      }
+    }
+    return false;
+  } catch (err) {
     log.aviso(s.a("fila"), `não consegui ver se há subagente do Codex trabalhando (${err instanceof Error ? err.message : err}); não libero o reinício`);
     return true;
   }
@@ -142,8 +176,27 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
 /** A trava que o vigia viu (`desde`) ainda é a de agora e o reinício segue liberado? Conferido na hora de parar o terminal:
  *  entre a leitura do card e o pedido a fila pode ter andado e um turno pode ter começado. */
 export async function aindaTravada(s: Sessao, desde: number): Promise<boolean> {
-  const tela = await s.telaAtualSincronizada();
-  return s.estado.status === "idle" && !s.soltandoFila && s.semRecibo.length === 0 && s.filaTravada?.desde === desde && podeReiniciar(s, motivoDaTela(s, tela));
+  // A fila segue tentando a cada poucos segundos, e durante a tentativa o pedido está fora dela: espera a tentativa terminar.
+  const limite = Date.now() + TENTATIVA_DA_FILA_MS;
+  while (s.soltandoFila && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
+  return mesmaTrava(s, desde);
+}
+
+function mesmaTrava(s: Sessao, desde: number): boolean {
+  const t = s.filaTravada;
+  const itens = queEsperam(s);
+  return (
+    t !== null &&
+    t.desde === desde &&
+    itens.length > 0 &&
+    maisAntigo(itens).em === t.maisAntigoEm &&
+    s.estado.status === "idle" &&
+    !s.soltandoFila &&
+    s.semRecibo.length === 0 &&
+    s.barraPendente === null &&
+    s.vigiaDoRecibo === null &&
+    podeReiniciar(s)
+  );
 }
 
 function marcar(s: Sessao, itens: ItemDaFila[], desde: number): void {
@@ -168,7 +221,7 @@ function publicar(s: Sessao, desde: number, tela: string): void {
   if (!itens.length) return;
   const motivo = motivoDaTela(s, tela);
   const captura = gravarCaptura(s, tela, motivo, itens.length);
-  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, motivo), captura };
+  s.filaTravada = { desde, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s), captura };
   s.mudar({});
   marcar(s, itens, desde);
   log.aviso(
@@ -181,9 +234,8 @@ function publicar(s: Sessao, desde: number, tela: string): void {
 function atualizar(s: Sessao, itens: ItemDaFila[], tela: string): void {
   const t = s.filaTravada!;
   marcar(s, itens, t.desde);
-  // A tela de agora, e não a da primeira captura: o dono pode ter começado um rascunho depois.
   const motivo = motivoDaTela(s, tela);
-  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s, motivo) };
+  const novo = { ...t, motivo, maisAntigoEm: maisAntigo(itens).em, total: itens.length, podeReiniciar: podeReiniciar(s) };
   if (novo.motivo === t.motivo && novo.maisAntigoEm === t.maisAntigoEm && novo.total === t.total && novo.podeReiniciar === t.podeReiniciar) return;
   s.filaTravada = novo;
   s.mudar({});
