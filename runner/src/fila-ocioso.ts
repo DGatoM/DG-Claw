@@ -32,6 +32,12 @@ export interface ItemDaFila {
    *  texto não é digitado (ou, já escrito, fica retido sem Enter). Ausente = vale em qualquer destino. Gravado ao nascer o pedido.
    *  Um runner antigo ignora o campo. */
   soNaConversa?: string;
+  /** Retido que com certeza não saiu: o texto foi escrito na caixa e o Enter nunca, e nada mais foi escrito no terminal
+   *  desde então. Volta sozinho para a frente da fila quando um terminal novo sobe (ver devolverNaoEnviados). Só vale na memória deste
+   *  processo: lido do disco é um incerto comum, porque a gravação que tira a marca pode ter falhado. */
+  naoEnviado?: boolean;
+  /** Desde quando a entrega automática estava travada enquanto este pedido esperava (epoch ms). Vai no aviso de atraso. */
+  travadaDesde?: number;
 }
 
 /** Nome de arquivo seguro: só [A-Za-z0-9._-], o resto vira "_". */
@@ -81,6 +87,7 @@ export function carregarFila(caminho: string, area: string): ItemDaFila[] {
       if (versao === 2 && it.incerto === true) item.incerto = true;
       // Só texto de tamanho razoável vale; qualquer outro tipo é ignorado (o pedido segue como se valesse em qualquer conversa).
       if (typeof it.soNaConversa === "string" && it.soNaConversa !== "" && it.soNaConversa.length <= 200) item.soNaConversa = it.soNaConversa;
+      if (versao === 2 && typeof it.travadaDesde === "number") item.travadaDesde = it.travadaDesde;
       itens.push(item);
     }
     // A base v1 gravava o item em voo na primeira posição, sem distingui-lo dos outros: ele pode já ter sido aceito

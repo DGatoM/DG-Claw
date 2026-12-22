@@ -9,6 +9,7 @@ const { criaInterceptor } = require('./token-telegram');
 const { acharRollout, ehRollout, confinar, raizesDeRollout } = require('./rollout');
 const { motivoDoRunner } = require('./runner');
 const { criarComandos } = require('./comandos');
+const { filaTravadaDoRunner } = require('./estados');
 
 const RX_SESSION = /^[A-Za-z0-9_-]{8,80}$/;
 const TTL_RUNNER_MS = 2000;
@@ -27,6 +28,17 @@ const RX_CONTROLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // Vale os mais recentes por mtime; o da sessão atual sempre entra, mesmo que seja mais velho que o corte.
 const MAX_SESSOES_NA_THREAD = 40;
 
+/** "3 min", "1 h 28 min", "2 h". */
+function duracaoTravada(ms) {
+  const min = Math.max(1, Math.floor(ms / 60000));
+  if (min < 60) return `${min} min`;
+  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 60)} h`;
+}
+
+// Abertura ou fechamento do envelope, mesmo com caracteres invisíveis no meio: o CLI os remove antes de enviar, e o que sobra viraria um delimitador.
+const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
+const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}(?:/${INVISIVEIS})?${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
+
 /**
  * O envelope de entrada. Mesmo formato do panel/lib/conversa.js (montarEnvelope):
  * o agente, o hook de cobrança e o extrator de thread dependem de ele ser exatamente este.
@@ -38,7 +50,7 @@ function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId })
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
-  const corpo = String(text == null ? '' : text).replace(/<\/dgchat/gi, '<\\/dgchat').replace(/<dgchat/gi, '<\\dgchat');
+  const corpo = String(text == null ? '' : text).replace(DELIMITADOR_DGCHAT, (m) => (m.includes('/') ? '<\\/dgchat' : '<\\dgchat'));
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
   return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
 }
@@ -439,6 +451,17 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
         est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: ultimo, alerta: null, motivo: `O runner informa o status "${e.status}" para ${agente.nome}, então não sei se ele está trabalhando.` };
       }
     }
+    // Fila travada vale sobre o resto, menos sobre o que só a pessoa resolve (permissão, pergunta e login).
+    const travada = r.ok && r.estado.status !== 'waiting_input' && est.alerta !== 'sem_login' && est.alerta !== 'login_expirado'
+      ? filaTravadaDoRunner(r.estado) : null;
+    if (travada) {
+      // Quem reinicia o Admin é este painel; com DGCLAW_AUTO_RECOVERY=off ninguém reinicia.
+      const desligado = agente.tipo === 'admin' && (process.env.DGCLAW_AUTO_RECOVERY || '').trim().toLowerCase() === 'off';
+      const oQue = desligado ? 'O reinício automático está desligado: use Reiniciar sessão, no menu' : travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos (se não voltar, use Reiniciar sessão, no menu)' : 'Pode haver uma tarefa em andamento ou um texto começado no terminal, então ele não reinicia sozinho (se não houver, use Reiniciar sessão, no menu)';
+      est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: est.ultimo_sinal, alerta: 'fila_travada',
+              travada_desde: iso(travada.desde), travada_pode_reiniciar: travada.podeReiniciar && !desligado,
+              motivo: `O agente parou de receber mensagens há ${duracaoTravada(agoraMs - travada.desde)}. ${oQue}; as mensagens que esperam estão guardadas e serão entregues na ordem.` };
+    }
     const chave = `${est.estado}|${est.acao}|${est.alerta}`;
     const ant = atividadeAnterior.get(agente.slug);
     const desde = ant && ant.chave === chave ? ant.desde : iso(agoraMs);
@@ -796,8 +819,10 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
    * Reinicia a sessão do agente no runner: a MESMA conversa continua, só o processo é refeito.
    * Devolve { status, corpo } com motivo e o que fazer em toda falha.
    */
-  async function reiniciar(agente) {
-    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar`, null, 30000);
+  async function reiniciar(agente, seFilaTravada = null) {
+    // Pedido automático: o runner só reinicia se a trava vista ainda for a de agora (409 se não for).
+    const condicao = seFilaTravada === null ? '' : `?seFilaTravada=${encodeURIComponent(seFilaTravada)}`;
+    const r = await runner.pedir(agente, 'POST', `/api/agents/${encodeURIComponent(agente.agente_id)}/reiniciar${condicao}`, null, 30000);
     if (r.erro) {
       log('erro', `Reinício de ${agente.slug}: ${r.erro}`);
       if (!r.antesDoEnvio) {

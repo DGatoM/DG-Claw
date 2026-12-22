@@ -162,12 +162,28 @@ let linha = "";
 // FAKE_IGNORA_ENTER=n: os n primeiros Enters não enviam nada e o texto continua na caixa (o Enter "engolido" do TUI real).
 let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
 // Como o TUI de verdade, redesenha a caixa de composição a cada tecla: o runner olha a tela antes de repetir um Enter.
+// FAKE_ILEGIVEL_APOS_ENTER=1: depois do primeiro Enter a tela deixa de mostrar a caixa (e não volta).
+// FAKE_ILEGIVEL_POR_MS=n: o mesmo, mas a caixa volta, com o que estiver nela, depois de n ms.
+let ilegivel = false;
 function desenharCaixa() {
-  process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f " + linha + "\r\n" + BORDA + "\r\n? for shortcuts\r\n" + CURSOR_NA_CAIXA);
+  if (ilegivel) return process.stdout.write("\u001b[2J\u001b[Htela em movimento\r\n");
+  const borda = BORDA.slice(0, process.stdout.columns || BORDA.length);
+  // FAKE_PERDE_CAIXA_AO_DIGITAR=1: depois de receber texto a tela deixa de mostrar a caixa de composição.
+  if (process.env.FAKE_PERDE_CAIXA_AO_DIGITAR && linha) return process.stdout.write("\u001b[2J\u001b[Htela sem caixa\r\n");
+  process.stdout.write("\u001b[2J\u001b[H" + borda + "\r\n\u276f " + linha + "\r\n" + borda + "\r\n? for shortcuts" + avisoNoRodape + "\r\n" + CURSOR_NA_CAIXA);
 }
+// FAKE_AVISO_INVISIVEL=1: como o Claude Code, o primeiro Enter num texto com caractere invisível só o remove, redesenha a caixa e
+// mostra o aviso no rodapé (que continua lá depois do envio); o Enter seguinte envia.
+let avisoNoRodape = "";
+const INVISIVEIS = /[\p{Cf}\uFE00-\uFE0F]/gu;
+// FAKE_REGISTRA_TELA=1: registra cada redimensionamento do terminal e cada byte recebido.
+if (process.env.FAKE_REGISTRA_TELA) process.stdout.on("resize", () => registrar({ modo: "redimensionou", colunas: process.stdout.columns }));
 // FAKE_DIALOGO_APOS_ENTER=1: depois do primeiro Enter abre um diálogo de permissão por cima, sem apagar a caixa.
 let dialogoAposEnter = process.env.FAKE_DIALOGO_APOS_ENTER === "1";
 let dialogoAbertoAposEnter = false;
+let jaFicouIlegivel = false;
+// Como o TUI de verdade, redesenha a tela inteira quando o terminal muda de tamanho (FAKE_NAO_REDESENHA=1: um TUI travado não).
+if (!process.env.FAKE_NAO_REDESENHA) process.stdout.on("resize", () => desenharCaixa());
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdin.on("data", (d) => {
   if (avisoAutoAberto) {
@@ -178,8 +194,22 @@ process.stdin.on("data", (d) => {
     process.stdout.write("\u001b[2J\u001b[H" + BORDA + "\r\n\u276f \r\n" + BORDA + "\r\n? for shortcuts " + "\r\n" + CURSOR_NA_CAIXA);
     return;
   }
+  if (process.env.FAKE_REGISTRA_TELA) registrar({ modo: "entrada", bytes: d.length });
   for (const ch of d.toString()) {
     if (ch === "\r" || ch === "\n") {
+      if (process.env.FAKE_REGISTRA_TELA || process.env.FAKE_AVISO_INVISIVEL) registrar({ modo: "enter" });
+      if ((process.env.FAKE_ILEGIVEL_APOS_ENTER || process.env.FAKE_ILEGIVEL_POR_MS) && !jaFicouIlegivel) {
+        jaFicouIlegivel = ilegivel = true;
+        if (process.env.FAKE_ILEGIVEL_POR_MS) setTimeout(() => { ilegivel = false; desenharCaixa(); }, Number(process.env.FAKE_ILEGIVEL_POR_MS));
+      }
+      if (process.env.FAKE_AVISO_INVISIVEL) {
+        const limpa = linha.replace(INVISIVEIS, "");
+        if (limpa !== linha) {
+          linha = limpa;
+          avisoNoRodape = "  Removed 1 invisible character \u00b7 review and press Enter to send";
+          continue;
+        }
+      }
       const texto = linha.trim();
       if (dialogoAposEnter) {
         dialogoAposEnter = false;

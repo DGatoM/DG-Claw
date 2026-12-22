@@ -225,7 +225,8 @@ def esperar_de_pe(m, sessao_anterior=None, exigir_nova=False, prazo_s=None):
 
 # ─── reinicio NORMAL ──────────────────────────────────────────────────────────
 
-def reiniciar_normal(motivo="", origem="manual", revisao=None):
+def reiniciar_normal(motivo="", origem="manual", revisao=None, se_fila_travada=None):
+    """`se_fila_travada` (o `desde` da trava): o runner so reinicia se ela ainda for a de agora; senao vem `mudou`."""
     m = mundo()
     if not m["pode"]:
         return falha("normal", m["motivo"], m.get("comoResolver"))
@@ -234,6 +235,8 @@ def reiniciar_normal(motivo="", origem="manual", revisao=None):
         card = m["card"]
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
+        if se_fila_travada is not None:
+            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem)
         if isinstance(revisao, str) and revisao and not m["runner"]:
             # O diagnostico leva a revisao do runner. Sem confirmar o destino, o caminho do Bunker (DELETE) apagaria um card: encerra.
             return _sem_efeito("normal", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
@@ -284,6 +287,22 @@ def reiniciar_normal(motivo="", origem="manual", revisao=None):
     return {"ok": True, "acao": "normal", "dePe": None, "mundo": "classico",
             "frase": "Ele foi reiniciado. Volta em alguns segundos, com a memória e as últimas mensagens.",
             "motivo": None}
+
+
+def _reiniciar_se_travada(m, cid, vivo, desde, origem):
+    """Um pedido so, conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode ter mandado parar."""
+    st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}") if vivo else (409, None))
+    if st == 409:
+        log("reinicio desnecessario: a fila ja nao esta travada ou o terminal foi parado")
+        return {"ok": False, "acao": "normal", "mudou": True, "motivo": "a fila ja nao esta travada",
+                "frase": "Não reiniciei: a fila já não está travada.", "comoResolver": None}
+    if st not in (200, 202):
+        return falha("normal", f"o runner recusou reiniciar a sessão ({st}: {(corpo or {}).get('error') or 'sem detalhe'})",
+                     "Tente de novo em um minuto. A conversa continua guardada.")
+    ok, _c, porque = esperar_de_pe(m)
+    pulso_write("reinicio", "ok" if ok else "erro", f"normal ({origem}): {porque or 'de pe'}")
+    return {"ok": True, "acao": "normal", "dePe": ok, "mundo": "runner", "motivo": None if ok else porque,
+            "frase": "Ele foi reiniciado e volta na mesma conversa."}
 
 
 def _pedir_metodo(metodo, rota):

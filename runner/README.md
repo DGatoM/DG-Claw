@@ -273,6 +273,26 @@ criação): a que passa do limite recebe 429 `LIMITE_DE_SESSOES`, com o jeito de
 `test/fixtures/bin/` e vão na frente do PATH; os testes usam chave falsa montada sem o
 literal do prefixo real e provam que nenhum valor de chave aparece em log, argv ou resposta HTTP.
 
+## Fila travada
+
+A fila trava quando há pedido esperando, o agente está ocioso e a entrega automática não sai (a tela não mostra a
+caixa de composição, há um diálogo, sobrou texto na caixa). `sessao/fila-travada.ts` olha cada terminal a cada 10 s e,
+depois de 45 s seguidos assim:
+
+- grava a tela, com os segredos mascarados, em `<pasta de estado>/telas-travadas/` (pasta 0700, arquivo 0600, as 10
+  mais novas de cada sessão);
+- publica `filaTravada` no card (`GET /api/agents/:id` e WebSocket): `desde`, `motivo`, `maisAntigoEm`, `total`,
+  `podeReiniciar` e `captura`. O campo é `null` quando está tudo normal;
+- muda o terminal em uma coluna e volta, para o CLI redesenhar a tela. Nenhuma tecla é escrita.
+
+Antes disso a digitação já evita as causas conhecidas: a comparação da caixa ignora o que não se vê (o Claude apaga
+caracteres invisíveis no primeiro Enter), a caixa continua válida com o painel de subagentes abaixo dela, o primeiro
+Enter espera até 5 s a tela parar de mudar e, depois do Enter, uma tela que não se consegue ler é só relida, sem tecla.
+
+O runner não reinicia nada: quem reinicia é o watchdog ou o painel. Um pedido que com certeza não saiu (texto na
+caixa, Enter nunca escrito e nada mais escrito no terminal desde então) volta sozinho para a frente da fila quando um
+terminal novo sobe. Os outros retidos continuam sem reenvio.
+
 ## Uso da assinatura
 
 O runner guarda quanto da janela de 5 horas e da janela semanal já foi gasto, sem consultar a conta

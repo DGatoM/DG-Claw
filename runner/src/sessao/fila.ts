@@ -4,7 +4,7 @@ import { type ItemDaFila, type ResultadoDaGravacao, gravarFila } from "../fila-o
 import { log } from "../logger.js";
 import { ErroDeMotor } from "../provedores/motor.js";
 import { caixaVaziaNaTela } from "./telas.js";
-import { AVISO_DE_FILA_APOS_MS, JANELA_DE_PRONTIDAO_MS, REDESENHO_DEPOIS_DA_TECLA_MS, PRONTO_APOS_SPAWN_MS, QUIETO_ANTES_DE_DIGITAR_MS, QUIETO_PARA_LER_TELA_MS, ENTER_MANUAL_SEGURA_FILA_MS, MAX_RETIDOS } from "./constantes.js";
+import { AVISO_DE_FILA_APOS_MS, JANELA_DE_PRONTIDAO_MS, REDESENHO_DEPOIS_DA_TECLA_MS, PRONTO_APOS_SPAWN_MS, QUIETO_ANTES_DE_DIGITAR_MS, QUIETO_PARA_LER_TELA_MS, LEITURA_DA_TELA_VIVA_MS, ENTER_MANUAL_SEGURA_FILA_MS, MAX_RETIDOS } from "./constantes.js";
 
 /** Um texto que já foi digitado no terminal e ainda não tem recibo do CLI (UserPromptSubmit no Claude,
  *  task_started no Codex). Enquanto estiver aqui o pedido NÃO está entregue: se o terminal sair antes do
@@ -31,6 +31,9 @@ export interface SemRecibo {
   /** true depois que algum byte deste envio foi escrito no terminal (marcado imediatamente antes da primeira escrita).
    *  Sem ele, parar ou reiniciar o terminal devolve o pedido para a frente da fila em vez de retê-lo como incerto. */
   escreveuAlgo?: boolean;
+  /** O valor de `entradasManuais` logo depois da última escrita do texto deste envio. Se for outro na hora de reter, alguém
+   *  escreveu no terminal depois (e pode ter dado o Enter). */
+  entradasNaUltimaEscrita?: number;
   /** true para o comando de barra (/compact, /clear): não tem o recibo do prompt (UserPromptSubmit). Fica em
    *  `Sessao.barraPendente`, no disco, até o recibo próprio (PreCompact) ou até ser retido como incerto. */
   barra?: boolean;
@@ -126,12 +129,16 @@ function duasCasas(n: number): string {
  *  isso ao agente. Vale para a mensagem que entrou com o agente ocupado (qualquer tempo de espera) ou que esperou
  *  mais que AVISO_DE_FILA_APOS_MS. Recebem o aviso o envelope <dgchat> e o <canal-externo> do WhatsApp; comando
  *  literal (/model...) sai intacto. O aviso vai depois do envelope (ver textoComAviso). */
-export function avisoDeAtraso(item: { texto?: string; em: number; esperou?: boolean }, agora: number = Date.now()): string {
+export function avisoDeAtraso(item: { texto?: string; em: number; esperou?: boolean; travadaDesde?: number }, agora: number = Date.now()): string {
   if (item.texto !== undefined && !item.texto.startsWith("<dgchat") && !item.texto.startsWith(ABERTURA_CANAL_EXTERNO)) return "";
   const espera = agora - item.em;
   if (!item.esperou && espera < AVISO_DE_FILA_APOS_MS) return "";
-  const minutos = Math.round(espera / 60_000);
-  const duracao = minutos < 1 ? "alguns segundos" : `cerca de ${minutos} min`;
+  const duracao = duracaoAproximada(espera);
+  const motivoDaEspera =
+    item.travadaDesde === undefined
+      ? "enquanto você respondia outras coisas"
+      : `porque a entrega automática de mensagens ficou travada desde ${horaLocal(item.travadaDesde)} (${duracaoAproximada(agora - item.travadaDesde)}); ` +
+        "você não estava ocupado nesse tempo";
   // No <dgchat> a hora de escrita é a da entrada na fila. No canal externo a hora de escrita é a do atributo `ts` do envelope
   // (a hora da mensagem no WhatsApp), quando for uma data ISO válida; sem ela, o texto diz só que a mensagem entrou na fila.
   let inicio: string;
@@ -143,10 +150,18 @@ export function avisoDeAtraso(item: { texto?: string; em: number; esperou?: bool
   }
   return (
     `\n\n[Aviso do sistema: a mensagem acima ${inicio} e esperou ${duracao} na fila, ` +
-    `enquanto você respondia outras coisas. Ela pode ter sido escrita antes das suas últimas respostas. ` +
+    `${motivoDaEspera}. Ela pode ter sido escrita antes das suas últimas respostas. ` +
     `Uma resposta curta (ok, sim, pode, beleza) não autoriza uma ação nova que você propôs depois disso: ` +
     `se for o caso, confirme com o dono antes de agir.]`
   );
+}
+
+function duracaoAproximada(ms: number): string {
+  const minutos = Math.round(ms / 60_000);
+  if (minutos < 1) return "alguns segundos";
+  if (minutos < 60) return `cerca de ${minutos} min`;
+  const resto = minutos % 60;
+  return `cerca de ${Math.floor(minutos / 60)} h${resto ? ` ${resto} min` : ""}`;
 }
 
 function horaLocal(epoch: number): string {
@@ -167,7 +182,7 @@ function horaDoEnvelope(texto: string): string | null {
 /** O texto que o runner escreve no terminal: o do item mais o aviso de atraso, quando há. O aviso vai SEMPRE depois do
  *  envelope, fora dele (<dgchat> e <canal-externo>): o corpo do <canal-externo> vem com < e > escapados pela ponte, então
  *  nenhuma tag de fechamento real pode vir de quem escreve; tudo depois da tag final é do runner. */
-export function textoComAviso(item: { texto: string; em: number; esperou?: boolean }, agora: number = Date.now()): string {
+export function textoComAviso(item: { texto: string; em: number; esperou?: boolean; travadaDesde?: number }, agora: number = Date.now()): string {
   return item.texto + avisoDeAtraso(item, agora);
 }
 
@@ -175,7 +190,9 @@ export function textoComAviso(item: { texto: string; em: number; esperou?: boole
  *  anterior terminar. Soltar a fila toda de uma vez empilharia vários prompts
  *  no mesmo turno. */
 export function talvezSoltarFila(s: Sessao): void {
-  if (!s.filaQuandoIdle.length || !s.proc || s.soltandoFila) return;
+  // O retido que com certeza não saiu também espera: volta para a fila quando a caixa aparecer vazia.
+  const retidoEspera = s.digitacaoSuspensaEm !== null && s.retidos.some((it) => it.naoEnviado);
+  if ((!s.filaQuandoIdle.length && !retidoEspera) || !s.proc || s.soltandoFila) return;
   const desdeSpawn = Date.now() - s.spawnEm;
   if (desdeSpawn < JANELA_DE_PRONTIDAO_MS) {
     const quieto = s.ultimaSaidaEm ? Date.now() - s.ultimaSaidaEm : Infinity;
@@ -211,21 +228,17 @@ export function talvezSoltarFila(s: Sessao): void {
   // por cima. A suspensão só acaba quando, num idle, a tela mostra a caixa de composição vazia. Um recibo (hook)
   // sozinho não basta: ele pode ser de outro turno e a caixa continuar com texto.
   if (s.digitacaoSuspensaEm !== null) {
-    // A escrita no emulador é assíncrona: só se confia na leitura com o terminal quieto por um instante.
-    // Também espera o terminal redesenhar depois da última tecla do dono: a tela de antes dela mostraria a caixa vazia.
-    if (!terminalQuietoParaLerTela(s) || !telaServeDeProva(s)) {
+    // Espera o terminal redesenhar depois da última tecla do dono: a tela de antes dela mostraria a caixa vazia.
+    if (!telaServeDeProva(s)) {
       agendarReintento(s);
       return;
     }
+    if (!terminalQuietoParaLerTela(s)) {
+      provarCaixaVaziaComTelaViva(s);
+      return;
+    }
     if (!caixaVaziaNaTela(s.telaAtual(), s.contextoDaTela())) {
-      if (!s.suspensaoLogada) {
-        s.suspensaoLogada = true;
-        log.aviso(
-          s.a("entrada"),
-          "a digitação automática continua suspensa: a tela do terminal não mostra a caixa de composição vazia (pode haver texto ou um diálogo nela). " +
-            "Os pedidos continuam guardados na fila. O que fazer: abrir o terminal do agente (aba Sessões, botão Terminal), dar o Enter ou apagar o texto e responder o diálogo, se houver",
-        );
-      }
+      avisarSuspensao(s);
       // Olha de novo daqui a pouco: a pessoa pode limpar a caixa sem que nenhum evento chegue ao runner.
       agendarReintento(s);
       return;
@@ -299,7 +312,7 @@ export function talvezSoltarFila(s: Sessao): void {
       if (entrada.parada) {
         // Só a caixa que mudou (rascunho, diálogo) suspende a digitação: terminal trocado ou sem hooks não deixam nada na caixa.
         if (entrada.parada.tipo === "caixa") suspenderPorRascunho(s);
-        reter(s, item, entrada.parada.motivo);
+        reter(s, item, entrada.parada.motivo, entrada);
         talvezSoltarFila(s);
         return;
       }
@@ -342,7 +355,7 @@ export function talvezSoltarFila(s: Sessao): void {
         "conferir se o pedido chegou ao agente; o texto fica guardado como incerto e, se não foi atendido, reenviar pela conversa",
       );
       // O texto pode ter sido digitado em parte: fica retido, nunca é digitado de novo sozinho.
-      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio");
+      if (s.itemEmVoo === item) reter(s, item, "a digitação falhou no meio", entrada);
     })
     .finally(() => {
       s.soltandoFila = false;
@@ -566,15 +579,15 @@ export function itensNaoEntregues(s: Sessao): ItemDaFila[] {
   return lista;
 }
 
-/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
- *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
 /** Provedor, conta e id da conversa de agora (formato de `soNaConversa`). */
 export function destinoDaSessao(s: Sessao, sessionId: string | null | undefined = s.estado.sessionId): string {
   const e = s.escolhaAtual();
   return `${e.provedor}|${e.auth}|${sessionId ?? ""}`;
 }
 
-export function reter(s: Sessao, item: ItemDaFila, motivo: string): void {
+/** O pedido fica guardado no arquivo da fila, marcado `incerto`, SEM ser enviado sozinho e sem bloquear os
+ *  próximos. O log diz o que aconteceu (com o id e o tamanho, nunca o texto) e o que a pessoa faz. */
+export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRecibo): void {
   const i = s.semRecibo.findIndex((e) => e.item === item);
   if (i >= 0) s.semRecibo.splice(i, 1);
   if (s.barraPendente?.item === item) s.barraPendente = null;
@@ -582,16 +595,60 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string): void {
   const j = s.filaQuandoIdle.indexOf(item);
   if (j >= 0) s.filaQuandoIdle.splice(j, 1);
   item.incerto = true;
+  if (envio && comCertezaNaoSaiu(s, envio)) item.naoEnviado = true;
+  else delete item.naoEnviado;
   if (!item.id) item.id = randomUUID().slice(0, 8);
   if (!s.retidos.includes(item)) s.retidos.push(item);
   descartarRetidosAlemDoLimite(s);
   log.aviso(
     s.a("entrada"),
-    `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou retido sem confirmação: ${motivo}. ` +
+    item.naoEnviado
+      ? `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou escrito na caixa, sem envio: ${motivo}. ` +
+        "Ele continua guardado e sai sozinho quando a caixa voltar ou o terminal reiniciar: não precisa reenviar"
+      : `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou retido sem confirmação: ${motivo}. ` +
       `Não o enviei de novo sozinho, para o agente não executar o mesmo pedido duas vezes, e ele não trava os próximos pedidos. ` +
       `O que fazer: conferir na conversa do agente se o pedido foi executado e, se não foi, reenviá-lo pela conversa. ` +
       `O texto continua guardado em ${s.arquivoDaFila}, marcado como incerto`,
   );
+  espelharFila(s);
+}
+
+/** Algum byte foi escrito, o Enter nunca, o texto não tem "\r" (que seria um Enter) e ninguém mais escreveu no terminal. */
+function comCertezaNaoSaiu(s: Sessao, envio: SemRecibo): boolean {
+  return (
+    envio.escreveuAlgo === true &&
+    !envio.enterEscrito &&
+    envio.promptsAntes === s.promptsAceitos &&
+    !(envio.textoEnviado ?? envio.item.texto).includes("\r") &&
+    // Uma quebra final pode cair sozinha no último pedaço, e "\n" sozinho também é Enter.
+    !(envio.textoEnviado ?? envio.item.texto).endsWith("\n") &&
+    envio.entradasNaUltimaEscrita === s.entradasManuais
+  );
+}
+
+/** Houve outra escrita no terminal: alguém pode ter dado o Enter no que estava na caixa, e os retidos viram incertos comuns. */
+export function retirarMarcaDeNaoEnviado(s: Sessao): void {
+  let mudou = false;
+  for (const it of s.retidos) {
+    if (!it.naoEnviado) continue;
+    delete it.naoEnviado;
+    mudou = true;
+  }
+  if (mudou) espelharFila(s);
+}
+
+/** Um terminal novo subiu: o que com certeza não saiu volta para a frente da fila, na ordem original. */
+export function devolverNaoEnviados(s: Sessao): void {
+  const volta = s.retidos.filter((it) => it.naoEnviado).sort((a, b) => a.em - b.em);
+  if (!volta.length) return;
+  s.retidos = s.retidos.filter((it) => !it.naoEnviado);
+  for (const it of volta) {
+    delete it.naoEnviado;
+    delete it.incerto;
+    delete it.digitado;
+    log.info(s.a("fila"), `o pedido ${it.id ?? "?"} (${it.texto.length} caracteres) com certeza não tinha sido enviado; ele volta para a frente da fila`);
+  }
+  s.filaQuandoIdle.unshift(...volta);
   espelharFila(s);
 }
 
@@ -625,10 +682,58 @@ export function terminalQuietoParaLerTela(s: Sessao): boolean {
   return quieto >= QUIETO_PARA_LER_TELA_MS;
 }
 
+/** A tela do agente prova que a caixa está vazia? Com o terminal quieto basta uma leitura. Com a tela mudando (contadores de
+ *  subagentes redesenham a cada 200 a 350 ms e o silêncio nunca vem), a caixa precisa aparecer vazia em TODAS as leituras
+ *  sincronizadas ao longo do mesmo tempo, sem ninguém escrever no terminal nesse meio tempo. */
+export async function caixaVaziaEstavel(s: Sessao): Promise<boolean> {
+  const { proc, entradasManuais } = s;
+  const inicio = Date.now();
+  for (;;) {
+    const tela = await s.telaAtualSincronizada();
+    if (s.proc !== proc || s.entradasManuais !== entradasManuais || !caixaVaziaComProva(s, tela)) return false;
+    if (terminalQuietoParaLerTela(s) || Date.now() - inicio >= QUIETO_PARA_LER_TELA_MS) return true;
+    await new Promise((r) => setTimeout(r, LEITURA_DA_TELA_VIVA_MS));
+  }
+}
+
+function provarCaixaVaziaComTelaViva(s: Sessao): void {
+  if (s.provandoCaixaVazia) return;
+  s.provandoCaixaVazia = true;
+  const { proc, digitacaoSuspensaEm } = s;
+  caixaVaziaEstavel(s)
+    .catch((err) => {
+      log.erro(s.a("entrada"), `não consegui ler a caixa do terminal: ${err instanceof Error ? err.message : err}`, "nada a fazer: a fila olha de novo sozinha");
+      return false;
+    })
+    .then((vazia) => {
+      s.provandoCaixaVazia = false;
+      // O mundo pode ter mudado durante as leituras: outro terminal, um turno começando ou uma suspensão nova.
+      if (s.proc !== proc || s.estado.status !== "idle" || s.digitacaoSuspensaEm !== digitacaoSuspensaEm) return agendarReintento(s);
+      if (!vazia) {
+        avisarSuspensao(s);
+        return agendarReintento(s);
+      }
+      levantarSuspensao(s);
+      talvezSoltarFila(s);
+    });
+}
+
+function avisarSuspensao(s: Sessao): void {
+  if (s.suspensaoLogada) return;
+  s.suspensaoLogada = true;
+  log.aviso(
+    s.a("entrada"),
+    "a digitação automática continua suspensa: a tela do terminal não mostra a caixa de composição vazia (pode haver texto ou um diálogo nela). " +
+      "Os pedidos continuam guardados na fila. O que fazer: abrir o terminal do agente (aba Sessões, botão Terminal), dar o Enter ou apagar o texto e responder o diálogo, se houver",
+  );
+}
+
 /** A caixa apareceu vazia: a digitação automática volta a valer. */
 export function levantarSuspensao(s: Sessao): void {
   s.digitacaoSuspensaEm = null;
   s.suspensaoLogada = false;
+  // O retido que com certeza não saiu (nenhum Enter, ninguém mais escreveu) sai antes dos outros: a próxima escrita apagaria a marca.
+  devolverNaoEnviados(s);
 }
 
 /** O envio parou com a caixa do terminal possivelmente suja (texto parcial ou inteiro, ou um rascunho de outra pessoa):
@@ -636,7 +741,11 @@ export function levantarSuspensao(s: Sessao): void {
  *  direta (sem item) não há fila para isso, então a suspensão é feita aqui. Devolve false, para quem chamou devolver. */
 export function pararComCaixaSuja(s: Sessao, envio: SemRecibo | null, motivo: string): false {
   if (envio) envio.parada = { tipo: "caixa", motivo };
-  else suspenderPorRascunho(s);
+  else {
+    // Texto de um envio direto que só existe na caixa: conta como escrita de fora, e nenhum reinício sozinho o descarta.
+    s.escritaDeForaEm = Date.now();
+    suspenderPorRascunho(s);
+  }
   return false;
 }
 
@@ -721,11 +830,11 @@ export function devolverSemRecibo(s: Sessao, motivo: string): void {
   const pendentes = s.semRecibo;
   s.semRecibo = [];
   for (const e of pendentes) {
-    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo);
+    reter(s, e.item, !e.enterEscrito && !e.aguardando ? `a digitação foi interrompida no meio (${motivo})` : motivo, e);
   }
   // O comando de barra (em digitação ou à espera do recibo próprio) não está em semRecibo, mas também está marcado como digitado.
   const barra = s.barraPendente;
-  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`);
+  if (barra) reter(s, barra.item, `o comando de barra ficou sem o recibo próprio (${motivo})`, barra);
   const emVoo = s.itemEmVoo;
   if (emVoo && emVoo.digitado && s.soltandoFila && !emVoo.incerto) reter(s, emVoo, `a digitação foi interrompida no meio (${motivo})`);
 }
@@ -780,6 +889,8 @@ export function outroEnvioSemRecibo(s: Sessao, envio: SemRecibo | null): string 
 /** O terminal desenhou alguma coisa depois da última escrita do dono (ou o dono nunca escreveu, ou já passou o prazo em que
  *  uma tecla sem redesenho deixa de segurar)? Só então a tela de agora pode provar que a caixa está vazia. */
 export function telaServeDeProva(s: Sessao): boolean {
+  // Um texto foi digitado e o terminal ainda não desenhou nada: a tela é a de antes dele.
+  if (s.seq === s.seqSemEco) return false;
   if (s.escritaDeForaSeq === null) return true;
   if (s.seq > s.escritaDeForaSeq) return true;
   // Só teclas comprovadamente sem efeito no texto (setas, Home/End, PgUp/PgDn, Esc, teclas de função) deixam de segurar pelo
