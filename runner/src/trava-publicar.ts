@@ -129,6 +129,8 @@ function percorrer(t: string, corpo = false): string[] {
   return [raiz.texto, ...fechados, ...abertos.map((q) => q.texto)];
 }
 
+const LINHA_COM_SHELL = /(?:^|[\s;&|(])(?:[\w./-]*\/)?(?:bash|sh|zsh|dash)(?=[\s;&|)]|$)/;
+
 /**
  * O texto de fora (cada substituição trocada por `$()`) seguido do conteúdo de cada `$( )`, crase, `<( )` e `>( )`,
  * em qualquer profundidade. As aspas ficam: quem as tira é o separador de comandos.
@@ -138,8 +140,11 @@ export function dividirSubstituicoes(texto: string): string[] {
   // O corpo de heredoc não é comando. Com o delimitador sem aspas o shell roda as substituições dele; o resto da linha
   // do cabeçalho fica, porque pode ter outro comando.
   const semCorpo = texto.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g,
-    (_tudo, aspa: string, _fim: string, resto: string, corpo: string) => {
-      if (!aspa) for (const dentro of percorrer(corpo.replace(/['"]/g, ""), true).slice(1)) doCorpo.push(dentro);
+    (_tudo, aspa: string, _fim: string, resto: string, corpo: string, onde: number) => {
+      // Entregue a um shell (`bash <<EOF`, `cat <<EOF | sh`), o corpo é o programa: cada linha dele é comando.
+      const linha = texto.slice(texto.lastIndexOf("\n", onde) + 1, onde) + " " + resto;
+      if (LINHA_COM_SHELL.test(linha)) doCorpo.push(...percorrer(corpo));
+      else if (!aspa) for (const dentro of percorrer(corpo.replace(/['"]/g, ""), true).slice(1)) doCorpo.push(dentro);
       return resto + "\n";
     });
   return [...percorrer(semCorpo), ...doCorpo];

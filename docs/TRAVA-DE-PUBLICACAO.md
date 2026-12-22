@@ -111,7 +111,11 @@ bloqueia nada. Se não der para saber quem abriu o turno, vale "sem o dono".
 Vale quem abriu o turno. Uma mensagem do dono que chega no meio de uma rotina não libera a rotina, e uma rotina ou aviso que chega no
 meio do turno do dono tira a liberação. O histórico é gravado com um pequeno atraso, por isso a trava compara o turno da chamada
 (`prompt_id` no Claude, `turn_id` no Codex) com o que está gravado: se forem diferentes, a mensagem deste turno ainda não chegou ao
-disco, e a chamada espera o dono.
+disco, e a chamada espera o dono. Sem esse identificador na chamada também espera. As versões da imagem (Claude Code 2.1.296 e
+Codex 0.167.1) mandam o identificador.
+
+Um heredoc entregue a um shell (`bash <<EOF`, `cat <<EOF | sh`) é um programa, e cada linha dele é conferida. Um heredoc que só grava
+um arquivo ou uma mensagem de commit continua sendo texto.
 
 As falhas da própria trava negam, não passam: um comando acima de 10 mil caracteres que parece publicar (menciona `git`, `gh`,
 `npm`, `pnpm`, `yarn`, `bun` ou `publicar-sozinho`) espera o dono em todos os modos, inclusive com `travaConversa: false`, e
@@ -152,7 +156,7 @@ A liberação fica num arquivo do servidor que o agente só lê. O Admin não po
 `travaConversa: false` no descritor do agente desliga as regras da conversa (comando longo em primeiro plano e autorreinício): a regra de publicar
 continua nos dois motores. O Admin tem a trava sempre ligada.
 
-A trava segura o descuido. Um programa que faça o envio por dentro (um script que chama `git push`), `xargs`, uma chamada
+A trava segura o descuido. Um programa que faça o envio por dentro (um script que chama `git push`, ou o `prepublishOnly` de um pacote no `npm publish --dry-run`), `xargs`, uma chamada
 direta à API do GitHub por `curl` e uma mensagem do dono forjada (o texto que chega ao agente pelo `scripts/_lib/inject.py`
 com o envelope `<dgchat ...>` é o caminho que o próprio painel usa, então o gancho não distingue uma rotina que reenvie uma
 mensagem copiada do histórico) passam por ela. A barreira que não depende do agente é a do GitHub: proteja o branch principal

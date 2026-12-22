@@ -87,7 +87,8 @@ function linhaDoClaude(linha: string, turno: Turno): Origem | null {
   // (conteúdo de skill e afins), que não começa com "<"; um envelope de canal ou de plataforma é "outro".
   if (o.isMeta === true) return txt.trimStart().startsWith("<") ? "outro" : null;
   // O Claude grava o histórico com atraso: se a última mensagem gravada é de outro turno, a deste ainda não chegou ao disco.
-  if (turno.id !== null && o.promptId !== turno.id) return "indeterminado";
+  // Sem o turno na chamada não há como conferir isso, e também não é o dono.
+  if (turno.id === null || o.promptId !== turno.id) return "indeterminado";
   return classificarTexto(txt);
 }
 
@@ -101,7 +102,7 @@ function linhaDoCodex(linha: string, turno: Turno): Origem | null {
   const p = o?.payload;
   // O Codex marca o começo de cada turno, e é no marcador que se decide: tem de ser o do turno da chamada, com a primeira mensagem
   // depois dele vinda do dono. Marcador de outro turno, ou sem mensagem: a deste turno ainda não foi gravada.
-  if (inicio && p?.type === "task_started") return turno.dono && (turno.id === null || p.turn_id === turno.id) ? "dono" : "indeterminado";
+  if (inicio && p?.type === "task_started") return turno.dono && turno.id !== null && p.turn_id === turno.id ? "dono" : "indeterminado";
   if (!p || o.type !== "response_item" || p.type !== "message" || p.role !== "user") return null;
   const blocos = typeof p.content === "string" ? [p.content] : Array.isArray(p.content) ? p.content.map((b) => (b && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")) : [];
   const uteis: string[] = [];

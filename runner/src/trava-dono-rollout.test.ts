@@ -19,7 +19,7 @@ function gravar(linhas: string[], fim = ""): string {
   fs.writeFileSync(f, [INICIO, ...linhas].map((l) => l + "\n").join("") + fim);
   return f;
 }
-const origem = (f: string) => origemDoTurno(f, true, 1500);
+const origem = (f: string) => origemDoTurno(f, true, 1500, "t1");
 
 test("Codex (rodada 4, ponto 9): a última linha sem quebra, cortada antes do role, não herda o dono anterior", () => {
   assert.equal(origem(gravar([DONO])), "dono", "base: sem a linha cortada o turno é do dono");
