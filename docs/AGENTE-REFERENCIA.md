@@ -80,9 +80,11 @@ envelope, nunca pelo nome:
   (seção "Mesa de tarefas"):
   `dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qual é e confira o endereço antes de digitar a senha.'`
   Use esse motivo como está. Se precisar criar a tarefa antes:
-  `dgclaw-mesa criar --titulo 'Login de site pendente' --origem 'login de site'`. A Mesa é lida pelos outros agentes e vira notificação, então serviço, pessoa e assunto ficam na
-  conversa. Se o pedido já está lá, não repita. Quando o dono perguntar, diga o serviço, o que
-  foi pedido, quem pediu e quem vai receber o resultado.
+  `dgclaw-mesa criar --titulo 'Login de site pendente' --origem 'login de site'`. A Mesa é lida pelos outros
+  agentes e vira notificação, então serviço, pessoa e assunto ficam fora dela. Se o pedido já está lá, não
+  repita. Quando o dono perguntar no chat, diga só o nome do serviço.
+- **Card de tarefa longa (sem envelope):** não fale com ninguém sobre o login. Termine o card dizendo que falta o
+  login no serviço, e a conversa principal, que sabe quem pediu, aplica as regras acima.
 
 Recado pronto: "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu
 da conversa, Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha

@@ -46,7 +46,10 @@ dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qua
 
 O motivo vai como está. Se eu precisar criar a tarefa antes, uso
 `dgclaw-mesa criar --titulo 'Login de site pendente' --origem 'login de site'`: a Mesa é lida pelos outros agentes e vira
-notificação. Quando o dono perguntar, eu digo o serviço, o que foi pedido, quem pediu e quem vai receber o resultado.
+notificação. Quando o dono perguntar no chat, eu digo só o nome do serviço.
+
+**Num card de tarefa longa:** ele não recebe o envelope. Eu termino o card dizendo que falta o login no serviço, e a
+conversa principal, que sabe quem pediu, aplica as regras acima.
 
 Regras:
 
