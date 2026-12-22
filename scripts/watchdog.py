@@ -1130,13 +1130,14 @@ def rodada() -> str:
     if tratado:
         log(f"saude: {diag.get('estado')}/{diag.get('tipo')} -> {verdict}")
         login_confirmado = diag.get("tipo") == "login" and (ctx.get("interno") or {}).get("origemLogin")
+        # Login, limite e assinatura: reiniciar nao resolve, entao a fila travada nao age sobre eles. A excecao e o login que so
+        # a sondagem viu: ela nao enxerga a chave do cofre (agente na API) e acusa "sem login" quem esta pronto para o runner.
+        if ctx.get("erro_sem_prova") and alive and (diag.get("tipo") in ("sobrecarga", "erro_api") or login_confirmado == "sondagem"):
+            v_travada = _fila_travada_da_rodada(diag, ctx, logs_dir, now)
+            if v_travada:
+                log(f"sessao '{name}' com a FILA TRAVADA -> {v_travada}")
+                return v_travada
         if ctx.get("erro_sem_prova") and not login_confirmado:  # login confirmado segue sendo o diagnostico
-            # Login, limite e assinatura: reiniciar nao resolve, entao a fila travada nao age sobre eles.
-            if alive and diag.get("tipo") in ("sobrecarga", "erro_api"):
-                v_travada = _fila_travada_da_rodada(diag, ctx, logs_dir, now)
-                if v_travada:
-                    log(f"sessao '{name}' com a FILA TRAVADA -> {v_travada}")
-                    return v_travada
             v_fila = _fila_parada_da_rodada(slug, diag, ctx, logs_dir, now)
             if v_fila:
                 log(f"sessao '{name}' com erro do sistema sem prova de desfecho e com a FILA PARADA -> {v_fila}")

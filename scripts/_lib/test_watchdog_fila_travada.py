@@ -231,7 +231,7 @@ class TestVolta(Base):
 
 
 class TestRodada(Base):
-    def rodada(self, card, modo="bunker", vivo=True, diag=None, tratado=(False, "")):
+    def rodada(self, card, modo="bunker", vivo=True, diag=None, interno=None):
         diag = diag or {"estado": "ativo", "tipo": "ok", "frase": "ok"}
         os.environ["DGCLAW_WORKSPACE"] = str(self.tmp)
         os.environ["DGCLAW_LOGS_DIR"] = str(self.tmp / "logs")
@@ -241,7 +241,7 @@ class TestRodada(Base):
         with mock.patch.object(wd.inject, "resolve_mode", lambda: modo), \
                 mock.patch.object(wd.inject, "_bunker_estado", lambda: card), \
                 mock.patch.object(wd.inject, "is_session_alive", lambda *a: vivo), \
-                mock.patch.object(wd.saude_sessao, "diagnosticar", lambda _s: (dict(diag), {})), \
+                mock.patch.object(wd.saude_sessao, "diagnosticar", lambda _s: (dict(diag), dict(interno or {}))), \
                 mock.patch.object(wd.reinicio, "ler_marca", lambda: None), \
                 mock.patch.object(wd, "service_is_enabled", lambda _s: False), \
                 mock.patch.object(wd, "ultimo_turno_epoch", lambda _s: time.time()), \
@@ -262,6 +262,15 @@ class TestRodada(Base):
             _v, saude, _p = self.rodada(card_travado(), **kw)
             self.assertEqual(saude["tipo"], "ok")
         self.assertEqual(self.restarts, [])
+
+    def test_login_so_da_sondagem_nao_impede_a_recuperacao(self):
+        # Agente na API: `claude auth status` fora do runner nao ve a chave do cofre e diz "sem login".
+        diag = {"estado": "atencao", "tipo": "login", "frase": "sem login", "trecho": "loggedIn=false", "sessionId": "s"}
+        for origem, reinicios in (("remote_control", 0), ("sondagem", 1)):
+            self.restarts.clear()
+            _v, saude, _p = self.rodada(card_travado(), diag=diag, interno={"origemLogin": origem})
+            self.assertEqual(len(self.restarts), reinicios, origem)
+        self.assertEqual(saude["tipo"], "fila_travada")
 
 
 if __name__ == "__main__":

@@ -177,7 +177,8 @@ test("boot do runner: naoEnviado lido do disco não vale; o pedido segue como in
 });
 
 test("rascunho na caixa depois de alguém escrever no terminal: não libera o reinício, nem horas depois", async () => {
-  const { s } = await ociosa();
+  process.env.FAKE_NAO_REDESENHA = "1";
+  const { s } = await ociosa().finally(() => delete process.env.FAKE_NAO_REDESENHA);
   s.registrarEscritaDeFora("rascunho");
   s.guardarEEmitir(caixaCom("rascunho"));
   s.escritaDeForaEm = Date.now() - 20_000;
