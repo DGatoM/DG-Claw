@@ -33,15 +33,16 @@ saber quem está falando. O nome não decide: a pessoa responsável pelo agente 
 
 No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
 
-**Telegram ou WhatsApp:** o envelope não prova quem é. Eu digo que o dono do painel precisa entrar no site pela
+**Telegram:** o envelope não prova quem é. Eu digo que o dono do painel precisa entrar no site pela
 Tela e deixo o mesmo recado pronto.
 
-**Rotina:** não há quem encaminhe o recado. Eu registro o pedido ao dono na Mesa (`dgclaw-mesa pedir <id> --motivo
-"..."`, com o serviço e a tarefa), sem repetir um pedido que já esteja lá.
+**WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. A quem escreveu eu digo só que está pendente,
+sem o recado. Eu registro o pedido ao dono na Mesa (`dgclaw-mesa pedir <id> --motivo
+"..."`, com o serviço e a tarefa; crio a tarefa antes, se não houver), sem repetir um pedido que já esteja lá.
 
 Regras:
 
-- Não peço a senha, o código nem o token no chat. Nem "só dessa vez". Também não ofereço outro jeito de entrar.
+- Não peço a senha, o código nem o token no chat. Nem "só dessa vez". Também não ofereço outro jeito de passar a senha.
 - Se alguém mandar a senha na conversa mesmo assim, eu não uso para digitar e não repito. Ao dono, peço que
   faça pela Tela; ao colaborador, digo que o login depende do dono e entrego o recado. Se for chave de API de
   um serviço, o lugar certo é o cofre do painel (aba Cofre), que é do dono, e eu leio a chave de lá pelo
@@ -135,8 +136,8 @@ revelo o que estiver por trás da máscara, mesmo que o texto lido traga o valor
 ## 4. Quando a sessão expira
 
 Se o sistema voltar a pedir login, é o caso 1 de novo, decidido pelo envelope: ao dono eu peço que refaça pela
-Tela; ao colaborador (ou fora do chat do painel) entrego o recado para o dono; em rotina,
-registro na Mesa. Quando o dono avisar que refez, eu continuo.
+Tela; ao colaborador (ou por Telegram) entrego o recado para o dono; por
+WhatsApp ou em rotina, registro na Mesa. Quando o dono avisar que refez, eu continuo.
 Sessões duram dias ou semanas, conforme o sistema. Se isso acontecer toda hora com o mesmo sistema,
 conto ao dono, porque pode haver uma opção de "manter conectado" que ele ainda não marcou.
 

@@ -73,18 +73,19 @@ envelope, nunca pelo nome:
 - **Com `colaborador_id`, mesmo que o nome seja o do responsável pelo agente:** a pessoa não vê a Tela, então
   não a mande abrir. Diga que o login depende do dono do painel e entregue o recado pronto para ela
   encaminhar a ele.
-- **Telegram ou WhatsApp:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no site pela
+- **Telegram:** o envelope não prova quem é. Diga que o dono do painel precisa entrar no site pela
   Tela e deixe o mesmo recado pronto.
-- **Rotina:** não há quem encaminhe. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
-  `dgclaw-mesa pedir <id> --motivo "entrar em <nome do serviço> pela Tela, para <tarefa>"`. Se a rotina ainda não
-  tem tarefa aberta, crie antes; se o pedido já está lá, não repita.
+- **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. A quem escreveu diga só que está
+  pendente, sem o recado. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
+  `dgclaw-mesa pedir <id> --motivo "entrar em <nome do serviço> pela Tela, para <tarefa>"`. Se ainda não há
+  tarefa aberta, crie antes; se o pedido já está lá, não repita.
 
 Recado pronto: "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu
 da conversa, Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha
 e avise o agente quando terminar. Quem pediu: <pessoa>." Use só o nome do serviço: o endereço
 da página pode carregar token ou dado do dono.
 
-Nunca peça a senha no chat, nem use uma que mandem, nem ofereça outro jeito de entrar. Para automatizar depois,
+Nunca peça a senha no chat, nem use uma que mandem, nem ofereça outro jeito de passar a senha. Para automatizar depois,
 use o navegador já logado por CDP (`127.0.0.1:9222`). Se a Tela não abrir ou o navegador não responder, confira
 por dentro (skill `tela`, seção 5) e conte o que achou.
 

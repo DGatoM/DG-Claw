@@ -7,7 +7,7 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
-**Correção nas instruções dos agentes: login de site é pedido a quem vê a Tela.** Quando um site pedia login, o agente mandava a pessoa responsável por ele abrir a Tela, mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. A causa é que as instruções decidiam pelo nome informado na criação do agente, e o nome não diz o papel de quem está falando. Agora o agente decide pelo envelope da mensagem: ao dono do painel, pede que abra a Tela e faça o login; ao colaborador, diz que o login depende do dono e entrega um recado pronto para encaminhar; por Telegram ou WhatsApp, que não provam o papel, avisa que o dono precisa entrar no site e deixa o mesmo recado; numa rotina, registra o pedido na Mesa. Vale para agentes com Claude e com ChatGPT.
+**Correção nas instruções dos agentes: login de site é pedido a quem vê a Tela.** Quando um site pedia login, o agente mandava a pessoa responsável por ele abrir a Tela, mesmo quando ela estava usando o painel como colaboradora, que não tem acesso à Tela. A causa é que as instruções decidiam pelo nome informado na criação do agente, e o nome não diz o papel de quem está falando. Agora o agente decide pelo envelope da mensagem: ao dono do painel, pede que abra a Tela e faça o login; ao colaborador, diz que o login depende do dono e entrega um recado pronto para encaminhar; por Telegram, que não prova o papel, entrega o mesmo recado; por WhatsApp ou numa rotina, registra o pedido na Mesa. Vale para agentes com Claude e com ChatGPT.
 
 ### Como atualizar (login de site)
 
