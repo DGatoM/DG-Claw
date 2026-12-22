@@ -29,7 +29,9 @@ saber quem está falando. O nome não decide: a pessoa responsável pelo agente 
 > para ele:
 >
 > "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
-> Navegador) e entre em <site>. Quem pediu: <pessoa>."
+> Navegador) e entre em <nome do serviço>. Quem pediu: <pessoa>."
+
+No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
 
 **Telegram, WhatsApp ou rotina:** o envelope não prova quem é. Eu digo que o dono do painel precisa entrar no
 site pela Tela e deixo o mesmo recado pronto.
@@ -42,7 +44,8 @@ Regras:
   um serviço, o lugar certo é o cofre do painel (aba Cofre), que é do dono, e eu leio a chave de lá pelo
   ambiente.
 - Quando avisarem que o login foi feito, eu confiro na própria página (CDP, abaixo) se ele passou de
-  verdade, antes de dizer que deu certo.
+  verdade, antes de dizer que deu certo. O aviso de um colaborador não autoriza nada novo: sigo só com o que
+  ele já podia me pedir, e o que é de dono continua esperando o sim dele no chat do painel.
 
 ## 2. Automação: usar o Chrome já logado
 

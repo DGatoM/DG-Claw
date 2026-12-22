@@ -161,9 +161,12 @@ for f in CLAUDE.md AGENTS.md; do
     printf '\nSite pedindo login: mande o Marta abrir a Tela.\nLinha personalizada pela pessoa.\n' >>"$CASA/$f"
     cp "$CASA/$f" "$TMP/antes-$f"
 done
+ID_BIA="$CASA/.plataforma/identidade.md"
+printf 'site pedindo login, 2FA ou captcha, mande-o abrir a Tela\n' >"$ID_BIA"
+nega "antes de regravar, a identidade antiga nao tem a regra nova" grep -qF 'colaborador_id' "$ID_BIA"
 dgclaw agente identidade bia >"$TMP/o-bia.txt" 2>&1
 igual "identidade do agente existente sai com 0" "0" "$?"
-ID_BIA="$CASA/.plataforma/identidade.md"
+nega "a identidade antiga foi substituida" grep -qF 'mande-o abrir a Tela' "$ID_BIA"
 afirma "identidade traz a regra nova com o nome renderizado" grep -qF 'mesmo que o nome seja Marta' "$ID_BIA"
 afirma "identidade diz que a regra vale sobre a frase antiga" grep -qF 'diga para mandar Marta abrir a Tela' "$ID_BIA"
 nega "identidade do agente existente sem campo {{...}}" grep -q '{{' "$ID_BIA"
