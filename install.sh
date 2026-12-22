@@ -1345,6 +1345,12 @@ instalar_codigo() {
     # copia o app inteiro, entao cada container le a versao da imagem em que esta: o aviso de novidades
     # (scripts/novidades-hook.mjs) so dispara quando a imagem nova chega, que e quando as novidades chegam.
     printf '%s\n' "$VERSAO" | escrever_arquivo "$DG_APP/VERSAO" 644
+    # Dependencias que nao sao do root, ou um link no lugar delas, nao se aproveitam: o npm ci baixa de novo.
+    # So a entrada node_modules e apagada; se for um link, o alvo fica como esta.
+    local deps
+    for deps in "$DG_APP/web/node_modules" "$DG_APP/runner/node_modules"; do
+        if [ -L "$deps" ] || { [ -e "$deps" ] && [ "$(stat -c %u "$deps")" != 0 ]; }; then executar rm -rf "$deps"; fi
+    done
     # Antes de qualquer npm ou node rodar la dentro.
     proteger_codigo "$DG_APP"
     executar chmod 755 "$DG_APP/."
@@ -1962,8 +1968,15 @@ configurar_admin() {
             criar_pasta 755 "$DG_ADMIN/.claude"
             criar_pasta 755 "$DG_ADMIN/.claude/skills"
             # As duas pastas-mae sem recursao: o resto da pasta do Admin e da pessoa.
-            dono root:root "$DG_ADMIN/.claude/." "$DG_ADMIN/.claude/skills/."
-            copiar_codigo "$SCRIPT_DIR/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
+            dono root:root "$DG_ADMIN/.claude" "$DG_ADMIN/.claude/skills"
+            # Sai do app, ja conferido e protegido, e nao do clone.
+            if [ "$ENSAIO" != 1 ] && [ ! -d "$DG_APP/skills/$skill" ]; then
+                aviso "skills/$skill nao foi copiada para ${DG_APP#"$R"} (e um link para fora da pasta?); o Admin continua com a habilidade que ja tinha, se tinha."
+                continue
+            fi
+            # Um link no lugar da habilidade sai (so o link), para a copia nao escrever no alvo dele.
+            if [ -L "$DG_ADMIN/.claude/skills/$skill" ]; then executar rm -f "$DG_ADMIN/.claude/skills/$skill"; fi
+            copiar_codigo "$DG_APP/skills/$skill/" "$DG_ADMIN/.claude/skills/$skill/"
             proteger_codigo "$DG_ADMIN/.claude/skills/$skill"
         else
             aviso "skills/$skill ainda nao existe neste repositorio; o Admin nao tera essa habilidade ate ela chegar."

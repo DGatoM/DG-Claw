@@ -4408,6 +4408,9 @@ def le_rodada(codigo):
     avisados = r.get("avisados")
     if avisados is not None and not (isinstance(avisados, list) and all(isinstance(i, str) for i in avisados)):
         raise danificado
+    # Nível fora de 1, 2 e 3 não cairia em grupo nenhum: o achado sumiria do resumo sem aviso.
+    if any(not isinstance(a, dict) or type(a.get("nivel")) is not int or a["nivel"] not in (1, 2, 3) for a in r["achados"]):
+        raise danificado
     # Montagem de prova: campo ausente ou com tipo errado dentro dos itens aparece aqui, e não no meio do resumo.
     try:
         dados_do_resumo(r, set())   # o id precisa servir para o filtro dos avisados

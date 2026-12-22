@@ -270,17 +270,21 @@ dono() {
 # copiar_codigo <origem> <destino> [opcoes extras do rsync...]
 # Copia programa do clone para onde o root executa. O clone pode ser de uma conta comum, entao dono
 # e escrita nunca sao herdados dele: tudo chega root:root, sem escrita para grupo e outros e sem
-# setuid/setgid. Link que aponta para fora da pasta copiada fica de fora (--safe-links).
+# setuid/setgid. O conteudo e sempre regravado (-I): com o mesmo tamanho e a mesma data, o rsync manteria
+# o arquivo que ja estava no destino. Link que aponta para fora da pasta copiada fica de fora (--safe-links).
 copiar_codigo() {
     local origem="$1" destino="$2"; shift 2
-    local args=(-a --delete '--chmod=go-w,ug-s' --chown=root:root --safe-links)
+    local args=(-a -I --delete '--chmod=go-w,ug-s' --chown=root:root --safe-links)
     # Raiz de teste sem root: nao da para trocar o dono.
-    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a --delete '--chmod=go-w,ug-s' --safe-links); fi
+    if [ -n "$R" ] && [ "$(id -u)" -ne 0 ]; then args=(-a -I --delete '--chmod=go-w,ug-s' --safe-links); fi
     if [ "$ENSAIO" = 1 ]; then
         printf '   [ensaio] rsync %s\n' "${args[*]} $* $origem $destino"
         return 0
     fi
     local saida rc=0 linha nome fora=""
+    # O rsync nao apaga um link antigo do destino quando ignora o de mesmo nome na origem. Entao os links do
+    # destino saem antes, e os que valem voltam na copia. So o link e apagado, nunca o alvo.
+    if [ -d "$destino" ]; then executar find -P "${destino%/}/." -type l -not -path '*/node_modules/*' -not -name node_modules -delete; fi
     # name1 e o nivel em que o rsync conta os links que ignorou; -8 mantem os acentos dos nomes.
     saida="$(LC_ALL=C rsync "${args[@]}" -8 --info=name1,symsafe1 "$@" "$origem" "$destino" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -291,8 +295,6 @@ copiar_codigo() {
         case "$linha" in 'ignoring unsafe symlink "'*) ;; *) continue ;; esac
         nome="${linha#ignoring unsafe symlink \"}"; nome="${nome%%\" -> \"*}"
         fora+="${fora:+, }$nome"
-        # O --delete nao remove o link que uma copia anterior deixou no destino com o mesmo nome.
-        if [ -L "${destino%/}/$nome" ]; then executar rm -f "${destino%/}/$nome"; fi
     done <<<"$saida"
     if [ -n "$fora" ]; then
         aviso "estes links simbolicos de $origem apontam para fora da pasta e nao foram copiados: $fora. Se voce precisa do arquivo, ponha uma copia dele no lugar do link e rode de novo."

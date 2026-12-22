@@ -43,6 +43,12 @@ caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
     mkdir -p "$app/node_modules/antigo" "$app/tests"
     echo x >"$app/node_modules/antigo/i.js"
     echo x >"$app/tests/velho.sh"
+    # Mesmo tamanho e mesma data do clone, conteudo diferente: a copia tem de regravar.
+    touch -d '2026-01-02 03:04:05' "$FALSO/web/server.js"
+    printf 'console.log("WEB")\n' >"$app/web/server.js"
+    touch -r "$FALSO/web/server.js" "$app/web/server.js"
+    mkdir -p "$app/web/node_modules/velha"
+    echo x >"$app/web/node_modules/velha/i.js"
     chown -R 12345:12345 "$app" "$RAIZ/opt/dgclaw/admin/.claude"
     chmod -R g+w,o+w "$app"
     chmod u+s,g+s "$app/bin/dgclaw"
@@ -51,6 +57,8 @@ caso_dono_app_atualizacao_corrige_o_que_ja_estava_errado() {
     echo 'LINHA_ALHEIA_ENV=1' >>"$e/dgclaw.env"
     afirma "a atualizacao termina com sucesso" instalacao_basica
     _confere_instalado
+    afirma "o conteudo instalado e o do clone" cmp "$FALSO/web/server.js" "$app/web/server.js"
+    nega "dependencia que nao era do root nao e aproveitada" test -e "$app/web/node_modules/velha"
     afirma "a linha alheia do web.env sobrevive" tem "$e/web.env" 'LINHA_ALHEIA_WEB=1'
     afirma "a linha alheia do dgclaw.env sobrevive" tem "$e/dgclaw.env" 'LINHA_ALHEIA_ENV=1'
 }
@@ -78,7 +86,20 @@ caso_dono_app_links_nao_saem_da_pasta() {
     mkdir -p "$app/node_modules/antigo"
     ln -s "$fora/alvo" "$app/node_modules/antigo/arquivo"
     ln -s "$fora/pasta" "$app/node_modules/antigo/pasta"
+    ln -s "$fora/pasta" "$app/runner/node_modules"
+    # Nome que imita o separador da mensagem do rsync, e link no lugar da habilidade (no clone e no Admin).
+    ln -s "$fora/alvo" "$FALSO/web/a\" -> \"b"
+    ln -s "$fora/alvo" "$app/web/a\" -> \"b"
+    rm -r "$FALSO/skills/trocar-dominio" "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente"
+    ln -s "$fora/pasta" "$FALSO/skills/trocar-dominio"
+    ln -s "$fora/pasta" "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente"
     afirma "a atualizacao termina com sucesso" instalacao_basica
+    nega "o link de runner/node_modules sai" test -L "$app/runner/node_modules"
+    nega "o link com separador no nome sai" test -L "$app/web/a\" -> \"b"
+    nega "habilidade que e link para fora nao chega ao Admin" test -e "$RAIZ/opt/dgclaw/admin/.claude/skills/trocar-dominio/dentro"
+    afirma "a habilidade volta a ser pasta" test -f "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente/SKILL.md"
+    nega "a habilidade nao e mais link" test -L "$RAIZ/opt/dgclaw/admin/.claude/skills/criar-agente"
+    afirma "a pasta de fora continua com o conteudo dela" igual "$(ls -A "$fora/pasta")" "dentro"
     nega "o link antigo para fora sai do app" test -L "$app/web/externo.js"
     afirma "o alvo de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/alvo")" "12345:12345 666"
     afirma "o que esta na pasta de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$fora/pasta/dentro")" "12345:12345 666"
