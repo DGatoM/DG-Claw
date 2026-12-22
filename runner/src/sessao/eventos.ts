@@ -4,7 +4,7 @@ import { mascarar } from "../mascara.js";
 import { RX_LOGIN_EXPIRADO, categoriaDoErroDeSistema, motivoDeErroDeSistema } from "../transcript.js";
 import { spawn } from "./ciclo.js";
 import { STOP_CONFIRM_MS, SUBAGENTE_SEM_SINAL_MAX_MS, SUBAGENTES_RASTREADOS_MAX, TURNOS_DO_CODEX_GUARDADOS } from "./constantes.js";
-import { confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
+import { retirarMarcaDeNaoEnviado, confirmarRecibos, normalizarTexto, talvezSoltarFila } from "./fila.js";
 import { conferirLoginExpiradoNoTranscript, marcarLoginExpirado } from "./login.js";
 import { nonceConfere } from "./telas.js";
 
@@ -174,6 +174,8 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
       // de que o texto virou turno em vez de ficar escrito na caixa. Quem espera
       // por ele é o enviarComRecibo().
       s.promptsAceitos += 1;
+      // Um turno começou: pode ser o texto que estava na caixa.
+      retirarMarcaDeNaoEnviado(s);
       s.turnosDaSessao += 1;
       s.compactadoSemTurno = false;
       // Codex: o turno guarda os textos do usuário gravados nele; o recibo só vale com o texto do pedido (ver reciboDoTexto).
@@ -349,7 +351,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
 export function registrarSubagente(s: Sessao, id: string): void {
   const agora = Date.now();
   for (const [outro, sinal] of s.subagentesAtivos) {
-    if (agora - sinal > SUBAGENTE_SEM_SINAL_MAX_MS) s.subagentesAtivos.delete(outro);
+    if (agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS) continue;
+    s.subagentesAtivos.delete(outro);
+    s.subagentePerdido = true;
   }
   if (!s.subagentesAtivos.has(id) && s.subagentesAtivos.size >= SUBAGENTES_RASTREADOS_MAX) {
     let maisAntigo: string | null = null;
@@ -358,6 +362,7 @@ export function registrarSubagente(s: Sessao, id: string): void {
       if (sinal < menor) { menor = sinal; maisAntigo = outro; }
     }
     if (maisAntigo !== null) s.subagentesAtivos.delete(maisAntigo);
+    s.subagentePerdido = true;
   }
   s.subagentesAtivos.set(id, agora);
 }

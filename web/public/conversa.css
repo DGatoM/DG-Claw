@@ -303,6 +303,8 @@
   #atividade .atv-parar[hidden]{display:none}
   #atividade .atv-parar:disabled{opacity:.55;cursor:default}
   #atividade .atv-parar .ds-ico{width:14px;height:14px}
+  /* fila travada: o motivo é uma frase inteira, então quebra em linhas em vez de cortar */
+  #atividade.atv-travada .atv-txt{white-space:normal;overflow-wrap:anywhere}
   @media (max-width:480px){
     #atividade .atv-parar{padding:0;min-width:32px;justify-content:center}
     #atividade .atv-parar span{display:none}
