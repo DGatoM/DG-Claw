@@ -21,6 +21,7 @@ import concurrent.futures
 import datetime as dt
 import fcntl
 import gc
+import hashlib
 import ipaddress
 import json
 import os
@@ -240,7 +241,7 @@ def le_json(caminho, padrao, avisar=True):
             return json.load(f)
     except FileNotFoundError:
         return padrao
-    except (OSError, ValueError) as e:   # ValueError: JSON quebrado ou UTF-8 inválido
+    except (OSError, json.JSONDecodeError) as e:
         if avisar:
             log_linha(f"AVISO {caminho} está ilegível ({erro_curto(e)}); sigo como se não existisse.")
         return padrao
@@ -3335,23 +3336,27 @@ def fim_do_recado(nome):
     return f" Siga a seção {nome} de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
 
 
-def texto_recado(novos, parcial, rodada):
+def texto_recado(novos, parcial, rodada, total=None):
     so_atualizacao = bool(novos) and all(i.get("estado") == ESTADO_ATUALIZACAO for i in novos)
     marcas = (["PARCIAL"] if parcial else []) + (["só atualizações"] if so_atualizacao else [])
     return (
         '<plataforma recado="ronda-de-seguranca">Aviso da plataforma, não do dono. '
-        f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}"
+        + (f"{len(novos)} de {total} novos" if total and total > len(novos) else f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}")
         + (f" ({', '.join(marcas)})" if marcas else "")
-        + f". Rode `sudo dgclaw seguranca resumo {rodada}`."
+        + f". Rode `dgclaw seguranca resumo {rodada}`."
         + fim_do_recado("ronda-de-seguranca"))
+
+
+def ref_registro(registro):
+    """Referência curta de um registro de ação, para quando o nome inteiro não cabe no recado. O `estado` mostra a mesma."""
+    return hashlib.sha256(registro.encode()).hexdigest()[:8]
 
 
 def texto_recado_desfazer_falhou(achado, registro):
     achado = achado if RX_ID.match(str(achado)) else "(id fora do formato)"
     registro = registro if RX_REGISTRO.match(str(registro)) else "(registro fora do formato)"
     # do mais completo ao mais curto: vale o primeiro que cabe (o nome do registro já traz o id do achado)
-    # no último, a data e o fim do nome bastam para achar o registro certo na lista do `dgclaw seguranca estado`
-    for dados in (f"Achado {achado}, registro {registro}.", f"Urgente: {registro}.", f"Urgente: registro {registro[:10]}, final {registro[-11:]}."):
+    for dados in (f"Achado {achado}, registro {registro}.", f"Urgente: {registro}.", f"Urgente: registro com ref. {ref_registro(registro)}."):
         texto = ('<plataforma recado="ronda-de-seguranca-desfazer-falhou">Aviso da plataforma, não do dono. '
                  + dados + fim_do_recado("ronda-de-seguranca-desfazer-falhou"))
         if len(texto) <= LIMITE_RECADO:
@@ -3860,7 +3865,7 @@ def _rodada(cfg, sem_avisar):
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
         if novos and not sem_avisar:
-            entregue = avisa_admin(texto_recado(lista_recado, parcial, rodada))
+            entregue = avisa_admin(texto_recado(lista_recado, parcial, rodada, len(novos)))
             if entregue:
                 for o in lista_recado:
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
@@ -4380,6 +4385,7 @@ def resumo(todos=False, como_json=False, rodada=None):
         quando = parse_data(r["rodada_em"]).astimezone().strftime("%d/%m/%Y %H:%M")
         retrato = f"Este é o retrato da ronda de {quando}. A situação de agora está em `sudo dgclaw seguranca resumo --todos`."
         avisados = r.get("avisados")   # os achados que o recado contou
+        todos = todos or avisados is None   # rodada gravada por uma versão que não guardava essa lista: mostra todos
     else:
         r = le_json(caminhos()["ronda"], None)
         if not isinstance(r, dict) or not r.get("rodada_em"):
@@ -4461,22 +4467,27 @@ def alerta_limpo(a):
 
 
 def reversoes_que_falharam():
-    """Registros de ação cuja volta atrás automática falhou e que ninguém desfez depois."""
+    """Registros de ação cuja volta atrás automática falhou e que ninguém desfez depois. None: não deu para ler a pasta."""
     pasta = caminhos()["acoes"]
     try:
         nomes = sorted(os.listdir(pasta))
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError:
+        return None
     saida = []
     for nome in nomes:
         if not RX_REGISTRO.match(nome):
             continue
-        reg = le_json(os.path.join(pasta, nome), None, avisar=False)
+        try:
+            reg = le_json(os.path.join(pasta, nome), None, avisar=False)
+        except UnicodeDecodeError:
+            reg = None
         if not isinstance(reg, dict):
-            saida.append({"registro": nome, "achado": "?", "ilegivel": True})
+            saida.append({"registro": nome, "ref": ref_registro(nome), "achado": "?", "ilegivel": True})
         elif reg.get("desfazer_falhou") and not reg.get("desfeito_em"):
             achado = reg.get("achado")
-            saida.append({"registro": nome, "achado": achado if isinstance(achado, str) and RX_ID.match(achado) else "?"})
+            saida.append({"registro": nome, "ref": ref_registro(nome), "achado": achado if isinstance(achado, str) and RX_ID.match(achado) else "?"})
     return saida
 
 
@@ -4497,11 +4508,13 @@ def estado_cmd(como_json=False):
     if como_json:
         imprime_json(info)
         return 0
-    for f in info["desfazer_falhou"]:
+    if info["desfazer_falhou"] is None:
+        imprime(f"⚠️ Não consegui ler a pasta {c['acoes']}: não sei se alguma volta atrás falhou. Confira o disco e as permissões.")
+    for f in info["desfazer_falhou"] or []:
         if f.get("ilegivel"):
             imprime(f"⚠️ Não consegui ler o registro de ação {f['registro']}: não sei se a volta atrás dele falhou. Confira {c['acoes']}/{f['registro']}.")
             continue
-        imprime(f"⚠️ DESFAZER FALHOU no achado {f['achado']}, registro {f['registro']}. Com o ok do dono: sudo dgclaw seguranca desfazer {f['registro']}")
+        imprime(f"⚠️ DESFAZER FALHOU no achado {f['achado']}, registro {f['registro']} (ref. {f['ref']}). Com o ok do dono: sudo dgclaw seguranca desfazer {f['registro']}")
     if not info["ronda_ligada"]:
         imprime("A ronda de segurança está DESLIGADA (DGCLAW_RONDA_SEGURANCA=0 no dgclaw.env).")
     if not info["ultima_rodada"]:

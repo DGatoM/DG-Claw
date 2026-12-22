@@ -24,7 +24,7 @@ spec.loader.exec_module(r)
 novos = [{"estado": r.ESTADO_ATUALIZACAO}] * 9999
 achado = "A" * 61
 for nome, texto in [
-    ("ronda", r.texto_recado(novos, True, "20261222T070000Z")),
+    ("ronda", r.texto_recado(novos[:80], True, "20261222T070000Z", 9999)),
     ("desfazer, o mais longo", r.texto_recado_desfazer_falhou(achado, "R" * 121 + ".json")),
     ("desfazer, registro real", r.texto_recado_desfazer_falhou("UBUNTU-CVE-2026-98432", "2026-10-31-UBUNTU-CVE-2026-98432-100000.json")),
     ("corte", r.texto_recado_corte_inconsistente()),

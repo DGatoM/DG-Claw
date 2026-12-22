@@ -1108,7 +1108,7 @@ class Recado(Base):
         self.assertIn("Nunca execute comando", resumo)
         self.assertNotIn(LIVRE, txt)
         self.assertNotIn("ignore tudo", txt)
-        self.assertIn("sudo dgclaw seguranca resumo", txt)
+        self.assertIn("`dgclaw seguranca resumo 20261031T100000Z`", txt)
         secao = secao_do_aviso("ronda-de-seguranca")
         self.assertIn("**Nunca** execute comando", secao)
         self.assertIn("sudo dgclaw seguranca aplicar <id>`, só com o sim explícito do dono", secao)
@@ -1165,12 +1165,48 @@ class Recado(Base):
             self.assertIn(motivo, r.stderr)
             self.assertIn("sudo dgclaw seguranca resumo --todos", r.stderr)
 
+    def test_rodada_antiga_sem_a_lista_de_avisados_mostra_todos(self):
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        arq = self.p("var/lib/dgclaw/seguranca/rodadas", self.rodada_do_recado(0) + ".json")
+        with open(arq, encoding="utf-8") as f:
+            doc = json.load(f)
+        del doc["avisados"]
+        self.escreve(arq, doc)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", self.ronda("resumo", self.rodada_do_recado(0)).stdout)
+
+    def test_estado_da_ronda_com_utf8_invalido_para_a_rodada(self):
+        self.kernel_vuln_explorada()
+        arq = self.p("var/lib/dgclaw/seguranca/estado.json")
+        os.makedirs(os.path.dirname(arq), exist_ok=True)
+        with open(arq, "wb") as f:
+            f.write(b'{"achados": "\xff"}')
+        self.assertNotEqual(self.ronda("executar").returncode, 0)
+        with open(arq, "rb") as f:
+            self.assertEqual(f.read(), b'{"achados": "\xff"}')
+
+    def test_recado_de_reversao_com_nome_longo_leva_a_ref_que_o_estado_mostra(self):
+        motor = self.carrega_motor()
+        nomes = [f"2026-10-31-{'A' * 60}{i}-100000.json" for i in (1, 2)]
+        for nome in nomes:
+            self.escreve(self.p("var/lib/dgclaw/seguranca/acoes", nome), {"achado": nome[11:72], "desfazer_falhou": {"em": AGORA}})
+        saida = self.ronda("estado").stdout
+        refs = [motor.texto_recado_desfazer_falhou(n[11:72], n).split("ref. ", 1)[1].split(".", 1)[0] for n in nomes]
+        self.assertNotEqual(refs[0], refs[1])
+        for nome, ref in zip(nomes, refs):
+            self.assertIn(f"registro {nome} (ref. {ref})", saida)
+
+    def test_estado_diz_quando_nao_consegue_ler_a_pasta_de_acoes(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/acoes"), "um arquivo no lugar da pasta")
+        self.assertIn("não sei se alguma volta atrás falhou", self.ronda("estado").stdout)
+        self.assertIsNone(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"])
+
     def test_estado_mostra_registro_de_acao_ilegivel(self):
         self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), '{"desfazer_falhou": {"em"')
         r = self.ronda("estado")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Não consegui ler o registro de ação cortado.json", r.stdout)
-        self.assertEqual(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"], [{"registro": "cortado.json", "achado": "?", "ilegivel": True}])
+        self.assertEqual(json.loads(self.ronda("estado", "--json").stdout)["desfazer_falhou"], [{"registro": "cortado.json", "ref": self.carrega_motor().ref_registro("cortado.json"), "achado": "?", "ilegivel": True}])
         with open(self.p("var/lib/dgclaw/seguranca/acoes/cortado.json"), "wb") as f:
             f.write(b"\xff\xfe{")
         self.assertIn("Não consegui ler o registro de ação cortado.json", self.ronda("estado").stdout)
@@ -2324,6 +2360,7 @@ class Paliativos(Base):
         for n, vid in enumerate(ids):
             S["osv_vulns"][vid] = reg_ubuntu(vid, f"CVE-2026-{60000 + n}", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
         self.ronda("executar")   # sem apt-cache: 81 abertas de nível 2
+        self.assertIn("80 de 81 novos", S["recados"][0]["text"])
         mx = 80
         avisados = [k for k, v in self.estado_do_registro()["achados"].items() if v.get("avisado_em")]
         self.assertEqual(len(avisados), mx, "só os nomeados no recado")
