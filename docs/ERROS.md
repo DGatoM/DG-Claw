@@ -32,7 +32,8 @@ Formato: `### AAAA-MM-DD - <sintoma curto>` + Sintoma / Causa / Correção / Reg
      os repetidos e os de dias atrás ("cria o agente", "aplique a correção").
   3. Ligue o `dgclaw-admin` e atualize pelo roteiro da versão instalada ([ATUALIZAR.md](ATUALIZAR.md) e [ASSINATURA.md](ASSINATURA.md)).
   4. Leia a reserva com o dono e peça de novo só o que ainda vale. Item marcado como `incerto` ou `digitado` pode já ter sido
-     executado (o runner não o reenvia sozinho): confira a conversa e o resultado da ação antes de repetir.
+     executado (o runner não o reenvia sozinho): confira a conversa e o resultado da ação antes de repetir. Num arquivo com
+     `"versao": 1` essas marcas não existem, e a mesma conferência vale para o primeiro item da lista.
 - **Regra:** "ocioso" com a fila crescendo é trava de entrega. Olhe o log do runner e a tela antes de suspeitar do recurso que o dono pediu.
 
 ### 2026-12-21 - Agente para de receber mensagens: fila parada com o painel dizendo que está tudo bem
