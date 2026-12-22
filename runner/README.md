@@ -501,7 +501,7 @@ motores (Claude e Codex): ele só olha o status da sessão, o PTY e a fila. A pa
 | `motivo` | opcional, só em `desistiu`: `desligado` (`DGCLAW_AUTO_RECOVERY=off`), `limite` (3 reinícios na janela de 30 min), `sem_progresso` (5 reinícios seguidos sem nenhum turno concluído, mesmo espaçados) ou `sem_gravar` (o contador de reinícios não pôde ser gravado). O vigia escolhe o aviso por ele; runner antigo não o publica e o vigia cai na contagem de tentativas |
 
 - **Queda.** Status `resumable` ou `stopped` com `runner:pty-saiu` e (código diferente de 0 ou sinal), ou `errored` com
-  `runner:spawn-falhou`. Código 0 sem sinal (a pessoa digitou `/exit`) não reinicia. Esperas de 5 s, 30 s e 120 s; no máximo 3 em
+  `runner:spawn-falhou`. Código 0 sem sinal (a pessoa digitou `/exit`) não reinicia; a próxima mensagem do dono no chat reabre a conversa. Esperas de 5 s, 30 s e 120 s; no máximo 3 em
   30 min; depois `desistiu`, sem mais tentativas até um reinício manual (a sessão voltar a `spawning` sem ter sido o runner).
   No disparo confere que não há PTY e que a `geracao` é a de quando agendou (parar, remover, reviver e login cancelam). Reinicia
   com `subir("retomar")`.

@@ -1020,6 +1020,15 @@ test("depois da desistência da retomada automática, só a mensagem do dono pel
   assert.equal(comum.corpo.data.acordando, undefined);
   await dormir(400);
   assert.equal(principal.proc, null);
+  // Saída limpa (/exit): o vigia não reabre, então a mensagem do dono sobe a conversa; a de uma rotina não.
+  await derrubar();
+  Object.assign(principal.estado, { vida: null, status: "resumable", statusReason: "runner:pty-saiu codigo=0" });
+  const rotinaNaSaida = await req("POST", `/api/agents/${ID}/input`, { text: semDono[0]![1], injectWhenIdle: true });
+  assert.equal(rotinaNaSaida.corpo.data.acordando, undefined);
+  principal.filaQuandoIdle = [];
+  const naSaida = await req("POST", `/api/agents/${ID}/input`, { text: env("", "saí com /exit, e agora?"), injectWhenIdle: true });
+  assert.equal(naSaida.corpo.data.acordando, true);
+  await esperarAte(() => principal.proc !== null && principal.estado.status === "idle" && principal.tamanhoDaFila() === 0, 15_000, "a principal subir e as mensagens saírem");
   // Com a desistência e o envelope do dono: entra na fila E sobe a conversa, e sai quando ela ficar ociosa.
   await derrubar();
   const texto = env("", "voltou?");

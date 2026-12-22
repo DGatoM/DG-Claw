@@ -535,7 +535,9 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             // Depois do teto de reinícios ou da desistência da retomada automática, a principal está sem terminal e nada a acordaria: a
             // mensagem do dono (e só ela) entra na fila E sobe a conversa, e sai quando a sessão ficar ociosa. Não zera as tentativas
             // seguidas: se cair de novo sem concluir um turno, a vida desiste na hora.
-            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && (sessao.estado.vida?.situacao === "desistiu" || sessao.quarentena !== null || sessao.retomadaCancelada) && mensagemDoDono(texto);
+            // O mesmo vale para quem saiu com /exit: o vigia não reabre uma saída limpa, e a mensagem ficaria presa.
+            const saiuLimpa = (sessao.estado.status === "resumable" || sessao.estado.status === "stopped") && !sessao.estado.vida && /^runner:pty-saiu codigo=0$/.test(sessao.estado.statusReason ?? "");
+            const acordaPrincipal = sessao.papel === "principal" && !sessao.temPtyVivo() && !sessao.pausa && (sessao.estado.vida?.situacao === "desistiu" || sessao.quarentena !== null || sessao.retomadaCancelada || saiuLimpa) && mensagemDoDono(texto);
             if (acordaPrincipal) {
               log.info(sessao.a("entrada"), "mensagem do dono com a principal parada: subo a conversa (a mensagem sai quando ela ficar ociosa)");
               sessao.subir("retomar").catch((err: unknown) =>
@@ -711,7 +713,8 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
           if (!(await conferirRevisao(req, res, sessao))) return;
           // Reinício automático da fila travada: só vale se a trava que o vigia viu ainda for a de agora. Por último, depois do corpo lido.
           const desde = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("seFilaTravada");
-          if (desde !== null && !(await aindaTravada(sessao, Number(desde)))) {
+          const revisaoConferida = sessao.revisao;
+          if (desde !== null && (!(await aindaTravada(sessao, Number(desde))) || sessao.revisao !== revisaoConferida)) {
             json(res, { success: false, error: `A fila da sessão ${sessao.id} já não está travada (ou há trabalho em andamento), então não reiniciei.`,
               howToFix: "nada a fazer: consulte o card de novo se a fila voltar a parar", code: "FILA_NAO_TRAVADA" }, 409);
             return;

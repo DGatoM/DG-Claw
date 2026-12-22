@@ -67,6 +67,12 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
     log.debug(s.a("hook"), `subagentId ignorado (fora do formato esperado) no evento ${payload.event ?? "?"}`);
     payload = { ...payload, subagentId: null };
   }
+  // Com a conversa em quarentena e sem terminal, só pode ser um evento atrasado do terminal que já saiu: aplicá-lo trocaria a
+  // conversa, tiraria a quarentena e apagaria a ordem do dono de não reabrir. A conversa nova sai da quarentena pelo próprio spawn.
+  if (s.quarentena && !s.temPtyVivo()) {
+    log.info(s.a("hook"), "evento atrasado de um terminal que já saiu, com a conversa em quarentena: ignorado");
+    return { ok: true };
+  }
   // O session_id do evento é a fonte mais confiável que existe: vem do próprio
   // CLI. É assim que o runner descobre quando o agente trocou de sessão por
   // dentro (um `/resume` digitado no TUI), caso em que o id que guardamos

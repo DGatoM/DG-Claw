@@ -236,7 +236,7 @@ def reiniciar_normal(motivo="", origem="manual", revisao=None, se_fila_travada=N
         cid = inject._bunker_card()
         vivo = inject._bunker_vivo(card)
         if se_fila_travada is not None:
-            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem)
+            return _reiniciar_se_travada(m, cid, vivo, int(se_fila_travada), origem, revisao)
         if isinstance(revisao, str) and revisao and not m["runner"]:
             # O diagnostico leva a revisao do runner. Sem confirmar o destino, o caminho do Bunker (DELETE) apagaria um card: encerra.
             return _sem_efeito("normal", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
@@ -289,9 +289,11 @@ def reiniciar_normal(motivo="", origem="manual", revisao=None, se_fila_travada=N
             "motivo": None}
 
 
-def _reiniciar_se_travada(m, cid, vivo, desde, origem):
+def _reiniciar_se_travada(m, cid, vivo, desde, origem, revisao=None):
     """Um pedido so, conferido pelo runner na hora. Terminal ja parado fica parado: alguem pode ter mandado parar."""
-    st, corpo = (_pedir_metodo("POST", f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}") if vivo else (409, None))
+    # Com a revisao do diagnostico, um turno que comecou e acabou no meio do caminho tambem invalida o pedido.
+    dados = {"revisao": revisao} if isinstance(revisao, str) and revisao else {}
+    st, corpo = (inject._bunker_pedir(f"/api/agents/{cid}/reiniciar?seFilaTravada={desde}", dados) if vivo else (409, None))
     if st == 409:
         log("reinicio desnecessario: a fila ja nao esta travada ou o terminal foi parado")
         return {"ok": False, "acao": "normal", "mudou": True, "motivo": "a fila ja nao esta travada",

@@ -298,6 +298,9 @@ for (const provedor of ["claude", "codex"] as const) {
       assert.notEqual(principal.pausa, null, "a pausa dura enquanto o vigia segura a trava");
     }
     assert.equal(ptys().length, feitos, "nada abriu com o vigia gravando");
+    // Evento atrasado do terminal que já saiu, com outra conversa: não tira a quarentena nem a ordem do dono.
+    aplicarEvento(principal, { event: "Stop", sessionId: "conversa-atrasada" });
+    assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
     await soltarTrava();
     await esperarAte(() => principal.pausa === null, 40_000, "a pausa acabar com a trava solta");
     assert.equal(principal.proc, null);
