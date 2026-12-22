@@ -1068,3 +1068,28 @@ test("Enter manual que abre um turno com outro texto enquanto o pedido espera: o
   assert.deepEqual(s.retidos.map((i) => i.texto), ["pedido-da-fila-que-espera"], "retido: o recibo pode ser do Enter do dono");
   assert.equal(s.enterManualPendente, null);
 });
+
+test("trava de publicação: com o autoteste falhando, o card não abre e a conversa principal abre com o aviso (Codex)", async () => {
+  logarCodex(amb);
+  const { trocarAutotesteParaTeste } = await import("./trava-autoteste.js");
+  trocarAutotesteParaTeste(() => ({ ok: false, motivo: "motivo de teste da trava" }));
+  try {
+    const card = await nova({}, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
+    await card.s.subir("nova");
+    assert.equal(card.s.estado.status, "errored");
+    assert.equal(card.s.estado.statusReason, "runner:trava-publicacao");
+    assert.match(card.s.estado.error ?? "", /motivo de teste da trava/);
+    assert.equal(entradasDe(card.id).length, 0, "o Codex do card não foi aberto");
+
+    const principal = await nova();
+    await principal.s.subir("nova");
+    await esperarAte(() => entradasDe(principal.id).length > 0, 5_000, "a principal abrir mesmo assim");
+    assert.notEqual(principal.s.estado.status, "errored");
+    await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.modo === "prompt" && String(l.texto).includes("trava-publicacao")), 15_000, "o aviso chegar à conversa principal");
+  } finally {
+    trocarAutotesteParaTeste(null);
+  }
+  const ok = await nova({}, undefined, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await ok.s.subir("nova");
+  await esperarAte(() => entradasDe(ok.id).length > 0, 8_000, "o card abrir com a trava funcionando");
+});

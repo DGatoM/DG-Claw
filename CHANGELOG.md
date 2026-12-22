@@ -7,6 +7,45 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Publicar espera o dono.** Antes, uma rotina ou um card sem o dono presente podia dar push no branch principal, juntar um
+pull request e publicar uma release. Agora um gancho que roda antes de cada comando (no Claude e no Codex) só deixa passar,
+sem você, o que ele reconhece, e o resto espera. Passa sem você: `git push [-u] --no-follow-tags --no-recurse-submodules <remoto>
+HEAD:refs/heads/agente/<nome>` (um branch com o nome começando por `agente/`, que nunca é o principal), os comandos `gh` de
+ler, abrir e comentar pull request e issue (`pr create --head agente/<nome>`, `pr view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run`,
+`workflow`, `release view|list|download`, `repo view|list|clone`, `auth status`, `search`), `gh api` só de leitura e as
+ferramentas MCP de ler, abrir pull request, criar branch e comentar. Espera por você: qualquer outro `git push`, `gh pr
+merge`, `gh pr ready`, `gh release`, `gh api` que escreve ou usa graphql, `npm publish` (e `pnpm`, `yarn`, `bun`, também abreviado, como `npm pub`), `npm dist-tag` que muda a versão instalada, os mesmos comandos dentro de `$(...)`, crase ou `<(...)`, ligar o
+`publicar-sozinho` de um agente por dentro de uma sessão de agente e as ferramentas do GitHub que gravam ou juntam. A
+reflexão, a consolidação e os crons de post e de comentários, que rodam fora da conversa, passam pelo mesmo gancho. O
+agente prepara tudo num branch `agente/<nome>` e abre o pull request, e a publicação só acontece quando o turno foi aberto por uma
+mensagem sua no chat da conversa principal. Rotina, aviso do sistema, WhatsApp, Telegram, colaborador, card e subagente não contam
+como você. O comando novo `dgclaw agente publicar-sozinho <agente>
+ligar|desligar` libera um agente que precisa publicar sem você (por exemplo, um site que se atualiza todo dia). A trava
+segura o descuido, não um comando montado para enganá-la: proteja também o branch principal no GitHub exigindo pull request
+com aprovação. O gancho também confere a si mesmo: se ele não estiver funcionando, a imagem do agente não é construída,
+a rotina recusa rodar e os cards não abrem (a conversa principal abre e avisa você). O desenho e os limites estão em
+`docs/TRAVA-DE-PUBLICACAO.md`.
+
+### Como atualizar (publicar espera o dono)
+
+Nesta versão os seus agentes deixam de publicar sozinhos, porque rotina e card sem você presente não devem juntar pull
+request nem publicar release sem a sua aprovação. **Atenção ao nome do branch:** um agente que dava push num branch com outro
+nome (por exemplo `feat/minha-mudanca`) passa a esperar você, porque só o prefixo `agente/` passa sozinho. Se você tem uma
+rotina que publica sozinha (por exemplo, uma que dá push no branch principal todo dia), ela passa a ser segurada e avisa o
+motivo. Para ela voltar a publicar, peça ao Admin para liberar aquele agente (`dgclaw agente publicar-sozinho <agente>
+ligar`) e reinicie o agente quando ele estiver ocioso. Quem não tem rotina assim não precisa fazer nada. A liberação não se
+perde ao atualizar, reparar ou recriar o agente.
+
+Um agente que estava parado quando você atualizou guarda o container antigo, que ainda não tem a proteção. Se você só o
+iniciar, ele trabalha sem a trava. Quando for usar um agente parado, inicie (`sudo dgclaw agente iniciar <agente>`) e logo
+em seguida recrie (`sudo dgclaw agente recriar <agente>`): recriar um agente parado, sem iniciar antes, não muda nada. A proteção passa a valer em
+cada agente a partir da sessão que sobe depois de ele ter o container novo: nos agentes que estavam ligados, o
+`dgclaw atualizar` já recria o container, e a conversa que estava aberta só muda quando for reiniciada.
+
+Se depois de atualizar um card não abrir e disser que a trava de publicação não está funcionando, o runner instalado está
+incompleto. Rode `sudo dgclaw atualizar` de novo e depois `sudo dgclaw agente recriar <agente>`. Enquanto isso a conversa
+principal continua abrindo, e ela avisa você no chat.
+
 **Correção na fila de mensagens: o agente não fica mais parado sem receber o que você escreveu.** Quando o agente tinha vários ajudantes trabalhando em segundo plano, quando a confirmação de uma mensagem demorava, quando um texto começado no terminal era apagado quando o próprio programa do agente congelava ou quando o texto trazia alguns emojis ou caracteres invisíveis (comuns em texto copiado de site ou de WhatsApp), o programa que digita para o agente parava de confiar na tela. As mensagens ficavam na fila, às vezes até alguém reiniciar, enquanto o painel dizia que estava tudo bem. Essas causas foram corrigidas. Se a digitação travar por outro motivo, agora o painel mostra há quanto tempo o agente está sem receber mensagens, a tela do momento fica gravada para diagnóstico, o agente reinicia sozinho em alguns minutos e as mensagens que esperavam são entregues na ordem. Se houver uma tarefa paralela aberta ou alguém tiver escrito no terminal, ele não reinicia sozinho: você recebe o aviso e decide pelo botão Reiniciar sessão. Você recebe um aviso quando ele trava e outro quando volta. Uma mensagem que pode já ter sido entregue não é reenviada sozinha: ela fica na conversa para você decidir. Vale para agentes com Claude e com ChatGPT, e para o Admin. Detalhes em `docs/SAUDE-E-MODO-SEGURO.md`. O painel também passou a neutralizar marcas de envelope escritas com caracteres invisíveis no meio, para uma mensagem não se passar por outra.
 
 ## [1.2.2] - 2026-12-16

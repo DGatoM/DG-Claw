@@ -32,6 +32,9 @@ WORKDIR /build/runner
 COPY runner/ ./
 # prune deixa só as dependências de produção, mas mantém o node-pty já compilado.
 RUN npm ci && npm run build && npm prune --omit=dev && npm cache clean --force
+# A trava de publicação tem de funcionar de verdade: a construção da imagem falha se o gancho compilado não negar
+# o push na main (docs/TRAVA-DE-PUBLICACAO.md).
+RUN node dist/trava-conversa.js --autoteste | grep -q "autoteste da trava de publicação: ok"
 
 # ---------------------------------------------------------------------------
 # Estágio 2 (base): tudo da máquina, sem o código do DG Claw. Dá para construir

@@ -256,6 +256,8 @@ export const motorCodex: Motor = {
     delete ctx.env.DGCLAW_TRAVA_CONVERSA;
     delete ctx.env.DGCLAW_TRAVA_PROVEDOR;
     delete ctx.env.DGCLAW_TRAVA_AUTH;
+    delete ctx.env.DGCLAW_TRAVA_PUBLICAR;
+    delete ctx.env.DGCLAW_TRAVA_SO_PUBLICAR;
     ctx.extrasDoMotor = [];
 
     if (ctx.escolha.auth === "api") {
@@ -272,18 +274,16 @@ export const motorCodex: Motor = {
     apagarSnapshotsAntigos(home, ctx.a("spawn"));
     // A trava da conversa: o hook (no hooks.json do agente) vale para todas as sessões. O script é o compilado do
     // runner (dist), que o agente não grava; o modo de cada sessão vai na variável DGCLAW_TRAVA_CONVERSA ("1" na
-    // principal, "reinicio" no card). `travaConversa: false` no descritor tira o hook.
+    // principal, "reinicio" no card). `travaConversa: false` no descritor desliga só as regras de duração
+    // (DGCLAW_TRAVA_SO_PUBLICAR): a regra de publicar continua.
     let travaConversa: { node: string; script: string; log: string } | undefined;
-    if (ctx.config.travaConversa !== false) {
+    {
       const script = caminhoDaTravaConversa();
       if (fs.existsSync(script)) {
         travaConversa = { node: process.execPath, script, log: path.join(ctx.pastaDeHooks, "trava-conversa.log") };
       } else {
-        log.erro(
-          ctx.a("spawn"),
-          `não achei ${script}`,
-          "o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. O runner instalado está incompleto: reconstruir com npm run build na pasta runner e reiniciar o agente",
-        );
+        ctx.travaNaoInstalada = `não achei ${script}`;
+        log.erro(ctx.a("spawn"), `não achei ${script}`, "o runner instalado está incompleto: reconstruir com npm run build na pasta runner e reiniciar o agente");
       }
     }
     // Hooks nativos do Codex (recall, avisos, contexto de início, promptHooks), com confiança só neles.
@@ -305,11 +305,16 @@ export const motorCodex: Motor = {
     // ser gravado, a variável NÃO vai: sem ela o despachante sai calado e nenhum promptHook (nem um
     // velho, já revogado) roda nesta sessão. O motivo já foi para o log.
     if (hooks.promptHooksOk !== false) ctx.env.DGCLAW_SESSAO_ID = ctx.id;
+    if (travaConversa && !(hooks.instalados > 0)) {
+      ctx.travaNaoInstalada = `o gancho da trava não foi gravado na configuração do Codex (${hooks.motivo ?? "sem motivo registrado"})`;
+    }
     if (hooks.instalados > 0 && travaConversa) {
       ctx.env.DGCLAW_TRAVA_CONVERSA = ctx.papel === "principal" ? "1" : "reinicio";
       // O provedor e a autenticação desta sessão, para a orientação do hook abrir o card com os mesmos valores.
       ctx.env.DGCLAW_TRAVA_PROVEDOR = ctx.escolha.provedor;
       ctx.env.DGCLAW_TRAVA_AUTH = ctx.escolha.auth;
+      if (ctx.config.publicarSozinho === true) ctx.env.DGCLAW_TRAVA_PUBLICAR = "1";
+      if (ctx.config.travaConversa === false) ctx.env.DGCLAW_TRAVA_SO_PUBLICAR = "1";
     }
 
     const mcp = ctx.config.mcpConfig?.trim();

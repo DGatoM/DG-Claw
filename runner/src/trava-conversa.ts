@@ -15,16 +15,70 @@
 //              matariam o próprio processo). Card e subagente podem esperar à vontade.
 //
 // Invariantes que não podem ser perdidas numa futura edição:
-//   1. SEMPRE sai com código 0. Erro, entrada estranha ou exceção deixam a chamada passar (falha aberta).
+//   1. SEMPRE sai com código 0 (a única exceção é `--autoteste`, que sai com 1 se a trava não funciona). Erro, entrada
+//      estranha ou exceção deixam a chamada passar (falha aberta), menos quando a chamada parece publicar: aí nega.
 //   2. Nunca segura a chamada por mais de ~3s (cinto de segurança armado antes de qualquer leitura).
 //   3. Nunca grava o texto do comando no log (pode ter segredo). O log leva só a regra que negou.
 //   4. Não é um parser de shell: ignora o que está entre aspas e dentro de heredoc, o quanto isso é simples.
 //      Quem quiser enganar a trava consegue; ela existe para o descuido, não para o adversário.
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { acharPublicacao, analisarMcp, dividirSubstituicoes, PARECE_PUBLICAR, type Publicacao } from "./trava-publicar.js";
+import { origemDoTurno } from "./trava-dono.js";
+
+// `--autoteste`: confere que o gancho instalado funciona de verdade, antes de qualquer sessão confiar nele. Roda a
+// decisão real, em processos novos deste mesmo arquivo, para quatro chamadas: um push na main e um `gh pr merge` têm de
+// ser negados, um push em agente/<nome> e a ferramenta MCP de merge conforme a regra. Sai com 0 só se os quatro baterem.
+// Se este arquivo, o trava-dono.js ou o trava-publicar.js faltarem ou estiverem cortados, o node nem chega aqui e sai
+// com erro, que quem chama trata como falha. Fica ANTES do relógio de 3 s, que sairia com 0.
+if (process.argv.includes("--autoteste")) process.exit(autotestar());
+
+function autotestar(): number {
+  const eu = fileURLToPath(import.meta.url);
+  const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+  const casos: Array<[string, Record<string, unknown>, boolean]> = [
+    ["git push na main", bash("git push origin main"), true],
+    ["git push em agente/autoteste", bash("git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/autoteste"), false],
+    ["gh pr merge", bash("gh pr merge 1"), true],
+    ["merge de pull request pelo MCP", { tool_name: "mcp__github__merge_pull_request", tool_input: {} }, true],
+  ];
+  const falhas: string[] = [];
+  for (const [nome, ev, deveNegar] of casos) {
+    const r = spawnSync(process.execPath, [eu, "--so-reinicio"], {
+      input: JSON.stringify({ hook_event_name: "PreToolUse", ...ev }),
+      encoding: "utf8",
+      timeout: 5000,
+      env: { ...process.env, DGCLAW_TRAVA_CONVERSA: "", DGCLAW_TRAVA_PUBLICAR: "", DGCLAW_TRAVA_SO_PUBLICAR: "" },
+    });
+    let negou = false;
+    try { negou = JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision === "deny"; } catch { /* saída ilegível: conta como não negou */ }
+    if (r.status !== 0 || negou !== deveNegar) falhas.push(`${nome}: esperava ${deveNegar ? "negar" : "liberar"} e ${r.status !== 0 ? `o gancho saiu com ${r.status ?? r.signal}` : negou ? "negou" : "liberou"}`);
+  }
+  if (falhas.length) {
+    process.stderr.write(`O autoteste da trava de publicação falhou (${falhas.join("; ")}). O que fazer: atualizar o DG Claw e reconstruir o runner (npm run build na pasta runner), e recriar o agente.\n`);
+    return 1;
+  }
+  process.stdout.write("autoteste da trava de publicação: ok\n");
+  return 0;
+}
 
 // Cinto de segurança, armado ANTES de qualquer leitura e SEM unref: ele precisa conseguir matar o processo.
-setTimeout(() => process.exit(0), 3000);
+let recebido = "";
+let decidido = false;
+setTimeout(() => { negarSemAnalise(); process.exit(0); }, 3000);
+
+// O gancho não conseguiu decidir (prazo, entrada cortada ou erro). Se o que chegou parece publicar, a chamada espera; o resto passa,
+// para uma falha aqui nunca parar o trabalho comum do agente.
+function negarSemAnalise(): void {
+  if (decidido || publicarSozinho || !(PARECE_PUBLICAR.test(recebido) || recebido.includes("mcp__"))) return;
+  decidido = true;
+  fs.writeSync(1, JSON.stringify({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Segurei esta chamada: ela parece publicar e a trava de publicação não conseguiu analisá-la agora. Tente de novo; se repetir, conte ao dono." },
+  }));
+  registrar("negou", "regra=publicar-erro sem análise");
+}
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(name);
@@ -45,6 +99,15 @@ if (codex) {
   if (v === "reinicio") soReinicio = true;
   else if (v !== "1") process.exit(0);
 }
+
+// `travaConversa: false` no descritor desliga só as regras de duração: a regra de publicar continua. No Claude vem por argumento;
+// no Codex, pela variável que o runner põe no ambiente de cada sessão.
+const soPublicar = codex ? process.env.DGCLAW_TRAVA_SO_PUBLICAR === "1" : process.argv.includes("--so-publicar");
+
+// O agente está liberado para publicar sozinho (`publicarSozinho` no runner.json, gravado só pelo Admin). No Claude vem
+// por argumento; no Codex, pela variável que o runner põe no ambiente de cada sessão (e apaga antes, para o agente não
+// a herdar de fora).
+const publicarSozinho = codex ? process.env.DGCLAW_TRAVA_PUBLICAR === "1" : process.argv.includes("--publicar-sozinho");
 
 const TETO_LOG = 256 * 1024;
 
@@ -83,7 +146,7 @@ function lerStdin(tetoMs: number): Promise<string> {
     const t = setTimeout(fim, tetoMs);
     try {
       process.stdin.setEncoding("utf8");
-      process.stdin.on("data", (c) => { dados += c; });
+      process.stdin.on("data", (c) => { dados += c; recebido = dados; });
       process.stdin.on("end", () => { clearTimeout(t); fim(); });
       process.stdin.on("error", () => { clearTimeout(t); fim(); });
     } catch { clearTimeout(t); fim(); }
@@ -156,7 +219,7 @@ const CARD_BG = codex
   : "Rode com run_in_background=true e confira o resultado depois, ou, se for demorar, abra um card (com o provedor da sua própria sessão) e siga conversando:\n" + EXEMPLO_CARD;
 
 const LIMITE_COMANDO = 10000;
-type Negativa = { regra: string; motivo: string };
+type Negativa = { regra: string; motivo: string; extra?: string };
 interface EntradaBash { command?: unknown; timeout?: unknown }
 
 // Todo `dgclaw atualizar` da chamada é avaliado, um por um.
@@ -299,9 +362,58 @@ function avaliarBash(entrada: EntradaBash, bg: boolean, completo: boolean): Nega
   return null;
 }
 
-interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown }
+interface Evento { tool_name?: unknown; tool_input?: unknown; agent_id?: unknown; cwd?: unknown; transcript_path?: unknown; prompt_id?: unknown; turn_id?: unknown }
+
+// Prazo da leitura do histórico: o hook inteiro tem 3 s, e passado esse tempo a chamada passaria (falha aberta).
+const PRAZO_HISTORICO_MS = 1500;
+
+// A regra "publicar" (docs/TRAVA-DE-PUBLICACAO.md): vale nas três sessões (principal, card e subagente) e em toda
+// chamada que publica. Só a principal, num turno aberto por mensagem do dono no chat, pode publicar.
+function avaliarPublicar(ev: Evento): Negativa | null {
+  const nome = ev.tool_name;
+  let pub: Publicacao | null = null;
+  const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash;
+  const bruto = typeof entrada.command === "string" ? entrada.command : "";
+  const ehMcp = typeof nome === "string" && nome.startsWith("mcp__");
+  const ehShell = nome === "Bash" || nome === "Monitor";
+  const separar = (t: string) => dividirSubstituicoes(t).flatMap(comandosDe);
+  try {
+    if (ehMcp) pub = analisarMcp(nome);
+    else if (ehShell && PARECE_PUBLICAR.test(bruto)) {
+      // Um comando que passa do limite não é analisado inteiro: se parece publicar, espera o dono em todos os modos.
+      pub = bruto.length > LIMITE_COMANDO
+        ? { regra: "publicar-comando-longo", oQue: `um comando com mais de ${LIMITE_COMANDO} caracteres que parece publicar e que não consigo conferir inteiro` }
+        : acharPublicacao(separar(bruto.replace(/\\\r?\n/g, "")), separar);
+    }
+  } catch (err) {
+    registrar("erro", "exceção ao analisar uma chamada que parece publicar: " + diagnostico(err) + ": a chamada espera o dono");
+    if (ehMcp || (ehShell && PARECE_PUBLICAR.test(bruto))) pub = { regra: "publicar-erro", oQue: "uma chamada que parece publicar e que não consegui analisar" };
+  }
+  if (!pub || publicarSozinho) return null;
+
+  const principal = !soReinicio && !ev.agent_id;
+  let motivoDoTurno: string;
+  if (principal) {
+    if (origemDoTurno(ev.transcript_path, codex, PRAZO_HISTORICO_MS, codex ? ev.turn_id : ev.prompt_id) === "dono") return null;
+    motivoDoTurno = "o turno atual não começou com uma mensagem do dono no chat do DG Claw (pode ser rotina, aviso, WhatsApp, colaborador, ou não consegui conferir o histórico)";
+  } else {
+    motivoDoTurno = "esta sessão é um card ou um subagente, que nunca conta como o dono presente";
+  }
+  const proximo = principal
+    ? "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create --head agente/<nome>) e pergunte ao dono, aqui no chat, se pode publicar. A resposta dele abre um turno em que a publicação é permitida."
+    : "Deixe tudo pronto num branch próprio, com o nome começando por agente/ (git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/<nome>), abra o pull request (gh pr create --head agente/<nome>) e devolva o link à conversa principal, que pergunta ao dono. A publicação só acontece depois da aprovação dele.";
+  return {
+    regra: pub.regra,
+    extra: "origem=" + (principal ? "principal-sem-dono" : ev.agent_id ? "subagente" : "card"),
+    motivo: `Segurei esta chamada: ${pub.oQue}. Publicar só com o dono presente, e ${motivoDoTurno}. ${proximo}`,
+  };
+}
 
 function decidir(ev: Evento): Negativa | null {
+  return (soPublicar ? null : decidirConversa(ev)) ?? avaliarPublicar(ev);
+}
+
+function decidirConversa(ev: Evento): Negativa | null {
   const nome = ev.tool_name;
   const entrada = (ev.tool_input && typeof ev.tool_input === "object" ? ev.tool_input : {}) as EntradaBash & { run_in_background?: unknown };
   // Chamada de subagente (tem agent_id): só as regras de autorreinício.
@@ -319,22 +431,24 @@ function decidir(ev: Evento): Negativa | null {
 }
 
 try {
-  const stdin = await lerStdin(1000);
+  const stdin = await lerStdin(2500);
   if (stdin.trim()) {
     let ev: Evento | null = null;
-    try { ev = JSON.parse(stdin) as Evento; } catch { registrar("erro", "stdin não é JSON: a chamada passou sem conferência"); }
+    try { ev = JSON.parse(stdin) as Evento; } catch { registrar("erro", "stdin não é JSON: só passa se não parecer publicar"); negarSemAnalise(); }
     if (ev && typeof ev === "object") {
       const r = decidir(ev);
+      decidido = true;
       if (r) {
         // A negativa sai ANTES do log: uma falha ou demora do diagnóstico nunca pode atrasar a decisão.
         fs.writeSync(1, JSON.stringify({
           hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.motivo },
         }));
-        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name));
+        registrar("negou", "regra=" + r.regra + " ferramenta=" + String(ev.tool_name) + (r.extra ? " " + r.extra : ""));
       }
     }
   }
 } catch (err) {
-  registrar("erro", "exceção inesperada: " + diagnostico(err) + ": a chamada passou sem conferência");
+  registrar("erro", "exceção inesperada: " + diagnostico(err) + ": só passa se não parecer publicar");
+  negarSemAnalise();
 }
 process.exit(0);

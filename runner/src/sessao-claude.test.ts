@@ -529,22 +529,23 @@ async function gruposPreToolUse(config: Record<string, unknown>, opcoes: Record<
   await s.subir("nova");
   await esperarAte(() => s.estado.status === "idle", 8_000);
   const settings = JSON.parse(fs.readFileSync(path.join(pasta, "runner-hooks", `${id}.settings.json`), "utf8"));
-  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number }[] }[], pasta };
+  return { grupos: settings.hooks.PreToolUse as { matcher: string; hooks: { command: string; timeout?: number; onFailure?: string }[] }[], pasta };
 }
 
 test("trava da conversa: a principal recebe o PreToolUse completo, apontando para o dist do runner (não para a pasta de estado)", async () => {
   const { grupos, pasta } = await gruposPreToolUse({}, {});
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g, "falta o grupo da trava da conversa");
-  assert.equal(g.matcher, "Bash|Agent|Task|Monitor");
-  assert.equal(g.hooks[0].timeout, 5);
+  assert.equal(g.matcher, "Bash|Agent|Task|Monitor|mcp__.*");
+  assert.equal(g.hooks[0].timeout, 10);
+  assert.equal(g.hooks[0].onFailure, "block");
   assert.equal(g.hooks[0].command.includes("--so-reinicio"), false);
-  assert.ok(g.hooks[0].command.includes("--provedor claude --auth assinatura"), "o hook sabe o provedor e a autenticação da sessão");
-  const script = g.hooks[0].command.match(/"([^"]*trava-conversa\.js)"/)![1];
+  assert.ok(g.hooks[0].command.includes("'--provedor' 'claude' '--auth' 'assinatura'"), "o hook sabe o provedor e a autenticação da sessão");
+  const script = g.hooks[0].command.match(/'([^']*trava-conversa\.js)'/)![1];
   assert.equal(script, caminhoDaTravaConversa());
   assert.ok(fs.existsSync(script), "o arquivo compilado existe");
   assert.equal(script.startsWith(pasta), false, "não é um arquivo da pasta de estado do agente");
-  assert.ok(g.hooks[0].command.includes(`--log "${path.join(pasta, "runner-hooks", "trava-conversa.log")}"`), "só o log fica na pasta de estado");
+  assert.ok(g.hooks[0].command.includes(`'--log' '${path.join(pasta, "runner-hooks", "trava-conversa.log")}'`), "só o log fica na pasta de estado");
   assert.equal(fs.existsSync(path.join(pasta, "runner-hooks", "trava-conversa.mjs")), false, "nada é gravado como texto na pasta de estado");
   assert.ok(grupos.some((x) => x.hooks.some((h) => h.command.includes("runner-hook.mjs"))), "o hook do runner continua");
 });
@@ -553,13 +554,25 @@ test("trava da conversa: card (sessão paralela) recebe só o modo de autorrein�
   const { grupos } = await gruposPreToolUse({}, { papel: "paralela", tipo: "bastidores", chat: "c_x" });
   const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
   assert.ok(g);
-  assert.equal(g.matcher, "Bash|Monitor");
-  assert.match(g.hooks[0].command, /--so-reinicio$/);
+  assert.equal(g.matcher, "Bash|Monitor|mcp__.*");
+  assert.match(g.hooks[0].command, /'--so-reinicio'$/);
 });
 
-test("trava da conversa: travaConversa=false no descritor a desliga", async () => {
+test("trava da conversa: travaConversa=false desliga só as regras de duração, a de publicar continua (--so-publicar)", async () => {
   const { grupos } = await gruposPreToolUse({ travaConversa: false }, {});
-  assert.equal(grupos.some((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js"))), false);
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")));
+  assert.ok(g, "o gancho continua instalado");
+  assert.match(g.hooks[0].command, /'--so-publicar'/);
+  assert.equal(g.matcher, "Bash|Monitor|mcp__.*");
+  const com = await gruposPreToolUse({}, {});
+  assert.equal(com.grupos.some((x) => x.hooks.some((h) => h.command.includes("--so-publicar"))), false, "ligada: sem --so-publicar");
+});
+
+test("trava da conversa: caminho com espaço, aspas e cifrão chega ao gancho como literal", async () => {
+  const { grupos } = await gruposPreToolUse({ publicarSozinho: true }, {});
+  const g = grupos.find((x) => x.hooks.some((h) => h.command.includes("trava-conversa.js")))!;
+  assert.match(g.hooks[0].command, /'--publicar-sozinho'$/);
+  assert.equal(g.hooks[0].command.includes('"'), false, "nenhum argumento entre aspas duplas");
 });
 
 test("permissão: Notification põe motivo permissao, e sair de waiting_input limpa o motivo", async () => {
@@ -4562,6 +4575,61 @@ test("settings por spawn: tui default no Claude", async () => {
   await c.s.subir("nova");
   const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
   assert.equal(cfg.tui, "default");
+});
+
+test("trava de publicação: com o autoteste falhando, o card não abre e a conversa principal abre com o aviso (Claude)", async () => {
+  logarClaude(amb);
+  const { trocarAutotesteParaTeste } = await import("./trava-autoteste.js");
+  trocarAutotesteParaTeste(() => ({ ok: false, motivo: "motivo de teste da trava" }));
+  try {
+    const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+    await card.s.subir("nova");
+    assert.equal(card.s.estado.status, "errored");
+    assert.equal(card.s.estado.statusReason, "runner:trava-publicacao");
+    assert.match(card.s.estado.error ?? "", /motivo de teste da trava/);
+    assert.match(card.s.estado.error ?? "", /O que fazer: /);
+    assert.equal(entradasDe(card.id).length, 0, "o Claude do card não foi aberto");
+
+    const principal = await nova();
+    await principal.s.subir("nova");
+    await esperarAte(() => entradasDe(principal.id).length >= 1, 5_000, "a principal abrir mesmo assim");
+    assert.notEqual(principal.s.estado.status, "errored");
+    await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.modo === "prompt" && String(l.texto).includes("trava-publicacao")), 15_000, "o aviso chegar à conversa principal");
+  } finally {
+    trocarAutotesteParaTeste(null);
+  }
+  // Com o autoteste de verdade (o runner compilado desta árvore), o card abre.
+  const ok = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+  await ok.s.subir("nova");
+  await esperarAte(() => entradasDe(ok.id).length >= 1, 8_000, "o card abrir com a trava funcionando");
+});
+
+test("trava de publicação: sem conseguir gravar o settings do Claude a trava vale como não instalada, o card não abre e a principal abre com o aviso", async () => {
+  logarClaude(amb);
+  // Os testes rodam como root, que ignora a permissão de pasta: a falha de gravação do settings é simulada.
+  const original = fs.writeFileSync;
+  const interativos = () => lerLinhasJson(amb.logDosClis).filter((l) => l.bin === "claude" && l.modo === "interativo").length;
+  (fs as { writeFileSync: unknown }).writeFileSync = function (this: unknown, f: unknown, ...resto: unknown[]) {
+    if (String(f).endsWith(".settings.json")) throw Object.assign(new Error("EACCES: permission denied (simulado pelo teste)"), { code: "EACCES" });
+    return (original as (...a: unknown[]) => unknown).call(fs, f, ...resto);
+  };
+  try {
+    const antes = interativos();
+    const card = await nova({}, { papel: "paralela", tipo: "card", chat: "c_x" });
+    await card.s.subir("nova");
+    assert.equal(card.s.estado.status, "errored");
+    assert.equal(card.s.estado.statusReason, "runner:trava-publicacao");
+    assert.match(card.s.estado.error ?? "", /settings/);
+    assert.equal(interativos(), antes, "o Claude do card não foi aberto");
+
+    const principal = await nova();
+    await principal.s.subir("nova");
+    assert.notEqual(principal.s.estado.status, "errored");
+    await esperarAte(() => interativos() > antes, 5_000, "a principal abrir mesmo assim");
+    await esperarAte(() => lerLinhasJson(amb.logDosClis).some((l) => l.modo === "prompt" && String(l.texto).includes("trava-publicacao")), 15_000, "o aviso chegar à conversa principal");
+  } finally {
+    (fs as { writeFileSync: unknown }).writeFileSync = original;
+  }
 });
 
 test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o mesmo texto e o 2º Enter entrega", async () => {

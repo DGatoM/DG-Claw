@@ -24,6 +24,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../logger.js";
 
+/** Toda ferramenta MCP passa pela regra "publicar" da trava da conversa (o gancho decide pelo nome do servidor e da ferramenta). */
+export const MATCHER_MCP_PUBLICAR = "mcp__.*";
+
 /** O trava-conversa.js compilado (dist/trava-conversa.js): fica na pasta do aplicativo, que o agente não grava. Serve aos dois motores. */
 export function caminhoDaTravaConversa(): string {
   return fileURLToPath(new URL("../trava-conversa.js", import.meta.url));
@@ -173,7 +176,7 @@ export function hooksDoAgente(e: EntradaDeHooks): HookDoDgclaw[] {
   if (e.travaConversa) {
     out.push({
       evento: "PreToolUse",
-      matcher: "Bash",
+      matcher: "Bash|" + MATCHER_MCP_PUBLICAR,
       command: `${prefixo}${citarParaShell(e.travaConversa.node)} ${citarParaShell(e.travaConversa.script)} --motor codex --log ${citarParaShell(e.travaConversa.log)}`,
       timeout: 5,
     });

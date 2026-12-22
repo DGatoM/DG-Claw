@@ -9,6 +9,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Os CLIs falsos não coletam cobertura: um teste que os mata com SIGKILL deixaria um arquivo pela metade, e o Node sairia com erro
+// ("Could not report code coverage") com todos os testes verdes. A coleta deste processo já começou e não muda.
+delete process.env.NODE_V8_COVERAGE;
+
 export const PASTA_DOS_CLIS_FALSOS = fileURLToPath(new URL("../test/fixtures/bin/", import.meta.url));
 
 /** Chave falsa montada sem o literal do prefixo real (um guardião do ambiente bloqueia o literal). */

@@ -525,6 +525,28 @@ Quatro coisas que não podem ser trocadas por engano:
   o texto do comando. `config.travaConversa: false` no descritor a desliga, só para os agentes de trabalho: o `runner.json` do Admin é regravado pelo `install.sh` a cada atualização, então o Admin tem a trava sempre ligada. O card do Admin mantém a identidade do Admin (as regras de segurança do host), na frente da persona do próprio card; os cards dos agentes de trabalho não herdam a identidade da principal. No Codex o mesmo script roda como `PreToolUse` do `hooks.json` do agente
   (com confiança, `--motor codex`), sem as partes de `run_in_background` e `Agent`; o modo de cada sessão vem de
   `DGCLAW_TRAVA_CONVERSA` no ambiente do Codex (`1` na principal, `reinicio` no card).
+- **A regra "publicar" da trava da conversa** (`runner/src/trava-publicar.ts` detecta, `runner/src/trava-dono.ts` lê o
+  histórico; desenho em `docs/TRAVA-DE-PUBLICACAO.md`). Vale nas três sessões (principal, card e subagente) e aceita só a
+  forma conhecida: sem o dono passam apenas o `git push [-u] --no-follow-tags --no-recurse-submodules <remoto> HEAD:refs/heads/agente/<nome>`, uma
+  lista curta de `gh` (`pr create --head agente/<nome>`, `pr view|list|diff|checks|status|comment|edit|checkout`, `issue`, `run` e `workflow`
+  `view|list|watch`, `release view|list|download`, `repo view|list|clone`, `auth status`, `search` e `gh api` só de leitura) e as
+  ferramentas MCP de leitura, pull request, branch e comentário (servidor com `github` ou `gitlab` no nome; nos outros
+  servidores só `merge_pull_request`, `create_release`, `push_files`, `create_or_update_file` e `delete_file` esperam o dono).
+  O `npm|pnpm|yarn|bun publish` espera, e `--dry-run` passa. Todo o resto espera o dono. Um comando acima de 10 mil
+  caracteres que parece publicar espera o dono em todos os modos, e uma exceção ao analisar também. Só passa na sessão
+  principal (sem `agent_id`) cujo turno atual abriu com um envelope `<dgchat>` sem `colaborador_id`: o gancho lê só a cauda
+  do transcript do Claude ou do rollout do Codex (teto de 8 MB e 1,5 s, sem seguir link nem FIFO) e decide pela
+  última mensagem de pessoa ou plataforma, e mensagem de canal marcada `isMeta` não herda o dono; sem conseguir decidir, é "sem o dono". O hook alcança toda ferramenta MCP (matcher `...|mcp__.*` nos dois motores).
+  `config.publicarSozinho: true`, gravado só por `dgclaw agente publicar-sozinho`, libera o agente (argumento
+  `--publicar-sozinho` no Claude; `DGCLAW_TRAVA_PUBLICAR=1` no ambiente do Codex, apagado antes de cada sessão). Com
+  `travaConversa: false` só as regras de duração somem, a de publicar fica. O log leva só a regra, a ferramenta e a origem
+  (`principal-sem-dono`, `card` ou `subagente`), nunca o comando. Passam por ela, porque não é um parser de shell:
+  `xargs`, script que envia por dentro e a API chamada por outro programa. O argumento literal de `bash|sh -c` é reanalisado, um nível só.
+  **Autoteste:** `node dist/trava-conversa.js --autoteste` decide quatro chamadas de verdade em processos novos (push na main e
+  `gh pr merge` negados, push em `agente/<nome>` liberado, merge pelo MCP negado) e só sai com 0 e a marca de ok se todas
+  baterem. A construção da imagem, as rotinas (`restricoes-rotina.sh`) e o runner (uma vez por processo, em `trava-autoteste.ts`)
+  o rodam. Se ele falha, ou se no Codex o gancho não foi gravado no `config.toml`, o card não abre (`statusReason`
+  `runner:trava-publicacao`) e a conversa principal abre com um recado da plataforma pedindo que o dono conserte.
 - **O `Stop` tem hooks em série**, nesta ordem: o `runner-hook.mjs` (o status), a trava de
   resposta nativa (`trava-resposta.mjs`, só nos agentes Claude) e depois cada comando de
   `config.stopHooks`. A trava cobra UMA vez por turno: se a fala que abriu o turno veio num

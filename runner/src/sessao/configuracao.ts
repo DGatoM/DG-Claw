@@ -1,3 +1,4 @@
+import { autotesteDaTrava } from "../trava-autoteste.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sessao } from "../sessao.js";
@@ -7,7 +8,7 @@ import { log } from "../logger.js";
 import { TRAVA_RESPOSTA_SOURCE } from "../trava-resposta-source.js";
 import { USO_HANDLER_SOURCE } from "../uso-handler-source.js";
 import { type ResultadoDoAmbiente, montarAmbiente, nomesDoCofre } from "../provedores/ambiente.js";
-import { caminhoDaTravaConversa, citarParaShell } from "../provedores/codex-hooks.js";
+import { MATCHER_MCP_PUBLICAR, caminhoDaTravaConversa, citarParaShell } from "../provedores/codex-hooks.js";
 import { lerCanais, pastaTelegramDesligado } from "../provedores/canais.js";
 import type { Catalogo } from "../provedores/catalogo.js";
 import type { Escolha, EscolhaEfetiva } from "../provedores/escolha.js";
@@ -111,6 +112,8 @@ export function montarCtx(s: Sessao, escolha: EscolhaEfetiva, catalogo: Catalogo
     settings,
     nonce,
     canalTelegram,
+    // Sem o settings gravado o Claude abre sem o gancho da trava de publicação (o motivo já foi para o log em escreverSettings).
+    ...(s.motor.usaHooks && settings === null ? { travaNaoInstalada: `o settings com o gancho da trava não foi gravado em ${pastaDeHooks(s)}` } : {}),
     novoId: null,
     extrasDoMotor: [],
     limpezas: [],
@@ -164,7 +167,7 @@ function statusLineDeOutroDono(s: Sessao): string | null {
   return s.descritor.config.statusLine ? "campo statusLine do descritor" : null;
 }
 
-type HookCmd = { type: string; command: string; timeout?: number };
+type HookCmd = { type: string; command: string; timeout?: number; onFailure?: "block" };
 /** Segundos que o Claude espera por um hook do runner antes de matá-lo (ver escreverSettings). */
 export const HOOK_TIMEOUT_S = 10;
 
@@ -210,23 +213,27 @@ export function escreverSettings(s: Sessao, nonce: string): string | null {
     // A trava da conversa (PreToolUse, só Claude): nega o comando em primeiro plano que deixaria a mensagem do dono
     // na fila. A principal recebe todas as regras; card (paralela) recebe só as de autorreinício. É o arquivo
     // compilado do runner (dist), na pasta do aplicativo que o agente não grava; só o log fica na pasta de estado.
-    // `travaConversa: false` no descritor a desliga.
+    // `travaConversa: false` no descritor desliga as regras da conversa, de duração e de autorreinício (--so-publicar): a regra de publicar fica.
     const preToolUse = para("PreToolUse");
-    if (s.motor.provedor === "claude" && cfg.travaConversa !== false) {
+    if (s.motor.provedor === "claude") {
+      const soPublicar = cfg.travaConversa === false;
       const { escolha } = s.lerEscolha();
       const principal = s.papel === "principal";
       const trava = caminhoDaTravaConversa();
       if (fs.existsSync(trava)) {
         const arquivoLog = path.join(dir, "trava-conversa.log");
         preToolUse.push({
-          matcher: principal ? "Bash|Agent|Task|Monitor" : "Bash|Monitor",
-          hooks: [{ type: "command", command: `"${process.execPath}" "${trava}" --log "${arquivoLog}" --provedor ${escolha.provedor} --auth ${escolha.auth}${principal ? "" : " --so-reinicio"}`, timeout: 5 } as HookCmd],
+          // onFailure (Claude Code 2.1.295 ou mais novo): gancho que não sobe ou estoura o prazo bloqueia a chamada, em vez de deixá-la passar.
+          // Só com o autoteste em ordem: com a trava quebrada, a principal precisa do terminal para o dono consertar.
+          // As ferramentas MCP que juntam pull request ou criam release passam pela regra "publicar".
+          matcher: (principal && !soPublicar ? "Bash|Agent|Task|Monitor" : "Bash|Monitor") + "|" + MATCHER_MCP_PUBLICAR,
+          hooks: [{ type: "command", command: [process.execPath, trava, "--log", arquivoLog, "--provedor", escolha.provedor, "--auth", escolha.auth, ...(principal ? [] : ["--so-reinicio"]), ...(soPublicar ? ["--so-publicar"] : []), ...(cfg.publicarSozinho === true ? ["--publicar-sozinho"] : [])].map(citarParaShell).join(" "), timeout: 10, ...(autotesteDaTrava(trava).ok ? { onFailure: "block" } : {}) } as HookCmd],
         });
       } else {
         log.erro(
           s.a("hook"),
           `não achei ${trava}`,
-          `o agente sobe normalmente, mas sem a trava que nega comando em primeiro plano que prende a conversa com o dono. ` +
+          `a trava de publicação e a que nega comando em primeiro plano não ficam instaladas (a sessão só abre se for a principal, e com um aviso). ` +
             `O runner instalado está incompleto: reconstruir com "npm run build" na pasta runner e reiniciar o agente`,
         );
       }

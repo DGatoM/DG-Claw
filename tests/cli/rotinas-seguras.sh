@@ -7,6 +7,11 @@ set -uo pipefail
 # shellcheck source=tests/cli/_comum.sh
 . "$(dirname "$0")/_comum.sh"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+# A rotina recusa rodar sem a trava de publicacao compilada (restricoes-rotina.sh): um runner/dist falso basta aqui, desde que
+# responda ao --autoteste.
+mkdir -p "$TMP/dist-falso" && printf '%s\n' 'if (process.argv.includes("--autoteste")) console.log("autoteste da trava de publicação: ok");' >"$TMP/dist-falso/trava-conversa.js"
+export DGCLAW_RUNNER_DIST="$TMP/dist-falso"
 REFL="$REPO/scripts/reflection.sh"
 
 echo "varredura: nenhum python3 - / -c / -m sem -I nos scripts"

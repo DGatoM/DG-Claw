@@ -136,6 +136,12 @@ class RotinasComSessaoMorta(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__", "legado"))
         (self.plugin / "scripts" / "_lib" / "inject.py").write_text(STUB_INJECT)
         self.pulso = self.tmp / "pulso"
+        # A rotina só roda com a trava de publicação funcionando (restricoes-rotina.sh): um runner/dist falso que
+        # responde ao --autoteste basta para estes testes, que conferem a sessão morta e não a trava.
+        self.dist = self.tmp / "dist-falso"
+        self.dist.mkdir()
+        (self.dist / "trava-conversa.js").write_text(
+            'if (process.argv.includes("--autoteste")) console.log("autoteste da trava de publicação: ok");\n')
         self.cfg = self.ws / ".dgclaw" / "config.sh"
         self.cfg.write_text(
             f'DGCLAW_WORKSPACE="{self.ws}"\nDGCLAW_SLUG=ana\nDGCLAW_NAME=Ana\n'
@@ -149,7 +155,8 @@ class RotinasComSessaoMorta(unittest.TestCase):
 
     def _rodar(self, script, **env):
         e = {**os.environ, "HOME": str(self.tmp), "DGCLAW_PULSO_DIR": str(self.pulso),
-             "DGCLAW_HEARTBEAT_FORCE": "1", **{k: str(v) for k, v in env.items()}}
+             "DGCLAW_HEARTBEAT_FORCE": "1", "DGCLAW_RUNNER_DIST": str(self.dist),
+             **{k: str(v) for k, v in env.items()}}
         e.pop("DGCLAW_REFLECT_MODE", None)
         e.pop("DGCLAW_INJECT_DRYRUN", None)
         r = subprocess.run(["bash", str(self.plugin / "scripts" / script), str(self.cfg)],

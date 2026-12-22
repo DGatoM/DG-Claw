@@ -236,6 +236,12 @@ export interface AgentConfig {
    */
   travaConversa?: boolean;
   /**
+   * Libera o agente para publicar sozinho (git push para o branch principal ou tag, merge de pull request, release,
+   * npm publish). Só o Admin grava (`dgclaw agente publicar-sozinho`); sem ele, só o dono presente na conversa
+   * principal publica (docs/TRAVA-DE-PUBLICACAO.md). Vale com `travaConversa` ligado.
+   */
+  publicarSozinho?: boolean;
+  /**
    * A pasta do PROJETO a que este card pertence, quando ela não é o `cwd`.
    *
    * Existe por causa do card do gestor (Fase 1.6a). O board agrupa por pasta, e o

@@ -159,6 +159,87 @@ afirma "eco: a busca de memoria roda sem MCP (--strict-mcp-config)" grep -q '\[-
 afirma "eco: a busca de memoria roda um turno so (--max-turns 1)" grep -q '\[--max-turns\] \[1\]' "$CHAMADAS.argv"
 rm -rf "$PLUGIN/scripts/memory_index" "$WS/.dgclaw/memory_index" "$WS/working-memory.md" "$CHAMADAS.argv"
 
+echo "trava de publicacao: o gancho vai junto em toda rotina, com ou sem restricao"
+rm -f "$TMP/restricoes.json"
+printf '{"config":{}}\n' >"$ETC/runner.json"
+gancho() {
+    env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$DIST" \
+        ${1:+RESTRICAO_SETTINGS_BASE="$1"} \
+        bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l.log'; printf '%s\n' \"\${RESTRICAO_DENY_ARGS[@]}\""
+}
+gancho >"$TMP/g.txt" 2>&1
+afirma "sem restricao: vai um --settings" grep -qx -- '--settings' "$TMP/g.txt"
+afirma "sem restricao: o gancho e o da trava, no modo sem dono" grep -q "trava-conversa.js' '--log' '.*' '--so-reinicio'" "$TMP/g.txt"
+nega "sem restricao e sem liberacao: nao leva --publicar-sozinho" grep -q -- '--publicar-sozinho' "$TMP/g.txt"
+mkdir -p "$TMP/repo-gancho/.git/refs/remotes/origin"
+printf 'ref: refs/heads/feat/x\n' >"$TMP/repo-gancho/.git/HEAD"
+# O gancho de verdade, rodando como o Claude o chamaria: push na main negado, push de branch proprio passa.
+CMD_GANCHO="$(grep -h '^{' "$TMP/g.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD_GANCHO" >"$TMP/h1.txt" 2>&1
+afirma "o gancho nega git push origin main na rotina" grep -q '"permissionDecision":"deny"' "$TMP/h1.txt"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/x"},"cwd":"%s"}' "$TMP/repo-gancho" | bash -c "$CMD_GANCHO" >"$TMP/h2.txt" 2>&1
+nega "o gancho deixa passar o push de branch proprio na forma aceita" grep -q deny "$TMP/h2.txt"
+printf '{"config":{"publicarSozinho":true}}\n' >"$ETC/runner.json"
+gancho >"$TMP/g.txt" 2>&1
+afirma "com publicarSozinho no runner.json: o gancho leva --publicar-sozinho" grep -q -- "'--so-reinicio' '--publicar-sozinho'" "$TMP/g.txt"
+gancho '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"gancho-da-rotina"}]}]}}' >"$TMP/g.txt" 2>&1
+afirma "a rotina que ja tem um gancho proprio fica com os dois" grep -q 'gancho-da-rotina.*trava-conversa.js' "$TMP/g.txt"
+gancho '{"autoMemoryEnabled": false}' >"$TMP/g.txt" 2>&1
+afirma "o --settings da rotina e mantido junto com o gancho" grep -q '"autoMemoryEnabled":false.*"hooks"' "$TMP/g.txt"
+printf 'nao e json\n' >"$ETC/runner.json"
+gancho >"$TMP/g.txt" 2>&1
+nega "runner.json ilegivel: nada de liberacao" grep -q -- '--publicar-sozinho' "$TMP/g.txt"
+
+echo "trava de publicacao: falha fechada e caminhos citados"
+rm -f "$TMP/restricoes.json"
+printf '{"config":{}}\n' >"$ETC/runner.json"
+RC=0
+env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$TMP/sem-runner-nenhum" \
+    bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l2.log'" 2>"$TMP/err2.txt" || RC=$?
+nega "sem o trava-conversa.js compilado: a rotina nao roda" test "$RC" -eq 0
+afirma "sem o trava-conversa.js: diz o que fazer" grep -q 'O que fazer' "$TMP/err2.txt"
+if [ ! -f /opt/dgclaw/app/runner/dist/trava-conversa.js ]; then
+    afirma "sem o trava-conversa.js: o log registra a recusa" grep -q 'RECUSADA' "$TMP/l2.log"
+fi
+# O autoteste do gancho: modulo faltando ou cortado, e gancho que nao nega, recusam a rotina (o motor nao e chamado).
+recusa_rotina() {
+    local dist="$1" log="$2"
+    env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$dist" \
+        bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$log'" 2>"$TMP/err-auto.txt"
+}
+if [ ! -f /opt/dgclaw/app/runner/dist/trava-conversa.js ]; then
+    SEM_DONO="$TMP/dist-sem-dono"; mkdir -p "$SEM_DONO"; cp -r "$DIST/." "$SEM_DONO/"; rm -f "$SEM_DONO/trava-dono.js"
+    nega "sem o trava-dono.js: a rotina nao roda" recusa_rotina "$SEM_DONO" "$TMP/l-auto1.log"
+    afirma "sem o trava-dono.js: diz que o autoteste falhou e o que fazer" grep -q 'autoteste da trava de publicacao falhou.*O que fazer' "$TMP/err-auto.txt"
+    SEM_PUB="$TMP/dist-sem-publicar"; mkdir -p "$SEM_PUB"; cp -r "$DIST/." "$SEM_PUB/"; rm -f "$SEM_PUB/trava-publicar.js"
+    nega "sem o trava-publicar.js: a rotina nao roda" recusa_rotina "$SEM_PUB" "$TMP/l-auto2.log"
+    CORTADO="$TMP/dist-cortado"; mkdir -p "$CORTADO"; cp -r "$DIST/." "$CORTADO/"; head -c 700 "$DIST/trava-publicar.js" >"$CORTADO/trava-publicar.js"
+    nega "trava-publicar.js cortado: a rotina nao roda" recusa_rotina "$CORTADO" "$TMP/l-auto3.log"
+    PRINC="$TMP/dist-principal-cortado"; mkdir -p "$PRINC"; cp -r "$DIST/." "$PRINC/"; head -c 900 "$DIST/trava-conversa.js" >"$PRINC/trava-conversa.js"
+    nega "trava-conversa.js cortado (sai 0 sem a marca de ok): a rotina nao roda" recusa_rotina "$PRINC" "$TMP/l-auto4.log"
+    afirma "a recusa fica no log da rotina" grep -q 'RECUSADA' "$TMP/l-auto4.log"
+fi
+FALSO_RUIM="$TMP/dist-falso-ruim"; mkdir -p "$FALSO_RUIM"; printf '%s\n' 'process.exit(1);' >"$FALSO_RUIM/trava-conversa.js"
+nega "gancho que falha no autoteste: a rotina nao roda" recusa_rotina "$FALSO_RUIM" "$TMP/l-auto5.log"
+# O gancho tem log proprio (sufixo .trava), para girar o arquivo sem mexer no log da rotina.
+gancho >"$TMP/g-log.txt" 2>&1
+printf '{"config":{}}\n' >"$ETC/runner.json"
+gancho >"$TMP/g-log.txt" 2>&1
+afirma "o gancho grava num log proprio ao lado do log da rotina" grep -q "'--log' '$TMP/l.log.trava'" "$TMP/g-log.txt"
+nega "o gancho nao grava no proprio log da rotina" grep -q "'--log' '$TMP/l.log'" "$TMP/g-log.txt"
+afirma "o matcher cobre toda ferramenta MCP" grep -q 'Bash|Monitor|mcp__\.\*' "$TMP/g-log.txt"
+
+# Caminho com espaco, aspas simples e cifrao vira literal no comando do gancho.
+ESTRANHO="$TMP/pasta com 'aspas' e \$cifrao"
+mkdir -p "$ESTRANHO"
+cp -r "$DIST/." "$ESTRANHO/"
+env HOME="$CASA" RUNNER_AGENT_FILE="$ETC/runner.json" RUNNER_RESTRICOES_FILE="$TMP/restricoes.json" DGCLAW_RUNNER_DIST="$ESTRANHO" \
+    bash -c ". '$REPO/scripts/_lib/restricoes-rotina.sh'; restricoes_conferir_rotina teste '$TMP/l3.log'; printf '%s\n' \"\${RESTRICAO_DENY_ARGS[@]}\"" >"$TMP/g3.txt" 2>&1
+CMD3="$(grep -h '^{' "$TMP/g3.txt" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(JSON.parse(t).hooks.PreToolUse[0].hooks[0].command))')"
+afirma "o comando do gancho nao tem aspas duplas" test "${CMD3#*\"}" = "$CMD3"
+printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main"},"cwd":"%s"}' "$TMP" | bash -c "$CMD3" >"$TMP/h3.txt" 2>&1
+afirma "com caminho estranho o gancho roda e nega o push na main" grep -q '"permissionDecision":"deny"' "$TMP/h3.txt"
+
 echo
 echo "Restricoes das rotinas autonomas: $PASSOU ok, $FALHOU falha(s)."
 [ "$FALHOU" -eq 0 ]

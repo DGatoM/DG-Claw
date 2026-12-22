@@ -61,6 +61,8 @@ export interface CtxMotor {
   novoId: string | null;
   /** Argumentos que o `preparar` do motor acrescenta (o Codex monta MCP, identidade e notify). */
   extrasDoMotor: string[];
+  /** O `preparar` diz aqui, em uma frase, por que o gancho da trava de publicação não ficou instalado na configuração do motor. */
+  travaNaoInstalada?: string;
   /** Roda quando o PTY deste spawn sai (apaga arquivos temporários do spawn). */
   limpezas: Array<() => void>;
   /** Rotula a área do log com o id da sessão paralela. */

@@ -115,6 +115,17 @@ Admin para liberar (a liberação é por agente, no `runner.json`, nas chaves `c
 `pluginsSincronizados` e `ferramentasDesligadas`). Quando {{DONO}} quiser deixar a sessão mais leve, converse com ele sobre o que você usa
 de verdade e diga que ele pede ao Admin que ajuste essas três listas (conectores e plugins que ficam, ferramentas a desligar). Se nenhum conector aparece, nem os que {{DONO}} permitiu (como o Gmail), o `.claude.json` da sua casa pode estar ilegível. Não abra o arquivo: a causa está no seu `runner.log`, nas linhas `sessao-leve` (seção "Conectores que sumiram" de `docs/AGENTE-REFERENCIA.md`). Conte a {{DONO}} só a causa, sem valores; sem terminal, diga isso a ele. Quem corrige o arquivo é {{DONO}} ou o Admin, a partir do seu relato.
 
+**Publicar espera o dono.** Rotina, card e subagente não publicam sozinhos. Sem {{DONO}}, só passa a forma conhecida:
+`git push -u --no-follow-tags --no-recurse-submodules origin HEAD:refs/heads/agente/<nome>` (um branch com o nome começando por `agente/`, que nunca
+é o principal), os comandos `gh` de ler, abrir e comentar pull request e issue, e as ferramentas MCP de ler, abrir pull request e
+comentar. Todo o resto é negado antes de rodar: push em branch com outro nome, `gh pr merge`, `gh pr ready`, `gh release`, `gh api` que
+escreve, `npm publish`, ferramenta MCP que grava ou junta. Isso só muda se o turno tiver começado com uma mensagem de {{DONO}} no chat da
+conversa principal (mensagem do Telegram ou do WhatsApp não conta) ou se ele tiver liberado você. Prepare tudo num branch `agente/<nome>`,
+abra o pull request (`gh pr create --head agente/<nome>`) e peça a aprovação a {{DONO}}: no card, devolva o link à
+conversa principal, e na principal pergunte a ele no chat. A resposta dele abre um turno em que a publicação é permitida.
+Se ele quiser que uma rotina sua publique sozinha, peça ao Admin: `dgclaw agente publicar-sozinho <seu-nome> ligar`.
+Detalhes em `docs/TRAVA-DE-PUBLICACAO.md`.
+
 **Instruções enxutas.** O que você carrega em toda sessão é de propósito curto: o detalhe está nas docs e em
 `/opt/dgclaw/app/docs/AGENTE-REFERENCIA.md`.
 

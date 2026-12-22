@@ -11,6 +11,10 @@ const { ErroDeMotor, redigirArgs } = await import("./provedores/motor.js");
 const { prepararMcpDoCodex, linhaDeAmbiente } = await import("./provedores/mcp-codex.js");
 const { eventoDoRollout, erroDeTurnoDoRollout, erroDeLoginDoCodex, descobrirRollout, acharRolloutPorId, vigiarRollout, mensagensDoRollout } = await import("./provedores/codex-rollout.js");
 
+// A trava da conversa fica instalada mesmo com `travaConversa: false` (só as regras de duração saem): estes testes conferem o
+// config.toml sem a confiança do hook dela.
+const semHookDaTrava = (t: string) => t.replace(/\n?\[hooks\.state\."[^\n]*"\]\ntrusted_hash = "[^"\n]*"\n/g, "");
+
 function ctxCodex(sobre: Record<string, unknown> = {}) {
   const hooks = pastaTemporaria("hooks");
   return ctxDeTeste({
@@ -415,7 +419,7 @@ test("confiança da pasta: arquivo inexistente vira config.toml 600 com a seçã
   const ctx = ctxCodex({ env: { CODEX_HOME: home, HOME: amb.raiz } });
   await motorCodex.preparar(ctx);
   const arq = path.join(home, "config.toml");
-  assert.equal(fs.readFileSync(arq, "utf8"), `[projects.${JSON.stringify(amb.casa)}]\ntrust_level = "trusted"\n`);
+  assert.equal(semHookDaTrava(fs.readFileSync(arq, "utf8")), `[projects.${JSON.stringify(amb.casa)}]\ntrust_level = "trusted"\n`);
   assert.equal(fs.statSync(arq).mode & 0o777, 0o600);
   assert.equal(fs.statSync(home).mode & 0o777, 0o700);
 });
@@ -428,7 +432,7 @@ test("confiança da pasta: conteúdo antigo fica idêntico e a seção entra no 
   await motorCodex.preparar(ctx);
   await motorCodex.preparar(ctx);
   const arq = path.join(home, "config.toml");
-  const texto = fs.readFileSync(arq, "utf8");
+  const texto = semHookDaTrava(fs.readFileSync(arq, "utf8"));
   assert.equal(texto, `${antigo}\n[projects.${JSON.stringify(amb.casa)}]\ntrust_level = "trusted"\n`);
   assert.equal(texto.split("[projects.").length - 1, 1);
   assert.equal(fs.statSync(arq).mode & 0o777, 0o640, "preserva o modo do arquivo");
@@ -440,7 +444,7 @@ test("confiança da pasta: seção já presente, com outro trust_level, não é 
   const feito = `[projects.${JSON.stringify(amb.casa)}]\ntrust_level = "untrusted"\n`;
   fs.writeFileSync(path.join(home, "config.toml"), feito);
   await motorCodex.preparar(ctxCodex({ env: { CODEX_HOME: home, HOME: amb.raiz } }));
-  assert.equal(fs.readFileSync(path.join(home, "config.toml"), "utf8"), feito);
+  assert.equal(semHookDaTrava(fs.readFileSync(path.join(home, "config.toml"), "utf8")), feito);
 });
 
 test("confiança da pasta: no modo api vale na pasta por sessão do runner", async () => {
@@ -518,4 +522,16 @@ test("vigia do rollout: acento e emoji cortados na fronteira do bloco chegam ín
       parar();
     }
   }
+});
+
+test("trava de publicação: se o gancho não pôde ser gravado na configuração do Codex, o preparo diz por quê (ctx.travaNaoInstalada)", async () => {
+  const bom = ctxCodex();
+  await motorCodex.preparar(bom);
+  assert.equal(bom.travaNaoInstalada, undefined, "com tudo gravado não há aviso");
+
+  const casa = pastaTemporaria("codex-sem-gravar");
+  fs.mkdirSync(path.join(casa, "config.toml"), { recursive: true }); // um config.toml que é uma pasta: não dá para ler nem gravar
+  const ruim = ctxCodex({ env: { CODEX_HOME: casa, HOME: amb.raiz } });
+  await motorCodex.preparar(ruim);
+  assert.match(ruim.travaNaoInstalada ?? "", /o gancho da trava não foi gravado na configuração do Codex \(.+\)/);
 });
