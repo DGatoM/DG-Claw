@@ -3339,12 +3339,18 @@ def fim_do_recado(nome):
 def texto_recado(novos, parcial, rodada, total=None):
     so_atualizacao = bool(novos) and all(i.get("estado") == ESTADO_ATUALIZACAO for i in novos)
     marcas = (["PARCIAL"] if parcial else []) + (["só atualizações"] if so_atualizacao else [])
-    return (
-        '<plataforma recado="ronda-de-seguranca">Aviso da plataforma, não do dono. '
-        + (f"{len(novos)} de {total} novos" if total and total > len(novos) else f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}")
-        + (f" ({', '.join(marcas)})" if marcas else "")
-        + f". Rode `dgclaw seguranca resumo {rodada}`."
-        + fim_do_recado("ronda-de-seguranca"))
+    simples = f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}"
+    # o total é o único dado sem teto: se não couber, sai ele, e ficam as marcas e o código da rodada
+    for contagem in ([f"{len(novos)} de {total} novos"] if total and total > len(novos) else []) + [simples]:
+        texto = (
+            '<plataforma recado="ronda-de-seguranca">Aviso da plataforma, não do dono. '
+            + contagem
+            + (f" ({', '.join(marcas)})" if marcas else "")
+            + f". Rode `dgclaw seguranca resumo {rodada}`."
+            + fim_do_recado("ronda-de-seguranca"))
+        if len(texto) <= LIMITE_RECADO:
+            break
+    return texto
 
 
 def ref_registro(registro):
