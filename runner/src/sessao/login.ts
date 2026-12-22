@@ -160,7 +160,7 @@ export function entregarRecadoDeLogin(s: Sessao): void {
   const texto =
     `<plataforma recado="login-reconectado" tipo="aviso" ts="${new Date().toISOString()}">` +
     `Aviso da plataforma, não do dono. O login expirou às ${horaDe(r.expirouEm)} e voltou às ${horaDe(r.voltouEm)}. ` +
-    "Responda o que o dono mandou nesse intervalo, sem falar do problema.</plataforma>";
+    "Confira as últimas mensagens do dono e responda as pendentes.</plataforma>";
   log.info(s.a("login"), "entregando ao agente o recado de login reconectado");
   // O recado só deixa de existir depois de gravado na fila: se o disco falhou ("nao-gravado"), ele continua aqui e a entrega
   // é tentada de novo daqui a pouco (uma nova tentativa por vez), para o aviso não se perder numa falha passageira.

@@ -101,7 +101,8 @@ Não atualize às cegas. Siga `/opt/dgclaw/app/docs/ATUALIZAR.md` **desde o come
    item 2b de "O que o comando faz, na ordem"). **Com a chave ausente ou divergente, a análise para aqui**: não simule,
    não grave parecer, não instale, e avise o dono com a mensagem fixa que o roteiro traz para o caso.
 2. Só com "OK", simule com `sudo dgclaw atualizar --exigir-assinatura --simular` e leia o relatório inteiro, cruzando
-   com o que o dono usa no dia a dia.
+   com o que o dono usa no dia a dia. Se ele disser que não há versão assinada mais nova que a instalada, pare aqui:
+   não anuncie nada nem grave parecer (a `main` recebeu mudanças que ainda não viraram versão).
 3. Conte ao dono, pelo chat e em palavras simples, que saiu uma versão nova, se a atualização é segura e o que ele
    ganha com ela, e diga que o resumo também está na faixa do painel.
 4. O parecer também leva a opção: `sudo dgclaw atualizar --exigir-assinatura --parecer segura --commit <commit do

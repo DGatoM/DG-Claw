@@ -107,6 +107,9 @@ case "$*" in
 esac
 SH
 chmod +x "$TMP/stubs/systemctl" "$TMP/stubs/curl"
+# sem os substitutos, o script reiniciaria o Admin de verdade desta maquina
+[ "$(PATH="$TMP/stubs:$PATH" command -v systemctl) $(PATH="$TMP/stubs:$PATH" command -v curl)" = "$TMP/stubs/systemctl $TMP/stubs/curl" ] \
+    || { echo "avisos-admin: os substitutos de systemctl e curl nao ficaram no PATH; parei antes de chamar o script." >&2; exit 1; }
 echo token-de-teste >"$TMP/token"
 for nome in atualizar voltar; do
     CORPO="$TMP/corpo.json" PATH="$TMP/stubs:$PATH" bash "$REPO/lib/reiniciar-admin.sh" \

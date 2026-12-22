@@ -3860,7 +3860,8 @@ def _rodada(cfg, sem_avisar):
         rodada = momento.strftime("%Y%m%dT%H%M%SZ")
         grava_json(os.path.join(c["rodadas"], rodada + ".json"), {**doc, "avisados": [o["id"] for o in lista_recado]}, 0o600)
         for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-MAX_RODADAS]:
-            os.unlink(os.path.join(c["rodadas"], velha))
+            if velha != rodada + ".json":   # com o relógio atrasado, a rodada de agora seria a "mais velha"
+                os.unlink(os.path.join(c["rodadas"], velha))
         # --- recado: só com coincidência nova; dia sem nada novo não aciona IA nenhuma
         est["sem_fonte"] = sem_fonte[:50]
         est["omitidos_nivel3"] = omitidos_n3
