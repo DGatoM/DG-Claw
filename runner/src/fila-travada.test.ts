@@ -148,6 +148,25 @@ test("terminal novo: o que com certeza não saiu volta na frente e a fila sai na
   assert.deepEqual(s.retidos.map((i) => i.texto), ["incerto comum"]);
 });
 
+test("aviso longo com emoji parado no meio da colagem: o reinício é liberado sozinho, e o aviso e a mensagem do dono saem na ordem", async () => {
+  process.env.FAKE_PERDE_CAIXA_AO_DIGITAR = "1";
+  const { s, id } = await ociosa().finally(() => delete process.env.FAKE_PERDE_CAIXA_AO_DIGITAR);
+  const aviso = `🛡️ RONDA DE SEGURANÇA ⚠️ PARCIAL ${"🔴 falha nova no servidor 📅 publicada hoje ✅ há correção ".repeat(10)}fim`;
+  s.enfileirarQuandoOcioso(aviso);
+  await esperarAte(() => s.retidos.some((i) => i.naoEnviado), 6_000, "a colagem parar no meio");
+  assert.notEqual(s.digitacaoSuspensaEm, null);
+  s.enfileirarQuandoOcioso("mensagem do dono");
+  await esperarAte(() => s.filaTravada !== null, 6_000, "a trava ser percebida");
+  assert.equal(s.filaTravada!.total, 2);
+  assert.equal(await aindaTravada(s, s.filaTravada!.desde), true, "o painel pode reiniciar sem ninguém pedir");
+  assert.equal(prompts(id).length, 0);
+  s.parar("teste");
+  await s.subir("retomar");
+  await esperarAte(() => prompts(id).length === 2, 40_000, "os dois saírem");
+  assert.deepEqual(prompts(id), [aviso, "mensagem do dono"]);
+  assert.equal(s.retidos.length, 0);
+});
+
 test("escrita do dono no terminal tira a marca de não enviado, também no disco", async () => {
   process.env.FAKE_PERDE_CAIXA_AO_DIGITAR = "1";
   const { s } = await ociosa().finally(() => delete process.env.FAKE_PERDE_CAIXA_AO_DIGITAR);

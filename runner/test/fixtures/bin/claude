@@ -165,9 +165,21 @@ let ignorarEnters = Number(process.env.FAKE_IGNORA_ENTER || 0);
 // FAKE_ILEGIVEL_APOS_ENTER=1: depois do primeiro Enter a tela deixa de mostrar a caixa (e não volta).
 // FAKE_ILEGIVEL_POR_MS=n: o mesmo, mas a caixa volta, com o que estiver nela, depois de n ms.
 let ilegivel = false;
+// FAKE_PAINEL_MS=n: três subagentes em segundo plano. O painel deles, abaixo da caixa, faz a tela inteira ser redesenhada a cada n ms,
+// e a quebra de linha colada fica no texto, como no Claude Code. O quadro termina com o cursor subindo de volta para a caixa.
+const painel = Number(process.env.FAKE_PAINEL_MS || 0);
+let segundos = 0;
+function quadroComPainel(borda) {
+  const abaixo = [borda, "  \u23f5\u23f5 bypass permissions on (shift+tab to cycle)", "", "  \u25cf main"];
+  for (const n of [1, 2, 3]) abaixo.push("  \u25ef general-purpose  Conferir parte " + n + "   " + segundos + "s \u00b7 \u2191 271 tokens");
+  const caixa = linha.split("\n").map((l, i) => (i ? "  " : "\u276f ") + l);
+  return "\u001b[2J\u001b[H" + [borda, ...caixa, ...abaixo].join("\r\n") + "\r\n\u001b[3G\u001b[" + (abaixo.length + 1) + "A";
+}
+if (painel) setInterval(() => { segundos += 1; desenharCaixa(); }, painel);
 function desenharCaixa() {
   if (ilegivel) return process.stdout.write("\u001b[2J\u001b[Htela em movimento\r\n");
   const borda = BORDA.slice(0, process.stdout.columns || BORDA.length);
+  if (painel) return process.stdout.write(quadroComPainel(borda));
   // FAKE_PERDE_CAIXA_AO_DIGITAR=1: depois de receber texto a tela deixa de mostrar a caixa de composição.
   if (process.env.FAKE_PERDE_CAIXA_AO_DIGITAR && linha) return process.stdout.write("\u001b[2J\u001b[Htela sem caixa\r\n");
   process.stdout.write("\u001b[2J\u001b[H" + borda + "\r\n\u276f " + linha + "\r\n" + borda + "\r\n? for shortcuts" + avisoNoRodape + "\r\n" + CURSOR_NA_CAIXA);
@@ -196,7 +208,9 @@ process.stdin.on("data", (d) => {
   }
   if (process.env.FAKE_REGISTRA_TELA) registrar({ modo: "entrada", bytes: d.length });
   for (const ch of d.toString()) {
-    if (ch === "\r" || ch === "\n") {
+    if (painel && ch === "\n") {
+      linha += ch;
+    } else if (ch === "\r" || ch === "\n") {
       if (process.env.FAKE_REGISTRA_TELA || process.env.FAKE_AVISO_INVISIVEL) registrar({ modo: "enter" });
       if ((process.env.FAKE_ILEGIVEL_APOS_ENTER || process.env.FAKE_ILEGIVEL_POR_MS) && !jaFicouIlegivel) {
         jaFicouIlegivel = ilegivel = true;
