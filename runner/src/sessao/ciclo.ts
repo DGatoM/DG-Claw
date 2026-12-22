@@ -15,7 +15,9 @@ import { configDirDoClaude } from "../provedores/claude.js";
 import { codexHomeDe } from "../provedores/codex.js";
 import { inspecionarArquivoDaSessao } from "../transcript.js";
 import { cancelarQuietoDeBoot, cancelarStopPendente } from "./eventos.js";
-import { cancelarReintentoDaFila, devolverSemRecibo } from "./fila.js";
+import { cancelarReintentoDaFila, devolverNaoEnviados, devolverSemRecibo } from "./fila.js";
+import { limparFilaTravada, vigiarFilaTravada } from "./fila-travada.js";
+import { usarLargurasDoClaude } from "./larguras.js";
 import { conferirLoginExpiradoNoTranscript, encerrarIncidenteDeLogin } from "./login.js";
 import { semAnsi } from "./telas.js";
 import { aoReceberDados, descarregarMascara } from "./terminal.js";
@@ -361,6 +363,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   // Um emulador por spawn, do mesmo tamanho do PTY: a tela do terminal novo começa limpa, e o anterior é descartado.
   s.emulador?.dispose();
   s.emulador = new Terminal({ cols: COLUNAS_DO_TERMINAL, rows: linhasDoTerminal(s.motor.provedor), scrollback: 200, allowProposedApi: true });
+  if (s.motor.provedor === "claude") usarLargurasDoClaude(s.emulador);
   s.emuladorNaoConfiavel = null;
   s.emuladorPendente = 0;
   s.ptyPausadoPeloEmulador = false;
@@ -369,6 +372,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o
   // recibo dependem disso).
   s.hooksVivos = false;
+  s.subagentePerdido = false;
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;
@@ -376,11 +380,14 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   // tratado como ambíguo e retido como incerto.
   s.enterManualPendente = null;
   s.mudar({ status: "spawning", statusReason: "runner:spawn" });
+  // O terminal é novo e a caixa dele está vazia: o que com certeza não saiu no anterior volta para a frente da fila.
+  devolverNaoEnviados(s);
   // O id da conversa só vale para este CLI e esta conta: grava de quem é, para o boot seguinte decidir.
   gravarEstado({ escolha: ctx.escolha }, s.arquivoDeEstado);
 
   const pararVigias: Array<() => void> = [];
   if (s.motor.provedor === "codex") pararVigias.push(vigiarRolloutDoCodex(s, esteProc, ctx, rolloutDaRetomada));
+  pararVigias.push(vigiarFilaTravada(s, esteProc));
 
   // Uma máscara por spawn: o que o CLI escreve passa por ela antes de chegar ao buffer da tela e ao painel.
   const mascara = new MascaraDeFluxo(s.segredosParaMascara());
@@ -534,6 +541,7 @@ export function parar(s: Sessao, motivo: string, statusReason?: string): void {
   s.proc = null;
   s.subagentesAtivos.clear();
   s.encerrando = false;
+  limparFilaTravada(s, "o terminal foi encerrado");
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);
   devolverSemRecibo(s, "o terminal foi encerrado antes do recibo");
@@ -729,6 +737,8 @@ function grupoVivo(pgid: number): boolean {
 
 /** Prazo máximo que subir() espera um PTY largado por parar() sair e ter o grupo varrido. */
 const PRAZO_SAIDA_PENDENTE_MS = 8_000;
+/** Um CLI parado não atende ao SIGHUP de parar(): passado este prazo sem sair, o grupo dele recebe SIGKILL. O mesmo prazo de pararEEsperar(). */
+const PRAZO_ATE_O_SIGKILL_MS = 5_000;
 
 /** A varredura de cada PTY, para o onExit dele esperar a DELE e não a que estiver em curso. */
 const varreduraDoPty = new WeakMap<object, Promise<void>>();
@@ -742,6 +752,15 @@ function registrarSaidaPendente(s: Sessao, antigo: Sessao["proc"]): void {
   s.pidsPendentes.add(pid);
   const pend = new Promise<void>((resolve) => {
     let saiu = false;
+    const forcar = setTimeout(() => {
+      if (saiu || !grupoVivo(pid)) return;
+      log.aviso(s.a("pty"), `o processo antigo (pid ${pid}) não saiu em ${PRAZO_ATE_O_SIGKILL_MS / 1000}s com o SIGHUP; mandei SIGKILL no grupo dele`);
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // o grupo pode ter acabado entre o teste e o kill; o prazo abaixo confere
+      }
+    }, PRAZO_ATE_O_SIGKILL_MS);
     const prazo = setTimeout(() => {
       // Saída já chegou: a varredura está em curso e é ela que resolve (o prazo não pode passar na frente).
       if (saiu) return;
@@ -751,6 +770,7 @@ function registrarSaidaPendente(s: Sessao, antigo: Sessao["proc"]): void {
     // O listener do spawn (que inicia a varredura) foi registrado antes deste, então já rodou.
     antigo.onExit(() => {
       saiu = true;
+      clearTimeout(forcar);
       void (async () => {
         await varreduraDoPty.get(antigo);
         clearTimeout(prazo);
@@ -811,6 +831,7 @@ export function aoSair(s: Sessao, exitCode: number, signal?: number): void {
   log.info(s.a("pty"), `PTY saiu (código ${exitCode}${signal ? `, sinal ${signal}` : ""})`);
   s.proc = null;
   s.subagentesAtivos.clear();
+  limparFilaTravada(s, "o terminal saiu");
   cancelarStopPendente(s);
   cancelarQuietoDeBoot(s);
   cancelarReintentoDaFila(s);

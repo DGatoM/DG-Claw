@@ -2641,6 +2641,7 @@ test("envio direto curto: o cliente desiste durante a espera da tela dentro de e
     restaurar();
   }
   assert.equal(desistiu, true, "a espera da tela rodou");
+  assert.ok(s.escritaDeForaEm >= s.spawnEm, "o texto que ficou só na caixa segura o reinício automático");
   assert.deepEqual(escritas, ["curto-que-o-cliente-largou-na-tela"], "só o texto, nenhum Enter");
   assert.notEqual(s.digitacaoSuspensaEm, null, "suspensa por rascunho: o texto ficou na caixa");
 });
@@ -3031,7 +3032,7 @@ test("PTY e emulador do Claude sobem com linhasDoTerminal('claude') linhas e COL
   restaurar();
 });
 
-test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor caixa-com-rascunho e nada escrito; caixa vazia e terminal quieto => levanta a suspensão e segue", async () => {
+test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor caixa-com-rascunho e nada escrito; rascunho que aparece durante as leituras => continua suspensa; caixa vazia => levanta a suspensão e segue", async () => {
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { ErroDeMotor } = await import("./provedores/motor.js");
   s.digitacaoSuspensaEm = Date.now();
@@ -3040,11 +3041,15 @@ test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor
   await assert.rejects(s.digitarEEnviar("direto-com-rascunho"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:caixa-com-rascunho" && /terminal do agente/.test(e.comoResolver));
   assert.deepEqual(escritas, []);
   assert.notEqual(s.digitacaoSuspensaEm, null);
-  // Caixa vazia, mas o terminal acabou de escrever: ainda não se confia na leitura.
+  // Caixa vazia, mas o terminal acabou de escrever: uma leitura só não basta. O rascunho que aparece durante as leituras mantém a suspensão.
   await alimentarTela(s, CAIXA_VAZIA);
   s.ultimaSaidaEm = Date.now();
+  setTimeout(() => { s.ultimaSaidaEm = Date.now(); void alimentarTela(s, caixaCom("rascunho-que-chegou")); }, 200);
   await assert.rejects(s.digitarEEnviar("direto-terminal-barulhento"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:caixa-com-rascunho");
+  assert.deepEqual(escritas, []);
+  assert.notEqual(s.digitacaoSuspensaEm, null);
   // Caixa vazia e quieto: segue.
+  await alimentarTela(s, CAIXA_VAZIA);
   s.ultimaSaidaEm = Date.now() - 5_000;
   setTimeout(() => (s.promptsAceitos += 1), 300);
   assert.equal(await s.digitarEEnviar("direto-com-caixa-vazia"), true);
@@ -4557,4 +4562,25 @@ test("settings por spawn: tui default no Claude", async () => {
   await c.s.subir("nova");
   const cfg = JSON.parse(fs.readFileSync(path.join(c.pasta, "runner-hooks", `${c.s.id}.settings.json`), "utf8"));
   assert.equal(cfg.tui, "default");
+});
+
+test("caractere invisível: o 1º Enter só o remove, a caixa continua sendo o mesmo texto e o 2º Enter entrega", async () => {
+  logarClaude(amb);
+  process.env.FAKE_AVISO_INVISIVEL = "1";
+  try {
+    const { s, id } = await nova();
+    await s.subir("nova");
+    await esperarAte(() => s.estado.status === "idle", 8_000);
+    const texto = "pedido com\u200b um invisível";
+    s.enfileirarQuandoOcioso(texto);
+    const minhas = () => lerLinhasJson(amb.logDosClis).filter((l) => l.argv.some((a: string) => a.endsWith(`/${id}.settings.json`)));
+    await esperarAte(() => minhas().some((l) => l.modo === "prompt"), 8_000, "o pedido ser enviado");
+    await esperarAte(() => s.pendentesDaFila().length === 0 && s.estado.status === "idle", 8_000, "o recibo dar baixa");
+    assert.equal(minhas().filter((l) => l.modo === "prompt").length, 1);
+    assert.equal(minhas().filter((l) => l.modo === "enter").length, 2);
+    assert.equal(s.retidos.length, 0);
+    assert.equal(s.digitacaoSuspensaEm, null);
+  } finally {
+    delete process.env.FAKE_AVISO_INVISIVEL;
+  }
 });

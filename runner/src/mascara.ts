@@ -68,6 +68,9 @@ const LITERAIS_DE_CHAVE = [
 const ENTRE_CARACTERES = "[\\s\\x00-\\x1f]{0,16}";
 const CONTROLE_OU_ESPACO = /[\s\x00-\x1f]/g;
 
+/** Um comando de terminal (CSI) completo no fim do texto, como "\x1b[11A" (sobe 11 linhas). */
+const COMANDO_NO_FIM = /\x1b\[[0-?]*[ -/]*[@-~]$/;
+
 const cacheRegexTolerante = new Map<string, RegExp>();
 
 /** Casa o segredo mesmo com quebra de linha, indentação ou controle entre os caracteres. */
@@ -165,6 +168,11 @@ export class MascaraDeFluxo {
     const janelaInicio = Math.max(0, tamanho - this.limite);
     const janela = texto.slice(janelaInicio);
     let corte = tamanho;
+    // O que faz parte de um comando de terminal não é texto exibido, então não é começo de segredo. O Claude Code termina cada
+    // quadro com "\x1b[11A" (devolve o cursor à caixa): com esse "A" retido como possível começo de "AKIA", e uma tela que muda
+    // sem parar (contadores de subagentes), o cursor do emulador nunca voltava para a caixa.
+    const comando = COMANDO_NO_FIM.exec(janela);
+    const fimDoTexto = comando ? janelaInicio + comando.index : tamanho;
 
     // 1) Sufixo que é começo de algum segredo conhecido (tolerando espaço/controle).
     for (const segredo of this.segredos) {
@@ -172,7 +180,7 @@ export class MascaraDeFluxo {
       let i = janela.indexOf(primeiro);
       while (i !== -1) {
         const base = janelaInicio + i;
-        if (base < corte) {
+        if (base < corte && base < fimDoTexto) {
           const sem = texto.slice(base).replace(CONTROLE_OU_ESPACO, "");
           if (sem.length < segredo.length && segredo.startsWith(sem)) corte = base;
         }
@@ -184,7 +192,7 @@ export class MascaraDeFluxo {
     for (const literal of LITERAIS_DE_CHAVE) {
       const maxLen = Math.min(literal.length - 1, tamanho);
       for (let n = maxLen; n >= 1; n--) {
-        if (tamanho - n < corte && literal.startsWith(texto.slice(tamanho - n))) {
+        if (tamanho - n < corte && tamanho - n < fimDoTexto && literal.startsWith(texto.slice(tamanho - n))) {
           corte = tamanho - n;
           break;
         }
@@ -192,7 +200,7 @@ export class MascaraDeFluxo {
     }
     for (const cauda of CAUDAS_DE_CHAVE) {
       const m = cauda.exec(janela);
-      if (m && janelaInicio + m.index < corte) corte = janelaInicio + m.index;
+      if (m && janelaInicio + m.index < corte && janelaInicio + m.index < fimDoTexto) corte = janelaInicio + m.index;
     }
 
     if (corte === tamanho) return corte;

@@ -944,3 +944,30 @@ test("POST /input: cliente que desiste durante o despertar da paralela dormindo 
     (gerente as any).acordar = acordarOriginal;
   }
 });
+
+test("DELETE /remove + POST /resume (o reinício do watchdog): a fila e o que não saiu sobrevivem e saem na ordem", async () => {
+  await principal.subir("retomar");
+  await esperarAte(() => principal.estado.status === "idle", 8_000, "a principal ociosa");
+  // Trabalhando, a fila segura os pedidos.
+  principal.mudar({ status: "working" });
+  // O que os testes anteriores deixaram esperando não entra na conta.
+  principal.filaQuandoIdle.length = 0;
+  principal.retidos.length = 0;
+  principal.retidos.push({ texto: "nao-saiu", em: 1, id: "0000bbbb", incerto: true, naoEnviado: true });
+  principal.enfileirarQuandoOcioso("fila-um");
+  principal.enfileirarQuandoOcioso("fila-dois");
+  const antes = await req("GET", `/api/agents/${ID}`);
+  assert.equal(antes.corpo.data.naFilaTotal, 3);
+  assert.equal(antes.corpo.data.naFila[0].em, 1);
+  assert.equal(antes.corpo.data.filaTravada, null);
+  // Reinício condicionado à trava: sem trava, nada para.
+  const recusado = await req("POST", `/api/agents/${ID}/reiniciar?seFilaTravada=123`);
+  assert.equal(recusado.status, 409);
+  assert.equal(recusado.corpo.code, "FILA_NAO_TRAVADA");
+  assert.equal(principal.temPtyVivo(), true);
+  assert.equal((await req("DELETE", `/api/agents/${ID}/remove`)).status, 200);
+  assert.equal((await req("POST", `/api/agents/${ID}/resume`)).status, 200);
+  const meus = () => lerLinhasJson(amb.logDosClis).filter((l) => l.modo === "prompt").map((l) => l.texto as string).filter((t) => /^(nao-saiu|fila-um|fila-dois)/.test(t));
+  await esperarAte(() => meus().length === 3, 40_000, "os três saírem");
+  assert.deepEqual(meus().map((t) => t.split("\n")[0]), ["nao-saiu", "fila-um", "fila-dois"]);
+});

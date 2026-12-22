@@ -41,6 +41,11 @@ export const INTERVALO_MS = 25;
 /** Quantas vezes batemos no Enter se ele não virar turno. Quanto esperar pelo recibo
  *  depende do motor (Motor.reciboMs). Ver enviarComRecibo(). */
 export const RECIBO_ENTER_TENTATIVAS = 3;
+/** Quanto esperar a tela parar de mudar antes do primeiro Enter, com o texto já na caixa. */
+export const PRAZO_TELA_ANTES_DO_ENTER_MS = 5_000;
+/** Quanto esperar o terminal desenhar alguma coisa depois de digitar um pedido da fila. Um CLI vivo desenha na hora; na máquina
+ *  sobrecarregada ele pode demorar. Sem nenhuma saída, o processo está parado e o Enter não é escrito. */
+export const PRAZO_DO_ECO_MS = 60_000;
 /** Depois das tentativas acima sem recibo, a vigia em segundo plano bate mais um Enter a cada um destes
  *  intervalos (5s, 10s, 20s e 40s depois do último: ~75s no total). Medido em produção: texto grande
  *  colado em pedaços às vezes demora mais que 3,6s para ser aceito. */
@@ -61,6 +66,8 @@ export const JANELA_DE_PRONTIDAO_MS = 30_000;
 /** A escrita no emulador de tela é assíncrona: para levantar a suspensão por rascunho o terminal precisa estar quieto
  *  por este tempo, senão a leitura pegaria uma tela de alguns milissegundos atrás. */
 export const QUIETO_PARA_LER_TELA_MS = 500;
+/** Com a tela mudando sem parar, o intervalo entre as leituras que provam a caixa vazia (ver caixaVaziaEstavel). */
+export const LEITURA_DA_TELA_VIVA_MS = 80;
 /** A máscara de segredo retém o final do que pode ser começo de segredo. Passado este silêncio
  *  ela é descarregada, senão o fim da linha ficaria preso na tela. */
 export const SILENCIO_DA_MASCARA_MS = 50;
@@ -79,6 +86,10 @@ export const PRAZO_SEM_HOOKS_MS = 60_000;
 
 /** Mensagem que esperou na fila mais que isto chega ao agente com um aviso de atraso (ver avisoDeAtraso). */
 export const AVISO_DE_FILA_APOS_MS = 20_000;
+
+/** De quanto em quanto tempo se olha se a fila travou, e há quanto tempo bloqueada ela é dada como travada. */
+export const VIGIA_FILA_TRAVADA_MS = 10_000;
+export const FILA_TRAVADA_APOS_MS = 45_000;
 
 /** Um Enter vindo de fora (o dono, pelo terminal) segura a fila até o recibo dele chegar ou até este prazo. */
 export const ENTER_MANUAL_SEGURA_FILA_MS = 15_000;
