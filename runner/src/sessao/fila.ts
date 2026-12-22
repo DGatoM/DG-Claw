@@ -633,7 +633,11 @@ export function levantarSuspensao(s: Sessao): void {
  *  direta (sem item) não há fila para isso, então a suspensão é feita aqui. Devolve false, para quem chamou devolver. */
 export function pararComCaixaSuja(s: Sessao, envio: SemRecibo | null, motivo: string): false {
   if (envio) envio.parada = { tipo: "caixa", motivo };
-  else suspenderPorRascunho(s);
+  else {
+    // Texto de um envio direto que só existe na caixa: conta como escrita de fora, e nenhum reinício sozinho o descarta.
+    s.escritaDeForaEm = Date.now();
+    suspenderPorRascunho(s);
+  }
   return false;
 }
 

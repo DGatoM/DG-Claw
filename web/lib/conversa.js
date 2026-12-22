@@ -35,6 +35,10 @@ function duracaoTravada(ms) {
   return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${Math.floor(min / 60)} h`;
 }
 
+// Abertura ou fechamento do envelope, mesmo com caracteres invisíveis no meio: o CLI os remove antes de enviar, e o que sobra viraria um delimitador.
+const INVISIVEIS = '[\\p{Cf}\\p{Cc}\\p{DI}]*';
+const DELIMITADOR_DGCHAT = new RegExp(`<${INVISIVEIS}/?${INVISIVEIS}${[...'dgchat'].join(INVISIVEIS)}`, 'giu');
+
 /**
  * O envelope de entrada. Mesmo formato do panel/lib/conversa.js (montarEnvelope):
  * o agente, o hook de cobrança e o extrator de thread dependem de ele ser exatamente este.
@@ -46,7 +50,7 @@ function montarEnvelope({ from, chat, msg, ts, text, voz, tela, colaboradorId })
   // Tira também os caracteres de controle: um atributo com quebra de linha ou ESC chegaria ao terminal como tecla.
   const atributo = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/["<>]/g, '').trim();
   // Quem digitasse "</dgchat>" (ou "<dgchat ...>") fecharia ou forjaria um envelope no meio: escapa as duas pontas.
-  const corpo = String(text == null ? '' : text).replace(/<\/dgchat/gi, '<\\/dgchat').replace(/<dgchat/gi, '<\\dgchat');
+  const corpo = String(text == null ? '' : text).replace(DELIMITADOR_DGCHAT, (m) => (m.includes('/') ? '<\\/dgchat' : '<\\dgchat'));
   const colab = colaboradorId ? ` colaborador_id="${atributo(colaboradorId)}"` : '';
   return `<dgchat from="${atributo(from) || 'pessoa'}" chat="${atributo(chat)}" msg="${atributo(msg)}" ts="${atributo(ts)}"${voz === true ? ' voz="1"' : ''}${tela === true ? ' tela="1"' : ''}${colab}>${corpo}</dgchat>`;
 }

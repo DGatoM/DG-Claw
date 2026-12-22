@@ -2641,6 +2641,7 @@ test("envio direto curto: o cliente desiste durante a espera da tela dentro de e
     restaurar();
   }
   assert.equal(desistiu, true, "a espera da tela rodou");
+  assert.ok(s.escritaDeForaEm >= s.spawnEm, "o texto que ficou só na caixa segura o reinício automático");
   assert.deepEqual(escritas, ["curto-que-o-cliente-largou-na-tela"], "só o texto, nenhum Enter");
   assert.notEqual(s.digitacaoSuspensaEm, null, "suspensa por rascunho: o texto ficou na caixa");
 });

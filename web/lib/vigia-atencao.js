@@ -134,7 +134,9 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     const anterior = outraPendencia ? 'ocioso' : mem.conhecido;
     mem.conhecido = base.estado;
     mem.motivo = base.motivo;
-    if (anterior === null) { // primeira leitura: só grava (e já marca o início do trabalho, se for o caso)
+    // Primeira leitura: só grava (e já marca o início do trabalho, se for o caso). A fila travada é avisada mesmo assim:
+    // o painel pode ter reiniciado no meio dela, e o Admin não tem outro vigia.
+    if (anterior === null && base.motivo !== 'fila_travada') {
       if (base.estado !== 'ocioso') mem.trabalhouDesde = agora();
       return;
     }
