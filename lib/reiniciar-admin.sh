@@ -59,16 +59,18 @@ if [ ! -r "$TOKEN_ARQ" ]; then
 fi
 
 texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono: $RESUMO. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
-# Acima de 256 caracteres o runner cola em pedacos: um caminho longo (DGCLAW_ATUALIZAR_LOG proprio) vai para um arquivo fixo de
-# root. A contagem e do jq, em caracteres (o ${#texto} contaria bytes sob LANG=C).
-if [ "$(jq -n --arg t "$texto" '$t | length')" -gt 256 ]; then
-    fixo="${DGCLAW_RAIZ:-}/var/lib/dgclaw/ultima-atualizacao.txt"
+# Acima de 256 caracteres o runner cola em pedacos. O caminho so entra no recado se for ASCII simples e couber; senao vai para um
+# arquivo de root proprio desta atualizacao, que um aviso seguinte nao sobrescreve. A contagem e do jq, em caracteres (o ${#texto}
+# contaria bytes sob LANG=C, e o texto fixo tem acentos).
+caminho_simples() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9/._-]+$ ]]; }
+if ! caminho_simples "$RESUMO" || [ "$(jq -n --arg t "$texto" '$t | length')" -gt 256 ]; then
+    pasta="${DGCLAW_RAIZ:-}/var/lib/dgclaw"
     # mktemp ja cria com modo 600
-    if ! { mkdir -p "$(dirname "$fixo")" && tmp="$(mktemp "$fixo.XXXXXX")" && printf '%s\n' "$RESUMO" >"$tmp" && mv -f "$tmp" "$fixo"; }; then
-        log "nao consegui gravar $fixo, entao nao mandei o aviso. O resumo esta em $RESUMO."
+    if ! { mkdir -p "$pasta" && arq="$(mktemp --suffix=.txt "$pasta/resumo-atualizacao-XXXXXX")" && printf '%s\n' "$RESUMO" >"$arq"; }; then
+        log "nao consegui gravar o caminho do resumo em $pasta, entao nao mandei o aviso. O resumo esta em $RESUMO."
         exit 1
     fi
-    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. Resumo indicado em /var/lib/dgclaw/ultima-atualizacao.txt. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. Resumo em ${arq#"${DGCLAW_RAIZ:-}"}. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
 fi
 corpo="$(jq -n --arg t "$texto" '{text: $t, submit: true}')"
 

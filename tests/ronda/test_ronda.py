@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -271,6 +273,13 @@ class Base(unittest.TestCase):
         """Kernel com falha na lista KEV: a exceção que continua em destaque mesmo com correção no apt."""
         self.kernel_vuln(**kw)
         S["kev"] = [{"cveID": "CVE-2026-98432", "dateAdded": "2026-10-20"}]
+
+    def carrega_motor(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
+        ronda = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ronda)
+        return ronda
 
     def log_chamadas(self):
         try:
@@ -1126,26 +1135,76 @@ class Recado(Base):
     def codigo_do_recado(self, n):
         return S["recados"][n]["text"].split("resumo --aviso ", 1)[1].split("`", 1)[0]
 
-    def test_cada_recado_lista_os_proprios_achados_mesmo_depois_de_outra_ronda(self):
+    def test_retrato_do_aviso_nao_muda_com_as_rondas_seguintes(self):
         self.kernel_vuln_explorada()
+        S["fora"].add("hn")
         self.ronda("executar")
+        S["fora"].clear()
         S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-99999"]]
         S["osv_vulns"]["UBUNTU-CVE-2026-99999"] = reg_ubuntu("UBUNTU-CVE-2026-99999", "CVE-2026-99999", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
         self.ronda("executar")
-        primeiro = self.ronda("resumo", "--aviso", self.codigo_do_recado(0))
-        self.assertEqual(primeiro.returncode, 0, primeiro.stderr)
-        self.assertIn("id: UBUNTU-CVE-2026-98432 |", primeiro.stdout)
-        self.assertNotIn("id: UBUNTU-CVE-2026-99999 |", primeiro.stdout)
-        self.assertNotIn("já não aparecem", primeiro.stdout)
-        self.assertIn("id: UBUNTU-CVE-2026-99999 |", self.ronda("resumo", "--aviso", self.codigo_do_recado(1)).stdout)
         doc = self.json_ronda()
+        self.assertFalse(doc["parcial"])
         doc["achados"] = [a for a in doc["achados"] if a["id"] != "UBUNTU-CVE-2026-98432"]
         self.escreve(self.p("var/lib/dgclaw/web/seguranca/ronda.json"), doc)
-        self.assertIn("já não aparecem na última ronda: UBUNTU-CVE-2026-98432.", self.ronda("resumo", "--aviso", self.codigo_do_recado(0)).stdout)
-        for codigo, motivo in (("000000" if self.codigo_do_recado(0) != "000000" else "111111", "Não tenho o aviso"), ("../x", "não tem o formato")):
+        primeiro = self.ronda("resumo", "--aviso", self.codigo_do_recado(0))
+        self.assertEqual(primeiro.returncode, 0, primeiro.stderr)
+        self.assertTrue(primeiro.stdout.startswith("Este é o retrato da ronda de "), primeiro.stdout)
+        self.assertIn("sudo dgclaw seguranca resumo --todos", primeiro.stdout.splitlines()[0])
+        self.assertIn("RONDA PARCIAL: fonte Hacker News fora", primeiro.stdout)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", primeiro.stdout)
+        self.assertNotIn("id: UBUNTU-CVE-2026-99999 |", primeiro.stdout)
+        em_json = json.loads(self.ronda("resumo", "--aviso", self.codigo_do_recado(0), "--json").stdout)
+        self.assertIn("retrato da ronda", em_json["retrato"])
+        self.assertEqual([a["id"] for a in em_json["achados"]], ["UBUNTU-CVE-2026-98432"])
+        self.assertIn("id: UBUNTU-CVE-2026-99999 |", self.ronda("resumo", "--aviso", self.codigo_do_recado(1)).stdout)
+        arq = self.p("var/lib/dgclaw/seguranca/avisos", self.codigo_do_recado(0) + ".json")
+        self.assertEqual((os.stat(arq).st_mode & 0o777, os.stat(os.path.dirname(arq)).st_mode & 0o777), (0o600, 0o700))
+        os.symlink(arq, self.p("var/lib/dgclaw/seguranca/avisos/abcabc.json"))
+        atalho = self.ronda("resumo", "--aviso", "abcabc")
+        self.assertEqual(atalho.returncode, 1)
+        self.assertNotIn("id: UBUNTU", atalho.stdout)
+        for codigo, motivo in (("000000" if self.codigo_do_recado(0) != "000000" else "111111", "Não tenho o retrato"), ("../x", "não tem o formato")):
             r = self.ronda("resumo", "--aviso", codigo)
             self.assertEqual(r.returncode, 1)
             self.assertIn(motivo, r.stderr)
+            self.assertIn("sudo dgclaw seguranca resumo --todos", r.stderr)
+
+    def test_codigo_repetido_nao_sobrescreve_o_retrato(self):
+        motor = self.carrega_motor()
+        sorteios = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+        real = motor.secrets.token_hex
+        with mock.patch.dict(os.environ, self.env()), mock.patch.object(motor.secrets, "token_hex", lambda n: next(sorteios) if n == 3 else real(n)):
+            self.assertEqual(motor.guarda_retrato({"n": 1}), "aaaaaa")
+            self.assertEqual(motor.guarda_retrato({"n": 2}), "bbbbbb")
+        pasta = self.p("var/lib/dgclaw/seguranca/avisos")
+        self.assertEqual(sorted(os.listdir(pasta)), ["aaaaaa.json", "bbbbbb.json"])
+        with open(os.path.join(pasta, "aaaaaa.json")) as f:
+            self.assertEqual(json.load(f), {"n": 1})
+
+    def test_retrato_com_mais_de_60_dias_sai_e_arquivo_estranho_fica(self):
+        pasta = self.p("var/lib/dgclaw/seguranca/avisos")
+        for nome, dias in (("aaaaaa.json", 61), ("bbbbbb.json", 59), ("anotacao.json", 400), ("cccccc.json.bak", 400)):
+            self.escreve(os.path.join(pasta, nome), "{}")
+            quando = time.time() - dias * 86400
+            os.utime(os.path.join(pasta, nome), (quando, quando))
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        self.assertEqual(sorted(os.listdir(pasta)), sorted(["bbbbbb.json", "anotacao.json", "cccccc.json.bak", self.codigo_do_recado(0) + ".json"]))
+
+    def test_sem_retrato_gravado_o_recado_nao_sai(self):
+        self.kernel_vuln_explorada()
+        pasta = self.p("var/lib/dgclaw/seguranca/avisos")
+        self.escreve(pasta, "um arquivo no lugar da pasta")
+        self.ronda("executar")
+        self.assertEqual(S["recados"], [])
+        with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
+            self.assertIsNone(json.load(f)["achados"]["UBUNTU-CVE-2026-98432"].get("avisado_em"))
+        with open(self.p("var/log/dgclaw/ronda.log"), encoding="utf-8") as f:
+            self.assertIn("não gravei o retrato do aviso", f.read())
+        os.unlink(pasta)
+        self.ronda("executar")
+        self.assertEqual(len(S["recados"]), 1)
 
     def test_estado_nao_quebra_com_registro_de_reversao_sem_achado(self):
         self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/sem-achado.json"), {"desfazer_falhou": {"em": AGORA}})
@@ -2191,12 +2250,6 @@ class Paliativos(Base):
         self.assertEqual(self.achado(usn)["estado"], "aberto")
         self.assertIsNone(self.estado_do_registro()["achados"][usn]["avisado_em"])
 
-    def carrega_motor(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("ronda_motor", RONDA)
-        ronda = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ronda)
-        return ronda
 
     def usn_openssl(self, usn, candidato):
         S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [[usn]]

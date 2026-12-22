@@ -115,16 +115,23 @@ for nome in atualizar voltar; do
     jq -c --arg n "terminou ($nome)" '{nome: $n, texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
 done
 
-# caminho de resumo longo: o recado aponta para o arquivo fixo, que tem o caminho dentro (modo 600)
-longo="/var/log/dgclaw/$(printf 'x%.0s' $(seq 1 200)).resumo.txt"
-CORPO="$TMP/corpo.json" DGCLAW_RAIZ="$TMP/raiz" PATH="$TMP/stubs:$PATH" bash "$REPO/lib/reiniciar-admin.sh" "$longo" "$TMP/reiniciar.log" "$TMP/token" \
-    || { echo "avisos-admin: o reiniciar-admin.sh falhou com caminho longo:" >&2; cat "$TMP/reiniciar.log" >&2; exit 1; }
-fixo="$TMP/raiz/var/lib/dgclaw/ultima-atualizacao.txt"
-[ "$(cat "$fixo") $(stat -c %a "$fixo")" = "$longo 600" ] \
-    || { echo "avisos-admin: $fixo nao tem o caminho do resumo com modo 600" >&2; exit 1; }
-grep -q 'ultima-atualizacao.txt' "$TMP/corpo.json" \
-    || { echo "avisos-admin: o recado com caminho longo nao aponta para o arquivo fixo" >&2; exit 1; }
-jq -c '{nome: "terminou (caminho longo)", texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
+# caminho longo, com emoji ou com quebra de linha: o recado aponta para um arquivo proprio de cada aviso, com o caminho dentro (600)
+declare -A usados=()
+for caso in "longo:/var/log/dgclaw/$(printf 'x%.0s' $(seq 1 200)).resumo.txt" "longo de novo:/var/log/dgclaw/$(printf 'y%.0s' $(seq 1 200)).resumo.txt" \
+    "emoji:/var/log/dgclaw/a😀.resumo.txt" "quebra de linha:/var/log/dgclaw/a"$'\n'"b.resumo.txt"; do
+    nome="${caso%%:*}"; caminho="${caso#*:}"
+    CORPO="$TMP/corpo.json" DGCLAW_RAIZ="$TMP/raiz" PATH="$TMP/stubs:$PATH" bash "$REPO/lib/reiniciar-admin.sh" "$caminho" "$TMP/reiniciar.log" "$TMP/token" \
+        || { echo "avisos-admin: o reiniciar-admin.sh falhou com caminho $nome:" >&2; cat "$TMP/reiniciar.log" >&2; exit 1; }
+    citado="$(jq -r .text "$TMP/corpo.json" | grep -o '/var/lib/dgclaw/resumo-atualizacao-[A-Za-z0-9]*\.txt')" \
+        || { echo "avisos-admin: o recado com caminho $nome nao aponta para o arquivo" >&2; exit 1; }
+    [ -z "${usados[$citado]:-}" ] || { echo "avisos-admin: dois avisos usaram o mesmo arquivo $citado" >&2; exit 1; }
+    usados[$citado]="$caminho"
+    jq -c --arg n "terminou (caminho $nome)" '{nome: $n, texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
+done
+for citado in "${!usados[@]}"; do
+    [ "$(cat "$TMP/raiz$citado") $(stat -c %a "$TMP/raiz$citado")" = "${usados[$citado]} 600" ] \
+        || { echo "avisos-admin: $citado nao tem o caminho do proprio aviso com modo 600" >&2; exit 1; }
+done
 
 # --- 5. install.sh
 boot="$(sed -n "s/.*--arg t '\(<plataforma recado=\"primeiro-boot\">.*<\/plataforma>\)'.*/\1/p" "$REPO/install.sh")"
