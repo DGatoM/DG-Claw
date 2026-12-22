@@ -10,7 +10,7 @@ for c in node python3 jq; do
     command -v "$c" >/dev/null || { echo "avisos-admin: falta o $c no PATH; instale e rode de novo." >&2; exit 1; }
 done
 
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" || { echo "avisos-admin: nao criei a pasta temporaria; confira o TMPDIR." >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 SAIDA="$TMP/recados.jsonl"
 : >"$SAIDA"

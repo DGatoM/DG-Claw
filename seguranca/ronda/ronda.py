@@ -3854,14 +3854,15 @@ def _rodada(cfg, sem_avisar):
         grava_ronda(doc)
         os.makedirs(c["rodadas"], mode=0o700, exist_ok=True)
         # o recado cita esta rodada: o `resumo <rodada>` lê os achados avisados daqui, mesmo depois de outra ronda
-        momento = t0
-        while os.path.exists(os.path.join(c["rodadas"], momento.strftime("%Y%m%dT%H%M%SZ") + ".json")):
-            momento += dt.timedelta(seconds=1)   # nunca por cima de uma rodada já citada num recado
-        rodada = momento.strftime("%Y%m%dT%H%M%SZ")
+        # O código nunca anda para trás, nem com o relógio atrasado: uma rodada não grava por cima de outra, e a ordem dos nomes é a
+        # ordem de gravação, que a limpeza usa.
+        rodada = t0.strftime("%Y%m%dT%H%M%SZ")
+        ultima = max((f[:-5] for f in os.listdir(c["rodadas"]) if f.endswith(".json") and RX_RODADA.fullmatch(f[:-5])), default="")
+        if rodada <= ultima:
+            rodada = (dt.datetime.strptime(ultima, "%Y%m%dT%H%M%SZ") + dt.timedelta(seconds=1)).strftime("%Y%m%dT%H%M%SZ")
         grava_json(os.path.join(c["rodadas"], rodada + ".json"), {**doc, "avisados": [o["id"] for o in lista_recado]}, 0o600)
         for velha in sorted(f for f in os.listdir(c["rodadas"]) if f.endswith(".json"))[:-MAX_RODADAS]:
-            if velha != rodada + ".json":   # com o relógio atrasado, a rodada de agora seria a "mais velha"
-                os.unlink(os.path.join(c["rodadas"], velha))
+            os.unlink(os.path.join(c["rodadas"], velha))
         # --- recado: só com coincidência nova; dia sem nada novo não aciona IA nenhuma
         est["sem_fonte"] = sem_fonte[:50]
         est["omitidos_nivel3"] = omitidos_n3

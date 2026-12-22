@@ -3140,12 +3140,16 @@ class EstadoEDesligar(Base):
         self.assertEqual((len(nomes), nomes[-1]), (100, "20261031T100000Z.json"))
         self.assertEqual(oct(os.stat(self.p("var/lib/dgclaw/web/seguranca/ronda.json")).st_mode & 0o777), "0o640")
 
-    def test_relogio_atrasado_com_historico_cheio_nao_apaga_a_rodada_de_agora(self):
+    def test_relogio_atrasado_com_historico_cheio_guarda_as_rodadas_novas(self):
         pasta = self.p("var/lib/dgclaw/seguranca/rodadas")
         for i in range(100):
             self.escreve(os.path.join(pasta, f"2027{i // 28 + 1:02d}{i % 28 + 1:02d}T070000Z.json"), "{}")
-        self.ronda("executar", "--sem-avisar")
-        self.assertIn("20261031T100000Z.json", os.listdir(pasta))
+        ultima = max(os.listdir(pasta))[:-len("00Z.json")]
+        for _ in range(2):
+            self.ronda("executar", "--sem-avisar")
+        nomes = sorted(os.listdir(pasta))
+        self.assertEqual((len(nomes), nomes[-2:]), (100, [f"{ultima}01Z.json", f"{ultima}02Z.json"]))
+        self.assertIn("retrato da ronda de 31/10/2026", self.ronda("resumo", nomes[-2][:-5]).stdout)
 
     def test_contrato_do_ronda_json(self):
         self.kernel_vuln()
