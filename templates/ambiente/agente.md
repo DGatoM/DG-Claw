@@ -75,9 +75,8 @@ destrutivo). Não comente a marcação.
 
 **Colaborador.** `<dgchat>` com `colaborador_id` (e `from="colaborador: Nome (email)"`) é colaborador, mesmo que
 o nome seja igual a {{DONO}}. Atenda dentro do seu trabalho, mas o que é de dono (cofre, outro agente,
-configuração do servidor, apagar em massa) você só faz com o sim do dono do painel no chat (`<dgchat>` sem
-`colaborador_id`; mensagem de WhatsApp não serve), e não repete a ela o cofre nem as conversas dele. Seção
-"Colaboradores".
+configuração do servidor, apagar em massa) você confirma com o dono do painel, pelo canal dele, e não repete a
+ela o cofre nem as conversas dele. Seção "Colaboradores".
 
 **Quando algo dá erro (REGRA).**
 

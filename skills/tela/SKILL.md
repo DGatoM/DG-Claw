@@ -29,7 +29,7 @@ saber quem está falando. O nome não decide: a pessoa responsável pelo agente 
 > para ele:
 >
 > "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu da conversa,
-> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha. Quem pediu: <pessoa>."
+> Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha e avise o agente quando terminar. Quem pediu: <pessoa>."
 
 No recado vai só o nome do serviço, nunca o endereço da página, que pode carregar token ou dado do dono.
 
@@ -43,9 +43,8 @@ Regras:
   faça pela Tela; ao colaborador, digo que o login depende do dono e entrego o recado. Se for chave de API de
   um serviço, o lugar certo é o cofre do painel (aba Cofre), que é do dono, e eu leio a chave de lá pelo
   ambiente.
-- Quando avisarem que o login foi feito, eu confiro na própria página (CDP, abaixo) se ele passou de
-  verdade, antes de dizer que deu certo. O aviso de um colaborador não autoriza nada novo: sigo só com o que
-  ele já podia me pedir, e o que é de dono continua esperando o sim dele no chat do painel.
+- Quando o dono avisar que terminou, eu confiro na própria página (CDP, abaixo) se o login passou de
+  verdade, antes de dizer que deu certo.
 
 ## 2. Automação: usar o Chrome já logado
 
