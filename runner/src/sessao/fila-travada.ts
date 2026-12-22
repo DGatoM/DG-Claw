@@ -48,8 +48,12 @@ function podeReiniciar(s: Sessao): boolean {
   return !haComandoEmSegundoPlano(s);
 }
 
-/** Algum processo debaixo do CLI nasceu bem depois dele? Os servidores MCP sobem junto; o que veio depois pode ser um comando em
- *  segundo plano, que o reinício mataria. */
+/** Como cada CLI roda os comandos do agente: o Claude lê o retrato do shell (.../shell-snapshots/...), o Codex usa o sandbox
+ *  dele ou `bash -lc`. */
+const RE_COMANDO_DO_AGENTE = /\/shell-snapshots\/|codex-linux-sandbox|(?:^|[\s/])(?:ba|z)?sh\0-l?c\0/;
+
+/** Algum processo debaixo do CLI é um comando do agente, ou nasceu bem depois dele? Os servidores MCP sobem junto; o que veio
+ *  depois pode ser um comando em segundo plano, que o reinício mataria. */
 function haComandoEmSegundoPlano(s: Sessao): boolean {
   if (!s.proc) return true;
   try {
@@ -72,7 +76,14 @@ function haComandoEmSegundoPlano(s: Sessao): boolean {
       for (let p = pais.get(pid), n = 0; p && n < 64; p = pais.get(p.pai), n += 1) if (p.pai === s.proc!.pid) return true;
       return false;
     };
-    return [...pais].some(([pid, p]) => (p.inicio - raiz.inicio) / TIQUES_POR_SEGUNDO > SUBIDA_DO_CLI_S && descende(pid));
+    const ehComando = (pid: number): boolean => {
+      try {
+        return RE_COMANDO_DO_AGENTE.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"));
+      } catch {
+        return false; // terminou agora
+      }
+    };
+    return [...pais].some(([pid, p]) => descende(pid) && ((p.inicio - raiz.inicio) / TIQUES_POR_SEGUNDO > SUBIDA_DO_CLI_S || ehComando(pid)));
   } catch (err) {
     log.aviso(s.a("fila"), `não consegui ver se há comando em segundo plano (${err instanceof Error ? err.message : err}); não libero o reinício`);
     return true;

@@ -281,6 +281,8 @@ class TestModoSeguroRunner(Base):
             with mock.patch.object(reinicio, "mundo", lambda: mundo), \
                     mock.patch.object(reinicio.inject, "_bunker_url", lambda: f"http://127.0.0.1:{self.srv.server_port}"), \
                     mock.patch.object(reinicio.inject, "_bunker_card", lambda: CARD), \
+                    mock.patch.object(reinicio, "pulso_write", lambda *a: None), \
+                    mock.patch.object(reinicio, "log", lambda *a: None), \
                     mock.patch.object(reinicio, "esperar_de_pe", lambda m: (True, None, "")):
                 r = reinicio.reiniciar_normal("teste", "watchdog", se_fila_travada=desde)
             self.assertEqual((r["ok"], bool(r.get("mudou"))), (esperado, not esperado))

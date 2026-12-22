@@ -156,3 +156,15 @@ test('Admin: o pedido de reinício leva a trava que foi vista', async () => {
   await t.passa({ status: 'idle', filaTravada: f });
   assert.deepEqual(t.reinicios, [f.desde]);
 });
+
+test('avisos: uma permissão que chega com a fila ainda parada tem aviso próprio, e a volta ainda é anunciada depois', async () => {
+  const t = montar('agente');
+  await t.passa({ status: 'idle', naFilaTotal: 0 });
+  await t.passa({ status: 'idle', naFilaTotal: 1, filaTravada: travada(t.agora()) });
+  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1 }, 5000);
+  assert.deepEqual(t.enviados.map((a) => a.corpo), ['parou de receber mensagens', 'pede permissão para rodar Bash']);
+  await t.passa({ status: 'waiting_input', motivo: 'permissao', currentTool: 'Bash', naFilaTotal: 1 });
+  assert.equal(t.enviados.length, 2);
+  await t.passa({ status: 'idle', naFilaTotal: 0 });
+  assert.equal(t.enviados[2].titulo, 'Ana voltou a receber mensagens');
+});

@@ -457,12 +457,28 @@ test("comando em segundo plano: um processo nascido bem depois do CLI segura o r
   campos[19] = String(Number(campos[19]) + 300 * 100);
   // O /proc mostra um filho (com espaço e parêntese no nome) que nasceu 5 minutos depois do CLI.
   const falso = `999 (sh -c (x) y) ${campos.join(" ")}`;
-  const alvo = fs.readdirSync("/proc").find((n) => /^\d+$/.test(n) && Number(n) !== pid && Number(n) !== process.pid)!;
-  (fs as { readFileSync: unknown }).readFileSync = (a: string, ...r: unknown[]) => (a === `/proc/${alvo}/stat` ? falso : (real as (...x: unknown[]) => unknown)(a, ...r));
+  const alvo = "999999999";
+  const listar = fs.readdirSync;
+  (fs as { readdirSync: unknown }).readdirSync = (a: string, ...r: unknown[]) => {
+    const l = (listar as (...x: unknown[]) => string[])(a, ...r);
+    return a === "/proc" ? [...l, alvo] : l;
+  };
+  let texto = falso;
+  let linhaDeComando = "";
+  (fs as { readFileSync: unknown }).readFileSync = (a: string, ...r: unknown[]) =>
+    a === `/proc/${alvo}/stat` ? texto : a === `/proc/${alvo}/cmdline` ? linhaDeComando : (real as (...x: unknown[]) => unknown)(a, ...r);
   try {
     await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o comando segurar o reinício");
+    // Nascido junto com o CLI: um servidor MCP não segura, um comando do agente segura.
+    campos[19] = linha.slice(linha.lastIndexOf(")") + 2).split(" ")[19];
+    texto = `999 (node) ${campos.join(" ")}`;
+    linhaDeComando = "node\0/srv/mcp/servidor.js\0";
+    await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "o servidor MCP não segurar");
+    linhaDeComando = "/bin/bash\0-c\0source /casa/.claude/shell-snapshots/snapshot-bash-1.sh && backup\0";
+    await esperarAte(() => s.filaTravada?.podeReiniciar === false, 3_000, "o comando do primeiro minuto segurar");
   } finally {
     (fs as { readFileSync: unknown }).readFileSync = real;
+    (fs as { readdirSync: unknown }).readdirSync = listar;
   }
   await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar de novo");
 });

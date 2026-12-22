@@ -111,7 +111,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
     cuidaDoAdmin(agente, base, mem);
     if (base.estado === 'sem_sinal') return;
     if (base.motivo === 'fila_travada') { mem.travado = true; mem.esperavam = base.filaTravada.total; }
-    else if (mem.travado) {
+    else if (mem.travado && base.estado !== 'precisa_de_voce') {
       // subindo de novo ou com a fila ainda travada não é volta: guardo o que sabia e espero
       if (base.iniciando || base.filaTravada) return;
       // Reiniciou, mas nenhuma mensagem saiu ainda: a trava pode voltar.
@@ -129,8 +129,11 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
         return;
       }
     }
-    const anterior = mem.conhecido;
+    // Uma permissão ou pergunta que chega durante a trava é outra pendência, com aviso próprio.
+    const outraPendencia = mem.conhecido === 'precisa_de_voce' && mem.motivo === 'fila_travada' && base.motivo !== 'fila_travada';
+    const anterior = outraPendencia ? 'ocioso' : mem.conhecido;
     mem.conhecido = base.estado;
+    mem.motivo = base.motivo;
     if (anterior === null) { // primeira leitura: só grava (e já marca o início do trabalho, se for o caso)
       if (base.estado !== 'ocioso') mem.trabalhouDesde = agora();
       return;
@@ -145,7 +148,7 @@ function criarVigiaAtencao({ registro, estados, lerThread, push, prefs, relogio,
         tag: `atencao-${agente.slug}`,
         url: `/a/${agente.slug}`,
         exigir_interacao: true,
-      });
+      }, base.motivo === 'fila_travada' ? 'travou' : 'precisa_de_voce');
     } else if (base.estado === 'ocioso' && mem.trabalhouDesde !== null) {
       const desde = mem.trabalhouDesde;
       mem.trabalhouDesde = null;
