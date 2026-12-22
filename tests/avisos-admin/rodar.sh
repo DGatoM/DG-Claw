@@ -128,6 +128,13 @@ for caso in "longo:/var/log/dgclaw/$(printf 'x%.0s' $(seq 1 200)).resumo.txt" "l
     usados[$citado]="$caminho"
     jq -c --arg n "terminou (caminho $nome)" '{nome: $n, texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
 done
+# sem lugar para gravar o caminho, o aviso sai mesmo assim
+mkdir -p "$TMP/raiz2/var/lib" && : >"$TMP/raiz2/var/lib/dgclaw"
+if ! CORPO="$TMP/corpo.json" DGCLAW_RAIZ="$TMP/raiz2" PATH="$TMP/stubs:$PATH" bash "$REPO/lib/reiniciar-admin.sh" "/var/log/dgclaw/a😀.resumo.txt" "$TMP/reiniciar.log" "$TMP/token" \
+    || ! grep -q 'Caminho do resumo indisponível' "$TMP/corpo.json"; then
+    echo "avisos-admin: sem lugar para gravar o caminho, o aviso nao saiu" >&2; cat "$TMP/reiniciar.log" >&2; exit 1
+fi
+jq -c '{nome: "terminou (sem caminho)", texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
 for citado in "${!usados[@]}"; do
     [ "$(cat "$TMP/raiz$citado") $(stat -c %a "$TMP/raiz$citado")" = "${usados[$citado]} 600" ] \
         || { echo "avisos-admin: $citado nao tem o caminho do proprio aviso com modo 600" >&2; exit 1; }

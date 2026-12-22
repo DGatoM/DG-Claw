@@ -66,11 +66,13 @@ caminho_simples() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9/._-]+$ ]]; }
 if ! caminho_simples "$RESUMO" || [ "$(jq -n --arg t "$texto" '$t | length')" -gt 256 ]; then
     pasta="${DGCLAW_RAIZ:-}/var/lib/dgclaw"
     # mktemp ja cria com modo 600
-    if ! { mkdir -p "$pasta" && arq="$(mktemp --suffix=.txt "$pasta/resumo-atualizacao-XXXXXX")" && printf '%s\n' "$RESUMO" >"$arq"; }; then
-        log "nao consegui gravar o caminho do resumo em $pasta, entao nao mandei o aviso. O resumo esta em $RESUMO."
-        exit 1
+    onde="Caminho do resumo indisponível"
+    if mkdir -p "$pasta" && arq="$(mktemp --suffix=.txt "$pasta/resumo-atualizacao-XXXXXX")" && printf '%s\n' "$RESUMO" >"$arq"; then
+        onde="Resumo em ${arq#"${DGCLAW_RAIZ:-}"}"
+    else
+        log "nao consegui gravar o caminho do resumo em $pasta, entao o aviso sai sem ele. O resumo esta em $RESUMO."
     fi
-    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. Resumo em ${arq#"${DGCLAW_RAIZ:-}"}. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. $onde. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
 fi
 corpo="$(jq -n --arg t "$texto" '{text: $t, submit: true}')"
 

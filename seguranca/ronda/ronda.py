@@ -3349,7 +3349,7 @@ def texto_recado(novos, parcial, codigo):
         '<plataforma recado="ronda-de-seguranca">Aviso da plataforma, não do dono. '
         f"{len(novos)} {'novo' if len(novos) == 1 else 'novos'}"
         + (f" ({', '.join(marcas)})" if marcas else "")
-        + f". Rode `sudo dgclaw seguranca resumo --aviso {codigo}`."
+        + f". Rode `sudo dgclaw seguranca resumo{f' --aviso {codigo}' if codigo else ''}`."
         + fim_do_recado("ronda-de-seguranca"))
 
 
@@ -3863,11 +3863,16 @@ def _rodada(cfg, sem_avisar):
         if novos:
             est["ultimo_aviso"] = {"rodada": iso(t0), "ids": [o["id"] for o in lista_recado]}
         entregue = None
-        codigo = guarda_retrato(dados_do_resumo(doc, {o["id"] for o in lista_recado})) if novos and not sem_avisar else None
-        if codigo:
-            grava_estado(est)   # antes do recado: o Admin pode rodar o `resumo` assim que ele chega
+        if novos and not sem_avisar:
+            # Avisar nunca depende do disco: sem o retrato, o recado sai sem código, aponta para o `resumo` da última ronda e os
+            # achados continuam pendentes, para a próxima rodada avisar de novo.
+            codigo = guarda_retrato(doc, {o["id"] for o in lista_recado})
+            try:
+                grava_estado(est)   # antes do recado: o Admin pode rodar o `resumo` assim que ele chega
+            except ErroRonda as e:
+                log_linha(f"AVISO {e} O recado sai mesmo assim.")
             entregue = avisa_admin(texto_recado(lista_recado, parcial, codigo))
-            if entregue:
+            if entregue and codigo:
                 for o in lista_recado:
                     reg_all[o["id"]]["avisado_em"] = iso(t0)
         # --- fim: o que faz a rodada contar como bem-sucedida
@@ -4369,10 +4374,11 @@ def dados_do_resumo(r, ids):
     return dados
 
 
-def guarda_retrato(dados):
+def guarda_retrato(doc, ids):
     """Grava o que um recado anuncia, para o `resumo --aviso` não depender das rodadas seguintes. Devolve o código, ou None."""
     pasta = caminhos()["avisos"]
     try:
+        dados = dados_do_resumo(doc, ids)
         os.makedirs(pasta, mode=0o700, exist_ok=True)
         for _ in range(20):
             codigo = secrets.token_hex(3)
@@ -4383,9 +4389,9 @@ def guarda_retrato(dados):
                 continue
         else:
             raise ErroRonda(f"Sorteei 20 códigos e todos já existiam em {pasta}.")
-    except (OSError, ErroRonda) as e:
-        log_linha(f"AVISO não gravei o retrato do aviso em {pasta} ({limpa(e, 200)}); o recado não saiu nesta rodada e os achados "
-                  f"continuam pendentes. Confira o espaço em disco e o que existe nesse caminho.")
+    except (OSError, ErroRonda, KeyError, TypeError, ValueError) as e:
+        log_linha(f"AVISO não gravei o retrato do aviso em {pasta} ({limpa(e, 200)}); o recado sai sem código e "
+                  f"aponta para o `resumo` da última ronda, e os achados continuam pendentes. Confira o espaço em disco e o que existe nesse caminho.")
         return None
     limite = time.time() - RETENCAO_AVISOS_DIAS * 86400
     try:
@@ -4517,8 +4523,12 @@ def reversoes_que_falharam():
         return []
     saida = []
     for nome in nomes:
-        reg = le_json(os.path.join(pasta, nome), None, avisar=False) if RX_REGISTRO.match(nome) else None
-        if isinstance(reg, dict) and reg.get("desfazer_falhou") and not reg.get("desfeito_em"):
+        if not RX_REGISTRO.match(nome):
+            continue
+        reg = le_json(os.path.join(pasta, nome), None, avisar=False)
+        if not isinstance(reg, dict):
+            saida.append({"registro": nome, "achado": "?", "ilegivel": True})
+        elif reg.get("desfazer_falhou") and not reg.get("desfeito_em"):
             achado = reg.get("achado")
             saida.append({"registro": nome, "achado": achado if isinstance(achado, str) and RX_ID.match(achado) else "?"})
     return saida
@@ -4542,6 +4552,9 @@ def estado_cmd(como_json=False):
         imprime_json(info)
         return 0
     for f in info["desfazer_falhou"]:
+        if f.get("ilegivel"):
+            imprime(f"⚠️ Não consegui ler o registro de ação {f['registro']}: não sei se a volta atrás dele falhou. Confira {c['acoes']}/{f['registro']}.")
+            continue
         imprime(f"⚠️ DESFAZER FALHOU no achado {f['achado']}, registro {f['registro']}. Com o ok do dono: sudo dgclaw seguranca desfazer {f['registro']}")
     if not info["ronda_ligada"]:
         imprime("A ronda de segurança está DESLIGADA (DGCLAW_RONDA_SEGURANCA=0 no dgclaw.env).")
