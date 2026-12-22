@@ -256,7 +256,7 @@ def do_restart(service: str, se_fila_travada=None):
     if inject.resolve_mode() == "bunker":
         r = reinicio.reiniciar_normal("watchdog: sessao caida ou travada", origem="watchdog",
                                       se_fila_travada=se_fila_travada)
-        return (None if r.get("mudou") else bool(r.get("ok"))), r.get("motivo") or ""
+        return (None if r.get("mudou") else bool(r.get("ok"))), r.get("motivo") or ""  # ok com motivo: sem confirmar a volta
     return reinicio._systemctl("restart", service)
 
 
@@ -358,7 +358,7 @@ def attempt_restart(service, reason, state, state_path, now, max_restarts, windo
         avisar(
             f"🔧 Watchdog DG Claw: a sessao viva {reason} — reiniciei {service} "
             f"automaticamente ({len(state['restarts'])}/{max_restarts} na janela de {window_min}min). "
-            f"{fim_do_aviso}"
+            f"{fim_do_aviso}{' Ainda nao confirmei que ele voltou: confiro na proxima rodada.' if erro else ''}"
         )
         return f"reiniciei ({reason}) — {len(state['restarts'])}/{max_restarts}"
     FALHAS.append(f"restart FALHOU ({reason}): {erro}")

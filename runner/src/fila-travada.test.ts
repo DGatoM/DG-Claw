@@ -400,6 +400,9 @@ test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem
   assert.equal(await aindaTravada(s, desde), true);
   assert.equal(await aindaTravada(s, desde - 1), false);
   assert.equal(await aindaTravada(s, NaN), false);
+  s.hooksVivos = false;
+  assert.equal(await aindaTravada(s, desde), false, "sem eventos dos hooks os subagentes não são contados");
+  s.hooksVivos = true;
   await esperarAte(() => !s.soltandoFila && s.filaQuandoIdle.length === 1, 3_000, "a tentativa terminar");
   const frente = s.filaQuandoIdle[0];
   frente.em += 1;

@@ -451,7 +451,7 @@ function criarConversa({ config, runner, leitor, leitorRollout, midia, log, agor
     const travada = r.ok && r.estado.status !== 'waiting_input' && est.alerta !== 'sem_login' && est.alerta !== 'login_expirado'
       ? filaTravadaDoRunner(r.estado) : null;
     if (travada) {
-      const oQue = travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos' : 'Pode haver uma tarefa em andamento ou um texto começado no terminal, então ele não reinicia sozinho (se não houver, use Reiniciar sessão, no menu)';
+      const oQue = travada.podeReiniciar ? 'Ele deve reiniciar sozinho em alguns minutos (se não voltar, use Reiniciar sessão, no menu)' : 'Pode haver uma tarefa em andamento ou um texto começado no terminal, então ele não reinicia sozinho (se não houver, use Reiniciar sessão, no menu)';
       est = { estado: 'sem_sinal', acao: null, detalhe: null, ultimo_sinal: est.ultimo_sinal, alerta: 'fila_travada',
               travada_desde: iso(travada.desde), travada_pode_reiniciar: travada.podeReiniciar,
               motivo: `O agente parou de receber mensagens há ${duracaoTravada(agoraMs - travada.desde)}. ${oQue}; as mensagens que esperam estão guardadas e serão entregues na ordem.` };

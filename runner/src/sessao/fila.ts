@@ -494,7 +494,10 @@ export function reter(s: Sessao, item: ItemDaFila, motivo: string, envio?: SemRe
   descartarRetidosAlemDoLimite(s);
   log.aviso(
     s.a("entrada"),
-    `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou retido sem confirmação: ${motivo}. ` +
+    item.naoEnviado
+      ? `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou escrito na caixa, sem envio: ${motivo}. ` +
+        "Ele continua guardado e sai sozinho quando a caixa voltar ou o terminal reiniciar: não precisa reenviar"
+      : `um pedido de ${item.texto.length} caracteres (id ${item.id}) ficou retido sem confirmação: ${motivo}. ` +
       `Não o enviei de novo sozinho, para o agente não executar o mesmo pedido duas vezes, e ele não trava os próximos pedidos. ` +
       `O que fazer: conferir na conversa do agente se o pedido foi executado e, se não foi, reenviá-lo pela conversa. ` +
       `O texto continua guardado em ${s.arquivoDaFila}, marcado como incerto`,

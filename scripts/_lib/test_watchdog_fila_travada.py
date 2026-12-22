@@ -148,6 +148,11 @@ class TestAcao(Base):
         self.rodar(card)
         self.assertEqual(len(self.enviados), 1, "recusa repetida avisa o dono uma vez")
 
+    def test_reinicio_sem_confirmar_a_volta_diz_isso_no_aviso(self):
+        self.resposta_do_restart = (True, "o prazo acabou")
+        self.rodar(card_travado())
+        self.assertIn("Ainda nao confirmei que ele voltou", self.enviados[0])
+
     def test_respeita_o_cap_anti_storm(self):
         for _ in range(6):
             self.rodar(card_travado())

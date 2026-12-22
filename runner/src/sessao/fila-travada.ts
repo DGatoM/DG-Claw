@@ -26,7 +26,7 @@ export interface FilaTravada {
 const MAX_DIAS_DE_ROLLOUT = 30;
 /** O campo 22 de /proc/<pid>/stat vem em tiques de 1/100 s no Linux. */
 const TIQUES_POR_SEGUNDO = 100;
-const SUBIDA_DO_CLI_S = 60;
+const SUBIDA_DO_CLI_S = 20;
 const REDESENHO_VOLTA_MS = 200;
 const CAPTURAS_GUARDADAS = 10;
 const TENTATIVA_DA_FILA_MS = 5_000;
@@ -44,6 +44,8 @@ function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
  *  um rascunho), nenhum subagente ficou aberto e nenhum comando roda em segundo plano. Silêncio não é prova. Sem ela o dono é avisado e decide pelo botão Reiniciar. */
 function podeReiniciar(s: Sessao): boolean {
   if (s.escritaDeForaEm >= s.spawnEm || s.subagentesAtivos.size > 0) return false;
+  // Sem nenhum hook deste terminal, os subagentes do Claude não estão sendo contados.
+  if (s.motor.provedor !== "codex" && !s.hooksVivos) return false;
   if (s.motor.provedor === "codex" && codexTeveOutraConversa(s)) return false;
   return !haComandoEmSegundoPlano(s);
 }
