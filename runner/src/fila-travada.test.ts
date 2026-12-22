@@ -490,3 +490,20 @@ test("comando em segundo plano: um processo nascido bem depois do CLI segura o r
   }
   await esperarAte(() => s.filaTravada?.podeReiniciar === true, 3_000, "liberar de novo");
 });
+
+test("sessão paralela com um pedido que ainda vai sair não é suspensa por ociosidade", async () => {
+  const { GerenteDeSessoes } = await import("./sessoes.js");
+  const { s } = await ociosa();
+  (s as any).ociosoMinutos = 20;
+  s.ultimaAtividadeEm = () => Date.now() - 3_600_000;
+  const suspensoes: string[] = [];
+  s.suspender = (motivo: string) => { suspensoes.push(motivo); return true; };
+  const passar = () => (GerenteDeSessoes.prototype as any).suspenderOciosas.call({ mapaParalelas: new Map([[s.id, s]]) });
+  s.retidos.push({ texto: "nao saiu", em: Date.now(), incerto: true, naoEnviado: true });
+  assert.equal(s.tamanhoDaFila(), 0);
+  passar();
+  assert.deepEqual(suspensoes, []);
+  s.retidos.length = 0;
+  passar();
+  assert.equal(suspensoes.length, 1);
+});

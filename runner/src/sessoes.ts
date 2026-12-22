@@ -524,7 +524,7 @@ export class GerenteDeSessoes {
   private suspenderOciosas(): void {
     const agora = Date.now();
     for (const s of this.mapaParalelas.values()) {
-      if (!s.temPtyVivo() || s.estado.status !== "idle" || s.tamanhoDaFila() > 0) continue;
+      if (!s.temPtyVivo() || s.estado.status !== "idle" || s.pedidosAEspera().length > 0) continue;
       for (const [id, sinal] of s.subagentesAtivos) {
         if (agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS) continue;
         s.subagentesAtivos.delete(id);

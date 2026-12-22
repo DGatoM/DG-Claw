@@ -427,6 +427,11 @@ export class Sessao extends EventEmitter {
     return itensNaoEntregues(this);
   }
 
+  /** Tudo o que ainda vai ser entregue: a fila e o retido que com certeza não saiu (volta para ela no próximo terminal ou com a caixa vazia). */
+  pedidosAEspera(): ItemDaFila[] {
+    return [...this.retidos.filter((it) => it.naoEnviado), ...this.pendentesDaFila()];
+  }
+
   tamanhoDaFila(): number {
     return itensNaoEntregues(this).length;
   }
