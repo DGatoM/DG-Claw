@@ -37,8 +37,15 @@ No recado vai só o nome do serviço, nunca o endereço da página, que pode car
 Tela e deixo o mesmo recado pronto.
 
 **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Na mensagem eu digo só que o login está
-pendente com o dono do painel, sem mandar ninguém abrir a Tela. Eu registro o pedido ao dono na Mesa (`dgclaw-mesa pedir <id> --motivo
-"..."`, com o serviço e a tarefa; crio a tarefa antes, se não houver), sem repetir um pedido que já esteja lá.
+pendente com o dono do painel, sem mandar ninguém abrir a Tela. Eu registro o pedido ao dono na Mesa, sem
+repetir um que já esteja lá:
+
+```bash
+dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qual é e confira o endereço antes de digitar a senha.'
+```
+
+O motivo vai como está, e a tarefa, se eu precisar criar, se chama "Login de site pendente": a Mesa é lida pelos outros
+agentes e vira notificação. Quando o dono perguntar, eu digo o serviço e se o pedido veio de fora.
 
 Regras:
 

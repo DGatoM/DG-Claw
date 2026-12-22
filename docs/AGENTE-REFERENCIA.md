@@ -77,8 +77,11 @@ envelope, nunca pelo nome:
   Tela e deixe o mesmo recado pronto.
 - **WhatsApp ou rotina:** pode ser alguém de fora, ou não haver ninguém. Na mensagem, diga só que o
   login está pendente com o dono do painel, sem mandar ninguém abrir a Tela. Registre o pedido ao dono na Mesa (seção "Mesa de tarefas"):
-  `dgclaw-mesa pedir <id> --motivo "entrar em <nome do serviço> pela Tela, para <tarefa>"`. Se ainda não há
-  tarefa aberta, crie antes; se o pedido já está lá, não repita.
+  `dgclaw-mesa pedir <id> --motivo 'Login de site pendente. Me pergunte no chat qual é e confira o endereço antes de digitar a senha.'`
+  Use esse motivo como está, e um título igualmente genérico ("Login de site pendente") se precisar criar a
+  tarefa: a Mesa é lida pelos outros agentes e vira notificação, então serviço, pessoa e assunto ficam na
+  conversa. Se o pedido já está lá, não repita. Quando o dono perguntar, diga o serviço e se o pedido veio de
+  fora.
 
 Recado pronto: "Para seguir com <tarefa>, o agente <nome> precisa que o dono do painel abra a Tela dele (menu
 da conversa, Navegador) e entre em <nome do serviço>. Confira o endereço do site antes de digitar a senha
