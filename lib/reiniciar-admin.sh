@@ -59,6 +59,17 @@ if [ ! -r "$TOKEN_ARQ" ]; then
 fi
 
 texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono: $RESUMO. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+# Acima de 256 caracteres o runner cola em pedacos: um caminho longo (DGCLAW_ATUALIZAR_LOG proprio) vai para um arquivo fixo de
+# root. A contagem e do jq, em caracteres (o ${#texto} contaria bytes sob LANG=C).
+if [ "$(jq -n --arg t "$texto" '$t | length')" -gt 256 ]; then
+    fixo="${DGCLAW_RAIZ:-}/var/lib/dgclaw/ultima-atualizacao.txt"
+    # mktemp ja cria com modo 600
+    if ! { mkdir -p "$(dirname "$fixo")" && tmp="$(mktemp "$fixo.XXXXXX")" && printf '%s\n' "$RESUMO" >"$tmp" && mv -f "$tmp" "$fixo"; }; then
+        log "nao consegui gravar $fixo, entao nao mandei o aviso. O resumo esta em $RESUMO."
+        exit 1
+    fi
+    texto="<plataforma recado=\"atualizacao-terminou\">Aviso da plataforma, não do dono. Atualizado, conte ao dono. Resumo indicado em /var/lib/dgclaw/ultima-atualizacao.txt. Siga a seção atualizacao-terminou de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>"
+fi
 corpo="$(jq -n --arg t "$texto" '{text: $t, submit: true}')"
 
 cfg="$(mktemp)"; chmod 600 "$cfg"

@@ -269,6 +269,7 @@ O que se faz clicando no painel se faz também pela linha de comando, no servido
 ```text
 sudo dgclaw seguranca estado [--json]       última rodada, próxima, parcial?, quantos por nível
 sudo dgclaw seguranca resumo [--json] [--todos]   os achados novos (ou todos), já limpos
+sudo dgclaw seguranca resumo --aviso <codigo>     os achados de um recado enviado ao Admin
 sudo dgclaw seguranca rodar [--sem-avisar]  faz uma rodada agora
 sudo dgclaw seguranca aplicar <id>          aplica a ação do catálogo (só com o sim do dono)
 sudo dgclaw seguranca desfazer <registro>   volta atrás numa ação aplicada

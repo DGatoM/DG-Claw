@@ -198,8 +198,8 @@ async function baixa(url) {
 function textoDoRecado(b) {
   const g = ROTULO_GRAVIDADE[b.severidade];
   const monta = (dados) => `<plataforma recado="boletim-de-seguranca">Aviso da plataforma, não do dono. ${dados} Siga a seção boletim-de-seguranca de /opt/dgclaw/app/docs/AVISOS-AO-ADMIN.md.</plataforma>`;
-  // um id comprido demais fica de fora: o painel o mostra
-  return [`Boletim ${b.id} (${g}), ação ${b.acao}.`, `Boletim novo (${g}), ação ${b.acao}.`].map(monta).find((t) => t.length <= 256);
+  // o id sempre vai inteiro (é ele que distingue um boletim do outro); quem cede é a gravidade e depois o texto fixo
+  return [`Boletim ${b.id} (${g}), ação ${b.acao}.`, `Boletim ${b.id}, ação ${b.acao}.`, `${b.id}: ${b.acao}.`].map(monta).find((t) => t.length <= 256);
 }
 
 function lerAvisados() {

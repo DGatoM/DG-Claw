@@ -890,7 +890,7 @@ class Niveis(Base):
         self.ronda("executar")
         self.assertEqual(self.achado("UBUNTU-CVE-2026-98432")["estado"], "aplicado-sozinho")
         self.assertIn("id: UBUNTU-CVE-2026-98432 |", self.resumo_texto())
-        self.assertIn("16 achados novos.", S["recados"][0]["text"])
+        self.assertIn("16 novos.", S["recados"][0]["text"])
         with open(self.p("var/lib/dgclaw/seguranca/estado.json")) as f:
             aviso = json.load(f)["ultimo_aviso"]["ids"]
         self.assertIn("UBUNTU-CVE-2026-98432", aviso)
@@ -1092,7 +1092,7 @@ class Recado(Base):
         self.assertEqual(len(S["recados"]), 1)
         txt = S["recados"][0]["text"]
         self.assertTrue(S["recados"][0]["injectWhenIdle"])
-        self.assertIn("1 achado novo.", txt)
+        self.assertIn("1 novo.", txt)
         resumo = self.resumo_texto()
         self.assertIn("== 🔴 AÇÃO NECESSÁRIA (nível 2) ==", resumo)
         self.assertIn("id: UBUNTU-CVE-2026-98432 | gravidade: HIGH", resumo)
@@ -1111,7 +1111,7 @@ class Recado(Base):
         S["kev"].append({"cveID": "CVE-2026-99999", "dateAdded": "2026-10-20"})
         self.ronda("executar")
         self.assertEqual(len(S["recados"]), 2)
-        self.assertIn("1 achado novo.", S["recados"][1]["text"])
+        self.assertIn("1 novo.", S["recados"][1]["text"])
         resumo = self.resumo_texto()
         self.assertIn("id: UBUNTU-CVE-2026-99999 |", resumo)
         self.assertNotIn("id: UBUNTU-CVE-2026-98432 |", resumo)
@@ -1122,6 +1122,36 @@ class Recado(Base):
         S["durante_recado"] = lambda: visto.append(self.ronda("resumo").stdout)
         self.ronda("executar")
         self.assertIn("id: UBUNTU-CVE-2026-98432 |", visto[0])
+
+    def codigo_do_recado(self, n):
+        return S["recados"][n]["text"].split("resumo --aviso ", 1)[1].split("`", 1)[0]
+
+    def test_cada_recado_lista_os_proprios_achados_mesmo_depois_de_outra_ronda(self):
+        self.kernel_vuln_explorada()
+        self.ronda("executar")
+        S["osv_paginas"][f"{ECO}|openssl|3.0.13-0ubuntu3.4"] = [["UBUNTU-CVE-2026-99999"]]
+        S["osv_vulns"]["UBUNTU-CVE-2026-99999"] = reg_ubuntu("UBUNTU-CVE-2026-99999", "CVE-2026-99999", "openssl", "3.0.13-0ubuntu3.6", prio="critical")
+        self.ronda("executar")
+        primeiro = self.ronda("resumo", "--aviso", self.codigo_do_recado(0))
+        self.assertEqual(primeiro.returncode, 0, primeiro.stderr)
+        self.assertIn("id: UBUNTU-CVE-2026-98432 |", primeiro.stdout)
+        self.assertNotIn("id: UBUNTU-CVE-2026-99999 |", primeiro.stdout)
+        self.assertNotIn("já não aparecem", primeiro.stdout)
+        self.assertIn("id: UBUNTU-CVE-2026-99999 |", self.ronda("resumo", "--aviso", self.codigo_do_recado(1)).stdout)
+        doc = self.json_ronda()
+        doc["achados"] = [a for a in doc["achados"] if a["id"] != "UBUNTU-CVE-2026-98432"]
+        self.escreve(self.p("var/lib/dgclaw/web/seguranca/ronda.json"), doc)
+        self.assertIn("já não aparecem na última ronda: UBUNTU-CVE-2026-98432.", self.ronda("resumo", "--aviso", self.codigo_do_recado(0)).stdout)
+        for codigo, motivo in (("000000" if self.codigo_do_recado(0) != "000000" else "111111", "Não tenho o aviso"), ("../x", "não tem o formato")):
+            r = self.ronda("resumo", "--aviso", codigo)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(motivo, r.stderr)
+
+    def test_estado_nao_quebra_com_registro_de_reversao_sem_achado(self):
+        self.escreve(self.p("var/lib/dgclaw/seguranca/acoes/sem-achado.json"), {"desfazer_falhou": {"em": AGORA}})
+        r = self.ronda("estado")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("DESFAZER FALHOU no achado ?, registro sem-achado.json", r.stdout)
 
     def test_admin_fora_do_ar_nao_perde_o_aviso(self):
         self.kernel_vuln_explorada()
@@ -2230,8 +2260,8 @@ class Paliativos(Base):
 
     def test_recado_so_de_atualizacao_do_sistema_nao_pede_alerta(self):
         ronda = self.carrega_motor()
-        t = ronda.texto_recado([{"id": "USN-1-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False)
-        self.assertIn("1 achado novo, só atualizações.", t)
+        t = ronda.texto_recado([{"id": "USN-1-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, "abc123")
+        self.assertIn("1 novo (só atualizações).", t)
         secao = secao_do_aviso("ronda-de-seguranca")
         self.assertIn("unattended-upgrades", secao)
         self.assertIn("Não os apresente como alerta nem com o cabeçalho de ação necessária", secao)
@@ -2239,8 +2269,8 @@ class Paliativos(Base):
     def test_recado_misto_mantem_o_alerta_do_kev_e_marca_a_atualizacao(self):
         ronda = self.carrega_motor()
         t = ronda.texto_recado([{"id": "USN-2-1", "nivel": 2, "severidade": "HIGH", "estado": "aberto"},
-                                {"id": "USN-3-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False)
-        self.assertIn("2 achados novos.", t)
+                                {"id": "USN-3-1", "nivel": 3, "severidade": "HIGH", "estado": "atualizacao-sistema"}], False, "abc123")
+        self.assertIn("2 novos.", t)
         self.assertNotIn("só atualizações", t)
         secao = secao_do_aviso("ronda-de-seguranca")
         self.assertIn("AÇÃO NECESSÁRIA", secao)

@@ -427,6 +427,17 @@ test('anonimização: o pedido automático passa pelo filtro do /send, com o slu
   } finally { t.limpa(); }
 });
 
+test('anonimização: filtro que alonga o texto deixa só o id do incidente, em até 256 caracteres', async () => {
+  const t = montar({ dados: { luna: { itens: [item()] } }, extra: { filtro: (_slug, texto) => texto.repeat(20) } });
+  try {
+    const v = ligado(t);
+    await v.reavaliar(T0);
+    const { text } = t.runner.chamadas[0].corpo;
+    assert.ok(text.length <= 256, `${text.length}`);
+    assert.ok(text.includes(`Incidente ${v.estado().incidentes[0].id}.`), text);
+  } finally { t.limpa(); }
+});
+
 test('anonimização: se o filtro lança, não envia, não reserva e loga', async () => {
   const t = montar({ dados: { luna: { itens: [item()] } }, extra: { filtro: () => { throw new Error('tabela ilegível'); } } });
   try {

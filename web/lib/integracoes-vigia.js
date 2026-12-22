@@ -226,6 +226,8 @@ function criarIntegracoesVigia({ dataDir, registro, runner, log, agora, leitura,
       texto = envelope(filtraTexto(admin.slug, curto(` ${categoriaDe(inc.categoria)}`)));
       // a categoria só vai se couber em 256 (acima disso o runner cola em pedaços); sem ela, o painel mostra
       if (texto.length > 256) texto = envelope(filtraTexto(admin.slug, curto('')));
+      // o filtro pode alongar o texto: a última versão leva só o id gerado aqui, que não tem o que anonimizar
+      if (texto.length > 256) texto = envelope(`Incidente ${inc.id}.`);
     } catch (e) {
       log('erro', `Integrações: o pedido automático ao Admin para ${rotulo} não saiu porque o filtro de anonimização falhou (${e.message}). Confira a configuração de anonimização do Admin; peça pelo botão "Pedir ao Admin para verificar".`);
       return null;

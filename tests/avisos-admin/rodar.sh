@@ -21,10 +21,10 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("ronda", sys.argv[1] + "/seguranca/ronda/ronda.py")
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
-novos = [{"estado": r.ESTADO_ATUALIZACAO}] * 99999
+novos = [{"estado": r.ESTADO_ATUALIZACAO}] * 9999
 achado = "A" * 61
 for nome, texto in [
-    ("ronda", r.texto_recado(novos, True)),
+    ("ronda", r.texto_recado(novos, True, "abcdef")),
     ("desfazer, o mais longo", r.texto_recado_desfazer_falhou(achado, "R" * 121 + ".json")),
     ("desfazer, registro real", r.texto_recado_desfazer_falhou("UBUNTU-CVE-2026-98432", "2026-10-31-UBUNTU-CVE-2026-98432-100000.json")),
     ("corte", r.texto_recado_corte_inconsistente()),
@@ -61,7 +61,14 @@ sai('atualizacao, sem numero de versao', atualizacao(estado(null, null, 999999))
 
 const boletim = await carrega('checar-boletins.mjs');
 for (const acao of ['atualizar-dgclaw', 'atualizar-sistema', 'parar-servico', 'aguardar']) {
-  for (const id of ['A'.repeat(61), 'GHSA-aaaa-bbbb-cccc']) sai(`boletim ${acao} ${id.length}`, boletim({ id, severidade: 'desconhecida', acao }));
+  for (const id of ['A'.repeat(61), 'GHSA-aaaa-bbbb-cccc']) {
+    const texto = boletim({ id, severidade: 'desconhecida', acao });
+    if (!texto?.includes(id)) throw new Error(`boletim ${acao}: o id de ${id.length} caracteres não saiu inteiro`);
+    sai(`boletim ${acao} ${id.length}`, texto);
+  }
+  const um = boletim({ id: `${'A'.repeat(60)}1`, severidade: 'desconhecida', acao });
+  const outro = boletim({ id: `${'A'.repeat(60)}2`, severidade: 'desconhecida', acao });
+  if (um === outro) throw new Error(`boletim ${acao}: dois ids diferentes geraram o mesmo recado`);
 }
 
 // --- 6. pedido automático do Web
@@ -70,7 +77,7 @@ const require = createRequire(path.join(repo, 'web', 'lib', 'x.js'));
 const { criarIntegracoesVigia } = require('./integracoes-vigia');
 const catalogo = JSON.parse(fs.readFileSync(path.join(repo, 'templates/integracoes/catalogo.json'), 'utf8')).integracoes;
 const maiorId = Object.keys(catalogo).sort((a, b) => b.length - a.length)[0];
-for (const [nome, slug, integracao] of [['catálogo', 'a'.repeat(32), maiorId], ['própria', 'a'.repeat(32), 'z'.repeat(32)], ['slug curto', 'luna', maiorId]]) {
+for (const [nome, slug, integracao, filtro] of [['catálogo', 'a'.repeat(32), maiorId], ['própria', 'a'.repeat(32), 'z'.repeat(32)], ['slug curto', 'luna', maiorId], ['filtro que expande', 'luna', maiorId, (_s, t) => t.repeat(20)]]) {
   const dataDir = fs.mkdtempSync(path.join(tmp, 'vigia-'));
   fs.mkdirSync(path.join(dataDir, 'integracoes'));
   fs.writeFileSync(path.join(dataDir, 'integracoes', 'automatico.json'), JSON.stringify({ ligado: true, envios: [] }));
@@ -78,7 +85,7 @@ for (const [nome, slug, integracao] of [['catálogo', 'a'.repeat(32), maiorId], 
   const quando = new Date(T0).toISOString();
   let texto = '';
   const v = criarIntegracoesVigia({
-    dataDir, agora: () => T0, log: () => {},
+    dataDir, filtro, agora: () => T0, log: () => {},
     registro: { estado: () => ({ ok: true, agentes: [{ slug: 'admin', tipo: 'admin' }, { slug, tipo: 'agente', home_host: '/x' }] }) },
     runner: { input: async (_a, corpo) => { texto = corpo.text; return { ok: true }; } },
     leitura: { lerEstado: () => ({ medido: true, itens: [{ id: integracao, estado: 'vermelho', ultimoEvento: quando, ultimaTentativaReal: quando, ultimaFalhaResultado: 'credencial_recusada' }] }) },
@@ -107,6 +114,17 @@ for nome in atualizar voltar; do
         || { echo "avisos-admin: o reiniciar-admin.sh falhou:" >&2; cat "$TMP/reiniciar.log" >&2; exit 1; }
     jq -c --arg n "terminou ($nome)" '{nome: $n, texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
 done
+
+# caminho de resumo longo: o recado aponta para o arquivo fixo, que tem o caminho dentro (modo 600)
+longo="/var/log/dgclaw/$(printf 'x%.0s' $(seq 1 200)).resumo.txt"
+CORPO="$TMP/corpo.json" DGCLAW_RAIZ="$TMP/raiz" PATH="$TMP/stubs:$PATH" bash "$REPO/lib/reiniciar-admin.sh" "$longo" "$TMP/reiniciar.log" "$TMP/token" \
+    || { echo "avisos-admin: o reiniciar-admin.sh falhou com caminho longo:" >&2; cat "$TMP/reiniciar.log" >&2; exit 1; }
+fixo="$TMP/raiz/var/lib/dgclaw/ultima-atualizacao.txt"
+[ "$(cat "$fixo") $(stat -c %a "$fixo")" = "$longo 600" ] \
+    || { echo "avisos-admin: $fixo nao tem o caminho do resumo com modo 600" >&2; exit 1; }
+grep -q 'ultima-atualizacao.txt' "$TMP/corpo.json" \
+    || { echo "avisos-admin: o recado com caminho longo nao aponta para o arquivo fixo" >&2; exit 1; }
+jq -c '{nome: "terminou (caminho longo)", texto: .text}' "$TMP/corpo.json" >>"$SAIDA"
 
 # --- 5. install.sh
 boot="$(sed -n "s/.*--arg t '\(<plataforma recado=\"primeiro-boot\">.*<\/plataforma>\)'.*/\1/p" "$REPO/install.sh")"
