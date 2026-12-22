@@ -3031,7 +3031,7 @@ test("PTY e emulador do Claude sobem com linhasDoTerminal('claude') linhas e COL
   restaurar();
 });
 
-test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor caixa-com-rascunho e nada escrito; caixa vazia e terminal quieto => levanta a suspensão e segue", async () => {
+test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor caixa-com-rascunho e nada escrito; rascunho que aparece durante as leituras => continua suspensa; caixa vazia => levanta a suspensão e segue", async () => {
   const { s, escritas, restaurar } = await sessaoComEscritaAnotada();
   const { ErroDeMotor } = await import("./provedores/motor.js");
   s.digitacaoSuspensaEm = Date.now();
@@ -3040,11 +3040,15 @@ test("envio direto com a digitação suspensa: caixa com rascunho => ErroDeMotor
   await assert.rejects(s.digitarEEnviar("direto-com-rascunho"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:caixa-com-rascunho" && /terminal do agente/.test(e.comoResolver));
   assert.deepEqual(escritas, []);
   assert.notEqual(s.digitacaoSuspensaEm, null);
-  // Caixa vazia, mas o terminal acabou de escrever: ainda não se confia na leitura.
+  // Caixa vazia, mas o terminal acabou de escrever: uma leitura só não basta. O rascunho que aparece durante as leituras mantém a suspensão.
   await alimentarTela(s, CAIXA_VAZIA);
   s.ultimaSaidaEm = Date.now();
+  setTimeout(() => { s.ultimaSaidaEm = Date.now(); void alimentarTela(s, caixaCom("rascunho-que-chegou")); }, 200);
   await assert.rejects(s.digitarEEnviar("direto-terminal-barulhento"), (e: unknown) => e instanceof ErroDeMotor && e.statusReason === "runner:caixa-com-rascunho");
+  assert.deepEqual(escritas, []);
+  assert.notEqual(s.digitacaoSuspensaEm, null);
   // Caixa vazia e quieto: segue.
+  await alimentarTela(s, CAIXA_VAZIA);
   s.ultimaSaidaEm = Date.now() - 5_000;
   setTimeout(() => (s.promptsAceitos += 1), 300);
   assert.equal(await s.digitarEEnviar("direto-com-caixa-vazia"), true);
