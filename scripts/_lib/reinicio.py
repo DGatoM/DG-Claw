@@ -468,10 +468,12 @@ def _pausa_recusada(st, corpo, sessao_do_diagnostico):
         return None
     codigo = (corpo or {}).get("code")
     detalhe = codigo or (corpo or {}).get("error") or "sem resposta"
-    if codigo in ("TERMINAL_NAO_MORREU", "SEM_TRAVA_DO_VIGIA", "QUARENTENA_NAO_GRAVADA"):
-        return falha("seguro", f"o runner não conseguiu pausar a sessão ({detalhe}); nada foi gravado",
-                     "Confira o espaço em disco e a permissão da pasta do agente no servidor."
-                     if codigo == "QUARENTENA_NAO_GRAVADA" else "Confira o processo do agente no servidor.")
+    como = {"TERMINAL_NAO_MORREU": "Confira o processo do agente no servidor.",
+            "SEM_TRAVA_DO_VIGIA": "Confira o processo do agente no servidor.",
+            "QUARENTENA_NAO_GRAVADA": "Confira o espaço em disco e a permissão da pasta do agente no servidor.",
+            "TRAVA_NAO_CONFERIDA": "Confira no servidor se o comando flock existe e se o runner consegue ler .dgclaw/modo-seguro.lock."}
+    if codigo in como:
+        return falha("seguro", f"o runner não conseguiu pausar a sessão ({detalhe}); nada foi gravado", como[codigo])
     if st in (0, 200) or st >= 500:
         # Nao sei se o runner parou o terminal: so fica sem efeito se a MESMA conversa continua de pe (em pausa nao ha terminal).
         card = inject._bunker_estado()
@@ -481,34 +483,14 @@ def _pausa_recusada(st, corpo, sessao_do_diagnostico):
     return _sem_efeito("seguro", f"o runner não pausou a sessão ({st}: {detalhe}); nada foi gravado")
 
 
-def _pausar_a_pedido(sessao_anterior):
-    """Pedido manual no runner: pausa com a revisao lida agora. Devolve (falha|None, revisao da pausa|None); as duas None quando
-    o runner e antigo, sem revisao no card. Quem pediu e uma pessoa, entao toda recusa vira falha, nunca "sem efeito"."""
-    for tentativa in (1, 2):
-        card = inject._bunker_estado()
-        if card is None:
-            return falha("seguro", "não consegui ler o estado do agente no runner; nada foi gravado",
-                         "Espere um minuto e tente o modo de segurança de novo."), None
-        if not card.get("revisao"):
-            return None, None
-        st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": card["revisao"]}, timeout=30)
-        if st == 409 and (corpo or {}).get("code") == "REVISAO_DIFERENTE":
-            if tentativa == 1:
-                continue
-            return falha("seguro", "o agente mudou de estado enquanto eu pedia a pausa, duas vezes seguidas; nada foi gravado",
-                         "Tente o modo de segurança de novo."), None
-        recusa = _pausa_recusada(st, corpo, sessao_anterior)
-        if not recusa:
-            return None, corpo["data"]["revisao"]
-        if recusa.get("semEfeito"):
-            recusa = falha("seguro", recusa["motivo"], "Tente o modo de segurança de novo em um minuto.")
-        return recusa, None
-
-
 def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     m = mundo()
     if not m["pode"]:
         return falha("seguro", m["motivo"], m.get("comoResolver"))
+    # Pedido manual: a revisao e a do card lido em mundo(), ANTES de montar o plano. Se a conversa trocar depois, o /pausar recusa.
+    manual = not (isinstance(revisao, str) and revisao)
+    if manual and m["modo"] == "bunker":
+        revisao = (m.get("card") or {}).get("revisao")
 
     pub, interno = saude_sessao.diagnosticar(slug(), checar_login=False)
     transcript = interno.get("transcript")
@@ -535,21 +517,21 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
 
     log(f"MODO DE SEGURANÇA pedido por {origem} ({plano['mundo']}): {motivo}")
 
-    # 0. PAUSA. Com a revisao (do diagnostico, ou lida agora no pedido manual), o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
+    # 0. PAUSA. Com a revisao (do diagnostico, ou do card no pedido manual), o runner confere o estado e, na mesma operacao, para o terminal e segura qualquer
     # reabertura enquanto este processo segura a trava do modo seguro. So depois disso se grava quarentena, fio, marca e memoria.
-    revisao_do_revive = revisao
+    revisao_do_revive = None
     if m["modo"] == "bunker" and isinstance(revisao, str) and revisao:
-        if not m.get("runner"):
+        # So o runner publica revisao no card: no pedido manual ela basta, mesmo que a consulta a /api/saude tenha falhado.
+        if not manual and not m.get("runner"):
             return _sem_efeito("seguro", "não consegui confirmar que o destino é o runner do agente, e o diagnóstico leva a revisão do estado dele")
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/pausar", {"revisao": revisao}, timeout=30)
         recusa = _pausa_recusada(st, corpo, sessao_anterior)
         if recusa:
+            if manual and recusa.get("semEfeito"):
+                # Quem pediu e uma pessoa: toda recusa e falha visivel.
+                return falha("seguro", recusa["motivo"], "Tente o modo de segurança de novo em um minuto.")
             return recusa
         revisao_do_revive = corpo["data"]["revisao"]
-    elif m["modo"] == "bunker" and m.get("runner"):
-        recusa, revisao_do_revive = _pausar_a_pedido(sessao_anterior)
-        if recusa:
-            return recusa
 
     # 1. quarentena: a mensagem que abriu o turno ruim. Guardada, nunca reenviada.
     quarentena = None
@@ -611,7 +593,7 @@ def _reiniciar_seguro(ws, dg, motivo, origem, dry_run, revisao=None):
     if m["modo"] == "bunker":
         # Com a pausa, o /revive leva a revisao dela e encerra a pausa. Recusado (409), a marca ja esta gravada, e isso e dito
         # ao dono (marcaGravada), em vez de desfeito com o agente vivo.
-        pedido = {"revisao": revisao_do_revive} if m["runner"] and isinstance(revisao_do_revive, str) and revisao_do_revive else {}
+        pedido = {"revisao": revisao_do_revive} if revisao_do_revive else {}
         st, corpo = inject._bunker_pedir(f"/api/agents/{inject._bunker_card()}/revive", pedido, timeout=60)
         codigo = (corpo or {}).get("code") if st == 409 else None
         if codigo in ("CANCELADO_PELO_DONO", "MODO_SEGURO_EM_ANDAMENTO"):

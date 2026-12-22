@@ -55,6 +55,10 @@ function respostaSemTrava(res: http.ServerResponse, sessao: Sessao, efeito: stri
   json(res, { success: false, error: `Ninguém segura a trava do modo seguro de ${sessao.id}: ${efeito}.`, howToFix: "pedir o modo seguro pelo scripts/modo-seguro.sh, que segura a trava enquanto grava", code: "SEM_TRAVA_DO_VIGIA" }, 409);
 }
 
+function respostaTravaNaoConferida(res: http.ServerResponse, sessao: Sessao): void {
+  json(res, { success: false, error: `Não consegui conferir a trava do modo seguro de ${sessao.id}: não parei nem gravei nada.`, howToFix: "conferir no servidor se o comando flock existe e se o runner consegue ler .dgclaw/modo-seguro.lock (o motivo está no log do runner)", code: "TRAVA_NAO_CONFERIDA" }, 409);
+}
+
 function respostaCancelada(res: http.ServerResponse, sessao: Sessao): void {
   json(res, { success: false, error: `O dono apertou Parar durante o modo seguro de ${sessao.id}: não abri nada.`, howToFix: "a próxima mensagem do dono abre uma conversa nova", code: "CANCELADO_PELO_DONO" }, 409);
 }
@@ -77,9 +81,14 @@ async function conferirRevisao(req: http.IncomingMessage, res: http.ServerRespon
   }
   // Depois do Parar no modo seguro, o /revive do vigia não abre nada, nem se o runner reiniciou e a pausa sumiu. Sem pausa e sem
   // "revisao" é o pedido manual do dono, que segue.
+  // A pausa NÃO acaba aqui: o vigia ainda pode estar gravando, e quem a encerra é a sonda quando a trava soltar, sem abrir nada.
   if (revive && sessao.quarentena?.naoReabrir && (sessao.pausa || (!sessao.temPtyVivo() && "revisao" in corpo))) {
-    sessao.encerrarPausa("o dono mandou parar");
     respostaCancelada(res, sessao);
+    return false;
+  }
+  // Depois de um reinício do runner não há pausa, mas o vigia pode estar gravando ainda: o pedido manual também espera a trava.
+  if (revive && sessao.quarentena?.naoReabrir && !sessao.pausa && !sessao.temPtyVivo() && (await travaDoVigia(sessao)) !== "livre") {
+    respostaModoSeguro(res, sessao);
     return false;
   }
   // Em pausa do modo seguro, o /revive só vale com a revisão que o /pausar devolveu.
@@ -732,8 +741,13 @@ export function criarServidor(gerente: GerenteDeSessoes): http.Server {
             return;
           }
           // A trava é conferida antes de tocar na sessão: um pedido atrasado, com o vigia já fora, não derruba o trabalho.
-          if ((await travaDoVigia(sessao)) === "livre") {
+          const trava = await travaDoVigia(sessao);
+          if (trava === "livre") {
             respostaSemTrava(res, sessao, "não parei nem gravei nada");
+            return;
+          }
+          if (trava === "erro") {
+            respostaTravaNaoConferida(res, sessao);
             return;
           }
           // A sessão pode ter mudado durante a conferência. Daqui até o começo de pausar() não há await.

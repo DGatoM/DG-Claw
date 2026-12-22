@@ -852,6 +852,8 @@ export class Sessao extends EventEmitter {
         this.geracao++;
         // A subida cancelada pode ser a que sairia da quarentena: sem a marca, o próximo boot abriria a sessão sem o dono pedir.
         if (this.quarentena) this.naoReabrirSozinha();
+        // Sem quarentena, é esta marca que deixa a próxima mensagem do dono subir a principal.
+        else this.retomadaCancelada = true;
         if (this.estado.status === "spawning") this.mudar({ status: this.estado.sessionId ? "resumable" : "stopped", statusReason: "runner:subida-cancelada" });
         log.info(this.a("entrada"), `Parar sem terminal: cancelei ${retomada}`);
         return { ok: true, cancelou: retomada, enviadoEm: new Date().toISOString(), statusAntes, provedor: this.motor.provedor };

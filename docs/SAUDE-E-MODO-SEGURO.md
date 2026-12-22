@@ -151,11 +151,11 @@ anterior. O código é um só (`scripts/_lib/reinicio.py`, ação `seguro`) e se
 painel e ao `scripts/modo-seguro.sh`. Passo a passo:
 
 0. **Pausa.** O código pede primeiro ao runner uma pausa (`POST /api/agents/<slug>/pausar`, com a
-   revisão do estado que o vigia leu, ou, no pedido manual, a revisão lida na hora). O runner confere a
+   revisão do estado que o vigia leu, ou, no pedido manual, a do card lido antes de montar o plano). O runner confere a
    revisão, para o terminal e não deixa nada reabri-lo enquanto o código segura a trava
    `.dgclaw/modo-seguro.lock`. A conversa atual fica em quarentena e nunca mais é retomada. Se a
    sessão já mudou, o pedido é recusado e nada é gravado: o próximo ciclo do vigia olha de novo. Se
-   o runner não conseguiu parar o terminal ou gravar a quarentena, ou não se sabe o que ele fez, o dono
+   o runner não conseguiu conferir a trava, parar o terminal ou gravar a quarentena, ou não se sabe o que ele fez, o dono
    é avisado. No pedido manual, toda recusa aparece como falha para a pessoa tentar de novo.
 1. **Quarentena.** A mensagem do dono que abriu o turno que travou vai para
    `.dgclaw/quarentena/<data>.json`. Ela fica guardada, nunca é reenviada ao agente, e o painel

@@ -76,12 +76,13 @@ export const SONDA_DA_TRAVA_MS = 5_000;
 const PRAZO_DA_SONDA_MS = 3_000;
 
 /** O vigia segura um flock exclusivo nesta trava enquanto grava o modo seguro, e o kernel a solta se ele morrer.
- *  Na dúvida responde "presa": abrir o terminal com a gravação pela metade é o que não pode. */
-export function travaDoVigia(s: Sessao): Promise<"livre" | "presa"> {
+ *  "erro" é não ter conseguido conferir: quem já está em pausa (ou em quarentena) trata como presa, porque abrir o terminal com a
+ *  gravação pela metade é o que não pode. */
+export function travaDoVigia(s: Sessao): Promise<"livre" | "presa" | "erro"> {
   const trava = path.join(s.descritor.config.cwd, ".dgclaw", "modo-seguro.lock");
-  const duvida = (motivo: string): "presa" => {
-    log.erro(s.a("pty"), `não consegui conferir a trava do modo seguro (${trava}): ${motivo}; trato como presa`, "conferir se o comando flock existe neste serviço e se ele lê o arquivo");
-    return "presa";
+  const duvida = (motivo: string): "erro" => {
+    log.erro(s.a("pty"), `não consegui conferir a trava do modo seguro (${trava}): ${motivo}`, "conferir se o comando flock existe neste serviço e se ele lê o arquivo");
+    return "erro";
   };
   try {
     fs.statSync(trava);
@@ -114,7 +115,7 @@ function sondarTrava(s: Sessao, p: Pausa): void {
   const olhar = async (): Promise<void> => {
     const trava = await travaDoVigia(s);
     if (s.pausa !== p) return;
-    if (trava === "presa") {
+    if (trava !== "livre") {
       sondarTrava(s, p);
       return;
     }
@@ -296,7 +297,7 @@ async function subirSerializado(s: Sessao, modo: "retomar" | "nova", geracaoNoPe
         return modo;
       }
       if (s.pausa) return recusarPorPausa(s, modo);
-      if (trava === "presa") {
+      if (trava !== "livre") {
         sondarTrava(s, entrarEmPausa(s));
         return recusarPorPausa(s, modo);
       }

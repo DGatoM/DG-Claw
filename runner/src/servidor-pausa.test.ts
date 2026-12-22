@@ -290,11 +290,18 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.notEqual(principal.pausa, null, "o Parar não encerra a pausa");
     const parado = async () => (await req("GET", `/api/agents/${ID}`)).corpo.data.paradoPeloDono;
     assert.equal(await parado(), true, "logo depois do Parar");
-    const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
-    assert.equal(rv.status, 409);
-    assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
-    assert.equal(principal.pausa, null);
+    // Duas tentativas manuais durante a gravação e o /revive do vigia: todas recusadas, e a pausa continua.
+    for (const corpo of [undefined, undefined, { revisao }]) {
+      const rv = await req("POST", `/api/agents/${ID}/revive`, corpo);
+      assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
+      assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
+      assert.notEqual(principal.pausa, null, "a pausa dura enquanto o vigia segura a trava");
+    }
+    assert.equal(ptys().length, feitos, "nada abriu com o vigia gravando");
     await soltarTrava();
+    await esperarAte(() => principal.pausa === null, 40_000, "a pausa acabar com a trava solta");
+    assert.equal(principal.proc, null);
+    assert.equal(ptys().length, feitos, "a sonda encerrou a pausa sem abrir o terminal");
     await reiniciarRunner();
     await principal.subirNoBoot();
     await dormir(1_200);
@@ -307,6 +314,7 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.deepEqual(quarentenaNoDisco(), { sessionId: antiga, naoReabrir: true });
     assert.equal((await req("POST", `/api/agents/${ID}/revive`, { revisao: outra.revisao })).corpo.code, "CANCELADO_PELO_DONO");
     await soltarTrava();
+    await esperarAte(() => principal.pausa === null, 40_000, "a pausa acabar com a trava solta");
     const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
     assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
     assert.equal(await parado(), false, "a mensagem do dono desfaz o Parar");
@@ -325,6 +333,9 @@ for (const provedor of ["claude", "codex"] as const) {
     const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
     assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
     assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
+    const cedo = await req("POST", `/api/agents/${ID}/revive`);
+    assert.equal(cedo.status, 409, JSON.stringify(cedo.corpo));
+    assert.equal(cedo.corpo.code, "MODO_SEGURO_EM_ANDAMENTO", "o pedido manual espera o vigia terminar de gravar");
     assert.equal(ptys().length, feitos, "nada abriu");
     await soltarTrava();
     const manual = await req("POST", `/api/agents/${ID}/revive`);
@@ -345,6 +356,42 @@ for (const provedor of ["claude", "codex"] as const) {
     assert.equal(principal.proc, proc, "o terminal continua vivo");
     assert.equal(principal.quarentena, null);
     assert.deepEqual(arvore(amb.estado), antes);
+  });
+
+  test(`${provedor}: trava que não dá para conferir: /pausar recusa sem tocar no terminal, e a pausa em curso continua contida`, async () => {
+    const antiga = await comConversa(provedor);
+    await dormir(300);
+    // Um flock quebrado na frente do PATH: sai com erro que não é o de "trava presa".
+    const quebrado = path.join(amb.raiz, "flock-quebrado");
+    fs.mkdirSync(quebrado, { recursive: true });
+    fs.writeFileSync(path.join(quebrado, "flock"), "#!/bin/sh\nexit 70\n", { mode: 0o755 });
+    const caminho = process.env.PATH;
+    await prenderTrava();
+    try {
+      const proc = principal.proc;
+      const antes = arvore(amb.estado);
+      process.env.PATH = `${quebrado}${path.delimiter}${caminho}`;
+      const p = await req("POST", `/api/agents/${ID}/pausar`, { revisao: principal.revisao });
+      assert.equal(p.status, 409, JSON.stringify(p.corpo));
+      assert.equal(p.corpo.code, "TRAVA_NAO_CONFERIDA");
+      assert.equal(principal.proc, proc, "o terminal continua vivo");
+      assert.equal(principal.pausa, null);
+      assert.equal(principal.quarentena, null);
+      assert.deepEqual(arvore(amb.estado), antes);
+      process.env.PATH = caminho;
+      await soltarTrava();
+      await pausarComVigia();
+      const feitos = ptys().length;
+      process.env.PATH = `${quebrado}${path.delimiter}${caminho}`;
+      await dormir(1_200);
+      assert.notEqual(principal.pausa, null, "o erro na sonda mantém a pausa");
+      assert.equal(ptys().length, feitos);
+      process.env.PATH = caminho;
+      await soltarTrava();
+      await abriuConversaNova(antiga, feitos);
+    } finally {
+      process.env.PATH = caminho;
+    }
   });
 
   test(`${provedor}: quarentena que não grava: /pausar recusa sem parar o terminal, e o Parar na pausa vale na memória`, async () => {
@@ -384,7 +431,8 @@ for (const provedor of ["claude", "codex"] as const) {
     const rv = await req("POST", `/api/agents/${ID}/revive`, { revisao });
     assert.equal(rv.status, 409, JSON.stringify(rv.corpo));
     assert.equal(rv.corpo.code, "CANCELADO_PELO_DONO");
-    assert.equal(principal.pausa, null);
+    await soltarTrava();
+    await esperarAte(() => principal.pausa === null, 40_000, "a pausa acabar com a trava solta");
     assert.equal(ptys().length, feitos);
   });
 
@@ -504,6 +552,12 @@ for (const provedor of ["claude", "codex"] as const) {
       assert.equal(principal.proc, null, "o CLI não abriu depois do Parar");
       assert.equal(ptys().length, feitos);
       assert.notEqual(principal.estado.status, "spawning");
+      principal.motor.preparar = original;
+      const aceitos = principal.promptsAceitos;
+      const dono = await req("POST", `/api/agents/${ID}/input`, { text: noDono("pode voltar"), injectWhenIdle: true });
+      assert.equal(dono.corpo.data.acordando, true, JSON.stringify(dono.corpo));
+      await esperarAte(() => ptys().length > feitos && principal.proc !== null, 40_000, "o terminal de volta");
+      await esperarAte(() => principal.promptsAceitos > aceitos, 40_000, "a mensagem do dono ser entregue");
     } finally {
       principal.motor.preparar = original;
       liberar();
