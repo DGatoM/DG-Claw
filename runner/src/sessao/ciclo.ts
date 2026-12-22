@@ -372,6 +372,7 @@ export async function spawn(s: Sessao, ctx: CtxMotor, args: string[], rolloutDaR
   // Hooks vivos é uma prova DESTE terminal: o do spawn anterior não vale para o novo (semHooksDeVerdade e o
   // recibo dependem disso).
   s.hooksVivos = false;
+  s.subagentePerdido = false;
   s.estado.hookActive = false;
   // A caixa do terminal novo está vazia: o rascunho do dono no terminal antigo não suspende mais nada.
   s.digitacaoSuspensaEm = null;

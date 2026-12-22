@@ -351,7 +351,9 @@ export function aplicarEvento(s: Sessao, payload: PayloadDeEvento): { ok: boolea
 export function registrarSubagente(s: Sessao, id: string): void {
   const agora = Date.now();
   for (const [outro, sinal] of s.subagentesAtivos) {
-    if (agora - sinal > SUBAGENTE_SEM_SINAL_MAX_MS) s.subagentesAtivos.delete(outro);
+    if (agora - sinal <= SUBAGENTE_SEM_SINAL_MAX_MS) continue;
+    s.subagentesAtivos.delete(outro);
+    s.subagentePerdido = true;
   }
   if (!s.subagentesAtivos.has(id) && s.subagentesAtivos.size >= SUBAGENTES_RASTREADOS_MAX) {
     let maisAntigo: string | null = null;
@@ -360,6 +362,7 @@ export function registrarSubagente(s: Sessao, id: string): void {
       if (sinal < menor) { menor = sinal; maisAntigo = outro; }
     }
     if (maisAntigo !== null) s.subagentesAtivos.delete(maisAntigo);
+    s.subagentePerdido = true;
   }
   s.subagentesAtivos.set(id, agora);
 }

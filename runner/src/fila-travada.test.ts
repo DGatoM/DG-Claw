@@ -403,6 +403,9 @@ test("trava conferida na hora de reiniciar: vale só a mesma trava, ociosa e sem
   s.hooksVivos = false;
   assert.equal(await aindaTravada(s, desde), false, "sem eventos dos hooks os subagentes não são contados");
   s.hooksVivos = true;
+  s.subagentePerdido = true;
+  assert.equal(await aindaTravada(s, desde), false, "o rastreio perdeu um subagente");
+  s.subagentePerdido = false;
   await esperarAte(() => !s.soltandoFila && s.filaQuandoIdle.length === 1, 3_000, "a tentativa terminar");
   const frente = s.filaQuandoIdle[0];
   frente.em += 1;
@@ -456,7 +459,9 @@ test("comando em segundo plano: um processo nascido bem depois do CLI segura o r
   const pid = s.proc!.pid;
   const linha = String(real(`/proc/${pid}/stat`));
   const campos = linha.slice(linha.lastIndexOf(")") + 2).split(" ");
-  campos[1] = String(pid);
+  // O pai já saiu (adotado pelo processo 1), mas ele continua no grupo que o encerramento sinaliza.
+  campos[1] = "1";
+  campos[2] = String(pid);
   campos[19] = String(Number(campos[19]) + 300 * 100);
   // O /proc mostra um filho (com espaço e parêntese no nome) que nasceu 5 minutos depois do CLI.
   const falso = `999 (sh -c (x) y) ${campos.join(" ")}`;

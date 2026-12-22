@@ -193,6 +193,10 @@ export class Sessao extends EventEmitter {
    *  com `agent_id` o gravam, e o SubagentStop o apaga. Enquanto houver um com sinal recente, a sessão ociosa não é
    *  suspensa (suspender mataria o subagente). */
   subagentesAtivos = new Map<string, number>();
+  /** true quando um subagente deste terminal saiu do rastreio sem o SubagentStop: o mapa vazio já não prova que todos terminaram. */
+  subagentePerdido = false;
+  /** Quantas chamadas de digitarEEnviar ainda não terminaram (da fila ou diretas). */
+  enviosEmCurso = 0;
   /** Quando o login expirou (ms). Presente só enquanto o estado for runner:login-expirado. */
   loginExpiradoEmMs: number | null = null;
   vigiaDoLoginExpirado: NodeJS.Timeout | null = null;
@@ -1005,7 +1009,10 @@ export class Sessao extends EventEmitter {
 
   /** Digita e envia, com recibo do Enter (ver sessao/digitacao.ts). */
   digitarEEnviar(texto: string, daFila = false, envio: SemRecibo | null = null, cancelado: () => boolean = () => false, sinal?: AbortSignal): Promise<boolean> {
-    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal);
+    this.enviosEmCurso += 1;
+    return digitarEEnviar(this, texto, daFila, envio, cancelado, sinal).finally(() => {
+      this.enviosEmCurso -= 1;
+    });
   }
 
   /** Responde à tela de confiança de pasta do Codex (ver sessao/digitacao.ts). */

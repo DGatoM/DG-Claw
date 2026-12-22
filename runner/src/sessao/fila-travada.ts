@@ -43,7 +43,7 @@ function maisAntigo(itens: ItemDaFila[]): ItemDaFila {
 /** Reiniciar sozinho só com PROVA de que não há nada a perder: ninguém escreveu neste terminal desde que ele subiu (pode haver
  *  um rascunho), nenhum subagente ficou aberto e nenhum comando roda em segundo plano. Silêncio não é prova. Sem ela o dono é avisado e decide pelo botão Reiniciar. */
 function podeReiniciar(s: Sessao): boolean {
-  if (s.escritaDeForaEm >= s.spawnEm || s.subagentesAtivos.size > 0) return false;
+  if (s.escritaDeForaEm >= s.spawnEm || s.subagentesAtivos.size > 0 || s.subagentePerdido) return false;
   // Sem nenhum hook deste terminal, os subagentes do Claude não estão sendo contados.
   if (s.motor.provedor !== "codex" && !s.hooksVivos) return false;
   if (s.motor.provedor === "codex" && codexTeveOutraConversa(s)) return false;
@@ -59,7 +59,7 @@ const RE_COMANDO_DO_AGENTE = /\/shell-snapshots\/|codex-linux-sandbox|(?:^|[\s/]
 function haComandoEmSegundoPlano(s: Sessao): boolean {
   if (!s.proc) return true;
   try {
-    const pais = new Map<number, { pai: number; inicio: number }>();
+    const pais = new Map<number, { pai: number; grupo: number; inicio: number }>();
     for (const nome of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(nome)) continue;
       let stat: string;
@@ -70,11 +70,14 @@ function haComandoEmSegundoPlano(s: Sessao): boolean {
       }
       // O nome do processo fica entre parênteses e pode ter espaços: os campos contam a partir do último ")".
       const campos = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (campos[0] !== "Z") pais.set(Number(nome), { pai: Number(campos[1]), inicio: Number(campos[19]) });
+      if (campos[0] !== "Z") pais.set(Number(nome), { pai: Number(campos[1]), grupo: Number(campos[2]), inicio: Number(campos[19]) });
     }
     const raiz = pais.get(s.proc.pid);
     if (!raiz) return true;
+    // O encerramento sinaliza o grupo inteiro, e um processo cujo pai já saiu continua no grupo sem descender do CLI.
     const descende = (pid: number): boolean => {
+      if (pid === s.proc!.pid) return false;
+      if (pais.get(pid)?.grupo === s.proc!.pid) return true;
       for (let p = pais.get(pid), n = 0; p && n < 64; p = pais.get(p.pai), n += 1) if (p.pai === s.proc!.pid) return true;
       return false;
     };
@@ -191,7 +194,7 @@ export function vigiarFilaTravada(s: Sessao, esteProc: pty.IPty): () => void {
 export async function aindaTravada(s: Sessao, desde: number): Promise<boolean> {
   // A fila segue tentando a cada poucos segundos, e durante a tentativa o pedido está fora dela: espera a tentativa terminar.
   const limite = Date.now() + TENTATIVA_DA_FILA_MS;
-  while (s.soltandoFila && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
+  while ((s.soltandoFila || s.enviosEmCurso > 0) && Date.now() < limite) await new Promise((r) => setTimeout(r, 20));
   return mesmaTrava(s, desde);
 }
 
@@ -205,6 +208,7 @@ function mesmaTrava(s: Sessao, desde: number): boolean {
     maisAntigo(itens).em === t.maisAntigoEm &&
     s.estado.status === "idle" &&
     !s.soltandoFila &&
+    s.enviosEmCurso === 0 &&
     s.semRecibo.length === 0 &&
     s.barraPendente === null &&
     s.vigiaDoRecibo === null &&
