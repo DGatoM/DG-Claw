@@ -1094,6 +1094,10 @@ _migracao_diferencas() {
         esac
     done <"$saida"
     rm -f "$saida" "$erro"
+    # O instalador nunca poe tests/ e qa/ no app: o que houver nelas e da pessoa, e a troca da pasta levaria embora.
+    while IFS= read -r p; do
+        [ -z "$p" ] || lista+="A"$'\t'"$p"$'\n'
+    done < <(find -P "$DG_APP" -name node_modules -prune -o \( -path '*/tests/*' -o -path '*/qa/*' \) ! -type d -printf '%P\n')
     printf '%s' "$lista"
 }
 
@@ -1306,7 +1310,6 @@ instalar_log_erros_admin() {
 # --- 4. codigo ------------------------------------------------------------------
 instalar_codigo() {
     passo "Copiando o DG Claw para ${DG_APP#"$R"}"
-    trava_programa_pegar
     VERSAO="v1"
     if fonte_tem VERSION; then
         # Fonte unica da versao. Sem sufixo de commit: ela vira tag de imagem do podman, e "+" e invalido em tag.
@@ -1329,6 +1332,7 @@ instalar_codigo() {
     [[ "$VERSAO" =~ ^[0-9A-Za-z._+-]+$ ]] || falha "a versao '$VERSAO' (arquivo VERSION ou plugin.json) tem caracteres estranhos." "corrija o arquivo VERSION (ou o campo version em .claude-plugin/plugin.json)."
 
     if [ ! -e "$DG_ETC" ] && [ ! -L "$DG_ETC" ]; then criar_pasta 755 "$DG_ETC"; fi
+    trava_programa_pegar # depois de criar a pasta: a trava fica nela, e criaria com o modo do umask
     assinatura_inicializar_instalacao "$SCRIPT_DIR/$ASS_ARQ_REL"
     # Marca (white label): o Web lê o marca.json, o logo e as fontes daqui. A pasta só é criada quando falta: reinstalar ou
     # atualizar nunca a recria, esvazia nem muda o modo, porque o que há dentro é da pessoa. O Web (root) só lê.

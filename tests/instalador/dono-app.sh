@@ -145,6 +145,24 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     afirma "o .git do clone fica" test -e "$opt/app/.git/nao-deve-ir"
 }
 
+caso_dono_app_guarda_o_que_a_pessoa_pos_em_qa_e_instala_com_umask_002() {
+    _sem_root && return 0
+    novo_cenario
+    mkdir -p "$RAIZ/etc" # num servidor ela ja existe, 755
+    local antes; antes="$(umask)"
+    umask 002
+    rm -rf "$FALSO/.git"; git -C "$FALSO" init -q
+    git -C "$FALSO" add -A; git -C "$FALSO" -c user.name=t -c user.email=t@example.com commit -qm base
+    afirma "instala do zero com umask 002" instalacao_basica
+    afirma "a pasta /etc/dgclaw nasce 755" modo_e "$RAIZ/etc/dgclaw" 755
+    umask "$antes"
+    mkdir -p "$RAIZ/opt/dgclaw/app/qa"; echo meu >"$RAIZ/opt/dgclaw/app/qa/roteiro.txt"
+    afirma "a atualizacao termina com sucesso" instalacao_basica
+    nega "o roteiro nao fica no programa" test -e "$RAIZ/opt/dgclaw/app/qa"
+    local copia; copia="$(find "$RAIZ/opt/dgclaw/admin/personalizacoes-migracao" -name app-antes.tar.gz | head -n 1)"
+    afirma "e fica guardado na copia de antes" igual "$(tar -xOzf "$copia" ./qa/roteiro.txt)" meu
+}
+
 caso_dono_app_uma_instalacao_por_vez() {
     _sem_root && return 0
     novo_cenario
@@ -240,10 +258,12 @@ caso_dono_app_proteger_nao_muda_o_outro_nome_de_um_hard_link() {
     _sem_root && return 0
     novo_cenario
     mkdir "$TMP/app"; echo x >"$TMP/fora"; ln "$TMP/fora" "$TMP/app/dentro"
-    chown 12345:12345 "$TMP/fora"; chmod 664 "$TMP/fora"
+    chown -R 12345:12345 "$TMP/fora" "$TMP/app"; chmod 664 "$TMP/fora"; chmod 775 "$TMP/app"
+    echo outro >"$TMP/outro"; ln -s "$TMP/outro" "$TMP/app/dentro.dgclaw-copia"
     # shellcheck disable=SC2016 # os $ sao do bash -c
     afirma "protege" bash -c '. "$1/lib/comum.sh"; ENSAIO=0; proteger_codigo "$2"' _ "$REPO" "$TMP/app"
     afirma "o de dentro e do root" _so_root "$TMP/app"
     afirma "com o mesmo conteudo" cmp "$TMP/fora" "$TMP/app/dentro"
+    afirma "um link ao lado nao recebe a copia" igual "$(cat "$TMP/outro")" outro
     afirma "o de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/fora")" "12345:12345 664"
 }

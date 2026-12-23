@@ -379,9 +379,12 @@ publicar_codigo() {
 proteger_codigo() {
     local pasta="$1"
     if [ "$ENSAIO" != 1 ]; then _exigir_sem_montagem "$pasta"; fi
+    # Primeiro as pastas: com elas so do root, ninguem troca uma entrada no meio dos passos seguintes.
+    if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar find -P "$pasta" -type d -execdir chown -h root:root {} +; fi
+    executar find -P "$pasta" -type d -execdir chmod go-w,ug-s {} +
     # Arquivo com hard link vira copia propria: mudar o dono aqui mudaria tambem o outro nome dele, la fora.
     # shellcheck disable=SC2016 # os $ sao do sh -c
-    executar find -P "$pasta" -type f -links +1 -exec sh -c 'for f; do cp -p -- "$f" "$f.dgclaw-copia" && mv -f -- "$f.dgclaw-copia" "$f" || exit 1; done' _ {} +
+    executar find -P "$pasta" -type f -links +1 -exec sh -c 'for f; do t=$(mktemp -- "$f.XXXXXXXX") && cp -p -- "$f" "$t" && mv -f -- "$t" "$f" || exit 1; done' _ {} +
     if [ -z "$R" ] || [ "$(id -u)" -eq 0 ]; then executar chown -hR -P root:root "$pasta"; fi
     executar chmod -R go-w,ug-s "$pasta"
 }
