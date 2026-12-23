@@ -124,6 +124,9 @@ caso_dono_app_link_vira_pasta_e_clone_dentro_do_app_para() {
     local opt="$RAIZ/opt/dgclaw"
     mkdir -p "$TMP/disco/app" "$opt"; echo x >"$TMP/disco/app/meu"; chown -R 12345:12345 "$TMP/disco"
     ln -s "$TMP/disco/app" "$opt/app"
+    nega "chamado pelo dgclaw atualizar (--sem-imagem), para" instalacao_basica --sem-imagem
+    afirma "e diz para rodar o instalador direto" tem "$SAIDA" "rode uma vez o instalador direto"
+    afirma "sem trocar o link" test -L "$opt/app"
     afirma "instala com o app sendo um link" instalacao_basica
     nega "o link vira pasta" test -L "$opt/app"
     _confere_instalado
@@ -326,7 +329,7 @@ ANTIGO
     # shellcheck disable=SC2317 # chamada pelo afirma
     _volta() { # sempre no ambiente isolado: sem ele o systemctl seria o da maquina
         # shellcheck disable=SC2016 # os $ sao do bash -c
-        env -i "${ENV_BASE[@]}" "$@" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"
+        env -i "${ENV_BASE[@]}" "$@" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/backup.sh"; . "$1/lib/atualizar.sh"
             ENSAIO=0; ATU_REPO="$2"; DGCLAW_USUARIO=dono; for f in exigir_head persistir_antes gravar_estado; do eval "assinatura_$f() { :; }"; done; atualizar_rodar_install' _ "$REPO" "$clone" >"$SAIDA" 2>&1
     }
     afirma "a volta termina com sucesso" _volta
@@ -343,4 +346,8 @@ ANTIGO
     mkdir "$opt/.dgclaw-volta.outra"; echo x >"$opt/.dgclaw-volta.outra/a"
     afirma "a volta com outra em andamento termina" _volta
     afirma "e a copia da outra fica" test -f "$opt/.dgclaw-volta.outra/a"
+    # Clone num caminho que o instalador nao registra: vale o que ja estava anotado.
+    mv "$clone" "$TMP/meu clone"; clone="$TMP/meu clone"; echo 'DGCLAW_REPO=/root/DG-Claw' >"$e/dgclaw.env"
+    afirma "a volta de um caminho com espaco termina" _volta
+    afirma "e o registro anterior fica" igual "$(cat "$e/dgclaw.env")" "DGCLAW_REPO=/root/DG-Claw"
 }

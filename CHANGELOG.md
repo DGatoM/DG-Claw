@@ -18,7 +18,8 @@ conferir: se você criou, dentro da pasta do repositório, um link simbólico qu
 copiado e o instalador avisa qual é. Se precisar do arquivo, ponha uma cópia dele no lugar do link.
 
 A pasta `/opt/dgclaw/app` passa a ser trocada inteira a cada atualização. Se você a transformou em um link para outro
-disco, ela volta a ser uma pasta comum, e o conteúdo do outro disco não é mexido. Se houver nela um repositório git ou um
+disco, o `dgclaw atualizar` para e pede que você rode uma vez o `sudo ./install.sh` direto do repositório, com as mesmas
+opções: ela volta a ser uma pasta comum, e o conteúdo do outro disco não é mexido. Se houver nela um repositório git ou um
 disco montado, o instalador para antes de mudar qualquer coisa e mostra o que fazer.
 
 ## [1.2.3] - 2026-12-22

@@ -207,7 +207,7 @@ atualizar_conferir() {
 
 # atualizar_rodar_install: o install.sh do clone, sem nada interativo e reaproveitando o que ja esta configurado.
 atualizar_rodar_install() {
-    local usuario dominio prov rc=0 args=() origem="$ATU_REPO" privada=""
+    local usuario dominio prov rc=0 args=() origem="$ATU_REPO" privada="" repo_antes=""
     assinatura_exigir_head
     assinatura_persistir_antes
     usuario="${DGCLAW_USUARIO:-$(_env_de "$DG_ETC/web.env" DGCLAW_PANEL_USER)}"
@@ -231,6 +231,7 @@ atualizar_rodar_install() {
             "veja a mensagem acima (disco cheio?) e rode de novo."
         publicar_codigo "$ATU_REPO" "$privada/DG-Claw" --exclude=node_modules
         origem="$privada/DG-Claw"
+        repo_antes="$(_env_de "$DG_ETC/dgclaw.env" DGCLAW_REPO)"
     fi
     # O link de primeiro acesso, se o instalador gerar um, e credencial: nao vai para o log.
     set +e
@@ -239,8 +240,9 @@ atualizar_rodar_install() {
     set -e
     if [ -n "$privada" ]; then
         # O instalador anotou a copia como o clone; o clone de verdade continua sendo o da pessoa.
-        if [[ "$ATU_REPO" =~ ^[A-Za-z0-9._/+-]+$ ]]; then definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_REPO "$ATU_REPO" 644
-        else definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_REPO "" 644; fi
+        # Caminho que o instalador nao registraria (espaco, por exemplo): fica o que estava anotado antes.
+        if [[ "$ATU_REPO" =~ ^[A-Za-z0-9._/+-]+$ ]]; then repo_antes="$ATU_REPO"; fi
+        definir_linha_env "$DG_ETC/dgclaw.env" DGCLAW_REPO "$repo_antes" 644
         rm -rf "$privada"
     fi
     [ "$rc" -eq 0 ] || falha "o instalador ($ATU_REPO/install.sh) terminou com codigo $rc." \
@@ -644,10 +646,7 @@ atualizar_main() {
     atualizar_checar_clone
     # Antes do backup e de restaurar qualquer coisa: o instalador da versao antiga nao faz esta conferencia.
     conferir_pasta_do_programa "$ATU_REPO"
-    if [ -n "$voltar" ] && [ -L "$DG_APP" ]; then
-        falha "${DG_APP#"$R"} e um link, e a volta para uma versao antiga copiaria o programa para dentro do alvo dele. Nada foi mudado." \
-            "rode antes o instalador atual, que poe uma pasta de verdade no lugar do link (sudo $ATU_REPO/install.sh, com as mesmas opcoes), e depois repita o --voltar."
-    fi
+    if [ -L "$DG_APP" ]; then falha_app_link "$ATU_REPO"; fi
 
     if [ -n "$voltar" ]; then atualizar_voltar "$voltar" "$sem_homes" "$mesmo_assim"; return 0; fi
     personalizacoes_conferir

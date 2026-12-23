@@ -390,6 +390,8 @@ igual "o clone continua na branch de antes" "main" "$(git -C "$CLONE" rev-parse 
 app="$DGCLAW_RAIZ/opt/dgclaw/app"; mkdir -p "$app"; mv "$app" "$TMP/app-real"; ln -s "$TMP/app-real" "$app"
 dgclaw atualizar --voltar "$B1" >"$TMP/o5b.txt" 2>&1; nega "--voltar para se o programa e um link" test "$?" -eq 0
 afirma "e diz o que fazer" grep -q 'e um link' "$TMP/o5b.txt"
+dgclaw atualizar --sem-baixar --simular >"$TMP/o5c.txt" 2>&1; nega "a atualizacao normal tambem para" test "$?" -eq 0
+afirma "e diz para rodar o instalador direto" grep -q 'rode uma vez o instalador direto' "$TMP/o5c.txt"
 afirma "nada foi restaurado" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
 rm "$app"; mv "$TMP/app-real" "$app"
 dgclaw atualizar --voltar "$B1" >"$TMP/o6.txt" 2>&1; rc=$?

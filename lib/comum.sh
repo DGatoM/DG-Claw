@@ -300,6 +300,13 @@ conferir_pasta_do_programa() {
     _exigir_sem_montagem "$DG_OPT/.dgclaw-troca-app"
 }
 
+# falha_app_link <clone>: com o programa sendo um link, o dgclaw em execucao vem do alvo dele. A instalacao poe uma
+# pasta nova no lugar do link, e o resto da atualizacao (imagem, agentes, Admin) sairia do codigo velho do alvo.
+falha_app_link() {
+    falha "${DG_APP#"$R"} e um link, e o 'dgclaw atualizar' nao atualiza por ele. Nada do programa foi mudado." \
+        "rode uma vez o instalador direto, que poe uma pasta de verdade no lugar do link (o alvo dele fica como esta): cd $1 && sudo ./install.sh, com as mesmas opcoes de sempre e sem --sem-imagem. Depois repita o dgclaw atualizar (se nao houver versao nova, com --sem-baixar)."
+}
+
 # trava_programa_pegar / trava_programa_soltar: uma instalacao por vez, da copia do programa ate o Admin
 # configurado. Duas juntas apagariam a pasta em que a outra esta compilando. O arquivo fica em /run, fora do
 # backup: restaurar a configuracao trocaria o arquivo no meio e soltaria a trava.
