@@ -41,7 +41,9 @@ const PADROES_DADOS = [
 // NOME=valor, "nome": "valor", nome: valor, quando o nome sugere segredo. Mantém o nome, esconde o valor.
 // Começa na palavra-chave (sem \w* antes dela): o prefixo do nome continua no texto e o custo deixa de crescer com o tamanho da linha.
 // Cabeçalho Cookie/Set-Cookie: o nome fica, o valor inteiro (vários pares separados por ';') sai escondido.
-const COOKIE = /\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
+// Entre aspas o valor acaba na aspa que fecha: o resto da linha é comando, e quem aprova precisa vê-lo.
+const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:(?!\1)[^\r\n])+/gi;
+const COOKIE = /(?<!["'])\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 
 const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
 
@@ -49,6 +51,8 @@ function mascarar(texto) {
   if (texto == null) return '';
   let r = String(texto);
   for (const p of PADROES) { p.lastIndex = 0; r = r.replace(p, OCULTO); }
+  COOKIE_ENTRE_ASPAS.lastIndex = 0;
+  r = r.replace(COOKIE_ENTRE_ASPAS, '$1$2' + OCULTO);
   COOKIE.lastIndex = 0;
   r = r.replace(COOKIE, '$1' + OCULTO);
   ATRIBUICAO.lastIndex = 0;
@@ -64,6 +68,6 @@ function mascararDados(texto) {
 }
 
 // O runner aplica as mesmas regras ao cartão de permissão (runner/src/mascara-texto.ts), e um teste de lá compara as listas.
-const REGRAS = [...PADROES, COOKIE, ATRIBUICAO];
+const REGRAS = [...PADROES, COOKIE_ENTRE_ASPAS, COOKIE, ATRIBUICAO];
 
 module.exports = { mascarar, mascararDados, OCULTO, REGRAS };

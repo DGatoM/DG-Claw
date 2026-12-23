@@ -13,6 +13,7 @@ test("as regras são as mesmas do Web, na mesma ordem", () => {
 const F = "Ficticio0".repeat(12);
 const EXEMPLOS: Array<[string, string]> = [
   ["cookie", `curl -H "Cookie: sessao=${F}; outro=1" https://example.com`],
+  ["cookie sem aspas", `Cookie: sessao=${F}; outro=1`],
   ["senha", `mysql --password=${F}`],
   ["token entre aspas", `TOKEN="${F}" ./rodar`],
   ["chave do DG Claw", `curl -H "x-dgc: dgc_${F}"`],
@@ -29,6 +30,13 @@ for (const [nome, texto] of EXEMPLOS) {
     assert.equal(web.mascarar(r), r);
   });
 }
+
+test("o comando depois de um cookie entre aspas continua à vista", () => {
+  assert.equal(
+    mascararTexto(`curl -H "Cookie: a=${F}; b='1'" https://example.com; rm -rf ./dados`, []),
+    `curl -H "Cookie: ${OCULTO}" https://example.com; rm -rf ./dados`,
+  );
+});
 
 test("valor conhecido que contém um padrão sai inteiro", () => {
   const segredo = `prefixo-dgc_${F}#sufixo`;

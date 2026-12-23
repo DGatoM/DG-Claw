@@ -2,6 +2,7 @@
 // mesmas regras de web/lib/mascara.js. O runner publica esse texto antes de o Web mascarar, então as duas listas têm
 // que ser iguais: mascara-texto.test.ts reprova se uma mudar sem a outra. A máscara do terminal (mascara.ts) é outra,
 // porque trabalha em fluxo.
+// É melhor esforço: um segredo que não está no cofre nem nesses formatos (`--senha-tal valor`, por exemplo) aparece.
 import { OCULTO, mascararConhecidos } from "./mascara.js";
 
 // O nome do bloco vai em duas partes para este arquivo não parecer conter uma chave.
@@ -24,14 +25,16 @@ const PADROES: RegExp[] = [
   /dgc_[A-Za-z0-9_-]{16,}/g,
   /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g,
 ];
-const COOKIE = /\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
+// Entre aspas o valor acaba na aspa que fecha: o resto da linha é comando, e quem aprova precisa vê-lo.
+const COOKIE_ENTRE_ASPAS = /(["'])((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})(?:(?!\1)[^\r\n])+/gi;
+const COOKIE = /(?<!["'])\b((?:Set-)?Cookie[ \t]{0,20}:[ \t]{0,20})[^\r\n]+/gi;
 const ATRIBUICAO = /((?:api[_-]?key|secret|token|passw(?:or)?d|senha|credential|auth)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(\[segredo oculto\]|"[^"\n]*"|'[^'\n]*'|[^\s"'&;|]+)/gi;
 
-export const REGRAS: RegExp[] = [...PADROES, COOKIE, ATRIBUICAO];
+export const REGRAS: RegExp[] = [...PADROES, COOKIE_ENTRE_ASPAS, COOKIE, ATRIBUICAO];
 
 export function mascararTexto(texto: string, conhecidos: Iterable<string>): string {
   // Os valores conhecidos saem primeiro: um padrão que casasse só um pedaço deles deixaria o resto à mostra.
   let r = mascararConhecidos(texto, conhecidos);
   for (const p of PADROES) r = r.replace(p, OCULTO);
-  return r.replace(COOKIE, `$1${OCULTO}`).replace(ATRIBUICAO, `$1${OCULTO}`);
+  return r.replace(COOKIE_ENTRE_ASPAS, `$1$2${OCULTO}`).replace(COOKIE, `$1${OCULTO}`).replace(ATRIBUICAO, `$1${OCULTO}`);
 }
