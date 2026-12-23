@@ -22,11 +22,12 @@ export function textoDoCartao(ferramenta: string, toolInput: unknown, cwd: unkno
   // Máscara antes do corte: cortar primeiro deixaria metade de um segredo à mostra.
   const oculta = (v: string): string => mascararTexto(v, segredos);
   const curto = (v: string, max: number): string => (v.length > max ? `${v.slice(0, max - 1)}…` : v);
+  const pasta = oculta(texto(cwd));
   const cartao = (titulo: string, comando: string): TextoDoCartao => ({
     titulo: curto(umaLinha(oculta(titulo)), TITULO_MAX),
     comando: comando.length > COMANDO_MAX ? `${comando.slice(0, COMANDO_MAX)}… (cortado)` : comando,
-    pasta: curto(oculta(texto(cwd)), PASTA_MAX),
-    completo: comando.length <= COMANDO_MAX,
+    pasta: curto(pasta, PASTA_MAX),
+    completo: comando.length <= COMANDO_MAX && pasta.length <= PASTA_MAX,
   });
   const i = (typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {}) as Record<string, unknown>;
   if (ferramenta === "Bash" && texto(i.command).trim()) {

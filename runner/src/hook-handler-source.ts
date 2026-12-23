@@ -167,6 +167,8 @@ function esperarDecisao() {
 }
 
 if (espera) esperarDecisao();
+// Pedido que não vai para o cartão (pergunta, ou evento que não chegou inteiro): sem aviso ao runner, o diálogo abre no terminal.
+else if (event === "PermissionRequest") process.exit(0);
 else enviar(1);
 
 `;

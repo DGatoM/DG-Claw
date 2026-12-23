@@ -407,7 +407,7 @@ function registrarUso(s: Sessao, payload: PayloadDeEvento): void {
 /** Anota o pedido do hook que está esperando. Devolve a identidade dele, ou null quando a resposta sai na hora. */
 function registrarPedido(s: Sessao, payload: PayloadDeEvento, responder: ResponderHook): string | null {
   const pedido = payload.eventoId;
-  if (payload.toolName === "AskUserQuestion" || typeof pedido !== "string" || !/^[0-9a-f-]{36}$/.test(pedido)) return null;
+  if (!payload.toolName || payload.toolName === "AskUserQuestion" || typeof pedido !== "string" || !/^[0-9a-f-]{36}$/.test(pedido)) return null;
   if (!s.proc || ["stopped", "resumable", "errored"].includes(s.estado.status)) return null;
   const lista = s.pedidosDePermissao;
   if (lista.some((p) => p.pedido === pedido)) return null;

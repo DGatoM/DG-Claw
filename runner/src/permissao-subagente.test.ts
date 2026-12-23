@@ -493,6 +493,23 @@ test("pedido acima de 1 MB com outro no cartão: decidido o primeiro, a espera d
   semEspera(s);
 });
 
+test("evento incompleto não vira pedido, no handler nem no runner", async () => {
+  const { s, hook, rodar } = await nova();
+  assert.deepEqual(await rodar("PermissionRequest", { tool_input: { command: "ls" } }).fim, SEM_DECISAO);
+  hook("PermissionRequest", { eventoId: randomUUID() });
+  assert.equal(s.pedidosDePermissao.length, 0);
+  assert.equal(s.estado.status, "working");
+});
+
+test("pasta cortada no cartão: só o dono decide", async () => {
+  const { s, rodar } = await nova();
+  const corpo = { tool_name: "Bash", tool_input: { command: "rm x" }, cwd: `/srv/${"a".repeat(600)}` };
+  await rodar("PreToolUse", { ...corpo, tool_use_id: "toolu_1" }).fim;
+  rodar("PermissionRequest", corpo);
+  await esperarAte(() => s.pedidosDePermissao.length === 1, 8_000, "o pedido");
+  assert.equal(s.estado.pendentePermissao!.toolUseId, null);
+});
+
 test("comando cortado no cartão: só o dono decide", async () => {
   const { s, pedir } = await nova();
   await pedir("agente-e", "toolu_1", `echo ${"a ".repeat(5_000)}`);
