@@ -743,14 +743,28 @@ CADDY_TIPOS_COMPRIMIDOS=(
     'application/json' 'application/manifest+json' 'application/xml' 'image/svg+xml'
 )
 
-# bloco_caddy <dominio> [tunel|publico] [porta]: o site do DG Claw. Sem o 2o argumento vale o modo atual
+# A linha que puxa os enderecos dos apps publicados (lib/apps-web.sh grava os arquivos). Sem arquivo na pasta
+# o Caddy so avisa no log.
+CADDY_PASTA_APPS="/etc/caddy/dgclaw-apps"
+CADDY_IMPORT_APPS="import $CADDY_PASTA_APPS/*.caddy"
+
+# bloco_caddy <dominio> [tunel|publico] [porta] [importar]: o site do DG Claw. Sem o 2o argumento vale o modo atual
 # (modo_tunel). A porta e a do DG Claw Web no host (padrao 8300, a mesma do --porta-painel); nao confundir
-# com a 8300 de DENTRO do container de cada agente.
+# com a 8300 de DENTRO do container de cada agente. Com o 4o argumento 1 (o Caddyfile principal), acrescenta a
+# linha dos apps publicados.
 bloco_caddy() {
-    local tipo modo="${2:-}" porta="${3:-$DG_PORTA_PAINEL_PADRAO}"
+    local modo="${2:-}" porta="${3:-$DG_PORTA_PAINEL_PADRAO}"
     if [ -z "$modo" ]; then if modo_tunel; then modo=tunel; else modo=publico; fi; fi
     printf '# DG Claw: gerado pelo install.sh. Se voce editar este arquivo, o instalador e o dgclaw atualizar\n'
     printf '# deixam a sua versao como esta (so o dgclaw dominio troca o nome do site).\n'
+    caddy_bloco_site "$1" "$modo" "$porta"
+    if [ "${4:-0}" = 1 ]; then printf '%s\n' "$CADDY_IMPORT_APPS"; fi
+}
+
+# caddy_bloco_site <host> <tunel|publico> <porta>: o bloco de um endereco que leva ao DG Claw Web. Vale para o
+# painel e para cada app publicado.
+caddy_bloco_site() {
+    local tipo modo="$2" porta="$3"
     printf '%s {\n' "$1"
     if [ "$modo" = tunel ]; then
         # Sem IP publico o Let's Encrypt nao valida o nome: certificado da CA local do Caddy, e o
@@ -802,7 +816,8 @@ caddy_site_e_gerado() {
     if [[ "$achada" =~ ^[0-9]{4,5}$ ]] && [ "$achada" -ge 1024 ] && [ "$achada" -le 65535 ]; then porta="$achada"; fi
     dom="$(caddy_dominio_do_site "$arq")"
     [ -n "$dom" ] || return 1
-    corpo="$(caddy_corpo "$arq")"
+    # A linha dos apps pode estar ou nao (o formato anterior nao a tinha): ela nao conta como personalizacao.
+    corpo="$(caddy_corpo "$arq" | grep -vxF -- "$CADDY_IMPORT_APPS" || true)"
     # As duas variantes (publico e tunel) contam como geradas: um arquivo gerado no outro modo tem que ser
     # trocado, e nunca tratado como personalizacao (senao o tunel poderia ficar sem o bind 127.0.0.1).
     [ "$corpo" = "$(bloco_caddy "$dom" publico "$porta" | caddy_corpo -)" ] && return 0
@@ -858,13 +873,13 @@ caddy_restaurar_site() {
 caddy_gerar_com_encode() {
     local origem="$1" porta="$2" saida="$3" tipos="" tipo
     for tipo in "${CADDY_TIPOS_COMPRIMIDOS[@]}"; do tipos="$tipos $tipo"; done
-    awk -v porta="$porta" -v tipos="$tipos" '
+    awk -v porta="$porta" -v tipos="$tipos" -v apps="$CADDY_IMPORT_APPS" '
         { linhas[NR] = $0 }
         END {
             abre = 0; fecha = 0; proxy = 0; alvo = 0; primeiro = 0; ultimo = 0
             for (n = 1; n <= NR; n++) {
                 l = linhas[n]; t = l; sub(/^[ \t]+/, "", t); sub(/[ \t]+#.*$/, "", t); sub(/[ \t\r]+$/, "", t)
-                if (t == "" || t ~ /^#/) continue
+                if (t == "" || t ~ /^#/ || linhas[n] == apps) continue
                 if (!primeiro) primeiro = n
                 ultimo = n
                 if (t ~ /^import([ \t]|$)/ || t ~ /^encode([ \t{]|$)/) exit 1
@@ -959,8 +974,12 @@ escrever_site_caddy() {
         info "o Caddyfile existente foi preservado; o site do DG Claw fica em ${confd#"$R"}"
     fi
 
+    # No conf.d/ a linha dos apps nao entra: quem a poe no Caddyfile e o `dgclaw app sincronizar`.
+    local importar=0
+    if [ "$alvo" = "$cf" ]; then importar=1; fi
+
     if [ -f "$alvo" ] && [ "$ENSAIO" != 1 ]; then
-        if cmp -s "$alvo" <(bloco_caddy "$dominio" "" "$porta"); then
+        if cmp -s "$alvo" <(bloco_caddy "$dominio" "" "$porta" "$importar"); then
             return 0
         fi
         # O Caddyfile padrao do pacote (":80 { root * /usr/share/caddy ... }") nao e personalizacao: e o que
@@ -994,7 +1013,8 @@ escrever_site_caddy() {
         CADDY_SITE_COPIA="$(mktemp)"
         cp -p "$alvo" "$CADDY_SITE_COPIA"
     fi
-    bloco_caddy "$dominio" "" "$porta" | escrever_arquivo "$alvo" 644
+    bloco_caddy "$dominio" "" "$porta" "$importar" | escrever_arquivo "$alvo" 644
+    if [ "$ENSAIO" != 1 ]; then mkdir -p "$R$CADDY_PASTA_APPS"; fi
     CADDY_SITE_MUDOU=1
     CADDY_SITE_ARQUIVO="$alvo"
 }

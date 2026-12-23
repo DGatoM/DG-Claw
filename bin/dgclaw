@@ -53,6 +53,8 @@ APP_DIR="$(cd "$(dirname "$DGCLAW_BIN_REAL")/.." && pwd)"
 . "$APP_DIR/lib/limites.sh"
 # shellcheck source=lib/implantacao.sh
 . "$APP_DIR/lib/implantacao.sh"
+# shellcheck source=lib/apps-web.sh
+. "$APP_DIR/lib/apps-web.sh"
 
 # Tempo maximo de espera (segundos) do systemd e do /api/saude de dentro do agente.
 # Variavel so para os testes nao esperarem um minuto de verdade.
@@ -198,6 +200,12 @@ Dominio do painel
       Instalado com --proxy-existente, o HTTPS e do seu proxy: o comando so grava o nome e mostra os
       trechos novos para voce atualizar o nginx ou o tunel (nao mexe no Caddy, nao confere DNS).
       Exemplo:  dgclaw dominio trocar painel.minhaempresa.com.br
+
+Apps dos agentes (publicar e pelo painel, na aba Apps do agente)
+  dgclaw app [listar]           mostra os apps publicados, o endereco de cada um e a situacao
+  dgclaw app remover <endereco> despublica o app daquele endereco (o agente e o app continuam)
+      Exemplo:  dgclaw app remover loja-ana.painel.minhaempresa.com.br
+  dgclaw app sincronizar        refaz a configuracao do Caddy dos enderecos (roda sozinho quando algo muda)
 
 Imagem dos agentes
   dgclaw imagem status [--exigir-pronta] diz se a imagem esta pronta, construindo ou falhou
@@ -3917,6 +3925,7 @@ dominio_trocar_proxy() {
     info "o Caddy, o DNS e o HTTPS sao do seu proxy: nao mexi em nada disso."
     dominio_gravar_env "$novo"
     ok "dominio gravado em $DG_ETC/dgclaw.env"
+    app_sincronizar_quieto "$novo"
     printf '\nFalta atualizar o seu proxy para o nome novo (o antigo deixa de ser o do DG Claw quando voce trocar). Use o trecho do seu caso:\n'
     imprimir_trechos_proxy "$novo" "$porta"
     printf '\nDepois que o proxy estiver apontando, o painel abre em: https://%s/\n' "$novo"
@@ -3984,6 +3993,8 @@ dominio_trocar() {
     fi
 
     passo "Reescrevendo o site do DG Claw no Caddy"
+    # Um app publicado no nome que vai ser o do painel deixaria dois sites iguais e o Caddy recusaria a troca.
+    app_sincronizar_quieto "$novo"
     escrever_site_caddy "$novo" trocar "$(porta_painel_efetiva)"
     if [ "$ENSAIO" != 1 ] && ! caddy validate --config "$cf" --adapter caddyfile >"$TMP_CADDY_LOG" 2>&1; then
         # Volta o que estava antes: o Caddy em producao nunca pode ficar com arquivo quebrado.
@@ -3996,6 +4007,7 @@ dominio_trocar() {
     executar systemctl reload caddy
     dominio_gravar_env "$novo"
     ok "dominio gravado em $DG_ETC/dgclaw.env"
+    app_sincronizar_quieto "$novo"
 
     if [ "$ENSAIO" = 1 ]; then
         info "[ensaio] esperaria https://$novo/ responder (ate 90s) e mostraria o link novo do painel"
@@ -4196,6 +4208,7 @@ main() {
         sentinela) sentinela_main "$@" ;;
         relatorio-noturno) relatorio_noturno_main "$@" ;;
         dominio) dominio_main "$@" ;;
+        app) app_main "$@" ;;
         primeiro-acesso) primeiro_acesso "$@" ;;
         chave-api) chave_api "$@" ;;
         instalacao-remota) instalacao_remota "$@" ;;

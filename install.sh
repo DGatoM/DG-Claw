@@ -1878,6 +1878,49 @@ ligar_web() {
     ligar_unidade dgclaw-web.service reiniciar
 }
 
+# --- 8b. enderecos dos apps dos agentes ------------------------------------------
+# configurar_apps_web: o Web grava o que o dono publicou; quem mexe no Caddy e este servico, chamado pelo
+# systemd quando a lista de apps ou a de agentes muda (docs/APPS-WEB.md).
+configurar_apps_web() {
+    local p_bin="${DG_BIN#"$R"}" p_etc="${DG_ETC#"$R"}" dados
+    dados="$(sed -n 's/^DGCLAW_WEB_DATA=//p' "$DG_ETC/web.env" 2>/dev/null | tail -n 1 | tr -d "\"'")"
+    dados="${dados:-${DG_LIB#"$R"}/web}"
+    if [ "$PROXY_EXISTENTE" != 1 ]; then criar_pasta 755 "$R$CADDY_PASTA_APPS"; fi
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.service" 644
+[Unit]
+Description=DG Claw atualiza os enderecos dos apps dos agentes
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=$p_bin/dgclaw app sincronizar
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TimeoutStartSec=120
+FIM
+    cat <<FIM | escrever_arquivo "$DG_UNITS/dgclaw-apps.path" 644
+[Unit]
+Description=DG Claw percebe mudanca nos apps publicados ou nos agentes
+
+[Path]
+PathChanged=$dados/apps-web.json
+PathChanged=$p_etc/agentes.json
+
+[Install]
+WantedBy=multi-user.target
+FIM
+    ligar_unidade dgclaw-apps.path
+    # Instalacao de novo ou atualizacao: os sites podem ter ficado para tras (formato novo, dominio, modo).
+    if [ "$ENSAIO" != 1 ] && [ -f "$R$dados/apps-web.json" ]; then
+        "$DG_APP/bin/dgclaw" app sincronizar ||
+            aviso "nao consegui atualizar os enderecos dos apps; rode depois: sudo dgclaw app sincronizar"
+    fi
+}
+
 # --- 9. admin -------------------------------------------------------------------
 
 # instalar_modelo_admin <CLAUDE.md|AGENTS.md>: poe o modelo do Admin em /opt/dgclaw/admin SEM
@@ -2965,6 +3008,7 @@ main() {
     configurar_admin
     trava_programa_soltar
     ligar_web
+    configurar_apps_web
     configurar_aviso_atualizacao
     configurar_boletins_seguranca
     configurar_ronda_seguranca
