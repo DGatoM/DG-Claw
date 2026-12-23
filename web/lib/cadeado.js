@@ -85,7 +85,7 @@ function criarGravador(caminho, serializa) {
   };
 }
 
-function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, encerrarSessao, existeSessao, estadoMax, marcarSessao, desmarcarSessao, lerMarca, sessaoViva }) {
+function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, encerrarSessao, existeSessao, estadoMax, marcarSessao, desmarcarSessao, lerMarca, sessaoViva, tokenDaSessao }) {
   const maxEstados = Number.isInteger(estadoMax) && estadoMax > 0 ? estadoMax : ESTADO_MAX;
   const relogio = agora || (() => Date.now());
   const arqPasskeys = path.join(config.dataDir, 'passkeys.json');
@@ -202,8 +202,10 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
   // ── quem é quem ──────────────────────────────────────────────────────────
   const titularDe = (sessao) => (!sessao || sessao.via ? null : (sessao.papel === 'colaborador' ? `colaborador:${sessao.colaborador_id}` : (sessao.dono_id ? 'dono:' + sessao.dono_id : 'dono')));
   const lerCookie = (req, nome) => H.parseCookies(req.headers.cookie)[nome];
+  // O auth escolhe qual dos cookies de sessão vale quando há mais de um (ver auth.tokenDoPedido).
+  const lerToken = tokenDaSessao || ((req) => lerCookie(req, NOME_COOKIE));
   function chaveSessao(req) {
-    const t = lerCookie(req, NOME_COOKIE);
+    const t = lerToken(req);
     return t && t.length <= 200 ? sha256hex(`dgclaw-cadeado-sessao:${t}`) : null;
   }
   function aparelhoDe(req) {
@@ -224,7 +226,7 @@ function criarCadeado({ config, log, agora, sessoesDoCadeado, gravaSessoes, ence
   };
 
   const authHashDe = (req) => {
-    const t = lerCookie(req, NOME_COOKIE);
+    const t = lerToken(req);
     return t && t.length <= 200 ? sha256hex(t) : null;
   };
   const estadoDe = (k, titular) => { const e = k ? estados.get(k) : null; return e && e.titular === titular ? e : null; };

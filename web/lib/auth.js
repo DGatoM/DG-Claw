@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseCookies, ipDoPedido, esquemaDoPedido } = require('./http');
+const { ipDoPedido, esquemaDoPedido } = require('./http');
 
 const { criarDonos } = require('./donos');
 const NOME_COOKIE = 'dgclaw_sessao';
@@ -178,6 +178,27 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
   }
   carrega();
 
+  /** Sessão que existe, não venceu e cuja senha ainda é a mesma (sem efeito colateral). */
+  function registroValido(hash) {
+    const s = sessoes.get(hash);
+    return s && !s.origemEmpresa && s.expira > relogio() && marcaConfere(s) ? s : null;
+  }
+  /** O token da sessão deste pedido. Um subdomínio consegue plantar outro cookie com o mesmo nome (cookie tossing):
+      havendo vários, vale a sessão válida do dono, depois a primeira válida, depois o primeiro que veio. */
+  function tokenDoPedido(req) {
+    const todos = [];
+    for (const par of String(req.headers.cookie || '').split(';')) {
+      const i = par.indexOf('=');
+      if (i < 0 || par.slice(0, i).trim() !== NOME_COOKIE) continue;
+      const v = par.slice(i + 1).trim();
+      if (v && v.length <= 200) todos.push(v);
+    }
+    if (todos.length < 2) return todos[0];
+    const validos = todos.slice(0, 20).map((t) => [t, registroValido(sha256hex(t))]).filter(([, s]) => s);
+    const dono = validos.find(([, s]) => s.papel !== 'colaborador');
+    return (dono || validos[0] || [todos[0]])[0];
+  }
+
   // ── limite de tentativas ─────────────────────────────────────────────────
   // Dois contadores independentes: um por (identidade, IP), que o acerto da PRÓPRIA identidade zera, e um por IP
   // com todas as identidades juntas, que nenhum acerto zera (ver TENTATIVAS_MAX_POR_IP).
@@ -216,7 +237,9 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
     get motivoTrancado() { return motivoTrancado; },
     get semSenha() { return semSenha; },
     get usuario() { return usuario; },
-    NOME_COOKIE, donos,
+    NOME_COOKIE, donos, tokenDoPedido,
+    /** A sessão com esta chave interna continua válida E é de um dono? */
+    donoPorHash(hash) { const s = registroValido(hash); return !!s && s.papel !== 'colaborador'; },
     /** O IP está bloqueado para o login do dono? (a mesma conta que verificaSenha faz) */
     bloqueio(ip) { return bloqueioLogin(IDENT_DONO, ip); },
 
@@ -330,8 +353,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
     /** { usuario, expira, papel, agente, ... } da sessão do cookie, ou null. Sessão sem papel no disco é do dono. */
     sessaoDoPedido(req) {
-      const token = parseCookies(req.headers.cookie)[NOME_COOKIE];
-      if (!token || token.length > 200) return null;
+      const token = tokenDoPedido(req);
+      if (!token) return null;
       const s = sessoes.get(sha256hex(token));
       if (!s) return null;
       if (!marcaConfere(s)) { sessoes.delete(sha256hex(token)); salva(); return null; }
@@ -374,8 +397,8 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
     /** Chave interna (sha256 do token) da sessão do pedido, ou null. É a chave com que os outros módulos apontam uma sessão. */
     hashDaSessao(req) {
-      const token = parseCookies(req.headers.cookie)[NOME_COOKIE];
-      return token && token.length <= 200 ? sha256hex(token) : null;
+      const token = tokenDoPedido(req);
+      return token ? sha256hex(token) : null;
     },
     /** Marca a sessão como presa a um aparelho com Face ID (cadeado_exige) e grava já. A marca vive no registro que AUTENTICA a
         sessão, então sobrevive a restart mesmo se o estado do cadeado se perder. Se não der para gravar o retorno é falso, e o
@@ -435,7 +458,7 @@ function criarAuth({ config, log, agora, colaboradores: colabsInicial }) {
 
     /** Apaga a sessão do pedido e manda o cookie expirar. */
     encerra(req, res) {
-      const token = parseCookies(req.headers.cookie)[NOME_COOKIE];
+      const token = tokenDoPedido(req);
       if (token && sessoes.delete(sha256hex(token))) salva();
       res.setHeader('Set-Cookie', [montaCookie('', 0, req), montaCookiePapel('', req)]);
     },

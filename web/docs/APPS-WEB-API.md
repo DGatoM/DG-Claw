@@ -1,0 +1,32 @@
+# API dos apps com tela própria
+
+Publica os apps web que os agentes declaram. Só o dono, com a sessão do painel (cookie). Chave de API, caixa dos agentes e colaborador são recusados. Toda escrita exige `Origin` igual ao endereço do painel.
+
+Como declarar o app e como o acesso funciona: `docs/APPS-WEB.md`.
+
+## Listar
+
+```
+GET /api/apps-web?agente=<slug>
+```
+
+Resposta: `painel_dominio`; `publicados` (`id`, `agente`, `key`, `porta`, `host`, `url`, `nome`, `fixar`, `situacao` com `estado` e `mensagem`, `instrucoes`); e, com `agente`, `declarados` (`key`, `porta`, `suportado`, `motivo`, `endereco_sugerido`, `instrucoes`). Sem `agente`, vem os publicados de todos.
+
+Estados de `situacao`: `aguardando` (o servidor ainda está configurando), `ativo`, `aguardando_dns`, `proxy_externo` e `erro`.
+
+## Publicar
+
+```
+POST /api/apps-web
+{ "agente": "ana", "key": "fabrica", "porta": 8765, "host": "fabrica-ana.exemplo.com" }
+```
+
+A `key` e a `porta` precisam ser exatamente as que o agente declara. O `host` é um nome completo em minúsculas, sem porta, diferente do endereço do painel e ainda não usado por outro app.
+
+## Despublicar
+
+```
+DELETE /api/apps-web/<id>
+```
+
+O endereço passa a responder "despublicado" e nunca mostra o painel.

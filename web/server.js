@@ -28,6 +28,7 @@ const { instanciaDe } = require('./lib/instancia');
 const { entregar: entregarSeguro, ErroEntrega } = require('./lib/entrega-segura');
 const { abrirStream } = require('./lib/sse');
 const { criarProxy } = require('./lib/proxy');
+const { criarAppsWeb } = require('./lib/apps-web');
 const apiEmpresa = p => p === '/api/v1/empresa' || p.startsWith('/api/v1/empresa/');
 const { criarEmpresaRotas } = require('./lib/empresa-rotas');
 const { criarCofreAgente } = require('./lib/cofre-agente');
@@ -176,7 +177,7 @@ function criarServidor(opcoes) {
   const colaboradores = criarColaboradores({ config, log, ehDono: email => auth.donos.doPrincipal(email) || !!auth.donos.obter(email), agora: opcoes.agora, gerarHash: (senha) => auth.gerarHash(senha) });
   auth.ligarColaboradores(colaboradores);
   // Cadeado com Face ID (opcional, por aparelho): destrava sessão já autenticada, nunca cria sessão. Ver lib/cadeado.js.
-  const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax });
+  const cadeado = criarCadeado({ config, log, agora: opcoes.agora, encerrarSessao: (hash) => { const r = auth.encerraPorHash(hash); proxy.fecharDaSessao(hash); return r.gravou; }, gravaSessoes: () => auth.gravaSessoes(), sessoesDoCadeado: (tit, hs) => auth.sessoesDoCadeado(tit, hs), existeSessao: (hash) => auth.existeHash(hash), marcarSessao: (h, ap, manter) => auth.marcaCadeado(h, ap, manter), sessaoViva: (req) => !!auth.sessaoDoPedido(req), desmarcarSessao: (h) => auth.desmarcaCadeado(h), lerMarca: (h) => auth.leCadeado(h), estadoMax: opcoes.cadeadoEstadoMax, tokenDaSessao: (req) => auth.tokenDoPedido(req) });
   auth.aoCriarSessao((ev) => cadeado.aoCriarSessao(ev));
   auth.antesDeCriarSessao((ev) => cadeado.marcaParaSessaoNova(ev));
   cadeado.limpaOrfaos((id) => { const c = colaboradores.obter(id); return !(c && c.revogado_em); }).catch((e) => log('erro', `Cadeado: não limpei as passkeys de colaboradores revogados (${e.message}).`));
@@ -209,6 +210,7 @@ function criarServidor(opcoes) {
   });
   const cofreRotas = criarCofreRotas({ config, runner, cofre: cofreAgente, voz, log, entregar: (...a) => conversa.entregar(...a), esperaAvisoMs: opcoes.esperaAvisoMs });
   const proxy = criarProxy({ config, registro, log, cofreRotas, novnc: opcoes.novnc });
+  const appsWeb = criarAppsWeb({ config, log, auth, registro, proxy, agora: opcoes.agora, opcoes });
   const caixa = criarCaixaAgente({ config, registro, log, porta: () => servidor.address().port, agora: opcoes.agora, filtroRetrato: (slug, o) => { const f = anonimizar.filtroSaida(slug); return f ? f(o) : o; } });
   const push = criarPush({ dataDir: config.dataDir, log, agora: opcoes.agora, enviarHttp: opcoes.enviarPush });
   try { push.garantirChaves(); } catch (e) { log('erro', e.message); }
@@ -382,6 +384,13 @@ function criarServidor(opcoes) {
     if (!real.startsWith(raizReal + path.sep)) return null;
     return real;
   }
+
+  const pedeRepasseDeApp = (req) => {
+    const bruto = String(req.url).split('?')[0];
+    let lido = bruto;
+    try { lido = decodeURIComponent(bruto); } catch (_) { /* fica o cru */ }
+    return /__dgclaw_app__/i.test(bruto) || /__dgclaw_app__/i.test(lido);
+  };
 
   const ehMutacao = (req) => METODOS_QUE_ESCREVEM.has(req.method);
 
@@ -611,6 +620,12 @@ function criarServidor(opcoes) {
   async function api(req, res, url, sessao) {
     const p = url.pathname;
     const m = req.method;
+    if (p === '/api/v1/apps-web/docs.md' && m === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(path.join(__dirname, 'docs', 'APPS-WEB-API.md'), 'utf8'));
+    }
+    if (p === '/api/apps-web' || p.startsWith('/api/apps-web/')) return appsWeb.api(req, res, url, sessao);
+
     if (apiEmpresa(p) && ehMutacao(req) && req.headers.origin !== H.origemPropria(req, config.proxiesConfiaveis)) {
       return H.erroJson(res, 403, 'Abra o cofre pelo endereço do próprio painel.');
     }
@@ -697,6 +712,8 @@ function criarServidor(opcoes) {
       // Colaborador enxerga só o agente dele (o escopo já deixou passar a rota; o filtro é aqui, no handler).
       const visiveis = registro.estado().agentes.filter((a) => sessao.papel !== 'colaborador' || a.slug === sessao.agente);
       const lista = await Promise.all(visiveis.map(async (a) => Object.assign(await agentePublico(a), { ultima_ts: await conversa.ultimaMensagemTs(a) })));
+      // Botões dos apps publicados no menu: só o dono vê.
+      if (sessao.papel === 'dono' && !sessao.via) for (const item of lista) item.apps_fixos = appsWeb.fixos(item.id);
       return H.enviaJson(res, 200, { ok: true, agentes: lista, voz: lista.some((a) => a.voz), microfone: voz.microfone, limite_upload_bytes: config.maxUploadBytes, usuario: sessao.usuario });
     }
 
@@ -1455,10 +1472,23 @@ function criarServidor(opcoes) {
   let ultimoErroAssetlinks = null;
 
   async function tratar(req, res) {
+    // Endereço de app publicado (ou despublicado): só o fluxo do app, antes de qualquer rota do painel.
+    const alvoApp = appsWeb.doHost(req);
+    if (alvoApp) {
+      // Envio de até 1 GB: o padrão do Node (5 min por pedido) cortaria conexões lentas.
+      servidor.requestTimeout = appsWeb.PRAZO_PEDIDO_APP_MS;
+      return appsWeb.atender(req, res, alvoApp);
+    }
     let url;
     try { url = new URL(req.url, 'http://local'); } catch (_) { return H.paginaErro(res, 400, 'Endereço inválido', 'Não entendi o endereço pedido.'); }
     const p = url.pathname;
     const m = req.method;
+
+    const recusaDoApp = appsWeb.recusaNoPainel(req, p);
+    if (recusaDoApp) {
+      log('aviso', `Pedido ${m} ${p.slice(0, 120)} recusado: veio do endereço de um app.`);
+      return H.erroJson(res, 403, recusaDoApp);
+    }
 
     if (p === '/api/saude' && (m === 'GET' || m === 'HEAD')) {
       const est = registro.estado();
@@ -1607,8 +1637,15 @@ function criarServidor(opcoes) {
       return api(req, res, url, sessao);
     }
 
+    if (p === '/apps-entrar' && (m === 'GET' || m === 'HEAD')) {
+      if (!sessao) return semSessaoPagina(req, res, url);
+      return appsWeb.entrar(req, res, url, sessao);
+    }
+
     const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(p);
     if (pp) {
+      // O prefixo dos apps só o próprio Web usa, no endereço do app: pelo painel, ninguém (nem colaborador) chega a ele.
+      if (pedeRepasseDeApp(req)) return H.erroJson(res, 403, 'Este endereço é só dos apps publicados.');
       if (!sessao) {
         if (querHtml(req)) return semSessaoPagina(req, res, url);
         return H.erroJson(res, 401, 'Você precisa entrar para abrir o painel. Faça login em /login.');
@@ -1833,6 +1870,11 @@ function criarServidor(opcoes) {
     try {
       const url = new URL(req.url, 'http://local');
       const pp = /^\/p\/([^/]+)(\/.*)?$/.exec(url.pathname);
+      // App publicado não tem WebSocket, e o endereço dele nunca chega ao painel.
+      if (appsWeb.doHost(req) || appsWeb.recusaNoPainel(req, url.pathname) || pedeRepasseDeApp(req)) {
+        socket.end('HTTP/1.1 403 Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWebSocket não é aceito aqui.');
+        return undefined;
+      }
       const sessao = auth.sessaoDoPedido(req);
       const nega = (status, motivo) => { socket.write(`HTTP/1.1 ${status} Recusado\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${motivo}`); socket.destroy(); };
       if (!pp) return nega(404, 'Só o painel (/p/<agente>/) aceita WebSocket.');
