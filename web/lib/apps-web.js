@@ -447,7 +447,7 @@ function criarAppsWeb({ config, log, auth, registro, proxy, agora, opcoes }) {
   function instrucoes(host, amb) {
     if (amb.proxyExistente) {
       return `No seu proxy, crie um site para ${host} que repasse tudo para http://127.0.0.1:${amb.porta}, mantendo o cabeçalho Host, `
-        + 'com X-Forwarded-Proto https e HTTPS ligado. O trecho pronto para nginx aparece em: sudo dgclaw app listar';
+        + 'com X-Forwarded-Proto https e HTTPS ligado. Depois de publicar, o trecho pronto para nginx aparece aqui.';
     }
     if (amb.tunel) return `No seu túnel, crie o nome público ${host} apontando para https://127.0.0.1:443, com Origin Server Name ${host} e No TLS Verify.`;
     if (/(^|\.)(sslip\.io|hstgr\.cloud)$/.test(host)) return 'Nada a fazer: o endereço já aponta para o servidor.';
