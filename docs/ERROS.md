@@ -229,3 +229,42 @@ GHSA-W3GC-668G-RF8F, GHSA-M6QR-M48X-3XHH), cujo próprio texto começa com "On W
 
 **Regra que evita repetir.** Achado de segurança só ganha gravidade alta e janela depois de comparado com o que o
 servidor usa de verdade (plataforma, pacote instalado em produção, versão). Janela é para emergência; o resto é selo.
+
+## 23/12/2026 - Atualização incompleta por arquivos "alterados" que eram idênticos aos da imagem
+
+**Sintoma.** O `dgclaw atualizar` terminava incompleto: o `agente recriar` parava com "nao troquei o container" e
+listava como alterados (`C`) arquivos como as unidades da Tela e do WhatsApp e o `/etc/default/google-chrome`, com
+conteúdo idêntico ao da imagem. Também apareciam cópias em `/var/backups`.
+
+**Como a atualização e o inventário funcionam (entendimento, lido de ponta a ponta).**
+
+1. O `dgclaw atualizar` reconstrói a imagem e chama `dgclaw agente recriar <slug>` para cada agente.
+2. Antes de remover o container, `inventario_container` lista o que existe só nele (pacotes e arquivos fora da casa,
+   que é bind mount e fica). Havendo algo, ou não dando para conferir, a troca para e pede `--forcar`.
+3. O desenho é conservador de propósito: o que se apaga com o container não volta. Por isso qualquer falha (podman,
+   prazo, gravação, filtro) vira "não conferido" (retorno 1 com o motivo), nunca "nada a perder".
+4. A base é o `podman diff`, que compara com a imagem que criou o container e marca `C` também quando só a data ou o
+   inode mudou. Ele diz onde olhar, não o que mudou de fato.
+
+**Causa confirmada.** Duas partes:
+
+- O inventário só comparava com a imagem o runner, o painel (conteúdo) e os diretórios pais (permissão e dono). Todo
+  outro `C` era acusado sem comparar nada.
+- `vida_script` rodava `sed -i` em todos os `dgclaw-*.service`, e `sed -i` recria o arquivo mesmo sem nada a trocar.
+  Confirmado num agente real: os `.service` regravados em sequência 7 segundos depois da criação do container, e o
+  `dgclaw-tela-senha.path`, que o laço não toca, intacto.
+
+Origem provável dos demais (não confirmada): o cron diário do Chrome regrava `/etc/default/google-chrome`, e o
+cron do dpkg/apt cria as cópias rotativas em `/var/backups`.
+
+**Correção.** O `sed -i` só roda no arquivo que tem linha a trocar. No inventário, todo `C` (e o runner e o painel) é
+comparado com a imagem que criou o container por uma assinatura de tipo, permissão, dono, atributos e conteúdo ou
+destino do link, com o mesmo script nos dois lados (`/usr/bin/python3`, porque o PATH do container acha antes o do
+`/opt/venv`). Não se usa a imagem nova como referência, senão unidade que mudou entre versões pareceria editada pelo
+dono. As cópias rotativas do dpkg/apt em `/var/backups` entraram no ruído, por nome exato.
+
+**O que continua barrando de propósito:** o crontab do agente e o link que liga o `dgclaw-whatsapp.service`, porque a
+troca não os devolve.
+
+**Regra que evita repetir.** `podman diff` marcar `C` não prova mudança: compare com a imagem de origem antes de acusar.
+E quem edita arquivo que veio da imagem só grava quando há o que trocar.

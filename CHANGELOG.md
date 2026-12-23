@@ -7,6 +7,13 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 
 ## [Não lançado]
 
+**Correção no sistema de atualização: arquivo igual ao da imagem não trava mais a troca do agente.** A atualização podia terminar incompleta, listando como alterados arquivos que eram idênticos aos originais e só tinham a data de modificação diferente. O inventário feito antes de trocar o container agora compara com a imagem que criou o agente o conteúdo, o dono, a permissão e os atributos de cada arquivo alterado, e deixa de fora as cópias de segurança que o próprio sistema faz da lista de pacotes. A instalação das rotinas também parou de regravar arquivos que não precisavam de mudança. Continuam aparecendo na lista, de propósito, as coisas que a troca não devolve, como o crontab do agente.
+
+### Como atualizar (atualização que terminava incompleta)
+
+O `dgclaw atualizar` padrão resolve. Um agente que ficou na caixa antiga por causa disto é trocado na próxima atualização.
+Se ainda aparecer uma lista, ela é de coisas que existem só na caixa, e vale ler antes de decidir.
+
 **Correção no instalador: o programa instalado passa a ser sempre do root.** Se você clonou o DG Claw com uma conta comum e instalou com `sudo`, os arquivos em `/opt/dgclaw/app` e as habilidades do Admin ficavam com o dono e a permissão dessa conta. Agora a instalação e a atualização deixam esses arquivos como `root:root`, sem escrita para grupo e outros. Os arquivos que podiam ser executados ou lidos continuam assim.
 
 **`dgclaw seguranca resumo <rodada>` explica quando o arquivo da rodada está danificado.** Em vez de um erro técnico, o comando diz qual rodada tem o problema e sugere `sudo dgclaw seguranca resumo --todos`.
