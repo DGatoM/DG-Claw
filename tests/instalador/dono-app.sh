@@ -308,31 +308,36 @@ caso_dono_app_proteger_nao_muda_o_outro_nome_de_um_hard_link() {
     afirma "o de fora mantem dono e modo" igual "$(stat -c '%u:%g %a' "$TMP/fora")" "12345:12345 664"
 }
 
-caso_dono_app_voltar_para_instalador_antigo_republica_com_arquivos_novos() {
+caso_dono_app_voltar_roda_o_instalador_antigo_de_uma_copia_do_root() {
     _sem_root && return 0
     novo_cenario
-    local opt="$TMP/opt/dgclaw" s alvo="$TMP/outro-disco"
-    mkdir -p "$TMP/clone/lib" "$TMP/run"; : >"$TMP/clone/lib/comum.sh" # versao antiga: sem publicar_codigo
-    for s in app admin/.claude/skills/criar-agente; do
-        mkdir -p "$opt/$s/sub"; echo certo >"$opt/$s/sub/a.js"; ln -s sub/a.js "$opt/$s/atalho"
-    done
-    chown -R 12345:12345 "$opt/app" "$opt/admin/.claude/skills/criar-agente"; chmod -R g+w "$opt/app"
+    local clone="$TMP/clone" opt="$RAIZ/opt/dgclaw" e="$RAIZ/etc/dgclaw"
+    mkdir -p "$clone/lib" "$opt/app" "$e"; : >"$clone/lib/comum.sh" # versao antiga: sem publicar_codigo
+    echo certo >"$clone/a.js"; echo 'OUTRA=fica' >"$e/dgclaw.env"
+    cat >"$clone/install.sh" <<'ANTIGO'
+aqui="$(cd "$(dirname "$0")" && pwd)"
+rsync -a --delete "$aqui/" "$DGCLAW_RAIZ/opt/dgclaw/app/"
+echo "DGCLAW_REPO=$aqui" >>"$DGCLAW_RAIZ/etc/dgclaw/dgclaw.env"
+find "$DGCLAW_RAIZ/opt/dgclaw/app" "$aqui" \( ! -uid 0 -o ! -type l -perm /022 \) >"$DGCLAW_RAIZ/durante"
+stat -c %a "$(dirname "$aqui")" >"$DGCLAW_RAIZ/privada"
+exit "${SAIR_COM:-0}"
+ANTIGO
+    chown -R 12345:12345 "$clone"; chmod -R g+w "$clone"
     # shellcheck disable=SC2317 # chamada pelo afirma
-    _republica() {
+    _volta() { # sempre no ambiente isolado: sem ele o systemctl seria o da maquina
         # shellcheck disable=SC2016 # os $ sao do bash -c
-        DGCLAW_RAIZ="$TMP" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"; ENSAIO=0; ATU_REPO="$2"; atualizar_republicar' _ "$REPO" "$TMP/clone"
+        env -i "${ENV_BASE[@]}" "$@" bash -c 'set -euo pipefail; . "$1/lib/comum.sh"; . "$1/lib/atualizar.sh"
+            ENSAIO=0; ATU_REPO="$2"; DGCLAW_USUARIO=dono; for f in exigir_head persistir_antes gravar_estado; do eval "assinatura_$f() { :; }"; done; atualizar_rodar_install' _ "$REPO" "$clone" >"$SAIDA" 2>&1
     }
-    exec 8>>"$opt/app/sub/a.js" # quem ja estava com o arquivo aberto
-    afirma "republica" _republica
-    echo depois >&8; exec 8>&-
-    afirma "escrever no arquivo aberto antes nao muda o publicado" igual "$(cat "$opt/app/sub/a.js")" certo
-    afirma "tudo do root" _so_root "$opt/app" "$opt/admin/.claude/skills/criar-agente"
-    afirma "o link interno fica" igual "$(readlink "$opt/app/atalho")" sub/a.js
-    # Com app sendo um link para outro lugar: vira pasta de verdade, e o alvo fica como estava.
-    mv "$opt/app" "$alvo"; chown -R 12345:12345 "$alvo"; ln -s "$alvo" "$opt/app"
-    afirma "republica com app sendo um link" _republica
-    nega "app deixou de ser link" test -L "$opt/app"
-    afirma "com o programa dentro, do root" _so_root "$opt/app"
-    afirma "e o conteudo certo" igual "$(cat "$opt/app/sub/a.js")" certo
-    afirma "o alvo mantem o dono" igual "$(stat -c %u "$alvo/sub/a.js")" 12345
+    afirma "a volta termina com sucesso" _volta
+    afirma "o programa e o do clone" igual "$(cat "$opt/app/a.js")" certo
+    afirma "em nenhum momento houve arquivo de outra conta" igual "$(cat "$RAIZ/durante")" ""
+    afirma "a copia fica numa pasta privada" igual "$(cat "$RAIZ/privada")" 700
+    nega "que sai no fim" test -e "$opt/.dgclaw-volta"
+    afirma "o clone registrado e o da pessoa" igual "$(grep '^DGCLAW_REPO=' "$e/dgclaw.env" | tail -n 1)" "DGCLAW_REPO=$clone"
+    afirma "a linha alheia fica" tem "$e/dgclaw.env" "OUTRA=fica"
+    afirma "o clone mantem o dono" igual "$(stat -c %u "$clone/a.js")" 12345
+    nega "se o instalador falha, a volta falha" _volta SAIR_COM=3
+    afirma "e o clone registrado tambem e o da pessoa" igual "$(grep '^DGCLAW_REPO=' "$e/dgclaw.env" | tail -n 1)" "DGCLAW_REPO=$clone"
+    nega "sem sobrar a copia" test -e "$opt/.dgclaw-volta"
 }

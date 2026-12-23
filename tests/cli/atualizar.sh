@@ -386,6 +386,12 @@ dgclaw atualizar --voltar "$B1" --simular >"$TMP/o5.txt" 2>&1; rc=$?
 igual "--voltar --simular sai com 0" "0" "$rc"
 afirma "a linha nova continua (simular nao restaurou nada)" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
 igual "o clone continua na branch de antes" "main" "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)"
+# Com o programa sendo um link, a volta para antes de mudar qualquer coisa.
+app="$DGCLAW_RAIZ/opt/dgclaw/app"; mkdir -p "$app"; mv "$app" "$TMP/app-real"; ln -s "$TMP/app-real" "$app"
+dgclaw atualizar --voltar "$B1" >"$TMP/o5b.txt" 2>&1; nega "--voltar para se o programa e um link" test "$?" -eq 0
+afirma "e diz o que fazer" grep -q 'e um link' "$TMP/o5b.txt"
+afirma "nada foi restaurado" grep -qx 'LINHA_NOVA_DEPOIS_DO_BACKUP=1' "$ETC/web.env"
+rm "$app"; mv "$TMP/app-real" "$app"
 dgclaw atualizar --voltar "$B1" >"$TMP/o6.txt" 2>&1; rc=$?
 igual "--voltar sai com 0" "0" "$rc"
 [ "$rc" -eq 0 ] || sed 's/^/      | /' "$TMP/o6.txt" | tail -n 30
